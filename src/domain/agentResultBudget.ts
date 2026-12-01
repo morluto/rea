@@ -114,8 +114,8 @@ export const estimatedJsonTokens = (bytes: number): number =>
  *
  * Evidence nested in a larger result, such as a failure's partial
  * observation, has only the budget its envelope leaves: `envelopeBytes`
- * are the bytes the rest of that result already uses. The envelope itself
- * is never budgeted.
+ * are the bytes the rest of that result already uses. A failure envelope
+ * still over the budget is summarized by `boundedFailureSummary`.
  */
 export const budgetedSummaryBytes = (input: {
   readonly detail: unknown;
@@ -162,6 +162,20 @@ export const failureEnvelopeBytes = (failure: {
     ...(details === undefined ? {} : { details }),
   } as JsonValue);
 };
+
+/** A complete size against the budget it exceeded, for a delivery note. */
+const sizeAndBudget = (
+  completeBytes: number,
+  budget: AgentResultBudget,
+): string =>
+  `${String(completeBytes)} bytes (about ${String(estimatedJsonTokens(completeBytes))} tokens, estimated at ${String(ESTIMATED_JSON_BYTES_PER_TOKEN)} bytes per token), over the agent result budget of ${String(budget.bytes)} bytes (${AGENT_RESULT_BUDGET_SETTING}, source ${budget.source})`;
+
+/** Failure field that carries a bounded failure summary's delivery facts. */
+export const FAILURE_DELIVERY = "failure_delivery";
+/** Failure field naming the detail fields a bounded summary left out. */
+export const OMITTED_FAILURE_DETAILS = "omitted_details";
+/** Failure field naming the text fields a bounded summary shortened. */
+export const TRUNCATED_FAILURE_FIELDS = "truncated_fields";
 
 /** Where the complete Evidence that a summary replaced can be read. */
 export type AgentBudgetRecovery =
@@ -266,9 +280,19 @@ const recoveryNote = (recovery: AgentBudgetRecovery): string => {
   return `This invocation retained nothing and wrote nothing (no --evidence_output, and --no-retain, ${CLI_RETAINED_EVIDENCE_SETTING} 0, or a failed save named by retention_failure): rerun the same command with rerun.complete (--detail complete) for all of it inline, or with rerun.retained (--evidence_output ${EVIDENCE_OUTPUT_PLACEHOLDER}) to save it for inspect-analysis-view.`;
 };
 
+/** How a retained failure is read back; a failure is never left unretained. */
+const failureRecoveryNote = (recovery: AgentBudgetRecovery): string => {
+  if (recovery.kind === "session")
+    return `It is retained in this session: next pages its exact JSON through inspect_analysis_view (follow coverage.next_offset). Raise ${AGENT_RESULT_BUDGET_SETTING} with update_analysis_settings to receive larger failures inline.`;
+  if (recovery.kind === "not-retained") return "It was not retained.";
+  return "It was saved as an Evidence bundle: rea inspect-analysis-view with next.arguments pages its exact JSON.";
+};
+
 /**
  * The delivery facts for one over-budget result: the effective budget, the
  * complete size, where the complete Evidence is and the call that reads it.
+ * `failure` names the tool whose failure facts the Evidence retains, when a
+ * bounded failure summary replaced them rather than a summary record.
  */
 export const agentBudgetDelivery = (input: {
   readonly operation: string;
@@ -276,6 +300,7 @@ export const agentBudgetDelivery = (input: {
   readonly completeBytes: number;
   readonly budget: AgentResultBudget;
   readonly recovery: AgentBudgetRecovery;
+  readonly failure?: { readonly tool: string };
 }): AgentBudgetDelivery => {
   const { budget, completeBytes, evidenceId, recovery } = input;
   const source = pageSource(evidenceId, recovery);
@@ -306,7 +331,10 @@ export const agentBudgetDelivery = (input: {
     recovery.reason !== undefined
       ? { retention_failure: recovery.reason }
       : {}),
-    note: `Complete ${input.operation} Evidence ${evidenceId} is ${String(completeBytes)} bytes (about ${String(estimatedJsonTokens(completeBytes))} tokens, estimated at ${String(ESTIMATED_JSON_BYTES_PER_TOKEN)} bytes per token), over the agent result budget of ${String(budget.bytes)} bytes (${AGENT_RESULT_BUDGET_SETTING}, source ${budget.source}), so its summary was delivered. Nothing was truncated. ${recoveryNote(recovery)}`,
+    note:
+      input.failure === undefined
+        ? `Complete ${input.operation} Evidence ${evidenceId} is ${sizeAndBudget(completeBytes, budget)}, so its summary was delivered. Nothing was truncated. ${recoveryNote(recovery)}`
+        : `The complete ${input.failure.tool} failure is ${sizeAndBudget(completeBytes, budget)}, so a bounded summary of it was delivered: details.${OMITTED_FAILURE_DETAILS} names the detail fields left out and details.${TRUNCATED_FAILURE_FIELDS} any shortened text. ${input.operation} Evidence ${evidenceId} holds every fact. ${failureRecoveryNote(recovery)}`,
   };
 };
 

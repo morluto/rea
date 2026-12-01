@@ -46,6 +46,11 @@ import {
 import { currentMcpToolRequest } from "./McpToolRequest.js";
 import { isAgentBudgetOperation } from "../domain/agentBudgetOperations.js";
 import { retainedEvidenceLink } from "./retainedEvidenceResource.js";
+import {
+  boundedFailureSummary,
+  failureEvidence,
+} from "../domain/agentBudgetFailure.js";
+import { jsonValueByteLength } from "../domain/jsonValueByteLength.js";
 
 /** Project a response-budget refusal without labeling REA's reserved string limit as Node's ceiling. */
 export const mcpResponseOverflowProjection = (input: {
@@ -530,20 +535,32 @@ export class ToolResultDelivery {
     budgetedPartial?: BudgetedPartialObservation,
   ): CallToolResult {
     // Inline partial Evidence over the agent result budget is retained and
-    // replaced by its summary; the failure's own facts are never budgeted.
+    // replaced by its summary. A failure still over the budget after that is
+    // retained whole and replaced by its bounded summary.
     const budgeted =
       budgetedPartial ?? inlinePartialWithinBudget(input, this.agentBudgetSeed);
-    const projected = budgeted?.projected ?? input;
-    // The summarized partial is linked like a successful result's complete
-    // record, when one read can deliver it.
+    const failure = budgetedFailure(
+      budgeted?.projected ?? input,
+      this.agentBudgetSeed,
+    );
+    const projected = failure?.projected ?? budgeted?.projected ?? input;
+    // The retained record is linked like a successful result's complete
+    // record, when one read can deliver it: the failure, else its partial.
     const link =
-      budgeted === undefined
+      (failure === undefined
+        ? undefined
+        : retainedEvidenceLink(
+            failure.evidence,
+            jsonValueByteLength(failure.evidence, this.resultBudgetBytes + 1),
+            this.resultBudgetBytes,
+          )) ??
+      (budgeted === undefined
         ? undefined
         : retainedEvidenceLink(
             budgeted.partial,
             budgeted.completeBytes,
             this.resultBudgetBytes,
-          );
+          ));
     const linkBytes = link === undefined ? 0 : contentBlockBytes(link);
     let structuredContent = { error: projected };
     // Errors reach the wire as text only; the structured copy is a private
@@ -840,6 +857,55 @@ const budgetedPartialObservation = (
 
 /** Bytes `{"error":}` adds around a projected failure on the wire. */
 const ERROR_WRAPPER_BYTES = Buffer.byteLength('{"error":}');
+
+/**
+ * A failure whose wire text exceeds the agent result budget, retained whole
+ * as `mcp_tool_error` Evidence and replaced by its bounded summary, which
+ * names that Evidence and the call that pages it. Undefined delivers the
+ * failure as it is: it fits, the caller chose `detail: "complete"`, there
+ * is no budget, or the session cannot retain or page it.
+ */
+const budgetedFailure = (
+  projected: AnalysisErrorProjection,
+  agentBudgetSeed: string | undefined,
+):
+  | {
+      readonly projected: AnalysisErrorProjection;
+      readonly evidence: Evidence;
+    }
+  | undefined => {
+  const request = currentMcpToolRequest();
+  const selection = request?.deliverySelection;
+  if (
+    request === undefined ||
+    selection?.record === undefined ||
+    !selection.pageable ||
+    selection.detail === "complete"
+  )
+    return undefined;
+  const budget = currentAgentResultBudget(agentBudgetSeed);
+  if (budget === undefined) return undefined;
+  const wire = { error: projected } as unknown as JsonValue;
+  if (jsonValueByteLength(wire, budget.bytes + 1) <= budget.bytes)
+    return undefined;
+  const evidence = failureEvidence("mcp", request.tool, wire);
+  if (!selection.record(evidence).ok) return undefined;
+  return {
+    evidence,
+    projected: boundedFailureSummary(
+      projected,
+      budget.bytes - ERROR_WRAPPER_BYTES,
+      agentBudgetDelivery({
+        operation: evidence.operation,
+        evidenceId: evidence.evidence_id,
+        completeBytes: jsonValueByteLength(wire),
+        budget,
+        recovery: { kind: "session" },
+        failure: { tool: request.tool },
+      }),
+    ),
+  };
+};
 
 /** Budget a failure's inline partial Evidence with the session's writer. */
 const inlinePartialWithinBudget = (

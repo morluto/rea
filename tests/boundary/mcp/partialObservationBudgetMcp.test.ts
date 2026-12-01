@@ -192,7 +192,7 @@ it("delivers an over-budget partial observation as its summary with a cursor on 
     });
   expect(fitting.details).not.toHaveProperty(PARTIAL_OBSERVATION_DELIVERY);
 
-  // The failure's own facts are delivered whole, whatever the budget did.
+  // The failure's own facts fit the budget, so they are delivered whole.
   expect(failureFacts(budgeted)).toEqual(failureFacts(fitting));
   expect(budgeted).toMatchObject({
     code: "resource_constraint",

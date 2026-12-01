@@ -267,8 +267,12 @@ complete catalog or caller arguments.
 [retained cleanup](#retained-cleanup-retry).
 Failures omit `structuredContent`, since each advertised `outputSchema`
 describes successful results. Successful replies retain their schema-validated
-structured data and matching text projection. Oversized errors are retained
-as Evidence before delivery of a bounded diagnostic with an export reference;
+structured data and matching text projection. An error larger than the
+agent result budget is retained as `mcp_tool_error` Evidence and delivered as
+a bounded summary whose `details.failure_delivery` names the call that pages
+it; see [agent result budget](limits-and-recovery.md#agent-result-budget). An error that still
+exceeds the response budget, because it was not budgeted, is retained as
+Evidence before delivery of a bounded diagnostic with an export reference;
 if retention is unavailable or fails, the diagnostic reports that reason.
 
 SDK-generated input validation failures are normalized into the same canonical

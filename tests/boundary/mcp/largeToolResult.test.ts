@@ -134,7 +134,7 @@ describe("MCP response budget recovery", () => {
       completed: true,
       constraint: "receive-buffer",
       effectiveResponseBytes: MINIMUM_RESPONSE_BYTES,
-      nextStep: "Use complete CLI JSON output to consume the analysis.",
+      nextStep: "Page the retained result with inspect_analysis_view.",
     });
     expect(NODE_MAX_STRING_LENGTH - MCP_RESULT_STRING_LIMIT).toBe(1024);
     const guidance = stdioResponseBudgetRecovery(
@@ -145,7 +145,7 @@ describe("MCP response budget recovery", () => {
     expect(projected.reason).toContain(guidance);
     expect(projected.remediationAction).toContain(guidance);
     expect(projected.reason).toContain(
-      "Use complete CLI JSON output to consume the analysis.",
+      "Page the retained result with inspect_analysis_view.",
     );
   });
 
@@ -154,7 +154,7 @@ describe("MCP response budget recovery", () => {
       completed: false,
       constraint: "string-length",
       effectiveResponseBytes: MINIMUM_RESPONSE_BYTES * 2,
-      nextStep: "Use complete CLI JSON output when the analysis completed.",
+      nextStep: "Narrow the request so its failure reports less.",
     });
     const guidance = nodeStringCeilingRecovery(
       MCP_RESULT_STRING_LIMIT,
@@ -163,7 +163,7 @@ describe("MCP response budget recovery", () => {
     expect(projected.reason).toContain(guidance);
     expect(projected.remediationAction).toContain(guidance);
     expect(projected.reason).toContain(
-      "Use complete CLI JSON output when the analysis completed.",
+      "Narrow the request so its failure reports less.",
     );
   });
 

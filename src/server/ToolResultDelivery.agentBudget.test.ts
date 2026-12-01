@@ -316,7 +316,7 @@ it("links the complete record only when one read can fit the frame, and refuses 
   );
 });
 
-it("keeps a partial observation's link within the frame when another observation is compacted away", async () => {
+it("summarizes a failure with an oversized observation and still links its partial", async () => {
   const evidence = await largeEntropyEvidence();
   const ledger = new EvidenceLedger();
   // One read of the partial fits this frame; the other observation does not.
@@ -337,7 +337,8 @@ it("keeps a partial observation's link within the frame when another observation
         { partialObservation: evidence },
       ),
       false,
-      // Too large for the frame, so the encoding retries without it.
+      // Too large for the agent budget and the frame: the failure is
+      // retained whole and summarized without it.
       {
         completed_observation: {
           kind: "unretained-evidence",
@@ -346,10 +347,19 @@ it("keeps a partial observation's link within the frame when another observation
       },
     ),
   );
+  // The retained failure is too large for one read, so the partial, which
+  // fits, is the linked record.
   expect(result.content.map(({ type }) => type)).toEqual([
     "text",
     "resource_link",
   ]);
+  expect(result.content[1]).toMatchObject({
+    uri: `rea://evidence/${evidence.evidence_id}`,
+  });
+  const [text] = result.content;
+  expect(
+    Buffer.byteLength((text as { text: string }).text),
+  ).toBeLessThanOrEqual(DEFAULT_AGENT_RESULT_BUDGET_BYTES);
   const { structuredContent: _carrier, ...wire } = result;
   expect(
     measureMcpResultWithinBudget(wire, delivery.resultBudgetBytes).ok,

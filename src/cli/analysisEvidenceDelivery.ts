@@ -42,6 +42,12 @@ import {
 } from "../domain/agentResultBudget.js";
 import { finishAnalysisCommand } from "./finishAnalysisCommand.js";
 import {
+  boundedFailureSummary,
+  failureEvidence,
+} from "../domain/agentBudgetFailure.js";
+import { analysisErrorProjectionSchema } from "../domain/analysisErrorProjectionSchema.js";
+import { jsonValueByteLength } from "../domain/jsonValueByteLength.js";
+import {
   isObject,
   projectCliAnalysisResult,
 } from "./projectCliAnalysisResult.js";
@@ -186,7 +192,10 @@ export const publishCliAnalysisEvidence = async (
     );
   if (!result.ok)
     return evidenceOutput === undefined
-      ? budgetFailurePartialEvidence(result.error, closureInput)
+      ? retainOverBudgetFailure(
+          await budgetFailurePartialEvidence(result.error, closureInput),
+          closureInput,
+        )
       : publishFailurePartialEvidence(
           result.error,
           evidenceOutput,
@@ -546,7 +555,8 @@ const failurePartialEvidence = (
  * retention is enabled (reporting path, bytes and record_sha256 under
  * details.diagnostics.evidence_bundle), and falls back to the rerun arguments
  * when retention is off or fails. Cancellation keeps its no-publication
- * contract, and the failure's code, retry and recovery are never budgeted.
+ * contract. A failure still over the budget afterwards is retained whole by
+ * `retainOverBudgetFailure`.
  */
 const budgetFailurePartialEvidence = async (
   failure: JsonValue,
@@ -630,6 +640,63 @@ const budgetFailurePartialEvidence = async (
       ),
     },
   };
+};
+
+/**
+ * Without --evidence_output, a failure still over the agent result budget
+ * after its partial Evidence was budgeted is saved whole as
+ * `cli_command_error` Evidence in the private retained-Evidence cache and
+ * replaced by its bounded summary, whose delivery facts name the call that
+ * pages it. It is delivered complete when it fits, --detail complete or
+ * --filter-output was chosen, the run was cancelled, or the cache did not
+ * keep it: a delivery budget never withholds a failure it cannot retain.
+ */
+const retainOverBudgetFailure = async (
+  failure: JsonValue,
+  input: CliEvidencePublication,
+): Promise<JsonValue> => {
+  const invocation = cliPublicationInvocation();
+  if (
+    invocation.hasFilterOutput === true ||
+    input.detail === "complete" ||
+    input.signal.aborted
+  )
+    return failure;
+  const projection = analysisErrorProjectionSchema.safeParse(failure);
+  if (!projection.success || projection.data.code === "cancelled")
+    return failure;
+  const budget = currentAgentResultBudget(invocation.agentBudgetSeed);
+  if (
+    budget === undefined ||
+    jsonValueByteLength(failure, budget.bytes + 1) <= budget.bytes
+  )
+    return failure;
+  const evidence = failureEvidence("cli", input.operation, failure);
+  const retained = await retainOverBudgetEvidence(
+    evidence,
+    input,
+    jsonValueByteLength(evidence),
+  );
+  if (retained?.ok !== true || retained.value.path === undefined)
+    return failure;
+  return boundedFailureSummary(
+    projection.data,
+    budget.bytes,
+    agentBudgetDelivery({
+      operation: evidence.operation,
+      evidenceId: evidence.evidence_id,
+      completeBytes: jsonValueByteLength(failure),
+      budget,
+      recovery: {
+        kind: "cache-file",
+        path: retained.value.path,
+        ...(retained.value.retentionFailure === undefined
+          ? {}
+          : { reason: retained.value.retentionFailure }),
+      },
+      failure: { tool: input.operation },
+    }),
+  );
 };
 
 /**
