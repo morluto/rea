@@ -288,7 +288,9 @@ it("reports a dangling cache link as unusable and accepts a resolving link", asy
   // Diagnosis neither creates the cache nor repairs the link.
   expect(await readlink(dangling)).toBe(missing);
   await expect(lstat(missing)).rejects.toMatchObject({ code: "ENOENT" });
-  await expect(lstat(join(dangling, "nested"))).rejects.toThrow();
+  await expect(lstat(join(dangling, "nested"))).rejects.toMatchObject({
+    code: "ENOENT",
+  });
 });
 
 it("keeps a trailing backslash as part of a POSIX cache path", async () => {

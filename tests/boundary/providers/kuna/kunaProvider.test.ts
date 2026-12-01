@@ -814,7 +814,9 @@ it("stops the export it alone wanted before reporting itself closed", async () =
 
   expect(await client.close()).toEqual({ ok: true, value: null });
 
-  expect(() => process.kill(pid, 0)).toThrow();
+  expect(() => process.kill(pid, 0)).toThrow(
+    expect.objectContaining({ code: "ESRCH" }),
+  );
   expect(await readdir(join(cacheRoot, "staging"))).toEqual([]);
   expect(await client.close()).toEqual({ ok: true, value: null });
   expect(
@@ -845,7 +847,9 @@ it.each([false, true])(
         ({ argv }) => argv[0] === "decompile",
       );
       expect(await client.close()).toEqual({ ok: true, value: null });
-      expect(() => process.kill(call?.pid ?? 0, 0)).toThrow();
+      expect(() => process.kill(call?.pid ?? 0, 0)).toThrow(
+        expect.objectContaining({ code: "ESRCH" }),
+      );
       expect(await request).toMatchObject({
         ok: false,
         error: { _tag: "AnalysisCancelledError" },
