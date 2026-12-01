@@ -790,36 +790,67 @@ const releaseLockLease = (server) => {
   }
 };
 
-/** Probe one lease socket; true only while a holder is listening there. */
+/**
+ * Lease probe outcome. Only confirmed-absent sockets are `stopped`; timeouts
+ * and resource/permission failures stay `unknown` so recovery cannot delete a
+ * live install's lock or retained staging.
+ * @typedef {"alive" | "stopped" | "unknown"} LockLeaseProbe
+ */
+
+/** Error codes that mean no listener is accepting connections on that path. */
+const CONFIRMED_ABSENT_LEASE_CODES = new Set(["ENOENT", "ECONNREFUSED"]);
+
+/**
+ * Probe one lease socket.
+ * @param {string} socketPath
+ * @returns {Promise<LockLeaseProbe>}
+ */
 const probeLockLease = (socketPath) =>
   new Promise((resolve) => {
     const socket = createConnection(socketPath);
-    const done = (alive) => {
+    const done = (/** @type {LockLeaseProbe} */ outcome) => {
       socket.removeAllListeners();
       try {
         socket.destroy();
       } catch {
         // Already closed.
       }
-      resolve(alive);
+      resolve(outcome);
     };
     socket.setTimeout(100);
-    socket.once("connect", () => done(true));
-    socket.once("error", () => done(false));
-    socket.once("timeout", () => done(false));
+    socket.once("connect", () => done("alive"));
+    socket.once("error", (cause) => {
+      const code =
+        cause !== null && typeof cause === "object" && "code" in cause
+          ? cause.code
+          : undefined;
+      done(
+        typeof code === "string" && CONFIRMED_ABSENT_LEASE_CODES.has(code)
+          ? "stopped"
+          : "unknown",
+      );
+    });
+    socket.once("timeout", () => done("unknown"));
   });
 
 /**
- * True only while the recorded lock holder still serves its live lease.
+ * Aggregate lease probes for this lock. Alive if any path is alive; stopped
+ * only when every candidate is confirmed absent; otherwise unknown.
  * Try each POSIX candidate so a holder that fell back to `/tmp` stays visible.
+ * @param {string} lockPath
+ * @returns {Promise<LockLeaseProbe>}
  */
-const lockOwnerAlive = async (lockPath) => {
+const probeLockOwner = async (lockPath) => {
   if (process.platform === "win32")
     return probeLockLease(leaseSocketPath(lockPath));
+  /** @type {LockLeaseProbe} */
+  let outcome = "stopped";
   for (const socketPath of posixLeaseSocketPaths(lockPath)) {
-    if (await probeLockLease(socketPath)) return true;
+    const probed = await probeLockLease(socketPath);
+    if (probed === "alive") return "alive";
+    if (probed === "unknown") outcome = "unknown";
   }
-  return false;
+  return outcome;
 };
 
 /**
@@ -892,16 +923,19 @@ const tryAcquireInstallLock = async (lockPath) => {
     if (!isPathExistsError(cause)) throw cause;
   }
 
-  let ownerAlive = false;
+  /** @type {LockLeaseProbe} */
+  let owner = "stopped";
   try {
     ensureVerifiedInstallLock(lockPath);
-    ownerAlive = await lockOwnerAlive(lockPath);
+    owner = await probeLockOwner(lockPath);
   } catch (cause) {
     if (cause instanceof Error && cause.message.includes("executable cache"))
       throw cause;
-    // Missing or refused lease is not proof of abandonment; grace decides.
+    // Unverified privacy is not proof the holder stopped; grace decides.
   }
-  if (ownerAlive) return { acquired: false };
+  // Alive or unresolved ownership must leave the lock untouched. Only a
+  // confirmed-absent lease may continue to the grace/recovery path.
+  if (owner !== "stopped") return { acquired: false };
   // Fresh lock without a listening lease: the claimant may still be mid-bind
   // after mkdirSync and before the lease starts listening. Ownership of the
   // lock directory is not readiness of the lease; treat that window as pending.
@@ -933,7 +967,8 @@ const tryAcquireInstallLock = async (lockPath) => {
       if (!isPathExistsError(cause)) throw cause;
     }
 
-    if (await lockOwnerAlive(lockPath)) return { acquired: false };
+    if ((await probeLockOwner(lockPath)) !== "stopped")
+      return { acquired: false };
     // A failed install may release the old lock after the outer age check, and
     // a third client can claim the pathname before this recheck. The fresh
     // claimant has not bound its lease yet, so ownership of the lock directory
@@ -1026,7 +1061,9 @@ const retryRetainedStagingCleanup = async (hostIdentity) => {
         // Unix socket leases can only be observed on the host that bound them.
         if (ownerHost !== hostIdentity) continue;
         const lock = `${staging.slice(0, staging.lastIndexOf(".staging-"))}.lock`;
-        if (await lockOwnerAlive(lock)) continue;
+        // Only confirmed-absent leases permit retained-staging removal.
+        // Timeouts and other probe failures leave the working tree untouched.
+        if ((await probeLockOwner(lock)) !== "stopped") continue;
       }
     } catch {
       continue;

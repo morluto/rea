@@ -2648,7 +2648,7 @@ writeFileSync(entry, "process.stdout.write('after-fresh-claim'); process.exit(0)
 
   // Widen only the inner recovery recheck window so the plant can land after
   // claimInstallLock fails and before the grace/delete decision. Production
-  // lockOwnerAlive is unchanged; this copy still runs the real grace check.
+  // probeLockOwner is unchanged; this copy still runs the real grace check.
   // Keep the fixture beside the real launcher so ./lib/npm-invocation.mjs resolves.
   const fixtureLauncher = join(
     dirname(launcher),
@@ -2656,8 +2656,8 @@ writeFileSync(entry, "process.stdout.write('after-fresh-claim'); process.exit(0)
   );
   const launcherSource = await readFile(launcher, "utf8");
   const delayedAlive = launcherSource.replace(
-    "const lockOwnerAlive = async (lockPath) => {",
-    "const lockOwnerAlive = async (lockPath) => {\n  await new Promise((r) => setTimeout(r, 200));",
+    "const probeLockOwner = async (lockPath) => {",
+    "const probeLockOwner = async (lockPath) => {\n  await new Promise((r) => setTimeout(r, 200));",
   );
   expect(delayedAlive).not.toBe(launcherSource);
   await writeFile(fixtureLauncher, delayedAlive, { mode: 0o600 });
@@ -2745,6 +2745,263 @@ writeFileSync(entry, "process.stdout.write('after-fresh-claim'); process.exit(0)
   expect(await readFile(counterPath, "utf8")).toBe("1");
   await access(join(prefix, READY_MARKER));
 });
+
+it("leaves a past-grace install lock untouched when the lease probe is unresolved", async () => {
+  // Timeouts and non-absent errors must not count as a stopped owner. A fixture
+  // probe that stays unknown past grace must leave the lock and skip install.
+  const version = "6.8.0-published-probe-unknown-lock";
+  const temp = await createLauncherTemp();
+  const prefix = installPrefix(version, temp.temporaryRoot);
+  const lockPath = lockPathFor(version, temp.temporaryRoot);
+  await rm(prefix, { recursive: true, force: true });
+  await rm(lockPath, { recursive: true, force: true });
+  await mkdir(temp.cacheRoot, { recursive: true, mode: 0o700 });
+  if (uid !== undefined)
+    await chmod(temp.cacheRoot, 0o700).catch(() => undefined);
+  await mkdir(lockPath, { mode: 0o700 });
+  if (uid !== undefined) await chmod(lockPath, 0o700);
+  await writeFile(join(lockPath, "pid"), "2147483647\n", { mode: 0o600 });
+  const abandonedAt = new Date(Date.now() - 60_000);
+  await utimes(lockPath, abandonedAt, abandonedAt);
+
+  const workspace = await createTestTempDirectory(
+    "rea-published-probe-unknown-lock-",
+  );
+  const bin = join(workspace, "bin");
+  await mkdir(bin);
+  const npmEntry = join(bin, "npm-cli.cjs");
+  const counterPath = join(workspace, "install-count");
+  await writeFile(counterPath, "0", { mode: 0o600 });
+  await writeFile(
+    npmEntry,
+    `#!/usr/bin/env node
+const { mkdirSync, readFileSync, writeFileSync } = require("node:fs");
+const { dirname, join } = require("node:path");
+const counterPath = ${JSON.stringify(counterPath)};
+writeFileSync(counterPath, String(Number(readFileSync(counterPath, "utf8")) + 1));
+const prefix = process.argv[process.argv.indexOf("--prefix") + 1];
+const entry = join(prefix, "node_modules", "rea-agents", "scripts", "rea.mjs");
+mkdirSync(dirname(entry), { recursive: true, mode: 0o700 });
+writeFileSync(entry, "process.exit(0);", { mode: 0o600 });
+`,
+  );
+
+  const fixtureLauncher = join(
+    dirname(launcher),
+    `.fixture-probe-unknown-lock-${String(process.pid)}.mjs`,
+  );
+  const launcherSource = await readFile(launcher, "utf8");
+  const unknownProbe = launcherSource.replace(
+    "const probeLockOwner = async (lockPath) => {",
+    'const probeLockOwner = async (lockPath) => {\n  return "unknown";',
+  );
+  expect(unknownProbe).not.toBe(launcherSource);
+  await writeFile(fixtureLauncher, unknownProbe, { mode: 0o600 });
+  onTestFinished(async () => {
+    await rm(fixtureLauncher, { force: true });
+  });
+
+  const stale = await lstat(lockPath);
+  const child = spawn(process.execPath, [fixtureLauncher, version], {
+    cwd: temp.env.TMPDIR ?? tmpdir(),
+    env: {
+      ...process.env,
+      ...temp.env,
+      PATH: `${bin}${delimiter}${process.env.PATH ?? ""}`,
+      npm_execpath: npmEntry,
+      npm_config_registry: defaultRegistry,
+    },
+    stdio: "pipe",
+  });
+  const closed = new Promise<{
+    code: number | null;
+    signal: NodeJS.Signals | null;
+  }>((resolve, reject) => {
+    child.once("error", reject);
+    child.once("close", (code, signal) => resolve({ code, signal }));
+  });
+  onTestFinished(async () => {
+    if (child.exitCode === null && child.signalCode === null) {
+      try {
+        if (child.stdin !== null && !child.stdin.destroyed) child.stdin.end();
+      } catch {
+        // Already closed.
+      }
+      if (await waitForClosed(closed, LAUNCHER_TEARDOWN_GRACE_MS)) return;
+      try {
+        child.kill("SIGTERM");
+      } catch {
+        // Already exited.
+      }
+      if (await waitForClosed(closed, LAUNCHER_TEARDOWN_GRACE_MS)) return;
+      forceStopLauncherTree(child);
+    }
+    await closed.catch(() => undefined);
+  });
+
+  await new Promise((resolve) => setTimeout(resolve, 250));
+  expect(child.exitCode).toBeNull();
+  expect(await readFile(counterPath, "utf8")).toBe("0");
+  expect((await lstat(lockPath)).ino).toBe(stale.ino);
+  expect(await readFile(join(lockPath, "pid"), "utf8")).toBe("2147483647\n");
+  child.kill("SIGTERM");
+  await closed;
+});
+
+it("leaves installer-retained staging untouched when the lease probe is unresolved", async () => {
+  // Retained staging with an installer marker must survive unknown probes so a
+  // transient EMFILE/timeout cannot delete a live installer's working tree.
+  // Ready cache lets the launcher finish without lock recovery after cleanup.
+  const version = "6.8.0-published-probe-unknown-staging";
+  const temp = await createLauncherTemp();
+  await seedPublishedRuntime(
+    version,
+    "process.stdout.write('kept-staging'); process.exit(0);",
+    temp.temporaryRoot,
+  );
+  const staging = join(temp.cacheRoot, `${installKeyFor(version)}.staging-77`);
+  const lockPath = lockPathFor(version, temp.temporaryRoot);
+  await mkdir(staging, { recursive: true, mode: 0o700 });
+  await writeFile(join(staging, "leftover.txt"), "live-work", { mode: 0o600 });
+  await writeFile(
+    join(staging, CLEANUP_OWNER),
+    `999999\n${staging}\ninstaller\n${hostInstallIdentityFor()}\n`,
+    { mode: 0o600 },
+  );
+  await mkdir(lockPath, { mode: 0o700 });
+  if (uid !== undefined) await chmod(lockPath, 0o700);
+  await writeFile(join(lockPath, "pid"), "2147483647\n", { mode: 0o600 });
+
+  const fixtureLauncher = join(
+    dirname(launcher),
+    `.fixture-probe-unknown-staging-${String(process.pid)}.mjs`,
+  );
+  const launcherSource = await readFile(launcher, "utf8");
+  const unknownProbe = launcherSource.replace(
+    "const probeLockOwner = async (lockPath) => {",
+    'const probeLockOwner = async (lockPath) => {\n  return "unknown";',
+  );
+  expect(unknownProbe).not.toBe(launcherSource);
+  await writeFile(fixtureLauncher, unknownProbe, { mode: 0o600 });
+  onTestFinished(async () => {
+    await rm(fixtureLauncher, { force: true });
+  });
+
+  const child = spawn(process.execPath, [fixtureLauncher, version], {
+    cwd: temp.env.TMPDIR ?? tmpdir(),
+    env: {
+      ...process.env,
+      ...temp.env,
+      npm_config_registry: defaultRegistry,
+    },
+    stdio: "pipe",
+  });
+  let stdout = "";
+  let stderr = "";
+  child.stdout?.on("data", (bytes: Buffer) => {
+    stdout += bytes.toString();
+  });
+  child.stderr?.on("data", (bytes: Buffer) => {
+    stderr += bytes.toString();
+  });
+  const closed = new Promise<{
+    code: number | null;
+    signal: NodeJS.Signals | null;
+    stdout: string;
+    stderr: string;
+  }>((resolve, reject) => {
+    child.once("error", reject);
+    child.once("close", (code, signal) =>
+      resolve({ code, signal, stdout, stderr }),
+    );
+  });
+  onTestFinished(async () => {
+    if (child.exitCode === null && child.signalCode === null) {
+      try {
+        if (child.stdin !== null && !child.stdin.destroyed) child.stdin.end();
+      } catch {
+        // Already closed.
+      }
+      if (await waitForClosed(closed, LAUNCHER_TEARDOWN_GRACE_MS)) return;
+      try {
+        child.kill("SIGTERM");
+      } catch {
+        // Already exited.
+      }
+      if (await waitForClosed(closed, LAUNCHER_TEARDOWN_GRACE_MS)) return;
+      forceStopLauncherTree(child);
+    }
+    await closed.catch(() => undefined);
+  });
+
+  const result = await closed;
+  expect(result.code, result.stderr).toBe(0);
+  expect(result.stdout).toBe("kept-staging");
+  await access(join(staging, "leftover.txt"));
+  await access(join(staging, CLEANUP_OWNER));
+});
+
+it.skipIf(process.platform === "win32")(
+  "recovers a past-grace lock whose lease socket refuses connections",
+  async () => {
+    // A leftover socket file with no listener is confirmed absent (ECONNREFUSED)
+    // and must still recover after grace, unlike unresolved probe failures.
+    const version = "6.8.0-published-probe-refused-lock";
+    const temp = await createLauncherTemp();
+    const prefix = installPrefix(version, temp.temporaryRoot);
+    const lockPath = lockPathFor(version, temp.temporaryRoot);
+    await rm(prefix, { recursive: true, force: true });
+    await rm(lockPath, { recursive: true, force: true });
+    await mkdir(temp.cacheRoot, { recursive: true, mode: 0o700 });
+    if (uid !== undefined)
+      await chmod(temp.cacheRoot, 0o700).catch(() => undefined);
+    await mkdir(lockPath, { mode: 0o700 });
+    if (uid !== undefined) await chmod(lockPath, 0o700);
+    await writeFile(join(lockPath, "pid"), "2147483647\n", { mode: 0o600 });
+    const abandonedAt = new Date(Date.now() - 60_000);
+    await utimes(lockPath, abandonedAt, abandonedAt);
+
+    const lockKey = createHash("sha256")
+      .update(lockPath)
+      .digest("hex")
+      .slice(0, 32);
+    const leaseDirName = uid === undefined ? "rea-mcp-l" : `rea-mcp-l-${uid}`;
+    for (const root of [
+      join(temp.cacheRoot, leaseDirName),
+      join("/tmp", leaseDirName),
+    ]) {
+      await mkdir(root, { recursive: true, mode: 0o700 });
+      if (uid !== undefined) await chmod(root, 0o700).catch(() => undefined);
+      await writeFile(join(root, `${lockKey}.sock`), "", { mode: 0o600 });
+    }
+
+    const bin = await createTestTempDirectory(
+      "rea-published-probe-refused-npm-",
+    );
+    const npmEntry = join(bin, "npm-cli.cjs");
+    await writeFile(
+      npmEntry,
+      `#!/usr/bin/env node
+const { mkdirSync, writeFileSync } = require("node:fs");
+const { dirname, join } = require("node:path");
+const prefix = process.argv[process.argv.indexOf("--prefix") + 1];
+const entry = join(prefix, "node_modules", "rea-agents", "scripts", "rea.mjs");
+mkdirSync(dirname(entry), { recursive: true, mode: 0o700 });
+writeFileSync(entry, "process.stdout.write('refused-recovered'); process.exit(0);", { mode: 0o600 });
+`,
+    );
+    const { closed } = start([version], {
+      ...process.env,
+      ...temp.env,
+      PATH: `${bin}${delimiter}${process.env.PATH ?? ""}`,
+      npm_execpath: npmEntry,
+    });
+    const result = await closed;
+    expect(result.code, result.stderr).toBe(0);
+    expect(result.stdout).toBe("refused-recovered");
+    await access(join(prefix, READY_MARKER));
+  },
+);
 
 it("serializes stale install-lock recovery so concurrent recoverers share one publication", async () => {
   const version = "6.8.0-published-stale-recovery";
