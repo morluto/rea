@@ -125,18 +125,6 @@ export class HopperRequestQueue {
           ),
         ),
       );
-    if (timeoutMs === 0)
-      return Promise.resolve(
-        err(
-          new HopperTimeoutError(
-            0,
-            method,
-            id,
-            "not_started",
-            hopperOperationStage(method),
-          ),
-        ),
-      );
     return new Promise((resolve) => {
       let entry: QueuedRequest;
       const onAbort =

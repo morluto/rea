@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { HopperProtocolError } from "./HopperErrors.js";
 import { ok } from "../domain/result.js";
+import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import { HopperRequestQueue } from "./HopperRequestQueue.js";
 
 afterEach(() => {
@@ -101,6 +102,15 @@ describe("HopperRequestQueue deadlines", () => {
       code: "cancelled",
       details: { operation: "hopper", cleanup: "pending", outcome: "unknown" },
     });
+    // The projected outcome every CLI and MCP caller reads says so too.
+    const projected = projectAnalysisError(result.error);
+    expect(projected.message).toMatch(
+      /after Hopper received it.*may still apply/u,
+    );
+    expect(projected.message).not.toMatch(/Start it again/u);
+    expect(projected.remediation.action).toMatch(
+      /binary_session\.analysis_activity.*read the current state/u,
+    );
     expect(queue.activity()?.callerState).toBe("cancelled");
     expect(vi.getTimerCount()).toBe(0);
     expect(queue.accept(1, ok("late"))).toBe(true);
@@ -239,6 +249,33 @@ describe("HopperRequestQueue deadline admission and races", () => {
     });
     expect(send).not.toHaveBeenCalled();
     expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("does not fail a request that has not been sent yet", async () => {
+    const send = vi.fn();
+    const queue = new HopperRequestQueue(send);
+    const failedBeforeSend: boolean[] = [];
+    const pending = queue.run(
+      1,
+      "echo",
+      {},
+      {
+        progress: {
+          report: () => {
+            // An unattributed bridge rejection during the "started" report
+            // cannot belong to a request that never reached Hopper.
+            failedBeforeSend.push(
+              queue.failActive(new HopperProtocolError("unattributed")),
+            );
+            return Promise.resolve();
+          },
+        },
+      },
+    );
+    expect(failedBeforeSend).toEqual([false]);
+    expect(send).toHaveBeenCalledOnce();
+    expect(queue.accept(1, ok("sent"))).toBe(true);
+    await expect(pending).resolves.toEqual(ok("sent"));
   });
 });
 

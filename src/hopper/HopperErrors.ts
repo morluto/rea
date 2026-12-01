@@ -231,11 +231,18 @@ export class HopperCancelledError extends HopperError {
   }
 
   override ownPresentation(): AnalysisErrorOwnPresentation {
+    if (!this.requestSent)
+      return {
+        ...HOPPER_CLASSIFICATIONS.cancelled,
+        details: { operation: "hopper", cleanup: "complete" },
+      };
     return {
       ...HOPPER_CLASSIFICATIONS.cancelled,
-      details: this.requestSent
-        ? { operation: "hopper", cleanup: "pending", outcome: "unknown" }
-        : { operation: "hopper", cleanup: "complete" },
+      message:
+        "The operation was cancelled after Hopper received it. Hopper may still apply it.",
+      remediation:
+        "Wait until binary_session.analysis_activity no longer shows the Hopper request, then read the current state before repeating the operation.",
+      details: { operation: "hopper", cleanup: "pending", outcome: "unknown" },
     };
   }
 }
