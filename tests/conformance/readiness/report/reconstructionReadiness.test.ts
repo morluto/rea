@@ -38,7 +38,9 @@ const proofForAnotherObligation = (
   obligationId: string,
   label: string,
 ) => {
-  const evidence = bundle.records.find(({ evidence_id: id }) => id === evidenceId);
+  const evidence = bundle.records.find(
+    ({ evidence_id: id }) => id === evidenceId,
+  );
   if (evidence === undefined) throw new Error("Expected proof Evidence");
   const proof = reconstructionObligationProofSchema.parse(
     evidence.normalized_result,
@@ -135,7 +137,9 @@ describe("readiness obligation ledger integrity", () => {
       ({ evidence_id }) => evidence_id === verifier.result_evidence_id,
     );
     if (previous === undefined) throw new Error("Expected verifier proof");
-    const proof = reconstructionObligationProofSchema.parse(previous.normalized_result);
+    const proof = reconstructionObligationProofSchema.parse(
+      previous.normalized_result,
+    );
     const failing = boundProofEvidence("historical-failing-positive", {
       bindings: proof.bindings.map((proofBinding) => ({
         ...proofBinding,
@@ -164,9 +168,10 @@ describe("readiness obligation ledger integrity", () => {
         verifier: { ...verifier, result_evidence_id: failing.evidence_id },
       },
     };
-    value.obligation_ledger.evidence_links = value.obligation_ledger.evidence_links
-      .map((id) => id === previous.evidence_id ? failing.evidence_id : id)
-      .sort();
+    value.obligation_ledger.evidence_links =
+      value.obligation_ledger.evidence_links
+        .map((id) => (id === previous.evidence_id ? failing.evidence_id : id))
+        .sort();
     value.obligation_ledger.closure_digest =
       reconstructionObligationLedgerClosureDigest(value.obligation_ledger);
     value.closure_history.at(-1)!.ledger_digest =
@@ -195,16 +200,18 @@ describe("readiness obligation ledger integrity", () => {
     );
     const historical = {
       ...ledger,
-      obligations: [{
-        ...obligation,
-        binding: {
-          ...binding,
-          fixtures: binding.fixtures.map((fixture) => ({
-            ...fixture,
-            evidence_ids: [positiveProof.evidence_id],
-          })),
+      obligations: [
+        {
+          ...obligation,
+          binding: {
+            ...binding,
+            fixtures: binding.fixtures.map((fixture) => ({
+              ...fixture,
+              evidence_ids: [positiveProof.evidence_id],
+            })),
+          },
         },
-      }],
+      ],
     };
     const issues = historicalReconstructionProofIssues(
       historical,

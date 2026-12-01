@@ -75,7 +75,11 @@ const CASES = [
 ] as const;
 const POSITIVE_PROOF = createEvidence(
   unknownTarget("derived-from-linked-evidence"),
-  { id: "rea-readiness-positive", name: "Readiness positive proof", version: "1" },
+  {
+    id: "rea-readiness-positive",
+    name: "Readiness positive proof",
+    version: "1",
+  },
   {
     predicateType: "rea.reconstruction-proof",
     operation: "verify_reconstruction_obligations",
