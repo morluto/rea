@@ -218,7 +218,7 @@ describe("agent recovery metadata", () => {
       const projected = projectAnalysisError(error);
       expect(projected).not.toHaveProperty("recovery");
       expect(projected.remediation.action).toMatch(
-        /^Start one with start_frida_session/u,
+        /^Use a session_id that start_frida_session returned/u,
       );
       expect(projected.remediation.action).not.toMatch(/schema|tools\/list/u);
       expect(projected.message).not.toContain("Analysis input is invalid");

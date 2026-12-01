@@ -1,6 +1,13 @@
-import { AnalysisInputError } from "./analysisErrorCore.js";
+import {
+  AnalysisCapabilityUnavailableError,
+  AnalysisInputError,
+} from "./analysisErrorCore.js";
 
-/** A session ID that names no open Frida session owned by this process. */
+/**
+ * A session ID that names no Frida session this server holds. The ID
+ * satisfies the input contract, so the refusal names the lifecycle tools
+ * rather than schema guidance.
+ */
 export const unknownFridaSession = (
   operation: string,
   sessionId: string,
@@ -8,10 +15,10 @@ export const unknownFridaSession = (
   new AnalysisInputError(
     operation,
     {
-      userMessage: `No open Frida session ${sessionId}.`,
-      remediationAction:
-        "Start one with start_frida_session, then use its session_id.",
       conformsToInputContract: true,
+      userMessage: `No Frida session ${sessionId} is held by this REA server.`,
+      remediationAction:
+        "Use a session_id that start_frida_session returned in this server process; close_frida_session releases a session's ID. Call start_frida_session to begin a new session.",
     },
     [
       {
@@ -22,6 +29,22 @@ export const unknownFridaSession = (
     ],
   );
 
+/**
+ * A retained session whose target detached. It accepts no more scripts or
+ * resumes, but still holds captured messages and needs an explicit close.
+ */
+export const detachedFridaSession = (
+  operation: string,
+  sessionId: string,
+  detachReason: string,
+): AnalysisCapabilityUnavailableError => {
+  const reason = `The target of Frida session ${sessionId} detached (${detachReason}); the session accepts no more scripts or resumes.`;
+  return new AnalysisCapabilityUnavailableError("frida", operation, reason, {
+    userMessage: reason,
+    remediationAction: `Call frida_session_status with session_id ${sessionId} to read its remaining messages, then close_frida_session to release it. Call start_frida_session to instrument the target again.`,
+  });
+};
+
 /** A script ID that names no loaded script in the selected session. */
 export const unknownFridaScript = (
   operation: string,
@@ -30,10 +53,10 @@ export const unknownFridaScript = (
   new AnalysisInputError(
     operation,
     {
+      conformsToInputContract: true,
       userMessage: `No loaded Frida script ${scriptId} in this session.`,
       remediationAction:
-        "Call frida_session_status for this session to list its loaded scripts, or load one with load_frida_script.",
-      conformsToInputContract: true,
+        "Use a script_id that load_frida_script returned for this session.",
     },
     [
       {
