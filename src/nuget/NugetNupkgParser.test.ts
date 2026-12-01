@@ -5,6 +5,7 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
   TextReader,
+  Uint8ArrayReader,
   Uint8ArrayWriter,
   ZipReader,
   ZipWriter,
@@ -277,6 +278,31 @@ it("inventories a package whose .nuspec is not well-formed XML", async () => {
   expect(report.identity).toBeNull();
   expect(report.nuspec?.path).toBe("Demo.Package.nuspec");
   expect(report.limitations).toContain(NUPKG_LIMITATIONS.malformedNuspec);
+});
+
+it("counts an unreadable manifest's bytes and keeps its selected path", async () => {
+  const manifest = Uint8Array.of(0xff, 0x41, 0x42);
+  const writer = new ZipWriter(new Uint8ArrayWriter());
+  await writer.add("Demo.Package.nuspec", new Uint8ArrayReader(manifest));
+  const bytes = await writer.close();
+  const report = nugetNupkgSchema.parse(
+    await parseNugetNupkg(bufferByteSource(bytes), artifactOf(bytes), defaults),
+  );
+  expect(report).toMatchObject({
+    identity: null,
+    license: null,
+    repository: null,
+    nuspec: {
+      path: "Demo.Package.nuspec",
+      bytes: manifest.length,
+      source: "root-nuspec",
+    },
+    coverage: { entries: 1, examined_nuspec_bytes: manifest.length },
+  });
+  expect(report.dependency_groups).toEqual([]);
+  expect(report.limitations).toContain(
+    "The selected .nuspec is not valid UTF-8 or BOM-marked UTF-16 XML text.",
+  );
 });
 
 it.each([

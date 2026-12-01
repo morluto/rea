@@ -33,8 +33,10 @@ const OPERATION = "inspect_python_pyc";
 
 /**
  * Recovery for the caller-selected budgets that determine one parser limit.
- * A limit owned by one control reports it as `limit`; a product of several
- * controls names each as a related parameter, since no single range applies.
+ * A limit owned by one control is typed, with the requirement the parser
+ * measured, so the shared refusal owner states whether raising it can help.
+ * A product of several controls names each as a related parameter, since no
+ * single range applies.
  */
 const parserLimitRecovery = (
   input: InspectPythonPycInput,

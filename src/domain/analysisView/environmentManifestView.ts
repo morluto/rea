@@ -1,3 +1,4 @@
+import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
 import type { WebNetworkCaptureRecord } from "../webNetworkCapture.js";
 import { unsupportedTarget } from "../analysisErrorCore.js";
@@ -184,9 +185,7 @@ export const projectEnvironmentManifestView = (
   return ok({
     kind: "environment-manifest" as const,
     view,
-    parent_evidence_id: parent.evidenceId,
-    parent_operation: capture.operation,
-    parent_digest: parent.evidenceId.slice(3),
+    ...viewParentIdentity(parent, capture.operation),
     artifact: { path: capture.artifact.path, sha256: capture.artifact.sha256 },
     ...manifest.value,
   });

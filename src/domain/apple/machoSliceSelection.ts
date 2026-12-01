@@ -129,14 +129,27 @@ const selectionError = (
   failure: MachoSliceSelectionFailure,
   input: SliceSelectionInput,
 ): AnalysisError => {
+  // The selector is well formed; the file's slices decide whether it
+  // matches, so the refusal names the slices instead of the schema.
   if (failure.kind !== "target")
-    return new AnalysisInputError(operation, undefined, [
+    return new AnalysisInputError(
+      operation,
       {
-        path: [input.architectureField],
-        reason: "invalid_value",
-        message: failure.message,
+        userMessage: failure.message,
+        remediationAction:
+          failure.kind === "ambiguous_architecture"
+            ? `Retry with ${input.architectureField} set to one of the architectures this file lists.`
+            : `Retry with ${input.architectureField} naming a slice this file contains, or omit it for a file that is not a universal Mach-O.`,
+        conformsToInputContract: true,
       },
-    ]);
+      [
+        {
+          path: [input.architectureField],
+          reason: "invalid_value",
+          message: failure.message,
+        },
+      ],
+    );
   return new AnalysisTargetFailureError(operation, path, failure.failure);
 };
 

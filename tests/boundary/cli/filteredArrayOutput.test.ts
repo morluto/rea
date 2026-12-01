@@ -64,6 +64,55 @@ const runFilteredCli = async (
   return Buffer.concat(chunks).toString("utf8");
 };
 
+it.each([
+  ["rows[0].name", ["first"]],
+  ["rows[1].name", ["second"]],
+  ["rows[-1].name", ["third"]],
+  ["rows[1,].name", ["second", "third"]],
+  ["rows[-1,].name", ["third"]],
+  ["rows[,2].name", ["first", "second"]],
+  ["rows[].name", ["first", "second", "third"]],
+  ["rows[-4].name", []],
+  ["rows[3].name", []],
+] as const)("selects the requested rows for %s", async (filter, names) => {
+  const value = freezeRecursively({
+    rows: [{ name: "first" }, { name: "second" }, { name: "third" }],
+  });
+  const output = await runFilteredCli(value, "json", filter);
+  expect(JSON.parse(output)).toEqual({ rows: names.map((name) => ({ name })) });
+});
+
+it("keeps index and open-ended selections consistent in JSON Lines", async () => {
+  const value = freezeRecursively({
+    rows: [{ name: "first" }, { name: "second" }, { name: "third" }],
+  });
+  const output = await runFilteredCli(
+    value,
+    "jsonl",
+    "rows[0].name,rows[-1,].name",
+  );
+  const records = output
+    .trimEnd()
+    .split("\n")
+    .map((line) => JSON.parse(line));
+  expect(records.slice(0, -1)).toEqual([{ name: "first" }, { name: "third" }]);
+  expect(records.at(-1)).toMatchObject({
+    $rea: "jsonl/v1",
+    type: "metadata",
+    records: { emitted: 2, source: 3 },
+  });
+});
+
+it("selects indices directly from a root array in source order", async () => {
+  const value = freezeRecursively([
+    { name: "first" },
+    { name: "second" },
+    { name: "third" },
+  ]);
+  const output = await runFilteredCli(value, "json", "[-1].name,[0].name");
+  expect(JSON.parse(output)).toEqual([{ name: "first" }, { name: "third" }]);
+});
+
 it.each(["yaml", "toon", "md"] as const)(
   "emits a selected null as %s",
   async (format) => {

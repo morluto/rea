@@ -1,4 +1,5 @@
 import { vsixPackageSchema } from "../../../src/domain/vsix/vsixPackage.js";
+import { budgetedSummaryOf } from "../../fixtures/mcpClientProjection.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { ZipReader } from "@zip.js/zip.js";
@@ -93,7 +94,7 @@ mcpTest(
         arguments: { path },
       });
       const summary = vsixContract.outputSchema.parse(
-        summarized.structuredContent,
+        budgetedSummaryOf(summarized),
       );
       expect(summary.operation).toBe("inspect_analysis_view");
       const view = summary.normalized_result;
@@ -184,7 +185,7 @@ mcpTest(
         Buffer.byteLength(JSON.stringify(summarized.structuredContent), "utf8"),
       ).toBeLessThan(32 * 1024);
       const summary = vsixContract.outputSchema.parse(
-        summarized.structuredContent,
+        budgetedSummaryOf(summarized),
       );
       expect(summary.operation).toBe("inspect_analysis_view");
       const view = summary.normalized_result;

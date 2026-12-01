@@ -10,6 +10,7 @@ import {
   readStableArtifact,
   translateArtifactFailure,
   type StableArtifactSnapshot,
+  selectedFileRequirement,
 } from "../resources/index.js";
 import {
   classifyProviderFailure,
@@ -41,15 +42,25 @@ import { parseVsixPackage } from "./VsixPackageParser.js";
 
 const OPERATION = "inspect_vsix_package";
 
-/** The refusal options for an exhausted per-call budget. */
+/**
+ * The typed limit of an exhausted per-call budget, so the shared refusal
+ * owner states the recovery. An early-stop read measures only a lower bound
+ * of the requirement, so it is reported as `required_value` for member byte requirements or when even
+ * that bound exceeds the control's maximum: raising the budget cannot help.
+ */
 const budgetRecovery = (
   parameter: VsixPackageBudget,
   selected: number,
-  required?: number,
+  required?: number | bigint,
 ) => ({
   limit: {
     ...vsixPackageBudgetLimit(parameter, selected),
-    ...(required === undefined ? {} : { required_value: required }),
+    ...(typeof required === "number" &&
+    (parameter === "max_manifest_bytes" ||
+      parameter === "max_member_bytes" ||
+      required > VSIX_PACKAGE_BUDGETS[parameter].maximum)
+      ? { required_value: required }
+      : {}),
   },
 });
 
@@ -70,7 +81,10 @@ const vsixFileSizeFailure = (
     {
       ...details,
       retryable: false,
-      ...budgetRecovery("max_file_bytes", input.max_file_bytes),
+      limit: {
+        ...vsixPackageBudgetLimit("max_file_bytes", input.max_file_bytes),
+        ...selectedFileRequirement(cause),
+      },
     },
   );
 
@@ -107,18 +121,14 @@ const vsixParseLimit = (
     {
       path: input.path,
       retryable: false,
-      // A member size is a minimum for this control, even when the read
-      // stopped before the complete expanded size was known.
+      // parseLimitConstraint preserves the measured bound in
+      // details.reported_limits; budgetRecovery decides what it establishes.
       ...(parameter === undefined
         ? {}
         : budgetRecovery(
             parameter,
             cause.failure.limit.maximum,
-            (parameter === "max_manifest_bytes" ||
-              parameter === "max_member_bytes") &&
-              typeof cause.failure.limit.required === "number"
-              ? cause.failure.limit.required
-              : undefined,
+            cause.failure.limit.required,
           )),
     },
   );

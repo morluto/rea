@@ -1,3 +1,4 @@
+import { viewParentIdentity } from "./viewParentIdentity.js";
 import { selectViewRows } from "./selectViewRows.js";
 import type { z } from "zod";
 import {
@@ -305,9 +306,7 @@ export const projectBrowserScenarioView = (
   if (!parsed.ok) return parsed;
   const capture = parsed.value;
   const shared = {
-    parent_evidence_id: parent.evidenceId,
-    parent_operation: OPERATION,
-    parent_digest: parent.evidenceId.slice(3),
+    ...viewParentIdentity(parent, OPERATION),
     artifact: null,
     limitations: [...parent.limitations],
     unknowns: [

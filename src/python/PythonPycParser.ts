@@ -1131,8 +1131,10 @@ class PycMarshalReader extends MarshalReader<MarshalValue> {
         if (mode === "hash") return value.value ? "i1" : "i0";
         return value.value ? "B1" : "B0";
       case "int":
+        // A bit count bounds the decimal key only approximately, so it is
+        // not reported as a byte requirement.
         if (value.bits > this.input.max_string_bytes * 3)
-          this.#keyTooLarge(value.bits);
+          this.#keyTooLarge(value.bits, false);
         return this.#boundedJoin("i", [value.value.toString()], "");
       case "float":
         if (Number.isNaN(value.value)) return this.#identity(value);
@@ -1426,11 +1428,14 @@ class PycMarshalReader extends MarshalReader<MarshalValue> {
     this.work.keyBytes += size;
   }
 
-  #keyTooLarge(size: number): never {
+  #keyTooLarge(size: number, measuredBytes = true): never {
     throw pythonPycLimit(
       "max_string_bytes",
       this.input.max_string_bytes,
-      `Marshal key of ${size} bytes exceeds max_string_bytes ${this.input.max_string_bytes}.`,
+      measuredBytes
+        ? `Marshal key of ${size} bytes exceeds max_string_bytes ${this.input.max_string_bytes}.`
+        : `Marshal integer key of ${size} bits exceeds max_string_bytes ${this.input.max_string_bytes}.`,
+      measuredBytes ? size : undefined,
     );
   }
 

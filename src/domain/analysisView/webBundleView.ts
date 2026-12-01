@@ -1,3 +1,4 @@
+import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
 import { boundedList } from "../boundedList.js";
 import type { AnalysisError } from "../analysisErrorBase.js";
@@ -181,9 +182,7 @@ export const projectWebBundleView = (
   ];
 
   const shared = {
-    parent_evidence_id: parent.evidenceId,
-    parent_operation: "analyze_web_bundle" as const,
-    parent_digest: parent.evidenceId.slice(3),
+    ...viewParentIdentity(parent, "analyze_web_bundle"),
     artifact: parent.artifact ?? null,
     target_url: report.capture.target_url,
     target_origin: report.capture.target_origin,
