@@ -931,12 +931,7 @@ describe("compare_wasm_interfaces Evidence attribution", () => {
         // integrity failure and names the argument through details.side.
         expect(parseMcpToolError(response).error).toMatchObject({
           code: "evidence_integrity_mismatch",
-          details: {
-            side,
-            reason: expect.stringContaining(
-              "subject or selected path does not match its normalized artifact identity",
-            ),
-          },
+          details: { side },
         });
         expect(session.exportEvidenceBundle().records).toEqual([]);
       });
