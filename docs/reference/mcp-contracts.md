@@ -29,6 +29,19 @@ can be passed directly to `compare_functions`, and `inspect_artifact` Evidence
 to `compare_artifacts`. Use `get_evidence_bundle` when the task needs broader
 retained session history or an explicit bundle for transfer.
 
+Every successful result an REA tool returns puts all of its facts in
+`structuredContent`, and its first text block is the serialization of that
+same value, so an agent receives them whether its client forwards structured
+content or only text. Failures omit `structuredContent` and carry their facts
+in text (see
+[error recovery and deadline ownership](#error-recovery-and-deadline-ownership)),
+and a forwarded provider tool can append upstream content after REA's value.
+When a tool
+whose `detail` was omitted produces Evidence over the agent result budget, that
+value is `{"summary": …, "delivery": …}`: the retained summary record and the
+facts that say it is a summary and how to page the complete record. See
+[agent result budget](limits-and-recovery.md#agent-result-budget).
+
 `compare_artifacts` does not need that Evidence sent back. Name each side once
 with a source that `inspect_analysis_view` also accepts:
 `{"kind": "retained-evidence", "evidence_id": "<id>"}` for a record retained in
@@ -259,8 +272,12 @@ complete catalog or caller arguments.
 [retained cleanup](#retained-cleanup-retry).
 Failures omit `structuredContent`, since each advertised `outputSchema`
 describes successful results. Successful replies retain their schema-validated
-structured data and matching text projection. Oversized errors are retained
-as Evidence before delivery of a bounded diagnostic with an export reference;
+structured data and matching text projection. An error larger than the
+agent result budget is retained as `mcp_tool_error` Evidence and delivered as
+a bounded summary whose `details.failure_delivery` names the call that pages
+it; see [agent result budget](limits-and-recovery.md#agent-result-budget). An error that still
+exceeds the response budget, because it was not budgeted, is retained as
+Evidence before delivery of a bounded diagnostic with an export reference;
 if retention is unavailable or fails, the diagnostic reports that reason.
 
 SDK-generated input validation failures are normalized into the same canonical
@@ -585,7 +602,10 @@ the same filters and offset and a smaller limit; export if one head still cannot
 fit. When the recovery starts with one MCP operation,
 `details.reported_limits.next_operation` names it: `export_evidence_bundle` for
 a committed unknown or a one-row page, `list_unknowns` for a page that a smaller
-limit can split. It is absent when the recovery is complete CLI JSON output.
+limit can split. Any other completed result that exceeds the response budget
+names `next_operation` when its producer declared a next call. Otherwise the
+recovery names the `rea` CLI command only when the tool has one and reads no
+session state, and a call that may have changed state says not to repeat it.
 
 To find missing sources before a downstream analysis refuses them, read
 `missing_direct_links` from the summary, or call `get_evidence_bundle` with

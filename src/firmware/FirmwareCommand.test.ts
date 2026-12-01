@@ -676,6 +676,29 @@ const signalTestGroupKill = (groupId: number): void => {
 
 // The injected launcher runs real owned Node processes on every POSIX host;
 // Linux firmware binaries and prlimit are deliberately outside this lifecycle seam.
+test("refuses an unsupported host before reading the engine configuration", async () => {
+  const refusal: unknown = await resolveFirmwareCommand(
+    { REA_BINWALK_COMMAND: "/opt/binwalk" },
+    "binwalk",
+    "inspect_firmware_regions",
+    new FirmwareFileAccess(),
+    "darwin",
+  ).catch((cause: unknown) => cause);
+
+  if (!(refusal instanceof AnalysisCapabilityUnavailableError))
+    throw new Error("Expected a capability refusal");
+  // The remediation names the host, not the variable that is already set.
+  expect(projectAnalysisError(refusal)).toMatchObject({
+    code: "capability_unavailable",
+    message:
+      "This firmware integration runs only on Linux; this host is darwin.",
+    remediation: {
+      action:
+        "Run inspect_firmware_regions on a Linux host with REA_BINWALK_COMMAND set; no setting enables it on this host.",
+    },
+  });
+});
+
 test.skipIf(process.platform === "win32").each([
   {
     overflow: false,
