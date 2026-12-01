@@ -561,6 +561,41 @@ describe("doctor", () => {
       detail: "win32 arm64",
     });
   });
+
+  it.each([
+    [
+      undefined,
+      "Hopper does not run on Windows, so setup cannot install it. For native analysis, set GHIDRA_INSTALL_DIR to your Ghidra folder or set up IDA, then run rea doctor again.",
+    ],
+    [
+      "C:\\tools\\Hopper.exe",
+      "Hopper does not run on Windows, so setup cannot install it. Remove HOPPER_LAUNCHER_PATH. For native analysis, set GHIDRA_INSTALL_DIR to your Ghidra folder or set up IDA, then run rea doctor again.",
+    ],
+  ])(
+    "names the providers Windows can run instead of Hopper setup (launcher %s)",
+    async (configuredHopperPath, remediation) => {
+      const result = await runDoctor(
+        undefined,
+        host({
+          platform: "win32",
+          architecture: "x64",
+          ...(configuredHopperPath === undefined
+            ? {}
+            : { configuredHopperPath }),
+          macosVersion: () => Promise.resolve(undefined),
+          // Even an executable launcher cannot run: the provider refuses win32.
+          executable: () => Promise.resolve(true),
+        }),
+      );
+      expect(result.checks.find(({ name }) => name === "hopper")).toEqual({
+        name: "hopper",
+        ok: false,
+        classification: "unsupported_host",
+        detail: configuredHopperPath ?? "win32",
+        remediation,
+      });
+    },
+  );
   it("detects a manual configured Hopper before Homebrew", async () => {
     let brewProbes = 0;
     const result = await runDoctor(
@@ -1386,7 +1421,10 @@ describe("doctor Hopper discovery matches runtime selection", () => {
           result.checks.find(({ name }) => name === "hopper"),
         ).toMatchObject({
           ok: false,
-          classification: "missing_analysis_engine",
+          classification:
+            platform === "win32"
+              ? "unsupported_host"
+              : "missing_analysis_engine",
         });
     },
   );

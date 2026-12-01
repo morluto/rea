@@ -9,6 +9,7 @@ import {
 } from "./LinuxHopper.js";
 import { macHopperInstallDisclosure } from "./MacHopper.js";
 import { macHopperUserApplicationPath } from "../hopperPaths/MacHopperPaths.js";
+import { unsupportedHopperHostAdvice } from "../hopperPaths/HopperLauncherDiscovery.js";
 import type {
   ClientConfigurationInspection,
   SetupAction,
@@ -472,10 +473,10 @@ const hopperInstallEligibility = (
           remediation:
             unsupportedLinuxHopperSetupRemediation(linuxDistribution),
         };
+  const advice = unsupportedHopperHostAdvice(platform);
   return {
     supported: false,
-    remediation:
-      "REA supports Hopper on macOS and selected x86_64 Linux distributions.",
+    remediation: `${advice.reason} Run rea setup without --install-hopper. ${advice.alternative}.`,
   };
 };
 
