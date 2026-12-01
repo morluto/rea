@@ -15,6 +15,7 @@ import {
   numberedInOrder,
 } from "./positionalKeys.js";
 import {
+  attributesOf,
   childCandidates,
   condition,
   countUnspelledPairs,
@@ -84,10 +85,8 @@ const candidatesOf = (
   if (!isRecord(member)) return undefined;
   const name = own(member, "name");
   if (typeof name !== "string" || !selectable(name)) return undefined;
-  const attributes = json ? undefined : own(member, "attributes");
-  const usable = (
-    isRecord(attributes) ? Object.entries(attributes) : []
-  ).flatMap(([key, value]) =>
+  const attributes = json ? [] : Object.entries(attributesOf(member));
+  const usable = attributes.flatMap(([key, value]) =>
     typeof value === "string" &&
     attributeName(key) &&
     selectable(value) &&
@@ -241,12 +240,6 @@ const renamed = (newer: JsonValue, older: JsonValue) => {
     JSON.stringify(own(newer, "children")) ===
       JSON.stringify(own(older, "children"))
   );
-};
-
-/** An element's attributes; none for any other value. */
-const attributesOf = (member: JsonValue) => {
-  const attributes = isRecord(member) ? own(member, "attributes") : undefined;
-  return isRecord(attributes) ? attributes : {};
 };
 
 /** One version's members as a pairing reads and fills them. */
