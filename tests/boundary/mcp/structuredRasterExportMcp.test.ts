@@ -67,8 +67,21 @@ mcpTest(
           sentinel: "disabled",
         },
       };
-      expect(validate(input)).toBe(accepted);
+      // Compact discovery may omit nested palette rules. Check acceptance
+      // against the advertised schema, and rejection at the live MCP boundary.
       expect(contract.inputSchema.safeParse(input).success).toBe(accepted);
+      if (accepted) {
+        expect(validate(input)).toBe(true);
+      } else {
+        const response = await client.callTool({
+          name: contract.name,
+          arguments: input,
+        });
+        expect(response.isError).toBe(true);
+        await expect(access(output_directory)).rejects.toMatchObject({
+          code: "ENOENT",
+        });
+      }
     }
     for (const [value, accepted] of [
       [0, false],
