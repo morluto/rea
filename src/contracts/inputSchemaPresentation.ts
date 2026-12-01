@@ -14,6 +14,15 @@ import {
   setOwnSchemaProperty,
 } from "./jsonSchemaKeywords.js";
 
+/**
+ * A fallback description for a property that has none, from its name and its
+ * own schema, or undefined.
+ */
+export type PropertyDescriber = (
+  property: string,
+  schema: Readonly<Record<string, unknown>>,
+) => string | undefined;
+
 const referencedDescription = (
   references: JsonSchemaReferences,
   schema: Readonly<Record<string, unknown>>,
@@ -42,7 +51,7 @@ const describeSchema = (
   schema: unknown,
   references: JsonSchemaReferences,
   inherited: JsonSchemaScope | undefined,
-  describeProperty: (property: string) => string | undefined,
+  describeProperty: PropertyDescriber,
   propertyDescription?: string,
 ): unknown => {
   if (!isObject(schema)) return schema;
@@ -57,7 +66,7 @@ const describeSchema = (
               const description =
                 key === "properties" && isObject(child)
                   ? (referencedDescription(references, child, scope) ??
-                    describeProperty(name))
+                    describeProperty(name, child))
                   : undefined;
               return [
                 name,
@@ -463,7 +472,7 @@ const presentDiscriminatedRoot = (
  */
 export const presentInputJsonSchema = (
   root: Record<string, unknown>,
-  describeProperty: (property: string) => string | undefined,
+  describeProperty: PropertyDescriber,
   annotations: Pick<SchemaAnnotations, "rootDiscriminator"> = {},
 ): Record<string, unknown> => {
   const flattened = presentDiscriminatedRoot(

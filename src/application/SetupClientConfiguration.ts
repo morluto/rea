@@ -62,7 +62,6 @@ import {
   clientRegistrationOwnershipRemediation,
   refreshClientRegistration,
 } from "./ClientRegistration.js";
-import { recommendedMcpToolTimeoutMs } from "../config/mcpStartupPolicy.js";
 
 import { PRODUCT_IDENTITY } from "../identity.js";
 import { currentClientRegistrationCommand } from "./ClientRegistrationIdentity.js";
@@ -88,9 +87,12 @@ import type {
   SetupProviderEnvironment,
 } from "./SetupTypes.js";
 import {
+  clientDeadlines,
   registrationWriteBlocker,
   type SetupClient,
 } from "./SupportedClients.js";
+import { planClientDeadlines } from "./ClientDeadlines.js";
+import type { McpToolTimeoutInputs } from "../config/mcpStartupPolicy.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 import { isRecord } from "../kernel/isRecord.js";
 
@@ -1552,12 +1554,10 @@ const clientConfigurationDesired = async (
       parsed === undefined
         ? new DshCordisDocument("")
         : dshDocument(parsed.document)
-    ).desired(
-      launcher,
-      providerEnvironment,
-      platform,
-      recommendedMcpToolTimeoutMs(validated.value.timeoutInputs),
-    );
+    ).desired(launcher, providerEnvironment, platform, {
+      declared: clientDeadlines(client),
+      inputs: validated.value.timeoutInputs,
+    });
     return desired;
   }
   const validated = await clientRegistrationEnvironmentDetailsWithBudget(
@@ -1565,7 +1565,7 @@ const clientConfigurationDesired = async (
     client,
     providerEnvironment,
     "effective",
-    client.name === "codex" || client.name === "kimi"
+    clientDeadlines(client).length > 0
       ? resolveProviderRequestBudget
       : undefined,
     platform,
@@ -1609,6 +1609,7 @@ const clientConfigurationDesired = async (
     sources,
     effective,
     writeEnvironment,
+    validated.value.timeoutInputs,
     platform,
   );
 };
@@ -1618,7 +1619,8 @@ const clientConfigurationDesired = async (
  * inherited one. When the user entry declares no environment and a lower layer
  * does, setup writes no map unless a setting is requested, and then writes the
  * inherited map with the requested settings applied last. Other settings only a
- * lower layer declares are left to that layer.
+ * lower layer declares are left to that layer, except a deadline whose
+ * effective value falls short: the user entry then carries the raised value.
  */
 const GOOSE_INHERITABLE_SETTINGS: readonly string[] = [
   "name",
@@ -1635,9 +1637,23 @@ const withInheritedGooseSettings = (
   sources: readonly ClientConfigurationSource[],
   effective: ClientConfigurationDocument | undefined,
   providerEnvironment: SetupProviderEnvironment,
+  timeoutInputs: McpToolTimeoutInputs,
   platform: NodeJS.Platform,
 ): Result<Record<string, unknown>, ConfigurationError> => {
   if (format !== "goose") return ok(withoutInherited);
+  const effectiveEntry =
+    effective === undefined
+      ? undefined
+      : effectiveClientServer(effective, PRODUCT_IDENTITY.mcpServerKey);
+  // Deadlines the layered value leaves short; their raise must stay in the
+  // user entry even when a lower layer declares the key.
+  const raised = new Set(
+    planClientDeadlines(
+      clientDeadlines(client),
+      isRecord(effectiveEntry) ? effectiveEntry : {},
+      timeoutInputs,
+    ).flatMap(({ write }) => (write === undefined ? [] : [write.setting.key])),
+  );
   // The layers below the user file, which the user entry overlays field by field.
   const lower = effectiveClientConfiguration(
     sources,
@@ -1677,7 +1693,8 @@ const withInheritedGooseSettings = (
       ([key]) =>
         !GOOSE_INHERITABLE_SETTINGS.includes(key) ||
         userDeclares([key]) ||
-        !declares(lower, [key]),
+        !declares(lower, [key]) ||
+        raised.has(key),
     ),
   );
   const environmentKeys = ["envs", "env"];

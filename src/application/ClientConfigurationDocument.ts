@@ -1212,7 +1212,6 @@ export const clientRegistrationEntry = (
               description: "",
               envs: {},
               enabled: true,
-              timeout: 300,
             }
           : ["opencode", "commandcode", "hermes", "fx", "kilo"].includes(format)
             ? { enabled: true }

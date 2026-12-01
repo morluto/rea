@@ -23,6 +23,7 @@ import {
   AnalysisAccessDeniedError,
   AnalysisArtifactChangedError,
   AnalysisInputError,
+  type AnalysisInputErrorOptions,
   AnalysisTargetFailureError,
   cancelledBy,
   carriedReason,
@@ -149,14 +150,27 @@ export const projectSelectedArtifactFileFailure = (
       ...options,
       cause,
     });
-  if (isSelectedRegularFileError(cause))
-    return new AnalysisInputError(operation, { ...options, cause }, [
+  if (isSelectedRegularFileError(cause)) {
+    // The path is well formed; the host refused it as a regular file.
+    const message = `Selected ${description} could not be read (${String(cause.code)}): ${path}.`;
+    return new AnalysisInputError(
+      operation,
       {
-        path: requestFieldPath(field),
-        reason: "invalid_value",
-        message: `Selected ${description} could not be read (${String(cause.code)}): ${path}.`,
+        ...options,
+        cause,
+        userMessage: message,
+        remediationAction: `Select an existing, readable regular file as ${requestFieldPath(field).join(".")}, then retry.`,
+        conformsToInputContract: true,
       },
-    ]);
+      [
+        {
+          path: requestFieldPath(field),
+          reason: "invalid_value",
+          message,
+        },
+      ],
+    );
+  }
   return undefined;
 };
 
@@ -173,14 +187,26 @@ export const imageFileSizeRemediation = (
 export const regularFileSymlinkRecovery = (resolvedPath: string): string =>
   `Retry with the resolved regular file path ${resolvedPath}. The selected symlink is not admitted; the retry will validate the target again.`;
 
-/** Offer the verified regular-file target after a selected symlink is rejected. */
-export const stableArtifactInputRecovery = (cause: ArtifactReaderFailure) =>
-  cause.reason === "path" && cause.resolvedPath !== undefined
+/**
+ * Input-refusal options for a rejected artifact path. A selected symlink whose
+ * regular-file target was verified conforms to the input contract, so the
+ * refusal names that target; any other rejected path is left to the schema.
+ */
+export const stableArtifactInputOptions = (
+  cause: unknown,
+  options: AnalysisErrorOptions = {},
+): AnalysisInputErrorOptions =>
+  cause instanceof ArtifactReaderFailure &&
+  cause.reason === "path" &&
+  cause.resolvedPath !== undefined
     ? {
-        remediationAction: regularFileSymlinkRecovery(cause.resolvedPath),
+        ...options,
+        cause,
         conformsToInputContract: true,
+        userMessage: cause.message,
+        remediationAction: regularFileSymlinkRecovery(cause.resolvedPath),
       }
-    : {};
+    : { ...options, cause };
 
 /** Report a rejected artifact path with its source-provided recovery. */
 export const stableArtifactInputFailure = (
@@ -191,7 +217,7 @@ export const stableArtifactInputFailure = (
 ): AnalysisInputError =>
   new AnalysisInputError(
     operation,
-    { ...options, cause, ...stableArtifactInputRecovery(cause) },
+    stableArtifactInputOptions(cause, options),
     [
       {
         path: requestFieldPath(field),
