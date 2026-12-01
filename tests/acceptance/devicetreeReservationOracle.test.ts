@@ -8,7 +8,10 @@ import { BINARY_DIAGNOSTICS_TOOL_CONTRACTS } from "../../src/contracts/native/bi
 import { devicetreeFixture } from "../../src/domain/firmware/devicetree.fixture.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { connectLocalToolsMcp } from "../fixtures/localToolsMcp.js";
-import { parseMcpToolError } from "../fixtures/mcpToolError.js";
+import {
+  expectAdapterErrorParity,
+  parseMcpToolError,
+} from "../fixtures/mcpToolError.js";
 import { cliTest } from "../support/cli/cliFixture.js";
 
 const devicetreeContract = (() => {
@@ -135,8 +138,13 @@ cliTest.for([16, 17] as const)(
       if (rejected) {
         expect(result.exitCode).toBe(1);
         expect(result.json).toMatchObject({
-          code: "invalid_request",
+          code: "unsupported_target",
+          category: "unsupported_target",
+          retry_class: "never",
+          retryable: false,
           details: {
+            failure_kind: "malformed",
+            reason: "Overlapping FDT memory reservations",
             partial_observation: {
               kind: "file-snapshot-hash",
               path,
@@ -145,21 +153,11 @@ cliTest.for([16, 17] as const)(
             },
           },
         });
-        expect(response.isError).toBe(true);
-        expect(parseMcpToolError(response)).toMatchObject({
-          error: {
-            code: "invalid_request",
-            category: "invalid_input",
-            details: {
-              partial_observation: {
-                kind: "file-snapshot-hash",
-                path,
-                bytes: bytes.length,
-                sha256,
-              },
-            },
-          },
-        });
+        expectAdapterErrorParity(
+          parseMcpToolError(response).error,
+          result.json,
+          "inspect_devicetree",
+        );
       } else {
         expect(result.exitCode, result.stderr).toBe(0);
         expect(response.isError, JSON.stringify(response)).not.toBe(true);
