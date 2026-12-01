@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { evidenceEffects } from "./toolEffects.js";
 import { address, document } from "./toolContractHelpers.js";
+import { MAX_READ_BYTES_LENGTH } from "../domain/native/nativeByteRead.js";
 import {
   MAX_BYTE_SEARCH_MATCHES,
   bytePatternFields,
@@ -32,7 +33,14 @@ export const HOPPER_MEMORY_TOOL_DEFINITIONS = [
       "Read analyzed bytes from one provider-normalized virtual address. Ghidra reads initialized memory, which can include loader fixups; these bytes can differ from the original file. The hexadecimal payload reports the exact returned length; incomplete reads remain explicit and unsupported provider APIs return typed capability unavailability.",
     inputSchema: z.object({
       address,
-      length: z.int().min(1).default(256),
+      length: z
+        .int()
+        .min(1)
+        .max(MAX_READ_BYTES_LENGTH)
+        .default(256)
+        .describe(
+          "Bytes to read, at most 1048576. Read a longer range as consecutive calls, each starting at the previous address plus its returned_bytes.",
+        ),
       document,
     }),
   },

@@ -1,5 +1,14 @@
 import { z } from "zod";
 
+/**
+ * The most bytes one read_bytes call returns. The bytes travel as hex, so a
+ * full read is about 2 MiB of text, inside the 10 MiB maximum agent result
+ * budget and the MCP SDK's default 10 MiB stdio message buffer, and it bounds
+ * what a provider allocates for one reply. A longer range is read as
+ * consecutive calls.
+ */
+export const MAX_READ_BYTES_LENGTH = 1_048_576;
+
 /** Provider-owned bytes and exact coverage of one requested memory interval. */
 export const nativeByteReadSchema = z
   .object({

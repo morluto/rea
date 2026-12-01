@@ -834,3 +834,44 @@ it("keeps a namespaced entry name that matched by its leaf spelling", async () =
     await harness.close();
   }
 });
+
+it("refuses a read_bytes length over the per-call ceiling before the provider runs", async () => {
+  const reads: unknown[] = [];
+  const harness = await connectGhidraMcp(
+    "ghidra-read-bytes-ceiling",
+    (operation, parameters) => {
+      if (operation === "read_bytes") reads.push(parameters);
+      return Promise.resolve(
+        ok(
+          jsonValueSchema.parse({
+            address: "0x401000",
+            requested_bytes: 1_048_576,
+            returned_bytes: 0,
+            bytes_hex: "",
+            complete: false,
+          }),
+        ),
+      );
+    },
+  );
+  try {
+    const refused = await harness.mcp.callTool({
+      name: "read_bytes",
+      arguments: { address: "0x401000", length: 1_048_577 },
+    });
+    expect(parseMcpToolError(refused).error).toMatchObject({
+      code: "invalid_request",
+      details: { issues: [expect.objectContaining({ path: ["length"] })] },
+    });
+    expect(reads).toEqual([]);
+    // The ceiling itself is admitted and reaches the provider.
+    const atCeiling = await harness.mcp.callTool({
+      name: "read_bytes",
+      arguments: { address: "0x401000", length: 1_048_576 },
+    });
+    expect(atCeiling.isError, JSON.stringify(atCeiling)).not.toBe(true);
+    expect(reads).toHaveLength(1);
+  } finally {
+    await harness.close();
+  }
+});

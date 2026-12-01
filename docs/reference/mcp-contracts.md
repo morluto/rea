@@ -1866,6 +1866,9 @@ the worker does not execute the captured application code.
 than live process memory. Check `returned_bytes` and `complete` before decoding:
 reads stop at unmapped or uninitialized bytes. Missing bytes are unknown; do not
 pad an incomplete read with zeros and treat the result as an observation.
+`length` is at most 1,048,576 bytes per call, so a full read stays about 2 MiB of
+hex inside the maximum agent result budget; read a longer range as consecutive
+calls that start where the previous `returned_bytes` ended.
 
 `list_segments` reports memory-block initialization and address-space facts.
 `address_to_file_offset` maps one address through the provider's source-byte
