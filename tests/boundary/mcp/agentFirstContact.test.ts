@@ -8,7 +8,16 @@ import type { ToolContract } from "../../../src/contracts/toolContractTypes.js";
 import { TOOL_CONTRACTS } from "../../../src/contracts/toolContracts.js";
 import { silentLogger } from "../../../src/logger.js";
 import { createServer } from "../../../src/server/createServer.js";
+import { mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+
+import { createEvidenceBundle } from "../../../src/domain/evidenceBundle.js";
+import {
+  analysisViewCaptureEvidence,
+  analysisViewNativeEvidence,
+} from "../../fixtures/analysisView.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
+import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import {
@@ -38,7 +47,8 @@ type MistakeKind =
   | "nothing_open"
   | "missing_file"
   | "unknown_id"
-  | "stale_revision";
+  | "stale_revision"
+  | "unusable_selection";
 
 interface WrongCall {
   readonly tool: string;
@@ -301,30 +311,7 @@ interface KnownFailure {
   readonly findings: readonly string[];
 }
 
-/** `check tool kind` entries for each tool listed. */
-const entries = (
-  check: Check,
-  kind: MistakeKind,
-  tools: readonly string[],
-): readonly string[] => tools.map((tool) => `${check} ${tool} ${kind}`);
-
-const KNOWN_FAILURES: Readonly<Record<string, KnownFailure>> = {
-  schemaRemediationOnConformingInput: {
-    reason:
-      "#15312 (open: #15331): a missing file that the served schema accepts is presented as a schema mismatch with inspect_input_contract.",
-    findings: [
-      ...entries("schema_remediation", "missing_file", [
-        "inspect_api_contract",
-        "inspect_apk_signature",
-        "inspect_byte_entropy",
-        "inspect_electron_fuses",
-        "inspect_ntfs_journal",
-        "inspect_oci_image_layout",
-        "inspect_playwright_trace",
-      ]),
-    ],
-  },
-};
+const KNOWN_FAILURES: Readonly<Record<string, KnownFailure>> = {};
 
 const knownEntries = Object.values(KNOWN_FAILURES).flatMap(
   ({ findings }) => findings,
@@ -426,6 +413,57 @@ it("marks a stale revision retryable only when a replay can succeed", async () =
   expect(judged?.error.code, JSON.stringify(judged?.error)).toBe(
     "revision_conflict",
   );
+  // The caller must re-read the unknown first, so a replay cannot succeed.
   expect(judged?.error.retryable).toBe(false);
-  expect(judged?.findings).toEqual([]);
+  expect(judged?.findings.map(findingKey)).toEqual([]);
+});
+
+it("names the next step when a schema-valid selection cannot be used", async () => {
+  const root = await createTestTempDirectory("rea-first-contact-selection-");
+  const text = join(root, "notes.txt");
+  await writeFile(text, "not a LabVIEW or Electron artifact");
+  const app = join(root, "Plain.app");
+  await mkdir(join(app, "Contents", "MacOS"), { recursive: true });
+  await writeFile(join(app, "Contents", "MacOS", "Plain"), "#!/bin/sh\n");
+  const bundle = join(root, "bundle.json");
+  const records = [analysisViewNativeEvidence(), analysisViewCaptureEvidence()];
+  await writeFile(bundle, JSON.stringify(createEvidenceBundle(records)));
+  const cases: readonly (readonly [string, JsonRecord, string, RegExp])[] = [
+    [
+      "update_analysis_settings",
+      {
+        ...contracts.get("update_analysis_settings")?.examples[0]?.input,
+        expected_revision: 99,
+      },
+      "invalid_request",
+      /^Call inspect_analysis_settings .* expected_revision 0\.$/u,
+    ],
+    [
+      "inspect_electron_fuses",
+      { path: app },
+      "invalid_request",
+      /^Select an Electron executable, an Electron \.app bundle/u,
+    ],
+    [
+      "inspect_analysis_view",
+      {
+        source: { kind: "evidence-file", path: bundle },
+        view: { kind: "summary" },
+      },
+      "invalid_request",
+      /^Retry with source\.evidence_id set to one of the listed records\.$/u,
+    ],
+    [
+      "inspect_labview_artifact",
+      { path: text },
+      "invalid_request",
+      /^Select a LabVIEW VI, control, library or a PE/u,
+    ],
+  ];
+  for (const [tool, args, code, remediation] of cases) {
+    const judged = await judge({ tool, kind: "unusable_selection", args });
+    expect(judged?.error.code, tool).toBe(code);
+    expect(judged?.error.remediation.action, tool).toMatch(remediation);
+    expect(judged?.findings.map(findingKey), tool).toEqual([]);
+  }
 });
