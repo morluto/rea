@@ -836,6 +836,7 @@ it("keeps a namespaced entry name that matched by its leaf spelling", async () =
 });
 
 it("refuses a read_bytes length over the per-call ceiling before the provider runs", async () => {
+  // Half the 10 MiB maximum agent result budget: two hex characters per byte.
   const reads: unknown[] = [];
   const harness = await connectGhidraMcp(
     "ghidra-read-bytes-ceiling",
@@ -845,7 +846,7 @@ it("refuses a read_bytes length over the per-call ceiling before the provider ru
         ok(
           jsonValueSchema.parse({
             address: "0x401000",
-            requested_bytes: 1_048_576,
+            requested_bytes: 5_242_880,
             returned_bytes: 0,
             bytes_hex: "",
             complete: false,
@@ -857,7 +858,7 @@ it("refuses a read_bytes length over the per-call ceiling before the provider ru
   try {
     const refused = await harness.mcp.callTool({
       name: "read_bytes",
-      arguments: { address: "0x401000", length: 1_048_577 },
+      arguments: { address: "0x401000", length: 5_242_881 },
     });
     expect(parseMcpToolError(refused).error).toMatchObject({
       code: "invalid_request",
@@ -867,7 +868,7 @@ it("refuses a read_bytes length over the per-call ceiling before the provider ru
     // The ceiling itself is admitted and reaches the provider.
     const atCeiling = await harness.mcp.callTool({
       name: "read_bytes",
-      arguments: { address: "0x401000", length: 1_048_576 },
+      arguments: { address: "0x401000", length: 5_242_880 },
     });
     expect(atCeiling.isError, JSON.stringify(atCeiling)).not.toBe(true);
     expect(reads).toHaveLength(1);

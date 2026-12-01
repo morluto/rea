@@ -39,7 +39,7 @@ export const HOPPER_MEMORY_TOOL_DEFINITIONS = [
         .max(MAX_READ_BYTES_LENGTH)
         .default(256)
         .describe(
-          "Bytes to read, at most 1048576. Read a longer range as consecutive calls, each starting at the previous address plus its returned_bytes.",
+          `Bytes to read, at most ${String(MAX_READ_BYTES_LENGTH)}. Read a longer range as consecutive calls, each starting at the previous address plus its returned_bytes.`,
         ),
       document,
     }),

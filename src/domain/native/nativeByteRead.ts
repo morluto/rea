@@ -1,13 +1,15 @@
 import { z } from "zod";
+import { MAXIMUM_AGENT_RESULT_BUDGET_BYTES } from "../analysisResourceLimits.js";
 
 /**
- * The most bytes one read_bytes call returns. The bytes travel as hex, so a
- * full read is about 2 MiB of text, inside the 10 MiB maximum agent result
- * budget and the MCP SDK's default 10 MiB stdio message buffer, and it bounds
- * what a provider allocates for one reply. A longer range is read as
- * consecutive calls.
+ * The most bytes one read_bytes call returns. Each byte travels as at least
+ * two hex characters, and no result can exceed the maximum agent result
+ * budget, so a longer read could never be delivered at any budget. A longer
+ * range is read as consecutive calls.
  */
-export const MAX_READ_BYTES_LENGTH = 1_048_576;
+export const MAX_READ_BYTES_LENGTH = Math.floor(
+  MAXIMUM_AGENT_RESULT_BUDGET_BYTES / 2,
+);
 
 /** Provider-owned bytes and exact coverage of one requested memory interval. */
 export const nativeByteReadSchema = z
