@@ -353,6 +353,7 @@
 * **setup:** give the aliased Hermes fixture entry a tool timeout ([#15416](https://github.com/morluto/rea/issues/15416)) ([3bc9cfc](https://github.com/morluto/rea/commit/3bc9cfc379975796d2e390aee663e1d6bd6c4316))
 * **setup:** remove PATH assumptions from launcher fixtures ([#15282](https://github.com/morluto/rea/issues/15282)) ([b3cf255](https://github.com/morluto/rea/commit/b3cf255894245aea3918f95736764a40b3ec8f29))
 * **setup:** reuse project registration fixtures ([#15476](https://github.com/morluto/rea/issues/15476)) ([93cc3d3](https://github.com/morluto/rea/commit/93cc3d357a07773ab905bdf25145ce2abed04b04))
+* **setup:** reuse Windows npm shim fixtures ([#15587](https://github.com/morluto/rea/issues/15587)) ([5d7a342](https://github.com/morluto/rea/commit/5d7a3422ae6f0b105311fed4eb0b36a3e20fd341))
 * **setup:** share the test-owned home runner ([#15468](https://github.com/morluto/rea/issues/15468)) ([123f357](https://github.com/morluto/rea/commit/123f35749af127b6220fc7d3216df94d497c310f))
 * **setup:** use owned launchers in uninstall fixtures ([#15296](https://github.com/morluto/rea/issues/15296)) ([fcdb137](https://github.com/morluto/rea/commit/fcdb1371205c576b1c0300066a7f44aeb20f7110))
 * **ubi:** share volume table padding fixture ([#15529](https://github.com/morluto/rea/issues/15529)) ([a7000d5](https://github.com/morluto/rea/commit/a7000d50880362d84c32d7f317225046d3a37fd6))
