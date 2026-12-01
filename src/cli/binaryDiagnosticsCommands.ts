@@ -672,6 +672,10 @@ export const registerBinaryDiagnosticsCommands = (
           description:
             "Byte offset of the vector table (4-byte aligned for 32-bit profiles, 2-byte aligned for avr)",
         },
+        avr_slot_bytes: {
+          description:
+            "Explicit AVR vector slot width in bytes (2 or 4) when observed bytes do not disambiguate stride",
+        },
         max_entries: { description: "Maximum vector or trap slots to decode" },
         svd_xml: {
           description: "Optional CMSIS-SVD XML text for external IRQ names",

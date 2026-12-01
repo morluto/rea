@@ -1,5 +1,8 @@
 import { z } from "zod";
-import { firmwareVectorTableSchema } from "../firmware/firmwareVectorTable.js";
+import {
+  firmwareVectorTableSchema,
+  savedFirmwareVectorTableSchema,
+} from "../firmware/firmwareVectorTable.js";
 import { ok } from "../result.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
@@ -114,7 +117,9 @@ export const firmwareVectorTableSummarySchema = z.strictObject({
   ...counts,
 });
 
-const readReport = createAnalysisViewResultReader(firmwareVectorTableSchema);
+const readReport = createAnalysisViewResultReader(
+  savedFirmwareVectorTableSchema,
+);
 
 const primarySlotCount = (
   r: z.output<typeof firmwareVectorTableSchema>,

@@ -15,6 +15,9 @@ export const ARM_AR_EXCEPTION_NAMES: readonly string[] = [
 
 export const ARM_AR_VECTOR_SLOT_COUNT = ARM_AR_EXCEPTION_NAMES.length;
 export const ARM_AR_VBAR_ALIGNMENT_BYTES = 32;
+/** Furthest aligned literal word reachable from FIQ (+0x1c) with +8 PC bias and +0xffc imm12, plus 4-byte word size (0x1024). */
+export const ARM_AR_MAX_SLICE_BYTES =
+  (ARM_AR_VECTOR_SLOT_COUNT - 1) * 4 + 8 + 0xffc + 4;
 
 const signExtend24 = (value: number): number => ((value << 8) >> 8) * 4;
 
@@ -157,7 +160,7 @@ export const decodeArmArVectorSlots = (options: {
       const litWord = readUint32At(tableBytes, poolRel, true);
       const poolHex = hex32(Number(poolAddressBig));
       const litHex = hex32(litWord);
-      if (litWord === 0 || litWord === 0xffff_ffff) {
+      if (litWord === 0xffff_ffff) {
         slots.push({
           slot_index: i,
           file_offset: vectorTableOffset + rel,

@@ -109,6 +109,16 @@ export const inspectFirmwareVectorTableInputSchema = z.strictObject({
     .describe(
       "Byte offset of the vector or trap table inside the file (4-byte aligned for 32-bit architectures, 2-byte aligned for avr). Defaults to 0.",
     ),
+  avr_slot_bytes: z
+    .number()
+    .int()
+    .min(2)
+    .max(4)
+    .multipleOf(2)
+    .optional()
+    .describe(
+      "Optional explicit AVR vector slot width in bytes (2 for <=8 KiB RJMP-only devices, 4 for >8 KiB JMP/RJMP+NOP devices). Applies only when architecture is avr.",
+    ),
   max_entries: parameterBudgetSchema(
     FIRMWARE_VECTOR_TABLE_BUDGETS.max_entries,
   ).describe(
@@ -337,6 +347,41 @@ export const firmwareVectorTableSchema = z.strictObject({
 });
 
 export type FirmwareVectorTable = z.infer<typeof firmwareVectorTableSchema>;
+
+const legacySavedVectorArchitectureSchema = z.enum([
+  ...ARCHITECTURE_VARIANT_NAMES,
+  "riscv",
+]);
+
+const legacyFirmwareVectorTableSchema = firmwareVectorTableSchema
+  .omit({
+    avr_slot_bytes: true,
+    arm_ar_slots: true,
+    recognized_arm_ar_slot_count: true,
+    avr_slots: true,
+    recognized_avr_slot_count: true,
+    m68k_entries: true,
+    active_m68k_entry_count: true,
+  })
+  .extend({
+    architecture: legacySavedVectorArchitectureSchema,
+  })
+  .transform((legacy): FirmwareVectorTable => ({
+    ...legacy,
+    avr_slot_bytes: null,
+    arm_ar_slots: [],
+    recognized_arm_ar_slot_count: 0,
+    avr_slots: [],
+    recognized_avr_slot_count: 0,
+    m68k_entries: [],
+    active_m68k_entry_count: 0,
+  }));
+
+/** Accepts both current reports and pre-expansion ARM M-profile / RISC-V saved Evidence without rewriting authenticated contents. */
+export const savedFirmwareVectorTableSchema = z.union([
+  firmwareVectorTableSchema,
+  legacyFirmwareVectorTableSchema,
+]);
 
 /** Whether a report's stored slot counts match its slots. */
 export const vectorTableCountsMatch = (

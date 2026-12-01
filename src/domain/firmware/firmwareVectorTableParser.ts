@@ -15,7 +15,6 @@ import {
 import {
   AVR_PROGRAM_SPACE_END_BYTES,
   decodeAvrVectorSlots,
-  detectAvrSlotBytes,
 } from "./firmwareAvrVector.js";
 import {
   M68K_MAX_ARCHITECTURAL_VECTORS,
@@ -226,6 +225,7 @@ export interface ParseFirmwareVectorTableOptions {
   readonly architecture: FirmwareVectorArchitecture;
   readonly baseAddressHex: string;
   readonly vectorTableOffset: number;
+  readonly avrSlotBytes?: 2 | 4;
   readonly maxEntries: number;
   readonly tableBytes: Buffer;
   readonly svdSupplied: boolean;
@@ -510,30 +510,39 @@ const buildAvrVectorReport = (
       `AVR vector table byte address ${hex32(vtorUnsigned)} is odd; AVR program flash instructions are 2-byte word aligned.`,
     );
   }
-  const slotBytes = detectAvrSlotBytes(options.tableBytes);
-  const addressableEntries =
-    vtorUnsigned >= AVR_PROGRAM_SPACE_END_BYTES
-      ? 0
-      : Math.floor((AVR_PROGRAM_SPACE_END_BYTES - vtorUnsigned) / slotBytes);
   const decoded = decodeAvrVectorSlots({
     tableBytes: options.tableBytes,
     vectorTableOffset: options.vectorTableOffset,
     baseAddress,
     maxEntries: options.maxEntries,
+    ...(options.avrSlotBytes === undefined
+      ? {}
+      : { explicitSlotBytes: options.avrSlotBytes }),
     svdMap: options.svdMap,
     anomalies,
   });
+  const ambiguousReason = decoded.widthAmbiguous
+    ? "AVR vector slot width (2 vs 4 bytes) is not established by observed bytes past RESET; pass avr_slot_bytes (2 or 4) to decode subsequent interrupt slots."
+    : undefined;
   const coverage = finalizeTableCoverage(
     options,
     decoded.slots.length,
-    addressableEntries,
+    decoded.addressableEntries,
     decoded.consumedBytes,
     limitations,
-    `${String(decoded.slotBytes * 8)}-bit`,
+    decoded.slotBytes === null ? "AVR" : `${String(decoded.slotBytes * 8)}-bit`,
+    ambiguousReason,
   );
-  limitations.push(
-    `AVR vector slot width (${String(decoded.slotBytes)} bytes) is derived from the observed RESET slot instruction; devices lack an in-band vector-count header, so trailing startup code after the last interrupt vector may decode as unrecognized or jump slots unless max_entries bounds the table.`,
-  );
+  if (decoded.slotBytes !== null) {
+    limitations.push(
+      `AVR vector slot width (${String(decoded.slotBytes)} bytes) is ${options.avrSlotBytes !== undefined ? "selected by avr_slot_bytes" : "derived from observed vector instructions"}; devices lack an in-band vector-count header, so trailing startup code after the last interrupt vector may decode as unrecognized or jump slots unless max_entries bounds the table.`,
+    );
+  } else if (
+    ambiguousReason !== undefined &&
+    !limitations.includes(ambiguousReason)
+  ) {
+    limitations.push(ambiguousReason);
+  }
   if (!options.svdSupplied) {
     limitations.push(
       "No svd_xml profile was supplied; AVR interrupt slots after RESET (index >= 1) keep name: null.",
