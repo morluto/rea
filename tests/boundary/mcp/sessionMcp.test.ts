@@ -197,6 +197,46 @@ describe("MCP snapshot lifecycle ordering", () => {
   });
 });
 
+describe("MCP output files never replace the open target", () => {
+  it("refuses overwrite: true when the destination is the open target, for every session writer", async () => {
+    directory = await createTestTempDirectory("rea-mcp-protect-target-");
+    const { mcp, first } = await createSessionMcpHarness(
+      directory,
+      provider,
+      resources,
+    );
+    expect(
+      (await mcp.callTool({ name: "open_binary", arguments: { path: first } }))
+        .isError,
+    ).not.toBe(true);
+    const original = await readFile(first);
+    for (const [name, args] of [
+      ["close_binary", { snapshot_path: first, overwrite: true }],
+      ["reset_investigation", { save_path: first, overwrite: true }],
+      ["export_evidence_bundle", { path: first, overwrite: true }],
+    ] as const) {
+      expect(
+        parseMcpToolError(await mcp.callTool({ name, arguments: args })),
+        name,
+      ).toMatchObject({
+        error: {
+          code: "invalid_request",
+          message: `${first} is the open analysis target; choose another destination.`,
+          remediation: {
+            action: `${first} is the open analysis target; choose another destination.`,
+          },
+          details: { operation: "write", reason: "exists", path: first },
+        },
+      });
+      expect(Buffer.compare(await readFile(first), original), name).toBe(0);
+    }
+    expect(
+      structured(await mcp.callTool({ name: "binary_session", arguments: {} }))
+        .result,
+    ).toMatchObject({ open: true });
+  });
+});
+
 describe("public provider availability", () => {
   it("reports ADB and Apktool host probes in the public session inventory", async () => {
     const closed: string[] = [];
