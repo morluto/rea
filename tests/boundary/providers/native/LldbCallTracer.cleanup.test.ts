@@ -24,6 +24,7 @@ import {
   NativeFixtureRunner,
   nativeMachoTarget,
 } from "../../../fixtures/nativeCommands.js";
+import { expectProcessRunning } from "../../../support/process/observePosixProcess.js";
 
 const request: Parameters<NativeCallTracer["trace"]>[0] = {
   executable: "/fixture/target",
@@ -144,9 +145,9 @@ it.skipIf(process.platform === "win32")(
       await expect(access(root)).resolves.toBeUndefined();
       if (ownedPid === undefined) throw new Error("Expected owned process PID");
       const pid = ownedPid;
-      expect(() => process.kill(pid, 0)).not.toThrow();
+      await expectProcessRunning(pid);
       expect((await client.close()).ok).toBe(false);
-      expect(() => process.kill(pid, 0)).not.toThrow();
+      await expectProcessRunning(pid);
       await expect(access(root)).resolves.toBeUndefined();
       expect((await client.close()).ok).toBe(true);
       expect(() => process.kill(pid, 0)).toThrow();
@@ -202,9 +203,9 @@ it.skipIf(process.platform === "win32")(
       expect(trace.error.cleanupResources).toContain(`native-target:${pid}`);
       const root = runtimeRoot(trace.error);
       await expect(access(root)).resolves.toBeUndefined();
-      expect(() => process.kill(pid, 0)).not.toThrow();
+      await expectProcessRunning(pid);
       expect((await client.close()).ok).toBe(false);
-      expect(() => process.kill(pid, 0)).not.toThrow();
+      await expectProcessRunning(pid);
       await expect(access(root)).resolves.toBeUndefined();
       await stopChild(child);
       expect((await client.close()).ok).toBe(true);
@@ -242,7 +243,7 @@ it.skipIf(process.platform === "win32")(
       expect(trace.error).toBeInstanceOf(ProviderCleanupError);
       if (!(trace.error instanceof ProviderCleanupError)) return;
       expect(trace.error.cleanupResources).toContain("native-target:unknown");
-      expect(() => process.kill(pid, 0)).not.toThrow();
+      await expectProcessRunning(pid);
       const root = runtimeRoot(trace.error);
       await stopChild(child);
       await writeFile(join(root, "pid"), String(pid));

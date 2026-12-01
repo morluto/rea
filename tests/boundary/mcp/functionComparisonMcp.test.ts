@@ -357,10 +357,15 @@ describe("function comparison MCP integration", () => {
       },
     });
     expect(result.isError).not.toBe(true);
-    expect(result.structuredContent).toMatchObject({
-      normalized_result: { status: expect.any(String) },
-      evidence_id: expect.stringMatching(/^ev_[a-f0-9]{64}$/u),
-    });
+    const comparison = parseEvidence(result.structuredContent);
+    // The pair differs only in its pseudocode body ("return 0;" and "return 1;").
+    expect(comparison.normalized_result).toMatchObject({ status: "changed" });
+    expect(comparison.evidence_links).toEqual(
+      expect.arrayContaining([
+        FUNCTION_COMPARISON_EXAMPLE.left.evidence_id,
+        FUNCTION_COMPARISON_EXAMPLE.right.evidence_id,
+      ]),
+    );
     const unknowns = await client.callTool({
       name: "list_unknowns",
       arguments: { domain: "function-comparison" },
@@ -370,6 +375,9 @@ describe("function comparison MCP integration", () => {
         items: [
           expect.objectContaining({
             domain: "function-comparison",
+            supporting_evidence_ids: expect.arrayContaining([
+              comparison.evidence_id,
+            ]),
             recommended_probes: [
               expect.objectContaining({
                 rationale:

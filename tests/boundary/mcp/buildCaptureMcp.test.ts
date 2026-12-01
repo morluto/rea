@@ -20,10 +20,10 @@ import {
 } from "../../fixtures/buildCaptureFakes.js";
 import {
   bundleFolder,
-  callOk,
   expectNoToken,
   startBuildComputer,
 } from "../../fixtures/buildComputerMcp.js";
+import { callOk } from "../../support/mcp/toolResult.js";
 import {
   INVALID_BUILD_SCREENSHOTS,
   VALID_BUILD_SCREENSHOT,
