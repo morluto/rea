@@ -14,6 +14,16 @@ const escapes = new Map([
   ['"', 34],
 ]);
 
+/** Index of the closing quote or line end of the double-quoted field at the start of `input`. */
+const quotedFieldEnd = (input: string): number => {
+  for (let index = 1; index < input.length; index += 1) {
+    const character = input[index];
+    if (character === "\\") index += 1;
+    else if (character === '"' || character === "\n") return index;
+  }
+  return input.length;
+};
+
 const quoted = (input: string): { value: string; end: number } | null => {
   if (input.startsWith("`")) {
     const end = input.indexOf("`", 1);
@@ -22,14 +32,16 @@ const quoted = (input: string): { value: string; end: number } | null => {
       : { value: input.slice(1, end).replace(/\r/g, ""), end: end + 1 };
   }
   if (!input.startsWith('"')) return null;
-  // Decoded bytes are collected per run, so allocation follows the field, not the rest of the line.
-  const output: Buffer[] = [];
+  // Each source UTF-16 unit decodes to at most three bytes, so the field's own
+  // extent bounds the output; the rest of the line does not.
+  const output = Buffer.alloc(quotedFieldEnd(input) * 3);
+  let length = 0;
   for (let index = 1; index < input.length;) {
     const character = input[index];
     if (character === '"') {
       try {
         return {
-          value: utf8.decode(Buffer.concat(output)),
+          value: utf8.decode(output.subarray(0, length)),
           end: index + 1,
         };
       } catch {
@@ -47,14 +59,14 @@ const quoted = (input: string): { value: string; end: number } | null => {
         input[index] !== "\n" &&
         input[index] !== "\\"
       );
-      output.push(Buffer.from(input.slice(start, index), "utf8"));
+      length += output.write(input.slice(start, index), length, "utf8");
       continue;
     }
     const escaped = input[index + 1];
     if (escaped === undefined) return null;
     const simple = escapes.get(escaped);
     if (simple !== undefined) {
-      output.push(Buffer.of(simple));
+      output[length++] = simple;
       index += 2;
       continue;
     }
@@ -65,11 +77,11 @@ const quoted = (input: string): { value: string; end: number } | null => {
       if (encoded.length !== digits || !/^[a-f\d]+$/i.test(encoded))
         return null;
       const point = Number.parseInt(encoded, 16);
-      if (escaped === "x") output.push(Buffer.of(point));
+      if (escaped === "x") output[length++] = point;
       else {
         if (point > 0x10ffff || (point >= 0xd800 && point <= 0xdfff))
           return null;
-        output.push(Buffer.from(String.fromCodePoint(point), "utf8"));
+        length += output.write(String.fromCodePoint(point), length, "utf8");
       }
       index += 2 + digits;
       continue;
@@ -78,7 +90,7 @@ const quoted = (input: string): { value: string; end: number } | null => {
     if (!/^[0-7]{3}$/.test(octal)) return null;
     const byte = Number.parseInt(octal, 8);
     if (byte > 255) return null;
-    output.push(Buffer.of(byte));
+    output[length++] = byte;
     index += 4;
   }
   return null;
