@@ -355,6 +355,14 @@ const compareOccurrences = (
   readonly hasUnknownAsarPacking: boolean;
   readonly hasUnknownFormatDeclaration: boolean;
 } => {
+  const leftEntriesCovered = hasCompleteInventoryCoverage(
+    left,
+    "container-entries",
+  );
+  const rightEntriesCovered = hasCompleteInventoryCoverage(
+    right,
+    "container-entries",
+  );
   const leftNodes = new Map(left.nodes.map((item) => [item.artifact_id, item]));
   const rightNodes = new Map(
     right.nodes.map((item) => [item.artifact_id, item]),
@@ -422,8 +430,12 @@ const compareOccurrences = (
       rootContentIdentityUnknown:
         path === "." &&
         (partialRootDigest || (!comparableRootDigest && !coverage.entries)),
-      rootCovered: coverage.root,
-      entriesCovered: coverage.entries,
+      absenceCovered:
+        path === "."
+          ? coverage.root
+          : leftOccurrence === undefined
+            ? leftEntriesCovered
+            : rightEntriesCovered,
       evidenceLinks,
     });
     if (change !== null) output.push(change);
@@ -456,8 +468,7 @@ interface ClassifyPathInput {
   readonly relations: FactComparison;
   readonly compareRootContentDigest: boolean;
   readonly rootContentIdentityUnknown: boolean;
-  readonly rootCovered: boolean;
-  readonly entriesCovered: boolean;
+  readonly absenceCovered: boolean;
   readonly evidenceLinks: readonly string[];
 }
 
@@ -474,7 +485,7 @@ const classifyPresence = (
   input: ClassifyPathInput,
   base: ReturnType<typeof buildArtifactChangeBase>,
 ): ArtifactChange | null => {
-  const covered = input.path === "." ? input.rootCovered : input.entriesCovered;
+  const covered = input.absenceCovered;
   if (input.leftOccurrence === undefined)
     return {
       ...base,
@@ -557,6 +568,7 @@ const classifyPath = (input: ClassifyPathInput): ArtifactChange | null => {
     declarationUnknown(input.metadata) ||
     occurrence.kindUnknown ||
     occurrence.formatUnknown ||
+    occurrence.executableUnknown ||
     input.relations === "unknown" ||
     differsWithUnknown(input.leftNode?.format, input.rightNode?.format) ||
     differsWithMissing(
@@ -628,6 +640,17 @@ const differsWithMissing = (
   right: string | null | undefined,
 ): boolean => left !== right && (left == null || right == null);
 
+/** Missing permission observations cannot establish an executable-bit change. */
+const compareExecutable = (
+  left: ArtifactOccurrence | undefined,
+  right: ArtifactOccurrence | undefined,
+): FactComparison =>
+  left?.executable == null || right?.executable == null
+    ? "unknown"
+    : left.executable === right.executable
+      ? "unchanged"
+      : "changed";
+
 /** Occurrence facts remain independently comparable when content is unavailable. */
 const occurrenceDifferences = (input: {
   readonly metadata: OccurrenceMetadata;
@@ -657,7 +680,11 @@ const occurrenceDifferences = (input: {
     input.rightOccurrence?.artifact_format,
   ),
   executable:
-    input.leftOccurrence?.executable !== input.rightOccurrence?.executable,
+    compareExecutable(input.leftOccurrence, input.rightOccurrence) ===
+    "changed",
+  executableUnknown:
+    compareExecutable(input.leftOccurrence, input.rightOccurrence) ===
+    "unknown",
   metadata:
     declaredFactChanged(input.metadata) ||
     input.leftOccurrence?.entry_kind !== input.rightOccurrence?.entry_kind,
@@ -795,10 +822,15 @@ const classifyDeclarationRecord = (
   )
     return { handled: false, change: null };
   const dimensions: ArtifactChange["dimensions"] = [];
-  if (input.leftOccurrence.executable !== input.rightOccurrence.executable)
+  if (
+    compareExecutable(input.leftOccurrence, input.rightOccurrence) === "changed"
+  )
     dimensions.push("executable");
   if (declaredFactChanged(input.metadata)) dimensions.push("metadata");
-  const unknown = declarationUnknown(input.metadata);
+  const unknown =
+    declarationUnknown(input.metadata) ||
+    compareExecutable(input.leftOccurrence, input.rightOccurrence) ===
+      "unknown";
   if (dimensions.length === 0)
     return {
       handled: true,
@@ -834,9 +866,13 @@ const classifyLinkTargets = (
   const dimensions: ArtifactChange["dimensions"] = [];
   if (left.link_target.hex !== right.link_target.hex)
     dimensions.push("content");
-  if (left.executable !== right.executable) dimensions.push("executable");
+  if (compareExecutable(left, right) === "changed")
+    dimensions.push("executable");
   if (declaredFactChanged(input.metadata)) dimensions.push("metadata");
-  const unknown = declarationUnknown(input.metadata);
+  const unknown =
+    declarationUnknown(input.metadata) ||
+    compareExecutable(input.leftOccurrence, input.rightOccurrence) ===
+      "unknown";
   if (dimensions.length === 0)
     return {
       handled: true,

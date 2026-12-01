@@ -1,6 +1,7 @@
 import { registerPlaywrightTraceCommand } from "./playwrightTraceCommand.js";
 import { registerOtlpTraceCommand } from "./otlpTraceCommand.js";
 import { registerApiContractCommand } from "./apiContractCommand.js";
+import { registerEvtxArchiveCommand } from "./evtxArchiveCommand.js";
 import { registerNtfsJournalCommand } from "./ntfsJournalCommand.js";
 import type { CliInstance } from "./types.js";
 
@@ -89,6 +90,7 @@ export const registerApplicationCommands = (
     },
   });
   registerApiContractCommand(cli, logger);
+  registerEvtxArchiveCommand(cli, logger);
   registerNtfsJournalCommand(cli, logger);
   registerOtlpTraceCommand(cli, logger);
   registerEvidenceJsonCommand({

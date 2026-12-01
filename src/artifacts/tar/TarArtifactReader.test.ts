@@ -585,6 +585,27 @@ describe("tar header edge cases", () => {
     ]);
   });
 
+  it("reads stored and gzip tar members following a binary extended attribute", async () => {
+    const pax = Buffer.concat([
+      Buffer.from("32 SCHILY.xattr.user.demo="),
+      Buffer.from([0, 0xff, 0x0a, 0x3d, 0x80, 0x0a]),
+      Buffer.from("12 path=abc\n"),
+    ]);
+    const archive = tarFixture([
+      { name: "PaxHeader", type: "x", data: pax },
+      { name: "header-name", data: "one" },
+      { name: "next.txt", data: "two" },
+    ]);
+    for (const bytes of [archive, gzipSync(archive)]) {
+      const result = await read(bytes);
+      expect(result.coverage[0]?.status).toBe("complete");
+      expect([...result.contents]).toEqual([
+        ["abc", "one"],
+        ["next.txt", "two"],
+      ]);
+    }
+  });
+
   it("preserves GNU longlink and PAX binary linkpath target bytes", async () => {
     const long = "dir/".repeat(40) + "file";
     const pax = Buffer.from(
@@ -708,6 +729,92 @@ describe("tar header edge cases", () => {
     } finally {
       await reader.close();
     }
+  });
+
+  it("charges retained pax owner names across members", async () => {
+    const owner = "a".repeat(8_000);
+    const group = "b".repeat(8_000);
+    const archive = Buffer.concat([
+      ...[
+        ["uname", owner],
+        ["gname", group],
+      ].map(([key, value], index) => {
+        const pax = Buffer.from(`8012 ${key}=${value}\n`);
+        return Buffer.concat([
+          tarHeader({ name: "PaxHeader", type: "x" }, pax.length),
+          pax,
+          Buffer.alloc(512 - (pax.length % 512)),
+          tarHeader({ name: `file-${String(index)}` }, 0),
+        ]);
+      }),
+      end,
+    ]);
+    const reader = new TarArtifactReader(
+      await write("pax-owner-budget.tar", archive),
+      undefined,
+      undefined,
+      { ...DEFAULT_TAR_READER_LIMITS, metadata_bytes: 24 * 1024 },
+    );
+    try {
+      await expect(async () => {
+        for await (const entry of reader.entries()) void entry;
+      }).rejects.toMatchObject({
+        reason: "limit",
+        readerLimit: { parameter: "artifact_limits.tar.metadata_bytes" },
+      });
+    } finally {
+      await reader.close();
+    }
+    const accepted = await read(archive);
+    expect(accepted.entries[0]?.formatMetadata).toMatchObject({ uname: owner });
+    expect(accepted.entries[1]?.formatMetadata).toMatchObject({ gname: group });
+    expect(accepted.coverage[0]?.status).toBe("complete");
+  });
+
+  it("keeps inherited owner charges when a global name is replaced", async () => {
+    const owner = "a".repeat(3_000);
+    const replacement = "b".repeat(3_000);
+    const globalOwner = (value: string) => {
+      const pax = Buffer.from(`3012 uname=${value}\n`);
+      return Buffer.concat([
+        tarHeader({ name: "GlobalHead", type: "g" }, pax.length),
+        pax,
+        Buffer.alloc(512 - (pax.length % 512)),
+      ]);
+    };
+    const inventory = async (fourthMember: boolean) => {
+      const archive = Buffer.concat([
+        globalOwner(owner),
+        tarHeader({ name: "first" }, 0),
+        tarHeader({ name: "second" }, 0),
+        globalOwner(replacement),
+        tarHeader({ name: "third" }, 0),
+        ...(fourthMember ? [tarHeader({ name: "fourth" }, 0)] : []),
+        end,
+      ]);
+      const reader = new TarArtifactReader(
+        await write("pax-global-owner-budget.tar", archive),
+        undefined,
+        undefined,
+        { ...DEFAULT_TAR_READER_LIMITS, metadata_bytes: 24 * 1024 },
+      );
+      try {
+        const entries: ArtifactEntry[] = [];
+        for await (const entry of reader.entries()) entries.push(entry);
+        return entries;
+      } finally {
+        await reader.close();
+      }
+    };
+    expect(
+      (await inventory(false)).map(({ formatMetadata }) =>
+        formatMetadata?.kind === "tar-entry" ? formatMetadata.uname : undefined,
+      ),
+    ).toEqual([owner, owner, replacement]);
+    await expect(inventory(true)).rejects.toMatchObject({
+      reason: "limit",
+      readerLimit: { parameter: "artifact_limits.tar.metadata_bytes" },
+    });
   });
 
   it("charges hdrcharset=BINARY warnings to the retained metadata allowance", async () => {

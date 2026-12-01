@@ -376,7 +376,9 @@ export const createJavaScriptSemanticGraphProjection = (
             ]),
         ...(nodeCeilingCoverage === undefined
           ? []
-          : [nodeCeilingCoverage.limitation]),
+          : [
+              `${nodeCeilingCoverage.limitation} A relation requires both endpoints to be retained. The node ceiling can omit endpoints, so an empty relation list leaves relationship coverage unknown. The number of omitted relations is unknown.`,
+            ]),
         "The semantic graph contains static syntax observations and conservative relationship candidates; it does not claim runtime execution.",
         "Local data flow does not claim control-flow-sensitive reaching definitions or arbitrary dynamic property resolution.",
         "Promise ownership covers explicit unshadowed Promise construction, static factories, aggregation, chaining, and await syntax only.",

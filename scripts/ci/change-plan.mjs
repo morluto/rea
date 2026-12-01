@@ -415,6 +415,7 @@ export function planChanges(request, repository) {
     }
   };
   let files = [];
+  let appleFromTestGates = false;
   if (tier === "reused") {
     reasons.push(
       "Recent exact-SHA qualification reused; no fresh provider observation",
@@ -475,6 +476,7 @@ export function planChanges(request, repository) {
         : changedTestMayGateDarwin(repository, head, files);
       if (gated !== undefined) {
         selected.apple = true;
+        appleFromTestGates = true;
         reasons.push(`Changed test may be gated to macOS: ${gated}`);
       }
     }
@@ -528,6 +530,7 @@ export function planChanges(request, repository) {
       )
     ) {
       selected.apple = true;
+      appleFromTestGates = true;
       reasons.push("Every selected test may be gated to macOS");
     }
   }
@@ -542,6 +545,15 @@ export function planChanges(request, repository) {
     files,
     reasons,
     testSelection,
+    // Only refine a text match when the snapshot the build will parse covers
+    // every changed test. Explicit Apple scopes and broad plans keep the lane.
+    confirmAppleTests:
+      appleFromTestGates &&
+      testSelection.mode === "selected" &&
+      files.every(
+        (path) =>
+          !path.endsWith(".test.ts") || testSelection.files.includes(path),
+      ),
     testShards: testShards(tier, testSelection),
     typedLintFiles,
   };

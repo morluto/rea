@@ -3,7 +3,7 @@ import {
   artifactFilePrimaryFacts,
   ArtifactReaderFailure,
   projectStableArtifactFailure,
-  stableArtifactInputRecovery,
+  stableArtifactInputOptions,
   readerIntegrityFailure,
   type ArtifactResourceScope,
   readStableArtifact,
@@ -121,10 +121,12 @@ const readFailurePrimary = (
   if (owned?.reason === "integrity")
     return readerIntegrityFailure(read.operation, read.path, owned);
   if (owned?.reason === "path")
-    return invalidMapping(read, "invalid_value", owned.message, {
-      cause: owned,
-      ...stableArtifactInputRecovery(owned),
-    });
+    return invalidMapping(
+      read,
+      "invalid_value",
+      owned.message,
+      stableArtifactInputOptions(owned),
+    );
   if (primary instanceof Error && "code" in primary) {
     if (primary.code === "EACCES" || primary.code === "EPERM")
       return new AnalysisAccessDeniedError(

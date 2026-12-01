@@ -1,3 +1,5 @@
+import type { ArtifactReaderLimitParameter } from "../artifactReaderLimits.js";
+import type { ArtifactLimitBoundary } from "../artifactOperationError.js";
 import { err, ok, type Result } from "../result.js";
 
 /** A whole-file refusal from a firmware decoder; no partial regions accompany it. */
@@ -13,7 +15,14 @@ export interface RegionDecodeFailure {
     readonly availableBytes: number;
     readonly requiredBytes: number;
   };
-  readonly boundary?: "file-size" | "capacity";
+  readonly boundary?: ArtifactLimitBoundary;
+  /** Exact per-call admission and measured requirement at the decoder boundary. */
+  readonly readerLimit?: {
+    readonly parameter: ArtifactReaderLimitParameter;
+    readonly effective: number;
+    readonly required: number;
+    readonly unit: "bytes" | "count";
+  };
   /**
    * Format-specific ceiling id. The owning reader maps it to a registered
    * fixed allowance. Absent, a limit refusal stays a generic fixed-limit failure.

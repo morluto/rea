@@ -56,6 +56,7 @@ import { createArtifactBinarySession } from "../../../src/composition/artifactSe
 import { observed } from "../../fixtures/analysisExecution.js";
 import { cArchiveExecutable } from "../../../src/artifacts/pyinstaller/CArchive.fixture.js";
 import { compareUnicodeCodePoints } from "../../../src/domain/unicodeCodePointOrder.js";
+import { callOk } from "../../support/mcp/toolResult.js";
 
 it("refuses an artifact parent and summary when its actual inventory source cannot be recorded", async ({
   mcp,
@@ -187,6 +188,7 @@ it.for([
             related_parameters: ["integrity_policy"],
           },
           retryable: false,
+          retry_class: "never",
           remediation: { action: projected.error.message },
         },
       });
@@ -392,10 +394,7 @@ it("records an explicitly continued mismatch, preserves verified siblings, and n
     version: "1",
   });
   try {
-    await client.callTool({
-      name: "open_binary",
-      arguments: { path: archive },
-    });
+    await callOk(client, "open_binary", { path: archive });
     const result = await client.callTool({
       name: "inspect_artifact",
       arguments: {

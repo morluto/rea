@@ -76,9 +76,9 @@ jobs:
       test_shadow_id: ${{ steps.shadow-upload.outputs.artifact-id }}
       qualification_run_id: ${{ steps.qualification.outputs.run_id }}
       code: ${{ steps.plan.outputs.code }}
+      # The build decides whether the Apple consumer needs the cache after npm ci.
       build_cache: >-
         ${{ steps.plan.outputs.runtime == 'true' ||
-           steps.plan.outputs.apple == 'true' ||
            steps.plan.outputs.browser == 'true' ||
            steps.plan.outputs.binary_layout == 'true' ||
            steps.plan.outputs.evm == 'true' ||
@@ -101,6 +101,7 @@ jobs:
       runtime: ${{ steps.plan.outputs.runtime }}
       package: ${{ steps.plan.outputs.package }}
       apple: ${{ steps.plan.outputs.apple }}
+      confirm_apple_tests: ${{ steps.plan.outputs.confirm_apple_tests }}
       fixtures: ${{ steps.plan.outputs.fixtures }}
       readiness: ${{ steps.plan.outputs.readiness }}
       docs: ${{ steps.plan.outputs.docs }}
@@ -509,9 +510,11 @@ jobs:
   build:
     name: Build package
     needs: changes
+    outputs:
+      apple_test_gate: ${{ steps.apple-tests.outputs.apple }}
     # Reusable provider workflows consume this run's portable build artifact,
     # even when a workflow-only edit selects the lane without portable tests.
-    if: needs.changes.outputs.code == 'true' || needs.changes.outputs.build_cache == 'true'
+    if: needs.changes.outputs.code == 'true' || needs.changes.outputs.build_cache == 'true' || needs.changes.outputs.apple == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -527,6 +530,12 @@ jobs:
         id: npm-cache
         uses: ./.github/actions/npm-cache
       - run: npm ci
+      - name: Confirm whether selected tests require macOS
+        id: apple-tests
+        if: needs.changes.outputs.confirm_apple_tests == 'true'
+        env:
+          CI_TEST_SELECTION: ${{ needs.changes.outputs.test_selection }}
+        run: node scripts/ci/darwin-gated-tests.mjs --confirm-selected >> "$GITHUB_OUTPUT"
       - name: Reuse portable build outputs across runs
         uses: ./.github/actions/portable-build-cache
         with:
@@ -602,13 +611,17 @@ jobs:
       # Native package jobs still run their build and prepack checks; Turbo
       # restores matching outputs or rebuilds when their inputs differ.
       - name: Stage current portable build task cache
-        if: needs.changes.outputs.build_cache == 'true'
+        if: >-
+          needs.changes.outputs.build_cache == 'true' ||
+          (needs.changes.outputs.apple == 'true' && steps.apple-tests.outputs.apple != 'false')
         shell: bash
         run: |
           # A new Turbo dry run can evict the entries this build just used.
           node scripts/ci/portable-build-cache.mjs snapshot .cache/ci-build-plan.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: needs.changes.outputs.build_cache == 'true'
+        if: >-
+          needs.changes.outputs.build_cache == 'true' ||
+          (needs.changes.outputs.apple == 'true' && steps.apple-tests.outputs.apple != 'false')
         with:
           name: rea-build-cache
           overwrite: true
@@ -663,7 +676,7 @@ jobs:
 
   test:
     name: Portable tests
-    needs: [changes, test-source, test-shard, test-shard-broad]
+    needs: [changes, build, test-source, test-shard, test-shard-broad]
     if: ${{ !cancelled() && (needs.changes.result != 'success' || (needs.changes.outputs.code == 'true' && needs.changes.outputs.tier != 'warm')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -753,7 +766,7 @@ jobs:
           CI_VERIFY_TEST_INVENTORY: "true"
           CI_COMPARE_TEST_SHADOW: ${{ steps.shadow-download.outcome == 'success' }}
           CI_TEST_SELECTION: ${{ needs.changes.outputs.test_selection }}
-          CI_APPLE_SELECTED: ${{ needs.changes.outputs.apple }}
+          CI_APPLE_SELECTED: ${{ needs.changes.outputs.apple == 'true' && needs.build.outputs.apple_test_gate != 'false' }}
           CI_PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: node scripts/ci/test-report.mjs
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -831,7 +844,7 @@ jobs:
       - name: Compute Windows native cache key
         id: windows-native-key
         env:
-          SOURCE_HASH: ${{ hashFiles('native/windows/**', 'src/domain/windowsNativeArtifact*.ts', 'src/domain/dosMz*.ts', 'src/domain/peCoffHeader*.ts', 'scripts/build-windows-native.mjs', 'scripts/verify-windows-native-artifact.mjs', 'scripts/lib/verifier-source-loader.mjs', 'tests/fixtures/windows-native-inspection-failure.cc', 'tests/fixtures/windows/processBoundary.cc', '.github/actions/windows-cross-compiler/action.yml', '.github/actions/ubuntu-archive/action.yml', '.github/actions/host-apt-packages/action.yml', 'package.json') }}
+          SOURCE_HASH: ${{ hashFiles('native/windows/**', 'src/domain/windowsNativeArtifact*.ts', 'src/domain/dosMz*.ts', 'src/domain/peCoffHeader*.ts', 'src/domain/peOptionalHeader*.ts', 'src/domain/peSectionHeader*.ts', 'scripts/build-windows-native.mjs', 'scripts/verify-windows-native-artifact.mjs', 'scripts/lib/verifier-source-loader.mjs', 'tests/fixtures/windows-native-inspection-failure.cc', 'tests/fixtures/windows/processBoundary.cc', '.github/actions/windows-cross-compiler/action.yml', '.github/actions/ubuntu-archive/action.yml', '.github/actions/host-apt-packages/action.yml', 'package.json') }}
         run: |
           utc_date="$(date -u +%Y-%m-%d)"
           printf 'key=rea-windows-native-v3-%s-%s-%s-%s-%s-%s\n' \
@@ -980,7 +993,7 @@ jobs:
   apple-artifacts:
     name: Real Apple artifact CLI/MCP E2E
     needs: [changes, static, build]
-    if: needs.changes.outputs.apple == 'true'
+    if: needs.changes.outputs.apple == 'true' && needs.build.outputs.apple_test_gate != 'false'
     runs-on: macos-15
     # Passing runs took 10-15 minutes on macOS runners of varying speed before
     # the discovered macOS-gated tests added about 7.5 minutes; a 15-minute
@@ -1173,12 +1186,14 @@ jobs:
           tests/boundary/mcp/advertisedDialect.test.ts
           tests/boundary/mcp/absoluteLocalPathSchema.test.ts
           tests/boundary/mcp/toolSchemaValidity.test.ts
+          tests/boundary/mcp/serverIdentity.test.ts
           tests/boundary/filesystem/safeOutputTree.test.ts
           tests/boundary/filesystem/safeOutputTreePublication.test.ts
           tests/boundary/providers/native/artifactProvider.archiveSafety.test.ts
           tests/boundary/providers/native/artifactProvider.extractionCompleteness.test.ts
           tests/boundary/filesystem/setupUnavailableProvider.test.ts
           tests/boundary/filesystem/windowsNpxRegistration.test.ts
+          tests/boundary/filesystem/clientCmdShimOwnership.test.ts
           tests/boundary/filesystem/claudeDesktopSkillUninstallWindows.test.ts
           tests/boundary/filesystem/clientConfigurationEnvironment.test.ts
           tests/boundary/filesystem/clientConfigurationLayeredEnvironment.test.ts
@@ -1201,6 +1216,8 @@ jobs:
           src/ghidra/GhidraInstallation.test.ts
           tests/boundary/filesystem/ghidraJavaProbe.test.ts
           tests/boundary/providers/ghidra/ghidraTransport.test.ts
+          tests/boundary/providers/ghidra/ghidraClientTransport.test.ts
+          tests/boundary/mcp/ghidraInventoryMcp.test.ts
           tests/boundary/providers/ghidra/ghidraTargetSnapshot.test.ts
           tests/boundary/providers/ghidra/ghidraLauncher.test.ts
           tests/boundary/providers/hopper/hopperClient.cleanupRetry.test.ts
@@ -1211,6 +1228,7 @@ jobs:
           src/process/ProcessOwnership.part2.test.ts
           src/process/ProcessOwnership.part3.test.ts
           src/process/ProcessOwnership.validation.test.ts
+          src/process/WindowsBatchCommand.test.ts
           src/application/Update.test.ts
           tests/process-global/updateMaintenance.test.ts
           tests/process-global/runnerCancellation.test.ts

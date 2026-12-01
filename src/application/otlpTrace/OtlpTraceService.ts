@@ -12,7 +12,7 @@ import {
   artifactReaderTargetFailure,
   projectStableArtifactFailure,
   readStableArtifact,
-  stableArtifactInputRecovery,
+  stableArtifactInputOptions,
   type ArtifactResourceScope,
 } from "../../resources/index.js";
 import type {
@@ -60,25 +60,23 @@ const inputFailure = (
   message: string,
   cause?: unknown,
   details?: AnalysisErrorOptions,
-) =>
-  new AnalysisInputError(
+) => {
+  const selectedFile = isSelectedRegularFileError(cause);
+  return new AnalysisInputError(
     operation,
-    {
-      ...details,
-      cause,
-      ...(isSelectedRegularFileError(cause)
-        ? {
-            conformsToInputContract: true,
-            remediationAction:
-              "Check that the selected path exists and is a readable regular file on the host running REA.",
-          }
-        : {}),
-      ...(cause instanceof ArtifactReaderFailure
-        ? stableArtifactInputRecovery(cause)
-        : {}),
-    },
+    selectedFile
+      ? {
+          ...details,
+          cause,
+          conformsToInputContract: true,
+          userMessage: message,
+          remediationAction:
+            "Check that the selected path exists and is a readable regular file on the host running REA.",
+        }
+      : stableArtifactInputOptions(cause, details),
     [{ path: ["path"], reason: "invalid_format", message }],
   );
+};
 
 /** Check the source number, not only its already-rounded JavaScript value. */
 const isExactIntegerNumber = (value: number, source: unknown): boolean => {

@@ -26,7 +26,8 @@ and an explicit untrusted contradiction. An all-zero MD5 is an unknown claim,
 not a verified digest.
 
 Artifact comparison pairs members by `logical_path`, the stored path without
-`res://`, and compares their bytes and occurrence facts. It does not compare
+`res://` and any redundant leading `/` or `./` segments after it, and compares
+their bytes and occurrence facts. It does not compare
 `godot-pck-entry` metadata. Godot 4.3
 [stores `res://` paths](https://github.com/godotengine/godot/blob/77dcf97d82cbfe4e4615475fa52ca03da645dbd8/editor/export/editor_export_platform.cpp#L228)
 and [keys members by them](https://github.com/godotengine/godot/blob/77dcf97d82cbfe4e4615475fa52ca03da645dbd8/core/io/file_access_pack.cpp#L50-L52).

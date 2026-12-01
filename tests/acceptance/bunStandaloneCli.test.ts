@@ -48,7 +48,7 @@ cliTest(
       expect(result.exitCode).toBe(1);
       expect(result.json).toMatchObject({
         code: moduleCount < 13 ? "partial" : "artifact_operation_failed",
-        retryable: moduleCount < 13,
+        retryable: false,
         details:
           moduleCount < 13
             ? {
@@ -90,7 +90,7 @@ cliTest(
       return result.json;
     };
     expect(await inspect()).toMatchObject({
-      retryable: true,
+      retryable: false,
       details: {
         reason: "limit",
         reader_limit: {
