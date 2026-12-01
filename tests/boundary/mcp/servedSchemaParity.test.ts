@@ -4,6 +4,7 @@ import { expect, it } from "vitest";
 import type { z } from "zod";
 
 import { TOOL_CONTRACTS } from "../../../src/contracts/toolContracts.js";
+import { windowsAbsolutePathPattern } from "../../../src/domain/localPath.js";
 import { canonicalInputSchema } from "../../fixtures/canonicalOutputSchema.js";
 import { resolveReference } from "../../fixtures/mcpAdvertisedSchemaValidity.js";
 import { servedToolCatalog } from "../../fixtures/servedToolCatalog.js";
@@ -627,15 +628,12 @@ const KNOWN_GAPS: Readonly<Record<string, KnownGap>> = {
     reason:
       "#15311: a reduced schema keeps the rules of scalar root properties, but not array rules or a literal that differs between root union branches.",
     findings: [
-      "analyze_javascript_application detail const",
       "analyze_javascript_application source_paths minItems",
       "analyze_javascript_application source_paths.[] minLength",
-      "analyze_web_bundle detail const",
       "capture_browser_scenario actions minItems",
       "export_build_environment tasks maxItems",
       "export_build_environment tasks minItems",
       "extract_artifact occurrence_ids minItems",
-      "inspect_api_contract format const",
     ],
   },
   reducedInput: {
@@ -769,20 +767,7 @@ it("derives violations for root, nested and array path fields", async () => {
  * property found each; the value is one input runtime rejects and the served
  * schema accepts. Endpoint fields are #15319.
  */
-const REFINEMENT_GAPS: Readonly<Record<string, string>> = {
-  // Reduced form; detail literals differ between root union branches (#15311).
-  "analyze_javascript_application detail": "a",
-  "capture_web_screenshot cdp_endpoint": "a",
-  "inspect_electron_page cdp_endpoint": "a",
-  "inspect_web_event_listeners cdp_endpoint": "a",
-  "inspect_web_page cdp_endpoint": "a",
-  "list_browser_targets cdp_endpoint": "a",
-  "list_electron_targets cdp_endpoint": "a",
-  "list_javascript_runtime_targets inspector_endpoint": "a",
-  "observe_javascript_runtime inspector_endpoint": "a",
-  "observe_web_execution cdp_endpoint": "a",
-  "observe_web_session cdp_endpoint": "a",
-};
+const REFINEMENT_GAPS: Readonly<Record<string, string>> = {};
 
 it("keeps the refinement gaps current", async () => {
   const sites = await paritySites();
@@ -873,13 +858,45 @@ it("serves string constraints for generated values", async () => {
         matchesKnownGap(entry, finding) ||
         entry.startsWith(`${finding.tool} ${finding.path} `),
     );
+  // An absolute path is served as the host-independent envelope, so a
+  // Windows-rooted value such as `\\` is accepted wherever REA runs and the
+  // executing host decides.
+  const hostAbsolute = (site: ParitySite, value: string): boolean =>
+    site.mutation.keyword === "pattern" &&
+    typeof site.mutation.schema.pattern === "string" &&
+    site.mutation.schema.pattern.startsWith(
+      windowsAbsolutePathPattern.source,
+    ) &&
+    windowsAbsolutePathPattern.test(value);
   fc.assert(
     fc.property(fc.constantFrom(...sites), stringViolation, (site, value) => {
       const verdict = judge(site, { value });
-      return typeof verdict === "boolean" || known(verdict);
+      return (
+        typeof verdict === "boolean" ||
+        known(verdict) ||
+        hostAbsolute(site, value)
+      );
     }),
     { seed: 15_328, numRuns: 200 },
   );
+});
+
+// The portable pattern grammar is ASCII, so `\S` is served as a class that
+// admits non-ASCII whitespace; the description states the exact pattern.
+it("states a pattern whose served form is wider than the canonical rule", async () => {
+  const tool = (await servedToolCatalog()).find(
+    ({ name }) => name === "search_guidance",
+  );
+  const input = { query: "\u00a0" };
+  expect(
+    new Ajv2020({ strict: false }).compile(tool?.inputSchema ?? {})(input),
+  ).toBe(true);
+  expect(
+    TOOL_CONTRACTS.find(
+      ({ name }) => name === "search_guidance",
+    )?.inputSchema.safeParse(input).success,
+  ).toBe(false);
+  expect(tool?.description).toContain("`query` must match the pattern \\S.");
 });
 
 it("counts guidance only when one sentence labels the field and its rule", () => {
