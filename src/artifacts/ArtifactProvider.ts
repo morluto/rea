@@ -21,6 +21,7 @@ import {
   ArtifactResourceScope,
   withArtifactTargetIdentity,
   translateArtifactFailure,
+  outputDirectoryAdmissionRefusal,
 } from "../resources/index.js";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import { snapshotEnvironment } from "../process/snapshotEnvironment.js";
@@ -479,7 +480,14 @@ class ArtifactClient implements AnalysisClient {
             resourceScope: this.#resourceScope,
           },
           options?.signal,
-        );
+        ).catch((cause: unknown) => {
+          // A refused destination is the caller's output_root, not the archive.
+          throw outputDirectoryAdmissionRefusal(
+            "extract_artifact",
+            "output_root",
+            cause,
+          );
+        });
         return ok(
           createAnalysisExecution(result, ARTIFACT_GRAPH_PROVIDER, {
             rawResult: null,

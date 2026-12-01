@@ -32,11 +32,27 @@ it("refuses an unusable output_root before scanning, without inlining an invento
 
   const refused = await call("extract_artifact", { output_root: existing });
   const { error } = parseMcpToolError(refused);
+  // The caller's output_root is refused, not the archive. The path satisfies
+  // the input schema, so the recovery is the named fix, not the schema.
   expect(error).toMatchObject({
-    code: "artifact_operation_failed",
+    code: "invalid_request",
+    category: "invalid_input",
     message: "Output root already exists",
-    details: { reason: "path" },
+    details: {
+      operation: "extract_artifact",
+      issues: [
+        {
+          path: ["output_root"],
+          reason: "invalid_value",
+          message: "Output root already exists",
+        },
+      ],
+    },
   });
+  expect(error).not.toHaveProperty("recovery");
+  expect(error.remediation.action).toContain(
+    "Choose a different destination path",
+  );
   // The destination is refused before the archive is read, so the refusal
   // carries no inventory of it.
   expect(error.details).not.toHaveProperty("partial_observation");
