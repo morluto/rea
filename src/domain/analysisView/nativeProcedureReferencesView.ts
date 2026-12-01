@@ -1,3 +1,4 @@
+import { viewParentIdentity } from "./viewParentIdentity.js";
 import { analysisViewPageFields } from "./analysisViewPageFields.js";
 import { z } from "zod";
 import { canonicalJson } from "../comparisonSemantics.js";
@@ -125,9 +126,7 @@ export const projectNativeProcedureReferencesView = (
     unresolved_call_count: source.unresolved_calls.length,
   };
   const shared = {
-    parent_evidence_id: parent.evidenceId,
-    parent_operation: "procedure_references" as const,
-    parent_digest: parent.evidenceId.slice(3),
+    ...viewParentIdentity(parent, "procedure_references"),
     artifact: parent.artifact ?? null,
     source_provider: parent.provider ?? null,
     source_analysis_profile_digest: parent.analysisProfile?.digest ?? null,

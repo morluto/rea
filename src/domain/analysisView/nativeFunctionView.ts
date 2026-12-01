@@ -1,3 +1,4 @@
+import { viewParentIdentity } from "./viewParentIdentity.js";
 import {
   invalidAnalysisViewSubject,
   invalidAnalysisView,
@@ -43,9 +44,7 @@ const parentFields = (
       ...api.residual_unknowns,
     );
   return {
-    parent_evidence_id: parent.evidenceId,
-    parent_operation: "analyze_function" as const,
-    parent_digest: parent.evidenceId.slice(3),
+    ...viewParentIdentity(parent, "analyze_function"),
     procedure_address: dossier.procedure.address,
     artifact,
     limitations: uniqueSorted([
