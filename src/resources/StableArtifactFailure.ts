@@ -155,7 +155,11 @@ export const projectSelectedArtifactFileFailure = (
     });
   if (isSelectedRegularFileError(cause)) {
     // The path is well formed; the host refused it as a regular file.
-    const message = `Selected ${description} could not be read (${String(cause.code)}): ${path}.`;
+    // A rejected symlink names itself; other refusals name the errno.
+    const message =
+      cause instanceof RejectedRegularFileSymlink
+        ? cause.message
+        : `Selected ${description} could not be read (${String(cause.code)}): ${path}.`;
     return new AnalysisInputError(
       operation,
       {
