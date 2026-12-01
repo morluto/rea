@@ -7,6 +7,7 @@
 
 ### ⚠ BREAKING CHANGES
 
+* **call-graph:** get_call_graph nodes no longer repeat relationship_coverage limitations, reason or diagnostics in their limitations field. Read relationship_coverage for a node's coverage limits; node limitations now hold only unclassified provider caveats.
 * **views:** inspect_analysis_view on a parent Evidence operation without a projector for the requested view now fails with code invalid_request (category invalid_input, retry_class change_first) and a view.kind issue, instead of unsupported_target with details.failure_kind "unsupported", format "evidence" and related_operations.
 * **deb:** inspect_deb_package with detail omitted now returns its retained summary when complete Evidence exceeds the agent result budget in a session that can page it. Pass detail "complete" (CLI --detail complete) for complete inline delivery.
 * **errors:** target failures no longer include `retry`, and the error schema rejects it. Read `retry_class` instead: `backoff` is `same_call`, `after_change` is `change_first` and `none` is `never`.
@@ -71,6 +72,7 @@
 * **bflt:** retain complete text when data is truncated ([#15160](https://github.com/morluto/rea/issues/15160)) ([309712c](https://github.com/morluto/rea/commit/309712cd0fe07ca0208974bd87a36d19d8b574a2))
 * **binary:** carry the runtime refusal's repair instruction in remediation ([#14123](https://github.com/morluto/rea/issues/14123)) ([a4f584f](https://github.com/morluto/rea/commit/a4f584f4a8ebecb66e883927e4df15a0e911c148))
 * **browser:** redact literal credentials in browser scenarios unless retained ([#15347](https://github.com/morluto/rea/issues/15347)) ([2d17481](https://github.com/morluto/rea/commit/2d1748117e42d9d724cebcf74f9b1d534e76c410))
+* **call-graph:** report each node's coverage limits once, in relationship_coverage ([#15582](https://github.com/morluto/rea/issues/15582)) ([65499cd](https://github.com/morluto/rea/commit/65499cd329586468bc4ef8e9698dcd896551c2bc))
 * **ci:** retry transient release-host failures when fetching pinned fixtures ([#15426](https://github.com/morluto/rea/issues/15426)) ([53e892d](https://github.com/morluto/rea/commit/53e892d43e63dc2866aca55364efcbeb7f559a1b))
 * **ci:** run npm lifecycle hooks in selected host lanes ([#15169](https://github.com/morluto/rea/issues/15169)) ([91380cf](https://github.com/morluto/rea/commit/91380cff6a6ce8b82b042ceb4e5013f3cc87a9d0))
 * **cli:** honor index and open-ended output selectors ([#15417](https://github.com/morluto/rea/issues/15417)) ([dfc9875](https://github.com/morluto/rea/commit/dfc987577ed243c3e8e9f9ef6787077065f6cbd8))
@@ -335,12 +337,14 @@
 * **nds:** share directory-chain fixture ([#15480](https://github.com/morluto/rea/issues/15480)) ([43e69a3](https://github.com/morluto/rea/commit/43e69a39845917381e0b1c36aa3ad12f4d0ad751))
 * **ntfs:** reuse resident attribute fixture ([#15556](https://github.com/morluto/rea/issues/15556)) ([fa1970f](https://github.com/morluto/rea/commit/fa1970fd7883f413cc14970f06443c8c6327e992))
 * **oci:** share descriptor budget refusal assertions ([#15159](https://github.com/morluto/rea/issues/15159)) ([39fa511](https://github.com/morluto/rea/commit/39fa51184d595336dd1e8dcd9e78fd1076dc6565))
+* **plist:** reuse binary object table fixtures ([#15584](https://github.com/morluto/rea/issues/15584)) ([823981d](https://github.com/morluto/rea/commit/823981d1c5c982c02765c23dc93c3301f513bb94))
 * **providers:** assert exact cancellation, cleanup and identity facts ([#15378](https://github.com/morluto/rea/issues/15378)) ([87fca13](https://github.com/morluto/rea/commit/87fca13536fb5191f21c2558c8769f16f0e47b7f))
 * **providers:** assert the specific refusal behind each bare toThrow ([#15528](https://github.com/morluto/rea/issues/15528)) ([9fabd03](https://github.com/morluto/rea/commit/9fabd0323f6b47a89d35eab41e4ddb5f56e68db4))
 * **providers:** name the refusal behind bare toThrow assertions ([#15525](https://github.com/morluto/rea/issues/15525)) ([182cca1](https://github.com/morluto/rea/commit/182cca1cbebf65bbf4814622eab5c67704937816))
 * **providers:** share effect declarations for inert fixtures ([#15204](https://github.com/morluto/rea/issues/15204)) ([4766b20](https://github.com/morluto/rea/commit/4766b20a1ea64bd8bd57f272ece9ab65c3943f16))
 * read project registrations on the host platform and assert every unchanged loader history ([#15520](https://github.com/morluto/rea/issues/15520)) ([38215cd](https://github.com/morluto/rea/commit/38215cdf5b8651fd0ffe87ee859602996ba25b2f))
 * **redaction:** pin overlap, failure, marker-join and header-case redaction ([#15390](https://github.com/morluto/rea/issues/15390)) ([2375aca](https://github.com/morluto/rea/commit/2375aca0aadbcd067f48f6445c3eb4ae8e4367d6))
+* require a matcher for every toThrow assertion ([#15577](https://github.com/morluto/rea/issues/15577)) ([6991e73](https://github.com/morluto/rea/commit/6991e735a27e5c6bcf19483f9968ac2ecd4e308a))
 * **runtime:** assert exact device effects, limitations and cleanup resources ([#15380](https://github.com/morluto/rea/issues/15380)) ([44d3658](https://github.com/morluto/rea/commit/44d3658e4aad9322e5ab592e137cff6c32b8e5e4))
 * **setup:** cover shared Copilot CLI project configuration ([#15275](https://github.com/morluto/rea/issues/15275)) ([a8fa921](https://github.com/morluto/rea/commit/a8fa92107cb6dabe7aa83000d4f812b8ba3f7314))
 * **setup:** declare ownership in Hermes CLI fixtures ([#15277](https://github.com/morluto/rea/issues/15277)) ([ea2db35](https://github.com/morluto/rea/commit/ea2db355a56b3bac8564512bd542df22647f336f))
