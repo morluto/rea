@@ -56,9 +56,15 @@ import {
   HopperReplyContractError,
   hopperBridgeMethod,
   hopperReplyJson,
+  hopperReplySchemas,
   isHopperOperation,
+  parseHopperReply,
   type HopperReplyMethod,
 } from "./HopperReplyContracts.js";
+import {
+  pageNativeByteRead,
+  readBytesPageLength,
+} from "../domain/native/nativeByteRead.js";
 import { hopperMachOImageSchema } from "./HopperMachOImage.js";
 import {
   reconcileHopperCallers,
@@ -476,9 +482,19 @@ export class HopperProvider implements AnalysisProviderCandidate {
                 : options),
               operation,
             };
+            // `read_bytes` pages at the agent result budget: the bridge only
+            // ever sees a page-sized length, never the caller's full request.
+            const wireParameters =
+              operation === "read_bytes" &&
+              typeof parameters.length === "number"
+                ? {
+                    ...parameters,
+                    length: readBytesPageLength(parameters.length),
+                  }
+                : parameters;
             // The client validates each reply against its method contract.
             const call = <M extends HopperReplyMethod>(method: M) =>
-              client.callTool(method, parameters, callOptions);
+              client.callTool(method, wireParameters, callOptions);
             if (operation === "list_names") {
               const names = await call("list_names");
               if (!names.ok) return names;
@@ -579,6 +595,40 @@ export class HopperProvider implements AnalysisProviderCandidate {
                 ? await regexSearch.execute(operation, parameters, options)
                 : await call(hopperBridgeMethod(operation));
             if (!result.ok) return result;
+            if (operation === "read_bytes") {
+              // The bridge only ever sees a page-sized length, so its page is
+              // complete from its view; rewrite it as the caller's page of
+              // the longer read and re-validate before it becomes Evidence.
+              // An unexpected parameter shape skips paging instead of
+              // inventing a continuation.
+              const requestedLength = parameters.length;
+              if (typeof requestedLength === "number") {
+                const page = parseHopperReply(
+                  hopperReplySchemas,
+                  "read_bytes",
+                  hopperReplyJson(result.value),
+                  "read_bytes",
+                );
+                if (!page.ok) return page;
+                const paged = pageNativeByteRead(
+                  { address: page.value.address, length: requestedLength },
+                  page.value,
+                );
+                const revalidated = parseHopperReply(
+                  hopperReplySchemas,
+                  "read_bytes",
+                  hopperReplyJson(paged),
+                  "read_bytes",
+                );
+                if (!revalidated.ok) return revalidated;
+                return ok(
+                  projectExecution(
+                    operation,
+                    hopperReplyJson(revalidated.value),
+                  ),
+                );
+              }
+            }
             return ok(
               projectExecution(operation, hopperReplyJson(result.value)),
             );

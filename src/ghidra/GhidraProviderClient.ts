@@ -88,6 +88,11 @@ import {
   type GhidraFunctionOperation,
 } from "./GhidraFunctionValues.js";
 import {
+  nativeByteReadSchema,
+  pageNativeByteRead,
+  readBytesPageLength,
+} from "../domain/native/nativeByteRead.js";
+import {
   isGhidraInventoryOperation,
   parseGhidraInventoryInput,
   parseGhidraInventoryResult,
@@ -1287,7 +1292,12 @@ export const createGhidraProviderClient = (input: {
       const wireInput =
         operation === "list_procedures" && options?.includeExportBodyMetadata
           ? { ...input.value, export_body_metadata: true }
-          : input.value;
+          : operation === "read_bytes" && typeof input.value.length === "number"
+            ? {
+                ...input.value,
+                length: readBytesPageLength(input.value.length),
+              }
+            : input.value;
       const called = await client.callTool(operation, wireInput, {
         ...operationLimits,
         ...(operation === "procedure_pseudo_code" &&
@@ -1341,6 +1351,26 @@ export const createGhidraProviderClient = (input: {
           );
       if (!result.ok) return result;
       let { value: normalized, ...observation } = result.value;
+      if (operation === "read_bytes") {
+        // The bridge only ever sees a page-sized length, so its page is
+        // complete from its view; rewrite it as the caller's page of the
+        // longer read and re-validate before it becomes Evidence.
+        const requestedLength = input.value.length;
+        const page = nativeByteReadSchema.safeParse(normalized);
+        if (typeof requestedLength === "number" && page.success) {
+          const paged = pageNativeByteRead(
+            { address: page.data.address, length: requestedLength },
+            page.data,
+          );
+          const revalidated = parseGhidraInventoryResult(
+            "read_bytes",
+            ownedJsonValueSchema.parse(paged),
+            null,
+          );
+          if (!revalidated.ok) return revalidated;
+          normalized = revalidated.value.value;
+        }
+      }
       let executionMetadata: GhidraExecutionMetadata = observation;
       const absenceCaveats = isGhidraFunctionOperation(operation)
         ? [

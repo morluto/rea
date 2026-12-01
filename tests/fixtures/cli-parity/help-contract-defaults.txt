@@ -10,7 +10,7 @@ Arguments:
   address  Exact provider memory address
 
 Options:
-  --length <value>                                                                            Requested byte count (default: 256)
+  --length <value>                                                                            Requested byte count; delivered one page of at most 8,192 bytes — repeat from next_cursor for the rest (default: 256)
   --target-format <dos-com|raw-binary|gamecube-dol>                                           Explicit interpretation: dos-com or raw-binary (headerless), or gamecube-dol (GameCube/Wii DOL, never auto-detected); omission preserves header-based detection
   --architecture <6502|8051|x86|x86_64|arm|arm64|m68k>                                        Caller-supplied CPU family; required with --target-format raw-binary, must be omitted with gamecube-dol
   --entry-point <string>                                                                      Caller-supplied code entry address (0xhex), also the load address without --base-address; required with --target-format raw-binary unless --architecture-variant is given, optional with gamecube-dol (must equal the DOL header entry)

@@ -98,6 +98,33 @@ describe("read_bytes contract", () => {
       }).success,
     ).toBe(true);
   });
+
+  it("round-trips a paged read through next_cursor", () => {
+    const contract = OFFICIAL_TOOL_CONTRACTS.find(
+      ({ name }) => name === "read_bytes",
+    );
+    expect(contract).toBeDefined();
+    expect(
+      contract?.outputSchema.shape.normalized_result.safeParse({
+        address: "0x1000",
+        requested_bytes: 20000,
+        returned_bytes: 8192,
+        bytes_hex: "ff".repeat(8192),
+        complete: false,
+        next_cursor: "0x3000",
+      }).success,
+    ).toBe(true);
+    expect(
+      contract?.outputSchema.shape.normalized_result.safeParse({
+        address: "0x1000",
+        requested_bytes: 20000,
+        returned_bytes: 8192,
+        bytes_hex: "ff".repeat(8192),
+        complete: false,
+        next_cursor: "0x1000",
+      }).success,
+    ).toBe(false);
+  });
 });
 
 describe("list_strings contract", () => {

@@ -444,6 +444,11 @@ unbudgeted (complete, as before) rather than falling back to the default,
 and settings inspection reports it. The stdio frame limit,
 `REA_MCP_MAX_RESPONSE_BYTES`, stays a separate transport safety net.
 
+`read_bytes` pages long reads instead of summarizing them: one call delivers
+at most 8,192 bytes, and when `next_cursor` is set the caller repeats the
+call with `address` set to `next_cursor` and `length` set to the bytes still
+wanted until `complete` is true.
+
 When complete Evidence fits, it is delivered inline as before. When it does
 not, the work is never truncated, and it is refused only when even its summary
 does not fit:
