@@ -12,7 +12,11 @@ import {
   AnalysisCleanupLease,
   ArtifactReaderFailure,
 } from "../resources/index.js";
-import { MANAGED_SKILL_FILES, readSkillFile } from "./SetupSkill.js";
+import {
+  MANAGED_SKILL_FILES,
+  readSkillFile,
+  SkillFileTooLargeError,
+} from "./SetupSkill.js";
 import { PRODUCT_IDENTITY } from "../identity.js";
 import {
   MAX_SUBSECTION_POINTERS,
@@ -183,11 +187,17 @@ const readBundle = async (
           kind: "cleanup",
           error: guidanceCleanupFailure(cause, resources, operation),
         }
-      : {
-          kind: "unavailable",
-          message:
-            "Installed REA guidance is missing or unreadable; no complete bundle could be indexed.",
-        };
+      : cause instanceof SkillFileTooLargeError
+        ? {
+            kind: "unavailable",
+            message:
+              "An installed REA guidance file exceeds the 1 MiB per-file allowance; no partial bundle was indexed.",
+          }
+        : {
+            kind: "unavailable",
+            message:
+              "Installed REA guidance is missing or unreadable; no complete bundle could be indexed.",
+          };
   }
   const digest = sha256Hex(
     [...files]
