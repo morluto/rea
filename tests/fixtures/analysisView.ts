@@ -314,6 +314,48 @@ export const environmentManifestCaptureFixture = (
   return capture;
 };
 
+export const environmentStateStartOrderCases = [
+  {
+    spelling: "minute-only offset timestamps",
+    starts: ["2026-10-20T09:00Z", "2026-10-20T09:02Z", "2026-10-20T09:01Z"],
+  },
+  {
+    spelling: "ten-digit fractional timestamps",
+    starts: [
+      "2026-10-20T09:00:00.0000000001Z",
+      "2026-10-20T09:00:00.0000000003Z",
+      "2026-10-20T09:00:00.0000000002Z",
+    ],
+  },
+] as const;
+
+/** Three exchanges whose recorded start order differs from their file order. */
+export const environmentStatePreWriteEntries = (starts: readonly string[]) =>
+  starts.map((startedDateTime, ordinal) => ({
+    startedDateTime,
+    // Zero-duration requests isolate start ordering from interval precision.
+    time: 0,
+    request: {
+      method: ordinal === 2 ? "PATCH" : "GET",
+      url: "http://app.example/api/settings",
+      ...(ordinal === 2
+        ? {
+            postData: {
+              mimeType: "application/json",
+              text: '{"theme":"dark"}',
+            },
+          }
+        : {}),
+    },
+    response: {
+      status: 200,
+      content: {
+        mimeType: "application/json",
+        text: ordinal === 0 ? '{"theme":"light"}' : '{"theme":"dark"}',
+      },
+    },
+  }));
+
 /** The Grafana-shaped capture with every recorded URL moved to a loopback origin. */
 export const loopbackCapture = (): Evidence =>
   analysisViewCaptureEvidence(

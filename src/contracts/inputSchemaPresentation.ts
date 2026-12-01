@@ -152,13 +152,73 @@ const sharedRequiredProperties = (
   return first.filter((name) => otherSets.every((names) => names.has(name)));
 };
 
-const inputGroup = (branch: Readonly<Record<string, unknown>>): string => {
+const inputGroup = (
+  branch: Readonly<Record<string, unknown>>,
+  selectorValues: ReadonlyMap<string, string> = new Map(),
+): string => {
   const required = requiredProperties(branch);
   const requiredSet = new Set(required);
   const optional = Object.keys(branch.properties ?? {})
     .filter((name) => !requiredSet.has(name))
     .map((name) => `[${name}]`);
-  return [...required, ...optional].join(" + ");
+  return [
+    ...required.map((name) => {
+      const values = selectorValues.get(name);
+      return values === undefined ? name : `${name}=${values}`;
+    }),
+    ...optional,
+  ].join(" + ");
+};
+
+/** The literal values a property schema admits, when it admits only literals. */
+const literalValues = (schema: unknown): readonly unknown[] | undefined =>
+  !isObject(schema)
+    ? undefined
+    : Object.hasOwn(schema, "const")
+      ? [schema.const]
+      : Array.isArray(schema.enum)
+        ? schema.enum
+        : undefined;
+
+/**
+ * State each input group, naming the values of every required literal
+ * property, such as `operation`, that selects between the groups. Without the
+ * values a caller sees which fields a group has but not which choice opens it.
+ */
+const inputGroups = (
+  branches: readonly Readonly<Record<string, unknown>>[],
+): readonly string[] => {
+  const shapes = branches.map((branch) => inputGroup(branch));
+  const distinct = [...new Set(shapes)];
+  if (distinct.length < 2) return distinct;
+  const selectors = sharedRequiredProperties(branches).filter((name) =>
+    branches.every(
+      (branch) =>
+        isObject(branch.properties) &&
+        literalValues(branch.properties[name]) !== undefined,
+    ),
+  );
+  return distinct.map((shape) => {
+    const members = branches.filter((_, index) => shapes[index] === shape);
+    const values = new Map(
+      selectors.map((name) => [
+        name,
+        [
+          ...new Set(
+            members.flatMap((branch) =>
+              (isObject(branch.properties)
+                ? (literalValues(branch.properties[name]) ?? [])
+                : []
+              ).map((value) =>
+                typeof value === "string" ? value : JSON.stringify(value),
+              ),
+            ),
+          ),
+        ].join("|"),
+      ]),
+    );
+    return inputGroup(members[0] ?? {}, values);
+  });
 };
 
 const isObjectKeyword = (key: string) => schemaMaps.has(key);
@@ -333,7 +393,7 @@ const flattenRootObjectUnion = (
     ...branches.map((branch) => requiredProperties(branch).length),
   );
   // Groups that differ only in property values add no caller guidance.
-  const groups = [...new Set(branches.map(inputGroup))];
+  const groups = inputGroups(branches);
   const description = [
     typeof rest.description === "string" ? rest.description : undefined,
     groups.length > 1

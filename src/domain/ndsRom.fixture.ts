@@ -135,3 +135,38 @@ export const ndsRomFixture = ({
   });
   return resealNdsHeader(rom);
 };
+
+/** Build an FNT for a single directory chain with an empty leaf. */
+export const ndsDirectoryChainFnt = (depth: number): Buffer => {
+  const directoryCount = depth + 1;
+  const mainBytes = directoryCount * 8;
+  const subtables: Buffer[] = [];
+  const subtableOffsets: number[] = [];
+  let cursor = mainBytes;
+  for (let level = 0; level < depth; level++) {
+    subtableOffsets.push(cursor);
+    const name = Buffer.from(`d${String(level).padStart(2, "0")}`, "latin1");
+    const sub = Buffer.alloc(1 + name.length + 2 + 1);
+    sub[0] = 0x80 | name.length;
+    name.copy(sub, 1);
+    sub.writeUInt16LE(0xf000 + level + 1, 1 + name.length);
+    sub[sub.length - 1] = 0;
+    subtables.push(sub);
+    cursor += sub.length;
+  }
+  subtableOffsets.push(cursor);
+  subtables.push(Buffer.from([0]));
+  cursor += 1;
+
+  const fnt = Buffer.alloc(cursor);
+  for (let index = 0; index < directoryCount; index++) {
+    fnt.writeUInt32LE(subtableOffsets[index]!, index * 8);
+    fnt.writeUInt16LE(0, index * 8 + 4);
+    fnt.writeUInt16LE(
+      index === 0 ? directoryCount : 0xf000 + index - 1,
+      index * 8 + 6,
+    );
+  }
+  Buffer.concat(subtables).copy(fnt, mainBytes);
+  return fnt;
+};

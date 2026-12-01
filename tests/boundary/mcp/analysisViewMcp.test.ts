@@ -316,7 +316,7 @@ it("directs unsupported parent views to the original Evidence", async () => {
     expect(error).toMatchObject({
       code: "unsupported_target",
       retryable: false,
-      retry: "none",
+      retry_class: "never",
       details: {
         operation: "inspect_analysis_view",
         failure_kind: "unsupported",
@@ -1825,7 +1825,7 @@ it("extracts an environment state identically from retained, portable and file M
   const hiddenError = parseMcpToolError(refused).error;
   expect(hiddenError).toMatchObject({
     code: "unsupported_target",
-    retry: "none",
+    retry_class: "never",
     details: {
       failure_kind: "unsupported",
       format: "evidence",
@@ -2089,7 +2089,7 @@ it("projects an environment manifest identically from retained, portable and fil
   const hiddenError = parseMcpToolError(refused).error;
   expect(hiddenError).toMatchObject({
     code: "unsupported_target",
-    retry: "none",
+    retry_class: "never",
     details: {
       failure_kind: "unsupported",
       format: "evidence",
