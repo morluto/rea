@@ -40,7 +40,10 @@ export interface EvtxEventXml {
   /** `UserData` child element's local name, null when the event has none. */
   readonly user_data_element: string | null;
   /** `EventData` values, keyed by their `Name` attribute where one is set. */
-  readonly data: readonly { readonly name: string | null; readonly value: string | null }[];
+  readonly data: readonly {
+    readonly name: string | null;
+    readonly value: string | null;
+  }[];
 }
 
 /** Why a record's embedded XML was not decoded, reported per record. */
@@ -79,7 +82,10 @@ const decodeText = (bytes: Buffer): string | null => {
 };
 
 /** `fatal` decoding distinguishes unreadable bytes from a document that merely contains U+FFFD. */
-const decode = (bytes: Buffer, encoding: "utf-8" | "utf-16le"): string | null => {
+const decode = (
+  bytes: Buffer,
+  encoding: "utf-8" | "utf-16le",
+): string | null => {
   try {
     return new TextDecoder(encoding, { fatal: true }).decode(bytes);
   } catch {
@@ -102,13 +108,19 @@ const decodeUtf16Be = (bytes: Buffer): string | null => {
 
 /** The document's own XML declaration, and the NUL padding a writer may leave after it. */
 const stripDeclaration = (source: string): string =>
-  source.replace(XML_DECLARATION, "").replace(/\u0000+\s*$/u, "").trimStart();
+  source
+    .replace(XML_DECLARATION, "")
+    .replace(/\u0000+\s*$/u, "")
+    .trimStart();
 
 /** Decoding produced no text at all, as distinct from text that is not a document. */
 const isText = (source: string): boolean =>
   [...source].some((character) => character.trim().length > 0);
 
-const childText = (parent: Element | undefined, name: string): string | null => {
+const childText = (
+  parent: Element | undefined,
+  name: string,
+): string | null => {
   if (parent === undefined) return null;
   const child = xmlFirstChildNamed(parent, name);
   return child === undefined ? null : xmlTrimmedDirectText(child);
@@ -191,7 +203,8 @@ export const readEvtxEventXml = (bytes: Buffer): EvtxEventXmlResult => {
   if (root === null || root.localName !== "Event")
     return { ok: false, problem: "missing-event-element" };
   const systems = [...xmlChildrenNamed(root, "System")];
-  if (systems.length !== 1) return { ok: false, problem: "repeated-system-element" };
+  if (systems.length !== 1)
+    return { ok: false, problem: "repeated-system-element" };
   const system = systems[0]!;
   const provider = xmlFirstChildNamed(system, "Provider");
   const execution = xmlFirstChildNamed(system, "Execution");
@@ -224,12 +237,14 @@ export const readEvtxEventXml = (bytes: Buffer): EvtxEventXmlResult => {
           : normalizedGuid(
               xmlTrimmedAttribute(correlation, "RelatedActivityID"),
             ),
-      process_id: execution === undefined
-        ? null
-        : xmlTrimmedAttribute(execution, "ProcessID"),
-      thread_id: execution === undefined
-        ? null
-        : xmlTrimmedAttribute(execution, "ThreadID"),
+      process_id:
+        execution === undefined
+          ? null
+          : xmlTrimmedAttribute(execution, "ProcessID"),
+      thread_id:
+        execution === undefined
+          ? null
+          : xmlTrimmedAttribute(execution, "ThreadID"),
       user_data_element: userData?.localName ?? null,
       data:
         data === undefined

@@ -62,9 +62,7 @@ describe("readEvtxEventXml", () => {
 
   it("reads UTF-8 documents and leaves absent fields null", () => {
     const result = readEvtxEventXml(
-      utf8(
-        '<Event><System><EventID>1</EventID></System></Event>',
-      ),
+      utf8("<Event><System><EventID>1</EventID></System></Event>"),
     );
     expect(result.ok).toBe(true);
     if (!result.ok) return;

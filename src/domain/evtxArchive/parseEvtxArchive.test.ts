@@ -298,9 +298,7 @@ const xmlRecord = (recordId: number, eventId: number): Buffer => {
 
 describe("parseEvtxArchive record XML", () => {
   it("attaches each record's own XML fields and leaves filler payloads reported", () => {
-    const archive = parsed(
-      evtx([chunk(0, [xmlRecord(1, 4624), record(2)])]),
-    );
+    const archive = parsed(evtx([chunk(0, [xmlRecord(1, 4624), record(2)])]));
     expect(archive.events.map((event) => event.xml_event_id)).toEqual([
       "4624",
       null,
