@@ -119,6 +119,7 @@ The [REA website](https://rea.tools/) has worked examples and product pages.
 - [ESP-IDF NVS partitions](guides/firmware/esp-nvs.md)
 - [ESP images](esp-image.md)
 - [U-Boot FIT images](fit-images.md)
+- [Flash SWF files](guides/artifacts/swf-artifacts.md)
 - [Qualcomm MBN images](guides/firmware/qualcomm-mbn-images.md)
 - [Image4 containers](guides/apple/image4-containers.md)
 - [Intel HEX and S-record images](hex-records.md)
@@ -154,6 +155,7 @@ The [REA website](https://rea.tools/) has worked examples and product pages.
 - [macOS flat installer packages](macos-pkg.md)
 - [ISO 9660 disc images](guides/firmware/iso9660-images.md)
 - [tar and gzip-compressed tar archives](tar-archives.md)
+- [Unix ar archives](guides/artifacts/ar-archives.md)
 - [Nintendo Switch NSO and NRO executables](guides/firmware/switch-executables.md)
 - [GPU asset headers: DDS, GLB, KTX and KTX2](gpu-asset-headers.md)
 - [Media asset headers: Ogg Opus, RIFF/XMA2, Bink 2 and Vulkan pipeline cache](media-asset-headers.md)
@@ -171,6 +173,7 @@ The [REA website](https://rea.tools/) has worked examples and product pages.
 - [SQLite database snapshots](guides/data/sqlite-databases.md)
 - [Recorded packet capture inspection](guides/data/packet-captures.md)
 - [Packet capture summaries](guides/data/pcap-analysis.md)
+- [Offline Windows event logs](guides/data/evtx-archives.md)
 
 ## Audit logs
 

@@ -37,6 +37,13 @@ import {
 } from "../domain/targetFailure.js";
 import { ParseFailureError } from "../domain/parseFailure.js";
 
+/** One rejected close, with facts and optional authority from its owner. */
+export interface ArtifactCleanupRejection {
+  readonly cause: unknown;
+  readonly cleanup: AnalysisCleanupObservation;
+  readonly cleanupLeases?: readonly AnalysisCleanupLease[] | undefined;
+}
+
 export interface ArtifactReaderFailureOptions extends ErrorOptions {
   /** Recovery guidance established by the producing adapter, separate from diagnostics. */
   readonly userMessage?: string | undefined;
@@ -46,6 +53,8 @@ export interface ArtifactReaderFailureOptions extends ErrorOptions {
   readonly cleanup?: AnalysisCleanupObservation | undefined;
   /** Exact authority for all reported cleanup; undefined leaves ownership unknown. */
   readonly cleanupLeases?: readonly AnalysisCleanupLease[] | undefined;
+  /** Independently rejected closes; retain their typed facts and ownership. */
+  readonly cleanupRejections?: readonly ArtifactCleanupRejection[] | undefined;
   readonly partialObservation?: AnalysisPartialObservation | undefined;
   readonly secondaryFailures?: readonly ArtifactReaderFailure[];
   /** The constrained resource bound for a limit failure. */
@@ -75,7 +84,8 @@ export interface ArtifactEntry {
   readonly kind: "file" | "directory" | "symlink" | "slice" | "metadata";
   readonly declaredSize: number | null;
   readonly compressedSize: number | null;
-  readonly executable: boolean;
+  /** null means the source did not provide readable permission bits. */
+  readonly executable: boolean | null;
   readonly encrypted: boolean;
   readonly byteOffset: number | null;
   /** Stored source extent; expanded size may differ for compressed members. */
@@ -261,6 +271,7 @@ export interface ArtifactReader {
     | "unityfs"
     | "wxapkg"
     | "tar"
+    | "ar"
     | "dds"
     | "glb"
     | "ktx"
@@ -294,6 +305,7 @@ export interface ArtifactReader {
     | "bflt"
     | "esp-flash-image"
     | "fit"
+    | "swf"
     | "qualcomm-mbn"
     | "apple-img4"
     | "ntfs-mft"
@@ -336,6 +348,7 @@ export class ArtifactReaderFailure extends Error {
   readonly cancellation: { readonly reason: unknown } | undefined;
   readonly cleanup: AnalysisCleanupObservation | undefined;
   readonly cleanupLeases: readonly AnalysisCleanupLease[] | undefined;
+  readonly cleanupRejections: readonly ArtifactCleanupRejection[] | undefined;
   partialObservation: AnalysisPartialObservation | undefined;
   secondaryFailures: readonly ArtifactReaderFailure[] | undefined;
   /** The constrained bound for a `limit` reason, when the reader knows it. */
@@ -405,6 +418,7 @@ export class ArtifactReaderFailure extends Error {
     this.cleanup = options?.cleanup;
     this.cleanupLeases =
       options?.cleanupLeases ?? (this.cleanup === undefined ? [] : undefined);
+    this.cleanupRejections = options?.cleanupRejections;
     this.partialObservation = options?.partialObservation;
     this.secondaryFailures = options?.secondaryFailures;
     this.boundary = options?.boundary;
@@ -484,6 +498,7 @@ export class ArtifactReaderFailure extends Error {
     cleanup: AnalysisCleanupObservation,
     partialObservation?: AnalysisPartialObservation,
     cleanupLeases?: readonly AnalysisCleanupLease[],
+    addedRejections?: readonly ArtifactCleanupRejection[],
   ): ArtifactReaderFailure {
     const primary =
       cause instanceof ArtifactReaderFailure
@@ -521,6 +536,18 @@ export class ArtifactReaderFailure extends Error {
           : appendCleanupObservation(previousCleanup, cleanup),
         cleanupLeases:
           cleanupLeases ?? (sameCleanup ? primary.cleanupLeases : undefined),
+        ...(primary.cleanupRejections === undefined
+          ? {}
+          : {
+              cleanupRejections: sameCleanup
+                ? primary.cleanupRejections
+                : [
+                    ...primary.cleanupRejections,
+                    ...(addedRejections ?? [
+                      { cause: undefined, cleanup, cleanupLeases },
+                    ]),
+                  ],
+            }),
         ...(mergedObservation === undefined
           ? {}
           : { partialObservation: mergedObservation }),

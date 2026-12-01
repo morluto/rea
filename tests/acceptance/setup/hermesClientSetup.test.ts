@@ -14,6 +14,7 @@ import { userInfo } from "node:os";
 import { parse } from "yaml";
 import { afterAll, beforeAll, beforeEach, expect } from "vitest";
 
+import { PRODUCT_IDENTITY } from "../../../src/identity.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 import {
@@ -21,6 +22,7 @@ import {
   removeTestWorkspace,
 } from "../../support/workspace/workspaceFixture.js";
 
+const ownedPackageArgsLine = `    args: [-y, ${PRODUCT_IDENTITY.packageName}, mcp]`;
 let sharedHome = "";
 
 beforeAll(async () => {
@@ -68,7 +70,7 @@ for (const [version, keyStyle] of [
         "timestamp: 2026-10-14T00:00:00.123456+08:00\n";
       const original =
         settings +
-        "mcp_servers:\n  rea:\n    command: rea\n    args: [mcp]\n    env:\n" +
+        `mcp_servers:\n  rea:\n    command: npx\n${ownedPackageArgsLine}\n    env:\n` +
         Object.entries(environment)
           .map(
             ([key, value]) =>
@@ -141,8 +143,8 @@ cliTest(
       "# Caller configuration",
       "mcp_servers:",
       "  rea: # Registration explanation",
-      "    command: rea # Launcher explanation",
-      "    args: [mcp]",
+      "    command: npx # Launcher explanation",
+      ownedPackageArgsLine,
       "    env:",
       "      CALLER_SETTING: keep exactly",
       "    # Curated for this client.",

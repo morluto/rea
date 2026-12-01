@@ -408,7 +408,14 @@ process.stdin.on("data", (chunk) => {
     expect(first.ok).toBe(true);
     const secondStart = manager.start();
     await secondSpawnEntered;
-    const third = await manager.start();
+    let third: Awaited<ReturnType<GdbSessionManager["start"]>>;
+    try {
+      third = await manager.start();
+    } finally {
+      // A failed assertion must not leave the second start gated, or the
+      // manager cleanup that drains starts waits for the test timeout.
+      releaseSecondSpawn?.();
+    }
     expect(third).toMatchObject({
       ok: false,
       error: {
@@ -420,7 +427,6 @@ process.stdin.on("data", (chunk) => {
       },
     });
     expect(spawnCalls).toBe(2);
-    releaseSecondSpawn?.();
     const second = await secondStart;
     expect(second.ok).toBe(true);
   },

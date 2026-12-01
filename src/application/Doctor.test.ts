@@ -1225,8 +1225,53 @@ describe("doctor Linux and Hopper discovery", () => {
     );
     expect(
       result.checks.find(({ name }) => name === "hopper-version")?.remediation,
-    ).toContain("Check HOPPER_LAUNCHER_PATH");
+    ).toContain("Unset or update HOPPER_LAUNCHER_PATH");
   });
+  it.each([
+    [
+      "download",
+      "The official Hopper package is unavailable for publisher verification.",
+    ],
+    [
+      "release_metadata",
+      "The official Hopper release metadata could not be read.",
+    ],
+    ["verification_unavailable", "Publisher verification is unavailable."],
+  ] as const)(
+    "does not blame a configured launcher for %s failure",
+    async (reason, message) => {
+      const path = "/custom/Hopper";
+      const result = await runDoctor(
+        undefined,
+        host({
+          platform: "linux",
+          configuredHopperPath: path,
+          linuxDistribution: ubuntu2404Distribution,
+          executable: (candidate) => Promise.resolve(candidate === path),
+          inspectLinuxHopper: () =>
+            Promise.resolve(err(new HopperReleaseError(reason, message))),
+        }),
+      );
+
+      expect(
+        result.checks.find(({ name }) => name === "hopper-version"),
+      ).toMatchObject({
+        classification: "unknown",
+        details: { reason, message },
+        remediation: expect.stringContaining(
+          "publisher verification could not complete",
+        ),
+      });
+      expect(
+        result.checks.find(({ name }) => name === "hopper-version")
+          ?.remediation,
+      ).toContain(message);
+      expect(
+        result.checks.find(({ name }) => name === "hopper-version")
+          ?.remediation,
+      ).not.toContain("does not match");
+    },
+  );
 });
 
 describe("doctor installed Hopper discovery", () => {

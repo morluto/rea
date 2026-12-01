@@ -17,26 +17,18 @@ the client can launch it.
 For JavaScript installations, setup registers the selected runtime
 executable and REA script by absolute path. On POSIX, it prefers executable
 `node` or `bun` and REA aliases on setup's `PATH` only when they resolve to the
-same selected files. A same-file alias is kept only when its own spelling stays
-outside a versioned or cache directory, including when that alias is a symlink
-to a file inside one. Setup does not save a runtime or script path under an
-fnm session directory, `XDG_RUNTIME_DIR`, fnm's `node-versions/<version>/installation`
-directory, nvm (`nvm/versions/node`, `.nvm/versions/node`, or an nvm-windows
-`nvm\v<version>` directory), Volta's `tools/image/node` directory (including
-`%LOCALAPPDATA%\Volta`), a Homebrew `Cellar/node` keg, a numbered
-`mise/installs` directory, an Aube `node_modules/.mise/<package>` directory,
-`asdf/installs`, `nodenv/versions`, versioned `nvs/<remote>/<version>`,
-`/nix/store`, a numbered `/snap/<package>/<revision>` directory, `_npx`, pnpm
-`dlx` (including `%LOCALAPPDATA%\pnpm-cache\dlx`), or the bun install cache.
-Setup keeps mise's `installs/<tool>/latest` alias for its outer executable or
-bin shim (while still rejecting direct `node_modules/.mise` script paths inside
-it), `nvs/default`, Nix profile aliases outside `/nix/store`, and `/snap/bin`
-or `/snap/<package>/current`. When every candidate is inside a rejected
-directory, setup writes no registration command. Install Node and REA outside
-those directories, or put stable aliases for both on `PATH`, then rerun setup.
-Setup refreshes a registration of another installed `rea-agents` package; when
-that installation is gone, restore it before repairing the registration,
-because an unidentified registration remains untouched. See
+same selected files. Setup skips paths that pass through fnm multishell
+directories or `XDG_RUNTIME_DIR`, including through another symlink.
+This preserves durable manager aliases across
+version updates. When no eligible alias exists, setup uses the selected
+installation paths. This also applies when setup
+runs through a package runner: the registration uses the selected cache entry
+and runtime, and clearing either makes startup fail without resolving another
+package from the client's project. Setup refreshes a registration of another
+installed `rea-agents` package. If npm removes the `_npx` cache entry setup
+saved, doctor reports that launcher as owned but stale and
+`npx rea-agents@latest setup` repairs it; other missing or unidentified
+launchers remain untouched. See
 [installation and recovery](installation.md#package-runners-and-global-installation).
 
 For a supported Aube v2 package shim, setup saves a wrapper around the shim so
@@ -57,10 +49,7 @@ settings, backs up changed configuration and leaves an aligned registration
 unchanged. Restart the client after applying the update.
 
 If doctor reports a saved session path that still resolves, run setup to
-refresh that registration before the session directory is removed. A
-version-manager or package-cache path is not repaired by changing directories.
-Install Node and REA from a durable location, or add stable aliases on `PATH`,
-then run setup again.
+refresh that registration before the session directory is removed.
 
 If a runtime manager removes the registered executable and no surviving alias
 was available, doctor reports its identity as unknown and setup retains the
@@ -118,6 +107,35 @@ it does not copy unrelated environment values. Restoring the shell's previous
 value does not undo a selection already saved by setup.
 
 ## Runtime settings and client deadlines
+
+Many clients stop waiting for a tool call after their own deadline. REA needs
+its known provider allowance plus 120 seconds of operation headroom: 450
+seconds by default, which covers a cold 330-second Ghidra start. For each client
+whose deadline REA knows, setup writes that recommendation into the `rea` entry
+when the client's current deadline is shorter, up to the client's maximum. Setup
+never lowers a longer deadline you chose. Doctor reports the registration as
+needing a refresh while the deadline is shorter, names both numbers, and says
+which setting setup writes. Run `npx rea-agents@latest setup`, or ask your agent
+to run it, then restart the client.
+
+| Client                       | Setting REA writes                                  | Client default      |
+| ---------------------------- | --------------------------------------------------- | ------------------- |
+| Codex                        | `tool_timeout_sec`; `startup_timeout_sec` of 30     | 300 s               |
+| Kimi Code                    | `toolTimeoutMs`; `startupTimeoutMs` of 30000        | not documented      |
+| Grok Build                   | `startup_timeout_sec` of 30                         | not documented      |
+| DeepSeek Harness             | `toolCallTimeoutMs`                                 | 60 s                |
+| Cline CLI and its extensions | `timeout` (seconds, 1 to 3600)                      | 60 s                |
+| Zed                          | `timeout` (seconds, at most 600)                    | 60 s                |
+| Antigravity                  | `timeoutSeconds` (covers tool calls and connection) | 180 s per tool call |
+| Hermes                       | `timeout` (seconds)                                 | 300 s               |
+| Goose                        | `timeout` (seconds, a fixed per-call timer)         | 300 s               |
+| Gemini CLI                   | `timeout` (milliseconds)                            | 600 s               |
+
+Gemini CLI's default already covers the default recommendation, so setup writes
+its `timeout` only for a longer selected provider deadline. When a client's
+maximum is shorter than REA's recommendation, doctor names the REA provider
+setting to lower instead. Other clients keep their own deadlines; REA does not
+know them.
 
 `update_analysis_settings` changes curated defaults inside the running REA
 server. It does not edit the client registration, extend the client's tool-call
@@ -280,6 +298,14 @@ an empty list. New registrations default to `["*"]`. A restricted selection is
 aligned configuration; doctor does not widen it to expose every REA tool. See
 [Copilot's MCP configuration](https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-mcp-servers)
 for tool-selection settings.
+
+Doctor reports the `rea` server Copilot CLI loads, and project uninstall removes
+it. Setup reports the project path and leaves that file unchanged. From the
+Git root down to the working directory, each directory contributes
+`.github/mcp.json` and then `.mcp.json`, so `.mcp.json` wins in that directory
+and a closer directory wins over the root. A project `rea` server replaces the
+user entry in `mcp-config.json`. Outside a Git repository, only the working
+directory is read.
 
 For GitHub Copilot CLI 1.0.95, `gpt-4.1` model metadata blocked ordinary
 chat with REA's former full input-schema profile before sending a model request
@@ -451,14 +477,14 @@ before any additional listing or output work. Select the client tool deadline
 for the intended workload, split `batch_decompile`, use `decompile_all`
 limit/resume, or reduce `trace_native_values` `max_functions`. The trace can
 decompile several functions serially; its depth and graph budgets do not
-make the single-decompile allowance a whole-traversal deadline. Existing positive caller deadlines are preserved.
+make the single-decompile allowance a whole-traversal deadline. Setup raises a shorter existing deadline and keeps a longer one.
 Setup forwards these explicitly selected REA deadlines and the input schema
 profile into the registration; unrelated process values are omitted. An
 explicit `REA_JADX_OPERATION_TIMEOUT_MS` is forwarded with the JADX
 registration but does not contribute to the derived tool timeout; raise
 `toolTimeoutMs` to cover a longer selected JADX deadline.
 This headroom is a practical default, not a guarantee for every analysis
-duration. Setup preserves positive timeout values already in the `rea` entry.
+duration.
 
 Setup also forwards explicitly selected input/output schema profiles,
 `REA_MCP_MAX_RESPONSE_BYTES`, `REA_MCP_MAX_INPUT_ELEMENTS`, the Windows ChangeTime runtime settings `windows.change_time_drift_ms` (`REA_WINDOWS_CHANGE_TIME_DRIFT_MS`), `windows.change_time_settle_poll_ms` (`REA_WINDOWS_CHANGE_TIME_SETTLE_POLL_MS`), and `windows.change_time_settle_max_polls` (`REA_WINDOWS_CHANGE_TIME_SETTLE_MAX_POLLS`), provider paths and supported Ghidra, JADX and Kuna
@@ -474,9 +500,9 @@ environment variables, process ownership tokens and one-shot target paths are no
 copied. For an explicitly configured startup target, see the
 [initial-target settings](../reference/mcp-contracts.md#initial-target-at-startup). Existing
 client environment overrides remain intact unless setup supplies the same key.
-You can edit `startupTimeoutMs` and `toolTimeoutMs` there; doctor keeps positive
-caller-selected values aligned and reports a non-blocking advisory when a tool
-timeout is shorter than the known provider allowance.
+You can raise `startupTimeoutMs` and `toolTimeoutMs` there. Doctor reports a
+shorter value as needing a refresh, and setup raises it to REA's
+recommendation.
 The server advertises compact input schemas, which avoids a Moonshot Kimi Code
 2.2.0 failure observed with uncompacted schemas: its request was rejected
 because a single tool schema exceeded the provider's size limit. The limit is
@@ -657,6 +683,12 @@ which constraint failed, and local schema checks do not prove live API acceptanc
 
 REA manages its launcher and selected provider settings in the client
 registration. Codex's server and per-tool approval policies are user choices.
+A project `.codex/config.toml` is the registration only when the user file
+marks that directory with `[projects."<absolute path>"]` and
+`trust_level = "trusted"`. REA walks those files from the Git root down to the
+working directory and uses the nearest trusted file. A directory without that
+trust decision stays on the user file. Setup reports a trusted project file
+and leaves it unchanged.
 Setup patches REA's connection fields in the selected file and retains other
 server settings, including `default_tools_approval_mode`, nested
 `[mcp_servers.rea.tools.<name>]` tables, tool allow/deny lists, and unrecognized
@@ -676,13 +708,13 @@ REA was invoked through another symlink. Setup also retains that spelling when
 another field, such as an invalid timeout, needs repair. Unresolved identity
 does not prove equivalence.
 
-| Settings                                    | Setup ownership                                                                   |
-| ------------------------------------------- | --------------------------------------------------------------------------------- |
-| Launcher, transport and activation          | Refreshes the REA stdio connection and enables it.                                |
-| Explicit server environment                 | Preserves configured overrides and merges selected provider settings.             |
-| Codex timeouts                              | Keeps positive deadlines, defaults missing ones and flags malformed milliseconds. |
-| Codex approval policies and tool selections | Retains caller choices; refuses known malformed values.                           |
-| Unrelated or future server settings         | Retains their parsed values.                                                      |
+| Settings                                    | Setup ownership                                                                 |
+| ------------------------------------------- | ------------------------------------------------------------------------------- |
+| Launcher, transport and activation          | Refreshes the REA stdio connection and enables it.                              |
+| Explicit server environment                 | Preserves configured overrides and merges selected provider settings.           |
+| Codex timeouts                              | Keeps longer deadlines, raises shorter or missing ones, flags malformed values. |
+| Codex approval policies and tool selections | Retains caller choices; refuses known malformed values.                         |
+| Unrelated or future server settings         | Retains their parsed values.                                                    |
 
 Dry-run applies the same policy validation and writes no files. A successful
 refresh keeps an exact recovery snapshot of the original configuration;
@@ -695,8 +727,8 @@ successfully exposes every REA tool.
 Codex treats an unset or empty `CODEX_HOME` as `~/.codex`. Its MCP server
 registration accepts `startup_timeout_sec` or the integer `startup_timeout_ms`
 for connection initialization and `tool_timeout_sec` for each tool call.
-When both startup settings exist, Codex uses seconds. Setup preserves a
-positive milliseconds-only timeout in its original unit. New REA registrations use a 30-second
+When both startup settings exist, Codex uses seconds. Setup keeps a
+milliseconds-only timeout of at least 30 seconds in its original unit. REA registrations use at least a 30-second
 startup timeout and a tool timeout derived from the known provider
 allowance plus 120 seconds of operation headroom. This yields 450 seconds for
 the default Ghidra allowance; an explicit Ghidra startup timeout of 2700
@@ -712,9 +744,9 @@ environment that starts REA, so it needs a restart. Doctor and packaged
 startup probes name the effective milliseconds, whether they came from the
 default or the setting, the default, the floor, and the maximum. REA does
 not enforce Codex's 30 seconds as the doctor deadline. The 120000 ms
-tool-operation headroom and the 64 KiB doctor stderr cap stay fixed. Setup preserves positive caller-selected timeout
-values in the REA entry, and doctor reports a non-blocking advisory when a tool
-timeout is shorter than the known provider allowance. An explicitly selected
+tool-operation headroom and the 64 KiB doctor stderr cap stay fixed. Setup keeps
+longer caller-selected timeout values in the REA entry and raises shorter ones;
+doctor reports a shorter value as needing a refresh. An explicitly selected
 JEB request budget also contributes to the allowance, and an explicit
 `REA_GHIDRA_DECOMPILE_TIMEOUT_SECONDS` is added to the Ghidra startup
 allowance. A configured IDA
@@ -938,11 +970,11 @@ setup. In that shape, launch `env` and `cwd` belong inside `transport`;
 setup preserves those values and other nested metadata separately from outer
 registration policy.
 
-That refusal includes a hand-written `rea` entry: ownership is decided by
-comparing the entry's launcher with the running installation's entry point, so a
-registration that points at a different install path is reported as `foreign`
-and left unchanged. Rename or remove that entry, then rerun setup; doctor's
-remediation names the file and the entry to change.
+Ownership depends on launcher evidence, including for a hand-written `rea`
+entry. A launcher of another installed `rea-agents` package or runtime remains
+owned with a stale state, so setup can migrate it to the selected installation.
+Foreign or unresolved launchers remain unchanged. Verify the launcher before
+renaming or removing that entry; doctor's remediation names the file and entry.
 
 Cline discovers skills in the shared `~/.agents/skills` directory. Setup
 installs the bundled skill there,
@@ -954,12 +986,33 @@ The IDE extension keeps its own MCP settings, reached from the Cline panel's
 registration; `rea setup --client cline` configures the CLI only.
 
 Restart Cline after setup so the client reloads `mcpServers`. Cline's default
-MCP tool-call timeout is 120 seconds; native provider work that spends longer
-starting Hopper, Ghidra, or IDA can exceed it, so raise the timeout in Cline's
-MCP settings for long native investigations.
+MCP tool-call timeout is 60 seconds, and its per-server `timeout` is in seconds,
+clamped to 1 to 3600. Setup writes REA's recommended `timeout` (450 by default)
+so a cold Ghidra, Hopper, or IDA start is not cut off; see
+[client deadlines](#runtime-settings-and-client-deadlines).
 
 Setup, doctor's alignment report, foreign-registration refusal, and uninstall
 removal are covered by `tests/acceptance/setup/clineClientSetup.test.ts`.
+
+### If Cline or REA runs out of memory
+
+A `JavaScript heap out of memory` error in VS Code's logs, including
+`~/.vscode-server/data/logs/<time>/remoteagent.log` over Remote-SSH, usually
+comes from VS Code's extension host, where Cline keeps every tool result from
+the current task. It is not usually REA. Start a new Cline task to free that
+memory. To give the extension host more memory over Remote-SSH, add
+`export NODE_OPTIONS="--max-old-space-size=8192"` (8 GB, for example) to the
+remote user's shell profile, then run **Remote-SSH: Kill VS Code Server on
+Host** and reconnect.
+
+If REA itself runs out of memory, Cline shows the `rea` server as disconnected.
+Add `"NODE_OPTIONS": "--max-old-space-size=8192"` to the `env` of the `rea` entry
+in Cline's MCP settings, keeping the values already there; if the entry has a
+nested `transport`, its `env` is inside `transport`. Then restart the server;
+you can ask your agent to call
+`inspect_analysis_settings` and read `node.parent_heap` to confirm the new
+limit. This also raises the limit for REA's regex worker, which runs inside the
+same process.
 
 ## Cline VS Code extension, Kiro, Mastra Code, Zed and Amp
 
@@ -981,8 +1034,16 @@ it. `cline_vscode_insiders`, `cline_vscodium`, `cline_cursor` and
 setup offers each where that editor's Cline settings folder exists.
 `VSCODE_APPDATA` applies to all of them; `VSCODE_PORTABLE` only to VS Code.
 `rea mcp add --agent cline` keeps add-mcp's meaning, VS Code. A same-named server
-in a Kiro or Zed project file overrides the user registration; doctor
-reports the user file for those clients. For Mastra Code, doctor checks
+in a Zed project file overrides the user registration; doctor reports the user
+file for Zed. Kiro uses one `rea` server: a workspace agent file in
+`.kiro/agents`, otherwise a profile agent file in `~/.kiro/agents` or
+`$KIRO_HOME/agents`, otherwise `.kiro/settings/mcp.json` in the working
+directory, otherwise the user file. That entry replaces the whole lower
+server, including `disabled: true`. Setup rewrites a profile agent file when
+that file is the registration, and it reports a workspace file without
+rewriting it. When more than one agent file defines `rea`, doctor and setup
+name those files and leave the registration unchanged, because Kiro follows
+the selected agent. Uninstall removes `rea` from each file that defines it. For Mastra Code, doctor checks
 `.mastracode/mcp.json` and then `.mcp.json` at the Git worktree root, or in the
 working directory outside Git, before the user file. Each higher-priority file
 replaces the complete same-named server entry. Setup writes the user file.
@@ -1217,11 +1278,11 @@ plus 120 seconds of operation headroom, with the same derivation as the Kimi
 Code tool timeout above. The default is 450000 ms, covering the default
 330-second Ghidra startup; without the field, DeepSeek Harness applies its own
 60000 ms tool-call default, which a native provider startup alone can exceed.
-Setup preserves positive caller-selected `toolCallTimeoutMs` values and Cordis
-expressions. It writes the recommended literal when the field is missing or
-malformed. Doctor reports those registrations as stale. Its non-blocking
-advisories identify a timeout whose effective value is unknown because it is an
-expression, or a positive literal shorter than the known provider allowance.
+Setup keeps a longer `toolCallTimeoutMs` and Cordis expressions. It writes the
+recommended literal when the field is missing, malformed or shorter, and doctor
+reports those registrations as stale with the reason. Doctor's advisory
+identifies a timeout whose effective value is unknown because it is an
+expression.
 
 Setup preserves caller-owned Cordis expressions and replaces launcher fields
 with literal values that doctor can verify. It refuses to edit an expression
@@ -1243,6 +1304,10 @@ request still omitted that tool. Verify that an active task can call a newly
 listed tool before opting into hot/cold on another Harness version. To restore
 upfront advertisement, run `rea setup --client dsh --tool-catalog-profile full`
 and restart Harness.
+
+REA also advertises [tool-family metadata](../reference/mcp-contracts.md#identity-and-discovery)
+that a compatible client or gateway can use to group definitions. Those labels
+do not establish support for loading tools during an active task.
 
 REA's optional [native client verification](../development/testing.md#end-to-end-integration-and-golden-evidence)
 checks headless chat, skill loading, all tool input schemas and actual analysis
@@ -1373,11 +1438,35 @@ registrations. Use `rea uninstall --project DIR` to select a project; REA
 can remove an owned registration defined in that directory and checks whether
 removal would expose another launcher. Ancestors remain read-only.
 
+OpenCode's system `opencode.json` and `opencode.jsonc` override user and project
+files: `/etc/opencode` on Linux, `/Library/Application Support/opencode` on macOS
+and `%ProgramData%\opencode` on Windows. On macOS, managed preferences for
+`ai.opencode.managed` in `/Library/Managed Preferences` override them; the
+current user's profile replaces the machine-wide one. REA reads these files and
+never edits them. When they set `rea`, doctor reports that file, setup refuses a
+write they would override, and uninstall leaves the client unchanged. A file REA
+cannot read or parse leaves OpenCode unresolved. A user or project path that
+links to one of them is refused. On Windows, `%ProgramData%` lets any local user
+create files by default, so check who owns a system file there before trusting
+it. REA does not check the owner; its doctor, setup and uninstall messages about
+these files say so.
+
+An OpenCode V2 server replaces the same-named lower server. V1 can combine
+fields from both. When complete legacy registrations would produce different
+settings across versions, REA reports the ambiguity and leaves the files alone.
+Confirm the running version and inspect the system registration before making
+changes.
+
+An `mcp.use` policy that denies `rea` in a user, system or managed file makes
+doctor report the registration stale and stops setup and `rea mcp add`. The last
+matching statement wins, with user files evaluated before system and managed
+ones. Project and OpenCode Console policies are not read.
+
 Grok Build loads `[mcp_servers.rea]` from `$GROK_HOME/config.toml`, or from
 `~/.grok/config.toml` when `GROK_HOME` is unset or empty. Setup edits that server
 table, `[mcp_servers.rea.env]`, and a root `disabled_mcp_servers` entry that
-names `rea`. It defaults `startup_timeout_sec` to 30 seconds, preserves an
-existing positive timeout, and leaves every other name in that list.
+names `rea`. It raises `startup_timeout_sec` to 30 seconds when it is missing or
+shorter, keeps a longer one, and leaves every other name in that list.
 [Grok supports longer startup timeouts](https://docs.x.ai/build/features/mcp-servers)
 for cold package-runner launches. The shared skill installed under `~/.agents/skills` is already
 on Grok Build's skill path.

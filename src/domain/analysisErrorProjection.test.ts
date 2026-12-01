@@ -9,6 +9,7 @@ import {
   AnalysisArtifactChangedError,
   type AnalysisInputIssue,
   unsupportedTarget,
+  parameterFileSizeConstraint,
 } from "./analysisErrorCore.js";
 import { ArtifactOperationError } from "./artifactOperationError.js";
 import {
@@ -1438,4 +1439,40 @@ describe("analysis error projection: composite argument observations", () => {
       projectAnalysisError(composed).details?.argument_observations,
     ).toEqual(expected);
   });
+});
+
+it("distinguishes file budgets from a size beyond the parameter maximum", () => {
+  const limit = {
+    control_kind: "parameter",
+    parameter: "max_file_bytes",
+    effective_value: 4,
+    minimum: 1,
+    maximum: 8,
+    default_value: 8,
+    unit: "bytes",
+    applies_at: "next_call",
+  } as const;
+  const bounded = parameterFileSizeConstraint(
+    "inspect_evtx_archive",
+    "File is too large",
+    limit,
+    8n,
+  );
+  expect(bounded.limit).toMatchObject({ required_value: 8 });
+  expect(bounded.fixedAllowance).toBeUndefined();
+  const tooLarge = parameterFileSizeConstraint(
+    "inspect_evtx_archive",
+    "File is too large",
+    limit,
+    9n,
+  );
+  expect(tooLarge.limit).toBeUndefined();
+  expect(tooLarge.fixedAllowance).toMatchObject({
+    kind: "input",
+    limit: 8,
+    unit: "bytes",
+  });
+  expect(projectAnalysisError(tooLarge).remediation.action).toContain(
+    "complete artifact",
+  );
 });
