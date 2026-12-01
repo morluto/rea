@@ -690,7 +690,8 @@ describe("setup Hopper install eligibility", () => {
       label: "macOS with an unknown version",
       platform: "darwin",
       version: undefined,
-      refusal: "Upgrade to macOS 12 or newer.",
+      refusal:
+        "The macOS version could not be determined. Check /usr/bin/sw_vers -productVersion and rerun doctor.",
     },
     {
       label: "an unsupported Linux distribution",
@@ -801,7 +802,8 @@ describe("setup Hopper install eligibility", () => {
       if (!installs)
         expect(result).toMatchObject({
           status: "needs_human",
-          remediation: "Upgrade to macOS 12 or newer.",
+          remediation:
+            "The macOS version could not be determined. Check /usr/bin/sw_vers -productVersion and rerun doctor.",
         });
     },
   );
