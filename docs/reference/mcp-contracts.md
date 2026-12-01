@@ -809,12 +809,14 @@ for source identities, parser allowances, supported scope and CLI publication.
 (`.evtx`) file without contacting a live Event Log service or executing
 event-provided content. File and chunk headers, chunk numbers, event record
 numbers, record-header timestamps and declared record sizes are reported in file
-order, and each chunk reports whether its header checksum matched. Embedded
-event XML is not decoded in this version, so channel, provider, event ID, level
-and `EventData` values are absent rather than inferred. Typed payload values and
-event templates are not resolved. Truncated records, undecodable chunks and
-disagreeing chunk numbers remain diagnostics instead of ending the inventory
-silently. See [offline Windows event logs](../guides/data/evtx-archives.md) for
+order, and each chunk reports whether its header checksum matched. Each listed
+record's embedded event XML is read for channel, provider, event ID, level,
+`EventData` values and the other `System` fields; a record whose document is
+undecodable keeps its header facts and reports why in `xml_problem`. Typed
+payload values, `UserData` contents and event templates are not resolved.
+Truncated records, undecodable chunks and disagreeing chunk numbers remain
+diagnostics instead of ending the inventory silently. See
+[offline Windows event logs](../guides/data/evtx-archives.md) for
 identities and resource bounds.
 
 ## Retained application Evidence inputs

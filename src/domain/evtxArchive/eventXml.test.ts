@@ -1,0 +1,138 @@
+import { describe, expect, it } from "vitest";
+import { readEvtxEventXml } from "./eventXml.js";
+
+const utf16 = (text: string): Buffer => Buffer.from(text, "utf16le");
+const utf8 = (text: string): Buffer => Buffer.from(text, "utf8");
+
+const EVENT = `<?xml version="1.0" encoding="UTF-16"?>
+<Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event">
+  <System>
+    <Provider Name="Microsoft-Windows-Security-Auditing" Guid="{54849625-5478-4994-a5ba-3e3b0328c30d}"/>
+    <EventID>4624</EventID>
+    <Version>0</Version>
+    <Level>0</Level>
+    <Task>12544</Task>
+    <Opcode>0</Opcode>
+    <Keywords>0x8020000000000000</Keywords>
+    <TimeCreated SystemTime="2023-11-14T22:13:20.0001234Z"/>
+    <EventRecordID>77</EventRecordID>
+    <Correlation ActivityID="{bbbbbbbb-1111-2222-3333-444444444444}" RelatedActivityID="{aaaaaaaa-1111-2222-3333-444444444444}"/>
+    <Execution ProcessID="4" ThreadID="8"/>
+    <Channel>Security</Channel>
+    <Computer>host.example</Computer>
+  </System>
+  <EventData>
+    <Data Name="TargetUserName">alice</Data>
+    <Data Name="TargetDomainName">EXAMPLE</Data>
+    <Data>unnamed value</Data>
+  </EventData>
+</Event>`;
+
+describe("readEvtxEventXml", () => {
+  it("decodes the System fields and EventData from UTF-16LE without a BOM", () => {
+    const result = readEvtxEventXml(utf16(EVENT));
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value).toMatchObject({
+      namespace: "http://schemas.microsoft.com/win/2004/08/events/event",
+      channel: "Security",
+      provider_name: "Microsoft-Windows-Security-Auditing",
+      provider_guid: "{54849625-5478-4994-A5BA-3E3B0328C30D}",
+      event_id: "4624",
+      version: "0",
+      level: "0",
+      task: "12544",
+      opcode: "0",
+      keywords: "0x8020000000000000",
+      timestamp: "2023-11-14T22:13:20.0001234Z",
+      computer: "host.example",
+      record_id: "77",
+      activity_id: "{BBBBBBBB-1111-2222-3333-444444444444}",
+      related_activity_id: "{AAAAAAAA-1111-2222-3333-444444444444}",
+      process_id: "4",
+      thread_id: "8",
+      user_data_element: null,
+    });
+    expect(result.value.data).toEqual([
+      { name: "TargetUserName", value: "alice" },
+      { name: "TargetDomainName", value: "EXAMPLE" },
+      { name: null, value: "unnamed value" },
+    ]);
+  });
+
+  it("reads UTF-8 documents and leaves absent fields null", () => {
+    const result = readEvtxEventXml(
+      utf8(
+        '<Event><System><EventID>1</EventID></System></Event>',
+      ),
+    );
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value.event_id).toBe("1");
+    expect(result.value.namespace).toBeNull();
+    expect(result.value.channel).toBeNull();
+    expect(result.value.timestamp).toBeNull();
+    expect(result.value.provider_name).toBeNull();
+    expect(result.value.data).toEqual([]);
+  });
+
+  it("keeps a non-decimal EventID as the text the log states", () => {
+    const result = readEvtxEventXml(
+      utf8("<Event><System><EventID>zero</EventID></System></Event>"),
+    );
+    expect(result.ok && result.value.event_id).toBe("zero");
+  });
+
+  it("reports UserData's element name without decoding its fields", () => {
+    const result = readEvtxEventXml(
+      utf8(
+        "<Event><System><EventID>7</EventID></System><UserData><EventXML><Field>x</Field></EventXML></UserData></Event>",
+      ),
+    );
+    expect(result.ok && result.value.user_data_element).toBe("UserData");
+  });
+
+  it("treats zero-length record XML as empty", () => {
+    expect(readEvtxEventXml(Buffer.alloc(0))).toEqual({
+      ok: false,
+      problem: "empty",
+    });
+  });
+
+  it("accepts a document with no EventData", () => {
+    const result = readEvtxEventXml(
+      utf8("<Event><System><EventID>1</EventID></System><EventData/></Event>"),
+    );
+    expect(result.ok && result.value.data).toEqual([]);
+  });
+
+  it("refuses a DOCTYPE instead of parsing it", () => {
+    const result = readEvtxEventXml(
+      utf8('<!DOCTYPE Event [<!ENTITY x "y">]><Event><System/></Event>'),
+    );
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.problem).toBe("doctype-refused");
+  });
+
+  it("reports ill-formed XML and non-Event documents as problems", () => {
+    expect(readEvtxEventXml(utf8("<Event><System></Event>"))).toEqual({
+      ok: false,
+      problem: "not-well-formed",
+    });
+    expect(readEvtxEventXml(utf8("<NotAnEvent/>"))).toEqual({
+      ok: false,
+      problem: "missing-event-element",
+    });
+  });
+
+  it("reports a repeated System element rather than choosing one", () => {
+    const result = readEvtxEventXml(utf8("<Event><System/><System/></Event>"));
+    expect(result).toEqual({ ok: false, problem: "repeated-system-element" });
+  });
+
+  it("does not pass undecodable bytes through as a document", () => {
+    const result = readEvtxEventXml(Buffer.from([0x80, 0x80, 0x80, 0x80]));
+    expect(result.ok).toBe(false);
+  });
+});

@@ -274,6 +274,58 @@ describe("parseEvtxArchive", () => {
   });
 });
 
+/**
+ * A record whose payload is a real event document, so the parser's XML path
+ * runs. `record()` above leaves filler bytes, which decode as ill-formed XML
+ * and are reported per record rather than failing the inventory.
+ */
+const xmlRecord = (recordId: number, eventId: number): Buffer => {
+  const payload = Buffer.concat([
+    Buffer.from(
+      `<Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event"><System><EventID>${String(eventId)}</EventID><Channel>Security</Channel></System><EventData><Data Name="User">alice</Data></EventData></Event>`,
+      "utf16le",
+    ),
+  ]);
+  const bytes = Buffer.alloc(24 + payload.length + 4);
+  bytes.writeUInt32LE(0x00002a2a, 0);
+  bytes.writeUInt32LE(bytes.length, 4);
+  bytes.writeBigUInt64LE(BigInt(recordId), 8);
+  bytes.writeBigUInt64LE(0n, 16);
+  payload.copy(bytes, 24);
+  bytes.writeUInt32LE(bytes.length, bytes.length - 4);
+  return bytes;
+};
+
+describe("parseEvtxArchive record XML", () => {
+  it("attaches each record's own XML fields and leaves filler payloads reported", () => {
+    const archive = parsed(
+      evtx([chunk(0, [xmlRecord(1, 4624), record(2)])]),
+    );
+    expect(archive.events.map((event) => event.xml_event_id)).toEqual([
+      "4624",
+      null,
+    ]);
+    expect(archive.events[0]?.channel).toBe("Security");
+    expect(archive.events[0]?.data).toEqual([{ name: "User", value: "alice" }]);
+    expect(archive.events[0]?.xml_problem).toBeNull();
+    expect(archive.events[1]?.xml_problem).toBe("empty");
+    expect(archive.summary.events_without_xml).toBe(1);
+    // Header facts and coverage stay independent of whether XML decoded.
+    expect(archive.events.map((event) => event.event_record_id)).toEqual([
+      "1",
+      "2",
+    ]);
+    expect(archive.source_coverage.event_xml).toBe("partial");
+    expect(archive.source_coverage.status).toBe("complete-within-scope");
+  });
+
+  it("reports every listed record's XML as decoded when all documents parse", () => {
+    const archive = parsed(evtx([chunk(0, [xmlRecord(1, 1)])]));
+    expect(archive.source_coverage.event_xml).toBe("decoded");
+    expect(archive.summary.events_without_xml).toBe(0);
+  });
+});
+
 describe("parseEvtxArchive damaged input", () => {
   it("skips a chunk without the ElfChnk signature", () => {
     const broken = Buffer.alloc(CHUNK_BYTES);

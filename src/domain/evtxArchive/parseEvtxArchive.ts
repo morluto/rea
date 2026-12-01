@@ -1,4 +1,5 @@
 import { hasEvtxHeader } from "./evtxArchiveFormat.js";
+import { readEvtxEventXml } from "./eventXml.js";
 import { BinaryReader } from "../binaryContainer.js";
 import { sha256Hex } from "../../kernel/sha256Hex.js";
 import { ok, type Result } from "../result.js";
@@ -116,6 +117,8 @@ interface ChunkInventory {
   readonly stopped: boolean;
   /** True when a damaged record ended the walk before the chunk's last one. */
   readonly damaged: boolean;
+  /** Listed events in this chunk whose embedded XML could not be decoded. */
+  readonly withoutXml: number;
 }
 
 /**
@@ -136,6 +139,7 @@ const readChunk = (
   let lastTs: number | null = null;
   let events = 0;
   let damaged = false;
+  let withoutXml = 0;
   const startOrdinal = state.events.length;
   // 0x30 is the chunk's free-space offset: bytes from there to the end are
   // unused. A wrapped log discards records without zeroing them, so stale
@@ -238,21 +242,52 @@ const readChunk = (
           : "mismatched",
         stopped: true,
         damaged: false,
+        withoutXml,
       };
     }
     const recordId = readRecordId(reading, cursor + 8);
     const written = timestamp(chunk, cursor + 16);
     const writtenMs = written.milliseconds;
+    // The record's payload follows its 24-byte header; the 4-byte size trailer
+    // is not part of the XML. A record can also declare more bytes than the
+    // chunk holds, in which case only the bytes that are there are read.
+    const xmlStart = cursor + RECORD_HEADER_BYTES;
+    const xmlEnd = Math.min(cursor + size - 4, chunk.length);
+    const xml =
+      xmlEnd <= xmlStart
+        ? { ok: false as const, problem: "empty" as const }
+        : readEvtxEventXml(chunk.subarray(xmlStart, xmlEnd));
+    if (!xml.ok) withoutXml += 1;
+    const fields = xml.ok ? xml.value : EMPTY_XML;
     state.events.push({
       event_id: digest("evtx_event", state.artifactDigest, chunkNumber, cursor),
       ordinal: startOrdinal + events,
       chunk_number: chunkNumber,
       chunk_offset: cursor,
       event_record_id: recordId,
-      /** Header time; the XML `SystemTime` is not decoded in this step. */
+      /** Header time; the XML's own `TimeCreated` is reported separately. */
       header_timestamp_ms: writtenMs,
       header_timestamp: written.iso,
       record_bytes: size,
+      channel: fields.channel,
+      provider_name: fields.provider_name,
+      provider_guid: fields.provider_guid,
+      xml_event_id: fields.event_id,
+      version: fields.version,
+      level: fields.level,
+      task: fields.task,
+      opcode: fields.opcode,
+      keywords: fields.keywords,
+      event_timestamp: fields.timestamp,
+      computer: fields.computer,
+      xml_record_id: fields.record_id,
+      activity_id: fields.activity_id,
+      related_activity_id: fields.related_activity_id,
+      process_id: fields.process_id,
+      thread_id: fields.thread_id,
+      user_data_element: fields.user_data_element,
+      data: [...fields.data],
+      xml_problem: xml.ok ? null : xml.problem,
     });
     // The endpoints describe the first and last RECORD, not the first and last
     // record that happened to carry a value: taking the first non-null would
@@ -278,13 +313,39 @@ const readChunk = (
     checksum: chunkChecksumMatches(chunk, reading) ? "matched" : "mismatched",
     stopped: false,
     damaged,
+    withoutXml,
   };
 };
 
-const coverage = (complete: boolean): EvtxArchive["source_coverage"] => ({
+/** Every XML-derived field a record carries when its document could not be read. */
+const EMPTY_XML = {
+  channel: null,
+  provider_name: null,
+  provider_guid: null,
+  event_id: null,
+  version: null,
+  level: null,
+  task: null,
+  opcode: null,
+  keywords: null,
+  timestamp: null,
+  computer: null,
+  record_id: null,
+  activity_id: null,
+  related_activity_id: null,
+  process_id: null,
+  thread_id: null,
+  user_data_element: null,
+  data: [],
+} as const;
+
+const coverage = (
+  complete: boolean,
+  withoutXml: number,
+): EvtxArchive["source_coverage"] => ({
   scope: "record-headers",
   status: complete ? "complete-within-scope" : "partial",
-  event_xml: "not-decoded",
+  event_xml: withoutXml === 0 ? "decoded" : "partial",
   typed_payload_values: "not-decoded",
   templates: "not-resolved",
   record_checksums: "not-verified",
@@ -292,8 +353,8 @@ const coverage = (complete: boolean): EvtxArchive["source_coverage"] => ({
 });
 
 const LIMITATIONS = [
-  "Record headers and chunk structure are inventoried; embedded event XML is not decoded in this step.",
-  "Channel, provider, event ID, level and EventData values live in the XML and are therefore absent here.",
+  "Record headers and embedded event XML are read; typed payload values and templates are not resolved.",
+  "UserData contents and binary event payloads are not decoded.",
   "Only the chunk header checksum is evaluated; per-record integrity and template resolution are not verified.",
 ];
 
@@ -317,9 +378,10 @@ const emptyArchive = (
   summary: {
     chunks: 0,
     events: 0,
+    events_without_xml: 0,
     diagnostics: diagnostics.length,
   },
-  source_coverage: coverage(false),
+  source_coverage: coverage(false, 0),
   limitations: LIMITATIONS,
 });
 
@@ -403,6 +465,7 @@ export const parseEvtxArchive = (
       "The final chunk is incomplete and was not inventoried.",
     );
   const chunks: EvtxArchive["chunks"] = [];
+  let withoutXml = 0;
   for (let index = 0; index < chunkCount; index += 1) {
     const start = headerBlockBytes + index * EVTX_ARCHIVE_CHUNK_BYTES;
     const chunk = bytes.subarray(start, start + EVTX_ARCHIVE_CHUNK_BYTES);
@@ -421,6 +484,7 @@ export const parseEvtxArchive = (
     const statedFirstRecordId = readRecordId(reader(chunk), 0x18);
     const statedLastRecordId = readRecordId(reader(chunk), 0x20);
     const inventory = readChunk(chunk, index, index, state);
+    withoutXml += inventory.withoutXml;
     if (
       inventory.first_event_record_id !== null &&
       statedFirstRecordId !== inventory.first_event_record_id
@@ -503,6 +567,7 @@ export const parseEvtxArchive = (
     summary: {
       chunks: chunks.length,
       events: state.events.length,
+      events_without_xml: withoutXml,
       diagnostics: state.diagnostics.length,
     },
     source_coverage: coverage(
@@ -510,6 +575,7 @@ export const parseEvtxArchive = (
         !state.diagnosticsSuppressed &&
         state.diagnostics.length === 0 &&
         chunks.length === chunkCount,
+      withoutXml,
     ),
     limitations: LIMITATIONS,
   });

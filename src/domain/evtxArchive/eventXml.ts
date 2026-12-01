@@ -1,0 +1,243 @@
+import type { Element } from "@xmldom/xmldom";
+import {
+  declaredDocumentType,
+  parseXmlDocument,
+  xmlChildrenNamed,
+  xmlFirstChildNamed,
+  xmlTrimmedAttribute,
+  xmlTrimmedDirectText,
+} from "../xmlDocument.js";
+
+/**
+ * The fields an embedded event XML states, for one record. A field the
+ * document omits is null rather than inferred from the record header: the
+ * header's `SystemTime` need not equal the event's `TimeCreated`, and a
+ * missing `EventID` is not the record number.
+ *
+ * Numeric fields keep the document's decimal text. EVTX providers have been
+ * known to emit text there, and a value that is not an unsigned decimal
+ * integer is still what the log says; callers compare it as text.
+ */
+export interface EvtxEventXml {
+  /** Namespace URI of the `Event` element, null when the document has none. */
+  readonly namespace: string | null;
+  readonly channel: string | null;
+  readonly provider_name: string | null;
+  readonly provider_guid: string | null;
+  readonly event_id: string | null;
+  readonly version: string | null;
+  readonly level: string | null;
+  readonly task: string | null;
+  readonly opcode: string | null;
+  readonly keywords: string | null;
+  readonly timestamp: string | null;
+  readonly computer: string | null;
+  readonly record_id: string | null;
+  readonly activity_id: string | null;
+  readonly related_activity_id: string | null;
+  readonly process_id: string | null;
+  readonly thread_id: string | null;
+  /** `UserData` child element's local name, null when the event has none. */
+  readonly user_data_element: string | null;
+  /** `EventData` values, keyed by their `Name` attribute where one is set. */
+  readonly data: readonly { readonly name: string | null; readonly value: string | null }[];
+}
+
+/** Why a record's embedded XML was not decoded, reported per record. */
+export type EvtxEventXmlProblem =
+  | "not-utf8"
+  | "empty"
+  | "not-well-formed"
+  | "doctype-refused"
+  | "missing-event-element"
+  | "repeated-system-element";
+
+export type EvtxEventXmlResult =
+  | { readonly ok: true; readonly value: EvtxEventXml }
+  | { readonly ok: false; readonly problem: EvtxEventXmlProblem };
+
+const XML_DECLARATION = /^<\?xml\b[^?]*\?>/u;
+
+/**
+ * EVTX stores each record's XML as UTF-16LE without a BOM, but records
+ * written by other producers carry UTF-8 or ASCII. A leading NUL at every
+ * other byte identifies UTF-16; otherwise UTF-8 is tried first.
+ */
+const decodeText = (bytes: Buffer): string | null => {
+  if (bytes.length === 0) return null;
+  if (bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf)
+    return decodeUtf8(bytes.subarray(3));
+  if (bytes[0] === 0xff && bytes[1] === 0xfe)
+    return decodeUtf16(bytes.subarray(2));
+  if (bytes[0] === 0xfe && bytes[1] === 0xff)
+    return decodeUtf16Be(bytes.subarray(2));
+  // Text in ASCII range gives a NUL at every odd (UTF-16LE) or even
+  // (UTF-16BE) offset; an XML document always begins with '<' or whitespace.
+  if (bytes[0] !== 0x00 && bytes[1] === 0x00) return decodeUtf16(bytes);
+  if (bytes[0] === 0x00 && bytes[1] !== 0x00) return decodeUtf16Be(bytes);
+  return decodeUtf8(bytes) ?? decodeUtf16(bytes);
+};
+
+/** `fatal` decoding distinguishes unreadable bytes from a document that merely contains U+FFFD. */
+const decode = (bytes: Buffer, encoding: "utf-8" | "utf-16le"): string | null => {
+  try {
+    return new TextDecoder(encoding, { fatal: true }).decode(bytes);
+  } catch {
+    return null;
+  }
+};
+
+const decodeUtf8 = (bytes: Buffer): string | null => decode(bytes, "utf-8");
+
+const decodeUtf16 = (bytes: Buffer): string | null =>
+  decode(bytes.subarray(0, bytes.length - (bytes.length % 2)), "utf-16le");
+
+const decodeUtf16Be = (bytes: Buffer): string | null => {
+  const even = Buffer.from(
+    bytes.subarray(0, bytes.length - (bytes.length % 2)),
+  );
+  even.swap16();
+  return decode(even, "utf-16le");
+};
+
+/** The document's own XML declaration, and the NUL padding a writer may leave after it. */
+const stripDeclaration = (source: string): string =>
+  source.replace(XML_DECLARATION, "").replace(/\u0000+\s*$/u, "").trimStart();
+
+/** Decoding produced no text at all, as distinct from text that is not a document. */
+const isText = (source: string): boolean =>
+  [...source].some((character) => character.trim().length > 0);
+
+const childText = (parent: Element | undefined, name: string): string | null => {
+  if (parent === undefined) return null;
+  const child = xmlFirstChildNamed(parent, name);
+  return child === undefined ? null : xmlTrimmedDirectText(child);
+};
+
+const childAttribute = (
+  parent: Element | undefined,
+  name: string,
+  attribute: string,
+): string | null => {
+  if (parent === undefined) return null;
+  const child = xmlFirstChildNamed(parent, name);
+  return child === undefined ? null : xmlTrimmedAttribute(child, attribute);
+};
+
+/**
+ * `Provider.Guid`, `Correlation.ActivityID` and the like are `{...}`
+ * boilerplate; keep the document's text but normalize its case so two
+ * renderings of one GUID compare equal.
+ */
+const normalizedGuid = (value: string | null): string | null =>
+  value !== null &&
+  /^\{[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}\}$/u.test(value)
+    ? value.toUpperCase()
+    : value;
+
+const EMPTY: Omit<EvtxEventXml, "namespace"> = {
+  channel: null,
+  provider_name: null,
+  provider_guid: null,
+  event_id: null,
+  version: null,
+  level: null,
+  task: null,
+  opcode: null,
+  keywords: null,
+  timestamp: null,
+  computer: null,
+  record_id: null,
+  activity_id: null,
+  related_activity_id: null,
+  process_id: null,
+  thread_id: null,
+  user_data_element: null,
+  data: [],
+};
+
+/**
+ * Reads one record's embedded XML. A record whose XML is empty, not text,
+ * ill-formed or not an `Event` document yields the problem instead of a
+ * half-filled shape, so the caller can attach it to that record and keep the
+ * neighbouring records.
+ */
+export const readEvtxEventXml = (bytes: Buffer): EvtxEventXmlResult => {
+  if (bytes.length === 0) return { ok: false, problem: "empty" };
+  const source = decodeText(bytes);
+  if (source === null) return { ok: false, problem: "not-utf8" };
+  if (!isText(source)) return { ok: false, problem: "empty" };
+  const body = stripDeclaration(source);
+  if (body.length === 0) return { ok: false, problem: "empty" };
+  const parsed = parseXmlDocument(body, {
+    // Syntax is checked under the most permissive DOCTYPE policy so that a
+    // present DOCTYPE is reported as refused rather than as ill-formed XML.
+    doctype: "external",
+    lineEndings: "normalize",
+  });
+  if (!parsed.ok) {
+    return {
+      ok: false,
+      problem:
+        parsed.error.kind === "unsupported"
+          ? "doctype-refused"
+          : "not-well-formed",
+    };
+  }
+  const document = parsed.value;
+  if (declaredDocumentType(document) !== undefined)
+    return { ok: false, problem: "doctype-refused" };
+  const root = document.documentElement;
+  if (root === null || root.localName !== "Event")
+    return { ok: false, problem: "missing-event-element" };
+  const systems = [...xmlChildrenNamed(root, "System")];
+  if (systems.length !== 1) return { ok: false, problem: "repeated-system-element" };
+  const system = systems[0]!;
+  const provider = xmlFirstChildNamed(system, "Provider");
+  const execution = xmlFirstChildNamed(system, "Execution");
+  const correlation = xmlFirstChildNamed(system, "Correlation");
+  const data = xmlFirstChildNamed(root, "EventData");
+  const userData = xmlFirstChildNamed(root, "UserData");
+  return {
+    ok: true,
+    value: {
+      namespace: root.namespaceURI,
+      channel: childText(system, "Channel"),
+      provider_name: childAttribute(system, "Provider", "Name"),
+      provider_guid: normalizedGuid(childAttribute(system, "Provider", "Guid")),
+      event_id: childText(system, "EventID"),
+      version: childText(system, "Version"),
+      level: childText(system, "Level"),
+      task: childText(system, "Task"),
+      opcode: childText(system, "Opcode"),
+      keywords: childText(system, "Keywords"),
+      timestamp: childAttribute(system, "TimeCreated", "SystemTime"),
+      computer: childText(system, "Computer"),
+      record_id: childText(system, "EventRecordID"),
+      activity_id:
+        correlation === undefined
+          ? null
+          : normalizedGuid(xmlTrimmedAttribute(correlation, "ActivityID")),
+      related_activity_id:
+        correlation === undefined
+          ? null
+          : normalizedGuid(
+              xmlTrimmedAttribute(correlation, "RelatedActivityID"),
+            ),
+      process_id: execution === undefined
+        ? null
+        : xmlTrimmedAttribute(execution, "ProcessID"),
+      thread_id: execution === undefined
+        ? null
+        : xmlTrimmedAttribute(execution, "ThreadID"),
+      user_data_element: userData?.localName ?? null,
+      data:
+        data === undefined
+          ? []
+          : [...xmlChildrenNamed(data, "Data")].map((entry) => ({
+              name: xmlTrimmedAttribute(entry, "Name"),
+              value: xmlTrimmedDirectText(entry),
+            })),
+    },
+  };
+};

@@ -27,11 +27,14 @@ export const evtxArchiveArtifactSchema = z.strictObject({
 export type EvtxArchiveArtifact = z.output<typeof evtxArchiveArtifactSchema>;
 
 /**
- * One record as its 24-byte header states it. The channel, provider, event ID
- * and payload live in the embedded XML, which this step does not decode, so
- * they are absent rather than inferred from the record number.
+ * One record: its 24-byte header, plus the fields its embedded XML states.
+ * Every XML field stays null when the document omits it or cannot be read, and
+ * `xml_problem` names why; nothing is inferred from the record number.
  */
 const recordIdSchema = z.string().regex(/^(0|[1-9][0-9]{0,19})$/u);
+
+/** A decimal field as the event XML writes it; providers have emitted text here. */
+const decimalTextSchema = z.string().regex(/^(0|[1-9][0-9]{0,19})$/u);
 
 export const evtxEventSchema = z.strictObject({
   event_id: prefixedDigestSchema("evtx_event"),
@@ -47,6 +50,46 @@ export const evtxEventSchema = z.strictObject({
   header_timestamp_ms: z.int().nullable(),
   /** Bytes the record occupies, as its header states. */
   record_bytes: z.int().nonnegative(),
+  /** Everything below is from the record's embedded event XML, not its header. */
+  channel: z.string().nullable(),
+  provider_name: z.string().nullable(),
+  provider_guid: z.string().nullable(),
+  /** `EventID`; null when absent, and text when the log states non-decimal text. */
+  xml_event_id: decimalTextSchema.nullable(),
+  version: decimalTextSchema.nullable(),
+  level: decimalTextSchema.nullable(),
+  task: decimalTextSchema.nullable(),
+  opcode: decimalTextSchema.nullable(),
+  keywords: z.string().nullable(),
+  /** `TimeCreated/@SystemTime`, as written, with its fractional precision. */
+  event_timestamp: z.string().nullable(),
+  computer: z.string().nullable(),
+  /** `EventRecordID` the XML states; it may disagree with the header's. */
+  xml_record_id: decimalTextSchema.nullable(),
+  activity_id: z.string().nullable(),
+  related_activity_id: z.string().nullable(),
+  process_id: decimalTextSchema.nullable(),
+  thread_id: decimalTextSchema.nullable(),
+  /** `UserData`'s child element local name; its fields are not decoded. */
+  user_data_element: z.string().nullable(),
+  /** `EventData` values in document order, with their `Name` where one is set. */
+  data: z.array(
+    z.strictObject({
+      name: z.string().nullable(),
+      value: z.string().nullable(),
+    }),
+  ),
+  /** Why this record's XML is absent from the fields above; null when decoded. */
+  xml_problem: z
+    .enum([
+      "not-utf8",
+      "empty",
+      "not-well-formed",
+      "doctype-refused",
+      "missing-event-element",
+      "repeated-system-element",
+    ])
+    .nullable(),
 });
 export type EvtxEvent = z.output<typeof evtxEventSchema>;
 
@@ -106,13 +149,16 @@ export const evtxArchiveSchema = z.strictObject({
   summary: z.strictObject({
     chunks: z.int().nonnegative(),
     events: z.int().nonnegative(),
+    /** Listed records whose embedded XML could not be decoded. */
+    events_without_xml: z.int().nonnegative(),
     diagnostics: z.int().nonnegative(),
   }),
   /** What this inventory did and did not examine, stated rather than implied. */
   source_coverage: z.strictObject({
     scope: z.literal("record-headers"),
     status: z.enum(["complete-within-scope", "partial"]),
-    event_xml: z.literal("not-decoded"),
+    /** `decoded` when every listed record's XML was read; `partial` when some were not. */
+    event_xml: z.enum(["decoded", "partial"]),
     typed_payload_values: z.literal("not-decoded"),
     templates: z.literal("not-resolved"),
     record_checksums: z.literal("not-verified"),
