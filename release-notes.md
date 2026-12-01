@@ -321,6 +321,7 @@
 * **browser:** ask for one comparison pair when neither is supplied ([7ff5e7f](https://github.com/morluto/rea/commit/7ff5e7fa71dad203c9af210993568f952884f7b9))
 * **cli:** select export-web-scripts' capture file in the contract parity check ([#15418](https://github.com/morluto/rea/issues/15418)) ([0b7f222](https://github.com/morluto/rea/commit/0b7f2229b52b02dd34b0f5e84819ef76e352171d))
 * **debuggers:** pin cleanup retry, close admission and retained-owner facts ([#15395](https://github.com/morluto/rea/issues/15395)) ([5364625](https://github.com/morluto/rea/commit/536462559a81af3c9e08f632f40c53d327426941))
+* **deno:** share Intel trailer fixture records ([#15607](https://github.com/morluto/rea/issues/15607)) ([39ec1f7](https://github.com/morluto/rea/commit/39ec1f7113604e1b0fe22dc72b98f93bc6f40ab2))
 * **domain:** assert the specific refusal behind each bare toThrow ([#15521](https://github.com/morluto/rea/issues/15521)) ([1f47a2c](https://github.com/morluto/rea/commit/1f47a2ca1689d4e967c10d753cde78144b8acd8a))
 * **dos:** share padded MZ image fixture ([#15575](https://github.com/morluto/rea/issues/15575)) ([7c02d53](https://github.com/morluto/rea/commit/7c02d53b1fd4de3508d18fcd9081127751f1a2fd))
 * **electron:** report no issue for an omitted include_script_sources ([8be56fc](https://github.com/morluto/rea/commit/8be56fc60980bc181059074ac275b2f91e4d1f60))
