@@ -1,4 +1,4 @@
-import { writeFile } from "node:fs/promises";
+import { rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { afterAll, expect, it } from "vitest";
@@ -258,6 +258,21 @@ mcpTest(
       const { parent_evidence_id: parentId } = summary.normalized_result as {
         readonly parent_evidence_id: string;
       };
+      // The retained parent is read without reopening the package.
+      const moved = `${large}.moved`;
+      await rename(large, moved);
+      const retained = await client.callTool({
+        name: "inspect_analysis_view",
+        arguments: {
+          source: { kind: "retained-evidence", evidence_id: parentId },
+          view: { kind: "evidence-json", offset: 0 },
+        },
+      });
+      expect(retained.isError, JSON.stringify(retained.content)).not.toBe(true);
+      expect(JSON.stringify(retained.structuredContent)).toContain(
+        "file-0000.txt",
+      );
+      await rename(moved, large);
       const complete = await client.callTool({
         name: "inspect_deb_package",
         arguments: { path: large, detail: "complete" },
