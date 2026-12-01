@@ -103,6 +103,7 @@
 * **ghidra:** explain Windows P0 database edit limits ([#15225](https://github.com/morluto/rea/issues/15225)) ([2203740](https://github.com/morluto/rea/commit/220374038be5c7fedb465d81ba21b2c8a2886651))
 * **ghidra:** use host transport defaults for direct clients ([#6410](https://github.com/morluto/rea/issues/6410)) ([54a700e](https://github.com/morluto/rea/commit/54a700e18c1973ab1965d38f36499504ec094730))
 * **glb:** preserve JSON chunk read failures ([#15181](https://github.com/morluto/rea/issues/15181)) ([e9d024a](https://github.com/morluto/rea/commit/e9d024af7784624f291c2f68241d190efcc57cac))
+* **guidance:** report an oversized guide file as over its allowance ([#15568](https://github.com/morluto/rea/issues/15568)) ([a1a0f42](https://github.com/morluto/rea/commit/a1a0f4287cc8e9ee8e4d0f8b3f23269f3696dc3e))
 * **hopper:** clarify publisher verification failures ([aeea7c2](https://github.com/morluto/rea/commit/aeea7c25ede5c5e6b16198e60c0eb0475ff6f5d8))
 * **hopper:** derive cancel and timeout outcomes from one request stage ([#15354](https://github.com/morluto/rea/issues/15354)) ([9258370](https://github.com/morluto/rea/commit/9258370c14e8dd5ea11b4c9aa57843e65bd72dd9))
 * **ida:** bound each MCP HTTP reply message like stdio frames ([#15436](https://github.com/morluto/rea/issues/15436)) ([184e371](https://github.com/morluto/rea/commit/184e371e04d434b390b8e9b4af5a4b4212b8440b))
