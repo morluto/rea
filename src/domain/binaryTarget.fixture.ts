@@ -175,6 +175,19 @@ export const dosMz = (moduleSize = 128): Buffer => {
   return bytes;
 };
 
+/** Build a DOS image with padding after its two relocation entries. */
+export const dosMzWithHeaderPadding = (): Buffer => {
+  const bytes = Buffer.alloc(128);
+  bytes.write("MZ", 0, "ascii");
+  bytes.writeUInt16LE(128, 2);
+  bytes.writeUInt16LE(1, 4);
+  bytes.writeUInt16LE(2, 6);
+  bytes.writeUInt16LE(4, 8);
+  bytes.writeUInt16LE(28, 24);
+  bytes.write("ABCD", 60, "ascii");
+  return bytes;
+};
+
 /** MZ stub declaring a non-PE Windows signature; not a complete NE/LE/LX image. */
 export const nonPeWindowsMz = (signature: "NE" | "LE" | "LX"): Buffer => {
   const bytes = dosMz(480);

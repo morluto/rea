@@ -51,9 +51,13 @@ in-process. xz uses `@napi-rs/lzma` under the same `max_control_bytes` and
 `max_data_bytes` budgets as gzip and zstd. bzip2 and lzma members are
 unsupported. Package signatures (debsig/dpkg-sig) are not verified.
 
-Complete Evidence remains the default. `inspect_analysis_view` can project a
-`summary` of identity and counts from retained Evidence without reopening the
-`.deb`.
+With `detail` omitted, complete Evidence is returned when it fits the
+[agent result budget](reference/limits-and-recovery.md#agent-result-budget),
+and the retained `summary` of identity, ar members, coverage and counts
+otherwise; `detail: "complete"` always returns everything. The CLI accepts
+`--detail summary --evidence_output /absolute/path/deb.json` to save the
+complete Evidence and print the summary. `inspect_analysis_view` kind
+`evidence-json` pages the complete record without reopening the `.deb`.
 
 ## Failed inspection
 

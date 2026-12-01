@@ -8,6 +8,12 @@ import { evidenceResultOf } from "./toolOutputSchemaPrimitives.js";
 
 const RETAINED_EXAMPLE_ID = `ev_${"a".repeat(64)}`;
 
+const retainedExampleSource = () =>
+  ({
+    kind: "retained-evidence",
+    evidence_id: RETAINED_EXAMPLE_ID,
+  }) as const;
+
 /** Selected views of completed layout, JavaScript, native, inventory, WASM, Mach-O, Interface Builder and web network Evidence. */
 export const ANALYSIS_VIEW_TOOL_CONTRACTS = [
   {
@@ -24,10 +30,7 @@ export const ANALYSIS_VIEW_TOOL_CONTRACTS = [
         title:
           "Page endpoint observations from retained web bundle analysis Evidence",
         input: {
-          source: {
-            kind: "retained-evidence",
-            evidence_id: RETAINED_EXAMPLE_ID,
-          },
+          source: retainedExampleSource(),
           view: {
             kind: "web-bundle",
             collection: "endpoints",
@@ -40,10 +43,7 @@ export const ANALYSIS_VIEW_TOOL_CONTRACTS = [
         title:
           "Page selected native inventory fields without repeating the complete list",
         input: {
-          source: {
-            kind: "retained-evidence",
-            evidence_id: RETAINED_EXAMPLE_ID,
-          },
+          source: retainedExampleSource(),
           view: {
             kind: "native-inventory",
             offset: 0,
@@ -55,10 +55,7 @@ export const ANALYSIS_VIEW_TOOL_CONTRACTS = [
       {
         title: "Read exact inventory paths from retained inspection Evidence",
         input: {
-          source: {
-            kind: "retained-evidence",
-            evidence_id: RETAINED_EXAMPLE_ID,
-          },
+          source: retainedExampleSource(),
           view: {
             kind: "inventory",
             collection: "occurrences",
@@ -71,10 +68,7 @@ export const ANALYSIS_VIEW_TOOL_CONTRACTS = [
       {
         title: "Select native addons by recognized artifact kind",
         input: {
-          source: {
-            kind: "retained-evidence",
-            evidence_id: RETAINED_EXAMPLE_ID,
-          },
+          source: retainedExampleSource(),
           view: {
             kind: "inventory",
             collection: "occurrences",
@@ -88,10 +82,7 @@ export const ANALYSIS_VIEW_TOOL_CONTRACTS = [
       {
         title: "Rank the largest files below an archive directory",
         input: {
-          source: {
-            kind: "retained-evidence",
-            evidence_id: RETAINED_EXAMPLE_ID,
-          },
+          source: retainedExampleSource(),
           view: {
             kind: "inventory",
             collection: "occurrences",
@@ -115,20 +106,14 @@ export const ANALYSIS_VIEW_TOOL_CONTRACTS = [
       {
         title: "Summarize retained analysis Evidence, including WASM",
         input: {
-          source: {
-            kind: "retained-evidence",
-            evidence_id: RETAINED_EXAMPLE_ID,
-          },
+          source: retainedExampleSource(),
           view: { kind: "summary" },
         },
       },
       {
         title: "Read one ELF section from retained layout Evidence",
         input: {
-          source: {
-            kind: "retained-evidence",
-            evidence_id: RETAINED_EXAMPLE_ID,
-          },
+          source: retainedExampleSource(),
           view: {
             kind: "item",
             collection: "sections",
@@ -139,10 +124,7 @@ export const ANALYSIS_VIEW_TOOL_CONTRACTS = [
       {
         title: "Page native high-pcode operations from retained Evidence",
         input: {
-          source: {
-            kind: "retained-evidence",
-            evidence_id: RETAINED_EXAMPLE_ID,
-          },
+          source: retainedExampleSource(),
           view: {
             kind: "native",
             facet: "value_flow_operations",
@@ -154,10 +136,7 @@ export const ANALYSIS_VIEW_TOOL_CONTRACTS = [
       {
         title: "Page module identities from retained application Evidence",
         input: {
-          source: {
-            kind: "retained-evidence",
-            evidence_id: RETAINED_EXAMPLE_ID,
-          },
+          source: retainedExampleSource(),
           view: {
             kind: "page",
             collection: "modules",
@@ -170,10 +149,7 @@ export const ANALYSIS_VIEW_TOOL_CONTRACTS = [
         title:
           "Read selected metadata and native facts by exact retained paths",
         input: {
-          source: {
-            kind: "retained-evidence",
-            evidence_id: RETAINED_EXAMPLE_ID,
-          },
+          source: retainedExampleSource(),
           view: {
             kind: "javascript-facts",
             where: { paths: ["package.json", "build/Release/addon.node"] },
@@ -195,10 +171,7 @@ export const ANALYSIS_VIEW_TOOL_CONTRACTS = [
         title:
           "Count distinct IPC channels per operation in one retained source",
         input: {
-          source: {
-            kind: "retained-evidence",
-            evidence_id: RETAINED_EXAMPLE_ID,
-          },
+          source: retainedExampleSource(),
           view: {
             kind: "javascript-fact-groups",
             where: { paths: ["preload.js"], kinds: ["ipc-channel"] },
@@ -212,10 +185,7 @@ export const ANALYSIS_VIEW_TOOL_CONTRACTS = [
         title:
           "Read typed module reference facts from retained application Evidence",
         input: {
-          source: {
-            kind: "retained-evidence",
-            evidence_id: RETAINED_EXAMPLE_ID,
-          },
+          source: retainedExampleSource(),
           view: {
             kind: "javascript",
             collection: "modules",

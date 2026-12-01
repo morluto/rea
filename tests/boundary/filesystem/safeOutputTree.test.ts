@@ -317,7 +317,9 @@ describe("safe artifact output tree identity", () => {
         })
         .catch((cause: unknown) => cause);
       expect(writeFailure).toBeInstanceOf(ArtifactReaderFailure);
-      await expect(access(join(outside, "escaped.txt"))).rejects.toThrow();
+      await expect(access(join(outside, "escaped.txt"))).rejects.toMatchObject({
+        code: "ENOENT",
+      });
       await expect(tree.commit()).rejects.toBeInstanceOf(ArtifactReaderFailure);
       const cleanupFailure = await tree
         .rollback()
@@ -364,7 +366,9 @@ describe("safe artifact output tree identity", () => {
         })
         .catch((cause: unknown) => cause);
       expect(writeFailure).toBeInstanceOf(ArtifactReaderFailure);
-      await expect(access(join(outside, "escaped.txt"))).rejects.toThrow();
+      await expect(access(join(outside, "escaped.txt"))).rejects.toMatchObject({
+        code: "ENOENT",
+      });
       expect(await readFile(join(outside, "sentinel.txt"), "utf8")).toBe(
         "keep",
       );
@@ -462,7 +466,7 @@ describe("safe artifact output tree", () => {
       status: "complete",
       residualPaths: [],
     });
-    await expect(access(output)).rejects.toThrow();
+    await expect(access(output)).rejects.toMatchObject({ code: "ENOENT" });
     expect(await readdir(parent)).toEqual([]);
   });
 
@@ -517,7 +521,9 @@ describe("safe artifact output tree", () => {
           cleanup: { resources: [output] },
         });
         expect(await readdir(output)).toEqual(["blocked"]);
-        await expect(access(completed)).rejects.toThrow();
+        await expect(access(completed)).rejects.toMatchObject({
+          code: "ENOENT",
+        });
         expect(await readFile(join(blocked, "file.txt"), "utf8")).toBe(blocked);
         await expect(
           tree.write("new/file.txt", Readable.from(Buffer.from("late")), {

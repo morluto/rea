@@ -99,21 +99,15 @@ const collectionPage = (
   const { collection } = view;
   switch (collection) {
     case "types":
-      return selectRows(
-        {
-          collection,
-          rows: report.types,
-          identity: ["token", "row_offset"],
-          name: "name",
-          cacheOwner: report,
-        },
-        view,
-      );
     case "exported_types":
-      return selectRows(
+      return selectRows<
+        typeof collection,
+        NonNullable<ManagedMemberInspection[typeof collection]>[number],
+        "token" | "row_offset"
+      >(
         {
           collection,
-          rows: report.exported_types,
+          rows: report[collection],
           identity: ["token", "row_offset"],
           name: "name",
           cacheOwner: report,
@@ -121,22 +115,15 @@ const collectionPage = (
         view,
       );
     case "fields":
-      return selectRows(
-        {
-          collection,
-          rows: report.fields,
-          identity: ["token", "row_offset", "declaring_type_token"],
-          name: "name",
-          declaringType: "declaring_type",
-          cacheOwner: report,
-        },
-        view,
-      );
     case "methods":
-      return selectRows(
+      return selectRows<
+        typeof collection,
+        ManagedMemberInspection[typeof collection][number],
+        "token" | "row_offset" | "declaring_type_token"
+      >(
         {
           collection,
-          rows: report.methods,
+          rows: report[collection],
           identity: ["token", "row_offset", "declaring_type_token"],
           name: "name",
           declaringType: "declaring_type",

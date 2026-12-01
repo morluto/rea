@@ -126,6 +126,12 @@ Screen capture validates the PNG signature, IHDR framing and checksum, dimension
 and encoding fields before publishing. Evidence records that pixel data remains
 undecoded.
 
+`start_adb_app` starts only a complete `package/activity` component belonging to
+the selected package. A malformed, empty, or different-package resolution is
+reported as unreadable output with the original streams, before `am start` is
+called. Only the device's explicit `No activity found` verdict establishes that
+no launcher was resolved.
+
 When `push_adb_file` receives an existing directory, adb places the local file
 inside it under the local basename; Evidence reports that effective file path
 while retaining the caller's directory path in the input parameters. The

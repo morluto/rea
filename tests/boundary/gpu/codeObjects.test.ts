@@ -3179,7 +3179,14 @@ it("does not double-charge work on CCOB v1 refill, bounds aliased sections, keep
         return paddedCuda.subarray(offset, offset + size);
       },
     }),
-  ).rejects.toThrow();
+  ).rejects.toMatchObject({
+    reason: "cancelled",
+    cancellation: {
+      reason: expect.objectContaining({
+        message: "cancelled during cuda padding scan",
+      }),
+    },
+  });
 });
 
 it("applies max_structure_bytes independently of max_object_bytes and covers PE, CUBIN, and report baseline", async () => {
