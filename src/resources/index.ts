@@ -146,6 +146,7 @@ export {
   ArtifactPathRegistry,
   DestinationCaseCollisionFailure,
   DestinationPathUnrepresentableFailure,
+  absoluteArtifactPathBasename,
   annotateEnglishUnicodeCaseCollisions,
   currentDirectoryPrefixLimitation,
   hasDestinationPath,
@@ -183,6 +184,7 @@ export {
   decodeZipEntryText,
   zipEntryNameLimitations,
   zipEntryPath,
+  zipDirectoryRecords,
   zipListingCoverage,
   throwZipPackageFailure,
 } from "./ZipArtifactReader.js";

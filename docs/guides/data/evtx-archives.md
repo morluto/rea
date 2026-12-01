@@ -63,8 +63,10 @@ identifier and the first record's own identifier is reported as
 `first-record-id-mismatch`.
 
 The declared file chunk count and the physical chunk-slot count are reported
-separately. A disagreement is partial coverage; readable chunks are still
-inventoried. Both endpoint identifiers are checked after a complete chunk walk,
+separately. Logs exported with `wevtutil epl` keep zero-filled slots after the
+declared chunks; those slots are unused space and do not affect coverage. Any
+other disagreement, including a nonzero slot after the declared chunks, is
+partial coverage; readable chunks are still inventoried. Both endpoint identifiers are checked after a complete chunk walk,
 and each record must carry a matching trailing size. Child identifiers include
 the source digest, so identical paths or positions do not conflate different logs.
 

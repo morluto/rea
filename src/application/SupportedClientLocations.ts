@@ -162,46 +162,21 @@ const gitAncestorDirectories = (
   }
 };
 
-/** Directories from the nearest Git marker down to cwd, or cwd outside a repository. */
-const antigravityProjectDirectories = (
+const gitProjectConfigurationPaths = (
   projectDirectory: string,
   paths: Pick<typeof posix, "dirname" | "join">,
-): Result<readonly string[], ProjectRootLookupFailure> =>
-  gitAncestorDirectories(projectDirectory, paths, "Antigravity");
-
-/**
- * Copilot CLI loads both files in each directory from the Git root down to
- * cwd. `.mcp.json` comes last so it replaces `.github/mcp.json`.
- */
-const copilotProjectConfigurationPaths = (
-  projectDirectory: string,
-  paths: Pick<typeof posix, "dirname" | "join">,
+  clientLabel: string,
+  relativeFiles: readonly string[],
 ): Result<readonly string[], ProjectRootLookupFailure> => {
   const directories = gitAncestorDirectories(
     projectDirectory,
     paths,
-    "GitHub Copilot CLI",
+    clientLabel,
   );
   return directories.ok
     ? ok(
-        directories.value.flatMap((directory) => [
-          paths.join(directory, ".github", "mcp.json"),
-          paths.join(directory, ".mcp.json"),
-        ]),
-      )
-    : directories;
-};
-
-/** Codex project files from the Git root down to cwd. Trust is applied by the reader. */
-const codexProjectConfigurationPaths = (
-  projectDirectory: string,
-  paths: Pick<typeof posix, "dirname" | "join">,
-): Result<readonly string[], ProjectRootLookupFailure> => {
-  const directories = gitAncestorDirectories(projectDirectory, paths, "Codex");
-  return directories.ok
-    ? ok(
-        directories.value.map((directory) =>
-          paths.join(directory, ".codex", "config.toml"),
+        directories.value.flatMap((directory) =>
+          relativeFiles.map((file) => paths.join(directory, file)),
         ),
       )
     : directories;
@@ -390,16 +365,13 @@ export const clientProjectConfigurationPaths = (
     return ok([paths.join(projectDirectory, ".pi", "mcp.json")]);
   if (client.name === "devin")
     return devinProjectConfigurationPaths(projectDirectory, paths);
-  if (client.name === "antigravity") {
-    const directories = antigravityProjectDirectories(projectDirectory, paths);
-    return directories.ok
-      ? ok(
-          directories.value.map((directory) =>
-            paths.join(directory, ".agents", "mcp_config.json"),
-          ),
-        )
-      : directories;
-  }
+  if (client.name === "antigravity")
+    return gitProjectConfigurationPaths(
+      projectDirectory,
+      paths,
+      "Antigravity",
+      [".agents/mcp_config.json"],
+    );
   if (client.format === "mastracode" && purpose !== "uninstall")
     return ok([
       // A shared .mcp.json alone does not establish Mastra Code applicability.
@@ -409,9 +381,17 @@ export const clientProjectConfigurationPaths = (
       paths.join(projectDirectory, ...MASTRA_CODE_CONFIGURATION_PATH),
     ]);
   if (client.name === "copilot_cli")
-    return copilotProjectConfigurationPaths(projectDirectory, paths);
+    // In each directory, .mcp.json replaces entries from .github/mcp.json.
+    return gitProjectConfigurationPaths(
+      projectDirectory,
+      paths,
+      "GitHub Copilot CLI",
+      [".github/mcp.json", ".mcp.json"],
+    );
   if (client.name === "codex")
-    return codexProjectConfigurationPaths(projectDirectory, paths);
+    return gitProjectConfigurationPaths(projectDirectory, paths, "Codex", [
+      ".codex/config.toml",
+    ]);
   if (client.name === "kiro")
     return kiroProjectConfigurationPaths(
       projectDirectory,

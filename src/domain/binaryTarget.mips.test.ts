@@ -1,24 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { parseExecutableHeader } from "./binaryTarget.js";
+import { elf } from "./binaryTarget.fixture.js";
 
-const header = (little: boolean, bits: 32 | 64 = 32): Buffer => {
-  const bytes = Buffer.alloc(bits === 32 ? 52 : 64);
-  bytes.set([0x7f, 0x45, 0x4c, 0x46, bits === 32 ? 1 : 2, little ? 1 : 2, 1]);
-  if (little) {
-    bytes.writeUInt16LE(2, 16);
-    bytes.writeUInt16LE(8, 18);
-    bytes.writeUInt32LE(1, 20);
-    bytes.writeUInt16LE(bits === 32 ? 52 : 64, bits === 32 ? 40 : 52);
-    bytes.writeUInt32LE(0x70001001, bits === 32 ? 36 : 48);
-  } else {
-    bytes.writeUInt16BE(2, 16);
-    bytes.writeUInt16BE(8, 18);
-    bytes.writeUInt32BE(1, 20);
-    bytes.writeUInt16BE(bits === 32 ? 52 : 64, bits === 32 ? 40 : 52);
-    bytes.writeUInt32BE(0x70001001, bits === 32 ? 36 : 48);
-  }
-  return bytes;
-};
+const header = (little: boolean, bits: 32 | 64 = 32): Buffer =>
+  elf(bits === 32 ? 1 : 2, little ? 1 : 2, 8, { type: 2, flags: 0x70001001 });
 
 describe("MIPS ELF header boundaries", () => {
   it.each([true, false])(

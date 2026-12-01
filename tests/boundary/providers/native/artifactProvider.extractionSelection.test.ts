@@ -590,15 +590,24 @@ describe("selected extraction ownership and rollback", () => {
     );
     expect(selection.selected).toBe(selection.available);
     expect(selection.selected).toHaveLength(4);
+    const refusal = (message: string) =>
+      expect.objectContaining({
+        _tag: "AnalysisInputError",
+        issues: [
+          { path: ["occurrence_ids"], reason: "invalid_value", message },
+        ],
+      });
     expect(() =>
       selectArtifactExtractionOccurrences(data.inventory.occurrences, []),
-    ).toThrow();
+    ).toThrow(
+      refusal("An explicit occurrence_ids selection must not be empty."),
+    );
     expect(() =>
       selectArtifactExtractionOccurrences(data.inventory.occurrences, [
         data.selected.occurrence_id,
         data.selected.occurrence_id,
       ]),
-    ).toThrow();
+    ).toThrow(refusal("Occurrence IDs must be unique."));
   });
 });
 
