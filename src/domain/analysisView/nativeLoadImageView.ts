@@ -1,3 +1,4 @@
+import { viewParentIdentity } from "./viewParentIdentity.js";
 import { filterSet } from "./selectViewRows.js";
 import { analysisViewPageFields } from "./analysisViewPageFields.js";
 import { z } from "zod";
@@ -257,9 +258,7 @@ export const projectNativeLoadImageView = (
     ...identity
   } = observed;
   const shared = {
-    parent_evidence_id: parent.evidenceId,
-    parent_operation: "inspect_native_load_image" as const,
-    parent_digest: parent.evidenceId.slice(3),
+    ...viewParentIdentity(parent, "inspect_native_load_image"),
     artifact: parent.artifact ?? null,
     source_provider: parent.provider ?? null,
     source_analysis_profile_digest: parent.analysisProfile?.digest ?? null,

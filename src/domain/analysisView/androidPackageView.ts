@@ -1,3 +1,4 @@
+import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
 import type { AnalysisError } from "../analysisErrorBase.js";
 import { androidResultSchemas } from "../android/androidAnalysis.js";
@@ -173,9 +174,7 @@ export const projectAndroidPackageView = (
     );
   const report = parsed.value;
   const shared = {
-    parent_evidence_id: parent.evidenceId,
-    parent_operation: "inspect_android_package" as const,
-    parent_digest: parent.evidenceId.slice(3),
+    ...viewParentIdentity(parent, "inspect_android_package"),
     artifact: { path: subject.path, sha256: subject.sha256 },
     limitations: [...parent.limitations],
     unknowns: [

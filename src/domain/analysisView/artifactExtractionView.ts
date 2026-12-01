@@ -1,3 +1,4 @@
+import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
 
 import {
@@ -273,9 +274,7 @@ export const projectArtifactExtractionView = (
     );
   const extraction = parsed.value;
   const shared = {
-    parent_evidence_id: parent.evidenceId,
-    parent_operation: EXTRACT_ARTIFACT_OPERATION,
-    parent_digest: parent.evidenceId.slice(3),
+    ...viewParentIdentity(parent, EXTRACT_ARTIFACT_OPERATION),
     artifact: { path: subject.path, sha256: subject.sha256 },
     limitations: boundedViewLimitations(parent),
     unknowns: [
