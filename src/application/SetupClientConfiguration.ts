@@ -62,7 +62,6 @@ import {
   clientRegistrationOwnershipRemediation,
   refreshClientRegistration,
 } from "./ClientRegistration.js";
-import { recommendedMcpToolTimeoutMs } from "../config/mcpStartupPolicy.js";
 
 import { PRODUCT_IDENTITY } from "../identity.js";
 import { currentClientRegistrationCommand } from "./ClientRegistrationIdentity.js";
@@ -88,6 +87,7 @@ import type {
   SetupProviderEnvironment,
 } from "./SetupTypes.js";
 import {
+  clientDeadlines,
   registrationWriteBlocker,
   type SetupClient,
 } from "./SupportedClients.js";
@@ -1552,12 +1552,10 @@ const clientConfigurationDesired = async (
       parsed === undefined
         ? new DshCordisDocument("")
         : dshDocument(parsed.document)
-    ).desired(
-      launcher,
-      providerEnvironment,
-      platform,
-      recommendedMcpToolTimeoutMs(validated.value.timeoutInputs),
-    );
+    ).desired(launcher, providerEnvironment, platform, {
+      declared: clientDeadlines(client),
+      inputs: validated.value.timeoutInputs,
+    });
     return desired;
   }
   const validated = await clientRegistrationEnvironmentDetailsWithBudget(
@@ -1565,7 +1563,7 @@ const clientConfigurationDesired = async (
     client,
     providerEnvironment,
     "effective",
-    client.name === "codex" || client.name === "kimi"
+    clientDeadlines(client).length > 0
       ? resolveProviderRequestBudget
       : undefined,
     platform,

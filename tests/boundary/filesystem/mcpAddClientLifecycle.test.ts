@@ -753,7 +753,10 @@ it.skipIf(platform === "win32")(
     const { home, team, environment, systemPaths } = await gooseFixture(
       "rea-goose-add-alias-",
     );
-    await writeFile(team, 'extensions:\n  rea:\n    env:\n      KEEP: "1"\n');
+    await writeFile(
+      team,
+      'extensions:\n  rea:\n    timeout: 450\n    env:\n      KEEP: "1"\n',
+    );
     const branch = join(home, "branch");
     const physical = join(home, "physical");
     const alias = join(branch, "alias");
@@ -923,7 +926,7 @@ it.skipIf(platform === "win32")(
     await mkdir(dirname(row.configPath), { recursive: true });
     await writeFile(
       row.configPath,
-      `extensions:\n  rea:\n    type: stdio\n    cmd: ${JSON.stringify(command[0])}\n    args: ${JSON.stringify(command.slice(1))}\n    envs:\n      REA_LOG_LEVEL: info\n`,
+      `extensions:\n  rea:\n    type: stdio\n    cmd: ${JSON.stringify(command[0])}\n    args: ${JSON.stringify(command.slice(1))}\n    timeout: 450\n    envs:\n      REA_LOG_LEVEL: info\n`,
     );
     const inspections = await readClientRegistrationInspections(
       home,
