@@ -88,6 +88,7 @@ it.skipIf(process.platform === "win32")(
   async () => {
     let cleanupFailures = 2;
     let ownedPid: number | undefined;
+    let targetPid: number | undefined;
     let ownedProcess: ProviderProcessHandle | undefined;
     const tracer = createTracer(async (_exe, _args, options) => {
       const target = spawn(process.execPath, ["-e", "process.exit(0)"], {
@@ -97,6 +98,7 @@ it.skipIf(process.platform === "win32")(
       if (target.pid === undefined)
         throw new Error("Fixture target had no PID");
       await writeFile(options.pidPath, String(target.pid));
+      targetPid = target.pid;
       const launched = await spawnOwnedProviderProcess({
         command: process.execPath,
         arguments: ["-e", "setInterval(() => {}, 1000)"],
@@ -139,10 +141,16 @@ it.skipIf(process.platform === "win32")(
       expect(trace.error).toBeInstanceOf(ProviderCleanupError);
       if (!(trace.error instanceof ProviderCleanupError)) return;
       expect(trace.error.cleanupResources).toContain("lldb-process-group");
-      expect(trace.error.partialObservation).toBeDefined();
       const root = runtimeRoot(trace.error);
       await expect(access(root)).resolves.toBeUndefined();
       if (ownedPid === undefined) throw new Error("Expected owned process PID");
+      // The partial observation names the selected target and its process.
+      expect(trace.error.partialObservation).toMatchObject({
+        kind: "native-call-observation",
+        target: { path: "/fixture/target" },
+        process: { pid: targetPid },
+        coverage: { status: "partial", reason: "cleanup-failure" },
+      });
       const pid = ownedPid;
       expect(() => process.kill(pid, 0)).not.toThrow();
       expect((await client.close()).ok).toBe(false);
