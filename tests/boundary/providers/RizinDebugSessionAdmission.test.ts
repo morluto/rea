@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { expect, it } from "vitest";
 import { RizinDebugSessionManager } from "../../../src/rizin/RizinDebugSessionManager.js";
 import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
+import { OwnerCancellation } from "../../../src/domain/analysisErrorCore.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { AnalysisSettings } from "../../../src/application/AnalysisSettings.js";
 import { createRizinCoverageHarness } from "./RizinDebugSessionCoverage.fixtures.js";
@@ -137,6 +138,8 @@ it("reports close_rizin_debug_session during server shutdown as an owner-closed 
     _tag: "AnalysisCancelledError",
     operation: "close_rizin_debug_session",
   });
+  // The owner closed the session; neither the caller nor a deadline cancelled it.
+  expect(closed.error.cause).toBe(OwnerCancellation.ownerClosed);
   expect(projectAnalysisError(closed.error)).toMatchObject({
     code: "cancelled",
   });
