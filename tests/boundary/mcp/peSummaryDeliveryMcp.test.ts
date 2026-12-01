@@ -14,6 +14,8 @@ import {
   KERNEL32_LIKE_DELAY_DLLS,
   KERNEL32_LIKE_DLLS,
   KERNEL32_LIKE_FUNCTIONS_PER_DLL,
+  NAMED_RESOURCE_TYPES,
+  namedResourceImage,
 } from "../../fixtures/binaryDiagnostics/peSummaryImages.js";
 import { clientProjections } from "../../fixtures/mcpClientProjection.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
@@ -169,6 +171,57 @@ mcpTest(
             omitted: 0,
           },
         },
+      });
+
+      // Named identities are counted by their exact UTF-16 bytes, and a list
+      // over its serialized bytes keeps a leading prefix and counts the rest.
+      const named = join(root, "named-resources.exe");
+      await writeFile(named, namedResourceImage());
+      const namedReply = await client.callTool({
+        name: "inspect_pe_resources",
+        arguments: { path: named, detail: "summary" },
+      });
+      expect(namedReply.isError, JSON.stringify(namedReply.content)).not.toBe(
+        true,
+      );
+      expect(
+        Buffer.byteLength(JSON.stringify(namedReply.structuredContent)),
+      ).toBeLessThan(DEFAULT_BUDGET_BYTES);
+      const namedSummary = (
+        resourcesContract.outputSchema.parse(namedReply.structuredContent) as {
+          readonly normalized_result: {
+            readonly summary: {
+              readonly resource_count: number;
+              readonly types: {
+                readonly items: readonly unknown[];
+                readonly omitted: number;
+              };
+              readonly languages: unknown;
+            };
+          };
+        }
+      ).normalized_result.summary;
+      const nameIdentity = (name: string) => ({
+        kind: "name",
+        name,
+        utf16le_hex: Buffer.from(name, "utf16le").toString("hex"),
+      });
+      expect(namedSummary.resource_count).toBe(80);
+      expect(namedSummary.types.omitted).toBeGreaterThan(0);
+      expect(namedSummary.types.items.length + namedSummary.types.omitted).toBe(
+        NAMED_RESOURCE_TYPES.length,
+      );
+      expect(namedSummary.types.items).toEqual(
+        NAMED_RESOURCE_TYPES.slice(0, namedSummary.types.items.length).map(
+          (type) => ({ type: nameIdentity(type), resource_count: 2 }),
+        ),
+      );
+      expect(namedSummary.languages).toEqual({
+        items: expect.arrayContaining([
+          { language: { kind: "id", id: 1033 }, resource_count: 40 },
+          { language: nameIdentity("NEUTRAL"), resource_count: 40 },
+        ]),
+        omitted: 0,
       });
 
       // The retained parent pages through next without reopening the image.

@@ -35,6 +35,31 @@ export const kernel32LikeImportImage = (): Buffer => {
 };
 export const KERNEL32_LIKE_FUNCTIONS_PER_DLL = FUNCTIONS_PER_DLL;
 
+/** Named resource types whose count rows exceed the summary's 8 KiB list. */
+export const NAMED_RESOURCE_TYPES = Array.from(
+  { length: 40 },
+  (_, index) =>
+    `CUSTOM_TYPE_${String(index).padStart(2, "0")}_${"X".repeat(40)}`,
+);
+
+/**
+ * A PE32 image whose 40 named types each hold one resource in language 1033
+ * and one in the named language "NEUTRAL".
+ */
+export const namedResourceImage = (): Buffer =>
+  peResourceFixture(
+    false,
+    NAMED_RESOURCE_TYPES.flatMap((type) =>
+      [1033, "NEUTRAL"].map((language) => ({
+        type,
+        name: 1,
+        language,
+        payload: Buffer.from("DATA"),
+      })),
+    ),
+    256 * 1024,
+  ).bytes;
+
 /**
  * A PE32 image with 40 icons, 80 string tables in two languages, a version
  * record and a manifest: 202 resources, in the shape of explorer.exe and over
