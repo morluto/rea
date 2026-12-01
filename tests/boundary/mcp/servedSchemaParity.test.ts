@@ -345,16 +345,34 @@ const guidanceNamesRule = (
   if (tokens === undefined || key === undefined) return false;
   const field = `\`${guidanceLabel(mutation.path)}\``;
   // Property names are identifiers, so they need no regular-expression escape.
-  const shapeKey =
-    typeof key === "string" ? new RegExp(`(?<![\\w"])"?${key}"?:`, "u") : /$^/u;
+  const statesKey = (sentence: string, name: string): boolean =>
+    new RegExp(`(?<![\\w"])"?${name}"?:`, "u").test(sentence);
+  const labels =
+    mutation.keyword === "required"
+      ? // A requirement is stated about the field by its full path, or by a
+        // shape that lists every required key of the field's parent, so an
+        // optional-only mention or a same-named key elsewhere never counts.
+        (sentence: string) =>
+          (sentence.includes(field) && REQUIREMENT.test(sentence)) ||
+          (Array.isArray(mutation.schema.required) &&
+            mutation.schema.required.every(
+              (name) => typeof name === "string" && statesKey(sentence, name),
+            ))
+      : (sentence: string) =>
+          sentence.includes(field) ||
+          (typeof key === "string" && statesKey(sentence, key));
   return (description.split("Example arguments: ")[0] ?? "")
     .split(/(?<=\.)\s+/u)
     .some(
       (sentence) =>
-        (sentence.includes(field) || shapeKey.test(sentence)) &&
+        labels(sentence) &&
         tokens.every((token) => statesToken(sentence, token)),
     );
 };
+
+/** Wording that makes a field mandatory rather than merely mentioning it. */
+const REQUIREMENT =
+  /\b(?:requires?|required|must (?:be )?(?:given|provided|supplied|include)|always (?:give|provide))\b/iu;
 
 /** One constrained field of one contract example, and its served tool. */
 interface ParitySite {
@@ -748,6 +766,24 @@ it("counts guidance only when one sentence labels the field and its rule", () =>
       minimumLength,
     ),
   ).toBe(true);
+  // A requirement must be stated, not only mentioned, and a shape covers it
+  // only when it lists every required key of the field's parent.
+  const pid: Mutation = {
+    path: ["pid"],
+    keyword: "required",
+    schema: { type: "object", required: ["mode", "pid"] },
+    delete: true,
+  };
+  for (const description of [
+    "`pid` is optional.",
+    'Pass {"target":{"pid":1}} to select a child.',
+  ])
+    expect(guidanceNamesRule(description, pid), description).toBe(false);
+  for (const description of [
+    "`pid` is required when attaching.",
+    'Give {"mode":"attach","pid":1}.',
+  ])
+    expect(guidanceNamesRule(description, pid), description).toBe(true);
   expect(
     guidanceNamesRule("`type_names` entries must be distinct.", distinct),
   ).toBe(true);
