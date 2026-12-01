@@ -1,3 +1,4 @@
+import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
 import type { Evidence } from "../evidence.js";
 import { Budget } from "../budget.js";
@@ -330,9 +331,7 @@ export const projectEvidenceJsonView = (
   return ok({
     kind: "evidence-json" as const,
     view,
-    parent_evidence_id: parent.evidenceId,
-    parent_operation: parent.operation,
-    parent_digest: parent.evidenceId.slice(3),
+    ...viewParentIdentity(parent, parent.operation),
     artifact: parent.artifact ?? null,
     text: sliceChunks(doc, start, end),
     coverage: pageViewCoverage(view.offset, end - start, doc.totalLength),

@@ -1,3 +1,4 @@
+import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
 import {
   labviewArtifactSchema,
@@ -153,9 +154,7 @@ export const projectLabviewArtifactView = (
     section_count: index.blockOf.length,
   };
   const shared = {
-    parent_evidence_id: parent.evidenceId,
-    parent_operation: "inspect_labview_artifact" as const,
-    parent_digest: parent.evidenceId.slice(3),
+    ...viewParentIdentity(parent, "inspect_labview_artifact"),
     artifact: { path: r.artifact.path, sha256: r.artifact.sha256 },
     limitations: boundedViewLimitations(parent, r.limitations),
     unknowns: [],

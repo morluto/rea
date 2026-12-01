@@ -1,13 +1,10 @@
-import { buffer } from "node:stream/consumers";
+import { readArtifactEntries } from "../../../tests/fixtures/artifactEntries.js";
 
 import { describe, expect, it } from "vitest";
 
 import { createTestTempFile } from "../../../tests/fixtures/temporaryDirectory.js";
 import { recognizeArtifactFormat } from "../../domain/artifactFormatRecognition.js";
-import type {
-  ArtifactEntry,
-  ArtifactReaderTraversal,
-} from "../../resources/index.js";
+import type { ArtifactEntry } from "../../resources/index.js";
 import {
   MediaAssetArtifactReader,
   type MediaAssetFormat,
@@ -39,20 +36,7 @@ const read = async (
     undefined,
     limits,
   );
-  const coverage: ArtifactReaderTraversal[] = [];
-  const entries: ArtifactEntry[] = [];
-  try {
-    for await (const entry of reader.entries(undefined, {
-      onCoverage: (value) => coverage.push(value),
-    }))
-      entries.push(entry);
-    const contents = new Map<string, Buffer>();
-    for (const entry of entries)
-      contents.set(entry.path, await buffer(await reader.open(entry)));
-    return { entries, coverage, contents, metadata: reader.formatMetadata() };
-  } finally {
-    await reader.close();
-  }
+  return readArtifactEntries(reader);
 };
 
 const regions = (entries: readonly ArtifactEntry[]) =>
