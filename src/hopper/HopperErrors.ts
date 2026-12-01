@@ -255,6 +255,8 @@ export class HopperCancelledError extends HopperError {
       };
     return {
       ...HOPPER_CLASSIFICATIONS.cancelled,
+      // Hopper may still apply it: read the state before any repeat.
+      retry: "unknown_outcome",
       message:
         "The operation was cancelled after Hopper received it. Hopper may still apply it.",
       remediation:
@@ -748,6 +750,11 @@ export const hopperErrorCatalogue =
       providerErrorTag("HopperCancelledError"),
       "",
       HOPPER_CLASSIFICATIONS.cancelled,
+    ),
+    catalogueRow(
+      providerErrorTag("HopperCancelledError"),
+      "request sent to Hopper",
+      { ...HOPPER_CLASSIFICATIONS.cancelled, retry: "unknown_outcome" },
     ),
     catalogueRow(
       providerErrorTag("HopperProtocolError"),

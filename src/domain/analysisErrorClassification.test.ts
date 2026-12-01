@@ -4,7 +4,7 @@ import { analysisErrorCatalogue } from "./analysisErrorClassification.js";
 import { projectAnalysisError } from "./analysisErrorProjection.js";
 import { ArtifactOperationError } from "./artifactOperationError.js";
 import { BinaryTargetError } from "./configurationErrors.js";
-import { EvidenceFileError } from "./evidenceErrors.js";
+import { EvidenceFileError, EvidenceReferenceError } from "./evidenceErrors.js";
 
 const catalogue = analysisErrorCatalogue();
 const entry = (tag: string, discriminant: string) =>
@@ -106,6 +106,36 @@ it("reports a budget-exceeded bundle target as its catalogue row", () => {
       "constraint=bundle_info_plist_decode_budget_exceeded; read permission denied",
     ),
   ).toMatchObject({ code: denied.code, category: denied.category });
+});
+
+it("reports missing referenced Evidence as recoverable by importing it", () => {
+  const missing = projectAnalysisError(
+    new EvidenceReferenceError("evidence-1", "missing", {
+      expected: "retained Evidence",
+      actual: null,
+    }),
+  );
+  expect(missing).toMatchObject({
+    code: "evidence_integrity_mismatch",
+    category: "integrity_mismatch",
+    retryable: false,
+    retry_class: "change_first",
+  });
+  expect(
+    entry(
+      "EvidenceIntegrityError",
+      "referenced Evidence missing from this session",
+    ),
+  ).toMatchObject({ retry: "change_first" });
+  // Evidence that names another identity cannot be repaired by importing.
+  expect(
+    projectAnalysisError(
+      new EvidenceReferenceError("evidence-1", "identity_mismatch", {
+        expected: "sha256:a",
+        actual: "sha256:b",
+      }),
+    ),
+  ).toMatchObject({ retry_class: "never" });
 });
 
 it("reports a release-fixed artifact ceiling as never retryable", () => {

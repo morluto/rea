@@ -29,6 +29,7 @@ import {
 } from "./configurationErrors.js";
 import {
   EvidenceFileError,
+  EvidenceReferenceError,
   ResourceSnapshotMismatchError,
 } from "./evidenceErrors.js";
 import {
@@ -461,6 +462,16 @@ const RESOURCE_SNAPSHOT_NOT_APPLICABLE = classified(
   "change_first",
 );
 
+/**
+ * Referenced Evidence this session does not hold: importing the missing
+ * records lets the same request succeed.
+ */
+const EVIDENCE_REFERENCE_MISSING = classified(
+  "evidence_integrity_mismatch",
+  "integrity_mismatch",
+  "change_first",
+);
+
 /** Any error the caller's cancellation caused reports as that cancellation. */
 const CANCELLED = classified("cancelled", "cancelled", "same_call");
 
@@ -552,6 +563,8 @@ export const classifyAnalysisError = (
     return EVIDENCE_FILE_CLASSIFICATIONS[error.reason];
   if (error instanceof ResourceSnapshotMismatchError)
     return RESOURCE_SNAPSHOT_NOT_APPLICABLE;
+  if (error instanceof EvidenceReferenceError && error.reason === "missing")
+    return EVIDENCE_REFERENCE_MISSING;
   if (error instanceof UnknownRegistryError)
     return UNKNOWN_REGISTRY_CLASSIFICATIONS[error.reason];
   if (error._tag === "ProcessCaptureError")
@@ -699,6 +712,11 @@ export const analysisErrorCatalogue =
       "EvidenceIntegrityError",
       "analysis snapshot selected for a resource-only session",
       RESOURCE_SNAPSHOT_NOT_APPLICABLE,
+    ),
+    catalogueRow(
+      "EvidenceIntegrityError",
+      "referenced Evidence missing from this session",
+      EVIDENCE_REFERENCE_MISSING,
     ),
     catalogueRow("ProcessCaptureError", "", PROCESS_CAPTURE_FAILED),
     catalogueRow("ProcessCaptureError", "caused by cancellation", CANCELLED),

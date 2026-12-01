@@ -585,9 +585,25 @@ describe("analysis error projection: Hopper caller lifetime", () => {
 });
 
 describe("Hopper error catalogue", () => {
+  it("lets an unsent cancellation repeat, but not one Hopper may still apply", () => {
+    expect(projectAnalysisError(new HopperCancelledError())).toMatchObject({
+      retryable: true,
+      retry_class: "same_call",
+    });
+    expect(
+      projectAnalysisError(
+        new HopperCancelledError(undefined, { requestSent: true }),
+      ),
+    ).toMatchObject({ retryable: false, retry_class: "unknown_outcome" });
+  });
+
   it.each([
     ["", new HopperTimeoutError(30_000, "search_strings", 1, "busy")],
     ["", new HopperCancelledError()],
+    [
+      "request sent to Hopper",
+      new HopperCancelledError(undefined, { requestSent: true }),
+    ],
     ["", new HopperProtocolError("bad reply")],
     ...(
       [
@@ -626,9 +642,7 @@ describe("Hopper error catalogue", () => {
         discriminant,
         code: projected.code,
         category: projected.category,
-        retry: expect.stringMatching(
-          projected.retryable ? /^same_call$/u : /^(change_first|never)$/u,
-        ),
+        retry: projected.retry_class,
         retryableByDefault: projected.retryable,
       });
     },
