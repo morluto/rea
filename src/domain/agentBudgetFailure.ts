@@ -5,6 +5,7 @@ import {
   type AgentBudgetDelivery,
 } from "./agentResultBudget.js";
 import type { AnalysisErrorProjection } from "./analysisErrorProjection.js";
+import { analysisErrorProjectionSchema } from "./analysisErrorProjectionSchema.js";
 import { createEvidence, type Evidence } from "./evidence.js";
 import type { JsonValue } from "./jsonValue.js";
 import { jsonValueByteLength } from "./jsonValueByteLength.js";
@@ -136,6 +137,31 @@ export const boundedFailureSummary = (
   for (const { key } of candidates) {
     kept.add(key);
     if (size(build(head, kept, truncated)) > limitBytes) kept.delete(key);
+  }
+  // A code's required details (such as an integrity mismatch's
+  // logical_path) stay, even over the budget: a summary that fails the
+  // error schema is not a recognizable failure. Restore omitted fields,
+  // smallest first, until the summary conforms, then drop again any restored
+  // field it does not need.
+  const conforms = () =>
+    analysisErrorProjectionSchema.safeParse(build(head, kept, truncated))
+      .success;
+  const restored: string[] = [];
+  const omitted = keys
+    .filter((key) => !kept.has(key))
+    .map((key) => ({
+      key,
+      bytes: jsonValueByteLength(details[key] as JsonValue),
+    }))
+    .sort((left, right) => left.bytes - right.bytes);
+  for (const { key } of omitted) {
+    if (conforms()) break;
+    kept.add(key);
+    restored.push(key);
+  }
+  for (const key of restored.reverse()) {
+    kept.delete(key);
+    if (!conforms()) kept.add(key);
   }
   return build(head, kept, truncated);
 };

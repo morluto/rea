@@ -195,6 +195,7 @@ export const publishCliAnalysisEvidence = async (
       ? retainOverBudgetFailure(
           await budgetFailurePartialEvidence(result.error, closureInput),
           closureInput,
+          result.error,
         )
       : publishFailurePartialEvidence(
           result.error,
@@ -654,6 +655,12 @@ const budgetFailurePartialEvidence = async (
 const retainOverBudgetFailure = async (
   failure: JsonValue,
   input: CliEvidencePublication,
+  /**
+   * The failure before its partial observation was summarized. The retained
+   * record holds it, so it does not depend on a separate partial file the
+   * cache could evict.
+   */
+  complete: JsonValue,
 ): Promise<JsonValue> => {
   const invocation = cliPublicationInvocation();
   if (
@@ -671,12 +678,24 @@ const retainOverBudgetFailure = async (
     jsonValueByteLength(failure, budget.bytes + 1) <= budget.bytes
   )
     return failure;
-  const evidence = failureEvidence("cli", input.operation, failure);
+  const evidence = failureEvidence("cli", input.operation, complete);
   const retained = await retainOverBudgetEvidence(
     evidence,
     input,
     jsonValueByteLength(evidence),
   );
+  // A cache file committed before a later failure, or staging cleanup left
+  // incomplete: keep the failure with the receipt and the remaining cleanup
+  // owner, as for a retained partial observation.
+  if (retained?.ok === false && retained.error.reportError !== undefined)
+    return refusedPartialPublication(
+      projection.data as unknown as JsonObject,
+      (projection.data.details ?? {}) as JsonObject,
+      { error: retained.error.reportError },
+      input,
+      undefined,
+      { target: "retained-cache", recordSha256: retained.error.recordSha256 },
+    );
   if (retained?.ok !== true || retained.value.path === undefined)
     return failure;
   return boundedFailureSummary(
@@ -685,7 +704,7 @@ const retainOverBudgetFailure = async (
     agentBudgetDelivery({
       operation: evidence.operation,
       evidenceId: evidence.evidence_id,
-      completeBytes: jsonValueByteLength(failure),
+      completeBytes: jsonValueByteLength(complete),
       budget,
       recovery: {
         kind: "cache-file",
