@@ -98,12 +98,7 @@ const importDocument = async (
       : decodeJsonDocument(bytes, input.path);
   if (!document.ok) return document;
   const parsed = await completeApiContractSteps(
-    documentSteps(
-      document.value,
-      artifact,
-      input.format,
-      aliasedCollections,
-    ),
+    documentSteps(document.value, artifact, input.format, aliasedCollections),
     signal,
   );
   if (!parsed.ok) {
