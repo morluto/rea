@@ -26,6 +26,19 @@ import {
   type PositionalArtifactEntry,
 } from "./PositionalArtifactReader.js";
 
+const image4LimitAllowances = new Map<
+  string,
+  readonly [label: string, unit: string, boundary?: "memory"]
+>([
+  [IMAGE4_DER_DEPTH_LIMIT, ["The Image4 DER depth allowance", "levels"]],
+  [IMAGE4_DER_ELEMENTS_LIMIT, ["The Image4 DER element allowance", "elements"]],
+  [IMAGE4_PROPERTIES_LIMIT, ["The Image4 property allowance", "properties"]],
+  [
+    IMAGE4_STRING_BYTES_LIMIT,
+    ["The Image4 string allowance", "bytes", "memory"],
+  ],
+]);
+
 /**
  * Inventory an Image4 container's stored payload, manifest and restore info.
  * Keybags are counted, not decrypted. Signatures are sized, not checked.
@@ -68,54 +81,16 @@ export class Image4ArtifactReader extends PositionalArtifactReader<Image4Metadat
       if (cause instanceof ParseFailureError) {
         if (cause.failure.kind === "limit") {
           const { name, maximum } = cause.failure.limit;
-          if (name === IMAGE4_DER_DEPTH_LIMIT)
+          const allowance = image4LimitAllowances.get(name);
+          if (allowance !== undefined) {
+            const [label, unit, boundary] = allowance;
             throw artifactFixedLimitFailure(
-              {
-                name: "The Image4 DER depth allowance",
-                kind: "parser",
-                limit: maximum,
-                unit: "levels",
-              },
+              { name: label, kind: "parser", limit: maximum, unit },
               cause.message,
-              "capacity",
+              boundary,
               { cause },
             );
-          if (name === IMAGE4_DER_ELEMENTS_LIMIT)
-            throw artifactFixedLimitFailure(
-              {
-                name: "The Image4 DER element allowance",
-                kind: "parser",
-                limit: maximum,
-                unit: "elements",
-              },
-              cause.message,
-              "capacity",
-              { cause },
-            );
-          if (name === IMAGE4_PROPERTIES_LIMIT)
-            throw artifactFixedLimitFailure(
-              {
-                name: "The Image4 property allowance",
-                kind: "parser",
-                limit: maximum,
-                unit: "properties",
-              },
-              cause.message,
-              "capacity",
-              { cause },
-            );
-          if (name === IMAGE4_STRING_BYTES_LIMIT)
-            throw artifactFixedLimitFailure(
-              {
-                name: "The Image4 string allowance",
-                kind: "parser",
-                limit: maximum,
-                unit: "bytes",
-              },
-              cause.message,
-              "memory",
-              { cause },
-            );
+          }
         }
         throw artifactParseFailure(cause, signal);
       }
