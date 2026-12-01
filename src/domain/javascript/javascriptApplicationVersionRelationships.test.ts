@@ -3,11 +3,11 @@ import { expect, it } from "vitest";
 import {
   createJavaScriptApplicationEdge,
   createJavaScriptApplicationGraph,
-  createJavaScriptApplicationNode,
   type JavaScriptApplicationGraph,
 } from "./javascriptApplicationGraph.js";
 import {
   artifactEvidence,
+  fixtureNode,
   completeCoverage,
 } from "./javascriptApplicationGraph.fixture.js";
 import { compareJavaScriptApplicationVersions } from "./javascriptApplicationVersionComparison.js";
@@ -27,22 +27,18 @@ const buildGraph = (
   edges: readonly EdgeSpec[],
 ): JavaScriptApplicationGraph => {
   const nodes = NAMES.map((name) =>
-    createJavaScriptApplicationNode({
-      kind: "javascript-module",
-      identity: {
+    fixtureNode(
+      "javascript-module",
+      {
         strategy: "canonical-path",
         stability: "artifact-version",
         artifact_sha256: artifactSha,
         path: `${name}.js`,
       },
-      observations: [
-        {
-          label: `${name}.js`,
-          properties: { source_sha256: sourceDigest(name) },
-          evidence: artifactEvidence(artifactSha, `${name}.js`),
-        },
-      ],
-    }),
+      `${name}.js`,
+      { source_sha256: sourceDigest(name) },
+      artifactEvidence(artifactSha, `${name}.js`),
+    ),
   );
   const idOf = (name: ModuleName): string => {
     const node = nodes.find(({ identity }) =>

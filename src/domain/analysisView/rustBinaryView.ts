@@ -24,7 +24,7 @@ import {
   boundedViewLimitations,
   boundedViewMessages,
   completeWithinViewCoverage,
-  pageViewCoverage,
+  selectedViewPage,
   unavailableViewCoverage,
 } from "./analysisViewCoverage.js";
 import { invalidAnalysisView } from "./analysisViewErrors.js";
@@ -199,6 +199,20 @@ export const projectRustBinaryView = (
       page: { collection: view.collection, rows: [] },
       coverage: unavailableViewCoverage(),
     });
+  const rustPage = <Collection extends "packages" | "edges", Row>(
+    collection: Collection,
+    selected: { rows: Row[]; total: number },
+  ) => {
+    const { items, coverage } = selectedViewPage(view.offset, selected);
+    return ok({
+      kind: "rust" as const,
+      view,
+      ...shared,
+      rust: summary,
+      page: { collection, rows: items },
+      coverage,
+    });
+  };
   const indices = filterSet(view.indices);
   const fields = filterSet<string>(view.fields);
   if (view.collection === "packages") {
@@ -234,18 +248,7 @@ export const projectRustBinaryView = (
       projectPackage,
       indices,
     );
-    return ok({
-      kind: "rust" as const,
-      view,
-      ...shared,
-      rust: summary,
-      page: { collection: "packages" as const, rows: selected.rows },
-      coverage: pageViewCoverage(
-        view.offset,
-        selected.rows.length,
-        selected.total,
-      ),
-    });
+    return rustPage("packages", selected);
   }
   const from = filterSet(view.from_indices);
   const to = filterSet(view.to_indices);
@@ -272,16 +275,5 @@ export const projectRustBinaryView = (
     projectEdge,
     indices,
   );
-  return ok({
-    kind: "rust" as const,
-    view,
-    ...shared,
-    rust: summary,
-    page: { collection: "edges" as const, rows: selected.rows },
-    coverage: pageViewCoverage(
-      view.offset,
-      selected.rows.length,
-      selected.total,
-    ),
-  });
+  return rustPage("edges", selected);
 };
