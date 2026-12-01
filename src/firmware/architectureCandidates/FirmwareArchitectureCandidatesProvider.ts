@@ -44,7 +44,8 @@ export class FirmwareArchitectureCandidatesProvider implements FirmwareArchitect
     input: InspectFirmwareArchitectureCandidatesInput,
     options?: ExecutionOptions,
   ) {
-    let completed: FirmwareArchitectureCandidates | undefined;
+    let stageCompleted: FirmwareArchitectureCandidates | undefined;
+    let verifiedCompleted: FirmwareArchitectureCandidates | undefined;
     let identity:
       | { readonly sha256: string; readonly bytes: number }
       | undefined;
@@ -62,7 +63,7 @@ export class FirmwareArchitectureCandidatesProvider implements FirmwareArchitect
                 identity = observed;
               },
               onVerifiedResult: (verified) => {
-                completed = verified;
+                verifiedCompleted = verified;
               },
             },
             async (handle) => {
@@ -75,6 +76,9 @@ export class FirmwareArchitectureCandidatesProvider implements FirmwareArchitect
                 },
                 prefixBytes: handle.prefix,
                 checkActive: () => assertArtifactReadActive(options?.signal),
+                onPartialReport: (partial) => {
+                  stageCompleted = partial;
+                },
               });
               assertArtifactReadActive(options?.signal);
               return scanned;
@@ -83,7 +87,15 @@ export class FirmwareArchitectureCandidatesProvider implements FirmwareArchitect
         return ok(report);
       });
     } catch (cause) {
-      return err(candidateScanFailure(cause, input, identity, completed));
+      return err(
+        candidateScanFailure(
+          cause,
+          input,
+          identity,
+          stageCompleted,
+          verifiedCompleted,
+        ),
+      );
     }
   }
 }
@@ -97,7 +109,8 @@ const candidateScanFailure = (
   cause: unknown,
   input: InspectFirmwareArchitectureCandidatesInput,
   identity: { readonly sha256: string; readonly bytes: number } | undefined,
-  completed: FirmwareArchitectureCandidates | undefined,
+  stageCompleted: FirmwareArchitectureCandidates | undefined,
+  verifiedCompleted: FirmwareArchitectureCandidates | undefined,
 ) => {
   const facts = artifactFilePrimaryFacts(cause);
   const primary = classifyProviderFailure(
@@ -135,7 +148,12 @@ const candidateScanFailure = (
         ),
     }),
   );
-  if (completed !== undefined) primary.retainPartialObservation(completed);
+  const retained =
+    verifiedCompleted ??
+    (primary._tag === "AnalysisArtifactChangedError"
+      ? undefined
+      : stageCompleted);
+  if (retained !== undefined) primary.retainPartialObservation(retained);
   return projectStableArtifactFailure(
     cause,
     primary,

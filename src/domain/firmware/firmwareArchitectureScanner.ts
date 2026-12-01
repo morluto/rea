@@ -76,9 +76,10 @@ const appendElfAndUImageCandidates = (
       top.mips_declarations === null
         ? ""
         : `, MIPS abi=${top.mips_declarations.abi}, arch_bits=${String(top.mips_declarations.arch_bits)}, flags=${top.mips_declarations.raw_arch_abi_flags}`;
+    const headerIsaMode = top.cpu_family === "arm" ? "unknown" : "standard";
     unranked.push({
       cpu_family: top.cpu_family,
-      isa_mode: "standard",
+      isa_mode: headerIsaMode,
       word_size: decoderWordSize,
       byte_order: top.byte_order,
       detector: "embedded-elf-census",
@@ -90,6 +91,7 @@ const appendElfAndUImageCandidates = (
         cpuFamily: top.cpu_family,
         byteOrder: top.byte_order,
         wordSize: decoderWordSize,
+        isaMode: headerIsaMode,
       }),
     });
   } else if (elf.consensus === "mixed") {
@@ -113,8 +115,10 @@ const appendElfAndUImageCandidates = (
       group.count === 1
         ? `CRC-verified U-Boot uImage header declares ih_arch ${String(first.raw_ih_arch)} (${first.ih_arch_name}), load ${first.load_address}, entry ${first.entry_point}, compression ${first.ih_comp_name}.`
         : `${String(group.count)} CRC-verified U-Boot uImage headers declare ih_arch ${String(first.raw_ih_arch)} (${first.ih_arch_name}); first header declares load ${first.load_address}, entry ${first.entry_point}, compression ${first.ih_comp_name}.`;
+    const uimageIsaMode = mapped.cpuFamily === "arm" ? "unknown" : undefined;
     unranked.push({
       cpu_family: mapped.cpuFamily,
+      ...(uimageIsaMode === undefined ? {} : { isa_mode: uimageIsaMode }),
       word_size: mapped.wordSize,
       byte_order: mapped.byteOrder,
       detector: "uimage-header",
@@ -126,6 +130,7 @@ const appendElfAndUImageCandidates = (
         cpuFamily: mapped.cpuFamily,
         byteOrder: mapped.byteOrder,
         wordSize: mapped.wordSize,
+        ...(uimageIsaMode === undefined ? {} : { isaMode: uimageIsaMode }),
       }),
     });
   }
@@ -193,12 +198,15 @@ const appendInferredCodeCandidates = (
   }
 };
 
+const CANCELLED_DETECTOR_DETAIL =
+  "Cancelled before detector completed; no observation recorded for this detector.";
+
 const summarizeDetectors = (options: {
   readonly examined: number;
   readonly uimageTotal: number;
-  readonly elf: Awaited<ReturnType<typeof scanEmbeddedElfHeaders>>;
-  readonly vectorScan: CortexMVectorScanResult;
-  readonly census: InstructionCensusOutcome;
+  readonly elf?: Awaited<ReturnType<typeof scanEmbeddedElfHeaders>> | undefined;
+  readonly vectorScan?: CortexMVectorScanResult | undefined;
+  readonly census?: InstructionCensusOutcome | undefined;
 }): DetectorRunSummary[] => {
   const { examined, uimageTotal, elf, vectorScan, census } = options;
   return [
@@ -211,90 +219,135 @@ const summarizeDetectors = (options: {
           ? `Found ${String(uimageTotal)} CRC-verified U-Boot uImage header(s).`
           : "No CRC-verified U-Boot uImage magic (0x27051956) found.",
     },
-    {
-      detector: "embedded-elf-census",
-      examined_bytes: examined,
-      status:
-        elf.consensus === "absent"
-          ? "no_match"
-          : elf.consensus === "mixed"
-            ? "mixed"
-            : "matched",
-      detail:
-        elf.total_valid_headers === 0
-          ? "No valid ELF32/ELF64 headers found."
-          : `Validated ${String(elf.total_valid_headers)} ELF header(s) across ${String(elf.distinct_buckets)} bucket(s)${elf.omitted_tallies > 0 ? ` (${String(elf.tallies.length)} retained, ${String(elf.omitted_tallies)} omitted)` : ""}; consensus: ${elf.consensus}.`,
-    },
-    {
-      detector: "cortex-m-vector-table",
-      examined_bytes: vectorScan.examined_bytes,
-      status: vectorScan.total > 0 ? "matched" : "no_match",
-      detail:
-        vectorScan.total > 0
-          ? `Found ${String(vectorScan.total)} candidate ARM M-profile vector table(s)${vectorScan.omitted > 0 ? ` (${String(vectorScan.items.length)} retained, ${String(vectorScan.omitted)} omitted)` : ""}.`
-          : "No qualifying 128-byte aligned Cortex-M vector table found.",
-    },
-    {
-      detector: "instruction-signature-census",
-      examined_bytes: examined,
-      status: census.leader !== null ? "matched" : "no_match",
-      detail:
-        census.leader !== null
-          ? `Top profile ${census.leader.profile_id} (${String(census.leader.total_hits)} hits).`
-          : "No instruction profile met the multi-signature prologue/return threshold.",
-    },
+    elf === undefined
+      ? {
+          detector: "embedded-elf-census",
+          examined_bytes: 0,
+          status: "cancelled",
+          detail: CANCELLED_DETECTOR_DETAIL,
+        }
+      : {
+          detector: "embedded-elf-census",
+          examined_bytes: examined,
+          status:
+            elf.consensus === "absent"
+              ? "no_match"
+              : elf.consensus === "mixed"
+                ? "mixed"
+                : "matched",
+          detail:
+            elf.total_valid_headers === 0
+              ? "No valid ELF32/ELF64 headers found."
+              : `Validated ${String(elf.total_valid_headers)} ELF header(s) across ${String(elf.distinct_buckets)} bucket(s)${elf.omitted_tallies > 0 ? ` (${String(elf.tallies.length)} retained, ${String(elf.omitted_tallies)} omitted)` : ""}; consensus: ${elf.consensus}.`,
+        },
+    vectorScan === undefined
+      ? {
+          detector: "cortex-m-vector-table",
+          examined_bytes: 0,
+          status: "cancelled",
+          detail: CANCELLED_DETECTOR_DETAIL,
+        }
+      : {
+          detector: "cortex-m-vector-table",
+          examined_bytes: vectorScan.examined_bytes,
+          status: vectorScan.total > 0 ? "matched" : "no_match",
+          detail:
+            vectorScan.total > 0
+              ? `Found ${String(vectorScan.total)} candidate ARM M-profile vector table(s)${vectorScan.omitted > 0 ? ` (${String(vectorScan.items.length)} retained, ${String(vectorScan.omitted)} omitted)` : ""}.`
+              : "No qualifying 128-byte aligned Cortex-M vector table found.",
+        },
+    census === undefined
+      ? {
+          detector: "instruction-signature-census",
+          examined_bytes: 0,
+          status: "cancelled",
+          detail: CANCELLED_DETECTOR_DETAIL,
+        }
+      : {
+          detector: "instruction-signature-census",
+          examined_bytes: examined,
+          status: census.leader !== null ? "matched" : "no_match",
+          detail:
+            census.leader !== null
+              ? `Top profile ${census.leader.profile_id} (${String(census.leader.total_hits)} hits).`
+              : "No instruction profile met the multi-signature prologue/return threshold.",
+        },
   ];
 };
 
-export interface ScanFirmwareCandidatesOptions {
-  readonly artifact: {
-    readonly path: string;
-    readonly sha256: string;
-    readonly bytes: number;
-  };
-  readonly prefixBytes: Buffer;
-  readonly checkActive?: () => void;
-}
+const EMPTY_ELF_CENSUS: Awaited<ReturnType<typeof scanEmbeddedElfHeaders>> = {
+  total_valid_headers: 0,
+  distinct_buckets: 0,
+  omitted_tallies: 0,
+  consensus: "absent",
+  tallies: [],
+};
 
-/** Run all four static CPU/endianness/base detectors over `prefixBytes`. */
-export const scanFirmwareArchitectureCandidates = async (
-  options: ScanFirmwareCandidatesOptions,
-): Promise<FirmwareArchitectureCandidates> => {
-  const { artifact, prefixBytes, checkActive } = options;
-  if (artifact.bytes === 0) return emptyCandidateReport(artifact);
+const EMPTY_VECTOR_SCAN: CortexMVectorScanResult = {
+  examined_bytes: 0,
+  total: 0,
+  omitted: 0,
+  items: [],
+};
 
-  const examined = prefixBytes.length;
-  const limitations: string[] = [];
-  if (examined < artifact.bytes) {
-    limitations.push(
-      `Examined the leading ${String(examined)} of ${String(artifact.bytes)} bytes (max_scan_bytes); headers or code past that offset were not scanned.`,
-    );
-  }
+const EMPTY_INSTRUCTION_CENSUS: InstructionCensusOutcome = {
+  examined_bytes: 0,
+  leader: null,
+  runner_up: null,
+  margin_hits: null,
+  profiles: [],
+};
 
-  const uimage = await scanUImageHeaders(prefixBytes, examined, checkActive);
-  const elf = await scanEmbeddedElfHeaders(
-    prefixBytes,
+const buildCandidateSnapshot = (options: {
+  readonly artifact: ScanFirmwareCandidatesOptions["artifact"];
+  readonly examined: number;
+  readonly baseLimitations: readonly string[];
+  readonly uimage: Awaited<ReturnType<typeof scanUImageHeaders>>;
+  readonly elf?: Awaited<ReturnType<typeof scanEmbeddedElfHeaders>>;
+  readonly vectorScan?: CortexMVectorScanResult;
+  readonly census?: InstructionCensusOutcome;
+}): FirmwareArchitectureCandidates => {
+  const {
+    artifact,
     examined,
-    artifact.bytes,
-    checkActive,
-  );
-  checkActive?.();
-  const vectorScan = scanCortexMVectorTableCandidates(
-    prefixBytes,
-    examined,
-    artifact.bytes,
-  );
-  const census = await runInstructionSignatureCensus(
-    prefixBytes,
-    examined,
-    checkActive,
-  );
-
+    baseLimitations,
+    uimage,
+    elf,
+    vectorScan,
+    census,
+  } = options;
+  const limitations = [...baseLimitations];
   const unranked: Omit<FirmwareArchitectureCandidate, "rank">[] = [];
-  appendElfAndUImageCandidates(unranked, elf, uimage, limitations);
-  appendInferredCodeCandidates(unranked, vectorScan, census, examined);
+  appendElfAndUImageCandidates(
+    unranked,
+    elf ?? EMPTY_ELF_CENSUS,
+    uimage,
+    limitations,
+  );
+  appendInferredCodeCandidates(
+    unranked,
+    vectorScan ?? EMPTY_VECTOR_SCAN,
+    census ?? EMPTY_INSTRUCTION_CENSUS,
+    examined,
+  );
   const candidates = unranked.map((item, idx) => ({ rank: idx + 1, ...item }));
-  if (candidates.length === 0) {
+  const allDetectorsCompleted =
+    elf !== undefined && vectorScan !== undefined && census !== undefined;
+  const detectors = summarizeDetectors({
+    examined,
+    uimageTotal: uimage.report.total,
+    elf,
+    vectorScan,
+    census,
+  });
+  if (!allDetectorsCompleted) {
+    const cancelledNames = detectors
+      .filter((d) => d.status === "cancelled")
+      .map((d) => d.detector);
+    limitations.push(
+      `Scan cancelled before ${cancelledNames.join(", ")} completed; retained results reflect completed detectors only.`,
+    );
+  } else if (candidates.length === 0) {
     limitations.push(
       "No verified uImage header, majority ELF header, Cortex-M vector table, or qualifying instruction-signature cluster matched in the examined byte range; architecture remains unknown.",
     );
@@ -305,29 +358,112 @@ export const scanFirmwareArchitectureCandidates = async (
     status: candidates.length > 0 ? "candidates_found" : "unknown",
     coverage: {
       status: knownCoverage(
-        examined === artifact.bytes,
-        "unscanned trailing bytes",
+        allDetectorsCompleted && examined === artifact.bytes,
+        allDetectorsCompleted
+          ? "unscanned trailing bytes"
+          : "cancelled detector stages",
       ),
       examined_bytes: examined,
       total_bytes: artifact.bytes,
     },
-    detectors: summarizeDetectors({
-      examined,
-      uimageTotal: uimage.report.total,
-      elf,
-      vectorScan,
-      census,
-    }),
+    detectors,
     candidates,
     uimage_headers: uimage.report,
-    elf_census: elf,
-    instruction_census: {
-      examined_bytes: census.examined_bytes,
-      leader_profile_id: census.leader?.profile_id ?? null,
-      runner_up_profile_id: census.runner_up?.profile_id ?? null,
-      margin_hits: census.margin_hits,
-      profiles: [...census.profiles],
-    },
+    elf_census: elf ?? EMPTY_ELF_CENSUS,
+    instruction_census:
+      census === undefined
+        ? {
+            examined_bytes: 0,
+            leader_profile_id: null,
+            runner_up_profile_id: null,
+            margin_hits: null,
+            profiles: [],
+          }
+        : {
+            examined_bytes: census.examined_bytes,
+            leader_profile_id: census.leader?.profile_id ?? null,
+            runner_up_profile_id: census.runner_up?.profile_id ?? null,
+            margin_hits: census.margin_hits,
+            profiles: [...census.profiles],
+          },
     limitations,
   };
+};
+
+export interface ScanFirmwareCandidatesOptions {
+  readonly artifact: {
+    readonly path: string;
+    readonly sha256: string;
+    readonly bytes: number;
+  };
+  readonly prefixBytes: Buffer;
+  readonly checkActive?: () => void;
+  readonly onPartialReport?: (report: FirmwareArchitectureCandidates) => void;
+}
+
+/** Run all four static CPU/endianness/base detectors over `prefixBytes`. */
+export const scanFirmwareArchitectureCandidates = async (
+  options: ScanFirmwareCandidatesOptions,
+): Promise<FirmwareArchitectureCandidates> => {
+  const { artifact, prefixBytes, checkActive, onPartialReport } = options;
+  if (artifact.bytes === 0) return emptyCandidateReport(artifact);
+
+  const examined = prefixBytes.length;
+  const baseLimitations: string[] = [];
+  if (examined < artifact.bytes) {
+    baseLimitations.push(
+      `Examined the leading ${String(examined)} of ${String(artifact.bytes)} bytes (max_scan_bytes); headers or code past that offset were not scanned.`,
+    );
+  }
+
+  const uimage = await scanUImageHeaders(prefixBytes, examined, checkActive);
+  onPartialReport?.(
+    buildCandidateSnapshot({ artifact, examined, baseLimitations, uimage }),
+  );
+  const elf = await scanEmbeddedElfHeaders(
+    prefixBytes,
+    examined,
+    artifact.bytes,
+    checkActive,
+  );
+  onPartialReport?.(
+    buildCandidateSnapshot({
+      artifact,
+      examined,
+      baseLimitations,
+      uimage,
+      elf,
+    }),
+  );
+  checkActive?.();
+  const vectorScan = scanCortexMVectorTableCandidates(
+    prefixBytes,
+    examined,
+    artifact.bytes,
+  );
+  onPartialReport?.(
+    buildCandidateSnapshot({
+      artifact,
+      examined,
+      baseLimitations,
+      uimage,
+      elf,
+      vectorScan,
+    }),
+  );
+  const census = await runInstructionSignatureCensus(
+    prefixBytes,
+    examined,
+    checkActive,
+  );
+
+  return buildCandidateSnapshot({
+    artifact,
+    examined,
+    baseLimitations,
+    uimage,
+    elf,
+    vectorScan,
+    census,
+  });
 };

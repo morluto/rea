@@ -170,7 +170,7 @@ export type CortexMLoadBaseCandidate = z.infer<
 export const firmwareArchitectureCandidateSchema = z.strictObject({
   rank: z.number().int().min(1),
   cpu_family: z.enum(FIRMWARE_CPU_FAMILIES),
-  isa_mode: z.enum(["arm", "thumb", "standard"]).optional(),
+  isa_mode: z.enum(["arm", "thumb", "standard", "unknown"]).optional(),
   word_size: wordSizeSchema,
   byte_order: z.enum(FIRMWARE_BYTE_ORDERS),
   detector: z.enum(FIRMWARE_DETECTOR_IDS),
@@ -258,7 +258,13 @@ export type InstructionCensusProfile = z.infer<
 export const detectorRunSummarySchema = z.strictObject({
   detector: z.enum(FIRMWARE_DETECTOR_IDS),
   examined_bytes: uint,
-  status: z.enum(["matched", "no_match", "mixed", "skipped_empty"]),
+  status: z.enum([
+    "matched",
+    "no_match",
+    "mixed",
+    "skipped_empty",
+    "cancelled",
+  ]),
   detail: z.string(),
 });
 export type DetectorRunSummary = z.infer<typeof detectorRunSummarySchema>;
@@ -430,12 +436,25 @@ export const buildRawBinarySuggestion = (options: {
   readonly cpuFamily: FirmwareCpuFamily;
   readonly byteOrder: FirmwareByteOrder;
   readonly wordSize: FirmwareWordSize;
-  readonly isaMode?: "arm" | "thumb" | "standard";
+  readonly isaMode?: "arm" | "thumb" | "standard" | "unknown";
   readonly topBaseCandidate?: CortexMLoadBaseCandidate;
 }): RawBinarySuggestion => {
   const { cpuFamily, byteOrder, wordSize, isaMode, topBaseCandidate } = options;
-  if (cpuFamily === "arm" && isaMode === "thumb") {
-    return buildThumbRawBinarySuggestion(byteOrder, topBaseCandidate);
+  if (cpuFamily === "arm") {
+    if (isaMode === "thumb") {
+      return buildThumbRawBinarySuggestion(byteOrder, topBaseCandidate);
+    }
+    if (isaMode !== "arm") {
+      return {
+        admitted_today: false,
+        open_binary_arguments: null,
+        rizin_decoder_hint: null,
+        note:
+          byteOrder === "big"
+            ? "Big-endian ARM is not admitted by raw-binary."
+            : "Container headers for 32-bit ARM do not distinguish 32-bit ARM-state from 16-bit Thumb-state code; inspect ELF entry-point Thumb bits, a Cortex-M vector table, or instruction signatures before selecting ARM-state vs. M-profile Thumb raw-binary options or Rizin asm.bits (16 vs. 32).",
+      };
+    }
   }
   const rizinHint = computeRizinHint(cpuFamily, wordSize);
 

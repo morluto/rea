@@ -57,10 +57,10 @@ Every call runs four static byte detectors over the examined prefix
   `runner_up_profile_id`, and `margin_hits` across qualifying profiles. Profiles
   require at least two distinct prologue/return signature families and a
   size-scaled hit floor so single-opcode runs, random bytes, zero-filled spans,
-  and `0xFF` erased flash return `status: "unknown"`. Shared RV32/RV64 RISC-V
-  and PPC32/PPC64 PowerPC prologue/return signatures preserve
-  `word_size: "unknown"` unless container headers establish 32-bit or 64-bit
-  width.
+  and `0xFF` erased flash return `status: "unknown"`. Shared RV32/RV64 RISC-V,
+  MIPS32/MIPS64 MIPS, and PPC32/PPC64 PowerPC prologue/return signatures
+  preserve `word_size: "unknown"` unless container headers establish 32-bit or
+  64-bit width.
 
 ## Explicit unknowns and `open_binary` handoff
 
@@ -71,11 +71,14 @@ detector examined.
 Each candidate includes `raw_binary_support`:
 
 - `admitted_today`: whether [`open_binary` `format=raw-binary`](../../providers/raw-binary.md)
-  currently admits that candidate without unresolved profile or load-base inputs
-  (`x86`, `x86_64`, little-endian A32 `arm`, Cortex-M vector-table `arm` with a
-  derived `base_address` and caller-selected M-profile `architecture_variant`,
-  little-endian `arm64`, `6502`, and big-endian `m68k`; Thumb opcode matches
-  without a vector table leave the ARM profile and load addresses unresolved);
+  currently admits that candidate without unresolved profile, instruction-mode,
+  or load-base inputs (`x86`, `x86_64`, little-endian A32 `arm` from ARM-state
+  opcode censuses, Cortex-M vector-table `arm` with a derived `base_address` and
+  caller-selected M-profile `architecture_variant`, little-endian `arm64`,
+  `6502`, and big-endian `m68k`; `EM_ARM` / `arm` `uImage` container headers
+  keep `isa_mode: "unknown"` because they do not distinguish ARM-state from
+  Thumb-state code, and Thumb opcode matches without a vector table leave the
+  ARM profile and load addresses unresolved);
 - `open_binary_arguments`: suggested arguments when admitted, without applying
   them automatically;
 - `rizin_decoder_hint`: `asm_arch` and `asm_bits` for one-shot

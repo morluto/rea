@@ -899,4 +899,139 @@ describe("scanFirmwareArchitectureCandidates bounded window and sampling invaria
       raw_binary_support: { rizin_decoder_hint: null },
     });
   });
+
+  it("keeps MIPS instruction-census word_size unknown and separates ARM header ambiguity from A32 census mode", async () => {
+    // 1. Shared MIPS32/MIPS64 prologue/return encodings (`addiu $sp, $sp, -32` + `jr $ra`) keep word_size unknown.
+    const mipsBeCode = Buffer.alloc(128, 0);
+    const mipsLeCode = Buffer.alloc(128, 0);
+    for (let i = 0; i < 6; i += 1) {
+      const off = i * 12;
+      mipsBeCode.writeUInt32BE(0x27bdffe0, off); // addiu $sp, $sp, -32
+      mipsBeCode.writeUInt32BE(0x03e00008, off + 4); // jr $ra
+      mipsLeCode.writeUInt32LE(0x27bdffe0, off);
+      mipsLeCode.writeUInt32LE(0x03e00008, off + 4);
+    }
+    const mipsBeReport = await scanFirmwareArchitectureCandidates({
+      artifact: {
+        path: "/tmp/mips-be-code.bin",
+        sha256: "1".repeat(64),
+        bytes: mipsBeCode.length,
+      },
+      prefixBytes: mipsBeCode,
+    });
+    expect(mipsBeReport.instruction_census.leader_profile_id).toBe("mips-be");
+    expect(mipsBeReport.candidates[0]).toMatchObject({
+      cpu_family: "mips",
+      word_size: "unknown",
+      byte_order: "big",
+      detector: "instruction-signature-census",
+      raw_binary_support: {
+        admitted_today: false,
+        rizin_decoder_hint: null,
+      },
+    });
+    const mipsLeReport = await scanFirmwareArchitectureCandidates({
+      artifact: {
+        path: "/tmp/mips-le-code.bin",
+        sha256: "2".repeat(64),
+        bytes: mipsLeCode.length,
+      },
+      prefixBytes: mipsLeCode,
+    });
+    expect(mipsLeReport.instruction_census.leader_profile_id).toBe("mips-le");
+    expect(mipsLeReport.candidates[0]).toMatchObject({
+      cpu_family: "mips",
+      word_size: "unknown",
+      byte_order: "little",
+      raw_binary_support: { rizin_decoder_hint: null },
+    });
+
+    // 2. Little-endian EM_ARM ELF headers and arm uImage headers do not distinguish ARM-state vs Thumb-state.
+    const armLeElf = buildMinimalElfHeader({
+      elfClass: 32,
+      littleEndian: true,
+      machine: 40, // EM_ARM
+    });
+    const armElfReport = await scanFirmwareArchitectureCandidates({
+      artifact: {
+        path: "/tmp/cortexm-or-a32.elf",
+        sha256: "3".repeat(64),
+        bytes: armLeElf.length,
+      },
+      prefixBytes: armLeElf,
+    });
+    expect(armElfReport.candidates[0]).toMatchObject({
+      cpu_family: "arm",
+      isa_mode: "unknown",
+      word_size: 32,
+      byte_order: "little",
+      detector: "embedded-elf-census",
+      raw_binary_support: {
+        admitted_today: false,
+        open_binary_arguments: null,
+        rizin_decoder_hint: null,
+      },
+    });
+
+    const armUImage = buildUImage({
+      arch: 2, // IH_ARCH_ARM
+      compression: 0,
+      loadAddress: 0x08000000,
+      entryPoint: 0x08000101,
+      payload: Buffer.alloc(16, 0),
+    });
+    const armUImageReport = await scanFirmwareArchitectureCandidates({
+      artifact: {
+        path: "/tmp/arm.uimage",
+        sha256: "4".repeat(64),
+        bytes: armUImage.length,
+      },
+      prefixBytes: armUImage,
+    });
+    expect(armUImageReport.candidates[0]).toMatchObject({
+      cpu_family: "arm",
+      isa_mode: "unknown",
+      detector: "uimage-header",
+      raw_binary_support: {
+        admitted_today: false,
+        open_binary_arguments: null,
+        rizin_decoder_hint: null,
+      },
+    });
+
+    // 3. Explicit 32-bit ARM-state opcode censuses (`arm-a32-le`) still propose ARM-state raw-binary admission.
+    const armA32Code = Buffer.alloc(128, 0);
+    for (let i = 0; i < 5; i += 1) {
+      const off = i * 12;
+      armA32Code.writeUInt32LE(0xe92d4010, off); // push {r4, lr}
+      armA32Code.writeUInt32LE(0xe8bd8010, off + 4); // pop {r4, pc}
+      armA32Code.writeUInt32LE(0xe12fff1e, off + 8); // bx lr
+    }
+    const armA32Report = await scanFirmwareArchitectureCandidates({
+      artifact: {
+        path: "/tmp/a32.bin",
+        sha256: "5".repeat(64),
+        bytes: armA32Code.length,
+      },
+      prefixBytes: armA32Code,
+    });
+    expect(armA32Report.instruction_census.leader_profile_id).toBe(
+      "arm-a32-le",
+    );
+    expect(armA32Report.candidates[0]).toMatchObject({
+      cpu_family: "arm",
+      isa_mode: "arm",
+      word_size: 32,
+      byte_order: "little",
+      raw_binary_support: {
+        admitted_today: true,
+        open_binary_arguments: {
+          format: "raw-binary",
+          architecture: "arm",
+          entry_point_required: true,
+        },
+        rizin_decoder_hint: { asm_arch: "arm", asm_bits: 32 },
+      },
+    });
+  });
 });

@@ -1,6 +1,6 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { expect, it, onTestFinished } from "vitest";
+import { expect, it, onTestFinished, vi } from "vitest";
 import { advertisedMcpToolSchemas } from "../../fixtures/advertisedMcpTool.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
@@ -9,6 +9,8 @@ import { mcpTest } from "../../support/mcp/mcpFixture.js";
 import { createCli } from "../../../src/cli.js";
 import { toolContract } from "../../../src/contracts/toolContracts.js";
 import type { Evidence } from "../../../src/domain/evidence.js";
+import { firmwareArchitectureCandidatesSchema } from "../../../src/domain/firmware/firmwareArchitectureCandidates.js";
+import * as censusModule from "../../../src/domain/firmware/firmwareArchitectureInstructionCensus.js";
 import { FirmwareArchitectureCandidatesService } from "../../../src/application/binaryDiagnostics/FirmwareArchitectureCandidatesService.js";
 import { FirmwareArchitectureCandidatesProvider } from "../../../src/firmware/architectureCandidates/FirmwareArchitectureCandidatesProvider.js";
 import { silentLogger } from "../../../src/logger.js";
@@ -164,4 +166,59 @@ it("returns typed resource and cancellation failures", async () => {
   if (cancelled.ok) return;
   expect(cancelled.error._tag).toBe("AnalysisCancelledError");
   expect(cancelled.error.cause).toBe("stop-scan");
+
+  // Mid-census cancellation retains already-completed uImage/ELF/Cortex-M observations rather than discarding them.
+  const largePath = join(dir, "large-firmware.uimage");
+  await writeFile(
+    largePath,
+    buildUImage({
+      arch: 5, // IH_ARCH_MIPS
+      compression: 3, // lzma
+      loadAddress: 0x80010000,
+      entryPoint: 0x80010400,
+      payload: Buffer.alloc(70_000, 0),
+    }),
+  );
+  const midController = new AbortController();
+  const realCensus = censusModule.runInstructionSignatureCensus;
+  const censusSpy = vi
+    .spyOn(censusModule, "runInstructionSignatureCensus")
+    .mockImplementationOnce(async (bytes, limit, checkActive) => {
+      midController.abort("stop-mid-census");
+      return realCensus(bytes, limit, checkActive);
+    });
+  try {
+    const midCancelled = await service.inspect(
+      { path: largePath },
+      { signal: midController.signal },
+    );
+    expect(midCancelled.ok).toBe(false);
+    if (midCancelled.ok) return;
+    expect(midCancelled.error._tag).toBe("AnalysisCancelledError");
+    expect(midCancelled.error.cause).toBe("stop-mid-census");
+    const obs = midCancelled.error.partialObservation;
+    expect(obs).toBeDefined();
+    if (obs === undefined || !("normalized_result" in obs)) {
+      throw new Error("Expected Evidence partialObservation");
+    }
+    const parsedPartial = firmwareArchitectureCandidatesSchema.safeParse(
+      obs.normalized_result,
+    );
+    expect(parsedPartial.success).toBe(true);
+    if (!parsedPartial.success) return;
+    expect(parsedPartial.data.status).toBe("candidates_found");
+    expect(parsedPartial.data.coverage.status).toBe("partial");
+    expect(parsedPartial.data.uimage_headers.total).toBe(1);
+    expect(parsedPartial.data.candidates[0]).toMatchObject({
+      cpu_family: "mips",
+      detector: "uimage-header",
+    });
+    expect(
+      parsedPartial.data.detectors.find(
+        (d) => d.detector === "instruction-signature-census",
+      )?.status,
+    ).toBe("cancelled");
+  } finally {
+    censusSpy.mockRestore();
+  }
 });
