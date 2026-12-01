@@ -176,7 +176,7 @@ Evidence IDs still preserve request parameters and reported coverage. Different
 retained entries or read ranges change the source snapshot.
 Omission records share the entry and representation budgets and can be fetched
 independently through their view.
-**It is not a digest of all file contents.** These are sequential stable entry
+Evidence records the directory subject as unknown because the snapshot covers only the examined metadata and read ranges. These are sequential stable entry
 observations, not an atomic directory snapshot. Unread bytes remain unknown.
 
 ## Resource bounds and reuse

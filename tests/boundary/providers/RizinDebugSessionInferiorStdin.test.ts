@@ -363,7 +363,9 @@ linuxIt.each([
       });
 
       expect(closed.isError, JSON.stringify(closed)).not.toBe(true);
-      expect(closed.structuredContent).toEqual({ target_state: "unknown" });
+      expect(closed.structuredContent).toEqual({
+        target_state: staysRunning ? "detached" : "exited",
+      });
       expect(manager.status(sessionId)).toBeUndefined();
       expect(await current.commands()).toEqual(DETACH_COMMANDS);
       expect(current.terminal.output()).not.toContain("__REA_");
@@ -408,7 +410,7 @@ linuxIt("completes the one-shot CLI on a target that reads stdin", async () => {
   process.exitCode = 0;
   try {
     const result = await rizinCommand(current.launcher).run({
-      formatExplicit: false,
+      structuredOutput: false,
       args: { path: "/usr/bin/cat", command: "dr" },
       options: { inferiorTty: current.terminal.path },
     });
@@ -487,7 +489,7 @@ linuxIt(
     process.exitCode = 0;
     try {
       const result = await rizinCommand(current.launcher).run({
-        formatExplicit: false,
+        structuredOutput: false,
         args: { path: "/usr/bin/cat", command: "dr" },
         options: { inferiorTty: current.terminal.path },
       });

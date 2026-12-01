@@ -1,11 +1,11 @@
 import {
-  artifactFileCancellationCause,
+  artifactFileCancellationError,
   artifactFilePrimaryFacts,
   ArtifactReaderFailure,
   type ArtifactResourceScope,
   readStableArtifact,
   projectStableArtifactFailure,
-  stableArtifactInputRecovery,
+  stableArtifactInputOptions,
   readerIntegrityFailure,
 } from "../../resources/index.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
@@ -13,14 +13,13 @@ import {
   AnalysisAccessDeniedError,
   AnalysisInputError,
   AnalysisResourceConstraintError,
-  cancelledBy,
-  carriedReason,
 } from "../../domain/analysisErrorCore.js";
 import { ArtifactOperationError } from "../../domain/artifactOperationError.js";
 import {
   API_CONTRACT_OPERATION as operation,
   API_CONTRACT_PROVIDER,
 } from "../../domain/apiContract/apiContract.js";
+import { apiContractFileBytesLimit } from "../../domain/apiContract/apiContractQuery.js";
 import { isSelectedRegularFileError } from "../../filesystem/RegularFile.js";
 import { err, ok } from "../../domain/result.js";
 
@@ -35,22 +34,13 @@ const inputFailure = (
   message: string,
   parameter = "path",
 ) =>
-  new AnalysisInputError(
-    operation,
+  new AnalysisInputError(operation, stableArtifactInputOptions(cause), [
     {
-      cause,
-      ...(cause instanceof ArtifactReaderFailure
-        ? stableArtifactInputRecovery(cause)
-        : {}),
+      path: [parameter],
+      reason: "invalid_format",
+      message: `${message} (${path})`,
     },
-    [
-      {
-        path: [parameter],
-        reason: "invalid_format",
-        message: `${message} (${path})`,
-      },
-    ],
-  );
+  ]);
 
 const readFailure = (
   failure: unknown,
@@ -62,10 +52,7 @@ const readFailure = (
     cause instanceof ArtifactReaderFailure
   ) {
     if (cause.reason === "cancelled")
-      return cancelledBy(
-        operation,
-        carriedReason(artifactFileCancellationCause(cause)),
-      );
+      return artifactFileCancellationError(operation, cause);
     if (cause.reason === "integrity")
       return readerIntegrityFailure(operation, input.path, cause);
     if (cause.reason === "limit")
@@ -77,8 +64,21 @@ const readFailure = (
         {
           cause,
           retryable: false,
-          remediationAction:
-            "Select a complete document within max_file_bytes; increasing reply limits or paging does not change this file admission.",
+          ...(cause.boundary === undefined || cause.boundary === "file-size"
+            ? {
+                limit: apiContractFileBytesLimit(
+                  input.max_file_bytes,
+                  cause.observedBytes !== undefined &&
+                    cause.observedBytes <= BigInt(Number.MAX_SAFE_INTEGER)
+                    ? Number(cause.observedBytes)
+                    : undefined,
+                ),
+              }
+            : {
+                measuredExhaustion: true,
+                remediationAction:
+                  "Reduce the API contract document size or inspect a smaller file before retrying.",
+              }),
         },
       );
     if (cause.reason === "path")

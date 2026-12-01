@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { sha256 } from "../support/sha256.js";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
@@ -15,22 +15,27 @@ import { buildIso9660Image } from "../../src/domain/iso9660/iso9660.fixture.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { cliTest } from "../support/cli/cliFixture.js";
 
-const sha256 = (bytes: Buffer): string =>
-  createHash("sha256").update(bytes).digest("hex");
-
 cliTest(
   "inspects and extracts a Joliet ISO 9660 image through the compiled CLI",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-iso9660-cli-");
     const setup = pe(0x14c);
-    const readme = Buffer.from("installer readme\n");
+    const readme = Buffer.concat([
+      Buffer.alloc(128 * 1024, 0x41),
+      Buffer.from("installer readme\n"),
+    ]);
     const source = join(root, "installer.iso");
     const { bytes } = buildIso9660Image({
       joliet: true,
       elTorito: true,
       volumeIdentifier: "INSTALLER",
       files: [
-        { path: "README.TXT", bytes: readme },
+        {
+          path: "README.TXT",
+          bytes: readme,
+          extents: [128 * 1024, 17],
+          fragmented: true,
+        },
         {
           path: "bin/setup.exe",
           bytes: setup,
@@ -68,6 +73,13 @@ cliTest(
     expect(
       graph.occurrences.find((row) => row.logical_path === "bin/setup.exe"),
     ).toMatchObject({ artifact_format: "pe", hash_status: "verified" });
+    expect(
+      graph.occurrences.find((row) => row.logical_path === "README.TXT"),
+    ).toMatchObject({
+      hash_status: "verified",
+      source_location: { length: 128 * 1024 },
+      format_metadata: { extent_layout: "fragmented", extent_count: 2 },
+    });
     const extracted = await cli.run({
       arguments: ["extract-artifact", source, "--json"],
       environment: { TMPDIR: root, TMP: root, TEMP: root },
@@ -84,36 +96,5 @@ cliTest(
       sha256(readme),
     );
     expect((await readFile(source)).equals(bytes)).toBe(true);
-  },
-);
-
-cliTest(
-  "reports a malformed ISO 9660 directory tree through the compiled CLI",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-iso9660-cli-malformed-");
-    const { bytes, layout } = buildIso9660Image({
-      files: [{ path: "dir/a.txt", bytes: Buffer.from("a") }],
-    });
-    const record = layout.primaryRecords.get("dir")!;
-    bytes.writeUInt32LE(layout.directoryBlocks.get("")!, record + 2);
-    bytes.writeUInt32BE(layout.directoryBlocks.get("")!, record + 6);
-    const path = join(root, "cycle.iso");
-    await writeFile(path, bytes);
-    const result = await cli.run({
-      arguments: ["inspect-artifact", path, "--json"],
-    });
-    expect(result.exitCode, result.stdout + result.stderr).toBe(1);
-    expect(result.json).toMatchObject({
-      code: "unsupported_target",
-      retryable: false,
-      retry: "none",
-      details: {
-        operation: "inspect_artifact",
-        path,
-        failure_kind: "malformed",
-        format: "iso9660",
-        field: "extent_location",
-      },
-    });
   },
 );

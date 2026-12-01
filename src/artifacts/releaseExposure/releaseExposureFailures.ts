@@ -1,9 +1,10 @@
 import {
   ArtifactReaderFailure,
   asarHeaderAdmissionRecovery,
-  artifactFileCancellationCause,
+  artifactFileCancellationError,
   artifactFilePrimaryFacts,
   projectStableArtifactFailure,
+  selectedFileRequirement,
   readerIntegrityFailure,
   type ArtifactFilePrimaryFacts,
 } from "../../resources/index.js";
@@ -14,30 +15,16 @@ import {
   AnalysisInputError,
   AnalysisTargetFailureError,
   AnalysisResourceConstraintError,
-  cancelledBy,
-  carriedReason,
 } from "../../domain/analysisErrorCore.js";
 import { AnalysisError } from "../../domain/analysisErrorBase.js";
-import { fixedAllowanceOptions } from "../../domain/fixedAllowanceRemediation.js";
 import { RELEASE_EXPOSURE_PROVIDER } from "../../domain/investigationProviders.js";
-import { MAX_RELEASE_EXPOSURE_FILE_BYTES } from "../../domain/releaseExposure.js";
+import { releaseExposureFileBytesLimit } from "../../domain/releaseExposure.js";
 import { ProviderAdapterError } from "../../domain/providerAdapterError.js";
 import { isSelectedRegularFileError } from "../../filesystem/RegularFile.js";
 import { errorMessage } from "../../kernel/errorMessage.js";
 
 export const RELEASE_EXPOSURE_AUDIT_OPERATION = "audit_release_exposure";
 const PROVIDER_ID = RELEASE_EXPOSURE_PROVIDER.id;
-
-export const fileSizeRecovery = (maxFileBytes: number) =>
-  maxFileBytes >= MAX_RELEASE_EXPOSURE_FILE_BYTES
-    ? fixedAllowanceOptions("The release exposure input allowance", "input", {
-        limit: MAX_RELEASE_EXPOSURE_FILE_BYTES,
-        unit: "bytes",
-      })
-    : {
-        retryable: false as const,
-        remediationAction: `Raise max_file_bytes above ${String(maxFileBytes)} bytes or select a smaller artifact. The ceiling is ${String(MAX_RELEASE_EXPOSURE_FILE_BYTES)} bytes.`,
-      };
 
 /**
  * The header admission is its own bound, not the selected-file ceiling, so
@@ -87,7 +74,14 @@ export const releaseExposureLimitFailure = (
         "file-size",
         cause.message,
         { max_file_bytes: maxFileBytes },
-        { cause, ...fileSizeRecovery(maxFileBytes) },
+        {
+          cause,
+          retryable: false,
+          limit: {
+            ...releaseExposureFileBytesLimit(maxFileBytes),
+            ...selectedFileRequirement(cause),
+          },
+        },
       )
     : asarHeaderAdmissionFailure(cause, cause.admission);
 
@@ -114,9 +108,9 @@ const releaseExposureFailurePrimary = (
     cause instanceof ArtifactReaderFailure &&
     cause.reason === "cancelled"
   )
-    return cancelledBy(
+    return artifactFileCancellationError(
       RELEASE_EXPOSURE_AUDIT_OPERATION,
-      carriedReason(artifactFileCancellationCause(cause)),
+      cause,
     );
   if (
     origin === "owned-or-classified" &&

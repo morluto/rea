@@ -54,13 +54,9 @@ import type { JebAnalysisAvailability } from "../ports/jeb/JebAnalysisPort.js";
 import { FRIDA_TOOL_CONTRACTS } from "../contracts/fridaToolContracts.js";
 import { TOOL_CONTRACTS } from "../contracts/toolContracts.js";
 import { compareUnicodeCodePoints } from "../domain/unicodeCodePointOrder.js";
-import {
-  analysisCleanupRetrySchema,
-  cleanupRetryRemediation,
-  type AnalysisCleanupRetry,
-} from "../domain/analysisErrorRecovery.js";
+import { analysisCleanupRetrySchema } from "../domain/analysisErrorRecovery.js";
 import { offeredOperationAlternatives } from "./OperationAlternatives.js";
-import { isBundleResourceOperation } from "../ports/BundleResourceOperations.js";
+import { admitTool, type SessionLane } from "./binary/sessionAdmission.js";
 
 const FRIDA_OPERATION_NAMES: ReadonlySet<string> = new Set(
   FRIDA_TOOL_CONTRACTS.map(({ name }) => name),
@@ -143,9 +139,7 @@ type AvailabilityContext = {
   readonly kind: ToolKind;
   readonly declared: ToolAvailabilityDeclaration | undefined;
   readonly targetOpen: boolean;
-  readonly cleanupRetry: AnalysisCleanupRetry | undefined;
-  readonly resourceSession: boolean;
-  readonly requiresActiveTarget: boolean;
+  readonly lane: SessionLane;
   readonly targetKind:
     | "executable"
     | "database"
@@ -343,11 +337,7 @@ export const buildCapabilityInventory = (
       kind: contract.kind,
       declared: "availability" in contract ? contract.availability : undefined,
       targetOpen: status.open,
-      cleanupRetry: status.cleanup_retry,
-      resourceSession: status.session_kind === "bundle_resources",
-      requiresActiveTarget:
-        "requiresActiveTarget" in contract &&
-        contract.requiresActiveTarget === true,
+      lane: sessionLane(status),
       targetKind: status.kind,
       targetFormat: status.format,
       descriptors,
@@ -499,20 +489,26 @@ export function compactToolAvailability(
     : toolAvailabilityInventory.parse(inventory);
 }
 
+/** What the reported session holds, as session admission reads it. */
+const sessionLane = (status: z.output<typeof statusSchema>): SessionLane =>
+  status.session_kind === "bundle_resources"
+    ? { kind: "bundle_resources" }
+    : status.open
+      ? { kind: "analysis", bindingId: undefined }
+      : { kind: "none", cleanupRetry: status.cleanup_retry };
+
+/** The dispatch owner's refusal for a tool that acts on the open target. */
+const sessionAdmission = ({
+  name,
+  declared,
+  lane,
+}: Pick<AvailabilityContext, "name" | "declared" | "lane">) =>
+  admitTool(name, declared, lane);
+
 const availabilityFor = (context: AvailabilityContext): Availability => {
-  const workflowAvailability = workflowAvailabilityFor(context);
-  if (
-    context.targetOpen &&
-    context.resourceSession &&
-    context.requiresActiveTarget &&
-    !isBundleResourceOperation(context.name) &&
-    (workflowAvailability === null || context.kind === "session")
-  )
-    return {
-      reason: "target_unsupported",
-      remediation:
-        "This resource-only session cannot execute this operation. Call open_binary with an executable analysis target.",
-    };
+  const admission = sessionAdmission(context);
+  if (admission?.stage === "lane")
+    return { reason: admission.reason, remediation: admission.remediation };
   // Standalone workflows take caller-selected input; they do not load an
   // optional provider, so its load failure does not apply to them.
   if (context.declared === "standalone")
@@ -544,6 +540,7 @@ const availabilityFor = (context: AvailabilityContext): Availability => {
       reason: "provider_unavailable",
       remediation: `Adapter ${failure.providerId} could not load: ${failure.reason}. Repair the adapter installation and restart REA; other capabilities remain available.`,
     };
+  const workflowAvailability = workflowAvailabilityFor(context);
   if (workflowAvailability !== null) return workflowAvailability;
   const hostDecision = hostAvailability(context);
   if (hostDecision !== null) return hostDecision;
@@ -576,7 +573,7 @@ const workflowAvailabilityFor = (
   const { name, kind, policy, declared } = context;
   if (declared === "standalone")
     return { reason: "available", remediation: null };
-  if (declared !== undefined) {
+  if (declared !== undefined && declared !== "active-target") {
     const host = hostFeatureAvailability(policy, declared.host);
     return declared.host === "evmInterface" && host.reason === "available"
       ? evmLimiterAvailability(policy)
@@ -895,18 +892,13 @@ const targetAvailability = ({
   targetKind,
   targetFormat,
   targetOpen,
-  cleanupRetry,
-  requiresActiveTarget,
+  declared,
+  lane,
   descriptors,
 }: AvailabilityContext): Availability | null => {
-  if (!targetOpen && requiresActiveTarget)
-    return {
-      reason: "target_required",
-      remediation:
-        cleanupRetry === undefined
-          ? "Call open_binary with a supported local target."
-          : `${cleanupRetryRemediation(cleanupRetry)} After cleanup succeeds, call open_binary with a supported local target.`,
-    };
+  const admission = sessionAdmission({ name, declared, lane });
+  if (admission?.stage === "target")
+    return { reason: admission.reason, remediation: admission.remediation };
   const descriptor = descriptors.get(name);
   if (
     targetOpen &&

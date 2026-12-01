@@ -27,6 +27,10 @@ import {
   systemUninstallHost,
 } from "../../../src/application/Uninstall.js";
 import type { UninstallFileSystem } from "../../../src/application/UninstallShared.js";
+import {
+  ownedPackageCommand,
+  ownedPackageRegistration,
+} from "../../fixtures/ownedPackageRegistration.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { ClientConfigurationPublication } from "../../../src/application/ClientConfigurationPublication.js";
 import { supportedClientRegistrationProfile } from "../../fixtures/clientRegistrationProfile.js";
@@ -84,21 +88,22 @@ it.skipIf(process.platform === "win32")(
       configPath: existing,
     } as const;
     expect(
-      await configureClientConfiguration(client, {}, ["rea", "mcp"]),
+      await configureClientConfiguration(client, {}, ownedPackageCommand),
     ).toMatchObject({ status: "configured" });
     expect((await lstat(existing)).mode & 0o777).toBe(0o640);
     expect((await lstat(`${existing}.rea.backup`)).mode & 0o777).toBe(0o640);
     expect(await readFile(`${existing}.rea.backup`, "utf8")).toBe(original);
     expect(
-      await configureClientConfiguration(client, {}, ["rea", "mcp"]),
+      await configureClientConfiguration(client, {}, ownedPackageCommand),
     ).toMatchObject({ status: "unchanged" });
     expect((await lstat(existing)).mode & 0o777).toBe(0o640);
 
     expect(
-      await configureClientConfiguration({ ...client, configPath: fresh }, {}, [
-        "rea",
-        "mcp",
-      ]),
+      await configureClientConfiguration(
+        { ...client, configPath: fresh },
+        {},
+        ownedPackageCommand,
+      ),
     ).toMatchObject({ status: "configured" });
     expect((await lstat(fresh)).mode & 0o777).toBe(0o600);
   },
@@ -128,7 +133,12 @@ const editedSinceSetup = async (prefix: string) => {
   const beforeSetup = '{"keep":"before setup"}\n';
   await writeFile(configPath, beforeSetup);
   expect(
-    await configureClientConfiguration(client, {}, ["rea", "mcp"]),
+    await configureClientConfiguration(client, {}, [
+      "npx",
+      "-y",
+      "rea-agents@6.1.0",
+      "mcp",
+    ]),
   ).toMatchObject({ status: "configured" });
   const configured = JSON.parse(await readFile(configPath, "utf8")) as Record<
     string,
@@ -148,8 +158,6 @@ const editedSinceSetup = async (prefix: string) => {
     recoveryPath,
   };
 };
-
-const refreshedLauncher = ["npx", "-y", "rea-agents", "mcp"] as const;
 
 describe("uninstall backups after edits made since setup", () => {
   it("preserves the pre-uninstall bytes when removal succeeds", async () => {
@@ -308,7 +316,7 @@ it("accepts a literal UTF-8 replacement character without changing its value", a
       configPath,
     },
     {},
-    ["rea", "mcp"],
+    ownedPackageCommand,
   );
   expect(result.status).toBe("configured");
   expect(
@@ -322,7 +330,7 @@ it("previews the recovery path without writing and then backs up the applied upd
     await editedSinceSetup("rea-client-current-recovery-");
   const firstBackup = `${configPath}.rea.backup`;
   expect(
-    await inspectClientConfiguration(client, {}, refreshedLauncher),
+    await inspectClientConfiguration(client, {}, ownedPackageCommand),
   ).toEqual({
     status: "update",
     backupPath: recoveryPath,
@@ -332,14 +340,14 @@ it("previews the recovery path without writing and then backs up the applied upd
   expect(await readFile(firstBackup, "utf8")).toBe(beforeSetup);
 
   expect(
-    await configureClientConfiguration(client, {}, refreshedLauncher),
+    await configureClientConfiguration(client, {}, ownedPackageCommand),
   ).toEqual({
     status: "configured",
     backupPath: recoveryPath,
   });
   expect(JSON.parse(await readFile(configPath, "utf8"))).toMatchObject({
     keep: "edited after setup",
-    mcpServers: { rea: { command: "npx", args: ["-y", "rea-agents", "mcp"] } },
+    mcpServers: { rea: ownedPackageRegistration },
   });
   expect(await readFile(firstBackup, "utf8")).toBe(beforeSetup);
   expect(await readFile(recoveryPath, "utf8")).toBe(beforeUninstall);
@@ -356,13 +364,13 @@ it("blocks setup and uninstall when the current backup path is occupied", async 
   } = await editedSinceSetup("rea-client-current-backup-occupied-");
   await writeFile(recoveryPath, "occupied by other data");
   expect(
-    await inspectClientConfiguration(client, {}, refreshedLauncher),
+    await inspectClientConfiguration(client, {}, ownedPackageCommand),
   ).toMatchObject({
     status: "invalid",
     remediation: expect.stringContaining(recoveryPath),
   });
   expect(
-    await configureClientConfiguration(client, {}, refreshedLauncher),
+    await configureClientConfiguration(client, {}, ownedPackageCommand),
   ).toEqual({
     status: "failed",
     reason: "backup",
@@ -423,7 +431,7 @@ describe("TOML client configuration comparison", () => {
       configPath,
     } as const;
     expect(
-      await configureClientConfiguration(client, {}, ["rea", "mcp"]),
+      await configureClientConfiguration(client, {}, ownedPackageCommand),
     ).toEqual({
       status: "configured",
       backupPath: `${configPath}.rea.backup`,
@@ -433,7 +441,7 @@ describe("TOML client configuration comparison", () => {
       `unrelated = ${value}`,
     );
     expect(
-      await configureClientConfiguration(client, {}, ["rea", "mcp"]),
+      await configureClientConfiguration(client, {}, ownedPackageCommand),
     ).toEqual({
       status: "unchanged",
     });
@@ -512,7 +520,7 @@ describe("Codex configuration text preservation", () => {
       await writeFile(configPath, original);
 
       expect(
-        await configureClientConfiguration(client, {}, ["rea", "mcp"]),
+        await configureClientConfiguration(client, {}, ownedPackageCommand),
       ).toMatchObject({ status: "configured" });
       const configured = await readFile(configPath, "utf8");
       for (const text of preserved) expect(configured).toContain(text);
@@ -521,7 +529,7 @@ describe("Codex configuration text preservation", () => {
         original.startsWith("\uFEFF"),
       );
       expect(
-        await configureClientConfiguration(client, {}, ["rea", "mcp"]),
+        await configureClientConfiguration(client, {}, ownedPackageCommand),
       ).toEqual({ status: "unchanged" });
       expect(await readFile(configPath, "utf8")).toBe(configured);
 
@@ -550,7 +558,7 @@ describe("Codex configuration text preservation", () => {
       "# Keep this explanation.\n# And this trailing comment.\n\n";
     const backup = `${configPath}.rea.backup`;
     const configure = () =>
-      configureClientConfiguration(client, {}, ["rea", "mcp"]);
+      configureClientConfiguration(client, {}, ownedPackageCommand);
     await writeFile(configPath, original);
     expect(await configure()).toEqual({
       status: "configured",
@@ -589,7 +597,7 @@ describe("Codex configuration text preservation", () => {
       "# Keep this explanation.\n[mcp_servers.rea]\ncommand = [broken\n";
     await writeFile(configPath, original);
     expect(
-      await configureClientConfiguration(client, {}, ["rea", "mcp"]),
+      await configureClientConfiguration(client, {}, ownedPackageCommand),
     ).toEqual({ status: "failed", reason: "readback" });
     expect((await systemUninstallHost(root).removeClient(client)).status).toBe(
       "failed",
@@ -610,7 +618,7 @@ it
     const configPath = join(root, "config.json");
     await writeFile(
       configPath,
-      '{"mcpServers":{"rea":{"command":"rea","args":["mcp"]}},"keep":true}\n',
+      `{"mcpServers":{"rea":${JSON.stringify(ownedPackageRegistration)}},"keep":true}\n`,
     );
     await chmod(configPath, mode);
     const host = systemUninstallHost(root);

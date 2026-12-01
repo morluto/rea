@@ -53,7 +53,11 @@ import { createServer } from "../../../src/server/createServer.js";
 import { registerGuidedPrompts } from "../../../src/server/registerPrompts.js";
 import { EvidenceMcpServer } from "../../../src/server/EvidenceMcpServer.js";
 import { createToolResultDelivery } from "../../../src/server/toolResult.js";
-import { observed } from "../../fixtures/analysisExecution.js";
+import {
+  availableFixtureProvider,
+  supportedFixtureTarget,
+  observed,
+} from "../../fixtures/analysisExecution.js";
 import { serveStreamableHttp } from "../../../src/server/http/serveStreamableHttp.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 
@@ -509,6 +513,7 @@ describe("guided prompt completion registry", () => {
     const client = await connect(createServer({ kind: "session", session }));
     retainPromptResources(session);
 
+    const bundle = vi.spyOn(session, "immutableEvidenceBundle");
     const result = await client.complete({
       ref: { type: "ref/prompt", name: "verify_reconstruction" },
       argument: { name: "comparison_evidence_id", value: "ＥＶ_" },
@@ -518,6 +523,30 @@ describe("guided prompt completion registry", () => {
       total: 150,
       hasMore: true,
     });
+    const newlyRetained = createEvidence(
+      unknownTarget("not-observed"),
+      fixtureProvider,
+      {
+        operation: "fixture-completion-after-write",
+        parameters: {},
+        result: true,
+        confidence: "derived",
+        authority: "analyst-inference",
+      },
+    );
+    expect(session.recordEvidence(newlyRetained).ok).toBe(true);
+    expect(
+      (
+        await client.complete({
+          ref: { type: "ref/prompt", name: "verify_reconstruction" },
+          argument: {
+            name: "comparison_evidence_id",
+            value: newlyRetained.evidence_id,
+          },
+        })
+      ).completion,
+    ).toMatchObject({ values: [newlyRetained.evidence_id] });
+    expect(bundle).not.toHaveBeenCalled();
   });
 
   it("emits prompts/list_changed and scopes the updated prompt", async () => {
@@ -1001,18 +1030,8 @@ const deepProvider = (
     promptCapability(identity, "list_documents"),
     promptCapability(identity, "list_procedures"),
   ],
-  inspectAvailability: () => ({
-    status: "available",
-    code: null,
-    reason: null,
-    diagnostics: {},
-  }),
-  inspectTargetSupport: () => ({
-    status: "supported",
-    code: null,
-    reason: null,
-    diagnostics: {},
-  }),
+  inspectAvailability: availableFixtureProvider,
+  inspectTargetSupport: supportedFixtureTarget,
   resolveAnalysisProfile: async () =>
     ok({ profile: createAnalysisProfile(identity, { fixture: true }) }),
   createClient: options.createClient,

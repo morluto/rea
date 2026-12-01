@@ -37,4 +37,10 @@ jobs:
           name: rea-test-runtime
           path: .
       - name: Verify SQLite discovery, inspection and cleanup
-        run: npm run test:sqlite:run
+        # The downloaded runtime supplies the preparation done by test:sqlite.
+        # Run named hooks without adding their own pre/post lifecycle.
+        shell: bash
+        run: |
+          npm run --ignore-scripts --if-present pretest:sqlite
+          npm run test:sqlite:run
+          npm run --ignore-scripts --if-present posttest:sqlite
