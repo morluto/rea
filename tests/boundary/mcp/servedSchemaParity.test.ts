@@ -736,8 +736,9 @@ it("derives violations for root, nested and array path fields", async () => {
  * Fields whose canonical rule lives in a `.refine()` or transform, so the
  * served schema has no keyword for it and no guidance names it. The generated
  * property found each; the value is one input runtime rejects and the served
- * schema accepts. Endpoint fields are #15319; the UEFI paths and Frida
- * programs check absoluteness in a refinement instead of the shared pattern.
+ * schema accepts. Endpoint fields are #15319; the UEFI paths check
+ * absoluteness in a refinement instead of the shared pattern; Frida `program`
+ * and objdump fields depend on a cross-field rule.
  */
 const REFINEMENT_GAPS: Readonly<Record<string, string>> = {
   "capture_web_screenshot cdp_endpoint": "a",
