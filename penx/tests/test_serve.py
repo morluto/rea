@@ -6,12 +6,14 @@ import json
 import os
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 
+from penx.tools.app import App
 from penx.tools.execute import TOOLS, Runtime, Session
 
 from . import scripted_model
@@ -47,20 +49,19 @@ class _Doc(unittest.TestCase):
 
 class AppStateAndSave(_Doc):
     def test_app_state_follows_pens_template(self):
-        text = self.s.app_state()
+        app = App(runtime=self.s.runtime)
+        app.session = self.s
+        text = app.app_state()
         self.assertIn(f"- Currently active canvas editor URI: `{self.s.uri}`", text)
         self.assertIn("- Pages: `page1`: Page 1 [active]", text)
         self.assertIn("- Top-level nodes of the active page: `button` (frame): Button [user visible], "
                       "`screen` (frame): Screen [user visible], `memo` (note): memo [user visible]", text)
         self.assertIn("- Reusable components: 1", text)
-        self.assertTrue(text.endswith("## Capabilities\n- Generate: unavailable. Create images with your own tools "
-                                      "instead."))
-        if LIVE_STATE.is_file():  # same headings and bullet labels as Pen's own answer, in order
+        if LIVE_STATE.is_file():  # Pen's own answer, byte for byte outside the document-specific values
             pen = json.loads(LIVE_STATE.read_text(encoding="utf-8"))["result"]["content"][0]["text"]
-            labels = lambda t: re.findall(r"^(#+ .*|- [^:`]+:)", t, re.M)  # noqa: E731
-            browser = {"## Browser Sidebar", "- To drive a canvas browser directly, pass its node id as \"nodeId\" on every browser tool call."}
-            pen_labels = [x for x in labels(pen) if x not in browser and not x.startswith("- The browser")]
-            self.assertEqual(labels(text)[:6], pen_labels[:6])
+            values = lambda t: re.sub(r"^(- (?:Currently active canvas editor URI|Pages|Top-level nodes of the "  # noqa: E731
+                                      r"active page|Reusable components)): .*$", r"\1: …", t, flags=re.M)
+            self.assertEqual(values(text), values(pen))
 
     def test_save_writes_only_when_changed(self):
         before = self.path.read_bytes()
@@ -88,6 +89,63 @@ class AppStateAndSave(_Doc):
                 self.assertTrue(r.is_error)
                 self.assertIn(text, r.text)
         self.assertIsNone(self.s.runtime._page)
+
+
+LAYOUT_DOC = {"version": "2.10", "children": [{"type": "page", "id": "pg", "name": "P", "children": [
+    {"type": "frame", "id": "row", "x": 10, "y": 20, "layout": "horizontal", "gap": 10, "padding": [5, 8],
+     "justifyContent": "center", "alignItems": "center", "width": 300, "children": [
+         {"type": "rectangle", "id": "a", "width": 40, "height": 30},
+         {"type": "rectangle", "id": "b", "width": "fill_container", "height": 10},
+         {"type": "rectangle", "id": "c", "x": 290, "y": 0, "width": 50, "height": 50, "layoutPosition": "absolute"}]},
+    {"type": "frame", "id": "col", "x": 400, "y": 0, "layout": "vertical", "gap": 4, "width": 100,
+     "height": "fit_content", "padding": 6, "children": [
+         {"type": "rectangle", "id": "d", "width": "fill_container", "height": 20},
+         {"type": "rectangle", "id": "e", "width": 30, "height": 20, "rotation": 90}]},
+    {"type": "frame", "id": "free", "x": 0, "y": 200, "layout": "none", "width": 50, "height": 50,
+     "children": [{"type": "rectangle", "id": "out", "x": 60, "y": 0, "width": 10, "height": 10}]}]}]}
+
+
+@unittest.skipUnless(HAS_PLAYWRIGHT, "playwright is not installed for this Python")
+class Layout(unittest.TestCase):
+    """Get's ctx.bounds/ctx.problems and FindEmptySpace read the port of Pen's layout pass."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        path = Path(self.tmp.name) / "layout.pen"
+        path.write_text(json.dumps(LAYOUT_DOC), encoding="utf-8")
+        self.s = Session(path, Runtime(timeout=5))
+
+    def tearDown(self):
+        self.s.close()
+        self.tmp.cleanup()
+
+    def printed(self, code):
+        r = self.s.execute({"uri": self.s.uri, "input": f"Print({code})"})
+        self.assertFalse(r.is_error, r.text)
+        return json.loads(r.text.split("## Print output\n")[1].strip())
+
+    def test_bounds_and_problems(self):
+        rows = self.printed('Get("pg", (n, c) => [n.id, c.bounds, c.problems ?? null])')
+        got = {i: ({k: round(v, 6) for k, v in b.items()}, p) for i, b, p in rows}  # rotation leaves float noise
+        box = lambda x, y, w, h: {"x": x, "y": y, "width": w, "height": h}  # noqa: E731
+        self.assertEqual(got["row"], (box(10, 20, 300, 40), None))  # fit height: tallest child + padding
+        self.assertEqual(got["a"], (box(8, 5, 40, 30), None))
+        self.assertEqual(got["b"], (box(58, 15, 234, 10), None))  # fills 284 - 40 - gap
+        self.assertEqual(got["c"], (box(290, 0, 50, 50), "partially clipped"))  # absolute: stays put
+        self.assertEqual(got["col"], (box(400, 0, 100, 66), None))  # 6 + 20 + 4 + 30 + 6
+        self.assertEqual(got["d"], (box(6, 6, 88, 20), None))
+        self.assertEqual(got["e"], (box(6, 30, 20, 30), None))  # rotated: its transformed bounds
+        self.assertEqual(got["out"], (box(60, 0, 10, 10), "fully clipped"))
+
+    def test_find_empty_space_follows_pen(self):
+        self.assertEqual(self.printed('FindEmptySpace("pg", {width: 50, height: 50, padding: 20})'),
+                         {"x": 520, "y": 0, "parentId": "pg"})
+        self.assertEqual(self.printed('FindEmptySpace("row", {width: 100, height: 50, padding: 10})'),
+                         {"x": 510, "y": 20, "parentId": "pg"})  # next to row, then past col (400..500)
+        self.assertEqual(self.printed('FindEmptySpace("a", {width: 10, height: 10, direction: "bottom"})'),
+                         {"x": 8, "y": 35, "parentId": "row"})
+        self.assertEqual(self.printed('FindEmptySpace("free", {width: 20, height: 20, direction: "top"})'),
+                         {"x": 0, "y": 180, "parentId": "pg"})
 
 
 @unittest.skipUnless(HAS_PLAYWRIGHT, "playwright is not installed for this Python")
@@ -161,14 +219,50 @@ class Execute(_Doc):
         self.assertTrue(r.images[0].startswith(b"\x89PNG"))
         self.assertIn("Screenshots taken of nodes: screen", r.text)
 
-    def test_export_html(self):
-        r = self.run_js('Export(["screen"],"html-css","out/screen.html")')
+    def test_export_checks_are_pens(self):
+        for code, text in [
+                ('Export([],"png","x")', "First argument of Export operation must be a non-empty array of node id strings!"),
+                ('Export(["screen"],"gif","x")', "Second argument of Export operation must be one of png, jpeg, webp, "
+                                                 "pdf, svg, html-tailwind, html-css!"),
+                ('Export(["screen"],"png","")', "Third argument of Export operation must be a non-empty output path string!"),
+                ('Export(["screen"],"png","x",3)', "Fourth argument of Export operation must be an options object if provided!"),
+                ('Export(["screen"],"png","x",{scale:0})', "`scale` option of Export must be a positive number if provided!"),
+                ('Export(["screen"],"png","x",{quality:"9"})', "`quality` option of Export must be a number if provided!"),
+                ('Export(["screen"],"png","x",{includeLayerIds:1})', "`includeLayerIds` option of Export must be a boolean if provided!"),
+                ('Export(["nope"],"png","x")', "Failed to find a node with id nope"),
+                ('TakeScreenshot([])', "First argument of TakeScreenshot operation must be a non-empty array of node id strings!"),
+                ('TakeScreenshot("nope")', "Failed to find a node with id nope")]:
+            with self.subTest(code):
+                r = self.run_js(code)
+                self.assertTrue(r.is_error, r.text)
+                self.assertIn(text, r.text)
+        r = self.run_js('p=Insert("document",{type:"page"})\nExport([p],"png","x")\nTakeScreenshot(p)')
         self.assertFalse(r.is_error, r.text)
-        out = Path(self.tmp.name) / "out" / "screen.html"
-        self.assertIn('data-pencil-id="screen"', out.read_text(encoding="utf-8"))
-        pdf = self.run_js('Export(["screen"],"pdf","x")')
-        self.assertTrue(pdf.is_error)
-        self.assertIn("penx cannot export 'pdf'", pdf.text)
+        page = self.s.doc["children"][-1]["id"]
+        self.assertIn(f"- Page '{page}' is empty, so it was not exported.\n- Page '{page}' is empty, so it has no "
+                      "screenshot.", r.text)
+        self.assertFalse((Path(self.tmp.name) / "x").exists())
+
+    def test_export_images_follow_pens_paths(self):
+        r = self.run_js('Print("a")\nExport(["screen","button"],"png","out/")\nPrint("b")\n'
+                        'Export(["screen"],"jpeg","out",{scale:1,quality:50})\nExport(["screen","ok/label"],"pdf","out")')
+        self.assertFalse(r.is_error, r.text)
+        out = Path(self.tmp.name).resolve() / "out"
+        shown = lambda p: "Exported " + p.as_uri()[len("file://"):].replace("%20", " ")  # noqa: E731 - Jn(uri)
+        self.assertIn("## Print output\n" + "  \n".join(
+            ["a", shown(out / "screen.png"), shown(out / "button.png"), "b", shown(out / "screen.jpeg"),
+             shown(out / "export.pdf")]) + "\n", r.text)
+        png = (out / "screen.png").read_bytes()
+        screen = next(n for n in _walk(self.s.doc) if n.get("id") == "screen")
+        self.assertEqual(struct.unpack(">II", png[16:24]), (screen["width"] * 2, screen["height"] * 2))
+        self.assertTrue((out / "screen.jpeg").read_bytes().startswith(b"\xff\xd8\xff"))
+        self.assertEqual(len(re.findall(rb"/Type\s*/Page[^s]", (out / "export.pdf").read_bytes())), 2)
+        self.assertNotIn("## Exported files", r.text)
+
+    def test_code_export_needs_the_pen_app(self):
+        r = self.run_js('Export(["screen"],"html-css","out/screen.html")')
+        self.assertTrue(r.is_error)
+        self.assertIn("run Pen's code writer from the Pen app", r.text)
 
 
 def _walk(n):
@@ -195,8 +289,9 @@ class Protocol(unittest.TestCase):
             self.assertEqual(r.returncode, 0, r.stderr)
             self.assertEqual([x["id"] for x in replies], [1, 2, 3, 4])
             self.assertEqual(replies[0]["result"]["protocolVersion"], "2025-03-26")
-            self.assertEqual(replies[1]["result"]["tools"], TOOLS["tools"])
-            self.assertEqual([t["name"] for t in TOOLS["tools"]], ["execute", "get_app_state", "save"])
+            listed = replies[1]["result"]["tools"]
+            self.assertEqual([t["name"] for t in listed], ["execute", "get_app_state", "get_style", "read_skill", "save"])
+            self.assertTrue(all(t in TOOLS["tools"] for t in listed))  # Pen's definitions, unchanged
             self.assertIn("# Current App State", replies[2]["result"]["content"][0]["text"])
             self.assertEqual(replies[3]["error"]["code"], -32601)
 

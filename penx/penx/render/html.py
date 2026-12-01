@@ -12,12 +12,16 @@ Every element carries `data-pencil-id` (Pen's `includeLayerIds` export option).
 """
 from __future__ import annotations
 
+import base64
 import html
 import json
 import math
+import mimetypes
+import posixpath
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
+from urllib.parse import unquote, urlparse
 
 from ..jsval import number_to_string
 from . import props as P
@@ -222,8 +226,14 @@ def emit(e: El, depth: int) -> str:
 
 
 class Writer:
-    def __init__(self, base: Path | None):
+    def __init__(self, base: Path | None, layer_ids: bool = True, layer_names: bool = False,
+                 asset_mode: str = "absolute"):
         self.base = base
+        self.layer_ids = layer_ids  # Pen's export options `includeLayerIds` / `includeLayerNames`
+        self.layer_names = layer_names
+        # "absolute": file URIs (penx render); "relative": Pen's export mode ($B); "embed": data URIs
+        self.asset_mode = asset_mode
+        self.font_usages: list[tuple[str, object, str]] = []  # (family, fontWeight, fontStyle) per text node
         self.stack: list[El] = []
         self.roots: list[El] = []
         self.export_root: PNode | None = None
@@ -248,7 +258,13 @@ class Writer:
         return e
 
     def element_for(self, n: PNode, tag, style=None, attrs=None, text=None, children=None) -> El:
-        a = {"data-pencil-id": n.r.id}
+        """`elementFor`: `data-pencil-id` with includeLayerIds, `data-pencil-name` (when named) with
+        includeLayerNames, then the element's own attributes."""
+        a = {}
+        if self.layer_ids:
+            a["data-pencil-id"] = n.r.id
+        if self.layer_names and n.p.get("name"):
+            a["data-pencil-name"] = n.p["name"]
         a.update(attrs or {})
         return self.element(tag, style, a, text, children)
 
@@ -300,13 +316,16 @@ class Writer:
         w, h = local_size(n)
         return w > 0 and h > 0
 
-    def transform_wrapper(self, n: PNode) -> None:
+    def transform_wrapper(self, n: PNode, flex_item: bool = True) -> None:
+        """`exportTransformWrapper`: a flex item keeps its place with `flexShrink: 0`; an export root has none."""
         w, h = local_size(n)
         pts = [transform_point(n.p, x, y) for x, y in ((0, 0), (w, 0), (0, h), (w, h))]
         minx, miny = min(x for x, _ in pts), min(y for _, y in pts)
         maxx, maxy = max(x for x, _ in pts), max(y for _, y in pts)
         style = {"boxSizing": "border-box", "position": "relative", "width": px(maxx - minx),
-                 "height": px(maxy - miny), "flexShrink": 0}
+                 "height": px(maxy - miny)}
+        if flex_item:
+            style["flexShrink"] = 0
         self.element("div", style, children=lambda: self.with_position(n, -minx, -miny, lambda: self.export(n)))
 
     # -- node dispatch --
@@ -503,12 +522,25 @@ class Writer:
         if not url:
             self.unresolved(n, "image.empty-url: image fill has no url")
             return None
-        if re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*:", url) or self.base is None:
-            out = url
-        else:
-            out = (self.base / url).resolve().as_uri()
+        out = self.asset_url(url)
         self.images.append(out)
         return out.replace("'", "%27")
+
+    def asset_url(self, url: str) -> str:
+        """An image or font url in the writer's asset mode (Pen's `tV`)."""
+        scheme = re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*:", url)
+        if self.asset_mode == "relative":
+            return relative_asset(url, self.base) if self.base is not None else url
+        if self.asset_mode == "embed":
+            local = None
+            if url.startswith("file:"):
+                local = file_url_path(url)
+            elif not scheme and self.base is not None:
+                local = self.base / url
+            return (data_uri(local) if local is not None else None) or url
+        if scheme or self.base is None:
+            return url
+        return (self.base / url).resolve().as_uri()
 
     def stroke(self, s: dict, n: PNode) -> None:
         """`HSe`."""
@@ -794,6 +826,7 @@ class Writer:
             gradient = True
         fam = p["fontFamily"]
         self.fonts.add(fam)
+        self.font_usages.append((fam, p["fontWeight"], p["fontStyle"]))
         s["fontFamily"] = f"{quote_family(fam)}, system-ui, sans-serif" if fam else "system-ui, sans-serif"
         s["fontSize"] = px(p["fontSize"])
         s["fontWeight"] = font_weight(p["fontWeight"])
@@ -855,6 +888,35 @@ class Writer:
 
 
 # ---------- helpers ----------
+
+def file_url_path(url: str) -> Path:
+    path = unquote(urlparse(url).path)
+    if re.match(r"^/[A-Za-z]:", path):
+        path = path[1:]
+    return Path(path)
+
+
+def data_uri(path: Path) -> str | None:
+    try:
+        data = path.read_bytes()
+    except OSError:
+        return None
+    mime = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
+    return f"data:{mime};base64,{base64.b64encode(data).decode('ascii')}"
+
+
+def relative_asset(url: str, folder: Path) -> str:
+    """`$B` without an asset output URI (Pen's Export): relative and non-file urls stay; a file URL becomes
+    relative to the document's folder, or `assets/<file name>` (`QB`) when it cannot (another drive).
+    unverified: how Pen's URI class treats data: URLs here (penx keeps them)."""
+    if not url.startswith("file:"):
+        return url
+    target = file_url_path(url)
+    if target.drive.lower() != folder.drive.lower():
+        name = next((s for s in reversed(urlparse(url).path.split("/")) if s), None)
+        return f"assets/{unquote(name)}" if name else url
+    return posixpath.relpath(target.as_posix(), folder.as_posix())
+
 
 def js_round(x: float) -> float:
     return math.floor(x + 0.5)

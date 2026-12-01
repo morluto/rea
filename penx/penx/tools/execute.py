@@ -1,4 +1,4 @@
-"""Pen's MCP `execute`, `save` and `get_app_state` on one open .pen document, without Pen.
+"""Pen's MCP `execute` and `save` on one open .pen document, without Pen (the other tools: app.py, browser.py).
 
 Contract: the tool schemas Pen's MCP server lists (results/live/default-tools-list.json, copied into
 `mcp-tools.json`) and the behaviour of Pen 2.0.0's headless executor
@@ -8,8 +8,7 @@ Contract: the tool schemas Pen's MCP server lists (results/live/default-tools-li
 - the success text of `createResponse` ("OK", global-variable note, replaced ids, "## Created nodes by
   name", "## Print output", screenshots) and the failure text of `createFailureResponse`;
 - a failed call keeps nothing: neither document changes nor new globals;
-- `save` answers "Saved the document." (also when there is nothing to save);
-- `get_app_state` follows `hVe` for an open canvas, without the browser sidebar (penx has none).
+- `save` answers "Saved the document." (also when there is nothing to save).
 
 The snippet runs in a Worker of a Playwright Chromium page (sandbox.js); the document state, saving,
 validation, screenshots and exports stay in Python. Pen interrupts a snippet after 2 s of QuickJS time;
@@ -20,6 +19,7 @@ from __future__ import annotations
 
 import base64
 import json
+import math
 import random
 import string
 import tempfile
@@ -36,6 +36,9 @@ TOOLS = json.loads((HERE / "mcp-tools.json").read_text(encoding="utf-8"))
 CSP = "default-src 'none'; script-src 'unsafe-eval' blob:; worker-src blob:"
 PAGE = f'<!doctype html><meta http-equiv="Content-Security-Policy" content="{CSP}"><title>penx execute</title>'
 ROOT_ALIASES = ("document", "root", "#document", "#root")
+_NO_NETWORK = ("for (const k of ['fetch', 'XMLHttpRequest', 'WebSocket', 'EventSource', 'importScripts', 'WebTransport', "
+               "'indexedDB', 'caches', 'BroadcastChannel', 'Worker', 'SharedWorker']) { try { Object.defineProperty(self, "
+               "k, {value: undefined, configurable: false, writable: false}); } catch {} }\n")
 
 
 class ToolError(Exception):
@@ -101,6 +104,35 @@ class Runtime:
                     "globals": {}}
         return result
 
+    def call_pen(self, code: str, entry: str, args: list, modules: dict[str, str] | None = None,
+                 timeout: float | None = None) -> dict:
+        """Run Pen's own code (declarations cut from its bundle) in a fresh Worker: `entry(...args)`.
+
+        `modules` (name -> ES module source, e.g. Pen's bundled Prettier) become blob URLs passed as one more
+        argument, {name: url}, for the code to `import()`. Returns {ok, value} or {ok: false, name, message,
+        isError}; a script that does not parse gives name "SyntaxError". The Worker has no network globals
+        and the page's CSP blocks every request."""
+        if self._page is None:
+            self._start()
+        src = (_NO_NETWORK + code + "\n;self.onmessage = ev => { Promise.resolve().then(() => (" + entry
+               + ")(...ev.data)).then(value => self.postMessage({ok: true, value}), e => self.postMessage({ok: false, "
+               "name: e && e.name, message: e && e.message !== undefined ? String(e.message) : String(e), "
+               "isError: e instanceof Error})); };")
+        return self._page.evaluate("""({src, args, timeout, modules}) => new Promise(resolve => {
+            const blob = text => URL.createObjectURL(new Blob([text], {type: "text/javascript"}));
+            const urls = modules ? Object.fromEntries(Object.entries(modules).map(([k, v]) => [k, blob(v)])) : null;
+            const w = new Worker(blob(src));
+            const done = v => { clearTimeout(t); w.terminate();
+                                for (const u of Object.values(urls || {})) URL.revokeObjectURL(u); resolve(v); };
+            const t = setTimeout(() => done({ok: false, name: "Timeout", message: "timed out"}), timeout);
+            w.onmessage = ev => done(ev.data);
+            w.onerror = ev => { ev.preventDefault(); const m = String(ev.message || ev);
+                                const p = /^(?:Uncaught )?(\\w*Error): ([\\s\\S]*)$/.exec(m);
+                                done({ok: false, name: p ? p[1] : "Error", message: p ? p[2] : m}); };
+            w.postMessage(urls ? [...args, urls] : args);
+        })""", {"src": src, "args": args, "timeout": int((timeout or self.timeout) * 1000),
+                                    "modules": modules})
+
     def screenshot(self, html_path: Path, out: Path, scale: float = 1.0) -> bytes:
         if self._browser is None:
             self._start()
@@ -113,6 +145,114 @@ class Runtime:
             page.goto(html_path.resolve().as_uri(), wait_until="load")
             page.evaluate("document.fonts ? document.fonts.ready.then(() => true) : true")
             return page.locator(".penx-canvas").screenshot(path=str(out))
+        finally:
+            ctx.close()
+
+    def _local_context(self, scale: float = 1.0):
+        if self._browser is None:
+            self._start()
+        ctx = self._browser.new_context(viewport={"width": 1280, "height": 900}, device_scale_factor=scale,
+                                        service_workers="block")
+        ctx.route("**/*", lambda r, _req=None: r.continue_() if r.request.url.startswith(("file:", "data:", "blob:"))
+                  else r.abort())
+        return ctx
+
+    @staticmethod
+    def _open(ctx, html_path: Path):
+        page = ctx.new_page()
+        page.goto(html_path.resolve().as_uri(), wait_until="load")
+        page.evaluate("document.fonts ? document.fonts.ready.then(() => true) : true")
+        return page
+
+    def raster(self, html_path: Path, scale: float, mime: str, quality, background: str | None,
+               limit: int) -> bytes:
+        """Pen's `zPe` + `p1` on Chromium's drawing of `.penx-canvas`: `ceil(size * scale)` pixels, scaled down
+        so the longer side fits `limit`, encoded with canvas `toBlob(mime, quality / 100)`."""
+        ctx = self._local_context()
+        try:
+            box = self._open(ctx, html_path).locator(".penx-canvas").bounding_box()
+        finally:
+            ctx.close()
+        w, h = math.ceil(box["width"] * scale), math.ceil(box["height"] * scale)
+        longest = max(w, h)
+        if longest > limit:
+            f = limit / longest
+            w, h, scale = math.ceil(w * f), math.ceil(h * f), scale * f
+        w, h = max(1, w), max(1, h)
+        ctx = self._local_context(scale)
+        try:
+            page = self._open(ctx, html_path)
+            png = page.locator(".penx-canvas").screenshot(omit_background=True)
+            encoded = page.evaluate("""async ({png, w, h, mime, quality, background}) => {
+                const img = new Image();
+                img.src = "data:image/png;base64," + png;
+                await img.decode();
+                const c = document.createElement("canvas");
+                c.width = w; c.height = h;
+                const g = c.getContext("2d");
+                if (background) { g.fillStyle = background; g.fillRect(0, 0, w, h); }
+                g.drawImage(img, 0, 0, w, h);
+                const blob = await new Promise(r => c.toBlob(r, mime, quality == null ? undefined : quality / 100));
+                const bytes = new Uint8Array(await blob.arrayBuffer());
+                let s = "";
+                for (let i = 0; i < bytes.length; i += 32768) s += String.fromCharCode(...bytes.subarray(i, i + 32768));
+                return btoa(s);
+            }""", {"png": base64.b64encode(png).decode("ascii"), "w": w, "h": h, "mime": mime,
+                   "quality": quality, "background": background})
+        finally:
+            ctx.close()
+        return base64.b64decode(encoded)
+
+    def svg(self, html_path: Path) -> bytes:
+        """`.penx-canvas` as SVG: the serialised HTML in a <foreignObject> sized `ceil(size)`."""
+        ctx = self._local_context()
+        try:
+            page = self._open(ctx, html_path)
+            text = page.evaluate("""() => {
+                const el = document.querySelector(".penx-canvas");
+                const r = el.getBoundingClientRect();
+                const w = Math.max(1, Math.ceil(r.width)), h = Math.max(1, Math.ceil(r.height));
+                const css = [...document.querySelectorAll("style")].map(s => s.textContent).join("\\n");
+                const body = new XMLSerializer().serializeToString(el);
+                const style = new XMLSerializer().serializeToString(Object.assign(document.createElement("style"),
+                                                                                  {textContent: css}));
+                return `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">` +
+                       `<foreignObject x="0" y="0" width="${w}" height="${h}">` +
+                       `<div xmlns="http://www.w3.org/1999/xhtml">${style}${body}</div></foreignObject></svg>`;
+            }""")
+        finally:
+            ctx.close()
+        return text.encode("utf-8")
+
+    def pdf(self, pages: list[Path]) -> bytes:
+        """Pen's `BPe`: one PDF page per node, `floor(max(1, size))` points at scale 1, white. The pages are
+        laid out with CSS named pages in one Chromium print."""
+        ctx = self._local_context()
+        try:
+            sizes, bodies, styles = [], [], set()
+            for i, path in enumerate(pages):
+                page = self._open(ctx, path)
+                box = page.locator(".penx-canvas").bounding_box()
+                sizes.append((max(1, math.floor(box["width"])), max(1, math.floor(box["height"]))))
+                bodies.append(page.evaluate("document.querySelector('.penx-canvas').outerHTML"))
+                styles.update(page.evaluate("[...document.querySelectorAll('style')].map(s => s.textContent)"))
+                page.close()
+            css = "\n".join(sorted(styles))
+            # Skia's PDF pages measure the node's pixels as points; Chromium prints 1px as 0.75pt, so the
+            # pages are sized in points and the print is scaled by 4/3
+            named = "\n".join(f"@page p{i} {{ size: {w}pt {h}pt; margin: 0; }}\n"
+                              f".penx-page-{i} {{ page: p{i}; width: {w}px; height: {h}px; overflow: hidden; "
+                              f"break-after: page; }}" for i, (w, h) in enumerate(sizes))
+            doc = (f"<!doctype html><html><head><meta charset=\"utf-8\"><style>{css}\n{named}\n"
+                   "html, body { margin: 0; background: #ffffff; }</style></head><body>"
+                   + "".join(f'<div class="penx-page-{i}">{b}</div>' for i, b in enumerate(bodies))
+                   + "</body></html>")
+            combined = pages[0].parent / "export-pdf.html"
+            combined.write_text(doc, encoding="utf-8")
+            page = self._open(ctx, combined)
+            w0, h0 = sizes[0]
+            return page.pdf(width=f"{w0 / 72}in", height=f"{h0 / 72}in", print_background=True, prefer_css_page_size=True,
+                            scale=4 / 3, margin={"top": "0", "right": "0", "bottom": "0", "left": "0"})
         finally:
             ctx.close()
 
@@ -133,11 +273,21 @@ def _issue_key(i) -> tuple:
 class Session:
     """The document `penx serve` has open: Pen's canvas editor for one file."""
 
-    def __init__(self, path: str | Path, runtime: Runtime | None = None):
+    def __init__(self, path: str | Path, runtime: Runtime | None = None, *, workspace: str | Path | None = None,
+                 pen_code=None):
         self.path = Path(path).resolve()
+        # Export's base for relative output paths: the chosen workspace folder, else the document's folder
+        self.workspace = Path(workspace).resolve() if workspace else None
+        self.pen_code = pen_code  # () -> pen.PenCode: Pen's code export runs from the installed app
         ld = load(self.path)
         self.load_notes = [i for i in ld.issues if i.severity != "info"]
         self.doc = json.loads(serialize(ld.doc))
+        if not any(isinstance(p, dict) and p.get("type") == "page" for p in self.doc.get("children") or []) \
+                and not self.doc.get("children"):
+            # Pen's document manager starts every document with one page, `createNode(undefined, "page",
+            # {name: "Page 1"})` (index.js:360 `createDocument`); a new file (`{"children": []}`) keeps it.
+            # unverified: that loading an empty file keeps this page rather than replacing it
+            self.doc["children"] = [{"type": "page", "id": _short_id(), "name": "Page 1", "children": []}]
         self.uri = file_uri(self.path)
         self.dirty = False
         self.recovery = pending_recovery(self.path)
@@ -155,30 +305,6 @@ class Session:
             raise ToolError("`uri` is required: the URI of the .pen document (for example file:///path/to/design.pen).")
         if uri != self.uri and Path(_uri_path(uri)).resolve() != self.path:
             raise ToolError(f"penx serve has {self.uri} open, not {uri}.")  # unverified: Pen's text differs
-
-    # ---- get_app_state -------------------------------------------------------------------------------
-    def app_state(self) -> str:
-        pages = [p for p in self.doc.get("children", []) if isinstance(p, dict) and p.get("type") == "page"]
-        active = pages[0] if pages else None  # Pen opens a file on its first page
-        page_text = ", ".join(f"`{p.get('id')}`" + (f": {p['name']}" if p.get("name") else "")
-                              + (" [active]" if p is active else "") for p in pages)
-        top = active.get("children", []) if active else []
-        if not top:
-            top_text = "The page is empty (no top-level nodes)"
-        else:
-            # unverified: penx has no viewport, so every node is reported as visible
-            rows = [f"`{n.get('id')}` ({n.get('type')}): {n.get('name') or n.get('id')} [user visible]" for n in top[:10]]
-            if len(top) > 10:
-                rows.append(f"... +{len(top) - 10} others")
-            top_text = ", ".join(rows)
-        reusable = sum(1 for n in _walk(self.doc) if n.get("reusable"))
-        return ("# Current App State\n\n\n\n## Canvas Editor\n"
-                f"\n- Currently active canvas editor URI: `{self.uri}`"
-                f"\n- Pages: {page_text}"
-                "\n- Selected nodes on the active page: No nodes are selected"
-                f"\n- Top-level nodes of the active page: {top_text}"
-                f"\n- Reusable components: {reusable}\n\n\n## Account\n- Signed in to pen.dev: no"
-                "\n\n## Capabilities\n- Generate: unavailable. Create images with your own tools instead.")
 
     # ---- save ------------------------------------------------------------------------------------------
     def save(self, args: dict) -> ToolResult:
@@ -273,7 +399,8 @@ class Session:
         return ToolResult(_response(r, extra), images)
 
     def _after(self, r: dict) -> tuple[str, list[bytes]]:
-        """Validation, screenshots and exports of a successful call (Python side)."""
+        """Validation, screenshots and exports of a successful call (Python side). An Export left a marker in
+        the print output where Pen prints its `Exported <path>` lines."""
         extra = ""
         warnings = list(r.get("warnings") or [])
         now = self._issues(r["doc"])
@@ -283,18 +410,40 @@ class Session:
         images: list[bytes] = []
         shots = r.get("shots") or []
         exports = r.get("exports") or []
-        if shots or exports:
+        lines: dict[int, list[str]] = {}
+        if shots:
             with tempfile.TemporaryDirectory(prefix="penx-execute-") as tmp:
                 for nid in shots:
                     images.append(self._shot(r["doc"], nid, Path(tmp), 1.0))
-                written = []
-                for x in exports:
-                    written += self._export(r["doc"], x, Path(tmp))
-            if exports:
-                extra += "\n## Exported files\n" + "\n".join(f"- {p}" for p in written) + "\n"
+        if exports:
+            from ..export import Exporter, ExportError  # noqa: PLC0415
+            from ..pen import PenAppError  # noqa: PLC0415
+
+            exporter = Exporter(r["doc"], self.path, self.workspace, self.runtime, self._code, r.get("layout"))
+            for i, x in enumerate(exports):
+                try:
+                    done = exporter.run(x["nodes"], x["format"], x["outputPath"], x["options"])
+                except (ExportError, PenAppError, OSError) as exc:
+                    raise ToolError(f"Export failed: {exc}") from exc  # unverified: Pen's text for a failed write
+                except Exception as exc:  # noqa: BLE001 - a browser failure fails the call, not the server
+                    raise ToolError(f"Export failed: {type(exc).__name__}: {exc}") from exc
+                lines[i] = done.lines
+                warnings += done.warnings
+        printed = []
+        for item in r.get("printed") or []:
+            printed += lines.get(item["penxExport"], []) if isinstance(item, dict) else [item]
+        r["printed"] = printed
         if warnings:
             extra += "\n## Warnings\n" + "\n".join(f"- {w}" for w in warnings) + "\n"
         return extra, images
+
+    def _code(self):
+        if self.pen_code is None:
+            from ..export import ExportError  # noqa: PLC0415
+
+            raise ExportError("html-css and html-tailwind export run Pen's code writer from the Pen app; "
+                              "start penx with --pen-app or set PENX_PEN_APP")
+        return self.pen_code()
 
     def _render(self, doc: dict, nid: str, fit: str = "none"):
         from ..render import RenderError, render  # noqa: PLC0415
@@ -311,30 +460,9 @@ class Session:
         html.write_text(self._render(doc, nid).html, encoding="utf-8")
         return self.runtime.screenshot(html, tmp / f"{_safe(nid)}.png", scale)
 
-    def _export(self, doc: dict, x: dict, tmp: Path) -> list[str]:
-        out = Path(x["outputPath"])
-        if not out.is_absolute():
-            out = self.path.parent / out  # unverified: Pen's base for relative output paths
-        if x["format"] == "html-css":
-            out.parent.mkdir(parents=True, exist_ok=True)
-            out.write_text(self._render(doc, x["nodeIds"][0]).html, encoding="utf-8")
-            return [str(out.resolve())]
-        out.mkdir(parents=True, exist_ok=True)
-        scale = x["options"].get("scale", 2)
-        paths = []
-        for nid in x["nodeIds"]:
-            png = out / f"{_safe(nid)}.png"
-            html = tmp / f"{_safe(nid)}.html"
-            html.write_text(self._render(doc, nid).html, encoding="utf-8")
-            png.write_bytes(self.runtime.screenshot(html, tmp / f"x-{_safe(nid)}.png", float(scale)))
-            paths.append(str(png.resolve()))
-        return paths
-
     # ---- MCP dispatch -----------------------------------------------------------------------------------
     def call(self, name: str, args: dict) -> ToolResult:
         try:
-            if name == "get_app_state":
-                return ToolResult(self.app_state())
             if name == "execute":
                 return self.execute(args)
             if name == "save":
@@ -422,8 +550,15 @@ def _uri_path(uri: str) -> str:
     return p
 
 
-def image_content(png: bytes) -> dict:
-    return {"type": "image", "data": base64.b64encode(png).decode("ascii"), "mimeType": "image/png"}
+def image_content(data: bytes) -> dict:
+    """An MCP image block; the type comes from the bytes (the browser tool returns JPEG screenshots)."""
+    if data.startswith(b"\xff\xd8\xff"):
+        mime = "image/jpeg"
+    elif data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        mime = "image/webp"
+    else:
+        mime = "image/png"
+    return {"type": "image", "data": base64.b64encode(data).decode("ascii"), "mimeType": mime}
 
 
 __all__ = ["PenLoadError", "Runtime", "Session", "TOOLS", "ToolResult", "image_content"]

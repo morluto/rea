@@ -1,4 +1,4 @@
-"""`penx serve FILE.pen`: an MCP server on stdio with Pen's `execute`, `save` and `get_app_state`.
+"""`penx serve [FILE.pen]`: an MCP server on stdio with Pen's tools (tools/app.py lists which).
 
 JSON-RPC 2.0, one message per line (MCP stdio transport). Tool names, descriptions and input schemas are
 Pen's own (penx/tools/mcp-tools.json, from Pen's tools/list); the server name is penx's. Execute edits the
@@ -10,15 +10,16 @@ import json
 import sys
 
 from . import schema
-from .tools.execute import TOOLS, Session, image_content
+from .tools.app import App
+from .tools.execute import image_content
 
 PROTOCOLS = ("2025-06-18", "2025-03-26", "2024-11-05")
-INSTRUCTIONS = ("This MCP server is penx: it reads and edits one local .pen design file without the pen.dev app. "
-                "Use get_app_state first; the execute tool runs the JavaScript API described in pen.dev's "
-                "execute.md. Changes stay in memory until save.")
+INSTRUCTIONS = ("This MCP server is penx: it reads and edits local .pen design files without the pen.dev app. "
+                "Use get_app_state first; read_skill serves pen.dev's guides (load pen-schema.md and execute.md "
+                "before using execute). Changes stay in memory until save.")
 
 
-def handle(session: Session, msg: dict) -> dict | None:
+def handle(app: App, msg: dict) -> dict | None:
     method, mid = msg.get("method"), msg.get("id")
     if mid is None:  # notification
         return None
@@ -32,13 +33,13 @@ def handle(session: Session, msg: dict) -> dict | None:
     elif method == "ping":
         result = {}
     elif method == "tools/list":
-        result = {"tools": TOOLS["tools"]}
+        result = {"tools": app.tools()}
     elif method == "tools/call":
         name = params.get("name")
         args = params.get("arguments") or {}
         if not isinstance(args, dict):
             return {"jsonrpc": "2.0", "id": mid, "error": {"code": -32602, "message": "arguments must be an object"}}
-        r = session.call(name, args)
+        r = app.call(name, args)
         content = [{"type": "text", "text": r.text}] + [image_content(png) for png in r.images]
         result = {"content": content, "isError": r.is_error}
     else:
@@ -46,7 +47,7 @@ def handle(session: Session, msg: dict) -> dict | None:
     return {"jsonrpc": "2.0", "id": mid, "result": result}
 
 
-def serve(session: Session, inp=None, out=None) -> int:
+def serve(app: App, inp=None, out=None) -> int:
     inp = inp or sys.stdin.buffer
     out = out or sys.stdout.buffer
     try:
@@ -62,7 +63,7 @@ def serve(session: Session, inp=None, out=None) -> int:
                     reply = {"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "Invalid Request"}}
                 else:
                     try:
-                        reply = handle(session, msg)
+                        reply = handle(app, msg)
                     except Exception as exc:  # noqa: BLE001 - report, keep serving
                         reply = {"jsonrpc": "2.0", "id": msg.get("id"),
                                  "error": {"code": -32603, "message": f"{type(exc).__name__}: {exc}"}}
@@ -70,5 +71,5 @@ def serve(session: Session, inp=None, out=None) -> int:
                 out.write(json.dumps(reply, ensure_ascii=False).encode("utf-8") + b"\n")
                 out.flush()
     finally:
-        session.close()
+        app.close()
     return 0

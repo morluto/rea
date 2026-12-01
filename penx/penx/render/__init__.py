@@ -55,10 +55,22 @@ def _pick_page(pages, page):
 
 
 def _find(n: H.PNode, node_id: str):
+    """A node by id, or an instance path `a/b` (each later id is looked up among the previous node's
+    descendants, as in Pen's node paths)."""
+    first, _, rest = node_id.partition("/")
+    hit = _by_id(n, first)
+    for seg in rest.split("/") if rest else []:
+        if hit is None:
+            return None
+        hit = next((d for c in hit.children for d in [_by_id(c, seg)] if d is not None), None)
+    return hit
+
+
+def _by_id(n: H.PNode, node_id: str):
     if n.r.id == node_id:
         return n
     for c in n.children:
-        f = _find(c, node_id)
+        f = _by_id(c, node_id)
         if f is not None:
             return f
     return None

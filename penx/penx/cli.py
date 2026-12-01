@@ -432,20 +432,26 @@ def cmd_compare(a) -> int:
 
 def cmd_serve(a) -> int:
     from .serve import serve  # noqa: PLC0415
-    from .tools.execute import Runtime, Session  # noqa: PLC0415
+    from .tools.app import App  # noqa: PLC0415
+    from .tools.execute import Runtime  # noqa: PLC0415
 
     try:
-        session = Session(a.file, Runtime(a.browser, a.timeout))
+        app = App(a.file, Runtime(a.browser, a.timeout), pen_app=a.pen_app, workspace=a.workspace,
+                  enable_start_task=a.enable_start_task, enable_open_canvas=a.enable_open_canvas,
+                  disable_save_tool=a.disable_save_tool, enable_browser=a.enable_browser)
     except PenLoadError as exc:
         _load_error(a.file, exc, False)
         return EXIT_LOAD
-    for n in session.load_notes:
-        sys.stderr.write(f"{a.file}: {n.code}: {n.message}\n")
-    if session.recovery is not None:
-        sys.stderr.write(f"{a.file}: Pen has a newer unsaved recovery backup ({session.recovery.backup}); penx serves "
-                         "the file itself\n")
-    sys.stderr.write(f"penx serve: {session.uri} (MCP on stdio)\n")
-    return serve(session)
+    session = app.session
+    if session is not None:
+        for n in session.load_notes:
+            sys.stderr.write(f"{a.file}: {n.code}: {n.message}\n")
+        if session.recovery is not None:
+            sys.stderr.write(f"{a.file}: Pen has a newer unsaved recovery backup ({session.recovery.backup}); penx "
+                             "serves the file itself\n")
+    where = session.uri if session is not None else f"no document yet (new ones go to {app.workspace})"
+    sys.stderr.write(f"penx serve: {where} (MCP on stdio; tools: {', '.join(app.tool_names())})\n")
+    return serve(app)
 
 
 def _render_options(p: argparse.ArgumentParser) -> None:
@@ -538,10 +544,25 @@ def build_parser() -> argparse.ArgumentParser:
     _render_options(c)
     c.set_defaults(func=cmd_compare)
 
-    sv = sub.add_parser("serve", help="MCP server on stdio with Pen's execute/save/get_app_state for one document")
-    sv.add_argument("file")
+    sv = sub.add_parser("serve", help="MCP server on stdio with Pen's tools (execute, save, get_app_state, read_skill, "
+                                      "get_style, start_task, open_canvas, browser)")
+    sv.add_argument("file", nargs="?", help="the document to open; without it the chat starts with no canvas "
+                                            "(open one with start_task/open_canvas)")
     sv.add_argument("--browser", help="Chromium/Chrome/Edge executable for execute's JavaScript runtime")
     sv.add_argument("--timeout", type=float, default=10.0, help="seconds an execute snippet may run (default %(default)g)")
+    sv.add_argument("--pen-app", metavar="PATH", help="Pen's app.asar, its unpacked folder or a snapshot ZIP, read for "
+                                                     "read_skill/start_task/get_style (default: PENX_PEN_APP, then the "
+                                                     "per-user install)")
+    sv.add_argument("--workspace", metavar="DIR", help="folder for documents start_task/open_canvas create (default: "
+                                                      "the current folder)")
+    sv.add_argument("--enable-start-task", "--enable_start_task", action="store_true", dest="enable_start_task",
+                    help="list start_task (Pen's MCP flag of the same name)")
+    sv.add_argument("--enable-open-canvas", "--enable_open_canvas", action="store_true", dest="enable_open_canvas",
+                    help="list open_canvas")
+    sv.add_argument("--disable-save-tool", "--disable_save_tool", action="store_true", dest="disable_save_tool",
+                    help="do not list save")
+    sv.add_argument("--enable-browser", "--enable_browser", action="store_true", dest="enable_browser",
+                    help="list browser (penx's own switch; it loads local pages only: file: and localhost URLs)")
     sv.set_defaults(func=cmd_serve)
 
     for name, stage in PLANNED.items():

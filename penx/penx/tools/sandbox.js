@@ -6,10 +6,11 @@
 // export), the root aliases `r9`, argument checks and messages of handleInsert/Copy/Update/Move/Delete/
 // SetVariables/FindEmptySpace/Get, path lookup `y9` (id, then unique name, then page-name hint), and the
 // error line format `- \`<source line>\`: <error>`.
-// Pen runs these on its scene graph with a layout engine; penx has neither, so:
-// - unverified: `ctx.bounds` comes from stored numbers (x/y default 0; non-numeric sizes are estimated from
-//   children) and `ctx.problems` is never set;
-// - unverified: FindEmptySpace places next to the stored bounds of the page's top-level nodes;
+// Pen runs these on its scene graph; penx lays the JSON out with a port of Pen's layout pass `Jz`
+// (headless `Gz`/`Kz`/`qz`), and Get's `ctx.bounds`/`ctx.problems` (`n9`) and FindEmptySpace
+// (`findEmptySpaceOnCanvas`) read that layout.
+// - unverified: text is measured with this Worker's canvas and the installed fonts, not Pen's Skia and fonts;
+// - unverified: flips mirror around the node's origin, and a group's box is the union of its children;
 // - unverified: ids are 5 random alphanumerics (the shape of Pen's ids); a replaced last page gets "page".
 // - Generate always fails (it needs a pen.dev account; penx makes no remote calls).
 (() => {
@@ -23,9 +24,7 @@
   const ROOT = ["document", "root", "#document", "#root"];
   const ALNUM = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
   const IDENT = /^[$A-Z_a-z][$\w]*$/;
-  const HTML_FORMATS = ["html-css"];
-  const IMAGE_FORMATS = ["png"];
-  const ALL_FORMATS = ["png", "jpeg", "webp", "pdf", "svg", "html-tailwind", "html-css"];
+  const EXPORT_FORMATS = ["png", "jpeg", "webp", "pdf", "svg", "html-tailwind", "html-css"]; // e9
   let S = null;
 
   class OpError extends Error {}
@@ -284,35 +283,287 @@
     };
     return trim(out, 0);
   }
-  function extent(n) {
-    const num = (v) => (typeof v === "number" ? v : null);
-    let w = num(n.width), h = num(n.height);
-    if (w !== null && h !== null) return { w, h };
-    const cs = (kids(n) || []).filter((c) => c.enabled !== false).map(extent);
-    const pad = Array.isArray(n.padding) ? n.padding : [n.padding, n.padding];
-    const py = (num(pad[0]) || 0) * 2, px = (num(pad[1] ?? pad[0]) || 0) * 2;
-    const gap = num(n.gap) || 0;
-    const layout = n.type === "frame" ? n.layout || "horizontal" : "none";
-    const sum = (a) => a.reduce((s, x) => s + x, 0) + gap * Math.max(0, a.length - 1);
-    if (w === null) w = layout === "horizontal" ? sum(cs.map((c) => c.w)) + px : Math.max(0, ...cs.map((c) => c.w)) + px;
-    if (h === null) h = layout === "vertical" ? sum(cs.map((c) => c.h)) + py : Math.max(0, ...cs.map((c) => c.h)) + py;
-    return { w, h };
+  // ---- layout: Pen's scene-graph pass `Jz` (Gz fit sizes, Kz fill sizes, qz positions) -------------
+  // Built fresh from the document whenever a bounds-reading operation runs, so nodes changed earlier in
+  // the same snippet are laid out too. Instances are laid out as their expanded subtree (ids are
+  // instance paths). Sizing: 0 fixed, 2 fit_content, 3 fill_container; direction 0 horizontal, 1 vertical.
+  // unverified: text is measured with the Worker's OffscreenCanvas and the fonts installed on this machine
+  // (Pen measures with Skia and the font files it downloads), so text sizes are close, not equal.
+  const SIZING_RE = /^(\w+)(?:\((-?[\d.]+)\))?$/;
+  const JUSTIFY = { start: 0, center: 1, space_between: 2, space_around: 3, end: 4 };
+  const ALIGN = { start: 0, center: 1, end: 2 };
+  let measurer = null;
+  function lnum(v) {
+    const r = resolveVars(v);
+    return typeof r === "number" && Number.isFinite(r) ? r : undefined;
   }
-  function bounds(n) {
-    const e = extent(n);
-    return { x: typeof n.x === "number" ? n.x : 0, y: typeof n.y === "number" ? n.y : 0, width: e.w, height: e.h };
+  function sizingOf(v, dflt) {  // IZ / H4
+    if (typeof v === "string" && v.startsWith("$")) v = variableValue(v.slice(1));
+    if (typeof v === "number" && Number.isFinite(v)) return [0, v];
+    if (typeof v !== "string") return dflt;
+    const m = SIZING_RE.exec(v);
+    if (!m) return [2, 0];
+    const fb = m[2] ? Number(m[2]) || 0 : 0;
+    return m[1] === "fill_container" ? [3, fb] : m[1] === "fit_content" ? [2, fb] : [2, 0];
   }
-  function visitNodes(value, fn, parentCtx, index, out, page) {
+  function paddingOf(v) {
+    v = resolveVars(v);
+    if (typeof v === "number") return [v, v, v, v];
+    if (Array.isArray(v) && (v.length === 2 || v.length === 4)) {
+      const p = v.map((x) => (typeof x === "number" ? x : 0));
+      return [p[0], p[1], p[2 % p.length], p[3 % p.length]];
+    }
+    return [0, 0, 0, 0];
+  }
+  function fontWeight(w) {
+    w = resolveVars(w);
+    if (w === "bold") return 700;
+    const n = typeof w === "number" ? w : Number(w);
+    return Number.isFinite(n) && n > 0 ? n : 400;
+  }
+  function measureText(t, width) {
+    measurer ??= new OffscreenCanvas(1, 1).getContext("2d");
+    const g = measurer;
+    const fam = String(resolveVars(t.fontFamily) ?? "Inter").replace(/"/g, "");
+    const size = lnum(t.fontSize) ?? 14;
+    g.font = `${resolveVars(t.fontStyle) === "italic" ? "italic " : ""}${fontWeight(t.fontWeight)} ${size}px "${fam}", sans-serif`;
+    try { g.letterSpacing = `${lnum(t.letterSpacing) ?? 0}px`; } catch {}
+    const lh = lnum(t.lineHeight) ?? 0;
+    const probe = g.measureText("Hg");
+    const lineH = lh > 0 ? lh * size : probe.fontBoundingBoxAscent + probe.fontBoundingBoxDescent;
+    const content = typeof t.content === "string" ? t.content.replace(/\r\n/g, "\n") : "";
+    let lines = 0, widest = 0;
+    for (const para of content.split("\n")) {
+      if (width == null) { lines += 1; widest = Math.max(widest, g.measureText(para).width); continue; }
+      let line = "";
+      for (const word of para.split(/(?<= )/)) {
+        const next = line + word;
+        if (line && g.measureText(next.trimEnd()).width > width) {
+          lines += 1; widest = Math.max(widest, g.measureText(line.trimEnd()).width); line = word;
+        } else line = next;
+      }
+      lines += 1; widest = Math.max(widest, g.measureText(line.trimEnd()).width);
+    }
+    return { w: Math.ceil(widest), h: Math.ceil(lines * lineH) };
+  }
+  function lbuild(j, parent) {
+    const node = j.type === "ref" ? expand(j, j.id) : j;
+    const type = node.type;
+    const L = { id: node.id, type, j: node, parent, children: [], dir: undefined, gap: 0, pad: [0, 0, 0, 0],
+                justify: 0, align: 0, sizing: [0, 0], w: 0, h: 0,
+                x: lnum(node.x) ?? 0, y: lnum(node.y) ?? 0,
+                rotation: -((lnum(node.rotation) ?? 0) * Math.PI) / 180,
+                flipX: resolveVars(node.flipX) === true, flipY: resolveVars(node.flipY) === true,
+                enabled: resolveVars(node.enabled) !== false,
+                position: node.layoutPosition === "absolute" ? 1 : 0 };
+    if (type === "page") L.x = L.y = 0;
+    const dflt = type === "frame" ? [2, 0] : [0, 0];
+    const hs = sizingOf(node.width, dflt), vs = sizingOf(node.height, dflt);
+    L.sizing = [hs[0], vs[0]]; L.w = hs[1]; L.h = vs[1];
+    if (type === "frame") {
+      L.dir = node.layout === "none" ? undefined : node.layout === "vertical" ? 1 : 0;
+      L.gap = lnum(node.gap) ?? 0;
+      L.pad = paddingOf(node.padding);
+      L.justify = JUSTIFY[node.justifyContent] ?? 0;
+      L.align = ALIGN[node.alignItems] ?? 0;
+    }
+    if (type === "text") {
+      L.growth = ["fixed-width", "fixed-width-height"].includes(node.textGrowth) ? node.textGrowth : "auto";
+      if (L.growth === "auto") { const m = measureText(node, null); L.w = m.w; L.h = m.h; L.sizing = [0, 0]; }
+    }
+    L.children = (kids(node) || []).map((c) => lbuild(c, L));
+    if (type === "group") groupFit(L);
+    return L;
+  }
+  const affects = (L) => L.enabled && L.position === 0;
+  function corners(L, w, h) {
+    const c = Math.cos(L.rotation), s = Math.sin(L.rotation);
+    return [[0, 0], [w, 0], [0, h], [w, h]].map(([x, y]) => {
+      if (L.flipX) x = -x;
+      if (L.flipY) y = -y;
+      return [x * c - y * s, x * s + y * c];
+    });
+  }
+  function textHeight(L) {  // fixed-width text: its height follows the laid-out width
+    if (L.type === "text" && L.growth === "fixed-width") L.h = measureText(L.j, L.w).h;
+  }
+  function tlb(L) {  // getTransformedLocalBounds
+    textHeight(L);
+    const pts = corners(L, L.w, L.h);
+    const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
+    const minX = L.x + Math.min(...xs), minY = L.y + Math.min(...ys);
+    return { minX, minY, maxX: L.x + Math.max(...xs), maxY: L.y + Math.max(...ys),
+             x: minX, y: minY, width: Math.max(...xs) - Math.min(...xs), height: Math.max(...ys) - Math.min(...ys) };
+  }
+  const outer = (L) => { const b = tlb(L); return [b.width, b.height]; };
+  const inner = (L) => { textHeight(L); return [L.w - (L.pad[1] + L.pad[3]), L.h - (L.pad[0] + L.pad[2])]; };
+  function groupFit(L) {  // a group is the union of its children
+    const bs = L.children.filter((c) => c.enabled).map(tlb);
+    if (!bs.length) return;
+    L.w = Math.max(...bs.map((b) => b.maxX)) - Math.min(0, ...bs.map((b) => b.minX));
+    L.h = Math.max(...bs.map((b) => b.maxY)) - Math.min(0, ...bs.map((b) => b.minY));
+  }
+  function commitSize(L, t, v) {
+    if (L.type === "group") {  // scales its children (group layoutCommitSize)
+      const cur = outer(L)[t];
+      if (Math.abs(cur - v) < 1e-9) return;
+      const f = cur === 0 ? 0 : v / cur;
+      for (const c of L.children) {
+        const b = tlb(c);
+        if (t === 0) { c.w = b.width * f || 1e-6; c.x = b.minX * f; } else { c.h = b.height * f || 1e-6; c.y = b.minY * f; }
+      }
+      groupFit(L);
+      return;
+    }
+    if (t === 0) L.w = v; else L.h = v;
+  }
+  function commitPosition(L, px, py) {  // layoutPositionToLocalPosition
+    const b = tlb(L);
+    L.x = px - b.minX + L.x;
+    L.y = py - b.minY + L.y;
+  }
+  function Gz(e, t) {
+    for (const c of e.children) Gz(c, t);
+    if (e.dir === undefined || e.sizing[t] !== 2) return;
+    let n = 0, r = 0;
+    for (const c of e.children) {
+      if (!affects(c) || c.sizing[t] === 3) continue;
+      r += 1;
+      const a = outer(c)[t];
+      n = e.dir === t ? n + a : Math.max(n, a);
+    }
+    if (r === 0) return;  // layoutInheritedSize: an instance keeps its component's size (expanded copy)
+    if (e.dir === t) n += e.gap * (r - 1);
+    commitSize(e, t, t === 0 ? n + e.pad[1] + e.pad[3] : n + e.pad[0] + e.pad[2]);
+  }
+  function Kz(e, t) {
+    if (e.dir !== undefined) {
+      const n = inner(e);
+      let r = 0, i = 0;
+      if (e.dir === t) {
+        let a = 0;
+        for (const c of e.children) if (affects(c)) { a += 1; if (c.sizing[t] === 3) i += 1; else n[t] -= outer(c)[t]; }
+        n[t] -= Math.max(0, a - 1) * e.gap;
+        r = i === 0 ? 0 : n[t] / i;
+      } else r = n[t];
+      r = Math.max(1, r);
+      for (const c of e.children) if (affects(c) && c.sizing[t] === 3) commitSize(c, t, r);
+    }
+    for (const c of e.children) Kz(c, t);
+  }
+  function qz(e) {
+    if (e.dir !== undefined && e.children.length) {
+      const t = e.dir, n = t === 1 ? 0 : 1, r = [e.pad[3], e.pad[0]], i = inner(e), a = [i[0], i[1]];
+      let o = 0;
+      for (const c of e.children) { if (!affects(c)) continue; o += 1; const s = outer(c); a[0] -= s[0]; a[1] -= s[1]; }
+      let s = e.gap;
+      if (o > 0) {
+        switch (e.justify) {
+          case 4: r[t] += a[t] - s * (o - 1); break;
+          case 1: r[t] += (a[t] - s * (o - 1)) / 2; break;
+          case 2: s = a[t] / (o - 1); break;
+          case 3: s = a[t] / o; r[t] += s / 2; break;
+        }
+      }
+      for (const c of e.children) {
+        if (!affects(c)) continue;
+        const p = [r[0], r[1]], sz = outer(c);
+        if (e.align === 2) p[n] += i[n] - sz[n];
+        else if (e.align === 1) p[n] += (i[n] - sz[n]) / 2;
+        commitPosition(c, p[0], p[1]);
+        r[t] += sz[t] + s;
+      }
+    }
+    for (const c of e.children) qz(c);
+  }
+  function worldMatrix(L) {
+    const m = [];
+    for (let a = L; a && a.type !== "page"; a = a.parent) m.unshift(a);
+    let M = [1, 0, 0, 1, 0, 0];
+    for (const a of m) {
+      const c = Math.cos(a.rotation), s = Math.sin(a.rotation), fx = a.flipX ? -1 : 1, fy = a.flipY ? -1 : 1;
+      const local = [c * fx, s * fx, -s * fy, c * fy, a.x, a.y];
+      M = [M[0] * local[0] + M[2] * local[1], M[1] * local[0] + M[3] * local[1],
+           M[0] * local[2] + M[2] * local[3], M[1] * local[2] + M[3] * local[3],
+           M[0] * local[4] + M[2] * local[5] + M[4], M[1] * local[4] + M[3] * local[5] + M[5]];
+    }
+    return M;
+  }
+  function worldBounds(L) {
+    if (L.type === "page") {
+      const bs = L.children.filter((c) => c.enabled).map(worldBounds).filter(Boolean);
+      if (!bs.length) return null;
+      return { minX: Math.min(...bs.map((b) => b.minX)), minY: Math.min(...bs.map((b) => b.minY)),
+               maxX: Math.max(...bs.map((b) => b.maxX)), maxY: Math.max(...bs.map((b) => b.maxY)) };
+    }
+    textHeight(L);
+    const M = worldMatrix(L);
+    const pts = [[0, 0], [L.w, 0], [0, L.h], [L.w, L.h]].map(([x, y]) => [M[0] * x + M[2] * y + M[4], M[1] * x + M[3] * y + M[5]]);
+    const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
+    return { minX: Math.min(...xs), minY: Math.min(...ys), maxX: Math.max(...xs), maxY: Math.max(...ys) };
+  }
+  function layout() {  // -> {roots, byId}; byId keys are ids, expanded instance contents `inst/child/...`
+    const roots = (S.doc.children || []).filter(isObj).map((p) => lbuild(p, null));
+    const byId = new Map();
+    const index = (L) => { if (typeof L.id === "string" && !byId.has(L.id)) byId.set(L.id, L); L.children.forEach(index); };
+    for (const r of roots) { Gz(r, 0); Kz(r, 0); Gz(r, 1); Kz(r, 1); qz(r); index(r); }
+    return { roots, byId };
+  }
+  // the laid-out node a `lookup` result stands for (instance paths may skip levels, as in y9)
+  function lnode(lay, r) {
+    if (!r.instance) return lay.byId.get(r.node.id) || null;
+    let L = lay.byId.get(r.instance.id) || null;
+    const tail = (x) => (typeof x.id === "string" ? x.id.slice(x.id.lastIndexOf("/") + 1) : undefined);
+    const below = (n, id) => {
+      for (const c of n.children) { if (tail(c) === id) return c; const f = below(c, id); if (f) return f; }
+      return null;
+    };
+    for (const part of r.key.split("/")) { if (!L) return null; L = below(L, part); }
+    return L;
+  }
+  function n9(L) {  // ctx.bounds (transformed local bounds) and ctx.problems (clipping by the parent)
+    const b = tlb(L);
+    const out = { bounds: { x: b.x, y: b.y, width: b.width, height: b.height }, problems: undefined };
+    const p = L.parent;
+    if (p && L.type !== "page" && p.type !== "page" && L.enabled) {
+      const t = worldBounds(p), i = worldBounds(L), a = 0.01;
+      const inside = t.minX - a <= i.minX && t.minY - a <= i.minY && t.maxX + a >= i.maxX && t.maxY + a >= i.maxY;
+      if (!inside) {
+        const overlaps = t.maxX > i.minX && t.maxY > i.minY && t.minX < i.maxX && t.minY < i.maxY;
+        out.problems = overlaps ? "partially clipped" : "fully clipped";
+      }
+    }
+    return out;
+  }
+  // for the Python exporter: position, transformed local bounds and world bounds of every laid-out node
+  function layoutBoxes() {
+    const out = {};
+    const add = (L) => {
+      if (typeof L.id === "string" && !(L.id in out)) {
+        const b = tlb(L), w = L.type === "page" ? null : worldBounds(L);
+        out[L.id] = { x: L.x, y: L.y, local: [b.minX, b.minY, b.maxX, b.maxY], world: w && [w.minX, w.minY, w.maxX, w.maxY] };
+      }
+      L.children.forEach(add);
+    };
+    layout().roots.forEach(add);
+    return out;
+  }
+  function visitNodes(value, fn, parentCtx, index, out, page, L) {
     let descend = Array.isArray(value.children);
+    const info = L ? n9(L) : null;
+    const num = (v) => (typeof v === "number" ? v : 0);
     const ctx = {
       node: value, page, parentCtx,
       depth: parentCtx === undefined ? 0 : parentCtx.depth + 1,
-      index, bounds: bounds(value), problems: undefined,
+      index,
+      // unverified fallback (no laid-out counterpart, e.g. an override penx can't place): the stored numbers
+      bounds: info ? info.bounds : { x: num(value.x), y: num(value.y), width: num(value.width), height: num(value.height) },
+      problems: info ? info.problems : undefined,
       skipChildren() { descend = false; },
     };
     const collected = fn(value, ctx);
     if (collected !== undefined) out.push(collected);
-    if (descend) value.children.forEach((c, i) => visitNodes(c, fn, ctx, i, out, page));
+    if (descend) value.children.forEach((c, i) => visitNodes(c, fn, ctx, i, out, page, L ? L.children[i] : undefined));
   }
 
   // ---- API ----------------------------------------------------------------------------------------
@@ -529,10 +780,12 @@
       for (const k of ["resolveVariables", "resolveInstances", "includePathGeometry"]) {
         if (o[k] != null && typeof o[k] !== "boolean") fail(`\`${k}\` option of Get must be a boolean if provided!`);
       }
-      let nodes, pages;
+      let nodes, pages, laid;
+      const lay = fn === undefined ? null : layout();
       if (tgt === undefined || ROOT.includes(tgt)) {
         nodes = (S.doc.children || []).map((p) => serialize(p, o.depth, o));
         pages = (S.doc.children || []).map((p) => p.id);
+        laid = lay && (S.doc.children || []).map((p) => lay.byId.get(p.id));
       } else {
         const r = lookup(tgt);
         if (!r) fail(`Can't find node '${tgt}'!`);
@@ -540,10 +793,11 @@
         nodes = [serialize(view, o.depth, o)];
         const pg = pageOf(r.instance || r.node);
         pages = [pg ? pg.id : ""];
+        laid = lay && [lnode(lay, r)];
       }
       if (fn === undefined) return nodes[0];
       const out = [];
-      nodes.forEach((n, i) => visitNodes(n, fn, undefined, i, out, pages[i]));
+      nodes.forEach((n, i) => visitNodes(n, fn, undefined, i, out, pages[i], laid[i] || undefined));
       return out;
     },
     Print(...values) {
@@ -557,43 +811,69 @@
       if (typeof height !== "number") fail("`height` property of FindEmptySpace must be a number!");
       if (padding != null && typeof padding !== "number") fail("`padding` property of FindEmptySpace must be a number if provided!");
       if (direction != null && !["top", "right", "bottom", "left"].includes(direction)) fail("`direction` property of FindEmptySpace must be one of 'top', 'right', 'bottom', or 'left' if provided!");
-      const n = ROOT.includes(nodeId) ? null : real(nodeId, "search around");
-      if (!n) fail(`Failed to find a node with id ${nodeId}`);
+      const r = ROOT.includes(nodeId) ? null : lookup(nodeId);
+      const lay = r && layout();
+      const e = r && lnode(lay, r);
+      if (!e) fail(`Failed to find a node with id ${nodeId}`);
       const pad = padding ?? 0, dir = direction ?? "right";
-      const container = n.type === "page" ? n : S.parent.get(n);
-      const others = (kids(container) || []).filter((c) => c.enabled !== false).map(bounds);
-      const anchor = n.type === "page" ? null : bounds(n);
-      if (!others.length) return { x: 0, y: 0, parentId: container.id };
-      const box = anchor || others.reduce((a, b) => ({
-        x: Math.min(a.x, b.x), y: Math.min(a.y, b.y),
-        width: Math.max(a.x + a.width, b.x + b.width) - Math.min(a.x, b.x),
-        height: Math.max(a.y + a.height, b.y + b.height) - Math.min(a.y, b.y),
-      }));
-      const hits = (x, y) => others.some((b) => x < b.x + b.width + pad && x + width + pad > b.x && y < b.y + b.height + pad && y + height + pad > b.y);
-      let x, y;
-      if (dir === "right") { x = box.x + box.width + pad; y = box.y; }
-      else if (dir === "left") { x = box.x - pad - width; y = box.y; }
-      else if (dir === "bottom") { x = box.x; y = box.y + box.height + pad; }
-      else { x = box.x; y = box.y - pad - height; }
-      for (let i = 0; i < 10000 && hits(x, y); i++) {
-        if (dir === "right") x += 10; else if (dir === "left") x -= 10; else if (dir === "bottom") y += 10; else y -= 10;
+      // findEmptySpaceOnCanvas: start at the page's content (or the node), then step past every sibling
+      // the candidate box overlaps, visiting them in the search direction's order
+      const push = (c, t) => {
+        if (dir === "top") c.y = Math.min(c.y, t.minY - pad - c.h);
+        else if (dir === "right") c.x = Math.max(c.x, t.maxX + pad);
+        else if (dir === "bottom") c.y = Math.max(c.y, t.maxY + pad);
+        else c.x = Math.min(c.x, t.minX - pad - c.w);
+      };
+      const o = e.type === "page" ? worldBounds(e) : tlb(e);
+      const s = e.type === "page" ? e : e.parent;
+      if (!o) return { x: 0, y: 0, parentId: s.id };
+      const c = { x: o.minX, y: o.minY, w: width, h: height };
+      push(c, o);
+      const order = { top: (a, b) => b.minY - a.minY, right: (a, b) => a.minX - b.minX,
+                      bottom: (a, b) => a.minY - b.minY, left: (a, b) => b.minX - a.minX }[dir];
+      const others = s.children.filter((x) => x !== e).map(tlb).sort(order);
+      for (const t of others) {
+        if (c.x < t.maxX && c.x + c.w > t.minX && c.y < t.maxY && c.y + c.h > t.minY) push(c, t);
       }
-      return { x, y, parentId: container.id };
+      return { x: c.x, y: c.y, parentId: s.id };
     },
+    // handleTakeScreenshot / handleExport: Pen's argument checks and messages; an empty page is skipped with
+    // a warning (`n1(page)` is its children). The Python side draws and writes the files, and replaces the
+    // marker this leaves in the print output with Pen's `Exported <path>` lines, in snippet order.
     TakeScreenshot(nodeIds) {
-      if (!Array.isArray(nodeIds) || nodeIds.some((x) => typeof x !== "string")) fail("First argument of TakeScreenshot must be an array of node ids!"); // unverified
-      for (const id of nodeIds) if (!real(id, "screenshot")) fail(`Can't find node '${id}'!`);
-      S.shots.push(...nodeIds);
+      const ids = typeof nodeIds === "string" ? [nodeIds] : nodeIds;
+      if (!Array.isArray(ids) || ids.length === 0 || ids.some((x) => typeof x !== "string")) fail("First argument of TakeScreenshot operation must be a non-empty array of node id strings!");
+      const found = ids.map((id) => {
+        const r = lookup(id);
+        if (!r) fail(`Failed to find a node with id ${id}`);
+        return [id, r.node];
+      });
+      for (const [id, n] of found) {
+        if (n.type === "page" && !(kids(n) || []).length) { S.warnings.push(`Page '${n.id}' is empty, so it has no screenshot.`); continue; }
+        S.shots.push(id);
+      }
     },
     Export(nodeIds, format, outputPath, options) {
-      if (!Array.isArray(nodeIds) || nodeIds.some((x) => typeof x !== "string")) fail("First argument of Export must be an array of node ids!"); // unverified
-      if (!ALL_FORMATS.includes(format)) fail(`Unknown export format '${format}'`); // unverified
-      if (!HTML_FORMATS.includes(format) && !IMAGE_FORMATS.includes(format)) fail(`penx cannot export '${format}' (supported: ${[...IMAGE_FORMATS, ...HTML_FORMATS].join(", ")})`);
-      if (typeof outputPath !== "string" || !outputPath) fail("Third argument of Export must be a non-empty output path!"); // unverified
-      if (options != null && !isObj(options)) fail("Fourth argument of Export must be an options object if provided!"); // unverified
-      if (HTML_FORMATS.includes(format) && nodeIds.length !== 1) fail("penx exports exactly one node or page per HTML file");
-      for (const id of nodeIds) if (!real(id, "export")) fail(`Can't find node '${id}'!`);
-      S.exports.push({ nodeIds: [...nodeIds], format, outputPath, options: plain(options || {}) });
+      if (!Array.isArray(nodeIds) || nodeIds.length === 0 || nodeIds.some((x) => typeof x !== "string")) fail("First argument of Export operation must be a non-empty array of node id strings!");
+      if (typeof format !== "string" || !EXPORT_FORMATS.includes(format)) fail(`Second argument of Export operation must be one of ${EXPORT_FORMATS.join(", ")}!`);
+      if (typeof outputPath !== "string" || outputPath.length === 0) fail("Third argument of Export operation must be a non-empty output path string!");
+      if (options != null && typeof options !== "object") fail("Fourth argument of Export operation must be an options object if provided!");
+      const o = options ?? {};
+      if (o.scale != null && (typeof o.scale !== "number" || o.scale <= 0)) fail("`scale` option of Export must be a positive number if provided!");
+      if (o.quality != null && typeof o.quality !== "number") fail("`quality` option of Export must be a number if provided!");
+      for (const k of ["includeHtmlScaffold", "includeLayerNames", "includeLayerIds"]) if (o[k] != null && typeof o[k] !== "boolean") fail(`\`${k}\` option of Export must be a boolean if provided!`);
+      const nodes = [];
+      for (const path of nodeIds) {
+        const r = lookup(path);
+        if (!r) fail(`Failed to find a node with id ${path}`);
+        if (r.node.type === "page" && !(kids(r.node) || []).length) S.warnings.push(`Page '${r.node.id}' is empty, so it was not exported.`);
+        else nodes.push({ path, id: r.node.id });
+      }
+      if (!nodes.length) return;
+      const opts = {};
+      for (const k of ["scale", "quality", "includeHtmlScaffold", "includeLayerNames", "includeLayerIds"]) if (o[k] != null) opts[k] = o[k];
+      S.printed.push({ penxExport: S.exports.length });
+      S.exports.push({ nodes, format, outputPath, options: opts });
     },
     Generate() {
       fail("Generate isn't available here. Don't call Generate again. Create or edit the image files next to the .pen file with your own tools and apply them as image fills with a relative url, or use placeholders.");
@@ -668,6 +948,7 @@
       nonce, ok: !S.failed, doc: S.failed ? null : S.doc, errors: S.errors, warnings: S.warnings,
       printed: S.printed, created: S.created, replaced: S.replaced.map(([a, b]) => [a, b]),
       shots: S.shots, exports: S.exports, globals,
+      layout: !S.failed && S.exports.length ? layoutBoxes() : undefined,
     });
     S = null;
   });
