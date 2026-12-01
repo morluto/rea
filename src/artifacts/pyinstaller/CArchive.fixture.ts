@@ -156,15 +156,10 @@ export const cArchiveBytecodeExecutable = () => {
       pythonVersion: 310,
       members: [
         ...modules,
-        {
-          name: "PYZ.pyz",
-          typeCode: "z",
-          payload: pyzArchive({
-            magic: timestampPyc.subarray(0, 4),
-            modules: [],
-          }),
-          compress: false,
-        },
+        storedPyzMember({
+          magic: timestampPyc.subarray(0, 4),
+          modules: [],
+        }),
       ],
     }),
   };
@@ -214,6 +209,16 @@ export const pyzArchive = (input: {
   );
   return Buffer.concat([header, ...blobs, toc]);
 };
+
+/** A PYZ archive stored directly in the CArchive without outer compression. */
+export const storedPyzMember = (
+  input: Parameters<typeof pyzArchive>[0],
+): CArchiveFixtureMember => ({
+  name: "PYZ.pyz",
+  typeCode: "z",
+  payload: pyzArchive(input),
+  compress: false,
+});
 
 /** Type 3 normally stores no body; older producers can write a namespace payload. */
 export interface PyzFixtureModule {

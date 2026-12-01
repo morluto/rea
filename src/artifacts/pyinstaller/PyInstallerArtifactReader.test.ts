@@ -26,6 +26,7 @@ import {
   cArchiveBytecodeExecutable,
   cookieRangeOutsideFile,
   pyzArchive,
+  storedPyzMember,
   type CArchiveFixtureMember,
 } from "./CArchive.fixture.js";
 
@@ -229,22 +230,17 @@ it("decodes an interned Unicode module name from the PYZ table", async () => {
       layout: "2.1",
       pythonVersion: 313,
       members: [
-        {
-          name: "PYZ.pyz",
-          typeCode: "z",
-          payload: pyzArchive({
-            magic: PYTHON_313_MAGIC,
-            modules: [
-              {
-                name: "café",
-                typeCode: 0,
-                internedName: true,
-                body: Buffer.from("value = 42\n"),
-              },
-            ],
-          }),
-          compress: false,
-        },
+        storedPyzMember({
+          magic: PYTHON_313_MAGIC,
+          modules: [
+            {
+              name: "café",
+              typeCode: 0,
+              internedName: true,
+              body: Buffer.from("value = 42\n"),
+            },
+          ],
+        }),
       ],
     }),
   );
@@ -430,17 +426,12 @@ it("reports encrypted PYZ entries and refuses to extract them", async () => {
           payload: Buffer.from("key"),
           compress: false,
         },
-        {
-          name: "PYZ.pyz",
-          typeCode: "z",
-          payload: pyzArchive({
-            magic: PYTHON_39_MAGIC,
-            modules: [
-              { name: "secret", typeCode: 0, body: Buffer.from("hidden") },
-            ],
-          }),
-          compress: false,
-        },
+        storedPyzMember({
+          magic: PYTHON_39_MAGIC,
+          modules: [
+            { name: "secret", typeCode: 0, body: Buffer.from("hidden") },
+          ],
+        }),
       ],
     }),
   );
@@ -665,15 +656,10 @@ it("reads a compressed member whose uncompressed size is zero", async () => {
           payload: Buffer.alloc(0),
           compress: true,
         },
-        {
-          name: "PYZ.pyz",
-          typeCode: "z",
-          payload: pyzArchive({
-            magic: PYTHON_39_MAGIC,
-            modules: [{ name: "app", typeCode: 0, body: Buffer.from("app") }],
-          }),
-          compress: false,
-        },
+        storedPyzMember({
+          magic: PYTHON_39_MAGIC,
+          modules: [{ name: "app", typeCode: 0, body: Buffer.from("app") }],
+        }),
       ],
     }),
   );
@@ -732,15 +718,10 @@ it("keeps a PYZ data entry resource path", async () => {
       pythonVersion: 309,
       pythonLibrary: "libpython3.9.so",
       members: [
-        {
-          name: "PYZ.pyz",
-          typeCode: "z",
-          payload: pyzArchive({
-            magic: PYTHON_39_MAGIC,
-            modules: [{ name: "pkg/config.json", typeCode: 2, body }],
-          }),
-          compress: false,
-        },
+        storedPyzMember({
+          magic: PYTHON_39_MAGIC,
+          modules: [{ name: "pkg/config.json", typeCode: 2, body }],
+        }),
       ],
     }),
   );
@@ -931,18 +912,13 @@ const posixPathFixture = async () => {
           payload: slashPayload,
           compress: false,
         },
-        {
-          name: "PYZ.pyz",
-          typeCode: "z",
-          payload: pyzArchive({
-            magic: PYTHON_39_MAGIC,
-            modules: [
-              { name: backslashName, typeCode: 2, body: backslashPayload },
-              { name: slashName, typeCode: 2, body: slashPayload },
-            ],
-          }),
-          compress: false,
-        },
+        storedPyzMember({
+          magic: PYTHON_39_MAGIC,
+          modules: [
+            { name: backslashName, typeCode: 2, body: backslashPayload },
+            { name: slashName, typeCode: 2, body: slashPayload },
+          ],
+        }),
       ],
     }),
   );
@@ -1129,15 +1105,10 @@ it("keeps compressed member spans on the physical extent or unknown", async () =
       pythonLibrary: "python39.dll",
       members: [
         { name: "payload.bin", typeCode: "x", payload, compress: true },
-        {
-          name: "PYZ.pyz",
-          typeCode: "z",
-          payload: pyzArchive({
-            magic: PYTHON_39_MAGIC,
-            modules: [{ name: "app", typeCode: 0, body: payload }],
-          }),
-          compress: false,
-        },
+        storedPyzMember({
+          magic: PYTHON_39_MAGIC,
+          modules: [{ name: "app", typeCode: 0, body: payload }],
+        }),
       ],
     }),
   );
@@ -1183,15 +1154,10 @@ it("reconstructs each PYZ image's bytecode with that image's own magic", async (
       pythonVersion: 314,
       pythonLibrary: "libpython3.14.dylib",
       members: [
-        {
-          name: "PYZ.pyz",
-          typeCode: "z",
-          compress: false,
-          payload: pyzArchive({
-            magic: PYTHON_39_MAGIC,
-            modules: [{ name: "first", typeCode: 0, body: first }],
-          }),
-        },
+        storedPyzMember({
+          magic: PYTHON_39_MAGIC,
+          modules: [{ name: "first", typeCode: 0, body: first }],
+        }),
         {
           name: "second.pyz",
           typeCode: "z",
@@ -1314,16 +1280,11 @@ it("uses known PYZ magic for separate CArchive scripts when the marshal table st
       pythonVersion: 309,
       members: [
         { name: "hello", typeCode: "s", payload: script, compress: true },
-        {
-          name: "PYZ.pyz",
-          typeCode: "z",
-          compress: false,
-          payload: pyzArchive({
-            magic: PYTHON_39_MAGIC,
-            modules: [],
-            toc: Buffer.from([0x4e]),
-          }),
-        },
+        storedPyzMember({
+          magic: PYTHON_39_MAGIC,
+          modules: [],
+          toc: Buffer.from([0x4e]),
+        }),
       ],
     }),
   );
@@ -1575,12 +1536,7 @@ it.each([
         pythonVersion: 309,
         members: [
           { name: "framed", typeCode, payload: original, compress: true },
-          {
-            name: "PYZ.pyz",
-            typeCode: "z",
-            payload: pyzArchive({ magic: PYTHON_39_MAGIC, modules: [] }),
-            compress: false,
-          },
+          storedPyzMember({ magic: PYTHON_39_MAGIC, modules: [] }),
         ],
       }),
     );
