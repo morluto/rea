@@ -39,7 +39,14 @@ export const outputDirectoryAdmissionRefusal = (
     ? cause
     : new AnalysisInputError(
         operation,
-        { cause, userMessage: refusal.message },
+        {
+          cause,
+          userMessage: refusal.message,
+          // The argument is a well-formed path; the selected location's state
+          // refused it, so re-reading the schema cannot help.
+          remediationAction: `Choose a ${field} that does not exist yet, as an absolute path under an existing directory this user can write, or remove the existing one if it is yours; then retry.`,
+          conformsToInputContract: true,
+        },
         [{ path: [field], reason: "invalid_value", message: refusal.message }],
       );
 };

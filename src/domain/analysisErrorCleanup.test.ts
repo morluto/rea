@@ -519,7 +519,7 @@ it.each(["primary", "cleanup", "default", "cleanup-continuing"] as const)(
       owner === "cleanup"
         ? cleanupAction
         : owner === "default"
-          ? "This analysis is unavailable for the current target. Choose another analysis or target."
+          ? "Review details.reason. binary_session lists the operations available for the open target and provider; select one of those, or open a target that supports this analysis."
           : primaryAction;
     expect(projectAnalysisError(composed).remediation.action).toBe(
       owner === "cleanup-continuing" ? cleanupAction : expected,

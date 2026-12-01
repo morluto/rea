@@ -9,12 +9,12 @@ import {
   withArtifactFileHandle,
   withArtifactRegularFile,
   DirectoryArtifactReader,
+  selectedFileTargetError,
 } from "../resources/index.js";
 import { createHash } from "node:crypto";
 import { chmod, open } from "node:fs/promises";
 import { join } from "node:path";
 import {
-  AnalysisInputError,
   AnalysisAccessDeniedError,
   AnalysisArtifactChangedError,
   AnalysisProtocolError,
@@ -145,17 +145,21 @@ export class ApktoolWorkspace {
           return new AnalysisAccessDeniedError(operation, path, physical.code, {
             cause: physical,
           });
+        // A missing or non-regular selected APK is the target's state, as
+        // for every other selected-file reader, not a malformed argument.
         if (
           physical instanceof NonRegularFileReadError ||
           artifactSelectedPathErrno(physical) !== undefined
         )
-          return new AnalysisInputError(operation, { cause: physical }, [
-            {
-              path: ["path"],
-              reason: "invalid_value",
-              message: "APK input must resolve to an accessible regular file",
-            },
-          ]);
+          return selectedFileTargetError(
+            path,
+            physical instanceof Error
+              ? physical
+              : new Error(
+                  "APK input must resolve to an accessible regular file",
+                ),
+            physical,
+          );
         return physical;
       });
     }

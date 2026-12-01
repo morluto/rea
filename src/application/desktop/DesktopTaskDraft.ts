@@ -90,6 +90,8 @@ const draft = async (
   if (!withheld.ok)
     throw new AnalysisInputError(OPERATION, {
       userMessage: `REA cannot withhold the sign-in state: ${withheld.error}.`,
+      remediationAction:
+        "Correct the withhold selection so it names captured paths under the app's home directory, then draft the task again.",
       conformsToInputContract: true,
     });
   const held = (home: string) => isWithinAny(home, withheld.value);

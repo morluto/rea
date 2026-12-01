@@ -377,6 +377,57 @@ export class AnalysisProtocolError extends AnalysisError {
   readonly _tag = "AnalysisProtocolError";
 }
 
+/**
+ * How an input refusal relates to the advertised input contract.
+ *
+ * A contract violation (missing, unknown, mistyped or malformed arguments)
+ * may leave recovery to the shared schema guidance. A refusal whose arguments
+ * conform cannot be corrected by re-reading the schema, so its producer must
+ * name the outcome and the next step; an ambiguous selection's refusal names
+ * its own recovery.
+ */
+export type AnalysisInputErrorOptions = AnalysisErrorOptions &
+  (
+    | {
+        readonly conformsToInputContract?: false;
+        readonly userMessage?: string;
+        /** Refusal-specific correction beside the input-contract advice. */
+        readonly remediationAction?: string;
+        readonly ambiguousSelector?: never;
+      }
+    | {
+        readonly conformsToInputContract: true;
+        readonly userMessage: string;
+        readonly remediationAction: string;
+        readonly ambiguousSelector?: never;
+      }
+    | {
+        readonly conformsToInputContract?: true;
+        readonly userMessage?: string;
+        readonly remediationAction?: string;
+        readonly ambiguousSelector: AmbiguousSelector;
+      }
+  );
+
+/**
+ * Refuse arguments that satisfy the input contract but select something the
+ * target or session cannot provide. The producer names the outcome and the
+ * next step; the refused fields stay in `issues`.
+ */
+export const conformingInputRefusal = (
+  operation: string,
+  refusal: AnalysisErrorOptions & {
+    readonly userMessage: string;
+    readonly remediationAction: string;
+  },
+  issues: readonly AnalysisInputIssue[] = [],
+): AnalysisInputError =>
+  new AnalysisInputError(
+    operation,
+    { ...refusal, conformsToInputContract: true },
+    issues,
+  );
+
 /** Caller input failed provider-neutral application parsing. */
 export class AnalysisInputError extends AnalysisError {
   readonly _tag = "AnalysisInputError";
@@ -394,12 +445,7 @@ export class AnalysisInputError extends AnalysisError {
 
   constructor(
     readonly operation: string,
-    options?: AnalysisErrorOptions & {
-      readonly userMessage?: string;
-      readonly remediationAction?: string;
-      readonly conformsToInputContract?: boolean;
-      readonly ambiguousSelector?: AmbiguousSelector;
-    },
+    options?: AnalysisInputErrorOptions,
     readonly issues: readonly AnalysisInputIssue[] = [],
   ) {
     super(`Invalid analysis input for ${operation}`, options);
