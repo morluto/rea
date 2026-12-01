@@ -152,6 +152,10 @@ export abstract class BinarySessionRecords {
     return this.#records.admitRecoveryObservation(input, operation, additional);
   }
 
+  retainedEvidenceCount(): number {
+    return this.#records.statistics().evidenceRecords;
+  }
+
   hasEvidence(evidenceId: string): boolean {
     return this.#records.hasEvidence(evidenceId);
   }

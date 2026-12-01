@@ -18,6 +18,13 @@ export const windowsDestinationPathIssue = (
  */
 const WINDOWS_RESERVED_FILENAME_CHARACTER = /[*?"<>|]/u;
 
+/**
+ * Whether a destination name holds a character Win32 refuses in a file name,
+ * so the recorded name cannot be materialized as itself.
+ */
+export const hasWindowsReservedFilenameCharacter = (name: string): boolean =>
+  WINDOWS_RESERVED_FILENAME_CHARACTER.test(name);
+
 /** Windows device-name stems shared by path and bundle-name validation. */
 export const WINDOWS_DEVICE_NAME_STEMS =
   "con|conin\\$|conout\\$|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³]";

@@ -5,7 +5,7 @@ import {
   ArtifactReaderFailure,
   projectStableArtifactFailure,
   readStableArtifact,
-  stableArtifactInputRecovery,
+  stableArtifactInputOptions,
 } from "../../resources/index.js";
 import type {
   AnalysisError,
@@ -50,20 +50,16 @@ const inputFailure = (
 ) =>
   new AnalysisInputError(
     operation,
-    {
-      ...details,
-      cause,
-      ...(isSelectedRegularFileError(cause)
-        ? {
-            conformsToInputContract: true,
-            remediationAction:
-              "Check that the selected path exists and is a readable regular file on the host running REA.",
-          }
-        : {}),
-      ...(cause instanceof ArtifactReaderFailure
-        ? stableArtifactInputRecovery(cause)
-        : {}),
-    },
+    isSelectedRegularFileError(cause)
+      ? {
+          ...details,
+          cause,
+          conformsToInputContract: true,
+          userMessage: message,
+          remediationAction:
+            "Check that the selected path exists and is a readable regular file on the host running REA.",
+        }
+      : stableArtifactInputOptions(cause, details),
     [{ path: ["path"], reason: "invalid_format", message }],
   );
 

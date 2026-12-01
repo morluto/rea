@@ -624,6 +624,16 @@ export const documentationSections = [
         route: "/n64-roms",
       },
       {
+        text: "Flash SWF files",
+        source: "guides/artifacts/swf-artifacts.md",
+        route: "/swf-artifacts",
+      },
+      {
+        text: "Unix ar archives",
+        source: "guides/artifacts/ar-archives.md",
+        route: "/ar-archives",
+      },
+      {
         text: "WeChat mini-program wxapkg archives",
         source: "wxapkg.md",
         route: "/wxapkg",
@@ -702,6 +712,11 @@ export const documentationSections = [
         text: "Offline WARC archives",
         source: "guides/data/warc-archives.md",
         route: "/warc-archives",
+      },
+      {
+        text: "Offline Windows event logs",
+        source: "guides/data/evtx-archives.md",
+        route: "/evtx-archives",
       },
     ],
   },

@@ -402,6 +402,9 @@ const ARGV_SATISFYING_RULES: Readonly<
     beforeJson: JSON.stringify(screenshotExample.before),
     afterJson: JSON.stringify(screenshotExample.after),
   },
+  // The export takes exactly one capture source, a file or capture Evidence,
+  // so neither is required alone; select the positional file.
+  "export-web-scripts": { capturePath: "rel/target" },
   // Each side must be process capture Evidence.
   "compare-process-captures": {
     left: JSON.stringify(processComparisonExample.left),

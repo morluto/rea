@@ -19,6 +19,7 @@ import type { AnalysisSnapshotLoader } from "./BinarySessionOpen.js";
 import type { WorkflowSnapshotRecordInput } from "./BinarySessionRecords.js";
 import type { ResolvedAppBundleResourceRoot } from "../../domain/apple/bundleResourceRoot.js";
 import type { binaryTargetSummary } from "./BinaryTargetSummary.js";
+import type { SessionLane } from "./sessionAdmission.js";
 
 import type {
   AnalysisExecution,
@@ -64,6 +65,7 @@ export type BinaryOpenResult =
 /** Target lifecycle used by CLI and MCP without exposing a concrete provider. */
 export interface BinarySessionPort
   extends AnalysisOperationPort, InvestigationRecordPort {
+  retainedEvidenceCount(): number;
   /** Borrow the current immutable Evidence records without constructing a bundle. */
   recordsForAnalysis(): readonly Evidence[];
   evidenceInspectionRecords(): EvidenceInspectionRecords;
@@ -152,6 +154,8 @@ export interface BinarySessionPort
     readonly refreshCandidates?: boolean;
   }): Promise<JsonValue>;
   activeTarget(): BinaryTarget | undefined;
+  /** What the session holds now, as session admission reads it. */
+  sessionLane(): SessionLane;
   /** Create an isolated session over this session's auxiliary providers. */
   createManagedBinarySession?():
     | ManagedBinarySessionPort

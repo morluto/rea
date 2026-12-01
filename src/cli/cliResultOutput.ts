@@ -4,6 +4,7 @@ import type { Writable } from "node:stream";
 import { estimateTokenCount } from "tokenx";
 
 import { analysisErrorProjectionSchema } from "../domain/analysisErrorProjectionSchema.js";
+import { FAILURE_DELIVERY } from "../domain/agentResultBudget.js";
 import { isRecord } from "../kernel/isRecord.js";
 import type { ParsedCliOutputArguments } from "./cliOutput.js";
 import {
@@ -148,6 +149,8 @@ const hasPreservedFailureEvidence = (
     details.completed_observation !== undefined ||
     details.argument_observations !== undefined ||
     details.captured_output !== undefined ||
+    // A bounded failure names the retained record that pages its whole.
+    details[FAILURE_DELIVERY] !== undefined ||
     details.cleanup === "incomplete"
   )
     return true;

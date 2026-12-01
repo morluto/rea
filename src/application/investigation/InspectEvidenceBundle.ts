@@ -4,6 +4,8 @@ import { err, ok, type Result } from "../../domain/result.js";
 import {
   inspectEvidenceLinks,
   selectEvidenceRecords,
+  selectExactEvidenceRecord,
+  type EvidenceRecordLookup,
   summarizeEvidenceBundle,
   type EvidenceBundleSummary,
   type EvidenceInspectionRecords,
@@ -27,10 +29,10 @@ const DELIVERY_FIELDS = [
 export const inspectEvidenceBundle = (
   source:
     | EvidenceBundle
-    | {
+    | (EvidenceRecordLookup & {
         immutableEvidenceBundle(): EvidenceBundle;
         evidenceInspectionRecords(): EvidenceInspectionRecords;
-      },
+      }),
   options: {
     readonly detail: InspectionDetail;
     readonly filters?: EvidenceRecordFilters | undefined;
@@ -80,6 +82,18 @@ export const inspectEvidenceBundle = (
             expected,
           };
         }),
+      ),
+    );
+  if (
+    "immutableEvidenceBundle" in source &&
+    options.detail === "records" &&
+    options.filters?.evidence_id !== undefined
+  )
+    return ok(
+      selectExactEvidenceRecord(
+        source,
+        { ...options.filters, evidence_id: options.filters.evidence_id },
+        { offset: options.offset, limit: options.limit },
       ),
     );
   if (options.detail === "complete")

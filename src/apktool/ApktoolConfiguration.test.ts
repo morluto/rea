@@ -275,10 +275,24 @@ describe("apktoolInvocation", () => {
       });
   });
 
+  it("quotes an ampersand in a Windows batch launcher path", () => {
+    expect(
+      apktoolInvocation(
+        {
+          command: "C:\\tools & more\\apktool.cmd",
+          commandSource: "environment",
+        },
+        ["--version"],
+        windows,
+        "win32",
+      ).arguments.at(-1),
+    ).toBe('""C:\\tools & more\\apktool.cmd" "--version""');
+  });
+
   it("reports a batch launcher that cmd.exe would reinterpret before running it", async () => {
     const failure = await inspectApktoolClient(
       {
-        command: "C:\\tools & more\\apktool.cmd",
+        command: "C:\\tools\\apk%tool%.cmd",
         commandSource: "environment",
       },
       commands,
@@ -293,7 +307,7 @@ describe("apktoolInvocation", () => {
       code: "not_configured",
       remediation: expect.stringContaining(APKTOOL_COMMAND_ENV),
       diagnostics: {
-        selected_command: "C:\\tools & more\\apktool.cmd",
+        selected_command: "C:\\tools\\apk%tool%.cmd",
       },
     });
   });

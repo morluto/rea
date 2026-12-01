@@ -19,6 +19,8 @@ export interface ConfigurationErrorOptions extends AnalysisErrorOptions {
   readonly settings?: readonly ConfigurationSettingIssue[];
   /** Producer-owned recovery when this setting can be repaired in a running session. */
   readonly remediationAction?: string;
+  /** Caller-facing outcome. The generic doctor sentence is used when this is absent. */
+  readonly userMessage?: string;
 }
 
 /** Runtime configuration could not be parsed safely. */
@@ -26,9 +28,11 @@ export class ConfigurationError extends AnalysisError {
   readonly _tag = "ConfigurationError";
   readonly settings: readonly ConfigurationSettingIssue[];
   readonly remediationAction: string | undefined;
+  override readonly userMessage: string | undefined;
   constructor(message: string, options?: ConfigurationErrorOptions) {
     super(message, options);
     this.remediationAction = options?.remediationAction;
+    this.userMessage = options?.userMessage;
     this.settings = (options?.settings ?? []).map((issue) => ({
       setting: issue.setting,
       constraint: issue.constraint,
@@ -42,13 +46,19 @@ export class ConfigurationError extends AnalysisError {
   }
 }
 
+/** Recovery when nothing is open and no earlier cleanup must settle first. */
+export const NO_TARGET_RECOVERY =
+  "No app is open. Ask the user which app to investigate, then call open_binary with its local path.";
+
 /** No app or binary session exists for an analysis request. */
 export class NoBinaryOpenError extends AnalysisError {
   readonly _tag = "NoBinaryOpenError";
-  constructor() {
-    super(
-      "No app is open. Ask the user which app to investigate, then call open_binary with its local path.",
-    );
+  /** Session admission's recovery, when it differs from the message. */
+  readonly remediationAction: string | undefined;
+  constructor(remediationAction?: string) {
+    super(NO_TARGET_RECOVERY);
+    this.remediationAction =
+      remediationAction === NO_TARGET_RECOVERY ? undefined : remediationAction;
   }
 }
 
