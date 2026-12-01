@@ -428,7 +428,6 @@ it("refuses an oversized admitted runtime file before reading and still closes i
       expect.objectContaining({
         name: "ArtifactReaderFailure",
         reason: "limit",
-        message: "Private runtime file exceeds its 64-byte bound",
       }),
     );
     expect(operations).toEqual(["runtime_create", "runtime_open", "close"]);

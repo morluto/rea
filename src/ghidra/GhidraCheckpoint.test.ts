@@ -738,14 +738,24 @@ it.skipIf(process.platform === "win32")(
       resolveGhidraCheckpoint(f.root, target, profile, f.resources),
     ).rejects.toMatchObject({
       _tag: "ConfigurationError",
-      message: expect.stringContaining("the manifest is malformed"),
+      settings: [
+        expect.objectContaining({
+          setting: "REA_GHIDRA_CHECKPOINT_DIR",
+          constraint: "the manifest is malformed",
+        }),
+      ],
     });
     await writeFile(manifestPath, "{");
     await expect(
       resolveGhidraCheckpoint(f.root, target, profile, f.resources),
     ).rejects.toMatchObject({
       _tag: "ConfigurationError",
-      message: expect.stringContaining("the manifest is malformed"),
+      settings: [
+        expect.objectContaining({
+          setting: "REA_GHIDRA_CHECKPOINT_DIR",
+          constraint: "the manifest is malformed",
+        }),
+      ],
     });
   },
 );
