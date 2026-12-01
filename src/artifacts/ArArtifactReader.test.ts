@@ -139,6 +139,26 @@ it("inventories Microsoft members recorded with absolute object paths", async ()
   expect(result.coverage).toEqual([{ status: "complete", limitations: [] }]);
 });
 
+it("keeps rooted traversal names out of inventory", async () => {
+  const result = await inspect(
+    Buffer.concat([
+      AR_MAGIC,
+      arMember(
+        "//",
+        "C:\\build\\..\\escape.obj\0C:/build/../escape.obj\0valid.obj\0",
+      ),
+      arMember("/0", "bad-one"),
+      arMember("/23", "bad-two"),
+      arMember("/46", "good"),
+    ]),
+  );
+  expect([...result.contents]).toEqual([["valid.obj", "good"]]);
+  expect(result.coverage[0]?.status).toBe("unknown");
+  expect(result.coverage[0]?.limitations).toContain(
+    "2 ar member name(s) could not be decoded or represented as safe paths.",
+  );
+});
+
 it("preserves earlier entries when a later member is truncated", async () => {
   const result = await inspect(
     Buffer.concat([
