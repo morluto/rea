@@ -17,6 +17,7 @@ import { promisify } from "node:util";
 import Ajv from "ajv/dist/2020.js";
 import addFormats from "ajv-formats";
 import { OFFICIAL_TOOL_CONTRACTS } from "../../dist/contracts/officialToolContracts.js";
+import { describeToolPrerequisite } from "../../dist/contracts/toolAvailability.js";
 
 import { verifyLegacyGhidraReferenceSnapshot } from "./ghidra-reference-snapshot-e2e.mjs";
 import { verifyGhidraSnapshotLifecycle } from "./real-ghidra-snapshot-lifecycle.mjs";
@@ -60,7 +61,15 @@ export async function verifyGhidraBoundaries(
     (tool) => tool.name === "annotate_native_function",
   );
   assert.ok(annotationContract, "Annotation contract is missing");
-  assert.equal(annotation?.description, annotationContract.description);
+  // The served description is the contract's, with its declared
+  // prerequisite appended by the one owner that advertises it.
+  assert.equal(
+    annotation?.description,
+    describeToolPrerequisite(
+      annotationContract.description,
+      annotationContract.availability,
+    ),
+  );
   const ajv = new Ajv({ strict: false });
   addFormats(ajv);
   const validators = new Map();
