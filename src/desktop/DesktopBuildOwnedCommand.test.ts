@@ -62,7 +62,7 @@ it
         ]);
         await expect(resources.retryCleanup()).rejects.toMatchObject({
           reason: "unavailable",
-          message: `Artifact cleanup remains incomplete: ${workspace}`,
+          cleanup: expect.objectContaining({ resources: [workspace] }),
         });
       }
       expect(resources.cleanupResources).toEqual([workspace]);
@@ -125,9 +125,9 @@ it("retains a failed cleanup and its partial archive until the same owner succee
     expect(await readFile(join(workspace, "npm-state"), "utf8")).toBe("in use");
     await expect(resources.retryCleanup()).rejects.toMatchObject({
       reason: "unavailable",
-      message: expect.stringContaining(
-        `Artifact cleanup remains incomplete: ${partial}`,
-      ),
+      cleanup: expect.objectContaining({
+        resources: [partial, workspace, "setup process pack"],
+      }),
     });
     expect(await readFile(partial, "utf8")).toBe("partial");
     await resources.retryCleanup();
