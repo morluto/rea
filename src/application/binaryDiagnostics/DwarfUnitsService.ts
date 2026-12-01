@@ -1,12 +1,11 @@
 import {
   machoSelectionAnswersArchitecture,
   machoSliceFamily,
-  metadataReportSubjectFormat,
+  metadataReportSubjectFacts,
 } from "../../domain/apple/machoTargetSelection.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import type { DwarfUnitsPort } from "../../ports/binaryDiagnostics/DwarfUnitsPort.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
-import { binaryMetadataArchitecture } from "../../domain/binaryMetadataArchitecture.js";
 import type { Evidence } from "../../domain/evidence.js";
 import {
   dwarfUnitsSchema,
@@ -47,10 +46,6 @@ export class DwarfUnitsService {
           report.artifact.path === parameters.path &&
           validReport(report, parameters),
         buildEvidence: (value, identity, parameters) => {
-          const architecture =
-            value.architecture === null
-              ? undefined
-              : binaryMetadataArchitecture(value.architecture);
           const locations = [
             ...value.sections.flatMap((section) =>
               section.size === 0
@@ -79,10 +74,7 @@ export class DwarfUnitsService {
             OPERATION,
             callerAnalysisParameters(rawInput)(parameters),
             locations,
-            {
-              format: metadataReportSubjectFormat(value),
-              ...(architecture === undefined ? {} : { architecture }),
-            },
+            metadataReportSubjectFacts(value),
           );
         },
       },
