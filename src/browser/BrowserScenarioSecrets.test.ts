@@ -199,6 +199,21 @@ describe("browser scenario literal credentials", () => {
     );
   });
 
+  it("redacts both the sent header and the bare token behind a prefix", () => {
+    const resolved = BrowserScenarioSecrets.resolve(
+      literalScenario(false, "fixture-bare-token", "Bearer "),
+      {},
+    );
+    if (!resolved.ok) throw resolved.error;
+    expect(
+      resolved.value.redact(
+        "header Bearer fixture-bare-token; body fixture-bare-token.",
+      ),
+    ).toBe(
+      "header [REDACTED:literal:call.authorization]; body [REDACTED:literal:call.authorization.value].",
+    );
+  });
+
   it("leaves inline credentials visible when the caller retains them", () => {
     const resolved = BrowserScenarioSecrets.resolve(literalScenario(true), {});
     if (!resolved.ok) throw resolved.error;

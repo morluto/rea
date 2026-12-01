@@ -321,7 +321,8 @@ const cookieCredentialId = (index: number): string =>
 /**
  * Literal Authorization values and cookie seeds, which are transport
  * credentials by protocol definition, to redact like declared secrets. A
- * header's credential is the text it sends: its prefix joined to the literal.
+ * header's credential is the text it sends, its prefix joined to the literal,
+ * and the literal on its own.
  * Empty when the caller chose to retain them or none are supplied.
  */
 export const scenarioLiteralCredentials = (
@@ -332,16 +333,18 @@ export const scenarioLiteralCredentials = (
   for (const action of scenario.actions)
     if (action.action === "request")
       for (const header of action.headers) {
-        const sent =
-          header.value.source === "literal" &&
-          isTransportCredentialHeader(header.name)
-            ? `${header.prefix ?? ""}${header.value.value}`
-            : "";
-        if (sent !== "")
-          credentials.push({
-            id: headerCredentialId(action.step_id, header.name),
-            value: sent,
-          });
+        if (
+          header.value.source !== "literal" ||
+          !isTransportCredentialHeader(header.name)
+        )
+          continue;
+        const id = headerCredentialId(action.step_id, header.name);
+        const sent = `${header.prefix ?? ""}${header.value.value}`;
+        if (sent !== "") credentials.push({ id, value: sent });
+        // The bare literal is protected too when the prefix composes it, so a
+        // page that echoes only the token is still redacted.
+        if (header.value.value !== "" && header.value.value !== sent)
+          credentials.push({ id: `${id}.value`, value: header.value.value });
       }
   scenario.storage.cookies.forEach(({ value }, index) => {
     if (value.source === "literal" && value.value !== "")
