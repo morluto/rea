@@ -511,6 +511,12 @@
       "reason": "Sensitive terminal redaction state is a resource policy."
     }
   },
+  "src/providers/Utf8McpResponse.ts": {
+    "`The ${label} message allowance of ${String(limit)} bytes`": {
+      "class": "protocol",
+      "reason": "REA bounds each MCP message an upstream HTTP server (IDA, JEB, agentenv driver) sends, the whole JSON body or one SSE event, at the consumer's fixed message size before the SDK buffers or parses it, matching the stdio frame bound; the transport, not the analysis, sets it."
+    }
+  },
   "src/resources/artifactReadBudget.ts": {
     "ceiling.name": {
       "class": "forwarding",
