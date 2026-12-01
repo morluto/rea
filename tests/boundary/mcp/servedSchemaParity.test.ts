@@ -3,6 +3,7 @@ import { fc } from "@fast-check/vitest";
 import { expect, it } from "vitest";
 
 import { TOOL_CONTRACTS } from "../../../src/contracts/toolContracts.js";
+import { windowsAbsolutePathPattern } from "../../../src/domain/localPath.js";
 import { canonicalInputSchema } from "../../fixtures/canonicalOutputSchema.js";
 import { resolveReference } from "../../fixtures/mcpAdvertisedSchemaValidity.js";
 import { servedToolCatalog } from "../../fixtures/servedToolCatalog.js";
@@ -679,12 +680,22 @@ it("derives violations for root, nested and array path fields", async () => {
  * property found each; the value is one input runtime rejects and the served
  * schema accepts. Endpoint fields are #15319; the UEFI paths check
  * absoluteness in a refinement instead of the shared pattern; Frida `program`
- * and objdump fields depend on a cross-field rule.
+ * and objdump fields depend on a cross-field rule. Text fields that must
+ * contain a non-space character serve only `minLength`; portable bundle and
+ * task names, build state paths and the NUL-free Rizin command check their
+ * rule in a refinement.
  */
 const REFINEMENT_GAPS: Readonly<Record<string, string>> = {
   // Reduced form; detail literals differ between root union branches (#15311).
   "analyze_javascript_application detail": "a",
+  "analyze_web_bundle cdp_endpoint": "**,",
   "capture_web_screenshot cdp_endpoint": "a",
+  "check_build_task task.prompt": " ",
+  "compare_web_captures normalization.rules.[].rule_id": " ",
+  "correlate_static_and_runtime mappings.[].hypothesis.statement": " ",
+  "discover_webmcp_tools cdp_endpoint": "**,",
+  "execute_rizin_command command": "\u0000",
+  "export_environment_bundle name": "0",
   "extract_uefi_firmware output_directory": "a",
   "extract_uefi_firmware path": "a",
   "guided_workflows workflow_id": "a",
@@ -700,11 +711,18 @@ const REFINEMENT_GAPS: Readonly<Record<string, string>> = {
   "list_browser_targets cdp_endpoint": "a",
   "list_electron_targets cdp_endpoint": "a",
   "list_javascript_runtime_targets inspector_endpoint": "a",
+  "list_unknowns domain": " ",
+  "measure_build_task task": "0",
   "observe_javascript_runtime inspector_endpoint": "a",
   "observe_web_execution cdp_endpoint": "a",
   "observe_web_session cdp_endpoint": "a",
   "record_unknown domain": " ",
+  "record_unknown question": " ",
+  "record_unknown recommended_probes.[].rationale": " ",
+  "search_guidance query": " ",
+  "start_build_capture state_paths.[]": "~5 ",
   "start_frida_session program": "a",
+  "verify_reconstruction specification.name": " ",
 };
 
 it("keeps the refinement gaps current", async () => {
@@ -721,17 +739,51 @@ it("keeps the refinement gaps current", async () => {
   expect(fixed, "these refinement gaps are fixed; remove them").toEqual([]);
 });
 
-// Relative paths, separators, NUL, whitespace and arbitrary short text.
-const stringViolation = fc.oneof(
-  fc.stringMatching(/^[a-z][a-z0-9_-]{0,12}(?:\/[a-z0-9_.-]{1,8}){0,2}$/u),
-  fc.constantFrom("", ".", "..", "a", "\u0000", " ", "C:", "\\\\"),
-  fc.string({ maxLength: 24 }),
-);
+// Relative paths, separators, NUL, whitespace and arbitrary short text. The
+// generated values are drawn once from a fixed seed and every value is judged
+// at every site: sampling (site, value) pairs from the site list let any
+// contract change reshuffle which fields were checked, so an old gap failed
+// whichever unrelated pull request happened to draw it.
+const STRING_VIOLATIONS: readonly string[] = [
+  "",
+  ".",
+  "..",
+  "a",
+  "\u0000",
+  " ",
+  "C:",
+  "\\\\",
+  ...fc.sample(
+    fc.oneof(
+      fc.stringMatching(/^[a-z][a-z0-9_-]{0,12}(?:\/[a-z0-9_.-]{1,8}){0,2}$/u),
+      fc.string({ maxLength: 24 }),
+    ),
+    { seed: 15_328, numRuns: 48 },
+  ),
+];
+
+/**
+ * The served absolute-path pattern is a portable envelope that admits both
+ * POSIX and Windows absolute forms; runtime admission then applies the
+ * executing host's rules (see `absoluteLocalPathStringSchema`). A value inside
+ * the envelope that this host does not treat as absolute is that documented
+ * split, not a missing served rule.
+ */
+const hostOnlyAbsolutePath = (site: ParitySite, value: string): boolean =>
+  typeof site.mutation.schema["pattern"] === "string" &&
+  site.mutation.schema["pattern"].startsWith(
+    windowsAbsolutePathPattern.source,
+  ) &&
+  windowsAbsolutePathPattern.test(value);
 
 it("serves string constraints for generated values", async () => {
+  // A single-value enum or const breaks the same rule for every wrong value,
+  // so the derived sweep above already covers those fields completely.
   const sites = (await paritySites()).filter(
     ({ mutation }) =>
       mutation.keyword !== "required" &&
+      mutation.keyword !== "enum" &&
+      mutation.keyword !== "const" &&
       (mutation.schema.type === "string" || mutation.keyword === "pattern"),
   );
   // The property checks the rule a generated value breaks, not the keyword
@@ -743,13 +795,18 @@ it("serves string constraints for generated values", async () => {
         matchesKnownGap(entry, finding) ||
         entry.startsWith(`${finding.tool} ${finding.path} `),
     );
-  fc.assert(
-    fc.property(fc.constantFrom(...sites), stringViolation, (site, value) => {
+  const findings = new Map<string, string>();
+  for (const site of sites)
+    for (const value of STRING_VIOLATIONS) {
+      if (hostOnlyAbsolutePath(site, value)) continue;
       const verdict = judge(site, { value });
-      return typeof verdict === "boolean" || known(verdict);
-    }),
-    { seed: 15_328, numRuns: 200 },
-  );
+      if (typeof verdict !== "boolean" && !known(verdict))
+        findings.set(`${verdict.tool} ${verdict.path}`, value);
+    }
+  expect(
+    Object.fromEntries([...findings].sort()),
+    "served schemas accept these canonical string violations",
+  ).toEqual({});
 });
 
 it("counts guidance only when one sentence labels the field and its rule", () => {
