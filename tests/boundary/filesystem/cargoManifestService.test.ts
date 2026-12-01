@@ -3,13 +3,13 @@ import { join } from "node:path";
 
 import { expect, it } from "vitest";
 
-import { ArtifactResourceScope } from "../../resources/ArtifactResourceScope.js";
-import { AnalysisResourceConstraintError } from "../../domain/analysisErrorCore.js";
-import type { AnalysisError } from "../../domain/analysisErrorBase.js";
-import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
-import { CARGO_MANIFEST_MAX_FILE_BYTES } from "../../domain/cargoManifest/cargoManifest.js";
-import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
-import { inspectCargoManifestEvidence } from "./CargoManifestService.js";
+import { ArtifactResourceScope } from "../../../src/resources/ArtifactResourceScope.js";
+import { AnalysisResourceConstraintError } from "../../../src/domain/analysisErrorCore.js";
+import type { AnalysisError } from "../../../src/domain/analysisErrorBase.js";
+import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
+import { CARGO_MANIFEST_MAX_FILE_BYTES } from "../../../src/domain/cargoManifest/cargoManifest.js";
+import { inspectCargoManifestEvidence } from "../../../src/application/cargoManifest/CargoManifestService.js";
+import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
 const MANIFEST = `[package]
 name = "demo"
