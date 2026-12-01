@@ -108,9 +108,13 @@ describe("HopperRequestQueue deadlines", () => {
       /after Hopper received it.*may still apply/u,
     );
     expect(projected.message).not.toMatch(/Start it again/u);
+    // Only a caller that keeps the session is sent to watch the request.
     expect(projected.remediation.action).toMatch(
       /binary_session\.analysis_activity.*read the current state/u,
     );
+    const oneShot = projectAnalysisError(result.error, "invocation");
+    expect(oneShot.remediation.action).toMatch(/read the current state/iu);
+    expect(oneShot.remediation.action).not.toMatch(/binary_session/u);
     expect(queue.activity()?.callerState).toBe("cancelled");
     expect(vi.getTimerCount()).toBe(0);
     expect(queue.accept(1, ok("late"))).toBe(true);

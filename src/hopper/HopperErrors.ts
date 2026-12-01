@@ -241,7 +241,12 @@ export class HopperCancelledError extends HopperError {
       message:
         "The operation was cancelled after Hopper received it. Hopper may still apply it.",
       remediation:
-        "Wait until binary_session.analysis_activity no longer shows the Hopper request, then read the current state before repeating the operation.",
+        "Read the current state before repeating the operation; Hopper may already have applied it.",
+      // Only a caller that keeps the session can watch the request finish.
+      continuing: {
+        remediationAction:
+          "Wait until binary_session.analysis_activity no longer shows the Hopper request, then read the current state before repeating the operation.",
+      },
       details: { operation: "hopper", cleanup: "pending", outcome: "unknown" },
     };
   }
