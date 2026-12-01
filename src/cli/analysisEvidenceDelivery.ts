@@ -800,10 +800,14 @@ const prepareDeliveredEvidence = async (
     input.detail === "summary"
       ? (
           await import("../application/analysisView/AnalysisViewService.js")
-        ).inspectAnalysisViewValidated({
-          source: { kind: "inline", evidence: complete },
-          view: input.view ?? { kind: "summary" },
-        })
+        ).inspectAnalysisViewValidated(
+          {
+            source: { kind: "inline", evidence: complete },
+            view: input.view ?? { kind: "summary" },
+          },
+          undefined,
+          cliPublicationInvocation().agentBudgetSeed,
+        )
       : ok(budgeted ?? complete);
   if (!delivered.ok)
     return err({

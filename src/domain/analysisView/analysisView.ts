@@ -283,8 +283,13 @@ export const prepareAnalysisViewProjection = (
   view: AnalysisViewRequest,
 ): {
   admitInlineEvidence(value: unknown): Result<void, AnalysisError>;
+  /**
+   * `evidenceJsonPageBytes` bounds an evidence-json page whose `limit` is
+   * omitted, in escaped UTF-8 bytes of its text; other views ignore it.
+   */
   project(
     parent: AnalysisViewParent,
+    evidenceJsonPageBytes: number,
   ): Result<AnalysisViewResult, AnalysisError>;
 } => {
   const accumulators: AnalysisViewAccumulators = {
@@ -308,7 +313,8 @@ export const prepareAnalysisViewProjection = (
       accumulator === undefined
         ? admitAnalysisViewData(value, true)
         : accumulator.admitInlineEvidence(value),
-    project: (parent) => projectAnalysisView(parent, view, accumulators),
+    project: (parent, evidenceJsonPageBytes) =>
+      projectAnalysisView(parent, view, accumulators, evidenceJsonPageBytes),
   };
 };
 
@@ -349,6 +355,12 @@ export const projectAnalysisView = (
   parent: AnalysisViewParent,
   view: AnalysisViewRequest,
   accumulators: AnalysisViewAccumulators = {},
+  /**
+   * Text bytes of an evidence-json page with `limit` omitted. The delivering
+   * application sizes it to the agent result budget beside the page's view
+   * Evidence; without it, a page holds one character.
+   */
+  evidenceJsonPageBytes = 1,
 ): Result<AnalysisViewResult, AnalysisError> => {
   if (!parentEvidenceIdSchema.safeParse(parent.evidenceId).success)
     return err(
@@ -393,7 +405,9 @@ export const projectAnalysisView = (
     return sealProjected(projectRecordedArrayView(parent, view));
   }
   if (view.kind === "evidence-json")
-    return sealProjected(projectEvidenceJsonView(parent, view));
+    return sealProjected(
+      projectEvidenceJsonView(parent, view, evidenceJsonPageBytes),
+    );
   if (view.kind === "javascript-routes") {
     const projected = projectJavaScriptRoutesView(parent, view);
     return sealProjected(projected);
