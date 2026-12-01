@@ -109,7 +109,14 @@ describe("the real IDA lane's feature trace assertions", () => {
         ),
         procedure,
       ),
-    ).toThrow();
+    ).toThrow(
+      expect.objectContaining({
+        code: "ERR_ASSERTION",
+        message: expect.stringContaining(
+          "NEGATIVE_REASONS.has(containing.reason)",
+        ),
+      }),
+    );
   });
 
   it("rejects a trace that does not say whether it was truncated", () => {
@@ -118,7 +125,13 @@ describe("the real IDA lane's feature trace assertions", () => {
         { ...trace([SELECTED], []), truncated: undefined },
         procedure,
       ),
-    ).toThrow();
+    ).toThrow(
+      expect.objectContaining({
+        operator: "strictEqual",
+        actual: "undefined",
+        expected: "boolean",
+      }),
+    );
   });
 });
 
