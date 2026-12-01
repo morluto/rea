@@ -2,6 +2,13 @@ import { z } from "zod";
 import { knownCoverageStatusSchema } from "../coverage.js";
 
 /** Component declarations, not effective installation or runtime state. */
+/**
+ * Android renders a manifest with `@resource`, `?attr` and `${placeholder}`
+ * values left unresolved, so a declaration carrying one names no value.
+ */
+export const containsUnresolvedManifestToken = (value: string): boolean =>
+  value.includes("@") || value.includes("?") || value.includes("${");
+
 export const ANDROID_COMPONENT_KINDS = [
   "activity",
   "activity-alias",
@@ -62,6 +69,20 @@ export const androidManifestComponentSchema = z.strictObject({
   exported_default: z.boolean().nullable(),
   permission: z.string().nullable(),
   permission_source: z.enum(["component", "application", "none", "unknown"]),
+  /**
+   * Provider-level `android:readPermission`/`android:writePermission` overrides.
+   * Older Evidence predates this projection, so an absent value is unknown.
+   */
+  permission_overrides: z
+    .enum(["none", "read", "write", "read-write", "unknown"])
+    .default("unknown"),
+  /**
+   * Provider child `<path-permission>` guards. `present` means at least one
+   * path guard declares a permission; the paths and values stay in the
+   * manifest text. Older Evidence predates this projection, so an absent
+   * value is unknown.
+   */
+  path_permissions: z.enum(["none", "present", "unknown"]).default("unknown"),
   intent_filter_count: z.int().nonnegative(),
   actions: z.array(z.string()),
   categories: z.array(z.string()),

@@ -26,6 +26,14 @@ import {
   reconstructionObligationLedgerSchema,
 } from "../domain/reconstructionObligationLedgerSchemas.js";
 import { androidApplicationProjectionResultSchema } from "../domain/android/androidApplication.js";
+import {
+  androidJniNamesInputSchema,
+  androidJniNamesResultSchema,
+} from "../domain/android/androidJniNames.js";
+import {
+  androidAttackSurfaceInputSchema,
+  androidAttackSurfaceResultSchema,
+} from "../domain/android/androidAttackSurface.js";
 import { appleApplicationProjectionResultSchema } from "../domain/apple/appleApplication.js";
 import { harmonyApplicationProjectionResultSchema } from "../domain/harmony/harmonyApplication.js";
 import type { ToolContract } from "./toolContractTypes.js";
@@ -368,6 +376,51 @@ export const APPLICATION_TOOL_CONTRACTS = [
         title:
           "Project HAP inventory Evidence into a HarmonyOS application graph",
         input: HARMONY_APPLICATION_GRAPH_EXAMPLE,
+      },
+    ],
+  },
+  {
+    name: "project_android_jni_names",
+    cli: true,
+    ...toolContractMetadata("project_android_jni_names", evidenceEffects),
+    description:
+      "Project expected JNI short/long symbol names and the JNA default-mapping name for caller-selected DEX methods without reading an APK or native library. Pass the dex_descriptor that inspect_android_class reports for each method; it may be omitted, and an omitted descriptor reports only the short name. Reports per-method mangled names, overload group sizes, and explicit unknowns for RegisterNatives registration, a custom JNA FunctionMapper, and runtime loading; a name match never establishes invocation. Pass the inspect_android_class Evidence as source_evidence to authenticate the selection and copy its artifact subject. At most 2000 methods and about 4 MiB of projected symbol text per call.",
+    kind: "application",
+    inputSchema: androidJniNamesInputSchema,
+    outputSchema: evidenceResultOf(androidJniNamesResultSchema),
+    examples: [
+      {
+        title: "Project expected JNI names for native methods",
+        input: {
+          class_name: "de.markusfisch.android.zxingcpp.ZxingCpp",
+          methods: [
+            {
+              method_name: "readYBuffer",
+              dex_descriptor:
+                "(Ljava/nio/ByteBuffer;IIIIIILde/markusfisch/android/zxingcpp/ZxingCpp$ReaderOptions;)Ljava/util/List;",
+            },
+          ],
+        },
+      },
+    ],
+  },
+  {
+    name: "project_android_attack_surface",
+    cli: true,
+    ...toolContractMetadata("project_android_attack_surface", evidenceEffects),
+    description:
+      "Project structural attack-surface facts from the components that inspect_android_package reports. Separates exported components that an established permission source leaves unguarded from guarded ones, keeps unresolved permissions, provider readPermission/writePermission overrides and child path-permission guards guard-unknown, indexes intent actions, and reports foreground-service types and provider authorities without claiming protection levels, reachability, or exploitability. Pass that package Evidence as source_evidence to authenticate the components and copy its artifact subject. At most 1000 components per call.",
+    kind: "application",
+    inputSchema: androidAttackSurfaceInputSchema,
+    outputSchema: evidenceResultOf(androidAttackSurfaceResultSchema),
+    examples: [
+      {
+        title: "Rank exported components from package declarations",
+        input: {
+          package_name: "io.example",
+          components: [],
+          component_coverage: "complete",
+        },
       },
     ],
   },

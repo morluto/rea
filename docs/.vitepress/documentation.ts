@@ -349,6 +349,11 @@ export const documentationSections = [
         route: "/android-analysis",
       },
       {
+        text: "Packed and split APK analysis",
+        source: "guides/android/android-packed-analysis.md",
+        route: "/android-packed-analysis",
+      },
+      {
         text: "Apktool resource decoding",
         source: "guides/android/apktool-resource-analysis.md",
         route: "/apktool-resource-analysis",

@@ -53,6 +53,8 @@ import { compareStaticAndObservedEndpointsEvidence } from "../application/javasc
 import { inspectEvtxArchiveEvidence } from "../application/evtxArchive/EvtxArchiveService.js";
 import { inspectNtfsJournalEvidence } from "../application/ntfs/NtfsJournalService.js";
 import { evaluateReconstructionCoverage } from "../application/ReconstructionCoverageService.js";
+import { projectAndroidJniNamesEvidence } from "../application/android/AndroidJniNamesService.js";
+import { projectAndroidAttackSurfaceEvidence } from "../application/android/AndroidAttackSurfaceService.js";
 import { exportEnvironmentBundleTool } from "../application/environment/environmentBundleTool.js";
 import { PlaywrightTraceService } from "../application/playwrightTrace/PlaywrightTraceService.js";
 import { PlaywrightTraceDecoder } from "../browser/history/playwrightTrace/PlaywrightTraceDecoder.js";
@@ -353,6 +355,18 @@ export const bindApplicationWorkflowTools = (
         settledResult(
           projectAndroidApplicationEvidence(input, evidenceById, { signal }),
         ),
+    },
+    // These projections validate their own raw request and return the
+    // authenticated source beside the derived record.
+    project_android_jni_names: {
+      admission: "application",
+      workflow: async (input) =>
+        settledResult(projectAndroidJniNamesEvidence(input, evidenceById)),
+    },
+    project_android_attack_surface: {
+      admission: "application",
+      workflow: async (input) =>
+        settledResult(projectAndroidAttackSurfaceEvidence(input, evidenceById)),
     },
     project_apple_application_graph: {
       admission: "sdk",

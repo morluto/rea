@@ -27,6 +27,8 @@ type EvidenceWorkflowOperation =
   | "compare_application_versions"
   | "compare_javascript_export_shapes"
   | "project_android_application_graph"
+  | "project_android_jni_names"
+  | "project_android_attack_surface"
   | "project_apple_application_graph"
   | "project_harmony_application_graph";
 
@@ -152,6 +154,34 @@ export const registerApplicationCommands = (
       const result = projectHarmonyApplicationEvidence(input, lookup, {
         signal,
       });
+      return result.ok ? { ok: true, value: result.value.evidence } : result;
+    },
+  });
+  registerEvidenceJsonCommand({
+    cli,
+    logger,
+    name: cliCommandFor("project_android_jni_names"),
+    operation: "project_android_jni_names",
+    description:
+      "Project expected JNI/JNA symbol names for caller-selected DEX methods",
+    workflow: async (input, lookup) => {
+      const { projectAndroidJniNamesEvidence } =
+        await import("../application/android/AndroidJniNamesService.js");
+      const result = projectAndroidJniNamesEvidence(input, lookup);
+      return result.ok ? { ok: true, value: result.value.evidence } : result;
+    },
+  });
+  registerEvidenceJsonCommand({
+    cli,
+    logger,
+    name: cliCommandFor("project_android_attack_surface"),
+    operation: "project_android_attack_surface",
+    description:
+      "Project structural attack-surface facts from Android package declarations",
+    workflow: async (input, lookup) => {
+      const { projectAndroidAttackSurfaceEvidence } =
+        await import("../application/android/AndroidAttackSurfaceService.js");
+      const result = projectAndroidAttackSurfaceEvidence(input, lookup);
       return result.ok ? { ok: true, value: result.value.evidence } : result;
     },
   });

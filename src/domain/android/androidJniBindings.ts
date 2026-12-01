@@ -187,6 +187,69 @@ export const ANDROID_JNI_REPORT_BYTES = 16 * 1024 * 1024;
 const id = (kind: string, parts: readonly unknown[]): string =>
   `${kind}_${sha256Hex(JSON.stringify(parts))}`;
 
+/**
+ * Escape one internal-form UTF-16 code unit per the JNI mangling rules: `/`
+ * becomes `_`, ASCII alphanumerics pass through, `_` becomes `_1`, `;` becomes
+ * `_2`, `[` becomes `_3`, and anything else becomes `_0xxxx`. Every half of a
+ * supplementary character is escaped separately, as `javac -h` does.
+ */
+export const escapeJniText = (value: string): string => {
+  let result = "";
+  for (let index = 0; index < value.length; index++) {
+    const code = value.charCodeAt(index);
+    result +=
+      code === 47
+        ? "_"
+        : code === 95
+          ? "_1"
+          : code === 59
+            ? "_2"
+            : code === 91
+              ? "_3"
+              : (code >= 48 && code <= 57) ||
+                  (code >= 65 && code <= 90) ||
+                  (code >= 97 && code <= 122)
+                ? value[index]
+                : `_0${code.toString(16).padStart(4, "0")}`;
+  }
+  return result;
+};
+
+/** Characters `escapeJniText` would emit, counted without building them. */
+export const escapedJniTextLength = (value: string): number => {
+  let length = 0;
+  for (let index = 0; index < value.length; index++) {
+    const code = value.charCodeAt(index);
+    length +=
+      code === 47 ||
+      (code >= 48 && code <= 57) ||
+      (code >= 65 && code <= 90) ||
+      (code >= 97 && code <= 122)
+        ? 1
+        : code === 95 || code === 59 || code === 91
+          ? 2
+          : 6;
+  }
+  return length;
+};
+
+/**
+ * Whether a name cannot be escaped: a segment starting with `0`-`3` is not a
+ * Java-source identifier, so `javac -h` never mangles it into a symbol.
+ */
+export const jniEscapeRefused = (value: string): boolean => {
+  for (let index = 0; index < value.length; index++) {
+    const code = value.charCodeAt(index);
+    if (
+      code >= 48 &&
+      code <= 51 &&
+      (index === 0 || value.charCodeAt(index - 1) === 47)
+    )
+      return true;
+  }
+  return false;
+};
+
 /** JNI escaping is over UTF-16 code units; it can fail for non-Java-source names. */
 export const expectedJniNames = (
   className: string,
@@ -223,29 +286,11 @@ export const expectedJniNames = (
       if (bytes > ANDROID_JNI_REPORT_BYTES) return err({ kind: "capacity" });
     }
   }
-  const escape = (value: string): string => {
-    let result = "";
-    for (let index = 0; index < value.length; index++) {
-      const code = value.charCodeAt(index);
-      result +=
-        code === 47
-          ? "_"
-          : code === 95
-            ? "_1"
-            : code === 59
-              ? "_2"
-              : code === 91
-                ? "_3"
-                : (code >= 48 && code <= 57) ||
-                    (code >= 65 && code <= 90) ||
-                    (code >= 97 && code <= 122)
-                  ? value[index]
-                  : `_0${code.toString(16).padStart(4, "0")}`;
-    }
-    return result;
-  };
-  const short = `Java_${escape(precursor[0]!)}_${escape(method)}`;
-  return ok({ short, long: `${short}__${escape(precursor[2]!)}` });
+  const short = `Java_${escapeJniText(precursor[0]!)}_${escapeJniText(method)}`;
+  return ok({
+    short,
+    long: `${short}__${escapeJniText(precursor[2]!)}`,
+  });
 };
 
 type ProjectionFailure = { readonly kind: "capacity" };

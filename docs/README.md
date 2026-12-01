@@ -86,6 +86,7 @@ The [REA website](https://rea.tools/) has worked examples and product pages.
 ## Android applications
 
 - [Static Android APK analysis](guides/android/android-analysis.md)
+- [Packed and split APK analysis](guides/android/android-packed-analysis.md)
 - [Apktool resource decoding](guides/android/apktool-resource-analysis.md)
 - [ADB device inspection and acquisition](guides/android/adb-device-analysis.md)
 - [Flutter build identification](guides/android/flutter-analysis.md)

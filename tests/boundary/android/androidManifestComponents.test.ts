@@ -340,6 +340,12 @@ it.each([
     ["activity"],
     ["REAL"],
   ],
+  [
+    "path-permission",
+    '<application><provider android:name=".Provider" android:exported="true" android:authorities="com.example.files"><path-permission xmlns="urn:vendor" android:permission="p.GUARD"/></provider></application>',
+    ["provider"],
+    [],
+  ],
 ] as const)(
   "ignores foreign namespace %s elements",
   (_kind, body, kinds, actions) => {
@@ -354,6 +360,8 @@ it.each([
     expect(inventory.items[0]?.categories ?? []).toEqual([]);
     if (_kind === "filter")
       expect(inventory.items[0]?.intent_filter_count).toBe(0);
+    if (_kind === "path-permission")
+      expect(inventory.items[0]?.path_permissions).toBe("none");
   },
 );
 
@@ -523,22 +531,55 @@ it("does not inherit application permission through an explicit empty override",
 
 it("marks unprojected provider read and write permission overrides partial", () => {
   const manifest =
-    '<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.example"><application><provider android:name=".ReadOnly" android:readPermission="com.example.READ"/><provider android:name=".WriteOnly" android:writePermission="com.example.WRITE"/><provider android:name=".Generic" android:permission="com.example.GENERIC" android:readPermission="com.example.READ"/></application></manifest>';
+    '<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.example"><application><provider android:name=".ReadOnly" android:readPermission="com.example.READ"/><provider android:name=".WriteOnly" android:writePermission="com.example.WRITE"/><provider android:name=".Both" android:readPermission="com.example.READ" android:writePermission="com.example.WRITE"/><provider android:name=".Generic" android:permission="com.example.GENERIC" android:readPermission="com.example.READ"/><provider android:name=".Plain"/></application></manifest>';
   const inventory = parseAndroidManifestComponents(manifest, "complete", "33");
   expect(
-    inventory.items.map(({ permission, permission_source }) => [
-      permission,
-      permission_source,
-    ]),
+    inventory.items.map(
+      ({ permission, permission_source, permission_overrides: overrides }) => [
+        permission,
+        permission_source,
+        overrides,
+      ],
+    ),
   ).toEqual([
-    [null, "none"],
-    [null, "none"],
-    ["com.example.GENERIC", "component"],
+    [null, "none", "read"],
+    [null, "none", "write"],
+    [null, "none", "read-write"],
+    ["com.example.GENERIC", "component", "read"],
+    [null, "none", "none"],
   ]);
   expect(inventory.status).toBe("partial");
   expect(inventory.limitations.join(" ")).toContain(
     "operation-specific permission overrides are retained",
   );
+});
+
+it("projects provider path-permission guards as presence only", () => {
+  const manifest =
+    '<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.example"><application><provider android:name=".Paths"><path-permission android:pathPrefix="/files" android:permission="com.example.READ"/></provider><provider android:name=".Guarded" android:permission="com.example.GUARD"><path-permission android:pathPattern=".*" android:writePermission="com.example.WRITE"/></provider><provider android:name=".Loose"><path-permission android:path="/open"/></provider><provider android:name=".Plain"/></application></manifest>';
+  const inventory = parseAndroidManifestComponents(manifest, "complete", "33");
+  expect(
+    inventory.items.map(({ name, path_permissions: paths }) => [name, paths]),
+  ).toEqual([
+    ["com.example.Paths", "present"],
+    ["com.example.Guarded", "present"],
+    ["com.example.Loose", "none"],
+    ["com.example.Plain", "none"],
+  ]);
+  // A path-permission element without a permission attribute guards nothing.
+  expect(inventory.status).toBe("partial");
+  expect(inventory.limitations.join(" ")).toContain(
+    "child <path-permission> guards",
+  );
+});
+
+it("reports no permission overrides for non-provider components", () => {
+  const inventory = parseAndroidManifestComponents(
+    '<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.example"><application><activity android:name=".Main" android:readPermission="com.example.READ"/></application></manifest>',
+    "complete",
+    "33",
+  );
+  expect(inventory.items[0]?.permission_overrides).toBe("none");
 });
 
 it("does not apply application or target permissions through an activity alias", () => {
