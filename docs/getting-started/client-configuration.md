@@ -964,6 +964,26 @@ MCP settings for long native investigations.
 Setup, doctor's alignment report, foreign-registration refusal, and uninstall
 removal are covered by `tests/acceptance/setup/clineClientSetup.test.ts`.
 
+### If Cline or REA runs out of memory
+
+A `JavaScript heap out of memory` error in VS Code's logs, including
+`~/.vscode-server/data/logs/<time>/remoteagent.log` over Remote-SSH, usually
+comes from VS Code's extension host, where Cline keeps every tool result from
+the current task. It is not usually REA. Start a new Cline task to free that
+memory. To give the extension host more memory over Remote-SSH, add
+`export NODE_OPTIONS="--max-old-space-size=8192"` (8 GB, for example) to the
+remote user's shell profile, then run **Remote-SSH: Kill VS Code Server on
+Host** and reconnect.
+
+If REA itself runs out of memory, Cline shows the `rea` server as disconnected.
+Add `"NODE_OPTIONS": "--max-old-space-size=8192"` to the `env` of the `rea` entry
+in Cline's MCP settings, keeping the values already there; if the entry has a
+nested `transport`, its `env` is inside `transport`. Then restart the server;
+you can ask your agent to call
+`inspect_analysis_settings` and read `node.parent_heap` to confirm the new
+limit. This also raises the limit for REA's regex worker, which runs inside the
+same process.
+
 ## Cline VS Code extension, Kiro, Mastra Code, Zed and Amp
 
 Setup, doctor, update, uninstall and `rea mcp add` share one definition for each
