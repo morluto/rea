@@ -705,6 +705,10 @@ const REFINEMENT_GAPS: Readonly<Record<string, string>> = {
   "observe_web_session cdp_endpoint": "a",
   "record_unknown domain": " ",
   "start_frida_session program": "a",
+  // The served `path` envelope accepts `\\\\` (one rooted separator) while the
+  // canonical rule refuses it on a POSIX host; the other absolute-path fields
+  // either reject it by the served pattern or are covered by KNOWN_GAPS.
+  "inspect_apple_ips path": "\\\\",
 };
 
 it("keeps the refinement gaps current", async () => {
