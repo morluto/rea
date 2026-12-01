@@ -379,7 +379,8 @@ interface ParitySite {
   readonly tool: string;
   readonly canonical: { safeParse(input: unknown): { success: boolean } };
   readonly description: string;
-  readonly validate: (input: unknown) => boolean;
+  /** The keywords whose served rules reject the input; empty when accepted. */
+  readonly validate: (input: unknown) => readonly string[];
   readonly example: unknown;
   readonly mutation: Mutation;
 }
@@ -395,6 +396,7 @@ const paritySites = (): Promise<readonly ParitySite[]> =>
     const ajv = new Ajv2020({
       strict: false,
       validateFormats: false,
+      allErrors: true,
       inlineRefs: false,
       code: { optimize: false },
     });
@@ -403,7 +405,10 @@ const paritySites = (): Promise<readonly ParitySite[]> =>
       const tool = served.get(contract.name);
       if (tool === undefined) throw new Error(`${contract.name} is not served`);
       const compiled = ajv.compile(tool.inputSchema);
-      const validate = (input: unknown): boolean => compiled(input);
+      const validate = (input: unknown): readonly string[] =>
+        compiled(input)
+          ? []
+          : (compiled.errors ?? []).map(({ keyword }) => keyword);
       const canonical = canonicalInputSchema(contract.name);
       for (const example of contract.examples) {
         const collector = new MutationCollector(canonical);
@@ -428,6 +433,32 @@ const paritySites = (): Promise<readonly ParitySite[]> =>
   })());
 
 /**
+ * Served keywords that state each canonical rule. A rejection covers the rule
+ * only when one of them fails, so a probe that another rule happens to reject
+ * (a too-long value that also breaks a pattern) cannot hide a missing rule.
+ * Integer exclusive bounds are served as inclusive ones.
+ */
+const SERVED_KEYWORDS: Readonly<
+  Partial<Record<ConstraintKeyword, readonly string[]>>
+> = {
+  enum: ["enum", "const"],
+  const: ["enum", "const"],
+  exclusiveMinimum: ["exclusiveMinimum", "minimum"],
+  exclusiveMaximum: ["exclusiveMaximum", "maximum"],
+};
+
+/** Whether the served schema rejects the input by the mutated rule. */
+const servedRejects = (
+  failed: readonly string[],
+  keyword: ConstraintKeyword,
+): boolean =>
+  keyword === "generated"
+    ? failed.length > 0
+    : failed.some((served) =>
+        (SERVED_KEYWORDS[keyword] ?? [keyword]).includes(served),
+      );
+
+/**
  * Judge the site's derived violation, or a generated value at its field:
  * false when the canonical parser accepts the input, true when the served
  * schema rejects it or the description names the rule, otherwise the finding.
@@ -448,7 +479,10 @@ const judge = (
         };
   const input = applyMutation(site.example, mutation);
   if (site.canonical.safeParse(input).success) return false;
-  if (!site.validate(input) || guidanceNamesRule(site.description, mutation))
+  if (
+    servedRejects(site.validate(input), mutation.keyword) ||
+    guidanceNamesRule(site.description, mutation)
+  )
     return true;
   return {
     tool: site.tool,
@@ -766,6 +800,11 @@ it("counts guidance only when one sentence labels the field and its rule", () =>
       minimumLength,
     ),
   ).toBe(true);
+  // A too-long locale that also breaks the pattern is covered only while the
+  // served maximum itself rejects it.
+  expect(servedRejects(["pattern"], "maxLength")).toBe(false);
+  expect(servedRejects(["maxLength", "pattern"], "maxLength")).toBe(true);
+  expect(servedRejects(["minimum"], "exclusiveMinimum")).toBe(true);
   // A requirement must be stated, not only mentioned, and a shape covers it
   // only when it lists every required key of the field's parent.
   const pid: Mutation = {
