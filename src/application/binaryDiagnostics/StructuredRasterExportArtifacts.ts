@@ -13,7 +13,6 @@ import {
 import {
   RASTER_EXPORT_LIMITS,
   RASTER_EXPORT_OPERATION,
-  rasterExportCapacity,
   throwIfRasterExportCancelled,
   type RasterExportWriter,
 } from "./RasterExportPublication.js";
@@ -43,12 +42,11 @@ function failLimit(
     },
   );
 }
-function encoded(text: string, remaining: number): Buffer {
-  if (Buffer.byteLength(text) > remaining)
-    throw rasterExportCapacity(
-      "Raster export metadata exceeds remaining aggregate byte allowance.",
-      "output_bytes",
-    );
+function encoded(text: string, writer: RasterExportWriter): Buffer {
+  writer.assertOutputBytes(
+    Buffer.byteLength(text),
+    "Raster export metadata exceeds remaining aggregate byte allowance.",
+  );
   return Buffer.from(text);
 }
 export function resolvedExportControls(
@@ -108,11 +106,7 @@ async function writeResources(
     if (!plan.payload) continue;
     const base = `resource-${String(ordinal).padStart(4, "0")}-${outcome.descriptor_offset}-${outcome.hypothesis?.bits_per_pixel ?? 0}b-u${outcome.hypothesis?.offset_unit ?? 0}`;
     if (input.formats.includes("raw")) {
-      if (writer.remainingBytes < 1)
-        throw rasterExportCapacity(
-          "No aggregate output bytes remain.",
-          "output_bytes",
-        );
+      writer.assertOutputBytes(plan.payload.length);
       const raw = await copyRasterResourceRaw(
         prepared.logical.bytes,
         { payloadRange: plan.payload },
@@ -121,10 +115,7 @@ async function writeResources(
           ...(signal
             ? { checkCancellation: () => throwIfRasterExportCancelled(signal) }
             : {}),
-          maxOutputBytes: Math.min(
-            writer.remainingBytes,
-            RASTER_RENDER_MAX_SOURCE_BYTES,
-          ),
+          maxOutputBytes: RASTER_RENDER_MAX_SOURCE_BYTES,
         },
       );
       if (raw.status === "limit-exceeded") failLimit(raw);
@@ -143,11 +134,7 @@ async function writeResources(
           outcome.reason ??
           "No supported admitted layout or selected registry palette; no colors were guessed.";
       else {
-        if (writer.remainingBytes < 1)
-          throw rasterExportCapacity(
-            "No aggregate output bytes remain.",
-            "output_bytes",
-          );
+        writer.assertOutputBytes(1);
         const rendered = await renderRasterResource(
           prepared.logical.bytes,
           plan.layout,
@@ -203,6 +190,10 @@ export async function writeExport(
   if (coverage.status === "limit-exceeded") failLimit(coverage);
   if (coverage.status !== "prepared")
     throw invalid("segments", coverage.reason);
+  const limits = {
+    ...RASTER_EXPORT_LIMITS,
+    output_bytes: input.max_output_bytes,
+  };
   const resolved_controls = resolvedExportControls(input, prepared, snapshot);
   const chunks: string[] = [];
   let size = 0;
@@ -210,16 +201,15 @@ export async function writeExport(
     throwIfRasterExportCancelled(signal);
     const line = JSON.stringify(segment) + "\n";
     size += Buffer.byteLength(line);
-    if (size > writer.remainingBytes)
-      throw rasterExportCapacity(
-        "Normalized segment metadata exceeds the aggregate output allowance.",
-        "output_bytes",
-      );
+    writer.assertOutputBytes(
+      size,
+      "Normalized segment metadata exceeds the aggregate output allowance.",
+    );
     chunks.push(line);
   }
   const segments = await writer.write(
     "segments.jsonl",
-    encoded(chunks.join(""), writer.remainingBytes),
+    encoded(chunks.join(""), writer),
   );
   await writeResources(
     writer,
@@ -264,14 +254,14 @@ export async function writeExport(
                 coverage: prepared.family.coverage,
               }
             : null,
-          limits: RASTER_EXPORT_LIMITS,
+          limits,
           limitations,
           resources: plans.map((p) => p.outcome),
         },
         null,
         2,
       ) + "\n",
-      writer.remainingBytes,
+      writer,
     ),
   );
   return {
@@ -286,7 +276,7 @@ export async function writeExport(
     published_bytes: writer.publishedBytes,
     discovery_complete,
     resolved_controls,
-    limits: RASTER_EXPORT_LIMITS,
+    limits,
     limitations,
   };
 }

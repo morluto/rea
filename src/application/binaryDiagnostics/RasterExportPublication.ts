@@ -12,6 +12,7 @@ import {
 import {
   AnalysisOutputError,
   fixedCeilingConstraint,
+  parameterBudgetConstraint,
   cancelledBy,
   isAborted,
 } from "../../domain/analysisErrorCore.js";
@@ -23,22 +24,21 @@ import {
 import { ProviderCleanupError } from "../../domain/providerCleanupError.js";
 import type { Evidence } from "../../domain/evidence.js";
 import { REA_WORKFLOW_PROVIDER } from "../../domain/investigationProviders.js";
+import { DEFAULT_RASTER_EXPORT_BYTES } from "../../domain/native/structuredRasterExport.js";
 export const RASTER_EXPORT_OPERATION = "export_structured_raster_resources";
 export const RASTER_EXPORT_LIMITS = {
-  output_bytes: 256 * 1024 * 1024,
   resource_outcomes: 4096,
   output_files: 8194,
 } as const;
 export function rasterExportCapacity(
   reason: string,
-  ceiling: "output_bytes" | "resource_outcomes" | "output_files",
-  maximum: number = RASTER_EXPORT_LIMITS[ceiling],
+  ceiling: keyof typeof RASTER_EXPORT_LIMITS,
 ) {
   return fixedCeilingConstraint(RASTER_EXPORT_OPERATION, "capacity", reason, {
     name: `Raster export ${ceiling}`,
-    kind: ceiling === "output_bytes" ? "bytes" : "input",
-    limit: maximum,
-    unit: ceiling === "output_bytes" ? "bytes" : "items",
+    kind: "input",
+    limit: RASTER_EXPORT_LIMITS[ceiling],
+    unit: "items",
     narrowing: "Select fewer resources or smaller raster hypotheses.",
   });
 }
@@ -58,7 +58,7 @@ export const rasterExportFailureDialect = (): ProviderFailureDialect => ({
 });
 export interface RasterExportWriter {
   write(path: string, bytes: Uint8Array): Promise<SafeOutputFile>;
-  readonly remainingBytes: number;
+  assertOutputBytes(bytes: number, reason?: string): void;
   readonly publishedBytes: number;
   readonly fileCount: number;
 }
@@ -70,7 +70,6 @@ export class RasterExportPublication {
       typeof SafeOutputTree,
       "create" | "checkDestination"
     > = SafeOutputTree,
-    private readonly maxBytes: number = RASTER_EXPORT_LIMITS.output_bytes,
   ) {}
   close(): Promise<void> {
     return this.resources.close();
@@ -80,16 +79,18 @@ export class RasterExportPublication {
     produce: (writer: RasterExportWriter) => Promise<T>,
     observation: (value: T) => Evidence,
     signal?: AbortSignal,
+    maxBytes = DEFAULT_RASTER_EXPORT_BYTES,
   ): Promise<T> {
     return this.resources.run(() =>
-      this.publishOwned(destination, produce, observation, signal),
+      this.publishOwned(destination, produce, observation, signal, maxBytes),
     );
   }
   private async publishOwned<T>(
     destination: string,
     produce: (writer: RasterExportWriter) => Promise<T>,
     observation: (value: T) => Evidence,
-    signal?: AbortSignal,
+    signal: AbortSignal | undefined,
+    maxBytes: number,
   ): Promise<T> {
     let tree: SafeOutputTree | undefined, receipt: T | undefined;
     let committing = false;
@@ -98,7 +99,7 @@ export class RasterExportPublication {
       await this.trees.checkDestination(destination);
       throwIfRasterExportCancelled(signal);
       tree = await this.trees.create(destination);
-      const writer = createExportWriter(tree, this.maxBytes, signal);
+      const writer = createExportWriter(tree, maxBytes, signal);
       receipt = await produce(writer);
       // Validate the deliverable before committing. Do not allow post-commit cancellation to erase it.
       observation(receipt);
@@ -175,10 +176,31 @@ function createExportWriter(
   let count = 0,
     total = 0;
 
+  function assertOutputBytes(
+    bytes: number,
+    reason = "Aggregate raster export byte budget exceeded, including metadata.",
+  ): void {
+    if (bytes <= maxBytes - total) return;
+    throw parameterBudgetConstraint(
+      RASTER_EXPORT_OPERATION,
+      "capacity",
+      reason,
+      { max_output_bytes: maxBytes },
+      {
+        control_kind: "parameter",
+        parameter: "max_output_bytes",
+        effective_value: maxBytes,
+        unit: "bytes",
+        minimum: 1,
+        maximum: Number.MAX_SAFE_INTEGER,
+        default_value: DEFAULT_RASTER_EXPORT_BYTES,
+        applies_at: "next_call",
+      },
+    );
+  }
+
   return {
-    get remainingBytes() {
-      return maxBytes - total;
-    },
+    assertOutputBytes,
     get publishedBytes() {
       return total;
     },
@@ -187,12 +209,7 @@ function createExportWriter(
     },
     async write(path, bytes) {
       throwIfRasterExportCancelled(signal);
-      if (bytes.byteLength > maxBytes - total)
-        throw rasterExportCapacity(
-          "Aggregate raster export byte budget exceeded, including metadata.",
-          "output_bytes",
-          maxBytes,
-        );
+      assertOutputBytes(bytes.byteLength);
       if (count >= RASTER_EXPORT_LIMITS.output_files)
         throw rasterExportCapacity(
           "Raster export file allowance exceeded.",

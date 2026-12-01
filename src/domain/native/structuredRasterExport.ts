@@ -9,6 +9,8 @@ import {
   rasterColorPolicyInputSchema,
   rasterRegistrySelectionInputSchema,
 } from "./rasterRendering.js";
+export const DEFAULT_RASTER_EXPORT_BYTES = 256 * 1024 * 1024;
+const exportBytes = z.number().int().min(1).max(Number.MAX_SAFE_INTEGER);
 const offset = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
 const pagination = {
   resource_offset: true,
@@ -17,6 +19,7 @@ const pagination = {
   thumbnail_side: true,
 } as const;
 const controls = {
+  max_output_bytes: exportBytes,
   expected_sha256: z.string().regex(/^[a-fA-F0-9]{64}$/),
   output_directory: absoluteLocalPathStringSchema,
   selections: z
@@ -54,6 +57,7 @@ const exportRequestShape = structuredRasterRequestShape
   .omit(pagination)
   .extend({
     ...controls,
+    max_output_bytes: controls.max_output_bytes.optional(),
     ambiguity: controls.ambiguity.optional(),
     formats: controls.formats.optional(),
     color_policy: controls.color_policy.optional(),
@@ -65,6 +69,9 @@ export const exportStructuredRasterResourcesInputSchema =
     .omit(pagination)
     .extend({
       ...controls,
+      max_output_bytes: controls.max_output_bytes.default(
+        DEFAULT_RASTER_EXPORT_BYTES,
+      ),
       ambiguity: controls.ambiguity.default("skip"),
       formats: controls.formats.default(["raw", "png"]),
       color_policy: controls.color_policy.default({
@@ -84,6 +91,7 @@ export const rasterExportResolvedControlsSchema = exportRequestShape
     offset: true,
     length: true,
     max_file_bytes: true,
+    max_output_bytes: true,
     profile: true,
     resource_family: true,
     family_max_work: true,

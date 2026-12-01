@@ -1,4 +1,4 @@
-import { readFile, writeFile } from "node:fs/promises";
+import { access, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect } from "vitest";
 import { BINARY_DIAGNOSTICS_TOOL_CONTRACTS } from "../../src/contracts/native/binaryDiagnosticsToolContracts.js";
@@ -55,6 +55,27 @@ cliTest(
     expect(
       before.normalized_result.tables[0]?.resources[0]?.preview?.kind,
     ).toBe("profile-declared");
+    const refused = await cli.run({
+      arguments: [
+        "export-structured-raster-resources",
+        ...shared,
+        "--expected-sha256",
+        before.normalized_result.artifact.sha256,
+        "--output-directory",
+        output,
+        "--max-output-bytes",
+        "100",
+        "--json",
+      ],
+    });
+    expect(refused.exitCode).toBe(1);
+    expect(refused.json).toMatchObject({
+      code: "resource_constraint",
+      details: {
+        limit: { parameter: "max_output_bytes", effective_value: 100 },
+      },
+    });
+    await expect(access(output)).rejects.toMatchObject({ code: "ENOENT" });
     const result = await cli.run({
       arguments: [
         "export-structured-raster-resources",
@@ -70,6 +91,9 @@ cliTest(
     const evidence = export_.outputSchema.parse(result.json);
     expect(evidence.parameters).not.toHaveProperty("formats");
     expect(evidence.normalized_result.exported).toBe(fixture.count);
+    expect(evidence.normalized_result.limits.output_bytes).toBe(
+      256 * 1024 * 1024,
+    );
     const manifest = await readFile(join(output, "manifest.json"));
     expect(sha256Hex(manifest)).toBe(
       evidence.normalized_result.manifest.sha256,

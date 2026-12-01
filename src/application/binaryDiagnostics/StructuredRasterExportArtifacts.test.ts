@@ -4,7 +4,6 @@ import { expect, it } from "vitest";
 import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
 import { sha256Hex } from "../../kernel/sha256Hex.js";
 import { StructuredRasterExportService } from "./StructuredRasterExportService.js";
-import { RasterExportPublication } from "./RasterExportPublication.js";
 import { rasterPngWorkingBytes } from "./RasterResourceRenderingPng.js";
 import { structuredRasterExportResultSchema } from "../../domain/native/structuredRasterExport.js";
 
@@ -42,13 +41,12 @@ it("publishes a PNG that fits disk allowance even when rendering working buffers
   const input = await source(),
     allowance = 90000;
   expect(rasterPngWorkingBytes(128, 128)).toBeGreaterThan(allowance);
-  const service = new StructuredRasterExportService(
-    undefined,
-    undefined,
-    new RasterExportPublication(undefined, allowance),
-  );
+  const service = new StructuredRasterExportService();
   try {
-    const result = await service.export(input);
+    const result = await service.export({
+      ...input,
+      max_output_bytes: allowance,
+    });
     if (!result.ok) throw result.error;
     const receipt = structuredRasterExportResultSchema.parse(
       result.value.normalized_result,
@@ -73,17 +71,20 @@ it("publishes a PNG that fits disk allowance even when rendering working buffers
 it("reports the aggregate disk ceiling and rolls back when encoded PNG bytes do not fit", async () => {
   const input = await source(),
     allowance = 60000;
-  const service = new StructuredRasterExportService(
-    undefined,
-    undefined,
-    new RasterExportPublication(undefined, allowance),
-  );
+  const service = new StructuredRasterExportService();
   try {
-    const result = await service.export(input);
+    const result = await service.export({
+      ...input,
+      max_output_bytes: allowance,
+    });
     expect(result.ok).toBe(false);
     if (!result.ok)
       expect(result.error).toMatchObject({
-        recovery: { fixedAllowance: { limit: allowance, unit: "bytes" } },
+        limit: {
+          parameter: "max_output_bytes",
+          effective_value: allowance,
+          unit: "bytes",
+        },
       });
     await expect(access(input.output_directory)).rejects.toMatchObject({
       code: "ENOENT",

@@ -156,6 +156,7 @@ export class StructuredRasterExportService {
           }),
         evidence,
         options?.signal,
+        input.max_output_bytes,
       );
       return ok(evidence(result));
     } catch (cause) {

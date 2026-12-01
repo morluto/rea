@@ -126,7 +126,9 @@ not just the current inspection page. Incomplete discovery remains incomplete.
 The default whole-file SHA-256 read budget is 128 MiB. Set `max_file_bytes`
 (`--max-file-bytes` in the CLI) to raise it for a larger file. This does not
 raise the 16 MiB selected/logical byte ceiling. Output is bounded to 4,096 outcomes,
-8,194 files and 256 MiB total output including metadata. Full PNG rendering is
+8,194 files. The total output budget including metadata defaults to 256 MiB;
+set `max_output_bytes` (`--max-output-bytes` in the CLI) to change it for one
+export. It does not change rendering budgets. Full PNG rendering is
 limited to 4,194,304 pixels and 64 MiB transient rendering budget; RAW-only export
 can avoid rendering limits. Generic and family work budgets are separate. These
 budgets are not process RSS ceilings; cancellation is cooperative, not a

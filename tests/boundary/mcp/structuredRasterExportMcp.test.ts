@@ -10,6 +10,7 @@ import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { structuredRasterFixture } from "../../fixtures/structuredRaster.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { mcpTest } from "../../support/mcp/mcpFixture.js";
 const contract = contractNamed(
   BINARY_DIAGNOSTICS_TOOL_CONTRACTS,
@@ -69,19 +70,58 @@ mcpTest(
       expect(validate(input)).toBe(accepted);
       expect(contract.inputSchema.safeParse(input).success).toBe(accepted);
     }
+    for (const [value, accepted] of [
+      [0, false],
+      [1.5, false],
+      ["100", false],
+      [512 * 1024 * 1024, true],
+    ] as const) {
+      const input = { ...arguments_, max_output_bytes: value };
+      expect(validate(input)).toBe(accepted);
+      expect(contract.inputSchema.safeParse(input).success).toBe(accepted);
+    }
+    // The compact wire schema omits the JS safe-integer representation ceiling.
+    expect(
+      contract.inputSchema.safeParse({
+        ...arguments_,
+        max_output_bytes: Number.MAX_SAFE_INTEGER + 1,
+      }).success,
+    ).toBe(false);
+    const refused = await client.callTool({
+      name: contract.name,
+      arguments: { ...arguments_, max_output_bytes: 100 },
+    });
+    expect(refused.isError).toBe(true);
+    expect(parseMcpToolError(refused).error).toMatchObject({
+      code: "resource_constraint",
+      details: {
+        limit: { parameter: "max_output_bytes", effective_value: 100 },
+      },
+    });
+    await expect(access(output_directory)).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+    const outputBudget = 512 * 1024 * 1024;
     const response = await client.callTool({
       name: contract.name,
-      arguments: arguments_,
+      arguments: { ...arguments_, max_output_bytes: outputBudget },
     });
     expect(response.isError, JSON.stringify(response.content)).not.toBe(true);
     const evidence = contract.outputSchema.parse(response.structuredContent);
     expect(session.evidenceById(evidence.evidence_id)).toEqual(evidence);
-    expect(evidence.parameters).toEqual(arguments_);
+    expect(evidence.parameters).toEqual({
+      ...arguments_,
+      max_output_bytes: outputBudget,
+    });
+    expect(evidence.normalized_result.limits.output_bytes).toBe(outputBudget);
     expect(evidence.normalized_result.exported).toBe(12);
     expect(response.content.some((block) => block.type === "image")).toBe(
       false,
     );
     const manifest = await readFile(join(output_directory, "manifest.json"));
+    expect(JSON.parse(manifest.toString()).limits.output_bytes).toBe(
+      outputBudget,
+    );
     expect(sha256Hex(manifest)).toBe(
       evidence.normalized_result.manifest.sha256,
     );

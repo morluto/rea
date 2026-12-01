@@ -54,7 +54,7 @@ it("publishes exclusive verified files and preserves existing output", async () 
 it("names the actual byte ceiling and rolls back earlier files", async () => {
   const root = await createTestTempDirectory("rea-publication-cap-");
   const output = join(root, "output");
-  const p = new RasterExportPublication(undefined, 4);
+  const p = new RasterExportPublication();
   try {
     await expect(
       p.publish(
@@ -65,11 +65,14 @@ it("names the actual byte ceiling and rolls back earlier files", async () => {
           return { value: 1 };
         },
         observation,
+        undefined,
+        4,
       ),
     ).rejects.toMatchObject({
-      recovery: {
-        retryable: false,
-        fixedAllowance: { limit: 4, unit: "bytes" },
+      limit: {
+        parameter: "max_output_bytes",
+        effective_value: 4,
+        unit: "bytes",
       },
     });
     await expect(access(output)).rejects.toThrow();
