@@ -99,10 +99,15 @@ const elfExports = () =>
   });
 
 const nativeEvidence = (
-  target: typeof peTarget | typeof elfTarget,
+  target: {
+    path: string;
+    sha256: string;
+    format: string;
+    architecture: string;
+  },
   result: unknown,
 ): Evidence =>
-  createEvidence(target, PROVIDER, {
+  createEvidence(target as Parameters<typeof createEvidence>[0], PROVIDER, {
     operation: "inspect_native_exports",
     parameters: {},
     result,
@@ -204,7 +209,104 @@ describe("managed/native verification source", () => {
     const native = source.value.nativeObservations[0];
     expect(native?.exportCoverage).toEqual({
       exhaustive: false,
-      limitations: ["Export table truncated at entry 2."],
+      limitations: [
+        "Export table truncated at entry 2.",
+        "Export inventory incomplete: table truncated.",
+      ],
+    });
+  });
+
+  it("rejects inspect_native_exports Evidence whose subject is a different file", () => {
+    const source = readSource(
+      nativeEvidence({ ...peTarget, sha256: "9".repeat(64) }, peExports()),
+    );
+    expect(source.ok).toBe(false);
+  });
+
+  it("skips ELF exports whose name is not UTF-8 instead of matching a Latin-1 display", () => {
+    const source = readSource(
+      nativeEvidence(
+        elfTarget,
+        nativeExportsSchema.parse({
+          ...elfExports(),
+          exports: [
+            {
+              name: "open_native",
+              name_bytes_base64: null,
+              name_utf8_decodable: true,
+              value: "0x4000",
+              size: "128",
+              type: "function",
+              binding: "global",
+              visibility: "default",
+              version: null,
+            },
+            {
+              name: "é_close",
+              name_bytes_base64: "6V9jbG9zZQ==",
+              name_utf8_decodable: false,
+              value: "0x4100",
+              size: "64",
+              type: "function",
+              binding: "global",
+              visibility: "default",
+              version: null,
+            },
+          ],
+          coverage: {
+            status: "complete",
+            reason: null,
+            examined_entries: 2,
+            exports: 2,
+          },
+        }),
+      ),
+    );
+    expect(source.ok).toBe(true);
+    if (!source.ok) return;
+    const native = source.value.nativeObservations[0];
+    expect(native?.symbols.map((s) => s.name)).toEqual(["open_native"]);
+  });
+
+  it("carries unreadable-entry issues into coverage limitations", () => {
+    const source = readSource(
+      nativeEvidence(
+        peTarget,
+        peExports({
+          coverage: {
+            status: "partial",
+            reason: "1 of 2 entries unreadable",
+            examined_entries: 2,
+            exports: 1,
+          },
+          exports: [
+            {
+              name: "open_native",
+              ordinal: 1,
+              rva: 0x2000,
+              address: "0x180002000",
+              forwarder: null,
+            },
+          ],
+          issues: [
+            {
+              code: "name_unreadable",
+              location: "export entry 1",
+              message: "Name RVA points outside the image",
+            },
+          ],
+        }),
+      ),
+    );
+    expect(source.ok).toBe(true);
+    if (!source.ok) return;
+    const native = source.value.nativeObservations[0];
+    expect(native?.exportCoverage).toEqual({
+      exhaustive: false,
+      limitations: [
+        "Export inventory incomplete: 1 of 2 entries unreadable.",
+        "Export entry export entry 1: Name RVA points outside the image (name_unreadable).",
+      ],
     });
   });
 

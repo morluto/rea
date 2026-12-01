@@ -134,6 +134,23 @@ const readNativeObservation = (
     );
     if (!payload.ok) return payload;
     const report = payload.value;
+    // The inventory belongs to one file; Evidence whose subject is a different
+    // file must not lend its exports to that subject's verification.
+    const target = evidenceFileTarget(evidence);
+    if (target !== undefined && target.sha256 !== report.artifact.sha256)
+      return err(
+        inputFailure(
+          ["subject", "identity", "sha256"],
+          "inspect_native_exports Evidence describes a different file than its subject",
+        ),
+      );
+    if (target !== undefined && target.format !== report.format)
+      return err(
+        inputFailure(
+          ["subject", "identity", "format"],
+          "inspect_native_exports Evidence format does not match its subject",
+        ),
+      );
     const subject = evidenceSubjectDisplay(evidence);
     const module_name = subject?.name ?? null;
     const module_path = subject?.local_path ?? null;
@@ -145,6 +162,8 @@ const readNativeObservation = (
       source: "native-export" as const,
     };
     // An ordinal-only PE export has no name to match a P/Invoke declaration against.
+    // An ELF name that is not UTF-8 is a Latin-1 display of other bytes, so it
+    // cannot be matched by string equality either (nativeExportsView does the same).
     const symbols: NativeSymbol[] =
       report.format === "pe"
         ? report.exports.flatMap((row) =>
@@ -152,18 +171,27 @@ const readNativeObservation = (
               ? []
               : [{ ...base, name: row.name, address: row.address }],
           )
-        : report.exports.map((row) => ({
-            ...base,
-            name: row.name,
-            address: row.value,
-          }));
+        : report.exports.flatMap((row) =>
+            row.name_utf8_decodable
+              ? [{ ...base, name: row.name, address: row.value }]
+              : [],
+          );
     return ok({
       evidence,
       platform,
       supported: true,
       exportCoverage: {
         exhaustive: report.coverage.status === "complete",
-        limitations: [...report.limitations],
+        limitations: [
+          ...report.limitations,
+          ...(report.coverage.reason === null
+            ? []
+            : [`Export inventory incomplete: ${report.coverage.reason}.`]),
+          ...report.issues.map(
+            (issue) =>
+              `Export entry ${issue.location ?? "?"}: ${issue.message} (${issue.code}).`,
+          ),
+        ],
       },
       symbols,
     });
