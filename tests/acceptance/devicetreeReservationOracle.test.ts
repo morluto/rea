@@ -122,7 +122,7 @@ cliTest.for([16, 17] as const)(
       { label: "adjacent", size: 8n, rejected: false },
     ] as const) {
       const path = join(root, `${label}-${String(version)}.dtb`);
-      const bytes = devicetreeFixture({ name: "" }, version, [
+      const bytes = devicetreeFixture({ name: "" }, version, undefined, [
         [0x20000000000009n, 8n],
         [0x20000000000001n, size],
       ]);

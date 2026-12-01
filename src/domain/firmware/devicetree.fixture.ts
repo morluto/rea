@@ -42,6 +42,7 @@ export const devicetreeFixture = (
     ],
   },
   version = 17,
+  lastCompatibleVersion = 16,
   memoryReservations: readonly (readonly [bigint, bigint])[] = [
     [0x80000000n, 0x1000n],
   ],
@@ -88,7 +89,7 @@ export const devicetreeFixture = (
     structureOffset + body.length,
     40,
     version,
-    16,
+    lastCompatibleVersion,
     0,
     namesBlock.length,
     body.length,

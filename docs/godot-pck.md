@@ -26,7 +26,8 @@ and an explicit untrusted contradiction. An all-zero MD5 is an unknown claim,
 not a verified digest.
 
 Artifact comparison pairs members by `logical_path`, the stored path without
-`res://`, and compares their bytes and occurrence facts. It does not compare
+`res://` and any redundant leading `/` or `./` segments after it, and compares
+their bytes and occurrence facts. It does not compare
 `godot-pck-entry` metadata. Godot 4.3
 [stores `res://` paths](https://github.com/godotengine/godot/blob/77dcf97d82cbfe4e4615475fa52ca03da645dbd8/editor/export/editor_export_platform.cpp#L228)
 and [keys members by them](https://github.com/godotengine/godot/blob/77dcf97d82cbfe4e4615475fa52ca03da645dbd8/core/io/file_access_pack.cpp#L50-L52).
@@ -39,8 +40,8 @@ stored `source_path` would mark every member changed between such exports.
 REA normalizes Unicode to NFC, so a member renamed only between Unicode forms
 compares unchanged, although Godot treats it as another path. Godot reads `\`
 as `/` and REA keeps it literal, so a member spelled with backslashes compares
-as removed and added. Directory order and offsets are layout. The encryption
-bit, the only member flag REA admits, is the occurrence's `encrypted` field. A
+as removed and added. Directory order and offsets are layout. For stored
+members, the encryption flag is the occurrence's `encrypted` field. A
 member whose encryption changes compares `unknown` in `metadata` and
 `availability`: the change is known, but REA does not read encrypted bytes,
 so whether the script changed is unknown. Godot's exporter
@@ -73,8 +74,11 @@ unsafe paths and verifies container identity before creating output.
 The same CLI commands locate a PCK at the beginning of a file or through its
 12-byte EOF trailer in an executable carrier. They do not scan arbitrary
 payloads or discover packs behind additional trailing signatures. The root
-content SHA-256 covers the whole carrier; its content classification remains
-native, while the inventory records the PCK role and exact pack bounds.
+content SHA-256 covers the whole carrier, and the root node's content `format`
+remains native (for example `pe` or `elf`). The PCK role is recorded as
+`manifest.root_format`, the root occurrence's `artifact_format` and the Evidence
+subject format `godot-pck`, with the exact pack bounds in the occurrence's
+`format_metadata`.
 An EOF marker is only a candidate: an invalid size or a pointed-to location
 without a `GDPC` header leaves native classification in place. Once the
 trailer points to a pack header, malformed or unsupported PCK content remains
@@ -140,7 +144,10 @@ are not evidence of absence.
 Encrypted directories retain their header and declared file count with unknown
 entry coverage. Individually encrypted members retain directory metadata with
 unknown content identity; REA does not decrypt them. Sparse bundles likewise
-retain header facts with unknown member coverage. Extraction refuses an
+retain header facts with unknown member coverage. For formats 2–4,
+flagged patch removal records are omitted from the stored-file inventory.
+The reader reports their count and unknown coverage, and keeps the ordinary
+members available. Extraction refuses an
 unreadable directory or encrypted member. This capability does not recover
 keys, decode Godot resources, decompile GDScript bytecode, analyze signals,
 apply patch/removal entries or execute targets.

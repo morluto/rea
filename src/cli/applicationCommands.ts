@@ -1,5 +1,6 @@
 import { registerPlaywrightTraceCommand } from "./playwrightTraceCommand.js";
 import { registerApiContractCommand } from "./apiContractCommand.js";
+import { registerEvtxArchiveCommand } from "./evtxArchiveCommand.js";
 import { registerNtfsJournalCommand } from "./ntfsJournalCommand.js";
 import type { CliInstance } from "./types.js";
 
@@ -10,7 +11,7 @@ import type { JsonValue } from "../domain/jsonValue.js";
 import type { Logger } from "pino";
 import { APPLICATION_TOOL_CONTRACTS } from "../contracts/applicationToolContracts.js";
 import { contractNamed } from "./contractCliDescription.js";
-import { registerContractDocumentCommand } from "./contractCommand.js";
+import { registerContractDocumentCommand } from "./contractDocumentCommand.js";
 import type { EvidenceLookup } from "../application/EvidenceInputResolver.js";
 import type { Evidence } from "../domain/evidence.js";
 import type { Result } from "../domain/result.js";
@@ -35,7 +36,9 @@ const workflowJsonDescription = "Inline workflow JSON or JSON file path";
 export const registerApplicationCommands = (
   cli: CliInstance,
   logger: Logger,
+  environment: Readonly<Record<string, string | undefined>> = process.env,
 ): void => {
+  registerPlaywrightTraceCommand(cli, logger, environment);
   registerEvidenceJsonCommand({
     cli,
     logger,
@@ -86,8 +89,8 @@ export const registerApplicationCommands = (
     },
   });
   registerApiContractCommand(cli, logger);
+  registerEvtxArchiveCommand(cli, logger);
   registerNtfsJournalCommand(cli, logger);
-  registerPlaywrightTraceCommand(cli, logger);
   registerEvidenceJsonCommand({
     cli,
     logger,
@@ -115,7 +118,7 @@ export const registerApplicationCommands = (
       "Project authenticated APK inventory Evidence into an Android application graph",
     workflow: async (input, lookup, signal) => {
       const { projectAndroidApplicationEvidence } =
-        await import("../application/android/AndroidApplicationService.js");
+        await import("../application/InventoryProjectionEvidence.js");
       const result = projectAndroidApplicationEvidence(input, lookup, {
         signal,
       });
@@ -131,7 +134,7 @@ export const registerApplicationCommands = (
       "Project authenticated IPA or macOS app inventory Evidence into an Apple application graph",
     workflow: async (input, lookup, signal) => {
       const { projectAppleApplicationEvidence } =
-        await import("../application/apple/AppleApplicationService.js");
+        await import("../application/InventoryProjectionEvidence.js");
       const result = projectAppleApplicationEvidence(input, lookup, { signal });
       return result.ok ? { ok: true, value: result.value.evidence } : result;
     },
@@ -145,7 +148,7 @@ export const registerApplicationCommands = (
       "Project authenticated HarmonyOS HAP, HSP, or App Pack inventory Evidence into an application graph",
     workflow: async (input, lookup, signal) => {
       const { projectHarmonyApplicationEvidence } =
-        await import("../application/harmony/HarmonyApplicationService.js");
+        await import("../application/InventoryProjectionEvidence.js");
       const result = projectHarmonyApplicationEvidence(input, lookup, {
         signal,
       });

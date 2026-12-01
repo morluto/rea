@@ -1,3 +1,4 @@
+import { appendToMapList } from "./appendToMapList.js";
 import { hasStableNativeSymbol } from "./native/nativeSymbol.js";
 import { canonicalJson } from "./comparisonSemantics.js";
 import {
@@ -512,9 +513,7 @@ const groupStringsByContent = (
   const groups = new Map<string, ReferencedStringFact[]>();
   for (const string of strings) {
     if (string.content === null) continue;
-    const rows = groups.get(string.content);
-    if (rows === undefined) groups.set(string.content, [string]);
-    else rows.push(string);
+    appendToMapList(groups, string.content, string);
   }
   return groups;
 };
@@ -536,9 +535,7 @@ const groupStringsByOffset = (
 ): Map<string | null, ReferencedStringFact[]> => {
   const groups = new Map<string | null, ReferencedStringFact[]>();
   for (const string of strings) {
-    const rows = groups.get(string.source_offset);
-    if (rows === undefined) groups.set(string.source_offset, [string]);
-    else rows.push(string);
+    appendToMapList(groups, string.source_offset, string);
   }
   return groups;
 };
@@ -661,8 +658,8 @@ const compareCfg = (
 ): FunctionDimension => {
   const leftBlocks = left.dossier.basic_blocks;
   const rightBlocks = right.dossier.basic_blocks;
-  const leftGraph = normalizeCfg(leftBlocks);
-  const rightGraph = normalizeCfg(rightBlocks);
+  const leftGraph = normalizeCfg(leftBlocks, left.dossier.procedure.address);
+  const rightGraph = normalizeCfg(rightBlocks, right.dossier.procedure.address);
   if (leftGraph === null || rightGraph === null)
     return unresolvedDimension({
       dimension: "cfg",
@@ -670,7 +667,7 @@ const compareCfg = (
       leftCount: leftBlocks.length,
       rightCount: rightBlocks.length,
       limitations: [
-        "CFG addresses could not be normalized to local block indices.",
+        "CFG addresses and function entry could not be normalized to local block indices.",
       ],
     });
   return compareValues("cfg", leftGraph, rightGraph, context);

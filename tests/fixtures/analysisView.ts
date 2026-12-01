@@ -1,3 +1,4 @@
+import type { AnalysisViewParent } from "../../src/domain/analysisView/analysisViewParent.js";
 import { unknownTarget } from "../../src/domain/targetIdentity.js";
 import type { JsonValue } from "../../src/domain/jsonValue.js";
 import {
@@ -313,9 +314,35 @@ export const environmentManifestCaptureFixture = (
   return capture;
 };
 
+/** The Grafana-shaped capture with every recorded URL moved to a loopback origin. */
+export const loopbackCapture = (): Evidence =>
+  analysisViewCaptureEvidence(
+    JSON.parse(
+      JSON.stringify(environmentManifestCaptureFixture()).replaceAll(
+        /https?:\/\/grafana\.example/gu,
+        "http://127.0.0.1:3000",
+      ),
+    ) as ReturnType<typeof environmentManifestCaptureFixture>,
+  );
+
 /** The same capture with distinct start times, as the environment-state view orders it. */
 export const environmentStateCaptureFixture = () =>
   environmentManifestCaptureFixture(environmentStateHar().log.entries);
+
+/** Parent facts passed to a view of captured traffic. */
+export const captureParent = (
+  evidence: Evidence = analysisViewCaptureEvidence(
+    environmentStateCaptureFixture(),
+  ),
+): AnalysisViewParent => ({
+  predicateType: evidence.predicate_type,
+  evidenceId: evidence.evidence_id,
+  operation: evidence.operation,
+  normalizedResult: evidence.normalized_result,
+  subject: evidence.subject,
+  limitations: [],
+  parameters: evidence.parameters,
+});
 
 /** One synthetic exchange. A string response body is recorded as written. */
 export type TimedCaptureRow = readonly [
