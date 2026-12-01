@@ -335,9 +335,15 @@ points as `u` does; Python's `$` also matches before a final newline, which
 only widens. A client compiling without `u` may still reject one astral
 character where a wildcard, shorthand or negated class must match it (for
 example `^[\S]$`); `PortablePatternProjection` documents this accepted
-limitation. Keep canonical rejection checks separate from the
-intentionally reduced compact advertisement, and probe actual client renderers
-when changing schema representations.
+limitation. Canonical rejection checks stay on the canonical parser, but
+parity between the advertisement and runtime is asserted against the served
+`tools/list` (`tests/fixtures/servedToolCatalog.ts`), never a contract
+registered on a bare SDK server. `servedSchemaParity.test.ts` derives a
+violating value for every constrained field of every contract example, plus a
+seeded property over generated strings, and requires the served schema to
+reject it or the served description to name the rule. Its known gaps are listed
+by root cause, and an entry that stops matching fails the test. Probe actual
+client renderers when changing schema representations.
 
 The grammar rules are not evidence that an engine accepts a pattern.
 `npm run verify:advertised-schemas` lists tools from the built package's stdio

@@ -2340,10 +2340,16 @@ OpenCode client behavior.
 Some function-calling providers reject a request while any single tool's
 `parameters` schema exceeds a literal serialized size cap; Moonshot clients
 such as kimi-cli have reported failures with the full catalog attached
-([#1484](https://github.com/morluto/rea/issues/1484)). REA therefore renders
-every advertised input schema within a 13,312-byte budget, measured to sit below
-Moonshot's observed cap (community measurements: a 13.7 KB schema is accepted
-while a ~15 KB one is rejected). This compact presentation is the only input
+([#1484](https://github.com/morluto/rea/issues/1484)), and Codex compacts any
+input schema above 5,000 serialized bytes, dropping descriptions and nested
+structure first ([#15339](https://github.com/morluto/rea/issues/15339)). REA
+therefore renders every advertised input schema within 5,000 bytes, the smaller
+of those limits (Moonshot's observed cap lies between an accepted 13.7 KB
+schema and a rejected ~15 KB one). A schema that does not fit is advertised in
+reduced form: its root properties, their types and guidance, with the rest
+stated in the description. `update_analysis_settings` lists every setting ID in
+one `enum`; each setting's own bounds are enforced when the call is validated
+and are reported by `inspect_analysis_settings`. This compact presentation is the only input
 advertisement. `REA_MCP_INPUT_SCHEMA_PROFILE` accepts only `compact`; a registration that
 selects `full` fails at startup with a configuration error naming the setting. Remove the setting, or
 set it to `compact`. Compact presentation
@@ -2373,10 +2379,13 @@ never refused by the advertisement:
   literals become one `enum`; other literals keep only their type.
 - `oneOf` becomes `anyOf`, `allOf` members merge into their parent, tuples
   advertise the union of their positions with their length bounds, and
-  exclusive numeric bounds become inclusive (exact for integers).
+  exclusive numeric bounds become inclusive (exact for integers). Merged
+  bounds keep the tighter value and negated-class patterns conjoin into one
+  class; a second pattern that cannot be conjoined is named in guidance.
 - `$schema`, `format`, `default`, `examples`, `title`, `propertyNames`,
   `additionalProperties` schemas, property-count bounds, conditionals and
-  length bounds of 1,999 or more are dropped.
+  length bounds of 1,999 or more are dropped. `multipleOf`, those length
+  bounds and exclusive bounds on non-integers are stated in guidance.
 - A nullable value is advertised in the dialect's one nullable form: `anyOf`
   a typed branch and `{"type": "null"}`, below the root. Type lists such as
   `["integer", "null"]` are outside the dialect (Gemini's legacy schema
@@ -2384,9 +2393,10 @@ never refused by the advertisement:
   the non-null type would refuse a valid call such as `limit: null`.
 
 Guidance never stays inside the compact schema. The root description (input
-groups, Evidence-source guidance, the reduced-form notice) and sentences for
-dropped cross-field constraints (`dependentRequired`, `uniqueItems`, excluded
-values) follow the tool description. Codex strips every description inside a
+groups, Evidence-source guidance, the reduced-form notice, cross-field rules a
+contract states on its root), sentences for dropped constraints
+(`dependentRequired`, `uniqueItems`, excluded values, steps and bounds) and one
+`Defaults:` sentence for root property defaults follow the tool description. Codex strips every description inside a
 schema above 5,000 bytes and Zed drops the root description; neither strips
 the tool description.
 
@@ -2405,9 +2415,13 @@ JSON Schema and appends input guidance to the tool description:
 - Schemas whose projected validation structure exceeds the budget or ten
   levels, or that need a construct the dialect cannot express (an any-value
   field), are advertised in a reduced form: property names,
-  reference-resolved types (including union alternatives), first-level
-  guidance, and the root's required-field constraints, with nested validation
-  detail elided. The registered canonical schema still rejects malformed calls
+  reference-resolved types (including union alternatives), the enum, pattern
+  and bounds of scalar root properties, first-level guidance, and the root's
+  required-field constraints, with nested validation detail elided. When the
+  scalar rules alone would not fit, they are left out before any property
+  name, type or required field. A reduced
+  schema, or one whose fields past ten levels were pruned, also states its
+  smallest canonical example of up to 1,024 bytes in guidance. The registered canonical schema still rejects malformed calls
   before invoking a handler. That rejection can use the MCP SDK's
   input-validation diagnostic; it does not guarantee the application's typed
   input error.
