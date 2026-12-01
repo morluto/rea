@@ -18,6 +18,7 @@ import {
   AnalysisAccessDeniedError,
   AnalysisInputError,
   AnalysisResourceConstraintError,
+  AnalysisTargetFailureError,
   fixedCeilingConstraint,
 } from "../../domain/analysisErrorCore.js";
 import { ArtifactOperationError } from "../../domain/artifactOperationError.js";
@@ -51,6 +52,18 @@ const inputFailure = (message: string, cause?: unknown) =>
     { path: ["path"], reason: "invalid_format", message },
   ]);
 
+/**
+ * The file is TOML but not a Cargo manifest: malformed target bytes, not a
+ * broken request. Calling it an input failure tells callers to inspect the
+ * request contract when the file itself is what must change.
+ */
+const manifestTargetFailure = (path: string, detail: string) =>
+  new AnalysisTargetFailureError(operation, path, {
+    format: "cargo-manifest",
+    kind: "malformed",
+    detail,
+  });
+
 const UTF8 = strictUtf8Decoder("preserve");
 
 /** smol-toml is a dependency of the client-configuration owner, not of a Cargo workflow. */
@@ -82,8 +95,10 @@ const decodeManifest = (
     );
   try {
     return ok(parseToml(text));
-  } catch (cause: unknown) {
-    return err(inputFailure("Manifest is not valid TOML.", cause));
+  } catch {
+    // Bytes that decode to text yet fail TOML syntax describe the file, so the
+    // failure is the target's: repair or replace it, do not edit the request.
+    return err(manifestTargetFailure(path, "Manifest is not valid TOML."));
   }
 };
 

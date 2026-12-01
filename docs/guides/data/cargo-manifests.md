@@ -58,5 +58,8 @@ diagnostic was recorded.
 by a separate 32 MiB allowance, so a manifest large enough to parse can still be
 refused for its representation rather than silently truncated.
 
-The manifest must be UTF-8 TOML; duplicate tables and malformed text are typed
-`invalid_format` input failures, not partial inventories.
+The manifest must be UTF-8 TOML. Bytes that are not TOML text at all (a NUL
+byte, invalid UTF-8) are typed `invalid_format` input failures. A file that is
+TOML text but is not a Cargo manifest (duplicate tables, malformed syntax, no
+`[package]` or `[workspace]`) is a `malformed` target failure that names the
+file to repair or replace; neither yields a partial inventory.

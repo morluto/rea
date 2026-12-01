@@ -1,6 +1,6 @@
 import type { AnalysisError } from "../analysisErrorBase.js";
 import {
-  AnalysisInputError,
+  AnalysisTargetFailureError,
   type AnalysisResourceConstraintError,
   fixedCeilingConstraint,
 } from "../analysisErrorCore.js";
@@ -425,11 +425,17 @@ class CargoInventory {
   }
 }
 
-const rootFailure = (message: string) =>
+/**
+ * A document that parses as TOML but is not a Cargo manifest describes the
+ * file, not the request, so it is reported as a malformed target of that path.
+ */
+const rootFailure = (path: string, message: string) =>
   err(
-    new AnalysisInputError(CARGO_MANIFEST_OPERATION, undefined, [
-      { path: ["path"], reason: "invalid_format", message },
-    ]),
+    new AnalysisTargetFailureError(CARGO_MANIFEST_OPERATION, path, {
+      format: "cargo-manifest",
+      kind: "malformed",
+      detail: message,
+    }),
   );
 
 /**
@@ -446,19 +452,29 @@ export const parseCargoManifest = (
 ): Result<CargoManifest, AnalysisError> => {
   const table = record(document);
   if (table === undefined)
-    return rootFailure("Expected a TOML document at the root of the manifest.");
+    return rootFailure(
+      artifact.path,
+      "Expected a TOML document at the root of the manifest.",
+    );
 
   const inventory = new CargoInventory(artifact);
   const workspace = record(table.workspace);
   const packageTable = record(table.package);
 
   if (table.workspace !== undefined && workspace === undefined)
-    return rootFailure("[workspace] is present but is not a table.");
+    return rootFailure(
+      artifact.path,
+      "[workspace] is present but is not a table.",
+    );
   if (table.package !== undefined && packageTable === undefined)
-    return rootFailure("[package] is present but is not a table.");
+    return rootFailure(
+      artifact.path,
+      "[package] is present but is not a table.",
+    );
 
   if (packageTable === undefined && workspace === undefined)
     return rootFailure(
+      artifact.path,
       "Manifest declares neither a [package] nor a [workspace] table.",
     );
 
@@ -560,7 +576,10 @@ export const parseCargoManifest = (
   if (packageTable !== undefined) {
     const name = packageTable.name;
     if (typeof name !== "string")
-      return rootFailure("[package].name is absent or is not a string.");
+      return rootFailure(
+        artifact.path,
+        "[package].name is absent or is not a string.",
+      );
     // `version.workspace = true` and siblings inherit from a parent manifest that
     // this parser deliberately does not read; carry the intent instead of null.
     const inheritedSetting = (value: unknown): "inherited" | string | null => {

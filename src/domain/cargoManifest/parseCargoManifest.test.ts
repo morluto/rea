@@ -2,7 +2,10 @@ import { parse as parseToml } from "smol-toml";
 import { describe, expect, it } from "vitest";
 import type { CargoManifest } from "./cargoManifest.js";
 import { parseCargoManifest } from "./parseCargoManifest.js";
-import { AnalysisResourceConstraintError } from "../analysisErrorCore.js";
+import {
+  AnalysisResourceConstraintError,
+  AnalysisTargetFailureError,
+} from "../analysisErrorCore.js";
 import type { AnalysisError } from "../analysisErrorBase.js";
 import type { Result } from "../result.js";
 import { CARGO_MANIFEST_FACT_BYTES } from "./cargoManifest.js";
@@ -485,6 +488,22 @@ exclude = [${excluded.map((e) => `"${e}"`).join(", ")}]
 
   it("rejects a root value that is not a table", () => {
     expect(parseCargoManifest("not a table", artifact).ok).toBe(false);
+  });
+
+  it("names the document's path and a malformed target, not a request error", () => {
+    const result = parse(`[profile.release]\nlto = true\n`);
+    if (result.ok) throw new Error("Expected a refusal");
+    expect(result.error).toBeInstanceOf(AnalysisTargetFailureError);
+    expect(result.error).toMatchObject({
+      operation: "inspect_cargo_manifest",
+      path: artifact.path,
+      failure: {
+        kind: "malformed",
+        format: "cargo-manifest",
+        detail:
+          "Manifest declares neither a [package] nor a [workspace] table.",
+      },
+    });
   });
 });
 

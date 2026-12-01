@@ -138,7 +138,7 @@ cliTest(
 );
 
 cliTest(
-  "reports a malformed Cargo manifest as a typed input failure",
+  "reports a malformed Cargo manifest as a typed target failure",
   async () => {
     const root = await createTestTempDirectory("rea-malformed-cargo-manifest-");
     const path = join(root, "Cargo.toml");
@@ -148,19 +148,19 @@ cliTest(
     });
     const response = await call("inspect_cargo_manifest", { path });
     const failure = parseMcpToolError(response);
-    // A generic I/O error also has a nonempty message; pin the typed shape instead.
+    // The file must change, not the request, so this is a target failure.
     expect(failure.error).toMatchObject({
-      code: "invalid_request",
-      category: "invalid_input",
+      code: "unsupported_target",
+      category: "unsupported_target",
       retryable: false,
       details: {
-        issues: [
-          {
-            path: ["path"],
-            reason: "invalid_format",
-          },
-        ],
+        failure_kind: "malformed",
+        format: "cargo-manifest",
       },
+    });
+    expect(failure.error.details?.partial_observation).toMatchObject({
+      kind: "file-snapshot-hash",
+      path,
     });
   },
 );
