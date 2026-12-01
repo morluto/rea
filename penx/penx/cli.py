@@ -19,7 +19,7 @@ from .tools import store
 
 EXIT_OK, EXIT_FINDINGS, EXIT_LOAD, EXIT_NOT_IMPLEMENTED = 0, 1, 2, 3
 MESSAGE_WIDTH = 200
-PLANNED = {"serve": "M3", "fixture": "M3"}
+PLANNED = {"fixture": "M3"}
 
 
 def _short(text: str, width: int = MESSAGE_WIDTH) -> str:
@@ -430,6 +430,24 @@ def cmd_compare(a) -> int:
     return EXIT_OK
 
 
+def cmd_serve(a) -> int:
+    from .serve import serve  # noqa: PLC0415
+    from .tools.execute import Runtime, Session  # noqa: PLC0415
+
+    try:
+        session = Session(a.file, Runtime(a.browser, a.timeout))
+    except PenLoadError as exc:
+        _load_error(a.file, exc, False)
+        return EXIT_LOAD
+    for n in session.load_notes:
+        sys.stderr.write(f"{a.file}: {n.code}: {n.message}\n")
+    if session.recovery is not None:
+        sys.stderr.write(f"{a.file}: Pen has a newer unsaved recovery backup ({session.recovery.backup}); penx serves "
+                         "the file itself\n")
+    sys.stderr.write(f"penx serve: {session.uri} (MCP on stdio)\n")
+    return serve(session)
+
+
 def _render_options(p: argparse.ArgumentParser) -> None:
     p.add_argument("--page", help="page index, id or name (default: the first page)")
     p.add_argument("--node", metavar="ID", help="render only this node")
@@ -519,6 +537,12 @@ def build_parser() -> argparse.ArgumentParser:
                    help="exit 1 when the structure match is below this ratio (0..1)")
     _render_options(c)
     c.set_defaults(func=cmd_compare)
+
+    sv = sub.add_parser("serve", help="MCP server on stdio with Pen's execute/save/get_app_state for one document")
+    sv.add_argument("file")
+    sv.add_argument("--browser", help="Chromium/Chrome/Edge executable for execute's JavaScript runtime")
+    sv.add_argument("--timeout", type=float, default=10.0, help="seconds an execute snippet may run (default %(default)g)")
+    sv.set_defaults(func=cmd_serve)
 
     for name, stage in PLANNED.items():
         s = sub.add_parser(name, help=f"(planned for {stage})")

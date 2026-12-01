@@ -1,0 +1,429 @@
+"""Pen's MCP `execute`, `save` and `get_app_state` on one open .pen document, without Pen.
+
+Contract: the tool schemas Pen's MCP server lists (results/live/default-tools-list.json, copied into
+`mcp-tools.json`) and the behaviour of Pen 2.0.0's headless executor
+(`node_modules/@ha/headless/dist/preview-process.mjs` in extracted-snapshot.zip):
+- input checks of `eVe` and edit patching of `resolveEditTarget` (exact, then `\\n` escaped/unescaped),
+  failed snippets kept by `editId`;
+- the success text of `createResponse` ("OK", global-variable note, replaced ids, "## Created nodes by
+  name", "## Print output", screenshots) and the failure text of `createFailureResponse`;
+- a failed call keeps nothing: neither document changes nor new globals;
+- `save` answers "Saved the document." (also when there is nothing to save);
+- `get_app_state` follows `hVe` for an open canvas, without the browser sidebar (penx has none).
+
+The snippet runs in a Worker of a Playwright Chromium page (sandbox.js); the document state, saving,
+validation, screenshots and exports stay in Python. Pen interrupts a snippet after 2 s of QuickJS time;
+penx stops the Worker after `timeout` seconds of wall time (unverified equivalence). Validation warnings
+come from penx's checks, not Pen's validator, whose text is not reproduced.
+"""
+from __future__ import annotations
+
+import base64
+import json
+import random
+import string
+import tempfile
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from .. import check
+from ..penio import PenLoadError, load, parse_bytes, serialize, write_document
+from .store import file_uri, pending_recovery
+
+HERE = Path(__file__).resolve().parent
+SANDBOX = HERE / "sandbox.js"
+TOOLS = json.loads((HERE / "mcp-tools.json").read_text(encoding="utf-8"))
+CSP = "default-src 'none'; script-src 'unsafe-eval' blob:; worker-src blob:"
+PAGE = f'<!doctype html><meta http-equiv="Content-Security-Policy" content="{CSP}"><title>penx execute</title>'
+ROOT_ALIASES = ("document", "root", "#document", "#root")
+
+
+class ToolError(Exception):
+    """A tool call Pen would reject (`success: false`, `error`)."""
+
+
+@dataclass
+class ToolResult:
+    text: str
+    images: list[bytes] = field(default_factory=list)
+    is_error: bool = False
+
+
+def _short_id() -> str:
+    return "".join(random.choice(string.ascii_letters + string.digits) for _ in range(5))
+
+
+class Runtime:
+    """One Chromium page with the sandbox Worker. Started on first use; globals live in the Worker."""
+
+    def __init__(self, browser: str | None = None, timeout: float = 10.0):
+        self.browser_path = browser
+        self.timeout = timeout
+        self._pw = self._browser = self._ctx = self._page = None
+
+    def _start(self):
+        from ..render.png import _launch, _playwright  # noqa: PLC0415 - Playwright is optional for penx
+
+        self._pw = _playwright()().start()
+        self._browser, _ = _launch(self._pw, self.browser_path)
+        self._ctx = self._browser.new_context(service_workers="block")
+        self._ctx.route("**/*", lambda r, _req=None: r.continue_() if r.request.url.startswith(("file:", "data:", "blob:"))
+                        else r.abort())
+        self._page = self._ctx.new_page()
+        self._page.set_content(PAGE)
+        self._spawn()
+
+    def _spawn(self):
+        self._page.evaluate("""src => {
+            if (window.__penxWorker) window.__penxWorker.terminate();
+            window.__penxWorker = new Worker(URL.createObjectURL(new Blob([src], {type: "text/javascript"})));
+        }""", SANDBOX.read_text(encoding="utf-8"))
+
+    def run(self, doc: dict, source: str) -> dict:
+        if self._page is None:
+            self._start()
+        nonce = _short_id() + _short_id()
+        result = self._page.evaluate("""({doc, source, nonce, timeout}) => new Promise(resolve => {
+            const w = window.__penxWorker;
+            const done = v => { clearTimeout(t); w.removeEventListener("message", h); w.removeEventListener("error", e); resolve(v); };
+            const h = ev => { if (ev.data && ev.data.nonce === nonce) done(ev.data); };
+            const e = ev => { ev.preventDefault(); done({crashed: String(ev.message || ev)}); };
+            const t = setTimeout(() => done({timeout: true}), timeout);
+            w.addEventListener("message", h);
+            w.addEventListener("error", e);
+            w.postMessage({nonce, doc, source});
+        })""", {"doc": doc, "source": source, "nonce": nonce, "timeout": int(self.timeout * 1000)})
+        if result.get("timeout") or result.get("crashed"):
+            self._spawn()
+            why = (f"the snippet ran longer than {self.timeout:g} s and was stopped" if result.get("timeout")
+                   else f"the runtime crashed ({result['crashed']})")
+            return {"ok": False, "errors": [f"penx: {why}; global variables from earlier calls were lost"],
+                    "globals": {}}
+        return result
+
+    def screenshot(self, html_path: Path, out: Path, scale: float = 1.0) -> bytes:
+        if self._browser is None:
+            self._start()
+        ctx = self._browser.new_context(viewport={"width": 1280, "height": 900}, device_scale_factor=scale,
+                                        service_workers="block")
+        ctx.route("**/*", lambda r, _req=None: r.continue_() if r.request.url.startswith(("file:", "data:", "blob:"))
+                  else r.abort())
+        try:
+            page = ctx.new_page()
+            page.goto(html_path.resolve().as_uri(), wait_until="load")
+            page.evaluate("document.fonts ? document.fonts.ready.then(() => true) : true")
+            return page.locator(".penx-canvas").screenshot(path=str(out))
+        finally:
+            ctx.close()
+
+    def close(self):
+        for closer in (self._browser, self._pw):
+            if closer is not None:
+                try:
+                    closer.close() if closer is self._browser else closer.stop()
+                except Exception:  # noqa: BLE001 - best effort at shutdown
+                    pass
+        self._pw = self._browser = self._ctx = self._page = None
+
+
+def _issue_key(i) -> tuple:
+    return (i.code, i.node_id or "", i.message)
+
+
+class Session:
+    """The document `penx serve` has open: Pen's canvas editor for one file."""
+
+    def __init__(self, path: str | Path, runtime: Runtime | None = None):
+        self.path = Path(path).resolve()
+        ld = load(self.path)
+        self.load_notes = [i for i in ld.issues if i.severity != "info"]
+        self.doc = json.loads(serialize(ld.doc))
+        self.uri = file_uri(self.path)
+        self.dirty = False
+        self.recovery = pending_recovery(self.path)
+        self.runtime = runtime or Runtime()
+        self.failed_sources: dict[str, str] = {}
+        self._known = {_issue_key(i) for i in self._issues(self.doc)}
+
+    @staticmethod
+    def _issues(doc) -> list:
+        return [i for i in check.run(parse_bytes(serialize(doc)))[0] if i.severity in ("error", "warning")]
+
+    def _check_uri(self, args: dict) -> None:
+        uri = args.get("uri")
+        if not isinstance(uri, str) or not uri:
+            raise ToolError("`uri` is required: the URI of the .pen document (for example file:///path/to/design.pen).")
+        if uri != self.uri and Path(_uri_path(uri)).resolve() != self.path:
+            raise ToolError(f"penx serve has {self.uri} open, not {uri}.")  # unverified: Pen's text differs
+
+    # ---- get_app_state -------------------------------------------------------------------------------
+    def app_state(self) -> str:
+        pages = [p for p in self.doc.get("children", []) if isinstance(p, dict) and p.get("type") == "page"]
+        active = pages[0] if pages else None  # Pen opens a file on its first page
+        page_text = ", ".join(f"`{p.get('id')}`" + (f": {p['name']}" if p.get("name") else "")
+                              + (" [active]" if p is active else "") for p in pages)
+        top = active.get("children", []) if active else []
+        if not top:
+            top_text = "The page is empty (no top-level nodes)"
+        else:
+            # unverified: penx has no viewport, so every node is reported as visible
+            rows = [f"`{n.get('id')}` ({n.get('type')}): {n.get('name') or n.get('id')} [user visible]" for n in top[:10]]
+            if len(top) > 10:
+                rows.append(f"... +{len(top) - 10} others")
+            top_text = ", ".join(rows)
+        reusable = sum(1 for n in _walk(self.doc) if n.get("reusable"))
+        return ("# Current App State\n\n\n\n## Canvas Editor\n"
+                f"\n- Currently active canvas editor URI: `{self.uri}`"
+                f"\n- Pages: {page_text}"
+                "\n- Selected nodes on the active page: No nodes are selected"
+                f"\n- Top-level nodes of the active page: {top_text}"
+                f"\n- Reusable components: {reusable}\n\n\n## Account\n- Signed in to pen.dev: no"
+                "\n\n## Capabilities\n- Generate: unavailable. Create images with your own tools instead.")
+
+    # ---- save ------------------------------------------------------------------------------------------
+    def save(self, args: dict) -> ToolResult:
+        self._check_uri(args)
+        if self.dirty:
+            write_document(self.path, serialize(self.doc))
+            self.dirty = False
+        return ToolResult("Saved the document.")
+
+    # ---- execute ---------------------------------------------------------------------------------------
+    def _source(self, args: dict) -> tuple[str | None, str | None]:
+        """(source, editId) per Pen's `eVe` and `resolveEditTarget`; raises ToolError with Pen's messages."""
+        edit_id = (args.get("editId") or "").strip() or None
+        edits = args.get("edits")
+        text = args.get("input") or ""
+        if edits is not None and not isinstance(edits, list):
+            raise ToolError("`edits` must be an array of `{ find, replace }` objects. Send the `edits` that patch the failed snippet, or resend the full corrected snippet in `input`.")
+        if not edits:
+            if edit_id is not None:
+                raise ToolError("`editId` requires `edits`. Send the `edits` that patch the failed snippet, or resend the full corrected snippet in `input` without an `editId`."
+                                if edits is None else
+                                "`edits` must contain at least one edit. Fix the edits and call `execute` again with the same `editId`, or resend the full corrected snippet in `input` without an `editId`.")
+            if not text.strip():
+                raise ToolError("Nothing to execute: `input` is empty and no `edits` were given. Send the JavaScript snippet in `input`, or send `edits` together with the `editId` from a failed call.")
+            return text, None
+        for i, e in enumerate(edits):
+            if not isinstance(e, dict) or not isinstance(e.get("find"), str) or not e["find"] or not isinstance(e.get("replace"), str):
+                raise ToolError(f"edits[{i}] must be an object with a non-empty `find` string and a `replace` string!")
+        if text.strip():
+            raise ToolError("Provide either `input` or `edits`, not both. Use `edits` alone to patch and re-run a failed call.")
+        if edit_id is None:
+            raise ToolError("`editId` is required when using `edits`. Pass the editId printed in the failure message.")
+        src = self.failed_sources.get(edit_id)
+        if src is None:
+            raise ToolError(f"Unknown editId '{edit_id}'. Resend the full corrected snippet in `input`.")
+        variants = (lambda s: s, lambda s: s.replace("\n", "\\n"), lambda s: s.replace("\\n", "\n"))
+        for i, e in enumerate(edits):
+            parts, repl = [src], e["replace"]
+            for v in variants:
+                parts = src.split(v(e["find"]))
+                if len(parts) > 1:
+                    repl = v(e["replace"])
+                    break
+            count = len(parts) - 1
+            shown = json.dumps(e["find"] if len(e["find"]) <= 80 else e["find"][:77] + "...")
+            if count == 0:
+                after = (" after the preceding edits were applied (edits apply in order, each to the result of the "
+                         "previous one)") if i > 0 else ""
+                raise _EditError(f"edits[{i}]: `find` text {shown} was not found in the failed snippet{after}. Fix "
+                                 "the edit, or resend the full corrected snippet in `input`.", edit_id)
+            if count > 1 and e.get("all") is not True:
+                raise _EditError(f"edits[{i}]: `find` text {shown} matches {count} places in the failed snippet. "
+                                 "Extend it to make it unique, or set `all: true` to replace every occurrence.", edit_id)
+            src = repl.join(parts)
+        return src, edit_id
+
+    def execute(self, args: dict) -> ToolResult:
+        self._check_uri(args)
+        try:
+            source, edit_id = self._source(args)
+        except _EditError as exc:
+            tail = (f'- The failed snippet "{exc.edit_id}" was NOT modified. Fix the `edits` so each `find` matches '
+                    "its content exactly and call `execute` again with the same `editId`, or resend the full "
+                    "corrected snippet in `input`.")
+            return ToolResult(_failure([str(exc)], tail), is_error=True)
+        except ToolError as exc:
+            return ToolResult(_failure([str(exc)], "- Resend the full corrected snippet in `input`."), is_error=True)
+        r = self.runtime.run(self.doc, source)
+        if r.get("ok"):
+            try:
+                extra, images = self._after(r)
+            except ToolError as exc:
+                r = {"ok": False, "errors": [str(exc)]}
+        if not r.get("ok"):
+            if edit_id is not None:
+                self.failed_sources[edit_id] = source
+                tail = ("- The edits were applied, but the patched snippet failed with the error above. Fix it with "
+                        "another `edits` call using the same `editId` - `find` texts must match the snippet as "
+                        f'already patched.\n- `editId`: "{edit_id}"')
+            else:
+                new_id = _short_id()
+                while new_id in self.failed_sources:
+                    new_id = _short_id()
+                self.failed_sources[new_id] = source
+                tail = ("- IMPORTANT: Fix this by calling `execute` again with the `edits` parameter instead of "
+                        f'regenerating the whole snippet\n- `editId`: "{new_id}"')
+            return ToolResult(_failure(r.get("errors") or ["unknown error"], tail), is_error=True)
+        if edit_id is not None:
+            self.failed_sources.pop(edit_id, None)
+        self.doc = r["doc"]
+        self.dirty = True
+        return ToolResult(_response(r, extra), images)
+
+    def _after(self, r: dict) -> tuple[str, list[bytes]]:
+        """Validation, screenshots and exports of a successful call (Python side)."""
+        extra = ""
+        warnings = list(r.get("warnings") or [])
+        now = self._issues(r["doc"])
+        fresh = [i for i in now if _issue_key(i) not in self._known]
+        self._known = {_issue_key(i) for i in now}
+        warnings += [f"[{i.severity} {i.code}] {i.path or '/'}: {i.message}" for i in fresh]
+        images: list[bytes] = []
+        shots = r.get("shots") or []
+        exports = r.get("exports") or []
+        if shots or exports:
+            with tempfile.TemporaryDirectory(prefix="penx-execute-") as tmp:
+                for nid in shots:
+                    images.append(self._shot(r["doc"], nid, Path(tmp), 1.0))
+                written = []
+                for x in exports:
+                    written += self._export(r["doc"], x, Path(tmp))
+            if exports:
+                extra += "\n## Exported files\n" + "\n".join(f"- {p}" for p in written) + "\n"
+        if warnings:
+            extra += "\n## Warnings\n" + "\n".join(f"- {w}" for w in warnings) + "\n"
+        return extra, images
+
+    def _render(self, doc: dict, nid: str, fit: str = "none"):
+        from ..render import RenderError, render  # noqa: PLC0415
+
+        is_page = any(isinstance(p, dict) and p.get("id") == nid for p in doc.get("children", []))
+        try:
+            return render(doc, base=self.path.parent, page=nid if is_page else None, node=None if is_page else nid,
+                          fit=fit)
+        except RenderError as exc:
+            raise ToolError(f"Can't render '{nid}': {exc}") from exc
+
+    def _shot(self, doc: dict, nid: str, tmp: Path, scale: float) -> bytes:
+        html = tmp / f"{_safe(nid)}.html"
+        html.write_text(self._render(doc, nid).html, encoding="utf-8")
+        return self.runtime.screenshot(html, tmp / f"{_safe(nid)}.png", scale)
+
+    def _export(self, doc: dict, x: dict, tmp: Path) -> list[str]:
+        out = Path(x["outputPath"])
+        if not out.is_absolute():
+            out = self.path.parent / out  # unverified: Pen's base for relative output paths
+        if x["format"] == "html-css":
+            out.parent.mkdir(parents=True, exist_ok=True)
+            out.write_text(self._render(doc, x["nodeIds"][0]).html, encoding="utf-8")
+            return [str(out.resolve())]
+        out.mkdir(parents=True, exist_ok=True)
+        scale = x["options"].get("scale", 2)
+        paths = []
+        for nid in x["nodeIds"]:
+            png = out / f"{_safe(nid)}.png"
+            html = tmp / f"{_safe(nid)}.html"
+            html.write_text(self._render(doc, nid).html, encoding="utf-8")
+            png.write_bytes(self.runtime.screenshot(html, tmp / f"x-{_safe(nid)}.png", float(scale)))
+            paths.append(str(png.resolve()))
+        return paths
+
+    # ---- MCP dispatch -----------------------------------------------------------------------------------
+    def call(self, name: str, args: dict) -> ToolResult:
+        try:
+            if name == "get_app_state":
+                return ToolResult(self.app_state())
+            if name == "execute":
+                return self.execute(args)
+            if name == "save":
+                return self.save(args)
+        except ToolError as exc:
+            return ToolResult(str(exc), is_error=True)
+        return ToolResult(f"Unknown tool '{name}'", is_error=True)
+
+    def close(self):
+        self.runtime.close()
+
+
+class _EditError(ToolError):
+    def __init__(self, message: str, edit_id: str):
+        super().__init__(message)
+        self.edit_id = edit_id
+
+
+def _failure(errors: list[str], tail: str) -> str:
+    joined = "\n".join(errors)
+    return ("### Failure during operation execution\n\n#### Errors in the input code:\n```\n"
+            f"{joined}\n```\n\n- All operations in this block have been rolled back.\n{tail}")
+
+
+def _response(r: dict, extra: str) -> str:
+    n = "OK\n"
+    globals_ = r.get("globals") or {}
+    if globals_:
+        n += f"\nGlobal variables (e.g. {list(globals_)[-1]}) carry over to subsequent calls!\n"
+    replaced = r.get("replaced") or []
+    if replaced:
+        n += ("\nInvalid `id` properties were replaced with new generated IDs. Use these new ids from now on:\n"
+              + "\n".join(f'- "{a}": "{b}"' for a, b in replaced) + "\n")
+    created = r.get("created") or []
+    if created:
+        by_value = {v: k for k, v in globals_.items() if isinstance(v, str)}
+        counts: dict[str, int] = {}
+        for name, _ in created:
+            counts[name] = counts.get(name, 0) + 1
+        unique, repeated = "", ""
+        for name, nid in created:
+            c = counts.get(name, 0)
+            if c == 1:
+                var = by_value.get(nid)
+                unique += f'"{name}": "{nid}"' + (f" (= {var})" if var else "") + "\n"
+            elif c > 1:
+                repeated += (", " if repeated else "") + f'"{name}" ({c})'
+                counts[name] = 0
+        n += "\n## Created nodes by name\n"
+        if unique:
+            n += ("Ids are strings - quote them when used in code. Entries marked `(= variable)` are also held by "
+                  f"that global variable, usable directly in later calls:\n```\n{unique}```\n")
+        if repeated:
+            n += f"Names used by more than one node, not listed: {repeated}. Find them with a `Get` visitor.\n"
+    printed = r.get("printed") or []
+    if printed:
+        n += "\n## Print output\n" + "  \n".join(printed) + "\n"
+    shots = r.get("shots") or []
+    if shots:
+        n += (f"\nScreenshots taken of nodes: {', '.join(shots)}\n\nAnalyze the attached screenshots that they "
+              "satisfy the requirements. Verify there is no broken, collapsed, or overflowing layout issue.\n")
+    return n + extra
+
+
+def _walk(n):
+    if isinstance(n, dict):
+        yield n
+        for c in n.get("children") or []:
+            yield from _walk(c)
+
+
+def _safe(nid: str) -> str:
+    return "".join(ch if ch.isalnum() or ch in "-_" else "_" for ch in nid)
+
+
+def _uri_path(uri: str) -> str:
+    from urllib.parse import unquote, urlparse  # noqa: PLC0415
+
+    u = urlparse(uri)
+    if u.scheme != "file":
+        return uri
+    p = unquote(u.path)
+    if len(p) > 2 and p[0] == "/" and p[2] == ":":
+        p = p[1:]
+    return p
+
+
+def image_content(png: bytes) -> dict:
+    return {"type": "image", "data": base64.b64encode(png).decode("ascii"), "mimeType": "image/png"}
+
+
+__all__ = ["PenLoadError", "Runtime", "Session", "TOOLS", "ToolResult", "image_content"]

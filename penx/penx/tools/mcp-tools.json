@@ -1,0 +1,109 @@
+{
+ "source": {
+  "file": "results/live/default-tools-list.json",
+  "sha256": "70ea00ed30f066b2c201e8c85597b878498e42a81a3dd11e6b98be845e6911c8",
+  "note": "Pen 2.0.0 MCP tools/list, copied verbatim for these three tools"
+ },
+ "tools": [
+  {
+   "annotations": {
+    "title": "Edit pen.dev design",
+    "readOnlyHint": false,
+    "destructiveHint": true,
+    "idempotentHint": false,
+    "openWorldHint": false
+   },
+   "description": "Use get_app_state if you don't have execute documentation",
+   "inputSchema": {
+    "properties": {
+     "description": {
+      "description": "Shown to the user as the label of this call. Write it first, before `input` or `edits`. A short, specific phrase of 3-8 words starting with an imperative verb that says what this call does to the design, e.g. \"Add pricing section with 3 tiers\", \"Fix header alignment\", \"Generate hero illustration\". No trailing period.",
+      "type": "string"
+     },
+     "editId": {
+      "description": "The id of the failed snippet to patch, as printed in that call's failure message. Send it only together with `edits`, and always use a valid editId that is referencing a failed execute call. Never send it alongside `input`.",
+      "type": "string"
+     },
+     "edits": {
+      "description": "When an execute call fails, ALWAYS retry with this instead of resending the snippet in `input`. Each edit replaces `find` with `replace` in the failed snippet, then the patched snippet re-runs from scratch. Edits apply in order: each `find` must match the snippet as already modified by the preceding edits. Requires `editId`; omit `input` when using it. If the patched snippet fails again, keep fixing it with further `edits` under the same editId - `find` must then match the already-patched snippet.",
+      "items": {
+       "additionalProperties": false,
+       "properties": {
+        "all": {
+         "description": "Replace every occurrence instead of requiring a unique match.",
+         "type": "boolean"
+        },
+        "find": {
+         "description": "Exact text in the failed snippet to replace. Must match exactly once unless `all` is true.",
+         "type": "string"
+        },
+        "replace": {
+         "description": "The replacement text.",
+         "type": "string"
+        }
+       },
+       "required": [
+        "find",
+        "replace"
+       ],
+       "type": "object"
+      },
+      "type": "array"
+     },
+     "input": {
+      "description": "The JavaScript snippet to execute. Required unless `edits` is provided.",
+      "type": "string"
+     },
+     "uri": {
+      "description": "The URI of the .pen document (for example file:///path/to/design.pen).",
+      "type": "string"
+     }
+    },
+    "required": [
+     "uri"
+    ],
+    "type": "object"
+   },
+   "name": "execute"
+  },
+  {
+   "annotations": {
+    "title": "Get pen.dev app state",
+    "readOnlyHint": true,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+   },
+   "description": "Get info about the current state of the pen.dev app., current user selections and other essential information to get started on a task.",
+   "inputSchema": {
+    "properties": {},
+    "required": [],
+    "type": "object"
+   },
+   "name": "get_app_state"
+  },
+  {
+   "annotations": {
+    "title": "Save pen.dev document",
+    "readOnlyHint": false,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+   },
+   "description": "Save the .pen document to disk.",
+   "inputSchema": {
+    "properties": {
+     "uri": {
+      "description": "The URI of the .pen document (for example file:///path/to/design.pen).",
+      "type": "string"
+     }
+    },
+    "required": [
+     "uri"
+    ],
+    "type": "object"
+   },
+   "name": "save"
+  }
+ ]
+}
