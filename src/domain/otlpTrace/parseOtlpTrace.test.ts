@@ -1398,3 +1398,33 @@ it("reports every cycle participant even when traces reuse span IDs", () => {
     cycles.filter((item) => item.message.includes("b".repeat(32))),
   ).toHaveLength(2);
 });
+
+it("distinguishes malformed message values from omitted messages", () => {
+  const attributes = [
+    { key: "x", value: "recorded" },
+    { key: "omitted" },
+    { key: "empty", value: {} },
+  ];
+  const report = parse({
+    resourceSpans: [
+      {
+        resource: false,
+        scopeSpans: [{ scope: [], spans: [span({ attributes })] }],
+      },
+      {
+        resource: { attributes },
+        scopeSpans: [{ spans: [span({ spanId: "2".repeat(16) })] }],
+      },
+      {},
+    ],
+  });
+  expect(
+    report.diagnostics.map((entry) => entry.source_pointer).sort(),
+  ).toEqual([
+    "/resourceSpans/0/resource",
+    "/resourceSpans/0/scopeSpans/0/scope",
+    "/resourceSpans/0/scopeSpans/0/spans/0/attributes/0/value",
+    "/resourceSpans/1/resource/attributes/0/value",
+  ]);
+  expect(report.summary.spans).toBe(2);
+});

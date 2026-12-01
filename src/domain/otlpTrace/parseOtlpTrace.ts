@@ -1,4 +1,3 @@
-import { boundedList } from "../boundedList.js";
 import { isRecord } from "../../kernel/isRecord.js";
 import { digestCanonicalValue } from "../canonicalDigest.js";
 import {
@@ -28,7 +27,7 @@ interface RawCapture {
   readonly lossyNumber?: (holder: object, key: string) => boolean;
   problem?: string;
   /** A recorded value that was kept but could not be fully interpreted. */
-  readonly damaged?: (message: string) => void;
+  readonly damaged?: (message: string, pointer?: string) => void;
 }
 
 /** Preserve a rejected value, or refuse the inventory if Evidence cannot hold it. */
@@ -212,9 +211,7 @@ const statusCode = (value: Json): OtlpSpan["status_code"] => {
   }
 };
 
-type Attribute =
-  | OtlpSpan["attributes"][number]
-  | { key: null; value_kind: "empty"; string_value_raw: JsonValue | null };
+type Attribute = OtlpSpan["attributes"][number];
 
 /** ProtoJSON accepts standard and URL-safe base64, with or without padding. */
 const protoJsonBytesLength = (value: string): number | null => {
@@ -264,9 +261,14 @@ const readAttribute = (
   key: string,
   rawValue: Json,
   capture: RawCapture,
+  pointer: string,
 ): Attribute => {
   const empty = { key } as const;
-  if (!isRecord(rawValue)) return { ...empty, value_kind: "empty" };
+  if (!isRecord(rawValue)) {
+    if (rawValue !== undefined)
+      capture.damaged?.("Attribute value is not an AnyValue object.", pointer);
+    return { ...empty, value_kind: "empty" };
+  }
   const kind = selectedOtlpAnyValue(rawValue);
   const value = kind === undefined ? undefined : rawValue[kind];
   switch (kind) {
@@ -509,8 +511,8 @@ const parseSpan = (
   const capture: RawCapture = {
     pointer,
     ...(lossyNumber === undefined ? {} : { lossyNumber }),
-    damaged: (message) =>
-      problems.push({ code: "invalid-record", pointer, message }),
+    damaged: (message, location = pointer) =>
+      problems.push({ code: "invalid-record", pointer: location, message }),
   };
   // A timestamp the inventory cannot read is kept as recorded so callers can
   // tell a damaged value from an omitted one and still recover the original.
@@ -542,22 +544,19 @@ const parseSpan = (
       });
     else duration = delta.toString();
   }
-  const rawAttributes: readonly Json[] = Array.isArray(record.attributes)
-    ? record.attributes
-    : [];
-  // Apply the allowance before validating: an entry past the limit is proven
-  // omitted and must not validate, retain, or fail the import on its own.
-  const retainedSpan = boundedList(rawAttributes, budget.maxAttributes);
-  const bounded = {
-    items: retainedSpan.items.map((entry): Json | Attribute =>
-      isOtlpAttribute(entry) ? entry : rejectedAttribute(entry, capture),
-    ),
-    omitted: retainedSpan.omitted,
-  };
-  const attributes = spanAttributes(bounded.items, capture);
+  const {
+    attributes,
+    dropped: attributesDropped,
+    rejected,
+  } = readAttributes(
+    record.attributes,
+    budget.maxAttributes,
+    false,
+    capture,
+    `${pointer}/attributes`,
+  );
   if (capture.problem !== undefined)
     return { ok: false, problems: [], fatalProblem: capture.problem };
-  const attributesDropped = bounded.omitted;
   if (attributesDropped > 0)
     problems.push({
       code: "attribute-limit-exceeded",
@@ -582,12 +581,11 @@ const parseSpan = (
     damagedField("links");
   if (attributeCollectionProblem(record.attributes) !== undefined)
     damagedField("attributes");
-  const rejected = bounded.items.filter((entry) => !isOtlpAttribute(entry));
-  if (rejected.length > 0)
+  if (rejected > 0)
     problems.push({
       code: "invalid-record",
       pointer: `${pointer}/attributes`,
-      message: `Span ${spanId} at ${pointer} records ${String(rejected.length)} attribute ${rejected.length === 1 ? "entry" : "entries"} that carry no string key; each is retained with its source value.`,
+      message: `Span ${spanId} at ${pointer} records ${String(rejected)} attribute ${rejected === 1 ? "entry" : "entries"} that carry no string key; each is retained with its source value.`,
     });
   const dropCount = (field: string) =>
     readDropCount(record[field], lossyNumber?.(record, field) === true, () =>
@@ -639,20 +637,6 @@ const parseSpan = (
   return { ok: true, span, problems, attributesDropped };
 };
 
-const spanAttributes = (
-  entries: readonly (Json | Attribute)[],
-  capture: RawCapture,
-): Attribute[] => {
-  const parsed: Attribute[] = [];
-  for (const entry of entries) {
-    if (isOtlpAttribute(entry))
-      parsed.push(readAttribute(entry.key, entry.value, capture));
-    else if (isRecord(entry) && "value_kind" in entry)
-      parsed.push(entry as Attribute);
-  }
-  return parsed;
-};
-
 const stringServiceName = (entry: Json): string | undefined => {
   if (!isRecord(entry) || entry.key !== "service.name") return undefined;
   const value = entry.value;
@@ -661,55 +645,76 @@ const stringServiceName = (entry: Json): string | undefined => {
     : undefined;
 };
 
-/**
- * The service.name entry whose string value the resource reports as
- * `service_name`. Both the derived field and the retained attribute list take
- * their answer from here, so exactly one entry moves from the list to the
- * field and any other service.name stays visible as evidence.
- */
-export const selectedOtlpServiceNameIndex = (
-  attributes: readonly unknown[],
-): number =>
-  attributes.findIndex((entry) => stringServiceName(entry) !== undefined);
-
-const resourceServiceName = (resource: Json): string | null => {
-  if (!isRecord(resource) || !Array.isArray(resource.attributes)) return null;
-  return (
-    stringServiceName(
-      resource.attributes[selectedOtlpServiceNameIndex(resource.attributes)],
-    ) ?? null
+/** The raw prefix the inventory reads. A resource's first string service.name
+ * is projected separately and does not consume an attribute slot. */
+export const otlpAttributeSelection = (
+  entries: readonly unknown[],
+  maximum: number,
+  resource: boolean,
+) => {
+  const serviceIndex = resource
+    ? entries.findIndex((entry) => stringServiceName(entry) !== undefined)
+    : -1;
+  const end = Math.min(
+    entries.length,
+    maximum + (serviceIndex >= 0 && serviceIndex < maximum ? 1 : 0),
   );
+  return { end, serviceIndex };
 };
 
-/** Retain one bounded set of attributes for each inventoried resource. */
-const resourceAttributes = (
-  resource: Json,
+const readAttributes = (
+  raw: unknown,
+  maximum: number,
+  resource: boolean,
   capture: RawCapture,
-  maxAttributes: number,
-): { attributes: Attribute[]; dropped: number; rejected: number } => {
-  if (!isRecord(resource) || !Array.isArray(resource.attributes))
-    return { attributes: [], dropped: 0, rejected: 0 };
-  // Only the selected entry is repeated by `service_name`. The rest stay here:
-  // a non-string service.name is evidence the derived field cannot hold, and a
-  // second string one is a value the name the field reports does not carry.
-  const selectedIndex = selectedOtlpServiceNameIndex(resource.attributes);
-  const candidates = resource.attributes.filter(
-    (_, index) => index !== selectedIndex,
+  pointer: string,
+) => {
+  const entries: readonly unknown[] = Array.isArray(raw) ? raw : [];
+  const { end, serviceIndex } = otlpAttributeSelection(
+    entries,
+    maximum,
+    resource,
   );
-  // Apply the allowance before validating: an entry past the limit is proven
-  // omitted and must not validate, retain, or fail the import on its own.
-  const retainedResource = boundedList(candidates, maxAttributes);
-  const bounded = {
-    items: retainedResource.items.map((entry): Json | Attribute =>
-      isOtlpAttribute(entry) ? entry : rejectedAttribute(entry, capture),
-    ),
-    omitted: retainedResource.omitted,
-  };
+  const attributes: Attribute[] = [];
+  let rejected = 0;
+  for (let index = 0; index < end; index++) {
+    if (index === serviceIndex) continue;
+    const entry = entries[index];
+    if (isOtlpAttribute(entry))
+      attributes.push(
+        readAttribute(
+          entry.key,
+          entry.value,
+          capture,
+          `${pointer}/${index}/value`,
+        ),
+      );
+    else {
+      attributes.push(rejectedAttribute(entry, capture));
+      rejected++;
+    }
+  }
   return {
-    attributes: spanAttributes(bounded.items, capture),
-    dropped: bounded.omitted,
-    rejected: bounded.items.filter((entry) => !isOtlpAttribute(entry)).length,
+    attributes,
+    rejected,
+    dropped: entries.length - attributes.length - (serviceIndex >= 0 ? 1 : 0),
+    serviceName: stringServiceName(entries[serviceIndex]) ?? null,
   };
+};
+
+const optionalMessage = (
+  value: unknown,
+  pointer: string,
+  problems: ProblemCollector,
+) => {
+  if (isRecord(value)) return value;
+  if (value !== undefined)
+    problems.add(() => ({
+      code: "invalid-record",
+      pointer,
+      message: `Expected an OTLP message object at ${pointer}.`,
+    }));
+  return undefined;
 };
 
 /** Retain a bounded prefix before constructing diagnostic messages and hashes. */
@@ -767,14 +772,19 @@ const walkResourceSpans = (
       continue;
     }
     let resourceRef: number | undefined;
-    const serviceName = resourceServiceName(resourceSpans.resource);
+    const resourcePointer = `/resourceSpans/${resourceIndex}/resource`;
+    const resource = optionalMessage(
+      resourceSpans.resource,
+      resourcePointer,
+      problems,
+    );
     const capture: RawCapture = {
       pointer: `/resourceSpans/${resourceIndex}/resource/attributes`,
       ...(lossyNumber === undefined ? {} : { lossyNumber }),
-      damaged: (message) =>
+      damaged: (message, pointer = `${resourcePointer}/attributes`) =>
         problems.add(() => ({
           code: "invalid-record",
-          pointer: `/resourceSpans/${resourceIndex}/resource/attributes`,
+          pointer,
           message,
         })),
     };
@@ -782,17 +792,17 @@ const walkResourceSpans = (
       attributes: resourceFacts,
       dropped: resourceDropped,
       rejected: resourceRejected,
-    } = resourceAttributes(
-      resourceSpans.resource,
-      capture,
+      serviceName,
+    } = readAttributes(
+      resource?.attributes,
       budget.maxAttributes,
+      true,
+      capture,
+      `${resourcePointer}/attributes`,
     );
     if (capture.problem !== undefined)
       return { walked, unsupported: false, problem: capture.problem };
     if (resourceDropped > 0) walked.resourceAttributesTruncated = true;
-    const resource = isRecord(resourceSpans.resource)
-      ? resourceSpans.resource
-      : undefined;
     if (
       resource !== undefined &&
       attributeCollectionProblem(resource.attributes) !== undefined
@@ -841,9 +851,11 @@ const walkResourceSpans = (
         }));
         continue;
       }
-      const scopeRecord = isRecord(scopeSpans.scope)
-        ? scopeSpans.scope
-        : undefined;
+      const scopeRecord = optionalMessage(
+        scopeSpans.scope,
+        `/resourceSpans/${resourceIndex}/scopeSpans/${scopeIndex}/scope`,
+        problems,
+      );
       // A value recorded as something other than a string is still evidence the
       // export carried it: null alone would read as an omitted name.
       const scopeCapture: RawCapture = {

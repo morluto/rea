@@ -4,7 +4,7 @@ import {
   isOtlpAttribute,
   readOtlpSpanIds,
   selectedOtlpAnyValue,
-  selectedOtlpServiceNameIndex,
+  otlpAttributeSelection,
 } from "../../domain/otlpTrace/parseOtlpTrace.js";
 
 /** Bound retained source-coordinate metadata independently of input byte size. */
@@ -220,11 +220,14 @@ export const scanOtlpNumbers = (
       position++;
       whitespace();
       let index = 0;
-      let retained = 0;
-      const serviceNameIndex =
-        plan.attributes === "resource"
-          ? selectedOtlpServiceNameIndex(node)
-          : -1;
+      const attributeSelection =
+        plan.attributes === undefined
+          ? undefined
+          : otlpAttributeSelection(
+              node,
+              limits.max_attributes,
+              plan.attributes === "resource",
+            );
       while (text[position] !== "]") {
         const item = node[index];
         let selected = true;
@@ -234,12 +237,11 @@ export const scanOtlpNumbers = (
             record(item) &&
             readOtlpSpanIds(item) !== undefined;
           if (selected) selectedSpans++;
-        } else if (plan.attributes !== undefined) {
+        } else if (attributeSelection !== undefined) {
           selected =
-            plan.attributes === "span"
-              ? isOtlpAttribute(item)
-              : index !== serviceNameIndex;
-          if (selected) selected = ++retained <= limits.max_attributes;
+            index < attributeSelection.end &&
+            index !== attributeSelection.serviceIndex &&
+            isOtlpAttribute(item);
         }
         if (selected) visit(plan.item, item);
         else skip();
