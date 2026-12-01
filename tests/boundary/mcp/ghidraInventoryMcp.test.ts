@@ -2,6 +2,7 @@ import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { expect, it } from "vitest";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { DEFAULT_AGENT_RESULT_BUDGET_BYTES } from "../../../src/domain/analysisResourceLimits.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { nativeAotPeFixture } from "../../fixtures/nativeaotPe.js";
 import { jsonValueSchema } from "../../../src/domain/jsonValue.js";
@@ -677,6 +678,11 @@ it("pages read_bytes at the agent result budget and continues from next_cursor",
     expect(
       (firstEvidence.normalized_result as { bytes_hex: string }).bytes_hex,
     ).toHaveLength(8192 * 2);
+    // The whole delivered page, envelope included, must fit the budget the
+    // paging exists to respect — not just the hex payload.
+    expect(JSON.stringify(firstEvidence).length).toBeLessThan(
+      DEFAULT_AGENT_RESULT_BUDGET_BYTES,
+    );
     const second = await harness.mcp.callTool({
       name: "read_bytes",
       arguments: { address: "0x402000", length: 1808 },
