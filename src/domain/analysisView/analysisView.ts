@@ -27,6 +27,7 @@ import { projectApkSignatureView } from "./apkSignatureView.js";
 import { byteEntropySchema } from "../native/byteEntropy.js";
 import { projectErlangBeamView } from "./erlangBeamView.js";
 import { projectPythonPycView } from "./pythonPycView.js";
+import { projectSqliteDatabaseView } from "./sqliteDatabaseView.js";
 import { projectDebPackageView } from "./debPackageView.js";
 import { projectNugetNupkgView } from "./nugetNupkgView.js";
 import { projectVsixPackageView } from "./vsixPackageView.js";
@@ -224,6 +225,7 @@ const retainedViewProjectors = new Map<string, RetainedViewProjector>([
   retain("inspect_native_load_image", projectNativeLoadImageView),
   retain("inspect_python_pyc", projectPythonPycView),
   retain("inspect_deb_package", projectDebPackageView),
+  retain("inspect_sqlite_database", projectSqliteDatabaseView),
   retain("inspect_nuget_nupkg", projectNugetNupkgView),
   retain("inspect_vsix_package", projectVsixPackageView),
   retain("inspect_oci_image_layout", projectOciImageLayoutView),

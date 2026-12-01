@@ -312,7 +312,7 @@ export const OFFLINE_INSPECTION_TOOL_BINDINGS = {
   sqliteDatabase: ((service) => ({
     inspect_sqlite_database: {
       admission: "application",
-      run: (input, options) => service.inspect(input, options),
+      summary: (input, options) => service.inspect(input, options),
     },
   })) satisfies Bind<SqliteDatabaseService>,
   mavenGradleMetadata: ((service) => ({

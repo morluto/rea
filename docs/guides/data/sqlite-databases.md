@@ -197,10 +197,17 @@ unavailable. It does not assume an inaccessible sidecar is absent. Use the
 application's supported consistent offline export or copy workflow to place
 the complete known file set at a shorter path.
 
-MCP also applies its configured response budget to the complete Evidence
-envelope. If delivery exceeds that budget, it reports a transport constraint
-with guidance for exporting retained Evidence, requesting a matching larger
-client/server response budget or using complete CLI JSON output.
+With `detail` omitted, MCP returns complete Evidence when it fits the agent
+result budget. A larger result returns a compact summary with database and WAL
+identities, schema counts, and the selected row window. Read the original result
+through `inspect_analysis_view` with `kind: "evidence-json"` and the summary's
+`parent_evidence_id`, or export the retained Evidence. SQLite row offsets are
+for selecting new database rows, while Evidence JSON offsets page the retained
+result without reopening the database.
+
+Use `detail: "complete"` or CLI `--detail complete` to request complete inline
+Evidence. MCP's separate response budget still applies to that request. For
+large CLI results, use `--evidence-output` to save the complete Evidence.
 
 A cancellation received after the worker has completed does not erase the
 completed observation. If subsequent private-root cleanup fails, the error

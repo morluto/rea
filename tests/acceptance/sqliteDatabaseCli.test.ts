@@ -1183,6 +1183,7 @@ cliTest.runIf(SQLITE_NATIVE_LIMITS_AVAILABLE)(
       table: "records",
       columns,
       row_limit: 1,
+      detail: "complete",
     };
     // Admit this fixture's array elements and root members so the test still
     // reaches SQLite's own capacity boundary rather than transport admission.
