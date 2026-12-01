@@ -29,7 +29,10 @@ import { z } from "zod";
 import { analysisViewSourceSchema } from "../domain/analysisView/analysisViewRequest.js";
 import type { PacketCaptureService } from "../application/captures/PacketCaptureService.js";
 import type { FirmwareAnalysisService } from "../application/firmware/FirmwareAnalysisService.js";
-import { recordEvidenceSources } from "../application/investigation/recordEvidenceSources.js";
+import {
+  recordEvidenceSources,
+  retainAnalysisResultSources,
+} from "../application/investigation/recordEvidenceSources.js";
 import type { JavaScriptRecoveryService } from "../application/javascript/JavaScriptRecoveryService.js";
 import type { SignalRecordingService } from "../application/signals/SignalRecordingService.js";
 import { OFFLINE_INSPECTION_TOOL_BINDINGS } from "./offlineInspectionToolBindings.js";
@@ -95,7 +98,7 @@ import { matchNativeFunctions } from "../application/native/NativeFunctionMatchi
 import type { NativeMatchingAllowance } from "../config/nativeMatchingAllowance.js";
 import type { ConfigurationError } from "../domain/configurationErrors.js";
 import type { WebRuntimeService } from "../application/WebRuntimeService.js";
-import { exportWebScriptsValidated } from "../application/WebScriptExportService.js";
+import { exportWebScripts } from "../application/WebScriptExportService.js";
 import type { ArtifactResourceScope } from "../resources/index.js";
 import { DetailedFailure, ReducibleValue } from "./contractToolHandler.js";
 import type { DesktopBuildToolComputers } from "./desktopBuildDelivery.js";
@@ -449,11 +452,21 @@ const SERVICE_TOOL_BINDINGS = {
       run: (input, options) => service.inspect(input, options),
     },
   })) satisfies Bind<WebRuntimeService>,
-  webScripts: ((resources) => ({
+  webScripts: ((resources, retention) => ({
     export_web_scripts: {
       admission: "sdk",
-      run: (input, options) =>
-        exportWebScriptsValidated(input, resources, options),
+      run: async (rawInput, options) =>
+        retainAnalysisResultSources(
+          "export_web_scripts",
+          retention.recordEvidence,
+          await exportWebScripts(
+            rawInput,
+            resources,
+            options,
+            retention.evidenceById,
+          ),
+          { sourceOwner: "caller" },
+        ),
     },
   })) satisfies Bind<ArtifactResourceScope>,
   javascriptRecovery: ((service) => ({
