@@ -34,7 +34,20 @@ it("requires resource-root provenance when executable identity is unknown", () =
     }),
   ).toThrow(
     expect.objectContaining({
-      issues: [expect.objectContaining({ path: [], code: "invalid_union" })],
+      issues: [
+        expect.objectContaining({
+          path: [],
+          code: "invalid_union",
+          errors: expect.arrayContaining([
+            [
+              expect.objectContaining({
+                path: ["resource_root"],
+                code: "invalid_type",
+              }),
+            ],
+          ]),
+        }),
+      ],
     }),
   );
 });

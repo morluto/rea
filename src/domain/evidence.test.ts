@@ -48,6 +48,19 @@ const issueAt = (path: readonly (string | number)[], code: string) =>
   expect.objectContaining({
     issues: [expect.objectContaining({ path, code })],
   });
+/** Matches a root union refusal with one branch failing only at this path and code. */
+const unionBranchAt = (path: readonly (string | number)[], code: string) =>
+  expect.objectContaining({
+    issues: [
+      expect.objectContaining({
+        path: [],
+        code: "invalid_union",
+        errors: expect.arrayContaining([
+          [expect.objectContaining({ path, code })],
+        ]),
+      }),
+    ],
+  });
 
 describe("subject target identity", () => {
   const raw = (entryPoint: string): BinaryTarget => ({
@@ -200,7 +213,7 @@ it.each(RAW_ONLY_ARCHITECTURES)(
         parameters: {},
         result: null,
       }),
-    ).toThrow(issueAt([], "invalid_union"));
+    ).toThrow(unionBranchAt(["identity", "architecture"], "invalid_value"));
   },
 );
 
@@ -236,7 +249,7 @@ it("keeps 6502 confined to explicit raw Evidence subjects alongside iNES", () =>
         parameters: {},
         result: null,
       }),
-    ).toThrow(issueAt([], "invalid_union"));
+    ).toThrow(unionBranchAt(["identity", "architecture"], "invalid_value"));
   }
 });
 
@@ -1292,7 +1305,7 @@ it("validates a debugger session subject's launch file with the file subject dec
         target: { ...session.target, format: "not-a-format" },
       }),
     "the nested launch file obeys the format-owned declaration",
-  ).toThrow(issueAt([], "invalid_union"));
+  ).toThrow(unionBranchAt(["identity", "target", "format"], "invalid_union"));
   expect(
     evidenceSubject({ ...session, target: unknownTarget("not-observed") })
       .identity,
