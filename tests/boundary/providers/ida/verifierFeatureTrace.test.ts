@@ -110,12 +110,7 @@ describe("the real IDA lane's feature trace assertions", () => {
         procedure,
       ),
     ).toThrow(
-      expect.objectContaining({
-        code: "ERR_ASSERTION",
-        message: expect.stringContaining(
-          "NEGATIVE_REASONS.has(containing.reason)",
-        ),
-      }),
+      "A reference from 0x1004 has no containing procedure and an unknown reason: unknown.",
     );
   });
 
