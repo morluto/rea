@@ -3,6 +3,7 @@ import {
   artifactFilePrimaryFacts,
   ArtifactReaderFailure,
   type ArtifactResourceScope,
+  projectSelectedArtifactFileFailure,
   readStableArtifact,
   projectStableArtifactFailure,
   stableArtifactInputOptions,
@@ -10,7 +11,6 @@ import {
 } from "../../resources/index.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
 import {
-  AnalysisAccessDeniedError,
   AnalysisInputError,
   AnalysisResourceConstraintError,
 } from "../../domain/analysisErrorCore.js";
@@ -20,7 +20,6 @@ import {
   API_CONTRACT_PROVIDER,
 } from "../../domain/apiContract/apiContract.js";
 import { apiContractFileBytesLimit } from "../../domain/apiContract/apiContractQuery.js";
-import { isSelectedRegularFileError } from "../../filesystem/RegularFile.js";
 import { err, ok } from "../../domain/result.js";
 
 interface ContractDocumentInput {
@@ -84,25 +83,21 @@ const readFailure = (
     if (cause.reason === "path")
       return inputFailure(input.path, cause, cause.message, input.parameter);
   }
-  if (cause instanceof Error && "code" in cause) {
-    if (cause.code === "EACCES" || cause.code === "EPERM")
-      return new AnalysisAccessDeniedError(operation, input.path, cause.code, {
-        cause,
-      });
-    if (isSelectedRegularFileError(cause))
-      return inputFailure(
-        input.path,
-        cause,
-        "Selected API document could not be read",
-        input.parameter,
-      );
-  }
-  return new ArtifactOperationError(
-    operation,
-    "io",
-    undefined,
-    "API document read failed.",
-    { cause },
+  return (
+    projectSelectedArtifactFileFailure(
+      cause,
+      operation,
+      input.path,
+      "API document",
+      input.parameter,
+    ) ??
+    new ArtifactOperationError(
+      operation,
+      "io",
+      undefined,
+      "API document read failed.",
+      { cause },
+    )
   );
 };
 

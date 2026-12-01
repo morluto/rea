@@ -113,11 +113,19 @@ export const arInlineName = (bytes: Buffer): Buffer | null => {
 
 type ArNameLookup = Result<Buffer, { readonly kind: "reference" }>;
 
-/** Each admitted table owns its parsed entries, including malformed ones. */
+/**
+ * Each admitted table owns its parsed entries, including malformed ones.
+ * GNU entries end with "/\n". The Microsoft PE/COFF archive format stores
+ * NUL-terminated names instead, so a table whose final byte is NUL uses that
+ * convention for every entry.
+ */
 export class ArNameTable {
   readonly #entries = new Map<number, ArNameLookup>();
+  readonly #separator: number;
 
-  constructor(private readonly table: Buffer) {}
+  constructor(private readonly table: Buffer) {
+    this.#separator = table.at(-1) === 0 ? 0x00 : 0x0a;
+  }
 
   resolve(
     offset: number,
@@ -129,22 +137,29 @@ export class ArNameTable {
   > {
     if (
       offset >= this.table.length ||
-      (offset > 0 && this.table[offset - 1] !== 0x0a)
+      (offset > 0 && this.table[offset - 1] !== this.#separator)
     )
       return err({ kind: "reference" });
     let entry = this.#entries.get(offset);
     if (entry === undefined) {
-      const end = this.table.indexOf(0x0a, offset);
-      entry =
-        end <= offset || this.table[end - 1] !== 0x2f
-          ? err({ kind: "reference" })
-          : ok(this.table.subarray(offset, end - 1));
+      entry = this.#entry(offset);
       this.#entries.set(offset, entry);
     }
     if (!entry.ok) return entry;
     if (entry.value.length > maximum)
       return err({ kind: "limit", required: entry.value.length });
     return entry;
+  }
+
+  #entry(offset: number): ArNameLookup {
+    const end = this.table.indexOf(this.#separator, offset);
+    if (this.#separator === 0x00)
+      return end > offset
+        ? ok(this.table.subarray(offset, end))
+        : err({ kind: "reference" });
+    return end <= offset || this.table[end - 1] !== 0x2f
+      ? err({ kind: "reference" })
+      : ok(this.table.subarray(offset, end - 1));
   }
 }
 

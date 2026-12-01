@@ -1,3 +1,4 @@
+import { viewParentIdentity } from "./viewParentIdentity.js";
 import { exactNames, indexedRow, pageLimit } from "./uefiViewSelection.js";
 import { namedCounts } from "./analysisViewCounts.js";
 import { z } from "zod";
@@ -275,9 +276,7 @@ export const projectUefiExtractionView = (
   const index = extractionIndex(r);
   const subject = evidenceSubjectTarget(parent.subject);
   const shared = {
-    parent_evidence_id: parent.evidenceId,
-    parent_operation: "extract_uefi_firmware" as const,
-    parent_digest: parent.evidenceId.slice(3),
+    ...viewParentIdentity(parent, "extract_uefi_firmware"),
     artifact: {
       path: subject?.path ?? parentArtifactPath(parent),
       sha256: subject?.sha256 ?? null,

@@ -4,6 +4,7 @@ import {
   ArtifactReaderFailure,
   withArtifactRegularFile,
   bindArtifactFileCleanup,
+  withArtifactCleanupFailure,
   artifactFilePrimaryFacts,
   artifactFileCancellationError,
   artifactFileCompletion,
@@ -33,7 +34,6 @@ import {
 } from "../domain/analysisErrorCore.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 import { err, ok, type Result } from "../domain/result.js";
-import { analysisErrorWithCleanupFailure } from "../domain/analysisErrorCleanup.js";
 import { ModelHeaderReader } from "./ModelHeaderReader.js";
 import { GgufHeader } from "./GgufHeader.js";
 import { readSafetensorsHeader } from "./SafetensorsHeader.js";
@@ -105,6 +105,7 @@ export class ModelArtifactProvider implements ModelArtifactPort {
         ),
       );
     } catch (cause) {
+      const providerId = this.identity.id;
       const { cause: primary, origin } = artifactFilePrimaryFacts(cause);
       const capacityError = modelCapacityConstraint(OPERATION, primary);
       const formatError = parseFailureAnalysisError(
@@ -160,7 +161,7 @@ export class ModelArtifactProvider implements ModelArtifactPort {
       else
         error =
           hostDescriptorPressure(OPERATION, primary, { path: input.path }) ??
-          new ProviderAdapterError(this.identity.id, OPERATION, {
+          new ProviderAdapterError(providerId, OPERATION, {
             cause,
             diagnostics: {
               path: input.path,
@@ -171,13 +172,9 @@ export class ModelArtifactProvider implements ModelArtifactPort {
         cause instanceof ArtifactReaderFailure &&
         cause.cleanup !== undefined
       ) {
-        const cleanup = new ProviderCleanupError(
-          this.identity.id,
-          cause.cleanup.resources,
-          { reason: cause.cleanup.reason },
-          { cause, operation: OPERATION },
-        );
-        error = analysisErrorWithCleanupFailure(error, cleanup, OPERATION);
+        error = withArtifactCleanupFailure(cause, error, providerId, OPERATION);
+      } else {
+        bindArtifactFileCleanup(cause, error);
       }
       const completed = artifactFileCompletion(cause);
       if (completed !== undefined) {
@@ -208,7 +205,6 @@ export class ModelArtifactProvider implements ModelArtifactPort {
             ),
           );
       }
-      bindArtifactFileCleanup(cause, error);
       return err(error);
     } finally {
       this.#busy = false;

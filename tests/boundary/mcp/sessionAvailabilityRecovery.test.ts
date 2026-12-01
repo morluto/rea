@@ -23,6 +23,7 @@ import { ProviderCleanupError } from "../../../src/domain/providerCleanupError.j
 import { err, ok, type Result } from "../../../src/domain/result.js";
 import { silentLogger } from "../../../src/logger.js";
 import {
+  noProviderEffects,
   createFixtureProviderIdentity,
   observed,
 } from "../../fixtures/analysisExecution.js";
@@ -347,15 +348,7 @@ const liveCapability = (
     ? { available: true as const, reason: null }
     : { available: false as const, reason: declaredRefusal }),
   cachePolicy: "live",
-  effects: {
-    mutatesArtifact: false,
-    launchesProcess: false,
-    mayShowUi: false,
-    mayAccessNetwork: false,
-    mayWriteFilesystem: false,
-    changesPermissions: false,
-    requiresRoot: false,
-  },
+  effects: noProviderEffects(),
   limitations: [],
 });
 
