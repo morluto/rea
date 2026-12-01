@@ -3,6 +3,8 @@ import { expect, it } from "vitest";
 
 import { inspectAnalysisView } from "../../../src/application/analysisView/AnalysisViewService.js";
 import { publishCliAnalysisEvidence } from "../../../src/cli/analysisEvidenceDelivery.js";
+import { parseCliOutputArguments } from "../../../src/cli/cliOutput.js";
+import { createCliResultOutput } from "../../../src/cli/cliResultOutput.js";
 import { withCliEvidencePublication } from "../../../src/cli/cliEvidencePublication.js";
 import {
   FAILURE_DELIVERY,
@@ -14,6 +16,7 @@ import { analysisErrorProjectionSchema } from "../../../src/domain/analysisError
 import { DEFAULT_AGENT_RESULT_BUDGET_BYTES } from "../../../src/domain/analysisResourceLimits.js";
 import type { JsonValue } from "../../../src/domain/jsonValue.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { captureOutput } from "../../support/cli/capturedOutput.js";
 
 /**
  * A failure far over the default agent budget whose large fact is not
@@ -141,4 +144,35 @@ it.for([
 it("prints the complete failure when the cache keeps nothing", async () => {
   expect(await publish(failure)).toEqual(failure);
   expect(await publish(labelled)).toEqual(labelled);
+});
+
+it("prints a bounded failure's retrieval facts on an interactive terminal", async () => {
+  const root = await createTestTempDirectory("rea-cli-failure-budget-tty-");
+  const bounded = await publish(failure, {
+    directory: join(root, "evidence"),
+    capBytes: 1024 * 1024 * 1024,
+  });
+  const delivery = bounded.details[FAILURE_DELIVERY] as {
+    readonly next: {
+      readonly arguments: { readonly source: { readonly path: string } };
+    };
+  };
+  const { destination, text } = captureOutput(true);
+  const output = createCliResultOutput(
+    parseCliOutputArguments(["extract-artifact"]),
+    destination,
+  );
+  if (output === undefined) throw new Error("Missing CLI result output");
+  expect(
+    await output.write(bounded as unknown as JsonValue, {
+      command: "extract-artifact",
+      duration: "1ms",
+    }),
+  ).toBe(true);
+  // The structured failure is printed whole, not the concise human error,
+  // so the saved record's path and paging call stay visible.
+  const rendered = text();
+  expect(rendered).toContain(`${FAILURE_DELIVERY}:`);
+  expect(rendered).toContain(delivery.next.arguments.source.path);
+  expect(rendered).not.toContain("Error (resource_constraint):");
 });
