@@ -10,7 +10,7 @@ import {
 } from "../webBundleAnalysis.js";
 import { recordedBrowserOriginSchema } from "../browserObservation.js";
 import { selectByteBoundedViewRows } from "./byteBoundedViewRows.js";
-import { filterSet } from "./selectViewRows.js";
+import { filterSet, pickSourceOrderedFields } from "./selectViewRows.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
   assertOwnedView,
@@ -110,18 +110,6 @@ export const webBundleViewItemsSchema = z.union([
 ]);
 
 const readReport = createAnalysisViewResultReader(webBundleAnalysisSchema);
-
-const choose = <T extends object>(
-  row: T,
-  fields: ReadonlySet<string> | undefined,
-): Partial<T> => {
-  if (fields === undefined) return { ...row };
-  const out: Partial<T> = {};
-  for (const key of Object.keys(row) as (keyof T)[]) {
-    if (fields.has(String(key))) out[key] = row[key];
-  }
-  return out;
-};
 
 /**
  * Call sites each source unknown repeats on every summary and page. The
@@ -330,7 +318,7 @@ export const projectWebBundleView = (
             (mechanisms === undefined || mechanisms.has(row.mechanism)),
       (row, source_index) => ({
         source_index,
-        ...choose(row, fields),
+        ...pickSourceOrderedFields(row, fields),
       }),
     );
   }
@@ -353,7 +341,7 @@ export const projectWebBundleView = (
             row.basis.some((basis) => scriptKeys.has(basis.script_key))),
     (row, source_index) => ({
       source_index,
-      ...choose(row, fields),
+      ...pickSourceOrderedFields(row, fields),
     }),
   );
 };
