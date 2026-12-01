@@ -322,6 +322,7 @@
 * **ntfs:** reuse resident attribute fixture ([#15556](https://github.com/morluto/rea/issues/15556)) ([fa1970f](https://github.com/morluto/rea/commit/fa1970fd7883f413cc14970f06443c8c6327e992))
 * **oci:** share descriptor budget refusal assertions ([#15159](https://github.com/morluto/rea/issues/15159)) ([39fa511](https://github.com/morluto/rea/commit/39fa51184d595336dd1e8dcd9e78fd1076dc6565))
 * **providers:** assert exact cancellation, cleanup and identity facts ([#15378](https://github.com/morluto/rea/issues/15378)) ([87fca13](https://github.com/morluto/rea/commit/87fca13536fb5191f21c2558c8769f16f0e47b7f))
+* **providers:** assert the specific refusal behind each bare toThrow ([#15528](https://github.com/morluto/rea/issues/15528)) ([9fabd03](https://github.com/morluto/rea/commit/9fabd0323f6b47a89d35eab41e4ddb5f56e68db4))
 * **providers:** name the refusal behind bare toThrow assertions ([#15525](https://github.com/morluto/rea/issues/15525)) ([182cca1](https://github.com/morluto/rea/commit/182cca1cbebf65bbf4814622eab5c67704937816))
 * **providers:** share effect declarations for inert fixtures ([#15204](https://github.com/morluto/rea/issues/15204)) ([4766b20](https://github.com/morluto/rea/commit/4766b20a1ea64bd8bd57f272ece9ab65c3943f16))
 * read project registrations on the host platform and assert every unchanged loader history ([#15520](https://github.com/morluto/rea/issues/15520)) ([38215cd](https://github.com/morluto/rea/commit/38215cdf5b8651fd0ffe87ee859602996ba25b2f))
