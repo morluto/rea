@@ -216,6 +216,7 @@
 * **elf:** share note table scanning ([#15488](https://github.com/morluto/rea/issues/15488)) ([ee3f887](https://github.com/morluto/rea/commit/ee3f8879676604f8a630f3e9d479d4e4852206e7))
 * **elf:** share version table admission ([#15514](https://github.com/morluto/rea/issues/15514)) ([8535d82](https://github.com/morluto/rea/commit/8535d8215884ab87fbfb6de91fd0f30de8eaad5a))
 * **errors:** reuse nested input issue traversal ([#15467](https://github.com/morluto/rea/issues/15467)) ([773903d](https://github.com/morluto/rea/commit/773903d90f489b224d90a42b37e9de897b6e4422))
+* **evidence:** reuse canonical manifest ordering ([#15574](https://github.com/morluto/rea/issues/15574)) ([cb9e54a](https://github.com/morluto/rea/commit/cb9e54afbb43dbde9ee633e9912646e3f4399a2b))
 * **evidence:** reuse observed file reports for binary metadata ([#15161](https://github.com/morluto/rea/issues/15161)) ([546f94f](https://github.com/morluto/rea/commit/546f94f76678879c088e1779784a3c389ff2bcd1))
 * **firmware:** share admitted-file decoder buffering ([#15198](https://github.com/morluto/rea/issues/15198)) ([22511ed](https://github.com/morluto/rea/commit/22511ed8c4a81ac2bdee2545ec9d425e4bab715e))
 * **flutter:** share snapshot hash scan loop ([#15500](https://github.com/morluto/rea/issues/15500)) ([77b97e0](https://github.com/morluto/rea/commit/77b97e009b950ecf60df7716e0c9be9bec7e3cbb))
