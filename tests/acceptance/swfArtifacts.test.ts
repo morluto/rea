@@ -198,7 +198,7 @@ cliTest(
         "tag-budget",
         movie([tag(1)]),
         {
-          code: "partial",
+          code: "resource_constraint",
           details: {
             reader_limit: {
               parameter: "artifact_limits.swf.tag_count",
@@ -213,7 +213,7 @@ cliTest(
         "decoded-budget",
         aboveDefault,
         {
-          code: "partial",
+          code: "resource_constraint",
           details: {
             reader_limit: {
               parameter: "artifact_limits.swf.movie_bytes",
@@ -228,7 +228,7 @@ cliTest(
         "call-budget",
         valid,
         {
-          code: "partial",
+          code: "resource_constraint",
           details: {
             reader_limit: {
               parameter: "artifact_limits.expanded_bytes",
@@ -301,7 +301,7 @@ cliTest.for([
     const refused = await inspect(required - 1);
     expect(refused.exitCode).toBe(1);
     expect(refused.json).toMatchObject({
-      code: "partial",
+      code: "resource_constraint",
       details: {
         reader_limit: {
           parameter: `artifact_limits.swf.${field}`,

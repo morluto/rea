@@ -53,7 +53,8 @@ the third form. For Evidence stored in a snapshot, follow the
 before selecting the exported file. The comparison cites the records that the
 sources resolve to, so all three forms give the same comparison Evidence. A
 retained reference that the session cannot resolve is refused with
-`evidence_integrity_mismatch` and `details.reason: "missing"`.
+`invalid_request` and `details.reason: "missing"`; import the bundle that
+holds it, then retry.
 
 `compare_artifacts` can also resolve an artifact summary to its exact retained
 parent in the session, or from the authenticated bundle containing a file-selected
@@ -815,9 +816,11 @@ record's embedded event XML is read for channel, provider, event ID, level,
 undecodable keeps its header facts and reports why in `xml_problem`. Typed
 payload values, `UserData` contents and event templates are not resolved.
 Truncated records, undecodable chunks and disagreeing chunk numbers remain
-diagnostics instead of ending the inventory silently. See
-[offline Windows event logs](../guides/data/evtx-archives.md) for
-identities and resource bounds.
+diagnostics instead of ending the inventory silently. Each call lists up to
+`max_records` records from the zero-based `offset`; `page` reports `total` and
+`next_offset`, and coverage describes parse loss rather than the selected page.
+See [offline Windows event logs](../guides/data/evtx-archives.md) for
+identities, paging and resource bounds.
 
 ## Retained application Evidence inputs
 

@@ -226,7 +226,7 @@ export class ToolResultDelivery {
     ) => Readonly<Record<string, JsonValue>> = () => ({}),
     private readonly noTargetRecovery?: string,
     /** REA_AGENT_RESULT_BUDGET_BYTES from the environment this server captured. */
-    private readonly agentBudgetSeed?: string,
+    readonly agentBudgetSeed?: string,
   ) {
     this.maximumResponseBytes = maximumResponseBytes;
     this.resultBudgetBytes = maximumResponseBytes - 1024;

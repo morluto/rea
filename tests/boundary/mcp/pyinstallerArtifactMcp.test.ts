@@ -15,6 +15,7 @@ import {
   cArchiveExecutable,
   cArchiveBytecodeExecutable,
   pyzArchive,
+  storedPyzMember,
 } from "../../../src/artifacts/pyinstaller/CArchive.fixture.js";
 import { artifactExtractionResultSchema } from "../../../src/domain/artifactGraph.js";
 import { artifactInspectionResultSchema } from "../../../src/domain/artifactInspection.js";
@@ -181,18 +182,13 @@ const writeSurrogateNamespaceExecutable = async (): Promise<string> => {
       layout: "2.1",
       pythonVersion: 39,
       members: [
-        {
-          name: "PYZ.pyz",
-          typeCode: "z",
-          payload: pyzArchive({
-            magic: PYTHON_39_MAGIC,
-            modules: [
-              { name: namespace, typeCode: 3, body: Buffer.alloc(0) },
-              { name: "healthy", typeCode: 0, body: Buffer.from("healthy") },
-            ],
-          }),
-          compress: false,
-        },
+        storedPyzMember({
+          magic: PYTHON_39_MAGIC,
+          modules: [
+            { name: namespace, typeCode: 3, body: Buffer.alloc(0) },
+            { name: "healthy", typeCode: 0, body: Buffer.from("healthy") },
+          ],
+        }),
       ],
     }),
   );
@@ -600,24 +596,19 @@ mcpTest.for([false, true])(
                 },
               ]
             : []),
-          {
-            name: "PYZ.pyz",
-            typeCode: "z",
-            compress: false,
-            payload: pyzArchive({
-              magic: PYTHON_39_MAGIC,
-              modules: [
-                ...files,
-                {
-                  name: "ns.branch",
-                  typeCode: 3,
-                  body: Buffer.from("legacy namespace payload"),
-                  legacyNamespacePayload: true,
-                },
-                { name: "empty.branch", typeCode: 3, body: Buffer.alloc(0) },
-              ],
-            }),
-          },
+          storedPyzMember({
+            magic: PYTHON_39_MAGIC,
+            modules: [
+              ...files,
+              {
+                name: "ns.branch",
+                typeCode: 3,
+                body: Buffer.from("legacy namespace payload"),
+                legacyNamespacePayload: true,
+              },
+              { name: "empty.branch", typeCode: 3, body: Buffer.alloc(0) },
+            ],
+          }),
         ],
       }),
     );

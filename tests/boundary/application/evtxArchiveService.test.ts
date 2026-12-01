@@ -1,9 +1,9 @@
 import { open, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { crc32 } from "node:zlib";
 
 import { expect, it, onTestFinished } from "vitest";
 
+import { evtxLog } from "../../fixtures/evtxLog.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { ArtifactResourceScope } from "../../../src/resources/ArtifactResourceScope.js";
 import {
@@ -140,54 +140,38 @@ it("reports a fixed ceiling when a complete log cannot fit any valid file budget
   });
 });
 
-/**
- * A `wevtutil epl` export: the header declares one chunk and a 4 KiB header
- * block, and the file keeps unused 64 KiB slots after the declared chunks.
- */
-const exportedLog = (spareSlots: readonly Buffer[]): Buffer => {
-  const header = Buffer.alloc(4096);
-  header.write("ElfFile\0", 0, "latin1");
-  header.writeUInt16LE(2, 0x24);
-  header.writeUInt16LE(3, 0x26);
-  header.writeUInt16LE(4096, 0x28);
-  header.writeUInt16LE(1, 0x2a);
-  const chunk = Buffer.alloc(65_536);
-  chunk.write("ElfChnk\0", 0, "latin1");
-  chunk.writeBigUInt64LE(1n, 0x18);
-  chunk.writeBigUInt64LE(1n, 0x20);
-  chunk.writeUInt32LE(512, 0x2c);
-  chunk.writeUInt32LE(540, 0x30);
-  chunk.writeUInt32LE(0x2a2a, 512);
-  chunk.writeUInt32LE(28, 516);
-  chunk.writeBigUInt64LE(1n, 520);
-  chunk.writeUInt32LE(28, 536);
-  chunk.writeUInt32LE(
-    crc32(Buffer.concat([chunk.subarray(0, 0x78), chunk.subarray(0x80, 512)])),
-    0x7c,
-  );
-  return Buffer.concat([header, chunk, ...spareSlots]);
-};
-
-const inventory = async (bytes: Buffer) => {
-  const root = await createTestTempDirectory("rea-evtx-spare-slots-");
+const inventory = async (bytes: Buffer, input: object = {}) => {
+  const root = await createTestTempDirectory("rea-evtx-inventory-");
   const path = join(root, "exported.evtx");
   await writeFile(path, bytes);
   const resources = new ArtifactResourceScope();
   onTestFinished(() => resources.close());
-  const result = await inspectEvtxArchiveEvidence({ path }, resources);
+  const result = await inspectEvtxArchiveEvidence(
+    { path, ...input },
+    resources,
+  );
   if (!result.ok) throw result.error;
-  return evtxArchiveSchema.parse(result.value.evidence.normalized_result);
+  return {
+    archive: evtxArchiveSchema.parse(result.value.evidence.normalized_result),
+    parameters: result.value.evidence.parameters,
+    path,
+  };
 };
 
 it("treats all-zero slots after the declared chunk count as unused space", async () => {
-  const archive = await inventory(
-    exportedLog([Buffer.alloc(65_536), Buffer.alloc(65_536)]),
+  const { archive } = await inventory(
+    evtxLog(1, [Buffer.alloc(65_536), Buffer.alloc(65_536)]),
   );
   expect(archive.file_version).toMatchObject({
     chunk_count: 1,
     physical_chunk_count: 3,
   });
-  expect(archive.summary).toEqual({ chunks: 1, events: 1, diagnostics: 0 });
+  expect(archive.summary).toEqual({
+    chunks: 1,
+    events: 1,
+    events_without_xml: 1,
+    diagnostics: 0,
+  });
   expect(archive.source_coverage.status).toBe("complete-within-scope");
 });
 
@@ -196,7 +180,9 @@ it("keeps a nonzero slot after the declared chunk count visible", async () => {
   // all-zero slot is unused space.
   const dirty = Buffer.alloc(65_536);
   dirty[65_535] = 1;
-  const archive = await inventory(exportedLog([Buffer.alloc(65_536), dirty]));
+  const { archive } = await inventory(
+    evtxLog(1, [Buffer.alloc(65_536), dirty]),
+  );
   expect(
     archive.diagnostics.map(({ code, chunk_number }) => [code, chunk_number]),
   ).toEqual([
@@ -204,4 +190,54 @@ it("keeps a nonzero slot after the declared chunk count visible", async () => {
     ["invalid-chunk", 2],
   ]);
   expect(archive.source_coverage.status).toBe("partial");
+});
+
+it("reaches the newest records of a log larger than one page through total and offset", async () => {
+  const log = evtxLog(25_000);
+  const first = await inventory(log);
+  // The default page is the 20,000-record ceiling; the rest is counted, not lost.
+  expect(first.archive.page).toEqual({
+    offset: 0,
+    limit: 20_000,
+    returned: 20_000,
+    total: 25_000,
+    next_offset: 20_000,
+  });
+  expect(first.archive.source_coverage.status).toBe("complete-within-scope");
+  expect(
+    first.archive.diagnostics.map(({ code, message }) => ({ code, message })),
+  ).toEqual([
+    {
+      code: "record-limit-reached",
+      message:
+        "Listed 20000 of 25000 records at max_records=20000; repeat with offset=20000 for the next records.",
+    },
+  ]);
+  const newest = await inventory(log, { offset: 25_000 - 10, max_records: 10 });
+  expect(
+    newest.archive.events.map((event) => [
+      event.ordinal,
+      event.event_record_id,
+    ]),
+  ).toEqual(
+    Array.from({ length: 10 }, (_, index) => [
+      24_990 + index,
+      String(24_991 + index),
+    ]),
+  );
+  expect(newest.archive.page).toEqual({
+    offset: 24_990,
+    limit: 10,
+    returned: 10,
+    total: 25_000,
+    next_offset: null,
+  });
+  expect(newest.archive.diagnostics).toEqual([]);
+  expect(newest.archive.source_coverage.status).toBe("complete-within-scope");
+  // The selected window is part of the request, so each page is its own Evidence.
+  expect(newest.parameters).toEqual({
+    path: newest.path,
+    offset: 24_990,
+    max_records: 10,
+  });
 });

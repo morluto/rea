@@ -5,7 +5,7 @@ import { expect, it } from "vitest";
 import {
   PYTHON_39_MAGIC,
   cArchiveExecutable,
-  pyzArchive,
+  storedPyzMember,
   type CArchiveFixtureMember,
 } from "../../src/artifacts/pyinstaller/CArchive.fixture.js";
 import type { Evidence } from "../../src/domain/evidence.js";
@@ -65,22 +65,17 @@ it("reports a changed PyInstaller declaration whose member bytes are unavailable
 
 it("reports a PYZ namespace record that becomes encrypted", async () => {
   const { inspect, compare } = await connectArchiveComparison();
-  const pyz = {
-    name: "PYZ.pyz",
-    typeCode: "z",
-    compress: false,
-    payload: pyzArchive({
-      magic: PYTHON_39_MAGIC,
-      modules: [
-        {
-          name: "ns.branch",
-          typeCode: 3,
-          body: Buffer.from("legacy namespace payload"),
-          legacyNamespacePayload: true,
-        },
-      ],
-    }),
-  };
+  const pyz = storedPyzMember({
+    magic: PYTHON_39_MAGIC,
+    modules: [
+      {
+        name: "ns.branch",
+        typeCode: 3,
+        body: Buffer.from("legacy namespace payload"),
+        legacyNamespacePayload: true,
+      },
+    ],
+  });
   const namespace = "PYZ.pyz/ns/branch";
   const plain = await inspect("plain", [pyz]);
   // The legacy key module also encrypts a nonempty namespace payload.

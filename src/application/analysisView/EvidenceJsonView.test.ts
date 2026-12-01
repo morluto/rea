@@ -5,11 +5,13 @@ import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
 import { EvidenceLedger } from "../investigation/EvidenceLedger.js";
 import { inspectAnalysisViewValidated } from "./AnalysisViewService.js";
 import {
-  DEFAULT_EVIDENCE_JSON_PAGE_BYTES,
   EvidenceJsonSerializationCache,
   projectEvidenceJsonView,
 } from "../../domain/analysisView/evidenceJsonView.js";
-import { DEFAULT_AGENT_RESULT_BUDGET_BYTES } from "../../domain/analysisResourceLimits.js";
+import { MINIMUM_AGENT_RESULT_BUDGET_BYTES } from "../../domain/analysisResourceLimits.js";
+
+/** Text bytes of a domain page whose limit is omitted. */
+const PAGE_BYTES = 512;
 
 const parentEvidence = (): Evidence =>
   createEvidence(
@@ -106,6 +108,7 @@ describe("evidence-json view", () => {
           offset,
           ...(limit === undefined ? {} : { limit }),
         },
+        PAGE_BYTES,
       );
       if (!projected.ok) throw projected.error;
       return projected.value;
@@ -170,6 +173,7 @@ describe("evidence-json view", () => {
       const projected = projectEvidenceJsonView(
         parent as never,
         { kind: "evidence-json", offset, limit },
+        PAGE_BYTES,
         cache,
       );
       if (!projected.ok) throw projected.error;
@@ -201,6 +205,10 @@ describe("evidence-json view", () => {
     const kept = page.chunks.reduce((units, chunk) => units + chunk.length, 0);
     expect(page.totalLength).toBe(text.length);
     expect(kept).toBeLessThan(text.length / 2);
+    // A smaller window inside the last one, as a page shrunk to its budget
+    // reads, reuses that window instead of scanning the record again.
+    expect(cache.serialize(parent.evidence as never, 0, 4)).toBe(page);
+    expect(cache.serialize(parent.evidence as never, 8, 8)).not.toBe(page);
   });
 
   it("evicts the least recently used record to stay within the cache size", () => {
@@ -216,6 +224,7 @@ describe("evidence-json view", () => {
       projectEvidenceJsonView(
         parent as never,
         { kind: "evidence-json", offset: 0, limit: 8 },
+        PAGE_BYTES,
         cache,
       );
     read(first);
@@ -245,11 +254,13 @@ describe("evidence-json view", () => {
         projectEvidenceJsonView(
           first as never,
           { kind: "evidence-json", offset: 0, limit: 8 },
+          PAGE_BYTES,
           cache,
         );
         projectEvidenceJsonView(
           second as never,
           { kind: "evidence-json", offset: 0, limit: 8 },
+          PAGE_BYTES,
           cache,
         );
       }
@@ -272,7 +283,7 @@ describe("evidence-json view", () => {
     expect(result.coverage.next_offset).toBe(pair + 2);
   });
 
-  it("sizes an omitted limit by escaped UTF-8 bytes, not code units", () => {
+  it("sizes an omitted limit by escaped UTF-8 bytes of its view Evidence, not code units", () => {
     // Three-byte characters and quotes would overflow a code-unit page.
     const parent = createEvidence(
       { path: "/fixture/wide.bin", sha256: "d".repeat(64), format: "elf" },
@@ -285,21 +296,30 @@ describe("evidence-json view", () => {
     );
     const ledger = new EvidenceLedger();
     expect(ledger.record(parent).ok).toBe(true);
-    const projected = inspectAnalysisViewValidated(
-      {
-        source: { kind: "retained-evidence", evidence_id: parent.evidence_id },
-        view: { kind: "evidence-json", offset: 0 },
-      },
-      (id) => ledger.forAnalysis(id),
-    );
-    if (!projected.ok) throw projected.error;
-    const { text } = projected.value.normalized_result as unknown as PageResult;
-    expect(Buffer.byteLength(JSON.stringify(text)) - 2).toBeLessThanOrEqual(
-      DEFAULT_EVIDENCE_JSON_PAGE_BYTES,
-    );
-    expect(Buffer.byteLength(JSON.stringify(projected.value))).toBeLessThan(
-      DEFAULT_AGENT_RESULT_BUDGET_BYTES,
-    );
+    const budget = MINIMUM_AGENT_RESULT_BUDGET_BYTES;
+    let offset: number | null = 0;
+    let joined = "";
+    while (offset !== null) {
+      const projected = inspectAnalysisViewValidated(
+        {
+          source: {
+            kind: "retained-evidence",
+            evidence_id: parent.evidence_id,
+          },
+          view: { kind: "evidence-json", offset },
+        },
+        (id) => ledger.forAnalysis(id),
+        String(budget),
+      );
+      if (!projected.ok) throw projected.error;
+      expect(
+        Buffer.byteLength(JSON.stringify(projected.value)),
+      ).toBeLessThanOrEqual(budget);
+      const result = projected.value.normalized_result as unknown as PageResult;
+      joined += result.text;
+      offset = result.coverage.next_offset;
+    }
+    expect(joined).toBe(JSON.stringify(ledger.forAnalysis(parent.evidence_id)));
   });
 
   it("rejects a starting offset inside a surrogate pair", () => {
