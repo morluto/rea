@@ -364,7 +364,9 @@ it.runIf(supportedHost)(
     await expectProcessRunning(debuggerPid);
     cleanupAllowed = true;
     await provider.close();
-    expect(() => process.kill(debuggerPid, 0)).toThrow();
+    expect(() => process.kill(debuggerPid, 0)).toThrow(
+      expect.objectContaining({ code: "ESRCH" }),
+    );
     await expect(access(root.path)).rejects.toMatchObject({ code: "ENOENT" });
   },
 );

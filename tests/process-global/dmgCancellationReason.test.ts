@@ -114,7 +114,9 @@ it.skipIf(process.platform !== "darwin").each([false, true])(
           (failure.cause as OwnedCommandFailure).cancellation?.reason,
         ).toBe(reason);
         const pid = Number(await readFile(state.marker, "utf8"));
-        expect(() => process.kill(pid, 0)).toThrow();
+        expect(() => process.kill(pid, 0)).toThrow(
+          expect.objectContaining({ code: "ESRCH" }),
+        );
         // hdiutil is asked to stop with SIGTERM before owned cleanup kills it.
         expect(await readFile(`${state.marker}.term`, "utf8")).toBe(
           "rolled back",

@@ -390,7 +390,10 @@ describe("trace_call_path MCP outcome semantics", () => {
         },
         { signal: controller.signal },
       ),
-    ).rejects.toThrow();
+    ).rejects.toMatchObject({
+      code: "REQUEST_TIMEOUT",
+      message: expect.stringContaining("AbortError"),
+    });
     expect(calls).toEqual([
       "procedure_address",
       "procedure_address",

@@ -1350,7 +1350,9 @@ nativeTest(
       expect(result.error.cause).toBe(reason);
     if (pid === undefined) throw new Error("SQLite worker not acquired");
     const acquiredPid = pid;
-    expect(() => process.kill(acquiredPid, 0)).toThrow();
+    expect(() => process.kill(acquiredPid, 0)).toThrow(
+      expect.objectContaining({ code: "ESRCH" }),
+    );
     await expectPrivateRootRemoved(ownedRoot);
   },
 );

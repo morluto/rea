@@ -657,7 +657,9 @@ it("preserves an active cancellation through denied owned-group cleanup and late
     });
     expect(cleanupAttempts).toBe(2);
     expect(original.cleanupResources).toEqual([rootPath]);
-    expect(() => process.kill(ownedPid, 0)).toThrow();
+    expect(() => process.kill(ownedPid, 0)).toThrow(
+      expect.objectContaining({ code: "ESRCH" }),
+    );
 
     await provider.close();
     expect(original.cleanupIncomplete).toBe(false);

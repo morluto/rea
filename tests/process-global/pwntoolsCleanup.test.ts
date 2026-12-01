@@ -139,7 +139,9 @@ it.runIf(supportedHost)(
     await expect(provider.close()).rejects.toMatchObject({
       cleanupIncomplete: true,
     });
-    expect(() => process.kill(workerPid, 0)).toThrow();
+    expect(() => process.kill(workerPid, 0)).toThrow(
+      expect.objectContaining({ code: "ESRCH" }),
+    );
     expect(result.error.cleanupResources).toEqual([ownedPath]);
     expect(result.error.cleanupIncomplete).toBe(true);
     rootRemovalAllowed = true;
