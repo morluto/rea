@@ -27,10 +27,22 @@ import {
 
 /** Hopper's caller-facing code and category; presentations and the catalogue read it. */
 const HOPPER_CLASSIFICATIONS = {
-  timeout: { code: "provider_timeout", category: "timeout" },
-  cancelled: { code: "cancelled", category: "cancelled" },
-  protocol: { code: "unreadable_output", category: "execution_failure" },
-  unavailable: { code: "provider_unavailable", category: "unavailable" },
+  timeout: {
+    code: "provider_timeout",
+    category: "timeout",
+    retry: "same_call",
+  },
+  cancelled: { code: "cancelled", category: "cancelled", retry: "same_call" },
+  protocol: {
+    code: "unreadable_output",
+    category: "execution_failure",
+    retry: "never",
+  },
+  unavailable: {
+    code: "provider_unavailable",
+    category: "unavailable",
+    retry: "same_call",
+  },
 } as const satisfies Record<string, AnalysisErrorClassification>;
 
 /** A remote error's classification follows the bridge's diagnostic type. */
@@ -39,13 +51,18 @@ const hopperRemoteClassification = (
 ): AnalysisErrorClassification =>
   diagnosticType === "invalid_request" ||
   diagnosticType === "selector_not_found"
-    ? { code: "invalid_request", category: "invalid_input" }
+    ? {
+        code: "invalid_request",
+        category: "invalid_input",
+        retry: "change_first",
+      }
     : {
         code: "execution_failure",
         category:
           diagnosticType === "authorization"
             ? "unavailable"
             : "execution_failure",
+        retry: diagnosticType === "authorization" ? "change_first" : "never",
       };
 
 /** Base class for failures produced specifically by the Hopper provider. */
@@ -238,6 +255,8 @@ export class HopperCancelledError extends HopperError {
       };
     return {
       ...HOPPER_CLASSIFICATIONS.cancelled,
+      // Hopper may still apply it: read the state before any repeat.
+      retry: "unknown_outcome",
       message:
         "The operation was cancelled after Hopper received it. Hopper may still apply it.",
       remediation:
@@ -493,8 +512,23 @@ export class HopperProcessError extends HopperError {
 
   override ownPresentation(): AnalysisErrorOwnPresentation {
     const continuing = this.#continuing();
+    const retryAction = providerRetryAction(
+      this.providerState,
+      this.failureCode !== undefined || this.stage === "launch",
+    );
     return {
       ...HOPPER_CLASSIFICATIONS.unavailable,
+      // A startup attempt whose process exited without a setup failure code
+      // was released, so the next unchanged call launches again. A reported
+      // setup failure needs the setup changed first, and an exited or
+      // unreachable bridge after readiness is not relaunched by the same
+      // call: the caller restarts the owned provider (close_binary, then
+      // reopen) or reads its health first. Incomplete cleanup still blocks a
+      // same-call retry in the projection.
+      retry:
+        retryAction === "retry" && this.failureCode === undefined
+          ? "same_call"
+          : "change_first",
       message: this.#message(),
       ...(continuing === undefined ? {} : { continuing }),
       remediation:
@@ -507,10 +541,7 @@ export class HopperProcessError extends HopperError {
         exit_code: this.exitCode,
         stage: this.stage,
         provider_state: this.providerState,
-        retry_action: providerRetryAction(
-          this.providerState,
-          this.failureCode !== undefined || this.stage === "launch",
-        ),
+        retry_action: retryAction,
         ...(this.failureCode === undefined
           ? {}
           : { failure_code: this.failureCode }),
@@ -673,6 +704,8 @@ export class HopperStartError extends HopperError {
 
   override ownPresentation(): AnalysisErrorOwnPresentation {
     const denied = hopperAppleEventsAuthorizationDenied(this.launchRejection);
+    // The same launcher path or argument meets the same pre-launch guard.
+    const unencodable = this.launchRejection?.boundary === "argument_encoding";
     return {
       ...HOPPER_CLASSIFICATIONS.unavailable,
       message: denied
@@ -684,7 +717,11 @@ export class HopperStartError extends HopperError {
         : this.ownerRunId === undefined
           ? "Check the Hopper launcher and target details, then retry opening the target."
           : `Use the active REA session ${this.ownerRunId} or close it before opening this target again.`,
-      ...(denied ? { retryable: false as const } : {}),
+      // Authorization, another REA session or the launch arguments must
+      // change before a retry.
+      ...(denied || unencodable || this.ownerRunId !== undefined
+        ? { retry: "change_first" as const }
+        : {}),
       details: {
         stage: "launch",
         provider_state: "unknown",
@@ -692,7 +729,9 @@ export class HopperStartError extends HopperError {
           ? {}
           : { launch_rejection: { ...this.launchRejection } }),
         retry_action:
-          this.ownerRunId === undefined && !denied ? "retry" : "unknown",
+          this.ownerRunId === undefined && !denied && !unencodable
+            ? "retry"
+            : "unknown",
         ...(this.ownerRunId === undefined
           ? {}
           : { owner_run_id: this.ownerRunId }),
@@ -718,6 +757,11 @@ export const hopperErrorCatalogue =
       HOPPER_CLASSIFICATIONS.cancelled,
     ),
     catalogueRow(
+      providerErrorTag("HopperCancelledError"),
+      "request sent to Hopper",
+      { ...HOPPER_CLASSIFICATIONS.cancelled, retry: "unknown_outcome" },
+    ),
+    catalogueRow(
       providerErrorTag("HopperProtocolError"),
       "",
       HOPPER_CLASSIFICATIONS.protocol,
@@ -729,20 +773,18 @@ export const hopperErrorCatalogue =
         hopperRemoteClassification(diagnosticType),
       ),
     ),
+    catalogueRow(providerErrorTag("HopperProcessError"), "", {
+      ...HOPPER_CLASSIFICATIONS.unavailable,
+      retry: "change_first",
+    }),
     catalogueRow(
-      providerErrorTag("HopperProcessError"),
+      providerErrorTag("HopperStartError"),
       "",
       HOPPER_CLASSIFICATIONS.unavailable,
     ),
     catalogueRow(
       providerErrorTag("HopperStartError"),
-      "",
-      HOPPER_CLASSIFICATIONS.unavailable,
-    ),
-    catalogueRow(
-      providerErrorTag("HopperStartError"),
-      "Apple Events authorization denied",
-      HOPPER_CLASSIFICATIONS.unavailable,
-      false,
+      "Apple Events authorization denied, launch arguments not encodable, or another REA session owns the target",
+      { ...HOPPER_CLASSIFICATIONS.unavailable, retry: "change_first" },
     ),
   ];

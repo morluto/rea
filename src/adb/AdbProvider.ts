@@ -978,16 +978,33 @@ export class AdbProvider {
     const packageDirectory = appendCallerPath(directory.value, packageName);
     let packageDirectoryCreated = false;
     let packageDirectoryIdentity: OutputDirectoryIdentity | undefined;
-    try {
-      if (
-        await lstat(packageDirectory).then(
-          () => true,
-          () => false,
-        )
+    // The caller's output_directory already holds this package: refuse the
+    // selection before creating anything, as for an existing output file.
+    if (
+      await lstat(packageDirectory).then(
+        () => true,
+        () => false,
       )
-        throw new Error(
-          `The package output directory already exists: ${packageDirectory}`,
-        );
+    )
+      return err(
+        new AnalysisInputError(
+          operation,
+          {
+            userMessage: `The package output directory already exists: ${packageDirectory}`,
+            remediationAction:
+              "Choose an output_directory that does not already contain this package, or remove that directory if it is yours, then retry. REA does not overwrite local files.",
+            conformsToInputContract: true,
+          },
+          [
+            {
+              path: ["output_directory"],
+              reason: "invalid_value",
+              message: `The package output directory already exists: ${packageDirectory}`,
+            },
+          ],
+        ),
+      );
+    try {
       await mkdir(packageDirectory);
       packageDirectoryCreated = true;
       const created = await lstat(packageDirectory);
@@ -1476,9 +1493,22 @@ export class AdbProvider {
         const deviceExists = existsProbe.value.matches;
         if (deviceExists && !input.overwrite)
           return err(
-            new AnalysisOutputError(
+            new AnalysisInputError(
               operation,
-              `The device path already exists and overwrite was not requested: ${devicePath}`,
+              {
+                userMessage: `The device path already exists and overwrite was not requested: ${devicePath}`,
+                remediationAction:
+                  "Pass overwrite: true to replace the device file, or choose another device_path.",
+                conformsToInputContract: true,
+                related: { parameters: ["overwrite", "device_path"] },
+              },
+              [
+                {
+                  path: ["device_path"],
+                  reason: "invalid_value",
+                  message: `The device path already exists and overwrite was not requested: ${devicePath}`,
+                },
+              ],
             ),
           );
         const pushed = await runAdb(

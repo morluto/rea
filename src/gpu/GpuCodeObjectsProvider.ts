@@ -68,6 +68,7 @@ import {
   sameRegularFileState,
 } from "../filesystem/RegularFile.js";
 import { errorMessage } from "../kernel/errorMessage.js";
+import { hostDescriptorPressure } from "../process/hostDescriptorPressure.js";
 
 const OPERATION = "inspect_gpu_code_objects";
 
@@ -259,15 +260,18 @@ export class GpuCodeObjectsProvider implements GpuCodeObjectsPort {
           },
         );
       }
-      // Other coded I/O failures remain host failures (for example, EMFILE).
+      // Other coded I/O failures remain host failures; descriptor pressure
+      // is occupied host capacity.
       else
-        error = new ProviderAdapterError(this.identity.id, OPERATION, {
-          cause,
-          diagnostics: {
-            path: input.path,
-            reason: errorMessage(primary),
-          },
-        });
+        error =
+          hostDescriptorPressure(OPERATION, primary, { path: input.path }) ??
+          new ProviderAdapterError(this.identity.id, OPERATION, {
+            cause,
+            diagnostics: {
+              path: input.path,
+              reason: errorMessage(primary),
+            },
+          });
       if (
         cause instanceof ArtifactReaderFailure &&
         cause.cleanup !== undefined

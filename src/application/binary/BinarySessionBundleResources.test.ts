@@ -17,7 +17,6 @@ import { BinarySession } from "./BinarySession.js";
 import { SessionProviderRouter } from "./SessionProviderRouter.js";
 import { bundleResourceRootSchema } from "../../domain/apple/bundleResourceRoot.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
-import { analysisErrorRemediationAction } from "../../domain/analysisErrorPresentation.js";
 import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
 import { ResourceSnapshotMismatchError } from "../../domain/evidenceErrors.js";
 import type { AnalysisSnapshot } from "../../domain/analysisSnapshot.js";
@@ -46,12 +45,17 @@ const expectResourceSnapshotRefusal = (
     _tag: "EvidenceIntegrityError",
     operation,
   });
+  // A snapshot does not apply to a resource-only session: the caller's
+  // selection, not a changed or forged snapshot.
   const projected = projectAnalysisError(error);
-  expect(projected.code).toBe("evidence_integrity_mismatch");
-  expect(projected.category).toBe("integrity_mismatch");
+  expect(projected.code).toBe("invalid_request");
+  expect(projected.category).toBe("invalid_input");
   expect(projected.retryable).toBe(false);
   expect(projected.remediation).toEqual({
-    action: analysisErrorRemediationAction(error),
+    action:
+      operation === "export"
+        ? "Call close_binary without snapshot_path to close this resource-only session."
+        : "Open an executable analysis target before importing a binary analysis snapshot.",
   });
 };
 

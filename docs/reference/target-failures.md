@@ -33,7 +33,7 @@ A caller's cancellation (`cancelled`) and an admission limit (`resource_constrai
 | `backoff`      | The unchanged request may succeed later. Retry with backoff.      |
 | `after_change` | Only a changed request, input or host permission can succeed.     |
 
-`retryable` keeps the meaning it has across all REA errors: the unchanged request may succeed. For a target failure, it is `true` exactly when `retry` is `backoff`.
+`retryable` keeps the meaning it has across all REA errors: the unchanged request may succeed. For a target failure, it is `true` exactly when `retry` is `backoff`, and `retry_class` maps `backoff`, `after_change` and `none` to `same_call`, `change_first` and `never`.
 
 ## Details
 

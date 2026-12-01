@@ -32,7 +32,7 @@ for (const shared of [false, true])
       expect(result.exitCode).toBe(1);
       expect(result.json).toMatchObject({
         code: "partial",
-        retryable: true,
+        retryable: false,
         details: {
           reason: "limit",
           boundary: "capacity",
