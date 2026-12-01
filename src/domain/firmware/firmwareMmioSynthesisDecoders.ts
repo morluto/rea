@@ -30,13 +30,17 @@ interface TrackedHighState {
   readonly baseValue: bigint;
   readonly highFileOffset: number;
   readonly highAddress: bigint;
+  readonly rootMnemonic: string;
   readonly highMnemonic: string;
+  readonly rootOpLabel: string;
   readonly highOpLabel: string;
+  readonly chainSteps: number;
   readonly age: number;
 }
 
 const MASK_32 = 0xffff_ffffn;
 const MASK_64 = 0xffff_ffff_ffff_ffffn;
+const MAX_CHAIN_STEPS = 4;
 
 const signExtend = (value: bigint, bits: number): bigint => {
   const shift = BigInt(bits - 1);
@@ -46,6 +50,53 @@ const signExtend = (value: bigint, bits: number): bigint => {
 
 const wrapArch = (value: bigint, is64: boolean): bigint =>
   is64 ? value & MASK_64 : value & MASK_32;
+
+const createTrackedState = (
+  baseValue: bigint,
+  highFileOffset: number,
+  highAddress: bigint,
+  mnemonic: string,
+  opLabel: string,
+): TrackedHighState => ({
+  baseValue,
+  highFileOffset,
+  highAddress,
+  rootMnemonic: mnemonic,
+  highMnemonic: mnemonic,
+  rootOpLabel: opLabel,
+  highOpLabel: opLabel,
+  chainSteps: 0,
+  age: 0,
+});
+
+const advanceTrackedState = (
+  tracked: TrackedHighState,
+  newBaseValue: bigint,
+  stepMnemonic: string,
+  stepOpLabel: string,
+): TrackedHighState => {
+  const nextSteps = tracked.chainSteps + 1;
+  const highMnemonic =
+    nextSteps <= MAX_CHAIN_STEPS
+      ? `${tracked.highMnemonic}; ${stepMnemonic}`
+      : `${tracked.rootMnemonic}; ...; ${stepMnemonic} (${String(nextSteps)} steps)`;
+  const highOpLabel =
+    nextSteps <= MAX_CHAIN_STEPS
+      ? `${tracked.highOpLabel}+${stepOpLabel}`
+      : `${tracked.rootOpLabel}+...+${stepOpLabel}`;
+  return {
+    baseValue: newBaseValue,
+    highFileOffset: tracked.highFileOffset,
+    highAddress: tracked.highAddress,
+    rootMnemonic: tracked.rootMnemonic,
+    highMnemonic,
+    rootOpLabel: tracked.rootOpLabel,
+    highOpLabel,
+    chainSteps: nextSteps,
+    // Preserve original high-producer age rather than resetting to 0.
+    age: tracked.age,
+  };
+};
 
 const ageStates = (
   states: Map<number, TrackedHighState>,
@@ -100,11 +151,12 @@ const decodeRiscvStream = (options: {
   readonly scanStartAddress: bigint;
   readonly is64: boolean;
   readonly maxWindow: number;
-}): DisassembledStreamResult => {
-  const { bytes, scanOffset, scanStartAddress, is64, maxWindow } = options;
+  readonly emit: (candidate: RawSynthesizedCandidate) => void;
+}): Omit<DisassembledStreamResult, "candidates"> => {
+  const { bytes, scanOffset, scanStartAddress, is64, maxWindow, emit } =
+    options;
   const maxAddr = is64 ? MASK_64 : MASK_32;
   const states = new Map<number, TrackedHighState>();
-  const candidates: RawSynthesizedCandidate[] = [];
   // not-an-allowance: instruction counter over bounded scan slice
   let decodedInstructions = 0;
   // not-an-allowance: byte cursor over bounded scan slice
@@ -142,42 +194,44 @@ const decodeRiscvStream = (options: {
             opcode === 0x37
               ? wrapArch(shifted, is64)
               : wrapArch(pc + shifted, is64);
-          states.set(rd, {
-            baseValue: baseVal,
-            highFileOffset: scanOffset + pos,
-            highAddress: pc,
-            highMnemonic: `${opName} ${riscvReg(rd)}, 0x${imm20.toString(16)}`,
-            highOpLabel: opName,
-            age: 0,
-          });
+          states.set(
+            rd,
+            createTrackedState(
+              baseVal,
+              scanOffset + pos,
+              pc,
+              `${opName} ${riscvReg(rd)}, 0x${imm20.toString(16)}`,
+              opName,
+            ),
+          );
         }
       } else if (opcode === 0x13 && funct3 === 0) {
         const simm12 = signExtend(BigInt((word >>> 20) & 0xfff), 12);
         const tracked = states.get(rs1);
-        if (tracked !== undefined && simm12 !== 0n && rd !== 0) {
-          const addr = wrapArch(tracked.baseValue + simm12, is64);
-          const lowMnemonic = `addi ${riscvReg(rd)}, ${riscvReg(rs1)}, ${String(simm12)}`;
-          candidates.push({
-            highFileOffset: tracked.highFileOffset,
-            highAddress: tracked.highAddress,
-            highMnemonic: tracked.highMnemonic,
-            lowFileOffset: scanOffset + pos,
-            lowAddress: pc,
-            lowMnemonic,
-            baseRegister: riscvReg(rs1),
-            pattern: `${tracked.highOpLabel}+addi`,
-            accessKind: "address_materialization",
-            accessWidthBytes: null,
-            synthesizedAddress: addr,
-          });
-          states.set(rd, {
-            baseValue: addr,
-            highFileOffset: tracked.highFileOffset,
-            highAddress: tracked.highAddress,
-            highMnemonic: `${tracked.highMnemonic}; ${lowMnemonic}`,
-            highOpLabel: `${tracked.highOpLabel}+addi`,
-            age: 0,
-          });
+        if (tracked !== undefined && rd !== 0) {
+          if (simm12 === 0n) {
+            states.set(rd, tracked);
+          } else {
+            const addr = wrapArch(tracked.baseValue + simm12, is64);
+            const lowMnemonic = `addi ${riscvReg(rd)}, ${riscvReg(rs1)}, ${String(simm12)}`;
+            emit({
+              highFileOffset: tracked.highFileOffset,
+              highAddress: tracked.highAddress,
+              highMnemonic: tracked.highMnemonic,
+              lowFileOffset: scanOffset + pos,
+              lowAddress: pc,
+              lowMnemonic,
+              baseRegister: riscvReg(rs1),
+              pattern: `${tracked.highOpLabel}+addi`,
+              accessKind: "address_materialization",
+              accessWidthBytes: null,
+              synthesizedAddress: addr,
+            });
+            states.set(
+              rd,
+              advanceTrackedState(tracked, addr, lowMnemonic, "addi"),
+            );
+          }
         } else if (rd !== 0) {
           states.delete(rd);
         }
@@ -200,7 +254,7 @@ const decodeRiscvStream = (options: {
           tracked !== undefined
         ) {
           const addr = wrapArch(tracked.baseValue + simm12, is64);
-          candidates.push({
+          emit({
             highFileOffset: tracked.highFileOffset,
             highAddress: tracked.highAddress,
             highMnemonic: tracked.highMnemonic,
@@ -233,7 +287,7 @@ const decodeRiscvStream = (options: {
           tracked !== undefined
         ) {
           const addr = wrapArch(tracked.baseValue + simm12, is64);
-          candidates.push({
+          emit({
             highFileOffset: tracked.highFileOffset,
             highAddress: tracked.highAddress,
             highMnemonic: tracked.highMnemonic,
@@ -247,8 +301,15 @@ const decodeRiscvStream = (options: {
             synthesizedAddress: addr,
           });
         }
-      } else if (opcode === 0x63 || opcode === 0x67 || opcode === 0x6f) {
+      } else if (
+        opcode === 0x63 ||
+        opcode === 0x67 ||
+        opcode === 0x6f ||
+        (opcode === 0x73 && funct3 === 0)
+      ) {
         states.clear();
+      } else if (opcode === 0x07 || opcode === 0x27 || opcode === 0x0f) {
+        // Floating-point loads/stores and FENCE do not write integer GPRs.
       } else if (rd !== 0) {
         states.delete(rd);
       }
@@ -259,101 +320,178 @@ const decodeRiscvStream = (options: {
     // 16-bit RVC compressed instruction
     decodedInstructions += 1;
     ageStates(states, maxWindow);
+    if (half === 0 || half === 0xffff) {
+      states.clear();
+      pos += 2;
+      continue;
+    }
     const quad = half & 0x3;
     const funct3 = (half >>> 13) & 0x7;
-    if (quad === 0x1 && funct3 === 0x3) {
-      const rd = (half >>> 7) & 0x1f;
-      if (rd !== 0 && rd !== 2) {
-        const nzimm = (((half >>> 12) & 0x1) << 5) | ((half >>> 2) & 0x1f);
-        if (nzimm !== 0) {
-          const shifted = signExtend(BigInt(nzimm) << 12n, 18);
-          states.set(rd, {
-            baseValue: wrapArch(shifted, is64),
-            highFileOffset: scanOffset + pos,
-            highAddress: pc,
-            highMnemonic: `c.lui ${riscvReg(rd)}, 0x${(nzimm & 0x3f).toString(16)}`,
-            highOpLabel: "c.lui",
-            age: 0,
-          });
-        }
-      }
-    } else if (quad === 0x0 && (funct3 === 0x2 || funct3 === 0x6)) {
-      // C.LW / C.SW
-      const rs1 = 8 + ((half >>> 7) & 0x7);
-      const rData = 8 + ((half >>> 2) & 0x7);
-      const uimm =
-        (((half >>> 5) & 0x1) << 6) |
-        (((half >>> 10) & 0x7) << 3) |
-        (((half >>> 6) & 0x1) << 2);
-      const tracked = states.get(rs1);
-      const isLoad = funct3 === 0x2;
-      if (tracked !== undefined) {
-        const addr = wrapArch(tracked.baseValue + BigInt(uimm), is64);
-        const mnem = isLoad ? "c.lw" : "c.sw";
-        candidates.push({
-          highFileOffset: tracked.highFileOffset,
-          highAddress: tracked.highAddress,
-          highMnemonic: tracked.highMnemonic,
-          lowFileOffset: scanOffset + pos,
-          lowAddress: pc,
-          lowMnemonic: `${mnem} ${riscvReg(rData)}, ${String(uimm)}(${riscvReg(rs1)})`,
-          baseRegister: riscvReg(rs1),
-          pattern: `${tracked.highOpLabel}+${mnem}`,
-          accessKind: isLoad ? "load" : "store",
-          accessWidthBytes: 4,
-          synthesizedAddress: addr,
-        });
-      }
-      if (isLoad) states.delete(rData);
-    } else if (
-      (quad === 0x1 && funct3 >= 0x5) ||
-      (quad === 0x1 && !is64 && funct3 === 0x1) ||
-      (quad === 0x2 &&
-        funct3 === 0x4 &&
-        ((half >>> 2) & 0x1f) === 0 &&
-        ((half >>> 7) & 0x1f) !== 0)
-    ) {
-      states.clear();
-    } else if (quad === 0x1 && (funct3 === 0x0 || funct3 === 0x2)) {
-      const rd = (half >>> 7) & 0x1f;
-      if (funct3 === 0x0 && rd !== 0) {
-        const nzimm = (((half >>> 12) & 0x1) << 5) | ((half >>> 2) & 0x1f);
-        const simm6 = signExtend(BigInt(nzimm), 6);
-        const tracked = states.get(rd);
-        if (tracked !== undefined && simm6 !== 0n) {
-          const addr = wrapArch(tracked.baseValue + simm6, is64);
-          const lowMnemonic = `c.addi ${riscvReg(rd)}, ${String(simm6)}`;
-          candidates.push({
+    if (quad === 0x0) {
+      const rs1Prime = 8 + ((half >>> 7) & 0x7);
+      const rdPrime = 8 + ((half >>> 2) & 0x7);
+      if (funct3 === 0x0) {
+        // C.ADDI4SPN overwrites rd'
+        states.delete(rdPrime);
+      } else if (funct3 === 0x2 || funct3 === 0x6) {
+        // C.LW / C.SW
+        const uimm =
+          (((half >>> 5) & 0x1) << 6) |
+          (((half >>> 10) & 0x7) << 3) |
+          (((half >>> 6) & 0x1) << 2);
+        const tracked = states.get(rs1Prime);
+        const isLoad = funct3 === 0x2;
+        if (tracked !== undefined) {
+          const addr = wrapArch(tracked.baseValue + BigInt(uimm), is64);
+          const mnem = isLoad ? "c.lw" : "c.sw";
+          emit({
             highFileOffset: tracked.highFileOffset,
             highAddress: tracked.highAddress,
             highMnemonic: tracked.highMnemonic,
             lowFileOffset: scanOffset + pos,
             lowAddress: pc,
-            lowMnemonic,
-            baseRegister: riscvReg(rd),
-            pattern: `${tracked.highOpLabel}+c.addi`,
-            accessKind: "address_materialization",
-            accessWidthBytes: null,
+            lowMnemonic: `${mnem} ${riscvReg(rdPrime)}, ${String(uimm)}(${riscvReg(rs1Prime)})`,
+            baseRegister: riscvReg(rs1Prime),
+            pattern: `${tracked.highOpLabel}+${mnem}`,
+            accessKind: isLoad ? "load" : "store",
+            accessWidthBytes: 4,
             synthesizedAddress: addr,
           });
-          states.set(rd, {
-            baseValue: addr,
+        }
+        if (isLoad) states.delete(rdPrime);
+      } else if (is64 && (funct3 === 0x3 || funct3 === 0x7)) {
+        // RV64 C.LD / C.SD
+        const uimm = (((half >>> 5) & 0x3) << 6) | (((half >>> 10) & 0x7) << 3);
+        const tracked = states.get(rs1Prime);
+        const isLoad = funct3 === 0x3;
+        if (tracked !== undefined) {
+          const addr = wrapArch(tracked.baseValue + BigInt(uimm), is64);
+          const mnem = isLoad ? "c.ld" : "c.sd";
+          emit({
             highFileOffset: tracked.highFileOffset,
             highAddress: tracked.highAddress,
-            highMnemonic: `${tracked.highMnemonic}; ${lowMnemonic}`,
-            highOpLabel: `${tracked.highOpLabel}+c.addi`,
-            age: 0,
+            highMnemonic: tracked.highMnemonic,
+            lowFileOffset: scanOffset + pos,
+            lowAddress: pc,
+            lowMnemonic: `${mnem} ${riscvReg(rdPrime)}, ${String(uimm)}(${riscvReg(rs1Prime)})`,
+            baseRegister: riscvReg(rs1Prime),
+            pattern: `${tracked.highOpLabel}+${mnem}`,
+            accessKind: isLoad ? "load" : "store",
+            accessWidthBytes: 8,
+            synthesizedAddress: addr,
           });
         }
-      } else if (rd !== 0) {
-        states.delete(rd);
+        if (isLoad) states.delete(rdPrime);
+      } else if (funct3 === 0x4) {
+        // Zcb narrow loads/stores or reserved quadrant-0 encoding
+        states.delete(rdPrime);
+      }
+    } else if (quad === 0x1) {
+      const rd = (half >>> 7) & 0x1f;
+      if (funct3 === 0x0) {
+        if (rd !== 0) {
+          const nzimm = (((half >>> 12) & 0x1) << 5) | ((half >>> 2) & 0x1f);
+          const simm6 = signExtend(BigInt(nzimm), 6);
+          const tracked = states.get(rd);
+          if (simm6 === 0n) {
+            // C.NOP / C.ADDI rd, 0 leaves rd unchanged.
+          } else if (tracked !== undefined) {
+            const addr = wrapArch(tracked.baseValue + simm6, is64);
+            const lowMnemonic = `c.addi ${riscvReg(rd)}, ${String(simm6)}`;
+            emit({
+              highFileOffset: tracked.highFileOffset,
+              highAddress: tracked.highAddress,
+              highMnemonic: tracked.highMnemonic,
+              lowFileOffset: scanOffset + pos,
+              lowAddress: pc,
+              lowMnemonic,
+              baseRegister: riscvReg(rd),
+              pattern: `${tracked.highOpLabel}+c.addi`,
+              accessKind: "address_materialization",
+              accessWidthBytes: null,
+              synthesizedAddress: addr,
+            });
+            states.set(
+              rd,
+              advanceTrackedState(tracked, addr, lowMnemonic, "c.addi"),
+            );
+          } else {
+            states.delete(rd);
+          }
+        }
+      } else if (funct3 === 0x1) {
+        if (!is64) {
+          // RV32 C.JAL
+          states.clear();
+        } else if (rd !== 0) {
+          // RV64 C.ADDIW overwrites rd
+          states.delete(rd);
+        }
+      } else if (funct3 === 0x2) {
+        // C.LI overwrites rd
+        if (rd !== 0) states.delete(rd);
+      } else if (funct3 === 0x3) {
+        if (rd === 2) {
+          // C.ADDI16SP overwrites sp
+          states.delete(2);
+        } else if (rd !== 0) {
+          const nzimm = (((half >>> 12) & 0x1) << 5) | ((half >>> 2) & 0x1f);
+          if (nzimm !== 0) {
+            const shifted = signExtend(BigInt(nzimm) << 12n, 18);
+            states.set(
+              rd,
+              createTrackedState(
+                wrapArch(shifted, is64),
+                scanOffset + pos,
+                pc,
+                `c.lui ${riscvReg(rd)}, 0x${(nzimm & 0x3f).toString(16)}`,
+                "c.lui",
+              ),
+            );
+          } else {
+            states.delete(rd);
+          }
+        }
+      } else if (funct3 === 0x4) {
+        // C.SRLI / C.SRAI / C.ANDI / C.SUB / C.XOR / C.OR / C.AND / C.SUBW / C.ADDW
+        const rdPrime = 8 + ((half >>> 7) & 0x7);
+        states.delete(rdPrime);
+      } else {
+        // C.J / C.BEQZ / C.BNEZ
+        states.clear();
+      }
+    } else {
+      // quad === 0x2
+      const rd = (half >>> 7) & 0x1f;
+      const rs2 = (half >>> 2) & 0x1f;
+      const bit12 = (half >>> 12) & 0x1;
+      if (funct3 === 0x0) {
+        // C.SLLI overwrites rd
+        if (rd !== 0) states.delete(rd);
+      } else if (funct3 === 0x2 || (is64 && funct3 === 0x3)) {
+        // C.LWSP / RV64 C.LDSP overwrites rd
+        if (rd !== 0) states.delete(rd);
+      } else if (funct3 === 0x4) {
+        if (rs2 === 0) {
+          // C.JR / C.JALR / C.EBREAK
+          states.clear();
+        } else if (bit12 === 0) {
+          // C.MV rd, rs2
+          if (rd !== 0) {
+            const src = states.get(rs2);
+            if (src !== undefined) states.set(rd, src);
+            else states.delete(rd);
+          }
+        } else if (rd !== 0) {
+          // C.ADD rd, rs2 overwrites rd
+          states.delete(rd);
+        }
       }
     }
     pos += 2;
   }
 
   return {
-    candidates,
     decodedInstructions,
     consumedBytes: pos,
     stoppedByAddressEnd,
@@ -403,11 +541,11 @@ const decodeMips32Stream = (options: {
   readonly scanStartAddress: bigint;
   readonly littleEndian: boolean;
   readonly maxWindow: number;
-}): DisassembledStreamResult => {
-  const { bytes, scanOffset, scanStartAddress, littleEndian, maxWindow } =
+  readonly emit: (candidate: RawSynthesizedCandidate) => void;
+}): Omit<DisassembledStreamResult, "candidates"> => {
+  const { bytes, scanOffset, scanStartAddress, littleEndian, maxWindow, emit } =
     options;
   const states = new Map<number, TrackedHighState>();
-  const candidates: RawSynthesizedCandidate[] = [];
   // not-an-allowance: instruction counter over bounded scan slice
   let decodedInstructions = 0;
   // not-an-allowance: byte cursor over bounded scan slice
@@ -434,51 +572,52 @@ const decodeMips32Stream = (options: {
     const uimm16 = word & 0xffff;
     const simm16 = signExtend(BigInt(uimm16), 16);
 
-    if (op === 0x0f && rs === 0) {
-      if (rt !== 0) {
+    if (op === 0x0f) {
+      if (rs === 0 && rt !== 0) {
         const baseVal = (BigInt(uimm16) << 16n) & MASK_32;
-        states.set(rt, {
-          baseValue: baseVal,
-          highFileOffset: scanOffset + pos,
-          highAddress: pc,
-          highMnemonic: `lui ${mipsReg(rt)}, 0x${uimm16.toString(16)}`,
-          highOpLabel: "lui",
-          age: 0,
-        });
+        states.set(
+          rt,
+          createTrackedState(
+            baseVal,
+            scanOffset + pos,
+            pc,
+            `lui ${mipsReg(rt)}, 0x${uimm16.toString(16)}`,
+            "lui",
+          ),
+        );
+      } else if (rt !== 0) {
+        states.delete(rt);
       }
     } else if (op === 0x0d || op === 0x09) {
       const tracked = states.get(rs);
       const isOri = op === 0x0d;
       const delta = isOri ? BigInt(uimm16) : simm16;
-      if (tracked !== undefined && delta !== 0n && rt !== 0) {
-        const addr = isOri
-          ? (tracked.baseValue | BigInt(uimm16)) & MASK_32
-          : (tracked.baseValue + simm16) & MASK_32;
-        const mnem = isOri
-          ? `ori ${mipsReg(rt)}, ${mipsReg(rs)}, 0x${uimm16.toString(16)}`
-          : `addiu ${mipsReg(rt)}, ${mipsReg(rs)}, ${String(simm16)}`;
-        const opName = isOri ? "ori" : "addiu";
-        candidates.push({
-          highFileOffset: tracked.highFileOffset,
-          highAddress: tracked.highAddress,
-          highMnemonic: tracked.highMnemonic,
-          lowFileOffset: scanOffset + pos,
-          lowAddress: pc,
-          lowMnemonic: mnem,
-          baseRegister: mipsReg(rs),
-          pattern: `${tracked.highOpLabel}+${opName}`,
-          accessKind: "address_materialization",
-          accessWidthBytes: null,
-          synthesizedAddress: addr,
-        });
-        states.set(rt, {
-          baseValue: addr,
-          highFileOffset: tracked.highFileOffset,
-          highAddress: tracked.highAddress,
-          highMnemonic: `${tracked.highMnemonic}; ${mnem}`,
-          highOpLabel: `${tracked.highOpLabel}+${opName}`,
-          age: 0,
-        });
+      if (tracked !== undefined && rt !== 0) {
+        if (delta === 0n) {
+          states.set(rt, tracked);
+        } else {
+          const addr = isOri
+            ? (tracked.baseValue | BigInt(uimm16)) & MASK_32
+            : (tracked.baseValue + simm16) & MASK_32;
+          const mnem = isOri
+            ? `ori ${mipsReg(rt)}, ${mipsReg(rs)}, 0x${uimm16.toString(16)}`
+            : `addiu ${mipsReg(rt)}, ${mipsReg(rs)}, ${String(simm16)}`;
+          const opName = isOri ? "ori" : "addiu";
+          emit({
+            highFileOffset: tracked.highFileOffset,
+            highAddress: tracked.highAddress,
+            highMnemonic: tracked.highMnemonic,
+            lowFileOffset: scanOffset + pos,
+            lowAddress: pc,
+            lowMnemonic: mnem,
+            baseRegister: mipsReg(rs),
+            pattern: `${tracked.highOpLabel}+${opName}`,
+            accessKind: "address_materialization",
+            accessWidthBytes: null,
+            synthesizedAddress: addr,
+          });
+          states.set(rt, advanceTrackedState(tracked, addr, mnem, opName));
+        }
       } else if (rt !== 0) {
         states.delete(rt);
       }
@@ -507,7 +646,7 @@ const decodeMips32Stream = (options: {
       const tracked = states.get(rs);
       if (tracked !== undefined) {
         const addr = (tracked.baseValue + simm16) & MASK_32;
-        candidates.push({
+        emit({
           highFileOffset: tracked.highFileOffset,
           highAddress: tracked.highAddress,
           highMnemonic: tracked.highMnemonic,
@@ -522,17 +661,75 @@ const decodeMips32Stream = (options: {
         });
       }
       if (spec[1] === "load" && rt !== 0) states.delete(rt);
+    } else if (op === 0x2a || op === 0x2e) {
+      // SWL / SWR store partial words without writing rt.
+    } else if (
+      op === 0x31 ||
+      op === 0x33 ||
+      op === 0x35 ||
+      op === 0x39 ||
+      op === 0x3d
+    ) {
+      // LWC1 / PREF / LDC1 / SWC1 / SDC1 do not modify GPRs.
     } else if (op === 0x00) {
       const funct = word & 0x3f;
       if (funct === 0x08 || funct === 0x09) {
         clearAfterDelaySlot = true;
         if (funct === 0x09 && rd !== 0) states.delete(rd);
+      } else if (
+        funct === 0x0c ||
+        funct === 0x0d ||
+        (funct >= 0x30 && funct <= 0x36)
+      ) {
+        states.clear();
       } else if (word !== 0 && rd !== 0) {
         states.delete(rd);
       }
-    } else if (op >= 0x01 && op <= 0x07) {
+    } else if (op === 0x01) {
+      // REGIMM branches (BLTZ/BGEZ/BLTZL/BGEZL/BLTZAL/BGEZAL/BLTZALL/BGEZALL) and traps
+      if (
+        (rt >= 0x00 && rt <= 0x03) ||
+        (rt >= 0x10 && rt <= 0x13) ||
+        rt === 0x1c ||
+        rt === 0x1d
+      ) {
+        clearAfterDelaySlot = true;
+        if (rt >= 0x10 && rt <= 0x13) states.delete(31);
+      } else {
+        states.clear();
+      }
+    } else if ((op >= 0x02 && op <= 0x07) || (op >= 0x14 && op <= 0x17)) {
+      // J/JAL/BEQ/BNE/BLEZ/BGTZ and branch-likely BEQL/BNEL/BLEZL/BGTZL
       clearAfterDelaySlot = true;
       if (op === 0x03) states.delete(31);
+    } else if (op === 0x10) {
+      // COP0: ERET/DERET/WAIT clear tracking; MFC0/CFC0 overwrite rt
+      if (rs >= 0x10) {
+        states.clear();
+      } else if ((rs === 0x00 || rs === 0x02) && rt !== 0) {
+        states.delete(rt);
+      }
+    } else if (op === 0x11 || op === 0x12) {
+      // COP1 / COP2: BC1F/BC1T/BC1FL/BC1TL and BC2* branches use rs === 0x08 with a delay slot
+      if (rs === 0x08) {
+        clearAfterDelaySlot = true;
+      } else if (
+        (rs === 0x00 ||
+          rs === 0x01 ||
+          rs === 0x02 ||
+          rs === 0x03 ||
+          rs === 0x07) &&
+        rt !== 0
+      ) {
+        states.delete(rt);
+      }
+    } else if (op === 0x1c) {
+      // SPECIAL2 (MUL, CLZ, CLO) writes rd
+      if (rd !== 0) states.delete(rd);
+    } else if (op === 0x1f) {
+      // SPECIAL3 (EXT/INS/RDHWR write rt; BSHFL writes rd)
+      if (rt !== 0) states.delete(rt);
+      if (rd !== 0) states.delete(rd);
     } else if (rt !== 0) {
       states.delete(rt);
     }
@@ -542,7 +739,6 @@ const decodeMips32Stream = (options: {
   }
 
   return {
-    candidates,
     decodedInstructions,
     consumedBytes: pos,
     stoppedByAddressEnd,
@@ -556,10 +752,10 @@ const decodePpc32Stream = (options: {
   readonly scanOffset: number;
   readonly scanStartAddress: bigint;
   readonly maxWindow: number;
-}): DisassembledStreamResult => {
-  const { bytes, scanOffset, scanStartAddress, maxWindow } = options;
+  readonly emit: (candidate: RawSynthesizedCandidate) => void;
+}): Omit<DisassembledStreamResult, "candidates"> => {
+  const { bytes, scanOffset, scanStartAddress, maxWindow, emit } = options;
   const states = new Map<number, TrackedHighState>();
-  const candidates: RawSynthesizedCandidate[] = [];
   // not-an-allowance: instruction counter over bounded scan slice
   let decodedInstructions = 0;
   // not-an-allowance: byte cursor over bounded scan slice
@@ -582,129 +778,192 @@ const decodePpc32Stream = (options: {
     const uimm16 = word & 0xffff;
     const simm16 = signExtend(BigInt(uimm16), 16);
 
-    if (op === 15 && rA === 0) {
-      if (rD !== 0) {
-        states.set(rD, {
-          baseValue: (BigInt(uimm16) << 16n) & MASK_32,
-          highFileOffset: scanOffset + pos,
-          highAddress: pc,
-          highMnemonic: `lis ${ppcReg(rD)}, 0x${uimm16.toString(16)}`,
-          highOpLabel: "lis",
-          age: 0,
-        });
+    if (op === 15) {
+      // ADDIS / LIS: r0 is a normal writable GPR; only rA === 0 selects literal base 0.
+      if (rA === 0) {
+        states.set(
+          rD,
+          createTrackedState(
+            (BigInt(uimm16) << 16n) & MASK_32,
+            scanOffset + pos,
+            pc,
+            `lis ${ppcReg(rD)}, 0x${uimm16.toString(16)}`,
+            "lis",
+          ),
+        );
+      } else {
+        states.delete(rD);
       }
     } else if (op === 24) {
-      // ORI rA_dst, rS_src, uimm16 (rD field holds rS_src; rA field holds rA_dst)
+      // ORI rA_dst, rS_src, uimm16 (rD field holds rS_src; rA field holds rA_dst; r0 is writable/readable)
       const rS = rD;
       const rDst = rA;
       const tracked = states.get(rS);
-      if (tracked !== undefined && uimm16 !== 0 && rDst !== 0) {
-        const addr = (tracked.baseValue | BigInt(uimm16)) & MASK_32;
-        const mnem = `ori ${ppcReg(rDst)}, ${ppcReg(rS)}, 0x${uimm16.toString(16)}`;
-        candidates.push({
-          highFileOffset: tracked.highFileOffset,
-          highAddress: tracked.highAddress,
-          highMnemonic: tracked.highMnemonic,
-          lowFileOffset: scanOffset + pos,
-          lowAddress: pc,
-          lowMnemonic: mnem,
-          baseRegister: ppcReg(rS),
-          pattern: `${tracked.highOpLabel}+ori`,
-          accessKind: "address_materialization",
-          accessWidthBytes: null,
-          synthesizedAddress: addr,
-        });
-        states.set(rDst, {
-          baseValue: addr,
-          highFileOffset: tracked.highFileOffset,
-          highAddress: tracked.highAddress,
-          highMnemonic: `${tracked.highMnemonic}; ${mnem}`,
-          highOpLabel: `${tracked.highOpLabel}+ori`,
-          age: 0,
-        });
-      } else if (rDst !== 0 && !(rDst === rS && uimm16 === 0)) {
-        states.delete(rDst);
-      }
-    } else if (op === 14 && rA !== 0) {
-      const tracked = states.get(rA);
-      if (tracked !== undefined && simm16 !== 0n && rD !== 0) {
-        const addr = (tracked.baseValue + simm16) & MASK_32;
-        const mnem = `addi ${ppcReg(rD)}, ${ppcReg(rA)}, ${String(simm16)}`;
-        candidates.push({
-          highFileOffset: tracked.highFileOffset,
-          highAddress: tracked.highAddress,
-          highMnemonic: tracked.highMnemonic,
-          lowFileOffset: scanOffset + pos,
-          lowAddress: pc,
-          lowMnemonic: mnem,
-          baseRegister: ppcReg(rA),
-          pattern: `${tracked.highOpLabel}+addi`,
-          accessKind: "address_materialization",
-          accessWidthBytes: null,
-          synthesizedAddress: addr,
-        });
-        states.set(rD, {
-          baseValue: addr,
-          highFileOffset: tracked.highFileOffset,
-          highAddress: tracked.highAddress,
-          highMnemonic: `${tracked.highMnemonic}; ${mnem}`,
-          highOpLabel: `${tracked.highOpLabel}+addi`,
-          age: 0,
-        });
-      } else if (rD !== 0) {
-        states.delete(rD);
-      }
-    } else if (op >= 32 && op <= 45) {
-      const ppcMem: Record<
-        number,
-        readonly [string, MmioAccessKind, number] | undefined
-      > = {
-        32: ["lwz", "load", 4],
-        33: ["lwzu", "load", 4],
-        34: ["lbz", "load", 1],
-        35: ["lbzu", "load", 1],
-        36: ["stw", "store", 4],
-        37: ["stwu", "store", 4],
-        38: ["stb", "store", 1],
-        39: ["stbu", "store", 1],
-        40: ["lhz", "load", 2],
-        41: ["lhzu", "load", 2],
-        42: ["lha", "load", 2],
-        44: ["sth", "store", 2],
-        45: ["sthu", "store", 2],
-      };
-      const spec = ppcMem[op];
-      if (spec !== undefined && rA !== 0) {
-        const tracked = states.get(rA);
-        if (tracked !== undefined) {
-          const addr = (tracked.baseValue + simm16) & MASK_32;
-          candidates.push({
+      if (tracked !== undefined) {
+        if (uimm16 === 0) {
+          states.set(rDst, tracked);
+        } else {
+          const addr = (tracked.baseValue | BigInt(uimm16)) & MASK_32;
+          const mnem = `ori ${ppcReg(rDst)}, ${ppcReg(rS)}, 0x${uimm16.toString(16)}`;
+          emit({
             highFileOffset: tracked.highFileOffset,
             highAddress: tracked.highAddress,
             highMnemonic: tracked.highMnemonic,
             lowFileOffset: scanOffset + pos,
             lowAddress: pc,
-            lowMnemonic: `${spec[0]} ${ppcReg(rD)}, ${String(simm16)}(${ppcReg(rA)})`,
-            baseRegister: ppcReg(rA),
-            pattern: `${tracked.highOpLabel}+${spec[0]}`,
-            accessKind: spec[1],
-            accessWidthBytes: spec[2],
+            lowMnemonic: mnem,
+            baseRegister: ppcReg(rS),
+            pattern: `${tracked.highOpLabel}+ori`,
+            accessKind: "address_materialization",
+            accessWidthBytes: null,
             synthesizedAddress: addr,
           });
+          states.set(rDst, advanceTrackedState(tracked, addr, mnem, "ori"));
+        }
+      } else {
+        states.delete(rDst);
+      }
+    } else if (op === 14) {
+      // ADDI rD, rA, simm16: rA === 0 means literal 0 (li rD, simm16), whereas rD === 0 writes r0.
+      if (rA === 0) {
+        states.delete(rD);
+      } else {
+        const tracked = states.get(rA);
+        if (tracked !== undefined) {
+          if (simm16 === 0n) {
+            states.set(rD, tracked);
+          } else {
+            const addr = (tracked.baseValue + simm16) & MASK_32;
+            const mnem = `addi ${ppcReg(rD)}, ${ppcReg(rA)}, ${String(simm16)}`;
+            emit({
+              highFileOffset: tracked.highFileOffset,
+              highAddress: tracked.highAddress,
+              highMnemonic: tracked.highMnemonic,
+              lowFileOffset: scanOffset + pos,
+              lowAddress: pc,
+              lowMnemonic: mnem,
+              baseRegister: ppcReg(rA),
+              pattern: `${tracked.highOpLabel}+addi`,
+              accessKind: "address_materialization",
+              accessWidthBytes: null,
+              synthesizedAddress: addr,
+            });
+            states.set(rD, advanceTrackedState(tracked, addr, mnem, "addi"));
+          }
+        } else {
+          states.delete(rD);
         }
       }
-      if (spec?.[1] === "load" && rD !== 0) states.delete(rD);
-    } else if (op === 16 || op === 18 || op === 19) {
-      states.clear();
-    } else if (rD !== 0) {
+    } else if (op >= 32 && op <= 45) {
+      const ppcMem: Record<
+        number,
+        readonly [string, MmioAccessKind, number, boolean] | undefined
+      > = {
+        32: ["lwz", "load", 4, false],
+        33: ["lwzu", "load", 4, true],
+        34: ["lbz", "load", 1, false],
+        35: ["lbzu", "load", 1, true],
+        36: ["stw", "store", 4, false],
+        37: ["stwu", "store", 4, true],
+        38: ["stb", "store", 1, false],
+        39: ["stbu", "store", 1, true],
+        40: ["lhz", "load", 2, false],
+        41: ["lhzu", "load", 2, true],
+        42: ["lha", "load", 2, false],
+        43: ["lhau", "load", 2, true],
+        44: ["sth", "store", 2, false],
+        45: ["sthu", "store", 2, true],
+      };
+      const spec = ppcMem[op];
+      if (spec !== undefined) {
+        const [mnem, kind, widthBytes, isUpdate] = spec;
+        const invalidUpdate =
+          isUpdate && (rA === 0 || (kind === "load" && rA === rD));
+        if (invalidUpdate) {
+          states.delete(rA);
+          states.delete(rD);
+        } else {
+          const tracked = rA !== 0 ? states.get(rA) : undefined;
+          if (tracked !== undefined) {
+            const addr = (tracked.baseValue + simm16) & MASK_32;
+            const lowMnemonic = `${mnem} ${ppcReg(rD)}, ${String(simm16)}(${ppcReg(rA)})`;
+            emit({
+              highFileOffset: tracked.highFileOffset,
+              highAddress: tracked.highAddress,
+              highMnemonic: tracked.highMnemonic,
+              lowFileOffset: scanOffset + pos,
+              lowAddress: pc,
+              lowMnemonic,
+              baseRegister: ppcReg(rA),
+              pattern: `${tracked.highOpLabel}+${mnem}`,
+              accessKind: kind,
+              accessWidthBytes: widthBytes,
+              synthesizedAddress: addr,
+            });
+            if (isUpdate) {
+              states.set(
+                rA,
+                advanceTrackedState(tracked, addr, lowMnemonic, mnem),
+              );
+            }
+          } else if (isUpdate) {
+            states.delete(rA);
+          }
+          if (kind === "load") {
+            states.delete(rD);
+          }
+        }
+      }
+    } else if (op === 46) {
+      // LMW rD, d(rA) writes rD..r31
+      for (let r = rD; r <= 31; r += 1) states.delete(r);
+    } else if (
+      op === 47 ||
+      op === 10 ||
+      op === 11 ||
+      op === 48 ||
+      op === 50 ||
+      op === 52 ||
+      op === 54
+    ) {
+      // STMW, CMPLI/CMPI, and non-update FP loads/stores do not modify GPRs.
+    } else if (op === 49 || op === 51 || op === 53 || op === 55) {
+      // LFSU / LFDU / STFSU / STFDU update rA
+      states.delete(rA);
+    } else if (op >= 20 && op <= 29) {
+      // RLWIMI/RLWINM/RLWNM and ORIS/XORI/XORIS/ANDI./ANDIS. write rA, not rD!
+      states.delete(rA);
+    } else if (op === 7 || op === 8 || op === 12 || op === 13) {
+      // MULLI / SUBFIC / ADDIC / ADDIC. write rD
       states.delete(rD);
+    } else if (op === 16 || op === 17 || op === 18 || op === 19 || op === 3) {
+      // BC / SC / B / BCLR/BCCTR/RFI / TWI
+      states.clear();
+    } else if (op === 31) {
+      const xo10 = (word >>> 1) & 0x3ff;
+      const rB = (word >>> 11) & 0x1f;
+      if (xo10 === 4) {
+        // TW trap
+        states.clear();
+      } else if (xo10 === 444 && rD === rB && (word & 1) === 0) {
+        // OR rA, rS, rS (mr rA, rS)
+        const src = states.get(rD);
+        if (src !== undefined) states.set(rA, src);
+        else states.delete(rA);
+      } else {
+        // X/XO-form instructions may write rD, rA, or both (e.g. LWZUX).
+        states.delete(rD);
+        states.delete(rA);
+      }
+    } else {
+      states.delete(rD);
+      states.delete(rA);
     }
 
     pos += 4;
   }
 
   return {
-    candidates,
     decodedInstructions,
     consumedBytes: pos,
     stoppedByAddressEnd,
@@ -718,10 +977,10 @@ const decodeArm64Stream = (options: {
   readonly scanOffset: number;
   readonly scanStartAddress: bigint;
   readonly maxWindow: number;
-}): DisassembledStreamResult => {
-  const { bytes, scanOffset, scanStartAddress, maxWindow } = options;
+  readonly emit: (candidate: RawSynthesizedCandidate) => void;
+}): Omit<DisassembledStreamResult, "candidates"> => {
+  const { bytes, scanOffset, scanStartAddress, maxWindow, emit } = options;
   const states = new Map<number, TrackedHighState>();
-  const candidates: RawSynthesizedCandidate[] = [];
   // not-an-allowance: instruction counter over bounded scan slice
   let decodedInstructions = 0;
   // not-an-allowance: byte cursor over bounded scan slice
@@ -745,14 +1004,16 @@ const decodeArm64Stream = (options: {
         const immhi = (word >>> 5) & 0x7ffff;
         const imm21 = signExtend(BigInt((immhi << 2) | immlo), 21);
         const page = ((pc & ~0xfffn) + (imm21 << 12n)) & MASK_64;
-        states.set(rd, {
-          baseValue: page,
-          highFileOffset: scanOffset + pos,
-          highAddress: pc,
-          highMnemonic: `adrp ${arm64XReg(rd)}, ${formatHexAddress(page)}`,
-          highOpLabel: "adrp",
-          age: 0,
-        });
+        states.set(
+          rd,
+          createTrackedState(
+            page,
+            scanOffset + pos,
+            pc,
+            `adrp ${arm64XReg(rd)}, ${formatHexAddress(page)}`,
+            "adrp",
+          ),
+        );
       }
     } else if ((word & 0xff80_0000) >>> 0 === 0x9100_0000) {
       // ADD Xd, Xn, #imm12{, LSL #12}
@@ -762,33 +1023,30 @@ const decodeArm64Stream = (options: {
       const sh = (word >>> 22) & 0x1;
       const delta = BigInt(imm12) << (sh === 1 ? 12n : 0n);
       const tracked = rn !== 31 ? states.get(rn) : undefined;
-      if (tracked !== undefined && delta !== 0n && rd !== 31) {
-        const addr = (tracked.baseValue + delta) & MASK_64;
-        const mnem =
-          sh === 1
-            ? `add ${arm64XReg(rd)}, ${arm64XReg(rn)}, #0x${imm12.toString(16)}, lsl #12`
-            : `add ${arm64XReg(rd)}, ${arm64XReg(rn)}, #0x${imm12.toString(16)}`;
-        candidates.push({
-          highFileOffset: tracked.highFileOffset,
-          highAddress: tracked.highAddress,
-          highMnemonic: tracked.highMnemonic,
-          lowFileOffset: scanOffset + pos,
-          lowAddress: pc,
-          lowMnemonic: mnem,
-          baseRegister: arm64XReg(rn),
-          pattern: `${tracked.highOpLabel}+add`,
-          accessKind: "address_materialization",
-          accessWidthBytes: null,
-          synthesizedAddress: addr,
-        });
-        states.set(rd, {
-          baseValue: addr,
-          highFileOffset: tracked.highFileOffset,
-          highAddress: tracked.highAddress,
-          highMnemonic: `${tracked.highMnemonic}; ${mnem}`,
-          highOpLabel: `${tracked.highOpLabel}+add`,
-          age: 0,
-        });
+      if (tracked !== undefined && rd !== 31) {
+        if (delta === 0n) {
+          states.set(rd, tracked);
+        } else {
+          const addr = (tracked.baseValue + delta) & MASK_64;
+          const mnem =
+            sh === 1
+              ? `add ${arm64XReg(rd)}, ${arm64XReg(rn)}, #0x${imm12.toString(16)}, lsl #12`
+              : `add ${arm64XReg(rd)}, ${arm64XReg(rn)}, #0x${imm12.toString(16)}`;
+          emit({
+            highFileOffset: tracked.highFileOffset,
+            highAddress: tracked.highAddress,
+            highMnemonic: tracked.highMnemonic,
+            lowFileOffset: scanOffset + pos,
+            lowAddress: pc,
+            lowMnemonic: mnem,
+            baseRegister: arm64XReg(rn),
+            pattern: `${tracked.highOpLabel}+add`,
+            accessKind: "address_materialization",
+            accessWidthBytes: null,
+            synthesizedAddress: addr,
+          });
+          states.set(rd, advanceTrackedState(tracked, addr, mnem, "add"));
+        }
       } else if (rd !== 31) {
         states.delete(rd);
       }
@@ -796,7 +1054,7 @@ const decodeArm64Stream = (options: {
       (word & 0x3b00_0000) >>> 0 === 0x3900_0000 &&
       (word & 0x0400_0000) === 0
     ) {
-      // Unsigned-offset integer LDR/STR/LDRB/STRB/LDRH/STRH
+      // Unsigned-offset integer LDR/STR/LDRB/STRB/LDRH/STRH/LDRSB/LDRSH/LDRSW
       const sizeBits = (word >>> 30) & 0x3;
       const opc = (word >>> 22) & 0x3;
       const imm12 = (word >>> 10) & 0xfff;
@@ -833,7 +1091,7 @@ const decodeArm64Stream = (options: {
               ? "wzr"
               : `w${String(rt)}`;
         const addr = (tracked.baseValue + byteOffset) & MASK_64;
-        candidates.push({
+        emit({
           highFileOffset: tracked.highFileOffset,
           highAddress: tracked.highAddress,
           highMnemonic: tracked.highMnemonic,
@@ -852,9 +1110,54 @@ const decodeArm64Stream = (options: {
       (word & 0x7c00_0000) >>> 0 === 0x1400_0000 ||
       (word & 0xff00_0000) >>> 0 === 0x5400_0000 ||
       (word & 0x7e00_0000) >>> 0 === 0x3400_0000 ||
+      (word & 0x7e00_0000) >>> 0 === 0x3600_0000 ||
+      (word & 0xff00_0000) >>> 0 === 0xd400_0000 ||
       (word & 0xfe00_0000) >>> 0 === 0xd600_0000
     ) {
+      // B/BL, B.cond, CBZ/CBNZ, TBZ/TBNZ, SVC/HVC/SMC/BRK, BR/BLR/RET/ERET
       states.clear();
+    } else if ((word & 0xff00_0000) >>> 0 === 0xd500_0000) {
+      // System instructions: NOP/HINT/barriers/MSR preserve GPRs; MRS/SYSL (L=1) write Xt
+      if ((word & 0x0020_0000) !== 0) {
+        const rt = word & 0x1f;
+        if (rt !== 31) states.delete(rt);
+      }
+    } else if ((word & 0x3a00_0000) >>> 0 === 0x2800_0000) {
+      // Load/Store Pair (STP/LDP/LDPSW/LDNP/STNP): invalidate Rt, Rt2 on integer load and Rn on writeback
+      const isFpSimd = (word & 0x0400_0000) !== 0;
+      const indexMode = (word >>> 23) & 0x3;
+      const isLoad = (word & 0x0040_0000) !== 0;
+      const rt = word & 0x1f;
+      const rn = (word >>> 5) & 0x1f;
+      const rt2 = (word >>> 10) & 0x1f;
+      if ((indexMode === 0x1 || indexMode === 0x3) && rn !== 31) {
+        states.delete(rn);
+      }
+      if (isLoad && !isFpSimd) {
+        if (rt !== 31) states.delete(rt);
+        if (rt2 !== 31) states.delete(rt2);
+      }
+    } else if ((word & 0x0a00_0000) >>> 0 === 0x0800_0000) {
+      // Remaining Load/Store encodings (pre/post-index, register-offset, literal, atomics/exclusives)
+      const rt = word & 0x1f;
+      const rn = (word >>> 5) & 0x1f;
+      const rt2 = (word >>> 10) & 0x1f;
+      const rs = (word >>> 16) & 0x1f;
+      if ((word & 0x3b20_0000) >>> 0 === 0x3800_0000) {
+        const idxMode = (word >>> 10) & 0x3;
+        if ((idxMode === 0x1 || idxMode === 0x3) && rn !== 31) {
+          states.delete(rn);
+        }
+        const isFpSimd = (word & 0x0400_0000) !== 0;
+        const opc = (word >>> 22) & 0x3;
+        if (opc !== 0 && !isFpSimd && rt !== 31) {
+          states.delete(rt);
+        }
+      } else {
+        if (rt !== 31) states.delete(rt);
+        if (rt2 !== 31) states.delete(rt2);
+        if (rs !== 31) states.delete(rs);
+      }
     } else {
       const rd = word & 0x1f;
       if (rd !== 31) states.delete(rd);
@@ -864,7 +1167,6 @@ const decodeArm64Stream = (options: {
   }
 
   return {
-    candidates,
     decodedInstructions,
     consumedBytes: pos,
     stoppedByAddressEnd,
@@ -878,6 +1180,7 @@ export const disassembleSplitImmediateStream = (options: {
   readonly scanOffset: number;
   readonly scanStartAddress: bigint;
   readonly maxWindowInstructions: number;
+  readonly onCandidate?: (candidate: RawSynthesizedCandidate) => void;
 }): DisassembledStreamResult => {
   const {
     architecture,
@@ -885,37 +1188,50 @@ export const disassembleSplitImmediateStream = (options: {
     scanOffset,
     scanStartAddress,
     maxWindowInstructions,
+    onCandidate,
   } = options;
-  if (architecture === "riscv32" || architecture === "riscv64") {
-    return decodeRiscvStream({
-      bytes,
-      scanOffset,
-      scanStartAddress,
-      is64: architecture === "riscv64",
-      maxWindow: maxWindowInstructions,
+  const candidates: RawSynthesizedCandidate[] = [];
+  const emit =
+    onCandidate ??
+    ((candidate: RawSynthesizedCandidate) => {
+      candidates.push(candidate);
     });
-  }
-  if (architecture === "mips32le" || architecture === "mips32be") {
-    return decodeMips32Stream({
-      bytes,
-      scanOffset,
-      scanStartAddress,
-      littleEndian: architecture === "mips32le",
-      maxWindow: maxWindowInstructions,
-    });
-  }
-  if (architecture === "ppc32be") {
-    return decodePpc32Stream({
-      bytes,
-      scanOffset,
-      scanStartAddress,
-      maxWindow: maxWindowInstructions,
-    });
-  }
-  return decodeArm64Stream({
-    bytes,
-    scanOffset,
-    scanStartAddress,
-    maxWindow: maxWindowInstructions,
-  });
+  const summary =
+    architecture === "riscv32" || architecture === "riscv64"
+      ? decodeRiscvStream({
+          bytes,
+          scanOffset,
+          scanStartAddress,
+          is64: architecture === "riscv64",
+          maxWindow: maxWindowInstructions,
+          emit,
+        })
+      : architecture === "mips32le" || architecture === "mips32be"
+        ? decodeMips32Stream({
+            bytes,
+            scanOffset,
+            scanStartAddress,
+            littleEndian: architecture === "mips32le",
+            maxWindow: maxWindowInstructions,
+            emit,
+          })
+        : architecture === "ppc32be"
+          ? decodePpc32Stream({
+              bytes,
+              scanOffset,
+              scanStartAddress,
+              maxWindow: maxWindowInstructions,
+              emit,
+            })
+          : decodeArm64Stream({
+              bytes,
+              scanOffset,
+              scanStartAddress,
+              maxWindow: maxWindowInstructions,
+              emit,
+            });
+  return {
+    candidates,
+    ...summary,
+  };
 };

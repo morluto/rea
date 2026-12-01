@@ -274,4 +274,252 @@ describe("parseFirmwareMmioSynthesis across hardware ISAs", () => {
       region_class: "architectural_mmio",
     });
   });
+
+  it("resolves chained SVD derivedFrom, preserves addressBlock gaps, rejects cycles, and enforces override expansion budgets", () => {
+    const svd = parseSvdPeripheralMap(`
+      <device>
+        <peripherals>
+          <peripheral>
+            <name>TIM_BASE</name>
+            <baseAddress>0x30000000</baseAddress>
+            <addressBlock><offset>0x100</offset><size>0x100</size></addressBlock>
+            <registers>
+              <register><name>CR1</name><addressOffset>0x100</addressOffset><size>32</size></register>
+            </registers>
+          </peripheral>
+          <peripheral derivedFrom="TIM_BASE">
+            <name>TIM_MID</name>
+            <baseAddress>0x30001000</baseAddress>
+          </peripheral>
+          <peripheral derivedFrom="TIM_MID">
+            <name>TIM_LEAF</name>
+            <baseAddress>0x30002000</baseAddress>
+          </peripheral>
+        </peripherals>
+      </device>
+    `);
+    expect(svd.ok).toBe(true);
+    if (!svd.ok) return;
+    // Empty derivedFrom children share the immutable register map reference
+    expect(svd.value.peripherals[1]!.registers).toBe(
+      svd.value.peripherals[0]!.registers,
+    );
+    expect(svd.value.peripherals[2]!.registers).toBe(
+      svd.value.peripherals[0]!.registers,
+    );
+
+    // Access at TIM_LEAF + 0x20 falls inside the [0x00..0x100) gap (not matched, filtered by mmio_only); TIM_LEAF + 0x100 matches CR1
+    const buf = Buffer.alloc(12, 0);
+    // LUI a0, 0x30002; LW a1, 0x20(a0); LW a2, 0x100(a0)
+    buf.writeUInt32LE(encodeRiscvU(0x37, 10, 0x30002), 0);
+    buf.writeUInt32LE(encodeRiscvI(0x03, 11, 2, 10, 0x20), 4);
+    buf.writeUInt32LE(encodeRiscvI(0x03, 12, 2, 10, 0x100), 8);
+    const parsed = parseFirmwareMmioSynthesis({
+      artifact: { path: "/tmp/gap.bin", sha256: "e".repeat(64), bytes: 12 },
+      architecture: "riscv32",
+      baseAddressHex: "0x00000000",
+      scanOffset: 0,
+      maxScanBytes: 4096,
+      maxSyntheses: 64,
+      maxWindowInstructions: 16,
+      mmioOnly: true,
+      scanBytes: buf,
+      svdSupplied: true,
+      svdPeripherals: svd.value.peripherals,
+      svdSkipped: [],
+    });
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    expect(parsed.value.syntheses).toHaveLength(1);
+    expect(parsed.value.syntheses[0]).toMatchObject({
+      synthesized_address: "0x30002100",
+      peripheral_name: "TIM_LEAF",
+      register_name: "CR1",
+    });
+
+    // Cycle and missing derivedFrom fail closed
+    const cycleSvd = parseSvdPeripheralMap(`
+      <device><peripherals>
+        <peripheral derivedFrom="B"><name>A</name><baseAddress>0x40000000</baseAddress></peripheral>
+        <peripheral derivedFrom="A"><name>B</name><baseAddress>0x40001000</baseAddress></peripheral>
+      </peripherals></device>
+    `);
+    expect(cycleSvd.ok).toBe(false);
+
+    // Override merge charges maxExpandedChars before allocating merged map
+    const overrideLimit = parseSvdPeripheralMap(
+      `
+      <device><peripherals>
+        <peripheral>
+          <name>P0</name><baseAddress>0x40000000</baseAddress>
+          <registers>
+            <register><name>REG_ALPHA</name><addressOffset>0</addressOffset></register>
+            <register><name>REG_BETA</name><addressOffset>4</addressOffset></register>
+          </registers>
+        </peripheral>
+        <peripheral derivedFrom="P0">
+          <name>P1</name><baseAddress>0x40001000</baseAddress>
+          <registers>
+            <register><name>REG_LOCAL</name><addressOffset>8</addressOffset></register>
+          </registers>
+        </peripheral>
+      </peripherals></device>
+    `,
+      { maxExpandedChars: 42 },
+    );
+    expect(overrideLimit.ok).toBe(false);
+    if (!overrideLimit.ok)
+      expect(overrideLimit.error.failure.kind).toBe("limit");
+  });
+
+  it("enforces producer age across ADDI chains, preserves zero immediates, tracks PowerPC r0/LWZU, and invalidates overwritten/branching state", () => {
+    // 1. Producer age expires after maxWindowInstructions even with repeated ADDI
+    const chain = Buffer.alloc(24, 0);
+    chain.writeUInt32LE(encodeRiscvU(0x37, 10, 0x40004), 0); // LUI a0, 0x40004 (age 0)
+    chain.writeUInt32LE(encodeRiscvI(0x13, 10, 0, 10, 4), 4); // age 1
+    chain.writeUInt32LE(encodeRiscvI(0x13, 10, 0, 10, 4), 8); // age 2
+    chain.writeUInt32LE(encodeRiscvI(0x13, 10, 0, 10, 4), 12); // age 3 -> expires when maxWindow=2!
+    // Overwrite test: LUI a1, 0x40004; C.SLLI a1, 1 (0x0586); SW a2, 0(a1) -> must NOT synthesize
+    chain.writeUInt32LE(encodeRiscvU(0x37, 11, 0x40004), 16);
+    const rvOverwrite = Buffer.alloc(10, 0);
+    rvOverwrite.writeUInt32LE(encodeRiscvU(0x37, 10, 0x40004), 0);
+    rvOverwrite.writeUInt16LE(0x0506, 4); // c.slli a0 (x10), 1
+    rvOverwrite.writeUInt32LE(encodeRiscvS(2, 10, 11, 0), 6); // sw a1, 0(a0)
+
+    const chainRes = parseFirmwareMmioSynthesis({
+      artifact: { path: "/tmp/age.bin", sha256: "f".repeat(64), bytes: 16 },
+      architecture: "riscv32",
+      baseAddressHex: "0x00000000",
+      scanOffset: 0,
+      maxScanBytes: 4096,
+      maxSyntheses: 64,
+      maxWindowInstructions: 2,
+      mmioOnly: true,
+      scanBytes: chain.subarray(0, 16),
+      svdSupplied: false,
+      svdPeripherals: [],
+      svdSkipped: [],
+    });
+    expect(chainRes.ok).toBe(true);
+    if (chainRes.ok) expect(chainRes.value.syntheses).toHaveLength(2);
+
+    const ovRes = parseFirmwareMmioSynthesis({
+      artifact: { path: "/tmp/ov.bin", sha256: "1".repeat(64), bytes: 10 },
+      architecture: "riscv32",
+      baseAddressHex: "0x00000000",
+      scanOffset: 0,
+      maxScanBytes: 4096,
+      maxSyntheses: 64,
+      maxWindowInstructions: 8,
+      mmioOnly: true,
+      scanBytes: rvOverwrite,
+      svdSupplied: false,
+      svdPeripherals: [],
+      svdSkipped: [],
+    });
+    expect(ovRes.ok && ovRes.value.syntheses).toEqual([]);
+
+    // 2. PowerPC r0 materialization + LWZU base update + XORI rA overwrite
+    // lis r0, 0xc3f9 (0x3c00c3f9); ori r3, r0, 0x4000 (0x60034000); lwzu r4, 4(r3) (0x84830004); lwz r5, 4(r3) (0x80a30004);
+    // xori r3, r4, 1 (op=26, rS=4, rA=3 -> 0x68830001); lwz r6, 0(r3) (0x80c30000 -> must NOT match!)
+    const ppc = Buffer.alloc(24, 0);
+    ppc.writeUInt32BE(0x3c00_c3f9, 0);
+    ppc.writeUInt32BE(0x6003_4000, 4);
+    ppc.writeUInt32BE(0x8483_0004, 8);
+    ppc.writeUInt32BE(0x80a3_0004, 12);
+    ppc.writeUInt32BE(0x6883_0001, 16);
+    ppc.writeUInt32BE(0x80c3_0000, 20);
+    const ppcRes = parseFirmwareMmioSynthesis({
+      artifact: { path: "/tmp/ppc.bin", sha256: "2".repeat(64), bytes: 24 },
+      architecture: "ppc32be",
+      baseAddressHex: "0x00000000",
+      scanOffset: 0,
+      maxScanBytes: 4096,
+      maxSyntheses: 64,
+      maxWindowInstructions: 16,
+      mmioOnly: true,
+      scanBytes: ppc,
+      svdSupplied: false,
+      svdPeripherals: [],
+      svdSkipped: [],
+    });
+    expect(ppcRes.ok).toBe(true);
+    if (ppcRes.ok) {
+      expect(ppcRes.value.syntheses.map((s) => s.synthesized_address)).toEqual([
+        "0xc3f94000",
+        "0xc3f94004",
+        "0xc3f94008",
+      ]);
+    }
+
+    // 3. ARM64 ADRP + ADD #0 preservation, LDP Rt2 invalidation, and TBZ branch clear
+    // 0x00: ADRP x0, 0x09000000 (0x90048000)
+    // 0x04: ADD x0, x0, #0 (0x91000000)
+    // 0x08: LDR w1, [x0, #0] (0xb9400001) -> matches 0x9000000!
+    // 0x0c: LDP x2, x0, [sp, #0] (opc=10, V=0, index=10 signed-offset, L=1, imm7=0, Rt2=0, Rn=31, Rt=2 -> 0xa94003e2) -> invalidates x0!
+    // 0x10: LDR w3, [x0, #4] (0xb9400403) -> must NOT match!
+    // 0x14: ADRP x4, 0x09000000 (0x90048004)
+    // 0x18: TBZ w5, #0, +8 (0x36000045) -> clears state!
+    // 0x1c: LDR w6, [x4, #8] (0xb9400886) -> must NOT match!
+    const a64 = Buffer.alloc(32, 0);
+    a64.writeUInt32LE(0x9004_8000, 0);
+    a64.writeUInt32LE(0x9100_0000, 4);
+    a64.writeUInt32LE(0xb940_0001, 8);
+    a64.writeUInt32LE(0xa940_03e2, 12);
+    a64.writeUInt32LE(0xb940_0403, 16);
+    a64.writeUInt32LE(0x9004_8004, 20);
+    a64.writeUInt32LE(0x3600_0045, 24);
+    a64.writeUInt32LE(0xb940_0886, 28);
+    const a64Res = parseFirmwareMmioSynthesis({
+      artifact: { path: "/tmp/a64.bin", sha256: "3".repeat(64), bytes: 32 },
+      architecture: "arm64",
+      baseAddressHex: "0x00000000",
+      scanOffset: 0,
+      maxScanBytes: 4096,
+      maxSyntheses: 64,
+      maxWindowInstructions: 16,
+      mmioOnly: true,
+      scanBytes: a64,
+      svdSupplied: false,
+      svdPeripherals: [],
+      svdSkipped: [],
+    });
+    expect(a64Res.ok).toBe(true);
+    if (a64Res.ok) {
+      expect(a64Res.value.syntheses.map((s) => s.synthesized_address)).toEqual([
+        "0x9000000",
+      ]);
+    }
+
+    // 4. MIPS32 BEQL delay-slot execution + post-slot state clear
+    // 0x00: LUI $t0 (8), 0xb802 (0x3c08b802)
+    // 0x04: BEQL $t1 (9), $zero (0), +2 (op=0x14 -> 0x51200002)
+    // 0x08: SW $t2 (10), 0($t0) (0xad0a0000) -> delay slot executes before clear!
+    // 0x0c: SW $t2 (10), 4($t0) (0xad0a0004) -> after delay slot, cleared!
+    const mips = Buffer.alloc(16, 0);
+    mips.writeUInt32LE(0x3c08_b802, 0);
+    mips.writeUInt32LE(0x5120_0002, 4);
+    mips.writeUInt32LE(0xad0a_0000, 8);
+    mips.writeUInt32LE(0xad0a_0004, 12);
+    const mipsRes = parseFirmwareMmioSynthesis({
+      artifact: { path: "/tmp/mips.bin", sha256: "4".repeat(64), bytes: 16 },
+      architecture: "mips32le",
+      baseAddressHex: "0x80000000",
+      scanOffset: 0,
+      maxScanBytes: 4096,
+      maxSyntheses: 64,
+      maxWindowInstructions: 16,
+      mmioOnly: true,
+      scanBytes: mips,
+      svdSupplied: false,
+      svdPeripherals: [],
+      svdSkipped: [],
+    });
+    expect(mipsRes.ok).toBe(true);
+    if (mipsRes.ok) {
+      expect(mipsRes.value.syntheses.map((s) => s.synthesized_address)).toEqual(
+        ["0xb8020000"],
+      );
+    }
+  });
 });

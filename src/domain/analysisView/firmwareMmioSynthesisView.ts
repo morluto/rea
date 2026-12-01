@@ -78,9 +78,6 @@ export const firmwareMmioSynthesisSummarySchema = z.strictObject({
   ...counts,
 });
 
-export const firmwareMmioSynthesisPageContextSchema =
-  firmwareMmioSynthesisSummarySchema;
-
 const readReport = createAnalysisViewResultReader(firmwareMmioSynthesisSchema);
 
 export const projectFirmwareMmioSynthesisView = (

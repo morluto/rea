@@ -72,7 +72,7 @@ import {
   espNvsViewRequestSchema,
 } from "./espNvsView.js";
 import {
-  firmwareMmioSynthesisPageContextSchema,
+  firmwareMmioSynthesisSummarySchema,
   firmwareMmioSynthesisViewItemsSchema,
   firmwareMmioSynthesisViewRequestSchema,
 } from "./firmwareMmioSynthesisView.js";
@@ -924,7 +924,7 @@ export const analysisViewResultSchema = z.discriminatedUnion("kind", [
     kind: z.literal("firmware-mmio-synthesis"),
     parent_operation: z.literal("inspect_firmware_mmio_synthesis"),
     view: firmwareMmioSynthesisViewRequestSchema,
-    mmio_synthesis: firmwareMmioSynthesisPageContextSchema,
+    mmio_synthesis: firmwareMmioSynthesisSummarySchema,
     items: firmwareMmioSynthesisViewItemsSchema,
   }),
   z.strictObject({

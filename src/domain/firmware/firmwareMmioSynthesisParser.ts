@@ -265,13 +265,6 @@ export const parseFirmwareMmioSynthesis = (
     scanBytes.length > maxScanBytes
       ? scanBytes.subarray(0, maxScanBytes)
       : scanBytes;
-  const decoded = disassembleSplitImmediateStream({
-    architecture,
-    bytes: boundedSlice,
-    scanOffset,
-    scanStartAddress,
-    maxWindowInstructions,
-  });
 
   const syntheses: FirmwareMmioSynthesisItem[] = [];
   // not-an-allowance: summary count of load syntheses
@@ -286,55 +279,62 @@ export const parseFirmwareMmioSynthesis = (
   let svdExactReg = 0;
   let truncatedSyntheses = 0;
 
-  for (const cand of decoded.candidates) {
-    const phys = mipsPhysicalAddress(architecture, cand.synthesizedAddress);
-    const svdHit =
-      svdPeripherals.length > 0
-        ? (matchSvdAddress(svdPeripherals, cand.synthesizedAddress) ??
-          (phys !== null ? matchSvdAddress(svdPeripherals, phys) : null))
-        : null;
-    const regionClass = classifyAddressRegion(
-      architecture,
-      cand.synthesizedAddress,
-      svdHit !== null,
-    );
-    if (mmioOnly && regionClass === "non_mmio_or_ram_flash") {
-      continue;
-    }
-    if (syntheses.length >= maxSyntheses) {
-      truncatedSyntheses += 1;
-      continue;
-    }
-    if (svdHit !== null) {
-      svdMatched += 1;
-      if (svdHit.registerName !== null) svdExactReg += 1;
-    }
-    if (cand.accessKind === "load") loadCount += 1;
-    else if (cand.accessKind === "store") storeCount += 1;
-    else matCount += 1;
+  const decoded = disassembleSplitImmediateStream({
+    architecture,
+    bytes: boundedSlice,
+    scanOffset,
+    scanStartAddress,
+    maxWindowInstructions,
+    onCandidate: (cand) => {
+      const phys = mipsPhysicalAddress(architecture, cand.synthesizedAddress);
+      const svdHit =
+        svdPeripherals.length > 0
+          ? (matchSvdAddress(svdPeripherals, cand.synthesizedAddress) ??
+            (phys !== null ? matchSvdAddress(svdPeripherals, phys) : null))
+          : null;
+      const regionClass = classifyAddressRegion(
+        architecture,
+        cand.synthesizedAddress,
+        svdHit !== null,
+      );
+      if (mmioOnly && regionClass === "non_mmio_or_ram_flash") {
+        return;
+      }
+      if (syntheses.length >= maxSyntheses) {
+        truncatedSyntheses += 1;
+        return;
+      }
+      if (svdHit !== null) {
+        svdMatched += 1;
+        if (svdHit.registerName !== null) svdExactReg += 1;
+      }
+      if (cand.accessKind === "load") loadCount += 1;
+      else if (cand.accessKind === "store") storeCount += 1;
+      else matCount += 1;
 
-    syntheses.push({
-      high_file_offset: cand.highFileOffset,
-      high_instruction_address: formatHexAddress(cand.highAddress),
-      high_mnemonic: cand.highMnemonic,
-      low_file_offset: cand.lowFileOffset,
-      low_instruction_address: formatHexAddress(cand.lowAddress),
-      low_mnemonic: cand.lowMnemonic,
-      base_register: cand.baseRegister,
-      pattern: cand.pattern,
-      access_kind: cand.accessKind,
-      access_width_bytes: cand.accessWidthBytes,
-      synthesized_address: formatHexAddress(cand.synthesizedAddress),
-      physical_address: phys !== null ? formatHexAddress(phys) : null,
-      region_class: regionClass,
-      peripheral_name: svdHit?.peripheralName ?? null,
-      peripheral_base:
-        svdHit !== null ? formatHexAddress(svdHit.peripheralBase) : null,
-      register_offset:
-        svdHit !== null ? formatHexAddress(svdHit.registerOffset) : null,
-      register_name: svdHit?.registerName ?? null,
-    });
-  }
+      syntheses.push({
+        high_file_offset: cand.highFileOffset,
+        high_instruction_address: formatHexAddress(cand.highAddress),
+        high_mnemonic: cand.highMnemonic,
+        low_file_offset: cand.lowFileOffset,
+        low_instruction_address: formatHexAddress(cand.lowAddress),
+        low_mnemonic: cand.lowMnemonic,
+        base_register: cand.baseRegister,
+        pattern: cand.pattern,
+        access_kind: cand.accessKind,
+        access_width_bytes: cand.accessWidthBytes,
+        synthesized_address: formatHexAddress(cand.synthesizedAddress),
+        physical_address: phys !== null ? formatHexAddress(phys) : null,
+        region_class: regionClass,
+        peripheral_name: svdHit?.peripheralName ?? null,
+        peripheral_base:
+          svdHit !== null ? formatHexAddress(svdHit.peripheralBase) : null,
+        register_offset:
+          svdHit !== null ? formatHexAddress(svdHit.registerOffset) : null,
+        register_name: svdHit?.registerName ?? null,
+      });
+    },
+  });
 
   const availableFromOffset = artifact.bytes - scanOffset;
   const coverageAcc = new CoverageAccumulator().recordComplete();
