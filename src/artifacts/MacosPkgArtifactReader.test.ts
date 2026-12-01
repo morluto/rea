@@ -1641,6 +1641,9 @@ it("records an oversize refusal when a zlib PackageInfo inflates past its metada
     expect(reader.formatMetadata()?.refusals).toEqual([
       expect.objectContaining({
         code: "oversize",
+        message: expect.stringContaining(
+          "raise artifact_limits.expanded_bytes to admit larger installer metadata",
+        ),
         path: "PackageInfo",
       }),
     ]);
