@@ -257,8 +257,12 @@ const EF_MIPS_ARCH_64R6 = 0xa0000000;
 const EF_MIPS_ABI_O64 = 0x00002000;
 const EF_MIPS_ABI_EABI32 = 0x00003000;
 const EF_MIPS_ABI_EABI64 = 0x00004000;
+const EF_MIPS_ARCH_ASE = 0x0f000000;
+const EF_MIPS_ARCH_ASE_MICROMIPS = 0x02000000;
+const EF_MIPS_ARCH_ASE_M16 = 0x04000000;
 const MIPS_WIDTH_FLAGS_MASK =
   (EF_MIPS_ARCH |
+    EF_MIPS_ARCH_ASE |
     EF_MIPS_ABI |
     EF_MIPS_32BITMODE |
     EF_MIPS_ABI_ON32 |
@@ -302,9 +306,20 @@ const parseMipsElfDeclarations = (flags: number): MipsElfDeclarations => {
     else if (abiField === EF_MIPS_ABI_EABI64) abi = "eabi64";
   }
 
+  const aseField = (uFlags & EF_MIPS_ARCH_ASE) >>> 0;
+  const isaEncoding: MipsElfDeclarations["isa_encoding"] =
+    aseField === 0
+      ? "standard"
+      : aseField === EF_MIPS_ARCH_ASE_M16
+        ? "mips16"
+        : aseField === EF_MIPS_ARCH_ASE_MICROMIPS
+          ? "micromips"
+          : "unknown";
+
   return {
     arch_bits: archBits,
     abi,
+    isa_encoding: isaEncoding,
     mode_32bit: (uFlags & EF_MIPS_32BITMODE) !== 0,
     raw_arch_abi_flags: hex32((uFlags & MIPS_WIDTH_FLAGS_MASK) >>> 0),
   };

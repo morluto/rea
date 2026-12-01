@@ -214,6 +214,7 @@ export const mipsElfDeclarationsSchema = z.strictObject({
     "unspecified",
     "unknown",
   ]),
+  isa_encoding: z.enum(["standard", "mips16", "micromips", "unknown"]),
   mode_32bit: z.boolean(),
   raw_arch_abi_flags: hexAddress,
 });
@@ -456,7 +457,8 @@ export const buildRawBinarySuggestion = (options: {
       };
     }
   }
-  const rizinHint = computeRizinHint(cpuFamily, wordSize);
+  const rizinHint =
+    isaMode === "unknown" ? null : computeRizinHint(cpuFamily, wordSize);
 
   if (isLeAdmittedFamily(cpuFamily) && byteOrder !== "big") {
     const isLittle = byteOrder === "little";

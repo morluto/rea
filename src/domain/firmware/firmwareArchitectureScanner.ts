@@ -75,8 +75,13 @@ const appendElfAndUImageCandidates = (
     const mipsNote =
       top.mips_declarations === null
         ? ""
-        : `, MIPS abi=${top.mips_declarations.abi}, arch_bits=${String(top.mips_declarations.arch_bits)}, flags=${top.mips_declarations.raw_arch_abi_flags}`;
-    const headerIsaMode = top.cpu_family === "arm" ? "unknown" : "standard";
+        : `, MIPS abi=${top.mips_declarations.abi}, arch_bits=${String(top.mips_declarations.arch_bits)}, isa_encoding=${top.mips_declarations.isa_encoding}, flags=${top.mips_declarations.raw_arch_abi_flags}`;
+    const headerIsaMode =
+      top.cpu_family === "arm" ||
+      (top.mips_declarations !== null &&
+        top.mips_declarations.isa_encoding !== "standard")
+        ? "unknown"
+        : "standard";
     unranked.push({
       cpu_family: top.cpu_family,
       isa_mode: headerIsaMode,

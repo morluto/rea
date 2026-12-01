@@ -1033,5 +1033,58 @@ describe("scanFirmwareArchitectureCandidates bounded window and sampling invaria
         rizin_decoder_hint: { asm_arch: "arm", asm_bits: 32 },
       },
     });
+
+    // 4. MIPS16 ELF headers (e_flags = 0x74001000) preserve isa_encoding: "mips16", bucket separately from standard 0x70001000, and leave isa_mode unknown
+    const mips16Elf = buildMinimalElfHeader({
+      elfClass: 32,
+      littleEndian: false,
+      machine: 8, // EM_MIPS
+      flags: 0x7400_1000, // EF_MIPS_ARCH_32R2 | EF_MIPS_ARCH_ASE_M16 | EF_MIPS_ABI_O32
+    });
+    const mips16Report = await scanFirmwareArchitectureCandidates({
+      artifact: {
+        path: "/tmp/mips16.elf",
+        sha256: "6".repeat(64),
+        bytes: mips16Elf.length,
+      },
+      prefixBytes: mips16Elf,
+    });
+    expect(mips16Report.elf_census.tallies[0]).toMatchObject({
+      mips_declarations: {
+        arch_bits: 32,
+        abi: "o32",
+        isa_encoding: "mips16",
+        raw_arch_abi_flags: "0x74001000",
+      },
+    });
+    expect(mips16Report.candidates[0]).toMatchObject({
+      cpu_family: "mips",
+      isa_mode: "unknown",
+      word_size: 32,
+      raw_binary_support: {
+        admitted_today: false,
+        rizin_decoder_hint: null,
+      },
+    });
+    const mipsStd32r2 = buildMinimalElfHeader({
+      elfClass: 32,
+      littleEndian: false,
+      machine: 8,
+      flags: 0x7000_1000, // EF_MIPS_ARCH_32R2 | EF_MIPS_ABI_O32
+    });
+    const mixedMips16 = Buffer.concat([
+      mipsStd32r2,
+      Buffer.alloc(32, 0),
+      mips16Elf,
+    ]);
+    const mixedMips16Report = await scanFirmwareArchitectureCandidates({
+      artifact: {
+        path: "/tmp/mixed-mips16.bin",
+        sha256: "7".repeat(64),
+        bytes: mixedMips16.length,
+      },
+      prefixBytes: mixedMips16,
+    });
+    expect(mixedMips16Report.elf_census.consensus).toBe("mixed");
   });
 });
