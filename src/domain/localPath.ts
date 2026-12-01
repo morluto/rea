@@ -61,9 +61,17 @@ const absoluteNulFreePathPattern = new RegExp(
 export const absoluteLocalPathStringSchema = rejectUnpairedSurrogates(
   z
     .string()
-    .refine((value) => !value.includes("\0"), {
-      message: NUL_PATH_MESSAGE,
-      abort: true,
+    // Reported as the format issue the NUL-free pattern raised before, so
+    // the refusal's reason does not depend on how the rule is advertised.
+    .superRefine((value, context) => {
+      if (value.includes("\0"))
+        context.addIssue({
+          code: "invalid_format",
+          format: "regex",
+          message: NUL_PATH_MESSAGE,
+          input: value,
+          continue: false,
+        });
     })
     .min(1)
     .regex(absoluteNulFreePathPattern, {
