@@ -526,11 +526,11 @@ const signatureLimitation = (signature: Report["signature"]): string => {
   return "The appended signature trailer was not accepted as an unvalidated PKCS#7 range.";
 };
 
-const locateStoredSection = (
+const locateStoredSection = <Reason extends string>(
   section: ElfSection | undefined,
   fileLength: number,
   use: SectionUse,
-  malformedReason: string,
+  malformedReason: Reason,
 ) => {
   const location = section === undefined ? null : elfSectionLocation(section);
   if (
@@ -540,7 +540,7 @@ const locateStoredSection = (
     elfSectionFitsFile(section, fileLength)
   )
     return { ready: true as const, location, compressed: section.compressed };
-  const status =
+  const status: "absent" | "unknown" | "malformed" =
     section !== undefined
       ? "malformed"
       : use.namesComplete
