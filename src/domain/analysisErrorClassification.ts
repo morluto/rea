@@ -29,7 +29,6 @@ import {
 } from "./configurationErrors.js";
 import {
   EvidenceFileError,
-  EvidenceReferenceError,
   ResourceSnapshotMismatchError,
 } from "./evidenceErrors.js";
 import {
@@ -440,16 +439,12 @@ const BROWSER_OBSERVATION_CLASSIFICATIONS = {
 >;
 
 /**
- * Evidence-reference failures that are the caller's selection rather than
- * changed or forged Evidence: a reference the selected source does not hold,
- * and a snapshot path given to a resource-only session, which has no
- * executable binding. Neither establishes an integrity failure.
+ * A snapshot path given to a resource-only session, which has no executable
+ * binding: the caller's selection, not changed or forged Evidence. A missing
+ * Evidence reference stays an integrity failure, because the same reason
+ * reports a retained source or closure member that the supplied Evidence
+ * itself should have held.
  */
-const MISSING_EVIDENCE_REFERENCE = classified(
-  "invalid_request",
-  "invalid_input",
-  "change_first",
-);
 const RESOURCE_SNAPSHOT_NOT_APPLICABLE = classified(
   "invalid_request",
   "invalid_input",
@@ -539,8 +534,6 @@ export const classifyAnalysisError = (
     return EVIDENCE_FILE_CLASSIFICATIONS[error.reason];
   if (error instanceof ResourceSnapshotMismatchError)
     return RESOURCE_SNAPSHOT_NOT_APPLICABLE;
-  if (error instanceof EvidenceReferenceError && error.reason === "missing")
-    return MISSING_EVIDENCE_REFERENCE;
   if (error instanceof UnknownRegistryError)
     return UNKNOWN_REGISTRY_CLASSIFICATIONS[error.reason];
   if (error._tag === "ProcessCaptureError")
@@ -674,11 +667,6 @@ export const analysisErrorCatalogue =
       CANCELLED,
     ),
     ...reasonRows("EvidenceFileError", EVIDENCE_FILE_CLASSIFICATIONS),
-    catalogueRow(
-      "EvidenceIntegrityError",
-      "Evidence reference missing from the selected source",
-      MISSING_EVIDENCE_REFERENCE,
-    ),
     catalogueRow(
       "EvidenceIntegrityError",
       "analysis snapshot selected for a resource-only session",

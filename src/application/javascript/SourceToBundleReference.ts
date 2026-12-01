@@ -74,16 +74,16 @@ export const resolveSourceToBundleReference = async (
         { cause: parsed.error },
       ),
     );
-  // A well-formed graph whose entries no longer match its root commitment
-  // was changed after it was recorded: an integrity failure of the selected
-  // file, like a snapshot whose binding does not match, not a request error.
+  // A well-formed graph whose entries disagree with its root commitment is
+  // an integrity failure of the selected file, like a snapshot whose
+  // binding does not match, not a request error.
   if (!commitmentHolds)
     return err(
       new EvidenceIntegrityError(
         `Historical source graph ${read.value.path} does not match its root_sha256 commitment.`,
         {
           userMessage:
-            "The selected historical source graph's entries do not match its root_sha256 commitment, so it was changed after it was recorded.",
+            "The selected historical source graph's entries do not match its root_sha256 commitment.",
         },
       ),
     );

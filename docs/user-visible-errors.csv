@@ -84,7 +84,6 @@ EvidenceFileError,reason=invalid-json,evidence_integrity_mismatch,execution_fail
 EvidenceFileError,reason=path-limit,resource_constraint,resource_constraint,change_first,false
 EvidenceFileError,reason=storage-limit,resource_constraint,resource_constraint,change_first,false
 EvidenceFileError,reason=io,execution_failure,execution_failure,never,false
-EvidenceIntegrityError,Evidence reference missing from the selected source,invalid_request,invalid_input,change_first,false
 EvidenceIntegrityError,analysis snapshot selected for a resource-only session,invalid_request,invalid_input,change_first,false
 ProcessCaptureError,,process_capture_failed,execution_failure,never,false
 ProcessCaptureError,caused by cancellation,cancelled,cancelled,same_call,true

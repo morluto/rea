@@ -98,7 +98,7 @@ it("reports a graph file whose entries contradict its root commitment as an inte
       resources,
     );
     if (resolved.ok) throw new Error("Expected a commitment refusal");
-    // The file changed after it was recorded; the request is not at fault,
+    // The entries disagree with their commitment; the request is not at fault,
     // so no input-contract recovery applies.
     const projected = projectAnalysisError(resolved.error);
     expect(projected).toMatchObject({
