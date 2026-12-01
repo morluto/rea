@@ -257,6 +257,7 @@
 * **views:** share native feature trace pagination ([#15592](https://github.com/morluto/rea/issues/15592)) ([a4a8076](https://github.com/morluto/rea/commit/a4a80763cc5c350d602bc416e37a9e1d6f7f268c))
 * **views:** share page byte reservations ([#15152](https://github.com/morluto/rea/issues/15152)) ([f54b140](https://github.com/morluto/rea/commit/f54b1406c08fede0bca3fa13a5fe39285aaff806))
 * **views:** share parent Evidence identity fields ([#15465](https://github.com/morluto/rea/issues/15465)) ([eac728f](https://github.com/morluto/rea/commit/eac728f39d5daa45654ba29363b13fe45a383973))
+* **views:** share web bundle page selection ([#15596](https://github.com/morluto/rea/issues/15596)) ([a6c2ab8](https://github.com/morluto/rea/commit/a6c2ab8efc86393f2147d823b7692c03e3e424bf))
 * **vsix:** share top-level manifest reads ([#15487](https://github.com/morluto/rea/issues/15487)) ([5a33808](https://github.com/morluto/rea/commit/5a3380839a3d4810361c68a3155a599cd8b5dca4))
 
 
