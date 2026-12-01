@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { STDIO_DEFAULT_MAX_BUFFER_SIZE } from "@modelcontextprotocol/server";
 import { parseEvidenceBundle } from "../../dist/domain/evidenceBundle.js";
+import { MAX_READ_BYTES_LENGTH } from "../../dist/domain/native/nativeByteRead.js";
 
 /** Exercise complete oversized results and recovery through real CLI/MCP adapters. */
 export async function verifyGhidraLargeResults({
@@ -88,11 +89,13 @@ export async function verifyGhidraLargeResults({
       entry.address,
     );
 
-    const readError = await reject("read_bytes", {
+    // read_bytes admits at most MAX_READ_BYTES_LENGTH, sized so a complete
+    // read fits the minimum MCP response; the annotation and dossier probes
+    // below cover the oversized-delivery path.
+    const read = await call("read_bytes", {
       address: payload.address,
-      length,
+      length: MAX_READ_BYTES_LENGTH,
     });
-    const readId = retainedReference(readError, "read_bytes");
     // Two annotation strings repeated in text and structured content must
     // exceed the receive budget even without obsolete Evidence envelopes.
     // The request contains only the two strings and remains below that budget.
@@ -173,13 +176,13 @@ export async function verifyGhidraLargeResults({
       originalError.normalized_result.error.details.issues[0].message,
       `Unknown Ghidra procedure name or address: ${missingSelector}`,
     );
-    const readRecord = retained(readId);
-    const read = readRecord.normalized_result;
-    assert.equal(read.requested_bytes, length);
-    assert.equal(read.returned_bytes, length);
+    assert.equal(read.requested_bytes, MAX_READ_BYTES_LENGTH);
+    assert.equal(read.returned_bytes, MAX_READ_BYTES_LENGTH);
     assert.equal(read.complete, true);
-    assert.equal(read.bytes_hex, expected.toString("hex"));
-    assert.equal(readRecord.raw_result, null);
+    assert.equal(
+      read.bytes_hex,
+      expected.subarray(0, MAX_READ_BYTES_LENGTH).toString("hex"),
+    );
     const annotationRecord = retained(annotationId);
     const annotation = annotationRecord.normalized_result;
     assert.equal(annotation.annotations.name, "rea_frame_probe");
@@ -199,7 +202,7 @@ export async function verifyGhidraLargeResults({
         path,
         payload.address,
         "--length",
-        String(length),
+        String(MAX_READ_BYTES_LENGTH),
         "--provider",
         "ghidra",
         "--json",

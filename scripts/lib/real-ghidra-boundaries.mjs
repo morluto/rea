@@ -1,3 +1,4 @@
+import { MAX_READ_BYTES_LENGTH } from "../../dist/domain/native/nativeByteRead.js";
 import { sha256File } from "./verifier-file-sha256.mjs";
 import { canonicalOutputSchema } from "./canonical-output-schema.mjs";
 import { completeEvidenceCliArguments } from "./complete-evidence.mjs";
@@ -340,11 +341,13 @@ export async function verifyGhidraBoundaries(
     bytes.bytes_hex,
     "Memory-to-file mapping must identify the bytes in the caller's artifact",
   );
+  // The longest admitted read runs past the probe's mapped bytes, so it is
+  // an explicit incomplete read rather than a refusal.
   const largeRead = await call("read_bytes", {
     address,
-    length: Number.MAX_SAFE_INTEGER,
+    length: MAX_READ_BYTES_LENGTH,
   });
-  assert.equal(largeRead.requested_bytes, Number.MAX_SAFE_INTEGER);
+  assert.equal(largeRead.requested_bytes, MAX_READ_BYTES_LENGTH);
   assert.equal(largeRead.complete, false);
   assert.ok(largeRead.returned_bytes >= baseline.length);
   assert.equal(largeRead.bytes_hex.length, largeRead.returned_bytes * 2);
@@ -542,6 +545,7 @@ export async function verifyGhidraBoundaries(
   );
   for (const [operation, args] of [
     ["read_bytes", { address, length: 0 }],
+    ["read_bytes", { address, length: MAX_READ_BYTES_LENGTH + 1 }],
     ["list_procedures", { limit: 100 }],
     ["list_documents", { extra: true }],
     ["xrefs", {}],
