@@ -49,6 +49,18 @@ it("does not move a closed allOf member's property scope onto another member", (
   );
 });
 
+it("does not join negated classes into a range neither member declared", () => {
+  // `[^a-]` and `[^z]` both admit `b`; joined raw they would form `[^a-z]`.
+  const properties = expectWidening(
+    {
+      type: "string",
+      allOf: [{ pattern: "^[^a-]*$" }, { pattern: "^[^z]*$" }],
+    },
+    ["b", "bb"],
+  );
+  expect(properties.value).not.toHaveProperty("pattern", "^[^a-z]*$");
+});
+
 it("does not move an allOf member's tuple tail beside other positions", () => {
   expectWidening(
     {

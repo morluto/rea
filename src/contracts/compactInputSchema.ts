@@ -12,6 +12,7 @@ import {
   isSchemaObject,
   pruneSchemaBeyondDepth,
   reduceToShallowProperties,
+  resolveRootProperty,
   schemaDepth,
   serializedBytes,
 } from "./compactJsonSchema.js";
@@ -91,13 +92,15 @@ const exampleGuidance = (
   schema: Record<string, unknown>,
 ): readonly string[] => {
   if (!Array.isArray(schema.examples)) return [];
+  // Measure the JSON text itself in UTF-8; serializing it again would count
+  // its escapes twice.
   const [smallest] = schema.examples
     .map((example) => JSON.stringify(example))
     .filter((text): text is string => typeof text === "string")
-    .sort((left, right) => left.length - right.length);
-  return smallest !== undefined &&
-    serializedBytes(smallest) - 2 <= EXAMPLE_GUIDANCE_MAX_BYTES
-    ? [`Example arguments: ${smallest}`]
+    .map((text) => ({ text, bytes: Buffer.byteLength(text, "utf8") }))
+    .sort((left, right) => left.bytes - right.bytes);
+  return smallest !== undefined && smallest.bytes <= EXAMPLE_GUIDANCE_MAX_BYTES
+    ? [`Example arguments: ${smallest.text}`]
     : [];
 };
 
@@ -106,12 +109,9 @@ const canonicalDefaultGuidance = (
   schema: Record<string, unknown>,
   references: JsonSchemaReferences,
 ): readonly string[] =>
-  defaultGuidance(schema, (property) => {
-    if (!isSchemaObject(property) || typeof property.$ref !== "string")
-      return property;
-    const target = references.resolve(references.rootScope, property.$ref);
-    return target.kind === "target" ? target.value : undefined;
-  });
+  defaultGuidance(schema, (property) =>
+    resolveRootProperty(property, references),
+  );
 
 /**
  * Render an advertised input schema within a per-schema byte budget for
@@ -171,15 +171,28 @@ export const compactAdvertisedInputSchema = (
         presentation: "inline",
       };
   }
-  const reduced = projectToAdvertisedDialect(
-    reduceToShallowProperties(schema, INPUT_REDUCED_ANNOTATION, references),
-  );
-  if (serializedBytes(reduced.schema) <= budgetBytes)
-    return {
-      ...reduced,
-      guidance: [...reduced.guidance, ...defaults, ...exampleGuidance(schema)],
-      presentation: "reduced",
-    };
+  // Scalar rules are a few bytes each, but a very large enum could still
+  // overflow; root property names, types and required fields come first.
+  for (const keepScalarRules of [true, false]) {
+    const reduced = projectToAdvertisedDialect(
+      reduceToShallowProperties(
+        schema,
+        INPUT_REDUCED_ANNOTATION,
+        references,
+        keepScalarRules,
+      ),
+    );
+    if (serializedBytes(reduced.schema) <= budgetBytes)
+      return {
+        ...reduced,
+        guidance: [
+          ...reduced.guidance,
+          ...defaults,
+          ...exampleGuidance(schema),
+        ],
+        presentation: "reduced",
+      };
+  }
   // A future contract with an extreme root-property count still advertises
   // an honest, budget-fitting shape instead of an oversized one.
   return {

@@ -647,6 +647,27 @@ const reducedPropertyTypes = (
       };
 };
 
+/**
+ * A root property's schema at the end of its reference chain, each reference
+ * resolved in the scope of the schema that holds it, or undefined when one
+ * does not resolve. The hop bound also ends a reference cycle.
+ */
+export const resolveRootProperty = (
+  value: unknown,
+  references: JsonSchemaReferences,
+): unknown => {
+  let resolved = value;
+  let scope: JsonSchemaScope | undefined = references.rootScope;
+  for (let hops = 0; isSchemaObject(resolved) && hops < 8; hops++) {
+    scope = references.enter(resolved, scope);
+    if (scope === undefined || typeof resolved.$ref !== "string") break;
+    const target = references.resolve(scope, resolved.$ref);
+    if (target.kind !== "target") return undefined;
+    resolved = target.value;
+  }
+  return resolved;
+};
+
 /** Value rules a reduced scalar property keeps; each is a few bytes. */
 const SCALAR_RULE_KEYS = [
   "enum",
@@ -683,15 +704,7 @@ const scalarRules = (
   value: unknown,
   references: JsonSchemaReferences,
 ): Record<string, unknown> => {
-  let resolved = value;
-  let scope: JsonSchemaScope | undefined = references.rootScope;
-  for (let hops = 0; isSchemaObject(resolved) && hops < 8; hops++) {
-    scope = references.enter(resolved, scope);
-    if (scope === undefined || typeof resolved.$ref !== "string") break;
-    const target = references.resolve(scope, resolved.$ref);
-    if (target.kind !== "target") return {};
-    resolved = target.value;
-  }
+  const resolved = resolveRootProperty(value, references);
   if (
     !isSchemaObject(resolved) ||
     typeof resolved.type !== "string" ||
@@ -711,12 +724,15 @@ const scalarRules = (
 /**
  * Present only the root property shape with per-property guidance. Used for
  * schemas whose validation structure alone exceeds the compact budget; the
- * canonical schema still rejects malformed calls server-side.
+ * canonical schema still rejects malformed calls server-side. Without
+ * `keepScalarRules`, properties keep only their types, for a schema whose
+ * scalar rules alone would not fit.
  */
 export const reduceToShallowProperties = (
   schema: Record<string, unknown>,
   reducedAnnotation: string,
   references: JsonSchemaReferences = new JsonSchemaReferences(schema),
+  keepScalarRules = true,
 ): Record<string, unknown> => {
   const properties = isSchemaObject(schema.properties) ? schema.properties : {};
   const description = [
@@ -735,7 +751,7 @@ export const reduceToShallowProperties = (
         name,
         {
           ...reducedPropertyTypes(value, references),
-          ...scalarRules(value, references),
+          ...(keepScalarRules ? scalarRules(value, references) : {}),
           ...description,
         },
       ];

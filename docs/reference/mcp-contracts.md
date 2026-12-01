@@ -2397,7 +2397,9 @@ JSON Schema and appends input guidance to the tool description:
   field), are advertised in a reduced form: property names,
   reference-resolved types (including union alternatives), the enum, pattern
   and bounds of scalar root properties, first-level guidance, and the root's
-  required-field constraints, with nested validation detail elided. A reduced
+  required-field constraints, with nested validation detail elided. When the
+  scalar rules alone would not fit, they are left out before any property
+  name, type or required field. A reduced
   schema, or one whose fields past ten levels were pruned, also states its
   smallest canonical example of up to 1,024 bytes in guidance. The registered canonical schema still rejects malformed calls
   before invoking a handler. That rejection can use the MCP SDK's

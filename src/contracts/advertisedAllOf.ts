@@ -14,6 +14,14 @@ const isStringList = (value: unknown): value is readonly string[] =>
 const NEGATED_CLASS_PATTERN = /^\^\[\^((?:\\.|[^\]\\])+)\]([*+])\$$/u;
 
 /**
+ * A literal `-` at either end of a class body could form a range once two
+ * bodies are joined: `[^a-]` and `[^z]` would become `[^a-z]`. Declining
+ * such a join, even of an escaped `\-`, only leaves the rule to guidance.
+ */
+const hasEdgeHyphen = (body: string): boolean =>
+  body.startsWith("-") || body.endsWith("-");
+
+/**
  * One pattern matching exactly the strings both match, or undefined. Two
  * negated classes conjoin into one class; the portable dialect has no
  * look-around to conjoin other patterns.
@@ -21,7 +29,13 @@ const NEGATED_CLASS_PATTERN = /^\^\[\^((?:\\.|[^\]\\])+)\]([*+])\$$/u;
 const conjoinedPattern = (left: string, right: string): string | undefined => {
   const first = NEGATED_CLASS_PATTERN.exec(left);
   const second = NEGATED_CLASS_PATTERN.exec(right);
-  if (first === null || second === null) return undefined;
+  if (
+    first?.[1] === undefined ||
+    second?.[1] === undefined ||
+    hasEdgeHyphen(first[1]) ||
+    hasEdgeHyphen(second[1])
+  )
+    return undefined;
   const repeat = first[2] === "+" || second[2] === "+" ? "+" : "*";
   return `^[^${first[1]}${second[1]}]${repeat}$`;
 };

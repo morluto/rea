@@ -12,6 +12,7 @@ import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import {
+  defaultMcpEnvironment,
   servedToolCatalog,
   type ServedTool,
 } from "../../fixtures/servedToolCatalog.js";
@@ -45,15 +46,27 @@ interface WrongCall {
   readonly args: JsonRecord;
 }
 
+/**
+ * The promise a finding breaks, one code per check so a known failure of one
+ * check never admits another check's failure for the same call: I1 is
+ * `unadvertised_next_tool` and `omits_open_binary`, I2 `schema_remediation`
+ * and I3 `replay_repeats`.
+ */
+type Check =
+  | "unadvertised_next_tool"
+  | "omits_open_binary"
+  | "schema_remediation"
+  | "replay_repeats";
+
 interface Finding {
-  readonly invariant: "I1" | "I2" | "I3";
+  readonly check: Check;
   readonly tool: string;
   readonly kind: MistakeKind;
   readonly detail: string;
 }
 
-const findingKey = ({ invariant, tool, kind }: Finding): string =>
-  `${invariant} ${tool} ${kind}`;
+const findingKey = ({ check, tool, kind }: Finding): string =>
+  `${check} ${tool} ${kind}`;
 
 const contracts: ReadonlyMap<string, ToolContract> = new Map(
   TOOL_CONTRACTS.map((contract) => [contract.name, contract]),
@@ -162,7 +175,13 @@ type Refusal = ReturnType<typeof parseMcpToolError>["error"];
 const SCHEMA_REMEDIATION =
   /advertised input schema|Read the declared input schema/iu;
 
-/** Tool names a refusal offers as next steps, in prose or structure. */
+/**
+ * Tool names a refusal offers as next steps. The structured
+ * `recovery.operation` is the producer's next-tool fact and is kept whatever
+ * it names, so a misspelled or removed tool fails I1. Prose is free text in
+ * which field names, codes and tool names share one spelling, so only a
+ * contract's tool name is read from it as a next step.
+ */
 const namedTools = (refusal: Refusal): readonly string[] => {
   const named = new Set<string>();
   for (const [token] of refusal.remediation.action.matchAll(
@@ -199,7 +218,8 @@ beforeAll(async () => {
   });
   const server = createServer(
     { kind: "session", session },
-    { logger: silentLogger },
+    // The settings the served catalog was listed with.
+    { environment: defaultMcpEnvironment(), logger: silentLogger },
   );
   client = new Client(
     { name: "agent-first-contact", version: "1" },
@@ -235,38 +255,48 @@ const judge = async (
   if (result.isError !== true) return undefined;
   const { error } = parseMcpToolError(result);
   const findings: Finding[] = [];
-  const found = (invariant: Finding["invariant"], detail: string) =>
-    findings.push({ invariant, tool: wrong.tool, kind: wrong.kind, detail });
+  const found = (check: Check, detail: string) =>
+    findings.push({ check, tool: wrong.tool, kind: wrong.kind, detail });
   const next = namedTools(error);
   for (const tool of next)
-    if (!names.has(tool)) found("I1", `names unadvertised ${tool}`);
+    if (!names.has(tool))
+      found("unadvertised_next_tool", `names unadvertised ${tool}`);
   if (
     requiresTarget(wrong.tool) &&
     wrong.kind !== "missing_file" &&
     !next.includes("open_binary")
   )
-    found("I1", `${error.code} with nothing open omits open_binary`);
+    found(
+      "omits_open_binary",
+      `${error.code} with nothing open omits open_binary`,
+    );
   if (
     validators.get(wrong.tool)?.(wrong.args) === true &&
     (error.recovery?.kind === "inspect_input_contract" ||
       SCHEMA_REMEDIATION.test(error.message) ||
       SCHEMA_REMEDIATION.test(error.remediation.action))
   )
-    found("I2", `schema-valid ${error.code} gets schema remediation`);
+    found(
+      "schema_remediation",
+      `schema-valid ${error.code} gets schema remediation`,
+    );
   if (error.retryable) {
     const replay = await call(wrong.tool, wrong.args);
     if (
       replay.isError === true &&
       parseMcpToolError(replay).error.code === error.code
     )
-      found("I3", `retryable ${error.code} repeats on an identical replay`);
+      found(
+        "replay_repeats",
+        `retryable ${error.code} repeats on an identical replay`,
+      );
   }
   return { error, findings };
 };
 
 /**
  * Refusals known to break a promise, grouped by root cause and keyed
- * `invariant tool kind`. Fixing a cause removes its entries: an entry that no
+ * `check tool kind`. Fixing a cause removes its entries: an entry that no
  * longer matches a finding fails the sweep, and a new finding fails it too.
  */
 interface KnownFailure {
@@ -274,19 +304,19 @@ interface KnownFailure {
   readonly findings: readonly string[];
 }
 
-/** `invariant tool kind` entries for each tool listed. */
+/** `check tool kind` entries for each tool listed. */
 const entries = (
-  invariant: Finding["invariant"],
+  check: Check,
   kind: MistakeKind,
   tools: readonly string[],
-): readonly string[] => tools.map((tool) => `${invariant} ${tool} ${kind}`);
+): readonly string[] => tools.map((tool) => `${check} ${tool} ${kind}`);
 
 const KNOWN_FAILURES: Readonly<Record<string, KnownFailure>> = {
   argumentErrorBeforeTarget: {
     reason:
       "#15309 (open: #15356, #15333): input validation runs before the open-target check, so an argument error with nothing open never names open_binary.",
     findings: [
-      ...entries("I1", "unknown_path_key", [
+      ...entries("omits_open_binary", "unknown_path_key", [
         "address_name",
         "address_to_file_offset",
         "analyze_function",
@@ -358,7 +388,7 @@ const KNOWN_FAILURES: Readonly<Record<string, KnownFailure>> = {
         "unset_bookmark",
         "xrefs",
       ]),
-      ...entries("I1", "omitted_required", [
+      ...entries("omits_open_binary", "omitted_required", [
         "address_to_file_offset",
         "analyze_function",
         "annotate_native_function",
@@ -405,7 +435,7 @@ const KNOWN_FAILURES: Readonly<Record<string, KnownFailure>> = {
     reason:
       "#15350 (open): these tools read their own path or run a host tool, yet declare requiresActiveTarget, so they are held to the open_binary promise without needing an open target.",
     findings: [
-      ...entries("I1", "unknown_path_key", [
+      ...entries("omits_open_binary", "unknown_path_key", [
         "decode_signal_recording",
         "inspect_apk_signature",
         "inspect_deb_package",
@@ -431,7 +461,7 @@ const KNOWN_FAILURES: Readonly<Record<string, KnownFailure>> = {
         "inspect_vsix_package",
         "inspect_wasm_artifact",
       ]),
-      ...entries("I1", "omitted_required", [
+      ...entries("omits_open_binary", "omitted_required", [
         "decode_signal_recording",
         "inspect_apk_signature",
         "inspect_deb_package",
@@ -459,7 +489,7 @@ const KNOWN_FAILURES: Readonly<Record<string, KnownFailure>> = {
     reason:
       "#15312 (open: #15331): a missing file or unknown session that the served schema accepts is presented as a schema mismatch with inspect_input_contract.",
     findings: [
-      ...entries("I2", "missing_file", [
+      ...entries("schema_remediation", "missing_file", [
         "inspect_api_contract",
         "inspect_apk_signature",
         "inspect_apple_ips",
@@ -503,13 +533,13 @@ const KNOWN_FAILURES: Readonly<Record<string, KnownFailure>> = {
         "inspect_vsix_package",
         "inspect_windows_shortcut",
       ]),
-      ...entries("I2", "unknown_id", ["frida_session_status"]),
+      ...entries("schema_remediation", "unknown_id", ["frida_session_status"]),
     ],
   },
   retryableByCodeTable: {
     reason:
       "#15323: revision_conflict is retryable by code, but an unchanged update with a stale expected_revision fails the same way every time.",
-    findings: ["I3 update_unknown stale_revision"],
+    findings: ["replay_repeats update_unknown stale_revision"],
   },
 };
 
@@ -587,6 +617,16 @@ it("keeps recovery promises for generated mistaken values", async () => {
     ),
     { seed: 15_309, numRuns: 150, interruptAfterTimeLimit: 20_000 },
   );
+});
+
+it("reports a structured next step that names no served tool", () => {
+  const refusal = {
+    remediation: { action: "Call open_binary, then retry with path." },
+    recovery: { operation: "open_binray" },
+  } as unknown as Refusal;
+  const next = namedTools(refusal);
+  expect(next).toEqual(["open_binary", "open_binray"]);
+  expect(next.filter((tool) => !names.has(tool))).toEqual(["open_binray"]);
 });
 
 it("marks a stale revision retryable only when a replay can succeed", async () => {

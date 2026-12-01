@@ -50,18 +50,17 @@ export const listServedTools = async (
   }
 };
 
+/**
+ * The process environment without host `REA_MCP_*` selections, so a served
+ * listing, and a server a test calls, do not depend on the developer's shell.
+ */
+export const defaultMcpEnvironment = (): NodeJS.ProcessEnv =>
+  Object.fromEntries(
+    Object.entries(process.env).filter(([key]) => !key.startsWith("REA_MCP_")),
+  );
+
 let cachedDefaultCatalog: Promise<readonly ServedTool[]> | undefined;
 
-/**
- * The catalog served with default MCP settings, listed once per test module.
- * Host `REA_MCP_*` selections are ignored so the listing does not depend on
- * the developer's shell.
- */
+/** The catalog served with default MCP settings, listed once per test module. */
 export const servedToolCatalog = (): Promise<readonly ServedTool[]> =>
-  (cachedDefaultCatalog ??= listServedTools(
-    Object.fromEntries(
-      Object.entries(process.env).filter(
-        ([key]) => !key.startsWith("REA_MCP_"),
-      ),
-    ),
-  ));
+  (cachedDefaultCatalog ??= listServedTools(defaultMcpEnvironment()));

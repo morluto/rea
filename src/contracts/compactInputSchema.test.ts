@@ -736,6 +736,71 @@ describe("compact input schema budget and reduction", () => {
     expect(compacted.schema.required).toEqual(["before", "after"]);
   });
 
+  it("keeps root names and types when scalar rules alone overflow the budget", () => {
+    const operations = Array.from(
+      { length: 1500 },
+      (_, index) => `operation_${index}`,
+    );
+    const { schema, presentation } = compactAdvertisedInputSchema(
+      {
+        type: "object",
+        properties: {
+          operation: { type: "string", enum: operations },
+          count: { type: "integer", minimum: 1 },
+        },
+        required: ["operation"],
+        additionalProperties: false,
+      },
+      ADVERTISED_INPUT_SCHEMA_MAX_BYTES,
+    );
+    expect(presentation).toBe("reduced");
+    expect(schema.required).toEqual(["operation"]);
+    expect(schema.properties).toEqual({
+      operation: { type: "string" },
+      count: { type: "integer" },
+    });
+  });
+
+  it("states the smallest example whose UTF-8 JSON fits the guidance budget", () => {
+    // 1,022 bytes of JSON: within the 1 KiB bound, though escaping the text
+    // again would count 1,026.
+    const fits = { query: "a".repeat(1010) };
+    const { guidance } = compactAdvertisedInputSchema(
+      {
+        type: "object",
+        properties: {
+          query: { type: "string" },
+          nested: oversizedPairSchema(),
+        },
+        examples: [fits, { query: "é".repeat(600) }],
+      },
+      1024,
+    );
+    expect(guidance).toContain(`Example arguments: ${JSON.stringify(fits)}`);
+  });
+
+  it("states defaults through each property's own reference scope", () => {
+    const { guidance } = compactAdvertisedInputSchema(
+      {
+        type: "object",
+        $defs: { mode: { type: "string", default: "root" } },
+        properties: {
+          mode: {
+            $id: "https://example.test/mode.json",
+            $ref: "#/$defs/mode",
+            $defs: {
+              mode: { $ref: "#/$defs/chained" },
+              chained: { type: "string", default: "local" },
+            },
+          },
+          nested: oversizedPairSchema(),
+        },
+      },
+      1024,
+    );
+    expect(guidance).toContain('Defaults: mode="local".');
+  });
+
   it("produces deterministic output for equal input", () => {
     const schema = {
       type: "object",

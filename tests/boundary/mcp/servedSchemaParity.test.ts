@@ -185,6 +185,7 @@ const ruleTokens = (
   if (keyword === "enum" && Array.isArray(bound)) return bound.map(String);
   if (keyword === "const") return [String(bound)];
   if (typeof bound === "number") return [String(bound)];
+  if (keyword === "uniqueItems" && bound === true) return ["distinct"];
   // A pattern is always expressible in the served schema; guidance alone
   // cannot name it precisely.
   return undefined;
@@ -294,26 +295,40 @@ const applyMutation = (input: unknown, mutation: Mutation): unknown => {
 const describePath = (path: readonly PathToken[]): string =>
   path.map((token) => (typeof token === "number" ? "[]" : token)).join(".");
 
-/** The served description names a rule when it names the field and bound. */
+/** A field as the served guidance labels it, such as `paths[]` or `a.b`. */
+const guidanceLabel = (path: readonly PathToken[]): string =>
+  path
+    .map((token) => (typeof token === "number" ? "[]" : `.${token}`))
+    .join("")
+    .slice(1);
+
+/**
+ * The served description names a rule when one guidance sentence labels the
+ * field and states the rule's bound. A field is labelled by its full path, as
+ * dialect guidance writes it, or as a key of a shape the sentence states, such
+ * as the retained Evidence reference. Matching within one sentence keeps
+ * unrelated numbers elsewhere in the description, or a `Defaults:` value,
+ * from counting as the rule. An example states no rule, so it is excluded.
+ */
 const guidanceNamesRule = (
   description: string,
   mutation: Mutation,
 ): boolean => {
   const tokens = ruleTokens(mutation.schema, mutation.keyword);
-  const field = mutation.path.findLast((token) => typeof token === "string");
-  if (tokens === undefined || field === undefined) return false;
-  return (
-    description.includes(field) &&
-    tokens.every((token) => description.includes(token))
-  );
+  const key = mutation.path.at(-1);
+  if (tokens === undefined || key === undefined) return false;
+  const field = `\`${guidanceLabel(mutation.path)}\``;
+  // Property names are identifiers, so they need no regular-expression escape.
+  const shapeKey =
+    typeof key === "string" ? new RegExp(`(?<![\\w"])"?${key}"?:`, "u") : /$^/u;
+  return (description.split("Example arguments: ")[0] ?? "")
+    .split(/(?<=\.)\s+/u)
+    .some(
+      (sentence) =>
+        (sentence.includes(field) || shapeKey.test(sentence)) &&
+        tokens.every((token) => sentence.includes(token)),
+    );
 };
-
-/**
- * The served description without its example. An example shows field names
- * and values but states no rule, so it cannot cover one.
- */
-const ruleGuidance = (description: string): string =>
-  description.split("Example arguments: ")[0] ?? "";
 
 /** One constrained field of one contract example, and its served tool. */
 interface ParitySite {
@@ -358,7 +373,7 @@ const paritySites = (): Promise<readonly ParitySite[]> =>
             sites.push({
               tool: contract.name,
               canonical: contract.inputSchema,
-              description: ruleGuidance(tool.description ?? ""),
+              description: tool.description ?? "",
               validate,
               example: example.input,
               mutation,
@@ -448,16 +463,16 @@ const KNOWN_GAPS: Readonly<Record<string, KnownGap>> = {
     reason:
       "#15311: a reduced schema keeps the rules of scalar root properties, but not array rules or a literal that differs between root union branches.",
     findings: [
+      "analyze_javascript_application detail const",
       "analyze_javascript_application source_paths minItems",
       "analyze_javascript_application source_paths.[] minLength",
+      "analyze_web_bundle detail const",
+      "capture_browser_scenario actions minItems",
+      "export_build_environment tasks maxItems",
+      "export_build_environment tasks minItems",
       "extract_artifact occurrence_ids minItems",
       "inspect_api_contract format const",
     ],
-  },
-  arrayRules: {
-    reason:
-      "#15311: the compact presentation drops maxItems and uniqueItems, and no guidance states them.",
-    findings: ["inspect_managed_members type_names uniqueItems"],
   },
   reducedInput: {
     reason:
@@ -467,6 +482,7 @@ const KNOWN_GAPS: Readonly<Record<string, KnownGap>> = {
       "build_reconstruction_obligation_ledger manifest.*",
       "capture_browser_scenario actions.[].*",
       "capture_browser_scenario browser.*",
+      "capture_browser_scenario start_url.*",
       "compare_artifacts left.*",
       "compare_artifacts right.*",
       "compare_source_to_bundle reference.*",
@@ -656,4 +672,38 @@ it("serves string constraints for generated values", async () => {
     }),
     { seed: 15_328, numRuns: 200 },
   );
+});
+
+it("counts guidance only when one sentence labels the field and its rule", () => {
+  const entries: Mutation = {
+    path: ["filesystem_observation_paths", 0],
+    keyword: "minLength",
+    schema: { type: "string", minLength: 1 },
+    value: "",
+  };
+  const distinct: Mutation = {
+    path: ["type_names"],
+    keyword: "uniqueItems",
+    schema: { type: "array", uniqueItems: true },
+    value: ["a", "a"],
+  };
+  // Controls: the field and an unrelated bound in separate sentences, the
+  // parent field's own bound, a default and an example name no entry rule.
+  for (const description of [
+    "Lists filesystem_observation_paths. Stops after 1 terminal event.",
+    "`filesystem_observation_paths` must contain at least 1 item.",
+    'Defaults: filesystem_observation_paths=["1"].',
+    'Example arguments: {"filesystem_observation_paths":["1"]}',
+  ])
+    expect(guidanceNamesRule(description, entries), description).toBe(false);
+  expect(
+    guidanceNamesRule(
+      "Observes files. `filesystem_observation_paths[]` must be at least 1 character.",
+      entries,
+    ),
+  ).toBe(true);
+  expect(
+    guidanceNamesRule("`type_names` entries must be distinct.", distinct),
+  ).toBe(true);
+  expect(guidanceNamesRule("`type_names` lists names.", distinct)).toBe(false);
 });
