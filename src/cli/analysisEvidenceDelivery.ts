@@ -960,7 +960,12 @@ const refusedPartialPublication = (
     ...(cleanupIncomplete
       ? {
           code: "cleanup_incomplete",
-          retryable: false,
+          // Both retry fields describe the unreleased cleanup, not the
+          // original failure.
+          retryable: refusal.retryable,
+          ...(refusal.retry_class === undefined
+            ? {}
+            : { retry_class: refusal.retry_class }),
           remediation: refusal.remediation,
         }
       : {}),

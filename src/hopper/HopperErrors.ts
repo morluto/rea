@@ -475,12 +475,23 @@ export class HopperProcessError extends HopperError {
 
   override ownPresentation(): AnalysisErrorOwnPresentation {
     const continuing = this.#continuing();
+    const retryAction = providerRetryAction(
+      this.providerState,
+      this.failureCode !== undefined || this.stage === "launch",
+    );
     return {
       ...HOPPER_CLASSIFICATIONS.unavailable,
-      // The exited or unreachable bridge is not relaunched by the same call:
-      // the caller restarts the owned provider (close_binary, then reopen)
-      // or reads its health first.
-      retry: "change_first",
+      // A startup attempt whose process exited without a setup failure code
+      // was released, so the next unchanged call launches again. A reported
+      // setup failure needs the setup changed first, and an exited or
+      // unreachable bridge after readiness is not relaunched by the same
+      // call: the caller restarts the owned provider (close_binary, then
+      // reopen) or reads its health first. Incomplete cleanup still blocks a
+      // same-call retry in the projection.
+      retry:
+        retryAction === "retry" && this.failureCode === undefined
+          ? "same_call"
+          : "change_first",
       message: this.#message(),
       ...(continuing === undefined ? {} : { continuing }),
       remediation:
@@ -493,10 +504,7 @@ export class HopperProcessError extends HopperError {
         exit_code: this.exitCode,
         stage: this.stage,
         provider_state: this.providerState,
-        retry_action: providerRetryAction(
-          this.providerState,
-          this.failureCode !== undefined || this.stage === "launch",
-        ),
+        retry_action: retryAction,
         ...(this.failureCode === undefined
           ? {}
           : { failure_code: this.failureCode }),

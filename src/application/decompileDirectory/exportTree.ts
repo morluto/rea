@@ -447,7 +447,7 @@ const openResumedJournal = async (
       decompileInputError(
         "output_directory",
         "The decompile journal could not be repaired after an interrupted write.",
-        "Choose a new output_directory to start a fresh export; the existing files were left unchanged.",
+        "Choose a new output_directory to start a fresh export.",
       ),
     );
   }
@@ -655,7 +655,7 @@ const prepareFunctionsDirectory = async (
       decompileInputError(
         "output_directory",
         "The functions directory is not a real directory.",
-        "Choose a new output_directory to start a fresh export; the existing files were left unchanged.",
+        "Choose a new output_directory to start a fresh export.",
       ),
     );
   resources.ownFunctionsDirectory(stat);
@@ -689,7 +689,7 @@ const prepareFunctionsDirectory = async (
       decompileInputError(
         "output_directory",
         "The functions directory is not a real directory.",
-        "Choose a new output_directory to start a fresh export; the existing files were left unchanged.",
+        "Choose a new output_directory to start a fresh export.",
       ),
     );
   resources.ownFunctionsDirectory(repaired);

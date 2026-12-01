@@ -171,6 +171,7 @@ const projectPrimarySessionError = (
         failure.cause.message,
         {
           ...context,
+          retry: "change_first",
           userMessage: `${failure.cause.message}.`,
           remediationAction:
             "Reopen the target: call open_binary again for this path, or rerun the CLI command. The current checkpoint is intact and REA_GHIDRA_CHECKPOINT_DIR needs no change.",
@@ -496,13 +497,31 @@ const projectPrimarySessionError = (
       ...context,
       userMessage: failure.message,
     });
+  // The bridge reports not_found only for a `document` that is not the
+  // open program; the caller selects the current one.
+  if (failure.kind === "remote" && failure.remoteCode === "not_found")
+    return new AnalysisInputError(
+      operation,
+      {
+        ...context,
+        userMessage: failure.message,
+        remediationAction:
+          "Call list_documents for the open program's name, or omit document to use the current program, then retry.",
+        conformsToInputContract: true,
+        related: { operations: ["list_documents"] },
+      },
+      [
+        {
+          path: ["document"],
+          reason: "invalid_value",
+          message: failure.message,
+        },
+      ],
+    );
   // A lookup the bridge could not resolve is a valid request about the
   // current inventory; only a request the bridge rejected as malformed is
   // left to the input schema.
-  if (
-    failure.kind === "remote" &&
-    (failure.remoteCode === "not_found" || failure.remoteCode === "ambiguous")
-  )
+  if (failure.kind === "remote" && failure.remoteCode === "ambiguous")
     return new AnalysisInputError(
       operation,
       {

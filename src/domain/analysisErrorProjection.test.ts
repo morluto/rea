@@ -642,7 +642,63 @@ it("retains native partial observations and cleanup uncertainty on provider fail
   expect(analysisErrorProjectionSchema.safeParse(projected).success).toBe(true);
 });
 
+describe("analysis error projection: artifact reader limits", () => {
+  const limited = (canIncrease: boolean) =>
+    new ArtifactOperationError("inventory_artifact", "limit", undefined, "", {
+      readerLimit: {
+        parameter: "max_entries",
+        effective_value: 10,
+        unit: "count",
+        minimum: 1,
+        maximum: canIncrease ? 100 : 10,
+        applies_at: "next_operation",
+        agent_editable: true,
+        can_increase: canIncrease,
+        update_mode: "parameter",
+        pending_restart: false,
+      },
+    });
+
+  it("asks for a raised limit first, and never a same-call retry", () => {
+    expect(projectAnalysisError(limited(true))).toMatchObject({
+      retryable: false,
+      retry_class: "change_first",
+    });
+    expect(projectAnalysisError(limited(false))).toMatchObject({
+      retryable: false,
+      retry_class: "never",
+    });
+    const composed = analysisErrorWithCleanupFailure(
+      limited(true),
+      new ProviderCleanupError(
+        "artifact",
+        ["/tmp/reader"],
+        { reason: "close failed" },
+        { operation: "inventory_artifact" },
+      ),
+      "inventory_artifact",
+    );
+    expect(projectAnalysisError(composed)).toMatchObject({
+      code: "cleanup_incomplete",
+      retryable: false,
+    });
+    releaseOwnedCleanup(composed);
+  });
+});
+
 describe("analysis error projection: browser provider failures", () => {
+  it("reports a protocol failure the caller's cancellation caused as cancelled", () => {
+    expect(
+      projectAnalysisError(
+        new BrowserObservationError(
+          "capture_browser_scenario",
+          "protocol_error",
+          { cause: new AnalysisCancelledError("capture_browser_scenario") },
+        ),
+      ),
+    ).toMatchObject({ code: "cancelled", category: "cancelled" });
+  });
+
   it("explains the service-worker policy refusal and names its recovery", () => {
     const projected = projectAnalysisError(
       new BrowserObservationError(
@@ -974,7 +1030,9 @@ describe("analysis error projection: caller contract", () => {
       code: "unreadable_output",
       details: { reason: "protocol_error" },
     });
-    expect(projected.message).toMatch(/debugging-protocol reply/u);
+    expect(projected.message).toMatch(/debugging-protocol exchange/u);
+    // The reason also covers REA's own protocol handling.
+    expect(projected.message).not.toMatch(/endpoint/u);
     expect(projected.message).not.toContain("did not classify");
   });
 

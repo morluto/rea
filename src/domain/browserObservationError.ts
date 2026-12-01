@@ -126,6 +126,8 @@ const observationFailureMessage = (
   if (reason === "disconnected")
     return `${operation} lost its debugging connection. Verify that the target process is still running, refresh target discovery, and retry the observation.`;
   if (reason === "protocol_error")
-    return `${operation} received a debugging-protocol reply REA could not read from the selected endpoint. Verify that the endpoint serves the Chrome DevTools Protocol for the selected target, then retry; repeating against the same endpoint is not expected to succeed.`;
+    // Covers an unreadable endpoint reply and a failure inside REA's own
+    // protocol handling, so it does not blame the endpoint.
+    return `${operation} could not complete a debugging-protocol exchange. Review the reported details; repeating the unchanged request is not expected to succeed.`;
   return undefined;
 };

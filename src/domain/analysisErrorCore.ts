@@ -409,25 +409,6 @@ export type AnalysisInputErrorOptions = AnalysisErrorOptions &
       }
   );
 
-/**
- * Refuse arguments that satisfy the input contract but select something the
- * target or session cannot provide. The producer names the outcome and the
- * next step; the refused fields stay in `issues`.
- */
-export const conformingInputRefusal = (
-  operation: string,
-  refusal: AnalysisErrorOptions & {
-    readonly userMessage: string;
-    readonly remediationAction: string;
-  },
-  issues: readonly AnalysisInputIssue[] = [],
-): AnalysisInputError =>
-  new AnalysisInputError(
-    operation,
-    { ...refusal, conformsToInputContract: true },
-    issues,
-  );
-
 /** Caller input failed provider-neutral application parsing. */
 export class AnalysisInputError extends AnalysisError {
   readonly _tag = "AnalysisInputError";

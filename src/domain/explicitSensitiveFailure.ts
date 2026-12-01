@@ -97,6 +97,7 @@ export const redactSensitiveFailure = (
 const inputRefusalText = (
   error: AnalysisInputError,
   text: (value: string) => string,
+  json: (value: JsonValue) => JsonValue,
 ): AnalysisInputErrorOptions => {
   const userMessage =
     error.userMessage === undefined ? undefined : text(error.userMessage);
@@ -106,7 +107,11 @@ const inputRefusalText = (
       : text(error.remediationAction);
   if (error.ambiguousSelector !== undefined)
     return {
-      ambiguousSelector: error.ambiguousSelector,
+      // Candidates are target values and may hold an excluded one.
+      ambiguousSelector: {
+        field: error.ambiguousSelector.field,
+        candidates: error.ambiguousSelector.candidates.map(json),
+      },
       ...(userMessage === undefined ? {} : { userMessage }),
       ...(remediationAction === undefined ? {} : { remediationAction }),
     };
@@ -301,7 +306,7 @@ const redactFailure = (
       error.operation,
       {
         ...context,
-        ...inputRefusalText(error, text),
+        ...inputRefusalText(error, text, visit),
       },
       error.issues.map(issueProjection),
     );

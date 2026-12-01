@@ -2393,14 +2393,15 @@ describe("Ghidra file-offset outcome projection", () => {
 });
 
 describe("Ghidra ordinary input refusals", () => {
-  it("names the inventory, not the schema, for a valid lookup the bridge could not resolve", async () => {
-    const message = "Fixture bridge found no such procedure";
+  it("names the open program, not the schema, for a document the bridge does not hold", async () => {
+    const message =
+      "Unknown Ghidra Program identity: other; active program: fixture";
     const client = await createElfClient(remoteFailure("not_found", message));
     onTestFinished(async () => {
       await client.close();
     });
     const result = await client.execute("procedure_pseudo_code", {
-      procedure: "missing",
+      procedure: "main",
     });
     if (result.ok) throw new Error("Expected an input refusal");
     const projected = projectAnalysisError(result.error);
@@ -2409,7 +2410,7 @@ describe("Ghidra ordinary input refusals", () => {
       message,
       remediation: {
         action:
-          "Select an item the current Ghidra inventory reports (list_procedures, search_procedures, list_names or list_strings), then retry. A miss leaves its presence in the artifact unknown.",
+          "Call list_documents for the open program's name, or omit document to use the current program, then retry.",
       },
       details: { diagnostics: { remote_code: "not_found" } },
     });

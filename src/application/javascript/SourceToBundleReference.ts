@@ -56,6 +56,8 @@ export const resolveSourceToBundleReference = async (
   const parsed = historicalSourceGraphStructureSchema.safeParse(
     read.value.data,
   );
+  const commitmentHolds =
+    parsed.success && historicalSourceGraphCommitmentHolds(parsed.data);
   // Dispatch aborts queued while synchronous validation and commitment hashing ran.
   await setImmediate();
   if (isAborted(signal))
@@ -75,7 +77,7 @@ export const resolveSourceToBundleReference = async (
   // A well-formed graph whose entries no longer match its root commitment
   // was changed after it was recorded: an integrity failure of the selected
   // file, like a snapshot whose binding does not match, not a request error.
-  if (!historicalSourceGraphCommitmentHolds(parsed.data))
+  if (!commitmentHolds)
     return err(
       new EvidenceIntegrityError(
         `Historical source graph ${read.value.path} does not match its root_sha256 commitment.`,

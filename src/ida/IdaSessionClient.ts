@@ -1028,9 +1028,12 @@ export class IdaSessionClient implements AnalysisClient {
             ? "IDA auto-analysis is incomplete."
             : "IDA auto-analysis readiness is unknown.",
           {
-            ...(metadata.auto_analysis_ready === false
-              ? { retry: "same_call" as const }
-              : {}),
+            // Incomplete analysis finishes by itself; unknown readiness
+            // needs the worker inspected first.
+            retry:
+              metadata.auto_analysis_ready === false
+                ? "same_call"
+                : "change_first",
             remediationAction:
               metadata.auto_analysis_ready === false
                 ? "Wait for IDA auto-analysis to complete, then retry the request."

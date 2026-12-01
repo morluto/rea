@@ -282,6 +282,59 @@ describe("analysis error projection: retry guidance", () => {
   );
 });
 
+describe("Hopper retry and guidance by provider state", () => {
+  it("lets the unchanged call relaunch a released startup attempt, but not a dead bridge", () => {
+    const released = projectAnalysisError(
+      new HopperProcessError(9, { providerState: "exited", stage: "launch" }),
+    );
+    expect(released).toMatchObject({
+      retryable: true,
+      retry_class: "same_call",
+      details: { retry_action: "retry" },
+    });
+    // An exited launch has no continuing caller to steer.
+    expect(released.message).toBe(
+      analysisErrorUserMessage(
+        new HopperProcessError(9, { providerState: "exited", stage: "launch" }),
+        "invocation",
+      ),
+    );
+    // A reported setup failure needs the setup changed first.
+    expect(projectAnalysisError(new HopperProcessError(82))).toMatchObject({
+      retryable: false,
+      retry_class: "change_first",
+    });
+    const dead = projectAnalysisError(
+      new HopperProcessError(9, {
+        operation: "search_strings",
+        providerState: "exited",
+      }),
+    );
+    expect(dead).toMatchObject({
+      retryable: false,
+      retry_class: "change_first",
+      details: { retry_action: "restart_provider" },
+    });
+  });
+
+  it("reports an authorization refusal as unavailable", () => {
+    expect(
+      projectAnalysisError(
+        new HopperRemoteError(1, "denied", { diagnosticType: "authorization" }),
+      ),
+    ).toMatchObject({ category: "unavailable", retryable: false });
+  });
+
+  it("leaves another session's ownership of the target to the caller", () => {
+    expect(
+      projectAnalysisError(new HopperStartError({ ownerRunId: "run-1" })),
+    ).toMatchObject({
+      retryable: false,
+      details: { retry_action: "unknown" },
+    });
+  });
+});
+
 describe("analysis error projection: operational diagnostics", () => {
   it("distinguishes an observed Hopper exit from an undetermined provider failure", () => {
     const exitedError = new HopperProcessError(7, {

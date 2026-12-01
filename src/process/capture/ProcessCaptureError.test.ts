@@ -2,6 +2,7 @@ import { expect, it } from "vitest";
 import { AnalysisCleanupLease } from "../../resources/AnalysisCleanupLease.js";
 import { ProcessCaptureReadFailure } from "./ProcessCaptureRead.js";
 import { ProviderCleanupError } from "../../domain/providerCleanupError.js";
+import { analysisErrorWithCleanupFailure } from "../../domain/analysisErrorCleanup.js";
 import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
 import { DarwinProcessOwnershipInspectionError } from "../DarwinProcessRunTokenReader.js";
 import {
@@ -269,4 +270,26 @@ it("inherits primary diagnostics without duplicating finalization history", asyn
     cleanup_report: cleanupReport,
   });
   expect(projected.details).not.toHaveProperty("cleanup_history");
+});
+
+it("keeps the primary's own execution failure when cleanup stays incomplete", () => {
+  const composed = analysisErrorWithCleanupFailure(
+    new ProcessCaptureError("read failed", {
+      executionFailure: "metadata read failed",
+    }),
+    new ProviderCleanupError(
+      "process",
+      ["/tmp/capture-root"],
+      { reason: "remove failed" },
+      { operation: "capture_process" },
+    ),
+    "capture_process",
+  );
+  const projected = projectAnalysisError(composed);
+  expect(projected.code).toBe("cleanup_incomplete");
+  expect(projected.details).toMatchObject({
+    cleanup: "incomplete",
+    execution_failure: "metadata read failed",
+  });
+  releaseOwnedCleanup(composed);
 });
