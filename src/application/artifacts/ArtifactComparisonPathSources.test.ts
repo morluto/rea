@@ -161,13 +161,24 @@ it("compares a partial directory's summary as partial instead of refusing it", a
   const compared = compareArtifactEvidence(sources.value);
   if (!compared.ok) throw compared.error;
   expect(compared.value.comparison.status).toBe("unknown");
-  // Each side reports its own two limitations (unknown traversal coverage and
-  // its exhausted allowance), attributed by the side that leads the sentence.
-  expect(
-    compared.value.comparison.limitations.map(
-      (limitation) => /^(Left|Right)\b/u.exec(limitation)?.[1],
-    ),
-  ).toEqual(["Left", "Left", "Right", "Right"]);
+  // Each side reports unknown traversal coverage, then carries its source
+  // Evidence's own limitations under its side label.
+  const { left, right } = sources.value;
+  expect(left.limitations.length).toBeGreaterThan(0);
+  expect(right.limitations.length).toBeGreaterThan(0);
+  expect(compared.value.comparison.limitations).toEqual(
+    (
+      [
+        ["Left", left],
+        ["Right", right],
+      ] as const
+    ).flatMap(([side, source]) => [
+      expect.stringMatching(
+        new RegExp(`^${side}\\b.*traversal coverage is unknown`, "u"),
+      ),
+      ...source.limitations.map((limitation) => `${side}: ${limitation}`),
+    ]),
+  );
 });
 
 it("settles a structural-artifact claim from two complete directory inventories", async () => {
