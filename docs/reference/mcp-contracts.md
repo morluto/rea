@@ -815,8 +815,11 @@ event XML is not decoded in this version, so channel, provider, event ID, level
 and `EventData` values are absent rather than inferred. Typed payload values and
 event templates are not resolved. Truncated records, undecodable chunks and
 disagreeing chunk numbers remain diagnostics instead of ending the inventory
-silently. See [offline Windows event logs](../guides/data/evtx-archives.md) for
-identities and resource bounds.
+silently. Each call lists up to `max_records` records from the zero-based
+`offset`; `page` reports `total` and `next_offset`, and coverage describes parse
+loss rather than the selected page. See
+[offline Windows event logs](../guides/data/evtx-archives.md) for identities,
+paging and resource bounds.
 
 ## Retained application Evidence inputs
 

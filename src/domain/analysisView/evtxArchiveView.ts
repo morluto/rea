@@ -18,7 +18,7 @@ import {
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
 
-/** Records are not paged in this step, so summary is the only retained view. */
+/** Records are paged by the tool's own `offset`, so summary is the only retained view. */
 export const evtxArchiveCompleteDeliveryShape = {
   detail: z.literal("complete").optional().default("complete"),
   view: z.never().exactOptional(),
@@ -31,6 +31,7 @@ export const evtxArchiveSummaryDeliveryShape = {
 export const evtxArchiveSummarySchema = evtxArchiveSchema.pick({
   artifact: true,
   file_version: true,
+  page: true,
   summary: true,
   source_coverage: true,
 });
@@ -64,6 +65,7 @@ export const projectEvtxArchiveView = (
     summary: {
       artifact: report.artifact,
       file_version: report.file_version,
+      page: report.page,
       summary: report.summary,
       source_coverage: report.source_coverage,
     },
