@@ -203,11 +203,28 @@ export type UImageCandidateObservation = z.infer<
   typeof uimageCandidateObservationSchema
 >;
 
+export const mipsElfDeclarationsSchema = z.strictObject({
+  arch_bits: z.union([z.literal(32), z.literal(64), z.literal("unknown")]),
+  abi: z.enum([
+    "o32",
+    "n32",
+    "o64",
+    "eabi32",
+    "eabi64",
+    "unspecified",
+    "unknown",
+  ]),
+  mode_32bit: z.boolean(),
+  raw_arch_abi_flags: hexAddress,
+});
+export type MipsElfDeclarations = z.infer<typeof mipsElfDeclarationsSchema>;
+
 export const elfMachineTallySchema = z.strictObject({
   machine: z.number().int().min(0).max(0xffff),
   cpu_family: z.enum(FIRMWARE_CPU_FAMILIES),
   elf_class: z.union([z.literal(32), z.literal(64)]),
   byte_order: z.enum(["little", "big"]),
+  mips_declarations: mipsElfDeclarationsSchema.nullable(),
   count: z.number().int().min(1),
   sample_locations: z.array(fileOffsetRangeSchema),
   omitted_locations: z.number().int().min(0),
@@ -356,11 +373,41 @@ const SIXTY_FOUR_BIT_FAMILIES: ReadonlySet<FirmwareCpuFamily> = new Set([
   "sparc64",
 ]);
 
-/** Derive architectural decoder bit width without conflating ILP32 ELF classes (such as x32) with 32-bit ISAs. */
+/** Derive architectural decoder bit width without conflating ILP32 ELF classes (such as x32 or MIPS n32) with 32-bit ISAs. */
 export const elfCpuDecoderWordSize = (
   cpuFamily: FirmwareCpuFamily,
   elfClass: 32 | 64,
-): 32 | 64 => (SIXTY_FOUR_BIT_FAMILIES.has(cpuFamily) ? 64 : elfClass);
+  mipsDeclarations?: MipsElfDeclarations | null,
+): 32 | 64 | "unknown" => {
+  if (SIXTY_FOUR_BIT_FAMILIES.has(cpuFamily)) return 64;
+  if (cpuFamily === "mips") {
+    if (mipsDeclarations === undefined || mipsDeclarations === null) {
+      return "unknown";
+    }
+    const { arch_bits, abi, mode_32bit } = mipsDeclarations;
+    if (arch_bits === "unknown" || abi === "unknown" || mode_32bit) {
+      return "unknown";
+    }
+    if (elfClass === 64) {
+      if (abi === "o32" || abi === "n32" || abi === "eabi32") return "unknown";
+      return arch_bits === 64 ? 64 : "unknown";
+    }
+    if (
+      arch_bits === 32 &&
+      (abi === "o32" || abi === "eabi32" || abi === "unspecified")
+    ) {
+      return 32;
+    }
+    if (
+      arch_bits === 64 &&
+      (abi === "n32" || abi === "o64" || abi === "eabi64")
+    ) {
+      return 64;
+    }
+    return "unknown";
+  }
+  return elfClass;
+};
 
 const computeRizinHint = (
   cpuFamily: FirmwareCpuFamily,

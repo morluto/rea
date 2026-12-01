@@ -175,11 +175,15 @@ const PROFILE_SPECS: readonly ProfileSpec[] = [
     wordSize: 64,
     byteOrder: "little",
     alignment: 1,
-    randomProbPerSite: 1 / HALFWORD_SPACE,
+    randomProbPerSite: 2.0001 / HALFWORD_SPACE,
     signatures: [
       { id: "x64_prologue", mnemonic: "push rbp; mov rbp, rsp", alignment: 1 },
       { id: "x64_endbr64", mnemonic: "endbr64", alignment: 1 },
-      { id: "x64_epilogue", mnemonic: "pop rbp; ret", alignment: 1 },
+      {
+        id: "x64_epilogue",
+        mnemonic: "pop rbp; ret / leave; ret",
+        alignment: 1,
+      },
     ],
   },
   {
@@ -190,10 +194,15 @@ const PROFILE_SPECS: readonly ProfileSpec[] = [
     wordSize: 32,
     byteOrder: "little",
     alignment: 1,
-    randomProbPerSite: 1.004 / HALFWORD_SPACE,
+    randomProbPerSite: 2.004 / HALFWORD_SPACE,
     signatures: [
       { id: "x86_prologue", mnemonic: "push ebp; mov ebp, esp", alignment: 1 },
-      { id: "x86_leave_ret", mnemonic: "leave; ret", alignment: 1 },
+      { id: "x86_endbr32", mnemonic: "endbr32", alignment: 1 },
+      {
+        id: "x86_epilogue",
+        mnemonic: "pop ebp; ret / leave; ret",
+        alignment: 1,
+      },
     ],
   },
 ];
@@ -312,18 +321,21 @@ const scoreByteAlignedX86 = (
       bytes[offset + 3] === 0xe5
     )
       p.x86_64!.signatures[0]!.hits += 1;
-  } else if (b0 === 0xc9 && offset + 2 <= limit && bytes[offset + 1] === 0xc3) {
-    p.x86!.signatures[1]!.hits += 1;
-  } else if (b0 === 0x5d && offset + 2 <= limit && bytes[offset + 1] === 0xc3) {
+  } else if (
+    (b0 === 0xc9 || b0 === 0x5d) &&
+    offset + 2 <= limit &&
+    bytes[offset + 1] === 0xc3
+  ) {
+    p.x86!.signatures[2]!.hits += 1;
     p.x86_64!.signatures[2]!.hits += 1;
   } else if (
     b0 === 0xf3 &&
     offset + 4 <= limit &&
     bytes[offset + 1] === 0x0f &&
-    bytes[offset + 2] === 0x1e &&
-    bytes[offset + 3] === 0xfa
+    bytes[offset + 2] === 0x1e
   ) {
-    p.x86_64!.signatures[1]!.hits += 1;
+    if (bytes[offset + 3] === 0xfa) p.x86_64!.signatures[1]!.hits += 1;
+    else if (bytes[offset + 3] === 0xfb) p.x86!.signatures[1]!.hits += 1;
   }
 };
 

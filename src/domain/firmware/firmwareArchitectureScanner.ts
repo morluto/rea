@@ -66,11 +66,16 @@ const appendElfAndUImageCandidates = (
     const decoderWordSize = elfCpuDecoderWordSize(
       top.cpu_family,
       top.elf_class,
+      top.mips_declarations,
     );
     const ratio =
       elf.consensus === "unanimous"
         ? "All"
         : `${String(top.count)} of ${String(elf.total_valid_headers)}`;
+    const mipsNote =
+      top.mips_declarations === null
+        ? ""
+        : `, MIPS abi=${top.mips_declarations.abi}, arch_bits=${String(top.mips_declarations.arch_bits)}, flags=${top.mips_declarations.raw_arch_abi_flags}`;
     unranked.push({
       cpu_family: top.cpu_family,
       isa_mode: "standard",
@@ -78,7 +83,7 @@ const appendElfAndUImageCandidates = (
       byte_order: top.byte_order,
       detector: "embedded-elf-census",
       confidence: "observed",
-      rationale: `${ratio} validated ELF headers declare e_machine ${String(top.machine)} (${top.cpu_family}, ELFCLASS${String(top.elf_class)}, ${top.byte_order}-endian).`,
+      rationale: `${ratio} validated ELF headers declare e_machine ${String(top.machine)} (${top.cpu_family}, ELFCLASS${String(top.elf_class)}, ${top.byte_order}-endian${mipsNote}).`,
       locations: top.sample_locations,
       omitted_locations: top.omitted_locations,
       raw_binary_support: buildRawBinarySuggestion({
@@ -88,9 +93,10 @@ const appendElfAndUImageCandidates = (
       }),
     });
   } else if (elf.consensus === "mixed") {
-    const labels = elf.tallies.map(
-      (t) =>
-        `${t.cpu_family}/e_machine=${String(t.machine)}/${t.byte_order} (${String(t.count)})`,
+    const labels = elf.tallies.map((t) =>
+      t.mips_declarations === null
+        ? `${t.cpu_family}/e_machine=${String(t.machine)}/${t.byte_order} (${String(t.count)})`
+        : `${t.cpu_family}/e_machine=${String(t.machine)}/${t.byte_order}/abi=${t.mips_declarations.abi}/flags=${t.mips_declarations.raw_arch_abi_flags} (${String(t.count)})`,
     );
     const preview = describeBoundedList(
       boundedList(labels, 8, elf.omitted_tallies),

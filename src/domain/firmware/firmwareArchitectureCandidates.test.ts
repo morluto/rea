@@ -18,6 +18,7 @@ const buildMinimalElfHeader = (options: {
   readonly littleEndian: boolean;
   readonly machine: number;
   readonly type?: number;
+  readonly flags?: number;
 }): Buffer => {
   const size = options.elfClass === 32 ? 52 : 64;
   const buf = Buffer.alloc(size, 0);
@@ -32,11 +33,14 @@ const buildMinimalElfHeader = (options: {
     ? (offset: number, v: number) => buf.writeUInt16LE(v, offset)
     : (offset: number, v: number) => buf.writeUInt16BE(v, offset);
   const write32 = options.littleEndian
-    ? (offset: number, v: number) => buf.writeUInt32LE(v, offset)
-    : (offset: number, v: number) => buf.writeUInt32BE(v, offset);
+    ? (offset: number, v: number) => buf.writeUInt32LE(v >>> 0, offset)
+    : (offset: number, v: number) => buf.writeUInt32BE(v >>> 0, offset);
   write16(16, options.type ?? 2);
   write16(18, options.machine);
   write32(20, 1);
+  if (options.flags !== undefined) {
+    write32(options.elfClass === 32 ? 36 : 48, options.flags);
+  }
   write16(options.elfClass === 32 ? 40 : 52, size);
   return buf;
 };
@@ -736,5 +740,163 @@ describe("scanFirmwareArchitectureCandidates bounded window and sampling invaria
     );
     expect(vtCandidate?.locations).toHaveLength(MAX_RETAINED_VECTOR_TABLES);
     expect(vtCandidate?.omitted_locations).toBe(2);
+  });
+
+  it("recognizes x86_64 leave;ret functions, keeps uImage ppc width unknown, and preserves MIPS n32 ELF declarations", async () => {
+    // 1. Headerless x86_64 functions using `push rbp; mov rbp, rsp` (55 48 89 e5) + `leave; ret` (c9 c3)
+    const x64LeaveBlob = Buffer.alloc(128, 0x90);
+    for (let i = 0; i < 5; i += 1) {
+      const fn = i * 16;
+      Buffer.from([0x55, 0x48, 0x89, 0xe5]).copy(x64LeaveBlob, fn);
+      Buffer.from([0xc9, 0xc3]).copy(x64LeaveBlob, fn + 8);
+    }
+    const x64Report = await scanFirmwareArchitectureCandidates({
+      artifact: {
+        path: "/tmp/x64-leave.bin",
+        sha256: "a".repeat(64),
+        bytes: x64LeaveBlob.length,
+      },
+      prefixBytes: x64LeaveBlob,
+    });
+    expect(x64Report.instruction_census.leader_profile_id).toBe("x86_64-le");
+    expect(x64Report.candidates[0]).toMatchObject({
+      cpu_family: "x86_64",
+      word_size: 64,
+      byte_order: "little",
+      detector: "instruction-signature-census",
+    });
+    const x86Profile = x64Report.instruction_census.profiles.find(
+      (p) => p.profile_id === "x86-le",
+    );
+    expect(x86Profile).toMatchObject({
+      distinct_signatures_matched: 1,
+      meets_threshold: false,
+    });
+
+    // Shared epilogues (`leave; ret` + `pop rbp/ebp; ret`) without width-specific prologues stay unknown.
+    const endingsOnly = Buffer.alloc(128, 0x90);
+    for (let i = 0; i < 6; i += 1) {
+      Buffer.from([0xc9, 0xc3, 0x5d, 0xc3]).copy(endingsOnly, i * 8);
+    }
+    const endingsReport = await scanFirmwareArchitectureCandidates({
+      artifact: {
+        path: "/tmp/endings-only.bin",
+        sha256: "b".repeat(64),
+        bytes: endingsOnly.length,
+      },
+      prefixBytes: endingsOnly,
+    });
+    expect(endingsReport.status).toBe("unknown");
+
+    // 2. U-Boot uImage with ih_arch = 7 (ppc) preserves unknown word_size rather than guessing 32-bit PowerPC.
+    const ppcUImage = buildUImage({
+      arch: 7, // IH_ARCH_PPC
+      compression: 0,
+      loadAddress: 0x0000_0000,
+      entryPoint: 0x0000_0000,
+      payload: Buffer.alloc(16, 0),
+    });
+    const ppcUImageReport = await scanFirmwareArchitectureCandidates({
+      artifact: {
+        path: "/tmp/ppc.uimage",
+        sha256: "c".repeat(64),
+        bytes: ppcUImage.length,
+      },
+      prefixBytes: ppcUImage,
+    });
+    expect(ppcUImageReport.candidates[0]).toMatchObject({
+      cpu_family: "powerpc",
+      word_size: "unknown",
+      byte_order: "big",
+      detector: "uimage-header",
+      raw_binary_support: {
+        admitted_today: false,
+        rizin_decoder_hint: null,
+      },
+    });
+
+    // 3. ELFCLASS32 MIPS n32 (EF_MIPS_ARCH_64R2 | EF_MIPS_ABI2 = 0x80000020) derives 64-bit ISA width and buckets separately from o32.
+    const mipsN32 = buildMinimalElfHeader({
+      elfClass: 32,
+      littleEndian: false,
+      machine: 8, // EM_MIPS
+      flags: 0x8000_0020,
+    });
+    const n32Report = await scanFirmwareArchitectureCandidates({
+      artifact: {
+        path: "/tmp/mips-n32.elf",
+        sha256: "d".repeat(64),
+        bytes: mipsN32.length,
+      },
+      prefixBytes: mipsN32,
+    });
+    expect(n32Report.elf_census.tallies[0]).toMatchObject({
+      machine: 8,
+      cpu_family: "mips",
+      elf_class: 32,
+      byte_order: "big",
+      mips_declarations: {
+        arch_bits: 64,
+        abi: "n32",
+        mode_32bit: false,
+        raw_arch_abi_flags: "0x80000020",
+      },
+    });
+    expect(n32Report.candidates[0]).toMatchObject({
+      cpu_family: "mips",
+      word_size: 64,
+      byte_order: "big",
+      detector: "embedded-elf-census",
+      raw_binary_support: {
+        rizin_decoder_hint: { asm_arch: "mips", asm_bits: 64 },
+      },
+    });
+
+    const mipsO32 = buildMinimalElfHeader({
+      elfClass: 32,
+      littleEndian: false,
+      machine: 8,
+      flags: 0x5000_1001, // EF_MIPS_ARCH_32 | EF_MIPS_ABI_O32 | EF_MIPS_NOREORDER
+    });
+    const mixedMips = Buffer.concat([mipsO32, Buffer.alloc(32, 0), mipsN32]);
+    const mixedMipsReport = await scanFirmwareArchitectureCandidates({
+      artifact: {
+        path: "/tmp/mixed-mips-o32-n32.bin",
+        sha256: "e".repeat(64),
+        bytes: mixedMips.length,
+      },
+      prefixBytes: mixedMips,
+    });
+    expect(mixedMipsReport.elf_census).toMatchObject({
+      total_valid_headers: 2,
+      distinct_buckets: 2,
+      consensus: "mixed",
+    });
+    expect(
+      mixedMipsReport.candidates.some(
+        (c) => c.detector === "embedded-elf-census",
+      ),
+    ).toBe(false);
+
+    // Contradictory ELF32 MIPS flags (EF_MIPS_ARCH_32 | EF_MIPS_ABI2) leave word_size unknown.
+    const badMipsFlags = buildMinimalElfHeader({
+      elfClass: 32,
+      littleEndian: false,
+      machine: 8,
+      flags: 0x5000_0020,
+    });
+    const badMipsReport = await scanFirmwareArchitectureCandidates({
+      artifact: {
+        path: "/tmp/contradictory-mips.elf",
+        sha256: "f".repeat(64),
+        bytes: badMipsFlags.length,
+      },
+      prefixBytes: badMipsFlags,
+    });
+    expect(badMipsReport.candidates[0]).toMatchObject({
+      cpu_family: "mips",
+      word_size: "unknown",
+      raw_binary_support: { rizin_decoder_hint: null },
+    });
   });
 });

@@ -2,6 +2,17 @@ import { readUint32At } from "../binaryContainer.js";
 import { BoundedListCollector, boundedList } from "../boundedList.js";
 import { elfFixedHeaderWidth, readElfFixedHeader } from "../elfFixedHeader.js";
 import {
+  EF_MIPS_32BITMODE,
+  EF_MIPS_ABI,
+  EF_MIPS_ABI2,
+  EF_MIPS_ABI_O32,
+  EF_MIPS_ABI_ON32,
+  EF_MIPS_ARCH,
+  EF_MIPS_ARCH_1,
+  EF_MIPS_ARCH_32,
+  EF_MIPS_ARCH_32R2,
+} from "../mipsElfFlags.js";
+import {
   UIMAGE_HEADER_SIZE,
   parseUImageHeaderFields,
 } from "../uimageFormat.js";
@@ -12,6 +23,7 @@ import type {
   FirmwareByteOrder,
   FirmwareCpuFamily,
   FirmwareWordSize,
+  MipsElfDeclarations,
   UImageCandidateObservation,
 } from "./firmwareArchitectureCandidates.js";
 
@@ -40,7 +52,7 @@ const UIMAGE_ARCH_MAP: Readonly<Record<string, UImageArchTraits>> = {
   x86_64: { cpuFamily: "x86_64", wordSize: 64, byteOrder: "little" },
   mips: { cpuFamily: "mips", wordSize: 32, byteOrder: "unknown" },
   mips64: { cpuFamily: "mips64", wordSize: 64, byteOrder: "unknown" },
-  ppc: { cpuFamily: "powerpc", wordSize: 32, byteOrder: "big" },
+  ppc: { cpuFamily: "powerpc", wordSize: "unknown", byteOrder: "big" },
   riscv: { cpuFamily: "riscv", wordSize: "unknown", byteOrder: "little" },
   xtensa: { cpuFamily: "xtensa", wordSize: 32, byteOrder: "unknown" },
   m68k: { cpuFamily: "m68k", wordSize: 32, byteOrder: "big" },
@@ -234,11 +246,76 @@ export const scanUImageHeaders = async (
   };
 };
 
+const EF_MIPS_ARCH_2 = 0x10000000;
+const EF_MIPS_ARCH_3 = 0x20000000;
+const EF_MIPS_ARCH_4 = 0x30000000;
+const EF_MIPS_ARCH_5 = 0x40000000;
+const EF_MIPS_ARCH_64 = 0x60000000;
+const EF_MIPS_ARCH_64R2 = 0x80000000;
+const EF_MIPS_ARCH_32R6 = 0x90000000;
+const EF_MIPS_ARCH_64R6 = 0xa0000000;
+const EF_MIPS_ABI_O64 = 0x00002000;
+const EF_MIPS_ABI_EABI32 = 0x00003000;
+const EF_MIPS_ABI_EABI64 = 0x00004000;
+const MIPS_WIDTH_FLAGS_MASK =
+  (EF_MIPS_ARCH |
+    EF_MIPS_ABI |
+    EF_MIPS_32BITMODE |
+    EF_MIPS_ABI_ON32 |
+    EF_MIPS_ABI2) >>>
+  0;
+
+const parseMipsElfDeclarations = (flags: number): MipsElfDeclarations => {
+  const uFlags = flags >>> 0;
+  const archField = (uFlags & EF_MIPS_ARCH) >>> 0;
+  let archBits: MipsElfDeclarations["arch_bits"] = "unknown";
+  if (
+    archField === EF_MIPS_ARCH_1 ||
+    archField === EF_MIPS_ARCH_2 ||
+    archField === EF_MIPS_ARCH_32 ||
+    archField === EF_MIPS_ARCH_32R2 ||
+    archField === EF_MIPS_ARCH_32R6
+  ) {
+    archBits = 32;
+  } else if (
+    archField === EF_MIPS_ARCH_3 ||
+    archField === EF_MIPS_ARCH_4 ||
+    archField === EF_MIPS_ARCH_5 ||
+    archField === EF_MIPS_ARCH_64 ||
+    archField === EF_MIPS_ARCH_64R2 ||
+    archField === EF_MIPS_ARCH_64R6
+  ) {
+    archBits = 64;
+  }
+
+  const abiField = (uFlags & EF_MIPS_ABI) >>> 0;
+  const hasAbi2 = (uFlags & EF_MIPS_ABI2) !== 0;
+  const hasOn32 = (uFlags & EF_MIPS_ABI_ON32) !== 0;
+  let abi: MipsElfDeclarations["abi"] = "unknown";
+  if (hasAbi2 && !hasOn32 && abiField === 0) {
+    abi = "n32";
+  } else if (!hasAbi2 && !hasOn32) {
+    if (abiField === 0) abi = "unspecified";
+    else if (abiField === EF_MIPS_ABI_O32) abi = "o32";
+    else if (abiField === EF_MIPS_ABI_O64) abi = "o64";
+    else if (abiField === EF_MIPS_ABI_EABI32) abi = "eabi32";
+    else if (abiField === EF_MIPS_ABI_EABI64) abi = "eabi64";
+  }
+
+  return {
+    arch_bits: archBits,
+    abi,
+    mode_32bit: (uFlags & EF_MIPS_32BITMODE) !== 0,
+    raw_arch_abi_flags: hex32((uFlags & MIPS_WIDTH_FLAGS_MASK) >>> 0),
+  };
+};
+
 interface ElfBucket {
   readonly machine: number;
   readonly cpuFamily: FirmwareCpuFamily;
   readonly elfClass: 32 | 64;
   readonly byteOrder: "little" | "big";
+  readonly mipsDeclarations: MipsElfDeclarations | null;
   // not-an-allowance: valid ELF header tally
   count: number;
   readonly locations: BoundedListCollector<FileOffsetRange>;
@@ -267,7 +344,12 @@ export const scanEmbeddedElfHeaders = async (
       if (h.type === 0 || h.type > 4) return;
       totalValid += 1;
       const cpuFamily = mapElfCpuFamily(h.machine, h.architecture);
-      const key = `${h.machine}:${h.elfClass}:${h.byteOrder}`;
+      const mipsDeclarations =
+        cpuFamily === "mips" ? parseMipsElfDeclarations(h.flags) : null;
+      const key =
+        mipsDeclarations === null
+          ? `${h.machine}:${h.elfClass}:${h.byteOrder}`
+          : `${h.machine}:${h.elfClass}:${h.byteOrder}:${mipsDeclarations.raw_arch_abi_flags}`;
       let bucket = buckets.get(key);
       if (bucket === undefined) {
         bucket = {
@@ -275,6 +357,7 @@ export const scanEmbeddedElfHeaders = async (
           cpuFamily,
           elfClass: h.elfClass,
           byteOrder: h.byteOrder,
+          mipsDeclarations,
           count: 0,
           locations: new BoundedListCollector<FileOffsetRange>(
             MAX_SAMPLE_LOCATIONS,
@@ -294,7 +377,12 @@ export const scanEmbeddedElfHeaders = async (
     if (b.count !== a.count) return b.count - a.count;
     if (a.machine !== b.machine) return a.machine - b.machine;
     if (a.elfClass !== b.elfClass) return a.elfClass - b.elfClass;
-    return a.byteOrder === b.byteOrder ? 0 : a.byteOrder === "little" ? -1 : 1;
+    if (a.byteOrder !== b.byteOrder) {
+      return a.byteOrder === "little" ? -1 : 1;
+    }
+    const aMips = a.mipsDeclarations?.raw_arch_abi_flags ?? "";
+    const bMips = b.mipsDeclarations?.raw_arch_abi_flags ?? "";
+    return aMips < bMips ? -1 : aMips > bMips ? 1 : 0;
   });
 
   let consensus: "absent" | "unanimous" | "majority" | "mixed" = "absent";
@@ -316,6 +404,7 @@ export const scanEmbeddedElfHeaders = async (
       cpu_family: b.cpuFamily,
       elf_class: b.elfClass,
       byte_order: b.byteOrder,
+      mips_declarations: b.mipsDeclarations,
       count: b.count,
       sample_locations: [...locs.items],
       omitted_locations: locs.omitted,
