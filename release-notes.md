@@ -7,6 +7,9 @@
 
 ### ⚠ BREAKING CHANGES
 
+* **errors:** error codes change for three refusals. A non-LabVIEW file given to inspect_labview_artifact is unsupported_target (was invalid_request). A missing or non-regular selected file for inspect_gpu_code_objects, inspect_model_artifact or Apktool operations is invalid_request (was target_unavailable). A missing retained Evidence reference (details.reason "missing") is invalid_request with category invalid_input (was evidence_integrity_mismatch / integrity_mismatch). Callers that branch on these codes should match the new values; details.reason, retry_class and the remediation are unchanged in meaning.
+* **artifacts:** artifact refusals with details.reason "limit" and a details.reader_limit or fixed allowance report code and category resource_constraint instead of partial. Match resource_constraint, or read details.reason and details.reader_limit, which are unchanged.
+* **adb:** list_adb_packages, list_adb_processes, list_adb_directory, list_adb_features and list_adb_services no longer set coverage partial or add a paging limitation when a page omits rows. Read page.next_offset (null when none remain) and page.total instead.
 * **call-graph:** get_call_graph nodes no longer repeat relationship_coverage limitations, reason or diagnostics in their limitations field. Read relationship_coverage for a node's coverage limits; node limitations now hold only unclassified provider caveats.
 * **views:** inspect_analysis_view on a parent Evidence operation without a projector for the requested view now fails with code invalid_request (category invalid_input, retry_class change_first) and a view.kind issue, instead of unsupported_target with details.failure_kind "unsupported", format "evidence" and related_operations.
 * **deb:** inspect_deb_package with detail omitted now returns its retained summary when complete Evidence exceeds the agent result budget in a session that can page it. Pass detail "complete" (CLI --detail complete) for complete inline delivery.
@@ -35,6 +38,7 @@
 ### Bug Fixes
 
 * **adb:** refuse device directories before pulling ([#15433](https://github.com/morluto/rea/issues/15433)) ([cad578e](https://github.com/morluto/rea/commit/cad578e74a637f01cf45a4954f9bda7eaedbea86))
+* **adb:** report listing pages as facts instead of partial coverage ([#15620](https://github.com/morluto/rea/issues/15620)) ([d59cfed](https://github.com/morluto/rea/commit/d59cfed040cc5190d584745d97c5d8c5b2700378))
 * **adb:** validate resolved launcher identity before starting apps ([#15420](https://github.com/morluto/rea/issues/15420)) ([4e4ad4c](https://github.com/morluto/rea/commit/4e4ad4cba3b24d65067596730848a94a048dedbe))
 * **agentenv:** reject COM0 and LPT0 bundle names ([#14971](https://github.com/morluto/rea/issues/14971)) ([b5ff2de](https://github.com/morluto/rea/commit/b5ff2dece25f6860288de894755d69521907c4ba))
 * **agentenv:** stop dry-run tarball reads on cancellation ([#15205](https://github.com/morluto/rea/issues/15205)) ([d0694fb](https://github.com/morluto/rea/commit/d0694fb5b7d8426d7c776f6ecc904f8e03839976))
@@ -65,6 +69,7 @@
 * **artifacts:** refuse an unrepresentable Windows name as such ([#15246](https://github.com/morluto/rea/issues/15246)) ([7741d92](https://github.com/morluto/rea/commit/7741d92531a17d67782291f144df4b1bec89cb28))
 * **artifacts:** refuse an unusable extract_artifact output_root first, as caller input ([#15387](https://github.com/morluto/rea/issues/15387)) ([080635e](https://github.com/morluto/rea/commit/080635e7eba3245c8541eccd53391e0462c38319))
 * **artifacts:** report macOS package bundle release versions ([#14860](https://github.com/morluto/rea/issues/14860)) ([e18ed55](https://github.com/morluto/rea/commit/e18ed55bac14191010efe91ba61489cab1d2ba55))
+* **artifacts:** report reader admission limits as resource_constraint ([#15588](https://github.com/morluto/rea/issues/15588)) ([a5bf175](https://github.com/morluto/rea/commit/a5bf175e0696d8bc6364353a92b23a281988b743))
 * **artifacts:** retain deep comparison source chains ([#15191](https://github.com/morluto/rea/issues/15191)) ([ad7d590](https://github.com/morluto/rea/commit/ad7d590ecdb7f26df618f7d665ce9264ece76f7c))
 * **artifacts:** retain stored files in Godot PCK patches ([#15180](https://github.com/morluto/rea/issues/15180)) ([c86e86d](https://github.com/morluto/rea/commit/c86e86d697cc00dd00367ee2a4e726d4552e637e))
 * **artifacts:** verify legacy signed BC4 and BC5 DDS payload extents ([d6c767b](https://github.com/morluto/rea/commit/d6c767b3f8b11c448de8aa9c7a26d926fd4b6168))
@@ -96,6 +101,7 @@
 * **errors:** make retry_class the only retry field of a target failure ([#15450](https://github.com/morluto/rea/issues/15450)) ([6ac8769](https://github.com/morluto/rea/commit/6ac87697e7cc37f8e8913e7bcaf56b431aaf5802))
 * **errors:** name the next step for schema-valid refusals, including missing files ([#15435](https://github.com/morluto/rea/issues/15435)) ([6549264](https://github.com/morluto/rea/commit/6549264a5475e27d303094a2ce64e8652e1b70e1)), refs [#15312](https://github.com/morluto/rea/issues/15312)
 * **errors:** producers declare retry class, refusal recovery and real error codes ([#15372](https://github.com/morluto/rea/issues/15372)) ([bd353e7](https://github.com/morluto/rea/commit/bd353e7e5cc54d445f1866c02211d4c2beb1db65))
+* **errors:** report wrong-format, missing-file and missing-Evidence refusals by their cause ([#15581](https://github.com/morluto/rea/issues/15581)) ([efbb66c](https://github.com/morluto/rea/commit/efbb66c16aecf6ab7b6662b04fa32c0005e1b511))
 * **errors:** require one of the argument sets that alternatives each require ([daf6a8e](https://github.com/morluto/rea/commit/daf6a8e21cc068781fded0a7f41368584c210388)), refs [#15319](https://github.com/morluto/rea/issues/15319)
 * **errors:** select the alternative that admits the omitted arguments ([687e90e](https://github.com/morluto/rea/commit/687e90ef377f9b471db4e64d470b0802417cf367)), refs [#15319](https://github.com/morluto/rea/issues/15319)
 * **errors:** vsix and pyc limit refusals state recovery from the measured requirement ([#15407](https://github.com/morluto/rea/issues/15407)) ([b211f21](https://github.com/morluto/rea/commit/b211f216d8dac0d8a9f78908c8a1f774faa935f0))
