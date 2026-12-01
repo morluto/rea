@@ -104,7 +104,10 @@ it.skipIf(process.platform !== "darwin")(
         verifier.once("close", (code, signal) => resolve({ code, signal }));
       });
       expect(result).toEqual({ code: 143, signal: null });
-      for (const pid of pids) expect(() => process.kill(pid, 0)).toThrow();
+      for (const pid of pids)
+        expect(() => process.kill(pid, 0)).toThrow(
+          expect.objectContaining({ code: "ESRCH" }),
+        );
       expect(
         (await readdir(root)).filter((name) =>
           name.startsWith("rea-pascal-calls-"),
