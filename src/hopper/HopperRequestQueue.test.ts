@@ -3,6 +3,7 @@ import { getEventListeners } from "node:events";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { HopperProtocolError } from "./HopperErrors.js";
+import { MAX_NODE_TIMER_DELAY_MS } from "../domain/analysisResourceLimits.js";
 import { ok } from "../domain/result.js";
 import { HopperRequestQueue } from "./HopperRequestQueue.js";
 
@@ -223,6 +224,25 @@ describe("HopperRequestQueue deadline admission and races", () => {
       },
     });
     expect(send).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("admits the largest Node timer delay as a deadline", async () => {
+    vi.useFakeTimers();
+    const sent: number[] = [];
+    const queue = new HopperRequestQueue(({ id }) => sent.push(id));
+    const running = queue.run(
+      1,
+      "echo",
+      {},
+      {
+        timeoutMs: MAX_NODE_TIMER_DELAY_MS,
+      },
+    );
+    expect(sent).toEqual([1]);
+    const teardown = new HopperProtocolError("test teardown");
+    queue.failAll(teardown);
+    await expect(running).resolves.toEqual({ ok: false, error: teardown });
     expect(vi.getTimerCount()).toBe(0);
   });
 });
