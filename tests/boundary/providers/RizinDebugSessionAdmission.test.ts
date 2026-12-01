@@ -120,3 +120,24 @@ process.stdin.on("data", chunk => {
     }
   },
 );
+
+it("reports close_rizin_debug_session during server shutdown as an owner-closed cancellation", async () => {
+  const manager = new RizinDebugSessionManager(
+    {},
+    {
+      spawnProcess: () => {
+        throw new Error("Closing must not spawn Rizin");
+      },
+    },
+  );
+  await manager.closeAll();
+  const closed = await manager.close("rizin-session-1");
+  if (closed.ok) throw new Error("Close was admitted during shutdown");
+  expect(closed.error).toMatchObject({
+    _tag: "AnalysisCancelledError",
+    operation: "close_rizin_debug_session",
+  });
+  expect(projectAnalysisError(closed.error)).toMatchObject({
+    code: "cancelled",
+  });
+});
