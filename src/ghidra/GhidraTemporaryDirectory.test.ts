@@ -99,7 +99,7 @@ describe("Ghidra temporary directory probe", () => {
       await expect(fs.access(retainedPath)).resolves.toBeUndefined();
       await expect(resources.close()).rejects.toMatchObject({
         reason: "unavailable",
-        message: `Artifact cleanup remains incomplete: ${retainedPath}`,
+        cleanup: expect.objectContaining({ resources: [retainedPath] }),
       });
       await expect(fs.access(retainedPath)).resolves.toBeUndefined();
       if (writeFails) await actual.unlink(retainedPath);
