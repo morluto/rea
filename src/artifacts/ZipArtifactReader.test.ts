@@ -1214,7 +1214,7 @@ it("refuses a ZIP whose central directory exceeds the member count", async () =>
   const directory = await createTestTempDirectory("rea-zip-member-count-");
   const path = join(directory, "many.zip");
   const writer = new ZipWriter(new Uint8ArrayWriter());
-  for (const name of ["a", "b", "c"])
+  for (const name of ["a", "b", "c", "d", "e"])
     await writer.add(name, new TextReader(""), { level: 0 });
   await writeFile(path, await writer.close());
   const reader = new ZipArtifactReader(
@@ -1230,17 +1230,16 @@ it("refuses a ZIP whose central directory exceeds the member count", async () =>
     (cause: unknown) => cause,
   );
   await reader.close();
+  // The central directory declares all five records, not the stopping count.
   expect(failure).toMatchObject({
     reason: "limit",
     readerLimit: {
       parameter: "artifact_limits.zip.member_count",
       effective_value: 2,
       unit: "count",
+      required_value: 5,
     },
   });
-  expect((failure as { readerLimit?: object }).readerLimit).not.toHaveProperty(
-    "required_value",
-  );
 });
 
 it("applies artifact_limits.zip.member_count from the zip format reader", async () => {
