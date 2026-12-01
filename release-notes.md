@@ -246,6 +246,7 @@
 * **errors:** reuse nested input issue traversal ([#15467](https://github.com/morluto/rea/issues/15467)) ([773903d](https://github.com/morluto/rea/commit/773903d90f489b224d90a42b37e9de897b6e4422))
 * **evidence:** reuse canonical manifest ordering ([#15574](https://github.com/morluto/rea/issues/15574)) ([cb9e54a](https://github.com/morluto/rea/commit/cb9e54afbb43dbde9ee633e9912646e3f4399a2b))
 * **evidence:** reuse observed file reports for binary metadata ([#15161](https://github.com/morluto/rea/issues/15161)) ([546f94f](https://github.com/morluto/rea/commit/546f94f76678879c088e1779784a3c389ff2bcd1))
+* **evidence:** share metadata report subject facts ([#15678](https://github.com/morluto/rea/issues/15678)) ([f147d79](https://github.com/morluto/rea/commit/f147d79efd237e27b3ff49ac38d6694a30a21a9b))
 * **evidence:** share unknown history grouping ([#15599](https://github.com/morluto/rea/issues/15599)) ([86a56f2](https://github.com/morluto/rea/commit/86a56f23c22ab92b707350bf10455609e0abf3d2))
 * **firmware:** reuse unsigned big-endian readers ([#15646](https://github.com/morluto/rea/issues/15646)) ([1bcf6ed](https://github.com/morluto/rea/commit/1bcf6eda476bb860607843da43937678a4250920))
 * **firmware:** share admitted-file decoder buffering ([#15198](https://github.com/morluto/rea/issues/15198)) ([22511ed](https://github.com/morluto/rea/commit/22511ed8c4a81ac2bdee2545ec9d425e4bab715e))
@@ -299,6 +300,7 @@
 * **views:** share source-ordered field selection ([#15624](https://github.com/morluto/rea/issues/15624)) ([228b987](https://github.com/morluto/rea/commit/228b9871709713fbc05f07260fcebc7c883636b5))
 * **views:** share web bundle page selection ([#15596](https://github.com/morluto/rea/issues/15596)) ([a6c2ab8](https://github.com/morluto/rea/commit/a6c2ab8efc86393f2147d823b7692c03e3e424bf))
 * **vsix:** share top-level manifest reads ([#15487](https://github.com/morluto/rea/issues/15487)) ([5a33808](https://github.com/morluto/rea/commit/5a3380839a3d4810361c68a3155a599cd8b5dca4))
+* **zstandard:** share node decoder options ([#15680](https://github.com/morluto/rea/issues/15680)) ([8c63052](https://github.com/morluto/rea/commit/8c630520bdc89799c371bfc8ca9112f010f2783a))
 * **zstd:** share prepared frame finalization ([#15600](https://github.com/morluto/rea/issues/15600)) ([135356a](https://github.com/morluto/rea/commit/135356a75090e75121243bbefb178e744143f8f2))
 
 
