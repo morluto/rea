@@ -224,7 +224,9 @@ describe("Frida resolution and repair ownership", () => {
 const assertStopped = async (pidPath: string) => {
   const pid = Number(await readFile(pidPath, "utf8"));
   expect(Number.isSafeInteger(pid) && pid > 0).toBe(true);
-  expect(() => process.kill(pid, 0)).toThrow();
+  expect(() => process.kill(pid, 0)).toThrow(
+    expect.objectContaining({ code: "ESRCH" }),
+  );
 };
 
 describe("Frida probe process failure diagnostics", () => {

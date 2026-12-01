@@ -693,7 +693,9 @@ it.each([5_000, null])(
     });
     if (pid === undefined) throw new Error("Process was not acquired");
     const acquiredPid = pid;
-    expect(() => process.kill(acquiredPid, 0)).toThrow();
+    expect(() => process.kill(acquiredPid, 0)).toThrow(
+      expect.objectContaining({ code: "ESRCH" }),
+    );
   },
 );
 
