@@ -39,6 +39,8 @@ export const AGENT_BUDGET_OPERATIONS = [
   "inspect_nuget_nupkg",
   "inspect_oci_image_layout",
   "inspect_pcap_capture",
+  "inspect_pe_imports",
+  "inspect_pe_resources",
   "inspect_python_pyc",
   "inspect_rust_binary",
   "inspect_vsix_package",
