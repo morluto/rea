@@ -517,15 +517,20 @@ it("pages package, process and directory listings after parsing the provider out
     }),
   });
   if (!packages.ok) throw packages.error;
+  // A requested page is the caller's selection, not lost coverage.
   expect(packages.value.result).toMatchObject({
     packages: [{ package_name: "com.b" }],
-    coverage: "partial",
+    page: {
+      offset: 1,
+      limit: 20_000,
+      returned: 1,
+      total: 2,
+      next_offset: null,
+    },
+    coverage: "complete",
   });
-  // One fixed limitation plus the page's own measured paging facts.
-  expect(packages.value.limitations).toHaveLength(2);
-  expect(packages.value.limitations).toContainEqual(
-    expect.stringMatching(/\b1 of 2\b.*\boffset 1\b/u),
-  );
+  // Only the fixed device-path limitation; the page facts are structured.
+  expect(packages.value.limitations).toHaveLength(1);
 
   const processes = await provider.execute({
     operation: "list_adb_processes",
@@ -534,11 +539,10 @@ it("pages package, process and directory listings after parsing the provider out
   if (!processes.ok) throw processes.error;
   expect(processes.value.result).toMatchObject({
     processes: [{ pid: 11, name: "first" }],
-    coverage: "partial",
+    page: { offset: 0, limit: 1, returned: 1, total: 2, next_offset: 1 },
+    coverage: "complete",
   });
-  expect(processes.value.limitations).toEqual([
-    expect.stringMatching(/\b1 of 2\b.*\boffset 0\b.*\blimit 1\b/u),
-  ]);
+  expect(processes.value.limitations).toEqual([]);
 
   const directory = await provider.execute({
     operation: "list_adb_directory",
@@ -547,12 +551,10 @@ it("pages package, process and directory listings after parsing the provider out
   if (!directory.ok) throw directory.error;
   expect(directory.value.result).toMatchObject({
     entries: [{ name: "second" }],
-    coverage: "partial",
+    page: { offset: 1, limit: null, returned: 1, total: 2, next_offset: null },
+    coverage: "complete",
   });
-  expect(directory.value.limitations).toHaveLength(2);
-  expect(directory.value.limitations).toContainEqual(
-    expect.stringMatching(/\b1 of 2\b.*\boffset 1\b/u),
-  );
+  expect(directory.value.limitations).toHaveLength(1);
 });
 
 it("keeps an empty package listing complete with a positive offset", async () => {
@@ -2176,11 +2178,10 @@ it("lists processes, features, and services through fixed commands", async () =>
   if (!pagedFeatures.ok) throw pagedFeatures.error;
   expect(pagedFeatures.value.result).toMatchObject({
     features: [{ name: "android.hardware.nfc", version: 1 }],
-    coverage: "partial",
+    page: { offset: 1, limit: 1, returned: 1, total: 2, next_offset: null },
+    coverage: "complete",
   });
-  expect(pagedFeatures.value.limitations).toEqual([
-    expect.stringMatching(/1 of 2 features.*offset 1, limit 1/u),
-  ]);
+  expect(pagedFeatures.value.limitations).toEqual([]);
   const services = await evidenceResult(provider, {
     operation: "list_adb_services",
     input: { serial: "emulator-5554" },
@@ -2198,11 +2199,10 @@ it("lists processes, features, and services through fixed commands", async () =>
     services: [
       { name: "package", interface: "android.content.pm.IPackageManager" },
     ],
-    coverage: "partial",
+    page: { offset: 0, limit: 1, returned: 1, total: 2, next_offset: 1 },
+    coverage: "complete",
   });
-  expect(pagedServices.value.limitations).toEqual([
-    expect.stringMatching(/1 of 2 services.*offset 0, limit 1/u),
-  ]);
+  expect(pagedServices.value.limitations).toEqual([]);
 });
 
 it.each(["complete", "truncated"] as const)(
