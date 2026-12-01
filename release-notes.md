@@ -243,6 +243,7 @@
 * **evidence:** reuse canonical manifest ordering ([#15574](https://github.com/morluto/rea/issues/15574)) ([cb9e54a](https://github.com/morluto/rea/commit/cb9e54afbb43dbde9ee633e9912646e3f4399a2b))
 * **evidence:** reuse observed file reports for binary metadata ([#15161](https://github.com/morluto/rea/issues/15161)) ([546f94f](https://github.com/morluto/rea/commit/546f94f76678879c088e1779784a3c389ff2bcd1))
 * **evidence:** share unknown history grouping ([#15599](https://github.com/morluto/rea/issues/15599)) ([86a56f2](https://github.com/morluto/rea/commit/86a56f23c22ab92b707350bf10455609e0abf3d2))
+* **firmware:** reuse unsigned big-endian readers ([#15646](https://github.com/morluto/rea/issues/15646)) ([1bcf6ed](https://github.com/morluto/rea/commit/1bcf6eda476bb860607843da43937678a4250920))
 * **firmware:** share admitted-file decoder buffering ([#15198](https://github.com/morluto/rea/issues/15198)) ([22511ed](https://github.com/morluto/rea/commit/22511ed8c4a81ac2bdee2545ec9d425e4bab715e))
 * **flutter:** share snapshot hash scan loop ([#15500](https://github.com/morluto/rea/issues/15500)) ([77b97e0](https://github.com/morluto/rea/commit/77b97e009b950ecf60df7716e0c9be9bec7e3cbb))
 * **ghidra:** compute the bridge read-only rule once ([#15442](https://github.com/morluto/rea/issues/15442)) ([806eb54](https://github.com/morluto/rea/commit/806eb54cba3d621c6db49b3455b3ba8539537fb3))
