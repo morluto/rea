@@ -253,6 +253,7 @@
 * **vbmeta:** share hash descriptor field decoding ([#15470](https://github.com/morluto/rea/issues/15470)) ([976f865](https://github.com/morluto/rea/commit/976f8652903440042668459f2c448a0737a1bc7a))
 * **views:** share artifact summary fields ([#15554](https://github.com/morluto/rea/issues/15554)) ([58bd0fe](https://github.com/morluto/rea/commit/58bd0febff5083579e6ea0a747d66631b0ee2444))
 * **views:** share managed member page selection ([#15576](https://github.com/morluto/rea/issues/15576)) ([7e6092f](https://github.com/morluto/rea/commit/7e6092fb0a46c3425f62de427dca7405f784356a))
+* **views:** share native feature trace pagination ([#15592](https://github.com/morluto/rea/issues/15592)) ([a4a8076](https://github.com/morluto/rea/commit/a4a80763cc5c350d602bc416e37a9e1d6f7f268c))
 * **views:** share page byte reservations ([#15152](https://github.com/morluto/rea/issues/15152)) ([f54b140](https://github.com/morluto/rea/commit/f54b1406c08fede0bca3fa13a5fe39285aaff806))
 * **views:** share parent Evidence identity fields ([#15465](https://github.com/morluto/rea/issues/15465)) ([eac728f](https://github.com/morluto/rea/commit/eac728f39d5daa45654ba29363b13fe45a383973))
 * **vsix:** share top-level manifest reads ([#15487](https://github.com/morluto/rea/issues/15487)) ([5a33808](https://github.com/morluto/rea/commit/5a3380839a3d4810361c68a3155a599cd8b5dca4))
