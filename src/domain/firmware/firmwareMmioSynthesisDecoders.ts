@@ -727,9 +727,23 @@ const decodeMips32Stream = (options: {
       // SPECIAL2 (MUL, CLZ, CLO) writes rd
       if (rd !== 0) states.delete(rd);
     } else if (op === 0x1f) {
-      // SPECIAL3 (EXT/INS/RDHWR write rt; BSHFL writes rd)
-      if (rt !== 0) states.delete(rt);
-      if (rd !== 0) states.delete(rd);
+      // SPECIAL3: EXT/INS/RDHWR and EVA loads write rt; BSHFL (funct 0x20) writes rd; EVA stores write no GPR
+      const funct = word & 0x3f;
+      if (funct === 0x20) {
+        if (rd !== 0) states.delete(rd);
+      } else if (
+        funct === 0x00 ||
+        funct === 0x04 ||
+        funct === 0x3b ||
+        (funct >= 0x10 && funct <= 0x17) ||
+        funct === 0x19 ||
+        funct === 0x1b ||
+        funct === 0x1e ||
+        funct === 0x23 ||
+        funct === 0x26
+      ) {
+        if (rt !== 0) states.delete(rt);
+      }
     } else if (rt !== 0) {
       states.delete(rt);
     }
@@ -942,22 +956,102 @@ const decodePpc32Stream = (options: {
     } else if (op === 31) {
       const xo10 = (word >>> 1) & 0x3ff;
       const rB = (word >>> 11) & 0x1f;
-      if (xo10 === 4) {
-        // TW trap
+      if (xo10 === 4 || xo10 === 68) {
+        // TW / TD trap
         states.clear();
       } else if (xo10 === 444 && rD === rB && (word & 1) === 0) {
         // OR rA, rS, rS (mr rA, rS)
         const src = states.get(rD);
         if (src !== undefined) states.set(rA, src);
         else states.delete(rA);
-      } else {
-        // X/XO-form instructions may write rD, rA, or both (e.g. LWZUX).
+      } else if (
+        xo10 === 0 ||
+        xo10 === 32 ||
+        xo10 === 54 ||
+        xo10 === 86 ||
+        xo10 === 144 ||
+        xo10 === 146 ||
+        xo10 === 150 ||
+        xo10 === 151 ||
+        xo10 === 215 ||
+        xo10 === 246 ||
+        xo10 === 278 ||
+        xo10 === 306 ||
+        xo10 === 407 ||
+        xo10 === 467 ||
+        xo10 === 470 ||
+        xo10 === 566 ||
+        xo10 === 598 ||
+        xo10 === 662 ||
+        xo10 === 854 ||
+        xo10 === 918 ||
+        xo10 === 982 ||
+        xo10 === 1014
+      ) {
+        // Compares, non-update indexed stores, cache/TLB ops, barriers, and MTSPR/MTCRF/MTMSR write no GPR.
+      } else if (
+        xo10 === 24 ||
+        xo10 === 26 ||
+        xo10 === 27 ||
+        xo10 === 28 ||
+        xo10 === 58 ||
+        xo10 === 60 ||
+        xo10 === 122 ||
+        xo10 === 124 ||
+        xo10 === 183 ||
+        xo10 === 184 ||
+        xo10 === 247 ||
+        xo10 === 284 ||
+        xo10 === 316 ||
+        xo10 === 378 ||
+        xo10 === 412 ||
+        xo10 === 439 ||
+        xo10 === 444 ||
+        xo10 === 476 ||
+        xo10 === 508 ||
+        xo10 === 536 ||
+        xo10 === 539 ||
+        xo10 === 567 ||
+        xo10 === 631 ||
+        xo10 === 695 ||
+        xo10 === 759 ||
+        xo10 === 792 ||
+        xo10 === 794 ||
+        xo10 === 824 ||
+        xo10 === 826 ||
+        xo10 === 827 ||
+        xo10 === 922 ||
+        xo10 === 954 ||
+        xo10 === 986
+      ) {
+        // S-form logical/shift/count/sign-extend and indexed store-update / FP load-update write rA only.
+        states.delete(rA);
+      } else if (
+        xo10 === 53 ||
+        xo10 === 55 ||
+        xo10 === 119 ||
+        xo10 === 311 ||
+        xo10 === 373 ||
+        xo10 === 375
+      ) {
+        // Indexed integer load-update (LWZUX/LBZUX/LHZUX/LHAUX/LWAUX/LDUX) writes both rD and rA.
         states.delete(rD);
         states.delete(rA);
+      } else {
+        // Arithmetic XO-form (ADD/SUBF/MULLW/DIVW) and indexed loads/moves (LWZX/MFSPR/MFCR) write rD only.
+        states.delete(rD);
       }
+    } else if (op === 58) {
+      // LD / LDU / LWA
+      states.delete(rD);
+      if ((word & 0x3) === 1) states.delete(rA);
+    } else if (op === 62) {
+      // STD / STDU
+      if ((word & 0x3) === 1) states.delete(rA);
+    } else if (op === 59 || op === 63) {
+      // Single/double FP arithmetic writes FPRs/FPSCR only.
     } else {
       states.delete(rD);
-      states.delete(rA);
     }
 
     pos += 4;
@@ -1138,25 +1232,57 @@ const decodeArm64Stream = (options: {
         if (rt2 !== 31) states.delete(rt2);
       }
     } else if ((word & 0x0a00_0000) >>> 0 === 0x0800_0000) {
-      // Remaining Load/Store encodings (pre/post-index, register-offset, literal, atomics/exclusives)
+      // Remaining Load/Store encodings (literal, unscaled/pre/post/reg-offset, atomics, exclusives)
       const rt = word & 0x1f;
       const rn = (word >>> 5) & 0x1f;
       const rt2 = (word >>> 10) & 0x1f;
       const rs = (word >>> 16) & 0x1f;
-      if ((word & 0x3b20_0000) >>> 0 === 0x3800_0000) {
-        const idxMode = (word >>> 10) & 0x3;
-        if ((idxMode === 0x1 || idxMode === 0x3) && rn !== 31) {
-          states.delete(rn);
-        }
-        const isFpSimd = (word & 0x0400_0000) !== 0;
-        const opc = (word >>> 22) & 0x3;
-        if (opc !== 0 && !isFpSimd && rt !== 31) {
+      const isFpSimd = (word & 0x0400_0000) !== 0;
+      const sizeBits = (word >>> 30) & 0x3;
+      if ((word & 0x3b00_0000) >>> 0 === 0x1800_0000) {
+        // Load register (literal): writes Rt on integer load (sizeBits !== 3 excludes PRFM)
+        if (!isFpSimd && sizeBits !== 3 && rt !== 31) {
           states.delete(rt);
         }
-      } else {
-        if (rt !== 31) states.delete(rt);
-        if (rt2 !== 31) states.delete(rt2);
-        if (rs !== 31) states.delete(rs);
+      } else if ((word & 0x3b00_0000) >>> 0 === 0x3800_0000) {
+        const bit21 = (word >>> 21) & 0x1;
+        const idxMode = (word >>> 10) & 0x3;
+        const opc = (word >>> 22) & 0x3;
+        if (bit21 === 1 && idxMode === 0x0) {
+          // ARMv8.1 LSE atomic memory ops (LDADD/SWP/LDCLR/...): writes initial value into Rt
+          if (!isFpSimd && rt !== 31) states.delete(rt);
+        } else {
+          const writeback =
+            (bit21 === 0 && (idxMode === 0x1 || idxMode === 0x3)) ||
+            (bit21 === 1 && idxMode === 0x3);
+          if (writeback && rn !== 31) {
+            states.delete(rn);
+          }
+          const isPrfm = sizeBits === 3 && opc === 2;
+          if (opc !== 0 && !isFpSimd && !isPrfm && rt !== 31) {
+            states.delete(rt);
+          }
+        }
+      } else if ((word & 0x3f00_0000) >>> 0 === 0x0800_0000) {
+        // Load/Store Exclusive, Load-Acquire/Store-Release, and CAS/CASP
+        const o2 = (word >>> 23) & 0x1;
+        const isLoad = (word >>> 22) & 0x1;
+        const o1 = (word >>> 21) & 0x1;
+        if (o2 === 0 && isLoad === 0 && o1 === 1) {
+          // CASP writes Rs and Rs+1
+          if (rs !== 31) states.delete(rs);
+          if (rs + 1 < 31) states.delete(rs + 1);
+        } else if (o2 === 1 && isLoad === 0 && o1 === 1) {
+          // CAS writes Rs
+          if (rs !== 31) states.delete(rs);
+        } else if (isLoad === 1) {
+          // LDXR / LDAXR / LDLAR (and pair LDXP / LDAXP when o1 === 1)
+          if (rt !== 31) states.delete(rt);
+          if (o1 === 1 && rt2 !== 31) states.delete(rt2);
+        } else if (o2 === 0 && o1 === 0) {
+          // STXR / STLXR / STXP / STLXP write status register Rs only (STLR has o2 === 1 and writes no GPR)
+          if (rs !== 31) states.delete(rs);
+        }
       }
     } else {
       const rd = word & 0x1f;

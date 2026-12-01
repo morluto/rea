@@ -46,7 +46,7 @@ export type SvdPeripheralParseError =
 interface IndexedSvdInterval {
   readonly start: bigint;
   readonly end: bigint;
-  readonly prefixMaxEnd: bigint;
+  prefixMaxEnd: bigint;
   readonly order: number;
   readonly peripheral: SvdPeripheralBlock;
 }
@@ -54,6 +54,7 @@ interface IndexedSvdInterval {
 const HEX_OR_DEC_UINT = /^(?:0x[0-9a-fA-F]+|[0-9]+)$/u;
 const MAX_SKIPPED_DIAGNOSTICS = 32;
 const DEFAULT_UNDECLARED_SPAN = 0x1000n;
+const CHAR_COST_PER_EXPANDED_INTERVAL = 16;
 
 const intervalIndexCache = new WeakMap<
   readonly SvdPeripheralBlock[],
@@ -77,44 +78,58 @@ const trimmedText = (element: Element | undefined): string | null => {
   return text.length > 0 ? `${text}` : null;
 };
 
+const coalesceAddressBlocks = (
+  blocks: SvdAddressBlockRange[],
+): readonly SvdAddressBlockRange[] => {
+  if (blocks.length <= 1) return blocks;
+  blocks.sort((a, b) =>
+    a.offset < b.offset ? -1 : a.offset > b.offset ? 1 : 0,
+  );
+  const merged: SvdAddressBlockRange[] = [];
+  for (const b of blocks) {
+    const prev = merged[merged.length - 1];
+    if (prev !== undefined && b.offset <= prev.offset + prev.size) {
+      const prevEnd = prev.offset + prev.size;
+      const curEnd = b.offset + b.size;
+      if (curEnd > prevEnd) {
+        merged[merged.length - 1] = {
+          offset: prev.offset,
+          size: curEnd - prev.offset,
+        };
+      }
+    } else {
+      merged.push(b);
+    }
+  }
+  return merged;
+};
+
 const buildSvdIntervalIndex = (
   peripherals: readonly SvdPeripheralBlock[],
 ): readonly IndexedSvdInterval[] => {
   const cached = intervalIndexCache.get(peripherals);
   if (cached !== undefined) return cached;
 
-  const raw: {
-    start: bigint;
-    end: bigint;
-    order: number;
-    peripheral: SvdPeripheralBlock;
-  }[] = [];
+  const indexed: IndexedSvdInterval[] = [];
   for (let order = 0; order < peripherals.length; order += 1) {
     const peripheral = peripherals[order]!;
     for (const block of peripheral.addressBlocks) {
       if (block.size <= 0n) continue;
       const start = peripheral.baseAddress + block.offset;
       const end = start + block.size;
-      raw.push({ start, end, order, peripheral });
+      indexed.push({ start, end, prefixMaxEnd: 0n, order, peripheral });
     }
   }
-  raw.sort((a, b) => {
+  indexed.sort((a, b) => {
     if (a.start !== b.start) return a.start < b.start ? -1 : 1;
     if (a.order !== b.order) return a.order - b.order;
     return a.end < b.end ? -1 : a.end > b.end ? 1 : 0;
   });
 
-  const indexed: IndexedSvdInterval[] = [];
   let runningMaxEnd = 0n;
-  for (const item of raw) {
+  for (const item of indexed) {
     if (item.end > runningMaxEnd) runningMaxEnd = item.end;
-    indexed.push({
-      start: item.start,
-      end: item.end,
-      prefixMaxEnd: runningMaxEnd,
-      order: item.order,
-      peripheral: item.peripheral,
-    });
+    item.prefixMaxEnd = runningMaxEnd;
   }
   intervalIndexCache.set(peripherals, indexed);
   return indexed;
@@ -173,7 +188,7 @@ export const parseSvdPeripheralMap = (
     if (!expandedBudget.tryCharge(chars)) {
       return decodeLimit(
         "cmsis-svd",
-        `CMSIS-SVD peripheral and register identifiers exceeded max_svd_expanded_chars (${String(maxExpandedChars)}).`,
+        `CMSIS-SVD peripheral, address-block, and register expansion exceeded max_svd_expanded_chars (${String(maxExpandedChars)}).`,
         {
           name: "max_svd_expanded_chars",
           maximum: maxExpandedChars,
@@ -222,15 +237,18 @@ export const parseSvdPeripheralMap = (
       );
     }
 
-    const ownAddressBlocks: SvdAddressBlockRange[] = [];
+    const rawBlocks: SvdAddressBlockRange[] = [];
     for (const ab of xmlChildrenNamed(pEl, "addressBlock")) {
       const abOff =
         parseBigUint(trimmedText(xmlFirstChildNamed(ab, "offset"))) ?? 0n;
       const abSize = parseBigUint(trimmedText(xmlFirstChildNamed(ab, "size")));
       if (abSize !== null && abSize > 0n) {
-        ownAddressBlocks.push({ offset: abOff, size: abSize });
+        const limitErr = chargeExpandedChars(CHAR_COST_PER_EXPANDED_INTERVAL);
+        if (limitErr !== null) return err(limitErr);
+        rawBlocks.push({ offset: abOff, size: abSize });
       }
     }
+    const ownAddressBlocks = coalesceAddressBlocks(rawBlocks);
 
     const ownRegisters = new Map<bigint, SvdRegisterDescriptor>();
     let ownMaxRegEnd = 4n;
@@ -284,106 +302,105 @@ export const parseSvdPeripheralMap = (
   }
 
   const resolvedByName = new Map<string, ResolvedLayout>();
-  const visiting = new Set<string>();
 
-  const resolvePeripheral = (
-    raw: RawPeripheral,
+  // Iteratively resolve derivedFrom chains so child-first chains never recurse on the JS stack.
+  const resolvePeripheralIteratively = (
+    start: RawPeripheral,
   ): Result<ResolvedLayout, SvdPeripheralParseError> => {
-    const existing = resolvedByName.get(raw.name);
-    if (existing !== undefined) return ok(existing);
-    if (visiting.has(raw.name)) {
-      return err(
-        malformedInput(
-          "cmsis-svd",
-          `CMSIS-SVD derivedFrom inheritance cycle detected at <peripheral> ${raw.name}.`,
-        ),
-      );
-    }
-    visiting.add(raw.name);
+    const already = resolvedByName.get(start.name);
+    if (already !== undefined) return ok(already);
 
-    if (raw.derivedFrom === null) {
-      visiting.delete(raw.name);
-      const layout: ResolvedLayout = {
-        addressBlocks: raw.ownAddressBlocks,
-        registers: raw.ownRegisters,
-        maxRegEnd: raw.ownMaxRegEnd,
-      };
-      resolvedByName.set(raw.name, layout);
-      return ok(layout);
-    }
-
-    const parentRaw = byName.get(raw.derivedFrom);
-    if (parentRaw === undefined) {
-      visiting.delete(raw.name);
-      return err(
-        malformedInput(
-          "cmsis-svd",
-          `CMSIS-SVD <peripheral> ${raw.name} references missing derivedFrom peripheral ${raw.derivedFrom}.`,
-        ),
-      );
-    }
-
-    const parentRes = resolvePeripheral(parentRaw);
-    visiting.delete(raw.name);
-    if (!parentRes.ok) return parentRes;
-    const parent = parentRes.value;
-
-    const addressBlocks =
-      raw.ownAddressBlocks.length > 0
-        ? raw.ownAddressBlocks
-        : parent.addressBlocks;
-
-    // Share the parent's immutable register map directly when no local overrides exist.
-    if (raw.ownRegisters.size === 0) {
-      const sharedLayout: ResolvedLayout = {
-        addressBlocks,
-        registers: parent.registers,
-        maxRegEnd: parent.maxRegEnd,
-      };
-      resolvedByName.set(raw.name, sharedLayout);
-      return ok(sharedLayout);
-    }
-
-    if (parent.registers.size === 0) {
-      const localOnlyLayout: ResolvedLayout = {
-        addressBlocks,
-        registers: raw.ownRegisters,
-        maxRegEnd: raw.ownMaxRegEnd,
-      };
-      resolvedByName.set(raw.name, localOnlyLayout);
-      return ok(localOnlyLayout);
-    }
-
-    // Charge inherited entries before allocating a merged override map.
-    let inheritedChars = 0;
-    for (const [off, reg] of parent.registers) {
-      if (!raw.ownRegisters.has(off)) {
-        inheritedChars += raw.name.length + reg.name.length + 1;
+    const chain: RawPeripheral[] = [];
+    const inChain = new Set<string>();
+    let cursor: RawPeripheral | undefined = start;
+    while (cursor !== undefined && !resolvedByName.has(cursor.name)) {
+      if (inChain.has(cursor.name)) {
+        return err(
+          malformedInput(
+            "cmsis-svd",
+            `CMSIS-SVD derivedFrom inheritance cycle detected at <peripheral> ${cursor.name}.`,
+          ),
+        );
       }
-    }
-    if (inheritedChars > 0) {
-      const limitErr = chargeExpandedChars(inheritedChars);
-      if (limitErr !== null) return err(limitErr);
+      inChain.add(cursor.name);
+      chain.push(cursor);
+      if (cursor.derivedFrom === null) break;
+      const nextParent = byName.get(cursor.derivedFrom);
+      if (nextParent === undefined) {
+        return err(
+          malformedInput(
+            "cmsis-svd",
+            `CMSIS-SVD <peripheral> ${cursor.name} references missing derivedFrom peripheral ${cursor.derivedFrom}.`,
+          ),
+        );
+      }
+      cursor = nextParent;
     }
 
-    const merged = new Map<bigint, SvdRegisterDescriptor>(parent.registers);
-    for (const [off, reg] of raw.ownRegisters) {
-      merged.set(off, reg);
+    for (let idx = chain.length - 1; idx >= 0; idx -= 1) {
+      const node = chain[idx]!;
+      if (node.derivedFrom === null) {
+        resolvedByName.set(node.name, {
+          addressBlocks: node.ownAddressBlocks,
+          registers: node.ownRegisters,
+          maxRegEnd: node.ownMaxRegEnd,
+        });
+        continue;
+      }
+      const parent = resolvedByName.get(node.derivedFrom)!;
+      const addressBlocks =
+        node.ownAddressBlocks.length > 0
+          ? node.ownAddressBlocks
+          : parent.addressBlocks;
+
+      if (node.ownRegisters.size === 0) {
+        resolvedByName.set(node.name, {
+          addressBlocks,
+          registers: parent.registers,
+          maxRegEnd: parent.maxRegEnd,
+        });
+        continue;
+      }
+      if (parent.registers.size === 0) {
+        resolvedByName.set(node.name, {
+          addressBlocks,
+          registers: node.ownRegisters,
+          maxRegEnd: node.ownMaxRegEnd,
+        });
+        continue;
+      }
+
+      let inheritedChars = 0;
+      for (const [off, reg] of parent.registers) {
+        if (!node.ownRegisters.has(off)) {
+          inheritedChars += node.name.length + reg.name.length + 1;
+        }
+      }
+      if (inheritedChars > 0) {
+        const limitErr = chargeExpandedChars(inheritedChars);
+        if (limitErr !== null) return err(limitErr);
+      }
+      const merged = new Map<bigint, SvdRegisterDescriptor>(parent.registers);
+      for (const [off, reg] of node.ownRegisters) {
+        merged.set(off, reg);
+      }
+      const maxRegEnd =
+        node.ownMaxRegEnd > parent.maxRegEnd
+          ? node.ownMaxRegEnd
+          : parent.maxRegEnd;
+      resolvedByName.set(node.name, {
+        addressBlocks,
+        registers: merged,
+        maxRegEnd,
+      });
     }
-    const maxRegEnd =
-      raw.ownMaxRegEnd > parent.maxRegEnd ? raw.ownMaxRegEnd : parent.maxRegEnd;
-    const mergedLayout: ResolvedLayout = {
-      addressBlocks,
-      registers: merged,
-      maxRegEnd,
-    };
-    resolvedByName.set(raw.name, mergedLayout);
-    return ok(mergedLayout);
+
+    return ok(resolvedByName.get(start.name)!);
   };
 
   const peripherals: SvdPeripheralBlock[] = [];
   for (const raw of rawPeripherals) {
-    const resolved = resolvePeripheral(raw);
+    const resolved = resolvePeripheralIteratively(raw);
     if (!resolved.ok) return resolved;
     const { addressBlocks, registers, maxRegEnd } = resolved.value;
     const effectiveBlocks: readonly SvdAddressBlockRange[] =
@@ -398,6 +415,13 @@ export const parseSvdPeripheralMap = (
                   : DEFAULT_UNDECLARED_SPAN,
             },
           ];
+    // Charge inherited interval expansion before allocating index entries.
+    if (raw.ownAddressBlocks.length === 0 && effectiveBlocks.length > 1) {
+      const intervalErr = chargeExpandedChars(
+        effectiveBlocks.length * CHAR_COST_PER_EXPANDED_INTERVAL,
+      );
+      if (intervalErr !== null) return err(intervalErr);
+    }
     peripherals.push({
       name: raw.name,
       baseAddress: raw.baseAddress,
@@ -427,7 +451,6 @@ export const matchSvdAddress = (
   const intervals = buildSvdIntervalIndex(peripherals);
   if (intervals.length === 0) return null;
 
-  // Binary search rightmost interval with start <= address.
   let lo = 0;
   let hi = intervals.length - 1;
   let candidateIdx = -1;

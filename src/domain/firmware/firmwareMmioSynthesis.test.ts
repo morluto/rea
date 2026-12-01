@@ -521,5 +521,96 @@ describe("parseFirmwareMmioSynthesis across hardware ISAs", () => {
         ["0xb8020000"],
       );
     }
+
+    // 5. Preserves untouched source registers across PowerPC ADD, MIPS SPECIAL3 EXT, and ARM64 literal LDR
+    const ppcAdd = Buffer.alloc(12, 0);
+    ppcAdd.writeUInt32BE(0x3c60_c3f9, 0); // lis r3, 0xc3f9
+    ppcAdd.writeUInt32BE(0x7c83_2a14, 4); // add r4, r3, r5
+    ppcAdd.writeUInt32BE(0x90c3_0000, 8); // stw r6, 0(r3)
+    const ppcAddRes = parseFirmwareMmioSynthesis({
+      artifact: { path: "/tmp/ppcadd.bin", sha256: "5".repeat(64), bytes: 12 },
+      architecture: "ppc32be",
+      baseAddressHex: "0x00000000",
+      scanOffset: 0,
+      maxScanBytes: 4096,
+      maxSyntheses: 64,
+      maxWindowInstructions: 16,
+      mmioOnly: true,
+      scanBytes: ppcAdd,
+      svdSupplied: false,
+      svdPeripherals: [],
+      svdSkipped: [],
+    });
+    expect(
+      ppcAddRes.ok &&
+        ppcAddRes.value.syntheses.map((s) => s.synthesized_address),
+    ).toEqual(["0xc3f90000"]);
+
+    const mipsExt = Buffer.alloc(12, 0);
+    mipsExt.writeUInt32LE(0x3c08_b802, 0); // lui $t0(8), 0xb802
+    mipsExt.writeUInt32LE(0x7d49_4000, 4); // ext $t1(9), $t2(10), 0, 9 (msbd=8)
+    mipsExt.writeUInt32LE(0xad0b_0000, 8); // sw $t3(11), 0($t0)
+    const mipsExtRes = parseFirmwareMmioSynthesis({
+      artifact: { path: "/tmp/mipsext.bin", sha256: "6".repeat(64), bytes: 12 },
+      architecture: "mips32le",
+      baseAddressHex: "0x80000000",
+      scanOffset: 0,
+      maxScanBytes: 4096,
+      maxSyntheses: 64,
+      maxWindowInstructions: 16,
+      mmioOnly: true,
+      scanBytes: mipsExt,
+      svdSupplied: false,
+      svdPeripherals: [],
+      svdSkipped: [],
+    });
+    expect(
+      mipsExtRes.ok &&
+        mipsExtRes.value.syntheses.map((s) => s.synthesized_address),
+    ).toEqual(["0xb8020000"]);
+
+    const a64Lit = Buffer.alloc(12, 0);
+    a64Lit.writeUInt32LE(0x9004_8000, 0); // adrp x0, 0x09000000
+    a64Lit.writeUInt32LE(0x5800_0002, 4); // ldr x2, .+0 (imm19 bits [15:10]=0)
+    a64Lit.writeUInt32LE(0xb940_0001, 8); // ldr w1, [x0, #0]
+    const a64LitRes = parseFirmwareMmioSynthesis({
+      artifact: { path: "/tmp/a64lit.bin", sha256: "7".repeat(64), bytes: 12 },
+      architecture: "arm64",
+      baseAddressHex: "0x00000000",
+      scanOffset: 0,
+      maxScanBytes: 4096,
+      maxSyntheses: 64,
+      maxWindowInstructions: 16,
+      mmioOnly: true,
+      scanBytes: a64Lit,
+      svdSupplied: false,
+      svdPeripherals: [],
+      svdSkipped: [],
+    });
+    expect(
+      a64LitRes.ok &&
+        a64LitRes.value.syntheses.map((s) => s.synthesized_address),
+    ).toEqual(["0x9000000"]);
+
+    // 6. Deep child-first derivedFrom chain resolves iteratively without stack overflow, and inherited multi-block expansion charges budget
+    const chainNodes: string[] = [];
+    for (let i = 0; i < 1500; i += 1) {
+      const attr = i < 1499 ? ` derivedFrom="N${String(i + 1)}"` : "";
+      const blocks =
+        i === 1499
+          ? "<addressBlock><offset>0</offset><size>0x10</size></addressBlock><addressBlock><offset>0x100</offset><size>0x10</size></addressBlock>"
+          : "";
+      chainNodes.push(
+        `<peripheral${attr}><name>N${String(i)}</name><baseAddress>0x${(0x4000_0000 + i * 0x1000).toString(16)}</baseAddress>${blocks}</peripheral>`,
+      );
+    }
+    const deepXml = `<device><peripherals>${chainNodes.join("")}</peripherals></device>`;
+    const deepOk = parseSvdPeripheralMap(deepXml);
+    expect(deepOk.ok).toBe(true);
+    const deepCapped = parseSvdPeripheralMap(deepXml, {
+      maxExpandedChars: 16_384,
+    });
+    expect(deepCapped.ok).toBe(false);
+    if (!deepCapped.ok) expect(deepCapped.error.failure.kind).toBe("limit");
   });
 });
