@@ -914,6 +914,25 @@ describe("firmwareLiteralPools domain scanner", () => {
       expect(dupRes.error.failure.kind).toBe("malformed");
     }
 
+    // Multiple peripherals whose <cluster><dim> arrays fit individually (300 < 500)
+    // but exceed max_svd_nodes (500) in aggregate fail before descriptor allocation.
+    const multiClusterPeriphs = Array.from(
+      { length: 4 },
+      (_, i) =>
+        `<peripheral><name>CL_${String(i)}</name><baseAddress>0x${(0x4000_0000 + i * 0x10000).toString(16)}</baseAddress><registers><cluster><name>C%s</name><addressOffset>0x0</addressOffset><dim>200</dim><dimIncrement>0x8</dimIncrement><register><name>R0</name><addressOffset>0x0</addressOffset><size>32</size></register></cluster></registers></peripheral>`,
+    ).join("");
+    const multiClusterRes = parseSvdPeripheralSpans(
+      `<device><peripherals>${multiClusterPeriphs}</peripherals></device>`,
+      500,
+    );
+    expect(multiClusterRes.ok).toBe(false);
+    if (!multiClusterRes.ok && multiClusterRes.error.failure.kind === "limit") {
+      expect(multiClusterRes.error.failure.limit).toMatchObject({
+        name: "max_svd_nodes",
+        maximum: 500,
+      });
+    }
+
     // 5,000 overlapping equal-width (0x100000) blocks spaced 4 bytes apart sweep in linearithmic time.
     const densePeriphs = Array.from(
       { length: 5_000 },

@@ -183,11 +183,23 @@ const directRegisterOrClusterChildren = (container: Element): Element[] => {
   return children;
 };
 
-const extractRegisterDescriptors = (
+interface SvdExpansionBudget {
+  // not-an-allowance: profile-wide expanded cluster/register frame counter bounded by max_svd_nodes
+  expandedFrames: number;
+  // not-an-allowance: cooperative step counter for SVD register/cluster walking
+  stepsSinceYield: number;
+}
+
+function* extractRegisterDescriptorsSteps(
   peripheralEl: Element,
   deviceDefaultBits: number | null,
   maxSvdNodes: number,
-): Result<RelativeSpanDescriptor[], SvdPeripheralParseError> => {
+  budget: SvdExpansionBudget,
+): Generator<
+  "step",
+  Result<RelativeSpanDescriptor[], SvdPeripheralParseError>,
+  void
+> {
   const registersEl = xmlFirstChildNamed(peripheralEl, "registers");
   if (registersEl === undefined) return ok([]);
   const periphSizeText = trimmedText(xmlFirstChildNamed(peripheralEl, "size"));
@@ -199,9 +211,13 @@ const extractRegisterDescriptors = (
   const stack: RegisterWalkFrame[] = [
     { el: registersEl, baseOffset: 0, defaultBits },
   ];
-  let expandedFrames = 0;
 
   while (stack.length > 0) {
+    budget.stepsSinceYield += 1;
+    if (budget.stepsSinceYield >= SVD_COOPERATIVE_STEP) {
+      budget.stepsSinceYield = 0;
+      yield "step";
+    }
     const frame = stack.pop()!;
     if (frame.el.localName === "register") {
       const desc = parseRegisterDescriptor(
@@ -217,16 +233,20 @@ const extractRegisterDescriptors = (
     for (let i = children.length - 1; i >= 0; i -= 1) {
       const child = children[i]!;
       if (child.localName === "register") {
-        expandedFrames += 1;
-        if (expandedFrames > maxSvdNodes) {
+        if (budget.expandedFrames + 1 > maxSvdNodes) {
           return err(
             decodeLimit(
               "cmsis-svd",
-              `svd_xml register cluster expansion exceeded max_svd_nodes (${String(maxSvdNodes)}).`,
-              { name: "max_svd_nodes", maximum: maxSvdNodes },
+              `svd_xml register cluster expansion requires at least ${String(budget.expandedFrames + 1)} frames across the profile, exceeding max_svd_nodes (${String(maxSvdNodes)}).`,
+              {
+                name: "max_svd_nodes",
+                maximum: maxSvdNodes,
+                required: budget.expandedFrames + 1,
+              },
             ),
           );
         }
+        budget.expandedFrames += 1;
         stack.push({
           el: child,
           baseOffset: frame.baseOffset,
@@ -248,16 +268,20 @@ const extractRegisterDescriptors = (
       if (dimText === null) {
         const nextBase = frame.baseOffset + clusterOffset;
         if (nextBase <= 0xffff_ffff) {
-          expandedFrames += 1;
-          if (expandedFrames > maxSvdNodes) {
+          if (budget.expandedFrames + 1 > maxSvdNodes) {
             return err(
               decodeLimit(
                 "cmsis-svd",
-                `svd_xml register cluster expansion exceeded max_svd_nodes (${String(maxSvdNodes)}).`,
-                { name: "max_svd_nodes", maximum: maxSvdNodes },
+                `svd_xml register cluster expansion requires at least ${String(budget.expandedFrames + 1)} frames across the profile, exceeding max_svd_nodes (${String(maxSvdNodes)}).`,
+                {
+                  name: "max_svd_nodes",
+                  maximum: maxSvdNodes,
+                  required: budget.expandedFrames + 1,
+                },
               ),
             );
           }
+          budget.expandedFrames += 1;
           stack.push({
             el: child,
             baseOffset: nextBase,
@@ -271,21 +295,26 @@ const extractRegisterDescriptors = (
       const incText = trimmedText(xmlFirstChildNamed(child, "dimIncrement"));
       const inc = incText !== null ? parseUnsigned32(incText) : null;
       if (dim === null || dim === 0 || inc === null || inc === 0) continue;
-      if (expandedFrames + dim > maxSvdNodes) {
+      if (budget.expandedFrames + dim > maxSvdNodes) {
         return err(
           decodeLimit(
             "cmsis-svd",
-            `svd_xml register cluster expansion requires at least ${String(expandedFrames + dim)} frames, exceeding max_svd_nodes (${String(maxSvdNodes)}).`,
+            `svd_xml register cluster expansion requires at least ${String(budget.expandedFrames + dim)} frames across the profile, exceeding max_svd_nodes (${String(maxSvdNodes)}).`,
             {
               name: "max_svd_nodes",
               maximum: maxSvdNodes,
-              required: expandedFrames + dim,
+              required: budget.expandedFrames + dim,
             },
           ),
         );
       }
-      expandedFrames += dim;
+      budget.expandedFrames += dim;
       for (let idx = dim - 1; idx >= 0; idx -= 1) {
+        budget.stepsSinceYield += 1;
+        if (budget.stepsSinceYield >= SVD_COOPERATIVE_STEP) {
+          budget.stepsSinceYield = 0;
+          yield "step";
+        }
         const instBase = frame.baseOffset + clusterOffset + idx * inc;
         if (instBase <= 0xffff_ffff) {
           stack.push({
@@ -298,7 +327,7 @@ const extractRegisterDescriptors = (
     }
   }
   return ok(descriptors);
-};
+}
 
 interface ResolvedPeripheralSpans {
   readonly descriptors: readonly RelativeSpanDescriptor[];
@@ -554,21 +583,34 @@ function* buildDisjointSegmentsSteps(
   return segments;
 }
 
-const collectRawSvdPeripherals = (
+function* collectRawSvdPeripheralsSteps(
   peripheralsEl: Element,
   deviceDefaultBits: number | null,
   maxSvdNodes: number,
-): Result<
-  {
-    readonly rawEntries: readonly RawSvdPeripheral[];
-    readonly byName: ReadonlyMap<string, RawSvdPeripheral>;
-  },
-  SvdPeripheralParseError
-> => {
+): Generator<
+  "step",
+  Result<
+    {
+      readonly rawEntries: readonly RawSvdPeripheral[];
+      readonly byName: ReadonlyMap<string, RawSvdPeripheral>;
+    },
+    SvdPeripheralParseError
+  >,
+  void
+> {
   const rawEntries: RawSvdPeripheral[] = [];
   const byName = new Map<string, RawSvdPeripheral>();
+  const budget: SvdExpansionBudget = {
+    expandedFrames: 0,
+    stepsSinceYield: 0,
+  };
 
   for (const periphEl of xmlChildrenNamed(peripheralsEl, "peripheral")) {
+    budget.stepsSinceYield += 1;
+    if (budget.stepsSinceYield >= SVD_COOPERATIVE_STEP) {
+      budget.stepsSinceYield = 0;
+      yield "step";
+    }
     const name = trimmedText(xmlFirstChildNamed(periphEl, "name"));
     const baseText = trimmedText(xmlFirstChildNamed(periphEl, "baseAddress"));
     if (name === null || baseText === null) continue;
@@ -590,10 +632,11 @@ const collectRawSvdPeripherals = (
     if (blockDescriptors.length > 0) {
       ownDescriptors = blockDescriptors;
     } else {
-      const regRes = extractRegisterDescriptors(
+      const regRes = yield* extractRegisterDescriptorsSteps(
         periphEl,
         deviceDefaultBits,
         maxSvdNodes,
+        budget,
       );
       if (!regRes.ok) return regRes;
       ownDescriptors = regRes.value;
@@ -611,7 +654,7 @@ const collectRawSvdPeripherals = (
     byName.set(name, entry);
   }
   return ok({ rawEntries, byName });
-};
+}
 
 function* expandSvdIntervalsSteps(
   rawEntries: readonly RawSvdPeripheral[],
@@ -689,7 +732,7 @@ export function* parseSvdPeripheralSpansSteps(
   const deviceDefaultBits =
     devSizeText !== null ? parseUnsigned32(devSizeText) : null;
 
-  const rawResult = collectRawSvdPeripherals(
+  const rawResult = yield* collectRawSvdPeripheralsSteps(
     peripheralsEl,
     deviceDefaultBits,
     maxSvdNodes,
