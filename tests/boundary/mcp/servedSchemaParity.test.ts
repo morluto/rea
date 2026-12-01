@@ -765,9 +765,21 @@ it("derives violations for root, nested and array path fields", async () => {
  * Fields whose canonical rule lives in a `.refine()` or transform, so the
  * served schema has no keyword for it and no guidance names it. The generated
  * property found each; the value is one input runtime rejects and the served
- * schema accepts. Endpoint fields are #15319.
+ * schema accepts. Endpoint fields are #15319. Text fields that must contain a
+ * non-space character serve only `minLength`; portable bundle and task names,
+ * build state paths and the NUL-free Rizin command check their rule in a
+ * refinement.
  */
-const REFINEMENT_GAPS: Readonly<Record<string, string>> = {};
+const REFINEMENT_GAPS: Readonly<Record<string, string>> = {
+  "check_build_task task.prompt": " ",
+  "compare_web_captures normalization.rules.[].rule_id": " ",
+  "correlate_static_and_runtime mappings.[].hypothesis.statement": " ",
+  "execute_rizin_command command": "\u0000",
+  "export_environment_bundle name": "0",
+  "measure_build_task task": "0",
+  "start_build_capture state_paths.[]": "~5 ",
+  "verify_reconstruction specification.name": " ",
+};
 
 it("keeps the refinement gaps current", async () => {
   const sites = await paritySites();
@@ -836,17 +848,37 @@ it("credits a cross-field rule only while the description states it", async () =
   }
 });
 
-// Relative paths, separators, NUL, whitespace and arbitrary short text.
-const stringViolation = fc.oneof(
-  fc.stringMatching(/^[a-z][a-z0-9_-]{0,12}(?:\/[a-z0-9_.-]{1,8}){0,2}$/u),
-  fc.constantFrom("", ".", "..", "a", "\u0000", " ", "C:", "\\\\"),
-  fc.string({ maxLength: 24 }),
-);
+// Relative paths, separators, NUL, whitespace and arbitrary short text. The
+// generated values are drawn once from a fixed seed and every value is judged
+// at every site: sampling (site, value) pairs from the site list let any
+// contract change reshuffle which fields were checked, so an old gap failed
+// whichever unrelated pull request happened to draw it.
+const STRING_VIOLATIONS: readonly string[] = [
+  "",
+  ".",
+  "..",
+  "a",
+  "\u0000",
+  " ",
+  "C:",
+  "\\\\",
+  ...fc.sample(
+    fc.oneof(
+      fc.stringMatching(/^[a-z][a-z0-9_-]{0,12}(?:\/[a-z0-9_.-]{1,8}){0,2}$/u),
+      fc.string({ maxLength: 24 }),
+    ),
+    { seed: 15_328, numRuns: 48 },
+  ),
+];
 
 it("serves string constraints for generated values", async () => {
+  // A single-value enum or const breaks the same rule for every wrong value,
+  // so the derived sweep above already covers those fields completely.
   const sites = (await paritySites()).filter(
     ({ mutation }) =>
       mutation.keyword !== "required" &&
+      mutation.keyword !== "enum" &&
+      mutation.keyword !== "const" &&
       (mutation.schema.type === "string" || mutation.keyword === "pattern"),
   );
   // The property checks the rule a generated value breaks, not the keyword
@@ -861,24 +893,25 @@ it("serves string constraints for generated values", async () => {
   // An absolute path is served as the host-independent envelope, so a
   // Windows-rooted value such as `\\` is accepted wherever REA runs and the
   // executing host decides.
+  // The field's pattern decides this, whichever of its keywords chose the site.
   const hostAbsolute = (site: ParitySite, value: string): boolean =>
-    site.mutation.keyword === "pattern" &&
     typeof site.mutation.schema.pattern === "string" &&
     site.mutation.schema.pattern.startsWith(
       windowsAbsolutePathPattern.source,
     ) &&
     windowsAbsolutePathPattern.test(value);
-  fc.assert(
-    fc.property(fc.constantFrom(...sites), stringViolation, (site, value) => {
+  const findings = new Map<string, string>();
+  for (const site of sites)
+    for (const value of STRING_VIOLATIONS) {
+      if (hostAbsolute(site, value)) continue;
       const verdict = judge(site, { value });
-      return (
-        typeof verdict === "boolean" ||
-        known(verdict) ||
-        hostAbsolute(site, value)
-      );
-    }),
-    { seed: 15_328, numRuns: 200 },
-  );
+      if (typeof verdict !== "boolean" && !known(verdict))
+        findings.set(`${verdict.tool} ${verdict.path}`, value);
+    }
+  expect(
+    Object.fromEntries([...findings].sort()),
+    "served schemas accept these canonical string violations",
+  ).toEqual({});
 });
 
 // The portable pattern grammar is ASCII, so `\S` is served as a class that
