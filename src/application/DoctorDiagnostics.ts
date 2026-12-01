@@ -3,7 +3,11 @@ import {
   SUPPORTED_NODE_VERSION_PROSE,
   supportsJavaScriptRuntime,
 } from "../domain/runtimeVersion.js";
-import { hopperLauncherDiscovery } from "../hopperPaths/HopperLauncherDiscovery.js";
+import {
+  hopperHostSupported,
+  hopperLauncherDiscovery,
+  unsupportedHopperHostAdvice,
+} from "../hopperPaths/HopperLauncherDiscovery.js";
 import { selectedHomeDirectorySettings } from "../config/homeDirectory.js";
 import { ok, err, type Result } from "../domain/result.js";
 import { macosMajorVersion } from "../domain/macosVersion.js";
@@ -71,6 +75,8 @@ const collectProviderDiagnostics = async (
       (async () => {
         if (configuredHopperFailure !== undefined)
           return { hopperFailure: configuredHopperFailure };
+        if (!hopperHostSupported(providerHost.platform))
+          return { hopperFailure: unsupportedHopperHostCheck(providerHost) };
         const location = await findHopper(providerHost, configuration);
         if (!location.ok) return { hopperFailure: location.error };
         const hopperPath = location.value;
@@ -338,6 +344,20 @@ const firstExecutable = async (
   for (const candidate of new Set(candidates))
     if (await host.executable(candidate)) return candidate;
   return undefined;
+};
+
+/**
+ * The Hopper provider refuses this host whatever launcher is configured, so
+ * doctor names the providers that can run here instead of Hopper setup.
+ */
+const unsupportedHopperHostCheck = (
+  host: DoctorProviderProbeHost,
+): DoctorCheck => {
+  const advice = unsupportedHopperHostAdvice(host.platform);
+  return check("hopper", false, host.configuredHopperPath ?? host.platform, {
+    remediation: `${advice.reason} ${host.configuredHopperPath === undefined ? "" : "Remove HOPPER_LAUNCHER_PATH. "}${advice.alternative}, then run rea doctor again.`,
+    classification: "unsupported_host",
+  });
 };
 
 const hopperCheck = (
