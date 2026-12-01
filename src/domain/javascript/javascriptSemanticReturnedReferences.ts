@@ -105,7 +105,8 @@ export const createSemanticReturnedReferences = (
     | "potential-reference"
     | "direct-call"
     | "awaited-call"
-    | "callable-target" = "potential-reference",
+    | "callable-target"
+    | "spread-callable-target" = "potential-reference",
 ): SemanticReturnedReferenceReader => {
   const results = new WeakMap<
     t.Node,
@@ -148,7 +149,10 @@ export const createSemanticReturnedReferences = (
     const dependencies = new Map<JavaScriptSemanticBindingState, number>();
     const functions = new Set<t.Function>();
     const classes =
-      consumption === "callable-target" ? new Set<t.Class>() : undefined;
+      consumption === "callable-target" ||
+      consumption === "spread-callable-target"
+        ? new Set<t.Class>()
+        : undefined;
     const receiverSources =
       classes === undefined
         ? undefined
@@ -324,7 +328,15 @@ export const createSemanticReturnedReferences = (
           : { invocation: invocationContext }),
       });
     };
-    enqueue(callee, [], undefined, undefined, sourceInvocation);
+    enqueue(
+      callee,
+      consumption === "spread-callable-target"
+        ? [{ excludedKeys: [], startIndex: 0 }]
+        : [],
+      undefined,
+      undefined,
+      sourceInvocation,
+    );
     while (work.length > 0) {
       const current = work.pop();
       if (current === undefined) break;

@@ -57,6 +57,23 @@ it.each([
     `${CLASS} const holder = { game: new Game() }; holder.game.update();`,
   ],
   [
+    "receiver-preserving template tag",
+    `${CLASS} const game = new Game(); game.update\`tick\`;`,
+  ],
+  [
+    "receiver-preserving private method call",
+    `class Game {
+       constructor() { this.speed = 6; }
+       #read() { return this.speed; }
+       ["#read"]() {}
+       update() { return this.#read(); }
+     }
+     const game = new Game();
+     game["#read"];
+     game[key];
+     game.update();`,
+  ],
+  [
     "instance accessors",
     `class Game {
        constructor() { this.speed = 6; }
@@ -144,6 +161,28 @@ it.each([
   [
     "named method passed as a callback",
     `${NAMED_PROTOTYPE_METHOD} [1].map(update, { speed: 99 });`,
+  ],
+  [
+    "named method passed in spread callback arguments",
+    `${NAMED_PROTOTYPE_METHOD} [1].map(...[update, { speed: 99 }]);`,
+  ],
+  [
+    "named method passed in a spread argument alias",
+    `${NAMED_PROTOTYPE_METHOD} const args = [update, { speed: 99 }]; [1].map(...args);`,
+  ],
+  [
+    "named method used as a template tag",
+    `${NAMED_PROTOTYPE_METHOD} update\`tick\`;`,
+  ],
+  [
+    "private method extracted from an instance",
+    `class Game {
+       constructor() { this.speed = 6; }
+       #read() { return this.speed; }
+       expose() { return this.#read; }
+     }
+     const read = new Game().expose();
+     read.call({ speed: 99 });`,
   ],
   [
     "prototype getter",
@@ -238,6 +277,16 @@ it.each([
   [
     "subclasses",
     `${CLASS} class Child extends Game { update() { return this.speed; } }`,
+  ],
+  [
+    "constructor passed as a callback",
+    `${PROTOTYPE} const game = new Game(); [1].forEach(Game, { speed: 99 }); game.update();`,
+  ],
+  [
+    "allocation-only constructor passed as a callback",
+    `function Game() { this.speed = 6; this.speed++; }
+     new Game();
+     [1].forEach(Game, { speed: 99 });`,
   ],
   ["constructor rebinding", `${PROTOTYPE} Game.call(other);`],
   [

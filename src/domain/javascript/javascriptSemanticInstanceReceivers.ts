@@ -33,6 +33,7 @@ type Constructor =
 
 interface InstanceFamily {
   readonly methods: Map<string, t.Node[]>;
+  readonly privateMethods: Map<string, t.Node[]>;
   uncertainty?: string;
   methodUncertainty?: string;
   allocation?: t.NewExpression;
@@ -57,8 +58,13 @@ const patternKey = (property: t.ObjectPattern["properties"][number]) =>
     ? semanticStaticPropertyKey(property.key, property.computed)
     : null;
 
+const isClassMethod = (
+  node: t.Node | null | undefined,
+): node is t.ClassMethod | t.ClassPrivateMethod =>
+  t.isClassMethod(node) || t.isClassPrivateMethod(node);
+
 const accessorKind = (node: t.Node) =>
-  (t.isClassMethod(node) || t.isObjectMethod(node)) &&
+  (isClassMethod(node) || t.isObjectMethod(node)) &&
   (node.kind === "get" || node.kind === "set")
     ? node.kind
     : undefined;
@@ -99,7 +105,7 @@ export const createSemanticInstanceReceiver = (
     if (constructor === undefined)
       return { kind: "unresolved", reason: "no local instance receiver" };
     const family = index.families.get(constructor);
-    const rebindableMethod =
+    const canBeSelectedByDynamicKey =
       owner !== constructor ||
       (t.isClassMethod(boundary) && boundary.kind !== "constructor");
     const reason =
@@ -108,7 +114,7 @@ export const createSemanticInstanceReceiver = (
         : undefined) ??
       family?.uncertainty ??
       index.methodUncertainty.get(boundary ?? owner) ??
-      (rebindableMethod ? family?.methodUncertainty : undefined);
+      (canBeSelectedByDynamicKey ? family?.methodUncertainty : undefined);
     return {
       kind: "instance",
       ids: constructors.map(
@@ -139,6 +145,10 @@ const indexInstanceReceivers = (
   const projectedCallables = createSemanticReturnedReferences(
     state,
     "callable-target",
+  );
+  const spreadCallables = createSemanticReturnedReferences(
+    state,
+    "spread-callable-target",
   );
   const callableSelection = (node: t.Node) => {
     const { callableIds, complete } = resolveLocalCallables({
@@ -173,13 +183,19 @@ const indexInstanceReceivers = (
   const methodNames = new Set<string>();
   const addMethod = (
     family: InstanceFamily,
-    key: string | null,
+    key: string | t.PrivateName | null,
     method: t.Node,
   ): void => {
-    const methods = key === null ? undefined : family.methods.get(key);
+    if (key === null) {
+      family.uncertainty ??= "the instance method definition is ambiguous";
+      return;
+    }
+    const name = typeof key === "string" ? key : key.id.name;
+    const methodTable =
+      typeof key === "string" ? family.methods : family.privateMethods;
+    const methods = methodTable.get(name);
     const accessor = accessorKind(method);
     if (
-      key === null ||
       methods?.some((previous) => {
         const previousAccessor = accessorKind(previous);
         return (
@@ -190,16 +206,14 @@ const indexInstanceReceivers = (
       })
     )
       family.uncertainty ??= "the instance method definition is ambiguous";
-    if (key !== null) {
-      if (methods === undefined) family.methods.set(key, [method]);
-      else methods.push(method);
-      methodNames.add(key);
-    }
+    if (methods === undefined) methodTable.set(name, [method]);
+    else methods.push(method);
+    if (typeof key === "string") methodNames.add(key);
   };
   const familyFor = (constructor: Constructor): InstanceFamily => {
     let family = families.get(constructor);
     if (family === undefined) {
-      family = { methods: new Map() };
+      family = { methods: new Map(), privateMethods: new Map() };
       if (mayReplaceReceiver(constructor))
         family.uncertainty =
           "the constructor may return a replacement receiver";
@@ -207,13 +221,15 @@ const indexInstanceReceivers = (
       if (t.isClass(constructor))
         for (const method of constructor.body.body)
           if (
-            t.isClassMethod(method) &&
+            isClassMethod(method) &&
             !method.static &&
             method.kind !== "constructor"
           )
             addMethod(
               family,
-              semanticStaticPropertyKey(method.key, method.computed),
+              t.isClassPrivateMethod(method)
+                ? method.key
+                : semanticStaticPropertyKey(method.key, method.computed),
               method,
             );
     }
@@ -366,7 +382,7 @@ const indexInstanceReceivers = (
       flagDetachedMethod(method);
   const flagMethodUse = (
     constructor: Constructor,
-    key: string | null,
+    key: string | t.PrivateName | null,
     prototypeAccess?: { read: boolean; write: boolean; definition?: boolean },
   ): void => {
     const family = families.get(constructor);
@@ -376,7 +392,11 @@ const indexInstanceReceivers = (
         "a dynamic property use can detach or replace a method";
       return;
     }
-    for (const method of family.methods.get(key) ?? []) {
+    const methods =
+      typeof key === "string"
+        ? family.methods.get(key)
+        : family.privateMethods.get(key.id.name);
+    for (const method of methods ?? []) {
       switch (accessorKind(method)) {
         case "get":
           if (prototypeAccess?.read)
@@ -416,14 +436,17 @@ const indexInstanceReceivers = (
       }
     }
   };
-  const flagCallableUse = (node: t.Node, reason?: string): void => {
-    for (const callable of callableSelection(node).targets) {
+  const flagCallableUse = (targets: Iterable<t.Node>, reason: string): void => {
+    for (const callable of targets) {
       if (prototypeMethods.has(callable)) flagDetachedMethod(callable);
-      if (reason === undefined || !isConstructor(callable)) continue;
+      if (!isConstructor(callable)) continue;
       const family = families.get(callable);
       if (family !== undefined) family.uncertainty ??= reason;
     }
   };
+  const hasCallbackTargets =
+    prototypeMethods.size !== 0 ||
+    [...families.keys()].some((constructor) => !t.isClass(constructor));
   const writeSites = new WeakMap<t.Node, t.Node>();
   traverseJavaScriptValueAst(state.program, state.erasedSyntaxNodes, {
     enter(node) {
@@ -431,14 +454,31 @@ const indexInstanceReceivers = (
       if (writeTarget !== null)
         for (const target of semanticWriteTargets(writeTarget))
           if (isMember(target)) writeSites.set(target, node);
-      if (t.isCallExpression(node) || t.isOptionalCallExpression(node)) {
+      if (
+        t.isCallExpression(node) ||
+        t.isOptionalCallExpression(node) ||
+        t.isTaggedTemplateExpression(node)
+      ) {
         flagCallableUse(
-          node.callee,
+          callableSelection(
+            t.isTaggedTemplateExpression(node) ? node.tag : node.callee,
+          ).targets,
           "the constructor is called without a new receiver",
         );
-        if (prototypeMethods.size !== 0)
-          for (const argument of node.arguments)
-            if (t.isExpression(argument)) flagCallableUse(argument);
+        if (hasCallbackTargets && !t.isTaggedTemplateExpression(node))
+          for (const argument of node.arguments) {
+            const targets = t.isSpreadElement(argument)
+              ? spreadCallables(argument.argument).callables
+              : t.isExpression(argument)
+                ? callableSelection(argument).targets.filter(
+                    (target) => !t.isClass(target),
+                  )
+                : [];
+            flagCallableUse(
+              targets,
+              "the constructor escapes as a call argument",
+            );
+          }
       } else if (
         t.isVariableDeclarator(node) &&
         t.isObjectPattern(node.id) &&
@@ -452,7 +492,9 @@ const indexInstanceReceivers = (
         flagPattern(node.left, node.right);
       }
       if (!isMember(node)) return;
-      const key = propertyKey(node);
+      const key = t.isPrivateName(node.property)
+        ? node.property
+        : propertyKey(node);
       const { expression, parent } = expressionUse(node);
       if (
         key === "prototype" &&
@@ -468,11 +510,11 @@ const indexInstanceReceivers = (
       }
       if (key === "call" || key === "apply" || key === "bind") {
         flagCallableUse(
-          node.object,
+          callableSelection(node.object).targets,
           "the constructor is accessed through call, apply, or bind",
         );
       }
-      if (key !== null && !methodNames.has(key)) return;
+      if (typeof key === "string" && !methodNames.has(key)) return;
       const writeSite = writeSites.get(node);
       for (const constructor of prototypeOwners(node.object)) {
         flagMethodUse(constructor, key, {
@@ -482,9 +524,10 @@ const indexInstanceReceivers = (
           definition: definitions.has(node),
         });
       }
-      const directCall =
-        (t.isCallExpression(parent) || t.isOptionalCallExpression(parent)) &&
-        parent.callee === expression;
+      const directCall = t.isTaggedTemplateExpression(parent)
+        ? parent.tag === expression
+        : (t.isCallExpression(parent) || t.isOptionalCallExpression(parent)) &&
+          parent.callee === expression;
       if (!directCall || key === null)
         for (const constructor of localInstances(node.object))
           flagMethodUse(constructor, key);
