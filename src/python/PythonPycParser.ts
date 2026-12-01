@@ -359,6 +359,7 @@ class PycMarshalReader extends MarshalReader<MarshalValue> {
           "max_string_bytes",
           max_string_bytes,
           `Marshal string of ${exceeded.amount} bytes exceeds max_string_bytes ${max_string_bytes}.`,
+          exceeded.amount,
         );
       default:
         // Long digits; this reader sets no sequence or digit-count bound.
@@ -366,6 +367,7 @@ class PycMarshalReader extends MarshalReader<MarshalValue> {
           "max_string_bytes",
           max_string_bytes,
           `Marshal long of ${exceeded.amount} digit bytes exceeds max_string_bytes ${max_string_bytes}.`,
+          exceeded.amount,
         );
     }
   }
@@ -1429,6 +1431,7 @@ class PycMarshalReader extends MarshalReader<MarshalValue> {
       "max_string_bytes",
       this.input.max_string_bytes,
       `Marshal key of ${size} bytes exceeds max_string_bytes ${this.input.max_string_bytes}.`,
+      size,
     );
   }
 

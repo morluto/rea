@@ -419,12 +419,15 @@ describe("per-call parameter budgets", () => {
       expect(action).not.toContain("Pass a larger");
   });
 
-  it("keeps a producer's authored recovery beside the typed refusal", () => {
+  it("states the typed refusal's recovery over a producer's authored text", () => {
     const projected = projectAnalysisError(
-      refusal(parameterLimit(1024), "Producer recovery."),
+      refusal(parameterLimit(1024, 8192), "Raise max_file_bytes and retry."),
     );
 
-    expect(projected.remediation.action).toBe("Producer recovery.");
+    // Only the typed facts can compare the need with the control's maximum.
+    expect(projected.remediation.action).toContain(
+      "The request requires 8192 bytes, above the max_file_bytes maximum",
+    );
     expect(projected.details?.refusal).toMatchObject({
       kind: "adjustable_budget",
       control: "max_file_bytes",
