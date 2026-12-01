@@ -267,9 +267,21 @@ npm run check:fast
 `npm ci` installs the exact dependencies and prepares the Husky hooks without
 building the project. Git hooks use the Node.js first on `PATH` where Git
 runs, which `nvm use` in one terminal does not change for IDEs, Git clients or
-agents. If your default Node.js is outside `package.json#engines`, put the
-pinned version first for hooks in `~/.config/husky/init.sh`, for example
-`export PATH="$HOME/.nvm/versions/node/v24.22.1/bin:$PATH"`. Run `npm run build:cached` when you need the standalone
+agents. If your default Node.js is outside `package.json#engines`, Husky reads
+`~/.config/husky/init.sh` before every hook in every repository that uses it,
+so select each repository's `.nvmrc` version there rather than one fixed
+version:
+
+```sh
+if [ -f .nvmrc ]; then
+  node_bin="$HOME/.nvm/versions/node/v$(tr -d '[:space:]v' < .nvmrc)/bin"
+  if [ -x "$node_bin/node" ]; then export PATH="$node_bin:$PATH"; fi
+fi
+```
+
+Repositories without an installed `.nvmrc` version keep the default Node.js.
+
+Run `npm run build:cached` when you need the standalone
 CLI or MCP server; it compiles the runtime and bundles the authored skill.
 `npm run build` forces those tasks to rerun. Neither command generates test
 catalogs, documentation projections, or managed verification evidence. Turbo
