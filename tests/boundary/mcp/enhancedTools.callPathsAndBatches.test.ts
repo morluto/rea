@@ -635,6 +635,7 @@ describe("enhanced MCP batches", () => {
               /result REA could not read.*repeating the unchanged request.*not expected to succeed/i,
             ),
             retryable: false,
+            retry_class: "never",
             remediation: {
               action: expect.stringMatching(
                 /result REA could not read.*repeating the unchanged request.*not expected to succeed/i,

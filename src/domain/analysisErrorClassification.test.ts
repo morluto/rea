@@ -35,6 +35,7 @@ it.each([
     expect(entry("EvidenceFileError", `reason=${reason}`)).toMatchObject({
       code: projected.code,
       category: projected.category,
+      retry: projected.retry_class,
       retryableByDefault: projected.retryable,
     });
   },

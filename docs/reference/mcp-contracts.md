@@ -239,7 +239,14 @@ metadata in the supported JSON payloads (`parameters`, `raw_result`,
 Tool execution failures return `isError: true` and the complete canonical
 `{ "error": ... }` diagnostic as JSON in text `content`. Read that diagnostic
 for the error code, target details, partial observations, remediation, and the
-optional bounded `recovery` next step. `recovery.kind=inspect_input_contract`
+optional bounded `recovery` next step. `retry_class` says what must happen
+before the request can succeed, as the failure's producer declared it:
+`same_call` (the unchanged request may succeed later), `change_first` (change
+the request or the state it reads first, as `remediation.action` says),
+`never` (no change to this request clears it) or `unknown_outcome` (the
+request may have taken effect; reconcile state before repeating it).
+`retryable` is true exactly when `retry_class` is `same_call`. Errors retained
+in Evidence by earlier releases may omit `retry_class`. `recovery.kind=inspect_input_contract`
 names the rejected operation: re-read that operation's advertised input schema
 (call `tools/list` if the catalog may be stale), correct the listed fields, and
 do not repeat the unchanged call. A well-formed request the selected target

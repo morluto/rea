@@ -199,6 +199,7 @@ describe("agent recovery metadata", () => {
       category: "invalid_input",
       message: "No exact original-file offset exists.",
       retryable: false,
+      retry_class: "change_first",
       remediation: {
         action: "Select an address inside a file-backed mapping.",
       },

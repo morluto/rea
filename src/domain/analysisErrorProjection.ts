@@ -545,6 +545,7 @@ const projectError = (
       ? errorRecovery(error)
       : cleanupRetryRecovery(cleanupRetry);
   const remediation = analysisErrorRemediationAction(error, callerLifetime);
+  const retryClass = analysisErrorRetry(error);
   const includesUnretainedEvidence =
     options.partialObservation &&
     [partialObservation, completedSourceObservation].some(
@@ -571,7 +572,8 @@ const projectError = (
     message: analysisErrorUserMessage(error, callerLifetime),
     // `retryable` keeps its contract meaning: the unchanged request may
     // succeed. Only the producer's retry class says so.
-    retryable: analysisErrorRetry(error) === "same_call",
+    retryable: retryClass === "same_call",
+    retry_class: retryClass,
     remediation: {
       action:
         cleanupRetry === undefined
@@ -1028,7 +1030,14 @@ export interface AnalysisErrorProjection extends Readonly<
     | "unavailable"
     | "execution_failure";
   readonly message: string;
+  /** True exactly when `retry_class` is `same_call`. */
   readonly retryable: boolean;
+  /**
+   * What the caller must do before the request can succeed, as its producer
+   * declared. Every projection this release builds sets it; an error retained
+   * by an earlier release may lack it.
+   */
+  readonly retry_class?: AnalysisRetryClass;
   /** A target failure's retry hint, derived from its kind. */
   readonly retry?: TargetFailureRetry;
   readonly remediation: Readonly<{

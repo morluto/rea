@@ -23,6 +23,8 @@ const expectReplayContract = async (
   call: () => Promise<CallToolResult>,
 ): Promise<ReturnType<typeof parseMcpToolError>["error"]> => {
   const first = parseMcpToolError(await call()).error;
+  expect(first.retry_class).toBeDefined();
+  expect(first.retryable).toBe(first.retry_class === "same_call");
   const replay = await call();
   if (first.retryable && replay.isError === true)
     expect(parseMcpToolError(replay).error.code).not.toBe(first.code);
