@@ -226,6 +226,7 @@
 * **kernel-module:** share section admission ([#15511](https://github.com/morluto/rea/issues/15511)) ([c72115f](https://github.com/morluto/rea/commit/c72115f803665ee224ec8966b36565788d4a921f))
 * **macho:** share image table declaration checks ([#15551](https://github.com/morluto/rea/issues/15551)) ([78bd463](https://github.com/morluto/rea/commit/78bd463b3e40613fe7c1099e867b4a0447ad6661))
 * **macos-pkg:** report XAR recovery at refusal ([#15497](https://github.com/morluto/rea/issues/15497)) ([2cb2c80](https://github.com/morluto/rea/commit/2cb2c80ce01e4e213f5e7382967f0f0a5c680ed3))
+* **mbn:** share ELF hash segment selection ([#15569](https://github.com/morluto/rea/issues/15569)) ([4b83645](https://github.com/morluto/rea/commit/4b8364581bc25ee82e122d5ff3bf37b55efa22ff))
 * **nuget:** share manifest report construction ([#15483](https://github.com/morluto/rea/issues/15483)) ([be4cdec](https://github.com/morluto/rea/commit/be4cdec7ca8913928a7986433ee70bbaabb6c07a))
 * **ota:** share partition metadata projection ([#15473](https://github.com/morluto/rea/issues/15473)) ([97364a1](https://github.com/morluto/rea/commit/97364a1bda8be89661b4268b7bbb3bc9650b2f9b))
 * **packages:** share package inspection budget contracts ([#15158](https://github.com/morluto/rea/issues/15158)) ([18f1086](https://github.com/morluto/rea/commit/18f108675693ffe0f0be609de8041a803a1f5602))
