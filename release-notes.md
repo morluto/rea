@@ -305,6 +305,7 @@
 * **cli:** select export-web-scripts' capture file in the contract parity check ([#15418](https://github.com/morluto/rea/issues/15418)) ([0b7f222](https://github.com/morluto/rea/commit/0b7f2229b52b02dd34b0f5e84819ef76e352171d))
 * **debuggers:** pin cleanup retry, close admission and retained-owner facts ([#15395](https://github.com/morluto/rea/issues/15395)) ([5364625](https://github.com/morluto/rea/commit/536462559a81af3c9e08f632f40c53d327426941))
 * **domain:** assert the specific refusal behind each bare toThrow ([#15521](https://github.com/morluto/rea/issues/15521)) ([1f47a2c](https://github.com/morluto/rea/commit/1f47a2ca1689d4e967c10d753cde78144b8acd8a))
+* **dos:** share padded MZ image fixture ([#15575](https://github.com/morluto/rea/issues/15575)) ([7c02d53](https://github.com/morluto/rea/commit/7c02d53b1fd4de3508d18fcd9081127751f1a2fd))
 * **electron:** report no issue for an omitted include_script_sources ([8be56fc](https://github.com/morluto/rea/commit/8be56fc60980bc181059074ac275b2f91e4d1f60))
 * **elf:** share binary record fixtures ([#15486](https://github.com/morluto/rea/issues/15486)) ([f2e7bb4](https://github.com/morluto/rea/commit/f2e7bb43d7f9ac023dbec10484c5cd3702e473fa))
 * **environment-state:** share timestamp-order fixtures ([#15498](https://github.com/morluto/rea/issues/15498)) ([569c4fb](https://github.com/morluto/rea/commit/569c4fbe9614cf2806333344ef9b6d322fe62e3e))
