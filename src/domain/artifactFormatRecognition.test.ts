@@ -7,6 +7,7 @@ import {
   esp8266Image,
   espImage,
 } from "../../tests/fixtures/espImage.js";
+import { androidSuperFixture } from "../../tests/fixtures/androidSuperImage.js";
 import { buildFv } from "../../tests/fixtures/uefiImage.js";
 import { DEB_AR_HEADER_BYTES, DEB_AR_MAGIC } from "./deb/debPackage.js";
 import {
@@ -407,6 +408,41 @@ it("recognizes an Android sparse image by its 0xED26FF3A magic", () => {
   });
 });
 
+it("recognizes Android super geometry in raw images and templates", () => {
+  for (const bytes of [
+    androidSuperFixture("raw"),
+    androidSuperFixture("template"),
+  ])
+    expect(recognize(bytes)).toMatchObject({
+      state: "recognized",
+      format: "android-super-image",
+    });
+});
+
+it("requires more than an isolated Android super magic at a raw geometry offset", () => {
+  const bytes = Buffer.alloc(12288);
+  bytes.writeUInt32LE(0x616c4467, 4096);
+  expect(recognize(bytes)).toBeUndefined();
+});
+
+it("leaves an ISO 9660 image with super geometry bytes in its system area alone", () => {
+  const { bytes } = buildIso9660Image();
+  androidSuperFixture("raw").copy(bytes, 4096, 4096, 4148);
+  expect(recognize(bytes)).toMatchObject({
+    state: "recognized",
+    format: "iso9660",
+  });
+});
+
+it("leaves a native DOS MZ executable with interior super geometry alone", () => {
+  const bytes = Buffer.alloc(12288);
+  bytes.set([0x4d, 0x5a]);
+  bytes.writeUInt16LE(24, 4);
+  bytes.writeUInt16LE(4, 8);
+  androidSuperFixture("raw").copy(bytes, 4096, 4096, 4148);
+  expect(recognize(bytes)).toBeUndefined();
+});
+
 it.each([16, 17, 18])(
   "recognizes FIT from an FDT v%s structure in a bounded prefix",
   (version) => {
@@ -669,15 +705,22 @@ it("recognizes a Mega Drive image and an SMD dump, and yields to ELF", () => {
   expect(recognize(mz)?.format).not.toBe("mega-drive-rom");
 });
 
-it("does not recognize a plain ar archive that is not a Debian package", () => {
+it("recognizes ordinary and thin ar without mistaking late Debian markers for packages", () => {
   const plainAr = minimalAr([{ name: "hello.o", data: "object" }]);
-  expect(recognize(plainAr)).toBeUndefined();
   const lateDebianBinary = minimalAr([
     { name: "hello.o", data: "object" },
     { name: "debian-binary", data: "2.0\n" },
   ]);
-  expect(recognize(lateDebianBinary)).toBeUndefined();
-  expect(recognize(Buffer.from("!<arch>\n", "ascii"))).toBeUndefined();
+  for (const bytes of [
+    plainAr,
+    lateDebianBinary,
+    Buffer.from("!<arch>\n"),
+    Buffer.from("!<thin>\n"),
+  ])
+    expect(recognize(bytes)).toMatchObject({
+      state: "recognized",
+      format: "ar",
+    });
 });
 
 it("recognizes a standalone ESP-IDF NVS partition and ignores erased or unaligned files", () => {
@@ -698,4 +741,17 @@ it("recognizes a standalone ESP-IDF NVS partition and ignores erased or unaligne
       espFlashLayout: false,
     }),
   ).toBeUndefined();
+});
+
+it("recognizes EVTX by its complete signature, independently of structural validity", () => {
+  expect(recognize(Buffer.from("ElfFile\0"))).toMatchObject({
+    state: "recognized",
+    format: "evtx",
+  });
+  for (const bytes of [
+    Buffer.from("ElfFile"),
+    Buffer.from("ElfFileX"),
+    Buffer.from("ElfChnk\0"),
+  ])
+    expect(recognize(bytes)).toBeUndefined();
 });

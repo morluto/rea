@@ -273,6 +273,8 @@ it.each([
           cleanup,
           cause: expect.any(ArtifactReaderFailure),
         });
+      // Without cleanup, the changed evidence wraps the exact read failure.
+      else expect((failure as ArtifactReaderFailure).cause).toBe(primary);
       expect(failure).toMatchObject({ partialObservation, details });
       const projectedFailure = classifyProviderFailure(
         failure,
@@ -284,7 +286,22 @@ it.each([
           cleanupIncomplete: true,
           cleanupResources: cleanup.resources,
         });
+      } else {
+        expect(projectedFailure).toMatchObject({
+          _tag: "AnalysisArtifactChangedError",
+          cleanupIncomplete: false,
+          cleanupResources: [],
+        });
       }
+      expect(projectAnalysisError(projectedFailure)).toMatchObject({
+        code: retainCleanup ? "cleanup_incomplete" : "artifact_changed",
+        category: "integrity_mismatch",
+        details: {
+          operation: "inspect_sqlite_database",
+          path: databasePath,
+          integrity_check: "container-identity",
+        },
+      });
     } finally {
       await resourceScope.close();
     }

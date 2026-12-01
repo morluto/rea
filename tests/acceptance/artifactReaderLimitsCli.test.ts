@@ -58,6 +58,25 @@ interface ReaderCase {
 
 const readers: readonly ReaderCase[] = [
   {
+    format: "ar",
+    create: () => {
+      const member = (name: string) =>
+        Buffer.from(
+          `${name.padEnd(16)}${"0".padEnd(12)}${"0".padEnd(6)}${"0".padEnd(6)}${"100644".padEnd(8)}${"0".padEnd(10)}\u0060\n`,
+        );
+      return Buffer.concat([
+        Buffer.from("!<arch>\n"),
+        member("one.o/"),
+        member("two.o/"),
+      ]);
+    },
+    lower: { ar: { header_count: 1 } },
+    raised: { ar: { header_count: 2 } },
+    parameter: "artifact_limits.ar.header_count",
+    value: 1,
+  },
+
+  {
     format: "bun-standalone",
     create: () =>
       elfAppendedBunPayload(
@@ -228,7 +247,7 @@ for (const reader of readers)
     expect(refused.exitCode).toBe(1);
     expect(refused.json).toMatchObject({
       code: "partial",
-      retryable: true,
+      retryable: false,
       details: {
         reader_limit: {
           parameter: reader.parameter,
@@ -313,7 +332,7 @@ test("admits the same vbmeta image above the default 4096-descriptor admission",
   expect(refused.exitCode).toBe(1);
   expect(refused.json).toMatchObject({
     code: "partial",
-    retryable: true,
+    retryable: false,
     details: {
       reader_limit: {
         parameter: "artifact_limits.android_vbmeta.descriptor_count",
@@ -477,6 +496,7 @@ test("admits explicit member counts without reading an invalid artifact.member_c
         node_sea: { asset_count: 2 },
         deno: { vfs_entries: 2 },
         zip: { member_count: 2 },
+        ar: { header_count: 2 },
       }),
     ],
     environment,

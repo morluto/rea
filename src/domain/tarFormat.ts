@@ -365,12 +365,15 @@ export const walkPaxRecords = (
  */
 const PAX_BINARY_KEYWORDS = new Set(["path", "linkpath", "uname", "gname"]);
 
+const SCHILY_XATTR_PREFIX = "SCHILY.xattr.";
+
 /**
  * Parse pax extended-header records: `"<length> <key>=<value>\n"`, where
  * `length` counts the whole record in bytes. Values are UTF-8, except path,
  * linkpath, uname and gname, which may hold raw bytes; those that are not
  * UTF-8 are decoded as Latin-1 and named in `latin1`. `binary` tells whether
  * the header declared `hdrcharset=BINARY` for them.
+ * Named SCHILY extended attributes carry opaque bytes and are not inventoried.
  */
 export const parsePaxRecords = (
   bytes: Uint8Array,
@@ -383,7 +386,17 @@ export const parsePaxRecords = (
   | { readonly reason: string } => {
   const values: [string, Uint8Array][] = [];
   const error = walkPaxRecords(bytes, (key, value) => {
-    values.push([Buffer.from(key).toString("utf8"), value]);
+    const keyword = Buffer.from(key).toString("utf8");
+    // libarchive's SCHILY representation stores the attribute value verbatim.
+    // Framing has already been checked; the inventory does not restore xattrs.
+    if (
+      keyword.startsWith(SCHILY_XATTR_PREFIX) &&
+      keyword.length > SCHILY_XATTR_PREFIX.length &&
+      !key.includes(0) &&
+      isStrictUtf8(key)
+    )
+      return;
+    values.push([keyword, value]);
   });
   if (error !== undefined) return { reason: error.reason };
   const binary = values.some(

@@ -112,7 +112,7 @@ it("merges available failed-shard diagnostics and skips unavailable shard report
     "${{ needs.changes.outputs.test_selection }}",
   );
   expect(summary?.env?.CI_APPLE_SELECTED).toBe(
-    "${{ needs.changes.outputs.apple }}",
+    "${{ needs.changes.outputs.apple == 'true' && needs.build.outputs.apple_test_gate != 'false' }}",
   );
   const command = steps[gate]?.run;
   if (command === undefined) throw new Error("Missing shard result gate");

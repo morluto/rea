@@ -310,7 +310,7 @@ rea inspect-artifact game.pck --detail summary --evidence_output evidence.json -
 rea extract-artifact game.pck --json
 ```
 
-Formats 2, 3 and 4 retain header, directory and integrity facts. Compact delivery
+Formats 1, 2, 3 and 4 retain header, directory and integrity facts. Compact delivery
 keeps complete Evidence in the requested bundle. See [Godot PCK](../godot-pck.md)
 for embedded packs, batch queries and unknown encrypted coverage.
 
@@ -1246,7 +1246,8 @@ The JSON workflow commands supporting this option are:
 
 - `trace-application-feature`, `trace-javascript-semantics`,
   `compare-application-versions`, `compare-javascript-export-shapes`,
-  `compare-source-to-bundle`, and `reconcile-javascript-runtime`.
+  `compare-source-to-bundle`, `compare-static-and-observed-endpoints`, and
+  `reconcile-javascript-runtime`.
 - `import-managed-reconstruction`, `verify-managed-native-boundaries`, and
   `project-managed-application-graph`.
 - `project-android-application-graph`, `project-apple-application-graph`, and
@@ -1476,7 +1477,8 @@ rea mcp --http --port 8765
 `--host` and `--port` default to `MCP_HOST` and `MCP_PORT` from the environment,
 then to `127.0.0.1` and an ephemeral port. A bind outside loopback requires
 `MCP_ALLOWED_HOSTS` or `--allowed-hosts`, a comma-separated list of client host
-names or IP addresses without URLs or ports.
+names or IP addresses without URLs or ports. On a loopback bind the declared
+names are admitted in addition to the loopback names.
 
 Repeat `--allowed-hosts` to append names, or put multiple names in one
 comma-separated value. All occurrences are validated together and deduplicated

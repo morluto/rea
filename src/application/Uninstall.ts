@@ -34,6 +34,7 @@ import {
   clientServerPath,
   effectiveClientServer,
   type ClientConfigurationDocument,
+  type ClientConfigurationFormat,
 } from "./ClientConfigurationDocument.js";
 import { err, ok, type Result } from "../domain/result.js";
 import { ConfigurationError } from "../domain/configurationErrors.js";
@@ -52,7 +53,11 @@ import { withinLexicalDirectory } from "../filesystem/cacheDirectory.js";
 
 import { ClientConfigurationPublication } from "./ClientConfigurationPublication.js";
 import {
+  inlineCaution,
+  inlineRegistrationOrigins,
+  inlineSources,
   effectiveClientConfiguration,
+  projectDocumentFormat,
   readEffectiveClientRegistrationConfiguration,
   type ClientConfigurationSource,
 } from "./ClientConfigurationFiles.js";
@@ -120,6 +125,7 @@ export interface UninstallResult {
 /** Applicability established once from product-specific discovery evidence. */
 export interface UninstallClient extends SetupClient {
   readonly applicability?: "unverified";
+  readonly documentFormat?: ClientConfigurationFormat;
   /** Clients that load this same registration table report the
    * owner's outcome without inspecting or editing the file again. */
   readonly sharedWith?: readonly string[];
@@ -339,7 +345,10 @@ const hasOwnershipEvidence = async (
       if (typeof completed !== "string") continue;
       original = completed;
     }
-    const parsed = parseClientConfiguration(original, client.format);
+    const parsed = parseClientConfiguration(
+      original,
+      client.documentFormat ?? client.format,
+    );
     // Malformed shared data is retained and cannot prove ownership.
     if (!parsed.ok) continue;
     const removal = clientRegistrationRemoval(parsed.value, original, client);
@@ -505,7 +514,7 @@ export const systemUninstallHost = (
     client: UninstallClient,
     ownershipEstablished: boolean,
     upper?: ClientConfigurationSource,
-    inline?: ClientConfigurationSource,
+    inline: readonly ClientConfigurationSource[] = [],
   ): Promise<
     | { readonly kind: "item"; readonly item: UninstallItem }
     | { readonly kind: "entry"; readonly entry: unknown }
@@ -531,7 +540,7 @@ export const systemUninstallHost = (
     }
     if (upper !== undefined && !client.configPaths?.includes(client.configPath))
       lowerLayers.push(upper);
-    if (inline !== undefined) lowerLayers.push(inline);
+    lowerLayers.push(...inline);
     return {
       kind: "entry",
       entry: effectiveClientConfiguration(lowerLayers, undefined, platform)
@@ -556,7 +565,7 @@ export const systemUninstallHost = (
       inline === undefined
         ? undefined
         : effectiveClientConfiguration(
-            [{ ...inline.parsed, inlineOrigin: inline.origin }],
+            inlineSources(client),
             undefined,
             platform,
           )?.servers[PRODUCT_IDENTITY.mcpServerKey];
@@ -569,7 +578,7 @@ export const systemUninstallHost = (
         client,
         ownershipEstablished,
         upper,
-        { ...inline.parsed, inlineOrigin: inline.origin },
+        inlineSources(client),
       );
       if (remaining.kind === "item") return remaining.item;
       if (
@@ -585,7 +594,7 @@ export const systemUninstallHost = (
           item(
             client.name,
             "failed",
-            `${inline.origin} sets REA's enabled ${name} registration, and REA does not edit it, so the registration stays in effect after uninstall. Remove the ${PRODUCT_IDENTITY.mcpServerKey} entry from ${inline.origin}, then restart ${name}.`,
+            `${inline.origin} sets REA's enabled ${name} registration, and REA does not edit it, so the registration stays in effect after uninstall. Remove the ${PRODUCT_IDENTITY.mcpServerKey} entry from ${inline.origin}, then restart ${name}.${inlineCaution(client)}`,
           ),
         );
       }
@@ -627,6 +636,7 @@ export const systemUninstallHost = (
         platform,
         environment,
         systemPaths,
+        resources,
       );
       redirection = appDataRedirection(supported);
       if (projectDirectory !== undefined) {
@@ -832,11 +842,8 @@ export const systemUninstallHost = (
           }
           // REA never edits the inline layer, so it survives removal.
           const inline = client.inlineConfiguration;
-          if (inline !== undefined) {
-            const layer = { ...inline.parsed, inlineOrigin: inline.origin };
-            originalLayers.push(layer);
-            remainingLayers.push(layer);
-          }
+          originalLayers.push(...inlineSources(client));
+          remainingLayers.push(...inlineSources(client));
           const selected = effectiveClientConfiguration(
             originalLayers,
             undefined,
@@ -851,13 +858,21 @@ export const systemUninstallHost = (
             clientRegistrationOwnership(selected, client) === "owned"
               ? remaining !== undefined
               : !isDeepStrictEqual(selected, remaining);
+          // A read-only file that sets REA's entry keeps it after any removal.
+          const overriding =
+            inline?.path !== undefined &&
+            inlineRegistrationOrigins(client).length > 0
+              ? inline.path
+              : undefined;
           if (altersEffectiveRegistration)
             return item(
               client.name,
               "failed",
-              client.format === "opencode"
-                ? "Removing REA's registration would activate or change an unowned OpenCode registration in another configuration layer, including a possible V1 fallback; no change was made. Remove or replace that registration manually, then rerun uninstall."
-                : `Removing REA's registration would activate or change a registration that another Kilo configuration layer${inline === undefined ? "" : ` or ${inline.origin}, which REA does not edit,`} keeps in effect; no change was made. Remove or replace that registration manually, then rerun uninstall.`,
+              overriding !== undefined
+                ? `${overriding} sets REA's ${PRODUCT_IDENTITY.mcpServerKey} registration and REA does not edit it, so it stays in effect; no change was made. Remove the ${PRODUCT_IDENTITY.mcpServerKey} server from ${overriding}, then rerun uninstall.${inlineCaution(client)}`
+                : client.format === "opencode"
+                  ? "Removing REA's registration would activate or change an unowned OpenCode registration in another configuration layer, including a possible V1 fallback; no change was made. Remove or replace that registration manually, then rerun uninstall."
+                  : `Removing REA's registration would activate or change a registration that another Kilo configuration layer${inline === undefined ? "" : ` or ${inline.origin}, which REA does not edit,`} keeps in effect; no change was made. Remove or replace that registration manually, then rerun uninstall.`,
             );
         }
         // REA writes only the user layer. If the read-only lower layers alone
@@ -1053,7 +1068,7 @@ const readClientConfiguration = async (
     );
   if (client.configPathError !== undefined)
     return configurationFailure(client.configPathError);
-  const { format } = client;
+  const format = client.documentFormat ?? client.format;
   if (format === "unsupported")
     return itemRead(
       item(
@@ -1154,7 +1169,12 @@ const resolveProjectUninstallClients = async (
   const selected: UninstallClient[] = [];
   for (const userClient of supported) {
     const reportIssue = (path: string, detail: string) => {
-      const client = { ...userClient, configPath: path };
+      const documentFormat = projectDocumentFormat(userClient);
+      const client = {
+        ...userClient,
+        configPath: path,
+        ...(documentFormat === undefined ? {} : { documentFormat }),
+      };
       selected.push(client);
       targets.set(client, {
         kind: "issue",
@@ -1224,7 +1244,12 @@ const resolveProjectUninstallClients = async (
     for (const source of configuration.projectSources ?? []) {
       const path = source.sourcePath;
       if (!localPaths.has(path) || !registrationPresent(source)) continue;
-      const client = { ...userClient, configPath: path };
+      const documentFormat = projectDocumentFormat(userClient);
+      const client = {
+        ...userClient,
+        configPath: path,
+        ...(documentFormat === undefined ? {} : { documentFormat }),
+      };
       selected.push(client);
       const prepared = await prepareProjectRemoval(
         plan,
@@ -1610,7 +1635,10 @@ const removeClient = async (
     try {
       const text = await fileSystem.readText(publication.path);
       await publication.assertCurrent(text);
-      const parsed = parseClientConfiguration(text, client.format);
+      const parsed = parseClientConfiguration(
+        text,
+        client.documentFormat ?? client.format,
+      );
       if (parsed.ok) {
         const readback = parsed.value;
         if (

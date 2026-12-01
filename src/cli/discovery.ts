@@ -391,7 +391,9 @@ const unknownCommandAnswer = (
     ? availableUpdate(cli.name, PRODUCT_IDENTITY.packageVersion, environment)
     : undefined;
   const notice =
-    update === undefined ? [] : updateNoticeCta(cli.name, update).commands;
+    update === undefined
+      ? []
+      : updateNoticeCta(cli.name, update, environment).commands;
   const { command, cta, failure } = unknownCommandReply({
     name: cli.name,
     global,

@@ -1,11 +1,21 @@
 import { compareUnicodeCodePoints } from "../domain/unicodeCodePointOrder.js";
-import { normalizeArtifactPath } from "../resources/index.js";
+import {
+  ArtifactReaderFailure,
+  normalizeArtifactPath,
+} from "../resources/index.js";
 import type {
   ArtifactReader,
   ArtifactReaderTraversal,
   ArtifactTraversalOmission,
   ArtifactTraversalSink,
 } from "../resources/index.js";
+
+/** A producer limit raised after emitting verified observations and declaring unknown coverage. */
+export class ArtifactTraversalLimitFailure extends ArtifactReaderFailure {
+  constructor(cause: ArtifactReaderFailure) {
+    super("limit", cause.message, { ...cause.primaryFacts(), cause });
+  }
+}
 
 /** A reader whose traversal reports through a sink; its format names it in limitations. */
 interface TraversableArtifactReader<Entry, Options> {
@@ -20,7 +30,7 @@ interface TraversableArtifactReader<Entry, Options> {
  * Iterate one reader traversal whose completeness the reader must declare.
  * A traversal that ends without a coverage declaration, or that its consumer
  * stops before the reader finished, reports unknown coverage naming the
- * reader. A failed traversal reports nothing here; its failure is the result.
+ * reader. The wrapper does not infer coverage from a failed traversal.
  * The returned iterator forwards `next` and `return` unchanged, so callers
  * keep unwinding the reader's iterator exactly as they would without it.
  */
