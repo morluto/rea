@@ -231,7 +231,7 @@ export const parseSvdPeripheralMap = (
     readonly name: string;
     readonly derivedFrom: string | null;
     readonly baseAddress: bigint;
-    readonly ownAddressBlocks: readonly SvdAddressBlockRange[];
+    readonly ownAddressBlocks: readonly SvdAddressBlockRange[] | null;
     readonly ownRegisters: ReadonlyMap<bigint, SvdRegisterDescriptor>;
     readonly ownMaxRegEnd: bigint;
   }
@@ -265,32 +265,36 @@ export const parseSvdPeripheralMap = (
       );
     }
 
-    const rawBlocks: SvdAddressBlockRange[] = [];
-    for (const ab of xmlChildrenNamed(pEl, "addressBlock")) {
-      const rawOffText = trimmedText(xmlFirstChildNamed(ab, "offset"));
-      const abOff = rawOffText === null ? 0n : parseBigUint(rawOffText);
-      const abSize = parseBigUint(
-        trimmedText(xmlFirstChildNamed(ab, "size")),
-        MAX_ADDR_SPACE_END,
-      );
-      if (
-        abOff === null ||
-        abSize === null ||
-        abSize <= 0n ||
-        abOff + abSize > MAX_ADDR_SPACE_END
-      ) {
-        if (skipped.length < MAX_SKIPPED_DIAGNOSTICS) {
-          skipped.push(
-            `Skipped <addressBlock> in ${pName} with invalid or out-of-64-bit-range <offset>/<size>.`,
-          );
+    const blockEls = xmlChildrenNamed(pEl, "addressBlock");
+    let ownAddressBlocks: readonly SvdAddressBlockRange[] | null = null;
+    if (blockEls.length > 0) {
+      const rawBlocks: SvdAddressBlockRange[] = [];
+      for (const ab of blockEls) {
+        const rawOffText = trimmedText(xmlFirstChildNamed(ab, "offset"));
+        const abOff = rawOffText === null ? 0n : parseBigUint(rawOffText);
+        const abSize = parseBigUint(
+          trimmedText(xmlFirstChildNamed(ab, "size")),
+          MAX_ADDR_SPACE_END,
+        );
+        if (
+          abOff === null ||
+          abSize === null ||
+          abSize <= 0n ||
+          abOff + abSize > MAX_ADDR_SPACE_END
+        ) {
+          if (skipped.length < MAX_SKIPPED_DIAGNOSTICS) {
+            skipped.push(
+              `Skipped <addressBlock> in ${pName} with invalid or out-of-64-bit-range <offset>/<size>.`,
+            );
+          }
+          continue;
         }
-        continue;
+        const limitErr = chargeExpandedChars(CHAR_COST_PER_EXPANDED_INTERVAL);
+        if (limitErr !== null) return err(limitErr);
+        rawBlocks.push({ offset: abOff, size: abSize });
       }
-      const limitErr = chargeExpandedChars(CHAR_COST_PER_EXPANDED_INTERVAL);
-      if (limitErr !== null) return err(limitErr);
-      rawBlocks.push({ offset: abOff, size: abSize });
+      ownAddressBlocks = coalesceAddressBlocks(rawBlocks);
     }
-    const ownAddressBlocks = coalesceAddressBlocks(rawBlocks);
 
     const ownRegisters = new Map<bigint, SvdRegisterDescriptor>();
     let ownMaxRegEnd = 4n;
@@ -342,7 +346,7 @@ export const parseSvdPeripheralMap = (
   }
 
   interface ResolvedLayout {
-    readonly addressBlocks: readonly SvdAddressBlockRange[];
+    readonly addressBlocks: readonly SvdAddressBlockRange[] | null;
     readonly registers: ReadonlyMap<bigint, SvdRegisterDescriptor>;
     readonly maxRegEnd: bigint;
   }
@@ -395,7 +399,7 @@ export const parseSvdPeripheralMap = (
       }
       const parent = resolvedByName.get(node.derivedFrom)!;
       const addressBlocks =
-        node.ownAddressBlocks.length > 0
+        node.ownAddressBlocks !== null
           ? node.ownAddressBlocks
           : parent.addressBlocks;
 
@@ -450,7 +454,7 @@ export const parseSvdPeripheralMap = (
     if (!resolved.ok) return resolved;
     const { addressBlocks, registers, maxRegEnd } = resolved.value;
     const effectiveBlocks: readonly SvdAddressBlockRange[] =
-      addressBlocks.length > 0
+      addressBlocks !== null
         ? addressBlocks
         : [
             {
@@ -462,7 +466,7 @@ export const parseSvdPeripheralMap = (
             },
           ];
     // Charge inherited or default interval expansion before allocating index entries.
-    if (raw.ownAddressBlocks.length === 0) {
+    if (raw.ownAddressBlocks === null && effectiveBlocks.length > 0) {
       const intervalErr = chargeExpandedChars(
         effectiveBlocks.length * CHAR_COST_PER_EXPANDED_INTERVAL,
       );

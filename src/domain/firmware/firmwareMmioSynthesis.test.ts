@@ -4,7 +4,10 @@ import {
   mmioSynthesisCountsMatch,
 } from "./firmwareMmioSynthesis.js";
 import { parseFirmwareMmioSynthesis } from "./firmwareMmioSynthesisParser.js";
-import { parseSvdPeripheralMap } from "./firmwareSvdPeripherals.js";
+import {
+  matchSvdAddress,
+  parseSvdPeripheralMap,
+} from "./firmwareSvdPeripherals.js";
 
 const encodeRiscvU = (opcode: number, rd: number, imm20: number): number =>
   (((imm20 & 0xfffff) << 12) | ((rd & 0x1f) << 7) | (opcode & 0x7f)) >>> 0;
@@ -630,6 +633,16 @@ describe("parseFirmwareMmioSynthesis across hardware ISAs", () => {
       expect(
         hugeRes.value.skipped.some((s) => s.includes("<addressBlock>")),
       ).toBe(true);
+    }
+
+    // 8. Peripheral whose declared <addressBlock> is rejected keeps empty blocks rather than inventing [0, 0x1000)
+    const rejectedBlockSvd = `<device><peripherals><peripheral><name>BAD_SPAN</name><baseAddress>0x30000000</baseAddress><addressBlock><offset>0x100</offset><size>0xffffffffffffffff</size></addressBlock></peripheral></peripherals></device>`;
+    const rejParsed = parseSvdPeripheralMap(rejectedBlockSvd);
+    expect(rejParsed.ok).toBe(true);
+    if (rejParsed.ok) {
+      expect(
+        matchSvdAddress(rejParsed.value.peripherals, 0x3000_0020n),
+      ).toBeNull();
     }
   });
 });
