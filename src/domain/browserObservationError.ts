@@ -125,5 +125,7 @@ const observationFailureMessage = (
     return `${operation} refused the selected page because it is controlled by or has a registered service worker while the service-worker policy is block. Set environment.service_workers to allow to permit observation, or remove the service worker registration through the browser.`;
   if (reason === "disconnected")
     return `${operation} lost its debugging connection. Verify that the target process is still running, refresh target discovery, and retry the observation.`;
+  if (reason === "protocol_error")
+    return `${operation} received a debugging-protocol reply REA could not read from the selected endpoint. Verify that the endpoint serves the Chrome DevTools Protocol for the selected target, then retry; repeating against the same endpoint is not expected to succeed.`;
   return undefined;
 };

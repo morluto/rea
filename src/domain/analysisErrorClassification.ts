@@ -27,7 +27,11 @@ import {
   BinaryTargetError,
   type BinaryTargetErrorOptions,
 } from "./configurationErrors.js";
-import { EvidenceFileError } from "./evidenceErrors.js";
+import {
+  EvidenceFileError,
+  EvidenceReferenceError,
+  ResourceSnapshotMismatchError,
+} from "./evidenceErrors.js";
 import {
   ProviderSelectionError,
   type ProviderSelectionFailureReason,
@@ -226,11 +230,8 @@ const EVIDENCE_FILE_CLASSIFICATIONS = {
 >;
 
 const UNKNOWN_REGISTRY_CLASSIFICATIONS = {
-  "not-found": classified(
-    "execution_failure",
-    "execution_failure",
-    "change_first",
-  ),
+  // An unknown_id this session does not hold is the caller's selection.
+  "not-found": classified("invalid_request", "invalid_input", "change_first"),
   "already-exists": classified(
     "invalid_request",
     "invalid_input",
@@ -438,6 +439,23 @@ const BROWSER_OBSERVATION_CLASSIFICATIONS = {
   Record<BrowserObservationFailureReason, AnalysisErrorClassification>
 >;
 
+/**
+ * Evidence-reference failures that are the caller's selection rather than
+ * changed or forged Evidence: a reference the selected source does not hold,
+ * and a snapshot path given to a resource-only session, which has no
+ * executable binding. Neither establishes an integrity failure.
+ */
+const MISSING_EVIDENCE_REFERENCE = classified(
+  "invalid_request",
+  "invalid_input",
+  "change_first",
+);
+const RESOURCE_SNAPSHOT_NOT_APPLICABLE = classified(
+  "invalid_request",
+  "invalid_input",
+  "change_first",
+);
+
 /** Any error the caller's cancellation caused reports as that cancellation. */
 const CANCELLED = classified("cancelled", "cancelled", "same_call");
 
@@ -519,6 +537,10 @@ export const classifyAnalysisError = (
     );
   if (error instanceof EvidenceFileError)
     return EVIDENCE_FILE_CLASSIFICATIONS[error.reason];
+  if (error instanceof ResourceSnapshotMismatchError)
+    return RESOURCE_SNAPSHOT_NOT_APPLICABLE;
+  if (error instanceof EvidenceReferenceError && error.reason === "missing")
+    return MISSING_EVIDENCE_REFERENCE;
   if (error instanceof UnknownRegistryError)
     return UNKNOWN_REGISTRY_CLASSIFICATIONS[error.reason];
   if (error._tag === "ProcessCaptureError")
@@ -652,6 +674,16 @@ export const analysisErrorCatalogue =
       CANCELLED,
     ),
     ...reasonRows("EvidenceFileError", EVIDENCE_FILE_CLASSIFICATIONS),
+    catalogueRow(
+      "EvidenceIntegrityError",
+      "Evidence reference missing from the selected source",
+      MISSING_EVIDENCE_REFERENCE,
+    ),
+    catalogueRow(
+      "EvidenceIntegrityError",
+      "analysis snapshot selected for a resource-only session",
+      RESOURCE_SNAPSHOT_NOT_APPLICABLE,
+    ),
     catalogueRow("ProcessCaptureError", "", PROCESS_CAPTURE_FAILED),
     catalogueRow("ProcessCaptureError", "caused by cancellation", CANCELLED),
     ...reasonRows("ProviderSelectionError", PROVIDER_SELECTION_CLASSIFICATIONS),
