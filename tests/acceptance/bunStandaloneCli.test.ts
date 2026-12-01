@@ -104,7 +104,7 @@ cliTest(
     expect(await inspect()).toMatchObject({
       code: "unsupported_target",
       retryable: false,
-      retry: "none",
+      retry_class: "never",
       details: {
         path: source,
         failure_kind: "truncated",

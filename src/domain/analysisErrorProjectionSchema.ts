@@ -30,7 +30,6 @@ const common = {
   retry_class: z
     .enum(["same_call", "change_first", "never", "unknown_outcome"])
     .optional(),
-  retry: z.enum(["none", "backoff", "after_change"]).optional(),
   remediation: remediationSchema,
   recovery: analysisErrorRecoverySchema.optional(),
 };

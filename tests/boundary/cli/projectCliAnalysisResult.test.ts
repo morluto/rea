@@ -442,7 +442,7 @@ it("rewrites target recovery when cleanup drops the retry hint", () => {
     code: "cleanup_incomplete",
     details: { failure_kind: "malformed", format: "zip" },
   });
-  expect(projected.retry).toBeUndefined();
+  expect(projected.retry_class).not.toBe("same_call");
   expect(projected.remediation.action).toContain("inspect_artifact");
   const cliProjected = projectCliCommandOutput(projected, {
     operations: entry.operations,

@@ -695,8 +695,35 @@ const onlyScalarRules = (schema: unknown): schema is Record<string, unknown> =>
   );
 
 /**
+ * The values of a union whose every member is a literal of one scalar type,
+ * such as `anyOf: [{const: "complete"}, {const: "summary"}]`, or undefined.
+ */
+const literalUnionValues = (
+  schema: Record<string, unknown>,
+  references: JsonSchemaReferences,
+): readonly unknown[] | undefined => {
+  if (!Array.isArray(schema.anyOf) || schema.anyOf.length === 0)
+    return undefined;
+  const values: unknown[] = [];
+  const types = new Set<unknown>();
+  for (const member of schema.anyOf) {
+    const resolved = resolveRootProperty(member, references);
+    if (!isSchemaObject(resolved)) return undefined;
+    types.add(resolved.type);
+    if (Object.hasOwn(resolved, "const")) values.push(resolved.const);
+    else if (Array.isArray(resolved.enum)) values.push(...resolved.enum);
+    else return undefined;
+  }
+  const [type] = types;
+  return types.size === 1 && typeof type === "string" && SCALAR_TYPES.has(type)
+    ? values
+    : undefined;
+};
+
+/**
  * The value rules of a scalar root property: its enum, pattern and bounds,
- * including `allOf` members that hold only such rules. A reduced schema keeps
+ * including `allOf` members that hold only such rules, or the values of a
+ * union of literals. A reduced schema keeps
  * them because an agent cannot discover them from the type alone; object and
  * array structure is what the reduction omits.
  */
@@ -705,11 +732,10 @@ const scalarRules = (
   references: JsonSchemaReferences,
 ): Record<string, unknown> => {
   const resolved = resolveRootProperty(value, references);
-  if (
-    !isSchemaObject(resolved) ||
-    typeof resolved.type !== "string" ||
-    !SCALAR_TYPES.has(resolved.type)
-  )
+  if (!isSchemaObject(resolved)) return {};
+  const literals = literalUnionValues(resolved, references);
+  if (literals !== undefined) return { enum: literals };
+  if (typeof resolved.type !== "string" || !SCALAR_TYPES.has(resolved.type))
     return {};
   const rules: Record<string, unknown> = {};
   for (const key of SCALAR_RULE_KEYS)
@@ -726,13 +752,15 @@ const scalarRules = (
  * schemas whose validation structure alone exceeds the compact budget; the
  * canonical schema still rejects malformed calls server-side. Without
  * `keepScalarRules`, properties keep only their types, for a schema whose
- * scalar rules alone would not fit.
+ * scalar rules alone would not fit. `keepDescription` selects the property
+ * descriptions that are kept.
  */
 export const reduceToShallowProperties = (
   schema: Record<string, unknown>,
   reducedAnnotation: string,
   references: JsonSchemaReferences = new JsonSchemaReferences(schema),
   keepScalarRules = true,
+  keepDescription: (name: string, property: unknown) => boolean = () => true,
 ): Record<string, unknown> => {
   const properties = isSchemaObject(schema.properties) ? schema.properties : {};
   const description = [
@@ -744,7 +772,9 @@ export const reduceToShallowProperties = (
   const shallow = Object.fromEntries(
     Object.entries(properties).map(([name, value]) => {
       const description =
-        isSchemaObject(value) && typeof value.description === "string"
+        isSchemaObject(value) &&
+        typeof value.description === "string" &&
+        keepDescription(name, value)
           ? { description: value.description }
           : {};
       return [
