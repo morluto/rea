@@ -154,10 +154,6 @@ it("advertises exact source selection and retains its scope through summary, Evi
         canonical.inputSchema.safeParse({ input_path: root, source_paths })
           .success,
       ).toBe(false);
-    // Known gap (#15311): the reduced schema keeps the array's item type but
-    // not its minItems or item minLength (servedSchemaParity.test.ts).
-    for (const source_paths of [[], [""]])
-      expect(validate({ input_path: root, source_paths })).toBe(true);
     const selected = await client.callTool({
       name: "analyze_javascript_application",
       arguments: {

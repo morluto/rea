@@ -71,10 +71,9 @@ it("accepts one spelling per compare_artifacts source and serves every accepted 
       expect(contract.inputSchema.safeParse(input).success, label).toBe(
         accepted,
       );
-      // Known gap (#15311): the served schema reduces each side to an
-      // object, so it accepts every side and runtime rejects the invalid
-      // ones. servedSchemaParity.test.ts lists `compare_artifacts left.*`.
-      expect(validate(input), label).toBe(true);
+      // Every valid side passes the served schema; invalid sides are
+      // refused at runtime, and the catalog sweep tracks what is served.
+      if (accepted) expect(validate(input), label).toBe(true);
     }
   expect(contract.inputSchema.safeParse({ left: retained }).success).toBe(
     false,

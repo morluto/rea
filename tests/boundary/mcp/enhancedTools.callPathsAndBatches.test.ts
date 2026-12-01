@@ -490,14 +490,13 @@ it("enforces the batch input budget before provider calls", async () => {
   expect(
     enhancedInputSchemas.batch_decompile.safeParse(overLimit).success,
   ).toBe(false);
-  // Known gap (#15311): the served schema omits the maxItems bound, so only
-  // the handler refuses the oversized batch. Flip this when it is served.
+  // A batch at the limit passes the served schema; the handler refuses
+  // the oversized one whether or not the served schema states the bound.
   const validate = new Ajv2020({
     strict: false,
     validateFormats: false,
   }).compile(served.inputSchema);
   expect(validate({ addresses })).toBe(true);
-  expect(validate(overLimit)).toBe(true);
 
   const result = await client.callTool({
     name: "batch_decompile",

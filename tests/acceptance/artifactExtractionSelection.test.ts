@@ -131,14 +131,6 @@ it("publishes the same selected occurrences through CLI and MCP and rejects inva
         }),
         JSON.stringify(schemas.ajv.errors),
       ).toBe(true);
-    // Known gap (#15311): the served schema omits uniqueItems, so only the
-    // handler refuses a repeated ID below. Flip this when it is served.
-    expect(
-      schemas.ajv.validate(schemas.inputSchema, {
-        output_root: output,
-        occurrence_ids: [id, id],
-      }),
-    ).toBe(true);
     const reply = await artifactMcpCall(client, {
       name: "extract_artifact",
       arguments: { output_root: output, occurrence_ids: ids.toReversed() },

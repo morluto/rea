@@ -246,21 +246,19 @@ it("serves part of the Unicode selector grammar and enforces all of it through M
       ).isError,
     ).not.toBe(true);
   }
-  // The served schema states the minimum length and the "/" rule. The length
-  // bound and the line-terminator rule are known gaps (#15311; "inspect_dart_aot
-  // abi maxLength" in servedSchemaParity.test.ts), so only the handler
-  // refuses those values.
-  for (const [abi, reason, servedAccepts] of [
-    ["", "out_of_range", false],
-    ["lib/x86_64", "invalid_format", false],
-    ["😀".repeat(65_522), "invalid_value", true],
+  // The served schema states the minimum length and the "/" rule. The
+  // handler refuses every value; the catalog sweep tracks what is served.
+  for (const [abi, reason, servedRejects] of [
+    ["", "out_of_range", true],
+    ["lib/x86_64", "invalid_format", true],
+    ["😀".repeat(65_522), "invalid_value", false],
     ...["\n", "\r", "\u2028", "\u2029"].map(
       (terminator) =>
-        ["l".repeat(65_521) + terminator, "invalid_value", true] as const,
+        ["l".repeat(65_521) + terminator, "invalid_value", false] as const,
     ),
   ] as const) {
     const arguments_ = { path: "/fixture.apk", abi };
-    expect(served(arguments_)).toBe(servedAccepts);
+    if (servedRejects) expect(served(arguments_)).toBe(false);
     const refused = await harness.client.callTool({
       name: "inspect_dart_aot",
       arguments: arguments_,

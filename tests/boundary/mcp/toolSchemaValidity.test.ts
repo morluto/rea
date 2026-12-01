@@ -654,10 +654,6 @@ const advertiseAndEnforceItemSelectorCollectionConstraints =
       const input = itemInput(collection, selector);
       const label = `${collection}/${Object.keys(selector as object)[0]}`;
       expect(contract.inputSchema.safeParse(input).success, label).toBe(false);
-      // Known gap (#15311): the served schema reduces `view` to its type, so
-      // it accepts these. servedSchemaParity.test.ts lists the gap as
-      // `inspect_analysis_view view.*`; remove this branch when it is fixed.
-      expect(validate(input), `served schema accepts ${label}`).toBe(true);
     }
     for (const [collection, selector] of valid) {
       const input = itemInput(collection, selector);
@@ -697,14 +693,12 @@ describe("MCP process input JSON Schema", () => {
       expect(processContract.inputSchema.safeParse(input).success).toBe(false);
       expect(validate(input)).toBe(false);
     }
-    // Known gap: the portable dialect advertises a record as an open object,
-    // so the served schema accepts a NUL environment value that runtime
-    // rejects. Remove this branch when the served schema carries the rule.
+    // Runtime refuses a NUL environment value whether or not the served
+    // schema states the rule; the catalog sweep tracks what is served.
     const nulEnvironmentValue = { ...base, environment: { KEY: "value\0" } };
     expect(
       processContract.inputSchema.safeParse(nulEnvironmentValue).success,
     ).toBe(false);
-    expect(validate(nulEnvironmentValue)).toBe(true);
     const terminalInput = {
       ...base,
       events: [{ type: "input", at_ms: 0, data: "\0" }],
