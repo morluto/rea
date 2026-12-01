@@ -3,6 +3,7 @@ import { describe, expect, it, onTestFinished, vi } from "vitest";
 
 import { AnalysisOutputError } from "../../../src/domain/analysisErrorCore.js";
 import type { AnalysisError } from "../../../src/domain/analysisErrorBase.js";
+import type { InferiorDispositionState } from "../../../src/domain/debuggerSessionErrors.js";
 import { createEvidence, type Evidence } from "../../../src/domain/evidence.js";
 import type { JsonValue } from "../../../src/domain/jsonValue.js";
 import { err, ok, type Result } from "../../../src/domain/result.js";
@@ -37,7 +38,7 @@ interface Operations {
   readonly start: () => Promise<Result<unknown, AnalysisError>>;
   readonly execute: () => Promise<Result<Evidence, AnalysisError>>;
   readonly close: () => Promise<
-    Result<{ readonly target_state: "unknown" }, AnalysisError>
+    Result<{ readonly target_state: InferiorDispositionState }, AnalysisError>
   >;
   readonly retryCleanup: () => Promise<Result<null, AnalysisError>>;
 }
