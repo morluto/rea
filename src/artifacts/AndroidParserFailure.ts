@@ -10,7 +10,7 @@ export const androidParserFailure =
       { readonly name: string; readonly unit: string }
     >,
   ) =>
-  (failure: ParseFailureError): unknown => {
+  (failure: Pick<ParseFailureError, "failure" | "message">): unknown => {
     const facts = failure.failure;
     if (facts.kind === "limit") {
       const ceiling = limits.get(facts.limit.name);
