@@ -2009,12 +2009,18 @@ it("refuses a missing oci-layout as malformed input", async () => {
   await mkdir(root, { recursive: true });
   const reader = new DirectoryArtifactReader(root);
   try {
-    await expect(
-      parseOciImageLayout(
-        reader,
-        inspectOciImageLayoutInputSchema.parse({ path: root }),
-      ),
-    ).rejects.toBeInstanceOf(ParseFailureError);
+    const parsed = parseOciImageLayout(
+      reader,
+      inspectOciImageLayoutInputSchema.parse({ path: root }),
+    );
+    await expect(parsed).rejects.toBeInstanceOf(ParseFailureError);
+    await expect(parsed).rejects.toMatchObject({
+      failure: {
+        kind: "malformed",
+        format: "oci-image-layout",
+        detail: "Selected directory has no oci-layout file.",
+      },
+    });
   } finally {
     await reader.close();
   }
