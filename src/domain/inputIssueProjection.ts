@@ -500,6 +500,45 @@ const narrowUnionBranches = (
   return currentErrors;
 };
 
+/**
+ * Drop alternatives that require every omitted argument another alternative
+ * requires, and more. The input selected the alternative that admits more
+ * omissions, such as one that defaults an omitted discriminator.
+ */
+const narrowByOmittedArguments = (
+  branches: readonly (readonly z.core.$ZodIssue[])[],
+  targetValue: object,
+  budget?: { remaining: number },
+): readonly (readonly z.core.$ZodIssue[])[] => {
+  const omitted = branches.map((branch) => {
+    const keys = new Set<string>();
+    for (const issue of branch) {
+      if (budget !== undefined) {
+        budget.remaining -= 16;
+        if (budget.remaining < 0) throw projectionBudgetExceeded;
+      }
+      const [key] = issue.path;
+      if (
+        issue.path.length === 1 &&
+        typeof key === "string" &&
+        !Object.hasOwn(targetValue, key)
+      )
+        keys.add(key);
+    }
+    return keys;
+  });
+  const kept = branches.filter(
+    (_, index) =>
+      !omitted.some(
+        (other, otherIndex) =>
+          otherIndex !== index &&
+          other.size < omitted[index]!.size &&
+          [...other].every((key) => omitted[index]!.has(key)),
+      ),
+  );
+  return kept.length > 0 ? kept : branches;
+};
+
 interface UnionProjectionContext {
   readonly input: unknown;
   readonly projectChildIssue: (
@@ -579,6 +618,8 @@ const projectUnionIssue = (
         narrowed = payloadNarrowed;
       }
     }
+    if (narrowed.length > 1)
+      narrowed = narrowByOmittedArguments(narrowed, targetValue, budget);
 
     activeErrors = narrowed;
   }
