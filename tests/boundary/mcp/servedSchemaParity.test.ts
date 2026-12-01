@@ -684,6 +684,8 @@ it("derives violations for root, nested and array path fields", async () => {
 const REFINEMENT_GAPS: Readonly<Record<string, string>> = {
   // Reduced form; detail literals differ between root union branches (#15311).
   "analyze_javascript_application detail": "a",
+  // Reduced form; the Evidence union's root literal is not re-advertised.
+  "compare_source_to_bundle application.kind": "a",
   "capture_web_screenshot cdp_endpoint": "a",
   "extract_uefi_firmware output_directory": "a",
   "extract_uefi_firmware path": "a",
