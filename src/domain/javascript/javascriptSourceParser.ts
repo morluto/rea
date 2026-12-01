@@ -304,9 +304,6 @@ const restoreOmittedArguments = (
       // Babel 8.1.2 already represents each omitted argument with an explicit
       // null, so the recorded positions are the list itself; rebuilding it would
       // read `.start` off those nulls and lose the whole parse.
-      // Babel 8.1.2 already represents each omitted argument with an explicit
-      // null, so the recorded positions are the list itself; rebuilding it would
-      // read `.start` off those nulls and lose the whole parse.
       if (node.arguments.some((argument) => argument === null)) return;
       // Only gaps between argument spans belong to this list. A diagnostic
       // inside an argument belongs to a nested expression.
@@ -720,7 +717,6 @@ const parseStaticJavaScriptSource = (
       : file;
   } catch (cause: unknown) {
     // Unparseable source is represented by the null return.
-    if (process.env.REA_DEBUG_PARSER === "1") throw cause;
     void cause;
     return null;
   }
