@@ -1,5 +1,9 @@
 import { AnalysisSettings } from "../application/AnalysisSettings.js";
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
+import {
+  Client,
+  InMemoryTransport,
+  SdkErrorCode,
+} from "@modelcontextprotocol/client";
 import type { Tool, ServerContext } from "@modelcontextprotocol/server";
 import { afterEach, expect, it, vi } from "vitest";
 import { z } from "zod";
@@ -495,7 +499,10 @@ it("does not execute a tool cancelled while canonical loading is pending", async
     { name: "fixture", arguments: {} },
     { signal: controller.signal },
   );
-  const rejected = expect(pending).rejects.toBeDefined();
+  // The SDK reports a caller abort as REQUEST_TIMEOUT.
+  const rejected = expect(pending).rejects.toMatchObject({
+    code: SdkErrorCode.RequestTimeout,
+  });
   try {
     await startup.reached(pending, "cancelled caller initialization");
     controller.abort();

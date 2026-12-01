@@ -87,7 +87,7 @@ export const UNRETAINED_EVIDENCE_EXPORT_GUIDANCE =
 
 /** File export when one MCP frame cannot carry the retained session bundle. */
 export const MCP_TRANSPORT_EVIDENCE_EXPORT =
-  "Export complete retained session evidence through export_evidence_bundle to a caller-selected path, or use complete CLI JSON output. The connection remains usable.";
+  "Export complete retained session evidence through export_evidence_bundle to a caller-selected path. The connection remains usable.";
 
 /** Next step when one MCP frame cannot carry a complete retained session bundle. */
 export const MCP_TRANSPORT_EVIDENCE_DISCOVERY = `Discover retained records with get_evidence_bundle and detail: summary, selecting a limit and following page.next_offset; then read selected complete records with detail: records and an exact evidence_id, or inspect compatible records through inspect_analysis_view using an exact Evidence reference. ${MCP_TRANSPORT_EVIDENCE_EXPORT}`;
@@ -329,6 +329,11 @@ export const analysisErrorRemediationAction = (
   }
   if (error instanceof UnknownRegistryError && error.reason === "not-found")
     return "Check that the unknown_id belongs to this session, then retry.";
+  if (
+    error instanceof NoBinaryOpenError &&
+    error.remediationAction !== undefined
+  )
+    return error.remediationAction;
   return analysisErrorUserMessage(error);
 };
 

@@ -351,7 +351,9 @@ incompatible workflow roles are explicit failures; do not infer a substitute
 from ledger order, display names or the active target. A summary or inspection
 page has its own identity: consumers needing complete source facts use its
 `normalized_result.parent_evidence_id`, unless their contract explicitly accepts
-that view.
+that view. Name those producers in `resolveEvidenceRequest`'s
+`completeProducers`; the shared resolver then replaces a selected summary with
+its retained parent before format admission.
 
 New provider-owned source observations require a retention owner. Existing
 caller-owned inputs can also compose on a fixed port without a recorder;

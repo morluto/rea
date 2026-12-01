@@ -1,4 +1,5 @@
 import { nugetNupkgSchema } from "../../../src/domain/nuget/nupkg.js";
+import { budgetedSummaryOf } from "../../fixtures/mcpClientProjection.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { ZipReader } from "@zip.js/zip.js";
@@ -192,7 +193,7 @@ mcpTest(
         true,
       );
       const summary = nupkgContract.outputSchema.parse(
-        summarized.structuredContent,
+        budgetedSummaryOf(summarized),
       );
       expect(summary).toMatchObject({
         operation: "inspect_analysis_view",

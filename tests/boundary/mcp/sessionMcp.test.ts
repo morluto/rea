@@ -1,5 +1,11 @@
-import { text } from "../../support/mcp/toolResult.js";
-import type { RequestAnalysisPort } from "../../../src/ports/AnalysisProvider.js";
+import { callOk, text } from "../../support/mcp/toolResult.js";
+import type {
+  RequestAnalysisPort,
+  AnalysisClient,
+  AnalysisProvider,
+  CapabilityDescriptor,
+  ProviderAvailability,
+} from "../../../src/ports/AnalysisProvider.js";
 import type { ApktoolRequest } from "../../../src/domain/apktool/apktoolResourceAnalysis.js";
 import type { AdbRequest } from "../../../src/domain/adb/adbDeviceAnalysis.js";
 import { unknownTarget } from "../../../src/domain/targetIdentity.js";
@@ -7,6 +13,7 @@ import { ProviderCleanupError } from "../../../src/domain/providerCleanupError.j
 import { createEvidence } from "../../../src/domain/evidence.js";
 import { ProcessCaptureResourceScope } from "../../../src/process/capture/ProcessCaptureLifecycle.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
+import { createHash } from "node:crypto";
 import { readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
@@ -18,12 +25,6 @@ import { z } from "zod";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
-import type {
-  AnalysisClient,
-  AnalysisProvider,
-  CapabilityDescriptor,
-  ProviderAvailability,
-} from "../../../src/ports/AnalysisProvider.js";
 import type { AndroidAnalysisPort } from "../../../src/ports/android/AndroidAnalysisPort.js";
 import {
   createFixtureProviderIdentity,
@@ -121,7 +122,10 @@ describe("MCP snapshot lifecycle ordering", () => {
     sessionObservation.release(ok(first));
     expect((await observation).isError).not.toBe(true);
     expect((await closing).isError).not.toBe(true);
-    expect((await later).isError).toBe(true);
+    // The later call waits behind the close and then finds no open target.
+    expect(parseMcpToolError(await later)).toMatchObject({
+      error: { code: "target_unavailable" },
+    });
     const snapshot = parseAnalysisSnapshot(
       JSON.parse(await readFile(snapshotPath, "utf8")),
     );
@@ -141,13 +145,18 @@ describe("MCP snapshot lifecycle ordering", () => {
     ).not.toBe(true);
     const bytes = await readFile(snapshotPath);
     expect(
-      (
+      parseMcpToolError(
         await mcp.callTool({
           name: "close_binary",
           arguments: { snapshot_path: snapshotPath },
-        })
-      ).isError,
-    ).toBe(true);
+        }),
+      ),
+    ).toMatchObject({
+      error: {
+        code: "invalid_request",
+        details: { operation: "write", reason: "exists", path: snapshotPath },
+      },
+    });
     expect(Buffer.compare(await readFile(snapshotPath), bytes)).toBe(0);
     expect(
       (
@@ -161,14 +170,30 @@ describe("MCP snapshot lifecycle ordering", () => {
       structured(await mcp.callTool({ name: "binary_session", arguments: {} }))
         .result,
     ).toMatchObject({ open: true });
+    // The reopened session saves the same bytes, so a marker shows the write.
+    await writeFile(snapshotPath, "stale snapshot");
+    const overwritten = await mcp.callTool({
+      name: "close_binary",
+      arguments: { snapshot_path: snapshotPath, overwrite: true },
+    });
+    const written = await readFile(snapshotPath);
+    expect(Buffer.compare(written, bytes)).toBe(0);
+    expect(structured(overwritten).result).toEqual({
+      path: snapshotPath,
+      bytes: written.byteLength,
+      primitive_entries: 1,
+      workflow_entries: 0,
+      evidence_records: 1,
+    });
+    const rewritten = parseAnalysisSnapshot(
+      JSON.parse(written.toString("utf8")),
+    );
     expect(
-      (
-        await mcp.callTool({
-          name: "close_binary",
-          arguments: { snapshot_path: snapshotPath, overwrite: true },
-        })
-      ).isError,
-    ).not.toBe(true);
+      rewritten.entries.map((entry) => [
+        entry.operation,
+        entry.execution.result,
+      ]),
+    ).toEqual([["address_name", first]]);
   });
 });
 
@@ -616,7 +641,7 @@ describe("target-free MCP workflow", () => {
         }),
       ).result,
     ).toMatchObject({ valid: true, truthVerified: false });
-    await mcp.callTool({ name: "open_binary", arguments: { path: second } });
+    await callOk(mcp, "open_binary", { path: second });
     expect(closed.some((path) => path.endsWith("first.hop"))).toBe(true);
     expect(
       text(await mcp.callTool({ name: "binary_session", arguments: {} })),
@@ -641,14 +666,34 @@ describe("target-free MCP workflow", () => {
     expect(
       text(await mcp.callTool({ name: "binary_session", arguments: {} })),
     ).toContain('"open":false');
+    const sha256 = async (path: string) =>
+      createHash("sha256")
+        .update(await readFile(path))
+        .digest("hex");
+    const [firstSha256, secondSha256] = await Promise.all([
+      sha256(first),
+      sha256(second),
+    ]);
     expect(
-      (
+      parseMcpToolError(
         await mcp.callTool({
           name: "open_binary",
           arguments: { path: first, snapshot_path: snapshotPath },
-        })
-      ).isError,
-    ).toBe(true);
+        }),
+      ),
+    ).toMatchObject({
+      error: {
+        code: "evidence_integrity_mismatch",
+        details: {
+          binding_mismatch: {
+            target: {
+              snapshot: { identity: { sha256: secondSha256 } },
+              selected: { identity: { sha256: firstSha256 } },
+            },
+          },
+        },
+      },
+    });
     expect(
       structured(await mcp.callTool({ name: "list_unknowns", arguments: {} }))
         .result,
@@ -682,7 +727,7 @@ describe("MCP snapshot open ordering", () => {
       resources,
     );
     const snapshotPath = join(directory, "analysis.json");
-    await mcp.callTool({ name: "open_binary", arguments: { path: second } });
+    await callOk(mcp, "open_binary", { path: second });
     expect(
       (
         await mcp.callTool({
@@ -691,7 +736,7 @@ describe("MCP snapshot open ordering", () => {
         })
       ).isError,
     ).not.toBe(true);
-    await mcp.callTool({ name: "open_binary", arguments: { path: first } });
+    await callOk(mcp, "open_binary", { path: first });
 
     // Dispatched without awaiting, like a client issuing one turn's calls.
     const opening = mcp.callTool({
