@@ -11,7 +11,13 @@ import {
 import { isImmutableJsonSnapshot } from "../immutableJson.js";
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
 import { filterSet } from "./selectViewRows.js";
-import { invalidAnalysisView } from "./analysisViewErrors.js";
+import {
+  ANALYSIS_VIEW_PAGE_ALLOWANCE,
+  ANALYSIS_VIEW_PAGE_BYTES,
+  ANALYSIS_VIEW_REFUSAL_PARENT_NOTE,
+  invalidAnalysisView,
+} from "./analysisViewErrors.js";
+import { VIEW_PROJECTION_BYTES } from "./analysisViewPageBudget.js";
 import {
   boundedViewLimitations,
   completeWithinViewCoverage,
@@ -28,6 +34,7 @@ import {
 import type { JsonValue } from "../jsonValue.js";
 import { jsonValueByteLength } from "../jsonValueByteLength.js";
 import { AnalysisResourceConstraintError } from "../analysisErrorCore.js";
+import { fixedAllowanceOptions } from "../fixedAllowanceRemediation.js";
 
 const matchRow = nativeFunctionMatchSchema.extend({
   left_count: z.number().int().nonnegative(),
@@ -107,11 +114,6 @@ interface Checked {
 }
 const checked = new WeakMap<object, Checked>();
 const readReport = createAnalysisViewResultReader(nativeFunctionMatchingSchema);
-// Leave room for the Evidence envelope and duplicated MCP text/structured output.
-const BYTE_SOURCE_PAGE_BYTES = 1024 * 1024;
-const BYTE_SOURCE_PROJECTION_BYTES =
-  BYTE_SOURCE_PAGE_BYTES -
-  (jsonValueByteLength({ view_digest: "0".repeat(64) }) - 1);
 
 type Request = z.output<typeof nativeFunctionMatchingViewRequestSchema>;
 type MatchRequest = Exclude<Request, { collection: "byte-sources" }>;
@@ -337,7 +339,7 @@ export const projectNativeFunctionMatchingView = (
           Number.MAX_SAFE_INTEGER,
         ),
       } as JsonValue,
-      BYTE_SOURCE_PROJECTION_BYTES,
+      VIEW_PROJECTION_BYTES,
     );
     const tooLarge = (source?: { evidence_id: string; next_offset: number }) =>
       err(
@@ -347,7 +349,7 @@ export const projectNativeFunctionMatchingView = (
           "The selected byte-source view exceeds the projection allowance.",
           {
             parent_evidence_id: parent.evidenceId,
-            limit_bytes: BYTE_SOURCE_PAGE_BYTES,
+            limit_bytes: ANALYSIS_VIEW_PAGE_BYTES,
             ...(source === undefined
               ? {}
               : {
@@ -355,16 +357,17 @@ export const projectNativeFunctionMatchingView = (
                   next_offset: source.next_offset,
                 }),
           },
-          {
-            retryable: false,
-            remediationAction:
+          fixedAllowanceOptions(ANALYSIS_VIEW_PAGE_ALLOWANCE, "bytes", {
+            limit: ANALYSIS_VIEW_PAGE_BYTES,
+            unit: "bytes",
+            narrowing:
               source === undefined
-                ? "Narrow the selection or inspect the original matching Evidence."
-                : "Inspect the original matching Evidence, or export it if retained; use next_offset to continue after the oversized source.",
-          },
+                ? `${ANALYSIS_VIEW_REFUSAL_PARENT_NOTE} Narrow the selection or inspect the original matching Evidence.`
+                : `${ANALYSIS_VIEW_REFUSAL_PARENT_NOTE} Inspect the original matching Evidence, or export it if retained; use next_offset to continue after the oversized source.`,
+          }),
         ),
       );
-    if (bytes > BYTE_SOURCE_PROJECTION_BYTES) return tooLarge();
+    if (bytes > VIEW_PROJECTION_BYTES) return tooLarge();
     let total = 0,
       byteLimited = false;
     for (const row of entry.report.byte_sources) {
@@ -378,9 +381,9 @@ export const projectNativeFunctionMatchingView = (
         const size =
           jsonValueByteLength(
             item,
-            Math.max(0, BYTE_SOURCE_PROJECTION_BYTES - bytes),
+            Math.max(0, VIEW_PROJECTION_BYTES - bytes),
           ) + 1;
-        if (bytes + size > BYTE_SOURCE_PROJECTION_BYTES) {
+        if (bytes + size > VIEW_PROJECTION_BYTES) {
           if (items.length === 0)
             return tooLarge({
               evidence_id: row.evidence_id,

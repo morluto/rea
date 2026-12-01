@@ -25,6 +25,7 @@ import {
   streamChunkToBuffer,
 } from "../../resources/index.js";
 import {
+  ArtifactTraversalLimitFailure,
   ArtifactTraversalObservation,
   declaredArtifactEntries,
 } from "../ArtifactTraversalObservation.js";
@@ -128,6 +129,7 @@ export const scanReader = async (
   readonly rootContradiction: ArtifactContainerIntegrityPair | undefined;
   /** A directory root's tree digest; absent for every other root. */
   readonly rootDigest: DirectoryRootDigest | undefined;
+  readonly terminalLimit: ArtifactTraversalLimitFailure | undefined;
 }> => {
   const { nodes, occurrences, pendingContradictions } = emptyScan();
   if (reader === undefined)
@@ -144,6 +146,7 @@ export const scanReader = async (
       traversal: { status: "complete", limitations: [] },
       rootContradiction: undefined,
       rootDigest: undefined,
+      terminalLimit: undefined,
     };
   const maximumEntries = acquisitionLimits?.maximumEntries;
   if (
@@ -179,7 +182,7 @@ export const scanReader = async (
         ? new DirectoryTreeDigestBuilder()
         : undefined,
   };
-  await visitArtifactEntries(context, reader, "");
+  const terminalLimit = await visitArtifactEntries(context, reader, "");
   const rootContradiction = containerContradiction(reader, integrity);
   // Archive directories may appear after their children. Resolve containment
   // against the complete index before directory identities are materialized.
@@ -207,6 +210,7 @@ export const scanReader = async (
     traversal: context.traversal.snapshot(),
     rootContradiction,
     rootDigest: context.tree?.finish(),
+    terminalLimit,
   };
 };
 
@@ -296,7 +300,7 @@ const visitArtifactEntries = async (
   context: ScanContext,
   currentReader: ArtifactReader,
   prefix: string,
-): Promise<void> => {
+): Promise<ArtifactTraversalLimitFailure | undefined> => {
   const stack: Array<{
     readonly reader: ArtifactReader;
     readonly prefix: string;
@@ -312,6 +316,7 @@ const visitArtifactEntries = async (
     },
   ];
   let failure: { readonly cause: unknown } | undefined;
+  let terminalLimit: ArtifactTraversalLimitFailure | undefined;
   try {
     while (stack.length > 0) {
       const frame = stack.at(-1);
@@ -462,6 +467,8 @@ const visitArtifactEntries = async (
         limitations: [cause.message],
       });
       context.tree?.incomplete(cause.message);
+    } else if (cause instanceof ArtifactTraversalLimitFailure) {
+      terminalLimit = cause;
     } else failure = { cause };
   } finally {
     // Readers remain owned by the inventory until its complete observation is built.
@@ -471,7 +478,7 @@ const visitArtifactEntries = async (
       } catch (cause: unknown) {
         failure = {
           cause: ArtifactReaderFailure.withCleanup(
-            failure === undefined ? cause : failure.cause,
+            failure === undefined ? (terminalLimit ?? cause) : failure.cause,
             ArtifactReaderFailure.cleanupObservation(
               cause,
               `artifact traversal for ${prefix || reader.format}`,
@@ -482,6 +489,7 @@ const visitArtifactEntries = async (
     }
   }
   if (failure !== undefined) throw failure.cause;
+  return terminalLimit;
 };
 
 /** Record one root-directory member, or why it leaves the tree digest partial. */

@@ -471,6 +471,22 @@ const formatProbes = (
   if (format === "esp-flash-image") return espFlashImageProbes(inventory);
   if (format === "zip") return zipPackageProbes(inventory);
   if (format === "fit") return fitProbes(inventory);
+  if (
+    format === "swf" &&
+    inventory.occurrences.some(
+      (row) =>
+        row.format_metadata?.kind === "swf-binary-data" &&
+        row.format_metadata.nested_swf_signature !== null,
+    )
+  )
+    return [
+      {
+        operation: "extract_artifact",
+        rationale:
+          "Extract a selected binary-data member, then inspect it separately to validate its embedded SWF signature.",
+        authority: "artifact-bytes",
+      },
+    ];
   if (format === "android-dtbo") return androidDtboProbes(inventory);
   if (format === "directory") return directoryProbes(inventory);
   if (format === "pe")
@@ -750,6 +766,11 @@ const probesForFormat = (
 
 /** The dedicated execution-free reader for each single-file format. */
 const STANDALONE_FORMAT_READERS = {
+  evtx: {
+    operation: "inspect_evtx_archive",
+    rationale:
+      "Inventory EVTX file, chunk and record headers without decoding event XML or contacting the source system.",
+  },
   uefi: {
     operation: "inspect_uefi_firmware",
     rationale:

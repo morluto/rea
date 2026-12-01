@@ -363,7 +363,9 @@ linuxIt.each([
       });
 
       expect(closed.isError, JSON.stringify(closed)).not.toBe(true);
-      expect(closed.structuredContent).toEqual({ target_state: "unknown" });
+      expect(closed.structuredContent).toEqual({
+        target_state: staysRunning ? "detached" : "exited",
+      });
       expect(manager.status(sessionId)).toBeUndefined();
       expect(await current.commands()).toEqual(DETACH_COMMANDS);
       expect(current.terminal.output()).not.toContain("__REA_");

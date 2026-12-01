@@ -5,7 +5,7 @@ import {
   type ArtifactResourceScope,
   readStableArtifact,
   projectStableArtifactFailure,
-  stableArtifactInputRecovery,
+  stableArtifactInputOptions,
   readerIntegrityFailure,
 } from "../../resources/index.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
@@ -34,22 +34,13 @@ const inputFailure = (
   message: string,
   parameter = "path",
 ) =>
-  new AnalysisInputError(
-    operation,
+  new AnalysisInputError(operation, stableArtifactInputOptions(cause), [
     {
-      cause,
-      ...(cause instanceof ArtifactReaderFailure
-        ? stableArtifactInputRecovery(cause)
-        : {}),
+      path: [parameter],
+      reason: "invalid_format",
+      message: `${message} (${path})`,
     },
-    [
-      {
-        path: [parameter],
-        reason: "invalid_format",
-        message: `${message} (${path})`,
-      },
-    ],
-  );
+  ]);
 
 const readFailure = (
   failure: unknown,

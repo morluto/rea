@@ -1944,13 +1944,11 @@ it("requires explicit close before an external mutation of an active Ghidra sess
     mutate,
     (_value, error) => error,
   );
-  expect(result).toMatchObject({
-    ok: false,
-    error: {
-      message: expect.stringContaining(
-        "Close the active Ghidra session explicitly",
-      ),
-    },
+  if (result.ok) throw new Error("external mutation was admitted");
+  // A session precondition, not unreadable provider output.
+  expect(projectAnalysisError(result.error)).toMatchObject({
+    code: "capability_unavailable",
+    remediation: { action: expect.stringContaining("call close_binary") },
   });
   expect(mutate).not.toHaveBeenCalled();
   expect(session.activeTarget()?.path).toBe(target);

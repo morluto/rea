@@ -20,11 +20,11 @@ import { parseEvidence } from "../../../src/domain/evidence.js";
 import {
   buildComputerFakes,
   bundleFolder,
-  callOk,
   connectBuildServer,
   expectNoToken,
   startBuildComputer,
 } from "../../fixtures/buildComputerMcp.js";
+import { callOk } from "../../support/mcp/toolResult.js";
 import {
   FAKE_SEGMENTS,
   type FakeApp,

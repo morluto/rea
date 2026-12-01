@@ -5,6 +5,19 @@ export const uniqueSorted = <Value extends string>(
   values: readonly Value[],
 ): Value[] => [...new Set(values)].sort(compareUnicodeCodePoints);
 
+/** Index of the first string that does not follow its predecessor in code-point order. */
+export const firstNonIncreasingIndex = (
+  values: readonly string[],
+): number | undefined => {
+  for (let index = 1; index < values.length; index += 1)
+    if (
+      compareUnicodeCodePoints(values[index - 1] ?? "", values[index] ?? "") >=
+      0
+    )
+      return index;
+  return undefined;
+};
+
 export const firstDuplicateIndex = (
   values: readonly string[],
 ): number | undefined => {

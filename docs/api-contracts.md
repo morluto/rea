@@ -149,7 +149,10 @@ and `diagnostics`. Each supports `fields`, `offset` and `limit` (default 64).
 Exact batch filters include type/field/definition/reference IDs, type names,
 `field_keys` such as `Query.viewer`, owning type names, binding/spread states
 and diagnostic codes. Filters intersect; an empty array selects nothing.
-Identity, source and applicable uncertainty fields always remain. Retained pages
+Identity, source and applicable uncertainty fields always remain. Pages may
+contain fewer rows than the requested limit to fit the view byte allowance.
+Follow `coverage.next_offset` to continue. If one row exceeds the allowance,
+select fewer fields or export the complete Evidence. Retained pages
 and bundle-based queries use the same `graphql-contract` views without rereading
 SDL or rebuilding its schema model.
 

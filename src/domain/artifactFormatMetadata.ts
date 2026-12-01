@@ -1,4 +1,9 @@
 import { z } from "zod";
+import { arEntryMetadataSchema, arMetadataSchema } from "./arFormat.js";
+import {
+  androidSuperImageMetadataSchema,
+  androidSuperPartitionMetadataSchema,
+} from "./formatMetadata/androidSuperImageMetadata.js";
 import {
   macosPkgEntryMetadataSchema,
   macosPkgMetadataSchema,
@@ -66,6 +71,7 @@ import {
   compoundFileEntryMetadataSchema,
   compoundFileMetadataSchema,
   auditdLogMetadataSchema,
+  kubernetesAuditLogMetadataSchema,
   iso9660EntryMetadataSchema,
   iso9660MetadataSchema,
   ntfsMftMetadataSchema,
@@ -85,6 +91,10 @@ import {
   riffXma2MetadataSchema,
   vulkanPipelineCacheMetadataSchema,
 } from "./formatMetadata/mediaAssetMetadata.js";
+import {
+  swfBinaryDataMetadataSchema,
+  swfMetadataSchema,
+} from "./formatMetadata/swfMetadata.js";
 import { ndsEntryMetadataSchema, ndsMetadataSchema } from "./ndsRom.js";
 
 export const artifactFormatMetadataSchema = z.discriminatedUnion("kind", [
@@ -96,6 +106,8 @@ export const artifactFormatMetadataSchema = z.discriminatedUnion("kind", [
   wxapkgEntryMetadataSchema,
   tarMetadataSchema,
   tarEntryMetadataSchema,
+  arMetadataSchema,
+  arEntryMetadataSchema,
   switchExecutableMetadataSchema,
   switchExecutableEntryMetadataSchema,
   pyInstallerMetadataSchema,
@@ -116,6 +128,8 @@ export const artifactFormatMetadataSchema = z.discriminatedUnion("kind", [
   macosPkgMetadataSchema,
   macosPkgEntryMetadataSchema,
   androidSparseImageMetadataSchema,
+  androidSuperImageMetadataSchema,
+  androidSuperPartitionMetadataSchema,
   ubiImageMetadataSchema,
   ubiVolumeMetadataSchema,
   espImageMetadataSchema,
@@ -128,6 +142,7 @@ export const artifactFormatMetadataSchema = z.discriminatedUnion("kind", [
   compoundFileEntryMetadataSchema,
   systemdJournalMetadataSchema,
   auditdLogMetadataSchema,
+  kubernetesAuditLogMetadataSchema,
   dfuSeMetadataSchema,
   dfuSeElementMetadataSchema,
   bfltMetadataSchema,
@@ -136,6 +151,8 @@ export const artifactFormatMetadataSchema = z.discriminatedUnion("kind", [
   espFlashPartitionMetadataSchema,
   fitMetadataSchema,
   fitImageMetadataSchema,
+  swfMetadataSchema,
+  swfBinaryDataMetadataSchema,
   image4EntryMetadataSchema,
   image4MetadataSchema,
   qualcommMbnMetadataSchema,
@@ -221,6 +238,26 @@ const declarationsByKind: {
   "wxapkg-entry": {
     notCompared:
       "index is layout. source_path keeps the declared name, including a producer root prefix the occurrence path strips.",
+  },
+  ar: {
+    notCompared:
+      "The archive kind and symbol table count are properties of the carrier bytes.",
+  },
+  "ar-entry": {
+    unreadable: (metadata) => (metadata.mode === null ? ["mode"] : []),
+    declaration: (metadata) => ({
+      mode: metadata.mode,
+      external: metadata.external,
+      ...(metadata.external
+        ? {
+            source_path: metadata.source_path,
+            member_bytes: metadata.member_bytes,
+            ...(metadata.nested_member_offset === undefined
+              ? {}
+              : { nested_member_offset: metadata.nested_member_offset }),
+          }
+        : {}),
+    }),
   },
   tar: {
     notCompared:
@@ -362,6 +399,14 @@ const declarationsByKind: {
     notCompared:
       "Its header and chunk facts come from the image's own bytes, which content comparison covers. Checksums are recorded, not verified.",
   },
+  "android-super-image": {
+    notCompared:
+      "Its geometry and metadata copy facts come from the image's own bytes, which content comparison covers.",
+  },
+  "android-super-partition": {
+    notCompared:
+      "Partition and extent declarations come from the checksummed metadata. Partition payloads have no independent content comparison.",
+  },
   "ubi-image": {
     notCompared:
       "Its header layout, eraseblock counts and volume table come from the image's own bytes, which content comparison covers.",
@@ -427,6 +472,10 @@ const declarationsByKind: {
   "auditd-log": {
     notCompared:
       "Its fields come from the file's own record headers, which content comparison covers.",
+  },
+  "kubernetes-audit-log": {
+    notCompared:
+      "Its fields come from the file's own audit event lines, which content comparison covers.",
   },
   dfuse: {
     notCompared:
@@ -554,6 +603,13 @@ const declarationsByKind: {
   "mega-drive-rom-entry": {
     notCompared:
       "Its role is in its path and its image offset is layout; content comparison covers its bytes.",
+  },
+  swf: {
+    notCompared:
+      "The carrier and normalized digests identify the stored file and its decoded representation. Content comparison covers stored bytes.",
+  },
+  "swf-binary-data": {
+    declaration: (metadata) => ({ symbol_names: metadata.symbol_names }),
   },
   fit: {
     notCompared:

@@ -6,13 +6,21 @@ import {
 } from "../jsonValue.js";
 import { jsonValueByteLength } from "../jsonValueByteLength.js";
 import { AnalysisResourceConstraintError } from "../analysisErrorCore.js";
+import { fixedAllowanceOptions } from "../fixedAllowanceRemediation.js";
 import { err, ok } from "../result.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import { pageViewCoverage } from "./analysisViewCoverage.js";
-import { invalidAnalysisView } from "./analysisViewErrors.js";
+import {
+  ANALYSIS_VIEW_PAGE_ALLOWANCE,
+  ANALYSIS_VIEW_PAGE_BYTES as PAGE_BYTES,
+  ANALYSIS_VIEW_REFUSAL_PARENT_NOTE,
+  invalidAnalysisView,
+} from "./analysisViewErrors.js";
+import {
+  viewPageBytesWithDigest,
+  WIDEST_VIEW_PAGE_COVERAGE,
+} from "./analysisViewPageBudget.js";
 import type { recordedArrayViewSchema } from "./analysisViewRequest.js";
-
-const PAGE_BYTES = 1024 * 1024;
 
 /**
  * Parent parameters sit on the Evidence root. This page stores them under
@@ -34,11 +42,11 @@ const recordedArrayDepthRefusal = () =>
       "memory",
       `Recorded array view exceeds the maximum JSON nesting depth of ${MAX_JSON_DEPTH}.`,
       { maximum_json_depth: MAX_JSON_DEPTH },
-      {
-        retryable: false,
-        remediationAction:
-          "A recorded value cannot be nested inside an Evidence page without exceeding the JSON depth limit. Retrieve or export the complete parent Evidence, or read it from the caller-supplied Evidence file or bundle.",
-      },
+      fixedAllowanceOptions("The Evidence JSON nesting depth limit", "count", {
+        limit: MAX_JSON_DEPTH,
+        unit: "levels",
+        narrowing: `${ANALYSIS_VIEW_REFUSAL_PARENT_NOTE} Retrieve or export the complete parent Evidence, or read it from the caller-supplied Evidence file or bundle.`,
+      }),
     ),
   );
 
@@ -91,20 +99,7 @@ export const projectRecordedArrayView = (
   // Include the sealed digest and reserve the longest numeric coverage fields
   // before adding rows. Output transport may impose a smaller separate limit.
   const estimateBase = () =>
-    jsonValueByteLength(
-      {
-        ...result,
-        view_digest: "0".repeat(64),
-        coverage: {
-          status: "complete-within-view",
-          examined: Number.MAX_SAFE_INTEGER,
-          total: Number.MAX_SAFE_INTEGER,
-          next_offset: Number.MAX_SAFE_INTEGER,
-          exhausted: false,
-        },
-      },
-      PAGE_BYTES,
-    );
+    viewPageBytesWithDigest({ ...result, coverage: WIDEST_VIEW_PAGE_COVERAGE });
   const omitParameters = (reason: "bytes" | "depth") => {
     result = {
       ...result,
@@ -131,11 +126,11 @@ export const projectRecordedArrayView = (
         "memory",
         "Recorded array view exceeds the 1 MiB page allowance.",
         { maximum_page_bytes: PAGE_BYTES },
-        {
-          retryable: false,
-          remediationAction:
-            "The selected path or one recorded value exceeds the 1,048,576-byte analysis-view page allowance. Retrieve or export the complete parent Evidence, or read it from the caller-supplied Evidence file or bundle.",
-        },
+        fixedAllowanceOptions(ANALYSIS_VIEW_PAGE_ALLOWANCE, "bytes", {
+          limit: PAGE_BYTES,
+          unit: "bytes",
+          narrowing: `${ANALYSIS_VIEW_REFUSAL_PARENT_NOTE} Retrieve or export the complete parent Evidence, or read it from the caller-supplied Evidence file or bundle.`,
+        }),
       ),
     );
   if (bytes > PAGE_BYTES) return tooLarge();
