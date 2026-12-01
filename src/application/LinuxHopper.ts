@@ -1,5 +1,6 @@
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import { macosMajorVersion } from "../domain/macosVersion.js";
+import { unsupportedHopperHostAdvice } from "../hopperPaths/HopperLauncherDiscovery.js";
 import { isAborted } from "../domain/analysisErrorCore.js";
 import type { AnalysisCleanupObservation } from "../domain/analysisErrorBase.js";
 import type { HopperInstallFailureReason } from "./SetupInstallFailure.js";
@@ -99,8 +100,7 @@ export const hopperSetupSupport = (
         };
   return {
     supported: false,
-    remediation:
-      "REA supports Hopper on macOS and selected x86_64 Linux distributions.",
+    remediation: `${unsupportedHopperHostAdvice(platform).reason} Run rea setup without --install-hopper. ${unsupportedHopperHostAdvice(platform).alternative}.`,
   };
 };
 
