@@ -1,3 +1,4 @@
+import { analysisRefusalRemediation } from "../domain/analysisRefusal.js";
 import { nodeCodecResult } from "../kernel/nodeCodecResult.js";
 import type { UefiDecodeFormat } from "./FfsSections.js";
 import { sha256Hex } from "../kernel/sha256Hex.js";
@@ -40,6 +41,7 @@ import type {
   UefiImageScanSummary,
   UefiDecodeResult,
   UefiPayload,
+  ScanOmission,
 } from "./UefiScanContext.js";
 import { scanUefiImage } from "./UefiImageScan.js";
 import {
@@ -155,9 +157,81 @@ const nvramLimitations = (
 };
 
 const targetInputError = (message: string): AnalysisInputError =>
-  new AnalysisInputError("extract_uefi_firmware", { cause: undefined }, [
-    { path: ["target"], reason: "invalid_value", message },
-  ]);
+  new AnalysisInputError(
+    "extract_uefi_firmware",
+    {
+      cause: undefined,
+      conformsToInputContract: true,
+      remediationAction:
+        "Call inspect_uefi_firmware on the same image with the same scan limits, then select an offset and source_stream it reports.",
+    },
+    [{ path: ["target"], reason: "invalid_value", message }],
+  );
+
+type UefiBudget =
+  | NonNullable<ScanOmission["budget"]>
+  | "max_output_bytes"
+  | "max_output_files";
+
+/** The shared recovery for one exhausted caller control. */
+const budgetRecovery = (
+  operation: UefiRequest["operation"],
+  parameter: UefiBudget,
+  effective: number,
+  required?: number,
+): string =>
+  analysisRefusalRemediation({
+    kind: "adjustable_budget",
+    operation,
+    budget: {
+      control_kind: "parameter",
+      parameter,
+      effective_value: effective,
+      unit: parameter === "max_output_bytes" ? "bytes" : "count",
+      minimum: 1,
+      ...BUDGET_RANGE[parameter],
+      applies_at: "next_call",
+      ...(required === undefined ? {} : { required_value: required }),
+    },
+  });
+
+const BUDGET_RANGE: Record<
+  UefiBudget,
+  { readonly maximum: number; readonly default_value: number }
+> = {
+  max_depth: {
+    maximum: UEFI_FIRMWARE_LIMITS.maxDepth,
+    default_value: UEFI_FIRMWARE_LIMITS.defaultMaxDepth,
+  },
+  max_volumes: {
+    maximum: UEFI_FIRMWARE_LIMITS.maxVolumes,
+    default_value: UEFI_FIRMWARE_LIMITS.defaultMaxVolumes,
+  },
+  max_files: {
+    maximum: UEFI_FIRMWARE_LIMITS.maxFiles,
+    default_value: UEFI_FIRMWARE_LIMITS.defaultMaxFiles,
+  },
+  max_output_bytes: {
+    maximum: UEFI_FIRMWARE_LIMITS.maxOutputBytes,
+    default_value: UEFI_FIRMWARE_LIMITS.defaultMaxOutputBytes,
+  },
+  max_output_files: {
+    maximum: UEFI_FIRMWARE_LIMITS.maxOutputFiles,
+    default_value: UEFI_FIRMWARE_LIMITS.defaultMaxOutputFiles,
+  },
+};
+
+/** One recovery line per scan control that stopped work among `omissions`. */
+const scanRecoveries = (
+  request: Extract<
+    UefiRequest,
+    { operation: "inspect_uefi_firmware" | "extract_uefi_firmware" }
+  >,
+  omissions: readonly ScanOmission[],
+): string[] =>
+  [...new Set(omissions.flatMap(({ budget }) => budget ?? []))].map((budget) =>
+    budgetRecovery(request.operation, budget, request.input[budget]),
+  );
 
 type ExtractInput = Extract<
   UefiRequest,
@@ -553,6 +627,10 @@ export class UefiAnalysisProvider implements UefiAnalysisPort {
     imageSha256: string,
     scan: UefiImageScanSummary,
   ): AnalysisExecution {
+    const limitations = [
+      ...scanRecoveries(request, scan.omissions),
+      ...scan.limitations,
+    ];
     const firstVolume = scan.volumes[0];
     const entryBasis =
       firstVolume === undefined
@@ -593,7 +671,7 @@ export class UefiAnalysisProvider implements UefiAnalysisPort {
         unknown_regions: scan.unknownRegions,
         integrity: scan.integrity,
         coverage: scan.coverage,
-        limitations: [...scan.limitations],
+        limitations,
       });
     return createAnalysisExecution(result, UEFI_PROVIDER_IDENTITY, {
       subject: {
@@ -603,7 +681,7 @@ export class UefiAnalysisProvider implements UefiAnalysisPort {
       },
       locations: [{ kind: "artifact-path", path: request.input.path }],
       limitations: [
-        ...scan.limitations,
+        ...limitations,
         "Static cartography only; no executable code is loaded or emulated.",
       ],
     });
@@ -676,6 +754,7 @@ export class UefiAnalysisProvider implements UefiAnalysisPort {
     const plan: UefiPublicationEntry[] = [];
     const emittedStreams = new Set<string>();
     let stagedBytes = 0;
+    const unpublished = { files: 0, bytes: 0, first: "" };
 
     const gap = (
       kind: UefiExtractResult["extraction_gaps"][number]["kind"],
@@ -711,13 +790,9 @@ export class UefiAnalysisProvider implements UefiAnalysisPort {
         plan.length >= input.max_output_files ||
         stagedBytes + payload.bytes.length > input.max_output_bytes
       ) {
-        gap(
-          "size-truncated",
-          logicalPath,
-          payload.sourceStream,
-          payload.range,
-          `Output file or byte limit prevented publication of ${logicalPath}.`,
-        );
+        unpublished.files += 1;
+        unpublished.bytes += payload.bytes.length;
+        unpublished.first ||= logicalPath;
         return null;
       }
       // Logical labels retain ':' and brackets. Output paths use portable
@@ -822,11 +897,31 @@ export class UefiAnalysisProvider implements UefiAnalysisPort {
       }
     }
 
-    for (const omission of scan.omissions) {
-      if (!includes(omission.logical_path)) continue;
+    const selected = scan.omissions.filter((omission) =>
+      includes(omission.logical_path),
+    );
+    for (const omission of selected) {
       checkpoint();
       recordDerivation(omission.source_stream);
-      gaps.push(omission);
+      const { budget: _budget, ...row } = omission;
+      gaps.push(row);
+    }
+    // One fact per exhausted output control, however many files it refused.
+    const outputLimits: string[] = [];
+    for (const [parameter, required] of [
+      ["max_output_files", plan.length + unpublished.files],
+      ["max_output_bytes", stagedBytes + unpublished.bytes],
+    ] as const) {
+      if (required <= input[parameter]) continue;
+      const detail = `${unpublished.files} file(s), ${unpublished.bytes} bytes, were not published (first: ${unpublished.first}). ${budgetRecovery(request.operation, parameter, input[parameter], required)}`;
+      outputLimits.push(detail);
+      gap(
+        "output-budget",
+        selection.logical_path,
+        selection.source_stream,
+        null,
+        detail,
+      );
     }
     if (scan.volumes.length === 0 && gaps.length === 0) {
       gap(
@@ -876,13 +971,18 @@ export class UefiAnalysisProvider implements UefiAnalysisPort {
     return createAnalysisExecution(result, UEFI_PROVIDER_IDENTITY, {
       subject: { path: input.path, sha256: imageSha256, format: "file" },
       locations: [{ kind: "artifact-path", path: input.path }],
-      limitations:
-        input.target.kind === "whole-image"
+      limitations: [
+        ...outputLimits,
+        ...scanRecoveries(request, selected),
+        ...(input.target.kind === "whole-image"
           ? scan.limitations
           : gaps
-              .filter(({ kind }) => kind !== "pad-file")
+              .filter(
+                ({ kind }) => kind !== "pad-file" && kind !== "output-budget",
+              )
               .slice(0, UEFI_FIRMWARE_LIMITS.limitationLines)
-              .map(({ detail }) => detail),
+              .map(({ detail }) => detail)),
+      ],
     });
   }
 

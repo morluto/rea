@@ -97,10 +97,10 @@ const writeTestImage = async (options?: {
 };
 
 /** Schema-validated admission, identical to the shared provider execution. */
-const inspectRequest = (path: string) =>
+const inspectRequest = (path: string, limits?: { max_files: number }) =>
   uefiRequestSchema.parse({
     operation: "inspect_uefi_firmware",
-    input: { path },
+    input: { path, ...limits },
   });
 
 const extractRequest = (
@@ -193,16 +193,16 @@ it("retains the unsupported guided observation with either carrier publication p
       expect(carrier.size).toBe(GUIDED_BODY.length);
       expect((await readFile(carrier.path)).equals(GUIDED_BODY)).toBe(true);
     } else if (name === "file-limit") {
+      // One fact for the exhausted control, with the value that admits it all.
       expect(
         extracted.extraction_gaps.filter(
-          ({ kind }) => kind === "size-truncated",
+          ({ kind }) => kind === "output-budget",
         ),
       ).toEqual([
         expect.objectContaining({
-          logical_path: expect.stringContaining(GUID_DRIVER),
-        }),
-        expect.objectContaining({
-          logical_path: expect.stringContaining(GUID_RAW),
+          detail: expect.stringMatching(
+            /2 file\(s\).*max_output_files budget of 1.*at least 3;/u,
+          ),
         }),
       ]);
     }
@@ -249,11 +249,14 @@ it("publishes exact whole-image payloads and honors the total byte bound", async
     files: [{ source: "raw-section", size: MODULE_A.length }],
     published_bytes: MODULE_A.length,
   });
+  const required = MODULE_A.length + RAW_BODY.length;
   expect(
-    bounded.extraction_gaps.filter(({ kind }) => kind === "size-truncated"),
+    bounded.extraction_gaps.filter(({ kind }) => kind === "output-budget"),
   ).toEqual([
     expect.objectContaining({
-      logical_path: expect.stringContaining(GUID_RAW),
+      detail: expect.stringContaining(
+        `Pass a larger max_output_bytes on the next extract_uefi_firmware call (at least ${required} bytes;`,
+      ),
     }),
   ]);
 });
@@ -1572,7 +1575,7 @@ const verifyOutputLimitCoverage = async (
     expect(extracted.files).toEqual([]);
     expect(extracted.extraction_gaps).toMatchObject([
       {
-        kind: "size-truncated",
+        kind: "fixed-ceiling",
         source_stream: null,
         detail: expect.stringMatching(/exceeds.*bytes/u),
       },
@@ -2330,7 +2333,7 @@ it.each([
   {
     name: "beyond the display limit",
     payload: Buffer.from("A".repeat(512) + "\0", "utf16le"),
-    kind: "size-truncated",
+    kind: "fixed-ceiling",
     offset: 1124,
     length: 2,
   },
@@ -2363,3 +2366,39 @@ it.each([
     }
   },
 );
+
+it("names the caller control and recovery for each exhausted UEFI limit", async () => {
+  const { imagePath, directory } = await writeTestImage({ withGuided: false });
+  const provider = new UefiAnalysisProvider();
+  onTestFinished(() => provider.close());
+
+  const inspected = expectOk(
+    await provider.execute(inspectRequest(imagePath, { max_files: 1 })),
+  ).value.result as UefiInspectResult;
+  expect(inspected.limitations[0]).toContain(
+    "Pass a larger max_files on the next inspect_uefi_firmware call",
+  );
+
+  const extracted = expectOk(
+    await provider.execute(
+      extractRequest(imagePath, join(directory, "out"), {
+        max_output_files: 1,
+      }),
+    ),
+  ).value;
+  expect(extracted.limitations[0]).toContain(
+    "Pass a larger max_output_files on the next extract_uefi_firmware call",
+  );
+
+  const unmapped = await provider.execute(
+    extractRequest(imagePath, join(directory, "unmapped"), {
+      target: { kind: "volume", offset: 1 },
+    }),
+  );
+  expect(unmapped).toMatchObject({
+    ok: false,
+    error: {
+      remediationAction: expect.stringContaining("inspect_uefi_firmware"),
+    },
+  });
+});

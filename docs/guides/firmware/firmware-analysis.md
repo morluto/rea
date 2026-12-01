@@ -118,6 +118,12 @@ extraction. The equivalent CLI options are `--max-volumes`, `--max-files`, and
 `--max-depth`. Unparsed ranges
 within the selection appear in `extraction_gaps` and make extraction partial.
 The gap names the owning volume, file, or section and its source stream.
+Gap `kind` says what stopped the work: `output-budget` (`max_output_files` or
+`max_output_bytes`; one row per exhausted control), `scan-budget`
+(`max_volumes` or `max_files`), `depth-limited` (`max_depth`), `fixed-ceiling`
+(a parser bound with no override), or `size-truncated` (a declared length the
+bytes do not satisfy). `limitations` gives the recovery for each caller
+control.
 
 Each published file records its owning FFS file in `ffs_file` (GUID, UI name,
 type and logical path), or null for bytes outside any mapped file. A whole

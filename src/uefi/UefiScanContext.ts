@@ -74,7 +74,10 @@ export interface UefiDecodedStream {
   readonly carrier: UefiPayload;
 }
 
-export type ScanOmission = UefiExtractResult["extraction_gaps"][number];
+export type ScanOmission = UefiExtractResult["extraction_gaps"][number] & {
+  /** The caller's scan control that caused this omission, if one did. */
+  budget?: "max_depth" | "max_volumes" | "max_files";
+};
 
 export interface UefiImageScanSummary {
   readonly inputSize: number;
@@ -184,6 +187,7 @@ export class UefiScanContext {
     start: number,
     end: number,
     detail: string,
+    budget?: ScanOmission["budget"],
   ): void {
     if (start >= end) return;
     this.recordOmission({
@@ -192,6 +196,7 @@ export class UefiScanContext {
       source_stream: region.sourceStream ?? null,
       range: { offset: start, length: end - start },
       detail,
+      ...(budget === undefined ? {} : { budget }),
     });
   }
 
@@ -200,6 +205,7 @@ export class UefiScanContext {
     payload: UefiPayload,
     kind: ScanOmission["kind"],
     detail: string,
+    budget?: ScanOmission["budget"],
   ): null {
     if (payload.bytes.length > 0) this.compressedCarriers.set(path, payload);
     this.recordOmission({
@@ -208,6 +214,7 @@ export class UefiScanContext {
       source_stream: payload.sourceStream,
       range: payload.range.length > 0 ? payload.range : null,
       detail,
+      ...(budget === undefined ? {} : { budget }),
     });
     return null;
   }
@@ -227,7 +234,7 @@ export class UefiScanContext {
     if (length <= 0) return;
     if (!this.reserve()) {
       this.noteOmission(
-        "size-truncated",
+        "fixed-ceiling",
         region,
         logicalPath,
         absoluteStart,
@@ -295,13 +302,14 @@ export class UefiScanContext {
         logicalPath,
         payload,
         "depth-limited",
-        `Decode depth limit reached under ${logicalPath}.`,
+        `Decode depth limit max_depth=${this.limits.maxDepth} reached under ${logicalPath}.`,
+        "max_depth",
       );
     if (maxOutputBytes <= 0)
       return this.noteCarrierGap(
         logicalPath,
         payload,
-        "size-truncated",
+        "fixed-ceiling",
         `Aggregate decoded output limit reached under ${logicalPath}.`,
       );
     if (payload.bytes.length === 0)
@@ -345,7 +353,7 @@ export class UefiScanContext {
         logicalPath,
         payload,
         decodedResult.reason === "output-limit"
-          ? "size-truncated"
+          ? "fixed-ceiling"
           : "unparsed-region",
         `${format} decode failed at ${logicalPath}: ${decodedResult.message}`,
       );
@@ -355,7 +363,7 @@ export class UefiScanContext {
       return this.noteCarrierGap(
         logicalPath,
         payload,
-        "size-truncated",
+        "fixed-ceiling",
         `Decoded output exceeded its byte limit at ${logicalPath}.`,
       );
     }

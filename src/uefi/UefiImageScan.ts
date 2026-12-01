@@ -95,7 +95,8 @@ const scanVolumesInRegion = async (
       parentLogicalPath,
       region.origin,
       regionEnd,
-      `Volume depth limit ${ctx.limits.maxDepth} reached under ${parentLogicalPath}.`,
+      `Volume depth limit max_depth=${ctx.limits.maxDepth} reached under ${parentLogicalPath}.`,
+      "max_depth",
     );
     return { volumes: localRecords, status: "limited" };
   }
@@ -221,14 +222,16 @@ const scanVolumesInRegion = async (
         ? `Structural record limit reached during volume scan under ${parentLogicalPath}.`
         : discovered.limit === "candidates"
           ? `Volume candidate limit reached under ${parentLogicalPath}.`
-          : `Firmware volume budget ${ctx.limits.maxVolumes} reached under ${parentLogicalPath}.`;
+          : `Firmware volume budget max_volumes=${ctx.limits.maxVolumes} reached under ${parentLogicalPath}.`;
+    const volumeBudget = discovered.limit === null;
     ctx.noteOmission(
-      "size-truncated",
+      volumeBudget ? "scan-budget" : "fixed-ceiling",
       region,
       parentLogicalPath,
       volumeLimitFrom ?? mappedThrough,
       regionEnd,
       detail,
+      volumeBudget ? "max_volumes" : undefined,
     );
     return { volumes: localRecords, status: "limited" };
   }
@@ -279,15 +282,17 @@ const walkFiles = async (
     const read = readFfsHeader(fileArea, cursor, header, reserveFile);
     const at = absoluteOffset(fileArea, cursor);
     if (read.kind === "limited") {
+      const structural = ctx.structuralLimitReached;
       ctx.noteOmission(
-        "size-truncated",
+        structural ? "fixed-ceiling" : "scan-budget",
         fileArea,
         volume.logical_path,
         at,
         volumeEnd,
-        ctx.structuralLimitReached
+        structural
           ? `Structural record limit reached during FFS walk in ${volume.logical_path}.`
-          : `FFS file budget ${ctx.limits.maxFiles} reached inside ${volume.logical_path}.`,
+          : `FFS file budget max_files=${ctx.limits.maxFiles} reached inside ${volume.logical_path}.`,
+        structural ? undefined : "max_files",
       );
       return;
     }
@@ -491,7 +496,7 @@ const walkSectionChain = async (
   if (walked.remainder !== null) {
     const limited = walked.remainder.kind === "limited";
     ctx.noteOmission(
-      limited ? "size-truncated" : "unparsed-region",
+      limited ? "fixed-ceiling" : "unparsed-region",
       region,
       parentLogicalPath,
       absoluteOffset(region, walked.remainder.start),
@@ -605,7 +610,7 @@ const walkSectionChain = async (
       else {
         const limited = name.kind === "limited";
         ctx.noteOmission(
-          limited ? "size-truncated" : "unparsed-region",
+          limited ? "fixed-ceiling" : "unparsed-region",
           region,
           logicalPath,
           limited ? payload.range.offset + UI_STRING_BYTES : draft.absoluteBase,
@@ -633,7 +638,8 @@ const walkSectionChain = async (
           logicalPath,
           payload.range.offset,
           payload.range.offset + payload.range.length,
-          `Section depth limit reached under ${logicalPath}.`,
+          `Section depth limit max_depth=${ctx.limits.maxDepth} reached under ${logicalPath}.`,
+          "max_depth",
         );
       } else {
         const childUi = await walkSectionChain(

@@ -275,7 +275,7 @@ export function parseFirmwareVolumeHeader(
 }
 
 interface FirmwareVolumeExtensionIssue {
-  readonly kind: "unparsed-region" | "size-truncated";
+  readonly kind: "unparsed-region" | "size-truncated" | "fixed-ceiling";
   readonly offset: number;
   readonly length: number;
   readonly detail: string;
@@ -305,7 +305,7 @@ export function* inspectFirmwareVolumeExtension(
     const available = entries.end - local;
     if (!reserve()) {
       yield {
-        kind: "size-truncated",
+        kind: "fixed-ceiling",
         offset,
         length: available,
         detail: `Structural record limit reached at FV extension offset 0x${offset.toString(16)}.`,

@@ -476,7 +476,7 @@ it("marks the scan partial when the FFS file budget is hit", async () => {
   expect(summary.volumes[0]?.ffs_files).toHaveLength(1);
   expect(summary.omissions).toMatchObject([
     {
-      kind: "size-truncated",
+      kind: "scan-budget",
       logical_path: "flash/FV@0x0",
       detail: expect.stringContaining("FFS file budget"),
     },
@@ -534,12 +534,12 @@ it("marks partial when the structural budget ends inside a section chain", async
   expect(scan.omissions).toEqual(
     expect.arrayContaining([
       expect.objectContaining({
-        kind: "size-truncated",
+        kind: "fixed-ceiling",
         logical_path: expect.stringContaining("/FFS:"),
         detail: expect.stringContaining("section walk"),
       }),
       expect.objectContaining({
-        kind: "size-truncated",
+        kind: "fixed-ceiling",
         logical_path: carrierPath,
         source_stream: carrierPath,
         range: { offset: 0, length: decoded.length },
@@ -606,7 +606,7 @@ it("reports one gap when a confirmed decoded FV exceeds the volume budget", asyn
   );
   expect(scan.omissions).toMatchObject([
     {
-      kind: "size-truncated",
+      kind: "scan-budget",
       range: { offset: 0, length: nested.buffer.length },
     },
   ]);
