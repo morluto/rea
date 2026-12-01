@@ -167,7 +167,10 @@ const projects = TEST_PROJECTS.map((project) => {
       isolate: project.isolate !== false,
       testTimeout: TEST_DEADLINE_MS[project.group],
       hookTimeout: TEST_DEADLINE_MS[project.group],
-      expect: { poll: pollPolicy(TEST_DEADLINE_MS[project.group]) },
+      expect: {
+        poll: pollPolicy(TEST_DEADLINE_MS[project.group]),
+        requireAssertions: true,
+      },
       ...policy,
     },
   };
@@ -195,7 +198,10 @@ export default defineConfig({
     runner: "./tests/processOwnershipRunner.ts",
     testTimeout: TEST_DEADLINE_MS.source,
     hookTimeout: TEST_DEADLINE_MS.source,
-    expect: { poll: pollPolicy(TEST_DEADLINE_MS.source) },
+    expect: {
+      poll: pollPolicy(TEST_DEADLINE_MS.source),
+      requireAssertions: true,
+    },
     // Deadline probes compare what Vitest applies with the configured policy.
     provide: { testDeadlineScale: DEADLINE_SCALE },
     tags: [
