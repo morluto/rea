@@ -34,20 +34,44 @@ export const pageListingItems = <T>(
   readonly items: T[];
   readonly truncated: boolean;
   readonly limitations: readonly string[];
+  readonly total: number;
+  readonly returned: number;
+  readonly next_offset: number | null;
 } => {
   const offset = paging.offset ?? 0;
   const sliced = items.slice(
     offset,
     paging.limit === undefined ? undefined : offset + paging.limit,
   );
-  const truncated = sliced.length < items.length;
+  const total = items.length;
+  const returned = sliced.length;
+  const next = offset + returned < total ? offset + returned : null;
+  const truncated = returned < total;
   const limitations = truncated
     ? [
-        `Returned ${String(sliced.length)} of ${String(items.length)} ${label} (offset ${String(offset)}${paging.limit === undefined ? "" : `, limit ${String(paging.limit)}`}); adjust offset or limit to read remaining entries.`,
+        `Returned ${String(returned)} of ${String(total)} ${label} (offset ${String(offset)}${paging.limit === undefined ? "" : `, limit ${String(paging.limit)}`}); adjust offset or limit to read remaining entries.`,
       ]
     : [];
-  return { items: sliced, truncated, limitations };
+  return {
+    items: sliced,
+    truncated,
+    limitations,
+    total,
+    returned,
+    next_offset: next,
+  };
 };
+
+/** Structured page census carried on every paged adb listing result. */
+export const listingPageFacts = (page: {
+  readonly total: number;
+  readonly returned: number;
+  readonly next_offset: number | null;
+}) => ({
+  total: page.total,
+  returned: page.returned,
+  next_offset: page.next_offset,
+});
 
 /**
  * Build a parsed-listing execution whose `unparsed_lines`, coverage, and

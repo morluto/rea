@@ -434,6 +434,11 @@ if [ "$1" = "-s" ] && [ "$3" = "shell" ]; then printf 'package:/data/app/x/base.
       base_apk_device_path: "/data/app/x/base.apk",
     },
   ]);
+  expect(result).toMatchObject({
+    total: 1,
+    returned: 1,
+    next_offset: null,
+  });
   const logged = (await readFile(join(root, "argv.log"), "utf8"))
     .trim()
     .split("\n");
@@ -519,6 +524,9 @@ it("pages package, process and directory listings after parsing the provider out
   if (!packages.ok) throw packages.error;
   expect(packages.value.result).toMatchObject({
     packages: [{ package_name: "com.b" }],
+    total: 2,
+    returned: 1,
+    next_offset: null,
     coverage: "partial",
   });
   // One fixed limitation plus the page's own measured paging facts.
@@ -534,6 +542,9 @@ it("pages package, process and directory listings after parsing the provider out
   if (!processes.ok) throw processes.error;
   expect(processes.value.result).toMatchObject({
     processes: [{ pid: 11, name: "first" }],
+    total: 2,
+    returned: 1,
+    next_offset: 1,
     coverage: "partial",
   });
   expect(processes.value.limitations).toEqual([
@@ -547,6 +558,9 @@ it("pages package, process and directory listings after parsing the provider out
   if (!directory.ok) throw directory.error;
   expect(directory.value.result).toMatchObject({
     entries: [{ name: "second" }],
+    total: 2,
+    returned: 1,
+    next_offset: null,
     coverage: "partial",
   });
   expect(directory.value.limitations).toHaveLength(2);
@@ -566,6 +580,9 @@ it("keeps an empty package listing complete with a positive offset", async () =>
   if (!result.ok) throw result.error;
   expect(result.value.result).toMatchObject({
     packages: [],
+    total: 0,
+    returned: 0,
+    next_offset: null,
     coverage: "complete",
   });
   // A complete empty page reports no paging limitation.
@@ -2176,6 +2193,9 @@ it("lists processes, features, and services through fixed commands", async () =>
   if (!pagedFeatures.ok) throw pagedFeatures.error;
   expect(pagedFeatures.value.result).toMatchObject({
     features: [{ name: "android.hardware.nfc", version: 1 }],
+    total: 2,
+    returned: 1,
+    next_offset: null,
     coverage: "partial",
   });
   expect(pagedFeatures.value.limitations).toEqual([
@@ -2198,6 +2218,9 @@ it("lists processes, features, and services through fixed commands", async () =>
     services: [
       { name: "package", interface: "android.content.pm.IPackageManager" },
     ],
+    total: 2,
+    returned: 1,
+    next_offset: 1,
     coverage: "partial",
   });
   expect(pagedServices.value.limitations).toEqual([

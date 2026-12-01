@@ -222,6 +222,22 @@ const listingPagingFields = {
     .describe("Zero-based starting entry index; defaults to 0"),
 } as const;
 
+/** Page census for adb listings that honor limit/offset. */
+const listingPageResultFields = {
+  total: z
+    .int()
+    .nonnegative()
+    .describe("Parsed entry count before this page was applied"),
+  returned: z.int().nonnegative().describe("Entry count included in this page"),
+  next_offset: z
+    .int()
+    .nonnegative()
+    .nullable()
+    .describe(
+      "Offset for the next page, or null when this page exhausted the parsed list",
+    ),
+} as const;
+
 export const adbInputSchemas = {
   inspect_adb_client: z.strictObject({}),
   list_adb_devices: z.strictObject({}),
@@ -756,6 +772,7 @@ export const adbResultSchemas = {
         base_apk_device_path: z.string().min(1),
       }),
     ),
+    ...listingPageResultFields,
     unparsed_lines: z.array(z.string().min(1)),
     coverage: knownCoverageStatusSchema,
   }),
@@ -844,6 +861,7 @@ export const adbResultSchemas = {
         name: z.string(),
       }),
     ),
+    ...listingPageResultFields,
     unparsed_lines: z.array(z.string().min(1)),
     coverage: knownCoverageStatusSchema,
   }),
@@ -863,6 +881,7 @@ export const adbResultSchemas = {
         link_target: z.string().nullable(),
       }),
     ),
+    ...listingPageResultFields,
     unparsed_lines: z.array(z.string().min(1)),
     coverage: knownCoverageStatusSchema,
   }),
@@ -875,6 +894,7 @@ export const adbResultSchemas = {
         version: z.int().nullable(),
       }),
     ),
+    ...listingPageResultFields,
     unparsed_lines: z.array(z.string().min(1)),
     coverage: knownCoverageStatusSchema,
   }),
@@ -887,6 +907,7 @@ export const adbResultSchemas = {
         interface: z.string().nullable(),
       }),
     ),
+    ...listingPageResultFields,
     unparsed_lines: z.array(z.string().min(1)),
     coverage: knownCoverageStatusSchema,
   }),

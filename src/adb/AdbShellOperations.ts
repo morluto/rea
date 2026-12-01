@@ -23,6 +23,7 @@ import {
 } from "./AdbDirectoryListing.js";
 import { collectNumericIssues } from "./AdbNumericIssues.js";
 import {
+  listingPageFacts,
   pageListingItems,
   parsedListingExecution,
 } from "./AdbOperationResults.js";
@@ -100,6 +101,7 @@ export const listAdbPackagesOperation = async ({
         serial: request.input.serial,
         scope: request.input.scope,
         packages: page.items,
+        ...listingPageFacts(page),
       },
       unparsedLines,
       provider,
@@ -251,6 +253,7 @@ export const listAdbProcessesOperation = async ({
         serial: request.input.serial,
         columns,
         processes: page.items,
+        ...listingPageFacts(page),
       },
       unparsedLines,
       provider,
@@ -300,6 +303,7 @@ export const listAdbDirectoryOperation = async ({
         serial: request.input.serial,
         device_path: request.input.device_path,
         entries: page.items,
+        ...listingPageFacts(page),
       },
       unparsedLines,
       provider,
@@ -329,7 +333,12 @@ export const listAdbFeaturesOperation = async ({
   const page = pageListingItems(features, "features", request.input);
   return ok(
     parsedListingExecution(
-      { client, serial: request.input.serial, features: page.items },
+      {
+        client,
+        serial: request.input.serial,
+        features: page.items,
+        ...listingPageFacts(page),
+      },
       unparsedLines,
       provider,
       page.limitations,
@@ -355,7 +364,12 @@ export const listAdbServicesOperation = async ({
   const page = pageListingItems(services, "services", request.input);
   return ok(
     parsedListingExecution(
-      { client, serial: request.input.serial, services: page.items },
+      {
+        client,
+        serial: request.input.serial,
+        services: page.items,
+        ...listingPageFacts(page),
+      },
       unparsedLines,
       provider,
       page.limitations,
