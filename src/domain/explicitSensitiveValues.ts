@@ -69,7 +69,8 @@ export function* explicitValueSpans(
   const next = literals.map((literal) => value.indexOf(literal));
   let pending: ExplicitValueSpan | undefined;
   for (;;) {
-    // Earliest occurrence; at one start, the longest literal (listed first).
+    // Earliest occurrence wins; matches that start inside the pending span,
+    // including at the same start, merge into it below.
     let selected = -1;
     for (let index = 0; index < literals.length; index += 1)
       if (next[index]! >= 0 && (selected < 0 || next[index]! < next[selected]!))
