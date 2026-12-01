@@ -546,17 +546,16 @@ describe("EVTX source fidelity", () => {
     },
   );
 
-  it("reports trailing empty storage without inventing records", () => {
-    const bytes = Buffer.concat([
-      evtx([chunk(0, [record(1)])]),
-      Buffer.alloc(CHUNK_BYTES),
-    ]);
-    const archive = parsed(bytes);
+  it("reports a zero-filled slot inside the declared chunk count as invalid", () => {
+    // Only slots after the declared count are unused space; a declared chunk
+    // that reads as zeros was lost.
+    const archive = parsed(
+      evtx([chunk(0, [record(1)]), Buffer.alloc(CHUNK_BYTES)]),
+    );
     expect(archive.events).toHaveLength(1);
-    expect(archive.file_version).toMatchObject({
-      chunk_count: 1,
-      physical_chunk_count: 2,
-    });
+    expect(
+      archive.diagnostics.map(({ code, chunk_number }) => [code, chunk_number]),
+    ).toEqual([["invalid-chunk", 1]]);
     expect(archive.source_coverage.status).toBe("partial");
   });
 
