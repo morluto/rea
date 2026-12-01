@@ -277,7 +277,12 @@ try {
     (await launcher(["analyze-javascript-application", sample, "--json"]))
       .stdout,
   );
-  assert.equal(cli.operation, "analyze_javascript_application");
+  // The CLI delivers the analysis as an Evidence view over the parent
+  // analysis, so the parent operation proves the analysis itself ran.
+  assert.equal(
+    cli.summary?.normalized_result?.parent_operation,
+    "analyze_javascript_application",
+  );
   const guardLoadsAfterAnalysis = (await readFile(marker, "utf8"))
     .trim()
     .split("\n");
@@ -369,7 +374,13 @@ if ($LASTEXITCODE -ne 0 -or -not $piped.healthy) { throw 'Piped doctor failed' }
   }
   reportStage("PowerShell session working directory and output capture");
   const relative = JSON.parse((await sessionPowerShell("relative")).stdout);
-  assert.deepEqual(relative.normalized_result, cli.normalized_result);
+  // Both invocations deliver the analysis as an Evidence view; compare the
+  // view itself, not the envelope, so a missing field cannot pass vacuously.
+  assert.ok(relative.summary?.normalized_result);
+  assert.deepEqual(
+    relative.summary.normalized_result,
+    cli.summary.normalized_result,
+  );
   assert.deepEqual(JSON.parse((await sessionPowerShell("capture")).stdout), {
     captured: true,
     piped: true,
@@ -417,8 +428,14 @@ if ($LASTEXITCODE -ne 0 -or -not $piped.healthy) { throw 'Piped doctor failed' }
       const payload =
         result.structuredContent ??
         JSON.parse(result.content.find(({ type }) => type === "text").text);
-      assert.equal(payload.operation, "analyze_javascript_application");
-      assert.deepEqual(payload.normalized_result, cli.normalized_result);
+      assert.equal(
+        payload.summary?.normalized_result?.parent_operation,
+        "analyze_javascript_application",
+      );
+      assert.deepEqual(
+        payload.summary.normalized_result,
+        cli.summary.normalized_result,
+      );
       await client.ping();
     } finally {
       await client.close();
