@@ -9,7 +9,11 @@ import {
   debPackageFixture,
   notArBytes,
 } from "../../../src/deb/DebPackage.fixture.js";
+import { createServer } from "../../../src/server/createServer.js";
 import { canonicalOutputSchema } from "../../fixtures/canonicalOutputSchema.js";
+import { budgetedSummaryOf } from "../../fixtures/mcpClientProjection.js";
+import { testDeliveryEnvironment } from "../../support/completeEvidenceByDefault.js";
+import { mcpTest } from "../../support/mcp/mcpFixture.js";
 import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
@@ -193,3 +197,78 @@ it("refuses malformed ar bytes and inspects xz-compressed members", async () => 
     await close();
   }
 });
+
+mcpTest(
+  "summarizes a package over the agent result budget and keeps complete Evidence retained",
+  async ({ mcp }) => {
+    const session = createTestBinarySession(() => {
+      throw new Error(
+        "Debian package inspection must not start a deep provider",
+      );
+    });
+    const environment = testDeliveryEnvironment(process.env, "budgeted");
+    const client = await mcp.connect(
+      createServer({ kind: "session", session }, { environment }),
+      undefined,
+      undefined,
+      "budgeted",
+    );
+    try {
+      const root = await createTestTempDirectory("rea-deb-mcp-budget-");
+      const small = join(root, "hello_2.03-1_all.deb");
+      await writeFile(small, debPackageFixture());
+      const inline = await client.callTool({
+        name: "inspect_deb_package",
+        arguments: { path: small },
+      });
+      expect(inline.isError, JSON.stringify(inline.content)).not.toBe(true);
+      expect(
+        completeDebEvidenceSchema.parse(inline.structuredContent).operation,
+      ).toBe("inspect_deb_package");
+
+      const large = join(root, "many-files_1.0_all.deb");
+      await writeFile(
+        large,
+        debPackageFixture({
+          dataEntries: Array.from({ length: 400 }, (_, index) => ({
+            name: `./usr/share/many-files/file-${String(index).padStart(4, "0")}.txt`,
+            content: "x",
+            mode: 0o644,
+          })),
+        }),
+      );
+      const summarized = await client.callTool({
+        name: "inspect_deb_package",
+        arguments: { path: large },
+      });
+      expect(summarized.isError, JSON.stringify(summarized.content)).not.toBe(
+        true,
+      );
+      const summary = debContract.outputSchema.parse(
+        budgetedSummaryOf(summarized),
+      );
+      expect(summary).toMatchObject({
+        operation: "inspect_analysis_view",
+        normalized_result: {
+          kind: "summary",
+          parent_operation: "inspect_deb_package",
+          summary: { package: "hello", data_entry_count: 400 },
+        },
+      });
+      const { parent_evidence_id: parentId } = summary.normalized_result as {
+        readonly parent_evidence_id: string;
+      };
+      const complete = await client.callTool({
+        name: "inspect_deb_package",
+        arguments: { path: large, detail: "complete" },
+      });
+      const evidence = completeDebEvidenceSchema.parse(
+        complete.structuredContent,
+      );
+      expect(evidence.evidence_id).toBe(parentId);
+      expect(evidence.normalized_result.data_entries).toHaveLength(400);
+    } finally {
+      await session.close();
+    }
+  },
+);
