@@ -39,6 +39,11 @@ export const documentationSections = [
         route: "/desktop-applications",
       },
       {
+        text: "Reference engine audits",
+        source: "reference-engine-audits.md",
+        route: "/reference-engine-audits",
+      },
+      {
         text: "Desktop application capture",
         source: "desktop-application-capture.md",
         route: "/desktop-application-capture",

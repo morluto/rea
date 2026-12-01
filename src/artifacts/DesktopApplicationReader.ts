@@ -1,5 +1,5 @@
 import { desktopPathConventions } from "../domain/nativeConvention.js";
-import { basename, isAbsolute } from "node:path";
+import { isAbsolute } from "node:path";
 import {
   ArtifactReaderFailure,
   artifactFileCompletion,
@@ -238,7 +238,6 @@ const scanDirectory = async (
   const files: DesktopFile[] = [];
   const omissions: DesktopOmission[] = [];
   const unityWitnessRoots = new Set<string>();
-  const rootName = basename(root.canonical_path);
   const budget: DesktopReadBudget = {
     bytes: 0,
     maximum: input.max_probe_bytes,
@@ -303,7 +302,7 @@ const scanDirectory = async (
       abortIfNeeded(signal);
       const conventions =
         entry.kind === "file"
-          ? pathConventions(entry.path, rootName)
+          ? pathConventions(entry.path, root.canonical_path)
           : undefined;
       // Reserve the row and every repeated path before retaining them: each
       // convention fact copies at most the path and its probes copy the
@@ -494,9 +493,15 @@ const fileRow = (
 };
 
 /** Path-convention facts of one file; each value repeats at most the path. */
-const pathConventions = (path: string, rootName: string) => {
-  const conventions = desktopPathConventions(path, rootName);
+const pathConventions = (path: string, rootPath: string) => {
+  const conventions = desktopPathConventions(path, rootPath);
   const facts: DesktopFact[] = [];
+  if (conventions.engineInstallationMarker)
+    facts.push({
+      kind: "engine-installation-path-convention",
+      offset: null,
+      value: conventions.engineInstallationMarker,
+    });
   if (
     conventions.unityIl2cppBackupAssembly &&
     conventions.unityIl2cppBackupDirectory !== null

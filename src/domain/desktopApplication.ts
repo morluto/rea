@@ -8,10 +8,13 @@ import { artifactTraversalOmissionKindSchema } from "./artifactGraph.js";
 
 export const desktopFamilySchema = z.enum([
   "dotnet",
+  "unity-editor",
   "unity-mono",
   "unity-il2cpp",
   "unreal",
+  "unreal-editor",
   "godot",
+  "godot-editor",
   "gamemaker",
   "electron",
   "native",
@@ -48,6 +51,18 @@ const desktopFactSchema = z.discriminatedUnion("kind", [
       managed_directory: z.string(),
     }),
   ),
+  z.strictObject({
+    kind: z.literal("engine-installation-path-convention"),
+    offset: z.null(),
+    value: z.strictObject({
+      engine: z.enum(["unity", "godot", "unreal"]),
+      role: z.enum([
+        "editor-executable",
+        "installation-manifest",
+        "plugin-descriptor",
+      ]),
+    }),
+  }),
   fact(
     "native-image-header",
     z.union([
@@ -164,6 +179,7 @@ export const desktopComponentSchema = z.strictObject({
     "protection",
     "ui-framework",
     "runtime-library",
+    "engine-plugin",
   ]),
   basis_file_ids: z.array(prefixedDigestSchema("dsf")).min(1),
   confidence: z.literal("inferred"),

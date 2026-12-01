@@ -49,6 +49,8 @@ For runtime instrumentation, see the [Frida guide](guides/runtime/frida-instrume
 
 - [Inspect an installation directory](desktop-applications.md) to identify its
   runtime and choose the next files to examine.
+- [Audit engine installations](reference-engine-audits.md) to compare retained
+  Unity, Godot and Unreal evidence.
 - [Investigate a native binary](guides/native/native-investigation.md) or
   [choose a provider](README.md#provider-setup-and-formats) for your host and target.
 - [Analyze JavaScript or Electron artifacts](guides/javascript/javascript-artifact-reconstruction.md)
