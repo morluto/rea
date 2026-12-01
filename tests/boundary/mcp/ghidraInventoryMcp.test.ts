@@ -879,7 +879,11 @@ it("refuses a read_bytes length over the per-call ceiling and delivers a full re
     // A complete read at the ceiling reaches the provider and is delivered.
     const atCeiling = await harness.mcp.callTool({
       name: "read_bytes",
-      arguments: { address: "0x401000", length: ceiling },
+      arguments: {
+        address: "0x401000",
+        length: ceiling,
+        detail: "complete",
+      },
     });
     expect(
       atCeiling.isError,
