@@ -226,6 +226,7 @@ cliTest(
           minimum: 1,
           maximum: 65_536,
           default_value: 4096,
+          required_value: declared,
           applies_at: "next_call",
         },
       },

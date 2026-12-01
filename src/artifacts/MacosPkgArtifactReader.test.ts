@@ -95,6 +95,24 @@ const entriesOf = async (
   }
 };
 
+it("refuses cpio members past the member allowance without claiming a total", () => {
+  const archive = buildCpioOdc(
+    Array.from({ length: 5 }, (_, index) => ({
+      name: `f${String(index)}`,
+      mode: 0o100644,
+      data: Buffer.from("x"),
+    })),
+  );
+  const parsed = parseCpioOdcPrefix(archive, 2, 2);
+  expect(parsed.members).toHaveLength(2);
+  expect(parsed.failure).toMatchObject({
+    kind: "limit",
+    failure: { limit: { name: "macos_pkg_cpio_members", maximum: 2 } },
+  });
+  // cpio declares no member count, so the stop says nothing about the total.
+  expect(parsed.failure).not.toHaveProperty("failure.limit.required");
+});
+
 it("round-trips odc cpio members including a symlink", () => {
   const archive = buildCpioOdc([
     { name: "hello.txt", mode: 0o100644, data: Buffer.from("hi") },
