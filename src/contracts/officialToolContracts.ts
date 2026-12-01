@@ -70,7 +70,7 @@ const official = <
     description,
     kind: "official-proxy",
     ...(OFFICIAL_CLI_CONTRACTS.has(name) ? { cli: true as const } : {}),
-    requiresActiveTarget: true,
+    availability: "active-target",
     ...(retainedSummary === undefined ? {} : { retainedSummary }),
     inputSchema: strictInputSchema,
     outputSchema: requireOutputSchema(officialOutputSchemas, name),

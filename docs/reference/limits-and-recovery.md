@@ -440,14 +440,17 @@ and settings inspection reports it. The stdio frame limit,
 When complete Evidence fits, it is delivered inline as before. When it does
 not, the work is never refused or truncated:
 
-- MCP retains the complete Evidence in the session and returns the
+- MCP retains the complete Evidence in the session and returns
+  `{"summary": …, "delivery": …}`, the shape the CLI prints. `summary` is the
   operation's summary view, the same record `detail: "summary"` returns, so
-  its identity holds wherever a summary is accepted. The delivery facts
-  travel beside it, in a second text block `{"delivery": …}` and in
-  `_meta["rea/agent-budget-delivery"]`: `budget_bytes`, `budget_source`, the
-  range, `complete_bytes`, `estimated_complete_tokens`, `evidence_id`,
-  `retained`, `next` (the exact `inspect_analysis_view` call that pages the
-  complete record) and a `note` with the recovery.
+  its identity holds wherever a summary is accepted. `delivery` carries
+  `budget_bytes`, `budget_source`, the range, `complete_bytes`,
+  `estimated_complete_tokens`, `evidence_id`, `retained`, `next` (the exact
+  `inspect_analysis_view` call that pages the complete record) and a `note`
+  with the recovery. Both are in `structuredContent`, and the one text block
+  is its serialization, so the facts reach the model whether its client
+  forwards only `structuredContent` (Codex, VS Code) or only text (Gemini
+  CLI, LangChain). Each budgeted tool's output schema admits this result.
 - `inspect_analysis_view` with view
   `{kind: "evidence-json", offset, limit}` pages the exact JSON text of the
   retained record in UTF-16 code units. It is the recovery every client can
@@ -519,10 +522,9 @@ not, the work is never refused or truncated:
     fails keeps its receipt, paging cursor, and `retention_failure`. Caller inputs are never
     echoed, since they can carry access credentials; the note names both.
 
-A failure's own facts (code, `failure_kind`, retry, recovery and limits)
-are never budgeted. Its `details.partial_observation`, the complete Evidence
-of work that finished before the failure, gets the same decision with the
-budget the rest of the failure leaves. When it fits, it is delivered as
+A failure's `details.partial_observation`, when it is the complete
+Evidence of work that finished before the failure, gets the same decision
+with the budget the rest of the failure leaves. When it fits, it is delivered as
 before: inline, or on MCP as a `retained-evidence` reference when the
 session retained it. When it does not fit, it is replaced by its summary
 view, and `details.partial_observation_delivery` carries the same delivery
@@ -537,6 +539,23 @@ file. When retention is off (`--no-retain` or
 `REA_CLI_RETAINED_EVIDENCE_BYTES=0`) or fails, nothing is written and `rerun`
 names the arguments to add (with `retention_failure` when a write failed);
 cancelled failures do not write to the cache.
+
+Every failure is then held to the same budget. A failure whose text is
+still larger, for example one whose partial observation is an artifact
+inventory rather than Evidence, is retained whole as Evidence
+(`mcp_tool_error` in the MCP session, `cli_command_error` in the CLI's
+private cache) and replaced by a bounded summary. The summary keeps the
+code, category, retry, recovery and remediation, and every detail field
+that fits, smallest first. `details.omitted_details` names the detail fields
+left out, `details.truncated_fields` names the message or remediation text
+that had to be shortened, and `details.failure_delivery` carries the
+delivery facts, whose `next` pages the retained failure with
+`inspect_analysis_view`. On MCP, a `resource_link` to it follows the error
+text when one read can deliver it. A failure is delivered complete when
+the caller chose `detail: "complete"` (CLI `--detail complete` or
+`--filter-output`), when the run was cancelled, or when it cannot be
+retained or paged (CLI retention off or failed): the budget never withholds
+a failure. Input refusals the MCP SDK builds are budgeted the same way.
 
 Recovery: pass `detail: "complete"` (CLI `--detail complete`) for everything
 inline on one call, or raise the setting for the runtime with
