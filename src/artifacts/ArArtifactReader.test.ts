@@ -114,6 +114,31 @@ it("reads Microsoft COFF long names from a NUL-terminated name table", async () 
   expect(result.coverage).toEqual([{ status: "complete", limitations: [] }]);
 });
 
+it("inventories Microsoft members recorded with absolute object paths", async () => {
+  const result = await inspect(
+    Buffer.concat([
+      AR_MAGIC,
+      arMember("/", "first-linker"),
+      arMember("/", "second-linker"),
+      arMember(
+        "//",
+        "C:\\build\\Release\\decode.obj\0C:\\build\\Release\\reflect.obj\0",
+      ),
+      arMember("/0", "one"),
+      arMember("/28", "two"),
+    ]),
+  );
+  expect([...result.contents]).toEqual([
+    ["build/Release/decode.obj", "one"],
+    ["build/Release/reflect.obj", "two"],
+  ]);
+  expect(result.entries.map((entry) => entry.formatMetadata)).toMatchObject([
+    { source_path: "C:\\build\\Release\\decode.obj" },
+    { source_path: "C:\\build\\Release\\reflect.obj" },
+  ]);
+  expect(result.coverage).toEqual([{ status: "complete", limitations: [] }]);
+});
+
 it("preserves earlier entries when a later member is truncated", async () => {
   const result = await inspect(
     Buffer.concat([

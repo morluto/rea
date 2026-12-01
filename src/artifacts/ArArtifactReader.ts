@@ -32,13 +32,28 @@ import {
   type PositionalArtifactEntries,
 } from "./PositionalArtifactReader.js";
 
+const absoluteMemberPath = (name: string): string | null => {
+  const rooted = name
+    .replace(/^[A-Za-z]:[\\/]+/u, "")
+    .replace(/^[\\/]+/u, "")
+    .replace(/\\/gu, "/");
+  if (rooted === name) return null;
+  try {
+    return normalizeArtifactPath(withoutCurrentDirectoryPrefix(rooted));
+  } catch (cause: unknown) {
+    if (!(cause instanceof ArtifactReaderFailure) || cause.reason !== "path")
+      throw cause;
+    return null;
+  }
+};
+
 const logicalMemberPath = (name: string): string | null => {
   try {
     return normalizeArtifactPath(withoutCurrentDirectoryPrefix(name));
   } catch (cause: unknown) {
     if (!(cause instanceof ArtifactReaderFailure) || cause.reason !== "path")
       throw cause;
-    return null;
+    return absoluteMemberPath(name);
   }
 };
 
