@@ -1060,7 +1060,10 @@ class BufferedAxmlDecoder implements RegionDecoder<AxmlDocumentImage> {
           emittedNs.get(NO_PREFIX) !== ""
         )
           decls.set(NO_PREFIX, "");
-        const attrTexts: Uint8Array[] = [];
+        // Attributes accumulate as text and encode once per element: one
+        // Uint8Array per attribute would multiply object headers past the
+        // byte budget the output already charges.
+        const attrTexts: string[] = [];
         // Duplicate detection keys local names under one shared URI string
         // per namespace; repeating the URI per record would multiply heap.
         const seenAttrs = new Map<string, Set<string>>();
@@ -1149,7 +1152,7 @@ class BufferedAxmlDecoder implements RegionDecoder<AxmlDocumentImage> {
               `decoded XML exceeds the ${limits.outputBytes}-byte bound. ` +
                 axmlRecovery("output_bytes"),
             );
-          attrTexts.push(encoder.encode(`${leader}${escapeAttr(value)}"`));
+          attrTexts.push(`${leader}${escapeAttr(value)}"`);
         }
         const parent = stack.at(-1);
         const indent =
@@ -1179,7 +1182,7 @@ class BufferedAxmlDecoder implements RegionDecoder<AxmlDocumentImage> {
           declUndo.push({ prefix, prior: emittedNs.get(prefix) });
           emittedNs.set(prefix, uri);
         }
-        for (const encoded of attrTexts) out.push(encoded);
+        if (attrTexts.length > 0) out.push(encoder.encode(attrTexts.join("")));
         const elemNsUri =
           nsIndex === NO_INDEX ? "" : (pool.get(nsIndex) ?? undefined);
         if (elemNsUri === undefined)
