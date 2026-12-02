@@ -603,7 +603,7 @@ export const parseEvtxArchive = (
       complete,
       withoutXml,
       state.events.some((event) =>
-        event.data.some((entry) => entry.value !== null),
+        event.data?.some((entry) => entry.value !== null),
       ),
     ),
     limitations: LIMITATIONS,

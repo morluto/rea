@@ -156,6 +156,49 @@ describe("parseEvtxArchive", () => {
     expect(evtxArchiveSchema.safeParse(parsed(empty)).success).toBe(true);
   });
 
+  it("reads a report saved before the reader decoded XML", () => {
+    // A bundle saved from main has records with only header fields, no
+    // `xml_problem`, and coverage stating the XML was not decoded. Requirements
+    // added after it must not make the saved parent unreadable.
+    const current = parsed(evtx([chunk(0, [record(1)])]));
+    const saved = {
+      ...current,
+      events: current.events.map(
+        ({
+          channel: _channel,
+          provider_name: _providerName,
+          provider_guid: _providerGuid,
+          xml_event_id: _xmlEventId,
+          version: _version,
+          level: _level,
+          task: _task,
+          opcode: _opcode,
+          keywords: _keywords,
+          event_timestamp: _eventTimestamp,
+          computer: _computer,
+          xml_record_id: _xmlRecordId,
+          activity_id: _activityId,
+          related_activity_id: _relatedActivityId,
+          process_id: _processId,
+          thread_id: _threadId,
+          user_id: _userId,
+          user_data_element: _userDataElement,
+          data: _data,
+          xml_problem: _xmlProblem,
+          ...header
+        }) => header,
+      ),
+      source_coverage: {
+        ...current.source_coverage,
+        event_xml: "not-decoded" as const,
+      },
+    };
+    const checked = evtxArchiveSchema.safeParse(saved);
+    expect(checked.success).toBe(true);
+    if (checked.success)
+      expect(checked.data.events[0]?.user_id).toBeUndefined();
+  });
+
   it("keeps record numbers distinct across wrapped logs", () => {
     // A wrapped log restarts record numbering; provenance must not collide.
     const archive = parsed(

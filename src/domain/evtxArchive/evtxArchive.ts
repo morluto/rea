@@ -58,37 +58,43 @@ export const evtxEventSchema = z.strictObject({
   header_timestamp_ms: z.int().nullable(),
   /** Bytes the record occupies, as its header states. */
   record_bytes: z.int().nonnegative(),
-  /** Everything below is from the record's embedded event XML, not its header. */
-  channel: z.string().nullable(),
-  provider_name: z.string().nullable(),
-  provider_guid: z.string().nullable(),
+  /**
+   * Everything below is from the record's embedded event XML, not its header.
+   * Each is absent on a report saved before the reader decoded XML; absent is
+   * unknown, distinct from the null a read document uses for an omitted field.
+   */
+  channel: z.string().nullable().optional(),
+  provider_name: z.string().nullable().optional(),
+  provider_guid: z.string().nullable().optional(),
   /** `EventID`; null when absent, and text when the log states non-decimal text. */
-  xml_event_id: decimalTextSchema.nullable(),
-  version: decimalTextSchema.nullable(),
-  level: decimalTextSchema.nullable(),
-  task: decimalTextSchema.nullable(),
-  opcode: decimalTextSchema.nullable(),
-  keywords: z.string().nullable(),
+  xml_event_id: decimalTextSchema.nullable().optional(),
+  version: decimalTextSchema.nullable().optional(),
+  level: decimalTextSchema.nullable().optional(),
+  task: decimalTextSchema.nullable().optional(),
+  opcode: decimalTextSchema.nullable().optional(),
+  keywords: z.string().nullable().optional(),
   /** `TimeCreated/@SystemTime`, as written, with its fractional precision. */
-  event_timestamp: z.string().nullable(),
-  computer: z.string().nullable(),
+  event_timestamp: z.string().nullable().optional(),
+  computer: z.string().nullable().optional(),
   /** `EventRecordID` the XML states; it may disagree with the header's. */
-  xml_record_id: decimalTextSchema.nullable(),
-  activity_id: z.string().nullable(),
-  related_activity_id: z.string().nullable(),
-  process_id: decimalTextSchema.nullable(),
-  thread_id: decimalTextSchema.nullable(),
-  /** `Security/@UserID`, as written, when present. */
-  user_id: z.string().nullable(),
+  xml_record_id: decimalTextSchema.nullable().optional(),
+  activity_id: z.string().nullable().optional(),
+  related_activity_id: z.string().nullable().optional(),
+  process_id: decimalTextSchema.nullable().optional(),
+  thread_id: decimalTextSchema.nullable().optional(),
+  /** `Security/@UserID`, as written, when present. Absent on reports saved before it was read. */
+  user_id: z.string().nullable().optional(),
   /** `UserData`'s child element local name; its fields are not decoded. */
-  user_data_element: z.string().nullable(),
+  user_data_element: z.string().nullable().optional(),
   /** `EventData` values in document order, with their `Name` where one is set. */
-  data: z.array(
-    z.strictObject({
-      name: z.string().nullable(),
-      value: z.string().nullable(),
-    }),
-  ),
+  data: z
+    .array(
+      z.strictObject({
+        name: z.string().nullable(),
+        value: z.string().nullable(),
+      }),
+    )
+    .optional(),
   /** Why this record's XML is absent from the fields above; null when decoded. */
   xml_problem: z
     .enum([
@@ -101,7 +107,10 @@ export const evtxEventSchema = z.strictObject({
       "missing-system-element",
       "repeated-system-element",
     ])
-    .nullable(),
+    // Reports saved before the reader decoded XML carried neither this field nor
+    // the XML facts above; absent is unknown, not a decoded document.
+    .nullable()
+    .optional(),
 });
 export type EvtxEvent = z.output<typeof evtxEventSchema>;
 
@@ -180,8 +189,11 @@ export const evtxArchiveSchema = z.strictObject({
   source_coverage: z.strictObject({
     scope: z.literal("record-headers"),
     status: z.enum(["complete-within-scope", "partial"]),
-    /** `decoded` when every listed record's XML was read; `partial` when some were not. */
-    event_xml: z.enum(["decoded", "partial"]),
+    /**
+     * `decoded` when every listed record's XML was read and `partial` when some
+     * were not. Reports saved before the reader decoded XML state `not-decoded`.
+     */
+    event_xml: z.enum(["decoded", "partial", "not-decoded"]),
     /**
      * `decoded` once an `EventData` value actually carries text: every string
      * here is the document's own text. `not-decoded` while the list is empty.
