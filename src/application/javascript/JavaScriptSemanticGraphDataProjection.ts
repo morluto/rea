@@ -87,11 +87,7 @@ const addConfigurationNode = (
     roleKey: operation.configId,
     location: operation.location,
     label: operation.key ?? operation.kind,
-    functionNodeId:
-      operation.ownerCallableId === null
-        ? null
-        : (context.callableNodes.get(operation.ownerCallableId)?.node_id ??
-          null),
+    functionNodeId: context.callableNodeId(operation.ownerCallableId),
     ...builtinSemanticNode(context.file, operation, {
       key: operation.key,
       source_kind: operation.kind,
@@ -161,11 +157,7 @@ const addRequestNode = (
       operation.endpoint.length <= operation.method.length
         ? operation.endpoint
         : operation.method,
-    functionNodeId:
-      operation.ownerCallableId === null
-        ? null
-        : (context.callableNodes.get(operation.ownerCallableId)?.node_id ??
-          null),
+    functionNodeId: context.callableNodeId(operation.ownerCallableId),
     ...builtinSemanticNode(context.file, operation, {
       endpoint: operation.endpoint,
       method: operation.method,
@@ -299,11 +291,7 @@ const addBoundaryNode = (
     roleKey: operation.boundaryId,
     location: operation.location,
     label: operation.method,
-    functionNodeId:
-      operation.ownerCallableId === null
-        ? null
-        : (context.callableNodes.get(operation.ownerCallableId)?.node_id ??
-          null),
+    functionNodeId: context.callableNodeId(operation.ownerCallableId),
     properties: {
       boundary_kind: operation.kind,
       field: operation.method,
