@@ -1,3 +1,7 @@
+import {
+  classifyProviderFailure,
+  type ProviderFailureDialect,
+} from "../providers/classifyProviderFailure.js";
 import { CDP_BROWSER_PROVIDER_IDENTITY } from "../domain/comparisonEvidenceIdentity.js";
 import { comparePngScreenshots } from "../domain/pngVisualDiff.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
@@ -230,7 +234,12 @@ const compareResolvedWebCaptures = async (
       sources,
     );
   } catch (cause) {
-    return err(comparisonFailure("compare_web_captures", cause));
+    return err(
+      classifyProviderFailure(
+        cause,
+        comparisonFailureDialect("compare_web_captures"),
+      ),
+    );
   }
 };
 
@@ -275,21 +284,30 @@ export const compareWebScreenshotEvidence = async (
           { path: [], reason: "invalid_format", message: cause.message },
         ]),
       );
-    return err(comparisonFailure("compare_web_screenshots", cause));
+    return err(
+      classifyProviderFailure(
+        cause,
+        comparisonFailureDialect("compare_web_screenshots"),
+      ),
+    );
   }
 };
 
-const comparisonFailure = (
+const comparisonFailureDialect = (
   operation: "compare_web_captures" | "compare_web_screenshots",
-  cause: unknown,
-): AnalysisError =>
-  cause instanceof BrowserObservationError
-    ? cause.forOperation(operation)
-    : cause instanceof AnalysisError
-      ? cause
-      : new ProviderAdapterError(CDP_BROWSER_PROVIDER_IDENTITY.id, operation, {
-          cause,
-        });
+): ProviderFailureDialect => ({
+  operation,
+  providerId: CDP_BROWSER_PROVIDER_IDENTITY.id,
+  attribute: (error) =>
+    error instanceof BrowserObservationError
+      ? error.forOperation(operation)
+      : error,
+  unclassified: (cause, details) =>
+    new ProviderAdapterError(CDP_BROWSER_PROVIDER_IDENTITY.id, operation, {
+      ...details,
+      cause,
+    }),
+});
 
 const requireBrowser = (
   browser: BrowserObservationPort | undefined,
