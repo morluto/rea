@@ -268,6 +268,8 @@ it.each(["endpoints", "inferences"] as const)(
         ? `/api/${index}/${"x".repeat(700_000)}`
         : `/api/${index}`,
     );
+    // An unselected row also matches the combined filter below.
+    values[2] = values[1]!;
     const original = sampleWebBundleAnalysis();
     const result =
       collection === "endpoints"
@@ -356,5 +358,34 @@ it.each(["endpoints", "inferences"] as const)(
       expect(page.coverage).toMatchObject({ total: 0, next_offset: null });
     }
     expect(reads.slice(2)).toEqual([[], []]);
+    const filteredReply = await client.callTool(
+      {
+        name: schemas.toolDefinition.name,
+        arguments: {
+          source: {
+            kind: "retained-evidence",
+            evidence_id: parent.evidence_id,
+          },
+          view: {
+            kind: "web-bundle",
+            collection,
+            indices: [99, 1, 0],
+            values: ["/api/1"],
+            fields: ["value"],
+          },
+        },
+      },
+      { toolDefinition: schemas.toolDefinition },
+    );
+    expect(filteredReply.isError).not.toBe(true);
+    const filteredPage = webBundlePageViewResultSchema.parse(
+      parseEvidence(filteredReply.structuredContent).normalized_result,
+    );
+    expect(filteredPage.items).toEqual([{ source_index: 1, value: "/api/1" }]);
+    expect(filteredPage.coverage).toMatchObject({
+      total: 1,
+      next_offset: null,
+    });
+    expect(reads.at(-1)).toEqual([0, 1, 99]);
   },
 );
