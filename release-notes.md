@@ -270,6 +270,7 @@
 * **capture:** share JSON value dispatch ([#15539](https://github.com/morluto/rea/issues/15539)) ([91a6856](https://github.com/morluto/rea/commit/91a6856c0781b92a5d50f22d81e98b919cefe2d5))
 * **cli:** share binary diagnostics path declarations ([#15810](https://github.com/morluto/rea/issues/15810)) ([3cb459d](https://github.com/morluto/rea/commit/3cb459d8ad6332b2552d34a5b8d0577fe5208262))
 * **cli:** share destination write ownership ([#15815](https://github.com/morluto/rea/issues/15815)) ([02d8457](https://github.com/morluto/rea/commit/02d8457458871b9bfe8cb8398ee36b2139883ea6))
+* **cli:** share JSON option text decoding ([#15842](https://github.com/morluto/rea/issues/15842)) ([6261699](https://github.com/morluto/rea/commit/62616992ebecc0b4c7700dab9ed94b7ec6dcae01))
 * **cli:** share one-shot artifact inspection scopes ([#15836](https://github.com/morluto/rea/issues/15836)) ([a442621](https://github.com/morluto/rea/commit/a442621e8316f9a2a5627d371db3d2fe218653fc))
 * **comparison:** share semantic input refusals ([#15460](https://github.com/morluto/rea/issues/15460)) ([82bdf33](https://github.com/morluto/rea/commit/82bdf33eac7af5e48ff1f560da3639a74a9da0a9))
 * **config:** share the final YAML member edit ([#15766](https://github.com/morluto/rea/issues/15766)) ([c19f474](https://github.com/morluto/rea/commit/c19f47445365035d72e141e4b1aa23b64302af60))
