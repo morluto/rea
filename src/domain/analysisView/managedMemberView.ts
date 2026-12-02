@@ -10,7 +10,7 @@ import {
 import { ok } from "../result.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
-  assertOwnedView,
+  ownedView,
   type AdmittedView,
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
@@ -402,15 +402,15 @@ const summarizeMembers = (
 /** Project authenticated member Evidence without reading a path or invoking a provider. */
 export const projectManagedMemberView = (
   parent: AnalysisViewParent,
-  view: AdmittedView,
+  admitted: AdmittedView,
 ) => {
-  if (view.kind !== "summary" && view.kind !== "managed-members")
+  const view = ownedView<
+    SummaryAnalysisView | z.output<typeof managedMembersViewRequestSchema>
+  >(admitted, "summary", "managed-members");
+  if (view === undefined)
     return invalidAnalysisView(
       "Managed member inspection supports summary and managed-members views.",
     );
-  assertOwnedView<
-    SummaryAnalysisView | z.output<typeof managedMembersViewRequestSchema>
-  >(view, "summary", "managed-members");
   const parsed = parseMemberReport(parent);
   if (!parsed.ok) return parsed;
   const report = parsed.value;

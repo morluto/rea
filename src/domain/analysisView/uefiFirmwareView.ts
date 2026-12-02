@@ -28,7 +28,7 @@ import {
   type AnalysisViewParent,
 } from "./analysisViewParent.js";
 import {
-  assertOwnedView,
+  ownedView,
   type AdmittedView,
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
@@ -313,17 +313,17 @@ const selectedRows = (
 /** Page retained UEFI cartography without rerunning the parser or reopening the image. */
 export const projectUefiFirmwareView = (
   parent: AnalysisViewParent,
-  view: AdmittedView,
+  admitted: AdmittedView,
 ) => {
-  if (view.kind !== "summary" && view.kind !== "uefi-firmware")
-    return invalidAnalysisView(
-      "UEFI firmware Evidence supports summary and uefi-firmware views.",
-    );
-  assertOwnedView<SummaryAnalysisView | UefiFirmwareView>(
-    view,
+  const view = ownedView<SummaryAnalysisView | UefiFirmwareView>(
+    admitted,
     "summary",
     "uefi-firmware",
   );
+  if (view === undefined)
+    return invalidAnalysisView(
+      "UEFI firmware Evidence supports summary and uefi-firmware views.",
+    );
   const parsed = readReport(parent);
   if (!parsed.ok) return parsed;
   const r = parsed.value;

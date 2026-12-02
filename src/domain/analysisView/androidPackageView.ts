@@ -15,7 +15,7 @@ import { createAnalysisViewResultReader } from "./analysisViewParent.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import { androidViewRequestSchema } from "../android/androidPackageQuery.js";
 import {
-  assertOwnedView,
+  ownedView,
   type AdmittedView,
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
@@ -133,15 +133,15 @@ const countComponents = (
 /** Project authenticated retained facts without reopening the APK or engine. */
 export const projectAndroidPackageView = (
   parent: AnalysisViewParent,
-  view: AdmittedView,
+  admitted: AdmittedView,
 ) => {
-  if (view.kind !== "summary" && view.kind !== "android")
+  const view = ownedView<
+    SummaryAnalysisView | z.output<typeof androidViewRequestSchema>
+  >(admitted, "summary", "android");
+  if (view === undefined)
     return invalidAnalysisView(
       "Android package Evidence supports summary, manifest and component views.",
     );
-  assertOwnedView<
-    SummaryAnalysisView | z.output<typeof androidViewRequestSchema>
-  >(view, "summary", "android");
   if (parent.operation !== "inspect_android_package")
     return err(
       analysisViewInputError([

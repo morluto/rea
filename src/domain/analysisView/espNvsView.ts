@@ -4,7 +4,7 @@ import { espNvsReportSchema } from "../firmware/espNvs.js";
 import { ok } from "../result.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
-  assertOwnedView,
+  ownedView,
   type AdmittedView,
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
@@ -81,15 +81,15 @@ const readReport = createAnalysisViewResultReader(espNvsReportSchema);
 
 export const projectEspNvsView = (
   parent: AnalysisViewParent,
-  view: AdmittedView,
+  admitted: AdmittedView,
 ) => {
-  if (view.kind !== "summary" && view.kind !== "esp-nvs")
+  const view = ownedView<
+    SummaryAnalysisView | z.output<typeof espNvsViewRequestSchema>
+  >(admitted, "summary", "esp-nvs");
+  if (view === undefined)
     return invalidAnalysisView(
       "ESP-IDF NVS Evidence supports summary and esp-nvs views.",
     );
-  assertOwnedView<
-    SummaryAnalysisView | z.output<typeof espNvsViewRequestSchema>
-  >(view, "summary", "esp-nvs");
   const parsed = readReport(parent);
   if (!parsed.ok) return parsed;
   const r = parsed.value;
