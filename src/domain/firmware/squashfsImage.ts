@@ -36,8 +36,17 @@ const IDS_PER_BLOCK = SQUASHFS_METADATA_SIZE / 4;
 export const SQUASHFS_MAX_INODES = 1_048_576;
 /** Iterative walk bound. Real images nest far less deeply than this. */
 export const SQUASHFS_MAX_DIRECTORY_DEPTH = 256;
-/** Decompressed inode, directory, fragment and id bytes retained while parsing. */
+/**
+ * Decompressed inode, directory, fragment and id bytes retained while parsing,
+ * plus `METADATA_BLOCK_RECORD_BYTES` for each retained block.
+ */
 export const SQUASHFS_MAX_METADATA_BYTES = 32 * 1024 * 1024;
+/**
+ * Charged per retained metadata block on top of its decoded bytes, so blocks
+ * that decode to a few bytes cannot fill the cache with records the byte
+ * allowance barely sees.
+ */
+const METADATA_BLOCK_RECORD_BYTES = 64;
 /**
  * Data-block entries kept across all regular-file inodes (4 bytes each). One
  * 4-byte block-list word can be decoded by many inodes whose records overlap,
@@ -1297,11 +1306,17 @@ class SquashfsParser {
         "SquashFS metadata block decompresses above 8192 bytes",
         offset,
       );
-    if (!this.#metadata.tryCharge(data.length))
+    if (data.length === 0)
+      this.#malformed(
+        `SquashFS metadata block at ${String(offset)} decompresses to no bytes`,
+        offset,
+      );
+    const charge = data.length + METADATA_BLOCK_RECORD_BYTES;
+    if (!this.#metadata.tryCharge(charge))
       this.#limit(
         SQUASHFS_METADATA_BYTES_LIMIT,
         this.#metadata.maximum,
-        this.#metadata.used + data.length,
+        this.#metadata.used + charge,
         `SquashFS metadata bytes exceed the ${String(this.#metadata.maximum)} allowance`,
       );
     const block = { data, stored };

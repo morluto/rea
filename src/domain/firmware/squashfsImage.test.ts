@@ -449,6 +449,20 @@ describe("refusals", () => {
     });
   });
 
+  it("refuses a metadata block that decompresses to no bytes", async () => {
+    const bytes = buildSquashfsImage(sampleSquashfsTree(), {
+      compressor: "lz4",
+    });
+    // One stored byte, compressed: an LZ4 token with no literals and no match.
+    const inodeStart = Number(bytes.readBigUInt64LE(64));
+    bytes.writeUInt16LE(1, inodeStart);
+    bytes[inodeStart + 2] = 0;
+    expect(await failure(bytes)).toMatchObject({
+      kind: "malformed",
+      message: expect.stringContaining("decompresses to no bytes"),
+    });
+  });
+
   it("refuses more fragments than inodes", async () => {
     const bytes = sample();
     bytes.writeUInt32LE(1000, 16);
@@ -706,6 +720,7 @@ describe("table and listing refusals", () => {
       { kind: "directory", name: "b", children: [link("y")] },
     );
     // Decoded inode, directory and id blocks; there is no fragment table.
+    // Each of the three retained blocks also costs a 64-byte record charge.
     const inodeStart = Number(bytes.readBigUInt64LE(64));
     const directoryStart = Number(bytes.readBigUInt64LE(72));
     const idIndex = Number(bytes.readBigUInt64LE(48));
@@ -714,7 +729,8 @@ describe("table and listing refusals", () => {
       inodeStart -
       2 +
       (idIndex - (2 + 4) - directoryStart - 2) +
-      4;
+      4 +
+      3 * 64;
 
     it("does not charge a listing again for blocks already loaded", async () => {
       expect(

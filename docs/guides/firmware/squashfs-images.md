@@ -73,8 +73,8 @@ its stored path bytes as hex in an entry limitation, and names are told apart
 by their stored bytes, so `ff` and `c3 bf` (both `ÿ`) in one directory are two
 entries at the same display path rather than a duplicate.
 
-Every metadata block must declare 1 to 8192 stored bytes and decode to at
-most 8192 bytes. A data block may not declare more stored bytes than the
+Every metadata block must declare 1 to 8192 stored bytes and decode to 1 to
+8192 bytes. A data block may not declare more stored bytes than the
 block size, and every block must lie inside `bytes_used`. When a file is
 read, each block must decode to exactly its share of the file; a corrupt or
 short block fails that read as malformed.
@@ -82,7 +82,8 @@ short block fails that read as malformed.
 ## Bounded work
 
 Inventory admits at most 1,048,576 inodes, directories nested 256 deep,
-32 MiB of decoded inode, directory, fragment and id metadata, 8,388,608
+32 MiB of decoded inode, directory, fragment and id metadata (each retained
+metadata block also costs 64 bytes), 8,388,608
 data-block entries across all regular files, 64 MiB of full entry paths
 (UTF-8, plus the stored-byte hex of paths that are not UTF-8), and 64 MiB of
 symlink targets (each target as read, and four bytes per target byte for the
