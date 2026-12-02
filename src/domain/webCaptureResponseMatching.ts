@@ -1,90 +1,146 @@
-import { samplesContained } from "./valueCounts.js";
+import { compareUnicodeCodePoints } from "./unicodeCodePointOrder.js";
 
 export type ResponseFacts = readonly (string | number | boolean | null)[];
+type CountedResponse = { key: string; facts: ResponseFacts; count: number };
+type MatchBudget = { remaining: number };
 
-const compatible = (left: ResponseFacts, right: ResponseFacts): boolean =>
-  left.length === right.length &&
-  left.every(
-    (value, index) =>
-      value === null || right[index] === null || value === right[index],
+/** Shared by every ambiguous HTTP group in one synchronous comparison. */
+export const createResponseMatchBudget = (): MatchBudget => ({
+  remaining: 100_000,
+});
+
+const countRows = (rows: readonly ResponseFacts[]): CountedResponse[] => {
+  const distinct = new Map<string, CountedResponse>();
+  for (const facts of rows) {
+    const key = JSON.stringify(facts);
+    const previous = distinct.get(key);
+    if (previous) previous.count++;
+    else distinct.set(key, { key, facts, count: 1 });
+  }
+  return [...distinct.values()].sort((a, b) =>
+    compareUnicodeCodePoints(a.key, b.key),
   );
+};
 
-/** Each observed response needs a distinct compatible peer in the complete inventory. */
+const partition = (
+  rows: readonly CountedResponse[],
+  fixed: ReadonlySet<number>,
+) => {
+  const groups = new Map<string, CountedResponse[]>();
+  for (const row of rows) {
+    const key = JSON.stringify([
+      row.facts.length,
+      ...Array.from(fixed, (i) => row.facts[i]),
+    ]);
+    const group = groups.get(key) ?? [];
+    group.push(row);
+    groups.set(key, group);
+  }
+  return groups;
+};
+
+const total = (rows: readonly CountedResponse[]) =>
+  rows.reduce((n, row) => n + row.count, 0);
+
+/** Undefined means that the remaining work could establish either outcome. */
 export const responseSamplesContained = (
   observed: readonly ResponseFacts[],
   complete: readonly ResponseFacts[],
-): boolean => {
+  budget = createResponseMatchBudget(),
+): boolean | undefined => {
   if (observed.length === 0) return true;
   if (observed.length > complete.length) return false;
-  const serialize = (row: ResponseFacts) => JSON.stringify(row);
-  if (samplesContained(observed.map(serialize), complete.map(serialize)))
-    return true;
-
-  // Only search within rows with the same fully known facts. The first fact
-  // fingerprints the redirect chain, selected shapes and comparable initiator.
-  const fixed = observed[0]!
-    .map((_, index) => index)
-    .filter(
-      (index) =>
-        observed.every((row) => row[index] != null) &&
-        complete.every((row) => row[index] != null),
-    );
-  const group = (rows: readonly ResponseFacts[]) => {
-    const groups = new Map<string, ResponseFacts[]>();
-    for (const row of rows) {
-      const key = JSON.stringify(fixed.map((index) => row[index]));
-      const peers = groups.get(key) ?? [];
-      peers.push(row);
-      groups.set(key, peers);
-    }
-    return groups;
-  };
-  const peers = group(complete);
-  for (const [key, rows] of group(observed)) {
-    const candidates = peers.get(key);
-    if (
-      candidates === undefined ||
-      rows.length > candidates.length ||
-      !matchResponses(rows, candidates)
-    )
-      return false;
+  const left = countRows(observed);
+  const right = countRows(complete);
+  const fixed = new Set(left[0]!.facts.keys());
+  for (const { facts } of [...left, ...right])
+    for (const i of fixed) if (facts[i] == null) fixed.delete(i);
+  const previous = partition(left, fixed);
+  const next = partition(right, fixed);
+  let limited = false;
+  for (const key of [...previous.keys()].sort(compareUnicodeCodePoints)) {
+    const rows = previous.get(key)!;
+    const peers = next.get(key);
+    if (!peers || total(rows) > total(peers)) return false;
+    const exact = new Map(peers.map((row) => [row.key, row.count]));
+    if (rows.every((row) => row.count <= (exact.get(row.key) ?? 0))) continue;
+    // A bijection is symmetric. Use the same graph orientation and budget
+    // when two complete, equal-size groups are compared in reverse order.
+    const orderKey = (group: readonly CountedResponse[]) =>
+      JSON.stringify(group.map(({ key, count }) => [key, count]));
+    const reverse =
+      total(rows) === total(peers) && orderKey(rows) > orderKey(peers);
+    const result = reverse
+      ? matchCounts(peers, rows, budget)
+      : matchCounts(rows, peers, budget);
+    if (result === false) return false;
+    if (result === undefined) limited = true;
   }
-  return true;
+  return limited ? undefined : true;
 };
 
-/** An alternating path can move an earlier, less specific observation to another peer. */
-const matchResponses = (
-  rows: readonly ResponseFacts[],
-  peers: readonly ResponseFacts[],
-): boolean => {
-  const owners = new Map<number, number>();
-  const assigned = new Map<number, number>();
-  for (let start = 0; start < rows.length; start++) {
-    const queue = [start];
-    const parents = new Map<number, number>();
-    let free: number | undefined;
-    for (let i = 0; i < queue.length && free === undefined; i++) {
-      const row = queue[i]!;
-      for (let peer = 0; peer < peers.length; peer++) {
-        if (parents.has(peer) || !compatible(rows[row]!, peers[peer]!))
+type Edge = { to: number; reverse: number; capacity: number };
+
+/** Capacities carry repeated observations over one edge in a single augmentation. */
+const matchCounts = (
+  rows: readonly CountedResponse[],
+  peers: readonly CountedResponse[],
+  budget: MatchBudget,
+): boolean | undefined => {
+  const comparisonCost =
+    rows.length * peers.length * (1 + rows[0]!.facts.length);
+  if (comparisonCost > budget.remaining) return undefined;
+  budget.remaining -= comparisonCost;
+  const source = rows.length + peers.length;
+  const sink = source + 1;
+  const graph: Edge[][] = Array.from({ length: sink + 1 }, () => []);
+  const connect = (from: number, to: number, capacity: number) => {
+    const forward = graph[from]!;
+    const backward = graph[to]!;
+    forward.push({ to, reverse: backward.length, capacity });
+    backward.push({ to: from, reverse: forward.length - 1, capacity: 0 });
+  };
+  for (const [i, row] of rows.entries()) {
+    connect(source, i, row.count);
+    for (const [j, peer] of peers.entries())
+      if (
+        row.facts.every(
+          (v, k) => v === null || peer.facts[k] === null || v === peer.facts[k],
+        )
+      )
+        connect(i, rows.length + j, Math.min(row.count, peer.count));
+  }
+  for (const [j, peer] of peers.entries())
+    connect(rows.length + j, sink, peer.count);
+
+  let remaining = total(rows);
+  while (remaining > 0) {
+    const queue = [source];
+    const via = new Map<number, Edge>();
+    for (let i = 0; i < queue.length && !via.has(sink); i++)
+      for (const edge of graph[queue[i]!]!) {
+        if (budget.remaining === 0) return undefined;
+        budget.remaining--;
+        if (edge.capacity === 0 || edge.to === source || via.has(edge.to))
           continue;
-        parents.set(peer, row);
-        const owner = owners.get(peer);
-        if (owner === undefined) {
-          free = peer;
-          break;
-        }
-        queue.push(owner);
+        via.set(edge.to, edge);
+        queue.push(edge.to);
+        if (edge.to === sink) break;
       }
+    if (!via.has(sink)) return false;
+    const path: Edge[] = [];
+    let amount = remaining;
+    for (let node = sink; node !== source;) {
+      const edge = via.get(node)!;
+      path.push(edge);
+      amount = Math.min(amount, edge.capacity);
+      node = graph[edge.to]![edge.reverse]!.to;
     }
-    if (free === undefined) return false;
-    while (free !== undefined) {
-      const row = parents.get(free)!;
-      const previous = assigned.get(row);
-      owners.set(free, row);
-      assigned.set(row, free);
-      free = previous;
+    for (const edge of path) {
+      edge.capacity -= amount;
+      graph[edge.to]![edge.reverse]!.capacity += amount;
     }
+    remaining -= amount;
   }
   return true;
 };

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { compareInspectionDimension } from "../../tests/support/browser/webCaptureComparison.js";
 
 import {
@@ -8,6 +8,8 @@ import {
 } from "../../tests/fixtures/passiveNetworkCapture.js";
 import type { WebPageInspection } from "./browserObservationSchemas.js";
 import { compareWebCapturesInputSchema } from "./webCaptureDiffSchemas.js";
+
+import * as matching from "./webCaptureResponseMatching.js";
 
 const compare = compareInspectionDimension("network");
 
@@ -69,6 +71,40 @@ it.each([
 );
 
 describe("partial response metadata in repeated requests", () => {
+  it("reports an exhausted response comparison as unknown while retaining independently proven changes", () => {
+    const before = unselectBodyShapes(passiveNetworkCapture(["/a", "/a"]));
+    const source = (service_worker: boolean | null) => ({
+      service_worker,
+      disk_cache: null,
+      service_worker_response_source: null,
+    });
+    before.network.requests[0]!.response_source = source(null);
+    before.network.requests[1]!.response_source = source(false);
+    const after = structuredClone(before);
+    after.network.requests[0]!.response_source = source(true);
+    using budget = vi
+      .spyOn(matching, "createResponseMatchBudget")
+      .mockReturnValue({ remaining: 0 });
+    for (const [a, b] of [
+      [before, after],
+      [after, before],
+    ] as const)
+      expect(compare(a, b)).toMatchObject({
+        status: "unknown",
+        total_changes: 0,
+        reason: expect.stringContaining("comparison work limit"),
+      });
+    after.network.requests.push(
+      unselectBodyShapes(passiveNetworkCapture(["/extra"])).network
+        .requests[0]!,
+    );
+    expect(compare(before, after)).toMatchObject({
+      status: "changed",
+      changes: [{ change: "added" }],
+    });
+    expect(budget).toHaveBeenCalled();
+  });
+
   it("keeps redirect facts with their final response and ordered hop", () => {
     const before = redirectCapture("Document");
     const first = before.network.requests[0]!;

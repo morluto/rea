@@ -1,4 +1,5 @@
 import {
+  createResponseMatchBudget,
   responseSamplesContained,
   type ResponseFacts,
 } from "./webCaptureResponseMatching.js";
@@ -564,7 +565,7 @@ const networkDimension = (
     webSocketShapes,
     webSocketFramesComplete,
   );
-  const requestChanges = networkChanges(
+  const requests = networkChanges(
     networkSamples(before, sources, projection),
     networkSamples(after, sources, projection),
     beforeRequestsComplete,
@@ -596,8 +597,8 @@ const networkDimension = (
       : "HTTP request identity is incomplete because a resource type is unavailable; potentially matching type groups cannot establish membership/content changes or complete network equality.",
     webSocketInventoryComplete,
   );
-  if (requestChanges.length > 0) {
-    const changes = [...compared.changes, ...requestChanges].sort(
+  if (requests.changes.length > 0) {
+    const changes = [...compared.changes, ...requests.changes].sort(
       (left, right) => compareUnicodeCodePoints(left.identity, right.identity),
     );
     return {
@@ -607,19 +608,22 @@ const networkDimension = (
       reason: null,
     };
   }
-  if (responseMetadataComplete(before) && responseMetadataComplete(after))
-    return compared;
-  const responseEvidenceReason =
-    "HTTP response or redirect status, MIME type, byte count, or resource-type evidence is incomplete.";
   if (compared.status === "changed") return compared;
+  const reasons = [];
+  if (requests.limited)
+    reasons.push(
+      "Matching partially known HTTP response samples exceeded the comparison work limit.",
+    );
+  if (!responseMetadataComplete(before) || !responseMetadataComplete(after))
+    reasons.push(
+      "HTTP response or redirect status, MIME type, byte count, or resource-type evidence is incomplete.",
+    );
+  if (reasons.length === 0) return compared;
   return {
     status: "unknown",
     total_changes: 0,
     changes: [],
-    reason:
-      compared.reason === null
-        ? responseEvidenceReason
-        : `${responseEvidenceReason} ${compared.reason}`,
+    reason: [...reasons, compared.reason].filter(Boolean).join(" "),
   };
 };
 
@@ -675,19 +679,23 @@ const networkChanges = (
   after: ReadonlyMap<string, ResponseFacts[]>,
   beforeComplete: boolean,
   afterComplete: boolean,
-): Change[] => {
+): { changes: Change[]; limited: boolean } => {
   const changes: Change[] = [];
-  if (!beforeComplete && !afterComplete) return changes;
-  for (const identity of new Set([...before.keys(), ...after.keys()])) {
+  let limited = false;
+  if (!beforeComplete && !afterComplete) return { changes, limited };
+  const budget = createResponseMatchBudget();
+  const identities = new Set([...before.keys(), ...after.keys()]);
+  for (const identity of [...identities].sort(compareUnicodeCodePoints)) {
     const previous = before.get(identity) ?? [];
     const next = after.get(identity) ?? [];
-    // Equal-size complete groups need a single bijection in either direction.
-    if (
-      (afterComplete && !responseSamplesContained(previous, next)) ||
-      (beforeComplete &&
-        !(afterComplete && previous.length === next.length) &&
-        !responseSamplesContained(next, previous))
-    ) {
+    const contained =
+      beforeComplete && afterComplete && previous.length !== next.length
+        ? false
+        : afterComplete
+          ? responseSamplesContained(previous, next, budget)
+          : responseSamplesContained(next, previous, budget);
+    if (contained === undefined) limited = true;
+    if (contained === false)
       changes.push({
         identity,
         change:
@@ -697,9 +705,8 @@ const networkChanges = (
               ? "removed"
               : "modified",
       });
-    }
   }
-  return changes;
+  return { changes, limited };
 };
 
 type WebSocketGroup = {
