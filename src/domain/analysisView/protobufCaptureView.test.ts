@@ -144,16 +144,43 @@ it("keeps coordinate identity and coverage with empty fields, batch filters and 
   expect(viewed.value).toMatchObject({
     kind: "protobuf",
     coverage: { total: 2, examined: 1, exhausted: true },
-    items: [
-      {
-        field_id: "offset:12",
-        record_ordinal: 0,
-        body_pointer: "/response/content/text",
-        body_status: "complete",
-        offset_basis: "retained-body",
-      },
-    ],
   });
+  if (viewed.value.kind !== "protobuf")
+    throw new Error("Expected Protobuf view");
+  const identity = {
+    record_ordinal: 0,
+    body_pointer: "/response/content/text",
+    body_sha256: "c".repeat(64),
+    body_status: "complete",
+    offset_basis: "retained-body",
+  };
+  expect(viewed.value.items).toStrictEqual([
+    {
+      ...identity,
+      index: 1,
+      frame_index: 0,
+      field_id: "offset:12",
+      parent_field_id: null,
+      offset: 12,
+      payload_offset: 14,
+      payload_bytes: 2,
+    },
+  ]);
+  for (const collection of ["bodies", "frames"] as const) {
+    const page = projectAnalysisView(parent, {
+      kind: "protobuf",
+      collection,
+      fields: [],
+      offset: 0,
+      limit: 1,
+    });
+    if (!page.ok) throw page.error;
+    if (page.value.kind !== "protobuf")
+      throw new Error("Expected Protobuf view");
+    expect(page.value.items).toStrictEqual([
+      collection === "bodies" ? identity : { ...identity, index: 0, offset: 0 },
+    ]);
+  }
   const empty = projectAnalysisView(parent, {
     kind: "protobuf",
     collection: "fields",
