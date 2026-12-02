@@ -1,6 +1,9 @@
 import { MavenGradleUnresolvedCollector } from "./MavenGradleUnresolvedCollector.js";
 import { Budget } from "../domain/budget.js";
-import { decodeStrictUtf8 } from "../domain/strictUtf8.js";
+import {
+  decodeXmlPlistText,
+  XmlPlistTextDecodeError,
+} from "../domain/propertyListXmlText.js";
 import { parseJsonWithDuplicatePolicy } from "../domain/jsonDuplicateMember.js";
 import { isRecord } from "../kernel/isRecord.js";
 import { malformedInput, unsupportedInput } from "../domain/parseFailure.js";
@@ -230,12 +233,17 @@ const requestedFromGradle = (
   return version.requires ?? version.strictly ?? version.prefers;
 };
 
-/** The `<exclusion>` elements of one POM dependency row. */
-const mavenExclusionElements = (element: Element): Element[] => {
-  const container = soleNamed(element, "exclusions");
+/** Read immediate rows from a single POM list container in source order. */
+const mavenRows = (
+  parent: Element | undefined,
+  containerName: string,
+  rowName: string,
+): Element[] => {
+  if (parent === undefined) return [];
+  const container = soleNamed(parent, containerName);
   return container === undefined
     ? []
-    : xmlChildrenNamed(container, "exclusion", container.namespaceURI ?? "");
+    : xmlChildrenNamed(container, rowName, container.namespaceURI ?? "");
 };
 
 const parseMavenDependency = <
@@ -257,10 +265,12 @@ const parseMavenDependency = <
   const bom_import =
     origin === "dependencyManagement" &&
     ((type === "pom" && scope === "import") || (maven4Model && type === "bom"));
-  const exclusions = mavenExclusionElements(element).map((exclusion) => ({
-    group_id: childText(exclusion, "groupId"),
-    artifact_id: childText(exclusion, "artifactId"),
-  }));
+  const exclusions = mavenRows(element, "exclusions", "exclusion").map(
+    (exclusion) => ({
+      group_id: childText(exclusion, "groupId"),
+      artifact_id: childText(exclusion, "artifactId"),
+    }),
+  );
   const owner =
     origin === "dependencies" ? "dependency" : "dependency_management";
   unresolved.coordinates(
@@ -378,27 +388,12 @@ const parsePom = (
           // expanded names: different prefixes remain different keys.
           return { name: property.tagName, value, value_credentials_redacted };
         });
-  const dependencyManagementElement = soleNamed(root, "dependencyManagement");
-  const managedContainer = dependencyManagementElement
-    ? soleNamed(dependencyManagementElement, "dependencies")
-    : undefined;
-  const managedElements =
-    managedContainer === undefined
-      ? []
-      : xmlChildrenNamed(
-          managedContainer,
-          "dependency",
-          managedContainer.namespaceURI ?? "",
-        );
-  const dependenciesContainer = soleNamed(root, "dependencies");
-  const dependencyElements =
-    dependenciesContainer === undefined
-      ? []
-      : xmlChildrenNamed(
-          dependenciesContainer,
-          "dependency",
-          dependenciesContainer.namespaceURI ?? "",
-        );
+  const managedElements = mavenRows(
+    soleNamed(root, "dependencyManagement"),
+    "dependencies",
+    "dependency",
+  );
+  const dependencyElements = mavenRows(root, "dependencies", "dependency");
   admit(
     "dependency_rows",
     limits.dependency_rows,
@@ -408,7 +403,8 @@ const parsePom = (
     "exclusions",
     limits.exclusions,
     [...managedElements, ...dependencyElements].reduce(
-      (count, element) => count + mavenExclusionElements(element).length,
+      (count, element) =>
+        count + mavenRows(element, "exclusions", "exclusion").length,
       0,
     ),
   );
@@ -719,6 +715,30 @@ const parseGradle = (
   };
 };
 
+/**
+ * Read text by XML encoding rules, which also cover UTF-8 JSON. Maven reads a
+ * POM in its declared encoding, and ISO-8859-1 POMs are common.
+ */
+const decodeMetadataText = (bytes: Uint8Array): string => {
+  try {
+    return decodeXmlPlistText(bytes, ["iso-8859-1"]);
+  } catch (cause: unknown) {
+    if (!(cause instanceof XmlPlistTextDecodeError)) throw cause;
+    if (cause.reason === "unsupported-encoding")
+      throw unsupportedInput(MAVEN_GRADLE_METADATA_FORMAT, cause.message, {
+        cause,
+        undecodedContent: true,
+      });
+    throw malformedInput(
+      MAVEN_GRADLE_METADATA_FORMAT,
+      cause.reason === "encoding-mismatch"
+        ? "Selected file's XML encoding declaration disagrees with its bytes."
+        : "Selected file is not valid text in its detected encoding.",
+      { cause },
+    );
+  }
+};
+
 /** Decode one bounded Maven POM or Gradle module-metadata document without resolution. */
 export const parseMavenGradleMetadata = (
   bytes: Uint8Array,
@@ -735,15 +755,7 @@ export const parseMavenGradleMetadata = (
       MAVEN_GRADLE_METADATA_FORMAT,
       "Selected file is empty.",
     );
-  let source: string;
-  try {
-    source = decodeStrictUtf8(bytes, "strip-signature");
-  } catch {
-    throw malformedInput(
-      MAVEN_GRADLE_METADATA_FORMAT,
-      "Selected file is not valid UTF-8.",
-    );
-  }
+  const source = decodeMetadataText(bytes);
   const trimmed = source.trimStart();
   if (trimmed.startsWith("{") || trimmed.startsWith("["))
     return parseGradle(source, artifact, limits);

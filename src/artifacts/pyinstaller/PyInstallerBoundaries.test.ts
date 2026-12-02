@@ -28,6 +28,7 @@ import {
 import {
   cArchiveExecutable,
   pyzArchive,
+  storedPyzMember,
   PYTHON_39_MAGIC,
 } from "./CArchive.fixture.js";
 
@@ -297,12 +298,7 @@ it.each(["success", "io", "caller cancellation", "reader close"] as const)(
         pythonVersion: 309,
         members: [
           { name: "module", typeCode: "m", payload, compress: true },
-          {
-            name: "PYZ.pyz",
-            typeCode: "z",
-            payload: pyzArchive({ magic: PYTHON_39_MAGIC, modules: [] }),
-            compress: false,
-          },
+          storedPyzMember({ magic: PYTHON_39_MAGIC, modules: [] }),
         ],
       }),
       async (reader, handle) => {
@@ -698,17 +694,12 @@ it("preserves BOM characters in length-delimited UTF-8 fields", async () => {
         payload: Buffer.from("data"),
         compress: false,
       },
-      {
-        name: "PYZ.pyz",
-        typeCode: "z",
-        compress: false,
-        payload: pyzArchive({
-          magic: PYTHON_39_MAGIC,
-          modules: [
-            { name: "\ufeffmodule", typeCode: 0, body: Buffer.from("module") },
-          ],
-        }),
-      },
+      storedPyzMember({
+        magic: PYTHON_39_MAGIC,
+        modules: [
+          { name: "\ufeffmodule", typeCode: 0, body: Buffer.from("module") },
+        ],
+      }),
     ],
   });
   await withPyInstallerReader(bytes, async (reader) => {

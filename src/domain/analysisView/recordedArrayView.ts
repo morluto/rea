@@ -1,3 +1,4 @@
+import { viewParentIdentity } from "./viewParentIdentity.js";
 import type { z } from "zod";
 import {
   jsonValueValidationIssue,
@@ -12,12 +13,15 @@ import type { AnalysisViewParent } from "./analysisViewParent.js";
 import { pageViewCoverage } from "./analysisViewCoverage.js";
 import {
   ANALYSIS_VIEW_PAGE_ALLOWANCE,
+  ANALYSIS_VIEW_PAGE_BYTES as PAGE_BYTES,
   ANALYSIS_VIEW_REFUSAL_PARENT_NOTE,
   invalidAnalysisView,
 } from "./analysisViewErrors.js";
+import {
+  viewPageBytesWithDigest,
+  WIDEST_VIEW_PAGE_COVERAGE,
+} from "./analysisViewPageBudget.js";
 import type { recordedArrayViewSchema } from "./analysisViewRequest.js";
-
-const PAGE_BYTES = 1024 * 1024;
 
 /**
  * Parent parameters sit on the Evidence root. This page stores them under
@@ -73,9 +77,7 @@ export const projectRecordedArrayView = (
     );
   const rows: JsonValue[] = [];
   let result = {
-    parent_evidence_id: parent.evidenceId,
-    parent_operation: parent.operation,
-    parent_digest: parent.evidenceId.slice(3),
+    ...viewParentIdentity(parent, parent.operation),
     source_provider: parent.provider ?? null,
     source_analysis_profile_digest: parent.analysisProfile?.digest ?? null,
     source_parameters: (parent.parameters ?? {}) as Record<
@@ -96,20 +98,7 @@ export const projectRecordedArrayView = (
   // Include the sealed digest and reserve the longest numeric coverage fields
   // before adding rows. Output transport may impose a smaller separate limit.
   const estimateBase = () =>
-    jsonValueByteLength(
-      {
-        ...result,
-        view_digest: "0".repeat(64),
-        coverage: {
-          status: "complete-within-view",
-          examined: Number.MAX_SAFE_INTEGER,
-          total: Number.MAX_SAFE_INTEGER,
-          next_offset: Number.MAX_SAFE_INTEGER,
-          exhausted: false,
-        },
-      },
-      PAGE_BYTES,
-    );
+    viewPageBytesWithDigest({ ...result, coverage: WIDEST_VIEW_PAGE_COVERAGE });
   const omitParameters = (reason: "bytes" | "depth") => {
     result = {
       ...result,

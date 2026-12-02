@@ -1,6 +1,5 @@
 import { androidResultSchemas } from "../android/androidAnalysis.js";
 import type { JsonValue } from "../jsonValue.js";
-import { jsonValueByteLength } from "../jsonValueByteLength.js";
 import { err, ok } from "../result.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
@@ -19,6 +18,7 @@ import {
   invalidAnalysisViewSubject,
   invalidAnalysisView,
 } from "./analysisViewErrors.js";
+import { viewPageBytesWithDigest } from "./analysisViewPageBudget.js";
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
 import { evidenceSubjectTarget } from "../evidence.js";
 
@@ -26,14 +26,11 @@ import { evidenceSubjectTarget } from "../evidence.js";
 export const androidMethodSummarySchema =
   androidResultSchemas.inspect_android_method;
 const readMethod = createAnalysisViewResultReader(androidMethodSummarySchema);
-const DIGEST_BYTES = jsonValueByteLength({ view_digest: "0".repeat(64) }) - 1;
-const PROJECTION_BYTES = PAGE_BYTES - DIGEST_BYTES;
 
 const boundedSummary = <View extends { readonly parent_evidence_id: string }>(
   result: View,
 ) =>
-  jsonValueByteLength(result as unknown as JsonValue, PROJECTION_BYTES) >
-  PROJECTION_BYTES
+  viewPageBytesWithDigest(result as unknown as JsonValue) > PAGE_BYTES
     ? analysisViewPageTooLarge(
         result.parent_evidence_id,
         "The complete Android method summary exceeds the analysis-view byte budget. Read complete parent Evidence.",

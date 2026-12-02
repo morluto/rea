@@ -365,7 +365,8 @@ const modules = {
   ),
   webSourceLocation: service(
     ({ environment, options }) =>
-      options.webSourceLocation ?? createWebSourceLocationService(environment),
+      options.webSourceLocation ??
+      createWebSourceLocationService(environment, true),
   ),
   webModuleTrace: service(
     ({ environment, options }) =>
@@ -832,7 +833,8 @@ export const createCapabilityServices = (context: CapabilityHostContext) => {
       return createManagedBinarySession();
     },
     createArtifactPathInspection: async () => {
-      const { createArtifactPathInspection } = await import("./binary.js");
+      const { createArtifactPathInspection } =
+        await import("./artifactSession.js");
       return createArtifactPathInspection(
         context.providerEnvironment,
         context.platform,

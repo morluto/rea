@@ -36,7 +36,7 @@ import type { SourceToBundleComparisonResult } from "../../domain/javascript/sou
 import {
   applicationGraphEvidenceInputError,
   applicationGraphSubjectTarget,
-  parseApplicationGraphEvidence,
+  readApplicationGraph,
   parseNativeApplicationEvidence,
   type ApplicationGraphEvidenceSource,
 } from "./JavaScriptApplicationEvidenceGraph.js";
@@ -65,12 +65,10 @@ const parseApplicationGraphPair = (
   },
   AnalysisError
 > => {
-  const left = parseApplicationGraphEvidence(input.left, ["left"]);
-  if (!left.ok)
-    return err(applicationGraphEvidenceInputError(operation, left.error));
-  const right = parseApplicationGraphEvidence(input.right, ["right"]);
-  if (!right.ok)
-    return err(applicationGraphEvidenceInputError(operation, right.error));
+  const left = readApplicationGraph(operation, input.left, "left");
+  if (!left.ok) return left;
+  const right = readApplicationGraph(operation, input.right, "right");
+  if (!right.ok) return right;
   return ok({
     left: left.value,
     right: right.value,
@@ -96,13 +94,8 @@ export const traceApplicationFeatureEvidence = (
   );
   if (!request.ok) return request;
   const input = request.value.input;
-  const sourceResult = parseApplicationGraphEvidence(input.application, [
-    "application",
-  ]);
-  if (!sourceResult.ok)
-    return err(
-      applicationGraphEvidenceInputError(operation, sourceResult.error),
-    );
+  const sourceResult = readApplicationGraph(operation, input.application);
+  if (!sourceResult.ok) return sourceResult;
   const nativeResult = parseNativeApplicationEvidence(
     input.native_observations,
     ["native_observations"],
@@ -278,13 +271,8 @@ const compareSourceToBundleEvidence = (
   AnalysisError
 > => {
   const operation = "compare_source_to_bundle";
-  const applicationResult = parseApplicationGraphEvidence(input.application, [
-    "application",
-  ]);
-  if (!applicationResult.ok)
-    return err(
-      applicationGraphEvidenceInputError(operation, applicationResult.error),
-    );
+  const applicationResult = readApplicationGraph(operation, input.application);
+  if (!applicationResult.ok) return applicationResult;
   const application = applicationResult.value;
   const result = compareSourceToBundle({
     reference: input.reference,

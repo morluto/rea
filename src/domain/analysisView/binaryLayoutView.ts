@@ -1,3 +1,4 @@
+import { viewParentIdentity } from "./viewParentIdentity.js";
 import { appendToMapList } from "../appendToMapList.js";
 import {
   analysisViewInputError,
@@ -151,9 +152,7 @@ const pageRows = <Row>(
 ): readonly Row[] => rows.slice(offset, offset + limit);
 
 const parentFields = (parent: AnalysisViewParent, layout: BinaryLayout) => ({
-  parent_evidence_id: parent.evidenceId,
-  parent_operation: "inspect_binary_layout" as const,
-  parent_digest: parent.evidenceId.slice(3),
+  ...viewParentIdentity(parent, "inspect_binary_layout"),
   artifact: {
     path: layout.artifact.path,
     sha256: layout.artifact.sha256,

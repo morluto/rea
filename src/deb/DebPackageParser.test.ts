@@ -49,6 +49,20 @@ const parse = (bytes: Uint8Array, overrides: Record<string, number> = {}) =>
     }),
   );
 
+const parseDataTar = (dataTar: Buffer) =>
+  parse(
+    arArchive([
+      { name: "debian-binary", data: Buffer.from("2.0\n", "utf8") },
+      {
+        name: "control.tar.gz",
+        data: gzipSync(
+          tarArchive([{ name: "./control", content: DEFAULT_CONTROL_TEXT }]),
+        ),
+      },
+      { name: "data.tar.gz", data: gzipSync(dataTar) },
+    ]),
+  );
+
 afterEach(() => {
   replaceXzBindingForTests(undefined);
 });
@@ -155,13 +169,11 @@ it("reads identity, relationships, scripts, inventory, and md5sums cross-check",
     ],
   ]);
   expect(report.control?.maintainer_scripts).toEqual(
-    ["preinst", "postinst", "prerm", "postrm", "config", "triggers"].map(
-      (name) => ({
-        name,
-        interpreter: "/bin/sh",
-        bytes: 17,
-      }),
-    ),
+    ["preinst", "postinst", "prerm", "postrm", "config"].map((name) => ({
+      name,
+      interpreter: "/bin/sh",
+      bytes: 17,
+    })),
   );
   expect(report.data_entries.map((entry) => [entry.path, entry.type])).toEqual([
     [".", "directory"],
@@ -819,9 +831,39 @@ it("summarizes retained Debian package facts without reopening the archive", asy
     version: "1:2.03-1",
     architecture: "all",
     relationship_group_count: 6,
-    maintainer_script_count: 6,
+    maintainer_script_count: 5,
     data_entry_count: 7,
     issue_count: 0,
+  });
+});
+
+it("summarizes a saved report that lists the triggers file as a maintainer script", async () => {
+  const report = await parse(debPackageFixture());
+  if (report.control === null) throw new Error("Fixture has no control facts");
+  const saved = {
+    ...report,
+    control: {
+      ...report.control,
+      maintainer_scripts: [
+        ...report.control.maintainer_scripts,
+        { name: "triggers", interpreter: null, bytes: 26 },
+      ],
+    },
+  };
+  const projected = projectDebPackageView(
+    {
+      evidenceId: `ev_${"c".repeat(64)}`,
+      operation: "inspect_deb_package",
+      predicateType: "rea.deb-package",
+      normalizedResult: saved,
+      limitations: saved.limitations,
+    },
+    { kind: "summary" },
+  );
+  if (!projected.ok) throw projected.error;
+  expect(projected.value.summary).toMatchObject({
+    package: "hello",
+    maintainer_script_count: 6,
   });
 });
 
@@ -1023,12 +1065,8 @@ it("resolves a GNU ar long name at the name limit", async () => {
 });
 
 it.for([
-  [
-    "past the end of the string table",
-    "/40",
-    /outside the 18-byte string table/u,
-  ],
-  ["at an empty string-table entry", "/17", /empty string-table entry/u],
+  ["past the end of the string table", "/40", /Invalid GNU ar name reference/u],
+  ["at an empty string-table entry", "/17", /Invalid GNU ar name reference/u],
 ] as const)(
   "refuses a GNU ar long name reference %s with the partial report",
   async ([, reference, message]) => {
@@ -1345,18 +1383,7 @@ it("reads GNU base-256 uid magnitude and sign bits without dropping the first by
     safeUid,
     Buffer.alloc(1024),
   ]);
-  const report = await parse(
-    arArchive([
-      { name: "debian-binary", data: Buffer.from("2.0\n", "utf8") },
-      {
-        name: "control.tar.gz",
-        data: gzipSync(
-          tarArchive([{ name: "./control", content: DEFAULT_CONTROL_TEXT }]),
-        ),
-      },
-      { name: "data.tar.gz", data: gzipSync(dataTar) },
-    ]),
-  );
+  const report = await parseDataTar(dataTar);
   expect(report.data_entries.map(({ path, uid }) => [path, uid])).toEqual([
     ["usr/bin/unsafe-uid", null],
     ["usr/bin/negative-uid", null],
@@ -1447,18 +1474,7 @@ it("resolves inherited global PAX size before member framing while preserving lo
     Buffer.alloc(1024),
   ]);
 
-  const report = await parse(
-    arArchive([
-      { name: "debian-binary", data: Buffer.from("2.0\n", "utf8") },
-      {
-        name: "control.tar.gz",
-        data: gzipSync(
-          tarArchive([{ name: "./control", content: DEFAULT_CONTROL_TEXT }]),
-        ),
-      },
-      { name: "data.tar.gz", data: gzipSync(dataTar) },
-    ]),
-  );
+  const report = await parseDataTar(dataTar);
   expect(report.data_entries.map((entry) => [entry.path, entry.size])).toEqual([
     ["usr/share/inherited", globalPayload.length],
     ["usr/share/local-override", localPayload.length],
@@ -1566,18 +1582,7 @@ it("does not skip following files when a directory or header-only tar entry decl
     symlinkWithSize,
     Buffer.alloc(1024),
   ]);
-  const report = await parse(
-    arArchive([
-      { name: "debian-binary", data: Buffer.from("2.0\n", "utf8") },
-      {
-        name: "control.tar.gz",
-        data: gzipSync(
-          tarArchive([{ name: "./control", content: DEFAULT_CONTROL_TEXT }]),
-        ),
-      },
-      { name: "data.tar.gz", data: gzipSync(dataTar) },
-    ]),
-  );
+  const report = await parseDataTar(dataTar);
   expect(report.coverage.status).toBe("complete");
   expect(
     report.data_entries.map((entry) => [entry.path, entry.type, entry.size]),
@@ -1614,4 +1619,24 @@ it("counts large multi-million-line conffiles and blank-padded md5sums without l
     missing_from_inventory: 0,
     missing_from_md5sums: 0,
   });
+});
+
+it("preserves GNU ar filename whitespace and rejects unterminated name tables", async () => {
+  const named = (name: string) =>
+    gnuLongNameReferences(
+      debPackageFixture({
+        extraMembers: [
+          { name: "//", data: Buffer.from(name) },
+          { name: "/0", data: Buffer.alloc(0) },
+        ],
+      }),
+    );
+  expect(
+    (await parse(named(" leading.o /\n"))).ar.extra_member_names,
+  ).toContain(" leading.o ");
+  const error = await expectFailure(
+    () => parse(named("unterminated.o")),
+    DebPackageFormatFailure,
+  );
+  expect(error.message).toContain("Invalid GNU ar name reference");
 });

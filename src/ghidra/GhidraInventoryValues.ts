@@ -7,7 +7,10 @@ import { exportBodyMetadataSchema } from "../domain/native/nativeOperationFacts.
 import { nativeSearchFields } from "../domain/native/nativeSearch.js";
 import { nativeSymbolMetadataSchema } from "../domain/native/nativeSymbol.js";
 import { nativeAddressObservationSchema } from "../domain/native/nativeAddress.js";
-import { nativeByteReadSchema } from "../domain/native/nativeByteRead.js";
+import {
+  MAX_READ_BYTES_LENGTH,
+  nativeByteReadSchema,
+} from "../domain/native/nativeByteRead.js";
 import { z } from "zod";
 import { jsonRecordSchema } from "../domain/jsonRecord.js";
 import {
@@ -90,7 +93,7 @@ const inputSchemas = {
   read_bytes: z.strictObject({
     document,
     address: explicitAddress,
-    length: z.int().min(1).max(Number.MAX_SAFE_INTEGER).default(256),
+    length: z.int().min(1).max(MAX_READ_BYTES_LENGTH).default(256),
   }),
   address_to_file_offset: z.strictObject({
     document,
