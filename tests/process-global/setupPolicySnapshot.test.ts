@@ -92,15 +92,10 @@ it("rechecks registration ownership after preflight before creating any backup",
   };
   await writeFile(
     configPath,
-    '{"mcpServers":{"rea":{"command":"rea","args":["mcp"]}}}',
+    '{"mcpServers":{"rea":{"command":"npx","args":["-y","rea-agents@6.8.0","mcp"]}}}',
   );
   expect(
-    await inspectClientConfiguration(client, {}, [
-      "npx",
-      "-y",
-      "rea-agents@6.8.0",
-      "mcp",
-    ]),
+    await inspectClientConfiguration(client, {}, ["rea", "mcp"]),
   ).toMatchObject({ status: "update" });
   const replacement =
     '{"mcpServers":{"rea":{"command":"other","args":["mcp"]}}}';
@@ -146,7 +141,7 @@ it("blocks an inherited foreign row before planning creation of a missing write 
   });
 });
 
-it.each(["other", "rea"])(
+it.each(["foreign", "owned"])(
   "rechecks an inherited %s launcher after preflight for a policy fragment",
   async (command) => {
     const home = await createTestTempDirectory("rea-setup-layer-recheck-");
@@ -161,7 +156,7 @@ it.each(["other", "rea"])(
     };
     await writeFile(
       lower,
-      '{"mcp":{"rea":{"type":"local","command":["rea","mcp"]}}}',
+      '{"mcp":{"rea":{"type":"local","command":["npx","-y","rea-agents@6.8.0","mcp"]}}}',
     );
     const original = '{"mcp":{"rea":{"environment":{"CUSTOM":"keep"}}}}';
     await writeFile(configPath, original);
@@ -172,14 +167,22 @@ it.each(["other", "rea"])(
     await writeFile(
       lower,
       JSON.stringify({
-        mcp: { rea: { type: "local", command: [command, "mcp"] } },
+        mcp: {
+          rea: {
+            type: "local",
+            command:
+              command === "foreign"
+                ? ["other", "mcp"]
+                : ["npx", "-y", "rea-agents@6.9.0", "mcp"],
+          },
+        },
       }),
     );
     const result = await configureClientConfiguration(client, {}, [
       "rea",
       "mcp",
     ]);
-    if (command === "other") {
+    if (command === "foreign") {
       expect(result).toMatchObject({
         status: "failed",
         reason: "registration_ownership",
