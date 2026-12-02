@@ -40,6 +40,7 @@ import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import type { WebSourceLocationService } from "../application/WebSourceLocationService.js";
 import { toolContract } from "../contracts/toolContracts.js";
 import { redactExplicitFailure } from "../domain/explicitSensitiveFailure.js";
+import { AnalysisInputError } from "../domain/analysisErrorCore.js";
 import { analysisInputErrorFromIssues } from "../domain/inputIssueProjection.js";
 import { err, ok, type Result } from "../domain/result.js";
 import { ownedJsonValueSchema, type JsonValue } from "../domain/jsonValue.js";
@@ -487,13 +488,20 @@ const SERVICE_TOOL_BINDINGS = {
   analysisSettings: (({ settings, delivery }) => ({
     inspect_analysis_settings: {
       admission: "sdk",
-      value: async (input) =>
-        jsonValueResult(
-          ok({
-            ...settings.inspect(input),
-            constraints: analysisSettingsConstraints(delivery),
-          }),
-        ),
+      value: async (input) => {
+        try {
+          return jsonValueResult(
+            ok({
+              ...settings.inspect(input),
+              constraints: analysisSettingsConstraints(delivery),
+            }),
+          );
+        } catch (cause: unknown) {
+          if (cause instanceof AnalysisInputError)
+            return jsonValueResult(err(cause));
+          throw cause;
+        }
+      },
     },
     update_analysis_settings: {
       admission: "application",

@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
 import { AnalysisSettings } from "./AnalysisSettings.js";
+import { AnalysisInputError } from "../domain/analysisErrorCore.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import {
   DEFAULT_ASAR_MAX_HEADER_BYTES,
@@ -105,6 +106,32 @@ it("updates atomically, restores launch values, and refuses stale or invalid wri
     value: { revision: 2, settings: [{ value: 20000000, source: "setting" }] },
   });
   expect(new AnalysisSettings({}).inspect().revision).toBe(0);
+});
+
+it("refuses an unknown operation while keeping known tools with no settings", () => {
+  const store = new AnalysisSettings({});
+  expect(() => store.inspect({ operation: "nonexistent" })).toThrow(
+    AnalysisInputError,
+  );
+  try {
+    store.inspect({ operation: "nonexistent" });
+    expect.unreachable("expected AnalysisInputError");
+  } catch (cause: unknown) {
+    expect(cause).toBeInstanceOf(AnalysisInputError);
+    if (!(cause instanceof AnalysisInputError)) throw cause;
+    expect(cause.issues).toEqual([
+      expect.objectContaining({
+        path: ["operation"],
+        reason: "invalid_value",
+      }),
+    ]);
+  }
+  expect(
+    store.inspect({ operation: "trace_native_ui_action" }).settings,
+  ).toEqual([]);
+  expect(
+    store.inspect({ operation: "inventory_artifact" }).settings.length,
+  ).toBeGreaterThan(0);
 });
 
 it("keeps accepted operations and their typed provider views stable across concurrent updates", async () => {
