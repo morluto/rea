@@ -22,10 +22,12 @@ Detection reads the bytes, so the file name does not matter:
   FourCC, RGB bit count and caps. When the FourCC is `DX10`, the root also
   reports the DXGI format number and name, the resource dimension, misc flags
   and the array size. The payload after the header is one region,
-  `payload.bin`. For block-compressed formats (BC1–BC7, DXT1–DXT5, ATI1/ATI2)
-  and common uncompressed formats, `expected_payload_bytes` is derived from
-  the dimensions, mips, cube faces, array layers and volume depth. Otherwise
-  it is null. Legacy signed FourCCs `BC4S` and `BC5S` use 8 and 16
+  `payload.bin`. For block-compressed formats (BC1–BC7, DXT1–DXT5, ATI1/ATI2),
+  DXGI formats with a fixed number of bytes per texel and legacy uncompressed
+  formats, `expected_payload_bytes` is derived from the dimensions, mips, cube
+  faces, array layers and volume depth. Otherwise it is null; R1_UNORM, the
+  packed R8G8_B8G8 and G8R8_G8B8 formats and planar video formats are not
+  derived. Legacy signed FourCCs `BC4S` and `BC5S` use 8 and 16
   bytes per 4×4 block, respectively.
 - **GLB**: version, declared length and the chunk table. The `asset.version`
   and `asset.generator` fields come from the JSON chunk, along with the
