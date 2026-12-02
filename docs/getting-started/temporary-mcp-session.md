@@ -30,9 +30,10 @@ rea uninstall --project <dir>     # remove only the project-scoped Pi/OpenCode e
 rea uninstall --purge-data        # also remove REA caches and state
 ```
 
-`rea uninstall` reports each configuration it rewrites and restores the original file
-when a write cannot be verified, so an interrupted run leaves the previous state rather
-than a half-written one.
+`rea uninstall` reports each configuration it rewrites and attempts to restore the
+original file when a write cannot be verified. If restoration fails, it reports the
+backup path for manual recovery. An interrupted run may leave completed changes in
+place, so check the reported result and configuration before assuming cleanup finished.
 
 ## What a session adds, and what it costs
 
@@ -41,6 +42,12 @@ page a caller stopped at, and an edit that later reads observe. The cost is that
 state lives as long as the connection, so a client that opens a session per question
 gains nothing over the CLI and pays for a server each time.
 
+Closing the connection ends the session, not everything the session wrote. Analysis that
+publishes files — Kuna records project exports in a per-user cache — keeps them on disk
+after the provider closes, and they are not part of session cleanup. `rea uninstall
+--purge-data` removes REA caches and state; anything a provider published outside those
+directories is yours to remove.
+
 ## Limits worth knowing before you start
 
 - REA does not start a persistent service, install analysis engines, or keep a session
@@ -48,8 +55,14 @@ gains nothing over the CLI and pays for a server each time.
 - Whether a client can open a second connection mid-task is the client's decision, not
   REA's; a client that only reads its configuration at startup needs the registration in
   place before the session begins.
-- `rea mcp doctor` reports whether a configured server starts and lists its tools. It
-  does not prove your client will connect, and it does not touch a running session.
-- Cleanup is REA-owned only. A registration you added by hand, or a skill file you
-  edited locally, is outside what `rea uninstall` rewrites, and the command reports what
-  it could not establish as owned.
+- `rea mcp doctor` checks this installation's MCP adapter with the current runtime. It
+  does not verify a client's registered command or launch environment, prove your client
+  will connect, or touch a running session. See
+  [client configuration and troubleshooting](client-configuration.md) for client setup
+  checks.
+- Ownership is matched by content, not by who wrote the file. `rea uninstall` recognizes
+  a normal REA launcher in a registration whoever added it, and it treats a skill
+  directory as REA's when `SKILL.md` carries the REA header — edits below that header, or
+  in the reference files beside it, do not stop the removal. Back up any local edits
+  before you run it, and read the reported result instead of assuming a hand-managed file
+  was left alone.
