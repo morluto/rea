@@ -671,6 +671,7 @@
 * **setup:** reuse Windows npm shim fixtures ([#15587](https://github.com/morluto/rea/issues/15587)) ([5d7a342](https://github.com/morluto/rea/commit/5d7a3422ae6f0b105311fed4eb0b36a3e20fd341))
 * **setup:** share the test-owned home runner ([#15468](https://github.com/morluto/rea/issues/15468)) ([123f357](https://github.com/morluto/rea/commit/123f35749af127b6220fc7d3216df94d497c310f))
 * **setup:** use owned launchers in uninstall fixtures ([#15296](https://github.com/morluto/rea/issues/15296)) ([fcdb137](https://github.com/morluto/rea/commit/fcdb1371205c576b1c0300066a7f44aeb20f7110))
+* **snapshot:** reuse cached execution fixtures ([#16031](https://github.com/morluto/rea/issues/16031)) ([372be8c](https://github.com/morluto/rea/commit/372be8c5d0840c5ad1388c4b66679ba6d12d232a))
 * **sqlite:** share exact schema-name parity assertions ([#15877](https://github.com/morluto/rea/issues/15877)) ([9df3dd2](https://github.com/morluto/rea/commit/9df3dd2fbab4d1ec568284c7e0d5ef05041d1a71))
 * **ubi:** share volume table padding fixture ([#15529](https://github.com/morluto/rea/issues/15529)) ([a7000d5](https://github.com/morluto/rea/commit/a7000d50880362d84c32d7f317225046d3a37fd6))
 * **uefi:** reuse NVRAM GUID encoding fixture ([#15602](https://github.com/morluto/rea/issues/15602)) ([980e1dd](https://github.com/morluto/rea/commit/980e1ddfd82984ffc8964337b0a24176ee4c4216))
