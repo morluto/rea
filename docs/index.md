@@ -47,6 +47,7 @@ For runtime instrumentation, see the [Frida guide](guides/runtime/frida-instrume
 
 ## Choose a guide
 
+- [Choose an open-source decompiler](open-source-decompilers.md) by artifact format, and see where each tool stops being reliable.
 - [Inspect an installation directory](desktop-applications.md) to identify its
   runtime and choose the next files to examine.
 - [Investigate a native binary](guides/native/native-investigation.md) or
