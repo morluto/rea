@@ -272,6 +272,7 @@
 * **capture:** share JSON value dispatch ([#15539](https://github.com/morluto/rea/issues/15539)) ([91a6856](https://github.com/morluto/rea/commit/91a6856c0781b92a5d50f22d81e98b919cefe2d5))
 * **cli:** share bare flag assignment ([#15845](https://github.com/morluto/rea/issues/15845)) ([7e5531e](https://github.com/morluto/rea/commit/7e5531ec3c24a7e12a19fc1a442be398d91f342f))
 * **cli:** share binary diagnostics path declarations ([#15810](https://github.com/morluto/rea/issues/15810)) ([3cb459d](https://github.com/morluto/rea/commit/3cb459d8ad6332b2552d34a5b8d0577fe5208262))
+* **cli:** share decimal wrapper traversal ([#15849](https://github.com/morluto/rea/issues/15849)) ([dee1c8c](https://github.com/morluto/rea/commit/dee1c8c1a07b92efc9cff92f033a45206d3aeb9a))
 * **cli:** share destination write ownership ([#15815](https://github.com/morluto/rea/issues/15815)) ([02d8457](https://github.com/morluto/rea/commit/02d8457458871b9bfe8cb8398ee36b2139883ea6))
 * **cli:** share JSON option text decoding ([#15842](https://github.com/morluto/rea/issues/15842)) ([6261699](https://github.com/morluto/rea/commit/62616992ebecc0b4c7700dab9ed94b7ec6dcae01))
 * **cli:** share one-shot artifact inspection scopes ([#15836](https://github.com/morluto/rea/issues/15836)) ([a442621](https://github.com/morluto/rea/commit/a442621e8316f9a2a5627d371db3d2fe218653fc))
