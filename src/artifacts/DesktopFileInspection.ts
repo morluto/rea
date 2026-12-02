@@ -300,9 +300,11 @@ const inspectDepsJson = async (
           prefix,
           await read(prefix.length, size - prefix.length),
         ]);
+  const factReservation =
+    RETAINED_FACT_BYTES + retainedFactReferenceBytes(row.local_path);
   const availableRetained = Math.max(
     0,
-    budget.maximumRetainedBytes - budget.retainedBytes - RETAINED_FACT_BYTES,
+    budget.maximumRetainedBytes - budget.retainedBytes - factReservation,
   );
   const parsed = parseDotnetDepsJson(full.toString("utf8"), availableRetained);
   if (!parsed.ok) {
@@ -310,6 +312,12 @@ const inspectDepsJson = async (
     row.issues.push(parsed.error.message);
     return;
   }
+  if (
+    budget.retainedBytes + parsed.value.retainedBytes + factReservation >
+    budget.maximumRetainedBytes
+  )
+    throw retainedFactsLimit();
+  budget.retainedBytes += parsed.value.retainedBytes;
   for (const diagnostic of parsed.value.diagnostics)
     row.issues.push(diagnostic);
   fact({

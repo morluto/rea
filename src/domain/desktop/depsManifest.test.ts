@@ -71,4 +71,63 @@ describe("depsManifest", () => {
       error: expect.objectContaining({ kind: "limit" }),
     });
   });
+
+  it("extracts platform-specific runtimeTargets assets using assetType", () => {
+    const portable = JSON.stringify({
+      runtimeTarget: { name: ".NETCoreApp,Version=v8.0" },
+      targets: {
+        ".NETCoreApp,Version=v8.0": {
+          "SQLitePCLRaw.lib.e_sqlite3/2.1.8": {
+            runtimeTargets: {
+              "runtimes/win-x64/native/e_sqlite3.dll": {
+                assetType: "native",
+                rid: "win-x64",
+              },
+              "runtimes/linux-x64/lib/net8.0/Helper.dll": {
+                assetType: "runtime",
+                rid: "linux-x64",
+              },
+              "runtimes/fr/resources/Strings.resources.dll": {
+                assetType: "resources",
+              },
+            },
+          },
+        },
+      },
+    });
+    const parsed = parseDotnetDepsJson(portable);
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    expect(lookupDotnetDepsDll(parsed.value.manifest, "e_sqlite3.dll")).toEqual(
+      [
+        {
+          target: ".NETCoreApp,Version=v8.0",
+          library: "SQLitePCLRaw.lib.e_sqlite3/2.1.8",
+          asset_path: "runtimes/win-x64/native/e_sqlite3.dll",
+          file_name: "e_sqlite3.dll",
+          asset_kind: "native",
+        },
+      ],
+    );
+    expect(
+      lookupDotnetDepsDll(parsed.value.manifest, "Strings.resources.dll")[0]
+        ?.asset_kind,
+    ).toBe("resource");
+  });
+
+  it("charges malformed entry diagnostics against maxRetainedBytes", () => {
+    const malformed = JSON.stringify({
+      targets: {
+        ["T".repeat(256)]: {
+          libA: "not-an-object",
+          libB: "not-an-object",
+        },
+      },
+    });
+    const capped = parseDotnetDepsJson(malformed, 800);
+    expect(capped).toEqual({
+      ok: false,
+      error: expect.objectContaining({ kind: "limit" }),
+    });
+  });
 });

@@ -144,6 +144,17 @@ extensionless files at the root, so Unix mains are found on a Windows host too. 
 an executable with a trailer pack, gets an `open_binary` probe that selects it
 for `inspect_artifact`.
 
+For `.deps.json` manifests, `inspect_desktop_application` parses the manifest
+and records a `dotnet-deps-manifest` file fact in `row.facts` with
+`runtime_target` (the declared target string or `null`), `targets` (the
+declared target frameworks/RIDs), and `assets` (`target`, `library`
+`Name/Version` key, `asset_path`, `file_name`, and `asset_kind` of
+`"runtime"`, `"native"`, or `"resource"` from `runtime`, `native`, `resources`,
+and `runtimeTargets` sections). Callers can filter `row.facts` for
+`kind === "dotnet-deps-manifest"` or pass `fact.value` to
+`lookupDotnetDepsDll(manifest, dllName, target?)` to resolve deployed DLLs back
+to their NuGet library key.
+
 ## Probe ranking
 
 Each probe has a `priority`. `application` probes come first. They read code the

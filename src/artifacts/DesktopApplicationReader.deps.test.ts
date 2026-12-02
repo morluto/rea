@@ -49,4 +49,24 @@ describe("DesktopApplicationReader .deps.json probing", () => {
       ],
     });
   });
+
+  it("marks .deps.json partial when max_probe_bytes is too small to read it", async () => {
+    const dir = await createTestTempDirectory("rea-deps-limit-");
+    await writeFile(join(dir, "App.deps.json"), SAMPLE_DEPS_JSON, "utf8");
+
+    const reader = new DesktopApplicationReader();
+    const result = await reader.inspect({
+      path: dir,
+      max_entries: 100,
+      max_probe_bytes: 100,
+    });
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value.coverage.status).toBe("partial");
+    const depsFile = result.value.files.find((f) =>
+      f.path.endsWith("App.deps.json"),
+    );
+    expect(depsFile?.read_status).toBe("partial");
+    expect(depsFile?.issues.length).toBeGreaterThan(0);
+  });
 });
