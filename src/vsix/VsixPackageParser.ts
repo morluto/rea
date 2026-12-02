@@ -1,4 +1,5 @@
 import { posix } from "node:path";
+import { isRecord } from "../kernel/isRecord.js";
 import { accountZipMemberRegion } from "../domain/zip/zipMemberRegion.js";
 import {
   decodeLimit,
@@ -15,12 +16,13 @@ import {
 
 import {
   ArtifactReaderFailure,
-  decodeZipEntryText,
+  zipDirectoryRecords,
   zipEntryNameLimitations,
   throwZipPackageFailure,
   ZIP_READER_OPTIONS,
   zipEntryPath,
   zipListingCoverage,
+  zipLocalRecord,
   isZipFileEntry,
   readBoundedZipMember,
   zipMemberSize,
@@ -147,11 +149,15 @@ const readMemberBytes = async (
   label: string,
   limitName: "max_manifest_bytes" | "max_member_bytes",
 ): Promise<Uint8Array> => {
-  const exceeded = (required: number) =>
+  const exceeded = (required?: number) =>
     decodeLimit(
       VSIX_PACKAGE_FORMAT,
       `${label} exceeds the ${String(maximum)}-byte budget.`,
-      { name: limitName, maximum, required },
+      {
+        name: limitName,
+        maximum,
+        ...(required === undefined ? {} : { required }),
+      },
     );
   try {
     return await readBoundedZipMember(entry, signal, maximum, exceeded);
@@ -223,8 +229,7 @@ const capabilityValue = (
 
 const contributeCount = (value: unknown): number => {
   if (Array.isArray(value)) return value.length;
-  if (value !== null && typeof value === "object")
-    return Object.keys(value).length;
+  if (isRecord(value)) return Object.keys(value).length;
   return 1;
 };
 
@@ -376,9 +381,8 @@ const directoryManifestMain = (
   } catch {
     return { kind: "malformed" };
   }
-  if (record === null || typeof record !== "object" || Array.isArray(record))
-    return { kind: "malformed" };
-  const main = (record as Record<string, unknown>).main;
+  if (!isRecord(record)) return { kind: "malformed" };
+  const main = record.main;
   if (typeof main !== "string" || main === "") return { kind: "none" };
   // Node resolves this `main` with path.resolve(directory, main), so an
   // absolute path names a host file outside the package, never a member.
@@ -640,34 +644,25 @@ const parsePackageJsonDocument = (
     },
     enabledApiProposals: [],
   };
-  let value: unknown;
+  let record: unknown;
   try {
-    value = JSON.parse(text) as unknown;
+    record = JSON.parse(text) as unknown;
   } catch {
     limitations.push(VSIX_LIMITATIONS.malformedPackageJson);
     return empty;
   }
-  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+  if (!isRecord(record)) {
     limitations.push(VSIX_LIMITATIONS.malformedPackageJson);
     return empty;
   }
-  const record = value as Record<string, unknown>;
-  const engines =
-    record.engines !== null &&
-    typeof record.engines === "object" &&
-    !Array.isArray(record.engines)
-      ? (record.engines as Record<string, unknown>)
-      : undefined;
+  const engines = isRecord(record.engines) ? record.engines : undefined;
   const engine =
     engines !== undefined && typeof engines.vscode === "string"
       ? nonempty(engines.vscode)
       : null;
-  const contributesRaw =
-    record.contributes !== null &&
-    typeof record.contributes === "object" &&
-    !Array.isArray(record.contributes)
-      ? (record.contributes as Record<string, unknown>)
-      : undefined;
+  const contributesRaw = isRecord(record.contributes)
+    ? record.contributes
+    : undefined;
   const entries =
     contributesRaw === undefined ? [] : Object.entries(contributesRaw);
   // A contribution point is named by its key; an empty key names none.
@@ -677,7 +672,7 @@ const parsePackageJsonDocument = (
   const commandsRaw = contributesRaw?.commands;
   const commandRows: readonly unknown[] = Array.isArray(commandsRaw)
     ? commandsRaw
-    : commandsRaw !== null && typeof commandsRaw === "object"
+    : isRecord(commandsRaw)
       ? [commandsRaw]
       : [];
   const keys = entries
@@ -687,10 +682,8 @@ const parsePackageJsonDocument = (
       count: name === "commands" ? commandRows.length : contributeCount(item),
     }));
   const listedCommands = boundedList(commandRows, VSIX_COMMANDS_CAP);
-  const commands = listedCommands.items.map((item) => {
-    if (item === null || typeof item !== "object" || Array.isArray(item))
-      return { command: null, title: null };
-    const command = item as Record<string, unknown>;
+  const commands = listedCommands.items.map((command) => {
+    if (!isRecord(command)) return { command: null, title: null };
     // VS Code registers and invokes a command by its exact identifier, as it
     // matches the onCommand activation event, so keep the declared text.
     return {
@@ -701,6 +694,9 @@ const parsePackageJsonDocument = (
       title: typeof command.title === "string" ? nonempty(command.title) : null,
     };
   });
+  const capabilities = isRecord(record.capabilities)
+    ? record.capabilities
+    : undefined;
   return {
     identity: {
       name: typeof record.name === "string" ? nonempty(record.name) : null,
@@ -726,20 +722,8 @@ const parsePackageJsonDocument = (
     extensionPack: parseExtensionList(record.extensionPack),
     extensionKind: parseExtensionList(record.extensionKind),
     capabilities: {
-      untrusted_workspaces: capabilityValue(
-        record.capabilities !== null &&
-          typeof record.capabilities === "object" &&
-          !Array.isArray(record.capabilities)
-          ? (record.capabilities as Record<string, unknown>).untrustedWorkspaces
-          : undefined,
-      ),
-      virtual_workspaces: capabilityValue(
-        record.capabilities !== null &&
-          typeof record.capabilities === "object" &&
-          !Array.isArray(record.capabilities)
-          ? (record.capabilities as Record<string, unknown>).virtualWorkspaces
-          : undefined,
-      ),
+      untrusted_workspaces: capabilityValue(capabilities?.untrustedWorkspaces),
+      virtual_workspaces: capabilityValue(capabilities?.virtualWorkspaces),
     },
     enabledApiProposals: asLiteralStringArray(record.enabledApiProposals),
   };
@@ -834,18 +818,18 @@ export const parseVsixPackage = async (
   try {
     const entries: Entry[] = [];
     try {
-      for await (const entry of reader.getEntriesGenerator({
-        decodeText: decodeZipEntryText,
-        ...(signal === undefined ? {} : { signal }),
-      })) {
+      for await (const { entry, declaredEntries } of zipDirectoryRecords(
+        reader,
+        signal === undefined ? {} : { signal },
+      )) {
         if (entries.length >= input.max_entries)
           throw decodeLimit(
             VSIX_PACKAGE_FORMAT,
-            `VS Code extension ZIP exceeds the ${String(input.max_entries)}-entry budget.`,
+            `VS Code extension ZIP declares ${String(declaredEntries)} entries, above the ${String(input.max_entries)}-entry budget.`,
             {
               name: "max_entries",
               maximum: input.max_entries,
-              required: entries.length + 1,
+              required: declaredEntries,
             },
           );
         entries.push(entry);
@@ -858,14 +842,7 @@ export const parseVsixPackage = async (
       directoryOffset === undefined
         ? undefined
         : await accountZipMemberRegion(
-            entries.map((entry) => ({
-              offset: entry.offset,
-              compressedSize: entry.compressedSize,
-              uncompressedSize: entry.uncompressedSize,
-              crc32: entry.crc32,
-              zip64: entry.zip64,
-              dataDescriptor: entry.bitFlag?.dataDescriptor ?? false,
-            })),
+            entries.map(zipLocalRecord),
             directoryOffset,
             (at, length) => Promise.resolve(bytes.subarray(at, at + length)),
           ),

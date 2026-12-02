@@ -34,68 +34,67 @@ for (const [prefix, count] of [
   ["symbolPrefix", "symbolCount"],
   ["stringPrefix", "stringCount"],
 ] as const) {
+  const unpaired = `must carry ${prefix} and ${count} together`;
+  const invalid = `Invalid conformance fixture ${prefix}/${count} expectation`;
   it.each([
-    { name: "omitted", expectation: {}, valid: true },
+    { name: "omitted", expectation: {} },
     {
       name: "zero",
       expectation: { [prefix]: "fixture_", [count]: 0 },
-      valid: true,
     },
     {
       name: "positive",
       expectation: { [prefix]: "fixture_", [count]: 3 },
-      valid: true,
     },
     {
       name: "empty prefix",
       expectation: { [prefix]: "", [count]: 0 },
-      valid: true,
     },
     {
       name: "prefix only",
       expectation: { [prefix]: "fixture_" },
-      valid: false,
+      failure: unpaired,
     },
-    { name: "count only", expectation: { [count]: 0 }, valid: false },
+    { name: "count only", expectation: { [count]: 0 }, failure: unpaired },
     {
       name: "null prefix",
       expectation: { [prefix]: null, [count]: 0 },
-      valid: false,
+      failure: invalid,
     },
     {
       name: "numeric prefix",
       expectation: { [prefix]: 1, [count]: 0 },
-      valid: false,
+      failure: invalid,
     },
     {
       name: "array prefix",
       expectation: { [prefix]: [], [count]: 0 },
-      valid: false,
+      failure: invalid,
     },
     {
       name: "null count",
       expectation: { [prefix]: "fixture_", [count]: null },
-      valid: false,
+      failure: invalid,
     },
     {
       name: "negative count",
       expectation: { [prefix]: "fixture_", [count]: -1 },
-      valid: false,
+      failure: invalid,
     },
     {
       name: "fractional count",
       expectation: { [prefix]: "fixture_", [count]: 0.5 },
-      valid: false,
+      failure: invalid,
     },
     {
       name: "string count",
       expectation: { [prefix]: "fixture_", [count]: "0" },
-      valid: false,
+      failure: invalid,
     },
     {
       name: "nonfinite count",
       expectation: { [prefix]: "fixture_", [count]: Infinity },
-      valid: false,
+      failure: invalid,
     },
     {
       name: "unsafe count",
@@ -103,16 +102,18 @@ for (const [prefix, count] of [
         [prefix]: "fixture_",
         [count]: Number.MAX_SAFE_INTEGER + 1,
       },
-      valid: false,
+      failure: invalid,
     },
-  ])(`validates ${prefix}/${count}: $name`, ({ expectation, valid }) => {
+  ])(`validates ${prefix}/${count}: $name`, ({ expectation, failure }) => {
     const manifest = {
       schemaVersion: 2,
       platform: "linux",
       fixtures: [{ expectations: expectation }],
     };
-    if (valid) expect(parseConformanceFixtureManifest(manifest)).toBe(manifest);
-    else expect(() => parseConformanceFixtureManifest(manifest)).toThrow();
+    if (failure === undefined)
+      expect(parseConformanceFixtureManifest(manifest)).toBe(manifest);
+    else
+      expect(() => parseConformanceFixtureManifest(manifest)).toThrow(failure);
   });
 }
 

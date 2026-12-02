@@ -685,8 +685,17 @@ describe("Registration refusals of contract commands", () => {
   });
 });
 
+// Commands without CLI-only options have nothing to keep out of the input.
+const commandsWithCliOnlyOptions = each.filter(
+  ([, { cliOnlyOptions }]) => cliOnlyOptions.length > 0,
+);
+
 describe("CLI-only options of contract commands", () => {
-  it.each(each)(
+  it("has commands with CLI-only options to check", () => {
+    expect(commandsWithCliOnlyOptions.length).toBeGreaterThan(0);
+  });
+
+  it.each(commandsWithCliOnlyOptions)(
     "%s keeps its CLI-only options out of the contract input",
     (_command, description) => {
       const cliKeys = description.cliOnlyOptions.map(({ key }) => key);

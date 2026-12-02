@@ -226,7 +226,13 @@ mcpTest(
     try {
       const root = await createTestTempDirectory("rea-vsix-mcp-limit-");
       const path = join(root, "demo.hello.vsix");
-      await writeFile(path, await vsixPackageFixture());
+      const bytes = Buffer.from(await vsixPackageFixture());
+      await writeFile(path, bytes);
+      // The end-of-central-directory record declares the archive's entry total.
+      const declared = bytes.readUInt16LE(
+        bytes.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06])) + 10,
+      );
+      expect(declared).toBeGreaterThan(2);
       const response = await client.callTool({
         name: "inspect_vsix_package",
         arguments: { path, max_entries: 1 },
@@ -235,24 +241,33 @@ mcpTest(
       expect(error).toMatchObject({
         code: "resource_constraint",
         retryable: false,
+        message: expect.stringContaining(
+          `declares ${String(declared)} entries`,
+        ),
         details: {
           operation: "inspect_vsix_package",
           reported_limits: {
             boundary: "max_entries",
             maximum: 1,
-            required: 2,
+            required: declared,
           },
           limit: {
             control_kind: "parameter",
             parameter: "max_entries",
             effective_value: 1,
             unit: "count",
+            required_value: declared,
             applies_at: "next_call",
           },
+          refusal: { control: "max_entries", required_value: declared },
         },
       });
-      expect(error.details?.limit).not.toHaveProperty("required_value");
-      expect(error.details?.refusal).not.toHaveProperty("required_value");
+      // Retrying with the reported requirement admits the package.
+      const retried = await client.callTool({
+        name: "inspect_vsix_package",
+        arguments: { path, max_entries: declared },
+      });
+      expect(retried.isError, JSON.stringify(retried.content)).not.toBe(true);
     } finally {
       await session.close();
     }

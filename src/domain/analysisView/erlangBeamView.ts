@@ -31,57 +31,42 @@ const page = {
   limit: z.int().positive().default(64),
 };
 
+const collectionRequest = <Collection extends Table, Fields extends z.ZodType>(
+  collection: Collection,
+  fields: Fields,
+) =>
+  z.strictObject({
+    ...page,
+    collection: z.literal(collection),
+    fields: z.array(fields).optional(),
+  });
+
 /** Names select exact retained names; function names retain every arity and row. */
 export const erlangBeamViewRequestSchema = z.discriminatedUnion("collection", [
-  z.strictObject({
-    ...page,
-    collection: z.literal("atoms"),
-    fields: z.array(atom.keyof()).optional(),
-  }),
-  z.strictObject({
-    ...page,
-    collection: z.literal("exports"),
-    fields: z.array(exported.keyof()).optional(),
-  }),
+  collectionRequest("atoms", atom.keyof()),
+  collectionRequest("exports", exported.keyof()),
   z.strictObject({
     ...page,
     collection: z.literal("imports"),
     modules: z.array(z.string()).optional(),
     fields: z.array(imported.keyof()).optional(),
   }),
-  z.strictObject({
-    ...page,
-    collection: z.literal("lambdas"),
-    fields: z.array(lambda.keyof()).optional(),
-  }),
-  z.strictObject({
-    ...page,
-    collection: z.literal("chunks"),
-    fields: z.array(chunk.keyof()).optional(),
-  }),
+  collectionRequest("lambdas", lambda.keyof()),
+  collectionRequest("chunks", chunk.keyof()),
 ]);
 const index = { source_index: z.int().nonnegative() };
+const collectionPage = <Collection extends Table, Item extends z.ZodType>(
+  collection: Collection,
+  item: Item,
+) =>
+  z.strictObject({ collection: z.literal(collection), items: z.array(item) });
+
 export const erlangBeamViewPageSchema = z.discriminatedUnion("collection", [
-  z.strictObject({
-    collection: z.literal("atoms"),
-    items: z.array(atom.partial().extend(index)),
-  }),
-  z.strictObject({
-    collection: z.literal("exports"),
-    items: z.array(exported.partial().extend(index)),
-  }),
-  z.strictObject({
-    collection: z.literal("imports"),
-    items: z.array(imported.partial().extend(index)),
-  }),
-  z.strictObject({
-    collection: z.literal("lambdas"),
-    items: z.array(lambda.partial().extend(index)),
-  }),
-  z.strictObject({
-    collection: z.literal("chunks"),
-    items: z.array(chunk.partial().extend(index)),
-  }),
+  collectionPage("atoms", atom.partial().extend(index)),
+  collectionPage("exports", exported.partial().extend(index)),
+  collectionPage("imports", imported.partial().extend(index)),
+  collectionPage("lambdas", lambda.partial().extend(index)),
+  collectionPage("chunks", chunk.partial().extend(index)),
 ]);
 const count = z.int().nonnegative();
 /** Null counts preserve unavailable tables separately from decoded empty tables. */
