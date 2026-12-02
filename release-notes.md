@@ -567,6 +567,7 @@
 * **macos-pkg:** reuse gzip CPIO fixture ([#15489](https://github.com/morluto/rea/issues/15489)) ([a260cac](https://github.com/morluto/rea/commit/a260cac0205fb303a8e9d7897ad5b84168dbeb63))
 * **managed:** ask for one managed Evidence source when none is supplied ([ac9561d](https://github.com/morluto/rea/commit/ac9561d264e76fb3f0fc44310638790961407be4))
 * **managed:** reuse fixture metadata layout reader ([#15494](https://github.com/morluto/rea/issues/15494)) ([d6dc666](https://github.com/morluto/rea/commit/d6dc6669a8bba6ae1fd6914e39217356c2eb434c))
+* **managed:** reuse native metadata fixture layout ([#15940](https://github.com/morluto/rea/issues/15940)) ([f16d8ab](https://github.com/morluto/rea/commit/f16d8abbcbf6dd1b6ea98c83657580c006188702))
 * **mcp:** follow the raw-binary recovery after an unrecognized header ([6e48fd5](https://github.com/morluto/rea/commit/6e48fd5ca291d9bd5b131f057678b3fe77aa437c))
 * **mcp:** judge every site in the generated parity and first-contact sweeps ([#15499](https://github.com/morluto/rea/issues/15499)) ([419724e](https://github.com/morluto/rea/commit/419724e345de3422b8566f0badfbea1277bf092c))
 * **mcp:** model target lifecycle sequences and scan Evidence for planted credentials ([#15382](https://github.com/morluto/rea/issues/15382)) ([02aa23a](https://github.com/morluto/rea/commit/02aa23afbc5dbaca27c8e413c1c6f5003600c64c))
