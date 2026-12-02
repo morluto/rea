@@ -1,3 +1,4 @@
+import { hasUnpairedSurrogate } from "../kernel/hasUnpairedSurrogate.js";
 import { constants } from "node:buffer";
 import type { Writable } from "node:stream";
 
@@ -30,7 +31,6 @@ import {
   delimitedOutputInputError,
   containsUnpairedSurrogate,
   containsUnrepresentableMarkdown,
-  hasUnpairedSurrogate,
 } from "./cliOutputFormatter.js";
 import {
   cliEvidencePublicationReceipt,
