@@ -8,6 +8,7 @@ import {
 } from "../domain/artifactNameSelection.js";
 import { createCachedPrefixReader } from "../filesystem/readFileHandleRange.js";
 import { hasXarMagic } from "../domain/binaryContainer.js";
+import { recognizeGitLfsPointer } from "../domain/gitLfsPointer.js";
 import {
   readExecutableMetadata,
   readHandleRange,
@@ -767,6 +768,17 @@ const detectArtifactFormat = async (
     throw cause;
   }
   throwIfTargetResolutionCancelled(signal);
+  const lfsPointer = recognizeGitLfsPointer(magic, initial.size);
+  if (lfsPointer !== undefined)
+    throw new BinaryTargetError(
+      sourcePath,
+      `The selected file is a Git LFS pointer to ${lfsPointer.oid} (expected ${lfsPointer.bytes} bytes), not the artifact itself`,
+      {
+        constraint: "file_format_rejected",
+        remediationAction:
+          "Select the materialized file from a checkout with Git LFS objects available, then retry.",
+      },
+    );
   if (
     magic.length >= 8 &&
     magic[0] === 0 &&
