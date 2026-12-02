@@ -227,7 +227,7 @@ export class UefiScanContext {
     if (length <= 0) return;
     if (!this.reserve()) {
       this.noteOmission(
-        "size-truncated",
+        "volume-limit",
         region,
         logicalPath,
         absoluteStart,
@@ -301,7 +301,7 @@ export class UefiScanContext {
       return this.noteCarrierGap(
         logicalPath,
         payload,
-        "size-truncated",
+        "format-ceiling",
         `Aggregate decoded output limit reached under ${logicalPath}.`,
       );
     if (payload.bytes.length === 0)
@@ -345,7 +345,7 @@ export class UefiScanContext {
         logicalPath,
         payload,
         decodedResult.reason === "output-limit"
-          ? "size-truncated"
+          ? "format-ceiling"
           : "unparsed-region",
         `${format} decode failed at ${logicalPath}: ${decodedResult.message}`,
       );
@@ -355,7 +355,7 @@ export class UefiScanContext {
       return this.noteCarrierGap(
         logicalPath,
         payload,
-        "size-truncated",
+        "format-ceiling",
         `Decoded output exceeded its byte limit at ${logicalPath}.`,
       );
     }

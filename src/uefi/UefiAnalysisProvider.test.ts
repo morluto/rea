@@ -194,19 +194,28 @@ it("retains the unsupported guided observation with either carrier publication p
       expect(carrier.size).toBe(GUIDED_BODY.length);
       expect((await readFile(carrier.path)).equals(GUIDED_BODY)).toBe(true);
     } else if (name === "file-limit") {
+      // One measured limit fact replaces a gap per withheld payload.
+      const budgets = extracted.extraction_gaps.filter(
+        ({ kind }) => kind === "output-budget",
+      );
+      expect(budgets).toHaveLength(1);
+      expect(budgets[0]).toMatchObject({
+        logical_path: "flash",
+        detail: expect.stringContaining("max_output_files 1"),
+        limit: {
+          control_kind: "parameter",
+          parameter: "max_output_files",
+          effective_value: 1,
+          required_value: 3,
+          unit: "count",
+        },
+        remediation: expect.stringContaining("max_output_files"),
+      });
       expect(
         extracted.extraction_gaps.filter(
           ({ kind }) => kind === "size-truncated",
         ),
-      ).toEqual([
-        expect.objectContaining({
-          logical_path: expect.stringContaining(GUID_DRIVER),
-        }),
-        expect.objectContaining({
-          logical_path: expect.stringContaining(GUID_RAW),
-          detail: expect.stringMatching(/^max_output_files 1 prevented/u),
-        }),
-      ]);
+      ).toEqual([]);
       // One limitation names the control that stopped publication.
       expect(execution.limitations?.[0]).toBe(
         `The output budget kept 2 payload(s) (${String(GUIDED_BODY.length + RAW_BODY.length)} bytes) from publication: max_output_files 1 (maximum 10000) stopped 2. Extract again into another absent output_directory with a larger limit, or select a volume, file or section target.`,
@@ -255,13 +264,22 @@ it("publishes exact whole-image payloads and honors the total byte bound", async
     files: [{ source: "raw-section", size: MODULE_A.length }],
     published_bytes: MODULE_A.length,
   });
+  const byteBudget = bounded.extraction_gaps.filter(
+    ({ kind }) => kind === "output-budget",
+  );
+  expect(byteBudget).toHaveLength(1);
+  expect(byteBudget[0]).toMatchObject({
+    limit: {
+      control_kind: "parameter",
+      parameter: "max_output_bytes",
+      effective_value: MODULE_A.length,
+      unit: "bytes",
+    },
+    remediation: expect.stringContaining("max_output_bytes"),
+  });
   expect(
     bounded.extraction_gaps.filter(({ kind }) => kind === "size-truncated"),
-  ).toEqual([
-    expect.objectContaining({
-      logical_path: expect.stringContaining(GUID_RAW),
-    }),
-  ]);
+  ).toEqual([]);
 });
 
 it("refuses an unmapped extraction scope and leaves no output", async () => {
@@ -627,7 +645,7 @@ it("publishes repeated raw GUIDs under distinct portable paths and exposes unusa
       kind: "unsupported-compression",
       detail: expect.stringContaining("efi-standard"),
     },
-    { kind: "size-truncated", detail: expect.stringContaining("4095") },
+    { kind: "malformed-target", detail: expect.stringContaining("4095") },
   ]);
 });
 
@@ -1600,7 +1618,7 @@ const verifyOutputLimitCoverage = async (
     expect(extracted.files).toEqual([]);
     expect(extracted.extraction_gaps).toMatchObject([
       {
-        kind: "size-truncated",
+        kind: "format-ceiling",
         source_stream: null,
         detail: expect.stringMatching(/exceeds.*bytes/u),
       },
@@ -2358,7 +2376,7 @@ it.each([
   {
     name: "beyond the display limit",
     payload: Buffer.from("A".repeat(512) + "\0", "utf16le"),
-    kind: "size-truncated",
+    kind: "format-ceiling",
     offset: 1124,
     length: 2,
   },

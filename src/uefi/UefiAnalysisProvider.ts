@@ -28,6 +28,10 @@ import { jsonValueSchema, ownedJsonValueSchema } from "../domain/jsonValue.js";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import type { Result } from "../domain/result.js";
 import { UEFI_FIRMWARE_LIMITS } from "../domain/uefi/uefiLimits.js";
+import {
+  parameterBudgetLimit,
+  type ParameterBudget,
+} from "../domain/parameterBudget.js";
 import { Budget } from "../domain/budget.js";
 import {
   uefiResultSchemas,
@@ -59,6 +63,22 @@ import { UEFI_PROVIDER_IDENTITY } from "./UefiProviderIdentity.js";
 const inflateBounded = promisify(inflate);
 
 const hex = (value: number): string => `0x${value.toString(16)}`;
+
+/** The caller's per-call staging budgets, bound by the same contract the request uses. */
+const UEFI_STAGING_BUDGETS = {
+  max_output_files: {
+    minimum: 1,
+    maximum: UEFI_FIRMWARE_LIMITS.maxOutputFiles,
+    default_value: UEFI_FIRMWARE_LIMITS.defaultMaxOutputFiles,
+    unit: "count",
+  },
+  max_output_bytes: {
+    minimum: 1,
+    maximum: UEFI_FIRMWARE_LIMITS.maxOutputBytes,
+    default_value: UEFI_FIRMWARE_LIMITS.defaultMaxOutputBytes,
+    unit: "bytes",
+  },
+} as const satisfies Record<string, ParameterBudget>;
 
 const dataDigest = (
   image: Buffer,
@@ -692,7 +712,6 @@ export class UefiAnalysisProvider implements UefiAnalysisPort {
     // parameter that stopped each one.
     const unpublished = { max_output_files: 0, max_output_bytes: 0 };
     let unpublishedBytes = 0;
-    const budgetGaps = new Set<UefiExtractResult["extraction_gaps"][number]>();
 
     const gap = (
       kind: UefiExtractResult["extraction_gaps"][number]["kind"],
@@ -700,6 +719,10 @@ export class UefiAnalysisProvider implements UefiAnalysisPort {
       source_stream: string | null,
       range: ExtractionRange | null,
       detail: string,
+      facts?: Pick<
+        UefiExtractResult["extraction_gaps"][number],
+        "limit" | "remediation"
+      >,
     ): UefiExtractResult["extraction_gaps"][number] => {
       const entry = {
         kind,
@@ -707,6 +730,10 @@ export class UefiAnalysisProvider implements UefiAnalysisPort {
         source_stream,
         range: range !== null && range.length > 0 ? range : null,
         detail,
+        ...(facts?.limit === undefined ? {} : { limit: facts.limit }),
+        ...(facts?.remediation === undefined
+          ? {}
+          : { remediation: facts.remediation }),
       };
       gaps.push(entry);
       return entry;
@@ -733,17 +760,10 @@ export class UefiAnalysisProvider implements UefiAnalysisPort {
             ? "max_output_bytes"
             : undefined;
       if (stoppedBy !== undefined) {
+        // One aggregate fact replaces a gap per withheld payload; the caller
+        // needs the control that stopped the work, not one line per file.
         unpublished[stoppedBy] += 1;
         unpublishedBytes += payload.bytes.length;
-        budgetGaps.add(
-          gap(
-            "size-truncated",
-            logicalPath,
-            payload.sourceStream,
-            payload.range,
-            `${stoppedBy} ${String(input[stoppedBy])} prevented publication of ${logicalPath}.`,
-          ),
-        );
         return null;
       }
       // Logical labels retain ':' and brackets. Output paths use portable
@@ -864,6 +884,42 @@ export class UefiAnalysisProvider implements UefiAnalysisPort {
       );
     }
 
+    const unpublishedCount =
+      unpublished.max_output_files + unpublished.max_output_bytes;
+    if (unpublishedCount > 0) {
+      // The check order in stage() makes max_output_files the primary control
+      // when both budgets stopped work; report one measured fact, not one gap
+      // per withheld payload.
+      const parameter =
+        unpublished.max_output_files > 0
+          ? "max_output_files"
+          : "max_output_bytes";
+      const withheld = unpublished[parameter];
+      const requiredValue =
+        parameter === "max_output_files"
+          ? plan.length + withheld
+          : stagedBytes + unpublishedBytes;
+      const remediation = `Raise ${parameter} above ${String(requiredValue)} for the next call, or select a volume, file or section target; extract again into another absent output_directory.`;
+      gap(
+        "output-budget",
+        selection.logical_path,
+        null,
+        null,
+        `The output budget kept ${String(unpublishedCount)} payload(s) (${String(unpublishedBytes)} bytes) from publication: ${parameter} ${String(input[parameter])} stopped ${String(withheld)}. ${remediation}`,
+        {
+          limit: {
+            ...parameterBudgetLimit(
+              parameter,
+              UEFI_STAGING_BUDGETS[parameter],
+              input[parameter],
+            ),
+            required_value: requiredValue,
+          },
+          remediation,
+        },
+      );
+    }
+
     const publication = await publishUefiFiles({
       outputDirectory: input.output_directory,
       operation: request.operation,
@@ -899,8 +955,6 @@ export class UefiAnalysisProvider implements UefiAnalysisPort {
         provenance: { path: input.path, sha256: imageSha256 },
       });
     }
-    const unpublishedCount =
-      unpublished.max_output_files + unpublished.max_output_bytes;
     const budgetLimitation =
       unpublishedCount === 0
         ? []
@@ -926,9 +980,10 @@ export class UefiAnalysisProvider implements UefiAnalysisPort {
         ...(input.target.kind === "whole-image"
           ? scan.limitations
           : gaps
-              // The budget limitation above stands for its per-payload gaps.
+              // The budget limitation above stands for the aggregate fact.
               .filter(
-                (entry) => entry.kind !== "pad-file" && !budgetGaps.has(entry),
+                (entry) =>
+                  entry.kind !== "pad-file" && entry.kind !== "output-budget",
               )
               .slice(0, UEFI_FIRMWARE_LIMITS.limitationLines)
               .map(({ detail }) => detail)),
