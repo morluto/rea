@@ -9,6 +9,7 @@ import { spawnSync } from "node:child_process";
 import { readdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { createVerifierCommands } from "./lib/verify-commands.mjs";
 // The pinned Node toolchain strips types from these dependency-free owners;
 // this preflight therefore uses runtime facts without needing npm ci or a build.
 import { GHIDRA_BRIDGE_SOURCES } from "../src/ghidra/GhidraBridgeSources.ts";
@@ -183,11 +184,16 @@ await withVerifierFixture(scratchFixture, async () => {
           .map(quoteArg)
           .join("\n"),
       );
-      const probe = run(java, [`@${runtimeArguments}`]);
-      if (probe.error || probe.status !== 0) {
-        process.stderr.write(
-          `${output(probe) || probe.error?.message || "ELF entry probe failed"}\n`,
-        );
+      const commands = await createVerifierCommands();
+      scratchFixture.releaseAfter(() => commands.close());
+      try {
+        await commands.exec(java, [`@${runtimeArguments}`], {
+          cwd: root,
+          timeout: 300_000,
+          maxBuffer: 16 * 1024 * 1024,
+        });
+      } catch (cause) {
+        process.stderr.write(`ELF entry probe failed: ${String(cause)}\n`);
         process.exitCode = 1;
         return;
       }
