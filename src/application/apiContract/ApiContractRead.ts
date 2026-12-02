@@ -14,6 +14,7 @@ import type { AnalysisError } from "../../domain/analysisErrorBase.js";
 import {
   AnalysisInputError,
   AnalysisResourceConstraintError,
+  measuredHeapConstraint,
 } from "../../domain/analysisErrorCore.js";
 import { ArtifactOperationError } from "../../domain/artifactOperationError.js";
 import {
@@ -149,16 +150,15 @@ export const apiContractParseMemoryFailure = (
   const required = nativeJsonParseRequiredBytes(inputBytes);
   const available = getHeapStatistics().total_available_size;
   if (required > available) {
-    return new AnalysisResourceConstraintError(
+    return measuredHeapConstraint(
       operation,
-      "memory",
       reason,
       {
         input_bytes: inputBytes,
         required_bytes: required,
         available_heap_bytes: available,
       },
-      { measuredExhaustion: true, remediationAction },
+      remediationAction,
     );
   }
   return undefined;
