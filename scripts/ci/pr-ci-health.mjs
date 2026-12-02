@@ -605,35 +605,26 @@ function validateInputs({
     /[\r\n]/u.test(defaultBranch)
   )
     throw new Error("CI_DEFAULT_BRANCH must be a nonempty branch name");
-  const parsedRepositoryId =
-    repositoryId === undefined || repositoryId === null || repositoryId === ""
-      ? null
-      : positiveInteger(repositoryId);
+  let parsedRepositoryId = null;
   if (
     repositoryId !== undefined &&
     repositoryId !== null &&
-    repositoryId !== "" &&
-    parsedRepositoryId === null
-  )
-    throw new Error("CI_REPOSITORY_ID must be a positive safe integer");
-  if (
-    lookbackDays !== undefined &&
-    (!Number.isInteger(lookbackDays) ||
-      lookbackDays < 1 ||
-      lookbackDays > MAX_LOOKBACK_DAYS)
-  )
-    throw new Error(
-      `lookbackDays must be an integer from 1 to ${String(MAX_LOOKBACK_DAYS)}`,
-    );
-  if (
-    lookbackHours !== undefined &&
-    (!Number.isInteger(lookbackHours) ||
-      lookbackHours < 1 ||
-      lookbackHours > MAX_LOOKBACK_HOURS)
-  )
-    throw new Error(
-      `lookbackHours must be an integer from 1 to ${String(MAX_LOOKBACK_HOURS)}`,
-    );
+    repositoryId !== ""
+  ) {
+    parsedRepositoryId = positiveInteger(repositoryId);
+    if (parsedRepositoryId === null)
+      throw new Error("CI_REPOSITORY_ID must be a positive safe integer");
+  }
+  for (const [name, value, max] of [
+    ["lookbackDays", lookbackDays, MAX_LOOKBACK_DAYS],
+    ["lookbackHours", lookbackHours, MAX_LOOKBACK_HOURS],
+  ]) {
+    if (
+      value !== undefined &&
+      (!Number.isInteger(value) || value < 1 || value > max)
+    )
+      throw new Error(`${name} must be an integer from 1 to ${String(max)}`);
+  }
   const resolvedHours =
     lookbackHours ??
     (lookbackDays !== undefined ? lookbackDays * 24 : LOOKBACK_HOURS);
