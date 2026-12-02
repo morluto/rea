@@ -877,6 +877,18 @@ offsets, bound to the SHA-256 of the file and of each rule file. Set
 `REA_YARA_COMMAND` when `yara` is not on `PATH`. A rule that does not compile
 is an input error naming its file. See [YARA rule matches](../guides/native/yara-matches.md).
 
+Recover the stack, tight and decoded strings a PE or shellcode file builds at
+run time, using the installed FLOSS command:
+
+```bash
+rea inspect-floss-strings /absolute/path/to/sample.exe --json
+```
+
+The workflow reports each string with the function, program counter or
+decoding routine that produced it, bound to the SHA-256 of the file and the
+FLOSS version FLOSS reports. Set `REA_FLOSS_COMMAND` when `floss` is not on
+`PATH`. See [FLOSS strings](../guides/native/floss-strings.md).
+
 Complete `rea decompile --json` Evidence can be saved and inspected through
 `inspect-analysis-view` with an inline source and
 `view: {kind: "native", facet: "pseudocode", offset: 0, limit: 20000}`.

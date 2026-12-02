@@ -80,6 +80,7 @@ import {
 } from "./javascript/javascriptAnalysisResourceControls.js";
 import { DEFAULT_WASM_COMMAND_TIMEOUT_MS } from "./wasm/wasmArtifact.js";
 import { YARA_SETTING_BOUNDS } from "./yara/yaraMatches.js";
+import { FLOSS_SETTING_BOUNDS } from "./floss/flossStrings.js";
 import { BOUNDED_PRODUCER_LIMITS } from "./producerResourceLimits.js";
 import {
   DEFAULT_ARTIFACT_MEMBER_COUNT,
@@ -498,6 +499,41 @@ export const ANALYSIS_SETTINGS = {
     provider: "yara.command",
     operations: ["inspect_yara_matches"],
     parameter: "max_matches",
+  },
+  "floss.command_timeout_ms": {
+    updateMode: "runtime",
+    ...timer,
+    environment: "REA_FLOSS_COMMAND_TIMEOUT_MS",
+    defaultValue: FLOSS_SETTING_BOUNDS.command_timeout_ms.default_value,
+    minimum: FLOSS_SETTING_BOUNDS.command_timeout_ms.minimum,
+    maximum: FLOSS_SETTING_BOUNDS.command_timeout_ms.maximum,
+    provider: "floss.command",
+    operations: ["inspect_floss_strings"],
+    parameter: "command_timeout_ms",
+  },
+  "floss.max_output_bytes": {
+    updateMode: "runtime",
+    environment: "REA_FLOSS_MAX_OUTPUT_BYTES",
+    defaultValue: FLOSS_SETTING_BOUNDS.max_output_bytes.default_value,
+    minimum: FLOSS_SETTING_BOUNDS.max_output_bytes.minimum,
+    maximum: FLOSS_SETTING_BOUNDS.max_output_bytes.maximum,
+    unit: "bytes",
+    appliesAt: "next_operation",
+    provider: "floss.command",
+    operations: ["inspect_floss_strings"],
+    parameter: "max_output_bytes",
+  },
+  "floss.max_strings": {
+    updateMode: "runtime",
+    environment: "REA_FLOSS_MAX_STRINGS",
+    defaultValue: FLOSS_SETTING_BOUNDS.max_strings.default_value,
+    minimum: FLOSS_SETTING_BOUNDS.max_strings.minimum,
+    maximum: FLOSS_SETTING_BOUNDS.max_strings.maximum,
+    unit: "count",
+    appliesAt: "next_operation",
+    provider: "floss.command",
+    operations: ["inspect_floss_strings"],
+    parameter: "max_strings",
   },
   "browser.timeline_retained_bytes": {
     updateMode: "runtime",

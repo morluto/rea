@@ -1,104 +1,25 @@
-import { posix } from "node:path";
-
 import { YaraMatchesService } from "../application/yara/YaraMatchesService.js";
-import { AnalysisCapabilityUnavailableError } from "../domain/analysisErrorCore.js";
 import type { AnalysisSettingsReader } from "../domain/analysisSettings.js";
-import { err, ok, type Result } from "../domain/result.js";
 import { INSPECT_YARA_MATCHES_OPERATION } from "../domain/yara/yaraMatches.js";
-import { absoluteCallerPath } from "../filesystem/callerPath.js";
-import { isExecutableFileSync } from "../filesystem/regularFileProbe.js";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
-import { posixPathCandidates } from "../process/executableSearch.js";
 import {
   YARA_COMMAND_REMEDIATION,
   YARA_COMMAND_SETTING,
   YARA_PROVIDER_IDENTITY,
 } from "../yara/YaraProviderIdentity.js";
+import { YaraMatchesProvider } from "../yara/YaraMatchesProvider.js";
 import {
-  YaraMatchesProvider,
-  type YaraCommandSelection,
-} from "../yara/YaraMatchesProvider.js";
-import { resolveWindowsProviderExecutable } from "./resolveWindowsProviderExecutable.js";
+  selectProviderCommand,
+  type ProviderCommandIdentity,
+} from "./selectProviderCommand.js";
 
-/** The configured command cannot be launched; every cause has the same recovery. */
-const commandUnavailable = (
-  reason: string,
-): AnalysisCapabilityUnavailableError =>
-  new AnalysisCapabilityUnavailableError(
-    YARA_PROVIDER_IDENTITY.id,
-    INSPECT_YARA_MATCHES_OPERATION,
-    reason,
-    {
-      userMessage: `${reason} ${YARA_COMMAND_REMEDIATION}`,
-      remediationAction: YARA_COMMAND_REMEDIATION,
-    },
-  );
-
-/**
- * Resolve a POSIX command to the executable file the launch would run. A path
- * is resolved against the caller's working directory; a bare name is searched
- * on the captured PATH as `execvp` searches it from the child's working
- * directory, the filesystem root. A bare name is never returned unresolved.
- */
-const resolvePosixYaraCommand = (
-  command: string,
-  environment: Readonly<NodeJS.ProcessEnv>,
-  platform: NodeJS.Platform,
-): Result<string, AnalysisCapabilityUnavailableError> => {
-  if (command.includes("/")) {
-    const path = posix.isAbsolute(command)
-      ? command
-      : absoluteCallerPath(command, { platform });
-    return isExecutableFileSync(path)
-      ? ok(path)
-      : err(
-          commandUnavailable(
-            `The yara command ${path} was not found or is not an executable file.`,
-          ),
-        );
-  }
-  // Match Node's Unix default search path when PATH is absent; an empty
-  // PATH stays empty and names only the working directory.
-  for (const { path } of posixPathCandidates(
-    command,
-    environment.PATH ?? "/usr/bin:/bin",
-    { relativeEntries: "resolve", workingDirectory: posix.sep },
-  ))
-    if (isExecutableFileSync(path)) return ok(path);
-  return err(
-    commandUnavailable(`The yara command ${command} was not found on PATH.`),
-  );
+const YARA_COMMAND: ProviderCommandIdentity = {
+  providerId: YARA_PROVIDER_IDENTITY.id,
+  operation: INSPECT_YARA_MATCHES_OPERATION,
+  setting: YARA_COMMAND_SETTING,
+  defaultCommand: "yara",
+  remediation: YARA_COMMAND_REMEDIATION,
 };
-
-/**
- * Bind the configured yara executable before any selected file is read, so a
- * missing command never costs a private copy of the target. Relative paths
- * are resolved against the caller's working directory before the provider
- * switches the child to the filesystem root; bare names are resolved on PATH.
- */
-const selectYaraCommand =
-  (
-    environment: Readonly<NodeJS.ProcessEnv>,
-    platform: NodeJS.Platform,
-  ): YaraCommandSelection =>
-  () => {
-    const command = environment[YARA_COMMAND_SETTING] ?? "yara";
-    if (command.trim() === "")
-      return err(
-        commandUnavailable(`${YARA_COMMAND_SETTING} is set but empty.`),
-      );
-    if (platform !== "win32")
-      return resolvePosixYaraCommand(command, environment, platform);
-    const resolved = resolveWindowsProviderExecutable(command, environment);
-    if (resolved.ok) return resolved;
-    return err(
-      commandUnavailable(
-        resolved.error.kind === "not_found"
-          ? `The yara command ${command} was not found on PATH.`
-          : `PATHEXT contains an invalid extension (${resolved.error.extension}).`,
-      ),
-    );
-  };
 
 /**
  * Compose caller-supplied YARA scanning. Construction performs no lookup,
@@ -115,7 +36,7 @@ export const createYaraMatchesService = (
     new YaraMatchesProvider({
       environment: snapshot,
       platform,
-      selectCommand: selectYaraCommand(snapshot, platform),
+      selectCommand: selectProviderCommand(YARA_COMMAND, snapshot, platform),
     }),
     snapshot,
     settings,

@@ -507,6 +507,24 @@ missing command is `capability_unavailable`. Absent rules did not match; that
 says nothing about why. See
 [YARA rule matches](https://github.com/morluto/rea/blob/main/docs/guides/native/yara-matches.md).
 
+## FLOSS strings
+
+Use `inspect_floss_strings` when static strings of one explicit local PE or
+shellcode file look sparse, or a function assembles strings byte by byte. It
+runs the installed FLOSS command (`REA_FLOSS_COMMAND` or `floss` on `PATH`)
+with an argument list, never a shell, and needs no `open_binary`. The default
+`string_types` are stack, tight and decoded; add `static` only when
+`list_strings` is unavailable. The CLI equivalent is
+`inspect-floss-strings PATH`. Cite the file SHA-256 and FLOSS version with
+each string and its `function`, `program_counter` or `decoding_routine`, then
+open that function to explain how the string is built. A class with
+`examined: false` was not run, so its empty list says nothing.
+`coverage.status: "partial"` means strings beyond `max_strings` are counted
+but unlisted, or a requested class was not examined. A file FLOSS cannot
+decode is `invalid_request` on `path`; a missing command is
+`capability_unavailable`. See
+[FLOSS strings](https://github.com/morluto/rea/blob/main/docs/guides/native/floss-strings.md).
+
 ## SQLite snapshots
 
 Use `inspect_sqlite_database` with an explicit local database snapshot for its

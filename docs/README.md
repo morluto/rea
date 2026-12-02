@@ -33,6 +33,7 @@ The [REA website](https://rea.tools/) has worked examples and product pages.
 - [DWARF compile units](guides/native/dwarf-units.md)
 - [Offline binary diagnostics](guides/native/binary-diagnostics.md)
 - [YARA rule matches](guides/native/yara-matches.md)
+- [FLOSS strings](guides/native/floss-strings.md)
 - [ELF separate debug files](guides/native/elf-debug-link.md)
 - [ELF and Mach-O initializer functions](guides/native/native-initializers.md)
 - [ELF unwind function ranges](guides/native/elf-unwind-ranges.md)

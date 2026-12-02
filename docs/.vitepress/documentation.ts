@@ -114,6 +114,11 @@ export const documentationSections = [
         route: "/yara-matches",
       },
       {
+        text: "FLOSS strings",
+        source: "guides/native/floss-strings.md",
+        route: "/floss-strings",
+      },
+      {
         text: "ELF separate debug files",
         source: "guides/native/elf-debug-link.md",
         route: "/elf-debug-link",
