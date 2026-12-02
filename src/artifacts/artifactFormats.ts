@@ -707,6 +707,8 @@ const NON_ZIP_FORMATS = {
         path,
         sourceOf(options),
         options.readerLimits?.expanded_bytes,
+        options.readerLimits?.ar,
+        options.readerLimits?.tar,
       ),
   }),
   "labview-rsrc": described("labview-rsrc", plain),

@@ -53,11 +53,14 @@ const tarHeader = (
   return header;
 };
 
-const buildHelloDeb = (binaryPayload: Buffer): Buffer => {
+const buildHelloDeb = (
+  binaryPayload: Buffer,
+  entryName = "./usr/bin/hello",
+): Buffer => {
   const padded = Buffer.alloc(Math.ceil(binaryPayload.length / 512) * 512, 0);
   binaryPayload.copy(padded);
   const tar = Buffer.concat([
-    tarHeader("usr/bin/hello", binaryPayload.length),
+    tarHeader(entryName, binaryPayload.length),
     padded,
     Buffer.alloc(1024, 0),
   ]);
@@ -72,7 +75,7 @@ const buildHelloDeb = (binaryPayload: Buffer): Buffer => {
 };
 
 describe("DebArtifactReader", () => {
-  it("lists and extracts a regular file from a .deb data archive", async () => {
+  it("lists and extracts a regular file (including leading ./) from a .deb data archive", async () => {
     const payload = Buffer.from("#!/bin/sh\necho hello\n", "utf8");
     const debPath = await createTestTempFile(
       "rea-deb-",
@@ -85,10 +88,13 @@ describe("DebArtifactReader", () => {
     );
 
     const reader = new DebArtifactReader(debPath);
-    const listed: string[] = [];
-    for await (const entry of reader.entries()) listed.push(entry.path);
+    const listed: { path: string; sourcePath?: string }[] = [];
+    for await (const entry of reader.entries())
+      listed.push({ path: entry.path, sourcePath: entry.sourcePath });
     await reader.close();
-    expect(listed).toEqual(["usr/bin/hello"]);
+    expect(listed).toEqual([
+      { path: "usr/bin/hello", sourcePath: "./usr/bin/hello" },
+    ]);
 
     const scope = new ArtifactResourceScope();
     try {
@@ -99,7 +105,6 @@ describe("DebArtifactReader", () => {
         environment: {},
         integrityPolicy: "fail",
         resourceScope: scope,
-        paths: ["usr/bin/hello"],
       });
     } finally {
       await scope.close();
