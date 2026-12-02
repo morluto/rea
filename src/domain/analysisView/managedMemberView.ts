@@ -214,7 +214,8 @@ const selectRows = <
   source: Selection<C, T, K>,
   view: ManagedMembersViewRequest,
 ) => {
-  if (source.rows == null) return null;
+  const rows = source.rows;
+  if (rows == null) return null;
   const names =
     "names" in view && view.names !== undefined
       ? new Set(view.names)
@@ -229,18 +230,18 @@ const selectRows = <
       : undefined;
   const filtering = names !== undefined || declaringTypes !== undefined;
   if (!filtering && fields === undefined)
-    return sliceMemberRows(source.collection, source.rows, view);
+    return sliceMemberRows(source.collection, rows, view);
   const selected: (Partial<T> & Pick<T, K> & { source_index: number })[] = [];
-  if (names?.size === 0 || declaringTypes?.size === 0)
-    return {
-      page: {
-        collection: source.collection,
-        rows: selected,
-        source_count: source.rows.length,
-        unresolved_filter_rows: 0,
-      },
-      total: 0,
-    };
+  const page = (total: number, unresolved: number) => ({
+    page: {
+      collection: source.collection,
+      rows: selected,
+      source_count: rows.length,
+      unresolved_filter_rows: unresolved,
+    },
+    total,
+  });
+  if (names?.size === 0 || declaringTypes?.size === 0) return page(0, 0);
 
   const filterKey =
     declaringTypes === undefined
@@ -250,11 +251,7 @@ const selectRows = <
         : undefined;
   const filter = names ?? declaringTypes;
   if (filterKey !== undefined && filter?.size === 1) {
-    const index = getCollectionFilterIndex(
-      source.cacheOwner,
-      source.rows,
-      filterKey,
-    );
+    const index = getCollectionFilterIndex(source.cacheOwner, rows, filterKey);
     const value = filter.values().next().value;
     if (index !== undefined && value !== undefined) {
       const matches = index.byValue.get(value) ?? [];
@@ -262,30 +259,22 @@ const selectRows = <
       for (let ordinal = view.offset; ordinal < end; ordinal += 1) {
         const rowIndex = matches[ordinal]!;
         selected.push(
-          projectRow(source.rows[rowIndex]!, rowIndex, fields, source.identity),
+          projectRow(rows[rowIndex]!, rowIndex, fields, source.identity),
         );
       }
-      return {
-        page: {
-          collection: source.collection,
-          rows: selected,
-          source_count: source.rows.length,
-          unresolved_filter_rows: index.unresolved,
-        },
-        total: matches.length,
-      };
+      return page(matches.length, index.unresolved);
     }
   }
   // Combined and multi-value filters count matches in a single source-order
   // scan, with temporary storage bounded by the requested page.
-  const start = filtering ? 0 : Math.min(view.offset, source.rows.length);
+  const start = filtering ? 0 : Math.min(view.offset, rows.length);
   const end = filtering
-    ? source.rows.length
-    : Math.min(view.offset + view.limit, source.rows.length);
-  let total = filtering ? 0 : source.rows.length;
+    ? rows.length
+    : Math.min(view.offset + view.limit, rows.length);
+  let total = filtering ? 0 : rows.length;
   let unresolved = 0;
   for (let index = start; index < end; index++) {
-    const row = source.rows[index];
+    const row = rows[index];
     if (row === undefined) continue;
     const matched = matchRow(row, source, { names, declaringTypes });
     if (matched === false) continue;
@@ -297,15 +286,7 @@ const selectRows = <
     if (ordinal < view.offset || selected.length >= view.limit) continue;
     selected.push(projectRow(row, index, fields, source.identity));
   }
-  return {
-    page: {
-      collection: source.collection,
-      rows: selected,
-      source_count: source.rows.length,
-      unresolved_filter_rows: unresolved,
-    },
-    total,
-  };
+  return page(total, unresolved);
 };
 
 const projectRow = <T extends Row, K extends keyof T>(

@@ -123,6 +123,11 @@ export type MachoImageFacts =
       readonly slices: readonly MachoSlice[];
       /** Apple lipo's ARM64 compatibility row, stored beyond raw nfat_arch. */
       readonly hiddenSlices?: readonly MachoSlice[];
+      /**
+       * End of a universal container's FAT table, including Apple's hidden
+       * ARM64 row when one is declared. Absent for a thin image.
+       */
+      readonly fatTableEnd?: number;
     }
   | { readonly status: "failed"; readonly failure: MachoReadFailure }
   | { readonly status: "not-mach-o" };
