@@ -1,7 +1,7 @@
 import { z } from "zod";
 
-import { OPEN_BINARY_TOOL_CONTRACT } from "../contracts/sessionToolContracts.js";
-import type { CliSessionTarget } from "./contractCliDescription.js";
+import { declaredCheckedPattern } from "../domain/schemaConstraints.js";
+import { decimalTokenPattern } from "./decimalTokenPattern.js";
 
 /** Decimal integer argv text. Leading zeros stay decimal; `0x` and exponent spellings do not. */
 const DECIMAL_INTEGER_TOKEN = /^[0-9]+$/u;
@@ -14,9 +14,10 @@ type DecimalWrapper =
     };
 
 const decimalToken = (domain: z.ZodNumber) =>
-  z
-    .string()
-    .regex(DECIMAL_INTEGER_TOKEN, "Expected a decimal integer")
+  declaredCheckedPattern(
+    z.string().regex(DECIMAL_INTEGER_TOKEN, "Expected a decimal integer"),
+    new RegExp(decimalTokenPattern(domain), "u"),
+  )
     .pipe(z.coerce.number<string>())
     .pipe(domain);
 
@@ -51,43 +52,21 @@ const numericStack = (
   for (;;) {
     if (description === undefined && current.description !== undefined)
       description = current.description;
-    if (current instanceof z.ZodDefault) {
+    if (current instanceof z.ZodDefault || current instanceof z.ZodPrefault)
       wrappers.push({
-        kind: "default",
+        kind: current instanceof z.ZodDefault ? "default" : "prefault",
         value: current.parse(undefined) as number | null,
       });
-      current = unwrapSchema(current);
-      continue;
-    }
-    if (current instanceof z.ZodPrefault) {
-      wrappers.push({
-        kind: "prefault",
-        value: current.parse(undefined) as number | null,
-      });
-      current = unwrapSchema(current);
-      continue;
-    }
-    if (current instanceof z.ZodOptional) {
+    else if (current instanceof z.ZodOptional)
       wrappers.push({ kind: "optional" });
-      current = unwrapSchema(current);
-      continue;
-    }
-    if (current instanceof z.ZodExactOptional) {
+    else if (current instanceof z.ZodExactOptional)
       wrappers.push({ kind: "exactOptional" });
-      current = unwrapSchema(current);
-      continue;
-    }
-    if (current instanceof z.ZodNullable) {
+    else if (current instanceof z.ZodNullable)
       wrappers.push({ kind: "nullable" });
-      current = unwrapSchema(current);
-      continue;
-    }
-    if (current instanceof z.ZodReadonly) {
+    else if (current instanceof z.ZodReadonly)
       wrappers.push({ kind: "readonly" });
-      current = unwrapSchema(current);
-      continue;
-    }
-    break;
+    else break;
+    current = unwrapSchema(current);
   }
   return current instanceof z.ZodNumber
     ? { core: current, wrappers, description }
@@ -146,55 +125,3 @@ export const cliDecimalShape = <Shape extends Record<string, z.ZodType>>(
       numericStack(field) === undefined ? field : cliDecimalField(field),
     ]),
   ) as Shape;
-
-/** Help of the flags that bind a native target interpretation. */
-const NATIVE_OPEN_HELP = {
-  format:
-    "Explicit interpretation: dos-com or raw-binary (headerless), or gamecube-dol (GameCube/Wii DOL, never auto-detected); omission preserves header-based detection",
-  architecture:
-    "Caller-supplied CPU family; required with --target-format raw-binary, must be omitted with gamecube-dol",
-  entryPoint:
-    "Caller-supplied load and entry address (0xhex); required with --target-format raw-binary, optional with gamecube-dol (must equal the DOL header entry)",
-  provider:
-    "Bind deep analysis to a provider ID or use deterministic auto selection",
-  snapshot: "Load and update a local analysis snapshot",
-} as const;
-
-/**
- * A native executable opened as an MCP client opens it, with `open_binary`'s
- * format, architecture, entry point and provider fields. An operation that
- * loads and updates an analysis snapshot also takes `snapshot_path`, with
- * `snapshot` as its help when it differs from the shared one.
- */
-export const nativeTarget = (
-  description: string,
-  snapshot?: true | string,
-): CliSessionTarget => ({
-  description,
-  open: {
-    contract: OPEN_BINARY_TOOL_CONTRACT,
-    fields: {
-      ...(snapshot === undefined
-        ? {}
-        : {
-            snapshot_path: {
-              name: "snapshot",
-              callerPath: true,
-              description:
-                snapshot === true ? NATIVE_OPEN_HELP.snapshot : snapshot,
-            },
-          }),
-      format: {
-        name: "target-format",
-        values: ["dos-com", "raw-binary", "gamecube-dol"],
-        description: NATIVE_OPEN_HELP.format,
-      },
-      architecture: { description: NATIVE_OPEN_HELP.architecture },
-      entry_point: {
-        name: "entry-point",
-        description: NATIVE_OPEN_HELP.entryPoint,
-      },
-      provider_id: { name: "provider", description: NATIVE_OPEN_HELP.provider },
-    },
-  },
-});

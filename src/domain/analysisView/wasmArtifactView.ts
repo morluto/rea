@@ -1,8 +1,12 @@
-import { analysisViewInputError } from "./analysisViewErrors.js";
+import { viewParentIdentity } from "./viewParentIdentity.js";
+import {
+  invalidAnalysisViewSubject,
+  invalidAnalysisView,
+} from "./analysisViewErrors.js";
 import { z } from "zod";
 import { uniqueSorted } from "../canonicalOrdering.js";
-import { err, ok } from "../result.js";
-import { parseAnalysisViewResult } from "./analysisViewParent.js";
+import { ok } from "../result.js";
+import { createAnalysisViewResultReader } from "./analysisViewParent.js";
 import {
   wasmArtifactSchema,
   wasmArtifactMatchesSubject,
@@ -72,6 +76,8 @@ export const wasmSummarySchema = z.strictObject({
   limitation_count: z.int().nonnegative(),
 });
 
+const readWasmArtifact = createAnalysisViewResultReader(wasmArtifactSchema);
+
 /** Read the exact retained WABT forms with source identity and explicit uncertainty. */
 export const projectWasmArtifactView = (
   parent: AnalysisViewParent,
@@ -81,16 +87,10 @@ export const projectWasmArtifactView = (
     SummaryAnalysisView | z.output<typeof wasmViewRequestSchema>
   >(admitted, "summary", "wasm");
   if (view === undefined)
-    return err(
-      analysisViewInputError([
-        {
-          path: ["view"],
-          reason: "invalid_value",
-          message: "WASM Evidence supports summary and wasm views.",
-        },
-      ]),
+    return invalidAnalysisView(
+      "WASM Evidence supports summary and wasm views.",
     );
-  const parsed = parseAnalysisViewResult(wasmArtifactSchema, parent);
+  const parsed = readWasmArtifact(parent);
   if (!parsed.ok) return parsed;
   const report = parsed.value;
   if (
@@ -99,24 +99,15 @@ export const projectWasmArtifactView = (
       evidenceSubjectTarget(parent.subject),
     )
   )
-    return err(
-      analysisViewInputError([
-        {
-          path: ["source", "subject"],
-          reason: "invalid_value",
-          message:
-            "WASM parent Evidence subject must identify the report's file format and SHA-256.",
-        },
-      ]),
+    return invalidAnalysisViewSubject(
+      "WASM parent Evidence subject must identify the report's file format and SHA-256.",
     );
   const limitations = uniqueSorted([
     ...parent.limitations,
     ...report.limitations,
   ]);
   const shared = {
-    parent_evidence_id: parent.evidenceId,
-    parent_operation: "inspect_wasm_artifact" as const,
-    parent_digest: parent.evidenceId.slice(3),
+    ...viewParentIdentity(parent, "inspect_wasm_artifact"),
     artifact: { path: report.artifact.path, sha256: report.artifact.sha256 },
     limitations,
     unknowns: [
@@ -161,14 +152,9 @@ export const projectWasmArtifactView = (
     });
   if (view.facet === "tool_profile") {
     if (view.offset !== 0)
-      return err(
-        analysisViewInputError([
-          {
-            path: ["view", "offset"],
-            reason: "invalid_value",
-            message: "Singleton tool_profile requires offset 0.",
-          },
-        ]),
+      return invalidAnalysisView(
+        "Singleton tool_profile requires offset 0.",
+        "offset",
       );
     return ok({
       kind: "wasm" as const,

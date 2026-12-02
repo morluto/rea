@@ -11,7 +11,7 @@ import {
   javascriptArtifactAnalysisScopes,
   isSkippedJavaScriptAnalysis,
 } from "./JavaScriptArtifactAnalysisTypes.js";
-import { jsonValueSchema } from "../../domain/jsonValue.js";
+import { ownedJsonValueSchema } from "../../domain/jsonValue.js";
 import { freezeJsonSnapshot } from "../../domain/immutableJson.js";
 import type { JavaScriptSourceRange } from "../../domain/javascript/javascriptStaticAnalysisTypes.js";
 import { unexaminedJavaScriptStaticCoverage } from "../../domain/javascript/javascriptStaticCoverage.js";
@@ -171,13 +171,13 @@ export const addJavaScriptArtifactFiles = (
             label: file.path,
             properties: {
               static_analysis: freezeJsonSnapshot(
-                jsonValueSchema.parse(analyzed.javascript),
+                ownedJsonValueSchema.parse(analyzed.javascript),
               ),
               semantic_module_analysis:
                 analyzed.semantic === null
                   ? null
                   : freezeJsonSnapshot(
-                      jsonValueSchema.parse(analyzed.semantic.ir),
+                      ownedJsonValueSchema.parse(analyzed.semantic.ir),
                     ),
               application_projection_failure:
                 analyzed.application_projection_failure.error,
@@ -376,6 +376,14 @@ const addUnavailableArtifactEntries = (
       ...(file.limitations ?? []),
       `The inventoried ${file.kind ?? "relevant"} entry has unavailable bytes; no content artifact identity can be established.`,
     ];
+    const observation = (operation: string) =>
+      artifactObservationEvidence({
+        sha256: file.container_sha256,
+        path: file.path,
+        operation,
+        coverage: partialApplicationCoverage([], null),
+        limitations,
+      });
     const entry = context.accumulator.addNode({
       kind: asar ? "asar-entry" : "artifact",
       identity: {
@@ -404,13 +412,7 @@ const addUnavailableArtifactEntries = (
             ...(file.kind === undefined ? {} : { kind: file.kind }),
             content_available: false,
           },
-          evidence: artifactObservationEvidence({
-            sha256: file.container_sha256,
-            path: file.path,
-            operation,
-            coverage: partialApplicationCoverage([], null),
-            limitations,
-          }),
+          evidence: observation(operation),
         },
       ],
     });
@@ -427,13 +429,7 @@ const addUnavailableArtifactEntries = (
           ? {}
           : { hash_status: file.hash_status }),
       },
-      evidence: artifactObservationEvidence({
-        sha256: file.container_sha256,
-        path: file.path,
-        operation,
-        coverage: partialApplicationCoverage([], null),
-        limitations,
-      }),
+      evidence: observation(operation),
     });
     const scope =
       file.kind === undefined
@@ -479,13 +475,7 @@ const addUnavailableArtifactEntries = (
                 ? {}
                 : { inventory_occurrence_id: file.inventory_occurrence_id }),
             },
-            evidence: artifactObservationEvidence({
-              sha256: file.container_sha256,
-              path: file.path,
-              operation: "classify-unavailable-native-addon",
-              coverage: partialApplicationCoverage([], null),
-              limitations,
-            }),
+            evidence: observation("classify-unavailable-native-addon"),
           },
         ],
       });
@@ -497,13 +487,7 @@ const addUnavailableArtifactEntries = (
           classification: "native-addon",
           content_available: false,
         },
-        evidence: artifactObservationEvidence({
-          sha256: file.container_sha256,
-          path: file.path,
-          operation: "classify-unavailable-native-addon",
-          coverage: partialApplicationCoverage([], null),
-          limitations,
-        }),
+        evidence: observation("classify-unavailable-native-addon"),
       });
     }
   }
@@ -690,6 +674,10 @@ const createFileTarget = (
           path: file.path,
           operation: "inventory-relevant-file",
           coverage: completeApplicationCoverage(),
+          limitations:
+            javascript?.loaderCondition === undefined
+              ? []
+              : [javascript.loaderCondition],
         }),
       },
     ],

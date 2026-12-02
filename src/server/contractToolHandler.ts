@@ -13,10 +13,12 @@ import type {
 } from "../ports/AnalysisProvider.js";
 import {
   projectRetainedAnalysis,
-  requireAnalysisViewRetention,
   summarizeRetainedAnalysis,
-  type AnalysisViewRetention,
 } from "../application/analysisView/AnalysisViewService.js";
+import {
+  requireAnalysisViewRetention,
+  type AnalysisViewRetention,
+} from "../application/analysisView/AnalysisViewRetention.js";
 import type { AnalysisViewRequest } from "../domain/analysisView/analysisViewRequest.js";
 import type { EvidenceWriter } from "../application/investigation/InvestigationRecordPort.js";
 import type { ToolContract } from "../contracts/toolContractTypes.js";
@@ -28,9 +30,11 @@ import { err, ok, type Result } from "../domain/result.js";
 import { analysisInputErrorFromIssues } from "../domain/inputIssueProjection.js";
 import type { EvidenceMcpServer } from "./EvidenceMcpServer.js";
 import type { ToolResultEncoding } from "./toolResultEncoding.js";
+import type { OverflowRecovery } from "./ToolResultDelivery.js";
 import { logToolExecution } from "./toolLogging.js";
 import type { WithAdmittedAnalysis } from "./analysisAdmission.js";
 import { runAdmittedToolOperation } from "./admittedToolOperation.js";
+import { sessionRefusalError } from "../application/binary/sessionAdmission.js";
 import type { BinarySessionPort } from "../application/binary/BinarySessionPort.js";
 import type { InvestigationWorkflowExecution } from "../application/investigation/InvestigationWorkflows.js";
 import { withAdmittedAnalysis as sessionAdmission } from "./analysisAdmission.js";
@@ -57,7 +61,7 @@ export const deliverEvidenceResult = (
   result: Result<Evidence, AnalysisError>,
   contract: ToolContract,
   recordEvidence?: EvidenceWriter["recordEvidence"],
-  viewSource?: JsonValue,
+  viewSource?: JsonValue | (() => JsonValue | undefined),
 ): CallToolResult => {
   if (!result.ok)
     return server.delivery.toPartialErrorToolResult(
@@ -71,6 +75,7 @@ export const deliverEvidenceResult = (
     contract,
     recorded,
     viewSource,
+    recordEvidence,
   );
 };
 
@@ -96,7 +101,7 @@ export const createRetainedSummaryToolHandler = <
   Name extends string,
   InputSchema extends z.ZodType<
     Readonly<Record<string, unknown>> & {
-      readonly detail: "complete" | "summary";
+      readonly detail?: "complete" | "summary" | undefined;
       readonly view?: AnalysisViewRequest;
     }
   >,
@@ -111,6 +116,22 @@ export const createRetainedSummaryToolHandler = <
   return createEvidenceToolHandler(
     server,
     async (rawInput, options) => {
+      if (operation.admission === "sdk") {
+        // The MCP SDK already validated `rawInput` against `contract.inputSchema`.
+        const { detail, view, ...input } = rawInput as z.output<InputSchema>;
+        if (detail === "summary") {
+          const ready = requireAnalysisViewRetention(contract.name, retention);
+          if (!ready.ok) return ready;
+        }
+        const inspected = await operation.summary(input, options);
+        return detail === "summary" && inspected.ok
+          ? projectRetainedAnalysis(
+              inspected.value,
+              retention,
+              view ?? { kind: "summary" },
+            )
+          : inspected;
+      }
       const parsed = contract.inputSchema.safeParse(rawInput);
       if (!parsed.success)
         return err(
@@ -121,23 +142,21 @@ export const createRetainedSummaryToolHandler = <
             { cause: parsed.error },
           ),
         );
-      const { detail, view, ...input } = parsed.data;
+      const { detail, view } = parsed.data;
       if (detail === "summary") {
         const ready = requireAnalysisViewRetention(contract.name, retention);
         if (!ready.ok) return ready;
       }
-      const inspected = await (operation.admission === "sdk"
-        ? operation.summary(input, options)
-        : operation.summary(
-            isRecord(rawInput)
-              ? Object.fromEntries(
-                  Object.entries(rawInput).filter(
-                    ([field]) => field !== "detail" && field !== "view",
-                  ),
-                )
-              : rawInput,
-            options,
-          ));
+      const inspected = await operation.summary(
+        isRecord(rawInput)
+          ? Object.fromEntries(
+              Object.entries(rawInput).filter(
+                ([field]) => field !== "detail" && field !== "view",
+              ),
+            )
+          : rawInput,
+        options,
+      );
       return detail === "summary" && inspected.ok
         ? projectRetainedAnalysis(
             inspected.value,
@@ -187,7 +206,7 @@ export const createEvidenceToolHandler =
           result,
           contract,
           recordEvidence,
-          viewSource?.(input),
+          viewSource === undefined ? undefined : () => viewSource(input),
         );
       },
     );
@@ -201,17 +220,6 @@ export interface ValueToolRequest {
 }
 
 /**
- * A value that commits a record, with the receipt an overflowing response
- * names so the caller still learns what was committed.
- */
-export class CommittedValue {
-  constructor(
-    readonly value: JsonValue,
-    readonly receipt: Readonly<Record<string, JsonValue>>,
-  ) {}
-}
-
-/**
  * Smaller forms of a value, offered in order when the complete value does not
  * fit the response budget. Each keeps the contract's result shape.
  */
@@ -220,11 +228,19 @@ export type ValueAlternatives = (
   budgetBytes: number,
 ) => Iterable<JsonValue>;
 
-/** A value delivered complete when it fits, or as its first fitting alternative. */
-export class ReducibleValue {
+/**
+ * A value with the delivery facts only its producer knows: what a caller can
+ * do when the value does not fit one response (a committed record's receipt,
+ * say), and smaller forms of the value to deliver first, in order, each in
+ * the contract's result shape.
+ */
+export class DeclaredValue {
   constructor(
     readonly value: JsonValue,
-    readonly alternatives: ValueAlternatives,
+    readonly declared: {
+      readonly overflow?: OverflowRecovery;
+      readonly alternatives?: ValueAlternatives;
+    },
   ) {}
 }
 
@@ -252,7 +268,7 @@ export class DetailedFailure {
 
 /** What a value workflow returns. */
 export type ValueOutcome = Result<
-  JsonValue | CommittedValue | ReducibleValue | ForwardedValue,
+  JsonValue | DeclaredValue | ForwardedValue,
   AnalysisError | DetailedFailure
 >;
 
@@ -305,26 +321,19 @@ export const createValueToolHandler =
                 recordEvidence,
               );
         const { value } = result;
-        return value instanceof CommittedValue
+        return value instanceof DeclaredValue
           ? server.delivery.toCallToolResult(
               ok(value.value),
               contract,
-              value.receipt,
+              value.declared,
             )
-          : value instanceof ReducibleValue
-            ? server.delivery.toCallToolResult(
+          : value instanceof ForwardedValue
+            ? server.delivery.toForwardedToolResult(
                 ok(value.value),
                 contract,
-                {},
-                value.alternatives,
+                value.content,
               )
-            : value instanceof ForwardedValue
-              ? server.delivery.toForwardedToolResult(
-                  ok(value.value),
-                  contract,
-                  value.content,
-                )
-              : server.delivery.toCallToolResult(ok(value), contract);
+            : server.delivery.toCallToolResult(ok(value), contract);
       },
     );
 
@@ -536,6 +545,14 @@ export const createAnalysisToolHandler =
       contract.name,
       signal,
       async (analysis) => {
+        // A composed workflow is refused as a whole, as binary_session
+        // reports it, not through each child operation it would dispatch.
+        const refusal = server.toolAdmission?.(contract.name);
+        if (refusal !== undefined)
+          return server.delivery.toErrorToolResult(
+            sessionRefusalError(contract.name, refusal),
+            contract.returnsTargetContent,
+          );
         const progress = createOperationProgress(
           mcpProgressReporter(context),
           contract.name,
@@ -569,6 +586,8 @@ export const createAnalysisToolHandler =
                   analyzed.value.evidence,
                   contract,
                   analyzed.value.recorded,
+                  undefined,
+                  retention.recordEvidence,
                 );
         return progress.complete(response);
       },

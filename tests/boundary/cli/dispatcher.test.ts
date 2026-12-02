@@ -1,6 +1,5 @@
 import { access, cp, symlink } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { pathToFileURL } from "node:url";
 
 import { describe, expect } from "vitest";
 
@@ -9,10 +8,20 @@ import { workspaceCliTest } from "../../support/cli/workspaceCliFixture.js";
 import { copyScriptsWithImports } from "../../support/scriptImportClosure.js";
 import type { TestWorkspace } from "../../support/workspace/workspaceFixture.js";
 
+const fixtureResultOutput = {
+  createCliResultOutput:
+    "export const createCliResultOutput = () => undefined;",
+  cliOutputCancellationStatus:
+    "export const cliOutputCancellationStatus = () => undefined;",
+} satisfies Record<
+  keyof typeof import("../../../src/cli/cliResultOutput.js"),
+  string
+>;
+
 const installCliRuntime = async (
   workspace: TestWorkspace,
   cliSource: string,
-  resultOutput = "export const createCliResultOutput = () => undefined;\n",
+  resultOutput = fixtureResultOutput.createCliResultOutput,
 ): Promise<void> => {
   await workspace.mkdir("dist");
   // The bundle's entrypoints and shared chunks form one emitted runtime. The
@@ -21,6 +30,11 @@ const installCliRuntime = async (
   await cp("dist/cli-runtime", workspace.path("dist/cli-runtime"), {
     recursive: true,
   });
+  // Metadata remains external to the bundle and belongs to the same runtime.
+  await cp(
+    "dist/generatedPackageMetadata.js",
+    workspace.path("dist/generatedPackageMetadata.js"),
+  );
   // Production chunks import their packages from the installation root.
   await symlink(
     resolve("node_modules"),
@@ -34,7 +48,10 @@ const installCliRuntime = async (
       JSON.stringify({ type: "module", version: "1.0.0" }),
     ),
     workspace.write("dist/cli-runtime/cli.js", cliSource),
-    workspace.write("dist/cli-runtime/cliResultOutput.js", resultOutput),
+    workspace.write(
+      "dist/cli-runtime/cliResultOutput.js",
+      `${fixtureResultOutput.cliOutputCancellationStatus}\n${resultOutput}\n`,
+    ),
     // Without a recording, every command loads the replaced complete CLI.
     workspace.write(
       "dist/recordedCliCommandRegistrations.js",
@@ -279,7 +296,7 @@ describe("executable dispatcher", () => {
       await Promise.all([
         workspace.write(
           "dist/mcp/main.js",
-          'export const runEntrypoint = () => process.stdout.write(JSON.stringify({ adapter: "mcp" })); export const runMcpHttpEntrypoint = (args) => process.stdout.write(JSON.stringify({ adapter: "mcp-http", args }));\n',
+          'export const runEntrypoint = () => process.stdout.write(JSON.stringify({ adapter: "mcp" })); export const runMcpHttpEntrypoint = () => process.stdout.write(JSON.stringify({ adapter: "mcp-http" }));\n',
         ),
         workspace.write(
           "dist/cli-runtime/mcpDoctor.js",
@@ -330,7 +347,6 @@ describe("executable dispatcher", () => {
       ])
         await expect(invoke(args)).resolves.toEqual({
           adapter: "mcp-http",
-          args: args.slice(1),
         });
       await expect(invoke(["mcp", "doctor", "--http"])).resolves.toEqual({
         adapter: "mcp-doctor",
@@ -340,6 +356,10 @@ describe("executable dispatcher", () => {
       await expect(invoke(["mcp", "add", "--http"])).resolves.toEqual({
         adapter: "cli",
         args: ["mcp", "add", "--http"],
+      });
+      await expect(invoke(["mcp", "--", "--http"])).resolves.toEqual({
+        adapter: "cli",
+        args: ["mcp", "--", "--http"],
       });
     },
   );
@@ -377,6 +397,28 @@ describe("executable dispatcher", () => {
 });
 
 describe("executable dispatcher JavaScript shutdown", () => {
+  workspaceCliTest.for([undefined, 0, 1, 130] as const)(
+    "preserves a returned result when final cleanup fails at status %s",
+    async (status, { processes, workspace }) => {
+      await installCliRuntime(
+        workspace,
+        `export const closeCliResources = async () => { throw new Error("fixture final cleanup incomplete"); }; export const createCli = () => ({ serve: (_args, options) => { process.exitCode = ${String(status)}; options.stdout('{"kept":true}\\n'); } });\n`,
+      );
+      const result = await processes.run(
+        process.execPath,
+        [workspace.path("scripts/rea.mjs"), "fixture"],
+        { cwd: workspace.root },
+      );
+      expect(result.exitCode).toBe(status === 130 ? 130 : 1);
+      expect(result.stdout).toBe('{"kept":true}\n');
+      expect(result.stderr).toContain(
+        "Failed to close CLI resources: Error: fixture final cleanup incomplete",
+      );
+      expect(result.stderr).not.toContain("triggerUncaughtException");
+      expect(result.stderr).not.toContain("Node.js v");
+    },
+  );
+
   workspaceCliTest.for([false, true])(
     "handles a thrown pipe error while preserving mixed cleanup failure: %s",
     async (cleanupFails, { processes, workspace }) => {

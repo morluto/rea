@@ -7,6 +7,7 @@ import {
   type ApiContractArtifact,
 } from "./apiContract.js";
 import { parseApiContractSteps } from "./parseApiContract.js";
+import { projectAnalysisError } from "../analysisErrorProjection.js";
 import { AnalysisCancelledError } from "../analysisErrorCore.js";
 
 const artifact: ApiContractArtifact = {
@@ -93,7 +94,10 @@ it.each(["2.0", "3.3.0", "3.2", "3.01.0", "3.0.01", "3.2.0-beta.1"])(
     const value = parse(document({}, version));
     expect(value.ok).toBe(false);
     if (!value.ok)
-      expect(value.error._tag).toBe("AnalysisUnsupportedTargetError");
+      expect(value.error).toMatchObject({
+        _tag: "AnalysisTargetFailureError",
+        failure: { kind: "unsupported", format: "openapi" },
+      });
   },
 );
 
@@ -318,6 +322,14 @@ it("bounds expanded identities and source pointers before building a giant row",
   expect(result.ok).toBe(false);
   if (result.ok) throw new Error("Expected a retained-facts refusal");
   expect(result.error._tag).toBe("AnalysisResourceConstraintError");
+  const projected = projectAnalysisError(result.error);
+  expect(projected.retryable).toBe(false);
+  expect(projected.details?.refusal).toMatchObject({
+    kind: "fixed_ceiling",
+    allowance: "The API contract retained-facts allowance",
+    limit: API_CONTRACT_FACT_BYTES,
+    unit: "bytes",
+  });
   const partial = apiContractSchema.parse(result.error.partialObservation);
   expect(partial.operations.map((row) => row.path)).toEqual(["/retained"]);
   expect(partial.source_coverage).toMatchObject({

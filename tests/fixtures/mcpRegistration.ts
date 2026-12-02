@@ -4,8 +4,24 @@ import {
   registerMcpClient,
   registerMcpClients,
 } from "../../src/application/McpClientRegistration.js";
-import type { McpRegistrationClient } from "../../src/application/McpRegistrationCatalog.js";
+import {
+  mcpClientRegistrationProfile,
+  type McpRegistrationClient,
+} from "../../src/application/McpRegistrationCatalog.js";
 import { HOST_PLATFORM } from "../../src/platform/HostPlatform.js";
+
+export const globalClient = (
+  configPath: string,
+  format: McpRegistrationClient["format"] = "amp",
+  id: McpRegistrationClient["id"] = "amp",
+): Extract<McpRegistrationClient, { scope: "global" }> => ({
+  id,
+  displayName: id,
+  registrationProfile: mcpClientRegistrationProfile(id),
+  configPath,
+  format,
+  scope: "global",
+});
 
 /**
  * `rea mcp add` for clients resolved for the running host, as the CLI runs it.

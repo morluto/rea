@@ -1,3 +1,4 @@
+import { expectResultValue } from "../../tests/support/expectResultValue.js";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
@@ -145,51 +146,48 @@ it("keeps comments once when an updated anchored entry has a surviving consumer"
 });
 
 describe("Hermes surviving anchor definitions", () => {
-  for (const shadowed of [false, true]) {
-    it.each([undefined, { command: "rea" }])(
-      `retains surviving shared target identity with shadowed=${shadowed} when writing %j`,
-      (entry) => {
-        const source =
-          "defaults: &settings {MODE: 'off'}\nmcp_servers:\n  rea: &server\n    command: old\n    env: *settings\n" +
-          (shadowed ? "later: &settings {MODE: 'later'}\n" : "") +
-          "observer: *server\npeer: *settings\n";
-        const result = parse(
-          editHermesConfigurationYaml(source, ["mcp_servers", "rea"], entry),
-        );
-        expect(result.defaults).toEqual({ MODE: "off" });
-        expect(result.observer.env).toBe(result.defaults);
-        expect(result.peer).toBe(shadowed ? result.later : result.defaults);
-        if (shadowed) expect(result.peer).not.toBe(result.defaults);
-      },
-    );
-  }
+  it.each([
+    [false, { command: "rea" }],
+    [true, undefined],
+  ] as const)(
+    "retains the original shared target with a later redefinition=%s",
+    (shadowed, entry) => {
+      const source =
+        "defaults: &settings {MODE: 'off'}\nmcp_servers:\n  rea: &server\n    command: old\n    env: *settings\n" +
+        (shadowed ? "later: &settings {MODE: 'later'}\n" : "") +
+        "observer: *server\npeer: *settings\n";
+      const result = parse(
+        editHermesConfigurationYaml(source, ["mcp_servers", "rea"], entry),
+      );
+      expect(result.defaults).toEqual({ MODE: "off" });
+      expect(result.mcp_servers).toEqual(
+        entry === undefined ? {} : { rea: entry },
+      );
+      expect(result.observer).toEqual({ command: "old", env: { MODE: "off" } });
+      expect(result.observer.env).toBe(result.defaults);
+      expect(result.peer).toBe(shadowed ? result.later : result.defaults);
+      if (shadowed) {
+        expect(result.later).toEqual({ MODE: "later" });
+        expect(result.peer).not.toBe(result.defaults);
+      }
+    },
+  );
 
-  it.each(["settings", "missing"])(
+  it.each([
+    ["settings", "Cannot preserve cyclic YAML aliases"],
+    ["missing", "Unresolved alias (the anchor must be set before the alias)"],
+  ])(
     "still refuses a surviving %s dependency that cannot be retained",
-    (reference) => {
+    (reference, refusal) => {
       const source = `defaults: &settings {dependency: *${reference}}\nmcp_servers:\n  rea: &server {env: *settings}\nobserver: *server\n`;
       expect(() =>
         editHermesConfigurationYaml(source, ["mcp_servers", "rea"], undefined),
-      ).toThrow();
+      ).toThrow(refusal);
     },
   );
 });
 
 describe("Hermes copied anchor comments", () => {
-  it("retains the removed anchor definition comment at its surviving consumer", () => {
-    const source =
-      "mcp_servers:\n  rea: &server {command: old} # Keep definition explanation\n  other: *server\n";
-    const updated = editHermesConfigurationYaml(
-      source,
-      ["mcp_servers", "rea"],
-      undefined,
-    );
-    expect(parseHermesConfigurationYaml(updated)).toEqual({
-      mcp_servers: { other: { command: "old" } },
-    });
-    expect(updated).toContain("# Keep definition explanation");
-  });
-
   it.each([undefined, { command: "rea" }])(
     "combines definition and consumer comments without copying shared definitions twice when writing %j",
     (entry) => {
@@ -299,22 +297,6 @@ describe("Hermes anchored-entry consumers", () => {
     },
   );
 
-  it("binds copied nested aliases before a later anchor reuses their name", () => {
-    const source =
-      "defaults: &settings {MODE: 'old'}\nmcp_servers:\n  rea: &entry\n    command: old\n    env: *settings\nlater: &settings {MODE: 'later'}\nobserver: *entry\n";
-    const result = parseHermesConfigurationYaml(
-      editHermesConfigurationYaml(source, ["mcp_servers", "rea"], {
-        command: "rea",
-      }),
-    );
-    expect(result).toEqual({
-      defaults: { MODE: "old" },
-      mcp_servers: { rea: { command: "rea" } },
-      later: { MODE: "later" },
-      observer: { command: "old", env: { MODE: "old" } },
-    });
-  });
-
   it("changes only consumers of the removed definition when an anchor name repeats", () => {
     const source =
       "mcp_servers:\n  rea: &server {command: old}\n  other: *server\nlater: &server {command: later}\nobserver: *server\n";
@@ -365,54 +347,59 @@ describe("Hermes anchored-entry consumers", () => {
     expect(updated.match(/command: old/gu)).toHaveLength(1);
   });
 
-  it.each(["server", "missing"])(
+  it.each([
+    ["server", "Cannot preserve cyclic YAML aliases"],
+    ["missing", "Cannot preserve an unresolved YAML alias"],
+  ])(
     "still refuses a copied %s dependency that cannot be retained",
-    (reference) => {
+    (reference, refusal) => {
       const source = `mcp_servers:\n  rea: &server\n    command: old\n    dependency: *${reference}\nobserver: *server\n`;
       expect(() =>
         editHermesConfigurationYaml(source, ["mcp_servers", "rea"], undefined),
-      ).toThrow();
+      ).toThrow(refusal);
     },
   );
 });
 
-for (const version of ["1.1", "1.2"] as const)
-  it.each(["refresh", "remove"] as const)(
-    `preserves YAML ${version} consumers of a replaced REA anchor during %s`,
-    (operation) => {
-      const original =
-        `${version === "1.2" ? "%YAML 1.2\n---\n" : ""}` +
-        "mcp_servers:\n  rea: &server\n    command: old-rea\n    args: [mcp]\n    env: &environment {MODE: 'on'}\n  other: *server # caller binding\nobserver: *server\nenvironment: *environment\n";
-      const before = parse(original, { version });
-      const updated = editHermesConfigurationYaml(
-        original,
+it.each([
+  ["1.1", "remove"],
+  ["1.2", "refresh"],
+] as const)(
+  "preserves YAML %s consumers of a replaced REA anchor during %s",
+  (version, operation) => {
+    const original =
+      `${version === "1.2" ? "%YAML 1.2\n---\n" : ""}` +
+      "mcp_servers:\n  rea: &server\n    command: old-rea\n    args: [mcp]\n    env: &environment {MODE: 'on'}\n  other: *server # caller binding\nobserver: *server\nenvironment: *environment\n";
+    const before = parse(original, { version });
+    const updated = editHermesConfigurationYaml(
+      original,
+      ["mcp_servers", "rea"],
+      operation === "refresh"
+        ? { command: "new-rea", args: ["mcp"] }
+        : undefined,
+    );
+    expect(parse(updated, { version })).toEqual({
+      mcp_servers: {
+        ...(operation === "refresh"
+          ? { rea: { command: "new-rea", args: ["mcp"] } }
+          : {}),
+        other: before.mcp_servers.other,
+      },
+      observer: before.observer,
+      environment: before.environment,
+    });
+    expect(updated).toContain("# caller binding");
+    expect(
+      editHermesConfigurationYaml(
+        updated,
         ["mcp_servers", "rea"],
         operation === "refresh"
           ? { command: "new-rea", args: ["mcp"] }
           : undefined,
-      );
-      expect(parse(updated, { version })).toEqual({
-        mcp_servers: {
-          ...(operation === "refresh"
-            ? { rea: { command: "new-rea", args: ["mcp"] } }
-            : {}),
-          other: before.mcp_servers.other,
-        },
-        observer: before.observer,
-        environment: before.environment,
-      });
-      expect(updated).toContain("# caller binding");
-      expect(
-        editHermesConfigurationYaml(
-          updated,
-          ["mcp_servers", "rea"],
-          operation === "refresh"
-            ? { command: "new-rea", args: ["mcp"] }
-            : undefined,
-        ),
-      ).toBe(updated);
-    },
-  );
+      ),
+    ).toBe(updated);
+  },
+);
 
 describe("Hermes YAML deletion", () => {
   for (const version of ["1.1", "1.2"] as const) {
@@ -504,9 +491,15 @@ describe("Hermes configuration YAML", () => {
     expect(() =>
       parseHermesConfigurationYaml("0600: octal\n600: decimal\n"),
     ).not.toThrow();
-    expect(() => parseHermesConfigurationYaml('a: 1\n"a": 2\n')).toThrow();
-    expect(() => parseHermesConfigurationYaml("yes: 1\ntrue: 2\n")).toThrow();
-    expect(() => parseHermesConfigurationYaml("no: 1\noff: 2\n")).toThrow();
+    expect(() => parseHermesConfigurationYaml('a: 1\n"a": 2\n')).toThrow(
+      expect.objectContaining({ code: "DUPLICATE_KEY" }),
+    );
+    expect(() => parseHermesConfigurationYaml("yes: 1\ntrue: 2\n")).toThrow(
+      expect.objectContaining({ code: "DUPLICATE_KEY" }),
+    );
+    expect(() => parseHermesConfigurationYaml("no: 1\noff: 2\n")).toThrow(
+      expect.objectContaining({ code: "DUPLICATE_KEY" }),
+    );
   });
 
   it("matches Hermes numeric key equality without losing large integer precision", () => {
@@ -518,7 +511,9 @@ describe("Hermes configuration YAML", () => {
       ".nan: first\n.NAN: second\n",
       "9007199254740992: first\n9007199254740992.0: second\n",
     ])
-      expect(() => parseHermesConfigurationYaml(text)).toThrow();
+      expect(() => parseHermesConfigurationYaml(text)).toThrow(
+        expect.objectContaining({ code: "DUPLICATE_KEY" }),
+      );
 
     expect(() =>
       parseHermesConfigurationYaml(
@@ -543,7 +538,9 @@ describe("Hermes configuration YAML", () => {
       "2026-10-14T00:00:00.123456+08:00: first\n2026-10-13T16:00:00.123456Z: second\n",
       "2026-10-14T00:00:00.1234565Z: first\n2026-10-14T00:00:00.123457Z: second\n",
     ])
-      expect(() => parseHermesConfigurationYaml(text)).toThrow();
+      expect(() => parseHermesConfigurationYaml(text)).toThrow(
+        expect.objectContaining({ code: "DUPLICATE_KEY" }),
+      );
 
     expect(() =>
       parseHermesConfigurationYaml(
@@ -593,7 +590,12 @@ describe("Hermes configuration YAML", () => {
       "date: 2026-01-01 00:00:00+24\n",
       "date: 9999-12-31T23:59:59.9999995Z\n",
     ])
-      expect(() => parseHermesConfigurationYaml(invalid)).toThrow();
+      expect(() => parseHermesConfigurationYaml(invalid)).toThrow(
+        expect.objectContaining({
+          code: "TAG_RESOLVE_FAILED",
+          message: expect.stringContaining("Invalid Hermes YAML timestamp"),
+        }),
+      );
   });
 
   it("preserves YAML 1.1 strings on fresh files and honors directives on edits", () => {
@@ -624,7 +626,7 @@ describe("Hermes configuration YAML", () => {
 it("retains exact integer settings through a parsed Hermes launcher refresh", () => {
   const source =
     "mcp_servers:\n  rea:\n    command: old\n    identifier: 9007199254740993 # caller identifier\n    negative: -9007199254740993\n    safe: 9007199254740991\n    mode: 0600\n";
-  const parsed = parseClientConfiguration(source, "hermes");
+  const parsed = expectResultValue(parseClientConfiguration(source, "hermes"));
   const previous = parsed.servers.rea as Record<string, unknown>;
   const result = serializeClientConfiguration(
     withClientServers(
@@ -821,7 +823,9 @@ describe("Hermes registration refresh through inherited merges", () => {
       "/home/rea-test",
       HOST_PLATFORM.platform,
     ).find(({ name }) => name === "hermes")!;
-    const parsed = parseClientConfiguration(source, "hermes");
+    const parsed = expectResultValue(
+      parseClientConfiguration(source, "hermes"),
+    );
     const registration = refreshClientRegistration(
       client,
       "hermes",

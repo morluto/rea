@@ -1,9 +1,10 @@
 import { z } from "zod";
 
 import {
+  groupUnknownHistories,
   parseEvidenceBundle,
   referencedEvidenceIds,
-  serializeEvidenceBundle,
+  serializeValidatedEvidenceBundle,
   type EvidenceBundle,
 } from "./evidenceBundle.js";
 import { AnalysisInputError } from "./analysisErrorCore.js";
@@ -29,7 +30,7 @@ export const bundleComparisonInputSchema = z.strictObject({
   right_bundle_path: localPathStringSchema,
   record_pairs: z
     .array(
-      z.object({
+      z.strictObject({
         left_evidence_id: evidenceIdSchema,
         right_evidence_id: evidenceIdSchema,
       }),
@@ -219,8 +220,8 @@ const recordPairFailure = (
   ]);
 
 const compareUnknowns = (left: EvidenceBundle, right: EvidenceBundle) => {
-  const leftHistories = histories(left.unknowns);
-  const rightHistories = histories(right.unknowns);
+  const leftHistories = groupUnknownHistories(left.unknowns);
+  const rightHistories = groupUnknownHistories(right.unknowns);
   const ids = [...new Set([...leftHistories.keys(), ...rightHistories.keys()])];
   const changes: BundleChange[] = [];
   const summary = {
@@ -290,21 +291,11 @@ const unknownChange = (
       : [],
 });
 
-const histories = (unknowns: readonly ResidualUnknown[]) => {
-  const output = new Map<string, ResidualUnknown[]>();
-  for (const unknown of unknowns) {
-    const history = output.get(unknown.unknown_id) ?? [];
-    history.push(unknown);
-    output.set(unknown.unknown_id, history);
-  }
-  return output;
-};
-
 const historyEvidenceIds = (history: readonly ResidualUnknown[]): string[] =>
   [...new Set(history.flatMap(referencedEvidenceIds))].sort(ascii);
 
 const bundleDigest = (bundle: EvidenceBundle): string =>
-  sha256Hex(serializeEvidenceBundle(bundle));
+  sha256Hex(serializeValidatedEvidenceBundle(bundle));
 
 const same = (left: readonly string[], right: readonly string[]): boolean =>
   left.length === right.length &&

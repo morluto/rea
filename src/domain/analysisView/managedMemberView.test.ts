@@ -7,6 +7,7 @@ import {
   managedMembersViewRequestSchema,
   managedMembersViewPageSchema,
 } from "./managedMemberViewSchemas.js";
+import { ANALYSIS_VIEW_PAGE_BYTES } from "./analysisViewErrors.js";
 import { projectManagedMemberView } from "./managedMemberView.js";
 
 const parent = (normalizedResult: unknown): AnalysisViewParent => ({
@@ -48,6 +49,16 @@ it("keeps unexamined collections unknown while normalizing immutable managed par
     field_accesses: [],
   };
   const input = parent(freezeOwnedJsonTreeSnapshot(unexamined));
+  const coordinates = managedMembersViewRequestSchema.parse({
+    kind: "managed-members",
+    collection: "unresolved_definitions",
+    offset: 0,
+    limit: 1,
+  });
+  expect(projectManagedMemberView(input, coordinates)).toMatchObject({
+    ok: false,
+    error: { _tag: "AnalysisInputError" },
+  });
   for (let attempt = 0; attempt < 2; attempt++) {
     expect(projectManagedMemberView(input, { kind: "summary" })).toMatchObject({
       ok: true,
@@ -366,4 +377,110 @@ it("filters relationship endpoints from recorded facts rather than caller displa
       },
     });
   }
+});
+
+it("preserves paging and unknown counts on first and repeated sealed-parent queries", () => {
+  const report = methodFacts();
+  const method = report.methods[1];
+  if (method === undefined) throw new Error("Method fixture is missing");
+  report.methods.splice(2, 0, {
+    ...method,
+    token: "0x06000005",
+    declaring_type: null,
+    declaring_type_token: null,
+  });
+  const sealed = parent(freezeOwnedJsonTreeSnapshot(report));
+  const cases = [
+    {
+      filter: { declaring_types: ["Exact.Type"] },
+      offset: 1,
+      total: 3,
+      unresolved: 1,
+      indices: [3, 4],
+    },
+    {
+      filter: { declaring_types: [] },
+      offset: 0,
+      total: 0,
+      unresolved: 0,
+      indices: [],
+    },
+    {
+      filter: { declaring_types: ["Exact.Type", "Other.Type"] },
+      offset: 1,
+      total: 4,
+      unresolved: 1,
+      indices: [1, 3],
+    },
+    {
+      filter: {
+        names: ["Keep"],
+        declaring_types: ["Exact.Type", "Other.Type"],
+      },
+      offset: 1,
+      total: 3,
+      unresolved: 1,
+      indices: [1, 4],
+    },
+  ];
+  for (const { filter, offset, total, unresolved, indices } of cases) {
+    const view = managedMembersViewRequestSchema.parse({
+      kind: "managed-members",
+      collection: "methods",
+      ...filter,
+      fields: [],
+      offset,
+      limit: 2,
+    });
+    for (let run = 0; run < 2; run += 1) {
+      const result = projectManagedMemberView(sealed, view);
+      if (!result.ok) throw result.error;
+      expect(result.value).toMatchObject({
+        coverage: { total },
+        page: {
+          unresolved_filter_rows: unresolved,
+          rows: indices.map((source_index) => ({ source_index })),
+        },
+      });
+    }
+  }
+});
+
+it("continues byte-limited managed user-string pages", () => {
+  const report = methodFacts();
+  const literals = Array.from({ length: 16 }, (_, index) => ({
+    token: "0x70" + (index + 1).toString(16).padStart(6, "0"),
+    offset: index * 80_002,
+    value: String(index) + ":" + "é".repeat(40_000),
+  }));
+  const input = parent({
+    ...report,
+    user_strings: { state: "complete", issues: [], literals },
+  });
+  const read = (offset: number) => {
+    const result = projectManagedMemberView(
+      input,
+      managedMembersViewRequestSchema.parse({
+        kind: "managed-members",
+        collection: "user_strings",
+        offset,
+        limit: literals.length,
+      }),
+    );
+    if (!result.ok) throw result.error;
+    if (!("page" in result.value))
+      throw new Error("Expected managed member page");
+    expect(Buffer.byteLength(JSON.stringify(result.value))).toBeLessThanOrEqual(
+      ANALYSIS_VIEW_PAGE_BYTES,
+    );
+    return result.value;
+  };
+  const first = read(0);
+  expect(first.coverage.total).toBe(literals.length);
+  const next = first.coverage.next_offset;
+  if (next === null) throw new Error("Expected continuation");
+  expect(next).toBe(first.page.rows.length);
+  const second = read(next);
+  expect(second.coverage.next_offset).toBeNull();
+  expect([...first.page.rows, ...second.page.rows]).toEqual(literals);
 });

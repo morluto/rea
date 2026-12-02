@@ -101,18 +101,16 @@ describe("evidence bundle failure classification", () => {
       parameters: {},
       result: { observed: true },
     });
-    const single = safeParseEvidenceBundle(record);
-    expect(single.ok).toBe(false);
-    if (single.ok) return;
-    expect(single.error.kind).toBe("single-record");
-
-    const tampered = safeParseEvidenceBundle({
-      ...record,
-      normalized_result: { observed: false },
+    expect(safeParseEvidenceBundle(record)).toMatchObject({
+      ok: false,
+      error: { kind: "single-record" },
     });
-    expect(tampered.ok).toBe(false);
-    if (tampered.ok) return;
-    expect(tampered.error.kind).toBe("invalid-bundle");
+    expect(
+      safeParseEvidenceBundle({
+        ...record,
+        normalized_result: { observed: false },
+      }),
+    ).toMatchObject({ ok: false, error: { kind: "invalid-bundle" } });
   });
 });
 
@@ -406,8 +404,25 @@ describe("immutable serialization bundles", () => {
       ...bundle,
       records: [{ ...evidence, normalized_result: false }],
     };
-    expect(() => parseEvidenceBundle(Object.freeze(tampered))).toThrow();
-    expect(() => createImmutableEvidenceBundle(tampered.records)).toThrow();
-    expect(() => createImmutableEvidenceBundle([evidence, evidence])).toThrow();
+    expect(() => parseEvidenceBundle(Object.freeze(tampered))).toThrow(
+      expect.objectContaining({
+        issues: [
+          expect.objectContaining({
+            path: ["records", 0, "evidence_id"],
+            code: "custom",
+          }),
+        ],
+      }),
+    );
+    expect(() => createImmutableEvidenceBundle(tampered.records)).toThrow(
+      expect.objectContaining({
+        issues: [
+          expect.objectContaining({ path: ["evidence_id"], code: "custom" }),
+        ],
+      }),
+    );
+    expect(() => createImmutableEvidenceBundle([evidence, evidence])).toThrow(
+      "Evidence bundle contains duplicate record IDs",
+    );
   });
 });

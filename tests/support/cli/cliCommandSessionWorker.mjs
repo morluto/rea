@@ -1,8 +1,11 @@
 import { Readable, Writable } from "node:stream";
-import { access } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import {
+  compiledRuntimeExists,
+  missingCompiledRuntimeMessage,
+} from "../../../scripts/lib/cli-compiled-runtime.mjs";
 import { prepareCliProcessEnvironment } from "../../../scripts/lib/cli-process-environment.mjs";
 import { withVerifierCleanup } from "../../../scripts/lib/verifier-cleanup.mjs";
 import {
@@ -35,16 +38,16 @@ prepareCliProcessEnvironment(
   process.platform,
   packageJson.version,
 );
-if (!(await compiledRuntimeExists(runtimeFiles))) {
-  process.stderr.write(
-    `REA's compiled runtime is missing. Run \`npm ci && npm run build:cached\` in ${packageRoot} to install dependencies and build REA, then restart it. If this is an installed package, reinstall rea-agents.\n`,
-  );
+if (!(await compiledRuntimeExists(packageRoot, runtimeFiles))) {
+  process.stderr.write(missingCompiledRuntimeMessage(packageRoot));
   process.exit(1);
 }
 
 const { closeCliResources } = await import("../../../dist/cli-runtime/cli.js");
 const { runOneShotCli } =
   await import("../../../dist/cli-runtime/cliOneShot.js");
+/** @type {Array<() => unknown>} */
+const cleanupTasks = [closeCliResources];
 
 const writeFrame = (value) =>
   new Promise((resolveWrite, rejectWrite) => {
@@ -71,10 +74,6 @@ const failInput = (cause) => {
   process.stdin.pause();
   resolveInput?.();
 };
-process.stdin.once("end", () => {
-  if (completion.kind === "open") completion = { kind: "ended" };
-  resolveInput?.();
-});
 const reader = createCliSessionFrameReader((value) => {
   if (completion.kind !== "open") return;
   chain = chain
@@ -82,6 +81,16 @@ const reader = createCliSessionFrameReader((value) => {
       if (completion.kind !== "failed") await handle(value);
     })
     .catch(failInput);
+});
+process.stdin.once("end", () => {
+  if (completion.kind !== "open") return;
+  try {
+    reader.finish();
+    completion = { kind: "ended" };
+    resolveInput?.();
+  } catch (cause) {
+    failInput(cause);
+  }
 });
 process.stdin.on("data", (chunk) => {
   if (completion.kind !== "open") return;
@@ -96,7 +105,7 @@ try {
     await inputStopped;
     await chain;
     if (completion.kind === "failed") throw completion.cause;
-  }, [closeCliResources]);
+  }, cleanupTasks);
 } catch (cause) {
   console.error(cause);
   process.exit(1);
@@ -209,7 +218,9 @@ async function runOneShot(args) {
         process.exitCode = code;
       },
       // The session closes CLI resources once, after its last command.
-      ownCliResources: () => {},
+      ownCliResources: (close) => {
+        cleanupTasks.push(close);
+      },
       exitRequested: () => exitOutput !== undefined,
       // This process serves the next command; record the status and finish
       // the pending result in place of exiting.
@@ -246,25 +257,4 @@ function captureWrite(chunks) {
     if (typeof done === "function") done();
     return true;
   };
-}
-
-async function compiledRuntimeExists(paths) {
-  for (const path of paths) {
-    try {
-      await access(resolve(packageRoot, path));
-    } catch (cause) {
-      if (isMissing(cause)) return false;
-      throw cause;
-    }
-  }
-  return true;
-}
-
-function isMissing(cause) {
-  return (
-    typeof cause === "object" &&
-    cause !== null &&
-    "code" in cause &&
-    cause.code === "ENOENT"
-  );
 }
