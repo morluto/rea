@@ -424,10 +424,14 @@ describe("per-call parameter budgets", () => {
       refusal(parameterLimit(1024), "Producer recovery."),
     );
 
-    expect(projected.remediation.action).toContain(
-      "inspect_elf_notes reached its max_file_bytes budget of 1024 bytes.",
+    expect(
+      projected.remediation.action.startsWith(
+        "inspect_elf_notes reached its max_file_bytes budget of 1024 bytes.",
+      ),
+    ).toBe(true);
+    expect(projected.remediation.action.endsWith(" Producer recovery.")).toBe(
+      true,
     );
-    expect(projected.remediation.action).toContain("Producer recovery.");
     expect(projected.details?.refusal).toMatchObject({
       kind: "adjustable_budget",
       control: "max_file_bytes",
