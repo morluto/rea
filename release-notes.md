@@ -314,6 +314,7 @@
 * **desktop:** share XML member position analysis ([#15572](https://github.com/morluto/rea/issues/15572)) ([07a7135](https://github.com/morluto/rea/commit/07a7135762c789932ab24d591e090b4e534594a1))
 * **devicetree:** reuse the node property index ([#15936](https://github.com/morluto/rea/issues/15936)) ([b297fbd](https://github.com/morluto/rea/commit/b297fbd47d74a267c75834529fc93b2837c249e4))
 * **diagnostics:** reuse artifact range validation ([#16011](https://github.com/morluto/rea/issues/16011)) ([690b109](https://github.com/morluto/rea/commit/690b109ad25fd292854e0c184f0377a81be03e13))
+* **docs:** compare translated readme links directly ([#16068](https://github.com/morluto/rea/issues/16068)) ([7bf3850](https://github.com/morluto/rea/commit/7bf3850b8fe064c882c4289385ec667b670593ce))
 * **doctor:** share provider check classification ([#15754](https://github.com/morluto/rea/issues/15754)) ([8412025](https://github.com/morluto/rea/commit/8412025724edbb4c153b22f98820a915c00bacbe))
 * **dol:** reuse validated header sections ([#15978](https://github.com/morluto/rea/issues/15978)) ([1085c14](https://github.com/morluto/rea/commit/1085c1449114172510c483942674cdc1080ee61d))
 * **domain:** reuse graph projection and validation helpers ([#15173](https://github.com/morluto/rea/issues/15173)) ([5a213e4](https://github.com/morluto/rea/commit/5a213e43cac104918ce22f322121d6af4de77627))
