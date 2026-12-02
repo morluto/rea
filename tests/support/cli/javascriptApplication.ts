@@ -1,11 +1,14 @@
 import { createHash } from "node:crypto";
 import { execFile } from "node:child_process";
+import { writeFile } from "node:fs/promises";
 import { promisify } from "node:util";
 
 import { expect } from "vitest";
 import { z } from "zod";
 
 import { toolContract } from "../../../src/contracts/toolContracts.js";
+import { parseEvidence, type Evidence } from "../../../src/domain/evidence.js";
+import { applicationVersionComparisonResultSchema } from "../../../src/domain/javascript/javascriptApplicationVersionComparisonSchemas.js";
 import { javascriptApplicationAnalysisResultSchema } from "../../../src/domain/javascript/javascriptApplicationAnalysis.js";
 import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
 import { INLINE_EVIDENCE_MCP_ENVIRONMENT } from "../../../scripts/lib/mcp-verification-environment.mjs";
@@ -83,6 +86,22 @@ export const analyzeJavaScriptDirectory = async (
   return z
     .object({ normalized_result: javascriptApplicationAnalysisResultSchema })
     .parse(document).normalized_result;
+};
+
+export const compareJavaScriptApplicationVersions = async (
+  cli: TestCli,
+  inputPath: string,
+  versions: { readonly left: Evidence; readonly right: Evidence },
+) => {
+  await writeFile(inputPath, JSON.stringify(versions));
+  const response = await cli.run({
+    arguments: ["compare-application-versions", inputPath, "--json"],
+    environment: { REA_LOG_LEVEL: "silent" },
+  });
+  expect(response.exitCode, response.stderr).toBe(0);
+  return applicationVersionComparisonResultSchema.parse(
+    parseEvidence(response.json).normalized_result,
+  );
 };
 
 /** Compare the CLI and default stdio MCP Evidence before querying the same server. */
