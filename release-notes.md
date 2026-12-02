@@ -545,6 +545,7 @@
 * **cli:** select export-web-scripts' capture file in the contract parity check ([#15418](https://github.com/morluto/rea/issues/15418)) ([0b7f222](https://github.com/morluto/rea/commit/0b7f2229b52b02dd34b0f5e84819ef76e352171d))
 * **cli:** share address and procedure discovery fixtures ([#15871](https://github.com/morluto/rea/issues/15871)) ([48f886b](https://github.com/morluto/rea/commit/48f886bdef398e5b49d31d8fc308c34aed1af636))
 * **cli:** share Markdown literal Evidence fixtures ([#15858](https://github.com/morluto/rea/issues/15858)) ([23c4318](https://github.com/morluto/rea/commit/23c43186c8f75e9a4c6a39c9b92b7d4db5d43c0d))
+* **contracts:** share output schema metadata fixtures ([#16016](https://github.com/morluto/rea/issues/16016)) ([e1afb0b](https://github.com/morluto/rea/commit/e1afb0bb15c0cfb67d95de6d7037a66a27c1c844))
 * **cyclonedx:** share complete Go report fixtures ([#15976](https://github.com/morluto/rea/issues/15976)) ([adc8321](https://github.com/morluto/rea/commit/adc83212af83df6afba0a937feb9ac75fbb46f5a))
 * **datetime:** share explicit spelling fixtures ([#15933](https://github.com/morluto/rea/issues/15933)) ([e8cc27f](https://github.com/morluto/rea/commit/e8cc27f1e814b6437ae7851a98c08a3c173b8316))
 * **deb:** share data TAR fixture wrapper ([#15830](https://github.com/morluto/rea/issues/15830)) ([1c464a5](https://github.com/morluto/rea/commit/1c464a504f01d43cb1655e6bf3aa497d9166967f))
