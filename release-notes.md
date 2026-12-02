@@ -299,6 +299,7 @@
 * **managed:** share ambiguous member projection ([#15728](https://github.com/morluto/rea/issues/15728)) ([15e539b](https://github.com/morluto/rea/commit/15e539b939615a076f9ed899b5ad16284eabf4da))
 * **mbn:** share ELF hash segment selection ([#15569](https://github.com/morluto/rea/issues/15569)) ([4b83645](https://github.com/morluto/rea/commit/4b8364581bc25ee82e122d5ff3bf37b55efa22ff))
 * **mcp:** share client configuration presence checks ([#15708](https://github.com/morluto/rea/issues/15708)) ([98c7ee5](https://github.com/morluto/rea/commit/98c7ee53a0d4f8dc8d6bed40dae3571f974aaf3a))
+* **nib:** share length-prefixed name parsing ([#15758](https://github.com/morluto/rea/issues/15758)) ([fcac9c0](https://github.com/morluto/rea/commit/fcac9c09d73a51a37127f6afb06a746e6f8f2ad8))
 * **node-sea:** share ELF note table scanning ([#15644](https://github.com/morluto/rea/issues/15644)) ([374f392](https://github.com/morluto/rea/commit/374f392e1556098cc239b793a7dfbc1cbbe3cb1f))
 * **ntfs:** share buffered record slices ([#15645](https://github.com/morluto/rea/issues/15645)) ([b892fa3](https://github.com/morluto/rea/commit/b892fa37fd2bf6d242ccc0a609d23c8f2c940dfc))
 * **nuget:** share manifest report construction ([#15483](https://github.com/morluto/rea/issues/15483)) ([be4cdec](https://github.com/morluto/rea/commit/be4cdec7ca8913928a7986433ee70bbaabb6c07a))
