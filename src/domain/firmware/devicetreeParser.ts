@@ -19,7 +19,8 @@ export const devicetreeLimitFailure = (
 ): ParseFailureError<"limit"> =>
   decodeLimit(
     DEVICETREE_FORMAT,
-    `Devicetree exceeds ${limit} (${String(maximum)}); raise that caller-selected limit within its schema ceiling or select a smaller blob.`,
+    // The shared limit projection owns recovery, including whether this limit can still be raised.
+    `Devicetree exceeds ${limit} (${String(maximum)}).`,
     { name: limit, maximum },
   );
 

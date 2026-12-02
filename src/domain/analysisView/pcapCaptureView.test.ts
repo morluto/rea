@@ -1,3 +1,4 @@
+import { emptyPcapCaptureFields } from "../../../tests/fixtures/pcap/emptyPcapCaptureFields.js";
 import { expect, it, vi } from "vitest";
 import { createEvidence } from "../evidence.js";
 import { freezeJsonSnapshot } from "../immutableJson.js";
@@ -38,28 +39,11 @@ const capture = (
       capinfos_identity_status: "unresolved",
     },
     target,
-    file_type: "pcap",
-    encapsulation: "Ethernet",
-    packet_count: 0,
-    capture_start: null,
-    capture_end: null,
-    capture_duration_seconds: null,
-    snapshot_length: null,
-    endpoints: [],
-    endpoint_count: 0,
+    ...emptyPcapCaptureFields(),
     dns_queries: dnsQueries,
     dns_query_count: dnsQueries.length,
-    tls_sni_values: [],
-    tls_sni_count: 0,
-    protocol_distribution: [],
-    protocol_count: 0,
     http_request_uris: httpUris,
     http_request_uri_count: httpUris.length,
-    http_uri_redaction_count: 0,
-    unattributed_dns_addresses: [],
-    unattributed_dns_address_count: 0,
-    unattributed_dns_packet_count: 0,
-    coverage: "complete",
     diagnostics: { capinfos_stderr: "", tshark_stderr: tsharkStderr },
   };
   const evidence = createEvidence(

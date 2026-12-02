@@ -1257,7 +1257,7 @@ const restartOnlyBounds = (owners) => {
     bound(
       "REA_MCP_MAX_RESPONSE_BYTES",
       exportedNumber(owners.sdk, "STDIO_DEFAULT_MAX_BUFFER_SIZE"),
-      exportedNumber(owners.mcpResponse, "MINIMUM_RESPONSE_BYTES"),
+      exportedNumber(owners.limits, "MINIMUM_RESPONSE_BYTES"),
       exportedNumber(owners.mcpResponse, "MAXIMUM_RESPONSE_BYTES"),
     ),
     phaseBound(phases.toolsList),

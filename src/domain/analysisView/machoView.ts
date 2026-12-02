@@ -1,3 +1,4 @@
+import { viewParentIdentity } from "./viewParentIdentity.js";
 import {
   invalidAnalysisViewSubject,
   invalidAnalysisView,
@@ -175,9 +176,7 @@ export const projectMachoView = (
   );
   const subject = evidenceSubjectTarget(parent.subject);
   const shared = {
-    parent_evidence_id: parent.evidenceId,
-    parent_operation: "inspect_macho" as const,
-    parent_digest: parent.evidenceId.slice(3),
+    ...viewParentIdentity(parent, "inspect_macho"),
     artifact:
       subject === undefined
         ? { path: "", sha256: null }

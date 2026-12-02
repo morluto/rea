@@ -406,6 +406,31 @@ describe("CLI output filter slice validation", () => {
   );
 
   workspaceCliTest(
+    "rejects non-integer array indices with a CLI filter error",
+    async ({ cli }) => {
+      for (const index of ["1.75", "-1.75", "Infinity"]) {
+        const result = await cli.run({
+          freshProcess: true,
+          arguments: [
+            "providers",
+            "--json",
+            "--filter-output",
+            `capabilities[${index}].provider.id`,
+          ],
+        });
+        expect(result.exitCode).toBe(1);
+        expect(result.json).toMatchObject({
+          ok: false,
+          error: {
+            code: "INVALID_OUTPUT_FILTER",
+            message: expect.stringContaining("finite integer"),
+          },
+        });
+      }
+    },
+  );
+
+  workspaceCliTest(
     "preserves --filter-output selections on over-budget CLI Evidence instead of returning {}",
     async ({ cli, workspace }) => {
       const target = workspace.path("entropy-over-budget.bin");

@@ -112,7 +112,17 @@ it("revalidates mutable and shallow-frozen arrays despite a forged sealing flag"
     const source = parent(values);
     project(source, { kind: "native-inventory", limit: 1 });
     Object.assign(values[0] as object, { value: 123 });
-    expect(() => project(source, { kind: "summary" })).toThrow();
+    expect(() => project(source, { kind: "summary" })).toThrow(
+      expect.objectContaining({
+        _tag: "AnalysisInputError",
+        issues: [
+          expect.objectContaining({
+            path: ["source", "normalized_result", 0, "value"],
+            reason: "invalid_type",
+          }),
+        ],
+      }),
+    );
   }
 });
 
@@ -129,7 +139,17 @@ it("does not use names validation as proof of the stricter string observation fo
   project(source, { kind: "summary" });
   expect(() =>
     project({ ...source, operation: "list_strings" }, { kind: "summary" }),
-  ).toThrow();
+  ).toThrow(
+    expect.objectContaining({
+      _tag: "AnalysisInputError",
+      issues: [
+        expect.objectContaining({
+          path: ["source", "normalized_result", 0, "string", "encoding"],
+          reason: "out_of_range",
+        }),
+      ],
+    }),
+  );
 });
 
 it("preserves string display and decoding facts, while empty results retain unknown discovery coverage", () => {
@@ -215,13 +235,33 @@ it("bounds aliases separately and rejects invalid source rows", () => {
   expect(page.coverage).toMatchObject({ total: 2, next_offset: 1 });
   expect(() =>
     project(source, { kind: "native-inventory-aliases", source_index: 1 }),
-  ).toThrow();
+  ).toThrow(
+    expect.objectContaining({
+      _tag: "AnalysisInputError",
+      issues: [
+        expect.objectContaining({
+          path: ["view", "source_index"],
+          reason: "out_of_range",
+        }),
+      ],
+    }),
+  );
   expect(() =>
     project(
       { ...source, operation: "list_procedures" },
       { kind: "native-inventory-aliases", source_index: 0 },
     ),
-  ).toThrow();
+  ).toThrow(
+    expect.objectContaining({
+      _tag: "AnalysisInputError",
+      issues: [
+        expect.objectContaining({
+          path: ["view", "kind"],
+          reason: "invalid_value",
+        }),
+      ],
+    }),
+  );
 });
 
 it("admits a larger alias selection when it fits the response budget", () => {

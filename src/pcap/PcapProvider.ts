@@ -19,6 +19,7 @@ import {
   PCAP_CAPTURE_HOST_REMEDIATION,
   type PcapRequest,
   type PcapOperation,
+  PCAP_PRODUCER_LIMITS,
 } from "../domain/pcap/pcapAnalysis.js";
 import {
   AnalysisCancelledError,
@@ -57,7 +58,6 @@ import {
   parseCapinfosOutput,
   prepareTsharkBaseOutput,
 } from "./PcapOutput.js";
-import { PCAP_PRODUCER_LIMITS } from "../domain/pcap/pcapAnalysis.js";
 import type { AnalysisParameterLimit } from "../domain/analysisSettings.js";
 import { resolveProducerLimits } from "../domain/producerResourceLimits.js";
 import {
@@ -288,6 +288,16 @@ class RetainedSnapshotFailure implements AnalysisCleanupReleaseClaim {
 }
 
 /** Inspect saved captures through bounded, owned tool processes and one stable input copy. */
+/**
+ * Whether raising the DNS pass's limit can run it: not when the limit is
+ * already at its maximum or the measured requirement is above it.
+ */
+const dnsLimitRecovery = (limit: AnalysisParameterLimit): string =>
+  limit.effective_value >= limit.maximum ||
+  (limit.required_value !== undefined && limit.required_value > limit.maximum)
+    ? `it cannot be raised far enough (maximum ${String(limit.maximum)}), so the DNS pass cannot run on this capture`
+    : "raise it on the next call to run the DNS pass";
+
 export class PcapProvider {
   readonly #resources: ArtifactAnalysisResources;
   private readonly environment: Readonly<Record<string, string | undefined>>;
@@ -1299,7 +1309,7 @@ export class PcapProvider {
           cause.limit.control_kind === "parameter"
         )
           dnsIdentityLimit = cause.limit;
-        dnsLimitation = `DNS wire identity extraction was unavailable: ${dnsFailureReason(cause)}; producer queries and addresses are retained without inferred ownership${dnsIdentityLimit === undefined ? "" : `. dns_identity_limit names ${dnsIdentityLimit.parameter}; raise it on the next call to run the DNS pass`}`;
+        dnsLimitation = `DNS wire identity extraction was unavailable: ${dnsFailureReason(cause)}; producer queries and addresses are retained without inferred ownership${dnsIdentityLimit === undefined ? "" : `. dns_identity_limit names ${dnsIdentityLimit.parameter}; ${dnsLimitRecovery(dnsIdentityLimit)}`}`;
       }
     } else {
       dnsLimitation =

@@ -26,9 +26,9 @@ import {
   COMMIT_GROUP_MAX_OPEN_MS,
   COMMIT_GROUP_SIZE,
   OUTPUT_IO_STREAK_LIMIT,
+  FUNCTION_WAIT_REPORT_INTERVAL_MS,
 } from "./decompileAll.js";
 import { DecompileExport } from "./exportTree.js";
-import { FUNCTION_WAIT_REPORT_INTERVAL_MS } from "./decompileAll.js";
 import { ExportResources } from "./exportResources.js";
 import { selectProcedures, validateDecompileBounds } from "./selection.js";
 import { OwnedFileHandle } from "../../filesystem/OwnedFileHandle.js";
@@ -1367,7 +1367,7 @@ describe("decompile_all partial results", () => {
     ).resolves.toContain("int cancelled(void)");
     await expect(
       readFile(join(directory(), "functions/0x2000.c")),
-    ).rejects.toThrow();
+    ).rejects.toMatchObject({ code: "ENOENT" });
     const index = decompileDirectoryIndexSchema.parse(
       JSON.parse(
         await readFile(
@@ -1580,7 +1580,7 @@ describe("decompile_all identity and recovery", () => {
     expect(calls).toHaveLength(0);
     await expect(
       readFile(join(directory(), DECOMPILE_DIRECTORY_JOURNAL_NAME)),
-    ).rejects.toThrow();
+    ).rejects.toMatchObject({ code: "ENOENT" });
   });
 
   it("exports addressed rows and counts inventory rows without an address", async () => {
@@ -2912,7 +2912,9 @@ describe("decompile_all grouped commits", () => {
         sentinel,
       );
     for (const address of addresses(procedures.slice(COMMIT_GROUP_SIZE + 2)))
-      await expect(stat(fileOf(address))).rejects.toThrow();
+      await expect(stat(fileOf(address))).rejects.toMatchObject({
+        code: "ENOENT",
+      });
     expect(await stagingDirectories()).toEqual([]);
     const resumed = await run(harness({ procedures }).tools, directory(), {
       resume: true,
@@ -2995,7 +2997,9 @@ describe("decompile_all grouped commits", () => {
     ).toEqual(blocked);
     // Functions decompiled in the same group after the stop leave nothing.
     for (const address of later)
-      await expect(stat(fileOf(address))).rejects.toThrow();
+      await expect(stat(fileOf(address))).rejects.toMatchObject({
+        code: "ENOENT",
+      });
     expect(await stagingDirectories()).toEqual([]);
     for (const address of blocked)
       await rm(fileOf(address), { recursive: true });

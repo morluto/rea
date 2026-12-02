@@ -381,9 +381,10 @@ export const registerBinaryDiagnosticsCommands = (
         "Inspect PE import and delay-load table identities without executing the image",
       positionals: ["path"],
       callerPaths: ["path"],
+      evidenceDelivery: true,
       fields: { path: { description: "Local PE32/PE32+ image" } },
     },
-    inspectWithService(
+    deliverWithService(
       async () =>
         (
           await import("../composition/binaryDiagnostics/peImports.js")
@@ -421,9 +422,10 @@ export const registerBinaryDiagnosticsCommands = (
         "Inspect PE resource identities, payload ranges, hashes and icon-group relationships",
       positionals: ["path"],
       callerPaths: ["path"],
+      evidenceDelivery: true,
       fields: { path: { description: "Local PE32/PE32+ image" } },
     },
-    inspectWithService(
+    deliverWithService(
       async () =>
         (
           await import("../composition/binaryDiagnostics/peResources.js")

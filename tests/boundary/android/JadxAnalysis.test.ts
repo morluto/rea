@@ -462,26 +462,63 @@ it("stops after the default page and names the next match offset", async () => {
 });
 
 it.each([
-  { name: "inventory total", query: "Target", page: { total_classes: 9 } },
-  { name: "out-of-range cursor", query: "Target", page: { next_offset: 11 } },
+  {
+    name: "inventory total",
+    query: "Target",
+    page: { total_classes: 9 },
+    reason: "JADX class pagination changed identity or counts",
+  },
+  {
+    name: "out-of-range cursor",
+    query: "Target",
+    page: { next_offset: 11 },
+    reason: "JADX class pagination changed identity or counts",
+  },
   {
     name: "impossible examined row count",
     query: "Target",
     page: { next_offset: 1, items: ["TargetA", "TargetB"] },
+    reason: "JADX class pagination changed identity or counts",
   },
-  { name: "offset identity", query: "Target", page: { offset: 1 } },
-  { name: "requested page size", query: "Target", page: { limit: 1 } },
-  { name: "nonmatching row", query: "Target", page: { items: ["Other"] } },
+  {
+    name: "offset identity",
+    query: "Target",
+    page: { offset: 1 },
+    reason: "JADX class pagination changed identity or counts",
+  },
+  {
+    name: "requested page size",
+    query: "Target",
+    page: { limit: 1 },
+    reason: "JADX class pagination changed identity or counts",
+  },
+  {
+    name: "nonmatching row",
+    query: "Target",
+    page: { items: ["Other"] },
+    reason: "JADX class pagination changed identity or counts",
+  },
   {
     name: "non-progressing page",
     query: "Target",
     page: { next_offset: 0, items: [] },
+    reason: "JADX class pagination is incomplete",
   },
-  { name: "premature page end", query: "Target", page: { next_offset: 9 } },
-  { name: "empty-query completeness", query: "", page: {} },
+  {
+    name: "premature page end",
+    query: "Target",
+    page: { next_offset: 9 },
+    reason: "JADX class pagination is incomplete",
+  },
+  {
+    name: "empty-query completeness",
+    query: "",
+    page: {},
+    reason: "JADX class pagination changed identity or counts",
+  },
 ])(
   "refuses changed $name instead of reporting complete search coverage",
-  async ({ query, page }) => {
+  async ({ query, page, reason }) => {
     const tools: JadxToolPort = {
       json: () => Promise.reject(new Error("unexpected JSON call")),
       listClasses: () =>
@@ -516,7 +553,11 @@ it.each([
           engine,
         },
       ),
-    ).rejects.toThrow();
+    ).rejects.toMatchObject({
+      _tag: "AnalysisOutputError",
+      operation: "search_android_classes",
+      reason,
+    });
   },
 );
 
@@ -1082,18 +1123,30 @@ it.each([
 );
 
 it.each([
-  { ...invokeSite, dex_code_unit_offset: -1 },
-  {
-    dex_entry: "classes.dex",
-    source_raw_method_id: "fixture.Other.caller()V",
-    dex_code_unit_offset: 0,
-    dex_method_index: 1,
+  [
+    { ...invokeSite, dex_code_unit_offset: -1 },
+    {
+      code: "too_small",
+      path: ["items", 0, "direct_invokes", 0, "dex_code_unit_offset"],
+    },
+  ],
+  [
+    {
+      dex_entry: "classes.dex",
+      source_raw_method_id: "fixture.Other.caller()V",
+      dex_code_unit_offset: 0,
+      dex_method_index: 1,
+    },
+    { code: "invalid_type", path: ["items", 0, "direct_invokes", 0, "opcode"] },
+  ],
+])(
+  "rejects malformed direct invoke producer evidence: %j",
+  async (site, issue) => {
+    await expect(
+      traceWithReference({ direct_invokes: [site] }),
+    ).rejects.toMatchObject({ issues: [expect.objectContaining(issue)] });
   },
-])("rejects malformed direct invoke producer evidence: %j", async (site) => {
-  await expect(
-    traceWithReference({ direct_invokes: [site] }),
-  ).rejects.toThrow();
-});
+);
 
 it.each([true, false])(
   "rejects invoke coverage %s without the direct invoke site list",

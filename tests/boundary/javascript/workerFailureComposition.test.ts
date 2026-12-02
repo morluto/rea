@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { access } from "node:fs/promises";
 import { afterEach, expect, it, vi } from "vitest";
 
@@ -69,21 +68,11 @@ import { ProviderCleanupError } from "../../../src/domain/providerCleanupError.j
 import { JavaScriptAnalysisWorker } from "../../../src/javascript/analysis/JavaScriptAnalysisWorker.js";
 import { spawnOwnedProviderProcess } from "../../../src/process/ProviderProcess.js";
 import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
-import type { JavaScriptArtifactFile } from "../../../src/domain/javascript/javascriptArtifactFiles.js";
+import { javaScriptWorkerSource } from "../../fixtures/javascriptWorkerSource.js";
 import { staticCheckpointFacts } from "../../fixtures/javascriptWorkerCheckpoint.js";
 import { javaScriptWorkerStaticAnalysisSchema } from "../../../src/javascript/analysis/JavaScriptAnalysisWorkerSchemas.js";
 
-const text = "export const observed = 1;";
-const file: JavaScriptArtifactFile = {
-  path: "app.mjs",
-  sha256: createHash("sha256").update(text).digest("hex"),
-  container_sha256: "1".repeat(64),
-  bytes: Buffer.byteLength(text),
-  inventory_artifact_id: "fixture-source",
-  kind: "javascript",
-  unpacked: false,
-  text: { included: true, value: text },
-};
+const file = javaScriptWorkerSource("app.mjs", "export const observed = 1;");
 const ready =
   'process.stdout.write(JSON.stringify({kind:"ready",heap_limit_bytes:require("node:v8").getHeapStatistics().heap_size_limit})+"\\n");';
 

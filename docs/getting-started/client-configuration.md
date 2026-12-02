@@ -164,6 +164,35 @@ does not repair a client's naming behavior or infer permission drift from an
 unfamiliar prefix. The unavailable fork reported in
 [#5512](https://github.com/morluto/rea/issues/5512) has not been reverified.
 
+<a id="client-tool-limits"></a>
+
+## Clients with tool limits
+
+REA offers many tools by default (the
+[generated catalog](../reference/mcp-contracts.md#generated-catalog) has the
+count). Some apps limit how many tools a model can see at once:
+
+- **VS Code (Copilot):** a chat request can include at most 128. Above that,
+  VS Code groups tools into virtual tools that the model opens when it needs them
+  ([VS Code docs](https://code.visualstudio.com/docs/agents/run/tools)).
+- **Codex:** no tool-count limit. Codex can hide MCP tools behind its tool search
+  until the model asks for them, and `enabled_tools` or `disabled_tools` in its
+  config choose which REA tools it keeps
+  ([Codex MCP docs](https://developers.openai.com/codex/mcp)).
+- **Cline:** no tool-count limit; it offers every tool of each enabled server
+  ([Cline source](https://github.com/cline/cline)).
+- **Windsurf (Devin Desktop):** at most 100 in total across all servers. Turn
+  individual tools on or off on each server's settings page
+  ([Windsurf docs](https://docs.windsurf.com/windsurf/cascade/mcp)).
+
+If your app limits tools, or answers get worse with many tools, give REA fewer
+tools. Either rerun setup with only the tool families you need, for example
+`rea setup --client <id> --tool-families electron,javascript-runtime`
+(this sets `REA_MCP_TOOL_FAMILIES`; see
+[tool family scope](../reference/mcp-contracts.md#tool-family-advertising-scope)),
+or use a [hot/cold catalog](#hotcold-catalogs) if your app refreshes its tool
+list. You can also ask your agent to do this for you.
+
 <a id="hotcold-catalogs"></a>
 
 ## Hot/cold catalogs
