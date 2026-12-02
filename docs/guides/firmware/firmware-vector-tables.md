@@ -35,10 +35,11 @@ reset, fault, timer, and peripheral interrupt vectors rather than a hosted
 - Disassemble classic ARM A/R-profile (`arm-a-r`) 8-slot A32 exception tables
   (`Reset`, `UndefinedInstruction`, `SupervisorCall`, `PrefetchAbort`,
   `DataAbort`, `Reserved`, `IRQ`, `FIQ`) encoded as `B <target>`,
-  `LDR pc, [pc, #±imm12]` (resolving the 32-bit literal-pool handler pointer and
-  Thumb bit-0 interworking), `MOV pc, #imm`, or `SUBS pc, lr, #imm` /
-  `MOVS pc, lr`, checking 32-byte `VBAR` alignment and flagging infinite
-  self-branches (`b .`).
+  `LDR pc, [pc, #±imm12]` (resolving 4-byte-aligned 32-bit literal-pool handler
+  pointers and keeping odd or unaligned PC loads unknown when ARMv4/v4T and
+  ARMv5T–v7 interworking rules differ or violate A32 alignment), `MOV pc, #imm`,
+  or `SUBS pc, lr, #imm` / `MOVS pc, lr`, checking 32-byte `VBAR` alignment and
+  flagging infinite self-branches (`b .`).
 - Disassemble Atmel AVR (`avr`) 2-byte `RJMP` and 4-byte `JMP` / `RETI` flash
   interrupt vector tables (detecting 2-byte vs 4-byte slot stride from `RESET`,
   including `rjmp; nop` slots emitted by `avr-gcc`).

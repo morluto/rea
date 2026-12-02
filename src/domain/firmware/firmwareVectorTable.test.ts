@@ -700,7 +700,7 @@ describe("parseFirmwareVectorTable ARM A/R, AVR, and M68000", () => {
     expect(r.vtor_aligned).toBe(true);
     expect(r.examined_entries).toBe(8);
     expect(r.reset_code_address).toBe("0x100");
-    expect(r.recognized_arm_ar_slot_count).toBe(6);
+    expect(r.recognized_arm_ar_slot_count).toBe(5);
     expect(r.table_file_range).toEqual({ start: 0, end: 0x30 });
     expect(r.arm_ar_slots[1]).toMatchObject({
       name: "UndefinedInstruction",
@@ -713,8 +713,8 @@ describe("parseFirmwareVectorTable ARM A/R, AVR, and M68000", () => {
       encoding: "ldr_pc_literal",
       literal_pool_address: "0x28",
       literal_word: "0x400201",
-      thumb_interworking: true,
-      target_code_address: "0x400200",
+      thumb_interworking: null,
+      target_code_address: null,
     });
     expect(r.arm_ar_slots[6]).toMatchObject({
       name: "IRQ",
@@ -1152,6 +1152,76 @@ describe("parseFirmwareVectorTable ARM A/R, AVR, and M68000", () => {
       expect(
         truncJmpRes.value.limitations.some((l) =>
           l.includes("shorter than one 4-byte AVR vector slot"),
+        ),
+      ).toBe(true);
+    }
+
+    // 8. ARM A/R LDR pc with unaligned even literal (0x1002) keeps target_code_address null and is excluded from reset_code_address and shared_handler_groups
+    const armUnalignedLdr = Buffer.alloc(36, 0xff);
+    armUnalignedLdr.writeUInt32LE(0xe59f_f018, 0); // Reset -> [0x20] = 0x1002
+    armUnalignedLdr.writeUInt32LE(0xe59f_f000, 0x18); // IRQ -> [0x20] = 0x1002
+    armUnalignedLdr.writeUInt32LE(0x0000_1002, 0x20);
+    const unalignedLdrRes = parseFirmwareVectorTable({
+      artifact: {
+        path: "/tmp/arm-unaligned-ldr.bin",
+        sha256: "8".repeat(64),
+        bytes: 36,
+      },
+      architecture: "arm-a-r",
+      baseAddressHex: "0x00000000",
+      vectorTableOffset: 0,
+      maxEntries: 8,
+      tableBytes: armUnalignedLdr,
+      svdSupplied: false,
+      svdMap: new Map(),
+      svdSkipped: [],
+    });
+    expect(unalignedLdrRes.ok).toBe(true);
+    if (unalignedLdrRes.ok) {
+      expect(unalignedLdrRes.value.reset_code_address).toBeNull();
+      expect(unalignedLdrRes.value.recognized_arm_ar_slot_count).toBe(0);
+      expect(unalignedLdrRes.value.shared_handler_groups).toEqual([]);
+      expect(unalignedLdrRes.value.arm_ar_slots[0]).toMatchObject({
+        encoding: "ldr_pc_literal",
+        literal_word: "0x1002",
+        thumb_interworking: false,
+        target_code_address: null,
+      });
+    }
+
+    // 9. ARM A/R maxEntries: 1 on a 36-byte image whose Reset reads literal at 0x20 reports partial coverage because slots 1..7 were skipped
+    const armPartial36 = Buffer.alloc(36, 0);
+    armPartial36.writeUInt32LE(0xe59f_f018, 0); // Reset -> [0x20] = 0x2000
+    armPartial36.writeUInt32LE(0x0000_2000, 0x20);
+    const armPartial36Res = parseFirmwareVectorTable({
+      artifact: {
+        path: "/tmp/arm-max1-36.bin",
+        sha256: "9".repeat(64),
+        bytes: 36,
+      },
+      architecture: "arm-a-r",
+      baseAddressHex: "0x00000000",
+      vectorTableOffset: 0,
+      maxEntries: 1,
+      tableBytes: armPartial36,
+      svdSupplied: false,
+      svdMap: new Map(),
+      svdSkipped: [],
+    });
+    expect(armPartial36Res.ok).toBe(true);
+    if (armPartial36Res.ok) {
+      expect(armPartial36Res.value.examined_entries).toBe(1);
+      expect(armPartial36Res.value.reset_code_address).toBe("0x2000");
+      expect(armPartial36Res.value.coverage).toEqual({
+        status: "partial",
+        examined_bytes: 36,
+        available_from_offset_bytes: 36,
+      });
+      expect(
+        armPartial36Res.value.limitations.some((l) =>
+          l.includes(
+            "28 vector-table byte(s) past offset 4 were not decoded as vector slots",
+          ),
         ),
       ).toBe(true);
     }

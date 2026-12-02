@@ -330,20 +330,39 @@ const finalizeTableCoverage = (
   limitations: string[],
   slotWidthLabel = "32-bit",
   customCapReason?: string,
+  decodedSlotBytes = consumedBytes,
+  architecturalTableBytes?: number,
 ): FirmwareVectorTable["coverage"] => {
   const availableFromOffset =
     options.artifact.bytes - options.vectorTableOffset;
+  const effectiveTableBytes =
+    architecturalTableBytes === undefined
+      ? availableFromOffset
+      : Math.min(availableFromOffset, architecturalTableBytes);
   const coverageAcc = new CoverageAccumulator().recordComplete();
-  if (consumedBytes < availableFromOffset) {
+  if (customCapReason !== undefined) {
+    coverageAcc.recordOmission(customCapReason);
+    limitations.push(customCapReason);
+  } else if (decodedSlotBytes < effectiveTableBytes) {
+    const afterSlotsOffset = options.vectorTableOffset + decodedSlotBytes;
+    const omission =
+      entryCount === addressableEntries && entryCount < options.maxEntries
+        ? `Decoded ${String(entryCount)} slots (${String(consumedBytes)} bytes); later slots would lie past the end of the ${options.architecture === "avr" ? "AVR program" : "32-bit"} address space and were not interpreted.`
+        : entryCount < options.maxEntries
+          ? `Decoded ${String(entryCount)} slots (${String(consumedBytes)} bytes); ${String(effectiveTableBytes - decodedSlotBytes)} trailing byte(s) past offset ${String(afterSlotsOffset)} do not form a complete ${slotWidthLabel} slot.`
+          : consumedBytes > decodedSlotBytes
+            ? `Decoded ${String(entryCount)} slot(s) (${String(decodedSlotBytes)} slot bytes; ${String(consumedBytes)} bytes examined) up to max_entries; ${String(effectiveTableBytes - decodedSlotBytes)} vector-table byte(s) past offset ${String(afterSlotsOffset)} were not decoded as vector slots.`
+            : `Decoded ${String(entryCount)} slots (${String(consumedBytes)} bytes) up to max_entries; bytes past offset ${String(afterSlotsOffset)} were not interpreted as vector slots.`;
+    coverageAcc.recordOmission(omission);
+    limitations.push(omission);
+  } else if (consumedBytes < availableFromOffset) {
     const afterConsumedOffset = options.vectorTableOffset + consumedBytes;
     const omission =
-      customCapReason !== undefined
-        ? customCapReason
-        : entryCount === addressableEntries && entryCount < options.maxEntries
-          ? `Decoded ${String(entryCount)} slots (${String(consumedBytes)} bytes); later slots would lie past the end of the ${options.architecture === "avr" ? "AVR program" : "32-bit"} address space and were not interpreted.`
-          : entryCount < options.maxEntries
-            ? `Decoded ${String(entryCount)} slots (${String(consumedBytes)} bytes); ${String(availableFromOffset - consumedBytes)} trailing byte(s) past offset ${String(afterConsumedOffset)} do not form a complete ${slotWidthLabel} slot.`
-            : `Decoded ${String(entryCount)} slots (${String(consumedBytes)} bytes) up to max_entries; bytes past offset ${String(afterConsumedOffset)} were not interpreted as vector slots.`;
+      entryCount === addressableEntries && entryCount < options.maxEntries
+        ? `Decoded ${String(entryCount)} slots (${String(consumedBytes)} bytes); later slots would lie past the end of the ${options.architecture === "avr" ? "AVR program" : "32-bit"} address space and were not interpreted.`
+        : entryCount < options.maxEntries
+          ? `Decoded ${String(entryCount)} slots (${String(consumedBytes)} bytes); ${String(availableFromOffset - consumedBytes)} trailing byte(s) past offset ${String(afterConsumedOffset)} do not form a complete ${slotWidthLabel} slot.`
+          : `Decoded ${String(entryCount)} slots (${String(consumedBytes)} bytes) up to max_entries; bytes past offset ${String(afterConsumedOffset)} were not interpreted as vector slots.`;
     coverageAcc.recordOmission(omission);
     limitations.push(omission);
   }
@@ -433,13 +452,14 @@ const buildArmArVectorReport = (ctx: ReportContext): FirmwareVectorTable => {
       `Vector table address ${hex32(vtorUnsigned)} is not ${String(ARM_AR_VBAR_ALIGNMENT_BYTES)}-byte aligned as required by ARMv7-A/R VBAR.`,
     );
   }
-  const { slots, activeTargets, consumedBytes } = decodeArmArVectorSlots({
-    tableBytes: options.tableBytes,
-    vectorTableOffset: options.vectorTableOffset,
-    vtorAddress: vtorUnsigned,
-    entryCount: cappedEntries,
-    anomalies,
-  });
+  const { slots, activeTargets, decodedSlotBytes, consumedBytes } =
+    decodeArmArVectorSlots({
+      tableBytes: options.tableBytes,
+      vectorTableOffset: options.vectorTableOffset,
+      vtorAddress: vtorUnsigned,
+      entryCount: cappedEntries,
+      anomalies,
+    });
   const availableFromOffset =
     options.artifact.bytes - options.vectorTableOffset;
   const customCap =
@@ -456,6 +476,8 @@ const buildArmArVectorReport = (ctx: ReportContext): FirmwareVectorTable => {
     limitations,
     "32-bit",
     customCap,
+    decodedSlotBytes,
+    ARM_AR_VECTOR_SLOT_COUNT * WORD_BYTES,
   );
   limitations.push(
     "ARM A/R exception vectors decode A32 instructions at the 8 architectural slots (0x00..0x1c); external IRQ peripheral dispatch occurs inside the IRQ/FIQ handler through an interrupt controller (such as GIC or VIC), not in separate vector-table slots.",
@@ -539,10 +561,7 @@ const buildAvrVectorReport = (
     ? "AVR vector slot width (2 vs 4 bytes) is not established by observed bytes past RESET; pass avr_slot_bytes (2 or 4) to decode subsequent interrupt slots."
     : truncatedTrailingSlot && decoded.slotBytes !== null
       ? `Trailing ${String(trailingSlotBytes)} byte(s) at offset ${String(options.vectorTableOffset + decoded.decodedSlotBytes)} are shorter than one ${String(decoded.slotBytes)}-byte AVR vector slot and could not be decoded as a complete vector instruction.`
-      : decoded.decodedSlotBytes < availableFromOffset &&
-          decoded.consumedBytes >= availableFromOffset
-        ? `Decoded ${String(decoded.slots.length)} AVR slot(s) (${String(decoded.decodedSlotBytes)} slot bytes; ${String(decoded.consumedBytes)} bytes examined including width detection) up to max_entries; ${String(trailingSlotBytes)} trailing byte(s) past offset ${String(options.vectorTableOffset + decoded.decodedSlotBytes)} were not decoded as vector slots.`
-        : undefined;
+      : undefined;
   const coverage = finalizeTableCoverage(
     options,
     decoded.slots.length,
@@ -551,24 +570,12 @@ const buildAvrVectorReport = (
     limitations,
     decoded.slotBytes === null ? "AVR" : `${String(decoded.slotBytes * 8)}-bit`,
     partialSlotReason,
+    decoded.decodedSlotBytes,
   );
-  if (
-    partialSlotReason !== undefined &&
-    coverage.status === "complete" &&
-    (decoded.widthAmbiguous || decoded.decodedSlotBytes < availableFromOffset)
-  ) {
-    coverage.status = "partial";
-  }
   if (decoded.slotBytes !== null) {
     limitations.push(
       `AVR vector slot width (${String(decoded.slotBytes)} bytes) is ${options.avrSlotBytes !== undefined ? "selected by avr_slot_bytes" : "derived from observed vector instructions"}; devices lack an in-band vector-count header, so trailing startup code after the last interrupt vector may decode as unrecognized or jump slots unless max_entries bounds the table.`,
     );
-  }
-  if (
-    partialSlotReason !== undefined &&
-    !limitations.includes(partialSlotReason)
-  ) {
-    limitations.push(partialSlotReason);
   }
   if (!options.svdSupplied) {
     limitations.push(
@@ -643,6 +650,8 @@ const buildM68kVectorReport = (ctx: ReportContext): FirmwareVectorTable => {
     limitations,
     "32-bit",
     customCap,
+    consumedBytes,
+    M68K_MAX_ARCHITECTURAL_VECTORS * WORD_BYTES,
   );
   limitations.push(
     "M68000 exception vectors are decoded as 32-bit big-endian addresses without masking to the 24-bit MC68000 external address bus; 68010+ VBR relocation and 68881/68851 coprocessor vectors (slots 48..63) are not distinguished from base M68000 reserved slots.",

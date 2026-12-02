@@ -32,6 +32,7 @@ export interface DecodedArmArVectorSlots {
     readonly slotIndex: number;
     readonly address: string;
   }[];
+  readonly decodedSlotBytes: number;
   readonly consumedBytes: number;
 }
 
@@ -46,8 +47,9 @@ export const decodeArmArVectorSlots = (options: {
   const slotCount = Math.min(options.entryCount, ARM_AR_VECTOR_SLOT_COUNT);
   const slots: ArmArVectorSlot[] = [];
   const activeTargets: { slotIndex: number; address: string }[] = [];
+  const decodedSlotBytes = slotCount * 4;
   // not-an-allowance: tracks furthest byte read across 32-byte table and literal pool loads
-  let consumedBytes = slotCount * 4;
+  let consumedBytes = decodedSlotBytes;
 
   for (let i = 0; i < slotCount; i += 1) {
     const rel = i * 4;
@@ -178,9 +180,49 @@ export const decodeArmArVectorSlots = (options: {
         });
         continue;
       }
-      const thumbBit = (litWord & 1) === 1;
-      const targetHex = hex32((litWord & ~1) >>> 0);
-      activeTargets.push({ slotIndex: i, address: targetHex });
+      if ((litWord & 1) === 1) {
+        anomalies.push(
+          `Slot ${String(i)} (${name ?? "Reserved"}) loads odd destination ${litHex} from ${poolHex} via '${mnemonic}'; ARMv5T-v7 LoadWritePC interworks to Thumb at ${hex32((litWord & ~1) >>> 0)} while ARMv4/v4T LDR pc does not switch state, so thumb_interworking and target_code_address remain null.`,
+        );
+        slots.push({
+          slot_index: i,
+          file_offset: vectorTableOffset + rel,
+          slot_address: hex32(slotAddress),
+          name,
+          name_basis: "architecture_manual",
+          encoding: "ldr_pc_literal",
+          raw_word: hex32(word),
+          decoded_mnemonic: mnemonic,
+          literal_pool_address: poolHex,
+          literal_word: litHex,
+          thumb_interworking: null,
+          self_loop: false,
+          target_code_address: null,
+        });
+        continue;
+      }
+      if ((litWord & 3) !== 0) {
+        anomalies.push(
+          `Slot ${String(i)} (${name ?? "Reserved"}) loads unaligned ARM destination ${litHex} from ${poolHex} via '${mnemonic}'; 32-bit A32 instruction fetches require 4-byte alignment, so target_code_address remains null.`,
+        );
+        slots.push({
+          slot_index: i,
+          file_offset: vectorTableOffset + rel,
+          slot_address: hex32(slotAddress),
+          name,
+          name_basis: "architecture_manual",
+          encoding: "ldr_pc_literal",
+          raw_word: hex32(word),
+          decoded_mnemonic: mnemonic,
+          literal_pool_address: poolHex,
+          literal_word: litHex,
+          thumb_interworking: false,
+          self_loop: false,
+          target_code_address: null,
+        });
+        continue;
+      }
+      activeTargets.push({ slotIndex: i, address: litHex });
       slots.push({
         slot_index: i,
         file_offset: vectorTableOffset + rel,
@@ -192,9 +234,9 @@ export const decodeArmArVectorSlots = (options: {
         decoded_mnemonic: mnemonic,
         literal_pool_address: poolHex,
         literal_word: litHex,
-        thumb_interworking: thumbBit,
-        self_loop: false,
-        target_code_address: targetHex,
+        thumb_interworking: false,
+        self_loop: litWord === slotAddress,
+        target_code_address: litHex,
       });
       continue;
     }
@@ -306,5 +348,5 @@ export const decodeArmArVectorSlots = (options: {
     });
   }
 
-  return { slots, activeTargets, consumedBytes };
+  return { slots, activeTargets, decodedSlotBytes, consumedBytes };
 };
