@@ -444,6 +444,7 @@
 * **package:** share the update CLI probe ([#16085](https://github.com/morluto/rea/issues/16085)) ([eeeb1f4](https://github.com/morluto/rea/commit/eeeb1f43d0fa25aa5ed65153af684fa158521259))
 * **packages:** share package inspection budget contracts ([#15158](https://github.com/morluto/rea/issues/15158)) ([18f1086](https://github.com/morluto/rea/commit/18f108675693ffe0f0be609de8041a803a1f5602))
 * **parsers:** share ascii hex digit decoding ([#15669](https://github.com/morluto/rea/issues/15669)) ([c99dd57](https://github.com/morluto/rea/commit/c99dd5703935bc1cab8d5ae622e3a1fbe29fc44a))
+* **pcap:** reuse joined DNS frame membership ([#16127](https://github.com/morluto/rea/issues/16127)) ([06f5729](https://github.com/morluto/rea/commit/06f57297c4b8a5e2179dac9142ea5eccd6ac327e))
 * **pe:** reuse load-config evidence range projection ([#15692](https://github.com/morluto/rea/issues/15692)) ([017c2de](https://github.com/morluto/rea/commit/017c2de642e10307120f6718055b9937a2e71d31))
 * **playwright-trace:** share indexed row selection ([#16060](https://github.com/morluto/rea/issues/16060)) ([54a73a3](https://github.com/morluto/rea/commit/54a73a3840cd17166f5dc7dd0579c69aead7396b))
 * **playwright:** share single-field trace selection ([#15787](https://github.com/morluto/rea/issues/15787)) ([fc30dd7](https://github.com/morluto/rea/commit/fc30dd702924b857b4af031731c4889930ae6efa))
