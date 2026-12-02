@@ -115,6 +115,49 @@ it("cancels a many-frame compressed DWARF section", async () => {
   }
 });
 
+it("cancels between batches while framing an uncompressed DWARF section", async () => {
+  const { info, abbrev } = namedUnit({ name: "main.c" });
+  const total = 16_385;
+  const root = await createTestTempDirectory("rea-dwarf-framing-cancel-");
+  const path = join(root, "image");
+  await writeFile(
+    path,
+    elfDebugImage({
+      info: Buffer.concat(Array.from({ length: total }, () => info)),
+      abbrev,
+    }),
+  );
+  const reason = new Error("stop DWARF framing");
+  const controller = new AbortController();
+  const yieldImpl = scheduler.yield.bind(scheduler);
+  const spy = vi.spyOn(scheduler, "yield").mockImplementationOnce(async () => {
+    await yieldImpl();
+    controller.abort(reason);
+  });
+  const provider = new DwarfUnitsProvider();
+  const input = inspectDwarfUnitsInputSchema.parse({ path, limit: 1 });
+  try {
+    const result = await provider.inspect(input, { signal: controller.signal });
+    expect(result).toMatchObject({
+      ok: false,
+      error: {
+        _tag: "AnalysisCancelledError",
+        operation: "inspect_dwarf_units",
+      },
+    });
+    if (!result.ok) expect(result.error.cause).toBe(reason);
+    expect(spy).toHaveBeenCalledTimes(1);
+    spy.mockRestore();
+    expect(await provider.inspect(input)).toMatchObject({
+      ok: true,
+      value: { total_units: total },
+    });
+  } finally {
+    spy.mockRestore();
+    await provider.close();
+  }
+});
+
 it("reads a little-endian ELF unit and refuses architecture on a thin file", async () => {
   const named = namedUnit({ name: "main.c", dwoName: "main.dwo" });
   const image = elfDebugImage(named);
