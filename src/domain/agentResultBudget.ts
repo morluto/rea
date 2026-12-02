@@ -218,6 +218,7 @@ export const agentBudgetDeliverySchema = z.strictObject({
       operation: z.literal("inspect_analysis_view"),
       arguments: z.strictObject({
         source: z.record(z.string(), z.string()),
+        retain_page: z.literal(false).optional(),
         view: z.strictObject({
           kind: z.literal("evidence-json"),
           offset: z.literal(0),
@@ -325,6 +326,9 @@ export const agentBudgetDelivery = (input: {
             arguments: {
               source,
               view: { kind: "evidence-json" as const, offset: 0 as const },
+              ...(source.kind === "retained-evidence"
+                ? { retain_page: false as const }
+                : {}),
             },
           },
         }),

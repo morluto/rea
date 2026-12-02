@@ -34,6 +34,7 @@ const pagingCall = (evidenceId: string) => ({
   arguments: {
     source: { kind: "retained-evidence", evidence_id: evidenceId },
     view: { kind: "evidence-json", offset: 0 },
+    retain_page: false,
   },
 });
 

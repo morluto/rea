@@ -1,3 +1,4 @@
+import { agentBudgetDelivery } from "../../../src/domain/agentResultBudget.js";
 import {
   canonicalInputSchema,
   canonicalOutputSchema,
@@ -425,10 +426,28 @@ it("reads all JSON pages from retained Evidence without spending investigation s
     "resource_constraint",
   );
 
+  const recovery = agentBudgetDelivery({
+    operation: parent.operation,
+    evidenceId: parent.evidence_id,
+    completeBytes: 512 * 1024,
+    budget: { bytes: 128 * 1024, source: "runtime" },
+    recovery: { kind: "session" },
+  }).next;
+  if (recovery === undefined) throw new Error("Expected a recovery call");
+  expect(recovery.arguments.retain_page).toBe(false);
+
   let offset: number | null = 0;
   const chunks: string[] = [];
   do {
-    const { evidence, view } = page(await read(offset, false));
+    const { evidence, view } = page(
+      await client.callTool({
+        name: recovery.operation,
+        arguments: {
+          ...recovery.arguments,
+          view: { ...recovery.arguments.view, offset },
+        },
+      }),
+    );
     if (offset === 0)
       expect(evidence.evidence_id).toBe(saved.evidence.evidence_id);
     else expect(session.evidenceById(evidence.evidence_id)).toBeUndefined();
