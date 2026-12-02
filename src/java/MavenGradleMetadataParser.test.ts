@@ -72,6 +72,92 @@ const expectFailure = (
   throw new Error(`Expected metadata to be ${kind}`);
 };
 
+const parseBytes = (bytes: Uint8Array, path = "/artifacts/pom.xml") => {
+  const report = parseMavenGradleMetadata(bytes, {
+    path,
+    sha256: createHash("sha256").update(bytes).digest("hex"),
+    bytes: bytes.length,
+  });
+  return mavenGradleMetadataSchema.parse(report);
+};
+
+const expectDetail = (
+  bytes: Uint8Array,
+  kind: "malformed" | "unsupported",
+  detail: RegExp,
+) => {
+  try {
+    parseBytes(bytes);
+  } catch (cause) {
+    if (!(cause instanceof ParseFailureError)) throw cause;
+    expect(cause.failure.kind).toBe(kind);
+    expect(cause.failure.detail).toMatch(detail);
+    return cause;
+  }
+  throw new Error(`Expected metadata to be ${kind}`);
+};
+
+/** Maven's MNG-2254 Latin-1 sample, bytes C4 D6 DC E4 F6 FC DF. */
+const LATIN1_SAMPLE = "ÄÖÜäöüß";
+/** The non-ASCII text in Maven's UTF-8 twin of that fixture. */
+const UTF8_SAMPLE = "ßıΣЯא€";
+
+const projectBody = (chars: string, artifactId: string): string =>
+  `  <groupId>org.apache.maven.its.mng2254</groupId>
+  <artifactId>${artifactId}</artifactId>
+  <version>0.1-SNAPSHOT</version>
+  <properties><chars>${chars}</chars></properties>`;
+
+const declaredPom = (
+  encoding: string,
+  body: string,
+  codec: "utf8" | "latin1",
+): Buffer =>
+  Buffer.from(
+    `<?xml version="1.0" encoding="${encoding}"?>\n<project>\n${body}\n</project>\n`,
+    codec,
+  );
+
+const withByte = (encoding: string, byte: number): Buffer =>
+  Buffer.concat([
+    Buffer.from(
+      `<?xml version="1.0" encoding="${encoding}"?>\n<project>\n  <artifactId>demo</artifactId>\n  <properties><chars>`,
+    ),
+    Buffer.from([byte]),
+    Buffer.from("</chars></properties>\n</project>\n"),
+  ]);
+
+const utf16Pom = (xml: string, endian: "le" | "be", bom: boolean): Buffer => {
+  const little = Buffer.from(xml, "utf16le");
+  const encoded =
+    endian === "le"
+      ? little
+      : Buffer.from(little.map((byte, index) => little[index ^ 1]!));
+  if (!bom) return encoded;
+  return Buffer.concat([
+    Buffer.from(endian === "le" ? [0xff, 0xfe] : [0xfe, 0xff]),
+    encoded,
+  ]);
+};
+
+const expectCoordinates = (
+  bytes: Uint8Array,
+  artifactId: string,
+  chars: string,
+) => {
+  const report = parseBytes(bytes);
+  expect(report.format).toBe("maven-pom");
+  expect(report.coordinates).toEqual({
+    group_id: "org.apache.maven.its.mng2254",
+    artifact_id: artifactId,
+    version: "0.1-SNAPSHOT",
+    packaging: null,
+  });
+  expect(report.properties).toEqual([
+    { name: "chars", value: chars, value_credentials_redacted: false },
+  ]);
+};
+
 it("classifies a Maven qualifier with parentheses as a literal version", () => {
   const report = parse(`
     <project><modelVersion>4.0.0</modelVersion>
@@ -1187,4 +1273,151 @@ it("reports XML element depth from the provider instead of an I/O failure", asyn
   } finally {
     await provider.close();
   }
+});
+
+it.each(["ISO-8859-1", "latin1"])(
+  "reads a POM declared as %s, including Maven's Latin-1 sample",
+  (encoding) => {
+    expectCoordinates(
+      declaredPom(encoding, projectBody(LATIN1_SAMPLE, "latin-1"), "latin1"),
+      "latin-1",
+      LATIN1_SAMPLE,
+    );
+  },
+);
+
+it("reads a single-quoted ISO-8859-1 declaration", () => {
+  const bytes = Buffer.from(
+    `<?xml version='1.0' encoding='ISO-8859-1'?>\n<project>\n${projectBody(LATIN1_SAMPLE, "latin-1")}\n</project>\n`,
+    "latin1",
+  );
+  expectCoordinates(bytes, "latin-1", LATIN1_SAMPLE);
+});
+
+it("keeps an ISO-8859-1 byte in 0x80-0x9F as that code point", () => {
+  expect(parseBytes(withByte("ISO-8859-1", 0x80)).properties).toEqual([
+    { name: "chars", value: "\u0080", value_credentials_redacted: false },
+  ]);
+});
+
+it("reads a windows-1252 POM byte 0x80 as the euro sign", () => {
+  expect(parseBytes(withByte("windows-1252", 0x80)).properties).toEqual([
+    { name: "chars", value: "€", value_credentials_redacted: false },
+  ]);
+});
+
+it("reads Maven's UTF-8 sample when the POM declares UTF-8", () => {
+  expectCoordinates(
+    declaredPom("UTF-8", projectBody(UTF8_SAMPLE, "utf-8"), "utf8"),
+    "utf-8",
+    UTF8_SAMPLE,
+  );
+});
+
+it("reads Maven's UTF-8 sample when the POM declares no encoding", () => {
+  const bytes = Buffer.from(
+    `<project>\n${projectBody(UTF8_SAMPLE, "utf-8")}\n</project>\n`,
+    "utf8",
+  );
+  expectCoordinates(bytes, "utf-8", UTF8_SAMPLE);
+});
+
+it("reads a UTF-8 POM that begins with a byte order mark", () => {
+  const body = Buffer.from(
+    `<?xml version="1.0" encoding="UTF-8"?>\n<project>\n${projectBody("demo", "utf-8")}\n</project>\n`,
+  );
+  const bytes = Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), body]);
+  expectCoordinates(bytes, "utf-8", "demo");
+});
+
+it.each(["le", "be"] as const)(
+  "reads a BOM-marked UTF-16%s POM declared as UTF-16",
+  (endian) => {
+    const xml = `<?xml version="1.0" encoding="UTF-16"?>\n<project>\n${projectBody("Ä", "utf-16")}\n</project>\n`;
+    expectCoordinates(utf16Pom(xml, endian, true), "utf-16", "Ä");
+  },
+);
+
+it("reads a BOM-marked UTF-16 POM that does not declare an encoding", () => {
+  const xml = `<project>\n${projectBody("Ä", "utf-16")}\n</project>\n`;
+  expectCoordinates(utf16Pom(xml, "le", true), "utf-16", "Ä");
+});
+
+it.each(["le", "be"] as const)(
+  "reads a UTF-16%s POM from the <?xml byte pattern when it declares UTF-16",
+  (endian) => {
+    const xml = `<?xml version="1.0" encoding="UTF-16"?>\n<project>\n${projectBody("Ä", "utf-16")}\n</project>\n`;
+    expectCoordinates(utf16Pom(xml, endian, false), "utf-16", "Ä");
+  },
+);
+
+it("rejects a UTF-8 byte order mark that contradicts the declared encoding", () => {
+  const latin1 = declaredPom(
+    "ISO-8859-1",
+    projectBody(LATIN1_SAMPLE, "latin-1"),
+    "latin1",
+  );
+  expectDetail(
+    Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), latin1]),
+    "malformed",
+    /encoding declaration ISO-8859-1 disagrees with its bytes/u,
+  );
+});
+
+it("rejects a single-byte POM that declares UTF-16", () => {
+  expectDetail(
+    declaredPom("UTF-16", projectBody("x", "demo"), "utf8"),
+    "malformed",
+    /encoding declaration UTF-16 disagrees with its bytes/u,
+  );
+});
+
+it("rejects a UTF-16 BOM whose declaration names UTF-8", () => {
+  const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<project>\n${projectBody("x", "demo")}\n</project>\n`;
+  expectDetail(
+    utf16Pom(xml, "le", true),
+    "malformed",
+    /encoding declaration UTF-8 disagrees with its bytes/u,
+  );
+});
+
+it("names the declared encoding when the POM bytes are illegal in it", () => {
+  expectDetail(
+    withByte("Shift_JIS", 0x80),
+    "malformed",
+    /^Selected file is not valid Shift_JIS\.$/u,
+  );
+});
+
+it("refuses a POM encoding this reader cannot decode", () => {
+  const failure = expectDetail(
+    declaredPom("CP1047", projectBody("x", "demo"), "utf8"),
+    "unsupported",
+    /declares XML encoding CP1047, which this reader cannot decode/u,
+  );
+  expect(failure.failure).toMatchObject({ undecodedContent: true });
+});
+
+it("still requires UTF-8 when a POM does not name an encoding", () => {
+  const bytes = Buffer.from(
+    `<project>\n${projectBody(LATIN1_SAMPLE, "latin-1")}\n</project>\n`,
+    "latin1",
+  );
+  expectDetail(bytes, "malformed", /^Selected file is not valid UTF-8\.$/u);
+});
+
+it("still requires UTF-8 for Gradle module metadata", () => {
+  const bytes = Buffer.concat([
+    Buffer.from('{"formatVersion":"1.1"}'),
+    Buffer.from([0xc4]),
+  ]);
+  expectDetail(bytes, "malformed", /^Selected file is not valid UTF-8\.$/u);
+});
+
+it("still requires UTF-8 when a POM declares UTF-8", () => {
+  expectDetail(
+    withByte("UTF-8", 0xff),
+    "malformed",
+    /^Selected file is not valid UTF-8\.$/u,
+  );
 });

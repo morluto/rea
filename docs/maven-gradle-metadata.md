@@ -44,8 +44,13 @@ selected default remains recorded.
 `coordinates` holds `group_id`, `artifact_id`, `version`, and `packaging` as
 spelled. Missing project coordinates stay `null`. A `${property}` spelling is
 kept as written and listed in `unresolved`; this reader does not interpolate
-properties or inherit parent or BOM values. POM text goes through XML
-end-of-line handling, as Maven's reader applies it: CRLF and lone CR read as LF.
+properties or inherit parent or BOM values. POM bytes are decoded with the
+encoding named by the XML declaration, or as UTF-8 when that declaration is
+absent. ISO-8859-1 is Latin-1: each byte is that Unicode code point. UTF-16
+follows a byte order mark, or the `<?xml` byte pattern when the declaration
+names UTF-16. Gradle module metadata stays UTF-8. The decoded POM text goes
+through XML end-of-line handling, as Maven's reader applies it: CRLF and lone
+CR read as LF.
 POM coordinates, `modelVersion`, parent fields, dependency fields, and
 property values use Maven's trimming rules, retaining non-ASCII characters at
 their edges. Coordinate, `modelVersion`, parent, dependency and property values
@@ -108,10 +113,13 @@ unknowns, not guesses.
 
 The selected file is limited to 1 MiB by default (16 MiB maximum). Exceeding
 the budget fails without partial success. Malformed XML or JSON is also
-`unsupported_target`, with `details.failure_kind` set to `malformed`. A
-well-formed document that is not a Maven project or Gradle module metadata file
-is `unsupported_target` with `details.failure_kind` set to `unsupported`. Document type declarations are
-unsupported. External entities are not resolved.
+`unsupported_target`, with `details.failure_kind` set to `malformed`. A POM
+encoding this reader cannot decode is `unsupported`. Bytes that are illegal in
+the named encoding, and a declaration that disagrees with those bytes, are
+`malformed`. A well-formed document that is not a Maven project or Gradle
+module metadata file is `unsupported_target` with `details.failure_kind` set
+to `unsupported`. Document type declarations are unsupported. External
+entities are not resolved.
 
 A POM is counted as a stream before its document tree is built. Report
 expansion is bounded by `report_limits` fields (CLI `--report-limits` JSON),

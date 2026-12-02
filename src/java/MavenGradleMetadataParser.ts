@@ -29,6 +29,7 @@ import {
   MAVEN_GRADLE_METADATA_FORMAT,
   metadataReportLimit,
 } from "./MavenGradleMetadata.errors.js";
+import { decodeMavenPomXml } from "./MavenPomXmlText.js";
 
 const BASE_LIMITATIONS = [
   "This workflow reads a Maven POM or Gradle module-metadata document without running Maven or Gradle, resolving a dependency tree, or contacting a repository.",
@@ -735,14 +736,21 @@ export const parseMavenGradleMetadata = (
       MAVEN_GRADLE_METADATA_FORMAT,
       "Selected file is empty.",
     );
+  // A POM names its encoding in the XML declaration. Gradle module metadata
+  // has no such declaration and stays on the strict UTF-8 reader.
+  const pom = decodeMavenPomXml(bytes);
   let source: string;
-  try {
-    source = decodeStrictUtf8(bytes, "strip-signature");
-  } catch {
-    throw malformedInput(
-      MAVEN_GRADLE_METADATA_FORMAT,
-      "Selected file is not valid UTF-8.",
-    );
+  if (pom !== null) source = pom;
+  else {
+    try {
+      source = decodeStrictUtf8(bytes, "strip-signature");
+    } catch (cause) {
+      throw malformedInput(
+        MAVEN_GRADLE_METADATA_FORMAT,
+        "Selected file is not valid UTF-8.",
+        { cause },
+      );
+    }
   }
   const trimmed = source.trimStart();
   if (trimmed.startsWith("{") || trimmed.startsWith("["))
