@@ -823,6 +823,36 @@ it("summarizes retained Debian package facts without reopening the archive", asy
   });
 });
 
+it("summarizes a saved report that lists the triggers file as a maintainer script", async () => {
+  const report = await parse(debPackageFixture());
+  if (report.control === null) throw new Error("Fixture has no control facts");
+  const saved = {
+    ...report,
+    control: {
+      ...report.control,
+      maintainer_scripts: [
+        ...report.control.maintainer_scripts,
+        { name: "triggers", interpreter: null, bytes: 26 },
+      ],
+    },
+  };
+  const projected = projectDebPackageView(
+    {
+      evidenceId: `ev_${"c".repeat(64)}`,
+      operation: "inspect_deb_package",
+      predicateType: "rea.deb-package",
+      normalizedResult: saved,
+      limitations: saved.limitations,
+    },
+    { kind: "summary" },
+  );
+  if (!projected.ok) throw projected.error;
+  expect(projected.value.summary).toMatchObject({
+    package: "hello",
+    maintainer_script_count: 6,
+  });
+});
+
 it("keeps an unreadable dependency alternative as an issue and reports partial coverage", async () => {
   const report = await parse(
     debPackageFixture({
