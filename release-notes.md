@@ -527,6 +527,7 @@
 * **mcp:** judge every site in the generated parity and first-contact sweeps ([#15499](https://github.com/morluto/rea/issues/15499)) ([419724e](https://github.com/morluto/rea/commit/419724e345de3422b8566f0badfbea1277bf092c))
 * **mcp:** model target lifecycle sequences and scan Evidence for planted credentials ([#15382](https://github.com/morluto/rea/issues/15382)) ([02aa23a](https://github.com/morluto/rea/commit/02aa23afbc5dbaca27c8e413c1c6f5003600c64c))
 * **mcp:** remove stale first-contact exceptions ([#15482](https://github.com/morluto/rea/issues/15482)) ([4fbb76d](https://github.com/morluto/rea/commit/4fbb76ddaf3a4dc5d6306bbcc1a8ad7ae1aa87f8))
+* **mcp:** reuse sensitive-count capture fixtures ([#15868](https://github.com/morluto/rea/issues/15868)) ([7cfbdb0](https://github.com/morluto/rea/commit/7cfbdb058b74910fda9206017e50f56b36ed53a5))
 * **mcp:** share global registration client fixtures ([#15690](https://github.com/morluto/rea/issues/15690)) ([89fbd96](https://github.com/morluto/rea/commit/89fbd96bb90fa15a9129aaba31696796c1512fc0))
 * **mcp:** share listed tool calls across view suites ([#15149](https://github.com/morluto/rea/issues/15149)) ([e72779b](https://github.com/morluto/rea/commit/e72779bb268a75445a3569717ef5a201d2082614))
 * **mcp:** share server result readers ([#15174](https://github.com/morluto/rea/issues/15174)) ([0460fb7](https://github.com/morluto/rea/commit/0460fb757a990d30233524a6dbce4d9fb1b17fea))
