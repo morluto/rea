@@ -249,6 +249,38 @@ describe("evidence bundle audit leak rules", () => {
     );
   });
 
+  it("does not flag ordinary nested browser headers", () => {
+    const bundle = createEvidenceBundle([
+      record({
+        headers: [
+          {
+            name: "Content-Type",
+            value: { source: "literal", value: "application/json" },
+          },
+        ],
+      }),
+    ]);
+    expect(auditEvidenceBundle(bundle).findings).toEqual([]);
+  });
+
+  it("does not flag a nested header already saved as a redaction marker", () => {
+    const bundle = createEvidenceBundle([
+      record({
+        headers: [
+          {
+            name: "Authorization",
+            value: {
+              source: "literal",
+              value: "[REDACTED:literal:step-1.authorization]",
+            },
+            prefix: "Bearer ",
+          },
+        ],
+      }),
+    ]);
+    expect(auditEvidenceBundle(bundle).findings).toEqual([]);
+  });
+
   it("audits subject paths and caller parameters, not just results", () => {
     const withSubject = createEvidence(
       {

@@ -1,4 +1,5 @@
 import { isRecord } from "../kernel/isRecord.js";
+import { isTransportCredentialHeader } from "./explicitSensitiveValues.js";
 import { sha256Hex } from "../kernel/sha256Hex.js";
 import { z } from "zod";
 
@@ -139,13 +140,6 @@ const FINGERPRINT_OMITTING_RULES = new Set([
 ]);
 
 /** Credential-bearing header names whose retained values are failures. */
-const CREDENTIAL_HEADER_NAMES = new Set([
-  "authorization",
-  "proxy-authorization",
-  "cookie",
-  "set-cookie",
-]);
-
 /**
  * Home-directory prefixes that identify leaked absolute local paths.
  * The account segment accepts any run of non-separator characters so that
@@ -383,6 +377,10 @@ const spansOverlap = (
 ): boolean =>
   otherSpans.some((other) => span.start < other.end && other.start < span.end);
 
+// A nested browser header (`{ name, value: { source, value }, prefix }`) stores
+// the secret in the inner `value` string, so the header object is the
+// grandparent of that string. Only transport-credential headers count: an
+// ordinary header such as Content-Type is evidence, not a credential.
 const isCredentialHeaderValue = (
   key: string | undefined,
   parent: unknown,
@@ -393,11 +391,23 @@ const isCredentialHeaderValue = (
     isRecord(parent) &&
     "name" in parent &&
     typeof parent.name === "string" &&
-    CREDENTIAL_HEADER_NAMES.has(parent.name.toLowerCase())
+    isTransportCredentialHeader(parent.name)
   )
     return true;
-  return requestHeaderSchema.safeParse(grandparent).success;
+  return (
+    isRecord(grandparent) &&
+    requestHeaderSchema.safeParse(grandparent).success &&
+    "name" in grandparent &&
+    typeof grandparent.name === "string" &&
+    isTransportCredentialHeader(grandparent.name)
+  );
 };
+
+// Browser scenarios replace a literal credential with `[REDACTED:<id>]`
+// before it reaches Evidence; the marker names the redaction and holds no
+// secret, so the audit must not report it.
+const isRedactionMarker = (text: string): boolean =>
+  /^\[REDACTED:[^\]]+\]$/u.test(text.trim());
 
 /** Audit one Evidence record and return unsorted finding candidates. */
 const auditRecord = (
@@ -448,7 +458,8 @@ const auditRecord = (
       // and flagging it would re-report headers that were already redacted to
       // a null value.
       if (isCredentialHeaderValue(key, parent, grandparent)) {
-        pushMatch("failure", "credential-header-value", pointer, text);
+        if (!isRedactionMarker(text))
+          pushMatch("failure", "credential-header-value", pointer, text);
         return;
       }
       for (const { rule, pattern } of CREDENTIAL_PATTERNS) {
