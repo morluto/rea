@@ -20,6 +20,7 @@ import {
 import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
 import type { ArtifactTraversalOmissionKind } from "../domain/artifactGraph.js";
 import {
+  artifactReadCancelledBy,
   assertArtifactReadActive,
   ArtifactReaderFailure,
   copyArtifactEntry,
@@ -38,6 +39,7 @@ import { readArtifactFileBytes } from "./ArtifactFileRange.js";
 import {
   ArtifactStreamLifecycle,
   checkedArtifactMemberStream,
+  decodedArtifactMemberSource,
   ownArtifactStream,
 } from "./OwnedArtifactStream.js";
 
@@ -156,21 +158,36 @@ export class SquashfsImageArtifactReader implements ArtifactReader {
             throw cancellationFailure(streamSignal.reason);
         },
       );
-      const source = Readable.from(
+      // A paused stream is idle between chunks, so cancellation destroys it
+      // there; a pending read or decode reports its own outcome.
+      const source = decodedArtifactMemberSource(lifecycle, (onStateChange) =>
         (async function* () {
           try {
-            for await (const chunk of chunks) {
+            for (;;) {
+              onStateChange("pending");
+              let step: IteratorResult<Buffer>;
+              try {
+                if (streamSignal.aborted)
+                  throw cancellationFailure(streamSignal.reason);
+                step = await chunks.next();
+                onStateChange("idle");
+              } catch (cause) {
+                onStateChange("failed");
+                if (cause instanceof ParseFailureError)
+                  throw parseFailure(cause as SquashfsParseError);
+                if (artifactReadCancelledBy(cause, streamSignal))
+                  throw cancellationFailure(streamSignal.reason);
+                throw cause;
+              }
+              if (step.done === true) return;
               if (streamSignal.aborted)
                 throw cancellationFailure(streamSignal.reason);
-              yield chunk;
+              yield step.value;
             }
-          } catch (cause) {
-            if (cause instanceof ParseFailureError)
-              throw parseFailure(cause as SquashfsParseError);
-            throw cause;
+          } finally {
+            await chunks.return(undefined);
           }
         })(),
-        { objectMode: false },
       );
       const output = checkedArtifactMemberStream(
         stored,
@@ -311,8 +328,18 @@ const entryFor = (inode: SquashfsEntry): SquashfsArtifactEntry => {
     byteOffset: null,
     declaredIntegrity: null,
     unpacked: false,
-    limitations: [],
-    adapterKey: `squashfs:inode:${String(inode.inode)}:${inode.path}`,
+    limitations:
+      inode.storedPathHex === null
+        ? []
+        : [
+            `SquashFS path is not UTF-8; names that are not UTF-8 are shown as Latin-1; stored path bytes (hex): ${inode.storedPathHex}.`,
+          ],
+    // Keyed by the stored bytes, so names that share a display spelling stay
+    // distinct.
+    adapterKey:
+      inode.storedPathHex === null
+        ? `squashfs:inode:${String(inode.inode)}:path:${inode.path}`
+        : `squashfs:inode:${String(inode.inode)}:bytes:${inode.storedPathHex}`,
     formatMetadata: {
       kind: "squashfs-entry",
       inode: inode.inode,

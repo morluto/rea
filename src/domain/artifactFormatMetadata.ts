@@ -59,6 +59,7 @@ import {
   uImageEntryMetadataSchema,
   uImageMetadataSchema,
 } from "./formatMetadata/firmwareMetadata.js";
+import { squashfsBasicInodeType } from "./firmware/squashfsImage.js";
 import {
   androidBootImageEntryMetadataSchema,
   androidBootImageMetadataSchema,
@@ -431,10 +432,14 @@ const declarationsByKind: {
     notCompared:
       "Its superblock facts and counts come from the image's own bytes, which content comparison covers.",
   },
-  /** How the image declares a member, independent of where its blocks sit. */
+  /**
+   * How the image declares a member, independent of where its blocks sit.
+   * Basic and extended inode layouts (1-7 and 8-14) are storage choices, so
+   * only the basic type is compared; the raw type stays in the metadata.
+   */
   "squashfs-entry": {
     declaration: (metadata) => ({
-      inode_type: metadata.inode_type,
+      basic_inode_type: squashfsBasicInodeType(metadata.inode_type),
       mode: metadata.mode,
       uid: metadata.uid,
       gid: metadata.gid,

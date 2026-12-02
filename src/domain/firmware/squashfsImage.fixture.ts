@@ -47,7 +47,8 @@ export interface SquashfsFixtureDirectory {
 
 export interface SquashfsFixtureFile {
   readonly kind: "file";
-  readonly name: string;
+  /** Stored name bytes; a string is written as UTF-8. */
+  readonly name: string | Buffer;
   readonly data: Buffer;
   readonly mode?: number;
   /** Store the tail in a fragment block. Defaults to true. */
@@ -137,9 +138,14 @@ export const encodeLz4Block = (src: Buffer): Buffer => {
   return Buffer.from(out);
 };
 
+const nameBytes = (name: string | Buffer): Buffer =>
+  typeof name === "string" ? Buffer.from(name, "utf8") : name;
+
 /** Metadata stream: 8 KiB blocks, each behind a 16-bit size header. */
 class MetadataWriter {
   readonly #blocks: Buffer[] = [];
+  /** Stream offset of each block's size header. */
+  readonly #starts: number[] = [];
   #written = 0;
   #pending: Buffer[] = [];
   #pendingBytes = 0;
@@ -168,13 +174,7 @@ class MetadataWriter {
   /** Block start offsets relative to the stream, after the final flush. */
   finish(): { readonly bytes: Buffer; readonly starts: readonly number[] } {
     if (this.#pendingBytes > 0) this.#flush();
-    const starts: number[] = [];
-    let at = 0;
-    for (const block of this.#blocks) {
-      starts.push(at);
-      at += block.length;
-    }
-    return { bytes: Buffer.concat(this.#blocks), starts };
+    return { bytes: Buffer.concat(this.#blocks), starts: [...this.#starts] };
   }
 
   #flush(): void {
@@ -187,6 +187,7 @@ class MetadataWriter {
         ? packed.length
         : raw.length | UNCOMPRESSED_METADATA,
     );
+    this.#starts.push(this.#written);
     this.#blocks.push(header, stored);
     this.#written += 2 + stored.length;
     this.#pending = [];
@@ -429,14 +430,14 @@ export const buildSquashfsImage = (
     parent: number,
   ): Written => {
     const sorted = [...node.children].sort((left, right) =>
-      Buffer.compare(Buffer.from(left.name), Buffer.from(right.name)),
+      Buffer.compare(nameBytes(left.name), nameBytes(right.name)),
     );
     // Subdirectories need this directory's number as their parent, so it is
     // reserved before them; mksquashfs numbers the same way.
     inodeCount += 1;
     const self = inodeCount;
     const rows = sorted.map((child) => ({
-      name: Buffer.from(child.name, "utf8"),
+      name: nameBytes(child.name),
       written:
         child.kind === "directory"
           ? writeDirectory(child, self)

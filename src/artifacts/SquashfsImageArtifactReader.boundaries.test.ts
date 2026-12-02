@@ -1,9 +1,14 @@
+import { once } from "node:events";
+import { finished } from "node:stream/promises";
 import { buffer } from "node:stream/consumers";
 
 import { describe, expect, it } from "vitest";
 
 import { createTestTempFile } from "../../tests/fixtures/temporaryDirectory.js";
-import type { ArtifactEntry } from "../resources/index.js";
+import {
+  ArtifactReaderFailure,
+  type ArtifactEntry,
+} from "../resources/index.js";
 import {
   buildSquashfsImage,
   sampleSquashfsTree,
@@ -200,4 +205,73 @@ describe("SquashFS image boundaries", () => {
       },
     });
   });
+
+  it("keeps two names that share a Latin-1 spelling as separate entries", async () => {
+    const { entries, contents } = await read(
+      buildSquashfsImage([
+        { kind: "file", name: Buffer.from([0xff]), data: Buffer.from("latin") },
+        {
+          kind: "file",
+          name: Buffer.from([0xc3, 0xbf]),
+          data: Buffer.from("utf"),
+        },
+      ]),
+    );
+    const named = entries.filter((entry) => entry.path === "\u00ff");
+    expect(named).toHaveLength(2);
+    expect(new Set(named.map((entry) => entry.adapterKey)).size).toBe(2);
+    expect(named.map((entry) => entry.limitations)).toEqual(
+      expect.arrayContaining([
+        [],
+        [expect.stringContaining("stored path bytes (hex): ff.")],
+      ]),
+    );
+    expect(contents.size).toBe(1);
+  });
 });
+
+it.for([{ action: "close" as const }, { action: "abort" as const }])(
+  "retires a paused file read on $action",
+  async ({ action }) => {
+    // Several blocks of varied bytes, more than the stream buffers hold.
+    const data = Buffer.alloc(512 * 1024);
+    for (let index = 0; index < data.length; index += 1)
+      data[index] = (index * 7919) % 251;
+    const reader = new SquashfsImageArtifactReader(
+      await createTestTempFile(
+        "rea-squashfs-boundary-",
+        "rootfs.sqfs",
+        buildSquashfsImage([{ kind: "file", name: "big", data }]),
+      ),
+    );
+    let closed = false;
+    try {
+      let big: ArtifactEntry | undefined;
+      for await (const entry of reader.entries())
+        if (entry.path === "big") big = entry;
+      const controller = new AbortController();
+      const stream = await reader.open(big!, controller.signal);
+      const settled = finished(stream).catch((cause: unknown) => cause);
+      await once(stream, "readable");
+      expect(stream.readableLength).toBeGreaterThan(0);
+      if (action === "close") {
+        await reader.close();
+        closed = true;
+        const failure = await settled;
+        expect(failure).toBeInstanceOf(ArtifactReaderFailure);
+        expect(failure).toMatchObject({ reason: "unavailable" });
+      } else {
+        const reason = new Error("caller stopped reading");
+        controller.abort(reason);
+        const failure = await settled;
+        expect(failure).toBeInstanceOf(ArtifactReaderFailure);
+        expect(failure).toMatchObject({ reason: "cancelled", cause: reason });
+        await reader.close();
+        closed = true;
+      }
+      expect(stream.destroyed).toBe(true);
+    } finally {
+      if (!closed) await reader.close();
+    }
+  },
+);

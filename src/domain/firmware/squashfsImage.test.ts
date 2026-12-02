@@ -13,6 +13,7 @@ import {
   SQUASHFS_MAX_INODES,
   SQUASHFS_METADATA_BYTES_LIMIT,
   SQUASHFS_PATH_BYTES_LIMIT,
+  SQUASHFS_SYMLINK_TARGET_BYTES_LIMIT,
   type SquashfsImage,
   type SquashfsParseError,
   type SquashfsParseOptions,
@@ -235,6 +236,70 @@ it("keeps symlink targets that are not UTF-8 as bytes", async () => {
   expect(parsed.entries[0]!.symlink?.toString("hex")).toBe("ff2f61");
 });
 
+it("keeps names that are not UTF-8 distinct by their stored bytes", async () => {
+  // 0xff alone is Latin-1 "ÿ", the same text as the UTF-8 name c3 bf.
+  const parsed = await image(
+    buildSquashfsImage([
+      { kind: "file", name: Buffer.from([0xff]), data: Buffer.from("latin") },
+      {
+        kind: "file",
+        name: Buffer.from([0xc3, 0xbf]),
+        data: Buffer.from("utf"),
+      },
+      {
+        kind: "directory",
+        name: "d",
+        children: [
+          { kind: "file", name: Buffer.from([0xff]), data: Buffer.from("x") },
+        ],
+      },
+    ]),
+  );
+  expect(
+    parsed.entries.map(({ path, storedPathHex }) => [path, storedPathHex]),
+  ).toEqual(
+    expect.arrayContaining([
+      ["\u00ff", "ff"],
+      ["\u00ff", null],
+      ["d/\u00ff", "642fff"],
+    ]),
+  );
+  expect(parsed.entries).toHaveLength(4);
+});
+
+it("refuses a repeated stored name that is not UTF-8", async () => {
+  const name = Buffer.from([0xfe]);
+  expect(
+    await failure(
+      buildSquashfsImage([
+        { kind: "file", name, data: Buffer.from("a") },
+        { kind: "file", name, data: Buffer.from("b") },
+      ]),
+    ),
+  ).toMatchObject({
+    kind: "malformed",
+    message: expect.stringContaining("duplicate directory entry"),
+  });
+});
+
+it("reads a fragment table that spans two metadata blocks", async () => {
+  // 513 tails that each fill most of a 4 KiB fragment block need 513
+  // fragment records, more than one 8 KiB metadata block holds (512).
+  const files = Array.from({ length: 513 }, (_, index) => ({
+    kind: "file" as const,
+    name: `f${String(index).padStart(3, "0")}`,
+    data: Buffer.alloc(3000, index % 251),
+  }));
+  const bytes = buildSquashfsImage(files);
+  const parsed = await image(bytes);
+  expect(parsed.superblock.fragmentCount).toBe(513);
+  expect(
+    (await contents(bytes, parsed, "f512")).equals(
+      Buffer.alloc(3000, 512 % 251),
+    ),
+  ).toBe(true);
+});
+
 it.each([
   ["xz", 4],
   ["lzma", 2],
@@ -424,6 +489,29 @@ describe("refusals", () => {
           name: SQUASHFS_DATA_BLOCK_COUNT_LIMIT,
           maximum: 5,
           required: 6,
+        },
+      },
+    });
+  });
+
+  it("bounds retained symlink targets and their spellings", async () => {
+    const bytes = tree(
+      { kind: "symlink", name: "a", target: "x".repeat(100) },
+      { kind: "symlink", name: "b", target: "y".repeat(100) },
+    );
+    // Each target is charged as read (100) and as projected (400).
+    expect(
+      (await parse(bytes, { limits: { maxSymlinkTargetBytes: 1000 } })).ok,
+    ).toBe(true);
+    expect(
+      await failure(bytes, { limits: { maxSymlinkTargetBytes: 999 } }),
+    ).toMatchObject({
+      kind: "limit",
+      failure: {
+        limit: {
+          name: SQUASHFS_SYMLINK_TARGET_BYTES_LIMIT,
+          maximum: 999,
+          required: 1000,
         },
       },
     });

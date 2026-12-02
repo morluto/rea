@@ -55,8 +55,11 @@ Hard-linked names each appear as their own occurrence with the same content.
 Block devices, character devices, fifos and sockets are reported as
 traversal omissions, so an image that contains them has unknown coverage.
 
-`compare_artifacts` compares a `squashfs-entry` declaration by inode type,
-mode, uid, gid and link count. Block placement is not compared.
+`compare_artifacts` compares a `squashfs-entry` declaration by basic inode
+type, mode, uid, gid and link count. The basic and extended layouts of one
+inode type (for example file types 2 and 9) compare as the same type, since
+the choice is a storage detail; `inode_type` keeps the stored value. Block
+placement is not compared.
 
 ## Validation
 
@@ -65,7 +68,10 @@ Duplicate names in one directory, directory cycles, a directory reached by
 two names, an entry whose inode number or type disagrees with the inode it
 points at, ids outside the id table, and fragment indexes outside the
 fragment table refuse the image as malformed. Names are decoded as UTF-8 and
-fall back to Latin-1 when the bytes are not valid UTF-8.
+fall back to Latin-1 when the bytes are not valid UTF-8. Such an entry keeps
+its stored path bytes as hex in an entry limitation, and names are told apart
+by their stored bytes, so `ff` and `c3 bf` (both `ÿ`) in one directory are two
+entries at the same display path rather than a duplicate.
 
 Every metadata block must declare 1 to 8192 stored bytes and decode to at
 most 8192 bytes. A data block may not declare more stored bytes than the
@@ -77,8 +83,11 @@ short block fails that read as malformed.
 
 Inventory admits at most 1,048,576 inodes, directories nested 256 deep,
 32 MiB of decoded inode, directory, fragment and id metadata, 8,388,608
-data-block entries across all regular files, and 64 MiB of full entry paths
-(UTF-8). A Zstandard
+data-block entries across all regular files, 64 MiB of full entry paths
+(UTF-8, plus the stored-byte hex of paths that are not UTF-8), and 64 MiB of
+symlink targets (each target as read, and four bytes per target byte for the
+text and hex spellings of each name that reaches it). Directory listings are
+read one entry at a time as the walk reaches them. A Zstandard
 block may request at most a 128 MiB decoder window. Each refusal reports the
 named allowance. File bytes are streamed one block at a time when a member is
 opened, not buffered during inventory; a sparse block is produced as zeros.
@@ -93,8 +102,10 @@ directories, data blocks, sparse blocks, fragment tails, files stored without
 fragments, extended file inodes, hard links, symlinks with non-UTF-8 targets,
 device nodes and fifos, an xz superblock, big-endian, older and vendor
 variants, unsafe and duplicate names, a corrupt data block, an invalid block
-size, a truncated image, and inode count, data-block and path-byte totals
-above their allowances.
+size, a truncated image, names that are not UTF-8, a fragment table that
+spans two metadata blocks, cancelling or closing a paused file read, and
+inode count, data-block, path-byte and symlink-target totals above their
+allowances.
 
 An optional real-tool lane
 (`tests/boundary/providers/squashfsImageRealCommand.test.ts`) builds images

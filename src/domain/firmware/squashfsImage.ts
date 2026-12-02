@@ -44,14 +44,26 @@ export const SQUASHFS_MAX_METADATA_BYTES = 32 * 1024 * 1024;
  * so the total is bounded rather than the metadata it came from.
  */
 export const SQUASHFS_MAX_DATA_BLOCKS = 8 * 1024 * 1024;
-/** UTF-8 bytes of every full entry path the inventory retains. */
+/**
+ * UTF-8 bytes of every full entry path the inventory retains, plus the hex
+ * spelling of the stored bytes of each path that is not UTF-8.
+ */
 export const SQUASHFS_MAX_PATH_BYTES = 64 * 1024 * 1024;
+/**
+ * Symlink target bytes retained: each target as read, and for each name that
+ * reaches it, the text and hex spellings the inventory projects (up to four
+ * bytes per stored byte). Distinct inode records can each hold a 64 KiB target
+ * in overlapping metadata the metadata allowance charges only once.
+ */
+export const SQUASHFS_MAX_SYMLINK_TARGET_BYTES = 64 * 1024 * 1024;
 
 export const SQUASHFS_INODE_COUNT_LIMIT = "SquashFS inode count";
 export const SQUASHFS_DIRECTORY_DEPTH_LIMIT = "SquashFS directory depth";
 export const SQUASHFS_METADATA_BYTES_LIMIT = "SquashFS metadata bytes";
 export const SQUASHFS_DATA_BLOCK_COUNT_LIMIT = "SquashFS data block count";
 export const SQUASHFS_PATH_BYTES_LIMIT = "SquashFS path bytes";
+export const SQUASHFS_SYMLINK_TARGET_BYTES_LIMIT =
+  "SquashFS symlink target bytes";
 export const SQUASHFS_ZSTD_WINDOW_LIMIT = "SquashFS zstd window";
 
 export const SQUASHFS_IMAGE_LIMITATIONS = {
@@ -138,7 +150,13 @@ export interface SquashfsFileContent {
 }
 
 export interface SquashfsEntry {
+  /** Display path; a name that is not UTF-8 is spelled as Latin-1. */
   readonly path: string;
+  /**
+   * Hex of the stored path bytes, `/`-joined, when any name on the path is
+   * not UTF-8; otherwise null and `path` is the exact UTF-8 spelling.
+   */
+  readonly storedPathHex: string | null;
   readonly inode: number;
   readonly typeCode: number;
   readonly kind: SquashfsEntryKind;
@@ -211,6 +229,7 @@ export interface SquashfsParseOptions {
     readonly maxDataBlocks?: number;
     readonly maxPathBytes?: number;
     readonly maxMetadataBytes?: number;
+    readonly maxSymlinkTargetBytes?: number;
   };
 }
 
@@ -340,7 +359,8 @@ const le = (bytes: Buffer): BinaryReader =>
 const inodeLocation = (block: number, offset: number): number =>
   block * 0x1_0000 + offset;
 
-const basicInodeType = (typeCode: number): number =>
+/** The basic inode type (1-7) of a basic or extended (8-14) type code. */
+export const squashfsBasicInodeType = (typeCode: number): number =>
   typeCode > 7 ? typeCode - 7 : typeCode;
 
 const compressorName = (id: number): SquashfsCompressorName =>
@@ -397,10 +417,12 @@ interface WalkFrame {
   readonly path: string;
   /** UTF-8 length of `path`. */
   readonly pathBytes: number;
+  /** As `SquashfsEntry.storedPathHex`. */
+  readonly storedPathHex: string | null;
   readonly depth: number;
   readonly inode: number;
-  readonly items: readonly DirectoryItem[];
-  index: number;
+  /** The listing, read one entry at a time so pending rows are not copied. */
+  readonly items: AsyncIterator<DirectoryItem>;
 }
 
 interface MutableEntry extends SquashfsEntry {
@@ -431,6 +453,7 @@ class SquashfsParser {
   readonly #metadata: Budget;
   readonly #dataBlocks: Budget;
   readonly #pathBytes: Budget;
+  readonly #symlinkBytes: Budget;
   readonly #blocks = new Map<number, MetaBlock>();
   #fragments: readonly FragmentRecord[] = [];
   #ids: readonly number[] = [];
@@ -451,6 +474,10 @@ class SquashfsParser {
     );
     this.#pathBytes = new Budget(
       options.limits?.maxPathBytes ?? SQUASHFS_MAX_PATH_BYTES,
+    );
+    this.#symlinkBytes = new Budget(
+      options.limits?.maxSymlinkTargetBytes ??
+        SQUASHFS_MAX_SYMLINK_TARGET_BYTES,
     );
   }
 
@@ -616,6 +643,9 @@ class SquashfsParser {
     if (inodeTable === null || root.directory === null)
       this.#malformed("SquashFS root directory is absent");
     const emitted: MutableEntry[] = [];
+    // Path identities: the UTF-8 path, or `/` and the stored-byte hex for a
+    // path with a name that is not UTF-8. A UTF-8 path never starts with `/`,
+    // so two distinct stored names never share an identity.
     const paths = new Set<string>();
     const rootLocation = inodeLocation(
       superblock.rootInodeBlock,
@@ -631,24 +661,23 @@ class SquashfsParser {
       {
         path: "",
         pathBytes: 0,
+        storedPathHex: null,
         depth: 0,
         inode: root.inode,
-        items: await this.#directory(superblock, root.directory),
-        index: 0,
+        items: this.#directory(superblock, root.directory),
       },
     ];
     while (stack.length > 0) {
       const frame = stack[stack.length - 1];
       if (frame === undefined) break;
-      if (frame.index >= frame.items.length) {
+      const next = await frame.items.next();
+      if (next.done === true) {
         active.delete(frame.inode);
         finished.add(frame.inode);
         stack.pop();
         continue;
       }
-      const item = frame.items[frame.index];
-      frame.index += 1;
-      if (item === undefined) continue;
+      const item = next.value;
       if (emitted.length >= SQUASHFS_MAX_INODES)
         this.#limit(
           SQUASHFS_INODE_COUNT_LIMIT,
@@ -656,22 +685,36 @@ class SquashfsParser {
           emitted.length + 1,
           `SquashFS inode count exceeds the ${String(SQUASHFS_MAX_INODES)} allowance`,
         );
-      const name = this.#name(item.name);
-      // `paths` and the emitted rows share each string; charge it once.
+      const { text: name, utf8 } = this.#name(item.name);
+      const storedPathHex =
+        frame.storedPathHex === null && utf8
+          ? null
+          : `${
+              frame.path.length === 0
+                ? ""
+                : `${
+                    frame.storedPathHex ??
+                    Buffer.from(frame.path, "utf8").toString("hex")
+                  }2f`
+            }${item.name.toString("hex")}`;
+      // `paths` and the emitted rows share a UTF-8 path; charge it once. A
+      // stored-byte hex is kept by the row and, prefixed, by `paths`.
       const pathBytes =
         (frame.pathBytes === 0 ? 0 : frame.pathBytes + 1) +
         Buffer.byteLength(name, "utf8");
-      if (!this.#pathBytes.tryCharge(pathBytes))
+      const retainedPathBytes = pathBytes + 2 * (storedPathHex?.length ?? 0);
+      if (!this.#pathBytes.tryCharge(retainedPathBytes))
         this.#limit(
           SQUASHFS_PATH_BYTES_LIMIT,
           this.#pathBytes.maximum,
-          this.#pathBytes.used + pathBytes,
+          this.#pathBytes.used + retainedPathBytes,
           `SquashFS entry paths exceed the ${String(this.#pathBytes.maximum)}-byte allowance`,
         );
       const path = frame.path.length === 0 ? name : `${frame.path}/${name}`;
-      if (paths.has(path))
+      const identity = storedPathHex === null ? path : `/${storedPathHex}`;
+      if (paths.has(identity))
         this.#malformed(`SquashFS duplicate directory entry ${path}`);
-      paths.add(path);
+      paths.add(identity);
       if (active.has(item.inode))
         this.#malformed(`SquashFS directory cycle at ${path}`);
       // Every name is checked against the record it points at, so a second
@@ -692,7 +735,7 @@ class SquashfsParser {
           `SquashFS directory entry ${path} points at inode ${String(item.inode)} but the inode number is ${String(parsed.inode)}`,
         );
       // Directory entries store the basic type even for an extended inode.
-      if (basicInodeType(parsed.typeCode) !== item.typeCode)
+      if (squashfsBasicInodeType(parsed.typeCode) !== item.typeCode)
         this.#malformed(
           `SquashFS directory entry ${path} type ${String(item.typeCode)} does not match inode type ${String(parsed.typeCode)}`,
         );
@@ -714,18 +757,21 @@ class SquashfsParser {
             `SquashFS directory depth ${String(frame.depth + 1)} exceeds the ${String(SQUASHFS_MAX_DIRECTORY_DEPTH)} allowance`,
           );
         active.add(item.inode);
-        emitted.push(this.#entry(path, parsed, 1));
+        emitted.push(this.#entry(path, storedPathHex, parsed, 1));
         stack.push({
           path,
           pathBytes,
+          storedPathHex,
           depth: frame.depth + 1,
           inode: item.inode,
-          items: await this.#directory(superblock, parsed.directory),
-          index: 0,
+          items: this.#directory(superblock, parsed.directory),
         });
       } else {
+        // Each name projects its own text and hex target spellings.
+        if (parsed.symlink !== null)
+          this.#chargeSymlinkBytes(parsed.symlink.length * 4);
         names.set(item.inode, (names.get(item.inode) ?? 0) + 1);
-        emitted.push(this.#entry(path, parsed, 1));
+        emitted.push(this.#entry(path, storedPathHex, parsed, 1));
       }
       if (emitted.length % 32 === 0) await this.#yield();
     }
@@ -736,9 +782,15 @@ class SquashfsParser {
     return emitted;
   }
 
-  #entry(path: string, inode: ParsedInode, linkCount: number): MutableEntry {
+  #entry(
+    path: string,
+    storedPathHex: string | null,
+    inode: ParsedInode,
+    linkCount: number,
+  ): MutableEntry {
     return {
       path,
+      storedPathHex,
       inode: inode.inode,
       typeCode: inode.typeCode,
       kind: inode.kind,
@@ -756,11 +808,11 @@ class SquashfsParser {
     };
   }
 
-  async #directory(
+  async *#directory(
     superblock: SquashfsSuperblock,
     location: DirectoryLocation,
-  ): Promise<readonly DirectoryItem[]> {
-    if (location.listingSize === 0) return [];
+  ): AsyncGenerator<DirectoryItem> {
+    if (location.listingSize === 0) return;
     const table = superblock.directoryTableStart;
     if (table === null) this.#malformed("SquashFS directory table is absent");
     // The listing's blocks are charged as they load. Blocks already loaded
@@ -782,7 +834,6 @@ class SquashfsParser {
       location.startBlock,
       location.offset,
     );
-    const items: DirectoryItem[] = [];
     let consumed = 0;
     while (consumed < location.listingSize) {
       if (location.listingSize - consumed < 12)
@@ -815,20 +866,19 @@ class SquashfsParser {
         const inode = inodeBase + le(fixed).i16(2);
         if (inode < 1 || inode > 0xffff_ffff)
           this.#malformed("SquashFS directory inode number is outside u32");
-        items.push({
+        yield {
           name,
           typeCode: le(fixed).u16(4),
           inode,
           startBlock,
           offset: le(fixed).u16(0),
-        });
+        };
       }
     }
     if (consumed !== location.listingSize)
       this.#malformed(
         "SquashFS directory listing size does not match its bytes",
       );
-    return items;
   }
 
   /**
@@ -849,12 +899,12 @@ class SquashfsParser {
     return rest;
   }
 
-  #name(bytes: Buffer): string {
+  /** Display text for a stored name, and whether it is exact UTF-8. */
+  #name(bytes: Buffer): { readonly text: string; readonly utf8: boolean } {
     if (bytes.includes(0) || bytes.includes(0x2f))
       this.#malformed("SquashFS directory entry name contains NUL or '/'");
-    const text = isStrictUtf8(bytes)
-      ? bytes.toString("utf8")
-      : bytes.toString("latin1");
+    const utf8 = isStrictUtf8(bytes);
+    const text = utf8 ? bytes.toString("utf8") : bytes.toString("latin1");
     if (
       text.length === 0 ||
       text === "." ||
@@ -863,7 +913,17 @@ class SquashfsParser {
       text.includes("\0")
     )
       this.#malformed(`SquashFS directory entry name is unsafe: ${text}`);
-    return text;
+    return { text, utf8 };
+  }
+
+  #chargeSymlinkBytes(bytes: number): void {
+    if (!this.#symlinkBytes.tryCharge(bytes))
+      this.#limit(
+        SQUASHFS_SYMLINK_TARGET_BYTES_LIMIT,
+        this.#symlinkBytes.maximum,
+        this.#symlinkBytes.used + bytes,
+        `SquashFS symlink targets exceed the ${String(this.#symlinkBytes.maximum)}-byte allowance`,
+      );
   }
 
   async #inode(
@@ -1052,6 +1112,9 @@ class SquashfsParser {
       this.#malformed(
         `SquashFS symlink target length ${String(size)} exceeds 65536`,
       );
+    // Charge the copy before reading it: distinct records can share the
+    // metadata blocks that hold their targets.
+    this.#chargeSymlinkBytes(size);
     const target = size === 0 ? Buffer.alloc(0) : await cursor.read(size);
     if (typeCode === 10) await cursor.read(4);
     return {
