@@ -3,6 +3,7 @@ import { join } from "node:path";
 
 import { expect, it, onTestFinished } from "vitest";
 
+import { evtxLog } from "../../fixtures/evtxLog.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { ArtifactResourceScope } from "../../../src/resources/ArtifactResourceScope.js";
 import {
@@ -12,6 +13,7 @@ import {
 import { analysisErrorRefusal } from "../../../src/domain/analysisErrorRefusal.js";
 import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
 import { EVTX_ARCHIVE_BUDGETS } from "../../../src/domain/evtxArchive/evtxArchiveQuery.js";
+import { evtxArchiveSchema } from "../../../src/domain/evtxArchive/evtxArchive.js";
 import { inspectEvtxArchiveEvidence } from "../../../src/application/evtxArchive/EvtxArchiveService.js";
 
 it("reports the selected path and cause when it cannot resolve the event log", async () => {
@@ -28,9 +30,17 @@ it("reports the selected path and cause when it cannot resolve the event log", a
     expect(result.ok).toBe(false);
     if (result.ok || !(result.error instanceof AnalysisInputError))
       throw new Error("Expected input refusal");
-    // A resolved-but-unreadable path does not conform to the input contract, so
-    // the projection asks the caller to inspect the schema and names the path.
-    expect(result.error.conformsToInputContract).toBe(false);
+    // The path is well formed; the host refused it as a regular file, so the
+    // refusal names its own next step instead of the input schema.
+    expect(result.error.conformsToInputContract).toBe(true);
+    expect(projectAnalysisError(result.error)).toMatchObject({
+      code: "invalid_request",
+      remediation: {
+        action:
+          "Select an existing, readable regular file as path, then retry.",
+      },
+    });
+    expect(projectAnalysisError(result.error)).not.toHaveProperty("recovery");
     expect(result.error.issues).toEqual([
       {
         path: ["path"],
@@ -127,5 +137,102 @@ it("reports a fixed ceiling when a complete log cannot fit any valid file budget
       kind: "input",
       limit: EVTX_ARCHIVE_BUDGETS.max_file_bytes.maximum,
     },
+  });
+});
+
+const inventory = async (bytes: Buffer, input: object = {}) => {
+  const root = await createTestTempDirectory("rea-evtx-inventory-");
+  const path = join(root, "exported.evtx");
+  await writeFile(path, bytes);
+  const resources = new ArtifactResourceScope();
+  onTestFinished(() => resources.close());
+  const result = await inspectEvtxArchiveEvidence(
+    { path, ...input },
+    resources,
+  );
+  if (!result.ok) throw result.error;
+  return {
+    archive: evtxArchiveSchema.parse(result.value.evidence.normalized_result),
+    parameters: result.value.evidence.parameters,
+    path,
+  };
+};
+
+it("treats all-zero slots after the declared chunk count as unused space", async () => {
+  const { archive } = await inventory(
+    evtxLog(1, [Buffer.alloc(65_536), Buffer.alloc(65_536)]),
+  );
+  expect(archive.file_version).toMatchObject({
+    chunk_count: 1,
+    physical_chunk_count: 3,
+  });
+  expect(archive.summary).toEqual({ chunks: 1, events: 1, diagnostics: 0 });
+  expect(archive.source_coverage.status).toBe("complete-within-scope");
+});
+
+it("keeps a nonzero slot after the declared chunk count visible", async () => {
+  // Bytes past the declared chunks may hold recoverable records, so only an
+  // all-zero slot is unused space.
+  const dirty = Buffer.alloc(65_536);
+  dirty[65_535] = 1;
+  const { archive } = await inventory(
+    evtxLog(1, [Buffer.alloc(65_536), dirty]),
+  );
+  expect(
+    archive.diagnostics.map(({ code, chunk_number }) => [code, chunk_number]),
+  ).toEqual([
+    ["chunk-count-mismatch", null],
+    ["invalid-chunk", 2],
+  ]);
+  expect(archive.source_coverage.status).toBe("partial");
+});
+
+it("reaches the newest records of a log larger than one page through total and offset", async () => {
+  const log = evtxLog(25_000);
+  const first = await inventory(log);
+  // The default page is the 20,000-record ceiling; the rest is counted, not lost.
+  expect(first.archive.page).toEqual({
+    offset: 0,
+    limit: 20_000,
+    returned: 20_000,
+    total: 25_000,
+    next_offset: 20_000,
+  });
+  expect(first.archive.source_coverage.status).toBe("complete-within-scope");
+  expect(
+    first.archive.diagnostics.map(({ code, message }) => ({ code, message })),
+  ).toEqual([
+    {
+      code: "record-limit-reached",
+      message:
+        "Listed 20000 of 25000 records at max_records=20000; repeat with offset=20000 for the next records.",
+    },
+  ]);
+  const newest = await inventory(log, { offset: 25_000 - 10, max_records: 10 });
+  expect(
+    newest.archive.events.map((event) => [
+      event.ordinal,
+      event.event_record_id,
+    ]),
+  ).toEqual(
+    Array.from({ length: 10 }, (_, index) => [
+      24_990 + index,
+      String(24_991 + index),
+    ]),
+  );
+  expect(newest.archive.page).toEqual({
+    offset: 24_990,
+    limit: 10,
+    returned: 10,
+    total: 25_000,
+    next_offset: null,
+  });
+  expect(newest.archive.diagnostics).toEqual([]);
+  expect(newest.archive.source_coverage.status).toBe("complete-within-scope");
+  // The selected window is part of the request, so each page is its own Evidence.
+  expect(newest.parameters).toEqual({
+    path: newest.path,
+    offset: 24_990,
+    max_records: 10,
   });
 });

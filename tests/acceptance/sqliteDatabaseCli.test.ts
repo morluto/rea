@@ -957,7 +957,7 @@ const expectNotADatabaseRefusal = (error: unknown, selected: string): void => {
   // The selected file's bytes are at fault, not the request.
   expect(error).toMatchObject({
     code: "unsupported_target",
-    retry: "none",
+    retry_class: "never",
     details: {
       path: selected,
       failure_kind: "malformed",

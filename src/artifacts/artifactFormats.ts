@@ -39,6 +39,7 @@ import {
   type EspFlashAdmission,
 } from "./EspFlashImageArtifactReader.js";
 import { EspImageArtifactReader } from "./EspImageArtifactReader.js";
+import { SwfArtifactReader } from "./SwfArtifactReader.js";
 import { FitArtifactReader } from "./FitArtifactReader.js";
 import type { GodotPckAdmission } from "./GodotPckLocation.js";
 import { GodotPckArtifactReader } from "./GodotPckArtifactReader.js";
@@ -73,6 +74,7 @@ import { BfltArtifactReader } from "./BfltArtifactReader.js";
 import { SwitchExecutableArtifactReader } from "./SwitchExecutableArtifactReader.js";
 import { UnityFsArtifactReader } from "./UnityFsArtifactReader.js";
 import { WxapkgArtifactReader } from "./WxapkgArtifactReader.js";
+import { ArArtifactReader } from "./ArArtifactReader.js";
 import { TarArtifactReader } from "./tar/TarArtifactReader.js";
 import {
   GpuAssetArtifactReader,
@@ -103,11 +105,6 @@ export interface ArtifactReaderConstruction {
    * and the container's own bytes; universal Mach-O lipo records consume it.
    */
   readonly integrity?: ArtifactIntegrityPolicyName | undefined;
-  /**
-   * First per-record header a windowed reader retains. Only a page of the
-   * `format_record_headers` view sets it; inventory always starts at 0.
-   */
-  readonly recordHeaderStart?: number | undefined;
 }
 
 export interface FormatDescriptor {
@@ -471,6 +468,16 @@ const NON_ZIP_FORMATS = {
         options.readerLimits?.expanded_bytes,
       ),
   }),
+  ar: container("ar", {
+    roleContainer: true,
+    retainClassifiedSource: true,
+    extractable: true,
+    absentInventory: "unavailable",
+    readerLimitation:
+      "Unix ar inventory reports stored members and thin archive references. Archive symbol tables are counted and external members are never opened.",
+    createReader: (path, options) =>
+      new ArArtifactReader(path, sourceOf(options), options.readerLimits?.ar),
+  }),
   tar: container("tar", {
     roleContainer: true,
     retainClassifiedSource: true,
@@ -786,6 +793,21 @@ const NON_ZIP_FORMATS = {
         options.espFlashSelection,
       ),
   }),
+  swf: container("swf", {
+    roleContainer: true,
+    retainClassifiedSource: true,
+    extractable: true,
+    absentInventory: "unavailable",
+    readerLimitation:
+      "SWF inventory covers top-level tags and DefineBinaryData payloads. Embedded SWF signatures are candidates that can be inspected after extraction. Script execution and nested sprite timelines are outside this inventory.",
+    createReader: (path, options) =>
+      new SwfArtifactReader(
+        path,
+        sourceOf(options),
+        options.readerLimits?.swf,
+        options.readerLimits?.expanded_bytes,
+      ),
+  }),
   fit: container("fit", {
     roleContainer: true,
     retainClassifiedSource: true,
@@ -832,9 +854,7 @@ const NON_ZIP_FORMATS = {
     readerLimitation:
       "Systemd journal inventory reports the file header and the first 32 object headers, including counts by object type, declared header and arena sizes, and object extents; later object headers page through inspect_analysis_view's format_record_headers collection, which re-reads the unchanged file. Object payloads are not decompressed or decoded, so entries, fields, timestamps and boot filters are not available; file integrity and authenticity are not established.",
     createReader: (path, options) =>
-      new SystemdJournalArtifactReader(path, sourceOf(options), {
-        objectHeaderStart: options.recordHeaderStart ?? 0,
-      }),
+      new SystemdJournalArtifactReader(path, sourceOf(options)),
   }),
   "auditd-log": described("auditd-log", {
     ...plain,

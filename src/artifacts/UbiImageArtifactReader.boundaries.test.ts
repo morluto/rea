@@ -13,6 +13,7 @@ import {
   twoVolumeUbiImage,
   ubiImage,
   ubiImageWithEmbeddedPebHeaders,
+  ubiImageWithLayoutPadding,
   ubiImageWithStaticGeometryEvidence,
   ubiLayoutPebs,
 } from "../domain/firmware/ubiImage.fixture.js";
@@ -128,42 +129,8 @@ it("refuses an eraseblock size that also fits with erased eraseblocks between", 
 });
 
 it("reads an eraseblock size whose volume table padding rules out a smaller one", async () => {
-  // With alignment 10240 and data_pad 4096, 128 KiB (LEB 126976) matches
-  // while every smaller divisor (64/32/16/8 KiB) requires different padding.
-  const geometry = {
-    pebSize: 128 * 1024,
-    vidHeaderOffset: 2048,
-    dataOffset: 4096,
-  };
   const reader = new UbiImageArtifactReader(
-    await fixture(
-      ubiImage(
-        [
-          ...ubiLayoutPebs(
-            [
-              {
-                id: 0,
-                name: "rootfs",
-                type: "dynamic",
-                reservedPebs: 1,
-                alignment: 10_240,
-                dataPad: 4096,
-              },
-            ],
-            geometry,
-          ),
-          {
-            kind: "leb",
-            volId: 0,
-            lnum: 0,
-            data: Buffer.from("ROOTFS"),
-            sqnum: 2n,
-            dataPad: 4096,
-          },
-        ],
-        geometry,
-      ),
-    ),
+    await fixture(ubiImageWithLayoutPadding(10_240, 4096)),
   );
   try {
     expect(await collectEntries(reader)).toHaveLength(1);

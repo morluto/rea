@@ -120,7 +120,9 @@ it("refuses HTTP redirects before sending requests to another endpoint", async (
     new URL(`http://127.0.0.1:${address.port}/mcp`),
   );
   try {
-    await expect(connection.connect()).rejects.toThrow();
+    await expect(connection.connect()).rejects.toThrow(
+      "JEB MCP catalog failed",
+    );
     expect(followed).toBe(false);
   } finally {
     await connection.close();
@@ -245,10 +247,19 @@ it("accepts omitted JEB content only when structured evidence establishes an obs
     decodeJebToolResult({ structuredContent: { result: "ordinary field" } }),
   ).toEqual({ result: "ordinary field" });
   expect(() => decodeJebToolResult({})).toThrow("empty observation");
-  for (const content of [null, {}, [null], [{ type: "text", text: 42 }]])
+  for (const [content, path] of [
+    [null, ["content"]],
+    [{}, ["content"]],
+    [[null], ["content", 0]],
+    [[{ type: "text", text: 42 }], ["content", 0, "text"]],
+  ] as const)
     expect(() =>
       decodeJebToolResult({ content, structuredContent: { success: true } }),
-    ).toThrow();
+    ).toThrow(
+      expect.objectContaining({
+        issues: [expect.objectContaining({ path, code: "invalid_type" })],
+      }),
+    );
 });
 
 it("selects structured JEB evidence ahead of text while admitting mixed content", () => {
@@ -264,13 +275,22 @@ it("selects structured JEB evidence ahead of text while admitting mixed content"
       content: [image, { type: "text", text: '{"fallback":true}' }],
     }),
   ).toEqual({ fallback: true });
-  for (const structuredContent of [null, [], "invalid", { observed: Infinity }])
+  for (const [structuredContent, path] of [
+    [null, ["structuredContent"]],
+    [[], ["structuredContent"]],
+    ["invalid", ["structuredContent"]],
+    [{ observed: Infinity }, []],
+  ] as const)
     expect(() =>
       decodeJebToolResult({
         content: [{ type: "text", text: "fallback" }],
         structuredContent,
       }),
-    ).toThrow();
+    ).toThrow(
+      expect.objectContaining({
+        issues: [expect.objectContaining({ path, code: "custom" })],
+      }),
+    );
   expect(() => decodeJebToolResult({ content: [image] })).toThrow(
     "empty observation",
   );

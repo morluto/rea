@@ -2,8 +2,10 @@
 
 REA imports one target into an ephemeral Ghidra database. Linux/macOS support
 read-only analysis and atomic function-name/entry-comment edits; Windows P0 is
-read-only. GUI controls and writes to caller-selected source databases are unavailable.
-Executable bytes remain unchanged.
+read-only. The [Windows database-edit boundary and WSL2 fallback](windows-ghidra-p0.md#database-edit-boundary)
+explain unavailable annotation, name and type-definition calls. GUI controls and
+writes to caller-selected source databases are unavailable. Executable bytes
+remain unchanged.
 
 An opt-in [owned Program checkpoint](../getting-started/installation.md#automatically-checkpoint-an-owned-ghidra-program)
 retains analysis across Linux/macOS processes. It saves initial completed analysis

@@ -1,3 +1,5 @@
+import { sha256 } from "../../../support/sha256.js";
+import { artifactInventoryResultSchema } from "../../../../src/domain/artifactGraph.js";
 import { projectCliAnalysisResult } from "../../../../src/cli/projectCliAnalysisResult.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -191,7 +193,7 @@ it("keeps bytes that only resemble a pyc frame unsupported", async () => {
   ).resolves.toMatchObject({ code: "target_unavailable" });
 });
 
-it("keeps a plain ar archive that is not a Debian package unsupported", async () => {
+it("inventories a plain ar archive and its members", async () => {
   const directory = await createTestTempDirectory("rea-standalone-format-");
   const path = join(directory, "libhello.a");
   await writeFile(
@@ -199,11 +201,22 @@ it("keeps a plain ar archive that is not a Debian package unsupported", async ()
     arArchive([{ name: "hello.o", data: Buffer.from("object") }]),
   );
 
-  await expect(
-    runProviderAnalysis(path, "inspect_artifact", {}).then(
+  const evidence = parseEvidence(
+    await runProviderAnalysis(path, "inspect_artifact", {}).then(
       projectCliAnalysisResult,
     ),
-  ).resolves.toMatchObject({ code: "target_unavailable" });
+  );
+  const inspection = artifactInspectionResultSchema.parse(
+    evidence.normalized_result,
+  );
+  expect(inspection.subject.root_format).toBe("ar");
+  expect(
+    inspection.substeps[0]?.evidence.normalized_result.occurrences,
+  ).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ logical_path: "hello.o" }),
+    ]),
+  );
 });
 
 it("inventories an Image4 IM4P payload", async () => {
@@ -337,4 +350,75 @@ it("routes an ESP flash dump with a populated NVS partition to inspect_esp_nvs",
       rationale: expect.stringContaining("partition_offset 36864"),
     }),
   ]);
+});
+
+it("retains the ar prefix and exact reader-limit recovery through public inspection", async () => {
+  const directory = await createTestTempDirectory("rea-ar-admission-");
+  const path = join(directory, "archive.a");
+  await writeFile(
+    path,
+    arArchive([
+      { name: "first.o", data: Buffer.from("first") },
+      { name: "second.o", data: Buffer.from("second") },
+    ]),
+  );
+  const refused = projectCliAnalysisResult(
+    await runProviderAnalysis(path, "inspect_artifact", {
+      artifact_limits: { ar: { header_count: 1 } },
+    }),
+  );
+  expect(refused).toMatchObject({
+    code: "resource_constraint",
+    details: {
+      reader_limit: {
+        parameter: "artifact_limits.ar.header_count",
+        effective_value: 1,
+      },
+    },
+  });
+  expect(refused).toHaveProperty("details.partial_observation");
+  const partial = (refused as { details: { partial_observation: unknown } })
+    .details.partial_observation;
+  const prefix = artifactInventoryResultSchema.parse(
+    parseEvidence(partial).normalized_result,
+  );
+  expect(prefix.coverage.status).toBe("unknown");
+  const first = prefix.occurrences.find(
+    (row) => row.logical_path === "first.o",
+  );
+  expect(first?.hash_status).toBe("verified");
+  expect(
+    prefix.nodes.find((node) => node.artifact_id === first?.artifact_id)
+      ?.sha256,
+  ).toBe(sha256(Buffer.from("first")));
+  expect(
+    prefix.occurrences.some((row) => row.logical_path === "second.o"),
+  ).toBe(false);
+  const evidence = parseEvidence(
+    projectCliAnalysisResult(
+      await runProviderAnalysis(path, "inspect_artifact", {
+        artifact_limits: { ar: { header_count: 2 } },
+      }),
+    ),
+  );
+  const inspection = artifactInspectionResultSchema.parse(
+    evidence.normalized_result,
+  );
+  const source = inspection.substeps.find(
+    (step) => step.operation === "inventory_artifact",
+  )?.evidence;
+  const inventory = artifactInventoryResultSchema.parse(
+    source?.normalized_result,
+  );
+  expect(
+    inventory.occurrences.some(
+      (row) => row.logical_path === "first.o" && row.hash_status === "verified",
+    ),
+  ).toBe(true);
+  expect(
+    inventory.occurrences.some(
+      (row) =>
+        row.logical_path === "second.o" && row.hash_status === "verified",
+    ),
+  ).toBe(true);
 });

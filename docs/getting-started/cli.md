@@ -310,7 +310,7 @@ rea inspect-artifact game.pck --detail summary --evidence_output evidence.json -
 rea extract-artifact game.pck --json
 ```
 
-Formats 2, 3 and 4 retain header, directory and integrity facts. Compact delivery
+Formats 1, 2, 3 and 4 retain header, directory and integrity facts. Compact delivery
 keeps complete Evidence in the requested bundle. See [Godot PCK](../godot-pck.md)
 for embedded packs, batch queries and unknown encrypted coverage.
 
@@ -1085,6 +1085,9 @@ for its matching target; an MCP provider may still start before returning a
 cached result. `close_binary` accepts `snapshot_path` and optional
 `overwrite: true` to save before releasing provider resources. A failed save
 leaves the session open so the caller can resolve the output failure.
+Snapshot and Evidence bundle writes never replace the open target, even with
+`overwrite: true`: `close_binary`, `reset_investigation` and
+`export_evidence_bundle` refuse that destination and ask for another one.
 
 When a validated snapshot does not match the selected binding, the error's
 `details.binding_mismatch` reports confirmed target identities, provider
@@ -1246,7 +1249,8 @@ The JSON workflow commands supporting this option are:
 
 - `trace-application-feature`, `trace-javascript-semantics`,
   `compare-application-versions`, `compare-javascript-export-shapes`,
-  `compare-source-to-bundle`, and `reconcile-javascript-runtime`.
+  `compare-source-to-bundle`, `compare-static-and-observed-endpoints`, and
+  `reconcile-javascript-runtime`.
 - `import-managed-reconstruction`, `verify-managed-native-boundaries`, and
   `project-managed-application-graph`.
 - `project-android-application-graph`, `project-apple-application-graph`, and
@@ -1476,7 +1480,8 @@ rea mcp --http --port 8765
 `--host` and `--port` default to `MCP_HOST` and `MCP_PORT` from the environment,
 then to `127.0.0.1` and an ephemeral port. A bind outside loopback requires
 `MCP_ALLOWED_HOSTS` or `--allowed-hosts`, a comma-separated list of client host
-names or IP addresses without URLs or ports.
+names or IP addresses without URLs or ports. On a loopback bind the declared
+names are admitted in addition to the loopback names.
 
 Repeat `--allowed-hosts` to append names, or put multiple names in one
 comma-separated value. All occurrences are validated together and deduplicated
@@ -1832,6 +1837,12 @@ retain their complete typed diagnostic projection even when the selector matches
 a field such as `code` or `message`, or names a missing field. `--full-output`
 controls whether the outer `{ok, error, meta}` envelope is included.
 Selected own JSON members, including `__proto__`, remain ordinary output data.
+
+Array selectors retain an array result: `rows[0].name` selects the first row,
+and `rows[-1].name` selects the last. A slice excludes its end index;
+`rows[1,]` selects from the second row onward, `rows[,2]` selects the first two,
+and `rows[]` selects every row. `[index]` requires a finite integer. An index
+outside the array selects no rows.
 
 Sibling array slices that select different fields are combined by original row
 index and emitted in source order, regardless of selector order. Selecting a

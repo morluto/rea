@@ -88,7 +88,9 @@ describe("incremental canonical digest", () => {
       expect(failure).toBeInstanceOf(CanonicalDigestError);
       expect(failure).toMatchObject({ _tag: "CanonicalDigestError", code });
     }
-    expect(() => digestCanonicalValue(1n)).toThrow();
+    expect(() => digestCanonicalValue(1n)).toThrow(
+      new TypeError("Do not know how to serialize a BigInt"),
+    );
   });
 
   it("preserves canonical bytes across large keys, repeated leaves and buffer flushes", () => {

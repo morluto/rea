@@ -21,6 +21,7 @@ import {
 } from "../process/ProcessOwnershipObservation.js";
 import { ApktoolWorkspace } from "./ApktoolWorkspace.js";
 import { createApktoolResourceAnalysisService } from "../application/ProviderOperationServices.js";
+import { ConfigurationError } from "../domain/configurationErrors.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import {
   apktoolRequestSchema,
@@ -810,7 +811,15 @@ it("rejects a target that is not a readable file", async () => {
     operation: "decode_android_resources",
     input: { path: join(root, "absent.apk"), include_strings: true },
   });
-  expect(projected).toMatchObject({ code: "invalid_request" });
+  // A missing APK is the shared selected-file refusal, which names its own
+  // next step rather than pointing at the input schema.
+  expect(projected).toMatchObject({
+    code: "invalid_request",
+    remediation: {
+      action: "Select an existing, readable regular file as path, then retry.",
+    },
+  });
+  expect(projected).not.toHaveProperty("recovery");
 });
 
 it("cancels before spawning anything", async () => {
@@ -1910,4 +1919,35 @@ it("matches the launcher variable by the selected host's environment rules", asy
   expect(await posix.inspectAvailability()).not.toMatchObject({
     diagnostics: { selected_command: command },
   });
+});
+
+test("reports a Windows batch launcher refusal as invalid configuration when decoding", async () => {
+  const provider = new ApktoolProvider({
+    platform: "win32",
+    environment: {
+      REA_APKTOOL_COMMAND: "C:\\tools\\apk%tool%.cmd",
+      COMSPEC: "C:\\Windows\\System32\\cmd.exe",
+      SYSTEMROOT: "C:\\Windows",
+    },
+  });
+  try {
+    expect(await provider.inspectAvailability()).toMatchObject({
+      status: "unavailable",
+      code: "not_configured",
+    });
+    const result = await provider.execute({
+      operation: "decode_android_resources",
+      input: { path: "C:\\targets\\app.apk", include_strings: true },
+    });
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.error).toBeInstanceOf(ConfigurationError);
+    const projected = projectAnalysisError(result.error);
+    expect(projected.code).toBe("configuration_invalid");
+    expect(projected.message).toContain("apk%tool%");
+    expect(projected.message).toContain("REA_APKTOOL_COMMAND");
+    expect(projected.message).not.toContain("rea doctor");
+  } finally {
+    await provider.close();
+  }
 });

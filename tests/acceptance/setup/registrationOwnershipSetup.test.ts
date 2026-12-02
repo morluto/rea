@@ -2,8 +2,10 @@ import { mkdir, readFile, readdir, symlink, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { expect } from "vitest";
 
+import { ownedPackageCommand } from "../../fixtures/ownedPackageRegistration.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
+import { setupCliInHome } from "./setupCliInHome.js";
 
 const setup = ["setup", "--client", "claude_code", "--skill=false", "--json"];
 
@@ -14,12 +16,7 @@ cliTest(
     const config = join(home, ".claude.json");
     const original = '{"mcpServers":{"peer":{"command":"peer"}}}\n';
     await writeFile(config, original);
-    const run = (arguments_: readonly string[]) =>
-      cli.run({
-        arguments: arguments_,
-        cwd: home,
-        environment: { HOME: home, USERPROFILE: home, CLAUDE_CONFIG_DIR: home },
-      });
+    const run = setupCliInHome(cli, home, "claude");
     expect((await run([...setup, "--yes"])).exitCode).toBe(0);
     const replacement =
       '{"mcpServers":{"rea":{"command":"peer-owned-server","args":["mcp"]},"peer":{"command":"peer-edited"}},"theme":"edited"}\n';
@@ -61,11 +58,14 @@ for (const [identity, entry] of [
       const config = join(home, ".claude.json");
       const original = JSON.stringify({ mcpServers: { rea: entry } });
       await writeFile(config, original);
-      const result = await cli.run({
-        arguments: ["setup", "--client", "claude_code", "--yes", "--json"],
-        cwd: home,
-        environment: { HOME: home, USERPROFILE: home, CLAUDE_CONFIG_DIR: home },
-      });
+      const run = setupCliInHome(cli, home, "claude");
+      const result = await run([
+        "setup",
+        "--client",
+        "claude_code",
+        "--yes",
+        "--json",
+      ]);
       expect(result.exitCode, result.stdout).toBe(1);
       expect(result.json).toMatchObject({
         status: "needs_human",
@@ -74,17 +74,13 @@ for (const [identity, entry] of [
         remediation: expect.stringContaining(`${identity} ownership`),
       });
       expect(await readFile(config, "utf8")).toBe(original);
-      const doctor = await cli.run({
-        arguments: [
-          "doctor",
-          "--client",
-          "claude_code",
-          "--skill=false",
-          "--json",
-        ],
-        cwd: home,
-        environment: { HOME: home, USERPROFILE: home, CLAUDE_CONFIG_DIR: home },
-      });
+      const doctor = await run([
+        "doctor",
+        "--client",
+        "claude_code",
+        "--skill=false",
+        "--json",
+      ]);
       expect(doctor.exitCode, doctor.stdout).toBe(1);
       expect(doctor.json).toMatchObject({
         identity: {
@@ -128,11 +124,8 @@ cliTest(
       },
     });
     await writeFile(config, original);
-    const result = await cli.run({
-      arguments: [...setup, "--yes"],
-      cwd: home,
-      environment: { HOME: home, USERPROFILE: home, CLAUDE_CONFIG_DIR: home },
-    });
+    const run = setupCliInHome(cli, home, "claude");
+    const result = await run([...setup, "--yes"]);
     expect(result.exitCode, result.stdout).toBe(0);
     expect(JSON.parse(await readFile(config, "utf8"))).toMatchObject({
       mcpServers: {
@@ -176,14 +169,45 @@ cliTest(
       },
     });
     await writeFile(config, original);
-    const result = await cli.run({
-      arguments: [...setup, "--yes"],
-      cwd: home,
-      environment: { HOME: home, USERPROFILE: home, CLAUDE_CONFIG_DIR: home },
-    });
+    const run = setupCliInHome(cli, home, "claude");
+    const result = await run([...setup, "--yes"]);
     expect(result.exitCode, result.stdout).toBe(0);
     expect(JSON.parse(await readFile(config, "utf8"))).toMatchObject({
       mcpServers: { rea: { command: process.execPath } },
+    });
+    expect(await readFile(`${config}.rea.backup`, "utf8")).toBe(original);
+  },
+);
+
+cliTest(
+  "setup refreshes a verified REA package script when its Node path is gone",
+  async ({ cli }) => {
+    const home = await createTestTempDirectory("rea-setup-missing-runtime-");
+    const config = join(home, ".claude.json");
+    const script = await installPackage(
+      join(home, "npm-cache", "_npx", "af752b90", "node_modules", "rea-agents"),
+      reaManifest,
+    );
+    const runtime = join(home, "old-runtime", "node");
+    const original = JSON.stringify({
+      mcpServers: {
+        rea: {
+          command: runtime,
+          args: [script, "mcp"],
+          env: { CUSTOM: "keep" },
+        },
+        peer: { command: "peer" },
+      },
+    });
+    await writeFile(config, original);
+    const run = setupCliInHome(cli, home, "claude");
+    const result = await run([...setup, "--yes"]);
+    expect(result.exitCode, result.stdout).toBe(0);
+    expect(JSON.parse(await readFile(config, "utf8"))).toMatchObject({
+      mcpServers: {
+        rea: { command: process.execPath, env: { CUSTOM: "keep" } },
+        peer: { command: "peer" },
+      },
     });
     expect(await readFile(`${config}.rea.backup`, "utf8")).toBe(original);
   },
@@ -196,7 +220,14 @@ for (const runtime of ["current", "other"] as const)
       const home = await createTestTempDirectory("rea-setup-other-install-");
       const config = join(home, ".claude.json");
       const script = await installPackage(
-        join(home, "other-install", "node_modules", "rea-agents"),
+        join(
+          home,
+          "npm-cache",
+          "_npx",
+          "af752b90",
+          "node_modules",
+          "rea-agents",
+        ),
         reaManifest,
       );
       let command = process.execPath;
@@ -212,22 +243,14 @@ for (const runtime of ["current", "other"] as const)
         },
       });
       await writeFile(config, original);
-      const environment = {
-        HOME: home,
-        USERPROFILE: home,
-        CLAUDE_CONFIG_DIR: home,
-      };
-      const doctor = await cli.run({
-        arguments: [
-          "doctor",
-          "--client",
-          "claude_code",
-          "--skill=false",
-          "--json",
-        ],
-        cwd: home,
-        environment,
-      });
+      const run = setupCliInHome(cli, home, "claude");
+      const doctor = await run([
+        "doctor",
+        "--client",
+        "claude_code",
+        "--skill=false",
+        "--json",
+      ]);
       expect(doctor.json).toMatchObject({
         identity: {
           registrations: expect.arrayContaining([
@@ -242,11 +265,7 @@ for (const runtime of ["current", "other"] as const)
           ]),
         },
       });
-      const result = await cli.run({
-        arguments: [...setup, "--yes"],
-        cwd: home,
-        environment,
-      });
+      const result = await run([...setup, "--yes"]);
       expect(result.exitCode, result.stdout).toBe(0);
       const refreshed = JSON.parse(await readFile(config, "utf8"));
       expect(refreshed).toMatchObject({
@@ -289,11 +308,8 @@ for (const [label, root, manifest, identity] of [
       mcpServers: { rea: { command: process.execPath, args: [script, "mcp"] } },
     });
     await writeFile(config, original);
-    const result = await cli.run({
-      arguments: [...setup, "--yes"],
-      cwd: home,
-      environment: { HOME: home, USERPROFILE: home, CLAUDE_CONFIG_DIR: home },
-    });
+    const run = setupCliInHome(cli, home, "claude");
+    const result = await run([...setup, "--yes"]);
     expect(result.exitCode, result.stdout).toBe(1);
     expect(result.json).toMatchObject({
       status: "needs_human",
@@ -302,41 +318,118 @@ for (const [label, root, manifest, identity] of [
     expect(await readFile(config, "utf8")).toBe(original);
   });
 
-cliTest(
-  "setup leaves a removed installation's launcher under another runtime unknown",
-  async ({ cli }) => {
-    const home = await createTestTempDirectory("rea-setup-removed-install-");
-    const config = join(home, ".claude.json");
-    const runtime = join(home, "old-runtime", "node");
-    await mkdir(dirname(runtime), { recursive: true });
-    await writeFile(runtime, "");
-    const script = join(
-      home,
-      "npm-cache",
+for (const [runtime, launcher] of [
+  ["removed", ["rea-agents", "scripts", "rea.mjs"]],
+  ["current", ["rea-agents", "scripts", "rea.mjs"]],
+  ["removed", [".bin", "rea"]],
+] as const)
+  cliTest(
+    `setup refreshes a launcher from a removed npx cache entry (${runtime} runtime, ${launcher.join("/")})`,
+    async ({ cli }) => {
+      const home = await createTestTempDirectory("rea-setup-removed-npx-");
+      const config = join(home, ".claude.json");
+      // npm deletes the whole cache entry, and a version manager may remove the runtime.
+      const command =
+        runtime === "current"
+          ? process.execPath
+          : join(home, "removed-runtime", "node");
+      const script = join(
+        home,
+        "npm-cache",
+        "_npx",
+        "af752b90495482d7",
+        "node_modules",
+        ...launcher,
+      );
+      const original = JSON.stringify({
+        mcpServers: {
+          rea: { command, args: [script, "mcp"], env: { CUSTOM: "keep" } },
+          peer: { command: "peer" },
+        },
+      });
+      await writeFile(config, original);
+      const run = setupCliInHome(cli, home, "claude");
+      const doctor = await run([
+        "doctor",
+        "--client",
+        "claude_code",
+        "--skill=false",
+        "--json",
+      ]);
+      expect(doctor.json).toMatchObject({
+        identity: {
+          registrations: expect.arrayContaining([
+            expect.objectContaining({
+              client: "claude_code",
+              command_identity: "owned",
+              state: "stale",
+              remediation: expect.stringContaining(
+                "npx cache entry that npm has removed. Run npx rea-agents@latest setup",
+              ),
+            }),
+          ]),
+        },
+      });
+      const result = await run([...setup, "--yes"]);
+      expect(result.exitCode, result.stdout).toBe(0);
+      const refreshed = JSON.parse(await readFile(config, "utf8"));
+      expect(refreshed).toMatchObject({
+        mcpServers: {
+          rea: { command: process.execPath, env: { CUSTOM: "keep" } },
+          peer: { command: "peer" },
+        },
+      });
+      expect(refreshed.mcpServers.rea.args).not.toContain(script);
+      expect(await readFile(`${config}.rea.backup`, "utf8")).toBe(original);
+    },
+  );
+
+// Only setup's own npx cache layout is accepted without a manifest.
+for (const [label, segments] of [
+  [
+    "a removed global install",
+    ["lib", "node_modules", "rea-agents", "scripts", "rea.mjs"],
+  ],
+  ["a non-npx cache key", ["_npx", "af752b90", "node_modules", ".bin", "rea"]],
+  [
+    "another package in npx",
+    [
       "_npx",
-      "af752b90",
+      "af752b90495482d7",
       "node_modules",
-      "rea-agents",
+      "other-agents",
       "scripts",
       "rea.mjs",
-    );
-    const original = JSON.stringify({
-      mcpServers: { rea: { command: runtime, args: [script, "mcp"] } },
-    });
-    await writeFile(config, original);
-    const result = await cli.run({
-      arguments: [...setup, "--yes"],
-      cwd: home,
-      environment: { HOME: home, USERPROFILE: home, CLAUDE_CONFIG_DIR: home },
-    });
-    expect(result.exitCode, result.stdout).toBe(1);
-    expect(result.json).toMatchObject({
-      status: "needs_human",
-      remediation: expect.stringContaining("unknown ownership"),
-    });
-    expect(await readFile(config, "utf8")).toBe(original);
-  },
-);
+    ],
+  ],
+  [
+    "another bin in npx",
+    ["_npx", "af752b90495482d7", "node_modules", ".bin", "other"],
+  ],
+] as const)
+  cliTest(
+    `setup leaves a removed launcher of ${label} unknown`,
+    async ({ cli }) => {
+      const home = await createTestTempDirectory("rea-setup-removed-install-");
+      const config = join(home, ".claude.json");
+      const runtime = join(home, "old-runtime", "node");
+      await mkdir(dirname(runtime), { recursive: true });
+      await writeFile(runtime, "");
+      const script = join(home, "npm-cache", ...segments);
+      const original = JSON.stringify({
+        mcpServers: { rea: { command: runtime, args: [script, "mcp"] } },
+      });
+      await writeFile(config, original);
+      const run = setupCliInHome(cli, home, "claude");
+      const result = await run([...setup, "--yes"]);
+      expect(result.exitCode, result.stdout).toBe(1);
+      expect(result.json).toMatchObject({
+        status: "needs_human",
+        remediation: expect.stringContaining("unknown ownership"),
+      });
+      expect(await readFile(config, "utf8")).toBe(original);
+    },
+  );
 
 cliTest.skipIf(process.platform === "win32")(
   "setup leaves a launcher unknown when Node and native traversal select different scripts",
@@ -362,11 +455,8 @@ cliTest.skipIf(process.platform === "win32")(
       },
     });
     await writeFile(config, original);
-    const result = await cli.run({
-      arguments: [...setup, "--yes"],
-      cwd: home,
-      environment: { HOME: home, USERPROFILE: home, CLAUDE_CONFIG_DIR: home },
-    });
+    const run = setupCliInHome(cli, home, "claude");
+    const result = await run([...setup, "--yes"]);
     expect(result.exitCode, result.stdout).toBe(1);
     expect(result.json).toMatchObject({
       status: "needs_human",
@@ -384,25 +474,18 @@ for (const repeated of [false, true])
       const config = join(home, ".config", "opencode", "opencode.json");
       await mkdir(dirname(config), { recursive: true });
       const foreign = '"rea":{"type":"local","command":["other"]}';
-      const owned = '"rea":{"type":"local","command":["rea","mcp"]}';
+      const owned = `"rea":${JSON.stringify({ type: "local", command: ownedPackageCommand })}`;
       const original = `{"mcp":{${foreign},${repeated ? `${owned},` : ""}"servers":{${owned}}}}`;
       await writeFile(config, original);
-      const result = await cli.run({
-        arguments: [
-          "setup",
-          "--client",
-          "opencode",
-          "--skill=false",
-          "--yes",
-          "--json",
-        ],
-        cwd: home,
-        environment: {
-          HOME: home,
-          USERPROFILE: home,
-          XDG_CONFIG_HOME: join(home, ".config"),
-        },
-      });
+      const run = setupCliInHome(cli, home, "xdg");
+      const result = await run([
+        "setup",
+        "--client",
+        "opencode",
+        "--skill=false",
+        "--yes",
+        "--json",
+      ]);
       expect(result.exitCode, result.stdout).toBe(1);
       expect(result.json).toMatchObject({
         status: "needs_human",
@@ -424,18 +507,15 @@ cliTest(
     const original =
       '{"mcpServers":{"rea":{"command":"other"},"peer":{"command":"peer"}}}';
     await writeFile(fallback, original);
-    const result = await cli.run({
-      arguments: [
-        "setup",
-        "--client",
-        "zcode",
-        "--skill=false",
-        "--yes",
-        "--json",
-      ],
-      cwd: home,
-      environment: { HOME: home, USERPROFILE: home },
-    });
+    const run = setupCliInHome(cli, home);
+    const result = await run([
+      "setup",
+      "--client",
+      "zcode",
+      "--skill=false",
+      "--yes",
+      "--json",
+    ]);
     expect(result.exitCode, result.stdout).toBe(1);
     expect(result.json).toMatchObject({
       status: "needs_human",
@@ -465,22 +545,15 @@ cliTest(
     const originalUpper = "{}";
     await writeFile(lower, originalLower);
     await writeFile(upper, originalUpper);
-    const result = await cli.run({
-      arguments: [
-        "setup",
-        "--client",
-        "opencode",
-        "--skill=false",
-        "--yes",
-        "--json",
-      ],
-      cwd: home,
-      environment: {
-        HOME: home,
-        USERPROFILE: home,
-        XDG_CONFIG_HOME: join(home, ".config"),
-      },
-    });
+    const run = setupCliInHome(cli, home, "xdg");
+    const result = await run([
+      "setup",
+      "--client",
+      "opencode",
+      "--skill=false",
+      "--yes",
+      "--json",
+    ]);
     expect(result.exitCode, result.stdout).toBe(1);
     expect(result.json).toMatchObject({
       status: "needs_human",
@@ -504,29 +577,22 @@ cliTest(
     const lower = join(directory, "config.json");
     const upper = join(directory, "opencode.json");
     const originalLower = JSON.stringify({
-      mcp: { rea: { type: "local", command: ["rea", "mcp"] } },
+      mcp: { rea: { type: "local", command: ownedPackageCommand } },
     });
     const originalUpper = JSON.stringify({
       mcp: { rea: { environment: { CUSTOM: "keep" } } },
     });
     await writeFile(lower, originalLower);
     await writeFile(upper, originalUpper);
-    const result = await cli.run({
-      arguments: [
-        "setup",
-        "--client",
-        "opencode",
-        "--skill=false",
-        "--yes",
-        "--json",
-      ],
-      cwd: home,
-      environment: {
-        HOME: home,
-        USERPROFILE: home,
-        XDG_CONFIG_HOME: join(home, ".config"),
-      },
-    });
+    const run = setupCliInHome(cli, home, "xdg");
+    const result = await run([
+      "setup",
+      "--client",
+      "opencode",
+      "--skill=false",
+      "--yes",
+      "--json",
+    ]);
     expect(result.exitCode, result.stdout).toBe(0);
     expect(await readFile(lower, "utf8")).toBe(originalLower);
     expect(await readFile(`${upper}.rea.backup`, "utf8")).toBe(originalUpper);
@@ -537,22 +603,14 @@ cliTest(
       mcp: { rea: { command: ["other", "mcp"] } },
     });
     await writeFile(upper, foreignFragment);
-    const blocked = await cli.run({
-      arguments: [
-        "setup",
-        "--client",
-        "opencode",
-        "--skill=false",
-        "--yes",
-        "--json",
-      ],
-      cwd: home,
-      environment: {
-        HOME: home,
-        USERPROFILE: home,
-        XDG_CONFIG_HOME: join(home, ".config"),
-      },
-    });
+    const blocked = await run([
+      "setup",
+      "--client",
+      "opencode",
+      "--skill=false",
+      "--yes",
+      "--json",
+    ]);
     expect(blocked.exitCode, blocked.stdout).toBe(1);
     expect(blocked.json).toMatchObject({
       status: "needs_human",

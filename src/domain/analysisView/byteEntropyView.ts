@@ -1,9 +1,10 @@
+import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
 import { byteEntropySchema, type ByteEntropy } from "../native/byteEntropy.js";
 import { ok } from "../result.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
-  assertOwnedView,
+  ownedView,
   type AdmittedView,
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
@@ -91,15 +92,15 @@ const topRuns = (runs: readonly EntropyRun[]): EntropyRun[] => {
 export const projectByteEntropyView = (
   parent: AnalysisViewParent,
   report: ByteEntropy,
-  view: AdmittedView,
+  admitted: AdmittedView,
 ) => {
-  if (view.kind !== "summary" && view.kind !== "byte-entropy")
+  const view = ownedView<
+    SummaryAnalysisView | z.output<typeof byteEntropyViewRequestSchema>
+  >(admitted, "summary", "byte-entropy");
+  if (view === undefined)
     return invalidAnalysisView(
       'Byte entropy Evidence supports the summary view and view {kind:"byte-entropy",collection:"blocks"|"runs",offset,limit}.',
     );
-  assertOwnedView<
-    SummaryAnalysisView | z.output<typeof byteEntropyViewRequestSchema>
-  >(view, "summary", "byte-entropy");
   const context = {
     artifact: report.artifact,
     block_size: report.block_size,
@@ -110,9 +111,7 @@ export const projectByteEntropyView = (
     run_count: report.runs.length,
   };
   const shared = {
-    parent_evidence_id: parent.evidenceId,
-    parent_operation: "inspect_byte_entropy" as const,
-    parent_digest: parent.evidenceId.slice(3),
+    ...viewParentIdentity(parent, "inspect_byte_entropy"),
     artifact: { path: report.artifact.path, sha256: report.artifact.sha256 },
     limitations: [
       ...new Set([...parent.limitations, ...report.limitations]),

@@ -122,6 +122,8 @@ const classifyDesktopFiles = (files: readonly DesktopFile[]) => {
   const gamemaker: DesktopFile[] = [];
   const unreal: DesktopFile[] = [];
   const electron: DesktopFile[] = [];
+  const electronManifests: DesktopFile[] = [];
+  const directories = new Map<string, DesktopFile>();
   const markerBasis: DesktopFile[][] = COMPONENT_MARKERS.map(() => []);
 
   for (const file of files) {
@@ -137,6 +139,8 @@ const classifyDesktopFiles = (files: readonly DesktopFile[]) => {
     let hasGamemaker = false;
     let hasUnreal = false;
     let hasElectron = false;
+    let hasElectronManifest = false;
+    if (file.kind === "directory") directories.set(file.path, file);
 
     for (const fact of file.facts) {
       switch (fact.kind) {
@@ -178,6 +182,9 @@ const classifyDesktopFiles = (files: readonly DesktopFile[]) => {
         case "electron-asar-convention":
           hasElectron = true;
           break;
+        case "electron-app-directory-convention":
+          hasElectronManifest = true;
+          break;
       }
     }
 
@@ -201,6 +208,7 @@ const classifyDesktopFiles = (files: readonly DesktopFile[]) => {
     if (hasGamemaker) gamemaker.push(file);
     if (hasUnreal) unreal.push(file);
     if (hasElectron) electron.push(file);
+    if (hasElectronManifest) electronManifests.push(file);
     for (let i = 0; i < COMPONENT_MARKERS.length; i++)
       if (COMPONENT_MARKERS[i]!.expression.test(file.path))
         markerBasis[i]!.push(file);
@@ -219,6 +227,8 @@ const classifyDesktopFiles = (files: readonly DesktopFile[]) => {
     gamemaker,
     unreal,
     electron,
+    electronManifests,
+    directories,
     markerBasis,
   };
 };
@@ -286,8 +296,44 @@ export const projectDesktopApplication = (
     gamemaker,
     unreal,
     electron,
+    electronManifests,
+    directories,
     markerBasis,
   } = classifyDesktopFiles(files);
+
+  candidate(
+    "electron",
+    [...electron, ...electronManifests],
+    "An app.asar, or an app folder with a package.json, in a resources directory suggests an Electron application; archive validity and execution are unverified.",
+    "inferred",
+  );
+  // The Electron application is the release's own code. Its probes come
+  // first, so the stable priority sort keeps them ahead of bundled helpers,
+  // including a managed helper that ships its own .runtimeconfig.json.
+  for (const file of electron) {
+    probe(
+      "open_binary",
+      file,
+      "Select this ASAR target with open_binary, then call inspect_artifact to inventory it before selecting JavaScript sources.",
+      "application",
+    );
+    probe(
+      "analyze_javascript_application",
+      file,
+      "Analyze the candidate application archive with the static JavaScript workflow.",
+      "application",
+    );
+  }
+  for (const manifest of electronManifests) {
+    const folder = directories.get(directoryOf(manifest.path));
+    if (folder !== undefined)
+      probe(
+        "analyze_javascript_application",
+        folder,
+        "Analyze the candidate unpacked application folder with the static JavaScript workflow.",
+        "application",
+      );
+  }
 
   candidate(
     "dotnet",
@@ -412,24 +458,6 @@ export const projectDesktopApplication = (
     "Unreal Content/Paks paths or an IoStore TOC header suggest an Unreal package layout.",
     "inferred",
   );
-  candidate(
-    "electron",
-    electron,
-    "An app.asar in a resources directory suggests an Electron application; archive validity and execution are unverified.",
-    "inferred",
-  );
-  for (const file of electron) {
-    probe(
-      "open_binary",
-      file,
-      "Select this ASAR target with open_binary, then call inspect_artifact to inventory it before selecting JavaScript sources.",
-    );
-    probe(
-      "analyze_javascript_application",
-      file,
-      "Analyze the candidate application archive with the static JavaScript workflow.",
-    );
-  }
   if (candidates.length === 0) {
     const mains = mainExecutables(files);
     candidate(

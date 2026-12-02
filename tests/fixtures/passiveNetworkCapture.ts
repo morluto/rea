@@ -1,3 +1,4 @@
+import { completeCapture } from "../../src/domain/browserCompleteness.fixture.js";
 import { webPageInspectionSchema } from "../../src/domain/browserObservationSchemas.js";
 import type { WebPageInspection } from "../../src/domain/browserObservationSchemas.js";
 import {
@@ -30,25 +31,7 @@ export const passiveNetworkCapture = (paths: readonly string[] = ["/a"]) => {
       ended_at: timestamp,
       observation_ms: 0,
     },
-    completeness: {
-      status: "complete_within_window",
-      conditions: ["complete_within_window"],
-      policy_filtered_sections: [],
-      attach_limited_sections: [],
-      truncated_sections: [],
-      unavailable_sections: [],
-      excluded: [],
-      dropped_events: {
-        scripts: 0,
-        network_requests: 0,
-        console_events: 0,
-        websocket_connections: 0,
-        websocket_frames: 0,
-        webmcp_tools: 0,
-        timeline_events: 0,
-        total: 0,
-      },
-    },
+    completeness: completeCapture(),
     network: {
       requests: paths.map((path, index) => ({
         request_id: `request-${String(index)}`,

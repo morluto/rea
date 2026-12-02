@@ -1,3 +1,4 @@
+import { viewParentIdentity } from "./viewParentIdentity.js";
 import { analysisTextPage } from "./analysisViewText.js";
 import { isImmutableJsonSnapshot } from "../immutableJson.js";
 import { digestSchema } from "../digests.js";
@@ -227,9 +228,7 @@ export const projectGpuCodeObjectsView = (
   if (!parsed.ok) return parsed;
   const { report, byId, summary, targets: targetRows } = parsed.value;
   const shared = {
-    parent_evidence_id: parent.evidenceId,
-    parent_operation: "inspect_gpu_code_objects" as const,
-    parent_digest: parent.evidenceId.slice(3),
+    ...viewParentIdentity(parent, "inspect_gpu_code_objects"),
     artifact: { path: report.artifact.path, sha256: report.artifact.sha256 },
     limitations: boundedViewLimitations(parent, report.limitations),
     unknowns: [

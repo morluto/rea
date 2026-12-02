@@ -117,6 +117,44 @@ const connect = async (
   return { client, session, reply, select };
 };
 
+it("looks up exact record pages without enumerating inspection records", async () => {
+  const { select, session } = await connect();
+  const bundle = vi.spyOn(session, "evidenceInspectionRecords");
+  try {
+    const filters = { evidence_id: trace.evidence_id };
+    const found = await select({ filters, limit: 1 });
+    expect(found.selection).toMatchObject({
+      total_retained_records: LEDGER.length,
+      matching_records: 1,
+      records: [trace],
+      missing_evidence_links: [unretainedSource.evidence_id],
+      next_offset: null,
+    });
+    const absent = await select({
+      filters: { evidence_id: unretainedSource.evidence_id },
+    });
+    const mismatch = await select({
+      filters: { ...filters, operation: "procedure_pseudo_code" },
+    });
+    for (const { selection } of [absent, mismatch])
+      expect(selection).toMatchObject({
+        matching_records: 0,
+        records: [],
+        next_offset: null,
+      });
+    const pastEnd = await select({ filters, offset: 1 });
+    expect(pastEnd.selection).toMatchObject({
+      matching_records: 1,
+      records: [],
+      missing_evidence_links: [],
+      next_offset: null,
+    });
+    expect(bundle).not.toHaveBeenCalled();
+  } finally {
+    bundle.mockRestore();
+  }
+});
+
 it("inspects retained pages without constructing an Evidence bundle", async () => {
   const { client, session, reply } = await connect({
     records: [...LEDGER].reverse(),

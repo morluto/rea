@@ -514,7 +514,7 @@ for (const [name, build, flags, code] of [
       expect(result.json).toMatchObject({
         details: {
           reported_limits: { boundary: "max_nodes", maximum: 1 },
-          reason: expect.stringContaining("raise that caller-selected limit"),
+          reason: "Devicetree exceeds max_nodes (1).",
         },
         retryable: false,
       });

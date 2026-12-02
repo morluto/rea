@@ -44,6 +44,7 @@ import {
   readDevicetreeHeader,
 } from "./firmware/devicetreeHeader.js";
 import { hasEspNvsHeader } from "./firmware/espNvsParser.js";
+import { arArchiveKind } from "./arFormat.js";
 import { hasDebPackageHeader } from "./deb/debPackage.js";
 import { observePythonBytecodePrefix } from "./python/pythonBytecodeIdentity.js";
 import { hasEvtxHeader } from "./evtxArchive/evtxArchiveFormat.js";
@@ -62,6 +63,7 @@ import {
   hasVulkanPipelineCacheHeader,
 } from "./mediaAssetFormats.js";
 import { hasWxapkgEncryptedMagic, hasWxapkgHeader } from "./wxapkgFormat.js";
+import { swfSignature } from "./swfSignature.js";
 import { hasZipSignature } from "./zipPackageFormat.js";
 
 /** Formats recognized from leading bytes before native executable headers. */
@@ -76,6 +78,7 @@ export type RecognizedArtifactFormat = Extract<
   | "unityfs"
   | "wxapkg"
   | "tar"
+  | "ar"
   | "dds"
   | "glb"
   | "ktx"
@@ -103,6 +106,7 @@ export type RecognizedArtifactFormat = Extract<
   | "esp-flash-image"
   | "esp-image"
   | "fit"
+  | "swf"
   | "qualcomm-mbn"
   | "apple-img4"
   | "ntfs-mft"
@@ -190,6 +194,25 @@ const when =
   ({ prefix }: ArtifactRecognitionInput): Recognition | undefined =>
     claims(prefix) ? { state: "recognized", format } : undefined;
 
+const whenClaimed =
+  (
+    format: RecognizedArtifactFormat,
+    recognize: (
+      prefix: Buffer,
+      fileSize: number,
+    ) =>
+      | { state: "recognized" }
+      | { state: "refused"; reason: string }
+      | undefined,
+  ): ArtifactFormatRecognizer =>
+  ({ prefix, fileSize }) => {
+    const claim = recognize(prefix, fileSize);
+    if (claim === undefined) return undefined;
+    return claim.state === "recognized"
+      ? { state: "recognized", format }
+      : { state: "refused", format, reason: claim.reason };
+  };
+
 /**
  * The Mega Drive layout this prefix shows. It yields to ELF, Mach-O, DOS MZ
  * and FAT, so a native header is not claimed because its bytes also match.
@@ -221,13 +244,7 @@ export const ARTIFACT_FORMAT_RECOGNIZERS: readonly ArtifactFormatRecognizer[] =
         ? { state: "recognized", format: "ines" }
         : { state: "refused", format: "ines", reason: layout.error.detail };
     },
-    ({ prefix, fileSize }) => {
-      const claim = n64RomRecognition(prefix, fileSize);
-      if (claim === undefined) return undefined;
-      return claim.state === "recognized"
-        ? { state: "recognized", format: "n64-rom" }
-        : { state: "refused", format: "n64-rom", reason: claim.reason };
-    },
+    whenClaimed("n64-rom", n64RomRecognition),
     when("zip", hasZipSignature),
     when("godot-pck", hasGodotPckHeader),
     when("unityfs", hasUnityFsHeader),
@@ -259,35 +276,9 @@ export const ARTIFACT_FORMAT_RECOGNIZERS: readonly ArtifactFormatRecognizer[] =
     when("android-boot-image", hasAndroidBootImageMagic),
     when("android-dtbo", hasAndroidDtboMagic),
     when("android-vbmeta", hasAndroidVbmetaMagic),
-    ({ prefix }) => {
-      const ota = recognizeAndroidOtaPayload(prefix);
-      if (ota === undefined) return undefined;
-      return ota.state === "recognized"
-        ? { state: "recognized", format: "android-ota-payload" }
-        : {
-            state: "refused",
-            format: "android-ota-payload",
-            reason: ota.reason,
-          };
-    },
-    ({ prefix, fileSize }) => {
-      const ubi = recognizeUbiImage(prefix, fileSize);
-      if (ubi === undefined) return undefined;
-      return ubi.state === "recognized"
-        ? { state: "recognized", format: "ubi-image" }
-        : { state: "refused", format: "ubi-image", reason: ubi.reason };
-    },
-    ({ prefix }) => {
-      const sparse = recognizeAndroidSparseImage(prefix);
-      if (sparse === undefined) return undefined;
-      return sparse.state === "recognized"
-        ? { state: "recognized", format: "android-sparse-image" }
-        : {
-            state: "refused",
-            format: "android-sparse-image",
-            reason: sparse.reason,
-          };
-    },
+    whenClaimed("android-ota-payload", recognizeAndroidOtaPayload),
+    whenClaimed("ubi-image", recognizeUbiImage),
+    whenClaimed("android-sparse-image", recognizeAndroidSparseImage),
     ({ prefix }) => {
       const format = detectHexRecordEncoding(prefix);
       return format === undefined ? undefined : { state: "recognized", format };
@@ -345,6 +336,7 @@ export const ARTIFACT_FORMAT_RECOGNIZERS: readonly ArtifactFormatRecognizer[] =
         : { state: "refused", format: "esp-image", reason: ESP8266_REFUSAL };
     },
     when("fit", hasFitImagesNode),
+    when("swf", (prefix) => swfSignature(prefix) !== undefined),
     when("ntfs-mft", hasMftFileRecordHeader),
     when("systemd-journal", hasSystemdJournalHeader),
     when("auditd-log", hasAuditdLogRecord),
@@ -362,6 +354,7 @@ export const ARTIFACT_FORMAT_RECOGNIZERS: readonly ArtifactFormatRecognizer[] =
     when("sqlite", hasSqliteHeader),
     when("windows-shortcut", hasWindowsShortcutHeader),
     when("deb", hasDebPackageHeader),
+    when("ar", (prefix) => arArchiveKind(prefix) !== undefined),
     ({ prefix, fileSize }) =>
       hasEspNvsHeader(prefix, fileSize)
         ? { state: "recognized", format: "esp-nvs" }

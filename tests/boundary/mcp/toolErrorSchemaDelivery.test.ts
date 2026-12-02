@@ -3,7 +3,6 @@ import { join } from "node:path";
 
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { expect, it } from "vitest";
-import { z } from "zod";
 
 import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
@@ -14,7 +13,6 @@ it("delivers typed tool failures without violating the advertised success schema
   const missing = join(root, "not-present.bin");
   const { client, call } = await connectLocalToolsMcp();
   const tools = (await client.listTools()).tools;
-  const failures: string[] = [];
   const requests = [
     { name: "list_documents", arguments: {} },
     { name: "open_binary", arguments: { path: missing } },
@@ -35,17 +33,20 @@ it("delivers typed tool failures without violating the advertised success schema
       expect(JSON.stringify(diagnostic), request.name).toContain(
         JSON.stringify(missing).slice(1, -1),
       );
-    if (reply.structuredContent !== undefined) {
-      const validate = new Ajv2020({
-        strict: false,
-        validateFormats: false,
-      }).compile(canonicalOutputSchema(tool.name));
-      if (!validate(reply.structuredContent)) failures.push(request.name);
-    }
+    // The diagnostic travels once, as text, so the advertised success schema
+    // never sees it.
+    expect(reply.isError, request.name).toBe(true);
+    expect(reply.structuredContent, request.name).toBeUndefined();
   }
-  expect(failures).toEqual([]);
   const successful = await call("get_evidence_bundle", {});
   expect(successful.isError).not.toBe(true);
-  expect(successful.structuredContent).toBeDefined();
+  const validate = new Ajv2020({
+    strict: false,
+    validateFormats: false,
+  }).compile(canonicalOutputSchema("get_evidence_bundle"));
+  expect(
+    validate(successful.structuredContent),
+    JSON.stringify(validate.errors),
+  ).toBe(true);
   await client.ping();
 });

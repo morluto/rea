@@ -11,7 +11,6 @@ import { AsarArtifactReader } from "../AsarArtifactReader.js";
 import {
   InesArtifactReader,
   inesInventoryLimitation,
-  type InesRegionScan,
 } from "../InesArtifactReader.js";
 
 import { lstat } from "node:fs/promises";
@@ -23,7 +22,6 @@ import { isZipPackageFormat } from "../../domain/zipPackageFormat.js";
 import {
   ArtifactReaderFailure,
   type ArtifactReader,
-  type ArtifactReaderTraversal,
   type ArtifactResourceOwner,
   hashStableRootArtifact,
   hashStableRootArtifactHandle,
@@ -42,7 +40,6 @@ import {
   materializeDirectoryNodes,
   rekeyOccurrences,
   rootOccurrenceFor,
-  type ArtifactParentResolution,
   type MutableOccurrence,
 } from "./ArtifactGraphConstruction.js";
 import {
@@ -58,7 +55,6 @@ import {
   type PendingIntegrityContradiction,
 } from "./scanReader.js";
 import type { ArtifactInventoryOptions } from "./types.js";
-import type { ArtifactContainerIntegrityPair } from "../../domain/artifactIntegrity.js";
 import { errorMessage } from "../../kernel/errorMessage.js";
 import type { DirectoryRootDigest } from "../../domain/directoryTreeDigest.js";
 
@@ -162,16 +158,9 @@ const scanCanonical = async (
     if (reader instanceof AsarArtifactReader)
       await reader.prepareContainer(rootDigest?.sha256, options.signal);
     const {
-      nodes,
-      occurrences,
-      pendingContradictions,
-      caseCollisionLimitation,
-      inesRegionScan,
-      parentResolution,
-      traversal,
-      rootContradiction,
       rootDigest: treeDigest,
       terminalLimit,
+      ...scan
     } = await scanReader(
       reader,
       ownedReaders,
@@ -182,6 +171,7 @@ const scanCanonical = async (
     );
     const snapshot = await buildInventorySnapshot(
       {
+        ...scan,
         path,
         metadata,
         rootFormat,
@@ -190,14 +180,6 @@ const scanCanonical = async (
         resourceScope: options.resourceScope,
         reader,
         signal: options.signal,
-        nodes,
-        occurrences,
-        pendingContradictions,
-        caseCollisionLimitation,
-        inesRegionScan,
-        parentResolution,
-        traversal,
-        rootContradiction,
         recognitionLimitations,
         treeDigest,
       },
@@ -447,7 +429,10 @@ const cleanupInventoryOwners = async ({
   };
 };
 
-interface SnapshotBuildInput {
+interface SnapshotBuildInput extends Omit<
+  Awaited<ReturnType<typeof scanReader>>,
+  "rootDigest" | "terminalLimit"
+> {
   readonly recognitionLimitations?: readonly string[] | undefined;
   readonly resourceScope: ArtifactInventoryOptions["resourceScope"];
   readonly path: string;
@@ -457,14 +442,6 @@ interface SnapshotBuildInput {
   readonly rootSource: RootInventorySource | undefined;
   readonly reader: ArtifactReader | undefined;
   readonly signal: AbortSignal | undefined;
-  readonly nodes: Map<string, ArtifactNode>;
-  readonly occurrences: MutableOccurrence[];
-  readonly pendingContradictions: PendingIntegrityContradiction[];
-  readonly caseCollisionLimitation: string | undefined;
-  readonly inesRegionScan: InesRegionScan | undefined;
-  readonly parentResolution: ArtifactParentResolution;
-  readonly traversal: ArtifactReaderTraversal;
-  readonly rootContradiction: ArtifactContainerIntegrityPair | undefined;
   /** A directory root's tree digest; absent for every other root. */
   readonly treeDigest: DirectoryRootDigest | undefined;
 }
