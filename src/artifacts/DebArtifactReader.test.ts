@@ -90,7 +90,12 @@ describe("DebArtifactReader", () => {
     const reader = new DebArtifactReader(debPath);
     const listed: { path: string; sourcePath?: string }[] = [];
     for await (const entry of reader.entries())
-      listed.push({ path: entry.path, sourcePath: entry.sourcePath });
+      listed.push({
+        path: entry.path,
+        ...(entry.sourcePath !== undefined
+          ? { sourcePath: entry.sourcePath }
+          : {}),
+      });
     await reader.close();
     expect(listed).toEqual([
       { path: "usr/bin/hello", sourcePath: "./usr/bin/hello" },

@@ -48,7 +48,7 @@ import {
   DebPackageCapacityFailure,
   DebPackageFormatFailure,
 } from "./DebPackage.errors.js";
-import { decodeXz } from "./xzDecoder.js";
+import { decodeXz } from "../compression/xzDecoder.js";
 
 /** A refusal a member walk returns with the facts it read before stopping. */
 type DebPackageReadFailure =

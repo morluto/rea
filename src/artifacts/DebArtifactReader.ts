@@ -6,9 +6,7 @@ import { decodeXz, type XzDecodeFailure } from "../compression/xzDecoder.js";
 import { ArNameTable, readArHeader } from "../domain/arFormat.js";
 import {
   DEFAULT_AR_READER_LIMITS,
-  DEFAULT_TAR_READER_LIMITS,
   type ArReaderLimits,
-  type TarReaderLimits,
 } from "../domain/artifactReaderLimits.js";
 import {
   DEB_AR_HEADER_BYTES,
@@ -78,12 +76,21 @@ const tarText = (bytes: Uint8Array): string => {
 const toEntryKind = (
   typeFlag: number,
   isDir: boolean,
-): ArtifactEntry["kind"] => {
+): ArtifactEntry["kind"] | undefined => {
   if (isDir) return "directory";
   if ((TAR_TYPEFLAGS.regular as readonly number[]).includes(typeFlag))
     return "file";
   if (typeFlag === TAR_TYPEFLAGS.symlink) return "symlink";
-  return "other";
+  return undefined;
+};
+
+const specialOmissionKind = (
+  typeFlag: number,
+): ArtifactTraversalOmission["kind"] => {
+  if (typeFlag === TAR_TYPEFLAGS.fifo) return "fifo";
+  if (typeFlag === TAR_TYPEFLAGS.characterDevice) return "character-device";
+  if (typeFlag === TAR_TYPEFLAGS.blockDevice) return "block-device";
+  return "unsupported";
 };
 
 const mapXzFailure = (
@@ -99,11 +106,10 @@ const mapXzFailure = (
       maxBytes + 1,
     );
   if (failure.kind === "dictionary_too_large")
-    return artifactReaderLimitFailure(
-      "artifact_limits.expanded_bytes",
-      maxBytes,
-      "bytes",
-      failure.dictionaryBytes,
+    return new ArtifactReaderFailure(
+      "limit",
+      `${name} requires an XZ LZMA2 dictionary of ${String(failure.dictionaryBytes)} bytes, above the fixed ${String(failure.maximum / 2 ** 20)} MiB allowance; the stream is not necessarily corrupt.`,
+      { boundary: "memory" },
     );
   if (failure.kind === "unavailable")
     return new ArtifactReaderFailure(
@@ -179,7 +185,7 @@ const expandDataMember = async (
     return out.value;
   }
   throw new ArtifactReaderFailure(
-    "unsupported",
+    "unavailable",
     `Unsupported .deb data archive compression (${compression}) for ${name}.`,
   );
 };
@@ -202,8 +208,8 @@ export class DebArtifactReader implements ArtifactReader {
   readonly #preparation = new ArtifactPreparation();
   readonly #expandedBytesLimit: number;
   readonly #arLimits: ArReaderLimits;
-  readonly #tarLimits: TarReaderLimits;
   #entries = new Map<string, DebEntryRecord>();
+  #omissions: ArtifactTraversalOmission[] = [];
   #coverage: ArtifactReaderTraversal = { status: "complete", limitations: [] };
   #closing = false;
 
@@ -212,12 +218,10 @@ export class DebArtifactReader implements ArtifactReader {
     admitted?: StableRegularFileDescriptor,
     expandedBytesLimit = DEFAULT_EXPANDED_BYTES,
     arLimits: ArReaderLimits = DEFAULT_AR_READER_LIMITS,
-    tarLimits: TarReaderLimits = DEFAULT_TAR_READER_LIMITS,
   ) {
     this.#source = new ArtifactFileSource(path, LABEL, admitted);
     this.#expandedBytesLimit = expandedBytesLimit;
     this.#arLimits = arLimits;
-    this.#tarLimits = tarLimits;
   }
 
   formatMetadata(): undefined {
@@ -252,12 +256,10 @@ export class DebArtifactReader implements ArtifactReader {
       await this.#source.read(signal);
     });
     this.#assertOpen(signal);
+    for (const omission of this.#omissions) options?.onOmission?.(omission);
     options?.onCoverage?.({
       ...this.#coverage,
       limitations: [...this.#coverage.limitations],
-      ...(this.#coverage.omissions === undefined
-        ? {}
-        : { omissions: [...this.#coverage.omissions] }),
     });
     let index = 0;
     for (const { entry } of this.#entries.values()) {
@@ -467,7 +469,7 @@ export class DebArtifactReader implements ArtifactReader {
       this.#expandedBytesLimit,
       signal,
     );
-    const { entries, coverage } = await this.#collectTarEntries(
+    const { entries, omissions, coverage } = await this.#collectTarEntries(
       dataMember.name,
       tarBytes,
       signal,
@@ -475,6 +477,7 @@ export class DebArtifactReader implements ArtifactReader {
     await this.#source.read(signal);
     this.#assertOpen(signal);
     this.#entries = entries;
+    this.#omissions = omissions;
     this.#coverage = coverage;
   }
 
@@ -484,6 +487,7 @@ export class DebArtifactReader implements ArtifactReader {
     signal?: AbortSignal,
   ): Promise<{
     readonly entries: Map<string, DebEntryRecord>;
+    readonly omissions: ArtifactTraversalOmission[];
     readonly coverage: ArtifactReaderTraversal;
   }> {
     const entries = new Map<string, DebEntryRecord>();
@@ -555,10 +559,10 @@ export class DebArtifactReader implements ArtifactReader {
         continue;
       }
 
-      if (count >= this.#tarLimits.member_count)
+      if (count >= this.#arLimits.header_count)
         throw artifactReaderLimitFailure(
-          "artifact_limits.tar.member_count",
-          this.#tarLimits.member_count,
+          "artifact_limits.ar.header_count",
+          this.#arLimits.header_count,
           "count",
           count + 1,
         );
@@ -577,7 +581,10 @@ export class DebArtifactReader implements ArtifactReader {
         normalizedPath = normalizeArtifactPath(stripped);
       } catch (cause: unknown) {
         if (cause instanceof ArtifactReaderFailure && cause.reason === "path") {
-          omissions.push({ path: rawPath, kind: "unsafe-path" });
+          omissions.push({ path: rawPath, kind: "unsupported" });
+          limitations.push(
+            `Skipped unsafe tar member path ${rawPath} in ${memberName}.`,
+          );
           continue;
         }
         throw cause;
@@ -587,6 +594,13 @@ export class DebArtifactReader implements ArtifactReader {
         typeFlag,
         isTarDirectoryHeader(typeFlag, rawPath),
       );
+      if (kind === undefined) {
+        omissions.push({
+          path: normalizedPath,
+          kind: specialOmissionKind(typeFlag),
+        });
+        continue;
+      }
       const entry: ArtifactEntry = {
         path: normalizedPath,
         ...(rawPath !== normalizedPath ? { sourcePath: rawPath } : {}),
@@ -615,13 +629,13 @@ export class DebArtifactReader implements ArtifactReader {
     const status =
       cleanEnd && omissions.length === 0 && limitations.length === 0
         ? "complete"
-        : "partial";
+        : "unknown";
     return {
       entries,
+      omissions,
       coverage: {
         status,
         limitations,
-        ...(omissions.length > 0 ? { omissions } : {}),
       },
     };
   }
