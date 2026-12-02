@@ -84,7 +84,7 @@ export const parseWindowsNativeManifest = (
   if (manifest.packageVersion !== packageVersion)
     return err(
       new WindowsNativeArtifactError(
-        "Windows native artifact belongs to another REA version",
+        `Windows native artifact belongs to another REA version (manifest has ${JSON.stringify(manifest.packageVersion)}, expected ${JSON.stringify(packageVersion)}). For a source checkout, run npm run build:windows-native with the toolchain in native/windows/README.md. Otherwise, install the matching published REA package.`,
       ),
     );
   return ok({

@@ -162,6 +162,17 @@ for (const mode of ["preinstall source", "packed source-free"]) {
           [join(root, "scripts/verify-windows-native-artifact.mjs")],
           { cwd: root },
         );
+      await writeFile(
+        manifestPath,
+        JSON.stringify({ ...manifest, packageVersion: "0.9.0" }),
+      );
+      const stale = await run();
+      expect(stale.exitCode).not.toBe(0);
+      expect(stale.stderr).toContain('manifest has "0.9.0", expected "1.0.0"');
+      expect(stale.stderr).toContain("npm run build:windows-native");
+      expect(stale.stderr).toContain("matching published REA package");
+      await writeArtifact();
+
       const valid = await run();
       expect(valid.exitCode, valid.stderr).toBe(0);
       expect(JSON.parse(valid.stdout)).toEqual({
