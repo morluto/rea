@@ -82,16 +82,8 @@ def languages(root):
 
 def reading_pages(site):
     """Discover authored reading pages, leaving target applications untouched."""
-    from website import NOTES_FIXTURES, PageMetadata
-    pages = []
-    for path in sorted(site.rglob("*.html")):
-        if path.relative_to(site).as_posix() in NOTES_FIXTURES:
-            continue
-        metadata = PageMetadata()
-        metadata.feed(path.read_text(encoding="utf-8"))
-        if not metadata.noindex:
-            pages.append(path)
-    return pages
+    from website import NOTES_FIXTURES, indexable_pages
+    return [path for path, _, _ in indexable_pages(site, NOTES_FIXTURES)]
 
 
 def localized_path(relative, code):
