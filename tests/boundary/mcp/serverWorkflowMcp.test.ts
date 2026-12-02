@@ -1,11 +1,11 @@
+import { structured } from "../../support/mcp/toolResult.js";
+import { describeToolPrerequisite } from "../../../src/contracts/toolAvailability.js";
 import { connectFixtureClient } from "../../support/mcp/mcpFixture.js";
 import {
   canonicalOutputSchema,
   withCanonicalOutputSchema,
 } from "../../fixtures/canonicalOutputSchema.js";
-import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { ok as resultOk } from "../../../src/domain/result.js";
-import type { CallToolResult } from "@modelcontextprotocol/server";
 import { afterEach, expect, it } from "vitest";
 
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
@@ -42,16 +42,6 @@ const connect = async (analysis: AnalysisOperationPort) => {
     },
     resources,
   );
-};
-
-const structured = (result: CallToolResult): Record<string, unknown> => {
-  if (result.isError === true) return parseMcpToolError(result);
-  if (
-    typeof result.structuredContent !== "object" ||
-    result.structuredContent === null
-  )
-    throw new Error("missing structured result");
-  return Object.fromEntries(Object.entries(result.structuredContent));
 };
 
 it("executes a realistic workflow: list methods, decompile selected, get xrefs", async () => {
@@ -173,7 +163,10 @@ it("advertises the complete currently available inventory with a session", async
     expect(tool.description, tool.name).toBe(
       advertiseTool(
         {
-          description: contract.description,
+          description: describeToolPrerequisite(
+            contract.description,
+            "availability" in contract ? contract.availability : undefined,
+          ),
           inputSchema: advertisedInputJsonSchema(contract),
         },
         advertisedToolPresentation("off"),

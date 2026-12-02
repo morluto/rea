@@ -441,6 +441,15 @@ it("gives browser-socket attach its own command deadline after the handshake", a
       `CDP command Target.attachToTarget exceeded its ${String(commandTimeoutMs)} ms command_timeout_ms`,
     );
     expect(text).not.toContain("WebSocket handshake exceeded");
+    expect(projectAnalysisError(result.error)).toMatchObject({
+      code: "provider_timeout",
+      details: {
+        limit: {
+          parameter: "command_timeout_ms",
+          effective_value: commandTimeoutMs,
+        },
+      },
+    });
     await waitFor(() => expect(browser.activeConnectionCount()).toBe(0));
   } finally {
     controller.abort();

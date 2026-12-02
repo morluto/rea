@@ -10,6 +10,10 @@ and maintenance cost. Keep cosmetic polish with useful fixes; confusing or
 incorrect user instructions warrant standalone corrections. Collect other
 cosmetic-only suggestions in an issue rather than separate PRs.
 
+To fix a reproduced defect, use the [bug fix skill](.agents/skills/rea-bug-fix/SKILL.md)
+to trace it to the boundary that owns it, prove it with an independent
+regression, and remove what the fix supersedes.
+
 For provider wiring, start with
 [`src/composition/binary.ts`](src/composition/binary.ts) for deep candidates and
 the other `src/composition/` factories for tool services, including
@@ -261,7 +265,26 @@ npm run check:fast
 ```
 
 `npm ci` installs the exact dependencies and prepares the Husky hooks without
-building the project. Run `npm run build:cached` when you need the standalone
+building the project. Git hooks use the Node.js first on `PATH` where Git
+runs, which `nvm use` in one terminal does not change for IDEs, Git clients or
+agents. If your default Node.js is outside `package.json#engines`, Husky reads
+`~/.config/husky/init.sh` before every hook in every repository that uses it,
+so select each repository's `.nvmrc` version there rather than one fixed
+version:
+
+```sh
+if [ -f .nvmrc ] && [ -s "${NVM_DIR:-$HOME/.nvm}/nvm.sh" ]; then
+  export NVM_DIR="${NVM_DIR:-$HOME/.nvm}"
+  . "$NVM_DIR/nvm.sh" --no-use
+  nvm use --silent >/dev/null 2>&1 || true
+fi
+```
+
+`nvm use` resolves full versions, major versions and aliases such as
+`lts/*`. Repositories without an `.nvmrc`, or whose version is not installed,
+keep the default Node.js.
+
+Run `npm run build:cached` when you need the standalone
 CLI or MCP server; it compiles the runtime and bundles the authored skill.
 `npm run build` forces those tasks to rerun. Neither command generates test
 catalogs, documentation projections, or managed verification evidence. Turbo
@@ -307,7 +330,9 @@ verification prerequisites. Keep the generated addon and manifest uncommitted.
 The general source suite (`npm run test:fast`, `npm run test:changed`, and
 `npm run test:local`) runs on Linux in CI, and Windows CI runs a curated lane.
 On a Windows checkout, some source tests fail because fixtures use POSIX paths,
-`#!/bin/sh` tool stubs, or POSIX rename semantics. Compare failures against the
+`#!/bin/sh` tool stubs, or POSIX rename semantics. Tests that create symbolic
+links also fail with `EPERM` unless Developer Mode is on or the shell is
+elevated. Compare failures against the
 base revision, or run the suite on Linux or WSL, before attributing them to a
 change. The embedded-artifact parent-swap tests exercise the selected-path
 replacement when the rename succeeds; if Windows refuses it while the admitted
@@ -388,7 +413,9 @@ It guides reproduction and comparable measurements before changing checks.
 `docs:check` also runs the onboarding example consistency suite for README-only
 changes.
 
-Pre-commit formats and lints staged files; pre-push runs `check:fast`.
+Pre-commit formats and lints staged files; pre-push runs `check:fast`, and
+`verify:advertised-schemas` when the branch changes non-test files under
+`src/`.
 
 ### Generated files and command ownership
 

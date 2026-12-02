@@ -66,10 +66,23 @@ export type ClientRegistrationDialect =
   | ClientConfigurationFormat
   | "opencode_v2";
 
+/** The native server entry's environment member for this configuration dialect. */
+export const clientConfigurationEnvironmentKey = (
+  dialect: ClientRegistrationDialect,
+): ClientConfigurationDocument["environmentKey"] =>
+  dialect === "opencode" ||
+  dialect === "opencode_v2" ||
+  dialect === "fx" ||
+  dialect === "kilo"
+    ? "environment"
+    : dialect === "goose"
+      ? "envs"
+      : "env";
+
 /** In this dialect, a higher server row supplies all of its own fields. */
 export const clientServerRowsReplace = (
   dialect: ClientRegistrationDialect | undefined,
-) => dialect === "opencode_v2";
+) => dialect === "opencode_v2" || dialect === "mastracode";
 
 /** Validated client document and its server table, preserving unrelated settings. */
 export interface ClientConfigurationDocument {
@@ -92,12 +105,21 @@ export interface ClientConfigurationDocument {
 }
 
 /**
- * Configuration a client reads from an environment variable instead of a file.
- * It is the client's highest-precedence layer, and REA never writes it.
+ * A client's highest-precedence layer, which REA never writes: configuration
+ * from an environment variable, or system files above the user's.
  */
 export interface ClientInlineConfiguration {
-  readonly origin: "KILO_CONFIG_CONTENT";
-  readonly parsed: ClientConfigurationDocument;
+  /** The environment variable or file that names this layer to the user. */
+  readonly origin: string;
+  /** The file supplying the layer; absent for an environment variable. */
+  readonly path?: string;
+  /** Why messages must not present these files as administrator-owned. */
+  readonly caution?: string;
+  /** In load order; several files stay separate until the whole merge. */
+  readonly documents: readonly (ClientConfigurationDocument & {
+    /** The file a document came from, when REA may only read it. */
+    readonly readOnlyPath?: string;
+  })[];
 }
 
 /** Return the top-level object used for MCP server registrations by a client. */
@@ -194,6 +216,7 @@ const CLIENT_CONFIGURATION_READERS = {
   // file holds nothing to preserve.
   kimi: STRICT_JSON_READER,
   lm_studio: STRICT_JSON_READER,
+  mastracode: STRICT_JSON_READER,
   zcode: STRICT_JSON_READER,
   // Pi loads `mcp.json` with a strict `JSON.parse` and no BOM tolerance, so
   // comments, trailing commas, a BOM, or an empty existing file must be
@@ -372,12 +395,7 @@ const readClientDocument = (
         legacyServers: {},
       };
   }
-  const environmentKey =
-    format === "opencode" || format === "fx" || format === "kilo"
-      ? "environment"
-      : format === "goose"
-        ? "envs"
-        : "env";
+  const environmentKey = clientConfigurationEnvironmentKey(format);
   const serversKey =
     format === "fx"
       ? fxConfigurationServersKey(document)
@@ -785,16 +803,46 @@ const jsonChildRemovalEdits = (
   const siblings = object.children ?? [];
   const removed = new Set(properties);
   const anyKept = siblings.some((member) => !removed.has(member));
+  const separators = siblings.map((member) =>
+    nextJsoncToken(text, member.offset + member.length),
+  );
+  const whitespaceOnly = (from: number, to: number): boolean =>
+    /^[\t\n\r ]*$/u.test(text.slice(from, to));
   const edits: Edit[] = [];
   let earlierKept = false;
   for (const [index, member] of siblings.entries()) {
-    if (removed.has(member))
-      edits.push({ offset: member.offset, length: member.length, content: "" });
-    else earlierKept = true;
-    const separator = nextJsoncToken(text, member.offset + member.length);
+    const separator = separators[index]!;
     const next = siblings[index + 1];
     if (separator.kind !== JSON_COMMA && next !== undefined)
       throw new TypeError("JSON property separator was not found");
+    if (removed.has(member)) {
+      // Take the member's own line break and indentation with it, and an
+      // emptied object's closing indentation. A comment in either gap belongs
+      // to the surrounding text and keeps that gap intact.
+      const gapStart =
+        index === 0 ? object.offset + 1 : separators[index - 1]!.offset + 1;
+      const memberEnd = member.offset + member.length;
+      const start = whitespaceOnly(gapStart, member.offset)
+        ? gapStart
+        : member.offset;
+      // A trailing JSONC comma of an emptied object goes with that gap.
+      const closing =
+        separator.kind === JSON_COMMA && next === undefined
+          ? nextJsoncToken(text, separator.offset + 1).offset
+          : separator.offset;
+      const end =
+        !anyKept &&
+        next === undefined &&
+        whitespaceOnly(memberEnd, separator.offset) &&
+        whitespaceOnly(
+          separator.kind === JSON_COMMA ? separator.offset + 1 : closing,
+          closing,
+        )
+          ? closing
+          : memberEnd;
+      edits.push({ offset: start, length: end - start, content: "" });
+      if (end > separator.offset) continue;
+    } else earlierKept = true;
     // Keep the separator before the next retained member, matching the
     // existing single-member deletion rule. JSONC may retain a trailing comma.
     const keepSeparator =
@@ -1164,18 +1212,11 @@ export const clientRegistrationEntry = (
               description: "",
               envs: {},
               enabled: true,
-              timeout: 300,
             }
           : ["opencode", "commandcode", "hermes", "fx", "kilo"].includes(format)
             ? { enabled: true }
             : {};
-  const environmentKey = ["opencode", "opencode_v2", "fx", "kilo"].includes(
-    format,
-  )
-    ? "environment"
-    : format === "goose"
-      ? "envs"
-      : "env";
+  const environmentKey = clientConfigurationEnvironmentKey(format);
   return {
     ...clientRegistrationLauncherEntry(format, command),
     ...defaults,

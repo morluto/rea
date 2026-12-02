@@ -16,6 +16,7 @@ import {
 } from "yaml";
 import { isDeepStrictEqual } from "node:util";
 import { ConfigurationError } from "../domain/configurationErrors.js";
+import { preserveYamlAliasValues } from "./YamlConfigurationAliases.js";
 import { retainYamlSequenceAnnotations } from "./YamlSequenceAnnotations.js";
 
 export const yamlNumericValuesEqual = (
@@ -85,13 +86,13 @@ const containsRetainedSource = (
 };
 
 /** What each alias inside `root` resolves to before an edit. */
-export interface YamlAliasBinding {
+interface YamlAliasBinding {
   readonly target: Node;
   readonly value: unknown;
 }
 
 /** The node and value each alias inside `root` resolves to before an edit. */
-export const yamlAliasValues = (
+const yamlAliasValues = (
   root: unknown,
   document: Document,
 ): ReadonlyMap<Alias, YamlAliasBinding> => {
@@ -112,7 +113,7 @@ export const yamlAliasValues = (
  * its anchor is gone or an earlier same-name anchor now captures it, with the
  * value it resolved to before the edit. Its comments and spacing are kept.
  */
-export const materializeUnresolvedYamlAliases = (
+const materializeUnresolvedYamlAliases = (
   document: Document,
   bindings: ReadonlyMap<Alias, YamlAliasBinding>,
 ): void => {
@@ -133,8 +134,42 @@ export const materializeUnresolvedYamlAliases = (
   });
 };
 
+/** Edit the resolved member while preserving its source and surviving aliases. */
+export const editYamlConfigurationMember = (
+  document: Document,
+  sourcePath: readonly (string | Node)[],
+  value: unknown,
+): boolean => {
+  const previous = document.getIn(sourcePath, true);
+  const parent =
+    value === undefined
+      ? document.getIn(sourcePath.slice(0, -1), true)
+      : undefined;
+  const removedKey = isMap(parent)
+    ? parent.items.find((pair) => pair.key === sourcePath.at(-1))?.key
+    : undefined;
+  const aliasValues = yamlAliasValues(previous, document);
+  const retained = preserveYamlAliasValues(document, [previous, removedKey]);
+  if (value === undefined) return document.deleteIn(sourcePath);
+
+  // Let YAML preserve scalar formatting. Containers retain unchanged child nodes.
+  document.setIn(
+    sourcePath,
+    isMap(previous) || isSeq(previous)
+      ? retainYamlConfigurationSource(
+          previous,
+          document.createNode(value),
+          retained,
+          document,
+        )
+      : value,
+  );
+  materializeUnresolvedYamlAliases(document, aliasValues);
+  return true;
+};
+
 /** Keep source nodes and annotations when updating a value. */
-export const retainYamlConfigurationSource = (
+const retainYamlConfigurationSource = (
   previous: unknown,
   next: Node,
   retainedSources: ReadonlySet<Node>,
