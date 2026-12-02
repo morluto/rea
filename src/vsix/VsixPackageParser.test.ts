@@ -305,6 +305,61 @@ it("counts a single contributed command object as one command", async () => {
   expect(report.contributes.keys).toEqual([{ name: "commands", count: 1 }]);
 });
 
+it("keeps the manifest key and reports the default localized command title", async () => {
+  const commands = [
+    "%hello.title%",
+    "Plain",
+    "%untranslated%",
+    "%detailed%",
+  ].map((title, i) => ({ command: `demo.${i}`, title }));
+  const bytes = await vsixPackageFixture({
+    packageJson: JSON.stringify({ contributes: { commands } }),
+    extraMembers: {
+      "extension/package.nls.json": JSON.stringify({
+        "hello.title": "Say hello",
+        detailed: { message: "Show details", comment: ["Command Palette"] },
+      }),
+      "extension/package.nls.fr.json": JSON.stringify({
+        "hello.title": "Bonjour",
+      }),
+    },
+  });
+  const result = vsixPackageSchema.parse(
+    await parseVsixPackage(bytes, artifactOf(bytes), defaults),
+  );
+  expect(result.contributes.commands).toEqual([
+    { command: "demo.0", title: "%hello.title%", default_title: "Say hello" },
+    { command: "demo.1", title: "Plain" },
+    { command: "demo.2", title: "%untranslated%" },
+    { command: "demo.3", title: "%detailed%", default_title: "Show details" },
+  ]);
+});
+
+it("keeps localized keys when the optional default catalog cannot be read", async () => {
+  for (const [catalog, maxManifestBytes] of [
+    ["invalid", 1024],
+    [" ".repeat(2048), 1024],
+  ] as const) {
+    const bytes = await vsixPackageFixture({
+      vsixmanifest: "<PackageManifest/>",
+      packageJson: JSON.stringify({
+        contributes: { commands: { command: "a", title: "%a%" } },
+      }),
+      extraMembers: { "extension/package.nls.json": catalog },
+    });
+    const report = await parseVsixPackage(bytes, artifactOf(bytes), {
+      ...defaults,
+      max_manifest_bytes: maxManifestBytes,
+    });
+    expect(report.contributes.commands).toEqual([
+      { command: "a", title: "%a%" },
+    ]);
+    expect(report.limitations.join(" ")).toContain(
+      "extension/package.nls.json",
+    );
+  }
+});
+
 it("reports an empty contributes key as a limitation and keeps the report", async () => {
   const bytes = await vsixPackageFixture({
     packageJson: JSON.stringify({
