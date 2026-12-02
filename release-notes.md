@@ -514,6 +514,7 @@
 * **website:** find shared prose regions once per page ([#16065](https://github.com/morluto/rea/issues/16065)) ([24021db](https://github.com/morluto/rea/commit/24021dbfa43db121b2a6ba53f20319be7fa0da26))
 * **website:** share edition tag rewriting ([#16028](https://github.com/morluto/rea/issues/16028)) ([68e1b2c](https://github.com/morluto/rea/commit/68e1b2c655383a6b751282a65a62c64fd23abf63))
 * **website:** share indexable page discovery ([#16002](https://github.com/morluto/rea/issues/16002)) ([480d68b](https://github.com/morluto/rea/commit/480d68b342f6d8e640d5270e16e663f4f9cbb0cd))
+* **website:** share reference URL validation ([#16102](https://github.com/morluto/rea/issues/16102)) ([d95e64f](https://github.com/morluto/rea/commit/d95e64f01d02ef14669ec9012e81b4deaa004086))
 * **website:** share reproducible ZIP member metadata ([#16059](https://github.com/morluto/rea/issues/16059)) ([2aeb51a](https://github.com/morluto/rea/commit/2aeb51a5f9b0d053aecbadeb8a3b7c15f6d6fa64))
 * **wxapkg:** retain one produced record per package member ([#15887](https://github.com/morluto/rea/issues/15887)) ([b9dd76c](https://github.com/morluto/rea/commit/b9dd76c687c4d34cb85017df8bbbc4680be43824))
 * **xml:** let a caller admit declared ISO-8859-1 XML text ([70fc6b7](https://github.com/morluto/rea/commit/70fc6b745b7fd8cbf648b458458592d147cdb22f))
