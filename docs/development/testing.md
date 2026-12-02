@@ -413,6 +413,14 @@ Vitest worker limits do not bound subprocesses launched within a test. Bound
 those batches separately so repeated CLI validation cannot oversubscribe the
 runner. Preserve simultaneous launches where concurrency is itself under test.
 
+On macOS, the first launch of a newly written executable waits for a host-wide
+check that handles one file at a time (about 150 ms each; 50 fresh stubs
+launched together took 9 s). A stub written per test therefore waits behind
+every other test's stubs, inside whichever production deadline first runs it.
+Write per-test shell stubs with `writeShellStub` from
+`tests/fixtures/shellStub.ts`: each one is a hard link to a dispatcher the test
+process has already launched, so no stub pays that wait.
+
 Coordinate expensive checks across agents sharing a host. If a test unexpectedly
 consumes heavy CPU, stop its owned process family, retain its log and revision,
 and profile a bounded representative case before retrying. Separate production

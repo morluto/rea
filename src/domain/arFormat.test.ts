@@ -40,6 +40,20 @@ it.each(["/12junk", "/-1", "#1/+1", "#1/2x"])(
   },
 );
 
+it("keeps unsigned ar fields separate from signed modification times", () => {
+  const bytes = header("x.o/");
+  bytes.write("-1          ", 16, "ascii");
+  bytes.write("-1    ", 28, "ascii");
+  bytes.write("-1    ", 34, "ascii");
+  bytes.write("-1      ", 40, "ascii");
+  expect(readArHeader(bytes)).toMatchObject({
+    ok: true,
+    value: { mtime: -1, uid: null, gid: null, mode: null },
+  });
+  bytes.write("-1        ", 48, "ascii");
+  expect(readArHeader(bytes)).toEqual({ ok: false, error: "size" });
+});
+
 it("shares precise Debian recognition for plain and BSD names", () => {
   const prefix = (name: string, data = "2.0\n") =>
     Buffer.concat([Buffer.from("!<arch>\n"), header(name), Buffer.from(data)]);

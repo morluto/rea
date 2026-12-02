@@ -10,7 +10,7 @@ import {
 import { ok } from "../result.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
-  assertOwnedView,
+  ownedView,
   type AdmittedView,
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
@@ -134,15 +134,15 @@ const exportNameMatcher = (
 /** Read selected export facts without reopening the artifact or reinterpreting its tables. */
 export const projectNativeExportsView = (
   parent: AnalysisViewParent,
-  view: AdmittedView,
+  admitted: AdmittedView,
 ) => {
-  if (view.kind !== "summary" && view.kind !== "native-exports")
+  const view = ownedView<
+    SummaryAnalysisView | z.output<typeof nativeExportsViewRequestSchema>
+  >(admitted, "summary", "native-exports");
+  if (view === undefined)
     return invalidAnalysisView(
       "Native export Evidence supports summary and native-exports views.",
     );
-  assertOwnedView<
-    SummaryAnalysisView | z.output<typeof nativeExportsViewRequestSchema>
-  >(view, "summary", "native-exports");
   const parsed = readReport(parent);
   if (!parsed.ok) return parsed;
   const report = parsed.value;

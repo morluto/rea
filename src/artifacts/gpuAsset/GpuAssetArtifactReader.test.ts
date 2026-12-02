@@ -12,6 +12,7 @@ import {
 } from "./GpuAssetArtifactReader.js";
 import {
   ddsBc7Fixture,
+  ddsDx10Fixture,
   GLB_IMAGE,
   glbFixture,
   ktx2Fixture,
@@ -90,6 +91,61 @@ describe("DDS headers", () => {
         });
         expect(result.contents.get("payload.bin")?.equals(payload)).toBe(true);
       }
+    },
+  );
+
+  it.each([
+    [1, 16],
+    [4, 16],
+    [5, 12],
+    [8, 12],
+    [9, 8],
+    [22, 8],
+    [23, 4],
+    [47, 4],
+    [67, 4],
+    [87, 4],
+    [93, 4],
+    [48, 2],
+    [59, 2],
+    [85, 2],
+    [86, 2],
+    [115, 2],
+    [60, 1],
+    [65, 1],
+  ] as const)(
+    "checks the payload extent of DXGI format %i at %i bytes per texel",
+    async (dxgiFormat, texelBytes) => {
+      const header = ddsDx10Fixture(dxgiFormat, 0);
+      header.writeUInt32LE(4, 12);
+      header.writeUInt32LE(4, 16);
+      const expected = 16 * texelBytes;
+      for (const [difference, extent] of [
+        [0, "consistent"],
+        [-1, "truncated"],
+        [1, "trailing-bytes"],
+      ] as const) {
+        const payload = Buffer.alloc(expected + difference, 0x55);
+        const result = await read("dds", Buffer.concat([header, payload]));
+        expect(result.metadata).toMatchObject({
+          dx10: { dxgi_format: dxgiFormat },
+          expected_payload_bytes: expected,
+          payload_bytes: payload.length,
+          extent_check: extent,
+        });
+      }
+    },
+  );
+
+  it.each([66, 68, 69, 100, 114])(
+    "does not derive a payload size for DXGI format %i",
+    async (dxgiFormat) => {
+      const result = await read("dds", ddsDx10Fixture(dxgiFormat, 17));
+      expect(result.metadata).toMatchObject({
+        expected_payload_bytes: null,
+        payload_bytes: 17,
+        extent_check: "consistent",
+      });
     },
   );
 

@@ -15,7 +15,7 @@ import {
   type AnalysisViewParent,
 } from "./analysisViewParent.js";
 import {
-  assertOwnedView,
+  ownedView,
   type AdmittedView,
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
@@ -144,15 +144,15 @@ const summarize = (
 /** Query owner-normalized facts without reopening a source or walking dependency paths. */
 export const projectRustBinaryView = (
   parent: AnalysisViewParent,
-  view: AdmittedView,
+  admitted: AdmittedView,
 ) => {
-  if (view.kind !== "summary" && view.kind !== "rust")
+  const view = ownedView<
+    SummaryAnalysisView | z.output<typeof rustBinaryViewRequestSchema>
+  >(admitted, "summary", "rust");
+  if (view === undefined)
     return invalidAnalysisView(
       "Rust Evidence supports summary, rust and cyclonedx views.",
     );
-  assertOwnedView<
-    SummaryAnalysisView | z.output<typeof rustBinaryViewRequestSchema>
-  >(view, "summary", "rust");
   const parsed = parseReport(parent);
   if (!parsed.ok) return parsed;
   const report = parsed.value;

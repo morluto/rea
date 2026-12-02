@@ -1871,6 +1871,11 @@ the worker does not execute the captured application code.
 than live process memory. Check `returned_bytes` and `complete` before decoding:
 reads stop at unmapped or uninitialized bytes. Missing bytes are unknown; do not
 pad an incomplete read with zeros and treat the result as an observation.
+`length` is at most 2,605,056 bytes per call. MCP sends each byte as two hex
+characters in both `structuredContent` and the text block, so a full read fits
+the 10 MiB minimum MCP response with room for its Evidence envelope. Read a
+longer range as consecutive calls that start where the previous `returned_bytes`
+ended.
 
 `list_segments` reports memory-block initialization and address-space facts.
 `address_to_file_offset` maps one address through the provider's source-byte

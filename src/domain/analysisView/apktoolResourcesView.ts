@@ -26,7 +26,7 @@ import {
   pageViewCoverage,
 } from "./analysisViewCoverage.js";
 import {
-  assertOwnedView,
+  ownedView,
   type AdmittedView,
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
@@ -199,18 +199,18 @@ const stringsPage = <Shared extends object>(
 /** Project a retained decode's summary, one strings page or one manifest page. */
 export const projectApktoolResourcesView = (
   parent: AnalysisViewParent,
-  admitted: AdmittedView,
+  request: AdmittedView,
 ) => {
-  if (admitted.kind !== "android-resources" && admitted.kind !== "summary")
+  const admitted = ownedView<SummaryAnalysisView | ResourcesView>(
+    request,
+    "summary",
+    "android-resources",
+  );
+  if (admitted === undefined)
     return invalidAnalysisView(
       "Select an android-resources or summary view.",
       "kind",
     );
-  assertOwnedView<SummaryAnalysisView | ResourcesView>(
-    admitted,
-    "summary",
-    "android-resources",
-  );
   const parsed = readReport(parent);
   if (!parsed.ok) return parsed;
   const report = parsed.value;

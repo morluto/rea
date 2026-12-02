@@ -45,7 +45,21 @@ import { isDigest } from "../domain/digests.js";
 const GUIDANCE_CURSOR_PREFIX = "rea-guidance-page-v1.";
 const GUIDANCE_LOCATOR_PREFIX = "rea-guide-v1.";
 const SKILL_ROOT = `../../skills/${PRODUCT_IDENTITY.skillName}/`;
-const SOURCE = "installed_rea_guidance" as const;
+const GUIDANCE_ORIGIN = {
+  source: "installed_rea_guidance",
+  content_kind: "documentation",
+} as const;
+
+const formatGuidanceResult =
+  <Output extends { readonly status: string }>(schema: z.ZodType<Output>) =>
+  (payload: { readonly status: Output["status"] } & Record<string, unknown>) =>
+    ok(schema.parse({ ...payload, ...GUIDANCE_ORIGIN }));
+
+const searchGuidanceResult = formatGuidanceResult(searchGuidanceOutputSchema);
+const readGuidanceSectionResult = formatGuidanceResult(
+  readGuidanceSectionOutputSchema,
+);
+
 const MAX_GUIDE_FILE_BYTES = 1_048_576;
 const MAX_GUIDE_BUNDLE_BYTES = 4_194_304;
 interface GuidanceBundle {
@@ -433,26 +447,18 @@ const searchGuidanceInScope = async (
   );
   if (loaded.kind === "cleanup") return err(loaded.error);
   if (loaded.kind === "unavailable")
-    return ok(
-      searchGuidanceOutputSchema.parse({
-        status: "bundle_unavailable",
-        source: SOURCE,
-        content_kind: "documentation",
-        message: loaded.message,
-      }),
-    );
+    return searchGuidanceResult({
+      status: "bundle_unavailable",
+      message: loaded.message,
+    });
   const bundle = loaded.bundle;
 
   if (cursor !== undefined && cursor.bundle !== bundle.digest)
-    return ok(
-      searchGuidanceOutputSchema.parse({
-        status: "stale_continuation",
-        source: SOURCE,
-        content_kind: "documentation",
-        message:
-          "The installed guidance changed since this search page was issued. Restart the search to continue with current content.",
-      }),
-    );
+    return searchGuidanceResult({
+      status: "stale_continuation",
+      message:
+        "The installed guidance changed since this search page was issued. Restart the search to continue with current content.",
+    });
 
   const queryWords = words(parsed.data.query);
   const { coverage, ranked } = rankSections(
@@ -462,17 +468,13 @@ const searchGuidanceInScope = async (
   );
 
   if (ranked.length === 0)
-    return ok(
-      searchGuidanceOutputSchema.parse({
-        status: "no_matches",
-        source: SOURCE,
-        content_kind: "documentation",
-        query: parsed.data.query,
-        message:
-          "No bundled guidance sections matched this query. This does not indicate whether an analysis capability is available.",
-        total_matches: 0,
-      }),
-    );
+    return searchGuidanceResult({
+      status: "no_matches",
+      query: parsed.data.query,
+      message:
+        "No bundled guidance sections matched this query. This does not indicate whether an analysis capability is available.",
+      total_matches: 0,
+    });
 
   const offset = cursor?.offset ?? 0;
   if (cursor !== undefined && offset >= ranked.length)
@@ -486,31 +488,27 @@ const searchGuidanceInScope = async (
     ]);
   const page = ranked.slice(offset, offset + parsed.data.limit);
   const hasMore = offset + page.length < ranked.length;
-  return ok(
-    searchGuidanceOutputSchema.parse({
-      status: "matches",
-      source: SOURCE,
-      content_kind: "documentation",
-      package: `${PRODUCT_IDENTITY.packageName}@${PRODUCT_IDENTITY.packageVersion}`,
-      bundle_sha256: bundle.digest,
-      query: parsed.data.query,
-      matches: page.map((match) => presentMatch(bundle, match, coverage)),
-      total_matches: ranked.length,
-      offset,
-      limit: parsed.data.limit,
-      has_more: hasMore,
-      ...(hasMore
-        ? {
-            next_cursor: encodeGuidanceCursor({
-              v: 1,
-              bundle: bundle.digest,
-              query: queryDigest,
-              offset: offset + page.length,
-            }),
-          }
-        : {}),
-    }),
-  );
+  return searchGuidanceResult({
+    status: "matches",
+    package: `${PRODUCT_IDENTITY.packageName}@${PRODUCT_IDENTITY.packageVersion}`,
+    bundle_sha256: bundle.digest,
+    query: parsed.data.query,
+    matches: page.map((match) => presentMatch(bundle, match, coverage)),
+    total_matches: ranked.length,
+    offset,
+    limit: parsed.data.limit,
+    has_more: hasMore,
+    ...(hasMore
+      ? {
+          next_cursor: encodeGuidanceCursor({
+            v: 1,
+            bundle: bundle.digest,
+            query: queryDigest,
+            offset: offset + page.length,
+          }),
+        }
+      : {}),
+  });
 };
 
 interface TermCoverage {
@@ -733,25 +731,17 @@ const readGuidanceSectionInScope = async (
   );
   if (loaded.kind === "cleanup") return err(loaded.error);
   if (loaded.kind === "unavailable")
-    return ok(
-      readGuidanceSectionOutputSchema.parse({
-        status: "bundle_unavailable",
-        source: SOURCE,
-        content_kind: "documentation",
-        message: loaded.message,
-      }),
-    );
+    return readGuidanceSectionResult({
+      status: "bundle_unavailable",
+      message: loaded.message,
+    });
   const bundle = loaded.bundle;
   if (identity.bundle !== bundle.digest)
-    return ok(
-      readGuidanceSectionOutputSchema.parse({
-        status: "stale_locator",
-        source: SOURCE,
-        content_kind: "documentation",
-        message:
-          "The installed guidance changed since this locator was issued. Search again for a current locator.",
-      }),
-    );
+    return readGuidanceSectionResult({
+      status: "stale_locator",
+      message:
+        "The installed guidance changed since this locator was issued. Search again for a current locator.",
+    });
   const candidate = bundle.sectionsByGuide
     .get(identity.guide)
     ?.get(identity.ordinal);
@@ -760,28 +750,20 @@ const readGuidanceSectionInScope = async (
       ? candidate
       : undefined;
   if (section === undefined)
-    return ok(
-      readGuidanceSectionOutputSchema.parse({
-        status: "stale_locator",
-        source: SOURCE,
-        content_kind: "documentation",
-        message:
-          "The selected section is no longer present in the installed guidance. Search again.",
-      }),
-    );
-  return ok(
-    readGuidanceSectionOutputSchema.parse({
-      status: "section",
-      source: SOURCE,
-      content_kind: "documentation",
-      package: `${PRODUCT_IDENTITY.packageName}@${PRODUCT_IDENTITY.packageVersion}`,
-      bundle_sha256: bundle.digest,
-      guide: section.guide,
-      heading: section.heading,
-      locator: parsed.data.locator,
-      content: section.content,
-    }),
-  );
+    return readGuidanceSectionResult({
+      status: "stale_locator",
+      message:
+        "The selected section is no longer present in the installed guidance. Search again.",
+    });
+  return readGuidanceSectionResult({
+    status: "section",
+    package: `${PRODUCT_IDENTITY.packageName}@${PRODUCT_IDENTITY.packageVersion}`,
+    bundle_sha256: bundle.digest,
+    guide: section.guide,
+    heading: section.heading,
+    locator: parsed.data.locator,
+    content: section.content,
+  });
 };
 
 interface LocatorIdentity {

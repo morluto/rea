@@ -15,7 +15,7 @@ import {
   type AnalysisViewParent,
 } from "./analysisViewParent.js";
 import {
-  assertOwnedView,
+  ownedView,
   type AdmittedView,
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
@@ -106,16 +106,16 @@ const readSource = createAnalysisViewResultReader(procedureReferencesSchema);
 /** Page the retained result without re-querying the provider or changing source coverage. */
 export const projectNativeProcedureReferencesView = (
   parent: AnalysisViewParent,
-  view: AdmittedView,
+  admitted: AdmittedView,
 ) => {
-  if (view.kind !== "summary" && view.kind !== "native-procedure-references")
+  const view = ownedView<
+    | SummaryAnalysisView
+    | z.output<typeof nativeProcedureReferencesViewRequestSchema>
+  >(admitted, "summary", "native-procedure-references");
+  if (view === undefined)
     return invalidAnalysisView(
       "Procedure-reference Evidence supports summary and native-procedure-references views.",
     );
-  assertOwnedView<
-    | SummaryAnalysisView
-    | z.output<typeof nativeProcedureReferencesViewRequestSchema>
-  >(view, "summary", "native-procedure-references");
   const parsed = readSource(parent);
   if (!parsed.ok) return parsed;
   const source = parsed.value;
