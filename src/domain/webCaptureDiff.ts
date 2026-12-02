@@ -1,4 +1,8 @@
-import { countValues } from "./valueCounts.js";
+import {
+  responseSamplesContained,
+  type ResponseFacts,
+} from "./webCaptureResponseMatching.js";
+import { samplesContained } from "./valueCounts.js";
 import { digestCanonicalValue } from "./canonicalDigest.js";
 import {
   compareUnicodeCodePoints,
@@ -409,12 +413,6 @@ const redirectComparableFields = [
 type NetworkMetadataField =
   | (typeof networkResponseFields)[number]
   | (typeof redirectMetadataFields)[number];
-type NetworkMetadataValue = string | number | boolean | null;
-type NetworkMetadataCounts = Map<
-  string,
-  Map<NetworkMetadataField, Map<NetworkMetadataValue, number>>
->;
-
 const networkResponseValue = (
   request: Pick<
     WebPageInspection["network"]["requests"][number],
@@ -432,98 +430,15 @@ const networkResponseValue = (
     ? (request.response_source?.[field] ?? null)
     : request[field];
 
-/** Own both comparable fields and completeness instead of deriving it from set sizes. */
-const sharedNetworkMetadata = (
-  before: WebPageInspection,
-  after: WebPageInspection,
-  beforeComplete: boolean,
-  afterComplete: boolean,
-): {
-  readonly fields: ReadonlyMap<string, ReadonlySet<NetworkMetadataField>>;
-  readonly complete: boolean;
-  readonly differences: ReadonlySet<string>;
-} => {
-  const shared = new Map<string, Set<NetworkMetadataField>>();
-  const counts: readonly [NetworkMetadataCounts, NetworkMetadataCounts] = [
-    new Map(),
-    new Map(),
-  ];
-  const owners = new Map<string, string>();
-  let complete = true;
-  const retainKnownFields = <Field extends NetworkMetadataField>(
-    observations: NetworkMetadataCounts,
-    identity: string,
-    value: (field: Field) => string | number | boolean | null,
-    required: readonly Field[],
-    comparable: readonly Field[] = required,
-  ): void => {
-    const fields = shared.get(identity) ?? new Set(comparable);
-    const observed = observations.get(identity) ?? new Map();
-    for (const field of comparable) {
-      const fact = value(field);
-      const values = observed.get(field) ?? new Map();
-      values.set(fact, (values.get(fact) ?? 0) + 1);
-      observed.set(field, values);
-      if (fact === null) {
-        fields.delete(field);
-        if (required.includes(field)) complete = false;
-      }
-    }
-    observations.set(identity, observed);
-    shared.set(identity, fields);
-  };
-  for (const [inspection, observations] of [
-    [before, counts[0]],
-    [after, counts[1]],
-  ] as const)
-    for (const request of inspection.network.requests) {
-      const identity = networkIdentity(request);
-      owners.set(identity, identity);
-      retainKnownFields(
-        observations,
-        identity,
-        (field) => networkResponseValue(request, field),
-        requiredNetworkResponseFields,
-        networkResponseFields,
-      );
-      for (const [index, redirect] of request.redirects.entries()) {
-        const redirectIdentity = redirectNetworkIdentity(identity, index);
-        owners.set(redirectIdentity, identity);
-        retainKnownFields(
-          observations,
-          redirectIdentity,
-          (field) => networkResponseValue(redirect, field),
-          redirectMetadataFields,
-          redirectComparableFields,
-        );
-      }
-    }
-  const differences = new Set<string>();
-  // Unknown values can match any known value, but cannot erase its observed
-  // multiplicity. Compare lower bounds in both directions without pairing
-  // repeated requests by their unstable IDs or order.
-  for (const [left, right, peerComplete] of [
-    [counts[0], counts[1], afterComplete],
-    [counts[1], counts[0], beforeComplete],
-  ] as const) {
-    if (!peerComplete) continue;
-    for (const [identity, fields] of left)
-      for (const [field, values] of fields) {
-        const peer = right.get(identity)?.get(field);
-        if (peer === undefined) continue;
-        for (const [value, count] of values)
-          if (
-            value !== null &&
-            count > (peer.get(value) ?? 0) + (peer.get(null) ?? 0)
-          )
-            differences.add(owners.get(identity)!);
-      }
-  }
-  return { fields: shared, complete, differences };
-};
+const responseMetadataComplete = (inspection: WebPageInspection): boolean =>
+  inspection.network.requests.every(
+    (request) =>
+      requiredNetworkResponseFields.every((field) => request[field] !== null) &&
+      request.redirects.every((redirect) =>
+        redirectMetadataFields.every((field) => redirect[field] !== null),
+      ),
+  );
 
-const redirectNetworkIdentity = (identity: string, index: number): string =>
-  compositeKey([identity, "redirect", index]);
 /** Section lists and per-kind dropped counts independently limit absence evidence. */
 const networkInventoryComplete = (
   inspection: WebPageInspection,
@@ -582,17 +497,10 @@ const networkDimension = (
       ]) && webSocketOpcodesKnown(inspection),
   );
   const requestIdentities = networkIdentityCoverage(before, after);
-  const metadata = sharedNetworkMetadata(
-    before,
-    after,
-    beforeRequestsComplete,
-    afterRequestsComplete,
-  );
   const selected = bodyShapesSelected(before) && bodyShapesSelected(after);
   const webSocketShapes =
     webSocketShapesSelected(before) && webSocketShapesSelected(after);
   const projection = {
-    metadataFields: metadata.fields,
     ambiguousIdentities: requestIdentities.ambiguousIdentities,
     initiatorsComplete: [before, after].every((inspection) =>
       sectionsComplete(inspection, ["network_initiators"]),
@@ -656,7 +564,7 @@ const networkDimension = (
     webSocketShapes,
     webSocketFramesComplete,
   );
-  const [beforeRequests, afterRequests] = networkComparisonMaps(
+  const requestChanges = networkChanges(
     networkSamples(before, sources, projection),
     networkSamples(after, sources, projection),
     beforeRequestsComplete,
@@ -664,14 +572,12 @@ const networkDimension = (
   );
   const compared = compareDimension(
     new Map([
-      ...beforeRequests,
       ...(webSocketInventoryComplete
         ? webSocketMetadataMap(beforeWebSockets)
         : []),
       ...beforeWebSocketPayload,
     ]),
     new Map([
-      ...afterRequests,
       ...(webSocketInventoryComplete
         ? webSocketMetadataMap(afterWebSockets)
         : []),
@@ -688,34 +594,21 @@ const networkDimension = (
     requestIdentities.complete
       ? "Network capture or selected HTTP/WebSocket payload-shape coverage is limited, unavailable, incomplete, or includes dropped network events."
       : "HTTP request identity is incomplete because a resource type is unavailable; potentially matching type groups cannot establish membership/content changes or complete network equality.",
-    // HTTP maps already retain only directionally proven membership/content
-    // changes. WebSocket inventory uses its own coverage independently.
-    (identity) =>
-      identity.startsWith("net_")
-        ? true
-        : identity.startsWith("ws_") && webSocketInventoryComplete,
+    webSocketInventoryComplete,
   );
-  if (metadata.differences.size > 0) {
-    const changes = new Map(
-      compared.changes.map((change) => [change.identity, change]),
+  if (requestChanges.length > 0) {
+    const changes = [...compared.changes, ...requestChanges].sort(
+      (left, right) => compareUnicodeCodePoints(left.identity, right.identity),
     );
-    for (const identity of metadata.differences)
-      if (
-        !requestIdentities.ambiguousIdentities.has(identity) &&
-        !changes.has(identity)
-      )
-        changes.set(identity, { identity, change: "modified" });
-    if (changes.size > 0)
-      return {
-        status: "changed",
-        total_changes: changes.size,
-        changes: [...changes.values()].sort((a, b) =>
-          compareUnicodeCodePoints(a.identity, b.identity),
-        ),
-        reason: null,
-      };
+    return {
+      status: "changed",
+      total_changes: changes.length,
+      changes,
+      reason: null,
+    };
   }
-  if (metadata.complete) return compared;
+  if (responseMetadataComplete(before) && responseMetadataComplete(after))
+    return compared;
   const responseEvidenceReason =
     "HTTP response or redirect status, MIME type, byte count, or resource-type evidence is incomplete.";
   if (compared.status === "changed") return compared;
@@ -734,104 +627,79 @@ const networkSamples = (
   inspection: WebPageInspection,
   sources: ReadonlyMap<string, BodyShapeSources>,
   projection: {
-    readonly metadataFields: ReadonlyMap<
-      string,
-      ReadonlySet<NetworkMetadataField>
-    >;
     readonly ambiguousIdentities: ReadonlySet<string>;
     readonly initiatorsComplete: boolean;
   },
-): ReadonlyMap<string, readonly string[]> => {
-  const grouped = new Map<string, string[]>();
+): ReadonlyMap<string, ResponseFacts[]> => {
+  const grouped = new Map<string, ResponseFacts[]>();
   for (const request of inspection.network.requests) {
     const identity = networkIdentity(request);
-    // A missing type can move repeated requests between these buckets. Neither
-    // their counts nor fingerprints establish a change to that typed group.
     if (projection.ambiguousIdentities.has(identity)) continue;
     const shapes = sources.get(identity);
-    const values = grouped.get(identity) ?? [];
-    const response: Record<string, unknown> = {};
-    for (const field of projection.metadataFields.get(identity) ?? [])
-      response[field] = networkResponseValue(request, field);
-    values.push(
-      digestCanonicalValue({
-        ...response,
-        redirects: request.redirects.map(
-          (
-            {
-              request_timestamp: _requestTimestamp,
-              redirect_event_timestamp: _redirectEventTimestamp,
-              ...redirect
-            },
-            index,
-          ) => {
-            const response: Record<string, unknown> = {};
-            const fields = projection.metadataFields.get(
-              redirectNetworkIdentity(identity, index),
-            );
-            for (const field of fields ?? [])
-              response[field] = networkResponseValue(redirect, field);
-            return {
-              url: redirect.url,
-              response_url: redirect.response_url,
-              method: redirect.method,
-              ...response,
-            };
-          },
+    const stable = digestCanonicalValue({
+      redirects: request.redirects.map(({ url, response_url, method }) => ({
+        url,
+        response_url,
+        method,
+      })),
+      ...(projection.initiatorsComplete
+        ? { initiator: request.initiator }
+        : {}),
+      ...(shapes?.request === true
+        ? { request_shape: request.body_shapes.request }
+        : {}),
+      ...(shapes?.response === true
+        ? { response_shape: request.body_shapes.response }
+        : {}),
+    });
+    const rows = grouped.get(identity) ?? [];
+    rows.push([
+      stable,
+      ...networkResponseFields.map((field) =>
+        networkResponseValue(request, field),
+      ),
+      ...request.redirects.flatMap((redirect) =>
+        redirectComparableFields.map((field) =>
+          networkResponseValue(redirect, field),
         ),
-        ...(projection.initiatorsComplete
-          ? { initiator: request.initiator }
-          : {}),
-        ...(shapes?.request === true
-          ? { request_shape: request.body_shapes.request }
-          : {}),
-        ...(shapes?.response === true
-          ? { response_shape: request.body_shapes.response }
-          : {}),
-      }),
-    );
-    grouped.set(identity, values);
+      ),
+    ]);
+    grouped.set(identity, rows);
   }
   return grouped;
 };
 
-/** A partial multiset may omit any sample, including a distinct response. */
-const networkComparisonMaps = (
-  before: ReadonlyMap<string, readonly string[]>,
-  after: ReadonlyMap<string, readonly string[]>,
+/** Only a complete peer can rule out a match for an observed response. */
+const networkChanges = (
+  before: ReadonlyMap<string, ResponseFacts[]>,
+  after: ReadonlyMap<string, ResponseFacts[]>,
   beforeComplete: boolean,
   afterComplete: boolean,
-): readonly [ReadonlyMap<string, string>, ReadonlyMap<string, string>] => {
-  const left = new Map<string, string>();
-  const right = new Map<string, string>();
+): Change[] => {
+  const changes: Change[] = [];
+  if (!beforeComplete && !afterComplete) return changes;
   for (const identity of new Set([...before.keys(), ...after.keys()])) {
     const previous = before.get(identity) ?? [];
     const next = after.get(identity) ?? [];
+    // Equal-size complete groups need a single bijection in either direction.
     if (
-      !(beforeComplete && afterComplete) &&
-      !(beforeComplete && !samplesContained(next, previous)) &&
-      !(afterComplete && !samplesContained(previous, next))
-    )
-      continue;
-    if (before.has(identity))
-      left.set(identity, digestCanonicalValue([...previous].sort()));
-    if (after.has(identity))
-      right.set(identity, digestCanonicalValue([...next].sort()));
+      (afterComplete && !responseSamplesContained(previous, next)) ||
+      (beforeComplete &&
+        !(afterComplete && previous.length === next.length) &&
+        !responseSamplesContained(next, previous))
+    ) {
+      changes.push({
+        identity,
+        change:
+          previous.length === 0
+            ? "added"
+            : next.length === 0
+              ? "removed"
+              : "modified",
+      });
+    }
   }
-  return [left, right];
-};
-
-const samplesContained = (
-  samples: readonly string[],
-  complete: readonly string[],
-): boolean => {
-  const counts = countValues(complete);
-  for (const sample of samples) {
-    const count = counts.get(sample) ?? 0;
-    if (count === 0) return false;
-    counts.set(sample, count - 1);
-  }
-  return true;
+  return changes;
 };
 
 type WebSocketGroup = {
