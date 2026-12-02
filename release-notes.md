@@ -552,6 +552,7 @@
 * **beam:** reuse the CLI Evidence reader ([#15171](https://github.com/morluto/rea/issues/15171)) ([9732225](https://github.com/morluto/rea/commit/97322254dd95fee5dbfb72c2cf65de61ee2e282c))
 * **binary-layout:** reuse shared report fixture ([#15516](https://github.com/morluto/rea/issues/15516)) ([7f54880](https://github.com/morluto/rea/commit/7f548808cbd17355cfe9256e5b550c279e23ab10))
 * **browser:** ask for one comparison pair when neither is supplied ([7ff5e7f](https://github.com/morluto/rea/commit/7ff5e7fa71dad203c9af210993568f952884f7b9))
+* **browser:** call the scenario comparison helper directly ([#16042](https://github.com/morluto/rea/issues/16042)) ([7333b8c](https://github.com/morluto/rea/commit/7333b8c594148cbc06e009d999c665466e3152c9))
 * **browser:** reuse scenario capture pair comparison ([#16041](https://github.com/morluto/rea/issues/16041)) ([8654557](https://github.com/morluto/rea/commit/865455717170f5c6a84ce3b2805f882552eb48e4))
 * **browser:** share complete capture fixture ([#15755](https://github.com/morluto/rea/issues/15755)) ([8872e4b](https://github.com/morluto/rea/commit/8872e4bb921391240fb0fb6ba856e1ae2f580fc3))
 * **bun:** expect resource_constraint for the Bun module-count admission ([#15686](https://github.com/morluto/rea/issues/15686)) ([761dd47](https://github.com/morluto/rea/commit/761dd472b1373802ce855b3a6db45876adb408f4))
