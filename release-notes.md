@@ -230,6 +230,7 @@
 * **png:** reconstruct scanlines with one filter dispatch ([#11818](https://github.com/morluto/rea/issues/11818)) ([901d9a1](https://github.com/morluto/rea/commit/901d9a188efc96fb726c338d2820334a36ba8f7d))
 * **png:** reuse inflated scanline storage in screenshot comparisons ([6af7a04](https://github.com/morluto/rea/commit/6af7a04dd9661c65ca64648e17c9e117dc00cc77))
 * **png:** reuse scanline storage in screenshot comparisons ([#15215](https://github.com/morluto/rea/issues/15215)) ([6af7a04](https://github.com/morluto/rea/commit/6af7a04dd9661c65ca64648e17c9e117dc00cc77))
+* **source-maps:** reuse the codec across MCP calls ([#15748](https://github.com/morluto/rea/issues/15748)) ([700bd09](https://github.com/morluto/rea/commit/700bd0952f2200b9a094350760589817f760fad8))
 
 
 ### Code Refactoring
@@ -426,6 +427,7 @@
 * **browser:** ask for one comparison pair when neither is supplied ([7ff5e7f](https://github.com/morluto/rea/commit/7ff5e7fa71dad203c9af210993568f952884f7b9))
 * **browser:** share complete capture fixture ([#15755](https://github.com/morluto/rea/issues/15755)) ([8872e4b](https://github.com/morluto/rea/commit/8872e4bb921391240fb0fb6ba856e1ae2f580fc3))
 * **bun:** expect resource_constraint for the Bun module-count admission ([#15686](https://github.com/morluto/rea/issues/15686)) ([761dd47](https://github.com/morluto/rea/commit/761dd472b1373802ce855b3a6db45876adb408f4))
+* **clients:** verify native OpenCode integration against OpenCode V2 ([#10178](https://github.com/morluto/rea/issues/10178)) ([104c1c1](https://github.com/morluto/rea/commit/104c1c189e5996a7e46314744d1591e9e43036e7))
 * **cli:** select export-web-scripts' capture file in the contract parity check ([#15418](https://github.com/morluto/rea/issues/15418)) ([0b7f222](https://github.com/morluto/rea/commit/0b7f2229b52b02dd34b0f5e84819ef76e352171d))
 * **debuggers:** pin cleanup retry, close admission and retained-owner facts ([#15395](https://github.com/morluto/rea/issues/15395)) ([5364625](https://github.com/morluto/rea/commit/536462559a81af3c9e08f632f40c53d327426941))
 * **deno:** share Intel trailer fixture records ([#15607](https://github.com/morluto/rea/issues/15607)) ([39ec1f7](https://github.com/morluto/rea/commit/39ec1f7113604e1b0fe22dc72b98f93bc6f40ab2))
