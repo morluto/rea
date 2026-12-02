@@ -27,10 +27,7 @@ import {
 import { classifyProviderFailure } from "../providers/classifyProviderFailure.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
-import type {
-  AnalysisError,
-  AnalysisCapturedOutput,
-} from "../domain/analysisErrorBase.js";
+import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import { projectAnalysisErrorWithoutCapturedOutput } from "../domain/analysisErrorProjection.js";
 import type { FirmwareDeadline } from "./FirmwareDeadline.js";
 import {
@@ -136,16 +133,21 @@ export const resolveFirmwareCommand = async (
   signal?: AbortSignal,
 ) => {
   const variable = FIRMWARE_TOOL_REQUIREMENTS[engine].commandEnvironment;
+  // No setting makes another host supported, so the host is refused before
+  // the configuration is read.
+  if (!firmwareHostSupported(platform)) {
+    const reason = `This firmware integration runs only on Linux; this host is ${platform}`;
+    throw new AnalysisCapabilityUnavailableError(engine, operation, reason, {
+      userMessage: `${reason}.`,
+      remediationAction: `Run ${operation} on a Linux host with ${variable} set; no setting enables it on this host.`,
+    });
+  }
   const configured = environment[variable];
-  if (
-    !firmwareHostSupported(platform) ||
-    configured === undefined ||
-    !isAbsolute(configured)
-  )
+  if (configured === undefined || !isAbsolute(configured))
     throw firmwareToolUnavailable(
       engine,
       operation,
-      `This integration requires Linux and an absolute ${variable} path to the caller-supplied tool`,
+      `This integration requires an absolute ${variable} path to the caller-supplied tool`,
     );
   const selection = await selectArtifactCommandPath(configured, signal).catch(
     (cause: unknown) => {

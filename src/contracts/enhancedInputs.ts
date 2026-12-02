@@ -26,7 +26,9 @@ export const enhancedInputSchemas = {
   get_objc_protocols: z.strictObject({}),
   batch_decompile: z.strictObject({
     addresses: z
-      .array(z.string().describe("A provider-normalized procedure address"))
+      .array(
+        z.string().min(1).describe("A provider-normalized procedure address"),
+      )
       .max(MAX_ENHANCED_RECORDS)
       .default([]),
   }),
@@ -34,6 +36,7 @@ export const enhancedInputSchemas = {
   get_call_graph: z.strictObject({
     address: z
       .string()
+      .min(1)
       .describe(
         "A procedure symbol or address to resolve to its canonical entry",
       ),
@@ -69,7 +72,26 @@ export const enhancedInputSchemas = {
         "Case-sensitive literal filter applied to provider procedure names and their supporting Swift manglings.",
       ),
   }),
-  find_xrefs_to_name: z.strictObject({ name: z.string() }),
+  find_xrefs_to_name: z.strictObject({
+    name: z
+      .string()
+      .min(1)
+      .describe("A symbol, import, or data name to resolve to xref targets"),
+    limit: z
+      .number()
+      .int()
+      .min(1)
+      .optional()
+      .describe(
+        "Maximum number of xref addresses to return; omit to return the observed suffix",
+      ),
+    offset: z
+      .number()
+      .int()
+      .min(0)
+      .optional()
+      .describe("Zero-based starting xref index; defaults to 0"),
+  }),
   binary_overview: z.strictObject({}),
   // Provider input excludes delivery detail, which belongs to the MCP tool contract.
   analyze_function: nativeProcedureInputSchema,
@@ -77,9 +99,10 @@ export const enhancedInputSchemas = {
   trace_feature: traceLiteralInputSchema,
   trace_call_path: z
     .strictObject({
-      start: z.string().describe("A starting procedure symbol or address"),
+      start: z.string().min(1).describe("A starting procedure symbol or address"),
       goal: z
         .string()
+        .min(1)
         .describe("An optional destination procedure symbol or address")
         .optional(),
       goals: z

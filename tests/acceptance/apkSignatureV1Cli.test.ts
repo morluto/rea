@@ -2,7 +2,7 @@ import {
   canonicalOutputSchema,
   withCanonicalOutputSchema,
 } from "../fixtures/canonicalOutputSchema.js";
-import { parseZipTail } from "../../src/domain/apkSignature/apkSigningBlock.js";
+import { parseZipTailFromReader } from "../../src/domain/apkSignature/apkSigningBlock.js";
 import { centralDirectoryV1SignatureEntries } from "../../src/domain/apkSignature/apkV1Signature.js";
 import { apkSignatureResultSchema } from "../../src/domain/apkSignature/apkSignatureReport.js";
 import { writeFile } from "node:fs/promises";
@@ -39,9 +39,9 @@ import {
 } from "../fixtures/apkSignature/v1SignatureBlock.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { parseMcpToolError } from "../fixtures/mcpToolError.js";
-import { connectLocalToolsMcp } from "../fixtures/localToolsMcp.js";
 import { cliTest } from "../support/cli/cliFixture.js";
 import { createTestMcp } from "../support/mcp/mcpFixture.js";
+import { bufferByteSource } from "../../src/domain/byteSource.js";
 
 const completeEvidence = (value: unknown) => {
   const evidence = toolContract("inspect_apk_signature").outputSchema.parse(
@@ -409,7 +409,8 @@ cliTest(
       `${block}: 2 bytes follow the PKCS#7 ContentInfo and were ignored, as apksig ignores them.`,
     );
 
-    const { call } = await connectLocalToolsMcp();
+    const call = await cli.sharedMcpCall?.();
+    if (call === undefined) throw new Error("Expected a stdio MCP session");
     for (const [path, decodeError] of cases) {
       const result = await call("inspect_apk_signature", {
         path,
@@ -686,10 +687,11 @@ cliTest(
       stored: true,
     }));
     const bytes = await zipWith(entries, { dataDescriptor: false });
-    const tail = parseZipTail(bytes);
+    const reader = bufferByteSource(bytes, 4);
+    const tail = await parseZipTailFromReader(reader);
     if (!tail.ok) throw new Error("Expected a framed ZIP tail");
     const { centralDirectoryOffset, centralDirectorySize, totalEntries } =
-      tail.value;
+      tail.value.tail;
     const parsed = centralDirectoryV1SignatureEntries(
       bytes,
       centralDirectoryOffset,
@@ -703,7 +705,8 @@ cliTest(
     const { central } = zipEntryOffsets(bytes, "META-INF/F4096.SF");
     malformed.writeUInt16LE(0xffff, central + 28);
 
-    const { call } = await connectLocalToolsMcp();
+    const call = await cli.sharedMcpCall?.();
+    if (call === undefined) throw new Error("Expected a stdio MCP session");
     for (const [name, selected, expected] of [
       [
         "framed",
@@ -727,17 +730,12 @@ cliTest(
         "malformed",
         malformed,
         {
-          code: "invalid_request",
+          code: "unsupported_target",
           details: {
-            issues: [
-              {
-                path: ["path"],
-                reason: "invalid_value",
-                message: expect.stringContaining(
-                  "central-directory file name runs past the directory",
-                ),
-              },
-            ],
+            failure_kind: "malformed",
+            reason: expect.stringContaining(
+              "central-directory file name runs past the directory",
+            ),
           },
         },
       ],

@@ -9,9 +9,10 @@ import {
 } from "./advertisedDialect.js";
 import { compactAdvertisedInputSchema } from "./compactInputSchema.js";
 import {
+  pruneSchemaBeyondDepth,
+  schemaDepth,
   inlineWithinBudget,
   jsonValueSchema,
-  stripAnnotations,
 } from "./compactJsonSchema.js";
 import { JsonSchemaReferences } from "./jsonSchemaReferences.js";
 
@@ -102,9 +103,11 @@ describe("compact advertised input schema", () => {
     expect(presentation).toBe("inline");
     // Root guidance and dependency prose move to the tool description.
     expect(schema.description).toBeUndefined();
+    // Root defaults are named; nested field prose and defaults leave.
     expect(guidance).toEqual([
       "Root group guidance stays.",
       "When limits is provided, also provide query.",
+      'Defaults: query="seed".',
     ]);
     const query = (schema.properties as Record<string, unknown>)
       .query as Record<string, unknown>;
@@ -122,19 +125,23 @@ describe("compact advertised input schema", () => {
       description: "saved data",
       default: { keep: "me" },
     };
-    const schema = stripAnnotations({
+    const schema = inlineWithinBudget(
+      {
+        type: "object",
+        properties: {
+          mode: { enum: [literalMode] },
+          pinned: { const: { description: "literal" } },
+        },
+      },
+      16_384,
+      { stripAnnotations: true },
+    );
+    expect(schema).toEqual({
       type: "object",
       properties: {
         mode: { enum: [literalMode] },
         pinned: { const: { description: "literal" } },
       },
-    });
-    const properties = schema.properties as Record<string, unknown>;
-    expect((properties.mode as Record<string, unknown>).enum).toEqual([
-      literalMode,
-    ]);
-    expect((properties.pinned as Record<string, unknown>).const).toEqual({
-      description: "literal",
     });
   });
 
@@ -175,7 +182,7 @@ describe("compact advertised input schema", () => {
       expect(compact(input)).toBe(canonical(input));
   });
 
-  it("does not reintroduce unsupported dialect keywords in reduced schemas", () => {
+  it("does not reintroduce unsupported dialect keywords in deep schemas", () => {
     let nested: Record<string, unknown> = { type: "string" };
     for (let level = 0; level < 12; level += 1)
       nested = { type: "object", properties: { child: nested } };
@@ -188,7 +195,10 @@ describe("compact advertised input schema", () => {
       },
       1_500,
     );
-    expect(presentation).toBe("reduced");
+    // Depth alone no longer forces a whole-schema reduction; only the
+    // branches past the limit are elided.
+    expect(presentation).toBe("inline");
+    expect(schemaDepth(schema)).toBeLessThanOrEqual(10);
     expect(schema).not.toHaveProperty("$schema");
     expect(schema).not.toHaveProperty("dependentRequired");
     expect(guidance).toContain("When detail is provided, also provide target.");
@@ -248,8 +258,59 @@ describe("compact advertised input schema", () => {
   });
 });
 
-it("keeps pattern-admitted property names open in reduced schemas", () => {
-  // Nesting past the dialect's depth limit forces the reduced form.
+it("prunes deep branches without breaking closed objects, not, oneOf, or fitting enums", () => {
+  const nest = (
+    leaf: Record<string, unknown>,
+    levels: number,
+  ): Record<string, unknown> =>
+    levels === 0
+      ? leaf
+      : {
+          type: "object",
+          properties: { child: nest(leaf, levels - 1) },
+          required: ["child"],
+          additionalProperties: false,
+        };
+  // Closed chain: a pruned node must not require a property it now forbids.
+  const closed = {
+    type: "object",
+    properties: { a: nest({ type: "string" }, 6) },
+    required: ["a"],
+    additionalProperties: false,
+  };
+  const prunedClosed = pruneSchemaBeyondDepth(closed);
+  expect(prunedClosed).not.toBeUndefined();
+  const validateClosed = new Ajv2020({ strict: false }).compile(prunedClosed!);
+  expect(
+    validateClosed({ a: { child: { child: { child: { child: "x" } } } } }),
+  ).toBe(true);
+  // Widening under `not` or `oneOf` can reject valid values: no pruning there.
+  expect(
+    pruneSchemaBeyondDepth({
+      type: "object",
+      properties: { deep: { not: nest({ type: "string" }, 8) } },
+    }),
+  ).toBeUndefined();
+  expect(
+    pruneSchemaBeyondDepth({
+      type: "object",
+      properties: { deep: { oneOf: [nest({ type: "string" }, 8)] } },
+    }),
+  ).toBeUndefined();
+  // A branch that already fits keeps its rules when a sibling is pruned.
+  const withEnum = {
+    type: "object",
+    properties: {
+      mode: nest({ type: "string", enum: ["a", "b"] }, 3),
+      deep: nest({ type: "string" }, 9),
+    },
+  };
+  const prunedEnum = pruneSchemaBeyondDepth(withEnum);
+  expect(JSON.stringify(prunedEnum)).toContain('"enum":["a","b"]');
+});
+
+it("keeps pattern-admitted property names open in deep schemas", () => {
+  // Nesting past the dialect's depth limit prunes only the deep branches.
   let deep: Record<string, unknown> = { type: "string" };
   for (let level = 0; level < 12; level++)
     deep = { type: "object", properties: { next: deep } };
@@ -263,7 +324,7 @@ it("keeps pattern-admitted property names open in reduced schemas", () => {
     canonical,
     10_000,
   );
-  expect(presentation).toBe("reduced");
+  expect(presentation).toBe("inline");
   const compact = new Ajv2020({ strict: false }).compile(schema);
   expect(new Ajv2020({ strict: false }).compile(canonical)({ b: "ok" })).toBe(
     true,
@@ -675,6 +736,71 @@ describe("compact input schema budget and reduction", () => {
     expect(compacted.schema.required).toEqual(["before", "after"]);
   });
 
+  it("keeps root names and types when scalar rules alone overflow the budget", () => {
+    const operations = Array.from(
+      { length: 1500 },
+      (_, index) => `operation_${index}`,
+    );
+    const { schema, presentation } = compactAdvertisedInputSchema(
+      {
+        type: "object",
+        properties: {
+          operation: { type: "string", enum: operations },
+          count: { type: "integer", minimum: 1 },
+        },
+        required: ["operation"],
+        additionalProperties: false,
+      },
+      ADVERTISED_INPUT_SCHEMA_MAX_BYTES,
+    );
+    expect(presentation).toBe("reduced");
+    expect(schema.required).toEqual(["operation"]);
+    expect(schema.properties).toEqual({
+      operation: { type: "string" },
+      count: { type: "integer" },
+    });
+  });
+
+  it("states the smallest example whose UTF-8 JSON fits the guidance budget", () => {
+    // 1,022 bytes of JSON: within the 1 KiB bound, though escaping the text
+    // again would count 1,026.
+    const fits = { query: "a".repeat(1010) };
+    const { guidance } = compactAdvertisedInputSchema(
+      {
+        type: "object",
+        properties: {
+          query: { type: "string" },
+          nested: oversizedPairSchema(),
+        },
+        examples: [fits, { query: "é".repeat(600) }],
+      },
+      1024,
+    );
+    expect(guidance).toContain(`Example arguments: ${JSON.stringify(fits)}`);
+  });
+
+  it("states defaults through each property's own reference scope", () => {
+    const { guidance } = compactAdvertisedInputSchema(
+      {
+        type: "object",
+        $defs: { mode: { type: "string", default: "root" } },
+        properties: {
+          mode: {
+            $id: "https://example.test/mode.json",
+            $ref: "#/$defs/mode",
+            $defs: {
+              mode: { $ref: "#/$defs/chained" },
+              chained: { type: "string", default: "local" },
+            },
+          },
+          nested: oversizedPairSchema(),
+        },
+      },
+      1024,
+    );
+    expect(guidance).toContain('Defaults: mode="local".');
+  });
+
   it("produces deterministic output for equal input", () => {
     const schema = {
       type: "object",
@@ -920,15 +1046,13 @@ it.each(["child.json", "https://example.test/child.json"])(
 );
 
 it("includes restored root identity in the compact byte budget", () => {
-  const result = compactAdvertisedInputSchema(
-    {
-      $id: `https://example.test/${"a".repeat(1024)}`,
-      type: "object",
-      properties: { value: { type: "number" } },
-    },
-    512,
-  );
-  expect(result.presentation).toBe("reduced");
+  const canonical = {
+    $id: `https://example.test/${"a".repeat(1024)}`,
+    type: "object",
+    properties: { value: { type: "number" } },
+  };
+  expect(inlineWithinBudget(canonical, 512)).toBeUndefined();
+  const result = compactAdvertisedInputSchema(canonical, 512);
   expect(serializedBytes(result.schema)).toBeLessThanOrEqual(512);
   expect(result.schema.properties).toEqual({ value: { type: "number" } });
 });
@@ -939,7 +1063,6 @@ it("bounds an oversized root description while retaining an object input", () =>
     { type: "object", description: "x".repeat(budget + 1), properties: {} },
     budget,
   );
-  expect(result.presentation).toBe("reduced");
   expect(serializedBytes(result.schema)).toBeLessThanOrEqual(budget);
   const validate = new Ajv2020({ strict: false }).compile(result.schema);
   expect(validate({ value: "allowed" })).toBe(true);
@@ -1127,50 +1250,77 @@ describe("reduced array item presentation", () => {
   });
 });
 
-describe("on-the-fly annotation stripping parity", () => {
-  it("matches pre-stripped inlining for map keys, empty schemas, ref siblings, and stripped pointers", () => {
-    const cases: readonly Record<string, unknown>[] = [
-      {
-        type: "object",
-        description: "Root doc stays.",
-        default: { x: 1 },
-        properties: {
-          default: { type: "boolean", default: true, title: "Default flag" },
-          any: { description: "Becomes json value schema." },
-          forbid: { not: { description: "Empty negation." } },
-          aliased: { $ref: "#/$defs/leaf", description: "Sibling doc drops." },
+describe("budgeted annotation stripping", () => {
+  it("preserves validation and refuses references to removed annotations", () => {
+    const cases: readonly [Record<string, unknown>, unknown][] = [
+      [
+        {
+          type: "object",
+          description: "Root doc stays.",
+          default: { x: 1 },
+          properties: {
+            default: { type: "boolean", default: true, title: "Default flag" },
+            any: { description: "Becomes json value schema." },
+            forbid: { not: { description: "Empty negation." } },
+            aliased: {
+              $ref: "#/$defs/leaf",
+              description: "Sibling doc drops.",
+            },
+          },
+          $defs: {
+            leaf: { type: "string", description: "Def doc drops.", title: "L" },
+          },
         },
-        $defs: {
-          leaf: { type: "string", description: "Def doc drops.", title: "L" },
+        {
+          type: "object",
+          description: "Root doc stays.",
+          properties: {
+            default: { type: "boolean" },
+            any: jsonValueSchema(),
+            forbid: { not: {} },
+            aliased: { type: "string" },
+          },
         },
-      },
-      {
-        $schema: "http://json-schema.org/draft-07/schema#",
-        type: "object",
-        definitions: { leaf: { type: "number", examples: [1] } },
-        properties: {
-          count: { $ref: "#/definitions/leaf", description: "Doc drops." },
+      ],
+      [
+        {
+          $schema: "http://json-schema.org/draft-07/schema#",
+          type: "object",
+          definitions: { leaf: { type: "number", examples: [1] } },
+          properties: {
+            count: { $ref: "#/definitions/leaf", description: "Doc drops." },
+          },
         },
-      },
-      {
-        type: "object",
-        $defs: {
-          node: { type: "string", default: "fallback" },
+        {
+          $schema: "http://json-schema.org/draft-07/schema#",
+          type: "object",
+          properties: { count: { type: "number" } },
         },
-        properties: {
-          bad: { $ref: "#/$defs/node/default" },
+      ],
+      [
+        {
+          type: "object",
+          $defs: {
+            node: { type: "string", default: "fallback" },
+          },
+          properties: {
+            bad: { $ref: "#/$defs/node/default" },
+          },
         },
-      },
-      {
-        type: "object",
-        properties: {
-          bad: { $ref: "#/properties/x/description" },
-          x: { type: "string", description: "Stripped doc" },
+        undefined,
+      ],
+      [
+        {
+          type: "object",
+          properties: {
+            bad: { $ref: "#/properties/x/description" },
+            x: { type: "string", description: "Stripped doc" },
+          },
         },
-      },
+        undefined,
+      ],
     ];
-    for (const schema of cases) {
-      const expected = inlineWithinBudget(stripAnnotations(schema), 16_384);
+    for (const [schema, expected] of cases) {
       const actual = inlineWithinBudget(schema, 16_384, {
         stripAnnotations: true,
         references: new JsonSchemaReferences(schema),

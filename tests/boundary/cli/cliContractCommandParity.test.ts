@@ -7,8 +7,8 @@ import {
   contractNamed,
   describeContractCommand,
   describeOperationChoices,
-  describeContractDocumentCommand,
 } from "../../../src/cli/contractCliDescription.js";
+import { describeContractDocumentCommand } from "../../../src/cli/contractCliDocumentDescription.js";
 import type {
   ContractCliDescription,
   ContractCliParameter,
@@ -274,7 +274,9 @@ const requiredValue = (
   parameter: ContractCliParameter,
 ): unknown =>
   parameter.callerPath
-    ? "rel/target"
+    ? parameter.repeatable
+      ? ["rel/target"]
+      : "rel/target"
     : probes(suppliedField(description, parameter)).find(
         (value) =>
           value !== undefined &&
@@ -400,6 +402,9 @@ const ARGV_SATISFYING_RULES: Readonly<
     beforeJson: JSON.stringify(screenshotExample.before),
     afterJson: JSON.stringify(screenshotExample.after),
   },
+  // The export takes exactly one capture source, a file or capture Evidence,
+  // so neither is required alone; select the positional file.
+  "export-web-scripts": { capturePath: "rel/target" },
   // Each side must be process capture Evidence.
   "compare-process-captures": {
     left: JSON.stringify(processComparisonExample.left),
@@ -680,8 +685,17 @@ describe("Registration refusals of contract commands", () => {
   });
 });
 
+// Commands without CLI-only options have nothing to keep out of the input.
+const commandsWithCliOnlyOptions = each.filter(
+  ([, { cliOnlyOptions }]) => cliOnlyOptions.length > 0,
+);
+
 describe("CLI-only options of contract commands", () => {
-  it.each(each)(
+  it("has commands with CLI-only options to check", () => {
+    expect(commandsWithCliOnlyOptions.length).toBeGreaterThan(0);
+  });
+
+  it.each(commandsWithCliOnlyOptions)(
     "%s keeps its CLI-only options out of the contract input",
     (_command, description) => {
       const cliKeys = description.cliOnlyOptions.map(({ key }) => key);
@@ -1687,7 +1701,12 @@ describe("JSON-document delivery options", () => {
     ).toEqual(["required", "optional"]);
     expect(flagged.admitDelivery({ detail: "complete" })).toEqual({
       ok: true,
-      value: { detail: "complete", evidenceOutput: undefined },
+      // A contract that declares no effects is assumed rerunnable.
+      value: {
+        detail: "complete",
+        evidenceOutput: undefined,
+        rerunRecoversResult: true,
+      },
     });
     expect(
       flagged.admitDelivery({
@@ -1700,6 +1719,7 @@ describe("JSON-document delivery options", () => {
       value: {
         detail: "summary",
         evidenceOutput: "out.json",
+        rerunRecoversResult: true,
         view: { offset: 2 },
       },
     });

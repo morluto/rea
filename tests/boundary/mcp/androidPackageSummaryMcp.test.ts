@@ -47,10 +47,8 @@ import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { writeOrderedZip } from "../../fixtures/artifactEntryOrder.js";
-import {
-  createJadxProtocolFixture,
-  verifyJadxFixtureCleanup,
-} from "../../fixtures/android/jadx.js";
+import { expectProviderLaunchCleanup } from "../../support/process/expectProviderLaunchCleanup.js";
+import { createJadxProtocolFixture } from "../../fixtures/android/jadx.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 
 async function assertAndroidPackageSelectedFacetContract(options: {
@@ -90,7 +88,7 @@ async function assertAndroidPackageSelectedFacetContract(options: {
   }
 }
 
-const createJniSummaryContractFixture = async () => {
+const createJniSummaryContractFixture = async (descriptor = "(I)I") => {
   const root = await createTestTempDirectory("rea-jni-default-summary-");
   const apk = join(root, "selected.apk");
   await writeOrderedZip(apk, ["AndroidManifest.xml", "classes.dex"]);
@@ -108,7 +106,7 @@ const createJniSummaryContractFixture = async () => {
       source_index: index,
       class_name,
       method_name: index === 0 ? "readNative" : "notSelected",
-      descriptor: "(I)I",
+      descriptor,
       dex_entry: "classes.dex",
       dex_entry_index: 1,
       class_index: index,
@@ -351,8 +349,15 @@ it.skipIf(process.platform === "win32")(
     expect(view.artifact.sha256).not.toBe(report.engine.artifact_sha256);
     expect(receipt.evidence_id).not.toBe(parent.evidence_id);
     expect(receipt.evidence_links).toEqual([parent.evidence_id]);
-    const { manifest, ...declarations } = report;
+    const { manifest, components, ...declarations } = report;
     expect(view.summary).toMatchObject(declarations);
+    // Component rows page through the components view; the summary counts them.
+    const { items, ...componentFacts } = components;
+    expect(view.summary.components).toMatchObject({
+      ...componentFacts,
+      matching_components: items.length,
+    });
+    expect(view.summary.components).not.toHaveProperty("items");
     expect(view.summary.manifest).toEqual({
       status: manifest.status,
       reported_total_bytes: manifest.reported_total_bytes,
@@ -429,7 +434,7 @@ it.skipIf(process.platform === "win32")(
     ).toEqual(parent);
     expect(launches).toHaveLength(1);
     await harness.close();
-    await verifyJadxFixtureCleanup(launches);
+    await expectProviderLaunchCleanup(launches);
   },
 );
 
@@ -721,4 +726,54 @@ it("delivers the selected retained page in one analysis and reads it later witho
   expect(later.value.normalized_result).toEqual(first);
   expect(execute).toHaveBeenCalledTimes(1);
   expect(provider.execute).not.toHaveBeenCalled();
+});
+
+it("continues retained JNI declarations when a page exceeds its byte allowance", async () => {
+  const descriptor = "(" + "I".repeat(560_000) + ")I";
+  const { client, apk, selection, declarations, execute } =
+    await createJniSummaryContractFixture(descriptor);
+  const response = await client.callTool({
+    name: "inspect_android_jni_bindings",
+    arguments: { path: apk, ...selection },
+  });
+  expect(response.isError).not.toBe(true);
+  const summary = androidJniSummaryViewResultSchema.parse(
+    parseEvidence(response.structuredContent).normalized_result,
+  );
+  await unlink(apk);
+  const page = async (offset: number) => {
+    const reply = await client.callTool({
+      name: "inspect_analysis_view",
+      arguments: {
+        source: {
+          kind: "retained-evidence",
+          evidence_id: summary.parent_evidence_id,
+        },
+        view: {
+          kind: "android-jni",
+          collection: "declarations",
+          indices: [1, 0],
+          fields: ["declaration_id", "descriptor"],
+          limit: 2,
+          offset,
+        },
+      },
+    });
+    expect(reply.isError).not.toBe(true);
+    return androidJniPageViewResultSchema.parse(
+      parseEvidence(reply.structuredContent).normalized_result,
+    );
+  };
+  const first = await page(0);
+  expect(first.coverage).toMatchObject({ total: 2, next_offset: 1 });
+  const second = await page(first.coverage.next_offset!);
+  expect(second.coverage).toMatchObject({ total: 2, next_offset: null });
+  expect([...first.items, ...second.items]).toEqual(
+    declarations.map(({ declaration_id }, row_index) => ({
+      declaration_id,
+      descriptor,
+      row_index,
+    })),
+  );
+  expect(execute).toHaveBeenCalledOnce();
 });

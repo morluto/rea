@@ -1,5 +1,9 @@
+import { LosslessNumber } from "lossless-json";
 import { expect, it } from "vitest";
-import { CaptureRedaction } from "./CaptureRedaction.js";
+import {
+  CaptureRedaction,
+  isCaptureCredentialHeaderBytes,
+} from "./CaptureRedaction.js";
 
 it.each([
   {
@@ -104,4 +108,48 @@ it("matches scalar UTF-8 declarations and complete surrogate pairs exactly", () 
   expect(
     new CaptureRedaction(["\ud83d\ude00"]).sensitiveBytes(Buffer.from("😀")),
   ).toBe(true);
+});
+
+it("redacts a recorded decimal when its normalized reported value is sensitive", () => {
+  const value = new LosslessNumber("1.000e21");
+  expect(new CaptureRedaction([]).number(value, "/count")).toEqual({
+    reported: 1e21,
+    literal: "1.000e21",
+  });
+  expect(new CaptureRedaction(["1e+21"]).number(value, "/count")).toBeNull();
+});
+
+it.each(["authorization", "Authorization", "COOKIE", "Proxy-Authorization"])(
+  "matches a credential header name in bytes in any ASCII case: %s",
+  (name) => {
+    const bytes = Buffer.from(`x-${name}:`);
+    expect(isCaptureCredentialHeaderBytes(bytes, 2, 2 + name.length)).toBe(
+      true,
+    );
+  },
+);
+
+it("does not match a credential header name by prefix or inside another name", () => {
+  const bytes = Buffer.from("Authorizations");
+  expect(isCaptureCredentialHeaderBytes(bytes, 0, bytes.length)).toBe(false);
+  expect(isCaptureCredentialHeaderBytes(bytes, 0, 12)).toBe(false);
+});
+
+it("interprets a relative redirect against the recorded request URL's scheme", () => {
+  // A backslash ends the authority only for special schemes, so this userinfo
+  // exists only when the redirect resolves against the non-special request URL.
+  const location = "//user\\:password@example.test/next";
+  const redactor = new CaptureRedaction([], {
+    request: { url: "ssh://host.example.test/start" },
+  });
+  expect(
+    redactor.text(
+      location,
+      "/response/redirectURL",
+      redactor.harTransportUrl("/response/redirectURL"),
+    ),
+  ).toBe("//example.test/next");
+  expect(redactor.redactions).toEqual([
+    { pointer: "/response/redirectURL", reason: "transport-credential" },
+  ]);
 });

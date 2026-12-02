@@ -1,10 +1,11 @@
+import { contractFactAllowance } from "./contractFactAllowance.js";
 import { Budget } from "../budget.js";
 import { escapeJsonPointerToken } from "../jsonPointer.js";
 import {
   AnalysisCancelledError,
   AnalysisInputError,
   AnalysisResourceConstraintError,
-  AnalysisUnsupportedTargetError,
+  unsupportedTarget,
 } from "../analysisErrorCore.js";
 import type { AnalysisError } from "../analysisErrorBase.js";
 import { digestCanonicalValue } from "../canonicalDigest.js";
@@ -74,11 +75,7 @@ class ContractInventory {
             "memory",
             "API contract declarations exceed the retained-facts representation allowance.",
             { representation_bytes: API_CONTRACT_FACT_BYTES },
-            {
-              retryable: false,
-              remediationAction:
-                "Select a smaller complete API document; paging the reply does not increase the parser's retained-facts allowance.",
-            },
+            contractFactAllowance,
           ),
         );
   }
@@ -423,9 +420,10 @@ export function* parseApiContractSteps(
   const version = /^3\.([012])\.(?:0|[1-9][0-9]*)$/u.exec(root.openapi);
   if (version === null)
     return err(
-      new AnalysisUnsupportedTargetError(
+      unsupportedTarget(
         API_CONTRACT_OPERATION,
         artifact.path,
+        "openapi",
         "Only OpenAPI 3.0, 3.1 and 3.2 JSON documents are supported.",
       ),
     );

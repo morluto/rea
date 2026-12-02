@@ -1,6 +1,8 @@
 import { createHash } from "node:crypto";
 import { deflateSync, zstdCompressSync } from "node:zlib";
 import { encode } from "@msgpack/msgpack";
+import { lz4LiteralBlock } from "../lz4LiteralBlock.js";
+
 export const ptxFixture = `// Producer-shaped static PTX; portable tests do not invoke a GPU compiler.
 .version 8.8
 .target sm_80
@@ -22,6 +24,34 @@ interface ElfFixtureSection {
   link?: number;
   entrySize?: number;
 }
+/** Names up to this length are found through an index of entry suffixes. */
+const INDEXED_SECTION_NAME_LENGTH = 256;
+/**
+ * Find each sh_name: the first offset where `${name}\0` occurs, which may be a
+ * suffix of an earlier name (".strtab" inside ".shstrtab"). Searching the
+ * table per section is quadratic for an extended section count, and indexing
+ * every suffix is quadratic for a long name. Index each entry's suffixes up to
+ * a bounded length once, and search the table directly for the few longer
+ * names; both give the same first occurrence.
+ */
+const sectionNameOffsets = (names: Buffer): ((name: string) => number) => {
+  const offsets = new Map<string, number>();
+  let start = 0;
+  for (const entry of names.toString("latin1").split("\0")) {
+    const first = Math.max(0, entry.length - INDEXED_SECTION_NAME_LENGTH);
+    for (let index = first; index <= entry.length; index++) {
+      const suffix = entry.slice(index);
+      if (!offsets.has(suffix)) offsets.set(suffix, start + index);
+    }
+    start += entry.length + 1;
+  }
+  return (name) => {
+    const key = Buffer.from(name).toString("latin1");
+    return key.length > INDEXED_SECTION_NAME_LENGTH
+      ? names.indexOf(Buffer.from(`${name}\0`))
+      : offsets.get(key)!;
+  };
+};
 /** Format boundary fixtures, including numeric records checked against nvcc 12.9 cuobjdump. */
 export const elfFixture = (
   machine: number,
@@ -36,6 +66,7 @@ export const elfFixture = (
     { name: ".shstrtab", type: 3, bytes: names },
     ...sections,
   ];
+  const nameOffset = sectionNameOffsets(names);
   const extendedSectionCount = rows.length >= 0xff00;
   let position = 64;
   const entries = rows.map((row) => {
@@ -70,7 +101,7 @@ export const elfFixture = (
   for (let index = 1; index < entries.length; index++) {
     const { row, offset } = entries[index]!,
       h = table + index * 64;
-    result.writeUInt32LE(names.indexOf(Buffer.from(`${row.name}\0`)), h);
+    result.writeUInt32LE(nameOffset(row.name), h);
     result.writeUInt32LE(row.type ?? 1, h + 4);
     result.writeBigUInt64LE(row.flags ?? 0n, h + 8);
     result.writeBigUInt64LE(BigInt(offset), h + 24);
@@ -85,8 +116,11 @@ export const elfFixture = (
 export const cubinFixture = (
   options: {
     shared?: number;
+    extraSharedSections?: readonly { suffix: string; size: number }[];
     textRegisters?: number;
     globalRegisters?: number;
+    /** Explicit records. An empty list omits the global .nv.info section. */
+    globalRegisterValues?: readonly number[];
     name?: string;
     globalRecords?: number;
     globalAliases?: number;
@@ -106,9 +140,25 @@ export const cubinFixture = (
   symbols.writeBigUInt64LE(16n, 40);
   const record = Buffer.from("042f0800010000000a000000", "hex");
   record.writeUInt32LE(options.globalRegisters ?? 10, 8);
-  const global = Buffer.alloc(record.length * (options.globalRecords ?? 1));
+  const registerValues = options.globalRegisterValues;
+  const includeGlobal = registerValues?.length !== 0;
+  const global = Buffer.alloc(
+    record.length * (registerValues?.length ?? options.globalRecords ?? 1),
+  );
   for (let offset = 0; offset < global.length; offset += record.length)
     record.copy(global, offset);
+  registerValues?.forEach((value, index) =>
+    global.writeUInt32LE(value, index * record.length + 8),
+  );
+  const globalAliases = Array.from(
+    { length: includeGlobal ? (options.globalAliases ?? 1) - 1 : 0 },
+    () => ({
+      name: ".nv.info",
+      type: 0x70000000,
+      link: 3,
+      bytes: Buffer.alloc(0),
+    }),
+  );
   const info =
     options.v2ParameterSize === undefined
       ? Buffer.from(
@@ -147,7 +197,9 @@ export const cubinFixture = (
         info: ((options.textRegisters ?? 0) << 24) | 1,
         bytes: Buffer.alloc(16),
       },
-      { name: ".nv.info", type: 0x70000000, link: 3, bytes: global },
+      ...(includeGlobal
+        ? [{ name: ".nv.info", type: 0x70000000, link: 3, bytes: global }]
+        : []),
       {
         name: `.nv.info.${name}`,
         type: 0x70000000,
@@ -155,12 +207,15 @@ export const cubinFixture = (
         info: textSectionIndex,
         bytes: info,
       },
-      {
-        name: `.nv.shared.${name}`,
+      ...[
+        { suffix: "", size: options.shared ?? 1056 },
+        ...(options.extraSharedSections ?? []),
+      ].map(({ suffix, size }) => ({
+        name: `.nv.shared.${name}${suffix}`,
         type: 8,
         info: textSectionIndex,
-        size: options.shared ?? 1056,
-      },
+        size,
+      })),
       ...(options.extendedSectionIndex
         ? [
             {
@@ -172,12 +227,7 @@ export const cubinFixture = (
             },
           ]
         : []),
-      ...Array.from({ length: (options.globalAliases ?? 1) - 1 }, () => ({
-        name: ".nv.info",
-        type: 0x70000000,
-        link: 3,
-        bytes: Buffer.alloc(0),
-      })),
+      ...globalAliases,
     ],
     0x81,
   );
@@ -197,8 +247,7 @@ export const cubinFixture = (
   }
   if (options.flags !== undefined) result.writeUInt32LE(options.flags, 48);
   for (
-    let index =
-      8 + paddingSections.length + (options.extendedSectionIndex ? 1 : 0);
+    let index = sectionCount - globalAliases.length;
     index < sectionCount;
     index++
   ) {
@@ -270,20 +319,95 @@ export const amdFixture = (
   ]);
 };
 /**
- * One final LZ4 literal sequence, the block form CUDA's 0x2000 profile stores.
- * A single sequence is valid LZ4: separate sequences need an intervening match.
+ * MessagePack with `Map` keys kept as written: PAL `.registers` maps use
+ * unsigned register-offset keys, which plain objects cannot express.
  */
-const lz4LiteralBlock = (data: Buffer): Buffer => {
-  const head = [Math.min(data.length, 15) << 4];
-  if (data.length >= 15) {
-    let extra = data.length - 15;
-    while (extra >= 255) {
-      head.push(255);
-      extra -= 255;
-    }
-    head.push(extra);
-  }
-  return Buffer.concat([Buffer.from(head), data]);
+export const msgpackWithIntegerKeys = (value: unknown): Buffer => {
+  const header = (fix: number, wide: number, count: number) => {
+    if (count < 16) return Buffer.from([fix | count]);
+    const head = Buffer.alloc(3);
+    head[0] = wide;
+    head.writeUInt16BE(count, 1);
+    return head;
+  };
+  if (value instanceof Map)
+    return Buffer.concat([
+      header(0x80, 0xde, value.size),
+      ...[...value].flatMap(([key, item]) => [
+        msgpackWithIntegerKeys(key),
+        msgpackWithIntegerKeys(item),
+      ]),
+    ]);
+  if (Array.isArray(value))
+    return Buffer.concat([
+      header(0x90, 0xdc, value.length),
+      ...value.map(msgpackWithIntegerKeys),
+    ]);
+  if (value !== null && typeof value === "object")
+    return msgpackWithIntegerKeys(new Map(Object.entries(value)));
+  return Buffer.from(encode(value, { useBigInt64: true }));
+};
+/** Producer-shaped `amdpal.pipelines` metadata (LLVM AMDGPUUsage, AMDPAL). */
+export const amdPalMetadataFixture = (): Buffer =>
+  msgpackWithIntegerKeys({
+    "amdpal.version": [3, 0],
+    "amdpal.pipelines": [
+      {
+        ".name": "triangle",
+        ".type": "VsPs",
+        ".api": "Vulkan",
+        ".internal_pipeline_hash": [0x0123456789abcdefn, 0xfedcba9876543210n],
+        ".shaders": {
+          ".vertex": {
+            ".api_shader_hash": [1, 0],
+            ".hardware_mapping": [".vs"],
+          },
+          ".pixel": {
+            ".api_shader_hash": [2, 0],
+            ".hardware_mapping": [".ps"],
+          },
+        },
+        ".hardware_stages": {
+          ".vs": {
+            ".entry_point": "_amdgpu_vs_main",
+            ".entry_point_symbol": "main_vs",
+            ".sgpr_count": 20,
+            ".vgpr_count": 12,
+            ".wavefront_size": 32,
+            ".scratch_memory_size": 0,
+          },
+          ".ps": {
+            ".entry_point": "_amdgpu_ps_main",
+            ".sgpr_count": 10,
+            ".vgpr_count": 6,
+            ".lds_size": 256,
+          },
+        },
+        // SPI_SHADER_PGM_RSRC1_PS and _VS register offsets with raw values.
+        ".registers": new Map([
+          [0x2c0a, 0x002c0041],
+          [0x2c4a, 0x002c0083],
+        ]),
+      },
+    ],
+  });
+/**
+ * A minimal AMDGPU ELF64 code object for gfx1030 (EF_AMDGPU_MACH 0x36) with
+ * the given EI_OSABI and an optional NT_AMDGPU_METADATA note.
+ */
+export const amdAbiFixture = (
+  osAbi: number,
+  metadata: Buffer | null,
+): Buffer => {
+  const bytes = elfFixture(
+    224,
+    metadata === null
+      ? []
+      : [{ name: ".note", type: 7, bytes: amdDescriptorNoteFixture(metadata) }],
+  );
+  bytes[7] = osAbi;
+  bytes.writeUInt32LE(0x36, 48);
+  return bytes;
 };
 export const cudaFixture = (
   compression: "none" | "zstd" | "lz4" | "legacy" = "none",

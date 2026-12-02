@@ -1,28 +1,42 @@
 import { readRuntimeSetting } from "../config/runtimeAnalysisSettings.js";
+import {
+  buildKunaExecution,
+  descriptorCleanupError,
+  exportUnavailable,
+  FAILED_PROJECT_RECORDS_GUIDANCE,
+  isUnavailableProject,
+  kunaSessionDialect,
+  kunaVerificationLimitations,
+  waitForKunaWork as waitFor,
+  type KunaAnswer as Answer,
+} from "./KunaSessionEvidence.js";
+import {
+  KUNA_EXPORT_READY,
+  KunaSingleFunctionCache,
+  type KunaSingleFunctionOutcome,
+} from "./KunaSingleFunctionCache.js";
+
 import { ConfigurationError } from "../domain/configurationErrors.js";
 import {
   snapshotRegexConfiguration,
   type RegexConfigurationSnapshot,
 } from "../process/RegexMatcher.js";
 import {
-  bindArtifactFileCleanup,
   AnalysisCleanupLease,
   AnalysisCleanupLeaseGroup,
   type ArtifactResourceOwner,
   ArtifactResourceScope,
   ArtifactReaderFailure,
 } from "../resources/index.js";
-import { basename, join } from "node:path";
+import { basename } from "node:path";
 import { regularFileCancellation } from "../filesystem/OwnedRegularFile.js";
 import { z } from "zod";
 
-import {
-  createAnalysisExecution,
-  type AnalysisClient,
-  type AnalysisExecution,
-  type AnalysisOperation,
-  type ExecutionOptions,
-  type RetainedResourceScope,
+import type {
+  AnalysisClient,
+  AnalysisExecution,
+  AnalysisOperation,
+  ExecutionOptions,
 } from "../ports/AnalysisProvider.js";
 import { AnalysisError } from "../domain/analysisErrorBase.js";
 import {
@@ -45,26 +59,16 @@ import {
 } from "../domain/analysisSearch.js";
 import { extractRequiredRegexLiteral } from "../domain/regexLiteralCandidate.js";
 import type { BinaryTarget } from "../domain/binaryTargetTypes.js";
-import {
-  createEvidence,
-  type Evidence,
-  type EvidenceLocation,
-} from "../domain/evidence.js";
+import { createEvidence } from "../domain/evidence.js";
 import { combineFunctionRelationshipCoverage } from "../domain/functionCallCoverage.js";
 import { functionDossierSchema } from "../domain/native/functionDossier.js";
 import { analysisInputErrorFromIssues } from "../domain/inputIssueProjection.js";
 import type { JsonValue } from "../domain/jsonValue.js";
-import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
-import type { RelationshipCoverage } from "../domain/relationshipCoverage.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 import { providerCleanupErrorFromFailures } from "../domain/analysisErrorCleanup.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
-import {
-  classifyProviderFailure,
-  type ProviderFailureDialect,
-} from "../providers/classifyProviderFailure.js";
+import { classifyProviderFailure } from "../providers/classifyProviderFailure.js";
 import { err, ok, type Result } from "../domain/result.js";
-import { AbortedWait, waitForAbortable } from "../process/AbortablePromise.js";
 import { SharedStartupAttempt } from "../process/SharedStartupAttempt.js";
 import {
   KUNA_INVENTORY_OUTPUT_BYTES,
@@ -82,6 +86,10 @@ import {
   type KunaInstallation,
 } from "./KunaInstallation.js";
 import { kunaProjectKey, type KunaProject } from "./KunaCacheManifest.js";
+import {
+  kunaExternalSpecParameter,
+  sameKunaExternalSpecs,
+} from "./KunaSpecIdentity.js";
 import {
   KunaPublishedProjectCleanupError,
   type KunaProjectCache,
@@ -118,7 +126,7 @@ import {
   kunaLimitations,
   type KunaOperation,
 } from "./KunaProviderCapabilities.js";
-import { KUNA_PROVIDER_ID, KUNA_VERIFIED_VERSION } from "./KunaRelease.js";
+import { KUNA_PROVIDER_ID } from "./KunaRelease.js";
 import { KunaTargetCommands } from "./KunaTargetCommands.js";
 import { KunaReferenceQueries } from "./KunaReferenceQueries.js";
 import { KunaQueryWork } from "./KunaQueryWork.js";
@@ -128,214 +136,14 @@ import type { RegexMatchingDeadline } from "../config/regexMatchingDeadline.js";
 import type { RegexWorkerHeapRequest } from "../config/regexWorkerHeapRequest.js";
 import { KUNA_FUNCTION_TEXT_BYTES } from "./KunaLimits.js";
 import type { KunaRunRelease, KunaRunSlots } from "./KunaRunSlots.js";
-import {
-  KunaProjectReader,
-  type KunaProjectFileSpan,
-} from "./KunaProjectReader.js";
+import { KunaProjectReader } from "./KunaProjectReader.js";
 import { kunaUnavailable } from "./KunaUnavailable.js";
 import type { OwnedFileHandle } from "../filesystem/OwnedFileHandle.js";
 import { kunaQueryFailureForCaller } from "./KunaQueryErrors.js";
-import type { PseudocodeAbsence } from "../domain/native/pseudocodeAbsence.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 
 /** How often a request waiting on the project export reports that it still waits. */
 const WAIT_PROGRESS_INTERVAL_MS = 10_000;
-
-/** Where one answer's text came from, recorded in its raw result. */
-type AnswerSource =
-  | { readonly kind: "project-export"; readonly project: KunaProject }
-  | { readonly kind: "single-function" };
-
-/** A queued single-function request found the export finished first. */
-const EXPORT_READY = Symbol("kuna-export-ready");
-
-type SingleFunctionOutcome =
-  | Result<string, AnalysisError>
-  | typeof EXPORT_READY;
-
-/** One single-function run that every request for its address shares. */
-interface SingleFunctionRun {
-  readonly outcome: Promise<SingleFunctionOutcome>;
-  /** Stops the run once every waiter has left. */
-  readonly controller: AbortController;
-  waiters: number;
-}
-
-/**
- * Completed single-function texts a session keeps while it has no export
- * reader. Each repeat would otherwise analyze the whole image again; after a
- * failed export that holds for the rest of the session.
- */
-const SINGLE_FUNCTION_TEXT_CACHE_BYTES = 16 * 1024 * 1024;
-/** Charged per kept text beside its UTF-8 bytes. */
-const SINGLE_FUNCTION_TEXT_ENTRY_BYTES = 256;
-
-interface SingleFunctionText {
-  readonly text: string;
-  readonly bytes: number;
-}
-
-interface Answer {
-  readonly result: JsonValue;
-  readonly pseudocodeAbsence?: PseudocodeAbsence;
-  readonly source: AnswerSource | null;
-  readonly files?: readonly KunaProjectFileSpan[];
-  readonly locations: readonly EvidenceLocation[];
-  readonly limitations: readonly string[];
-  readonly referenceSource?: JsonValue;
-  readonly callDestinationEvidence?: Evidence;
-  readonly requiresSourceEvidence?: true;
-  readonly stringSource?: JsonValue;
-  readonly relationshipCoverage?: RelationshipCoverage;
-  readonly referenceClassifications?: AnalysisExecution["referenceClassifications"];
-  readonly referenceCoverageGaps?: AnalysisExecution["referenceCoverageGaps"];
-  readonly siblingUnavailability?: AnalysisCapabilityUnavailableError;
-}
-
-/**
- * Wait for work this session owns, stopping only this caller's wait when its
- * signal aborts; the work itself continues for other callers.
- */
-const waitFor = async <T>(
-  work: Promise<Result<T, AnalysisError>>,
-  signal: AbortSignal | undefined,
-  operation: string,
-): Promise<Result<T, AnalysisError>> => {
-  const result = await waitForAbortable(work, signal);
-  return result instanceof AbortedWait
-    ? err(cancelledBy(operation, result))
-    : result;
-};
-
-/** An adopted export file disappeared or changed since its digest was verified. */
-const isUnavailableProject = (cause: unknown): boolean =>
-  cause instanceof Error &&
-  "code" in cause &&
-  (cause.code === "ENOENT" ||
-    cause.code === "ENOTDIR" ||
-    cause.code === "ESTALE");
-
-/** How one Kuna session operation reports a failure nothing typed it as. */
-const kunaSessionDialect = (operation: string): ProviderFailureDialect => ({
-  providerId: KUNA_PROVIDER_ID,
-  operation,
-  unclassified: (cause) =>
-    new ProviderAdapterError(KUNA_PROVIDER_ID, operation, {
-      cause,
-      userMessage: `Kuna ${operation} failed: ${errorMessage(cause)}`,
-    }),
-});
-
-/** Bind a refused descriptor retry to the leases that still own those handles. */
-const descriptorCleanupError = (
-  cause: ArtifactReaderFailure,
-  operation: string,
-): ProviderCleanupError => {
-  const observation = ArtifactReaderFailure.cleanupObservation(
-    cause,
-    "Kuna provider file descriptor",
-  );
-  const error = new ProviderCleanupError(
-    KUNA_PROVIDER_ID,
-    observation.resources,
-    { reason: observation.reason },
-    { cause, operation },
-  );
-  bindArtifactFileCleanup(cause, error);
-  return error;
-};
-
-const FAILED_PROJECT_RECORDS_GUIDANCE =
-  "REA does not expose per-function records from a failed project export.";
-
-/**
- * Operations that unconditionally require Kuna's shared project export and
- * cannot answer from the quick function inventory, reference walk, or a
- * standalone single-function decompile run.
- */
-const KUNA_PROJECT_DEPENDENT_OPERATIONS = Object.freeze([
-  "procedure_assembly",
-  "analyze_function",
-] as const satisfies readonly string[]);
-
-const exportUnavailableMessage = (
-  operation: string,
-  reason: string,
-  next: string,
-): string =>
-  `Kuna's project export failed, so ${operation} is unavailable in this session: ${reason.replace(/\.?$/u, ".")} ${FAILED_PROJECT_RECORDS_GUIDANCE} Inspect any captured diagnostics. ${next}`;
-
-/**
- * How a request that needs the export reports the export's failure. A session
- * never rebuilds a failed export, so repeating the request cannot succeed; the
- * error says what to change before reopening the target. A failed export is
- * not rebuilt in the same session. The project deadline can change at runtime
- * for the next export. Cancellation and
- * unproven cleanup keep their own errors, which callers must still observe.
- */
-const exportUnavailable = (
-  operation: string,
-  failure: AnalysisError,
-): AnalysisError => {
-  if (failure instanceof AnalysisCancelledError || failure.cleanupIncomplete)
-    return failure;
-  const reason = failure.userMessage ?? failure.message;
-  const exported = projectAnalysisError(failure);
-  const restart =
-    "REA reads Kuna settings when it starts, so restart REA, then reopen the target.";
-  const next =
-    failure instanceof AnalysisTimeoutError
-      ? `To retry, set kuna.project_timeout_ms above ${String(failure.timeoutMs)} ms with update_analysis_settings. It can be changed at runtime. The launch seed is REA_KUNA_PROJECT_TIMEOUT_MS. Then reopen the target so the export runs again.`
-      : failure instanceof AnalysisResourceConstraintError &&
-          failure.remediationAction !== undefined
-        ? // A fixed buffer (`memory`) is no setting, so a restart cannot help.
-          `${failure.remediationAction.replace(/\.?$/u, ".")}${failure.resource === "memory" ? "" : ` ${restart}`}`
-        : "To retry, resolve the reported failure, then reopen the target.";
-  const userMessage = exportUnavailableMessage(operation, reason, next);
-  const siblingReasons = Object.freeze(
-    Object.fromEntries(
-      KUNA_PROJECT_DEPENDENT_OPERATIONS.map((sibling) => [
-        sibling,
-        exportUnavailableMessage(sibling, reason, next),
-      ]),
-    ),
-  );
-  return new AnalysisCapabilityUnavailableError(
-    KUNA_PROVIDER_ID,
-    operation,
-    reason,
-    {
-      cause: failure,
-      siblingOperations: KUNA_PROJECT_DEPENDENT_OPERATIONS,
-      siblingReasons,
-      remediationAction: next,
-      // Callers see only the top-level projection, so the export failure's
-      // own projected code and details (its limits, target path, captured
-      // output and diagnostics) travel whole rather than field by field.
-      diagnostics: {
-        export_error: failure._tag,
-        export_code: exported.code,
-        failed_project_records: "not_exposed",
-        ...(exported.details === undefined
-          ? {}
-          : { export_details: exported.details }),
-      },
-      userMessage,
-    },
-  );
-};
-
-/** Version verification is observation context, not an analysis input. */
-const kunaVerificationLimitations = (
-  installation: KunaInstallation,
-): readonly string[] =>
-  installation.verified
-    ? []
-    : [
-        `Kuna ${installation.version} is not REA's verified ${KUNA_VERIFIED_VERSION} release; its project layout is unverified. Version matching does not authenticate the executable.`,
-      ];
-
-/** Kuna names a procedure by its inventory entry or by an exact entry address. */
 
 /**
  * One Kuna analysis session for one target.
@@ -367,11 +175,8 @@ export class KunaSessionClient implements AnalysisClient {
    * this queue so one held read does not block another span's open.
    */
   #spanAdmission: Promise<void> = Promise.resolve();
-  /** Single-function runs in flight, by entry address. */
-  readonly #singleFunctionRuns = new Map<string, SingleFunctionRun>();
-  /** Completed single-function texts by address, least recently used first. */
-  readonly #singleFunctionTexts = new Map<string, SingleFunctionText>();
-  #singleFunctionTextBytes = 0;
+  /** Coalesces single-function decompile runs and caches completed texts until export ready. */
+  readonly #singleFunctions: KunaSingleFunctionCache;
   /** Owns background work: aborting it cancels this session's export interest. */
   readonly #session = new AbortController();
   /** Requests and shared readers retain their resources until their work settles. */
@@ -432,6 +237,13 @@ export class KunaSessionClient implements AnalysisClient {
     this.#environment = dependencies.environment;
     this.#platform = dependencies.platform;
     this.#launcher = dependencies.launcher;
+    this.#singleFunctions = new KunaSingleFunctionCache(
+      this.#session.signal,
+      () => this.#reader === undefined && !this.#closing,
+      (work) => this.#own(work),
+      (operation, cause) =>
+        classifyProviderFailure(cause, kunaSessionDialect(operation)),
+    );
     this.#commands = new KunaTargetCommands(target, {
       signal: this.#session.signal,
       ...(dependencies.launcher === undefined
@@ -540,21 +352,19 @@ export class KunaSessionClient implements AnalysisClient {
         regex = admitted.value;
       }
     }
-    const installation = await this.#ensureInstallation(
-      operation,
-      options.signal,
-    );
-    if (!installation.ok) return installation;
+    const installed = await this.#ensureInstallation(operation, options.signal);
+    if (!installed.ok) return installed;
+    const installation = installed.value;
     try {
       if (operation === "health")
         return ok(
-          this.#execution([], installation.value, {
+          this.#execution([], installation, {
             result: {
               ready: true,
               kuna: {
-                version: installation.value.version,
-                verified: installation.value.verified,
-                sha256: installation.value.sha256,
+                version: installation.version,
+                verified: installation.verified,
+                sha256: installation.sha256,
               },
             },
             source: null,
@@ -569,13 +379,13 @@ export class KunaSessionClient implements AnalysisClient {
         operation === "procedure_assembly" ||
         operation === "analyze_function"
       ) {
-        const project = await this.#startProject(installation.value);
+        const project = await this.#startProject(installation);
         if (!project.ok) return project;
       }
       const answer = await this.#answer(
         operation,
         parameters,
-        installation.value,
+        installation,
         options,
         search,
         regex,
@@ -592,7 +402,7 @@ export class KunaSessionClient implements AnalysisClient {
       return ok(
         this.#execution(
           kunaLimitations(operation, this.#deadline, this.#heapRequest),
-          installation.value,
+          installation,
           answer.value,
         ),
       );
@@ -628,7 +438,7 @@ export class KunaSessionClient implements AnalysisClient {
     while (this.#active.size > 0) await Promise.allSettled(this.#active);
     this.#references.clear();
     this.#strings.clear();
-    this.#dropSingleFunctionTexts();
+    this.#singleFunctions.clear();
     await this.#project;
     await this.#inventory;
     const failures: ProviderCleanupError[] = [];
@@ -673,117 +483,13 @@ export class KunaSessionClient implements AnalysisClient {
     installation: KunaInstallation,
     answer: Answer,
   ): AnalysisExecution {
-    const source = answer.source;
-    const files =
-      source?.kind !== "project-export"
-        ? []
-        : (answer.files ?? []).map((file) => ({
-            facet: file.facet,
-            file: file.path,
-            file_sha256:
-              Object.values(source.project.manifest.files).find(
-                ({ path }) => path === file.path,
-              )?.sha256 ?? null,
-            byte_offset: file.byteOffset,
-            byte_length: file.byteLength,
-          }));
-    // Preserve the direct text source shape; combined answers retain every
-    // component once, including its producing file digest and byte range.
-    const recordedFiles =
-      files.length === 1 ? files[0] : files.length === 0 ? {} : { files };
-    const rawSource =
-      source === null
-        ? undefined
-        : source.kind === "single-function"
-          ? { kind: "single-function" }
-          : {
-              kind: "project-export",
-              key: source.project.key,
-              directory: source.project.directory,
-              ...recordedFiles,
-            };
-    const file = files.length === 1 ? files[0] : undefined;
-    const sourceDescriptor =
-      source?.kind === "single-function"
-        ? { kind: "single-function-decompile" as const }
-        : source?.kind === "project-export" && file?.file_sha256 != null
-          ? {
-              kind: "file-range" as const,
-              path: join(source.project.directory, file.file),
-              sha256: file.file_sha256,
-              byte_offset: file.byte_offset,
-              byte_length: file.byte_length,
-            }
-          : undefined;
-    return createAnalysisExecution(
-      answer.result,
-      {
-        id: KUNA_PROVIDER_ID,
-        name: "Kuna",
-        version: installation.version,
-      },
-      {
-        ...(sourceDescriptor === undefined ? {} : { sourceDescriptor }),
-        ...(answer.pseudocodeAbsence === undefined
-          ? {}
-          : { pseudocodeAbsence: answer.pseudocodeAbsence }),
-        // Kuna's identity is in the analysis profile; the raw result records
-        // only where file-backed text came from.
-        ...(source === null &&
-        answer.pseudocodeAbsence === undefined &&
-        answer.referenceSource === undefined &&
-        answer.stringSource === undefined
-          ? {}
-          : {
-              rawResult: {
-                ...(answer.pseudocodeAbsence === undefined
-                  ? {}
-                  : { pseudocode_absence: answer.pseudocodeAbsence }),
-                ...(source === null
-                  ? {}
-                  : {
-                      source: rawSource,
-                      project_export: this.#exportState(),
-                    }),
-                ...(answer.referenceSource === undefined
-                  ? {}
-                  : { references: answer.referenceSource }),
-                ...(answer.stringSource === undefined
-                  ? {}
-                  : { strings: answer.stringSource }),
-              },
-            }),
-        limitations: [
-          ...operationLimitations,
-          ...kunaVerificationLimitations(installation),
-          ...answer.limitations,
-        ],
-        ...(answer.relationshipCoverage === undefined
-          ? {}
-          : { relationshipCoverage: answer.relationshipCoverage }),
-        ...(answer.requiresSourceEvidence === undefined
-          ? {}
-          : { requiresSourceEvidence: answer.requiresSourceEvidence }),
-        ...(answer.callDestinationEvidence === undefined
-          ? {}
-          : { sourceEvidence: [answer.callDestinationEvidence] }),
-        ...(answer.referenceCoverageGaps === undefined
-          ? {}
-          : { referenceCoverageGaps: answer.referenceCoverageGaps }),
-        ...(answer.referenceClassifications === undefined
-          ? {}
-          : { referenceClassifications: answer.referenceClassifications }),
-        ...(answer.siblingUnavailability === undefined
-          ? {}
-          : { siblingUnavailability: answer.siblingUnavailability }),
-        locations: [
-          { kind: "artifact-path", path: this.#target.path },
-          ...answer.locations,
-        ],
-        ...(this.#profile === undefined
-          ? {}
-          : { analysisProfile: this.#profile }),
-      },
+    return buildKunaExecution(
+      operationLimitations,
+      installation,
+      answer,
+      this.#exportState(),
+      this.#target.path,
+      this.#profile,
     );
   }
 
@@ -973,7 +679,7 @@ export class KunaSessionClient implements AnalysisClient {
       signal,
       true,
     );
-    if (standalone === EXPORT_READY)
+    if (standalone === KUNA_EXPORT_READY)
       throw new Error(
         "Independent decompilation unexpectedly yielded to project",
       );
@@ -1553,7 +1259,7 @@ export class KunaSessionClient implements AnalysisClient {
         installation,
         options.signal,
       );
-      if (outcome === EXPORT_READY) continue;
+      if (outcome === KUNA_EXPORT_READY) continue;
       if (!outcome.ok) {
         const failure = outcome.error;
         if (
@@ -1620,90 +1326,10 @@ export class KunaSessionClient implements AnalysisClient {
     address: string,
     installation: KunaInstallation,
     signal: AbortSignal | undefined,
-  ): Promise<SingleFunctionOutcome> {
-    if (isAborted(signal))
-      return Promise.resolve(err(cancelledBy(operation, signal)));
-    const kept = this.#singleFunctionTexts.get(address);
-    if (kept !== undefined) {
-      this.#singleFunctionTexts.delete(address);
-      this.#singleFunctionTexts.set(address, kept);
-      return Promise.resolve(ok(kept.text));
-    }
-    let run = this.#singleFunctionRuns.get(address);
-    if (run === undefined) {
-      const controller = new AbortController();
-      const created: SingleFunctionRun = {
-        controller,
-        waiters: 0,
-        outcome: this.#own(
-          this.#singleFunction(
-            operation,
-            address,
-            installation,
-            AbortSignal.any([this.#session.signal, controller.signal]),
-          ).catch((cause: unknown) =>
-            err(classifyProviderFailure(cause, kunaSessionDialect(operation))),
-          ),
-        ),
-      };
-      this.#singleFunctionRuns.set(address, created);
-      void created.outcome.then((outcome) => {
-        // A run whose waiters all left was already replaced or removed.
-        if (this.#singleFunctionRuns.get(address) !== created) return;
-        this.#singleFunctionRuns.delete(address);
-        if (outcome !== EXPORT_READY && outcome.ok)
-          this.#keepSingleFunctionText(address, outcome.value);
-      });
-      run = created;
-    }
-    const shared = run;
-    shared.waiters += 1;
-    return new Promise((resolve) => {
-      let waiting = true;
-      const leave = () => {
-        waiting = false;
-        shared.waiters -= 1;
-      };
-      const onAbort = () => {
-        if (!waiting) return;
-        leave();
-        if (shared.waiters > 0) {
-          resolve(err(cancelledBy(operation, carriedReason(signal?.reason))));
-          return;
-        }
-        // A run whose waiters all left winds down; a new request starts afresh.
-        if (this.#singleFunctionRuns.get(address) === shared)
-          this.#singleFunctionRuns.delete(address);
-        shared.controller.abort(signal?.reason);
-      };
-      signal?.addEventListener("abort", onAbort, { once: true });
-      void shared.outcome.then((outcome) => {
-        signal?.removeEventListener("abort", onAbort);
-        if (waiting) leave();
-        resolve(outcome);
-      });
-    });
-  }
-
-  /** Keep a completed text within budget, dropping the least recently used. */
-  #keepSingleFunctionText(address: string, text: string): void {
-    // The export's text supersedes it; a closing session keeps nothing.
-    if (this.#reader !== undefined || this.#closing) return;
-    const bytes = Buffer.byteLength(text) + SINGLE_FUNCTION_TEXT_ENTRY_BYTES;
-    if (bytes > SINGLE_FUNCTION_TEXT_CACHE_BYTES) return;
-    this.#singleFunctionTexts.set(address, { text, bytes });
-    this.#singleFunctionTextBytes += bytes;
-    while (this.#singleFunctionTextBytes > SINGLE_FUNCTION_TEXT_CACHE_BYTES) {
-      const oldest = this.#singleFunctionTexts.entries().next().value;
-      if (oldest === undefined) break;
-      this.#singleFunctionTexts.delete(oldest[0]);
-      this.#singleFunctionTextBytes -= oldest[1].bytes;
-    }
-  }
-
-  #dropSingleFunctionTexts(): void {
-    this.#singleFunctionTexts.clear();
-    this.#singleFunctionTextBytes = 0;
+  ): Promise<KunaSingleFunctionOutcome> {
+    return this.#singleFunctions.join(operation, address, signal, (runSignal) =>
+      this.#singleFunction(operation, address, installation, runSignal),
+    );
   }
 
   /** One `kuna decompile --addr` run, admitted by the provider's run slots. */
@@ -1713,13 +1339,13 @@ export class KunaSessionClient implements AnalysisClient {
     installation: KunaInstallation,
     signal: AbortSignal,
     independent = false,
-  ): Promise<SingleFunctionOutcome> {
+  ): Promise<KunaSingleFunctionOutcome> {
     const prepared = await this.#commands.prepare();
     if (!prepared.ok) return prepared;
     const admitted = independent
       ? await this.#runSlots.acquire(signal)
       : await this.#admitSingleFunction(signal);
-    if (admitted === EXPORT_READY) return admitted;
+    if (admitted === KUNA_EXPORT_READY) return admitted;
     if (admitted === undefined) return err(cancelledBy(operation, signal));
     if (signal.aborted) {
       admitted();
@@ -1752,12 +1378,12 @@ export class KunaSessionClient implements AnalysisClient {
   }
 
   /**
-   * A run slot, or EXPORT_READY when the export this session builds finishes
+   * A run slot, or KUNA_EXPORT_READY when the export this session builds finishes
    * first; the export then answers without another Kuna process.
    */
   async #admitSingleFunction(
     signal: AbortSignal,
-  ): Promise<KunaRunRelease | undefined | typeof EXPORT_READY> {
+  ): Promise<KunaRunRelease | undefined | typeof KUNA_EXPORT_READY> {
     const yielded = new AbortController();
     const slot = this.#runSlots.acquire(
       AbortSignal.any([signal, yielded.signal]),
@@ -1770,17 +1396,17 @@ export class KunaSessionClient implements AnalysisClient {
             (built.ok ||
               built.error instanceof KunaPublishedProjectCleanupError) &&
             this.#reader !== undefined
-              ? EXPORT_READY
+              ? KUNA_EXPORT_READY
               : new Promise<never>(() => undefined),
           );
     const admitted = await (exported === undefined
       ? slot
       : Promise.race([slot, exported]));
-    if (admitted !== EXPORT_READY) return admitted;
+    if (admitted !== KUNA_EXPORT_READY) return admitted;
     yielded.abort(OwnerCancellation.noLongerNeeded);
     // A slot granted in the same turn is returned rather than leaked.
     void slot.then((release) => release?.());
-    return EXPORT_READY;
+    return KUNA_EXPORT_READY;
   }
 
   async #assemblyText(
@@ -2022,12 +1648,17 @@ export class KunaSessionClient implements AnalysisClient {
       void owned.promise.then((result) => {
         // A proven cancellation has no reusable installation result. Its
         // complete cleanup precedes replacement; physical failures stay cached.
+        if (this.#installation !== owned) return;
+        const cleanTimeout =
+          !result.ok &&
+          result.error instanceof AnalysisTimeoutError &&
+          !result.error.cleanupIncomplete;
         if (
-          this.#installation === owned &&
-          owned.signal.aborted &&
-          (result.ok ||
-            (result.error instanceof AnalysisCancelledError &&
-              !result.error.cleanupIncomplete))
+          cleanTimeout ||
+          (owned.signal.aborted &&
+            (result.ok ||
+              (result.error instanceof AnalysisCancelledError &&
+                !result.error.cleanupIncomplete)))
         )
           this.#installation = undefined;
       });
@@ -2054,22 +1685,16 @@ export class KunaSessionClient implements AnalysisClient {
   async #inspectInstallation(
     signal: AbortSignal,
   ): Promise<Result<KunaInstallation, AnalysisError>> {
-    const parentResourceScope: RetainedResourceScope = {
-      retain: (owner, resource) =>
-        this.#resourceScope.retain({
-          kind: "lease",
-          resource,
-          lease: AnalysisCleanupLease.forCloseOwner(owner, resource),
-        }),
-      run: <T>(operation: () => Promise<T>) =>
-        this.#resourceScope.run(operation),
-    };
-    const kunaResources = createKunaResourceScope(parentResourceScope);
+    const kunaResources = createKunaResourceScope(
+      this.#resourceScope.forCloseOwners(),
+    );
     try {
+      const committedSpecs = this.#profile?.parameters["external_specs"];
       const inspected = await inspectKunaInstallation(this.#environment, {
         platform: this.#platform,
         resourceScope: kunaResources.owner,
         signal,
+        ...(committedSpecs === undefined ? {} : { committedSpecs }),
         ...(this.#launcher === undefined
           ? {}
           : { processLauncher: this.#launcher }),
@@ -2121,6 +1746,27 @@ export class KunaSessionClient implements AnalysisClient {
             },
           }),
         );
+      if (
+        this.#profile !== undefined &&
+        !sameKunaExternalSpecs(
+          committedSpecs,
+          inspected.value.externalSpecIdentities,
+        )
+      ) {
+        const observedSpecs = kunaExternalSpecParameter(
+          inspected.value.externalSpecIdentities,
+        );
+        return err(
+          new ProviderAdapterError(KUNA_PROVIDER_ID, "health", {
+            userMessage:
+              "The Kuna specification tree changed after this target was opened; reopen the target to analyze it with the current specifications.",
+            diagnostics: {
+              committed_external_specs: committedSpecs ?? [],
+              observed_external_specs: observedSpecs ?? [],
+            },
+          }),
+        );
+      }
       return ok(inspected.value);
     } catch (cause: unknown) {
       return err(
@@ -2178,6 +1824,7 @@ export class KunaSessionClient implements AnalysisClient {
       kunaExecutable: installation.executable,
       kunaVersion: installation.version,
       jobs: installation.configuration.jobs,
+      externalSpecs: installation.externalSpecIdentities,
     });
     this.#key = key;
     const cached = await this.#cache.lookup(key, this.#session.signal);
@@ -2260,7 +1907,7 @@ export class KunaSessionClient implements AnalysisClient {
 
   #adopt(project: KunaProject): void {
     this.#reader = this.#readerFor(project);
-    this.#dropSingleFunctionTexts();
+    this.#singleFunctions.clear();
     this.#releasePin ??= this.#cache.pin(project.key);
   }
 

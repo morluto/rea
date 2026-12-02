@@ -9,6 +9,10 @@ import {
   parseMipsReadelf,
 } from "./mips-checks.mjs";
 
+/** The strict-assert failure for one observed value and its expectation. */
+const mismatch = (actual: unknown, expected: unknown) =>
+  expect.objectContaining({ actual, expected });
+
 // GNU readelf 2.44 output for the source-owned Clang 19 / LLD 19 fixture.
 // This tests the reader boundary, not Ghidra; the real lane rebuilds both orders.
 const readelf = `ELF Header:
@@ -154,22 +158,67 @@ describe("MIPS real-verifier independent expectations", () => {
   });
 
   it.each([
-    ["wrong class", "ELF32", "ELF64"],
-    ["wrong byte order", "little endian", "big endian"],
-    ["wrong machine", "MIPS R3000", "AArch64"],
-    ["wrong object type", "EXEC (Executable file)", "DYN (Shared object file)"],
-    ["wrong flags", "0x70001001", "0x60001001"],
-    ["wrong ISA", "ISA: MIPS32r2", "ISA: MIPS32r6"],
-    ["unknown FP ABI", "Hard float (32-bit CPU, Any FPU)", "unknown"],
-    ["unknown register width", "GPR size: 32", "GPR size: 64"],
-    ["missing symbol", "rea_mips_probe", "unrelated_probe"],
-    ["missing ABI", "MIPS ABI Flags Version: 0", "ABI omitted"],
+    ["wrong class", "ELF32", "ELF64", mismatch("ELF64", "ELF32")],
+    [
+      "wrong byte order",
+      "little endian",
+      "big endian",
+      mismatch("big", "little"),
+    ],
+    [
+      "wrong machine",
+      "MIPS R3000",
+      "AArch64",
+      expect.objectContaining({ actual: "AArch64" }),
+    ],
+    [
+      "wrong object type",
+      "EXEC (Executable file)",
+      "DYN (Shared object file)",
+      expect.objectContaining({ actual: "DYN (Shared object file)" }),
+    ],
+    [
+      "wrong flags",
+      "0x70001001",
+      "0x60001001",
+      mismatch(0x60001001, 0x70001001),
+    ],
+    [
+      "wrong ISA",
+      "ISA: MIPS32r2",
+      "ISA: MIPS32r6",
+      mismatch("MIPS32r6", "MIPS32r2"),
+    ],
+    [
+      "unknown FP ABI",
+      "Hard float (32-bit CPU, Any FPU)",
+      "unknown",
+      "Unrecognized fixture FP ABI: unknown",
+    ],
+    [
+      "unknown register width",
+      "GPR size: 32",
+      "GPR size: 64",
+      "Unexpected GPR width",
+    ],
+    [
+      "missing symbol",
+      "rea_mips_probe",
+      "unrelated_probe",
+      "Missing or ambiguous readelf symbol rea_mips_probe",
+    ],
+    [
+      "missing ABI",
+      "MIPS ABI Flags Version: 0",
+      "ABI omitted",
+      "Missing or ambiguous readelf ABI version",
+    ],
   ])(
     "rejects %s instead of returning a guessed fixture interpretation",
-    (_name, from, to) => {
+    (_name, from, to, failure) => {
       expect(() =>
         parseMipsReadelf(readelf.replace(from, to), "little"),
-      ).toThrow();
+      ).toThrow(failure);
     },
   );
 
@@ -178,7 +227,9 @@ describe("MIPS real-verifier independent expectations", () => {
       parseMipsReadelf(`${readelf}\nClass: ELF32\n`, "little"),
     ).toThrow(/ambiguous/u);
   });
+});
 
+describe("MIPS real-verifier Ghidra observation expectations", () => {
   it("checks the effective loaded image, not requested profile metadata", () => {
     assertMipsLoadedImage(image, "little", sha256);
     expect(() =>
@@ -187,14 +238,14 @@ describe("MIPS real-verifier independent expectations", () => {
         "little",
         sha256,
       ),
-    ).toThrow();
+    ).toThrow(mismatch("MIPS:BE:32:default", "MIPS:LE:32:default"));
     expect(() =>
       assertMipsLoadedImage(
         { ...image, compiler_spec_id: "other" },
         "little",
         sha256,
       ),
-    ).toThrow();
+    ).toThrow(mismatch("other", "default"));
     expect(() =>
       assertMipsLoadedImage(
         {
@@ -206,7 +257,7 @@ describe("MIPS real-verifier independent expectations", () => {
         "little",
         sha256,
       ),
-    ).toThrow();
+    ).toThrow("Ghidra loaded source identity changed");
   });
 
   it("checks exact probe bytes, immediate and conditional destination in both orders", () => {
@@ -227,10 +278,10 @@ describe("MIPS real-verifier independent expectations", () => {
         "little",
         "0x20240",
       ),
-    ).toThrow();
+    ).toThrow(mismatch("35128224", "34128224"));
     expect(() =>
       assertMipsProbe({ ...move, length: 2 }, branch, "little", "0x20240"),
-    ).toThrow();
+    ).toThrow(mismatch(2, 4));
     expect(() =>
       assertMipsProbe(
         {
@@ -243,7 +294,7 @@ describe("MIPS real-verifier independent expectations", () => {
         "little",
         "0x20240",
       ),
-    ).toThrow();
+    ).toThrow("ADDIU immediate was not recovered");
     expect(() =>
       assertMipsProbe(
         move,
@@ -254,7 +305,7 @@ describe("MIPS real-verifier independent expectations", () => {
         "little",
         "0x20240",
       ),
-    ).toThrow();
+    ).toThrow(mismatch([0x20250n], [0x20254n]));
     expect(() =>
       assertMipsProbe(
         move,
@@ -262,14 +313,18 @@ describe("MIPS real-verifier independent expectations", () => {
         "little",
         "0x20240",
       ),
-    ).toThrow();
+    ).toThrow(mismatch(false, true));
   });
 
   it("checks all four global bytes in the declared order", () => {
     assertMipsGlobal("07000000", "little");
     assertMipsGlobal("00000007", "big");
-    expect(() => assertMipsGlobal("00000007", "little")).toThrow();
-    expect(() => assertMipsGlobal("0700", "little")).toThrow();
+    expect(() => assertMipsGlobal("00000007", "little")).toThrow(
+      mismatch("00000007", "07000000"),
+    );
+    expect(() => assertMipsGlobal("0700", "little")).toThrow(
+      mismatch("0700", "07000000"),
+    );
   });
 });
 
@@ -300,7 +355,9 @@ describe("MIPS real-verifier carved-copy expectations", () => {
         "truncated ELF section header table: declared file range 120..200 exceeds the 119-byte file",
       );
       u32(68, 20);
-      expect(() => carveMipsElfBeforeSectionTable(bytes, byteOrder)).toThrow();
+      expect(() => carveMipsElfBeforeSectionTable(bytes, byteOrder)).toThrow(
+        mismatch(false, true),
+      );
     },
   );
 
@@ -313,30 +370,40 @@ describe("MIPS real-verifier carved-copy expectations", () => {
       details: { path, reason, constraint: "file_format_rejected" },
     };
     assertMipsCarvedTargetRefusal(refusal, path, reason);
-    for (const observed of [
+    const otherReason = reason.replace("2619", "2620");
+    for (const [observed, failure] of [
       // Superseded: a resolved copy refused later by Ghidra admission.
-      {
-        code: "capability_unavailable",
-        details: {
-          selection_reason: "target_unsupported",
-          rejections: [
-            {
-              provider_id: "ghidra",
-              code: "architecture_unsupported",
-              reason: `MIPS ABI declaration inspection is incomplete. ${reason}`,
-            },
-          ],
+      [
+        {
+          code: "capability_unavailable",
+          details: {
+            selection_reason: "target_unsupported",
+            rejections: [
+              {
+                provider_id: "ghidra",
+                code: "architecture_unsupported",
+                reason: `MIPS ABI declaration inspection is incomplete. ${reason}`,
+              },
+            ],
+          },
         },
-      },
-      {
-        ...refusal,
-        details: { ...refusal.details, reason: reason.replace("2619", "2620") },
-      },
-      { ...refusal, details: { path, reason } },
-    ])
+        mismatch("capability_unavailable", "target_unavailable"),
+      ],
+      [
+        {
+          ...refusal,
+          details: { ...refusal.details, reason: otherReason },
+        },
+        mismatch({ ...refusal.details, reason: otherReason }, refusal.details),
+      ],
+      [
+        { ...refusal, details: { path, reason } },
+        mismatch({ path, reason }, refusal.details),
+      ],
+    ] as const)
       expect(() =>
         assertMipsCarvedTargetRefusal(observed, path, reason),
-      ).toThrow();
+      ).toThrow(failure);
   });
 });
 
@@ -489,14 +556,16 @@ describe("MIPS soft-float real-verifier expectations", () => {
     assertMipsSoftFloatStorage(boundaries("big"), "big");
     expect(() =>
       assertMipsSoftFloatStorage(boundaries("big"), "little"),
-    ).toThrow();
+    ).toThrow("rea_mips_soft_wide return storage");
     const hardFloat = boundaries("little");
     const pickA = hardFloat.rea_mips_soft_pick.parameters.find(
       (item) => item.ordinal === 0,
     );
     if (pickA === undefined) throw new Error("fixture lacks pick parameter a");
     pickA.storage = "f12:4";
-    expect(() => assertMipsSoftFloatStorage(hardFloat, "little")).toThrow();
+    expect(() => assertMipsSoftFloatStorage(hardFloat, "little")).toThrow(
+      "rea_mips_soft_pick parameter storage",
+    );
     const unaligned = boundaries("little");
     const mixedD = unaligned.rea_mips_soft_mixed.parameters.find(
       (item) => item.ordinal === 1,
@@ -504,7 +573,9 @@ describe("MIPS soft-float real-verifier expectations", () => {
     if (mixedD === undefined)
       throw new Error("fixture lacks mixed parameter d");
     mixedD.storage = "a2:4,a1:4";
-    expect(() => assertMipsSoftFloatStorage(unaligned, "little")).toThrow();
+    expect(() => assertMipsSoftFloatStorage(unaligned, "little")).toThrow(
+      "rea_mips_soft_mixed parameter storage",
+    );
     const lostHiddenReturn = boundaries("little");
     lostHiddenReturn.rea_mips_soft_struct.parameters = [
       { ordinal: 0, name: "scale", data_type: "float", storage: "a0:4" },
@@ -512,6 +583,6 @@ describe("MIPS soft-float real-verifier expectations", () => {
     ];
     expect(() =>
       assertMipsSoftFloatStorage(lostHiddenReturn, "little"),
-    ).toThrow();
+    ).toThrow("rea_mips_soft_struct parameter storage");
   });
 });
