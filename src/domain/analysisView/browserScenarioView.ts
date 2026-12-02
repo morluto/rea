@@ -166,14 +166,21 @@ const stepRow = (
 };
 
 /** Scan matching rows once and materialize only the requested page. */
-const selectedPage = <Input, Row>(
+const selectedPage = <Collection extends string, Input, Row>(
   source: readonly Input[],
-  view: { readonly offset: number; readonly limit: number },
+  view: {
+    readonly collection: Collection;
+    readonly offset: number;
+    readonly limit: number;
+  },
   matches: (item: Input, index: number) => boolean,
   project: (item: Input, index: number) => Row,
-): { rows: Row[]; coverage: AnalysisViewCoverage } => {
+) => {
   const { rows, total } = selectViewRows(source, view, matches, project);
-  return { rows, coverage: pageViewCoverage(view.offset, rows.length, total) };
+  return {
+    items: { collection: view.collection, rows },
+    coverage: pageViewCoverage(view.offset, rows.length, total),
+  };
 };
 
 /** Text offsets are UTF-16 positions in the exact digest-bound retained artifact. */
@@ -221,21 +228,17 @@ const pageRecords = (
   const stepSelected = selected(view.step_indices);
   if (view.collection === "steps") {
     const artifacts = new Set(view.artifacts);
-    const page = selectedPage(
+    return selectedPage(
       capture.steps,
       view,
       ({ step_index }) => stepSelected(step_index),
       (step) => stepRow(step, artifacts),
     );
-    return {
-      items: { collection: "steps", rows: page.rows },
-      coverage: page.coverage,
-    };
   }
   const kindSelected = selected(view.event_kinds);
   const transactionSelected = selected(view.transaction_ids);
   if (view.collection === "transactions") {
-    const page = selectedPage(
+    return selectedPage(
       browserScenarioTransactionGroups(capture),
       view,
       (group) =>
@@ -266,12 +269,8 @@ const pageRecords = (
         };
       },
     );
-    return {
-      items: { collection: "transactions", rows: page.rows },
-      coverage: page.coverage,
-    };
   }
-  const page = selectedPage(
+  return selectedPage(
     capture.events.items,
     view,
     (event) =>
@@ -282,10 +281,6 @@ const pageRecords = (
           transactionSelected(event.transaction_id))),
     (event, item_index) => ({ item_index, event }),
   );
-  return {
-    items: { collection: "events", rows: page.rows },
-    coverage: page.coverage,
-  };
 };
 
 /** Project retained scenario Evidence without relaunching the browser or replaying actions. */
