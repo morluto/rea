@@ -248,6 +248,7 @@
 
 ### Code Refactoring
 
+* **analysis-view:** reuse Devicetree page selection ([#16096](https://github.com/morluto/rea/issues/16096)) ([9880145](https://github.com/morluto/rea/commit/9880145c572f156879fe0599d6be63f850ff041c))
 * **analysis-view:** share required Protobuf page fields ([#16087](https://github.com/morluto/rea/issues/16087)) ([f910b59](https://github.com/morluto/rea/commit/f910b59e58e8f8cf6257a3a191f89f91f10f6e03))
 * **android:** share named member paging ([#15850](https://github.com/morluto/rea/issues/15850)) ([1f51cd9](https://github.com/morluto/rea/commit/1f51cd9adfe644ea9a174e85045b21c11c57517b))
 * **android:** share super table record context ([#16010](https://github.com/morluto/rea/issues/16010)) ([a7c1206](https://github.com/morluto/rea/commit/a7c1206b5bfce9c78a37af9270f221b533aedf20))
