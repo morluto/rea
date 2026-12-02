@@ -52,6 +52,10 @@ import { decodeStrictUtf8 } from "../strictUtf8.js";
 export type ReadAt = (offset: number, length: number) => Promise<Uint8Array>;
 
 export { MAX_LOAD_COMMAND_BYTES };
+
+/** A 32-bit FAT architecture row, including Apple's hidden ARM64 row. */
+const FAT_ARCH_ROW_BYTES = 20;
+
 /**
  * Identical `LC_LAZY_LOAD_DYLIB_INFO` commands are 16 bytes, so the load-command
  * byte cap alone would retain about a million dependency results. Stop before
@@ -284,6 +288,8 @@ export const readMachoImage = async (
       status: "parsed",
       slices: await readFatSlices(readAt, header.slices),
       ...(hiddenSlice === null ? {} : { hiddenSlices: [hiddenSlice] }),
+      fatTableEnd:
+        header.tableEnd + (hiddenSlice === null ? 0 : FAT_ARCH_ROW_BYTES),
     };
   } catch (cause: unknown) {
     if (cause instanceof MachoReadError)
@@ -309,11 +315,11 @@ const readAppleHiddenArm64Row = async (
 ): Promise<HiddenFatRow | null> => {
   if (header.wide) return null;
   const firstOffset = Math.min(...header.slices.map(({ offset }) => offset));
-  const end = header.tableEnd + 20;
+  const end = header.tableEnd + FAT_ARCH_ROW_BYTES;
   if (end > fileSize || end > firstOffset) return null;
-  const bytes = await readAt(header.tableEnd, 20);
+  const bytes = await readAt(header.tableEnd, FAT_ARCH_ROW_BYTES);
   // `end` lies inside the measured file, so a short read means it changed.
-  if (bytes.byteLength < 20)
+  if (bytes.byteLength < FAT_ARCH_ROW_BYTES)
     return {
       status: "failed",
       failure: machoFailure.changed(

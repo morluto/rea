@@ -11,11 +11,11 @@ import {
 } from "./attributeRank.js";
 import {
   isPositionalKey,
+  memberPositionKeys,
   numberedInOrder,
-  positionalKeys,
-  savePositionKeys,
 } from "./positionalKeys.js";
 import {
+  attributesOf,
   childCandidates,
   condition,
   countUnspelledPairs,
@@ -65,7 +65,7 @@ const pairsOf = (paired: readonly (Attribute & { tier: number })[]) =>
  * from its own elements; last, an id the app generates (`isGeneratedId`), as
  * Freeplane's `ID_329023692`, or a GUID in any attribute, as VYM's `uuid`,
  * after an identifier numbering the members by save position
- * (`savePositionKeys`), as Parley's `<entry id="6">`, where a child's text
+ * (`memberPositionKeys`), as Parley's `<entry id="6">`, where a child's text
  * names the member.
  * All are counted over every sibling, so a selector several siblings match
  * is never taken for one naming a member alone; but an element with
@@ -85,10 +85,8 @@ const candidatesOf = (
   if (!isRecord(member)) return undefined;
   const name = own(member, "name");
   if (typeof name !== "string" || !selectable(name)) return undefined;
-  const attributes = json ? undefined : own(member, "attributes");
-  const usable = (
-    isRecord(attributes) ? Object.entries(attributes) : []
-  ).flatMap(([key, value]) =>
+  const attributes = json ? [] : Object.entries(attributesOf(member));
+  const usable = attributes.flatMap(([key, value]) =>
     typeof value === "string" &&
     attributeName(key) &&
     selectable(value) &&
@@ -242,12 +240,6 @@ const renamed = (newer: JsonValue, older: JsonValue) => {
     JSON.stringify(own(newer, "children")) ===
       JSON.stringify(own(older, "children"))
   );
-};
-
-/** An element's attributes; none for any other value. */
-const attributesOf = (member: JsonValue) => {
-  const attributes = isRecord(member) ? own(member, "attributes") : undefined;
-  return isRecord(attributes) ? attributes : {};
 };
 
 /** One version's members as a pairing reads and fills them. */
@@ -419,7 +411,7 @@ interface PairedSide {
  * element renamed by another selector (`pairRenamed`). One with no partner
  * keeps its first selector naming it alone and nothing in the other version.
  * Members left without a selector are keyed and paired by position; so is an
- * identifier the app numbers by position, as `positionalKeys` finds. Given
+ * identifier the app numbers by position, as `memberPositionKeys` finds. Given
  * the list's `place`, a pair its tag alone names also gets a
  * `holdingCondition` (`holdTagOnly`).
  */
@@ -430,8 +422,7 @@ const pairElements = (
   json = false,
 ): { readonly newer: PairedSide; readonly older: PairedSide } => {
   const names = new Map<string, number>();
-  const positional = positionalKeys(newer, older);
-  const saved = savePositionKeys(newer, older);
+  const { positional, saved } = memberPositionKeys(newer, older);
   const newCandidates = newer.map((member) =>
     candidatesOf(member, names, positional, saved, json),
   );

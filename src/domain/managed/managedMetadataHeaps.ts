@@ -1,3 +1,4 @@
+import { BINARY_GUID_BYTES, formatBinaryGuid } from "../binaryGuid.js";
 import { BinaryReader } from "../binaryContainer.js";
 import { decodeStrictUtf8 } from "../strictUtf8.js";
 import type { ManagedParseIssue } from "./managedArtifact.js";
@@ -403,8 +404,8 @@ export const readMetadataGuid = (
   if (index === 0) return null;
   if (layout.guid.kind === "ambiguous") return undefined;
   const { offset: heapOffset, size } = layout.guid.stream;
-  const relative = (index - 1) * 16;
-  if (relative < 0 || relative > size - 16)
+  const relative = (index - 1) * BINARY_GUID_BYTES;
+  if (relative < 0 || relative > size - BINARY_GUID_BYTES)
     throw managedFailure(
       "invalid-guid",
       "metadata.#GUID",
@@ -412,19 +413,7 @@ export const readMetadataGuid = (
       heapOffset + Math.max(relative, 0),
     );
   const offset = heapOffset + relative;
-  const reader = new BinaryReader(bytes, true, "managed");
-  const part1 = reader.u32(offset).toString(16).padStart(8, "0");
-  const part2 = reader
-    .u16(offset + 4)
-    .toString(16)
-    .padStart(4, "0");
-  const part3 = reader
-    .u16(offset + 6)
-    .toString(16)
-    .padStart(4, "0");
-  const part4 = bytes.subarray(offset + 8, offset + 10).toString("hex");
-  const part5 = bytes.subarray(offset + 10, offset + 16).toString("hex");
-  return `${part1}-${part2}-${part3}-${part4}-${part5}`;
+  return formatBinaryGuid(new BinaryReader(bytes, true, "managed"), offset);
 };
 
 /** Format one metadata table/row pair as an exact build-local token. */

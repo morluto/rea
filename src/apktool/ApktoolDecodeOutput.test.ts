@@ -186,14 +186,26 @@ sdkInfo:
   });
 
   it.each([
-    "versionInfo:\n  versionName: one\n  versionName: two\n",
-    "versionInfo:\n  versionName: one\nversionInfo:\n  versionName: two\n",
-    "version: 2.7.0\nversionInfo:\n  versionName: ambiguous\n",
-    String.raw`versionInfo:
+    [
+      "versionInfo:\n  versionName: one\n  versionName: two\n",
+      "apktool.yml has a duplicate versionInfo.versionName field",
+    ],
+    [
+      "versionInfo:\n  versionName: one\nversionInfo:\n  versionName: two\n",
+      "apktool.yml has an invalid versionInfo mapping",
+    ],
+    [
+      "version: 2.7.0\nversionInfo:\n  versionName: ambiguous\n",
+      "apktool.yml has a duplicate producer version",
+    ],
+    [
+      String.raw`versionInfo:
   versionName: invalid\uZZZZ
 `,
-  ])("rejects ambiguous or malformed Apktool 3 fields", (fields) => {
-    expect(() => parseApktoolYml(`version: 3.0.3\n${fields}`)).toThrow();
+      "apktool.yml has an invalid Apktool 3 string",
+    ],
+  ])("rejects ambiguous or malformed Apktool 3 fields", (fields, refusal) => {
+    expect(() => parseApktoolYml(`version: 3.0.3\n${fields}`)).toThrow(refusal);
   });
 });
 

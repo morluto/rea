@@ -8,7 +8,7 @@ import {
   artifactFilePrimaryFacts,
   artifactFileCancellationError,
   artifactFileCompletion,
-  selectedFileTargetError,
+  projectSelectedArtifactFileFailure,
 } from "../resources/index.js";
 import { MODEL_ARTIFACT_PROVIDER_IDENTITY } from "./ModelArtifactProviderIdentity.js";
 import { lstat, type FileHandle } from "node:fs/promises";
@@ -113,6 +113,14 @@ export class ModelArtifactProvider implements ModelArtifactPort {
         input.path,
         primary,
       );
+      const selectedFile = isSelectedRegularFileError(primary)
+        ? projectSelectedArtifactFileFailure(
+            primary,
+            OPERATION,
+            input.path,
+            "model artifact",
+          )
+        : undefined;
       let error: AnalysisError;
       if (origin === "owned-or-classified" && primary instanceof AnalysisError)
         error = primary;
@@ -155,8 +163,7 @@ export class ModelArtifactProvider implements ModelArtifactPort {
           {},
           { cause: primary },
         );
-      else if (isSelectedRegularFileError(primary))
-        error = selectedFileTargetError(input.path, primary, cause);
+      else if (selectedFile !== undefined) error = selectedFile;
       // Descriptor pressure is occupied host capacity, not a provider fault.
       else
         error =

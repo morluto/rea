@@ -6,30 +6,15 @@ import { artifactInspectionResultSchema } from "../../src/domain/artifactInspect
 import { parseEvidence } from "../../src/domain/evidence.js";
 import { analysisViewResultSchema } from "../../src/domain/analysisView/analysisViewResult.js";
 import { evtxArchiveSchema } from "../../src/domain/evtxArchive/evtxArchive.js";
+import { evtxLog } from "../fixtures/evtxLog.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { cliTest } from "../support/cli/cliFixture.js";
 
 cliTest(
-  "publishes a EVTX summary while retaining partial source coverage and full parent Evidence",
+  "publishes a selected EVTX page as a summary with its page facts and full parent Evidence",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-evtx-summary-");
-    const bytes = Buffer.alloc(128 + 65_536);
-    bytes.write("ElfFile\0", 0, "latin1");
-    bytes.writeUInt16LE(1, 0x24);
-    bytes.writeUInt16LE(3, 0x26);
-    bytes.writeUInt16LE(128, 0x28);
-    bytes.writeUInt16LE(1, 0x2a);
-    const chunk = bytes.subarray(128);
-    chunk.write("ElfChnk\0", 0, "latin1");
-    chunk.writeBigUInt64LE(1n, 0x18);
-    chunk.writeUInt32LE(540, 0x2c);
-    chunk.writeUInt32LE(568, 0x30);
-    for (const [index, offset] of [512, 540].entries()) {
-      chunk.writeUInt32LE(0x2a2a, offset);
-      chunk.writeUInt32LE(28, offset + 4);
-      chunk.writeUInt32LE(28, offset + 24);
-      chunk.writeBigUInt64LE(BigInt(index + 1), offset + 8);
-    }
+    const bytes = evtxLog(3);
     const path = join(root, "input.evtx");
     const output = join(root, "evidence.json");
     await writeFile(path, bytes);
@@ -51,6 +36,8 @@ cliTest(
       arguments: [
         "inspect-evtx-archive",
         "./input.evtx",
+        "--offset",
+        "1",
         "--max-records",
         "1",
         "--detail",
@@ -78,8 +65,18 @@ cliTest(
       throw new Error("Missing complete parent Evidence");
     const report = evtxArchiveSchema.parse(parent.normalized_result);
     expect(parent.caller_input_path).toBe("./input.evtx");
-    expect(report.events).toHaveLength(1);
-    expect(report.source_coverage.status).toBe("partial");
+    expect(
+      report.events.map((event) => [event.ordinal, event.event_record_id]),
+    ).toEqual([[1, "2"]]);
+    expect(report.page).toEqual({
+      offset: 1,
+      limit: 1,
+      returned: 1,
+      total: 3,
+      next_offset: 2,
+    });
+    // The page omits records by selection, not by parse loss.
+    expect(report.source_coverage.status).toBe("complete-within-scope");
     expect(summary).toMatchObject({
       kind: "summary",
       parent_evidence_id: parent.evidence_id,
@@ -87,6 +84,7 @@ cliTest(
       parent_operation: "inspect_evtx_archive",
       summary: {
         artifact: report.artifact,
+        page: report.page,
         summary: report.summary,
         source_coverage: report.source_coverage,
       },

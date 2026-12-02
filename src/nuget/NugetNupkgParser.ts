@@ -11,12 +11,13 @@ import {
   assertArtifactReadActive,
   ArtifactReaderFailure,
   malformedArtifact,
-  decodeZipEntryText,
+  zipDirectoryRecords,
   zipEntryNameLimitations,
   throwZipPackageFailure,
   ZIP_READER_OPTIONS,
   zipEntryPath,
   zipListingCoverage,
+  zipLocalRecord,
   isZipFileEntry,
   readBoundedZipMember,
   zipMemberSize,
@@ -112,11 +113,15 @@ const readMemberBytes = async (
   maximum: number,
   label: string,
 ): Promise<Uint8Array> => {
-  const exceeded = (required: number) =>
+  const exceeded = (required?: number) =>
     decodeLimit(
       NUGET_NUPKG_FORMAT,
       `${label} exceeds the ${String(maximum)}-byte budget.`,
-      { name: "max_nuspec_bytes", maximum, required },
+      {
+        name: "max_nuspec_bytes",
+        maximum,
+        ...(required === undefined ? {} : { required }),
+      },
     );
   try {
     return await readBoundedZipMember(entry, signal, maximum, exceeded);
@@ -506,19 +511,19 @@ export const parseNugetNupkg = async (
     // instead of materializing and decoding every member first.
     const entries: Entry[] = [];
     try {
-      for await (const entry of reader.getEntriesGenerator({
-        decodeText: decodeZipEntryText,
-      })) {
+      for await (const { entry, declaredEntries } of zipDirectoryRecords(
+        reader,
+      )) {
         // zip.js observes cancellation for member reads, but not for directory enumeration.
         assertArtifactReadActive(signal);
         if (entries.length >= input.max_entries)
           throw decodeLimit(
             NUGET_NUPKG_FORMAT,
-            `NuGet package ZIP exceeds the ${String(input.max_entries)}-entry budget.`,
+            `NuGet package ZIP declares ${String(declaredEntries)} entries, above the ${String(input.max_entries)}-entry budget.`,
             {
               name: "max_entries",
               maximum: input.max_entries,
-              required: entries.length + 1,
+              required: declaredEntries,
             },
           );
         entries.push(entry);
@@ -534,14 +539,7 @@ export const parseNugetNupkg = async (
       directoryOffset === undefined
         ? undefined
         : await accountZipMemberRegion(
-            entries.map((entry) => ({
-              offset: entry.offset,
-              compressedSize: entry.compressedSize,
-              uncompressedSize: entry.uncompressedSize,
-              crc32: entry.crc32,
-              zip64: entry.zip64,
-              dataDescriptor: entry.bitFlag?.dataDescriptor ?? false,
-            })),
+            entries.map(zipLocalRecord),
             directoryOffset,
             readLocalRange,
           ),

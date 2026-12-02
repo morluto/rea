@@ -303,7 +303,7 @@ cliTest(
       [{ kind: "inline", evidence: parent }, "invalid_request"],
       [
         { kind: "retained-evidence", evidence_id: `ev_${"f".repeat(64)}` },
-        "evidence_integrity_mismatch",
+        "invalid_request",
       ],
     ] as const) {
       const invocation = {

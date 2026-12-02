@@ -1,3 +1,4 @@
+import { hexDigitValue } from "../../kernel/hexDigitValue.js";
 import { Budget } from "../../domain/budget.js";
 import { escapeJsonPointerToken } from "../../domain/jsonPointer.js";
 import { captureBudgets } from "./CaptureBudgets.js";
@@ -19,13 +20,6 @@ export interface SelectiveCaptureJsonOptions {
 }
 
 const HEX_DIGITS = 4;
-
-const hexValue = (code: number): number => {
-  if (code >= 0x30 && code <= 0x39) return code - 0x30;
-  if (code >= 0x41 && code <= 0x46) return code - 0x37;
-  if (code >= 0x61 && code <= 0x66) return code - 0x57;
-  return -1;
-};
 
 const detachSlice = (
   text: string,
@@ -150,8 +144,8 @@ class StrictCaptureJsonParser {
     if (this.#pos !== this.#length) this.malformed();
   }
 
-  readString(skip: true): void;
   readString(skip: false): string;
+  readString(skip: boolean): string | void;
   readString(skip: boolean): string | void {
     const text = this.text;
     const len = this.#length;
@@ -212,7 +206,7 @@ class StrictCaptureJsonParser {
             if (this.#pos + HEX_DIGITS > len) this.malformed();
             let unit = 0;
             for (let i = 0; i < HEX_DIGITS; i++) {
-              const digit = hexValue(text.charCodeAt(this.#pos + i));
+              const digit = hexDigitValue(text.charCodeAt(this.#pos + i));
               if (digit < 0) this.malformed();
               unit = (unit << 4) | digit;
             }
@@ -234,8 +228,6 @@ class StrictCaptureJsonParser {
     this.malformed();
   }
 
-  readNumber(skip: true): void;
-  readNumber(skip: false): LosslessNumber;
   readNumber(skip: boolean): LosslessNumber | void {
     const text = this.text;
     const len = this.#length;
@@ -316,17 +308,17 @@ class StrictCaptureJsonParser {
     this.#pos = end;
   }
 
-  readValue(depth: number): unknown {
+  readValue(depth: number, skip = false): unknown {
     this.skipWhitespace();
     const code = this.peek();
     switch (code) {
       case 0x7b:
-        return this.readObject(depth);
+        return skip ? this.skipObject(depth) : this.readObject(depth);
       case 0x5b:
-        return this.readArray(depth);
+        return skip ? this.skipArray(depth) : this.readArray(depth);
       case 0x22:
         this.admitNode();
-        return this.readString(false);
+        return this.readString(skip);
       case 0x74:
         this.admitNode();
         this.expectKeyword("true");
@@ -342,7 +334,7 @@ class StrictCaptureJsonParser {
       default:
         if (code !== 0x2d && (code < 0x30 || code > 0x39)) this.malformed();
         this.admitNode();
-        return this.readNumber(false);
+        return this.readNumber(skip);
     }
   }
 
@@ -399,40 +391,6 @@ class StrictCaptureJsonParser {
     }
   }
 
-  skipValue(depth: number): void {
-    this.skipWhitespace();
-    const code = this.peek();
-    switch (code) {
-      case 0x7b:
-        this.skipObject(depth);
-        return;
-      case 0x5b:
-        this.skipArray(depth);
-        return;
-      case 0x22:
-        this.admitNode();
-        this.readString(true);
-        return;
-      case 0x74:
-        this.admitNode();
-        this.expectKeyword("true");
-        return;
-      case 0x66:
-        this.admitNode();
-        this.expectKeyword("false");
-        return;
-      case 0x6e:
-        this.admitNode();
-        this.expectKeyword("null");
-        return;
-      default:
-        if (code !== 0x2d && (code < 0x30 || code > 0x39)) this.malformed();
-        this.admitNode();
-        this.readNumber(true);
-        return;
-    }
-  }
-
   skipObject(depth: number): void {
     this.admitContainer(depth);
     this.#pos++;
@@ -462,7 +420,7 @@ class StrictCaptureJsonParser {
       if (this.peek() !== 0x3a) this.malformed();
       this.#pos++;
       this.#path[depth] = key;
-      this.skipValue(childDepth);
+      this.readValue(childDepth, true);
       if (this.consumeContainerDelimiter(0x7d)) return;
     }
   }
@@ -479,7 +437,7 @@ class StrictCaptureJsonParser {
     let index = 0;
     while (true) {
       this.#path[depth] = index++;
-      this.skipValue(childDepth);
+      this.readValue(childDepth, true);
       if (this.consumeContainerDelimiter(0x5d)) return;
     }
   }
@@ -533,7 +491,7 @@ class StrictCaptureJsonParser {
       this.#pos++;
       this.#path[0] = key;
       if (seenKeys !== undefined) {
-        this.skipValue(1);
+        this.readValue(1, true);
       } else if (key === "type") {
         this.skipWhitespace();
         if (this.peek() === 0x22) {

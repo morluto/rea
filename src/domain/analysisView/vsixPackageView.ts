@@ -1,3 +1,4 @@
+import { artifactSummaryViewFields } from "./analysisViewBase.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
 import { vsixPackageSchema } from "../vsix/vsixPackage.js";
@@ -10,10 +11,7 @@ import {
 } from "./analysisViewShape.js";
 import { invalidAnalysisView } from "./analysisViewErrors.js";
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
-import {
-  boundedViewLimitations,
-  completeWithinViewCoverage,
-} from "./analysisViewCoverage.js";
+import { boundedViewLimitations } from "./analysisViewCoverage.js";
 
 /** UTF-16 code-unit caps for summary text fields so summaries stay within the 32 KiB agent budget. */
 const SUMMARY_TEXT_UNITS = 200;
@@ -145,41 +143,41 @@ export const projectVsixPackageView = (
         `One or more summary text fields were truncated to fit the summary view; inspect parent Evidence ${parent.evidenceId} for complete values.`,
       ]
     : [];
+  const summary = {
+    artifact: report.artifact,
+    vsix_identity: summaryVsixIdentity,
+    package_identity: summaryPackageIdentity,
+    identity_disagreements: summaryIdentityDisagreements,
+    engine: summaryEngine,
+    target_platform: summaryTargetPlatform,
+    entry_points: summaryEntryPoints,
+    signatures: report.signatures,
+    vsixmanifest: report.vsixmanifest,
+    package_json: report.package_json,
+    coverage: report.coverage,
+    text_truncated: textTruncated,
+    activation_event_count: report.activation_events.length,
+    eager_activation_event_count: eagerActivationEventCount,
+    contribute_key_count: report.contributes.keys.length,
+    command_count: report.contributes.commands_total,
+    content_count: report.contents.length,
+    interesting_member_count: report.interesting_members.length,
+    limitation_count: report.limitations.length,
+  };
+  const { artifact, ...fields } = artifactSummaryViewFields(
+    view,
+    summary,
+    summary.content_count,
+  );
   return ok({
     ...viewParentIdentity(parent, "inspect_vsix_package"),
-    artifact: {
-      path: report.artifact.path,
-      sha256: report.artifact.sha256,
-    },
+    artifact,
     limitations: boundedViewLimitations(
       parent,
       report.limitations,
       requiredLimitations,
     ),
     unknowns: [],
-    kind: "summary" as const,
-    view,
-    summary: {
-      artifact: report.artifact,
-      vsix_identity: summaryVsixIdentity,
-      package_identity: summaryPackageIdentity,
-      identity_disagreements: summaryIdentityDisagreements,
-      engine: summaryEngine,
-      target_platform: summaryTargetPlatform,
-      entry_points: summaryEntryPoints,
-      signatures: report.signatures,
-      vsixmanifest: report.vsixmanifest,
-      package_json: report.package_json,
-      coverage: report.coverage,
-      text_truncated: textTruncated,
-      activation_event_count: report.activation_events.length,
-      eager_activation_event_count: eagerActivationEventCount,
-      contribute_key_count: report.contributes.keys.length,
-      command_count: report.contributes.commands_total,
-      content_count: report.contents.length,
-      interesting_member_count: report.interesting_members.length,
-      limitation_count: report.limitations.length,
-    },
-    coverage: completeWithinViewCoverage(report.contents.length),
+    ...fields,
   });
 };
