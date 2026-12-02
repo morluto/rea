@@ -93,6 +93,8 @@
 * **config:** validate target and loader options before printing MCP registrations ([#9279](https://github.com/morluto/rea/issues/9279)) ([66f0882](https://github.com/morluto/rea/commit/66f0882ece9c4c7b96d7d5633a9622dee27d7de4))
 * **conformance:** validate paired fixture count expectations ([#14125](https://github.com/morluto/rea/issues/14125)) ([81384ec](https://github.com/morluto/rea/commit/81384ecfdc58ea132a0b773d3bf91bdd8e50e7ab))
 * **deb:** deliver inspect_deb_package within the agent result budget ([#15432](https://github.com/morluto/rea/issues/15432)) ([8ca74c4](https://github.com/morluto/rea/commit/8ca74c46c7a2db441a2a44304bd42a8acb0306dd))
+* **deb:** read saved reports that list the triggers file ([0ff3cad](https://github.com/morluto/rea/commit/0ff3cad247fd50fdafdcadf6d2a275c0b610cb1e))
+* **deb:** stop counting the triggers file as a maintainer script ([57956be](https://github.com/morluto/rea/commit/57956be4c43dbe1626903957845b89a866f3bd93))
 * **debuggers:** report the inferior disposition that debugger cleanup established ([#15353](https://github.com/morluto/rea/issues/15353)) ([d09fa76](https://github.com/morluto/rea/commit/d09fa76ecafce8a681c79947745eae80f23459e3))
 * **delivery:** deliver over-budget results and errors inside the agent result budget ([#15396](https://github.com/morluto/rea/issues/15396)) ([0e07a3c](https://github.com/morluto/rea/commit/0e07a3c876c845cc9294e86b44fd8242376d4444))
 * **delivery:** read the open-target prerequisite from the availability declaration ([#15421](https://github.com/morluto/rea/issues/15421)) ([c18e776](https://github.com/morluto/rea/commit/c18e77607a0617527e6d650b47247b2a633cb203))
