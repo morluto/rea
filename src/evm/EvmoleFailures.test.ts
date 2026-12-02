@@ -386,3 +386,45 @@ it("keeps the recorded exit status when collecting worker output failed", () => 
     diagnostics: { failure_kind: "protocol", exit_code: 3, signal: null },
   });
 });
+
+it("gives unsupported-host and invalid-limiter refusals distinct remediation instead of repeating the message", async () => {
+  const { EvmoleInterfaceProvider } =
+    await import("./EvmoleInterfaceProvider.js");
+  const unsupportedHost = new EvmoleInterfaceProvider(
+    {},
+    undefined,
+    undefined,
+    { platform: "darwin", architecture: "arm64" },
+  );
+  const hostResult = await unsupportedHost.inspect({
+    path: "/selected.hex",
+    encoding: "hex",
+  });
+  expect(hostResult.ok).toBe(false);
+  if (!hostResult.ok) {
+    const projected = projectAnalysisError(hostResult.error);
+    expect(projected.code).toBe("capability_unavailable");
+    expect(projected.message).toContain("Linux x64 only");
+    expect(projected.remediation.action).not.toBe(projected.message);
+    expect(projected.remediation.action).toContain("Linux x64 host");
+    expect(projected.remediation.action).toContain("no setting enables it");
+  }
+
+  const badLimiter = new EvmoleInterfaceProvider(
+    { REA_EVM_PRLIMIT_COMMAND: "relative-prlimit" },
+    undefined,
+    undefined,
+    { platform: "linux", architecture: "x64" },
+  );
+  const limiterResult = await badLimiter.inspect({
+    path: "/selected.hex",
+    encoding: "hex",
+  });
+  expect(limiterResult.ok).toBe(false);
+  if (!limiterResult.ok) {
+    const projected = projectAnalysisError(limiterResult.error);
+    expect(projected.code).toBe("capability_unavailable");
+    expect(projected.remediation.action).not.toBe(projected.message);
+    expect(projected.remediation.action).toContain("REA_EVM_PRLIMIT_COMMAND");
+  }
+});
