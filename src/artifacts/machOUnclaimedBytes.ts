@@ -9,12 +9,14 @@ export interface UniversalSliceSpan {
 export const unclaimedUniversalBytes = (
   fileSize: number,
   slices: readonly UniversalSliceSpan[],
+  tableEnd: number | undefined,
 ): { readonly bytes: number; readonly start: number } | undefined => {
   if (slices.length === 0) return undefined;
   const ordered = [...slices].sort((left, right) => left.offset - right.offset);
   const first = ordered[0];
   if (first === undefined) return undefined;
-  let cursor = first.offset + first.size;
+  // Without the FAT table extent, bytes before the first slice stay accounted.
+  let cursor = tableEnd ?? first.offset + first.size;
   let bytes = 0;
   let start: number | undefined;
   const gap = (from: number, to: number): void => {
@@ -22,7 +24,7 @@ export const unclaimedUniversalBytes = (
     bytes += to - from;
     start ??= from;
   };
-  for (const slice of ordered.slice(1)) {
+  for (const slice of tableEnd === undefined ? ordered.slice(1) : ordered) {
     const alignment = powerOfTwo(slice.alignment) ?? 1;
     const aligned = alignUp(cursor, alignment);
     if (slice.offset > aligned) gap(aligned, slice.offset);

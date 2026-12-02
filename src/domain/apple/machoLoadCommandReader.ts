@@ -283,6 +283,7 @@ export const readMachoImage = async (
     return {
       status: "parsed",
       slices: await readFatSlices(readAt, header.slices),
+      fatTableEnd: header.tableEnd,
       ...(hiddenSlice === null ? {} : { hiddenSlices: [hiddenSlice] }),
     };
   } catch (cause: unknown) {

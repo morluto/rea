@@ -262,13 +262,22 @@ export class MachOSliceArtifactReader implements ArtifactReader {
       }
     }
     if (disagreements.length > 0 && slices !== null) {
-      this.#coverage = {
-        status: "complete",
-        limitations: [
+      this.#noteUnclaimedBytes(
+        fileSize,
+        [...slices, ...hiddenSlices].map((slice) => ({
+          offset: slice.slice_offset,
+          size: slice.slice_size,
+          alignment:
+            slice.fat_alignment_exponent === null
+              ? null
+              : 2 ** slice.fat_alignment_exponent,
+        })),
+        structural.status === "parsed" ? structural.fatTableEnd : undefined,
+        [
           `Integrity limitation: lipo slice metadata disagrees with the Mach-O FAT table (${disagreements.join("; ")}). Slices were enumerated from REA's FAT table parse; lipo's ranges were not used.`,
           ...unmatchedRowLimitations,
         ],
-      };
+      );
       const matchedRows = new Map(
         Array.from(matchingSlices, ([reported, observed]) => [
           observed,
@@ -322,16 +331,13 @@ export class MachOSliceArtifactReader implements ArtifactReader {
               : 2 ** exponent),
         });
       }
-      if (spans.length === architectures.length) {
-        const unclaimed = unclaimedUniversalBytes(fileSize, spans);
-        if (unclaimed !== undefined)
-          this.#coverage = {
-            status: "unknown",
-            limitations: [
-              `${String(unclaimed.bytes)} byte(s) lie outside the FAT table and every slice, starting at offset ${String(unclaimed.start)}.`,
-            ],
-          };
-      }
+      if (spans.length === architectures.length)
+        this.#noteUnclaimedBytes(
+          fileSize,
+          spans,
+          structural.status === "parsed" ? structural.fatTableEnd : undefined,
+          [],
+        );
     }
     for (const architecture of architectures) {
       this.#assertOpen(signal);
@@ -366,6 +372,30 @@ export class MachOSliceArtifactReader implements ArtifactReader {
         ...lipoCpuSourceLimitations(architecture),
       ]);
     }
+  }
+
+  #noteUnclaimedBytes(
+    fileSize: number,
+    spans: readonly {
+      readonly offset: number;
+      readonly size: number;
+      readonly alignment: number | null;
+    }[],
+    tableEnd: number | undefined,
+    prior: readonly string[],
+  ): void {
+    const unclaimed = unclaimedUniversalBytes(fileSize, spans, tableEnd);
+    this.#coverage = {
+      status: unclaimed === undefined ? "complete" : "unknown",
+      limitations: [
+        ...prior,
+        ...(unclaimed === undefined
+          ? []
+          : [
+              `${String(unclaimed.bytes)} byte(s) lie outside the FAT table and every slice, starting at offset ${String(unclaimed.start)}.`,
+            ]),
+      ],
+    };
   }
 
   /** Inventory one slice range after checking it lies within the artifact. */
