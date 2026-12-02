@@ -75,7 +75,7 @@ const captureSnapshotRequestSchema = z.object({
  */
 export const browserCaptureComparisonRequestSchema = z.union(
   [
-    z.strictObject({
+    compareWebCapturesInputSchema.extend({
       before: captureSnapshotRequestSchema,
       after: captureSnapshotRequestSchema,
     }),

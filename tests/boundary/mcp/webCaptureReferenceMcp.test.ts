@@ -62,11 +62,15 @@ it("compares retained captures named by summary or complete Evidence ID", async 
   const afterParent = after.evidence_links[0];
 
   const compared = await call("compare_web_captures", {
+    max_response_match_work: 123,
     before: { inspection: retained(before.evidence_id) },
     after: { inspection: retained(afterParent) },
   });
   expect(compared).toMatchObject({
     operation: "compare_web_captures",
+    normalized_result: {
+      response_matching: { work_limit: 123, source: "parameter" },
+    },
     evidence_links: [beforeParent, afterParent],
   });
 });
@@ -87,6 +91,9 @@ it("compares referenced captures exactly as the same captures inline", async () 
     after: { inspection: retained(after.evidence_id) },
   });
   expect(referenced.normalized_result).toEqual(inline.normalized_result);
+  expect(inline.normalized_result).toMatchObject({
+    response_matching: { source: "default", limited: false, recovery: null },
+  });
   expect(referenced.parameters).toEqual(inline.parameters);
   expect(inline.evidence_links).toEqual([]);
   expect(referenced.evidence_links).toEqual([

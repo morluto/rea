@@ -1,5 +1,7 @@
 import {
   createResponseMatchBudget,
+  describeResponseMatching,
+  type ResponseMatchPolicy,
   responseSamplesContained,
   type ResponseFacts,
 } from "./webCaptureResponseMatching.js";
@@ -30,7 +32,8 @@ export const compareWebCaptures = (
 ): WebCaptureDiff => {
   const before = input.before.inspection;
   const after = input.after.inspection;
-  const dimensions = compareWebCaptureDimensions(input);
+  const policy = createResponseMatchBudget(input.max_response_match_work);
+  const dimensions = compareWebCaptureDimensions(input, policy);
   const statuses = Object.values(dimensions).map(({ status }) => status);
   return webCaptureDiffSchema.parse({
     overall_status: statuses.includes("changed")
@@ -47,6 +50,10 @@ export const compareWebCaptures = (
       url: after.target.url,
     },
     dimensions,
+    response_matching: describeResponseMatching(
+      policy,
+      input.max_response_match_work !== undefined,
+    ),
     limitations: [
       "A changed status proves an observed difference; an unknown status means necessary comparison facts or coverage were unavailable.",
       ...(!domValueLengthsComparable(before.dom, after.dom)
@@ -203,6 +210,7 @@ const storageDimension = (
 
 const compareWebCaptureDimensions = (
   input: CompareWebCapturesInput,
+  policy: ResponseMatchPolicy,
 ): WebCaptureDiff["dimensions"] => {
   const before = input.before.inspection;
   const after = input.after.inspection;
@@ -217,7 +225,7 @@ const compareWebCaptureDimensions = (
       resourceInventoryReadable(before),
       resourceInventoryReadable(after),
     ),
-    network: networkDimension(before, after),
+    network: networkDimension(before, after, policy),
     metadata: compareAggregate(
       "metadata",
       metadataProjection(before),
@@ -477,6 +485,7 @@ const webSocketOpcodesKnown = (inspection: WebPageInspection): boolean =>
 const networkDimension = (
   before: WebPageInspection,
   after: WebPageInspection,
+  policy: ResponseMatchPolicy,
 ): Dimension => {
   const beforeRequestsComplete = networkInventoryComplete(before, [
     "network_requests",
@@ -570,7 +579,9 @@ const networkDimension = (
     networkSamples(after, sources, projection),
     beforeRequestsComplete,
     afterRequestsComplete,
+    policy,
   );
+  policy.limited = requests.limited;
   const compared = compareDimension(
     new Map([
       ...(webSocketInventoryComplete
@@ -679,11 +690,11 @@ const networkChanges = (
   after: ReadonlyMap<string, ResponseFacts[]>,
   beforeComplete: boolean,
   afterComplete: boolean,
+  budget: ResponseMatchPolicy,
 ): { changes: Change[]; limited: boolean } => {
   const changes: Change[] = [];
   let limited = false;
   if (!beforeComplete && !afterComplete) return { changes, limited };
-  const budget = createResponseMatchBudget();
   const identities = new Set([...before.keys(), ...after.keys()]);
   for (const identity of [...identities].sort(compareUnicodeCodePoints)) {
     const previous = before.get(identity) ?? [];

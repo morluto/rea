@@ -1,5 +1,8 @@
-import { describe, expect, it, vi } from "vitest";
-import { compareInspectionDimension } from "../../tests/support/browser/webCaptureComparison.js";
+import { describe, expect, it } from "vitest";
+import {
+  compareInspectionDimension,
+  compareInspections,
+} from "../../tests/support/browser/webCaptureComparison.js";
 
 import {
   unselectBodyShapes,
@@ -9,7 +12,7 @@ import {
 import type { WebPageInspection } from "./browserObservationSchemas.js";
 import { compareWebCapturesInputSchema } from "./webCaptureDiffSchemas.js";
 
-import * as matching from "./webCaptureResponseMatching.js";
+import { maximumResponseMatchWork } from "./webCaptureResponseMatching.js";
 
 const compare = compareInspectionDimension("network");
 
@@ -82,27 +85,39 @@ describe("partial response metadata in repeated requests", () => {
     before.network.requests[1]!.response_source = source(false);
     const after = structuredClone(before);
     after.network.requests[0]!.response_source = source(true);
-    using budget = vi
-      .spyOn(matching, "createResponseMatchBudget")
-      .mockReturnValue({ remaining: 0 });
     for (const [a, b] of [
       [before, after],
       [after, before],
-    ] as const)
-      expect(compare(a, b)).toMatchObject({
+    ] as const) {
+      const limited = compareInspections(a, b, 1);
+      expect(limited.dimensions.network).toMatchObject({
         status: "unknown",
         total_changes: 0,
-        reason: expect.stringContaining("comparison work limit"),
       });
+      expect(limited.response_matching).toMatchObject({
+        limited: true,
+        work_limit: 1,
+        recovery: {
+          action: "increase_parameter",
+          parameter: "max_response_match_work",
+          maximum: maximumResponseMatchWork,
+        },
+      });
+      expect(
+        compareInspections(a, b, maximumResponseMatchWork).dimensions.network
+          .status,
+      ).toBe("unchanged");
+    }
     after.network.requests.push(
       unselectBodyShapes(passiveNetworkCapture(["/extra"])).network
         .requests[0]!,
     );
-    expect(compare(before, after)).toMatchObject({
+    const result = compareInspections(before, after, 1);
+    expect(result.dimensions.network).toMatchObject({
       status: "changed",
       changes: [{ change: "added" }],
     });
-    expect(budget).toHaveBeenCalled();
+    expect(result.response_matching?.limited).toBe(true);
   });
 
   it("keeps redirect facts with their final response and ordered hop", () => {

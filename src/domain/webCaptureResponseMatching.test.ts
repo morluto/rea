@@ -1,5 +1,8 @@
 import { expect, it } from "vitest";
 import {
+  createResponseMatchBudget,
+  describeResponseMatching,
+  maximumResponseMatchWork,
   responseSamplesContained,
   type ResponseFacts,
 } from "./webCaptureResponseMatching.js";
@@ -51,4 +54,15 @@ it("reserves graph work and stops an unfinished search without claiming a mismat
   expect(responseSamplesContained([["a"]], [["b"]], { remaining: 0 })).toBe(
     false,
   );
+});
+
+it("reports narrower capture recovery at the synchronous graph ceiling", () => {
+  const budget = createResponseMatchBudget(maximumResponseMatchWork);
+  budget.limited = true;
+  expect(describeResponseMatching(budget, true)).toMatchObject({
+    work_limit: maximumResponseMatchWork,
+    source: "parameter",
+    limited: true,
+    recovery: { action: "compare_narrower_captures" },
+  });
 });

@@ -84,6 +84,17 @@ report the resolved policy separately where needed. See the owning guides for
 [Android class search](../guides/android/android-analysis.md), and
 [Frida capture](../guides/runtime/frida-instrumentation.md).
 
+For passive page captures, `compare_web_captures` accepts
+`max_response_match_work` (CLI `--max-response-match-work`). The default of
+100,000 units counts candidate fields and residual graph visits across all HTTP
+request groups in the call. The maximum of 400,000 units bounds the synchronous
+graph to 50,000 candidate response pairs before it allocates edges. The
+`response_matching` result records the effective limit, charged work and any
+unfinished comparison. If `recovery.action` is `increase_parameter`, retry the
+same captures with a larger allowance. At the maximum, `compare_narrower_captures`
+means recording shorter observation windows for the target activity. Other
+proven changes remain available in the original result.
+
 ADB package, process, directory, feature, and service listings apply `limit`
 and `offset` after capturing the listing. The [ADB guide](../guides/android/adb-device-analysis.md#interpret-the-result)
 describes coverage and how to continue.

@@ -3,10 +3,37 @@ import { compareUnicodeCodePoints } from "./unicodeCodePointOrder.js";
 export type ResponseFacts = readonly (string | number | boolean | null)[];
 type CountedResponse = { key: string; facts: ResponseFacts; count: number };
 type MatchBudget = { remaining: number };
+export const defaultResponseMatchWork = 100_000;
+// A passive sample has at least seven fields. Charging every candidate for
+// its fields plus one bounds the synchronous graph to 50,000 candidate pairs.
+export const maximumResponseMatchWork = 400_000;
 
-/** Shared by every ambiguous HTTP group in one synchronous comparison. */
-export const createResponseMatchBudget = (): MatchBudget => ({
-  remaining: 100_000,
+export const createResponseMatchBudget = (
+  limit = defaultResponseMatchWork,
+) => ({
+  remaining: limit,
+  limit,
+  limited: false,
+});
+export type ResponseMatchPolicy = ReturnType<typeof createResponseMatchBudget>;
+
+export const describeResponseMatching = (
+  policy: ResponseMatchPolicy,
+  fromRequest: boolean,
+) => ({
+  work_limit: policy.limit,
+  source: fromRequest ? ("parameter" as const) : ("default" as const),
+  work_used: policy.limit - policy.remaining,
+  limited: policy.limited,
+  recovery: !policy.limited
+    ? null
+    : policy.limit < maximumResponseMatchWork
+      ? {
+          action: "increase_parameter" as const,
+          parameter: "max_response_match_work" as const,
+          maximum: maximumResponseMatchWork,
+        }
+      : { action: "compare_narrower_captures" as const },
 });
 
 const countRows = (rows: readonly ResponseFacts[]): CountedResponse[] => {
@@ -46,7 +73,7 @@ const total = (rows: readonly CountedResponse[]) =>
 export const responseSamplesContained = (
   observed: readonly ResponseFacts[],
   complete: readonly ResponseFacts[],
-  budget = createResponseMatchBudget(),
+  budget: MatchBudget = createResponseMatchBudget(),
 ): boolean | undefined => {
   if (observed.length === 0) return true;
   if (observed.length > complete.length) return false;
