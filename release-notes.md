@@ -355,6 +355,7 @@
 * **godot:** share desktop PCK header facts ([#15907](https://github.com/morluto/rea/issues/15907)) ([2c550d3](https://github.com/morluto/rea/commit/2c550d392912900f82d951c88ba25719e9367d8c))
 * **go:** reuse parsed module replacement identity ([#15939](https://github.com/morluto/rea/issues/15939)) ([1d8be98](https://github.com/morluto/rea/commit/1d8be981a9fc5de7ad010c04d9511af10913e249))
 * **go:** share metadata page projection ([#15496](https://github.com/morluto/rea/issues/15496)) ([5a1dddb](https://github.com/morluto/rea/commit/5a1dddb701f6e4c9380e8c7b53796607b6236f75))
+* **go:** share retained page field projection ([#16078](https://github.com/morluto/rea/issues/16078)) ([66fb81d](https://github.com/morluto/rea/commit/66fb81d21fdf7dd64a1010d1fc80b9c6203bffc6))
 * **gpu:** decode admitted AMD metadata strings directly ([#15931](https://github.com/morluto/rea/issues/15931)) ([8acbabf](https://github.com/morluto/rea/commit/8acbabf4686b72b967717b841ba3d382ab8f48bf))
 * **graphql:** retain facts when charging their budget ([#15960](https://github.com/morluto/rea/issues/15960)) ([646e41d](https://github.com/morluto/rea/commit/646e41d3400b29f060ed8fd05d745cbdc8e04970))
 * **graphql:** share collection page selector context ([#15904](https://github.com/morluto/rea/issues/15904)) ([8e5031b](https://github.com/morluto/rea/commit/8e5031b2e51fc5ab15051691aeb8174cbb974921))
