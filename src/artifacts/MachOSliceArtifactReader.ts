@@ -20,6 +20,7 @@ import {
   type NativeCommandRunner,
 } from "../providers/NativeCommandRunner.js";
 import type { MachoSlice } from "../domain/apple/dylibResolution.js";
+import { unclaimedUniversalBytes } from "./machOUnclaimedBytes.js";
 import {
   machoArchitectureFamily,
   machoKnownArm32Subtype,
@@ -303,6 +304,35 @@ export class MachOSliceArtifactReader implements ArtifactReader {
           `Integrity limitation: lipo's architecture counts disagree with its own records (${disagreements.join("; ")}). No structural FAT parse was available, so slice ranges are based on lipo's records and the slice list may be incomplete.`,
         ],
       };
+    if (this.#coverage.limitations.length === 0) {
+      const spans = [];
+      for (const architecture of architectures) {
+        const structuralSlice = matchingSlices.get(architecture);
+        const offset = architecture.file_offset ?? structuralSlice?.slice_offset;
+        const sliceSize = architecture.size ?? structuralSlice?.slice_size;
+        if (offset === undefined || sliceSize === undefined) continue;
+        const exponent = structuralSlice?.fat_alignment_exponent;
+        spans.push({
+          offset,
+          size: sliceSize,
+          alignment:
+            architecture.alignment ??
+            (exponent === null || exponent === undefined
+              ? null
+              : 2 ** exponent),
+        });
+      }
+      if (spans.length === architectures.length) {
+        const unclaimed = unclaimedUniversalBytes(fileSize, spans);
+        if (unclaimed !== undefined)
+          this.#coverage = {
+            status: "unknown",
+            limitations: [
+              `${String(unclaimed.bytes)} byte(s) lie outside the FAT table and every slice, starting at offset ${String(unclaimed.start)}.`,
+            ],
+          };
+      }
+    }
     for (const architecture of architectures) {
       this.#assertOpen(signal);
       const structuralSlice = matchingSlices.get(architecture);
