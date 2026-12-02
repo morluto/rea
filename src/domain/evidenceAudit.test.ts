@@ -5,9 +5,10 @@ import {
   evidenceAuditFindingSchema,
   evidenceAuditResultSchema,
 } from "./evidenceAudit.js";
-import { createEvidence } from "./evidence.js";
+import { createEvidence, withEvidenceCallerInputPath } from "./evidence.js";
 import type { JsonValue } from "./jsonValue.js";
 import { createEvidenceBundle } from "./evidenceBundle.js";
+import { unknownTarget } from "./targetIdentity.js";
 import {
   createResidualUnknown,
   recordUnknownInputSchema,
@@ -20,7 +21,7 @@ const SUBJECT = {
   format: "file",
 } as const;
 const record = (result: JsonValue) =>
-  createEvidence(SUBJECT, PROVIDER, {
+  createEvidence(unknownTarget("not-observed"), PROVIDER, {
     operation: "observe",
     parameters: {},
     result,
@@ -193,6 +194,26 @@ describe("evidence bundle audit leak rules", () => {
     );
   });
 
+  it("flags nested browser Authorization literal values", () => {
+    const bundle = createEvidenceBundle([
+      record({
+        headers: [
+          {
+            name: "Authorization",
+            value: { source: "literal", value: "opaque-token-value" },
+            prefix: "Bearer ",
+          },
+        ],
+      }),
+    ]);
+    const result = auditEvidenceBundle(bundle);
+    expect(result.failures).toBe(1);
+    expect(result.findings[0]!.rule_id).toBe("credential-header-value");
+    expect(result.findings[0]!.pointer).toBe(
+      "/normalized_result/headers/0/value/value",
+    );
+  });
+
   it("audits subject paths and caller parameters, not just results", () => {
     const withSubject = createEvidence(
       {
@@ -219,6 +240,46 @@ describe("evidence bundle audit leak rules", () => {
         (finding) => finding.rule_id === "credential-github-token",
       ),
     ).toBe(true);
+  });
+
+  it("flags every owned subject local path", () => {
+    const withSubject = createEvidence(
+      {
+        path: "/workspace/acme/program",
+        sha256: "b".repeat(64),
+        format: "elf",
+        architecture: "x86_64",
+      },
+      PROVIDER,
+      {
+        operation: "observe",
+        parameters: {},
+        result: { ok: true },
+        confidence: "observed",
+        authority: "shipped-artifact",
+      },
+    );
+    const result = auditEvidenceBundle(createEvidenceBundle([withSubject]));
+    expect(result.findings).toEqual([
+      expect.objectContaining({
+        rule_id: "local-path-subject",
+        pointer: "/subject/local_path",
+      }),
+    ]);
+  });
+
+  it("flags the top-level caller input path", () => {
+    const withCallerPath = withEvidenceCallerInputPath(
+      record({ ok: true }),
+      "/Users/alice/private.bin",
+    );
+    const result = auditEvidenceBundle(createEvidenceBundle([withCallerPath]));
+    expect(result.findings).toEqual([
+      expect.objectContaining({
+        rule_id: "local-path-caller-input",
+        pointer: "/caller_input_path",
+      }),
+    ]);
   });
 
   it("limits decompiled-payload warnings to pseudocode-owning fields", () => {

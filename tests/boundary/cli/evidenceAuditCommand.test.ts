@@ -5,19 +5,14 @@ import { expect } from "vitest";
 
 import { createEvidence } from "../../../src/domain/evidence.js";
 import { createEvidenceBundle } from "../../../src/domain/evidenceBundle.js";
+import { unknownTarget } from "../../../src/domain/targetIdentity.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 
 const PROVIDER = { id: "fixture", name: "Fixture", version: "1" } as const;
-const SUBJECT = {
-  path: "/tmp/fixture",
-  sha256: "a".repeat(64),
-  format: "file",
-} as const;
-
 const leakedBundle = () =>
   createEvidenceBundle([
-    createEvidence(SUBJECT, PROVIDER, {
+    createEvidence(unknownTarget("not-observed"), PROVIDER, {
       operation: "observe",
       parameters: {},
       result: {
@@ -31,7 +26,7 @@ const leakedBundle = () =>
 
 const cleanBundle = () =>
   createEvidenceBundle([
-    createEvidence(SUBJECT, PROVIDER, {
+    createEvidence(unknownTarget("not-observed"), PROVIDER, {
       operation: "observe",
       parameters: {},
       result: { observed: { address: "0x1000", name: "main" } },

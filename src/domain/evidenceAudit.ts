@@ -3,6 +3,7 @@ import { z } from "zod";
 
 import type { EvidenceBundle } from "./evidenceBundle.js";
 import type { Evidence } from "./evidence.js";
+import { requestHeaderSchema } from "./browserScenarioValues.js";
 import { absoluteLocalPathStringSchema } from "./localPath.js";
 import { compareUnicodeCodePoints } from "./unicodeCodePointOrder.js";
 
@@ -126,6 +127,8 @@ const FINGERPRINT_OMITTING_RULES = new Set([
   "local-path-posix-home",
   "local-path-windows-home",
   "local-path-artifact-location",
+  "local-path-subject",
+  "local-path-caller-input",
   "environment-host-id",
   "credential-header-value",
   "decompiled-payload",
@@ -221,18 +224,28 @@ const walkValue = (
     pointer: string,
     key?: string,
     parent?: unknown,
+    grandparent?: unknown,
   ) => void,
   key?: string,
   parent?: unknown,
+  grandparent?: unknown,
   privateKeys: Map<string, number> = new Map(),
 ): void => {
   if (typeof value === "string") {
-    visit(value, pointer, key, parent);
+    visit(value, pointer, key, parent, grandparent);
     return;
   }
   if (Array.isArray(value)) {
     value.forEach((member, index) => {
-      walkValue(member, `${pointer}/${index}`, visit, undefined, value);
+      walkValue(
+        member,
+        `${pointer}/${index}`,
+        visit,
+        undefined,
+        value,
+        undefined,
+        privateKeys,
+      );
     });
     return;
   }
@@ -246,6 +259,7 @@ const walkValue = (
         visit,
         entryKey,
         value,
+        parent,
         privateKeys,
       );
     }
@@ -336,6 +350,24 @@ const spansOverlap = (
 ): boolean =>
   otherSpans.some((other) => span.start < other.end && other.start < span.end);
 
+const isCredentialHeaderValue = (
+  key: string | undefined,
+  parent: unknown,
+  grandparent: unknown,
+): boolean => {
+  if (key?.toLowerCase() !== "value") return false;
+  if (
+    typeof parent === "object" &&
+    parent !== null &&
+    !Array.isArray(parent) &&
+    "name" in parent &&
+    typeof parent.name === "string" &&
+    CREDENTIAL_HEADER_NAMES.has(parent.name.toLowerCase())
+  )
+    return true;
+  return requestHeaderSchema.safeParse(grandparent).success;
+};
+
 /** Audit one Evidence record and return unsorted finding candidates. */
 const auditRecord = (record: Evidence): readonly FindingCandidate[] => {
   const candidates: FindingCandidate[] = [];
@@ -368,23 +400,18 @@ const auditRecord = (record: Evidence): readonly FindingCandidate[] => {
    */
   const makeVisitor =
     (reportDecompiled: boolean) =>
-    (text: string, pointer: string, key?: string, parent?: unknown): void => {
+    (
+      text: string,
+      pointer: string,
+      key?: string,
+      parent?: unknown,
+      grandparent?: unknown,
+    ): void => {
       // Credential-bearing header values that escaped capture-time redaction.
       // Only the header's value holds the secret; the header name is a label,
       // and flagging it would re-report headers that were already redacted to
       // a null value.
-      if (
-        typeof key === "string" &&
-        key.toLowerCase() === "value" &&
-        typeof parent === "object" &&
-        parent !== null &&
-        !Array.isArray(parent) &&
-        "name" in parent &&
-        typeof (parent as { name?: unknown }).name === "string" &&
-        CREDENTIAL_HEADER_NAMES.has(
-          (parent as { name: string }).name.toLowerCase(),
-        )
-      ) {
+      if (isCredentialHeaderValue(key, parent, grandparent)) {
         pushMatch("failure", "credential-header-value", pointer, text);
         return;
       }
@@ -438,6 +465,22 @@ const auditRecord = (record: Evidence): readonly FindingCandidate[] => {
   // parameters travel with the bundle and can leak just as the results can.
   if (record.subject !== null) {
     walkValue(record.subject, "/subject", visitMetadataText);
+  }
+  if (record.subject !== null && record.subject.local_path !== null) {
+    pushMatch(
+      "warning",
+      "local-path-subject",
+      "/subject/local_path",
+      record.subject.local_path,
+    );
+  }
+  if (record.caller_input_path !== undefined) {
+    pushMatch(
+      "warning",
+      "local-path-caller-input",
+      "/caller_input_path",
+      record.caller_input_path,
+    );
   }
   walkValue(record.parameters, "/parameters", visitMetadataText);
   walkValue(record.environment, "/environment", visitMetadataText);
