@@ -31,7 +31,12 @@ if (process.platform !== "win32" && process.connected) {
       try {
         writeFileSync(
           marker,
-          `${String(process.pid)}\n${process.cwd()}\ninstaller\n${hostIdentity}\n`,
+          `${JSON.stringify({
+            pid: process.pid,
+            path: process.cwd(),
+            kind: "installer",
+            host: hostIdentity,
+          })}\n`,
           { mode: 0o600 },
         );
         const npm = spawn(command, arguments_, {

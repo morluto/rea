@@ -46,6 +46,14 @@ const READY_MARKER = ".rea-plugin-ready";
 const CLEANUP_OWNER = ".rea-plugin-cleanup-owner";
 const nodeModuleAbi = process.versions.modules;
 
+/** Mirrors scripts/plugin-published-mcp-launcher.mjs encodeCleanupOwner(). */
+const encodeCleanupOwner = (record: {
+  pid: number;
+  path: string;
+  kind?: string;
+  host?: string;
+}) => `${JSON.stringify(record)}\n`;
+
 const cacheRootFor = (temporaryRoot: string) =>
   join(
     temporaryRoot,
@@ -489,7 +497,7 @@ it("selects the ready prefix by npm's configured registry and honors an environm
     ...environment,
     npm_config_userconfig: npmrc,
     npm_config_registry:
-      "https://fixture:placeholder@mirror.example.test/other/?token=placeholder",
+      "https://fixture:placeholder@mirror.example.test/other/",
   }).closed;
   expect(overridden.code, overridden.stderr).toBe(0);
   expect(overridden.stdout).toBe("from-override");
@@ -501,7 +509,7 @@ it("selects the ready prefix by npm's configured registry and honors an environm
   );
   expect(
     registryCacheIdentity(
-      "https://fixture:placeholder@mirror.example.test/other/?token=placeholder",
+      "https://fixture:placeholder@mirror.example.test/other/",
     ),
   ).toBe(registryCacheIdentity(second));
 });
@@ -511,17 +519,26 @@ it("keeps query-routed registries distinct without leaking credentials", () => {
   const tenantB = "https://mirror.example.test/npm/?tenant=b";
   const credentialed =
     "https://fixture:placeholder@mirror.example.test/npm/?tenant=a&token=placeholder";
+  const credentialedOther =
+    "https://fixture:placeholder@mirror.example.test/npm/?tenant=a&token=other";
   expect(registryCacheIdentity(tenantA)).not.toBe(
     registryCacheIdentity(tenantB),
   );
-  expect(registryCacheIdentity(credentialed)).toBe(
+  // Credential query values select different private package views; do not
+  // collapse them onto the credential-free routing identity.
+  expect(registryCacheIdentity(credentialed)).not.toBe(
     registryCacheIdentity(tenantA),
+  );
+  expect(registryCacheIdentity(credentialed)).not.toBe(
+    registryCacheIdentity(credentialedOther),
   );
   const identity = registryCacheIdentity(credentialed);
   expect(identity).toMatch(/^reg[0-9a-f]{24}$/u);
   expect(identity).not.toContain("placeholder");
   expect(identity).not.toContain("tenant");
   expect(identity).not.toContain("fixture");
+  expect(identity).not.toContain("other");
+  expect(identity).not.toContain("token");
 });
 
 it.skipIf(process.platform === "win32")(
@@ -584,14 +601,97 @@ it("leaves another host's supervised staging alone on a shared cache", async () 
   );
   await mkdir(staging, { mode: 0o700 });
   const marker = join(staging, CLEANUP_OWNER);
-  await writeFile(marker, `999999\n${staging}\ninstaller\nother-host\n`, {
-    mode: 0o600,
-  });
+  await writeFile(
+    marker,
+    encodeCleanupOwner({
+      pid: 999999,
+      path: staging,
+      kind: "installer",
+      host: "other-host",
+    }),
+    { mode: 0o600 },
+  );
   const result = await start([version], { ...process.env, ...temp.env }).closed;
   expect(result.code, result.stderr).toBe(0);
   expect(result.stdout).toBe("local");
   await access(marker);
 });
+
+it("does not delete a ready prefix that only looks like staging by hostname suffix", async () => {
+  // Host identities such as build.staging-123 make a ready prefix satisfy
+  // isStagingDirectoryName. A retained post-publication marker must not delete
+  // that warm tree when its recorded path is the pre-publish staging path.
+  const version = "6.8.0-published-staging-suffix-ready";
+  const temp = await createLauncherTemp();
+  await seedPublishedRuntime(
+    version,
+    "process.stdout.write('suffix-safe');",
+    temp.temporaryRoot,
+  );
+  const readyLooking = join(temp.cacheRoot, `ready-host.staging-123`);
+  const formerStaging = join(
+    temp.cacheRoot,
+    `ready-host.staging-123.staging-999`,
+  );
+  await mkdir(readyLooking, { recursive: true, mode: 0o700 });
+  await writeFile(join(readyLooking, READY_MARKER), version, { mode: 0o600 });
+  await writeFile(join(readyLooking, "warm.txt"), "in-use", { mode: 0o600 });
+  await writeFile(
+    join(readyLooking, CLEANUP_OWNER),
+    encodeCleanupOwner({ pid: 999999, path: formerStaging }),
+    { mode: 0o600 },
+  );
+  const result = await start([version], { ...process.env, ...temp.env }).closed;
+  expect(result.code, result.stderr).toBe(0);
+  expect(result.stdout).toBe("suffix-safe");
+  await access(join(readyLooking, READY_MARKER));
+  await access(join(readyLooking, "warm.txt"));
+  await access(join(readyLooking, CLEANUP_OWNER));
+});
+
+it.skipIf(process.platform === "win32")(
+  "keeps newline paths exact in cleanup markers and rejects shifted line records",
+  async () => {
+    // A newline inside an accepted cache path shifts kind under split("\n"), so
+    // an installer marker would skip its lease check. JSON keeps the path
+    // atomic: matching newline paths clean up, while line-delimited records
+    // that embed a newline are malformed and must not remove active staging.
+    const version = "6.8.0-published-newline-marker";
+    const temp = await createLauncherTemp();
+    await seedPublishedRuntime(
+      version,
+      "process.stdout.write('newline-safe');",
+      temp.temporaryRoot,
+    );
+    const matchingName = `cache\n${installKeyFor(version)}.staging-77`;
+    const matching = join(temp.cacheRoot, matchingName);
+    await mkdir(matching, { recursive: true, mode: 0o700 });
+    await writeFile(join(matching, "residue.txt"), "stale", { mode: 0o600 });
+    await writeFile(
+      join(matching, CLEANUP_OWNER),
+      encodeCleanupOwner({ pid: 999999, path: matching }),
+      { mode: 0o600 },
+    );
+    const liveName = `${installKeyFor(version)}.staging-88`;
+    const live = join(temp.cacheRoot, liveName);
+    await mkdir(live, { recursive: true, mode: 0o700 });
+    await writeFile(join(live, "live-work.txt"), "active", { mode: 0o600 });
+    await writeFile(
+      join(live, CLEANUP_OWNER),
+      // Legacy line record whose embedded newline would move "installer" out of
+      // the kind field and skip the live lease probe.
+      `999999\n${join(temp.cacheRoot, "shifted")}\n${liveName}\ninstaller\n${hostInstallIdentityFor()}\n`,
+      { mode: 0o600 },
+    );
+    const result = await start([version], { ...process.env, ...temp.env })
+      .closed;
+    expect(result.code, result.stderr).toBe(0);
+    expect(result.stdout).toBe("newline-safe");
+    await expect(access(matching)).rejects.toMatchObject({ code: "ENOENT" });
+    await access(join(live, "live-work.txt"));
+    await access(join(live, CLEANUP_OWNER));
+  },
+);
 
 it("does not reuse another host's ready install prefix from a shared cache", async () => {
   const version = "6.8.0-published-foreign-host-prefix";
@@ -2883,7 +2983,12 @@ it("leaves installer-retained staging untouched when the lease probe is unresolv
   await writeFile(join(staging, "leftover.txt"), "live-work", { mode: 0o600 });
   await writeFile(
     join(staging, CLEANUP_OWNER),
-    `999999\n${staging}\ninstaller\n${hostInstallIdentityFor()}\n`,
+    encodeCleanupOwner({
+      pid: 999999,
+      path: staging,
+      kind: "installer",
+      host: hostInstallIdentityFor(),
+    }),
     { mode: 0o600 },
   );
   await mkdir(lockPath, { mode: 0o700 });
@@ -3139,9 +3244,11 @@ it("retries retained staging cleanup on a later successful launch", async () => 
   if (uid !== undefined) await chmod(temp.cacheRoot, 0o700);
   await mkdir(staging, { recursive: true, mode: 0o700 });
   await writeFile(join(staging, "leftover.txt"), "stale", { mode: 0o600 });
-  await writeFile(join(staging, CLEANUP_OWNER), `999999\n${staging}\n`, {
-    mode: 0o600,
-  });
+  await writeFile(
+    join(staging, CLEANUP_OWNER),
+    encodeCleanupOwner({ pid: 999999, path: staging }),
+    { mode: 0o600 },
+  );
   const bin = await createTestTempDirectory("rea-published-staging-retry-npm-");
   const npmEntry = join(bin, "npm-cli.cjs");
   await writeFile(
@@ -3187,9 +3294,11 @@ it("retries retained staging cleanup left under an obsolete install key", async 
   await writeFile(join(staging, "leftover.txt"), "stale-obsolete", {
     mode: 0o600,
   });
-  await writeFile(join(staging, CLEANUP_OWNER), `999999\n${staging}\n`, {
-    mode: 0o600,
-  });
+  await writeFile(
+    join(staging, CLEANUP_OWNER),
+    encodeCleanupOwner({ pid: 999999, path: staging }),
+    { mode: 0o600 },
+  );
   // Markerless staging for another key must stay (active install).
   const activeStaging = join(temp.cacheRoot, `${obsoleteKey}.staging-1000`);
   await mkdir(activeStaging, { recursive: true, mode: 0o700 });
@@ -3316,9 +3425,11 @@ it.skipIf(uid === undefined || process.platform === "win32")(
     await mkdir(temp.cacheRoot, { recursive: true, mode: 0o700 });
     await chmod(temp.cacheRoot, 0o700);
     await mkdir(staging, { recursive: true, mode: 0o700 });
-    await writeFile(join(staging, CLEANUP_OWNER), `999999\n${staging}\n`, {
-      mode: 0o600,
-    });
+    await writeFile(
+      join(staging, CLEANUP_OWNER),
+      encodeCleanupOwner({ pid: 999999, path: staging }),
+      { mode: 0o600 },
+    );
     const bin = await createTestTempDirectory(
       "rea-published-staging-blocked-npm-",
     );
@@ -4247,9 +4358,11 @@ describe.skipIf(process.platform === "win32")(
       await mkdir(temp.cacheRoot, { recursive: true, mode: 0o700 });
       if (uid !== undefined) await chmod(temp.cacheRoot, 0o700);
       await mkdir(staging, { recursive: true, mode: 0o700 });
-      await writeFile(join(staging, CLEANUP_OWNER), `999999\n${staging}\n`, {
-        mode: 0o600,
-      });
+      await writeFile(
+        join(staging, CLEANUP_OWNER),
+        encodeCleanupOwner({ pid: 999999, path: staging }),
+        { mode: 0o600 },
+      );
       await writeFile(join(staging, "residue"), "x", { mode: 0o600 });
       const workspace = await createTestTempDirectory(
         "rea-published-staging-retry-sigterm-",

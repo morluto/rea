@@ -1001,6 +1001,49 @@ const releaseInstallLock = (lockPath, server) => {
 const cleanupOwnerPath = (staging) => join(staging, CLEANUP_OWNER);
 
 /**
+ * Encode a cleanup-owner record as one JSON object. Paths may contain
+ * newlines; line-delimited records cannot carry them safely.
+ *
+ * @param {{
+ *   pid: number,
+ *   path: string,
+ *   kind?: string,
+ *   host?: string,
+ * }} record
+ */
+const encodeCleanupOwner = (record) => `${JSON.stringify(record)}\n`;
+
+/**
+ * Read a cleanup-owner record only when it names this exact staging path.
+ * Malformed markers and path mismatches leave the candidate untouched.
+ *
+ * @param {string} staging
+ * @returns {{
+ *   pid: number,
+ *   path: string,
+ *   kind?: string,
+ *   host?: string,
+ * } | undefined}
+ */
+const readMatchingCleanupOwner = (staging) => {
+  let record;
+  try {
+    record = JSON.parse(readFileSync(cleanupOwnerPath(staging), "utf8"));
+  } catch {
+    return undefined;
+  }
+  if (
+    record === null ||
+    typeof record !== "object" ||
+    Array.isArray(record) ||
+    typeof record.path !== "string" ||
+    record.path !== staging
+  )
+    return undefined;
+  return record;
+};
+
+/**
  * Remove a staging tree. On failure, retain an owner record so a later launch
  * can retry cleanup instead of abandoning the residue under a new PID path.
  */
@@ -1012,7 +1055,7 @@ const removeStaging = (staging) => {
       mkdirSync(staging, { recursive: true, mode: 0o700 });
       writeFileSync(
         cleanupOwnerPath(staging),
-        `${String(process.pid)}\n${staging}\n`,
+        encodeCleanupOwner({ pid: process.pid, path: staging }),
         { mode: 0o600 },
       );
     } catch {
@@ -1052,21 +1095,15 @@ const retryRetainedStagingCleanup = async (hostIdentity) => {
     } catch {
       continue;
     }
-    try {
-      const [, , kind, ownerHost] = readFileSync(
-        cleanupOwnerPath(staging),
-        "utf8",
-      ).split("\n", 4);
-      if (kind === "installer") {
-        // Unix socket leases can only be observed on the host that bound them.
-        if (ownerHost !== hostIdentity) continue;
-        const lock = `${staging.slice(0, staging.lastIndexOf(".staging-"))}.lock`;
-        // Only confirmed-absent leases permit retained-staging removal.
-        // Timeouts and other probe failures leave the working tree untouched.
-        if ((await probeLockOwner(lock)) !== "stopped") continue;
-      }
-    } catch {
-      continue;
+    const owner = readMatchingCleanupOwner(staging);
+    if (owner === undefined) continue;
+    if (owner.kind === "installer") {
+      // Unix socket leases can only be observed on the host that bound them.
+      if (owner.host !== hostIdentity) continue;
+      const lock = `${staging.slice(0, staging.lastIndexOf(".staging-"))}.lock`;
+      // Only confirmed-absent leases permit retained-staging removal.
+      // Timeouts and other probe failures leave the working tree untouched.
+      if ((await probeLockOwner(lock)) !== "stopped") continue;
     }
     try {
       removeStaging(staging);

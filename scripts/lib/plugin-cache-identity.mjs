@@ -38,16 +38,25 @@ export const registryCacheIdentity = (registry) => {
   if (url === null || !["https:", "http:"].includes(url.protocol))
     throw new Error("npm registry must be an HTTP or HTTPS URL");
   // Origin excludes userinfo. Only the digest reaches disk, even when the URL
-  // path contains private information. Keep non-credential query routing so
-  // query-routed registries do not share a ready-cache identity.
+  // path contains private information. Keep non-credential query routing, and
+  // fold credential query values in through a one-way digest so private
+  // registry views selected by token/auth do not share a ready-cache identity
+  // while raw credential bytes never appear in the on-disk key.
   const kept = new URLSearchParams();
+  /** @type {string[]} */
+  const credentialPairs = [];
   for (const [name, value] of url.searchParams) {
-    if (!REGISTRY_CREDENTIAL_QUERY.has(name.toLowerCase()))
-      kept.append(name, value);
+    if (REGISTRY_CREDENTIAL_QUERY.has(name.toLowerCase()))
+      credentialPairs.push(`${name.toLowerCase()}=${value}`);
+    else kept.append(name, value);
   }
   const search = kept.toString();
   const query = search === "" ? "" : `?${search}`;
-  return `reg${identityDigest(`${url.origin}${url.pathname}${query}`)}`;
+  const credentials =
+    credentialPairs.length === 0
+      ? ""
+      : `|cred:${identityDigest(credentialPairs.join("&"))}`;
+  return `reg${identityDigest(`${url.origin}${url.pathname}${query}${credentials}`)}`;
 };
 
 const REGISTRY_LOOKUP_TIMEOUT_MS = 5_000;
