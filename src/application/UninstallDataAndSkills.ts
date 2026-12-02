@@ -18,6 +18,7 @@ import {
 } from "./SetupSkill.js";
 
 import {
+  aggregateUninstallStatus,
   isMissing,
   item,
   type ManagedPathStats,
@@ -236,22 +237,7 @@ export const removeManagedSkills = async (
       removeManagedSkill(path, `${client} (${path})`, fileSystem, writeBlocker),
     ),
   );
-  const failed = results.find(({ status }) => status === "failed");
-  if (failed !== undefined)
-    return item(
-      "skill",
-      "failed",
-      results
-        .map(({ name, status, detail }) => `${name}: ${status} (${detail})`)
-        .join(" "),
-    );
-  const status = results.some(
-    ({ status: resultStatus }) => resultStatus === "removed",
-  )
-    ? "removed"
-    : results.some(({ status: resultStatus }) => resultStatus === "retained")
-      ? "retained"
-      : "skipped";
+  const status = aggregateUninstallStatus(results);
   return item(
     "skill",
     status,

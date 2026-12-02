@@ -417,11 +417,7 @@ const parseCpioOdcInto = (
           memberLimit < effectiveMax
             ? `cpio odc archives exceed the ${String(effectiveMax)}-member package allowance; raise artifact_limits.expanded_bytes to admit more cpio members`
             : `cpio odc archive declares more than ${String(effectiveMax)} members; raise artifact_limits.expanded_bytes to admit more cpio members`,
-          {
-            name: "macos_pkg_cpio_members",
-            maximum: effectiveMax,
-            required: effectiveMax - memberLimit + members.length + 1,
-          },
+          { name: "macos_pkg_cpio_members", maximum: effectiveMax },
           "cpio",
         ),
       );

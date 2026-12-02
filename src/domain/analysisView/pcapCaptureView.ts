@@ -1,3 +1,4 @@
+import { viewParentIdentity } from "./viewParentIdentity.js";
 import { analysisViewPageFields } from "./analysisViewPageFields.js";
 import { appendToMapList } from "../appendToMapList.js";
 import {
@@ -313,9 +314,7 @@ export const projectPcapCaptureView = (
   if (!parsed.ok) return parsed;
   const capture = parsed.value;
   const shared = {
-    parent_evidence_id: parent.evidenceId,
-    parent_operation: "inspect_pcap_capture" as const,
-    parent_digest: parent.evidenceId.slice(3),
+    ...viewParentIdentity(parent, "inspect_pcap_capture"),
     artifact: { path: capture.target.path, sha256: capture.target.sha256 },
     limitations: [
       ...parent.limitations,

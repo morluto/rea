@@ -34,6 +34,21 @@ export interface ByteBoundedPageOwner {
   readonly facet: string;
 }
 
+export const byteBoundedItemsPageOwner = (
+  parentEvidenceId: string,
+  facet: string,
+  context: object,
+): ByteBoundedPageOwner => ({
+  parentEvidenceId,
+  envelope: {
+    ...context,
+    items: [],
+    byte_limited: false,
+    coverage: PLACEHOLDER_COVERAGE,
+  } as JsonValue,
+  facet,
+});
+
 /**
  * Select rows from `offset` up to `limit` that fit the analysis-view page
  * bytes beside `owner.envelope`. A row that does not fit ends the page with

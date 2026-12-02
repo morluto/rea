@@ -169,21 +169,26 @@ export const denoMachO = (
   });
 };
 
-/** x86_64 Mach-O with no `__SUI` section and a libsui Intel trailer. */
-export const denoIntelTrailer = (
-  section: Buffer = buildDenoSection(),
-): Buffer => {
-  const image = thinMachOWithoutDenoSection();
+/** Wire parts of one libsui Intel trailer record. */
+const intelTrailerParts = (section: Buffer): Buffer[] => {
   const length = Buffer.alloc(8);
   length.writeBigUInt64LE(BigInt(section.length));
-  return Buffer.concat([
-    image,
+  return [
     Buffer.from("<~sui-data~>", "latin1"),
     Buffer.from([0xef, 0xbe, 0xad, 0xde]),
     length,
     section,
-  ]);
+  ];
 };
+
+export const intelTrailerRecord = (section: Buffer): Buffer =>
+  Buffer.concat(intelTrailerParts(section));
+
+/** x86_64 Mach-O with no `__SUI` section and a libsui Intel trailer. */
+export const denoIntelTrailer = (
+  section: Buffer = buildDenoSection(),
+): Buffer =>
+  Buffer.concat([thinMachOWithoutDenoSection(), ...intelTrailerParts(section)]);
 
 /**
  * x86_64 Mach-O with one segment, named `segment`, whose file range is
