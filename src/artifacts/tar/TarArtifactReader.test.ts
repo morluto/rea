@@ -1047,26 +1047,39 @@ describe("tar header edge cases", () => {
     expect(result.metadata?.end_state).toBe("malformed");
   });
 
-  it("reports non-zero bytes appended after zero-padded gzip as unknown coverage", async () => {
-    const gzip = gzipTarFixture([{ name: "a.txt", data: "a" }]);
-    const result = await read(
-      Buffer.concat([gzip, Buffer.alloc(16), Buffer.from("tail")]),
-    );
-    expect(result.entries.map((entry) => entry.path)).toEqual(["a.txt"]);
-    expect(result.contents.get("a.txt")).toBe("a");
-    expect(result.metadata).toMatchObject({
-      end_state: "end-marker",
-      trailing_nonzero_bytes: 4,
-    });
-    expect(result.coverage).toEqual([
-      {
-        status: "unknown",
-        limitations: [
-          `4 non-zero byte(s) follow the gzip stream at file offset ${String(gzip.length)}; they were not inventoried.`,
-        ],
-      },
-    ]);
-  });
+  it.each(["end-marker", "eof"] as const)(
+    "reports non-zero bytes appended after zero-padded gzip as unknown coverage at %s",
+    async (endState) => {
+      const members = [{ name: "a.txt", data: "a" }];
+      const gzip =
+        endState === "end-marker"
+          ? gzipTarFixture(members)
+          : gzipSync(tarMembers(members));
+      const result = await read(
+        Buffer.concat([gzip, Buffer.alloc(16), Buffer.from("tail")]),
+      );
+      expect(result.entries.map((entry) => entry.path)).toEqual(["a.txt"]);
+      expect(result.contents.get("a.txt")).toBe("a");
+      expect(result.metadata).toMatchObject({
+        end_state: endState,
+        end_offset: 1024,
+        trailing_nonzero_bytes: 4,
+      });
+      expect(result.coverage).toEqual([
+        {
+          status: "unknown",
+          limitations: [
+            ...(endState === "eof"
+              ? [
+                  "Tar stream ended at offset 1024 without its end-of-archive marker; members after the last header may be missing.",
+                ]
+              : []),
+            `4 non-zero byte(s) follow the gzip stream at file offset ${String(gzip.length)}; they were not inventoried.`,
+          ],
+        },
+      ]);
+    },
+  );
 
   it("keeps complete coverage when only zero padding follows a gzip tar", async () => {
     const gzip = gzipTarFixture([{ name: "a.txt", data: "a" }]);
