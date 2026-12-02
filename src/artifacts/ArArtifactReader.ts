@@ -121,6 +121,7 @@ export class ArArtifactReader extends PositionalArtifactReader<
       // COFF places the optional EC index after the two leading linker
       // members and, when present, the long-name table.
       const allowCoffEcIndex =
+        archiveKind === "regular" &&
         leadingCoffLinkerMembers === 2 &&
         (headers === 2 || (headers === 3 && nameTable !== undefined));
       const parsed = readArHeader(bytes, archiveKind, allowCoffEcIndex);

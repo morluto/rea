@@ -75,9 +75,7 @@ export const readArHeader = (
   if (rawName === "//") name = { kind: "gnu-table" };
   else if (
     AR_SYMBOL_NAMES.has(rawName) ||
-    (allowCoffEcIndex &&
-      archiveKind === "regular" &&
-      rawName === "/<ECSYMBOLS>/")
+    (allowCoffEcIndex && rawName === "/<ECSYMBOLS>/")
   )
     name = { kind: "symbol-table", value: rawName };
   else if (rawName.startsWith("#1/")) {
