@@ -349,11 +349,16 @@ class CssMapping(unittest.TestCase):
     def test_font_dir_registers_only_the_family_itself(self):
         from penx.render import _font_faces
         with tempfile.TemporaryDirectory() as d:
-            for name in ("Inter-Regular.woff2", "Inter-BoldItalic.woff2", "InterTight-Regular.woff2"):
+            for name in ("Inter-Regular.woff2", "Inter-BoldItalic.woff2", "InterTight-Regular.woff2",
+                         "Inter-VariableFont_opsz,wght.ttf", "Inter-Italic-VariableFont_GRAD,opsz,wght.ttf",
+                         "InterTight-VariableFont_wght.ttf"):
                 (Path(d) / name).write_bytes(b"")
             css, found = _font_faces({"Inter"}, Path(d))
         self.assertIn("Inter-Regular.woff2", css)
         self.assertIn("Inter-BoldItalic.woff2", css)
+        self.assertIn("Inter-VariableFont_opsz%2Cwght.ttf'); font-weight: 100 950; font-style: normal", css)
+        self.assertIn("Inter-Italic-VariableFont_GRAD%2Copsz%2Cwght.ttf'); font-weight: 100 950; font-style: italic",
+                      css)
         self.assertNotIn("InterTight", css)
         self.assertTrue(found["Inter"].endswith("Inter-BoldItalic.woff2"))  # first file by name
 

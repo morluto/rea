@@ -88,8 +88,11 @@ _STYLE_REST = re.compile("|".join(_STYLE_WORDS) + r"|\d+(?:pt)?")
 
 def _is_family_file(stem: str, key: str) -> bool:
     """Whether a font file's name is family `key` (lower case, without spaces or dashes) followed only by style
-    words: `Inter-Bold`, `InterVariable` and `Inter[wght]` are Inter; `InterTight-Regular` is not."""
-    low = re.sub(r"[\s_-]", "", re.sub(r"\[[^\]]*\]", "", stem.lower()))
+    words: `Inter-Bold`, `InterVariable`, `Inter[wght]` and `Inter-Italic-VariableFont_opsz,wght` are Inter;
+    `InterTight-Regular` is not. A variable font's axis list (any tags) counts as a style word."""
+    low = re.sub(r"\[[^\]]*\]", "", stem.lower())
+    low = re.sub(r"variablefont(?:_[a-z0-9,]*)?", "variable", low)
+    low = re.sub(r"[\s_,-]", "", low)
     return low.startswith(key) and not _STYLE_REST.sub("", low[len(key):])
 
 
