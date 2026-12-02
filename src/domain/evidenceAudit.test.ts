@@ -14,8 +14,13 @@ import {
 } from "./residualUnknown.js";
 
 const PROVIDER = { id: "fixture", name: "Fixture", version: "1" } as const;
+const SUBJECT = {
+  path: "/tmp/fixture",
+  sha256: "a".repeat(64),
+  format: "file",
+} as const;
 const record = (result: JsonValue) =>
-  createEvidence(undefined, PROVIDER, {
+  createEvidence(SUBJECT, PROVIDER, {
     operation: "observe",
     parameters: {},
     result,
@@ -217,7 +222,7 @@ describe("evidence bundle audit leak rules", () => {
   });
 
   it("limits decompiled-payload warnings to pseudocode-owning fields", () => {
-    const decompiled = createEvidence(undefined, PROVIDER, {
+    const decompiled = createEvidence(SUBJECT, PROVIDER, {
       operation: "procedure_pseudo_code",
       parameters: { address: "0x1000" },
       result: {

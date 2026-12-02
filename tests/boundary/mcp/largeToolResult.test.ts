@@ -1,3 +1,5 @@
+import { unknownTarget } from "../../../src/domain/targetIdentity.js";
+import { canonicalOutputSchema } from "../../fixtures/canonicalOutputSchema.js";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import {
@@ -8,7 +10,10 @@ import {
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 
-import { createAnalysisExecution } from "../../../src/application/AnalysisProvider.js";
+import { createAnalysisExecution } from "../../../src/ports/AnalysisProvider.js";
+import { MCP_TRANSPORT_EVIDENCE_RECORDS } from "../../../src/domain/analysisErrorPresentation.js";
+import { createServer } from "../../../src/server/createServer.js";
+import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { toolContract } from "../../../src/contracts/toolContracts.js";
 import {
   createEvidence,
@@ -21,10 +26,16 @@ import {
 } from "../../../src/domain/jsonValue.js";
 import { ok } from "../../../src/domain/result.js";
 import { silentLogger } from "../../../src/logger.js";
-import { registerOfficialTools } from "../../../src/server/registerOfficialTools.js";
+import { registerServiceTools } from "../../../src/server/serviceToolBindings.js";
+import { OFFICIAL_TOOL_CONTRACTS } from "../../../src/contracts/officialToolContracts.js";
+import type { WithAdmittedAnalysis } from "../../../src/server/analysisAdmission.js";
 import { createToolResultDelivery } from "../../../src/server/toolResult.js";
 import { mcpResponseOverflowProjection } from "../../../src/server/ToolResultDelivery.js";
-import { MINIMUM_RESPONSE_BYTES } from "../../../src/config/mcpResponseBudget.js";
+import {
+  nodeStringCeilingRecovery,
+  stdioResponseBudgetRecovery,
+} from "../../../src/config/mcpResponseBudget.js";
+import { MINIMUM_RESPONSE_BYTES } from "../../../src/domain/analysisResourceLimits.js";
 import {
   MCP_RESULT_STRING_LIMIT,
   NODE_MAX_STRING_LENGTH,
@@ -32,6 +43,7 @@ import {
 } from "../../../src/server/toolResultEncoding.js";
 import { EvidenceMcpServer } from "../../../src/server/EvidenceMcpServer.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
+import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 
 const delivery = createToolResultDelivery(STDIO_DEFAULT_MAX_BUFFER_SIZE);
 
@@ -55,21 +67,33 @@ const callPseudoCode = async (
     recordEvidence,
     delivery,
   );
-  registerOfficialTools(server, {
-    logger: silentLogger,
-    activeTarget: undefined,
-    recordEvidence,
-    withAdmittedAnalysis: async (_operationName, _signal, operation) =>
-      ok(
-        await operation({
-          execute: () =>
-            Promise.resolve(
-              ok(createAnalysisExecution(payload, provider, { rawResult })),
-            ),
-        }),
-      ),
-  });
-  const client = new Client({ name: "complete-evidence-client", version: "1" });
+  const withAdmittedAnalysis: WithAdmittedAnalysis = async (
+    _operationName,
+    _signal,
+    operation,
+  ) =>
+    ok(
+      await operation({
+        execute: () =>
+          Promise.resolve(
+            ok(createAnalysisExecution(payload, provider, { rawResult })),
+          ),
+      }),
+    );
+  registerServiceTools(
+    server,
+    {
+      providerOperations: {
+        contracts: OFFICIAL_TOOL_CONTRACTS,
+        activeTarget: undefined,
+      },
+    },
+    { logger: silentLogger, recordEvidence, withAdmittedAnalysis },
+  );
+  const client = new Client(
+    { name: "complete-evidence-client", version: "1" },
+    { jsonSchemaValidator: createMcpSchemaValidation() },
+  );
   const [clientTransport, serverTransport] =
     InMemoryTransport.createLinkedPair();
   const send = serverTransport.send.bind(serverTransport);
@@ -85,17 +109,19 @@ const callPseudoCode = async (
     const advertised = (await client.listTools()).tools.find(
       ({ name }) => name === "procedure_pseudo_code",
     );
-    if (advertised?.outputSchema === undefined)
+    if (advertised === undefined)
       throw new Error("Missing named procedure_pseudo_code output schema");
     const result = await client.callTool({
       name: "procedure_pseudo_code",
-      arguments: { procedure: "main" },
+      arguments: { detail: "complete", procedure: "main" },
     });
     return {
       result,
       responseWire,
       records,
-      outputSchema: jsonObjectSchema.parse(advertised.outputSchema),
+      outputSchema: jsonObjectSchema.parse(
+        canonicalOutputSchema(advertised.name),
+      ),
     };
   } finally {
     await Promise.all([client.close(), server.close()]);
@@ -108,31 +134,18 @@ describe("MCP response budget recovery", () => {
       completed: true,
       constraint: "receive-buffer",
       effectiveResponseBytes: MINIMUM_RESPONSE_BYTES,
-      nextStep: "Use complete CLI JSON output to consume the analysis.",
+      nextStep: "Page the retained result with inspect_analysis_view.",
     });
-    expect(projected.reason).toContain(
-      `The effective REA_MCP_MAX_RESPONSE_BYTES value is ${String(MINIMUM_RESPONSE_BYTES)} bytes`,
-    );
-    expect(projected.reason).toContain("floor 10485760 bytes, 10 MiB");
-    expect(projected.reason).toContain("restarting the REA process");
-    expect(projected.reason).toContain("does not raise");
-    expect(projected.reason).toContain("no runtime override");
     expect(NODE_MAX_STRING_LENGTH - MCP_RESULT_STRING_LIMIT).toBe(1024);
+    const guidance = stdioResponseBudgetRecovery(
+      MINIMUM_RESPONSE_BYTES,
+      MCP_RESULT_STRING_LIMIT,
+      NODE_MAX_STRING_LENGTH,
+    );
+    expect(projected.reason).toContain(guidance);
+    expect(projected.remediationAction).toContain(guidance);
     expect(projected.reason).toContain(
-      `REA's reserved single-string limit of ${String(MCP_RESULT_STRING_LIMIT)} UTF-16 code units`,
-    );
-    expect(projected.reason).toContain(
-      `Node's single-string ceiling of ${String(NODE_MAX_STRING_LENGTH)} UTF-16 code units`,
-    );
-    expect(projected.reason).not.toContain(
-      `Node's single-string ceiling of ${String(MCP_RESULT_STRING_LIMIT)}`,
-    );
-    expect(projected.reason).not.toContain(
-      `Node's single-string ceiling is ${String(MCP_RESULT_STRING_LIMIT)}`,
-    );
-    expect(projected.remediationAction).toContain("REA_MCP_MAX_RESPONSE_BYTES");
-    expect(projected.remediationAction).not.toContain(
-      "set REA_MCP_MAX_RESPONSE_BYTES above Node",
+      "Page the retained result with inspect_analysis_view.",
     );
   });
 
@@ -141,77 +154,92 @@ describe("MCP response budget recovery", () => {
       completed: false,
       constraint: "string-length",
       effectiveResponseBytes: MINIMUM_RESPONSE_BYTES * 2,
-      nextStep: "Use complete CLI JSON output when the analysis completed.",
+      nextStep: "Narrow the request so its failure reports less.",
     });
-    expect(projected.reason).toContain("REA's reserved single-string limit");
+    const guidance = nodeStringCeilingRecovery(
+      MCP_RESULT_STRING_LIMIT,
+      NODE_MAX_STRING_LENGTH,
+    );
+    expect(projected.reason).toContain(guidance);
+    expect(projected.remediationAction).toContain(guidance);
     expect(projected.reason).toContain(
-      `REA's reserved single-string limit is ${String(MCP_RESULT_STRING_LIMIT)} UTF-16 code units`,
-    );
-    expect(projected.reason).toContain(
-      `below Node's single-string ceiling of ${String(NODE_MAX_STRING_LENGTH)} UTF-16 code units`,
-    );
-    expect(projected.reason).not.toContain(
-      `Node's single-string ceiling is ${String(MCP_RESULT_STRING_LIMIT)}`,
-    );
-    expect(projected.reason).not.toContain(
-      `Node's single-string ceiling of ${String(MCP_RESULT_STRING_LIMIT)}`,
-    );
-    expect(projected.reason).toContain(
-      "REA_MCP_MAX_RESPONSE_BYTES does not raise them",
-    );
-    expect(projected.reason).toContain("no runtime override");
-    expect(projected.reason).not.toContain("floor 10485760");
-    expect(projected.remediationAction).toContain(
-      "REA_MCP_MAX_RESPONSE_BYTES does not raise them",
+      "Narrow the request so its failure reports less.",
     );
   });
 
-  it("keeps summary discovery when a complete evidence bundle exceeds the budget", () => {
-    const tight = createToolResultDelivery(2048);
-    const delivered = tight.toCallToolResult(
-      ok({ records: "x".repeat(1500) }),
-      toolContract("get_evidence_bundle"),
+  it("names the smaller read each get_evidence_bundle projection declares, never the CLI", async () => {
+    const session = createTestBinarySession(() => {
+      throw new Error("Bundle inspection must not start a provider");
+    });
+    const server = createServer(
+      { kind: "session", session },
+      { delivery: createToolResultDelivery(8 * 1024) },
     );
-    expect(delivered.isError).toBe(true);
-    const action = z
-      .object({
-        error: z.object({ remediation: z.object({ action: z.string() }) }),
-      })
-      .parse(delivered.structuredContent).error.remediation.action;
-    expect(action).toContain("get_evidence_bundle and detail: summary");
-    expect(action).toContain("REA_MCP_MAX_RESPONSE_BYTES");
-    expect(action).toContain(
-      `Node's single-string ceiling of ${String(NODE_MAX_STRING_LENGTH)}`,
+    const client = new Client(
+      { name: "bundle-overflow", version: "1" },
+      { jsonSchemaValidator: createMcpSchemaValidation() },
     );
-  });
-
-  it("keeps export advice when the evidence summary itself exceeds the budget", () => {
-    const tight = createToolResultDelivery(2048);
-    const delivered = tight.toCallToolResult(
-      ok({
-        kind: "evidence-bundle-summary",
-        records: "x".repeat(1500),
-      }),
-      toolContract("get_evidence_bundle"),
-    );
-    const action = z
-      .object({
-        error: z.object({ remediation: z.object({ action: z.string() }) }),
-      })
-      .parse(delivered.structuredContent).error.remediation.action;
-    expect(action).not.toContain("get_evidence_bundle and detail: summary");
-    expect(action).toContain("export_evidence_bundle");
-    expect(action).toContain("caller-selected path");
-    expect(action).toContain("or use complete CLI JSON output");
+    const [clientTransport, serverTransport] =
+      InMemoryTransport.createLinkedPair();
+    await server.connect(serverTransport);
+    await client.connect(clientTransport);
+    try {
+      for (let index = 0; index < 5; index += 1) {
+        const recorded = await client.callTool({
+          name: "record_unknown",
+          arguments: {
+            question: `${String(index)}-${"q".repeat(1800)}`,
+            severity: "medium",
+            domain: "bundle-overflow",
+            required_authority: null,
+            required_confidence: "observed",
+            required_environment: null,
+            recommended_probes: [],
+            relationships: [],
+          },
+        });
+        expect(recorded.isError).not.toBe(true);
+      }
+      const overflowed = async (detail: string) =>
+        parseMcpToolError(
+          await client.callTool({
+            name: "get_evidence_bundle",
+            arguments: { detail },
+          }),
+        ).error;
+      const records = await overflowed("records");
+      expect(records.details).toMatchObject({
+        reported_limits: { next_operation: "get_evidence_bundle" },
+      });
+      expect(records.remediation.action).toContain(
+        MCP_TRANSPORT_EVIDENCE_RECORDS,
+      );
+      expect(records.remediation.action).toContain(
+        stdioResponseBudgetRecovery(
+          8 * 1024,
+          MCP_RESULT_STRING_LIMIT,
+          NODE_MAX_STRING_LENGTH,
+        ),
+      );
+      // A session's records do not exist in a new CLI process.
+      expect(records.remediation.action).not.toContain("CLI");
+    } finally {
+      await Promise.all([client.close(), server.close(), session.close()]);
+    }
   });
 });
 
 describe("large complete Evidence MCP delivery", () => {
-  it("delivers a two MiB provider result with raw observations and one normalized payload", async () => {
-    const payload = "x".repeat(2 * 1024 * 1024);
+  it("delivers two MiB of pseudocode and distinct raw observations with exact wire accounting", async () => {
+    const escaped = 'quote" slash\\ control\u0000 newline\n unicode☃';
+    const payload = "x".repeat(2 * 1024 * 1024) + escaped;
+    const raw = {
+      source: "y".repeat(2 * 1024 * 1024) + escaped,
+      decoder: "fixture-native-wire",
+    };
     const { result, responseWire, outputSchema } = await callPseudoCode(
       payload,
-      payload,
+      raw,
       false,
     );
     expect(result.isError).not.toBe(true);
@@ -219,7 +247,7 @@ describe("large complete Evidence MCP delivery", () => {
       result.structuredContent,
     );
     expect(evidence.normalized_result).toBe(payload);
-    expect(evidence.raw_result).toBe(payload);
+    expect(evidence.raw_result).toEqual(raw);
     expect(parseEvidence(evidence)).toEqual(evidence);
     expect(evidence).not.toHaveProperty("result");
     expect(evidence).not.toHaveProperty("evidence");
@@ -242,26 +270,6 @@ describe("large complete Evidence MCP delivery", () => {
         evidence,
       }),
     ).toBe(false);
-  });
-
-  it("accounts for JSON escaping and preserves distinct raw and normalized observations", async () => {
-    const payload = 'quote" slash\\ control\u0000 newline\n unicode☃'.repeat(
-      8192,
-    );
-    const raw = { source: payload, decoder: "fixture-native-wire" };
-    const { result, responseWire } = await callPseudoCode(payload, raw, true);
-    expect(result.isError).not.toBe(true);
-    const evidence = toolContract("procedure_pseudo_code").outputSchema.parse(
-      result.structuredContent,
-    );
-    expect(evidence.normalized_result).toBe(payload);
-    expect(evidence.raw_result).toEqual(raw);
-    expect(result.content).toEqual([
-      { type: "text", text: JSON.stringify(evidence) },
-    ]);
-    expect(Buffer.byteLength(responseWire)).toBeLessThan(
-      STDIO_DEFAULT_MAX_BUFFER_SIZE,
-    );
     // Pseudocode is target content, so the delivered result carries the
     // untrusted provenance marker that the encoder must account for.
     expect(result._meta).toEqual({
@@ -273,13 +281,14 @@ describe("large complete Evidence MCP delivery", () => {
       "structured-and-text",
       toolContract("procedure_pseudo_code").returnsTargetContent,
     );
-    expect(encoded.ok).toBe(true);
     if (!encoded.ok)
       throw new Error("Expected complete escaped result delivery");
     expect(encoded.bytes).toBe(Buffer.byteLength(JSON.stringify(result)));
     expect(JSON.parse(responseWire).result.structuredContent).toEqual(evidence);
   });
+});
 
+describe("oversized Evidence MCP retention", () => {
   it("reports a true escaped-wire overrun and keeps acknowledged evidence recoverable", async () => {
     // Control characters expand once in structured JSON and again in the text mirror.
     const payload = "\u0000".repeat(
@@ -291,6 +300,9 @@ describe("large complete Evidence MCP delivery", () => {
       true,
     );
     expect(result.isError).toBe(true);
+    expect(result._meta).toEqual({
+      provenance: { untrusted_content: true, source: "analysis_target" },
+    });
     const limits = z
       .object({
         error: z.object({
@@ -318,7 +330,7 @@ describe("large complete Evidence MCP delivery", () => {
   });
 
   it("does not claim retention without a recording acknowledgment", () => {
-    const evidence = createEvidence(undefined, provider, {
+    const evidence = createEvidence(unknownTarget("not-observed"), provider, {
       operation: "procedure_pseudo_code",
       parameters: {},
       result: "x".repeat(Math.ceil(STDIO_DEFAULT_MAX_BUFFER_SIZE / 2)),
@@ -343,15 +355,18 @@ describe("large complete Evidence MCP delivery", () => {
         }),
       })
       .parse(detached.structuredContent).error;
-    expect(limits.message).toContain("REA_MCP_MAX_RESPONSE_BYTES");
-    expect(limits.message).toContain("10485760");
-    expect(limits.message).toContain("restarting the REA process");
-    expect(limits.message).toContain("does not raise");
+    const guidance = stdioResponseBudgetRecovery(
+      STDIO_DEFAULT_MAX_BUFFER_SIZE,
+      MCP_RESULT_STRING_LIMIT,
+      NODE_MAX_STRING_LENGTH,
+    );
+    expect(limits.message).toContain(guidance);
     expect(limits.message).not.toContain("Export retained evidence");
-    expect(limits.remediation.action).toContain("REA_MCP_MAX_RESPONSE_BYTES");
+    expect(limits.remediation.action).toContain(guidance);
     expect(limits.details.reported_limits).not.toHaveProperty(
       "evidence_reference",
     );
+    expect(limits.details.reported_limits).not.toHaveProperty("next_operation");
     expect(limits.details.reported_limits).toHaveProperty(
       "evidence_id",
       evidence.evidence_id,

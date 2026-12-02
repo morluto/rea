@@ -18,6 +18,10 @@ import { browserScenarioCaptureSchema } from "../../../src/domain/browserScenari
 import { createToolResultDelivery } from "../../../src/server/toolResult.js";
 import { toolRegistrationOptions } from "../../../src/server/toolRegistrationOptions.js";
 import { startFakeCdpBrowser } from "../../fixtures/fakeCdpBrowser.js";
+import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
+import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
+import { servedToolCatalog } from "../../fixtures/servedToolCatalog.js";
 
 const delivery = createToolResultDelivery(STDIO_DEFAULT_MAX_BUFFER_SIZE);
 
@@ -62,21 +66,25 @@ function invalidComparisonInputs(
   const scenarioCapture = browserScenarioCaptureSchema.parse(
     scenario.before_scenario,
   );
-  return [
+  const runtimeOnlyInvalid = [
+    { before: { inspection: {} }, after: passive.after },
+    { before: passive.before, after: { ...passive.after, webmcp: {} } },
+    { before_scenario: {}, after_scenario: {} },
+    { ...scenario, before_scenario: { ...scenarioCapture, steps: [{}] } },
+    // Incomplete input groups: the served root cannot hold combinators, so
+    // its description names the groups and runtime enforces them.
     {},
     { before: passive.before },
-    { before: { inspection: {} }, after: passive.after },
+    { before_scenario: scenario.before_scenario },
+  ];
+  const advertisedInvalid = [
+    { before: { inspection: "{}" }, after: passive.after },
     {
       before: passive.before,
-      after: { ...passive.after, webmcp: {} },
+      after: { ...passive.after, webmcp: "{}" },
     },
-    { before_scenario: {}, after_scenario: {} },
-    { before_scenario: scenario.before_scenario },
+    { before_scenario: "{}", after_scenario: scenarioCapture },
     { ...passive, unexpected: true },
-    {
-      ...scenario,
-      before_scenario: { ...scenarioCapture, steps: [{}] },
-    },
     {
       ...scenario,
       normalization: {
@@ -86,13 +94,17 @@ function invalidComparisonInputs(
       },
     },
   ];
+  return { advertisedInvalid, runtimeOnlyInvalid };
 }
 
 describe("browser comparison input boundary", () => {
   it("advertises producer captures and agrees with SDK validation on both comparison families", async () => {
     const browser = await startFakeCdpBrowser({ sensitiveShapes: true });
     const server = new McpServer({ name: "capture-input", version: "0" });
-    const client = new Client({ name: "capture-input", version: "0" });
+    const client = new Client(
+      { name: "capture-input", version: "0" },
+      { jsonSchemaValidator: createMcpSchemaValidation() },
+    );
     const [clientTransport, serverTransport] =
       InMemoryTransport.createLinkedPair();
     let calls = 0;
@@ -114,10 +126,16 @@ describe("browser comparison input boundary", () => {
     try {
       await server.connect(serverTransport);
       await client.connect(clientTransport);
-      const advertised = (await client.listTools()).tools.find(
+      // The bare server runs the handler; the advertisement is what a
+      // session server serves.
+      const advertised = (await servedToolCatalog()).find(
         ({ name }) => name === contract.name,
       );
       if (advertised === undefined) throw new Error("Missing comparison tool");
+      // Claude Desktop rejects tools above its 64 KiB per-input-schema limit.
+      expect(
+        Buffer.byteLength(JSON.stringify(advertised.inputSchema)),
+      ).toBeLessThanOrEqual(65_536);
       expect(advertised.inputSchema.type).toBe("object");
       // Anthropic tool input schemas reject root combinators.
       expect(advertised.inputSchema).not.toHaveProperty("anyOf");
@@ -142,10 +160,13 @@ describe("browser comparison input boundary", () => {
       // Strict clients reject combinators and dependentRequired, so the
       // projection states the groups in its description and leaves group
       // completeness and exclusion to the canonical runtime parser.
-      expect(advertised.inputSchema.description).toContain(
+      expect(advertised.description).toContain(
         "before + after; before_scenario + after_scenario + [normalization]",
       );
       const runtimeOnlyInvalid = [
+        // Complete observations are copied from producer results, not authored
+        // from their declaration. Malformed payloads still fail before effects.
+        ...invalid.runtimeOnlyInvalid,
         { ...passive, ...scenario },
         { ...passive, normalization: { rules: [] } },
         {
@@ -165,7 +186,7 @@ describe("browser comparison input boundary", () => {
             runtimeValid: true,
           }),
         ),
-        ...invalid.map((input) => ({
+        ...invalid.advertisedInvalid.map((input) => ({
           input,
           advertisedValid: false,
           runtimeValid: false,
@@ -229,4 +250,21 @@ describe("browser comparison input boundary", () => {
       ]);
     }
   });
+});
+
+it("asks for one comparison pair when neither is supplied", async () => {
+  const { call } = await connectLocalToolsMcp();
+  const response = await call("compare_web_captures", {});
+  expect(parseMcpToolError(response).error.details?.issues).toEqual([
+    {
+      path: [],
+      reason: "missing_argument",
+      expected: [
+        ["before", "after"],
+        ["before_scenario", "after_scenario"],
+      ],
+      message:
+        "Provide before and after, or before_scenario and after_scenario.",
+    },
+  ]);
 });

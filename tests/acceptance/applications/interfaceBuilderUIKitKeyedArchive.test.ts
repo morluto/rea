@@ -1,4 +1,4 @@
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 
@@ -7,7 +7,7 @@ import { expect } from "vitest";
 
 import { interfaceBuilderAnalysisSchema } from "../../../src/domain/apple/interfaceBuilderGraph.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
-import { thinMach } from "../../../src/domain/binaryTarget.fixture.js";
+import { writeInterfaceBuilderBundle } from "../../fixtures/interfaceBuilderBundle.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
@@ -16,16 +16,9 @@ import { cliTest } from "../../support/cli/cliFixture.js";
 const writeUIKitApp = async (prefix: string, nib: string | Buffer) => {
   const root = await createTestTempDirectory(prefix);
   const app = join(root, "UIKitFixture.app");
-  const contents = join(app, "Contents");
-  const resources = join(contents, "Resources");
-  await mkdir(resources, { recursive: true });
-  await mkdir(join(contents, "MacOS"));
-  await writeFile(
-    join(contents, "MacOS", "Fixture"),
-    thinMach(0xfeedfacf, 0x0100000c),
-  );
-  await writeFile(
-    join(contents, "Info.plist"),
+  const resources = await writeInterfaceBuilderBundle(
+    app,
+    "Fixture",
     "<plist><dict><key>CFBundleExecutable</key><string>Fixture</string></dict></plist>",
   );
   await writeFile(join(resources, "Main.nib"), nib);
@@ -96,61 +89,70 @@ cliTest(
   },
 );
 
+const keyedNibIdentityFixture = (format: "xml" | "binary"): Buffer => {
+  // Source-derived keyed-nib records, not output from an Apple compiler.
+  const uid = (value: number) =>
+    format === "binary" ? { UID: value } : { CF$UID: value };
+  const source = {
+    $archiver: "NSKeyedArchiver",
+    $version: 100000,
+    $objects: [
+      "$null",
+      {
+        $class: uid(4),
+        id: "2",
+        archiveUID: 2,
+        objectID: uid(8),
+        "object-id": uid(9),
+        title: "Root",
+        proto_key: { constructor: "authored", kept: true },
+        NSSubviews: [uid(2)],
+      },
+      {
+        $class: uid(4),
+        objectID: uid(8),
+        "object-id": uid(9),
+        title: "Child",
+      },
+      {
+        $class: uid(5),
+        objectID: uid(8),
+        UISource: uid(2),
+        UIDestination: uid(1),
+        UILabel: "parent",
+      },
+      {
+        $classname: "ArchiveProbeView",
+        $classes: ["ArchiveProbeView", "UIView", "NSObject"],
+      },
+      {
+        $classname: "UIRuntimeOutletConnection",
+        $classes: [
+          "UIRuntimeOutletConnection",
+          "UIRuntimeConnection",
+          "NSObject",
+        ],
+      },
+      { $class: uid(7), "NS.objects": [uid(1)] },
+      { $classname: "NSArray", $classes: ["NSArray", "NSObject"] },
+      "2",
+      "shared:hierarchy:authored",
+    ],
+    $top: { UINibTopLevelObjectsKey: uid(6) },
+  };
+  const bytes = Buffer.from(
+    format === "binary" ? buildBinary(source) : build(source),
+  );
+  const keyOffset = bytes.indexOf("proto_key");
+  expect(keyOffset).toBeGreaterThanOrEqual(0);
+  Buffer.from("__proto__").copy(bytes, keyOffset);
+  return bytes;
+};
+
 cliTest.for(["xml", "binary"] as const)(
   "preserves UID identity despite colliding authored IDs in %s through CLI and MCP",
   async (format, { cli }) => {
-    // Source-derived keyed-nib records, not output from an Apple compiler.
-    const uid = (value: number) =>
-      format === "binary" ? { UID: value } : { CF$UID: value };
-    const source = {
-      $archiver: "NSKeyedArchiver",
-      $version: 100000,
-      $objects: [
-        "$null",
-        {
-          $class: uid(4),
-          id: "2",
-          archiveUID: 2,
-          objectID: uid(8),
-          "object-id": uid(9),
-          title: "Root",
-          NSSubviews: [uid(2)],
-        },
-        {
-          $class: uid(4),
-          objectID: uid(8),
-          "object-id": uid(9),
-          title: "Child",
-        },
-        {
-          $class: uid(5),
-          objectID: uid(8),
-          UISource: uid(2),
-          UIDestination: uid(1),
-          UILabel: "parent",
-        },
-        {
-          $classname: "ArchiveProbeView",
-          $classes: ["ArchiveProbeView", "UIView", "NSObject"],
-        },
-        {
-          $classname: "UIRuntimeOutletConnection",
-          $classes: [
-            "UIRuntimeOutletConnection",
-            "UIRuntimeConnection",
-            "NSObject",
-          ],
-        },
-        { $class: uid(7), "NS.objects": [uid(1)] },
-        { $classname: "NSArray", $classes: ["NSArray", "NSObject"] },
-        "2",
-        "shared:hierarchy:authored",
-      ],
-      $top: { UINibTopLevelObjectsKey: uid(6) },
-    };
-    const bytes = Buffer.from(
-      format === "binary" ? buildBinary(source) : build(source),
-    );
+    const bytes = keyedNibIdentityFixture(format);
     const app = await writeUIKitApp("rea-keyed-nib-hierarchy-", bytes);
     const path = join(app, "Contents/Resources/Main.nib");
     const output = await cli.run({
@@ -180,8 +182,10 @@ cliTest.for(["xml", "binary"] as const)(
         objectID: "2",
         "object-id": "shared:hierarchy:authored",
         title: "Root",
+        ["__proto__"]: { constructor: "authored", kept: true },
       },
     });
+    expect(Object.hasOwn(root!.attributes, "__proto__")).toBe(true);
     const child = report.graph.nodes.find(
       ({ attributes }) => attributes.interface_builder_object_id === "2",
     );

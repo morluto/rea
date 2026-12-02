@@ -1,26 +1,26 @@
-import { analysisViewInputError } from "./analysisViewErrors.js";
+import { viewParentIdentity } from "./viewParentIdentity.js";
+import {
+  invalidAnalysisViewSubject,
+  invalidAnalysisView,
+} from "./analysisViewErrors.js";
 import { analysisTextPage } from "./analysisViewText.js";
-import type { AnalysisError } from "../analysisErrorBase.js";
 import { uniqueSorted } from "../canonicalOrdering.js";
-import type { FunctionDossier } from "../hopperValues.js";
+import type { FunctionDossier } from "../native/functionDossier.js";
 import { jsonValueSchema } from "../jsonValue.js";
-import { err, ok, type Result } from "../result.js";
-import type {
-  AnalysisViewParent,
-  AnalysisViewRequest,
-  UnsignedAnalysisView,
-} from "./analysisView.js";
+import { ok } from "../result.js";
+import type { AnalysisViewParent } from "./analysisViewParent.js";
+import {
+  ownedView,
+  type AdmittedView,
+  type NativeFacetAnalysisView,
+  type SummaryAnalysisView,
+} from "./analysisViewShape.js";
 import {
   completeWithinViewCoverage,
   pageViewCoverage,
 } from "./analysisViewCoverage.js";
 
 type Artifact = { readonly path: string; readonly sha256: string };
-
-const viewError = (message: string): AnalysisError =>
-  analysisViewInputError([
-    { path: ["view"], reason: "invalid_value", message },
-  ]);
 
 const parentFields = (
   parent: AnalysisViewParent,
@@ -44,9 +44,7 @@ const parentFields = (
       ...api.residual_unknowns,
     );
   return {
-    parent_evidence_id: parent.evidenceId,
-    parent_operation: "analyze_function" as const,
-    parent_digest: parent.evidenceId.slice(3),
+    ...viewParentIdentity(parent, "analyze_function"),
     procedure_address: dossier.procedure.address,
     artifact,
     limitations: uniqueSorted([
@@ -62,7 +60,7 @@ const parentFields = (
 const nativeRows = (
   dossier: FunctionDossier,
   facet: Exclude<
-    Extract<AnalysisViewRequest, { readonly kind: "native" }>["facet"],
+    NativeFacetAnalysisView["facet"],
     "procedure" | "pseudocode" | "native_api" | "value_flow_summary"
   >,
 ): readonly unknown[] | undefined => {
@@ -156,7 +154,9 @@ const summarizeDossier = (dossier: FunctionDossier) => {
     },
     value_flow: {
       available: flow !== undefined,
-      truncated: flow?.truncated ?? false,
+      // Unavailable value-flow examined nothing: whether it would be
+      // truncated is unknown, not false.
+      truncated: flow === undefined ? null : flow.truncated,
     },
     facet_availability: dossier.facet_availability ?? null,
     counts: {
@@ -183,6 +183,11 @@ const summarizeDossier = (dossier: FunctionDossier) => {
       swift_string_literal_omissions: recorded(
         dossier.swift_string_literal_omissions,
       ),
+      prototype_conflicts: recorded(
+        dossier.native_api?.available
+          ? dossier.native_api.prototype_conflicts
+          : undefined,
+      ),
       // Value-flow rows are unknown, not zero, when value flow was not recorded
       // or the provider declared it unavailable; parentFields names which.
       value_flow_operations: flow?.operations.length ?? null,
@@ -196,14 +201,14 @@ const summarizeDossier = (dossier: FunctionDossier) => {
 };
 
 const summaryView = (
-  view: Extract<AnalysisViewRequest, { readonly kind: "summary" }>,
+  view: SummaryAnalysisView,
   dossier: FunctionDossier,
   common: ReturnType<typeof parentFields>,
-): UnsignedAnalysisView => ({
-  kind: "summary",
+) => ({
+  kind: "summary" as const,
   view,
   summary: summarizeDossier(dossier),
-  coverage: completeWithinViewCoverage(1, 1),
+  coverage: completeWithinViewCoverage(1),
   ...common,
   unknowns: uniqueSorted([
     ...common.unknowns,
@@ -216,34 +221,32 @@ const summaryView = (
 export const projectNativeFunctionView = (
   parent: AnalysisViewParent,
   dossier: FunctionDossier,
-  view: AnalysisViewRequest,
-): Result<UnsignedAnalysisView, AnalysisError> => {
-  if (view.kind !== "native" && view.kind !== "summary")
-    return err(
-      viewError("analyze_function Evidence requires a native or summary view."),
+  admitted: AdmittedView,
+) => {
+  const view = ownedView<SummaryAnalysisView | NativeFacetAnalysisView>(
+    admitted,
+    "summary",
+    "native",
+  );
+  if (view === undefined)
+    return invalidAnalysisView(
+      "analyze_function Evidence requires a native or summary view.",
     );
   const artifact = parent.artifact;
   if (!artifact)
-    return err(
-      analysisViewInputError([
-        {
-          path: ["source", "subject"],
-          reason: "invalid_value",
-          message:
-            "Native function Evidence requires an artifact-bound subject.",
-        },
-      ]),
+    return invalidAnalysisViewSubject(
+      "Native function Evidence requires an artifact-bound subject.",
     );
   const common = parentFields(parent, dossier, artifact);
   if (view.kind === "summary") return ok(summaryView(view, dossier, common));
   const availability = facetAvailability(dossier, view.facet);
   if (availability?.available === false)
     common.unknowns = uniqueSorted([...common.unknowns, availability.reason]);
-  const singleton = (item: unknown): UnsignedAnalysisView => ({
-    kind: "native",
+  const singleton = (item: unknown) => ({
+    kind: "native" as const,
     view,
     item: jsonValueSchema.parse(item),
-    coverage: completeWithinViewCoverage(1, 1),
+    coverage: completeWithinViewCoverage(1),
     ...common,
   });
   if (availability?.available === false) return ok(singleton(availability));
@@ -254,7 +257,7 @@ export const projectNativeFunctionView = (
     view.facet === "value_flow_summary"
   ) {
     if (view.offset !== 0)
-      return err(viewError("Singleton native facets require offset 0."));
+      return invalidAnalysisView("Singleton native facets require offset 0.");
     if (view.facet === "procedure") return ok(singleton(dossier.procedure));
     if (view.facet === "native_api")
       return ok(
@@ -286,7 +289,7 @@ export const projectNativeFunctionView = (
   if (view.facet === "pseudocode") {
     const page = analysisTextPage(dossier.pseudocode, view.offset, view.limit);
     return page.ok
-      ? ok({ kind: "native", view, ...page.value, ...common })
+      ? ok({ kind: "native" as const, view, ...page.value, ...common })
       : page;
   }
   const rows = nativeRows(dossier, view.facet);
@@ -305,7 +308,7 @@ export const projectNativeFunctionView = (
     );
   const items = rows.slice(view.offset, view.offset + view.limit);
   return ok({
-    kind: "native",
+    kind: "native" as const,
     view,
     item: jsonValueSchema.parse(items),
     coverage: pageViewCoverage(view.offset, items.length, rows.length),

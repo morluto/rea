@@ -5,7 +5,6 @@ import type { EvidenceBundle } from "./evidenceBundle.js";
 import type { Evidence } from "./evidence.js";
 import { absoluteLocalPathStringSchema } from "./localPath.js";
 import { compareUnicodeCodePoints } from "./unicodeCodePointOrder.js";
-import { publicInputStrictObject } from "./publicInput.js";
 
 /**
  * Read-only secret/location audit for a serialized Evidence bundle.
@@ -48,7 +47,7 @@ export const evidenceAuditResultSchema = z.strictObject({
 });
 
 /** Input accepted by the bundle audit tool; one absolute local path. */
-export const evidenceAuditInputSchema = publicInputStrictObject({
+export const evidenceAuditInputSchema = z.strictObject({
   path: absoluteLocalPathStringSchema.describe(
     "Absolute local filesystem path to the Evidence bundle; relative paths are rejected",
   ),

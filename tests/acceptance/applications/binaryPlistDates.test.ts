@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { build, buildBinary, parseBinary } from "plist";
@@ -8,7 +8,7 @@ import { expect } from "vitest";
 import { toolContract } from "../../../src/contracts/toolContracts.js";
 import { interfaceBuilderAnalysisSchema } from "../../../src/domain/apple/interfaceBuilderGraph.js";
 import { keyedArchiveResultSchema } from "../../../src/domain/apple/keyedArchive.js";
-import { thinMach } from "../../../src/domain/binaryTarget.fixture.js";
+import { writeInterfaceBuilderBundle } from "../../fixtures/interfaceBuilderBundle.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
@@ -64,16 +64,9 @@ const dateValues = (value: unknown): unknown[] => {
 
 const makeApp = async (root: string, bytes: Buffer): Promise<string> => {
   const app = join(root, "DateFixture.app");
-  const contents = join(app, "Contents");
-  const resources = join(contents, "Resources");
-  await mkdir(resources, { recursive: true });
-  await mkdir(join(contents, "MacOS"));
-  await writeFile(
-    join(contents, "MacOS", "Fixture"),
-    thinMach(0xfeedfacf, 0x0100000c),
-  );
-  await writeFile(
-    join(contents, "Info.plist"),
+  const resources = await writeInterfaceBuilderBundle(
+    app,
+    "Fixture",
     build({ CFBundleExecutable: "Fixture" }),
   );
   await writeFile(join(resources, "Main.nib"), bytes);
@@ -116,8 +109,10 @@ cliTest(
         { $plist_type: "date", iso8601: null },
       ]),
     );
-    expect(archiveResult.limitations).toContain(
-      '1 date value(s) are reported as { "$plist_type": "date", "iso8601": null } because the decoder could not represent their timestamps.',
+    expect(archiveResult.limitations).toContainEqual(
+      expect.stringMatching(
+        /\b1 date value.*iso8601.*null.*decoder could not represent.*timestamps/iu,
+      ),
     );
 
     const malformedOutput = await cli.run({
@@ -157,8 +152,10 @@ cliTest(
         reason: "one_or_more_archives_invalid",
       }),
     );
-    expect(ibResult.limitations).toContain(
-      'Contents/Resources/Main.nib: 1 date value(s) are reported as { "$plist_type": "date", "iso8601": null } because the decoder could not represent their timestamps.',
+    expect(ibResult.limitations).toContainEqual(
+      expect.stringMatching(
+        /Contents\/Resources\/Main\.nib.*\b1 date value.*iso8601.*null.*decoder could not represent.*timestamps/iu,
+      ),
     );
     expect(ibResult.limitations).toContainEqual(
       expect.stringContaining(
@@ -221,7 +218,6 @@ cliTest(
       ibResult.documents[0]?.archive_sha256,
     );
   },
-  60_000,
 );
 
 cliTest(
@@ -274,5 +270,4 @@ cliTest(
     expect(mcpResult).toEqual(cliResult);
     expect(Buffer.compare(await readFile(archivePath), bytes)).toBe(0);
   },
-  60_000,
 );

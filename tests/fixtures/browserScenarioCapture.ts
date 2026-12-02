@@ -1,10 +1,14 @@
-import { analysisViewRequestSchema } from "../../src/domain/analysisView/analysisView.js";
+import { jsonValueSchema } from "../../src/domain/jsonValue.js";
+import { analysisViewRequestSchema } from "../../src/domain/analysisView/analysisViewRequest.js";
 import { createHash } from "node:crypto";
 
 import { inspectAnalysisViewValidated } from "../../src/application/analysisView/AnalysisViewService.js";
 import { createBrowserScenarioEvidence } from "../../src/application/BrowserScenarioEvidence.js";
 import { sanitizeBrowserUrl } from "../../src/domain/browserObservation.js";
-import { browserScenarioSchema } from "../../src/domain/browserScenario.js";
+import {
+  browserScenarioSchema,
+  type BrowserScenario,
+} from "../../src/domain/browserScenario.js";
 import {
   browserScenarioCaptureSchema,
   type BrowserScenarioCapture,
@@ -27,12 +31,16 @@ export interface ScenarioExchange {
   readonly body?: string | Buffer;
   readonly requestMediaType?: string;
   readonly requestBody?: string;
+  /** A request body Playwright did not expose. */
+  readonly requestBodyHidden?: true;
+  /** The request event's header names. */
+  readonly requestHeaderNames?: readonly string[];
   /** Header values as `header_values` retains them; a null value is one the capture excluded. */
   readonly requestHeaders?: readonly ScenarioHeader[];
   readonly responseHeaders?: readonly ScenarioHeader[];
 }
 
-export interface ScenarioHeader {
+interface ScenarioHeader {
   readonly name: string;
   readonly value: string | null;
 }
@@ -145,13 +153,15 @@ const exchangeEvents = (
     method: exchange.method,
     url: exchange.redactedUrl === true ? { ...url, redacted: true } : url,
     resource_type: exchange.resourceType ?? "fetch",
-    header_names: [],
+    header_names: [...(exchange.requestHeaderNames ?? [])],
   };
   const content = (
     sequence: number,
     source: number,
     phase: "request" | "response",
-    body: ReturnType<typeof capturedBody> | { readonly state: "not_requested" },
+    body:
+      | ReturnType<typeof capturedBody>
+      | { readonly state: "not_requested" | "not_exposed" },
   ) => ({
     sequence,
     step_index: 1,
@@ -176,6 +186,7 @@ const exchangeEvents = (
   let next = first + 1;
   if (
     exchange.requestBody !== undefined ||
+    exchange.requestBodyHidden === true ||
     exchange.requestHeaders !== undefined
   ) {
     events.push(
@@ -183,13 +194,15 @@ const exchangeEvents = (
         next,
         first,
         "request",
-        exchange.requestBody === undefined
-          ? { state: "not_requested" }
-          : capturedBody(
-              exchange.requestBody,
-              "browser-exposed-request-bytes",
-              exchange.requestMediaType ?? null,
-            ),
+        exchange.requestBodyHidden === true
+          ? { state: "not_exposed" }
+          : exchange.requestBody === undefined
+            ? { state: "not_requested" }
+            : capturedBody(
+                exchange.requestBody,
+                "browser-exposed-request-bytes",
+                exchange.requestMediaType ?? null,
+              ),
       ),
     );
     next += 1;
@@ -326,7 +339,7 @@ export const scenarioCaptureEvidence = (
         { step_id: "browse", action: "wait_for_timeout", duration_ms: 1 },
       ],
     }),
-    capture,
+    { source: jsonValueSchema.parse(capture), facts: capture },
     { id: "fixture", name: "fixture", version: "1" },
   );
 
@@ -354,3 +367,79 @@ export const scenarioHeaderOnlyCaptureEvidence = (): Evidence =>
       header_values: true,
     }),
   );
+
+const notRequestedArtifacts = {
+  screenshot: { state: "not_requested" },
+  dom: { state: "not_requested" },
+  accessibility: { state: "not_requested" },
+  url: { state: "not_requested" },
+  history: { state: "not_requested" },
+  storage: { state: "not_requested" },
+} as const;
+
+/** A complete capture of a scenario's steps with no events, as a fake provider reports it. */
+export const scenarioCaptureFor = (
+  scenario: BrowserScenario,
+): BrowserScenarioCapture => {
+  const start = scenario.start_url.url;
+  const step = (stepIndex: number, stepId: string, action: string) => ({
+    step_index: stepIndex,
+    step_id: stepId,
+    action,
+    status: "completed",
+    elapsed_ms: 1,
+    before_url: sanitizeBrowserUrl(start),
+    after_url: sanitizeBrowserUrl(start),
+    error: null,
+    event_sequence_start: 1,
+    event_sequence_end: 0,
+    artifacts: notRequestedArtifacts,
+    completeness: {
+      status: "complete",
+      equality_eligible: true,
+      missing_sections: [],
+      truncated_sections: [],
+    },
+  });
+  return browserScenarioCaptureSchema.parse({
+    browser: {
+      mode: scenario.browser.mode,
+      process_ownership: "provider-owned",
+      cleanup: "terminated-owned-process",
+      product: "Test Browser",
+      version: "1",
+    },
+    scenario: {
+      start_origin: new URL(start).origin,
+      action_count: scenario.actions.length,
+      secret_references: scenario.secrets.map(({ secret_id: id }) => id),
+      network_content: scenario.capture.network,
+      event_families: scenario.capture.events,
+      limits: scenario.capture.limits,
+    },
+    duration_ms: 2,
+    steps: [
+      step(0, "scenario_start", "goto_start"),
+      ...scenario.actions.map((action, index) =>
+        step(index + 1, action.step_id, action.action),
+      ),
+    ],
+    events: {
+      retained: 0,
+      dropped: 0,
+      items: [],
+      omissions: {
+        by_kind: [],
+        network_transactions: [],
+        network_transaction_range: null,
+      },
+    },
+    completeness: {
+      status: "complete",
+      equality_eligible: true,
+      missing_sections: [],
+      truncated_sections: [],
+    },
+    limitations: [],
+  });
+};

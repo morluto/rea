@@ -1,6 +1,13 @@
 import type { FileHandle } from "node:fs/promises";
-import { copyArtifactEntry, type ArtifactEntry } from "../ArtifactReader.js";
-import { isCArchiveDeclaration, type CArchiveEntry } from "./CArchiveLayout.js";
+import {
+  copyArtifactEntry,
+  type ArtifactEntry,
+} from "../../resources/index.js";
+import {
+  isCArchiveDeclaration,
+  isCArchivePythonModule,
+  type CArchiveEntry,
+} from "./CArchiveLayout.js";
 import type { PyzArchive, PyzEntry } from "./PyzArchive.js";
 import {
   RECONSTRUCTED_PYTHON_HEADER_LIMITATION,
@@ -12,7 +19,7 @@ import {
   pyzEntryMetadata,
   pyzEntryEncrypted,
 } from "./PyInstallerMetadata.js";
-import type { PyInstallerEntryMetadata } from "../../domain/artifactFormatMetadata.js";
+import type { PyInstallerEntryMetadata } from "../../domain/formatMetadata/packageAndGameMetadata.js";
 
 const CRYPTO_KEY_NAME = "pyimod00_crypto_key";
 
@@ -54,7 +61,7 @@ export const hasEncryptionMarker = (
   entries.some(
     (entry) =>
       entry.name === CRYPTO_KEY_NAME &&
-      (entry.typeCode === "m" || entry.typeCode === "M") &&
+      isCArchivePythonModule(entry) &&
       entry.uncompressedSize > 0,
   );
 
@@ -67,13 +74,13 @@ export const projectStoredMember = (
   if (isCArchiveDeclaration(entry))
     return {
       entry: projectEntry({
-        path: `__pyinstaller__/${entry.typeCode === "o" ? "runtime-options" : "dependencies"}/${String(entry.index)}`,
+        path: `__pyinstaller__/${entry.role === "runtime-option" ? "runtime-options" : "dependencies"}/${String(entry.index)}`,
         kind: "metadata",
         declaredSize: entry.uncompressedSize,
         compressedSize: entry.compressedSize,
         byteOffset: null,
         limitations:
-          entry.typeCode === "d"
+          entry.role === "dependency"
             ? [
                 "Multipackage dependency bytes belong to another executable and remain unresolved.",
               ]
@@ -85,7 +92,7 @@ export const projectStoredMember = (
     };
   const { header } = bytecode;
   const path = canonicalMemberPath(entry.name, pathDialect);
-  const symlink = entry.typeCode === "n";
+  const symlink = entry.role === "symlink";
   const limitations: string[] = [];
   if (symlink) limitations.push("PyInstaller symlink target was not read.");
   if (header !== undefined)
@@ -98,7 +105,8 @@ export const projectStoredMember = (
       kind: symlink ? "symlink" : "file",
       declaredSize,
       compressedSize: entry.compressedSize,
-      executable: entry.typeCode === "b",
+      // Only the POSIX bootloader sets S_IXUSR on extracted `b` members.
+      executable: pathDialect === "posix" && entry.role === "binary",
       byteOffset: sourceByteOffset(entry, archiveStart),
       limitations,
       adapterKey: `carchive:${String(entry.index)}:${entry.name}`,
@@ -121,74 +129,42 @@ export const projectPyzContainer = (
   pathDialect: CarrierPathDialect,
 ): PyInstallerMember => {
   const { archive } = image;
-  const path = canonicalMemberPath(entry.name, pathDialect);
-  const byteOffset = sourceByteOffset(entry, archiveStart);
-  const limitations: string[] = [];
-  if (archive.kind === "opaque")
-    return {
-      entry: projectEntry({
-        path,
-        declaredSize: entry.uncompressedSize,
-        compressedSize: entry.compressedSize,
-        byteOffset,
-        // Legacy encryption applies to inner payloads, never the PYZ image.
-        encrypted: false,
-        limitations: [
-          ...limitations,
-          archive.limitation,
-          ...(encrypted
-            ? ["PYZ entries are encrypted and were not decoded."]
-            : []),
-        ],
-        adapterKey: `carchive:${String(entry.index)}:${entry.name}`,
-        formatMetadata: cArchiveEntryMetadata(
-          entry,
-          undefined,
-          archive,
-          encrypted,
-        ),
-      }),
-      read:
-        entry.compressionFlag === 1
-          ? {
-              kind: "pyz",
-              handle: image.handle,
-              offset: image.start,
-              length: entry.uncompressedSize,
-              compressed: false,
-              uncompressedSize: entry.uncompressedSize,
-              header: undefined,
-            }
-          : {
-              kind: "carchive",
-              archiveStart,
-              source: entry,
-              header: undefined,
-            },
-    };
+  const opaque = archive.kind === "opaque";
+  const container = projectEntry({
+    path: canonicalMemberPath(entry.name, pathDialect),
+    kind: opaque ? "file" : "directory",
+    declaredSize: entry.uncompressedSize,
+    compressedSize: entry.compressedSize,
+    byteOffset: sourceByteOffset(entry, archiveStart),
+    // Legacy encryption applies to inner payloads, never the PYZ image.
+    encrypted: false,
+    limitations: [
+      opaque ? archive.limitation : `PyInstaller PYZ sha256 ${archive.sha256}.`,
+      ...(encrypted ? ["PYZ entries are encrypted and were not decoded."] : []),
+    ],
+    adapterKey: `carchive:${String(entry.index)}:${entry.name}`,
+    formatMetadata: cArchiveEntryMetadata(entry, undefined, archive, encrypted),
+  });
+  if (!opaque) return { entry: container, read: undefined };
   return {
-    entry: projectEntry({
-      path,
-      kind: "directory",
-      declaredSize: entry.uncompressedSize,
-      compressedSize: entry.compressedSize,
-      byteOffset,
-      limitations: [
-        ...limitations,
-        `PyInstaller PYZ sha256 ${archive.sha256}.`,
-        ...(encrypted
-          ? ["PYZ entries are encrypted and were not decoded."]
-          : []),
-      ],
-      adapterKey: `carchive:${String(entry.index)}:${entry.name}`,
-      formatMetadata: cArchiveEntryMetadata(
-        entry,
-        undefined,
-        archive,
-        encrypted,
-      ),
-    }),
-    read: undefined,
+    entry: container,
+    read:
+      entry.compressionFlag === 1
+        ? {
+            kind: "pyz",
+            handle: image.handle,
+            offset: image.start,
+            length: entry.uncompressedSize,
+            compressed: false,
+            uncompressedSize: entry.uncompressedSize,
+            header: undefined,
+          }
+        : {
+            kind: "carchive",
+            archiveStart,
+            source: entry,
+            header: undefined,
+          },
   };
 };
 
@@ -212,7 +188,7 @@ export const projectPyzMember = (
     pathDialect,
   );
   const encrypted = pyzEntryEncrypted(item, encryptionMarker);
-  if (item.namespace)
+  if (item.role === "namespace")
     return {
       entry: projectEntry({
         path,
@@ -242,7 +218,7 @@ export const projectPyzMember = (
   const header =
     !encrypted &&
     pythonMagic !== undefined &&
-    (item.typeCode === 0 || item.typeCode === 1)
+    (item.role === "module" || item.role === "package")
       ? reconstructedPycHeader(pythonMagic)
       : undefined;
   const limitations: string[] = [];
@@ -306,11 +282,11 @@ const pyzMemberPath = (
   item: PyzEntry,
   pathDialect: CarrierPathDialect,
 ): string => {
-  if (item.typeCode === 2)
+  if (item.role === "data")
     return `${container}/${canonicalMemberPath(item.name, pathDialect)}`;
   const dotted = item.name.replaceAll(".", "/");
-  if (item.namespace) return `${container}/${dotted}`;
-  if (item.package) return `${container}/${dotted}/__init__.pyc`;
+  if (item.role === "namespace") return `${container}/${dotted}`;
+  if (item.role === "package") return `${container}/${dotted}/__init__.pyc`;
   return `${container}/${dotted}.pyc`;
 };
 

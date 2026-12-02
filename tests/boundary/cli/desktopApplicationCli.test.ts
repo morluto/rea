@@ -1,11 +1,14 @@
 import { readEvidenceBundle } from "../../../src/application/EvidenceBundleFiles.js";
-import { chmod, mkdir, writeFile } from "node:fs/promises";
+import { chmod, mkdir, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect } from "vitest";
+import { expectCliMcpEvidenceParity } from "../../fixtures/cliMcpEvidenceParity.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { createDesktopApplicationService } from "../../../src/composition/desktop.js";
+import { desktopApplicationSchema } from "../../../src/domain/desktopApplication.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
+import { buildManagedPeFixture } from "../../../src/dotnet/ManagedPe.fixture.js";
 
 cliTest(
   "rejects an empty desktop selection while explicit . selects the working directory",
@@ -28,6 +31,7 @@ cliTest(
       cwd: root,
     });
     expect(explicit.exitCode).toBe(0);
+    expect(parseEvidence(explicit.json).caller_input_path).toBe(".");
     expect(parseEvidence(explicit.json).normalized_result).toMatchObject({
       files: [{ path: "marker.txt" }],
     });
@@ -71,7 +75,7 @@ cliTest(
     try {
       const source = await service.inspect({ path: installation });
       if (!source.ok) throw source.error;
-      expect(evidence).toEqual(source.value);
+      expectCliMcpEvidenceParity(evidence, source.value, installation);
     } finally {
       await service.close();
     }
@@ -113,6 +117,7 @@ cliTest(
     expect(compact.json).toMatchObject({
       evidence_bundle: { path: bundlePath, bytes: expect.any(Number) },
       summary: {
+        caller_input_path: installation,
         normalized_result: {
           kind: "summary",
           parent_evidence_id: evidence.evidence_id,
@@ -134,6 +139,9 @@ cliTest(
       ],
     });
     expect(overwrite.exitCode).not.toBe(0);
+    expect(overwrite.json).toMatchObject({
+      details: { partial_observation: { caller_input_path: installation } },
+    });
   },
 );
 
@@ -148,9 +156,15 @@ cliTest(
     });
     expect(notDirectory.exitCode).toBe(1);
     expect(notDirectory.json).toMatchObject({
-      code: "unsupported_target",
-      category: "unsupported_target",
-      details: { operation: "inspect_desktop_application", path: file },
+      code: "invalid_request",
+      category: "invalid_input",
+      retry_class: "change_first",
+      details: {
+        operation: "inspect_desktop_application",
+        path: file,
+        failure_kind: "selection",
+        format: "desktop-application",
+      },
     });
     const missingPath = join(root, "missing-directory");
     const missing = await cli.run({
@@ -191,5 +205,124 @@ cliTest.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
     } finally {
       await chmod(locked, 0o700);
     }
+  },
+);
+
+// Numeric coercion admits each spelling within the field's bounds:
+// "0x1" as 1 entry, "1e1" as 10 entries and "0x1000" as 4096 bytes.
+cliTest.for([
+  ["max_entries", "0x1"],
+  ["max_entries", "1e1"],
+  ["max_probe_bytes", "0x1000"],
+] as const)(
+  "rejects %s %s as a non-decimal desktop limit",
+  async ([field, value], { cli }) => {
+    const root = await createTestTempDirectory("rea-desktop-limit-");
+    const result = await cli.run({
+      arguments: [
+        "inspect-desktop-application",
+        root,
+        `--${field}=${value}`,
+        "--json",
+      ],
+    });
+    expect(result.exitCode).toBe(1);
+    expect(result.json).toMatchObject({
+      code: "VALIDATION_ERROR",
+      fieldErrors: [expect.objectContaining({ path: field })],
+    });
+  },
+);
+
+cliTest("keeps a decimal desktop entry limit", async ({ cli }) => {
+  const root = await createTestTempDirectory("rea-desktop-limit-");
+  await writeFile(join(root, "a.txt"), "a");
+  await writeFile(join(root, "b.txt"), "b");
+  const result = await cli.run({
+    arguments: [
+      "inspect-desktop-application",
+      root,
+      "--max_entries=01",
+      "--json",
+    ],
+  });
+  expect(result.exitCode, result.stderr).toBe(0);
+  expect(parseEvidence(result.json).normalized_result).toMatchObject({
+    coverage: {
+      status: "partial",
+      entries_examined: 1,
+      limits: { max_entries: 1 },
+    },
+  });
+});
+
+cliTest(
+  "names an unpacked resources/app Electron folder ahead of the managed helpers it bundles",
+  async ({ cli }) => {
+    // GitHub Desktop's Windows layout: an unpacked app folder with Git's
+    // managed helpers deep inside it, and no app.asar.
+    const root = await realpath(
+      await createTestTempDirectory("rea-desktop-electron-dir-"),
+    );
+    const app = join(root, "resources", "app");
+    const helpers = join(app, "git", "mingw64", "bin");
+    await mkdir(helpers, { recursive: true });
+    await writeFile(
+      join(app, "package.json"),
+      JSON.stringify({ name: "desktop", main: "main.js" }),
+    );
+    await writeFile(join(app, "main.js"), "require('electron');\n");
+    // Git Credential Manager names itself with a runtimeconfig, which makes
+    // its probe application priority too; the Electron probe still leads.
+    await writeFile(
+      join(helpers, "git-credential-manager.dll"),
+      buildManagedPeFixture(),
+    );
+    await writeFile(
+      join(helpers, "git-credential-manager.runtimeconfig.json"),
+      "{}",
+    );
+    await writeFile(join(helpers, "askpass.dll"), buildManagedPeFixture());
+    await writeFile(join(root, "icudtl.dat"), "runtime data");
+    const result = await cli.run({
+      arguments: ["inspect-desktop-application", root, "--json"],
+    });
+    expect(result.exitCode, result.stderr).toBe(0);
+    const report = desktopApplicationSchema.parse(
+      parseEvidence(result.json).normalized_result,
+    );
+    const paths = new Map(
+      report.files.map((file) => [file.file_id, file.path]),
+    );
+    expect(
+      report.candidates.map((row) => [
+        row.family,
+        row.basis_file_ids.map((id) => paths.get(id)).sort(),
+      ]),
+    ).toEqual([
+      ["electron", ["resources/app/package.json"]],
+      [
+        "dotnet",
+        [
+          "resources/app/git/mingw64/bin/askpass.dll",
+          "resources/app/git/mingw64/bin/git-credential-manager.dll",
+        ],
+      ],
+    ]);
+    expect(
+      report.next_probes.map((probe) => [
+        probe.operation,
+        probe.path,
+        probe.priority,
+      ]),
+    ).toEqual([
+      ["analyze_javascript_application", app, "application"],
+      [
+        "inspect_managed_artifact",
+        join(helpers, "git-credential-manager.dll"),
+        "application",
+      ],
+      ["inspect_managed_artifact", join(helpers, "askpass.dll"), "dependency"],
+    ]);
   },
 );

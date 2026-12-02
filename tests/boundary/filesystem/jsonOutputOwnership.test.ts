@@ -5,13 +5,14 @@ import * as fs from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
 
-import { ArtifactResourceScope } from "../../../src/artifacts/ArtifactResourceScope.js";
+import { ArtifactResourceScope } from "../../../src/resources/ArtifactResourceScope.js";
 import { AnalysisCancelledError } from "../../../src/domain/analysisErrorCore.js";
 import { EvidenceFileError } from "../../../src/domain/evidenceErrors.js";
 import { OwnedFileHandle } from "../../../src/filesystem/OwnedFileHandle.js";
 import { OwnedStagedOutput } from "../../../src/filesystem/OwnedStagedOutput.js";
 import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
-import { writeTextParts } from "../../../src/application/JsonFiles.js";
+import { writeTextParts } from "../../../src/resources/TextFileWrite.js";
+import { StagedOutputError } from "../../../src/filesystem/StagedOutputError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
 const allocation = vi.hoisted(() => ({
@@ -70,7 +71,10 @@ it("closes the descriptor and retains staged content when its final identity is 
     expect(result.error.cause).toMatchObject({
       outcome: {
         ok: false,
-        error: { message: "Cannot verify staged file identity" },
+        error: {
+          _tag: "StagedOutputError",
+          code: "identity_unverified",
+        },
       },
     });
     const stage = result.error.cleanupResources[0];
@@ -79,9 +83,13 @@ it("closes the descriptor and retains staged content when its final identity is 
     expect(await fs.readFile(join(stage, "content"), "utf8")).toBe(
       "owned bytes",
     );
-    await expect(fs.access(destination)).rejects.toThrow();
+    await expect(fs.access(destination)).rejects.toMatchObject({
+      code: "ENOENT",
+    });
     // A closed descriptor cannot re-establish identity, so retry stays incomplete.
-    await expect(resources.close()).rejects.toThrow();
+    await expect(resources.close()).rejects.toMatchObject({
+      cleanup: { reason: "identity_changed", resources: [stage] },
+    });
     expect(result.error.cleanupIncomplete).toBe(true);
     expect(result.error.cleanupResources).toEqual([stage]);
     expect(await fs.readFile(join(stage, "content"), "utf8")).toBe(
@@ -144,7 +152,9 @@ it("removes cancelled staging after the first write assigned its file ID", async
     if (result.ok) throw new Error("Expected cancellation");
     expect(result.error).toBeInstanceOf(AnalysisCancelledError);
     expect(result.error.cleanupIncomplete).toBe(false);
-    await expect(fs.access(destination)).rejects.toThrow();
+    await expect(fs.access(destination)).rejects.toMatchObject({
+      code: "ENOENT",
+    });
     expect(requireStages(root)).toEqual([]);
   } finally {
     allocation.deferred = false;
@@ -233,7 +243,9 @@ it("preserves cancellation when staging cleanup also fails", async () => {
     expect(stages).toHaveLength(1);
     expect(result.error.cleanupResources).toEqual([join(root, stages[0]!)]);
     expect(await fs.readFile(unexpected!, "utf8")).toBe("retain this");
-    await expect(fs.access(join(root, "cancelled.json"))).rejects.toThrow();
+    await expect(fs.access(join(root, "cancelled.json"))).rejects.toMatchObject(
+      { code: "ENOENT" },
+    );
     await fs.rm(unexpected!);
     await resources.close();
     expect(requireStages(root)).toEqual([]);
@@ -282,7 +294,9 @@ it("restores an unpublished write failure once its retained stage is released", 
     await fs.rm(join(stage, "unexpected"));
     await resources.close();
     expect(requireStages(root)).toEqual([]);
-    await expect(fs.access(destination)).rejects.toThrow();
+    await expect(fs.access(destination)).rejects.toMatchObject({
+      code: "ENOENT",
+    });
     expect(result.error.cleanupIncomplete).toBe(false);
     expect(result.error.cleanupResources).toEqual([]);
     const released = projectAnalysisError(result.error);
@@ -323,13 +337,19 @@ it("clears an admission retry failure only after every retained owner releases",
     if (result.ok) throw new Error("Expected admission retry failure");
     expect(result.error).toBeInstanceOf(EvidenceFileError);
     expect(result.error.cleanupResources).toEqual([directory]);
-    await expect(fs.access(destination)).rejects.toThrow();
+    await expect(fs.access(destination)).rejects.toMatchObject({
+      code: "ENOENT",
+    });
     // A retry that still fails keeps the same exact owner unresolved.
-    await expect(resources.retryCleanup()).rejects.toThrow();
+    await expect(resources.retryCleanup()).rejects.toMatchObject({
+      cleanup: { reason: "unexpected_entries", resources: [directory] },
+    });
     expect(result.error.cleanupIncomplete).toBe(true);
     await fs.rm(unexpected);
     await resources.close();
-    await expect(fs.access(directory)).rejects.toThrow();
+    await expect(fs.access(directory)).rejects.toMatchObject({
+      code: "ENOENT",
+    });
     expect(result.error.cleanupIncomplete).toBe(false);
     expect(projectAnalysisError(result.error).code).toBe("execution_failure");
   } finally {
@@ -354,7 +374,9 @@ it("refuses to publish a staged path replaced after its descriptor opened", asyn
     expect(
       await fs.readFile(join(root, requireStages(root)[0]!, "content"), "utf8"),
     ).toBe("foreign bytes");
-    await expect(fs.access(destination)).rejects.toThrow();
+    await expect(fs.access(destination)).rejects.toMatchObject({
+      code: "ENOENT",
+    });
     const stage = requireStages(root)[0];
     if (stage !== undefined) {
       const directory = join(root, stage);
@@ -442,7 +464,9 @@ it("retains a failed file close owner and retries before removing its stage", as
     });
     await resources.close();
     expect(closeAttempts).toBe(2);
-    await expect(fs.access(directory)).rejects.toThrow();
+    await expect(fs.access(directory)).rejects.toMatchObject({
+      code: "ENOENT",
+    });
   } finally {
     await resources.close();
     await rm(root, { recursive: true, force: true });
@@ -457,11 +481,46 @@ it("refuses to remove unexpected files from an owned staging directory", async (
   const unexpected = join(directory, "unexpected");
   writeFileSync(unexpected, "unowned");
   try {
-    await expect(owner.close()).rejects.toThrow(/Unexpected staging entries/u);
+    await expect(owner.close()).rejects.toMatchObject({
+      _tag: "StagedOutputError",
+      code: "unexpected_entries",
+      detail: { count: 1, entries: "unexpected" },
+    });
     expect(await fs.readFile(unexpected, "utf8")).toBe("unowned");
   } finally {
     await fs.rm(unexpected, { force: true });
     await owner.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+it("keeps unexpected staging names on the publication error", async () => {
+  const root = await createTestTempDirectory("rea-staged-public-entries-");
+  const destination = join(root, "out.json");
+  const resources = new ArtifactResourceScope();
+  const close = vi
+    .spyOn(OwnedStagedOutput.prototype, "close")
+    .mockImplementation(async () => {
+      throw new StagedOutputError("unexpected_entries", {
+        count: 1,
+        entries: "unexpected",
+      });
+    });
+  try {
+    const result = await writeTextParts(["{}"], destination, false, resources);
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.error).toMatchObject({
+      _tag: "EvidenceFileError",
+      diagnostics: {
+        code: "unexpected_entries",
+        count: 1,
+        entries: "unexpected",
+      },
+    });
+  } finally {
+    close.mockRestore();
+    await resources.close().catch(() => undefined);
     await rm(root, { recursive: true, force: true });
   }
 });
@@ -487,7 +546,9 @@ it("retains cleanup when its staging directory was renamed", async () => {
       kind: "failed",
     });
     await fs.rename(directory, moved);
-    await expect(resources.close()).rejects.toThrow();
+    await expect(resources.close()).rejects.toMatchObject({
+      cleanup: { resources: [directory] },
+    });
     await fs.rename(moved, directory);
     await rm(join(directory, "unexpected"));
     await expect(resources.close()).resolves.toBeUndefined();

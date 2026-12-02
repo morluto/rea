@@ -13,6 +13,7 @@ import {
   createTestBinarySession,
 } from "../../fixtures/binarySession.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
+import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 
 it("retains completed Android Evidence through the MCP cancellation delivery path", async () => {
   const fixture = await createJadxProtocolFixture();
@@ -53,7 +54,10 @@ it("retains completed Android Evidence through the MCP cancellation delivery pat
       },
     },
   );
-  const client = new Client({ name: "android-late-completion", version: "1" });
+  const client = new Client(
+    { name: "android-late-completion", version: "1" },
+    { jsonSchemaValidator: createMcpSchemaValidation() },
+  );
   const [clientTransport, serverTransport] =
     InMemoryTransport.createLinkedPair();
   onTestFinished(async () => {
@@ -87,7 +91,10 @@ it("retains completed Android Evidence through the MCP cancellation delivery pat
   cancelOnCompletion = true;
   await expect(
     client.callTool(request, { signal: controller.signal }),
-  ).rejects.toThrow();
+  ).rejects.toMatchObject({
+    code: "REQUEST_TIMEOUT",
+    message: expect.stringContaining("AbortError"),
+  });
   // The SDK suppresses a cancelled reply; observe the server's canonical
   // recording/delivery boundary rather than treating client rejection as proof.
   const { error } = parseMcpToolError(await delivered.promise);

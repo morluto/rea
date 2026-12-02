@@ -1,9 +1,10 @@
 import { execFile } from "node:child_process";
-import { chmod, mkdir, readFile, symlink, writeFile } from "node:fs/promises";
+import { mkdir, readFile, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { expect, it } from "vitest";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { writeShellStub } from "../../fixtures/shellStub.js";
 import { AdbProvider } from "../../../src/adb/AdbProvider.js";
 import { adbResultSchemas } from "../../../src/domain/adb/adbDeviceAnalysis.js";
 import {
@@ -17,8 +18,7 @@ const itPosix = it.skipIf(process.platform === "win32");
 // AOSP Toybox stat's documented %A/%U/%G/%s/%y conversions are fixed-format
 // metadata fields. This shim models those fields from host lstat data; it does
 // not claim to exercise an Android device's Toybox binary.
-const statShim = String.raw`#!${process.execPath}
-const fs = require('node:fs');
+const statShim = String.raw`const fs = require('node:fs');
 const args = process.argv.slice(2);
 fs.appendFileSync(process.env.STAT_CALLS, args.slice(2).length + '\n');
 const fail = process.env.STAT_FAIL_PATH;
@@ -33,21 +33,23 @@ for (const path of args.slice(2)) {
   process.stdout.write(permissions + '|1000|1000|' + stat.size + '|2026-10-12 00:00:00\n');
 }`;
 
-const readlinkShim = String.raw`#!${process.execPath}
-const fs = require('node:fs');
+const readlinkShim = String.raw`const fs = require('node:fs');
 fs.appendFileSync(process.env.READLINK_CALLS, 'called\n');
 process.stdout.write(fs.readlinkSync(process.argv[3]));
 `;
 
-const makeTool = async (directory: string, name: string, contents: string) => {
-  const path = join(directory, name);
-  await writeFile(path, contents);
-  await chmod(path, 0o755);
-  return path;
-};
-
 const shellQuote = (value: string): string =>
   "'" + value.replaceAll("'", "'\\''") + "'";
+
+/** A Node.js tool on PATH whose script keeps the tool's own `argv` indices. */
+const makeTool = async (directory: string, name: string, contents: string) => {
+  const path = join(directory, name);
+  await writeFile(`${path}.cjs`, contents);
+  return writeShellStub(
+    path,
+    `exec ${shellQuote(process.execPath)} "$0.cjs" "$@"\n`,
+  );
+};
 
 const makeFakeAdb = async (
   directory: string,
@@ -55,14 +57,13 @@ const makeFakeAdb = async (
   calls: string,
   linkCalls: string,
 ) => {
-  const path = join(directory, "fakeadb");
-  await writeFile(
-    path,
-    `#!/bin/sh
-if [ "$1" = version ]; then
+  return writeShellStub(
+    join(directory, "fakeadb"),
+    `if [ "$1" = version ]; then
   printf 'Android Debug Bridge version 1.0.41\\nVersion 34.0.5-stub\\nInstalled as %s\\n' "$0"
   exit 0
 fi
+if [ "$1" = start-server ]; then exit 0; fi
 if [ "$1" = -s ]; then shift 2; fi
 [ "$1" = shell ] || exit 90
 shift
@@ -71,33 +72,26 @@ export STAT_CALLS=${shellQuote(calls)}
 export READLINK_CALLS=${shellQuote(linkCalls)}
 exec /bin/sh -c "$*"
 `,
-    { mode: 0o755 },
   );
-  await chmod(path, 0o755);
-  return path;
 };
 
 const makeRawOutputFakeAdb = async (
   directory: string,
   rawOutput: Buffer,
 ): Promise<string> => {
-  const path = join(directory, "fakeadb-raw-output");
   const encoded = rawOutput.toString("base64");
-  await writeFile(
-    path,
-    `#!/bin/sh
-if [ "$1" = version ]; then
+  return writeShellStub(
+    join(directory, "fakeadb-raw-output"),
+    `if [ "$1" = version ]; then
   printf 'Android Debug Bridge version 1.0.41\\nVersion 34.0.5-stub\\nInstalled as %s\\n' "$0"
   exit 0
 fi
+if [ "$1" = start-server ]; then exit 0; fi
 if [ "$1" = -s ]; then shift 2; fi
 [ "$1" = shell ] || exit 90
 exec ${shellQuote(process.execPath)} -e 'process.stdout.write(Buffer.from("${encoded}", "base64"))'
 `,
-    { mode: 0o755 },
   );
-  await chmod(path, 0o755);
-  return path;
 };
 
 const runScript = async (
