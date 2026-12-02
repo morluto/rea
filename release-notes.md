@@ -605,6 +605,7 @@
 * **cyclonedx:** share complete Go report fixtures ([#15976](https://github.com/morluto/rea/issues/15976)) ([adc8321](https://github.com/morluto/rea/commit/adc83212af83df6afba0a937feb9ac75fbb46f5a))
 * **datetime:** share explicit spelling fixtures ([#15933](https://github.com/morluto/rea/issues/15933)) ([e8cc27f](https://github.com/morluto/rea/commit/e8cc27f1e814b6437ae7851a98c08a3c173b8316))
 * **deb:** share data TAR fixture wrapper ([#15830](https://github.com/morluto/rea/issues/15830)) ([1c464a5](https://github.com/morluto/rea/commit/1c464a504f01d43cb1655e6bf3aa497d9166967f))
+* **deb:** share package service fixture setup ([#16094](https://github.com/morluto/rea/issues/16094)) ([620ba57](https://github.com/morluto/rea/commit/620ba57b522989572c97e94c21b67ad8fc34d994))
 * **deb:** share XZ decoder call tracking ([#15890](https://github.com/morluto/rea/issues/15890)) ([93a81f0](https://github.com/morluto/rea/commit/93a81f06ff590f75150dc8bec74258b853346b32))
 * **debuggers:** pin cleanup retry, close admission and retained-owner facts ([#15395](https://github.com/morluto/rea/issues/15395)) ([5364625](https://github.com/morluto/rea/commit/536462559a81af3c9e08f632f40c53d327426941))
 * **deno:** share Intel trailer fixture records ([#15607](https://github.com/morluto/rea/issues/15607)) ([39ec1f7](https://github.com/morluto/rea/commit/39ec1f7113604e1b0fe22dc72b98f93bc6f40ab2))
