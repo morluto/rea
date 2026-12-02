@@ -81,6 +81,7 @@ import ghidra.app.decompiler.ClangCaseToken;
 import ghidra.app.decompiler.ClangNode;
 import ghidra.framework.Application;
 import ghidra.app.util.bin.BinaryReader;
+import ghidra.app.util.bin.ByteProvider;
 import ghidra.app.util.bin.FileBytesProvider;
 import ghidra.app.util.bin.format.elf.ElfHeader;
 import ghidra.app.util.bin.format.pdb.PdbParserConstants;
@@ -8292,6 +8293,15 @@ public final class ReaGhidraBridge extends HeadlessScript {
         List<FileBytes> files = currentProgram.getMemory().getAllFileBytes();
         if (files.size() != 1 || files.get(0).getFileOffset() != 0) return null;
         try (FileBytesProvider bytes = new FileBytesProvider(files.get(0))) {
+            return strippedElfEntryFromOriginalBytes(bytes);
+        }
+        catch (Exception unreadable) {
+            return null;
+        }
+    }
+
+    static Long strippedElfEntryFromOriginalBytes(ByteProvider bytes) {
+        try {
             ElfHeader header = new ElfHeader(bytes, message -> {});
             if (!header.isExecutable() || header.e_entry() == 0) return null;
             BinaryReader reader = new BinaryReader(bytes, header.isLittleEndian());

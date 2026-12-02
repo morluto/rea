@@ -131,6 +131,11 @@ const scratch = scratchFixture.path;
 await withVerifierFixture(scratchFixture, async () => {
   // An argument file keeps the jar class path below Windows' command length.
   const argumentFile = join(scratch, "javac.args");
+  const classpathSeparator = process.platform === "win32" ? ";" : ":";
+  const sdkClasspath = jars.join(classpathSeparator);
+  const classes = join(scratch, "classes");
+  const quoteArg = (s) =>
+    `"${s.replaceAll("\\", "\\\\").replaceAll('"', '\\"')}"`;
   await writeFile(
     argumentFile,
     [
@@ -142,10 +147,11 @@ await withVerifierFixture(scratchFixture, async () => {
       "-Xlint:deprecation,removal",
       "-Werror",
       "-cp",
-      jars.join(process.platform === "win32" ? ";" : ":"),
+      sdkClasspath,
       "-d",
-      join(scratch, "classes"),
+      classes,
       ...sources,
+      "tests/conformance/ghidra/StrippedElfEntryProbe.java",
     ]
       .map((s) => `"${s.replaceAll("\\", "\\\\").replaceAll('"', '\\"')}"`)
       .join("\n"),
@@ -159,6 +165,28 @@ await withVerifierFixture(scratchFixture, async () => {
     );
     process.exitCode = 1;
   } else {
+    const java = process.env.JAVA_HOME
+      ? join(process.env.JAVA_HOME, "bin", "java")
+      : "java";
+    const runtimeArguments = join(scratch, "java.args");
+    await writeFile(
+      runtimeArguments,
+      [
+        "-cp",
+        classes + classpathSeparator + sdkClasspath,
+        "StrippedElfEntryProbe",
+      ]
+        .map(quoteArg)
+        .join("\n"),
+    );
+    const probe = run(java, [`@${runtimeArguments}`]);
+    if (probe.error || probe.status !== 0) {
+      process.stderr.write(
+        `${output(probe) || probe.error?.message || "ELF entry probe failed"}\n`,
+      );
+      process.exitCode = 1;
+      return;
+    }
     console.log(
       JSON.stringify({
         ghidra_version: version,
