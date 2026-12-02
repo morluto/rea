@@ -15,7 +15,7 @@ import {
   completeWithinViewCoverage,
   selectedViewPage,
 } from "./analysisViewCoverage.js";
-import { selectViewRows } from "./selectViewRows.js";
+import { indexedRow, selectViewRows } from "./selectViewRows.js";
 
 export const firmwareVectorTableViewRequestSchema = z.strictObject({
   kind: z.literal("firmware-vector-table"),
@@ -156,30 +156,11 @@ export const projectFirmwareVectorTableView = (
 
   const selected =
     view.collection === "arm_entries"
-      ? selectViewRows(r.arm_entries, view, undefined, (row, source_index) => ({
-          ...row,
-          source_index,
-        }))
+      ? selectViewRows(r.arm_entries, view, undefined, indexedRow)
       : view.collection === "riscv_slots"
-        ? selectViewRows(
-            r.riscv_slots,
-            view,
-            undefined,
-            (row, source_index) => ({
-              ...row,
-              source_index,
-            }),
-          )
+        ? selectViewRows(r.riscv_slots, view, undefined, indexedRow)
         : view.collection === "shared_handler_groups"
-          ? selectViewRows(
-              r.shared_handler_groups,
-              view,
-              undefined,
-              (row, source_index) => ({
-                ...row,
-                source_index,
-              }),
-            )
+          ? selectViewRows(r.shared_handler_groups, view, undefined, indexedRow)
           : selectViewRows(
               r.anomalies,
               view,

@@ -22,7 +22,12 @@ import {
   completeWithinViewCoverage,
   selectedViewPage,
 } from "./analysisViewCoverage.js";
-import { filterSet, pickFields, selectViewRows } from "./selectViewRows.js";
+import {
+  indexedRow,
+  filterSet,
+  pickFields,
+  selectViewRows,
+} from "./selectViewRows.js";
 
 const peRow = pe.shape.exports.element;
 const elfRow = elf.shape.exports.element;
@@ -179,10 +184,7 @@ export const projectNativeExportsView = (
       issues,
       view,
       undefined,
-      (row, source_index) => ({
-        ...row,
-        source_index,
-      }),
+      indexedRow,
       indices,
     );
     return ok({
