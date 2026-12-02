@@ -14,7 +14,10 @@ import { composeBinarySession } from "../../src/application/binary/BinarySession
 import { AnalysisProviderRegistry } from "../../src/application/binary/AnalysisProviderRegistry.js";
 import { parseWabtWat } from "../../src/wasm/WabtWat.js";
 import { createServer } from "../../src/server/createServer.js";
-import { wasmArtifactFixture } from "../fixtures/wasm/artifact.js";
+import {
+  wasmArtifactFixture,
+  wasmEvidenceFixture,
+} from "../fixtures/wasm/artifact.js";
 import { cliTest } from "../support/cli/cliFixture.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { createMcpSchemaValidation } from "../fixtures/mcpSchemaValidation.js";
@@ -168,23 +171,10 @@ cliTest(
   "does not report colliding debug identifiers as unchanged after a signature change",
   async ({ cli }) => {
     const input = (parameter: string) => {
-      const report = wasmArtifactFixture();
-      report.interface = parseWabtWat(
-        `(module (func $same (param i32)) (func $same (param ${parameter})) (export "first" (func $same)) (export "second" (func $same)))`,
-      ).interface;
-      return createEvidence(
-        {
-          path: report.artifact.path,
-          sha256: report.artifact.sha256,
-          format: "file",
-        },
-        { id: "fixture", name: "typed fixture", version: "1" },
-        {
-          operation: "inspect_wasm_artifact",
-          parameters: { path: report.artifact.path },
-          result: report,
-          confidence: "observed",
-        },
+      return wasmEvidenceFixture(
+        parseWabtWat(
+          `(module (func $same (param i32)) (func $same (param ${parameter})) (export "first" (func $same)) (export "second" (func $same)))`,
+        ).interface,
       );
     };
     const root = await createTestTempDirectory("rea-wasm-colliding-names-");
@@ -216,23 +206,10 @@ cliTest(
   "reports details.limit and adjustable_budget refusal when max_interface_bytes is exceeded through the public CLI",
   async ({ cli }) => {
     const side = (name: string) => {
-      const report = wasmArtifactFixture();
-      report.interface = parseWabtWat(
-        `(module (func $f (param i32) (result i32)) (export "${name}" (func $f)))`,
-      ).interface;
-      return createEvidence(
-        {
-          path: report.artifact.path,
-          sha256: report.artifact.sha256,
-          format: "file",
-        },
-        { id: "fixture", name: "typed fixture", version: "1" },
-        {
-          operation: "inspect_wasm_artifact",
-          parameters: { path: report.artifact.path },
-          result: report,
-          confidence: "observed",
-        },
+      return wasmEvidenceFixture(
+        parseWabtWat(
+          `(module (func $f (param i32) (result i32)) (export "${name}" (func $f)))`,
+        ).interface,
       );
     };
     const root = await createTestTempDirectory("rea-wasm-budget-cli-");
