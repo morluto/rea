@@ -67,6 +67,7 @@
 * **artifacts/ar:** list members recorded under absolute paths ([#15631](https://github.com/morluto/rea/issues/15631)) ([3ff4a50](https://github.com/morluto/rea/commit/3ff4a5048169cc6af5d015a173d3aebc30fba6b3)), refs [#15618](https://github.com/morluto/rea/issues/15618)
 * **artifacts:** bound embedded GLB images by the declared buffer length ([#15207](https://github.com/morluto/rea/issues/15207)) ([177e26e](https://github.com/morluto/rea/commit/177e26effb0a40247ae4c633491b2e23e83129a7))
 * **artifacts:** bound GLB embedded images by their declared buffer ([177e26e](https://github.com/morluto/rea/commit/177e26effb0a40247ae4c633491b2e23e83129a7))
+* **artifacts:** check packed DDS payload extents ([#15731](https://github.com/morluto/rea/issues/15731)) ([ff188a3](https://github.com/morluto/rea/commit/ff188a3d29eccd87ff309dc39f9d45d6b6f6f0d5))
 * **artifacts:** check signed BC4 and BC5 DDS payload extents ([#15208](https://github.com/morluto/rea/issues/15208)) ([d6c767b](https://github.com/morluto/rea/commit/d6c767b3f8b11c448de8aa9c7a26d926fd4b6168))
 * **artifacts:** classify member presence from the absent side coverage ([#15200](https://github.com/morluto/rea/issues/15200)) ([7f7d34a](https://github.com/morluto/rea/commit/7f7d34ad7c30a5fe015b642118dd40e8e9ac093d))
 * **artifacts:** derive the DDS payload size for every fixed-size DXGI format ([ea8b79b](https://github.com/morluto/rea/commit/ea8b79b3629558d8d23f2ec6be35c80c94020f85))
