@@ -426,6 +426,7 @@
 * **elf:** reuse architecture header fixtures ([#15598](https://github.com/morluto/rea/issues/15598)) ([6e8265a](https://github.com/morluto/rea/commit/6e8265ab573ce33f917f575f90e50f279960de07))
 * **elf:** share binary record fixtures ([#15486](https://github.com/morluto/rea/issues/15486)) ([f2e7bb4](https://github.com/morluto/rea/commit/f2e7bb43d7f9ac023dbec10484c5cd3702e473fa))
 * **environment-state:** share timestamp-order fixtures ([#15498](https://github.com/morluto/rea/issues/15498)) ([569c4fb](https://github.com/morluto/rea/commit/569c4fbe9614cf2806333344ef9b6d322fe62e3e))
+* **environment:** share export CLI fixture arguments ([#15777](https://github.com/morluto/rea/issues/15777)) ([58d36e5](https://github.com/morluto/rea/commit/58d36e555066440b713137524c3779b978b8164d))
 * **environment:** share the loopback capture fixture ([#15196](https://github.com/morluto/rea/issues/15196)) ([6aa231d](https://github.com/morluto/rea/commit/6aa231d20fabcf6e9f7dc20a4f65fe6e9096c651))
 * fail loudly on setup refusals and assert exact MCP refusal and linkage facts ([#15368](https://github.com/morluto/rea/issues/15368)) ([c7fa6af](https://github.com/morluto/rea/commit/c7fa6af8a336a261dcbd3db901d376b04f07f24e))
 * **filesystem:** name the refusal behind bare toThrow assertions ([#15522](https://github.com/morluto/rea/issues/15522)) ([bf5a3b0](https://github.com/morluto/rea/commit/bf5a3b05c988da63f6bfa6de62aaeb1da3a07efe))
