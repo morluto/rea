@@ -78,14 +78,30 @@ export const xmlFirstChildNamed = (
 ): Element | undefined =>
   iterateXmlChildElements(element, local, namespace).next().value;
 
-/** Read a qualified attribute, trimming its value and treating blank text as absent. */
+/**
+ * Read a qualified attribute. Trims its value and treats blank text as absent
+ * unless `trim` is false, which keeps the source text and only maps an absent
+ * attribute to null.
+ */
 export const xmlTrimmedAttribute = (
   element: Element,
   name: string,
-): string | null => element.getAttribute(name)?.trim() || null;
+  { trim = true }: { readonly trim?: boolean } = {},
+): string | null => {
+  const value = element.getAttribute(name);
+  if (value === null) return null;
+  return trim ? value.trim() || null : value;
+};
 
-/** Join direct text and CDATA in order, excluding descendants, then trim once. */
-export const xmlTrimmedDirectText = (element: Element): string | null => {
+/**
+ * Join direct text and CDATA in order, excluding descendants, then trim once.
+ * With `trim` false the joined source text is returned unchanged and only an
+ * absent value (no text child at all) is null.
+ */
+export const xmlTrimmedDirectText = (
+  element: Element,
+  { trim = true }: { readonly trim?: boolean } = {},
+): string | null => {
   const parts: string[] = [];
   for (
     let child = element.firstChild;
@@ -95,7 +111,8 @@ export const xmlTrimmedDirectText = (element: Element): string | null => {
     if (child.nodeType === 3 || child.nodeType === 4)
       parts.push(child.nodeValue ?? "");
   }
-  return parts.join("").trim() || null;
+  const text = parts.join("");
+  return trim ? text.trim() || null : parts.length === 0 ? null : text;
 };
 
 const XML_FORMAT = "xml";

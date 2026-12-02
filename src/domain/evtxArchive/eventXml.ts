@@ -245,8 +245,10 @@ export const readEvtxEventXml = (bytes: Buffer): EvtxEventXmlResult => {
         data === undefined
           ? []
           : [...xmlChildrenNamed(data, "Data")].map((entry) => ({
-              name: xmlTrimmedAttribute(entry, "Name"),
-              value: xmlTrimmedDirectText(entry),
+              // Preserve the source `Name` and value verbatim: surrounding
+              // whitespace in a command line or a path is part of the fact.
+              name: xmlTrimmedAttribute(entry, "Name", { trim: false }),
+              value: xmlTrimmedDirectText(entry, { trim: false }),
             })),
     },
   };

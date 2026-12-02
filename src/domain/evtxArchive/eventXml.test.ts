@@ -111,6 +111,21 @@ describe("readEvtxEventXml", () => {
     expect(result.ok && result.value.data).toEqual([]);
   });
 
+  it("keeps EventData names and values verbatim, including whitespace", () => {
+    const result = readEvtxEventXml(
+      utf8(
+        '<Event><System><EventID>7</EventID></System><EventData><Data Name=" CommandLine "> command </Data><Data Name="Empty"></Data><Data Name="Blank">   </Data></EventData></Event>',
+      ),
+    );
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value.data).toEqual([
+      { name: " CommandLine ", value: " command " },
+      { name: "Empty", value: null },
+      { name: "Blank", value: "   " },
+    ]);
+  });
+
   it("refuses a DOCTYPE instead of parsing it", () => {
     const result = readEvtxEventXml(
       utf8('<!DOCTYPE Event [<!ENTITY x "y">]><Event><System/></Event>'),
