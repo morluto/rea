@@ -270,6 +270,7 @@ export const readMachoImage = async (
   readAt: ReadAt,
   size: number,
 ): Promise<MachoImageFacts> => {
+  const layout: { fatTableEnd?: number } = {};
   try {
     const container = await readMachoContainer(readAt, size);
     if (container.kind === "not-mach-o") return { status: "not-mach-o" };
@@ -277,23 +278,25 @@ export const readMachoImage = async (
       return { status: "failed", failure: container.failure };
     if (container.kind === "thin")
       return { status: "parsed", slices: [await readSlice(readAt, 0, size)] };
-    const { header } = container;
+    const { header, hidden } = container;
+    if (hidden?.status !== "failed")
+      layout.fatTableEnd =
+        header.tableEnd + (hidden === null ? 0 : FAT_ARCH_ROW_BYTES);
     const rangeIssue = header.rangeIssues.find(
       (issue): issue is FatSliceRangeFailure => issue !== null,
     );
     if (rangeIssue !== undefined)
-      return { status: "failed", failure: rangeIssue };
-    const hiddenSlice = await readHiddenSlice(readAt, container.hidden);
+      return { status: "failed", failure: rangeIssue, ...layout };
+    const hiddenSlice = await readHiddenSlice(readAt, hidden);
     return {
       status: "parsed",
       slices: await readFatSlices(readAt, header.slices),
       ...(hiddenSlice === null ? {} : { hiddenSlices: [hiddenSlice] }),
-      fatTableEnd:
-        header.tableEnd + (hiddenSlice === null ? 0 : FAT_ARCH_ROW_BYTES),
+      ...layout,
     };
   } catch (cause: unknown) {
     if (cause instanceof MachoReadError)
-      return { status: "failed", failure: cause.failure };
+      return { status: "failed", failure: cause.failure, ...layout };
     throw cause;
   }
 };

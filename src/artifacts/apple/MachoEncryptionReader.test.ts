@@ -1186,6 +1186,7 @@ describe("Mach-O encryption reader: large universal files", () => {
     // unresolved JVM identity.
     expect(await readMachoImage(sparseReadAt, size)).toEqual({
       status: "failed",
+      fatTableEnd: 48,
       failure: expect.objectContaining({
         kind: "truncated",
         detail: expect.stringMatching(

@@ -1593,7 +1593,7 @@ cliTest.runIf(SQLITE_NATIVE_LIMITS_AVAILABLE)(
       row_limit: 1,
     });
     expect(cliResult.exitCode, cliResult.stdout + cliResult.stderr).toBe(0);
-    expect(cliResult.json).toMatchObject({
+    const expected = {
       normalized_result: {
         schema: {
           tables: [
@@ -1611,27 +1611,10 @@ cliTest.runIf(SQLITE_NATIVE_LIMITS_AVAILABLE)(
           values: [[{ type: "text", value: "selected" }]],
         },
       },
-    });
+    };
+    expect(cliResult.json).toMatchObject(expected);
     expect(mcpResult.isError).not.toBe(true);
-    expect(mcpResult.structuredContent).toMatchObject({
-      normalized_result: {
-        schema: {
-          tables: [
-            expect.objectContaining({
-              name: "�ol",
-              without_rowid: false,
-              strict: false,
-              column_count: 1,
-              columns_completeness: "complete",
-            }),
-          ],
-        },
-        rows: {
-          table: "�ol",
-          values: [[{ type: "text", value: "selected" }]],
-        },
-      },
-    });
+    expect(mcpResult.structuredContent).toMatchObject(expected);
   },
 );
 
