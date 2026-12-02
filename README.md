@@ -129,6 +129,22 @@ For native analysis, configure a provider first. The
 native commands, snapshots, and scripting. For Linux prerequisites, see the
 [installation guide](docs/getting-started/installation.md#linux-owned-process-prerequisite).
 
+### Run with Docker
+
+Run REA as a container — no local Node.js required — using the root
+[`Dockerfile`](Dockerfile):
+
+```bash
+docker build -t rea .
+# MCP server (stdio); point your agent's server command at this:
+docker run --rm -i -v "$PWD:/work:ro" rea
+# or the CLI:
+docker run --rm -v "$PWD:/work:ro" rea doctor
+```
+
+See the [Docker guide](docs/getting-started/docker.md) for agent registration,
+mounting targets, and enabling native engines.
+
 ### Update REA
 
 For a global npm or Bun installation, run the updater and follow its setup

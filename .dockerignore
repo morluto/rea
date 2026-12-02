@@ -1,0 +1,4 @@
+# The image installs the published `rea-agents` package from npm and copies
+# nothing from the repository, so the build context should be empty. Ignoring
+# everything keeps `docker build` from uploading the whole working tree.
+*
