@@ -370,14 +370,19 @@ describe("parseLabviewRsrc", () => {
     expect(parsed.value.versionCoverage).toBe("unknown");
   });
 
-  it("rejects a packed version whose digits are not decimal", () => {
+  it("selects the first valid version after a damaged record", () => {
     const damaged = Buffer.alloc(8, 0xff);
     const valid = labviewVersionSection("11.0");
     const parsed = parseLabviewRsrc(
-      buildLabviewRsrc([{ ident: "vers", sections: [damaged, valid] }]),
+      buildLabviewRsrc([
+        {
+          ident: "vers",
+          sections: [damaged, valid, labviewVersionSection("12.3")],
+        },
+      ]),
     );
     if (!parsed.ok) throw new Error(parsed.failure.message);
-    // The damaged record is not a version; the next record still is.
+    // The damaged record is skipped and the later valid record does not replace the first.
     expect(parsed.value.labviewVersion).toBe("11.0");
     expect(parsed.value.versionCoverage).toBe("observed");
   });
