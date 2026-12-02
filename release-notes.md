@@ -360,6 +360,7 @@
 * **pyinstaller:** share entry source metadata ([#15843](https://github.com/morluto/rea/issues/15843)) ([6ac2074](https://github.com/morluto/rea/commit/6ac20743d044d0f2111664c34c13cd156ac43fd1))
 * **pyinstaller:** share PYZ container projection ([#15485](https://github.com/morluto/rea/issues/15485)) ([e233afb](https://github.com/morluto/rea/commit/e233afbe50762131a29efe216b63069ef5652eda))
 * **python:** share marshal remaining-byte checks ([#15799](https://github.com/morluto/rea/issues/15799)) ([16e14fa](https://github.com/morluto/rea/commit/16e14faf94e86f2567c65b9ee1467d29f212c0c6))
+* **query:** reuse canonical ordering for environment roles ([#15857](https://github.com/morluto/rea/issues/15857)) ([e1c8b0b](https://github.com/morluto/rea/commit/e1c8b0b0de4a7315741dec81c1158731ae8e0bbf))
 * **redaction:** keep one longest-match owner and drop a redundant budget guard ([#15403](https://github.com/morluto/rea/issues/15403)) ([18f3ea0](https://github.com/morluto/rea/commit/18f3ea0bc2793ec1f05dc6e79660f365612a3736))
 * **reference:** share import key ordering ([#15642](https://github.com/morluto/rea/issues/15642)) ([2e5147f](https://github.com/morluto/rea/commit/2e5147ffd25a6dfa725633347f0d5a71d54cb3a9))
 * **resources:** reuse artifact cleanup failure composition ([#15459](https://github.com/morluto/rea/issues/15459)) ([b7ad8b4](https://github.com/morluto/rea/commit/b7ad8b4b219b2f26bae78ed4194b9ec966032034))
