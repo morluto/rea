@@ -281,6 +281,69 @@ describe("evidence bundle audit leak rules", () => {
     expect(auditEvidenceBundle(bundle).findings).toEqual([]);
   });
 
+  it("still flags a real credential wrapped in a redaction marker", () => {
+    const bundle = createEvidenceBundle([
+      record({
+        headers: [
+          {
+            name: "Authorization",
+            value: {
+              source: "literal",
+              value:
+                "[REDACTED:ghp_0123456789abcdefFEDCBA0123456789abcdefFEDCBA]",
+            },
+            prefix: "Bearer ",
+          },
+        ],
+      }),
+    ]);
+    const rules = auditEvidenceBundle(bundle).findings.map((f) => f.rule_id);
+    expect(rules).toContain("credential-header-value");
+    expect(rules).toContain("credential-github-token");
+  });
+
+  it("does not flag the bare REA redaction fallback marker", () => {
+    const bundle = createEvidenceBundle([
+      record({
+        headers: [
+          {
+            name: "Authorization",
+            value: { source: "literal", value: "[REDACTED]" },
+            prefix: "Bearer ",
+          },
+        ],
+      }),
+    ]);
+    expect(auditEvidenceBundle(bundle).findings).toEqual([]);
+  });
+
+  it("scans a marker-shaped value for credentials before trusting it", () => {
+    const bundle = createEvidenceBundle([
+      record({
+        headers: [
+          {
+            name: "Authorization",
+            value: {
+              source: "literal",
+              value: "[REDACTED:Bearer abc123def456ghi789]",
+            },
+            prefix: "Bearer ",
+          },
+        ],
+      }),
+    ]);
+    const rules = auditEvidenceBundle(bundle).findings.map((f) => f.rule_id);
+    expect(rules).toContain("credential-header-value");
+    expect(rules).toContain("credential-bearer-token");
+  });
+
+  it("does not flag a redaction marker outside a credential header", () => {
+    const bundle = createEvidenceBundle([
+      record({ note: "[REDACTED:literal:step-1.note]" }),
+    ]);
+    expect(auditEvidenceBundle(bundle).findings).toEqual([]);
+  });
+
   it("audits subject paths and caller parameters, not just results", () => {
     const withSubject = createEvidence(
       {

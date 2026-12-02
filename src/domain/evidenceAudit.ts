@@ -139,7 +139,6 @@ const FINGERPRINT_OMITTING_RULES = new Set([
   "decompiled-payload",
 ]);
 
-/** Credential-bearing header names whose retained values are failures. */
 /**
  * Home-directory prefixes that identify leaked absolute local paths.
  * The account segment accepts any run of non-separator characters so that
@@ -403,11 +402,14 @@ const isCredentialHeaderValue = (
   );
 };
 
-// Browser scenarios replace a literal credential with `[REDACTED:<id>]`
-// before it reaches Evidence; the marker names the redaction and holds no
-// secret, so the audit must not report it.
+// Browser scenarios replace a saved credential with a marker that names the
+// redaction instead of the secret: `[REDACTED]` when no id was minted, or
+// `[REDACTED:<kind>:<id>]` for a literal, percent-encoded or page value
+// (see src/browser/BrowserScenarioSecrets.ts). Only those spellings are
+// markers; anything else shaped like `[REDACTED:...]` is untrusted text and
+// is scanned like any other value.
 const isRedactionMarker = (text: string): boolean =>
-  /^\[REDACTED:[^\]]+\]$/u.test(text.trim());
+  /^\[REDACTED(?::(?:literal|percent|page):[^\[\]]+)?\]$/u.test(text.trim());
 
 /** Audit one Evidence record and return unsorted finding candidates. */
 const auditRecord = (
@@ -458,9 +460,11 @@ const auditRecord = (
       // and flagging it would re-report headers that were already redacted to
       // a null value.
       if (isCredentialHeaderValue(key, parent, grandparent)) {
+        // A marker is only exempt from the header rule: its payload is still
+        // scanned by the credential patterns below, so a marker that wraps a
+        // real secret (`[REDACTED:literal:Bearer ...]`) is still a finding.
         if (!isRedactionMarker(text))
           pushMatch("failure", "credential-header-value", pointer, text);
-        return;
       }
       for (const { rule, pattern } of CREDENTIAL_PATTERNS) {
         for (const matched of text.match(pattern) ?? []) {
@@ -631,9 +635,10 @@ export const auditEvidenceBundle = (
       matched: string,
     ): void => {
       if (matched.trim() === "") return;
-      // Unknown histories repeat revisions; identical matches from later
-      // revisions collapse instead of spamming duplicate findings. A revision
-      // that changes the text at a pointer is a different finding.
+      // Several rules can match the same text at one pointer, or the same
+      // text can sit at several keys of one revision: collapse those repeats.
+      // The key carries the revision because a later revision that repeats the
+      // text is still its own finding, located by its own evidence_id.
       const dedupeKey = `${unknownId}@r${unknown.revision}#${pointer}#${ruleId}#${hashPrefix(matched)}`;
       if (seenUnknownFindingKeys.has(dedupeKey)) return;
       seenUnknownFindingKeys.add(dedupeKey);

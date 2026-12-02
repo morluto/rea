@@ -1214,8 +1214,10 @@ limitations[3]: ...
 A finding locates the match (`evidence_id`, `pointer`) and describes it
 (`rule_id`, `matched_length`, `matched_hash_prefix`) but never prints the
 matched value. To confirm a finding, open the bundle at that pointer. A
-`failure` is a credential shape; a `warning` is a host identifier or a local
-path. The exit status is non-zero only when the bundle could not be read.
+`failure` is a credential shape; a `warning` is a host identifier, a local
+path under a home directory or under the subject's own path, or an embedded
+decompiled payload. The exit status is non-zero when the bundle cannot be
+read or fails validation; findings themselves do not change it.
 
 A clean report does not prove a bundle is safe to publish. The audit applies
 pattern rules and reports `limitations` with every report; read them before
