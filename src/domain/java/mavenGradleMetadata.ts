@@ -235,6 +235,7 @@ const dependencySchema = z.strictObject({
   variant: nullableText,
   bom_import: z.boolean(),
   platform: z.boolean(),
+  requested_category: z.string().min(1).optional(),
 });
 
 type DependencyOrigin =
