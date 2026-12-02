@@ -1,6 +1,5 @@
 import { execFile } from "node:child_process";
-import { rmSync } from "node:fs";
-import { link, mkdtemp, realpath, writeFile } from "node:fs/promises";
+import { link, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -17,15 +16,14 @@ const execFileAsync = promisify(execFile);
 const DISPATCHER = '#!/bin/sh\n. "$0.sh"\n';
 
 let dispatcher: Promise<string> | undefined;
+let dispatcherDirectory: string | undefined;
 
 const readyDispatcher = (): Promise<string> =>
   (dispatcher ??= (async () => {
     const directory = await mkdtemp(
       join(await realpath(tmpdir()), "rea-shell-stub-"),
     );
-    process.once("exit", () => {
-      rmSync(directory, { recursive: true, force: true });
-    });
+    dispatcherDirectory = directory;
     const path = join(directory, "dispatch");
     await writeFile(`${path}.sh`, "exit 0\n");
     await writeFile(path, DISPATCHER, { mode: 0o755 });
@@ -45,4 +43,17 @@ export const writeShellStub = async (
   await writeFile(`${path}.sh`, script);
   await link(await readyDispatcher(), path);
   return path;
+};
+
+/**
+ * Remove this module's dispatcher. The test runner calls it when the worker
+ * stops; stubs already linked keep the shared file.
+ */
+export const closeShellStubDispatcher = async (): Promise<void> => {
+  const directory = dispatcherDirectory;
+  if (directory === undefined) return;
+  await dispatcher?.catch(() => undefined);
+  await rm(directory, { recursive: true, force: true });
+  dispatcherDirectory = undefined;
+  dispatcher = undefined;
 };
