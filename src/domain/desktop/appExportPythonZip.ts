@@ -179,6 +179,30 @@ def _zip_extras(extra: bytes):
     return extra[selected[0]:selected[1]], kept
 
 
+def _zip64_disk_start(fixed: bytes, extra: bytes, disk_start: int) -> int:
+    """Resolve the Zip64 disk number from the last matching field, or -1."""
+    if disk_start != 0xFFFF:
+        return disk_start
+    at, header, selected = 0, ZIP_EXTRA_FIELD["headerBytes"], None
+    while at + header <= len(extra):
+        size = struct.unpack_from("<H", extra, at + ZIP_EXTRA_FIELD["sizeOffset"])[0]
+        end = at + header + size
+        if end > len(extra):
+            return -1
+        if struct.unpack_from("<H", extra, at + ZIP_EXTRA_FIELD["idOffset"])[0] == 1:
+            selected = (at + header, end)
+        at = end
+    if selected is None:
+        return -1
+    field_at, field_end = selected
+    for offset in (24, 20, 42):
+        if struct.unpack_from("<I", fixed, offset)[0] == 0xFFFFFFFF:
+            field_at += 8
+    if field_at + 4 > field_end:
+        return -1
+    return struct.unpack_from("<I", extra, field_at)[0]
+
+
 def _zip_unicode_path(raw: bytes, flags: int, data):
     """Use the last Info-ZIP Unicode Path only when it binds to the stored name, as zip.js does."""
     usable = (data is not None and len(data) >= 5 and data[0] == 1 and not flags & 0x800
@@ -211,7 +235,7 @@ def _zip_directory(file, size: int, keep: int):
         return None
     end, length, declared, total = located
     start = end - length
-    if start < 0:
+    if start < 0 or declared > start:
         return None
     file.seek(start)
     records, names, count, seen, at = [], [], 0, 0, start
@@ -236,6 +260,8 @@ def _zip_directory(file, size: int, keep: int):
         extra_end = name_length + extra_length
         raw = rest[:name_length]
         selected, extra = _zip_extras(rest[name_length:extra_end])
+        if _zip64_disk_start(fixed, rest[name_length:extra_end], struct.unpack_from("<H", fixed, 34)[0]) != 0:
+            return None
         name = _zip_name(raw, flags, _zip_unicode_path(raw, flags, selected))
         if not (name.endswith("/") or (external >> 16) & 0o170000 == 0o040000 or (made_by >> 8 == 0 and external & 0x10)):
             count += 1
