@@ -3,9 +3,10 @@ import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 
 /**
- * Hold the launcher inside retained-staging rmSync until the test releases it.
- * SIGTERM stays pending through the sync section and is delivered on the next
- * yield while observeStartupCleanupCancel is still installed.
+ * Hold the launcher inside staging rmSync (retained-staging retry or
+ * failed-install finalization) until the test releases it. SIGTERM stays
+ * pending through the sync section and is delivered on the next yield while
+ * the cancel observer is still installed.
  */
 const remove = fs.rmSync;
 const CLEANUP_OWNER = ".rea-plugin-cleanup-owner";

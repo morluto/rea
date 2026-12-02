@@ -19,14 +19,35 @@ export const hostCacheIdentity = (hostname) => {
     : `~${identityDigest(name)}`;
 };
 
+/** Query names that may carry registry credentials rather than routing. */
+const REGISTRY_CREDENTIAL_QUERY = new Set([
+  "token",
+  "auth",
+  "password",
+  "_auth",
+  "_authtoken",
+  "access_token",
+  "api_key",
+  "apikey",
+  "secret",
+]);
+
 /** @param {string} registry */
 export const registryCacheIdentity = (registry) => {
   const url = URL.parse(registry);
   if (url === null || !["https:", "http:"].includes(url.protocol))
     throw new Error("npm registry must be an HTTP or HTTPS URL");
   // Origin excludes userinfo. Only the digest reaches disk, even when the URL
-  // path contains private information. Query strings can carry credentials.
-  return `reg${identityDigest(`${url.origin}${url.pathname}`)}`;
+  // path contains private information. Keep non-credential query routing so
+  // query-routed registries do not share a ready-cache identity.
+  const kept = new URLSearchParams();
+  for (const [name, value] of url.searchParams) {
+    if (!REGISTRY_CREDENTIAL_QUERY.has(name.toLowerCase()))
+      kept.append(name, value);
+  }
+  const search = kept.toString();
+  const query = search === "" ? "" : `?${search}`;
+  return `reg${identityDigest(`${url.origin}${url.pathname}${query}`)}`;
 };
 
 const REGISTRY_LOOKUP_TIMEOUT_MS = 5_000;

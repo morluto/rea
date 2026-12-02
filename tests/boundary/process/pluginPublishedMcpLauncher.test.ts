@@ -506,6 +506,24 @@ it("selects the ready prefix by npm's configured registry and honors an environm
   ).toBe(registryCacheIdentity(second));
 });
 
+it("keeps query-routed registries distinct without leaking credentials", () => {
+  const tenantA = "https://mirror.example.test/npm/?tenant=a";
+  const tenantB = "https://mirror.example.test/npm/?tenant=b";
+  const credentialed =
+    "https://fixture:placeholder@mirror.example.test/npm/?tenant=a&token=placeholder";
+  expect(registryCacheIdentity(tenantA)).not.toBe(
+    registryCacheIdentity(tenantB),
+  );
+  expect(registryCacheIdentity(credentialed)).toBe(
+    registryCacheIdentity(tenantA),
+  );
+  const identity = registryCacheIdentity(credentialed);
+  expect(identity).toMatch(/^reg[0-9a-f]{24}$/u);
+  expect(identity).not.toContain("placeholder");
+  expect(identity).not.toContain("tenant");
+  expect(identity).not.toContain("fixture");
+});
+
 it.skipIf(process.platform === "win32")(
   "stops npm and releases the install lease after the launcher is force-stopped",
   async () => {
@@ -4325,20 +4343,22 @@ describe.skipIf(process.platform === "win32")("installer cancellation", () => {
     await mkdir(bin);
     const npmEntry = join(bin, "npm-cli.cjs");
     const failedPath = join(workspace, "install-failed");
-    // Enough partial-install files that real rmSync stays in finalization long
-    // enough for SIGTERM to arrive before staging and the lock are released.
-    const partialFiles = 2_000;
+    const cleanupReady = join(workspace, "cleanup-ready");
+    const cleanupRelease = join(workspace, "cleanup-release");
+    const cleanupHold = fileURLToPath(
+      new URL(
+        "../../fixtures/pluginStartupStagingCleanupHold.mjs",
+        import.meta.url,
+      ),
+    );
     await writeFile(
       npmEntry,
       `#!/usr/bin/env node
 const { mkdirSync, writeFileSync } = require("node:fs");
 const { join } = require("node:path");
 const staging = process.argv[process.argv.indexOf("--prefix") + 1];
-for (let index = 0; index < ${String(partialFiles)}; index += 1) {
-  const dir = join(staging, "partial", String(index % 50));
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
-  writeFileSync(join(dir, "f" + String(index)), "x", { mode: 0o600 });
-}
+mkdirSync(join(staging, "partial"), { recursive: true, mode: 0o700 });
+writeFileSync(join(staging, "partial", "residue"), "x", { mode: 0o600 });
 writeFileSync(${JSON.stringify(failedPath)}, staging, { mode: 0o600 });
 process.exit(1);
 `,
@@ -4348,16 +4368,21 @@ process.exit(1);
       ...temp.env,
       PATH: `${bin}${delimiter}${process.env.PATH ?? ""}`,
       npm_execpath: npmEntry,
+      NODE_OPTIONS: [process.env.NODE_OPTIONS, `--import=${cleanupHold}`]
+        .filter(Boolean)
+        .join(" "),
+      REA_TEST_PLUGIN_STAGING_CLEANUP_READY_PATH: cleanupReady,
+      REA_TEST_PLUGIN_STAGING_CLEANUP_RELEASE_PATH: cleanupRelease,
     });
     const stagingPrefix = (await waitForFile(failedPath)).trim();
     expect(basename(stagingPrefix)).toMatch(stagingNamePattern(version));
-    // Staging still holds the failed tree; signal during the owned cleanup that
-    // follows installer exit rather than during the install itself. Without
-    // allowing pending signal delivery before cancel.release(), a SIGTERM that
-    // arrives during removeStaging's rmSync can leave exit status 1 instead of
-    // 143 after cleanup completes.
-    await access(join(stagingPrefix, "partial"));
-    child.kill("SIGTERM");
+    // Hold is inside failed-install removeStaging's rmSync (installer cleanup
+    // owner marker present) after cancel ownership is installed; signal first,
+    // then release so pending SIGTERM is delivered on the post-cleanup yield
+    // instead of racing past cancel.release().
+    await waitForFile(cleanupReady);
+    if (child.exitCode === null) child.kill("SIGTERM");
+    await writeFile(cleanupRelease, "release", { mode: 0o600 });
     const result = await closed;
     expect(result.code).toBe(143);
     expect(result.stdout).toBe("");
