@@ -61,6 +61,12 @@ it("preserves raw and DOL verification facts and selected DOL sections through t
         },
       },
     });
+    // The summary view states parent facts once: the report's limitations
+    // stay here, so a page below can reference them by parent_evidence_id
+    // instead of repeating them.
+    expect(result.limitations).toEqual(
+      expect.arrayContaining(report.limitations),
+    );
     if (format !== "gamecube-dol") continue;
     const page = await call("inspect_analysis_view", {
       source,
@@ -97,7 +103,10 @@ it("preserves raw and DOL verification facts and selected DOL sections through t
         ],
       },
       coverage: { total: 2, next_offset: null, exhausted: true },
-      limitations: expect.arrayContaining(report.limitations),
+      // A page states no parent fact twice: the BSS limitation stays on the
+      // retained parent (and the summary view above), reachable through
+      // parent_evidence_id.
+      limitations: expect.not.arrayContaining(report.limitations),
     });
   }
 });
