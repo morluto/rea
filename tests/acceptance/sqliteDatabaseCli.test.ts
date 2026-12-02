@@ -25,6 +25,8 @@ import {
   SQLITE_NATIVE_LIMITS_AVAILABLE,
 } from "../fixtures/sqlite/database.js";
 import { parseEvidence } from "../../src/domain/evidence.js";
+import { agentBudgetDeliverySchema } from "../../src/domain/agentResultBudget.js";
+import { inspectAnalysisView } from "../../src/application/analysisView/AnalysisViewService.js";
 import { sqliteDatabaseSchema } from "../../src/domain/sqlite/sqliteDatabase.js";
 import { connectLocalToolsMcp } from "../fixtures/localToolsMcp.js";
 import { expectCliMcpEvidenceParity } from "../fixtures/cliMcpEvidenceParity.js";
@@ -66,6 +68,69 @@ const pagedCliRows = async (cli: TestCli, path: string): Promise<unknown> => {
   expect(result.exitCode, result.stdout + result.stderr).toBe(0);
   return result.json;
 };
+
+cliTest.runIf(SQLITE_NATIVE_LIMITS_AVAILABLE)(
+  "summarizes SQLite inspection by default and recovers complete rows from retained Evidence",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-sqlite-budget-");
+    const path = join(root, "budget.db");
+    const database = new DatabaseSync(path);
+    const values = Array.from({ length: 20 }, (_, index) =>
+      String(index).padEnd(600, "x"),
+    );
+    try {
+      database.exec("CREATE TABLE selected(value TEXT)");
+      const insert = database.prepare("INSERT INTO selected VALUES (?)");
+      for (const value of values) insert.run(value);
+    } finally {
+      database.close();
+    }
+
+    const result = await cli.run({
+      arguments: [
+        "inspect-sqlite-database",
+        path,
+        "--table",
+        "selected",
+        "--json",
+      ],
+      delivery: "budgeted",
+      environment: {
+        REA_AGENT_RESULT_BUDGET_BYTES: "8192",
+        REA_LOG_LEVEL: "silent",
+      },
+    });
+    expect(result.exitCode, result.stdout + result.stderr).toBe(0);
+    const output = z
+      .object({ summary: z.unknown(), delivery: agentBudgetDeliverySchema })
+      .parse(result.json);
+    expect(parseEvidence(output.summary).normalized_result).toMatchObject({
+      kind: "summary",
+      parent_evidence_id: output.delivery.evidence_id,
+    });
+    expect(output.delivery.retained).toBe("cache-file");
+    const next = output.delivery.next;
+    if (next === undefined)
+      throw new Error("Expected a saved Evidence recovery call");
+    const page = await inspectAnalysisView({
+      ...next.arguments,
+      view: { ...next.arguments.view, limit: 1_048_576 },
+    });
+    if (!page.ok) throw page.error;
+    const view = z
+      .object({ kind: z.literal("evidence-json"), text: z.string() })
+      .parse(page.value.normalized_result);
+    const complete = parseEvidence(JSON.parse(view.text));
+    expect(complete.evidence_id).toBe(output.delivery.evidence_id);
+    expect(complete.operation).toBe("inspect_sqlite_database");
+    expect(complete.normalized_result).toMatchObject({
+      rows: {
+        returned_rows: values.length,
+        values: values.map((value) => [{ type: "text", value }]),
+      },
+    });
+  },
+);
 
 cliTest.runIf(SQLITE_NATIVE_LIMITS_AVAILABLE)(
   "pages selected rows in a stated order identically through CLI and MCP",
