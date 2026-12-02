@@ -392,6 +392,7 @@
 * **environment:** share the loopback capture fixture ([#15196](https://github.com/morluto/rea/issues/15196)) ([6aa231d](https://github.com/morluto/rea/commit/6aa231d20fabcf6e9f7dc20a4f65fe6e9096c651))
 * fail loudly on setup refusals and assert exact MCP refusal and linkage facts ([#15368](https://github.com/morluto/rea/issues/15368)) ([c7fa6af](https://github.com/morluto/rea/commit/c7fa6af8a336a261dcbd3db901d376b04f07f24e))
 * **filesystem:** name the refusal behind bare toThrow assertions ([#15522](https://github.com/morluto/rea/issues/15522)) ([bf5a3b0](https://github.com/morluto/rea/commit/bf5a3b05c988da63f6bfa6de62aaeb1da3a07efe))
+* **filesystem:** reuse artifact file selection assertions ([#15709](https://github.com/morluto/rea/issues/15709)) ([330dd59](https://github.com/morluto/rea/commit/330dd598d2c636fa91c203f79a44ba8e8ee023e0))
 * **filesystem:** share file snapshot finalization checks ([#15691](https://github.com/morluto/rea/issues/15691)) ([ecd7e69](https://github.com/morluto/rea/commit/ecd7e692cfd56eb39825bb1a26a24973d1a662a8))
 * fix false-pass assertions, consolidate suites, and close coverage gaps ([#15519](https://github.com/morluto/rea/issues/15519)) ([a698376](https://github.com/morluto/rea/commit/a69837647b8757b4b7db00b44fa3285265063ba3))
 * **fixtures:** share unsigned LEB128 encoding ([#15630](https://github.com/morluto/rea/issues/15630)) ([c3dbd0f](https://github.com/morluto/rea/commit/c3dbd0f1e4fab21334a955a8574beeb22799d30e))
