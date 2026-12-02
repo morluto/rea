@@ -9,7 +9,7 @@ import { devicetreeSchema } from "../firmware/devicetree.js";
 import { ok } from "../result.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
-  assertOwnedView,
+  ownedView,
   type AdmittedView,
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
@@ -72,15 +72,15 @@ export const devicetreePageContextSchema = z.strictObject({
 const readReport = createAnalysisViewResultReader(devicetreeSchema);
 export const projectDevicetreeView = (
   parent: AnalysisViewParent,
-  view: AdmittedView,
+  admitted: AdmittedView,
 ) => {
-  if (view.kind !== "summary" && view.kind !== "devicetree")
+  const view = ownedView<
+    SummaryAnalysisView | z.output<typeof devicetreeViewRequestSchema>
+  >(admitted, "summary", "devicetree");
+  if (view === undefined)
     return invalidAnalysisView(
       "Devicetree Evidence supports summary and devicetree views.",
     );
-  assertOwnedView<
-    SummaryAnalysisView | z.output<typeof devicetreeViewRequestSchema>
-  >(view, "summary", "devicetree");
   const parsed = readReport(parent);
   if (!parsed.ok) return parsed;
   const r = parsed.value;

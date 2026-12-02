@@ -56,7 +56,7 @@ const truncated = (
 
 const limit = (
   parameter: ArtifactReaderLimitParameter,
-  size: { readonly effective: number; readonly required: number },
+  size: { readonly effective: number; readonly required?: number },
   boundary: NonNullable<RegionDecodeFailure["boundary"]>,
   unit: "bytes" | "count" = "bytes",
 ) =>
@@ -196,10 +196,7 @@ class SwfTags {
         if (this.binary.size === this.limits.binary_data_count)
           return limit(
             "artifact_limits.swf.binary_data_count",
-            {
-              effective: this.limits.binary_data_count,
-              required: this.binary.size + 1,
-            },
+            { effective: this.limits.binary_data_count },
             "capacity",
             "count",
           );
@@ -222,10 +219,7 @@ class SwfTags {
     if (!this.#symbolBytes.tryCharge(bytes.length))
       return limit(
         "artifact_limits.swf.symbol_bytes",
-        {
-          effective: this.#symbolBytes.maximum,
-          required: this.#symbolBytes.used + bytes.length,
-        },
+        { effective: this.#symbolBytes.maximum },
         "memory",
       );
     const reader = new BinaryReader(bytes, true, "swf");
@@ -284,10 +278,7 @@ const readTags = (
     if (index === limits.tag_count)
       return limit(
         "artifact_limits.swf.tag_count",
-        {
-          effective: limits.tag_count,
-          required: index + 1,
-        },
+        { effective: limits.tag_count },
         "capacity",
         "count",
       );

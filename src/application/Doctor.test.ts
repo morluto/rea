@@ -514,7 +514,8 @@ describe("doctor", () => {
     ).toEqual({
       node: `Install ${SUPPORTED_NODE_VERSION_PROSE}.`,
       host: "REA supports macOS 12+, Linux distributions with a recognized apt, dnf, or pacman package family, and the experimental Windows x64 Ghidra P0 boundary; automated Hopper setup on Linux additionally requires an x86_64 host running Ubuntu 24.04+, Fedora 41+, Nobara 44+, Arch Linux, CachyOS, or Omarchy.",
-      hopper: "Run rea setup to install Hopper, or set HOPPER_LAUNCHER_PATH.",
+      hopper:
+        "Automated Hopper setup is unavailable on this host: Upgrade to macOS 12 or newer. Configure a supported provider such as Ghidra or IDA, or set HOPPER_LAUNCHER_PATH to an existing launcher.",
     });
   });
 
@@ -1237,6 +1238,38 @@ describe("doctor Linux and Hopper discovery", () => {
       classification: "missing_dependency",
       remediation: expect.stringContaining("xauth"),
     });
+  });
+  it("does not offer Hopper setup on a Windows host", async () => {
+    const result = await runDoctor(
+      undefined,
+      host({
+        platform: "win32",
+        architecture: "x64",
+        macosVersion: () => Promise.resolve(undefined),
+        executable: () => Promise.resolve(false),
+      }),
+    );
+    const hopper = result.checks.find(({ name }) => name === "hopper");
+    expect(hopper?.ok).toBe(false);
+    expect(hopper?.classification).toBe("unsupported_host");
+    expect(hopper?.remediation).toContain("does not run on Windows");
+    expect(hopper?.remediation).toContain("set up IDA");
+    expect(hopper?.remediation).not.toContain(
+      "Run rea setup to install Hopper",
+    );
+  });
+  it("sends a supported macOS host to the Hopper installer", async () => {
+    const result = await runDoctor(
+      undefined,
+      host({
+        platform: "darwin",
+        macosVersion: () => Promise.resolve("14.0"),
+        executable: () => Promise.resolve(false),
+      }),
+    );
+    expect(
+      result.checks.find(({ name }) => name === "hopper")?.remediation,
+    ).toBe("Run rea setup to install Hopper, or set HOPPER_LAUNCHER_PATH.");
   });
   it("explains how to recover from an unsupported configured launcher", async () => {
     const path = "/custom/Hopper";

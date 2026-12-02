@@ -27,7 +27,7 @@ import {
   pageViewCoverage,
 } from "./analysisViewCoverage.js";
 import {
-  assertOwnedView,
+  ownedView,
   type AdmittedView,
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
@@ -262,18 +262,18 @@ const referencesPage = (
 /** Project a retained reference trace's summary, using nodes or top classes. */
 export const projectAndroidReferencesView = (
   parent: AnalysisViewParent,
-  admitted: AdmittedView,
+  request: AdmittedView,
 ) => {
-  if (admitted.kind !== "android-references" && admitted.kind !== "summary")
+  const admitted = ownedView<SummaryAnalysisView | ReferencesView>(
+    request,
+    "summary",
+    "android-references",
+  );
+  if (admitted === undefined)
     return invalidAnalysisView(
       "Select an android-references or summary view.",
       "kind",
     );
-  assertOwnedView<SummaryAnalysisView | ReferencesView>(
-    admitted,
-    "summary",
-    "android-references",
-  );
   const parsed = readTrace(parent);
   if (!parsed.ok) return parsed;
   // The engine digest identifies the JAR, never the APK subject.

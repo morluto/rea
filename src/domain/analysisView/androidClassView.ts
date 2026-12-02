@@ -21,7 +21,7 @@ import {
   pageViewCoverage,
 } from "./analysisViewCoverage.js";
 import {
-  assertOwnedView,
+  ownedView,
   type AdmittedView,
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
@@ -249,18 +249,18 @@ const selectMembers = (
 /** Project a retained class inspection's summary or one member page. */
 export const projectAndroidClassView = (
   parent: AnalysisViewParent,
-  admitted: AdmittedView,
+  request: AdmittedView,
 ) => {
-  if (admitted.kind !== "android-class" && admitted.kind !== "summary")
+  const admitted = ownedView<SummaryAnalysisView | ClassView>(
+    request,
+    "summary",
+    "android-class",
+  );
+  if (admitted === undefined)
     return invalidAnalysisView(
       "Select an android-class or summary view.",
       "kind",
     );
-  assertOwnedView<SummaryAnalysisView | ClassView>(
-    admitted,
-    "summary",
-    "android-class",
-  );
   const parsed = readClass(parent);
   if (!parsed.ok) return parsed;
   // The engine artifact digest is the JAR; it cannot identify the APK.
