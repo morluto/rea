@@ -312,12 +312,12 @@ const untracedInput = (path) =>
     : !isTest(path) && ERROR_CLASSIFICATION.test(path)
       ? `Error classification: ${path}`
       : !isModule(path) &&
-        !isProse(path) &&
-        !isCheckerInput(path) &&
-        !isNonModuleFixture(path) &&
-        explicitTestOwners(path).length === 0
-      ? `Input is not traced to tests: ${path}`
-      : undefined;
+          !isProse(path) &&
+          !isCheckerInput(path) &&
+          !isNonModuleFixture(path) &&
+          explicitTestOwners(path).length === 0
+        ? `Input is not traced to tests: ${path}`
+        : undefined;
 
 // Static and literal dynamic imports, mocks, and module URLs such as the
 // `new URL("./x.mts", import.meta.url)` that `importVerifierSource` loads
