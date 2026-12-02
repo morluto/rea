@@ -906,7 +906,7 @@ const JAVA_PROBE_DRIVER = String.raw`
                 leafName.equals(value) ? value : leafName,
                 List.copyOf(aliases),
                 new ProcedureFacts(false, false, null),
-                new SymbolFacts(true, false, false, "Function", "USER_DEFINED")
+                new SymbolFacts(true, false, false, "Function", "USER_DEFINED", false)
             ));
         }
         procedureInventory = List.copyOf(inventory);
@@ -978,7 +978,7 @@ const JAVA_PROBE_DRIVER = String.raw`
                     ? List.of()
                     : List.of(new ProcedureAlias(aliasLeaf, aliasQualified)),
                 new ProcedureFacts(false, false, null),
-                new SymbolFacts(true, false, false, "Function", "USER_DEFINED")
+                new SymbolFacts(true, false, false, "Function", "USER_DEFINED", false)
             );
             ProcedureNameMatch result = matchProcedureNames(entry, matcher);
             System.out.println(result.primary() + "|" + String.join(",", result.aliases()) + "|" + calls[0]);
@@ -988,7 +988,7 @@ const JAVA_PROBE_DRIVER = String.raw`
     private static void runStreamInventory() throws IOException {
         StubAddress addr1 = new StubAddress(0x1000L, false);
         StubAddress addr2 = new StubAddress(0x2000L, false);
-        SymbolFacts symFacts = new SymbolFacts(true, false, false, "Function", "USER_DEFINED");
+        SymbolFacts symFacts = new SymbolFacts(true, false, false, "Function", "USER_DEFINED", false);
         ProcedureFacts procFacts = new ProcedureFacts(false, true, addr2);
         ProcedureFacts procFactsNull = new ProcedureFacts(false, false, null);
         StringFacts strFacts = new StringFacts("utf-8", true, 12);
