@@ -269,6 +269,7 @@
 * **dotnet:** share assembly reference row identity ([#15702](https://github.com/morluto/rea/issues/15702)) ([7851c78](https://github.com/morluto/rea/commit/7851c78de1d0dd1beb5f0bc2768e7d6383c91034))
 * **dotnet:** share managed signature decode issue classification ([#15689](https://github.com/morluto/rea/issues/15689)) ([c7cb5b1](https://github.com/morluto/rea/commit/c7cb5b15058f903081aeff5338fc6765efbdde3b))
 * **dotnet:** share partial metadata failure projection ([#15723](https://github.com/morluto/rea/issues/15723)) ([3c79efe](https://github.com/morluto/rea/commit/3c79efe7197365cb477d431caf6d4f953b1b878d))
+* **dtbo:** consolidate header diagnostics ([#15774](https://github.com/morluto/rea/issues/15774)) ([a4c5180](https://github.com/morluto/rea/commit/a4c51800280b7a4f4c915422c9576107b12808e9))
 * **dwarf:** reuse file inspection evidence ([#15585](https://github.com/morluto/rea/issues/15585)) ([1497102](https://github.com/morluto/rea/commit/14971020db80a68cb21f7ee4a11a8768d4e8c776))
 * **elf:** reuse debug section location outcomes ([#15655](https://github.com/morluto/rea/issues/15655)) ([86239c7](https://github.com/morluto/rea/commit/86239c716b2b17d1163c53bc8687c6b6112c6954))
 * **elf:** share note table scanning ([#15488](https://github.com/morluto/rea/issues/15488)) ([ee3f887](https://github.com/morluto/rea/commit/ee3f8879676604f8a630f3e9d479d4e4852206e7))
