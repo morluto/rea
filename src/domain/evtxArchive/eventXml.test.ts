@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { readEvtxEventXml } from "./eventXml.js";
+import { EVTX_EVENT_XML_MAX_NODES, readEvtxEventXml } from "./eventXml.js";
 
 const utf16 = (text: string): Buffer => Buffer.from(text, "utf16le");
 const utf8 = (text: string): Buffer => Buffer.from(text, "utf8");
@@ -233,12 +233,47 @@ describe("readEvtxEventXml", () => {
 
   it("refuses a wide EventData before building its data array", () => {
     // Depth is shallow but width is unbounded: one `Data` per value would make
-    // the projected `data` array as large as the file allows.
+    // the projected `data` array as large as the file allows. The refusal
+    // carries the ceiling and the count that reached it, not just the kind.
     const entries = "<Data Name='v'>x</Data>".repeat(9_000);
     const document = `<Event><System/><EventData>${entries}</EventData></Event>`;
-    expect(readEvtxEventXml(utf8(document))).toEqual({
+    const result = readEvtxEventXml(utf8(document));
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.problem).toEqual({
+      kind: "node-limit",
+      maximum: EVTX_EVENT_XML_MAX_NODES,
+      required: expect.any(Number),
+    });
+    // The count is the first node past the ceiling, so it names the excess.
+    const problem = result.problem as { required: number };
+    expect(problem.required).toBeGreaterThan(EVTX_EVENT_XML_MAX_NODES);
+  });
+
+  it("reports a BinXML token stream as unsupported, not as damaged UTF-8", () => {
+    // An ordinary Windows record's payload starts with the fragment-header and
+    // template-instance tokens, not a `<`. Random binary tokens need not be
+    // valid UTF-8, but the payload is unsupported here rather than corrupt.
+    const tokens = Buffer.from([
+      0x0f, 0x01, 0x01, 0x00, 0x0c, 0x01, 0x00, 0x00, 0xff, 0xfe, 0xc0,
+    ]);
+    expect(readEvtxEventXml(tokens)).toEqual({
       ok: false,
-      problem: "node-limit",
+      problem: "binary-xml",
+    });
+  });
+
+  it("reports a record that keeps its BinXML token bytes as unsupported", () => {
+    // Some producers prepend the chunk's own `ElfChnk` signature to the token
+    // stream. Those bytes can decode as text, so detection must not rely on
+    // the decoding step failing.
+    const tokens = Buffer.concat([
+      Buffer.from("ElfChnk\u0000", "latin1"),
+      Buffer.from([0x0f, 0x01, 0x02, 0x00]),
+    ]);
+    expect(readEvtxEventXml(tokens)).toEqual({
+      ok: false,
+      problem: "binary-xml",
     });
   });
 

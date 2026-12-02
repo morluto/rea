@@ -340,6 +340,19 @@ const xmlRecord = (recordId: number, eventId: number): Buffer => {
   return bytes;
 };
 
+/** A record whose payload is the given serialized XML text, for limit cases. */
+const xmlRecordText = (recordId: number, xml: string): Buffer => {
+  const payload = Buffer.from(xml, "utf8");
+  const bytes = Buffer.alloc(24 + payload.length + 4);
+  bytes.writeUInt32LE(0x00002a2a, 0);
+  bytes.writeUInt32LE(bytes.length, 4);
+  bytes.writeBigUInt64LE(BigInt(recordId), 8);
+  bytes.writeBigUInt64LE(0n, 16);
+  payload.copy(bytes, 24);
+  bytes.writeUInt32LE(bytes.length, bytes.length - 4);
+  return bytes;
+};
+
 describe("parseEvtxArchive record XML", () => {
   it("attaches each record's own XML fields and leaves filler payloads reported", () => {
     const archive = parsed(evtx([chunk(0, [xmlRecord(1, 4624), record(2)])]));
@@ -350,7 +363,9 @@ describe("parseEvtxArchive record XML", () => {
     expect(archive.events[0]?.channel).toBe("Security");
     expect(archive.events[0]?.data).toEqual([{ name: "User", value: "alice" }]);
     expect(archive.events[0]?.xml_problem).toBeNull();
-    expect(archive.events[1]?.xml_problem).toBe("empty");
+    // A zeroed filler payload is a token run, not text, so it is unsupported
+    // rather than an empty document.
+    expect(archive.events[1]?.xml_problem).toBe("binary-xml");
     expect(archive.summary.events_without_xml).toBe(1);
     // Header facts and coverage stay independent of whether XML decoded.
     expect(archive.events.map((event) => event.event_record_id)).toEqual([
@@ -364,7 +379,32 @@ describe("parseEvtxArchive record XML", () => {
   it("reports every listed record's XML as decoded when all documents parse", () => {
     const archive = parsed(evtx([chunk(0, [xmlRecord(1, 1)])]));
     expect(archive.source_coverage.event_xml).toBe("decoded");
+    expect(archive.source_coverage.xml_projection_limit).toBe("not-reached");
     expect(archive.summary.events_without_xml).toBe(0);
+  });
+
+  it("carries the node ceiling and count when a record's XML exceeds it", () => {
+    // A wide EventData reaches the projection ceiling before its `data` array
+    // is built; the event names the limit and the count rather than just the kind.
+    // 4,500 `Data` entries are 9,000 nodes, past the 8,192 ceiling, and still
+    // fit the chunk's 64 KiB.
+    const huge = `<Event><System/><EventData>${"<Data>x</Data>".repeat(4_500)}</EventData></Event>`;
+    const archive = parsed(
+      evtx([chunk(0, [xmlRecord(1, 1), xmlRecordText(2, huge)])]),
+    );
+    const refused = archive.events[1];
+    expect(refused?.xml_problem).toBe("node-limit");
+    expect(refused?.xml_node_limit).toMatchObject({
+      maximum: 8_192,
+      required: expect.any(Number),
+    });
+    expect(archive.source_coverage.event_xml).toBe("partial");
+    // The mixed report also distinguishes a token-stream refusal: the first
+    // record decodes and the second reaches the ceiling, so every undecoded
+    // record here is the ceiling.
+    expect(archive.source_coverage.xml_projection_limit).toBe(
+      "refused-every-undecoded-record",
+    );
   });
 });
 

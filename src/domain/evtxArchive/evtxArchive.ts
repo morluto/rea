@@ -99,6 +99,7 @@ export const evtxEventSchema = z.strictObject({
   xml_problem: z
     .enum([
       "not-utf8",
+      "binary-xml",
       "empty",
       "not-well-formed",
       "element-depth-limit",
@@ -110,6 +111,18 @@ export const evtxEventSchema = z.strictObject({
     ])
     // Reports saved before the reader decoded XML carried neither this field nor
     // the XML facts above; absent is unknown, not a decoded document.
+    .nullable()
+    .optional(),
+  /**
+   * The node ceiling and the count that reached it, when `xml_problem` is
+   * `node-limit`. The ceiling is a fixed resource policy, so it names no
+   * control that would raise it; it is the measured limit that stopped the read.
+   */
+  xml_node_limit: z
+    .strictObject({
+      maximum: z.int().positive(),
+      required: z.int().positive(),
+    })
     .nullable()
     .optional(),
 });
@@ -203,6 +216,17 @@ export const evtxArchiveSchema = z.strictObject({
     templates: z.literal("not-resolved"),
     record_checksums: z.literal("not-verified"),
     network: z.literal("not-contacted"),
+    /**
+     * Whether the node projection ceiling refused any listed record, so a
+     * partial `event_xml` names the ceiling as its cause. It reports the fixed
+     * policy, which no setting raises; the per-record `xml_node_limit` carries
+     * the ceiling and the count that reached it.
+     */
+    xml_projection_limit: z.enum([
+      "not-reached",
+      "refused-some-records",
+      "refused-every-undecoded-record",
+    ]),
   }),
   limitations: z.array(z.string()),
 });

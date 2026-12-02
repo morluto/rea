@@ -813,7 +813,11 @@ numbers, record-header timestamps and declared record sizes are reported in file
 order, and each chunk reports whether its header checksum matched. Each listed
 record's embedded event XML is read for channel, provider, event ID, level,
 `EventData` values and the other `System` fields; a record whose document is
-undecodable keeps its header facts and reports why in `xml_problem`. Typed
+undecodable keeps its header facts and reports why in `xml_problem`. An
+ordinary Windows record's BinXML token stream reports `xml_problem:
+"binary-xml"` (unsupported, not a text-encoding fault), and a document past the
+8,192-node projection ceiling reports `xml_problem: "node-limit"` with the
+ceiling and measured count in `xml_node_limit`. Typed
 payload values, `UserData` contents and event templates are not resolved.
 Truncated records, undecodable chunks and disagreeing chunk numbers remain
 diagnostics instead of ending the inventory silently. Each call lists up to

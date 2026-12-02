@@ -1,6 +1,7 @@
 import type { Element } from "@xmldom/xmldom";
 import {
   declaredDocumentType,
+  opensLikeXml,
   parseXmlDocumentWithinNodeLimit,
   xmlChildElements,
   xmlChildrenNamed,
@@ -49,13 +50,26 @@ export interface EvtxEventXml {
   }[];
 }
 
-/** Why a record's embedded XML was not decoded, reported per record. */
+/**
+ * Why a record's embedded XML was not decoded, reported per record.
+ *
+ * `binary-xml` is distinct from `not-utf8`: an ordinary Windows record carries
+ * a BinXML token stream, which is neither text nor malformed UTF-8, so its
+ * document is unsupported rather than damaged. `node-limit` is the projected
+ * node ceiling that stopped the read; it carries the ceiling and the measured
+ * count so the caller learns the effective limit that refused the record.
+ */
 export type EvtxEventXmlProblem =
   | "not-utf8"
+  | "binary-xml"
   | "empty"
   | "not-well-formed"
   | "element-depth-limit"
-  | "node-limit"
+  | {
+      readonly kind: "node-limit";
+      readonly maximum: number;
+      readonly required: number;
+    }
   | "doctype-refused"
   | "missing-event-element"
   | "missing-system-element"
@@ -64,6 +78,23 @@ export type EvtxEventXmlProblem =
 export type EvtxEventXmlResult =
   | { readonly ok: true; readonly value: EvtxEventXml }
   | { readonly ok: false; readonly problem: EvtxEventXmlProblem };
+
+/** The BinXML chunk signatures: `ElfChnk` at 0, `ElfCrsr`/`ElfSoF`/`ElfSl` after the chunk. */
+const BINXML_SIGNATURES = ["ElfChnk", "ElfCrsr", "ElfSoF\u0000", "ElfSl\u0000"];
+
+/**
+ * Whether a record's payload is a BinXML token stream rather than serialized
+ * XML. A Windows record's payload begins with the `0x0f 0x01 0x01 0x00` token
+ * set (fragment header, template instance, substitution array); some producers
+ * prepend the record's own chunk signature. The check runs on the raw bytes
+ * before decoding, because a token stream can decode as text under a lenient
+ * encoding and then fail the XML syntax check as if it were damaged.
+ */
+const opensLikeBinaryXml = (bytes: Buffer): boolean => {
+  if (bytes.length >= 4 && bytes[0] === 0x0f && bytes[1] === 0x01) return true;
+  const opening = bytes.toString("latin1", 0, 8);
+  return BINXML_SIGNATURES.some((signature) => opening.startsWith(signature));
+};
 
 /**
  * EVTX stores each record's XML as UTF-16LE without a BOM, but records
@@ -175,8 +206,12 @@ export const EVTX_EVENT_XML_MAX_NODES = 8_192;
  */
 export const readEvtxEventXml = (bytes: Buffer): EvtxEventXmlResult => {
   if (bytes.length === 0) return { ok: false, problem: "empty" };
+  if (opensLikeBinaryXml(bytes)) return { ok: false, problem: "binary-xml" };
   const source = decodeText(bytes);
   if (source === null) return { ok: false, problem: "not-utf8" };
+  // A payload that decodes but does not open like XML is a token stream whose
+  // bytes happened to be valid text, not a damaged document.
+  if (!opensLikeXml(source)) return { ok: false, problem: "binary-xml" };
   if (!isText(source)) return { ok: false, problem: "empty" };
   const body = stripBoundaryPadding(source);
   if (body.length === 0) return { ok: false, problem: "empty" };
@@ -193,16 +228,25 @@ export const readEvtxEventXml = (bytes: Buffer): EvtxEventXmlResult => {
       return { ok: false, problem: "doctype-refused" };
   } else {
     const failure = parsed.error;
+    if (failure.kind === "node-limit")
+      return {
+        ok: false,
+        problem: {
+          kind: "node-limit",
+          maximum: failure.maximum,
+          // The parse stops at the first node past the ceiling, so this is the
+          // lowest count the document is known to hold.
+          required: failure.required,
+        },
+      };
     return {
       ok: false,
       problem:
-        failure.kind === "node-limit"
-          ? "node-limit"
-          : failure.kind === "unsupported"
-            ? "doctype-refused"
-            : failure.kind === "limit"
-              ? "element-depth-limit"
-              : "not-well-formed",
+        failure.kind === "unsupported"
+          ? "doctype-refused"
+          : failure.kind === "limit"
+            ? "element-depth-limit"
+            : "not-well-formed",
     };
   }
   const document = parsed.value;

@@ -34,6 +34,8 @@ interface DecodeState {
   readonly maxRecords: number;
   /** Records walked so far across the whole file, listed or not. */
   records: number;
+  /** Listed records whose embedded XML reached the node projection ceiling. */
+  nodeLimitRefused: number;
   diagnosticsSuppressed: boolean;
 }
 
@@ -121,6 +123,8 @@ interface ChunkInventory {
   readonly damaged: boolean;
   /** Listed events in this chunk whose embedded XML could not be decoded. */
   readonly withoutXml: number;
+  /** Listed events in this chunk whose XML reached the node projection ceiling. */
+  readonly nodeLimitRefused: number;
 }
 
 /**
@@ -142,6 +146,7 @@ const readChunk = (
   let events = 0;
   let damaged = false;
   let withoutXml = 0;
+  let nodeLimitRefused = 0;
   const startOrdinal = state.records;
   let lastCursor = 0;
   // 0x30 is the chunk's free-space offset: bytes from there to the end are
@@ -241,6 +246,9 @@ const readChunk = (
           : readEvtxEventXml(chunk.subarray(xmlStart, xmlEnd));
       if (!xml.ok) withoutXml += 1;
       const fields = xml.ok ? xml.value : EMPTY_XML;
+      const problem = xml.ok ? null : xml.problem;
+      if (problem !== null && typeof problem === "object")
+        nodeLimitRefused += 1;
       state.events.push({
         event_id: digest(
           "evtx_event",
@@ -275,7 +283,14 @@ const readChunk = (
         user_id: fields.user_id,
         user_data_element: fields.user_data_element,
         data: [...fields.data],
-        xml_problem: xml.ok ? null : xml.problem,
+        xml_problem:
+          problem !== null && typeof problem === "object"
+            ? problem.kind
+            : problem,
+        xml_node_limit:
+          problem !== null && typeof problem === "object"
+            ? { maximum: problem.maximum, required: problem.required }
+            : null,
       });
     }
     // The endpoints describe the first and last RECORD, not the first and last
@@ -304,6 +319,7 @@ const readChunk = (
     checksum: chunkChecksumMatches(chunk, reading) ? "matched" : "mismatched",
     damaged,
     withoutXml,
+    nodeLimitRefused,
   };
 };
 
@@ -333,6 +349,7 @@ const EMPTY_XML = {
 const coverage = (
   complete: boolean,
   withoutXml: number,
+  nodeLimitRefused: number,
   hasPayloadValues: boolean,
 ): EvtxArchive["source_coverage"] => ({
   scope: "record-headers",
@@ -342,6 +359,12 @@ const coverage = (
   templates: "not-resolved",
   record_checksums: "not-verified",
   network: "not-contacted",
+  xml_projection_limit:
+    nodeLimitRefused === 0
+      ? "not-reached"
+      : nodeLimitRefused === withoutXml
+        ? "refused-every-undecoded-record"
+        : "refused-some-records",
 });
 
 const LIMITATIONS = [
@@ -386,7 +409,7 @@ const emptyArchive = (
     events_without_xml: 0,
     diagnostics: state.diagnostics.length,
   },
-  source_coverage: coverage(false, 0, false),
+  source_coverage: coverage(false, 0, 0, false),
   limitations: LIMITATIONS,
 });
 
@@ -408,6 +431,7 @@ export const parseEvtxArchive = (
     offset: options.offset,
     maxRecords: options.maxRecords,
     records: 0,
+    nodeLimitRefused: 0,
     diagnosticsSuppressed: false,
   };
   if (!hasEvtxHeader(bytes)) {
@@ -483,6 +507,7 @@ export const parseEvtxArchive = (
     );
   const chunks: EvtxArchive["chunks"] = [];
   let withoutXml = 0;
+  let nodeLimitRefused = 0;
   for (let index = 0; index < chunkCount; index += 1) {
     if (unusedSlots.has(index)) continue;
     const chunk = slot(index);
@@ -502,6 +527,7 @@ export const parseEvtxArchive = (
     const statedLastRecordId = readRecordId(reader(chunk), 0x20);
     const inventory = readChunk(chunk, index, index, state);
     withoutXml += inventory.withoutXml;
+    nodeLimitRefused += inventory.nodeLimitRefused;
     if (
       inventory.first_event_record_id !== null &&
       statedFirstRecordId !== inventory.first_event_record_id
@@ -602,6 +628,7 @@ export const parseEvtxArchive = (
     source_coverage: coverage(
       complete,
       withoutXml,
+      nodeLimitRefused,
       state.events.some((event) =>
         event.data?.some((entry) => entry.value !== null),
       ),

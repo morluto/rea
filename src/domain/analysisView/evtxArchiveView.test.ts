@@ -46,6 +46,7 @@ const savedReport = () => ({
     templates: "not-resolved" as const,
     record_checksums: "not-verified" as const,
     network: "not-contacted" as const,
+    xml_projection_limit: "not-reached" as const,
   },
   limitations: [],
 });
