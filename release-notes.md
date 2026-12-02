@@ -393,6 +393,7 @@
 * **hopper:** wait for the bridge to accept before queueing a reconnect ([#15398](https://github.com/morluto/rea/issues/15398)) ([313365b](https://github.com/morluto/rea/commit/313365bdfbcfdc95426560f4164b5ae0f4356509))
 * **interface-builder:** share app bundle fixture setup ([#15695](https://github.com/morluto/rea/issues/15695)) ([691e089](https://github.com/morluto/rea/commit/691e089197f4bb91f0c47cd09e45caf0237237ab))
 * **jadx:** share java home fixtures ([#15671](https://github.com/morluto/rea/issues/15671)) ([8626c4f](https://github.com/morluto/rea/commit/8626c4f1ac6d4dc64f14ff67f5fb492a4bd5ac91))
+* **javascript:** fix the deadline phase in the oversized bundle test ([#15703](https://github.com/morluto/rea/issues/15703)) ([941af21](https://github.com/morluto/rea/commit/941af21c7330743a21526a83f720690ec1fe83e9))
 * **javascript:** prove receiver ownership by source location ([#15227](https://github.com/morluto/rea/issues/15227)) ([e9a6324](https://github.com/morluto/rea/commit/e9a6324a1cfa403f8138ab32fe9f1f5c3fe1cc01))
 * **javascript:** share version comparison fixture nodes ([#15679](https://github.com/morluto/rea/issues/15679)) ([00b4f99](https://github.com/morluto/rea/commit/00b4f99a6624315057054cb438d992c0c310332f))
 * **javascript:** share worker source fixtures ([#15606](https://github.com/morluto/rea/issues/15606)) ([90c07a9](https://github.com/morluto/rea/commit/90c07a92d72377ea726f37164b3c7c53c216f95a))
