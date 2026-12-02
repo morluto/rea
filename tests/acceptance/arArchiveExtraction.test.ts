@@ -225,3 +225,47 @@ cliTest(
     );
   },
 );
+
+cliTest.for([
+  { label: "classic COFF", longNames: true, ecIndex: false },
+  { label: "Arm64EC without long names", longNames: false, ecIndex: true },
+  { label: "Arm64EC with long names", longNames: true, ecIndex: true },
+])(
+  "inventories ordinary members after $label linker metadata",
+  async ({ longNames, ecIndex }, { cli }) => {
+    const root = await createTestTempDirectory("rea-coff-ar-");
+    const source = join(root, "import.lib");
+    const first = longNames ? "very-long-object-name.obj" : "first.obj";
+    await writeFile(
+      source,
+      Buffer.concat([
+        AR_MAGIC,
+        arMember("/", "first-linker"),
+        arMember("/", "second-linker"),
+        ...(longNames ? [arMember("//", first + "\0")] : []),
+        ...(ecIndex ? [arMember("/<ECSYMBOLS>/", "ec-index")] : []),
+        arMember(longNames ? "/0" : first + "/", "first"),
+        arMember("next.obj/", "next"),
+      ]),
+    );
+
+    const inspected = await cli.run({
+      arguments: ["inspect-artifact", source, "--json"],
+    });
+    expect(inspected.exitCode, inspected.stdout + inspected.stderr).toBe(0);
+    const inspection = artifactInspectionResultSchema.parse(
+      parseEvidence(inspected.json).normalized_result,
+    );
+    const inventory = artifactInventoryResultSchema.parse(
+      inspection.substeps[0]?.evidence.normalized_result,
+    );
+    expect(inventory.coverage.status).toBe("complete");
+    expect(
+      inventory.occurrences.map(({ logical_path }) => logical_path),
+    ).toEqual([".", first, "next.obj"].sort());
+    expect(inventory.occurrences[0]?.format_metadata).toMatchObject({
+      kind: "ar",
+      symbol_tables: ecIndex ? 3 : 2,
+    });
+  },
+);

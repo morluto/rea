@@ -15,9 +15,10 @@ absolute object path, such as `C:\build\Release\decode.obj`, the member is
 listed under its last component (`decode.obj`), as `llvm-ar x` writes it, and
 `source_path` keeps the recorded name. Members whose last components match
 share one logical path, so extracting them together is refused as a path
-collision; select one occurrence at a time. Symbol tables, including
-both Microsoft linker members, are counted separately. For GNU thin
-archives, the original path and recorded size appear as declaration metadata.
+collision; select one occurrence at a time. Symbol tables are counted
+separately, including both Microsoft linker members and the optional Arm64EC
+symbol index. For GNU thin archives, the original path and recorded size
+appear as declaration metadata.
 REA does not open referenced files. Flattened GNU thin archives also retain
 the nested member offset in `nested_member_offset`, without opening the nested
 archive.
