@@ -61,6 +61,29 @@ it.each(
       input: { count: 2, index: 0 },
     },
     {
+      operation: "list_jeb_code_items",
+      tool: "list_code_items",
+      argv: [
+        "list-jeb-code-items",
+        "sample.dex",
+        "method",
+        "--filter",
+        "*value*",
+        "--index",
+        "3",
+        "--count",
+        "1",
+        "--json",
+      ],
+      input: {
+        unit_path: "sample.dex",
+        item_kind: "method",
+        filter: "*value*",
+        index: 3,
+        count: 1,
+      },
+    },
+    {
       operation: "decompile_jeb_item",
       tool: "decompile_code_item",
       input: {
@@ -102,11 +125,14 @@ it.each(
         recovery_tool: "get_client_information",
       },
     };
+    const codeItems = { success: true, results: ["LSample;->value()I"] };
+    const response = (name: string) =>
+      name === "list_code_items" ? codeItems : jebPrimaryResponses[name]!;
     const fixture = await startJebMcpFixture((name) =>
       (stage === "metadata-refusal" && name === "get_client_information") ||
       (stage === "primary-refusal" && name === tool)
         ? refusal
-        : jebPrimaryResponses[name]!,
+        : response(name),
     );
     const processes = createTestProcessRegistry();
     const cli = createTestCli(processes);
@@ -120,7 +146,15 @@ it.each(
       if (stage === "success") {
         expect(result.exitCode).toBe(0);
         expect(output.operation).toBe(operation);
-        expect(output.raw_result).toEqual(jebPrimaryResponses[tool]);
+        expect(output.raw_result).toEqual(response(tool));
+        if (tool === "list_code_items")
+          expect(output.normalized_result).toMatchObject({
+            unit_path: "sample.dex",
+            item_kind: "method",
+            item_addresses: codeItems.results,
+            next_index: 4,
+            end_of_results: false,
+          });
       } else {
         expect(result.exitCode).toBe(1);
         expect(output).toMatchObject({
@@ -142,7 +176,7 @@ it.each(
           expect(output.details.diagnostics).not.toHaveProperty("input");
           expect(output.details.partial_observation).toMatchObject({
             operation,
-            raw_result: jebPrimaryResponses[tool],
+            raw_result: response(tool),
           });
         }
       }
