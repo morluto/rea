@@ -430,6 +430,7 @@
 * **artifacts:** expect resource_constraint for the ZIP zstd window ceiling ([#15696](https://github.com/morluto/rea/issues/15696)) ([51b91c8](https://github.com/morluto/rea/commit/51b91c873d392f288aa4f98d2db4f19628c2a8bb))
 * **artifacts:** share PackageInfo XAR fixture setup ([#15808](https://github.com/morluto/rea/issues/15808)) ([68d26d5](https://github.com/morluto/rea/commit/68d26d5f4f7b054f61af67078835bdb4efa9b857))
 * **artifacts:** share reader contents fixture ([#15466](https://github.com/morluto/rea/issues/15466)) ([48f7362](https://github.com/morluto/rea/commit/48f7362628cf0c1c46b330add538b030a87172ac))
+* **artifacts:** share UnityFS decoder cancellation setup ([#15812](https://github.com/morluto/rea/issues/15812)) ([da6199e](https://github.com/morluto/rea/commit/da6199ed903506961441e44acefd5612ec36ea71))
 * **asar:** verify cleanup on the original file handle ([#15155](https://github.com/morluto/rea/issues/15155)) ([4ccc685](https://github.com/morluto/rea/commit/4ccc685dd5ed028bc625fdd8760539ce5a492d8d))
 * assert exact refusal, path and classification facts in six audit sites ([#15406](https://github.com/morluto/rea/issues/15406)) ([aa09b21](https://github.com/morluto/rea/commit/aa09b21a6e6380ec5209be7eef1692026ee9dc01))
 * assert exact refusal, path and classification facts in six low-priority audit sites ([aa09b21](https://github.com/morluto/rea/commit/aa09b21a6e6380ec5209be7eef1692026ee9dc01))
