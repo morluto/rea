@@ -1,8 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { draftOf, statePath } from "./appTaskDraft.fixture.js";
+import { draftOf, passing, statePath } from "./appTaskDraft.fixture.js";
 import { textView } from "./stateFormats.js";
-import { evaluateTaskChecks } from "./appTaskChecks.js";
 
 const FILE = "Documents/trip.txt";
 
@@ -25,6 +24,9 @@ const drafted = (before: string, after: string) => {
   return file;
 };
 
+const passingLines = (file: ReturnType<typeof drafted>, text: string) =>
+  passing(FILE, textView(text), file.suggested, "text");
+
 describe("draftTaskFiles for lines holding values the app generates", () => {
   it("checks a reference number in ordinary text", () => {
     const line = "Reference: ABC_123456";
@@ -32,24 +34,9 @@ describe("draftTaskFiles for lines holding values the app generates", () => {
     expect(file.suggested).toEqual([
       { kind: "lines_present", file: FILE, lines: [line] },
     ]);
-    const checks = file.suggested.map((check, index) => ({
-      ...check,
-      id: `c${index}`,
-    }));
-    expect(
-      evaluateTaskChecks(
-        checks,
-        new Map([
-          [
-            FILE,
-            {
-              format: "text",
-              view: textView("# Instructions\nReference: WRONG"),
-            },
-          ],
-        ]),
-      ).map(({ passed }) => passed),
-    ).toEqual([false]);
+    expect(passingLines(file, "# Instructions\nReference: WRONG")).toEqual([
+      false,
+    ]);
   });
   it("keeps an unquoted assignment in ordinary prose exact", () => {
     const line = "Set created=2025550123 and save";
@@ -57,21 +44,8 @@ describe("draftTaskFiles for lines holding values the app generates", () => {
     expect(file.suggested).toEqual([
       { kind: "lines_present", file: FILE, lines: [line] },
     ]);
-    const checks = file.suggested.map((check, index) => ({
-      ...check,
-      id: `c${index}`,
-    }));
-    const wrong = new Map([
-      [
-        FILE,
-        {
-          format: "text" as const,
-          view: textView("# Instructions\nSet created=WRONG and save"),
-        },
-      ],
-    ]);
     expect(
-      evaluateTaskChecks(checks, wrong).map(({ passed }) => passed),
+      passingLines(file, "# Instructions\nSet created=WRONG and save"),
     ).toEqual([false]);
   });
   it("keeps assignment-like text quoted in a translation", () => {
@@ -88,22 +62,9 @@ describe("draftTaskFiles for lines holding values the app generates", () => {
     expect(file.suggested).toEqual([
       { kind: "lines_present", file: FILE, lines: [line] },
     ]);
-    const checks = file.suggested.map((check, index) => ({
-      ...check,
-      id: `c${index}`,
-    }));
-    const wrong = new Map([
-      [
-        FILE,
-        {
-          format: "text" as const,
-          view: textView('msgid "Enter"\nmsgstr "Enter WRONG"'),
-        },
-      ],
+    expect(passingLines(file, 'msgid "Enter"\nmsgstr "Enter WRONG"')).toEqual([
+      false,
     ]);
-    expect(
-      evaluateTaskChecks(checks, wrong).map(({ passed }) => passed),
-    ).toEqual([false]);
   });
 
   it("keeps an escaped quote inside ordinary text", () => {
@@ -123,17 +84,9 @@ describe("draftTaskFiles for XML text views", () => {
     const before = `${opening}</map>`;
     const after = `${opening}${node("1793955250671")}\n</map>`;
     const file = drafted(before, after);
-    const results = evaluateTaskChecks(
-      file.suggested.map((check, index) => ({ ...check, id: `c${index}` })),
-      new Map([
-        [
-          FILE,
-          {
-            format: "text" as const,
-            view: textView(`${opening}${node("1793955259999")}\n</map>`),
-          },
-        ],
-      ]),
+    const results = passingLines(
+      file,
+      `${opening}${node("1793955259999")}\n</map>`,
     );
     expect(file.suggested).toEqual([
       expect.objectContaining({
@@ -141,7 +94,7 @@ describe("draftTaskFiles for XML text views", () => {
         contains: '<node TEXT="C:\\work\\" CREATED="',
       }),
     ]);
-    expect(results.map(({ passed }) => passed)).toEqual([true]);
+    expect(results).toEqual([true]);
   });
 
   it("keeps quoted CDATA as an exact requested line", () => {
@@ -153,19 +106,8 @@ describe("draftTaskFiles for XML text views", () => {
       { kind: "lines_present", file: FILE, lines: [line] },
     ]);
     const altered = line.replace("2025550123", "WRONG");
-    const results = evaluateTaskChecks(
-      file.suggested.map((check, index) => ({ ...check, id: `c${index}` })),
-      new Map([
-        [
-          FILE,
-          {
-            format: "text" as const,
-            view: textView(`${opening}${altered}\n</map>`),
-          },
-        ],
-      ]),
-    );
-    expect(results.map(({ passed }) => passed)).toEqual([false]);
+    const results = passingLines(file, `${opening}${altered}\n</map>`);
+    expect(results).toEqual([false]);
   });
 
   it("keeps requested text inside a multiline XML attribute exact", () => {
@@ -183,21 +125,11 @@ describe("draftTaskFiles for XML text views", () => {
         }),
       ]),
     );
-    const result = evaluateTaskChecks(
-      file.suggested.map((check, index) => ({ ...check, id: `c${index}` })),
-      new Map([
-        [
-          FILE,
-          {
-            format: "text" as const,
-            view: textView(
-              `${opening}<node TEXT="Set\n${text.replace("2025550123", "WRONG")}\n</map>`,
-            ),
-          },
-        ],
-      ]),
+    const result = passingLines(
+      file,
+      `${opening}<node TEXT="Set\n${text.replace("2025550123", "WRONG")}\n</map>`,
     );
-    expect(result.some(({ passed }) => !passed)).toBe(true);
+    expect(result.some((passed) => !passed)).toBe(true);
   });
 
   it("recognizes an attribute on a later line of an XML tag", () => {
@@ -251,19 +183,8 @@ describe("draftTaskFiles for markup boundaries and incomplete XML", () => {
         }),
       ]),
     );
-    const results = evaluateTaskChecks(
-      file.suggested.map((check, index) => ({ ...check, id: `c${index}` })),
-      new Map([
-        [
-          FILE,
-          {
-            format: "text" as const,
-            view: textView(`${opening}<!--\n${node}\n-->\n</map>`),
-          },
-        ],
-      ]),
-    );
-    expect(results.some(({ passed }) => !passed)).toBe(true);
+    const results = passingLines(file, `${opening}<!--\n${node}\n-->\n</map>`);
+    expect(results.some((passed) => !passed)).toBe(true);
   });
 
   it("does not guess attribute boundaries when the XML syntax reader cannot finish", () => {
@@ -303,19 +224,8 @@ describe("draftTaskFiles for added lines", () => {
     expect(file.suggested).toEqual([
       { kind: "lines_present", file: FILE, lines: [line] },
     ]);
-    const results = evaluateTaskChecks(
-      file.suggested.map((check, index) => ({ ...check, id: `c${index}` })),
-      new Map([
-        [
-          FILE,
-          {
-            format: "text" as const,
-            view: textView("# Notes\nTracking id: WRONG"),
-          },
-        ],
-      ]),
-    );
-    expect(results.map(({ passed }) => passed)).toEqual([false]);
+    const results = passingLines(file, "# Notes\nTracking id: WRONG");
+    expect(results).toEqual([false]);
   });
 
   it("retains parsed attribute positions before a malformed closing tag", () => {

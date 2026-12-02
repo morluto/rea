@@ -60,14 +60,20 @@ const inflateBounded = promisify(inflate);
 
 const hex = (value: number): string => `0x${value.toString(16)}`;
 
-const dataDigest = (
+const projectVariableData = (
   image: Buffer,
-  offset: number,
-  length: number,
+  {
+    dataOffset,
+    dataLength,
+  }: { readonly dataOffset: number; readonly dataLength: number },
   checkpoint: () => void,
-): string => {
+) => {
   checkpoint();
-  return sha256Hex(image.subarray(offset, offset + length));
+  return {
+    data_offset: dataOffset,
+    data_length: dataLength,
+    data_sha256: sha256Hex(image.subarray(dataOffset, dataOffset + dataLength)),
+  };
 };
 
 const mapAmiNvramStores = (
@@ -87,14 +93,7 @@ const mapAmiNvramStores = (
       guid: variable.guid,
       depth: variable.depth,
       parent_offset: variable.parentOffset,
-      data_offset: variable.dataOffset,
-      data_length: variable.dataLength,
-      data_sha256: dataDigest(
-        image,
-        variable.dataOffset,
-        variable.dataLength,
-        checkpoint,
-      ),
+      ...projectVariableData(image, variable, checkpoint),
     })),
     trailing_padding: store.trailingPadding,
   }));
@@ -118,14 +117,7 @@ const mapEdk2NvramStores = (
       state_raw: variable.stateRaw,
       attributes: variable.attributes,
       vendor_guid: variable.vendorGuid,
-      data_offset: variable.dataOffset,
-      data_length: variable.dataLength,
-      data_sha256: dataDigest(
-        image,
-        variable.dataOffset,
-        variable.dataLength,
-        checkpoint,
-      ),
+      ...projectVariableData(image, variable, checkpoint),
     })),
   }));
 
@@ -153,11 +145,6 @@ const nvramLimitations = (
   }
   return limitations;
 };
-
-const targetInputError = (message: string): AnalysisInputError =>
-  new AnalysisInputError("extract_uefi_firmware", { cause: undefined }, [
-    { path: ["target"], reason: "invalid_value", message },
-  ]);
 
 type ExtractInput = Extract<
   UefiRequest,
@@ -234,8 +221,16 @@ const selectTarget = (
     );
   }
   if (selected.length > 1) {
-    throw targetInputError(
-      `The ${target.kind} offset ${hex(target.offset)} appears in multiple streams. Select one with source_stream: ${selected.map(({ source_stream }) => JSON.stringify(source_stream)).join(", ")}.`,
+    const message = `The ${target.kind} offset ${hex(target.offset)} appears in multiple streams. Select one with source_stream: ${selected.map(({ source_stream }) => JSON.stringify(source_stream)).join(", ")}.`;
+    throw new AnalysisInputError(
+      "extract_uefi_firmware",
+      {
+        userMessage: message,
+        remediationAction:
+          "Retry with target.source_stream set to one of the listed streams.",
+        conformsToInputContract: true,
+      },
+      [{ path: ["target"], reason: "invalid_value", message }],
     );
   }
   return record;

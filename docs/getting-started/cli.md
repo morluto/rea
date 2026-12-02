@@ -1085,6 +1085,9 @@ for its matching target; an MCP provider may still start before returning a
 cached result. `close_binary` accepts `snapshot_path` and optional
 `overwrite: true` to save before releasing provider resources. A failed save
 leaves the session open so the caller can resolve the output failure.
+Snapshot and Evidence bundle writes never replace the open target, even with
+`overwrite: true`: `close_binary`, `reset_investigation` and
+`export_evidence_bundle` refuse that destination and ask for another one.
 
 When a validated snapshot does not match the selected binding, the error's
 `details.binding_mismatch` reports confirmed target identities, provider
@@ -1838,7 +1841,8 @@ Selected own JSON members, including `__proto__`, remain ordinary output data.
 Array selectors retain an array result: `rows[0].name` selects the first row,
 and `rows[-1].name` selects the last. A slice excludes its end index;
 `rows[1,]` selects from the second row onward, `rows[,2]` selects the first two,
-and `rows[]` selects every row. An index outside the array selects no rows.
+and `rows[]` selects every row. `[index]` requires a finite integer. An index
+outside the array selects no rows.
 
 Sibling array slices that select different fields are combined by original row
 index and emitted in source order, regardless of selector order. Selecting a

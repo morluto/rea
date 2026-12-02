@@ -1,3 +1,5 @@
+import { expectInvalidInspectionInputs } from "../../../tests/support/expectInvalidInspectionInputs.js";
+import { lateCancellationEvidence } from "../../../tests/support/lateCancellationEvidence.js";
 import { expect, it } from "vitest";
 
 import { OciImageLayoutService } from "./OciImageLayoutService.js";
@@ -7,11 +9,7 @@ import {
 } from "../../domain/oci/imageLayout.js";
 import { createOciImageLayoutEvidence } from "../../domain/oci/imageLayoutEvidence.js";
 import { err, ok } from "../../domain/result.js";
-import {
-  AnalysisCancelledError,
-  AnalysisInputError,
-  AnalysisOutputError,
-} from "../../domain/analysisErrorCore.js";
+import { AnalysisOutputError } from "../../domain/analysisErrorCore.js";
 
 const identity = {
   id: "fixture-oci-image-layout",
@@ -51,64 +49,28 @@ const report: OciImageLayout = {
   ],
 };
 
-it("rejects a relative path and extra arguments before reading", async () => {
-  let calls = 0;
-  const service = new OciImageLayoutService({
-    close: async () => {},
-    identity,
-    inspect: () => {
-      calls += 1;
-      return Promise.resolve(ok(report));
-    },
-  });
-  const relative = await service.inspect({ path: "busybox.oci" });
-  const extra = await service.inspect({
-    path: report.artifact.path,
-    extra: true,
-  });
-  const nul = await service.inspect({ path: "/artifacts/busybox\0.oci" });
-  expect(relative.ok).toBe(false);
-  expect(extra.ok).toBe(false);
-  expect(nul.ok).toBe(false);
-  if (!relative.ok)
-    expect(relative.error).toMatchObject({
-      _tag: "AnalysisInputError",
-      issues: [{ path: ["path"] }],
-    });
-  if (!extra.ok) expect(extra.error).toBeInstanceOf(AnalysisInputError);
-  if (!nul.ok)
-    expect(nul.error).toMatchObject({
-      _tag: "AnalysisInputError",
-      issues: [{ path: ["path"] }],
-    });
-  expect(calls).toBe(0);
+it("rejects relative paths, extra arguments, and NUL paths before reading", async () => {
+  await expectInvalidInspectionInputs(
+    report,
+    "busybox.oci",
+    (inspect) =>
+      new OciImageLayoutService({ close: async () => {}, identity, inspect }),
+    "/artifacts/busybox\0.oci",
+  );
 });
 
 it("retains completed Evidence and caller selections on late cancellation", async () => {
-  const controller = new AbortController();
-  const reason = { source: "caller-request", operation: "cancel" };
-  const service = new OciImageLayoutService({
-    close: async () => {},
-    identity,
-    inspect: () => {
-      controller.abort(reason);
-      return Promise.resolve(ok(report));
-    },
-  });
-  const result = await service.inspect(
-    { path: report.artifact.path },
-    { signal: controller.signal },
+  const evidence = await lateCancellationEvidence(
+    report,
+    { source: "caller-request", operation: "cancel" },
+    (inspect) =>
+      new OciImageLayoutService({ close: async () => {}, identity, inspect }),
   );
-  expect(result.ok).toBe(false);
-  if (!result.ok) {
-    expect(result.error).toBeInstanceOf(AnalysisCancelledError);
-    expect(result.error.cause).toBe(reason);
-    expect(result.error.partialObservation).toMatchObject({
-      operation: "inspect_oci_image_layout",
-      parameters: { path: report.artifact.path },
-      normalized_result: report,
-    });
-  }
+  expect(evidence).toMatchObject({
+    operation: "inspect_oci_image_layout",
+    parameters: { path: report.artifact.path },
+    normalized_result: report,
+  });
 });
 
 it("keeps caller selections in Evidence recovered from a cleanup failure", async () => {

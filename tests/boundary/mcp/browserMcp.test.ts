@@ -333,7 +333,11 @@ it("closes the browser and retains failed MCP and session cleanup for retry", as
         errors: expect.arrayContaining([sdkFailure, sessionFailure]),
       }),
     });
-    await expect(fetch(`${browser.endpoint}/json/version`)).rejects.toThrow();
+    await expect(
+      fetch(`${browser.endpoint}/json/version`),
+    ).rejects.toMatchObject({
+      cause: { code: "ECONNREFUSED" },
+    });
     expect(clientClose).toHaveBeenCalledTimes(1);
     expect(sessionClose).toHaveBeenCalledTimes(1);
     await resources.retryCleanup();

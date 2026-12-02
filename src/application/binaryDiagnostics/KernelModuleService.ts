@@ -90,28 +90,26 @@ const rangesOf = (report: KernelModule): Range[] => {
   return found;
 };
 
+const entrySectionConsistent = ({
+  status,
+  reason,
+  location,
+  sha256,
+  entries,
+}: NonNullable<KernelModule["modinfo" | "versions"]>): boolean => {
+  if (status === "malformed" || status === "unsupported")
+    return reason !== null && entries.length === 0;
+  if (reason !== null) return false;
+  return status === "present"
+    ? location !== null && sha256 !== null
+    : location === null && sha256 === null && entries.length === 0;
+};
+
 const modinfoConsistent = (
   modinfo: NonNullable<KernelModule["modinfo"]>,
   input: InspectKernelModuleInput,
 ): boolean => {
-  const closed =
-    modinfo.status === "malformed" || modinfo.status === "unsupported";
-  if (closed) {
-    if (modinfo.reason === null || modinfo.entries.length !== 0) return false;
-  } else if (modinfo.reason !== null) return false;
-  if (modinfo.status === "absent" || modinfo.status === "unknown") {
-    if (
-      modinfo.location !== null ||
-      modinfo.sha256 !== null ||
-      modinfo.entries.length !== 0
-    )
-      return false;
-  }
-  if (
-    modinfo.status === "present" &&
-    (modinfo.location === null || modinfo.sha256 === null)
-  )
-    return false;
+  if (!entrySectionConsistent(modinfo)) return false;
   return modinfo.entries.every((entry, index) => {
     if (entry.index !== index) return false;
     if (new Set(entry.omitted_fields).size !== entry.omitted_fields.length)
@@ -151,24 +149,7 @@ const versionsConsistent = (
     versions.entry_bytes !== KERNEL_MODULE_VERSION_ENTRY_BYTES
   )
     return false;
-  const closed =
-    versions.status === "malformed" || versions.status === "unsupported";
-  if (closed) {
-    if (versions.reason === null || versions.entries.length !== 0) return false;
-  } else if (versions.reason !== null) return false;
-  if (versions.status === "absent" || versions.status === "unknown") {
-    if (
-      versions.location !== null ||
-      versions.sha256 !== null ||
-      versions.entries.length !== 0
-    )
-      return false;
-  }
-  if (
-    versions.status === "present" &&
-    (versions.location === null || versions.sha256 === null)
-  )
-    return false;
+  if (!entrySectionConsistent(versions)) return false;
   const width = versions.layout === "elf64_unsigned_long_name56" ? 16 : 8;
   return versions.entries.every((entry, index) => {
     if (entry.index !== index || entry.crc_hex.length !== width) return false;

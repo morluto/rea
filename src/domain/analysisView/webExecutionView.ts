@@ -18,7 +18,7 @@ import {
   pageViewCoverage,
 } from "./analysisViewCoverage.js";
 import {
-  assertOwnedView,
+  ownedView,
   type AdmittedView,
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
@@ -270,18 +270,18 @@ const sourceTextPage = (
 /** Project a retained execution observation's summary or one page. */
 export const projectWebExecutionView = (
   parent: AnalysisViewParent,
-  admitted: AdmittedView,
+  request: AdmittedView,
 ) => {
-  if (admitted.kind !== "web-execution" && admitted.kind !== "summary")
+  const admitted = ownedView<SummaryAnalysisView | WebExecutionView>(
+    request,
+    "summary",
+    "web-execution",
+  );
+  if (admitted === undefined)
     return invalidAnalysisView(
       "Select a web-execution or summary view.",
       "kind",
     );
-  assertOwnedView<SummaryAnalysisView | WebExecutionView>(
-    admitted,
-    "summary",
-    "web-execution",
-  );
   const parsed = readReport(parent);
   if (!parsed.ok) return parsed;
   const report = parsed.value;

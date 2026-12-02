@@ -169,7 +169,14 @@ it("redacts repeated selected-file close failures at final CLI delivery and reta
   expect(JSON.stringify(output)).not.toContain(values[0]!);
   expect(fault.handles).toHaveLength(1);
   expect(fault.handles[0]!.fd).toBeGreaterThanOrEqual(0);
-  await expect(service.close()).rejects.toThrow();
+  await expect(service.close()).rejects.toMatchObject({
+    reason: "unavailable",
+    cleanup: {
+      reason: expect.stringContaining(
+        "controlled selected capture close failure",
+      ),
+    },
+  });
   fault.blocked = false;
   await expect(service.close()).resolves.toBeUndefined();
   expect(fault.handles[0]!.fd).toBe(-1);

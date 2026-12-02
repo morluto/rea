@@ -10,11 +10,10 @@ import {
   type ArtifactFilePrimaryFacts,
   artifactFileCancellationError,
   projectStableArtifactFailure,
+  projectSelectedArtifactFileFailure,
 } from "../resources/index.js";
 import { AnalysisError } from "../domain/analysisErrorBase.js";
 import {
-  AnalysisAccessDeniedError,
-  AnalysisInputError,
   AnalysisResourceConstraintError,
   AnalysisTargetFailureError,
   unsupportedTarget,
@@ -206,25 +205,10 @@ const primaryFailure = (
     cause instanceof ArtifactReaderFailure
   )
     return artifactReaderFailure(cause, path);
-  if (cause instanceof Error && "code" in cause) {
-    if (cause.code === "EACCES" || cause.code === "EPERM")
-      return new AnalysisAccessDeniedError(OPERATION, path, cause.code, {
-        cause,
-      });
-    if (
-      ["ENOENT", "ENOTDIR", "ELOOP", "ENAMETOOLONG"].includes(
-        String(cause.code),
-      )
-    )
-      return new AnalysisInputError(OPERATION, { cause }, [
-        {
-          path: ["path"],
-          reason: "invalid_value",
-          message: `No regular file can be read at the selected path (${String(cause.code)}): ${path}.`,
-        },
-      ]);
-  }
-  return adapterFailure(cause, path);
+  return (
+    projectSelectedArtifactFileFailure(cause, OPERATION, path, "APK") ??
+    adapterFailure(cause, path)
+  );
 };
 
 /**

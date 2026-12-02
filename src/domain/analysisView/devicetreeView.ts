@@ -1,4 +1,5 @@
 import { viewParentIdentity } from "./viewParentIdentity.js";
+import { indexedRow, selectViewRows } from "./selectViewRows.js";
 import type { JsonValue } from "../jsonValue.js";
 import {
   PLACEHOLDER_COVERAGE,
@@ -9,7 +10,7 @@ import { devicetreeSchema } from "../firmware/devicetree.js";
 import { ok } from "../result.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
-  assertOwnedView,
+  ownedView,
   type AdmittedView,
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
@@ -19,6 +20,7 @@ import {
   boundedViewLimitations,
   completeWithinViewCoverage,
   pageViewCoverage,
+  selectedViewPage,
 } from "./analysisViewCoverage.js";
 
 export const devicetreeViewRequestSchema = z.strictObject({
@@ -72,15 +74,15 @@ export const devicetreePageContextSchema = z.strictObject({
 const readReport = createAnalysisViewResultReader(devicetreeSchema);
 export const projectDevicetreeView = (
   parent: AnalysisViewParent,
-  view: AdmittedView,
+  admitted: AdmittedView,
 ) => {
-  if (view.kind !== "summary" && view.kind !== "devicetree")
+  const view = ownedView<
+    SummaryAnalysisView | z.output<typeof devicetreeViewRequestSchema>
+  >(admitted, "summary", "devicetree");
+  if (view === undefined)
     return invalidAnalysisView(
       "Devicetree Evidence supports summary and devicetree views.",
     );
-  assertOwnedView<
-    SummaryAnalysisView | z.output<typeof devicetreeViewRequestSchema>
-  >(view, "summary", "devicetree");
   const parsed = readReport(parent);
   if (!parsed.ok) return parsed;
   const r = parsed.value;
@@ -136,14 +138,10 @@ export const projectDevicetreeView = (
     devicetree: { ...context, alias_count: r.summary.aliases.length },
   };
   if (view.collection === "properties" && node !== undefined) {
-    const project = (
-      property: (typeof node.properties)[number],
-      source_index: number,
-    ) => ({ ...property, source_index });
     const page = selectByteBoundedViewRows(
       node.properties,
       view,
-      { matches: undefined, project },
+      { matches: undefined, project: indexedRow },
       {
         parentEvidenceId: parent.evidenceId,
         envelope: {
@@ -161,7 +159,7 @@ export const projectDevicetreeView = (
       ? page.value.rows
       : first === undefined
         ? []
-        : [project(first, view.offset)];
+        : [indexedRow(first, view.offset)];
     return ok({
       ...base,
       items,
@@ -172,34 +170,20 @@ export const projectDevicetreeView = (
       ),
     });
   }
-  // Slice retained rows before allocating projections; exact node selection keeps its original index.
-  const page = <T>(rows: readonly T[], originalIndex?: number) => ({
-    items: rows.slice(view.offset, view.offset + view.limit).map((row, i) => ({
-      ...row,
-      source_index: originalIndex ?? view.offset + i,
-    })),
-    total: rows.length,
-  });
-  const selectedNodes = page(
-    view.path === undefined ? r.nodes : node === undefined ? [] : [node],
-    view.path === undefined ? undefined : nodeIndex,
-  );
   const selected =
     view.collection === "nodes"
-      ? {
-          items: selectedNodes.items.map(({ properties, ...n }) => ({
-            ...n,
+      ? selectViewRows(
+          r.nodes,
+          view,
+          undefined,
+          ({ properties, ...node }, index) => ({
+            ...indexedRow(node, index),
             property_count: properties.length,
-          })),
-          total: selectedNodes.total,
-        }
+          }),
+          view.path === undefined ? undefined : new Set([nodeIndex]),
+        )
       : view.collection === "reservations"
-        ? page(r.reservations)
-        : page(r.references);
-  const { items, total } = selected;
-  return ok({
-    ...base,
-    items,
-    coverage: pageViewCoverage(view.offset, items.length, total),
-  });
+        ? selectViewRows(r.reservations, view, undefined, indexedRow)
+        : selectViewRows(r.references, view, undefined, indexedRow);
+  return ok({ ...base, ...selectedViewPage(view.offset, selected) });
 };

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { inspectManagedMembersBytes } from "./ManagedMemberInspector.js";
+import { readManagedFixtureMetadataLayout } from "./ManagedPeMetadata.fixture.js";
 import { InternalInvariantError } from "../domain/internalInvariant.js";
 import {
   ManagedDecodeBudget,
@@ -391,13 +392,7 @@ it.each([
       ilBody: body,
       standaloneSignatures: [standaloneSignature],
     });
-    const pe = readManagedPeLayout(bytes);
-    if (pe.cli === null) throw new Error("fixture has no CLI header");
-    const layout = readManagedMetadataLayout(
-      bytes,
-      pe.rvaToOffset(pe.cli.metadata.rva, pe.cli.metadata.size, "metadata"),
-      pe.cli.metadata.size,
-    );
+    const layout = readManagedFixtureMetadataLayout(bytes);
     const row = metadataRowCursor(bytes, layout, 17, 1);
     const blob = readMetadataBlob(
       bytes,
@@ -430,13 +425,7 @@ it.each([
 
 it("reports typed row bounds at the selected row and retained carrier", () => {
   const bytes = buildManagedPeFixture();
-  const pe = readManagedPeLayout(bytes);
-  if (pe.cli === null) throw new Error("fixture has no CLI header");
-  const layout = readManagedMetadataLayout(
-    bytes,
-    pe.rvaToOffset(pe.cli.metadata.rva, pe.cli.metadata.size, "metadata"),
-    pe.cli.metadata.size,
-  );
+  const layout = readManagedFixtureMetadataLayout(bytes);
   const table = layout.table(4);
   if (table === undefined) throw new Error("fixture has no Field rows");
   const row = metadataRowCursor(bytes, layout, 4, 1);
@@ -470,13 +459,7 @@ const memberSignatureBlobOffset = (
   bytes: Buffer,
   table: 4 | 6 | 10,
 ): number => {
-  const pe = readManagedPeLayout(bytes);
-  if (pe.cli === null) throw new Error("fixture has no CLI header");
-  const layout = readManagedMetadataLayout(
-    bytes,
-    pe.rvaToOffset(pe.cli.metadata.rva, pe.cli.metadata.size, "metadata"),
-    pe.cli.metadata.size,
-  );
+  const layout = readManagedFixtureMetadataLayout(bytes);
   const row = metadataRowCursor(bytes, layout, table, 1);
   // ECMA-335 II.22.15 Field, II.22.26 MethodDef and II.22.25 MemberRef
   // columns before Name.
@@ -754,14 +737,7 @@ it.each([
   "reports $expectedHeap before invalid MemberRef parent $parent (bad name $badName)",
   ({ badName, parent, expectedHeap }) => {
     const bytes = buildManagedPeFixture({ memberRefParentRaw: parent });
-    const pe = readManagedPeLayout(bytes);
-    if (pe.cli === null) throw new Error("fixture has no CLI header");
-    const { rva, size } = pe.cli.metadata;
-    const layout = readManagedMetadataLayout(
-      bytes,
-      pe.rvaToOffset(rva, size, "metadata"),
-      size,
-    );
+    const layout = readManagedFixtureMetadataLayout(bytes);
     const nameColumn =
       metadataRowOffset(layout, 10, 1) +
       layout.codedIndexSize("MemberRefParent");
@@ -979,14 +955,7 @@ describe("managed TypeRef resolution scopes", () => {
       const bytes = buildManagedPeFixture({
         typeRefScopeRaw: enclosingRow * 4 + 3,
       });
-      const pe = readManagedPeLayout(bytes);
-      if (pe.cli === null) throw new Error("fixture has no CLI header");
-      const { rva, size } = pe.cli.metadata;
-      const layout = readManagedMetadataLayout(
-        bytes,
-        pe.rvaToOffset(rva, size, "metadata"),
-        size,
-      );
+      const layout = readManagedFixtureMetadataLayout(bytes);
       const issues: ManagedParseIssue[] = [];
       const reference = managedTypeReferences(bytes, layout, issues)(1);
 
@@ -1184,14 +1153,7 @@ it("reads MethodSpec arity from an unnamed MemberRef independently of parent adm
     methodSpecInstantiation: Buffer.from([0x0a, 0x01, 0x0e]),
     ilBody: tokenBody([[call, 0x2b00_0001]]),
   });
-  const pe = readManagedPeLayout(bytes);
-  if (pe.cli === null) throw new Error("fixture has no CLI header");
-  const { rva, size } = pe.cli.metadata;
-  const layout = readManagedMetadataLayout(
-    bytes,
-    pe.rvaToOffset(rva, size, "metadata"),
-    size,
-  );
+  const layout = readManagedFixtureMetadataLayout(bytes);
   const nameColumn =
     metadataRowOffset(layout, 10, 1) + layout.codedIndexSize("MemberRefParent");
   if (layout.stringIndexSize === 2) bytes.writeUInt16LE(0xffff, nameColumn);
@@ -1233,14 +1195,7 @@ describe("managed MethodDef heap admission", () => {
         { name: "Caller", body: tokenBody([[call, 0x06000001]]) },
       ],
     });
-    const pe = readManagedPeLayout(bytes);
-    if (pe.cli === null) throw new Error("fixture has no CLI header");
-    const { rva, size } = pe.cli.metadata;
-    const layout = readManagedMetadataLayout(
-      bytes,
-      pe.rvaToOffset(rva, size, "metadata"),
-      size,
-    );
+    const layout = readManagedFixtureMetadataLayout(bytes);
     const row = metadataRowOffset(layout, 6, 1);
     bytes.writeUInt32LE(0xffffffff, row);
     const signatureOffset = row + 8 + layout.stringIndexSize;
@@ -1289,14 +1244,7 @@ describe("managed MethodDef heap admission", () => {
         methodSpecInstantiation: Buffer.from(instantiation),
         ilBody: tokenBody([[call, 0x2b000001]]),
       });
-      const pe = readManagedPeLayout(bytes);
-      if (pe.cli === null) throw new Error("fixture has no CLI header");
-      const { rva, size } = pe.cli.metadata;
-      const layout = readManagedMetadataLayout(
-        bytes,
-        pe.rvaToOffset(rva, size, "metadata"),
-        size,
-      );
+      const layout = readManagedFixtureMetadataLayout(bytes);
       const signatureOffset =
         metadataRowOffset(layout, 6, 2) + 8 + layout.stringIndexSize;
       if (layout.blobIndexSize === 2)
@@ -1834,14 +1782,7 @@ describe("managed user string scan completeness", () => {
         firstTypeMethodRowCount: 1,
         ...(invalidString ? { ilBody: ldstrBody(["0x06000001"]) } : {}),
       });
-      const cli = readManagedPeLayout(bytes);
-      if (cli.cli === null) throw new Error("fixture has no CLI header");
-      const { rva, size } = cli.cli.metadata;
-      const layout = readManagedMetadataLayout(
-        bytes,
-        cli.rvaToOffset(rva, size, "cli.metadata"),
-        size,
-      );
+      const layout = readManagedFixtureMetadataLayout(bytes);
       // An out-of-range name index makes that method row unreadable.
       bytes.writeUIntLE(
         0xffff,
@@ -2078,14 +2019,7 @@ describe("managed derived caller names", () => {
 describe("managed TypeDef list ownership bounds", () => {
   it("retains rows but leaves ownership unknown for zero TypeDef list starts", () => {
     const bytes = buildManagedPeFixture();
-    const pe = readManagedPeLayout(bytes);
-    if (pe.cli === null) throw new Error("fixture has no CLI header");
-    const { rva, size } = pe.cli.metadata;
-    const layout = readManagedMetadataLayout(
-      bytes,
-      pe.rvaToOffset(rva, size, "cli.metadata"),
-      size,
-    );
+    const layout = readManagedFixtureMetadataLayout(bytes);
     const listOffset =
       metadataRowOffset(layout, 2, 1) +
       4 +
@@ -2150,14 +2084,7 @@ describe("managed TypeDef list ownership bounds", () => {
 
   it("does not infer an earlier owner from an invalid next list endpoint", () => {
     const bytes = buildManagedPeFixture({ additionalEmptyTypes: 1 });
-    const pe = readManagedPeLayout(bytes);
-    if (pe.cli === null) throw new Error("fixture has no CLI header");
-    const { rva, size } = pe.cli.metadata;
-    const layout = readManagedMetadataLayout(
-      bytes,
-      pe.rvaToOffset(rva, size, "cli.metadata"),
-      size,
-    );
+    const layout = readManagedFixtureMetadataLayout(bytes);
     const methodStartOffset =
       metadataRowOffset(layout, 2, 2) +
       4 +
@@ -2313,14 +2240,7 @@ describe("managed TypeDef list ordering", () => {
       additionalEmptyTypes: 1,
       methodRowCount: 2,
     });
-    const pe = readManagedPeLayout(bytes);
-    if (pe.cli === null) throw new Error("fixture has no CLI header");
-    const { rva, size } = pe.cli.metadata;
-    const layout = readManagedMetadataLayout(
-      bytes,
-      pe.rvaToOffset(rva, size, "cli.metadata"),
-      size,
-    );
+    const layout = readManagedFixtureMetadataLayout(bytes);
     const methodOffset =
       4 +
       2 * layout.stringIndexSize +
@@ -2518,14 +2438,7 @@ it.each([
       typeSpecSignatures: [Buffer.from([0x12, ...prefix])],
       memberRefParentRaw: (1 << 3) | 4,
     });
-    const pe = readManagedPeLayout(bytes);
-    if (pe.cli === null) throw new Error("fixture has no CLI header");
-    const { rva, size } = pe.cli.metadata;
-    const layout = readManagedMetadataLayout(
-      bytes,
-      pe.rvaToOffset(rva, size, "metadata"),
-      size,
-    );
+    const layout = readManagedFixtureMetadataLayout(bytes);
     const result = inspectManagedMembersBytes(
       bytes,
       managedPeFixtureTarget(bytes),
@@ -3064,14 +2977,7 @@ describe("managed member type selection", () => {
 describe("managed member method paging", () => {
   it("records a checked unresolved MethodDef only inside the source interval and selected type", () => {
     const bytes = buildManagedPeFixture({ methodRowCount: 3 });
-    const pe = readManagedPeLayout(bytes);
-    if (pe.cli === null) throw new Error("Fixture omitted CLI metadata");
-    const { rva, size } = pe.cli.metadata;
-    const layout = readManagedMetadataLayout(
-      bytes,
-      pe.rvaToOffset(rva, size, "fixture"),
-      size,
-    );
+    const layout = readManagedFixtureMetadataLayout(bytes);
     const first = metadataRowOffset(layout, 6, 1);
     const third = metadataRowOffset(layout, 6, 3);
     bytes.writeUInt16LE(0xffff, first + 8);
