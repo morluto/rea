@@ -75,6 +75,20 @@ describe("parseUserConfig", () => {
     expect(parsed.ok).toBe(false);
   });
 
+  it("accepts REA_WABT_BIN_DIRECTORY like the other host-stable tool paths", () => {
+    expect(
+      parseUserConfig({ REA_WABT_BIN_DIRECTORY: "/opt/homebrew/opt/wabt/bin" }),
+    ).toEqual({
+      ok: true,
+      value: { REA_WABT_BIN_DIRECTORY: "/opt/homebrew/opt/wabt/bin" },
+    });
+  });
+
+  it("rejects a relative REA_WABT_BIN_DIRECTORY the same way the environment schema does", () => {
+    const parsed = parseUserConfig({ REA_WABT_BIN_DIRECTORY: "wabt/bin" });
+    expect(parsed.ok).toBe(false);
+  });
+
   it("rejects non-string values", () => {
     const parsed = parseUserConfig({ GHIDRA_INSTALL_DIR: 42 });
     expect(parsed.ok).toBe(false);
