@@ -342,6 +342,7 @@
 * **elf:** centralize empty table range handling ([#15893](https://github.com/morluto/rea/issues/15893)) ([ecb62d0](https://github.com/morluto/rea/commit/ecb62d06169ff055d4b51227d41cf7c3fb6b05e1))
 * **elf:** reuse debug section location outcomes ([#15655](https://github.com/morluto/rea/issues/15655)) ([86239c7](https://github.com/morluto/rea/commit/86239c716b2b17d1163c53bc8687c6b6112c6954))
 * **elf:** share dependency view collection schemas ([#15780](https://github.com/morluto/rea/issues/15780)) ([6caa141](https://github.com/morluto/rea/commit/6caa141b3605869e886c1766302084851aee0abc))
+* **elf:** share GNU version record accounting ([#16133](https://github.com/morluto/rea/issues/16133)) ([7fe0c02](https://github.com/morluto/rea/commit/7fe0c023c26b61ef6b0018b2d63c85612c9dd2a2))
 * **elf:** share kernel module entry-section validation ([#15875](https://github.com/morluto/rea/issues/15875)) ([48a29fc](https://github.com/morluto/rea/commit/48a29fcc15f0c6e3e265ea5c336fdc26c332b79f))
 * **elf:** share note table scanning ([#15488](https://github.com/morluto/rea/issues/15488)) ([ee3f887](https://github.com/morluto/rea/commit/ee3f8879676604f8a630f3e9d479d4e4852206e7))
 * **elf:** share unwind-header result assembly ([#15735](https://github.com/morluto/rea/issues/15735)) ([160df1c](https://github.com/morluto/rea/commit/160df1cda3f833ac0a155ca143e0b558e29a2dd1))
