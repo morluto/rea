@@ -13,7 +13,7 @@ import { createAnalysisViewResultReader } from "./analysisViewParent.js";
 import {
   boundedViewLimitations,
   completeWithinViewCoverage,
-  pageViewCoverage,
+  selectedViewPage,
   unavailableViewCoverage,
 } from "./analysisViewCoverage.js";
 import { filterSet, selectViewRows } from "./selectViewRows.js";
@@ -185,26 +185,16 @@ export const projectErlangBeamView = (
       coverage: completeWithinViewCoverage(chunks.length),
     });
   const rows = parsed.value[view.collection];
-  if (rows === null)
-    return ok({
-      ...shared,
-      kind: "beam" as const,
-      view,
-      beam: summary,
-      page: { collection: view.collection, items: [] },
-      coverage: unavailableViewCoverage(),
-    });
-  const selected = selectRows(rows, view);
+  const { items, coverage } =
+    rows === null
+      ? { items: [], coverage: unavailableViewCoverage() }
+      : selectedViewPage(view.offset, selectRows(rows, view));
   return ok({
     ...shared,
     kind: "beam" as const,
     view,
     beam: summary,
-    page: { collection: view.collection, items: selected.rows },
-    coverage: pageViewCoverage(
-      view.offset,
-      selected.rows.length,
-      selected.total,
-    ),
+    page: { collection: view.collection, items },
+    coverage,
   });
 };
