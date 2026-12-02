@@ -2,7 +2,7 @@
 ---
 
 
-## [7.1.0](https://github.com/morluto/rea/compare/rea-agents-7.0.0...rea-agents-7.1.0) (2026-12-01)
+## [7.1.0](https://github.com/morluto/rea/compare/rea-agents-7.0.0...rea-agents-7.1.0) (2026-12-02)
 
 
 ### ⚠ BREAKING CHANGES
@@ -241,6 +241,7 @@
 * **desktop:** share xml member attribute lookup ([#15657](https://github.com/morluto/rea/issues/15657)) ([5bfd26f](https://github.com/morluto/rea/commit/5bfd26f719155b085da9982d5b3104ca3f0d3d94))
 * **desktop:** share XML member position analysis ([#15572](https://github.com/morluto/rea/issues/15572)) ([07a7135](https://github.com/morluto/rea/commit/07a7135762c789932ab24d591e090b4e534594a1))
 * **domain:** reuse graph projection and validation helpers ([#15173](https://github.com/morluto/rea/issues/15173)) ([5a213e4](https://github.com/morluto/rea/commit/5a213e43cac104918ce22f322121d6af4de77627))
+* **dotnet:** share managed signature decode issue classification ([#15689](https://github.com/morluto/rea/issues/15689)) ([c7cb5b1](https://github.com/morluto/rea/commit/c7cb5b15058f903081aeff5338fc6765efbdde3b))
 * **dwarf:** reuse file inspection evidence ([#15585](https://github.com/morluto/rea/issues/15585)) ([1497102](https://github.com/morluto/rea/commit/14971020db80a68cb21f7ee4a11a8768d4e8c776))
 * **elf:** reuse debug section location outcomes ([#15655](https://github.com/morluto/rea/issues/15655)) ([86239c7](https://github.com/morluto/rea/commit/86239c716b2b17d1163c53bc8687c6b6112c6954))
 * **elf:** share note table scanning ([#15488](https://github.com/morluto/rea/issues/15488)) ([ee3f887](https://github.com/morluto/rea/commit/ee3f8879676604f8a630f3e9d479d4e4852206e7))
@@ -374,6 +375,7 @@
 * **environment:** share the loopback capture fixture ([#15196](https://github.com/morluto/rea/issues/15196)) ([6aa231d](https://github.com/morluto/rea/commit/6aa231d20fabcf6e9f7dc20a4f65fe6e9096c651))
 * fail loudly on setup refusals and assert exact MCP refusal and linkage facts ([#15368](https://github.com/morluto/rea/issues/15368)) ([c7fa6af](https://github.com/morluto/rea/commit/c7fa6af8a336a261dcbd3db901d376b04f07f24e))
 * **filesystem:** name the refusal behind bare toThrow assertions ([#15522](https://github.com/morluto/rea/issues/15522)) ([bf5a3b0](https://github.com/morluto/rea/commit/bf5a3b05c988da63f6bfa6de62aaeb1da3a07efe))
+* **filesystem:** share file snapshot finalization checks ([#15691](https://github.com/morluto/rea/issues/15691)) ([ecd7e69](https://github.com/morluto/rea/commit/ecd7e692cfd56eb39825bb1a26a24973d1a662a8))
 * fix false-pass assertions, consolidate suites, and close coverage gaps ([#15519](https://github.com/morluto/rea/issues/15519)) ([a698376](https://github.com/morluto/rea/commit/a69837647b8757b4b7db00b44fa3285265063ba3))
 * **fixtures:** share unsigned LEB128 encoding ([#15630](https://github.com/morluto/rea/issues/15630)) ([c3dbd0f](https://github.com/morluto/rea/commit/c3dbd0f1e4fab21334a955a8574beeb22799d30e))
 * **ghidra,process:** assert the refusal each verifier and process check expects ([23d743f](https://github.com/morluto/rea/commit/23d743f945c75823739ce92c67236de123dd25fd))
