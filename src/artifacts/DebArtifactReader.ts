@@ -38,6 +38,7 @@ import {
   copyArtifactEntry,
   malformedArtifact,
   normalizeArtifactPath,
+  unsupportedArtifact,
   withoutCurrentDirectoryPrefix,
   type ArtifactEntry,
   type ArtifactReader,
@@ -184,8 +185,8 @@ const expandDataMember = async (
     if (!out.ok) throw mapXzFailure(name, out.error, maxBytes);
     return out.value;
   }
-  throw new ArtifactReaderFailure(
-    "unavailable",
+  throw unsupportedArtifact(
+    "deb",
     `Unsupported .deb data archive compression (${compression}) for ${name}.`,
   );
 };
