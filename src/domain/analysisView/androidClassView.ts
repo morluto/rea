@@ -18,7 +18,7 @@ import {
 import {
   boundedViewLimitations,
   completeWithinViewCoverage,
-  pageViewCoverage,
+  byteBoundedItemsPage,
 } from "./analysisViewCoverage.js";
 import {
   ownedView,
@@ -149,13 +149,7 @@ const memberPage = <View extends ClassView, Row, E>(
   selected: Result<ByteBoundedRows<Row>, E>,
 ) => {
   if (!selected.ok) return selected;
-  const { rows, total, byte_limited } = selected.value;
-  return ok({
-    view,
-    items: rows,
-    byte_limited,
-    coverage: pageViewCoverage(view.offset, rows.length, total),
-  });
+  return ok(byteBoundedItemsPage({ view }, selected.value));
 };
 
 const selectNamedMemberPage = <
