@@ -424,6 +424,7 @@
 * **ota:** share partition metadata projection ([#15473](https://github.com/morluto/rea/issues/15473)) ([97364a1](https://github.com/morluto/rea/commit/97364a1bda8be89661b4268b7bbb3bc9650b2f9b))
 * **package:** reuse the archive membership index ([#16083](https://github.com/morluto/rea/issues/16083)) ([ac13b8f](https://github.com/morluto/rea/commit/ac13b8f3a64bde4c4a6d59f188411fd22c992d6d))
 * **package:** reuse the installed PTY capability probe ([#16080](https://github.com/morluto/rea/issues/16080)) ([f5e448a](https://github.com/morluto/rea/commit/f5e448aa73988a352c39890d0ab0106b6a52dfe7))
+* **package:** share the update CLI probe ([#16085](https://github.com/morluto/rea/issues/16085)) ([eeeb1f4](https://github.com/morluto/rea/commit/eeeb1f43d0fa25aa5ed65153af684fa158521259))
 * **packages:** share package inspection budget contracts ([#15158](https://github.com/morluto/rea/issues/15158)) ([18f1086](https://github.com/morluto/rea/commit/18f108675693ffe0f0be609de8041a803a1f5602))
 * **parsers:** share ascii hex digit decoding ([#15669](https://github.com/morluto/rea/issues/15669)) ([c99dd57](https://github.com/morluto/rea/commit/c99dd5703935bc1cab8d5ae622e3a1fbe29fc44a))
 * **pe:** reuse load-config evidence range projection ([#15692](https://github.com/morluto/rea/issues/15692)) ([017c2de](https://github.com/morluto/rea/commit/017c2de642e10307120f6718055b9937a2e71d31))
