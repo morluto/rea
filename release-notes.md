@@ -457,6 +457,7 @@
 * **unityfs:** share compression codec selection ([#15957](https://github.com/morluto/rea/issues/15957)) ([13feb8c](https://github.com/morluto/rea/commit/13feb8c1be1d2f23718dd8fe808a4ebc2d8f01c2))
 * **utmp:** share endian profile layouts ([#15713](https://github.com/morluto/rea/issues/15713)) ([31ccc8b](https://github.com/morluto/rea/commit/31ccc8ba515b55c79a07555d27b99c8d2a1d4828))
 * **vbmeta:** share hash descriptor field decoding ([#15470](https://github.com/morluto/rea/issues/15470)) ([976f865](https://github.com/morluto/rea/commit/976f8652903440042668459f2c448a0737a1bc7a))
+* **verification:** collect numeric limit assignments once ([#16037](https://github.com/morluto/rea/issues/16037)) ([a05c260](https://github.com/morluto/rea/commit/a05c2605590ff49e45bbf23639b4403e89060716))
 * **views:** reuse indexed load-image paging ([#15628](https://github.com/morluto/rea/issues/15628)) ([e6edca0](https://github.com/morluto/rea/commit/e6edca0403d44d0167fa59e16c5bec7f43c7d741))
 * **views:** reuse indexed row projection ([#15721](https://github.com/morluto/rea/issues/15721)) ([0cd6f5e](https://github.com/morluto/rea/commit/0cd6f5e0d43fa9a18ac8b0cab532d31025610c20))
 * **views:** reuse native reference page selection ([#15604](https://github.com/morluto/rea/issues/15604)) ([4e07d98](https://github.com/morluto/rea/commit/4e07d9863650bdbb30e8f33fb0e62dbc26dc9268))
