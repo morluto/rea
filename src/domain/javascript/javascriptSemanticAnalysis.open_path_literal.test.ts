@@ -73,6 +73,26 @@ it.each(["undefined", "NaN", "Infinity"])(
   },
 );
 
+it.each(["undefined", "NaN", "Infinity"])(
+  "retains an acquisition when direct eval may supply the path through %s",
+  (name) => {
+    const parsed = parseJavaScriptSource(
+      `function use() {
+        const { openSync } = require("node:fs");
+        eval("var ${name} = 'input.txt'");
+        const fd = openSync(${name}, "r");
+      }`,
+      "entry.cjs",
+    );
+    if (parsed === null) throw new Error("Expected a CommonJS fixture");
+    const result = analyzeParsedJavaScriptSemantics(parsed);
+    expect(result.coverage.status).toBe("complete");
+    expect(
+      result.resourceOperations.map(({ kind, method }) => ({ kind, method })),
+    ).toEqual([{ kind: "acquire", method: "openSync" }]);
+  },
+);
+
 it("does not report file effects when the path argument is omitted", () => {
   expect(() => Reflect.apply(openSync, undefined, [])).toThrow(TypeError);
   const result = analyzeJavaScriptSemantics(`

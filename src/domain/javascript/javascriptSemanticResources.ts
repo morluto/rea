@@ -24,7 +24,10 @@ import {
   staticObjectCopyPropertyReader,
   unwrapJavaScriptExpression,
 } from "./javascriptAstValues.js";
-import { isUnmodifiedGlobalReference } from "./javascriptSemanticGlobalReference.js";
+import {
+  isIntrinsicGlobalReference,
+  isUnmodifiedGlobalReference,
+} from "./javascriptSemanticGlobalReference.js";
 import {
   bindingEffectsConfinedToReceiverCalls,
   bindingMethodMayHaveChanged,
@@ -247,11 +250,15 @@ const rejectsOpenPath = (
   if (t.isSpreadElement(path)) return false;
   const value = unwrapJavaScriptExpression(path).node;
   if (
-    isNullishPlaceholder(value, state) ||
+    t.isNullLiteral(value) ||
     t.isBooleanLiteral(value) ||
     t.isNumericLiteral(value) ||
     t.isBigIntLiteral(value) ||
-    isUnshadowedNonFiniteIdentifier(value, state)
+    (t.isIdentifier(value) &&
+      (value.name === "undefined" ||
+        value.name === "NaN" ||
+        value.name === "Infinity") &&
+      isIntrinsicGlobalReference(value, state, value.name))
   )
     return true;
   // Every unary result except typeof's string is a non-path primitive, or the

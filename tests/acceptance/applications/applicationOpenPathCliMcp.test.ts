@@ -11,15 +11,42 @@ import { canonicalInputSchema } from "../../fixtures/canonicalOutputSchema.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 
+const moduleCases = (
+  [
+    ["false", 'false, "r"', 0],
+    ["undefined", 'undefined, "r"', 0],
+    ["NaN", 'NaN, "r"', 0],
+    ["omitted", "", 0],
+    ["valid string", '"input.txt", "r"', 1],
+  ] as const
+).map(
+  ([label, argsText, count]) =>
+    [
+      label,
+      `import { open as openFile } from "node:fs/promises";\nconst handle = await openFile(${argsText});\nawait handle.close();\n`,
+      "main.js",
+      count,
+    ] as const,
+);
+
 cliTest.for([
-  ["false", 'false, "r"', 0],
-  ["undefined", 'undefined, "r"', 0],
-  ["NaN", 'NaN, "r"', 0],
-  ["omitted", "", 0],
-  ["valid string", '"input.txt", "r"', 1],
+  ...moduleCases,
+  [
+    "a name supplied by direct eval",
+    `const { openSync, closeSync } = require("node:fs");
+function use() {
+  eval("var undefined = 'input.txt'");
+  const handle = openSync(undefined, "r");
+  closeSync(handle);
+}
+use();
+`,
+    "main.cjs",
+    1,
+  ],
 ] as const)(
   "checks fs path %s through CLI and named MCP without executing sources",
-  async ([_label, argsText, count], { cli }) => {
+  async ([_label, source, entry, count], { cli }) => {
     const { client, call } = await connectLocalToolsMcp({
       REA_MCP_TOOL_FAMILIES: "electron",
     });
@@ -33,14 +60,13 @@ cliTest.for([
       validateFormats: false,
     }).compile(canonicalInputSchema(definition.name));
     const root = await createTestTempDirectory("rea-open-path-");
-    const source = `import { open as openFile } from "node:fs/promises";\nconst handle = await openFile(${argsText});\nawait handle.close();\n`;
     const sha256 = createHash("sha256").update(source).digest("hex");
     await Promise.all([
       writeFile(
         join(root, "package.json"),
-        JSON.stringify({ name: "open-path", type: "module", main: "main.js" }),
+        JSON.stringify({ name: "open-path", type: "module", main: entry }),
       ),
-      writeFile(join(root, "main.js"), source),
+      writeFile(join(root, entry), source),
     ]);
     // input.txt is deliberately absent: static analysis must not run this source.
     const response = await cli.run({
@@ -72,7 +98,7 @@ cliTest.for([
         graph.nodes.some(
           ({ identity }) =>
             identity.artifact_sha256 === sha256 &&
-            identity.module_path === "main.js",
+            identity.module_path === entry,
         ),
       ).toBe(true);
     }
