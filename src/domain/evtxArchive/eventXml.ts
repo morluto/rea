@@ -2,6 +2,7 @@ import type { Element } from "@xmldom/xmldom";
 import {
   declaredDocumentType,
   parseXmlDocument,
+  xmlChildElements,
   xmlChildrenNamed,
   xmlFirstChildNamed,
   xmlTrimmedAttribute,
@@ -53,6 +54,7 @@ export type EvtxEventXmlProblem =
   | "not-well-formed"
   | "doctype-refused"
   | "missing-event-element"
+  | "missing-system-element"
   | "repeated-system-element";
 
 export type EvtxEventXmlResult =
@@ -157,27 +159,6 @@ const normalizedGuid = (value: string | null): string | null =>
     ? value.toUpperCase()
     : value;
 
-const EMPTY: Omit<EvtxEventXml, "namespace"> = {
-  channel: null,
-  provider_name: null,
-  provider_guid: null,
-  event_id: null,
-  version: null,
-  level: null,
-  task: null,
-  opcode: null,
-  keywords: null,
-  timestamp: null,
-  computer: null,
-  record_id: null,
-  activity_id: null,
-  related_activity_id: null,
-  process_id: null,
-  thread_id: null,
-  user_data_element: null,
-  data: [],
-};
-
 /**
  * Reads one record's embedded XML. A record whose XML is empty, not text,
  * ill-formed or not an `Event` document yields the problem instead of a
@@ -213,10 +194,11 @@ export const readEvtxEventXml = (bytes: Buffer): EvtxEventXmlResult => {
   if (root === null || root.localName !== "Event")
     return { ok: false, problem: "missing-event-element" };
   const systems = [...xmlChildrenNamed(root, "System")];
-  if (systems.length !== 1)
+  if (systems.length === 0)
+    return { ok: false, problem: "missing-system-element" };
+  if (systems.length > 1)
     return { ok: false, problem: "repeated-system-element" };
   const system = systems[0]!;
-  const provider = xmlFirstChildNamed(system, "Provider");
   const execution = xmlFirstChildNamed(system, "Execution");
   const correlation = xmlFirstChildNamed(system, "Correlation");
   const data = xmlFirstChildNamed(root, "EventData");
@@ -255,7 +237,10 @@ export const readEvtxEventXml = (bytes: Buffer): EvtxEventXmlResult => {
         execution === undefined
           ? null
           : xmlTrimmedAttribute(execution, "ThreadID"),
-      user_data_element: userData?.localName ?? null,
+      user_data_element:
+        userData === undefined
+          ? null
+          : (xmlChildElements(userData)[0]?.localName ?? null),
       data:
         data === undefined
           ? []

@@ -91,6 +91,7 @@ export const evtxEventSchema = z.strictObject({
       "not-well-formed",
       "doctype-refused",
       "missing-event-element",
+      "missing-system-element",
       "repeated-system-element",
     ])
     .nullable(),

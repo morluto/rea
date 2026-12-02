@@ -81,13 +81,20 @@ describe("readEvtxEventXml", () => {
     expect(result.ok && result.value.event_id).toBe("zero");
   });
 
-  it("reports UserData's element name without decoding its fields", () => {
+  it("reports UserData's child element name without decoding its fields", () => {
     const result = readEvtxEventXml(
       utf8(
         "<Event><System><EventID>7</EventID></System><UserData><EventXML><Field>x</Field></EventXML></UserData></Event>",
       ),
     );
-    expect(result.ok && result.value.user_data_element).toBe("UserData");
+    expect(result.ok && result.value.user_data_element).toBe("EventXML");
+  });
+
+  it("reports a null UserData element for an empty wrapper", () => {
+    const result = readEvtxEventXml(
+      utf8("<Event><System><EventID>7</EventID></System><UserData/></Event>"),
+    );
+    expect(result.ok && result.value.user_data_element).toBeNull();
   });
 
   it("treats zero-length record XML as empty", () => {
@@ -127,6 +134,11 @@ describe("readEvtxEventXml", () => {
   it("reports a repeated System element rather than choosing one", () => {
     const result = readEvtxEventXml(utf8("<Event><System/><System/></Event>"));
     expect(result).toEqual({ ok: false, problem: "repeated-system-element" });
+  });
+
+  it("reports a missing System element as absent, not repeated", () => {
+    const result = readEvtxEventXml(utf8("<Event/>"));
+    expect(result).toEqual({ ok: false, problem: "missing-system-element" });
   });
 
   it("does not pass undecodable bytes through as a document", () => {
