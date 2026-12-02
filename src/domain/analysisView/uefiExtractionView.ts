@@ -1,10 +1,5 @@
 import { viewParentIdentity } from "./viewParentIdentity.js";
-import {
-  exactNames,
-  indexedRow,
-  matchesName,
-  pageLimit,
-} from "./uefiViewSelection.js";
+import { exactNames, matchesName, pageLimit } from "./uefiViewSelection.js";
 import { namedCounts } from "./analysisViewCounts.js";
 import { z } from "zod";
 import { boundedList } from "../boundedList.js";
@@ -32,7 +27,7 @@ import {
   type AdmittedView,
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
-import { selectViewRows } from "./selectViewRows.js";
+import { indexedRow, selectViewRows } from "./selectViewRows.js";
 
 const extraction = uefiResultSchemas.extract_uefi_firmware;
 const fileRecord = extraction.shape.files.element;

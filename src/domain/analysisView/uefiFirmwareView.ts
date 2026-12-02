@@ -1,10 +1,5 @@
 import { viewParentIdentity } from "./viewParentIdentity.js";
-import {
-  exactNames,
-  indexedRow,
-  matchesName,
-  pageLimit,
-} from "./uefiViewSelection.js";
+import { exactNames, matchesName, pageLimit } from "./uefiViewSelection.js";
 import { namedCounts } from "./analysisViewCounts.js";
 import { z } from "zod";
 import { boundedList } from "../boundedList.js";
@@ -20,7 +15,7 @@ import {
   type UefiSectionRecord,
 } from "../uefi/uefiFirmwareAnalysis.js";
 import { invalidAnalysisView } from "./analysisViewErrors.js";
-import { selectViewRows } from "./selectViewRows.js";
+import { indexedRow, selectViewRows } from "./selectViewRows.js";
 import {
   boundedViewLimitations,
   completeWithinViewCoverage,
