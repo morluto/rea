@@ -585,7 +585,7 @@ export interface FatUnaccountedBytes {
  * describes. A slice whose alignment is unknown admits no padding.
  */
 export const fatUnaccountedBytes = (
-  tableEnd: number,
+  tableEnd: number | undefined,
   fileSize: number,
   slices: readonly {
     readonly offset: number;
@@ -593,7 +593,9 @@ export const fatUnaccountedBytes = (
     readonly alignmentExponent: number | null;
   }[],
 ): FatUnaccountedBytes => {
-  let reach = tableEnd;
+  const ordered = [...slices].sort((a, b) => a.offset - b.offset);
+  // Without the table extent only gaps between or after slices are measurable.
+  let reach = tableEnd ?? ordered[0]?.offset ?? fileSize;
   let bytes = 0;
   let ranges = 0;
   let firstOffset: number | null = null;
@@ -603,7 +605,7 @@ export const fatUnaccountedBytes = (
     ranges += 1;
     firstOffset ??= start;
   };
-  for (const slice of [...slices].sort((a, b) => a.offset - b.offset)) {
+  for (const slice of ordered) {
     const alignment = 2 ** (slice.alignmentExponent ?? 0);
     gapUntil(Math.ceil(reach / alignment) * alignment, slice.offset);
     reach = Math.max(reach, slice.offset + slice.size);
