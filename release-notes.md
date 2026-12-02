@@ -300,6 +300,7 @@
 * **doctor:** share provider check classification ([#15754](https://github.com/morluto/rea/issues/15754)) ([8412025](https://github.com/morluto/rea/commit/8412025724edbb4c153b22f98820a915c00bacbe))
 * **domain:** reuse graph projection and validation helpers ([#15173](https://github.com/morluto/rea/issues/15173)) ([5a213e4](https://github.com/morluto/rea/commit/5a213e43cac104918ce22f322121d6af4de77627))
 * **dotnet:** share assembly reference row identity ([#15702](https://github.com/morluto/rea/issues/15702)) ([7851c78](https://github.com/morluto/rea/commit/7851c78de1d0dd1beb5f0bc2768e7d6383c91034))
+* **dotnet:** share inline metadata string reads ([#15889](https://github.com/morluto/rea/issues/15889)) ([ccf6c6d](https://github.com/morluto/rea/commit/ccf6c6d1b82c3f86ea41c1f204ed3b29c52daaa2))
 * **dotnet:** share managed signature decode issue classification ([#15689](https://github.com/morluto/rea/issues/15689)) ([c7cb5b1](https://github.com/morluto/rea/commit/c7cb5b15058f903081aeff5338fc6765efbdde3b))
 * **dotnet:** share partial metadata failure projection ([#15723](https://github.com/morluto/rea/issues/15723)) ([3c79efe](https://github.com/morluto/rea/commit/3c79efe7197365cb477d431caf6d4f953b1b878d))
 * **dtbo:** consolidate header diagnostics ([#15774](https://github.com/morluto/rea/issues/15774)) ([a4c5180](https://github.com/morluto/rea/commit/a4c51800280b7a4f4c915422c9576107b12808e9))
