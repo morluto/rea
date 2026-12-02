@@ -373,9 +373,11 @@ const projectResolvedAnalysisView = (
   {
     selectedTarget,
     formatRecordPage,
+    compactSummaryLimitations = false,
   }: {
     readonly selectedTarget?: EvidenceSubjectTarget | undefined;
     readonly formatRecordPage?: AnalysisViewParent["formatRecordPage"];
+    readonly compactSummaryLimitations?: boolean;
   } = {},
 ): Result<Evidence, AnalysisError> => {
   const presentation =
@@ -394,7 +396,23 @@ const projectResolvedAnalysisView = (
       projected.value.artifact?.sha256,
     );
     if (!identity.ok) return identity;
-    return ok(createAnalysisViewEvidence(input, presentation, projected.value));
+    const result = projected.value;
+    return ok(
+      createAnalysisViewEvidence(
+        input,
+        presentation,
+        compactSummaryLimitations &&
+          result.kind === "summary" &&
+          result.limitations.length > 0
+          ? {
+              ...result,
+              limitations: [
+                "See the retained parent Evidence for complete limitations.",
+              ],
+            }
+          : result,
+      ),
+    );
   };
   return input.view.kind === "evidence-json" && input.view.limit === undefined
     ? evidenceJsonPageWithin(budgetBytes, project)
@@ -460,6 +478,7 @@ const analysisViewParentOf = (
  */
 export const summarizeOverBudgetEvidence = (
   evidence: Evidence,
+  compactSummaryLimitations = false,
 ): Result<Evidence, AnalysisError> => {
   const view = { kind: "summary" } as const;
   const source = {
@@ -471,7 +490,10 @@ export const summarizeOverBudgetEvidence = (
     prepareAnalysisViewProjection(view),
     evidence,
     viewBudgetBytes(undefined),
-    { selectedTarget: evidenceSubjectTarget(evidence.subject) },
+    {
+      selectedTarget: evidenceSubjectTarget(evidence.subject),
+      compactSummaryLimitations,
+    },
   );
 };
 

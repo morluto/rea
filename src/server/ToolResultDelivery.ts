@@ -768,7 +768,7 @@ const overBudgetSummary = (
     pageable: selection.pageable,
   });
   if (completeBytes === undefined || budget === undefined) return undefined;
-  const summary = summarizeOverBudgetEvidence(evidence);
+  let summary = summarizeOverBudgetEvidence(evidence);
   if (!summary.ok || !contract.outputSchema.safeParse(summary.value).success)
     return undefined;
   const facts = {
@@ -779,18 +779,24 @@ const overBudgetSummary = (
     recovery: { kind: "session" },
   } as const;
   const delivery = agentBudgetDelivery(facts);
-  // MCP sends the summary beside its delivery facts. When that answer is
-  // itself over the budget, refuse with the same facts instead: the complete
-  // Evidence is retained, and delivery.next pages it.
-  const answerBytes = jsonValueByteLength(
-    { summary: summary.value, delivery } as unknown as JsonValue,
-    budget.bytes + 1,
-  );
-  if (answerBytes > budget.bytes)
-    return {
-      kind: "summary-over-budget",
-      delivery: agentBudgetDelivery({ ...facts, withheld: true }),
-    };
+  const fitsBudget = (value: Evidence) =>
+    jsonValueByteLength(
+      { summary: value, delivery } as unknown as JsonValue,
+      budget.bytes + 1,
+    ) <= budget.bytes;
+  if (!fitsBudget(summary.value)) {
+    const compact = summarizeOverBudgetEvidence(evidence, true);
+    if (
+      !compact.ok ||
+      !contract.outputSchema.safeParse(compact.value).success ||
+      !fitsBudget(compact.value)
+    )
+      return {
+        kind: "summary-over-budget",
+        delivery: agentBudgetDelivery({ ...facts, withheld: true }),
+      };
+    summary = compact;
+  }
   // The summary is retained like an explicit one, so its own ID resolves;
   // a summary that cannot be retained leaves complete delivery in place.
   if (recordSummary === undefined || !recordSummary(summary.value).ok)

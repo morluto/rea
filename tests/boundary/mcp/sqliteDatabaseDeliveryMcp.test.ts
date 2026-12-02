@@ -35,7 +35,7 @@ it.runIf(SQLITE_NATIVE_LIMITS_AVAILABLE)(
     }
 
     const { client } = await connectLocalToolsMcp(
-      {},
+      { REA_AGENT_RESULT_BUDGET_BYTES: "4096" },
       onTestFinished,
       {},
       undefined,
@@ -43,7 +43,7 @@ it.runIf(SQLITE_NATIVE_LIMITS_AVAILABLE)(
     );
     const inventory = await client.callTool({
       name: contract.name,
-      arguments: { path },
+      arguments: { path, detail: "complete" },
     });
     expect(inventory.isError, JSON.stringify(inventory.content)).not.toBe(true);
     expect(
