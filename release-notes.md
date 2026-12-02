@@ -602,6 +602,7 @@
 * **clients:** verify native OpenCode integration against OpenCode V2 ([#10178](https://github.com/morluto/rea/issues/10178)) ([104c1c1](https://github.com/morluto/rea/commit/104c1c189e5996a7e46314744d1591e9e43036e7))
 * **cli:** reuse captured result output setup ([#16045](https://github.com/morluto/rea/issues/16045)) ([e9447b2](https://github.com/morluto/rea/commit/e9447b2ad82af5f33e5c1379bc21c8164c235637))
 * **cli:** reuse filtered output capture streams ([#15897](https://github.com/morluto/rea/issues/15897)) ([dda7527](https://github.com/morluto/rea/commit/dda75275169fc5592ba9f6fe33fa20eb3e968090))
+* **cli:** reuse formatting recovery output capture ([#16106](https://github.com/morluto/rea/issues/16106)) ([753cd9d](https://github.com/morluto/rea/commit/753cd9d51b55f1c598a0ea3028ec351c7fb1f392))
 * **cli:** reuse Unicode output capture streams ([#15900](https://github.com/morluto/rea/issues/15900)) ([2ab61af](https://github.com/morluto/rea/commit/2ab61af2a9bd387ca2ffc1bdb3ce2e05e2e92d5b))
 * **cli:** select export-web-scripts' capture file in the contract parity check ([#15418](https://github.com/morluto/rea/issues/15418)) ([0b7f222](https://github.com/morluto/rea/commit/0b7f2229b52b02dd34b0f5e84819ef76e352171d))
 * **cli:** share address and procedure discovery fixtures ([#15871](https://github.com/morluto/rea/issues/15871)) ([48f886b](https://github.com/morluto/rea/commit/48f886bdef398e5b49d31d8fc308c34aed1af636))
