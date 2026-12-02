@@ -621,14 +621,18 @@ export const auditEvidenceBundle = (
     ): void => {
       if (matched.trim() === "") return;
       // Unknown histories repeat revisions; identical matches from later
-      // revisions collapse instead of spamming duplicate findings.
-      const dedupeKey = `${unknownId}#${pointer}#${ruleId}#${hashPrefix(matched)}`;
+      // revisions collapse instead of spamming duplicate findings. A revision
+      // that changes the text at a pointer is a different finding.
+      const dedupeKey = `${unknownId}@r${unknown.revision}#${pointer}#${ruleId}#${hashPrefix(matched)}`;
       if (seenUnknownFindingKeys.has(dedupeKey)) return;
       seenUnknownFindingKeys.add(dedupeKey);
       candidates.push({
         severity,
         rule_id: ruleId,
-        evidence_id: unknownId,
+        // Every revision of one unknown shares its unknown_id, so the
+        // revision is part of the coordinate: two findings at the same pointer
+        // in different revisions stay distinguishable.
+        evidence_id: `${unknownId}@r${unknown.revision}`,
         pointer,
         matched,
       });

@@ -13,6 +13,7 @@ import { unknownTarget } from "./targetIdentity.js";
 import {
   createResidualUnknown,
   recordUnknownInputSchema,
+  updateResidualUnknown,
 } from "./residualUnknown.js";
 
 const PROVIDER = { id: "fixture", name: "Fixture", version: "1" } as const;
@@ -145,6 +146,39 @@ describe("evidence bundle audit", () => {
     expect(result.failures).toBe(1);
     expect(result.findings[0]!.rule_id).toBe("credential-bearer-token");
     expect(JSON.stringify(result)).not.toContain("abc123def456ghi789xyz");
+  });
+
+  it("keeps unknown revisions distinguishable in evidence_id", () => {
+    const first = unknown(
+      "why does the client send Bearer abc123def456ghi789xyz",
+    );
+    const second = updateResidualUnknown(
+      first,
+      {
+        ...recordUnknownInputSchema.parse({
+          question: first.question,
+          severity: "low",
+          domain: "audit",
+          supporting_evidence_ids: [],
+          contradicting_evidence_ids: [],
+          required_authority: "shipped-artifact",
+          required_confidence: "observed",
+          required_environment: null,
+          recommended_probes: [],
+          relationships: [],
+        }),
+        unknown_id: first.unknown_id,
+        expected_revision: 1,
+        status: "investigating",
+        resolution: null,
+      },
+      "ev_" + "0".repeat(64),
+    );
+    const result = auditEvidenceBundle(
+      createEvidenceBundle([record({ ok: true })], [first, second]),
+    );
+    const ids = result.findings.map(({ evidence_id }) => evidence_id);
+    expect(ids).toEqual([`${first.unknown_id}@r1`, `${first.unknown_id}@r2`]);
   });
 
   it("sorts findings deterministically and validates the finding shape", () => {
