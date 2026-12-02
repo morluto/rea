@@ -23,7 +23,7 @@ import {
   type AnalysisViewParent,
 } from "./analysisViewParent.js";
 import {
-  assertOwnedView,
+  ownedView,
   type AdmittedView,
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
@@ -259,17 +259,17 @@ const selectedRows = (
 /** Page a retained extraction manifest without repeating the extraction. */
 export const projectUefiExtractionView = (
   parent: AnalysisViewParent,
-  view: AdmittedView,
+  admitted: AdmittedView,
 ) => {
-  if (view.kind !== "summary" && view.kind !== "uefi-extraction")
-    return invalidAnalysisView(
-      "UEFI extraction Evidence supports summary and uefi-extraction views.",
-    );
-  assertOwnedView<SummaryAnalysisView | UefiExtractionView>(
-    view,
+  const view = ownedView<SummaryAnalysisView | UefiExtractionView>(
+    admitted,
     "summary",
     "uefi-extraction",
   );
+  if (view === undefined)
+    return invalidAnalysisView(
+      "UEFI extraction Evidence supports summary and uefi-extraction views.",
+    );
   const parsed = readReport(parent);
   if (!parsed.ok) return parsed;
   const r = parsed.value;

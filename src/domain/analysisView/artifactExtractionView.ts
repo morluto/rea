@@ -31,7 +31,7 @@ import {
   pageViewCoverage,
 } from "./analysisViewCoverage.js";
 import {
-  assertOwnedView,
+  ownedView,
   type AdmittedView,
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
@@ -253,18 +253,18 @@ const collectionPage = (
 /** Project a retained extraction's summary or one page of its lists. */
 export const projectArtifactExtractionView = (
   parent: AnalysisViewParent,
-  admitted: AdmittedView,
+  request: AdmittedView,
 ) => {
-  if (admitted.kind !== "artifact-extraction" && admitted.kind !== "summary")
+  const admitted = ownedView<SummaryAnalysisView | ExtractionView>(
+    request,
+    "summary",
+    "artifact-extraction",
+  );
+  if (admitted === undefined)
     return invalidAnalysisView(
       "Select an artifact-extraction or summary view.",
       "kind",
     );
-  assertOwnedView<SummaryAnalysisView | ExtractionView>(
-    admitted,
-    "summary",
-    "artifact-extraction",
-  );
   const parsed = readExtraction(parent);
   if (!parsed.ok) return parsed;
   const subject = evidenceSubjectTarget(parent.subject);
