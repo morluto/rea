@@ -251,6 +251,7 @@
 * **android:** share named member paging ([#15850](https://github.com/morluto/rea/issues/15850)) ([1f51cd9](https://github.com/morluto/rea/commit/1f51cd9adfe644ea9a174e85045b21c11c57517b))
 * **api-contract:** share parser heap admission ([#15725](https://github.com/morluto/rea/issues/15725)) ([cacaefe](https://github.com/morluto/rea/commit/cacaefe8f827b6bc01ea511df04380a2bd410805))
 * **apple-ips:** share lossless JSON container parsing ([#15730](https://github.com/morluto/rea/issues/15730)) ([3454894](https://github.com/morluto/rea/commit/34548945c5d20bf24a55c1bd058f1d55b2fd7291))
+* **apple:** reuse asset catalog coverage defaults ([#15938](https://github.com/morluto/rea/issues/15938)) ([c3e73a8](https://github.com/morluto/rea/commit/c3e73a808c0113b89611dad28718d8a83fffd9f0))
 * **apple:** share bundle executable error handling ([#15869](https://github.com/morluto/rea/issues/15869)) ([0b24390](https://github.com/morluto/rea/commit/0b243905e47cda04688af82788e069680d32324c))
 * **apple:** share bundle reader cleanup ownership ([#15865](https://github.com/morluto/rea/issues/15865)) ([2f19d05](https://github.com/morluto/rea/commit/2f19d0527a15fd9f2299ee673415b5c6010ebff6))
 * **apple:** share missing bundle layout reporting ([#15757](https://github.com/morluto/rea/issues/15757)) ([6bb42af](https://github.com/morluto/rea/commit/6bb42af594bda51d61982d7b547658498bae8a4d))
