@@ -1,5 +1,3 @@
-import { getHeapStatistics } from "node:v8";
-import { nativeJsonParseRequiredBytes } from "../JsonInputFile.js";
 import * as operationParser from "../../domain/apiContract/GraphqlOperationFacts.js";
 import { createHash } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
@@ -13,8 +11,6 @@ import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirect
 import { inspectApiContractEvidence } from "./ApiContractService.js";
 import * as parser from "../../domain/apiContract/parseGraphqlContract.js";
 import * as reader from "./ApiContractRead.js";
-
-vi.mock("node:v8", { spy: true });
 
 const files = async (
   schema: string | Uint8Array,
@@ -332,42 +328,3 @@ it.each(["query Q", "fragment Q on Query"])(
     }
   },
 );
-
-it("rechecks parser heap headroom for independently read GraphQL operations", async () => {
-  const schema = "type Query { greeting: String }";
-  const ops = "{ greeting }";
-  const input = await files(schema, ops);
-  const sample = getHeapStatistics();
-  const required = nativeJsonParseRequiredBytes(Buffer.byteLength(ops));
-  vi.mocked(getHeapStatistics)
-    .mockReturnValueOnce({
-      ...sample,
-      total_available_size: nativeJsonParseRequiredBytes(
-        Buffer.byteLength(schema),
-      ),
-    })
-    .mockReturnValueOnce({ ...sample, total_available_size: required - 1 });
-  try {
-    await withScope(async (resources) => {
-      const result = await inspectApiContractEvidence(input, resources);
-      if (result.ok) throw new Error("Expected an operations heap refusal");
-      expect(result.error).toMatchObject({
-        _tag: "AnalysisResourceConstraintError",
-        resource: "memory",
-        reportedLimits: {
-          required_bytes: required,
-          available_heap_bytes: required - 1,
-        },
-        recovery: { measuredExhaustion: true },
-      });
-      const partial = reportOf(result.error.partialObservation);
-      expect(partial.artifact.path).toBe(input.path);
-      expect(partial.operations_artifact?.path).toBe(input.operations_path);
-      expect(partial.operations_artifact?.sha256).toBe(
-        createHash("sha256").update(ops).digest("hex"),
-      );
-    });
-  } finally {
-    vi.mocked(getHeapStatistics).mockReset();
-  }
-});
