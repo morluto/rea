@@ -299,6 +299,7 @@
 * **javascript:** share semantic map list appends ([#15639](https://github.com/morluto/rea/issues/15639)) ([82eebbc](https://github.com/morluto/rea/commit/82eebbcb1e42abf2283a6a3c102c05ceb1dbe26f))
 * **json:** centralize input read failure handling ([#15567](https://github.com/morluto/rea/issues/15567)) ([3b73422](https://github.com/morluto/rea/commit/3b734220048628b510d9b8617c015f82527d9b32))
 * **kernel-module:** share section admission ([#15511](https://github.com/morluto/rea/issues/15511)) ([c72115f](https://github.com/morluto/rea/commit/c72115f803665ee224ec8966b36565788d4a921f))
+* **ledger:** share Evidence links from bindings ([#15775](https://github.com/morluto/rea/issues/15775)) ([93dcb1a](https://github.com/morluto/rea/commit/93dcb1a8a87bcabb2f48f8ca69b2b5211a2409d3))
 * **macho:** share image table declaration checks ([#15551](https://github.com/morluto/rea/issues/15551)) ([78bd463](https://github.com/morluto/rea/commit/78bd463b3e40613fe7c1099e867b4a0447ad6661))
 * **macos-pkg:** report XAR recovery at refusal ([#15497](https://github.com/morluto/rea/issues/15497)) ([2cb2c80](https://github.com/morluto/rea/commit/2cb2c80ce01e4e213f5e7382967f0f0a5c680ed3))
 * **managed:** share ambiguous member projection ([#15728](https://github.com/morluto/rea/issues/15728)) ([15e539b](https://github.com/morluto/rea/commit/15e539b939615a076f9ed899b5ad16284eabf4da))
