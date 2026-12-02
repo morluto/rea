@@ -94,11 +94,6 @@ const holdZipProducerSettlement = (failure?: Error) => {
     .mockImplementation(async function* (this: ZipReader<unknown>, options) {
       for await (const entry of original.call(this, options)) {
         if (!entry.directory) {
-          if (entry.filename === "compressed-over-cutoff") {
-            expect(entry.uncompressedSize).toBe(cutoff);
-            expect(entry.compressionMethod).toBe(8);
-            expect(entry.compressedSize).toBeGreaterThan(cutoff);
-          }
           const getData = entry.getData.bind(entry);
           entry.getData = async (writer, dataOptions) => {
             const result = await getData(writer, dataOptions).finally(
@@ -635,6 +630,11 @@ it("dispatches only small deflated members to zip.js's inline path", async () =>
     .mockImplementation(async function* (this: ZipReader<unknown>, options) {
       for await (const entry of original.call(this, options)) {
         if (!entry.directory) {
+          if (entry.filename === "compressed-over-cutoff") {
+            expect(entry.uncompressedSize).toBe(cutoff);
+            expect(entry.compressionMethod).toBe(8);
+            expect(entry.compressedSize).toBeGreaterThan(cutoff);
+          }
           const getData = entry.getData.bind(entry);
           entry.getData = (sink, extractionOptions) => {
             selected.set(entry.filename, [
