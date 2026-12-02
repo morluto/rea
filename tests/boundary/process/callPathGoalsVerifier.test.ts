@@ -71,7 +71,8 @@ it.each([
           }
           async connect() {}
           async callTool({ name }, { toolDefinition }) {
-            if (!toolDefinition?.outputSchema?.properties)
+            const bound = toolDefinition?.outputSchema;
+            if (!bound?.properties && !bound?.anyOf)
               throw new Error("canonical output schema was not bound");
             if (name === "open_binary") { fail("open-reply"); return {}; }
             if (name === "binary_session") return { open: !closed || stage === "session-check" };

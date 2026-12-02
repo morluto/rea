@@ -77,8 +77,16 @@ describe("multi-goal call paths", () => {
 
 describe("multi-goal uncertainty and compatibility", () => {
   it.each([
-    { status: "partial", limitations: ["Some callers are unresolved"] },
-    { status: "unknown", reason: "No caller coverage supplied" },
+    {
+      status: "partial",
+      limitations: ["Some callers are unresolved"],
+      limited_directions: ["callers"],
+    },
+    {
+      status: "unknown",
+      reason: "No caller coverage supplied",
+      limited_directions: ["callers"],
+    },
   ] satisfies RelationshipCoverage[])(
     "keeps $status empty callers unknown and excludes them from roots",
     async (coverage) => {

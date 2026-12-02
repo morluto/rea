@@ -99,7 +99,10 @@ export const enhancedInputSchemas = {
   trace_feature: traceLiteralInputSchema,
   trace_call_path: z
     .strictObject({
-      start: z.string().min(1).describe("A starting procedure symbol or address"),
+      start: z
+        .string()
+        .min(1)
+        .describe("A starting procedure symbol or address"),
       goal: z
         .string()
         .min(1)
