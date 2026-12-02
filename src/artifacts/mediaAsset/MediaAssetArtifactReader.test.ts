@@ -85,6 +85,40 @@ describe("media asset recognition", () => {
 });
 
 describe("Ogg Opus headers", () => {
+  it.each([0, 1, 2, 15])(
+    "reads compatible OpusHead version %i",
+    async (version) => {
+      const result = await read("ogg-opus", oggOpusFixture(version));
+      expect(result.metadata).toMatchObject({
+        channel_count: 2,
+        pre_skip: 312,
+        input_sample_rate: 48_000,
+        mapping_family: 0,
+        vendor: "test",
+        extent_check: "consistent",
+      });
+      expect(result.entries.map(({ path }) => path)).toEqual([
+        "pages/0.bin",
+        "pages/1.bin",
+        "audio.bin",
+      ]);
+      expect(result.coverage).toEqual([
+        { status: "complete", limitations: [] },
+      ]);
+    },
+  );
+
+  it.each([16, 32, 64, 128, 255])(
+    "refuses incompatible OpusHead version %i",
+    async (version) => {
+      await expect(
+        read("ogg-opus", oggOpusFixture(version)),
+      ).rejects.toMatchObject({
+        parseFailure: { kind: "malformed", format: "ogg-opus" },
+      });
+    },
+  );
+
   it("reports OpusHead facts, vendor and page regions", async () => {
     const bytes = oggOpusFixture();
     const result = await read("ogg-opus", bytes);
