@@ -54,6 +54,7 @@ type Frame =
 export type KubernetesAuditLineParse =
   | {
       readonly kind: "event";
+      /** Retained strings and list entries own their storage independently of the source line. */
       readonly value: Record<string, unknown>;
       /** True when the tokenizer stopped before the record's closing brace. */
       readonly depthLimited: boolean;
