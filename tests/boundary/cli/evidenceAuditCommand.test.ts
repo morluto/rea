@@ -47,7 +47,7 @@ cliTest(
     const path = join(root, "bundle.json");
     await writeFile(path, JSON.stringify(leakedBundle()));
     const result = await cli.run({
-      arguments: ["evidence-audit", path, "--json"],
+      arguments: ["audit-evidence-bundle", path, "--json"],
     });
     // The audit command succeeds as a command; findings are report data,
     // not a command error, so the exit code stays zero for scriptability.
@@ -77,7 +77,7 @@ cliTest("exits zero for a clean bundle", async ({ cli }) => {
   const path = join(root, "bundle.json");
   await writeFile(path, JSON.stringify(cleanBundle()));
   const result = await cli.run({
-    arguments: ["evidence-audit", path, "--json"],
+    arguments: ["audit-evidence-bundle", path, "--json"],
   });
   expect(result.exitCode).toBe(0);
   expect(result.json).toMatchObject({
@@ -94,7 +94,7 @@ cliTest(
     const path = join(root, "record.json");
     await writeFile(path, JSON.stringify(cleanBundle().records[0] ?? {}));
     const result = await cli.run({
-      arguments: ["evidence-audit", path, "--json"],
+      arguments: ["audit-evidence-bundle", path, "--json"],
     });
     expect(result.exitCode).toBe(1);
     expect(result.json).toMatchObject({
