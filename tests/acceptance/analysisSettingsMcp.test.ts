@@ -34,8 +34,8 @@ it("recovers expanded ASAR listing admission on the same MCP connection independ
   );
   const { client, call } = await connectLocalToolsMcp();
   try {
-    await callOk(client, "open_binary", { path: archive });
-    await callOk(client, "update_analysis_settings", {
+    await callOk(call, "open_binary", { path: archive });
+    await callOk(call, "update_analysis_settings", {
       changes: [{ setting: "asar.max_listing_bytes", action: "set", value: 1 }],
     });
     const refused = await call("inspect_artifact", {});
@@ -51,7 +51,7 @@ it("recovers expanded ASAR listing admission on the same MCP connection independ
         },
       },
     });
-    await callOk(client, "update_analysis_settings", {
+    await callOk(call, "update_analysis_settings", {
       changes: [
         { setting: "asar.max_listing_bytes", action: "set", value: 4096 },
       ],
@@ -115,7 +115,7 @@ it("advertises exact contracts and recovers a full large-index archive over one 
       revision: 0,
       settings: [{ value: 16777216 }],
     });
-    await callOk(client, "open_binary", { path: archive });
+    await callOk(invoke, "open_binary", { path: archive });
     const failed = await invoke("inspect_artifact", {});
     expect(failed.isError).toBe(true);
     const errorText = failed.content.find((item) => item.type === "text");
@@ -185,8 +185,8 @@ it("advertises exact contracts and recovers a full large-index archive over one 
         statistics: { parsed_javascript_files: 2, parse_failures: 0 },
       },
     });
-    await callOk(client, "close_binary", {});
-    await callOk(client, "open_binary", { path: archive });
+    await callOk(invoke, "close_binary", {});
+    await callOk(invoke, "open_binary", { path: archive });
     expect(
       (
         await invoke("inspect_analysis_settings", {
@@ -197,11 +197,11 @@ it("advertises exact contracts and recovers a full large-index archive over one 
       revision: 1,
       settings: [{ value: 33554432, source: "runtime" }],
     });
-    await callOk(client, "update_analysis_settings", {
+    await callOk(invoke, "update_analysis_settings", {
       changes: [{ setting: "asar.max_header_bytes", action: "reset" }],
     });
     expect((await invoke("inspect_artifact", {})).isError).toBe(true);
-    await callOk(client, "close_binary", {});
+    await callOk(invoke, "close_binary", {});
     expect(
       (await invoke("inspect_analysis_settings", {})).structuredContent,
     ).toMatchObject({ revision: 2 });
@@ -217,7 +217,7 @@ it.each(["0", "2147483648"])(
       REA_JADX_OPERATION_TIMEOUT_MS: timeout,
     });
     try {
-      await callOk(client, "binary_session", {});
+      await callOk(call, "binary_session", {});
       const inspect = () =>
         call("inspect_analysis_settings", {
           settings: ["jadx.operation_timeout_ms"],
@@ -298,7 +298,7 @@ it("lowers, restores and seeds the native matching allowance over MCP", async ()
     expect(
       (await runtime.call("match_native_functions", request)).isError,
     ).not.toBe(true);
-    await callOk(runtime.client, "update_analysis_settings", {
+    await callOk(runtime.call, "update_analysis_settings", {
       changes: [
         {
           setting: "native.matching_representation_bytes",
@@ -315,7 +315,7 @@ it("lowers, restores and seeds the native matching allowance over MCP", async ()
       source: "runtime",
       agent_editable: true,
     });
-    await callOk(runtime.client, "update_analysis_settings", {
+    await callOk(runtime.call, "update_analysis_settings", {
       changes: [
         { setting: "native.matching_representation_bytes", action: "reset" },
       ],
@@ -365,7 +365,7 @@ it("lowers, restores and seeds the native matching allowance over MCP", async ()
     REA_NATIVE_MATCHING_REPRESENTATION_BYTES: "0",
   });
   try {
-    await callOk(invalid.client, "binary_session", {});
+    await callOk(invalid.call, "binary_session", {});
     const inspected = analysisSettingsResultSchema.parse(
       (
         await invalid.call("inspect_analysis_settings", {
@@ -479,22 +479,22 @@ it("starts with invalid runtime seeds and recovers ASAR and capture work on the 
         value: 64,
       },
     ];
-    await callOk(client, "update_analysis_settings", { changes });
-    await callOk(client, "open_binary", { path: archive });
+    await callOk(call, "update_analysis_settings", { changes });
+    await callOk(call, "open_binary", { path: archive });
     expect((await call("inspect_artifact", {})).isError).not.toBe(true);
     const inspected = await call("inspect_web_network_capture", {
       capture_path: capture,
       format: "har",
     });
     expect(inspected.isError, JSON.stringify(inspected)).not.toBe(true);
-    await callOk(client, "update_analysis_settings", {
+    await callOk(call, "update_analysis_settings", {
       changes: changes.map(({ setting }) => ({ setting, action: "reset" })),
     });
     expectSettingRefusal(
       await call("inspect_artifact", {}),
       "REA_ASAR_MAX_HEADER_BYTES",
     );
-    await callOk(client, "update_analysis_settings", { changes: [header] });
+    await callOk(call, "update_analysis_settings", { changes: [header] });
     expectSettingRefusal(
       await call("inspect_artifact", {}),
       "REA_ASAR_MAX_LISTING_BYTES",
@@ -506,7 +506,7 @@ it("starts with invalid runtime seeds and recovers ASAR and capture work on the 
       }),
       "REA_CAPTURE_DECODER_OLD_GENERATION_MIB",
     );
-    await callOk(client, "update_analysis_settings", { changes });
+    await callOk(call, "update_analysis_settings", { changes });
     expect((await call("inspect_artifact", {})).isError).not.toBe(true);
     expect(
       (
@@ -533,7 +533,7 @@ it.skipIf(process.platform === "win32")(
       REA_WINDOWS_CHANGE_TIME_SETTLE_MAX_POLLS: "invalid",
     });
     try {
-      await callOk(client, "open_binary", { path: archive });
+      await callOk(call, "open_binary", { path: archive });
       const inspected = await call("inspect_artifact", {});
       expect(inspected.isError, JSON.stringify(inspected)).not.toBe(true);
     } finally {
