@@ -205,6 +205,14 @@ export const ddsLayout = (
       `DDS payload holds ${String(payloadBytes)} byte(s) but its declared dimensions, mips and format need ${String(expected)}; the file is ${extent === "truncated" ? "truncated" : "followed by undeclared bytes"}.`,
     );
   }
+  // Every DDS surface holds at least one texel, so an empty payload is short
+  // even when the format's exact size is not derived.
+  if (expected === null && payloadBytes === 0) {
+    extent = "truncated";
+    limitations.push(
+      "DDS payload holds 0 bytes but the header declares at least one texel; the file is truncated.",
+    );
+  }
   if (expected === null)
     limitations.push(
       mips === undefined

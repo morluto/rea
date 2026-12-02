@@ -134,6 +134,13 @@ cliTest.for([
     expected: 65_536,
     extent: "truncated",
   },
+  {
+    label: "an NV12 header with no payload",
+    dxgiFormat: 103,
+    payloadBytes: 0,
+    expected: null,
+    extent: "truncated",
+  },
 ] as const)(
   "checks the DDS extent of $label through the CLI",
   async ({ dxgiFormat, payloadBytes, expected, extent }, { cli }) => {
