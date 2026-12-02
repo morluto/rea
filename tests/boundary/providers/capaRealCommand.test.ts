@@ -8,6 +8,7 @@ import { createCapaMatchesService } from "../../../src/composition/capa.js";
 import { capaMatchesSchema } from "../../../src/domain/capa/capaMatches.js";
 import { AnalysisInputError } from "../../../src/domain/analysisErrorCore.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { runningTestDeadline } from "../../support/runningTestDeadline.js";
 
 /** The installed command, or undefined; this lane skips without it. */
 const find = (): string | undefined => {
@@ -52,6 +53,13 @@ const AES_RULE = `rule:
       - mnemonic: aesdec
 `;
 
+/** The running test's remaining deadline, so a hung capa reports itself. */
+const commandDeadline = (): number => {
+  const deadline = runningTestDeadline();
+  if (deadline === undefined) throw new Error("Expected a test deadline");
+  return deadline;
+};
+
 const service = () =>
   createCapaMatchesService({ ...process.env, REA_CAPA_COMMAND: command });
 
@@ -60,7 +68,7 @@ const service = () =>
 // and exit codes against them.
 realCapaTest(
   "reports the matched rule with its ATT&CK id and address from the installed capa",
-  { timeout: 900_000 },
+  { tags: ["long-running"] },
   async () => {
     const root = await createTestTempDirectory("rea-capa-real-");
     const sample = join(root, "aes.sc64");
@@ -73,7 +81,7 @@ realCapaTest(
         path: sample,
         rules_path: rules,
         format: "sc64",
-        command_timeout_ms: 600_000,
+        command_timeout_ms: commandDeadline(),
       });
       expect(result.ok, JSON.stringify(result)).toBe(true);
       if (!result.ok) return;
@@ -105,7 +113,7 @@ realCapaTest(
 
 realCapaTest(
   "types the installed capa's unsupported-file exit as invalid input on path",
-  { timeout: 900_000 },
+  { tags: ["long-running"] },
   async () => {
     const root = await createTestTempDirectory("rea-capa-real-");
     const sample = join(root, "not-a-pe.txt");
@@ -117,7 +125,7 @@ realCapaTest(
       const result = await capa.inspect({
         path: sample,
         rules_path: rules,
-        command_timeout_ms: 600_000,
+        command_timeout_ms: commandDeadline(),
       });
       expect(result.ok).toBe(false);
       if (result.ok) return;
@@ -135,7 +143,7 @@ realCapaTest(
 
 realCapaTest(
   "types a rule the installed capa cannot load as invalid input on rules_path",
-  { timeout: 900_000 },
+  { tags: ["long-running"] },
   async () => {
     const root = await createTestTempDirectory("rea-capa-real-");
     const sample = join(root, "aes.sc64");
@@ -148,7 +156,7 @@ realCapaTest(
         path: sample,
         rules_path: rules,
         format: "sc64",
-        command_timeout_ms: 600_000,
+        command_timeout_ms: commandDeadline(),
       });
       expect(result.ok).toBe(false);
       if (result.ok) return;
