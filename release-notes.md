@@ -447,6 +447,7 @@
 * **views:** share web bundle page selection ([#15596](https://github.com/morluto/rea/issues/15596)) ([a6c2ab8](https://github.com/morluto/rea/commit/a6c2ab8efc86393f2147d823b7692c03e3e424bf))
 * **vsix:** reuse manifest record narrowing ([#15829](https://github.com/morluto/rea/issues/15829)) ([6555557](https://github.com/morluto/rea/commit/6555557989498b7628e129a65a4820758ad4f1e4))
 * **vsix:** share top-level manifest reads ([#15487](https://github.com/morluto/rea/issues/15487)) ([5a33808](https://github.com/morluto/rea/commit/5a3380839a3d4810361c68a3155a599cd8b5dca4))
+* **wasm:** reuse interface inventory coverage ([#15977](https://github.com/morluto/rea/issues/15977)) ([f4b0fa3](https://github.com/morluto/rea/commit/f4b0fa3c60ef498215c0457df7be9d13cd9b3b54))
 * **wxapkg:** retain one produced record per package member ([#15887](https://github.com/morluto/rea/issues/15887)) ([b9dd76c](https://github.com/morluto/rea/commit/b9dd76c687c4d34cb85017df8bbbc4680be43824))
 * **xml:** let a caller admit declared ISO-8859-1 XML text ([70fc6b7](https://github.com/morluto/rea/commit/70fc6b745b7fd8cbf648b458458592d147cdb22f))
 * **zip:** reuse the textual view format predicate ([#15952](https://github.com/morluto/rea/issues/15952)) ([6932f97](https://github.com/morluto/rea/commit/6932f97bf466ce2da8ab652f7c5ad4a3cfa8aa6a))
