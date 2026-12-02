@@ -351,6 +351,7 @@
 * **javascript:** share workflow graph input validation ([#15864](https://github.com/morluto/rea/issues/15864)) ([9ec3ca8](https://github.com/morluto/rea/commit/9ec3ca87bc524f0e2089387e2bf582ba07b9ea5c))
 * **json:** centralize input read failure handling ([#15567](https://github.com/morluto/rea/issues/15567)) ([3b73422](https://github.com/morluto/rea/commit/3b734220048628b510d9b8617c015f82527d9b32))
 * **kernel-module:** share section admission ([#15511](https://github.com/morluto/rea/issues/15511)) ([c72115f](https://github.com/morluto/rea/commit/c72115f803665ee224ec8966b36565788d4a921f))
+* **labview:** derive report facts during block traversal ([#15905](https://github.com/morluto/rea/issues/15905)) ([127b5a5](https://github.com/morluto/rea/commit/127b5a53cbc88f14d386cd711c5bb6596bded309))
 * **ledger:** reuse evaluation maps for orphan manifest IDs ([#15898](https://github.com/morluto/rea/issues/15898)) ([34fa343](https://github.com/morluto/rea/commit/34fa343534cfd27fb9ebdc0ef3add8501b46024f))
 * **ledger:** share Evidence links from bindings ([#15775](https://github.com/morluto/rea/issues/15775)) ([93dcb1a](https://github.com/morluto/rea/commit/93dcb1a8a87bcabb2f48f8ca69b2b5211a2409d3))
 * **macho:** share image table declaration checks ([#15551](https://github.com/morluto/rea/issues/15551)) ([78bd463](https://github.com/morluto/rea/commit/78bd463b3e40613fe7c1099e867b4a0447ad6661))
