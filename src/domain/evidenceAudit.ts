@@ -4,7 +4,10 @@ import { z } from "zod";
 import type { EvidenceBundle } from "./evidenceBundle.js";
 import type { Evidence } from "./evidence.js";
 import { requestHeaderSchema } from "./browserScenarioValues.js";
+import { commandObservationSchema } from "./commandObservation.js";
+import { jebResultSchemas } from "./jeb/jebAnalysis.js";
 import { absoluteLocalPathStringSchema } from "./localPath.js";
+import { functionDossierSchema } from "./native/functionDossier.js";
 import { compareUnicodeCodePoints } from "./unicodeCodePointOrder.js";
 
 /**
@@ -175,6 +178,31 @@ const DECOMPILED_PREDICATES = /(?:^|\.)(?:decompile|pseudo_?code|disassembl)/i;
  * would miss every decompilation produced by the default predicate.
  */
 const DECOMPILED_OPERATIONS = /decompile|pseudo_?code|disassembl/i;
+
+const decompiledResultPointers = (record: Evidence): ReadonlySet<string> => {
+  const pointers = new Set<string>();
+  if (
+    record.operation === "analyze_function" &&
+    functionDossierSchema.safeParse(record.normalized_result).success
+  )
+    pointers.add("/normalized_result/pseudocode");
+  if (
+    record.operation === "inspect_with_objdump" &&
+    typeof record.parameters === "object" &&
+    record.parameters !== null &&
+    !Array.isArray(record.parameters) &&
+    record.parameters.operation === "disassemble" &&
+    commandObservationSchema.safeParse(record.normalized_result).success
+  )
+    pointers.add("/normalized_result/stdout");
+  if (
+    record.operation === "decompile_jeb_item" &&
+    jebResultSchemas.decompile_jeb_item.safeParse(record.normalized_result)
+      .success
+  )
+    pointers.add("/normalized_result/text");
+  return pointers;
+};
 
 const hashPrefix = (value: string): string =>
   createHash("sha256").update(value, "utf8").digest("hex").slice(0, 8);
@@ -372,9 +400,11 @@ const isCredentialHeaderValue = (
 const auditRecord = (record: Evidence): readonly FindingCandidate[] => {
   const candidates: FindingCandidate[] = [];
   const evidenceId = record.evidence_id;
+  const decompiledPointers = decompiledResultPointers(record);
   const decompiledSurface =
     DECOMPILED_PREDICATES.test(record.predicate_type) ||
-    DECOMPILED_OPERATIONS.test(record.operation);
+    DECOMPILED_OPERATIONS.test(record.operation) ||
+    decompiledPointers.size > 0;
 
   const pushMatch = (
     severity: "failure" | "warning",
@@ -424,11 +454,13 @@ const auditRecord = (record: Evidence): readonly FindingCandidate[] => {
       if (reportDecompiled && decompiledSurface) {
         // Decompiler output embeds target-authored strings verbatim; publishing
         // it wholesale can leak proprietary source text. Only fields that own
-        // decompiler text carry the warning: the typed pseudocode field, and
-        // the direct-text shape of single-string results. Status strings and
-        // addresses inside batch results are not decompiled payload.
+        // decompiler text carry the warning: operation-owned typed result
+        // fields, the pseudocode field, and the direct-text shape of
+        // single-string results. Status strings and addresses are not payload.
         const isPseudocodeOwner =
-          key === "pseudocode" || (key === undefined && parent === undefined);
+          decompiledPointers.has(pointer) ||
+          key === "pseudocode" ||
+          (key === undefined && parent === undefined);
         if (isPseudocodeOwner) {
           pushMatch("warning", "decompiled-payload", pointer, text);
         }

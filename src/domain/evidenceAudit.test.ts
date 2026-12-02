@@ -6,6 +6,7 @@ import {
   evidenceAuditResultSchema,
 } from "./evidenceAudit.js";
 import { createEvidence, withEvidenceCallerInputPath } from "./evidence.js";
+import { ghidraFunctionDossier } from "./ghidraValues.fixture.js";
 import type { JsonValue } from "./jsonValue.js";
 import { createEvidenceBundle } from "./evidenceBundle.js";
 import { unknownTarget } from "./targetIdentity.js";
@@ -300,6 +301,71 @@ describe("evidence bundle audit leak rules", () => {
     // Only the typed pseudocode field owns decompiler text; the sibling
     // status string must not produce a decompiled-payload warning.
     expect(pointers).toEqual(["/normalized_result/pseudocode"]);
+  });
+
+  it("flags analyze_function dossier pseudocode as decompiled payload", () => {
+    const analyzed = createEvidence(SUBJECT, PROVIDER, {
+      operation: "analyze_function",
+      parameters: { address: "0x1000" },
+      result: ghidraFunctionDossier(),
+      confidence: "observed",
+      authority: "shipped-artifact",
+    });
+    const result = auditEvidenceBundle(createEvidenceBundle([analyzed]));
+    const pointers = result.findings
+      .filter((finding) => finding.rule_id === "decompiled-payload")
+      .map((finding) => finding.pointer);
+    expect(pointers).toEqual(["/normalized_result/pseudocode"]);
+  });
+
+  it("flags selected objdump disassembly stdout as decompiled payload", () => {
+    const observed = createEvidence(SUBJECT, PROVIDER, {
+      operation: "inspect_with_objdump",
+      parameters: { operation: "disassemble", path: "/tmp/program" },
+      result: {
+        stdout: "  1000:\tret\n",
+        stderr: "",
+        exit_code: 0,
+        signal: null,
+        output_truncated: false,
+        completion_status: "complete",
+        artifact_sha256_after: "a".repeat(64),
+        artifact_changed: false,
+      },
+      confidence: "observed",
+      authority: "shipped-artifact",
+    });
+    const result = auditEvidenceBundle(createEvidenceBundle([observed]));
+    const pointers = result.findings
+      .filter((finding) => finding.rule_id === "decompiled-payload")
+      .map((finding) => finding.pointer);
+    expect(pointers).toEqual(["/normalized_result/stdout"]);
+  });
+
+  it("flags JEB decompiled item text as decompiled payload", () => {
+    const decompiled = createEvidence(SUBJECT, PROVIDER, {
+      operation: "decompile_jeb_item",
+      parameters: { item_address: "0x1000", item_kind: "method" },
+      result: {
+        engine: {
+          name: "jeb",
+          version: "1",
+          endpoint: "tcp://127.0.0.1:fixture",
+          gui_client: false,
+        },
+        unit_path: null,
+        item_address: "0x1000",
+        item_kind: "method",
+        text: "int main(void) { return 0; }",
+      },
+      confidence: "observed",
+      authority: "shipped-artifact",
+    });
+    const result = auditEvidenceBundle(createEvidenceBundle([decompiled]));
+    const pointers = result.findings
+      .filter((finding) => finding.rule_id === "decompiled-payload")
+      .map((finding) => finding.pointer);
+    expect(pointers).toEqual(["/normalized_result/text"]);
   });
 
   it("matches non-ASCII home directory names", () => {
