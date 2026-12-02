@@ -68,7 +68,10 @@ export interface BfltExecutable {
   readonly metadata: BfltMetadata;
   readonly segments: readonly BfltSegment[];
   readonly limitations: readonly string[];
-  /** False when a header range or the compressed body could not be served. */
+  /**
+   * False when a header range or the compressed body could not be served, or
+   * when loader image bytes lie outside every segment.
+   */
   readonly complete: boolean;
 }
 
@@ -193,6 +196,31 @@ const inflateBody = (
           : `The gzip body inflates past the fixed ${String(maxInflatedBytes)}-byte in-memory inflation ceiling; only the stored compressed bytes are exposed. Extract compressed-body.gz to decompress it externally.`
         : "The gzip body is not a readable gzip stream; only the stored compressed bytes are exposed.",
   };
+};
+
+/**
+ * Describe loader image ranges no segment serves. Text and data are
+ * contiguous from offset 0, and a relocation table that was read starts at or
+ * after `data_end`, so only a gap before the table and the bytes after the
+ * last served range remain. The loader reads nothing past the relocation table.
+ */
+const unexposedBytes = (
+  imageLength: number,
+  dataEnd: number,
+  table: { readonly start: number; readonly end: number } | undefined,
+  image: "file" | "inflated image",
+): string[] => {
+  const ranges: (readonly [number, number])[] = [];
+  let servedEnd = dataEnd;
+  if (table !== undefined) {
+    if (table.start > servedEnd) ranges.push([servedEnd, table.start]);
+    servedEnd = table.end;
+  }
+  if (imageLength > servedEnd) ranges.push([servedEnd, imageLength]);
+  return ranges.map(
+    ([from, to]) =>
+      `${String(to - from)} byte(s) of the ${image}, starting at offset ${hex(from)}, lie outside text, data and the relocation table and were not exposed as entries.`,
+  );
 };
 
 /**
@@ -401,6 +429,16 @@ export const parseBflt = (
     }
   } else if (relocCount === 0 && !oldFormat) {
     outOfRange = 0;
+  }
+  if (complete && image !== null) {
+    const unexposed = unexposedBytes(
+      image.length,
+      dataEnd,
+      tableRead ? { start: relocStart, end: relocEnd } : undefined,
+      compressedFrom === undefined ? "file" : "inflated image",
+    );
+    limitations.push(...unexposed);
+    complete = unexposed.length === 0;
   }
   const truncated = relocations.length < relocCount && tableRead;
   if (truncated)

@@ -268,6 +268,60 @@ it("lists relocations past the inline budget as truncated and counts them all", 
   expect(image.segments.at(-1)?.bytes.length).toBe(relocations.length * 4);
 });
 
+it.each([
+  ["stored", 0x01, "file"],
+  ["GZIP", 0x05, "inflated image"],
+  ["GZDATA", 0x09, "inflated image"],
+] as const)(
+  "keeps coverage incomplete when %s image bytes follow the relocation table",
+  (_kind, flags, image) => {
+    const parsedImage = parsed(
+      bfltFile({
+        text: TEXT,
+        data: DATA,
+        relocations: [0, 0x10],
+        flags,
+        trailing: Buffer.from("APPENDED"),
+      }),
+    );
+    expect(parsedImage.complete).toBe(false);
+    expect(parsedImage.limitations).toEqual([
+      `8 byte(s) of the ${image}, starting at offset 0x60, lie outside text, data and the relocation table and were not exposed as entries.`,
+    ]);
+    expect(parsedImage.segments.map((s) => s.path)).toEqual([
+      "text.bin",
+      "data.bin",
+      "relocations.bin",
+    ]);
+  },
+);
+
+it("reports bytes after data_end as unexposed when there is no relocation table", () => {
+  const image = parsed(
+    bfltFile({ text: TEXT, data: DATA, trailing: Buffer.alloc(3) }),
+  );
+  expect(image.complete).toBe(false);
+  expect(image.limitations).toEqual([
+    "3 byte(s) of the file, starting at offset 0x58, lie outside text, data and the relocation table and were not exposed as entries.",
+  ]);
+});
+
+it("reports the gap between data_end and a later relocation table", () => {
+  const image = parsed(
+    bfltFile({ text: TEXT, data: DATA, relocations: [0], relocationGap: 4 }),
+  );
+  expect(image.complete).toBe(false);
+  expect(image.metadata.reloc_start).toBe(92);
+  expect(image.limitations).toEqual([
+    "4 byte(s) of the file, starting at offset 0x58, lie outside text, data and the relocation table and were not exposed as entries.",
+  ]);
+  expect(image.segments.map((s) => [s.path, s.fileOffset])).toEqual([
+    ["text.bin", 0],
+    ["data.bin", 80],
+    ["relocations.bin", 92],
+  ]);
+});
+
 it("does not list a relocation table that runs past the file", () => {
   const image = parsed(bfltFile({ relocations: [0], relocCount: 1000 }));
   expect(image.complete).toBe(false);

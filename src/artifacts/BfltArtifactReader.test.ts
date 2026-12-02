@@ -42,6 +42,34 @@ it("inventories a bFLT by magic with header facts and segment ranges", async () 
   ]);
 });
 
+it("keeps coverage unknown when bytes follow the relocation table", async () => {
+  const snapshot = await scanCanonicalArtifactInventory(
+    await createTestTempFile(
+      "rea-bflt-trailing-",
+      "app.flt",
+      bfltFile({
+        text: TEXT,
+        data: DATA,
+        relocations: [0],
+        trailing: Buffer.from("APPENDED-PAYLOAD"),
+      }),
+    ),
+  );
+  expect(snapshot.coverage.status).toBe("unknown");
+  expect(snapshot.limitations).toContain(
+    "16 byte(s) of the file, starting at offset 0x5c, lie outside text, data and the relocation table and were not exposed as entries.",
+  );
+  expect(
+    snapshot.occurrences
+      .filter((row) => row.logical_path !== ".")
+      .map((row) => [row.logical_path, row.source_location]),
+  ).toEqual([
+    ["data.bin", { offset: 80, length: 8 }],
+    ["relocations.bin", { offset: 88, length: 4 }],
+    ["text.bin", { offset: 0, length: 80 }],
+  ]);
+});
+
 it("extracts inflated GZIP segments", async () => {
   const directory = await createTestTempDirectory("rea-bflt-extract-");
   const path = join(directory, "app.flt");

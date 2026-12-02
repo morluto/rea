@@ -81,5 +81,9 @@ the file. Other problems become limitations beside the facts that still hold:
 - a relocation table starting before the end of the data segment or ending past the
   image leaves coverage unknown. Complete text and data segments remain
   available;
+- image bytes outside text, data and the relocation table leave coverage
+  unknown, and a limitation gives their offset and length. These are a gap
+  between `data_end` and `reloc_start`, or bytes after the table (after
+  `data_end` when there is none), which the loader never reads;
 - more than 64 relocations, where the inline list is truncated and
   `relocations.bin` keeps the full table.
