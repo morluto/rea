@@ -104,6 +104,20 @@ describe("readEvtxEventXml", () => {
     });
   });
 
+  it("reads a document that opens after a leading newline", () => {
+    const result = readEvtxEventXml(
+      utf8("\n<Event><System><EventID>1</EventID></System></Event>"),
+    );
+    expect(result.ok && result.value.event_id).toBe("1");
+  });
+
+  it("reads a document that opens after a leading comment", () => {
+    const result = readEvtxEventXml(
+      utf8("<!-- log --><Event><System><EventID>2</EventID></System></Event>"),
+    );
+    expect(result.ok && result.value.event_id).toBe("2");
+  });
+
   it("accepts a document with no EventData", () => {
     const result = readEvtxEventXml(
       utf8("<Event><System><EventID>1</EventID></System><EventData/></Event>"),

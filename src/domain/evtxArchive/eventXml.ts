@@ -209,12 +209,8 @@ export const readEvtxEventXml = (bytes: Buffer): EvtxEventXmlResult => {
   if (opensLikeBinaryXml(bytes)) return { ok: false, problem: "binary-xml" };
   const source = decodeText(bytes);
   if (source === null) return { ok: false, problem: "not-utf8" };
-  // A payload that decodes but does not open like XML is a token stream whose
-  // bytes happened to be valid text, not a damaged document.
-  if (!opensLikeXml(source)) return { ok: false, problem: "binary-xml" };
   if (!isText(source)) return { ok: false, problem: "empty" };
   const body = stripBoundaryPadding(source);
-  if (body.length === 0) return { ok: false, problem: "empty" };
   // Count nodes while streaming so a wide `EventData` cannot build an
   // unbounded `data` array. The syntax check still honours the most permissive
   // DOCTYPE policy, so a present DOCTYPE is reported as refused below rather
@@ -227,6 +223,14 @@ export const readEvtxEventXml = (bytes: Buffer): EvtxEventXmlResult => {
     if (declaredDocumentType(parsed.value) !== undefined)
       return { ok: false, problem: "doctype-refused" };
   } else {
+    // A payload that decodes to text but has no document to parse — it does
+    // not open like XML once the writer's padding is gone — is a BinXML token
+    // stream whose bytes happened to be valid text, not a damaged document.
+    // Unlike a syntax failure this is not reported as ill-formed, and the
+    // check cannot run before the parse: a document may open after a comment,
+    // which only the parser skips, and a character reference at the opening
+    // (`&#x3c;Event>`) makes `documentElement` its start tag.
+    if (!opensLikeXml(body)) return { ok: false, problem: "binary-xml" };
     const failure = parsed.error;
     if (failure.kind === "node-limit")
       return {
