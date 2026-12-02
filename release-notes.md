@@ -307,6 +307,7 @@
 * **dotnet:** share partial metadata failure projection ([#15723](https://github.com/morluto/rea/issues/15723)) ([3c79efe](https://github.com/morluto/rea/commit/3c79efe7197365cb477d431caf6d4f953b1b878d))
 * **dtbo:** consolidate header diagnostics ([#15774](https://github.com/morluto/rea/issues/15774)) ([a4c5180](https://github.com/morluto/rea/commit/a4c51800280b7a4f4c915422c9576107b12808e9))
 * **dwarf:** reuse file inspection evidence ([#15585](https://github.com/morluto/rea/issues/15585)) ([1497102](https://github.com/morluto/rea/commit/14971020db80a68cb21f7ee4a11a8768d4e8c776))
+* **elf:** centralize empty table range handling ([#15893](https://github.com/morluto/rea/issues/15893)) ([ecb62d0](https://github.com/morluto/rea/commit/ecb62d06169ff055d4b51227d41cf7c3fb6b05e1))
 * **elf:** reuse debug section location outcomes ([#15655](https://github.com/morluto/rea/issues/15655)) ([86239c7](https://github.com/morluto/rea/commit/86239c716b2b17d1163c53bc8687c6b6112c6954))
 * **elf:** share dependency view collection schemas ([#15780](https://github.com/morluto/rea/issues/15780)) ([6caa141](https://github.com/morluto/rea/commit/6caa141b3605869e886c1766302084851aee0abc))
 * **elf:** share kernel module entry-section validation ([#15875](https://github.com/morluto/rea/issues/15875)) ([48a29fc](https://github.com/morluto/rea/commit/48a29fcc15f0c6e3e265ea5c336fdc26c332b79f))
