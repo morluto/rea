@@ -398,6 +398,7 @@ it("bounds delivery when the complete record fits the ledger but its summary doe
         reported_limits: {
           agent_budget: {
             retained: "session",
+            note: expect.stringContaining("its summary could not be retained"),
             evidence_id: evidence.evidence_id,
             next: {
               operation: "inspect_analysis_view",

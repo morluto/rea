@@ -797,7 +797,10 @@ const overBudgetSummary = (
     return {
       kind: "summary-withheld",
       reason,
-      delivery: agentBudgetDelivery({ ...facts, withheld: true }),
+      delivery: agentBudgetDelivery({
+        ...facts,
+        withheld: reason === "retention" ? reason : true,
+      }),
     };
   return {
     kind: "summary",
