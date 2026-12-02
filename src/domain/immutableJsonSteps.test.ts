@@ -42,7 +42,9 @@ describe("cooperative owned snapshot sealing", () => {
     const steps = freezeOwnedJsonSnapshotSteps(value);
     expect(steps.next().done).toBe(false);
     deferred.value = Number.NaN;
-    expect(() => complete(steps)).toThrow();
+    expect(() => complete(steps)).toThrow(
+      "Immutable JSON snapshots require JSON values",
+    );
     expect(isImmutableJsonSnapshot(value)).toBe(false);
     const cancelled = {
       values: Array.from({ length: 10_000 }, () => ({ value: 1 })),
@@ -70,8 +72,14 @@ describe("cooperative owned snapshot sealing", () => {
         return 1;
       },
     };
-    for (const malformed of [sparse, cycle, accessor]) {
-      expect(() => complete(freezeOwnedJsonSnapshotSteps(malformed))).toThrow();
+    for (const [malformed, refusal] of [
+      [sparse, "Immutable JSON snapshots cannot contain sparse arrays"],
+      [cycle, "Immutable JSON snapshots cannot contain circular references"],
+      [accessor, "Immutable JSON snapshots cannot contain accessors"],
+    ] as const) {
+      expect(() => complete(freezeOwnedJsonSnapshotSteps(malformed))).toThrow(
+        refusal,
+      );
       expect(isImmutableJsonSnapshot(malformed)).toBe(false);
     }
     expect(accessed).toBe(false);

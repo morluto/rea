@@ -711,9 +711,37 @@ it.each([
         resourceScope: new ArtifactResourceScope(),
       }),
     ).rejects.toMatchObject({ reason });
-    await expect(access(outputRoot)).rejects.toThrow();
+    await expect(access(outputRoot)).rejects.toMatchObject({ code: "ENOENT" });
   },
 );
+
+it("keeps listed entries openable after a later enumeration ends early", async () => {
+  const root = await createTestTempDirectory("rea-dotnet-reenumerate-");
+  const path = join(root, "host.exe");
+  await writeFile(
+    path,
+    dotnetBundleFixture([
+      { path: "first", bytes: Buffer.from("one") },
+      { path: "second", bytes: Buffer.from("two") },
+    ]).bytes,
+  );
+  const reader = new DotnetBundleArtifactReader(path);
+  try {
+    const entries = [];
+    for await (const entry of reader.entries()) entries.push(entry);
+    expect(entries.map(({ path }) => path)).toEqual(["first", "second"]);
+    for await (const entry of reader.entries()) {
+      expect(entry.path).toBe("first");
+      break;
+    }
+    const chunks = [];
+    for await (const chunk of await reader.open(entries[1]!))
+      chunks.push(chunk);
+    expect(Buffer.concat(chunks).equals(Buffer.from("two"))).toBe(true);
+  } finally {
+    await reader.close();
+  }
+});
 
 it("rejects replacement, forged entry metadata and cancellation without losing cleanup", async () => {
   const root = await createTestTempDirectory("rea-dotnet-stable-");
@@ -780,7 +808,7 @@ it("rejects a replaced host even when its inventoried members are unchanged", as
       snapshot,
     ),
   ).rejects.toMatchObject({ reason: "integrity" });
-  await expect(access(outputRoot)).rejects.toThrow();
+  await expect(access(outputRoot)).rejects.toMatchObject({ code: "ENOENT" });
 });
 
 it("detects a renamed host, cancels an active compressed stream, and closes its descriptor", async () => {
@@ -1132,7 +1160,7 @@ it.each(["pe", "elf"] as const)(
         resourceScope: new ArtifactResourceScope(),
       }),
     ).rejects.toMatchObject({ _tag: "AnalysisTargetFailureError" });
-    await expect(access(outputRoot)).rejects.toThrow();
+    await expect(access(outputRoot)).rejects.toMatchObject({ code: "ENOENT" });
   },
 );
 

@@ -209,6 +209,13 @@ emulation, so actions can complete while that page is in the background.
 Its environment owner clears these overrides before disconnecting; other pages
 keep their media settings. Connecting does not create a bootstrap page.
 
+A capture whose actions and selected event/body/privacy finalization have completed
+can still return Evidence with `browser.cleanup: "incomplete"` when resource
+cleanup fails. Its limitations identify the retained resources; provider close
+retries their cleanup. Completed actions alone are insufficient: unsettled
+selected content or privacy finalization keeps the failure and partial observation.
+Existing capture gaps still prevent complete or equality-eligible claims.
+
 That cleanup requires REA to remain running. Abrupt termination, including
 Windows process-tree termination or POSIX `SIGKILL`, can leave the launch
 profile and Playwright artifacts behind. A profile can retain cookies, history,
@@ -247,6 +254,14 @@ cookie or local storage value from the page, and request steps and `goto`
 destinations can send [saved values](#saved-values). Raw URL userinfo credentials are rejected.
 Captured credential-header
 values are not retained, and declared secret values are redacted automatically.
+A literal `Authorization` header value or cookie seed is a transport credential,
+so it is redacted the same way: Evidence parameters and the scenario digest
+record `[REDACTED:literal:<step_id>.authorization]` or
+`[REDACTED:literal:storage.cookies.<index>]`, and captured content that echoes
+the value is redacted with that marker. Set `retain_literal_credentials: true`
+to keep such literals in Evidence as written, for example a disposable test
+token. Other literal values are ordinary evidence; secrecy is not inferred from
+names.
 A secret may be declared solely to
 redact matching observed content; every secret reference in an action, URL,
 storage value still needs a declaration. Ordinary query values

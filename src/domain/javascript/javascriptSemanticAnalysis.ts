@@ -1,3 +1,4 @@
+import { appendToMapList } from "../appendToMapList.js";
 import {
   resolveJavaScriptSemanticPrecision,
   type JavaScriptSemanticPrecisionInput,
@@ -2594,14 +2595,10 @@ const addAssignment = (
   if (binding === undefined) {
     // Unbound identifiers can denote host wrapper bindings (such as require),
     // which are separate from properties written through the global object.
-    const writes = state.ambientBindingWrites.get(identifier.name) ?? [];
-    writes.push(mutation);
-    state.ambientBindingWrites.set(identifier.name, writes);
+    appendToMapList(state.ambientBindingWrites, identifier.name, mutation);
     return;
   }
-  const writes = state.bindingWrites.get(binding.bindingId) ?? [];
-  writes.push(mutation);
-  state.bindingWrites.set(binding.bindingId, writes);
+  appendToMapList(state.bindingWrites, binding.bindingId, mutation);
   binding.mutable = true;
   binding.definitions.push({ kind: "assignment", location: range(identifier) });
   if (initializer !== null)

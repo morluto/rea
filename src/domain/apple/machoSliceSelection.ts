@@ -12,6 +12,7 @@ import {
 import {
   MACHO_CPU_TYPES,
   machoSliceFamily,
+  machoSliceNamesSubtypeOnly,
   machoSliceSubtypeSelector,
   type MachoSliceArchitecture,
   type MachoTargetSelection,
@@ -66,6 +67,7 @@ export const SHARED_SLICE_SELECTION_INPUT: SliceSelectionInput = {
     arm: "arm",
     arm64: "arm64",
     arm64e: "arm64e",
+    "arm64e.x1": "arm64e.x1",
   },
 };
 
@@ -127,14 +129,27 @@ const selectionError = (
   failure: MachoSliceSelectionFailure,
   input: SliceSelectionInput,
 ): AnalysisError => {
+  // The selector is well formed; the file's slices decide whether it
+  // matches, so the refusal names the slices instead of the schema.
   if (failure.kind !== "target")
-    return new AnalysisInputError(operation, undefined, [
+    return new AnalysisInputError(
+      operation,
       {
-        path: [input.architectureField],
-        reason: "invalid_value",
-        message: failure.message,
+        userMessage: failure.message,
+        remediationAction:
+          failure.kind === "ambiguous_architecture"
+            ? `Retry with ${input.architectureField} set to one of the architectures this file lists.`
+            : `Retry with ${input.architectureField} naming a slice this file contains, or omit it for a file that is not a universal Mach-O.`,
+        conformsToInputContract: true,
       },
-    ]);
+      [
+        {
+          path: [input.architectureField],
+          reason: "invalid_value",
+          message: failure.message,
+        },
+      ],
+    );
   return new AnalysisTargetFailureError(operation, path, failure.failure);
 };
 
@@ -147,15 +162,15 @@ interface FatSlice {
 /** Whether a value names a subtype, not only a CPU family. */
 const namesSubtype = (architecture: MachoSliceArchitecture): boolean =>
   architecture === "arm64" ||
-  architecture === "arm64e" ||
-  architecture === "x86_64";
+  architecture === "x86_64" ||
+  machoSliceNamesSubtypeOnly(architecture);
 
 /** The architecture values that address slices of this value's CPU family. */
 const familyValues = (
   architecture: MachoSliceArchitecture,
 ): readonly MachoSliceArchitecture[] =>
-  architecture === "arm64" || architecture === "arm64e"
-    ? ["arm64", "arm64e"]
+  machoSliceFamily(architecture) === "arm64"
+    ? ["arm64", "arm64e", "arm64e.x1"]
     : [architecture];
 
 /**
@@ -166,7 +181,7 @@ const addressedSlices = <Slice extends FatSlice>(
   family: readonly Slice[],
   architecture: MachoSliceArchitecture,
 ): readonly Slice[] =>
-  architecture !== "arm64e" && family.length === 1
+  !machoSliceNamesSubtypeOnly(architecture) && family.length === 1
     ? family
     : family.filter(
         (slice) =>

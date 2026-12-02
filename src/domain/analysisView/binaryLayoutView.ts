@@ -1,3 +1,4 @@
+import { viewParentIdentity } from "./viewParentIdentity.js";
 import { appendToMapList } from "../appendToMapList.js";
 import {
   analysisViewInputError,
@@ -20,6 +21,7 @@ import type {
 } from "./analysisViewShape.js";
 import { assertOwnedView } from "./analysisViewShape.js";
 import {
+  boundedViewLimitations,
   boundedViewMessages,
   completeWithinViewCoverage as completeCoverage,
   pageViewCoverage as pageCoverage,
@@ -100,14 +102,10 @@ const selectNamed = <Row extends { readonly name: LayoutName }>(
     if (selected !== undefined) return ok(selected.row);
   }
   if (matches.length === 0)
-    return err(
-      analysisViewInputError([
-        {
-          path: ["view", "selector", "name"],
-          reason: "invalid_value",
-          message: `No ${collection} named ${JSON.stringify(name)}. Collection has ${String(rows.length)} entries; page it to inspect exact indexes and names.`,
-        },
-      ]),
+    return invalidAnalysisView(
+      `No ${collection} named ${JSON.stringify(name)}. Collection has ${String(rows.length)} entries; page it to inspect exact indexes and names.`,
+      "selector",
+      "name",
     );
   return err(
     analysisViewInputError([
@@ -129,14 +127,10 @@ const selectIndexed = <Row>(
   const row = rows[index];
   if (row !== undefined) return ok(row);
   if (rows.length === 0)
-    return err(
-      analysisViewInputError([
-        {
-          path: ["view", "selector", "index"],
-          reason: "invalid_value",
-          message: `No retained ${collection} entries can be selected by index.`,
-        },
-      ]),
+    return invalidAnalysisView(
+      `No retained ${collection} entries can be selected by index.`,
+      "selector",
+      "index",
     );
   return err(
     analysisViewInputError([
@@ -158,18 +152,12 @@ const pageRows = <Row>(
 ): readonly Row[] => rows.slice(offset, offset + limit);
 
 const parentFields = (parent: AnalysisViewParent, layout: BinaryLayout) => ({
-  parent_evidence_id: parent.evidenceId,
-  parent_operation: "inspect_binary_layout" as const,
-  parent_digest: parent.evidenceId.slice(3),
+  ...viewParentIdentity(parent, "inspect_binary_layout"),
   artifact: {
     path: layout.artifact.path,
     sha256: layout.artifact.sha256,
   },
-  limitations: boundedViewMessages(
-    [...parent.limitations, ...layout.limitations],
-    parent.evidenceId,
-    "limitations",
-  ),
+  limitations: boundedViewLimitations(parent, layout.limitations),
   unknowns: boundedViewMessages(
     layoutUnknowns(layout),
     parent.evidenceId,

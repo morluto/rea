@@ -1,10 +1,10 @@
 import { withPyInstallerReader } from "../../../tests/fixtures/pyinstallerReader.js";
 import { awaitAcknowledgement } from "../../../tests/fixtures/lifecycleAcknowledgement.js";
-import { dirname, join } from "node:path";
+import { dirname } from "node:path";
 import { getEventListeners, once } from "node:events";
 import { Readable } from "node:stream";
 import { finished } from "node:stream/promises";
-import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
+import { createTestTempFile } from "../../../tests/fixtures/temporaryDirectory.js";
 import { randomBytes } from "node:crypto";
 import { sha256 as hash } from "../../../tests/support/sha256.js";
 import { rename, unlink, writeFile, type FileHandle } from "node:fs/promises";
@@ -28,6 +28,7 @@ import {
 import {
   cArchiveExecutable,
   pyzArchive,
+  storedPyzMember,
   PYTHON_39_MAGIC,
 } from "./CArchive.fixture.js";
 
@@ -297,12 +298,7 @@ it.each(["success", "io", "caller cancellation", "reader close"] as const)(
         pythonVersion: 309,
         members: [
           { name: "module", typeCode: "m", payload, compress: true },
-          {
-            name: "PYZ.pyz",
-            typeCode: "z",
-            payload: pyzArchive({ magic: PYTHON_39_MAGIC, modules: [] }),
-            compress: false,
-          },
+          storedPyzMember({ magic: PYTHON_39_MAGIC, modules: [] }),
         ],
       }),
       async (reader, handle) => {
@@ -414,9 +410,9 @@ it.each(["success", "io", "caller cancellation", "reader close"] as const)(
 it.each([false, true])(
   "settles independent private and carrier closes and retries only failed owners (carrier failure: %s)",
   async (failCarrier) => {
-    const path = join(await createTestTempDirectory("rea-pyi-cleanup-"), "app");
-    await writeFile(
-      path,
+    const path = await createTestTempFile(
+      "rea-pyi-cleanup-",
+      "app",
       cArchiveExecutable({
         layout: "2.1",
         pythonVersion: 309,
@@ -698,17 +694,12 @@ it("preserves BOM characters in length-delimited UTF-8 fields", async () => {
         payload: Buffer.from("data"),
         compress: false,
       },
-      {
-        name: "PYZ.pyz",
-        typeCode: "z",
-        compress: false,
-        payload: pyzArchive({
-          magic: PYTHON_39_MAGIC,
-          modules: [
-            { name: "\ufeffmodule", typeCode: 0, body: Buffer.from("module") },
-          ],
-        }),
-      },
+      storedPyzMember({
+        magic: PYTHON_39_MAGIC,
+        modules: [
+          { name: "\ufeffmodule", typeCode: 0, body: Buffer.from("module") },
+        ],
+      }),
     ],
   });
   await withPyInstallerReader(bytes, async (reader) => {
