@@ -1,9 +1,9 @@
+import { lateCancellationEvidence } from "../../../tests/support/lateCancellationEvidence.js";
 import { expect, it } from "vitest";
 import { VsixPackageService } from "./VsixPackageService.js";
 import type { VsixPackage } from "../../domain/vsix/vsixPackage.js";
 import { ok } from "../../domain/result.js";
 import {
-  AnalysisCancelledError,
   AnalysisInputError,
   AnalysisOutputError,
 } from "../../domain/analysisErrorCore.js";
@@ -141,30 +141,17 @@ it("rejects a relative path and extra arguments before reading", async () => {
 });
 
 it("retains completed Evidence and caller selections on late cancellation", async () => {
-  const controller = new AbortController();
-  const reason = { source: "caller-request", operation: "cancel" };
-  const service = new VsixPackageService({
-    close: async () => {},
-    identity,
-    inspect: () => {
-      controller.abort(reason);
-      return Promise.resolve(ok(report));
-    },
-  });
-  const result = await service.inspect(
-    { path: report.artifact.path },
-    { signal: controller.signal },
+  const evidence = await lateCancellationEvidence(
+    report,
+    { source: "caller-request", operation: "cancel" },
+    (inspect) =>
+      new VsixPackageService({ close: async () => {}, identity, inspect }),
   );
-  expect(result.ok).toBe(false);
-  if (!result.ok) {
-    expect(result.error).toBeInstanceOf(AnalysisCancelledError);
-    expect(result.error.cause).toBe(reason);
-    expect(result.error.partialObservation).toMatchObject({
-      operation: "inspect_vsix_package",
-      parameters: { path: report.artifact.path },
-      normalized_result: report,
-    });
-  }
+  expect(evidence).toMatchObject({
+    operation: "inspect_vsix_package",
+    parameters: { path: report.artifact.path },
+    normalized_result: report,
+  });
 });
 
 it.each([undefined, 67108864, 128])(
