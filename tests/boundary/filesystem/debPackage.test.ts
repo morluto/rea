@@ -283,3 +283,42 @@ for (const type of ["x", "g"] as const) {
     }
   });
 }
+
+it("restores fixed tar fields for a PAX deletion without changing later members", async () => {
+  const root = await createTestTempDirectory("rea-deb-pax-local-delete-");
+  const path = join(root, "local-delete.deb");
+  const bytes = debPackageFixture({
+    dataEntries: [
+      {
+        name: "global",
+        type: "g",
+        content: paxRecord("uname", "global-user"),
+      },
+      {
+        name: "local",
+        type: "x",
+        content: Buffer.concat([
+          paxRecord("path", "./discarded"),
+          paxRecord("path", ""),
+          paxRecord("uname", ""),
+        ]),
+      },
+      { name: "./first", content: "first", uname: "first-user" },
+      { name: "./second", content: "2", uname: "second-user" },
+    ],
+  });
+  await writeFile(path, bytes);
+  const service = createDebPackageService();
+  try {
+    const result = await service.inspect({ path });
+    if (!result.ok) throw result.error;
+    expect(result.value.normalized_result).toMatchObject({
+      data_entries: [
+        { path: "first", size: 5, user: "first-user" },
+        { path: "second", size: 1, user: "global-user" },
+      ],
+    });
+  } finally {
+    await service.close();
+  }
+});
