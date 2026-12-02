@@ -430,6 +430,7 @@
 * **redaction:** pin overlap, failure, marker-join and header-case redaction ([#15390](https://github.com/morluto/rea/issues/15390)) ([2375aca](https://github.com/morluto/rea/commit/2375aca0aadbcd067f48f6445c3eb4ae8e4367d6))
 * require a matcher for every toThrow assertion ([#15577](https://github.com/morluto/rea/issues/15577)) ([6991e73](https://github.com/morluto/rea/commit/6991e735a27e5c6bcf19483f9968ac2ecd4e308a))
 * **runtime:** assert exact device effects, limitations and cleanup resources ([#15380](https://github.com/morluto/rea/issues/15380)) ([44d3658](https://github.com/morluto/rea/commit/44d3658e4aad9322e5ab592e137cff6c32b8e5e4))
+* **settings:** fail analysis settings setup steps with the refusal ([#15704](https://github.com/morluto/rea/issues/15704)) ([7547407](https://github.com/morluto/rea/commit/75474075c46a7b6d9529265eb4ed5986fd796825))
 * **setup:** cover shared Copilot CLI project configuration ([#15275](https://github.com/morluto/rea/issues/15275)) ([a8fa921](https://github.com/morluto/rea/commit/a8fa92107cb6dabe7aa83000d4f812b8ba3f7314))
 * **setup:** declare ownership in Hermes CLI fixtures ([#15277](https://github.com/morluto/rea/issues/15277)) ([ea2db35](https://github.com/morluto/rea/commit/ea2db355a56b3bac8564512bd542df22647f336f))
 * **setup:** give the aliased Hermes fixture entry a tool timeout ([#15416](https://github.com/morluto/rea/issues/15416)) ([3bc9cfc](https://github.com/morluto/rea/commit/3bc9cfc379975796d2e390aee663e1d6bd6c4316))
