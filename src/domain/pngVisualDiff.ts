@@ -362,8 +362,10 @@ const inflatePng = (
   parts: readonly Buffer[],
   maxOutputLength: number,
 ): Buffer => {
+  const finalChunk = parts.at(-1);
+  if (finalChunk === undefined) throw new TypeError("Incomplete PNG");
   const compressed = Buffer.concat(parts);
-  const finalChunkStart = compressed.length - (parts.at(-1)?.length ?? 0);
+  const finalChunkStart = compressed.length - finalChunk.length;
   try {
     const result = nodeCodecResult(
       inflateSync(compressed, {
