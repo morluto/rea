@@ -150,6 +150,35 @@ describe("GLB image bufferView and buffer resolution", () => {
     ]);
   });
 
+  it("does not count data URI images or data URI buffers as external", async () => {
+    const layout = await readGlb(
+      glbWithJson(
+        JSON.stringify({
+          asset: { version: "2.0" },
+          buffers: [
+            {
+              uri: `data:application/octet-stream;base64,${GLB_IMAGE.toString("base64")}`,
+              byteLength: GLB_IMAGE.length,
+            },
+          ],
+          bufferViews: [{ buffer: 0, byteLength: GLB_IMAGE.length }],
+          images: [
+            {
+              uri: `data:image/png;base64,${GLB_IMAGE.toString("base64")}`,
+            },
+            { bufferView: 0, mimeType: "image/png" },
+            { uri: "cesium.png" },
+          ],
+        }),
+        Buffer.alloc(0),
+      ),
+    );
+    expect(layout.regionsExamined).toBe("complete");
+    expect(layout.limitations).toEqual([]);
+    expect(layout.metadata.external_images).toBe(1);
+    expect(layout.regions.map(({ path }) => path)).toEqual(["chunks/0.json"]);
+  });
+
   it.each([
     [
       "a non-object image element before a valid sibling",
