@@ -729,6 +729,7 @@
 * read project registrations on the host platform and assert every unchanged loader history ([#15520](https://github.com/morluto/rea/issues/15520)) ([38215cd](https://github.com/morluto/rea/commit/38215cdf5b8651fd0ffe87ee859602996ba25b2f))
 * **readiness:** reuse the second obligation fixture ([#16071](https://github.com/morluto/rea/issues/16071)) ([9fd0a88](https://github.com/morluto/rea/commit/9fd0a881233e97809817440813f2617bde97a6ba))
 * **reconstruction:** share coverage fixture defaults ([#15935](https://github.com/morluto/rea/issues/15935)) ([500e9e5](https://github.com/morluto/rea/commit/500e9e5fdc85cb1722e3eb06be5f13fb6ffe2373))
+* **reconstruction:** share pseudocode unknown fixtures ([#16123](https://github.com/morluto/rea/issues/16123)) ([83f9567](https://github.com/morluto/rea/commit/83f95677392fc5ff3d080d6f9af9a52290124ad2))
 * **redaction:** pin overlap, failure, marker-join and header-case redaction ([#15390](https://github.com/morluto/rea/issues/15390)) ([2375aca](https://github.com/morluto/rea/commit/2375aca0aadbcd067f48f6445c3eb4ae8e4367d6))
 * **reference-source:** share file entry fixtures ([#16099](https://github.com/morluto/rea/issues/16099)) ([64fcc7f](https://github.com/morluto/rea/commit/64fcc7f65fd57fb36bf2a32415b5ea15c3109fd7))
 * **reference:** share successful source read fixtures ([#15927](https://github.com/morluto/rea/issues/15927)) ([b25f05e](https://github.com/morluto/rea/commit/b25f05e886d2c8a8907274abc70f2cd40790c6b8))
