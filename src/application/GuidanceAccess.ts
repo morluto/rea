@@ -418,27 +418,19 @@ const searchGuidanceInScope = async (
   const parsed = searchGuidanceInputSchema.safeParse(input);
   if (!parsed.success)
     return invalidInput("search_guidance", input, parsed.error.issues);
+  const invalidCursor = (message: string) =>
+    invalidInput("search_guidance", input, [
+      { code: "custom", path: ["cursor"], message },
+    ]);
   const cursor =
     parsed.data.cursor === undefined
       ? undefined
       : decodeGuidanceCursor(parsed.data.cursor);
   if (parsed.data.cursor !== undefined && cursor === undefined)
-    return invalidInput("search_guidance", input, [
-      {
-        code: "custom",
-        path: ["cursor"],
-        message: "Invalid guidance continuation token",
-      },
-    ]);
+    return invalidCursor("Invalid guidance continuation token");
   const queryDigest = sha256Hex(parsed.data.query);
   if (cursor !== undefined && cursor.query !== queryDigest)
-    return invalidInput("search_guidance", input, [
-      {
-        code: "custom",
-        path: ["cursor"],
-        message: "The continuation token belongs to a different query",
-      },
-    ]);
+    return invalidCursor("The continuation token belongs to a different query");
   const loaded = await readBundle(
     readGuide,
     resources,
@@ -478,14 +470,9 @@ const searchGuidanceInScope = async (
 
   const offset = cursor?.offset ?? 0;
   if (cursor !== undefined && offset >= ranked.length)
-    return invalidInput("search_guidance", input, [
-      {
-        code: "custom",
-        path: ["cursor"],
-        message:
-          "The continuation token does not select a remaining result page",
-      },
-    ]);
+    return invalidCursor(
+      "The continuation token does not select a remaining result page",
+    );
   const page = ranked.slice(offset, offset + parsed.data.limit);
   const hasMore = offset + page.length < ranked.length;
   return searchGuidanceResult({

@@ -429,16 +429,6 @@ interface ReferencedBlob {
   declaredSizeSet: Set<number>;
 }
 
-const recordFinding = (
-  findings: OciImageLayoutFinding[],
-  kind: OciImageLayoutFinding["kind"],
-  message: string,
-  digest: string | null = null,
-  path: string | null = null,
-): void => {
-  findings.push({ kind, digest, path, message });
-};
-
 const hashBlob = async (
   reader: DirectoryArtifactReader,
   entry: DirectoryArtifactEntry,
@@ -1056,6 +1046,14 @@ const inventoryOciImageLayout = async (
   signal?: AbortSignal,
 ): Promise<OciImageLayout> => {
   const findings: OciImageLayoutFinding[] = [];
+  const recordFinding = (
+    kind: OciImageLayoutFinding["kind"],
+    message: string,
+    digest: string | null = null,
+    path: string | null = null,
+  ): void => {
+    findings.push({ kind, digest, path, message });
+  };
   const limitations: string[] = [...BASE_LIMITATIONS];
   if (!input.include_env_values)
     limitations.push(OCI_IMAGE_LAYOUT_LIMITATIONS.envRedacted);
@@ -1278,7 +1276,6 @@ const inventoryOciImageLayout = async (
     const defect = descriptorSizeDefect(value);
     if (defect !== undefined)
       recordFinding(
-        findings,
         "malformed_blob_json",
         `${where} ${defect}; its declared size is not checked.`,
         ownerDigest,
@@ -1290,7 +1287,6 @@ const inventoryOciImageLayout = async (
       droppedAnnotations,
     ))
       recordFinding(
-        findings,
         "malformed_blob_json",
         `${where} ${metadataDefect}.`,
         ownerDigest,
@@ -1411,7 +1407,6 @@ const inventoryOciImageLayout = async (
     const parsed = parseOciDigest(digest);
     if (parsed === undefined) {
       recordFinding(
-        findings,
         "unsupported_digest_algorithm",
         `Digest ${digest} uses an unsupported algorithm.`,
         digest,
@@ -1422,7 +1417,6 @@ const inventoryOciImageLayout = async (
     const lookup = lookupBlob(path);
     if (lookup.state === "unexamined") {
       recordFinding(
-        findings,
         "symlink_blob",
         unexaminedMessage(digest, lookup.via),
         digest,
@@ -1432,7 +1426,6 @@ const inventoryOciImageLayout = async (
     }
     if (lookup.state === "omitted") {
       recordFinding(
-        findings,
         "missing_blob",
         `Referenced blob ${digest} is not a regular file.`,
         digest,
@@ -1442,7 +1435,6 @@ const inventoryOciImageLayout = async (
     }
     if (lookup.state === "missing") {
       recordFinding(
-        findings,
         "missing_blob",
         `Referenced blob ${digest} is missing.`,
         digest,
@@ -1453,7 +1445,6 @@ const inventoryOciImageLayout = async (
     const entry = lookup.entry;
     if (entry.kind === "symlink") {
       recordFinding(
-        findings,
         "symlink_blob",
         `Referenced blob ${digest} is a symlink and was not followed.`,
         digest,
@@ -1463,7 +1454,6 @@ const inventoryOciImageLayout = async (
     }
     if (entry.kind !== "file") {
       recordFinding(
-        findings,
         "missing_blob",
         `Referenced blob ${digest} is not a regular file.`,
         digest,
@@ -1491,13 +1481,7 @@ const inventoryOciImageLayout = async (
       // facts and reach the caller.
       if (!(cause instanceof ParseFailureError) || cause.kind === "limit")
         throw cause;
-      recordFinding(
-        findings,
-        "malformed_blob_json",
-        cause.failure.detail,
-        digest,
-        path,
-      );
+      recordFinding("malformed_blob_json", cause.failure.detail, digest, path);
       return undefined;
     }
   };
@@ -1522,7 +1506,6 @@ const inventoryOciImageLayout = async (
     if (depth > input.max_index_depth) {
       referenceGraphTruncated = true;
       recordFinding(
-        findings,
         "nested_index_depth_exceeded",
         `Nested index ${digest} exceeds max_index_depth ${String(input.max_index_depth)}.`,
         digest,
@@ -1555,7 +1538,6 @@ const inventoryOciImageLayout = async (
       referenceGraphTruncated = true;
       chargeRejectedDescriptorText(value);
       recordFinding(
-        findings,
         "malformed_blob_json",
         `${owner} ${ownerDigest} subject ${descriptorDefect(value)}; the subject is not modeled.`,
         ownerDigest,
@@ -1580,7 +1562,6 @@ const inventoryOciImageLayout = async (
       // longer prove which blobs nothing references.
       referenceGraphTruncated = true;
       recordFinding(
-        findings,
         "malformed_blob_json",
         `${owner} ${ownerDigest} subject digest ${JSON.stringify(descriptor.digest)} is not a valid OCI digest; the subject is not modeled.`,
         ownerDigest,
@@ -1601,7 +1582,6 @@ const inventoryOciImageLayout = async (
       // unknown and no blob can be called unreferenced.
       referenceGraphTruncated = true;
       recordFinding(
-        findings,
         "unknown_media_type",
         `${owner} ${ownerDigest} subject media type ${JSON.stringify(descriptor.media_type)} is unknown.`,
         descriptor.digest,
@@ -1642,7 +1622,6 @@ const inventoryOciImageLayout = async (
     if (declared === undefined) return;
     if (typeof declared !== "string") {
       recordFinding(
-        findings,
         "malformed_blob_json",
         `${owner} ${digest} mediaType is not a string; the descriptor media type ${JSON.stringify(admitted)} is kept.`,
         digest,
@@ -1659,7 +1638,6 @@ const inventoryOciImageLayout = async (
       // spends max_descriptor_bytes before the finding is retained.
       spendDescriptorBytes(Buffer.byteLength(JSON.stringify(declared)));
       recordFinding(
-        findings,
         "unknown_media_type",
         `${owner} ${digest} declares unknown media type ${JSON.stringify(declared)}; it was referenced as ${JSON.stringify(admitted)}.`,
         digest,
@@ -1667,7 +1645,6 @@ const inventoryOciImageLayout = async (
       return;
     }
     recordFinding(
-      findings,
       "malformed_blob_json",
       `${owner} ${digest} declares media type ${JSON.stringify(declared)}, which conflicts with its descriptor media type ${JSON.stringify(admitted)}.`,
       digest,
@@ -1750,7 +1727,6 @@ const inventoryOciImageLayout = async (
     if (depth > input.max_index_depth) {
       referenceGraphTruncated = true;
       recordFinding(
-        findings,
         "nested_index_depth_exceeded",
         `Nested index ${digest} exceeds max_index_depth ${String(input.max_index_depth)}.`,
         digest,
@@ -1760,7 +1736,6 @@ const inventoryOciImageLayout = async (
     if (!isRecord(document.value)) {
       referenceGraphTruncated = true;
       recordFinding(
-        findings,
         "malformed_blob_json",
         `Index ${digest} root is not a JSON object.`,
         digest,
@@ -1792,7 +1767,6 @@ const inventoryOciImageLayout = async (
     );
     if (indexVersionDefect !== undefined)
       recordFinding(
-        findings,
         "malformed_blob_json",
         `Index ${digest} ${indexVersionDefect}; its entries are read as a version 2 index.`,
         digest,
@@ -1803,7 +1777,6 @@ const inventoryOciImageLayout = async (
     else {
       referenceGraphTruncated = true;
       recordFinding(
-        findings,
         "malformed_blob_json",
         `Index ${digest} manifests is not an array; its entries are not modeled.`,
         digest,
@@ -1821,7 +1794,6 @@ const inventoryOciImageLayout = async (
         referenceGraphTruncated = true;
         chargeRejectedDescriptorText(item);
         recordFinding(
-          findings,
           "malformed_blob_json",
           `Index ${digest} manifests[${String(position)}] ${descriptorDefect(item)}; the entry is not modeled.`,
           digest,
@@ -1843,7 +1815,6 @@ const inventoryOciImageLayout = async (
         // unknown and no blob can be called unreferenced.
         referenceGraphTruncated = true;
         recordFinding(
-          findings,
           "unknown_media_type",
           `Descriptor media type ${JSON.stringify(descriptor.media_type)} is unknown.`,
           descriptor.digest,
@@ -1851,7 +1822,6 @@ const inventoryOciImageLayout = async (
       }
       if (parseOciDigest(descriptor.digest) === undefined)
         recordFinding(
-          findings,
           "unsupported_digest_algorithm",
           `Digest ${descriptor.digest} uses an unsupported algorithm.`,
           descriptor.digest,
@@ -1900,7 +1870,6 @@ const inventoryOciImageLayout = async (
     if (!isRecord(document.value)) {
       referenceGraphTruncated = true;
       recordFinding(
-        findings,
         "malformed_blob_json",
         `Manifest ${digest} root is not a JSON object.`,
         digest,
@@ -1920,7 +1889,6 @@ const inventoryOciImageLayout = async (
     );
     if (manifestVersionDefect !== undefined)
       recordFinding(
-        findings,
         "malformed_blob_json",
         `Manifest ${digest} ${manifestVersionDefect}; its config and layers are read as a version 2 manifest.`,
         digest,
@@ -1933,7 +1901,6 @@ const inventoryOciImageLayout = async (
       referenceGraphTruncated = true;
       chargeRejectedDescriptorText(document.value.config);
       recordFinding(
-        findings,
         "malformed_blob_json",
         document.value.config === undefined
           ? `Manifest ${digest} lacks a config descriptor; the config is not modeled.`
@@ -1948,7 +1915,6 @@ const inventoryOciImageLayout = async (
     else {
       referenceGraphTruncated = true;
       recordFinding(
-        findings,
         "malformed_blob_json",
         `Manifest ${digest} layers is not an array; its layers are not modeled.`,
         digest,
@@ -1961,7 +1927,6 @@ const inventoryOciImageLayout = async (
         referenceGraphTruncated = true;
         chargeRejectedDescriptorText(item);
         recordFinding(
-          findings,
           "malformed_blob_json",
           `Manifest ${digest} layers[${String(position)}] ${descriptorDefect(item)}; the layer is not modeled.`,
           digest,
@@ -1979,7 +1944,6 @@ const inventoryOciImageLayout = async (
       remember(descriptor.digest, descriptor.media_type, descriptor.size);
       if (!isOciKnownMediaType(descriptor.media_type))
         recordFinding(
-          findings,
           "unknown_media_type",
           `Layer media type ${JSON.stringify(descriptor.media_type)} is unknown.`,
           descriptor.digest,
@@ -2020,7 +1984,6 @@ const inventoryOciImageLayout = async (
         !isOciKnownMediaType(configDescriptor.media_type)
       )
         recordFinding(
-          findings,
           "unknown_media_type",
           `Config media type ${JSON.stringify(configDescriptor.media_type)} is unknown.`,
           configDescriptor.digest,
@@ -2040,7 +2003,6 @@ const inventoryOciImageLayout = async (
         );
         if (configDocument !== undefined && !isRecord(configDocument.value))
           recordFinding(
-            findings,
             "malformed_blob_json",
             `Config ${configDescriptor.digest} root is not a JSON object; its facts are not modeled.`,
             configDescriptor.digest,
@@ -2057,7 +2019,6 @@ const inventoryOciImageLayout = async (
           // failing the whole inventory, and the config is reported once.
           for (const defect of parsedConfig.defects)
             recordFinding(
-              findings,
               "malformed_blob_json",
               `Config ${configDescriptor.digest} ${defect}.`,
               configDescriptor.digest,
@@ -2156,7 +2117,7 @@ const inventoryOciImageLayout = async (
     const key = findingKey(kind, digest);
     if (emittedFindings.has(key)) return;
     emittedFindings.add(key);
-    recordFinding(findings, kind, message, digest, path);
+    recordFinding(kind, message, digest, path);
   };
 
   const checkDeclaredSizes = (
@@ -2169,7 +2130,6 @@ const inventoryOciImageLayout = async (
     for (const declared of declaredSizes)
       if (declared !== entry.declaredSize)
         recordFinding(
-          findings,
           "size_mismatch",
           `Blob ${digest} declared size ${String(declared)} disagrees with file size ${String(entry.declaredSize)}.`,
           digest,
@@ -2393,7 +2353,6 @@ const inventoryOciImageLayout = async (
         parsed.algorithm === "sha512" ? hashed.sha512 : hashed.sha256;
       if (expected !== parsed.hex)
         recordFinding(
-          findings,
           "digest_mismatch",
           `Blob ${digest} content does not match its digest.`,
           digest,
@@ -2402,7 +2361,6 @@ const inventoryOciImageLayout = async (
       for (const declared of reference.declaredSizes)
         if (hashed.bytes !== declared)
           recordFinding(
-            findings,
             "size_mismatch",
             `Blob ${digest} hashed ${String(hashed.bytes)} bytes; descriptor size is ${String(declared)}.`,
             digest,
@@ -2428,7 +2386,6 @@ const inventoryOciImageLayout = async (
     } catch (cause: unknown) {
       if (cause instanceof BlobOversize) {
         recordFinding(
-          findings,
           "blob_oversize",
           `Blob ${digest} exceeds the ${String(cause.maximum)}-byte hash budget.`,
           digest,
@@ -2472,7 +2429,6 @@ const inventoryOciImageLayout = async (
     )
       continue;
     recordFinding(
-      findings,
       "symlink_blob",
       `Blob directory ${entry.path} is a symlink and was not followed; blobs under it are not inventoried.`,
       null,
@@ -2488,7 +2444,6 @@ const inventoryOciImageLayout = async (
     if (entry.kind === "directory") continue;
     if (!referenceGraphTruncated)
       recordFinding(
-        findings,
         "unreferenced_blob",
         `Blob ${entry.path} is not referenced by the index, manifests, or configs.`,
         digest,

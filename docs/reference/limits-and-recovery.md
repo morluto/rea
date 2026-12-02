@@ -9,9 +9,11 @@ the [limit inventory](rea-limit-inventory.md), and the
 
 `inspect_analysis_settings` lists the curated settings, their current and launch
 values, source, bounds, application point and relevant operation names. Filters
-by exact setting IDs, provider or operation intersect. Inspection marks active
-worker values as `not_observed` and distinguishes known server limits from
-unknown client deadlines and receive buffers.
+by exact setting IDs, provider or operation intersect. An operation must be an
+advertised tool name or an operation a setting lists; any other name is refused
+as `invalid_request`, while a tool with no editable settings returns an empty
+list. Inspection marks active worker values as `not_observed` and distinguishes
+known server limits from unknown client deadlines and receive buffers.
 
 `update_analysis_settings` accepts an atomic `changes` array. Each entry names
 an exact `setting` and either `action: "set"` with a schema-validated `value`, or

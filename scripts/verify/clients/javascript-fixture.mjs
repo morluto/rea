@@ -9,8 +9,9 @@ export const CLIENT_JAVASCRIPT_FIXTURE_SOURCE =
 export const assertClientJavaScriptFixtureEvidence = async (
   value,
   inputPath,
+  readContract = toolContract,
 ) => {
-  const evidence = toolContract(
+  const evidence = readContract(
     "analyze_javascript_application",
   ).outputSchema.parse(value);
   assert(
