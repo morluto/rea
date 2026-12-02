@@ -307,6 +307,68 @@ describe("JebProvider observations and failures", () => {
     );
   });
 
+  it("walks JEB code-item continuation and distinguishes suffix coverage", async () => {
+    const addresses = [
+      "LExample;->first()V",
+      "LExample;->second()V",
+      "LExample;->last()V",
+    ];
+    const connection = scriptedConnection({
+      get_client_information: {
+        success: true,
+        version: "5.48.0",
+        gui_client: false,
+      },
+      list_code_items: { success: true, results: addresses },
+    });
+    const call = connection.call.bind(connection);
+    connection.call = async (name, args, signal) => {
+      const result = await call(name, args, signal);
+      if (name !== "list_code_items") return result;
+      const { index, count } = args as { index: number; count: number };
+      return { success: true, results: addresses.slice(index, index + count) };
+    };
+    const provider = providerWith(connection);
+    const page = async (index: number, count: number) => {
+      const result = await provider.execute({
+        operation: "list_jeb_code_items",
+        input: { unit_path: "sample.dex", item_kind: "method", index, count },
+      });
+      if (!result.ok) throw result.error;
+      return jebResultSchemas.list_jeb_code_items.parse(result.value.result);
+    };
+    try {
+      const first = await page(0, 2);
+      expect(first).toMatchObject({
+        item_addresses: addresses.slice(0, 2),
+        next_index: 2,
+        end_of_results: false,
+        coverage: "partial",
+      });
+      const last = await page(first.next_index!, 2);
+      expect(last).toMatchObject({
+        item_addresses: addresses.slice(2),
+        next_index: null,
+        end_of_results: true,
+        coverage: "partial",
+      });
+      expect(await page(3, 2)).toMatchObject({
+        item_addresses: [],
+        next_index: null,
+        end_of_results: true,
+        coverage: "partial",
+      });
+      expect(await page(0, 4)).toMatchObject({
+        item_addresses: addresses,
+        next_index: null,
+        end_of_results: true,
+        coverage: "complete",
+      });
+    } finally {
+      await provider.close();
+    }
+  });
+
   it("derives partial coverage only from a full engine page", async () => {
     const provider = providerWith(
       scriptedConnection({
