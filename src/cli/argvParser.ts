@@ -4,6 +4,7 @@ import { err, ok, type Result } from "../domain/result.js";
 import {
   declaredOptionType,
   isCountOption,
+  acceptedOptionSpellings,
   optionFlagName,
 } from "./optionFields.js";
 
@@ -212,12 +213,9 @@ export const parseCliArgv = (
   );
   /** The documented `--flag` name, and a snake_case key's own spelling. */
   const keyOf = new Map<string, string>();
-  for (const name of known) {
-    const documented = optionFlagName(name);
-    keyOf.set(documented, name);
-    // A snake_case key keeps its underscore spelling while help shows kebab-case.
-    if (name.includes("_") && documented !== name) keyOf.set(name, name);
-  }
+  for (const name of known)
+    for (const spelling of acceptedOptionSpellings(name))
+      keyOf.set(spelling, name);
   const optionName = (raw: string): string | undefined => keyOf.get(raw);
   const unknownFlag = (prefix: "--" | "--no-", raw: string) =>
     unknownFlagFailure(known, prefix, raw);

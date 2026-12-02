@@ -18,6 +18,7 @@ const registry = () => {
       noDryRun: z.string().optional(),
       procedure: z.string().optional(),
       targetFormat: z.enum(["dos-com", "raw-binary"]).optional(),
+      fail_on: z.enum(["high", "low"]).optional(),
     }),
     alias: { targetFormat: "f" },
     run: () => {
@@ -97,6 +98,11 @@ it("uses canonical global flag metadata and retains command options and enum hin
     "dos-com",
     "raw-binary",
   ]);
+  expect(complete(["rea", "instructions", "--fail_on", "h"])).toEqual(["high"]);
+  expect(complete(["rea", "instructions", "--fail_on=h"])).toEqual([
+    "--fail_on=high",
+  ]);
+  expect(complete(["rea", "instructions", "--fail-on", "l"])).toEqual(["low"]);
   expect(complete(["rea", "mcp", "doctor", "--format", ""])).toEqual([
     "toon",
     "json",

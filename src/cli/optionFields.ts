@@ -16,6 +16,17 @@ export const optionFlagName = (key: string): string =>
         .replaceAll("_", "-")
         .replaceAll(/[A-Z]/gu, (letter) => `-${letter.toLowerCase()}`);
 
+/**
+ * Spellings the parser and completion accept. Help shows the first one.
+ * A snake_case key also keeps its underscore spelling.
+ */
+export const acceptedOptionSpellings = (key: string): readonly string[] => {
+  const documented = optionFlagName(key);
+  return key.includes("_") && documented !== key
+    ? [documented, key]
+    : [documented];
+};
+
 /** The declared type below optional, default, nullable and similar wrappers. */
 export const declaredOptionType = (field: z.ZodType): z.ZodType => {
   let current = field;
