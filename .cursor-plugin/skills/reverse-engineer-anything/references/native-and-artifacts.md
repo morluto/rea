@@ -507,6 +507,26 @@ missing command is `capability_unavailable`. Absent rules did not match; that
 says nothing about why. See
 [YARA rule matches](https://github.com/morluto/rea/blob/main/docs/guides/native/yara-matches.md).
 
+## capa capability matches
+
+Use `inspect_capa_matches` when the caller asks what one explicit local PE,
+ELF, .NET or shellcode file can do and capa is installed. It runs the
+installed `capa` command (`REA_CAPA_COMMAND` or `capa` on `PATH`) with an
+argument list, never a shell, and needs no `open_binary`. REA downloads no
+rules; pass `rules_path` only when the caller supplies rules or capa has none
+bundled. The CLI equivalent is `inspect-capa-matches PATH`. Cite the file
+SHA-256 and the reported capa version with each matched rule, its ATT&CK and
+MBC ids, and match addresses. `coverage.status: "partial"` means addresses
+beyond `max_matches_per_rule` are counted but unlisted, or that capa matched a
+file-limitation rule (packed, installer, AutoIt) named in
+`coverage.file_limitation_rules`; then
+the matches may describe the wrapper, so unpack the program and analyze that
+file before relying on them. An unsupported or
+corrupt file is `invalid_request` on `path`; a missing command or missing
+bundled rules is `capability_unavailable`. An absent capability was not
+matched; that does not show the file lacks it. See
+[capa capability matches](https://github.com/morluto/rea/blob/main/docs/guides/native/capa-matches.md).
+
 ## SQLite snapshots
 
 Use `inspect_sqlite_database` with an explicit local database snapshot for its

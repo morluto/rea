@@ -114,6 +114,11 @@ export const documentationSections = [
         route: "/yara-matches",
       },
       {
+        text: "capa capability matches",
+        source: "guides/native/capa-matches.md",
+        route: "/capa-matches",
+      },
+      {
         text: "ELF separate debug files",
         source: "guides/native/elf-debug-link.md",
         route: "/elf-debug-link",

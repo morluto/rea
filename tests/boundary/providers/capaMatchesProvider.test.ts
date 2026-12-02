@@ -1,0 +1,435 @@
+import { createHash } from "node:crypto";
+import { readFile, stat, writeFile } from "node:fs/promises";
+import { dirname, join, parse } from "node:path";
+import { describe, expect, test, vi } from "vitest";
+
+import { CapaMatchesService } from "../../../src/application/capa/CapaMatchesService.js";
+import { createCapaMatchesService } from "../../../src/composition/capa.js";
+import {
+  CapaMatchesProvider,
+  type CapaLauncher,
+} from "../../../src/capa/CapaMatchesProvider.js";
+import { capaMatchesSchema } from "../../../src/domain/capa/capaMatches.js";
+import { AnalysisInputError } from "../../../src/domain/analysisErrorCore.js";
+import { primaryAnalysisError } from "../../../src/domain/analysisErrorBase.js";
+import { ok } from "../../../src/domain/result.js";
+import { PrivateRuntimeRoot } from "../../../src/process/PrivateRuntimeRoot.js";
+import { cleanupOwnedProcessGroup } from "../../../src/process/ProcessOwnership.js";
+import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import {
+  CAPA_STUB_SAMPLE as SAMPLE,
+  capaInterpreterLauncher,
+  capaStubService as stubService,
+  writeCapaStub,
+} from "../../fixtures/capa/capaStub.js";
+import { expectProviderLaunchCleanup } from "../../support/process/expectProviderLaunchCleanup.js";
+
+const it = test.skipIf(process.platform === "win32");
+
+const stubPid = async (args: string): Promise<number> => {
+  for (;;) {
+    try {
+      return Number(await readFile(`${args}.pid`, "utf8"));
+    } catch {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+  }
+};
+
+const fixture = async (mode: string) => {
+  const root = await createTestTempDirectory("rea-capa-provider-");
+  const command = await writeCapaStub(root);
+  const sample = join(root, "sample.exe");
+  await writeFile(sample, SAMPLE);
+  const args = join(root, "args.json");
+  const service = stubService(command, {
+    ...process.env,
+    CAPA_STUB_MODE: mode,
+    CAPA_STUB_ARGS: args,
+  });
+  return { root, command, sample, args, service };
+};
+
+describe("inspect_capa_matches with a capa stand-in", () => {
+  it("binds matched capabilities to the file digest and passes argv without a shell", async () => {
+    const { sample, args, service } = await fixture("match");
+    const result = await service.inspect({ path: sample });
+    expect(result.ok, JSON.stringify(result)).toBe(true);
+    if (!result.ok) return;
+    const report = capaMatchesSchema.parse(result.value.normalized_result);
+    const recorded = JSON.parse(await readFile(args, "utf8")) as {
+      args: string[];
+      cwd: string;
+    };
+    expect(recorded.args.slice(0, 2)).toEqual(["-j", "-q"]);
+    expect(recorded.args).toHaveLength(3);
+    const snapshotTarget = recorded.args[2]!;
+    expect(snapshotTarget).not.toBe(sample);
+    expect(recorded.cwd).toBe(parse(snapshotTarget).root);
+    await expect(stat(dirname(snapshotTarget))).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+    expect(report.artifact).toEqual({
+      path: sample,
+      sha256: createHash("sha256").update(SAMPLE).digest("hex"),
+      bytes: SAMPLE.length,
+    });
+    expect(report.rules_path).toBeNull();
+    expect(report.capa).toEqual({
+      version: "7.4.0",
+      flavor: "static",
+      format: "pe",
+      arch: "amd64",
+      os: "windows",
+      base_address: { type: "absolute", value: 0x140000000 },
+    });
+    expect(report.rules).toEqual([
+      {
+        name: "encrypt data using RC4 PRGA",
+        namespace: "data-manipulation/encryption/rc4",
+        scopes: { static: "function", dynamic: "unsupported" },
+        attack: [
+          {
+            id: "T1027",
+            tactic: "Defense Evasion",
+            technique: "Obfuscated Files or Information",
+            subtechnique: null,
+          },
+        ],
+        mbc: [
+          {
+            id: "C0027.009",
+            objective: "Cryptography",
+            behavior: "Encrypt Data",
+            method: "RC4",
+          },
+        ],
+        match_count: 3,
+        match_addresses: [
+          { type: "absolute", value: 0x140001000 },
+          { type: "absolute", value: 0x140002000 },
+          { type: "absolute", value: 0x140003000 },
+        ],
+      },
+    ]);
+    expect(report.coverage).toEqual({
+      status: "complete",
+      matched_rules: 1,
+      library_rules: 1,
+      match_addresses: 3,
+      listed_match_addresses: 3,
+      file_limitation_rules: [],
+    });
+    expect(report.limits).toEqual({
+      max_matches_per_rule: { value: 16, source: "default" },
+      max_output_bytes: { value: 64 * 1024 * 1024, source: "default" },
+      command_timeout_ms: { value: 600_000, source: "default" },
+      max_file_bytes: 512 * 1024 * 1024,
+    });
+    expect(result.value.subject).toMatchObject({
+      local_path: sample,
+      identity: { sha256: report.artifact.sha256 },
+    });
+    await expect(service.close()).resolves.toBeUndefined();
+  });
+
+  it("passes rules_path and format and reports unlisted addresses as partial", async () => {
+    const { root, sample, args, service } = await fixture("match");
+    const rules = join(root, "rules");
+    const result = await service.inspect({
+      path: sample,
+      rules_path: rules,
+      format: "pe",
+      max_matches_per_rule: 1,
+    });
+    expect(result.ok, JSON.stringify(result)).toBe(true);
+    if (!result.ok) return;
+    const report = capaMatchesSchema.parse(result.value.normalized_result);
+    const recorded = JSON.parse(await readFile(args, "utf8")) as {
+      args: string[];
+    };
+    expect(recorded.args.slice(0, 6)).toEqual([
+      "-j",
+      "-q",
+      "-r",
+      rules,
+      "-f",
+      "pe",
+    ]);
+    expect(report.rules_path).toBe(rules);
+    expect(report.format).toBe("pe");
+    expect(report.rules[0]?.match_addresses).toHaveLength(1);
+    expect(report.coverage).toMatchObject({
+      status: "partial",
+      match_addresses: 3,
+      listed_match_addresses: 1,
+    });
+    expect(report.limits.max_matches_per_rule).toEqual({
+      value: 1,
+      source: "request",
+    });
+    expect(report.limitations).toContain(
+      "2 of 3 match addresses are counted but not listed because max_matches_per_rule is 1.",
+    );
+  });
+
+  it.each([
+    { mode: "unsupported", reason: "unsupported file type" },
+    { mode: "corrupt", reason: "corrupt file" },
+    { mode: "arch", reason: "unsupported architecture" },
+    { mode: "os", reason: "unsupported operating system" },
+  ])(
+    "reports a file capa refuses ($mode) as invalid input on path",
+    async ({ mode, reason }) => {
+      const { sample, service } = await fixture(mode);
+      const result = await service.inspect({ path: sample });
+      expect(result.ok).toBe(false);
+      if (result.ok) return;
+      expect(result.error._tag).toBe("AnalysisInputError");
+      if (!(result.error instanceof AnalysisInputError)) return;
+      expect(result.error.userMessage).toContain(reason);
+      expect(result.error.issues.map(({ path }) => path)).toEqual([["path"]]);
+    },
+  );
+
+  it("replaces the private snapshot path with the caller's path in capa's reason", async () => {
+    const { sample, service } = await fixture("unsupported");
+    const result = await service.inspect({ path: sample });
+    expect(!result.ok && result.error.userMessage).toContain(sample);
+  });
+
+  it("reports capa's file-limitation rule on a packed file as a limitation with partial coverage", async () => {
+    const { sample, service } = await fixture("packed");
+    const result = await service.inspect({ path: sample });
+    expect(result.ok, JSON.stringify(result)).toBe(true);
+    if (!result.ok) return;
+    const report = capaMatchesSchema.parse(result.value.normalized_result);
+    expect(report.rules.map(({ name }) => name)).toEqual([
+      "encrypt data using RC4 PRGA",
+    ]);
+    expect(report.coverage).toEqual({
+      status: "partial",
+      matched_rules: 1,
+      library_rules: 1,
+      match_addresses: 3,
+      listed_match_addresses: 3,
+      file_limitation_rules: ["(internal) packer file limitation"],
+    });
+    expect(report.limitations).toContain(
+      'capa matched its file-limitation rule "(internal) packer file limitation" (This sample appears to be packed.): capa\'s static analysis may see only the packer, installer or script wrapper, so these matches may be misleading or incomplete. Unpack or extract the program and analyze that file.',
+    );
+  });
+
+  it.each([
+    { rules: true, tag: "AnalysisInputError" },
+    { rules: false, tag: "AnalysisCapabilityUnavailableError" },
+  ])(
+    "reports unloadable rules (rules_path given: $rules) as $tag",
+    async ({ rules, tag }) => {
+      const { root, sample, service } = await fixture("rules");
+      const result = await service.inspect({
+        path: sample,
+        ...(rules ? { rules_path: join(root, "rules") } : {}),
+      });
+      expect(result.ok).toBe(false);
+      if (result.ok) return;
+      expect(result.error._tag).toBe(tag);
+      expect(result.error.userMessage).toContain("invalid rule");
+    },
+  );
+
+  it("refuses stdout that is not a capa result document", async () => {
+    const { sample, service } = await fixture("garbage");
+    const result = await service.inspect({ path: sample });
+    expect(!result.ok && result.error._tag).toBe("AnalysisOutputError");
+  });
+
+  it("refuses a snapshot that changed during the run", async () => {
+    const { sample, service } = await fixture("mutate");
+    const result = await service.inspect({ path: sample });
+    expect(!result.ok && result.error._tag).toBe(
+      "AnalysisArtifactChangedError",
+    );
+  });
+
+  it("cancels a running analysis and leaves nothing to clean up", async () => {
+    const { sample, args, service } = await fixture("hang");
+    const controller = new AbortController();
+    const pending = service.inspect(
+      { path: sample },
+      { signal: controller.signal },
+    );
+    const pid = await stubPid(args);
+    controller.abort();
+    const result = await pending;
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.error._tag).toBe("AnalysisCancelledError");
+    expect(result.error.cleanupIncomplete).toBe(false);
+    await expectProviderLaunchCleanup([{ pid, cwd: undefined }]);
+    await expect(service.close()).resolves.toBeUndefined();
+  });
+
+  it("retains a failed process cleanup and retries it before the next run", async () => {
+    const { command, sample, args } = await fixture("hang");
+    let attempts = 0;
+    const launcher: CapaLauncher = async (spawn) => {
+      const launched = await capaInterpreterLauncher(spawn);
+      const cleanup =
+        launched.cleanup ??
+        (() => cleanupOwnedProcessGroup(launched.ownership));
+      return {
+        ...launched,
+        cleanup: async () => {
+          attempts += 1;
+          if (attempts === 1) throw new Error("injected cleanup failure");
+          return cleanup();
+        },
+      };
+    };
+    const service = stubService(
+      command,
+      { ...process.env, CAPA_STUB_MODE: "hang", CAPA_STUB_ARGS: args },
+      launcher,
+    );
+    const first = await service.inspect({
+      path: sample,
+      command_timeout_ms: 300,
+    });
+    expect(first.ok).toBe(false);
+    if (first.ok) return;
+    expect(first.error.cleanupIncomplete).toBe(true);
+    const pid = await stubPid(args);
+    const second = await service.inspect({
+      path: sample,
+      command_timeout_ms: 300,
+    });
+    expect(second.ok).toBe(false);
+    if (second.ok) return;
+    expect(second.error._tag).toBe("AnalysisTimeoutError");
+    expect(second.error.cleanupIncomplete).toBe(false);
+    await expectProviderLaunchCleanup([{ pid, cwd: undefined }]);
+    await expect(service.close()).resolves.toBeUndefined();
+  });
+
+  const cancelDuringSnapshotRemoval = (
+    command: string,
+    mode: string,
+    failFirstRemoval: boolean,
+  ) => {
+    const controller = new AbortController();
+    let removals = 0;
+    const environment = { ...process.env, CAPA_STUB_MODE: mode };
+    const service = new CapaMatchesService(
+      new CapaMatchesProvider({
+        environment,
+        selectCommand: () => ok(command),
+        launcher: capaInterpreterLauncher,
+        createRuntime: async () => {
+          const real = await PrivateRuntimeRoot.create({ prefix: "rea-capa-" });
+          return {
+            path: real.path,
+            close: async () => {
+              removals += 1;
+              if (removals === 1) {
+                controller.abort("cancelled during snapshot removal");
+                if (failFirstRemoval)
+                  throw new Error("injected snapshot removal failure");
+              }
+              return real.close();
+            },
+          };
+        },
+      }),
+      environment,
+    );
+    return { controller, service, removals: () => removals };
+  };
+
+  it("retains completed Evidence when cancelled during final snapshot removal", async () => {
+    const { command, sample } = await fixture("match");
+    const { controller, service } = cancelDuringSnapshotRemoval(
+      command,
+      "match",
+      false,
+    );
+    const result = await service.inspect(
+      { path: sample },
+      { signal: controller.signal },
+    );
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.error._tag).toBe("AnalysisCancelledError");
+    expect(result.error.cleanupIncomplete).toBe(false);
+    const partialEvidence = result.error.partialObservation as {
+      normalized_result?: unknown;
+      operation?: string;
+    };
+    expect(partialEvidence?.operation).toBe("inspect_capa_matches");
+    const retained = capaMatchesSchema.parse(
+      partialEvidence?.normalized_result,
+    );
+    expect(retained.rules.map(({ name }) => name)).toEqual([
+      "encrypt data using RC4 PRGA",
+    ]);
+    await expect(service.close()).resolves.toBeUndefined();
+  });
+
+  it("keeps a capa refusal primary with the cancellation and retained removal when final snapshot removal fails while cancelled", async () => {
+    const { command, sample } = await fixture("unsupported");
+    const { controller, service, removals } = cancelDuringSnapshotRemoval(
+      command,
+      "unsupported",
+      true,
+    );
+    const result = await service.inspect(
+      { path: sample },
+      { signal: controller.signal },
+    );
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.error.cleanupIncomplete).toBe(true);
+    const primary = primaryAnalysisError(result.error);
+    expect(primary._tag).toBe("AnalysisInputError");
+    expect(primary.secondaryFailures).toEqual([
+      expect.objectContaining({ _tag: "AnalysisCancelledError" }),
+    ]);
+    await expect(service.close()).resolves.toBeUndefined();
+    expect(removals()).toBe(2);
+    expect(result.error.cleanupIncomplete).toBe(false);
+  });
+
+  it.each([
+    {
+      name: "a missing configured path",
+      environment: (root: string) => ({
+        ...process.env,
+        REA_CAPA_COMMAND: join(root, "missing-capa"),
+      }),
+      reason: "was not found or is not an executable file",
+    },
+    {
+      name: "a bare name missing from PATH",
+      environment: (root: string) => ({ PATH: root }),
+      reason: "The capa command capa was not found on PATH.",
+    },
+  ])(
+    "refuses $name before copying the selected file",
+    async ({ environment, reason }) => {
+      const { root, sample } = await fixture("match");
+      const createRuntime = vi.spyOn(PrivateRuntimeRoot, "create");
+      try {
+        const service = createCapaMatchesService(environment(root));
+        const result = await service.inspect({ path: sample });
+        expect(result.ok).toBe(false);
+        if (result.ok) return;
+        expect(createRuntime).not.toHaveBeenCalled();
+        expect(result.error._tag).toBe("AnalysisCapabilityUnavailableError");
+        expect(result.error.message).toContain(reason);
+        expect(result.error.userMessage).toContain("REA_CAPA_COMMAND");
+      } finally {
+        createRuntime.mockRestore();
+      }
+    },
+  );
+});

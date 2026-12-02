@@ -731,6 +731,7 @@ import type { CutterBridgeDiscovery } from "./cutterDiscovery.js";
 import type { WebTraceObservation } from "./webTraceObservation.js";
 import type { WebArtifactAcquisition } from "./webArtifactAcquisition.js";
 import type { YaraMatches } from "./yara/yaraMatches.js";
+import type { CapaMatches } from "./capa/capaMatches.js";
 
 /** Provider-neutral evidence collected before a typed analysis failure. */
 export type AnalysisPartialObservation =
@@ -811,4 +812,5 @@ export type AnalysisPartialObservation =
   | AdbDisplayPartialObservation
   | EspNvsReport
   | FirmwareVectorTable
-  | YaraMatches;
+  | YaraMatches
+  | CapaMatches;

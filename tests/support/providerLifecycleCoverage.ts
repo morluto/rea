@@ -2284,6 +2284,42 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
       ),
     },
   },
+  "capa.command": {
+    ownership: "process",
+    stages: {
+      launch: covered(
+        test(
+          "tests/boundary/providers/capaMatchesProvider.test.ts",
+          "refuses $name before copying the selected file",
+        ),
+      ),
+      handshake: ONE_SHOT,
+      operation: covered(
+        test(
+          "tests/boundary/providers/capaMatchesProvider.test.ts",
+          "binds matched capabilities to the file digest and passes argv without a shell",
+        ),
+      ),
+      cancel: covered(
+        test(
+          "tests/boundary/providers/capaMatchesProvider.test.ts",
+          "cancels a running analysis and leaves nothing to clean up",
+        ),
+      ),
+      cleanup: covered(
+        test(
+          "tests/boundary/providers/capaMatchesProvider.test.ts",
+          "retains a failed process cleanup and retries it before the next run",
+        ),
+      ),
+      retry: covered(
+        test(
+          "tests/boundary/providers/capaMatchesProvider.test.ts",
+          "retains a failed process cleanup and retries it before the next run",
+        ),
+      ),
+    },
+  },
   "yara.command": {
     ownership: "process",
     stages: {

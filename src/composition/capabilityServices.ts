@@ -54,6 +54,7 @@ import { createNugetNupkgService } from "./nugetNupkg.js";
 import { createVsixPackageService } from "./vsixPackage.js";
 import { createOciImageLayoutService } from "./ociImageLayout.js";
 import { createYaraMatchesService } from "./yara.js";
+import { createCapaMatchesService } from "./capa.js";
 import { createWebNetworkCaptureService } from "./webNetworkCaptures.js";
 import { createWebSourceLocationService } from "./webSourceLocations.js";
 import { createWebModuleTraceService } from "./webModules.js";
@@ -125,6 +126,7 @@ import type { NugetNupkgService } from "../application/nuget/NugetNupkgService.j
 import type { VsixPackageService } from "../application/vsix/VsixPackageService.js";
 import type { OciImageLayoutService } from "../application/oci/OciImageLayoutService.js";
 import type { YaraMatchesService } from "../application/yara/YaraMatchesService.js";
+import type { CapaMatchesService } from "../application/capa/CapaMatchesService.js";
 import type { BeamService } from "../application/erlang/BeamService.js";
 import type { V8CodeCacheService } from "../application/v8CodeCache/V8CodeCacheService.js";
 import type { MavenGradleMetadataService } from "../application/java/MavenGradleMetadataService.js";
@@ -166,6 +168,7 @@ export interface CapabilityServiceOptions {
   readonly vsixPackage?: VsixPackageService;
   readonly ociImageLayout?: OciImageLayoutService;
   readonly yaraMatches?: YaraMatchesService;
+  readonly capaMatches?: CapaMatchesService;
   readonly erlangBeam?: BeamService;
   readonly v8CodeCache?: V8CodeCacheService;
   readonly mavenGradleMetadata?: MavenGradleMetadataService;
@@ -460,6 +463,11 @@ const modules = {
     ({ environment, options, platform, settings }) =>
       options.yaraMatches ??
       createYaraMatchesService(environment, settings, platform),
+  ),
+  capaMatches: service(
+    ({ environment, options, platform, settings }) =>
+      options.capaMatches ??
+      createCapaMatchesService(environment, settings, platform),
   ),
   webNetworkCapture: service(
     ({ environment, options, settings }) =>

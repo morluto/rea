@@ -28,6 +28,7 @@ const MIGRATED_PROVIDER_ROOTS = new Set([
   "rust",
   "wasm",
   "yara",
+  "capa",
   "captures",
   "signals",
   "android",
