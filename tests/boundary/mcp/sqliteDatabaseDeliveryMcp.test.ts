@@ -11,7 +11,9 @@ import { SQLITE_NATIVE_LIMITS_AVAILABLE } from "../../fixtures/sqlite/database.j
 import { budgetedSummaryOf } from "../../fixtures/mcpClientProjection.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
-const [contract] = SQLITE_TOOL_CONTRACTS;
+const contract = SQLITE_TOOL_CONTRACTS.find(
+  ({ name }) => name === "inspect_sqlite_database",
+)!;
 const completeSchema = contract.outputSchema.safeExtend({
   normalized_result: sqliteDatabaseSchema,
 });
