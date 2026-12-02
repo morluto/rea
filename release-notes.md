@@ -275,6 +275,7 @@
 * **elf:** share version table admission ([#15514](https://github.com/morluto/rea/issues/15514)) ([8535d82](https://github.com/morluto/rea/commit/8535d8215884ab87fbfb6de91fd0f30de8eaad5a))
 * **environment:** share state entity key extraction ([#15688](https://github.com/morluto/rea/issues/15688)) ([c62e1fe](https://github.com/morluto/rea/commit/c62e1fe51eba0674372c953cf01601f82d3cc720))
 * **errors:** reuse nested input issue traversal ([#15467](https://github.com/morluto/rea/issues/15467)) ([773903d](https://github.com/morluto/rea/commit/773903d90f489b224d90a42b37e9de897b6e4422))
+* **errors:** share unavailable binary target classifications ([#15764](https://github.com/morluto/rea/issues/15764)) ([64fbea6](https://github.com/morluto/rea/commit/64fbea619128f7629e2f461c4572319a747cf859))
 * **evidence:** reuse canonical manifest ordering ([#15574](https://github.com/morluto/rea/issues/15574)) ([cb9e54a](https://github.com/morluto/rea/commit/cb9e54afbb43dbde9ee633e9912646e3f4399a2b))
 * **evidence:** reuse observed file reports for binary metadata ([#15161](https://github.com/morluto/rea/issues/15161)) ([546f94f](https://github.com/morluto/rea/commit/546f94f76678879c088e1779784a3c389ff2bcd1))
 * **evidence:** share metadata report subject facts ([#15678](https://github.com/morluto/rea/issues/15678)) ([f147d79](https://github.com/morluto/rea/commit/f147d79efd237e27b3ff49ac38d6694a30a21a9b))
