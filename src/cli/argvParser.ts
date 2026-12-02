@@ -213,8 +213,10 @@ export const parseCliArgv = (
   /** The documented `--flag` name, and a snake_case key's own spelling. */
   const keyOf = new Map<string, string>();
   for (const name of known) {
-    keyOf.set(optionFlagName(name), name);
-    keyOf.set(name, name);
+    const documented = optionFlagName(name);
+    keyOf.set(documented, name);
+    // A snake_case key keeps its underscore spelling while help shows kebab-case.
+    if (name.includes("_") && documented !== name) keyOf.set(name, name);
   }
   const optionName = (raw: string): string | undefined => keyOf.get(raw);
   const unknownFlag = (prefix: "--" | "--no-", raw: string) =>
