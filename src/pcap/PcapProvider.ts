@@ -1,3 +1,6 @@
+import type { BigIntStats } from "node:fs";
+import { stat } from "node:fs/promises";
+import { sameRegularFileState } from "../filesystem/RegularFile.js";
 import {
   classifyProviderFailure,
   type ProviderFailureDialect,
@@ -14,9 +17,9 @@ import {
 import {
   pcapResultSchemas,
   PCAP_CAPTURE_HOST_REMEDIATION,
-  pcapCaptureHostSupported,
   type PcapRequest,
   type PcapOperation,
+  PCAP_PRODUCER_LIMITS,
 } from "../domain/pcap/pcapAnalysis.js";
 import {
   AnalysisCancelledError,
@@ -51,10 +54,12 @@ import {
   type WiresharkExecutableIdentity,
 } from "./PcapConfiguration.js";
 import {
+  finalizeTsharkWithDns,
   parseCapinfosOutput,
-  parseTsharkJsonOutput,
-  TSHARK_JSON_MAX_BYTES,
+  prepareTsharkBaseOutput,
 } from "./PcapOutput.js";
+import type { AnalysisParameterLimit } from "../domain/analysisSettings.js";
+import { resolveProducerLimits } from "../domain/producerResourceLimits.js";
 import {
   runPcapCommand,
   type PcapCommandCleanup,
@@ -64,9 +69,12 @@ import {
 } from "./PcapCommand.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import { UnclassifiedProviderFailure } from "../domain/unclassifiedProviderFailure.js";
-import { jsonValueSchema } from "../domain/jsonValue.js";
+import { ownedJsonValueSchema } from "../domain/jsonValue.js";
 import { createPcapEvidence } from "../domain/pcap/pcapEvidence.js";
-import { preparePcapNativeBound } from "./PcapNativeBound.js";
+import {
+  pcapCaptureHostRefusal,
+  preparePcapNativeBound,
+} from "./PcapNativeBound.js";
 import { PcapSnapshot } from "./PcapSnapshot.js";
 import {
   readStableArtifact,
@@ -108,6 +116,7 @@ const FIELDS = [
   ...Object.keys(PCAP_HTTP_URI_FIELDS),
   "http2.headers.path",
 ];
+const FIELD_ARGS = FIELDS.flatMap((field) => ["-e", field]);
 
 const pcapPartialEvidence = (
   request: PcapRequest,
@@ -126,7 +135,7 @@ const pcapPartialEvidence = (
   createPcapEvidence(request, {
     subject: { path, format: "file", sha256: identity.sha256 },
     provider,
-    result: jsonValueSchema.parse(result),
+    result: ownedJsonValueSchema.parse(result),
     rawResult: null,
     limitations,
     locations: [{ kind: "artifact-path", path }],
@@ -279,13 +288,27 @@ class RetainedSnapshotFailure implements AnalysisCleanupReleaseClaim {
 }
 
 /** Inspect saved captures through bounded, owned tool processes and one stable input copy. */
+/**
+ * Whether raising the DNS pass's limit can run it: not when the limit is
+ * already at its maximum or the measured requirement is above it.
+ */
+const dnsLimitRecovery = (limit: AnalysisParameterLimit): string =>
+  limit.effective_value >= limit.maximum ||
+  (limit.required_value !== undefined && limit.required_value > limit.maximum)
+    ? `it cannot be raised far enough (maximum ${String(limit.maximum)}), so the DNS pass cannot run on this capture`
+    : "raise it on the next call to run the DNS pass";
+
 export class PcapProvider {
   readonly #resources: ArtifactAnalysisResources;
   private readonly environment: Readonly<Record<string, string | undefined>>;
   private readonly launcher: PcapCommandLauncher | undefined;
+  private readonly statVerifyToolIdentity: boolean;
   private readonly wiresharkIdentities = new Map<
     string,
-    ArtifactCommandPath & { readonly identity: WiresharkExecutableIdentity }
+    ArtifactCommandPath & {
+      readonly identity: WiresharkExecutableIdentity;
+      readonly initialStat: BigIntStats | undefined;
+    }
   >();
   private readonly platform: NodeJS.Platform;
   private readonly snapshots = new Set<PcapSnapshot>();
@@ -305,6 +328,7 @@ export class PcapProvider {
       this.platform,
     );
     this.launcher = options.launcher;
+    this.statVerifyToolIdentity = options.artifactReader === undefined;
     this.#resources = createArtifactAnalysisResources(
       "pcap",
       "inspect_pcap_capture",
@@ -345,6 +369,41 @@ export class PcapProvider {
     }
   }
 
+  private async verifyWiresharkExecutable(
+    operation: PcapOperation,
+    selected: ArtifactCommandPath & {
+      readonly identity: WiresharkExecutableIdentity;
+      readonly initialStat: BigIntStats | undefined;
+    },
+    options?: {
+      readonly signal?: AbortSignal | undefined;
+      readonly capturedOutput?: AnalysisCapturedOutput | undefined;
+    },
+  ): Promise<void> {
+    if (this.statVerifyToolIdentity && selected.initialStat !== undefined) {
+      const currentStat = await stat(selected.resolvedPath, {
+        bigint: true,
+      }).catch(() => undefined);
+      if (
+        currentStat !== undefined &&
+        sameRegularFileState(selected.initialStat, currentStat)
+      )
+        return;
+    }
+    const observed = await this.readToolIdentity(
+      operation,
+      selected.resolvedPath,
+      options?.signal,
+    );
+    assertWiresharkExecutableIdentity(
+      operation,
+      selected.resolvedPath,
+      selected.identity,
+      wiresharkExecutableIdentity(observed),
+      options,
+    );
+  }
+
   private async run(
     operation: PcapOperation,
     stage: "version" | "capinfos" | "tshark",
@@ -363,17 +422,7 @@ export class PcapProvider {
     try {
       if (selected !== undefined) {
         await assertArtifactCommandPath(selected, operation, { signal });
-        const before = await this.readToolIdentity(
-          operation,
-          selected.resolvedPath,
-          signal,
-        );
-        assertWiresharkExecutableIdentity(
-          operation,
-          selected.resolvedPath,
-          selected.identity,
-          wiresharkExecutableIdentity(before),
-        );
+        await this.verifyWiresharkExecutable(operation, selected, { signal });
       }
       output = await runPcapCommand({
         operation,
@@ -414,21 +463,11 @@ export class PcapProvider {
             return output.capturedOutput;
           },
         });
-        const after = await this.readToolIdentity(
-          operation,
-          selected.resolvedPath,
-        );
-        assertWiresharkExecutableIdentity(
-          operation,
-          selected.resolvedPath,
-          selected.identity,
-          wiresharkExecutableIdentity(after),
-          {
-            get capturedOutput() {
-              return output.capturedOutput;
-            },
+        await this.verifyWiresharkExecutable(operation, selected, {
+          get capturedOutput() {
+            return output.capturedOutput;
           },
-        );
+        });
       }
       assertValidPcapCommandText(operation, stage, output);
     } catch (cause) {
@@ -509,37 +548,86 @@ export class PcapProvider {
   private async client(operation: PcapOperation, signal?: AbortSignal) {
     const selection = resolvePcapTools(this.environment, this.platform);
     this.wiresharkIdentities.clear();
-    for (const [name, selected] of [
-      ["tshark", selection.tshark],
-      ["capinfos", selection.capinfos],
-    ] as const) {
-      let commandPath: ArtifactCommandPath;
-      try {
-        commandPath = await selectArtifactCommandPath(selected.command, signal);
-      } catch (cause) {
-        if (
-          cause instanceof Error &&
-          "code" in cause &&
-          (cause.code === "ENOENT" || cause.code === "ENOTDIR")
-        )
-          throw new PcapConfigurationFailure(
-            `${name}_missing`,
-            `The selected ${name} executable ${selected.command} could not be found at its configured path.`,
-            { command: selected.command },
-            { cause },
+    const admittedTools = await Promise.allSettled(
+      (
+        [
+          ["tshark", selection.tshark],
+          ["capinfos", selection.capinfos],
+        ] as const
+      ).map(async ([name, selected]) => {
+        let commandPath: ArtifactCommandPath;
+        try {
+          commandPath = await selectArtifactCommandPath(
+            selected.command,
+            signal,
           );
-        throw cause;
+        } catch (cause) {
+          if (
+            cause instanceof Error &&
+            "code" in cause &&
+            (cause.code === "ENOENT" || cause.code === "ENOTDIR")
+          )
+            throw new PcapConfigurationFailure(
+              `${name}_missing`,
+              `The selected ${name} executable ${selected.command} could not be found at its configured path.`,
+              { command: selected.command },
+              { cause },
+            );
+          throw cause;
+        }
+        const beforeStat = this.statVerifyToolIdentity
+          ? await stat(commandPath.resolvedPath, { bigint: true }).catch(
+              () => undefined,
+            )
+          : undefined;
+        const snapshot = await this.readToolIdentity(
+          operation,
+          commandPath.resolvedPath,
+          signal,
+        );
+        const afterStat =
+          beforeStat !== undefined
+            ? await stat(commandPath.resolvedPath, { bigint: true }).catch(
+                () => undefined,
+              )
+            : undefined;
+        const initialStat =
+          beforeStat !== undefined &&
+          afterStat !== undefined &&
+          sameRegularFileState(beforeStat, afterStat)
+            ? afterStat
+            : undefined;
+        return {
+          command: selected.command,
+          entry: {
+            ...commandPath,
+            identity: wiresharkExecutableIdentity(snapshot),
+            initialStat,
+          },
+        };
+      }),
+    );
+    const rejected = admittedTools.filter((item) => item.status === "rejected");
+    const first = rejected[0];
+    if (first !== undefined) {
+      let primary: unknown = first.reason;
+      for (const { reason } of rejected.slice(1)) {
+        if (!(reason instanceof AnalysisError) || !reason.cleanupIncomplete)
+          continue;
+        primary = analysisErrorWithCleanupDependencies(
+          classifyProviderFailure(primary, this.#failureDialect(operation)),
+          reason,
+          operation,
+        );
       }
-      const snapshot = await this.readToolIdentity(
-        operation,
-        commandPath.resolvedPath,
-        signal,
-      );
-      this.wiresharkIdentities.set(selected.command, {
-        ...commandPath,
-        identity: wiresharkExecutableIdentity(snapshot),
-      });
+      throw primary;
     }
+    for (const settled of admittedTools)
+      if (settled.status === "fulfilled")
+        this.wiresharkIdentities.set(
+          settled.value.command,
+          settled.value.entry,
+        );
     const identity = await inspectPcapClient(
       selection,
       async (command) =>
@@ -564,37 +652,29 @@ export class PcapProvider {
           `The selected ${name} command did not report a version. Set REA_${name.toUpperCase()}_COMMAND to its absolute executable path.`,
         );
     }
+    const tsharkIdentity = this.wiresharkIdentities.get(
+      selection.tshark.command,
+    );
+    const capinfosIdentity = this.wiresharkIdentities.get(
+      selection.capinfos.command,
+    );
     return {
       selection,
       client: {
         tshark_command: selection.tshark.command,
         tshark_source: selection.tshark.source,
         tshark_version: identity.tsharkVersion,
-        tshark_resolved_path:
-          this.wiresharkIdentities.get(selection.tshark.command)
-            ?.resolvedPath ?? null,
-        tshark_sha256:
-          this.wiresharkIdentities.get(selection.tshark.command)?.identity
-            .sha256 ?? null,
-        tshark_identity_status: this.wiresharkIdentities.has(
-          selection.tshark.command,
-        )
-          ? "verified"
-          : "unresolved",
+        tshark_resolved_path: tsharkIdentity?.resolvedPath ?? null,
+        tshark_sha256: tsharkIdentity?.identity.sha256 ?? null,
+        tshark_identity_status:
+          tsharkIdentity !== undefined ? "verified" : "unresolved",
         capinfos_command: selection.capinfos.command,
         capinfos_source: selection.capinfos.source,
         capinfos_version: identity.capinfosVersion,
-        capinfos_resolved_path:
-          this.wiresharkIdentities.get(selection.capinfos.command)
-            ?.resolvedPath ?? null,
-        capinfos_sha256:
-          this.wiresharkIdentities.get(selection.capinfos.command)?.identity
-            .sha256 ?? null,
-        capinfos_identity_status: this.wiresharkIdentities.has(
-          selection.capinfos.command,
-        )
-          ? "verified"
-          : "unresolved",
+        capinfos_resolved_path: capinfosIdentity?.resolvedPath ?? null,
+        capinfos_sha256: capinfosIdentity?.identity.sha256 ?? null,
+        capinfos_identity_status:
+          capinfosIdentity !== undefined ? "verified" : "unresolved",
       },
     };
   }
@@ -614,17 +694,21 @@ export class PcapProvider {
   private async inspectAvailabilityAdmitted(
     signal?: AbortSignal,
   ): Promise<ProviderAvailability> {
+    const hostRefusal = pcapCaptureHostRefusal(
+      this.platform,
+      "inspect_pcap_client",
+    );
+    if (hostRefusal !== undefined)
+      return {
+        status: "unavailable",
+        code: "unsupported_host",
+        reason: hostRefusal.reason,
+        remediation: PCAP_CAPTURE_HOST_REMEDIATION,
+        // No tool is resolved on a host that no setting can support.
+        diagnostics: {},
+      };
     try {
       const { client } = await this.client("inspect_pcap_client", signal);
-      if (!pcapCaptureHostSupported(this.platform))
-        return {
-          status: "unavailable",
-          code: "unsupported_host",
-          reason:
-            "No enforceable native memory boundary is available for capture summaries on this host.",
-          remediation: PCAP_CAPTURE_HOST_REMEDIATION,
-          diagnostics: client,
-        };
       await this.prepareCaptureBound("inspect_pcap_client", signal);
       return {
         status: "available",
@@ -848,6 +932,11 @@ export class PcapProvider {
     let result: Result<AnalysisExecution, AnalysisError>;
     try {
       if (signal?.aborted) throw cancelledBy(request.operation, signal);
+      const hostRefusal =
+        request.operation === "inspect_pcap_client"
+          ? undefined
+          : pcapCaptureHostRefusal(this.platform, request.operation);
+      if (hostRefusal !== undefined) throw hostRefusal;
       const { selection, client } = await this.client(
         request.operation,
         signal,
@@ -867,7 +956,15 @@ export class PcapProvider {
         await this.prepareCaptureBound(request.operation, signal);
         snapshot = await PcapSnapshot.create();
         this.snapshots.add(snapshot);
-        const identity = await snapshot.capture(request.input.path, signal);
+        const limits = resolveProducerLimits(
+          PCAP_PRODUCER_LIMITS,
+          request.input.producer_limits,
+        );
+        const identity = await snapshot.capture(
+          request.input.path,
+          signal,
+          limits.input_bytes,
+        );
         const captured = await this.inspectCapture(
           selection,
           snapshot,
@@ -877,6 +974,7 @@ export class PcapProvider {
           request,
           provider,
           client,
+          limits.output_bytes,
         );
         const data = pcapResultSchemas.inspect_pcap_capture.parse({
           client,
@@ -1039,7 +1137,14 @@ export class PcapProvider {
       readonly version: string | null;
     },
     client: unknown,
+    /** The selected `producer_limits.output_bytes` for each tshark JSON pass. */
+    outputBytes: number,
   ) {
+    const tsharkLimits = {
+      timeoutMs: 300_000,
+      maxOutputBytes: outputBytes,
+      outputBytesControl: "producer_limits.output_bytes",
+    } as const;
     const withOutputCleanup = (
       cause: unknown,
       command: PcapCommandOutput,
@@ -1127,27 +1232,31 @@ export class PcapProvider {
         "json",
         "--no-duplicate-keys",
         `--temp-dir=${snapshot.configurationPath}`,
-        ...FIELDS.flatMap((field) => ["-e", field]),
+        ...FIELD_ARGS,
       ],
-      { timeoutMs: 300_000, maxOutputBytes: TSHARK_JSON_MAX_BYTES },
+      tsharkLimits,
       signal,
       snapshot,
       path,
     );
-    const parseOutput = async (
-      command: typeof dissected,
-      dnsStdout?: string,
-    ) => {
-      try {
-        return await parseTsharkJsonOutput(dissected.stdout, signal, dnsStdout);
-      } catch (cause) {
-        throw withOutputCleanup(cause, command);
-      }
-    };
-    let fields = await parseOutput(dissected);
+    let prepared: Awaited<ReturnType<typeof prepareTsharkBaseOutput>>;
+    try {
+      prepared = await prepareTsharkBaseOutput(
+        dissected.stdout,
+        signal,
+        outputBytes,
+      );
+    } catch (cause) {
+      throw withOutputCleanup(cause, dissected);
+    }
+    let fields = prepared.fallback;
     let dnsDissected: typeof dissected | undefined;
     let dnsLimitation: string | undefined;
-    if (dissected.cleanup === undefined) {
+    // The producer limit that stopped the DNS pass alone, kept as a fact.
+    let dnsIdentityLimit: AnalysisParameterLimit | undefined;
+    if (!prepared.hasDnsProtocol) {
+      // Base pass observed no DNS/mDNS/LLMNR frames or fields; skip the second tshark pass.
+    } else if (dissected.cleanup === undefined) {
       try {
         dnsDissected = await this.run(
           "inspect_pcap_capture",
@@ -1167,12 +1276,20 @@ export class PcapProvider {
             "-J",
             "frame dns mdns llmnr",
           ],
-          { timeoutMs: 300_000, maxOutputBytes: TSHARK_JSON_MAX_BYTES },
+          tsharkLimits,
           signal,
           snapshot,
           path,
         );
-        fields = await parseOutput(dnsDissected, dnsDissected.stdout);
+        try {
+          fields = await finalizeTsharkWithDns(
+            prepared,
+            dnsDissected.stdout,
+            signal,
+          );
+        } catch (cause) {
+          throw withOutputCleanup(cause, dnsDissected);
+        }
       } catch (cause) {
         if (cause instanceof AnalysisError && cause.cleanupIncomplete)
           throw cause;
@@ -1185,7 +1302,14 @@ export class PcapProvider {
           )
         )
           throw cause;
-        dnsLimitation = `DNS wire identity extraction was unavailable: ${dnsFailureReason(cause)}; producer queries and addresses are retained without inferred ownership`;
+        if (
+          cause instanceof AnalysisResourceConstraintError &&
+          cause.limit !== undefined &&
+          "control_kind" in cause.limit &&
+          cause.limit.control_kind === "parameter"
+        )
+          dnsIdentityLimit = cause.limit;
+        dnsLimitation = `DNS wire identity extraction was unavailable: ${dnsFailureReason(cause)}; producer queries and addresses are retained without inferred ownership${dnsIdentityLimit === undefined ? "" : `. dns_identity_limit names ${dnsIdentityLimit.parameter}; ${dnsLimitRecovery(dnsIdentityLimit)}`}`;
       }
     } else {
       dnsLimitation =
@@ -1235,6 +1359,9 @@ export class PcapProvider {
         unattributed_dns_address_count: fields.unattributedDnsAddressCount,
         unattributed_dns_packet_count: fields.unattributedDnsPackets,
         coverage: fields.partial ? "partial" : "complete",
+        ...(dnsIdentityLimit === undefined
+          ? {}
+          : { dns_identity_limit: dnsIdentityLimit }),
       },
       limitations: [
         ...fields.dnsLimitations.map((reason) => `DNS wire parsing: ${reason}`),

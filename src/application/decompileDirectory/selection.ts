@@ -1,3 +1,5 @@
+import type { z } from "zod";
+import type { exportBodyMetadataSchema } from "../../domain/native/nativeOperationFacts.js";
 import type { DecompileDirectoryInput } from "../../contracts/decompileDirectory.js";
 import {
   addressCoordinate,
@@ -12,6 +14,9 @@ import { decompileInputError } from "./inputError.js";
 export interface SelectedProcedure {
   readonly address: string;
   readonly name: string | null;
+  readonly exportBodyMetadata?: z.infer<typeof exportBodyMetadataSchema> & {
+    readonly external: boolean;
+  };
 }
 
 interface AddressBound {
@@ -197,15 +202,3 @@ const compareParsedProcedureAddresses = (
   if (leftCoordinate.offset > rightCoordinate.offset) return 1;
   return 0;
 };
-
-/** Numeric order within an address space; unparsed addresses sort last. */
-export const compareProcedureAddresses = (
-  left: string,
-  right: string,
-): number =>
-  compareParsedProcedureAddresses(
-    left,
-    addressCoordinate(left),
-    right,
-    addressCoordinate(right),
-  );

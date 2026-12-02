@@ -1,11 +1,11 @@
-import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { chmod, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { expect, it } from "vitest";
 
 import { TestReverseEngineeringService as ReverseEngineeringService } from "../support/reverseEngineeringService.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
+import { processHasStopped } from "../support/process/observePosixProcess.js";
 
 type PromiseOutcome<Value> =
   | { readonly status: "fulfilled"; readonly value: Value }
@@ -35,29 +35,16 @@ const settleWithin = async <Value>(
   }
 };
 
-const processIsRunning = (pid: number): boolean => {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (cause) {
-    return !(
-      cause instanceof Error &&
-      "code" in cause &&
-      cause.code === "ESRCH"
-    );
-  }
-};
-
 const waitForProcessExit = async (
   pid: number,
   timeoutMs: number,
 ): Promise<boolean> => {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
-    if (!processIsRunning(pid)) return true;
+    if (await processHasStopped(pid)) return true;
     await new Promise((resolve) => setTimeout(resolve, 10));
   }
-  return !processIsRunning(pid);
+  return processHasStopped(pid);
 };
 
 const killProcessAndWait = async (
@@ -148,10 +135,11 @@ const expectCancelledResult = (result: CancellationResult): void => {
   });
   expect(result.error.cause).toBeInstanceOf(Error);
   expect(result.error.partialObservation).toMatchObject({
-    raw_result: {
+    normalized_result: {
       stdout: "provider output before cancellation",
       completion_status: "unknown",
     },
+    raw_result: null,
   });
 };
 
@@ -184,19 +172,20 @@ const cleanupCancellationScenario = async (options: {
       options.processIds.providerPid,
       options.processIds.descendantPid,
     ]) {
-      if (processIsRunning(pid)) await killProcessAndWait(pid, 2_000);
+      if (!(await processHasStopped(pid))) await killProcessAndWait(pid, 2_000);
     }
   }
 };
 
-it.skipIf(process.platform === "win32")(
-  "waits for a cancelled Rizin process to exit before returning",
-  async () => {
+it.skipIf(process.platform === "win32").each(["command", "version probe"])(
+  "waits for a Rizin process cancelled during its %s to exit before returning",
+  async (phase) => {
     const directory = await createTestTempDirectory("rea-rizin-cancel-settle-");
     const path = join(directory, "fixture.bin");
     const providerPidMarker = join(directory, "provider-pid");
     const descendantStartedMarker = join(directory, "descendant-started");
     const descendantPidMarker = join(directory, "descendant-pid");
+    const invocations = join(directory, "invocations");
     const provider = join(directory, "slow-rizin.mjs");
     const descendantScript = [
       "const fs = require('node:fs');",
@@ -209,7 +198,13 @@ it.skipIf(process.platform === "win32")(
       provider,
       `#!${process.execPath}
 import { spawn } from "node:child_process";
-import { writeFileSync } from "node:fs";
+import { appendFileSync, writeFileSync } from "node:fs";
+const versionProbe = process.argv.includes("-v");
+appendFileSync(process.env.REA_TEST_INVOCATIONS, versionProbe ? "probe\\n" : "command\\n");
+if (versionProbe && process.env.REA_TEST_HANG !== "version probe") {
+  process.stdout.write("rizin 0.9.1 @ linux-x86-64\\n");
+  process.exit(0);
+}
 writeFileSync(process.env.REA_TEST_PROVIDER_PID, String(process.pid));
 process.stdout.write("provider output before cancellation");
 const child = spawn(process.execPath, ["-e", ${JSON.stringify(descendantScript)}], { env: process.env, stdio: "ignore" });
@@ -223,6 +218,8 @@ setInterval(() => {}, 1000);
       environment: {
         REA_RIZIN_COMMAND: provider,
         REA_TEST_ARTIFACT: path,
+        REA_TEST_HANG: phase,
+        REA_TEST_INVOCATIONS: invocations,
         REA_TEST_PROVIDER_PID: providerPidMarker,
         REA_TEST_DESCENDANT_STARTED: descendantStartedMarker,
         REA_TEST_DESCENDANT_PID: descendantPidMarker,
@@ -243,7 +240,17 @@ setInterval(() => {}, 1000);
       });
       controller.abort();
 
-      expectCancelledResult(await settleCancelledProvider(pending));
+      const result = await settleCancelledProvider(pending);
+      if (phase === "command") expectCancelledResult(result);
+      else {
+        if (result.ok) throw new Error("Expected cancellation");
+        expect(result.error._tag).toBe("AnalysisCancelledError");
+        expect(result.error.cleanup).toBeUndefined();
+        expect(result.error.cause).toBe(controller.signal.reason);
+      }
+      expect(await readFile(invocations, "utf8")).toBe(
+        phase === "command" ? "probe\ncommand\n" : "probe\n",
+      );
       expect(await readFile(path, "utf8")).toBe("before");
       expect(await waitForProcessExit(processIds.descendantPid, 2_000)).toBe(
         true,

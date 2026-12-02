@@ -1,7 +1,12 @@
 import { createRequire } from "node:module";
 import { valid } from "semver";
 import { z } from "zod";
-import { releaseBullets, releaseSection } from "./release-markdown.mjs";
+import {
+  githubReleaseReference,
+  plainReleaseNumbers,
+  releaseBullets,
+  releaseSection,
+} from "./release-markdown.mjs";
 
 const sha = z.string().regex(/^[a-f0-9]{40}$/u);
 const actor = z.object({
@@ -193,21 +198,16 @@ function bulletCredits(parts, repository) {
   for (const { text, href } of parts) {
     prose += text;
     if (href) links.push(href);
-    const reference =
-      /^https:\/\/github\.com\/([^/]+\/[^/]+)\/(?:pull|issues)\/(\d+)$/u.exec(
-        href ?? "",
-      );
-    if (reference) {
-      // Use the destination's repository and number instead of its display label.
-      if (reference[1].toLowerCase() === repository.toLowerCase())
-        references.add(Number(reference[2]));
+    const reference = githubReleaseReference(href);
+    if (reference?.number !== undefined) {
+      if (reference.repository === repository.toLowerCase())
+        references.add(reference.number);
       localProse += " ";
     } else {
       localProse += text;
     }
   }
-  for (const match of localProse.matchAll(/(?<![\w/])#(\d+)\b/gu))
-    references.add(Number(match[1]));
+  for (const number of plainReleaseNumbers(localProse)) references.add(number);
   const start = prose.indexOf("Thanks ");
   const thanked = new Set(
     Array.from(
@@ -381,6 +381,10 @@ export function verifyReleaseNotes(raw, text, body) {
   };
 }
 
+const GITHUB_ACTIONS_EXAMPLE = "examples/github-actions/rea-analysis.yml";
+const GITHUB_ACTIONS_EXAMPLE_PIN =
+  /(?<=--save-exact rea-agents@)\S+(?= # x-release-please-version$)/mu;
+
 const VERSION_ONLY_PLUGIN_METADATA = new Set([
   ".claude-plugin/plugin.json",
   ".codex-plugin/plugin.json",
@@ -420,22 +424,23 @@ function pluginMetadataWithoutVersions(path, text) {
   return JSON.stringify(manifest);
 }
 
-/**
- * Plugin metadata also carries behavior, so a release may change only
- * its version, pinned server launch, and exact REA marketplace version. Any other difference, an unreadable
- * side, or a manifest added by the release counts as a product change.
- */
-async function changesOnlyPluginVersions(run, path, from, to) {
+/** Check the release-owned version fields in files that also specify behavior. */
+async function changesOnlyReleaseVersions(run, path, from, to, version) {
   try {
+    const before = await run("git", ["show", `${from}:${path}`]);
+    const after = await run("git", ["show", `${to}:${path}`]);
+    if (path === GITHUB_ACTIONS_EXAMPLE) {
+      const pin = GITHUB_ACTIONS_EXAMPLE_PIN.exec(before)?.[0];
+      return (
+        pin !== undefined &&
+        valid(pin) === pin &&
+        pin !== version &&
+        after === before.replace(GITHUB_ACTIONS_EXAMPLE_PIN, version)
+      );
+    }
     return (
-      pluginMetadataWithoutVersions(
-        path,
-        await run("git", ["show", `${from}:${path}`]),
-      ) ===
-      pluginMetadataWithoutVersions(
-        path,
-        await run("git", ["show", `${to}:${path}`]),
-      )
+      pluginMetadataWithoutVersions(path, before) ===
+      pluginMetadataWithoutVersions(path, after)
     );
   } catch {
     return false;
@@ -515,8 +520,15 @@ export async function verifyInventoryHistory(run, raw, source) {
     for (const path of paths) {
       if (allowed.has(path)) continue;
       if (
-        VERSION_ONLY_PLUGIN_METADATA.has(path) &&
-        (await changesOnlyPluginVersions(run, path, inventory.target, resolved))
+        (VERSION_ONLY_PLUGIN_METADATA.has(path) ||
+          path === GITHUB_ACTIONS_EXAMPLE) &&
+        (await changesOnlyReleaseVersions(
+          run,
+          path,
+          inventory.target,
+          resolved,
+          inventory.version,
+        ))
       )
         continue;
       product.push(path);

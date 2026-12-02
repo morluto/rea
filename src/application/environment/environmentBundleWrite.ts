@@ -23,7 +23,10 @@ import {
 } from "../../resources/index.js";
 import { RegularFileCleanupFailure } from "../../filesystem/OwnedRegularFile.js";
 import { readFileHandleChunks } from "../../filesystem/readFileHandleChunks.js";
-import { RegularFileChangedError } from "../../filesystem/RegularFile.js";
+import {
+  RegularFileChangedError,
+  RegularFileOperationCancelled,
+} from "../../filesystem/RegularFile.js";
 import { withRegularFile } from "../../process/RegularFileRead.js";
 import {
   ENVIRONMENT_EXPORT_OPERATION,
@@ -77,9 +80,16 @@ const writingBundleFile = async <Result>(
 };
 
 /** Read the admitted tarball, attributing host failures to the source. */
-async function* tarballChunks(source: BundleTarball): AsyncIterable<unknown> {
+async function* tarballChunks(
+  source: BundleTarball,
+  signal?: AbortSignal,
+): AsyncIterable<unknown> {
   try {
-    yield* readFileHandleChunks(source.handle);
+    yield* readFileHandleChunks(source.handle, {
+      signal,
+      cancellationFailure: (reason) =>
+        new RegularFileOperationCancelled(reason),
+    });
   } catch (cause: unknown) {
     if (isHostSystemFailure(cause))
       throw new BundleFileHostFailure(source.path, "reading", cause);
@@ -127,10 +137,11 @@ export const changedArtifact = (
 /** Read and hash the admitted instance, checking its complete length without retaining its contents. */
 export const bundleTarballDigest = async (
   source: BundleTarball,
+  signal?: AbortSignal,
 ): Promise<string> => {
   const hash = createHash("sha256");
   let observed = 0;
-  for await (const chunk of tarballChunks(source)) {
+  for await (const chunk of tarballChunks(source, signal)) {
     const bytes = streamChunkToBuffer(chunk);
     observed += bytes.length;
     if (observed > source.size) throw new RegularFileChangedError(source.path);
@@ -277,6 +288,7 @@ export const packageTarballRefusal = (
 export const withBundleTarball = async <Value>(
   path: string,
   use: (tarball: BundleTarball) => Promise<Value>,
+  signal?: AbortSignal,
 ): Promise<Value> => {
   const resources = new ArtifactResourceScope();
   let admitted = false;
@@ -287,9 +299,10 @@ export const withBundleTarball = async <Value>(
         admitted = true;
         return use({ path, handle, size: state.size });
       },
-      { resources },
+      { resources, signal },
     );
   } catch (cause: unknown) {
+    if (signal?.aborted === true && cause === signal.reason) throw cause;
     if (cause instanceof RegularFileCleanupFailure)
       throw new ArtifactFileCleanupFailure(
         cause,

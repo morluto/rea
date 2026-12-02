@@ -63,19 +63,42 @@ it("admits reported metadata and the binding's disabled undefined facets", () =>
   ).toEqual([]);
 });
 it.each([
-  { storage: [] },
-  { functions: [{ selector: "bad", bytecodeOffset: 0, dispatch: "abi" }] },
-  {
-    functions: [{ selector: "aabbccdd", bytecodeOffset: -1, dispatch: "abi" }],
-  },
-  { metadata: {} },
-  {
-    metadata: {
-      bytecodeOffset: 1,
-      cborLength: 4,
-      entries: [{ key: "reported", value: { type: "integer", value: 1.5 } }],
+  [{ storage: [] }, ["storage"], "invalid_type"],
+  [
+    { functions: [{ selector: "bad", bytecodeOffset: 0, dispatch: "abi" }] },
+    ["functions", 0, "selector"],
+    "invalid_format",
+  ],
+  [
+    {
+      functions: [
+        { selector: "aabbccdd", bytecodeOffset: -1, dispatch: "abi" },
+      ],
     },
+    ["functions", 0, "bytecodeOffset"],
+    "too_small",
+  ],
+  [{ metadata: {} }, ["metadata", "bytecodeOffset"], "invalid_type"],
+  [
+    {
+      metadata: {
+        bytecodeOffset: 1,
+        cborLength: 4,
+        entries: [{ key: "reported", value: { type: "integer", value: 1.5 } }],
+      },
+    },
+    ["metadata", "entries", 0, "value", "value"],
+    "custom",
+  ],
+] as const)(
+  "rejects producer representations outside the selected profile",
+  (raw, path, code) => {
+    expect(() => evmoleInterfaceReplySchema.parse(raw)).toThrow(
+      expect.objectContaining({
+        issues: expect.arrayContaining([
+          expect.objectContaining({ path, code }),
+        ]),
+      }),
+    );
   },
-])("rejects producer representations outside the selected profile", (raw) => {
-  expect(() => evmoleInterfaceReplySchema.parse(raw)).toThrow();
-});
+);

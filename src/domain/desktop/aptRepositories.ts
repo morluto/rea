@@ -1,5 +1,7 @@
+import { hexDigitValue } from "../../kernel/hexDigitValue.js";
 import type { AptRepository } from "./desktopCapture.js";
 import { byteToHex } from "../../kernel/byteToHex.js";
+import { trimEdges } from "../../kernel/trimEdges.js";
 import { err, ok, type Result } from "../result.js";
 import { isStrictUtf8 } from "../strictUtf8.js";
 
@@ -347,8 +349,12 @@ const stanza = (
 /** Keep the position of undecodable lines without inserting replacement text. */
 function* sourceLines(text: string | Buffer): Generator<string | undefined> {
   if (typeof text === "string") {
-    yield* text.split("\n");
-    return;
+    for (let start = 0; ;) {
+      const end = text.indexOf("\n", start);
+      yield text.slice(start, end === -1 ? text.length : end);
+      if (end === -1) return;
+      start = end + 1;
+    }
   }
   for (let start = 0; start <= text.length;) {
     const end = text.indexOf(0x0a, start);
@@ -382,13 +388,6 @@ interface AptListWord {
   readonly effective: string;
 }
 
-const hexDigit = (byte: number): number => {
-  if (byte >= 0x30 && byte <= 0x39) return byte - 0x30;
-  if (byte >= 0x41 && byte <= 0x46) return byte - 0x41 + 10;
-  if (byte >= 0x61 && byte <= 0x66) return byte - 0x61 + 10;
-  return -1;
-};
-
 /** APT removes raw quotes and decodes percent escapes once in byte order. */
 const decodeAptListWord = (word: string): string | undefined => {
   if (!/["%]/u.test(word)) return word;
@@ -399,8 +398,8 @@ const decodeAptListWord = (word: string): string | undefined => {
     const byte = input[offset];
     if (byte === 0x22) continue;
     if (byte === 0x25) {
-      const high = hexDigit(input[offset + 1] ?? 0);
-      const low = hexDigit(input[offset + 2] ?? 0);
+      const high = hexDigitValue(input[offset + 1] ?? 0);
+      const low = hexDigitValue(input[offset + 2] ?? 0);
       if (high !== -1 && low !== -1) {
         output[written++] = 16 * high + low;
         offset += 2;
@@ -518,13 +517,25 @@ export const parseOneLineSources = (
   });
 
 // Match the ASCII whitespace recognized by APT's tag reader within a line.
-const trimDeb822Line = (value: string): string =>
-  value.replace(/^[ \t\v\f\r]+|[ \t\v\f\r]+$/gu, "");
+const isDeb822LineWhitespace = (character: string): boolean =>
+  character === " " ||
+  character === "\t" ||
+  character === "\v" ||
+  character === "\f" ||
+  character === "\r";
 
-/** Fields of each deb822 paragraph by lowercase name; continuation lines keep their line breaks. */
+const trimDeb822Line = (value: string): string =>
+  trimEdges(value, isDeb822LineWhitespace);
+
+/**
+ * Fields of each deb822 paragraph by lowercase name; continuation lines keep
+ * their line breaks. Stop reading when the paragraph limit is reached.
+ */
 export const deb822Paragraphs = (
   text: string | Buffer,
+  limit = Number.POSITIVE_INFINITY,
 ): ReadonlyMap<string, string>[] => {
+  if (limit <= 0) return [];
   const found: Map<string, string>[] = [];
   let current = new Map<string, string>();
   let last: string | undefined;
@@ -554,6 +565,7 @@ export const deb822Paragraphs = (
     const afterLeadingCr = line.replace(/^\r+/u, "");
     if (afterLeadingCr.length === 0) {
       finish();
+      if (found.length >= limit) return found;
     } else if (line.startsWith("#")) continue;
     else if (/^[ \t\v\f]/u.test(afterLeadingCr) && last !== undefined) {
       const content = trimDeb822Line(line);

@@ -1,4 +1,10 @@
+import {
+  fileStatStamp,
+  sameFileStatStamp,
+  type FileStatStamp,
+} from "../filesystem/FileStatStamp.js";
 import { boundedList, type BoundedList } from "../domain/boundedList.js";
+import { stat } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import type { z } from "zod";
 import {
@@ -6,7 +12,11 @@ import {
   AnalysisCleanupLease,
   ArtifactReaderFailure,
 } from "../resources/index.js";
-import { MANAGED_SKILL_FILES, readSkillFile } from "./SetupSkill.js";
+import {
+  MANAGED_SKILL_FILES,
+  readSkillFile,
+  SkillFileTooLargeError,
+} from "./SetupSkill.js";
 import { PRODUCT_IDENTITY } from "../identity.js";
 import {
   MAX_SUBSECTION_POINTERS,
@@ -30,15 +40,93 @@ import {
   type GuideSection,
 } from "./GuidanceSections.js";
 import { sha256Hex } from "../kernel/sha256Hex.js";
+import { isDigest } from "../domain/digests.js";
 
+const GUIDANCE_CURSOR_PREFIX = "rea-guidance-page-v1.";
+const GUIDANCE_LOCATOR_PREFIX = "rea-guide-v1.";
 const SKILL_ROOT = `../../skills/${PRODUCT_IDENTITY.skillName}/`;
-const SOURCE = "installed_rea_guidance" as const;
+const GUIDANCE_ORIGIN = {
+  source: "installed_rea_guidance",
+  content_kind: "documentation",
+} as const;
+
+const formatGuidanceResult =
+  <Output extends { readonly status: string }>(schema: z.ZodType<Output>) =>
+  (payload: { readonly status: Output["status"] } & Record<string, unknown>) =>
+    ok(schema.parse({ ...payload, ...GUIDANCE_ORIGIN }));
+
+const searchGuidanceResult = formatGuidanceResult(searchGuidanceOutputSchema);
+const readGuidanceSectionResult = formatGuidanceResult(
+  readGuidanceSectionOutputSchema,
+);
+
 const MAX_GUIDE_FILE_BYTES = 1_048_576;
 const MAX_GUIDE_BUNDLE_BYTES = 4_194_304;
 interface GuidanceBundle {
   readonly digest: string;
   readonly sections: readonly GuideSection[];
+  readonly sectionsByGuide: ReadonlyMap<
+    string,
+    ReadonlyMap<number, GuideSection>
+  >;
+  readonly ownWordsBySection: ReadonlyMap<GuideSection, ReadonlySet<string>>;
+  readonly headingWordsBySection: ReadonlyMap<
+    GuideSection,
+    ReadonlySet<string>
+  >;
 }
+
+const PACKAGED_GUIDE_PATHS: readonly string[] = MANAGED_SKILL_FILES.map(
+  (relativePath) =>
+    fileURLToPath(new URL(`${SKILL_ROOT}${relativePath}`, import.meta.url)),
+);
+
+let cachedPackagedBundle:
+  | {
+      readonly stamps: readonly FileStatStamp[];
+      readonly bundle: GuidanceBundle;
+    }
+  | undefined;
+
+const statPackagedGuides = async (): Promise<
+  readonly FileStatStamp[] | undefined
+> => {
+  try {
+    const stats = await Promise.all(
+      PACKAGED_GUIDE_PATHS.map((filePath) => stat(filePath, { bigint: true })),
+    );
+    const stamps: FileStatStamp[] = [];
+    for (const info of stats) {
+      if (!info.isFile()) return undefined;
+      stamps.push(fileStatStamp(info));
+    }
+    return stamps;
+  } catch {
+    return undefined;
+  }
+};
+
+const sameGuideStamps = (
+  left: readonly FileStatStamp[],
+  right: readonly FileStatStamp[],
+): boolean =>
+  left.length === right.length &&
+  left.every((item, index) => sameFileStatStamp(item, right[index]!));
+
+const indexSectionsByGuide = (
+  sections: readonly GuideSection[],
+): ReadonlyMap<string, ReadonlyMap<number, GuideSection>> => {
+  const byGuide = new Map<string, Map<number, GuideSection>>();
+  for (const section of sections) {
+    let byOrdinal = byGuide.get(section.guide);
+    if (byOrdinal === undefined) {
+      byOrdinal = new Map<number, GuideSection>();
+      byGuide.set(section.guide, byOrdinal);
+    }
+    byOrdinal.set(section.ordinal, section);
+  }
+  return byGuide;
+};
 
 const readPackagedGuide = (
   relativePath: string,
@@ -84,7 +172,17 @@ const readBundle = async (
   readGuide: (relativePath: string) => Promise<string>,
   resources: ArtifactResourceScope,
   operation: string,
+  usePackagedCache: boolean,
 ): Promise<GuidanceBundleRead> => {
+  const preReadStamps = usePackagedCache
+    ? await statPackagedGuides()
+    : undefined;
+  if (
+    preReadStamps !== undefined &&
+    cachedPackagedBundle !== undefined &&
+    sameGuideStamps(preReadStamps, cachedPackagedBundle.stamps)
+  )
+    return { kind: "available", bundle: cachedPackagedBundle.bundle };
   const files = new Map<string, string>();
   let bundleBytes = 0;
   try {
@@ -106,11 +204,17 @@ const readBundle = async (
           kind: "cleanup",
           error: guidanceCleanupFailure(cause, resources, operation),
         }
-      : {
-          kind: "unavailable",
-          message:
-            "Installed REA guidance is missing or unreadable; no complete bundle could be indexed.",
-        };
+      : cause instanceof SkillFileTooLargeError
+        ? {
+            kind: "unavailable",
+            message:
+              "An installed REA guidance file exceeds the 1 MiB per-file allowance; no partial bundle was indexed.",
+          }
+        : {
+            kind: "unavailable",
+            message:
+              "Installed REA guidance is missing or unreadable; no complete bundle could be indexed.",
+          };
   }
   const digest = sha256Hex(
     [...files]
@@ -124,7 +228,28 @@ const readBundle = async (
       message:
         "Installed REA guidance exceeds the 4,096-section or 25,165,824 expanded UTF-16-code-unit index allowance; no partial index was used.",
     };
-  return { kind: "available", bundle: { digest, sections } };
+  const ownWordsBySection = new Map<GuideSection, ReadonlySet<string>>();
+  const headingWordsBySection = new Map<GuideSection, ReadonlySet<string>>();
+  for (const section of sections) {
+    ownWordsBySection.set(section, new Set(words(section.ownContent)));
+    headingWordsBySection.set(section, new Set(words(section.heading)));
+  }
+  const bundle: GuidanceBundle = {
+    digest,
+    sections,
+    sectionsByGuide: indexSectionsByGuide(sections),
+    ownWordsBySection,
+    headingWordsBySection,
+  };
+  if (preReadStamps !== undefined) {
+    const postReadStamps = await statPackagedGuides();
+    if (
+      postReadStamps !== undefined &&
+      sameGuideStamps(preReadStamps, postReadStamps)
+    )
+      cachedPackagedBundle = { stamps: postReadStamps, bundle };
+  }
+  return { kind: "available", bundle };
 };
 
 const words = (text: string): string[] => [
@@ -194,7 +319,7 @@ const sectionLocator = (
     ordinal: section.ordinal,
     section: sha256Hex(section.content),
   });
-  return `rea-guide-v1.${Buffer.from(identity).toString("base64url")}`;
+  return `${GUIDANCE_LOCATOR_PREFIX}${Buffer.from(identity).toString("base64url")}`;
 };
 
 type GuidanceReader = (
@@ -245,7 +370,12 @@ export const searchGuidanceWithReader = (
   resources: ArtifactResourceScope,
 ): Promise<GuidanceResult<SearchGuidanceOutput>> =>
   runGuidanceOperation(resources, "search_guidance", (child) =>
-    searchGuidanceInScope(input, (path) => readGuide(path, child), child),
+    searchGuidanceInScope(
+      input,
+      (path) => readGuide(path, child),
+      child,
+      readGuide === readPackagedGuide,
+    ),
   );
 
 export const readGuidanceSectionWithReader = (
@@ -254,7 +384,12 @@ export const readGuidanceSectionWithReader = (
   resources: ArtifactResourceScope,
 ): Promise<GuidanceResult<ReadGuidanceSectionOutput>> =>
   runGuidanceOperation(resources, "read_guidance_section", (child) =>
-    readGuidanceSectionInScope(input, (path) => readGuide(path, child), child),
+    readGuidanceSectionInScope(
+      input,
+      (path) => readGuide(path, child),
+      child,
+      readGuide === readPackagedGuide,
+    ),
   );
 
 const invalidInput = (
@@ -276,6 +411,7 @@ const searchGuidanceInScope = async (
   input: unknown,
   readGuide: (relativePath: string) => Promise<string>,
   resources: ArtifactResourceScope,
+  usePackagedCache: boolean,
 ): Promise<
   Result<SearchGuidanceOutput, AnalysisInputError | ProviderCleanupError>
 > => {
@@ -303,49 +439,42 @@ const searchGuidanceInScope = async (
         message: "The continuation token belongs to a different query",
       },
     ]);
-  const loaded = await readBundle(readGuide, resources, "search_guidance");
+  const loaded = await readBundle(
+    readGuide,
+    resources,
+    "search_guidance",
+    usePackagedCache,
+  );
   if (loaded.kind === "cleanup") return err(loaded.error);
   if (loaded.kind === "unavailable")
-    return ok(
-      searchGuidanceOutputSchema.parse({
-        status: "bundle_unavailable",
-        source: SOURCE,
-        content_kind: "documentation",
-        message: loaded.message,
-      }),
-    );
+    return searchGuidanceResult({
+      status: "bundle_unavailable",
+      message: loaded.message,
+    });
   const bundle = loaded.bundle;
 
   if (cursor !== undefined && cursor.bundle !== bundle.digest)
-    return ok(
-      searchGuidanceOutputSchema.parse({
-        status: "stale_continuation",
-        source: SOURCE,
-        content_kind: "documentation",
-        message:
-          "The installed guidance changed since this search page was issued. Restart the search to continue with current content.",
-      }),
-    );
+    return searchGuidanceResult({
+      status: "stale_continuation",
+      message:
+        "The installed guidance changed since this search page was issued. Restart the search to continue with current content.",
+    });
 
   const queryWords = words(parsed.data.query);
   const { coverage, ranked } = rankSections(
-    bundle.sections,
+    bundle,
     queryWords,
     queryWords.filter((word) => !GENERIC_QUERY_WORDS.has(word)),
   );
 
   if (ranked.length === 0)
-    return ok(
-      searchGuidanceOutputSchema.parse({
-        status: "no_matches",
-        source: SOURCE,
-        content_kind: "documentation",
-        query: parsed.data.query,
-        message:
-          "No bundled guidance sections matched this query. This does not indicate whether an analysis capability is available.",
-        total_matches: 0,
-      }),
-    );
+    return searchGuidanceResult({
+      status: "no_matches",
+      query: parsed.data.query,
+      message:
+        "No bundled guidance sections matched this query. This does not indicate whether an analysis capability is available.",
+      total_matches: 0,
+    });
 
   const offset = cursor?.offset ?? 0;
   if (cursor !== undefined && offset >= ranked.length)
@@ -359,31 +488,27 @@ const searchGuidanceInScope = async (
     ]);
   const page = ranked.slice(offset, offset + parsed.data.limit);
   const hasMore = offset + page.length < ranked.length;
-  return ok(
-    searchGuidanceOutputSchema.parse({
-      status: "matches",
-      source: SOURCE,
-      content_kind: "documentation",
-      package: `${PRODUCT_IDENTITY.packageName}@${PRODUCT_IDENTITY.packageVersion}`,
-      bundle_sha256: bundle.digest,
-      query: parsed.data.query,
-      matches: page.map((match) => presentMatch(bundle, match, coverage)),
-      total_matches: ranked.length,
-      offset,
-      limit: parsed.data.limit,
-      has_more: hasMore,
-      ...(hasMore
-        ? {
-            next_cursor: encodeGuidanceCursor({
-              v: 1,
-              bundle: bundle.digest,
-              query: queryDigest,
-              offset: offset + page.length,
-            }),
-          }
-        : {}),
-    }),
-  );
+  return searchGuidanceResult({
+    status: "matches",
+    package: `${PRODUCT_IDENTITY.packageName}@${PRODUCT_IDENTITY.packageVersion}`,
+    bundle_sha256: bundle.digest,
+    query: parsed.data.query,
+    matches: page.map((match) => presentMatch(bundle, match, coverage)),
+    total_matches: ranked.length,
+    offset,
+    limit: parsed.data.limit,
+    has_more: hasMore,
+    ...(hasMore
+      ? {
+          next_cursor: encodeGuidanceCursor({
+            v: 1,
+            bundle: bundle.digest,
+            query: queryDigest,
+            offset: offset + page.length,
+          }),
+        }
+      : {}),
+  });
 };
 
 interface TermCoverage {
@@ -419,14 +544,16 @@ interface SectionRanking {
  * document order, so every subsection is complete before its parent reads it.
  */
 const rankSections = (
-  sections: readonly GuideSection[],
+  bundle: GuidanceBundle,
   queryWords: readonly string[],
   specificWords: readonly string[],
 ): SectionRanking => {
   if (specificWords.length === 0) return { coverage: [], ranked: [] };
   const bySection = new Map<GuideSection, TermCoverage>();
-  const coverage = sections.map((section) => {
-    const own = new Set(words(section.ownContent));
+  const coverage = bundle.sections.map((section) => {
+    const own =
+      bundle.ownWordsBySection.get(section) ??
+      new Set(words(section.ownContent));
     const present = queryWords.filter((word) => own.has(word));
     const fact = {
       section,
@@ -439,7 +566,8 @@ const rankSections = (
   });
   const covers = (terms: ReadonlySet<string>): boolean =>
     specificWords.every((word) => terms.has(word));
-  for (const fact of coverage.toReversed()) {
+  for (let index = coverage.length - 1; index >= 0; index -= 1) {
+    const fact = coverage[index]!;
     const parent =
       fact.section.parent === undefined
         ? undefined
@@ -448,42 +576,43 @@ const rankSections = (
     for (const word of fact.subtree) parent.subtree.add(word);
     if (covers(fact.subtree)) parent.childCovers = true;
   }
-  const ranked = coverage
-    .flatMap((fact, index): RankedSection[] => {
-      if (!covers(fact.subtree)) return [];
-      const own = new Set(fact.own);
-      const focused = covers(own);
-      // A subsection holding every term is already a match of its own.
-      if (!focused && fact.childCovers) return [];
-      const matched = focused
-        ? fact.own
-        : queryWords.filter((word) => fact.subtree.has(word));
-      const headingWords = new Set(words(fact.section.heading));
-      return [
-        {
-          section: fact.section,
-          scope: focused ? "section" : "subsections",
-          matched,
-          score:
-            matched.length +
-            matched.filter((word) => headingWords.has(word)).length * 2,
-          own: fact.own,
-          scattered: specificWords.filter((word) => !own.has(word)),
-          index,
-        },
-      ];
-    })
-    .sort(
-      (left, right) =>
-        // Co-located terms rank before terms gathered across subsections.
-        Number(left.scope === "subsections") -
-          Number(right.scope === "subsections") ||
-        right.score - left.score ||
-        // Prefer a focused recipe over a long overview when term scores tie.
-        left.section.content.length - right.section.content.length ||
-        compareText(left.section.guide, right.section.guide) ||
-        left.section.ordinal - right.section.ordinal,
-    );
+  const ranked: RankedSection[] = [];
+  for (let index = 0; index < coverage.length; index += 1) {
+    const fact = coverage[index]!;
+    if (!covers(fact.subtree)) continue;
+    const own = new Set(fact.own);
+    const focused = covers(own);
+    // A subsection holding every term is already a match of its own.
+    if (!focused && fact.childCovers) continue;
+    const matched = focused
+      ? fact.own
+      : queryWords.filter((word) => fact.subtree.has(word));
+    const headingWords =
+      bundle.headingWordsBySection.get(fact.section) ??
+      new Set(words(fact.section.heading));
+    let headingHits = 0;
+    for (const word of matched) if (headingWords.has(word)) headingHits += 1;
+    ranked.push({
+      section: fact.section,
+      scope: focused ? "section" : "subsections",
+      matched,
+      score: matched.length + headingHits * 2,
+      own: fact.own,
+      scattered: specificWords.filter((word) => !own.has(word)),
+      index,
+    });
+  }
+  ranked.sort(
+    (left, right) =>
+      // Co-located terms rank before terms gathered across subsections.
+      Number(left.scope === "subsections") -
+        Number(right.scope === "subsections") ||
+      right.score - left.score ||
+      // Prefer a focused recipe over a long overview when term scores tie.
+      left.section.content.length - right.section.content.length ||
+      compareText(left.section.guide, right.section.guide) ||
+      left.section.ordinal - right.section.ordinal,
+  );
   return { coverage, ranked };
 };
 
@@ -578,6 +707,7 @@ const readGuidanceSectionInScope = async (
   input: unknown,
   readGuide: (relativePath: string) => Promise<string>,
   resources: ArtifactResourceScope,
+  usePackagedCache: boolean,
 ): Promise<
   Result<ReadGuidanceSectionOutput, AnalysisInputError | ProviderCleanupError>
 > => {
@@ -597,57 +727,43 @@ const readGuidanceSectionInScope = async (
     readGuide,
     resources,
     "read_guidance_section",
+    usePackagedCache,
   );
   if (loaded.kind === "cleanup") return err(loaded.error);
   if (loaded.kind === "unavailable")
-    return ok(
-      readGuidanceSectionOutputSchema.parse({
-        status: "bundle_unavailable",
-        source: SOURCE,
-        content_kind: "documentation",
-        message: loaded.message,
-      }),
-    );
+    return readGuidanceSectionResult({
+      status: "bundle_unavailable",
+      message: loaded.message,
+    });
   const bundle = loaded.bundle;
   if (identity.bundle !== bundle.digest)
-    return ok(
-      readGuidanceSectionOutputSchema.parse({
-        status: "stale_locator",
-        source: SOURCE,
-        content_kind: "documentation",
-        message:
-          "The installed guidance changed since this locator was issued. Search again for a current locator.",
-      }),
-    );
-  const section = bundle.sections.find(
-    (candidate) =>
-      candidate.guide === identity.guide &&
-      candidate.ordinal === identity.ordinal &&
-      sha256Hex(candidate.content) === identity.section,
-  );
+    return readGuidanceSectionResult({
+      status: "stale_locator",
+      message:
+        "The installed guidance changed since this locator was issued. Search again for a current locator.",
+    });
+  const candidate = bundle.sectionsByGuide
+    .get(identity.guide)
+    ?.get(identity.ordinal);
+  const section =
+    candidate !== undefined && sha256Hex(candidate.content) === identity.section
+      ? candidate
+      : undefined;
   if (section === undefined)
-    return ok(
-      readGuidanceSectionOutputSchema.parse({
-        status: "stale_locator",
-        source: SOURCE,
-        content_kind: "documentation",
-        message:
-          "The selected section is no longer present in the installed guidance. Search again.",
-      }),
-    );
-  return ok(
-    readGuidanceSectionOutputSchema.parse({
-      status: "section",
-      source: SOURCE,
-      content_kind: "documentation",
-      package: `${PRODUCT_IDENTITY.packageName}@${PRODUCT_IDENTITY.packageVersion}`,
-      bundle_sha256: bundle.digest,
-      guide: section.guide,
-      heading: section.heading,
-      locator: parsed.data.locator,
-      content: section.content,
-    }),
-  );
+    return readGuidanceSectionResult({
+      status: "stale_locator",
+      message:
+        "The selected section is no longer present in the installed guidance. Search again.",
+    });
+  return readGuidanceSectionResult({
+    status: "section",
+    package: `${PRODUCT_IDENTITY.packageName}@${PRODUCT_IDENTITY.packageVersion}`,
+    bundle_sha256: bundle.digest,
+    guide: section.guide,
+    heading: section.heading,
+    locator: parsed.data.locator,
+    content: section.content,
+  });
 };
 
 interface LocatorIdentity {
@@ -666,59 +782,46 @@ interface GuidanceCursor {
 }
 
 const encodeGuidanceCursor = (cursor: GuidanceCursor): string =>
-  `rea-guidance-page-v1.${Buffer.from(JSON.stringify(cursor)).toString("base64url")}`;
+  `${GUIDANCE_CURSOR_PREFIX}${Buffer.from(JSON.stringify(cursor)).toString("base64url")}`;
 
-const decodeGuidanceCursor = (cursor: string): GuidanceCursor | undefined => {
-  const prefix = "rea-guidance-page-v1.";
-  if (!cursor.startsWith(prefix)) return undefined;
+const decodeGuidanceToken = (token: string, prefix: string) => {
+  if (!token.startsWith(prefix)) return undefined;
   try {
     const value: unknown = JSON.parse(
-      Buffer.from(cursor.slice(prefix.length), "base64url").toString("utf8"),
+      Buffer.from(token.slice(prefix.length), "base64url").toString("utf8"),
     );
     if (typeof value !== "object" || value === null) return undefined;
-    const item = value as Partial<GuidanceCursor>;
-    if (
-      item.v !== 1 ||
-      typeof item.bundle !== "string" ||
-      !/^[a-f0-9]{64}$/u.test(item.bundle) ||
-      typeof item.query !== "string" ||
-      !/^[a-f0-9]{64}$/u.test(item.query) ||
-      typeof item.offset !== "number" ||
-      !Number.isInteger(item.offset) ||
-      item.offset < 1
-    )
-      return undefined;
-    return item as GuidanceCursor;
+    const item = value as Partial<GuidanceCursor & LocatorIdentity>;
+    return item.v === 1 && isDigest(item.bundle) ? item : undefined;
   } catch {
     return undefined;
   }
 };
 
-const decodeLocator = (locator: string): LocatorIdentity | undefined => {
-  if (!locator.startsWith("rea-guide-v1.")) return undefined;
-  try {
-    const value: unknown = JSON.parse(
-      Buffer.from(locator.slice("rea-guide-v1.".length), "base64url").toString(
-        "utf8",
-      ),
-    );
-    if (typeof value !== "object" || value === null) return undefined;
-    const item = value as Partial<LocatorIdentity>;
-    if (
-      item.v !== 1 ||
-      typeof item.bundle !== "string" ||
-      !/^[a-f0-9]{64}$/u.test(item.bundle) ||
-      typeof item.guide !== "string" ||
-      !(MANAGED_SKILL_FILES as readonly string[]).includes(item.guide) ||
-      !Number.isInteger(item.ordinal) ||
-      typeof item.section !== "string" ||
-      !/^[a-f0-9]{64}$/u.test(item.section)
-    )
-      return undefined;
-    return item as LocatorIdentity;
-  } catch {
+const decodeGuidanceCursor = (cursor: string): GuidanceCursor | undefined => {
+  const item = decodeGuidanceToken(cursor, GUIDANCE_CURSOR_PREFIX);
+  if (
+    item === undefined ||
+    !isDigest(item.query) ||
+    typeof item.offset !== "number" ||
+    !Number.isInteger(item.offset) ||
+    item.offset < 1
+  )
     return undefined;
-  }
+  return item as GuidanceCursor;
+};
+
+const decodeLocator = (locator: string): LocatorIdentity | undefined => {
+  const item = decodeGuidanceToken(locator, GUIDANCE_LOCATOR_PREFIX);
+  if (
+    item === undefined ||
+    typeof item.guide !== "string" ||
+    !(MANAGED_SKILL_FILES as readonly string[]).includes(item.guide) ||
+    !Number.isInteger(item.ordinal) ||
+    !isDigest(item.section)
+  )
+    return undefined;
+  return item as LocatorIdentity;
 };
 
 const contextFor = (content: string, matched: readonly string[]): string => {

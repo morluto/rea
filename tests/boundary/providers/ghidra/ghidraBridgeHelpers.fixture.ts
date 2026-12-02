@@ -148,10 +148,13 @@ import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.OutputStreamWriter;
 import java.io.Writer;
+import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -160,6 +163,8 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.regex.Pattern;
+import java.util.regex.PatternSyntaxException;
 
 public final class ReaGhidraBridgeHelperProbe {
 `;
@@ -183,6 +188,7 @@ const JAVA_GSON_STUBS = String.raw`
     }
     private static final class JsonArray extends JsonElement implements Iterable<JsonElement> {
         private final List<JsonElement> items = new ArrayList<>();
+        int size() { return items.size(); }
         void add(JsonElement value) { items.add(value == null ? JsonNull.INSTANCE : value); }
         void add(String value) { items.add(value == null ? JsonNull.INSTANCE : new JsonPrimitive(value)); }
         @Override public Iterator<JsonElement> iterator() { return items.iterator(); }
@@ -208,6 +214,121 @@ const JAVA_GSON_STUBS = String.raw`
         JsonIOException(Throwable cause) { super(cause); }
     }
 
+    private static final class JsonWriter {
+        private final Writer out;
+        private final Gson gson;
+        private final List<Boolean> containerNeedsComma = new ArrayList<>();
+        private String deferredName;
+        private boolean serializeNulls;
+
+        JsonWriter(Writer out, Gson gson) {
+            this.out = out;
+            this.gson = gson;
+        }
+
+        void setSerializeNulls(boolean serializeNulls) {
+            this.serializeNulls = serializeNulls;
+        }
+
+        private void writeDeferredName() throws IOException {
+            if (deferredName != null) {
+                int top = containerNeedsComma.size() - 1;
+                if (containerNeedsComma.get(top)) {
+                    out.write(',');
+                } else {
+                    containerNeedsComma.set(top, true);
+                }
+                gson.writeString(out, deferredName);
+                out.write(':');
+                deferredName = null;
+            }
+        }
+
+        private void beforeValue() throws IOException {
+            if (deferredName != null) {
+                writeDeferredName();
+                return;
+            }
+            if (!containerNeedsComma.isEmpty()) {
+                int top = containerNeedsComma.size() - 1;
+                if (containerNeedsComma.get(top)) {
+                    out.write(',');
+                } else {
+                    containerNeedsComma.set(top, true);
+                }
+            }
+        }
+
+        JsonWriter beginObject() throws IOException {
+            beforeValue();
+            out.write('{');
+            containerNeedsComma.add(false);
+            return this;
+        }
+
+        JsonWriter endObject() throws IOException {
+            containerNeedsComma.remove(containerNeedsComma.size() - 1);
+            out.write('}');
+            return this;
+        }
+
+        JsonWriter beginArray() throws IOException {
+            beforeValue();
+            out.write('[');
+            containerNeedsComma.add(false);
+            return this;
+        }
+
+        JsonWriter endArray() throws IOException {
+            containerNeedsComma.remove(containerNeedsComma.size() - 1);
+            out.write(']');
+            return this;
+        }
+
+        JsonWriter name(String name) throws IOException {
+            deferredName = name;
+            return this;
+        }
+
+        JsonWriter value(String value) throws IOException {
+            if (value == null) return nullValue();
+            beforeValue();
+            gson.writeString(out, value);
+            return this;
+        }
+
+        JsonWriter value(boolean value) throws IOException {
+            beforeValue();
+            out.write(value ? "true" : "false");
+            return this;
+        }
+
+        JsonWriter value(long value) throws IOException {
+            beforeValue();
+            out.write(Long.toString(value));
+            return this;
+        }
+
+        JsonWriter nullValue() throws IOException {
+            if (deferredName != null) {
+                if (serializeNulls) {
+                    writeDeferredName();
+                } else {
+                    deferredName = null;
+                    return this;
+                }
+            } else {
+                beforeValue();
+            }
+            out.write("null");
+            return this;
+        }
+
+        void flush() throws IOException {
+            out.flush();
+        }
+    }
+
     private static class Gson {
         private static final String[] REPLACEMENT_CHARS = new String[128];
         static {
@@ -230,6 +351,23 @@ const JAVA_GSON_STUBS = String.raw`
         private boolean useCharArrayWrites;
         void setUseCharArrayWrites(boolean useCharArrayWrites) {
             this.useCharArrayWrites = useCharArrayWrites;
+        }
+        JsonArray toJsonTree(List<String> values) {
+            JsonArray array = new JsonArray();
+            for (String value : values) array.add(new JsonPrimitive(value));
+            return array;
+        }
+        JsonWriter newJsonWriter(Writer out) {
+            return new JsonWriter(out, this);
+        }
+        void toJson(JsonElement element, JsonWriter writer) {
+            try {
+                writer.beforeValue();
+                writeElement(writer.out, element);
+            }
+            catch (IOException exception) {
+                throw new JsonIOException(exception);
+            }
         }
         void toJson(JsonElement element, Appendable appendable) {
             Writer out = (Writer) appendable;
@@ -318,6 +456,26 @@ const JAVA_GHIDRA_STUBS = String.raw`
         boolean isExternalAddress();
         long getOffset();
         String canonical();
+        default AddressSpace getAddressSpace() { return AddressSpace.BYTES; }
+    }
+    private enum AddressSpace {
+        BYTES;
+        int getAddressableUnitSize() { return 1; }
+    }
+    private record AddressRange(Address address) {
+        Address getMinAddress() { return address; }
+        Address getMaxAddress() { return address; }
+    }
+    private interface AddressRangeIterator extends Iterator<AddressRange> {}
+    private record AddressSet(Address entry) {
+        AddressRangeIterator getAddressRanges(boolean forward) {
+            Iterator<AddressRange> ranges = List.of(new AddressRange(entry)).iterator();
+            return new AddressRangeIterator() {
+                public boolean hasNext() { return ranges.hasNext(); }
+                public AddressRange next() { return ranges.next(); }
+            };
+        }
+        boolean contains(Address address) { return entry.equals(address); }
     }
     private record StubAddress(long offset, boolean external) implements Address {
         @Override public boolean isMemoryAddress() { return !external; }
@@ -377,6 +535,7 @@ const JAVA_GHIDRA_STUBS = String.raw`
         Address getEntryPoint();
         String getName();
         Symbol getSymbol();
+        default AddressSet getBody() { return new AddressSet(getEntryPoint()); }
         Address[] getFunctionThunkAddresses(boolean includeExternal);
     }
     private static final class StubFunction implements Function {
@@ -433,10 +592,35 @@ const JAVA_GHIDRA_STUBS = String.raw`
         StubSymbolTable getSymbolTable() { return symbolTable; }
         StubFunctionManager getFunctionManager() { return functionManager; }
         AddressFactory getAddressFactory() { return addressFactory; }
+        StubProgram getListing() { return this; }
+        List<Instruction> getInstructions(AddressSet body, boolean forward) {
+            return List.of(new Instruction("first caveat"), new Instruction("second caveat"));
+        }
     }
-    private record ProcedureFacts() {}
-    private record SymbolFacts() {}
     private final StubProgram currentProgram = new StubProgram();
+    private record Instruction(String caveat) {
+        Reference[] getReferencesFrom() { return new Reference[0]; }
+    }
+    private interface Reference {
+        ReferenceType getReferenceType();
+        Address getToAddress();
+    }
+    private interface ReferenceType { boolean isRead(); }
+    private record LoaderInitializedRelocation(Address address) {}
+    private final List<LoaderInitializedRelocation> loaderInitializedRelocations = List.of();
+    private boolean isX86_32Program() { return false; }
+    private TerminalCall terminalCall(Instruction instruction) {
+        return new TerminalCall(instruction.caveat(), false);
+    }
+    private LoaderInitializedRelocation loaderInitializedRelocationAt(Address address) {
+        throw new AssertionError("No loader relocations in this probe");
+    }
+    private String loaderInitializedRelocationLimitation(LoaderInitializedRelocation relocation) {
+        throw new AssertionError("No loader relocations in this probe");
+    }
+    private String borlandSehHandlerLimitation(Function function, Instruction a, Instruction b, Instruction c) {
+        throw new AssertionError("No x86 instructions in this probe");
+    }
     private final TaskMonitor monitor = new TaskMonitor();
     private List<ProcedureEntry> procedureInventory;
     private Map<String, Object> procedureNameIndex;
@@ -478,8 +662,9 @@ const JAVA_PROBE_DRIVER = String.raw`
             String[] fields = line.split("\\|", -1);
             String pattern = "0".equals(fields[0]) ? null : decodeHex(fields[1]);
             String value = decodeHex(fields[2]);
+            String substring = fields[3].isEmpty() ? null : decodeHex(fields[3]);
             try {
-                ValueMatcher matcher = literalCandidateMatcher(pattern);
+                ValueMatcher matcher = literalCandidateMatcher(pattern, substring);
                 System.out.println(matcher.matches(value) ? "1" : "0");
             }
             catch (RequestFailure failure) {
@@ -720,8 +905,8 @@ const JAVA_PROBE_DRIVER = String.raw`
                 value,
                 leafName.equals(value) ? value : leafName,
                 List.copyOf(aliases),
-                new ProcedureFacts(),
-                new SymbolFacts()
+                new ProcedureFacts(false, false, null),
+                new SymbolFacts(true, false, false, "Function", "USER_DEFINED")
             ));
         }
         procedureInventory = List.copyOf(inventory);
@@ -753,12 +938,107 @@ const JAVA_PROBE_DRIVER = String.raw`
         }
     }
 
+    private static void runSpellingMatch() throws IOException {
+        for (String line : readStdinLines()) {
+            String[] fields = line.split("\\|", -1);
+            String factory = fields[0];
+            String expr = decodeHex(fields[1]);
+            String qualified = decodeHex(fields[2]);
+            String leaf = decodeHex(fields[3]);
+            String aliasQualified = decodeHex(fields[4]);
+            String aliasLeaf = decodeHex(fields[5]);
+            ValueMatcher delegate = switch (factory) {
+                case "literal" -> literalMatcher(expr);
+                case "candidate-ascii" -> literalCandidateMatcher(expr, null);
+                case "candidate-null" -> literalCandidateMatcher(null, null);
+                case "regex-cs" -> regexMatcher(expr, true);
+                case "regex-ci" -> regexMatcher(expr, false);
+                default -> throw new IllegalArgumentException("Unknown matcher factory: " + factory);
+            };
+            int[] calls = new int[1];
+            ValueMatcher matcher = new ValueMatcher() {
+                @Override
+                public boolean matches(String value) {
+                    calls[0]++;
+                    return delegate.matches(value);
+                }
+
+                @Override
+                public boolean requiresLeafCheck() {
+                    return delegate.requiresLeafCheck();
+                }
+            };
+            ProcedureEntry entry = new ProcedureEntry(
+                null,
+                null,
+                qualified,
+                leaf,
+                qualified.endsWith(leaf),
+                aliasQualified.isEmpty()
+                    ? List.of()
+                    : List.of(new ProcedureAlias(aliasLeaf, aliasQualified)),
+                new ProcedureFacts(false, false, null),
+                new SymbolFacts(true, false, false, "Function", "USER_DEFINED")
+            );
+            ProcedureNameMatch result = matchProcedureNames(entry, matcher);
+            System.out.println(result.primary() + "|" + String.join(",", result.aliases()) + "|" + calls[0]);
+        }
+    }
+
+    private static void runStreamInventory() throws IOException {
+        StubAddress addr1 = new StubAddress(0x1000L, false);
+        StubAddress addr2 = new StubAddress(0x2000L, false);
+        SymbolFacts symFacts = new SymbolFacts(true, false, false, "Function", "USER_DEFINED");
+        ProcedureFacts procFacts = new ProcedureFacts(false, true, addr2);
+        ProcedureFacts procFactsNull = new ProcedureFacts(false, false, null);
+        StringFacts strFacts = new StringFacts("utf-8", true, 12);
+
+        List<NameEntry> names = List.of(new NameEntry(addr1, "ns::sym", symFacts));
+        ProcedureEntry proc1 = new ProcedureEntry(null, addr1, "ns::work", "work", true, List.of(), procFacts, symFacts);
+        ProcedureEntry proc2 = new ProcedureEntry(null, addr2, "plain", "plain", true, List.of(), procFactsNull, null);
+        List<MatchedProcedure> matched = List.of(new MatchedProcedure(proc1, List.of("alt::a", "alt::b")));
+        List<StringEntry> strings = List.of(new StringEntry(addr1, "hi-\ud800-lo-\udfff-end", strFacts));
+
+        StreamingResult[] streams = new StreamingResult[] {
+            out -> writeNameEntries(out, names),
+            out -> writeProcedureEntries(out, List.of(proc1, proc2), Map.of()),
+            out -> writeMatchedProcedures(out, matched),
+            out -> writeStringEntries(out, strings),
+        };
+        for (int i = 0; i < streams.length; i++) {
+            ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+            BufferedWriter writer = new BufferedWriter(new OutputStreamWriter(bytes, StandardCharsets.UTF_8));
+            writeStreamingSuccess(writer, i + 1, streams[i]);
+            System.out.println(Base64.getEncoder().encodeToString(bytes.toByteArray()));
+        }
+    }
+
+    private void runExportMetadataBudget(int ceiling) throws Exception {
+        List<ProcedureEntry> entries = new ArrayList<>();
+        for (int i = 1; i <= 3; i++) {
+            Address address = new StubAddress(0x1000L * i, false);
+            String name = "work" + i;
+            Function function = new StubFunction(address, name, null);
+            entries.add(new ProcedureEntry(function, address, name, name, true, List.of(),
+                new ProcedureFacts(false, false, null), null));
+        }
+        Map<ProcedureEntry, JsonObject> metadata = exportBodyMetadata(entries, ceiling);
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        BufferedWriter writer = new BufferedWriter(new OutputStreamWriter(bytes, StandardCharsets.UTF_8));
+        writeStreamingSuccess(writer, 1, out -> writeProcedureEntries(out, entries, metadata));
+        System.out.print(Base64.getEncoder().encodeToString(bytes.toByteArray()));
+    }
+
     public static void main(String[] args) throws Exception {
         switch (args[0]) {
             case "fold-char" -> runFoldChar();
             case "literal-batch" -> runLiteralBatch();
             case "literal-direct" -> runLiteralDirect();
+            case "spelling-match" -> runSpellingMatch();
             case "write-response" -> runWriteResponse();
+            case "stream-inventory" -> runStreamInventory();
+            case "export-metadata-budget" -> new ReaGhidraBridgeHelperProbe().runExportMetadataBudget(
+                Integer.parseInt(new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8)).readLine()));
             case "surrogate-writer" -> runSurrogateWriterChecks();
             case "write-failures" -> runWriteFailures();
             case "resolve-procedures" -> new ReaGhidraBridgeHelperProbe().runResolveProcedures();
@@ -774,25 +1054,40 @@ const buildBridgeProbeSource = (bridgeSource: string): string => {
     "    private Map<String, Object> procedureIndex() {",
     "    private Function resolveProcedure(String value) throws Exception {",
   );
+  const matchMethods = extractBridgeSlice(
+    bridgeSource,
+    "    private static ProcedureNameMatch matchProcedureNames(",
+    "    private List<NameEntry> names() throws Exception {",
+  );
   const literalMethods = extractBridgeSlice(
     bridgeSource,
     "    private static ValueMatcher literalMatcher(String pattern) {",
-    "    private static ValueMatcher regexMatcher(String expression, boolean caseSensitive) {",
+    "    private static SessionDescriptor readDescriptor(",
   );
   const responseMethods = extractBridgeSlice(
     bridgeSource,
     "    private static void writeSuccess(BufferedWriter writer, int id, JsonElement result)",
     "    private static String safeMessage(Exception exception) {",
   );
+  const streamingInventoryWriters = extractBridgeSlice(
+    bridgeSource,
+    "    private static void writeNameEntries(",
+    "    private static JsonObject memoryRegion(",
+  );
   const valueMatcherInterface = extractBridgeSlice(
     bridgeSource,
     "    private interface ValueMatcher {",
-    "    private interface InventoryFacts {",
+    "    private static int compareInventory(",
   );
-  const procedureRecords = extractBridgeSlice(
+  const inventoryFactRecords = extractBridgeSlice(
     bridgeSource,
-    "    private record ProcedureAlias(",
-    "    private record StringEntry(",
+    "    private record SymbolFacts(",
+    "    private record AddressNameTarget(",
+  );
+  const procedureNameMatchRecord = extractBridgeSlice(
+    bridgeSource,
+    "    private record ProcedureNameMatch(",
+    "    private record FunctionAnalysisObservation(",
   );
   const requestFailureClass = extractRequestFailureSlice(bridgeSource);
   return [
@@ -800,10 +1095,28 @@ const buildBridgeProbeSource = (bridgeSource: string): string => {
     JAVA_GSON_STUBS,
     JAVA_GHIDRA_STUBS,
     valueMatcherInterface,
-    procedureRecords,
+    inventoryFactRecords,
+    procedureNameMatchRecord,
     procedureMethods,
+    matchMethods,
     literalMethods,
+    streamingInventoryWriters,
     responseMethods,
+    extractBridgeSlice(
+      bridgeSource,
+      "    private Map<ProcedureEntry, JsonObject> exportBodyMetadata(",
+      "    private JsonArray listSegments(",
+    ),
+    extractBridgeSlice(
+      bridgeSource,
+      "    private final class FunctionBoundaryLimitations {",
+      "    /**\n     * Ghidra's Non-Returning Functions",
+    ),
+    extractBridgeSlice(
+      bridgeSource,
+      "    private static JsonObject functionBody(Function function) {",
+      "    private static String exclusiveEnd(",
+    ),
     requestFailureClass,
     JAVA_PROBE_DRIVER,
   ].join("\n");

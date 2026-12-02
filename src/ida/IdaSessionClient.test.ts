@@ -547,7 +547,17 @@ describe("attached IDA input identity and validation", () => {
       expect(await realpath(producer.inputPath)).not.toBe(
         await realpath(privateInput),
       );
-      expect(result.ok).toBe(false);
+      expect(result).toMatchObject({
+        ok: false,
+        error: {
+          _tag: "AnalysisOutputError",
+          diagnostics: {
+            identity_check: "opened_input",
+            reason:
+              "IDA opened a different input than the private admitted target copy.",
+          },
+        },
+      });
       expect(producer.calls.some(({ name }) => name === "list_funcs")).toBe(
         false,
       );
@@ -2225,8 +2235,33 @@ describe("headless IDA literal string predicate pushdown", () => {
       await client.execute("list_strings", {});
       expect(lastFindRegexPattern()).toBe("(?s).*");
 
+      const regexMatch = await client.execute("search_strings", {
+        pattern: "^warfare/storage/.+$",
+        mode: "regex",
+      });
+      if (!regexMatch.ok) throw regexMatch.error;
+      expect(regexMatch.value.result).toEqual([
+        { address: "0x5002", value: "Warfare/Storage/Read-Write" },
+        { address: "0x5003", value: "warfare/\u017ftoragE/read-write" },
+      ]);
+      const pushedRegexPattern = lastFindRegexPattern();
+      expect(pushedRegexPattern).not.toBe("(?s).*");
+      expect(pushedRegexPattern).toContain("(?:[sS]|\u017f)");
+
       await client.execute("search_strings", {
-        pattern: "Storage",
+        pattern: "Storage|Other",
+        mode: "regex",
+      });
+      expect(lastFindRegexPattern()).toBe("(?s).*");
+
+      await client.execute("search_strings", {
+        pattern: "[0-9]+",
+        mode: "regex",
+      });
+      expect(lastFindRegexPattern()).toBe("(?s).*");
+
+      await client.execute("search_strings", {
+        pattern: "İ.*",
         mode: "regex",
       });
       expect(lastFindRegexPattern()).toBe("(?s).*");
