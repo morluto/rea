@@ -40,20 +40,33 @@ export function* projectSemanticObjects(
       if (operation.kind === "read") context.readNodes.push(occurrence);
       if (operation.kind === "write") context.writeNodes.push(occurrence);
     }
-    const ends = objectRelationEnds(context, operation, occurrence, target);
     const resolved =
       operation.resolution === "complete" &&
-      (operation.kind === "write"
+      (operation.kind === "write" || operation.thisReceiver !== undefined
         ? target.receiverResolved
         : target.presence === "present");
-    addSemanticGraphRelation(context.state, {
-      ...ends,
-      relation: OBJECT_RELATIONS[operation.kind],
-      resolution: resolved ? "resolved" : "candidate",
-      evidence: inferredSemanticEvidenceAt(context.file, operation.location),
-    });
+    for (const slot of target.slots.length === 0 ? [null] : target.slots)
+      addSemanticGraphRelation(context.state, {
+        ...objectRelationEnds(
+          context,
+          operation,
+          occurrence,
+          slot,
+          target.objectNode,
+        ),
+        relation: OBJECT_RELATIONS[operation.kind],
+        resolution: resolved ? "resolved" : "candidate",
+        evidence: inferredSemanticEvidenceAt(context.file, operation.location),
+      });
     if (!resolved)
-      addObjectUnknown(context, operation, target.slot ?? occurrence, target);
+      addObjectUnknown(
+        context,
+        operation,
+        operation.thisReceiver === undefined
+          ? (target.slots[0] ?? occurrence)
+          : occurrence,
+        target,
+      );
   }
 }
 
@@ -66,7 +79,7 @@ const OBJECT_RELATIONS = {
 
 interface ObjectTarget {
   readonly objectNode: JavaScriptSemanticGraphNode | null | undefined;
-  readonly slot: JavaScriptSemanticGraphNode | null;
+  readonly slots: readonly JavaScriptSemanticGraphNode[];
   readonly presence: JavaScriptSemanticSlotPresence;
   readonly receiverResolved: boolean;
   readonly slotApplicability: "resolved" | "unresolved";
@@ -77,6 +90,34 @@ const objectTarget = (
   values: ReadonlyMap<string, JavaScriptSemanticValue>,
   operation: JavaScriptSemanticObjectOperation,
 ): ObjectTarget => {
+  const { thisReceiver, propertyPath } = operation;
+  if (thisReceiver?.kind === "instance" && propertyPath !== null) {
+    const slots = thisReceiver.ids.flatMap((instanceReceiverId) => {
+      const slot = semanticPropertySlot(
+        context,
+        { instanceReceiverId },
+        propertyPath,
+        {
+          name: propertyPath[0] ?? "",
+          presence: "unknown-coverage",
+          value: {
+            status: "unknown",
+            reason:
+              "Runtime presence and value are unknown for this abstract instance slot.",
+          },
+        },
+      );
+      return slot === null ? [] : [slot];
+    });
+    const receiverResolved = thisReceiver.reason === undefined;
+    return {
+      objectNode: undefined,
+      slots,
+      presence: "unknown-coverage",
+      receiverResolved,
+      slotApplicability: receiverResolved ? "resolved" : "unresolved",
+    };
+  }
   const binding =
     operation.objectBindingId === null
       ? undefined
@@ -92,7 +133,7 @@ const objectTarget = (
   )
     return {
       objectNode: binding,
-      slot: null,
+      slots: [],
       presence: "unknown-coverage",
       receiverResolved: false,
       slotApplicability: "unresolved",
@@ -101,7 +142,7 @@ const objectTarget = (
   if (operation.propertyPath.length === 0)
     return {
       objectNode: binding,
-      slot: null,
+      slots: [],
       presence: fact.presence,
       receiverResolved: semanticContainer(value) !== null,
       slotApplicability: "unresolved",
@@ -118,7 +159,7 @@ const objectTarget = (
   );
   return {
     objectNode: slot,
-    slot,
+    slots: slot === null ? [] : [slot],
     slotApplicability: "resolved",
     presence: operation.sourcePresence ?? fact.presence,
     receiverResolved:
@@ -131,23 +172,24 @@ const objectRelationEnds = (
   context: SemanticFlowProjectionContext,
   operation: JavaScriptSemanticObjectOperation,
   occurrence: JavaScriptSemanticGraphNode | null,
-  target: ObjectTarget,
+  slot: JavaScriptSemanticGraphNode | null,
+  objectNode: ObjectTarget["objectNode"],
 ) => {
   switch (operation.kind) {
     case "read":
-      return { source: target.slot, target: occurrence };
+      return { source: slot, target: occurrence };
     case "write":
-      return { source: occurrence, target: target.slot };
+      return { source: occurrence, target: slot };
     case "destructure":
       return {
-        source: target.slot,
+        source: slot,
         target:
           operation.targetBindingId === null
             ? undefined
             : context.bindingNodes.get(operation.targetBindingId),
       };
     case "spread":
-      return { source: target.objectNode, target: occurrence };
+      return { source: objectNode, target: occurrence };
   }
 };
 
@@ -177,16 +219,23 @@ const addObjectUnknown = (
   context: SemanticFlowProjectionContext,
   operation: JavaScriptSemanticObjectOperation,
   node: JavaScriptSemanticGraphNode | null,
-  target: Pick<ObjectTarget, "presence" | "receiverResolved">,
+  target: Pick<ObjectTarget, "presence" | "receiverResolved" | "slots">,
 ): void => {
   const relation = OBJECT_RELATIONS[operation.kind];
+  const receiverDetail =
+    operation.thisReceiver === undefined
+      ? `its receiver is ${target.receiverResolved ? "a retained container" : "unresolved or not a retained container"}`
+      : `its this receiver is uncertain (${operation.thisReceiver.reason ?? "incomplete property access"})`;
   addSemanticGraphUnknown(context.state, {
     node_id: node?.node_id ?? null,
     family: "object-flow",
     relation_kinds: [relation],
     reason: "ambiguous-target",
-    detail: `Static ${operation.kind} property ${operation.propertyPath === null ? "path is unresolved" : semanticPropertyPointer(operation.propertyPath)} has ${target.presence} presence; its receiver is ${target.receiverResolved ? "a retained container" : "unresolved or not a retained container"}; operation coverage is ${operation.resolution}.`,
-    candidate_node_ids: [],
+    detail: `Static ${operation.kind} property ${operation.propertyPath === null ? "path is unresolved" : semanticPropertyPointer(operation.propertyPath)} has ${target.presence} presence; ${receiverDetail}; operation coverage is ${operation.resolution}.`,
+    candidate_node_ids:
+      operation.thisReceiver !== undefined
+        ? target.slots.map(({ node_id }) => node_id)
+        : [],
     evidence: unknownSemanticEvidence(context.file, operation.location),
   });
 };

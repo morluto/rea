@@ -433,6 +433,24 @@ does not prove that an access is slotless. New access nodes record
 `property_slot_resolution` independently of whether capacity permitted retaining
 the resolved slot node or its relations.
 
+Direct reads and writes of statically named `this` properties can share a
+slot in class constructors and instance methods, or in functions with methods
+installed on their prototype, including assignments of a local function. The
+slot's `instance_receiver_id` identifies a constructor within one source file.
+Its `object_binding_id` is null. Resolved relations identify the property on
+that abstract receiver.
+Runtime instance identity, property presence, mutation order, and values
+remain unproven. Visible method extraction, including prototype destructuring,
+callback use, and rebinding can make relations candidate and add `object-flow`
+unknowns. Reading a getter or invoking a setter on a prototype can also make
+its `this` relations candidate. A method installed on multiple prototypes can
+retain a candidate slot for each known constructor.
+Subclassing, replacement returns, and multiple or potentially repeating local
+`new` sites can also introduce uncertainty. Statically identifiable constructor
+and instance member aliases contribute possible targets when checking these uses.
+Property traces traverse resolved relations. Dynamic keys, nested receiver
+paths, and unsupported `this` scopes retain an access-specific unknown.
+
 ## Version comparison
 
 REA pairs entities only when a tier produces one unique candidate on each side.

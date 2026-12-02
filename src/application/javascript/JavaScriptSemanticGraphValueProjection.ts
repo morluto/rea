@@ -305,25 +305,30 @@ const addLiteralNode = (
   });
 };
 
-/** Create one canonical slot for a root binding and exact static property path. */
+/** Create one canonical slot for a source receiver and exact static property path. */
 export const semanticPropertySlot = (
   context: SemanticFlowProjectionContext,
-  objectBindingId: string,
+  receiver: string | { readonly instanceReceiverId: string },
   path: readonly string[],
   fact: JavaScriptSemanticProperty,
 ) =>
   retainSemanticGraphNode(context.state, context.file, {
     kind: "property-slot",
-    roleKey: `property:${JSON.stringify([objectBindingId, path])}`,
+    roleKey: `property:${JSON.stringify([receiver, path])}`,
     location: null,
     label: fact.name,
     functionNodeId:
-      context.bindingNodes.get(objectBindingId)?.function_node_id ?? null,
+      typeof receiver === "string"
+        ? (context.bindingNodes.get(receiver)?.function_node_id ?? null)
+        : null,
     properties: {
       name: fact.name,
       property_path: [...path],
       property_pointer: semanticPropertyPointer(path),
-      object_binding_id: objectBindingId,
+      object_binding_id: typeof receiver === "string" ? receiver : null,
+      ...(typeof receiver === "string"
+        ? {}
+        : { instance_receiver_id: receiver.instanceReceiverId }),
       presence: fact.presence,
       value_status: fact.value.status,
       value_coverage: semanticContainer(fact.value)?.coverage ?? null,

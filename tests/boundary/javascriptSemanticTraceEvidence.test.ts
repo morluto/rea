@@ -261,6 +261,89 @@ it("traces exact empty property names through CLI and MCP", async () => {
   }
 });
 
+it("traces an instance property read to its constructor write through CLI and MCP", async () => {
+  const root = await createTestTempDirectory("rea-semantic-instance-property-");
+  await writeFile(
+    join(root, "main.js"),
+    `export class Game {
+      constructor() { this.speed = 6; }
+      update() { return this.speed; }
+    }
+    function Runner() { this.distance = 0; }
+    function updateDistance() { return this.distance; }
+    Runner.prototype.update = updateDistance;
+    new Runner().update();
+    function dispatch(options) { options.updateDistance(); }
+    dispatch({ updateDistance, distance: 99 });`,
+  );
+  const cli = createCli({});
+  const analyzed = await serveCli(cli, completeApplicationAnalysis(root));
+  expect(analyzed.exitCode, analyzed.stdout).toBe(0);
+  const application = parseEvidence(JSON.parse(analyzed.stdout));
+  const { semantic_graph: graph } =
+    javascriptApplicationAnalysisResultSchema.parse(
+      application.normalized_result,
+    );
+  const speedRead = graph.nodes.find(({ label }) => label === "read:/speed");
+  const distanceRead = graph.nodes.find(
+    ({ label }) => label === "read:/distance",
+  );
+  expect(speedRead).toBeDefined();
+  expect(distanceRead).toBeDefined();
+
+  const harness = await createApplicationMcpHarness();
+  try {
+    const trace = await assertSuccessfulTraceParity(cli, harness, application, {
+      seed: { kind: "semantic-node", node_id: speedRead?.node_id },
+      direction: "backward-provenance",
+      allowed_relations: ["reads-property", "writes-property"],
+    });
+    expect(trace.nodes.map(({ label }) => label).sort()).toEqual([
+      "read:/speed",
+      "speed",
+      "write:/speed",
+    ]);
+    expect(
+      trace.relations
+        .map(({ relation, resolution }) => [relation, resolution])
+        .sort(),
+    ).toEqual([
+      ["reads-property", "resolved"],
+      ["writes-property", "resolved"],
+    ]);
+
+    const uncertain = await assertSuccessfulTraceParity(
+      cli,
+      harness,
+      application,
+      {
+        seed: { kind: "semantic-node", node_id: distanceRead?.node_id },
+        direction: "backward-provenance",
+        allowed_relations: ["reads-property", "writes-property"],
+      },
+    );
+    expect(uncertain.nodes.map(({ label }) => label)).toEqual([
+      "read:/distance",
+    ]);
+    expect(uncertain.relations).toEqual([]);
+    expect(uncertain.unknowns).toContainEqual(
+      expect.objectContaining({
+        node_id: distanceRead?.node_id,
+        family: "object-flow",
+        candidate_node_ids: [
+          graph.nodes.find(
+            ({ kind, label }) =>
+              kind === "property-slot" && label === "distance",
+          )?.node_id,
+        ],
+        detail: expect.stringContaining("this receiver is uncertain"),
+      }),
+    );
+  } finally {
+    await harness.close();
+  }
+});
+
 it("traces transformed operands through CLI and advertised MCP output", async () => {
   const root = await createTestTempDirectory("rea-semantic-expression-trace-");
   await writeFile(
