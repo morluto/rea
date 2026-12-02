@@ -161,7 +161,7 @@ mcpTest(
     });
     const missingRoot = await client.callTool({
       name: "inspect_keyed_archive",
-      arguments: { root: "missing" },
+      arguments: { path: ".", root: "missing" },
     });
     expect(missingRoot.isError).toBe(true);
     expect(parseMcpToolError(missingRoot)).toMatchObject({

@@ -97,6 +97,7 @@ cliTest(
     );
     expect((await call("open_binary", { path })).isError).not.toBe(true);
     const mcp = await call("inspect_keyed_archive", {
+      path: ".",
       root: "root",
       offset: 1,
       limit: scalars.length,
