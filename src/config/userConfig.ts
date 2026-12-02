@@ -23,6 +23,7 @@ export const PERSISTED_SETTINGS = [
   "REA_GHIDRA_NATIVEAOT_JAR",
   "REA_ILSPY_CMD_PATH",
   "HOPPER_LAUNCHER_PATH",
+  "REA_WABT_BIN_DIRECTORY",
 ] as const;
 
 export type PersistedSetting = (typeof PERSISTED_SETTINGS)[number];
@@ -84,6 +85,18 @@ export const parseUserConfig = (
       new ConfigurationError("Invalid REA user configuration", {
         settings: [
           { setting: "REA_JADX_MCP_JAR", constraint: "must be absolute" },
+        ],
+      }),
+    );
+  const wabt = parsed.REA_WABT_BIN_DIRECTORY;
+  if (wabt !== undefined && (!isAbsolute(wabt) || wabt.includes("\0")))
+    return err(
+      new ConfigurationError("Invalid REA user configuration", {
+        settings: [
+          {
+            setting: "REA_WABT_BIN_DIRECTORY",
+            constraint: "must be an absolute directory path without NUL bytes",
+          },
         ],
       }),
     );

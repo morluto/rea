@@ -20,6 +20,16 @@ the caller's requested interpretation; ordinary .hop database routing is unchang
 
 ## Configure WABT
 
+To save the WABT directory for subsequent CLI calls and MCP server launches, run:
+
+```bash
+rea config --set REA_WABT_BIN_DIRECTORY=/absolute/wabt/bin
+```
+
+A variable set in the CLI or MCP launch environment takes precedence. Run
+`rea config --get REA_WABT_BIN_DIRECTORY --json` to see the effective path and
+its source. Restart an already running MCP server after changing the setting.
+
 Set `REA_WABT_BIN_DIRECTORY` to an absolute directory containing executable
 `wasm-validate`, `wasm-objdump` and `wasm2wat` (with `.exe` on Windows). Missing
 executables, unsupported banners and inaccessible tools produce actionable
