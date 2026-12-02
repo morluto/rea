@@ -1,8 +1,11 @@
 import { ParseFailureError } from "../domain/parseFailure.js";
 import { expect, it, vi } from "vitest";
 import { createHash } from "node:crypto";
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import {
   TextReader,
+  Uint8ArrayReader,
   Uint8ArrayWriter,
   ZipReader,
   ZipWriter,
@@ -22,6 +25,13 @@ import {
 import { ArtifactReaderFailure } from "../resources/index.js";
 import { NUPKG_LIMITATIONS, parseNugetNupkg } from "./NugetNupkgParser.js";
 import { bufferByteSource } from "../domain/byteSource.js";
+import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
+import {
+  XML_ELEMENT_DEPTH_ALLOWANCE,
+  XML_ELEMENT_DEPTH_LIMIT,
+} from "../domain/xmlDocument.js";
+import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
+import { NugetNupkgProvider } from "./NugetNupkgProvider.js";
 
 const defaults = inspectNugetNupkgInputSchema.parse({
   path: "/artifacts/Demo.Package.nupkg",
@@ -270,7 +280,85 @@ it("inventories a package whose .nuspec is not well-formed XML", async () => {
   expect(report.limitations).toContain(NUPKG_LIMITATIONS.malformedNuspec);
 });
 
-it("stops ZIP enumeration as soon as the entry budget is exceeded", async () => {
+it("counts an unreadable manifest's bytes and keeps its selected path", async () => {
+  const manifest = Uint8Array.of(0xff, 0x41, 0x42);
+  const writer = new ZipWriter(new Uint8ArrayWriter());
+  await writer.add("Demo.Package.nuspec", new Uint8ArrayReader(manifest));
+  const bytes = await writer.close();
+  const report = nugetNupkgSchema.parse(
+    await parseNugetNupkg(bufferByteSource(bytes), artifactOf(bytes), defaults),
+  );
+  expect(report).toMatchObject({
+    identity: null,
+    license: null,
+    repository: null,
+    nuspec: {
+      path: "Demo.Package.nuspec",
+      bytes: manifest.length,
+      source: "root-nuspec",
+    },
+    coverage: { entries: 1, examined_nuspec_bytes: manifest.length },
+  });
+  expect(report.dependency_groups).toEqual([]);
+  expect(report.limitations).toContain(
+    "The selected .nuspec is not valid UTF-8 or BOM-marked UTF-16 XML text.",
+  );
+});
+
+it.each([
+  [
+    "nuspec",
+    {
+      nuspec: `<package>${"<a>".repeat(XML_ELEMENT_DEPTH_LIMIT)}x${"</a>".repeat(XML_ELEMENT_DEPTH_LIMIT)}</package>`,
+      includeRels: false,
+    },
+  ],
+  [
+    "OPC relationships",
+    {
+      relationships: `<Relationships>${"<a>".repeat(XML_ELEMENT_DEPTH_LIMIT)}x${"</a>".repeat(XML_ELEMENT_DEPTH_LIMIT)}</Relationships>`,
+    },
+  ],
+] as const)(
+  "reports XML element depth from the provider for a deep %s",
+  async (_label, fixture) => {
+    const root = await createTestTempDirectory("rea-nupkg-depth-");
+    const path = join(root, "Demo.Package.nupkg");
+    await writeFile(path, await nugetNupkgFixture(fixture));
+    const provider = new NugetNupkgProvider();
+    try {
+      const result = await provider.inspect(
+        inspectNugetNupkgInputSchema.parse({ path }),
+      );
+      if (result.ok) throw new Error("expected the XML depth ceiling");
+      expect(projectAnalysisError(result.error)).toMatchObject({
+        code: "resource_constraint",
+        retryable: false,
+        details: {
+          reported_limits: {
+            boundary: "xml-element-depth",
+            maximum: XML_ELEMENT_DEPTH_LIMIT,
+            required: XML_ELEMENT_DEPTH_LIMIT + 1,
+          },
+          refusal: {
+            kind: "fixed_ceiling",
+            allowance: XML_ELEMENT_DEPTH_ALLOWANCE.name,
+            allowance_kind: "parser",
+            limit: XML_ELEMENT_DEPTH_LIMIT,
+            unit: "levels",
+          },
+        },
+        remediation: {
+          action: expect.stringContaining("no runtime override"),
+        },
+      });
+    } finally {
+      await provider.close();
+    }
+  },
+);
+
+it("stops ZIP enumeration at the entry budget and reports the declared total", async () => {
   const bytes = await nugetNupkgFixture({
     extraMembers: Object.fromEntries(
       Array.from({ length: 20 }, (_, index) => [
@@ -279,6 +367,12 @@ it("stops ZIP enumeration as soon as the entry budget is exceeded", async () => 
       ]),
     ),
   });
+  // The end-of-central-directory record declares the archive's entry total.
+  const packed = Buffer.from(bytes);
+  const declared = packed.readUInt16LE(
+    packed.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06])) + 10,
+  );
+  expect(declared).toBeGreaterThan(20);
   const original = ZipReader.prototype.getEntriesGenerator;
   let yielded = 0;
   const enumeration = vi
@@ -300,7 +394,7 @@ it("stops ZIP enumeration as soon as the entry budget is exceeded", async () => 
       constructor: ParseFailureError,
       failure: {
         kind: "limit",
-        limit: { name: "max_entries", maximum: 2, required: 3 },
+        limit: { name: "max_entries", maximum: 2, required: declared },
       },
     });
     expect(yielded).toBe(3);
@@ -445,7 +539,13 @@ const largeRelsFixture = () =>
 it.each([
   { phase: "declared size", required: 4096, reads: 0, appended: [] },
   { phase: "decoder initialization", required: 4096, reads: 1, appended: [] },
-  { phase: "each decoder chunk", required: 1280, reads: 1, appended: [768] },
+  // The chunk path stops at the first excess; the member total is unknown.
+  {
+    phase: "each decoder chunk",
+    required: undefined,
+    reads: 1,
+    appended: [768],
+  },
 ])(
   "enforces the relationships metadata budget at $phase",
   async ({ phase, required, reads, appended }) => {
@@ -485,18 +585,24 @@ it.each([
         return true;
       });
     try {
-      await expect(
-        parseNugetNupkg(bufferByteSource(bytes), artifactOf(bytes), {
-          ...defaults,
-          max_nuspec_bytes: 1024,
-        }),
-      ).rejects.toMatchObject({
-        constructor: ParseFailureError,
+      const refused = await parseNugetNupkg(
+        bufferByteSource(bytes),
+        artifactOf(bytes),
+        { ...defaults, max_nuspec_bytes: 1024 },
+      ).then(
+        () => undefined,
+        (cause: unknown) => cause,
+      );
+      expect(refused).toBeInstanceOf(ParseFailureError);
+      expect(refused).toMatchObject({
         failure: {
           kind: "limit",
-          limit: { name: "max_nuspec_bytes", maximum: 1024, required },
+          limit: { name: "max_nuspec_bytes", maximum: 1024 },
         },
       });
+      if (required === undefined)
+        expect(refused).not.toHaveProperty("failure.limit.required");
+      else expect(refused).toHaveProperty("failure.limit.required", required);
       expect(memberReads).toBe(reads);
       expect(initialize.mock.calls.map(([size]) => size)).toEqual(appended);
       expect(sink.mock.calls.map(([chunk]) => chunk.byteLength)).toEqual(
@@ -1049,6 +1155,7 @@ it.each([
   ["<authors> </authors>", "Later"],
   ["<authors><![CDATA[ ]]></authors>", null],
   ['<authors xml:space="preserve"> </authors>', null],
+  ['<authors xml:space="preserve">  Casey  </authors>', "  Casey  "],
 ])("keeps NuGet's first eligible publisher for %s", async (first, expected) => {
   const bytes = await nugetNupkgFixture({
     nuspec: ungroupedNuspec.replace(
@@ -1062,4 +1169,22 @@ it.each([
     defaults,
   );
   expect(report.identity?.authors).toBe(expected);
+});
+
+it("inherits xml:space for publisher text until the field resets it", async () => {
+  const bytes = await nugetNupkgFixture({
+    nuspec: ungroupedNuspec
+      .replace("<package ", '<package xml:space="preserve" ')
+      .replace("<authors>Casey", '<authors xml:space="default">  Casey  ')
+      .replace("Ungrouped dependencies.", "    first\r\n    second\r\n"),
+  });
+  const report = await parseNugetNupkg(
+    bufferByteSource(bytes),
+    artifactOf(bytes),
+    defaults,
+  );
+  expect(report.identity).toMatchObject({
+    authors: "Casey",
+    description: "    first\n    second\n",
+  });
 });

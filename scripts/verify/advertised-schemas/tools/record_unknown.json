@@ -1,9 +1,13 @@
 {
   "schemas": {
-    "input compact": "685294c0ddc0e020",
+    "input compact": "07ae2c7169406079",
     "output compact": "9cda19dfa1310afa"
   },
   "patterns": {
-    "input": ["^ev_[0-9a-f]{64}$", "^unk_[0-9a-f]{64}$"]
+    "input": [
+      "^[^\\x00]*(?:\\x00[^\\x00]*)*[^\\x09-\\x0d ][^\\x00]*(?:\\x00[^\\x00]*)*$",
+      "^ev_[0-9a-f]{64}$",
+      "^unk_[0-9a-f]{64}$"
+    ]
   }
 }

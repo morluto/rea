@@ -17,9 +17,9 @@ import {
 import {
   pcapResultSchemas,
   PCAP_CAPTURE_HOST_REMEDIATION,
-  pcapCaptureHostSupported,
   type PcapRequest,
   type PcapOperation,
+  PCAP_PRODUCER_LIMITS,
 } from "../domain/pcap/pcapAnalysis.js";
 import {
   AnalysisCancelledError,
@@ -58,7 +58,6 @@ import {
   parseCapinfosOutput,
   prepareTsharkBaseOutput,
 } from "./PcapOutput.js";
-import { PCAP_PRODUCER_LIMITS } from "../domain/pcap/pcapAnalysis.js";
 import type { AnalysisParameterLimit } from "../domain/analysisSettings.js";
 import { resolveProducerLimits } from "../domain/producerResourceLimits.js";
 import {
@@ -72,7 +71,10 @@ import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import { UnclassifiedProviderFailure } from "../domain/unclassifiedProviderFailure.js";
 import { ownedJsonValueSchema } from "../domain/jsonValue.js";
 import { createPcapEvidence } from "../domain/pcap/pcapEvidence.js";
-import { preparePcapNativeBound } from "./PcapNativeBound.js";
+import {
+  pcapCaptureHostRefusal,
+  preparePcapNativeBound,
+} from "./PcapNativeBound.js";
 import { PcapSnapshot } from "./PcapSnapshot.js";
 import {
   readStableArtifact,
@@ -286,6 +288,16 @@ class RetainedSnapshotFailure implements AnalysisCleanupReleaseClaim {
 }
 
 /** Inspect saved captures through bounded, owned tool processes and one stable input copy. */
+/**
+ * Whether raising the DNS pass's limit can run it: not when the limit is
+ * already at its maximum or the measured requirement is above it.
+ */
+const dnsLimitRecovery = (limit: AnalysisParameterLimit): string =>
+  limit.effective_value >= limit.maximum ||
+  (limit.required_value !== undefined && limit.required_value > limit.maximum)
+    ? `it cannot be raised far enough (maximum ${String(limit.maximum)}), so the DNS pass cannot run on this capture`
+    : "raise it on the next call to run the DNS pass";
+
 export class PcapProvider {
   readonly #resources: ArtifactAnalysisResources;
   private readonly environment: Readonly<Record<string, string | undefined>>;
@@ -682,17 +694,21 @@ export class PcapProvider {
   private async inspectAvailabilityAdmitted(
     signal?: AbortSignal,
   ): Promise<ProviderAvailability> {
+    const hostRefusal = pcapCaptureHostRefusal(
+      this.platform,
+      "inspect_pcap_client",
+    );
+    if (hostRefusal !== undefined)
+      return {
+        status: "unavailable",
+        code: "unsupported_host",
+        reason: hostRefusal.reason,
+        remediation: PCAP_CAPTURE_HOST_REMEDIATION,
+        // No tool is resolved on a host that no setting can support.
+        diagnostics: {},
+      };
     try {
       const { client } = await this.client("inspect_pcap_client", signal);
-      if (!pcapCaptureHostSupported(this.platform))
-        return {
-          status: "unavailable",
-          code: "unsupported_host",
-          reason:
-            "No enforceable native memory boundary is available for capture summaries on this host.",
-          remediation: PCAP_CAPTURE_HOST_REMEDIATION,
-          diagnostics: client,
-        };
       await this.prepareCaptureBound("inspect_pcap_client", signal);
       return {
         status: "available",
@@ -916,6 +932,11 @@ export class PcapProvider {
     let result: Result<AnalysisExecution, AnalysisError>;
     try {
       if (signal?.aborted) throw cancelledBy(request.operation, signal);
+      const hostRefusal =
+        request.operation === "inspect_pcap_client"
+          ? undefined
+          : pcapCaptureHostRefusal(this.platform, request.operation);
+      if (hostRefusal !== undefined) throw hostRefusal;
       const { selection, client } = await this.client(
         request.operation,
         signal,
@@ -1288,7 +1309,7 @@ export class PcapProvider {
           cause.limit.control_kind === "parameter"
         )
           dnsIdentityLimit = cause.limit;
-        dnsLimitation = `DNS wire identity extraction was unavailable: ${dnsFailureReason(cause)}; producer queries and addresses are retained without inferred ownership${dnsIdentityLimit === undefined ? "" : `. dns_identity_limit names ${dnsIdentityLimit.parameter}; raise it on the next call to run the DNS pass`}`;
+        dnsLimitation = `DNS wire identity extraction was unavailable: ${dnsFailureReason(cause)}; producer queries and addresses are retained without inferred ownership${dnsIdentityLimit === undefined ? "" : `. dns_identity_limit names ${dnsIdentityLimit.parameter}; ${dnsLimitRecovery(dnsIdentityLimit)}`}`;
       }
     } else {
       dnsLimitation =

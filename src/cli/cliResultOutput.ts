@@ -4,6 +4,7 @@ import type { Writable } from "node:stream";
 import { estimateTokenCount } from "tokenx";
 
 import { analysisErrorProjectionSchema } from "../domain/analysisErrorProjectionSchema.js";
+import { FAILURE_DELIVERY } from "../domain/agentResultBudget.js";
 import { isRecord } from "../kernel/isRecord.js";
 import type { ParsedCliOutputArguments } from "./cliOutput.js";
 import {
@@ -148,6 +149,8 @@ const hasPreservedFailureEvidence = (
     details.completed_observation !== undefined ||
     details.argument_observations !== undefined ||
     details.captured_output !== undefined ||
+    // A bounded failure names the retained record that pages its whole.
+    details[FAILURE_DELIVERY] !== undefined ||
     details.cleanup === "incomplete"
   )
     return true;
@@ -1004,12 +1007,12 @@ const applyCliOutputFilter = (
 ): FilterProjection => {
   if (paths.length === 0) return ok(value);
   if (Array.isArray(value)) {
-    if (paths.some((path) => path[0] !== undefined && "start" in path[0]))
+    if (paths.some((path) => path[0] !== undefined && !("key" in path[0])))
       return projectArraySlices(
         value,
         paths.flatMap((path) => {
           const first = path[0];
-          if (first === undefined || "start" in first) return [path];
+          if (first === undefined || !("key" in first)) return [path];
           // Root keys retain implicit per-record traversal, including
           // numeric keys. Only nested array keys address array positions.
           return expandImplicitArrayPath(value, path);
@@ -1106,7 +1109,7 @@ const projectChildPaths = (
 ): FilterProjection => {
   if (typeof value !== "object" || value === null) return ok(undefined);
   return Array.isArray(value) &&
-    paths.some((path) => path[0] !== undefined && "start" in path[0])
+    paths.some((path) => path[0] !== undefined && !("key" in path[0]))
     ? projectArraySlices(value, paths)
     : projectObjectPaths(value, paths);
 };
@@ -1140,6 +1143,12 @@ const projectArraySlices = (
           `The --filter-output selection mixes array slices with the non-index property ${JSON.stringify(segment.key)}. These selections cannot share an array result.`,
         );
       select(index, tail);
+      continue;
+    }
+    if ("index" in segment) {
+      const { index } = segment;
+      const position = index < 0 ? source.length + index : index;
+      if (position >= 0 && position < source.length) select(position, tail);
       continue;
     }
     const start = normalizeSliceIndex(segment.start, source.length);

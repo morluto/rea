@@ -32,7 +32,7 @@ const MALFORMED_MODEL = {
   category: "unsupported_target",
   details: {
     operation: "inspect_model_artifact",
-    format_failure: expect.stringMatching(/^(?:malformed|truncated)$/u),
+    failure_kind: expect.stringMatching(/^(?:malformed|truncated)$/u),
   },
 } as const;
 
@@ -43,6 +43,33 @@ const modelMcp = createSharedMcpSession(async (registerCleanup) => {
   return call;
 });
 afterAll(() => modelMcp.close());
+
+cliTest(
+  "reports a file that is not a model as unrecognized on both adapters",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-model-unrecognized-");
+    const path = join(root, "notes.txt");
+    await writeFile(path, "plain text notes, not model weights\n");
+    const expected = {
+      code: "unsupported_target",
+      details: {
+        operation: "inspect_model_artifact",
+        // Bytes of another format are unrecognized, not a damaged model.
+        failure_kind: "unrecognized",
+        reason: "File does not contain a GGUF or safetensors header",
+      },
+    };
+    const result = await cli.run({
+      arguments: ["inspect-model-artifact", path, "--json"],
+    });
+    expect(result.exitCode, result.stderr).toBe(1);
+    expect(result.json).toMatchObject(expected);
+    const call = await modelMcp.session.call();
+    expect(
+      parseMcpToolError(await call("inspect_model_artifact", { path })).error,
+    ).toMatchObject(expected);
+  },
+);
 
 cliTest(
   "preserves lowercase hyphenated GGUF architecture metadata from the published writer",
@@ -540,7 +567,7 @@ cliTest(
         operation: "inspect_model_artifact",
         path,
         reason: "Declared extent is outside the file",
-        format_failure: "malformed",
+        failure_kind: "malformed",
       },
     });
     expect(offsetFailure.error).not.toHaveProperty("recovery");
