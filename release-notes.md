@@ -330,6 +330,7 @@
 * **il2cpp:** share metadata view state counts ([#15650](https://github.com/morluto/rea/issues/15650)) ([be205c9](https://github.com/morluto/rea/commit/be205c981c0aa24f9f454992c6e283f5d21360b3))
 * **image4:** share fixed-limit failure projection ([#15484](https://github.com/morluto/rea/issues/15484)) ([16b91f3](https://github.com/morluto/rea/commit/16b91f3e67ac0a1b98e53dea20592d926f40cfb5))
 * **inventory:** forward reader-owned snapshot facts ([#15846](https://github.com/morluto/rea/issues/15846)) ([d70e3c0](https://github.com/morluto/rea/commit/d70e3c0afe11a9d3f6428d217d5429bded978c5e))
+* **investigation:** finish linked Evidence through one path ([#15860](https://github.com/morluto/rea/issues/15860)) ([761b7a4](https://github.com/morluto/rea/commit/761b7a439a6e084744f4b23e9518d296103f3338))
 * **javascript:** share Electron graph edge projection ([#15479](https://github.com/morluto/rea/issues/15479)) ([3e565f4](https://github.com/morluto/rea/commit/3e565f4bf638bee3eb19e822ed52758118a3dbf6))
 * **javascript:** share semantic discovery page projection ([#15474](https://github.com/morluto/rea/issues/15474)) ([9c6fd8a](https://github.com/morluto/rea/commit/9c6fd8a5bac089a98d2b0ccd92b36226de33cf0a))
 * **javascript:** share semantic fingerprint commitments ([#15481](https://github.com/morluto/rea/issues/15481)) ([d9b9836](https://github.com/morluto/rea/commit/d9b98366d82c2d51c206f4fc4b9cb8fe7d542e8d))
