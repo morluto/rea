@@ -13,6 +13,7 @@ import {
   DEFAULT_CONTROL_TEXT,
   debPackageFixture,
   notArBytes,
+  paxRecord,
   tarArchive,
   tarMember,
   truncatedAfterDebianBinaryBytes,
@@ -154,13 +155,11 @@ it("reads identity, relationships, scripts, inventory, and md5sums cross-check",
     ],
   ]);
   expect(report.control?.maintainer_scripts).toEqual(
-    ["preinst", "postinst", "prerm", "postrm", "config", "triggers"].map(
-      (name) => ({
-        name,
-        interpreter: "/bin/sh",
-        bytes: 17,
-      }),
-    ),
+    ["preinst", "postinst", "prerm", "postrm", "config"].map((name) => ({
+      name,
+      interpreter: "/bin/sh",
+      bytes: 17,
+    })),
   );
   expect(report.data_entries.map((entry) => [entry.path, entry.type])).toEqual([
     [".", "directory"],
@@ -502,17 +501,6 @@ it("counts a hardlinked md5sums path as present in the inventory", async () => {
   });
 });
 
-const paxRecord = (key: string, value: string | Uint8Array): Buffer => {
-  const body = Buffer.concat([
-    Buffer.from(` ${key}=`, "utf8"),
-    typeof value === "string" ? Buffer.from(value, "utf8") : value,
-    Buffer.from("\n", "utf8"),
-  ]);
-  let length = body.length + 1;
-  while (String(length).length + body.length !== length) length += 1;
-  return Buffer.concat([Buffer.from(String(length), "utf8"), body]);
-};
-
 it("reads PAX records by byte length, so a UTF-8 path keeps the next field", async () => {
   const report = await parse(
     debPackageFixture({
@@ -607,25 +595,34 @@ it("refuses an old GNU sparse entry", async () => {
   expect(error.message).toMatch(/GNU sparse entry/u);
 });
 
-it("reports a PAX path that is not UTF-8 as a limitation", async () => {
-  const report = await parse(
-    debPackageFixture({
-      dataEntries: [
-        { name: "./", type: "5", mode: 0o755, content: "" },
-        {
-          name: "./PaxHeaders/h",
-          type: "x",
-          content: paxRecord(
-            "path",
-            Buffer.concat([Buffer.from("./usr/bin/h"), Buffer.from([0xff])]),
-          ),
-        },
-        { name: "./usr/bin/h", content: "" },
-      ],
-    }),
-  );
-  expect(report.limitations).toContain(undecodableTarNamesLimitation(1));
-});
+it.each(["", "\0"])(
+  "reports non-UTF-8 PAX bytes after %j without discarding the suffix",
+  async (separator) => {
+    const report = await parse(
+      debPackageFixture({
+        dataEntries: [
+          { name: "./", type: "5", mode: 0o755, content: "" },
+          {
+            name: "./PaxHeaders/h",
+            type: "x",
+            content: paxRecord(
+              "path",
+              Buffer.concat([
+                Buffer.from(`./usr/bin/h${separator}`),
+                Buffer.from([0xff]),
+              ]),
+            ),
+          },
+          { name: "./usr/bin/h", content: "" },
+        ],
+      }),
+    );
+    expect(report.limitations).toContain(undecodableTarNamesLimitation(1));
+    expect(report.data_entries.at(-1)?.path).toBe(
+      `usr/bin/h${separator}\uFFFD`,
+    );
+  },
+);
 
 it("reads control files from the control.tar root, not nested paths", async () => {
   const report = await parse(
@@ -820,9 +817,39 @@ it("summarizes retained Debian package facts without reopening the archive", asy
     version: "1:2.03-1",
     architecture: "all",
     relationship_group_count: 6,
-    maintainer_script_count: 6,
+    maintainer_script_count: 5,
     data_entry_count: 7,
     issue_count: 0,
+  });
+});
+
+it("summarizes a saved report that lists the triggers file as a maintainer script", async () => {
+  const report = await parse(debPackageFixture());
+  if (report.control === null) throw new Error("Fixture has no control facts");
+  const saved = {
+    ...report,
+    control: {
+      ...report.control,
+      maintainer_scripts: [
+        ...report.control.maintainer_scripts,
+        { name: "triggers", interpreter: null, bytes: 26 },
+      ],
+    },
+  };
+  const projected = projectDebPackageView(
+    {
+      evidenceId: `ev_${"c".repeat(64)}`,
+      operation: "inspect_deb_package",
+      predicateType: "rea.deb-package",
+      normalizedResult: saved,
+      limitations: saved.limitations,
+    },
+    { kind: "summary" },
+  );
+  if (!projected.ok) throw projected.error;
+  expect(projected.value.summary).toMatchObject({
+    package: "hello",
+    maintainer_script_count: 6,
   });
 });
 
@@ -1024,12 +1051,8 @@ it("resolves a GNU ar long name at the name limit", async () => {
 });
 
 it.for([
-  [
-    "past the end of the string table",
-    "/40",
-    /outside the 18-byte string table/u,
-  ],
-  ["at an empty string-table entry", "/17", /empty string-table entry/u],
+  ["past the end of the string table", "/40", /Invalid GNU ar name reference/u],
+  ["at an empty string-table entry", "/17", /Invalid GNU ar name reference/u],
 ] as const)(
   "refuses a GNU ar long name reference %s with the partial report",
   async ([, reference, message]) => {
@@ -1615,4 +1638,24 @@ it("counts large multi-million-line conffiles and blank-padded md5sums without l
     missing_from_inventory: 0,
     missing_from_md5sums: 0,
   });
+});
+
+it("preserves GNU ar filename whitespace and rejects unterminated name tables", async () => {
+  const named = (name: string) =>
+    gnuLongNameReferences(
+      debPackageFixture({
+        extraMembers: [
+          { name: "//", data: Buffer.from(name) },
+          { name: "/0", data: Buffer.alloc(0) },
+        ],
+      }),
+    );
+  expect(
+    (await parse(named(" leading.o /\n"))).ar.extra_member_names,
+  ).toContain(" leading.o ");
+  const error = await expectFailure(
+    () => parse(named("unterminated.o")),
+    DebPackageFormatFailure,
+  );
+  expect(error.message).toContain("Invalid GNU ar name reference");
 });

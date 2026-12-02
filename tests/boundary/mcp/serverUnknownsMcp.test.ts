@@ -1,3 +1,4 @@
+import { callOk, structured } from "../../support/mcp/toolResult.js";
 import { connectFixtureClient } from "../../support/mcp/mcpFixture.js";
 import { unknownTarget } from "../../../src/domain/targetIdentity.js";
 import { readFile, writeFile } from "node:fs/promises";
@@ -17,7 +18,10 @@ import type {
 } from "../../../src/ports/AnalysisProvider.js";
 import { AnalysisCapabilityUnavailableError } from "../../../src/domain/analysisErrorCore.js";
 import { err, ok as resultOk } from "../../../src/domain/result.js";
-import { observed as ok } from "../../fixtures/analysisExecution.js";
+import {
+  noProviderEffects,
+  observed as ok,
+} from "../../fixtures/analysisExecution.js";
 import { createServer } from "../../../src/server/createServer.js";
 import { createEvidence, parseEvidence } from "../../../src/domain/evidence.js";
 import {
@@ -53,15 +57,7 @@ const providerWithCapabilities = (
       reason: null,
       pagination: "none",
       exhaustive: true,
-      effects: {
-        mutatesArtifact: false,
-        launchesProcess: false,
-        mayShowUi: false,
-        mayAccessNetwork: false,
-        mayWriteFilesystem: false,
-        changesPermissions: false,
-        requiresRoot: false,
-      },
+      effects: noProviderEffects(),
       limits: {
         maxResults: null,
         maxPayloadBytes: null,
@@ -75,6 +71,7 @@ const providerWithCapabilities = (
     capabilities: () => capabilities,
     createClient: () => ({
       execute: (operation) => {
+        if (operation === "health") return Promise.resolve(ok(null));
         return Promise.resolve(
           err(
             new AnalysisCapabilityUnavailableError(
@@ -88,16 +85,6 @@ const providerWithCapabilities = (
       close: () => Promise.resolve(resultOk(null)),
     }),
   };
-};
-
-const structured = (result: CallToolResult): Record<string, unknown> => {
-  if (result.isError === true) return parseMcpToolError(result);
-  if (
-    typeof result.structuredContent !== "object" ||
-    result.structuredContent === null
-  )
-    throw new Error("missing structured result");
-  return Object.fromEntries(Object.entries(result.structuredContent));
 };
 
 it("rejects divergent imported histories without suggesting an unchanged retry", async () => {
@@ -213,10 +200,8 @@ it("does not record capability unavailability without supporting Evidence", asyn
     { name: "unavailable-unknown", version: "1" },
     resources,
   );
-  await client.callTool({
-    name: "open_binary",
-    arguments: { path: process.execPath },
-  });
+  // With nothing open the call below fails for another reason.
+  await callOk(client, "open_binary", { path: process.execPath });
 
   const unavailable = await client.callTool({
     name: "procedure_pseudo_code",
@@ -227,7 +212,13 @@ it("does not record capability unavailability without supporting Evidence", asyn
   expect(unavailable.isError).toBe(true);
   expect(structured(unavailable)).toMatchObject({
     error: {
-      category: "unavailable",
+      code: "capability_unavailable",
+      category: "unsupported_provider",
+      details: {
+        provider_id: "fixture",
+        operation: "procedure_pseudo_code",
+        reason: "Decompiler is not installed.",
+      },
     },
   });
   expect(
@@ -658,6 +649,12 @@ it("returns exact committed unknown receipts when creation and update replies ov
     expect(parseMcpToolError(response)).toMatchObject({
       error: {
         code: "resource_constraint",
+        // The mutation committed, so the caller must not send it again.
+        remediation: {
+          action: expect.stringContaining(
+            "Do not repeat the completed call; its change was committed.",
+          ),
+        },
         details: {
           reported_limits: {
             committed_unknown: {
@@ -822,9 +819,13 @@ it("preserves graph constraint facts and rejects atomically until input is corre
   const conflict = parseMcpToolError(
     await client.callTool({ name: "update_unknown", arguments: update }),
   ).error;
+  // The stale revision cannot succeed unchanged; the conflict names the
+  // stored revision to retry with.
   expect(conflict).toMatchObject({
     code: "revision_conflict",
-    retryable: true,
+    retryable: false,
+    details: { reason: "revision-conflict", current_revision: 2 },
+    remediation: { action: expect.stringContaining("expected_revision 2") },
   });
 });
 

@@ -29,6 +29,7 @@ export const CLI_COMMAND_REGISTRATIONS = {
         context.logger,
         context.analysis.runDirectAnalysis,
         context.environment,
+        context.javascriptAnalysis,
       ),
   ),
   reverseEngineering: cliRegistrarWithEnvironment(
@@ -172,7 +173,7 @@ export const CLI_COMMAND_REGISTRATIONS = {
     () => import("./pcapCommands.js"),
     "registerPcapCommands",
   ),
-  flutter: cliRegistrar(
+  flutter: cliRegistrarWithEnvironment(
     () => import("./flutterCommands.js"),
     "registerFlutterCommands",
   ),
@@ -220,6 +221,20 @@ export const CLI_COMMAND_REGISTRATIONS = {
   electron: cliRegistrarWithEnvironment(
     () => import("./electronCommands.js"),
     "registerElectronCommands",
+  ),
+  javaScriptApplication: plain(
+    () => import("./javascriptApplicationAnalysis.js"),
+    (module, context) =>
+      module.registerJavaScriptApplicationCommand(
+        context.cli,
+        context.logger,
+        context.environment,
+        context.javascriptAnalysis,
+      ),
+  ),
+  javaScriptRuntimeReconciliation: cliRegistrar(
+    () => import("./electronCommands.js"),
+    "registerJavaScriptRuntimeReconciliationCommand",
   ),
   javaScriptRuntimeObservation: cliRegistrarWithEnvironment(
     () => import("./javascriptRuntimeCommands.js"),
@@ -277,7 +292,7 @@ export const CLI_COMMAND_REGISTRATIONS = {
     () => import("./webSourceLocationCommands.js"),
     "registerWebSourceLocationCommands",
   ),
-  application: cliRegistrar(
+  application: cliRegistrarWithEnvironment(
     () => import("./applicationCommands.js"),
     "registerApplicationCommands",
   ),
@@ -353,7 +368,11 @@ const CLI_FAMILY_REGISTRATIONS: {
     "advancedBrowser",
     "browserScenario",
   ],
-  electron: ["electron"],
+  electron: [
+    "electron",
+    "javaScriptApplication",
+    "javaScriptRuntimeReconciliation",
+  ],
   "javascript-runtime": ["javaScriptRuntimeObservation"],
   application: [
     "guidance",

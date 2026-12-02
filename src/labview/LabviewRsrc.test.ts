@@ -5,7 +5,6 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
-import { AnalysisInputError } from "../domain/analysisErrorCore.js";
 import { peResourceFixture } from "../domain/pe/peResources.fixture.js";
 import { findEmbeddedRsrcContainers } from "./LabviewPeContainer.js";
 import { LABVIEW_DECODE_ALLOWANCES, parseLabviewRsrc } from "./LabviewRsrc.js";
@@ -279,6 +278,51 @@ describe("parseLabviewRsrc", () => {
     );
   });
 
+  it("reads a name list that follows LabVIEW's declared list extent", () => {
+    // LabVIEW counts the extent from the info header, so it ends where the
+    // name list begins and the names run to the end of the info section.
+    const name = "MDFBuildDevPartMerger_PopulateMsiDriverPackagesTable.vi";
+    const container = buildLabviewRsrc(
+      [{ ident: "LVSR", sections: [Buffer.from("x")] }],
+      [name],
+    );
+    const infoOffset = container.readUInt32BE(16);
+    const infoBytes = container.readUInt32BE(20);
+    container.writeUInt32BE(infoBytes - 1 - name.length, infoOffset + 48);
+    const parsed = parseLabviewRsrc(container);
+    if (!parsed.ok) throw new Error(parsed.failure.message);
+    expect(parsed.value.blocks[0]?.sections[0]?.name).toBe(name);
+  });
+
+  it("rejects a block-info extent that ends before the section-start tables", () => {
+    // The declared extent stops one byte before the start tables end, while
+    // the trailing name keeps the info section past that table.
+    const name = "MDFBuildDevPartMerger_PopulateMsiDriverPackagesTable.vi";
+    const container = buildLabviewRsrc(
+      [{ ident: "LVSR", sections: [Buffer.from("x")] }],
+      [name],
+    );
+    const infoOffset = container.readUInt32BE(16);
+    const infoEnd = infoOffset + container.readUInt32BE(20);
+    const blockInfo = infoOffset + container.readUInt32BE(infoOffset + 44);
+    const headerAt = blockInfo + 4;
+    const startsAt = blockInfo + container.readUInt32BE(headerAt + 8);
+    const structureEnd = infoOffset + container.readUInt32BE(infoOffset + 48);
+    const declared = structureEnd - infoOffset - 1;
+    expect(blockInfo + declared).toBeGreaterThanOrEqual(structureEnd);
+    expect(infoEnd).toBeGreaterThan(blockInfo + declared);
+    container.writeUInt32BE(declared, infoOffset + 48);
+    const parsed = parseLabviewRsrc(container);
+    expect(parsed.ok).toBe(false);
+    if (parsed.ok) return;
+    expect(parsed.failure.failure).toMatchObject({
+      kind: "truncated",
+      format: "labview-rsrc",
+      offset: startsAt,
+      field: "LVSR",
+    });
+  });
+
   it("accepts a list extent that runs past the resource payload", () => {
     // A real LabVIEW-built PE declares more list bytes than its resource
     // payload holds; the records it actually uses still fit.
@@ -438,17 +482,6 @@ describe("LabviewArtifactProvider", () => {
     await provider.close();
   });
 
-  it("refuses a selected file that is not a LabVIEW container", async () => {
-    const root = await createTestTempDirectory("rea-labview-bad-");
-    const path = join(root, "fixture.bin");
-    await writeFile(path, Buffer.from("not a LabVIEW artifact"));
-    const provider = new LabviewArtifactProvider();
-    const result = await provider.inspect({ path });
-    expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.error._tag).toBe("AnalysisInputError");
-    await provider.close();
-  });
-
   it("reports cancellation that arrives after the read starts", async () => {
     const root = await createTestTempDirectory("rea-labview-cancel-");
     const path = join(root, "fixture.vi");
@@ -496,9 +529,8 @@ describe("LabviewArtifactProvider", () => {
     try {
       const result = await provider.inspect({ path });
       if (result.ok) throw new Error("expected a refusal");
-      expect(result.error).toBeInstanceOf(AnalysisInputError);
-      if (!(result.error instanceof AnalysisInputError)) throw result.error;
-      return result.error.issues[0]?.message ?? "";
+      expect(result.error).toBeInstanceOf(AnalysisTargetFailureError);
+      return projectAnalysisError(result.error);
     } finally {
       await provider.close();
     }
@@ -525,15 +557,23 @@ describe("LabviewArtifactProvider", () => {
       Buffer.concat([Buffer.from("MZ"), Buffer.alloc(30)]),
     ],
   ])("refuses %s as not LabVIEW, not as an unreadable PE", async (_, bytes) => {
-    const message = await refusalMessage("input.bin", bytes);
-    expect(message).toContain("not a LabVIEW RSRC container");
-    expect(message).not.toContain("could not be read");
+    const refusal = await refusalMessage("input.bin", bytes);
+    // The file's format, not the request: the schema cannot correct it.
+    expect(refusal.recovery).toBeUndefined();
+    expect(refusal).toMatchObject({
+      code: "unsupported_target",
+      retry_class: "never",
+      details: { failure_kind: "unrecognized", format: "labview" },
+    });
   });
 
   it("reports a declared PE that cannot be admitted as unexamined", async () => {
     // "PE\0\0" at e_lfanew followed by a truncated COFF header.
-    const message = await refusalMessage("broken.exe", mzWith("PE\0\0", 4));
-    expect(message).toContain("could not be read");
+    const refusal = await refusalMessage("broken.exe", mzWith("PE\0\0", 4));
+    // An unread resource tree may still hold a container: the PE is malformed.
+    expect(refusal).toMatchObject({
+      details: { failure_kind: "malformed", format: "pe" },
+    });
   });
 
   it("rejects a section-start table that overlaps the block headers", () => {

@@ -17,9 +17,16 @@ const names = (rows: JsonValue): AnalysisOperationPort => ({
     operation === "list_names"
       ? ok(createAnalysisExecution(rows, PROVIDER))
       : err(
-          new AnalysisInputError(operation, { conformsToInputContract: true }, [
-            { path: ["procedure"], reason: "invalid_value" },
-          ]),
+          new AnalysisInputError(
+            operation,
+            {
+              conformsToInputContract: true,
+              userMessage: "No procedure matches the selector.",
+              remediationAction:
+                "Select an observed procedure name or address.",
+            },
+            [{ path: ["procedure"], reason: "invalid_value" }],
+          ),
         ),
 });
 

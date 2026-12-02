@@ -1,31 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { glbLayout } from "./GpuAssetLayouts.js";
-import { GLB_IMAGE } from "./gpuAsset.fixture.js";
-
-const u32s = (...values: number[]): Buffer => {
-  const bytes = Buffer.alloc(values.length * 4);
-  values.forEach((value, index) => bytes.writeUInt32LE(value, index * 4));
-  return bytes;
-};
-
-const glbWithJson = (jsonText: string, bin: Buffer = GLB_IMAGE): Buffer => {
-  let json = Buffer.from(jsonText, "utf8");
-  json = Buffer.concat([json, Buffer.alloc((4 - (json.length % 4)) % 4, 0x20)]);
-  const body = Buffer.concat([
-    u32s(json.length),
-    Buffer.from("JSON", "latin1"),
-    json,
-    ...(bin.length > 0
-      ? [u32s(bin.length), Buffer.from("BIN\u0000", "latin1"), bin]
-      : []),
-  ]);
-  return Buffer.concat([
-    Buffer.from("glTF", "latin1"),
-    u32s(2, 12 + body.length),
-    body,
-  ]);
-};
+import { GLB_IMAGE, glbWithJson } from "./gpuAsset.fixture.js";
 
 const readGlb = (bytes: Buffer) =>
   glbLayout(bytes.subarray(0, 4096), bytes.length, (offset, length) =>
@@ -112,6 +88,35 @@ describe("GLB JSON root and images member shape", () => {
 });
 
 describe("GLB image bufferView and buffer resolution", () => {
+  it("keeps BIN padding in the chunk and out of embedded image ranges", async () => {
+    const logicalLength = GLB_IMAGE.length - 3;
+    const layout = await readGlb(
+      glbWithJson(
+        JSON.stringify({
+          asset: { version: "2.0" },
+          buffers: [{ byteLength: logicalLength }],
+          bufferViews: [
+            { buffer: 0, byteLength: logicalLength },
+            { buffer: 0, byteLength: logicalLength + 1 },
+            { buffer: 0, byteOffset: logicalLength, byteLength: 1 },
+          ],
+          images: [0, 1, 2].map((bufferView) => ({
+            bufferView,
+            mimeType: "image/png",
+          })),
+        }),
+      ),
+    );
+    expect(layout.regionsExamined).toBe("unknown");
+    expect(
+      layout.regions.map(({ path, length }) => ({ path, length })),
+    ).toEqual([
+      { path: "chunks/0.json", length: expect.any(Number) },
+      { path: "chunks/1.bin", length: GLB_IMAGE.length },
+      { path: "images/0.png", length: logicalLength },
+    ]);
+  });
+
   it("admits an embedded image with omitted byteOffset ending exactly at binLength alongside external URI images", async () => {
     const layout = await readGlb(
       glbWithJson(
@@ -194,6 +199,16 @@ describe("GLB image bufferView and buffer resolution", () => {
         bufferViews: [
           { buffer: 0, byteOffset: 0, byteLength: GLB_IMAGE.length },
         ],
+        images: [{ bufferView: 0, mimeType: "image/png" }],
+      },
+      ["chunks/0.json", "chunks/1.bin"],
+    ],
+    [
+      "a buffer without a declared byte length",
+      {
+        asset: { version: "2.0" },
+        buffers: [{}],
+        bufferViews: [{ buffer: 0, byteLength: GLB_IMAGE.length }],
         images: [{ bufferView: 0, mimeType: "image/png" }],
       },
       ["chunks/0.json", "chunks/1.bin"],

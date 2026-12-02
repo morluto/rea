@@ -26,8 +26,7 @@ import {
   UNITYFS_COMPRESSION_NONE,
 } from "../domain/unityfsFormat.js";
 import {
-  decodeUnityFsLz4,
-  decodeUnityFsLzma,
+  decodeUnityFsCompressedBlock,
   readUnityFsBlocksInfo,
   readUnityFsHeader,
   UNITYFS_BLOCK_DECODED_BUDGET_BYTES,
@@ -396,10 +395,12 @@ export class UnityFsArtifactReader implements ArtifactReader {
       this.#dataStart + block.compressedStart + block.compressedSize,
       signal,
     );
-    const bytes =
-      block.compression === UNITYFS_COMPRESSION_LZMA
-        ? await decodeUnityFsLzma(encoded, block.uncompressedSize, signal)
-        : await decodeUnityFsLz4(encoded, block.uncompressedSize, signal);
+    const bytes = await decodeUnityFsCompressedBlock(
+      block.compression === UNITYFS_COMPRESSION_LZMA ? "LZMA" : "LZ4",
+      encoded,
+      block.uncompressedSize,
+      signal,
+    );
     this.#assertOpen(signal);
     this.#cachedBlock = { index, bytes };
     return bytes;

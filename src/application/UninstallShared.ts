@@ -49,5 +49,36 @@ export const item = (
   detail: string,
 ): UninstallItem => ({ name, status, detail });
 
+/** Summarize peer destinations by their highest-priority outcome. */
+export const aggregateUninstallStatus = (
+  actions: readonly Pick<UninstallAction, "status">[],
+): UninstallAction["status"] =>
+  actions.reduce<UninstallAction["status"]>(
+    (selected, action) =>
+      uninstallStatusPriority(action.status) > uninstallStatusPriority(selected)
+        ? action.status
+        : selected,
+    "skipped",
+  );
+
+const uninstallStatusPriority = (status: UninstallItem["status"]): number => {
+  switch (status) {
+    case "failed":
+      return 3;
+    case "removed":
+      return 2;
+    case "retained":
+      return 1;
+    case "skipped":
+      return 0;
+    default: {
+      const exhaustive: never = status;
+      throw new TypeError(
+        `Unhandled uninstall item status: ${String(exhaustive)}`,
+      );
+    }
+  }
+};
+
 export const isMissing = (cause: unknown): boolean =>
   cause instanceof Error && "code" in cause && cause.code === "ENOENT";

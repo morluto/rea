@@ -309,7 +309,12 @@ it("marks invalid and out-of-order timestamps unknown instead of emitting negati
 
 it("fails on malformed pages or a failed GitHub API request", async () => {
   const malformed = await createFixture([{ jobs: "not-an-array" }]);
-  await expect(runReporter(malformed)).rejects.toThrow();
+  await expect(runReporter(malformed)).rejects.toMatchObject({
+    code: 1,
+    stderr: expect.stringContaining(
+      "GitHub jobs API page must contain a jobs array",
+    ),
+  });
   await expect(
     readFile(join(malformed.outputDirectory, "jobs.json"), "utf8"),
   ).resolves.toBe(malformed.raw);
@@ -318,7 +323,12 @@ it("fails on malformed pages or a failed GitHub API request", async () => {
   await mkdir(failedApi.outputDirectory, { recursive: true });
   const oldRaw = join(failedApi.outputDirectory, "jobs.json");
   await writeFile(oldRaw, '{"prior":true}');
-  await expect(runReporter(failedApi)).rejects.toThrow();
+  await expect(runReporter(failedApi)).rejects.toMatchObject({
+    code: 1,
+    stderr: expect.stringContaining(
+      "CI timing telemetry failed: Command failed: gh api",
+    ),
+  });
   await expect(readFile(oldRaw, "utf8")).rejects.toMatchObject({
     code: "ENOENT",
   });

@@ -17,6 +17,7 @@ import {
   nativeDataTypeDefinitionsInputSchema,
   nativeDataTypeDefinitionsSchema,
   nativeDataTypeSchema,
+  NATIVE_DATA_TYPE_SELECTOR_RULE,
 } from "../domain/native/nativeDataType.js";
 import {
   nativeInstructionSchema,
@@ -42,7 +43,6 @@ import {
   swiftSmallStringLiteralOmissionSchema,
   swiftLargeStringLiteralOmissionSchema,
 } from "../domain/native/swiftStringLiteral.js";
-import { functionBodyEntryAgrees } from "../domain/native/functionBody.js";
 import { ownedJsonObjectSchema, type JsonValue } from "../domain/jsonValue.js";
 import type { EvidenceLocation } from "../domain/evidence.js";
 import {
@@ -57,6 +57,7 @@ import {
   ghidraInputAddressSchema,
   ghidraFunctionClassificationSchema as classification,
   ghidraFunctionBodySchema as ghidraFunctionBody,
+  ghidraProcedureBodyEntryAgrees,
   ghidraProcedureIdentitySchema as procedureIdentity,
   ghidraFunctionIdentitySchema as dossierProcedureIdentity,
 } from "./GhidraInventoryValues.js";
@@ -88,7 +89,7 @@ const inputSchemas = {
     .strict()
     .refine(
       (value) => (value.type === null) !== (value.address === null),
-      "Supply exactly one of type or address",
+      NATIVE_DATA_TYPE_SELECTOR_RULE,
     ),
   inspect_native_instruction: z
     .object({ document, address: ghidraInputAddressSchema })
@@ -192,10 +193,12 @@ const procedureInfo = procedureInfoSchema
   .strict()
   .superRefine((value, context) => {
     if (
-      !functionBodyEntryAgrees(value.body, value.entrypoint) ||
-      (value.body.available &&
-        (value.length !== value.body.total_bytes ||
-          (!value.classification.external && !value.body.contains_entry)))
+      !ghidraProcedureBodyEntryAgrees(
+        value.body,
+        value.entrypoint,
+        value.classification.external,
+      ) ||
+      value.length !== value.body.total_bytes
     )
       context.addIssue({
         code: "custom",

@@ -1,3 +1,4 @@
+import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
 
 import {
@@ -16,7 +17,7 @@ import {
   selectedViewPage,
 } from "./analysisViewCoverage.js";
 import {
-  assertOwnedView,
+  ownedView,
   type AdmittedView,
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
@@ -314,22 +315,20 @@ const selectRows = (
 /** Project a retained page capture's summary or one page of a collection. */
 export const projectWebPageView = (
   parent: AnalysisViewParent,
-  selected: AdmittedView,
+  admitted: AdmittedView,
 ) => {
-  if (selected.kind !== "web-page" && selected.kind !== "summary")
-    return invalidAnalysisView("Select a web-page or summary view.", "kind");
-  assertOwnedView<SummaryAnalysisView | WebPageView>(
-    selected,
+  const selected = ownedView<SummaryAnalysisView | WebPageView>(
+    admitted,
     "summary",
     "web-page",
   );
+  if (selected === undefined)
+    return invalidAnalysisView("Select a web-page or summary view.", "kind");
   const parsed = readReport(parent);
   if (!parsed.ok) return parsed;
   const report = parsed.value;
   const shared = {
-    parent_evidence_id: parent.evidenceId,
-    parent_operation: WEB_PAGE_OPERATION,
-    parent_digest: parent.evidenceId.slice(3),
+    ...viewParentIdentity(parent, WEB_PAGE_OPERATION),
     artifact: parent.artifact ?? null,
     target_url: report.target.url,
     limitations: boundedViewLimitations(parent),

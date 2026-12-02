@@ -19,11 +19,31 @@ export const windowsDestinationPathIssue = (
 const WINDOWS_RESERVED_FILENAME_CHARACTER = /[*?"<>|]/u;
 
 /**
- * Windows reserved device names, alone or before any extension (including
- * Win32 superscript digits and spaces immediately before the dot).
+ * Whether a destination name holds a character Win32 refuses in a file name,
+ * so the recorded name cannot be materialized as itself.
  */
-const WINDOWS_RESERVED_DEVICE_NAME =
-  /^(?:con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³])(?: *\.|$)/iu;
+export const hasWindowsReservedFilenameCharacter = (name: string): boolean =>
+  WINDOWS_RESERVED_FILENAME_CHARACTER.test(name);
+
+/**
+ * Whether a name ends in a dot or space. Win32 path normalization drops them,
+ * so a name such as `name.` that the filesystem stores literally (Node writes
+ * through `\\?\` paths) is opened as `name` by other Win32 programs.
+ */
+export const hasWindowsTrailingDotOrSpace = (name: string): boolean =>
+  /[. ]$/u.test(name);
+
+/** Windows device-name stems shared by path and bundle-name validation. */
+export const WINDOWS_DEVICE_NAME_STEMS =
+  "con|conin\\$|conout\\$|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³]";
+/**
+ * Older Windows versions also reserve these stems before an extension.
+ * A portable segment must satisfy that rule, including spaces before the dot.
+ */
+const WINDOWS_RESERVED_DEVICE_NAME = new RegExp(
+  `^(?:${WINDOWS_DEVICE_NAME_STEMS})(?: *\\.|$)`,
+  "iu",
+);
 
 /**
  * Whether a single path segment is portable across POSIX and Windows
@@ -41,4 +61,4 @@ export const isPortablePathSegment = (segment: string): boolean =>
   windowsDestinationPathIssue(segment) === undefined &&
   !WINDOWS_RESERVED_FILENAME_CHARACTER.test(segment) &&
   !WINDOWS_RESERVED_DEVICE_NAME.test(segment) &&
-  !/[. ]$/u.test(segment);
+  !hasWindowsTrailingDotOrSpace(segment);

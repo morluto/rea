@@ -1,24 +1,14 @@
+import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
 import type { Evidence } from "../evidence.js";
 import { Budget } from "../budget.js";
 import { isImmutableJsonSnapshot } from "../immutableJson.js";
-import { DEFAULT_AGENT_RESULT_BUDGET_BYTES } from "../analysisResourceLimits.js";
+import { AGENT_RESULT_BUDGET_SETTING } from "../agentResultBudget.js";
 import { jsonParts } from "../jsonSerialization.js";
 import { ok } from "../result.js";
 import { pageViewCoverage } from "./analysisViewCoverage.js";
 import { invalidAnalysisView } from "./analysisViewErrors.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
-
-/** Room for the view Evidence around a page: identity, source and coverage. */
-const EVIDENCE_JSON_PAGE_ENVELOPE_BYTES = 8_192;
-
-/**
- * Default page size when `limit` is omitted, in UTF-8 bytes of the page as an
- * escaped JSON string. With the view Evidence around it the page stays inside
- * the default agent result budget whatever characters it holds.
- */
-export const DEFAULT_EVIDENCE_JSON_PAGE_BYTES =
-  DEFAULT_AGENT_RESULT_BUDGET_BYTES - EVIDENCE_JSON_PAGE_ENVELOPE_BYTES;
 
 /**
  * Largest page. Escaping one code unit as `\uXXXX` takes six bytes, so a full
@@ -43,7 +33,7 @@ export const evidenceJsonViewRequestSchema = z.strictObject({
     .max(MAXIMUM_EVIDENCE_JSON_PAGE_CODE_UNITS)
     .optional()
     .describe(
-      `UTF-16 code units in this page. Omit for a page of at most ${String(DEFAULT_EVIDENCE_JSON_PAGE_BYTES)} escaped UTF-8 bytes. A surrogate pair is never split: a page that would end inside one ends before it, or after it when the pair alone exceeds the limit.`,
+      `UTF-16 code units in this page. Omit for the largest page that, with its view Evidence, fits the agent result budget (${AGENT_RESULT_BUDGET_SETTING}). A surrogate pair is never split: a page that would end inside one ends before it, or after it when the pair alone exceeds the limit.`,
     ),
 });
 
@@ -144,11 +134,14 @@ export class EvidenceJsonSerializationCache {
     return this.#documents.has(record);
   }
 
-  /** The serialization one page of `evidence` reads. */
+  /**
+   * The serialization one page of `evidence` reads: `window` code units from
+   * `offset`, or more when the whole record is cached.
+   */
   serialize(
     evidence: Evidence,
     offset: number,
-    limit: number | undefined,
+    window: number,
   ): SerializedEvidenceJson {
     const cacheable = isImmutableJsonSnapshot(evidence);
     if (cacheable) {
@@ -159,18 +152,40 @@ export class EvidenceJsonSerializationCache {
         return known.document;
       }
     }
-    // A default page is at most DEFAULT_EVIDENCE_JSON_PAGE_BYTES escaped
-    // bytes, and every code unit escapes to at least one byte.
-    const window = limit ?? DEFAULT_EVIDENCE_JSON_PAGE_BYTES;
+    const from = Math.max(0, offset - WINDOW_MARGIN_CODE_UNITS);
+    const to = offset + window + WINDOW_MARGIN_CODE_UNITS;
+    // A page sized to its budget is projected again with a smaller window;
+    // the last window of a record too large to cache serves it without
+    // another full scan.
+    const last = this.#lastWindow;
+    if (
+      cacheable &&
+      last?.record.deref() === evidence &&
+      from >= last.from &&
+      to <= last.to
+    )
+      return last.document;
     const document = scanSerializedChunks(
       evidence,
       cacheable ? this.maximumCodeUnits : 0,
-      Math.max(0, offset - WINDOW_MARGIN_CODE_UNITS),
-      offset + window + WINDOW_MARGIN_CODE_UNITS,
+      from,
+      to,
     );
     if (document.whole && cacheable) this.#remember(evidence, document);
+    else if (cacheable)
+      this.#lastWindow = { record: new WeakRef(evidence), from, to, document };
     return document;
   }
+
+  /** The window last scanned from an immutable record too large to cache. */
+  #lastWindow:
+    | {
+        readonly record: WeakRef<object>;
+        readonly from: number;
+        readonly to: number;
+        readonly document: SerializedEvidenceJson;
+      }
+    | undefined;
 
   #remember(record: object, document: SerializedEvidenceJson): void {
     const charged = this.#budget.chargeEvicting(document.totalLength, () => {
@@ -272,11 +287,12 @@ const escapedUnitBytes = (
   return 3;
 };
 
-/** The end of the page that `limit`, or the default byte size, selects. */
+/** The end of the page that `limit`, or else `pageBytes`, selects. */
 const pageEnd = (
   doc: SerializedEvidenceJson,
   offset: number,
   limit: number | undefined,
+  pageBytes: number,
 ): number => {
   let end = offset;
   if (limit === undefined) {
@@ -284,11 +300,15 @@ const pageEnd = (
       let chunkIndex = locateChunk(doc, offset);
       let inChunk = offset - doc.starts[chunkIndex]!;
       let bytes = 0;
-      while (end < doc.totalLength) {
+      // A page never spans more code units than the largest explicit limit,
+      // so a large budget's page still fits the stdio frame.
+      while (
+        end < doc.totalLength &&
+        end - offset < MAXIMUM_EVIDENCE_JSON_PAGE_CODE_UNITS
+      ) {
         const chunk = doc.chunks[chunkIndex]!;
         const cost = escapedUnitBytes(chunk.charCodeAt(inChunk), doc, end);
-        if (bytes + cost > DEFAULT_EVIDENCE_JSON_PAGE_BYTES && end > offset)
-          break;
+        if (bytes + cost > pageBytes && end > offset) break;
         bytes += cost;
         end += 1;
         inChunk += 1;
@@ -304,10 +324,16 @@ const pageEnd = (
   return end - 1 > offset ? end - 1 : end + 1;
 };
 
-/** Page the parent record's own JSON text without interpreting it. */
+/**
+ * Page the parent record's own JSON text without interpreting it. With
+ * `limit` omitted the page holds at most `pageBytes` of escaped UTF-8 text
+ * and the largest explicit limit's code units, and always at least one
+ * character so paging progresses.
+ */
 export const projectEvidenceJsonView = (
   parent: AnalysisViewParent,
   view: EvidenceJsonViewRequest,
+  pageBytes: number,
   serializations: EvidenceJsonSerializationCache = sharedSerializations,
 ) => {
   if (parent.evidence === undefined)
@@ -315,10 +341,12 @@ export const projectEvidenceJsonView = (
       "evidence-json pages a complete Evidence record; select a retained, inline or file Evidence source.",
       "kind",
     );
+  // Every code unit escapes to at least one byte, so a byte-bounded page
+  // spans at most `pageBytes` code units.
   const doc = serializations.serialize(
     parent.evidence,
     view.offset,
-    view.limit,
+    view.limit ?? Math.min(pageBytes, MAXIMUM_EVIDENCE_JSON_PAGE_CODE_UNITS),
   );
   const start = Math.min(view.offset, doc.totalLength);
   if (splitsPair(doc, start))
@@ -326,13 +354,11 @@ export const projectEvidenceJsonView = (
       "Evidence JSON offset splits a UTF-16 surrogate pair.",
       "offset",
     );
-  const end = pageEnd(doc, start, view.limit);
+  const end = pageEnd(doc, start, view.limit, pageBytes);
   return ok({
     kind: "evidence-json" as const,
     view,
-    parent_evidence_id: parent.evidenceId,
-    parent_operation: parent.operation,
-    parent_digest: parent.evidenceId.slice(3),
+    ...viewParentIdentity(parent, parent.operation),
     artifact: parent.artifact ?? null,
     text: sliceChunks(doc, start, end),
     coverage: pageViewCoverage(view.offset, end - start, doc.totalLength),
