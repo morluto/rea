@@ -146,6 +146,21 @@ describe("readEvtxEventXml", () => {
     });
   });
 
+  it("leaves declaration syntax to the parser instead of stripping it", () => {
+    expect(
+      readEvtxEventXml(
+        utf8("<?xml nonsense?><Event><System/><EventData/></Event>"),
+      ),
+    ).toEqual({ ok: false, problem: "not-well-formed" });
+    // A well-formed declaration and the writer's trailing NUL padding still read.
+    const result = readEvtxEventXml(
+      utf16(
+        '<?xml version="1.0" encoding="UTF-16"?>\n<Event><System/><EventData/></Event>\u0000\u0000',
+      ),
+    );
+    expect(result.ok).toBe(true);
+  });
+
   it("reports a repeated System element rather than choosing one", () => {
     const result = readEvtxEventXml(utf8("<Event><System/><System/></Event>"));
     expect(result).toEqual({ ok: false, problem: "repeated-system-element" });

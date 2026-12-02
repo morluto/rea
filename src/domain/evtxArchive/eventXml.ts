@@ -64,8 +64,6 @@ export type EvtxEventXmlResult =
   | { readonly ok: true; readonly value: EvtxEventXml }
   | { readonly ok: false; readonly problem: EvtxEventXmlProblem };
 
-const XML_DECLARATION = /^<\?xml\b[^?]*\?>/u;
-
 /**
  * EVTX stores each record's XML as UTF-16LE without a BOM, but records
  * written by other producers carry UTF-8 or ASCII. A leading NUL at every
@@ -127,9 +125,14 @@ const stripTrailingPadding = (source: string): string => {
   return source.slice(0, end);
 };
 
-/** The document's own XML declaration, and the NUL padding a writer may leave after it. */
-const stripDeclaration = (source: string): string =>
-  stripTrailingPadding(source.replace(XML_DECLARATION, "")).trimStart();
+/**
+ * The writer's trailing NUL padding and whitespace, which XML forbids and the
+ * parser would otherwise reject. The declaration is left in place so that the
+ * shared boundary validates its syntax: removing it would let a malformed
+ * declaration such as `<?xml nonsense?>` pass as a readable event.
+ */
+const stripBoundaryPadding = (source: string): string =>
+  stripTrailingPadding(source).trimStart();
 
 /** Decoding produced no text at all, as distinct from text that is not a document. */
 const isText = (source: string): boolean =>
@@ -165,7 +168,7 @@ export const readEvtxEventXml = (bytes: Buffer): EvtxEventXmlResult => {
   const source = decodeText(bytes);
   if (source === null) return { ok: false, problem: "not-utf8" };
   if (!isText(source)) return { ok: false, problem: "empty" };
-  const body = stripDeclaration(source);
+  const body = stripBoundaryPadding(source);
   if (body.length === 0) return { ok: false, problem: "empty" };
   const parsed = parseXmlDocument(body, {
     // Syntax is checked under the most permissive DOCTYPE policy so that a

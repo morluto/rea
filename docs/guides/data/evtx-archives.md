@@ -73,8 +73,9 @@ of the request.
 
 `source_coverage` states what the inventory examined. `event_xml` is `decoded`
 when every listed record's embedded document was read and `partial` when at
-least one reported an `xml_problem`; `typed_payload_values` is always
-`not-decoded` and `templates` is always `not-resolved`. `record_checksums` is
+least one reported an `xml_problem`; `typed_payload_values` is `decoded` when a
+listed record carried at least one readable `<Data>` value and `not-decoded`
+otherwise, and `templates` is always `not-resolved`. `record_checksums` is
 always `not-verified` and `network` is always `not-contacted`. `status`
 describes parse loss, not the selected page: it is `complete-within-scope` only
 when every chunk was read without a structural diagnostic. A diagnostic limit,
