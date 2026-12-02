@@ -116,12 +116,7 @@ const selectRows = (
   if (view.collection === "operations") return selectOperations(report, view);
   if (view.collection === "path-item-references") {
     const ids = filterSet(view.reference_ids);
-    const fields = view.fields ?? [
-      "path",
-      "reference",
-      "target_pointer",
-      "reason",
-    ];
+    const fields = view.fields ?? ["path", "reference", "target_pointer"];
     return selectViewRows(
       report.path_item_references,
       view,
@@ -132,6 +127,7 @@ const selectRows = (
         source_pointer: row.source_pointer,
         state: row.state,
         credential_redacted: row.credential_redacted,
+        ...(row.reason === undefined ? {} : { reason: row.reason }),
       }),
     );
   }

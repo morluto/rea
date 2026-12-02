@@ -442,6 +442,24 @@ cliTest(
       coverage: { exhausted: true },
       source_coverage: { status: "partial" },
     });
+    for (const fields of [[], ["reference"]]) {
+      const narrow = asView(
+        await call("inspect_analysis_view", {
+          source,
+          view: {
+            kind: "api-contract",
+            collection: "path-item-references",
+            fields,
+          },
+        }),
+      );
+      expect(narrow.items).toMatchObject(
+        report.path_item_references.map(({ reference_id, reason }) => ({
+          reference_id,
+          reason,
+        })),
+      );
+    }
     const diagnostics = asView(
       await call("inspect_analysis_view", {
         source,
