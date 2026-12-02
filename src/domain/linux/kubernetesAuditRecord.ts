@@ -215,10 +215,14 @@ export const parseKubernetesAuditLine = (
     }
   };
 
-  const rejectScalar = (): void => {
+  const rejectValue = (kind: "scalar" | "container"): void => {
     const frame = top();
     if (frame?.kind === "strings") {
       frame.invalid = true;
+      if (kind === "container") {
+        frame.values.length = 0;
+        frame.bytes = 0;
+      }
       return;
     }
     if (
@@ -232,10 +236,8 @@ export const parseKubernetesAuditLine = (
       return;
     }
     if (frame?.kind === "root" && pendingKey !== undefined) {
-      if (pendingKey === "auditID" || pendingKey === "stage")
-        value[pendingKey] = null;
-      else if (ROOT_STRINGS.has(pendingKey)) value[pendingKey] = null;
-      else delete value[pendingKey];
+      if (ROOT_STRINGS.has(pendingKey)) value[pendingKey] = null;
+      else if (kind === "scalar") delete value[pendingKey];
     } else if (frame?.kind === "user" && pendingKey === "groups") {
       sawUser = true;
       user.groups = null;
@@ -256,63 +258,6 @@ export const parseKubernetesAuditLine = (
     forgetOmission();
   };
 
-  /** A container where a scalar or string list was required leaves that field null. */
-  const invalidatePending = (): void => {
-    const frame = top();
-    if (frame?.kind === "strings") {
-      frame.invalid = true;
-      frame.values.length = 0;
-      frame.bytes = 0;
-      return;
-    }
-    if (
-      frame?.kind === "root" &&
-      resetRootObject(pendingKey, false) !== undefined
-    )
-      return;
-    if (frame?.kind === "root" && pendingKey === "sourceIPs") {
-      value.sourceIPs = null;
-      budgetOmittedFields.delete("list:sourceIPs");
-      return;
-    }
-    if (
-      frame?.kind === "root" &&
-      pendingKey !== undefined &&
-      ROOT_STRINGS.has(pendingKey)
-    ) {
-      value[pendingKey] = null;
-      forgetOmission();
-      return;
-    }
-    if (frame?.kind === "user" && pendingKey === "groups") {
-      sawUser = true;
-      user.groups = null;
-      forgetOmission();
-      return;
-    }
-    if (frame?.kind === "user" && pendingKey === "username") {
-      sawUser = true;
-      user.username = null;
-      forgetOmission();
-      return;
-    }
-    if (
-      frame?.kind === "objectRef" &&
-      pendingKey !== undefined &&
-      OBJECT_REF_STRINGS.has(pendingKey)
-    ) {
-      sawObject = true;
-      objectRef[pendingKey] = null;
-      forgetOmission();
-      return;
-    }
-    if (frame?.kind === "responseStatus" && pendingKey === "code") {
-      sawStatus = true;
-      responseStatus.code = null;
-    }
-    forgetOmission();
-  };
-
   const pushValue = (token: "object" | "array"): void => {
     const frame = top();
     if (frame === undefined) {
@@ -324,7 +269,7 @@ export const parseKubernetesAuditLine = (
       const kind = resetRootObject(pendingKey, true);
       if (kind !== undefined) stack.push({ kind });
       else {
-        invalidatePending();
+        rejectValue("container");
         stack.push({ kind: "skip" });
       }
     } else if (
@@ -359,7 +304,7 @@ export const parseKubernetesAuditLine = (
         overBudget: false,
       });
     } else {
-      invalidatePending();
+      rejectValue("container");
       stack.push({ kind: "skip" });
     }
     pendingKey = undefined;
@@ -436,7 +381,7 @@ export const parseKubernetesAuditLine = (
         if (ownedString()) {
           capture = "string";
           text = "";
-        } else rejectScalar();
+        } else rejectValue("scalar");
         break;
       case "stringChunk":
         if (capture === "key" && text.length <= MAX_OWNED_KEY_CHARS) {
@@ -451,7 +396,7 @@ export const parseKubernetesAuditLine = (
         break;
       case "endString":
         if (capture === "string" && stringOverflow) {
-          rejectScalar();
+          rejectValue("scalar");
           const key = fieldKey();
           if (key !== undefined) budgetOmittedFields.add(key);
           const list = top();
@@ -484,7 +429,7 @@ export const parseKubernetesAuditLine = (
           numberDroppedZeros = 0;
           numberInexact = false;
           numberDigits = "";
-        } else rejectScalar();
+        } else rejectValue("scalar");
         break;
       case "numberChunk":
         if (capture !== "number" || numberInexact) break;
@@ -559,7 +504,7 @@ export const parseKubernetesAuditLine = (
       case "nullValue":
       case "trueValue":
       case "falseValue":
-        rejectScalar();
+        rejectValue("scalar");
         pendingKey = undefined;
         break;
       case "keyValue":
