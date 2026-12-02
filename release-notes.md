@@ -253,6 +253,7 @@
 * **artifacts:** share macOS package budget returns ([#15816](https://github.com/morluto/rea/issues/15816)) ([1fc6226](https://github.com/morluto/rea/commit/1fc62269e71cd5037b9f5cfb1528db31236b6a9b))
 * **artifacts:** share recognizer claim mapping ([#15807](https://github.com/morluto/rea/issues/15807)) ([d071d24](https://github.com/morluto/rea/commit/d071d240febdda356d1f8b3f28fdaa28b8970067))
 * **artifacts:** share stored record comparison ([#15493](https://github.com/morluto/rea/issues/15493)) ([e62fb2c](https://github.com/morluto/rea/commit/e62fb2cf494800f9ce716f2cdb450e96cec1b90b))
+* **artifacts:** share unavailable JavaScript evidence construction ([#15821](https://github.com/morluto/rea/issues/15821)) ([26756f3](https://github.com/morluto/rea/commit/26756f3c28f4252da03549440eb0c487e6cbd6e6))
 * **audit:** reuse owned Kubernetes audit strings ([#15699](https://github.com/morluto/rea/issues/15699)) ([5b4ed46](https://github.com/morluto/rea/commit/5b4ed4660e871e875b5207d90746d60c023ef6b8))
 * **audit:** share byte framing for offline audit logs ([#15162](https://github.com/morluto/rea/issues/15162)) ([40014da](https://github.com/morluto/rea/commit/40014da6e8d1264ac1cedc8ea2ebe03e7d7849d1))
 * **audit:** share Kubernetes record object resets ([#15593](https://github.com/morluto/rea/issues/15593)) ([7acd2e6](https://github.com/morluto/rea/commit/7acd2e68a150c2807fa48256fbd4f632e2383fa4))
