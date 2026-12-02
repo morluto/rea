@@ -7,6 +7,7 @@
 
 ### ⚠ BREAKING CHANGES
 
+* **resources:** On Windows, extract_artifact and other output-tree writers now refuse a path with a segment ending in a dot or space, where they used to write it. To extract the rest of such an archive on Windows, select occurrence_ids that leave those members out, or extract on a non-Windows host. Web script export on Windows writes such URL paths under its isolated layout instead.
 * **pe:** inspect_pe_imports and inspect_pe_resources output is now complete Evidence or, when detail is omitted and the Evidence exceeds the agent result budget, the inspect_analysis_view summary with delivery facts. Callers that need the complete record inline pass detail "complete" (CLI --detail complete); otherwise follow delivery.next.
 * **native:** read_bytes refuses length above 1048576 with invalid_request on length. Read longer ranges as consecutive calls that start at the previous address plus returned_bytes.
 * **evtx:** inspect_evtx_archive results now require page. Evidence saved before this change has no page, and inspect_analysis_view refuses to summarise it. Re-run inspect_evtx_archive on the log to produce current Evidence.
@@ -162,6 +163,7 @@
 * **release:** bind every publication preflight to its target branch ([#15232](https://github.com/morluto/rea/issues/15232)) ([8c34914](https://github.com/morluto/rea/commit/8c3491439edefc9492457989d3a13f77fbd16b2c))
 * **release:** confirm npm absence with an exact-version lookup ([#15233](https://github.com/morluto/rea/issues/15233)) ([fbb113b](https://github.com/morluto/rea/commit/fbb113b0d0a15f762ad9492e3c4953b5f5297b60))
 * **release:** recover verified versions after npm advances ([#15234](https://github.com/morluto/rea/issues/15234)) ([4886a40](https://github.com/morluto/rea/commit/4886a406f9c86f7a286ea20cc1a9b46c2bfd3913))
+* **resources:** refuse Windows names ending in a dot or space ([#15653](https://github.com/morluto/rea/issues/15653)) ([61f1ded](https://github.com/morluto/rea/commit/61f1dede46378364c6b182a192fa793a5f9258b4))
 * **rizin:** report close during server shutdown as an owner-closed cancellation ([#15440](https://github.com/morluto/rea/issues/15440)) ([34f6ac1](https://github.com/morluto/rea/commit/34f6ac1ec3d993385fbb8e9dab3e59422e06e6b8))
 * **screenshots:** report the PNG comparison memory allowance ([#15217](https://github.com/morluto/rea/issues/15217)) ([6ec105b](https://github.com/morluto/rea/commit/6ec105be6df5223494ce440a799a18bc3ddf0a38))
 * **session:** declare, admit and advertise the open-target prerequisite through one owner ([#15356](https://github.com/morluto/rea/issues/15356)) ([402ce20](https://github.com/morluto/rea/commit/402ce20b807231efc9b7f209360aed158c4adc5f))
