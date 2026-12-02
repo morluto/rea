@@ -32,7 +32,6 @@ import {
   iso9660MemberIsAssociated,
   iso9660MemberIsHidden,
   iso9660PathSegment,
-  iso9660SuspSkip,
   type Iso9660DataLengthDisagreement,
   type Iso9660Member,
 } from "../domain/iso9660/iso9660Members.js";
@@ -273,7 +272,6 @@ export class Iso9660ArtifactReader extends PositionalArtifactReader<
         signal,
       );
       this.assertOpen(signal);
-      if (!joliet && directory.depth === 0) suspSkip = iso9660SuspSkip(bytes);
       const members = groupIso9660Members(
         parseIso9660DirectoryExtent(
           bytes,
@@ -298,13 +296,16 @@ export class Iso9660ArtifactReader extends PositionalArtifactReader<
               `${role} record in directory ${JSON.stringify(directory.path || "/")}`,
             ),
           ),
-        suspSkip,
+        !joliet && directory.depth === 0 ? "primary-root" : suspSkip,
       );
       const used = new Set<string>();
       const children: PendingDirectory[] = [];
       while (true) {
         const next = unwrap(captureParseFailure(() => members.next()));
-        if (next.done) break;
+        if (next.done) {
+          suspSkip = next.value;
+          break;
+        }
         if (++steps % 256 === 0) await setImmediate();
         this.assertOpen(signal);
         const member = next.value;

@@ -74,13 +74,15 @@ it("classifies an image by its sector 16 descriptor, not its name, when streamed
 
 it("reports an in-record Rock Ridge alternate name only when System Use is enabled", async () => {
   const name = "installer-release-notes.txt";
-  const nmField = (text: string, flags: number) => {
-    const data = Buffer.from(text);
+  const nmField = (text: string | Buffer, flags: number) => {
+    const data = typeof text === "string" ? Buffer.from(text) : text;
     return Buffer.concat([
       Buffer.from([0x4e, 0x4d, 5 + data.length, 1, flags]),
       data,
     ]);
   };
+  const continuation = Buffer.alloc(28);
+  Buffer.from([0x43, 0x45, 28, 1]).copy(continuation);
   const joined = Buffer.concat([
     nmField("installer-", 1),
     nmField("release-notes.txt", 0),
@@ -91,9 +93,16 @@ it("reports an in-record Rock Ridge alternate name only when System Use is enabl
     [false, joined, undefined],
     [true, nmField("installer-", 1), undefined],
     [true, nmField(name, 2), undefined],
+    [true, Buffer.concat([nmField("installer-", 1), continuation]), undefined],
+    [true, Buffer.concat([nmField(name, 0), continuation]), name],
+    [true, nmField(Buffer.from([0xc3, 0x28]), 0), undefined],
   ] as const) {
+    const continuationBytes =
+      expected === name
+        ? Buffer.from([0x53, 0x54, 4, 1])
+        : nmField("release-notes.txt", 0);
     const { bytes, layout } = buildIso9660Image({
-      files: [{ path: "INSTALLE.TXT", bytes: Buffer.from("notes") }],
+      files: [{ path: "INSTALLE.TXT", bytes: continuationBytes }],
     });
     const root = bytes.readUInt32LE(layout.primaryDescriptor + 158) * SECTOR;
     // Add SP to the root self record and NM to the last record. Each record
@@ -114,6 +123,16 @@ it("reports an in-record Rock Ridge alternate name only when System Use is enabl
     const at = layout.primaryRecords.get("INSTALLE.TXT")! + (enabled ? 8 : 0);
     const length = bytes[at]!;
     fields.copy(bytes, at + length);
+    const ce = fields.indexOf(continuation);
+    if (ce >= 0) {
+      // The fixture uses the file's data sector for the continuation area.
+      const pointer = at + length + ce;
+      const sector = bytes.readUInt32LE(at + 2);
+      bytes.writeUInt32LE(sector, pointer + 4);
+      bytes.writeUInt32BE(sector, pointer + 8);
+      bytes.writeUInt32LE(continuationBytes.length, pointer + 20);
+      bytes.writeUInt32BE(continuationBytes.length, pointer + 24);
+    }
     bytes[at] = length + fields.length + (fields.length % 2);
     const { entries } = await listing(await writeCarrier("names.iso", bytes));
     const file = entries.find((entry) => entry.kind === "file")!;

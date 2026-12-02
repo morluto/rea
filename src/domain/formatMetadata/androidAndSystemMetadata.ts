@@ -815,7 +815,7 @@ export type Iso9660Metadata = z.infer<typeof iso9660MetadataSchema>;
 export const iso9660EntryMetadataSchema = z.strictObject({
   kind: z.literal("iso9660-entry"),
   index: uint32,
-  rock_ridge_name: z.string().min(1).optional(),
+  rock_ridge_name: z.string().min(1).exactOptional(),
   identifier: z.string(),
   extent_location: uint32,
   extended_attribute_length: uint32,

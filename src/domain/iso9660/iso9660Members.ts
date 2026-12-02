@@ -167,10 +167,8 @@ const extentLayout = (
 
 const SUSP_SP = Buffer.from([0x53, 0x50, 7, 1, 0xbe, 0xef]);
 
-/** The primary root self record has a one-byte identifier. XA discs can
- * reserve 14 bytes before SP; the SP length-to-skip applies to other records. */
-export const iso9660SuspSkip = (rootDirectory: Buffer): number | undefined => {
-  const systemUse = rootDirectory.subarray(34, rootDirectory[0]);
+/** XA discs can reserve 14 bytes before SP in the primary root self record. */
+const iso9660SuspSkip = (systemUse: Buffer): number | undefined => {
   for (const offset of [0, 14]) {
     if (
       systemUse.subarray(offset, offset + 6).equals(SUSP_SP) &&
@@ -190,6 +188,7 @@ const inlineAlternateName = (
     const signature = area.toString("latin1", at, at + 2);
     const length = area[at + 2]!;
     if (length < 4 || at + length > area.length || signature === "ST") break;
+    if (signature === "CE" && parts.length > 0) return undefined;
     if (signature === "NM") {
       const flags = area[at + 4];
       if (area[at + 3] !== 1 || length < 5 || (flags !== 0 && flags !== 1))
@@ -262,8 +261,9 @@ export function* groupIso9660Members(
     disagreement: Iso9660DataLengthDisagreement,
     role: "." | "..",
   ) => void,
-  suspSkip?: number,
-): Generator<Iso9660Member | undefined> {
+  systemUse?: number | "primary-root",
+): Generator<Iso9660Member | undefined, number | undefined> {
+  let suspSkip = typeof systemUse === "number" ? systemUse : undefined;
   let first: Iso9660DirectoryRecord | undefined;
   let extents: Iso9660Extent[] = [];
   let dataLength = 0;
@@ -285,6 +285,8 @@ export function* groupIso9660Members(
             bigEndian: record.dataLengthBigEndian,
           };
     if (position++ < ISO9660_MANDATORY_RECORDS) {
+      if (position === 1 && systemUse === "primary-root" && record.systemUse)
+        suspSkip = iso9660SuspSkip(record.systemUse);
       if (disagreement !== undefined)
         observeDirectoryDisagreement?.(
           disagreement,
@@ -333,6 +335,7 @@ export function* groupIso9660Members(
   }
   if (first !== undefined)
     throw unterminatedMultiExtent(extents.at(-1)!.recordOffset);
+  return suspSkip;
 }
 
 /** The last section read still sets the multi-extent flag. */
