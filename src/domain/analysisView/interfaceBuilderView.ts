@@ -1,10 +1,10 @@
+import { viewParentIdentity } from "./viewParentIdentity.js";
 import { analysisViewPageFields } from "./analysisViewPageFields.js";
 import { countValues } from "../valueCounts.js";
 import { sortedCountEntries } from "./analysisViewCounts.js";
 import { z } from "zod";
 import type { AnalysisError } from "../analysisErrorBase.js";
 import {
-  analysisViewInputError,
   invalidAnalysisViewSubject,
   invalidAnalysisView,
 } from "./analysisViewErrors.js";
@@ -19,7 +19,7 @@ import {
   nativeInvestigationNodeSchema,
   nativeInvestigationProviderSchema,
 } from "../native/nativeInvestigationGraph.js";
-import { err, ok, type Result } from "../result.js";
+import { ok, type Result } from "../result.js";
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
 import { selectViewRows } from "./selectViewRows.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
@@ -194,9 +194,7 @@ export const projectInterfaceBuilderView = (
     ...report.limitations,
   ]);
   const shared = {
-    parent_evidence_id: parent.evidenceId,
-    parent_operation: "decode_interface_builder" as const,
-    parent_digest: parent.evidenceId.slice(3),
+    ...viewParentIdentity(parent, "decode_interface_builder"),
     artifact: {
       path:
         evidenceSubjectDisplay(parent)?.local_path ??
@@ -232,15 +230,9 @@ export const projectInterfaceBuilderView = (
     document !== undefined &&
     !report.documents.some((row) => row.relative_path === document)
   )
-    return err(
-      analysisViewInputError([
-        {
-          path: ["view", "document"],
-          reason: "invalid_value",
-          message:
-            "Select an exact documents[].relative_path from this decoded report.",
-        },
-      ]),
+    return invalidAnalysisView(
+      "Select an exact documents[].relative_path from this decoded report.",
+      "document",
     );
   const selected =
     view.collection === "documents"

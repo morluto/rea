@@ -1,4 +1,5 @@
 import { appendToMapList } from "../appendToMapList.js";
+import { uniqueSorted } from "../canonicalOrdering.js";
 import type { JsonValue } from "../jsonValue.js";
 import { compareUnicodeCodePoints as compare } from "../unicodeCodePointOrder.js";
 import { literalSubstringPredicate } from "../analysisSearch.js";
@@ -503,23 +504,17 @@ const mergeRoles = (
   // Entries become own members even for names such as `__proto__`, which assignment would treat as the prototype.
   const merged: [string, QueryParameter][] = [];
   for (const [name, seen] of roles) {
-    const active = seen.filter((role) => role.role !== "inert");
-    if (active.length === 0) {
+    if (seen.every((role) => role.role === "inert")) {
       merged.push([
         name,
         {
           role: "inert",
-          values: [
-            ...new Set(
-              seen.flatMap((role) =>
-                role.role === "inert" ? role.values : [],
-              ),
-            ),
-          ].sort(compare),
+          values: uniqueSorted(seen.flatMap((role) => role.values)),
         },
       ]);
       continue;
     }
+    const active = seen.filter((role) => role.role !== "inert");
     const [first] = active;
     if (first!.role === "search") {
       if (active.every((role) => role.role === "search"))
@@ -527,13 +522,7 @@ const mergeRoles = (
           name,
           {
             role: "search",
-            fields: [
-              ...new Set(
-                active.flatMap((role) =>
-                  role.role === "search" ? role.fields : [],
-                ),
-              ),
-            ].sort(compare),
+            fields: uniqueSorted(active.flatMap((role) => role.fields)),
           },
         ]);
       continue;

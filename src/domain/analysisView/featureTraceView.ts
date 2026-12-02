@@ -1,3 +1,4 @@
+import { viewParentIdentity } from "./viewParentIdentity.js";
 import { analysisViewPageFields } from "./analysisViewPageFields.js";
 import { z } from "zod";
 import { prefixedDigestSchema } from "../digests.js";
@@ -32,7 +33,7 @@ import {
   javascriptFactBasis,
   javascriptFactBasisSchema,
 } from "./javascriptModuleReferences.js";
-import { selectViewRows } from "./selectViewRows.js";
+import { selectViewRows, filterSet } from "./selectViewRows.js";
 
 const OPERATION = "trace_application_feature" as const;
 const trace = applicationFeatureTraceResultSchema.shape;
@@ -167,9 +168,6 @@ const checkedTrace = createAnalysisViewResultReader(
   applicationFeatureTraceResultSchema,
 );
 
-const selected = <Value>(values: readonly Value[] | undefined) =>
-  values === undefined ? undefined : new Set(values);
-
 const traceContext = (result: ApplicationFeatureTraceResult) => ({
   trace_id: result.trace_id,
   source_evidence_id: result.source_evidence_id,
@@ -232,8 +230,8 @@ const tracePage = <Shared extends object>(
       selectViewRows(result.native_handoffs, view, undefined, (row) => row),
     );
   if (view.collection === "paths") {
-    const nodes = selected(view.where.node_ids);
-    const ends = selected<string>(view.where.end_kinds);
+    const nodes = filterSet(view.where.node_ids);
+    const ends = filterSet<string>(view.where.end_kinds);
     return pageOf(
       view,
       selectViewRows(
@@ -248,8 +246,8 @@ const tracePage = <Shared extends object>(
   }
   const graph = result.graph;
   if (view.collection === "edges") {
-    const nodes = selected(view.where.node_ids);
-    const relations = selected(view.where.relations);
+    const nodes = filterSet(view.where.node_ids);
+    const relations = filterSet(view.where.relations);
     return pageOf(
       view,
       selectViewRows<ApplicationEdge, ApplicationEdge>(
@@ -264,8 +262,8 @@ const tracePage = <Shared extends object>(
       ),
     );
   }
-  const ids = selected(view.where.node_ids);
-  const kinds = selected(view.where.kinds);
+  const ids = filterSet(view.where.node_ids);
+  const kinds = filterSet(view.where.kinds);
   const seeds = new Set(result.seed_matches.map(({ node_id: id }) => id));
   return pageOf(
     view,
@@ -303,9 +301,7 @@ export const projectFeatureTraceView = (
     ...(result.graph?.limitations ?? []),
   ];
   const shared = {
-    parent_evidence_id: parent.evidenceId,
-    parent_operation: OPERATION,
-    parent_digest: parent.evidenceId.slice(3),
+    ...viewParentIdentity(parent, OPERATION),
     artifact: parent.artifact ?? null,
     limitations: boundedViewMessages(
       limitations,

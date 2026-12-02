@@ -9,6 +9,7 @@ import {
   createReferenceSourcePathLookup,
   isPortableAbsoluteReferenceTarget,
 } from "./referenceSourcePathIdentity.js";
+import { firstNonIncreasingIndex } from "./canonicalOrdering.js";
 import { compareUnicodeCodePoints } from "./unicodeCodePointOrder.js";
 import { digestSchema, prefixedDigestSchema } from "./digests.js";
 import { nonEmptyTextSchema } from "./textSchemas.js";
@@ -196,15 +197,20 @@ const graphShape = {
   limitations: z.array(nonEmptyTextSchema),
 };
 
-const historicalSourceGraphStructureSchema = z
+/** A graph whose fields and invariants hold, before its commitment is checked. */
+export const historicalSourceGraphStructureSchema = z
   .strictObject(graphShape)
   .superRefine(checkGraphInvariants);
 
+/** Whether a structurally valid graph's root commitment matches its entries. */
+export const historicalSourceGraphCommitmentHolds = (
+  graph: z.infer<typeof historicalSourceGraphStructureSchema>,
+): boolean =>
+  computeRootSha256(graph.entries, graph.exclusions) === graph.root_sha256;
+
 export const historicalSourceGraphSchema =
   historicalSourceGraphStructureSchema.superRefine((graph, context) => {
-    if (
-      computeRootSha256(graph.entries, graph.exclusions) !== graph.root_sha256
-    )
+    if (!historicalSourceGraphCommitmentHolds(graph))
       context.addIssue({
         code: "custom",
         message: "Historical source root commitment does not match entries",
@@ -281,18 +287,13 @@ const checkSortedUnique = (
   field: string,
   context: z.RefinementCtx,
 ): void => {
-  for (let index = 1; index < values.length; index += 1)
-    if (
-      compareUnicodeCodePoints(values[index - 1] ?? "", values[index] ?? "") >=
-      0
-    ) {
-      context.addIssue({
-        code: "custom",
-        message: `${field} must be sorted and unique by Unicode code point`,
-        path: [field, index],
-      });
-      return;
-    }
+  const index = firstNonIncreasingIndex(values);
+  if (index !== undefined)
+    context.addIssue({
+      code: "custom",
+      message: `${field} must be sorted and unique by Unicode code point`,
+      path: [field, index],
+    });
 };
 
 /** Derive the canonical language index from inventoried source files. */

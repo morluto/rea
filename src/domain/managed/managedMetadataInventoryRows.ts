@@ -154,7 +154,7 @@ export const readAssembly = (
 };
 
 /** One owner for the shared AssemblyRef prefix and column indexes. */
-const assemblyReferenceHeader = (
+const assemblyRefHeader = (
   bytes: Buffer,
   layout: ManagedMetadataLayout,
   row: number,
@@ -168,7 +168,13 @@ const assemblyReferenceHeader = (
     version,
     flags: cursor.u32(),
     keyIndex: cursor.readIndex(layout.blobIndexSize),
-    nameIndex: cursor.readIndex(layout.stringIndexSize),
+    name: readMetadataString(
+      bytes,
+      layout,
+      cursor.readIndex(layout.stringIndexSize),
+    ),
+    token: metadataToken(35, row),
+    row_offset: cursor.start,
   };
 };
 
@@ -178,12 +184,8 @@ export const readAssemblyReferenceName = (
   layout: ManagedMetadataLayout,
   row: number,
 ): Pick<AssemblyReference, "name" | "token" | "row_offset"> => {
-  const { nameIndex } = assemblyReferenceHeader(bytes, layout, row);
-  return {
-    name: readMetadataString(bytes, layout, nameIndex),
-    token: metadataToken(35, row),
-    row_offset: metadataRowOffset(layout, 35, row),
-  };
+  const { name, token, row_offset } = assemblyRefHeader(bytes, layout, row);
+  return { name, token, row_offset };
 };
 
 export const readAssemblyReference = (
@@ -191,9 +193,8 @@ export const readAssemblyReference = (
   layout: ManagedMetadataLayout,
   row: number,
 ): { readonly name: string; readonly reference: AssemblyReference | null } => {
-  const { cursor, version, flags, keyIndex, nameIndex } =
-    assemblyReferenceHeader(bytes, layout, row);
-  const name = readMetadataString(bytes, layout, nameIndex);
+  const { cursor, version, flags, keyIndex, name, token, row_offset } =
+    assemblyRefHeader(bytes, layout, row);
   try {
     const keyOrToken = readMetadataBlob(bytes, layout, keyIndex);
     const culture = readMetadataString(
@@ -221,8 +222,8 @@ export const readAssemblyReference = (
           ? null
           : managedDecodeBudget(layout).digest(hashValue, "sha256"),
       hash_value_length: hashValue.length,
-      token: metadataToken(35, row),
-      row_offset: metadataRowOffset(layout, 35, row),
+      token,
+      row_offset,
     };
     return { name, reference };
   } catch (cause: unknown) {
