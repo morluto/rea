@@ -236,6 +236,26 @@ it("distinguishes bad fragments, missing targets, conflicts and non-object targe
   ]);
 });
 
+it("locates a malformed shared Path Item reference once", () => {
+  const value = report({
+    ...document({
+      "/first": { $ref: "#/components/pathItems/Shared" },
+      "/second": { $ref: "#/components/pathItems/Shared" },
+    }),
+    components: { pathItems: { Shared: { $ref: 42 } } },
+  });
+  expect(value.path_item_references.map((row) => row.reason)).toEqual([
+    "invalid-target",
+    "invalid-target",
+  ]);
+  expect(value.diagnostics).toMatchObject([
+    {
+      code: "invalid-path-reference",
+      source_pointer: "/components/pathItems/Shared/$ref",
+    },
+  ]);
+});
+
 it("preserves operations and declaration pointers when a local chain cannot finish", () => {
   const value = report({
     ...document({ "/alias": { $ref: "#/components/pathItems/Shared" } }),

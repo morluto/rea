@@ -110,6 +110,14 @@ class ContractInventory {
         );
   }
 
+  invalidPathReference(pointer: string): Result<void, AnalysisError> {
+    return this.diagnostic(
+      "invalid-path-reference",
+      pointer,
+      "Path Item $ref must be a string; reference resolution was not attempted.",
+    );
+  }
+
   diagnostic(
     code: ApiContractDiagnostic["code"],
     pointer: string,
@@ -188,11 +196,7 @@ class ContractInventory {
     });
     return typeof value === "string"
       ? ok(undefined)
-      : this.diagnostic(
-          "invalid-path-reference",
-          pointer,
-          "Path Item $ref must be a string; reference resolution was not attempted.",
-        );
+      : this.invalidPathReference(pointer);
   }
 
   operation(value: unknown, slot: OperationSlot): Result<void, AnalysisError> {
@@ -378,8 +382,13 @@ function* resolvePathItem(
     if (!Object.hasOwn(current.item, "$ref"))
       return ok({ sources, targetPointer: sources[1]!.pointer });
     const reference = current.item.$ref;
-    if (typeof reference !== "string")
+    if (typeof reference !== "string") {
+      const diagnostic = inventory.invalidPathReference(
+        `${current.pointer}/$ref`,
+      );
+      if (!diagnostic.ok) return diagnostic;
       return ok({ reason: "invalid-target", sources });
+    }
     if (!reference.startsWith("#"))
       return ok({ reason: "external-reference", sources });
     // Charge each hop and its decoded pointer before traversal. This also
