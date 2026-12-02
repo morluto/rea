@@ -374,7 +374,7 @@ it("reads all JSON pages from retained Evidence without spending investigation s
   });
   expect(session.recordEvidence(parent).ok).toBe(true);
   const source = { kind: "retained-evidence", evidence_id: parent.evidence_id };
-  const read = (offset: number, retainPage?: false) =>
+  const read = (offset: number, retainPage?: boolean) =>
     client.callTool({
       name: "inspect_analysis_view",
       arguments: {
@@ -395,7 +395,28 @@ it("reads all JSON pages from retained Evidence without spending investigation s
     return { evidence, view };
   };
 
-  const saved = page(await read(0));
+  const before = records.statistics();
+  for (const args of [
+    {
+      source: { kind: "inline", evidence: parent },
+      view: { kind: "evidence-json" },
+    },
+    {
+      source: { kind: "evidence-file", path: "/fixtures/unused.json" },
+      view: { kind: "evidence-json" },
+    },
+    { source, view: { kind: "summary" } },
+  ]) {
+    const rejected = await client.callTool({
+      name: "inspect_analysis_view",
+      arguments: { ...args, retain_page: false },
+    });
+    expect(parseMcpToolError(rejected).error).toMatchObject({
+      code: "invalid_request",
+    });
+    expect(records.statistics()).toEqual(before);
+  }
+  const saved = page(await read(0, true));
   expect(session.evidenceById(saved.evidence.evidence_id)).toBeDefined();
   const retained = records.statistics();
   const next = saved.view.coverage.next_offset;
