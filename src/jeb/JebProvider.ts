@@ -21,7 +21,10 @@ import type {
 } from "../ports/AnalysisProvider.js";
 import { createAnalysisExecution } from "../ports/AnalysisProvider.js";
 import type { JebOperation, JebRequest } from "../domain/jeb/jebAnalysis.js";
-import { jebResultSchemas } from "../domain/jeb/jebAnalysis.js";
+import {
+  jebInputSchemas,
+  jebResultSchemas,
+} from "../domain/jeb/jebAnalysis.js";
 import {
   AnalysisCancelledError,
   AnalysisCapabilityUnavailableError,
@@ -578,7 +581,12 @@ export class JebProvider implements JebAnalysisPort {
       filter: filter ?? null,
       item_addresses: listed.results,
       end_of_results: endOfResults,
-      next_index: endOfResults || nextIndex > 2_147_483_647 ? null : nextIndex,
+      next_index:
+        endOfResults ||
+        !jebInputSchemas.list_jeb_code_items.shape.index.safeParse(nextIndex)
+          .success
+          ? null
+          : nextIndex,
       coverage: selection.index === 0 && endOfResults ? "complete" : "partial",
     });
     return ok(

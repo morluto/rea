@@ -10,6 +10,8 @@ import { localPathStringSchema } from "../localPath.js";
  */
 const codeItemKind = z.enum(["type", "method", "field"]);
 
+const codeItemIndex = z.int32().min(0);
+
 export const jebInputSchemas = {
   inspect_jeb_client: z.strictObject({}),
   open_jeb_project: z.strictObject({
@@ -53,8 +55,13 @@ export const jebInputSchemas = {
       .string()
       .optional()
       .describe("Wildcard filter matched against item references"),
-    index: z.int().min(0).max(2_147_483_647).default(0),
-    count: z.int().min(1).max(100).default(100),
+    index: codeItemIndex.default(0).describe("Zero-based code item offset"),
+    count: z
+      .int()
+      .min(1)
+      .max(100)
+      .default(100)
+      .describe("Maximum number of code items to return"),
   }),
   decompile_jeb_item: z.strictObject({
     unit_path: z
