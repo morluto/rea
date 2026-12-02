@@ -480,6 +480,7 @@
 * **deb:** share data TAR fixture wrapper ([#15830](https://github.com/morluto/rea/issues/15830)) ([1c464a5](https://github.com/morluto/rea/commit/1c464a504f01d43cb1655e6bf3aa497d9166967f))
 * **debuggers:** pin cleanup retry, close admission and retained-owner facts ([#15395](https://github.com/morluto/rea/issues/15395)) ([5364625](https://github.com/morluto/rea/commit/536462559a81af3c9e08f632f40c53d327426941))
 * **deno:** share Intel trailer fixture records ([#15607](https://github.com/morluto/rea/issues/15607)) ([39ec1f7](https://github.com/morluto/rea/commit/39ec1f7113604e1b0fe22dc72b98f93bc6f40ab2))
+* **desktop:** share export deadline test fixtures ([#15862](https://github.com/morluto/rea/issues/15862)) ([eec2009](https://github.com/morluto/rea/commit/eec2009d915bcfc92da96d15a63d396025300716))
 * **desktop:** share library ownership query fixtures ([#15839](https://github.com/morluto/rea/issues/15839)) ([a82a42b](https://github.com/morluto/rea/commit/a82a42b3b56e1e997dba094f9564ed4d6a845b43))
 * **desktop:** share task draft text guard fixtures ([#15827](https://github.com/morluto/rea/issues/15827)) ([1f9136a](https://github.com/morluto/rea/commit/1f9136a01ec9408fc16d56723c6a44aa2ead44b1))
 * **domain:** assert the specific refusal behind each bare toThrow ([#15521](https://github.com/morluto/rea/issues/15521)) ([1f47a2c](https://github.com/morluto/rea/commit/1f47a2ca1689d4e967c10d753cde78144b8acd8a))
