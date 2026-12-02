@@ -76,12 +76,10 @@ import {
   copyableProviderRegistrationSettings,
   registrationSpelledSettings,
 } from "./SetupRegistrationEnvironment.js";
-import {
-  collectDoctorDiagnostics,
-  doctorHealthy,
-} from "./DoctorDiagnostics.js";
+import { collectDoctorDiagnostics } from "./DoctorDiagnostics.js";
 import {
   clientRegistrationCheck,
+  doctorHealthy,
   normalizeDoctorScope,
   scopeDoctorChecks,
   type DoctorScopeReport,
