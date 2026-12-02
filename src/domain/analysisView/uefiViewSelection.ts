@@ -20,3 +20,8 @@ export const indexedRow = <Row extends object>(
   ...row,
   source_index,
 });
+
+export const matchesName = (
+  names: readonly string[] | undefined,
+  value: string | null | undefined,
+): boolean => names === undefined || (value != null && names.includes(value));
