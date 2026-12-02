@@ -287,14 +287,7 @@ export class ZipArtifactReader implements ArtifactReader {
             "count",
             declaredEntries,
           );
-        records.push({
-          offset: entry.offset,
-          compressedSize: entry.compressedSize,
-          uncompressedSize: entry.uncompressedSize,
-          crc32: entry.crc32,
-          zip64: entry.zip64,
-          dataDescriptor: entry.bitFlag?.dataDescriptor ?? false,
-        });
+        records.push(zipLocalRecord(entry));
         // ZIP member identity is its directory occurrence, not its filename.
         // Logical path uniqueness belongs to the artifact inventory boundary.
         const metadata = projectZipEntry(entry, index++);
@@ -450,6 +443,15 @@ export class ZipArtifactReader implements ArtifactReader {
     return [];
   }
 }
+
+export const zipLocalRecord = (entry: Entry): ZipLocalRecord => ({
+  offset: entry.offset,
+  compressedSize: entry.compressedSize,
+  uncompressedSize: entry.uncompressedSize,
+  crc32: entry.crc32,
+  zip64: entry.zip64,
+  dataDescriptor: entry.bitFlag?.dataDescriptor ?? false,
+});
 
 /** Coverage of a central-directory listing, given the member region's byte account. */
 export const zipListingCoverage = (

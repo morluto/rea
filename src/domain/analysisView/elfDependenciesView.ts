@@ -21,7 +21,12 @@ import {
   completeWithinViewCoverage,
   selectedViewPage,
 } from "./analysisViewCoverage.js";
-import { filterSet, pickFields, selectViewRows } from "./selectViewRows.js";
+import {
+  indexedRow,
+  filterSet,
+  pickFields,
+  selectViewRows,
+} from "./selectViewRows.js";
 
 const neededRow = elfDependenciesReportSchema.shape.needed.element;
 const importRow = elfDependenciesReportSchema.shape.imports.element;
@@ -233,7 +238,7 @@ export const projectElfDependenciesView = (
       report.issues,
       view,
       undefined,
-      (row, source_index) => ({ ...row, source_index }),
+      indexedRow,
       indices,
     );
     return ok({

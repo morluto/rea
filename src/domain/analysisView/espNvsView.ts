@@ -15,7 +15,7 @@ import {
   completeWithinViewCoverage,
   selectedViewPage,
 } from "./analysisViewCoverage.js";
-import { selectViewRows } from "./selectViewRows.js";
+import { indexedRow, selectViewRows } from "./selectViewRows.js";
 
 export const espNvsViewRequestSchema = z.strictObject({
   kind: z.literal("esp-nvs"),
@@ -134,20 +134,12 @@ export const projectEspNvsView = (
           view.namespace === undefined
             ? undefined
             : (entry) => entry.namespace === view.namespace,
-          (entry, source_index) => ({ ...entry, source_index }),
+          indexedRow,
         )
       : view.collection === "pages"
-        ? selectViewRows(r.pages, view, undefined, (row, source_index) => ({
-            ...row,
-            source_index,
-          }))
+        ? selectViewRows(r.pages, view, undefined, indexedRow)
         : view.collection === "namespaces"
-          ? selectViewRows(
-              r.namespaces,
-              view,
-              undefined,
-              (row, source_index) => ({ ...row, source_index }),
-            )
+          ? selectViewRows(r.namespaces, view, undefined, indexedRow)
           : selectViewRows(
               r.anomalies,
               view,
