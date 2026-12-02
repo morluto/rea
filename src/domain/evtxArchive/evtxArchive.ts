@@ -102,6 +102,7 @@ export const evtxEventSchema = z.strictObject({
       "empty",
       "not-well-formed",
       "element-depth-limit",
+      "node-limit",
       "doctype-refused",
       "missing-event-element",
       "missing-system-element",

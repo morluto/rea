@@ -230,4 +230,26 @@ describe("readEvtxEventXml", () => {
       problem: "element-depth-limit",
     });
   });
+
+  it("refuses a wide EventData before building its data array", () => {
+    // Depth is shallow but width is unbounded: one `Data` per value would make
+    // the projected `data` array as large as the file allows.
+    const entries = "<Data Name='v'>x</Data>".repeat(9_000);
+    const document = `<Event><System/><EventData>${entries}</EventData></Event>`;
+    expect(readEvtxEventXml(utf8(document))).toEqual({
+      ok: false,
+      problem: "node-limit",
+    });
+  });
+
+  it("still decodes an EventData that fits the node ceiling", () => {
+    const entries = "<Data Name='a'>1</Data><Data Name='b'>2</Data>";
+    const result = readEvtxEventXml(
+      utf8(`<Event><System/><EventData>${entries}</EventData></Event>`),
+    );
+    expect(result.ok && result.value.data).toEqual([
+      { name: "a", value: "1" },
+      { name: "b", value: "2" },
+    ]);
+  });
 });

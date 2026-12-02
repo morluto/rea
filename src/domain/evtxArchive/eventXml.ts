@@ -1,7 +1,7 @@
 import type { Element } from "@xmldom/xmldom";
 import {
   declaredDocumentType,
-  parseXmlDocument,
+  parseXmlDocumentWithinNodeLimit,
   xmlChildElements,
   xmlChildrenNamed,
   xmlFirstChildNamed,
@@ -55,6 +55,7 @@ export type EvtxEventXmlProblem =
   | "empty"
   | "not-well-formed"
   | "element-depth-limit"
+  | "node-limit"
   | "doctype-refused"
   | "missing-event-element"
   | "missing-system-element"
@@ -158,6 +159,15 @@ const childAttribute = (
 };
 
 /**
+ * XML nodes one record may project. A record's embedded XML is event data, so
+ * a writer can list thousands of `Data` elements in one `EventData`; the
+ * element-depth ceiling bounds nesting, not width, and `max_records` counts
+ * records. Ceiling the nodes charges that projected `data` array before it is
+ * allocated.
+ */
+export const EVTX_EVENT_XML_MAX_NODES = 8_192;
+
+/**
  * Reads one record's embedded XML. A record whose XML is empty, not text,
  * ill-formed or not an `Event` document yields the problem instead of a
  * half-filled shape, so the caller can attach it to that record and keep the
@@ -170,26 +180,32 @@ export const readEvtxEventXml = (bytes: Buffer): EvtxEventXmlResult => {
   if (!isText(source)) return { ok: false, problem: "empty" };
   const body = stripBoundaryPadding(source);
   if (body.length === 0) return { ok: false, problem: "empty" };
-  const parsed = parseXmlDocument(body, {
-    // Syntax is checked under the most permissive DOCTYPE policy so that a
-    // present DOCTYPE is reported as refused rather than as ill-formed XML.
-    doctype: "external",
+  // Count nodes while streaming so a wide `EventData` cannot build an
+  // unbounded `data` array. The syntax check still honours the most permissive
+  // DOCTYPE policy, so a present DOCTYPE is reported as refused below rather
+  // than as ill-formed XML.
+  const parsed = parseXmlDocumentWithinNodeLimit(body, {
+    maximumNodes: EVTX_EVENT_XML_MAX_NODES,
     lineEndings: "normalize",
   });
-  if (!parsed.ok) {
+  if (parsed.ok) {
+    if (declaredDocumentType(parsed.value) !== undefined)
+      return { ok: false, problem: "doctype-refused" };
+  } else {
+    const failure = parsed.error;
     return {
       ok: false,
       problem:
-        parsed.error.kind === "unsupported"
-          ? "doctype-refused"
-          : parsed.error.kind === "limit"
-            ? "element-depth-limit"
-            : "not-well-formed",
+        failure.kind === "node-limit"
+          ? "node-limit"
+          : failure.kind === "unsupported"
+            ? "doctype-refused"
+            : failure.kind === "limit"
+              ? "element-depth-limit"
+              : "not-well-formed",
     };
   }
   const document = parsed.value;
-  if (declaredDocumentType(document) !== undefined)
-    return { ok: false, problem: "doctype-refused" };
   const root = document.documentElement;
   if (root === null || root.localName !== "Event")
     return { ok: false, problem: "missing-event-element" };
