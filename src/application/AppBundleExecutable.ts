@@ -208,19 +208,6 @@ export const resolveAppleBundleExecutable = async (
   try {
     const layout = await declaredBundleLayout(path, fileSystem.realpath);
     if (!layout.ok) return layout;
-    if (layout.value === undefined)
-      return err(
-        new BinaryTargetError(
-          path,
-          `bundle Info.plist was not found in any supported layout: ${path}`,
-          {
-            constraint: "bundle_info_plist_missing",
-            probedPaths: (await bundleLayouts(path)).map((candidate) =>
-              join(path, ...candidate.plist),
-            ),
-          },
-        ),
-      );
     return await resolveLayoutExecutable(
       path,
       layout.value,
@@ -248,15 +235,14 @@ const bundleLayouts = async (
 };
 
 /**
- * The one layout whose Info.plist declares a bundle other than an app, or
- * undefined when none does. A framework with Versions but no Versions/Current,
- * Info.plist files in more than one layout, or an Info.plist that leaves the
- * bundle fail closed instead of selecting a layout.
+ * The one layout whose Info.plist declares a bundle other than an app.
+ * A missing, ambiguous, or escaping Info.plist is a native admission failure.
  */
 const declaredBundleLayout = async (
   path: string,
   canonicalize: AppBundleFileSystem["realpath"],
-): Promise<Result<BundleLayout | undefined, BinaryTargetError>> => {
+  callerPath = path,
+): Promise<Result<BundleLayout, BinaryTargetError>> => {
   const layouts = await bundleLayouts(path);
   if (layouts === VERSIONED_FRAMEWORK_LAYOUTS) {
     const current = join(path, "Versions", "Current");
@@ -277,7 +263,19 @@ const declaredBundleLayout = async (
     if (await layoutPlistPresent(join(path, ...layout.plist)))
       present.push(layout);
   const [layout, ...others] = present;
-  if (layout === undefined) return ok(undefined);
+  if (layout === undefined)
+    return err(
+      new BinaryTargetError(
+        callerPath,
+        `bundle Info.plist was not found in any supported layout: ${callerPath}`,
+        {
+          constraint: "bundle_info_plist_missing",
+          probedPaths: (await bundleLayouts(path)).map((candidate) =>
+            join(path, ...candidate.plist),
+          ),
+        },
+      ),
+    );
   if (others.length > 0)
     return err(
       new BinaryTargetError(
@@ -328,23 +326,12 @@ export const findAppBundleResourceRoot = async (
       extension !== ".app" &&
       openableAppleBundleExtension(extension) !== undefined
     ) {
-      const declared = await declaredBundleLayout(canonicalInput, realpath);
+      const declared = await declaredBundleLayout(
+        canonicalInput,
+        realpath,
+        callerPath,
+      );
       if (!declared.ok) return declared;
-      // An admitted bundle type without Info.plist is a native admission
-      // failure, not an application directory for other routes.
-      if (declared.value === undefined)
-        return err(
-          new BinaryTargetError(
-            callerPath,
-            `bundle Info.plist was not found in any supported layout: ${callerPath}`,
-            {
-              constraint: "bundle_info_plist_missing",
-              probedPaths: (await bundleLayouts(canonicalInput)).map((layout) =>
-                join(canonicalInput, ...layout.plist),
-              ),
-            },
-          ),
-        );
       return ok({
         callerPath,
         canonicalPath: canonicalInput,
