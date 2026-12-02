@@ -295,6 +295,7 @@
 * **elf:** share note table scanning ([#15488](https://github.com/morluto/rea/issues/15488)) ([ee3f887](https://github.com/morluto/rea/commit/ee3f8879676604f8a630f3e9d479d4e4852206e7))
 * **elf:** share unwind-header result assembly ([#15735](https://github.com/morluto/rea/issues/15735)) ([160df1c](https://github.com/morluto/rea/commit/160df1cda3f833ac0a155ca143e0b558e29a2dd1))
 * **elf:** share version table admission ([#15514](https://github.com/morluto/rea/issues/15514)) ([8535d82](https://github.com/morluto/rea/commit/8535d8215884ab87fbfb6de91fd0f30de8eaad5a))
+* **environment:** classify learned identifier pairs once ([#15828](https://github.com/morluto/rea/issues/15828)) ([74fa22c](https://github.com/morluto/rea/commit/74fa22cc71fa9d7360bc9d7498853f7f7f48bb7b))
 * **environment:** share state entity key extraction ([#15688](https://github.com/morluto/rea/issues/15688)) ([c62e1fe](https://github.com/morluto/rea/commit/c62e1fe51eba0674372c953cf01601f82d3cc720))
 * **errors:** reuse nested input issue traversal ([#15467](https://github.com/morluto/rea/issues/15467)) ([773903d](https://github.com/morluto/rea/commit/773903d90f489b224d90a42b37e9de897b6e4422))
 * **errors:** share top-level projection options ([#15768](https://github.com/morluto/rea/issues/15768)) ([3e25603](https://github.com/morluto/rea/commit/3e2560349674b3753769b4d11d5d96e6fcac4e95))
