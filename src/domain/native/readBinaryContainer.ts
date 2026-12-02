@@ -28,10 +28,12 @@ import type { ByteSource } from "../byteSource.js";
 export const readBinaryContainer = (
   bytes: Buffer,
   operation: string,
+  /** `max_structure_bytes` for the ELF directory and Mach-O load commands. */
+  structureBytes?: number,
 ): BinaryContainer =>
   hasElfMagic(bytes)
-    ? readElfImage(bytes, operation)
-    : readNonElfContainer(bytes);
+    ? readElfImage(bytes, operation, { structureBytes })
+    : readNonElfContainer(bytes, structureBytes);
 
 /** Read the same facts, allowing the operation to pause during ELF name decoding. */
 export const readBinaryContainerCooperative = async (
@@ -108,7 +110,10 @@ const unrecognizedNativeImage = (): BinaryFormatFailure =>
     "Only ELF, PE, and thin Mach-O native images are supported",
   );
 
-const readNonElfContainer = (bytes: Buffer): BinaryContainer => {
+const readNonElfContainer = (
+  bytes: Buffer,
+  structureBytes?: number,
+): BinaryContainer => {
   if (bytes.subarray(0, 2).equals(Buffer.from("MZ"))) return readPeImage(bytes);
   if (bytes.length >= 4) {
     const fatPrefix = readFatHeaderPrefix(bytes);
@@ -137,7 +142,7 @@ const readNonElfContainer = (bytes: Buffer): BinaryContainer => {
         );
     }
     if (readMachoHeaderPrefixFacts(bytes).format !== null)
-      return readMachoImage(bytes);
+      return readMachoImage(bytes, structureBytes);
   }
   throw unrecognizedNativeImage();
 };

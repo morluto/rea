@@ -245,6 +245,10 @@ explicit path or endpoint and do not need it.
   - ELF, PE and Mach-O hardening: `inspect_binary_hardening`; use
     `inspect_signature` for Mach-O hardened runtime
     ([hardening guide](https://github.com/morluto/rea/blob/main/docs/binary-hardening.md)).
+  - Compilers, target attributes and library versions, before building a
+    matching reference library: `inspect_native_build_provenance`; library rows
+    are derived and a missing string is not absence
+    ([provenance guide](https://github.com/morluto/rea/blob/main/docs/guides/native/native-build-provenance.md)).
   - ELF declarations: `inspect_elf_notes`, `inspect_elf_debug_link` (pass
     `candidate_path` only for a debug file you already selected),
     `inspect_elf_dependencies` and `inspect_elf_unwind_ranges`. Relocatable

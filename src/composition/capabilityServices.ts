@@ -88,6 +88,7 @@ import { createPeUnwindRangesService } from "./binaryDiagnostics/peUnwindRanges.
 import { createMachoFunctionStartsService } from "./binaryDiagnostics/machoFunctionStarts.js";
 import { createPeOverlayService } from "./binaryDiagnostics/peOverlay.js";
 import { createBinaryHardeningService } from "./binaryDiagnostics/binaryHardening.js";
+import { createNativeBuildProvenanceService } from "./binaryDiagnostics/nativeBuildProvenance.js";
 import { createPeCertificatesService } from "./binaryDiagnostics/peCertificates.js";
 import { createPeImportsService } from "./binaryDiagnostics/peImports.js";
 import { createNativeExportsService } from "./binaryDiagnostics/nativeExports.js";
@@ -432,6 +433,7 @@ const modules = {
   peUnwindRanges: service(() => createPeUnwindRangesService()),
   machoFunctionStarts: service(() => createMachoFunctionStartsService()),
   binaryHardening: service(() => createBinaryHardeningService()),
+  nativeBuildProvenance: service(() => createNativeBuildProvenanceService()),
   peCertificates: service(() => createPeCertificatesService()),
   peImports: service(() => createPeImportsService()),
   windowsShortcut: service(() => createWindowsShortcutService()),

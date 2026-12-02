@@ -131,6 +131,9 @@ export const PROVIDER_CAPABILITY_CONFORMANCE: Readonly<
     cases: ["tests/acceptance/mavenGradleMetadataCli.test.ts"],
   },
   modelArtifact: { cases: ["tests/acceptance/modelArtifactCli.test.ts"] },
+  nativeBuildProvenance: {
+    cases: ["tests/acceptance/nativeBuildProvenanceCli.test.ts"],
+  },
   nativeExports: {
     cases: [
       "tests/acceptance/applications/nativeExportsDynamicSegment.test.ts",

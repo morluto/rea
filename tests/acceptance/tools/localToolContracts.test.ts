@@ -274,6 +274,7 @@ const pathRequests: readonly [string, Record<string, unknown>][] = [
   ["inspect_pe_overlay", { path: nul }],
   ["audit_release_exposure", { path: nul }],
   ["inspect_binary_hardening", { path: nul }],
+  ["inspect_native_build_provenance", { path: nul }],
   ["inspect_python_pyc", { path: nul }],
   ["inspect_deb_package", { path: nul }],
   ["inspect_nuget_nupkg", { path: nul }],

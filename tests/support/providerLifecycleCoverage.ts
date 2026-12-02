@@ -1531,6 +1531,20 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
       ),
     ),
   ),
+  "rea-native-build-provenance": inProcess(
+    covered(
+      test(
+        "tests/acceptance/nativeBuildProvenanceCli.test.ts",
+        "reads ELF and PE build provenance through the CLI and MCP",
+      ),
+    ),
+    covered(
+      test(
+        "tests/boundary/filesystem/nativeBuildProvenance.test.ts",
+        "returns typed resource and cancellation failures and leaves bytes unchanged",
+      ),
+    ),
+  ),
   "rea-native-exports": inProcess(
     covered(
       test(

@@ -1,0 +1,134 @@
+import { assertArtifactReadActive } from "../../resources/index.js";
+import { binaryMetadataArchitecture } from "../../domain/binaryMetadataArchitecture.js";
+import {
+  NATIVE_BUILD_PROVENANCE_LIMITATIONS,
+  NATIVE_BUILD_PROVENANCE_SOURCES,
+  type NativeBuildProvenance,
+  type NativeBuildProvenanceSource,
+} from "../../domain/native/nativeBuildProvenance.js";
+import { readBinaryContainer } from "../../domain/native/readBinaryContainer.js";
+import { readArmAttributes, readElfComment } from "./ElfBuildProvenance.js";
+import { readMachoBuildVersion } from "./MachoBuildProvenance.js";
+import { readPeProvenance } from "./PeBuildProvenance.js";
+import {
+  latin1Bytes,
+  ProvenanceFindingSink,
+  provenanceStatus,
+  type FileRange,
+  type ProvenanceStatus,
+} from "./ProvenanceFindingSink.js";
+import { VERSION_STRING_CATALOG } from "./VersionStringCatalog.js";
+
+const OPERATION = "inspect_native_build_provenance";
+const DEFAULT_PAGE = 512;
+
+const inside = (offset: number, ranges: readonly FileRange[]): boolean =>
+  ranges.some(([start, end]) => offset >= start && offset < end);
+
+/**
+ * Scan the whole file for the fixed version-string catalog. Ranges already
+ * reported by a structured source (ELF .comment) are skipped.
+ */
+const readVersionStrings = (
+  bytes: Buffer,
+  covered: readonly FileRange[],
+  sink: ProvenanceFindingSink,
+  signal?: AbortSignal,
+): ProvenanceStatus => {
+  const text = bytes.toString("latin1");
+  for (const entry of VERSION_STRING_CATALOG) {
+    assertArtifactReadActive(signal);
+    const pattern = new RegExp(entry.pattern.source, entry.pattern.flags);
+    for (
+      let match = pattern.exec(text);
+      match !== null;
+      match = pattern.exec(text)
+    ) {
+      if (inside(match.index, covered)) continue;
+      sink.add({
+        kind: entry.kind,
+        source: "version_strings",
+        name: entry.name(match),
+        version: entry.version(match),
+        value: match[0],
+        meaning: null,
+        confidence: entry.kind === "library" ? "derived" : "observed",
+        basis: entry.basis,
+        location: { offset: match.index, bytes: latin1Bytes(match[0]) },
+      });
+    }
+  }
+  return provenanceStatus("version_strings", "read");
+};
+
+const knownArchitecture = (
+  architecture: string,
+): NativeBuildProvenance["architecture"] => {
+  const family = binaryMetadataArchitecture(architecture);
+  return family === undefined || family === "6502" || family === "m68k"
+    ? null
+    : family;
+};
+
+export interface NativeBuildProvenanceReadOptions {
+  readonly signal?: AbortSignal | undefined;
+  /** `max_structure_bytes` for the ELF directory and Mach-O load commands. */
+  readonly structureBytes?: number | undefined;
+  /** Zero-based index of the first returned finding (default 0). */
+  readonly offset?: number | undefined;
+  /** Findings returned in this page (default 512). */
+  readonly limit?: number | undefined;
+}
+
+/** Read every provenance source of one ELF, PE, or thin Mach-O image. */
+export const readNativeBuildProvenance = (
+  bytes: Buffer,
+  artifact: NativeBuildProvenance["artifact"],
+  {
+    signal,
+    structureBytes,
+    offset = 0,
+    limit = DEFAULT_PAGE,
+  }: NativeBuildProvenanceReadOptions = {},
+): NativeBuildProvenance => {
+  assertArtifactReadActive(signal);
+  // The shared container parser owns format identity: malformed headers fail
+  // the report; universal Mach-O and other containers are typed unsupported.
+  const container = readBinaryContainer(bytes, OPERATION, structureBytes);
+  const sink = new ProvenanceFindingSink();
+  const covered: FileRange[] = [];
+  const statuses = new Map<NativeBuildProvenanceSource, ProvenanceStatus>();
+  const set = (entry: ProvenanceStatus) => statuses.set(entry.source, entry);
+  if (container.format === "elf") {
+    set(readElfComment(bytes, container, sink, covered));
+    set(readArmAttributes(bytes, container, sink));
+  }
+  if (container.format === "pe") {
+    const pe = readPeProvenance(bytes, sink);
+    set(pe.linker);
+    set(pe.rich);
+  }
+  if (container.format === "macho") set(readMachoBuildVersion(bytes, sink));
+  assertArtifactReadActive(signal);
+  set(readVersionStrings(bytes, covered, sink, signal));
+  const page = sink.rows.slice(offset, offset + limit);
+  return {
+    artifact,
+    format: container.format === "macho" ? "mach-o" : container.format,
+    architecture: knownArchitecture(container.architecture),
+    sources: NATIVE_BUILD_PROVENANCE_SOURCES.map(
+      (source) =>
+        statuses.get(source) ?? provenanceStatus(source, "not_applicable"),
+    ),
+    findings: page,
+    coverage: {
+      status: sink.omitted === 0 ? "complete" : "partial",
+      total_findings: sink.rows.length,
+      returned_findings: page.length,
+      offset,
+      limit,
+    },
+    omitted_findings: sink.omitted,
+    limitations: [...NATIVE_BUILD_PROVENANCE_LIMITATIONS],
+  };
+};

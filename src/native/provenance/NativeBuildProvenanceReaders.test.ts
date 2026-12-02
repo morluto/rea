@@ -1,0 +1,346 @@
+import { describe, expect, it } from "vitest";
+import {
+  MAX_NATIVE_BUILD_PROVENANCE_FINDINGS,
+  nativeBuildProvenanceSchema,
+  type NativeBuildProvenance,
+} from "../../domain/native/nativeBuildProvenance.js";
+import { BinaryFormatFailure } from "../../domain/binaryContainer.js";
+import {
+  armAttributesSection,
+  elfProvenanceFixture,
+  machoProvenanceFixture,
+  peProvenanceFixture,
+} from "./NativeBuildProvenance.fixture.js";
+import { classifyToolchainIdent } from "./ElfBuildProvenance.js";
+import { readNativeBuildProvenance } from "./NativeBuildProvenanceReaders.js";
+
+const read = (bytes: Buffer): NativeBuildProvenance =>
+  nativeBuildProvenanceSchema.parse(
+    readNativeBuildProvenance(bytes, {
+      path: "/artifacts/image",
+      sha256: "0".repeat(64),
+      bytes: bytes.length,
+    }),
+  );
+
+const source = (report: NativeBuildProvenance, name: string) =>
+  report.sources.find((entry) => entry.source === name);
+
+const comment = (...strings: string[]) =>
+  Buffer.from(`\0${strings.join("\0")}\0`, "latin1");
+
+const rodata = (...strings: string[]) =>
+  Buffer.from(`${strings.join("\0")}\0`, "latin1");
+
+const image = elfProvenanceFixture([
+  {
+    name: ".comment",
+    type: 1,
+    flags: 0x30,
+    data: comment(
+      "GCC: (Buildroot 2017.08) 4.9.4",
+      "Linker: LLD 17.0.6",
+      "GCC: (Buildroot 2017.08) 4.9.4",
+    ),
+  },
+  {
+    name: ".ARM.attributes",
+    type: 0x70000003,
+    data: armAttributesSection([
+      { tag: 5, text: "Cortex-A9" },
+      { tag: 6, number: 10 },
+      { tag: 7, number: 0x41 },
+      { tag: 9, number: 2 },
+      { tag: 28, number: 1 },
+      { tag: 30, number: 4 },
+      { tag: 32, number: 1, text: "gnu" },
+    ]),
+  },
+  {
+    name: ".rodata",
+    type: 1,
+    flags: 0x2,
+    data: rodata(
+      "inflate 1.2.11 Copyright 1995-2017 Mark Adler ",
+      "deflate 1.2.11 Copyright 1995-2017 Jean-loup Gailly and Mark Adler ",
+      "OpenSSL 1.1.1w  11 Sep 2023",
+      "Qt for Embedded Linux 4.8.5 does not support tool windows",
+      "Qt 5.15.2 (arm-little_endian-ilp32-eabi-hardfloat static release build; by GCC 8.3.0)",
+      "inflate 1.2.11 Copyright 1995-2017 Mark Adler ",
+    ),
+  },
+]);
+
+describe("ELF build provenance", () => {
+  it("reports .comment toolchains, decoded Arm attributes, and catalog libraries", () => {
+    const report = read(image);
+    expect(report.format).toBe("elf");
+    expect(report.architecture).toBe("arm");
+    expect(source(report, "elf_comment")?.status).toBe("read");
+    expect(source(report, "arm_attributes")?.status).toBe("read");
+    expect(source(report, "pe_rich_header")?.status).toBe("not_applicable");
+    const gcc = report.findings.filter(
+      (row) => row.source === "elf_comment" && row.name === "GCC",
+    );
+    expect(gcc).toEqual([
+      expect.objectContaining({
+        kind: "compiler",
+        version: "4.9.4",
+        confidence: "observed",
+        occurrences: 2,
+      }),
+    ]);
+    expect(report.findings).toContainEqual(
+      expect.objectContaining({
+        kind: "linker",
+        name: "LLD",
+        version: "17.0.6",
+      }),
+    );
+    const attribute = (name: string) =>
+      report.findings.find((row) => row.name === name);
+    expect(attribute("Tag_CPU_name")?.value).toBe("Cortex-A9");
+    expect(attribute("Tag_CPU_arch")?.meaning).toBe("Armv7");
+    expect(attribute("Tag_CPU_arch_profile")?.meaning).toBe("Application");
+    expect(attribute("Tag_THUMB_ISA_use")?.meaning).toBe(
+      "32-bit Thumb (Thumb-2)",
+    );
+    expect(attribute("Tag_ABI_VFP_args")?.meaning).toBe(
+      "VFP registers (hard-float)",
+    );
+    expect(attribute("Tag_ABI_optimization_goals")?.meaning).toBe(
+      "aggressive size",
+    );
+    expect(attribute("Tag_compatibility")?.value).toBe("1 gnu");
+    const library = (name: string) =>
+      report.findings.filter(
+        (row) => row.kind === "library" && row.name === name,
+      );
+    expect(
+      library("zlib").map((row) => [row.version, row.occurrences]),
+    ).toEqual([
+      ["1.2.11", 2],
+      ["1.2.11", 1],
+    ]);
+    expect(library("OpenSSL")[0]).toMatchObject({
+      version: "1.1.1w",
+      confidence: "derived",
+    });
+    expect(
+      library("Qt")
+        .map((row) => row.version)
+        .sort(),
+    ).toEqual(["4.8.5", "5.15.2"]);
+  });
+
+  it("cites ranges that hold the reported text", () => {
+    const report = read(image);
+    for (const row of report.findings) {
+      if (row.location === null || row.source === "arm_attributes") continue;
+      const text = image.toString(
+        "latin1",
+        row.location.offset,
+        row.location.offset + row.location.bytes,
+      );
+      expect(text.trim()).toBe(row.value);
+    }
+  });
+
+  it("does not report .comment strings again from the version-string scan", () => {
+    const report = read(image);
+    expect(
+      report.findings.filter(
+        (row) => row.source === "version_strings" && row.kind === "compiler",
+      ),
+    ).toEqual([]);
+  });
+});
+
+describe("ELF build provenance failures and limits", () => {
+  it("keeps .comment findings when the attributes section is malformed", () => {
+    const attributes = armAttributesSection([{ tag: 5, text: "Cortex-A7" }]);
+    attributes.writeUInt32LE(0xffff, 1);
+    const report = read(
+      elfProvenanceFixture([
+        { name: ".comment", type: 1, data: comment("GCC: (GNU) 12.2.0") },
+        { name: ".ARM.attributes", type: 0x70000003, data: attributes },
+      ]),
+    );
+    expect(source(report, "arm_attributes")).toMatchObject({
+      status: "malformed",
+    });
+    expect(report.findings).toContainEqual(
+      expect.objectContaining({ name: "GCC", version: "12.2.0" }),
+    );
+  });
+
+  it("rejects an unknown attribute tag below 32 instead of guessing its width", () => {
+    const report = read(
+      elfProvenanceFixture([
+        {
+          name: ".ARM.attributes",
+          type: 0x70000003,
+          data: armAttributesSection([
+            { tag: 5, text: "Cortex-M4" },
+            { tag: 3, number: 1 },
+          ]),
+        },
+      ]),
+    );
+    expect(source(report, "arm_attributes")?.status).toBe("malformed");
+    expect(report.findings.map((row) => row.value)).toContain("Cortex-M4");
+  });
+
+  it("marks Arm attributes not applicable and .comment absent on other machines", () => {
+    const report = read(
+      elfProvenanceFixture(
+        [{ name: ".rodata", type: 1, data: rodata("libpng version 1.6.37") }],
+        62,
+      ),
+    );
+    expect(report.architecture).toBe("x86_64");
+    expect(source(report, "elf_comment")?.status).toBe("absent");
+    expect(source(report, "arm_attributes")?.status).toBe("not_applicable");
+    expect(report.findings).toEqual([
+      expect.objectContaining({ name: "libpng", version: "1.6.37" }),
+    ]);
+  });
+
+  it("collects distinct findings up to the collection bound and counts the rest", () => {
+    const strings = Array.from(
+      { length: MAX_NATIVE_BUILD_PROVENANCE_FINDINGS + 7 },
+      (_, index) => `libcurl/7.${String(index)}.0`,
+    );
+    const report = read(
+      elfProvenanceFixture([
+        {
+          name: ".rodata",
+          type: 1,
+          data: rodata(...strings, strings[0] ?? ""),
+        },
+      ]),
+    );
+    expect(report.findings).toHaveLength(512);
+    expect(report.coverage).toEqual({
+      status: "partial",
+      total_findings: MAX_NATIVE_BUILD_PROVENANCE_FINDINGS,
+      returned_findings: 512,
+      offset: 0,
+      limit: 512,
+    });
+    expect(report.omitted_findings).toBe(7);
+    expect(report.findings[0]?.occurrences).toBe(2);
+  });
+});
+
+describe("PE build provenance", () => {
+  it("decodes the Rich header and linker version", () => {
+    const report = read(
+      peProvenanceFixture({
+        linker: [14, 38],
+        rich: [
+          { product: 0x0104, build: 33145, count: 11 },
+          { product: 0x0001, build: 0, count: 1380 },
+        ],
+        data: rodata("GCC: (GNU) 10-win32 20210110"),
+      }),
+    );
+    expect(report.format).toBe("pe");
+    expect(report.architecture).toBe("x86");
+    expect(source(report, "pe_rich_header")?.status).toBe("read");
+    expect(
+      report.findings
+        .filter((row) => row.kind === "toolchain_record")
+        .map((row) => row.value),
+    ).toEqual([
+      "product_id=0x0104 build=33145 count=11",
+      "product_id=0x0001 build=0 count=1380",
+    ]);
+    expect(report.findings).toContainEqual(
+      expect.objectContaining({ kind: "linker", version: "14.38" }),
+    );
+    expect(report.findings).toContainEqual(
+      expect.objectContaining({
+        kind: "compiler",
+        source: "version_strings",
+        name: "GCC",
+        version: "10",
+      }),
+    );
+  });
+
+  it("reports an absent Rich header", () => {
+    const report = read(peProvenanceFixture({}));
+    expect(source(report, "pe_rich_header")?.status).toBe("absent");
+    expect(source(report, "pe_linker_version")?.status).toBe("read");
+  });
+});
+
+describe("Mach-O build provenance", () => {
+  it("decodes LC_BUILD_VERSION platform, versions, and tools", () => {
+    const report = read(
+      machoProvenanceFixture({
+        platform: 1,
+        minos: 0x000d0000,
+        sdk: 0x000e0200,
+        tools: [{ tool: 3, version: 0x04640100 }],
+      }),
+    );
+    expect(report.format).toBe("mach-o");
+    expect(report.architecture).toBe("arm64");
+    expect(source(report, "macho_build_version")?.status).toBe("read");
+    const values = Object.fromEntries(
+      report.findings.map((row) => [row.name, row.value]),
+    );
+    expect(values).toMatchObject({
+      platform: "1",
+      minos: "13.0.0",
+      sdk: "14.2.0",
+      ld: "ld 1124.1.0",
+    });
+  });
+
+  it("reports a tool list that overruns its command as malformed", () => {
+    const report = read(
+      machoProvenanceFixture({
+        platform: 1,
+        minos: 0,
+        sdk: 0,
+        tools: [],
+        declaredTools: 4,
+      }),
+    );
+    expect(source(report, "macho_build_version")?.status).toBe("malformed");
+  });
+});
+
+it("rejects data that is not an ELF, PE, or thin Mach-O image", () => {
+  expect(() =>
+    readNativeBuildProvenance(Buffer.from("not a binary image at all"), {
+      path: "/artifacts/text",
+      sha256: "0".repeat(64),
+      bytes: 25,
+    }),
+  ).toThrow(BinaryFormatFailure);
+});
+
+it("classifies toolchain identification strings", () => {
+  expect(
+    classifyToolchainIdent("Ubuntu clang version 14.0.0-1ubuntu1"),
+  ).toEqual({
+    kind: "compiler",
+    name: "Clang",
+    version: "14.0.0-1ubuntu1",
+  });
+  expect(
+    classifyToolchainIdent("rustc version 1.70.0 (90c541806 2023-05-31)"),
+  ).toEqual({
+    kind: "compiler",
+    name: "rustc",
+    version: "1.70.0",
+  });
+  expect(classifyToolchainIdent("Intel(R) C++ Compiler")).toMatchObject({
+    name: "unclassified toolchain ident",
+    version: null,
+  });
+});
