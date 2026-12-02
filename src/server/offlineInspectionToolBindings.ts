@@ -68,7 +68,7 @@ export const OFFLINE_INSPECTION_TOOL_BINDINGS = {
   peResources: ((service) => ({
     inspect_pe_resources: {
       admission: "application",
-      run: (input, options) => service.inspect(input, options),
+      summary: (input, options) => service.inspect(input, options),
     },
   })) satisfies Bind<PeResourcesService>,
   labviewArtifact: ((service) => ({
@@ -176,7 +176,7 @@ export const OFFLINE_INSPECTION_TOOL_BINDINGS = {
   peImports: ((service) => ({
     inspect_pe_imports: {
       admission: "sdk",
-      run: (input, options) => service.inspect(input, options),
+      summary: (input, options) => service.inspect(input, options),
     },
   })) satisfies Bind<PeImportsService>,
   windowsShortcut: ((service) => ({

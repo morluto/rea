@@ -6,11 +6,10 @@ import {
   integrityContradictionSchema,
   type ArtifactExtractionResult,
 } from "../artifactGraph.js";
-import { boundedList } from "../boundedList.js";
+import { boundedList, byteBoundedList } from "../boundedList.js";
 import { prefixedDigestSchema } from "../digests.js";
 import { evidenceSubjectTarget } from "../evidence.js";
 import type { JsonValue } from "../jsonValue.js";
-import { jsonValueByteLength } from "../jsonValueByteLength.js";
 import { ok } from "../result.js";
 import {
   PLACEHOLDER_COVERAGE,
@@ -150,16 +149,7 @@ const readExtraction = createAnalysisViewResultReader(
 /** A leading sample bounded by count and bytes; an oversized row ends it. */
 const sample = <Item>(items: readonly Item[]) => {
   const listed = boundedList(items, SUMMARY_SAMPLE);
-  const kept: Item[] = [];
-  let bytes = 0;
-  for (const item of listed.items) {
-    bytes += jsonValueByteLength(
-      item as unknown as JsonValue,
-      SUMMARY_SAMPLE_BYTES - bytes,
-    );
-    if (bytes > SUMMARY_SAMPLE_BYTES) break;
-    kept.push(item);
-  }
+  const kept = byteBoundedList(listed.items, SUMMARY_SAMPLE_BYTES).items;
   return { items: kept, omitted: items.length - kept.length };
 };
 
