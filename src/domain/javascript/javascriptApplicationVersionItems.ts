@@ -1,3 +1,4 @@
+import { countValues } from "../valueCounts.js";
 import { appendToMapList } from "../appendToMapList.js";
 import { absenceClaimable, canonicalJson } from "../comparisonSemantics.js";
 import { digestCanonicalValue } from "../canonicalDigest.js";
@@ -12,9 +13,10 @@ import type { JavaScriptApplicationGraph } from "./javascriptApplicationGraph.js
 import { javaScriptFileOccurrenceSchema } from "./javascriptArtifactFiles.js";
 import { applicationEndpointCorrespondence } from "./javascriptApplicationEndpointCorrespondence.js";
 import type { ApplicationVersionComparisonItem } from "./javascriptApplicationVersionComparisonSchemas.js";
-import type {
-  ApplicationVersionMatchingProjection,
-  ApplicationVersionNodePair,
+import {
+  uniqueStringProperty,
+  type ApplicationVersionMatchingProjection,
+  type ApplicationVersionNodePair,
 } from "./javascriptApplicationVersionKeys.js";
 
 /** All classified entities and their complete ambiguity candidate sets. */
@@ -465,7 +467,7 @@ const contentIdentity = (node: ApplicationNode): string | null => {
   if (node.identity.strategy === "content-digest")
     return `content:${node.identity.sha256}`;
   if (node.kind === "javascript-module")
-    return stringProperty(node, "source_sha256");
+    return uniqueStringProperty(node, "source_sha256");
   if (
     node.kind === "source-module" &&
     node.identity.strategy === "source-map-original"
@@ -644,15 +646,10 @@ const unexplainedRelationshipDifference = (
   leftPossible: readonly string[],
   rightPossible: readonly string[],
 ): boolean => {
-  const counts = (values: readonly string[]) => {
-    const result = new Map<string, number>();
-    for (const value of values) result.set(value, (result.get(value) ?? 0) + 1);
-    return result;
-  };
-  const leftCounts = counts(left);
-  const rightCounts = counts(right);
-  const leftCandidateCounts = counts(leftPossible);
-  const rightCandidateCounts = counts(rightPossible);
+  const leftCounts = countValues(left);
+  const rightCounts = countValues(right);
+  const leftCandidateCounts = countValues(leftPossible);
+  const rightCandidateCounts = countValues(rightPossible);
   for (const key of new Set([...leftCounts.keys(), ...rightCounts.keys()])) {
     const difference = (leftCounts.get(key) ?? 0) - (rightCounts.get(key) ?? 0);
     if (
@@ -773,17 +770,6 @@ const itemWithId = <Semantic extends ComparisonItemSemantic>(
   ...semantic,
   item_id: `javc_item_${digestCanonicalValue(semantic, "Application version item")}`,
 });
-
-const stringProperty = (node: ApplicationNode, key: string): string | null => {
-  const values = [
-    ...new Set(
-      node.observations
-        .map(({ properties: values }) => values[key])
-        .filter((value): value is string => typeof value === "string"),
-    ),
-  ];
-  return values.length === 1 ? (values[0] ?? null) : null;
-};
 
 const graphsComplete = (context: ItemContext): boolean =>
   absenceClaimable(context.leftGraph.coverage) &&

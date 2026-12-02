@@ -1,4 +1,4 @@
-import { serializeCanonicalValue } from "./canonicalDigest.js";
+import { canonicalJsonSerializer } from "./canonicalDigest.js";
 import { z } from "zod";
 
 import {
@@ -377,13 +377,12 @@ const subjectContent = (subject: Evidence["subject"]) => ({
   local_path: subject.local_path,
 });
 
-const evidenceContentDigest = (evidence: Evidence): string => {
-  return contentDigest({
-    ...ownedJsonObjectSchema.parse(evidenceContentMetadata(evidence)),
-    normalized_result: evidence.normalized_result,
-    raw_result: evidence.raw_result,
-  });
-};
+const evidenceContentDigest = (evidence: Evidence): string =>
+  snapshotContentDigest(
+    evidence.normalized_result,
+    evidence.raw_result,
+    evidence,
+  );
 
 interface SnapshotExecution {
   readonly result: JsonValue;
@@ -429,12 +428,9 @@ const snapshotExecutionProjection = (
     subject: execution.subject,
   });
 
-const canonicalJsonValidated = (value: unknown): string => {
-  const encoded = serializeCanonicalValue(value);
-  if (encoded === undefined)
-    throw new TypeError("RFC 8785 canonicalization rejected snapshot data");
-  return encoded;
-};
+const canonicalJsonValidated = canonicalJsonSerializer(
+  "RFC 8785 canonicalization rejected snapshot data",
+);
 
 const canonicalJson = (value: unknown): string =>
   canonicalJsonValidated(jsonValueSchema.parse(value));
@@ -1052,15 +1048,6 @@ const matchesWorkflowEvidence = (
 ): boolean =>
   isWorkflowEvidence(evidence, snapshot, entry) &&
   recordKey() === expectedKey();
-
-const evidenceContentMetadata = (evidence: Evidence) => {
-  return {
-    limitations: evidence.limitations,
-    relationship_coverage: evidence.relationship_coverage,
-    locations: evidence.locations,
-    subject: subjectContent(evidence.subject),
-  };
-};
 
 /** Serialize a validated snapshot with byte-stable canonical entry ordering. */
 export const serializeAnalysisSnapshot = (snapshot: AnalysisSnapshot): string =>

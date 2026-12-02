@@ -1097,15 +1097,21 @@ const hydrate = (
           appendPtr(readFixup(payload));
           break;
         case 4:
+        case 5: {
+          const relative = command === 4;
+          const width = relative ? 4 : 8;
+          const appendFixup = relative ? appendRel : appendPtr;
           if (!budget.consumeWork(payload * 4))
             parserBudgetExhausted(budget, "work");
           if (
             payload > Math.floor((first.length - cursor) / 4) ||
-            payload > Math.floor((outputLimit - outputLength) / 4)
+            payload > Math.floor((outputLimit - outputLength) / width)
           )
             throw new NativeAotAdmissionError({
               code: "hydration_failed",
-              detail: "inline_relative_fixups_leave",
+              detail: relative
+                ? "inline_relative_fixups_leave"
+                : "inline_pointer_fixups_leave",
             });
           for (let i = 0; i < payload; i++) {
             const target = readRelativePointer(
@@ -1116,38 +1122,15 @@ const hydrate = (
             if (target === null)
               throw new NativeAotAdmissionError({
                 code: "hydration_failed",
-                detail: "invalid_inline_relative_pointer",
+                detail: relative
+                  ? "invalid_inline_relative_pointer"
+                  : "invalid_inline_pointer",
               });
             cursor += 4;
-            appendRel(target);
+            appendFixup(target);
           }
           break;
-        case 5:
-          if (!budget.consumeWork(payload * 4))
-            parserBudgetExhausted(budget, "work");
-          if (
-            payload > Math.floor((first.length - cursor) / 4) ||
-            payload > Math.floor((outputLimit - outputLength) / 8)
-          )
-            throw new NativeAotAdmissionError({
-              code: "hydration_failed",
-              detail: "inline_pointer_fixups_leave",
-            });
-          for (let i = 0; i < payload; i++) {
-            const target = readRelativePointer(
-              image,
-              dehydrated.start + BigInt(cursor),
-              budget,
-            );
-            if (target === null)
-              throw new NativeAotAdmissionError({
-                code: "hydration_failed",
-                detail: "invalid_inline_pointer",
-              });
-            cursor += 4;
-            appendPtr(target);
-          }
-          break;
+        }
         default:
           throw new NativeAotAdmissionError({
             code: "hydration_failed",

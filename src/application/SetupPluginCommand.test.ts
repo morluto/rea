@@ -326,7 +326,9 @@ it.each([false, true])(
     );
     expect(result.interruptedSignal).toBe(interrupt ? "SIGINT" : undefined);
     expect(resources.hasPending).toBe(true);
-    await expect(resources.close()).rejects.toThrow();
+    await expect(resources.close()).rejects.toThrow(
+      /cleanup remains incomplete/u,
+    );
     expect(attempts).toBe(2);
     allowCleanup = true;
     await resources.close();

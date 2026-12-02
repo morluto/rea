@@ -49,27 +49,45 @@ describe("guest file encoding", () => {
 });
 
 describe("guest data-object metadata", () => {
-  it.each([null, 42, { path: 42 }])(
-    "refuses malformed known-namespace facts: %j",
-    async (metadata) => {
-      await expect(
-        readHomeFiles(
-          async () => ({
-            result: {
-              parts: [
-                {
-                  file: { bytes: "aGVsbG8=" },
-                  metadata: { "urn:agentenv:data-objects/v1": metadata },
-                },
-              ],
-            },
-          }),
-          (text) => text,
-          ["selected.bin"],
-        ),
-      ).rejects.toThrow();
-    },
-  );
+  const namespace = [
+    "result",
+    "parts",
+    0,
+    "metadata",
+    "urn:agentenv:data-objects/v1",
+  ];
+  it.each([
+    [null, namespace],
+    [42, namespace],
+    [{ path: 42 }, [...namespace, "path"]],
+  ])("refuses malformed known-namespace facts: %j", async (metadata, path) => {
+    await expect(
+      readHomeFiles(
+        async () => ({
+          result: {
+            parts: [
+              {
+                file: { bytes: "aGVsbG8=" },
+                metadata: { "urn:agentenv:data-objects/v1": metadata },
+              },
+            ],
+          },
+        }),
+        (text) => text,
+        ["selected.bin"],
+      ),
+    ).rejects.toMatchObject({
+      issues: [
+        {
+          path: [],
+          code: "invalid_union",
+          errors: expect.arrayContaining([
+            [expect.objectContaining({ path, code: "invalid_type" })],
+          ]),
+        },
+      ],
+    });
+  });
 });
 
 describe("guest file answers", () => {

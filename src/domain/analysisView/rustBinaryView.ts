@@ -1,3 +1,4 @@
+import { viewParentIdentity } from "./viewParentIdentity.js";
 import { completeOrUnknownCoverageSchema } from "../coverage.js";
 import { z } from "zod";
 import { requireMetadataReportSubject } from "./metadataReportSubject.js";
@@ -14,19 +15,20 @@ import {
   type AnalysisViewParent,
 } from "./analysisViewParent.js";
 import {
-  assertOwnedView,
+  ownedView,
   type AdmittedView,
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
 import { rustBinaryViewRequestSchema } from "../rust/rustBinaryQuery.js";
 import {
+  boundedViewLimitations,
   boundedViewMessages,
   completeWithinViewCoverage,
-  pageViewCoverage,
+  selectedViewPage,
   unavailableViewCoverage,
 } from "./analysisViewCoverage.js";
 import { invalidAnalysisView } from "./analysisViewErrors.js";
-import { selectIndexedViewRows, selectViewRows } from "./selectViewRows.js";
+import { filterSet, pickFields, selectViewRows } from "./selectViewRows.js";
 
 const count = z.number().int().nonnegative();
 
@@ -142,15 +144,15 @@ const summarize = (
 /** Query owner-normalized facts without reopening a source or walking dependency paths. */
 export const projectRustBinaryView = (
   parent: AnalysisViewParent,
-  view: AdmittedView,
+  admitted: AdmittedView,
 ) => {
-  if (view.kind !== "summary" && view.kind !== "rust")
+  const view = ownedView<
+    SummaryAnalysisView | z.output<typeof rustBinaryViewRequestSchema>
+  >(admitted, "summary", "rust");
+  if (view === undefined)
     return invalidAnalysisView(
       "Rust Evidence supports summary, rust and cyclonedx views.",
     );
-  assertOwnedView<
-    SummaryAnalysisView | z.output<typeof rustBinaryViewRequestSchema>
-  >(view, "summary", "rust");
   const parsed = parseReport(parent);
   if (!parsed.ok) return parsed;
   const report = parsed.value;
@@ -163,9 +165,7 @@ export const projectRustBinaryView = (
   const metadata = report.auditable_metadata;
   const unknowns = rustBinaryUnknowns(report);
   const shared = {
-    parent_evidence_id: parent.evidenceId,
-    parent_operation: "inspect_rust_binary" as const,
-    parent_digest: parent.evidenceId.slice(3),
+    ...viewParentIdentity(parent, "inspect_rust_binary"),
     artifact: { path: report.artifact.path, sha256: report.artifact.sha256 },
     source_coverage: {
       auditable_metadata_available: metadata !== null,
@@ -173,11 +173,7 @@ export const projectRustBinaryView = (
         metadata === null ? ("unknown" as const) : ("complete" as const),
       runtime_dependencies: "unknown" as const,
     },
-    limitations: boundedViewMessages(
-      [...parent.limitations, ...report.limitations],
-      parent.evidenceId,
-      "limitations",
-    ),
+    limitations: boundedViewLimitations(parent, report.limitations),
     unknowns: boundedViewMessages(
       unknowns.values,
       parent.evidenceId,
@@ -203,100 +199,64 @@ export const projectRustBinaryView = (
       page: { collection: view.collection, rows: [] },
       coverage: unavailableViewCoverage(),
     });
-  const indices =
-    view.indices === undefined ? undefined : new Set(view.indices);
-  const fields =
-    view.fields === undefined ? undefined : new Set<string>(view.fields);
+  const rustPage = <Collection extends "packages" | "edges", Row>(
+    collection: Collection,
+    selected: { rows: Row[]; total: number },
+  ) => {
+    const { items, coverage } = selectedViewPage(view.offset, selected);
+    return ok({
+      kind: "rust" as const,
+      view,
+      ...shared,
+      rust: summary,
+      page: { collection, rows: items },
+      coverage,
+    });
+  };
+  const indices = filterSet(view.indices);
+  const fields = filterSet<string>(view.fields);
   if (view.collection === "packages") {
-    const names = view.names === undefined ? undefined : new Set(view.names);
-    const versions =
-      view.versions === undefined ? undefined : new Set(view.versions);
+    const names = filterSet(view.names);
+    const versions = filterSet(view.versions);
     const matchPackage =
       names === undefined && versions === undefined
         ? undefined
         : (row: (typeof metadata.packages)[number]) =>
             (names?.has(row.name) ?? true) &&
             (versions?.has(row.version) ?? true);
-    const projectPackage = (
-      row: (typeof metadata.packages)[number],
-      index: number,
-    ) => ({
-      index,
-      ...((fields?.has("name") ?? true) && { name: row.name }),
-      ...((fields?.has("version") ?? true) && { version: row.version }),
-      ...((fields?.has("source") ?? true) && { source: row.source }),
-      ...((fields?.has("kind") ?? true) && { kind: row.kind }),
-      ...((fields?.has("root") ?? true) && { root: row.root }),
-      ...(fields?.has("dependencies") === true && {
-        dependencies: row.dependencies,
-      }),
-      ...(fields?.has("features") === true && {
-        features: row.features,
-      }),
-    });
-    const selected =
-      indices !== undefined
-        ? selectIndexedViewRows(
-            metadata.packages,
-            indices,
-            view,
-            matchPackage,
-            projectPackage,
-          )
-        : selectViewRows(metadata.packages, view, matchPackage, projectPackage);
-    return ok({
-      kind: "rust" as const,
+    const defaults = ["name", "version", "source", "kind", "root"];
+    const columns =
+      fields === undefined
+        ? defaults
+        : [...defaults, "dependencies", "features"].filter((field) =>
+            fields.has(field),
+          );
+    const selected = selectViewRows(
+      metadata.packages,
       view,
-      ...shared,
-      rust: summary,
-      page: { collection: "packages" as const, rows: selected.rows },
-      coverage: pageViewCoverage(
-        view.offset,
-        selected.rows.length,
-        selected.total,
-      ),
-    });
+      matchPackage,
+      (row, index) => ({ index, ...pickFields(row, columns) }),
+      indices,
+    );
+    return rustPage("packages", selected);
   }
-  const from =
-    view.from_indices === undefined ? undefined : new Set(view.from_indices);
-  const to =
-    view.to_indices === undefined ? undefined : new Set(view.to_indices);
+  const from = filterSet(view.from_indices);
+  const to = filterSet(view.to_indices);
   const matchEdge =
     from === undefined && to === undefined
       ? undefined
       : (row: (typeof metadata.dependency_edges)[number]) =>
           (from?.has(row.from_index) ?? true) &&
           (to?.has(row.to_index) ?? true);
-  const projectEdge = (
-    row: (typeof metadata.dependency_edges)[number],
-    index: number,
-  ) => ({
-    index,
-    ...((fields?.has("from_index") ?? true) && {
-      from_index: row.from_index,
-    }),
-    ...((fields?.has("to_index") ?? true) && { to_index: row.to_index }),
-  });
-  const selected =
-    indices !== undefined
-      ? selectIndexedViewRows(
-          metadata.dependency_edges,
-          indices,
-          view,
-          matchEdge,
-          projectEdge,
-        )
-      : selectViewRows(metadata.dependency_edges, view, matchEdge, projectEdge);
-  return ok({
-    kind: "rust" as const,
+  const columns = ["from_index", "to_index"].filter(
+    (field) => fields?.has(field) ?? true,
+  );
+  const selected = selectViewRows(
+    metadata.dependency_edges,
     view,
-    ...shared,
-    rust: summary,
-    page: { collection: "edges" as const, rows: selected.rows },
-    coverage: pageViewCoverage(
-      view.offset,
-      selected.rows.length,
-      selected.total,
-    ),
-  });
+    matchEdge,
+    (row, index) => ({ index, ...pickFields(row, columns) }),
+    indices,
+  );
+  return rustPage("edges", selected);
 };

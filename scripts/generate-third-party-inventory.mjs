@@ -3,12 +3,9 @@ import { readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { ensureGeneratedFile } from "./lib/generated-file.mjs";
+import { checkOnly, ensureGeneratedFile } from "./lib/generated-file.mjs";
 
-const arguments_ = new Set(process.argv.slice(2));
-for (const argument of arguments_)
-  if (argument !== "--check")
-    throw new Error(`Unknown inventory option: ${argument}`);
+const check = checkOnly("inventory");
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const lock = JSON.parse(
   await readFile(join(root, "package-lock.json"), "utf8"),
@@ -56,11 +53,11 @@ const source = [
 await ensureGeneratedFile({
   path: join(root, "licenses/npm-dependencies.txt"),
   source,
-  check: arguments_.has("--check"),
+  check,
   generateCommand: "npm run licenses:generate",
 });
 
-if (arguments_.has("--check")) {
+if (check) {
   const notices = await readFile(
     join(root, "licenses/npm-runtime-notices.txt"),
     "utf8",
