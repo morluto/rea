@@ -410,6 +410,7 @@
 * **maven:** share dependency list projection ([#15930](https://github.com/morluto/rea/issues/15930)) ([fc0d417](https://github.com/morluto/rea/commit/fc0d41797db091c4e662e43ffbccc9eea09ea9c9))
 * **maven:** share POM list row selection ([#15870](https://github.com/morluto/rea/issues/15870)) ([0058744](https://github.com/morluto/rea/commit/0058744131d12b533abee95703f4b92b5123a408))
 * **mbn:** share ELF hash segment selection ([#15569](https://github.com/morluto/rea/issues/15569)) ([4b83645](https://github.com/morluto/rea/commit/4b8364581bc25ee82e122d5ff3bf37b55efa22ff))
+* **mcp:** share catalog recorder client setup ([#16098](https://github.com/morluto/rea/issues/16098)) ([fc9433d](https://github.com/morluto/rea/commit/fc9433d6f9a76c4945bf65ee65dc91d9a4cdb78d))
 * **mcp:** share client configuration presence checks ([#15708](https://github.com/morluto/rea/issues/15708)) ([98c7ee5](https://github.com/morluto/rea/commit/98c7ee53a0d4f8dc8d6bed40dae3571f974aaf3a))
 * **media:** simplify RIFF XMA2 framing state ([#15961](https://github.com/morluto/rea/issues/15961)) ([96beae7](https://github.com/morluto/rea/commit/96beae708e762769a6848e9966399ee44c4b6cec))
 * **model:** share Safetensors digit consumption ([#15811](https://github.com/morluto/rea/issues/15811)) ([80eb15f](https://github.com/morluto/rea/commit/80eb15f70b5499ccd56d4abdd916c63df2472312))
