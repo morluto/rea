@@ -31,11 +31,7 @@ export const projectSemanticResources = (
         source: callSite,
         target: resource,
         relation: "acquires",
-        ...builtinSemanticRelation(
-          context.file,
-          operation,
-          operation.resolution === "complete" ? "resolved" : "candidate",
-        ),
+        ...builtinSemanticRelation(context.file, operation),
       });
       if (operation.resolution === "partial")
         addSemanticGraphUnknown(context.state, {
@@ -84,11 +80,7 @@ const projectRelease = (
       source: callSite,
       target: resource,
       relation: "releases",
-      ...builtinSemanticRelation(
-        context.file,
-        operation,
-        operation.resolution === "complete" ? "resolved" : "candidate",
-      ),
+      ...builtinSemanticRelation(context.file, operation),
     });
   if (operation.resolution === "complete") return;
   addSemanticGraphUnknown(context.state, {
