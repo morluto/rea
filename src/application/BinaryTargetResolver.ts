@@ -1,3 +1,4 @@
+import { ANDROID_SUPER_RECOGNITION_BYTES } from "../domain/firmware/androidSuperImage.js";
 import { probeUefiFlashImage } from "../uefi/UefiFormatProbe.js";
 import { BINARY_TARGET_FORMAT_KINDS } from "../domain/targetFormats.js";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
@@ -82,10 +83,12 @@ import {
   MAX_XML_PLIST_PROBE_BYTES,
 } from "../domain/apple/appleArchiveFormat.js";
 import { hasDiskImageSignature } from "../domain/apple/diskImageFormat.js";
+import { KubernetesAuditEventProbe } from "../domain/linux/kubernetesAuditEventProbe.js";
 import {
   ARTIFACT_RECOGNITION_TAIL_BYTES,
   recognizeArtifactFormat,
 } from "../domain/artifactFormatRecognition.js";
+import { gzipTarExtraFieldProbeBytes } from "../domain/tarFormat.js";
 import {
   ISO9660_DESCRIPTOR_OFFSET,
   ISO9660_SIGNATURE_BYTES,
@@ -566,6 +569,10 @@ const readOpenedBinaryTarget = async (
       new BinaryTargetError(path, reason, {
         constraint: "file_format_rejected",
         ...(diagnostics === undefined ? {} : { diagnostics }),
+        // inspect_artifact shares this detection, so only the explicit
+        // raw-binary load admits a file whose header no route recognizes.
+        remediationAction:
+          'Select a supported, well-formed target. To analyze a headerless firmware or memory image, open it with format "raw-binary", architecture and entry_point.',
       }),
     );
   }
@@ -749,7 +756,9 @@ const detectArtifactFormat = async (
   throwIfTargetResolutionCancelled(signal);
   const lower = path.toLowerCase();
   // Fill the prefix so a short host read cannot hide a signature.
-  const magic = Buffer.from(await readHandleRange(handle, 0, 4096, signal));
+  const magic = Buffer.from(
+    await readHandleRange(handle, 0, ANDROID_SUPER_RECOGNITION_BYTES, signal),
+  );
   try {
     await assertStableRegularFileIdentity(handle, sourcePath, initial, {
       symlinks: "reject",
@@ -782,18 +791,31 @@ const detectArtifactFormat = async (
     initial.size,
     () => throwIfTargetResolutionCancelled(signal),
   );
+  const gzipProbeBytes = Math.min(
+    initial.size,
+    gzipTarExtraFieldProbeBytes(magic),
+  );
+  const recognitionPrefix =
+    gzipProbeBytes > magic.length
+      ? Buffer.concat([
+          magic,
+          await readCachedRange(magic.length, gzipProbeBytes - magic.length),
+        ])
+      : magic;
   // The shared recognizer table decides; this route reads the tail or
   // locates an ESP flash layout only when a recognizer asks for it, and
   // refuses a file whose header names a format it cannot open.
   let tail: Uint8Array | undefined;
   let espFlashLayout: boolean | undefined;
   let iso9660Descriptor: Uint8Array | undefined;
+  let kubernetesAuditEvent: boolean | undefined;
   const recognitionInput = () => ({
-    prefix: magic,
+    prefix: recognitionPrefix,
     fileSize: initial.size,
     tail,
     espFlashLayout,
     iso9660Descriptor,
+    kubernetesAuditEvent,
   });
   let recognition = recognizeArtifactFormat(recognitionInput());
   while (recognition !== undefined) {
@@ -815,7 +837,25 @@ const detectArtifactFormat = async (
         ISO9660_SIGNATURE_BYTES,
         signal,
       );
-    else if (recognition.format !== "esp-flash-image") {
+    else if (recognition.format === "kubernetes-audit-log") {
+      const probe = new KubernetesAuditEventProbe();
+      probe.write(recognitionPrefix);
+      let offset = recognitionPrefix.length;
+      while (offset < Math.min(initial.size, probe.limit)) {
+        const chunk = await readCachedRange(
+          offset,
+          Math.min(64 * 1024, initial.size - offset, probe.limit - offset),
+        );
+        if (chunk.length === 0) break;
+        probe.write(chunk);
+        offset += chunk.length;
+      }
+      await assertStableRegularFileIdentity(handle, sourcePath, initial, {
+        symlinks: "reject",
+        ...(signal === undefined ? {} : { signal }),
+      });
+      kubernetesAuditEvent = probe.finish(initial.size) ?? false;
+    } else if (recognition.format !== "esp-flash-image") {
       const length = Math.min(initial.size, ARTIFACT_RECOGNITION_TAIL_BYTES);
       tail = await readCachedRange(initial.size - length, length);
     } else

@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { declaredTokenPattern } from "../domain/schemaConstraints.js";
+import { declaredCheckedPattern } from "../domain/schemaConstraints.js";
 import { decimalTokenPattern } from "./decimalTokenPattern.js";
 
 /** Decimal integer argv text. Leading zeros stay decimal; `0x` and exponent spellings do not. */
@@ -14,7 +14,7 @@ type DecimalWrapper =
     };
 
 const decimalToken = (domain: z.ZodNumber) =>
-  declaredTokenPattern(
+  declaredCheckedPattern(
     z.string().regex(DECIMAL_INTEGER_TOKEN, "Expected a decimal integer"),
     new RegExp(decimalTokenPattern(domain), "u"),
   )

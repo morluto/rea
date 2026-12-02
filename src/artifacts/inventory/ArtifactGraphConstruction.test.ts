@@ -18,7 +18,10 @@ import { ArtifactReaderFailure } from "../../resources/ArtifactReader.js";
 import { translateArtifactFailure } from "../../resources/index.js";
 import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
 import { artifactIdForContent } from "../../domain/artifactIdentity.js";
-import { pe } from "../../domain/binaryTarget.fixture.js";
+import {
+  dosMzWithHeaderPadding,
+  pe,
+} from "../../domain/binaryTarget.fixture.js";
 import { parseExecutableHeader } from "../../domain/binaryTarget.js";
 import {
   minimalElfImage,
@@ -87,14 +90,7 @@ it("retains a PE record whose optional header crosses the retained prefix", () =
 });
 
 it("classifies original DOS header padding as an executable", () => {
-  const bytes = Buffer.alloc(128);
-  bytes.write("MZ", 0, "ascii");
-  bytes.writeUInt16LE(128, 2);
-  bytes.writeUInt16LE(1, 4);
-  bytes.writeUInt16LE(2, 6);
-  bytes.writeUInt16LE(4, 8);
-  bytes.writeUInt16LE(28, 24);
-  bytes.write("ABCD", 60, "ascii");
+  const bytes = dosMzWithHeaderPadding();
   expect(classifyArtifactBytesAtPath("legacy.exe", bytes)).toEqual({
     kind: "executable",
     format: "dos-mz",
@@ -840,5 +836,25 @@ it("preserves path-selected inventory roles for XML content", () => {
   expect(classifyArtifactBytesAtPath("state.asar", xml)).toEqual({
     kind: "resource",
     format: "file",
+  });
+});
+
+it("keeps an auditd log a resource rather than an executable", () => {
+  const bytes = Buffer.from(
+    "type=SYSCALL msg=audit(1700000000.123:1000): success=yes\n",
+  );
+  const probe = createArtifactClassificationProbe();
+  probe.write(bytes);
+  expect(
+    classifyArtifactContent(
+      "/var/log/audit/audit.log",
+      probe.finish(bytes.length),
+      bytes.length,
+    ),
+  ).toEqual({
+    kind: "resource",
+    format: "auditd-log",
+    contentFormat: "auditd-log",
+    contentArchitecture: null,
   });
 });

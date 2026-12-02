@@ -18,7 +18,9 @@ import {
 /**
  * ISO 9660 (ECMA-119) directory records and the bounds shared with the
  * volume descriptor parser. Both-endian fields are decoded from both halves
- * and must agree. Rock Ridge (SUSP) system-use fields are not decoded.
+ * and must agree, except a directory record's data length, whose
+ * little-endian half is used and whose disagreeing big-endian copy is kept.
+ * Rock Ridge (SUSP) system-use fields are not decoded.
  */
 export const ISO9660_FORMAT = "iso9660";
 export const ISO9660_SECTOR_BYTES = 2048;
@@ -109,7 +111,15 @@ export interface Iso9660DirectoryRecord {
   readonly offset: number;
   readonly extendedAttributeLength: number;
   readonly extentLocation: number;
+  /** The little-endian half of the both-endian data length. */
   readonly dataLength: number;
+  /**
+   * The big-endian copy of the data length when it disagrees with
+   * `dataLength`, otherwise null. Linux isofs, libarchive and pycdlib read
+   * only the little-endian half, because mastering programs have written
+   * images whose big-endian copy is wrong.
+   */
+  readonly dataLengthBigEndian: number | null;
   readonly recordingDate: string | null;
   readonly flags: number;
   readonly fileUnitSize: number;
@@ -159,7 +169,27 @@ export const iso9660LimitFailure = (
     { name: limit.name, maximum, required },
   );
 
-/** Read a both-endian field: a little-endian half, then a big-endian copy. */
+/** A both-endian field: its little-endian half, then its big-endian copy. */
+const bothEndianHalves = (
+  bytes: Buffer,
+  at: number,
+  width: 2 | 4,
+): { readonly value: number; readonly copy: number } => {
+  const little = new BinaryReader(bytes, true, ISO9660_FORMAT);
+  const big = new BinaryReader(bytes, false, ISO9660_FORMAT);
+  return width === 4
+    ? { value: little.u32(at), copy: big.u32(at + width) }
+    : { value: little.u16(at), copy: big.u16(at + width) };
+};
+
+/** The failure for a both-endian field at `offset` whose halves must agree. */
+export const iso9660HalvesDisagree = (
+  offset: number,
+  field: string,
+): ParseFailureError<"malformed"> =>
+  iso9660Malformed(`both-endian ${field} halves disagree`, offset, field);
+
+/** Read a both-endian field whose halves must agree. */
 const readBothEndian = (
   bytes: Buffer,
   at: number,
@@ -167,16 +197,8 @@ const readBothEndian = (
   base: number,
   field: string,
 ): number => {
-  const little = new BinaryReader(bytes, true, ISO9660_FORMAT);
-  const big = new BinaryReader(bytes, false, ISO9660_FORMAT);
-  const value = width === 4 ? little.u32(at) : little.u16(at);
-  const copy = width === 4 ? big.u32(at + width) : big.u16(at + width);
-  if (value !== copy)
-    throw iso9660Malformed(
-      `both-endian ${field} halves disagree`,
-      base + at,
-      field,
-    );
+  const { value, copy } = bothEndianHalves(bytes, at, width);
+  if (value !== copy) throw iso9660HalvesDisagree(base + at, field);
   return value;
 };
 
@@ -194,13 +216,26 @@ export const readBothEndian16 = (
   field: string,
 ): number => readBothEndian(bytes, at, 2, base, field);
 
+/**
+ * Decode one directory record that must end by `limit`.
+ *
+ * `fixedExtent.extent` is the record's bound when the caller has one the
+ * length byte does not describe. `fixedExtent.identifierLength` is the
+ * identifier's length when the caller has established it and the
+ * identifier-length byte names a different stored length. Other callers
+ * leave `fixedExtent` unset, so the record's own bytes stay the bound.
+ */
 export const iso9660DirectoryRecordAt = (
   bytes: Buffer,
   at: number,
   base: number,
   limit: number,
+  fixedExtent?: {
+    readonly extent: number;
+    readonly identifierLength?: number;
+  },
 ): Iso9660DirectoryRecord => {
-  const length = bytes[at] ?? 0;
+  const length = fixedExtent?.extent ?? bytes[at] ?? 0;
   if (length < ISO9660_DIRECTORY_RECORD_HEADER_BYTES + 1)
     throw iso9660Malformed(
       `directory record length ${String(length)} is shorter than its fixed fields`,
@@ -213,8 +248,10 @@ export const iso9660DirectoryRecordAt = (
       base + at,
       "length",
     );
-  const identifierLength = bytes[at + 32] ?? 0;
-  // An even-length identifier is followed by one zero padding byte.
+  const identifierLength = fixedExtent?.identifierLength ?? bytes[at + 32] ?? 0;
+  // An even-length identifier is followed by one padding byte. Its value is
+  // not checked: some discs store a nonzero byte there, and Linux isofs,
+  // libarchive, pycdlib and 7-Zip step over it.
   const padded = identifierLength % 2 === 0;
   const identifierEnd =
     at + ISO9660_DIRECTORY_RECORD_HEADER_BYTES + identifierLength;
@@ -223,12 +260,6 @@ export const iso9660DirectoryRecordAt = (
       `directory record identifier length ${String(identifierLength)} does not fit its record`,
       base + at + 32,
       "identifier_length",
-    );
-  if (padded && bytes[identifierEnd] !== 0)
-    throw iso9660Malformed(
-      "directory record padding byte after an even-length identifier is not zero",
-      base + identifierEnd,
-      "padding_field",
     );
   if (length % 2 !== 0)
     throw iso9660Malformed(
@@ -283,11 +314,14 @@ export const iso9660DirectoryRecordAt = (
       base + at + 1,
       "extended_attribute_length",
     );
+  const dataLength = bothEndianHalves(bytes, at + 10, 4);
   return {
     offset: base + at,
     extendedAttributeLength,
     extentLocation: readBothEndian32(bytes, at + 2, base, "extent_location"),
-    dataLength: readBothEndian32(bytes, at + 10, base, "data_length"),
+    dataLength: dataLength.value,
+    dataLengthBigEndian:
+      dataLength.copy === dataLength.value ? null : dataLength.copy,
     recordingDate: decodeIso9660RecordDate(bytes, at + 18),
     flags,
     fileUnitSize,
@@ -331,6 +365,11 @@ export interface Iso9660DirectoryLinks {
   readonly self: Iso9660DirectoryLink;
   /** The record that admitted the parent directory; the root's parent is the root. */
   readonly parent: Iso9660DirectoryLink;
+  /**
+   * Also accept a `..` record that describes the directory itself. libisofs
+   * (xorriso, mkisofs emulation) writes every Joliet `..` record that way.
+   */
+  readonly parentMayBeSelf?: boolean;
 }
 
 const assertMandatoryLink = (
@@ -339,7 +378,12 @@ const assertMandatoryLink = (
   links: Iso9660DirectoryLinks,
 ): void => {
   const role = index === 0 ? "self (.)" : "parent (..)";
-  const expected = index === 0 ? links.self : links.parent;
+  const expected =
+    index === 0 ||
+    (links.parentMayBeSelf === true &&
+      record.extentLocation === links.self.extentLocation)
+      ? links.self
+      : links.parent;
   if (iso9660DirectoryIsInterleaved(record))
     throw iso9660Malformed(
       `the ${role} record declares interleaving for a contiguous directory`,

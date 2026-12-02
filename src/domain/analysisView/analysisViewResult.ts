@@ -67,6 +67,21 @@ import {
   devicetreeViewRequestSchema,
 } from "./devicetreeView.js";
 import {
+  espNvsPageContextSchema,
+  espNvsViewItemsSchema,
+  espNvsViewRequestSchema,
+} from "./espNvsView.js";
+import {
+  firmwareVectorTableSummarySchema,
+  firmwareVectorTableViewItemsSchema,
+  firmwareVectorTableViewRequestSchema,
+} from "./firmwareVectorTableView.js";
+import {
+  labviewArtifactPageContextSchema,
+  labviewArtifactViewItemsSchema,
+  labviewArtifactViewRequestSchema,
+} from "./labviewArtifactView.js";
+import {
   elfDependenciesSummarySchema,
   elfDependenciesViewItemsSchema,
   elfDependenciesViewRequestSchema,
@@ -143,6 +158,8 @@ import {
   nativeInstructionReferencesRequestSchema,
 } from "./nativeInstructionReferencesView.js";
 import {
+  nativeInventoryAliasViewRequestSchema,
+  nativeInventoryAliasItemsSchema,
   nativeInventoryViewRequestSchema,
   nativeInventoryViewRowSchema,
 } from "./nativeInventoryView.js";
@@ -228,6 +245,10 @@ import {
 import { dartAotSummaryViewResultSchema } from "./summarySchemas/dartAotSummarySchema.js";
 import { desktopApplicationSummaryViewResultSchema } from "./summarySchemas/desktopApplicationSummarySchema.js";
 import { devicetreeSummaryViewResultSchema } from "./summarySchemas/devicetreeSummarySchema.js";
+import { evtxArchiveSummaryViewResultSchema } from "./summarySchemas/evtxArchiveSummarySchema.js";
+import { espNvsSummaryViewResultSchema } from "./summarySchemas/espNvsSummarySchema.js";
+import { firmwareVectorTableSummaryViewResultSchema } from "./summarySchemas/firmwareVectorTableSummarySchema.js";
+import { labviewArtifactSummaryViewResultSchema } from "./summarySchemas/labviewArtifactSummarySchema.js";
 import {
   uefiExtractionPageViewResultSchema,
   uefiExtractionSummaryViewResultSchema,
@@ -357,12 +378,16 @@ export {
   debPackageSummaryViewResultSchema,
   desktopApplicationSummaryViewResultSchema,
   devicetreeSummaryViewResultSchema,
+  espNvsSummaryViewResultSchema,
+  firmwareVectorTableSummaryViewResultSchema,
+  labviewArtifactSummaryViewResultSchema,
   elfDependenciesSummaryViewResultSchema,
   endpointComparisonPageViewResultSchema,
   endpointComparisonSummaryViewResultSchema,
   erlangBeamSummaryViewResultSchema,
   erlangBeamTableViewResultSchema,
   evmInterfaceSummaryViewResultSchema,
+  evtxArchiveSummaryViewResultSchema,
   featureTraceSummaryViewResultSchema,
   featureTraceViewResultSchema,
   fridaSessionStatusSummaryViewResultSchema,
@@ -436,6 +461,9 @@ const viewResultBase = {
     "inspect_oci_image_layout",
     "inspect_erlang_beam",
     "inspect_devicetree",
+    "inspect_esp_nvs",
+    "inspect_firmware_vector_table",
+    "inspect_labview_artifact",
     "inspect_byte_entropy",
     "inspect_native_exports",
     "inspect_elf_dependencies",
@@ -473,6 +501,7 @@ const viewResultBase = {
     "trace_native_values",
     "match_native_functions",
     "procedure_references",
+    "inspect_evtx_archive",
   ]),
 } as const;
 
@@ -690,6 +719,21 @@ export const analysisViewResultSchema = z.discriminatedUnion("kind", [
   z.strictObject({
     ...viewResultBase,
     ...nativeViewSourceContext,
+    kind: z.literal("native-inventory-aliases"),
+    parent_operation: z.literal("search_procedures"),
+    artifact: artifactSchema.nullable(),
+    view: nativeInventoryAliasViewRequestSchema,
+    procedure: z.strictObject({
+      address: z.string(),
+      value: z.string(),
+      source_index: z.int().nonnegative(),
+    }),
+    items: nativeInventoryAliasItemsSchema,
+    coverage: analysisViewCoverageSchema.nullable(),
+  }),
+  z.strictObject({
+    ...viewResultBase,
+    ...nativeViewSourceContext,
     source_parameters: jsonObjectSchema
       .nullable()
       .describe(
@@ -798,6 +842,10 @@ export const analysisViewResultSchema = z.discriminatedUnion("kind", [
     nativeValueTraceSummaryViewResultSchema,
     erlangBeamSummaryViewResultSchema,
     devicetreeSummaryViewResultSchema,
+    evtxArchiveSummaryViewResultSchema,
+    espNvsSummaryViewResultSchema,
+    firmwareVectorTableSummaryViewResultSchema,
+    labviewArtifactSummaryViewResultSchema,
     uefiFirmwareSummaryViewResultSchema,
     uefiExtractionSummaryViewResultSchema,
     pythonPycSummaryViewResultSchema,
@@ -862,6 +910,30 @@ export const analysisViewResultSchema = z.discriminatedUnion("kind", [
     view: devicetreeViewRequestSchema,
     devicetree: devicetreePageContextSchema,
     items: devicetreeViewItemsSchema,
+  }),
+  z.strictObject({
+    ...viewResultBase,
+    kind: z.literal("esp-nvs"),
+    parent_operation: z.literal("inspect_esp_nvs"),
+    view: espNvsViewRequestSchema,
+    nvs: espNvsPageContextSchema,
+    items: espNvsViewItemsSchema,
+  }),
+  z.strictObject({
+    ...viewResultBase,
+    kind: z.literal("firmware-vector-table"),
+    parent_operation: z.literal("inspect_firmware_vector_table"),
+    view: firmwareVectorTableViewRequestSchema,
+    vector_table: firmwareVectorTableSummarySchema,
+    items: firmwareVectorTableViewItemsSchema,
+  }),
+  z.strictObject({
+    ...viewResultBase,
+    kind: z.literal("labview-artifact"),
+    parent_operation: z.literal("inspect_labview_artifact"),
+    view: labviewArtifactViewRequestSchema,
+    labview: labviewArtifactPageContextSchema,
+    items: labviewArtifactViewItemsSchema,
   }),
   uefiFirmwarePageViewResultSchema,
   uefiExtractionPageViewResultSchema,

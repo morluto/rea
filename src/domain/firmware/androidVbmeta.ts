@@ -19,7 +19,7 @@ import {
   type LimitRef,
 } from "../parseFailure.js";
 import { err, ok, type Result } from "../result.js";
-import { decodeStrictUtf8 } from "../strictUtf8.js";
+import { decodeUtf8PreservingBomOrNull } from "../strictUtf8.js";
 
 /** Four-byte magic at offset 0 of a standalone vbmeta image. */
 export const AVB_MAGIC = "AVB0";
@@ -320,14 +320,6 @@ const flagNames = (
   return names;
 };
 
-const decodeText = (bytes: Buffer): string | null => {
-  try {
-    return decodeStrictUtf8(bytes, "preserve");
-  } catch {
-    return null;
-  }
-};
-
 /** Hex needs two characters per byte, so check before encoding. */
 const hexField = (bytes: Buffer, field: string, at: number): string => {
   const maximum = Math.floor(androidVbmetaHostBounds.maxStringLength / 2);
@@ -347,7 +339,7 @@ const textField = (
   at: number,
 ): { readonly text: string | null; readonly hex: string } => {
   const hex = hexField(bytes, field, at);
-  return { text: decodeText(bytes), hex };
+  return { text: decodeUtf8PreservingBomOrNull(bytes), hex };
 };
 
 /** NUL-terminated fixed field. The hex is the whole field, including padding. */
@@ -359,7 +351,7 @@ const cStringField = (
   const nul = field.indexOf(0);
   if (nul === -1) malformed(`${name} is not NUL-terminated`, name, at);
   return {
-    text: decodeText(field.subarray(0, nul)),
+    text: decodeUtf8PreservingBomOrNull(field.subarray(0, nul)),
     hex: hexField(field, name, at),
   };
 };
@@ -641,108 +633,90 @@ const parseProperty = (body: Buffer, at: number): AndroidVbmetaDescriptor => {
   };
 };
 
-const parseHashtree = (
+/** HASH and HASHTREE use the same suffix after their descriptor-specific fields. */
+const parseHashDescriptor = (
   body: Buffer,
   at: number,
+  kind: "hash" | "hashtree",
 ): {
   readonly descriptor: AndroidVbmetaDescriptor;
-  readonly reserved: Buffer;
+  readonly reservedNonZero: boolean;
 } => {
-  requireBody(body, 164, "hashtree", at);
-  const nameLength = u32(body, 88);
-  const saltLength = u32(body, 92);
-  const digestLength = u32(body, 96);
+  const algorithmOffset = kind === "hash" ? 8 : 56;
+  const lengthsOffset = algorithmOffset + 32;
+  const flagsOffset = lengthsOffset + 12;
+  const reservedOffset = flagsOffset + 4;
+  const tailOffset = reservedOffset + 60;
+  requireBody(body, tailOffset, kind, at);
+  const lengthFields = [
+    "partition name length",
+    "salt length",
+    kind === "hash" ? "digest length" : "root digest length",
+  ];
   const [name, salt, digest] = tailParts(
     body,
-    164,
-    [
-      { length: nameLength, field: "partition name length", bodyOffset: 88 },
-      { length: saltLength, field: "salt length", bodyOffset: 92 },
-      { length: digestLength, field: "root digest length", bodyOffset: 96 },
-    ],
-    "hashtree",
+    tailOffset,
+    lengthFields.map((field, index) => {
+      const bodyOffset = lengthsOffset + index * 4;
+      return { length: u32(body, bodyOffset), field, bodyOffset };
+    }),
+    kind,
     at,
   );
   const algorithm = cStringField(
-    body.subarray(56, 88),
+    body.subarray(algorithmOffset, lengthsOffset),
     "hash algorithm",
-    at + 16 + 56,
+    at + 16 + algorithmOffset,
   );
   const partition = partitionName(name!, at);
-  return {
-    reserved: body.subarray(104, 164),
-    descriptor: {
-      tag: AVB_DESCRIPTOR_TAG.HASHTREE,
-      tag_name: "HASHTREE",
-      offset: at,
-      num_bytes_following: body.length,
-      partition_name: partition.text,
-      partition_name_bytes_hex: partition.hex,
-      dm_verity_version: u32(body, 0),
-      image_size: u64Decimal(body, 4),
-      tree_offset: u64Decimal(body, 12),
-      tree_size: u64Decimal(body, 20),
-      data_block_size: u32(body, 28),
-      hash_block_size: u32(body, 32),
-      fec_num_roots: u32(body, 36),
-      fec_offset: u64Decimal(body, 40),
-      fec_size: u64Decimal(body, 48),
-      hash_algorithm: algorithm.text,
-      hash_algorithm_bytes_hex: algorithm.hex,
-      salt_hex: hexField(salt!, "salt", at),
-      root_digest_hex: hexField(digest!, "digest", at),
-      flags: u32(body, 100),
-      flag_names: flagNames(u32(body, 100), HASHTREE_FLAGS),
-    },
+  const identity = {
+    offset: at,
+    num_bytes_following: body.length,
+    partition_name: partition.text,
+    partition_name_bytes_hex: partition.hex,
   };
-};
-
-const parseHash = (
-  body: Buffer,
-  at: number,
-): {
-  readonly descriptor: AndroidVbmetaDescriptor;
-  readonly reserved: Buffer;
-} => {
-  requireBody(body, 116, "hash", at);
-  const nameLength = u32(body, 40);
-  const saltLength = u32(body, 44);
-  const digestLength = u32(body, 48);
-  const [name, salt, digest] = tailParts(
-    body,
-    116,
-    [
-      { length: nameLength, field: "partition name length", bodyOffset: 40 },
-      { length: saltLength, field: "salt length", bodyOffset: 44 },
-      { length: digestLength, field: "digest length", bodyOffset: 48 },
-    ],
-    "hash",
-    at,
-  );
-  const algorithm = cStringField(
-    body.subarray(8, 40),
-    "hash algorithm",
-    at + 16 + 8,
-  );
-  const partition = partitionName(name!, at);
-  const flags = u32(body, 52);
+  const hash = {
+    hash_algorithm: algorithm.text,
+    hash_algorithm_bytes_hex: algorithm.hex,
+    salt_hex: hexField(salt!, "salt", at),
+  };
+  const digestHex = hexField(digest!, "digest", at);
+  const flags = u32(body, flagsOffset);
+  const flagFields = {
+    flags,
+    flag_names: flagNames(flags, kind === "hash" ? HASH_FLAGS : HASHTREE_FLAGS),
+  };
+  const descriptor: AndroidVbmetaDescriptor =
+    kind === "hash"
+      ? {
+          tag: AVB_DESCRIPTOR_TAG.HASH,
+          tag_name: "HASH",
+          ...identity,
+          image_size: u64Decimal(body, 0),
+          ...hash,
+          digest_hex: digestHex,
+          ...flagFields,
+        }
+      : {
+          tag: AVB_DESCRIPTOR_TAG.HASHTREE,
+          tag_name: "HASHTREE",
+          ...identity,
+          dm_verity_version: u32(body, 0),
+          image_size: u64Decimal(body, 4),
+          tree_offset: u64Decimal(body, 12),
+          tree_size: u64Decimal(body, 20),
+          data_block_size: u32(body, 28),
+          hash_block_size: u32(body, 32),
+          fec_num_roots: u32(body, 36),
+          fec_offset: u64Decimal(body, 40),
+          fec_size: u64Decimal(body, 48),
+          ...hash,
+          root_digest_hex: digestHex,
+          ...flagFields,
+        };
   return {
-    reserved: body.subarray(56, 116),
-    descriptor: {
-      tag: AVB_DESCRIPTOR_TAG.HASH,
-      tag_name: "HASH",
-      offset: at,
-      num_bytes_following: body.length,
-      partition_name: partition.text,
-      partition_name_bytes_hex: partition.hex,
-      image_size: u64Decimal(body, 0),
-      hash_algorithm: algorithm.text,
-      hash_algorithm_bytes_hex: algorithm.hex,
-      salt_hex: hexField(salt!, "salt", at),
-      digest_hex: hexField(digest!, "digest", at),
-      flags,
-      flag_names: flagNames(flags, HASH_FLAGS),
-    },
+    descriptor,
+    reservedNonZero: nonzero(body.subarray(reservedOffset, tailOffset)),
   };
 };
 
@@ -828,20 +802,10 @@ const parseDescriptor = (
 } => {
   if (tag === BigInt(AVB_DESCRIPTOR_TAG.PROPERTY))
     return { descriptor: parseProperty(body, at), reservedNonZero: false };
-  if (tag === BigInt(AVB_DESCRIPTOR_TAG.HASHTREE)) {
-    const parsed = parseHashtree(body, at);
-    return {
-      descriptor: parsed.descriptor,
-      reservedNonZero: nonzero(parsed.reserved),
-    };
-  }
-  if (tag === BigInt(AVB_DESCRIPTOR_TAG.HASH)) {
-    const parsed = parseHash(body, at);
-    return {
-      descriptor: parsed.descriptor,
-      reservedNonZero: nonzero(parsed.reserved),
-    };
-  }
+  if (tag === BigInt(AVB_DESCRIPTOR_TAG.HASHTREE))
+    return parseHashDescriptor(body, at, "hashtree");
+  if (tag === BigInt(AVB_DESCRIPTOR_TAG.HASH))
+    return parseHashDescriptor(body, at, "hash");
   if (tag === BigInt(AVB_DESCRIPTOR_TAG.KERNEL_CMDLINE))
     return { descriptor: parseCmdline(body, at), reservedNonZero: false };
   if (tag === BigInt(AVB_DESCRIPTOR_TAG.CHAIN_PARTITION)) {

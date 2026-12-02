@@ -469,6 +469,104 @@ describe("discriminated union input issue projection", () => {
     ]);
   });
 
+  it("selects the alternative that admits more omitted arguments", () => {
+    const schema = z.union([
+      z.strictObject({
+        format: z.literal("json").default("json"),
+        detail: z.enum(["summary", "complete"]),
+      }),
+      z.strictObject({
+        format: z.literal("sdl"),
+        detail: z.enum(["summary", "complete"]),
+        operations: z.string().optional(),
+      }),
+    ]);
+    const project = (input: Record<string, unknown>) => {
+      const parsed = schema.safeParse(input);
+      if (parsed.success) throw new Error("expected invalid input");
+      return projectInputIssues(parsed.error.issues, input);
+    };
+    expect(project({ detail: "bogus" })).toEqual([
+      {
+        path: ["detail"],
+        reason: "invalid_value",
+        expected: ["summary", "complete"],
+      },
+    ]);
+    const flag = z.union([
+      z.strictObject({
+        id: z.string(),
+        sources: z.literal(false).default(false),
+      }),
+      z.strictObject({ id: z.string(), sources: z.literal(true) }),
+    ]);
+    const flagInput = { endpoint: "x" };
+    const flagParsed = flag.safeParse(flagInput);
+    if (flagParsed.success) throw new Error("expected invalid input");
+    expect(projectInputIssues(flagParsed.error.issues, flagInput)).toEqual([
+      { path: ["id"], reason: "missing_argument", expected: "string" },
+      { path: ["endpoint"], reason: "unknown_argument" },
+    ]);
+    // A field only the other alternative declares still selects it.
+    expect(project({ detail: "bogus", operations: "q" })).toEqual([
+      { path: ["format"], reason: "invalid_value", expected: ["sdl"] },
+      {
+        path: ["detail"],
+        reason: "invalid_value",
+        expected: ["summary", "complete"],
+      },
+    ]);
+  });
+
+  it("requires one of the argument sets that alternatives each require", () => {
+    const shape = z.strictObject({
+      artifact: z.string().optional(),
+      members: z.string().optional(),
+    });
+    const schema = z.strictObject({
+      sources: z.union([
+        shape.extend({ artifact: z.string() }),
+        shape.extend({ members: z.string() }),
+      ]),
+      pair: z.union([
+        z.strictObject({ before: z.string(), after: z.string() }),
+        z.strictObject({ left: z.string(), right: z.string() }),
+      ]),
+    });
+    const project = (input: Record<string, unknown>) => {
+      const parsed = schema.safeParse(input);
+      if (parsed.success) throw new Error("expected invalid input");
+      return projectInputIssues(parsed.error.issues, input);
+    };
+    expect(project({ sources: {}, pair: {} })).toEqual([
+      {
+        path: ["sources"],
+        reason: "missing_argument",
+        expected: [["artifact"], ["members"]],
+        message: "Provide artifact, or members.",
+      },
+      {
+        path: ["pair"],
+        reason: "missing_argument",
+        expected: [
+          ["before", "after"],
+          ["left", "right"],
+        ],
+        message: "Provide before and after, or left and right.",
+      },
+    ]);
+    // Another failure selects the alternative the input chose instead.
+    expect(
+      project({ sources: { members: 1 }, pair: { before: "a", after: "b" } }),
+    ).toEqual([
+      {
+        path: ["sources", "members"],
+        reason: "invalid_type",
+        expected: "string",
+      },
+    ]);
+  });
+
   it("narrows branches when union includes a strict object variant without the discriminator key", () => {
     const schema = z.union([
       z.strictObject({

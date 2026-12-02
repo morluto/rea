@@ -10,12 +10,12 @@ import {
   type ArtifactFilePrimaryFacts,
   artifactFileCancellationError,
   projectStableArtifactFailure,
+  projectSelectedArtifactFileFailure,
 } from "../resources/index.js";
 import { AnalysisError } from "../domain/analysisErrorBase.js";
 import {
-  AnalysisAccessDeniedError,
-  AnalysisInputError,
   AnalysisResourceConstraintError,
+  AnalysisTargetFailureError,
   unsupportedTarget,
   unrecognizedTarget,
 } from "../domain/analysisErrorCore.js";
@@ -32,10 +32,21 @@ import { errorMessage } from "../kernel/errorMessage.js";
 
 const OPERATION = "inspect_apk_signature";
 
-const inputError = (message: string): AnalysisInputError =>
-  new AnalysisInputError(OPERATION, undefined, [
-    { path: ["path"], reason: "invalid_value", message },
-  ]);
+/**
+ * Damaged archive or signing structures are the selected target's bytes, not
+ * the request: a malformed target, at the offset where decoding failed.
+ */
+const malformedApk = (
+  path: string,
+  detail: string,
+  offset?: number,
+): AnalysisTargetFailureError =>
+  new AnalysisTargetFailureError(OPERATION, path, {
+    kind: "malformed",
+    format: "zip",
+    detail,
+    ...(offset === undefined ? {} : { offset }),
+  });
 
 /** Map a tagged signing-block framing failure to the shared analysis error algebra. */
 export const mapApkBlockError = (
@@ -66,12 +77,16 @@ export const mapApkBlockError = (
         `The selected archive declares an unsupported multi-disk ZIP layout (${error.detail}). Select a complete single-disk APK/ZIP archive.`,
       );
     case "malformed-zip":
-      return inputError(
+      return malformedApk(
+        path,
         `Damaged ZIP/APK at byte ${String(error.offset)}: ${error.detail}.`,
+        error.offset,
       );
     case "malformed-block":
-      return inputError(
+      return malformedApk(
+        path,
         `Malformed APK Signing Block at byte ${String(error.offset)}: ${error.detail}.`,
+        error.offset,
       );
     case "limit": {
       const { name, maximum } = error.failure.limit;
@@ -90,9 +105,11 @@ export const mapApkBlockError = (
 export const mapApkSchemeError = (
   error: ApkSchemeError,
   scheme: string,
+  path: string,
 ): AnalysisError => {
   if (error.kind === "malformed-signer")
-    return inputError(
+    return malformedApk(
+      path,
       `Malformed APK Signature Scheme ${scheme} block: ${error.detail}.`,
     );
   const { name, maximum } = error.failure.limit;
@@ -108,10 +125,13 @@ export const mapApkSchemeError = (
 /** A central directory that cannot be walked leaves v1 presence unknown: refuse. */
 export const mapCentralDirectoryError = (
   error: ApkCentralDirectoryError,
+  path: string,
 ): AnalysisError => {
   if (error.kind !== "limit")
-    return inputError(
+    return malformedApk(
+      path,
       `Malformed ZIP central directory at byte ${String(error.offset)}: ${error.detail}.`,
+      error.offset,
     );
   const { name, maximum } = error.failure.limit;
   return parseLimitConstraint(OPERATION, "capacity", error, {
@@ -185,25 +205,10 @@ const primaryFailure = (
     cause instanceof ArtifactReaderFailure
   )
     return artifactReaderFailure(cause, path);
-  if (cause instanceof Error && "code" in cause) {
-    if (cause.code === "EACCES" || cause.code === "EPERM")
-      return new AnalysisAccessDeniedError(OPERATION, path, cause.code, {
-        cause,
-      });
-    if (
-      ["ENOENT", "ENOTDIR", "ELOOP", "ENAMETOOLONG"].includes(
-        String(cause.code),
-      )
-    )
-      return new AnalysisInputError(OPERATION, { cause }, [
-        {
-          path: ["path"],
-          reason: "invalid_value",
-          message: `No regular file can be read at the selected path (${String(cause.code)}): ${path}.`,
-        },
-      ]);
-  }
-  return adapterFailure(cause, path);
+  return (
+    projectSelectedArtifactFileFailure(cause, OPERATION, path, "APK") ??
+    adapterFailure(cause, path)
+  );
 };
 
 /**

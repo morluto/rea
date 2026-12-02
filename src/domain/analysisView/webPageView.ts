@@ -1,22 +1,23 @@
+import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
 
 import {
   webPageInspectionSchema,
   type WebPageInspection,
 } from "../browserObservationSchemas.js";
-import { err, ok } from "../result.js";
-import { analysisViewInputError } from "./analysisViewErrors.js";
+import { ok } from "../result.js";
+import { invalidAnalysisView } from "./analysisViewErrors.js";
 import {
   createAnalysisViewResultReader,
   type AnalysisViewParent,
 } from "./analysisViewParent.js";
 import {
-  boundedViewMessages,
+  boundedViewLimitations,
   completeWithinViewCoverage,
-  pageViewCoverage,
+  selectedViewPage,
 } from "./analysisViewCoverage.js";
 import {
-  assertOwnedView,
+  ownedView,
   type AdmittedView,
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
@@ -314,37 +315,23 @@ const selectRows = (
 /** Project a retained page capture's summary or one page of a collection. */
 export const projectWebPageView = (
   parent: AnalysisViewParent,
-  selected: AdmittedView,
+  admitted: AdmittedView,
 ) => {
-  if (selected.kind !== "web-page" && selected.kind !== "summary")
-    return err(
-      analysisViewInputError([
-        {
-          path: ["view", "kind"],
-          reason: "invalid_value",
-          message: "Select a web-page or summary view.",
-        },
-      ]),
-    );
-  assertOwnedView<SummaryAnalysisView | WebPageView>(
-    selected,
+  const selected = ownedView<SummaryAnalysisView | WebPageView>(
+    admitted,
     "summary",
     "web-page",
   );
+  if (selected === undefined)
+    return invalidAnalysisView("Select a web-page or summary view.", "kind");
   const parsed = readReport(parent);
   if (!parsed.ok) return parsed;
   const report = parsed.value;
   const shared = {
-    parent_evidence_id: parent.evidenceId,
-    parent_operation: WEB_PAGE_OPERATION,
-    parent_digest: parent.evidenceId.slice(3),
+    ...viewParentIdentity(parent, WEB_PAGE_OPERATION),
     artifact: parent.artifact ?? null,
     target_url: report.target.url,
-    limitations: boundedViewMessages(
-      parent.limitations,
-      parent.evidenceId,
-      "limitations",
-    ),
+    limitations: boundedViewLimitations(parent),
     unknowns: [
       "Activity before the capture attached is not recorded; network and console coverage start at their coverage_started_at.",
     ],
@@ -366,17 +353,11 @@ export const projectWebPageView = (
     );
     const source = script?.source;
     if (source?.included !== true)
-      return err(
-        analysisViewInputError([
-          {
-            path: ["view", "script_key"],
-            reason: "invalid_value",
-            message:
-              source === undefined
-                ? "No script with this script_key was captured; list scripts first."
-                : `Script source was not captured: ${source.reason}`,
-          },
-        ]),
+      return invalidAnalysisView(
+        source === undefined
+          ? "No script with this script_key was captured; list scripts first."
+          : `Script source was not captured: ${source.reason}`,
+        "script_key",
       );
     const text = analysisTextPage(
       source.artifact.text,
@@ -400,7 +381,6 @@ export const projectWebPageView = (
     kind: "web-page" as const,
     view: selected,
     section: sectionOf(report, selected.collection),
-    items: rows.rows,
-    coverage: pageViewCoverage(selected.offset, rows.rows.length, rows.total),
+    ...selectedViewPage(selected.offset, rows),
   });
 };

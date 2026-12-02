@@ -21,6 +21,7 @@ import {
 } from "../resources/index.js";
 import type { ArtifactReaderAdmission } from "./ArtifactReaderAdmission.js";
 import { AndroidBootImageArtifactReader } from "./AndroidBootImageArtifactReader.js";
+import { AndroidDtboArtifactReader } from "./AndroidDtboArtifactReader.js";
 import { AndroidVbmetaArtifactReader } from "./AndroidVbmetaArtifactReader.js";
 import {
   AsarArtifactReader,
@@ -38,12 +39,16 @@ import {
   type EspFlashAdmission,
 } from "./EspFlashImageArtifactReader.js";
 import { EspImageArtifactReader } from "./EspImageArtifactReader.js";
+import { SwfArtifactReader } from "./SwfArtifactReader.js";
 import { FitArtifactReader } from "./FitArtifactReader.js";
 import type { GodotPckAdmission } from "./GodotPckLocation.js";
 import { GodotPckArtifactReader } from "./GodotPckArtifactReader.js";
 import { InesArtifactReader } from "./InesArtifactReader.js";
+import { MegaDriveRomArtifactReader } from "./MegaDriveRomArtifactReader.js";
+import { N64RomArtifactReader } from "./N64RomArtifactReader.js";
 import { NdsRomArtifactReader } from "./NdsRomArtifactReader.js";
 import { Iso9660ArtifactReader } from "./Iso9660ArtifactReader.js";
+import { Image4ArtifactReader } from "./Image4ArtifactReader.js";
 import { QualcommMbnArtifactReader } from "./QualcommMbnArtifactReader.js";
 import { HexRecordArtifactReader } from "./HexRecordArtifactReader.js";
 import { MachOSliceArtifactReader } from "./MachOSliceArtifactReader.js";
@@ -56,7 +61,12 @@ import { PyInstallerArtifactReader } from "./PyInstallerArtifactReader.js";
 import { UefiArtifactReader } from "../uefi/UefiArtifactReader.js";
 import { Uf2ArtifactReader } from "./Uf2ArtifactReader.js";
 import { NtfsMftArtifactReader } from "./NtfsMftArtifactReader.js";
+import { AuditdLogArtifactReader } from "./AuditdLogArtifactReader.js";
+import { KubernetesAuditLogArtifactReader } from "./KubernetesAuditLogArtifactReader.js";
 import { AndroidOtaPayloadArtifactReader } from "./AndroidOtaPayloadArtifactReader.js";
+import { AndroidSuperImageArtifactReader } from "./AndroidSuperImageArtifactReader.js";
+import { ANDROID_SUPER_INVENTORY_SCOPE } from "../domain/firmware/androidSuperImage.js";
+import { SystemdJournalArtifactReader } from "./SystemdJournalArtifactReader.js";
 import { AndroidSparseImageArtifactReader } from "./AndroidSparseImageArtifactReader.js";
 import { UbiImageArtifactReader } from "./UbiImageArtifactReader.js";
 import { UImageArtifactReader } from "./UImageArtifactReader.js";
@@ -64,11 +74,16 @@ import { BfltArtifactReader } from "./BfltArtifactReader.js";
 import { SwitchExecutableArtifactReader } from "./SwitchExecutableArtifactReader.js";
 import { UnityFsArtifactReader } from "./UnityFsArtifactReader.js";
 import { WxapkgArtifactReader } from "./WxapkgArtifactReader.js";
+import { ArArtifactReader } from "./ArArtifactReader.js";
 import { TarArtifactReader } from "./tar/TarArtifactReader.js";
 import {
   GpuAssetArtifactReader,
   type GpuAssetFormat,
 } from "./gpuAsset/GpuAssetArtifactReader.js";
+import {
+  MediaAssetArtifactReader,
+  type MediaAssetFormat,
+} from "./mediaAsset/MediaAssetArtifactReader.js";
 
 /** How inventory describes a format when no reader was constructed. */
 export type AbsentInventory = "platform" | "universal" | "unavailable" | "root";
@@ -90,6 +105,11 @@ export interface ArtifactReaderConstruction {
    * and the container's own bytes; universal Mach-O lipo records consume it.
    */
   readonly integrity?: ArtifactIntegrityPolicyName | undefined;
+  /**
+   * First per-record header a windowed reader retains. Only a page of the
+   * `format_record_headers` view sets it; inventory always starts at 0.
+   */
+  readonly recordHeaderStart?: number | undefined;
 }
 
 export interface FormatDescriptor {
@@ -98,6 +118,11 @@ export interface FormatDescriptor {
   readonly occurrenceContainer: boolean;
   /** Path-role classification treats the format as a container of its own. */
   readonly roleContainer: boolean;
+  /**
+   * Path role for a format whose bytes say nothing about executability, such as
+   * a text log. Without it those formats fall through to `executable`.
+   */
+  readonly role?: "resource" | undefined;
   /** Classification keeps the admitted source for a later reader. */
   readonly retainClassifiedSource: boolean;
   /** Extraction can open this format without an embedded-pack probe. */
@@ -202,6 +227,7 @@ const zipDescriptor = (id: ZipPackageFormat) =>
         undefined,
         sourceOf(options),
         options.readerLimits?.expanded_bytes,
+        options.readerLimits?.zip.member_count,
       ),
   );
 
@@ -268,6 +294,24 @@ const gpuAsset = <Id extends GpuAssetFormat>(id: Id) =>
       "GPU asset inventory reports declared header fields and the byte regions they name. Texture, mesh and image payloads are not decoded or decompressed.",
     createReader: (path, options) =>
       new GpuAssetArtifactReader(path, id, sourceOf(options)),
+  });
+
+/** Media asset containers: declared header facts and stored regions, nothing decoded. */
+const mediaAsset = <Id extends MediaAssetFormat>(id: Id) =>
+  container(id, {
+    roleContainer: true,
+    retainClassifiedSource: true,
+    extractable: true,
+    absentInventory: "unavailable",
+    readerLimitation:
+      "Media asset inventory reports declared header fields and the byte regions they name. Audio, video and pipeline-cache payloads are not decoded.",
+    createReader: (path, options) =>
+      new MediaAssetArtifactReader(
+        path,
+        id,
+        sourceOf(options),
+        options.readerLimits?.media_asset,
+      ),
   });
 
 const switchExecutable = <Id extends "nso" | "nro">(id: Id) =>
@@ -410,7 +454,7 @@ const NON_ZIP_FORMATS = {
     extractable: true,
     absentInventory: "unavailable",
     readerLimitation:
-      "UnityFS inventory establishes packaged bytes and metadata; serialized objects, textures, meshes and runtime asset behavior were not decoded. LZMA-compressed members are unsupported.",
+      "UnityFS inventory establishes packaged bytes and metadata; serialized objects, textures, meshes and runtime asset behavior were not decoded.",
     createReader: (path, options) =>
       new UnityFsArtifactReader(path, sourceOf(options)),
   }),
@@ -428,6 +472,16 @@ const NON_ZIP_FORMATS = {
         options.readerLimits?.wxapkg,
         options.readerLimits?.expanded_bytes,
       ),
+  }),
+  ar: container("ar", {
+    roleContainer: true,
+    retainClassifiedSource: true,
+    extractable: true,
+    absentInventory: "unavailable",
+    readerLimitation:
+      "Unix ar inventory reports stored members and thin archive references. Archive symbol tables are counted and external members are never opened.",
+    createReader: (path, options) =>
+      new ArArtifactReader(path, sourceOf(options), options.readerLimits?.ar),
   }),
   tar: container("tar", {
     roleContainer: true,
@@ -458,10 +512,38 @@ const NON_ZIP_FORMATS = {
         options.readerLimits?.expanded_bytes,
       ),
   }),
+  "mega-drive-rom": container("mega-drive-rom", {
+    roleContainer: true,
+    retainClassifiedSource: true,
+    extractable: true,
+    absentInventory: "unavailable",
+    readerLimitation:
+      "Mega Drive ROM inventory reports the 68000 vector table and the header at 0x100, checks the declared checksum against the word sum from 0x200 through the declared ROM end, and serves vectors.bin, header.bin and program.bin. An SMD copier dump is de-interleaved into that program image. 32X and Sega CD strings are reported and not decoded further. Nothing is executed.",
+    createReader: (path, options) =>
+      new MegaDriveRomArtifactReader(path, sourceOf(options)),
+  }),
+  "n64-rom": container("n64-rom", {
+    roleContainer: true,
+    retainClassifiedSource: true,
+    extractable: true,
+    absentInventory: "unavailable",
+    readerLimitation:
+      "Nintendo 64 ROM inventory reports cartridge header facts, the IPL3/CIC variant and the CRC pair when that variant is known. header.bin, ipl3.bin and program.z64 are big-endian ranges: stored when the dump is z64, decoded when it is v64 or n64. Nothing is executed or patched. A CRC mismatch is a limitation.",
+    createReader: (path, options) =>
+      new N64RomArtifactReader(
+        path,
+        sourceOf(options),
+        options.readerLimits?.expanded_bytes,
+      ),
+  }),
   dds: gpuAsset("dds"),
   glb: gpuAsset("glb"),
   ktx: gpuAsset("ktx"),
   ktx2: gpuAsset("ktx2"),
+  "ogg-opus": mediaAsset("ogg-opus"),
+  "riff-xma2": mediaAsset("riff-xma2"),
+  bink2: mediaAsset("bink2"),
+  "vulkan-pipeline-cache": mediaAsset("vulkan-pipeline-cache"),
   uimage: container("uimage", {
     roleContainer: true,
     retainClassifiedSource: true,
@@ -483,6 +565,21 @@ const NON_ZIP_FORMATS = {
       "Android boot image inventory establishes header facts and stored component bytes. Payloads are not decompressed, the v4 signature and AVB footer are not verified, and the image is not executed.",
     createReader: (path, options) =>
       new AndroidBootImageArtifactReader(path, sourceOf(options)),
+  }),
+  "android-dtbo": container("android-dtbo", {
+    roleContainer: true,
+    retainClassifiedSource: true,
+    extractable: true,
+    absentInventory: "unavailable",
+    readerLimitation:
+      "Android DTBO inventory establishes dt_table_header and dt_table_entry table facts, verifies leading 0xd00dfeed FDT magic on uncompressed entries, and bounds stored entry bytes. Compressed payloads are not decompressed, device trees are not overlaid, and images are not executed.",
+    createReader: (path, options) =>
+      new AndroidDtboArtifactReader(
+        path,
+        sourceOf(options),
+        options.readerLimits?.android_dtbo,
+        options.readerLimits?.expanded_bytes,
+      ),
   }),
   "android-ota-payload": container("android-ota-payload", {
     roleContainer: true,
@@ -519,6 +616,18 @@ const NON_ZIP_FORMATS = {
         sourceOf(options),
         options.readerLimits?.android_sparse_image,
         options.readerLimits?.expanded_bytes,
+      ),
+  }),
+  "android-super-image": container("android-super-image", {
+    roleContainer: true,
+    retainClassifiedSource: true,
+    absentInventory: "unavailable",
+    readerLimitation: ANDROID_SUPER_INVENTORY_SCOPE,
+    createReader: (path, options) =>
+      new AndroidSuperImageArtifactReader(
+        path,
+        sourceOf(options),
+        options.readerLimits?.android_super_image,
       ),
   }),
   "ubi-image": container("ubi-image", {
@@ -579,12 +688,15 @@ const NON_ZIP_FORMATS = {
       new UefiArtifactReader(path, sourceOf(options)),
   }),
   plist: described("plist", plain),
+  evtx: described("evtx", plain),
   sqlite: described("sqlite", plain),
   "windows-shortcut": described("windows-shortcut", plain),
   "python-pyc": described("python-pyc", plain),
   devicetree: described("devicetree", plain),
   "unreal-pak": described("unreal-pak", plain),
+  "esp-nvs": described("esp-nvs", plain),
   deb: described("deb", plain),
+  "labview-rsrc": described("labview-rsrc", plain),
   entitlements: described("entitlements", plain),
   directory: container("directory", {
     absentInventory: "unavailable",
@@ -687,6 +799,21 @@ const NON_ZIP_FORMATS = {
         options.espFlashSelection,
       ),
   }),
+  swf: container("swf", {
+    roleContainer: true,
+    retainClassifiedSource: true,
+    extractable: true,
+    absentInventory: "unavailable",
+    readerLimitation:
+      "SWF inventory covers top-level tags and DefineBinaryData payloads. Embedded SWF signatures are candidates that can be inspected after extraction. Script execution and nested sprite timelines are outside this inventory.",
+    createReader: (path, options) =>
+      new SwfArtifactReader(
+        path,
+        sourceOf(options),
+        options.readerLimits?.swf,
+        options.readerLimits?.expanded_bytes,
+      ),
+  }),
   fit: container("fit", {
     roleContainer: true,
     retainClassifiedSource: true,
@@ -696,6 +823,16 @@ const NON_ZIP_FORMATS = {
       "FIT inventory reports each /images node's stored bytes and its declared type, architecture, OS, compression, load and entry. Image data is not decompressed or decrypted, signatures are not verified, nothing is executed, and load and entry addresses are declarations.",
     createReader: (path, options) =>
       new FitArtifactReader(path, sourceOf(options), options.integrity),
+  }),
+  "apple-img4": container("apple-img4", {
+    roleContainer: true,
+    retainClassifiedSource: true,
+    extractable: true,
+    absentInventory: "unavailable",
+    readerLimitation:
+      "Image4 inventory reports IM4P, IM4M and IMG4 structure. Payload bytes are ranged as stored. Keybags are reported and not decrypted. Signatures and certificates are not checked. Compressed payloads are not expanded.",
+    createReader: (path, options) =>
+      new Image4ArtifactReader(path, sourceOf(options)),
   }),
   "qualcomm-mbn": container("qualcomm-mbn", {
     roleContainer: true,
@@ -714,6 +851,40 @@ const NON_ZIP_FORMATS = {
       "MFT inventory reports whole-stream counts and up to 32 physical FILE record details, including fixup coverage, supported names, timestamps, declared sizes and attributes. Bounded attribute-list links expose verified metadata from acquired extension records, with explicit reference outcomes and omissions. Nonresident list values and file contents are not recovered; full paths and complete change history are not established. Use inspect_ntfs_journal for caller-paired journal events.",
     createReader: (path, options) =>
       new NtfsMftArtifactReader(path, sourceOf(options)),
+  }),
+  "systemd-journal": described("systemd-journal", {
+    ...plain,
+    // A journal is data, not a program: nothing in it is executed.
+    role: "resource",
+    retainClassifiedSource: true,
+    readerLimitation:
+      "Systemd journal inventory reports the file header and the first 32 object headers, including counts by object type, declared header and arena sizes, and object extents; later object headers page through inspect_analysis_view's format_record_headers collection, which re-reads the unchanged file. Object payloads are not decompressed or decoded, so entries, fields, timestamps and boot filters are not available; file integrity and authenticity are not established.",
+    createReader: (path, options) =>
+      new SystemdJournalArtifactReader(path, sourceOf(options), {
+        objectHeaderStart: options.recordHeaderStart ?? 0,
+      }),
+  }),
+  "auditd-log": described("auditd-log", {
+    ...plain,
+    role: "resource",
+    retainClassifiedSource: true,
+    readerLimitation:
+      "auditd log inventory reports record and event totals, per-type counts and a bounded window of events joined on their full audit event identity (node, timestamp and serial), with duplicate, out-of-order and malformed records counted. Per-record identity is retained for a bounded window of recent events; events and records past it are counted in the totals but their duplicate and interleaving status is not established. Record key-value fields, hex and escaped values, argument ordering and decoded syscall or permission meanings are not interpreted; the log is not treated as complete or authentic.",
+    createReader: (path, options) =>
+      new AuditdLogArtifactReader(path, sourceOf(options)),
+  }),
+  "kubernetes-audit-log": described("kubernetes-audit-log", {
+    ...plain,
+    role: "resource",
+    retainClassifiedSource: true,
+    readerLimitation:
+      "Kubernetes audit log inventory reports line, stage and verb totals and a bounded sample of requests joined by auditID. It counts malformed lines, oversized record skips, repeated stages, and requests without a recorded terminal stage. Set artifact_limits.kubernetes_audit_log.line_bytes to change the per-record allowance. Request and response object bodies, annotations, impersonation metadata and audit policy are not interpreted. Source completeness and authenticity are unknown.",
+    createReader: (path, options) =>
+      new KubernetesAuditLogArtifactReader(
+        path,
+        sourceOf(options),
+        options.readerLimits?.kubernetes_audit_log,
+      ),
   }),
   unknown: described("unknown", plain),
 } satisfies Record<

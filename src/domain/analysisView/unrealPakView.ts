@@ -21,11 +21,7 @@ import {
   completeWithinViewCoverage,
   pageViewCoverage,
 } from "./analysisViewCoverage.js";
-import {
-  pickFields,
-  selectIndexedViewRows,
-  selectViewRows,
-} from "./selectViewRows.js";
+import { pickFields, selectViewRows } from "./selectViewRows.js";
 
 /** Unknown added when the pak index is encrypted and its pages are unread. */
 export const UNREAD_ENCRYPTED_INDEX_UNKNOWN =
@@ -199,8 +195,7 @@ export const projectUnrealPakView = (
     view.collection === "entries" ? entries : issues;
   // An omitted predicate lets an unfiltered page read only its own rows.
   const keep:
-    | ((row: Readonly<Record<string, unknown>>) => boolean)
-    | undefined = (() => {
+    ((row: Readonly<Record<string, unknown>>) => boolean) | undefined = (() => {
     if (view.collection === "entries") {
       if (view.paths === undefined) return undefined;
       const paths = new Set(view.paths);
@@ -219,10 +214,13 @@ export const projectUnrealPakView = (
     index,
     ...(fields === undefined ? row : pickFields(row, fields)),
   });
-  const { rows: items, total } =
-    view.indices === undefined
-      ? selectViewRows(rows, view, keep, project)
-      : selectIndexedViewRows(rows, new Set(view.indices), view, keep, project);
+  const { rows: items, total } = selectViewRows(
+    rows,
+    view,
+    keep,
+    project,
+    view.indices === undefined ? undefined : new Set(view.indices),
+  );
   return ok({
     kind: "unreal-pak" as const,
     view,

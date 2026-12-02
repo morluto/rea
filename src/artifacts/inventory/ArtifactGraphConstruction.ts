@@ -57,7 +57,7 @@ export interface MutableOccurrence {
   artifact_format: ArtifactOccurrence["artifact_format"];
   declared_size: number | null;
   compressed_size: number | null;
-  executable: boolean;
+  executable: ArtifactOccurrence["executable"];
   encrypted: boolean;
   unpacked?: boolean;
   hash_status: ArtifactOccurrence["hash_status"];
@@ -611,8 +611,9 @@ const artifactRoleForFormat = (
   if (format === "uefi" || isStandaloneArtifactFormat(format))
     return { kind: "resource", format };
   if (format === "plist") return { kind: "plist", format };
-  if (artifactFormatDescriptor(format)?.roleContainer === true)
-    return { kind: "container", format };
+  const descriptor = artifactFormatDescriptor(format);
+  if (descriptor?.roleContainer === true) return { kind: "container", format };
+  if (descriptor?.role !== undefined) return { kind: descriptor.role, format };
   return {
     kind: ["native-addon", "dynamic-library"].includes(byPath.kind)
       ? byPath.kind
@@ -658,6 +659,7 @@ export const classifyArtifactHeader = (
     tail,
     iso9660Descriptor,
     xmlPlistSignature: evidence.xmlPlistSignature,
+    kubernetesAuditEvent: evidence.kubernetesAuditEvent,
   });
   if (recognized !== undefined) return only(recognized);
   const fatFormat = classifyFatArtifact(evidence);

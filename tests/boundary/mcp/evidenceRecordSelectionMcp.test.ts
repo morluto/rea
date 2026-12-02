@@ -1,7 +1,8 @@
+import { inspectEvidenceBundle } from "../../../src/application/investigation/InspectEvidenceBundle.js";
 import { withCanonicalOutputSchema } from "../../fixtures/canonicalOutputSchema.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterAll, expect, it } from "vitest";
+import { afterAll, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { createAnalysisProfile } from "../../../src/domain/analysisProfile.js";
 import { createEvidence, parseEvidence } from "../../../src/domain/evidence.js";
@@ -115,6 +116,101 @@ const connect = async (
   };
   return { client, session, reply, select };
 };
+
+it("looks up exact record pages without enumerating inspection records", async () => {
+  const { select, session } = await connect();
+  const bundle = vi.spyOn(session, "evidenceInspectionRecords");
+  try {
+    const filters = { evidence_id: trace.evidence_id };
+    const found = await select({ filters, limit: 1 });
+    expect(found.selection).toMatchObject({
+      total_retained_records: LEDGER.length,
+      matching_records: 1,
+      records: [trace],
+      missing_evidence_links: [unretainedSource.evidence_id],
+      next_offset: null,
+    });
+    const absent = await select({
+      filters: { evidence_id: unretainedSource.evidence_id },
+    });
+    const mismatch = await select({
+      filters: { ...filters, operation: "procedure_pseudo_code" },
+    });
+    for (const { selection } of [absent, mismatch])
+      expect(selection).toMatchObject({
+        matching_records: 0,
+        records: [],
+        next_offset: null,
+      });
+    const pastEnd = await select({ filters, offset: 1 });
+    expect(pastEnd.selection).toMatchObject({
+      matching_records: 1,
+      records: [],
+      missing_evidence_links: [],
+      next_offset: null,
+    });
+    expect(bundle).not.toHaveBeenCalled();
+  } finally {
+    bundle.mockRestore();
+  }
+});
+
+it("inspects retained pages without constructing an Evidence bundle", async () => {
+  const { client, session, reply } = await connect({
+    records: [...LEDGER].reverse(),
+  });
+  const unknown = await client.callTool({
+    name: "record_unknown",
+    arguments: {
+      question: "Which source generated this artifact?",
+      domain: "provenance",
+      severity: "medium",
+      required_authority: "shipped-artifact",
+      required_confidence: "observed",
+      required_environment: null,
+      recommended_probes: [],
+      relationships: [],
+    },
+  });
+  expect(unknown.isError).not.toBe(true);
+  const canonicalBundle = session.immutableEvidenceBundle();
+  expect(canonicalBundle.unknowns).toHaveLength(1);
+  const snapshot = session.evidenceInspectionRecords();
+  expect(snapshot).toBe(session.evidenceInspectionRecords());
+  expect(Object.isFrozen(snapshot.records)).toBe(true);
+  const builder = vi.spyOn(session, "immutableEvidenceBundle");
+  try {
+    for (const detail of ["summary", "records", "links"] as const) {
+      const options = { detail, offset: 0, limit: 1 };
+      const expected = inspectEvidenceBundle(canonicalBundle, options);
+      if (!expected.ok) throw expected.error;
+      const result = await reply(options);
+      expect(result.isError).not.toBe(true);
+      expect(result.structuredContent).toMatchObject({
+        result: expected.value,
+      });
+    }
+    expect(builder).not.toHaveBeenCalled();
+    const complete = await reply({ detail: "complete" });
+    expect(complete.structuredContent).toMatchObject({
+      result: canonicalBundle,
+    });
+    expect(builder).toHaveBeenCalledOnce();
+    expect(session.evidenceInspectionRecords()).toBe(snapshot);
+    expect(session.recordEvidence(unretainedSource).ok).toBe(true);
+    expect(session.evidenceInspectionRecords()).not.toBe(snapshot);
+    const page = await reply({
+      detail: "records",
+      filters: { evidence_id: unretainedSource.evidence_id },
+    });
+    expect(page.structuredContent).toMatchObject({
+      result: { records: [unretainedSource] },
+    });
+    expect(builder).toHaveBeenCalledOnce();
+  } finally {
+    builder.mockRestore();
+  }
+});
 
 it.each(["compact"] as const)(
   "returns selected complete records with retained identities (%s)",
