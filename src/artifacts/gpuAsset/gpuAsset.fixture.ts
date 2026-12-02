@@ -12,26 +12,44 @@ const u32s = (...values: number[]): Buffer => {
   return bytes;
 };
 
-/** DDS with a DX10 header for a 256x256 texture with one mip. */
+interface DdsFixtureLayout {
+  readonly width?: number;
+  readonly height?: number;
+  readonly pitch?: number;
+  readonly mips?: number;
+  readonly layers?: number;
+}
+
+/** DDS with a DX10 header, defaulting to one 256x256 texture. */
 export const ddsDx10Fixture = (
   dxgiFormat: number,
   payloadBytes = 65_536,
+  {
+    width = 256,
+    height = 256,
+    pitch,
+    mips = 1,
+    layers = 1,
+  }: DdsFixtureLayout = {},
 ): Buffer => {
   const pixelFormat = Buffer.concat([
     u32s(32, 0x4),
     Buffer.from("DX10", "latin1"),
     u32s(0, 0, 0, 0, 0),
   ]);
+  const flags =
+    (pitch === undefined ? 0x81007 : 0x100f) | (mips > 1 ? 0x20000 : 0);
+  const caps = 0x1000 | (mips > 1 ? 0x400008 : 0);
   const header = Buffer.concat([
-    u32s(124, 0x81007, 256, 256, 65_536, 0, 1),
+    u32s(124, flags, height, width, pitch ?? 65_536, 0, mips),
     Buffer.alloc(44),
     pixelFormat,
-    u32s(0x1000, 0, 0, 0, 0),
+    u32s(caps, 0, 0, 0, 0),
   ]);
   return Buffer.concat([
     Buffer.from("DDS ", "latin1"),
     header,
-    u32s(dxgiFormat, 3, 0, 1, 0),
+    u32s(dxgiFormat, 3, 0, layers, 0),
     fill(payloadBytes),
   ]);
 };
