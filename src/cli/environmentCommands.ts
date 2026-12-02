@@ -19,6 +19,8 @@ import { parseCliJsonInput } from "./cliJsonInput.js";
 import { logCliCommand } from "../cliLogging.js";
 import { parseEnvironmentName } from "../config/environmentName.js";
 import {
+  MCP_ALLOWED_HOSTS_FLAG_CONSTRAINT,
+  mcpAllowedHostsTextSchema,
   mcpHttpHostSchema,
   mcpHttpPortSchema,
   parseMcpHttpEndpoint,
@@ -103,6 +105,8 @@ interface ServeArguments {
   readonly replayOnly: boolean;
   readonly host?: string | undefined;
   readonly port?: number | undefined;
+  /** Comma-separated Host/Origin names; overrides MCP_ALLOWED_HOSTS. */
+  readonly allowedHosts?: string | undefined;
 }
 
 interface ServeInputs {
@@ -159,9 +163,28 @@ const serveEnvironmentCommand = async (
   signal: AbortSignal,
 ): Promise<JsonValue> => {
   if (signal.aborted) return cancelledServe(signal);
+  // The shared remediation for a refused non-loopback bind names
+  // --allowed-hosts, so this command must accept it, not only MCP_ALLOWED_HOSTS.
+  const allowedHosts =
+    input.allowedHosts === undefined
+      ? undefined
+      : mcpAllowedHostsTextSchema.safeParse(input.allowedHosts);
+  if (allowedHosts !== undefined && !allowedHosts.success)
+    return cliError(
+      new AnalysisInputError(CLI_COMMANDS.environmentServe, undefined, [
+        {
+          path: ["allowed_hosts"],
+          reason: "invalid_value",
+          message: `Invalid --allowed-hosts: ${MCP_ALLOWED_HOSTS_FLAG_CONSTRAINT}`,
+        },
+      ]),
+    );
   const endpoint = parseMcpHttpEndpoint(environment, {
     ...(input.host === undefined ? {} : { host: input.host }),
     ...(input.port === undefined ? {} : { port: input.port }),
+    ...(allowedHosts === undefined || !allowedHosts.success
+      ? {}
+      : { allowedHosts: allowedHosts.data }),
   });
   if (!endpoint.ok) return cliError(endpoint.error);
   const environmentName = parseEnvironmentName(environment);
@@ -711,6 +734,12 @@ export const registerEnvironmentCommands = (
       host: mcpHttpHostSchema
         .optional()
         .describe("Listener address; default MCP_HOST, else 127.0.0.1"),
+      allowedHosts: z
+        .string()
+        .optional()
+        .describe(
+          "Host/Origin names a non-loopback bind may serve, separated by commas; default MCP_ALLOWED_HOSTS, else the bind is refused",
+        ),
       port: publishArgvInput(
         mcpHttpPortSchema
           .optional()
@@ -729,6 +758,7 @@ export const registerEnvironmentCommands = (
               replayOnly: options.replayOnly,
               host: options.host,
               port: options.port,
+              allowedHosts: options.allowedHosts,
             },
             environment,
             logger,

@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 import { expect, it } from "vitest";
 
 import { transportError } from "../../../src/cli/environmentCommands.js";
+import { MCP_ALLOWED_HOSTS_FLAG_CONSTRAINT } from "../../../src/config/mcpHttpEndpoint.js";
 import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
 import { StreamableHttpListenError } from "../../../src/server/http/streamableHttpListenError.js";
 import {
@@ -93,6 +94,42 @@ cliTest(
     expect(JSON.stringify(result.output.remediation)).not.toContain(
       "Choose another --port",
     );
+  },
+);
+
+cliTest(
+  "accepts --allowed-hosts and refuses a malformed list with the shared constraint",
+  async ({ cli }) => {
+    const input = await files();
+    const result = await cli.run({
+      arguments: [
+        "environment-serve",
+        input.manifestPath,
+        "--evidence",
+        input.capturePath,
+        "--allowed-hosts",
+        "https://rea.lan:7878",
+        "--json",
+      ],
+    });
+
+    // The shared remediation for a refused non-loopback bind names
+    // --allowed-hosts, so this command must parse the flag and report the same
+    // constraint an operator would meet through MCP_ALLOWED_HOSTS.
+    expect(result.exitCode).toBe(1);
+    expect(result.json).toMatchObject({
+      code: "invalid_request",
+      details: {
+        operation: "environment-serve",
+        issues: [
+          {
+            path: ["allowed_hosts"],
+            reason: "invalid_value",
+            message: `Invalid --allowed-hosts: ${MCP_ALLOWED_HOSTS_FLAG_CONSTRAINT}`,
+          },
+        ],
+      },
+    });
   },
 );
 
