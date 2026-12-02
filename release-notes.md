@@ -362,6 +362,7 @@
 * **macos-pkg:** report XAR recovery at refusal ([#15497](https://github.com/morluto/rea/issues/15497)) ([2cb2c80](https://github.com/morluto/rea/commit/2cb2c80ce01e4e213f5e7382967f0f0a5c680ed3))
 * **managed:** share ambiguous member projection ([#15728](https://github.com/morluto/rea/issues/15728)) ([15e539b](https://github.com/morluto/rea/commit/15e539b939615a076f9ed899b5ad16284eabf4da))
 * **managed:** share projected member page construction ([#15786](https://github.com/morluto/rea/issues/15786)) ([71eeaf5](https://github.com/morluto/rea/commit/71eeaf584f2c8b2df04b32f6d55248b4ab7e7de6))
+* **maven:** share dependency list projection ([#15930](https://github.com/morluto/rea/issues/15930)) ([fc0d417](https://github.com/morluto/rea/commit/fc0d41797db091c4e662e43ffbccc9eea09ea9c9))
 * **maven:** share POM list row selection ([#15870](https://github.com/morluto/rea/issues/15870)) ([0058744](https://github.com/morluto/rea/commit/0058744131d12b533abee95703f4b92b5123a408))
 * **mbn:** share ELF hash segment selection ([#15569](https://github.com/morluto/rea/issues/15569)) ([4b83645](https://github.com/morluto/rea/commit/4b8364581bc25ee82e122d5ff3bf37b55efa22ff))
 * **mcp:** share client configuration presence checks ([#15708](https://github.com/morluto/rea/issues/15708)) ([98c7ee5](https://github.com/morluto/rea/commit/98c7ee53a0d4f8dc8d6bed40dae3571f974aaf3a))
