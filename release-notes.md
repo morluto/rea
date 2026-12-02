@@ -365,6 +365,7 @@
 * **setup:** share installer output normalization ([#15609](https://github.com/morluto/rea/issues/15609)) ([da0760f](https://github.com/morluto/rea/commit/da0760f7f50b0dd8b58db326a49750da01c455bb))
 * **setup:** share Kiro agent selection ([#15586](https://github.com/morluto/rea/issues/15586)) ([5f226de](https://github.com/morluto/rea/commit/5f226de4ae55c6cded5edc8b413fb50d90f508d4))
 * **setup:** share MCP stdio connection profiles ([#15734](https://github.com/morluto/rea/issues/15734)) ([a795e1a](https://github.com/morluto/rea/commit/a795e1a46a260a4a6b5743c573c777fad393d374))
+* **setup:** share missing-file checks across setup and uninstall ([#15789](https://github.com/morluto/rea/issues/15789)) ([95ac508](https://github.com/morluto/rea/commit/95ac5084cc37be7d735026beec803ce65c04055e))
 * **setup:** share registration inspection preflight ([#15477](https://github.com/morluto/rea/issues/15477)) ([0f37268](https://github.com/morluto/rea/commit/0f372680a304436f0ff601dcdb3a7e3660e5fdca))
 * **setup:** share registration path containment ([#15597](https://github.com/morluto/rea/issues/15597)) ([67a348e](https://github.com/morluto/rea/commit/67a348e60e326b776070e0ed7e064aaed14d37fb))
 * **shortcut:** share evidence range selection ([#15681](https://github.com/morluto/rea/issues/15681)) ([1ff9d32](https://github.com/morluto/rea/commit/1ff9d32b355891ad8da30e190d1668cf68dc76b5))
