@@ -155,13 +155,11 @@ it("reads identity, relationships, scripts, inventory, and md5sums cross-check",
     ],
   ]);
   expect(report.control?.maintainer_scripts).toEqual(
-    ["preinst", "postinst", "prerm", "postrm", "config", "triggers"].map(
-      (name) => ({
-        name,
-        interpreter: "/bin/sh",
-        bytes: 17,
-      }),
-    ),
+    ["preinst", "postinst", "prerm", "postrm", "config"].map((name) => ({
+      name,
+      interpreter: "/bin/sh",
+      bytes: 17,
+    })),
   );
   expect(report.data_entries.map((entry) => [entry.path, entry.type])).toEqual([
     [".", "directory"],
@@ -819,7 +817,7 @@ it("summarizes retained Debian package facts without reopening the archive", asy
     version: "1:2.03-1",
     architecture: "all",
     relationship_group_count: 6,
-    maintainer_script_count: 6,
+    maintainer_script_count: 5,
     data_entry_count: 7,
     issue_count: 0,
   });

@@ -149,6 +149,7 @@ export const DEFAULT_CONFFILES = "/etc/hello.conf\n";
 export const DEFAULT_MD5SUMS =
   "d41d8cd98f00b204e9800998ecf8427e  usr/bin/hello\n";
 export const DEFAULT_PREINST = "#!/bin/sh\nexit 0\n";
+export const DEFAULT_TRIGGERS = "activate-noawait ldconfig\n";
 
 const defaultControlEntries = (
   controlText: string,
@@ -175,19 +176,18 @@ const defaultControlEntries = (
       mode: 0o644,
     });
   if (options.scripts !== false) {
-    for (const name of [
-      "preinst",
-      "postinst",
-      "prerm",
-      "postrm",
-      "config",
-      "triggers",
-    ])
+    for (const name of ["preinst", "postinst", "prerm", "postrm", "config"])
       entries.push({
         name: `./${name}`,
         content: DEFAULT_PREINST,
         mode: 0o755,
       });
+    // triggers is a dpkg directive list, not a maintainer script.
+    entries.push({
+      name: "./triggers",
+      content: DEFAULT_TRIGGERS,
+      mode: 0o644,
+    });
   }
   return entries;
 };

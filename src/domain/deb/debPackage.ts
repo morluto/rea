@@ -133,7 +133,6 @@ export const DEB_MAINTAINER_SCRIPTS = [
   "prerm",
   "postrm",
   "config",
-  "triggers",
 ] as const;
 
 export const DEB_RELATIONSHIP_FIELDS = [
