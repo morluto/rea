@@ -29,7 +29,6 @@ describe("pyc nested-code limits", () => {
         name,
         4096,
         "Nested code walk is too large.",
-        4097,
       );
       const root = await createTestTempDirectory("rea-pyc-nested-limit-");
       const path = join(root, "sample.pyc");
@@ -50,8 +49,10 @@ describe("pyc nested-code limits", () => {
       expect(remediation?.action).toContain(
         "This allowance is the product of max_objects 64 (maximum 65536) * max_depth 64 (maximum 256).",
       );
-      // The requirement the parser measured travels with the refusal.
-      expect(remediation?.action).toContain("This walk needs 4097.");
+      // The walk stopped at the first excess, so its spend is not a
+      // requirement the refusal may report.
+      expect(remediation?.action).not.toContain("This walk needs");
+      expect(remediation?.action).not.toContain("4097");
       expect(remediation?.action).toContain("Raise max_objects above 64");
       expect(remediation?.action).toContain("Raise max_depth above 64");
     },
@@ -75,10 +76,10 @@ describe("pyc nested-code limits", () => {
     if (refused.ok) throw new Error("Expected nested_code_steps refusal");
     const { remediation } = projectAnalysisError(refused.error);
     expect(remediation?.action).toContain(
-      "max_objects is already at its maximum of 65536.",
+      "max_objects is at this operation's maximum of 65536",
     );
     expect(remediation?.action).toContain(
-      "max_depth is already at its maximum of 256.",
+      "max_depth is at this operation's maximum of 256",
     );
     expect(remediation?.action).not.toContain("Raise max_objects");
     expect(remediation?.action).not.toContain("Raise max_depth");

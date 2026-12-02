@@ -46,8 +46,9 @@ const readBudgetLine = (
  * A limit owned by one control is typed, with the requirement the parser
  * measured, so the shared refusal owner states whether raising it can help.
  * A product of several controls names each as a related parameter, since no
- * single range applies, and states the requirement the parser measured so a
- * control already at its maximum is not advised to grow.
+ * single range applies. The walk stops at the first excess, so the amount
+ * spent when it stopped is not the requirement: it passes none, and a control
+ * already at its maximum is never told to grow.
  */
 const parserLimitRecovery = (
   input: InspectPythonPycInput,
@@ -66,19 +67,17 @@ const parserLimitRecovery = (
   const product = fields
     .map((field) => readBudgetLine(input, field))
     .join(" * ");
-  const needed =
-    required === undefined ? "" : ` This walk needs ${String(required)}.`;
   const raise = fields.map((field) => {
     const selected = input[field];
     const { maximum } = PYTHON_PYC_READ_BUDGETS[field];
     return selected < maximum
-      ? `Raise ${field} above ${String(selected)}, up to ${String(maximum)}.`
-      : `${field} is already at its maximum of ${String(maximum)}.`;
+      ? `Raise ${field} above ${String(selected)}, up to ${String(maximum)}, on the next call.`
+      : `${field} is at this operation's maximum of ${String(maximum)}; select a complete artifact within that bound.`;
   });
   return {
     retryable: false as const,
     ...(fields.length > 1 ? { related: { parameters: [...fields] } } : {}),
-    remediationAction: `This allowance is the product of ${product}.${needed} ${raise.join(" ")} Repeating the unchanged request fails the same way; waiting or adding host memory does not raise these parser limits.`,
+    remediationAction: `This allowance is the product of ${product}. ${raise.join(" ")} Repeating the unchanged request fails the same way; waiting or adding host memory does not raise these parser limits.`,
   };
 };
 

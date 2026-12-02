@@ -859,7 +859,6 @@ class PycMarshalReader extends MarshalReader<MarshalValue> {
         "nested_code_steps",
         this.#nestedSteps.maximum,
         `Nested code walk exceeds ${String(this.#nestedSteps.maximum)} steps (max_objects * max_depth).`,
-        this.#nestedSteps.used + 1,
       ),
     );
     this.work.nestedSteps += 1;
@@ -877,7 +876,6 @@ class PycMarshalReader extends MarshalReader<MarshalValue> {
         "nested_code_references",
         this.#nestedRetained.maximum,
         `Nested code walk retains more than ${String(this.#nestedRetained.maximum)} code references.`,
-        this.#nestedRetained.used + codes.length,
       ),
     );
   }
