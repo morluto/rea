@@ -138,6 +138,44 @@ class Command(unittest.TestCase):
             self.assertIn("penx's Export cannot run: ", err)
 
 
+    def test_font_dir_routes_to_render(self):
+        with tempfile.TemporaryDirectory() as d:
+            html = Path(d) / "v.html"
+            run_cli("render", VALID, "-o", html)
+            code, out, err = run_cli("compare", "--json", "--font-dir", d, html, VALID)
+            self.assertEqual((code, json.loads(out)["via"]), (0, "render"))
+            self.assertIn("(--font-dir reaches render only", err)
+            code, out, err = run_cli("compare", "--via", "export", "--font-dir", d, html, VALID)
+            self.assertEqual((code, out), (2, ""))
+            self.assertIn("penx's Export cannot run: --font-dir", err)
+
+
+@unittest.skipUnless(SNAPSHOT.is_file() and HAS_PLAYWRIGHT, "needs the inspection snapshot (Pen's app) and playwright")
+class ExportWithoutABrowser(unittest.TestCase):
+    def test_auto_falls_back_export_refuses_and_unclosed_pieces_fail_the_command(self):
+        from penx.tools.app import App
+        with tempfile.TemporaryDirectory() as d:
+            html = Path(d) / "v.html"
+            run_cli("render", VALID, "-o", html)
+            no_browser = Path(d) / "no-chromium.exe"
+            args = ("--pen-app", SNAPSHOT, "--browser", no_browser, html, VALID)
+            code, out, err = run_cli("compare", "--json", *args)
+            self.assertEqual((code, json.loads(out)["via"]), (0, "render"), err)
+            self.assertIn("compared through render, without the layout pass (browser ", err)
+            code, out, err = run_cli("compare", "--via", "export", *args)
+            self.assertEqual((code, out), (2, ""))
+            self.assertIn("penx's Export cannot run: browser ", err)
+            self.assertNotIn("Traceback", err)
+            close, calls = App.close, []
+            App.close = lambda app: calls.append(close(app)) or ["browser: stuck"]  # really closes, then reports
+            try:
+                code, out, err = run_cli("compare", "--json", *args)
+            finally:
+                App.close = close
+            self.assertEqual((code, json.loads(out)["via"], len(calls)), (2, "render", 2))  # retried once
+            self.assertIn("penx compare: could not close browser: stuck", err)
+
+
 @unittest.skipUnless(SNAPSHOT.is_file() and PEN_EXPORT.is_file() and HAS_PLAYWRIGHT,
                      "needs the inspection snapshot, a Pen export from pen-compare and playwright")
 class AgainstPensExport(unittest.TestCase):

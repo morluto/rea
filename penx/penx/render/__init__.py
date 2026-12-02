@@ -9,6 +9,7 @@ from what Pen's own code export leaves out too (`dropped`) and visual approximat
 from __future__ import annotations
 
 import html as _html
+import re
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -80,6 +81,18 @@ def _by_id(n: H.PNode, node_id: str):
     return None
 
 
+_STYLE_WORDS = sorted({t for t, _ in _WEIGHT_TOKENS} | {"italic", "oblique", "variable", "vf", "font", "wght",
+                                                          "opsz", "book", "normal", "roman"}, key=len, reverse=True)
+_STYLE_REST = re.compile("|".join(_STYLE_WORDS) + r"|\d+(?:pt)?")
+
+
+def _is_family_file(stem: str, key: str) -> bool:
+    """Whether a font file's name is family `key` (lower case, without spaces or dashes) followed only by style
+    words: `Inter-Bold`, `InterVariable` and `Inter[wght]` are Inter; `InterTight-Regular` is not."""
+    low = re.sub(r"[\s_-]", "", re.sub(r"\[[^\]]*\]", "", stem.lower()))
+    return low.startswith(key) and not _STYLE_REST.sub("", low[len(key):])
+
+
 def _font_weight_style(stem: str) -> tuple[str, str]:
     low = stem.lower()
     style = "italic" if "italic" in low else "normal"
@@ -108,9 +121,9 @@ def _font_faces(families: set[str], font_dir: Path | None, doc_fonts: list | Non
     if font_dir is not None:
         files = sorted((p for p in font_dir.iterdir() if p.suffix.lower() in FONT_SUFFIXES), key=lambda p: p.name)
         for fam in found:
-            key = fam.lower().replace(" ", "").replace("-", "")
+            key = re.sub(r"[\s_-]", "", fam.lower())
             for p in files:
-                if p.stem.lower().replace(" ", "").replace("-", "").startswith(key):
+                if _is_family_file(p.stem, key):
                     found[fam] = found[fam] or str(p)
                     weight, style = _font_weight_style(p.stem)
                     css.append(f"@font-face {{ font-family: {H.quote_family(fam)}; src: url('{p.resolve().as_uri()}'); "
@@ -156,6 +169,7 @@ def render(doc: dict, base: Path | None = None, page=None, node: str | None = No
             w.stack.pop()
     w.stack.pop()
     faces, fonts = _font_faces(w.fonts, font_dir, doc.get("fonts"), w.asset_url)
+    faces = _fonts.style_text(faces)
     body = "\n".join(H.emit(e, 1) for e in w.roots)
     name = title or (node if node else (pg.p.get("name") or pg.r.id or "page"))
     script = f"\n  <script>\n{FIT_SCRIPT}\n  </script>" if fit == "width" else ""

@@ -21,6 +21,12 @@ def css_family(name: str) -> str:
     return name if ident and name.lower() not in CSS_GENERIC else '"' + name.replace('"', '\\"') + '"'
 
 
+def style_text(css: str) -> str:
+    """CSS as the text of an HTML `<style>` element. Font names and urls come from the document, and a `</`
+    in them would end the element; `\\/` is `/` to CSS, so escaping the slash keeps every value."""
+    return css.replace("</", "<\\/")
+
+
 def style_face_css(records: list[dict], asset_url) -> str | None:
     """Build `@font-face` rules for grouped font records (`[{name, styles: [...]}]`)."""
     faces = []

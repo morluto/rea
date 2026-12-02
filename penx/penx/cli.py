@@ -408,6 +408,8 @@ def _export_unavailable(a) -> str | None:
 
     if a.use_backup:
         return "--use-backup draws Pen's recovery backup; Export reads the file itself"
+    if a.font_dir:
+        return "--font-dir reaches render only; Export lays text out with the fonts the document names"
     if importlib.util.find_spec("playwright") is None:
         return "Playwright is not installed"
     try:
@@ -417,12 +419,18 @@ def _export_unavailable(a) -> str | None:
     return None
 
 
-def _exported(a, src: str):
+class _ExportUnavailable(Exception):
+    """No browser started for Export."""
+
+
+def _exported(a, src: str, unclosed: list[str]):
     """FILE's page (or --node) through penx's Export(..., "html-css", {includeLayerIds: true}), the counterpart
-    of Pen's export: the sandbox lays the document out first. Returns the HTML or an exit code."""
+    of Pen's export: the sandbox lays the document out first. Returns the HTML or an exit code, and raises
+    _ExportUnavailable when no browser starts. What could not be closed is added to `unclosed`."""
     import tempfile  # noqa: PLC0415
 
     from .render import RenderError, _pick_page  # noqa: PLC0415
+    from .render.png import ShotError  # noqa: PLC0415
     from .render import html as H  # noqa: PLC0415
     from .render.tree import expand  # noqa: PLC0415
     from .tools.app import App  # noqa: PLC0415
@@ -455,9 +463,11 @@ def _exported(a, src: str):
         try:
             code = f"Export([{json.dumps(target)}], \"html-css\", {json.dumps(str(out))}, {{includeLayerIds: true}})"
             r = app.call("execute", {"uri": app.session.uri, "description": "compare", "input": code})
+        except ShotError as exc:
+            raise _ExportUnavailable(str(exc)) from None
         finally:
-            for reason in app.close():
-                sys.stderr.write(f"penx compare: {reason}\n")
+            # what fails to close stays owned by the runtime, so a second close retries exactly those
+            unclosed += app.close() and app.close()
         if r.is_error or not out.is_file():
             sys.stderr.write(f"{src}: penx's Export failed: {_short(r.text, 1000)}\n")
             return EXIT_LOAD
@@ -473,6 +483,7 @@ def cmd_compare(a) -> int:
         sys.stderr.write(f"{a.pen_export}: {exc}\n")
         return EXIT_LOAD
     via = None  # how penx produced the candidate: "export" (with the layout pass) or "render"
+    unclosed: list[str] = []  # browser pieces Export could not close
     if Path(a.candidate).suffix.lower() in (".html", ".htm"):
         try:
             candidate = Path(a.candidate).read_text(encoding="utf-8")
@@ -488,10 +499,18 @@ def cmd_compare(a) -> int:
         if why:
             sys.stderr.write(f"{a.candidate}: compared through render, without the layout pass ({why})\n")
         if via == "export":
-            candidate = _exported(a, a.candidate)
-            if isinstance(candidate, int):
-                return candidate
-        else:
+            try:
+                candidate = _exported(a, a.candidate, unclosed)
+            except _ExportUnavailable as exc:
+                if a.via == "export":
+                    sys.stderr.write(f"{a.candidate}: penx's Export cannot run: {exc}\n")
+                    return _unclosed_exit(unclosed, EXIT_LOAD)
+                sys.stderr.write(f"{a.candidate}: compared through render, without the layout pass ({exc})\n")
+                via = "render"
+            else:
+                if isinstance(candidate, int):
+                    return _unclosed_exit(unclosed, candidate)
+        if via == "render":
             res = _render(a, a.candidate)
             if isinstance(res, int):
                 return res
@@ -515,8 +534,15 @@ def cmd_compare(a) -> int:
                 print(f"  {p['property']:<24} {p['agreement']:.1%} of {p['total']} (differ {p['differ']}, "
                       f"Pen only {p['penOnly']}, penx only {p['penxOnly']})")
     if a.min_structure is not None and r["structure"] < a.min_structure:
-        return EXIT_FINDINGS
-    return EXIT_OK
+        return _unclosed_exit(unclosed, EXIT_FINDINGS)
+    return _unclosed_exit(unclosed, EXIT_OK)
+
+
+def _unclosed_exit(unclosed: list[str], code: int) -> int:
+    """An incomplete cleanup fails the command (exit 2), whatever the comparison found."""
+    for reason in unclosed:
+        sys.stderr.write(f"penx compare: could not close {reason}\n")
+    return EXIT_LOAD if unclosed else code
 
 
 def cmd_serve(a) -> int:

@@ -7,6 +7,7 @@ import json
 import re
 import tempfile
 import unittest
+from html.parser import HTMLParser
 from pathlib import Path
 
 from penx.penio import parse_bytes
@@ -159,6 +160,28 @@ class CssMapping(unittest.TestCase):
         r = style_of(html, "r")
         self.assertEqual((r["position"], r["left"], r["top"], r["z-index"]), ("absolute", "10px", "20px", "0"))
 
+    def test_shadow_outlines_cost_linear_work_in_depth(self):
+        def reads(depth, effect):
+            node = {"type": "rectangle", "id": "leaf", "width": 4, "height": 4, "fill": "#000000"}
+            for i in range(depth):
+                node = {"type": "frame", "id": f"f{i}", "width": 100, "height": 100, "fill": "#ffffff",
+                        "children": [node], **({"effect": effect} if effect else {})}
+            calls = [0]
+            size_of = H.Writer.size_of
+
+            def counting(w, n):
+                calls[0] += 1
+                return size_of(w, n)
+            H.Writer.size_of = counting
+            try:
+                rendered(page(node))
+            finally:
+                H.Writer.size_of = size_of
+            return calls[0]
+        shadow = {"type": "shadow", "shadowType": "outer", "offset": {"x": 0, "y": 2}, "blur": 4, "color": "#00000040"}
+        self.assertLess(reads(80, shadow), 2.5 * reads(40, shadow))  # was about 4x: every frame walked its subtree
+        self.assertLess(reads(40, None), reads(40, shadow))
+
     def test_shadow_outline_tests_children_against_rounded_corners(self):
         """Pen's `silhouetteIncludesBox`: a child corner outside the frame's rounded corner puts the children
         in the outline, so the drop shadow becomes a filter."""
@@ -306,6 +329,33 @@ class CssMapping(unittest.TestCase):
         self.assertIn("@font-face", res.html)
         self.assertIn("font-family: CustomSans;", res.html)
         self.assertIn("font-weight: 500;", res.html)
+
+    def test_font_names_and_urls_cannot_end_the_style_element(self):
+        evil = "x</style><script>document.title=1</script><style>"
+        doc = page({"type": "text", "id": "tx", "content": "Hi", "fontFamily": evil},
+                   fonts=[{"name": evil, "url": "a</style>.woff2"}])
+        out = rendered(doc, base=Path(".")).html
+        scripts = []
+
+        class Tags(HTMLParser):
+            def handle_data(self, data):
+                if self.lasttag == "script":
+                    scripts.append(data)
+        Tags().feed(out)
+        self.assertFalse([s for s in scripts if "document.title" in s])
+        self.assertEqual(out.lower().count("</style"), 1)
+        self.assertIn('font-family: "x<\\/style><script>document.title=1<\\/script><style>";', out)
+
+    def test_font_dir_registers_only_the_family_itself(self):
+        from penx.render import _font_faces
+        with tempfile.TemporaryDirectory() as d:
+            for name in ("Inter-Regular.woff2", "Inter-BoldItalic.woff2", "InterTight-Regular.woff2"):
+                (Path(d) / name).write_bytes(b"")
+            css, found = _font_faces({"Inter"}, Path(d))
+        self.assertIn("Inter-Regular.woff2", css)
+        self.assertIn("Inter-BoldItalic.woff2", css)
+        self.assertNotIn("InterTight", css)
+        self.assertTrue(found["Inter"].endswith("Inter-BoldItalic.woff2"))  # first file by name
 
 
 class Documents(unittest.TestCase):

@@ -243,6 +243,16 @@ class Execute(_Doc):
         self.assertEqual(out["bt"]["width"], 140)
         self.assertEqual(out["rv"], 140)
 
+    def test_a_long_word_breaks_the_same_wherever_it_starts_a_line(self):
+        text = '{type:"text",fontSize:10,lineHeight:1,width:30,textGrowth:"fixed-width",content:"%s"}'
+        r = self.run_js(f'a=Insert("page1",{text % "abcdefghij"})\n'
+                        f'b=Insert("page1",{text % "x abcdefghij"})\n'
+                        'Print(JSON.stringify([Get(a,(n,c)=>c.bounds.height)[0],Get(b,(n,c)=>c.bounds.height)[0]]))')
+        self.assertFalse(r.is_error, r.text)
+        alone, after = json.loads(r.text.split("## Print output\n")[1].strip())
+        self.assertGreater(alone, 10)
+        self.assertEqual(after, alone + 10)
+
     def test_export_checks_are_pens(self):
         for code, text in [
                 ('Export([],"png","x")', "First argument of Export operation must be a non-empty array of node id strings!"),
@@ -326,6 +336,14 @@ class Instances(unittest.TestCase):
         r = self.s.execute({"uri": self.s.uri, "input": 'Update("o1/in1/box/leaf", {content: "D"})'})
         self.assertFalse(r.is_error, r.text)
         self.assertEqual(self.s.doc["children"][0]["children"][2]["descendants"], {"in1/leaf": {"content": "D"}})
+
+    def test_nested_instances_read_as_refs_unless_resolved(self):
+        # Pen's serializeNode: an instance inside an instance is a ref to its prototype node (outer's in1)
+        # with the outer instance's overrides below it
+        self.assertEqual(self.printed('Get("o1/in1")'), {"id": "o1/in1", "type": "ref", "ref": "in1",
+                                                          "descendants": {"leaf": {"content": "C"}}})
+        resolved = self.printed('Get("o1/in1", {resolveInstances: true})')
+        self.assertEqual((resolved["type"], resolved["children"][0]["children"][0]["content"]), ("frame", "C"))
 
     def test_layout_reaches_instance_contents(self):
         # laid out: box fills inner's 80 - 2 * 5 padding (the stored numbers would give width 0)
@@ -414,7 +432,9 @@ class Protocol(unittest.TestCase):
             self.assertEqual(json.loads(p.read_text(encoding="utf-8")), json.loads(VALID.read_text(encoding="utf-8")))
 
     def test_cancelled_requests_that_have_not_started_are_dropped_and_ping_is_answered(self):
-        msgs = [{"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": 7, "reason": "x"}},
+        msgs = [{"jsonrpc": "2.0", "method": "notifications/cancelled", "params": [1]},  # malformed: ignored
+                {"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": [9]}},
+                {"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": 7, "reason": "x"}},
                 {"jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": {"name": "get_app_state", "arguments": {}}},
                 {"jsonrpc": "2.0", "id": 8, "method": "ping"},
                 {"jsonrpc": "2.0", "id": 9, "method": "tools/list"}]

@@ -229,11 +229,12 @@
     const t = target(ref);
     if (!t || stack.includes(t)) {  // missing or cyclic: the ref as stored, without contents
       const { children, ...d } = ref;
-      return { d: plain(d), c: null, clone: false, boundary: true };
+      return { d: plain(d), c: null, clone: false, boundary: true, src: ref };
     }
     const root = icopy(ibuild(t, [...stack, t]));
     root.clone = false;
     root.boundary = true;
+    root.src = ref;
     delete root.d.reusable;
     root.d.id = ref.id;
     for (const k of Object.keys(ref)) if (!OVERRIDE_SKIP.has(k)) root.d[k] = plain(ref[k]);
@@ -248,7 +249,7 @@
       if (isObj(e)) {
         if ("type" in e) {
           const rep = ibuild(e, stack);
-          Object.assign(u, { d: rep.d, c: rep.c, clone: false, boundary: rep.boundary });
+          Object.assign(u, { d: rep.d, c: rep.c, clone: false, boundary: rep.boundary, src: rep.src });
           return;
         }
         for (const k of Object.keys(e)) if (!OVERRIDE_SKIP.has(k)) u.d[k] = plain(e[k]);
@@ -269,12 +270,42 @@
     out.id = id;
     return out;
   }
-  // what the instance shows at `r.key` (all overrides applied)
-  function overriddenView(r) {
+  // What the instance shows at `r.key`, all overrides applied. Without resolveInstances an instance inside
+  // it reads as Pen's serializeNode writes one: a ref to its prototype node (the node at the same key in
+  // the outer prototype, Pen's Ice) carrying only the outer instance's overrides at and below that key.
+  // unverified: Pen lists the properties it tracked as overridden; penx gives the stored override values.
+  function overriddenView(r, resolve) {
+    const id = r.instance.id;
+    const desc = isObj(r.instance.descendants) ? r.instance.descendants : {};
+    const t = target(r.instance);
+    const asRef = (u, key) => {
+      if (!u.clone) return u.src ? Object.assign(plain(u.src), { id: `${id}/${key}` }) : null;  // inserted by the instance
+      const o = isObj(desc[key]) ? desc[key] : {};
+      const out = { id: `${id}/${key}`, type: "ref", ref: t && t.type === "ref" ? `${t.id}/${key}` : key };
+      for (const k of Object.keys(o)) if (!OVERRIDE_SKIP.has(k)) out[k] = plain(o[k]);
+      if ("children" in o) out.children = plain(o.children);
+      const below = Object.entries(desc).filter(([k]) => k.startsWith(`${key}/`));
+      if (below.length) out.descendants = Object.fromEntries(below.map(([k, v]) => [k.slice(key.length + 1), plain(v)]));
+      return out;
+    };
+    const emit = (u, key) => {
+      if (!resolve && u.boundary) {
+        const v = asRef(u, key);
+        if (v) return v;
+      }
+      const n = u.d;
+      n.id = `${id}/${key}`;
+      if (u.c) n.children = u.c.map((m) => emit(m, childKey(key, u.boundary, m)));
+      return n;
+    };
     let hit = null;
-    walk(expand(r.instance, r.instance.id), (x) => { if (!hit && x.id === `${r.instance.id}/${r.key}`) hit = x; });
+    const find = (u, key) => {
+      if (key === r.key) hit = emit(u, key);
+      for (const m of u.c || []) if (!hit) find(m, childKey(key, u.boundary, m));
+    };
+    find(iinstance(r.instance, []), null);
     if (hit) return hit;
-    const o = isObj(r.instance.descendants) ? r.instance.descendants[r.key] : undefined;  // not reached by the walk
+    const o = desc[r.key];  // not reached by the walk
     if (isObj(o) && typeof o.type === "string") return plain(o);
     return Object.assign(plain(r.node), isObj(o) ? plain(o) : {});
   }
@@ -429,12 +460,14 @@
       if (width == null) { lines += 1; widest = Math.max(widest, g.measureText(para).width); continue; }
       let line = "";
       for (const word of lineTokens(para)) {
-        const next = line + word;
-        if (line && g.measureText(next.trimEnd()).width > width) {
+        if (line && g.measureText((line + word).trimEnd()).width > width) {
           lines += 1;
           widest = Math.max(widest, g.measureText(line.trimEnd()).width);
-          line = /^\s+$/.test(word) ? "" : word;
-        } else if (!line && g.measureText(word.trimEnd()).width > width && word.length > 1) {
+          line = "";
+          if (/^\s+$/.test(word)) continue;
+        }
+        // a word wider than the box breaks between graphemes wherever it starts its line
+        if (!line && g.measureText(word.trimEnd()).width > width && word.length > 1) {
           for (const ch of graphemes(word)) {
             const cnext = line + ch;
             if (line && g.measureText(cnext.trimEnd()).width > width) {
@@ -446,7 +479,7 @@
             }
           }
         } else {
-          line = next;
+          line += word;
         }
       }
       lines += 1; widest = Math.max(widest, g.measureText(line.trimEnd()).width);
@@ -891,7 +924,7 @@
       } else {
         const r = lookup(tgt);
         if (!r) fail(`Can't find node '${tgt}'!`);
-        const view = r.instance ? Object.assign(overriddenView(r), { id: tgt }) : r.node;
+        const view = r.instance ? Object.assign(overriddenView(r, o.resolveInstances === true), { id: tgt }) : r.node;
         nodes = [serialize(view, o.depth, o)];
         const pg = pageOf(r.instance || r.node);
         pages = [pg ? pg.id : ""];

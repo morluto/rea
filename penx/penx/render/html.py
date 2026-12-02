@@ -239,6 +239,7 @@ class Writer:
         # "absolute": file URIs (penx render); "relative": Pen's export mode ($B); "embed": data URIs
         self.asset_mode = asset_mode
         self.boxes = boxes
+        self.silhouettes: dict = {}  # id(node) -> silhouette bounds, for this writer's sizes
         self.font_usages: list[tuple[str, object, str]] = []  # (family, fontWeight, fontStyle) per text node
         self.stack: list[El] = []
         self.roots: list[El] = []
@@ -636,8 +637,9 @@ class Writer:
     def frame(self, n: PNode) -> None:
         p = n.p
         layered = layered_fills(p.get("fills"))
-        outline = BOX
-        if includes_children(n, self.size_of, self.pos_of):
+        outline = BOX  # only shadows read it; the walk below can cover the whole subtree
+        shadowed = any(e.get("enabled") and e.get("type") in ("drop", "inner") for e in p.get("effects") or [])
+        if shadowed and includes_children(n, self.size_of, self.pos_of, self.silhouettes):
             outline = BOX_WITH_CHILDREN if painted(p.get("fills")) else SILHOUETTE
         s: dict = {}
         self.dc(s, n, outline)
@@ -1096,27 +1098,36 @@ def _union(a, b):
     return min(a[0], b[0]), min(a[1], b[1]), max(a[2], b[2]), max(a[3], b[3])
 
 
-def silhouette_bounds(n: PNode, size_of=local_size, pos_of=None):
+def silhouette_bounds(n: PNode, size_of=local_size, pos_of=None, cache: dict | None = None):
     """`getSilhouetteLocalBounds` without effects: a frame's box with its stroke and (unclipped) children, a
     group's children, a shape's box with its stroke. None when empty. unverified: Pen bounds text, icons and
-    paths by their glyph or path outline; penx uses the node's box."""
+    paths by their glyph or path outline; penx uses the node's box. `cache` keeps each node's bounds."""
+    if cache is not None and id(n) in cache:
+        return cache[id(n)]
+    out = _silhouette(n, size_of, pos_of, cache)
+    if cache is not None:
+        cache[id(n)] = out
+    return out
+
+
+def _silhouette(n: PNode, size_of, pos_of, cache):
     w, h = size_of(n)
     if n.kind == "group":
         out = None
         for c in n.children:
             if c.p["enabled"]:
-                out = _union(out, _placed_silhouette(c, size_of, pos_of))
+                out = _union(out, _placed_silhouette(c, size_of, pos_of, cache))
         return out
     out = _union((0.0, 0.0, w, h), stroke_bounds(n, w, h) if n.kind != "text" else None)
     if n.kind == "frame" and not n.p.get("clip"):
         for c in n.children:
             if c.p["enabled"]:
-                out = _union(out, _placed_silhouette(c, size_of, pos_of))
+                out = _union(out, _placed_silhouette(c, size_of, pos_of, cache))
     return out
 
 
-def _placed_silhouette(c: PNode, size_of, pos_of):
-    b = silhouette_bounds(c, size_of, pos_of)
+def _placed_silhouette(c: PNode, size_of, pos_of, cache=None):
+    b = silhouette_bounds(c, size_of, pos_of, cache)
     if b is None:
         return None
     x, y = pos_of(c) if pos_of else (float(c.p.get("x") or 0.0), float(c.p.get("y") or 0.0))
@@ -1124,7 +1135,7 @@ def _placed_silhouette(c: PNode, size_of, pos_of):
     return (min(q[0] for q in pts), min(q[1] for q in pts), max(q[0] for q in pts), max(q[1] for q in pts))
 
 
-def includes_children(n: PNode, size_of=local_size, pos_of=None) -> bool:
+def includes_children(n: PNode, size_of=local_size, pos_of=None, cache: dict | None = None) -> bool:
     """`silhouetteIncludesChildren`: some enabled, visible child whose silhouette is not inside the frame's
     (rounded) fill box; always for a frame without a painted fill, never past a clip."""
     for c in n.children:
@@ -1134,7 +1145,7 @@ def includes_children(n: PNode, size_of=local_size, pos_of=None) -> bool:
             return True
         if n.p.get("clip"):
             return False
-        b = silhouette_bounds(c, size_of, pos_of)
+        b = silhouette_bounds(c, size_of, pos_of, cache)
         if b is None:
             continue  # unverified: Pen tests an empty bounds object
         w, h = size_of(n)

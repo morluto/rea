@@ -139,8 +139,9 @@ def serve(app: App, inp=None, out=None, err=None) -> int:
                     continue
                 method = msg.get("method")
                 if method == "notifications/cancelled":
-                    rid = (msg.get("params") or {}).get("requestId")
-                    if rid is not None:
+                    params = msg.get("params")
+                    rid = params.get("requestId") if isinstance(params, dict) else None
+                    if isinstance(rid, (str, int)) and not isinstance(rid, bool):  # JSON-RPC ids
                         with state_lock:
                             cancelled.add(_key(rid))
                     continue

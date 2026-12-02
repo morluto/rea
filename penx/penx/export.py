@@ -442,7 +442,7 @@ class Exporter:
         w = self.writer(layer_ids=False, layer_names=False, asset_mode="embed" if embed else "absolute")
         write_roots(w, roots, self.boxes)
         body = "\n".join(H.emit(e, 2) for e in w.roots)
-        faces = fonts.style_face_css(fonts.grouped(self.doc.get("fonts")), w.asset_url) or ""
+        faces = fonts.style_text(fonts.style_face_css(fonts.grouped(self.doc.get("fonts")), w.asset_url) or "")
         return (f"<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<style>\n{faces}\n"
                 f"  html, body {{ margin: 0; padding: 0; background: {background}; }}\n"
                 f"  .penx-canvas {{ display: inline-block; vertical-align: top; }}\n"
