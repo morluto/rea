@@ -74,7 +74,7 @@ only up to 16 MiB. A larger or invalid JSON chunk stays a region, and
 ## CLI
 
 ```sh
-rea inspect-artifact Duck.glb --detail summary --json
+rea inspect-artifact Duck.glb --detail summary --evidence_output duck-evidence.json --json
 rea extract-artifact texture.ktx2 --json
 ```
 

@@ -527,7 +527,7 @@ segments, gzip and gzdata bodies, and the limitations kept beside the facts.
 Inventory and extract a Nintendo DS ROM's CPU binaries, overlays, and files:
 
 ```sh
-rea inspect-artifact ./game.nds --detail summary --json
+rea inspect-artifact ./game.nds --detail summary --evidence_output nds-evidence.json --json
 rea extract-artifact ./game.nds --json
 ```
 
@@ -537,7 +537,7 @@ checksum and range limitations, and what is not decoded.
 Inventory and extract a Sega Mega Drive or Genesis ROM, including an SMD dump:
 
 ```sh
-rea inspect-artifact ./game.bin --detail summary --json
+rea inspect-artifact ./game.bin --detail summary --evidence_output megadrive-evidence.json --json
 rea extract-artifact ./game.smd --json
 ```
 
@@ -547,7 +547,7 @@ Inventory and extract a Nintendo 64 ROM. z64, v64 and n64 dumps all yield a
 big-endian `program.z64`:
 
 ```sh
-rea inspect-artifact ./game.z64 --detail summary --json
+rea inspect-artifact ./game.z64 --detail summary --evidence_output n64-evidence.json --json
 rea extract-artifact ./game.z64 --json
 ```
 
