@@ -106,26 +106,21 @@ const timer = {
   appliesAt: "next_operation",
 } as const;
 
-const asarSettingScope = () =>
-  ({
-    unit: "bytes",
-    appliesAt: "next_operation",
-    provider: "rea-artifact-graph",
-    relatedProviders: [
-      "rea-javascript-application",
-      "rea-cdp-electron",
-      "rea-v8-inspector",
-    ],
-    operations: [
-      "open_binary",
-      "inspect_artifact",
-      "inventory_artifact",
-      "extract_artifact",
-      "analyze_javascript_application",
-      "inspect_electron_page",
-      "observe_javascript_runtime",
-    ],
-  }) as const;
+const asarRelatedProviders = [
+  "rea-javascript-application",
+  "rea-cdp-electron",
+  "rea-v8-inspector",
+] as const;
+
+const asarOperations = [
+  "open_binary",
+  "inspect_artifact",
+  "inventory_artifact",
+  "extract_artifact",
+  "analyze_javascript_application",
+  "inspect_electron_page",
+  "observe_javascript_runtime",
+] as const;
 
 /** Operations that invoke Ghidra's decompiler directly or through a workflow. */
 const ghidraDecompileOperations = [
@@ -253,7 +248,11 @@ export const ANALYSIS_SETTINGS = {
     defaultValue: DEFAULT_ASAR_MAX_LISTING_BYTES,
     minimum: 1,
     maximum: MAXIMUM_ASAR_MAX_LISTING_BYTES,
-    ...asarSettingScope(),
+    unit: "bytes",
+    appliesAt: "next_operation",
+    provider: "rea-artifact-graph",
+    relatedProviders: [...asarRelatedProviders],
+    operations: [...asarOperations],
   },
   "ghidra.value_flow_max_operations": {
     updateMode: "runtime",
@@ -306,7 +305,11 @@ export const ANALYSIS_SETTINGS = {
     defaultValue: DEFAULT_ASAR_MAX_HEADER_BYTES,
     minimum: 1,
     maximum: MAXIMUM_ASAR_MAX_HEADER_BYTES,
-    ...asarSettingScope(),
+    unit: "bytes",
+    appliesAt: "next_operation",
+    provider: "rea-artifact-graph",
+    relatedProviders: [...asarRelatedProviders],
+    operations: [...asarOperations],
   },
   "ghidra.startup_timeout_ms": {
     updateMode: "runtime",
