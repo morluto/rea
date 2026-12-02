@@ -91,12 +91,12 @@ provider output error instead of a partial result.
 
 ## Limits
 
-| Control              | Setting                    | Launch seed                    | Default  | Range              |
-| -------------------- | -------------------------- | ------------------------------ | -------- | ------------------ |
-| `command_timeout_ms` | `floss.command_timeout_ms` | `REA_FLOSS_COMMAND_TIMEOUT_MS` | 600000   | 1 to 2147483647    |
-| `max_output_bytes`   | `floss.max_output_bytes`   | `REA_FLOSS_MAX_OUTPUT_BYTES`   | 67108864 | 4096 to 1073741824 |
-| `max_strings`        | `floss.max_strings`        | `REA_FLOSS_MAX_STRINGS`        | 2000     | 1 to 1000000       |
-| `max_file_bytes`     | none (per call only)       | none                           | 512 MiB  | 1 byte to 16 GiB   |
+| Control              | Setting                    | Launch seed                    | Default  | Range             |
+| -------------------- | -------------------------- | ------------------------------ | -------- | ----------------- |
+| `command_timeout_ms` | `floss.command_timeout_ms` | `REA_FLOSS_COMMAND_TIMEOUT_MS` | 600000   | 1 to 2147483647   |
+| `max_output_bytes`   | `floss.max_output_bytes`   | `REA_FLOSS_MAX_OUTPUT_BYTES`   | 67108864 | 4096 to 536870888 |
+| `max_strings`        | `floss.max_strings`        | `REA_FLOSS_MAX_STRINGS`        | 2000     | 1 to 1000000      |
+| `max_file_bytes`     | none (per call only)       | none                           | 512 MiB  | 1 byte to 16 GiB  |
 
 A call argument wins over a runtime override from `update_analysis_settings`,
 which wins over the launch seed, which wins over the default. `limits` in the

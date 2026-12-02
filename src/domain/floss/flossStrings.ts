@@ -1,6 +1,9 @@
 import { z } from "zod";
 
-import { MAX_NODE_TIMER_DELAY_MS } from "../analysisResourceLimits.js";
+import {
+  MAX_NODE_TIMER_DELAY_MS,
+  NODE_MAX_STRING_LENGTH,
+} from "../analysisResourceLimits.js";
 import { knownCoverageStatusSchema } from "../coverage.js";
 import { digestSchema } from "../digests.js";
 import { absoluteLocalPathStringSchema } from "../localPath.js";
@@ -24,7 +27,9 @@ export const FLOSS_SETTING_BOUNDS = {
   },
   max_output_bytes: {
     minimum: 4096,
-    maximum: 1024 * 1024 * 1024,
+    // FLOSS's stdout is decoded as one string for JSON.parse, so the
+    // allowance stays within Node's single-string ceiling.
+    maximum: NODE_MAX_STRING_LENGTH,
     // FLOSS prints one JSON document; it is parsed once the command exits.
     default_value: 64 * 1024 * 1024,
   },

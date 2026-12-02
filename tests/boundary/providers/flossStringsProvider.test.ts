@@ -9,25 +9,34 @@ import { flossStringsSchema } from "../../../src/domain/floss/flossStrings.js";
 import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
 import { PrivateRuntimeRoot } from "../../../src/process/PrivateRuntimeRoot.js";
 import { cleanupOwnedProcessGroup } from "../../../src/process/ProcessOwnership.js";
+import { spawnOwnedProviderProcess } from "../../../src/process/ProviderProcess.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import {
   FLOSS_STUB_SAMPLE as SAMPLE,
-  flossInterpreterLauncher,
   flossStubService as stubService,
   writeFlossStub,
 } from "../../fixtures/floss/flossStub.js";
 import { expectProviderLaunchCleanup } from "../../support/process/expectProviderLaunchCleanup.js";
+import { waitForTestPidFile } from "../../support/process/pidFile.js";
+import { testWaitDeadline } from "../../support/testWait.js";
 
 const it = test.skipIf(process.platform === "win32");
 
-const stubPid = async (args: string): Promise<number> => {
-  for (;;) {
-    try {
-      return Number(await readFile(`${args}.pid`, "utf8"));
-    } catch {
-      await new Promise((resolve) => setTimeout(resolve, 20));
-    }
-  }
+/**
+ * The stand-in's PID within the test deadline. When `running` is given, an
+ * inspection that settles before the stand-in publishes its PID fails the
+ * wait with that result instead of waiting out the deadline.
+ */
+const stubPid = (args: string, running?: Promise<unknown>): Promise<number> => {
+  const published = waitForTestPidFile(`${args}.pid`, testWaitDeadline());
+  if (running === undefined) return published;
+  const settledFirst = running.then((result) => {
+    throw new Error(
+      `FLOSS inspection settled before the stand-in started: ${JSON.stringify(result)}`,
+    );
+  });
+  settledFirst.catch(() => undefined);
+  return Promise.race([published, settledFirst]);
 };
 
 const fixture = async (mode: string) => {
@@ -261,22 +270,28 @@ describe("inspect_floss_strings with a FLOSS stand-in", () => {
       { path: sample },
       { signal: controller.signal },
     );
-    const pid = await stubPid(args);
-    controller.abort();
-    const result = await pending;
-    expect(result.ok).toBe(false);
-    if (result.ok) return;
-    expect(result.error._tag).toBe("AnalysisCancelledError");
-    expect(result.error.cleanupIncomplete).toBe(false);
-    await expectProviderLaunchCleanup([{ pid, cwd: undefined }]);
-    await expect(service.close()).resolves.toBeUndefined();
+    try {
+      const pid = await stubPid(args, pending);
+      controller.abort();
+      const result = await pending;
+      expect(result.ok).toBe(false);
+      if (result.ok) return;
+      expect(result.error._tag).toBe("AnalysisCancelledError");
+      expect(result.error.cleanupIncomplete).toBe(false);
+      await expectProviderLaunchCleanup([{ pid, cwd: undefined }]);
+    } finally {
+      // Stop and join the run even when the wait or an assertion failed.
+      controller.abort();
+      await pending;
+      await service.close();
+    }
   });
 
   it("retains a failed process cleanup and retries it before the next run", async () => {
     const { command, sample, args } = await fixture("hang");
     let attempts = 0;
     const launcher: FlossLauncher = async (spawn) => {
-      const launched = await flossInterpreterLauncher(spawn);
+      const launched = await spawnOwnedProviderProcess(spawn);
       const cleanup =
         launched.cleanup ??
         (() => cleanupOwnedProcessGroup(launched.ownership));
@@ -294,27 +309,31 @@ describe("inspect_floss_strings with a FLOSS stand-in", () => {
       { ...process.env, FLOSS_STUB_MODE: "hang", FLOSS_STUB_ARGS: args },
       launcher,
     );
-    const first = await service.inspect({
-      path: sample,
-      command_timeout_ms: 300,
-    });
-    expect(first.ok).toBe(false);
-    if (first.ok) return;
-    expect(first.error.cleanupIncomplete).toBe(true);
-    const pid = await stubPid(args);
-    const second = await service.inspect({
-      path: sample,
-      command_timeout_ms: 300,
-    });
-    expect(second.ok).toBe(false);
-    if (second.ok) return;
-    expect(second.error._tag).toBe("AnalysisTimeoutError");
-    expect(second.error.cleanupIncomplete).toBe(false);
-    expect(JSON.stringify(projectAnalysisError(second.error))).toContain(
-      "floss.command_timeout_ms",
-    );
-    await expectProviderLaunchCleanup([{ pid, cwd: undefined }]);
-    await expect(service.close()).resolves.toBeUndefined();
+    try {
+      const first = await service.inspect({
+        path: sample,
+        command_timeout_ms: 300,
+      });
+      expect(first.ok).toBe(false);
+      if (first.ok) return;
+      expect(first.error.cleanupIncomplete).toBe(true);
+      const pid = await stubPid(args);
+      const second = await service.inspect({
+        path: sample,
+        command_timeout_ms: 300,
+      });
+      expect(second.ok).toBe(false);
+      if (second.ok) return;
+      expect(second.error._tag).toBe("AnalysisTimeoutError");
+      expect(second.error.cleanupIncomplete).toBe(false);
+      expect(JSON.stringify(projectAnalysisError(second.error))).toContain(
+        "floss.command_timeout_ms",
+      );
+      await expectProviderLaunchCleanup([{ pid, cwd: undefined }]);
+    } finally {
+      // Closing retries any cleanup the run retained.
+      await service.close();
+    }
   });
 
   it.each([

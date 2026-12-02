@@ -7,7 +7,6 @@ import {
   type FlossLauncher,
 } from "../../../src/floss/FlossStringsProvider.js";
 import { ok } from "../../../src/domain/result.js";
-import { spawnOwnedProviderProcess } from "../../../src/process/ProviderProcess.js";
 
 /**
  * A FLOSS result document. Static strings are present but disabled, as FLOSS
@@ -124,12 +123,6 @@ export const FLOSS_STUB_SAMPLE = Buffer.from(
   "latin1",
 );
 
-// The stand-in runs under node, so its process-table command is node rather
-// than the selected path; disable argv-prefix matching as interpreter-driven
-// launch scripts do. Process-group ownership is still verified.
-export const flossInterpreterLauncher: FlossLauncher = (spawn) =>
-  spawnOwnedProviderProcess({ ...spawn, expectedCommand: null });
-
 /** Write the stand-in as an executable node script named `floss-stub.cjs`. */
 export const writeFlossStub = async (root: string): Promise<string> => {
   const command = join(root, "floss-stub.cjs");
@@ -139,17 +132,20 @@ export const writeFlossStub = async (root: string): Promise<string> => {
   return command;
 };
 
-/** A service whose provider runs `command` through the interpreter launcher. */
+/**
+ * A service whose provider runs `command` through the production launcher.
+ * The stand-in runs under node, like a pip-installed floss under Python.
+ */
 export const flossStubService = (
   command: string,
   environment: Readonly<NodeJS.ProcessEnv>,
-  launcher: FlossLauncher = flossInterpreterLauncher,
+  launcher?: FlossLauncher,
 ) =>
   new FlossStringsService(
     new FlossStringsProvider({
       environment,
       selectCommand: () => ok(command),
-      launcher,
+      ...(launcher === undefined ? {} : { launcher }),
     }),
     environment,
   );

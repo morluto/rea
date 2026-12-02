@@ -13,7 +13,7 @@ const stack = (string: string, fn: number) => ({
 
 const document = (overrides: {
   analysis?: Record<string, boolean>;
-  strings?: Record<string, unknown[]>;
+  strings?: Record<string, unknown[] | undefined>;
 }) =>
   JSON.stringify({
     metadata: {
@@ -133,6 +133,41 @@ describe("parseFlossResult", () => {
     expect(
       parsed.value.classes.find((entry) => entry.type === "decoded"),
     ).toMatchObject({ examined: false, count: 0 });
+  });
+
+  it("lists a class larger than the engine's argument limit", () => {
+    const count = 200_000;
+    const parsed = parseFlossResult(
+      document({
+        strings: {
+          static_strings: Array.from({ length: count }, (_, index) => ({
+            string: `s${String(index)}`,
+            offset: index,
+          })),
+        },
+      }),
+      ["static"],
+      count,
+    );
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    expect(parsed.value.strings).toHaveLength(count);
+    expect(parsed.value.strings.at(-1)?.string).toBe(`s${String(count - 1)}`);
+  });
+
+  it("refuses an enabled class without a result array", () => {
+    expect(
+      parseFlossResult(
+        document({ strings: { stack_strings: undefined } }),
+        ["stack"],
+        100,
+      ),
+    ).toMatchObject({
+      ok: false,
+      error: expect.stringContaining(
+        "enables stack strings but has no strings.stack_strings array",
+      ),
+    });
   });
 
   it("reports FLOSS's own run facts", () => {

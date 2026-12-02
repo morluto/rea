@@ -107,29 +107,30 @@ const blank = (
 
 type ResultDocument = z.infer<typeof resultDocument>;
 
+/** The strings FLOSS listed for one class, or undefined when it listed none. */
 const classStrings = (
   document: ResultDocument,
   type: FlossStringType,
-): readonly FlossString[] => {
+): readonly FlossString[] | undefined => {
   const { strings } = document;
   switch (type) {
     case "static":
-      return (strings.static_strings ?? []).map((entry) => ({
+      return strings.static_strings?.map((entry) => ({
         ...blank(type, entry.string, text(entry.encoding)),
         offset: value(entry.offset),
       }));
     case "stack":
     case "tight":
       return (
-        (type === "stack" ? strings.stack_strings : strings.tight_strings) ?? []
-      ).map((entry) => ({
+        type === "stack" ? strings.stack_strings : strings.tight_strings
+      )?.map((entry) => ({
         ...blank(type, entry.string, text(entry.encoding)),
         offset: value(entry.frame_offset ?? entry.offset),
         function: value(entry.function),
         program_counter: value(entry.program_counter),
       }));
     case "decoded":
-      return (strings.decoded_strings ?? []).map((entry) => ({
+      return strings.decoded_strings?.map((entry) => ({
         ...blank(type, entry.string, text(entry.encoding)),
         address: value(entry.address),
         address_type: text(entry.address_type),
@@ -151,8 +152,10 @@ const runtime = (
  * Parse FLOSS's JSON result document. Requested classes are listed in
  * `FLOSS_STRING_TYPES` order; at most `maxStrings` strings are listed across
  * them and the rest are counted. A class FLOSS did not enable is reported as
- * not examined rather than as zero strings. A class the caller did not
- * request is not counted, so it is not reported even if FLOSS ran it.
+ * not examined rather than as zero strings, and a requested class FLOSS
+ * enabled without a result array refuses the document instead of reading as
+ * zero strings. A class the caller did not request is not counted, so it is
+ * not reported even if FLOSS ran it.
  */
 export const parseFlossResult = (
   stdout: string,
@@ -181,9 +184,15 @@ export const parseFlossResult = (
     if (!requested.includes(type)) continue;
     const examined = enabled(document, type);
     const found = examined ? classStrings(document, type) : [];
+    if (found === undefined)
+      return err(
+        `FLOSS stdout enables ${type} strings but has no strings.${type}_strings array`,
+      );
     const room = Math.max(0, maxStrings - listed.length);
     const kept = found.slice(0, room);
-    listed.push(...kept);
+    // Appending one at a time: spreading a large class into push() exceeds
+    // the engine's argument limit.
+    for (const entry of kept) listed.push(entry);
     totalStrings += found.length;
     classes.push({
       type,

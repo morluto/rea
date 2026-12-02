@@ -541,6 +541,11 @@ export class FlossStringsProvider implements FlossStringsPort {
           arguments: flossArguments(input, target),
           cwd: pathApi.parse(target.snapshotPath).root,
           runId: `rea-floss-${randomUUID()}`,
+          // pip installs floss as a Python entry script, so the process table
+          // shows the interpreter rather than the selected path. Match by
+          // process group and run identity only, as other interpreter-driven
+          // providers do; argv-prefix matching would refuse cleanup.
+          expectedCommand: null,
           hostEnvironment: {
             ...snapshotEnvironment(this.options.environment, platform),
             LC_ALL: "C",
