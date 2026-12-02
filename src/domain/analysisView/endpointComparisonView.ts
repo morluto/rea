@@ -1,3 +1,4 @@
+import { viewParentIdentity } from "./viewParentIdentity.js";
 import { analysisViewPageFields } from "./analysisViewPageFields.js";
 import { z } from "zod";
 import type { StaticObservedEndpointComparison } from "../javascript/staticObservedEndpointSchemas.js";
@@ -181,9 +182,7 @@ export const projectEndpointComparisonView = (
     ...context
   } = parsed.value;
   const shared = {
-    parent_evidence_id: parent.evidenceId,
-    parent_operation: "compare_static_and_observed_endpoints" as const,
-    parent_digest: parent.evidenceId.slice(3),
+    ...viewParentIdentity(parent, "compare_static_and_observed_endpoints"),
     artifact: null,
     limitations: boundedViewLimitations(parent, limitations),
     unknowns:

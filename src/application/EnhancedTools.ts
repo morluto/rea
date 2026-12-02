@@ -633,25 +633,13 @@ export class EnhancedTools {
               limited_directions: directionFallback,
             }
           : withRequiredLimitedDirections(reportedCoverage, directionFallback);
-      const relationshipLimitations =
+      // relationship_coverage already carries reported limitations, its
+      // reason and its diagnostics. A node keeps only the provider's own
+      // caveats that no coverage classified.
+      const nodeLimitations =
         reportedCoverage === undefined
-          ? [
-              ...execution.limitations,
-              "Provider did not report relationship coverage.",
-            ]
-          : [
-              ...(reportedCoverage.status === "partial"
-                ? reportedCoverage.limitations
-                : reportedCoverage.status === "unknown"
-                  ? [reportedCoverage.reason]
-                  : []),
-              ...("diagnostics" in reportedCoverage
-                ? reportedCoverage.diagnostics
-                : []),
-            ];
-      const nodeLimitations = [...new Set(relationshipLimitations)].sort(
-        compareUnicodeCodePoints,
-      );
+          ? [...new Set(execution.limitations)].sort(compareUnicodeCodePoints)
+          : [];
       nodes.push({
         address: current.address,
         status: "ok",

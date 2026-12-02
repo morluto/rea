@@ -28,7 +28,10 @@ in another `http://maven.apache.org/POM/` model namespace is
 `unsupported_target`, and so is a project in a Maven POM namespace whose
 `modelVersion` names another model. A legacy unqualified project that declares
 another `modelVersion` is read with the 4.0.0 model rules. REA reads structural
-declarations in the project's namespace. A Gradle metadata object starts with
+declarations in the project's namespace. A POM is read as UTF-8, as UTF-16
+with a byte order mark, or as ISO-8859-1 when its XML declaration says so; a
+POM that declares another encoding is `unsupported_target`. A Gradle metadata
+object starts with
 `formatVersion`.
 Version `1.1` can omit `component` and `variants`. For other revisions, REA
 also requires a `component` object or `variants` array as format evidence.

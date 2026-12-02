@@ -1,3 +1,4 @@
+import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
 import {
   pythonPycSchema,
@@ -17,7 +18,11 @@ import {
   completeWithinViewCoverage,
   selectedViewPage,
 } from "./analysisViewCoverage.js";
-import { filterSet, selectViewRows } from "./selectViewRows.js";
+import {
+  filterSet,
+  pickSourceOrderedFields,
+  selectViewRows,
+} from "./selectViewRows.js";
 
 const code = pythonPycSchema.shape.code_objects.element;
 
@@ -72,9 +77,7 @@ export const projectPythonPycView = (
   const { code_objects, limitations, ...identity } = parsed.value;
   const summary = { ...identity, limitation_count: limitations.length };
   const shared = {
-    parent_evidence_id: parent.evidenceId,
-    parent_operation: "inspect_python_pyc" as const,
-    parent_digest: parent.evidenceId.slice(3),
+    ...viewParentIdentity(parent, "inspect_python_pyc"),
     artifact: {
       path: identity.artifact.path,
       sha256: identity.artifact.sha256,
@@ -94,9 +97,7 @@ export const projectPythonPycView = (
   const indices = filterSet(view.indices);
   const fields = new Set<string>(view.fields ?? code.keyof().options);
   const projectRow = (row: PythonPycCodeObject, source_index: number) => ({
-    ...Object.fromEntries(
-      Object.entries(row).filter(([key]) => fields.has(key)),
-    ),
+    ...pickSourceOrderedFields(row, fields),
     source_index,
   });
   const matches =

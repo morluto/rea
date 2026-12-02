@@ -44,8 +44,10 @@ import {
   readDevicetreeHeader,
 } from "./firmware/devicetreeHeader.js";
 import { hasEspNvsHeader } from "./firmware/espNvsParser.js";
+import { arArchiveKind } from "./arFormat.js";
 import { hasDebPackageHeader } from "./deb/debPackage.js";
 import { observePythonBytecodePrefix } from "./python/pythonBytecodeIdentity.js";
+import { hasEvtxHeader } from "./evtxArchive/evtxArchiveFormat.js";
 import { hasSqliteHeader } from "./sqliteFormat.js";
 import { recognizeTarPrefix, tarHeaderRefusal } from "./tarFormat.js";
 import {
@@ -61,6 +63,7 @@ import {
   hasVulkanPipelineCacheHeader,
 } from "./mediaAssetFormats.js";
 import { hasWxapkgEncryptedMagic, hasWxapkgHeader } from "./wxapkgFormat.js";
+import { swfSignature } from "./swfSignature.js";
 import { hasZipSignature } from "./zipPackageFormat.js";
 
 /** Formats recognized from leading bytes before native executable headers. */
@@ -75,6 +78,7 @@ export type RecognizedArtifactFormat = Extract<
   | "unityfs"
   | "wxapkg"
   | "tar"
+  | "ar"
   | "dds"
   | "glb"
   | "ktx"
@@ -102,6 +106,7 @@ export type RecognizedArtifactFormat = Extract<
   | "esp-flash-image"
   | "esp-image"
   | "fit"
+  | "swf"
   | "qualcomm-mbn"
   | "apple-img4"
   | "ntfs-mft"
@@ -117,6 +122,7 @@ export type RecognizedArtifactFormat = Extract<
  * records only the file itself; the inspection routes it to that tool.
  */
 export const STANDALONE_ARTIFACT_FORMATS = [
+  "evtx",
   "sqlite",
   "windows-shortcut",
   "python-pyc",
@@ -343,6 +349,7 @@ export const ARTIFACT_FORMAT_RECOGNIZERS: readonly ArtifactFormatRecognizer[] =
         : { state: "refused", format: "esp-image", reason: ESP8266_REFUSAL };
     },
     when("fit", hasFitImagesNode),
+    when("swf", (prefix) => swfSignature(prefix) !== undefined),
     when("ntfs-mft", hasMftFileRecordHeader),
     when("systemd-journal", hasSystemdJournalHeader),
     when("auditd-log", hasAuditdLogRecord),
@@ -356,9 +363,11 @@ export const ARTIFACT_FORMAT_RECOGNIZERS: readonly ArtifactFormatRecognizer[] =
         ? { state: "recognized", format: "kubernetes-audit-log" }
         : undefined;
     },
+    when("evtx", hasEvtxHeader),
     when("sqlite", hasSqliteHeader),
     when("windows-shortcut", hasWindowsShortcutHeader),
     when("deb", hasDebPackageHeader),
+    when("ar", (prefix) => arArchiveKind(prefix) !== undefined),
     ({ prefix, fileSize }) =>
       hasEspNvsHeader(prefix, fileSize)
         ? { state: "recognized", format: "esp-nvs" }

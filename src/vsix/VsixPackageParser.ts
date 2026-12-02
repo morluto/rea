@@ -3,6 +3,7 @@ import { accountZipMemberRegion } from "../domain/zip/zipMemberRegion.js";
 import {
   decodeLimit,
   malformedInput,
+  unrecognizedInput,
   ParseFailureError,
 } from "../domain/parseFailure.js";
 import {
@@ -14,12 +15,13 @@ import {
 
 import {
   ArtifactReaderFailure,
-  decodeZipEntryText,
+  zipDirectoryRecords,
   zipEntryNameLimitations,
   throwZipPackageFailure,
   ZIP_READER_OPTIONS,
   zipEntryPath,
   zipListingCoverage,
+  zipLocalRecord,
   isZipFileEntry,
   readBoundedZipMember,
   zipMemberSize,
@@ -146,11 +148,15 @@ const readMemberBytes = async (
   label: string,
   limitName: "max_manifest_bytes" | "max_member_bytes",
 ): Promise<Uint8Array> => {
-  const exceeded = (required: number) =>
+  const exceeded = (required?: number) =>
     decodeLimit(
       VSIX_PACKAGE_FORMAT,
       `${label} exceeds the ${String(maximum)}-byte budget.`,
-      { name: limitName, maximum, required },
+      {
+        name: limitName,
+        maximum,
+        ...(required === undefined ? {} : { required }),
+      },
     );
   try {
     return await readBoundedZipMember(entry, signal, maximum, exceeded);
@@ -822,8 +828,9 @@ export const parseVsixPackage = async (
       VSIX_PACKAGE_FORMAT,
       "Selected artifact length disagrees with the retained bytes.",
     );
+  // Bytes without a ZIP signature are another format, not a damaged package.
   if (!hasZipSignature(bytes))
-    throw malformedInput(
+    throw unrecognizedInput(
       VSIX_PACKAGE_FORMAT,
       "Selected file is not a ZIP archive (VS Code .vsix).",
     );
@@ -832,18 +839,18 @@ export const parseVsixPackage = async (
   try {
     const entries: Entry[] = [];
     try {
-      for await (const entry of reader.getEntriesGenerator({
-        decodeText: decodeZipEntryText,
-        ...(signal === undefined ? {} : { signal }),
-      })) {
+      for await (const { entry, declaredEntries } of zipDirectoryRecords(
+        reader,
+        signal === undefined ? {} : { signal },
+      )) {
         if (entries.length >= input.max_entries)
           throw decodeLimit(
             VSIX_PACKAGE_FORMAT,
-            `VS Code extension ZIP exceeds the ${String(input.max_entries)}-entry budget.`,
+            `VS Code extension ZIP declares ${String(declaredEntries)} entries, above the ${String(input.max_entries)}-entry budget.`,
             {
               name: "max_entries",
               maximum: input.max_entries,
-              required: entries.length + 1,
+              required: declaredEntries,
             },
           );
         entries.push(entry);
@@ -856,14 +863,7 @@ export const parseVsixPackage = async (
       directoryOffset === undefined
         ? undefined
         : await accountZipMemberRegion(
-            entries.map((entry) => ({
-              offset: entry.offset,
-              compressedSize: entry.compressedSize,
-              uncompressedSize: entry.uncompressedSize,
-              crc32: entry.crc32,
-              zip64: entry.zip64,
-              dataDescriptor: entry.bitFlag?.dataDescriptor ?? false,
-            })),
+            entries.map(zipLocalRecord),
             directoryOffset,
             (at, length) => Promise.resolve(bytes.subarray(at, at + length)),
           ),
@@ -933,89 +933,77 @@ export const parseVsixPackage = async (
     const vsixMember = uniqueByPath("extension.vsixmanifest");
     const packageMember = uniqueByPath("extension/package.json");
     let examined = 0;
-    let vsixParsed: ParsedVsixManifest | undefined;
-    let vsixBytes: number | null = null;
-    if (vsixMember === undefined)
-      limitations.push(VSIX_LIMITATIONS.noVsixmanifest);
-    else if (vsixMember.traverses || vsixMember.encrypted) {
-      limitations.push(
-        vsixMember.encrypted
-          ? "Selected extension.vsixmanifest is encrypted and was not extracted."
-          : VSIX_LIMITATIONS.traverses(vsixMember.sourceName),
-      );
-    } else {
-      const decoded = await readMemberBytes(
-        vsixMember.entry,
-        signal,
-        input.max_manifest_bytes,
-        "Selected extension.vsixmanifest",
-        "max_manifest_bytes",
-      );
-      vsixBytes = decoded.length;
-      examined += decoded.length;
-      let vsixText: string | undefined;
-      try {
-        vsixText = decodeXmlPlistText(decoded);
-      } catch {
+    const readManifest = async (
+      member: InventoriedMember | undefined,
+      missing: string,
+      textKind: "XML" | "JSON",
+    ) => {
+      if (member === undefined) {
+        limitations.push(missing);
+        return undefined;
+      }
+      let bytes: number | null = null;
+      let text: string | undefined;
+      if (member.traverses || member.encrypted) {
         limitations.push(
-          "The selected extension.vsixmanifest is not valid UTF-8 or BOM-marked UTF-16 XML text.",
+          member.encrypted
+            ? `Selected ${member.path} is encrypted and was not extracted.`
+            : VSIX_LIMITATIONS.traverses(member.sourceName),
         );
-      }
-      if (vsixText !== undefined) {
-        vsixParsed = parseVsixManifestDocument(
-          vsixText,
-          limitations,
-          presentPaths,
+      } else {
+        const decoded = await readMemberBytes(
+          member.entry,
+          signal,
+          input.max_manifest_bytes,
+          `Selected ${member.path}`,
+          "max_manifest_bytes",
         );
-      }
-    }
-    let packageParsed: ParsedPackageJson | undefined;
-    let packageBytes: number | null = null;
-    if (packageMember === undefined)
-      limitations.push(VSIX_LIMITATIONS.noPackageJson);
-    else if (packageMember.traverses || packageMember.encrypted) {
-      limitations.push(
-        packageMember.encrypted
-          ? "Selected extension/package.json is encrypted and was not extracted."
-          : VSIX_LIMITATIONS.traverses(packageMember.sourceName),
-      );
-    } else {
-      const decoded = await readMemberBytes(
-        packageMember.entry,
-        signal,
-        input.max_manifest_bytes,
-        "Selected extension/package.json",
-        "max_manifest_bytes",
-      );
-      packageBytes = decoded.length;
-      examined += decoded.length;
-      let packageText: string | undefined;
-      try {
-        packageText = decodeXmlPlistText(decoded);
-      } catch {
-        limitations.push(
-          "The selected extension/package.json is not valid UTF-8 or BOM-marked UTF-16 JSON text.",
-        );
-      }
-      if (packageText !== undefined) {
-        // Count values in one scan first, so a compressed manifest of many tiny
-        // values is refused before JSON.parse allocates them.
-        const values = countJsonValues(
-          packageText,
-          MAX_INSPECT_VSIX_PACKAGE_MANIFEST_JSON_VALUES,
-        );
-        if (values > MAX_INSPECT_VSIX_PACKAGE_MANIFEST_JSON_VALUES)
-          throw decodeLimit(
-            VSIX_PACKAGE_FORMAT,
-            `Selected extension/package.json holds more than ${String(MAX_INSPECT_VSIX_PACKAGE_MANIFEST_JSON_VALUES)} JSON values, above the value allowance for its parsed document.`,
-            {
-              name: "json_values",
-              maximum: MAX_INSPECT_VSIX_PACKAGE_MANIFEST_JSON_VALUES,
-              required: values,
-            },
+        bytes = decoded.length;
+        examined += bytes;
+        try {
+          text = decodeXmlPlistText(decoded);
+        } catch {
+          limitations.push(
+            `The selected ${member.path} is not valid UTF-8 or BOM-marked UTF-16 ${textKind} text.`,
           );
-        packageParsed = parsePackageJsonDocument(packageText, limitations);
+        }
       }
+      return { manifest: { path: member.path, bytes }, text };
+    };
+    const vsix = await readManifest(
+      vsixMember,
+      VSIX_LIMITATIONS.noVsixmanifest,
+      "XML",
+    );
+    const vsixParsed =
+      vsix?.text === undefined
+        ? undefined
+        : parseVsixManifestDocument(vsix.text, limitations, presentPaths);
+    const packageManifest = await readManifest(
+      packageMember,
+      VSIX_LIMITATIONS.noPackageJson,
+      "JSON",
+    );
+    const packageText = packageManifest?.text;
+    let packageParsed: ParsedPackageJson | undefined;
+    if (packageText !== undefined) {
+      // Count values in one scan first, so a compressed manifest of many tiny
+      // values is refused before JSON.parse allocates them.
+      const values = countJsonValues(
+        packageText,
+        MAX_INSPECT_VSIX_PACKAGE_MANIFEST_JSON_VALUES,
+      );
+      if (values > MAX_INSPECT_VSIX_PACKAGE_MANIFEST_JSON_VALUES)
+        throw decodeLimit(
+          VSIX_PACKAGE_FORMAT,
+          `Selected extension/package.json holds more than ${String(MAX_INSPECT_VSIX_PACKAGE_MANIFEST_JSON_VALUES)} JSON values, above the value allowance for its parsed document.`,
+          {
+            name: "json_values",
+            maximum: MAX_INSPECT_VSIX_PACKAGE_MANIFEST_JSON_VALUES,
+            required: values,
+          },
+        );
+      packageParsed = parsePackageJsonDocument(packageText, limitations);
     }
     const interestingMembers: VsixPackage["interesting_members"] = [];
     const kindCounts = emptyKindCounts();
@@ -1363,14 +1351,8 @@ export const parseVsixPackage = async (
       member_kind_counts: kindCounts,
       interesting_members: interestingMembers,
       duplicate_paths: duplicatePaths,
-      vsixmanifest:
-        vsixMember === undefined
-          ? null
-          : { path: vsixMember.path, bytes: vsixBytes },
-      package_json:
-        packageMember === undefined
-          ? null
-          : { path: packageMember.path, bytes: packageBytes },
+      vsixmanifest: vsix?.manifest ?? null,
+      package_json: packageManifest?.manifest ?? null,
       coverage: {
         status: listing.status,
         entries: contents.length,

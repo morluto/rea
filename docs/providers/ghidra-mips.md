@@ -263,7 +263,7 @@ analysis coordinates, not the addresses a kernel or linker would choose, and
 session Evidence says so. `inspect_native_load_image` reports each relocation
 with Ghidra's status; HI16 entries report `PARTIAL` because Ghidra applies them
 together with their paired LO16. Relocatable targets commit
-`mips_support_lane: elf32-rel-o32-arch32r2-standard-v1`, separate from the
+`mips_support_lane: elf32-rel-o32-arch32r2-standard`, separate from the
 executable lane, whose identity executable targets keep. Kernel modules are
 usually soft-float and therefore also use the soft-float storage policy.
 

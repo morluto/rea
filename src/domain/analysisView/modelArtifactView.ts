@@ -1,3 +1,4 @@
+import { viewParentIdentity } from "./viewParentIdentity.js";
 import {
   modelArtifactViewRequestSchema,
   modelTypeRowSchema,
@@ -22,7 +23,7 @@ import { filterSet, pickFields, selectViewRows } from "./selectViewRows.js";
 import { ok, type Result } from "../result.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
-  assertOwnedView,
+  ownedView,
   type AdmittedView,
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
@@ -182,15 +183,15 @@ const read = (parent: AnalysisViewParent): Result<Checked, AnalysisError> => {
 /** Historical pages never reopen weights or report a scoped header digest as full-file identity. */
 export const projectModelArtifactView = (
   parent: AnalysisViewParent,
-  view: AdmittedView,
+  admitted: AdmittedView,
 ) => {
-  if (view.kind !== "summary" && view.kind !== "model-artifact")
+  const view = ownedView<
+    SummaryAnalysisView | z.output<typeof modelArtifactViewRequestSchema>
+  >(admitted, "summary", "model-artifact");
+  if (view === undefined)
     return invalidAnalysisView(
       "Model Evidence supports summary and model-artifact metadata/tensor/type pages",
     );
-  assertOwnedView<
-    SummaryAnalysisView | z.output<typeof modelArtifactViewRequestSchema>
-  >(view, "summary", "model-artifact");
   const parsed = read(parent);
   if (!parsed.ok) return parsed;
   const {
@@ -203,9 +204,7 @@ export const projectModelArtifactView = (
     typeRows,
   } = parsed.value;
   const shared = {
-    parent_evidence_id: parent.evidenceId,
-    parent_operation: "inspect_model_artifact" as const,
-    parent_digest: parent.evidenceId.slice(3),
+    ...viewParentIdentity(parent, "inspect_model_artifact"),
     artifact: { path: report.artifact.path, sha256: report.artifact.sha256 },
     limitations: boundedViewLimitations(parent, report.limitations),
     unknowns: [

@@ -1,3 +1,5 @@
+import { artifactSummaryViewFields } from "./analysisViewBase.js";
+import { viewParentIdentity } from "./viewParentIdentity.js";
 import { appendToMapList } from "../appendToMapList.js";
 import {
   analysisTextPage,
@@ -16,6 +18,7 @@ import {
 } from "../playwrightTrace/playwrightTrace.js";
 import { playwrightTraceViewRequestSchema } from "../playwrightTrace/playwrightTraceQuery.js";
 import { ok } from "../result.js";
+import type { JsonValue } from "../jsonValue.js";
 import {
   createAnalysisViewResultReader,
   type AnalysisViewParent,
@@ -28,12 +31,15 @@ import {
 import {
   analysisViewCoverageSchema,
   boundedViewLimitations,
-  completeWithinViewCoverage,
-  selectedViewPage,
+  pageViewCoverage,
 } from "./analysisViewCoverage.js";
 import { isImmutableJsonSnapshot } from "../immutableJson.js";
 import { pickFields, selectViewRows, filterSet } from "./selectViewRows.js";
 import { invalidAnalysisView } from "./analysisViewErrors.js";
+import {
+  PLACEHOLDER_COVERAGE,
+  selectByteBoundedViewRows,
+} from "./byteBoundedViewRows.js";
 
 export const playwrightTraceViewContextSchema = playwrightTraceSchema
   .omit({
@@ -435,26 +441,14 @@ export const projectPlaywrightTraceView = (
     },
   };
   const shared = {
-    parent_evidence_id: parent.evidenceId,
-    parent_operation: PLAYWRIGHT_TRACE_OPERATION,
-    parent_digest: parent.evidenceId.slice(3),
+    ...viewParentIdentity(parent, PLAYWRIGHT_TRACE_OPERATION),
     limitations: boundedViewLimitations(parent, limitations),
     unknowns: [
       "Recording completeness and cross-stream ordering remain unknown. Resource contents are not decoded.",
     ],
   };
   if (view.kind === "summary")
-    return ok({
-      ...shared,
-      kind: "summary" as const,
-      view,
-      artifact: {
-        path: context.artifact.path,
-        sha256: context.artifact.sha256,
-      },
-      summary: context,
-      coverage: completeWithinViewCoverage(1),
-    });
+    return ok({ ...shared, ...artifactSummaryViewFields(view, context) });
   if (view.collection === "event-text") {
     const text = selectEventText(parsed.value, view);
     return text.ok
@@ -468,11 +462,35 @@ export const projectPlaywrightTraceView = (
       : text;
   }
   const selected = selectRows(parsed.value, view);
-  return ok({
+  const page = {
     ...shared,
     ...context,
     kind: "playwright-trace" as const,
     view,
-    ...selectedViewPage(view.offset, selected),
+  };
+  type Row = (typeof selected.rows)[number];
+  const fitted = selectByteBoundedViewRows<Row, Row>(
+    selected.rows,
+    { offset: 0, limit: selected.rows.length },
+    { matches: undefined, project: (row) => row },
+    {
+      parentEvidenceId: parent.evidenceId,
+      envelope: {
+        ...page,
+        coverage: PLACEHOLDER_COVERAGE,
+        items: [],
+      } as JsonValue,
+      facet: `Playwright trace ${view.collection}`,
+    },
+  );
+  if (!fitted.ok) return fitted;
+  return ok({
+    ...page,
+    items: selected.rows.slice(0, fitted.value.rows.length),
+    coverage: pageViewCoverage(
+      view.offset,
+      fitted.value.rows.length,
+      selected.total,
+    ),
   });
 };

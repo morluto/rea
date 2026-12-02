@@ -1,7 +1,7 @@
+import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
 import { boundedList } from "../boundedList.js";
 import type { AnalysisError } from "../analysisErrorBase.js";
-import { jsonValueByteLength } from "../jsonValueByteLength.js";
 import type { JsonValue } from "../jsonValue.js";
 import { err, ok, type Result } from "../result.js";
 import {
@@ -9,10 +9,11 @@ import {
   type WebBundleAnalysis,
 } from "../webBundleAnalysis.js";
 import { recordedBrowserOriginSchema } from "../browserObservation.js";
-import { filterSet } from "./selectViewRows.js";
+import { selectByteBoundedViewRows } from "./byteBoundedViewRows.js";
+import { filterSet, pickSourceOrderedFields } from "./selectViewRows.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
-  assertOwnedView,
+  ownedView,
   type AdmittedView,
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
@@ -110,18 +111,6 @@ export const webBundleViewItemsSchema = z.union([
 
 const readReport = createAnalysisViewResultReader(webBundleAnalysisSchema);
 
-const choose = <T extends object>(
-  row: T,
-  fields: ReadonlySet<string> | undefined,
-): Partial<T> => {
-  if (fields === undefined) return { ...row };
-  const out: Partial<T> = {};
-  for (const key of Object.keys(row) as (keyof T)[]) {
-    if (fields.has(String(key))) out[key] = row[key];
-  }
-  return out;
-};
-
 /**
  * Call sites each source unknown repeats on every summary and page. The
  * shared fields are copied into every view before the page budget applies,
@@ -153,14 +142,13 @@ const viewSourceUnknowns = (
 /** Historical projection of completed analyze_web_bundle Evidence. */
 export const projectWebBundleView = (
   parent: AnalysisViewParent,
-  selected: AdmittedView,
+  admitted: AdmittedView,
 ) => {
-  if (selected.kind !== "web-bundle" && selected.kind !== "summary")
-    return invalidAnalysisView("Select a web-bundle or summary view.", "kind");
-
-  assertOwnedView<
+  const selected = ownedView<
     SummaryAnalysisView | z.output<typeof webBundleViewRequestSchema>
-  >(selected, "summary", "web-bundle");
+  >(admitted, "summary", "web-bundle");
+  if (selected === undefined)
+    return invalidAnalysisView("Select a web-bundle or summary view.", "kind");
   if (parent.operation !== "analyze_web_bundle")
     return err(
       analysisViewInputError([
@@ -181,9 +169,7 @@ export const projectWebBundleView = (
   ];
 
   const shared = {
-    parent_evidence_id: parent.evidenceId,
-    parent_operation: "analyze_web_bundle" as const,
-    parent_digest: parent.evidenceId.slice(3),
+    ...viewParentIdentity(parent, "analyze_web_bundle"),
     artifact: parent.artifact ?? null,
     target_url: report.capture.target_url,
     target_origin: report.capture.target_origin,
@@ -283,54 +269,24 @@ export const projectWebBundleView = (
       coverage: WIDEST_VIEW_PAGE_COVERAGE,
     };
 
-    let bytes = viewPageBytesWithDigest(baseEnvelope as unknown as JsonValue);
-
-    if (bytes > PAGE_BYTES) return tooLarge(view.collection);
-
-    const items: Item[] = [];
-    let byte_limited = false;
-    let total = matches === undefined ? rows.length : 0;
-
-    // Unfiltered pages use the producer's array length and direct offsets.
-    // Filtered pages count every match but only allocate selected output rows.
-    for (
-      let source_index =
-        matches === undefined ? Math.min(view.offset, rows.length) : 0;
-      source_index < rows.length;
-      source_index++
-    ) {
-      const row = rows[source_index]!;
-      if (matches !== undefined && !matches(row, source_index)) continue;
-      const ordinal = matches === undefined ? source_index : total++;
-      if (ordinal < view.offset) continue;
-      if (items.length >= view.limit || byte_limited) {
-        if (matches === undefined) break;
-        continue;
-      }
-      const item = project(row, source_index);
-      const addedBytes =
-        jsonValueByteLength(item as JsonValue, PAGE_BYTES - bytes) +
-        (items.length > 0 ? 1 : 0);
-      if (bytes + addedBytes > PAGE_BYTES) {
-        if (items.length === 0) return tooLarge(view.collection);
-        byte_limited = true;
-        if (matches === undefined) break;
-        continue;
-      }
-      bytes += addedBytes;
-      items.push(item);
-    }
-
-    const coverage = pageViewCoverage(view.offset, items.length, total);
-    const result = {
-      ...shared,
-      kind: "web-bundle" as const,
+    const selectedRows = selectByteBoundedViewRows(
+      rows,
       view,
-      completeness: report.completeness,
+      { matches, project },
+      {
+        parentEvidenceId: parent.evidenceId,
+        envelope: baseEnvelope as unknown as JsonValue,
+        facet: view.collection,
+      },
+    );
+    if (!selectedRows.ok) return tooLarge(view.collection);
+
+    const { rows: items, total, byte_limited } = selectedRows.value;
+    const result = {
+      ...baseEnvelope,
       items: webBundleViewItemsSchema.parse(items),
-      summary: null,
       byte_limited,
-      coverage,
+      coverage: pageViewCoverage(view.offset, items.length, total),
     };
 
     return viewPageBytesWithDigest(result as unknown as JsonValue) > PAGE_BYTES
@@ -361,7 +317,7 @@ export const projectWebBundleView = (
             (mechanisms === undefined || mechanisms.has(row.mechanism)),
       (row, source_index) => ({
         source_index,
-        ...choose(row, fields),
+        ...pickSourceOrderedFields(row, fields),
       }),
     );
   }
@@ -384,7 +340,7 @@ export const projectWebBundleView = (
             row.basis.some((basis) => scriptKeys.has(basis.script_key))),
     (row, source_index) => ({
       source_index,
-      ...choose(row, fields),
+      ...pickSourceOrderedFields(row, fields),
     }),
   );
 };

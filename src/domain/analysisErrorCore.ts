@@ -1,4 +1,5 @@
 import type { JsonValue } from "./jsonValue.js";
+import type { AnalysisParameterLimit } from "./analysisSettings.js";
 import type { FixedAllowance } from "./fixedAllowanceRemediation.js";
 import type { AmbiguousSelector } from "./analysisRefusal.js";
 import type { ArtifactIntegrityCheck } from "./artifactOperationError.js";
@@ -159,6 +160,24 @@ export class AnalysisResourceConstraintError extends AnalysisError {
   }
 }
 
+/** Refuse a measured heap shortfall while retaining the producer's byte counts and recovery. */
+export const measuredHeapConstraint = (
+  operation: string,
+  reason: string,
+  reportedLimits: Readonly<Record<string, JsonValue>>,
+  remediationAction: string,
+): AnalysisResourceConstraintError =>
+  new AnalysisResourceConstraintError(
+    operation,
+    "memory",
+    reason,
+    reportedLimits,
+    {
+      measuredExhaustion: true,
+      remediationAction,
+    },
+  );
+
 const resourceConstraintRecoveryFrom = (
   options: ResourceConstraintRecovery | undefined,
 ): ResourceConstraintRecovery => {
@@ -226,6 +245,77 @@ export const fixedCeilingConstraint = (
     retryable: false,
     fixedAllowance: ceiling,
   });
+
+/**
+ * Project an observed file size against the per-call parameter that refused
+ * it. The typed `limit` carries the measured need, so the shared adjustable
+ * budget formatter derives recovery in the delivering adapter's spelling (the
+ * CLI names `--max-file-bytes` and the command). A hand-written sentence here
+ * would bypass that and drop the adapter's spelling.
+ */
+export const parameterFileSizeConstraint = (
+  operation: string,
+  reason: string,
+  limit: AnalysisParameterLimit,
+  observedBytes: bigint | undefined,
+  options?: AnalysisErrorOptions,
+): AnalysisResourceConstraintError => {
+  if (observedBytes !== undefined && observedBytes > BigInt(limit.maximum))
+    return fixedCeilingConstraint(
+      operation,
+      "file-size",
+      reason,
+      {
+        name: `${limit.parameter} maximum`,
+        kind: "input",
+        limit: limit.maximum,
+        unit: limit.unit,
+      },
+      options,
+    );
+  const { parameter, effective_value: effective } = limit;
+  const required =
+    observedBytes === undefined ||
+    observedBytes > BigInt(Number.MAX_SAFE_INTEGER)
+      ? undefined
+      : Number(observedBytes);
+  return new AnalysisResourceConstraintError(
+    operation,
+    "file-size",
+    reason,
+    {
+      [parameter]: effective,
+      ...(required === undefined ? {} : { observed_file_bytes: required }),
+    },
+    {
+      ...options,
+      retryable: false,
+      limit: {
+        ...limit,
+        ...(required === undefined ? {} : { required_value: required }),
+      },
+    },
+  );
+};
+
+/**
+ * Refuse while shared host capacity, such as open file descriptors, is
+ * occupied. It clears when other work releases it, so the unchanged request
+ * is retryable; the producer names how to free it.
+ */
+export const occupiedHostCapacityConstraint = (
+  operation: string,
+  reason: string,
+  reportedLimits: Readonly<Record<string, JsonValue>>,
+  options: AnalysisErrorOptions & { readonly remediationAction: string },
+): AnalysisResourceConstraintError =>
+  new AnalysisResourceConstraintError(
+    operation,
+    "capacity",
+    reason,
+    reportedLimits,
+    { ...options, retryable: true, measuredExhaustion: true },
+  );
 
 /**
  * Refuse at a session setting the caller can change. The structured limit is
@@ -305,6 +395,38 @@ export class AnalysisProtocolError extends AnalysisError {
   readonly _tag = "AnalysisProtocolError";
 }
 
+/**
+ * How an input refusal relates to the advertised input contract.
+ *
+ * A contract violation (missing, unknown, mistyped or malformed arguments)
+ * may leave recovery to the shared schema guidance. A refusal whose arguments
+ * conform cannot be corrected by re-reading the schema, so its producer must
+ * name the outcome and the next step; an ambiguous selection's refusal names
+ * its own recovery.
+ */
+export type AnalysisInputErrorOptions = AnalysisErrorOptions &
+  (
+    | {
+        readonly conformsToInputContract?: false;
+        readonly userMessage?: string;
+        /** Refusal-specific correction beside the input-contract advice. */
+        readonly remediationAction?: string;
+        readonly ambiguousSelector?: never;
+      }
+    | {
+        readonly conformsToInputContract: true;
+        readonly userMessage: string;
+        readonly remediationAction: string;
+        readonly ambiguousSelector?: never;
+      }
+    | {
+        readonly conformsToInputContract?: true;
+        readonly userMessage?: string;
+        readonly remediationAction?: string;
+        readonly ambiguousSelector: AmbiguousSelector;
+      }
+  );
+
 /** Caller input failed provider-neutral application parsing. */
 export class AnalysisInputError extends AnalysisError {
   readonly _tag = "AnalysisInputError";
@@ -322,12 +444,7 @@ export class AnalysisInputError extends AnalysisError {
 
   constructor(
     readonly operation: string,
-    options?: AnalysisErrorOptions & {
-      readonly userMessage?: string;
-      readonly remediationAction?: string;
-      readonly conformsToInputContract?: boolean;
-      readonly ambiguousSelector?: AmbiguousSelector;
-    },
+    options?: AnalysisInputErrorOptions,
     readonly issues: readonly AnalysisInputIssue[] = [],
   ) {
     super(`Invalid analysis input for ${operation}`, options);
@@ -397,19 +514,22 @@ export class AnalysisCapabilityUnavailableError extends AnalysisError {
   readonly siblingOperations: readonly string[] | undefined;
   readonly siblingReasons: Readonly<Record<string, string>> | undefined;
   /**
-   * Incomplete cleanup must settle before the operation can be retried, so this
-   * follows the live cleanup state: an error built while cleanup was pending
-   * reports retryable once that owner releases.
+   * Whether the capability can become available: `same_call` when the
+   * condition may clear by itself, `change_first` when the caller must act
+   * first (such as settling a debugger inferior), `never` when the provider
+   * does not support the operation. Incomplete cleanup is applied once, by
+   * the projection.
    */
+  readonly retry: "same_call" | "change_first" | "never";
+  /** The unchanged request may succeed once the condition clears. */
   get retryable(): boolean {
-    return this.#requestedRetryable && !this.cleanupIncomplete;
+    return this.retry === "same_call" && !this.cleanupIncomplete;
   }
   /**
    * Operations the caller can run now that observe part of what this one
    * would answer; the remediation states what they do not establish.
    */
   readonly alternatives: readonly string[];
-  readonly #requestedRetryable: boolean;
 
   constructor(
     readonly providerId: string,
@@ -421,7 +541,7 @@ export class AnalysisCapabilityUnavailableError extends AnalysisError {
       readonly fallbackRemediationAction?: string;
       readonly siblingOperations?: readonly string[];
       readonly siblingReasons?: Readonly<Record<string, string>>;
-      readonly retryable?: boolean;
+      readonly retry?: "same_call" | "change_first" | "never";
       readonly alternatives?: readonly string[];
     },
   ) {
@@ -434,7 +554,7 @@ export class AnalysisCapabilityUnavailableError extends AnalysisError {
     this.fallbackRemediationAction = options?.fallbackRemediationAction;
     this.siblingOperations = options?.siblingOperations;
     this.siblingReasons = options?.siblingReasons;
-    this.#requestedRetryable = options?.retryable === true;
+    this.retry = options?.retry ?? "never";
     this.alternatives = Object.freeze([...(options?.alternatives ?? [])]);
   }
 }

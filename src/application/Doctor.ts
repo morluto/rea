@@ -94,6 +94,12 @@ import type {
 } from "../ports/DesktopBuildHost.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 import { settleConcurrent } from "./settleConcurrent.js";
+import {
+  hexDigits,
+  npxCache,
+  packageRunnerSegments,
+  segmentAt,
+} from "./PackageRunnerCachePath.js";
 
 /** One selected provider configuration observed by every readiness probe. */
 export interface DoctorProviderConfiguration {
@@ -166,11 +172,14 @@ export interface DoctorHost {
 export type DoctorProviderProbeHost = Pick<
   DoctorHost,
   | "platform"
+  | "architecture"
   | "homeDirectory"
   | "configuredHopperPath"
   | "nativeConfiguration"
   | "configuredIlspyCmdPath"
   | "executable"
+  | "macosVersion"
+  | "linuxDistribution"
   | "inspectLinuxHopper"
   | "linuxDemoRuntimeCheck"
   | "brewHopperPath"
@@ -709,11 +718,8 @@ const launcherInstallation = async (
     : posix.dirname(resolved);
 };
 
-/** libnpmexec keeps the first 16 hex digits of the sha512 spec hash. */
-const NPX_CACHE_KEY_HEX_DIGITS = 16;
 /** pnpm dlx used a 64-digit sha256 key, then a 32-digit key. */
 const PNPM_DLX_KEY_HEX_DIGITS = [64, 32] as const;
-const HEX_DIGITS = /^[a-f0-9]+$/u;
 /** pnpm's prepare directory is `<time>-<pid>` in hex, later base36. */
 const PNPM_DLX_PREPARE = /^[a-z0-9]+-[a-z0-9]+$/u;
 /**
@@ -729,28 +735,6 @@ const BUNX_CACHE_DIR = /^\.bunx-[0-9]+$/u;
  */
 const BUNX_TEMP_DIR = /^bunx-[0-9]+-.+$/u;
 
-const hexDigits = (segment: string | undefined, width: number): boolean =>
-  segment !== undefined && segment.length === width && HEX_DIGITS.test(segment);
-
-const segmentAt = (
-  segments: readonly string[],
-  index: number,
-): string | undefined => (index >= 0 ? segments[index] : undefined);
-
-/**
- * `which` and `where` list the PATH entry. The cache marker is on that
- * spelling, so this splits the listed path before symlink resolution.
- * Windows folds case and treats `\` as a separator. POSIX keeps the listed
- * spelling: `which` does not emit `\`, and a backslash can belong to a name.
- */
-const packageRunnerSegments = (
-  path: string,
-  platform: NodeJS.Platform,
-): readonly string[] =>
-  (platform === "win32" ? path.replace(/\\/gu, "/").toLowerCase() : path)
-    .split("/")
-    .filter((segment) => segment.length > 0);
-
 /** Index of `node_modules` when the path ends at `node_modules/.bin/<file>`. */
 const packageRunnerBinRoot = (
   segments: readonly string[],
@@ -765,10 +749,6 @@ const packageRunnerBinRoot = (
     ? modules
     : undefined;
 };
-
-const npxCache = (segments: readonly string[], modules: number): boolean =>
-  segmentAt(segments, modules - 2) === "_npx" &&
-  hexDigits(segmentAt(segments, modules - 1), NPX_CACHE_KEY_HEX_DIGITS);
 
 const pnpmDlxCache = (
   segments: readonly string[],
@@ -1025,7 +1005,13 @@ export const systemDoctorHost = (
     const probeCommandEnvironment = { env: probeEnvironment };
     return {
       platform,
+      architecture,
       homeDirectory: probeHome,
+      // The platform facts are host-scoped, not environment-scoped: a selected
+      // client's environment changes paths and settings, not the machine.
+      macosVersion: () =>
+        readMacosVersion(hostExecFileOutput, commandEnvironment),
+      linuxDistribution: () => readLinuxDistribution(architecture),
       ...(probeEnvironment.HOPPER_LAUNCHER_PATH === undefined
         ? {}
         : { configuredHopperPath: probeEnvironment.HOPPER_LAUNCHER_PATH }),

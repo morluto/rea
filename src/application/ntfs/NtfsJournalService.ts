@@ -13,7 +13,9 @@ import {
   readStableArtifact,
   assertStableArtifactState,
   projectStableArtifactFailure,
-  stableArtifactInputRecovery,
+  stableArtifactInputOptions,
+  projectSelectedArtifactFileFailure,
+  selectedFileRequirement,
   readerIntegrityFailure,
 } from "../../resources/index.js";
 import {
@@ -21,14 +23,12 @@ import {
   type AnalysisError,
 } from "../../domain/analysisErrorBase.js";
 import {
-  AnalysisAccessDeniedError,
   AnalysisCancelledError,
   AnalysisInputError,
   AnalysisTargetFailureError,
   AnalysisResourceConstraintError,
 } from "../../domain/analysisErrorCore.js";
 import { ArtifactOperationError } from "../../domain/artifactOperationError.js";
-import { isSelectedRegularFileError } from "../../filesystem/RegularFile.js";
 import { createEvidence, type Evidence } from "../../domain/evidence.js";
 import { err, ok, type Result } from "../../domain/result.js";
 import {
@@ -55,16 +55,9 @@ const inputFailure = (
   message: string,
   cause?: Error,
 ) =>
-  new AnalysisInputError(
-    operation,
-    {
-      cause,
-      ...(cause instanceof ArtifactReaderFailure
-        ? stableArtifactInputRecovery(cause)
-        : {}),
-    },
-    [{ path: [parameter], reason: "invalid_format", message }],
-  );
+  new AnalysisInputError(operation, stableArtifactInputOptions(cause), [
+    { path: [parameter], reason: "invalid_format", message },
+  ]);
 
 /**
  * An acquisition the call could not hold: above the caller's
@@ -75,6 +68,8 @@ const acquisitionConstraint = (
   message: string,
   maxFileBytes: number,
   cause?: Error,
+  /** The acquisition's measured size, for a budget refusal. */
+  requiredBytes?: number,
 ): AnalysisError =>
   new AnalysisResourceConstraintError(
     operation,
@@ -91,11 +86,12 @@ const acquisitionConstraint = (
           }
         : {
             retryable: false,
-            limit: ntfsJournalFileBytesLimit(maxFileBytes),
-            remediationAction:
-              maxFileBytes < NTFS_JOURNAL_FILE_BYTES.maximum
-                ? `Raise max_file_bytes above ${String(maxFileBytes)} bytes on the next call for the same acquisitions; both are read into memory.`
-                : "max_file_bytes is at its maximum; select a smaller acquisition.",
+            limit: {
+              ...ntfsJournalFileBytesLimit(maxFileBytes),
+              ...(requiredBytes === undefined
+                ? {}
+                : { required_value: requiredBytes }),
+            },
           }),
     },
   );
@@ -127,6 +123,7 @@ const readFailure = (
         cause.message,
         maxFileBytes,
         cause,
+        selectedFileRequirement(cause).required_value,
       );
   }
   if (
@@ -138,24 +135,21 @@ const readFailure = (
     });
   if (cause instanceof ArtifactReaderFailure && cause.reason === "path")
     return inputFailure(parameter, cause.message, cause);
-  if (cause instanceof Error && "code" in cause) {
-    if (cause.code === "EACCES" || cause.code === "EPERM")
-      return new AnalysisAccessDeniedError(operation, path, cause.code, {
-        cause,
-      });
-    if (isSelectedRegularFileError(cause))
-      return inputFailure(
-        parameter,
-        `Could not read the selected acquisition at ${path}`,
-        cause,
-      );
-  }
-  return new ArtifactOperationError(
-    operation,
-    "io",
-    undefined,
-    "NTFS acquisition read failed.",
-    { cause },
+  return (
+    projectSelectedArtifactFileFailure(
+      cause,
+      operation,
+      path,
+      "acquisition",
+      parameter,
+    ) ??
+    new ArtifactOperationError(
+      operation,
+      "io",
+      undefined,
+      "NTFS acquisition read failed.",
+      { cause },
+    )
   );
 };
 
@@ -176,6 +170,8 @@ const readAcquisition = async (
             "budget",
             `The retained ${parameter} acquisition has ${String(cached.snapshot.bytes.length)} bytes, above max_file_bytes (${String(maxFileBytes)}).`,
             maxFileBytes,
+            undefined,
+            cached.snapshot.bytes.length,
           ),
         );
       await assertStableArtifactState(path, cached.state, signal);

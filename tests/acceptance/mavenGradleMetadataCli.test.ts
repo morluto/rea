@@ -598,6 +598,75 @@ cliTest("reads a Maven 4.1.0 model POM", async ({ cli }) => {
   );
 });
 
+const encodedPom = (
+  encoding: string,
+) => `<?xml version="1.0" encoding="${encoding}"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0">
+  <modelVersion>4.0.0</modelVersion>
+  <groupId>org.apache.maven.its.mng2254</groupId>
+  <artifactId>latin-1</artifactId>
+  <version>0.1-SNAPSHOT</version>
+  <properties><greeting>caf\u00e9 \u00c5</greeting></properties>
+</project>
+`;
+
+cliTest.for([
+  {
+    label: "declared ISO-8859-1",
+    bytes: Buffer.from(encodedPom("ISO-8859-1"), "latin1"),
+  },
+  {
+    label: "BOM-marked UTF-16",
+    bytes: Buffer.concat([
+      Buffer.from([0xff, 0xfe]),
+      Buffer.from(encodedPom("UTF-16"), "utf16le"),
+    ]),
+  },
+])("reads a POM in $label", async ({ bytes }, { cli }) => {
+  const root = await createTestTempDirectory("rea-maven-cli-encoding-");
+  const path = join(root, "pom.xml");
+  await writeFile(path, bytes);
+  const result = await cli.run({
+    arguments: ["inspect-maven-gradle-metadata", path, "--json"],
+  });
+  expect(result.exitCode, result.stdout + result.stderr).toBe(0);
+  const report = outputSchema.parse(result.json).normalized_result;
+  expect(report.coordinates).toMatchObject({
+    group_id: "org.apache.maven.its.mng2254",
+    artifact_id: "latin-1",
+    version: "0.1-SNAPSHOT",
+  });
+  expect(report.properties).toEqual([
+    {
+      name: "greeting",
+      value: "caf\u00e9 \u00c5",
+      value_credentials_redacted: false,
+    },
+  ]);
+});
+
+cliTest(
+  "refuses a POM in an XML encoding this reader does not decode",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-maven-cli-cp1252-");
+    const path = join(root, "pom.xml");
+    await writeFile(path, Buffer.from(encodedPom("windows-1252"), "latin1"));
+    const result = await cli.run({
+      arguments: ["inspect-maven-gradle-metadata", path, "--json"],
+    });
+    expect(result.exitCode).toBe(1);
+    expect(result.json).toMatchObject({
+      code: "unsupported_target",
+      details: {
+        failure_kind: "unsupported",
+        reason: expect.stringContaining(
+          "Unsupported XML encoding declaration: windows-1252.",
+        ),
+      },
+    });
+  },
+);
+
 cliTest(
   "fails closed on a file that is not Maven POM or Gradle module metadata",
   async ({ cli }) => {

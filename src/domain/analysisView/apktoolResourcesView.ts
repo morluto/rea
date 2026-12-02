@@ -1,3 +1,4 @@
+import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
 
 import {
@@ -6,11 +7,10 @@ import {
   type ApktoolDecodeResult,
 } from "../apktool/apktoolResourceAnalysis.js";
 import { apktoolResourcesViewRequestSchema } from "../apktool/apktoolResourcesQuery.js";
-import type { JsonValue } from "../jsonValue.js";
 import { isRecord } from "../../kernel/isRecord.js";
 import { ok } from "../result.js";
 import {
-  PLACEHOLDER_COVERAGE,
+  byteBoundedItemsPageOwner,
   selectByteBoundedViewRows,
 } from "./byteBoundedViewRows.js";
 import { filterSet } from "./selectViewRows.js";
@@ -25,7 +25,7 @@ import {
   pageViewCoverage,
 } from "./analysisViewCoverage.js";
 import {
-  assertOwnedView,
+  ownedView,
   type AdmittedView,
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
@@ -171,16 +171,7 @@ const stringsPage = <Shared extends object>(
     rows,
     view,
     { matches, project: (row) => row },
-    {
-      parentEvidenceId: parent.evidenceId,
-      envelope: {
-        ...context,
-        items: [],
-        byte_limited: false,
-        coverage: PLACEHOLDER_COVERAGE,
-      } as unknown as JsonValue,
-      facet: "strings",
-    },
+    byteBoundedItemsPageOwner(parent.evidenceId, "strings", context),
   );
   if (!page.ok) return page;
   return ok({
@@ -198,25 +189,23 @@ const stringsPage = <Shared extends object>(
 /** Project a retained decode's summary, one strings page or one manifest page. */
 export const projectApktoolResourcesView = (
   parent: AnalysisViewParent,
-  admitted: AdmittedView,
+  request: AdmittedView,
 ) => {
-  if (admitted.kind !== "android-resources" && admitted.kind !== "summary")
+  const admitted = ownedView<SummaryAnalysisView | ResourcesView>(
+    request,
+    "summary",
+    "android-resources",
+  );
+  if (admitted === undefined)
     return invalidAnalysisView(
       "Select an android-resources or summary view.",
       "kind",
     );
-  assertOwnedView<SummaryAnalysisView | ResourcesView>(
-    admitted,
-    "summary",
-    "android-resources",
-  );
   const parsed = readReport(parent);
   if (!parsed.ok) return parsed;
   const report = parsed.value;
   const shared = {
-    parent_evidence_id: parent.evidenceId,
-    parent_operation: DECODE_ANDROID_RESOURCES_OPERATION,
-    parent_digest: parent.evidenceId.slice(3),
+    ...viewParentIdentity(parent, DECODE_ANDROID_RESOURCES_OPERATION),
     artifact: { path: report.target.path, sha256: report.target.sha256 },
     limitations: boundedViewLimitations(parent),
     unknowns: [

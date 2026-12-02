@@ -152,6 +152,20 @@ export const mediaAssetReaderLimitsSchema = z.strictObject({
 export type MediaAssetReaderLimits = z.output<
   typeof mediaAssetReaderLimitsSchema
 >;
+
+export const DEFAULT_SWF_READER_LIMITS = {
+  movie_bytes: 64 * 1024 * 1024,
+  tag_count: 100_000,
+  binary_data_count: 8192,
+  symbol_bytes: 1024 * 1024,
+};
+export const swfReaderLimitsSchema = z.strictObject({
+  movie_bytes: bytes.max(128 * 1024 * 1024),
+  tag_count: count.max(200_000),
+  binary_data_count: count.max(16_384),
+  symbol_bytes: bytes.max(4 * 1024 * 1024),
+});
+export type SwfReaderLimits = z.output<typeof swfReaderLimitsSchema>;
 export const DEFAULT_ISO9660_READER_LIMITS = {
   descriptor_count: 64,
   directory_depth: 64,
@@ -227,6 +241,20 @@ export const DEFAULT_ZIP_READER_LIMITS = {
 export const zipReaderLimitsSchema = z.strictObject({
   member_count: count,
 });
+
+export const DEFAULT_AR_READER_LIMITS = {
+  header_count: DEFAULT_ARTIFACT_MEMBER_COUNT,
+  name_bytes: 4096,
+  name_table_bytes: 4 * 1024 * 1024,
+  retained_name_bytes: 8 * 1024 * 1024,
+};
+export const arReaderLimitsSchema = z.strictObject({
+  header_count: count,
+  name_bytes: representedBytes,
+  name_table_bytes: representedBytes,
+  retained_name_bytes: bytes,
+});
+export type ArReaderLimits = z.output<typeof arReaderLimitsSchema>;
 
 export const DEFAULT_TAR_READER_LIMITS = {
   extended_header_bytes: 1024 * 1024,
@@ -358,6 +386,18 @@ export const artifactReaderLimitsInputSchema = z.strictObject({
     .describe(
       `Android super image admission; omitted fields use ${JSON.stringify(DEFAULT_ANDROID_SUPER_IMAGE_READER_LIMITS)}. Metadata bytes bound the declared reservation, including raw backup slots. Record count bounds total table records examined across copies.`,
     ),
+  swf: z
+    .strictObject({
+      movie_bytes: swfReaderLimitsSchema.shape.movie_bytes.exactOptional(),
+      tag_count: swfReaderLimitsSchema.shape.tag_count.exactOptional(),
+      binary_data_count:
+        swfReaderLimitsSchema.shape.binary_data_count.exactOptional(),
+      symbol_bytes: swfReaderLimitsSchema.shape.symbol_bytes.exactOptional(),
+    })
+    .exactOptional()
+    .describe(
+      `SWF admission; omitted fields use ${JSON.stringify(DEFAULT_SWF_READER_LIMITS)}. Movie bytes bound the source and normalized SWF individually. Tag count bounds top-level traversal, binary-data count bounds entry rows, and symbol bytes bound aggregate SymbolClass tag contents.`,
+    ),
   media_asset: z
     .strictObject({
       region_count:
@@ -435,6 +475,19 @@ export const artifactReaderLimitsInputSchema = z.strictObject({
     .describe(
       `ZIP admission; omitted fields use ${JSON.stringify(DEFAULT_ZIP_READER_LIMITS)}. Member count bounds central-directory records retained for one archive, including zero-byte members.`,
     ),
+  ar: z
+    .strictObject({
+      header_count: arReaderLimitsSchema.shape.header_count.exactOptional(),
+      name_bytes: arReaderLimitsSchema.shape.name_bytes.exactOptional(),
+      name_table_bytes:
+        arReaderLimitsSchema.shape.name_table_bytes.exactOptional(),
+      retained_name_bytes:
+        arReaderLimitsSchema.shape.retained_name_bytes.exactOptional(),
+    })
+    .exactOptional()
+    .describe(
+      `ar admission; omitted fields use ${JSON.stringify(DEFAULT_AR_READER_LIMITS)}. Header count includes name and symbol tables. Name bytes apply before decoding; retained bytes count source and logical names, including repeated references.`,
+    ),
   tar: z
     .strictObject({
       extended_header_bytes:
@@ -473,11 +526,13 @@ const readerLimitGroups = {
   android_sparse_image: androidSparseImageReaderLimitsSchema,
   android_super_image: androidSuperImageReaderLimitsSchema,
   media_asset: mediaAssetReaderLimitsSchema,
+  swf: swfReaderLimitsSchema,
   iso9660: iso9660ReaderLimitsSchema,
   android_dtbo: androidDtboReaderLimitsSchema,
   deno: denoReaderLimitsSchema,
   wxapkg: wxapkgReaderLimitsSchema,
   zip: zipReaderLimitsSchema,
+  ar: arReaderLimitsSchema,
   tar: tarReaderLimitsSchema,
   kubernetes_audit_log: kubernetesAuditLogReaderLimitsSchema,
 } as const;
@@ -497,7 +552,9 @@ export const artifactReaderLimitsSchema =
     android_sparse_image: androidSparseImageReaderLimitsSchema.exactOptional(),
     android_super_image: androidSuperImageReaderLimitsSchema.exactOptional(),
     media_asset: mediaAssetReaderLimitsSchema.exactOptional(),
+    swf: swfReaderLimitsSchema.exactOptional(),
     android_dtbo: androidDtboReaderLimitsSchema.exactOptional(),
+    ar: arReaderLimitsSchema.exactOptional(),
     zip: zipReaderLimitsSchema.exactOptional(),
     kubernetes_audit_log: kubernetesAuditLogReaderLimitsSchema.exactOptional(),
   });
@@ -512,6 +569,7 @@ export const ARTIFACT_MEMBER_COUNT_PARAMETERS = [
   "artifact_limits.node_sea.asset_count",
   "artifact_limits.deno.vfs_entries",
   "artifact_limits.zip.member_count",
+  "artifact_limits.ar.header_count",
 ] as const satisfies readonly ArtifactReaderLimitParameter[];
 
 export const resolveArtifactReaderLimits = (
@@ -550,6 +608,7 @@ export const resolveArtifactReaderLimits = (
     ...DEFAULT_MEDIA_ASSET_READER_LIMITS,
     ...selected?.media_asset,
   },
+  swf: { ...DEFAULT_SWF_READER_LIMITS, ...selected?.swf },
   iso9660: { ...DEFAULT_ISO9660_READER_LIMITS, ...selected?.iso9660 },
   android_dtbo: {
     ...DEFAULT_ANDROID_DTBO_READER_LIMITS,
@@ -565,6 +624,11 @@ export const resolveArtifactReaderLimits = (
     ...DEFAULT_ZIP_READER_LIMITS,
     member_count: memberCount,
     ...selected?.zip,
+  },
+  ar: {
+    ...DEFAULT_AR_READER_LIMITS,
+    header_count: memberCount,
+    ...selected?.ar,
   },
   tar: { ...DEFAULT_TAR_READER_LIMITS, ...selected?.tar },
   kubernetes_audit_log: {
@@ -593,6 +657,8 @@ export const artifactMemberCountSelected = (
       return selected?.node_sea?.asset_count !== undefined;
     case "artifact_limits.deno.vfs_entries":
       return selected?.deno?.vfs_entries !== undefined;
+    case "artifact_limits.ar.header_count":
+      return selected?.ar?.header_count !== undefined;
     case "artifact_limits.zip.member_count":
       return selected?.zip?.member_count !== undefined;
   }

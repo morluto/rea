@@ -864,28 +864,15 @@ export class MacosPkgArtifactReader implements ArtifactReader {
         });
         return undefined;
       }
-      const refusalCount = metadata.refusals.length;
       const bytes = await this.#readXarEntry(
         handle,
         entry,
         maxBytes,
         metadata,
+        "installer metadata",
         signal,
       );
-      if (bytes === undefined) {
-        const added = metadata.refusals[refusalCount];
-        if (
-          added !== undefined &&
-          added.code === "oversize" &&
-          !added.message.includes("artifact_limits.expanded_bytes")
-        ) {
-          metadata.refusals[refusalCount] = {
-            ...added,
-            message: `${added.message}; raise artifact_limits.expanded_bytes to admit larger installer metadata`,
-          };
-        }
-        return undefined;
-      }
+      if (bytes === undefined) return undefined;
       // Charge every metadata read — including TOC entries aliasing the same
       // stored heap range — against both the metadata allowance and the shared
       // artifact_limits.expanded_bytes budget.
@@ -1076,28 +1063,15 @@ export class MacosPkgArtifactReader implements ArtifactReader {
       remainingBudget,
       cpioPolicy.maxArchiveBytes,
     );
-    const refusalCount = metadata.refusals.length;
     const bytes = await this.#readXarEntry(
       handle,
       entry,
       archiveByteLimit,
       metadata,
+      "Scripts/Payload archives",
       signal,
     );
-    if (bytes === undefined) {
-      const added = metadata.refusals[refusalCount];
-      if (
-        added !== undefined &&
-        added.code === "oversize" &&
-        !added.message.includes("artifact_limits.expanded_bytes")
-      ) {
-        metadata.refusals[refusalCount] = {
-          ...added,
-          message: `${added.message}; raise artifact_limits.expanded_bytes to admit larger Scripts/Payload archives`,
-        };
-      }
-      return 0;
-    }
+    if (bytes === undefined) return 0;
     const compression = detectPayloadCompression(bytes);
     const remainingMembers =
       cpioPolicy.maxMembers - expansionState.retainedMembers;
@@ -1308,6 +1282,7 @@ export class MacosPkgArtifactReader implements ArtifactReader {
     entry: StoredEntry,
     maxBytes: number,
     metadata: MacosPkgMetadata,
+    larger: "installer metadata" | "Scripts/Payload archives",
     signal?: AbortSignal,
   ): Promise<Buffer | undefined> {
     if (
@@ -1315,9 +1290,20 @@ export class MacosPkgArtifactReader implements ArtifactReader {
       this.#refusedContent.has(entry.adapterKey)
     )
       return undefined;
+    const recordRefusal = (refusal: MacosPkgRefusal): void => {
+      metadata.refusals.push(
+        refusal.code === "oversize" &&
+          !refusal.message.includes("artifact_limits.expanded_bytes")
+          ? {
+              ...refusal,
+              message: `${refusal.message}; raise artifact_limits.expanded_bytes to admit larger ${larger}`,
+            }
+          : refusal,
+      );
+    };
     const declared = entry.declaredSize;
     if (declared !== null && extractedSizeExceedsBudget(declared, maxBytes)) {
-      metadata.refusals.push(
+      recordRefusal(
         refusalFromParse(
           extractedSizeLimitError(entry.path, declared, maxBytes),
           entry.path,
@@ -1329,7 +1315,7 @@ export class MacosPkgArtifactReader implements ArtifactReader {
     const supported =
       isXarStoredEncoding(encoding) || isXarZlibEncoding(encoding);
     if (supported && archivedLength > maxXarArchivedBytes(encoding, maxBytes)) {
-      metadata.refusals.push({
+      recordRefusal({
         code: "oversize",
         message: `${entry.path} exceeds the ${String(maxBytes)}-byte decode allowance`,
         path: entry.path,
@@ -1355,7 +1341,7 @@ export class MacosPkgArtifactReader implements ArtifactReader {
     );
     if (!decoded.ok) {
       const refusal = refusalFromParse(decoded.error, entry.path);
-      metadata.refusals.push(refusal);
+      recordRefusal(refusal);
       // A metadata allowance refusal leaves open() to its own expansion budget.
       if (decoded.error.kind !== "limit")
         this.#refusedContent.set(entry.adapterKey, refusal.message);
@@ -1366,7 +1352,7 @@ export class MacosPkgArtifactReader implements ArtifactReader {
         extractedSizeMismatchError(entry.path, declared, decoded.value.length),
         entry.path,
       );
-      metadata.refusals.push(refusal);
+      recordRefusal(refusal);
       this.#refusedContent.set(entry.adapterKey, refusal.message);
       return undefined;
     }
