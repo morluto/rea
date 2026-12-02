@@ -1,7 +1,6 @@
 import { writeFixtureFiles } from "../../support/workspace/writeFixtureFiles.js";
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { join } from "node:path";
 import { promisify } from "node:util";
 
 import { expect } from "vitest";
