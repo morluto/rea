@@ -157,7 +157,15 @@ await withVerifierFixture(fixture, async () => {
       run,
     }),
   );
-  await client.connect(transport);
+  try {
+    await client.connect(transport);
+  } catch (cause) {
+    // REA can exit before the handshake; its retained stderr explains why.
+    throw new Error(
+      `REA MCP startup failed: ${String(cause)}\n${transport.diagnostics()?.stderr ?? ""}`,
+      { cause },
+    );
+  }
   // The server can open the binary before the SDK rejects its reply.
   openAttempted = true;
   await call("open_binary", { path: binary });

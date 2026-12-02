@@ -11,12 +11,14 @@ const primaryFailures: Readonly<Record<string, string>> = {
   "missing-schema": "controlled analysis failure",
   compiler: "controlled compiler failure",
   "open-reply": "controlled open-reply failure",
+  connect: "controlled startup diagnostic",
 };
 
 it.each([
   "analysis",
   "missing-schema",
   "open-reply",
+  "connect",
   "compiler",
   "command",
   "close_binary",
@@ -55,7 +57,10 @@ it.each([
           };
         },
         async createOwnedMcpStdioTransport() {
-          return { async close() { record("transport"); fail("transport"); } };
+          return {
+            diagnostics: () => ({ stderr: "controlled startup diagnostic" }),
+            async close() { record("transport"); fail("transport"); },
+          };
         },
         mkdtemp: fs.mkdtemp,
         realpath: fs.realpath,
@@ -73,7 +78,7 @@ it.each([
               .map(name => name === "procedure_address" && stage === "missing-schema"
                 ? { name } : { name, outputSchema: { type: "object" } }) };
           }
-          async connect() {}
+          async connect() { fail("connect"); }
           async callTool({ name }, { toolDefinition }) {
             const bound = toolDefinition?.outputSchema;
             if (!bound?.properties && !bound?.anyOf)
@@ -153,7 +158,7 @@ it.each([
   const cleanupFails = !(stage in primaryFailures) && stage !== "analysis";
   expect(attempted).toEqual([
     "compile",
-    ...(stage === "compiler" ? [] : ["close_binary"]),
+    ...(stage === "compiler" || stage === "connect" ? [] : ["close_binary"]),
     "client",
     "transport",
     "command",
