@@ -1,3 +1,4 @@
+import { analysisResultLimitSchema } from "../analysisSettingDefinitions.js";
 import { knownCoverageStatusSchema } from "../coverage.js";
 import { z } from "zod";
 import type { JsonValue } from "../jsonValue.js";
@@ -536,12 +537,20 @@ export const uefiResultSchemas = {
           "depth-limited",
           "unparsed-region",
           "size-truncated",
+          "output-budget",
+          "format-ceiling",
+          "malformed-target",
+          "volume-limit",
           "pad-file",
         ]),
         logical_path: z.string(),
         source_stream: sourceStream,
         range: range.nullable(),
         detail: z.string(),
+        /** The per-call control that stopped publication, when known. */
+        limit: analysisResultLimitSchema.exactOptional(),
+        /** The next call or selection that continues the extraction. */
+        remediation: z.string().exactOptional(),
       }),
     ),
     diagnostics: z.string(),

@@ -223,7 +223,7 @@ const scanVolumesInRegion = async (
           ? `Volume candidate limit reached under ${parentLogicalPath}.`
           : `Firmware volume budget ${ctx.limits.maxVolumes} reached under ${parentLogicalPath}.`;
     ctx.noteOmission(
-      "size-truncated",
+      "volume-limit",
       region,
       parentLogicalPath,
       volumeLimitFrom ?? mappedThrough,
@@ -280,7 +280,7 @@ const walkFiles = async (
     const at = absoluteOffset(fileArea, cursor);
     if (read.kind === "limited") {
       ctx.noteOmission(
-        "size-truncated",
+        "volume-limit",
         fileArea,
         volume.logical_path,
         at,
@@ -334,7 +334,7 @@ const walkFiles = async (
       ctx.noteOmission(
         fileHeader.extentIssue === "unusable-header-state"
           ? "unparsed-region"
-          : "size-truncated",
+          : "malformed-target",
         fileArea,
         logicalPath,
         fileHeader.absoluteBase,
@@ -491,7 +491,7 @@ const walkSectionChain = async (
   if (walked.remainder !== null) {
     const limited = walked.remainder.kind === "limited";
     ctx.noteOmission(
-      limited ? "size-truncated" : "unparsed-region",
+      limited ? "volume-limit" : "unparsed-region",
       region,
       parentLogicalPath,
       absoluteOffset(region, walked.remainder.start),
@@ -548,7 +548,7 @@ const walkSectionChain = async (
     records.push(record);
     if (draft.truncated || draft.malformed) {
       ctx.noteOmission(
-        draft.truncated ? "size-truncated" : "unparsed-region",
+        draft.truncated ? "malformed-target" : "unparsed-region",
         region,
         logicalPath,
         draft.absoluteBase,
@@ -605,7 +605,7 @@ const walkSectionChain = async (
       else {
         const limited = name.kind === "limited";
         ctx.noteOmission(
-          limited ? "size-truncated" : "unparsed-region",
+          limited ? "format-ceiling" : "unparsed-region",
           region,
           logicalPath,
           limited ? payload.range.offset + UI_STRING_BYTES : draft.absoluteBase,
