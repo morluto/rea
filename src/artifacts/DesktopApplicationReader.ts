@@ -536,10 +536,11 @@ const pathConventions = (path: string, rootName: string) => {
 /**
  * Files whose headers are read. Besides host executable marking, which
  * Windows cannot apply to ELF or Mach-O files, a bundle's `Contents/MacOS/`
- * entries and extensionless files at the root name conventional Unix mains.
+ * entries and extensionless files at the root or in standard Unix binary
+ * directories can name Unix mains.
  */
 const probeSelected = (entry: DirectoryArtifactEntry): boolean =>
   entry.executable ||
-  /(?:\.(?:exe|dll|so|dylib|pck|utoc|bundle|ab|unity3d)|(?:^|\/)(?:global-metadata\.dat|data\.win|game\.(?:unx|ios))|(?:^|\/)Contents\/MacOS\/[^/]+|^[^/.]+)$/iu.test(
+  /(?:\.(?:exe|dll|so|dylib|pck|utoc|bundle|ab|unity3d)|(?:^|\/)(?:global-metadata\.dat|data\.win|game\.(?:unx|ios))|(?:^|\/)Contents\/MacOS\/[^/]+|^(?:(?:usr\/(?:local\/)?)?s?bin\/)?[^/.]+)$/iu.test(
     entry.path,
   );

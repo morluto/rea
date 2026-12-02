@@ -177,3 +177,39 @@ it("reads Unix mains without relying on host executable marking", async () => {
     "open_binary",
   ]);
 });
+
+it.each([
+  "bin",
+  "sbin",
+  "usr/bin",
+  "usr/sbin",
+  "usr/local/bin",
+  "usr/local/sbin",
+])(
+  "finds a Unix executable without host executable marking in %s",
+  async (directory) => {
+    const root = await createTestTempDirectory("rea-desktop-unix-prefix-");
+    const elf = Buffer.alloc(64);
+    elf.set([0x7f, 0x45, 0x4c, 0x46, 2, 1, 1]);
+    const executable = `${directory}/hello`;
+    // Ordinary file permissions model an unpacked package without Unix mode bits.
+    await put(root, executable, elf);
+    await put(root, "usr/share/docs/example", elf);
+    await put(root, `${directory}/nested/example`, elf);
+    await put(root, `${directory}/.hidden`, elf);
+    const report = await inspect(root);
+    expect(
+      report.files
+        .filter(({ read_status }) => read_status === "examined")
+        .map(({ path }) => path),
+    ).toEqual([executable]);
+    expect(report.candidates.map(({ family }) => family)).toEqual(["native"]);
+    expect(pathsOf(report, report.candidates[0]!.basis_file_ids)).toEqual([
+      executable,
+    ]);
+    expect(report.next_probes.map(({ operation }) => operation)).toEqual([
+      "inspect_binary_hardening",
+      "open_binary",
+    ]);
+  },
+);

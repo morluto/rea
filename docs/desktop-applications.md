@@ -140,7 +140,10 @@ the Microsoft Visual C++ runtime (`vcruntime140.dll`, `msvcp140.dll`;
 `inspect_pe_imports` and `inspect_pe_resources` (resource-tree inventory) probes
 (ELF and Mach-O get `inspect_binary_hardening` and `open_binary`). Headers are
 read for host-marked executables, for `Contents/MacOS/` entries and for
-extensionless files at the root, so Unix mains are found on a Windows host too. Each Godot pack carrier, including
+extensionless files at the root or directly under `bin/`, `sbin/`,
+`usr/bin/`, `usr/sbin/`, `usr/local/bin/`, or `usr/local/sbin/`. This
+can locate Unix mains on Windows even when the extraction lost executable
+permissions. Each Godot pack carrier, including
 an executable with a trailer pack, gets an `open_binary` probe that selects it
 for `inspect_artifact`.
 
