@@ -117,6 +117,57 @@ it("stops a page cancelled after descriptor admission and releases its reader", 
   }
 });
 
+it("stops a journal page cancelled after decoding starts", async () => {
+  const { path, sha256, bytes } = await journal(4096);
+  const controller = new AbortController();
+  const reason = new Error("caller stopped paging after the first chunk");
+  const resources = new ArtifactResourceScope();
+  const observePage = vi.fn();
+  let decodedBytes = 0;
+  const read = vi.spyOn(ArtifactFileSource.prototype, "read");
+  const bindSha256 = ArtifactFileSource.prototype.bindSha256;
+  const bind = vi
+    .spyOn(ArtifactFileSource.prototype, "bindSha256")
+    .mockImplementationOnce(function (
+      this: ArtifactFileSource,
+      expected,
+      signal,
+      observe,
+    ) {
+      if (observe === undefined) throw new Error("expected a page decoder");
+      return bindSha256.call(this, expected, signal, (chunk) => {
+        observe(chunk);
+        decodedBytes += chunk.length;
+        controller.abort(reason);
+      });
+    });
+  try {
+    await expect(
+      readFormatRecordHeaderPage(
+        {
+          path,
+          format: "systemd-journal",
+          sha256,
+          start: 0,
+          limit: 2,
+          signal: controller.signal,
+          resources,
+        },
+        observePage,
+      ),
+    ).rejects.toMatchObject({ reason: "cancelled", cause: reason });
+    expect(decodedBytes).toBeGreaterThan(HEADER_BYTES + 2 * 32);
+    expect(decodedBytes).toBeLessThan(bytes);
+    expect(observePage).not.toHaveBeenCalled();
+    expect((await read.mock.results[0]?.value)?.handle.fd).toBe(-1);
+    expect(resources.hasPending).toBe(false);
+  } finally {
+    bind.mockRestore();
+    read.mockRestore();
+    await resources.retryCleanup();
+  }
+});
+
 it("keeps a completed page when its reader fails to close", async () => {
   const { path, sha256 } = await journal();
   const close = vi
