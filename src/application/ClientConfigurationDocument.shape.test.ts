@@ -36,6 +36,7 @@ describe("parseClientConfiguration shape diagnostics", () => {
     ["claude_code", "JSON"],
     ["pi", "JSON"],
     ["kimi", "JSON"],
+    ["muse", "JSON"],
     ["lm_studio", "JSON"],
     ["zcode", "JSON"],
     ["toml", "TOML"],

@@ -223,6 +223,9 @@ const CLIENT_CONFIGURATION_READERS = {
   // rejected instead of registering into a document the client cannot load.
   pi: { ...STRICT_JSON_READER, emptyFile: "reject" },
   zcode_fallback: { ...STRICT_JSON_READER, emptyFile: "reject" },
+  // Muse Code reads settings.json with strict `JSON.parse`: comments and a
+  // BOM are rejected, and an empty file is invalid.
+  muse: { ...STRICT_JSON_READER, emptyFile: "reject" },
   toml: { syntax: "toml" },
   grok: { syntax: "toml" },
   goose: { syntax: "yaml", parse: parseGooseConfigurationYaml },
@@ -1184,6 +1187,7 @@ export const clientRegistrationLauncherEntry = (
     case "vscode":
     case "omp":
     case "pi":
+    case "muse":
     case "copilot_cli":
     case "copilot_cli_project":
       return { type: "stdio", command: executable, args };

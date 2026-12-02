@@ -71,6 +71,7 @@ export const MCP_REGISTRATION_CLIENTS = {
   "kimi-code": "kimi",
   "kiro-cli": "kiro",
   mastracode: "mastracode",
+  muse: "muse",
   mcporter: "mcporter",
   opencode: "opencode",
   pi: "pi",

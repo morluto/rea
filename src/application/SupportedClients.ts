@@ -172,6 +172,7 @@ export interface SetupClient {
     | "fx"
     | "goose"
     | "kilo"
+    | "muse"
     | "unsupported";
 }
 
@@ -383,6 +384,10 @@ const codexDirectory = ({ home, env }: ClientPathContext): string =>
 /** Kimi Code stores MCP declarations beside the rest of its home data. */
 const kimiDirectory = ({ home, env }: ClientPathContext): string =>
   env.KIMI_CODE_HOME || join(home, ".kimi-code");
+
+/** Muse Code keeps user settings under the XDG config home. */
+const museDirectory = ({ home, env }: ClientPathContext): string =>
+  join(xdgConfigHomeOrDefault({ home, env }), "muse");
 
 /**
  * LM Studio's findLMStudioHome, read-only: a home pointer file wins, then an
@@ -1421,6 +1426,41 @@ export const SUPPORTED_CLIENT_DEFINITIONS = [
     discoveryPaths: kiloDiscoveryPaths,
     layeredLocation: kiloLayeredLocation,
     format: "kilo",
+  }),
+  defineClient({
+    name: "muse",
+    deadlines: [
+      {
+        covers: "startup",
+        settings: [{ key: "startup_timeout_sec", unit: "seconds" }],
+        defaultMs: 30_000,
+        progressResets: "unknown",
+        source:
+          "Muse Code MCP servers documentation and `muse mcp list --json` effective defaults (startup_timeout_sec 30)",
+      },
+      {
+        covers: "tool_call",
+        settings: [{ key: "tool_timeout_sec", unit: "seconds" }],
+        defaultMs: 300_000,
+        progressResets: "unknown",
+        source:
+          "Muse Code MCP servers documentation and `muse mcp list --json` effective defaults (tool_timeout_sec 300)",
+      },
+    ],
+    mcpAdd: { projectPaths: [".mcp.json"] },
+    registrationConnection: {
+      kind: "flat",
+      fields: ["type", "url"],
+      stdio: [
+        { kind: "optional-enum", field: "type", values: ["stdio"] },
+        { kind: "present", field: "url" },
+      ],
+    },
+    displayName: "Muse Code",
+    configPath: (context: ClientPathContext) =>
+      join(museDirectory(context), "settings.json"),
+    markerPath: museDirectory,
+    format: "muse",
   }),
   defineClient({
     name: "grok_bot",

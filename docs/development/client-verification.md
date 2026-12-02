@@ -154,6 +154,23 @@ on that private schema. The IDE extension is not covered either: its MCP setting
 UI-managed and live under editor-specific `globalStorage` roots, which `rea setup`
 does not write in this release.
 
+## Muse Code
+
+`npm run verify:muse-client` creates its sandbox home before launching commands
+and removes an inherited `XDG_CONFIG_HOME`. Setup therefore exercises the default
+`~/.config/muse/settings.json` path under the sandboxed home. The lane then asks
+the installed `muse` CLI to list its servers from that file and completes SDK
+initialization and tool discovery through the exact registered launcher, using
+REA's owned stdio transport. Stdin stays open until discovery finishes. Command
+and transport cleanup completes before the verifier records lineage or reports
+success. Set `REA_VERIFY_MUSE_COMMAND` to select a specific Muse Code
+executable.
+
+Not covered by the lane: a model-driven tool call inside Muse Code, the
+trust-gated project `.mcp.json` scope (the lane lists the user scope), and
+`XDG_CONFIG_HOME` override selection (the verifier sandboxes the default home
+path).
+
 <a id="llamacpp"></a>
 
 ## llama.cpp

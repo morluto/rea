@@ -46,6 +46,7 @@ it.each([
   ["kimi", "kimi-code"],
   ["kiro", "kiro-cli"],
   ["mastra", "mastracode"],
+  ["muse", "muse"],
   ["pi-agent", "pi"],
 ])("resolves registration alias %s as %s", async (alias, expected) => {
   const result = await selectAgent(alias.toUpperCase());
@@ -293,6 +294,7 @@ const REVIEWED_CLIENT_IDS = [
   "kimi-code",
   "kiro-cli",
   "mastracode",
+  "muse",
   "mcporter",
   "opencode",
   "pi",

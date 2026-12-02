@@ -720,6 +720,12 @@ cliTest(
         "kimi",
         { toolTimeoutMs: 3_020_003 },
       ],
+      [
+        "muse",
+        join(home, ".config", "muse", "settings.json"),
+        "muse",
+        { tool_timeout_sec: 3021 },
+      ],
     ] as const) {
       const setup = await run([
         "setup",
@@ -746,6 +752,16 @@ cliTest(
       identity: {
         registrations: expect.arrayContaining([
           expect.objectContaining({ client: "kimi", state: "aligned" }),
+        ]),
+      },
+    });
+
+    const museDoctor = await run(["doctor", "--client", "muse"]);
+    expect(museDoctor.exitCode, museDoctor.stderr).toBe(0);
+    expect(museDoctor.json).toMatchObject({
+      identity: {
+        registrations: expect.arrayContaining([
+          expect.objectContaining({ client: "muse", state: "aligned" }),
         ]),
       },
     });

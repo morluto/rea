@@ -20,6 +20,7 @@ describe("resolveSupportedClientName", () => {
     ["vscode-local", "vscode"],
     ["github-copilot", "copilot_cli"],
     ["kilocode", "kilo"],
+    ["muse", "muse"],
     ["Pi Agent", "pi"],
   ])("resolves %j to %s", (input, expected) => {
     expect(resolveSupportedClientName(input)).toBe(expected);

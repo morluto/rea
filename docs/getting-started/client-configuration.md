@@ -121,6 +121,7 @@ to run it, then restart the client.
 | Client                       | Setting REA writes                                  | Client default      |
 | ---------------------------- | --------------------------------------------------- | ------------------- |
 | Codex                        | `tool_timeout_sec`; `startup_timeout_sec` of 30     | 300 s               |
+| Muse Code                    | `tool_timeout_sec`; `startup_timeout_sec` of 30     | 300 s               |
 | Kimi Code                    | `toolTimeoutMs`; `startupTimeoutMs` of 30000        | not documented      |
 | Grok Build                   | `startup_timeout_sec` of 30                         | not documented      |
 | DeepSeek Harness             | `toolCallTimeoutMs`                                 | 60 s                |
@@ -1192,6 +1193,28 @@ the [CLI guide](cli.md). Kilo also reads its legacy extension MCP files
 `.kilocode/mcp.json` and `.kilo/mcp.json`) at the lowest precedence, below any
 `kilo.json` layer. REA neither inspects nor removes them, so a `rea` entry added
 there by hand stays in effect after uninstall.
+
+## Muse Code
+
+Setup registers `rea` in `$XDG_CONFIG_HOME/muse/settings.json`
+(`~/.config/muse/settings.json` when `XDG_CONFIG_HOME` is unset), preserving
+unrelated settings and creating a `.rea.backup` before updating an existing
+file. The entry carries `type: "stdio"`, `command`, `args`, and `env`.
+Muse Code reads that file with strict `JSON.parse`: comments, trailing commas,
+a byte-order mark, and an empty file are all rejected, so REA never writes them.
+New registrations include a `tool_timeout_sec` derived from REA's known
+provider allowance plus 120 seconds of operation headroom (450 seconds by
+default); setup raises a shorter configured value and keeps a longer one, and
+writes `startup_timeout_sec` of 30 when the configured value is shorter (the
+built-in 30-second default already meets the recommendation). An entry with
+`enabled: false` reads as disabled; Muse Code ignores a `disabled` key, so
+setup does not treat it as disabling the server.
+Project registration with `rea mcp add --agent muse` writes the same
+`mcpServers` table into the repository's `.mcp.json`. Muse Code only loads a
+project file in a trusted folder, so an untrusted checkout keeps the written
+entry without loading it until the folder is trusted.
+Setup installs its skill copy in the shared `~/.agents/skills` directory.
+Start a new Muse Code session to pick up MCP and skill changes.
 
 ## WorkBuddy
 

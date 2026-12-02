@@ -82,9 +82,9 @@ const registrationActivationSchema = registrationSchema
   .pick({ disabled: true, enabled: true })
   .passthrough();
 
-// Codex, Kimi Code and Pi use enabled. Devin uses disabled. Grok reads its
-// disable list. OpenCode's effective document already uses the selected dialect.
-const ignoresDisabledKey = new Set(["codex", "kimi", "pi"]);
+// Codex, Kimi Code, Muse Code and Pi use enabled. Devin uses disabled. Grok
+// reads its disable list. OpenCode's effective document already uses the selected dialect.
+const ignoresDisabledKey = new Set(["codex", "kimi", "muse", "pi"]);
 const ignoresEnabledKey = new Set(["devin"]);
 
 /** Interpret activation on the effective, validated registration. */
