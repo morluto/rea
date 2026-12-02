@@ -261,6 +261,7 @@
 * **flutter:** share snapshot hash scan loop ([#15500](https://github.com/morluto/rea/issues/15500)) ([77b97e0](https://github.com/morluto/rea/commit/77b97e009b950ecf60df7716e0c9be9bec7e3cbb))
 * **ghidra:** compute the bridge read-only rule once ([#15442](https://github.com/morluto/rea/issues/15442)) ([806eb54](https://github.com/morluto/rea/commit/806eb54cba3d621c6db49b3455b3ba8539537fb3))
 * **go:** share metadata page projection ([#15496](https://github.com/morluto/rea/issues/15496)) ([5a1dddb](https://github.com/morluto/rea/commit/5a1dddb701f6e4c9380e8c7b53796607b6236f75))
+* **guidance:** share documentation result formatting ([#15700](https://github.com/morluto/rea/issues/15700)) ([8c9516a](https://github.com/morluto/rea/commit/8c9516ae3e45294f842b8ff8ca4510f1c83c1d35))
 * **guidance:** share token envelope decoding ([#15578](https://github.com/morluto/rea/issues/15578)) ([d3544eb](https://github.com/morluto/rea/commit/d3544eb95d542c38b2204b69ca94f95f78685c0e))
 * **il2cpp:** share metadata view state counts ([#15650](https://github.com/morluto/rea/issues/15650)) ([be205c9](https://github.com/morluto/rea/commit/be205c981c0aa24f9f454992c6e283f5d21360b3))
 * **image4:** share fixed-limit failure projection ([#15484](https://github.com/morluto/rea/issues/15484)) ([16b91f3](https://github.com/morluto/rea/commit/16b91f3e67ac0a1b98e53dea20592d926f40cfb5))
@@ -352,6 +353,7 @@
 
 ### Tests
 
+* **adb:** link stub executables to one launched dispatcher ([#15698](https://github.com/morluto/rea/issues/15698)) ([6bcec12](https://github.com/morluto/rea/commit/6bcec126c7aa820ec2c3d813f040323d65fb4356))
 * **admission:** pin process-capture host, Mach-O target and timer-ceiling admission ([#15397](https://github.com/morluto/rea/issues/15397)) ([3df3253](https://github.com/morluto/rea/commit/3df325342860a429b461b5a33e8cafbc4dda18a7))
 * **api-contract:** report only the invalid field when format is omitted ([37000bb](https://github.com/morluto/rea/commit/37000bb7376f44f42d09bf95819c23ede79a8e30))
 * **application/desktop/browser/process:** assert the specific refusal behind each bare toThrow ([#15524](https://github.com/morluto/rea/issues/15524)) ([08db651](https://github.com/morluto/rea/commit/08db65115fe97f20056b67caa27c96206b0f7a3f))
