@@ -80,7 +80,7 @@ it.skipIf(isRoot)(
           kind: "artifact",
           format: "plist",
         })
-        .execute("inspect_keyed_archive", {});
+        .execute("inspect_keyed_archive", { path: "." });
       if (executed.ok) throw new Error("expected a denied read");
       expect(executed.error).toBeInstanceOf(AnalysisAccessDeniedError);
       expect(projectAnalysisError(executed.error)).toMatchObject({

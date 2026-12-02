@@ -120,7 +120,7 @@ mcpTest(
     expect(opened.isError).not.toBe(true);
     const called = await client.callTool({
       name: "inspect_keyed_archive",
-      arguments: {},
+      arguments: { path: "." },
     });
     expect(called.isError, JSON.stringify(called.structuredContent)).not.toBe(
       true,

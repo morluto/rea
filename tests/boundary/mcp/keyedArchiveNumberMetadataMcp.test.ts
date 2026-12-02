@@ -21,7 +21,7 @@ mcpTest.for(archiveNumberMetadataCases)(
     );
     const result = await client.callTool({
       name: "inspect_keyed_archive",
-      arguments: {},
+      arguments: { path: "." },
     });
     expect(result.isError, JSON.stringify(result.content)).not.toBe(true);
     expectKeyedArchiveNumberMetadata(
