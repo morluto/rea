@@ -8,6 +8,10 @@ For a pinned, noninteractive workflow with retained reports, see
 
 ## Run a command
 
+Use the flag spellings shown by `rea COMMAND --help`. For example,
+`inspect-desktop-application` shows `--max-entries`. Older scripts can still
+use `--max_entries`. Evidence export uses `--evidence_output`.
+
 After [installing REA](installation.md), use `rea`. You can also run a command
 without a global installation:
 
@@ -869,7 +873,7 @@ command:
 
 ```bash
 rea inspect-yara-matches /absolute/path/to/sample.bin \
-  --rule_paths /absolute/path/to/packers.yar --json
+  --rule-paths /absolute/path/to/packers.yar --json
 ```
 
 The workflow reports matching rules with tags, metadata and string match
@@ -1175,7 +1179,7 @@ canonical form, or compare two supplied bundles:
 rea evidence-import /absolute/path/to/evidence/bundle.json
 rea evidence-export /absolute/path/to/evidence/bundle.json /absolute/path/to/evidence/canonical.json
 rea compare /absolute/path/to/evidence/left.json /absolute/path/to/evidence/right.json
-rea compare left.json right.json --record_pairs '[{"left_evidence_id":"ev_<left-sha256>","right_evidence_id":"ev_<right-sha256>"}]' --json
+rea compare left.json right.json --record-pairs '[{"left_evidence_id":"ev_<left-sha256>","right_evidence_id":"ev_<right-sha256>"}]' --json
 ```
 
 `rea compare` is the CLI form of the MCP `compare_bundles` tool.
@@ -1195,9 +1199,9 @@ If a selected file looks like an analysis snapshot, comparison reports the
 wrong artifact kind. Follow the [snapshot Evidence workflow](#use-snapshot-evidence-in-file-based-workflows)
 to export its Evidence for comparison.
 
-`--record_pairs` accepts an inline JSON array or the path to a local JSON
+`--record-pairs` accepts an inline JSON array or the path to a local JSON
 file containing that array, matching MCP `compare_bundles.record_pairs`. For a
-file, use `rea compare left.json right.json --record_pairs pairs.json --json`.
+file, use `rea compare left.json right.json --record-pairs pairs.json --json`.
 Pair IDs must exist on their named sides and be one-to-one. Without pairs,
 one-sided membership remains unknown; REA does not infer correspondence from
 position or display names.
@@ -1863,7 +1867,7 @@ the CLI result should use JSON; either argument order is accepted.
 | --------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `0`       | The operation completed. Its result may include partial evidence, warnings or unresolved questions.                                                                                                                                                                                                                                                                                    |
 | `1`       | The operation could not complete. Structured output identifies invalid input, permissions, cancellation, timeouts or another failure when available.                                                                                                                                                                                                                                   |
-| `3`       | `audit-release-exposure` completed with `--fail_on` and an exposed check meets that severity. Unknown and unassessed checks do not change this status.                                                                                                                                                                                                                                 |
+| `3`       | `audit-release-exposure` completed with `--fail-on` and an exposed check meets that severity. Unknown and unassessed checks do not change this status.                                                                                                                                                                                                                                 |
 | `128 + N` | Signal-derived status. An unhandled signal may have ended the process, with the shell or runtime preserving the conventional status; a command may instead have handled the signal, waited for its operation and cleanup to settle, and assigned the same status (`130` for SIGINT, `143` for SIGTERM). In the handled case, it may also have printed a structured `cancelled` result. |
 
 `rea mcp --http` is long-running and prints no structured result. It exits
@@ -2011,11 +2015,11 @@ sourcemaps and bytecode without running the executable. See
 
 ```sh
 rea audit-release-exposure /absolute/path/to/MyApp.app --json
-rea audit-release-exposure ./dist/MyApp.app --fail_on high --json
+rea audit-release-exposure ./dist/MyApp.app --fail-on high --json
 ```
 
 Reports what static analysis of a shipped `.app`, install directory, ASAR, or
-executable recovers. `--fail_on high|medium|low` exits `3` when a completed
+executable recovers. `--fail-on high|medium|low` exits `3` when a completed
 audit has an exposed check at that severity. Unknown and unassessed checks stay
 in the report and do not change the exit status. See
 [Release exposure](../release-exposure.md).

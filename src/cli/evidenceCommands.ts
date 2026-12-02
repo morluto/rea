@@ -120,7 +120,7 @@ export const registerEvidenceCommands = (
       operations: [
         {
           name: "compare_bundles",
-          flags: { record_pairs: "--record_pairs" },
+          flags: { record_pairs: "--record-pairs" },
         },
       ],
     },
