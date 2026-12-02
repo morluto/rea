@@ -311,6 +311,11 @@ const readGlbJsonChunk = async (
 };
 
 /** GLB chunks, glTF collection counts and images stored in the BIN chunk. */
+
+/** glTF data URIs carry their bytes. Only the scheme is case-insensitive. */
+const isDataUri = (uri: string): boolean =>
+  uri.length >= 5 && uri.slice(0, 5).toLowerCase() === "data:";
+
 export const glbLayout = async (
   header: Buffer,
   fileSize: number,
@@ -432,8 +437,7 @@ export const glbLayout = async (
     // A data URI carries the bytes in the JSON chunk.
     if (imageRecord["bufferView"] === undefined) {
       if (typeof imageRecord["uri"] === "string") {
-        if (!imageRecord["uri"].toLowerCase().startsWith("data:"))
-          externalImages++;
+        if (!isDataUri(imageRecord["uri"])) externalImages++;
       } else unresolvedImages++;
       return;
     }
@@ -451,7 +455,7 @@ export const glbLayout = async (
     // with a file URI is external, so its images are not GLB regions either.
     // A data URI holds the buffer bytes in the JSON chunk.
     if (buffer !== undefined && typeof buffer["uri"] === "string") {
-      if (!buffer["uri"].toLowerCase().startsWith("data:")) externalImages++;
+      if (!isDataUri(buffer["uri"])) externalImages++;
       return;
     }
     const start =
