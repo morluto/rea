@@ -176,32 +176,28 @@ export const createFitDigest = (
   };
 };
 
-const fitString: FitFact<string | null> = (facts, node, name) => {
+const fitPropertyStrings = (
+  facts: FitFacts,
+  node: FitNode,
+  name: string,
+  maxStrings = 1,
+): string[] | undefined => {
   const property = propertyOf(node, name);
-  if (property === undefined) return null;
-  const strings = nulStrings(facts.fdt, property);
-  if (strings?.length === 1) return strings[0] ?? null;
-  facts.limitations.push(
-    `${node.path}: ${name} is not a NUL-terminated UTF-8 string`,
-  );
-  return null;
+  if (property === undefined) return undefined;
+  const strings = nulStrings(facts.fdt, property, maxStrings);
+  if (strings === undefined)
+    facts.limitations.push(
+      `${node.path}: ${name} is not a NUL-terminated UTF-8 string${maxStrings === 1 ? "" : " list"}`,
+    );
+  return strings;
 };
 
-const fitStrings: FitFact<string[]> = (facts, node, name) => {
-  const property = propertyOf(node, name);
-  if (property === undefined) return [];
-  // fitConfigurations bounds every reference list before decoding.
-  const strings = nulStrings(
-    facts.fdt,
-    property,
-    FIT_MAX_CONFIGURATION_REFERENCES,
-  );
-  if (strings !== undefined) return strings;
-  facts.limitations.push(
-    `${node.path}: ${name} is not a NUL-terminated UTF-8 string list`,
-  );
-  return [];
-};
+const fitString: FitFact<string | null> = (facts, node, name) =>
+  fitPropertyStrings(facts, node, name)?.[0] ?? null;
+
+// fitConfigurations bounds every reference list before decoding.
+const fitStrings: FitFact<string[]> = (facts, node, name) =>
+  fitPropertyStrings(facts, node, name, FIT_MAX_CONFIGURATION_REFERENCES) ?? [];
 
 const fitU32: FitFact<number | null> = (facts, node, name) => {
   const property = propertyOf(node, name);
