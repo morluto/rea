@@ -711,6 +711,7 @@
 * **readiness:** reuse the second obligation fixture ([#16071](https://github.com/morluto/rea/issues/16071)) ([9fd0a88](https://github.com/morluto/rea/commit/9fd0a881233e97809817440813f2617bde97a6ba))
 * **reconstruction:** share coverage fixture defaults ([#15935](https://github.com/morluto/rea/issues/15935)) ([500e9e5](https://github.com/morluto/rea/commit/500e9e5fdc85cb1722e3eb06be5f13fb6ffe2373))
 * **redaction:** pin overlap, failure, marker-join and header-case redaction ([#15390](https://github.com/morluto/rea/issues/15390)) ([2375aca](https://github.com/morluto/rea/commit/2375aca0aadbcd067f48f6445c3eb4ae8e4367d6))
+* **reference-source:** share file entry fixtures ([#16099](https://github.com/morluto/rea/issues/16099)) ([64fcc7f](https://github.com/morluto/rea/commit/64fcc7f65fd57fb36bf2a32415b5ea15c3109fd7))
 * **reference:** share successful source read fixtures ([#15927](https://github.com/morluto/rea/issues/15927)) ([b25f05e](https://github.com/morluto/rea/commit/b25f05e886d2c8a8907274abc70f2cd40790c6b8))
 * **release:** share publication verification fixture calls ([#15954](https://github.com/morluto/rea/issues/15954)) ([e59e558](https://github.com/morluto/rea/commit/e59e5589931a6901cbc477a48d77bfc3d49d2399))
 * require a matcher for every toThrow assertion ([#15577](https://github.com/morluto/rea/issues/15577)) ([6991e73](https://github.com/morluto/rea/commit/6991e735a27e5c6bcf19483f9968ac2ecd4e308a))
