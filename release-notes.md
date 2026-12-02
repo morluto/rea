@@ -290,6 +290,7 @@
 * **bun:** share graph suffix reads ([#15975](https://github.com/morluto/rea/issues/15975)) ([4e4b508](https://github.com/morluto/rea/commit/4e4b508509f3788f2faa927d4f7b9176bc6e7f57))
 * **capabilities:** share configured provider availability ([#15555](https://github.com/morluto/rea/issues/15555)) ([11cbd62](https://github.com/morluto/rea/commit/11cbd62d11c95ee7285f3b5e26fef6eb34b3c157))
 * **capture:** share JSON delimiter handling ([#15517](https://github.com/morluto/rea/issues/15517)) ([2426bb6](https://github.com/morluto/rea/commit/2426bb6383fa897c9983f96619c27b0e5d0960ef))
+* **capture:** share JSON digit scanning ([#16129](https://github.com/morluto/rea/issues/16129)) ([73db34b](https://github.com/morluto/rea/commit/73db34bf42d983123e174a38e079f26a7d2aab08))
 * **capture:** share JSON value dispatch ([#15539](https://github.com/morluto/rea/issues/15539)) ([91a6856](https://github.com/morluto/rea/commit/91a6856c0781b92a5d50f22d81e98b919cefe2d5))
 * **capture:** share literal normalization finalization ([#15891](https://github.com/morluto/rea/issues/15891)) ([d86ff13](https://github.com/morluto/rea/commit/d86ff13135ee994bd97e0a79bb6991cb392fc7fe))
 * **ci:** collect verifier import edges in one parse ([#16124](https://github.com/morluto/rea/issues/16124)) ([595867a](https://github.com/morluto/rea/commit/595867a90c3203226cb2b2cb6dcb9f5c31f18966))
