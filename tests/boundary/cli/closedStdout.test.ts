@@ -100,6 +100,8 @@ process.stdout._writev = (_chunks, callback) => callback(disconnected());
             "t",
             "--row-limit",
             "64",
+            "--detail",
+            "complete",
             "--format",
             "json",
           ],
