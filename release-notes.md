@@ -57,6 +57,7 @@
 * **analysis-view:** fit protobuf capture pages to byte budget ([#15241](https://github.com/morluto/rea/issues/15241)) ([90777b0](https://github.com/morluto/rea/commit/90777b00a1a9502274a05213df85824bf77bc256))
 * **analysis-view:** fit qlog fact pages to byte budget ([#15228](https://github.com/morluto/rea/issues/15228)) ([710ce86](https://github.com/morluto/rea/commit/710ce86d23bcd9c7c29c3c29bd1c30a28917efea))
 * **analysis-view:** keep PTX text pages on Unicode boundaries ([#15222](https://github.com/morluto/rea/issues/15222)) ([913406f](https://github.com/morluto/rea/commit/913406fcf8396c33c793a2cc5b44a3db043f10a3))
+* **analysis-view:** preserve indexed batch paging ([#15852](https://github.com/morluto/rea/issues/15852)) ([2b6599c](https://github.com/morluto/rea/commit/2b6599c0e7027c381ff26b3c2e7a4779a585df65))
 * **analysis-view:** return continuation for GPU pages at the byte limit ([#15206](https://github.com/morluto/rea/issues/15206)) ([81657cc](https://github.com/morluto/rea/commit/81657ccedea257a7138c11908a4681dc5986eca3))
 * **analysis-view:** return continuation for oversized batch decompile pages ([#15557](https://github.com/morluto/rea/issues/15557)) ([c06ed13](https://github.com/morluto/rea/commit/c06ed13ddf661c74d68fcca487126d07af304113))
 * **android-ota:** report bytes beyond the declared payload ([#15113](https://github.com/morluto/rea/issues/15113)) ([18dfe17](https://github.com/morluto/rea/commit/18dfe174253e20dff692f6cc89c2f97d4c31417d))
