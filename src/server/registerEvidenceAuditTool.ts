@@ -1,6 +1,7 @@
 import type { EvidenceMcpServer } from "./EvidenceMcpServer.js";
 
 import type { BinarySessionPort } from "../application/binary/BinarySessionPort.js";
+import { projectEvidenceAuditReadFailure } from "../application/EvidenceBundleCommands.js";
 import { readImmutableEvidenceBundle } from "../application/EvidenceBundleFiles.js";
 import { toolContract } from "../contracts/toolContracts.js";
 import {
@@ -38,7 +39,10 @@ export const registerEvidenceAuditTool = (
             contract.name,
           );
           if (!loaded.ok)
-            return server.delivery.toCallToolResult(loaded, contract);
+            return server.delivery.toCallToolResult(
+              projectEvidenceAuditReadFailure(loaded.error),
+              contract,
+            );
           // The audit is a pure projection over the caller's file: no session
           // evidence is recorded, so findings never leak into later analysis.
           // runDerivedOperation adds progress reporting and cancellation

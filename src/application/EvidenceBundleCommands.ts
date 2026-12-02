@@ -255,6 +255,19 @@ export const compareEvidenceBundlesCommand = async (input: {
   );
 };
 
+export const projectEvidenceAuditReadFailure = (
+  error: AnalysisError,
+): AnalysisError => {
+  if (!(error instanceof EvidenceIntegrityError)) return error;
+  return new EvidenceIntegrityError(error.message, {
+    userMessage:
+      "Evidence bundle validation failed. Recreate or re-export the bundle, then try the audit again.",
+    issuePath: error.issuePath,
+    constraint: error.constraint,
+    remainingIssueCount: error.remainingIssueCount,
+  });
+};
+
 /**
  * Audit one canonical bundle for leaked secrets and local paths, read-only.
  *
@@ -274,9 +287,11 @@ export const auditEvidenceBundleCommand = async (
         resources,
         "audit_evidence_bundle",
       );
-      if (!loaded.ok) return loaded;
+      if (!loaded.ok) return err(projectEvidenceAuditReadFailure(loaded.error));
       try {
-        return ok(ownedJsonValueSchema.parse(auditEvidenceBundle(loaded.value)));
+        return ok(
+          ownedJsonValueSchema.parse(auditEvidenceBundle(loaded.value)),
+        );
       } catch (cause: unknown) {
         return err(
           new EvidenceIntegrityError("Evidence bundle audit failed", {
