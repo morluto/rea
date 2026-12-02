@@ -114,3 +114,45 @@ for (const { command, operation, file, image, completeEvidence } of [
       expect(evidence.evidence_id).toBe(budgeted.delivery.evidence_id);
     },
   );
+
+cliTest(
+  "inspect-pe-imports withholds a summary over a smaller budget and keeps the saved Evidence pageable",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-pe-summary-cli-small-");
+    const path = join(root, "kernel32-like.dll");
+    await writeFile(path, kernel32LikeImportImage());
+    const bundle = join(root, "evidence.json");
+    const reply = await cli.run({
+      delivery: "budgeted",
+      environment: { REA_AGENT_RESULT_BUDGET_BYTES: "8192" },
+      arguments: [
+        "inspect-pe-imports",
+        path,
+        "--evidence_output",
+        bundle,
+        "--json",
+      ],
+    });
+    expect(reply.exitCode, reply.stderr).toBe(0);
+    const json = reply.json as Record<string, unknown>;
+    expect(Buffer.byteLength(JSON.stringify(json))).toBeLessThanOrEqual(8192);
+    expect(json).not.toHaveProperty("summary");
+    const delivery = budgetedReplySchema.shape.delivery.parse(json.delivery);
+    expect(delivery.budget_bytes).toBe(8192);
+    expect(json.delivery).toMatchObject({
+      note: expect.stringContaining("its summary is over the budget too"),
+    });
+    const request = join(root, "next.json");
+    await writeFile(request, JSON.stringify(delivery.next.arguments));
+    const page = await cli.run({
+      arguments: ["inspect-analysis-view", request, "--json"],
+    });
+    expect(page.exitCode, page.stderr).toBe(0);
+    expect(page.json).toMatchObject({
+      normalized_result: {
+        kind: "evidence-json",
+        parent_evidence_id: delivery.evidence_id,
+      },
+    });
+  },
+);

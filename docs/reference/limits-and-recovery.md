@@ -461,7 +461,9 @@ does not fit:
   `resource_constraint` error instead. The complete Evidence is still retained,
   and `details.reported_limits.agent_budget` carries the same delivery facts,
   including `next`, so the next call pages the record within the budget.
-  The CLI still prints its summary.
+  The CLI prints the delivery facts without the summary, and `--evidence_output`
+  or the retained-Evidence cache still holds the complete Evidence that
+  `delivery.next` pages.
 - `inspect_analysis_view` with view
   `{kind: "evidence-json", offset, limit}` pages the exact JSON text of the
   retained record in UTF-16 code units. It is the recovery every client can
