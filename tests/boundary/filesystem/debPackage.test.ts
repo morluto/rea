@@ -292,7 +292,12 @@ it("restores fixed tar fields for a PAX deletion without changing later members"
       {
         name: "global",
         type: "g",
-        content: paxRecord("uname", "global-user"),
+        content: Buffer.concat([
+          paxRecord("path", "./global"),
+          paxRecord("linkpath", "global-target"),
+          paxRecord("uname", "global-user"),
+          paxRecord("gname", "global-group"),
+        ]),
       },
       {
         name: "local",
@@ -301,10 +306,22 @@ it("restores fixed tar fields for a PAX deletion without changing later members"
           paxRecord("path", "./discarded"),
           paxRecord("path", ""),
           paxRecord("uname", ""),
+          paxRecord("gname", ""),
+          paxRecord("linkpath", ""),
         ]),
       },
-      { name: "./first", content: "first", uname: "first-user" },
-      { name: "./second", content: "2", uname: "second-user" },
+      {
+        name: "./first",
+        linkname: "first-target",
+        uname: "first-user",
+        gname: "first-group",
+      },
+      {
+        name: "./second",
+        linkname: "second-target",
+        uname: "second-user",
+        gname: "second-group",
+      },
     ],
   });
   await writeFile(path, bytes);
@@ -314,8 +331,18 @@ it("restores fixed tar fields for a PAX deletion without changing later members"
     if (!result.ok) throw result.error;
     expect(result.value.normalized_result).toMatchObject({
       data_entries: [
-        { path: "first", size: 5, user: "first-user" },
-        { path: "second", size: 1, user: "global-user" },
+        {
+          path: "first",
+          link_target: "first-target",
+          user: "first-user",
+          group: "first-group",
+        },
+        {
+          path: "global",
+          link_target: "global-target",
+          user: "global-user",
+          group: "global-group",
+        },
       ],
     });
   } finally {
