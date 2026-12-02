@@ -112,6 +112,11 @@ const environmentSchema = z.object({
     .min(1)
     .refine(isAbsolute, "REA_ILSPY_CMD_PATH must be absolute")
     .optional(),
+  REA_WABT_BIN_DIRECTORY: z
+    .string()
+    .min(1)
+    .refine(isAbsolute, "REA_WABT_BIN_DIRECTORY must be absolute")
+    .optional(),
   HOPPER_LAUNCHER_PATH: z.string().min(1).optional(),
   HOPPER_TARGET_PATH: z.string().min(1).optional(),
   HOPPER_TARGET_KIND: z.enum(["executable", "database"]).default("executable"),
