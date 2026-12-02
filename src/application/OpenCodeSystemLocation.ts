@@ -5,6 +5,7 @@ import type {
   ClientInlineConfiguration,
 } from "./ClientConfigurationDocument.js";
 import {
+  throwCleanupFailure,
   reachedReadOnlyFile,
   reachedReadOnlyFileDetail,
   readConfigurationFile,
@@ -52,12 +53,7 @@ const readUpperLayers = async (
       context.resources,
     );
     if (!read.ok) {
-      // Without a scope to retain it, the failure must carry its owner out.
-      if (
-        read.error.cleanupFailure !== undefined &&
-        context.resources === undefined
-      )
-        throw read.error.cleanupFailure;
+      throwCleanupFailure(read.error, context.resources);
       return err({ path, message: read.error.detail });
     }
     if (read.value !== undefined) add(path, read.value);
