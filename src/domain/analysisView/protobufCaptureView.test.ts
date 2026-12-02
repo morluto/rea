@@ -271,6 +271,19 @@ it("reuses one frozen capture snapshot across repeated webNetworkCapture and pro
     sealedResult: false,
     normalizedResult: structuredClone(multi),
   };
+  const protobufPage = (offset: number) => ({
+    kind: "protobuf" as const,
+    collection: "fields" as const,
+    field_numbers: [1, 2],
+    offset,
+    limit: 2,
+  });
+  const capturePreview = () => ({
+    kind: "capture" as const,
+    detail: "preview" as const,
+    offset: 0,
+    limit: 2,
+  });
 
   const parseSpy = vi.spyOn(
     webNetworkCapture.webNetworkCaptureSchema,
@@ -286,29 +299,9 @@ it("reuses one frozen capture snapshot across repeated webNetworkCapture and pro
     });
   try {
     const summary = projectAnalysisView(sealedParent, { kind: "summary" });
-    const page1 = projectAnalysisView(sealedParent, {
-      kind: "protobuf",
-      collection: "fields",
-      field_numbers: [1, 2],
-      offset: 0,
-      limit: 2,
-    });
-    const page2 = projectAnalysisView(
-      { ...sealedParent },
-      {
-        kind: "protobuf",
-        collection: "fields",
-        field_numbers: [1, 2],
-        offset: 2,
-        limit: 2,
-      },
-    );
-    const preview = projectAnalysisView(sealedParent, {
-      kind: "capture",
-      detail: "preview",
-      offset: 0,
-      limit: 2,
-    });
+    const page1 = projectAnalysisView(sealedParent, protobufPage(0));
+    const page2 = projectAnalysisView({ ...sealedParent }, protobufPage(2));
+    const preview = projectAnalysisView(sealedParent, capturePreview());
     expect(parseSpy).toHaveBeenCalledTimes(1);
     expect(protobufSpy).toHaveBeenCalledTimes(2);
     expect(passedReports).toHaveLength(2);
@@ -318,31 +311,10 @@ it("reuses one frozen capture snapshot across repeated webNetworkCapture and pro
     expect(summary).toEqual(
       projectAnalysisView(unsealedParent, { kind: "summary" }),
     );
-    expect(page1).toEqual(
-      projectAnalysisView(unsealedParent, {
-        kind: "protobuf",
-        collection: "fields",
-        field_numbers: [1, 2],
-        offset: 0,
-        limit: 2,
-      }),
-    );
-    expect(page2).toEqual(
-      projectAnalysisView(unsealedParent, {
-        kind: "protobuf",
-        collection: "fields",
-        field_numbers: [1, 2],
-        offset: 2,
-        limit: 2,
-      }),
-    );
+    expect(page1).toEqual(projectAnalysisView(unsealedParent, protobufPage(0)));
+    expect(page2).toEqual(projectAnalysisView(unsealedParent, protobufPage(2)));
     expect(preview).toEqual(
-      projectAnalysisView(unsealedParent, {
-        kind: "capture",
-        detail: "preview",
-        offset: 0,
-        limit: 2,
-      }),
+      projectAnalysisView(unsealedParent, capturePreview()),
     );
   } finally {
     parseSpy.mockRestore();

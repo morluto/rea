@@ -2198,6 +2198,13 @@ const inventoryOciImageLayout = async (
       continue;
     }
     const path = ociBlobPath(parsed);
+    const rowIdentity = [
+      digest,
+      path,
+      reference.mediaType,
+      reference.declaredSize,
+      true,
+    ] as const;
     referencedPaths.add(path);
     const lookup = lookupBlob(path);
     if (lookup.state === "unexamined") {
@@ -2207,17 +2214,7 @@ const inventoryOciImageLayout = async (
         digest,
         path,
       );
-      blobs.push(
-        blobRecord(
-          digest,
-          path,
-          reference.mediaType,
-          reference.declaredSize,
-          true,
-          "symlink",
-          { present: false },
-        ),
-      );
+      blobs.push(blobRecord(...rowIdentity, "symlink"));
       continue;
     }
     if (lookup.state === "omitted") {
@@ -2227,17 +2224,7 @@ const inventoryOciImageLayout = async (
         digest,
         path,
       );
-      blobs.push(
-        blobRecord(
-          digest,
-          path,
-          reference.mediaType,
-          reference.declaredSize,
-          true,
-          "other",
-          { present: false },
-        ),
-      );
+      blobs.push(blobRecord(...rowIdentity, "other"));
       continue;
     }
     if (lookup.state === "missing") {
@@ -2247,17 +2234,7 @@ const inventoryOciImageLayout = async (
         digest,
         path,
       );
-      blobs.push(
-        blobRecord(
-          digest,
-          path,
-          reference.mediaType,
-          reference.declaredSize,
-          true,
-          "missing",
-          { present: false },
-        ),
-      );
+      blobs.push(blobRecord(...rowIdentity, "missing"));
       continue;
     }
     const entry = lookup.entry;
@@ -2268,17 +2245,7 @@ const inventoryOciImageLayout = async (
         digest,
         path,
       );
-      blobs.push(
-        blobRecord(
-          digest,
-          path,
-          reference.mediaType,
-          reference.declaredSize,
-          true,
-          "symlink",
-          { present: false },
-        ),
-      );
+      blobs.push(blobRecord(...rowIdentity, "symlink"));
       continue;
     }
     if (entry.kind !== "file") {
@@ -2288,17 +2255,7 @@ const inventoryOciImageLayout = async (
         digest,
         path,
       );
-      blobs.push(
-        blobRecord(
-          digest,
-          path,
-          reference.mediaType,
-          reference.declaredSize,
-          true,
-          "other",
-          { present: false },
-        ),
-      );
+      blobs.push(blobRecord(...rowIdentity, "other"));
       continue;
     }
     // Each reference's declaration is checked against the one file.
@@ -2340,21 +2297,12 @@ const inventoryOciImageLayout = async (
             path,
           );
       blobs.push(
-        blobRecord(
-          digest,
-          path,
-          reference.mediaType,
-          reference.declaredSize,
-          true,
-          "file",
-          {
-            present: true,
-            hashed: true,
-            sha256: hashed.sha256,
-            sha512: hashed.sha512,
-            observed_size: hashed.bytes,
-          },
-        ),
+        blobRecord(...rowIdentity, "file", {
+          hashed: true,
+          sha256: hashed.sha256,
+          sha512: hashed.sha512,
+          observed_size: hashed.bytes,
+        }),
       );
     } catch (cause: unknown) {
       if (cause instanceof BlobOversize) {
@@ -2365,19 +2313,9 @@ const inventoryOciImageLayout = async (
           path,
         );
         blobs.push(
-          blobRecord(
-            digest,
-            path,
-            reference.mediaType,
-            reference.declaredSize,
-            true,
-            "file",
-            {
-              present: true,
-              hashed: false,
-              observed_size: entry.declaredSize,
-            },
-          ),
+          blobRecord(...rowIdentity, "file", {
+            observed_size: entry.declaredSize,
+          }),
         );
         continue;
       }
