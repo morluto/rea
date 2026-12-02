@@ -7,6 +7,7 @@
 
 ### ⚠ BREAKING CHANGES
 
+* **native:** read_bytes refuses length above 1048576 with invalid_request on length. Read longer ranges as consecutive calls that start at the previous address plus returned_bytes.
 * **evtx:** inspect_evtx_archive results now require page. Evidence saved before this change has no page, and inspect_analysis_view refuses to summarise it. Re-run inspect_evtx_archive on the log to produce current Evidence.
 * **errors:** error codes change for three refusals. A non-LabVIEW file given to inspect_labview_artifact is unsupported_target (was invalid_request). A missing or non-regular selected file for inspect_gpu_code_objects, inspect_model_artifact or Apktool operations is invalid_request (was target_unavailable). A missing retained Evidence reference (details.reason "missing") is invalid_request with category invalid_input (was evidence_integrity_mismatch / integrity_mismatch). Callers that branch on these codes should match the new values; details.reason, retry_class and the remediation are unchanged in meaning.
 * **artifacts:** artifact refusals with details.reason "limit" and a details.reader_limit or fixed allowance report code and category resource_constraint instead of partial. Match resource_constraint, or read details.reason and details.reader_limit, which are unchanged.
@@ -142,6 +143,7 @@
 * **mcp:** serve input rules agents need within every client's schema budget ([#15393](https://github.com/morluto/rea/issues/15393)) ([bdba620](https://github.com/morluto/rea/commit/bdba620af3dff0bcfac837dc89e9d1c445a6dc6d))
 * **mcp:** serve refinement-only input rules agents need before the first call ([#15437](https://github.com/morluto/rea/issues/15437)) ([d958391](https://github.com/morluto/rea/commit/d958391201835383212d0fef6b5166c4056a2b04)), refs [#15311](https://github.com/morluto/rea/issues/15311)
 * **model:** report a file that is not a model as unrecognized ([#15444](https://github.com/morluto/rea/issues/15444)) ([6dae75e](https://github.com/morluto/rea/commit/6dae75eae040ef819c16a326a00a94c3e5662d69))
+* **native:** bound read_bytes to what a minimum MCP response delivers ([#15583](https://github.com/morluto/rea/issues/15583)) ([21a5122](https://github.com/morluto/rea/commit/21a5122a9aea69809380d0920582f2173fbdd901))
 * **native:** honor cancellation during PE alias expansion ([#9063](https://github.com/morluto/rea/issues/9063)) ([7dc0356](https://github.com/morluto/rea/commit/7dc03565311e11401e19e9730ff2c7dd3a907ee3))
 * **native:** keep inspect_macho usable when dyld_info rejects the chained-fixups seg_count ([#15147](https://github.com/morluto/rea/issues/15147)) ([c552392](https://github.com/morluto/rea/commit/c5523922480e7a9e13c7a4732a45e22ed656d2f5))
 * **nds:** bind file names to disjoint FNT subtables ([#15178](https://github.com/morluto/rea/issues/15178)) ([6053481](https://github.com/morluto/rea/commit/6053481d47c518af7de8e6a88a3579f1f95e7851))
