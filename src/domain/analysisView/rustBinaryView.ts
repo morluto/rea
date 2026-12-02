@@ -28,7 +28,7 @@ import {
   unavailableViewCoverage,
 } from "./analysisViewCoverage.js";
 import { invalidAnalysisView } from "./analysisViewErrors.js";
-import { filterSet, selectViewRows } from "./selectViewRows.js";
+import { filterSet, pickFields, selectViewRows } from "./selectViewRows.js";
 
 const count = z.number().int().nonnegative();
 
@@ -224,28 +224,18 @@ export const projectRustBinaryView = (
         : (row: (typeof metadata.packages)[number]) =>
             (names?.has(row.name) ?? true) &&
             (versions?.has(row.version) ?? true);
-    const projectPackage = (
-      row: (typeof metadata.packages)[number],
-      index: number,
-    ) => ({
-      index,
-      ...((fields?.has("name") ?? true) && { name: row.name }),
-      ...((fields?.has("version") ?? true) && { version: row.version }),
-      ...((fields?.has("source") ?? true) && { source: row.source }),
-      ...((fields?.has("kind") ?? true) && { kind: row.kind }),
-      ...((fields?.has("root") ?? true) && { root: row.root }),
-      ...(fields?.has("dependencies") === true && {
-        dependencies: row.dependencies,
-      }),
-      ...(fields?.has("features") === true && {
-        features: row.features,
-      }),
-    });
+    const defaults = ["name", "version", "source", "kind", "root"];
+    const columns =
+      fields === undefined
+        ? defaults
+        : [...defaults, "dependencies", "features"].filter((field) =>
+            fields.has(field),
+          );
     const selected = selectViewRows(
       metadata.packages,
       view,
       matchPackage,
-      projectPackage,
+      (row, index) => ({ index, ...pickFields(row, columns) }),
       indices,
     );
     return rustPage("packages", selected);
@@ -258,21 +248,14 @@ export const projectRustBinaryView = (
       : (row: (typeof metadata.dependency_edges)[number]) =>
           (from?.has(row.from_index) ?? true) &&
           (to?.has(row.to_index) ?? true);
-  const projectEdge = (
-    row: (typeof metadata.dependency_edges)[number],
-    index: number,
-  ) => ({
-    index,
-    ...((fields?.has("from_index") ?? true) && {
-      from_index: row.from_index,
-    }),
-    ...((fields?.has("to_index") ?? true) && { to_index: row.to_index }),
-  });
+  const columns = ["from_index", "to_index"].filter(
+    (field) => fields?.has(field) ?? true,
+  );
   const selected = selectViewRows(
     metadata.dependency_edges,
     view,
     matchEdge,
-    projectEdge,
+    (row, index) => ({ index, ...pickFields(row, columns) }),
     indices,
   );
   return rustPage("edges", selected);
