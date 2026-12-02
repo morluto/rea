@@ -5,6 +5,7 @@ import ghidra.program.model.listing.Program;
 public final class ReaAnalyzerOptionsRegressionProbe extends HeadlessScript {
     @Override
     public void run() throws Exception {
+        println("REA_ANALYZER_OPTIONS_PROBE_ENTER");
         String[] arguments = getScriptArgs();
         if (arguments.length != 1 || arguments[0].isBlank()) {
             throw new IllegalArgumentException("Expected one analyzer name");
