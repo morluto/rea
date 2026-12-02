@@ -72,7 +72,10 @@ export const readArHeader = (
   const rawName = header.toString("latin1", 0, 16).replace(/ +$/u, "");
   let name: ArName;
   if (rawName === "//") name = { kind: "gnu-table" };
-  else if (AR_SYMBOL_NAMES.has(rawName))
+  else if (
+    AR_SYMBOL_NAMES.has(rawName) ||
+    (archiveKind === "regular" && rawName === "/<ECSYMBOLS>/")
+  )
     name = { kind: "symbol-table", value: rawName };
   else if (rawName.startsWith("#1/")) {
     const length = numberField(rawName.slice(3), 10);

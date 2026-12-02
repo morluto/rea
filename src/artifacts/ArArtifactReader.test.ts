@@ -114,6 +114,27 @@ it("reads Microsoft COFF long names from a NUL-terminated name table", async () 
   expect(result.coverage).toEqual([{ status: "complete", limitations: [] }]);
 });
 
+it.each([false, true])(
+  "reads COFF members after the EC symbol table with a long-name table: %s",
+  async (hasLongNames) => {
+    const result = await inspect(
+      Buffer.concat([
+        AR_MAGIC,
+        arMember("/", "first-linker"),
+        arMember("/", "second-linker"),
+        ...(hasLongNames ? [arMember("//", "long-object-name.obj\0")] : []),
+        arMember("/<ECSYMBOLS>/", "ec-symbols"),
+        arMember(hasLongNames ? "/0" : "first.obj/", "object"),
+      ]),
+    );
+    expect([...result.contents]).toEqual([
+      [hasLongNames ? "long-object-name.obj" : "first.obj", "object"],
+    ]);
+    expect(result.metadata).toMatchObject({ symbol_tables: 3 });
+    expect(result.coverage).toEqual([{ status: "complete", limitations: [] }]);
+  },
+);
+
 it("lists absolute member names under their last component", async () => {
   // lib.exe records the absolute object path it was given; `llvm-ar t`
   // lists the recorded name and `llvm-ar x` writes its last component.
