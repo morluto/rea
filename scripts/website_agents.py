@@ -11,7 +11,7 @@ from bs4 import BeautifulSoup
 from markdownify import MarkdownConverter
 import yaml
 
-from website import NOTES_FIXTURES, PageMetadata, SITE_ORIGIN, page_url
+from website import NOTES_FIXTURES, SITE_ORIGIN, indexable_pages, page_url
 
 
 def write_json(path, value):
@@ -78,15 +78,7 @@ def prepare_markdown(site):
     """Convert rendered reading pages, keeping code and resolving resource URLs."""
     converter = MarkdownConverter(heading_style="ATX", bullets="-", escape_underscores=False)
     count = 0
-    for path in sorted(site.rglob("*.html")):
-        if path.relative_to(site).as_posix() in NOTES_FIXTURES:
-            continue
-        source = path.read_text(encoding="utf-8")
-        metadata = PageMetadata()
-        metadata.feed(source)
-        # Drafts and English fallbacks keep their HTML indexing policy intact.
-        if metadata.noindex:
-            continue
+    for path, source, metadata in indexable_pages(site, NOTES_FIXTURES):
         soup = BeautifulSoup(source, "html.parser")
         main = soup.find("main")
         if main is None:
