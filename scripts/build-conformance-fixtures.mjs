@@ -51,11 +51,18 @@ process.stdout.write(
   `${JSON.stringify({ outputRoot, fixtureCount: fixtures.length, platform: hostPlatform, architecture })}\n`,
 );
 
+function withOutput(name, args) {
+  return [...args, "-o", join(outputRoot, name)];
+}
+
 async function buildPortableFixtures() {
   await build({
     name: "c",
     sources: ["c/fixture.c"],
-    arguments: [...toolchain.common, join(sourceRoot, "c/fixture.c")],
+    arguments: withOutput("c", [
+      ...toolchain.common,
+      join(sourceRoot, "c/fixture.c"),
+    ]),
     expectations: {
       symbols: ["rea_entry", "rea_branch", "rea_leaf", "rea_c_global"].map(
         (name) => `${symbolPrefix}${name}`,
@@ -69,10 +76,10 @@ async function buildPortableFixtures() {
     await build({
       name: `version-${version}`,
       sources: [`versions/${version}.c`],
-      arguments: [
+      arguments: withOutput(`version-${version}`, [
         ...toolchain.common,
         join(sourceRoot, `versions/${version}.c`),
-      ],
+      ]),
       expectations: {
         symbols: [
           `${symbolPrefix}rea_version_entry`,
@@ -89,7 +96,7 @@ async function buildPortableFixtures() {
   await build({
     name: "large",
     sources: [{ path: "generated/large.c", content: largeSource }],
-    arguments: [...toolchain.common, largePath],
+    arguments: withOutput("large", [...toolchain.common, largePath]),
     expectations: {
       symbolPrefix: `${symbolPrefix}rea_inventory_`,
       symbolCount: LARGE_FIXTURE_COUNT,
@@ -105,13 +112,13 @@ async function buildDarwinFixtures() {
   await build({
     name: "objc",
     sources: ["objc/fixture.m"],
-    arguments: [
+    arguments: withOutput("objc", [
       ...toolchain.common,
       "-fobjc-arc",
       join(sourceRoot, "objc/fixture.m"),
       "-framework",
       "Foundation",
-    ],
+    ]),
     expectations: {
       symbols: ["_OBJC_CLASS_$_REAWidget"],
       stringFragments: [
@@ -123,15 +130,14 @@ async function buildDarwinFixtures() {
   });
   await build({
     name: "napi",
-    outputName: "fixture.node",
     sources: ["napi/fixture.c"],
-    arguments: [
+    arguments: withOutput("fixture.node", [
       ...toolchain.common,
       "-bundle",
       "-undefined",
       "dynamic_lookup",
       join(sourceRoot, "napi/fixture.c"),
-    ],
+    ]),
     expectations: {
       symbols: ["_napi_register_module_v1"],
       stringMarkers: ["reaProbeOne", "reaProbeTwo", "reaProbeThree"],
@@ -143,13 +149,13 @@ async function buildDarwinFixtures() {
     await build({
       name: "swift",
       sources: ["swift/fixture.swift"],
-      arguments: [
+      arguments: withOutput("swift", [
         "-sdk",
         sdkPath,
         "-Onone",
         "-g",
         join(sourceRoot, "swift/fixture.swift"),
-      ],
+      ]),
       expectations: {
         stringMarkers: ["REA_SWIFT_EXECUTE"],
         stringFragments: ["REAService", "REARecord", "REAState", "REAProtocol"],
@@ -176,9 +182,10 @@ async function build(input) {
       };
     }),
   );
-  const artifactPath = join(outputRoot, input.outputName ?? input.name);
-  const compilerArguments = [...input.arguments, "-o", artifactPath];
-  await exec(compiler, compilerArguments, { maxBuffer: 20 * 1024 * 1024 });
+  await exec(compiler, input.arguments, { maxBuffer: 20 * 1024 * 1024 });
+  const artifactPath = input.arguments.at(-1);
+  if (typeof artifactPath !== "string")
+    throw new Error(`Missing output for ${input.name}`);
   const artifact = await readFile(artifactPath);
   fixtures.push({
     name: input.name,
@@ -192,7 +199,7 @@ async function build(input) {
     compiler: {
       path: compiler,
       version: compilerVersion,
-      arguments: compilerArguments,
+      arguments: input.arguments,
     },
     expectations: input.expectations,
   });
