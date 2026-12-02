@@ -256,12 +256,12 @@ mcpTest(
             parameter: "max_entries",
             effective_value: 1,
             unit: "count",
+            required_value: declared,
             applies_at: "next_call",
           },
+          refusal: { control: "max_entries", required_value: declared },
         },
       });
-      expect(error.details?.limit).not.toHaveProperty("required_value");
-      expect(error.details?.refusal).not.toHaveProperty("required_value");
       // Retrying with the reported requirement admits the package.
       const retried = await client.callTool({
         name: "inspect_vsix_package",
