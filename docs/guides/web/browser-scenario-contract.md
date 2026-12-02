@@ -808,6 +808,26 @@ sorted canonically before application, making the same policy reproducible
 regardless of input order. Rules operate only on already-redacted durable
 capture fields and are preserved in the result.
 
+Opt in with `accessibility_diff: {}` (CLI `--accessibility-diff-json '{}'`).
+Changed, comparable accessibility artifacts then also return
+`accessibility_text_delta`: added and removed native snapshot text with one-based
+before/after line positions. This exposes retained role, accessible name, state
+and value text after the same normalization used by the hashes. Source positions
+do not establish stable element identity or DOM selectors, geometry, or CSS.
+Missing, truncated, or incompatible artifacts do not get a text delta. The bounded
+line comparison reports `unavailable` if its time or edit-distance budget is
+exceeded; the artifact's proven hash difference remains `changed`.
+Its `budget` records effective per-call `accessibility_diff.timeout_ms` (default 100) and `accessibility_diff.max_edit_length` (default 10000). Increase either
+through the MCP input or CLI `--accessibility-diff-json` and compare again to
+recover detail. These budgets do not change normalization or artifact equality.
+
+Direct MCP scenario input uses `before_scenario` and `after_scenario`, each the
+complete capture's `normalized_result` object (or a supported retained Evidence
+reference), not the surrounding Evidence envelope, a JSON string, or a file path.
+The CLI file driver reads those same objects from its JSON input file. Receiving
+an inline capture result and comparing files alone do not demonstrate a direct
+MCP round trip; the public MCP boundary regression exercises full objects.
+
 Cookies, local storage, and session storage are compared as unordered inventories
 after caller literal rules apply. Enumeration order alone does not establish a
 storage change. Canonical ordering uses the complete entry, preserving cookie

@@ -1,6 +1,7 @@
 import type { RetainedBrowserScenarioCapture } from "./browserScenarioCapture.js";
 import type { BrowserScenarioStep } from "./browserScenarioCaptureValues.js";
 import { z } from "zod";
+import { diffLines } from "diff";
 import { digestCanonicalValue } from "./canonicalDigest.js";
 import {
   actionState,
@@ -91,6 +92,7 @@ export const compareBrowserScenarios = (
     input.after_scenario,
   );
   const compared = compareAlignedSteps({
+    accessibilityDiff: input.accessibility_diff,
     beforeCapture: input.before_scenario,
     afterCapture: input.after_scenario,
     alignment,
@@ -182,6 +184,7 @@ const alignScenarioSteps = (
 };
 
 interface CompareAlignedStepsInput {
+  readonly accessibilityDiff: CompareBrowserScenariosInput["accessibility_diff"];
   readonly beforeCapture: RetainedBrowserScenarioCapture;
   readonly afterCapture: RetainedBrowserScenarioCapture;
   readonly alignment: ScenarioAlignment;
@@ -208,6 +211,7 @@ const compareAlignedSteps = (
         reason: `Aligned step action changed from ${beforeStep.action} to ${afterStep.action}.`,
       });
     const artifacts = compareStepArtifacts({
+      accessibilityDiff: input.accessibilityDiff,
       beforeCapture: input.beforeCapture,
       beforeStep,
       afterCapture: input.afterCapture,
@@ -294,6 +298,7 @@ const captureContextsMatch = (
   before.scenario.start_origin === after.scenario.start_origin;
 
 interface CompareStepArtifactsInput {
+  readonly accessibilityDiff: CompareBrowserScenariosInput["accessibility_diff"];
   readonly beforeCapture: RetainedBrowserScenarioCapture;
   readonly beforeStep: BrowserScenarioStep;
   readonly afterCapture: RetainedBrowserScenarioCapture;
@@ -337,6 +342,7 @@ const compareStepArtifacts = (
     compareCapturedValues({
       ...common,
       artifact: "accessibility",
+      accessibilityDiff: input.accessibilityDiff,
       before: input.beforeStep.artifacts.accessibility,
       after: input.afterStep.artifacts.accessibility,
       project: ({ text }) => text,
@@ -490,6 +496,7 @@ const digestScenarioEvents = (
 };
 
 interface CompareCapturedValuesInput<Value> {
+  readonly accessibilityDiff?: CompareBrowserScenariosInput["accessibility_diff"];
   readonly artifact: BrowserScenarioArtifactKind;
   readonly before: CaptureState<Value>;
   readonly after: CaptureState<Value>;
@@ -540,7 +547,7 @@ const compareCapturedValues = <Value>(
     if (beforeSha256 === afterSha256)
       return { artifact, status: "unchanged", diff: null };
   }
-  return artifactDifference(
+  const difference = artifactDifference(
     artifact,
     incomparable ? "unknown" : "changed",
     beforeState,
@@ -549,6 +556,57 @@ const compareCapturedValues = <Value>(
     afterSha256,
     input.incomparableReason,
   );
+  if (
+    artifact === "accessibility" &&
+    input.accessibilityDiff !== undefined &&
+    !incomparable &&
+    before.state === "captured" &&
+    after.state === "captured" &&
+    difference.diff !== null
+  ) {
+    const left = normalizeScenarioValue(project(before.value), artifact, rules);
+    const right = normalizeScenarioValue(project(after.value), artifact, rules);
+    if (typeof left === "string" && typeof right === "string") {
+      const lines = diffLines(left, right, {
+        timeout: input.accessibilityDiff.timeout_ms,
+        maxEditLength: input.accessibilityDiff.max_edit_length,
+      });
+      let beforeLine = 1;
+      let afterLine = 1;
+      const changes = (lines ?? []).flatMap((line) => {
+        const change =
+          line.added || line.removed
+            ? [
+                {
+                  kind: line.added ? ("added" as const) : ("removed" as const),
+                  before_line: beforeLine,
+                  after_line: afterLine,
+                  text: line.value,
+                },
+              ]
+            : [];
+        if (!line.added) beforeLine += line.count;
+        if (!line.removed) afterLine += line.count;
+        return change;
+      });
+      return {
+        ...difference,
+        diff: {
+          ...difference.diff,
+          accessibility_text_delta: {
+            budget: input.accessibilityDiff,
+            status: lines === undefined ? "unavailable" : "available",
+            reason:
+              lines === undefined
+                ? "Line diff exceeded accessibility_diff.timeout_ms or accessibility_diff.max_edit_length. Raise those per-call budgets and compare again. Artifact hashes still establish a change."
+                : null,
+            changes,
+          },
+        },
+      };
+    }
+  }
+  return difference;
 };
 
 const joinIncomparableReasons = (

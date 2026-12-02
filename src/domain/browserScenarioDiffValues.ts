@@ -74,6 +74,11 @@ const normalizationInputSchema = z
   });
 
 /** Input for step-aligned comparison of two browser scenario captures. */
+const accessibilityDiffBudgetSchema = z.strictObject({
+  timeout_ms: z.number().int().positive().safe().default(100),
+  max_edit_length: z.number().int().positive().safe().default(10_000),
+});
+
 export const compareBrowserScenariosInputSchema = z.strictObject({
   before_scenario: presentCompleteObservation(
     retainedBrowserScenarioCaptureSchema.describe(
@@ -88,6 +93,11 @@ export const compareBrowserScenariosInputSchema = z.strictObject({
   normalization: normalizationInputSchema
     .default({ rules: [] })
     .describe("Exact-literal rules committed in the comparison result."),
+  accessibility_diff: accessibilityDiffBudgetSchema
+    .optional()
+    .describe(
+      "Per-call native accessibility line-diff budgets. Raise timeout_ms or max_edit_length and compare again if detail is unavailable; artifact hash comparison is independent.",
+    ),
 });
 /** Parsed browser scenario comparison input. */
 export type CompareBrowserScenariosInput = z.infer<
@@ -115,6 +125,24 @@ const artifactDiffSchema = z.strictObject({
     .regex(/^[a-f0-9]{64}$/u)
     .nullable(),
   reason: z.string().min(1).nullable(),
+  accessibility_text_delta: z
+    .strictObject({
+      status: z.enum(["available", "unavailable"]),
+      reason: z.string().min(1).nullable(),
+      budget: accessibilityDiffBudgetSchema,
+      changes: z.array(
+        z.strictObject({
+          kind: z.enum(["added", "removed"]),
+          before_line: z.number().int().positive(),
+          after_line: z.number().int().positive(),
+          text: z.string(),
+        }),
+      ),
+    })
+    .optional()
+    .describe(
+      "Normalized native accessibility snapshot line changes, with one-based source positions. Role/name/state text is retained verbatim; these are not DOM locators or inferred element matches, geometry, or CSS.",
+    ),
 });
 const alignmentFailureSchema = z.strictObject({
   code: z.enum([

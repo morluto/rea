@@ -108,6 +108,8 @@ const registerCaptureDiff = (cli: CliInstance, logger: Logger): void => {
           after_scenario: afterJson,
           normalization:
             "normalizationJson must be inline JSON or a JSON file path",
+          accessibility_diff:
+            "accessibilityDiffJson must be inline JSON or a JSON file path",
         },
         fields: {
           before_scenario: before,
@@ -116,6 +118,11 @@ const registerCaptureDiff = (cli: CliInstance, logger: Logger): void => {
             name: "normalizationJson",
             description:
               "Recorded literal normalization policy JSON or JSON file path for browser scenarios",
+          },
+          accessibility_diff: {
+            name: "accessibilityDiffJson",
+            description:
+              "Per-call native accessibility line-diff time and edit-distance budgets as JSON or a JSON file path",
           },
         },
       },
