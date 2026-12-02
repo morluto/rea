@@ -1,3 +1,4 @@
+import { expectXmlElementDepthRefusal } from "../../tests/support/expectXmlElementDepthRefusal.js";
 import { ParseFailureError } from "../domain/parseFailure.js";
 import { expect, it, vi } from "vitest";
 import { createHash } from "node:crypto";
@@ -25,11 +26,7 @@ import {
 import { ArtifactReaderFailure } from "../resources/index.js";
 import { NUPKG_LIMITATIONS, parseNugetNupkg } from "./NugetNupkgParser.js";
 import { bufferByteSource } from "../domain/byteSource.js";
-import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
-import {
-  XML_ELEMENT_DEPTH_ALLOWANCE,
-  XML_ELEMENT_DEPTH_LIMIT,
-} from "../domain/xmlDocument.js";
+import { XML_ELEMENT_DEPTH_LIMIT } from "../domain/xmlDocument.js";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 import { NugetNupkgProvider } from "./NugetNupkgProvider.js";
 
@@ -331,27 +328,7 @@ it.each([
         inspectNugetNupkgInputSchema.parse({ path }),
       );
       if (result.ok) throw new Error("expected the XML depth ceiling");
-      expect(projectAnalysisError(result.error)).toMatchObject({
-        code: "resource_constraint",
-        retryable: false,
-        details: {
-          reported_limits: {
-            boundary: "xml-element-depth",
-            maximum: XML_ELEMENT_DEPTH_LIMIT,
-            required: XML_ELEMENT_DEPTH_LIMIT + 1,
-          },
-          refusal: {
-            kind: "fixed_ceiling",
-            allowance: XML_ELEMENT_DEPTH_ALLOWANCE.name,
-            allowance_kind: "parser",
-            limit: XML_ELEMENT_DEPTH_LIMIT,
-            unit: "levels",
-          },
-        },
-        remediation: {
-          action: expect.stringContaining("no runtime override"),
-        },
-      });
+      expectXmlElementDepthRefusal(result.error);
     } finally {
       await provider.close();
     }
