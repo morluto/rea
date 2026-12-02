@@ -251,6 +251,19 @@ class PageMetadata(HTMLParser):
             self.titles[-1] += data
 
 
+def indexable_pages(site, excluded=()):
+    """Yield indexable HTML and its parsed head in path order."""
+    for path in sorted(site.rglob("*.html")):
+        if path.relative_to(site).as_posix() in excluded:
+            continue
+        source = path.read_text(encoding="utf-8")
+        metadata = PageMetadata()
+        metadata.feed(source)
+        # Drafts and English fallbacks keep their HTML indexing policy intact.
+        if not metadata.noindex:
+            yield path, source, metadata
+
+
 def page_route(site, path):
     """Map an HTML file to its encoded public route relative to the site root."""
     route = path.relative_to(site).as_posix()

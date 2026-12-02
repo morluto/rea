@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { mkdir, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
@@ -8,6 +8,7 @@ import { runSetup } from "./Setup.js";
 import { currentClientRegistrationCommand } from "./ClientRegistrationIdentity.js";
 import { CURRENT_ENTRYPOINT_PATH } from "../process/CurrentEntrypointPath.js";
 import { discoverSetupState } from "./SetupPlan.js";
+import type { SetupConfirmation } from "./SetupTypes.js";
 import type { MsixPackageView } from "./MsixPackageStorage.js";
 import {
   registrationWriteBlocker,
@@ -172,6 +173,54 @@ describe("setup workflow", () => {
     );
     expect(host.configurations).toBe(0);
     expect(host.skillInstalls).toBe(0);
+  });
+
+  it("writes the same Kiro agent configuration that setup shows for approval", async () => {
+    const host = new FakeSetupHost();
+    host.hopper = "/Applications/Hopper";
+    const client: SetupClient = {
+      name: "kiro",
+      registrationProfile: supportedClientRegistrationProfile("kiro"),
+      configPath: "/fixture/home/.kiro/settings/mcp.json",
+    };
+    const agentPath = "/fixture/home/.kiro/agents/review.json";
+    host.clients = [client];
+    host.clientInspections.set("kiro", {
+      status: "update",
+      targetClient: {
+        ...client,
+        configPath: agentPath,
+        configPaths: [agentPath],
+      },
+    });
+    const configure = vi.spyOn(host, "configureClient");
+    const confirm = vi.fn<SetupConfirmation>((actions) => {
+      expect(actions).toContainEqual(
+        expect.objectContaining({
+          id: "configure_client:kiro",
+          target: agentPath,
+        }),
+      );
+      expect(configure).not.toHaveBeenCalled();
+      return Promise.resolve(true);
+    });
+
+    const result = await runSetup(
+      {
+        ...options(false),
+        structured: false,
+        clientIds: ["kiro"],
+        installSkill: false,
+      },
+      host,
+      confirm,
+    );
+
+    expect(result.status).toBe("ready");
+    expect(confirm).toHaveBeenCalledOnce();
+    expect(
+      configure.mock.calls.map(([selected]) => selected.configPath),
+    ).toEqual([agentPath]);
   });
 
   it("plans a client update when Hopper installation changes its desired environment", async () => {

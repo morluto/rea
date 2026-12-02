@@ -1,3 +1,4 @@
+import { selectViewRows } from "../../domain/analysisView/selectViewRows.js";
 import type { EvidenceInspectionRecords } from "../../domain/evidenceRecordSummary.js";
 import { InvalidResidualUnknownGraphError } from "../../domain/residualUnknownGraphError.js";
 import { z } from "zod";
@@ -392,7 +393,11 @@ export class EvidenceLedger {
       );
     }
     if (this.#unknownHeads.has(unknown.unknown_id))
-      return err(new UnknownRegistryError("already-exists"));
+      return err(
+        new UnknownRegistryError("already-exists", {
+          existingUnknownId: unknown.unknown_id,
+        }),
+      );
     return this.#appendUnknown(unknown, parsedMutation);
   }
 
@@ -437,7 +442,11 @@ export class EvidenceLedger {
     );
     if (creationUnknown !== undefined) {
       if (creationUnknown.revision_digest !== unknown.revision_digest)
-        return err(new UnknownRegistryError("already-exists"));
+        return err(
+          new UnknownRegistryError("already-exists", {
+            existingUnknownId: unknown.unknown_id,
+          }),
+        );
       const checked = this.#appendIncremental([evidence]);
       if (!checked.ok)
         return err(this.#exposeRefusedEvidence(checked.error, evidence));
@@ -480,7 +489,11 @@ export class EvidenceLedger {
     if (current === undefined)
       return err(new UnknownRegistryError("not-found"));
     if (current.revision !== input.expected_revision)
-      return err(new UnknownRegistryError("revision-conflict"));
+      return err(
+        new UnknownRegistryError("revision-conflict", {
+          currentRevision: current.revision,
+        }),
+      );
     const headroom = admitInvestigationAuthentication(
       input,
       "update_unknown",
@@ -540,30 +553,24 @@ export class EvidenceLedger {
       query.status === undefined &&
       query.severity === undefined &&
       query.domain === undefined;
-    const matching = unfiltered
-      ? sorted
-      : sorted.filter(
-          (unknown) =>
+    const { rows, total } = selectViewRows(
+      sorted,
+      { offset, limit: query.limit ?? sorted.length },
+      unfiltered
+        ? undefined
+        : (unknown) =>
             (query.status === undefined || unknown.status === query.status) &&
             (query.severity === undefined ||
               unknown.severity === query.severity) &&
             (query.domain === undefined || unknown.domain === query.domain),
-        );
-    const start = Math.min(offset, matching.length);
-    const end =
-      query.limit === undefined
-        ? undefined
-        : start + Math.min(query.limit, matching.length - start);
-    const page = matching.slice(start, end);
-    const nextOffset =
-      offset <= matching.length && start + page.length < matching.length
-        ? start + page.length
-        : null;
+      (unknown) => structuredClone(unknown),
+    );
+    const end = offset + rows.length;
     return {
-      items: page.map((unknown) => structuredClone(unknown)),
-      total: matching.length,
+      items: rows,
+      total,
       offset,
-      next_offset: nextOffset,
+      next_offset: end < total ? end : null,
     };
   }
 

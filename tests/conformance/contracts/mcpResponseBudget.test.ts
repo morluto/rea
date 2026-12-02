@@ -2,11 +2,11 @@ import { describe, expect, it } from "vitest";
 import { STDIO_DEFAULT_MAX_BUFFER_SIZE } from "@modelcontextprotocol/server";
 
 import {
-  MINIMUM_RESPONSE_BYTES,
   nodeStringCeilingRecovery,
   parseMcpResponseBudget,
   stdioResponseBudgetRecovery,
 } from "../../../src/config/mcpResponseBudget.js";
+import { MINIMUM_RESPONSE_BYTES } from "../../../src/domain/analysisResourceLimits.js";
 import {
   MCP_RESULT_STRING_LIMIT,
   NODE_MAX_STRING_LENGTH,

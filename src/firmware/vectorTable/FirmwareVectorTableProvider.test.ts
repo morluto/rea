@@ -1,3 +1,4 @@
+import { expectXmlElementDepthRefusal } from "../../../tests/support/expectXmlElementDepthRefusal.js";
 import { createHash } from "node:crypto";
 import { lstat, open, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -11,10 +12,7 @@ import {
 } from "../../domain/analysisErrorCore.js";
 import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
 import { inspectFirmwareVectorTableInputSchema } from "../../domain/firmware/firmwareVectorTable.js";
-import {
-  XML_ELEMENT_DEPTH_ALLOWANCE,
-  XML_ELEMENT_DEPTH_LIMIT,
-} from "../../domain/xmlDocument.js";
+import { XML_ELEMENT_DEPTH_LIMIT } from "../../domain/xmlDocument.js";
 import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
 import { FirmwareVectorTableProvider } from "./FirmwareVectorTableProvider.js";
 import {
@@ -305,28 +303,10 @@ describe("FirmwareVectorTableProvider", () => {
         !(result.error instanceof AnalysisResourceConstraintError)
       )
         throw new Error("expected the XML depth ceiling");
-      expect(projectAnalysisError(result.error)).toMatchObject({
-        code: "resource_constraint",
-        retryable: false,
-        details: {
-          reason: `XML element depth exceeds ${String(XML_ELEMENT_DEPTH_LIMIT)}. This release has no runtime override for this ceiling.`,
-          reported_limits: {
-            boundary: "xml-element-depth",
-            maximum: XML_ELEMENT_DEPTH_LIMIT,
-            required: XML_ELEMENT_DEPTH_LIMIT + 1,
-          },
-          refusal: {
-            kind: "fixed_ceiling",
-            allowance: XML_ELEMENT_DEPTH_ALLOWANCE.name,
-            allowance_kind: "parser",
-            limit: XML_ELEMENT_DEPTH_LIMIT,
-            unit: "levels",
-          },
-        },
-        remediation: {
-          action: expect.stringContaining("no runtime override"),
-        },
-      });
+      expectXmlElementDepthRefusal(
+        result.error,
+        `XML element depth exceeds ${String(XML_ELEMENT_DEPTH_LIMIT)}. This release has no runtime override for this ceiling.`,
+      );
     } finally {
       await provider.close();
     }

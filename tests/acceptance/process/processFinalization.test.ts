@@ -22,6 +22,7 @@ import {
   itWithCaptureCapability as captureTest,
 } from "../../boundary/process/processCaptureCapability.js";
 import { expectSerializedUnverifiedHostCleanup } from "../../support/hostCleanup.js";
+import { processHasStopped } from "../../support/process/observePosixProcess.js";
 import { waitFor } from "../../support/testWait.js";
 
 const finalizationFixture = fileURLToPath(
@@ -132,9 +133,9 @@ const waitForFinalization = async (root: string): Promise<number> => {
 };
 
 const waitForProcessExit = async (pid: number): Promise<void> => {
-  await waitFor(() => {
-    expect(() => process.kill(pid, 0), "the captured PID has exited").toThrow(
-      expect.objectContaining({ code: "ESRCH" }),
+  await waitFor(async () => {
+    expect(await processHasStopped(pid), "the captured PID has exited").toBe(
+      true,
     );
   });
 };

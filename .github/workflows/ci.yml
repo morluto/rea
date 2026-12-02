@@ -835,6 +835,14 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          sparse-checkout: |
+            .github/actions
+            native/windows
+            scripts/lib
+            src/domain
+            src/kernel
+            tests/fixtures/windows
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           package-manager-cache: false
@@ -1190,6 +1198,7 @@ jobs:
           tests/boundary/filesystem/safeOutputTree.test.ts
           tests/boundary/filesystem/safeOutputTreePublication.test.ts
           tests/boundary/providers/native/artifactProvider.archiveSafety.test.ts
+          tests/boundary/providers/native/artifactExtractionWindowsNames.test.ts
           tests/boundary/providers/native/artifactProvider.extractionCompleteness.test.ts
           tests/boundary/filesystem/setupUnavailableProvider.test.ts
           tests/boundary/filesystem/windowsNpxRegistration.test.ts

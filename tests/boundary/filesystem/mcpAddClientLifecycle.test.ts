@@ -3,7 +3,6 @@ import { registerMcpClientsOnHost } from "../../fixtures/mcpRegistration.js";
 import { HOST_PLATFORM } from "../../../src/platform/HostPlatform.js";
 import {
   chmod,
-  copyFile,
   lstat,
   mkdir,
   readFile,
@@ -15,7 +14,6 @@ import {
   symlink,
   writeFile,
 } from "node:fs/promises";
-import { constants as fsConstants } from "node:fs";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { parseClientConfiguration } from "../../../src/application/ClientConfigurationDocument.js";
@@ -40,11 +38,11 @@ import {
   systemUninstallHost,
 } from "../../../src/application/Uninstall.js";
 import type { UninstallFileSystem } from "../../../src/application/UninstallShared.js";
-import { ClientConfigurationPublication } from "../../../src/application/ClientConfigurationPublication.js";
 import { existingMaintenanceScope } from "../../../src/application/UpdateMaintenance.js";
 import { ArtifactResourceScope } from "../../../src/resources/ArtifactResourceScope.js";
 import { OwnedFileHandle } from "../../../src/filesystem/OwnedFileHandle.js";
 import { clearClientLocationEnvironment } from "../../fixtures/clientEnvironment.js";
+import { uninstallFileSystem } from "../../support/uninstallFileSystem.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
 const platform = process.platform;
@@ -748,12 +746,47 @@ it.skipIf(platform === "win32")(
 );
 
 it.skipIf(platform === "win32")(
+  "raises a short inherited Goose timeout in the user entry and leaves a sufficient one inherited",
+  async () => {
+    const { team, row } = await gooseFixture("rea-goose-timeout-");
+    await mkdir(dirname(row.configPath), { recursive: true });
+    const userEntry = async () =>
+      (
+        clientConfigurationRecordSchema.parse(
+          parseGooseConfigurationYaml(await readFile(row.configPath, "utf8")),
+        ).extensions as Record<string, Record<string, unknown>>
+      ).rea;
+    const launcher = `extensions:\n  rea:\n    type: stdio\n    cmd: ${JSON.stringify(command[0])}\n    args: ${JSON.stringify(command.slice(1))}\n`;
+
+    // A lower 300 s deadline is short of REA's 450 s; only the user entry can raise it.
+    await writeFile(team, "extensions:\n  rea:\n    timeout: 300\n");
+    await writeFile(row.configPath, launcher);
+    await expect(
+      configureClientConfiguration(row, {}, command),
+    ).resolves.toMatchObject({ status: "configured" });
+    expect(await userEntry()).toMatchObject({ timeout: 450 });
+    await expect(inspectClientConfiguration(row, {}, command)).resolves.toEqual(
+      { status: "already_current" },
+    );
+
+    // A sufficient lower deadline stays that layer's choice.
+    await writeFile(team, "extensions:\n  rea:\n    timeout: 600\n");
+    await writeFile(row.configPath, launcher);
+    await configureClientConfiguration(row, {}, command);
+    expect(await userEntry()).not.toHaveProperty("timeout");
+  },
+);
+
+it.skipIf(platform === "win32")(
   "mcp add follows Goose's selected root and leaves the inherited env alias in force",
   async () => {
     const { home, team, environment, systemPaths } = await gooseFixture(
       "rea-goose-add-alias-",
     );
-    await writeFile(team, 'extensions:\n  rea:\n    env:\n      KEEP: "1"\n');
+    await writeFile(
+      team,
+      'extensions:\n  rea:\n    timeout: 450\n    env:\n      KEEP: "1"\n',
+    );
     const branch = join(home, "branch");
     const physical = join(home, "physical");
     const alias = join(branch, "alias");
@@ -856,18 +889,13 @@ it.skipIf(platform === "win32")(
     // The system layer belongs to another user; only REA's write target must
     // be the caller's.
     const fileSystem: UninstallFileSystem = {
-      readText: (path) => readFile(path, "utf8"),
-      copy: (source, destination) =>
-        copyFile(source, destination, fsConstants.COPYFILE_EXCL),
-      publishConfiguration: (path, contents, original) =>
-        ClientConfigurationPublication.write(path, contents, original),
+      ...uninstallFileSystem,
       stat: async (path) => {
         const stats = await lstat(path);
         if (path === system) stats.uid += 1;
         return stats;
       },
-      realpath: (path) => realpath(path),
-      remove: (path) => rm(path, { recursive: true }),
+      realpath,
     };
     const uninstall = await runUninstall(
       false,
@@ -923,7 +951,7 @@ it.skipIf(platform === "win32")(
     await mkdir(dirname(row.configPath), { recursive: true });
     await writeFile(
       row.configPath,
-      `extensions:\n  rea:\n    type: stdio\n    cmd: ${JSON.stringify(command[0])}\n    args: ${JSON.stringify(command.slice(1))}\n    envs:\n      REA_LOG_LEVEL: info\n`,
+      `extensions:\n  rea:\n    type: stdio\n    cmd: ${JSON.stringify(command[0])}\n    args: ${JSON.stringify(command.slice(1))}\n    timeout: 450\n    envs:\n      REA_LOG_LEVEL: info\n`,
     );
     const inspections = await readClientRegistrationInspections(
       home,

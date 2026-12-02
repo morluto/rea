@@ -48,17 +48,26 @@ const ANALYSIS_VIEW_SOURCE: EvidenceFileSourceContext = {
   path: ["source"],
 };
 
+const evidenceIdField = (site: EvidenceFileSourceContext): string =>
+  [...site.path, "evidence_id"].join(".");
+
+/** A schema-valid selection the file's records cannot satisfy, with its next step. */
 const selectionError = (
   site: EvidenceFileSourceContext,
   message: string,
+  remediationAction: string,
 ): AnalysisInputError =>
-  new AnalysisInputError(site.operation, { userMessage: message }, [
-    {
-      path: [...site.path, "evidence_id"],
-      reason: "invalid_value",
-      message,
-    },
-  ]);
+  new AnalysisInputError(
+    site.operation,
+    { conformsToInputContract: true, userMessage: message, remediationAction },
+    [
+      {
+        path: [...site.path, "evidence_id"],
+        reason: "invalid_value",
+        message,
+      },
+    ],
+  );
 
 /** Listed identities stay bounded so a large bundle cannot grow the error itself. */
 const RECORD_REFERENCE_PREVIEW_BYTES = 2048;
@@ -70,6 +79,16 @@ const selectBundleRecord = (
   evidenceId: string | undefined,
   site: EvidenceFileSourceContext,
 ): Result<Evidence, AnalysisError> => {
+  // An empty bundle has no record to select, whether or not one was named.
+  const only = records[0];
+  if (only === undefined)
+    return err(
+      selectionError(
+        site,
+        `Evidence bundle ${path} holds no records.`,
+        "Select an Evidence file or bundle that holds a record.",
+      ),
+    );
   if (evidenceId !== undefined) {
     const selected = records.find(
       (record) => record.evidence_id === evidenceId,
@@ -79,20 +98,17 @@ const selectBundleRecord = (
           selectionError(
             site,
             `Evidence bundle ${path} holds no record ${evidenceId}. It holds ${listRecordIds(records)}.`,
+            `Retry with ${evidenceIdField(site)} set to one of the listed records.`,
           ),
         )
       : ok(selected);
   }
-  const only = records[0];
-  if (only === undefined)
-    return err(
-      selectionError(site, `Evidence bundle ${path} holds no records.`),
-    );
   if (records.length > 1)
     return err(
       selectionError(
         site,
-        `Evidence bundle ${path} holds ${String(records.length)} records; select one with ${[...site.path, "evidence_id"].join(".")}. It holds ${listRecordIds(records)}.`,
+        `Evidence bundle ${path} holds ${String(records.length)} records; select one with ${evidenceIdField(site)}. It holds ${listRecordIds(records)}.`,
+        `Retry with ${evidenceIdField(site)} set to one of the listed records.`,
       ),
     );
   return ok(only);
@@ -216,6 +232,7 @@ export const readEvidenceFileSource = async (
       selectionError(
         site,
         `Evidence file ${path} holds ${parsed.value.evidence_id}, not selected record ${evidenceId}.`,
+        `Retry with ${evidenceIdField(site)} set to ${parsed.value.evidence_id}, or omit it.`,
       ),
     );
   return resolveSelected(parsed.value, (id) =>

@@ -11,12 +11,12 @@ import {
   type ArtifactResourceScope,
   ArtifactFileCleanupFailure,
   ArtifactReaderFailure,
-  stableArtifactInputRecovery,
+  stableArtifactInputOptions,
   readerIntegrityFailure,
   bindArtifactFileCleanup,
   artifactFileCancellationError,
   artifactFilePrimaryFacts,
-  artifactSelectedPathErrno,
+  projectSelectedArtifactFileFailure,
   readStableArtifact,
 } from "../../resources/index.js";
 import {
@@ -32,7 +32,6 @@ import {
   parseLimitConstraint,
 } from "../../domain/parseFailureAnalysisError.js";
 import {
-  AnalysisAccessDeniedError,
   AnalysisInputError,
   AnalysisTargetFailureError,
   AnalysisOutputError,
@@ -464,20 +463,18 @@ export const historicalCaptureFailure = (
   )
     return new AnalysisInputError(
       OPERATION,
-      {
-        cause,
-        ...(cause.reason === "limit"
-          ? {
-              diagnostics: {
-                budget: webNetworkCaptureBudgetFacts(input, "max_input_bytes"),
-              },
-              remediationAction: webNetworkCaptureBudgetRecovery(
-                input,
-                "max_input_bytes",
-              ),
-            }
-          : stableArtifactInputRecovery(cause)),
-      },
+      cause.reason === "limit"
+        ? {
+            cause,
+            diagnostics: {
+              budget: webNetworkCaptureBudgetFacts(input, "max_input_bytes"),
+            },
+            remediationAction: webNetworkCaptureBudgetRecovery(
+              input,
+              "max_input_bytes",
+            ),
+          }
+        : stableArtifactInputOptions(cause),
       [
         {
           path: inputPath,
@@ -498,25 +495,17 @@ export const historicalCaptureFailure = (
         },
       ],
     );
-  if (
-    phase !== "decoder" &&
-    cause instanceof Error &&
-    "code" in cause &&
-    (cause.code === "EACCES" || cause.code === "EPERM")
-  )
-    return new AnalysisAccessDeniedError(OPERATION, sourcePath, cause.code, {
-      cause,
-    });
-  const selectedPathErrno =
-    phase === "decoder" ? undefined : artifactSelectedPathErrno(cause);
-  if (selectedPathErrno !== undefined)
-    return new AnalysisInputError(OPERATION, { cause }, [
-      {
-        path: inputPath,
-        reason: "invalid_value",
-        message: `Selected ${sourceLabel} could not be read (${selectedPathErrno}): ${sourcePath}.`,
-      },
-    ]);
+  const selected =
+    phase === "decoder"
+      ? undefined
+      : projectSelectedArtifactFileFailure(
+          cause,
+          OPERATION,
+          sourcePath,
+          sourceLabel,
+          inputPath,
+        );
+  if (selected !== undefined) return selected;
   if (
     // Stable source reads report owned cancellation with ArtifactReaderFailure.
     // Bare syscall rejections remain physical even when they equal the abort reason.
