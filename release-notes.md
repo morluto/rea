@@ -552,6 +552,7 @@
 * **ogg:** reuse Opus packet fixtures ([#15788](https://github.com/morluto/rea/issues/15788)) ([bdab4b8](https://github.com/morluto/rea/commit/bdab4b8565cbb207bf3f70566e3cfaf81a27b38c))
 * **packages:** reuse late cancellation evidence fixture ([#15720](https://github.com/morluto/rea/issues/15720)) ([449fef2](https://github.com/morluto/rea/commit/449fef2c03be551ce0e4a32f6ff5beb823f320e8))
 * **pcap:** share empty capture fixture fields ([#15707](https://github.com/morluto/rea/issues/15707)) ([c40e85a](https://github.com/morluto/rea/commit/c40e85a9cf39edf095e4572132c5a0b1b6dcd4a0))
+* **pi:** share registration JSON fixture writes ([#15883](https://github.com/morluto/rea/issues/15883)) ([996ab21](https://github.com/morluto/rea/commit/996ab21e101b2c51fc557b8688bb5dda18895691))
 * **plist:** reuse binary object table fixtures ([#15584](https://github.com/morluto/rea/issues/15584)) ([823981d](https://github.com/morluto/rea/commit/823981d1c5c982c02765c23dc93c3301f513bb94))
 * **process:** share V8 heap exhaustion snapshots ([#15769](https://github.com/morluto/rea/issues/15769)) ([2e8babb](https://github.com/morluto/rea/commit/2e8babb23a3eb1445e47958e259af9916af78a67))
 * **protobuf:** share HAR record request fixtures ([#15767](https://github.com/morluto/rea/issues/15767)) ([142bc62](https://github.com/morluto/rea/commit/142bc6247126a27b2fa4b577b59bba2963ecb9e5))
