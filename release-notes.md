@@ -486,6 +486,7 @@
 * **ghidra:** wait for each fixture spawn before expiring startup ([#15172](https://github.com/morluto/rea/issues/15172)) ([112aac7](https://github.com/morluto/rea/commit/112aac745bd49411922908ffbb8364769b6a2c83))
 * **gpu-assets:** share GLB fixture envelopes ([#15732](https://github.com/morluto/rea/issues/15732)) ([ed6f327](https://github.com/morluto/rea/commit/ed6f32720cca339ff634ee6e5bd54af45e279856))
 * **gpu:** reuse CUDA resource fixtures ([#15594](https://github.com/morluto/rea/issues/15594)) ([ba5d56d](https://github.com/morluto/rea/commit/ba5d56dcfc8c632daf44c9eb3dd2fa46d38c4ca8))
+* **gpu:** share kernel report CLI fixture ([#15844](https://github.com/morluto/rea/issues/15844)) ([11e0599](https://github.com/morluto/rea/commit/11e0599256aad3d841f5962733abdb2872bfa16a))
 * **hopper:** wait for the bridge to accept before queueing a reconnect ([#15398](https://github.com/morluto/rea/issues/15398)) ([313365b](https://github.com/morluto/rea/commit/313365bdfbcfdc95426560f4164b5ae0f4356509))
 * **interface-builder:** share app bundle fixture setup ([#15695](https://github.com/morluto/rea/issues/15695)) ([691e089](https://github.com/morluto/rea/commit/691e089197f4bb91f0c47cd09e45caf0237237ab))
 * **jadx:** share java home fixtures ([#15671](https://github.com/morluto/rea/issues/15671)) ([8626c4f](https://github.com/morluto/rea/commit/8626c4f1ac6d4dc64f14ff67f5fb492a4bd5ac91))
