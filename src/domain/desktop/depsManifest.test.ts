@@ -130,4 +130,24 @@ describe("depsManifest", () => {
       error: expect.objectContaining({ kind: "limit" }),
     });
   });
+
+  it("diagnoses missing or unknown runtimeTargets assetType instead of inventing runtime", () => {
+    const unknown = JSON.stringify({
+      targets: {
+        ".NETCoreApp,Version=v8.0": {
+          "Pkg/1.0.0": {
+            runtimeTargets: {
+              "runtimes/linux-x64/native/missing.so": {},
+              "runtimes/linux-x64/other/weird.bin": { assetType: "unknown" },
+            },
+          },
+        },
+      },
+    });
+    const parsed = parseDotnetDepsJson(unknown);
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    expect(parsed.value.manifest.assets).toEqual([]);
+    expect(parsed.value.diagnostics.length).toBe(2);
+  });
 });

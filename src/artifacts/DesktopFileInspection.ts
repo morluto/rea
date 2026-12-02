@@ -313,11 +313,11 @@ const inspectDepsJson = async (
     return;
   }
   if (
-    budget.retainedBytes + parsed.value.retainedBytes + factReservation >
+    budget.retainedBytes + parsed.value.diagnosticsBytes + factReservation >
     budget.maximumRetainedBytes
   )
     throw retainedFactsLimit();
-  budget.retainedBytes += parsed.value.retainedBytes;
+  budget.retainedBytes += parsed.value.diagnosticsBytes;
   for (const diagnostic of parsed.value.diagnostics)
     row.issues.push(diagnostic);
   fact({

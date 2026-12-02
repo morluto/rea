@@ -19,7 +19,7 @@ export interface DotnetDepsManifest {
 export interface DotnetDepsParseResult {
   readonly manifest: DotnetDepsManifest;
   readonly diagnostics: readonly string[];
-  readonly retainedBytes: number;
+  readonly diagnosticsBytes: number;
 }
 
 export type DotnetDepsParseError =
@@ -60,6 +60,7 @@ const pushDiagnostic = (
     readonly diagnostics: string[];
     readonly maxRetainedBytes: number | undefined;
     retainedBytes: number;
+    diagnosticsBytes: number;
   },
   message: string,
 ): boolean => {
@@ -67,16 +68,20 @@ const pushDiagnostic = (
   if (!fitsBudget(state.retainedBytes, growth, state.maxRetainedBytes))
     return false;
   state.retainedBytes += growth;
+  state.diagnosticsBytes += growth;
   state.diagnostics.push(message);
   return true;
 };
 
-const runtimeTargetAssetKind = (entry: unknown): DotnetDepsAssetKind => {
-  if (!isRecord(entry) || typeof entry.assetType !== "string") return "runtime";
+const runtimeTargetAssetKind = (
+  entry: unknown,
+): DotnetDepsAssetKind | undefined => {
+  if (!isRecord(entry) || typeof entry.assetType !== "string") return undefined;
+  if (entry.assetType === "runtime") return "runtime";
   if (entry.assetType === "native") return "native";
   if (entry.assetType === "resources" || entry.assetType === "resource")
     return "resource";
-  return "runtime";
+  return undefined;
 };
 
 interface CollectContext {
@@ -86,6 +91,7 @@ interface CollectContext {
   readonly diagnostics: string[];
   readonly maxRetainedBytes: number | undefined;
   retainedBytes: number;
+  diagnosticsBytes: number;
 }
 
 const recordAsset = (
@@ -140,6 +146,20 @@ const collectSectionAssets = (
       assetKind === "runtimeTargets"
         ? runtimeTargetAssetKind(entry)
         : assetKind;
+    if (kind === undefined) {
+      if (
+        !pushDiagnostic(
+          context,
+          `Unsupported or missing runtimeTargets assetType for ${assetPath} (${context.library} in ${context.target}).`,
+        )
+      )
+        return err({
+          kind: "limit",
+          message:
+            ".deps.json manifest metadata exceeds the retained metadata budget.",
+        });
+      continue;
+    }
     if (!recordAsset(context, assetPath, kind))
       return err({
         kind: "limit",
@@ -157,6 +177,7 @@ const collectTargetLibraries = (
     readonly diagnostics: string[];
     readonly maxRetainedBytes: number | undefined;
     retainedBytes: number;
+    diagnosticsBytes: number;
   },
   targetName: string,
   targetLibraries: unknown,
@@ -212,9 +233,11 @@ const collectTargetLibraries = (
         diagnostics: state.diagnostics,
         maxRetainedBytes: state.maxRetainedBytes,
         retainedBytes: state.retainedBytes,
+        diagnosticsBytes: state.diagnosticsBytes,
       };
       const collected = collectSectionAssets(ctx, section, assetKind);
       state.retainedBytes = ctx.retainedBytes;
+      state.diagnosticsBytes = ctx.diagnosticsBytes;
       if (!collected.ok) return collected;
     }
   }
@@ -265,6 +288,7 @@ export const parseDotnetDepsJson = (
     diagnostics: [] as string[],
     maxRetainedBytes,
     retainedBytes,
+    diagnosticsBytes: 0,
   };
 
   for (const [targetName, targetLibraries] of Object.entries(parsed.targets)) {
@@ -283,7 +307,7 @@ export const parseDotnetDepsJson = (
       assets: state.assets,
     },
     diagnostics: state.diagnostics,
-    retainedBytes: state.retainedBytes,
+    diagnosticsBytes: state.diagnosticsBytes,
   });
 };
 
