@@ -3,6 +3,7 @@ import {
   lstat,
   readFile,
   rename,
+  rm,
   stat,
   symlink,
   truncate,
@@ -112,6 +113,7 @@ cliTest.runIf(SQLITE_NATIVE_LIMITS_AVAILABLE)(
     const next = output.delivery.next;
     if (next === undefined)
       throw new Error("Expected a saved Evidence recovery call");
+    await rm(path);
     const page = await inspectAnalysisView({
       ...next.arguments,
       view: { ...next.arguments.view, limit: 1_048_576 },
