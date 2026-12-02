@@ -564,7 +564,7 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             diagnostics = "\n".join(VERIFY.check_site(site)[3])
             for _, message in cases:
                 with self.subTest(message=message):
-                    self.assertIn(f"{page.relative_to(site)}: {message}", diagnostics)
+                    self.assertIn(f"{page.relative_to(site).as_posix()}: {message}", diagnostics)
 
     def test_repository_fragments_use_rendered_headings_and_html_ids(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -612,7 +612,7 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                 [Fenced ID](../docs/guide.md#example-id)
             """), encoding="utf-8")
 
-            source = page.relative_to(root)
+            source = "website/README.md"
             self.assertEqual(VERIFY.check_repository_links(root), [
                 f"{source}: missing Markdown fragment: ../docs/guide.md#title-guide",
                 f"{source}: missing Markdown fragment: ../docs/guide.md#example-heading",
