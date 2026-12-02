@@ -1,9 +1,8 @@
+import { expectInvalidInspectionInputs } from "../../../tests/support/expectInvalidInspectionInputs.js";
 import { lateCancellationEvidence } from "../../../tests/support/lateCancellationEvidence.js";
 import { expect, it } from "vitest";
 import { NugetNupkgService } from "./NugetNupkgService.js";
 import type { NugetNupkg } from "../../domain/nuget/nupkg.js";
-import { ok } from "../../domain/result.js";
-import { AnalysisInputError } from "../../domain/analysisErrorCore.js";
 
 const identity = {
   id: "fixture-nuget-nupkg",
@@ -52,37 +51,14 @@ const report: NugetNupkg = {
   ],
 };
 
-it("rejects a relative path and extra arguments before reading", async () => {
-  let calls = 0;
-  const service = new NugetNupkgService({
-    close: async () => {},
-    identity,
-    inspect: () => {
-      calls += 1;
-      return Promise.resolve(ok(report));
-    },
-  });
-  const relative = await service.inspect({ path: "pkg.nupkg" });
-  const extra = await service.inspect({
-    path: report.artifact.path,
-    extra: true,
-  });
-  const nul = await service.inspect({ path: "/artifacts/pkg\0.nupkg" });
-  expect(relative.ok).toBe(false);
-  expect(extra.ok).toBe(false);
-  expect(nul.ok).toBe(false);
-  if (!relative.ok)
-    expect(relative.error).toMatchObject({
-      _tag: "AnalysisInputError",
-      issues: [{ path: ["path"] }],
-    });
-  if (!extra.ok) expect(extra.error).toBeInstanceOf(AnalysisInputError);
-  if (!nul.ok)
-    expect(nul.error).toMatchObject({
-      _tag: "AnalysisInputError",
-      issues: [{ path: ["path"] }],
-    });
-  expect(calls).toBe(0);
+it("rejects relative paths, extra arguments, and NUL paths before reading", async () => {
+  await expectInvalidInspectionInputs(
+    report,
+    "pkg.nupkg",
+    (inspect) =>
+      new NugetNupkgService({ close: async () => {}, identity, inspect }),
+    "/artifacts/pkg\0.nupkg",
+  );
 });
 
 it("retains completed Evidence and caller selections on late cancellation", async () => {
