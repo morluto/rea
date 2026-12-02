@@ -86,12 +86,16 @@ it.skipIf(process.platform === "win32")(
       }
       await unlink(aliases[1]!);
       await symlink(other, aliases[1]!);
-      expect(await session.execute("inspect_keyed_archive", { path: "." })).toMatchObject({
+      expect(
+        await session.execute("inspect_keyed_archive", { path: "." }),
+      ).toMatchObject({
         ok: false,
         error: { _tag: "AnalysisArtifactChangedError" },
       });
       await unlink(aliases[1]!);
-      expect(await session.execute("inspect_keyed_archive", { path: "." })).toMatchObject({
+      expect(
+        await session.execute("inspect_keyed_archive", { path: "." }),
+      ).toMatchObject({
         ok: false,
         error: { _tag: "AnalysisArtifactChangedError" },
       });
@@ -119,7 +123,9 @@ it.skipIf(process.platform === "win32")(
         ),
       ).toMatchObject({ ok: false, error: { _tag: "AnalysisCancelledError" } });
       await writeFile(stored, "not a keyed archive");
-      expect(await session.execute("inspect_keyed_archive", { path: "." })).toMatchObject({
+      expect(
+        await session.execute("inspect_keyed_archive", { path: "." }),
+      ).toMatchObject({
         ok: false,
         error: {
           reason: "integrity",
@@ -127,7 +133,9 @@ it.skipIf(process.platform === "win32")(
         },
       });
       await truncate(stored, 64 * 1024 * 1024 + 1);
-      expect(await session.execute("inspect_keyed_archive", { path: "." })).toMatchObject({
+      expect(
+        await session.execute("inspect_keyed_archive", { path: "." }),
+      ).toMatchObject({
         ok: false,
         error: {
           reason: "limit",
