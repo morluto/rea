@@ -318,6 +318,7 @@
 * **pe:** reuse load-config evidence range projection ([#15692](https://github.com/morluto/rea/issues/15692)) ([017c2de](https://github.com/morluto/rea/commit/017c2de642e10307120f6718055b9937a2e71d31))
 * **plist:** share binary copy planning ([#15495](https://github.com/morluto/rea/issues/15495)) ([5becc3e](https://github.com/morluto/rea/commit/5becc3e7b227389c75f5106c38dd3ed59fd9b827))
 * **plist:** share extended length decoding ([#15719](https://github.com/morluto/rea/issues/15719)) ([5b44553](https://github.com/morluto/rea/commit/5b44553e4b12d4274b53cd03c53ee035db700de4))
+* **plist:** share XML signature delimiter checks ([#15784](https://github.com/morluto/rea/issues/15784)) ([134af8f](https://github.com/morluto/rea/commit/134af8fa5aae587ca0a1a8d0ef728ddb68577324))
 * **pyinstaller:** share PYZ container projection ([#15485](https://github.com/morluto/rea/issues/15485)) ([e233afb](https://github.com/morluto/rea/commit/e233afbe50762131a29efe216b63069ef5652eda))
 * **redaction:** keep one longest-match owner and drop a redundant budget guard ([#15403](https://github.com/morluto/rea/issues/15403)) ([18f3ea0](https://github.com/morluto/rea/commit/18f3ea0bc2793ec1f05dc6e79660f365612a3736))
 * **reference:** share import key ordering ([#15642](https://github.com/morluto/rea/issues/15642)) ([2e5147f](https://github.com/morluto/rea/commit/2e5147ffd25a6dfa725633347f0d5a71d54cb3a9))
