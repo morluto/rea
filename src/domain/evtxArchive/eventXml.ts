@@ -234,9 +234,7 @@ export const readEvtxEventXml = (bytes: Buffer): EvtxEventXmlResult => {
           ? null
           : xmlTrimmedAttribute(execution, "ThreadID"),
       user_id:
-        security === undefined
-          ? null
-          : xmlTrimmedAttribute(security, "UserID"),
+        security === undefined ? null : xmlTrimmedAttribute(security, "UserID"),
       user_data_element:
         userData === undefined
           ? null
