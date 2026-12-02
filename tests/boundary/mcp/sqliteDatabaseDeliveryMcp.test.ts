@@ -5,6 +5,7 @@ import { expect, it, onTestFinished } from "vitest";
 import { z } from "zod";
 
 import { SQLITE_TOOL_CONTRACTS } from "../../../src/contracts/sqlite/sqliteToolContracts.js";
+import { digestCanonicalValue } from "../../../src/domain/canonicalDigest.js";
 import { sqliteDatabaseSchema } from "../../../src/domain/sqlite/sqliteDatabase.js";
 import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
 import { SQLITE_NATIVE_LIMITS_AVAILABLE } from "../../fixtures/sqlite/database.js";
@@ -90,6 +91,11 @@ it.runIf(SQLITE_NATIVE_LIMITS_AVAILABLE)(
     const view = summary.normalized_result;
     if (!("kind" in view) || view.kind !== "summary")
       throw new Error("Expected a retained SQLite summary");
+    expect(view.limitations).toContain(
+      "See the retained parent Evidence for complete limitations.",
+    );
+    const { view_digest, ...unsigned } = view;
+    expect(view_digest).toBe(digestCanonicalValue(unsigned, "Analysis view"));
     await unlink(path);
     const page = async (offset: number) => {
       const retained = await client.callTool({

@@ -39,7 +39,10 @@ import {
   type AnalysisViewRequest,
   type InspectAnalysisViewInput,
 } from "../../domain/analysisView/analysisViewRequest.js";
-import { prepareAnalysisViewProjection } from "../../domain/analysisView/analysisView.js";
+import {
+  prepareAnalysisViewProjection,
+  sealAnalysisView,
+} from "../../domain/analysisView/analysisView.js";
 import { formatRecordPageSource } from "../../domain/analysisView/artifactInventoryView.js";
 import type { AnalysisViewParent } from "../../domain/analysisView/analysisViewParent.js";
 import { readFormatRecordHeaderPage } from "../../artifacts/formatRecordHeaderPage.js";
@@ -397,22 +400,21 @@ const projectResolvedAnalysisView = (
     );
     if (!identity.ok) return identity;
     const result = projected.value;
-    return ok(
-      createAnalysisViewEvidence(
-        input,
-        presentation,
-        compactSummaryLimitations &&
-          result.kind === "summary" &&
-          result.limitations.length > 0
-          ? {
-              ...result,
-              limitations: [
-                "See the retained parent Evidence for complete limitations.",
-              ],
-            }
-          : result,
-      ),
-    );
+    if (
+      compactSummaryLimitations &&
+      result.kind === "summary" &&
+      result.limitations.length > 0
+    ) {
+      const { view_digest: _previousDigest, ...unsigned } = result;
+      const compact = sealAnalysisView({
+        ...unsigned,
+        limitations: [
+          "See the retained parent Evidence for complete limitations.",
+        ],
+      });
+      return ok(createAnalysisViewEvidence(input, presentation, compact));
+    }
+    return ok(createAnalysisViewEvidence(input, presentation, result));
   };
   return input.view.kind === "evidence-json" && input.view.limit === undefined
     ? evidenceJsonPageWithin(budgetBytes, project)
