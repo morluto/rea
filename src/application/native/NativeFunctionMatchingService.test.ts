@@ -710,6 +710,43 @@ it("composes consistent overlapping and partial byte reads without losing comple
   });
 });
 
+it.each([false, true])(
+  "matches loader entry labels only with independent identical bytes (with bytes: %s)",
+  async (withBytes) => {
+    const entry = (side: "1" | "2", address: string) =>
+      createEvidence(nativeMatchingTarget(side), nativeMatchingProvider, {
+        operation: "list_procedures",
+        parameters: {},
+        result: [
+          {
+            address,
+            value: "entry",
+            symbol: {
+              primary: true,
+              dynamic: false,
+              external: false,
+              type: "function",
+              source: "imported",
+              artifact_origin: "loader-entry",
+            },
+          },
+        ],
+      });
+    const { report } = await compare({
+      left: entry("1", "0x10"),
+      right: entry("2", "0x20"),
+      left_observations: withBytes
+        ? nativeMatchingDetails("1", "0x10", "c3")
+        : [],
+      right_observations: withBytes
+        ? nativeMatchingDetails("2", "0x20", "c3")
+        : [],
+    });
+    expect(report.summary.matched).toBe(withBytes ? 1 : 0);
+    expect(report.matches[0]?.basis).toBe(withBytes ? "identical-bytes" : null);
+  },
+);
+
 it("pairs proven literal symbols and preserves unknown or generated origins", async () => {
   const entries = [
     { address: "0x10", value: "FUN_10" },

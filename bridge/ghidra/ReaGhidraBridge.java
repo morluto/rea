@@ -80,6 +80,9 @@ import ghidra.app.decompiler.DecompiledFunction;
 import ghidra.app.decompiler.ClangCaseToken;
 import ghidra.app.decompiler.ClangNode;
 import ghidra.framework.Application;
+import ghidra.app.util.bin.BinaryReader;
+import ghidra.app.util.bin.FileBytesProvider;
+import ghidra.app.util.bin.format.elf.ElfHeader;
 import ghidra.app.util.bin.format.pdb.PdbParserConstants;
 import ghidra.app.util.opinion.ElfLoader;
 import ghidra.framework.options.Options;
@@ -7234,7 +7237,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
         return cache.get(address);
     }
 
-    private static JsonObject cachedProcedureIdentity(Map<Address, JsonObject> cache, Function function) {
+    private JsonObject cachedProcedureIdentity(Map<Address, JsonObject> cache, Function function) {
         Address entry = function.getEntryPoint();
         JsonObject identity = cache.get(entry);
         if (identity == null) {
@@ -8007,7 +8010,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
         return result;
     }
 
-    private static JsonObject procedureIdentity(Function function) {
+    private JsonObject procedureIdentity(Function function) {
         JsonObject result = new JsonObject();
         result.addProperty("address", canonicalAddress(function.getEntryPoint()));
         result.addProperty("name", procedureName(function));
@@ -8266,17 +8269,77 @@ public final class ReaGhidraBridge extends HeadlessScript {
         });
     }
 
-    private static SymbolFacts symbolFacts(Symbol symbol) {
+    private boolean checkedStrippedElfEntry;
+    private Long strippedElfEntry;
+
+    /** Prove the loader label for an unrebased, statically linked ELF with no symbol tables. */
+    private boolean isStrippedElfEntryLabel(Symbol symbol) {
+        if (symbol.getSource() != SourceType.IMPORTED ||
+            !ElfLoader.ELF_NAME.equals(currentProgram.getExecutableFormat()) ||
+            !ElfLoader.ELF_ENTRY_FUNCTION_NAME.equals(symbol.getName()) ||
+            !symbol.getAddress().getAddressSpace().equals(
+                currentProgram.getAddressFactory().getDefaultAddressSpace())) {
+            return false;
+        }
+        if (!checkedStrippedElfEntry) {
+            strippedElfEntry = originalStrippedElfEntry();
+            checkedStrippedElfEntry = true;
+        }
+        return strippedElfEntry != null && strippedElfEntry == symbol.getAddress().getOffset();
+    }
+
+    private Long originalStrippedElfEntry() {
+        List<FileBytes> files = currentProgram.getMemory().getAllFileBytes();
+        if (files.size() != 1 || files.get(0).getFileOffset() != 0) return null;
+        try (FileBytesProvider bytes = new FileBytesProvider(files.get(0))) {
+            ElfHeader header = new ElfHeader(bytes, message -> {});
+            if (!header.isExecutable() || header.e_entry() == 0) return null;
+            BinaryReader reader = new BinaryReader(bytes, header.isLittleEndian());
+            int programs = header.getProgramHeaderCount();
+            int sections = header.getSectionHeaderCount();
+            int programStride = Short.toUnsignedInt(header.e_phentsize());
+            int sectionStride = Short.toUnsignedInt(header.e_shentsize());
+            if (programs == 0 ||
+                !boundedElfHeaderTable(header.e_phoff(), programs, programStride,
+                    header.is64Bit() ? 56 : 32, bytes.length()) ||
+                !boundedElfHeaderTable(header.e_shoff(), sections, sectionStride,
+                    header.is64Bit() ? 64 : 40, bytes.length())) return null;
+            for (int i = 0; i < programs; i++) {
+                // PT_DYNAMIC may locate source symbols even without section headers.
+                if (reader.readInt(header.e_phoff() + (long) i * programStride) == 2) return null;
+            }
+            for (int i = 0; i < sections; i++) {
+                int type = reader.readInt(header.e_shoff() + (long) i * sectionStride + 4);
+                // SHT_SYMTAB or SHT_DYNSYM means a genuine source symbol is possible.
+                if (type == 2 || type == 11) return null;
+            }
+            return header.e_entry();
+        }
+        catch (Exception unreadable) {
+            return null;
+        }
+    }
+
+    private static boolean boundedElfHeaderTable(
+        long start, int count, int stride, int expectedStride, long fileSize
+    ) {
+        if (count == 0) return start == 0;
+        return count > 0 && count <= 4096 && start > 0 &&
+            stride == expectedStride && start <= fileSize - (long) count * stride;
+    }
+
+    private SymbolFacts symbolFacts(Symbol symbol) {
         return new SymbolFacts(
             symbol.isPrimary(),
             symbol.isDynamic(),
             symbol.isExternal(),
             normalizedSymbolType(symbol),
-            normalizedSource(symbol.getSource())
+            normalizedSource(symbol.getSource()),
+            isStrippedElfEntryLabel(symbol)
         );
     }
 
-    private static JsonObject symbolMetadata(Symbol symbol) {
+    private JsonObject symbolMetadata(Symbol symbol) {
         return symbolFacts(symbol).toJson();
     }
 
@@ -8850,7 +8913,8 @@ public final class ReaGhidraBridge extends HeadlessScript {
         boolean dynamic,
         boolean external,
         String type,
-        String source
+        String source,
+        boolean loaderEntry
     ) implements InventoryFacts {
         @Override
         public JsonObject toJson() {
@@ -8860,6 +8924,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
             facts.addProperty("external", external);
             facts.addProperty("type", type);
             facts.addProperty("source", source);
+            if (loaderEntry) facts.addProperty("artifact_origin", "loader-entry");
             return facts;
         }
 
@@ -8871,6 +8936,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
             out.name("external").value(external);
             out.name("type").value(type);
             out.name("source").value(source);
+            if (loaderEntry) out.name("artifact_origin").value("loader-entry");
             out.endObject();
         }
     }

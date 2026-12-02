@@ -6,6 +6,7 @@ export const nativeSymbolMetadataSchema = z.object({
   dynamic: z.boolean(),
   external: z.boolean(),
   type: z.string(),
+  artifact_origin: z.literal("loader-entry").exactOptional(),
   source: z.enum(["default", "analysis", "ai", "imported", "user_defined"]),
 });
 export type NativeSymbolMetadata = z.infer<typeof nativeSymbolMetadataSchema>;
@@ -15,7 +16,9 @@ export const nativeSymbolOrigin = (
 ): "generated" | "named" | "unknown" =>
   symbol == null
     ? "unknown"
-    : symbol.dynamic || symbol.source === "default"
+    : symbol.dynamic ||
+        symbol.source === "default" ||
+        symbol.artifact_origin === "loader-entry"
       ? "generated"
       : "named";
 

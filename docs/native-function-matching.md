@@ -28,6 +28,11 @@ Hopper, IDA and older imported dossiers retain unknown origin when no such facts
 were observed. Display spelling alone, including `EntryPoint` or `FUN_` prefixes,
 does not establish whether a name was generated.
 
+For an ELF executable with no source symbol tables or dynamic segment, Ghidra's
+loader label at the original entry address carries `artifact_origin:
+"loader-entry"` alongside the reported symbol source. This label is ineligible
+for exact-name matching. Independent complete body bytes remain eligible.
+
 Authentic Evidence selected for the wrong side, role, target, provider, profile
 or document returns an input error naming the selected field or observation
 index. Re-select compatible observations; authentication or contradictory producer

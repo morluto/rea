@@ -347,6 +347,7 @@ describe("function comparison normalized identity", () => {
     "sub_deadbeef_handler",
     "fcn.dispatch",
     "EntryPoint",
+    "entry",
     "FUN_deadBEEF",
   ])(
     "recognizes the explicit symbol %s without a generated-name prefix false positive",
@@ -374,6 +375,36 @@ describe("function comparison normalized identity", () => {
       ).toMatchObject({ status: "unchanged" });
     },
   );
+
+  it("keeps cross-artifact Ghidra loader entry labels out of symbol matches", () => {
+    const observedEntry = (base: "0x1000" | "0x2000", text: string) =>
+      functionDossierSchema.parse({
+        ...dossier(text, base),
+        procedure: {
+          ...procedure(base, "entry"),
+          signature: "int entry(void)",
+          locals: [],
+          symbol: {
+            ...procedure(base, "entry").symbol,
+            source: "imported",
+            artifact_origin: "loader-entry",
+          },
+        },
+      });
+    const left = observedEntry("0x1000", "return 0;");
+    const right = observedEntry("0x2000", "return 42;");
+    expect(left.procedure.symbol).toMatchObject({ source: "imported" });
+    const result = compareFunctions(
+      functionSnapshotFixture(observe("b", left)),
+      functionSnapshotFixture(observe("c", right)),
+    );
+    expect(result.function_match).toMatchObject({
+      status: "ambiguous",
+      method: "explicit",
+      left_name: "entry",
+      right_name: "entry",
+    });
+  });
 
   it.each(["sub_deadbeef", "fcn.00401000", "FUN_deadBEEF", "EntryPoint"])(
     "keeps unqualified label %s unknown regardless of spelling",
