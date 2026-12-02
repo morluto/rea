@@ -345,6 +345,7 @@
 * **evidence:** share normalized result validation ([#16029](https://github.com/morluto/rea/issues/16029)) ([4a431f9](https://github.com/morluto/rea/commit/4a431f9302624f700bb65d4510c7402d328cfefb))
 * **evidence:** share unknown history grouping ([#15599](https://github.com/morluto/rea/issues/15599)) ([86a56f2](https://github.com/morluto/rea/commit/86a56f23c22ab92b707350bf10455609e0abf3d2))
 * **evtx:** share artifact summary projection helpers ([#15783](https://github.com/morluto/rea/issues/15783)) ([11ff41d](https://github.com/morluto/rea/commit/11ff41ddbbe0830972dc0b292751a89f463b1948))
+* **firmware:** derive the vector table summary schema ([#16070](https://github.com/morluto/rea/issues/16070)) ([c9b9376](https://github.com/morluto/rea/commit/c9b9376fc647b976a2878927eec70c22663be4d1))
 * **firmware:** reuse unsigned big-endian readers ([#15646](https://github.com/morluto/rea/issues/15646)) ([1bcf6ed](https://github.com/morluto/rea/commit/1bcf6eda476bb860607843da43937678a4250920))
 * **firmware:** share admitted-file decoder buffering ([#15198](https://github.com/morluto/rea/issues/15198)) ([22511ed](https://github.com/morluto/rea/commit/22511ed8c4a81ac2bdee2545ec9d425e4bab715e))
 * **firmware:** share vector table report headers ([#15837](https://github.com/morluto/rea/issues/15837)) ([7d8c766](https://github.com/morluto/rea/commit/7d8c7666904d7bee786874a2e3f538ad412e77f3))
