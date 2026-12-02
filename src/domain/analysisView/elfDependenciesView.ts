@@ -9,7 +9,7 @@ import {
 import { ok } from "../result.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
-  assertOwnedView,
+  ownedView,
   type AdmittedView,
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
@@ -169,15 +169,15 @@ const flattenVersions = (report: ElfDependencies) =>
 /** Read selected dynamic-dependency facts without reopening the artifact. */
 export const projectElfDependenciesView = (
   parent: AnalysisViewParent,
-  view: AdmittedView,
+  admitted: AdmittedView,
 ) => {
-  if (view.kind !== "summary" && view.kind !== "elf-dependencies")
+  const view = ownedView<
+    SummaryAnalysisView | z.output<typeof elfDependenciesViewRequestSchema>
+  >(admitted, "summary", "elf-dependencies");
+  if (view === undefined)
     return invalidAnalysisView(
       "ELF dependency Evidence supports summary and elf-dependencies views.",
     );
-  assertOwnedView<
-    SummaryAnalysisView | z.output<typeof elfDependenciesViewRequestSchema>
-  >(view, "summary", "elf-dependencies");
   const parsed = readReport(parent);
   if (!parsed.ok) return parsed;
   const report = parsed.value;

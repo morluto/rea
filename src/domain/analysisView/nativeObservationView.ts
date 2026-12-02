@@ -12,7 +12,7 @@ import {
 } from "../native/nativeObservation.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
-  assertOwnedView,
+  ownedView,
   type AdmittedView,
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
@@ -258,21 +258,17 @@ const contextRows = (
 /** Select recorded native facts without repeating provider profiles or complete caveat inventories. */
 export const projectNativeObservationView = (
   parent: AnalysisViewParent,
-  view: AdmittedView,
+  admitted: AdmittedView,
 ) => {
-  if (
-    view.kind !== "summary" &&
-    view.kind !== "native-observation" &&
-    view.kind !== "native-context"
-  )
-    return invalidAnalysisView(
-      "Use summary, native-observation or native-context with this source.",
-    );
-  assertOwnedView<
+  const view = ownedView<
     | SummaryAnalysisView
     | z.output<typeof nativeObservationViewRequestSchema>
     | z.output<typeof nativeContextViewRequestSchema>
-  >(view, "summary", "native-observation", "native-context");
+  >(admitted, "summary", "native-observation", "native-context");
+  if (view === undefined)
+    return invalidAnalysisView(
+      "Use summary, native-observation or native-context with this source.",
+    );
   const source = readSource(parent);
   if (!source.ok) return source;
   const context = readContext(parent, source.value);
