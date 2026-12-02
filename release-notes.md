@@ -311,6 +311,7 @@
 * **reference:** share import key ordering ([#15642](https://github.com/morluto/rea/issues/15642)) ([2e5147f](https://github.com/morluto/rea/commit/2e5147ffd25a6dfa725633347f0d5a71d54cb3a9))
 * **resources:** reuse artifact cleanup failure composition ([#15459](https://github.com/morluto/rea/issues/15459)) ([b7ad8b4](https://github.com/morluto/rea/commit/b7ad8b4b219b2f26bae78ed4194b9ec966032034))
 * **rust:** share view page assembly ([#15651](https://github.com/morluto/rea/issues/15651)) ([2f304e5](https://github.com/morluto/rea/commit/2f304e5c293d86ed23fd153c3a526cfa0ba46d2b))
+* **setup:** reuse unresolved registration status projection ([#15742](https://github.com/morluto/rea/issues/15742)) ([cd2f4dd](https://github.com/morluto/rea/commit/cd2f4dd985b3cfb39202bf9fc736c70146ded63d))
 * **setup:** share aggregate uninstall status ([#15629](https://github.com/morluto/rea/issues/15629)) ([52c712c](https://github.com/morluto/rea/commit/52c712c26d0fc6293dc40c7ca4bff11078780886))
 * **setup:** share Git client configuration paths ([#15605](https://github.com/morluto/rea/issues/15605)) ([1fe1aa9](https://github.com/morluto/rea/commit/1fe1aa975c151b785bd0948b670ac1cd1d8ad497))
 * **setup:** share installer output normalization ([#15609](https://github.com/morluto/rea/issues/15609)) ([da0760f](https://github.com/morluto/rea/commit/da0760f7f50b0dd8b58db326a49750da01c455bb))
