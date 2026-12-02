@@ -32,6 +32,8 @@ import { describe, expect, it, onTestFinished, vi } from "vitest";
 
 import { collectEntries } from "../../tests/fixtures/artifactEntries.js";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
+import { resolveArtifactReaderLimits } from "../domain/artifactReaderLimits.js";
+import { createReader } from "./inventory/reader.js";
 
 import { openRegularFile } from "../filesystem/RegularFile.js";
 import { OwnedFileHandle } from "../filesystem/OwnedFileHandle.js";
@@ -1206,4 +1208,107 @@ it("rejects ZIP carrier mutation during member streaming", async () => {
   } finally {
     await reader.close();
   }
+});
+
+it("refuses a ZIP whose central directory exceeds the member count", async () => {
+  const directory = await createTestTempDirectory("rea-zip-member-count-");
+  const path = join(directory, "many.zip");
+  const writer = new ZipWriter(new Uint8ArrayWriter());
+  for (const name of ["a", "b", "c", "d", "e"])
+    await writer.add(name, new TextReader(""), { level: 0 });
+  await writeFile(path, await writer.close());
+  const reader = new ZipArtifactReader(
+    path,
+    "zip",
+    undefined,
+    undefined,
+    undefined,
+    2,
+  );
+  const failure = await collectEntries(reader).then(
+    () => undefined,
+    (cause: unknown) => cause,
+  );
+  await reader.close();
+  // The central directory declares all five records, not the stopping count.
+  expect(failure).toMatchObject({
+    reason: "limit",
+    readerLimit: {
+      parameter: "artifact_limits.zip.member_count",
+      effective_value: 2,
+      unit: "count",
+      required_value: 5,
+    },
+  });
+});
+
+it("reports a ZIP64 total as the member-count requirement", async () => {
+  const directory = await createTestTempDirectory("rea-zip64-member-count-");
+  const path = join(directory, "many.zip");
+  const writer = new ZipWriter(new Uint8ArrayWriter(), { zip64: true });
+  for (const name of ["a", "b", "c", "d", "e"])
+    await writer.add(name, new TextReader(""), { level: 0 });
+  const bytes = Buffer.from(await writer.close());
+  // The classic record defers to the ZIP64 end of central directory, whose
+  // total entries field is at +32 (APPNOTE 4.3.14).
+  const end = bytes.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
+  expect(bytes.readUInt16LE(end + 10)).toBe(0xffff);
+  const zip64End = bytes.lastIndexOf(Buffer.from([0x50, 0x4b, 0x06, 0x06]));
+  expect(bytes.readBigUInt64LE(zip64End + 32)).toBe(5n);
+  await writeFile(path, bytes);
+  const reader = new ZipArtifactReader(
+    path,
+    "zip",
+    undefined,
+    undefined,
+    undefined,
+    2,
+  );
+  const failure = await collectEntries(reader).then(
+    () => undefined,
+    (cause: unknown) => cause,
+  );
+  await reader.close();
+  expect(failure).toMatchObject({
+    reason: "limit",
+    readerLimit: {
+      parameter: "artifact_limits.zip.member_count",
+      effective_value: 2,
+      required_value: 5,
+    },
+  });
+});
+
+it("applies artifact_limits.zip.member_count from the zip format reader", async () => {
+  const directory = await createTestTempDirectory(
+    "rea-zip-member-count-format-",
+  );
+  const path = join(directory, "many.zip");
+  const writer = new ZipWriter(new Uint8ArrayWriter());
+  for (const name of ["a", "b", "c"])
+    await writer.add(name, new TextReader(""), { level: 0 });
+  await writeFile(path, await writer.close());
+  const reader = createReader(
+    path,
+    "zip",
+    {},
+    undefined,
+    undefined,
+    undefined,
+    resolveArtifactReaderLimits({ zip: { member_count: 2 } }),
+  );
+  if (reader === undefined) throw new Error("Missing ZIP reader");
+  const failure = await collectEntries(reader).then(
+    () => undefined,
+    (cause: unknown) => cause,
+  );
+  await reader.close();
+  expect(failure).toMatchObject({
+    reason: "limit",
+    readerLimit: {
+      parameter: "artifact_limits.zip.member_count",
+      effective_value: 2,
+      unit: "count",
+    },
+  });
 });

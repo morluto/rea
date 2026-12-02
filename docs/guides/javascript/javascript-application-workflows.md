@@ -254,6 +254,11 @@ registrations/removals and dispatch, Node timers and cancellation handles, async
 `node:child_process` creation and ownership, configuration sources and direct
 defaults, request construction and response consumers, parse/coercion/
 validation boundaries, and built-in resource acquisition/release.
+Calls without a listener are omitted only for a proven native Node.js
+EventEmitter receiver with an unchanged listener contract. Replaced methods,
+escaped constructors and changes through shared module exports retain a
+candidate operation instead. An unawaited dynamic import is a Promise, not a
+module namespace.
 For known Node file-open calls, the analyzer omits acquisitions when the path
 is missing, is a primitive Node rejects, or is a literal string containing NUL.
 String, Buffer, URL, computed and spread paths remain undecided when they may be
@@ -411,7 +416,15 @@ search, semantic tracing, and version comparison use the preserved values.
 Event and listener nodes likewise preserve the complete event name in
 `properties.event_name`. Event role keys use the same reserved-prefix string
 digest rule, scoped to the emitter; repeated registrations, removals, and
-dispatches keep one event per exact emitter/name pair. Long event labels use
+dispatches keep one event per exact emitter/name pair. Class `this` receivers
+have separate instance and static candidate families. Possible local bases,
+including conditional bases, connect matching sides; a shared unknown external
+base does not connect unrelated classes. Member arrows inherit their side,
+while computed keys, decorators and heritage use the enclosing receiver.
+All `this` identities remain incomplete, with candidate relations and explicit
+event unknowns. Receiver rebinding and external/cross-file inheritance remain
+unresolved. New analyses change class `this` event IDs; select fresh graph IDs.
+Long event labels use
 `event`, and listener labels use the shorter of `<method>:<name>` and
 `<method>:listener`. Dynamic names remain `null` with explicit uncertainty. Query
 the preserved name or select IDs from the parent graph. Previously stored graphs keep their

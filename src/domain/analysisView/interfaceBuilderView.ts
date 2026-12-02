@@ -1,3 +1,4 @@
+import { viewParentIdentity } from "./viewParentIdentity.js";
 import { analysisViewPageFields } from "./analysisViewPageFields.js";
 import { countValues } from "../valueCounts.js";
 import { sortedCountEntries } from "./analysisViewCounts.js";
@@ -193,9 +194,7 @@ export const projectInterfaceBuilderView = (
     ...report.limitations,
   ]);
   const shared = {
-    parent_evidence_id: parent.evidenceId,
-    parent_operation: "decode_interface_builder" as const,
-    parent_digest: parent.evidenceId.slice(3),
+    ...viewParentIdentity(parent, "decode_interface_builder"),
     artifact: {
       path:
         evidenceSubjectDisplay(parent)?.local_path ??

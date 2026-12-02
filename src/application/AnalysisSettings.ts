@@ -85,7 +85,10 @@ export class AnalysisSettings {
         new AnalysisInputError(
           "update_analysis_settings",
           {
-            userMessage: `Settings revision conflict: expected ${input.data.expected_revision}, current ${this.#current.revision}. Inspect settings before retrying.`,
+            // The revision is well formed; the settings changed since it was read.
+            conformsToInputContract: true,
+            userMessage: `Settings revision conflict: expected ${input.data.expected_revision}, current ${this.#current.revision}.`,
+            remediationAction: `Call inspect_analysis_settings to review the current settings, then retry with expected_revision ${this.#current.revision}.`,
           },
           [
             {

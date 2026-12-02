@@ -1,3 +1,4 @@
+import { viewParentIdentity } from "./viewParentIdentity.js";
 import { completeOrUnknownCoverageSchema } from "../coverage.js";
 import { z } from "zod";
 import { requireMetadataReportSubject } from "./metadataReportSubject.js";
@@ -14,7 +15,7 @@ import {
   type AnalysisViewParent,
 } from "./analysisViewParent.js";
 import {
-  assertOwnedView,
+  ownedView,
   type AdmittedView,
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
@@ -23,7 +24,7 @@ import {
   boundedViewLimitations,
   boundedViewMessages,
   completeWithinViewCoverage,
-  pageViewCoverage,
+  selectedViewPage,
   unavailableViewCoverage,
 } from "./analysisViewCoverage.js";
 import { invalidAnalysisView } from "./analysisViewErrors.js";
@@ -143,15 +144,15 @@ const summarize = (
 /** Query owner-normalized facts without reopening a source or walking dependency paths. */
 export const projectRustBinaryView = (
   parent: AnalysisViewParent,
-  view: AdmittedView,
+  admitted: AdmittedView,
 ) => {
-  if (view.kind !== "summary" && view.kind !== "rust")
+  const view = ownedView<
+    SummaryAnalysisView | z.output<typeof rustBinaryViewRequestSchema>
+  >(admitted, "summary", "rust");
+  if (view === undefined)
     return invalidAnalysisView(
       "Rust Evidence supports summary, rust and cyclonedx views.",
     );
-  assertOwnedView<
-    SummaryAnalysisView | z.output<typeof rustBinaryViewRequestSchema>
-  >(view, "summary", "rust");
   const parsed = parseReport(parent);
   if (!parsed.ok) return parsed;
   const report = parsed.value;
@@ -164,9 +165,7 @@ export const projectRustBinaryView = (
   const metadata = report.auditable_metadata;
   const unknowns = rustBinaryUnknowns(report);
   const shared = {
-    parent_evidence_id: parent.evidenceId,
-    parent_operation: "inspect_rust_binary" as const,
-    parent_digest: parent.evidenceId.slice(3),
+    ...viewParentIdentity(parent, "inspect_rust_binary"),
     artifact: { path: report.artifact.path, sha256: report.artifact.sha256 },
     source_coverage: {
       auditable_metadata_available: metadata !== null,
@@ -200,6 +199,20 @@ export const projectRustBinaryView = (
       page: { collection: view.collection, rows: [] },
       coverage: unavailableViewCoverage(),
     });
+  const rustPage = <Collection extends "packages" | "edges", Row>(
+    collection: Collection,
+    selected: { rows: Row[]; total: number },
+  ) => {
+    const { items, coverage } = selectedViewPage(view.offset, selected);
+    return ok({
+      kind: "rust" as const,
+      view,
+      ...shared,
+      rust: summary,
+      page: { collection, rows: items },
+      coverage,
+    });
+  };
   const indices = filterSet(view.indices);
   const fields = filterSet<string>(view.fields);
   if (view.collection === "packages") {
@@ -235,18 +248,7 @@ export const projectRustBinaryView = (
       projectPackage,
       indices,
     );
-    return ok({
-      kind: "rust" as const,
-      view,
-      ...shared,
-      rust: summary,
-      page: { collection: "packages" as const, rows: selected.rows },
-      coverage: pageViewCoverage(
-        view.offset,
-        selected.rows.length,
-        selected.total,
-      ),
-    });
+    return rustPage("packages", selected);
   }
   const from = filterSet(view.from_indices);
   const to = filterSet(view.to_indices);
@@ -273,16 +275,5 @@ export const projectRustBinaryView = (
     projectEdge,
     indices,
   );
-  return ok({
-    kind: "rust" as const,
-    view,
-    ...shared,
-    rust: summary,
-    page: { collection: "edges" as const, rows: selected.rows },
-    coverage: pageViewCoverage(
-      view.offset,
-      selected.rows.length,
-      selected.total,
-    ),
-  });
+  return rustPage("edges", selected);
 };

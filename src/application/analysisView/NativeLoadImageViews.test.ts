@@ -3,6 +3,7 @@ import { createEvidence } from "../../domain/evidence.js";
 import { inspectAnalysisViewInputSchema } from "../../domain/analysisView/analysisViewRequest.js";
 import { analysisViewResultSchema } from "../../domain/analysisView/analysisViewResult.js";
 import { projectNativeLoadImageView } from "../../domain/analysisView/nativeLoadImageView.js";
+import { selectViewRows } from "../../domain/analysisView/selectViewRows.js";
 import type { NativeLoadImage } from "../../domain/native/nativeLoadImage.js";
 import {
   nativeDosLoadImageFixture,
@@ -425,4 +426,27 @@ it("keeps the segments identity facts in a summary and pages its checks", async 
   ).toMatchObject({
     items: { collection: "checks", rows: [{ source_index: 0 }] },
   });
+});
+
+it("reads only the requested source rows on an unfiltered indexed page", () => {
+  const reads: number[] = [];
+  const rows = [0, 1, 2, 3, 4];
+  for (const index of rows.slice())
+    Object.defineProperty(rows, index, {
+      get: () => {
+        reads.push(index);
+        return index;
+      },
+    });
+
+  const page = selectViewRows(
+    rows,
+    { offset: 1, limit: 1 },
+    undefined,
+    (value, source_index) => ({ value, source_index }),
+    new Set([4, 1, 8, 2, -1]),
+  );
+
+  expect(page).toEqual({ rows: [{ value: 2, source_index: 2 }], total: 3 });
+  expect(reads).toEqual([2]);
 });

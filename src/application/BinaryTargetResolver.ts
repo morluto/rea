@@ -1,3 +1,4 @@
+import { ANDROID_SUPER_RECOGNITION_BYTES } from "../domain/firmware/androidSuperImage.js";
 import { probeUefiFlashImage } from "../uefi/UefiFormatProbe.js";
 import { BINARY_TARGET_FORMAT_KINDS } from "../domain/targetFormats.js";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
@@ -566,6 +567,10 @@ const readOpenedBinaryTarget = async (
       new BinaryTargetError(path, reason, {
         constraint: "file_format_rejected",
         ...(diagnostics === undefined ? {} : { diagnostics }),
+        // inspect_artifact shares this detection, so only the explicit
+        // raw-binary load admits a file whose header no route recognizes.
+        remediationAction:
+          'Select a supported, well-formed target. To analyze a headerless firmware or memory image, open it with format "raw-binary", architecture and entry_point.',
       }),
     );
   }
@@ -749,7 +754,9 @@ const detectArtifactFormat = async (
   throwIfTargetResolutionCancelled(signal);
   const lower = path.toLowerCase();
   // Fill the prefix so a short host read cannot hide a signature.
-  const magic = Buffer.from(await readHandleRange(handle, 0, 4096, signal));
+  const magic = Buffer.from(
+    await readHandleRange(handle, 0, ANDROID_SUPER_RECOGNITION_BYTES, signal),
+  );
   try {
     await assertStableRegularFileIdentity(handle, sourcePath, initial, {
       symlinks: "reject",

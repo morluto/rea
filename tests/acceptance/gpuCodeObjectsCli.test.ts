@@ -1310,46 +1310,10 @@ cliTest(
   "reports partial coverage and clears provenance for conflicting CUDA shared-memory and register declarations",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-cuda-resource-conflict-");
-    const name = "add_one";
-    const symbols = Buffer.alloc(48);
-    symbols.writeUInt32LE(1, 24);
-    symbols[28] = 0x12;
-    symbols[29] = 0x10;
-    symbols.writeUInt16LE(4, 30);
-    symbols.writeBigUInt64LE(16n, 40);
-    const info = Buffer.from(
-      "03190c0004170c00000000000100080000f0110004170c00000000000000000000f02100",
-      "hex",
-    );
-    const regRecord = (value: number): Buffer => {
-      const record = Buffer.from("042f08000100000000000000", "hex");
-      record.writeUInt32LE(value, 8);
-      return record;
-    };
-    const dupSharedCubin = elfFixture(
-      190,
-      [
-        { name: ".strtab", type: 3, bytes: Buffer.from(`\0${name}\0`) },
-        { name: ".symtab", type: 2, link: 2, entrySize: 24, bytes: symbols },
-        {
-          name: `.text.${name}`,
-          flags: 0x100006n,
-          info: 1,
-          bytes: Buffer.alloc(16),
-        },
-        { name: ".nv.info", type: 0x70000000, link: 3, bytes: regRecord(10) },
-        {
-          name: `.nv.info.${name}`,
-          type: 0x70000000,
-          link: 3,
-          info: 4,
-          bytes: info,
-        },
-        { name: `.nv.shared.${name}`, type: 8, info: 4, size: 64 },
-        { name: `.nv.shared.${name}.extra`, type: 8, info: 4, size: 128 },
-      ],
-      0x81,
-    );
+    const dupSharedCubin = cubinFixture({
+      shared: 64,
+      extraSharedSections: [{ suffix: ".extra", size: 128 }],
+    });
     const regConflictCubin = cubinFixture({
       globalRegisters: 10,
       textRegisters: 16,

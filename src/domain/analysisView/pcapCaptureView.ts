@@ -1,3 +1,4 @@
+import { viewParentIdentity } from "./viewParentIdentity.js";
 import { analysisViewPageFields } from "./analysisViewPageFields.js";
 import { appendToMapList } from "../appendToMapList.js";
 import {
@@ -20,6 +21,11 @@ import {
   completeWithinViewCoverage,
   pageViewCoverage,
 } from "./analysisViewCoverage.js";
+import type { JsonValue } from "../jsonValue.js";
+import {
+  PLACEHOLDER_COVERAGE,
+  selectByteBoundedViewRows,
+} from "./byteBoundedViewRows.js";
 import { analysisTextPage } from "./analysisViewText.js";
 import { evidenceFileTarget } from "../evidence.js";
 
@@ -229,57 +235,57 @@ const selectDnsQuery = (
 const selectRows = (
   capture: Capture,
   view: Exclude<PcapView, { facet: "diagnostics" }>,
+  envelope: Record<string, unknown> & { readonly parent_evidence_id: string },
 ): Result<
   { page: Exclude<Page, { facet: "diagnostics" }>; total: number },
   AnalysisError
 > => {
-  const slice = <T>(items: readonly T[]) =>
-    items.slice(view.offset, view.offset + view.limit);
+  const select = <Facet extends string, Source, Row>(
+    facet: Facet,
+    rows: readonly Source[],
+    project: (row: Source) => Row,
+  ) => {
+    const bounded = selectByteBoundedViewRows(
+      rows,
+      view,
+      { matches: undefined, project },
+      {
+        parentEvidenceId: envelope.parent_evidence_id,
+        envelope: {
+          ...envelope,
+          page: { facet, items: [] },
+          coverage: PLACEHOLDER_COVERAGE,
+        } as JsonValue,
+        facet: `PCAP ${facet}`,
+      },
+    );
+    if (!bounded.ok) return bounded;
+    return ok({
+      page: { facet, items: bounded.value.rows },
+      total: bounded.value.total,
+    });
+  };
+  const identity = <Row>(row: Row): Row => row;
   switch (view.facet) {
     case "endpoints":
-      return ok({
-        page: { facet: view.facet, items: slice(capture.endpoints) },
-        total: capture.endpoints.length,
-      });
+      return select(view.facet, capture.endpoints, identity);
     case "dns-queries":
-      return ok({
-        page: {
-          facet: view.facet,
-          items: slice(capture.dns_queries).map(
-            ({ response_addresses, ...query }) => ({
-              ...query,
-              retained_response_address_count: response_addresses.length,
-            }),
-          ),
-        },
-        total: capture.dns_queries.length,
-      });
+      return select(
+        view.facet,
+        capture.dns_queries,
+        ({ response_addresses, ...query }) => ({
+          ...query,
+          retained_response_address_count: response_addresses.length,
+        }),
+      );
     case "tls-sni":
-      return ok({
-        page: { facet: view.facet, items: slice(capture.tls_sni_values) },
-        total: capture.tls_sni_values.length,
-      });
+      return select(view.facet, capture.tls_sni_values, identity);
     case "protocols":
-      return ok({
-        page: {
-          facet: view.facet,
-          items: slice(capture.protocol_distribution),
-        },
-        total: capture.protocol_distribution.length,
-      });
+      return select(view.facet, capture.protocol_distribution, identity);
     case "http-uris":
-      return ok({
-        page: { facet: view.facet, items: slice(capture.http_request_uris) },
-        total: capture.http_request_uris.length,
-      });
+      return select(view.facet, capture.http_request_uris, identity);
     case "unattributed-addresses":
-      return ok({
-        page: {
-          facet: view.facet,
-          items: slice(capture.unattributed_dns_addresses),
-        },
-        total: capture.unattributed_dns_addresses.length,
-      });
+      return select(view.facet, capture.unattributed_dns_addresses, identity);
     case "dns-addresses": {
       const matched = selectDnsQuery(capture, view);
       if (matched === undefined)
@@ -287,13 +293,7 @@ const selectRows = (
           "Select one exact retained DNS question using query_labels_hex or query_index when its display is ambiguous.",
           "query",
         );
-      return ok({
-        page: {
-          facet: view.facet,
-          items: slice(matched.response_addresses),
-        },
-        total: matched.response_addresses.length,
-      });
+      return select(view.facet, matched.response_addresses, identity);
     }
   }
 };
@@ -314,9 +314,7 @@ export const projectPcapCaptureView = (
   if (!parsed.ok) return parsed;
   const capture = parsed.value;
   const shared = {
-    parent_evidence_id: parent.evidenceId,
-    parent_operation: "inspect_pcap_capture" as const,
-    parent_digest: parent.evidenceId.slice(3),
+    ...viewParentIdentity(parent, "inspect_pcap_capture"),
     artifact: { path: capture.target.path, sha256: capture.target.sha256 },
     limitations: [
       ...parent.limitations,
@@ -367,13 +365,16 @@ export const projectPcapCaptureView = (
           : shared.unknowns,
     });
   }
-  const selected = selectRows(capture, view);
+  const envelope = {
+    kind: "pcap" as const,
+    view,
+    ...shared,
+    source_coverage: capture.coverage,
+  };
+  const selected = selectRows(capture, view, envelope);
   return selected.ok
     ? ok({
-        kind: "pcap" as const,
-        view,
-        ...shared,
-        source_coverage: capture.coverage,
+        ...envelope,
         page: selected.value.page,
         coverage: pageViewCoverage(
           view.offset,
