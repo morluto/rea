@@ -1284,17 +1284,8 @@ const discoverTables = (
     }
   });
   truncated ||= budget.truncationReason !== undefined;
-  if (objectCount !== 1 || objectRoot < 0 || truncated)
-    return {
-      tables: candidates,
-      pointerCount,
-      pointerSlotsExamined,
-      scanBytesExamined,
-      scanBytesOmitted: Math.max(0, totalScanBytes - scanBytesExamined),
-      methodTableValidationItemsExamined: validation.itemsExamined,
-      truncated,
-    };
-  truncated = !candidates.includeReachable(objectRoot, image);
+  if (objectCount === 1 && objectRoot >= 0 && !truncated)
+    truncated = !candidates.includeReachable(objectRoot, image);
   return {
     tables: candidates,
     pointerCount,
