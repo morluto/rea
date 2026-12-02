@@ -11,6 +11,7 @@ import {
 } from "./machoContainer.js";
 import {
   MACHO_CPU_TYPES,
+  machoSliceArchitectureSchema,
   machoSliceFamily,
   machoSliceNamesSubtypeOnly,
   machoSliceSubtypeSelector,
@@ -337,35 +338,49 @@ function* selectArchitectureSliceSteps(
     fat.slices
       .map(({ cpuType, cpuSubtype }) => cpuName(cpuType, cpuSubtype))
       .join(", ");
-  if (architecture === undefined)
-    return err({
-      kind: "ambiguous_architecture",
-      message: `Universal Mach-O holds ${available()}; select one architecture.`,
-    });
-  const sameFamily = fat.slices.filter(
-    ({ cpuType }) =>
-      cpuType === MACHO_CPU_TYPES[machoSliceFamily(architecture)],
-  );
-  const matches = addressedSlices(sameFamily, architecture);
-  const [slice] = matches;
+  const familySlices = (value: MachoSliceArchitecture) =>
+    fat.slices.filter(
+      ({ cpuType }) => cpuType === MACHO_CPU_TYPES[machoSliceFamily(value)],
+    );
+  const sameFamily =
+    architecture === undefined ? [] : familySlices(architecture);
   // A selector must be unambiguous in the declared table before its slice
-  // header can establish whether the choice works.
-  const alternatives = familyValues(architecture).flatMap((value) => {
+  // header can establish whether the choice works. A request without a
+  // family in this file is offered every value that reads one slice, since
+  // a slice's family name need not be a value that selects it.
+  const alternatives = (
+    architecture === undefined || sameFamily.length === 0
+      ? machoSliceArchitectureSchema.options
+      : familyValues(architecture)
+  ).flatMap((value) => {
     if (value === architecture || input.spelling[value] === undefined)
       return [];
-    const [declared, competing] = addressedSlices(sameFamily, value);
+    const [declared, competing] = addressedSlices(familySlices(value), value);
     return declared === undefined || competing !== undefined
       ? []
       : [{ value, declared }];
   });
-  if (slice === undefined || matches.length > 1) {
+  const offerChoices = function* (): Generator<
+    FatSliceDeclaration,
+    string,
+    Result<unknown, { readonly message: string }>
+  > {
     const choices: MachoSliceArchitecture[] = [];
     for (const { value, declared } of alternatives)
       if ((yield declared).ok) choices.push(value);
-    const select =
-      choices.length === 0
-        ? ""
-        : ` Select ${field} ${choices.map(spelled).join(" or ")}.`;
+    return choices.length === 0
+      ? ""
+      : ` Select ${field} ${choices.map(spelled).join(" or ")}.`;
+  };
+  if (architecture === undefined)
+    return err({
+      kind: "ambiguous_architecture",
+      message: `Universal Mach-O holds ${available()}; select one architecture.${yield* offerChoices()}`,
+    });
+  const matches = addressedSlices(sameFamily, architecture);
+  const [slice] = matches;
+  if (slice === undefined || matches.length > 1) {
+    const select = yield* offerChoices();
     return err({
       kind:
         matches.length > 1

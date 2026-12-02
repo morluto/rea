@@ -197,12 +197,13 @@ sliceTest(
     const { universal } = goSlices();
     const path = await write("universal-go", universal.bytes);
     const available = "x86_64 (subtype 0x3), arm64 (subtype 0x0)";
+    const select = "Select architecture x86_64 or arm64.";
     for (const [architecture, message] of [
       [
         undefined,
-        `Universal Mach-O holds ${available}; select one architecture.`,
+        `Universal Mach-O holds ${available}; select one architecture. ${select}`,
       ],
-      ["x86", `Universal Mach-O holds ${available}, not x86.`],
+      ["x86", `Universal Mach-O holds ${available}, not x86. ${select}`],
     ] as const) {
       const response = await client.callTool({
         name: "inspect_go_binary",
@@ -437,6 +438,45 @@ sliceTest(
     expect(variant.limitations).toContain(
       `Only the selected arm64e.x1 slice (arm64 (subtype 0x8000000c) at file offset ${String(x1.offset)}) was read; this universal Mach-O also holds arm64 (subtype 0x80000002) at file offset ${String(arm64e.offset)} (architecture arm64e selects it).`,
     );
+  },
+);
+
+sliceTest(
+  "offers values that select arm64e and arm64e.x1 slices when the request names no slice",
+  async ({ slices: { client, write } }) => {
+    // macOS 27 /usr/bin/ssh ships only arm64e and arm64e.x1 slices. Both
+    // print as arm64, but the arm64 value selects neither.
+    const universal = universalMacho([
+      {
+        bytes: createGoBinaryFixture({ format: "macho" }).bytes,
+        cpuType: CPU_ARM64,
+        cpuSubtype: 0x80000002,
+      },
+      {
+        bytes: createGoBinaryFixture({ format: "macho" }).bytes,
+        cpuType: CPU_ARM64,
+        cpuSubtype: 0x8000000c,
+      },
+    ]);
+    const path = await write("arm64e-pair", universal.bytes);
+    const call = (architecture?: string) =>
+      client.callTool({
+        name: "inspect_go_binary",
+        arguments: {
+          path,
+          ...(architecture === undefined ? {} : { architecture }),
+        },
+      });
+    const offered = /Select architecture arm64e or arm64e\.x1\.$/u;
+    for (const architecture of [undefined, "x86_64"]) {
+      const refused = issues(await call(architecture)).details.issues[0];
+      expect(refused).toMatchObject({ path: ["architecture"] });
+      expect(refused?.message).toMatch(offered);
+    }
+    for (const architecture of ["arm64e", "arm64e.x1"]) {
+      const response = await call(architecture);
+      expect(response.isError, JSON.stringify(response.content)).not.toBe(true);
+    }
   },
 );
 

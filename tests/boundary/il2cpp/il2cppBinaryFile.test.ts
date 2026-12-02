@@ -315,7 +315,10 @@ it("requires an explicit slice of a universal Mach-O and reads only that slice",
   expect(selectionIssue(universal)).toMatchObject({
     path: ["binary_architecture"],
     reason: "invalid_value",
-    message: expect.stringContaining("select one architecture"),
+    // The x86_64 entry holds arm64 bytes, so only arm64 is offered.
+    message: expect.stringMatching(
+      /select one architecture\. Select binary_architecture arm64\.$/u,
+    ),
   });
   expect(link(universal, "arm64").method_addresses).toEqual(expectedAddresses);
   expect(selectionIssue(thin, "arm64")).toMatchObject({
