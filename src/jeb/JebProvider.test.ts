@@ -307,40 +307,88 @@ describe("JebProvider observations and failures", () => {
     );
   });
 
-  it("derives partial coverage only from a full engine page", async () => {
-    const provider = providerWith(
-      scriptedConnection({
-        get_client_information: {
-          success: true,
-          version: "5.48.0",
-          gui_client: false,
-        },
-        list_units: {
-          success: true,
-          units: Array.from({ length: 3 }, (_, index) => ({
-            unit_path: `a/class${index}.dex`,
-            unit_type: "dex",
-          })),
-        },
-      }),
-    );
-    const full = await provider.execute({
-      operation: "list_jeb_units",
-      input: { count: 3, index: 0 },
-    });
-    if (!full.ok) throw full.error;
-    expect(
-      jebResultSchemas.list_jeb_units.parse(full.value.result).coverage,
-    ).toBe("partial");
-    const last = await provider.execute({
-      operation: "list_jeb_units",
-      input: { count: 4, index: 0 },
-    });
-    if (!last.ok) throw last.error;
-    expect(
-      jebResultSchemas.list_jeb_units.parse(last.value.result).coverage,
-    ).toBe("complete");
-  });
+  it.each([
+    {
+      index: 0,
+      count: 6,
+      returned: 5,
+      end: true,
+      next: null,
+      coverage: "complete",
+    },
+    {
+      index: 0,
+      count: 3,
+      returned: 3,
+      end: false,
+      next: 3,
+      coverage: "partial",
+    },
+    {
+      index: 3,
+      count: 3,
+      returned: 2,
+      end: true,
+      next: null,
+      coverage: "partial",
+    },
+    {
+      index: 3,
+      count: 2,
+      returned: 2,
+      end: false,
+      next: 5,
+      coverage: "partial",
+    },
+    {
+      index: 5,
+      count: 2,
+      returned: 0,
+      end: true,
+      next: null,
+      coverage: "partial",
+    },
+    {
+      index: 6,
+      count: 3,
+      returned: 0,
+      end: true,
+      next: null,
+      coverage: "partial",
+    },
+  ])(
+    "reports unit coverage and continuation at index $index, count $count",
+    async ({ index, count, returned, end, next, coverage }) => {
+      const units = Array.from({ length: 5 }, (_, ordinal) => ({
+        unit_path: `a/class${ordinal}.dex`,
+        unit_type: "dex",
+      })).slice(index, index + count);
+      const provider = providerWith(
+        scriptedConnection({
+          get_client_information: {
+            success: true,
+            version: "5.48.0",
+            gui_client: false,
+          },
+          list_units: { success: true, units },
+        }),
+      );
+      const result = await provider.execute({
+        operation: "list_jeb_units",
+        input: { index, count },
+      });
+      if (!result.ok) throw result.error;
+      const page = jebResultSchemas.list_jeb_units.parse(result.value.result);
+      expect(page.units).toHaveLength(returned);
+      expect(page).toMatchObject({
+        index,
+        count,
+        end_of_results: end,
+        next_index: next,
+        coverage,
+      });
+    },
+  );
 });
 
 describe("JebProvider open project inventories", () => {

@@ -128,6 +128,20 @@ export const jebResultSchemas = {
     index: z.number().int().nonnegative(),
     count: z.number().int().positive(),
     units: z.array(unit),
+    end_of_results: z
+      .boolean()
+      .exactOptional()
+      .describe(
+        "True when the engine returned a short page for this selection.",
+      ),
+    next_index: z
+      .int()
+      .nonnegative()
+      .nullable()
+      .exactOptional()
+      .describe(
+        "Next index for a full page when representable, otherwise null.",
+      ),
     coverage: knownCoverageStatusSchema,
   }),
   decompile_jeb_item: z.strictObject({

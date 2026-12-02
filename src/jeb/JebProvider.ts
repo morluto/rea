@@ -516,6 +516,8 @@ export class JebProvider implements JebAnalysisPort {
       this.#requireSuccess(payload, request.operation, request.input),
     );
     const units = listed.units;
+    const endOfResults = units.length < count;
+    const nextIndex = index + units.length;
     const engine = await this.#engineForObservation(
       request,
       payload,
@@ -529,7 +531,10 @@ export class JebProvider implements JebAnalysisPort {
       index,
       count,
       units,
-      coverage: units.length < count ? "complete" : "partial",
+      end_of_results: endOfResults,
+      next_index:
+        endOfResults || !Number.isSafeInteger(nextIndex) ? null : nextIndex,
+      coverage: index === 0 && endOfResults ? "complete" : "partial",
     });
     return ok(
       createAnalysisExecution(result, this.#identity(engine.version), {
