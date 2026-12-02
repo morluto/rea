@@ -23,12 +23,15 @@ Detection reads the bytes, so the file name does not matter:
   reports the DXGI format number and name, the resource dimension, misc flags
   and the array size. The payload after the header is one region,
   `payload.bin`. For block-compressed formats (BC1–BC7, DXT1–DXT5, ATI1/ATI2),
-  DXGI formats with a fixed number of bytes per texel and legacy uncompressed
-  formats, `expected_payload_bytes` is derived from the dimensions, mips, cube
-  faces, array layers and volume depth. Otherwise it is null; R1_UNORM, the
-  packed R8G8_B8G8 and G8R8_G8B8 formats and planar video formats are not
-  derived. Legacy signed FourCCs `BC4S` and `BC5S` use 8 and 16
-  bytes per 4×4 block, respectively.
+  DXGI formats with a fixed number of bytes per texel, legacy uncompressed
+  formats, `R1_UNORM`, and packed RGB pairs (`R8G8_B8G8`, `G8R8_G8B8`, and
+  their legacy FourCCs `RGBG` and `GRGB`), `expected_payload_bytes` is derived
+  from the dimensions, mips, cube faces, array layers and volume depth. Each
+  packed mip row rounds up to a whole byte for `R1_UNORM` or to a whole
+  four-byte pair for the RGB formats. The size stays null for formats without
+  a derived layout, including planar video, and for rows with a declared
+  padded pitch. Legacy signed FourCCs `BC4S` and `BC5S` use 8 and 16 bytes per
+  4×4 block, respectively.
 - **GLB**: version, declared length and the chunk table. The `asset.version`
   and `asset.generator` fields come from the JSON chunk, along with the
   length of every top-level array (`counts`, for example `meshes` or

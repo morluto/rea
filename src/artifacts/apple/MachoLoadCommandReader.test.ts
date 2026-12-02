@@ -1769,7 +1769,9 @@ describe("Mach-O load command reader: reads and validates universal binary slice
         }),
       });
     }
-    const unaligned = original.slice();
+    // One spare byte keeps the shifted slice inside the file.
+    const unaligned = new Uint8Array(original.length + 1);
+    unaligned.set(original);
     new DataView(unaligned.buffer).setUint32(16, 4097, false);
     expect(await read(unaligned)).toMatchObject({
       status: "failed",
@@ -2220,12 +2222,14 @@ it("reads the common header at exactly its supported physical boundaries", async
 
 it("does not borrow Mach-O header bytes beyond a short FAT declaration", async () => {
   const short = machoImage({ cpu: CPU.arm64 });
-  const bytes = fatImage([
+  const fat = fatImage([
     { cpu: CPU.x86_64, bytes: machoImage({ cpu: CPU.x86_64 }) },
     { cpu: CPU.arm64, bytes: short.subarray(0, 12) },
   ]);
-  const { offset, size } = fatSliceRange(bytes, 1);
+  const { offset, size } = fatSliceRange(fat, 1);
   // Keep a complete header physically readable after the declared slice ends.
+  const bytes = new Uint8Array(offset + short.length);
+  bytes.set(fat);
   bytes.set(short, offset);
   const readAt = vi.fn(readerOf(bytes));
   const result = await readMachoImage(readAt, bytes.length);
