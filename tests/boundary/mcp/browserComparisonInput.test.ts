@@ -13,6 +13,7 @@ import {
   browserCaptureComparisonInputSchema,
   compareBrowserCaptures,
 } from "../../../src/domain/browserCaptureComparison.js";
+import { maximumResponseMatchWork } from "../../../src/domain/webCaptureResponseMatching.js";
 import { inspectWebPageInputSchema } from "../../../src/domain/browserObservation.js";
 import { browserScenarioCaptureSchema } from "../../../src/domain/browserScenarioCapture.js";
 import { createToolResultDelivery } from "../../../src/server/toolResult.js";
@@ -157,17 +158,20 @@ describe("browser comparison input boundary", () => {
         Object.entries(scenario).filter(([key]) => key !== "normalization"),
       );
       const invalid = invalidComparisonInputs(passive, scenario);
-      // Strict clients reject combinators and dependentRequired, so the
-      // projection states the groups in its description and leaves group
-      // completeness and exclusion to the canonical runtime parser.
-      expect(advertised.description).toContain(
-        "before + after; before_scenario + after_scenario + [normalization]",
+      expect(advertised.inputSchema).toMatchObject({
+        properties: {
+          max_response_match_work: { type: "integer", minimum: 1 },
+        },
+      });
+      expect(defaultFilledPassive).not.toHaveProperty(
+        "max_response_match_work",
       );
       const runtimeOnlyInvalid = [
         // Complete observations are copied from producer results, not authored
         // from their declaration. Malformed payloads still fail before effects.
         ...invalid.runtimeOnlyInvalid,
         { ...passive, ...scenario },
+        { ...scenario, max_response_match_work: 10 },
         { ...passive, normalization: { rules: [] } },
         {
           before_scenario: scenario.before_scenario,
@@ -179,14 +183,26 @@ describe("browser comparison input boundary", () => {
         },
       ];
       for (const { input, advertisedValid, runtimeValid } of [
-        ...[passive, defaultFilledPassive, scenario, withoutNormalization].map(
-          (input) => ({
-            input,
-            advertisedValid: true,
-            runtimeValid: true,
-          }),
-        ),
-        ...invalid.advertisedInvalid.map((input) => ({
+        ...[
+          passive,
+          { ...passive, max_response_match_work: 10 },
+          defaultFilledPassive,
+          scenario,
+          withoutNormalization,
+        ].map((input) => ({
+          input,
+          advertisedValid: true,
+          runtimeValid: true,
+        })),
+        ...[
+          ...invalid.advertisedInvalid,
+          ...[0, 1.5, maximumResponseMatchWork + 1].map(
+            (max_response_match_work) => ({
+              ...passive,
+              max_response_match_work,
+            }),
+          ),
+        ].map((input) => ({
           input,
           advertisedValid: false,
           runtimeValid: false,

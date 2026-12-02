@@ -13,11 +13,11 @@ import {
 } from "../resources/index.js";
 import { publishWebScripts } from "./PublishWebScripts.js";
 import {
+  readScriptCaptureEvidence,
   selectEvidenceScriptCapture,
   selectScriptCapture,
   UNSUPPORTED_SCRIPT_CAPTURE_MESSAGE,
 } from "../domain/webScriptCaptureAdapters.js";
-import { readEvidence } from "../domain/evidenceValidation.js";
 import { invariantViolation } from "../domain/internalInvariant.js";
 import { unknownTarget } from "../domain/targetIdentity.js";
 import type { EvidenceInputPath } from "../domain/evidenceInputContract.js";
@@ -197,7 +197,7 @@ const admitCapture = (
   input: unknown,
   path: EvidenceInputPath,
 ): Result<Evidence, AnalysisError> => {
-  const record = readEvidence(input);
+  const record = readScriptCaptureEvidence(input);
   if (
     !record.ok ||
     (WEB_SCRIPT_CAPTURE_PRODUCERS as readonly string[]).includes(

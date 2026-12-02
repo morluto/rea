@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { compareInspectionDimension } from "../../tests/support/browser/webCaptureComparison.js";
+import {
+  compareInspectionDimension,
+  compareInspections,
+} from "../../tests/support/browser/webCaptureComparison.js";
 
 import {
   unselectBodyShapes,
@@ -8,6 +11,8 @@ import {
 } from "../../tests/fixtures/passiveNetworkCapture.js";
 import type { WebPageInspection } from "./browserObservationSchemas.js";
 import { compareWebCapturesInputSchema } from "./webCaptureDiffSchemas.js";
+
+import { maximumResponseMatchWork } from "./webCaptureResponseMatching.js";
 
 const compare = compareInspectionDimension("network");
 
@@ -28,6 +33,277 @@ const redirectCapture = (resourceType: string | null): WebPageInspection => {
   ];
   return capture;
 };
+
+it.each([
+  "service_worker",
+  "disk_cache",
+  "service_worker_response_source",
+] as const)(
+  "compares known redirect response source %s without inventing missing facts",
+  (field) => {
+    const before = redirectCapture("Document");
+    Object.assign(before.network.requests[0]!.redirects![0]!, {
+      response_source: {
+        service_worker: false,
+        disk_cache: false,
+        service_worker_response_source: "network",
+      },
+    });
+    const after = structuredClone(before);
+    Object.assign(after.network.requests[0]!.redirects![0]!, {
+      response_source: {
+        service_worker: false,
+        disk_cache: false,
+        service_worker_response_source: "network",
+        [field]:
+          field === "service_worker_response_source" ? "cache-storage" : true,
+      },
+    });
+    expect(compare(before, after)).toMatchObject({
+      status: "changed",
+      total_changes: 1,
+    });
+    Object.assign(after.network.requests[0]!.redirects![0]!, {
+      response_source: undefined,
+    });
+    expect(compare(before, after)).toMatchObject({
+      status: "unchanged",
+      total_changes: 0,
+    });
+  },
+);
+
+describe("partial response metadata in repeated requests", () => {
+  it("reports an exhausted response comparison as unknown while retaining independently proven changes", () => {
+    const before = unselectBodyShapes(passiveNetworkCapture(["/a", "/a"]));
+    const source = (service_worker: boolean | null) => ({
+      service_worker,
+      disk_cache: null,
+      service_worker_response_source: null,
+    });
+    before.network.requests[0]!.response_source = source(null);
+    before.network.requests[1]!.response_source = source(false);
+    const after = structuredClone(before);
+    after.network.requests[0]!.response_source = source(true);
+    for (const [a, b] of [
+      [before, after],
+      [after, before],
+    ] as const) {
+      const limited = compareInspections(a, b, 1);
+      expect(limited.dimensions.network).toMatchObject({
+        status: "unknown",
+        total_changes: 0,
+      });
+      expect(limited.response_matching).toMatchObject({
+        limited: true,
+        work_limit: 1,
+        recovery: {
+          action: "increase_parameter",
+          parameter: "max_response_match_work",
+          maximum: maximumResponseMatchWork,
+        },
+      });
+      expect(
+        compareInspections(a, b, maximumResponseMatchWork).dimensions.network
+          .status,
+      ).toBe("unchanged");
+    }
+    after.network.requests.push(
+      unselectBodyShapes(passiveNetworkCapture(["/extra"])).network
+        .requests[0]!,
+    );
+    const result = compareInspections(before, after, 1);
+    expect(result.dimensions.network).toMatchObject({
+      status: "changed",
+      changes: [{ change: "added" }],
+    });
+    expect(result.response_matching?.limited).toBe(true);
+  });
+
+  it("keeps redirect facts with their final response and ordered hop", () => {
+    const before = redirectCapture("Document");
+    const first = before.network.requests[0]!;
+    const second = structuredClone(first);
+    second.request_id = "second";
+    first.status = 200;
+    second.status = 201;
+    first.redirects[0]!.response_source = {
+      service_worker: false,
+      disk_cache: null,
+      service_worker_response_source: null,
+    };
+    before.network.requests.push(second);
+    const after = structuredClone(before);
+    after.network.requests.reverse();
+    expect(compare(before, after).status).toBe("unchanged");
+    after.network.requests[0]!.redirects[0]!.response_source =
+      first.redirects[0]!.response_source;
+    after.network.requests[1]!.redirects[0]!.response_source!.service_worker = true;
+    expect(compare(before, after)).toMatchObject({
+      status: "changed",
+      changes: [{ change: "modified" }],
+    });
+  });
+
+  it.each(["response", "redirect"] as const)(
+    "keeps status and source on the same repeated %s sample",
+    (location) => {
+      const capture = (
+        rows: readonly (readonly [number, boolean | null])[],
+      ) => {
+        const result = redirectCapture("Document");
+        const template = result.network.requests[0]!;
+        result.network.requests = rows.map(([status, serviceWorker], index) => {
+          const request = structuredClone(template);
+          request.request_id = String(index);
+          const response =
+            location === "response" ? request : request.redirects[0]!;
+          response.status = status;
+          response.response_source = {
+            service_worker: serviceWorker,
+            disk_cache: null,
+            service_worker_response_source: null,
+          };
+          return request;
+        });
+        return result;
+      };
+      const before = capture([
+        [200, false],
+        [201, null],
+      ]);
+      const changed = capture([
+        [200, true],
+        [201, false],
+      ]);
+      for (const [left, right] of [
+        [before, changed],
+        [changed, before],
+      ] as const)
+        expect(compare(left, right)).toMatchObject({
+          status: "changed",
+          changes: [{ change: "modified" }],
+        });
+      const compatible = capture([
+        [201, true],
+        [200, false],
+      ]);
+      expect(compare(before, compatible)).toMatchObject({
+        status: "unchanged",
+      });
+
+      // The wildcard can take either peer; the known sample needs the false one.
+      const flexible = capture([
+        [200, null],
+        [200, false],
+      ]);
+      const peers = capture([
+        [200, false],
+        [200, true],
+      ]);
+      expect(compare(flexible, peers)).toMatchObject({ status: "unchanged" });
+      expect(compare(peers, flexible)).toMatchObject({ status: "unchanged" });
+      // Two known samples compete for one peer despite each having a candidate.
+      const competing = capture([
+        [200, false],
+        [200, false],
+        [201, null],
+      ]);
+      const insufficient = capture([
+        [200, null],
+        [200, true],
+        [201, false],
+      ]);
+      expect(compare(competing, insufficient)).toMatchObject({
+        status: "changed",
+      });
+
+      before.completeness.dropped_events.network_requests = 1;
+      expect(compare(before, changed)).toMatchObject({ status: "changed" });
+      changed.completeness.dropped_events.network_requests = 1;
+      expect(compare(before, changed)).toMatchObject({ status: "unknown" });
+    },
+  );
+
+  it.each(["response", "redirect"] as const)(
+    "retains known %s values and counts across unknown peers",
+    (location) => {
+      for (const field of [
+        "service_worker",
+        "disk_cache",
+        "service_worker_response_source",
+      ] as const) {
+        const known =
+          field === "service_worker_response_source" ? "network" : false;
+        const other =
+          field === "service_worker_response_source" ? "cache-storage" : true;
+        const capture = (values: readonly (string | boolean | null)[]) => {
+          const result = redirectCapture("Document");
+          const template = result.network.requests[0]!;
+          result.network.requests = values.map((value, index) => {
+            const request = structuredClone(template);
+            request.request_id = `request-${String(index)}`;
+            const response =
+              location === "response" ? request : request.redirects![0]!;
+            response.response_source = {
+              service_worker: null,
+              disk_cache: null,
+              service_worker_response_source: null,
+              [field]: value,
+            };
+            return request;
+          });
+          return result;
+        };
+        for (const [left, right, changed] of [
+          [[null, known], [other, other], true],
+          [[null, known], [other, known], false],
+          [[known, known, null], [known, other, other], true],
+          [[known, known, null], [known, other, null], false],
+          [[null, known], [known, null], false],
+        ] as const) {
+          const before = capture(left);
+          const after = capture(right);
+          for (const [a, b] of [
+            [before, after],
+            [after, before],
+          ]) {
+            expect(compare(a!, b!)).toMatchObject({
+              status: changed ? "changed" : "unchanged",
+              total_changes: changed ? 1 : 0,
+            });
+          }
+          before.completeness.unavailable_sections.push("network_requests");
+          for (const [a, b] of [
+            [before, after],
+            [after, before],
+          ] as const)
+            expect(compare(a, b)).toMatchObject({
+              status: changed ? "changed" : "unknown",
+              total_changes: changed ? 1 : 0,
+            });
+          after.completeness.unavailable_sections.push("network_requests");
+          expect(compare(before, after)).toMatchObject({
+            status: "unknown",
+            total_changes: 0,
+          });
+        }
+        // Additional observations on the complete side can be missing from the partial peer.
+        const partial = capture([null, known]);
+        partial.completeness.unavailable_sections.push("network_requests");
+        const more = capture([known, known, known]);
+        for (const [a, b] of [
+          [partial, more],
+          [more, partial],
+        ] as const)
+          expect(compare(a, b)).toMatchObject({
+            status: "unknown",
+            total_changes: 0,
+          });
+      }
+    },
+  );
+});
 
 it("refuses a captured request without its redirect list", () => {
   const capture = unselectBodyShapes(passiveNetworkCapture());
@@ -82,6 +358,50 @@ describe("nullable redirect resource types", () => {
       status: "changed",
       total_changes: 1,
       changes: [{ change: "added" }],
+    });
+  });
+});
+
+describe("response sources with incomplete network metadata", () => {
+  it("retains a known source change without declaring incomplete redirects equal", () => {
+    const before = redirectCapture(null);
+    before.network.requests[0]!.response_source = {
+      service_worker: false,
+      disk_cache: false,
+      service_worker_response_source: "network",
+    };
+    const after = structuredClone(before);
+    after.network.requests[0]!.response_source!.service_worker = true;
+    expect(compare(before, after)).toMatchObject({
+      status: "changed",
+      total_changes: 1,
+    });
+    delete after.network.requests[0]!.response_source;
+    expect(compare(before, after)).toMatchObject({
+      status: "unknown",
+      total_changes: 0,
+    });
+    before.network.requests[0]!.redirects![0]!.resource_type = "Document";
+    after.network.requests[0]!.redirects![0]!.resource_type = "Document";
+    expect(compare(before, after)).toMatchObject({
+      status: "unchanged",
+      total_changes: 0,
+    });
+  });
+
+  it("does not use response sources to establish an unknown request identity", () => {
+    const before = redirectCapture("Document");
+    before.network.requests[0]!.response_source = {
+      service_worker: false,
+      disk_cache: false,
+      service_worker_response_source: "network",
+    };
+    const after = structuredClone(before);
+    before.network.requests[0]!.resource_type = null;
+    after.network.requests[0]!.response_source!.service_worker = true;
+    expect(compare(before, after)).toMatchObject({
+      status: "unknown",
+      total_changes: 0,
     });
   });
 });
@@ -152,7 +472,8 @@ describe("HTTP response and redirect facts", () => {
 
     const unknown = { status: "unknown", total_changes: 0, changes: [] };
     second.encoded_data_length = null;
-    expect(compare(before, swapped)).toMatchObject(unknown);
+    // The first sample still proves (200, 10), which neither peer can match.
+    expect(compare(before, swapped)).toMatchObject(modified);
     second.encoded_data_length = 20;
     second.status = null;
     second.mime_type = null;
@@ -748,3 +1069,83 @@ describe("passive dropped-event inventory coverage", () => {
       });
   });
 });
+
+it.each(["response", "redirect"] as const)(
+  "does not turn omitted %s samples into a response-source change",
+  (location) => {
+    for (const field of [
+      "service_worker",
+      "disk_cache",
+      "service_worker_response_source",
+    ] as const) {
+      const known =
+        field === "service_worker_response_source" ? "network" : false;
+      const other =
+        field === "service_worker_response_source" ? "cache-storage" : true;
+      const make = (values: readonly (boolean | string)[]) => {
+        const capture = redirectCapture("Document");
+        const template = capture.network.requests[0]!;
+        capture.network.requests = values.map((value, index) => {
+          const request = structuredClone(template);
+          request.request_id = `sample-${index}`;
+          (location === "response"
+            ? request
+            : request.redirects![0]!
+          ).response_source = {
+            service_worker: null,
+            disk_cache: null,
+            service_worker_response_source: null,
+            [field]: value,
+          };
+          return request;
+        });
+        return capture;
+      };
+      for (const [left, right] of [
+        [[known, other], [other]],
+
+        [
+          [known, other],
+          [other, other],
+        ],
+      ] as const) {
+        const before = make(left);
+        const after = make(right);
+        expect(compare(before, after)).toMatchObject({
+          status: "changed",
+          total_changes: 1,
+        });
+        for (const limit of ["dropped", "truncated", "unavailable"] as const)
+          for (const side of ["before", "after", "both"] as const) {
+            const a = structuredClone(before);
+            const b = structuredClone(after);
+            for (const capture of side === "both"
+              ? [a, b]
+              : [side === "before" ? a : b]) {
+              if (limit === "dropped")
+                capture.completeness.dropped_events.network_requests = 1;
+              else if (limit === "truncated")
+                capture.completeness.truncated_sections.push(
+                  "network_requests",
+                );
+              else
+                capture.completeness.unavailable_sections.push(
+                  "network_requests",
+                );
+            }
+            for (const [first, second] of [
+              [a, b],
+              [b, a],
+            ] as const) {
+              const proven =
+                side === "before" || (side === "after" && right.length > 1);
+              expect(compare(first, second)).toMatchObject({
+                status: proven ? "changed" : "unknown",
+                total_changes: proven ? 1 : 0,
+              });
+            }
+          }
+      }
+    }
+  },
+);
