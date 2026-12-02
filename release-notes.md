@@ -464,6 +464,7 @@
 * **packages:** reuse late cancellation evidence fixture ([#15720](https://github.com/morluto/rea/issues/15720)) ([449fef2](https://github.com/morluto/rea/commit/449fef2c03be551ce0e4a32f6ff5beb823f320e8))
 * **pcap:** share empty capture fixture fields ([#15707](https://github.com/morluto/rea/issues/15707)) ([c40e85a](https://github.com/morluto/rea/commit/c40e85a9cf39edf095e4572132c5a0b1b6dcd4a0))
 * **plist:** reuse binary object table fixtures ([#15584](https://github.com/morluto/rea/issues/15584)) ([823981d](https://github.com/morluto/rea/commit/823981d1c5c982c02765c23dc93c3301f513bb94))
+* **process:** share V8 heap exhaustion snapshots ([#15769](https://github.com/morluto/rea/issues/15769)) ([2e8babb](https://github.com/morluto/rea/commit/2e8babb23a3eb1445e47958e259af9916af78a67))
 * **protobuf:** share HAR record request fixtures ([#15767](https://github.com/morluto/rea/issues/15767)) ([142bc62](https://github.com/morluto/rea/commit/142bc6247126a27b2fa4b577b59bba2963ecb9e5))
 * **providers:** assert exact cancellation, cleanup and identity facts ([#15378](https://github.com/morluto/rea/issues/15378)) ([87fca13](https://github.com/morluto/rea/commit/87fca13536fb5191f21c2558c8769f16f0e47b7f))
 * **providers:** assert the specific refusal behind each bare toThrow ([#15528](https://github.com/morluto/rea/issues/15528)) ([9fabd03](https://github.com/morluto/rea/commit/9fabd0323f6b47a89d35eab41e4ddb5f56e68db4))
