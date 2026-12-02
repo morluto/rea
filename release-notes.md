@@ -395,6 +395,7 @@
 * **swift:** share Objective-C conformance reads ([#15760](https://github.com/morluto/rea/issues/15760)) ([b5bcc21](https://github.com/morluto/rea/commit/b5bcc214bdc4fb0867b4c2b7e77061eb85e51c3f))
 * **switch:** share executable root report projection ([#15867](https://github.com/morluto/rea/issues/15867)) ([4875c24](https://github.com/morluto/rea/commit/4875c24b49a5ad0e597ef12206d72ff5f21f88e8))
 * **switch:** share fixed header admission ([#15672](https://github.com/morluto/rea/issues/15672)) ([f65df94](https://github.com/morluto/rea/commit/f65df94ce8df3722402f895c4a209a3bd7d9cc9d))
+* **tar:** share gzip carrier tail accounting ([#15885](https://github.com/morluto/rea/issues/15885)) ([2601a0f](https://github.com/morluto/rea/commit/2601a0f615ff6cf9b9c14d25d1460065ec513081))
 * **text:** share unpaired surrogate checks ([#15770](https://github.com/morluto/rea/issues/15770)) ([8f8a853](https://github.com/morluto/rea/commit/8f8a8539fc066a3d7f330ea2658171b455fa303b))
 * **uefi:** share exact name matching across views ([#15714](https://github.com/morluto/rea/issues/15714)) ([edd86ce](https://github.com/morluto/rea/commit/edd86ceefb5db6bde9a6bd3e7f42fca37f0008b9))
 * **uefi:** share the NVRAM variable payload projection ([#15861](https://github.com/morluto/rea/issues/15861)) ([8aae53b](https://github.com/morluto/rea/commit/8aae53b55ce164cd1e2c6fed04d8d203937f0938))
