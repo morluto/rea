@@ -368,6 +368,7 @@
 * **rust:** share view page assembly ([#15651](https://github.com/morluto/rea/issues/15651)) ([2f304e5](https://github.com/morluto/rea/commit/2f304e5c293d86ed23fd153c3a526cfa0ba46d2b))
 * **settings:** return the unknown-operation refusal as a Result ([9841b45](https://github.com/morluto/rea/commit/9841b45512317cef10a4dff1e77768dbb88d9b14))
 * **settings:** share ASAR setting scope metadata ([#15772](https://github.com/morluto/rea/issues/15772)) ([9cd574c](https://github.com/morluto/rea/commit/9cd574c50718080cf3a1a69866667418f41cfdfa))
+* **setup:** reuse configuration cleanup failure handling ([#15856](https://github.com/morluto/rea/issues/15856)) ([552ec32](https://github.com/morluto/rea/commit/552ec327fe4faf5f730d35d5a3bea251c71927f8))
 * **setup:** reuse unresolved registration status projection ([#15742](https://github.com/morluto/rea/issues/15742)) ([cd2f4dd](https://github.com/morluto/rea/commit/cd2f4dd985b3cfb39202bf9fc736c70146ded63d))
 * **setup:** share aggregate uninstall status ([#15629](https://github.com/morluto/rea/issues/15629)) ([52c712c](https://github.com/morluto/rea/commit/52c712c26d0fc6293dc40c7ca4bff11078780886))
 * **setup:** share Git client configuration paths ([#15605](https://github.com/morluto/rea/issues/15605)) ([1fe1aa9](https://github.com/morluto/rea/commit/1fe1aa975c151b785bd0948b670ac1cd1d8ad497))
