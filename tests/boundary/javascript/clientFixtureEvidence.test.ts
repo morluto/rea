@@ -180,5 +180,7 @@ it("uses the selected contract reader for full and scoped client catalogs", () =
   expect(() =>
     scoped.assertNames(["analyze_javascript_application"]),
   ).not.toThrow();
-  expect(() => scoped.assertNames(["binary_session"])).toThrow();
+  expect(() => scoped.assertNames(["binary_session"])).toThrow(
+    "The native client must expose exactly the configured REA catalog",
+  );
 });
