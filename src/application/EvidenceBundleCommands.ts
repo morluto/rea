@@ -256,16 +256,24 @@ export const compareEvidenceBundlesCommand = async (input: {
 };
 
 export const projectEvidenceAuditReadFailure = (
-  error: AnalysisError,
-): AnalysisError => {
-  if (!(error instanceof EvidenceIntegrityError)) return error;
-  return new EvidenceIntegrityError(error.message, {
-    userMessage:
-      "Evidence bundle validation failed. Recreate or re-export the bundle, then try the audit again.",
-    issuePath: error.issuePath,
-    constraint: error.constraint,
-    remainingIssueCount: error.remainingIssueCount,
-  });
+  result: Result<EvidenceBundle, AnalysisError>,
+): Result<EvidenceBundle, AnalysisError> => {
+  if (result.ok || !(result.error instanceof EvidenceIntegrityError))
+    return result;
+  const error = result.error;
+  return err(
+    new EvidenceIntegrityError(error.message, {
+      userMessage:
+        "Evidence bundle validation failed. Recreate or re-export the bundle, then try the audit again.",
+      ...(error.issuePath === undefined ? {} : { issuePath: error.issuePath }),
+      ...(error.constraint === undefined
+        ? {}
+        : { constraint: error.constraint }),
+      ...(error.remainingIssueCount === undefined
+        ? {}
+        : { remainingIssueCount: error.remainingIssueCount }),
+    }),
+  );
 };
 
 /**
@@ -287,7 +295,7 @@ export const auditEvidenceBundleCommand = async (
         resources,
         "audit_evidence_bundle",
       );
-      if (!loaded.ok) return err(projectEvidenceAuditReadFailure(loaded.error));
+      if (!loaded.ok) return projectEvidenceAuditReadFailure(loaded);
       try {
         return ok(
           ownedJsonValueSchema.parse(auditEvidenceBundle(loaded.value)),

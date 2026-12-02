@@ -40,7 +40,7 @@ export const registerEvidenceAuditTool = (
           );
           if (!loaded.ok)
             return server.delivery.toCallToolResult(
-              projectEvidenceAuditReadFailure(loaded.error),
+              projectEvidenceAuditReadFailure(loaded),
               contract,
             );
           // The audit is a pure projection over the caller's file: no session

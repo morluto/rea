@@ -266,9 +266,24 @@ describe("evidence bundle audit leak rules", () => {
     );
     expect(secretFinding).toBeDefined();
     const valueFinding = result.findings.find((finding) =>
-      /^\/normalized_result\/<redacted-[0-9a-f]{8}>$/.test(finding.pointer),
+      /^\/normalized_result\/<key#1>$/.test(finding.pointer),
     );
     expect(valueFinding).toBeDefined();
+  });
+
+  it("uses numbered placeholders for private home-path keys", () => {
+    const homePath = "/Users/alice/private";
+    const bundle = createEvidenceBundle([
+      record({
+        [homePath]: { stdout: "Bearer abc123def456ghi789" },
+      }),
+    ]);
+    const result = auditEvidenceBundle(bundle);
+    const childFinding = result.findings.find(
+      (finding) => finding.rule_id === "credential-bearer-token",
+    );
+    expect(childFinding?.pointer).toBe("/normalized_result/<key#1>/stdout");
+    expect(JSON.stringify(result)).not.toContain(homePath);
   });
 
   it("omits hash prefixes for low-entropy matches", () => {
@@ -300,6 +315,34 @@ describe("evidence bundle audit leak rules", () => {
     const result = auditEvidenceBundle(bundle);
     expect(result.warnings).toBe(0);
     expect(result.findings).toEqual([]);
+  });
+
+  it("flags local home paths mixed with HTTP URLs", () => {
+    const bundle = createEvidenceBundle([
+      record({
+        note: "Downloaded https://example.test/file to /Users/alice/private/file",
+      }),
+    ]);
+    const result = auditEvidenceBundle(bundle);
+    expect(result.findings).toEqual([
+      expect.objectContaining({
+        rule_id: "local-path-posix-home",
+        pointer: "/normalized_result/note",
+      }),
+    ]);
+  });
+
+  it("flags POSIX and Windows home paths separately in one string", () => {
+    const bundle = createEvidenceBundle([
+      record({
+        note: "cached C:\\Users\\carol\\out.bin and /Users/alice/out.bin",
+      }),
+    ]);
+    const result = auditEvidenceBundle(bundle);
+    expect(result.findings.map((finding) => finding.rule_id).sort()).toEqual([
+      "local-path-posix-home",
+      "local-path-windows-home",
+    ]);
   });
 
   it("does not duplicate Windows path findings across formats", () => {

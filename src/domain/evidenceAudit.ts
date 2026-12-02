@@ -159,6 +159,10 @@ const HOME_PATH_PATTERNS: readonly { rule: string; pattern: RegExp }[] = [
   },
 ];
 
+const WINDOWS_HOME_PATH_PATTERN = HOME_PATH_PATTERNS.find(
+  ({ rule }) => rule === "local-path-windows-home",
+)?.pattern;
+
 /** True when a string value came from a decompiled or pseudocode surface. */
 const DECOMPILED_PREDICATES = /(?:^|\.)(?:decompile|pseudo_?code|disassembl)/i;
 
@@ -220,6 +224,7 @@ const walkValue = (
   ) => void,
   key?: string,
   parent?: unknown,
+  privateKeys: Map<string, number> = new Map(),
 ): void => {
   if (typeof value === "string") {
     visit(value, pointer, key, parent);
@@ -233,9 +238,16 @@ const walkValue = (
   }
   if (typeof value === "object" && value !== null) {
     for (const [entryKey, member] of Object.entries(value)) {
-      const token = pointerToken(entryKey);
-      if (token.startsWith("<redacted-")) visit(entryKey, pointer, undefined);
-      walkValue(member, `${pointer}/${token}`, visit, entryKey, value);
+      const token = pointerToken(entryKey, privateKeys);
+      if (token.startsWith("<key#")) visit(entryKey, pointer, undefined);
+      walkValue(
+        member,
+        `${pointer}/${token}`,
+        visit,
+        entryKey,
+        value,
+        privateKeys,
+      );
     }
   }
 };
@@ -254,23 +266,27 @@ const isLocalPathShaped = (value: string): boolean =>
 
 /**
  * Encode one pointer token, replacing credential-shaped or local-path-shaped
- * keys with a hash. A secret used as a JSON key never reaches the report
- * through the pointer, and neither does a home path such as `/Users/alice/x`:
- * the report is meant to be safe to paste into a public issue.
+ * keys with a numbered placeholder. A secret used as a JSON key never reaches
+ * the report through the pointer, and neither does a home path such as
+ * `/Users/alice/x`; a digest would let readers confirm candidate guesses.
  */
-const pointerToken = (key: string): string =>
-  isCredentialShaped(key) || isLocalPathShaped(key)
-    ? `<redacted-${hashPrefix(key)}>`
-    : escapePointer(key);
+const pointerToken = (
+  key: string,
+  privateKeys: Map<string, number>,
+): string => {
+  if (!isCredentialShaped(key) && !isLocalPathShaped(key))
+    return escapePointer(key);
+  const occurrence = (privateKeys.get(key) ?? 0) + 1;
+  privateKeys.set(key, occurrence);
+  return `<key#${String(occurrence)}>`;
+};
 
 const escapePointer = (token: string): string =>
   token.replaceAll("~", "~0").replaceAll("/", "~1");
 
 /**
- * Apply the home-path rules after classifying the string: an http(s) URL is
- * a web route, not a filesystem path, so its `/Users/...` path segment is not
- * a local home directory. Windows-style backslash runs still match the
- * Windows rule only, preventing duplicate cross-format findings.
+ * Apply home-path rules to candidate spans. An http(s) URL is a web route, not
+ * a filesystem path, and a Windows home path is not also a POSIX path.
  */
 const applyHomePathRules = (
   text: string,
@@ -282,17 +298,43 @@ const applyHomePathRules = (
     matched: string,
   ) => void,
 ): void => {
-  if (/https?:\/\//i.test(text)) return; // web route, not a filesystem path
-  const windowsPath = /[A-Za-z]:\\/.test(text);
+  const urlSpans = matchSpans(text, /\bhttps?:\/\/[^\s"'<>`]+/gi);
+  const windowsSpans =
+    WINDOWS_HOME_PATH_PATTERN === undefined
+      ? []
+      : matchSpans(text, WINDOWS_HOME_PATH_PATTERN);
   for (const { rule, pattern } of HOME_PATH_PATTERNS) {
-    // A drive-letter string is a Windows path: report it once under the
-    // Windows rule instead of also matching its backslashes as POSIX.
-    if (windowsPath !== (rule === "local-path-windows-home")) continue;
-    for (const matched of text.match(pattern) ?? []) {
-      pushMatch("warning", rule, pointer, matched);
+    for (const span of matchSpans(text, pattern)) {
+      if (
+        spansOverlap(span, urlSpans) ||
+        (rule === "local-path-posix-home" && spansOverlap(span, windowsSpans))
+      )
+        continue;
+      pushMatch("warning", rule, pointer, text.slice(span.start, span.end));
     }
   }
 };
+
+interface TextSpan {
+  readonly start: number;
+  readonly end: number;
+}
+
+const matchSpans = (text: string, pattern: RegExp): readonly TextSpan[] => {
+  pattern.lastIndex = 0;
+  const spans = [...text.matchAll(pattern)].map((match) => ({
+    start: match.index ?? 0,
+    end: (match.index ?? 0) + match[0].length,
+  }));
+  pattern.lastIndex = 0;
+  return spans;
+};
+
+const spansOverlap = (
+  span: TextSpan,
+  otherSpans: readonly TextSpan[],
+): boolean =>
+  otherSpans.some((other) => span.start < other.end && other.start < span.end);
 
 /** Audit one Evidence record and return unsorted finding candidates. */
 const auditRecord = (record: Evidence): readonly FindingCandidate[] => {
@@ -411,7 +453,11 @@ const auditRecord = (record: Evidence): readonly FindingCandidate[] => {
   // persisted free-form fields; they can embed host paths or credentials
   // exactly like the limitations above them.
   if (record.relationship_coverage !== null) {
-    walkValue(record.relationship_coverage, "/relationship_coverage", visitMetadataText);
+    walkValue(
+      record.relationship_coverage,
+      "/relationship_coverage",
+      visitMetadataText,
+    );
   }
   if (record.analysis_profile !== null) {
     walkValue(record.analysis_profile, "/analysis_profile", visitMetadataText);

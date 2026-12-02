@@ -39,7 +39,7 @@ it("does not print credential-shaped bundle keys from failed audits", async () =
 
     const result = await auditEvidenceBundleCommand(path);
 
-    expect(result.ok).toBe(false);
+    if (result.ok) throw new Error("Expected the audit command to fail");
     const projection = projectAnalysisError(result.error);
     expect(JSON.stringify(projection)).not.toContain(secretKey);
   } finally {
@@ -54,6 +54,7 @@ it("attributes audit read cancellation to the audit operation", async () => {
   );
 
   expect(result.ok).toBe(false);
+  if (result.ok) throw new Error("Expected the audit command to fail");
   expect(result.error.message).toContain("audit_evidence_bundle");
   expect(result.error.message).not.toContain("import_evidence_bundle");
 });
