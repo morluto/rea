@@ -2,7 +2,7 @@ import { z } from "zod";
 
 import { canonicalJson } from "../comparisonSemantics.js";
 import { digestCanonicalValue } from "../canonicalDigest.js";
-import { uniqueSorted } from "../canonicalOrdering.js";
+import { firstNonIncreasingIndex, uniqueSorted } from "../canonicalOrdering.js";
 import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
 import { canonicalJsonDigestSteps } from "../canonicalJsonDigestSteps.js";
 import {
@@ -23,21 +23,19 @@ import {
   applicationGraphEvidenceSchema,
   isCompatibleApplicationGraphEvidenceLocation,
   isValidApplicationGraphEvidenceContext,
+  qualifyJavaScriptLoaderEvidence,
 } from "./javascriptApplicationEvidenceSchemas.js";
 import {
   JAVASCRIPT_SEMANTIC_RELATION_FAMILIES,
   JAVASCRIPT_SEMANTIC_RELATION_FAMILY,
   javaScriptSemanticFingerprintInputSchema,
-  javaScriptSemanticFingerprintSchema,
   javaScriptSemanticEvidenceContextSchema,
   javaScriptSemanticGraphInputSchema,
   javaScriptSemanticGraphRecordSchema,
   javaScriptSemanticNodeInputSchema,
   javaScriptSemanticNodeSchema,
   javaScriptSemanticRelationInputSchema,
-  javaScriptSemanticRelationSchema,
   javaScriptSemanticUnknownInputSchema,
-  javaScriptSemanticUnknownSchema,
   type JavaScriptSemanticGraphInput,
   type JavaScriptSemanticGraphNode,
   type JavaScriptSemanticGraphRelation,
@@ -134,12 +132,23 @@ export class JavaScriptSemanticEvidenceContextRegistry {
   // distinct context once instead of on every fact.
   readonly #idsByCanonicalContext = new Map<string, string>();
   readonly #frozenEntries: FrozenInternedEvidenceEntry[] = [];
+  sourceLoaderCondition:
+    | {
+        readonly path: string;
+        readonly sha256: string;
+        readonly limitation: string;
+      }
+    | undefined;
 
   /** Fast-path interning when shared context objects match an already-validated frozen entry. */
   [tryInternValidatedInputSymbol](
     rawEvidence: unknown,
   ): JavaScriptSemanticEvidenceReference | undefined {
-    if (!hasExactEvidenceKeys(rawEvidence)) return undefined;
+    if (
+      this.sourceLoaderCondition !== undefined ||
+      !hasExactEvidenceKeys(rawEvidence)
+    )
+      return undefined;
     const match = this.#frozenEntries.find(
       (entry) =>
         entry.authority === rawEvidence.authority &&
@@ -180,7 +189,22 @@ export class JavaScriptSemanticEvidenceContextRegistry {
   ): JavaScriptSemanticEvidenceReference {
     const fast = this[tryInternValidatedInputSymbol](originalInput ?? evidence);
     if (fast !== undefined) return fast;
-    const normalized = normalizeEvidence(evidence);
+    const condition = this.sourceLoaderCondition;
+    const locationValue = evidence.location.available
+      ? evidence.location.value
+      : undefined;
+    const normalized = normalizeEvidence(
+      condition !== undefined &&
+        evidence.artifact.available &&
+        evidence.artifact.sha256 === condition.sha256 &&
+        (locationValue?.kind === "source-range"
+          ? locationValue.source
+          : locationValue?.kind === "artifact-path"
+            ? locationValue.path
+            : undefined) === condition.path
+        ? qualifyJavaScriptLoaderEvidence(evidence, condition.limitation)
+        : evidence,
+    );
     const { location, ...context } = normalized;
     const canonicalContext = canonicalJson(
       context,
@@ -202,7 +226,8 @@ export class JavaScriptSemanticEvidenceContextRegistry {
       this.#contexts.set(contextId, sealSemanticEvidenceContext(parsedContext));
       this.#idsByCanonicalContext.set(canonicalContext, contextId);
     }
-    const candidate = originalInput ?? evidence;
+    const candidate =
+      condition === undefined ? (originalInput ?? evidence) : normalized;
     if (
       this.#frozenEntries.length < 16 &&
       hasReusableFrozenContext(candidate) &&
@@ -656,6 +681,40 @@ export const createOwnedJavaScriptSemanticGraphUnknown = (
 ): JavaScriptSemanticGraphUnknown =>
   sealSemanticUnknown(buildSemanticGraphUnknown(input, evidenceContexts));
 
+const fingerprintComponentsDigest = (
+  components: JavaScriptSemanticFingerprint["components"],
+): string => digestCanonicalValue(components, "JavaScript semantic graph");
+
+const semanticFingerprintId = (
+  fingerprint: Pick<
+    JavaScriptSemanticFingerprint,
+    "function_node_id" | "algorithm"
+  >,
+  componentDigest: string,
+): string =>
+  `jsrg_fingerprint_${digestCanonicalValue(
+    {
+      function_node_id: fingerprint.function_node_id,
+      algorithm: fingerprint.algorithm,
+      fingerprint_sha256: componentDigest,
+    },
+    "JavaScript semantic graph",
+  )}`;
+
+const commitSemanticFingerprint = (
+  semantic: Omit<
+    JavaScriptSemanticFingerprint,
+    "fingerprint_sha256" | "fingerprint_id"
+  >,
+): JavaScriptSemanticFingerprint => {
+  const componentDigest = fingerprintComponentsDigest(semantic.components);
+  return {
+    ...semantic,
+    fingerprint_sha256: componentDigest,
+    fingerprint_id: semanticFingerprintId(semantic, componentDigest),
+  };
+};
+
 const buildSemanticFingerprint = (
   input: unknown,
   evidenceContexts: JavaScriptSemanticEvidenceContextRegistry,
@@ -683,22 +742,7 @@ const buildSemanticFingerprint = (
               : uniqueSorted(parsedRest.data.limitations),
           evidence: fastEvidence,
         };
-        const fingerprintSha256 = digestCanonicalValue(
-          semantic.components,
-          "JavaScript semantic graph",
-        );
-        return {
-          ...semantic,
-          fingerprint_sha256: fingerprintSha256,
-          fingerprint_id: `jsrg_fingerprint_${digestCanonicalValue(
-            {
-              function_node_id: semantic.function_node_id,
-              algorithm: semantic.algorithm,
-              fingerprint_sha256: fingerprintSha256,
-            },
-            "JavaScript semantic graph",
-          )}`,
-        };
+        return commitSemanticFingerprint(semantic);
       }
     }
   }
@@ -718,22 +762,7 @@ const buildSemanticFingerprint = (
       rawEvidence,
     ),
   };
-  const fingerprintSha256 = digestCanonicalValue(
-    semantic.components,
-    "JavaScript semantic graph",
-  );
-  return {
-    ...semantic,
-    fingerprint_sha256: fingerprintSha256,
-    fingerprint_id: `jsrg_fingerprint_${digestCanonicalValue(
-      {
-        function_node_id: semantic.function_node_id,
-        algorithm: semantic.algorithm,
-        fingerprint_sha256: fingerprintSha256,
-      },
-      "JavaScript semantic graph",
-    )}`,
-  };
+  return commitSemanticFingerprint(semantic);
 };
 
 /** Normalize one function fingerprint and derive its component commitment. */
@@ -768,18 +797,13 @@ const sortedUniqueIssue = (
   label: string,
   context: GraphIssueReporter,
 ): void => {
-  for (let index = 1; index < values.length; index += 1) {
-    if (
-      compareUnicodeCodePoints(values[index - 1] ?? "", values[index] ?? "") < 0
-    )
-      continue;
+  const index = firstNonIncreasingIndex(values);
+  if (index !== undefined)
     context.addIssue({
       code: "custom",
       path: [...path, index],
       message: `${label} must be sorted and unique`,
     });
-    return;
-  }
 };
 
 function* checkCoverageSteps(
@@ -1195,27 +1219,17 @@ function* checkFingerprintsSteps(
     if (!validatedSemanticFingerprints.has(fingerprint)) {
       if (
         fingerprint.fingerprint_sha256 !==
-        digestCanonicalValue(
-          fingerprint.components,
-          "JavaScript semantic graph",
-        )
+        fingerprintComponentsDigest(fingerprint.components)
       )
         context.addIssue({
           code: "custom",
           path: ["fingerprints", index, "fingerprint_sha256"],
           message: "Fingerprint component commitment is stale",
         });
-      const expectedIdentifier =
-        "jsrg_fingerprint_" +
-        digestCanonicalValue(
-          {
-            function_node_id: fingerprint.function_node_id,
-            algorithm: fingerprint.algorithm,
-            fingerprint_sha256: fingerprint.fingerprint_sha256,
-          },
-          "JavaScript semantic graph",
-        );
-      if (fingerprint.fingerprint_id !== expectedIdentifier)
+      if (
+        fingerprint.fingerprint_id !==
+        semanticFingerprintId(fingerprint, fingerprint.fingerprint_sha256)
+      )
         context.addIssue({
           code: "custom",
           path: ["fingerprints", index, "fingerprint_id"],
@@ -1351,71 +1365,15 @@ const normalizeGraphInput = (
   limitations: uniqueSorted(parsed.limitations),
 });
 
-const parseElementsSync = <Element extends z.ZodType>(
-  element: Element,
-  values: readonly unknown[],
-  path: readonly PropertyKey[],
-  issues: z.core.$ZodIssue[],
-  isPrevalidated?: (value: unknown) => value is z.output<Element>,
-): z.output<Element>[] => {
-  const steps = parseElementSteps(
-    element,
-    values,
-    path,
-    issues,
-    isPrevalidated,
-  );
-  let step = steps.next();
-  while (!step.done) step = steps.next();
-  return step.value;
-};
-
 /** Normalize a complete companion graph and derive its graph ID. */
 export const createJavaScriptSemanticGraph = (
   input: unknown,
 ): JavaScriptSemanticGraph => {
   const container = semanticGraphContainerSchema.parse(input);
-  const parseIssues: z.core.$ZodIssue[] = [];
-  const parsed: JavaScriptSemanticGraphInput = {
-    ...container,
-    evidence_contexts: parseElementsSync(
-      semanticGraphShape.evidence_contexts.element,
-      container.evidence_contexts,
-      ["evidence_contexts"],
-      parseIssues,
-      isValidatedSemanticEvidenceContext,
-    ),
-    nodes: parseElementsSync(
-      semanticGraphShape.nodes.element,
-      container.nodes,
-      ["nodes"],
-      parseIssues,
-      isValidatedSemanticNode,
-    ),
-    relations: parseElementsSync(
-      semanticGraphShape.relations.element,
-      container.relations,
-      ["relations"],
-      parseIssues,
-      isValidatedSemanticRelation,
-    ),
-    fingerprints: parseElementsSync(
-      semanticGraphShape.fingerprints.element,
-      container.fingerprints,
-      ["fingerprints"],
-      parseIssues,
-      isValidatedSemanticFingerprint,
-    ),
-    unknowns: parseElementsSync(
-      semanticGraphShape.unknowns.element,
-      container.unknowns,
-      ["unknowns"],
-      parseIssues,
-      isValidatedSemanticUnknown,
-    ),
-  };
-  if (parseIssues.length > 0) throw new z.ZodError(parseIssues);
-  const semantic = normalizeGraphInput(parsed);
+  const steps = parseSemanticGraphInputSteps(container);
+  let step = steps.next();
+  while (!step.done) step = steps.next();
+  const semantic = step.value;
   // The input schema or factory sealing already validated every field. Validate
   // normalized relationships in place, then derive the only added field. The
   // public schema still verifies arbitrary records and their commitments.
@@ -1458,6 +1416,13 @@ export const sealTransferredJavaScriptSemanticGraphSteps = (
 function* parseAndSealSemanticGraphSteps(
   container: z.output<typeof semanticGraphContainerSchema>,
 ): Generator<void, JavaScriptSemanticGraph> {
+  const semantic = yield* parseSemanticGraphInputSteps(container);
+  return yield* validateAndSealSemanticGraphSteps(semantic);
+}
+
+function* parseSemanticGraphInputSteps(
+  container: z.output<typeof semanticGraphContainerSchema>,
+): Generator<void, JavaScriptSemanticGraphInput> {
   const issues: z.core.$ZodIssue[] = [];
   const parsed: JavaScriptSemanticGraphInput = {
     ...container,
@@ -1498,7 +1463,7 @@ function* parseAndSealSemanticGraphSteps(
     ),
   };
   if (issues.length > 0) throw new z.ZodError(issues);
-  return yield* validateAndSealSemanticGraphSteps(normalizeGraphInput(parsed));
+  return normalizeGraphInput(parsed);
 }
 
 function* validateAndSealSemanticGraphSteps(

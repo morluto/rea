@@ -133,6 +133,64 @@ for (const fixture of restArrayPropertyCases)
     },
   );
 
+cliTest(
+  "pairs renderer invokes with wrapper registrations on exact template channels through the public CLI",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory(
+      "rea-electron-template-channel-",
+    );
+    await writeFixtureFiles(root, {
+      "main.cjs": `const { ipcMain } = require("electron");
+        function register(channel, handler) { ipcMain.handle(channel, handler); }
+        register("app:quoted", () => 1);
+        register(\`app:template\`, () => 2);`,
+      "preload.cjs": `const { contextBridge, ipcRenderer } = require("electron");
+        contextBridge.exposeInMainWorld(\`desktop\`, {
+          quoted: () => ipcRenderer.invoke("app:quoted"),
+          template: () => ipcRenderer.invoke("app:template"),
+        });`,
+    });
+    const application = await analyzeJavaScriptDirectory("CLI", cli, root);
+    const observations = application.graph.nodes.flatMap(
+      (node) => node.observations,
+    );
+    expect(
+      application.graph.nodes
+        .filter((node) => node.kind === "ipc-channel")
+        .flatMap((node) => node.observations)
+        .filter(({ properties }) => properties.side === "main")
+        .map(
+          ({ properties, evidence }) =>
+            `${String(properties.channel)} ${evidence.state}`,
+        )
+        .sort(),
+    ).toEqual([
+      "app:quoted inferred",
+      "app:template inferred",
+      "null observed",
+    ]);
+    expect(
+      observations
+        .filter(({ properties }) => properties.step_kind === "terminal")
+        .map(
+          ({ properties }) =>
+            `${String(properties.entry)} -> ${String(properties.channel)}`,
+        )
+        .sort(),
+    ).toEqual([
+      "desktop.quoted -> app:quoted",
+      "desktop.template -> app:template",
+    ]);
+    // Every invocation of the wrapper supplies an exact channel, so neither
+    // renderer invoke competes with the wrapper's own unresolved site.
+    expect(application.summary.ipc).toMatchObject({
+      paired_renderer_transmissions: 2,
+      ambiguous_renderer_transmissions: 0,
+      unpaired_literal_renderer_transmissions: 0,
+    });
+  },
+);
+
 const analyze = async (cli: TestCli, extra = "") => {
   const root = await createTestTempDirectory("rea-electron-wrapped-paths-");
   await writeFixtureFiles(root, {
@@ -606,6 +664,45 @@ cliTest(
 );
 
 for (const surface of ["CLI", "stdio MCP"] as const) {
+  cliTest(
+    `does not invent deleted bridge members through ${surface}`,
+    async ({ cli }) => {
+      const root = await createTestTempDirectory(
+        "rea-electron-member-presence-",
+      );
+      await writeFixtureFiles(root, {
+        "preload.cjs": `const { contextBridge, ipcRenderer } = require("electron");
+          function expose(key, api) {
+            delete api.missing;
+            contextBridge.exposeInMainWorld(key, api);
+          }
+          expose("api", { keep() { ipcRenderer.send("keep"); } });`,
+      });
+      const application = await analyzeJavaScriptDirectory(surface, cli, root, {
+        mcpCall: surface === "stdio MCP" ? (await sharedMcp()).call : undefined,
+      });
+      const bridge = application.graph.nodes
+        .filter((node) => node.kind === "context-bridge-api")
+        .flatMap((node) => node.observations)
+        .find(
+          ({ properties }) =>
+            properties.api_key === "api" &&
+            properties.resolution_basis === "wrapper-substitution",
+        );
+      expect(bridge?.properties).toMatchObject({
+        members: ["keep"],
+        unknown_members: 0,
+      });
+      expect(application.summary.exposed_api_members).toBe(1);
+      const entries = application.graph.nodes
+        .flatMap((node) => node.observations)
+        .filter(({ properties }) => properties.step_kind === "exposure")
+        .map(({ properties }) => properties.entry);
+      expect(entries).toContain("api.keep");
+      expect(entries).not.toContain("api.missing");
+    },
+  );
+
   cliTest(
     `retains explicit nested contextBridge members after an unknown spread through ${surface}`,
     async ({ cli }) => {

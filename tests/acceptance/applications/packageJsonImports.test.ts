@@ -1,6 +1,6 @@
-import { mkdir, writeFile } from "node:fs/promises";
+import { writeFixtureFiles } from "../../support/workspace/writeFixtureFiles.js";
 import { createRequire } from "node:module";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 
 import { expect } from "vitest";
 import { z } from "zod";
@@ -30,13 +30,7 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
       "non-object/package.json": "[]",
       "unavailable/package.json": Buffer.from([0xff]),
     };
-    await Promise.all(
-      Object.entries(files).map(async ([path, content]) => {
-        const absolute = join(root, path);
-        await mkdir(dirname(absolute), { recursive: true });
-        await writeFile(absolute, content);
-      }),
-    );
+    await writeFixtureFiles(root, files);
     const nativeRequire = createRequire(join(root, "main.cjs"));
     expect(nativeRequire("./package.json").version).toBe("1.0.0");
     expect(nativeRequire("./non-object/package.json")).toEqual([]);

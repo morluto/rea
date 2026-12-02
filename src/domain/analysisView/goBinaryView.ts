@@ -1,3 +1,4 @@
+import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
 import {
   goBinarySchema,
@@ -8,7 +9,7 @@ import {
   goStringLiteralsSchema,
   type GoBinary,
 } from "../go/goBinary.js";
-import { err, ok } from "../result.js";
+import { ok } from "../result.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import { requireMetadataReportSubject } from "./metadataReportSubject.js";
 import {
@@ -17,14 +18,15 @@ import {
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
 import {
+  boundedViewLimitations,
   boundedViewMessages,
   completeWithinViewCoverage,
-  pageViewCoverage,
+  selectedViewPage,
   unavailableViewCoverage,
 } from "./analysisViewCoverage.js";
-import { analysisViewInputError } from "./analysisViewErrors.js";
+import { invalidAnalysisView } from "./analysisViewErrors.js";
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
-import { selectViewRows } from "./selectViewRows.js";
+import { filterSet, selectViewRows } from "./selectViewRows.js";
 
 const indexSchema = z.number().int().nonnegative();
 const count = z.number().int().nonnegative();
@@ -181,15 +183,8 @@ export const projectGoBinaryView = (
     SummaryAnalysisView | z.output<typeof goBinaryViewRequestSchema>
   >(admitted, "summary", "go");
   if (view === undefined)
-    return err(
-      analysisViewInputError([
-        {
-          path: ["view"],
-          reason: "invalid_value",
-          message:
-            "Go build Evidence supports summary, go and cyclonedx views.",
-        },
-      ]),
+    return invalidAnalysisView(
+      "Go build Evidence supports summary, go and cyclonedx views.",
     );
   const parsed = parseReport(parent);
   if (!parsed.ok) return parsed;
@@ -204,9 +199,7 @@ export const projectGoBinaryView = (
   const unknowns = goBinaryUnknowns(report);
   const stringLiterals = report.string_literals;
   const shared = {
-    parent_evidence_id: parent.evidenceId,
-    parent_operation: "inspect_go_binary" as const,
-    parent_digest: parent.evidenceId.slice(3),
+    ...viewParentIdentity(parent, "inspect_go_binary"),
     artifact: { path: report.artifact.path, sha256: report.artifact.sha256 },
     source_coverage: {
       build_info_available: info !== null,
@@ -219,11 +212,7 @@ export const projectGoBinaryView = (
             ? ("truncated" as const)
             : ("complete" as const),
     },
-    limitations: boundedViewMessages(
-      [...parent.limitations, ...report.limitations],
-      parent.evidenceId,
-      "limitations",
-    ),
+    limitations: boundedViewLimitations(parent, report.limitations),
     unknowns: boundedViewMessages(
       unknowns.values,
       parent.evidenceId,
@@ -283,54 +272,63 @@ export const projectGoBinaryView = (
       coverage: completeWithinViewCoverage(1),
     });
   }
-  const indices =
-    view.indices === undefined ? undefined : new Set(view.indices);
-  const fields =
-    view.fields === undefined ? undefined : new Set<string>(view.fields);
-  if (view.collection === "string_literals") {
-    if (stringLiterals === undefined)
-      return err(
-        analysisViewInputError([
-          {
-            path: ["view", "collection"],
-            reason: "invalid_value",
-            message:
-              "Parent Go Evidence did not collect string_literals; re-run inspect_go_binary with include_string_literals: true.",
-          },
-        ]),
-      );
-    const values = view.values === undefined ? undefined : new Set(view.values);
-    const needle = view.contains;
-    const selected = selectViewRows(
-      stringLiterals.items,
-      view,
-      (row, index) =>
-        (indices?.has(index) ?? true) &&
-        (values?.has(row.value) ?? true) &&
-        (needle === undefined || row.value.includes(needle)),
-      (row, index) => ({
-        index,
-        ...((fields?.has("value") ?? true) && { value: row.value }),
-        ...((fields?.has("location") ?? true) && { location: row.location }),
-        ...((fields?.has("first_header_offset") ?? true) && {
-          first_header_offset: row.first_header_offset,
-        }),
-        ...((fields?.has("reference_count") ?? true) && {
-          reference_count: row.reference_count,
-        }),
-      }),
-    );
+  const indices = filterSet(view.indices);
+  const fields = filterSet<string>(view.fields);
+  const projectPage = <
+    Request extends z.output<typeof goBinaryViewRequestSchema>,
+    Source,
+    Row,
+  >(
+    request: Request,
+    rows: readonly Source[],
+    matches: ((row: Source, index: number) => boolean) | undefined,
+    project: (row: Source, index: number) => Row,
+  ) => {
+    const selected = selectViewRows(rows, request, matches, project, indices);
+    const { items, coverage } = selectedViewPage(request.offset, selected);
+    const collection: Request["collection"] = request.collection;
     return ok({
       kind: "go" as const,
-      view,
+      view: request,
       ...shared,
-      page: { collection: "string_literals" as const, rows: selected.rows },
-      coverage: pageViewCoverage(
-        view.offset,
-        selected.rows.length,
-        selected.total,
-      ),
+      page: { collection, rows: items },
+      coverage,
     });
+  };
+  if (view.collection === "string_literals") {
+    if (stringLiterals === undefined)
+      return invalidAnalysisView(
+        "Parent Go Evidence did not collect string_literals; re-run inspect_go_binary with include_string_literals: true.",
+        "collection",
+      );
+    const values = filterSet(view.values);
+    const needle = view.contains;
+    const matchLiteral =
+      values === undefined && needle === undefined
+        ? undefined
+        : (row: (typeof stringLiterals.items)[number]) =>
+            (values?.has(row.value) ?? true) &&
+            (needle === undefined || row.value.includes(needle));
+    const projectLiteral = (
+      row: (typeof stringLiterals.items)[number],
+      index: number,
+    ) => ({
+      index,
+      ...((fields?.has("value") ?? true) && { value: row.value }),
+      ...((fields?.has("location") ?? true) && { location: row.location }),
+      ...((fields?.has("first_header_offset") ?? true) && {
+        first_header_offset: row.first_header_offset,
+      }),
+      ...((fields?.has("reference_count") ?? true) && {
+        reference_count: row.reference_count,
+      }),
+    });
+    return projectPage(
+      view,
+      stringLiterals.items,
+      matchLiteral,
+      projectLiteral,
+    );
   }
   if (info === null)
     return ok({
@@ -341,55 +339,38 @@ export const projectGoBinaryView = (
       coverage: unavailableViewCoverage(),
     });
   if (view.collection === "dependencies") {
-    const paths = view.paths === undefined ? undefined : new Set(view.paths);
-    const selected = selectViewRows(
-      info.module.dependencies,
-      view,
-      (row, index) =>
-        (indices?.has(index) ?? true) && (paths?.has(row.path) ?? true),
-      (row, index) => ({
-        index,
-        ...((fields?.has("path") ?? true) && { path: row.path }),
-        ...((fields?.has("version") ?? true) && { version: row.version }),
-        ...((fields?.has("sum") ?? true) && { sum: row.sum }),
-        ...((fields?.has("replacement") ?? true) && {
-          replacement: row.replacement,
-        }),
-      }),
-    );
-    return ok({
-      kind: "go" as const,
-      view,
-      ...shared,
-      page: { collection: "dependencies" as const, rows: selected.rows },
-      coverage: pageViewCoverage(
-        view.offset,
-        selected.rows.length,
-        selected.total,
-      ),
-    });
-  }
-  const keys = view.keys === undefined ? undefined : new Set(view.keys);
-  const selected = selectViewRows(
-    info.module.settings,
-    view,
-    (row, index) =>
-      (indices?.has(index) ?? true) && (keys?.has(row.key) ?? true),
-    (row, index) => ({
+    const paths = filterSet(view.paths);
+    const matchDep =
+      paths === undefined
+        ? undefined
+        : (row: (typeof info.module.dependencies)[number]) =>
+            paths.has(row.path);
+    const projectDep = (
+      row: (typeof info.module.dependencies)[number],
+      index: number,
+    ) => ({
       index,
-      ...((fields?.has("key") ?? true) && { key: row.key }),
-      ...((fields?.has("value") ?? true) && { value: row.value }),
-    }),
-  );
-  return ok({
-    kind: "go" as const,
-    view,
-    ...shared,
-    page: { collection: "settings" as const, rows: selected.rows },
-    coverage: pageViewCoverage(
-      view.offset,
-      selected.rows.length,
-      selected.total,
-    ),
+      ...((fields?.has("path") ?? true) && { path: row.path }),
+      ...((fields?.has("version") ?? true) && { version: row.version }),
+      ...((fields?.has("sum") ?? true) && { sum: row.sum }),
+      ...((fields?.has("replacement") ?? true) && {
+        replacement: row.replacement,
+      }),
+    });
+    return projectPage(view, info.module.dependencies, matchDep, projectDep);
+  }
+  const keys = filterSet(view.keys);
+  const matchSetting =
+    keys === undefined
+      ? undefined
+      : (row: (typeof info.module.settings)[number]) => keys.has(row.key);
+  const projectSetting = (
+    row: (typeof info.module.settings)[number],
+    index: number,
+  ) => ({
+    index,
+    ...((fields?.has("key") ?? true) && { key: row.key }),
+    ...((fields?.has("value") ?? true) && { value: row.value }),
   });
+  return projectPage(view, info.module.settings, matchSetting, projectSetting);
 };

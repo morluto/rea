@@ -6,9 +6,12 @@ import {
   ArtifactFileCleanupFailure,
 } from "../resources/index.js";
 import {
+  DPKG_PROVIDES_FORMAT,
   PACKAGE_FILE_FIELDS,
   packageFileMismatch,
+  parseDependencyProviders,
   parseDpkgDebFields,
+  type PackageFileFields,
 } from "../domain/desktop/debianPackageFile.js";
 import type { DesktopPackage } from "../domain/desktop/desktopCapture.js";
 import { RegularFileCleanupFailure } from "../filesystem/OwnedRegularFile.js";
@@ -26,13 +29,48 @@ import {
   hostFileKind,
   isRefusedRead,
 } from "./HostFileRead.js";
-import type { QueryRunner } from "./HostQuery.js";
+import { queryUtf8Text, type QueryRunner } from "./HostQuery.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 
 type PackageFileFacts = Pick<
   DesktopPackage,
   "package_file" | "package_file_reason"
 >;
+
+/** The installed packages that provide the file's dependencies the host has no package of, as dpkg-query lists them, or why they are unknown. */
+const dependencyProviders = async (
+  fields: PackageFileFields,
+  runQuery: QueryRunner,
+  signal: AbortSignal | undefined,
+): Promise<
+  Pick<
+    NonNullable<DesktopPackage["package_file"]>,
+    "dependency_providers" | "dependency_providers_reason"
+  >
+> => {
+  const unknown = (why: string) => ({
+    dependency_providers_reason: `${why}, so a dependency the host had no package of is installed by its own name, which apt refuses when it is virtual`,
+  });
+  if (fields.depends.length === 0 && fields.pre_depends.length === 0)
+    return { dependency_providers: {} };
+  const outcome = await queryUtf8Text(
+    runQuery,
+    "dpkg-query",
+    ["-W", `-f=${DPKG_PROVIDES_FORMAT}`],
+    signal,
+  );
+  if (outcome.kind === "missing") return unknown("dpkg-query is not installed");
+  if (outcome.kind === "undecodable")
+    return unknown(
+      "dpkg-query returned invalid UTF-8 for the installed packages",
+    );
+  if (outcome.kind !== "read")
+    return unknown("dpkg-query could not list the installed packages");
+  const providers = parseDependencyProviders(outcome.text, fields);
+  return providers === undefined
+    ? unknown("dpkg-query listed installed packages REA could not read")
+    : { dependency_providers: providers };
+};
 
 /**
  * The file's SHA-256, size and identity, streamed through one admitted
@@ -103,18 +141,23 @@ export const inspectPackageFile = async (
   // dpkg-deb and the hash read the file apart; its identity must hold across both.
   const before = await stat(path).catch(() => undefined);
   if (before === undefined) return refused(`${path} could not be read`);
-  const outcome = await runQuery(
+  const outcome = await queryUtf8Text(
+    runQuery,
     "dpkg-deb",
     ["--field", path, ...PACKAGE_FILE_FIELDS],
     signal,
   );
-  if (outcome === "missing")
+  if (outcome.kind === "missing")
     return refused(
       `dpkg-deb is not installed, so the control fields of ${path} were not read`,
     );
-  if (outcome === "failed" || outcome.exitCode !== 0)
+  if (outcome.kind === "undecodable")
+    return refused(
+      `dpkg-deb returned invalid UTF-8 in the control fields of ${path}`,
+    );
+  if (outcome.kind !== "read")
     return refused(`dpkg-deb could not read ${path} as a Debian package`);
-  const fields = parseDpkgDebFields(outcome.stdout);
+  const fields = parseDpkgDebFields(outcome.text);
   if (fields === undefined)
     return refused(
       `dpkg-deb did not report the Package, Version and Architecture of ${path}`,
@@ -133,6 +176,7 @@ export const inspectPackageFile = async (
       sha256: hashed.sha256,
       size: hashed.bytes,
       ...fields,
+      ...(await dependencyProviders(fields, runQuery, signal)),
     },
   };
 };

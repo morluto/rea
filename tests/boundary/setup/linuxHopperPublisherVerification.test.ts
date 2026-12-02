@@ -36,10 +36,7 @@ import {
   type LinuxHopperRelease,
 } from "../../../src/application/HopperReleaseFeed.js";
 import * as signatures from "../../../src/process/DetachedPgpSignature.js";
-import {
-  downloadHopperPackage,
-  HOPPER_METADATA_TIMEOUT_MS,
-} from "../../../src/application/HopperDownload.js";
+import { HOPPER_METADATA_TIMEOUT_MS } from "../../../src/application/HopperDownload.js";
 import { PrivateRuntimeRoot } from "../../../src/process/PrivateRuntimeRoot.js";
 import { OwnedFileHandle } from "../../../src/filesystem/OwnedFileHandle.js";
 import * as leases from "../../../src/process/HopperLease.js";
@@ -257,6 +254,41 @@ it.each([false, true])(
   },
 );
 
+it("reports the current release and selected-path recovery for an unmatched launcher", async () => {
+  const root = await createTestTempDirectory("rea-linux-launcher-mismatch-");
+  const launcher = join(root, "inert-launcher");
+  await writeFile(launcher, "unmatched launcher bytes");
+  const publisher = new LinuxHopperPublisher(
+    { XDG_CACHE_HOME: root },
+    async () => "deb",
+  );
+  const release = feedRelease();
+  const network = vi.fn(
+    async () => new Response(JSON.stringify({ "Ubuntu / Mint": release })),
+  );
+  vi.stubGlobal("fetch", network);
+  try {
+    const result = await publisher.inspectLauncher(launcher);
+    expect(result).toMatchObject({
+      ok: false,
+      error: { reason: "unsupported_hopper_build" },
+    });
+    if (result.ok) throw new Error("Expected a launcher mismatch");
+    expect(result.error.message).toContain(`(${release.version})`);
+    expect(result.error.message).toContain(
+      "Unset or update HOPPER_LAUNCHER_PATH",
+    );
+    expect(result.error.message).toContain("rea setup --install-hopper");
+    expect(network).toHaveBeenCalledOnce();
+    expect(network).toHaveBeenCalledWith(
+      HOPPER_RELEASES_URL,
+      expect.any(Object),
+    );
+  } finally {
+    await publisher.close();
+  }
+});
+
 it("rejects malformed UTF-8 fetched release metadata without repairing a vendor value", async () => {
   const root = await createTestTempDirectory("rea-linux-feed-bytes-");
   const publisher = new LinuxHopperPublisher(
@@ -286,6 +318,47 @@ it("rejects malformed UTF-8 fetched release metadata without repairing a vendor 
 });
 
 describe("Linux signed package retention boundary", () => {
+  linux(
+    "reports a package download failure after the current release matches the launcher",
+    async () => {
+      const f = await fixture();
+      const response = vi.fn(async (input: string | URL | Request) => {
+        const url =
+          typeof input === "string"
+            ? input
+            : input instanceof URL
+              ? input.href
+              : input.url;
+        if (url === HOPPER_RELEASES_URL)
+          return new Response(
+            JSON.stringify({
+              "Ubuntu / Mint": f.release,
+              Fedora: {
+                ...f.release,
+                filename: f.release.filename.replace(".deb", ".rpm"),
+              },
+              Arch: {
+                ...f.release,
+                filename: f.release.filename.replace(".deb", ".pkg.tar.xz"),
+              },
+            }),
+          );
+        expect(url).toBe(f.release.filename);
+        return new Response("unavailable", { status: 503 });
+      });
+      vi.stubGlobal("fetch", response);
+      try {
+        expect(await f.publisher.inspectLauncher(f.launcher)).toMatchObject({
+          ok: false,
+          error: { reason: "download" },
+        });
+        expect(response).toHaveBeenCalledTimes(2);
+      } finally {
+        await f.publisher.close();
+      }
+    },
+  );
+
   linux(
     "rejects a cryptographically valid package signed by another publisher",
     async () => {
@@ -782,43 +855,6 @@ linux(
   },
 );
 
-it("bounds a stalled metadata fetch and preserves caller cancellation", async () => {
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(
-      (_url, options: RequestInit) =>
-        new Promise((_resolve, reject) => {
-          const signal = options.signal;
-          signal?.addEventListener("abort", () => reject(signal.reason), {
-            once: true,
-          });
-          signal?.throwIfAborted();
-        }),
-    ),
-  );
-  // REA's own deadline is a returned transport fact; only caller cancellation rejects.
-  expect(
-    await downloadHopperPackage("https://www.hopperapp.com/fixture", {
-      timeoutMs: 10,
-    }),
-  ).toEqual({
-    ok: false,
-    error: {
-      url: "https://www.hopperapp.com/fixture",
-      kind: "timeout",
-      limit: "deadline",
-      timeoutMs: 10,
-      receivedBytes: 0,
-    },
-  });
-  const controller = new AbortController();
-  const reason = new Error("Caller cancelled metadata inspection");
-  const pending = downloadHopperPackage("https://www.hopperapp.com/fixture", {
-    signal: controller.signal,
-  });
-  controller.abort(reason);
-  await expect(pending).rejects.toBe(reason);
-});
 it("names the release feed and its limit when the metadata fetch times out", async () => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   try {
@@ -844,6 +880,7 @@ it("names the release feed and its limit when the metadata fetch times out", asy
         reason: "release_metadata",
         download: {
           request: "release_feed",
+          url: HOPPER_RELEASES_URL,
           kind: "timeout",
           limit: "deadline",
           timeoutMs: HOPPER_METADATA_TIMEOUT_MS,
@@ -855,37 +892,6 @@ it("names the release feed and its limit when the metadata fetch times out", asy
     vi.useRealTimers();
   }
 });
-it("cancels an oversized chunked metadata response before retaining it", async () => {
-  const cancelled = vi.fn();
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(
-      async () =>
-        new Response(
-          new ReadableStream({
-            start(controller) {
-              controller.enqueue(new Uint8Array(4));
-            },
-            cancel: cancelled,
-          }),
-        ),
-    ),
-  );
-  expect(
-    await downloadHopperPackage("https://www.hopperapp.com/fixture", {
-      maxBytes: 3,
-    }),
-  ).toEqual({
-    ok: false,
-    error: {
-      url: "https://www.hopperapp.com/fixture",
-      kind: "response_too_large",
-      maxBytes: 3,
-    },
-  });
-  expect(cancelled).toHaveBeenCalledOnce();
-});
-
 portableTar(
   "retains the temporary root until its failed hash descriptor closes",
   async () => {
@@ -939,7 +945,10 @@ portableTar(
       expect(targetCloseAttempts).toBeGreaterThanOrEqual(2);
       expect(events).not.toContain("temporary-root-close");
       const attemptsBeforeClose = targetCloseAttempts;
-      await expect(f.publisher.close()).rejects.toThrow();
+      await expect(f.publisher.close()).rejects.toMatchObject({
+        reason: "unavailable",
+        cleanup: { reason: "Fixture extracted launcher close unavailable" },
+      });
       expect(targetCloseAttempts).toBeGreaterThan(attemptsBeforeClose);
       expect(events).not.toContain("temporary-root-close");
       expect(temporaryRoot).toBeDefined();

@@ -21,13 +21,17 @@ import {
   AnalysisArtifactChangedError,
   AnalysisCancelledError,
   AnalysisCapabilityUnavailableError,
-  AnalysisUnsupportedTargetError,
+  AnalysisTargetFailureError,
   AnalysisInputError,
   AnalysisOutputError,
   AnalysisTimeoutError,
   AnalysisResourceConstraintError,
 } from "./analysisErrorCore.js";
-import { ArtifactOperationError } from "./artifactOperationError.js";
+import { targetFailureDetails } from "./targetFailure.js";
+import {
+  ArtifactOperationError,
+  integrityCheckMeansChanged,
+} from "./artifactOperationError.js";
 import {
   BinaryTargetError,
   ConfigurationError,
@@ -56,9 +60,10 @@ import { analysisErrorRefusal } from "./analysisErrorRefusal.js";
 import { analysisRefusalDetails } from "./analysisRefusal.js";
 import {
   classifyAnalysisError,
-  RETRYABLE_CODES,
+  type AnalysisRetryClass,
 } from "./analysisErrorClassification.js";
 import { isRecord } from "../kernel/isRecord.js";
+import { reportedParseLimit } from "./parseFailure.js";
 
 /**
  * Inputs the recovery names, by contract field and operation name. Each
@@ -73,7 +78,25 @@ const relatedInputDetails = (
   ...(related?.operations === undefined || related.operations.length === 0
     ? {}
     : { related_operations: [...related.operations] }),
+  ...(related?.providers === undefined || related.providers.length === 0
+    ? {}
+    : { related_providers: [...related.providers] }),
 });
+
+const projectTopLevelError = (
+  error: AnalysisError,
+  callerLifetime: AnalysisCallerLifetime,
+  omit?: "captured-output" | "partial-observation",
+): AnalysisErrorProjection =>
+  projectError(
+    error,
+    {
+      capturedOutput: omit !== "captured-output",
+      partialObservation: omit !== "partial-observation",
+      secondary: true,
+    },
+    callerLifetime,
+  );
 
 /**
  * Project expected failures into exhaustive, secret-safe caller fields. The
@@ -85,46 +108,21 @@ const relatedInputDetails = (
 export const projectAnalysisError = (
   error: AnalysisError,
   callerLifetime: AnalysisCallerLifetime = "continuing",
-): AnalysisErrorProjection =>
-  projectError(
-    error,
-    {
-      capturedOutput: true,
-      partialObservation: true,
-      secondary: true,
-    },
-    callerLifetime,
-  );
+): AnalysisErrorProjection => projectTopLevelError(error, callerLifetime);
 
 /** Cleanup history references output retained by its enclosing error owner. */
 export const projectAnalysisErrorWithoutCapturedOutput = (
   error: AnalysisError,
   callerLifetime: AnalysisCallerLifetime = "continuing",
 ): AnalysisErrorProjection =>
-  projectError(
-    error,
-    {
-      capturedOutput: false,
-      partialObservation: true,
-      secondary: true,
-    },
-    callerLifetime,
-  );
+  projectTopLevelError(error, callerLifetime, "captured-output");
 
 /** Bounded fallback when the completed observation itself cannot be delivered. */
 export const projectAnalysisErrorWithoutPartialObservation = (
   error: AnalysisError,
   callerLifetime: AnalysisCallerLifetime = "continuing",
 ): AnalysisErrorProjection =>
-  projectError(
-    error,
-    {
-      capturedOutput: true,
-      partialObservation: false,
-      secondary: true,
-    },
-    callerLifetime,
-  );
+  projectTopLevelError(error, callerLifetime, "partial-observation");
 
 export interface UnretainedEvidenceCandidate {
   readonly field: "partial_observation" | "completed_observation";
@@ -532,6 +530,7 @@ const projectError = (
       ? errorRecovery(error)
       : cleanupRetryRecovery(cleanupRetry);
   const remediation = analysisErrorRemediationAction(error, callerLifetime);
+  const retryClass = analysisErrorRetry(error);
   const includesUnretainedEvidence =
     options.partialObservation &&
     [partialObservation, completedSourceObservation].some(
@@ -556,20 +555,10 @@ const projectError = (
     code,
     category: analysisErrorCategory(error),
     message: analysisErrorUserMessage(error, callerLifetime),
-    retryable:
-      (RETRYABLE_CODES.has(code) &&
-        error.ownPresentation()?.retryable !== false) ||
-      (error instanceof AnalysisCapabilityUnavailableError &&
-        error.retryable) ||
-      (error._tag === "ProcessCaptureError" &&
-        "retryable" in error &&
-        error.retryable === true) ||
-      (error instanceof ArtifactOperationError &&
-        error.readerLimit?.can_increase === true &&
-        !error.cleanupIncomplete) ||
-      (code === "resource_constraint" &&
-        error instanceof AnalysisResourceConstraintError &&
-        (error.retryable ?? error.resource === "capacity")),
+    // `retryable` keeps its contract meaning: the unchanged request may
+    // succeed. Only the producer's retry class says so.
+    retryable: retryClass === "same_call",
+    retry_class: retryClass,
     remediation: {
       action:
         cleanupRetry === undefined
@@ -579,6 +568,20 @@ const projectError = (
     ...(recovery === undefined ? {} : { recovery }),
     ...(Object.keys(details).length === 0 ? {} : { details }),
   };
+};
+
+/**
+ * The retry class the failure's producer declared. Owned resources that are
+ * still unreleased must settle before the request can run again, so no
+ * failure with incomplete cleanup is `same_call`.
+ */
+export const analysisErrorRetry = (
+  error: AnalysisError,
+): AnalysisRetryClass => {
+  const { retry } = classifyAnalysisError(primaryAnalysisError(error));
+  return retry === "same_call" && error.cleanupIncomplete
+    ? "change_first"
+    : retry;
 };
 
 const errorRecovery = (
@@ -617,11 +620,12 @@ const errorDetails = (
 const requestErrorDetails = (
   error: AnalysisError,
 ): Readonly<Record<string, JsonValue>> | undefined => {
-  if (error instanceof AnalysisUnsupportedTargetError)
+  if (error instanceof AnalysisTargetFailureError)
     return {
       operation: error.operation,
       path: error.path,
-      reason: error.reason,
+      reason: error.failure.detail,
+      ...targetFailureDetails(error.failure),
     };
   if (error instanceof AnalysisResourceConstraintError)
     return {
@@ -722,6 +726,10 @@ const artifactStateErrorDetails = (
     return {
       operation: error.operation,
       reason: error.reason,
+      ...(error.reason === "integrity" &&
+      integrityCheckMeansChanged(error.integrityCheck)
+        ? { failure_kind: "changed" }
+        : {}),
       ...(error.reason === "limit" ? { truncated: true } : {}),
       ...(error.detail === undefined ? {} : { detail: error.detail }),
       ...(error.boundary === undefined ? {} : { boundary: error.boundary }),
@@ -731,6 +739,9 @@ const artifactStateErrorDetails = (
       ...(error.readerLimit === undefined
         ? {}
         : { reader_limit: { ...error.readerLimit } }),
+      ...(error.parserLimit === undefined
+        ? {}
+        : { reported_limits: reportedParseLimit(error.parserLimit) }),
       ...(error.admission === undefined
         ? {}
         : {
@@ -754,6 +765,12 @@ const artifactStateErrorDetails = (
       ...(error.constraint === undefined
         ? {}
         : { constraint: error.constraint }),
+      ...(error.facts.currentRevision === undefined
+        ? {}
+        : { current_revision: error.facts.currentRevision }),
+      ...(error.facts.existingUnknownId === undefined
+        ? {}
+        : { existing_unknown_id: error.facts.existingUnknownId }),
     };
   if (error instanceof EvidenceFileError)
     return {
@@ -833,6 +850,9 @@ const providerErrorDetails = (
     return {
       operation: error.operation,
       reason: error.reason,
+      ...(error.reportedLimits === undefined
+        ? {}
+        : { reported_limits: error.reportedLimits }),
       ...(error.cleanupIncomplete
         ? {
             cleanup: "incomplete",
@@ -935,6 +955,7 @@ const lifecycleErrorDetails = (
       ...(error.constraint === undefined
         ? {}
         : { constraint: error.constraint }),
+      ...(error.field === undefined ? {} : { field: error.field }),
       ...(error.infoPlist === undefined ? {} : { info_plist: error.infoPlist }),
       ...(error.probedPaths === undefined
         ? {}
@@ -963,7 +984,10 @@ export interface AnalysisErrorProjection extends Readonly<
     | "artifact_integrity_mismatch"
     | "artifact_operation_failed"
     | "evidence_integrity_mismatch"
-    | "truncated"
+    | "partial"
+    | "target_integrity_mismatch"
+    | "input_conflict"
+    | "host_io_failed"
     | "process_capture_failed"
     | "cleanup_incomplete"
     | "revision_conflict"
@@ -975,14 +999,21 @@ export interface AnalysisErrorProjection extends Readonly<
     | "unsupported_provider"
     | "unsupported_target"
     | "integrity_mismatch"
-    | "truncated"
+    | "partial"
     | "cancelled"
     | "timeout"
     | "resource_constraint"
     | "unavailable"
     | "execution_failure";
   readonly message: string;
+  /** True exactly when `retry_class` is `same_call`. */
   readonly retryable: boolean;
+  /**
+   * What the caller must do before the request can succeed, as its producer
+   * declared. Every projection this release builds sets it; an error retained
+   * by an earlier release may lack it.
+   */
+  readonly retry_class?: AnalysisRetryClass;
   readonly remediation: Readonly<{
     action: string;
   }>;

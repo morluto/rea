@@ -1,4 +1,5 @@
 import { isAborted } from "../domain/analysisErrorCore.js";
+import { uniqueSortedBy } from "../domain/canonicalOrdering.js";
 import { compareUnicodeCodePoints } from "../domain/unicodeCodePointOrder.js";
 import {
   createHistoricalSourceGraph,
@@ -12,7 +13,7 @@ import {
 } from "../domain/referenceSourceGraph.js";
 import { err, ok, type Result } from "../domain/result.js";
 import type { ArtifactResourceScope } from "../resources/index.js";
-import type { AnalysisCleanupObservation } from "../domain/analysisErrorBase.js";
+import { appendCleanupObservation } from "../domain/analysisErrorBase.js";
 import { readReferenceSource } from "../reference/ReferenceSourceReader.js";
 import type {
   ReferenceSourceExclusionKind,
@@ -48,40 +49,11 @@ const cancelled = (
   ...(partial === undefined ? {} : { partial }),
 });
 
-const deduplicateRelationships = (
-  relationships: HistoricalSourceGraphInput["relationships"],
-): HistoricalSourceGraphInput["relationships"] => {
-  const seen = new Set<string>();
-  const result: HistoricalSourceGraphInput["relationships"] = [];
-  for (const relationship of relationships) {
-    const key = historicalSourceRelationshipKey(relationship);
-    if (seen.has(key)) continue;
-    seen.add(key);
-    result.push(relationship);
-  }
-  return result;
-};
-
 /** Sort parse failures deterministically while retaining distinct reasons. */
 export const normalizeHistoricalSourceParseFailures = (
   failures: HistoricalSourceGraphInput["parse_failures"],
 ): HistoricalSourceGraphInput["parse_failures"] =>
-  [...failures]
-    .sort((left, right) =>
-      compareUnicodeCodePoints(
-        historicalSourceParseFailureKey(left),
-        historicalSourceParseFailureKey(right),
-      ),
-    )
-    .filter((value, index, array) => {
-      if (index === 0) return true;
-      const previous = array[index - 1];
-      return (
-        previous === undefined ||
-        historicalSourceParseFailureKey(value) !==
-          historicalSourceParseFailureKey(previous)
-      );
-    });
+  uniqueSortedBy(failures, historicalSourceParseFailureKey, "first");
 
 const buildProvenance = (
   options: ReferenceSourceImportOptions,
@@ -216,7 +188,11 @@ export const importReferenceSource = async (
 
   if (isAborted(options.signal)) return err(cancelled(options.signal, read));
 
-  const uniqueRelationships = deduplicateRelationships(relationships);
+  const uniqueRelationships = uniqueSortedBy(
+    relationships,
+    historicalSourceRelationshipKey,
+    "first",
+  );
   const uniqueFailures = normalizeHistoricalSourceParseFailures(parseFailures);
 
   const sortedEntries = [...entries].sort((left, right) =>
@@ -239,12 +215,7 @@ export const importReferenceSource = async (
       ? "partial"
       : "complete",
     entries: sortedEntries,
-    relationships: uniqueRelationships.sort((left, right) =>
-      compareUnicodeCodePoints(
-        historicalSourceRelationshipKey(left),
-        historicalSourceRelationshipKey(right),
-      ),
-    ),
+    relationships: uniqueRelationships,
     parse_failures: uniqueFailures,
     exclusions: sortedExclusions,
     languages: historicalSourceLanguages(sortedEntries),
@@ -278,7 +249,10 @@ const combineReadFailures = (
       ? metadata
       : inventory;
   const other = primary === inventory ? metadata : inventory;
-  const cleanup = mergeCleanup(primary.cleanup, other?.cleanup);
+  const cleanup =
+    other?.cleanup === undefined
+      ? primary.cleanup
+      : appendCleanupObservation(primary.cleanup, other.cleanup);
   const message =
     other === undefined || other.code === "cancelled"
       ? primary.message
@@ -306,17 +280,5 @@ const combineReadFailures = (
     ...(secondaryCancellation === undefined ? {} : { secondaryCancellation }),
     ...(partial === undefined ? {} : { partial }),
     ...(cause === undefined ? {} : { cause }),
-  };
-};
-
-const mergeCleanup = (
-  first: AnalysisCleanupObservation | undefined,
-  second: AnalysisCleanupObservation | undefined,
-): AnalysisCleanupObservation | undefined => {
-  if (first === undefined) return second;
-  if (second === undefined) return first;
-  return {
-    reason: `${first.reason}; ${second.reason}`,
-    resources: [...new Set([...first.resources, ...second.resources])],
   };
 };

@@ -1,11 +1,10 @@
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 
 import type { FridaInstrumentationPort } from "../ports/frida/FridaInstrumentationPort.js";
-import { currentClientRegistrationCommand } from "../application/ClientRegistrationIdentity.js";
+import type { CliJavaScriptAnalysisHost } from "./javascriptApplicationAnalysis.js";
 import { parseCliGlobalArguments } from "../cliBuiltinArguments.js";
 import type { DirectAnalysis } from "../composition/directAnalysis.js";
 import { parseLogLevel } from "../config/processStart.js";
-import { parseClientRegistrationCommand } from "../domain/clientRegistrationCommand.js";
 import { PRODUCT_IDENTITY } from "../identity.js";
 import { createLogger } from "../logger.js";
 import { snapshotEnvironment } from "../process/snapshotEnvironment.js";
@@ -17,8 +16,10 @@ import type { CliResultOutput } from "./cliResultOutput.js";
 import { runCliCommand } from "./runCliCommand.js";
 import { completionHelpNote, createCliCompletions } from "./completions.js";
 import { serveDiscovery } from "./discovery.js";
-import { reportUnknownMcpSubcommand } from "./mcpBuiltinCommands.js";
-import { serveMcpRegistration } from "./mcpRegistration.js";
+import {
+  isMcpRegistrationCommand,
+  reportUnknownMcpSubcommand,
+} from "./mcpBuiltinCommands.js";
 import { presentOmittableDefaults } from "./omittableDefaults.js";
 import type { CliInstance, CliServeOptions } from "./types.js";
 
@@ -30,6 +31,7 @@ export interface LoadedCliCommandRegistration {
 
 export interface CliShellOptions {
   readonly selectedEnvironment: Readonly<Record<string, string | undefined>>;
+  readonly savedDefaults?: ReadonlySet<string> | undefined;
   /** Registrars to run, in registration order. */
   readonly registrations: readonly LoadedCliCommandRegistration[];
   /** Required when any registrar declares analysis. */
@@ -38,6 +40,8 @@ export interface CliShellOptions {
   ) => DirectAnalysis;
   readonly resultOutput?: CliResultOutput | undefined;
   readonly fridaInstrumentation?: FridaInstrumentationPort | undefined;
+  /** Invocation-scoped JavaScript worker owner, when this invocation finalizes it. */
+  readonly javascriptAnalysis?: CliJavaScriptAnalysisHost | undefined;
 }
 
 /** Run each registrar, creating analysis once for those that declare it. */
@@ -68,9 +72,6 @@ export const createCliShell = (options: CliShellOptions): CliInstance => {
     options.selectedEnvironment,
     HOST_PLATFORM.platform,
   );
-  const defaultRegistration = parseClientRegistrationCommand(
-    currentClientRegistrationCommand({ environment }),
-  );
   // The executable reports an invalid level before every command except doctor.
   // Doctor keeps going so its readiness report can name REA_LOG_LEVEL.
   const level =
@@ -91,7 +92,9 @@ export const createCliShell = (options: CliShellOptions): CliInstance => {
       cli,
       logger,
       environment,
+      savedDefaults: options.savedDefaults,
       fridaInstrumentation: options.fridaInstrumentation,
+      javascriptAnalysis: options.javascriptAnalysis,
     },
     options,
   );
@@ -111,13 +114,12 @@ export const createCliShell = (options: CliShellOptions): CliInstance => {
     const global = parseCliGlobalArguments(arguments_);
     if (completions.writeScript(global, serveOptions ?? {}))
       return Promise.resolve();
-    const registration = serveMcpRegistration(
-      global,
-      environment,
-      defaultRegistration,
-      serveOptions ?? {},
-    );
-    if (registration !== undefined) return registration;
+    if (isMcpRegistrationCommand(global))
+      return import("./mcpRegistration.js").then(
+        ({ serveMcpRegistration }) =>
+          serveMcpRegistration(global, environment, serveOptions ?? {}) ??
+          Promise.resolve(),
+      );
     const result = reportUnknownMcpSubcommand(
       cli.name,
       global,

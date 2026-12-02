@@ -34,6 +34,35 @@ const graphFrom = (reply: unknown) => {
   );
 };
 
+cliTest(
+  "retains the ordinary files in a Godot patch inspection",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-pck-removal-cli-");
+    const source = join(root, "patch.pck");
+    await writeFile(
+      source,
+      buildGodotPck(3, [
+        { path: "res://first.txt", data: "one" },
+        { path: "res://gone.txt", data: "", flags: 2 },
+        { path: "res://last.txt", data: "two" },
+      ]),
+    );
+    const inspected = await cli.run({
+      arguments: ["inspect-artifact", source, "--json"],
+      environment: { TMPDIR: root, TMP: root, TEMP: root },
+    });
+    expect(inspected.exitCode, inspected.stdout + inspected.stderr).toBe(0);
+    const graph = graphFrom(inspected.json);
+    expect(graph.coverage.status).toBe("unknown");
+    expect(graph.limitations.join(" ")).toContain("1 Godot PCK patch removal");
+    expect(graph.occurrences.map((row) => row.logical_path).sort()).toEqual([
+      ".",
+      "first.txt",
+      "last.txt",
+    ]);
+  },
+);
+
 cliTest.for([1, 2, 3, 4] as const)(
   "inspects and safely extracts format %s PCK through the compiled CLI",
   async (version, { cli }) => {
@@ -74,14 +103,21 @@ cliTest.for([1, 2, 3, 4] as const)(
       expect(row?.source_path).toBe(member.path);
       expect(row?.hash_status).toBe("verified");
     }
+    const outputRoot = join(root, "extracted");
     const extracted = await cli.run({
-      arguments: ["extract-artifact", source, "--json"],
-      environment: { TMPDIR: root, TMP: root, TEMP: root },
+      arguments: [
+        "extract-artifact",
+        source,
+        "--output-root",
+        outputRoot,
+        "--json",
+      ],
     });
     expect(extracted.exitCode, extracted.stdout + extracted.stderr).toBe(0);
     const result = artifactExtractionResultSchema.parse(
       parseEvidence(extracted.json).normalized_result,
     );
+    expect(result.output_root).toBe(outputRoot);
     expect(result.containment_verified).toBe(true);
     for (const member of members)
       expect(
@@ -251,9 +287,10 @@ cliTest(
         source,
         "--integrity-policy",
         "record-and-continue",
+        "--output-root",
+        join(root, "extracted"),
         "--json",
       ],
-      environment: { TMPDIR: root, TMP: root, TEMP: root },
     });
     expect(extracted.exitCode, extracted.stdout + extracted.stderr).toBe(0);
     const result = artifactExtractionResultSchema.parse(
@@ -269,8 +306,8 @@ cliTest(
 cliTest(
   "retains encrypted-directory declarations without claiming an empty package",
   async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-pck-encrypted-cli-");
-    const source = join(root, "encrypted.pck");
+    const root = await createTestTempDirectory("rea-pck-refusal-");
+    const source = join(root, "game.pck");
     const bytes = buildGodotPck(4, members, { packFlags: 3 });
     const directory = Number(bytes.readBigUInt64LE(32));
     bytes.fill(0xff, directory + 4);
@@ -293,10 +330,21 @@ cliTest(
       },
     });
     const extracted = await cli.run({
-      arguments: ["extract-artifact", source, "--json"],
-      environment: { TMPDIR: root, TMP: root, TEMP: root },
+      arguments: [
+        "extract-artifact",
+        source,
+        "--output-root",
+        join(root, "extracted"),
+        "--json",
+      ],
     });
     expect(extracted.exitCode).toBe(1);
+    expect(extracted.json).toMatchObject({
+      code: "unsupported_target",
+      message: expect.stringMatching(/\bencrypted\b/iu),
+      details: { path: source },
+    });
+    expect(await readdir(root)).toEqual(["game.pck"]);
   },
 );
 
@@ -405,8 +453,8 @@ cliTest(
         });
         expect(reply.exitCode, reply.stdout + reply.stderr).toBe(1);
         expect(reply.json).toMatchObject({
-          code: "truncated",
-          retryable: true,
+          code: "resource_constraint",
+          retryable: false,
           details: {
             reason: "limit",
             truncated: true,

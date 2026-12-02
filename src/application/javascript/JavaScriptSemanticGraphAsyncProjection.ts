@@ -225,11 +225,7 @@ const projectTimerCancellation = (
   timerNodes: ReadonlyMap<string, JavaScriptSemanticGraphNode>,
 ): void => {
   const callSite = context.callSiteAt(operation.location);
-  const authority = builtinSemanticRelation(
-    context.file,
-    operation,
-    operation.resolution === "complete" ? "resolved" : "candidate",
-  );
+  const authority = builtinSemanticRelation(context.file, operation);
   const candidateEvidence = authority.evidence;
   const target =
     operation.linkedTimerId === null

@@ -45,6 +45,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
   vi.unstubAllEnvs();
+  vi.restoreAllMocks();
   await rm(home, { recursive: true, force: true });
 });
 
@@ -300,6 +301,54 @@ describe("maintenance activation and layered configuration", () => {
       existingMaintenanceScope(home, entryPoint, process.env, isolated()),
     ).resolves.toMatchObject({ clients: ["opencode"] });
   });
+});
+
+it("selects user registrations for maintenance even when project files override or define rea", async () => {
+  const projectDir = await createTestTempDirectory("rea-update-project-cwd-");
+  vi.spyOn(process, "cwd").mockReturnValue(projectDir);
+
+  await writeClient(
+    "pi",
+    JSON.stringify({
+      mcpServers: {
+        rea: { command: "npx", args: ["-y", "rea-agents@0.1.0", "mcp"] },
+      },
+    }),
+  );
+  await writeClient(
+    "opencode",
+    JSON.stringify({
+      mcp: {
+        servers: {
+          rea: {
+            type: "local",
+            command: ["npx", "-y", "rea-agents@0.1.0", "mcp"],
+            enabled: true,
+          },
+        },
+      },
+    }),
+  );
+
+  const projectPiDir = join(projectDir, ".pi");
+  await mkdir(projectPiDir, { recursive: true });
+  await writeFile(
+    join(projectPiDir, "mcp.json"),
+    JSON.stringify({ mcpServers: { rea: { enabled: true } } }),
+  );
+  await writeFile(
+    join(projectDir, "opencode.json"),
+    JSON.stringify({ mcp: { servers: { rea: { disabled: true } } } }),
+  );
+
+  const scope = await existingMaintenanceScope(
+    home,
+    entryPoint,
+    process.env,
+    isolated(),
+  );
+  expect(scope.clients).toContain("pi");
+  expect(scope.clients).toContain("opencode");
 });
 
 describe("unknown client locations in maintenance", () => {
@@ -612,6 +661,51 @@ describe("shared registration maintenance", () => {
 });
 
 describe("updated executable maintenance planning", () => {
+  it("accepts an older updater's VS Code client ID without migrating its registration", async () => {
+    const original = JSON.stringify({
+      servers: {
+        rea: {
+          type: "stdio",
+          command: "npx",
+          args: ["-y", "rea-agents@0.1.0", "mcp"],
+        },
+      },
+    });
+    const configPath = await writeClient("vscode", original);
+    const codexPath = await writeClient("codex", staleCodex);
+    vi.stubEnv("npm_command", "exec");
+    const result = await plan(async (command) => {
+      // The released updater sends this exact client ID and validates the
+      // resulting action ID against the same string.
+      expect(command.slice(2)).toEqual([
+        "setup",
+        "--client",
+        "codex",
+        "--client",
+        "vscode",
+        "--skill=false",
+        "--dry-run",
+        "--json",
+      ]);
+      const executed = await updateCommands.runProbe(command, process.env);
+      return executed.ok ? executed : err(executed.error.detail);
+    });
+    expect(result).toMatchObject({
+      status: "planned",
+      plannedActions: [
+        { id: "configure_client:codex", target: codexPath },
+        { id: "configure_client:vscode", target: configPath },
+      ],
+    });
+    expect(await readFile(configPath, "utf8")).toBe(original);
+    expect(await readFile(codexPath, "utf8")).toBe(staleCodex);
+    await expect(
+      access(join(home, ".copilot", "mcp-config.json")),
+    ).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+  });
+
   it("runs real setup as a noninteractive dry run and creates no new integrations or backups", async () => {
     const configPath = await writeClient("codex", staleCodex);
     const untouched = await writeClient("claude_code", '{"mcpServers":{}}');

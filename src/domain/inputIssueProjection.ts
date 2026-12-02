@@ -8,6 +8,7 @@ import {
   knownViewMistakeGuidance,
 } from "./inputArgumentGuidance.js";
 import { isRecord } from "../kernel/isRecord.js";
+import { jsonValueByteLength } from "./jsonValueByteLength.js";
 
 const isRootArgument = (path: readonly unknown[]): boolean =>
   path.length === 0 || (path.length === 1 && path[0] === "input");
@@ -36,6 +37,16 @@ export const analysisInputErrorFromIssues = (
       ...(options.additionalIssues ?? []),
     ],
   );
+
+/** Report one semantic refusal after the caller input has passed schema validation. */
+export const invalidAnalysisInputValue = (
+  operation: string,
+  path: readonly (string | number)[],
+  message: string,
+): AnalysisInputError =>
+  new AnalysisInputError(operation, { userMessage: message }, [
+    { path, reason: "invalid_value", message },
+  ]);
 
 /** Remove only the internal operation/input envelope from caller correction paths. */
 export const analysisOperationInputErrorFromIssues = (
@@ -100,24 +111,39 @@ export const projectInputIssuesBounded = (
     // least one omitted field diagnostic each.
     const omittedIssueCount = issues.length - index;
     if (output.length > 0) return { issues: output, omittedIssueCount };
-    // One compound issue, such as `unrecognized_keys` naming hundreds of keys,
-    // can exceed the allowance on its own. Retain a diagnostic at its path so the
-    // caller keeps the location instead of only an omission notice.
+    // Report the first omitted location without copying a path that alone
+    // exceeds the allowance. Keep exact components of the nearest parent.
     const first = issues[0];
     if (first === undefined) return { issues: output, omittedIssueCount };
-    const path = first.path.flatMap((part) =>
-      typeof part === "string" || typeof part === "number" ? [part] : [],
-    );
-    return {
-      issues: [
-        {
-          path,
-          reason: "invalid_value",
-          message: `${String(omittedIssueCount)} field diagnostics at this location were omitted because they do not fit the response budget.`,
-        },
-      ],
-      omittedIssueCount,
+    const issue = {
+      path: [] as (string | number)[],
+      reason: "invalid_value" as const,
+      message: `${String(omittedIssueCount)} field diagnostics at this location were omitted because they do not fit the response budget.`,
     };
+    let remaining = budgetBytes - jsonValueByteLength(issue);
+    for (const part of first.path) {
+      if (typeof part !== "number" && typeof part !== "string") continue;
+      const separator = issue.path.length === 0 ? 0 : 1;
+      const bytes =
+        separator + jsonValueByteLength(part, remaining - separator);
+      if (bytes > remaining) {
+        const explanation =
+          " The diagnostic reports the nearest parent because the full location exceeds the response budget.";
+        const message = issue.message + explanation;
+        remaining -=
+          jsonValueByteLength(message) - jsonValueByteLength(issue.message);
+        while (remaining < 0 && issue.path.length > 0) {
+          const last = issue.path.pop()!;
+          remaining +=
+            jsonValueByteLength(last) + (issue.path.length === 0 ? 0 : 1);
+        }
+        issue.message = message;
+        break;
+      }
+      remaining -= bytes;
+      issue.path.push(part);
+    }
+    return { issues: [issue], omittedIssueCount };
   }
   return { issues: output, omittedIssueCount: 0 };
 };
@@ -317,37 +343,16 @@ const branchAcceptsKey = (
   return true;
 };
 
-const branchHasNonValueKeyIssue = (
-  branchErrors: readonly z.core.$ZodIssue[],
-  key: string,
-  budget?: { remaining: number },
-): boolean => {
-  if (budget !== undefined) {
-    budget.remaining -= 16;
-    if (budget.remaining < 0) throw projectionBudgetExceeded;
-  }
-  for (const err of branchErrors) {
-    if (
-      err.path.length === 1 &&
-      err.path[0] === key &&
-      err.code !== "invalid_value"
-    ) {
-      return true;
-    }
-    if (err.code === "invalid_union" && err.path.length === 0) {
-      const anyNested = err.errors.some((nested) =>
-        branchHasNonValueKeyIssue(nested, key, budget),
-      );
-      if (anyNested) return true;
-    }
-  }
-  return false;
-};
+const isInvalidValueIssue = (code: z.core.$ZodIssue["code"]): boolean =>
+  code === "invalid_value";
 
-const branchHasDirectKeyIssue = (
+const isNonValueIssue = (code: z.core.$ZodIssue["code"]): boolean =>
+  !isInvalidValueIssue(code);
+
+const branchHasKeyIssue = (
   branchErrors: readonly z.core.$ZodIssue[],
   key: string,
-  code: z.core.$ZodIssue["code"],
+  matchesCode: (code: z.core.$ZodIssue["code"]) => boolean,
   budget?: { remaining: number },
 ): boolean => {
   if (budget !== undefined) {
@@ -355,15 +360,16 @@ const branchHasDirectKeyIssue = (
     if (budget.remaining < 0) throw projectionBudgetExceeded;
   }
   for (const err of branchErrors) {
-    if (err.path.length === 1 && err.path[0] === key && err.code === code) {
+    if (err.path.length === 1 && err.path[0] === key && matchesCode(err.code))
       return true;
-    }
-    if (err.code === "invalid_union" && err.path.length === 0) {
-      const anyNested = err.errors.some((nested) =>
-        branchHasDirectKeyIssue(nested, key, code, budget),
-      );
-      if (anyNested) return true;
-    }
+    if (
+      err.code === "invalid_union" &&
+      err.path.length === 0 &&
+      err.errors.some((nested) =>
+        branchHasKeyIssue(nested, key, matchesCode, budget),
+      )
+    )
+      return true;
   }
   return false;
 };
@@ -437,12 +443,12 @@ const resolveUnionDiscriminatorDiagnostic = (
     if (!allBranchesReject) continue;
 
     const anyBranchHasNonValue = currentErrors.some((branch) =>
-      branchHasNonValueKeyIssue(branch, key, budget),
+      branchHasKeyIssue(branch, key, isNonValueIssue, budget),
     );
     if (anyBranchHasNonValue) return "preserve";
 
     const anyBranchHasInvalidValue = currentErrors.some((branch) =>
-      branchHasDirectKeyIssue(branch, key, "invalid_value", budget),
+      branchHasKeyIssue(branch, key, isInvalidValueIssue, budget),
     );
     if (!anyBranchHasInvalidValue) continue;
 
@@ -479,7 +485,7 @@ const narrowUnionBranches = (
     if (
       matchingBranches.length === 0 &&
       currentErrors.some((branch) =>
-        branchHasNonValueKeyIssue(branch, key, budget),
+        branchHasKeyIssue(branch, key, isNonValueIssue, budget),
       )
     )
       break;
@@ -492,6 +498,45 @@ const narrowUnionBranches = (
     }
   }
   return currentErrors;
+};
+
+/**
+ * Drop alternatives that require every omitted argument another alternative
+ * requires, and more. The input selected the alternative that admits more
+ * omissions, such as one that defaults an omitted discriminator.
+ */
+const narrowByOmittedArguments = (
+  branches: readonly (readonly z.core.$ZodIssue[])[],
+  targetValue: object,
+  budget?: { remaining: number },
+): readonly (readonly z.core.$ZodIssue[])[] => {
+  const omitted = branches.map((branch) => {
+    const keys = new Set<string>();
+    for (const issue of branch) {
+      if (budget !== undefined) {
+        budget.remaining -= 16;
+        if (budget.remaining < 0) throw projectionBudgetExceeded;
+      }
+      const [key] = issue.path;
+      if (
+        issue.path.length === 1 &&
+        typeof key === "string" &&
+        !Object.hasOwn(targetValue, key)
+      )
+        keys.add(key);
+    }
+    return keys;
+  });
+  const kept = branches.filter(
+    (_, index) =>
+      !omitted.some(
+        (other, otherIndex) =>
+          otherIndex !== index &&
+          other.size < omitted[index]!.size &&
+          [...other].every((key) => omitted[index]!.has(key)),
+      ),
+  );
+  return kept.length > 0 ? kept : branches;
 };
 
 interface UnionProjectionContext {
@@ -573,17 +618,63 @@ const projectUnionIssue = (
         narrowed = payloadNarrowed;
       }
     }
+    if (narrowed.length > 1)
+      narrowed = narrowByOmittedArguments(narrowed, targetValue, budget);
 
     activeErrors = narrowed;
   }
 
-  return uniqueIssues(
-    activeErrors.flatMap((branch) =>
+  const branches = activeErrors.map((branch) =>
+    uniqueIssues(
       branch.flatMap((branchIssue) =>
         projectChildIssue(nestedIssue(issue, branchIssue, budget)),
       ),
     ),
   );
+  return (
+    alternativeRequiredArguments(branches, path, budget) ??
+    uniqueIssues(branches.flat())
+  );
+};
+
+/**
+ * Alternatives that each fail only because a different set of arguments is
+ * missing require one of those sets, not all of them.
+ */
+const alternativeRequiredArguments = (
+  branches: readonly (readonly AnalysisInputIssue[])[],
+  path: readonly (string | number)[],
+  budget?: { remaining: number },
+): readonly AnalysisInputIssue[] | undefined => {
+  if (branches.length < 2) return undefined;
+  const alternatives: string[][] = [];
+  const seen = new Set<string>();
+  for (const branch of branches) {
+    const keys: string[] = [];
+    for (const issue of branch) {
+      const key = issue.path.at(-1);
+      if (
+        issue.reason !== "missing_argument" ||
+        issue.path.length !== path.length + 1 ||
+        typeof key !== "string" ||
+        seen.has(key)
+      )
+        return undefined;
+      seen.add(key);
+      keys.push(key);
+    }
+    if (keys.length === 0) return undefined;
+    alternatives.push(keys);
+  }
+  chargeExpectedValuesBudget(path, [...seen], budget);
+  return [
+    {
+      path,
+      reason: "missing_argument",
+      expected: alternatives,
+      message: `Provide ${alternatives.map((keys) => keys.join(" and ")).join(", or ")}.`,
+    },
+  ];
 };
 
 const projectIssue = (

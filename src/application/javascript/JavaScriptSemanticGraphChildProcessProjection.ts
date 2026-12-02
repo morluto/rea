@@ -81,11 +81,7 @@ const projectSpawn = (
   child: JavaScriptSemanticGraphNode,
 ): void => {
   const callSite = context.callSiteAt(spawn.location);
-  const authority = builtinSemanticRelation(
-    context.file,
-    spawn,
-    spawn.resolution === "complete" ? "resolved" : "candidate",
-  );
+  const authority = builtinSemanticRelation(context.file, spawn);
   const candidateEvidence = authority.evidence;
   addSemanticGraphRelation(context.state, {
     source: callSite,
@@ -188,11 +184,7 @@ const projectInteraction = (
   interaction: JavaScriptSemanticChildProcessInteraction,
   processNodes: ReadonlyMap<string, JavaScriptSemanticGraphNode>,
 ): void => {
-  const authority = builtinSemanticRelation(
-    context.file,
-    interaction,
-    interaction.resolution === "complete" ? "resolved" : "candidate",
-  );
+  const authority = builtinSemanticRelation(context.file, interaction);
   const candidateEvidence = authority.evidence;
   const children = interaction.linkedProcessIds.flatMap((identifier) => {
     const child = processNodes.get(identifier);

@@ -284,7 +284,7 @@ it("preserves a retryable capability failure through explicit-value redaction", 
     "mitmproxy",
     "inspect_web_network_capture",
     "Runtime admission for /targets/private/capture failed transiently",
-    { retryable: true },
+    { retry: "same_call" },
   );
   expect(projectAnalysisError(error).retryable).toBe(true);
   const result = redactExplicitFailure(error, ["private"]);
@@ -345,6 +345,23 @@ it("coarsens format issue pointers without creating replacement coordinates", ()
   if (!(result instanceof AnalysisInputError))
     throw new Error("Input error required");
   expect(result.issues[0]?.path).toEqual(["capture_path", "/metadata"]);
+});
+
+it("redacts excluded values inside ambiguous selector candidates", () => {
+  const error = new AnalysisInputError("inspect", {
+    ambiguousSelector: {
+      field: ["name"],
+      candidates: ["explicit-secret", { name: "explicit-secret-two" }, 3],
+    },
+  });
+  const result = redactExplicitFailure(error, ["explicit-secret"]);
+  if (!(result instanceof AnalysisInputError))
+    throw new Error("Input error required");
+  expect(result.ambiguousSelector?.field).toEqual(["name"]);
+  expect(result.ambiguousSelector?.candidates).toHaveLength(3);
+  expect(JSON.stringify(result.ambiguousSelector)).not.toContain(
+    "explicit-secret",
+  );
 });
 
 it("excludes a marked permission-denied path without losing its host error code", () => {

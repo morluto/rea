@@ -30,6 +30,8 @@ import {
   analysisViewJavaScriptAnalysisWithSource,
   analysisViewNativeEvidence,
   environmentManifestCaptureFixture,
+  environmentStatePreWriteEntries,
+  environmentStateStartOrderCases,
   environmentStateCaptureFixture,
 } from "../../fixtures/analysisView.js";
 import { binaryLayoutFixture } from "../../fixtures/binaryDiagnostics/layout.js";
@@ -43,6 +45,7 @@ import { artifactInspectionResultSchema } from "../../../src/domain/artifactInsp
 import type { JsonValue } from "../../../src/domain/jsonValue.js";
 import { z } from "zod";
 import { ghidraFunctionDossier } from "../../../src/domain/ghidraValues.fixture.js";
+import { evidenceBundleSummarySchema } from "../../../src/domain/evidenceRecordSummary.js";
 import {
   createEvidenceBundle,
   parseEvidenceBundle,
@@ -300,7 +303,7 @@ cliTest(
       [{ kind: "inline", evidence: parent }, "invalid_request"],
       [
         { kind: "retained-evidence", evidence_id: `ev_${"f".repeat(64)}` },
-        "evidence_integrity_mismatch",
+        "invalid_request",
       ],
     ] as const) {
       const invocation = {
@@ -840,6 +843,28 @@ cliTest(
     const expected = inspectEvidenceBundle(bundle, options);
     if (!expected.ok) throw expected.error;
     expect(result.json).toEqual(expected.value);
+    const summary = evidenceBundleSummarySchema.parse(result.json);
+    expect(summary).not.toHaveProperty("page");
+    for (const offset of [0, 1]) {
+      const paged = await cli.run({
+        arguments: [
+          "inspect-evidence-bundle",
+          JSON.stringify({ path, ...options, offset, limit: 1 }),
+          "--json",
+        ],
+        environment: {
+          HOME: root,
+          XDG_CONFIG_HOME: root,
+          XDG_CACHE_HOME: root,
+        },
+      });
+      expect(paged.exitCode).toBe(0);
+      expect(paged.json).toEqual({
+        ...summary,
+        records: offset === 0 ? summary.records : [],
+        page: { offset, limit: 1, next_offset: null },
+      });
+    }
     // The same shared owner selects the complete record from the portable file.
     const records = await cli.run({
       arguments: [
@@ -912,6 +937,114 @@ cliTest(
           status: "missing",
         },
       ],
+    });
+  },
+);
+
+cliTest(
+  "finds direct Evidence referrers in a portable bundle with source filters and stable pages",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-evidence-referrers-cli-");
+    const path = join(root, "evidence.json");
+    const target = analysisViewLayoutEvidence();
+    const absent = createEvidence(
+      unknownTarget("not-observed"),
+      target.provider,
+      {
+        operation: "missing_source",
+        parameters: {},
+        result: {},
+      },
+    );
+    const referrers = ["trace_feature", "find_strings"].map((operation) =>
+      createEvidence(unknownTarget("not-observed"), target.provider, {
+        operation,
+        parameters: {},
+        result: {},
+        evidenceLinks: [
+          target.evidence_id,
+          target.evidence_id,
+          absent.evidence_id,
+        ],
+      }),
+    );
+    await writeFile(
+      path,
+      JSON.stringify(createEvidenceBundle([target, ...referrers])),
+    );
+    const query = async (options: Record<string, unknown>) => {
+      const response = await cli.run({
+        arguments: [
+          "inspect-evidence-bundle",
+          JSON.stringify({ path, detail: "links", ...options }),
+          "--json",
+        ],
+        environment: {
+          HOME: root,
+          XDG_CONFIG_HOME: root,
+          XDG_CACHE_HOME: root,
+        },
+      });
+      expect(response.exitCode, response.stderr).toBe(0);
+      return response.json;
+    };
+    const targetFilter = { linked_evidence_id: target.evidence_id };
+    const rows = referrers
+      .map(({ evidence_id }) => ({
+        evidence_id,
+        linked_evidence_id: target.evidence_id,
+        status: "retained",
+      }))
+      .sort((left, right) => (left.evidence_id < right.evidence_id ? -1 : 1));
+    expect(await query(targetFilter)).toMatchObject({
+      ...targetFilter,
+      link_status: "all",
+      links: { total: 2, retained: 2, missing: 0 },
+      rows,
+    });
+    expect(await query({ ...targetFilter, limit: 1 })).toMatchObject({
+      matching_links: 2,
+      next_offset: 1,
+      rows: rows.slice(0, 1),
+    });
+    expect(await query({ ...targetFilter, limit: 1, offset: 1 })).toMatchObject(
+      {
+        matching_links: 2,
+        next_offset: null,
+        rows: rows.slice(1),
+      },
+    );
+    expect(
+      await query({ ...targetFilter, filters: { operation: "trace_feature" } }),
+    ).toMatchObject({
+      matching_records: 1,
+      links: { total: 1 },
+      rows: [expect.any(Object)],
+    });
+    expect(
+      await query({ linked_evidence_id: absent.evidence_id }),
+    ).toMatchObject({
+      links: { total: 2, retained: 0, missing: 2 },
+      rows: referrers.map(() => expect.objectContaining({ status: "missing" })),
+    });
+    const invalid = await cli.run({
+      arguments: [
+        "inspect-evidence-bundle",
+        JSON.stringify({ path, detail: "summary", ...targetFilter }),
+        "--json",
+      ],
+    });
+    expect(invalid.exitCode).toBe(1);
+    expect(invalid.json).toMatchObject({
+      code: "invalid_request",
+      details: {
+        issues: [
+          expect.objectContaining({
+            path: ["linked_evidence_id"],
+            expected: "detail: links",
+          }),
+        ],
+      },
     });
   },
 );
@@ -1481,47 +1614,12 @@ cliTest(
   },
 );
 
-cliTest.for([
-  {
-    spelling: "minute-only offset timestamps",
-    starts: ["2026-10-20T09:00Z", "2026-10-20T09:02Z", "2026-10-20T09:01Z"],
-  },
-  {
-    spelling: "ten-digit fractional timestamps",
-    starts: [
-      "2026-10-20T09:00:00.0000000001Z",
-      "2026-10-20T09:00:00.0000000003Z",
-      "2026-10-20T09:00:00.0000000002Z",
-    ],
-  },
-])(
+cliTest.for(environmentStateStartOrderCases)(
   "keeps the pre-write environment state through the compiled CLI for $spelling",
   async ({ starts }, { cli }) => {
     const root = await createTestTempDirectory("rea-state-chronology-cli-");
     const path = join(root, "view.json");
-    const entries = starts.map((startedDateTime, ordinal) => ({
-      startedDateTime,
-      time: 0,
-      request: {
-        method: ordinal === 2 ? "PATCH" : "GET",
-        url: "http://app.example/api/settings",
-        ...(ordinal === 2
-          ? {
-              postData: {
-                mimeType: "application/json",
-                text: '{"theme":"dark"}',
-              },
-            }
-          : {}),
-      },
-      response: {
-        status: 200,
-        content: {
-          mimeType: "application/json",
-          text: ordinal === 0 ? '{"theme":"light"}' : '{"theme":"dark"}',
-        },
-      },
-    }));
+    const entries = environmentStatePreWriteEntries(starts);
     const parent = analysisViewCaptureEvidence(
       environmentManifestCaptureFixture(entries),
     );
