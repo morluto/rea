@@ -484,6 +484,7 @@
 * **mcp:** share server result readers ([#15174](https://github.com/morluto/rea/issues/15174)) ([0460fb7](https://github.com/morluto/rea/commit/0460fb757a990d30233524a6dbce4d9fb1b17fea))
 * **model:** share cancellation read spy ([#15782](https://github.com/morluto/rea/issues/15782)) ([34abfa1](https://github.com/morluto/rea/commit/34abfa167c366bd9cc0fe5dd952b32247220bbbe))
 * **n64:** reuse the artifact reader fixture ([#15471](https://github.com/morluto/rea/issues/15471)) ([14b006a](https://github.com/morluto/rea/commit/14b006a5175fd1f94e624edb6240da7fa74f9cfc))
+* **native:** change the Mach-O source size when simulating a mutation ([#15798](https://github.com/morluto/rea/issues/15798)) ([044f330](https://github.com/morluto/rea/commit/044f3309a8b89c703528488d65af41410baadaae))
 * **native:** give the unaligned FAT slice case its spare byte explicitly ([0bfff49](https://github.com/morluto/rea/commit/0bfff49176c0df91947f574c77f3dc6bb7bd19f0)), refs [#15534](https://github.com/morluto/rea/issues/15534)
 * **nds:** share directory-chain fixture ([#15480](https://github.com/morluto/rea/issues/15480)) ([43e69a3](https://github.com/morluto/rea/commit/43e69a39845917381e0b1c36aa3ad12f4d0ad751))
 * **ntfs:** reuse resident attribute fixture ([#15556](https://github.com/morluto/rea/issues/15556)) ([fa1970f](https://github.com/morluto/rea/commit/fa1970fd7883f413cc14970f06443c8c6327e992))
