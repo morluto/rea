@@ -52,15 +52,15 @@ describe("target failure projection", () => {
   it.each(TARGET_FAILURE_KINDS)(
     "derives the public contract of %s from its kind",
     (kind) => {
-      const { code, category, retry } = TARGET_FAILURE_CONTRACT[kind];
+      const { code, category, retry_class } = TARGET_FAILURE_CONTRACT[kind];
       const failure = failureOf(kind);
       const projected = project(failure);
       expect(projected).toMatchObject({
         code,
         category,
-        retry,
+        retry_class,
         // `retryable` keeps its contract meaning: the unchanged request may succeed.
-        retryable: retry === "backoff",
+        retryable: retry_class === "same_call",
         remediation: {
           action: targetFailureRecovery("inspect_elf_notes", failure),
         },
@@ -74,6 +74,7 @@ describe("target failure projection", () => {
         },
       });
       expect(projected).not.toHaveProperty("recovery");
+      expect(projected).not.toHaveProperty("retry");
       // The generated catalogue row states the same retry contract.
       expect(
         analysisErrorCatalogue().find(
@@ -116,7 +117,6 @@ describe("target failure projection", () => {
       retryable: false,
     });
     expect(projected.retry_class).not.toBe("same_call");
-    expect(projected).not.toHaveProperty("retry");
   });
 
   it("gives no two kinds with unrelated caller actions one code", () => {
@@ -133,14 +133,14 @@ describe("target failure projection", () => {
     ).toEqual([["unrecognized", "unsupported", "malformed", "truncated"]]);
   });
 
-  it("refines an io failure's retry hint from its errno fact", () => {
+  it("refines an io failure's retry class from its errno fact", () => {
     expect(project(failureOf("io"))).toMatchObject({
-      retry: "none",
+      retry_class: "never",
       retryable: false,
     });
     expect(
       project({ ...failureOf("io"), kind: "io", transient: true }),
-    ).toMatchObject({ retry: "backoff", retryable: true });
+    ).toMatchObject({ retry_class: "same_call", retryable: true });
   });
 
   it("reports measured extents for a truncated structure", () => {

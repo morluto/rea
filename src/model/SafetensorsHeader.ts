@@ -9,7 +9,9 @@ import type {
   ModelTensor,
 } from "../domain/model/modelArtifact.js";
 import { ModelHeaderReader } from "./ModelHeaderReader.js";
+import { unrecognizedInput } from "../domain/parseFailure.js";
 import {
+  MODEL_FORMAT,
   MODEL_HEADER_BYTES,
   MODEL_JSON_NESTING,
   modelCapacityFailure,
@@ -316,8 +318,12 @@ export const readSafetensorsHeader = async (
     (brace !== 0x7b || length > BigInt(MODEL_HEADER_BYTES))
   )
     rejectPickle();
+  // Neither GGUF magic nor a safetensors JSON header: another format's bytes, not a damaged model.
   if (brace !== 0x7b)
-    rejectModel("File does not contain a GGUF or safetensors header");
+    throw unrecognizedInput(
+      MODEL_FORMAT,
+      "File does not contain a GGUF or safetensors header",
+    );
   reader.requireFileExtent(8, length);
   const size = Number(length);
   reader.guarantee(size - 1);

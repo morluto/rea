@@ -1,3 +1,4 @@
+import { viewParentIdentity } from "./viewParentIdentity.js";
 import { analysisViewPageFields } from "./analysisViewPageFields.js";
 import { z } from "zod";
 import {
@@ -9,7 +10,7 @@ import {
 import { ok } from "../result.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
-  assertOwnedView,
+  ownedView,
   type AdmittedView,
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
@@ -21,7 +22,12 @@ import {
   completeWithinViewCoverage,
   selectedViewPage,
 } from "./analysisViewCoverage.js";
-import { filterSet, pickFields, selectViewRows } from "./selectViewRows.js";
+import {
+  indexedRow,
+  filterSet,
+  pickFields,
+  selectViewRows,
+} from "./selectViewRows.js";
 
 const peRow = pe.shape.exports.element;
 const elfRow = elf.shape.exports.element;
@@ -133,15 +139,15 @@ const exportNameMatcher = (
 /** Read selected export facts without reopening the artifact or reinterpreting its tables. */
 export const projectNativeExportsView = (
   parent: AnalysisViewParent,
-  view: AdmittedView,
+  admitted: AdmittedView,
 ) => {
-  if (view.kind !== "summary" && view.kind !== "native-exports")
+  const view = ownedView<
+    SummaryAnalysisView | z.output<typeof nativeExportsViewRequestSchema>
+  >(admitted, "summary", "native-exports");
+  if (view === undefined)
     return invalidAnalysisView(
       "Native export Evidence supports summary and native-exports views.",
     );
-  assertOwnedView<
-    SummaryAnalysisView | z.output<typeof nativeExportsViewRequestSchema>
-  >(view, "summary", "native-exports");
   const parsed = readReport(parent);
   if (!parsed.ok) return parsed;
   const report = parsed.value;
@@ -153,9 +159,7 @@ export const projectNativeExportsView = (
     limitation_count: limitations.length,
   };
   const shared = {
-    parent_evidence_id: parent.evidenceId,
-    parent_operation: "inspect_native_exports" as const,
-    parent_digest: parent.evidenceId.slice(3),
+    ...viewParentIdentity(parent, "inspect_native_exports"),
     artifact: { path: report.artifact.path, sha256: report.artifact.sha256 },
     limitations: boundedViewLimitations(parent, limitations),
     unknowns:
@@ -180,10 +184,7 @@ export const projectNativeExportsView = (
       issues,
       view,
       undefined,
-      (row, source_index) => ({
-        ...row,
-        source_index,
-      }),
+      indexedRow,
       indices,
     );
     return ok({

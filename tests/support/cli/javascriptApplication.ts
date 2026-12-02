@@ -5,6 +5,7 @@ import { promisify } from "node:util";
 import { expect } from "vitest";
 import { z } from "zod";
 
+import { toolContract } from "../../../src/contracts/toolContracts.js";
 import { javascriptApplicationAnalysisResultSchema } from "../../../src/domain/javascript/javascriptApplicationAnalysis.js";
 import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
 import { INLINE_EVIDENCE_MCP_ENVIRONMENT } from "../../../scripts/lib/mcp-verification-environment.mjs";
@@ -82,6 +83,39 @@ export const analyzeJavaScriptDirectory = async (
   return z
     .object({ normalized_result: javascriptApplicationAnalysisResultSchema })
     .parse(document).normalized_result;
+};
+
+/** Compare the CLI and default stdio MCP Evidence before querying the same server. */
+export const analyzeJavaScriptDirectoryWithMcpEvidence = async (
+  cli: TestCli,
+  root: string,
+) => {
+  const output = toolContract("analyze_javascript_application").outputSchema;
+  const cliResponse = await cli.run({
+    arguments: [
+      "analyze-javascript-application",
+      root,
+      "--artifact-format",
+      "directory",
+      "--json",
+    ],
+  });
+  expect(cliResponse.exitCode).toBe(0);
+  const cliEvidence = output.parse(cliResponse.json);
+  const { client } = await connectLocalToolsMcp();
+  const response = await client.callTool({
+    name: "analyze_javascript_application",
+    arguments: { input_path: root, format: "directory" },
+  });
+  expect(response.isError).not.toBe(true);
+  const evidence = output.parse(response.structuredContent);
+  expect(evidence.evidence_id).toBe(cliEvidence.evidence_id);
+  const text = response.content.find((item) => item.type === "text");
+  if (text?.type !== "text") throw new Error("Missing MCP text result");
+  expect(output.parse(JSON.parse(text.text)).evidence_id).toBe(
+    evidence.evidence_id,
+  );
+  return { client, evidence };
 };
 
 export const sourceEvidence = (

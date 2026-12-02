@@ -23,6 +23,7 @@ import {
   ociImageLayoutSchema,
   parseOciDigest,
 } from "../domain/oci/imageLayout.js";
+import { Budget } from "../domain/budget.js";
 import { jsonByteLength } from "../domain/jsonSerialization.js";
 import { ParseFailureError } from "../domain/parseFailure.js";
 import { primaryAnalysisError } from "../domain/analysisErrorBase.js";
@@ -78,6 +79,8 @@ const expectDescriptorBytesLimit = async (root: string) => {
       limit: { name: "max_descriptor_bytes", maximum: 1024 },
     },
   });
+  // Text is charged as it is retained, so the layout's total is unknown.
+  await expect(result).rejects.not.toHaveProperty("failure.limit.required");
 };
 
 it("inventories a single-platform layout and keeps Env values by default", async () => {
@@ -154,6 +157,7 @@ it("inventories a single-platform layout and keeps Env values by default", async
     OCI_IMAGE_LAYOUT_LIMITATIONS.envRedacted,
   );
   const hashed = report.blobs.filter((blob) => blob.hashed);
+  expect(hashed.length).toBeGreaterThan(0);
   expect(hashed.every((blob) => blob.sha256 !== null)).toBe(true);
 });
 
@@ -868,6 +872,7 @@ it("records nested index depth as a finding once the bound is exceeded", async (
       expect.objectContaining({ kind: "nested_index_depth_exceeded" }),
     ]),
   );
+  expect(report.indexes.length).toBeGreaterThan(0);
   expect(report.indexes.every((index) => index.depth <= 1)).toBe(true);
   expect(report.coverage.status).toBe("partial");
 });
@@ -2778,8 +2783,10 @@ it("refuses a layout past max_descriptors and names that allowance", async () =>
       if (!(cause instanceof OciImageLayoutRefusal)) return false;
       expect(cause.failure).toMatchObject({
         kind: "limit",
-        limit: { name: "max_descriptors", maximum: 20, required: 21 },
+        limit: { name: "max_descriptors", maximum: 20 },
       });
+      // Descriptors are counted while decoding; the layout declares no total.
+      expect(cause.failure).not.toHaveProperty("limit.required");
       expect(cause.layoutObservation).toMatchObject({
         kind: "file-snapshot-hash",
         path: "oci-layout",
@@ -3102,7 +3109,7 @@ it("refuses a layout whose shared config expands past max_config_bytes", async (
   });
   expect(exactReport.images).toHaveLength(5);
   const maximum = configBytes * 2;
-  await expectConfigBudgetRefusal(root, maximum, configBytes * 3);
+  await expectConfigBudgetRefusal(root, maximum);
 });
 
 it("charges expanded history records rather than config source bytes", async () => {
@@ -3133,13 +3140,11 @@ it("charges expanded history records rather than config source bytes", async () 
     await reader.close();
   }
   expect(factBytes).toBeGreaterThan(maximum);
-  const required = await expectConfigBudgetRefusal(root, maximum);
-  expect(required).toBeGreaterThan(maximum);
-  expect(required).toBeLessThan(factBytes);
+  await expectConfigBudgetRefusal(root, maximum);
   // Exact serialized size is admitted without over-charging or double-charging.
   const exact = await inspectLayout(root, { max_config_bytes: factBytes });
   expect(exact.images[0]?.history).toHaveLength(256);
-  await expectConfigBudgetRefusal(root, factBytes - 1, factBytes);
+  await expectConfigBudgetRefusal(root, factBytes - 1);
 });
 
 it("refuses a large sparse history before building every expanded record", async () => {
@@ -3160,11 +3165,12 @@ it("refuses a large sparse history before building every expanded record", async
     comment: null,
   });
   const fullHistoryBytes = count * (emptyRecordBytes + 1);
-  const required = await expectConfigBudgetRefusal(root, maximum);
-  expect(required).toBeGreaterThan(maximum);
   // Stops on the first record past `maximum`, far below the ~3.4 MB full array.
-  expect(required).toBeLessThanOrEqual(maximum + emptyRecordBytes + 1);
-  expect(required).toBeLessThan(fullHistoryBytes / 100);
+  const refused = await expectConfigBudgetRefusal(root, maximum);
+  expect(refused?.maximum).toBe(maximum);
+  expect(refused?.reached).toBeGreaterThan(maximum);
+  expect(refused?.reached).toBeLessThanOrEqual(maximum + emptyRecordBytes + 1);
+  expect(refused?.reached).toBeLessThan(fullHistoryBytes / 100);
 });
 
 it("refuses expanding config Env bindings before building every binding", async () => {
@@ -3179,10 +3185,10 @@ it("refuses expanding config Env bindings before building every binding", async 
   await writeSharedLayerLayout(root, 1, 1, config);
   const maximum = 2048;
   const oneBindingBytes = jsonByteLength({ name: "A", value: null });
-  const required = await expectConfigBudgetRefusal(root, maximum);
-  expect(required).toBeGreaterThan(maximum);
-  expect(required).toBeLessThanOrEqual(maximum + oneBindingBytes + 1);
-  expect(required).toBeLessThan((count * oneBindingBytes) / 100);
+  const refused = await expectConfigBudgetRefusal(root, maximum);
+  expect(refused?.reached).toBeGreaterThan(maximum);
+  expect(refused?.reached).toBeLessThanOrEqual(maximum + oneBindingBytes + 1);
+  expect(refused?.reached).toBeLessThan((count * oneBindingBytes) / 100);
 });
 
 it("charges a second distinct config against the remaining max_config_bytes allowance", async () => {
@@ -3262,18 +3268,40 @@ it("charges a second distinct config against the remaining max_config_bytes allo
     empty_layer: null,
     comment: null,
   });
-  const required = await expectConfigBudgetRefusal(root, maximum);
-  expect(required).toBeGreaterThan(maximum);
-  expect(required).toBeLessThanOrEqual(maximum + emptyRecordBytes + 1);
+  // The second config is charged against what the first left, and stops on
+  // its first record past that remainder.
+  const refused = await expectConfigBudgetRefusal(root, maximum);
+  expect(refused?.maximum).toBe(maximum - firstBytes);
+  expect(refused?.reached).toBeLessThanOrEqual(
+    maximum - firstBytes + emptyRecordBytes + 1,
+  );
 });
 
+/** Where the refused budget charge stopped: the amount it would have reached. */
+interface RefusedCharge {
+  readonly reached: number;
+  readonly maximum: number;
+}
+
+/**
+ * Expect a max_config_bytes refusal with no requirement (facts are charged
+ * as they are built, so the total is unknown), and return the refused charge
+ * so a test can show how early the parse stopped.
+ */
 const expectConfigBudgetRefusal = async (
   root: string,
   maximum: number,
-  expectedRequired?: number,
-): Promise<number> => {
+): Promise<RefusedCharge | undefined> => {
   const reader = new DirectoryArtifactReader(root);
-  let observedRequired: number | undefined;
+  let refused: RefusedCharge | undefined;
+  const original = Budget.prototype.charge;
+  const charges = vi
+    .spyOn(Budget.prototype, "charge")
+    .mockImplementation(function (this: Budget, amount, exhausted) {
+      if (amount > this.remaining)
+        refused = { reached: this.used + amount, maximum: this.maximum };
+      original.call(this, amount, exhausted);
+    });
   try {
     await expect(
       parseOciImageLayout(
@@ -3288,22 +3316,13 @@ const expectConfigBudgetRefusal = async (
       if (!(cause instanceof ParseFailureError)) return false;
       expect(cause.failure).toMatchObject({
         kind: "limit",
-        limit: {
-          name: "max_config_bytes",
-          maximum,
-          ...(expectedRequired === undefined
-            ? {}
-            : { required: expectedRequired }),
-        },
+        limit: { name: "max_config_bytes", maximum },
       });
-      if (cause.failure.kind !== "limit") return false;
-      expect(typeof cause.failure.limit.required).toBe("number");
-      if (typeof cause.failure.limit.required !== "number") return false;
-      expect(cause.failure.limit.required).toBeGreaterThan(maximum);
-      observedRequired = cause.failure.limit.required;
+      expect(cause.failure).not.toHaveProperty("limit.required");
       return true;
     });
   } finally {
+    charges.mockRestore();
     await reader.close();
   }
   const provider = new OciImageLayoutProvider();
@@ -3315,16 +3334,15 @@ const expectConfigBudgetRefusal = async (
       }),
     );
     expect(result.ok).toBe(false);
-    if (!result.ok)
-      expect(JSON.stringify(primaryAnalysisError(result.error))).toContain(
-        "max_config_bytes",
-      );
+    if (!result.ok) {
+      const error = JSON.stringify(primaryAnalysisError(result.error));
+      expect(error).toContain("max_config_bytes");
+      expect(error).not.toContain("required_value");
+    }
   } finally {
     await provider.close();
   }
-  if (observedRequired === undefined)
-    throw new Error("expected max_config_bytes refusal with numeric required");
-  return observedRequired;
+  return refused;
 };
 
 it("reports invalid rootfs.diff_ids members and keeps the other image facts", async () => {

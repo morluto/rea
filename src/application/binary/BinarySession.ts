@@ -118,6 +118,7 @@ import type {
   BundleResourceClientFactory,
 } from "./BundleResourceSession.js";
 import { invariantViolation } from "../../domain/internalInvariant.js";
+import { overwriteExceptOpenTarget } from "./openTargetOverwrite.js";
 import {
   admitActiveTargetOperation,
   admitExternalMutation,
@@ -1043,7 +1044,10 @@ export class BinarySession
         const written = await writeEvidenceBundle(
           bundle,
           options.savePath,
-          options.overwrite ?? false,
+          overwriteExceptOpenTarget(
+            options.overwrite ?? false,
+            this.activeTarget(),
+          ),
           this.fileResources,
           options.signal,
           "reset_investigation",

@@ -1,7 +1,6 @@
-import { binaryMetadataArchitecture } from "../../domain/binaryMetadataArchitecture.js";
 import {
   machoSelectionAnswersArchitecture,
-  metadataReportSubjectFormat,
+  metadataReportSubjectFacts,
 } from "../../domain/apple/machoTargetSelection.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import type { GoBinaryPort } from "../../ports/go/GoBinaryPort.js";
@@ -51,7 +50,6 @@ export class GoBinaryService {
             parameters.architecture,
           ),
         buildEvidence: (value, identity, parameters) => {
-          const architecture = binaryMetadataArchitecture(value.architecture);
           return observedFileEvidence(
             value,
             identity,
@@ -66,10 +64,7 @@ export class GoBinaryService {
                     end: value.build_info.header_offset + 32,
                   },
                 ],
-            {
-              format: metadataReportSubjectFormat(value),
-              ...(architecture === undefined ? {} : { architecture }),
-            },
+            metadataReportSubjectFacts(value),
           );
         },
       },

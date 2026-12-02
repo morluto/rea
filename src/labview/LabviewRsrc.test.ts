@@ -1,7 +1,4 @@
-import {
-  AnalysisTargetFailureError,
-  AnalysisInputError,
-} from "../domain/analysisErrorCore.js";
+import { AnalysisTargetFailureError } from "../domain/analysisErrorCore.js";
 import { deflateSync } from "node:zlib";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -485,17 +482,6 @@ describe("LabviewArtifactProvider", () => {
     await provider.close();
   });
 
-  it("refuses a selected file that is not a LabVIEW container", async () => {
-    const root = await createTestTempDirectory("rea-labview-bad-");
-    const path = join(root, "fixture.bin");
-    await writeFile(path, Buffer.from("not a LabVIEW artifact"));
-    const provider = new LabviewArtifactProvider();
-    const result = await provider.inspect({ path });
-    expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.error._tag).toBe("AnalysisInputError");
-    await provider.close();
-  });
-
   it("reports cancellation that arrives after the read starts", async () => {
     const root = await createTestTempDirectory("rea-labview-cancel-");
     const path = join(root, "fixture.vi");
@@ -543,9 +529,8 @@ describe("LabviewArtifactProvider", () => {
     try {
       const result = await provider.inspect({ path });
       if (result.ok) throw new Error("expected a refusal");
-      expect(result.error).toBeInstanceOf(AnalysisInputError);
-      if (!(result.error instanceof AnalysisInputError)) throw result.error;
-      return result.error.issues[0]?.message ?? "";
+      expect(result.error).toBeInstanceOf(AnalysisTargetFailureError);
+      return projectAnalysisError(result.error);
     } finally {
       await provider.close();
     }
@@ -572,15 +557,23 @@ describe("LabviewArtifactProvider", () => {
       Buffer.concat([Buffer.from("MZ"), Buffer.alloc(30)]),
     ],
   ])("refuses %s as not LabVIEW, not as an unreadable PE", async (_, bytes) => {
-    const message = await refusalMessage("input.bin", bytes);
-    expect(message).toContain("not a LabVIEW RSRC container");
-    expect(message).not.toContain("could not be read");
+    const refusal = await refusalMessage("input.bin", bytes);
+    // The file's format, not the request: the schema cannot correct it.
+    expect(refusal.recovery).toBeUndefined();
+    expect(refusal).toMatchObject({
+      code: "unsupported_target",
+      retry_class: "never",
+      details: { failure_kind: "unrecognized", format: "labview" },
+    });
   });
 
   it("reports a declared PE that cannot be admitted as unexamined", async () => {
     // "PE\0\0" at e_lfanew followed by a truncated COFF header.
-    const message = await refusalMessage("broken.exe", mzWith("PE\0\0", 4));
-    expect(message).toContain("could not be read");
+    const refusal = await refusalMessage("broken.exe", mzWith("PE\0\0", 4));
+    // An unread resource tree may still hold a container: the PE is malformed.
+    expect(refusal).toMatchObject({
+      details: { failure_kind: "malformed", format: "pe" },
+    });
   });
 
   it("rejects a section-start table that overlaps the block headers", () => {

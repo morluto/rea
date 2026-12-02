@@ -62,6 +62,7 @@ import {
   buildTocPastEofPackage,
   truncatedPkgHeader,
   buildCpioOdc,
+  gzipCpio,
   buildXar,
 } from "./macosPkg/MacosPkg.fixture.js";
 import {
@@ -93,6 +94,24 @@ const entriesOf = async (
     throw cause;
   }
 };
+
+it("refuses cpio members past the member allowance without claiming a total", () => {
+  const archive = buildCpioOdc(
+    Array.from({ length: 5 }, (_, index) => ({
+      name: `f${String(index)}`,
+      mode: 0o100644,
+      data: Buffer.from("x"),
+    })),
+  );
+  const parsed = parseCpioOdcPrefix(archive, 2, 2);
+  expect(parsed.members).toHaveLength(2);
+  expect(parsed.failure).toMatchObject({
+    kind: "limit",
+    failure: { limit: { name: "macos_pkg_cpio_members", maximum: 2 } },
+  });
+  // cpio declares no member count, so the stop says nothing about the total.
+  expect(parsed.failure).not.toHaveProperty("failure.limit.required");
+});
 
 it("round-trips odc cpio members including a symlink", () => {
   const archive = buildCpioOdc([
@@ -348,16 +367,14 @@ it("retains known files and reports ambiguous reused-inode aliases as unavailabl
       files: [
         {
           path: "Payload",
-          bytes: gzipSync(
-            buildCpioOdc([
-              { ...linked, name: "ordinary", data: Buffer.from("A") },
-              { ...linked, name: "._ordinary" },
-              { ...linked, name: "._base", data: metadata },
-              { ...linked, name: "./base" },
-              { ...linked, name: "alias", data: Buffer.from("C") },
-              { ...linked, name: "._alias" },
-            ]),
-          ),
+          bytes: gzipCpio([
+            { ...linked, name: "ordinary", data: Buffer.from("A") },
+            { ...linked, name: "._ordinary" },
+            { ...linked, name: "._base", data: metadata },
+            { ...linked, name: "./base" },
+            { ...linked, name: "alias", data: Buffer.from("C") },
+            { ...linked, name: "._alias" },
+          ]),
         },
       ],
     }),
@@ -1200,13 +1217,11 @@ it("charges cpio hard-link aliases against the expansion budget", async () => {
       },
       {
         path: "Payload",
-        bytes: gzipSync(
-          buildCpioOdc([
-            { name: ".", mode: 0o040755 },
-            { ...linked, name: "original.bin", data: body },
-            { ...linked, name: "alias.bin" },
-          ]),
-        ),
+        bytes: gzipCpio([
+          { name: ".", mode: 0o040755 },
+          { ...linked, name: "original.bin", data: body },
+          { ...linked, name: "alias.bin" },
+        ]),
       },
     ],
   });
@@ -1267,13 +1282,11 @@ it("lets admitted cpio aliases exhaust the budget for a later component", async 
       },
       {
         path: "A.pkg/Payload",
-        bytes: gzipSync(
-          buildCpioOdc([
-            { name: ".", mode: 0o040755 },
-            { ...linked, name: "original.bin", data: body },
-            { ...linked, name: "alias.bin" },
-          ]),
-        ),
+        bytes: gzipCpio([
+          { name: ".", mode: 0o040755 },
+          { ...linked, name: "original.bin", data: body },
+          { ...linked, name: "alias.bin" },
+        ]),
       },
       { path: "B.pkg", type: "directory" },
       {
@@ -1282,12 +1295,10 @@ it("lets admitted cpio aliases exhaust the budget for a later component", async 
       },
       {
         path: "B.pkg/Payload",
-        bytes: gzipSync(
-          buildCpioOdc([
-            { name: ".", mode: 0o040755 },
-            { name: "big.bin", mode: 0o100644, data: body },
-          ]),
-        ),
+        bytes: gzipCpio([
+          { name: ".", mode: 0o040755 },
+          { name: "big.bin", mode: 0o100644, data: body },
+        ]),
       },
     ],
   });
@@ -1648,6 +1659,9 @@ it("records an oversize refusal when a zlib PackageInfo inflates past its metada
     expect(reader.formatMetadata()?.refusals).toEqual([
       expect.objectContaining({
         code: "oversize",
+        message: expect.stringContaining(
+          "raise artifact_limits.expanded_bytes to admit larger installer metadata",
+        ),
         path: "PackageInfo",
       }),
     ]);
@@ -1738,7 +1752,7 @@ it("reports a deep TOC as the XML element-depth allowance", async () => {
       translateArtifactFailure("inspect_artifact", path, failure),
     ),
   ).toMatchObject({
-    code: "partial",
+    code: "resource_constraint",
     details: {
       boundary: "capacity",
       reported_limits: {
@@ -1837,12 +1851,10 @@ it("populates linkTarget for XAR and cpio symlinks, keeps raw cpio target bytes,
         { path: "xar-link", type: "symlink", link: xarTarget },
         {
           path: "Payload",
-          bytes: gzipSync(
-            buildCpioOdc([
-              { name: ".", mode: 0o040755 },
-              { name: "cpio-link", mode: 0o120777, data: cpioTarget },
-            ]),
-          ),
+          bytes: gzipCpio([
+            { name: ".", mode: 0o040755 },
+            { name: "cpio-link", mode: 0o120777, data: cpioTarget },
+          ]),
         },
       ],
     });
@@ -1922,13 +1934,11 @@ it("populates linkTarget for XAR and cpio symlinks, keeps raw cpio target bytes,
 
 it("enforces a package-wide cpio member cap across multiple Payload archives", async () => {
   const emptyMembers = (prefix: string, count: number) =>
-    gzipSync(
-      buildCpioOdc(
-        Array.from({ length: count }, (_, index) => ({
-          name: `${prefix}${String(index)}`,
-          mode: 0o100644,
-        })),
-      ),
+    gzipCpio(
+      Array.from({ length: count }, (_, index) => ({
+        name: `${prefix}${String(index)}`,
+        mode: 0o100644,
+      })),
     );
   const { reader, entries, coverage } = await entriesOf(
     buildXar({
@@ -2339,12 +2349,10 @@ it("charges stored PackageInfo reads against the shared artifact_limits.expanded
     `<pkg-info identifier="com.rea.shared" version="1.0.0">${" ".repeat(64 * 1024)}</pkg-info>`,
     "utf8",
   );
-  const payloadBytes = gzipSync(
-    buildCpioOdc([
-      { name: ".", mode: 0o040755 },
-      { name: "big.bin", mode: 0o100644, data: Buffer.alloc(64 * 1024, 0x61) },
-    ]),
-  );
+  const payloadBytes = gzipCpio([
+    { name: ".", mode: 0o040755 },
+    { name: "big.bin", mode: 0o100644, data: Buffer.alloc(64 * 1024, 0x61) },
+  ]);
   const pkg = buildXar({
     files: [
       { path: "PackageInfo", bytes: pkgInfo },
@@ -2376,13 +2384,11 @@ it("charges stored PackageInfo reads against the shared artifact_limits.expanded
 });
 
 it("strips repeated leading ./ prefixes from cpio member names while preserving sourcePath and archive-root entries", async () => {
-  const payload = gzipSync(
-    buildCpioOdc([
-      { name: "./.", mode: 0o040755 },
-      { name: "././", mode: 0o040755 },
-      { name: "././usr/bin/tool", mode: 0o100755, data: Buffer.from("tool\n") },
-    ]),
-  );
+  const payload = gzipCpio([
+    { name: "./.", mode: 0o040755 },
+    { name: "././", mode: 0o040755 },
+    { name: "././usr/bin/tool", mode: 0o100755, data: Buffer.from("tool\n") },
+  ]);
   const pkgBytes = buildXar({
     files: [
       {
@@ -2432,13 +2438,11 @@ it("strips repeated leading ./ prefixes from cpio member names while preserving 
 
 it("raises cpio member-count and decoded-archive-byte allowances when artifact_limits.expanded_bytes is raised", async () => {
   const emptyMembers = (prefix: string, count: number) =>
-    gzipSync(
-      buildCpioOdc(
-        Array.from({ length: count }, (_, index) => ({
-          name: `${prefix}${String(index)}`,
-          mode: 0o100644,
-        })),
-      ),
+    gzipCpio(
+      Array.from({ length: count }, (_, index) => ({
+        name: `${prefix}${String(index)}`,
+        mode: 0o100644,
+      })),
     );
   const manyMembersPkg = buildXar({
     files: [
@@ -2490,12 +2494,10 @@ it("raises cpio member-count and decoded-archive-byte allowances when artifact_l
   // A > 64 MiB gzip-decoded Payload is refused under the 64 MiB default and
   // admitted when artifact_limits.expanded_bytes is raised above its decoded size.
   const over64MibSize = 64 * 1024 * 1024 + 4096;
-  const largePayloadGz = gzipSync(
-    buildCpioOdc([
-      { name: ".", mode: 0o040755 },
-      { name: "big.bin", mode: 0o100644, data: Buffer.alloc(over64MibSize) },
-    ]),
-  );
+  const largePayloadGz = gzipCpio([
+    { name: ".", mode: 0o040755 },
+    { name: "big.bin", mode: 0o100644, data: Buffer.alloc(over64MibSize) },
+  ]);
   const largePayloadPkg = buildXar({
     files: [
       {
