@@ -12,10 +12,14 @@ import html as _html
 from dataclasses import dataclass
 from pathlib import Path
 
+from .. import fonts as _fonts
 from . import html as H
 from .tree import expand
 
 FONT_SUFFIXES = (".woff2", ".woff", ".ttf", ".otf")
+_WEIGHT_TOKENS = (("extralight", "200"), ("ultralight", "200"), ("semibold", "600"), ("demibold", "600"),
+                  ("extrabold", "800"), ("ultrabold", "800"), ("thin", "100"), ("light", "300"),
+                  ("regular", "400"), ("medium", "500"), ("bold", "700"), ("black", "900"), ("heavy", "900"))
 FIT_SCRIPT = """(function () {
   var c = document.querySelector('.penx-canvas');
   function fit() {
@@ -76,30 +80,51 @@ def _by_id(n: H.PNode, node_id: str):
     return None
 
 
-def _font_faces(families: set[str], font_dir: Path | None) -> tuple[str, dict]:
+def _font_weight_style(stem: str) -> tuple[str, str]:
+    low = stem.lower()
+    style = "italic" if "italic" in low else "normal"
+    if "-vf" in low or "variable" in low:
+        return "100 950", style
+    for tok, w in _WEIGHT_TOKENS:
+        if tok in low:
+            return w, style
+    return "100 950", style
+
+
+def _font_faces(families: set[str], font_dir: Path | None, doc_fonts: list | None = None,
+                asset_url=None) -> tuple[str, dict]:
     found: dict[str, str | None] = {f: None for f in sorted(families)}
-    if font_dir is None:
-        return "", found
-    files = [p for p in font_dir.iterdir() if p.suffix.lower() in FONT_SUFFIXES]
     css = []
-    for fam in found:
-        key = fam.lower().replace(" ", "")
-        for p in files:
-            if p.stem.lower().replace(" ", "").replace("-", "") .startswith(key.replace("-", "")):
-                found[fam] = str(p)
-                css.append(f"@font-face {{ font-family: {H.quote_family(fam)}; src: url('{p.resolve().as_uri()}'); "
-                           f"font-weight: 100 950; font-display: block; }}")
-                break
+    if doc_fonts and asset_url is not None:
+        grouped = _fonts.grouped(doc_fonts)
+        doc_css = _fonts.style_face_css(grouped, asset_url)
+        if doc_css:
+            css.append(doc_css)
+            by_name = {r["name"].lower(): r for r in grouped}
+            for fam in found:
+                rec = by_name.get(fam.lower())
+                if rec and rec.get("styles"):
+                    found[fam] = asset_url(rec["styles"][0]["url"])
+    if font_dir is not None:
+        files = sorted((p for p in font_dir.iterdir() if p.suffix.lower() in FONT_SUFFIXES), key=lambda p: p.name)
+        for fam in found:
+            key = fam.lower().replace(" ", "").replace("-", "")
+            for p in files:
+                if p.stem.lower().replace(" ", "").replace("-", "").startswith(key):
+                    found[fam] = found[fam] or str(p)
+                    weight, style = _font_weight_style(p.stem)
+                    css.append(f"@font-face {{ font-family: {H.quote_family(fam)}; src: url('{p.resolve().as_uri()}'); "
+                               f"font-weight: {weight}; font-style: {style}; font-display: block; }}")
     return "\n".join(css), found
 
 
 def render(doc: dict, base: Path | None = None, page=None, node: str | None = None, fit: str = "width",
-           font_dir: Path | None = None, title: str | None = None) -> Result:
+           font_dir: Path | None = None, title: str | None = None, boxes: dict | None = None) -> Result:
     exp = expand(doc)
     variables = H.Variables(doc)
     pages = [H.build(p, None, variables.default_theme, variables) for p in exp.pages]
     pg = _pick_page(pages, page)
-    w = H.Writer(base)
+    w = H.Writer(base, boxes=boxes)
     canvas = H.El("div", {"class": "penx-canvas", "data-pencil-page": pg.r.id})
     w.roots.append(canvas)
     w.stack.append(canvas)
@@ -130,7 +155,7 @@ def render(doc: dict, base: Path | None = None, page=None, node: str | None = No
         finally:
             w.stack.pop()
     w.stack.pop()
-    faces, fonts = _font_faces(w.fonts, font_dir)
+    faces, fonts = _font_faces(w.fonts, font_dir, doc.get("fonts"), w.asset_url)
     body = "\n".join(H.emit(e, 1) for e in w.roots)
     name = title or (node if node else (pg.p.get("name") or pg.r.id or "page"))
     script = f"\n  <script>\n{FIT_SCRIPT}\n  </script>" if fit == "width" else ""

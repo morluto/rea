@@ -21,12 +21,12 @@ import posixpath
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
-from urllib.parse import unquote, urlparse
+from urllib.parse import quote, unquote, urlparse
 
 from ..jsval import number_to_string
 from . import props as P
 from . import svgpath
-from .tree import RNode
+from .tree import RNode, _yne
 
 ICONS = json.loads((Path(__file__).with_name("icons.json")).read_text(encoding="utf-8"))
 GENERIC = {"apple-system", "blinkmacsystemfont", "sans-serif", "serif", "system-ui", "monospace", "cursive",
@@ -232,12 +232,13 @@ def emit(e: El, depth: int) -> str:
 
 class Writer:
     def __init__(self, base: Path | None, layer_ids: bool = True, layer_names: bool = False,
-                 asset_mode: str = "absolute"):
+                 asset_mode: str = "absolute", boxes: dict | None = None):
         self.base = base
         self.layer_ids = layer_ids  # Pen's export options `includeLayerIds` / `includeLayerNames`
         self.layer_names = layer_names
         # "absolute": file URIs (penx render); "relative": Pen's export mode ($B); "embed": data URIs
         self.asset_mode = asset_mode
+        self.boxes = boxes
         self.font_usages: list[tuple[str, object, str]] = []  # (family, fontWeight, fontStyle) per text node
         self.stack: list[El] = []
         self.roots: list[El] = []
@@ -314,16 +315,34 @@ class Writer:
             return
         self.with_position(c, c.p["x"] - dx, c.p["y"] - dy, lambda: self.export(c))
 
+    def size_of(self, n: PNode) -> tuple[float, float]:
+        if self.boxes:
+            b = self.boxes.get(layout_key(n))
+            if b is not None:
+                if "width" in b and "height" in b:
+                    return float(b["width"]), float(b["height"])
+                if b.get("local"):
+                    loc = b["local"]
+                    return float(loc[2]) - float(loc[0]), float(loc[3]) - float(loc[1])
+        return local_size(n)
+
+    def pos_of(self, n: PNode) -> tuple[float, float]:
+        """Laid-out position in the parent when the layout pass has the node, else the stored one."""
+        b = self.boxes.get(layout_key(n)) if self.boxes else None
+        if b is not None and "x" in b and "y" in b:
+            return float(b["x"]), float(b["y"])
+        return float(n.p.get("x") or 0.0), float(n.p.get("y") or 0.0)
+
     def needs_transform_wrapper(self, n: PNode) -> bool:
         p = n.p
         if not rotated(p["rotation"]) and not p["flipX"] and not p["flipY"]:
             return False
-        w, h = local_size(n)
+        w, h = self.size_of(n)
         return w > 0 and h > 0
 
     def transform_wrapper(self, n: PNode, flex_item: bool = True) -> None:
         """`exportTransformWrapper`: a flex item keeps its place with `flexShrink: 0`; an export root has none."""
-        w, h = local_size(n)
+        w, h = self.size_of(n)
         pts = [transform_point(n.p, x, y) for x, y in ((0, 0), (w, 0), (0, h), (w, h))]
         minx, miny = min(x for x, _ in pts), min(y for _, y in pts)
         maxx, maxy = max(x for x, _ in pts), max(y for _, y in pts)
@@ -383,15 +402,16 @@ class Writer:
     def sizes(self, s: dict, n: PNode) -> None:
         p = n.p
         inl = self.in_flow(n)
+        w, h = self.size_of(n)  # Pen reads the resolved (laid-out) size
         if n.kind == "text":
             g = p["textGrowth"]
             if g in ("fixed-width", "fixed-width-height"):
-                self.po(s, "width", p["width"], p["hSizing"], n, inl)
+                self.po(s, "width", w, p["hSizing"], n, inl)
             if g == "fixed-width-height":
-                self.po(s, "height", p["height"], p["vSizing"], n, inl)
+                self.po(s, "height", h, p["vSizing"], n, inl)
             return
-        self.po(s, "width", p["width"], p["hSizing"], n, inl)
-        self.po(s, "height", p["height"], p["vSizing"], n, inl)
+        self.po(s, "width", w, p["hSizing"], n, inl)
+        self.po(s, "height", h, p["vSizing"], n, inl)
 
     @staticmethod
     def po(s: dict, key: str, value: float, sizing: str, n: PNode, inl: bool) -> None:
@@ -480,8 +500,8 @@ class Writer:
         on = [f for f in (fills if fills is not None else n.p.get("fills") or []) if f.get("enabled")]
         if not on:
             return
-        w = local_size(n)[0] if w is None else w
-        h = local_size(n)[1] if h is None else h
+        w = self.size_of(n)[0] if w is None else w
+        h = self.size_of(n)[1] if h is None else h
         if any(raster_kind(f) != 0 for f in on):
             self.unresolved(n, "fill.raster: Pen rasterises this fill (mesh gradient, shader or transformed image)")
             return
@@ -516,7 +536,9 @@ class Writer:
             return {"image": f"url('{url}')", "repeat": "no-repeat", "size": size, "position": pos}
         if t in ("linear", "radial"):
             if t == "radial" and f["rotation"] != 0:
-                self.note(self.approximations, n, "rotated radial gradient drawn without rotation (Pen embeds an SVG)")
+                svg = rotated_radial_svg(f, w, h)
+                return {"image": f'url("data:image/svg+xml,{quote(svg, safe="-_.!~*\'()")}")',
+                        "repeat": "no-repeat", "size": "100% 100%"}
             return {"image": linear_css(f, w, h) if t == "linear" else radial_css(f, w, h), "repeat": "no-repeat",
                     "size": "100% 100%"}
         if t == "angular":
@@ -525,8 +547,7 @@ class Writer:
 
     def image_url(self, n: PNode, url: str) -> str | None:
         if not url:
-            self.unresolved(n, "image.empty-url: image fill has no url")
-            return None
+            return ""  # Pen writes `url('')` for an image fill without a url
         out = self.asset_url(url)
         self.images.append(out)
         return out.replace("'", "%27")
@@ -553,7 +574,7 @@ class Writer:
         first = next((f for f in p.get("strokeFills") or [] if f.get("enabled")), None)
         if not first or not p.get("strokeWidth"):
             return
-        w, h = local_size(n)
+        w, h = self.size_of(n)
         if first["type"] == "color":
             paint = {"color": first["color"]}
         elif first["type"] in ("linear", "radial", "angular"):
@@ -616,8 +637,8 @@ class Writer:
         p = n.p
         layered = layered_fills(p.get("fills"))
         outline = BOX
-        if includes_children(n):
-            outline = BOX_WITH_CHILDREN if visible(p.get("fills")) else SILHOUETTE
+        if includes_children(n, self.size_of, self.pos_of):
+            outline = BOX_WITH_CHILDREN if painted(p.get("fills")) else SILHOUETTE
         s: dict = {}
         self.dc(s, n, outline)
         self.fc(s, n)
@@ -643,7 +664,7 @@ class Writer:
 
     def fill_layers(self, n: PNode, fills: list) -> None:
         """`lct`: one absolutely positioned layer per fill."""
-        w, h = local_size(n)
+        w, h = self.size_of(n)
         for f in fills:
             s = {"position": "absolute", "top": 0, "left": 0, "width": "100%", "height": "100%"}
             if f.get("blendMode") not in (None, "normal"):
@@ -677,7 +698,7 @@ class Writer:
         if exports_as_svg(n):
             self.svg_shape(n)
             return
-        w, h = local_size(n)
+        w, h = self.size_of(n)
         clip = None
         if n.kind == "ellipse" and not plain_ellipse(p):
             clip = f"path('{ellipse_path(p, w, h)}')"
@@ -704,7 +725,7 @@ class Writer:
 
     def svg_element(self, n: PNode, s: dict, inner: str, extra: dict | None = None) -> None:
         """`svgElementFor`."""
-        w, h = local_size(n)
+        w, h = self.size_of(n)
         if w < 1:
             s["width"] = px(1)
         if h < 1:
@@ -721,9 +742,10 @@ class Writer:
         s: dict = {}
         self.dc(s, n, SILHOUETTE)
         self.fc(s, n)
-        w, h = max(1, local_size(n)[0]), max(1, local_size(n)[1])
+        sw, sh = self.size_of(n)
+        w, h = max(1, sw), max(1, sh)
         if n.kind == "line":
-            d, tf = f"M0 0L{num(local_size(n)[0])} {num(local_size(n)[1])}", ""
+            d, tf = f"M0 0L{num(sw)} {num(sh)}", ""
         elif n.kind == "path":
             data = p.get("pathData")
             if not isinstance(data, str) or not data.strip():
@@ -794,7 +816,7 @@ class Writer:
         fam = p.get("iconFontFamily")
         name = p.get("iconFontName")
         table = ICONS["sets"].get(ICONS["families"].get(fam, ""), {})
-        w, h = local_size(n)
+        w, h = self.size_of(n)
         extra = {"data-icon-name": name, "data-icon-set": fam, "preserveAspectRatio": "xMidYMid meet"}
         if not fam or not name or name not in table:
             self.unresolved(n, f"icon.unknown: {name!r} is not in Pen's {fam!r} icon table")
@@ -812,6 +834,14 @@ class Writer:
                  f'dominant-baseline="central" fill="{attr(color)}" style="font-variation-settings: &#39;wght&#39; '
                  f'{num(weight)}">{html.escape(glyph)}</text>')
         self.svg_element(n, s, inner, extra)
+
+    def emit_masked_with_shadow(self, s: dict, emit_fn) -> None:
+        """`emitMaskedWithShadow`: isolate `filter` drop-shadow on a wrapper when `maskImage` is set."""
+        if "filter" in s:
+            wrap = {k: s.pop(k) for k in ("position", "left", "top", "filter") if k in s}
+            self.element("div", wrap, children=emit_fn)
+            return
+        emit_fn()
 
     def text(self, n: PNode) -> None:
         p = n.p
@@ -848,14 +878,25 @@ class Writer:
         if p["textGrowth"] in ("auto", None):
             s["whiteSpace"] = "nowrap"
         content = re.sub(r"\n+$", "", p["content"].replace("\r\n", "\n"))
+        if "backdropFilter" in s:
+            mask = "linear-gradient(#000 0 0)"
+            s.update(maskImage=mask, maskClip="text", WebkitMaskImage=mask, WebkitMaskClip="text")
+            self.emit_masked_with_shadow(s, lambda: self.element_for(n, "div", s, text=content))
+            return
         self.element_for(n, "div", s, text=content)
 
     def group(self, n: PNode) -> None:
         s: dict = {}
         self.dc(s, n, SILHOUETTE)
         self.fc(s, n)
-        boxes = [(c.p["x"], c.p["y"], c.p["x"] + local_size(c)[0], c.p["y"] + local_size(c)[1])
-                 for c in n.children if c.p["enabled"]]
+        boxes = []
+        for c in n.children:
+            if not c.p["enabled"]:
+                continue
+            cw, ch = self.size_of(c)
+            pts = [transform_point(c.p, x, y) for x, y in ((0, 0), (cw, 0), (0, ch), (cw, ch))]
+            boxes.append((c.p["x"] + min(p[0] for p in pts), c.p["y"] + min(p[1] for p in pts),
+                          c.p["x"] + max(p[0] for p in pts), c.p["y"] + max(p[1] for p in pts)))
         minx = min((b[0] for b in boxes), default=0.0)
         miny = min((b[1] for b in boxes), default=0.0)
         w = max((b[2] for b in boxes), default=0.0) - minx
@@ -867,9 +908,11 @@ class Writer:
             s["height"] = px(h)
         if s.get("position") == "absolute" and w > 0 and h > 0:
             o = self.position_override(n)
-            s["left"] = px((o[0] if o else n.p["x"]) + minx)
-            s["top"] = px((o[1] if o else n.p["y"]) + miny)
-        self.note(self.approximations, n, "group bounds from children's stored sizes")
+            ox, oy = transform_point(n.p, minx, miny)
+            s["left"] = px((o[0] if o else n.p["x"]) + ox)
+            s["top"] = px((o[1] if o else n.p["y"]) + oy)
+        if self.boxes is None:
+            self.note(self.approximations, n, "group bounds from children's stored sizes")
         e = self.element_for(n, "div", s, children=lambda: self.export_children(n, minx, miny))
         self.mark_stacking(e)
 
@@ -946,18 +989,160 @@ def transform_point(p: dict, x: float, y: float) -> tuple[float, float]:
     return x * c - y * s, x * s + y * c
 
 
+def layout_key(n: PNode) -> str:
+    """The key of `n` in the sandbox's layout boxes: its id, or `instance/key` inside an instance."""
+    chain = []
+    a = n
+    while a is not None:
+        chain.append(a)
+        a = a.parent
+    chain.reverse()
+    outer, key = None, None
+    for p, a in zip([None] + chain, chain):
+        if p is None or (outer is None and not p.r.boundary):
+            continue
+        if outer is None:
+            outer, key = p.r.id, a.r.id
+        elif a.r.clone:
+            key = f"{key}/{a.r.id}" if p.r.boundary else _yne(key, a.r.id)
+        else:
+            key = a.r.id
+    return n.r.id if outer is None else f"{outer}/{key}"
+
+
 def local_size(n: PNode) -> tuple[float, float]:
     """Stored size; Pen uses its laid-out size, which the document carries for fixed and fixed-fallback boxes."""
     return float(n.p.get("width") or 0.0), float(n.p.get("height") or 0.0)
 
 
-def includes_children(n: PNode) -> bool:
-    """`silhouetteIncludesChildren`. With visible fills and no clip Pen tests each child's bounds against the
-    rounded box; penx assumes children stay inside (unverified)."""
-    if not any(c.p["enabled"] and c.p["opacity"] > 0 for c in n.children):
+def painted(fills) -> bool:
+    """`Pc`: an enabled fill that paints something (a colour or gradient stop with alpha, a visible image)."""
+    for f in fills or []:
+        if not f.get("enabled"):
+            continue
+        t = f["type"]
+        if t == "color":
+            if (rgba(f["color"]) or (0, 0, 0, 255))[3] > 0:
+                return True
+        elif t in ("linear", "radial", "angular"):
+            if f["opacityPercent"] > 0 and any((rgba(st["color"]) or (0, 0, 0, 255))[3] > 0 for st in f["stops"]):
+                return True
+        elif t == "image":
+            if f["opacityPercent"] > 0:
+                return True
+        else:
+            return True  # mesh gradient or shader: penx keeps neither their points nor opacity (unverified)
+    return False
+
+
+def normalized_radii(w: float, h: float, r: list) -> list:
+    """`nN`: corner radii scaled down together when adjacent ones overlap."""
+    a, b, c, d = r
+    k = min(w / (a + b) if a + b > 0 else math.inf, h / (b + c) if b + c > 0 else math.inf,
+            w / (c + d) if c + d > 0 else math.inf, h / (d + a) if d + a > 0 else math.inf)
+    return [a * k, b * k, c * k, d * k] if k < 1 else r
+
+
+def inside_rounded(x: float, y: float, box, radii) -> bool:
+    """`iG`: a point inside a box whose corners are rounded by `radii` (top-left, top-right, bottom-right,
+    bottom-left)."""
+    x0, y0, x1, y1 = box
+    if x < x0 or y < y0 or x > x1 or y > y1:
         return False
-    if not visible(n.p.get("fills")):
+    if radii is None:
         return True
+    tl, tr, br, bl = radii
+    r, cx, cy = 0.0, x, y
+    if x < x0 + tl and y < y0 + tl:
+        r, cx, cy = tl, x0 + tl, y0 + tl
+    elif x > x1 - tr and y < y0 + tr:
+        r, cx, cy = tr, x1 - tr, y0 + tr
+    elif x > x1 - br and y > y1 - br:
+        r, cx, cy = br, x1 - br, y1 - br
+    elif x < x0 + bl and y > y1 - bl:
+        r, cx, cy = bl, x0 + bl, y1 - bl
+    return (x - cx) ** 2 + (y - cy) ** 2 <= r * r
+
+
+def _corners(p: dict, x: float, y: float, b) -> list:
+    """The corners of local bounds `b` under a node's local matrix (position, flip, rotation)."""
+    out = []
+    for bx, by in ((b[0], b[1]), (b[2], b[1]), (b[2], b[3]), (b[0], b[3])):
+        tx, ty = transform_point(p, bx, by)
+        out.append((x + tx, y + ty))
+    return out
+
+
+def stroke_bounds(n: PNode, w: float, h: float):
+    """The stroke's outline box (`unionBoundsInto`): nothing for an inside stroke. unverified: Pen takes the
+    bounds of the stroke path; this offsets each side by its width (centre: half)."""
+    p = n.p
+    ws = p.get("strokeWidth") or []
+    if not painted(p.get("strokeFills")) or len(ws) != 4 or not any(v > 0 for v in ws):
+        return None
+    align = p.get("strokeAlignment") or "center"
+    if align == "inside":
+        return None
+    k = 0.5 if align == "center" else 1.0
+    t, r, b, l = (float(v) * k for v in ws)
+    return -l, -t, w + r, h + b
+
+
+def _union(a, b):
+    if a is None:
+        return b
+    if b is None:
+        return a
+    return min(a[0], b[0]), min(a[1], b[1]), max(a[2], b[2]), max(a[3], b[3])
+
+
+def silhouette_bounds(n: PNode, size_of=local_size, pos_of=None):
+    """`getSilhouetteLocalBounds` without effects: a frame's box with its stroke and (unclipped) children, a
+    group's children, a shape's box with its stroke. None when empty. unverified: Pen bounds text, icons and
+    paths by their glyph or path outline; penx uses the node's box."""
+    w, h = size_of(n)
+    if n.kind == "group":
+        out = None
+        for c in n.children:
+            if c.p["enabled"]:
+                out = _union(out, _placed_silhouette(c, size_of, pos_of))
+        return out
+    out = _union((0.0, 0.0, w, h), stroke_bounds(n, w, h) if n.kind != "text" else None)
+    if n.kind == "frame" and not n.p.get("clip"):
+        for c in n.children:
+            if c.p["enabled"]:
+                out = _union(out, _placed_silhouette(c, size_of, pos_of))
+    return out
+
+
+def _placed_silhouette(c: PNode, size_of, pos_of):
+    b = silhouette_bounds(c, size_of, pos_of)
+    if b is None:
+        return None
+    x, y = pos_of(c) if pos_of else (float(c.p.get("x") or 0.0), float(c.p.get("y") or 0.0))
+    pts = _corners(c.p, x, y, b)
+    return (min(q[0] for q in pts), min(q[1] for q in pts), max(q[0] for q in pts), max(q[1] for q in pts))
+
+
+def includes_children(n: PNode, size_of=local_size, pos_of=None) -> bool:
+    """`silhouetteIncludesChildren`: some enabled, visible child whose silhouette is not inside the frame's
+    (rounded) fill box; always for a frame without a painted fill, never past a clip."""
+    for c in n.children:
+        if not c.p["enabled"] or c.p["opacity"] <= 0:
+            continue
+        if not painted(n.p.get("fills")):
+            return True
+        if n.p.get("clip"):
+            return False
+        b = silhouette_bounds(c, size_of, pos_of)
+        if b is None:
+            continue  # unverified: Pen tests an empty bounds object
+        w, h = size_of(n)
+        cr = n.p.get("cornerRadius")
+        radii = normalized_radii(w, h, [float(v) for v in cr]) if cr and any(cr) else None
+        x, y = pos_of(c) if pos_of else (float(c.p.get("x") or 0.0), float(c.p.get("y") or 0.0))
+        if not all(inside_rounded(px_, py_, (0.0, 0.0, w, h), radii) for px_, py_ in _corners(c.p, x, y, b)):
+            return True
     return False
 
 
@@ -1010,40 +1195,168 @@ def plain_ellipse(p: dict) -> bool:
     return (sweep is None or abs(sweep) >= 359.9999) and (p.get("innerRadius") or 0) / 100 <= 1e-4
 
 
-def ellipse_path(p: dict, w: float, h: float, steps: int = 72) -> str:
-    """Outline of an arc/ring (`Tst`), sampled into line segments."""
-    cx, cy, rx, ry = w / 2, h / 2, w / 2, h / 2
+def _anchors_to_svg(anchors: list[dict], closed: bool = True) -> str:
+    """`W9` + `UNe` (`x1` 3-decimal rounding)."""
+    if not anchors:
+        return ""
+
+    def fmt(v: float) -> str:
+        r = round(v * 1000) / 1000
+        return "0" if r == 0 else number_to_string(r)
+
+    def has_curve(a: dict, b: dict) -> bool:
+        return "out" in a or "in" in b
+
+    def seg(a: dict, b: dict) -> str:
+        if has_curve(a, b):
+            p1 = a.get("out", a)
+            p2 = b.get("in", b)
+            return f"C{fmt(p1['x'])} {fmt(p1['y'])} {fmt(p2['x'])} {fmt(p2['y'])} {fmt(b['x'])} {fmt(b['y'])}"
+        return f"L{fmt(b['x'])} {fmt(b['y'])}"
+
+    parts = [f"M{fmt(anchors[0]['x'])} {fmt(anchors[0]['y'])}"]
+    for i in range(1, len(anchors)):
+        parts.append(seg(anchors[i - 1], anchors[i]))
+    if closed and (len(anchors) > 1 or has_curve(anchors[0], anchors[0])):
+        parts.append(seg(anchors[-1], anchors[0]))
+        parts.append("Z")
+    return " ".join(parts)
+
+
+def _dedupe_anchors(anchors: list[dict]) -> None:
+    """`Mst`."""
+    eps = 1e-6
+    for i in range(len(anchors) - 1, 0, -1):
+        a, b = anchors[i - 1], anchors[i]
+        if abs(b["x"] - a["x"]) < eps and abs(b["y"] - a["y"]) < eps:
+            if "in" not in a and "in" in b:
+                a["in"] = b["in"]
+            if "out" not in a and "out" in b:
+                a["out"] = b["out"]
+            anchors.pop(i)
+    if len(anchors) > 1:
+        a, b = anchors[0], anchors[-1]
+        if abs(a["x"] - b["x"]) < eps and abs(a["y"] - b["y"]) < eps:
+            if "in" not in a and "in" in b:
+                a["in"] = b["in"]
+            if "out" not in a and "out" in b:
+                a["out"] = b["out"]
+            anchors.pop()
+
+
+def _arc_anchors(anchors: list[dict], cx: float, cy: float, rx: float, ry: float, a0: float, da: float) -> None:
+    """`$me`: split elliptical arc at axis quadrants into cubic Bezier segments."""
+    if abs(da) < 1e-9:
+        anchors.append({"x": cx + rx * math.cos(a0), "y": cy + ry * math.sin(a0)})
+        return
+    a1 = a0 + da
+    q = math.pi / 2 if da > 0 else -math.pi / 2
+    s_idx = math.floor(a0 / q + 1e-9) + 1
+    e_idx = math.ceil(a1 / q - 1e-9) - 1
+    segs = max(0, e_idx - s_idx + 1) + 1
+    u = a0
+    cur = {"x": cx + rx * math.cos(u), "y": cy + ry * math.sin(u)}
+    for step in range(1, segs + 1):
+        f = a1 if step == segs else (s_idx + step - 1) * q
+        k = (4 / 3) * math.tan((f - u) / 4)
+        cu, su = math.cos(u), math.sin(u)
+        cur["out"] = {"x": cur["x"] - k * rx * su, "y": cur["y"] + k * ry * cu}
+        anchors.append(cur)
+        cf, sf = math.cos(f), math.sin(f)
+        nxt = {"x": cx + rx * cf, "y": cy + ry * sf,
+               "in": {"x": cx + rx * cf + k * rx * sf, "y": cy + ry * sf - k * ry * cf}}
+        cur, u = nxt, f
+    anchors.append(cur)
+
+
+def ellipse_path(p: dict, w: float, h: float) -> str:
+    """Outline of an arc/ring (`Tst` -> `W9`) as cubic Bezier segments."""
     inner = min(max((p.get("innerRadius") or 0) / 100, 0.0), 1.0)
     sweep = p.get("sweep")
     full = sweep is None or abs(sweep) >= 360 - 1e-4
-    a0 = math.radians(-(p.get("startAngle") or 0))
-    da = -2 * math.pi if full else math.radians(-sweep)
-
-    def arc(r1, r2, start, delta):
-        return [(cx + r1 * math.cos(start + delta * i / steps), cy + r2 * math.sin(start + delta * i / steps))
-                for i in range(steps + 1)]
-
-    def d(pts, close=True):
-        return "M" + "L".join(f"{num(x)} {num(y)}" for x, y in pts) + ("Z" if close else "")
-
+    cx, cy, rx, ry = w / 2, h / 2, w / 2, h / 2
+    irx, iry = inner * rx, inner * ry
     if full:
-        out = d(arc(rx, ry, 0, 2 * math.pi))
+        outer: list[dict] = []
+        _arc_anchors(outer, cx, cy, rx, ry, -math.pi / 2, 2 * math.pi)
+        outer[0]["in"] = outer[-1]["in"]
+        outer.pop()
+        d = _anchors_to_svg(outer, True)
         if inner > 1e-4:
-            out += d(arc(rx * inner, ry * inner, 0, -2 * math.pi))
-        return out
-    outer = arc(rx, ry, a0, da)
-    back = arc(rx * inner, ry * inner, a0 + da, -da) if inner > 1e-4 else [(cx, cy)]
-    return d(outer + back)
+            hole: list[dict] = []
+            _arc_anchors(hole, cx, cy, irx, iry, -math.pi / 2, -2 * math.pi)
+            hole[0]["in"] = hole[-1]["in"]
+            hole.pop()
+            d += " " + _anchors_to_svg(hole, True)
+        return d
+    a0 = math.radians(-(p.get("startAngle") or 0))
+    da = math.radians(-sweep)
+    pts: list[dict] = []
+    _arc_anchors(pts, cx, cy, rx, ry, a0, da)
+    if inner > 1e-4:
+        _arc_anchors(pts, cx, cy, irx, iry, a0 + da, -da)
+    else:
+        pts.append({"x": cx, "y": cy})
+    return _anchors_to_svg(pts, True)
 
 
 def polygon_path(p: dict, w: float, h: float) -> str:
-    """Regular polygon in the box (`Est`); rounded corners are not drawn (unverified)."""
+    """Regular polygon in the box (`Est` -> `W9`), including rounded corners."""
     count = int(p.get("polygonCount") or 0)
     if count < 3:
         count = 3
-    pts = [(w / 2 + w / 2 * math.cos(-math.pi / 2 + 2 * math.pi * i / count),
-            h / 2 + h / 2 * math.sin(-math.pi / 2 + 2 * math.pi * i / count)) for i in range(count)]
-    return "M" + "L".join(f"{num(x)} {num(y)}" for x, y in pts) + "Z"
+    cx, cy, rx, ry = w / 2, h / 2, w / 2, h / 2
+    verts = [(cx + rx * math.cos(-math.pi / 2 + 2 * math.pi * i / count),
+              cy + ry * math.sin(-math.pi / 2 + 2 * math.pi * i / count)) for i in range(count)]
+    cr = p.get("cornerRadius")
+    rad = float(cr[0]) if cr else 0.0
+    shortest = min(math.hypot(verts[(i + 1) % count][0] - verts[i][0],
+                              verts[(i + 1) % count][1] - verts[i][1]) for i in range(count))
+    if rad <= 0 or shortest < 1e-9:
+        return _anchors_to_svg([{"x": x, "y": y} for x, y in verts], True)
+    r_eff = min(rad, shortest / 2)
+    anchors: list[dict] = []
+    for i in range(count):
+        prev_v = verts[(i - 1) % count]
+        cur_v = verts[i]
+        next_v = verts[(i + 1) % count]
+        vx1, vy1 = prev_v[0] - cur_v[0], prev_v[1] - cur_v[1]
+        vx2, vy2 = next_v[0] - cur_v[0], next_v[1] - cur_v[1]
+        l1, l2 = math.hypot(vx1, vy1) or 1.0, math.hypot(vx2, vy2) or 1.0
+        ux1, uy1 = vx1 / l1, vy1 / l1
+        ux2, uy2 = vx2 / l2, vy2 / l2
+        dot = max(-1.0, min(1.0, ux1 * ux2 + uy1 * uy2))
+        half_ang = math.acos(dot) / 2
+        if half_ang < 1e-6 or half_ang > math.pi / 2 - 1e-6:
+            anchors.append({"x": cur_v[0], "y": cur_v[1]})
+            continue
+        tan_d = r_eff / math.tan(half_ang)
+        ax, ay = cur_v[0] + ux1 * tan_d, cur_v[1] + uy1 * tan_d
+        bx, by = cur_v[0] + ux2 * tan_d, cur_v[1] + uy2 * tan_d
+        bx_sum, by_sum = ux1 + ux2, uy1 + uy2
+        blen = math.hypot(bx_sum, by_sum) or 1.0
+        dist_c = r_eff / math.sin(half_ang)
+        ccx, ccy = cur_v[0] + (bx_sum / blen) * dist_c, cur_v[1] + (by_sum / blen) * dist_c
+        start_a = math.atan2(ay - ccy, ax - ccx)
+        delta_a = math.atan2(by - ccy, bx - ccx) - start_a
+        if delta_a > math.pi:
+            delta_a -= 2 * math.pi
+        elif delta_a < -math.pi:
+            delta_a += 2 * math.pi
+        segs = max(1, math.ceil(abs(delta_a) / (math.pi / 2)))
+        step_a = delta_a / segs
+        k = (4 / 3) * math.tan(step_a / 4)
+        for j in range(segs + 1):
+            ang = start_a + j * step_a
+            ca, sa = math.cos(ang), math.sin(ang)
+            pt = {"x": ccx + r_eff * ca, "y": ccy + r_eff * sa}
+            if j > 0:
+                pt["in"] = {"x": pt["x"] + k * r_eff * sa, "y": pt["y"] - k * r_eff * ca}
+            if j < segs:
+                pt["out"] = {"x": pt["x"] - k * r_eff * sa, "y": pt["y"] + k * r_eff * ca}
+            anchors.append(pt)
+    _dedupe_anchors(anchors)
+    return _anchors_to_svg(anchors, True)
 
 
 def borders(s: dict, ws, paint: dict, style: str) -> None:
@@ -1079,7 +1392,8 @@ def valid_dash(d) -> bool:
 
 
 BLEND = {"linearBurn": "multiply", "colorBurn": "color-burn", "colorDodge": "color-dodge",
-         "linearDodge": "screen", "softLight": "soft-light", "hardLight": "hard-light", "lighten": "lighten"}
+         "linearDodge": "plus-lighter", "light": "lighten", "softLight": "soft-light",
+         "hardLight": "hard-light", "lighten": "lighten"}
 
 
 def blend(m: str) -> str:
@@ -1156,3 +1470,67 @@ def radial_css(f: dict, w: float, h: float) -> str:
 def conic_css(f: dict) -> str:
     """`pct`."""
     return f"conic-gradient(from {num(-f['rotation'])}deg at {pct(f['center'][0])} {pct(f['center'][1])}, {stops_css(f)})"
+
+
+def _fi(x: float) -> str:
+    v = round(x * 1e4) / 1e4
+    return "0" if v == 0 else number_to_string(v)
+
+
+def _sg(x: float) -> str:
+    v = round(x * 1e6) / 1e6
+    return "0" if v == 0 else number_to_string(v)
+
+
+def _hex6_lower(c: str) -> str:
+    v = rgba(c)
+    if v is None:
+        return c.lower()
+    return f"#{v[0]:02x}{v[1]:02x}{v[2]:02x}"
+
+
+def rotated_radial_svg(f: dict, w: float, h: float) -> str:
+    """`WIn` + `rct` + `GIn` + `Tce` + `tct`: SVG radialGradient with matrix transform."""
+    rw, rh = max(1.0, w), max(1.0, h)
+    start, end, ell = gradient_points(f, rw, rh)
+    a = _sg(end[0] - start[0])
+    b = _sg(end[1] - start[1])
+    c_raw = ell[0] - start[0]
+    d_raw = ell[1] - start[1]
+    c = _sg(c_raw if c_raw != 0 else 1e-6)
+    d = _sg(d_raw if d_raw != 0 else 1e-6)
+    tx, ty = _fi(start[0]), _fi(start[1])
+    if a == "1" and b == "0" and c == "0" and d == "1":
+        if tx == "0" and ty == "0":
+            tf_attr = ""
+        elif ty == "0":
+            tf_attr = f' gradientTransform="translate({tx})"'
+        else:
+            tf_attr = f' gradientTransform="translate({tx} {ty})"'
+    else:
+        tf_attr = f' gradientTransform="matrix({a} {b} {c} {d} {tx} {ty})"'
+    op_f = f["opacityPercent"] / 100.0
+    ordered = sorted(f["stops"], key=lambda st: st["position"])
+    stop_xml = []
+
+    def emit_stop(pos: float, col: str, alpha: float) -> None:
+        op_attr = f' stop-opacity="{_fi(alpha)}"' if alpha < 1.0 else ""
+        stop_xml.append(f'<stop offset="{_fi(pos)}" stop-color="{_hex6_lower(col)}"{op_attr}/>')
+
+    for i, st in enumerate(ordered):
+        col = st["color"]
+        v = rgba(col)
+        a_norm = (v[3] / 255.0) if v is not None else 1.0
+        if a_norm > 0:
+            emit_stop(st["position"], col, a_norm * op_f)
+        else:
+            prev_st = ordered[i - 1] if i > 0 else (ordered[i + 1] if i + 1 < len(ordered) else st)
+            next_st = ordered[i + 1] if i + 1 < len(ordered) else prev_st
+            emit_stop(st["position"], prev_st["color"], 0.0)
+            if _hex6_lower(next_st["color"]) != _hex6_lower(prev_st["color"]):
+                emit_stop(st["position"], next_st["color"], 0.0)
+    ws, hs = _fi(rw), _fi(rh)
+    return (f'<svg xmlns="http://www.w3.org/2000/svg" width="{ws}" height="{hs}">'
+            f'<defs><radialGradient id="g" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse"{tf_attr}>'
+            f'{"".join(stop_xml)}</radialGradient></defs>'
+            f'<rect width="{ws}" height="{hs}" fill="url(#g)"/></svg>')

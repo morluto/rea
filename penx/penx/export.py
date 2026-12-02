@@ -34,7 +34,8 @@ from urllib.parse import unquote, urlparse
 from . import fonts
 from .pen import PenCode, declared_before
 from .render import html as H
-from .render.tree import _yne, expand
+from .render.html import layout_key
+from .render.tree import expand
 
 FORMATS = ("png", "jpeg", "webp", "pdf", "svg", "html-tailwind", "html-css")  # e9
 HTML_FORMATS = ("html-tailwind", "html-css")
@@ -88,28 +89,6 @@ def _offset(n: H.PNode) -> tuple[float, float]:
         y += float(a.p.get("y") or 0.0)
         a = a.parent
     return x, y
-
-
-def layout_key(n: H.PNode) -> str:
-    """The key of `n` in the sandbox's layout boxes: its id, or `instance/key` inside an instance, where
-    `instance` is the stored instance and `key` the path Pen's Pce gives the node (render/tree.py)."""
-    chain = []
-    a = n
-    while a is not None:
-        chain.append(a)
-        a = a.parent
-    chain.reverse()
-    outer, key = None, None  # the stored instance's id, the key below it
-    for p, a in zip([None] + chain, chain):
-        if p is None or (outer is None and not p.r.boundary):
-            continue  # stored node
-        if outer is None:
-            outer, key = p.r.id, a.r.id
-        elif a.r.clone:
-            key = f"{key}/{a.r.id}" if p.r.boundary else _yne(key, a.r.id)
-        else:
-            key = a.r.id
-    return n.r.id if outer is None else f"{outer}/{key}"
 
 
 def _laid(n: H.PNode, boxes: dict | None) -> dict | None:
@@ -436,7 +415,7 @@ class Exporter:
 
     # -- html --
     def writer(self, **kw) -> H.Writer:
-        return H.Writer(self.doc_path.parent, **kw)
+        return H.Writer(self.doc_path.parent, boxes=self.boxes, **kw)
 
     def code_export(self, roots: list[H.PNode], fmt: str, options: dict) -> tuple[str, list[str]]:
         roots = with_overlapping(roots, self.boxes)
@@ -463,7 +442,8 @@ class Exporter:
         w = self.writer(layer_ids=False, layer_names=False, asset_mode="embed" if embed else "absolute")
         write_roots(w, roots, self.boxes)
         body = "\n".join(H.emit(e, 2) for e in w.roots)
-        return (f"<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<style>\n"
+        faces = fonts.style_face_css(fonts.grouped(self.doc.get("fonts")), w.asset_url) or ""
+        return (f"<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<style>\n{faces}\n"
                 f"  html, body {{ margin: 0; padding: 0; background: {background}; }}\n"
                 f"  .penx-canvas {{ display: inline-block; vertical-align: top; }}\n"
                 f"  *, ::before, ::after {{ box-sizing: border-box; }}\n</style>\n</head>\n<body>\n"

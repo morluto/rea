@@ -322,6 +322,9 @@ class Session:
         self.workspace = Path(workspace).resolve() if workspace else None
         self.pen_code = pen_code  # () -> pen.PenCode: Pen's code export runs from the installed app
         ld = load(self.path)
+        for issue in ld.issues:
+            if issue.code == "version.unsupported":
+                raise PenLoadError(issue)
         self.load_notes = [i for i in ld.issues if i.severity != "info"]
         self.doc = json.loads(serialize(ld.doc))
         if not any(isinstance(p, dict) and p.get("type") == "page" for p in self.doc.get("children") or []) \
@@ -456,7 +459,7 @@ class Session:
         if shots:
             with tempfile.TemporaryDirectory(prefix="penx-execute-") as tmp:
                 for shot in shots:  # each drawn from the document as it was when TakeScreenshot ran
-                    images.append(self._shot(shot["doc"], shot["id"], Path(tmp), 1.0))
+                    images.append(self._shot(shot["doc"], shot["id"], Path(tmp), 1.0, shot.get("layout")))
             r["shots"] = [shot["id"] for shot in shots]
         if exports:
             from ..export import Exporter, ExportError  # noqa: PLC0415
@@ -489,19 +492,19 @@ class Session:
                               "start penx with --pen-app or set PENX_PEN_APP")
         return self.pen_code()
 
-    def _render(self, doc: dict, nid: str, fit: str = "none"):
+    def _render(self, doc: dict, nid: str, fit: str = "none", boxes: dict | None = None):
         from ..render import RenderError, render  # noqa: PLC0415
 
         is_page = any(isinstance(p, dict) and p.get("id") == nid for p in doc.get("children", []))
         try:
             return render(doc, base=self.path.parent, page=nid if is_page else None, node=None if is_page else nid,
-                          fit=fit)
+                          fit=fit, boxes=boxes)
         except RenderError as exc:
             raise ToolError(f"Can't render '{nid}': {exc}") from exc
 
-    def _shot(self, doc: dict, nid: str, tmp: Path, scale: float) -> bytes:
+    def _shot(self, doc: dict, nid: str, tmp: Path, scale: float, boxes: dict | None = None) -> bytes:
         html = tmp / f"{_safe(nid)}.html"
-        html.write_text(self._render(doc, nid).html, encoding="utf-8")
+        html.write_text(self._render(doc, nid, boxes=boxes).html, encoding="utf-8")
         return self.runtime.screenshot(html, tmp / f"{_safe(nid)}.png", scale)
 
     # ---- MCP dispatch -----------------------------------------------------------------------------------

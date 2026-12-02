@@ -152,6 +152,18 @@ class Names(unittest.TestCase):
 
 
 class Catalog(unittest.TestCase):
+    def test_future_document_cannot_be_attached_for_editing(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "future.pen"
+            original = b'{"version":"99.0","children":[]}'
+            path.write_bytes(original)
+            app = App(enable_open_canvas=True)
+            reply = app.call("open_canvas", {"type": "existing", "canvasUri": path.as_uri()})
+            self.assertTrue(reply.is_error)
+            self.assertIsNone(app.session)
+            self.assertTrue(app.call("save", {"uri": path.as_uri()}).is_error)
+            self.assertEqual(path.read_bytes(), original)
+
     def test_flags_choose_the_tools_like_pens_mcp_server(self):
         self.assertEqual(App(runtime=Runtime()).tool_names(),
                          ["execute", "get_app_state", "get_style", "read_skill", "save"])

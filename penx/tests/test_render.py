@@ -1,6 +1,7 @@
 """render/shot: instance expansion, theme variables, Pen's CSS mapping, the bundled demo, and offline shots."""
 from __future__ import annotations
 
+import html as htmllib
 import importlib.util
 import json
 import re
@@ -32,7 +33,7 @@ def style_of(html: str, node_id: str) -> dict:
     m = re.search(rf'<\w+ data-pencil-id="{re.escape(node_id)}"[^>]*?style="([^"]*)"', html)
     if not m:
         raise AssertionError(f"no element for {node_id}")
-    return dict(part.split(": ", 1) for part in m.group(1).replace("&quot;", '"').split("; "))
+    return dict(part.split(": ", 1) for part in htmllib.unescape(m.group(1)).split("; "))
 
 
 def ids(n, out=None):
@@ -158,6 +159,50 @@ class CssMapping(unittest.TestCase):
         r = style_of(html, "r")
         self.assertEqual((r["position"], r["left"], r["top"], r["z-index"]), ("absolute", "10px", "20px", "0"))
 
+    def test_shadow_outline_tests_children_against_rounded_corners(self):
+        """Pen's `silhouetteIncludesBox`: a child corner outside the frame's rounded corner puts the children
+        in the outline, so the drop shadow becomes a filter."""
+        def frame(child, **kw):
+            return page({"type": "frame", "id": "f", "layout": "none", "width": 100, "height": 100,
+                         "fill": "#ffffff", "effect": {"type": "shadow", "offset": {"x": 0, "y": 4}, "blur": 24,
+                                                       "color": "#00000040"},
+                         "children": [{"type": "rectangle", "id": "r", "width": 100, "height": 20, **child}], **kw})
+
+        corner = style_of(rendered(frame({"x": 0, "y": 0}, cornerRadius=8)).html, "f")
+        self.assertEqual(corner["filter"], "drop-shadow(0px 4px 12px #00000040)")
+        self.assertNotIn("box-shadow", corner)
+        square = style_of(rendered(frame({"x": 0, "y": 0})).html, "f")
+        self.assertEqual(square["box-shadow"], "0px 4px 24px #00000040")
+        inset = style_of(rendered(frame({"x": 0, "y": 40}, cornerRadius=8)).html, "f")
+        self.assertEqual(inset["box-shadow"], "0px 4px 24px #00000040")
+        # a child laid out away from the corner by the layout pass is inside, whatever its stored position
+        laid = rendered(frame({"x": 0, "y": 0}, cornerRadius=8),
+                        boxes={"r": {"x": 0, "y": 40, "width": 100, "height": 20}}).html
+        self.assertEqual(style_of(laid, "f")["box-shadow"], "0px 4px 24px #00000040")
+
+    def test_transparent_fill_is_not_painted(self):
+        doc = page({"type": "frame", "id": "f", "layout": "none", "width": 100, "height": 100, "fill": "#ffffff00",
+                    "effect": {"type": "shadow", "offset": {"x": 0, "y": 4}, "blur": 24, "color": "#00000040"},
+                    "children": [{"type": "rectangle", "id": "r", "x": 10, "y": 20, "width": 5, "height": 5}]})
+        self.assertEqual(style_of(rendered(doc).html, "f")["filter"], "drop-shadow(0px 4px 12px #00000040)")
+
+    def test_image_fill_without_url_is_written_like_pen(self):
+        doc = page({"type": "frame", "id": "f", "width": 10, "height": 10,
+                    "fill": {"type": "image", "url": "", "mode": "fill"}})
+        res = rendered(doc)
+        s = style_of(res.html, "f")
+        self.assertEqual((s["background-image"], s["background-size"], s["background-position"]),
+                         ("url('')", "cover", "center"))
+        self.assertEqual(res.report["unresolvedNodes"], 0)
+
+    def test_sizes_come_from_the_layout_pass(self):
+        """A slightly rotated fill_container child leaves the flow (transform wrapper) and takes its laid-out
+        width, as Pen's `po` reads the resolved size."""
+        doc = page({"type": "frame", "id": "row", "layout": "horizontal", "width": 200, "height": 40, "children": [
+            {"type": "frame", "id": "c", "width": "fill_container", "height": 20, "rotation": 0.015}]})
+        html = rendered(doc, boxes={"c": {"x": 0, "y": 0, "width": 152, "height": 20}}).html
+        self.assertEqual(style_of(html, "c")["width"], "152px")
+
     def test_linear_gradient_matches_pen_formula(self):
         f = {"type": "linear", "stops": [{"color": "#000000", "position": 0}, {"color": "#ffffff", "position": 1}],
              "opacityPercent": 100.0, "center": [0.5, 0.5], "rotation": 0.0, "size": [1.0, 1.0]}
@@ -205,6 +250,62 @@ class CssMapping(unittest.TestCase):
         self.assertNotIn('data-pencil-id="n"', res.html)
         self.assertNotIn('data-pencil-id="off"', res.html)
         self.assertEqual((res.report["unresolvedNodes"], len(res.report["dropped"])), (0, 1))
+
+    def test_blend_modes_match_pen_map(self):
+        self.assertEqual((H.blend("linearDodge"), H.blend("light")), ("plus-lighter", "lighten"))
+
+    def test_rotated_radial_gradient_embeds_svg_without_approximation(self):
+        res = rendered(page({"type": "rectangle", "id": "r", "width": 100, "height": 50,
+                             "fill": {"type": "gradient", "gradientType": "radial", "rotation": 30,
+                                      "colors": [{"color": "#ff000000", "position": 0},
+                                                 {"color": "#0000ff", "position": 1}]}}))
+        st = style_of(res.html, "r")
+        self.assertTrue(st["background-image"].startswith('url("data:image/svg+xml,'), st["background-image"])
+        self.assertEqual(res.report["approximations"], [])
+
+    def test_text_backdrop_filter_masks_text_and_wraps_shadow(self):
+        res = rendered(page({"type": "text", "id": "t", "content": "Hi", "fill": "#111111",
+                             "effect": [{"type": "background_blur", "radius": 8},
+                                        {"type": "shadow", "offset": {"x": 0, "y": 2}, "blur": 4, "color": "#00000040"}]}))
+        st = style_of(res.html, "t")
+        self.assertEqual(st["mask-clip"], "text")
+        self.assertIn("backdrop-filter: blur(4px)", res.html)
+        self.assertIn("filter: drop-shadow(0px 2px 2px #00000040)", res.html)
+        self.assertNotIn("filter", st)
+
+    def test_rotated_group_offsets_through_transform_point(self):
+        doc = page({"type": "frame", "id": "p", "layout": "none", "width": 200, "height": 200, "children": [
+            {"type": "group", "id": "g", "x": 100, "y": 100, "rotation": 90, "children": [
+                {"type": "rectangle", "id": "r", "x": 10, "y": 20, "width": 30, "height": 40}]}]})
+        g = style_of(rendered(doc).html, "g")
+        # 90 deg CCW rotation in Pen = -90 deg in math: transform_point(10, 20) = (20, -10)
+        self.assertEqual((g["left"], g["top"]), ("120px", "90px"))
+
+    def test_rounded_polygon_and_cubic_ellipse_paths(self):
+        poly = H.polygon_path({"polygonCount": 4, "cornerRadius": [8, 8, 8, 8]}, 100, 100)
+        self.assertIn("C", poly)
+        ring = H.ellipse_path({"innerRadius": 50}, 100, 100)
+        self.assertIn("C", ring)
+        self.assertEqual(ring.count("Z"), 2)
+
+    def test_frame_overflowing_child_uses_box_with_children_shadow(self):
+        doc = page({"type": "frame", "id": "f", "layout": "none", "width": 100, "height": 100, "fill": "#ffffff",
+                    "clip": False,
+                    "effect": {"type": "shadow", "offset": {"x": 0, "y": 4}, "blur": 8, "color": "#00000040"},
+                    "children": [{"type": "rectangle", "id": "c", "x": 80, "y": 0, "width": 40, "height": 20}]})
+        f = style_of(rendered(doc).html, "f")
+        self.assertIn("drop-shadow(0px 4px 4px #00000040)", f["filter"])
+
+    def test_boxes_sizes_fill_container_svg_and_document_fonts_emit_font_face(self):
+        doc = page({"type": "frame", "id": "wrap", "width": 120, "height": 40, "children": [
+            {"type": "line", "id": "ln", "width": "fill_container", "height": 2, "stroke": "#111111", "strokeWidth": 1},
+            {"type": "text", "id": "tx", "content": "Hi", "fontFamily": "CustomSans"}]},
+            fonts=[{"name": "CustomSans", "url": "fonts/custom.woff2", "weight": 500}])
+        res = rendered(doc, base=Path("."), boxes={"ln": {"width": 120.0, "height": 2.0}})
+        self.assertIn("M0 0L120 2", res.html)
+        self.assertIn("@font-face", res.html)
+        self.assertIn("font-family: CustomSans;", res.html)
+        self.assertIn("font-weight: 500;", res.html)
 
 
 class Documents(unittest.TestCase):

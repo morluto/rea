@@ -220,6 +220,29 @@ class Execute(_Doc):
         self.assertTrue(r.images[0].startswith(b"\x89PNG"))
         self.assertIn("Screenshots taken of nodes: screen", r.text)
 
+    def test_cjk_wrapping_styled_runs_per_node_theme_and_single_space_between(self):
+        r = self.run_js(
+            'SetVariables({w:{type:"number",value:[{value:60},{value:140,theme:{Size:"Wide"}}]}})\n'
+            'f=Insert("page1",{type:"frame",layout:"vertical",width:160,justifyContent:"space_between"})\n'
+            't1=Insert(f,{type:"text",content:"가나다라마바사아자차카타파하",fontSize:16,lineHeight:1.5,width:80,textGrowth:"fixed-width"})\n'
+            't2=Insert("page1",{type:"text",content:[{content:"Hello "},{content:"World",fontWeight:"700"}],fontSize:16})\n'
+            'themed=Insert("page1",{type:"frame",theme:{Size:"Wide"},width:"$w",height:20})\n'
+            'Print(JSON.stringify({'
+            'b1:Get(t1,(n,c)=>c.bounds)[0],'
+            'b2:Get(t2,(n,c)=>c.bounds)[0],'
+            'bt:Get(themed,(n,c)=>c.bounds)[0],'
+            'rv:Get(themed,{resolveVariables:true}).width'
+            '}))'
+        )
+        self.assertFalse(r.is_error, r.text)
+        out = json.loads(r.text.split("## Print output\n")[1].strip())
+        self.assertGreater(out["b1"]["height"], 24)
+        self.assertEqual(out["b1"]["x"], 0)
+        self.assertGreater(out["b2"]["width"], 0)
+        self.assertGreater(out["b2"]["height"], 0)
+        self.assertEqual(out["bt"]["width"], 140)
+        self.assertEqual(out["rv"], 140)
+
     def test_export_checks_are_pens(self):
         for code, text in [
                 ('Export([],"png","x")', "First argument of Export operation must be a non-empty array of node id strings!"),
@@ -450,6 +473,7 @@ class HarnessRun(unittest.TestCase):
                 self.assertEqual(offered["save"]["required"], ["uri"])  # from the backend, not the null fixture schema
         finally:
             server.shutdown()
+            server.server_close()
 
     def test_fixture_modes_unchanged(self):
         r = subprocess.run([sys.executable, "-E", "-s", str(HARNESS), "verify"], capture_output=True, text=True,

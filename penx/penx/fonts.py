@@ -7,6 +7,46 @@ unverified: Pen also resolves each url against the document (`Sh`) and back (`ZM
 """
 from __future__ import annotations
 
+import re
+
+FONT_FORMATS = {".woff2": "woff2", ".woff": "woff", ".ttf": "truetype", ".otf": "opentype"}
+CSS_GENERIC = {"cursive", "emoji", "fangsong", "fantasy", "math", "monospace", "sans-serif", "serif", "system-ui",
+               "ui-monospace", "ui-rounded", "ui-sans-serif", "ui-serif"}
+CSS_KEYWORDS = {"default", "inherit", "initial", "revert", "revert-layer", "unset"}
+
+
+def css_family(name: str) -> str:
+    """`rB`."""
+    ident = bool(name) and name.lower() not in CSS_KEYWORDS and re.match(r"^-?[a-zA-Z_][a-zA-Z0-9_-]*$", name)
+    return name if ident and name.lower() not in CSS_GENERIC else '"' + name.replace('"', '\\"') + '"'
+
+
+def style_face_css(records: list[dict], asset_url) -> str | None:
+    """Build `@font-face` rules for grouped font records (`[{name, styles: [...]}]`)."""
+    faces = []
+    for rec in sorted(records, key=lambda r: r["name"].casefold()):
+        for st in rec.get("styles") or []:
+            url = st.get("url")
+            if not isinstance(url, str) or not url:
+                continue
+            src = asset_url(url)
+            if not src:
+                continue
+            ext = next((e for e in FONT_FORMATS if src.split("?")[0].lower().endswith(e)), ".woff2")
+            esc_src = src.replace("\\", "\\\\").replace('"', '\\"')
+            lines = [f"  font-family: {css_family(rec['name'])};",
+                     f'  src: url("{esc_src}") format("{FONT_FORMATS[ext]}");',
+                     "  font-display: swap;"]
+            axis = next((a for a in st.get("axes") or [] if a.get("tag") == "wght"), None)
+            if axis and axis.get("start") is not None and axis.get("end") is not None:
+                lines.append(f"  font-weight: {axis['start']} {axis['end']};")
+            elif st.get("weight") is not None:
+                lines.append(f"  font-weight: {st['weight']};")
+            if st.get("italic"):
+                lines.append("  font-style: italic;")
+            faces.append("@font-face {\n" + "\n".join(lines) + "\n}")
+    return "\n\n".join(faces) or None
+
 
 def _num(v) -> bool:
     return isinstance(v, (int, float)) and not isinstance(v, bool)

@@ -280,43 +280,61 @@
   }
 
   // ---- reading -------------------------------------------------------------------------------------
-  function variableValue(name) {
-    const v = isObj(S.doc.variables) ? S.doc.variables[name] : undefined;
-    if (!isObj(v)) return undefined;
-    if (!Array.isArray(v.value)) return v.value;
-    // default theme: first value of each axis (unverified for per-node themes)
-    const themes = isObj(S.doc.themes) ? S.doc.themes : {};
-    const want = Object.fromEntries(Object.entries(themes).map(([k, vals]) => [k, vals[0]]));
-    for (let i = v.value.length - 1; i >= 0; i--) {
-      const e = v.value[i];
-      if (!isObj(e.theme) || Object.entries(e.theme).every(([k, x]) => want[k] === x)) return e.value;
+  function nodeTheme(node, base) {
+    const out = base ? { ...base } : {};
+    if (isObj(node && node.theme)) {
+      for (const [k, v] of Object.entries(node.theme)) if (typeof v === "string") out[k] = v;
     }
-    return undefined;
+    return out;
   }
-  function resolveVars(v, key) {
+  function variableValue(name, theme, seen) {
+    const v = isObj(S.doc.variables) ? S.doc.variables[name] : undefined;
+    if (!isObj(v) || (seen && seen.has(name))) return undefined;
+    let val = v.value;
+    if (Array.isArray(val)) {
+      const themes = isObj(S.doc.themes) ? S.doc.themes : {};
+      const want = { ...Object.fromEntries(Object.entries(themes).map(([k, vals]) => [k, vals[0]])), ...(theme || {}) };
+      val = undefined;
+      for (let i = v.value.length - 1; i >= 0; i--) {
+        const e = v.value[i];
+        if (!isObj(e.theme) || Object.entries(e.theme).every(([k, x]) => want[k] === x)) { val = e.value; break; }
+      }
+    }
+    if (typeof val === "string" && val.startsWith("$")) {
+      const next = new Set(seen);
+      next.add(name);
+      return variableValue(val.slice(1), theme, next);
+    }
+    return val;
+  }
+  function resolveVars(v, key, theme) {
     if (typeof v === "string" && v.startsWith("$") && key !== "content") {
-      const r = variableValue(v.slice(1));
+      const r = variableValue(v.slice(1), theme);
       return r === undefined ? v : r;
     }
-    if (Array.isArray(v)) return v.map((x) => resolveVars(x));
-    if (isObj(v)) return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, k === "children" ? x : resolveVars(x, k)]));
+    if (Array.isArray(v)) return v.map((x) => resolveVars(x, undefined, theme));
+    if (isObj(v)) {
+      const t = nodeTheme(v, theme);
+      return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, k === "children" ? x : resolveVars(x, k, t)]));
+    }
     return v;
   }
   function serialize(n, depth, opts) {
     let out = n.type === "ref" && opts.resolveInstances ? expand(n, n.id) : plain(n);
-    const trim = (x, d) => {
+    const trim = (x, d, theme) => {
       if (!isObj(x)) return x;
-      if (opts.resolveVariables) Object.assign(x, resolveVars(Object.fromEntries(Object.entries(x).filter(([k]) => k !== "children"))));
+      const t = nodeTheme(x, theme);
+      if (opts.resolveVariables) Object.assign(x, resolveVars(Object.fromEntries(Object.entries(x).filter(([k]) => k !== "children")), undefined, t));
       if (opts.resolveInstances && Array.isArray(x.children)) {
         x.children = x.children.map((c) => (c.type === "ref" ? expand(c, c.id) : c));
       }
       if (Array.isArray(x.children)) {
         if (depth !== undefined && d >= depth) x.children = x.children.length ? "..." : [];
-        else x.children.forEach((c) => trim(c, d + 1));
+        else x.children.forEach((c) => trim(c, d + 1, t));
       }
       return x;
     };
-    return trim(out, 0);
+    return trim(out, 0, {});
   }
   // ---- layout: Pen's scene-graph pass `Jz` (Gz fit sizes, Kz fill sizes, qz positions) -------------
   // Built fresh from the document whenever a bounds-reading operation runs, so nodes changed earlier in
@@ -328,12 +346,15 @@
   const JUSTIFY = { start: 0, center: 1, space_between: 2, space_around: 3, end: 4 };
   const ALIGN = { start: 0, center: 1, end: 2 };
   let measurer = null;
-  function lnum(v) {
-    const r = resolveVars(v);
+  let graphemeSeg = null;
+  const CJK_RE = /[\u1100-\u11FF\u3040-\u30FF\u3130-\u318F\u3400-\u4DBF\u4E00-\u9FFF\uAC00-\uD7AF\uF900-\uFAFF]/;
+  const TRAIL_PUNCT_RE = /^[.,!?;:)\]}"'’”…]+/;
+  function lnum(v, theme) {
+    const r = resolveVars(v, undefined, theme);
     return typeof r === "number" && Number.isFinite(r) ? r : undefined;
   }
-  function sizingOf(v, dflt) {  // IZ / H4
-    if (typeof v === "string" && v.startsWith("$")) v = variableValue(v.slice(1));
+  function sizingOf(v, dflt, theme) {  // IZ / H4
+    if (typeof v === "string" && v.startsWith("$")) v = variableValue(v.slice(1), theme);
     if (typeof v === "number" && Number.isFinite(v)) return [0, v];
     if (typeof v !== "string") return dflt;
     const m = SIZING_RE.exec(v);
@@ -341,8 +362,8 @@
     const fb = m[2] ? Number(m[2]) || 0 : 0;
     return m[1] === "fill_container" ? [3, fb] : m[1] === "fit_content" ? [2, fb] : [2, 0];
   }
-  function paddingOf(v) {
-    v = resolveVars(v);
+  function paddingOf(v, theme) {
+    v = resolveVars(v, undefined, theme);
     if (typeof v === "number") return [v, v, v, v];
     if (Array.isArray(v) && (v.length === 2 || v.length === 4)) {
       const p = v.map((x) => (typeof x === "number" ? x : 0));
@@ -350,63 +371,116 @@
     }
     return [0, 0, 0, 0];
   }
-  function fontWeight(w) {
-    w = resolveVars(w);
+  function fontWeight(w, theme) {
+    w = resolveVars(w, undefined, theme);
     if (w === "bold") return 700;
     const n = typeof w === "number" ? w : Number(w);
     return Number.isFinite(n) && n > 0 ? n : 400;
   }
-  function measureText(t, width) {
+  function textString(raw) {
+    if (typeof raw === "string") return raw;
+    if (Array.isArray(raw)) return raw.map((r) => (isObj(r) && typeof r.content === "string" ? r.content : "")).join("");
+    return "";
+  }
+  function graphemes(s) {
+    if (typeof Intl !== "undefined" && Intl.Segmenter) {
+      graphemeSeg ??= new Intl.Segmenter("und", { granularity: "grapheme" });
+      return Array.from(graphemeSeg.segment(s), (x) => x.segment);
+    }
+    return Array.from(s);
+  }
+  function lineTokens(para) {
+    const tokens = [];
+    let buf = "";
+    const chars = graphemes(para);
+    for (let i = 0; i < chars.length; i += 1) {
+      const ch = chars[i];
+      if (/\s/.test(ch)) {
+        if (buf) { tokens.push(buf); buf = ""; }
+        tokens.push(ch);
+      } else if (CJK_RE.test(ch)) {
+        if (buf) { tokens.push(buf); buf = ""; }
+        let unit = ch;
+        while (i + 1 < chars.length && TRAIL_PUNCT_RE.test(chars[i + 1])) {
+          i += 1;
+          unit += chars[i];
+        }
+        tokens.push(unit);
+      } else {
+        buf += ch;
+      }
+    }
+    if (buf) tokens.push(buf);
+    return tokens;
+  }
+  function measureText(t, width, theme) {
     measurer ??= new OffscreenCanvas(1, 1).getContext("2d");
     const g = measurer;
-    const fam = String(resolveVars(t.fontFamily) ?? "Inter").replace(/"/g, "");
-    const size = lnum(t.fontSize) ?? 14;
-    g.font = `${resolveVars(t.fontStyle) === "italic" ? "italic " : ""}${fontWeight(t.fontWeight)} ${size}px "${fam}", sans-serif`;
-    try { g.letterSpacing = `${lnum(t.letterSpacing) ?? 0}px`; } catch {}
-    const lh = lnum(t.lineHeight) ?? 0;
+    const fam = String(resolveVars(t.fontFamily, undefined, theme) ?? "Inter").replace(/"/g, "");
+    const size = lnum(t.fontSize, theme) ?? 14;
+    g.font = `${resolveVars(t.fontStyle, undefined, theme) === "italic" ? "italic " : ""}${fontWeight(t.fontWeight, theme)} ${size}px "${fam}", sans-serif`;
+    try { g.letterSpacing = `${lnum(t.letterSpacing, theme) ?? 0}px`; } catch {}
+    const lh = lnum(t.lineHeight, theme) ?? 0;
     const probe = g.measureText("Hg");
-    const lineH = lh > 0 ? lh * size : probe.fontBoundingBoxAscent + probe.fontBoundingBoxDescent;
-    const content = typeof t.content === "string" ? t.content.replace(/\r\n/g, "\n") : "";
+    const lineH = lh > 0 ? Math.round(lh * size) : probe.fontBoundingBoxAscent + probe.fontBoundingBoxDescent;
+    const content = textString(t.content).replace(/\r\n/g, "\n").replace(/\n+$/, "");
     let lines = 0, widest = 0;
     for (const para of content.split("\n")) {
       if (width == null) { lines += 1; widest = Math.max(widest, g.measureText(para).width); continue; }
       let line = "";
-      for (const word of para.split(/(?<= )/)) {
+      for (const word of lineTokens(para)) {
         const next = line + word;
         if (line && g.measureText(next.trimEnd()).width > width) {
-          lines += 1; widest = Math.max(widest, g.measureText(line.trimEnd()).width); line = word;
-        } else line = next;
+          lines += 1;
+          widest = Math.max(widest, g.measureText(line.trimEnd()).width);
+          line = /^\s+$/.test(word) ? "" : word;
+        } else if (!line && g.measureText(word.trimEnd()).width > width && word.length > 1) {
+          for (const ch of graphemes(word)) {
+            const cnext = line + ch;
+            if (line && g.measureText(cnext.trimEnd()).width > width) {
+              lines += 1;
+              widest = Math.max(widest, g.measureText(line.trimEnd()).width);
+              line = ch;
+            } else {
+              line = cnext;
+            }
+          }
+        } else {
+          line = next;
+        }
       }
       lines += 1; widest = Math.max(widest, g.measureText(line.trimEnd()).width);
     }
     return { w: Math.ceil(widest), h: Math.ceil(lines * lineH) };
   }
-  function lbuild(j, parent) {
+  function lbuild(j, parent, parentTheme) {
     const node = j.type === "ref" ? expand(j, j.id) : j;
     const type = node.type;
-    const L = { id: node.id, type, j: node, parent, children: [], dir: undefined, gap: 0, pad: [0, 0, 0, 0],
+    const theme = nodeTheme(node, parentTheme);
+    const L = { id: node.id, type, j: node, parent, theme, children: [], dir: undefined, gap: 0, pad: [0, 0, 0, 0],
                 justify: 0, align: 0, sizing: [0, 0], w: 0, h: 0,
-                x: lnum(node.x) ?? 0, y: lnum(node.y) ?? 0,
-                rotation: -((lnum(node.rotation) ?? 0) * Math.PI) / 180,
-                flipX: resolveVars(node.flipX) === true, flipY: resolveVars(node.flipY) === true,
-                enabled: resolveVars(node.enabled) !== false,
+                x: lnum(node.x, theme) ?? 0, y: lnum(node.y, theme) ?? 0,
+                rotation: -((lnum(node.rotation, theme) ?? 0) * Math.PI) / 180,
+                flipX: resolveVars(node.flipX, undefined, theme) === true,
+                flipY: resolveVars(node.flipY, undefined, theme) === true,
+                enabled: resolveVars(node.enabled, undefined, theme) !== false,
                 position: node.layoutPosition === "absolute" ? 1 : 0 };
     if (type === "page") L.x = L.y = 0;
     const dflt = type === "frame" ? [2, 0] : [0, 0];
-    const hs = sizingOf(node.width, dflt), vs = sizingOf(node.height, dflt);
+    const hs = sizingOf(node.width, dflt, theme), vs = sizingOf(node.height, dflt, theme);
     L.sizing = [hs[0], vs[0]]; L.w = hs[1]; L.h = vs[1];
     if (type === "frame") {
       L.dir = node.layout === "none" ? undefined : node.layout === "vertical" ? 1 : 0;
-      L.gap = lnum(node.gap) ?? 0;
-      L.pad = paddingOf(node.padding);
+      L.gap = lnum(node.gap, theme) ?? 0;
+      L.pad = paddingOf(node.padding, theme);
       L.justify = JUSTIFY[node.justifyContent] ?? 0;
       L.align = ALIGN[node.alignItems] ?? 0;
     }
     if (type === "text") {
       L.growth = ["fixed-width", "fixed-width-height"].includes(node.textGrowth) ? node.textGrowth : "auto";
-      if (L.growth === "auto") { const m = measureText(node, null); L.w = m.w; L.h = m.h; L.sizing = [0, 0]; }
+      if (L.growth === "auto") { const m = measureText(node, null, theme); L.w = m.w; L.h = m.h; L.sizing = [0, 0]; }
     }
-    L.children = (kids(node) || []).map((c) => lbuild(c, L));
+    L.children = (kids(node) || []).map((c) => lbuild(c, L, theme));
     if (type === "group") groupFit(L);
     return L;
   }
@@ -420,7 +494,7 @@
     });
   }
   function textHeight(L) {  // fixed-width text: its height follows the laid-out width
-    if (L.type === "text" && L.growth === "fixed-width") L.h = measureText(L.j, L.w).h;
+    if (L.type === "text" && L.growth === "fixed-width") L.h = measureText(L.j, L.w, L.theme).h;
   }
   function tlb(L) {  // getTransformedLocalBounds
     textHeight(L);
@@ -496,7 +570,7 @@
         switch (e.justify) {
           case 4: r[t] += a[t] - s * (o - 1); break;
           case 1: r[t] += (a[t] - s * (o - 1)) / 2; break;
-          case 2: s = a[t] / (o - 1); break;
+          case 2: s = o > 1 ? a[t] / (o - 1) : 0; break;
           case 3: s = a[t] / o; r[t] += s / 2; break;
         }
       }
@@ -538,7 +612,7 @@
     return { minX: Math.min(...xs), minY: Math.min(...ys), maxX: Math.max(...xs), maxY: Math.max(...ys) };
   }
   function layout() {  // -> {roots, byId}; byId keys are ids, expanded instance contents `inst/child/...`
-    const roots = (S.doc.children || []).filter(isObj).map((p) => lbuild(p, null));
+    const roots = (S.doc.children || []).filter(isObj).map((p) => lbuild(p, null, {}));
     const byId = new Map();
     const index = (L) => { if (typeof L.id === "string" && !byId.has(L.id)) byId.set(L.id, L); L.children.forEach(index); };
     for (const r of roots) { Gz(r, 0); Kz(r, 0); Gz(r, 1); Kz(r, 1); qz(r); index(r); }
@@ -568,7 +642,8 @@
     const add = (L) => {
       if (typeof L.id === "string" && !(L.id in out)) {
         const b = tlb(L), w = L.type === "page" ? null : worldBounds(L);
-        out[L.id] = { x: L.x, y: L.y, local: [b.minX, b.minY, b.maxX, b.maxY], world: w && [w.minX, w.minY, w.maxX, w.maxY] };
+        out[L.id] = { x: L.x, y: L.y, width: L.w, height: L.h,
+                      local: [b.minX, b.minY, b.maxX, b.maxY], world: w && [w.minX, w.minY, w.maxX, w.maxY] };
       }
       L.children.forEach(add);
     };
@@ -877,7 +952,7 @@
       });
       for (const [id, n] of found) {
         if (n.type === "page" && !(kids(n) || []).length) { S.warnings.push(`Page '${n.id}' is empty, so it has no screenshot.`); continue; }
-        S.shots.push({ id, doc: structuredClone(S.doc) });  // the document as it is now, not at the end
+        S.shots.push({ id, doc: structuredClone(S.doc), layout: layoutBoxes() });  // the document and layout as they are now
       }
     },
     Export(nodeIds, format, outputPath, options) {
