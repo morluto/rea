@@ -5,10 +5,9 @@ import { androidResultSchemas } from "../android/androidAnalysis.js";
 import { androidReferencesViewSchema } from "../android/androidReferencesQuery.js";
 import { evidenceSubjectTarget } from "../evidence.js";
 import { boundedList } from "../boundedList.js";
-import type { JsonValue } from "../jsonValue.js";
 import { ok } from "../result.js";
 import {
-  PLACEHOLDER_COVERAGE,
+  byteBoundedItemsPageOwner,
   selectByteBoundedViewRows,
   type ByteBoundedPageOwner,
 } from "./byteBoundedViewRows.js";
@@ -307,17 +306,10 @@ export const projectAndroidReferencesView = (
     view,
     target,
   };
-  const owner = {
-    parentEvidenceId: parent.evidenceId,
-    envelope: {
-      ...context,
-      facet: view.facet,
-      items: [],
-      byte_limited: false,
-      coverage: PLACEHOLDER_COVERAGE,
-    } as unknown as JsonValue,
+  const owner = byteBoundedItemsPageOwner(parent.evidenceId, view.facet, {
+    ...context,
     facet: view.facet,
-  };
+  });
   const page =
     view.facet === "top-classes"
       ? topClassesPage(trace, view, owner)

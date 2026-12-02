@@ -9,10 +9,9 @@ import {
 import { boundedList, byteBoundedList } from "../boundedList.js";
 import { prefixedDigestSchema } from "../digests.js";
 import { evidenceSubjectTarget } from "../evidence.js";
-import type { JsonValue } from "../jsonValue.js";
 import { ok } from "../result.js";
 import {
-  PLACEHOLDER_COVERAGE,
+  byteBoundedItemsPageOwner,
   selectByteBoundedViewRows,
   type ByteBoundedPageOwner,
 } from "./byteBoundedViewRows.js";
@@ -286,16 +285,11 @@ export const projectArtifactExtractionView = (
     view,
     output_root: extraction.output_root,
   };
-  const owner = {
-    parentEvidenceId: parent.evidenceId,
-    envelope: {
-      ...context,
-      items: [],
-      byte_limited: false,
-      coverage: PLACEHOLDER_COVERAGE,
-    } as unknown as JsonValue,
-    facet: view.collection,
-  };
+  const owner = byteBoundedItemsPageOwner(
+    parent.evidenceId,
+    view.collection,
+    context,
+  );
   const page = collectionPage(extraction, view, owner);
   if (!page.ok) return page;
   return ok({

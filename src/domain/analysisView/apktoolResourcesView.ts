@@ -7,11 +7,10 @@ import {
   type ApktoolDecodeResult,
 } from "../apktool/apktoolResourceAnalysis.js";
 import { apktoolResourcesViewRequestSchema } from "../apktool/apktoolResourcesQuery.js";
-import type { JsonValue } from "../jsonValue.js";
 import { isRecord } from "../../kernel/isRecord.js";
 import { ok } from "../result.js";
 import {
-  PLACEHOLDER_COVERAGE,
+  byteBoundedItemsPageOwner,
   selectByteBoundedViewRows,
 } from "./byteBoundedViewRows.js";
 import { filterSet } from "./selectViewRows.js";
@@ -172,16 +171,7 @@ const stringsPage = <Shared extends object>(
     rows,
     view,
     { matches, project: (row) => row },
-    {
-      parentEvidenceId: parent.evidenceId,
-      envelope: {
-        ...context,
-        items: [],
-        byte_limited: false,
-        coverage: PLACEHOLDER_COVERAGE,
-      } as unknown as JsonValue,
-      facet: "strings",
-    },
+    byteBoundedItemsPageOwner(parent.evidenceId, "strings", context),
   );
   if (!page.ok) return page;
   return ok({
