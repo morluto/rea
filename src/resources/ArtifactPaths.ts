@@ -53,10 +53,12 @@ export class DestinationPathUnrepresentableFailure extends ArtifactReaderFailure
   constructor(
     readonly requestedPath: string,
     options: ErrorOptions,
+    /** Why the name is refused and what to do next, when REA knows. */
+    explanation?: string,
   ) {
     super(
       "path",
-      `Destination filesystem cannot represent ${pathDiagnostic(requestedPath)}.`,
+      `Destination filesystem cannot represent ${pathDiagnostic(requestedPath)}.${explanation === undefined ? "" : ` ${explanation}`}`,
       options,
     );
     this.name = "DestinationPathUnrepresentableFailure";
