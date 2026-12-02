@@ -1,3 +1,4 @@
+import { expectFileSelectionErrors } from "../../support/expectFileSelectionErrors.js";
 import { symlink, truncate, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -33,26 +34,12 @@ describe("PE overlay stable filesystem boundary", () => {
       path: malformed,
       failure: expect.objectContaining({ kind: "malformed" }),
     });
-    for (const [candidate, reason] of [
-      [root, "invalid_format"],
-      [alias, "invalid_format"],
-      [join(root, "missing.exe"), "invalid_value"],
-      [join(path, "child.exe"), "invalid_value"],
-    ] as const) {
-      const result = await service.inspect({ path: candidate });
-      if (result.ok) throw new Error("Expected file acquisition failure");
-      expect(result.error).toMatchObject({
-        _tag: "AnalysisInputError",
-        operation: "inspect_pe_overlay",
-        issues: [
-          {
-            path: ["path"],
-            reason,
-            message: expect.any(String),
-          },
-        ],
-      });
-    }
+    await expectFileSelectionErrors(
+      service,
+      "inspect_pe_overlay",
+      { root, alias, path },
+      ".exe",
+    );
   });
 
   it("returns typed resource and cancellation failures", async () => {
