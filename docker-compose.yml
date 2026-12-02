@@ -1,0 +1,70 @@
+x-rea-build: &rea-build
+  context: .
+  args:
+    REA_VERSION: ${REA_VERSION:-latest}
+    WITH_JDK: ${WITH_JDK:-0}
+    WITH_APKTOOL: ${WITH_APKTOOL:-1}
+    WITH_JADX: ${WITH_JADX:-1}
+    WITH_ADB: ${WITH_ADB:-1}
+    WITH_FRIDA: ${WITH_FRIDA:-1}
+    WITH_GDB: ${WITH_GDB:-1}
+    WITH_YARA: ${WITH_YARA:-1}
+    WITH_PLAYWRIGHT: ${WITH_PLAYWRIGHT:-0}
+    WITH_GHIDRA: ${WITH_GHIDRA:-0}
+
+services:
+  rea:
+    build: *rea-build
+    image: rea:local
+    container_name: rea
+    stdin_open: true
+    tty: true
+    working_dir: /work
+    volumes:
+      - ${TARGET_DIR:-./targets}:/work:ro
+    environment:
+      ADB_SERVER_SOCKET: tcp:adb:5037
+    networks: [rea]
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          memory: 12g
+    command: ["sleep", "infinity"]
+
+  adb:
+    profiles: [android]
+    image: devicefarmer/adb:latest
+    container_name: rea-adb
+    restart: unless-stopped
+    ports: ["5037:5037"]
+    networks: [rea]
+    healthcheck:
+      test: ["CMD-SHELL", "adb version >/dev/null 2>&1 || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
+
+  android:
+    profiles: [android]
+    image: redroid/redroid:14.0.0_64only-latest
+    container_name: rea-android
+    privileged: true
+    restart: unless-stopped
+    ports: ["5555:5555"]
+    volumes:
+      - redroid-data:/data
+    networks: [rea]
+    command: ["androidboot.redroid_gpu_mode=guest"]
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z localhost 5555 || exit 1"]
+      interval: 15s
+      timeout: 3s
+      retries: 10
+
+networks:
+  rea:
+    driver: bridge
+
+volumes:
+  redroid-data:

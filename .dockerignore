@@ -1,0 +1,4 @@
+# All build inputs come from the multi-stage downloaders; the build context
+# is not read by any stage. Ignoring everything keeps `docker build` from
+# uploading the working tree.
+*

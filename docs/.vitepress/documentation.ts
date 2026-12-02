@@ -35,6 +35,11 @@ export const documentationSections = [
         source: "getting-started/mcp-prompts.md",
         route: "/mcp-prompts",
       },
+      {
+        text: "Run REA in a container",
+        source: "getting-started/docker.md",
+        route: "/docker",
+      },
     ],
   },
   {
