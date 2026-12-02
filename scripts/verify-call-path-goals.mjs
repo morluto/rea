@@ -5,9 +5,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/client";
-import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { artifactMcpCall } from "./lib/artifact-e2e.mjs";
 import { requireMcpOperationResult } from "./lib/mcp-verifier-results.mjs";
+import { createOwnedMcpStdioTransport } from "./lib/owned-mcp-stdio.mjs";
 import { createVerifierCommands } from "./lib/verify-commands.mjs";
 import {
   VerifierFixture,
@@ -47,14 +47,7 @@ const sessionsBefore = await snapshotHopperRuntime(
   runtimeParent,
   HOPPER_TARGET_LEASE_DIRECTORY,
 );
-const transport = new StdioClientTransport({
-  command: process.execPath,
-  args: [fileURLToPath(new URL("../dist/main.js", import.meta.url))],
-  cwd: fileURLToPath(new URL("..", import.meta.url)),
-  env: { ...process.env, TMPDIR: root, REA_ANALYSIS_PROVIDER: provider },
-  stderr: "pipe",
-});
-transport.stderr?.on("data", (chunk) => process.stderr.write(chunk));
+let transport;
 const client = new Client({ name: "call-path-goals-verifier", version: "1" });
 let openAttempted = false;
 const call = async (name, args = {}) => {
@@ -85,7 +78,7 @@ for (const cleanup of [
     }
   },
   () => client.close(),
-  () => transport.close(),
+  () => transport?.close(),
   () => commands?.close(),
   async () => {
     const sessionsAfter = [
@@ -123,6 +116,20 @@ for (const cleanup of [
 
 await withVerifierFixture(fixture, async () => {
   commands = await createVerifierCommands();
+  // REA runs under the shared process owner, retained until commands close.
+  transport = await createOwnedMcpStdioTransport({
+    command: process.execPath,
+    arguments: [fileURLToPath(new URL("../dist/main.js", import.meta.url))],
+    hostEnvironment: {
+      ...process.env,
+      TMPDIR: root,
+      REA_ANALYSIS_PROVIDER: provider,
+    },
+    cwd: fileURLToPath(new URL("..", import.meta.url)),
+    expectedCommand: null,
+    sweepTokenOwnedProcesses: true,
+  });
+  commands.adopt(transport, "REA MCP process");
   await commands.exec(process.env.REA_CC ?? "cc", [
     "-O0",
     "-g",
@@ -151,8 +158,6 @@ await withVerifierFixture(fixture, async () => {
     }),
   );
   await client.connect(transport);
-  assert.equal(typeof transport.pid, "number");
-  console.log(JSON.stringify({ mcp_pid: transport.pid }));
   // The server can open the binary before the SDK rejects its reply.
   openAttempted = true;
   await call("open_binary", { path: binary });

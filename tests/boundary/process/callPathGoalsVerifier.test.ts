@@ -50,8 +50,12 @@ it.each([
               writeFileSync(args.at(-1), "inert compiler output");
               return { stdout: "", stderr: "" };
             },
+            adopt() {},
             async close() { record("command"); fail("command"); },
           };
+        },
+        async createOwnedMcpStdioTransport() {
+          return { async close() { record("transport"); fail("transport"); } };
         },
         mkdtemp: fs.mkdtemp,
         realpath: fs.realpath,
@@ -84,10 +88,6 @@ it.each([
           }
           async close() { record("client"); fail("client"); }
         },
-        StdioClientTransport: class {
-          pid = process.pid;
-          async close() { record("transport"); fail("transport"); }
-        },
         requireMcpOperationResult: (value) => value,
         HOPPER_TARGET_LEASE_DIRECTORY: "controlled-leases",
         async snapshotHopperRuntime() {
@@ -103,7 +103,7 @@ it.each([
       const modules = new Map([
         ["node:fs/promises", ["mkdtemp", "realpath", "readFile", "rm"]],
         ["@modelcontextprotocol/client", ["Client"]],
-        ["@modelcontextprotocol/client/stdio", ["StdioClientTransport"]],
+        ["./lib/owned-mcp-stdio.mjs", ["createOwnedMcpStdioTransport"]],
         ["./lib/mcp-verifier-results.mjs", ["requireMcpOperationResult"]],
         ["./lib/verify-commands.mjs", ["createVerifierCommands"]],
         ["../dist/process/HopperLease.js", ["HOPPER_TARGET_LEASE_DIRECTORY"]],
