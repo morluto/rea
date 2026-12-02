@@ -36,10 +36,7 @@ const FDT_STRING_PROPERTIES: ReadonlySet<string> = new Set([
   "status",
   "bootargs",
   "stdout-path",
-]);
-const FDT_CHOSEN_SUMMARY_PROPERTIES: ReadonlySet<string> = new Set([
-  "bootargs",
-  "stdout-path",
+  "linux,stdout-path",
 ]);
 const FDT_SINGLE_CELL_PROPERTIES: ReadonlySet<string> = new Set([
   "phandle",
@@ -214,7 +211,6 @@ export const parseDevicetree = (
       // Only binding-independent standard strings and single-cell declarations are decoded.
       const stringProperty =
         FDT_STRING_PROPERTIES.has(name) || owner.node.path === "/aliases";
-      if (stringProperty) admit(raw.length * 4);
       let strings: string[] | null = null;
       if (
         stringProperty &&
@@ -222,6 +218,8 @@ export const parseDevicetree = (
         raw.at(-1) === 0 &&
         raw.subarray(0, -1).every((c) => c === 0 || (c >= 0x20 && c <= 0x7e))
       ) {
+        // Only valid strings allocate a decoded representation.
+        admit(raw.length * 4);
         // Count entries before split allocates its array and individual strings.
         let entries = 0;
         for (const byte of raw) if (byte === 0) entries++;
@@ -230,8 +228,7 @@ export const parseDevicetree = (
           (owner.node.path === "/" && name === "compatible") ||
           (entries === 1 &&
             ((owner.node.path === "/" && name === "model") ||
-              (owner.node.path === "/chosen" &&
-                FDT_CHOSEN_SUMMARY_PROPERTIES.has(name)) ||
+              (owner.node.path === "/chosen" && name === "bootargs") ||
               owner.node.path === "/aliases"));
         // Summary values serialize again, including quotes, commas and escapes.
         if (repeatedInSummary) admit(raw.length * 2 + entries * 3 + 2);
@@ -268,6 +265,13 @@ export const parseDevicetree = (
     const s = prop(path, name)?.derived.strings;
     return s?.length === 1 ? (s[0] ?? null) : null;
   };
+  // Selection waits for all properties so source order cannot affect the budget.
+  const stdoutName =
+    prop("/chosen", "stdout-path") === undefined
+      ? "linux,stdout-path"
+      : "stdout-path";
+  const stdoutPath = singleString("/chosen", stdoutName);
+  if (stdoutPath !== null) admit((stdoutPath.length + 1) * 2 + 5);
   const handles = new Map<number, string | null>();
   // An editor can leave nonzero padding without changing the parsed fields.
   const structureLimitations =
@@ -417,7 +421,7 @@ export const parseDevicetree = (
       compatible: prop("/", "compatible")?.derived.strings ?? null,
       model: singleString("/", "model"),
       bootargs: singleString("/chosen", "bootargs"),
-      stdout_path: singleString("/chosen", "stdout-path"),
+      stdout_path: stdoutPath,
       aliases: (byPath.get("/aliases")?.properties ?? []).map((p) => ({
         name: p.name,
         path: singleString("/aliases", p.name),

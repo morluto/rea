@@ -35,7 +35,11 @@ limitation. Addresses are bus-local; no `ranges` translation is attempted.
 Invalid or ambiguous strings remain raw, rather than being guessed.
 
 The summary is labeled derived and includes root compatible/model, chosen
-bootargs/stdout-path and aliases. An undecodable alias retains its name with a
+bootargs/stdout-path and aliases. For older trees, `linux,stdout-path` supplies
+`summary.stdout_path` only when `/chosen/stdout-path` is absent, following the
+[Devicetree specification](https://devicetree-specification.readthedocs.io/en/stable/devicenodes.html#chosen-node).
+A malformed canonical property does not enable the fallback. Alias names and
+console options after `:` are preserved as written. An undecodable alias retains its name with a
 null path; it is not silently treated as absent. Single-cell `interrupt-parent`, `remote-endpoint` and `msi-parent`
 references resolve through phandle declarations. Missing or duplicate targets
 have null target paths. A node whose `phandle` and `linux,phandle` disagree
@@ -77,7 +81,10 @@ collection and parent Evidence; property indices are scoped to their node.
 | `max_decoded_bytes` |  32 MiB | 256 MiB |
 
 `max_decoded_bytes` bounds the estimated decoded names, paths, values and row
-overhead, charged before expansion. Its minimum is 1,024 bytes.
+overhead, charged before expansion. Its minimum is 1,024 bytes. Only valid decoded
+strings consume the string allowance; malformed values retain their bounded raw
+preview. The console summary charges only the selected property, regardless of
+property order.
 
 A budget refusal reports `details.limit` with `control_kind: "parameter"`, the
 field in `parameter`, its effective value, range and default, and
