@@ -7,7 +7,6 @@ import {
   type CapaLauncher,
 } from "../../../src/capa/CapaMatchesProvider.js";
 import { ok } from "../../../src/domain/result.js";
-import { spawnOwnedProviderProcess } from "../../../src/process/ProviderProcess.js";
 
 /** A capa 7 result document with one listed rule and one library rule. */
 export const CAPA_STUB_DOCUMENT = {
@@ -144,12 +143,6 @@ export const CAPA_STUB_SAMPLE = Buffer.from(
   "latin1",
 );
 
-// The stand-in runs under node, so its process-table command is node rather
-// than the selected path; disable argv-prefix matching as interpreter-driven
-// launch scripts do. Process-group ownership is still verified.
-export const capaInterpreterLauncher: CapaLauncher = (spawn) =>
-  spawnOwnedProviderProcess({ ...spawn, expectedCommand: null });
-
 /** Write the stand-in as an executable node script named `capa-stub.cjs`. */
 export const writeCapaStub = async (root: string): Promise<string> => {
   const command = join(root, "capa-stub.cjs");
@@ -159,17 +152,20 @@ export const writeCapaStub = async (root: string): Promise<string> => {
   return command;
 };
 
-/** A service whose provider runs `command` through the interpreter launcher. */
+/**
+ * A service whose provider runs `command` through the production launcher.
+ * The stand-in runs under node, like a pip-installed capa under Python.
+ */
 export const capaStubService = (
   command: string,
   environment: Readonly<NodeJS.ProcessEnv>,
-  launcher: CapaLauncher = capaInterpreterLauncher,
+  launcher?: CapaLauncher,
 ) =>
   new CapaMatchesService(
     new CapaMatchesProvider({
       environment,
       selectCommand: () => ok(command),
-      launcher,
+      ...(launcher === undefined ? {} : { launcher }),
     }),
     environment,
   );

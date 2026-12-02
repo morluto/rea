@@ -578,6 +578,11 @@ export class CapaMatchesProvider implements CapaMatchesPort {
           arguments: capaArguments(input, target),
           cwd: pathApi.parse(target.snapshotPath).root,
           runId: `rea-capa-${randomUUID()}`,
+          // pip installs capa as a Python entry script, so the process table
+          // shows the interpreter rather than the selected path. Match by
+          // process group and run identity only, as other interpreter-driven
+          // providers do; argv-prefix matching would refuse cleanup.
+          expectedCommand: null,
           hostEnvironment: {
             ...snapshotEnvironment(this.options.environment, platform),
             LC_ALL: "C",

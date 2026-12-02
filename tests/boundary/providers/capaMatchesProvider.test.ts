@@ -15,25 +15,34 @@ import { primaryAnalysisError } from "../../../src/domain/analysisErrorBase.js";
 import { ok } from "../../../src/domain/result.js";
 import { PrivateRuntimeRoot } from "../../../src/process/PrivateRuntimeRoot.js";
 import { cleanupOwnedProcessGroup } from "../../../src/process/ProcessOwnership.js";
+import { spawnOwnedProviderProcess } from "../../../src/process/ProviderProcess.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import {
   CAPA_STUB_SAMPLE as SAMPLE,
-  capaInterpreterLauncher,
   capaStubService as stubService,
   writeCapaStub,
 } from "../../fixtures/capa/capaStub.js";
 import { expectProviderLaunchCleanup } from "../../support/process/expectProviderLaunchCleanup.js";
+import { waitForTestPidFile } from "../../support/process/pidFile.js";
+import { testWaitDeadline } from "../../support/testWait.js";
 
 const it = test.skipIf(process.platform === "win32");
 
-const stubPid = async (args: string): Promise<number> => {
-  for (;;) {
-    try {
-      return Number(await readFile(`${args}.pid`, "utf8"));
-    } catch {
-      await new Promise((resolve) => setTimeout(resolve, 20));
-    }
-  }
+/**
+ * The stand-in's PID within the test deadline. When `running` is given, an
+ * inspection that settles before the stand-in publishes its PID fails the
+ * wait with that result instead of waiting out the deadline.
+ */
+const stubPid = (args: string, running?: Promise<unknown>): Promise<number> => {
+  const published = waitForTestPidFile(`${args}.pid`, testWaitDeadline());
+  if (running === undefined) return published;
+  const settledFirst = running.then((result) => {
+    throw new Error(
+      `capa inspection settled before the stand-in started: ${JSON.stringify(result)}`,
+    );
+  });
+  settledFirst.catch(() => undefined);
+  return Promise.race([published, settledFirst]);
 };
 
 const fixture = async (mode: string) => {
@@ -259,22 +268,28 @@ describe("inspect_capa_matches with a capa stand-in", () => {
       { path: sample },
       { signal: controller.signal },
     );
-    const pid = await stubPid(args);
-    controller.abort();
-    const result = await pending;
-    expect(result.ok).toBe(false);
-    if (result.ok) return;
-    expect(result.error._tag).toBe("AnalysisCancelledError");
-    expect(result.error.cleanupIncomplete).toBe(false);
-    await expectProviderLaunchCleanup([{ pid, cwd: undefined }]);
-    await expect(service.close()).resolves.toBeUndefined();
+    try {
+      const pid = await stubPid(args, pending);
+      controller.abort();
+      const result = await pending;
+      expect(result.ok).toBe(false);
+      if (result.ok) return;
+      expect(result.error._tag).toBe("AnalysisCancelledError");
+      expect(result.error.cleanupIncomplete).toBe(false);
+      await expectProviderLaunchCleanup([{ pid, cwd: undefined }]);
+    } finally {
+      // Stop and join the run even when the wait or an assertion failed.
+      controller.abort();
+      await pending;
+      await service.close();
+    }
   });
 
   it("retains a failed process cleanup and retries it before the next run", async () => {
     const { command, sample, args } = await fixture("hang");
     let attempts = 0;
     const launcher: CapaLauncher = async (spawn) => {
-      const launched = await capaInterpreterLauncher(spawn);
+      const launched = await spawnOwnedProviderProcess(spawn);
       const cleanup =
         launched.cleanup ??
         (() => cleanupOwnedProcessGroup(launched.ownership));
@@ -292,24 +307,28 @@ describe("inspect_capa_matches with a capa stand-in", () => {
       { ...process.env, CAPA_STUB_MODE: "hang", CAPA_STUB_ARGS: args },
       launcher,
     );
-    const first = await service.inspect({
-      path: sample,
-      command_timeout_ms: 300,
-    });
-    expect(first.ok).toBe(false);
-    if (first.ok) return;
-    expect(first.error.cleanupIncomplete).toBe(true);
-    const pid = await stubPid(args);
-    const second = await service.inspect({
-      path: sample,
-      command_timeout_ms: 300,
-    });
-    expect(second.ok).toBe(false);
-    if (second.ok) return;
-    expect(second.error._tag).toBe("AnalysisTimeoutError");
-    expect(second.error.cleanupIncomplete).toBe(false);
-    await expectProviderLaunchCleanup([{ pid, cwd: undefined }]);
-    await expect(service.close()).resolves.toBeUndefined();
+    try {
+      const first = await service.inspect({
+        path: sample,
+        command_timeout_ms: 300,
+      });
+      expect(first.ok).toBe(false);
+      if (first.ok) return;
+      expect(first.error.cleanupIncomplete).toBe(true);
+      const pid = await stubPid(args);
+      const second = await service.inspect({
+        path: sample,
+        command_timeout_ms: 300,
+      });
+      expect(second.ok).toBe(false);
+      if (second.ok) return;
+      expect(second.error._tag).toBe("AnalysisTimeoutError");
+      expect(second.error.cleanupIncomplete).toBe(false);
+      await expectProviderLaunchCleanup([{ pid, cwd: undefined }]);
+    } finally {
+      // Closing retries any cleanup the run retained.
+      await service.close();
+    }
   });
 
   const cancelDuringSnapshotRemoval = (
@@ -324,7 +343,6 @@ describe("inspect_capa_matches with a capa stand-in", () => {
       new CapaMatchesProvider({
         environment,
         selectCommand: () => ok(command),
-        launcher: capaInterpreterLauncher,
         createRuntime: async () => {
           const real = await PrivateRuntimeRoot.create({ prefix: "rea-capa-" });
           return {
