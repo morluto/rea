@@ -95,11 +95,7 @@ const addListenerNode = (
         : operation.eventName.length <= "listener".length
           ? `${operation.method}:${operation.eventName}`
           : `${operation.method}:listener`,
-    functionNodeId:
-      operation.ownerCallableId === null
-        ? null
-        : (context.callableNodes.get(operation.ownerCallableId)?.node_id ??
-          null),
+    functionNodeId: context.callableNodeId(operation.ownerCallableId),
     properties: {
       emitter_key: operation.emitterKey,
       event_name: operation.eventName,
@@ -155,16 +151,12 @@ export const projectSemanticTimers = (
   const timerNodes = new Map(
     context.ir.timerOperations.flatMap((operation) => {
       if (operation.kind !== "schedule") return [];
-      const owner =
-        operation.ownerCallableId === null
-          ? undefined
-          : context.callableNodes.get(operation.ownerCallableId);
       const timer = retainSemanticGraphNode(context.state, context.file, {
         kind: "timer",
         roleKey: operation.timerId,
         location: operation.location,
         label: operation.method,
-        functionNodeId: owner?.node_id ?? null,
+        functionNodeId: context.callableNodeId(operation.ownerCallableId),
         ...builtinSemanticNode(context.file, operation, {
           delay_milliseconds: operation.delayMilliseconds,
           method: operation.method,
