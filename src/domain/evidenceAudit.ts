@@ -1,4 +1,5 @@
-import { createHash } from "node:crypto";
+import { isRecord } from "../kernel/isRecord.js";
+import { sha256Hex } from "../kernel/sha256Hex.js";
 import { z } from "zod";
 
 import type { EvidenceBundle } from "./evidenceBundle.js";
@@ -188,9 +189,7 @@ const decompiledResultPointers = (record: Evidence): ReadonlySet<string> => {
     pointers.add("/normalized_result/pseudocode");
   if (
     record.operation === "inspect_with_objdump" &&
-    typeof record.parameters === "object" &&
-    record.parameters !== null &&
-    !Array.isArray(record.parameters) &&
+    isRecord(record.parameters) &&
     record.parameters.operation === "disassemble" &&
     commandObservationSchema.safeParse(record.normalized_result).success
   )
@@ -205,7 +204,7 @@ const decompiledResultPointers = (record: Evidence): ReadonlySet<string> => {
 };
 
 const hashPrefix = (value: string): string =>
-  createHash("sha256").update(value, "utf8").digest("hex").slice(0, 8);
+  sha256Hex(value, "utf8").slice(0, 8);
 
 const toFinding = (candidate: FindingCandidate): EvidenceAuditFinding => {
   const finding: EvidenceAuditFinding = {
@@ -277,7 +276,7 @@ const walkValue = (
     });
     return;
   }
-  if (typeof value === "object" && value !== null) {
+  if (isRecord(value)) {
     for (const [entryKey, member] of Object.entries(value)) {
       const token = pointerToken(entryKey, privateKeys);
       if (token.startsWith("<key#")) visit(entryKey, pointer, undefined);
@@ -391,9 +390,7 @@ const isCredentialHeaderValue = (
 ): boolean => {
   if (key?.toLowerCase() !== "value") return false;
   if (
-    typeof parent === "object" &&
-    parent !== null &&
-    !Array.isArray(parent) &&
+    isRecord(parent) &&
     "name" in parent &&
     typeof parent.name === "string" &&
     CREDENTIAL_HEADER_NAMES.has(parent.name.toLowerCase())
