@@ -11,7 +11,7 @@ import {
 import { createDeferred } from "../../tests/fixtures/binarySession.js";
 import { awaitAcknowledgement } from "../../tests/fixtures/lifecycleAcknowledgement.js";
 import { once } from "node:events";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { constants, zstdCompressSync } from "node:zlib";
 import { appendFile, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -94,6 +94,11 @@ const holdZipProducerSettlement = (failure?: Error) => {
     .mockImplementation(async function* (this: ZipReader<unknown>, options) {
       for await (const entry of original.call(this, options)) {
         if (!entry.directory) {
+          if (entry.filename === "compressed-over-cutoff") {
+            expect(entry.uncompressedSize).toBe(cutoff);
+            expect(entry.compressionMethod).toBe(8);
+            expect(entry.compressedSize).toBeGreaterThan(cutoff);
+          }
           const getData = entry.getData.bind(entry);
           entry.getData = async (writer, dataOptions) => {
             const result = await getData(writer, dataOptions).finally(
@@ -602,7 +607,13 @@ it("refuses to open ZIP symlink entries even when unixMode is absent", async () 
 it("dispatches only small deflated members to zip.js's inline path", async () => {
   const root = await createTestTempDirectory("rea-zip-small-deflate-");
   const path = join(root, "mixed.zip");
+  const cutoff = 64 * 1024;
+  const incompressible = createHash("shake256", { outputLength: cutoff })
+    .update("REA ZIP routing fixture")
+    .digest();
   const members = [
+    { name: "at-cutoff", content: Buffer.alloc(cutoff, 42), level: 6 },
+    { name: "compressed-over-cutoff", content: incompressible, level: 6 },
     { name: "small", content: Buffer.alloc(1024, 42), level: 6 },
     { name: "large", content: Buffer.alloc(128 * 1024, 42), level: 6 },
     { name: "stored", content: Buffer.alloc(1024, 42), level: 0 },
@@ -649,6 +660,8 @@ it("dispatches only small deflated members to zip.js's inline path", async () =>
     }
     expect(selected).toEqual(
       new Map([
+        ["at-cutoff", [false, false]],
+        ["compressed-over-cutoff", [undefined, undefined]],
         ["small", [false, false]],
         ["large", [undefined, undefined]],
         ["stored", [undefined, undefined]],
