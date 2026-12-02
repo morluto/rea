@@ -10,6 +10,7 @@ import {
   glbFixture,
   ktx2Fixture,
   ktxFixture,
+  ktxPalettedFixture,
 } from "../../src/artifacts/gpuAsset/gpuAsset.fixture.js";
 import { parseEvidence } from "../../src/domain/evidence.js";
 import { artifactInspectionResultSchema } from "../../src/domain/artifactInspection.js";
@@ -41,6 +42,12 @@ const cases = [
     format: "ktx2",
     name: "texture.ktx2",
     bytes: ktx2Fixture(),
+    region: "levels/0.bin",
+  },
+  {
+    format: "ktx",
+    name: "paletted.ktx",
+    bytes: ktxPalettedFixture(),
     region: "levels/0.bin",
   },
 ] as const;

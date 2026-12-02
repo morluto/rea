@@ -17,6 +17,7 @@ import {
   glbFixture,
   ktx2Fixture,
   ktxFixture,
+  ktxPalettedFixture,
 } from "./gpuAsset.fixture.js";
 
 const write = (name: string, bytes: Buffer): Promise<string> =>
@@ -498,6 +499,103 @@ describe("GLB JSON root and images shape", () => {
 });
 
 describe("KTX headers", () => {
+  it.each(Array.from({ length: 10 }, (_, index) => 0x8b90 + index))(
+    "reads the shared mip block of OES paletted format %i",
+    async (internalFormat) => {
+      const bytes = ktxPalettedFixture(internalFormat);
+      const payload = bytes.subarray(68, 68 + bytes.readUInt32LE(64));
+      const result = await read("ktx", bytes);
+      expect(result.metadata).toMatchObject({
+        gl_internal_format: internalFormat,
+        mip_levels: 2,
+        levels_read: 1,
+        extent_check: "consistent",
+      });
+      expect(regions(result.entries)).toEqual([
+        { path: "levels/0.bin", byteOffset: 68, declaredSize: payload.length },
+      ]);
+      expect(result.contents.get("levels/0.bin")).toEqual(payload);
+      expect(result.coverage).toEqual([
+        { status: "complete", limitations: [] },
+      ]);
+    },
+  );
+
+  it("reads a big-endian paletted mip block", async () => {
+    const result = await read("ktx", ktxPalettedFixture(0x8b99, false));
+    expect(result.metadata).toMatchObject({
+      endianness: "big",
+      gl_internal_format: 0x8b99,
+      mip_levels: 2,
+      levels_read: 1,
+      extent_check: "consistent",
+    });
+    expect(result.coverage).toEqual([{ status: "complete", limitations: [] }]);
+  });
+
+  it("keeps an incomplete paletted mip block truncated", async () => {
+    const bytes = ktxPalettedFixture();
+    const result = await read("ktx", bytes.subarray(0, bytes.length - 2));
+    expect(result.metadata).toMatchObject({
+      mip_levels: 2,
+      levels_read: 1,
+      extent_check: "truncated",
+    });
+    expect(result.entries).toEqual([]);
+    expect(result.coverage[0]?.status).toBe("unknown");
+  });
+
+  it("reports a paletted header without its imageSize field as truncated", async () => {
+    const result = await read("ktx", ktxPalettedFixture().subarray(0, 64));
+    expect(result.metadata).toMatchObject({
+      mip_levels: 2,
+      levels_read: 0,
+      extent_check: "truncated",
+    });
+    expect(result.entries).toEqual([]);
+    expect(result.coverage[0]?.status).toBe("unknown");
+    expect(result.coverage[0]?.limitations).toHaveLength(1);
+  });
+
+  it("does not interpret bytes after a paletted mip chain as another mip block", async () => {
+    const extra = Buffer.alloc(8, 0x55);
+    extra.writeUInt32LE(4, 0);
+    const result = await read(
+      "ktx",
+      Buffer.concat([ktxPalettedFixture(), extra]),
+    );
+    expect(result.metadata).toMatchObject({
+      mip_levels: 2,
+      levels_read: 1,
+      extent_check: "trailing-bytes",
+    });
+    expect(result.entries.map(({ path }) => path)).toEqual(["levels/0.bin"]);
+    expect(result.coverage[0]?.status).toBe("unknown");
+  });
+
+  it.each([0x8058, 0x8c43])(
+    "reads ordinary two-mip KTX format %i as separate blocks",
+    async (internalFormat) => {
+      const first = ktxFixture();
+      first.writeUInt32LE(internalFormat, 28);
+      first.writeUInt32LE(2, 56);
+      const second = Buffer.alloc(20, 0x55);
+      second.writeUInt32LE(16, 0);
+      const result = await read("ktx", Buffer.concat([first, second]));
+      expect(result.metadata).toMatchObject({
+        gl_internal_format: internalFormat,
+        mip_levels: 2,
+        levels_read: 2,
+        extent_check: "consistent",
+      });
+      expect(result.contents.get("levels/0.bin")).toEqual(first.subarray(76));
+      expect(result.contents.get("levels/1.bin")).toEqual(second.subarray(4));
+      expect(result.coverage).toEqual([
+        { status: "complete", limitations: [] },
+      ]);
+    },
+  );
+
   it("reads KTX 1.1 fields, key/value data and mip levels", async () => {
     const result = await read("ktx", ktxFixture());
     expect(result.metadata).toMatchObject({
