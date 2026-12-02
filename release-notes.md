@@ -69,6 +69,7 @@
 * **artifacts:** classify member presence from the absent side coverage ([#15200](https://github.com/morluto/rea/issues/15200)) ([7f7d34a](https://github.com/morluto/rea/commit/7f7d34ad7c30a5fe015b642118dd40e8e9ac093d))
 * **artifacts:** distinguish content from containment changes ([#15165](https://github.com/morluto/rea/issues/15165)) ([784c3df](https://github.com/morluto/rea/commit/784c3df92566aa72579226720fcec1beaef8ec8e))
 * **artifacts:** normalize Godot PCK member paths for extraction ([#8810](https://github.com/morluto/rea/issues/8810)) ([16a1fc1](https://github.com/morluto/rea/commit/16a1fc17c6f23f000de00a6f6b055cebfe2afa3a))
+* **artifacts:** preserve pre-epoch ar member timestamps ([#15502](https://github.com/morluto/rea/issues/15502)) ([78243cb](https://github.com/morluto/rea/commit/78243cb17dc517427c135fbdc602330c0f7bf65b))
 * **artifacts:** read NUL-terminated long names in Microsoft ar archives ([#15453](https://github.com/morluto/rea/issues/15453)) ([6ebe220](https://github.com/morluto/rea/commit/6ebe220e8be0d755716407123c1dbc56a8146db7)), refs [#15452](https://github.com/morluto/rea/issues/15452)
 * **artifacts:** read Ogg Opus channel mapping tables ([#14975](https://github.com/morluto/rea/issues/14975)) ([0fd18df](https://github.com/morluto/rea/commit/0fd18dfc951d34f753f285b5a9361237b8b2efb7))
 * **artifacts:** refuse an unrepresentable Windows name as such ([#15246](https://github.com/morluto/rea/issues/15246)) ([7741d92](https://github.com/morluto/rea/commit/7741d92531a17d67782291f144df4b1bec89cb28))
