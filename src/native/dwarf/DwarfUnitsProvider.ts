@@ -105,12 +105,13 @@ export class DwarfUnitsProvider {
               input.max_structure_bytes,
             );
             return dwarfUnitsSchema.parse(
-              buildReport(
+              await buildReport(
                 input,
                 { sha256: handle.sha256, bytes: handle.size },
                 selected.fileOffset,
                 selected.selection,
                 located,
+                options?.signal,
               ),
             );
           },
@@ -123,13 +124,14 @@ export class DwarfUnitsProvider {
   }
 }
 
-const buildReport = (
+const buildReport = async (
   input: InspectDwarfUnitsInput,
   snapshot: { readonly sha256: string; readonly bytes: number },
   fileOffset: number,
   selection: DwarfUnitsReport["selected_slice"] | null,
   located: LocatedDwarfImage,
-): unknown => {
+  signal: AbortSignal | undefined,
+): Promise<unknown> => {
   const sections = located.sections.map((section) => ({
     name: section.name,
     role: section.role,
@@ -150,19 +152,22 @@ const buildReport = (
           total_units: 0,
           coverage: missingInfoCoverage(located.debugInfo),
         }
-      : parseDwarfCompileUnits({
-          info: located.info,
-          abbrev: located.abbrev,
-          str: located.str,
-          lineStr: located.lineStr,
-          strOffsets: located.strOffsets,
-          little: located.byte_order === "little",
-          infoFileOffset,
-          pageOffset: input.offset,
-          pageLimit: input.limit,
-          debugRelocationsUnapplied:
-            located.unappliedDebugRelocations.length > 0,
-        });
+      : await finishDwarfWalk(
+          parseDwarfCompileUnits({
+            info: located.info,
+            abbrev: located.abbrev,
+            str: located.str,
+            lineStr: located.lineStr,
+            strOffsets: located.strOffsets,
+            little: located.byte_order === "little",
+            infoFileOffset,
+            pageOffset: input.offset,
+            pageLimit: input.limit,
+            debugRelocationsUnapplied:
+              located.unappliedDebugRelocations.length > 0,
+          }),
+          signal,
+        );
   const coverage = withUnreadCopies(walked.coverage, located.debugInfo);
   return {
     artifact: {
@@ -183,10 +188,29 @@ const buildReport = (
     omissions: located.omissions,
     units: walked.units,
     total_units: walked.total_units,
-    page: { offset: input.offset, limit: input.limit },
+    page: {
+      offset: input.offset,
+      limit: input.limit,
+      next_offset:
+        input.offset + walked.units.length < walked.total_units
+          ? input.offset + walked.units.length
+          : null,
+    },
     coverage,
     limitations: limitationsFor(located, coverage, absence),
   };
+};
+
+const finishDwarfWalk = async (
+  walk: ReturnType<typeof parseDwarfCompileUnits>,
+  signal: AbortSignal | undefined,
+) => {
+  let step = walk.next();
+  while (!step.done) {
+    await yieldArtifactRead(signal);
+    step = walk.next();
+  }
+  return step.value;
 };
 
 /**

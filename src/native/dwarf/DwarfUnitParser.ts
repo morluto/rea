@@ -3,7 +3,6 @@ import {
   MAX_DWARF_FORM_DECODE_STEPS,
   MAX_DWARF_STRING_BYTES,
   MAX_DWARF_UNIT_ISSUES,
-  MAX_DWARF_UNITS,
   type DwarfCompileUnit,
   type DwarfNumberFact,
   type DwarfStringFact,
@@ -132,10 +131,13 @@ interface UnitDraft {
   readonly issues: { code: DwarfUnitIssueCode; detail: string }[];
 }
 
-/** Walk `.debug_info` unit headers and the first DIE of each framed unit. */
-export const parseDwarfCompileUnits = (
+/** Yield between framing batches so the provider can observe cancellation. */
+const FRAMES_PER_BATCH = 16_384;
+
+/** Walk the section and decode first DIEs only for units in the selected page. */
+export function* parseDwarfCompileUnits(
   input: DwarfInfoInput,
-): DwarfInfoWalk => {
+): Generator<undefined, DwarfInfoWalk, void> {
   const cursor = new DwarfCursor(input.info, input.little);
   const abbrev = new DwarfAbbrevCache(
     input.abbrev ?? Buffer.alloc(0),
@@ -149,10 +151,6 @@ export const parseDwarfCompileUnits = (
   let total = 0;
   let reason: string | null = null;
   while (cursor.remaining() > 0) {
-    if (total >= MAX_DWARF_UNITS) {
-      reason = `The walk stopped at ${String(MAX_DWARF_UNITS)} framed units. total_units is not a complete census.`;
-      break;
-    }
     const start = cursor.offset;
     const framed = readInitialLength(cursor);
     if (!framed.ok || cursor.remaining() < framed.payloadLength) {
@@ -177,6 +175,7 @@ export const parseDwarfCompileUnits = (
         ),
       );
     total += 1;
+    if (total % FRAMES_PER_BATCH === 0 && cursor.remaining() > 0) yield;
   }
   if (reason === null && work.refused) reason = DECODE_BUDGET_MESSAGE;
   return {
@@ -187,7 +186,7 @@ export const parseDwarfCompileUnits = (
         ? { status: "complete", reason: null }
         : { status: "partial", reason },
   };
-};
+}
 
 const frameReason = (
   offset: number,

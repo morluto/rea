@@ -73,3 +73,53 @@ fileInspectionTest(
     expect(selected.evidence_id).not.toBe(evidence.evidence_id);
   },
 );
+
+fileInspectionTest(
+  "pages DWARF units past the former 100,000-frame limit",
+  async ({ client }) => {
+    const root = await createTestTempDirectory("rea-dwarf-large-page-");
+    const path = join(root, "program");
+    const first = namedUnit({ name: "prefix.c" });
+    const last = namedUnit({ name: "after-cap.c" });
+    const prefixCount = 100_000;
+    const prefix = Buffer.alloc(first.info.length * prefixCount).fill(
+      first.info,
+    );
+    await writeFile(
+      path,
+      elfDebugImage({
+        info: Buffer.concat([prefix, last.info]),
+        abbrev: first.abbrev,
+      }),
+    );
+
+    const page = async (offset: number) => {
+      const response = await client.callTool({
+        name: dwarfUnitsContract.name,
+        arguments: { path, offset, limit: 1 },
+      });
+      expect(response.isError, JSON.stringify(response.content)).not.toBe(true);
+      return dwarfUnitsContract.outputSchema.parse(response.structuredContent)
+        .normalized_result;
+    };
+
+    const before = await page(prefixCount - 1);
+    expect(before).toMatchObject({
+      units: [{ name: { value: "prefix.c" } }],
+      total_units: prefixCount + 1,
+      coverage: { status: "complete" },
+      page: { next_offset: prefixCount },
+    });
+    const nextOffset = before.page.next_offset;
+    if (nextOffset == null) throw new Error("Expected a continuation offset");
+
+    const after = await page(nextOffset);
+    expect(after).toMatchObject({
+      artifact: { sha256: before.artifact.sha256 },
+      units: [{ name: { value: "after-cap.c" }, offset: prefix.length }],
+      total_units: prefixCount + 1,
+      coverage: { status: "complete" },
+      page: { offset: nextOffset, next_offset: null },
+    });
+  },
+);

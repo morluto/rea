@@ -27,8 +27,8 @@ const walk = (
     readonly infoFileOffset?: number | null;
     readonly debugRelocationsUnapplied?: boolean;
   } = {},
-) =>
-  parseDwarfCompileUnits({
+) => {
+  const frames = parseDwarfCompileUnits({
     info,
     abbrev,
     str: extra.str ?? null,
@@ -41,6 +41,10 @@ const walk = (
     pageLimit: extra.pageLimit ?? 32,
     debugRelocationsUnapplied: extra.debugRelocationsUnapplied ?? false,
   });
+  let step = frames.next();
+  while (!step.done) step = frames.next();
+  return step.value;
+};
 
 it.each([2, 3, 4])(
   "retains only decoded fields in truncated DWARF %i headers",
