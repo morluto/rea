@@ -286,6 +286,7 @@
 * **evidence:** reuse observed file reports for binary metadata ([#15161](https://github.com/morluto/rea/issues/15161)) ([546f94f](https://github.com/morluto/rea/commit/546f94f76678879c088e1779784a3c389ff2bcd1))
 * **evidence:** share metadata report subject facts ([#15678](https://github.com/morluto/rea/issues/15678)) ([f147d79](https://github.com/morluto/rea/commit/f147d79efd237e27b3ff49ac38d6694a30a21a9b))
 * **evidence:** share unknown history grouping ([#15599](https://github.com/morluto/rea/issues/15599)) ([86a56f2](https://github.com/morluto/rea/commit/86a56f23c22ab92b707350bf10455609e0abf3d2))
+* **evtx:** share artifact summary projection helpers ([#15783](https://github.com/morluto/rea/issues/15783)) ([11ff41d](https://github.com/morluto/rea/commit/11ff41ddbbe0830972dc0b292751a89f463b1948))
 * **firmware:** reuse unsigned big-endian readers ([#15646](https://github.com/morluto/rea/issues/15646)) ([1bcf6ed](https://github.com/morluto/rea/commit/1bcf6eda476bb860607843da43937678a4250920))
 * **firmware:** share admitted-file decoder buffering ([#15198](https://github.com/morluto/rea/issues/15198)) ([22511ed](https://github.com/morluto/rea/commit/22511ed8c4a81ac2bdee2545ec9d425e4bab715e))
 * **flutter:** share snapshot hash scan loop ([#15500](https://github.com/morluto/rea/issues/15500)) ([77b97e0](https://github.com/morluto/rea/commit/77b97e009b950ecf60df7716e0c9be9bec7e3cbb))
