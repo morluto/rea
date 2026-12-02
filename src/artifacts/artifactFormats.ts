@@ -75,6 +75,7 @@ import { SwitchExecutableArtifactReader } from "./SwitchExecutableArtifactReader
 import { UnityFsArtifactReader } from "./UnityFsArtifactReader.js";
 import { WxapkgArtifactReader } from "./WxapkgArtifactReader.js";
 import { ArArtifactReader } from "./ArArtifactReader.js";
+import { DebArtifactReader } from "./DebArtifactReader.js";
 import { TarArtifactReader } from "./tar/TarArtifactReader.js";
 import {
   GpuAssetArtifactReader,
@@ -694,7 +695,20 @@ const NON_ZIP_FORMATS = {
   "python-pyc": described("python-pyc", plain),
   devicetree: described("devicetree", plain),
   "esp-nvs": described("esp-nvs", plain),
-  deb: described("deb", plain),
+  deb: container("deb", {
+    roleContainer: true,
+    retainClassifiedSource: true,
+    extractable: true,
+    absentInventory: "unavailable",
+    readerLimitation:
+      "Debian package inventory lists members of the data.tar archive without installing the package or running maintainer scripts.",
+    createReader: (path, options) =>
+      new DebArtifactReader(
+        path,
+        sourceOf(options),
+        options.readerLimits?.expanded_bytes,
+      ),
+  }),
   "labview-rsrc": described("labview-rsrc", plain),
   entitlements: described("entitlements", plain),
   directory: container("directory", {
