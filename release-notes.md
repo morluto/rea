@@ -218,6 +218,7 @@
 * **apple:** build only the requested asset catalog page ([#14032](https://github.com/morluto/rea/issues/14032)) ([525b766](https://github.com/morluto/rea/commit/525b766213a4a44c0a9a0a8924e9a8189b166d8b))
 * **artifacts:** defer unrelated modules during CLI inspection ([#15268](https://github.com/morluto/rea/issues/15268)) ([f9053a2](https://github.com/morluto/rea/commit/f9053a26ec6f84f24fc26248469497cc28eb05cc))
 * **artifacts:** isolate offline session composition from deep providers ([#15194](https://github.com/morluto/rea/issues/15194)) ([aa01be1](https://github.com/morluto/rea/commit/aa01be1d0d5b333ce659024e5627455ca38cb1fa))
+* **artifacts:** verify and decode journal header pages in one pass ([#15835](https://github.com/morluto/rea/issues/15835)) ([76c4e7f](https://github.com/morluto/rea/commit/76c4e7fa184c5749682dc076ba5b02c0f9b6e898))
 * **audit:** avoid copying complete log lines ([#15184](https://github.com/morluto/rea/issues/15184)) ([2910817](https://github.com/morluto/rea/commit/291081729c2dd7565e0518687923a9f265ab0e49))
 * **ci:** confirm test-only macOS selection on Linux ([#15203](https://github.com/morluto/rea/issues/15203)) ([c12177c](https://github.com/morluto/rea/commit/c12177ce0dec26450538c6c7d71e04a345006780))
 * **ci:** narrow the Android metadata checkout ([#15794](https://github.com/morluto/rea/issues/15794)) ([38a0750](https://github.com/morluto/rea/commit/38a075041b469ea31ad3a59dffc05bc56e38bed1))
@@ -245,6 +246,7 @@
 
 ### Code Refactoring
 
+* **android:** share named member paging ([#15850](https://github.com/morluto/rea/issues/15850)) ([1f51cd9](https://github.com/morluto/rea/commit/1f51cd9adfe644ea9a174e85045b21c11c57517b))
 * **api-contract:** share parser heap admission ([#15725](https://github.com/morluto/rea/issues/15725)) ([cacaefe](https://github.com/morluto/rea/commit/cacaefe8f827b6bc01ea511df04380a2bd410805))
 * **apple-ips:** share lossless JSON container parsing ([#15730](https://github.com/morluto/rea/issues/15730)) ([3454894](https://github.com/morluto/rea/commit/34548945c5d20bf24a55c1bd058f1d55b2fd7291))
 * **apple:** share missing bundle layout reporting ([#15757](https://github.com/morluto/rea/issues/15757)) ([6bb42af](https://github.com/morluto/rea/commit/6bb42af594bda51d61982d7b547658498bae8a4d))
