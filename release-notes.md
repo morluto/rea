@@ -383,6 +383,7 @@
 * **mcp:** share client configuration presence checks ([#15708](https://github.com/morluto/rea/issues/15708)) ([98c7ee5](https://github.com/morluto/rea/commit/98c7ee53a0d4f8dc8d6bed40dae3571f974aaf3a))
 * **media:** simplify RIFF XMA2 framing state ([#15961](https://github.com/morluto/rea/issues/15961)) ([96beae7](https://github.com/morluto/rea/commit/96beae708e762769a6848e9966399ee44c4b6cec))
 * **model:** share Safetensors digit consumption ([#15811](https://github.com/morluto/rea/issues/15811)) ([80eb15f](https://github.com/morluto/rea/commit/80eb15f70b5499ccd56d4abdd916c63df2472312))
+* **models:** select model view collections in one place ([#15996](https://github.com/morluto/rea/issues/15996)) ([7e06777](https://github.com/morluto/rea/commit/7e067771127a1a4e811c1ba0d6c408e8b781f934))
 * **native:** reuse prefix-backed hardening reads ([#15882](https://github.com/morluto/rea/issues/15882)) ([0ca5e57](https://github.com/morluto/rea/commit/0ca5e5733e5c4861e4abd75a169fc7cd7a20bdb3))
 * **nib:** share length-prefixed name parsing ([#15758](https://github.com/morluto/rea/issues/15758)) ([fcac9c0](https://github.com/morluto/rea/commit/fcac9c09d73a51a37127f6afb06a746e6f8f2ad8))
 * **node-sea:** share budgeted table text reading ([#15776](https://github.com/morluto/rea/issues/15776)) ([3f8d97f](https://github.com/morluto/rea/commit/3f8d97f4bb6774adba739e4c50fb87af5c0c8b63))
