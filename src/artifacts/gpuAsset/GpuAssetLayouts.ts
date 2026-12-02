@@ -432,7 +432,8 @@ export const glbLayout = async (
     // A data URI carries the bytes in the JSON chunk.
     if (imageRecord["bufferView"] === undefined) {
       if (typeof imageRecord["uri"] === "string") {
-        if (!imageRecord["uri"].startsWith("data:")) externalImages++;
+        if (!imageRecord["uri"].toLowerCase().startsWith("data:"))
+          externalImages++;
       } else unresolvedImages++;
       return;
     }
@@ -449,12 +450,8 @@ export const glbLayout = async (
     // glTF 2.0 GLB: only buffers[0] without a uri is the BIN chunk. A buffer
     // with a file URI is external, so its images are not GLB regions either.
     // A data URI holds the buffer bytes in the JSON chunk.
-    if (
-      buffer !== undefined &&
-      typeof buffer["uri"] === "string" &&
-      !buffer["uri"].startsWith("data:")
-    ) {
-      externalImages++;
+    if (buffer !== undefined && typeof buffer["uri"] === "string") {
+      if (!buffer["uri"].toLowerCase().startsWith("data:")) externalImages++;
       return;
     }
     const start =

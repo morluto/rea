@@ -176,6 +176,41 @@ describe("GLB image bufferView and buffer resolution", () => {
       ),
     );
     expect(external.metadata.external_images).toBe(1);
+    const mixed = await readGlb(
+      glbWithJson(
+        JSON.stringify({
+          asset: { version: "2.0" },
+          images: [{ uri: "DATA:image/png;base64,iVBORw0KGgo=" }],
+        }),
+      ),
+    );
+    expect(mixed.metadata.external_images).toBe(0);
+    const besideBin = await readGlb(
+      glbWithJson(
+        JSON.stringify({
+          asset: { version: "2.0" },
+          buffers: [
+            { byteLength: GLB_IMAGE.length },
+            { uri: png, byteLength: 8 },
+          ],
+          bufferViews: [
+            { buffer: 0, byteLength: GLB_IMAGE.length },
+            { buffer: 1, byteLength: 8 },
+          ],
+          images: [
+            { bufferView: 0, mimeType: "image/png" },
+            { bufferView: 1, mimeType: "image/png" },
+          ],
+        }),
+      ),
+    );
+    expect(besideBin.metadata.external_images).toBe(0);
+    expect(besideBin.regionsExamined).toBe("complete");
+    expect(besideBin.regions.map(({ path }) => path)).toEqual([
+      "chunks/0.json",
+      "chunks/1.bin",
+      "images/0.png",
+    ]);
   });
 
   it.each([
