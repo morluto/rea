@@ -291,6 +291,7 @@
 * **contracts:** share indexed schema traversal ([#15540](https://github.com/morluto/rea/issues/15540)) ([6efdece](https://github.com/morluto/rea/commit/6efdece1bf8c523909346ce5027be0251ee004c0))
 * **contracts:** share verified API document identity ([#15616](https://github.com/morluto/rea/issues/15616)) ([9decdc0](https://github.com/morluto/rea/commit/9decdc0e2f716418ba6e2d8abd85aadde6727c73))
 * **dates:** share Gregorian calendar day validation ([#15463](https://github.com/morluto/rea/issues/15463)) ([9630249](https://github.com/morluto/rea/commit/963024935e46743f08d273e31fc4811cf3327ddc))
+* **deb:** count relationship separators in one branch ([#15895](https://github.com/morluto/rea/issues/15895)) ([dba4dc2](https://github.com/morluto/rea/commit/dba4dc246a8911a5ff343b153e3ad664542ba588))
 * **debian:** retain one tar inventory result ([#15743](https://github.com/morluto/rea/issues/15743)) ([d81ec91](https://github.com/morluto/rea/commit/d81ec9193fe95ea67ef2f983d71e3de4b1f5f239))
 * **deno:** share record copying in the reader ([#15641](https://github.com/morluto/rea/issues/15641)) ([ecc6ba0](https://github.com/morluto/rea/commit/ecc6ba0f96825e86a6277ce3da4b2fcfaf1c6b9a))
 * **desktop:** reuse withheld export refusal helper ([#15580](https://github.com/morluto/rea/issues/15580)) ([38de12c](https://github.com/morluto/rea/commit/38de12c9b9ff0c9f71a2df79bfd19dfc58e2551a))
