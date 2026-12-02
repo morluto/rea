@@ -235,6 +235,7 @@
 * **png:** reuse inflated scanline storage in screenshot comparisons ([6af7a04](https://github.com/morluto/rea/commit/6af7a04dd9661c65ca64648e17c9e117dc00cc77))
 * **png:** reuse scanline storage in screenshot comparisons ([#15215](https://github.com/morluto/rea/issues/15215)) ([6af7a04](https://github.com/morluto/rea/commit/6af7a04dd9661c65ca64648e17c9e117dc00cc77))
 * **source-maps:** reuse the codec across MCP calls ([#15748](https://github.com/morluto/rea/issues/15748)) ([700bd09](https://github.com/morluto/rea/commit/700bd0952f2200b9a094350760589817f760fad8))
+* **zip:** use the bundled decoder for small deflated members ([#15753](https://github.com/morluto/rea/issues/15753)) ([b67c7b0](https://github.com/morluto/rea/commit/b67c7b0eca9c28bafad5bd57c77773c1b8eedc43))
 
 
 ### Code Refactoring
@@ -485,6 +486,7 @@
 * **nds:** share directory-chain fixture ([#15480](https://github.com/morluto/rea/issues/15480)) ([43e69a3](https://github.com/morluto/rea/commit/43e69a39845917381e0b1c36aa3ad12f4d0ad751))
 * **ntfs:** reuse resident attribute fixture ([#15556](https://github.com/morluto/rea/issues/15556)) ([fa1970f](https://github.com/morluto/rea/commit/fa1970fd7883f413cc14970f06443c8c6327e992))
 * **oci:** share descriptor budget refusal assertions ([#15159](https://github.com/morluto/rea/issues/15159)) ([39fa511](https://github.com/morluto/rea/commit/39fa51184d595336dd1e8dcd9e78fd1076dc6565))
+* **ogg:** reuse Opus packet fixtures ([#15788](https://github.com/morluto/rea/issues/15788)) ([bdab4b8](https://github.com/morluto/rea/commit/bdab4b8565cbb207bf3f70566e3cfaf81a27b38c))
 * **packages:** reuse late cancellation evidence fixture ([#15720](https://github.com/morluto/rea/issues/15720)) ([449fef2](https://github.com/morluto/rea/commit/449fef2c03be551ce0e4a32f6ff5beb823f320e8))
 * **pcap:** share empty capture fixture fields ([#15707](https://github.com/morluto/rea/issues/15707)) ([c40e85a](https://github.com/morluto/rea/commit/c40e85a9cf39edf095e4572132c5a0b1b6dcd4a0))
 * **plist:** reuse binary object table fixtures ([#15584](https://github.com/morluto/rea/issues/15584)) ([823981d](https://github.com/morluto/rea/commit/823981d1c5c982c02765c23dc93c3301f513bb94))
