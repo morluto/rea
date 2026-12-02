@@ -145,12 +145,6 @@ const selectIndexed = <Row>(
   );
 };
 
-const pageRows = <Row>(
-  rows: readonly Row[],
-  offset: number,
-  limit: number,
-): readonly Row[] => rows.slice(offset, offset + limit);
-
 const parentFields = (parent: AnalysisViewParent, layout: BinaryLayout) => ({
   ...viewParentIdentity(parent, "inspect_binary_layout"),
   artifact: {
@@ -258,16 +252,12 @@ export const projectBinaryLayoutView = (
     return invalidAnalysisView(
       "modules collection applies to analyze_javascript_application Evidence.",
     );
-  const rows =
-    view.collection === "sections" ? layout.sections : layout.symbols;
-  const items =
-    view.collection === "sections"
-      ? pageRows(layout.sections, view.offset, view.limit)
-      : pageRows(layout.symbols, view.offset, view.limit);
+  const rows = layout[view.collection];
+  const items = rows.slice(view.offset, view.offset + view.limit);
   return ok({
     kind: "page" as const,
     view,
-    items: [...items],
+    items,
     coverage: pageCoverage(view.offset, items.length, rows.length),
     ...shared,
   });
