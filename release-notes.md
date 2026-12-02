@@ -243,6 +243,7 @@
 * **audit:** reuse owned Kubernetes audit strings ([#15699](https://github.com/morluto/rea/issues/15699)) ([5b4ed46](https://github.com/morluto/rea/commit/5b4ed4660e871e875b5207d90746d60c023ef6b8))
 * **audit:** share byte framing for offline audit logs ([#15162](https://github.com/morluto/rea/issues/15162)) ([40014da](https://github.com/morluto/rea/commit/40014da6e8d1264ac1cedc8ea2ebe03e7d7849d1))
 * **audit:** share Kubernetes record object resets ([#15593](https://github.com/morluto/rea/issues/15593)) ([7acd2e6](https://github.com/morluto/rea/commit/7acd2e68a150c2807fa48256fbd4f632e2383fa4))
+* **beam:** share optional row table framing ([#15781](https://github.com/morluto/rea/issues/15781)) ([f3dcbc0](https://github.com/morluto/rea/commit/f3dcbc06759fcf49c32b99f8ce9570dca264717f))
 * **binary:** reuse bflt and mega drive integer reads ([#15656](https://github.com/morluto/rea/issues/15656)) ([56aa273](https://github.com/morluto/rea/commit/56aa273ee4ed8337e1506bd68220eb6f0a3acdf3))
 * **binary:** share guid text formatting ([#15670](https://github.com/morluto/rea/issues/15670)) ([83785b0](https://github.com/morluto/rea/commit/83785b0b97cbb90f7d72f50455d86e766bc235b0))
 * **bink:** share table layout results ([#15736](https://github.com/morluto/rea/issues/15736)) ([67a4531](https://github.com/morluto/rea/commit/67a4531be25d7bf393178c08007e3857eb47c1ad))
