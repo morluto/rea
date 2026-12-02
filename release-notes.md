@@ -470,6 +470,7 @@
 * **switch:** share fixed header admission ([#15672](https://github.com/morluto/rea/issues/15672)) ([f65df94](https://github.com/morluto/rea/commit/f65df94ce8df3722402f895c4a209a3bd7d9cc9d))
 * **tar:** share gzip carrier tail accounting ([#15885](https://github.com/morluto/rea/issues/15885)) ([2601a0f](https://github.com/morluto/rea/commit/2601a0f615ff6cf9b9c14d25d1460065ec513081))
 * **text:** share unpaired surrogate checks ([#15770](https://github.com/morluto/rea/issues/15770)) ([8f8a853](https://github.com/morluto/rea/commit/8f8a8539fc066a3d7f330ea2658171b455fa303b))
+* **tooling:** share generated artifact check mode ([#16063](https://github.com/morluto/rea/issues/16063)) ([fe64c85](https://github.com/morluto/rea/commit/fe64c8571b38e03c10a00063baed43e75b228a50))
 * **uefi:** share exact name matching across views ([#15714](https://github.com/morluto/rea/issues/15714)) ([edd86ce](https://github.com/morluto/rea/commit/edd86ceefb5db6bde9a6bd3e7f42fca37f0008b9))
 * **uefi:** share the NVRAM variable payload projection ([#15861](https://github.com/morluto/rea/issues/15861)) ([8aae53b](https://github.com/morluto/rea/commit/8aae53b55ce164cd1e2c6fed04d8d203937f0938))
 * **unityfs:** share compressed block decoding ([#15490](https://github.com/morluto/rea/issues/15490)) ([54e6bbd](https://github.com/morluto/rea/commit/54e6bbdd208edfbcfc8f7c430e09f1da2e4b6cf7))
