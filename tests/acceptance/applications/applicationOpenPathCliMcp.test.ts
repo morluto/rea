@@ -33,11 +33,11 @@ cliTest.for([
   ...moduleCases,
   [
     "a name supplied by direct eval",
-    `const { openSync, closeSync } = require("node:fs");
-function use() {
+    `const { open } = require("node:fs/promises");
+async function use() {
   eval("var undefined = 'input.txt'");
-  const handle = openSync(undefined, "r");
-  closeSync(handle);
+  const handle = await open(undefined, "r");
+  await handle.close();
 }
 use();
 `,
@@ -91,9 +91,12 @@ use();
       expect
         .soft(graph.relations.filter(({ relation }) => relation === "acquires"))
         .toHaveLength(count);
-      expect
-        .soft(graph.relations.filter(({ relation }) => relation === "releases"))
-        .toHaveLength(count);
+      const releases = graph.relations.filter(
+        ({ relation }) => relation === "releases",
+      );
+      expect.soft(releases).toHaveLength(count);
+      if (entry === "main.cjs")
+        expect(releases).toMatchObject([{ resolution: "candidate" }]);
       expect(
         graph.nodes.some(
           ({ identity }) =>
