@@ -68,7 +68,10 @@ it.skipIf(process.platform === "win32")(
     const { manager, started } = await startInjected(
       injected.spawnProcess,
       {
-        stopProcess: async () => ({ status: "stopped" }),
+        stopProcess: async () => ({
+          status: "stopped",
+          inferior: { state: "none_observed" },
+        }),
       },
       { REA_DEBUGGER_COMMAND_DEADLINE_MS: "1000" },
     );
@@ -180,7 +183,7 @@ it.skipIf(process.platform === "win32").each([
     };
     expect(result.value.evidence).toMatchObject({
       normalized_result: expected,
-      raw_result: expected,
+      raw_result: null,
     });
     expect(result.value.result.output_invalid_utf8).toBe(
       "invalidUtf8" in flags ? true : undefined,

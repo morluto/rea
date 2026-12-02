@@ -108,9 +108,16 @@ describe("retained headless IDA connection in a long-lived host", () => {
 
     expect((await client.execute("health", {})).ok).toBe(true);
     const failed = await client.close();
-    expect(failed.ok).toBe(false);
-    if (!failed.ok) expect(failed.error.cleanupIncomplete).toBe(true);
-    expect(await readdir(workspaceRoot)).toHaveLength(1);
+    const retained = await readdir(workspaceRoot);
+    expect(retained).toHaveLength(1);
+    // The failure names the private workspace it still owns.
+    expect(failed).toMatchObject({
+      ok: false,
+      error: {
+        cleanupIncomplete: true,
+        cleanupResources: [join(workspaceRoot, retained[0]!)],
+      },
+    });
 
     // The connection was detached when cleanup failed; it must still serve
     // the retry that confirms release and removes the private workspace.

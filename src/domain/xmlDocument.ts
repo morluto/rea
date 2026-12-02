@@ -5,16 +5,33 @@ import {
   type Element,
   type Node,
 } from "@xmldom/xmldom";
-import { SaxesParser, type SaxesTagNS } from "saxes";
+import { SaxesParser, type SaxesStartTagNS, type SaxesTagNS } from "saxes";
 import { err, ok, type Result } from "./result.js";
 import {
+  decodeLimit,
   malformedInput,
   ParseFailureError,
   unsupportedInput,
 } from "./parseFailure.js";
+import {
+  fixedAllowanceOptions,
+  type FixedAllowance,
+} from "./fixedAllowanceRemediation.js";
+import {
+  isParseLimit,
+  parseLimitConstraint,
+} from "./parseFailureAnalysisError.js";
 
 /** XML 1.0 literal line endings; Unicode separators remain source characters. */
 export const XML_LINE_ENDING = /\r\n?|\n/gu;
+
+/** Decode textual true/false after the caller applies its format's whitespace policy. */
+export const parseTrueFalseText = (value: string | null): boolean | null => {
+  const folded = value?.toLowerCase();
+  if (folded === "true") return true;
+  if (folded === "false") return false;
+  return null;
+};
 
 /** Match an XML element node regardless of namespace. */
 export const isXmlElement = (node: Node | null): node is Element =>
@@ -24,67 +41,98 @@ export const isXmlElement = (node: Node | null): node is Element =>
 export const isUnqualifiedXmlElement = (node: Node | null): node is Element =>
   isXmlElement(node) && node.namespaceURI === null;
 
-/** Direct child elements of `element` in document order. */
-export const xmlChildElements = (element: Element): Element[] => {
-  const children: Element[] = [];
+/** Direct child elements in document order. An empty namespace selects unqualified elements. */
+export function* iterateXmlChildElements(
+  element: Element,
+  local?: string,
+  namespace?: string,
+): Generator<Element, undefined> {
   for (
     let child = element.firstChild;
     child !== null;
     child = child.nextSibling
-  )
-    if (isXmlElement(child)) children.push(child);
-  return children;
-};
+  ) {
+    if (
+      isXmlElement(child) &&
+      (local === undefined || child.localName === local) &&
+      (namespace === undefined || (child.namespaceURI ?? "") === namespace)
+    )
+      yield child;
+  }
+}
 
-/** Direct child elements matching `local` (and optionally `namespace`, where `""` matches no namespace). */
+export const xmlChildElements = (element: Element): Element[] => [
+  ...iterateXmlChildElements(element),
+];
+
 export const xmlChildrenNamed = (
   element: Element,
   local: string,
   namespace?: string,
-): Element[] => {
-  const matches: Element[] = [];
-  for (
-    let child = element.firstChild;
-    child !== null;
-    child = child.nextSibling
-  ) {
-    if (
-      isXmlElement(child) &&
-      child.localName === local &&
-      (namespace === undefined || (child.namespaceURI ?? "") === namespace)
-    )
-      matches.push(child);
-  }
-  return matches;
-};
+): Element[] => [...iterateXmlChildElements(element, local, namespace)];
 
-/** First direct child element matching `local` (and optionally `namespace`, where `""` matches no namespace). */
 export const xmlFirstChildNamed = (
   element: Element,
   local: string,
   namespace?: string,
-): Element | undefined => {
+): Element | undefined =>
+  iterateXmlChildElements(element, local, namespace).next().value;
+
+/** Read a qualified attribute, trimming its value and treating blank text as absent. */
+export const xmlTrimmedAttribute = (
+  element: Element,
+  name: string,
+): string | null => element.getAttribute(name)?.trim() || null;
+
+/** Join direct text and CDATA in order, excluding descendants, then trim once. */
+export const xmlTrimmedDirectText = (element: Element): string | null => {
+  const parts: string[] = [];
   for (
     let child = element.firstChild;
     child !== null;
     child = child.nextSibling
   ) {
-    if (
-      isXmlElement(child) &&
-      child.localName === local &&
-      (namespace === undefined || (child.namespaceURI ?? "") === namespace)
-    )
-      return child;
+    if (child.nodeType === 3 || child.nodeType === 4)
+      parts.push(child.nodeValue ?? "");
   }
-  return undefined;
+  return parts.join("").trim() || null;
 };
 
 const XML_FORMAT = "xml";
 
-/** How XML failed: ill-formed syntax, or a DOCTYPE the policy refuses. */
+/**
+ * Open elements `checkXmlSyntax` retains. saxes with `xmlns` walks that stack
+ * for every start tag. 1024 is above the desktop XML view cap of 494 and the
+ * plist nesting cap of 128, so those later guards still see a document they
+ * accept. This release has no runtime override.
+ */
+export const XML_ELEMENT_DEPTH_LIMIT = 1024;
+
+/** The syntax ceiling, reported as one fixed parser allowance. */
+export const XML_ELEMENT_DEPTH_ALLOWANCE = {
+  name: "The XML element depth allowance",
+  kind: "parser",
+  limit: XML_ELEMENT_DEPTH_LIMIT,
+  unit: "levels",
+} as const satisfies FixedAllowance & {
+  readonly limit: number;
+  readonly unit: string;
+};
+
+const xmlDepthRecovery = fixedAllowanceOptions(
+  XML_ELEMENT_DEPTH_ALLOWANCE.name,
+  XML_ELEMENT_DEPTH_ALLOWANCE.kind,
+  {
+    limit: XML_ELEMENT_DEPTH_ALLOWANCE.limit,
+    unit: XML_ELEMENT_DEPTH_ALLOWANCE.unit,
+  },
+);
+
+/** How XML failed: ill-formed syntax, a refused DOCTYPE, or the element-depth ceiling. */
 export type XmlParseFailure =
   | ParseFailureError<"malformed">
-  | ParseFailureError<"unsupported">;
+  | ParseFailureError<"unsupported">
+  | ParseFailureError<"limit">;
 
 const notWellFormed = (cause?: unknown): ParseFailureError<"malformed"> =>
   malformedInput(
@@ -109,7 +157,43 @@ const unsupportedDoctype = (
 const isXmlFailure = (cause: unknown): cause is XmlParseFailure =>
   cause instanceof ParseFailureError &&
   cause.failure.format === XML_FORMAT &&
-  (cause.kind === "malformed" || cause.kind === "unsupported");
+  (cause.kind === "malformed" ||
+    cause.kind === "unsupported" ||
+    cause.kind === "limit");
+
+const xmlDepthLimit = (depth: number): ParseFailureError<"limit"> =>
+  decodeLimit(
+    XML_FORMAT,
+    `XML element depth exceeds ${String(XML_ELEMENT_DEPTH_LIMIT)}. This release has no runtime override for this ceiling.`,
+    {
+      name: "xml-element-depth",
+      maximum: XML_ELEMENT_DEPTH_LIMIT,
+      required: depth,
+    },
+  );
+
+/** The syntax ceiling, as distinct from a later format's own node budget. */
+export const isXmlElementDepthLimit = (
+  cause: unknown,
+): cause is ParseFailureError<"limit"> =>
+  isParseLimit(cause, XML_FORMAT) &&
+  cause.failure.limit.name === "xml-element-depth";
+
+/**
+ * Public refusal for the syntax ceiling. Package providers keep their own
+ * format limits. `path` is set when the document is the selected artifact.
+ */
+export const xmlElementDepthConstraint = (
+  operation: string,
+  path: string | undefined,
+  cause: unknown,
+) => {
+  if (!isXmlElementDepthLimit(cause)) return undefined;
+  return parseLimitConstraint(operation, "memory", cause, {
+    ...(path === undefined ? {} : { path }),
+    ...xmlDepthRecovery,
+  });
+};
 
 /** The failure the syntax check established; any other throw is ill-formed XML. */
 const xmlFailure = (cause: unknown): XmlParseFailure =>
@@ -160,6 +244,8 @@ type DoctypePolicy = "allow" | "reject" | "external";
  * Read XML syntax as a stream, throwing at the first error; it holds only the
  * open elements. Saxes reads a DOCTYPE without checking it, so the policy
  * checks one it admits without an internal subset against XML's grammar.
+ * Element depth is refused here, before a listener or a later format guard
+ * sees the over-deep start tag.
  */
 const checkXmlSyntax = (
   source: string,
@@ -172,6 +258,45 @@ const checkXmlSyntax = (
     defaultXMLVersion: "1.0",
     forceXMLVersion: true,
   });
+  // saxes keeps one handler per event and silently overwrites the previous
+  // one. The depth guard owns opentagstart and closetag, then runs every
+  // handler a caller sets.
+  let depth = 0;
+  const openHandlers: ((tag: SaxesStartTagNS) => void)[] = [];
+  const closeHandlers: ((...args: readonly unknown[]) => void)[] = [];
+  syntax.on("opentagstart", (tag) => {
+    depth += 1;
+    if (depth > XML_ELEMENT_DEPTH_LIMIT) throw xmlDepthLimit(depth);
+    for (const handler of openHandlers) handler(tag);
+  });
+  syntax.on("closetag", (...args: readonly unknown[]) => {
+    for (const handler of closeHandlers) handler(...args);
+    if (depth > 0) depth -= 1;
+  });
+  const install = syntax.on.bind(syntax);
+  const remove = syntax.off.bind(syntax);
+  syntax.on = ((name, handler) => {
+    if (name === "opentagstart") {
+      openHandlers.push(handler as (tag: SaxesStartTagNS) => void);
+      return;
+    }
+    if (name === "closetag") {
+      closeHandlers.push(handler as (...args: readonly unknown[]) => void);
+      return;
+    }
+    install(name, handler);
+  }) as typeof syntax.on;
+  syntax.off = ((name) => {
+    if (name === "opentagstart") {
+      openHandlers.length = 0;
+      return;
+    }
+    if (name === "closetag") {
+      closeHandlers.length = 0;
+      return;
+    }
+    remove(name);
+  }) as typeof syntax.off;
   listen?.(syntax);
   const checkName = (name: string) => {
     if (nameSupported !== undefined && !nameSupported(name))

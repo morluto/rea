@@ -1,4 +1,4 @@
-import { mkdir, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { expect, onTestFinished } from "vitest";
@@ -6,7 +6,7 @@ import { build } from "plist";
 
 import { encodeNibArchiveFixture } from "../../../src/artifacts/apple/NibArchive.fixture.js";
 import { interfaceBuilderAnalysisSchema } from "../../../src/domain/apple/interfaceBuilderGraph.js";
-import { thinMach } from "../../../src/domain/binaryTarget.fixture.js";
+import { writeInterfaceBuilderBundle } from "../../fixtures/interfaceBuilderBundle.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
@@ -312,16 +312,9 @@ cliTest(
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-nib-relationships-");
     const app = join(root, "Fixture.app");
-    const contents = join(app, "Contents");
-    const resources = join(contents, "Resources");
-    await mkdir(resources, { recursive: true });
-    await mkdir(join(contents, "MacOS"));
-    await writeFile(
-      join(contents, "MacOS", "Fixture"),
-      thinMach(0xfeedfacf, 0x0100000c),
-    );
-    await writeFile(
-      join(contents, "Info.plist"),
+    const resources = await writeInterfaceBuilderBundle(
+      app,
+      "Fixture",
       build({ CFBundleExecutable: "Fixture" }),
     );
     const archives = cases.map((testCase, index) => ({

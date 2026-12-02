@@ -1,8 +1,8 @@
-import { insideArtifact } from "./artifactRange.js";
+import { artifactRangeLocation, insideArtifact } from "./artifactRange.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import type { WindowsShortcutPort } from "../../ports/binaryDiagnostics/WindowsShortcutPort.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
-import { createEvidence, type Evidence } from "../../domain/evidence.js";
+import type { Evidence } from "../../domain/evidence.js";
 import {
   inspectWindowsShortcutInputSchema,
   windowsShortcutSchema,
@@ -10,6 +10,7 @@ import {
   type WindowsShortcut,
 } from "../../domain/native/windowsShortcut.js";
 import type { Result } from "../../domain/result.js";
+import { observedFileEvidence } from "../observedFileEvidence.js";
 import { executeArtifactInspection } from "../ArtifactInspectionExecution.js";
 
 const OPERATION = "inspect_windows_shortcut";
@@ -39,21 +40,12 @@ export class WindowsShortcutService {
           report.artifact.path === parameters.path &&
           validReport(report, parameters),
         buildEvidence: (value, identity, parameters) =>
-          createEvidence(
-            {
-              path: value.artifact.path,
-              format: "file",
-              sha256: value.artifact.sha256,
-            },
+          observedFileEvidence(
+            value,
             identity,
-            {
-              operation: OPERATION,
-              parameters,
-              result: value,
-              confidence: "observed",
-              limitations: value.limitations,
-              locations: locationsOf(value),
-            },
+            OPERATION,
+            parameters,
+            structureRanges(value).map(artifactRangeLocation),
           ),
       },
       rawInput,
@@ -62,36 +54,11 @@ export class WindowsShortcutService {
   }
 }
 
-const locationsOf = (
-  report: WindowsShortcut,
-): readonly (
-  | { kind: "artifact-path"; path: string }
-  | { kind: "file-offset-range"; start: number; end: number }
-)[] => {
-  const ranges: {
-    kind: "file-offset-range";
-    start: number;
-    end: number;
-  }[] = [
-    {
-      kind: "file-offset-range",
-      start: report.header.location.offset,
-      end: report.header.location.offset + report.header.location.bytes,
-    },
-  ];
-  if (report.id_list !== null)
-    ranges.push({
-      kind: "file-offset-range",
-      start: report.id_list.location.offset,
-      end: report.id_list.location.offset + report.id_list.location.bytes,
-    });
-  if (report.link_info !== null)
-    ranges.push({
-      kind: "file-offset-range",
-      start: report.link_info.location.offset,
-      end: report.link_info.location.offset + report.link_info.location.bytes,
-    });
-  return [{ kind: "artifact-path", path: report.artifact.path }, ...ranges];
+const structureRanges = (report: WindowsShortcut) => {
+  const ranges = [report.header.location];
+  if (report.id_list !== null) ranges.push(report.id_list.location);
+  if (report.link_info !== null) ranges.push(report.link_info.location);
+  return ranges;
 };
 
 const validReport = (
@@ -113,10 +80,7 @@ const validReport = (
   if (complete && report.coverage.failing_offset !== null) return false;
   if (!complete && report.coverage.reason === null) return false;
   const inside = insideArtifact(report.artifact.bytes);
-  if (!inside(report.header.location)) return false;
-  if (report.id_list !== null && !inside(report.id_list.location)) return false;
-  if (report.link_info !== null && !inside(report.link_info.location))
-    return false;
+  if (!structureRanges(report).every(inside)) return false;
   return report.extra_data.blocks.every((block) =>
     inside({ offset: block.offset, bytes: block.size }),
   );

@@ -42,13 +42,25 @@ cliTest(
     await writeFile(beforePath, JSON.stringify(before));
     for (const [label, parts, valid, status] of [
       [
-        "trailing",
-        [Buffer.concat([stream, Buffer.from("trailing")])],
+        "early-trailing",
+        [Buffer.concat([stream, Buffer.from("trail")]), Buffer.from("ing")],
         false,
         null,
       ],
-      ["zero", [Buffer.concat([stream, Buffer.of(0)])], false, null],
-      ["second", [Buffer.concat([stream, deflateSync(scanline)])], false, null],
+      [
+        "early-zero",
+        [Buffer.concat([stream, Buffer.of(0)]), Buffer.of(0)],
+        false,
+        null,
+      ],
+      [
+        "early-second",
+        [Buffer.concat([stream, stream.subarray(0, 1)]), stream.subarray(1)],
+        false,
+        null,
+      ],
+      ["final-trailing", [stream, Buffer.from("trailing")], true, "identical"],
+      ["final-zero", [stream, Buffer.of(0, 0)], true, "identical"],
       [
         "dictionary",
         [deflateSync(scanline, { dictionary: scanline })],

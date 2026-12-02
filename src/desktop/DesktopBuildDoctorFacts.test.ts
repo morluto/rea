@@ -14,6 +14,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 
 import { expect, it, vi } from "vitest";
+import { scopeChecksOf } from "../application/Doctor.fixture.js";
 
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 import { runDoctor, systemDoctorHost } from "../application/Doctor.js";
@@ -508,7 +509,7 @@ it.skipIf(process.platform === "win32")(
         clients: ["claude_code"],
       });
       expect(
-        report.scope_checks.find(
+        scopeChecksOf(report).find(
           ({ name }) => name === "desktop_build-agent-env",
         ),
       ).toMatchObject({ ok: true });
@@ -601,9 +602,10 @@ it.skipIf(process.platform === "win32")(
       const stdout = path === runner ? "agent-env 0.9.1485" : root;
       return { stdout, stderr: "", stdoutBytes: stdout.length, stderrBytes: 0 };
     });
+    // Project registrations are read only for the platform REA runs on.
     const host = systemDoctorHost({
       environment: { HOME: home, USERPROFILE: home, PATH: "" },
-      platform: "linux",
+      platform: process.platform,
       architecture: "x64",
       execFileOutput: probe,
       desktopBuildFacts: readDesktopBuildFacts,

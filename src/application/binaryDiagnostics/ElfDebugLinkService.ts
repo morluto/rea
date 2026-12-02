@@ -1,3 +1,4 @@
+import { insideArtifact } from "./artifactRange.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import type { ElfDebugLinkPort } from "../../ports/binaryDiagnostics/ElfDebugLinkPort.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
@@ -8,24 +9,14 @@ import {
   debugFileNameIsSingleSegment,
   deriveDebugFileLookupPaths,
   elfDebugLinkSchema,
-  ELF_DEBUG_LINK_CANDIDATE_PREFIX_LIMITATION,
-  ELF_DEBUG_LINK_CANDIDATE_BUDGET_LIMITATION,
-  ELF_DEBUG_LINK_CANDIDATE_INCOMPLETE_LIMITATION,
-  ELF_DEBUG_LINK_CANDIDATE_COMPARISON_INCOMPLETE_LIMITATION,
-  ELF_DEBUG_LINK_CANDIDATE_UNREADABLE_LIMITATION,
-  ELF_DEBUG_LINK_CANNOT_VERIFY_LIMITATION,
-  ELF_DEBUG_LINK_LIMITATIONS,
-  ELF_DEBUG_LINK_MULTIPLE_BUILD_IDS_LIMITATION,
-  ELF_DEBUG_LINK_NAME_SEGMENT_LIMITATION,
-  ELF_DEBUG_LINK_UNAVAILABLE_CHECK_LIMITATION,
   inspectElfDebugLinkInputSchema,
   type ElfDebugLink,
+  type ElfDebugLinkLimitationCode,
   type InspectElfDebugLinkInput,
 } from "../../domain/native/elfDebugLink.js";
 import {
   createElfDebugLinkEvidence,
   elfDebugLinkRanges,
-  type ElfDebugLinkRange,
 } from "../../domain/native/elfDebugLinkEvidence.js";
 import { err, type Result } from "../../domain/result.js";
 import {
@@ -99,11 +90,6 @@ export class ElfDebugLinkService {
     );
   }
 }
-
-const inside =
-  (fileBytes: number) =>
-  (range: ElfDebugLinkRange): boolean =>
-    range.bytes <= fileBytes && range.offset <= fileBytes - range.bytes;
 
 const nameLiterals = (name: ElfDebugLink["debuglink"]["filename"]): boolean =>
   name === null ||
@@ -451,52 +437,47 @@ const coverageAgrees = (report: ElfDebugLink): boolean => {
   return true;
 };
 
-const limitationAgrees = (report: ElfDebugLink): boolean => {
-  if (
-    !ELF_DEBUG_LINK_LIMITATIONS.every((line) =>
-      report.limitations.includes(line),
-    )
-  )
+const CANDIDATE_VERIFICATION_LIMITATION_CODES: readonly ElfDebugLinkLimitationCode[] =
+  [
+    "candidate_prefix_only",
+    "candidate_budget_exceeded",
+    "candidate_unreadable",
+    "unavailable_check",
+    "cannot_verify",
+  ];
+
+const limitationAgrees = (
+  report: ElfDebugLink,
+  codes: ReadonlySet<ElfDebugLinkLimitationCode>,
+): boolean => {
+  if (report.limitations.length === 0 || !codes.has("standing_caveats"))
     return false;
   const filename = report.debuglink.filename?.text ?? null;
   const segmentLimited =
     filename !== null && !debugFileNameIsSingleSegment(filename);
-  if (
-    segmentLimited !==
-    report.limitations.includes(ELF_DEBUG_LINK_NAME_SEGMENT_LIMITATION)
-  )
-    return false;
+  if (segmentLimited !== codes.has("name_not_single_segment")) return false;
   if (
     (report.build_id.status === "conflict") !==
-    report.limitations.includes(ELF_DEBUG_LINK_MULTIPLE_BUILD_IDS_LIMITATION)
+    codes.has("multiple_build_ids")
   )
     return false;
   const verification = report.verification;
   if (verification === null)
-    return ![
-      ELF_DEBUG_LINK_CANDIDATE_PREFIX_LIMITATION,
-      ELF_DEBUG_LINK_CANDIDATE_BUDGET_LIMITATION,
-      ELF_DEBUG_LINK_CANDIDATE_UNREADABLE_LIMITATION,
-      ELF_DEBUG_LINK_UNAVAILABLE_CHECK_LIMITATION,
-      ELF_DEBUG_LINK_CANNOT_VERIFY_LIMITATION,
-    ].some((line) => report.limitations.includes(line));
+    return !CANDIDATE_VERIFICATION_LIMITATION_CODES.some((code) =>
+      codes.has(code),
+    );
   if (
     (verification.reason === "candidate_unreadable") !==
-    report.limitations.includes(ELF_DEBUG_LINK_CANDIDATE_UNREADABLE_LIMITATION)
+    codes.has("candidate_unreadable")
   )
     return false;
   const partialMatch =
     verification.status === "matches" &&
     (verification.crc32.status === "unavailable" ||
       verification.build_id.status === "unavailable");
-  if (
-    partialMatch !==
-    report.limitations.includes(ELF_DEBUG_LINK_UNAVAILABLE_CHECK_LIMITATION)
-  )
-    return false;
+  if (partialMatch !== codes.has("unavailable_check")) return false;
   return (
-    (verification.status === "cannot_verify") ===
-    report.limitations.includes(ELF_DEBUG_LINK_CANNOT_VERIFY_LIMITATION)
+    (verification.status === "cannot_verify") === codes.has("cannot_verify")
   );
 };
 
@@ -523,10 +504,11 @@ const validReport = (
   if (
     report.artifact.bytes > input.max_file_bytes ||
     report.type_name !== elfObjectTypeName(report.type) ||
-    !elfDebugLinkRanges(report).every(inside(report.artifact.bytes)) ||
+    !elfDebugLinkRanges(report).every(insideArtifact(report.artifact.bytes)) ||
     report.build_id.ids.length > input.max_entries
   )
     return false;
+  const codes = new Set(report.limitation_codes);
   if (
     !debuglinkConsistent(report.debuglink) ||
     !altConsistent(report.debugaltlink) ||
@@ -535,16 +517,12 @@ const validReport = (
     !examinedAgrees(report) ||
     !coverageAgrees(report) ||
     !lookupAgrees(report) ||
-    !limitationAgrees(report)
+    !limitationAgrees(report, codes)
   )
     return false;
   const { candidate, verification } = report;
-  const readIncomplete = report.limitations.includes(
-    ELF_DEBUG_LINK_CANDIDATE_INCOMPLETE_LIMITATION,
-  );
-  const comparisonIncomplete = report.limitations.includes(
-    ELF_DEBUG_LINK_CANDIDATE_COMPARISON_INCOMPLETE_LIMITATION,
-  );
+  const readIncomplete = codes.has("candidate_read_incomplete");
+  const comparisonIncomplete = codes.has("candidate_comparison_incomplete");
   if (input.candidate_path === undefined)
     return (
       candidate === null &&
@@ -572,16 +550,12 @@ const validReport = (
     !verificationAgrees(report, verification)
   )
     return false;
-  if (candidate === null)
-    return !report.limitations.includes(
-      ELF_DEBUG_LINK_CANDIDATE_PREFIX_LIMITATION,
-    );
+  if (candidate === null) return !codes.has("candidate_prefix_only");
   // A candidate above max_file_bytes was streamed whole for CRC32 and SHA-256
   // but only its ELF header was decoded.
   const streamed = candidate.bytes > input.max_file_bytes;
   if (
-    streamed !==
-      report.limitations.includes(ELF_DEBUG_LINK_CANDIDATE_PREFIX_LIMITATION) ||
+    streamed !== codes.has("candidate_prefix_only") ||
     (streamed &&
       candidate.format !== null &&
       (candidate.debug_info !== "unknown" || candidate.symtab !== "unknown"))

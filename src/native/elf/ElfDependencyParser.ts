@@ -18,9 +18,11 @@ import {
 import { validateElfSectionTableFields } from "../../domain/elfDeclaredRanges.js";
 import { readElfFixedHeader } from "../../domain/elfFixedHeader.js";
 import {
+  elfHashEntryLayout,
   readElfGnuHashSymbolCountSteps,
   readElfHashSymbolCountSteps,
   type ElfHashCountSteps,
+  type ElfHashEntryLayout,
 } from "../../domain/elfHashSymbolCount.js";
 import {
   admitElfLoadSegment,
@@ -74,6 +76,7 @@ import {
 } from "../../domain/virtualFileMapping.js";
 import { architectureForElfMachine } from "../../domain/native/elfImage.js";
 import { Budget } from "../../domain/budget.js";
+import type { PrefixedByteSource } from "../../domain/byteSource.js";
 
 const PT_LOAD = 1;
 const PT_DYNAMIC = 2;
@@ -588,13 +591,6 @@ const tableFromMappedVersym = (
 
 const WINDOW_READ_BYTES = 4096;
 
-/** Random-access source for streaming ELF dependency inspection without buffering the whole image. */
-export interface ElfDependencyByteSource {
-  readonly size: number;
-  readonly prefix: Buffer;
-  readRange(offset: number, length: number): Promise<Buffer>;
-}
-
 type ElfDependencyStep =
   | { readonly kind: "yield" }
   | { readonly kind: "read"; readonly offset: number; readonly length: number };
@@ -798,29 +794,79 @@ const readGnuHashCount = (read: HashWordStepReader, bits: 32 | 64) =>
     read,
   );
 
-const locateVersionTable = (
+const prepareVersionTable = (
   mappings: IndexedElfLoadMappings,
   fileBytes: number,
   section: SectionFacts | undefined,
   address: bigint | undefined,
-  label: string,
+  declaredCount: number | undefined,
+  dynamicOffset: number,
+  kind: "requirements" | "definitions",
   issues: ElfDependencyIssue[],
-): LocatedTable | null => {
-  const fromSection = tableFromSection(section, fileBytes, label, issues);
-  if (fromSection !== null) return fromSection;
-  if (address === undefined) return null;
-  const offset = mapAddress(mappings, address, 16);
-  if (offset === null) return null;
-  // Without a section header the table extent is unknown; keep every later
-  // record read inside the PT_LOAD mapping that admitted the table start.
-  const end = startingLoadFileEnd(mappings, address);
-  if (end === null) return null;
-  const prefix = mappings
-    .index()
-    .prefix(address, Math.min(end, fileBytes) - offset);
-  if (prefix === null) return null;
-  const { size } = prefix;
-  return { offset, size, location: { offset, bytes: size } };
+):
+  | {
+      readonly read: true;
+      readonly table: LocatedTable;
+      readonly count: number;
+    }
+  | ({ readonly read: false } & Pick<
+      ElfDependencies["version_requirements"],
+      "status" | "location"
+    >) => {
+  const label = `GNU version ${kind}`;
+  const tag = kind === "requirements" ? "VERNEED" : "VERDEF";
+  const tableFromAddress = (): LocatedTable | null => {
+    if (address === undefined) return null;
+    const offset = mapAddress(mappings, address, 16);
+    if (offset === null) return null;
+    // Without a section header the table extent is unknown; keep every later
+    // record read inside the PT_LOAD mapping that admitted the table start.
+    const end = startingLoadFileEnd(mappings, address);
+    if (end === null) return null;
+    const prefix = mappings
+      .index()
+      .prefix(address, Math.min(end, fileBytes) - offset);
+    if (prefix === null) return null;
+    const { size } = prefix;
+    return { offset, size, location: { offset, bytes: size } };
+  };
+  const table =
+    tableFromSection(section, fileBytes, label, issues) ?? tableFromAddress();
+  if (table === null) {
+    const declaresRecords = declaredCount !== undefined && declaredCount > 0;
+    if (address !== undefined)
+      issues.push({
+        code: "table_unavailable",
+        location: hex(address),
+        message: `${label} could not be located`,
+      });
+    else if (section === undefined && declaresRecords)
+      issues.push({
+        code: "table_unavailable",
+        location: hex(dynamicOffset),
+        message: `${label} declare DT_${tag}NUM without DT_${tag} or SHT_GNU_${tag}`,
+      });
+    return {
+      read: false,
+      status:
+        address === undefined && section === undefined && !declaresRecords
+          ? "absent"
+          : "unreadable",
+      location: null,
+    };
+  }
+  const count = declaredCount ?? section?.info;
+  if (count === undefined) {
+    issues.push({
+      code: "table_unavailable",
+      location: hex(table.offset),
+      message: `${label} have no DT_${tag}NUM or section record count`,
+    });
+    return { read: false, status: "unreadable", location: table.location };
+  }
+  if (count === 0)
+    return { read: false, status: "present", location: table.location };
+  return { read: true, table, count };
 };
 
 const emptyInventory = (
@@ -1181,6 +1227,7 @@ const parseElfDependenciesCore = function* (
     verneedSection,
     addresses.get(DT_VERNEED),
     unique.get(DT_VERNEEDNUM) ?? verneedSection?.info,
+    dynamic.offset,
     issues,
     versionNames,
     () => {
@@ -1201,6 +1248,7 @@ const parseElfDependenciesCore = function* (
     verdefSection,
     addresses.get(DT_VERDEF),
     unique.get(DT_VERDEFNUM) ?? verdefSection?.info,
+    dynamic.offset,
     issues,
     () => {
       examinedVersions += 1;
@@ -1240,6 +1288,7 @@ const parseElfDependenciesCore = function* (
     gnuHashSection,
     addresses,
     bits,
+    elfHashEntryLayout({ machine: header.machine, bits, little }),
     symbolEntrySize,
     issues,
   );
@@ -1257,11 +1306,13 @@ const parseElfDependenciesCore = function* (
   if (
     dynsymTable === null &&
     symbolCount !== null &&
-    (dynsymSection !== undefined || addresses.has(DT_SYMTAB))
+    (dynsymSection !== undefined || addresses.has(DT_SYMTAB) || symbolCount > 0)
   )
     issues.push({
       code: "table_unavailable",
-      location: hex(addresses.get(DT_SYMTAB) ?? dynsymSection?.offset ?? 0),
+      location: hex(
+        addresses.get(DT_SYMTAB) ?? dynsymSection?.offset ?? dynamic.offset,
+      ),
       message:
         "Dynamic symbol table could not be located from section headers or DT_SYMTAB",
     });
@@ -1349,7 +1400,7 @@ const parseElfDependenciesCore = function* (
 
 /** Decode PT_DYNAMIC, GNU versions, and undefined .dynsym imports positionally over a handle. */
 export const parseElfDependenciesFromHandle = async (
-  source: ElfDependencyByteSource,
+  source: PrefixedByteSource,
   artifact: Artifact,
   input: InspectElfDependenciesInput,
   onYield: () => Promise<void>,
@@ -1498,6 +1549,7 @@ const locateSymbolCount = function* (
   gnuHash: SectionFacts | undefined,
   tags: ReadonlyMap<bigint, bigint>,
   bits: 32 | 64,
+  hashEntry: ElfHashEntryLayout,
   entrySize: number,
   issues: ElfDependencyIssue[],
 ): ElfDependencySteps<number | null> {
@@ -1507,7 +1559,7 @@ const locateSymbolCount = function* (
   ): ElfDependencySteps<number | null> {
     if (hashAddress === undefined) return null;
     return yield* readHashCount(
-      readElfHashSymbolCountSteps(),
+      readElfHashSymbolCountSteps(undefined, hashEntry),
       mappedHashWordsStep(window, mappings, hashAddress, coverage),
     );
   };
@@ -1532,7 +1584,7 @@ const locateSymbolCount = function* (
   const sectionHash =
     hashSectionInFile(hash, window.fileSize, ".hash", issues) && hash.size >= 8
       ? yield* readHashCount(
-          readElfHashSymbolCountSteps(),
+          readElfHashSymbolCountSteps(undefined, hashEntry),
           hashWordsStep(window, hash.offset, hash.offset + hash.size),
         )
       : null;
@@ -1594,46 +1646,24 @@ const parseVerneed = function* (
   section: SectionFacts | undefined,
   address: bigint | undefined,
   declaredCount: number | undefined,
+  dynamicOffset: number,
   issues: ElfDependencyIssue[],
   versionNames: Map<number, { name: string | null; file: string | null }>,
   chargeVersion: () => void,
 ): ElfDependencySteps<ElfDependencies["version_requirements"]> {
-  const table = locateVersionTable(
+  const prepared = prepareVersionTable(
     mappings,
     window.fileSize,
     section,
     address,
-    "GNU version requirements",
+    declaredCount,
+    dynamicOffset,
+    "requirements",
     issues,
   );
-  if (table === null) {
-    if (address !== undefined)
-      issues.push({
-        code: "table_unavailable",
-        location: hex(address),
-        message: "GNU version requirements could not be located",
-      });
-    return {
-      status:
-        address === undefined && section === undefined
-          ? "absent"
-          : "unreadable",
-      location: null,
-      files: [],
-    };
-  }
-  const count = declaredCount ?? section?.info;
-  if (count === undefined) {
-    issues.push({
-      code: "table_unavailable",
-      location: hex(table.offset),
-      message:
-        "GNU version requirements have no DT_VERNEEDNUM or section record count",
-    });
-    return { status: "unreadable", location: table.location, files: [] };
-  }
-  if (count === 0)
-    return { status: "present", location: table.location, files: [] };
+  if (!prepared.read)
+    return { status: prepared.status, location: prepared.location, files: [] };
+  const { table, count } = prepared;
   const files: ElfVersionNeedFile[] = [];
   const conflicts = new Set<number>();
   const settleConflicts = () => {
@@ -1742,45 +1772,23 @@ const parseVerdef = function* (
   section: SectionFacts | undefined,
   address: bigint | undefined,
   declaredCount: number | undefined,
+  dynamicOffset: number,
   issues: ElfDependencyIssue[],
   chargeVersion: () => void,
 ): ElfDependencySteps<ElfDependencies["version_definitions"]> {
-  const table = locateVersionTable(
+  const prepared = prepareVersionTable(
     mappings,
     window.fileSize,
     section,
     address,
-    "GNU version definitions",
+    declaredCount,
+    dynamicOffset,
+    "definitions",
     issues,
   );
-  if (table === null) {
-    if (address !== undefined)
-      issues.push({
-        code: "table_unavailable",
-        location: hex(address),
-        message: "GNU version definitions could not be located",
-      });
-    return {
-      status:
-        address === undefined && section === undefined
-          ? "absent"
-          : "unreadable",
-      location: null,
-      names: [],
-    };
-  }
-  const count = declaredCount ?? section?.info;
-  if (count === undefined) {
-    issues.push({
-      code: "table_unavailable",
-      location: hex(table.offset),
-      message:
-        "GNU version definitions have no DT_VERDEFNUM or section record count",
-    });
-    return { status: "unreadable", location: table.location, names: [] };
-  }
-  if (count === 0)
-    return { status: "present", location: table.location, names: [] };
+  if (!prepared.read)
+    return { status: prepared.status, location: prepared.location, names: [] };
+  const { table, count } = prepared;
   const names: ElfVersionDefinition[] = [];
   try {
     let offset = 0;

@@ -1,3 +1,4 @@
+import { noProviderEffects } from "../../fixtures/analysisExecution.js";
 import { createCommandCli } from "../../support/cli/commandCli.js";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -32,15 +33,7 @@ import { err, ok } from "../../../src/domain/result.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
-const effects = {
-  mutatesArtifact: false,
-  launchesProcess: false,
-  mayShowUi: false,
-  mayAccessNetwork: false,
-  mayWriteFilesystem: false,
-  changesPermissions: false,
-  requiresRoot: false,
-};
+const effects = noProviderEffects();
 
 /** One-shot CLI analysis over a simulated value-trace provider; returns parsed stdout. */
 const serveTraceCli = async (

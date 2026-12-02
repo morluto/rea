@@ -173,7 +173,7 @@ const failure = (
   message: string,
   boundary?: RegionDecodeFailure["boundary"],
 ): RegionDecodeFailure => ({
-  kind: "format",
+  kind: "malformed",
   message,
   ...(boundary === undefined ? {} : { boundary }),
 });
@@ -254,20 +254,6 @@ export const hasMftFileRecordHeader = (prefix: Uint8Array): boolean => {
   );
 };
 
-/** Retain only identity/header facts outside the fixed inline detail window. */
-export const parseMftIndex = (
-  bytes: Uint8Array,
-  startRecord = 0,
-  recordLimit = MFT_INLINE_HEADER_LIMIT,
-): Result<MftIndex, RegionDecodeFailure> => {
-  const records: MftRecordHeader[] = [];
-  const inventory = scanMft(bytes, (header) => records.push(header), {
-    startRecord,
-    recordLimit,
-  });
-  return inventory.ok ? ok({ ...inventory.value, records }) : inventory;
-};
-
 /** Select bounded record details from the owning index and its unchanged acquisition. */
 export const selectMftMetadata = (
   bytes: Uint8Array,
@@ -289,10 +275,16 @@ export const selectMftMetadata = (
   const recordHeaders: MftRecord[] = [];
   if (end > low) {
     const restored = Buffer.allocUnsafe(index.recordBytes);
-    for (let position = low; position < end; position += 1)
+    for (let position = low; position < end; position += 1) {
+      const { fileOffset } = index.records[position]!;
       recordHeaders.push(
-        readRecord(bytes, index.records[position]!.fileOffset, restored),
+        readRecordSlice(
+          bytes.subarray(fileOffset, fileOffset + index.recordBytes),
+          fileOffset,
+          restored,
+        ),
       );
+    }
   }
   return {
     ...index.metadata,
@@ -307,11 +299,12 @@ export const selectMftMetadata = (
   };
 };
 
-const scanMft = (
+/** Retain only identity/header facts outside the fixed inline detail window. */
+export const parseMftIndex = (
   bytes: Uint8Array,
-  retainHeader?: (header: MftRecordHeader) => void,
-  window = { startRecord: 0, recordLimit: MFT_INLINE_HEADER_LIMIT },
-): Result<MftInventory, RegionDecodeFailure> => {
+  startRecord = 0,
+  recordLimit = MFT_INLINE_HEADER_LIMIT,
+): Result<MftIndex, RegionDecodeFailure> => {
   if (bytes.length < NTFS_MFT_MIN_RECORD_BYTES)
     return err(
       failure(
@@ -335,6 +328,7 @@ const scanMft = (
     );
 
   const recordHeaders: MftRecord[] = [];
+  const records: MftRecordHeader[] = [];
   let nextRecordHeaderIndex: number | null = null;
   let recordCount = 0;
   let inUseCount = 0;
@@ -356,11 +350,8 @@ const scanMft = (
     offset + recordBytes <= bytes.length;
     offset += recordBytes
   ) {
-    if (
-      !hasMftFileRecordSignature(
-        bytes.subarray(offset, offset + MFT_FILE_RECORD_MAGIC_BYTES),
-      )
-    ) {
+    const slice = bytes.subarray(offset, offset + recordBytes);
+    if (!hasMftFileRecordSignature(slice)) {
       invalidSlots += 1;
       firstInvalidOffset ??= offset;
       if (!hasDeclaredRecordSize) break;
@@ -368,22 +359,19 @@ const scanMft = (
     }
     const slotIndex = offset / recordBytes;
     const inDetailWindow =
-      slotIndex >= window.startRecord &&
-      recordHeaders.length < window.recordLimit;
+      slotIndex >= startRecord && recordHeaders.length < recordLimit;
     if (inDetailWindow) {
-      const record = readRecord(bytes, offset, restored);
-      if (retainHeader !== undefined) {
-        const {
-          fileNames: _names,
-          fileNameCoverage: _nameCoverage,
-          attributes: _attributes,
-          attributeCoverage: _coverage,
-          attributeIssue: _issue,
-          attributeListResolution: _resolution,
-          ...header
-        } = record;
-        retainHeader(header);
-      }
+      const record = readRecordSlice(slice, offset, restored);
+      const {
+        fileNames: _names,
+        fileNameCoverage: _nameCoverage,
+        attributes: _attributes,
+        attributeCoverage: _coverage,
+        attributeIssue: _issue,
+        attributeListResolution: _resolution,
+        ...header
+      } = record;
+      records.push(header);
       fileNameCount += record.fileNames.length;
       if (record.attributeCoverage === "incomplete") incompleteAttributes += 1;
       recordHeaders.push(record);
@@ -405,17 +393,11 @@ const scanMft = (
         firstInvalidExtentOffset ??= offset;
       }
     } else {
-      const summary = readRecordSummary(
-        bytes,
-        offset,
-        restored,
-        retainHeader !== undefined,
-      );
-      if (retainHeader !== undefined && summary.header !== undefined)
-        retainHeader(summary.header);
+      const summary = readRecordSlice(slice, offset, restored, "header");
+      if (summary.header !== undefined) records.push(summary.header);
       fileNameCount += summary.fileNameCount;
       if (summary.attributeCoverage === "incomplete") incompleteAttributes += 1;
-      if (slotIndex >= window.startRecord) nextRecordHeaderIndex ??= slotIndex;
+      if (slotIndex >= startRecord) nextRecordHeaderIndex ??= slotIndex;
       recordCount += 1;
       if (summary.inUse) inUseCount += 1;
       if (summary.directory) directoryCount += 1;
@@ -477,14 +459,14 @@ const scanMft = (
     truncated_tail_bytes: truncatedTailBytes,
     record_headers: resolveMftAttributeLists(recordHeaders, bytes, recordBytes),
     omitted_record_headers: recordCount - recordHeaders.length,
-    record_header_start_index: window.startRecord,
+    record_header_start_index: startRecord,
     next_record_header_index: nextRecordHeaderIndex,
     file_name_count: fileNameCount,
     file_name_incomplete_record_count: incompleteNames,
     attribute_incomplete_record_count: incompleteAttributes,
   };
 
-  return ok({ metadata, recordBytes, limitations });
+  return ok({ metadata, recordBytes, limitations, records });
 };
 
 /** Resolve only acquired attributes, with one bounded decoded-record cache per detail page. */
@@ -670,116 +652,6 @@ function* resolveMftAttributeListSteps(
   return resolved;
 }
 
-const readRecord = (
-  bytes: Uint8Array,
-  fileOffset: number,
-  restored: Buffer,
-): MftRecord =>
-  readRecordSlice(
-    bytes.subarray(fileOffset, fileOffset + restored.length),
-    fileOffset,
-    restored,
-  );
-
-const readRecordSlice = (
-  record: Uint8Array,
-  fileOffset: number,
-  restored: Buffer,
-): MftRecord => {
-  const recordBytes = restored.length;
-  const index = fileOffset / recordBytes;
-  const reader = mftReader(record);
-  const { totalBytes, updateSequence } = readRecordDeclarations(reader);
-  const { offset: usaOffset, entries: usaEntries } = updateSequence;
-  const flags = reader.u16(RECORD_HEADER.flags);
-  const baseRecordReference = reader.word(
-    RECORD_HEADER.baseRecordReference,
-    64,
-  );
-  const usedBytes = reader.u32(RECORD_HEADER.usedBytes);
-  const firstAttributeOffset = reader.u16(RECORD_HEADER.firstAttributeOffset);
-  const usaLayoutValid = updateSequenceArrayFits(
-    usaOffset,
-    usaEntries,
-    Math.floor(record.length / FIXUP_SECTOR_BYTES),
-  );
-  const fixups: MftRecordFixups = usaLayoutValid
-    ? verifyFixups(reader, updateSequence)
-    : {
-        sequenceNumber: 0,
-        entries: usaEntries,
-        verifiedSectors: 0,
-        coveredSectors: 0,
-        mismatchSector: null,
-        malformed: true,
-      };
-  const extentValid =
-    totalBytes === recordBytes &&
-    usedBytes >= NTFS_MFT_MIN_RECORD_BYTES &&
-    usedBytes % 8 === 0 &&
-    usedBytes <= totalBytes &&
-    firstAttributeOffset % 8 === 0 &&
-    firstAttributeOffset >= NTFS_MFT_MIN_RECORD_BYTES &&
-    firstAttributeOffset + 4 <= usedBytes &&
-    (!usaLayoutValid || firstAttributeOffset >= usaOffset + usaEntries * 2);
-  let attributes: MftAttributeScan = {
-    attributeIssue: null,
-    fileNames: [],
-    attributes: [],
-    fileNameCoverage: "incomplete",
-    attributeCoverage: "incomplete",
-  };
-  if (
-    fixups.verifiedSectors === recordBytes / FIXUP_SECTOR_BYTES &&
-    extentValid
-  ) {
-    restored.set(record);
-    for (let sector = 1; sector <= fixups.verifiedSectors; sector += 1)
-      restored.writeUInt16LE(
-        reader.u16(usaOffset + sector * 2),
-        sector * FIXUP_SECTOR_BYTES - 2,
-      );
-    attributes = readMftAttributes(
-      restored,
-      firstAttributeOffset,
-      usedBytes,
-      fileOffset,
-    );
-  }
-
-  const declaredRecordNumber =
-    usaLayoutValid && usaOffset >= RECORD_HEADER_WITH_NUMBER_BYTES
-      ? reader.u32(RECORD_HEADER.recordNumber)
-      : null;
-
-  return {
-    index,
-    fileOffset,
-    sequenceNumber: reader.u16(RECORD_HEADER.sequenceNumber),
-    hardLinkCount: reader.u16(RECORD_HEADER.hardLinkCount),
-    flags: parseRecordFlags(flags),
-    inUse: (flags & FILE_RECORD_IN_USE) !== 0,
-    directory: (flags & FILE_RECORD_IS_DIRECTORY) !== 0,
-    usedBytes,
-    totalBytes,
-    extentValid,
-    baseRecordReference:
-      baseRecordReference === 0n
-        ? null
-        : decodeMftFileReference(baseRecordReference),
-    declaredRecordNumber,
-    recordNumberMatchesSlot:
-      declaredRecordNumber === null ? null : declaredRecordNumber === index,
-    logFileSequenceNumber: reader
-      .word(RECORD_HEADER.logFileSequenceNumber, 64)
-      .toString(),
-    firstAttributeOffset,
-    nextAttributeId: reader.u16(RECORD_HEADER.nextAttributeId),
-    fixups,
-    ...attributes,
-  };
-};
-
 interface MftRecordScanSummary {
   readonly header?: MftRecordHeader;
   readonly fileNameCount: number;
@@ -794,26 +666,23 @@ interface MftRecordScanSummary {
   readonly extentValid: boolean;
 }
 
-/** Lightweight record accounting for slots outside the inline detail window. */
-const readRecordSummary = (
-  bytes: Uint8Array,
-  fileOffset: number,
-  restored: Buffer,
-  includeHeader: boolean,
-): MftRecordScanSummary =>
-  readRecordSummarySlice(
-    bytes.subarray(fileOffset, fileOffset + restored.length),
-    fileOffset,
-    restored,
-    includeHeader,
-  );
-
-const readRecordSummarySlice = (
+function readRecordSlice(
   record: Uint8Array,
   fileOffset: number,
   restored: Buffer,
-  includeHeader: boolean,
-): MftRecordScanSummary => {
+): MftRecord;
+function readRecordSlice(
+  record: Uint8Array,
+  fileOffset: number,
+  restored: Buffer,
+  mode: "summary" | "header",
+): MftRecordScanSummary;
+function readRecordSlice(
+  record: Uint8Array,
+  fileOffset: number,
+  restored: Buffer,
+  mode: "detail" | "summary" | "header" = "detail",
+): MftRecord | MftRecordScanSummary {
   const recordBytes = restored.length;
   const index = fileOffset / recordBytes;
   const reader = mftReader(record);
@@ -850,28 +719,15 @@ const readRecordSummarySlice = (
     firstAttributeOffset >= NTFS_MFT_MIN_RECORD_BYTES &&
     firstAttributeOffset + 4 <= usedBytes &&
     (!usaLayoutValid || firstAttributeOffset >= usaOffset + usaEntries * 2);
-  let fileNameCount = 0;
-  let fileNameCoverage: "complete" | "incomplete" = "incomplete";
-  let attributeCoverage: "complete" | "incomplete" = "incomplete";
-  if (
-    fixups.verifiedSectors === recordBytes / FIXUP_SECTOR_BYTES &&
-    extentValid
-  ) {
+  const canReadAttributes =
+    extentValid && fixups.verifiedSectors === recordBytes / FIXUP_SECTOR_BYTES;
+  if (canReadAttributes) {
     restored.set(record);
     for (let sector = 1; sector <= fixups.verifiedSectors; sector += 1)
       restored.writeUInt16LE(
         reader.u16(usaOffset + sector * 2),
         sector * FIXUP_SECTOR_BYTES - 2,
       );
-    const summary = summarizeMftAttributes(
-      restored,
-      firstAttributeOffset,
-      usedBytes,
-      fileOffset,
-    );
-    fileNameCount = summary.fileNameCount;
-    fileNameCoverage = summary.fileNameCoverage;
-    attributeCoverage = summary.attributeCoverage;
   }
   const declaredRecordNumber =
     usaLayoutValid && usaOffset >= RECORD_HEADER_WITH_NUMBER_BYTES
@@ -879,38 +735,66 @@ const readRecordSummarySlice = (
       : null;
   const inUse = (flags & FILE_RECORD_IN_USE) !== 0;
   const directory = (flags & FILE_RECORD_IS_DIRECTORY) !== 0;
-  const header: MftRecordHeader | undefined = includeHeader
-    ? {
-        index,
-        fileOffset,
-        sequenceNumber: reader.u16(RECORD_HEADER.sequenceNumber),
-        hardLinkCount: reader.u16(RECORD_HEADER.hardLinkCount),
-        flags: parseRecordFlags(flags),
-        inUse,
-        directory,
-        usedBytes,
-        totalBytes,
-        extentValid,
-        baseRecordReference:
-          baseRecordReference === 0n
-            ? null
-            : decodeMftFileReference(baseRecordReference),
-        declaredRecordNumber,
-        recordNumberMatchesSlot:
-          declaredRecordNumber === null ? null : declaredRecordNumber === index,
-        logFileSequenceNumber: reader
-          .word(RECORD_HEADER.logFileSequenceNumber, 64)
-          .toString(),
+  let header: MftRecordHeader | undefined;
+  if (mode !== "summary") {
+    header = {
+      index,
+      fileOffset,
+      sequenceNumber: reader.u16(RECORD_HEADER.sequenceNumber),
+      hardLinkCount: reader.u16(RECORD_HEADER.hardLinkCount),
+      flags: parseRecordFlags(flags),
+      inUse,
+      directory,
+      usedBytes,
+      totalBytes,
+      extentValid,
+      baseRecordReference:
+        baseRecordReference === 0n
+          ? null
+          : decodeMftFileReference(baseRecordReference),
+      declaredRecordNumber,
+      recordNumberMatchesSlot:
+        declaredRecordNumber === null ? null : declaredRecordNumber === index,
+      logFileSequenceNumber: reader
+        .word(RECORD_HEADER.logFileSequenceNumber, 64)
+        .toString(),
+      firstAttributeOffset,
+      nextAttributeId: reader.u16(RECORD_HEADER.nextAttributeId),
+      fixups,
+    };
+    if (mode === "detail") {
+      const attributes: MftAttributeScan = canReadAttributes
+        ? readMftAttributes(
+            restored,
+            firstAttributeOffset,
+            usedBytes,
+            fileOffset,
+          )
+        : {
+            attributeIssue: null,
+            fileNames: [],
+            attributes: [],
+            fileNameCoverage: "incomplete",
+            attributeCoverage: "incomplete",
+          };
+      return { ...header, ...attributes };
+    }
+  }
+  const attributes = canReadAttributes
+    ? summarizeMftAttributes(
+        restored,
         firstAttributeOffset,
-        nextAttributeId: reader.u16(RECORD_HEADER.nextAttributeId),
-        fixups,
-      }
-    : undefined;
+        usedBytes,
+        fileOffset,
+      )
+    : ({
+        fileNameCount: 0,
+        fileNameCoverage: "incomplete",
+        attributeCoverage: "incomplete",
+      } as const);
   return {
     ...(header === undefined ? {} : { header }),
-    fileNameCount,
-    fileNameCoverage,
-    attributeCoverage,
+    ...attributes,
     inUse,
     directory,
     isExtension: baseRecordReference !== 0n,
@@ -922,7 +806,7 @@ const readRecordSummarySlice = (
       declaredRecordNumber !== null && declaredRecordNumber !== index,
     extentValid,
   };
-};
+}
 
 /**
  * Each sector's last two bytes are replaced on disk by the update sequence
@@ -1116,7 +1000,7 @@ class StreamingMftDecoder implements MftDecoder {
         this.#firstInvalidExtentOffset ??= offset;
       }
     } else {
-      const summary = readRecordSummarySlice(slice, offset, restored, false);
+      const summary = readRecordSlice(slice, offset, restored, "summary");
       this.#fileNameCount += summary.fileNameCount;
       if (summary.attributeCoverage === "incomplete")
         this.#incompleteAttributes += 1;

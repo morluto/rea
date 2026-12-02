@@ -1,6 +1,7 @@
+import { appendToMapList } from "./appendToMapList.js";
 import { isDeepStrictEqual } from "node:util";
 
-import { evidenceFileTarget } from "./evidence.js";
+import { evidenceFileTarget, evidenceLocalTarget } from "./evidence.js";
 import { z } from "zod";
 import {
   ArtifactInventoryCarrierError,
@@ -17,11 +18,15 @@ import { readEvidenceBundle } from "./evidenceBundle.js";
 import {
   AnalysisInputError,
   AnalysisResourceConstraintError,
-  AnalysisUnsupportedTargetError,
+  targetFailureOfKind,
+  AnalysisTargetFailureError,
 } from "./analysisErrorCore.js";
 import { EvidenceIntegrityError } from "./evidenceErrors.js";
 import { analysisInputErrorFromIssues } from "./inputIssueProjection.js";
-import { readEvidencePayload } from "./evidenceValidation.js";
+import {
+  readEvidencePayload,
+  readEvidenceResult,
+} from "./evidenceValidation.js";
 import { functionDossierSchema } from "./native/functionDossier.js";
 import { assessFunctionCallCoverage } from "./functionCallCoverage.js";
 import {
@@ -317,20 +322,14 @@ const indexScreenshotCaptures = (records: Iterable<Evidence>) => {
       source.predicate_type !== "rea.web-screenshot"
     )
       continue;
-    const parsed = readEvidencePayload(
-      webScreenshotSchema,
-      source.normalized_result,
-      { within: ["normalized_result"] },
-    );
+    const parsed = readEvidenceResult(webScreenshotSchema, source);
     if (!parsed.ok) throw parsed.error;
     const sha256 = parsed.value.artifact.sha256;
     const capture = {
       evidenceId: source.evidence_id,
       screenshot: parsed.value,
     };
-    const existing = captures.get(sha256);
-    if (existing === undefined) captures.set(sha256, [capture]);
-    else existing.push(capture);
+    appendToMapList(captures, sha256, capture);
   }
   return captures;
 };
@@ -409,7 +408,11 @@ const assessScreenshotComparison = (
       if (
         !(cause instanceof TypeError) &&
         !(cause instanceof AnalysisResourceConstraintError) &&
-        !(cause instanceof AnalysisUnsupportedTargetError)
+        !(
+          cause instanceof AnalysisTargetFailureError &&
+          targetFailureOfKind(cause, "unsupported", "unrecognized") !==
+            undefined
+        )
       )
         throw cause;
       replayBlocker = `Retained screenshot comparison could not be replayed: ${cause.message}`;
@@ -545,22 +548,14 @@ const readValidatedSourceFacts = (
   const processSources: ValidatedSourceFacts["processes"][number][] = [];
   for (const source of sources) {
     if (claim.kind === "behavioral") {
-      const capture = readEvidencePayload(
-        processCaptureSchema,
-        source.normalized_result,
-        { within: ["normalized_result"] },
-      );
+      const capture = readEvidenceResult(processCaptureSchema, source);
       if (!capture.ok) throw capture.error;
       processSources.push({
         evidence_id: source.evidence_id,
         capture: capture.value,
       });
     } else if (claim.kind === "structural-function") {
-      const parsedDossier = readEvidencePayload(
-        functionDossierSchema,
-        source.normalized_result,
-        { within: ["normalized_result"] },
-      );
+      const parsedDossier = readEvidenceResult(functionDossierSchema, source);
       if (!parsedDossier.ok) throw parsedDossier.error;
       const dossier = parsedDossier.value;
       const callCoverage = assessFunctionCallCoverage(
@@ -720,10 +715,13 @@ const authorityLimitations = (
     limitations.push(
       `Source Evidence lacks qualifying ${requiredAuthority} authority.`,
     );
+  // A function lives in one file's bytes; an artifact may also be a
+  // directory named by its complete tree digest.
   if (
-    (claim.kind === "structural-function" ||
-      claim.kind === "structural-artifact") &&
-    sources.some((source) => evidenceFileTarget(source) === undefined)
+    (claim.kind === "structural-function" &&
+      sources.some((source) => evidenceFileTarget(source) === undefined)) ||
+    (claim.kind === "structural-artifact" &&
+      sources.some((source) => evidenceLocalTarget(source) === undefined))
   )
     limitations.push("Structural source artifact identity is unavailable.");
   if (claim.kind === "behavioral") {

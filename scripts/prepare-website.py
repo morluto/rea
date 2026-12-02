@@ -7,7 +7,7 @@ import sys
 import xml.etree.ElementTree as ET
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
-from website import SOCIAL_FIGURES, SITE_ORIGIN, PageMetadata, page_url
+from website import SOCIAL_FIGURES, SITE_ORIGIN, indexable_pages, page_url
 from website_agents import prepare_discovery, prepare_markdown
 
 
@@ -26,11 +26,7 @@ def prepare_sitemap(site):
     namespace = "http://www.sitemaps.org/schemas/sitemap/0.9"
     ET.register_namespace("", namespace)
     sitemap = ET.Element(f"{{{namespace}}}urlset")
-    for path in sorted(site.rglob("*.html")):
-        policy = PageMetadata()
-        policy.feed(path.read_text(encoding="utf-8"))
-        if policy.noindex:
-            continue
+    for path, _, _ in indexable_pages(site):
         entry = ET.SubElement(sitemap, f"{{{namespace}}}url")
         ET.SubElement(
             entry, f"{{{namespace}}}loc"

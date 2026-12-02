@@ -12,7 +12,6 @@ import { analysisErrorProjectionSchema } from "../../src/domain/analysisErrorPro
 import { apkSignatureSummaryViewResultSchema } from "../../src/domain/analysisView/analysisViewResult.js";
 import { parseMcpToolError } from "../fixtures/mcpToolError.js";
 import { connectLocalToolsMcp } from "../fixtures/localToolsMcp.js";
-import { apkFixtureReader } from "../fixtures/apkSignature/randomAccess.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import {
   APK_SIGNATURE_V2_ID,
@@ -24,6 +23,7 @@ import {
   zipWith,
 } from "../fixtures/apkSignature/v1SignatureBlock.js";
 import { cliTest } from "../support/cli/cliFixture.js";
+import { bufferByteSource } from "../../src/domain/byteSource.js";
 
 cliTest(
   "keeps fixed APK pair refusals nonretryable through CLI and MCP, then accepts a valid input",
@@ -59,7 +59,7 @@ cliTest(
       }
     }
     const bytes = await readFile(paths.get(4097)!);
-    const reader = apkFixtureReader(bytes);
+    const reader = bufferByteSource(bytes, 4);
     const tail = await parseZipTailFromReader(reader);
     if (!tail.ok) throw new Error("Expected a framed ZIP tail");
     const parsed = await locateApkSigningBlockFromReader(
@@ -91,16 +91,12 @@ cliTest(
     const error = analysisErrorProjectionSchema.parse(reply.json);
     expect(error).toMatchObject(expected);
     expect(error.remediation.action).toContain("4096");
+    // A damaged signing block is the target's bytes, not the request.
     const malformedExpected = {
-      code: "invalid_request",
+      code: "unsupported_target",
       details: {
-        issues: [
-          {
-            path: ["path"],
-            reason: "invalid_value",
-            message: expect.stringContaining("pair length out of range"),
-          },
-        ],
+        failure_kind: "malformed",
+        reason: expect.stringContaining("pair length out of range"),
       },
     };
     const malformedReply = await cli.run({

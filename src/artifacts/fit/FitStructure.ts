@@ -1,3 +1,4 @@
+import { appendToMapList } from "../../domain/appendToMapList.js";
 import { createHash } from "node:crypto";
 import { crc32 } from "node:zlib";
 import {
@@ -12,6 +13,7 @@ import type {
   FitMetadata,
 } from "../../domain/formatMetadata/firmwareMetadata.js";
 import {
+  DEVICETREE_READ_BUDGETS,
   MAX_DEVICETREE_FILE_BYTES,
   type Devicetree,
 } from "../../domain/firmware/devicetree.js";
@@ -24,7 +26,10 @@ import {
   BinaryReader,
 } from "../../domain/binaryContainer.js";
 import { isParseLimit } from "../../domain/parseFailureAnalysisError.js";
-import { ArtifactReaderFailure } from "../../resources/index.js";
+import {
+  ArtifactReaderFailure,
+  malformedArtifact,
+} from "../../resources/index.js";
 import { strictUtf8Decoder } from "../../domain/strictUtf8.js";
 
 // Fixed resource bounds; configurable ceilings are tracked in #6176.
@@ -90,7 +95,7 @@ const CONFIGURATION_REFERENCES = [
 
 const align4 = (value: number): number => Math.ceil(value / 4) * 4;
 const formatFailure = (detail: string): ArtifactReaderFailure =>
-  new ArtifactReaderFailure("format", `FIT is malformed: ${detail}`);
+  malformedArtifact("fit", `FIT is malformed: ${detail}`);
 const capacityFailure = (message: string): ArtifactReaderFailure =>
   new ArtifactReaderFailure("limit", message, { boundary: "capacity" });
 const nodeName = (node: FitNode): string =>
@@ -171,32 +176,28 @@ export const createFitDigest = (
   };
 };
 
-const fitString: FitFact<string | null> = (facts, node, name) => {
+const fitPropertyStrings = (
+  facts: FitFacts,
+  node: FitNode,
+  name: string,
+  maxStrings = 1,
+): string[] | undefined => {
   const property = propertyOf(node, name);
-  if (property === undefined) return null;
-  const strings = nulStrings(facts.fdt, property);
-  if (strings?.length === 1) return strings[0] ?? null;
-  facts.limitations.push(
-    `${node.path}: ${name} is not a NUL-terminated UTF-8 string`,
-  );
-  return null;
+  if (property === undefined) return undefined;
+  const strings = nulStrings(facts.fdt, property, maxStrings);
+  if (strings === undefined)
+    facts.limitations.push(
+      `${node.path}: ${name} is not a NUL-terminated UTF-8 string${maxStrings === 1 ? "" : " list"}`,
+    );
+  return strings;
 };
 
-const fitStrings: FitFact<string[]> = (facts, node, name) => {
-  const property = propertyOf(node, name);
-  if (property === undefined) return [];
-  // fitConfigurations bounds every reference list before decoding.
-  const strings = nulStrings(
-    facts.fdt,
-    property,
-    FIT_MAX_CONFIGURATION_REFERENCES,
-  );
-  if (strings !== undefined) return strings;
-  facts.limitations.push(
-    `${node.path}: ${name} is not a NUL-terminated UTF-8 string list`,
-  );
-  return [];
-};
+const fitString: FitFact<string | null> = (facts, node, name) =>
+  fitPropertyStrings(facts, node, name)?.[0] ?? null;
+
+// fitConfigurations bounds every reference list before decoding.
+const fitStrings: FitFact<string[]> = (facts, node, name) =>
+  fitPropertyStrings(facts, node, name, FIT_MAX_CONFIGURATION_REFERENCES) ?? [];
 
 const fitU32: FitFact<number | null> = (facts, node, name) => {
   const property = propertyOf(node, name);
@@ -574,6 +575,8 @@ const parseFit = (fdt: Buffer, path: string) => {
         max_nodes: 8192,
         max_properties: 32768,
         max_depth: 64,
+        max_decoded_bytes:
+          DEVICETREE_READ_BUDGETS.max_decoded_bytes.default_value,
       },
     );
   } catch (cause) {
@@ -586,7 +589,7 @@ const parseFit = (fdt: Buffer, path: string) => {
         `FIT devicetree exceeds the fixed ${parserLimit.name} allowance`,
         {
           boundary:
-            parserLimit.name === "decoded_bytes" ? "memory" : "capacity",
+            parserLimit.name === "max_decoded_bytes" ? "memory" : "capacity",
           cause,
           parserLimit,
         },
@@ -607,9 +610,7 @@ export const readFitStructure = (
   const children = new Map<string, FitNode[]>();
   for (const node of tree.nodes) {
     if (node.parent === null) continue;
-    const siblings = children.get(node.parent);
-    if (siblings === undefined) children.set(node.parent, [node]);
-    else siblings.push(node);
+    appendToMapList(children, node.parent, node);
   }
   const root = byPath.get("/");
   if (root === undefined || !byPath.has("/images"))

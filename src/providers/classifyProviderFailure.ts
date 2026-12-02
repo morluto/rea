@@ -59,6 +59,8 @@ export interface ProviderFileDialect {
 export interface ProviderFailureDialect {
   readonly providerId: string;
   readonly operation: string;
+  /** A rejected close is cleanup, even when its cause describes a command launch. */
+  readonly phase?: "close";
   /**
    * Attribution for a typed failure a lower layer already classified, such as
    * the accepted operation and the redacted endpoint it reached. Without it a
@@ -236,7 +238,9 @@ const fileFailure = (
       });
     if (physical.reason === "limit" && physical.boundary === "file-size")
       return file.fileSize?.(physical, { ...details, cause });
-    if (physical.reason === "path" || physical.reason === "format")
+    // Only a path-kind refusal is the caller's selection; byte faults are
+    // the target's and keep the reader's own classification.
+    if (physical.reason === "path")
       return stableArtifactInputFailure(
         physical,
         operation,
@@ -270,6 +274,7 @@ export const classifyProviderFailure = (
 ): AnalysisError => {
   if (cause instanceof AnalysisError)
     return dialect.attribute?.(cause) ?? cause;
+  if (dialect.phase === "close") return dialect.unclassified(cause, {});
   const outcome = providerOutcomeOf(cause);
   if (outcome !== undefined && dialect.command !== undefined)
     return commandFailure(cause, outcome, dialect, dialect.command);

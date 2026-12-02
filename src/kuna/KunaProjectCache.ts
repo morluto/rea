@@ -30,7 +30,10 @@ import {
   bindArtifactFileCleanup,
   AnalysisCleanupLease,
 } from "../resources/index.js";
-import { analysisErrorWithCleanupDependencies } from "../domain/analysisErrorCleanup.js";
+import {
+  analysisErrorWithCleanupDependencies,
+  withDelegatedCleanupOwner,
+} from "../domain/analysisErrorCleanup.js";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import {
   AnalysisResourceConstraintError,
@@ -50,9 +53,14 @@ import {
   RegularFileCleanupFailure,
   regularFileCancellation,
 } from "../filesystem/OwnedRegularFile.js";
-import type { OwnedFileHandle } from "../filesystem/OwnedFileHandle.js";
+import type { KunaSpecCloseOwner } from "./KunaSpecIdentity.js";
 import type { KunaInstallation } from "./KunaInstallation.js";
-import type { KunaDeadline } from "./KunaConfiguration.js";
+import {
+  DEFAULT_KUNA_CACHE_MAX_BYTES,
+  MAXIMUM_KUNA_CACHE_MAX_BYTES,
+  MINIMUM_KUNA_CACHE_MAX_BYTES,
+  type KunaDeadline,
+} from "./KunaConfiguration.js";
 import {
   exportKunaProject,
   KUNA_EXPORT_OPERATION,
@@ -101,7 +109,7 @@ export class KunaPublishedProjectCleanupError extends ProviderCleanupError {
           "The immutable project export is published and remains available. Retry only the retained staging cleanup with close_binary; do not rerun the export to recover it.",
       },
     );
-    this.bindCleanupDependencies([cleanup]);
+    withDelegatedCleanupOwner(this, cleanup);
   }
 }
 
@@ -261,9 +269,9 @@ export class KunaProjectCache {
     }
   >();
   /** Hash descriptors whose close was not confirmed; staging stays until retry. */
-  readonly #retainedHashFiles = new Map<OwnedFileHandle, RetainedHashFile>();
+  readonly #retainedHashFiles = new Map<KunaSpecCloseOwner, RetainedHashFile>();
   /** Keep the exact close lease available for errors bound after a retry ends. */
-  readonly #hashRecords = new WeakMap<OwnedFileHandle, RetainedHashFile>();
+  readonly #hashRecords = new WeakMap<KunaSpecCloseOwner, RetainedHashFile>();
   /** Serialize owner release and staging retirement across concurrent lookups. */
   #hashRetry: Promise<void> = Promise.resolve();
   /** Each resource owner's release, read by the errors reporting it. */
@@ -459,14 +467,16 @@ export class KunaProjectCache {
   ): Promise<Result<KunaProject, AnalysisError>> {
     if (request.signal?.aborted === true)
       return err(cancelledBy(KUNA_EXPORT_OPERATION, request.signal));
+    const { installation } = request;
     const key = kunaProjectKey({
       targetSha256: request.targetSha256,
       targetBasename: basename(request.targetPath),
-      kunaSha256: request.installation.sha256,
-      kunaCommand: request.installation.configuration.command,
-      kunaExecutable: request.installation.executable,
-      kunaVersion: request.installation.version,
-      jobs: request.installation.configuration.jobs,
+      kunaSha256: installation.sha256,
+      kunaCommand: installation.configuration.command,
+      kunaExecutable: installation.executable,
+      kunaVersion: installation.version,
+      jobs: installation.configuration.jobs,
+      externalSpecs: installation.externalSpecIdentities,
     });
     const running = this.#inflight.get(key);
     // A build whose waiters all left is winding down; a new request starts afresh.
@@ -995,6 +1005,7 @@ export class KunaProjectCache {
         kuna_executable: request.installation.executable,
         kuna_version: request.installation.version,
         jobs: request.installation.configuration.jobs,
+        external_specs: [...request.installation.externalSpecIdentities],
       },
       files: exported.files,
       summary: exported.summary,
@@ -1009,6 +1020,16 @@ export class KunaProjectCache {
           `This export occupies ${String(total)} bytes, more than the whole Kuna cache may hold.`,
           { cache_max_bytes: this.#maxBytes, export_bytes: total },
           {
+            limit: {
+              control_kind: "environment",
+              environment: "REA_KUNA_CACHE_MAX_BYTES",
+              effective_value: this.#maxBytes,
+              unit: "bytes",
+              minimum: MINIMUM_KUNA_CACHE_MAX_BYTES,
+              maximum: MAXIMUM_KUNA_CACHE_MAX_BYTES,
+              default_value: DEFAULT_KUNA_CACHE_MAX_BYTES,
+              applies_at: "next_startup",
+            },
             remediationAction:
               "Raise REA_KUNA_CACHE_MAX_BYTES above the export size, or analyze this target with another provider.",
           },
@@ -1250,11 +1271,13 @@ export class KunaProjectCache {
   }
 
   #retainHashFile(
-    owner: OwnedFileHandle,
+    owner: KunaSpecCloseOwner,
     key: string,
     staging: string | null,
     resource: string,
-  ): void {
+  ): AnalysisCleanupLease {
+    const existing = this.#hashRecords.get(owner);
+    if (existing !== undefined) return existing.lease;
     const retained: RetainedHashFile = {
       key,
       staging,
@@ -1263,6 +1286,7 @@ export class KunaProjectCache {
     };
     this.#hashRecords.set(owner, retained);
     this.#retainedHashFiles.set(owner, retained);
+    return retained.lease;
   }
 
   #replaceHashCloseError(
