@@ -94,7 +94,10 @@ it("recovers the original checkpoint acknowledgement after the caller cancels it
       await waitFor(() => expect(screenshots()).toBe(1));
     } finally {
       controller.abort();
-      await expect(marking).rejects.toThrow();
+      await expect(marking).rejects.toMatchObject({
+        code: "REQUEST_TIMEOUT",
+        message: expect.stringContaining("AbortError"),
+      });
     }
     const recovered = toolContract("mark_build_checkpoint").outputSchema.parse(
       (await callOk(client, request.name, request.arguments)).structuredContent,
@@ -236,7 +239,10 @@ it("releases a capture whose start was cancelled after launch, so another start 
   );
   await waitFor(() => expect(screenshots()).toBe(2));
   controller.abort();
-  await expect(started).rejects.toThrow();
+  await expect(started).rejects.toMatchObject({
+    code: "REQUEST_TIMEOUT",
+    message: expect.stringContaining("AbortError"),
+  });
   const again = await callOk(client, "start_build_capture", {
     computer_id: id,
   });

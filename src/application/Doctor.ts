@@ -172,11 +172,14 @@ export interface DoctorHost {
 export type DoctorProviderProbeHost = Pick<
   DoctorHost,
   | "platform"
+  | "architecture"
   | "homeDirectory"
   | "configuredHopperPath"
   | "nativeConfiguration"
   | "configuredIlspyCmdPath"
   | "executable"
+  | "macosVersion"
+  | "linuxDistribution"
   | "inspectLinuxHopper"
   | "linuxDemoRuntimeCheck"
   | "brewHopperPath"
@@ -1002,7 +1005,13 @@ export const systemDoctorHost = (
     const probeCommandEnvironment = { env: probeEnvironment };
     return {
       platform,
+      architecture,
       homeDirectory: probeHome,
+      // The platform facts are host-scoped, not environment-scoped: a selected
+      // client's environment changes paths and settings, not the machine.
+      macosVersion: () =>
+        readMacosVersion(hostExecFileOutput, commandEnvironment),
+      linuxDistribution: () => readLinuxDistribution(architecture),
       ...(probeEnvironment.HOPPER_LAUNCHER_PATH === undefined
         ? {}
         : { configuredHopperPath: probeEnvironment.HOPPER_LAUNCHER_PATH }),

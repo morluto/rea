@@ -53,7 +53,8 @@ the third form. For Evidence stored in a snapshot, follow the
 before selecting the exported file. The comparison cites the records that the
 sources resolve to, so all three forms give the same comparison Evidence. A
 retained reference that the session cannot resolve is refused with
-`evidence_integrity_mismatch` and `details.reason: "missing"`.
+`invalid_request` and `details.reason: "missing"`; import the bundle that
+holds it, then retry.
 
 `compare_artifacts` can also resolve an artifact summary to its exact retained
 parent in the session, or from the authenticated bundle containing a file-selected
@@ -814,8 +815,11 @@ event XML is not decoded in this version, so channel, provider, event ID, level
 and `EventData` values are absent rather than inferred. Typed payload values and
 event templates are not resolved. Truncated records, undecodable chunks and
 disagreeing chunk numbers remain diagnostics instead of ending the inventory
-silently. See [offline Windows event logs](../guides/data/evtx-archives.md) for
-identities and resource bounds.
+silently. Each call lists up to `max_records` records from the zero-based
+`offset`; `page` reports `total` and `next_offset`, and coverage describes parse
+loss rather than the selected page. See
+[offline Windows event logs](../guides/data/evtx-archives.md) for identities,
+paging and resource bounds.
 
 ## Retained application Evidence inputs
 
@@ -1647,7 +1651,8 @@ actually bound: any `127.0.0.0/8` address, `::1`, or an IPv4-mapped loopback.
 Configured names, including `localhost` and its aliases, do not establish that
 the bound address is local; names are added only after classifying the actual IP.
 On such a bind, requests whose `Host` header is outside the SDK loopback allowlist plus
-the configured name and the bound address are refused with `403`, and a browser
+the configured name, the bound address and any declared `MCP_ALLOWED_HOSTS`
+names are refused with `403`, and a browser
 `Origin` outside that allowlist is refused the same way (a missing `Origin`
 passes). A non-loopback bind requires `MCP_ALLOWED_HOSTS`, or
 `--allowed-hosts` for `rea mcp --http`, listing every client host name or IP
@@ -1865,6 +1870,11 @@ the worker does not execute the captured application code.
 than live process memory. Check `returned_bytes` and `complete` before decoding:
 reads stop at unmapped or uninitialized bytes. Missing bytes are unknown; do not
 pad an incomplete read with zeros and treat the result as an observation.
+`length` is at most 2,605,056 bytes per call. MCP sends each byte as two hex
+characters in both `structuredContent` and the text block, so a full read fits
+the 10 MiB minimum MCP response with room for its Evidence envelope. Read a
+longer range as consecutive calls that start where the previous `returned_bytes`
+ended.
 
 `list_segments` reports memory-block initialization and address-space facts.
 `address_to_file_offset` maps one address through the provider's source-byte
@@ -2311,7 +2321,9 @@ advertised. Every advertised example is a distinct valid canonical input.
 Root object unions are presented as
 one object without root `anyOf`, `oneOf`, or `allOf` for model API compatibility.
 The projection merges properties, retains shared required fields, and
-describes the accepted input groups. A property default is advertised only when
+describes the accepted input groups. When a required literal field such as
+`operation` selects between groups, each group names the values that open it,
+for example `operation=architectures`. A property default is advertised only when
 every input group accepts that property with the same default, so default-filling
 clients cannot inject a scenario-only property into a passive comparison. Which fields belong together is guidance
 in that description rather than a `dependentRequired` or `dependencies`
@@ -2392,6 +2404,8 @@ never refused by the advertisement:
   exclusive numeric bounds become inclusive (exact for integers). Merged
   bounds keep the tighter value and negated-class patterns conjoin into one
   class; a second pattern that cannot be conjoined is named in guidance.
+  The portable pattern grammar is ASCII, so a pattern served in a wider form
+  (`\S` admits non-ASCII whitespace there) is also stated exactly in guidance.
 - `$schema`, `format`, `default`, `examples`, `title`, `propertyNames`,
   `additionalProperties` schemas, property-count bounds, conditionals and
   length bounds of 1,999 or more are dropped. `multipleOf`, those length
@@ -2426,10 +2440,11 @@ JSON Schema and appends input guidance to the tool description:
   levels, or that need a construct the dialect cannot express (an any-value
   field), are advertised in a reduced form: property names,
   reference-resolved types (including union alternatives), the enum, pattern
-  and bounds of scalar root properties, first-level guidance, and the root's
-  required-field constraints, with nested validation detail elided. When the
-  scalar rules alone would not fit, they are left out before any property
-  name, type or required field. A reduced
+  and bounds of scalar root properties (a union of literals serves its
+  values as one enum), first-level guidance, and the root's required-field
+  constraints, with nested validation detail elided. When they would not fit,
+  generic descriptions derived from a property's name are left out first, then
+  the scalar rules, before any property name, type or required field. A reduced
   schema, or one whose fields past ten levels were pruned, also states its
   smallest canonical example of up to 1,024 bytes in guidance. The registered canonical schema still rejects malformed calls
   before invoking a handler. That rejection can use the MCP SDK's

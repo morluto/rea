@@ -4,6 +4,10 @@ import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
+import {
+  processHasStopped,
+  expectProcessRunning,
+} from "../../support/process/observePosixProcess.js";
 
 const LIMITS_PATH = "/proc/self/limits";
 const limitReport = [
@@ -64,7 +68,6 @@ import { waitForProviderProcessReady } from "../../fixtures/providerProcess.js";
 import { EvmInterfaceService } from "../../../src/application/evm/EvmInterfaceService.js";
 import { AnalysisCancelledError } from "../../../src/domain/analysisErrorCore.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { expectProcessRunning } from "../../support/process/observePosixProcess.js";
 
 let limitsWorkspace = "";
 beforeAll(async () => {
@@ -657,7 +660,7 @@ it("preserves an active cancellation through denied owned-group cleanup and late
     });
     expect(cleanupAttempts).toBe(2);
     expect(original.cleanupResources).toEqual([rootPath]);
-    expect(() => process.kill(ownedPid, 0)).toThrow();
+    expect(await processHasStopped(ownedPid)).toBe(true);
 
     await provider.close();
     expect(original.cleanupIncomplete).toBe(false);

@@ -579,7 +579,10 @@ export const createServer = (
           settings: analysisSettings,
           delivery: server.delivery,
         },
-        analysisView: { resources: artifactResources },
+        analysisView: {
+          resources: artifactResources,
+          agentBudgetSeed: server.delivery.agentBudgetSeed,
+        },
         webScripts: artifactResources,
         guidance: artifactResources,
         webModuleTrace,

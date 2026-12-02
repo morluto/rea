@@ -162,7 +162,7 @@ it("keeps Termux execution support when launching Chromium on Android", async ()
       LD_PRELOAD: `${prefixRoot}/lib/libtermux-exec.so`,
       TERMUX_EXEC__PROC_SELF_EXE: process.execPath,
     });
-    await expect(access(profile)).rejects.toThrow();
+    await expect(access(profile)).rejects.toMatchObject({ code: "ENOENT" });
   } finally {
     await rm(prefixRoot, { recursive: true, force: true });
   }
@@ -189,7 +189,9 @@ it("places Android profiles and Playwright artifacts under caller TMPDIR or Term
     expect(withTmpdir.options?.env?.LD_PRELOAD).toBe(
       `${prefixRoot}/lib/libtermux-exec.so`,
     );
-    await expect(access(withTmpdir.profile)).rejects.toThrow();
+    await expect(access(withTmpdir.profile)).rejects.toMatchObject({
+      code: "ENOENT",
+    });
 
     const withBlankTmpdirAndPrefix = await rejectedLaunch(launchScenario, {
       platform: "android",
@@ -208,7 +210,9 @@ it("places Android profiles and Playwright artifacts under caller TMPDIR or Term
     expect(withBlankTmpdirAndPrefix.options?.env?.LD_PRELOAD).toBe(
       `${prefixRoot}/lib/libtermux-exec.so`,
     );
-    await expect(access(withBlankTmpdirAndPrefix.profile)).rejects.toThrow();
+    await expect(
+      access(withBlankTmpdirAndPrefix.profile),
+    ).rejects.toMatchObject({ code: "ENOENT" });
 
     const withBlankPrefixOnly = await rejectedLaunch(launchScenario, {
       platform: "android",
@@ -219,7 +223,9 @@ it("places Android profiles and Playwright artifacts under caller TMPDIR or Term
     });
     expect(withBlankPrefixOnly.profile.startsWith(explicitTmp)).toBe(true);
     expect(withBlankPrefixOnly.options?.env?.LD_PRELOAD).toBeUndefined();
-    await expect(access(withBlankPrefixOnly.profile)).rejects.toThrow();
+    await expect(access(withBlankPrefixOnly.profile)).rejects.toMatchObject({
+      code: "ENOENT",
+    });
 
     const nonAndroid = await rejectedLaunch(launchScenario, {
       platform: "linux",
@@ -308,7 +314,9 @@ it("supplies and cleans up an Android artifactsDir for connectOverCDP", async ()
     ).rejects.toThrow("cdp handshake failed");
     expect(observedFailureArtifactsDir).toBeDefined();
     expect(observedFailureArtifactsDir!.startsWith(explicitTmp)).toBe(true);
-    await expect(access(observedFailureArtifactsDir!)).rejects.toThrow();
+    await expect(access(observedFailureArtifactsDir!)).rejects.toMatchObject({
+      code: "ENOENT",
+    });
 
     const opened = await openPlaywrightScenarioBrowser(
       connectScenario,
@@ -326,7 +334,9 @@ it("supplies and cleans up an Android artifactsDir for connectOverCDP", async ()
     await expect(access(observedSuccessArtifactsDir!)).resolves.toBeUndefined();
     await opened.cleanup.close();
     expect(closeBrowser).toHaveBeenCalledTimes(1);
-    await expect(access(observedSuccessArtifactsDir!)).rejects.toThrow();
+    await expect(access(observedSuccessArtifactsDir!)).rejects.toMatchObject({
+      code: "ENOENT",
+    });
   } finally {
     await rm(explicitTmp, { recursive: true, force: true });
   }

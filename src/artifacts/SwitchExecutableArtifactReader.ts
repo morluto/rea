@@ -37,7 +37,10 @@ import {
   artifactReaderLimitFailure,
   malformedArtifact,
 } from "../resources/index.js";
-import { readArtifactFileBytes } from "./ArtifactFileRange.js";
+import {
+  createExactArtifactRead,
+  readArtifactFileBytes,
+} from "./ArtifactFileRange.js";
 import {
   decodedArtifactMemberSource,
   type ArtifactMemberLifecycle,
@@ -209,23 +212,16 @@ export class SwitchExecutableArtifactReader extends PositionalArtifactReader<
     this.#admittedStored.clear();
     this.#charged = 0;
     const { handle, initial } = await this.verifyCarrier(signal);
+    const fileSize = initial.size;
     this.#budget =
-      this.#expandedBytes ?? artifactExpansionBudgetBytes(initial.size);
-    const read = (offset: number, length: number): Promise<Buffer> =>
-      readArtifactFileBytes(
-        this.format,
-        handle,
-        offset,
-        length,
-        initial.size,
-        signal,
-      );
+      this.#expandedBytes ?? artifactExpansionBudgetBytes(fileSize);
+    const read = createExactArtifactRead(this.format, handle, fileSize, signal);
     const headerSize =
       this.format === "nso" ? NSO_HEADER_SIZE : NRO_HEADER_SIZE;
-    const headerBytes = await read(0, Math.min(initial.size, headerSize));
+    const headerBytes = await read(0, Math.min(fileSize, headerSize));
     return this.format === "nso"
-      ? this.#prepareNso(headerBytes, initial.size, read, signal)
-      : this.#prepareNro(headerBytes, initial.size, read, signal);
+      ? this.#prepareNso(headerBytes, fileSize, read, signal)
+      : this.#prepareNro(headerBytes, fileSize, read, signal);
   }
 
   async #prepareNso(

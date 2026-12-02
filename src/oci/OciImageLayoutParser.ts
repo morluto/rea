@@ -275,11 +275,16 @@ interface JsonDocument {
   readonly bytes: number;
 }
 
-const jsonLimit = (label: string, maximum: number, required: number) =>
+/** `required` is the file's size; a read that outgrew it has none. */
+const jsonLimit = (label: string, maximum: number, required?: number) =>
   decodeLimit(
     OCI_IMAGE_LAYOUT_FORMAT,
     `${label} exceeds the ${String(maximum)}-byte budget.`,
-    { name: "max_json_bytes", maximum, required },
+    {
+      name: "max_json_bytes",
+      maximum,
+      ...(required === undefined ? {} : { required }),
+    },
   );
 
 class BlobOversize extends Error {
@@ -337,9 +342,7 @@ const readJsonFile = async <Value>(
         for await (const raw of readArtifactFileChunks(file, { signal })) {
           abortIfNeeded(signal);
           const chunk = streamChunkToBuffer(raw);
-          budget.charge(chunk.length, () =>
-            jsonLimit(label, maximum, budget.used + chunk.length),
-          );
+          budget.charge(chunk.length, () => jsonLimit(label, maximum));
           hash.update(chunk);
           chunks.push(chunk);
         }
@@ -878,12 +881,12 @@ const parseConfig = (
   value: unknown,
   includeEnvValues: boolean,
   allowance: number,
-  overflow: (bytes: number) => ParseFailureError<"limit">,
+  overflow: () => ParseFailureError<"limit">,
 ): { facts: ConfigFacts; defects: string[] } => {
   if (!isRecord(value)) return { facts: EMPTY_CONFIG_FACTS, defects: [] };
   const budget = new Budget(Math.max(0, allowance));
   const charge: ChargeConfigBytes = (bytes) => {
-    budget.charge(bytes, () => overflow(budget.used + bytes));
+    budget.charge(bytes, overflow);
   };
   charge(CONFIG_FACTS_BASE_BYTES);
   const defects: string[] = [];
@@ -1089,11 +1092,7 @@ const inventoryOciImageLayout = async (
       throw decodeLimit(
         OCI_IMAGE_LAYOUT_FORMAT,
         `OCI image layout exceeds the ${String(input.max_entries)}-entry budget.`,
-        {
-          name: "max_entries",
-          maximum: input.max_entries,
-          required: cause.examinedEntries + 1,
-        },
+        { name: "max_entries", maximum: input.max_entries },
         { cause },
       );
     throw cause;
@@ -1322,11 +1321,7 @@ const inventoryOciImageLayout = async (
       throw decodeLimit(
         OCI_IMAGE_LAYOUT_FORMAT,
         `OCI image layout exceeds the ${String(input.max_descriptors)}-descriptor budget.`,
-        {
-          name: "max_descriptors",
-          maximum: input.max_descriptors,
-          required: descriptorsDecoded,
-        },
+        { name: "max_descriptors", maximum: input.max_descriptors },
       );
   };
 
@@ -1341,20 +1336,16 @@ const inventoryOciImageLayout = async (
     { facts: ConfigFacts; bytes: number } | undefined
   >();
   let configBytesExpanded = 0;
-  const configBytesLimit = (required: number) =>
+  // Facts are charged as they are built, so a refusal knows no total.
+  const configBytesLimit = () =>
     decodeLimit(
       OCI_IMAGE_LAYOUT_FORMAT,
       `OCI image layout config facts exceed the ${String(input.max_config_bytes)}-byte budget.`,
-      {
-        name: "max_config_bytes",
-        maximum: input.max_config_bytes,
-        required,
-      },
+      { name: "max_config_bytes", maximum: input.max_config_bytes },
     );
   const chargeConfigBytes = (bytes: number): void => {
     configBytesExpanded += bytes;
-    if (configBytesExpanded > input.max_config_bytes)
-      throw configBytesLimit(configBytesExpanded);
+    if (configBytesExpanded > input.max_config_bytes) throw configBytesLimit();
   };
 
   // Index entries keep their text, annotations included, in the report;
@@ -1372,7 +1363,6 @@ const inventoryOciImageLayout = async (
         {
           name: "max_descriptor_bytes",
           maximum: input.max_descriptor_bytes,
-          required: descriptorBytesRetained,
         },
       );
   };
@@ -2061,7 +2051,7 @@ const inventoryOciImageLayout = async (
             configDocument.value,
             input.include_env_values,
             input.max_config_bytes - configBytesExpanded,
-            (bytes) => configBytesLimit(configBytesExpanded + bytes),
+            configBytesLimit,
           );
           // A defective member is omitted from the facts rather than
           // failing the whole inventory, and the config is reported once.

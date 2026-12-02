@@ -12,8 +12,11 @@ const u32s = (...values: number[]): Buffer => {
   return bytes;
 };
 
-/** DDS with a DX10 header: DXGI_FORMAT_BC7_UNORM (98), 256x256, one mip. */
-export const ddsBc7Fixture = (payloadBytes = 65_536): Buffer => {
+/** DDS with a DX10 header for a 256x256 texture with one mip. */
+export const ddsDx10Fixture = (
+  dxgiFormat: number,
+  payloadBytes = 65_536,
+): Buffer => {
   const pixelFormat = Buffer.concat([
     u32s(32, 0x4),
     Buffer.from("DX10", "latin1"),
@@ -28,10 +31,14 @@ export const ddsBc7Fixture = (payloadBytes = 65_536): Buffer => {
   return Buffer.concat([
     Buffer.from("DDS ", "latin1"),
     header,
-    u32s(98, 3, 0, 1, 0),
+    u32s(dxgiFormat, 3, 0, 1, 0),
     fill(payloadBytes),
   ]);
 };
+
+/** DDS with a DX10 header: DXGI_FORMAT_BC7_UNORM (98), 256x256, one mip. */
+export const ddsBc7Fixture = (payloadBytes = 65_536): Buffer =>
+  ddsDx10Fixture(98, payloadBytes);
 
 /** The 8-byte PNG signature and a fake IHDR, stored as a GLB image. */
 export const GLB_IMAGE = Buffer.concat([

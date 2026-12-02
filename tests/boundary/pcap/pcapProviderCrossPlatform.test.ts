@@ -781,6 +781,7 @@ it.skipIf(!hasNativeBound)(
       expect(result.error.cleanupIncomplete).toBe(true);
 
       // Releasing only the snapshot leaves the primary cleanup failure open.
+      // oxlint-disable-next-line vitest/require-to-throw-message -- needs a native capture bound to observe the refusal; the cleanup facts below are the asserted ones.
       await expect(provider.close()).rejects.toThrow();
       expect(result.error.cleanupResources).toEqual([resolvedCapinfos]);
       expect(result.error.cleanupIncomplete).toBe(true);

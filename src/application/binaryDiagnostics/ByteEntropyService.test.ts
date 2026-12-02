@@ -159,11 +159,14 @@ it.skipIf(process.platform !== "linux" && process.platform !== "darwin")(
           ],
         });
         const projected = projectAnalysisError(result.error);
+        // The path is well formed, so the schema cannot correct it.
+        expect(projected.recovery).toBeUndefined();
         expect(projected).toMatchObject({
           code: "invalid_request",
-          recovery: {
-            kind: "inspect_input_contract",
-            operation: "inspect_byte_entropy",
+          message: expect.stringContaining(code),
+          remediation: {
+            action:
+              "Select an existing, readable regular file as path, then retry.",
           },
           details: {
             operation: "inspect_byte_entropy",

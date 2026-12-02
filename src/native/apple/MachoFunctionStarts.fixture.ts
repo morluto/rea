@@ -1,5 +1,7 @@
 /** Synthetic little-endian Mach-O images for function-start tests. No vendor bytes. */
 
+import { encodeUleb } from "../BinaryInteger.fixture.js";
+
 export const MACHO_TEXT_BASE = 0x100000000n;
 export const MACHO_FUNCTION_STARTS_FILE_BYTES = 0x5000;
 const LINKEDIT_OFFSET = 0x4000;
@@ -75,19 +77,6 @@ export interface MachoFunctionStartsImageOptions {
   /** Total file bytes. Default `MACHO_FUNCTION_STARTS_FILE_BYTES`. */
   readonly fileBytes?: number;
 }
-
-/** ULEB128 used by LC_FUNCTION_STARTS. The high bit continues the integer. */
-export const encodeUleb = (value: bigint): Buffer => {
-  const bytes: number[] = [];
-  let rest = value;
-  do {
-    let byte = Number(rest & 0x7fn);
-    rest >>= 7n;
-    if (rest !== 0n) byte |= 0x80;
-    bytes.push(byte);
-  } while (rest !== 0n);
-  return Buffer.from(bytes);
-};
 
 /** Absolute VM addresses of `deltas` added to the __TEXT vmaddr. */
 export const functionStartAddresses = (
