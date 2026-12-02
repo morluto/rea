@@ -444,6 +444,8 @@ export const oggOpusLayout = async (
     limitations.push(
       `OpusTags still continues at offset ${String(pageEnd)}; later bytes were not classified as audio.`,
     );
+  } else if (!tagsComplete) {
+    regionsExamined = "unknown";
   } else if (pageEnd < fileSize) {
     // Bytes after the identification/comment pages are the opaque audio stream.
     regions.push({
