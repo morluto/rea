@@ -2,7 +2,7 @@ import { z } from "zod";
 
 import {
   MAX_NODE_TIMER_DELAY_MS,
-  NODE_MAX_STRING_LENGTH,
+  MAXIMUM_SINGLE_STRING_OUTPUT_BYTES,
 } from "../analysisResourceLimits.js";
 import { knownCoverageStatusSchema } from "../coverage.js";
 import { digestSchema } from "../digests.js";
@@ -29,7 +29,7 @@ export const FLOSS_SETTING_BOUNDS = {
     minimum: 4096,
     // FLOSS's stdout is decoded as one string for JSON.parse, so the
     // allowance stays within Node's single-string ceiling.
-    maximum: NODE_MAX_STRING_LENGTH,
+    maximum: MAXIMUM_SINGLE_STRING_OUTPUT_BYTES,
     // FLOSS prints one JSON document; it is parsed once the command exits.
     default_value: 64 * 1024 * 1024,
   },
