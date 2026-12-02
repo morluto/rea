@@ -379,13 +379,8 @@ function* resolvePathItem(
     if (!Object.hasOwn(current.item, "$ref"))
       return ok({ sources, targetPointer: sources[1]!.pointer });
     const reference = current.item.$ref;
-    if (typeof reference !== "string") {
-      const diagnostic = inventory.invalidPathReference(
-        `${current.pointer}/$ref`,
-      );
-      if (!diagnostic.ok) return diagnostic;
+    if (typeof reference !== "string")
       return ok({ reason: "invalid-target", sources });
-    }
     if (!reference.startsWith("#"))
       return ok({ reason: "external-reference", sources });
     // Charge each hop and its decoded pointer before traversal. This also
@@ -448,13 +443,24 @@ function* pathItem(
   }
   const seenMethods = unresolvedReference ? new Set<string>() : undefined;
   for (const source of sources) {
+    const referenced = source !== first;
+    if (
+      referenced &&
+      Object.hasOwn(source.item, "$ref") &&
+      typeof source.item.$ref !== "string"
+    ) {
+      const diagnostic = inventory.invalidPathReference(
+        `${source.pointer}/$ref`,
+      );
+      if (!diagnostic.ok) return diagnostic;
+    }
     const added = yield* pathItemFields(source.item, {
       inventory,
       path,
       pointer: source.pointer,
       modern,
       unresolvedReference,
-      referenced: source !== first,
+      referenced,
       seenMethods,
     });
     if (!added.ok) return added;

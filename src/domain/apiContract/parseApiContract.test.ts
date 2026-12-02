@@ -295,6 +295,24 @@ it("reports one declaration diagnostic when two paths share a malformed operatio
   ]);
 });
 
+it("diagnoses a malformed reference in a conflicting Path Item", () => {
+  const value = report({
+    ...document({
+      "/alias": { $ref: "#/components/pathItems/Shared", get: {} },
+    }),
+    components: { pathItems: { Shared: { get: {}, $ref: 42 } } },
+  });
+  expect(value.path_item_references).toMatchObject([
+    { state: "unresolved", reason: "conflicting-fields" },
+  ]);
+  expect(value.diagnostics).toMatchObject([
+    {
+      code: "invalid-path-reference",
+      source_pointer: "/components/pathItems/Shared/$ref",
+    },
+  ]);
+});
+
 it("diagnoses both malformed shared methods even when inline rows take precedence", () => {
   const value = report({
     ...document({
