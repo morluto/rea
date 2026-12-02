@@ -28,9 +28,39 @@ import { peDirectorySizeAnomaly } from "../native/peHeaderAnomalies.js";
 import { readPeResourceLayoutAt } from "./peResourceLayout.js";
 import type { PrefixedByteSource } from "../byteSource.js";
 import { bufferByteSource } from "../byteSource.js";
+import {
+  BYTE_PRESERVING_CODE_PAGE,
+  MAX_DELPHI_FORM_RETAINED_BYTES,
+  MAX_DELPHI_FORM_SIGNATURE_PREFIX_BYTES,
+  RESOURCE_CODE_PAGES,
+  type DelphiFormCollectionItem,
+  type DelphiFormListEntry,
+  type DelphiFormObject,
+  type DelphiFormPosition,
+  type DelphiFormProperty,
+  type DelphiFormRange,
+  type DelphiFormResource,
+  type DelphiFormText,
+  type DelphiFormValue,
+} from "../native/delphiForm.js";
+import {
+  DELPHI_FORM_LIMITATIONS,
+  decodeDelphiFormStream,
+  detectDelphiFormSignature,
+} from "./DelphiFormStream.js";
 
 type PeResourceLayout = Awaited<ReturnType<typeof readPeResourceLayoutAt>>;
 type PeResourceInventory = Omit<PeResources, "artifact">;
+
+/** Payload projections that a caller reading only the inventory does not need. */
+export interface PeResourceProjectionOptions {
+  /**
+   * Decode RT_GROUP_ICON and Delphi/C++Builder form payloads. Carrier probes
+   * that read only the inventory turn this off so an unrelated malformed or
+   * oversized payload cannot abort their layout decision.
+   */
+  readonly decodePayloads?: boolean;
+}
 
 type Range = { offset: number; bytes: number };
 type OccupiedRange = Range & {
@@ -72,8 +102,10 @@ export const parsePeResourcesFromSource = async (
   artifact: PeResources["artifact"],
   input: InspectPeResourcesInput,
   signal?: AbortSignal,
+  options: PeResourceProjectionOptions = {},
 ): Promise<PeResources> => {
   signal?.throwIfAborted();
+  const { decodePayloads = true } = options;
   const layout = await readPeResourceLayoutAt(
     source.prefix,
     source.size,
@@ -88,6 +120,7 @@ export const parsePeResourcesFromSource = async (
         signal,
         layout,
         input.max_metadata_bytes,
+        decodePayloads,
       )),
     },
     signal,
@@ -101,6 +134,7 @@ export const readPeResourceEntries = async (
   layout: PeResourceLayout,
   maxEntries: number,
   signal: AbortSignal | undefined,
+  options: PeResourceProjectionOptions = {},
 ): Promise<PeResources["resources"]> =>
   boundedResourceResult(
     await parsePeResourceInventory(
@@ -109,6 +143,7 @@ export const readPeResourceEntries = async (
       signal,
       layout,
       PE_RESOURCE_METADATA_BUDGET.default_value,
+      options.decodePayloads ?? false,
     ),
     signal,
     PE_RESOURCE_METADATA_BUDGET.default_value,
@@ -126,6 +161,7 @@ const parsePeResourceInventory = async (
   signal: AbortSignal | undefined,
   layout: PeResourceLayout,
   metadataBudget: number,
+  decodePayloads: boolean,
 ): Promise<PeResourceInventory> => {
   signal?.throwIfAborted();
   const readBytes = (offset: number, length: number): Promise<Buffer> =>
@@ -352,12 +388,18 @@ const parsePeResourceInventory = async (
     }
     resource.payload.sha256 = digest;
   }
-  const iconGroups = await readIconGroups(
-    readBytes,
-    resources,
-    account,
-    ensureCapacity,
-  );
+  const delphiForms = decodePayloads
+    ? await readDelphiForms(
+        readBytes,
+        resources,
+        account,
+        ensureCapacity,
+        () => metadataBudget - metadataBytes,
+      )
+    : [];
+  const iconGroups = decodePayloads
+    ? await readIconGroups(readBytes, resources, account, ensureCapacity)
+    : [];
   return {
     format: layout.format,
     machine: layout.machine,
@@ -379,6 +421,7 @@ const parsePeResourceInventory = async (
     directories,
     resources,
     icon_groups: iconGroups,
+    delphi_forms: delphiForms,
     coverage: {
       status: "complete",
       examined_entries: examined,
@@ -391,11 +434,17 @@ const parsePeResourceInventory = async (
             peDirectorySizeAnomaly("resource", 2, layout.declaredSize, walked),
           ]
         : [...layout.headerAnomalies],
-    limitations: [
-      "Static PE32/PE32+ type/name/language resource inventory; payloads other than RT_GROUP_ICON remain opaque.",
-      "Icon candidates are resource-table relationships. Language fallback, image decoding and actual shell/window loading are not observed.",
-      "Exact shared byte ranges are retained; non-identical overlapping resource structures or payloads are rejected.",
-    ],
+    limitations: decodePayloads
+      ? [
+          "Static PE32/PE32+ type/name/language resource inventory; payloads other than RT_GROUP_ICON and Delphi/C++Builder forms (TPF0/TPF1 RT_RCDATA) remain opaque.",
+          ...DELPHI_FORM_LIMITATIONS,
+          "Icon candidates are resource-table relationships. Language fallback, image decoding and actual shell/window loading are not observed.",
+          "Exact shared byte ranges are retained; non-identical overlapping resource structures or payloads are rejected.",
+        ]
+      : [
+          "Inventory-only parse for carrier probes; RT_GROUP_ICON and Delphi/C++Builder form payload projections were not decoded.",
+          "Exact shared byte ranges are retained; non-identical overlapping resource structures or payloads are rejected.",
+        ],
   };
 };
 
@@ -511,4 +560,176 @@ const readIconGroups = async (
     groups.push({ resource_index: group.index, images });
   }
   return groups;
+};
+
+const shiftRange = (range: DelphiFormRange, base: number): DelphiFormRange => ({
+  offset: range.offset + base,
+  bytes: range.bytes,
+});
+
+const shiftText = (text: DelphiFormText, base: number): DelphiFormText => ({
+  ...text,
+  location: shiftRange(text.location, base),
+});
+
+const shiftPosition = (
+  position: DelphiFormPosition,
+  base: number,
+): DelphiFormPosition => ({
+  ...position,
+  location: shiftRange(position.location, base),
+});
+
+const shiftProperty = (
+  property: DelphiFormProperty,
+  base: number,
+): DelphiFormProperty => ({
+  ...property,
+  name: shiftText(property.name, base),
+  value: shiftValue(property.value, base),
+  location: shiftRange(property.location, base),
+});
+
+const shiftValue = (value: DelphiFormValue, base: number): DelphiFormValue => {
+  const location = shiftRange(value.location, base);
+  switch (value.kind) {
+    case "null":
+    case "nil":
+    case "boolean":
+    case "integer":
+    case "float":
+    case "identifier":
+    case "binary":
+    case "unknown":
+      return { ...value, location };
+    case "string":
+      return { ...value, location };
+    case "list":
+      return {
+        ...value,
+        items: value.items.map((item): DelphiFormListEntry => ({
+          ...item,
+          marker_location: shiftRange(item.marker_location, base),
+          value: shiftValue(item.value, base),
+        })),
+        location,
+      };
+    case "set":
+      return {
+        ...value,
+        names: value.names.map((name) => shiftText(name, base)),
+        location,
+      };
+    case "collection":
+      return {
+        ...value,
+        items: value.items.map((item): DelphiFormCollectionItem => ({
+          ...item,
+          position:
+            item.position === null ? null : shiftPosition(item.position, base),
+          properties: item.properties.map((property) =>
+            shiftProperty(property, base),
+          ),
+          location: shiftRange(item.location, base),
+        })),
+        location,
+      };
+  }
+};
+
+const shiftObject = (
+  object: DelphiFormObject,
+  base: number,
+): DelphiFormObject => ({
+  ...object,
+  location: shiftRange(object.location, base),
+  child_position:
+    object.child_position === null
+      ? null
+      : shiftPosition(object.child_position, base),
+  class_name:
+    object.class_name === null ? null : shiftText(object.class_name, base),
+  component_name:
+    object.component_name === null
+      ? null
+      : shiftText(object.component_name, base),
+  properties: object.properties.map((property) =>
+    shiftProperty(property, base),
+  ),
+  children: object.children.map((child) => shiftObject(child, base)),
+  unknown:
+    object.unknown === null
+      ? null
+      : {
+          ...object.unknown,
+          location: shiftRange(object.unknown.location, base),
+        },
+});
+
+/**
+ * Decode Delphi/C++Builder binary forms in RT_RCDATA payloads the way
+ * `readIconGroups` decodes RT_GROUP_ICON. Offsets are shifted from the payload
+ * back to absolute file offsets so every projection stays traceable to the
+ * resource it came from. Payloads without a filer signature stay opaque.
+ */
+const readDelphiForms = async (
+  readBytes: (offset: number, length: number) => Promise<Buffer>,
+  resources: PeResources["resources"],
+  account: (value: unknown) => void,
+  ensureCapacity: (projectedBytes: number) => void,
+  remainingCapacity: () => number,
+): Promise<DelphiFormResource[]> => {
+  const forms: DelphiFormResource[] = [];
+  for (const resource of resources) {
+    if (resource.type.kind !== "id" || resource.type.id !== 10) continue;
+    const { offset, bytes: size } = resource.payload.location;
+    if (size < 4) continue;
+    const probe = await readBytes(
+      offset,
+      Math.min(size, MAX_DELPHI_FORM_SIGNATURE_PREFIX_BYTES + 4),
+    );
+    if (detectDelphiFormSignature(probe, 0, probe.length) === null) continue;
+    // Reserve the envelope before reading a projected payload; the decoder
+    // gets the rest of the remaining metadata allowance for retained text.
+    ensureCapacity(1024);
+    const payload = await readBytes(
+      offset,
+      Math.min(size, MAX_DELPHI_FORM_RETAINED_BYTES),
+    );
+    const declaredPage = RESOURCE_CODE_PAGES[resource.code_page];
+    const declared =
+      resource.code_page === 0
+        ? undefined
+        : (declaredPage ?? BYTE_PRESERVING_CODE_PAGE);
+    const allowance = Math.max(0, remainingCapacity() - 1024);
+    const decoded = decodeDelphiFormStream(payload, 0, payload.length, {
+      ...(declared === undefined ? {} : { code_page: declared }),
+      max_text_bytes: allowance,
+      max_bytes: allowance,
+    });
+    if (decoded === null) continue;
+    const prefix = decoded.signature.prefix;
+    const form: DelphiFormResource = {
+      resource_index: resource.index,
+      signature: decoded.signature.signature,
+      version: decoded.signature.version,
+      signature_location: shiftRange(decoded.signature.location, offset),
+      prefix:
+        prefix === null
+          ? null
+          : { ...prefix, location: shiftRange(prefix.location, offset) },
+      declared_code_page: resource.code_page,
+      code_page: decoded.code_page,
+      code_page_source:
+        resource.code_page === 0
+          ? "default"
+          : declaredPage === undefined
+            ? "unsupported"
+            : "resource",
+      root: shiftObject(decoded.root, offset),
+    };
+    account(form);
+    forms.push(form);
+  }
+  return forms;
 };

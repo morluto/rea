@@ -35,6 +35,11 @@ export interface ArtifactInspectionSpec<TInput, TParameters, TReport> {
   readonly provider: ArtifactInspectionPort<TParameters, TReport>;
   readonly invalidOutputMessage: string;
   readonly toParameters: (input: TInput) => TParameters;
+  /**
+   * Check untrusted provider output before schema parsing. Recursive schemas
+   * must reject cycles and over-deep trees here, before Zod follows them.
+   */
+  readonly prevalidateReport?: (report: unknown) => boolean;
   readonly validateReport: (
     report: TReport,
     parameters: TParameters,
@@ -87,6 +92,10 @@ export const executeArtifactInspection = async <TInput, TParameters, TReport>(
       ? inspected.error.partialObservation
       : undefined;
   if (!inspected.ok && report === undefined) return inspected;
+  if (spec.prevalidateReport?.(report) === false)
+    return inspected.ok
+      ? err(new AnalysisOutputError(spec.operation, spec.invalidOutputMessage))
+      : inspected;
   const checked = spec.outputSchema.safeParse(report);
   if (!checked.success || !spec.validateReport(checked.data, parameters))
     return inspected.ok
