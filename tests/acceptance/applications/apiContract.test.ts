@@ -453,12 +453,12 @@ cliTest(
           },
         }),
       );
-      expect(narrow.items).toMatchObject(
-        report.path_item_references.map(({ reference_id, reason }) => ({
+      expect(narrow).toMatchObject({
+        items: report.path_item_references.map(({ reference_id, reason }) => ({
           reference_id,
           reason,
         })),
-      );
+      });
     }
     const diagnostics = asView(
       await call("inspect_analysis_view", {
