@@ -23,10 +23,10 @@ describe("unclaimedUniversalBytes", () => {
 
   it("reports a gap larger than the next slice alignment", () => {
     expect(
-      unclaimedUniversalBytes(400, [
+      unclaimedUniversalBytes(250, [
         { offset: 32, size: 100, alignment: 16 },
         { offset: 200, size: 50, alignment: 16 },
       ]),
-    ).toEqual({ bytes: 88, start: 112 });
+    ).toEqual({ bytes: 56, start: 144 });
   });
 });
