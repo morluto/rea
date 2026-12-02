@@ -430,6 +430,7 @@
 * **browser:** ask for one comparison pair when neither is supplied ([7ff5e7f](https://github.com/morluto/rea/commit/7ff5e7fa71dad203c9af210993568f952884f7b9))
 * **browser:** share complete capture fixture ([#15755](https://github.com/morluto/rea/issues/15755)) ([8872e4b](https://github.com/morluto/rea/commit/8872e4bb921391240fb0fb6ba856e1ae2f580fc3))
 * **bun:** expect resource_constraint for the Bun module-count admission ([#15686](https://github.com/morluto/rea/issues/15686)) ([761dd47](https://github.com/morluto/rea/commit/761dd472b1373802ce855b3a6db45876adb408f4))
+* **clients:** assert the scoped catalog refusal ([#15791](https://github.com/morluto/rea/issues/15791)) ([d0b4ba6](https://github.com/morluto/rea/commit/d0b4ba608c6a7fbc8a1895c4b131d658d25b2c12))
 * **clients:** verify native OpenCode integration against OpenCode V2 ([#10178](https://github.com/morluto/rea/issues/10178)) ([104c1c1](https://github.com/morluto/rea/commit/104c1c189e5996a7e46314744d1591e9e43036e7))
 * **cli:** select export-web-scripts' capture file in the contract parity check ([#15418](https://github.com/morluto/rea/issues/15418)) ([0b7f222](https://github.com/morluto/rea/commit/0b7f2229b52b02dd34b0f5e84819ef76e352171d))
 * **debuggers:** pin cleanup retry, close admission and retained-owner facts ([#15395](https://github.com/morluto/rea/issues/15395)) ([5364625](https://github.com/morluto/rea/commit/536462559a81af3c9e08f632f40c53d327426941))
