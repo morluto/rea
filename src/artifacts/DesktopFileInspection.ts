@@ -1,3 +1,4 @@
+import { parseDotnetDepsJson } from "../domain/desktop/depsManifest.js";
 import { hasDosMzMagic, observeMzWindowsHeader } from "../domain/dosMz.js";
 import { hasElfMagic, BinaryReader } from "../domain/binaryContainer.js";
 import { readPeCoffHeader } from "../domain/peCoffHeader.js";
@@ -280,6 +281,39 @@ export const inspectDesktopFile = async (
     );
   if ((native || mz) && size >= 12)
     await observe(() => inspectPckTrailer(size, read, fact));
+  if (row.path.toLowerCase().endsWith(".deps.json") && size > 0)
+    await observe(() => inspectDepsJson(prefix, size, budget, read, fact));
+};
+
+const MAX_DEPS_JSON_BYTES = 1024 * 1024;
+
+const inspectDepsJson = async (
+  prefix: Buffer,
+  size: number,
+  budget: DesktopReadBudget,
+  read: DesktopByteRead,
+  fact: RecordDesktopFact,
+): Promise<void> => {
+  const remaining = budget.maximum - budget.bytes;
+  if (size > MAX_DEPS_JSON_BYTES || size - prefix.length > remaining) return;
+  const full =
+    size <= prefix.length
+      ? prefix.subarray(0, size)
+      : Buffer.concat([
+          prefix,
+          await read(prefix.length, size - prefix.length),
+        ]);
+  const manifest = parseDotnetDepsJson(full.toString("utf8"));
+  if (manifest === undefined) return;
+  fact({
+    kind: "dotnet-deps-manifest",
+    offset: 0,
+    value: {
+      runtime_target: manifest.runtime_target,
+      targets: [...manifest.targets],
+      assets: manifest.assets.map((asset) => ({ ...asset })),
+    },
+  });
 };
 
 type DesktopByteRead = (offset: number, bytes: number) => Promise<Buffer>;
