@@ -303,6 +303,7 @@
 * **debian:** retain one tar inventory result ([#15743](https://github.com/morluto/rea/issues/15743)) ([d81ec91](https://github.com/morluto/rea/commit/d81ec9193fe95ea67ef2f983d71e3de4b1f5f239))
 * **deno:** share record copying in the reader ([#15641](https://github.com/morluto/rea/issues/15641)) ([ecc6ba0](https://github.com/morluto/rea/commit/ecc6ba0f96825e86a6277ce3da4b2fcfaf1c6b9a))
 * **desktop:** reuse withheld export refusal helper ([#15580](https://github.com/morluto/rea/issues/15580)) ([38de12c](https://github.com/morluto/rea/commit/38de12c9b9ff0c9f71a2df79bfd19dfc58e2551a))
+* **desktop:** reuse XML text candidate projection ([#16001](https://github.com/morluto/rea/issues/16001)) ([aad8b47](https://github.com/morluto/rea/commit/aad8b47f7eea3c2208eeac4baf8d0dff9d3374f4))
 * **desktop:** share completed command answer recovery ([#15156](https://github.com/morluto/rea/issues/15156)) ([e6a39f8](https://github.com/morluto/rea/commit/e6a39f815a0854b25b7cd99c2935ba29312f802c))
 * **desktop:** share xml member attribute lookup ([#15657](https://github.com/morluto/rea/issues/15657)) ([5bfd26f](https://github.com/morluto/rea/commit/5bfd26f719155b085da9982d5b3104ca3f0d3d94))
 * **desktop:** share XML member position analysis ([#15572](https://github.com/morluto/rea/issues/15572)) ([07a7135](https://github.com/morluto/rea/commit/07a7135762c789932ab24d591e090b4e534594a1))
