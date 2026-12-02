@@ -1855,3 +1855,24 @@ it("reads a device prefix spelled with forward slashes", async () => {
     ".exe ",
   );
 });
+
+/**
+ * A source that never takes the Win32 pass has no normalization ambiguity, so an
+ * unexpanded variable plus a trailing space there stays the stored name.
+ */
+it("keeps a URL's variable name as written", async () => {
+  const report = await parse(
+    windowsShortcutBytes({
+      linkInfo: null,
+      relativePath: "https://example.test/%DIR%/app.exe ",
+      idList: null,
+      iconLocation: "",
+    }),
+  );
+  const found = report.observations.find(
+    ({ kind }) => kind === "target_extension",
+  );
+  expect(found?.kind === "target_extension" ? found.extension : undefined).toBe(
+    ".exe ",
+  );
+});

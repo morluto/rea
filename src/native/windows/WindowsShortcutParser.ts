@@ -307,12 +307,15 @@ const extensionOf = (
   const trimmed = named.replace(/^[a-z]:/iu, "");
   const slash = trimmed.lastIndexOf("\\");
   const name = slash === -1 ? trimmed : trimmed.slice(slash + 1);
-  // An unexpanded variable leaves the normalization mode unknown: the same text
-  // opens through Win32, which strips a trailing space, or through a `\\?\` verbatim
-  // path, which keeps it. A trailing space therefore names no known extension.
-  // The device prefix is tested on the folded value: a producer may spell it with
-  // forward slashes, and both forms reach Windows verbatim.
+  // An unexpanded variable leaves the normalization mode unknown *for a source that
+  // Win32 would open*: the same text opens through Win32, which strips a trailing
+  // space, or through a `\\?\` verbatim path, which keeps it. A source that never
+  // takes the Win32 pass has no such ambiguity — a shell item's `%ROOT%.exe ` is
+  // literal identity — so the guard applies only where that pass would. The device
+  // prefix is tested on the folded value: a producer may spell it with forward
+  // slashes, and both forms reach Windows verbatim.
   if (
+    win32Names &&
     hasUnexpandedVariable(path) &&
     !DEVICE_PATH.test(normalized) &&
     name.endsWith(" ")
