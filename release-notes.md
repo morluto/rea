@@ -389,6 +389,7 @@
 * **ntfs:** share buffered record slices ([#15645](https://github.com/morluto/rea/issues/15645)) ([b892fa3](https://github.com/morluto/rea/commit/b892fa37fd2bf6d242ccc0a609d23c8f2c940dfc))
 * **nuget:** share manifest report construction ([#15483](https://github.com/morluto/rea/issues/15483)) ([be4cdec](https://github.com/morluto/rea/commit/be4cdec7ca8913928a7986433ee70bbaabb6c07a))
 * **nuget:** share package XML metadata parsing ([#15873](https://github.com/morluto/rea/issues/15873)) ([f3df7b5](https://github.com/morluto/rea/commit/f3df7b54708d76e2ab551738d717085114db5c0c))
+* **nvs:** share variable-span entry assembly ([#15993](https://github.com/morluto/rea/issues/15993)) ([e83aa9f](https://github.com/morluto/rea/commit/e83aa9f1127f9d4ce1ee7a98092d3189cbdb70e4))
 * **oci:** give each inventory its finding recorder ([#15826](https://github.com/morluto/rea/issues/15826)) ([b8c3210](https://github.com/morluto/rea/commit/b8c321097ccf271bc8686cb72ed55d470fd8dd30))
 * **oci:** share metadata string pair parsing ([#15899](https://github.com/morluto/rea/issues/15899)) ([8fa5cfd](https://github.com/morluto/rea/commit/8fa5cfd0db68b10f5257bbbf70f8fbe0318ffab5))
 * **ota:** share partition metadata projection ([#15473](https://github.com/morluto/rea/issues/15473)) ([97364a1](https://github.com/morluto/rea/commit/97364a1bda8be89661b4268b7bbb3bc9650b2f9b))
