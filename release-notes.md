@@ -340,6 +340,7 @@
 * **go:** reuse parsed module replacement identity ([#15939](https://github.com/morluto/rea/issues/15939)) ([1d8be98](https://github.com/morluto/rea/commit/1d8be981a9fc5de7ad010c04d9511af10913e249))
 * **go:** share metadata page projection ([#15496](https://github.com/morluto/rea/issues/15496)) ([5a1dddb](https://github.com/morluto/rea/commit/5a1dddb701f6e4c9380e8c7b53796607b6236f75))
 * **gpu:** decode admitted AMD metadata strings directly ([#15931](https://github.com/morluto/rea/issues/15931)) ([8acbabf](https://github.com/morluto/rea/commit/8acbabf4686b72b967717b841ba3d382ab8f48bf))
+* **graphql:** retain facts when charging their budget ([#15960](https://github.com/morluto/rea/issues/15960)) ([646e41d](https://github.com/morluto/rea/commit/646e41d3400b29f060ed8fd05d745cbdc8e04970))
 * **graphql:** share collection page selector context ([#15904](https://github.com/morluto/rea/issues/15904)) ([8e5031b](https://github.com/morluto/rea/commit/8e5031b2e51fc5ab15051691aeb8174cbb974921))
 * **guidance:** share documentation result formatting ([#15700](https://github.com/morluto/rea/issues/15700)) ([8c9516a](https://github.com/morluto/rea/commit/8c9516ae3e45294f842b8ff8ca4510f1c83c1d35))
 * **guidance:** share invalid cursor errors ([#15806](https://github.com/morluto/rea/issues/15806)) ([b9e5a53](https://github.com/morluto/rea/commit/b9e5a53ff93da00055a3f4ede85936e54606e1ea))
