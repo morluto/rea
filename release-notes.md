@@ -483,6 +483,7 @@
 * **setup:** declare ownership in Hermes CLI fixtures ([#15277](https://github.com/morluto/rea/issues/15277)) ([ea2db35](https://github.com/morluto/rea/commit/ea2db355a56b3bac8564512bd542df22647f336f))
 * **setup:** give the aliased Hermes fixture entry a tool timeout ([#15416](https://github.com/morluto/rea/issues/15416)) ([3bc9cfc](https://github.com/morluto/rea/commit/3bc9cfc379975796d2e390aee663e1d6bd6c4316))
 * **setup:** remove PATH assumptions from launcher fixtures ([#15282](https://github.com/morluto/rea/issues/15282)) ([b3cf255](https://github.com/morluto/rea/commit/b3cf255894245aea3918f95736764a40b3ec8f29))
+* **setup:** reuse Cline setup helpers ([#15773](https://github.com/morluto/rea/issues/15773)) ([d8f79e1](https://github.com/morluto/rea/commit/d8f79e1122360633f91f41a2b378c9a0d107acb0))
 * **setup:** reuse project registration fixtures ([#15476](https://github.com/morluto/rea/issues/15476)) ([93cc3d3](https://github.com/morluto/rea/commit/93cc3d357a07773ab905bdf25145ce2abed04b04))
 * **setup:** reuse Windows npm shim fixtures ([#15587](https://github.com/morluto/rea/issues/15587)) ([5d7a342](https://github.com/morluto/rea/commit/5d7a3422ae6f0b105311fed4eb0b36a3e20fd341))
 * **setup:** share the test-owned home runner ([#15468](https://github.com/morluto/rea/issues/15468)) ([123f357](https://github.com/morluto/rea/commit/123f35749af127b6220fc7d3216df94d497c310f))
