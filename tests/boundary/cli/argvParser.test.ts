@@ -58,6 +58,23 @@ describe("parseCliArgv", () => {
     });
   });
 
+  it("spells a snake_case key as kebab-case and still accepts the underscore", () => {
+    const selected = {
+      options: z.object({ max_entries: z.number() }),
+    };
+    expect(bound(["--max-entries", "100"], selected).options).toEqual({
+      max_entries: 100,
+    });
+    expect(bound(["--max_entries", "100"], selected).options).toEqual({
+      max_entries: 100,
+    });
+    expect(
+      bound(["--evidence_output", "out.json"], {
+        options: z.object({ evidence_output: z.string() }),
+      }).options,
+    ).toEqual({ evidence_output: "out.json" });
+  });
+
   it("accepts only true and false as inline boolean values", () => {
     expect(bound(["file", "--yes=true", "--global=false"]).options).toEqual({
       blockSize: 4096,

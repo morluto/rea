@@ -10,8 +10,9 @@ import {
 /**
  * REA's argv parser for one command: binds tokens to the command's
  * positionals and options, then validates them with the command's schemas.
- * Option keys are camelCase; each is spelled only `--kebab-case` on the
- * command line. The schema key spelling (`--camelCase`) is refused with the
+ * Option keys are camelCase or snake_case; each is spelled `--kebab-case`
+ * on the command line. A snake_case key still accepts its underscore
+ * spelling. The camelCase key spelling (`--camelCase`) is refused with the
  * documented flag as its suggestion. A boolean option is set by its
  * bare flag and cleared by `--no-<flag>`; `--flag=value` and `--flag value`
  * both bind a value. An invalid boolean or number literal stays bound when
@@ -209,8 +210,12 @@ export const parseCliArgv = (
   const known = new Set(
     optionsSchema === undefined ? [] : Object.keys(optionsSchema.shape),
   );
-  /** The documented `--flag` name for each option key. */
-  const keyOf = new Map([...known].map((name) => [optionFlagName(name), name]));
+  /** The documented `--flag` name, and a snake_case key's own spelling. */
+  const keyOf = new Map<string, string>();
+  for (const name of known) {
+    keyOf.set(optionFlagName(name), name);
+    keyOf.set(name, name);
+  }
   const optionName = (raw: string): string | undefined => keyOf.get(raw);
   const unknownFlag = (prefix: "--" | "--no-", raw: string) =>
     unknownFlagFailure(known, prefix, raw);
