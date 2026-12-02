@@ -137,6 +137,44 @@ it("forwards build arguments and preserves real type errors and exit status", as
   );
 });
 
+it.each(["tsconfig.json", "tsconfig.build.json"])(
+  "ignores a retired generated catalog with %s while checking current source",
+  async (config) => {
+    const root = await createTestTempDirectory(
+      "rea-typescript-retired-catalog-",
+    );
+    await writeFile(join(root, "package.json"), '{"type":"module"}\n');
+    for (const name of ["tsconfig.json", "tsconfig.build.json"]) {
+      const settings = JSON.parse(
+        await readFile(join(repository, name), "utf8"),
+      ) as { compilerOptions: { types: string[] } };
+      // This standalone fixture has no dependencies or Node API references.
+      settings.compilerOptions.types = [];
+      await writeFile(join(root, name), JSON.stringify(settings));
+    }
+    await mkdir(join(root, "src"));
+    const current = join(root, "src/current.ts");
+    const retired = join(root, "src/generatedMcpToolCatalog.ts");
+    const leftover =
+      'import type { AnalysisProvider } from "./application/AnalysisProvider.js";\n' +
+      "export type GeneratedProvider = AnalysisProvider;\n";
+    await writeFile(current, "export const value: number = 1;\n");
+    await writeFile(retired, leftover);
+    const args = ["-p", join(root, config), "--noEmit", "--pretty", "false"];
+    const valid = execute(launcher, args);
+    expect(valid.error).toBeUndefined();
+    expect(valid.status, valid.stdout + valid.stderr).toBe(0);
+    expect(await readFile(retired, "utf8")).toBe(leftover);
+
+    await writeFile(current, 'export const value: number = "invalid";\n');
+    const invalid = execute(launcher, args);
+    expect(invalid.error).toBeUndefined();
+    expect(invalid.status, invalid.stdout + invalid.stderr).toBeGreaterThan(0);
+    expect(invalid.stdout + invalid.stderr).toContain("TS2322");
+    expect(await readFile(retired, "utf8")).toBe(leftover);
+  },
+);
+
 it.skipIf(process.platform === "win32")(
   "does not retry failed supported compilers with the official compiler",
   async () => {

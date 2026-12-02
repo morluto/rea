@@ -30,5 +30,5 @@
     "vitest*.config.ts",
     "docs/.vitepress/config.ts"
   ],
-  "exclude": ["dist", "node_modules"]
+  "exclude": ["src/generatedMcpToolCatalog.ts", "dist", "node_modules"]
 }
