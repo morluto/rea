@@ -8,6 +8,8 @@ import { localPathStringSchema } from "../localPath.js";
  * JEB resolves paths on the host running the JEB client that serves MCP; REA
  * never launches the engine or opens the target itself.
  */
+const codeItemKind = z.enum(["type", "method", "field"]);
+
 export const jebInputSchemas = {
   inspect_jeb_client: z.strictObject({}),
   open_jeb_project: z.strictObject({
@@ -40,6 +42,19 @@ export const jebInputSchemas = {
       .describe(
         "Maximum results to return; the engine protocol caps pages at 100",
       ),
+  }),
+  list_jeb_code_items: z.strictObject({
+    unit_path: z
+      .string()
+      .min(1)
+      .describe("Exact code unit path from list_jeb_units"),
+    item_kind: codeItemKind.describe("Kind of code item to list"),
+    filter: z
+      .string()
+      .optional()
+      .describe("Wildcard filter matched against item references"),
+    index: z.int().min(0).max(2_147_483_647).default(0),
+    count: z.int().min(1).max(100).default(100),
   }),
   decompile_jeb_item: z.strictObject({
     unit_path: z
@@ -82,6 +97,10 @@ export const jebRequestSchema = z.discriminatedUnion("operation", [
   z.strictObject({
     operation: z.literal("list_jeb_units"),
     input: jebInputSchemas.list_jeb_units,
+  }),
+  z.strictObject({
+    operation: z.literal("list_jeb_code_items"),
+    input: jebInputSchemas.list_jeb_code_items,
   }),
   z.strictObject({
     operation: z.literal("decompile_jeb_item"),
@@ -128,6 +147,18 @@ export const jebResultSchemas = {
     index: z.number().int().nonnegative(),
     count: z.number().int().positive(),
     units: z.array(unit),
+    coverage: knownCoverageStatusSchema,
+  }),
+  list_jeb_code_items: z.strictObject({
+    engine,
+    unit_path: z.string().min(1),
+    item_kind: codeItemKind,
+    filter: z.string().nullable(),
+    index: z.int().nonnegative(),
+    count: z.int().min(1).max(100),
+    item_addresses: z.array(z.string().min(1)).max(100),
+    end_of_results: z.boolean(),
+    next_index: z.int().nonnegative().nullable(),
     coverage: knownCoverageStatusSchema,
   }),
   decompile_jeb_item: z.strictObject({

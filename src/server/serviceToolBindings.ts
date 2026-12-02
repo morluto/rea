@@ -365,6 +365,7 @@ const SERVICE_TOOL_BINDINGS = {
       "inspect_jeb_client",
       "open_jeb_project",
       "list_jeb_units",
+      "list_jeb_code_items",
       "decompile_jeb_item",
     ])) satisfies Bind<JebAnalysisService>,
   adbDeviceAnalysis: ((service) =>

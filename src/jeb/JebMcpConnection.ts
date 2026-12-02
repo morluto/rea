@@ -30,6 +30,7 @@ export const JEB_ENGINE_TOOLS = {
   inspect_jeb_client: "get_client_information",
   open_jeb_project: "open_project",
   list_jeb_units: "list_units",
+  list_jeb_code_items: "list_code_items",
   decompile_jeb_item: "decompile_code_item",
 } as const satisfies Readonly<Record<JebOperation, string>>;
 const RELEVANT_ENGINE_TOOLS = new Set<string>(Object.values(JEB_ENGINE_TOOLS));

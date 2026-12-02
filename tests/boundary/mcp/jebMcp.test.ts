@@ -78,7 +78,7 @@ it("discovers current JEB operation support and recovery through binary_session"
     ).filter((tool) => tool.surface === "jeb-provider");
   };
   const unavailable = await read();
-  expect(unavailable).toHaveLength(4);
+  expect(unavailable).toHaveLength(5);
   expect(
     unavailable.every(
       (tool) =>
@@ -95,6 +95,7 @@ it("discovers current JEB operation support and recovery through binary_session"
     supportedOperations: [
       "inspect_jeb_client",
       "list_jeb_units",
+      "list_jeb_code_items",
       "decompile_jeb_item",
     ],
   };
@@ -104,7 +105,12 @@ it("discovers current JEB operation support and recovery through binary_session"
       .filter((tool) => tool.available)
       .map((tool) => tool.name)
       .sort(),
-  ).toEqual(["decompile_jeb_item", "inspect_jeb_client", "list_jeb_units"]);
+  ).toEqual([
+    "decompile_jeb_item",
+    "inspect_jeb_client",
+    "list_jeb_code_items",
+    "list_jeb_units",
+  ]);
   expect(
     recovered.find((tool) => tool.name === "open_jeb_project"),
   ).toMatchObject({
@@ -473,3 +479,86 @@ it.each(
     }
   },
 );
+
+it("passes listed JEB method references to decompilation without changing their representation", async () => {
+  const address = "LSample;->value()I";
+  const unit = "sample.dex";
+  const fixture = await startJebMcpFixture((name) =>
+    name === "list_code_items"
+      ? { success: true, results: [address] }
+      : jebPrimaryResponses[name]!,
+  );
+  onTestFinished(() => fixture.close());
+  const provider = new JebProvider({
+    environment: { REA_JEB_MCP_URL: fixture.endpoint },
+  });
+  const { client } = await createApplicationMcpHarness({
+    serverOptions: { jebAnalysis: provider },
+  });
+  const listed = await client.callTool({
+    name: "list_jeb_code_items",
+    arguments: {
+      unit_path: unit,
+      item_kind: "method",
+      filter: "*value*",
+      count: 1,
+    },
+  });
+  expect(listed.isError, JSON.stringify(listed.content)).not.toBe(true);
+  const observed = toolContract("list_jeb_code_items").outputSchema.parse(
+    listed.structuredContent,
+  );
+  const page = z
+    .object({
+      unit_path: z.string(),
+      item_kind: z.literal("method"),
+      item_addresses: z.array(z.string()),
+      next_index: z.int(),
+      end_of_results: z.boolean(),
+    })
+    .parse(observed.normalized_result);
+  expect(page).toEqual({
+    unit_path: unit,
+    item_kind: "method",
+    item_addresses: [address],
+    next_index: 1,
+    end_of_results: false,
+  });
+  const decompiled = await client.callTool({
+    name: "decompile_jeb_item",
+    arguments: {
+      unit_path: page.unit_path,
+      item_kind: page.item_kind,
+      item_address: page.item_addresses[0],
+    },
+  });
+  expect(decompiled.isError, JSON.stringify(decompiled.content)).not.toBe(true);
+  expect(
+    parseEvidence(decompiled.structuredContent).normalized_result,
+  ).toMatchObject({
+    item_address: address,
+    text: "int value() { return 1; }",
+  });
+  expect(fixture.requests).toEqual(
+    expect.arrayContaining([
+      {
+        name: "list_code_items",
+        arguments: {
+          unit_path: unit,
+          item_kind: "method",
+          filter: "*value*",
+          index: 0,
+          count: 1,
+        },
+      },
+      {
+        name: "decompile_code_item",
+        arguments: {
+          unit_path: unit,
+          item_kind: "method",
+          item_address: address,
+        },
+      },
+    ]),
+  );
+});

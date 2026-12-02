@@ -605,6 +605,7 @@ export const ANALYSIS_SETTINGS = {
       "inspect_jeb_client",
       "open_jeb_project",
       "list_jeb_units",
+      "list_jeb_code_items",
       "decompile_jeb_item",
     ],
   },

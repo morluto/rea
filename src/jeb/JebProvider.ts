@@ -112,6 +112,12 @@ const openProject = z
 const listUnits = z
   .object({ success: z.literal(true), units: z.array(unitEntry) })
   .passthrough();
+const codeItems = z
+  .object({
+    success: z.literal(true),
+    results: z.array(z.string().min(1)).max(100),
+  })
+  .passthrough();
 const decompiledItem = z
   .object({ success: z.literal(true), text: z.string() })
   .passthrough();
@@ -344,6 +350,10 @@ export class JebProvider implements JebAnalysisPort {
         cancelled(request.operation);
         return this.#listUnits(request, signal);
       }
+      case "list_jeb_code_items": {
+        cancelled(request.operation);
+        return this.#listCodeItems(request, signal);
+      }
       case "decompile_jeb_item": {
         cancelled(request.operation);
         return this.#decompileItem(request, signal);
@@ -536,6 +546,46 @@ export class JebProvider implements JebAnalysisPort {
         rawResult: payload,
         limitations: [
           "The engine caps unit pages at 100; a full page means more units may exist.",
+        ],
+      }),
+    );
+  }
+
+  async #listCodeItems(
+    request: Extract<JebRequest, { operation: "list_jeb_code_items" }>,
+    signal?: AbortSignal,
+  ) {
+    const { filter, ...selection } = request.input;
+    const payload = await this.#connection.call(
+      "list_code_items",
+      { ...selection, ...(filter === undefined ? {} : { filter }) },
+      signal,
+    );
+    const listed = codeItems.parse(
+      this.#requireSuccess(payload, request.operation, request.input),
+    );
+    const engine = await this.#engineForObservation(
+      request,
+      payload,
+      listed,
+      signal,
+    );
+    const endOfResults = listed.results.length < selection.count;
+    const nextIndex = selection.index + listed.results.length;
+    const result = jebResultSchemas.list_jeb_code_items.parse({
+      ...selection,
+      engine,
+      filter: filter ?? null,
+      item_addresses: listed.results,
+      end_of_results: endOfResults,
+      next_index: endOfResults || nextIndex > 2_147_483_647 ? null : nextIndex,
+      coverage: selection.index === 0 && endOfResults ? "complete" : "partial",
+    });
+    return ok(
+      createAnalysisExecution(result, this.#identity(engine.version), {
+        rawResult: payload,
+        limitations: [
+          "Each page reflects the engine selection at the time of the call.",
         ],
       }),
     );

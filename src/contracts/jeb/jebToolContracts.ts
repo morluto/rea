@@ -75,6 +75,25 @@ export const JEB_TOOL_CONTRACTS = [
     ],
   },
   {
+    name: "list_jeb_code_items",
+    cli: true,
+    ...toolContractMetadata(
+      "list_jeb_code_items",
+      toolEffects({ mutatesSession: true, accessesNetwork: true }),
+    ),
+    description:
+      "List exact engine references for types, methods or fields in a selected JEB code unit. Use a unit path from list_jeb_units and keep it when passing a type or method reference to decompile_jeb_item. Follow next_index with the same selection. A full page may have more results.",
+    kind: "jeb-provider",
+    inputSchema: jebInputSchemas.list_jeb_code_items,
+    outputSchema: evidenceResultOf(jebResultSchemas.list_jeb_code_items),
+    examples: [
+      {
+        title: "Find methods in a code unit",
+        input: { unit_path: "classes.dex", item_kind: "method", count: 20 },
+      },
+    ],
+  },
+  {
     name: "decompile_jeb_item",
     cli: true,
     ...toolContractMetadata(
