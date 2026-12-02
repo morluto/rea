@@ -330,6 +330,7 @@
 * **snapshot:** share content digest projection ([#15478](https://github.com/morluto/rea/issues/15478)) ([5d00450](https://github.com/morluto/rea/commit/5d004504f37aa9e42c011bcb0147ef53811e48f4))
 * **swift:** share Objective-C conformance reads ([#15760](https://github.com/morluto/rea/issues/15760)) ([b5bcc21](https://github.com/morluto/rea/commit/b5bcc214bdc4fb0867b4c2b7e77061eb85e51c3f))
 * **switch:** share fixed header admission ([#15672](https://github.com/morluto/rea/issues/15672)) ([f65df94](https://github.com/morluto/rea/commit/f65df94ce8df3722402f895c4a209a3bd7d9cc9d))
+* **text:** share unpaired surrogate checks ([#15770](https://github.com/morluto/rea/issues/15770)) ([8f8a853](https://github.com/morluto/rea/commit/8f8a8539fc066a3d7f330ea2658171b455fa303b))
 * **uefi:** share exact name matching across views ([#15714](https://github.com/morluto/rea/issues/15714)) ([edd86ce](https://github.com/morluto/rea/commit/edd86ceefb5db6bde9a6bd3e7f42fca37f0008b9))
 * **unityfs:** share compressed block decoding ([#15490](https://github.com/morluto/rea/issues/15490)) ([54e6bbd](https://github.com/morluto/rea/commit/54e6bbdd208edfbcfc8f7c430e09f1da2e4b6cf7))
 * **utmp:** share endian profile layouts ([#15713](https://github.com/morluto/rea/issues/15713)) ([31ccc8b](https://github.com/morluto/rea/commit/31ccc8ba515b55c79a07555d27b99c8d2a1d4828))
