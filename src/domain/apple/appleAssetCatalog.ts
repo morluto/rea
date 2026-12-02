@@ -263,14 +263,8 @@ export const projectAppleAssetCatalogPage = (input: {
       scope: "container-entries",
       status: "unknown",
     },
-    catalog_coverage: input.catalogCoverage ?? {
-      status: "unknown",
-      reason: "catalog_coverage_not_reported",
-    },
-    resource_key_coverage: input.resourceKeyCoverage ?? {
-      status: "unknown",
-      reason: "resource_key_coverage_not_reported",
-    },
+    catalog_coverage: input.catalogCoverage ?? undefined,
+    resource_key_coverage: input.resourceKeyCoverage ?? undefined,
     target_sha256: input.targetSha256,
     ...(input.resourceRoot === undefined
       ? {}
