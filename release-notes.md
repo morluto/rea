@@ -553,6 +553,7 @@
 * **vsix:** share the inspection report fixture ([#15729](https://github.com/morluto/rea/issues/15729)) ([b0a6081](https://github.com/morluto/rea/commit/b0a6081ef2e8e334bcb7f77e4916ba824a73eaee))
 * **wasm:** assert the structured refusal facts, not the reason sentence ([#15419](https://github.com/morluto/rea/issues/15419)) ([8ae69d7](https://github.com/morluto/rea/commit/8ae69d7f2e62c6da8e24aaeb0fa433ee44eedf31))
 * **wasm:** expect the shared Evidence identity refusal in compare_wasm_interfaces ([#15415](https://github.com/morluto/rea/issues/15415)) ([ff3c1d2](https://github.com/morluto/rea/commit/ff3c1d23b4e63f5fac48081bf13a667d0c835da8))
+* **wasm:** share comparison Evidence fixtures ([#15847](https://github.com/morluto/rea/issues/15847)) ([0e23515](https://github.com/morluto/rea/commit/0e2351593619653de1c4da7f8a296aa6b2a485a0))
 * **xml:** share element-depth refusal assertions ([#15759](https://github.com/morluto/rea/issues/15759)) ([f31076d](https://github.com/morluto/rea/commit/f31076d3ca11ab3a22bea43667f3c34451027d5e))
 * **zip:** share member name rewrite fixture ([#15552](https://github.com/morluto/rea/issues/15552)) ([787fa92](https://github.com/morluto/rea/commit/787fa92757804e31df6cb02ec8330a4817633f11))
 
