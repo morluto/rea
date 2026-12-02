@@ -12,7 +12,12 @@ import { correlateStaticAndRuntime } from "../../domain/staticRuntimeCorrelation
 import { verifyReconstruction } from "../../domain/reconstructionVerification.js";
 import { reconstructionVerificationInputSchema } from "../../domain/reconstructionVerificationSchemas.js";
 import { analysisInputErrorFromIssues } from "../../domain/inputIssueProjection.js";
-import { createEvidence, type Evidence } from "../../domain/evidence.js";
+import {
+  createEvidence,
+  type Evidence,
+  type EvidenceObservationInput,
+  type EvidenceProvider,
+} from "../../domain/evidence.js";
 import { createAnalysisProfile } from "../../domain/analysisProfile.js";
 import { readImmutableEvidence } from "../../domain/evidenceValidation.js";
 import { AnalysisError } from "../../domain/analysisErrorBase.js";
@@ -36,6 +41,7 @@ export interface InvestigationWorkflowExecution extends EvidenceWorkflowExecutio
 
 type Reader = Pick<EvidenceReader, "evidenceForAnalysis">;
 type UnknownDescription = {
+  readonly unresolved: boolean;
   readonly question: string;
   readonly domain: string;
   readonly requiredAuthority: "shipped-artifact" | "controlled-replay" | null;
@@ -46,13 +52,42 @@ type UnknownDescription = {
   }[];
 };
 
+type InvestigationObservation = Omit<
+  EvidenceObservationInput,
+  "authority" | "limitations" | "evidenceLinks" | "result"
+> & {
+  readonly provider: EvidenceProvider;
+  readonly result: {
+    readonly evidence_links: readonly string[];
+    readonly limitations: readonly string[];
+  };
+};
+
 const finish = (
-  evidence: Evidence,
+  reader: Reader,
   sources: readonly Evidence[],
-  unresolved: boolean,
+  { provider, result, ...observation }: InvestigationObservation,
   description: UnknownDescription,
 ): Result<InvestigationWorkflowExecution, AnalysisError> => {
-  if (!unresolved) return ok({ evidence, sources, unknown: undefined });
+  const closure = resolveInvestigationEvidenceClosure(
+    reader,
+    result.evidence_links,
+    sources,
+  );
+  if (!closure.ok) return closure;
+  const evidence = createEvidence(
+    unknownTarget("derived-from-linked-evidence"),
+    provider,
+    {
+      ...observation,
+      result,
+      authority: "analyst-inference",
+      limitations: result.limitations,
+      evidenceLinks: closure.value,
+    },
+  );
+  if (!description.unresolved)
+    return ok({ evidence, sources, unknown: undefined });
   const unknown = workflowUnknownInput(evidence.evidence_id, {
     question: description.question,
     severity: "high",
@@ -89,16 +124,11 @@ export const buildCallPathEvidence = (
   try {
     const result = buildCallPath(selected.value.input);
     const sources = selected.value.input.functions;
-    const closure = resolveInvestigationEvidenceClosure(
+    return finish(
       reader,
-      result.evidence_links,
       sources,
-    );
-    if (!closure.ok) return closure;
-    const evidence = createEvidence(
-      unknownTarget("derived-from-linked-evidence"),
-      CALL_PATH_PROVIDER,
       {
+        provider: CALL_PATH_PROVIDER,
         predicateType: "rea.call-path",
         operation: "build_call_path",
         analysisProfile: createAnalysisProfile(CALL_PATH_PROVIDER, {
@@ -116,25 +146,23 @@ export const buildCallPathEvidence = (
         },
         result,
         confidence: "derived",
-        authority: "analyst-inference",
-        limitations: result.limitations,
-        evidenceLinks: closure.value,
+      },
+      {
+        unresolved: result.status === "unknown",
+        question:
+          "Can the requested call path be established from complete analysis?",
+        domain: "call-path",
+        requiredAuthority: "shipped-artifact",
+        requiredConfidence: "derived",
+        probes: [
+          {
+            operation: "analyze_function",
+            rationale:
+              "Inspect reachable code and compare independent provider observations where call discovery is uncertain.",
+          },
+        ],
       },
     );
-    return finish(evidence, sources, result.status === "unknown", {
-      question:
-        "Can the requested call path be established from complete analysis?",
-      domain: "call-path",
-      requiredAuthority: "shipped-artifact",
-      requiredConfidence: "derived",
-      probes: [
-        {
-          operation: "analyze_function",
-          rationale:
-            "Inspect reachable code and compare independent provider observations where call discovery is uncertain.",
-        },
-      ],
-    });
   } catch (cause: unknown) {
     if (cause instanceof AnalysisError) return err(cause);
     throw cause;
@@ -164,32 +192,21 @@ export const findChangedBehaviorEvidence = (
       selected.value.input,
     );
     const sources = selected.value.input.comparisons;
-    const closure = resolveInvestigationEvidenceClosure(
+    return finish(
       reader,
-      result.evidence_links,
       sources,
-    );
-    if (!closure.ok) return closure;
-    const evidence = createEvidence(
-      unknownTarget("derived-from-linked-evidence"),
-      CHANGED_BEHAVIOR_PROVIDER,
       {
+        provider: CHANGED_BEHAVIOR_PROVIDER,
         predicateType: "rea.changed-behavior",
         operation: "find_changed_behavior",
         parameters: { comparison_evidence_ids: [...comparisonEvidenceIds] },
         result,
         confidence: "derived",
-        authority: "analyst-inference",
-        limitations: result.limitations,
-        evidenceLinks: closure.value,
       },
-    );
-    return finish(
-      evidence,
-      sources,
-      result.behavior_status === "unknown" ||
-        result.behavior_status === "truncated",
       {
+        unresolved:
+          result.behavior_status === "unknown" ||
+          result.behavior_status === "truncated",
         question:
           "Did both versions behave the same under a complete controlled replay?",
         domain: "changed-behavior",
@@ -240,31 +257,20 @@ export const correlateStaticAndRuntimeEvidence = (
       sourceEvidence: (id) =>
         supplied.get(id) ?? reader.evidenceForAnalysis(id),
     });
-    const closure = resolveInvestigationEvidenceClosure(
+    return finish(
       reader,
-      result.evidence_links,
       sources,
-    );
-    if (!closure.ok) return closure;
-    const evidence = createEvidence(
-      unknownTarget("derived-from-linked-evidence"),
-      STATIC_RUNTIME_PROVIDER,
       {
+        provider: STATIC_RUNTIME_PROVIDER,
         predicateType: "rea.static-runtime-correlation",
         operation: "correlate_static_and_runtime",
         parameters: { mapping_count: selected.value.input.mappings.length },
         result,
         confidence: "inferred",
-        authority: "analyst-inference",
-        limitations: result.limitations,
-        evidenceLinks: closure.value,
       },
-    );
-    return finish(
-      evidence,
-      sources,
-      result.status === "unknown" || result.status === "truncated",
       {
+        unresolved:
+          result.status === "unknown" || result.status === "truncated",
         question: "Does runtime behavior match the available static analysis?",
         domain: "static-runtime-correlation",
         requiredAuthority: null,
@@ -311,15 +317,11 @@ export const verifyReconstructionEvidence = (
       parsed.data.specification,
       reader.immutableEvidenceBundle(),
     );
-    const closure = resolveInvestigationEvidenceClosure(
+    return finish(
       reader,
-      result.evidence_links,
-    );
-    if (!closure.ok) return closure;
-    const evidence = createEvidence(
-      unknownTarget("derived-from-linked-evidence"),
-      RECONSTRUCTION_PROVIDER,
+      [],
       {
+        provider: RECONSTRUCTION_PROVIDER,
         predicateType: "rea.reconstruction-verification",
         operation: "verify_reconstruction",
         analysisProfile: createAnalysisProfile(RECONSTRUCTION_PROVIDER, {
@@ -333,21 +335,19 @@ export const verifyReconstructionEvidence = (
         },
         result,
         confidence: "derived",
-        authority: "analyst-inference",
-        limitations: result.limitations,
-        evidenceLinks: closure.value,
+      },
+      {
+        unresolved: result.status === "unknown",
+        question: "Does the reconstruction satisfy every declared claim?",
+        domain: "reconstruction-verification",
+        requiredAuthority: null,
+        requiredConfidence: "derived",
+        probes: result.recommended_probes.map(({ operation, rationale }) => ({
+          operation,
+          rationale,
+        })),
       },
     );
-    return finish(evidence, [], result.status === "unknown", {
-      question: "Does the reconstruction satisfy every declared claim?",
-      domain: "reconstruction-verification",
-      requiredAuthority: null,
-      requiredConfidence: "derived",
-      probes: result.recommended_probes.map(({ operation, rationale }) => ({
-        operation,
-        rationale,
-      })),
-    });
   } catch (cause: unknown) {
     if (cause instanceof AnalysisError) return err(cause);
     throw cause;
