@@ -386,7 +386,10 @@ const packageFileInstall = (
         `${file.name} is built for ${file.architecture === "all" ? `all architectures, and the capture host's is ${hostArchitecture}` : file.architecture}, which an agentenv computer does not run (amd64, arm64).`,
       ),
     );
-  const { names, unread } = dependencyPackages(file);
+  const { names, unread } = dependencyPackages(
+    file,
+    installed.library_packages,
+  );
   return ok({
     ...named,
     release: null,

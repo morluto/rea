@@ -99,4 +99,23 @@ describe("dependencyPackages", () => {
       }),
     ).toEqual({ names: [], unread: ["${shlibs:Depends}", "x"] });
   });
+
+  it("resolves t64 virtual dependencies and matching alternatives from installed libraries", () => {
+    expect(
+      dependencyPackages(
+        {
+          depends: [
+            "libasound2 (>= 1.0.17)",
+            "libgl1 | libgl1-mesa-glx",
+            "libc6 (>= 2.34)",
+          ],
+          pre_depends: [],
+        },
+        ["libasound2t64", "libgl1-mesa-glx"],
+      ),
+    ).toEqual({
+      names: ["libasound2t64", "libgl1-mesa-glx", "libc6"],
+      unread: [],
+    });
+  });
 });

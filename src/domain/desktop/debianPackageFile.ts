@@ -64,24 +64,56 @@ export const packageFileMismatch = (
   return `holds ${fields.package} ${fields.version} (${fields.architecture}), not the installed ${name ?? "package"} ${installed.version ?? "of unknown version"} (${installed.architecture ?? "unknown architecture"})`;
 };
 
+const alternativeName = (alternative: string): string =>
+  alternative.trim().split(/[\s(:[<]/u)[0] ?? "";
+
+const resolveAlternative = (
+  alternatives: readonly string[],
+  librarySet: ReadonlySet<string>,
+): string => {
+  const [first = ""] = alternatives;
+  const directMatch = alternatives.find((alt) => librarySet.has(alt));
+  if (directMatch !== undefined) return directMatch;
+  const t64Match = alternatives
+    .map((alt) => `${alt}t64`)
+    .find((t64) => librarySet.has(t64));
+  return t64Match ?? first;
+};
+
 /**
- * The packages apt installs before a package file: the first alternative of
- * each Depends and Pre-Depends entry, without its architecture qualifier
- * (`:any`) or version constraint, once each. An entry whose first alternative
- * names no package is returned apart.
+ * The packages apt installs before a package file: each Depends and
+ * Pre-Depends entry resolved to an installable package without its
+ * architecture qualifier (`:any`) or version constraint, once each. When
+ * `installedLibraries` is provided, an entry resolves to a matching installed
+ * alternative or its Ubuntu 24.04 `t64` transition package (e.g. `libasound2`
+ * -> `libasound2t64`) instead of emitting an unresolvable virtual target. An
+ * entry whose first alternative names no package is returned apart.
  */
 export const dependencyPackages = (
   file: Pick<DesktopPackageFile, "depends" | "pre_depends">,
+  installedLibraries: readonly string[] = [],
 ): {
   readonly names: readonly string[];
   readonly unread: readonly string[];
 } => {
   const names = new Set<string>();
   const unread: string[] = [];
+  const librarySet = new Set(installedLibraries);
   for (const entry of [...file.depends, ...file.pre_depends]) {
-    const [name = ""] = (entry.split("|")[0] ?? "").trim().split(/[\s(:[<]/u);
-    if (DEBIAN_PACKAGE_NAME.test(name)) names.add(name);
-    else unread.push(entry);
+    const rawAlternatives = entry.split("|");
+    const first = alternativeName(rawAlternatives[0] ?? "");
+    if (!DEBIAN_PACKAGE_NAME.test(first)) {
+      unread.push(entry);
+      continue;
+    }
+    const alternatives = rawAlternatives
+      .map(alternativeName)
+      .filter((name) => DEBIAN_PACKAGE_NAME.test(name));
+    names.add(
+      librarySet.size === 0
+        ? first
+        : resolveAlternative(alternatives, librarySet),
+    );
   }
   return { names: [...names], unread };
 };

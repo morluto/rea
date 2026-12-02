@@ -872,6 +872,26 @@ describe("exportInstall from a package file", () => {
       "https://downloads.typora.io/linux ./: gpgv is not installed",
     ]);
   });
+
+  it("resolves virtual t64 dependencies against captured library_packages", () => {
+    const install = exportInstall(
+      varicad({
+        library_packages: ["libasound2t64"],
+        package_file: {
+          ...VARICAD_FILE,
+          depends: ["libasound2 (>= 1.0.17)", "libc6 (>= 2.34)"],
+          pre_depends: [],
+        },
+      }),
+      "varicad",
+      "x64",
+      VARICAD_URL,
+    );
+    expect(install.ok && install.value.packageFile?.dependencies).toEqual([
+      "libasound2t64",
+      "libc6",
+    ]);
+  });
 });
 
 describe("installsFromPackageFile", () => {
