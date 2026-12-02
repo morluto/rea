@@ -475,6 +475,7 @@
 * **switch:** share executable root report projection ([#15867](https://github.com/morluto/rea/issues/15867)) ([4875c24](https://github.com/morluto/rea/commit/4875c24b49a5ad0e597ef12206d72ff5f21f88e8))
 * **switch:** share fixed header admission ([#15672](https://github.com/morluto/rea/issues/15672)) ([f65df94](https://github.com/morluto/rea/commit/f65df94ce8df3722402f895c4a209a3bd7d9cc9d))
 * **tar:** share gzip carrier tail accounting ([#15885](https://github.com/morluto/rea/issues/15885)) ([2601a0f](https://github.com/morluto/rea/commit/2601a0f615ff6cf9b9c14d25d1460065ec513081))
+* **test:** centralize conformance fixture output paths ([#16092](https://github.com/morluto/rea/issues/16092)) ([d45cb80](https://github.com/morluto/rea/commit/d45cb8016a16b1e2d04d0736d0f0885b98af8682))
 * **text:** share unpaired surrogate checks ([#15770](https://github.com/morluto/rea/issues/15770)) ([8f8a853](https://github.com/morluto/rea/commit/8f8a8539fc066a3d7f330ea2658171b455fa303b))
 * **tooling:** share generated artifact check mode ([#16063](https://github.com/morluto/rea/issues/16063)) ([fe64c85](https://github.com/morluto/rea/commit/fe64c8571b38e03c10a00063baed43e75b228a50))
 * **uefi:** share exact name matching across views ([#15714](https://github.com/morluto/rea/issues/15714)) ([edd86ce](https://github.com/morluto/rea/commit/edd86ceefb5db6bde9a6bd3e7f42fca37f0008b9))
