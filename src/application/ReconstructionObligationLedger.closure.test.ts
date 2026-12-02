@@ -3,7 +3,21 @@ import { createEvidenceBundle } from "../domain/evidenceBundle.js";
 import { processCaptureSchema } from "../domain/process/processCapture.js";
 import { FINALIZED_PROCESS_CAPTURE_EXAMPLE } from "../domain/process/processCapture.fixture.js";
 
+import { createEvidence } from "../domain/evidence.js";
+import { unknownTarget } from "../domain/targetIdentity.js";
+import { reconstructionObligationLedgerSchema } from "../domain/reconstructionObligationLedgerSchemas.js";
+import { reconstructionObligationProofSchema } from "../domain/reconstructionObligationProof.js";
 import {
+  reconstructionObligationDependencyGraph,
+  reconstructionObligationLedgerClosureDigest,
+  reconstructionObligationLedgerStatus,
+  reconstructionObligationOwnershipGraph,
+  reconstructionObligationReports,
+  summarizeReconstructionObligations,
+} from "../domain/reconstructionObligationLedgerIntegrity.js";
+import {
+  boundProofEvidence,
+  fixtureControlRequest,
   build,
   deriveCandidates,
   resolveRequest,
@@ -134,6 +148,245 @@ describe("reconstruction obligation ledger", () => {
       ]),
     );
     expect(result.status).toBe("open");
+  });
+});
+
+describe("fixture control content identity (#6367)", () => {
+  const withControlProof = (
+    change: (
+      fixture: ReturnType<
+        typeof reconstructionObligationProofSchema.parse
+      >["bindings"][number]["fixtures"][number],
+    ) => ReturnType<
+      typeof reconstructionObligationProofSchema.parse
+    >["bindings"][number]["fixtures"],
+  ) => {
+    const input = fixtureControlRequest("3".repeat(64), "4".repeat(64));
+    const binding = input.manifest.bindings[0];
+    const verifier = binding?.verifier;
+    const control = verifier?.controls?.[0];
+    if (
+      binding === undefined ||
+      verifier === null ||
+      verifier === undefined ||
+      control === undefined
+    )
+      throw new Error("Expected a control");
+    const evidence = input.evidence_bundle.records.find(
+      ({ evidence_id: id }) => id === control.result_evidence_id,
+    );
+    if (evidence === undefined) throw new Error("Expected control Evidence");
+    const parsed = reconstructionObligationProofSchema.parse(
+      evidence.normalized_result,
+    );
+    const proofBinding = parsed.bindings[0];
+    const fixture = proofBinding?.fixtures[0];
+    if (proofBinding === undefined || fixture === undefined)
+      throw new Error("Expected a control fixture proof");
+    const replacement = boundProofEvidence("altered-control", {
+      bindings: [{ ...proofBinding, fixtures: change(fixture) }],
+    });
+    return request(
+      [
+        ...input.evidence_bundle.records.filter(
+          ({ evidence_id: id }) => id !== evidence.evidence_id,
+        ),
+        replacement,
+      ],
+      {
+        manifest: {
+          ...input.manifest,
+          bindings: [
+            {
+              ...binding,
+              verifier: {
+                ...verifier,
+                controls: [
+                  { ...control, result_evidence_id: replacement.evidence_id },
+                ],
+              },
+            },
+          ],
+        },
+      },
+    );
+  };
+
+  it("keeps a renamed control open when its contents match a positive fixture", () => {
+    const copiedContentsSha256 = "3".repeat(64);
+    const ledger = build(
+      fixtureControlRequest(copiedContentsSha256, copiedContentsSha256),
+    );
+    expect(ledger.status).toBe("open");
+    expect(ledger.obligations[0]?.verifier_control_status).toBe(
+      "inapplicable-control-proof",
+    );
+    expect(
+      ledger.obligations[0]?.diagnostics.map(({ code }) => code),
+    ).toContain("inapplicable-verifier-control-proof");
+  });
+
+  it("accepts a distinct fixture when the same owner and revision prove its rejection", () => {
+    const ledger = build(fixtureControlRequest("3".repeat(64), "4".repeat(64)));
+    expect(ledger.status).toBe("ready");
+    expect(ledger.obligations[0]?.verifier_control_status).toBe("challenged");
+  });
+
+  it("rejects a control matching a separately bound positive fixture proof", () => {
+    const input = fixtureControlRequest("3".repeat(64), "4".repeat(64));
+    const binding = input.manifest.bindings[0];
+    const verifier = binding?.verifier;
+    if (binding === undefined || verifier === null || verifier === undefined)
+      throw new Error("Expected a verifier binding");
+    const positiveEvidence = input.evidence_bundle.records.find(
+      ({ evidence_id: id }) => id === verifier.result_evidence_id,
+    );
+    if (positiveEvidence === undefined)
+      throw new Error("Expected positive verifier Evidence");
+    const positiveProof = reconstructionObligationProofSchema.parse(
+      positiveEvidence.normalized_result,
+    );
+    const fixtureEvidence = boundProofEvidence("separate-positive-content", {
+      bindings: positiveProof.bindings.map((proofBinding) => ({
+        ...proofBinding,
+        fixtures: proofBinding.fixtures.map((fixture) =>
+          fixture.case_kind === "positive"
+            ? { ...fixture, fixture_sha256: "4".repeat(64) }
+            : fixture,
+        ),
+      })),
+    });
+    const ledger = build(
+      request([...input.evidence_bundle.records, fixtureEvidence], {
+        manifest: {
+          ...input.manifest,
+          bindings: [
+            {
+              ...binding,
+              fixtures: binding.fixtures.map((fixture) =>
+                fixture.case_kind === "positive"
+                  ? { ...fixture, evidence_ids: [fixtureEvidence.evidence_id] }
+                  : fixture,
+              ),
+            },
+          ],
+        },
+      }),
+    );
+    expect(ledger.status).toBe("open");
+  });
+
+  it("keeps missing control Evidence classified as missing", () => {
+    const input = fixtureControlRequest("3".repeat(64), "4".repeat(64));
+    const controlId =
+      input.manifest.bindings[0]?.verifier?.controls?.[0]?.result_evidence_id;
+    if (controlId === undefined) throw new Error("Expected a control");
+    const ledger = build(
+      request(
+        input.evidence_bundle.records.filter(
+          ({ evidence_id: id }) => id !== controlId,
+        ),
+        { manifest: input.manifest },
+      ),
+    );
+    expect(ledger.obligations[0]?.verifier_control_status).toBe(
+      "missing-control-result",
+    );
+  });
+
+  it("requires content fingerprints for the positive fixtures", () => {
+    const ledger = build(fixtureControlRequest(null, "4".repeat(64)));
+    expect(ledger.status).toBe("open");
+    expect(ledger.obligations[0]?.verifier_control_status).toBe(
+      "inapplicable-control-proof",
+    );
+  });
+
+  it("rejects conflicting outcomes for the same control fixture", () => {
+    const ledger = build(
+      withControlProof((fixture) => [fixture, { ...fixture, passed: false }]),
+    );
+    expect(ledger.status).toBe("open");
+    expect(ledger.obligations[0]?.verifier_control_status).toBe(
+      "inapplicable-control-proof",
+    );
+  });
+
+  it("rejects a control proof that labels its fixture positive", () => {
+    const ledger = build(
+      withControlProof((fixture) => [{ ...fixture, case_kind: "positive" }]),
+    );
+    expect(ledger.status).toBe("open");
+    expect(ledger.obligations[0]?.verifier_control_status).toBe(
+      "inapplicable-control-proof",
+    );
+  });
+});
+
+describe("historical obligation identity (#6367)", () => {
+  it("rejects duplicate obligation IDs before a later entry can shadow proof", () => {
+    const ledger = build(readyProcessLedgerRequest());
+    const obligation = ledger.obligations[0];
+    if (obligation === undefined) throw new Error("Expected an obligation");
+    const parsed = reconstructionObligationLedgerSchema.safeParse({
+      ...ledger,
+      obligations: [obligation, obligation],
+    });
+    expect(parsed.success).toBe(false);
+    if (parsed.success) throw new Error("Expected a rejected ledger");
+    expect(parsed.error.issues.map(({ message }) => message)).toContain(
+      "Obligation IDs must be unique",
+    );
+  });
+
+  it("rejects a ready claim whose required obligation depends on an open optional obligation", () => {
+    const base = build(readyProcessLedgerRequest());
+    const original = base.obligations[0];
+    if (original === undefined || original.binding === null)
+      throw new Error("Expected a bound obligation");
+    const optional = {
+      ...original,
+      obligation_id: "obl.optional.dependency",
+      required: false,
+      status: "implemented" as const,
+      diagnostics: [
+        {
+          code: "missing-verifier-control" as const,
+          detail: "The optional dependency has no valid control.",
+        },
+      ],
+      binding: {
+        ...original.binding,
+        obligation_id: "obl.optional.dependency",
+      },
+    };
+    const obligations = [
+      {
+        ...original,
+        dependency_obligation_ids: [optional.obligation_id],
+      },
+      optional,
+    ];
+    const facts = {
+      ...base,
+      status: reconstructionObligationLedgerStatus(obligations, []),
+      summary: summarizeReconstructionObligations(obligations),
+      reports: reconstructionObligationReports(obligations),
+      ownership_graph: reconstructionObligationOwnershipGraph(obligations),
+      dependency_graph: reconstructionObligationDependencyGraph(obligations),
+      obligations,
+    };
+    const historical = {
+      ...facts,
+      closure_digest: reconstructionObligationLedgerClosureDigest(facts),
+    };
+    expect(historical.status).toBe("ready");
+    const parsed = reconstructionObligationLedgerSchema.safeParse(historical);
+    expect(parsed.success).toBe(false);
+    if (parsed.success) throw new Error("Expected a rejected ledger");
+    expect(parsed.error.issues.map(({ message }) => message)).toContain(
+      "Verified obligation depends on an unverified obligation",
+    );
   });
 });
 
@@ -512,5 +765,667 @@ describe("reconstruction obligation manifest reference controls", () => {
       }),
     );
     expect(validSurplus.evidence_links).toContain(surplusEvidence.evidence_id);
+  });
+});
+
+const buildSharedVerifierControlBinding = (options: {
+  readonly obligationId: string;
+  readonly modulePath: string;
+  readonly symbol: string;
+  readonly originalEvidenceId: string;
+  readonly candidateProofEvidenceId: string;
+  readonly controlProofEvidenceId: string;
+  readonly enumeratedIds: readonly string[];
+  readonly controlId: string;
+  readonly candidateId: string;
+  readonly candidateSha256: string;
+  readonly defect: string;
+  readonly status: "pass" | "fail";
+}) => ({
+  obligation_id: options.obligationId,
+  owner: {
+    module_path: options.modulePath,
+    symbol: options.symbol,
+    owner_sha256: "a".repeat(64),
+  },
+  parser_type: null,
+  original_cases: [
+    {
+      kind: "positive" as const,
+      evidence_id: options.originalEvidenceId,
+      location: "/normalized_result",
+    },
+  ],
+  fixtures: [
+    {
+      fixture_id: `fixture.${options.obligationId}`,
+      case_kind: "positive" as const,
+      authority: "unit" as const,
+      evidence_ids: [options.candidateProofEvidenceId],
+    },
+  ],
+  verifier: {
+    verifier_id: "verifier.shared",
+    claim_id: `claim.${options.obligationId}`,
+    command: "npm test -- shared-verifier",
+    authority: "unit" as const,
+    status: "pass" as const,
+    result_evidence_id: options.candidateProofEvidenceId,
+    enumerated_obligation_ids: [...options.enumeratedIds],
+    nondeterminism: {
+      mode: "total-order" as const,
+      specification: "Deterministic unit assertion.",
+    },
+    controls: [
+      {
+        control_id: options.controlId,
+        candidate_id: options.candidateId,
+        candidate_sha256: options.candidateSha256,
+        defect: options.defect,
+        status: options.status,
+        result_evidence_id: options.controlProofEvidenceId,
+      },
+    ],
+  },
+});
+
+describe("reconstruction verifier negative controls (#4396)", () => {
+  it("closes an obligation when its verifier passes on the candidate and fails on a negative control", () => {
+    const ledgerRequest = readyProcessLedgerRequest();
+    const result = build(ledgerRequest);
+
+    expect(result.status).toBe("ready");
+    expect(result.obligations[0]).toMatchObject({
+      status: "verified",
+      verifier_control_status: "challenged",
+      diagnostics: [],
+    });
+  });
+
+  it("withholds closure and flags missing-verifier-control when negative controls are omitted or empty", () => {
+    const ledgerRequest = readyProcessLedgerRequest();
+    const binding = ledgerRequest.manifest.bindings[0]!;
+    const verifier = binding.verifier!;
+    const { controls: _omitted, ...verifierWithoutControls } = verifier;
+
+    for (const candidateVerifier of [
+      verifierWithoutControls,
+      { ...verifier, controls: [] },
+    ]) {
+      const open = build({
+        ...ledgerRequest,
+        manifest: {
+          ...ledgerRequest.manifest,
+          bindings: [{ ...binding, verifier: candidateVerifier }],
+        },
+      });
+      expect(open.status).toBe("open");
+      expect(open.obligations[0]).toMatchObject({
+        status: "implemented",
+        verifier_control_status: "unchallenged",
+        diagnostics: [
+          {
+            code: "missing-verifier-control",
+            detail:
+              "Verifier binding does not include a failing negative control.",
+          },
+        ],
+      });
+    }
+  });
+});
+
+describe("reconstruction verifier vacuous and invalid control handling (#4396)", () => {
+  it("reports a vacuous verifier and refuses closure when a negative control passes on a defective candidate", () => {
+    const original = createEvidence(
+      unknownTarget("not-observed"),
+      { id: "fixture", name: "Fixture", version: "1" },
+      {
+        operation: "observe",
+        parameters: { label: "two-obligation-control" },
+        result: { present: true },
+        confidence: "observed",
+        authority: "shipped-artifact",
+      },
+    );
+    const vacuousObligation = reviewedObligation(
+      "obl.control.vacuous",
+      original.evidence_id,
+    );
+    const challengedObligation = reviewedObligation(
+      "obl.control.challenged",
+      original.evidence_id,
+    );
+    const enumeratedIds = [
+      vacuousObligation.obligation_id,
+      challengedObligation.obligation_id,
+    ];
+    const candidateProof = boundProofEvidence("unit", {
+      bindings: [vacuousObligation, challengedObligation].map((obligation) => ({
+        obligation_id: obligation.obligation_id,
+        obligation_version: obligation.obligation_version,
+        owner_sha256: "a".repeat(64),
+        fixtures: [
+          {
+            fixture_id: `fixture.${obligation.obligation_id}`,
+            case_kind: "positive",
+            passed: true,
+          },
+        ],
+        verifiers: [
+          {
+            verifier_id: "verifier.shared",
+            claim_id: `claim.${obligation.obligation_id}`,
+            passed: true,
+          },
+        ],
+      })),
+    });
+    const controlProof = boundProofEvidence("unit", {
+      bindings: [
+        {
+          obligation_id: vacuousObligation.obligation_id,
+          obligation_version: vacuousObligation.obligation_version,
+          owner_sha256: "b".repeat(64),
+          fixtures: [],
+          verifiers: [
+            {
+              verifier_id: "verifier.shared",
+              claim_id: `claim.${vacuousObligation.obligation_id}`,
+              passed: true,
+            },
+          ],
+        },
+        {
+          obligation_id: challengedObligation.obligation_id,
+          obligation_version: challengedObligation.obligation_version,
+          owner_sha256: "c".repeat(64),
+          fixtures: [],
+          verifiers: [
+            {
+              verifier_id: "verifier.shared",
+              claim_id: `claim.${challengedObligation.obligation_id}`,
+              passed: false,
+            },
+          ],
+        },
+      ],
+    });
+
+    const result = build(
+      request([original, candidateProof, controlProof], {
+        reviewed_obligations: [vacuousObligation, challengedObligation],
+        manifest: {
+          bindings: [
+            buildSharedVerifierControlBinding({
+              obligationId: vacuousObligation.obligation_id,
+              modulePath: "src/vacuousOwner.ts",
+              symbol: "verifyVacuous",
+              originalEvidenceId: original.evidence_id,
+              candidateProofEvidenceId: candidateProof.evidence_id,
+              controlProofEvidenceId: controlProof.evidence_id,
+              enumeratedIds,
+              controlId: "control.vacuous.pass",
+              candidateId: "candidate.vacuous.defective",
+              candidateSha256: "b".repeat(64),
+              defect: "Drops required payload field without error.",
+              status: "pass",
+            }),
+            buildSharedVerifierControlBinding({
+              obligationId: challengedObligation.obligation_id,
+              modulePath: "src/challengedOwner.ts",
+              symbol: "verifyChallenged",
+              originalEvidenceId: original.evidence_id,
+              candidateProofEvidenceId: candidateProof.evidence_id,
+              controlProofEvidenceId: controlProof.evidence_id,
+              enumeratedIds,
+              controlId: "control.challenged.fail",
+              candidateId: "candidate.challenged.defective",
+              candidateSha256: "c".repeat(64),
+              defect: "Corrupts frame checksum.",
+              status: "fail",
+            }),
+          ],
+          contradictions: [],
+        },
+      }),
+    );
+
+    expect(result.status).toBe("failed");
+    expect(result.summary.required_open).toBe(1);
+    expect(
+      result.obligations.find(
+        ({ obligation_id: id }) => id === vacuousObligation.obligation_id,
+      ),
+    ).toMatchObject({
+      status: "implemented",
+      verifier_control_status: "vacuous",
+      diagnostics: [
+        {
+          code: "vacuous-verifier",
+          detail: expect.stringContaining("control.vacuous.pass"),
+        },
+      ],
+    });
+    expect(
+      result.obligations.find(
+        ({ obligation_id: id }) => id === challengedObligation.obligation_id,
+      ),
+    ).toMatchObject({
+      status: "verified",
+      verifier_control_status: "challenged",
+      diagnostics: [],
+    });
+  });
+});
+
+describe("reconstruction verifier invalid control evidence (#4396)", () => {
+  it("rejects negative controls with missing Evidence, unavailable status, or passing proof records", () => {
+    const ledgerRequest = readyProcessLedgerRequest();
+    const binding = ledgerRequest.manifest.bindings[0]!;
+    const verifier = binding.verifier!;
+    const control = verifier.controls![0]!;
+    const absent = `ev_${"d".repeat(64)}`;
+
+    const missingResult = build({
+      ...ledgerRequest,
+      manifest: {
+        ...ledgerRequest.manifest,
+        bindings: [
+          {
+            ...binding,
+            verifier: {
+              ...verifier,
+              controls: [{ ...control, result_evidence_id: absent }],
+            },
+          },
+        ],
+      },
+    });
+    expect(missingResult.status).toBe("unknown");
+    expect(missingResult.limitations.join("\n")).toContain(
+      "absent from the input bundle",
+    );
+    expect(missingResult.obligations[0]).toMatchObject({
+      status: "implemented",
+      verifier_control_status: "missing-control-result",
+      diagnostics: [
+        {
+          code: "missing-verifier-control-result",
+          detail: expect.stringContaining(control.control_id),
+        },
+      ],
+    });
+    expect(missingResult.evidence_links).toContain(absent);
+
+    const unavailableControl = build({
+      ...ledgerRequest,
+      manifest: {
+        ...ledgerRequest.manifest,
+        bindings: [
+          {
+            ...binding,
+            verifier: {
+              ...verifier,
+              controls: [{ ...control, status: "unknown" }],
+            },
+          },
+        ],
+      },
+    });
+    expect(unavailableControl.status).toBe("open");
+    expect(unavailableControl.obligations[0]).toMatchObject({
+      status: "implemented",
+      verifier_control_status: "control-unavailable",
+      diagnostics: [
+        {
+          code: "verifier-control-unavailable",
+          detail: expect.stringContaining("status is unknown"),
+        },
+      ],
+    });
+
+    const passingControlProof = boundProofEvidence("packaged", {
+      bindings: [
+        {
+          obligation_id: binding.obligation_id,
+          obligation_version: 1,
+          owner_sha256: "3".repeat(64),
+          fixtures: [],
+          verifiers: [
+            {
+              verifier_id: verifier.verifier_id,
+              claim_id: verifier.claim_id,
+              passed: true,
+            },
+          ],
+        },
+      ],
+    });
+    const vacuousByProof = build(
+      request([...ledgerRequest.evidence_bundle.records, passingControlProof], {
+        manifest: {
+          ...ledgerRequest.manifest,
+          bindings: [
+            {
+              ...binding,
+              verifier: {
+                ...verifier,
+                controls: [
+                  {
+                    ...control,
+                    status: "fail",
+                    result_evidence_id: passingControlProof.evidence_id,
+                  },
+                ],
+              },
+            },
+          ],
+        },
+      }),
+    );
+    expect(vacuousByProof.status).toBe("failed");
+    expect(vacuousByProof.obligations[0]).toMatchObject({
+      status: "implemented",
+      verifier_control_status: "vacuous",
+      diagnostics: [
+        {
+          code: "vacuous-verifier",
+          detail: expect.stringContaining("proof reported passed: true"),
+        },
+      ],
+    });
+  });
+});
+
+describe("reconstruction verifier negative control edge cases (#4396)", () => {
+  it("records vacuous-verifier before skipping missing control Evidence", () => {
+    const ledgerRequest = readyProcessLedgerRequest();
+    const binding = ledgerRequest.manifest.bindings[0]!;
+    const verifier = binding.verifier!;
+    const control = verifier.controls![0]!;
+    const absent = `ev_${"d".repeat(64)}`;
+
+    const vacuousMissingEvidence = build({
+      ...ledgerRequest,
+      manifest: {
+        ...ledgerRequest.manifest,
+        bindings: [
+          {
+            ...binding,
+            verifier: {
+              ...verifier,
+              controls: [
+                {
+                  ...control,
+                  status: "pass",
+                  result_evidence_id: absent,
+                },
+              ],
+            },
+          },
+        ],
+      },
+    });
+    expect(vacuousMissingEvidence.status).toBe("failed");
+    expect(vacuousMissingEvidence.obligations[0]).toMatchObject({
+      status: "implemented",
+      verifier_control_status: "vacuous",
+      diagnostics: expect.arrayContaining([
+        {
+          code: "vacuous-verifier",
+          detail: expect.stringContaining(control.control_id),
+        },
+        {
+          code: "missing-verifier-control-result",
+          detail: expect.stringContaining(control.control_id),
+        },
+      ]),
+    });
+  });
+});
+
+describe("reconstruction verifier negative control identity and authority (#4396)", () => {
+  it("requires candidate_sha256 for candidate_id controls and keeps weak-authority controls out of challenged status", () => {
+    const ledgerRequest = readyProcessLedgerRequest();
+    const binding = ledgerRequest.manifest.bindings[0]!;
+    const verifier = binding.verifier!;
+    const control = verifier.controls![0]!;
+    const { candidate_sha256: _omittedDigest, ...controlWithoutDigest } =
+      control;
+    const ownerDigestNegativeProof = boundProofEvidence("packaged", {
+      bindings: [
+        {
+          obligation_id: binding.obligation_id,
+          obligation_version: 1,
+          owner_sha256: binding.owner.owner_sha256,
+          fixtures: [],
+          verifiers: [
+            {
+              verifier_id: verifier.verifier_id,
+              claim_id: verifier.claim_id,
+              passed: false,
+            },
+          ],
+        },
+      ],
+    });
+    const candidateWithoutDigest = build(
+      request(
+        [...ledgerRequest.evidence_bundle.records, ownerDigestNegativeProof],
+        {
+          manifest: {
+            ...ledgerRequest.manifest,
+            bindings: [
+              {
+                ...binding,
+                verifier: {
+                  ...verifier,
+                  controls: [
+                    {
+                      ...controlWithoutDigest,
+                      result_evidence_id: ownerDigestNegativeProof.evidence_id,
+                    },
+                  ],
+                },
+              },
+            ],
+          },
+        },
+      ),
+    );
+    expect(candidateWithoutDigest.status).toBe("open");
+    expect(candidateWithoutDigest.obligations[0]).toMatchObject({
+      status: "implemented",
+      verifier_control_status: "inapplicable-control-proof",
+      diagnostics: [
+        {
+          code: "inapplicable-verifier-control-proof",
+          detail: expect.stringContaining("distinct candidate_sha256"),
+        },
+      ],
+    });
+
+    const weakAuthorityControlProof = boundProofEvidence(
+      "packaged-weak-control",
+      {
+        bindings: [
+          {
+            obligation_id: binding.obligation_id,
+            obligation_version: 1,
+            owner_sha256: control.candidate_sha256!,
+            fixtures: [],
+            verifiers: [
+              {
+                verifier_id: verifier.verifier_id,
+                claim_id: verifier.claim_id,
+                passed: false,
+              },
+            ],
+          },
+        ],
+      },
+      "shipped-artifact",
+    );
+    const weakAuthorityControl = build(
+      request(
+        [...ledgerRequest.evidence_bundle.records, weakAuthorityControlProof],
+        {
+          manifest: {
+            ...ledgerRequest.manifest,
+            bindings: [
+              {
+                ...binding,
+                verifier: {
+                  ...verifier,
+                  controls: [
+                    {
+                      ...control,
+                      result_evidence_id: weakAuthorityControlProof.evidence_id,
+                    },
+                  ],
+                },
+              },
+            ],
+          },
+        },
+      ),
+    );
+    expect(weakAuthorityControl.status).toBe("open");
+    expect(weakAuthorityControl.obligations[0]).toMatchObject({
+      status: "implemented",
+      verifier_control_status: "inapplicable-control-proof",
+      diagnostics: [
+        {
+          code: "weak-verifier-authority",
+          detail: expect.stringContaining("insufficient-authority"),
+        },
+      ],
+    });
+  });
+});
+
+describe("reconstruction verifier negative control subject identity (#4396)", () => {
+  it("refuses a negative control that reuses the positive owner digest or a positive fixture id", () => {
+    const ledgerRequest = readyProcessLedgerRequest();
+    const binding = ledgerRequest.manifest.bindings[0]!;
+    const verifier = binding.verifier!;
+    const control = verifier.controls![0]!;
+    const positiveFixtureId = binding.fixtures.find(
+      (fixture) => fixture.case_kind === "positive",
+    )?.fixture_id;
+    if (positiveFixtureId === undefined)
+      throw new Error("Expected a positive fixture");
+
+    const sameOwnerFailure = boundProofEvidence("same-owner-control", {
+      bindings: [
+        {
+          obligation_id: binding.obligation_id,
+          obligation_version: 1,
+          owner_sha256: binding.owner.owner_sha256,
+          fixtures: [],
+          verifiers: [
+            {
+              verifier_id: verifier.verifier_id,
+              claim_id: verifier.claim_id,
+              passed: false,
+            },
+          ],
+        },
+      ],
+    });
+    const reusedOwner = build(
+      request([...ledgerRequest.evidence_bundle.records, sameOwnerFailure], {
+        manifest: {
+          ...ledgerRequest.manifest,
+          bindings: [
+            {
+              ...binding,
+              verifier: {
+                ...verifier,
+                controls: [
+                  {
+                    control_id: control.control_id,
+                    defect: control.defect,
+                    status: "fail" as const,
+                    result_evidence_id: sameOwnerFailure.evidence_id,
+                  },
+                ],
+              },
+            },
+          ],
+        },
+      }),
+    );
+    expect(reusedOwner.status).toBe("open");
+    expect(reusedOwner.obligations[0]).toMatchObject({
+      status: "implemented",
+      verifier_control_status: "inapplicable-control-proof",
+      diagnostics: [
+        {
+          code: "inapplicable-verifier-control-proof",
+          detail: expect.stringContaining("distinct candidate_sha256"),
+        },
+      ],
+    });
+
+    const explicitOwnerReuse = build(
+      request([...ledgerRequest.evidence_bundle.records, sameOwnerFailure], {
+        manifest: {
+          ...ledgerRequest.manifest,
+          bindings: [
+            {
+              ...binding,
+              verifier: {
+                ...verifier,
+                controls: [
+                  {
+                    ...control,
+                    candidate_sha256: binding.owner.owner_sha256,
+                    result_evidence_id: sameOwnerFailure.evidence_id,
+                  },
+                ],
+              },
+            },
+          ],
+        },
+      }),
+    );
+    expect(explicitOwnerReuse.status).toBe("open");
+    expect(explicitOwnerReuse.obligations[0]).toMatchObject({
+      verifier_control_status: "inapplicable-control-proof",
+      diagnostics: [
+        {
+          code: "inapplicable-verifier-control-proof",
+          detail: expect.stringContaining("positive owner digest"),
+        },
+      ],
+    });
+
+    const reusedFixture = build({
+      ...ledgerRequest,
+      manifest: {
+        ...ledgerRequest.manifest,
+        bindings: [
+          {
+            ...binding,
+            verifier: {
+              ...verifier,
+              controls: [{ ...control, candidate_id: positiveFixtureId }],
+            },
+          },
+        ],
+      },
+    });
+    expect(reusedFixture.status).toBe("open");
+    expect(reusedFixture.obligations[0]).toMatchObject({
+      verifier_control_status: "inapplicable-control-proof",
+      diagnostics: [
+        {
+          code: "inapplicable-verifier-control-proof",
+          detail: expect.stringContaining(positiveFixtureId),
+        },
+      ],
+    });
   });
 });

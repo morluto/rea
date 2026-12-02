@@ -13,6 +13,7 @@ import {
 } from "./reconstructionReadinessSchemas.js";
 
 const HASH = "a".repeat(64);
+const CONTROL_SHA = "b".repeat(64);
 const sourceEvidence = (variant: string) =>
   createEvidence(
     unknownTarget("not-observed"),
@@ -32,6 +33,38 @@ const sourceEvidence = (variant: string) =>
   );
 const SOURCE = sourceEvidence("authority");
 const CONTRADICTING_SOURCE = sourceEvidence("contradiction");
+const CONTROL_PROOF = createEvidence(
+  unknownTarget("derived-from-linked-evidence"),
+  {
+    id: "rea-readiness-control",
+    name: "Readiness control proof",
+    version: "1",
+  },
+  {
+    predicateType: "rea.reconstruction-proof",
+    operation: "verify_reconstruction_obligations",
+    parameters: {},
+    result: {
+      bindings: [
+        {
+          obligation_id: "obl.readiness",
+          obligation_version: 1,
+          owner_sha256: CONTROL_SHA,
+          fixtures: [],
+          verifiers: [
+            {
+              verifier_id: "verifier.readiness",
+              claim_id: "claim.readiness",
+              passed: false,
+            },
+          ],
+        },
+      ],
+    },
+    confidence: "observed",
+    authority: "controlled-replay",
+  },
+);
 const EVIDENCE_ID = SOURCE.evidence_id;
 const CASES = [
   "positive",
@@ -40,6 +73,45 @@ const CASES = [
   "cancellation",
   "teardown",
 ] as const;
+const POSITIVE_PROOF = createEvidence(
+  unknownTarget("derived-from-linked-evidence"),
+  {
+    id: "rea-readiness-positive",
+    name: "Readiness positive proof",
+    version: "1",
+  },
+  {
+    predicateType: "rea.reconstruction-proof",
+    operation: "verify_reconstruction_obligations",
+    parameters: {},
+    result: {
+      bindings: [
+        {
+          obligation_id: "obl.readiness",
+          obligation_version: 1,
+          owner_sha256: HASH,
+          fixtures: CASES.map((caseKind) => ({
+            fixture_id: `fixture.${caseKind}`,
+            case_kind: caseKind,
+            passed: true,
+            ...(caseKind === "positive"
+              ? { fixture_sha256: "c".repeat(64) }
+              : {}),
+          })),
+          verifiers: [
+            {
+              verifier_id: "verifier.readiness",
+              claim_id: "claim.readiness",
+              passed: true,
+            },
+          ],
+        },
+      ],
+    },
+    confidence: "observed",
+    authority: "controlled-replay",
+  },
+);
 const FIXTURES = [
   "native",
   "javascript-cli",
@@ -127,7 +199,7 @@ const READINESS_OBLIGATION_LEDGER = (() => {
             fixture_id: `fixture.${kind}`,
             case_kind: kind,
             authority: "packaged-process",
-            evidence_ids: [EVIDENCE_ID],
+            evidence_ids: [POSITIVE_PROOF.evidence_id],
           })),
           verifier: {
             verifier_id: "verifier.readiness",
@@ -135,19 +207,35 @@ const READINESS_OBLIGATION_LEDGER = (() => {
             command: "npm run verify:readiness",
             authority: "packaged-process",
             status: "pass",
-            result_evidence_id: EVIDENCE_ID,
+            result_evidence_id: POSITIVE_PROOF.evidence_id,
             enumerated_obligation_ids: ["obl.readiness"],
             nondeterminism: {
               mode: "partial-order",
               specification: "Startup precedes teardown.",
             },
+            controls: [
+              {
+                control_id: "control.readiness",
+                candidate_kind: "artifact",
+                candidate_id: "artifact.bad",
+                candidate_sha256: CONTROL_SHA,
+                defect: "The candidate omits the packaged shutdown result.",
+                status: "fail",
+                result_evidence_id: CONTROL_PROOF.evidence_id,
+              },
+            ],
           },
         },
+        verifier_control_status: "challenged",
         status: "verified",
         diagnostics: [],
       },
     ],
-    evidence_links: [EVIDENCE_ID],
+    evidence_links: [
+      EVIDENCE_ID,
+      POSITIVE_PROOF.evidence_id,
+      CONTROL_PROOF.evidence_id,
+    ].sort(),
     limitations: [],
   };
   const ledger = {
@@ -255,7 +343,12 @@ export const RECONSTRUCTION_READINESS_EXAMPLE: ReconstructionReadinessInput = {
       evidence_ids: [EVIDENCE_ID],
     },
   ],
-  evidence_bundle: createEvidenceBundle([SOURCE, CONTRADICTING_SOURCE]),
+  evidence_bundle: createEvidenceBundle([
+    SOURCE,
+    CONTRADICTING_SOURCE,
+    POSITIVE_PROOF,
+    CONTROL_PROOF,
+  ]),
   comparisons: [
     {
       comparison_id: "comparison.concurrent",

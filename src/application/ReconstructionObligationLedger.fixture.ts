@@ -117,6 +117,9 @@ export const packagedProcessManifest = (
     readonly originalCases: ReconstructionObligation["observed_cases"];
     readonly proofEvidenceId: string;
     readonly specification: string;
+    readonly controls?: NonNullable<
+      ReconstructionObligationManifest["bindings"][number]["verifier"]
+    >["controls"];
   },
 ): ReconstructionObligationManifest => ({
   bindings: [
@@ -147,6 +150,9 @@ export const packagedProcessManifest = (
           mode: "partial-order",
           specification: binding.specification,
         },
+        ...(binding.controls === undefined
+          ? {}
+          : { controls: binding.controls }),
       },
     },
   ],
@@ -182,16 +188,136 @@ export const readyProcessLedgerRequest =
         },
       ],
     });
-    return request([capture, proof], {
+    const controlProof = boundProofEvidence("packaged", {
+      bindings: [
+        {
+          obligation_id: obligation.obligation_id,
+          obligation_version: obligation.obligation_version,
+          owner_sha256: "3".repeat(64),
+          fixtures: [],
+          verifiers: [
+            {
+              verifier_id: "verifier.packaged",
+              claim_id: "claim.process",
+              passed: false,
+            },
+          ],
+        },
+      ],
+    });
+    return request([capture, proof, controlProof], {
       manifest: packagedProcessManifest(obligation, {
         ownerSha256: "2".repeat(64),
         originalCases: originalCases(obligation, capture.evidence_id),
         proofEvidenceId: proof.evidence_id,
         specification:
           "Startup precedes teardown; worker completion is unordered.",
+        controls: [
+          {
+            control_id: "control.process.defective-teardown",
+            candidate_id: "candidate.process.defective",
+            candidate_sha256: "3".repeat(64),
+            defect: "Omits child process teardown signal handling.",
+            status: "fail",
+            result_evidence_id: controlProof.evidence_id,
+          },
+        ],
       }),
     });
   };
+
+export const fixtureControlRequest = (
+  positiveSha256: string | null,
+  controlSha256: string,
+): ReturnType<typeof request> => {
+  const baseline = readyProcessLedgerRequest();
+  const binding = baseline.manifest.bindings[0];
+  const verifier = binding?.verifier;
+  if (binding === undefined || verifier === null || verifier === undefined)
+    throw new Error("Expected a verifier binding");
+  const controls = verifier.controls;
+  if (controls === undefined || controls.length !== 1)
+    throw new Error("Expected one baseline negative control");
+  const positiveEvidence = baseline.evidence_bundle.records.find(
+    ({ evidence_id: id }) => id === verifier.result_evidence_id,
+  );
+  if (positiveEvidence === undefined)
+    throw new Error("Expected passing verifier Evidence");
+  const positiveProof = reconstructionObligationProofSchema.parse(
+    positiveEvidence.normalized_result,
+  );
+  const fingerprintedPositive = boundProofEvidence("fingerprinted-positive", {
+    bindings: positiveProof.bindings.map((proofBinding) => ({
+      ...proofBinding,
+      fixtures: proofBinding.fixtures.map((fixture) => ({
+        ...fixture,
+        ...(fixture.case_kind !== "positive" || positiveSha256 === null
+          ? {}
+          : { fixture_sha256: positiveSha256 }),
+      })),
+    })),
+  });
+  const controlProof = boundProofEvidence("fingerprinted-control", {
+    bindings: [
+      {
+        obligation_id: binding.obligation_id,
+        obligation_version: positiveProof.bindings[0]?.obligation_version ?? 1,
+        owner_sha256: binding.owner.owner_sha256,
+        fixtures: [
+          {
+            fixture_id: "renamed.bad.fixture",
+            case_kind: "negative",
+            passed: true,
+            fixture_sha256: controlSha256,
+          },
+        ],
+        verifiers: [
+          {
+            verifier_id: verifier.verifier_id,
+            claim_id: verifier.claim_id,
+            passed: false,
+          },
+        ],
+      },
+    ],
+  });
+  return request(
+    [
+      ...baseline.evidence_bundle.records.filter(
+        ({ evidence_id: id }) =>
+          id !== positiveEvidence.evidence_id &&
+          !controls.some((control) => control.result_evidence_id === id),
+      ),
+      fingerprintedPositive,
+      controlProof,
+    ],
+    {
+      manifest: {
+        ...baseline.manifest,
+        bindings: [
+          {
+            ...binding,
+            fixtures: binding.fixtures.map((fixture) => ({
+              ...fixture,
+              evidence_ids: [fingerprintedPositive.evidence_id],
+            })),
+            verifier: {
+              ...verifier,
+              result_evidence_id: fingerprintedPositive.evidence_id,
+              controls: controls.map((control) => ({
+                ...control,
+                candidate_kind: "fixture" as const,
+                candidate_id: "renamed.bad.fixture",
+                candidate_sha256: controlSha256,
+                result_evidence_id: controlProof.evidence_id,
+              })),
+            },
+          },
+        ],
+      },
+    },
+  );
+};
 
 /** Create a minimal reviewed obligation for ledger closure scenarios. */
 export const reviewedObligation = (
@@ -334,7 +460,24 @@ export const readyReviewedLedgerRequest =
         },
       ],
     });
-    return request([original, proof], {
+    const controlProof = boundProofEvidence("reviewed", {
+      bindings: [
+        {
+          obligation_id: obligation.obligation_id,
+          obligation_version: obligation.obligation_version,
+          owner_sha256: "2".repeat(64),
+          fixtures: [],
+          verifiers: [
+            {
+              verifier_id: "verifier.reviewed",
+              claim_id: "claim.reviewed",
+              passed: false,
+            },
+          ],
+        },
+      ],
+    });
+    return request([original, proof, controlProof], {
       reviewed_obligations: [obligation],
       manifest: {
         bindings: [
@@ -373,6 +516,16 @@ export const readyReviewedLedgerRequest =
                 mode: "total-order",
                 specification: "Single result",
               },
+              controls: [
+                {
+                  control_id: "control.reviewed.defective",
+                  candidate_id: "candidate.reviewed.defective",
+                  candidate_sha256: "2".repeat(64),
+                  defect: "Deliberately returns inverted identity outcome.",
+                  status: "fail",
+                  result_evidence_id: controlProof.evidence_id,
+                },
+              ],
             },
           },
         ],

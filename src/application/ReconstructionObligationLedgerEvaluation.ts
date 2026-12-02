@@ -39,6 +39,17 @@ import { compareUnicodeCodePoints } from "../domain/unicodeCodePointOrder.js";
 
 type Diagnostic = ReconstructionObligation["diagnostics"][number];
 type Binding = NonNullable<ReconstructionObligation["binding"]>;
+type Verifier = NonNullable<Binding["verifier"]>;
+type Control = NonNullable<Verifier["controls"]>[number];
+type ProofCandidate = Pick<
+  ReconstructionObligation,
+  | "obligation_id"
+  | "obligation_version"
+  | "requires_parser_type"
+  | "required_case_kinds"
+  | "required_fixture_authority"
+  | "required_verifier_authority"
+>;
 
 const groupByObligation = <T extends { readonly obligation_id: string }>(
   entries: readonly T[],
@@ -264,15 +275,25 @@ const evaluateObligation = (
     unavailable_authority: candidate.unavailable_authority,
     required_next_evidence: candidate.required_next_evidence,
     binding,
+    ...(binding?.verifier === null || binding === null
+      ? {}
+      : {
+          verifier_control_status: evaluateVerifierControlStatus(
+            candidate,
+            binding,
+            binding.verifier,
+            context,
+          ),
+        }),
     status: obligationStatus(candidate, binding, diagnostics),
     diagnostics: uniqueDiagnostics(diagnostics),
   };
 };
 
 const evaluateBinding = (
-  candidate: ReconstructionObligationCandidate,
+  candidate: ProofCandidate,
   binding: Binding,
-  context: EvaluationContext,
+  context: Pick<EvaluationContext, "evidence" | "proofs">,
   diagnostics: Diagnostic[],
 ): void => {
   if (candidate.requires_parser_type && binding.parser_type === null)
@@ -354,9 +375,9 @@ const evaluateBinding = (
 };
 
 const evaluateVerifier = (
-  candidate: ReconstructionObligationCandidate,
+  candidate: ProofCandidate,
   binding: Binding,
-  context: EvaluationContext,
+  context: Pick<EvaluationContext, "evidence" | "proofs">,
   diagnostics: Diagnostic[],
 ): void => {
   const verifier = binding.verifier;
@@ -423,6 +444,395 @@ const evaluateVerifier = (
       verifier.status === "fail" ? "verifier-failed" : "verifier-unavailable",
       `Latest verifier status is ${verifier.status}.`,
     );
+  evaluateVerifierControls(candidate, binding, verifier, context, diagnostics);
+};
+
+const evaluateVerifierControls = (
+  candidate: Pick<
+    ReconstructionObligation,
+    "obligation_id" | "obligation_version"
+  >,
+  binding: Binding,
+  verifier: NonNullable<Binding["verifier"]>,
+  context: Pick<EvaluationContext, "evidence" | "proofs">,
+  diagnostics: Diagnostic[],
+): void => {
+  if (verifier.controls === undefined || verifier.controls.length === 0) {
+    addDiagnostic(
+      diagnostics,
+      "missing-verifier-control",
+      "Verifier binding does not include a failing negative control.",
+    );
+    return;
+  }
+  for (const control of verifier.controls) {
+    const controlEvidence = context.evidence.get(control.result_evidence_id);
+    const contentIssue =
+      control.candidate_kind === "fixture" && controlEvidence !== undefined
+        ? fixtureControlContentIssue(
+            candidate,
+            binding,
+            verifier,
+            control,
+            context,
+          )
+        : null;
+    if (contentIssue !== null) {
+      addDiagnostic(
+        diagnostics,
+        "inapplicable-verifier-control-proof",
+        `Verifier negative control ${control.control_id}: ${contentIssue}`,
+      );
+      continue;
+    }
+    if (control.status === "pass") {
+      addDiagnostic(
+        diagnostics,
+        "vacuous-verifier",
+        `Verifier negative control ${control.control_id} (${control.defect}) unexpectedly passed; a vacuous verifier cannot close this obligation.`,
+      );
+    } else if (control.status !== "fail") {
+      addDiagnostic(
+        diagnostics,
+        "verifier-control-unavailable",
+        `Verifier negative control ${control.control_id} status is ${control.status}; expected fail.`,
+      );
+    }
+    if (controlEvidence === undefined) {
+      addDiagnostic(
+        diagnostics,
+        "missing-verifier-control-result",
+        `Verifier negative control ${control.control_id} result Evidence is absent from the bundle.`,
+      );
+      continue;
+    }
+    const reusesPositiveFixture =
+      control.candidate_id !== undefined &&
+      binding.fixtures.some(
+        (fixture) =>
+          fixture.case_kind === "positive" &&
+          fixture.fixture_id === control.candidate_id,
+      );
+    // A missing digest must not fall back to the positive owner. Two proof
+    // records about that one digest, one passing and one failing, are not a
+    // known-bad control.
+    if (
+      control.candidate_sha256 === undefined ||
+      control.candidate_sha256 === binding.owner.owner_sha256 ||
+      reusesPositiveFixture
+    ) {
+      addDiagnostic(
+        diagnostics,
+        "inapplicable-verifier-control-proof",
+        control.candidate_sha256 === binding.owner.owner_sha256
+          ? `Verifier negative control ${control.control_id} reuses the positive owner digest.`
+          : reusesPositiveFixture
+            ? `Verifier negative control ${control.control_id} reuses positive fixture ${control.candidate_id}.`
+            : `Verifier negative control ${control.control_id} does not name a distinct candidate_sha256.`,
+      );
+      continue;
+    }
+    const controlProof = context.proofs.get(control.result_evidence_id);
+    if (controlProof === undefined) continue;
+    const qualification = qualifyReconstructionProof(
+      controlProof,
+      verifier.authority,
+      {
+        kind: "verifier",
+        obligationId: candidate.obligation_id,
+        obligationVersion: candidate.obligation_version,
+        ownerSha256:
+          control.candidate_kind === "fixture"
+            ? binding.owner.owner_sha256
+            : control.candidate_sha256,
+        verifierId: verifier.verifier_id,
+        claimId: verifier.claim_id,
+        expectedPassed: false,
+      },
+    );
+    if (!qualification.ok) {
+      if (qualification.error === "passed-negative-control") {
+        if (control.status !== "pass")
+          addDiagnostic(
+            diagnostics,
+            "vacuous-verifier",
+            `Verifier negative control ${control.control_id} (${control.defect}) proof reported passed: true; a vacuous verifier cannot close this obligation.`,
+          );
+      } else {
+        addDiagnostic(
+          diagnostics,
+          qualification.error === "insufficient-authority"
+            ? "weak-verifier-authority"
+            : "inapplicable-verifier-control-proof",
+          `Verifier negative control ${control.control_id} proof qualification: ${qualification.error}.`,
+        );
+      }
+    }
+  }
+};
+
+const fixtureControlContentIssue = (
+  candidate: Pick<
+    ReconstructionObligation,
+    "obligation_id" | "obligation_version"
+  >,
+  binding: Binding,
+  verifier: Verifier,
+  control: Control,
+  context: Pick<EvaluationContext, "proofs">,
+): string | null => {
+  if (
+    control.candidate_id === undefined ||
+    control.candidate_sha256 === undefined
+  )
+    return "a fixture control requires a fixture ID and content SHA-256.";
+  const positiveProof = context.proofs.get(verifier.result_evidence_id);
+  if (positiveProof === undefined || !positiveProof.ok)
+    return "the passing verifier Evidence lacks a valid content-bound proof.";
+  const proofBindings = positiveProof.value.result.bindings.filter(
+    (proofBinding) =>
+      proofBinding.obligation_id === candidate.obligation_id &&
+      proofBinding.obligation_version === candidate.obligation_version &&
+      proofBinding.owner_sha256 === binding.owner.owner_sha256,
+  );
+  if (proofBindings.length === 0)
+    return "the passing verifier proof does not identify this obligation owner and revision.";
+  const fixtures = proofBindings.flatMap(({ fixtures }) =>
+    fixtures.filter(({ case_kind }) => case_kind === "positive"),
+  );
+  if (fixtures.length === 0)
+    return "the passing verifier proof identifies no positive fixtures.";
+  for (const bound of binding.fixtures.filter(
+    ({ case_kind }) => case_kind === "positive",
+  )) {
+    const matching = fixtures.filter(
+      (fixture) =>
+        fixture.fixture_id === bound.fixture_id &&
+        fixture.case_kind === bound.case_kind,
+    );
+    if (
+      matching.length === 0 ||
+      matching.some((fixture) => fixture.fixture_sha256 === undefined)
+    )
+      return `positive fixture ${bound.fixture_id} lacks a content SHA-256 in the passing verifier proof.`;
+    const verifierDigest = matching[0]?.fixture_sha256;
+    if (
+      matching.some(({ fixture_sha256: digest }) => digest !== verifierDigest)
+    )
+      return `positive fixture ${bound.fixture_id} has conflicting content SHA-256 values in the passing verifier proof.`;
+    for (const evidenceId of bound.evidence_ids) {
+      const fixtureProof = context.proofs.get(evidenceId);
+      if (fixtureProof === undefined || !fixtureProof.ok)
+        return `positive fixture ${bound.fixture_id} lacks a valid content-bound fixture proof.`;
+      const fixtureBindings = fixtureProof.value.result.bindings.filter(
+        (proofBinding) =>
+          proofBinding.obligation_id === candidate.obligation_id &&
+          proofBinding.obligation_version === candidate.obligation_version &&
+          proofBinding.owner_sha256 === binding.owner.owner_sha256,
+      );
+      const boundFixtures = fixtureBindings.flatMap(
+        ({ fixtures: proofFixtures }) =>
+          proofFixtures.filter(
+            ({ fixture_id, case_kind }) =>
+              fixture_id === bound.fixture_id && case_kind === "positive",
+          ),
+      );
+      if (
+        boundFixtures.length === 0 ||
+        boundFixtures.some(
+          ({ fixture_sha256: digest, passed }) =>
+            !passed || digest === undefined || digest !== verifierDigest,
+        )
+      )
+        return `positive fixture ${bound.fixture_id} content SHA-256 disagrees with its bound fixture proof.`;
+    }
+  }
+  for (const fixture of fixtures) {
+    if (fixture.fixture_sha256 === undefined)
+      return `positive fixture ${fixture.fixture_id} lacks a content SHA-256 in the passing verifier proof.`;
+    if (fixture.fixture_id === control.candidate_id)
+      return `the control reuses positive fixture ${fixture.fixture_id}.`;
+    if (fixture.fixture_sha256 === control.candidate_sha256)
+      return `the control reuses the contents of positive fixture ${fixture.fixture_id}.`;
+  }
+  const controlProof = context.proofs.get(control.result_evidence_id);
+  if (controlProof === undefined || !controlProof.ok)
+    return "the control result lacks a valid fixture proof.";
+  const controlBindings = controlProof.value.result.bindings.filter(
+    (proofBinding) =>
+      proofBinding.obligation_id === candidate.obligation_id &&
+      proofBinding.obligation_version === candidate.obligation_version &&
+      proofBinding.owner_sha256 === binding.owner.owner_sha256,
+  );
+  const matchingControlFixtures = controlBindings.flatMap(({ fixtures }) =>
+    fixtures.filter(({ fixture_id }) => fixture_id === control.candidate_id),
+  );
+  if (
+    controlBindings.length === 0 ||
+    matchingControlFixtures.length === 0 ||
+    controlBindings.some(
+      ({ fixtures }) =>
+        !fixtures.some(({ fixture_id }) => fixture_id === control.candidate_id),
+    ) ||
+    matchingControlFixtures.some(
+      (fixture) =>
+        fixture.case_kind !== "negative" ||
+        fixture.fixture_sha256 !== control.candidate_sha256 ||
+        !fixture.passed,
+    )
+  )
+    return "the control proof does not bind its fixture ID and content SHA-256 to this owner and revision.";
+  return null;
+};
+
+/** Recheck retained fixture, verifier, and control proofs behind required work. */
+export const historicalReconstructionProofIssues = (
+  ledger: ReconstructionObligationLedger,
+  records: readonly Evidence[],
+): {
+  obligationId: string;
+  evidenceIds: string[];
+  reason: string;
+  code:
+    | "fixture-control-content-invalid"
+    | "reconstruction-obligation-proof-invalid";
+  status: "unknown" | "fail";
+}[] => {
+  const byId = new Map(
+    ledger.obligations.map((obligation) => [
+      obligation.obligation_id,
+      obligation,
+    ]),
+  );
+  const evidence = new Map(
+    records.map((record) => [record.evidence_id, record]),
+  );
+  const proofs = new Map(
+    records.map((record) => [
+      record.evidence_id,
+      parseReconstructionProofEvidence(record),
+    ]),
+  );
+  const reachable = new Set<string>();
+  const pending = ledger.obligations
+    .filter(({ required }) => required)
+    .map(({ obligation_id: id }) => id);
+  const issues: {
+    obligationId: string;
+    evidenceIds: string[];
+    reason: string;
+    code:
+      | "fixture-control-content-invalid"
+      | "reconstruction-obligation-proof-invalid";
+    status: "unknown" | "fail";
+  }[] = [];
+  while (pending.length > 0) {
+    const id = pending.pop();
+    if (id === undefined || reachable.has(id)) continue;
+    reachable.add(id);
+    const obligation = byId.get(id);
+    if (obligation === undefined) continue;
+    pending.push(...obligation.dependency_obligation_ids);
+    const binding = obligation.binding;
+    const verifier = binding?.verifier;
+    if (binding === null || verifier === null || verifier === undefined) {
+      issues.push({
+        obligationId: id,
+        evidenceIds: [],
+        reason: "a historical verified obligation has no verifier binding.",
+        code: "reconstruction-obligation-proof-invalid",
+        status: "unknown",
+      });
+      continue;
+    }
+    const diagnostics: Diagnostic[] = [];
+    evaluateBinding(obligation, binding, { evidence, proofs }, diagnostics);
+    let contentIssueCount = 0;
+    for (const control of verifier.controls ?? []) {
+      if (control.candidate_kind !== "fixture") continue;
+      // Missing records have their own readiness finding; absence does not
+      // establish an invalid content fingerprint.
+      if (
+        !proofs.has(verifier.result_evidence_id) ||
+        !proofs.has(control.result_evidence_id) ||
+        binding.fixtures.some(
+          ({ case_kind, evidence_ids }) =>
+            case_kind === "positive" &&
+            evidence_ids.some((evidenceId) => !proofs.has(evidenceId)),
+        )
+      )
+        continue;
+      const reason = fixtureControlContentIssue(
+        obligation,
+        binding,
+        verifier,
+        control,
+        { proofs },
+      );
+      if (reason !== null)
+        issues.push({
+          obligationId: id,
+          evidenceIds: [
+            verifier.result_evidence_id,
+            control.result_evidence_id,
+          ],
+          reason,
+          code: "fixture-control-content-invalid",
+          status: "unknown",
+        });
+      if (reason !== null) contentIssueCount += 1;
+    }
+    if (diagnostics.length > contentIssueCount)
+      issues.push({
+        obligationId: id,
+        evidenceIds: [
+          verifier.result_evidence_id,
+          ...binding.fixtures.flatMap(({ evidence_ids }) => evidence_ids),
+          ...(verifier.controls ?? []).map(
+            ({ result_evidence_id }) => result_evidence_id,
+          ),
+        ],
+        reason: diagnostics.map(({ detail }) => detail).join(" "),
+        code: "reconstruction-obligation-proof-invalid",
+        status: diagnostics.some(({ code }) =>
+          ["vacuous-verifier", "verifier-failed", "fixture-failed"].includes(
+            code,
+          ),
+        )
+          ? "fail"
+          : "unknown",
+      });
+  }
+  return issues;
+};
+
+const evaluateVerifierControlStatus = (
+  candidate: ReconstructionObligationCandidate,
+  binding: Binding,
+  verifier: NonNullable<Binding["verifier"]>,
+  context: EvaluationContext,
+): NonNullable<ReconstructionObligation["verifier_control_status"]> => {
+  const controlDiagnostics: Diagnostic[] = [];
+  evaluateVerifierControls(
+    candidate,
+    binding,
+    verifier,
+    context,
+    controlDiagnostics,
+  );
+  if (verifier.controls === undefined || verifier.controls.length === 0)
+    return "unchallenged";
+  if (hasDiagnostic(controlDiagnostics, "vacuous-verifier")) return "vacuous";
+  if (hasDiagnostic(controlDiagnostics, "missing-verifier-control-result"))
+    return "missing-control-result";
+  if (
+    hasDiagnostic(controlDiagnostics, "inapplicable-verifier-control-proof") ||
+    hasDiagnostic(controlDiagnostics, "weak-verifier-authority")
+  )
+    return "inapplicable-control-proof";
+  if (hasDiagnostic(controlDiagnostics, "verifier-control-unavailable"))
+    return "control-unavailable";
+  return "challenged";
 };
 
 const evaluateAuthority = (
