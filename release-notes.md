@@ -224,6 +224,7 @@
 * **artifacts:** share exact preparation reads ([#15579](https://github.com/morluto/rea/issues/15579)) ([ab426d5](https://github.com/morluto/rea/commit/ab426d590b2b7c18cdb8b3950fcec612643a705e))
 * **artifacts:** share GPU and media asset layout rules ([#15150](https://github.com/morluto/rea/issues/15150)) ([c83031b](https://github.com/morluto/rea/commit/c83031bac5f0a25306d702ee4219d697e226c240))
 * **artifacts:** share stored record comparison ([#15493](https://github.com/morluto/rea/issues/15493)) ([e62fb2c](https://github.com/morluto/rea/commit/e62fb2cf494800f9ce716f2cdb450e96cec1b90b))
+* **audit:** reuse owned Kubernetes audit strings ([#15699](https://github.com/morluto/rea/issues/15699)) ([5b4ed46](https://github.com/morluto/rea/commit/5b4ed4660e871e875b5207d90746d60c023ef6b8))
 * **audit:** share byte framing for offline audit logs ([#15162](https://github.com/morluto/rea/issues/15162)) ([40014da](https://github.com/morluto/rea/commit/40014da6e8d1264ac1cedc8ea2ebe03e7d7849d1))
 * **audit:** share Kubernetes record object resets ([#15593](https://github.com/morluto/rea/issues/15593)) ([7acd2e6](https://github.com/morluto/rea/commit/7acd2e68a150c2807fa48256fbd4f632e2383fa4))
 * **binary:** reuse bflt and mega drive integer reads ([#15656](https://github.com/morluto/rea/issues/15656)) ([56aa273](https://github.com/morluto/rea/commit/56aa273ee4ed8337e1506bd68220eb6f0a3acdf3))
