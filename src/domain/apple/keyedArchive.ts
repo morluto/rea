@@ -38,7 +38,7 @@ export class KeyedArchiveKindError extends ParseFailureError<"unsupported"> {
 
 /** Select one archive within the active bundle and optionally one named root. */
 export const keyedArchiveInputSchema = z.strictObject({
-  path: localPathStringSchema.default("."),
+  path: localPathStringSchema,
   root: z.string().optional(),
   offset: z.number().int().min(0).default(0),
   limit: z.number().int().min(1).max(20_000).default(20_000),

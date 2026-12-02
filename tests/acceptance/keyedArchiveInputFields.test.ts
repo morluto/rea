@@ -61,7 +61,7 @@ workspaceCliTest(
       },
       details: { issues: [{ path: ["path"], reason: "invalid_value" }] },
     });
-    const valid = await call("inspect_keyed_archive", {});
+    const valid = await call("inspect_keyed_archive", { path: "." });
     expect(valid.isError, JSON.stringify(valid.content)).not.toBe(true);
     expect(valid.structuredContent).toMatchObject({
       normalized_result: { total_objects: 2 },

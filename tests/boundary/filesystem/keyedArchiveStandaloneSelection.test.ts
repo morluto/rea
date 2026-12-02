@@ -30,7 +30,6 @@ it.skipIf(process.platform === "win32")(
         const opened = await session.open(alias);
         if (!opened.ok) throw opened.error;
         for (const parameters of [
-          {},
           { path: alias.split("/").at(-1)! },
           { path: "." },
         ]) {
@@ -87,12 +86,16 @@ it.skipIf(process.platform === "win32")(
       }
       await unlink(aliases[1]!);
       await symlink(other, aliases[1]!);
-      expect(await session.execute("inspect_keyed_archive", {})).toMatchObject({
+      expect(
+        await session.execute("inspect_keyed_archive", { path: "." }),
+      ).toMatchObject({
         ok: false,
         error: { _tag: "AnalysisArtifactChangedError" },
       });
       await unlink(aliases[1]!);
-      expect(await session.execute("inspect_keyed_archive", {})).toMatchObject({
+      expect(
+        await session.execute("inspect_keyed_archive", { path: "." }),
+      ).toMatchObject({
         ok: false,
         error: { _tag: "AnalysisArtifactChangedError" },
       });
@@ -101,7 +104,7 @@ it.skipIf(process.platform === "win32")(
         await chmod(stored, 0);
         try {
           expect(
-            await session.execute("inspect_keyed_archive", {}),
+            await session.execute("inspect_keyed_archive", { path: "." }),
           ).toMatchObject({
             ok: false,
             error: { _tag: "AnalysisAccessDeniedError" },
@@ -115,12 +118,14 @@ it.skipIf(process.platform === "win32")(
       expect(
         await session.execute(
           "inspect_keyed_archive",
-          {},
+          { path: "." },
           { signal: cancelled.signal },
         ),
       ).toMatchObject({ ok: false, error: { _tag: "AnalysisCancelledError" } });
       await writeFile(stored, "not a keyed archive");
-      expect(await session.execute("inspect_keyed_archive", {})).toMatchObject({
+      expect(
+        await session.execute("inspect_keyed_archive", { path: "." }),
+      ).toMatchObject({
         ok: false,
         error: {
           reason: "integrity",
@@ -128,7 +133,9 @@ it.skipIf(process.platform === "win32")(
         },
       });
       await truncate(stored, 64 * 1024 * 1024 + 1);
-      expect(await session.execute("inspect_keyed_archive", {})).toMatchObject({
+      expect(
+        await session.execute("inspect_keyed_archive", { path: "." }),
+      ).toMatchObject({
         ok: false,
         error: {
           reason: "limit",

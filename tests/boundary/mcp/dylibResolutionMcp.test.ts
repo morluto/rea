@@ -208,7 +208,10 @@ it("reports target kinds that artifact operations cannot inspect as unsupported"
     ] as const) {
       const open = { name: "open_binary", arguments: { path } };
       expect((await client.callTool(open)).isError, path).not.toBe(true);
-      const called = await client.callTool({ name: operation, arguments: {} });
+      const called = await client.callTool({
+        name: operation,
+        arguments: operation === "inspect_keyed_archive" ? { path: "." } : {},
+      });
       expect(parseMcpToolError(called), operation).toMatchObject({
         error: {
           code: "unsupported_target",

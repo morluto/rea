@@ -224,7 +224,7 @@ describe("CLI advertised input schemas", () => {
     });
     expect(
       parserSchema(cli, "inspect-keyed-archive", "args")?.parse({ path: "x" }),
-    ).toEqual({ path: "x" });
+    ).toEqual({ path: "x", archive: "." });
     expect(
       parserSchema(cli, "inspect-keyed-archive", "args")?.parse({
         path: "x",

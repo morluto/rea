@@ -61,7 +61,7 @@ cliTest.for(["xml", "binary"] as const)(
     if (call === undefined) throw new Error("Expected a stdio MCP session");
     const opened = await call("open_binary", { path });
     expect(opened.isError, JSON.stringify(opened)).not.toBe(true);
-    const mcp = await call("inspect_keyed_archive", {});
+    const mcp = await call("inspect_keyed_archive", { path: "." });
     expect(mcp.isError, JSON.stringify(mcp)).not.toBe(true);
     expect(
       keyedArchiveResultSchema.parse(
@@ -212,7 +212,7 @@ cliTest.for(["xml", "binary"] as const)(
     if (call === undefined) throw new Error("Expected a stdio MCP session");
     const opened = await call("open_binary", { path });
     expect(opened.isError, JSON.stringify(opened)).not.toBe(true);
-    const mcp = await call("inspect_keyed_archive", {});
+    const mcp = await call("inspect_keyed_archive", { path: "." });
     expect(mcp.isError, JSON.stringify(mcp)).not.toBe(true);
     expect(
       keyedArchiveResultSchema.parse(
@@ -269,7 +269,7 @@ cliTest(
       });
       const opened = await call("open_binary", { path });
       expect(opened.isError, JSON.stringify(opened)).not.toBe(true);
-      const reply = await call("inspect_keyed_archive", {});
+      const reply = await call("inspect_keyed_archive", { path: "." });
       expect(reply.isError).toBe(true);
       expect(JSON.stringify(reply)).toContain(
         "Keyed archive has no $top roots",
@@ -325,7 +325,7 @@ cliTest("preserves binary IEEE non-finite scalar identity", async ({ cli }) => {
   if (call === undefined) throw new Error("Expected a stdio MCP session");
   const opened = await call("open_binary", { path });
   expect(opened.isError).not.toBe(true);
-  const mcp = await call("inspect_keyed_archive", {});
+  const mcp = await call("inspect_keyed_archive", { path: "." });
   expect(mcp.isError).not.toBe(true);
   expect(
     keyedArchiveResultSchema.parse(
@@ -382,7 +382,7 @@ cliTest(
     if (call === undefined) throw new Error("Expected a stdio MCP session");
     const opened = await call("open_binary", { path });
     expect(opened.isError, JSON.stringify(opened)).not.toBe(true);
-    const mcp = await call("inspect_keyed_archive", {});
+    const mcp = await call("inspect_keyed_archive", { path: "." });
     expect(mcp.isError, JSON.stringify(mcp)).not.toBe(true);
     expect(
       keyedArchiveResultSchema.parse(

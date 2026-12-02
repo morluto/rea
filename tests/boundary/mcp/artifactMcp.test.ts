@@ -1288,7 +1288,10 @@ it("discovers artifact target prerequisites and preserves typed MCP refusals", a
         });
         if (!supported) {
           expect(group?.remediation).toMatch(/requires an active/);
-          const refused = await client.callTool({ name, arguments: {} });
+          const refused = await client.callTool({
+            name,
+            arguments: name === "inspect_keyed_archive" ? { path: "." } : {},
+          });
           expect(parseMcpToolError(refused)).toMatchObject({
             error: { code: "unsupported_target" },
           });
@@ -1297,7 +1300,7 @@ it("discovers artifact target prerequisites and preserves typed MCP refusals", a
       if (filename.endsWith(".plist")) {
         const inspected = await client.callTool({
           name: "inspect_keyed_archive",
-          arguments: {},
+          arguments: { path: "." },
         });
         if (filename === "keyed.plist")
           expect(inspected.isError).not.toBe(true);
