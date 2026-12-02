@@ -332,15 +332,12 @@ const parseSourceUncached = (
         evidenceIds: [],
         inspection: null,
       });
-    const parsed = parseArtifactInspectionInventoryResult(
-      parent.normalizedResult,
-      parent.subject,
+    return ok(
+      parseArtifactInspectionInventoryResult(
+        parent.normalizedResult,
+        parent.subject,
+      ),
     );
-    return ok({
-      inventory: parsed.inventory,
-      evidenceIds: parsed.evidenceIds,
-      inspection: parsed.inspection,
-    });
   } catch (cause: unknown) {
     return sourceFailure(parent.normalizedResult, cause);
   }
