@@ -482,6 +482,7 @@
 * **clients:** assert the scoped catalog refusal ([#15791](https://github.com/morluto/rea/issues/15791)) ([d0b4ba6](https://github.com/morluto/rea/commit/d0b4ba608c6a7fbc8a1895c4b131d658d25b2c12))
 * **clients:** verify native OpenCode integration against OpenCode V2 ([#10178](https://github.com/morluto/rea/issues/10178)) ([104c1c1](https://github.com/morluto/rea/commit/104c1c189e5996a7e46314744d1591e9e43036e7))
 * **cli:** select export-web-scripts' capture file in the contract parity check ([#15418](https://github.com/morluto/rea/issues/15418)) ([0b7f222](https://github.com/morluto/rea/commit/0b7f2229b52b02dd34b0f5e84819ef76e352171d))
+* **cli:** share address and procedure discovery fixtures ([#15871](https://github.com/morluto/rea/issues/15871)) ([48f886b](https://github.com/morluto/rea/commit/48f886bdef398e5b49d31d8fc308c34aed1af636))
 * **cli:** share Markdown literal Evidence fixtures ([#15858](https://github.com/morluto/rea/issues/15858)) ([23c4318](https://github.com/morluto/rea/commit/23c43186c8f75e9a4c6a39c9b92b7d4db5d43c0d))
 * **deb:** share data TAR fixture wrapper ([#15830](https://github.com/morluto/rea/issues/15830)) ([1c464a5](https://github.com/morluto/rea/commit/1c464a504f01d43cb1655e6bf3aa497d9166967f))
 * **debuggers:** pin cleanup retry, close admission and retained-owner facts ([#15395](https://github.com/morluto/rea/issues/15395)) ([5364625](https://github.com/morluto/rea/commit/536462559a81af3c9e08f632f40c53d327426941))
