@@ -1,3 +1,4 @@
+import { readUint32At } from "./binaryContainer.js";
 import type {
   BfltMetadata,
   BfltSegmentMetadata,
@@ -74,13 +75,6 @@ export interface BfltExecutable {
 /** Whether the leading bytes carry the `bFLT` magic. */
 export const hasBfltMagic = (prefix: Uint8Array): boolean =>
   BFLT_MAGIC.every((byte, index) => prefix[index] === byte);
-
-const u32 = (bytes: Uint8Array, offset: number): number =>
-  (((bytes[offset] ?? 0) << 24) |
-    ((bytes[offset + 1] ?? 0) << 16) |
-    ((bytes[offset + 2] ?? 0) << 8) |
-    (bytes[offset + 3] ?? 0)) >>>
-  0;
 
 const hex = (value: number): string => `0x${value.toString(16)}`;
 
@@ -219,16 +213,16 @@ export const parseBflt = (
           ? `bFLT header is truncated: ${String(bytes.length)} bytes, expected ${String(BFLT_HEADER_SIZE)}`
           : "the file does not begin with the bFLT magic",
     });
-  const revision = u32(bytes, 4);
-  const entry = u32(bytes, 8);
-  const dataStart = u32(bytes, 12);
-  const dataEnd = u32(bytes, 16);
-  const bssEnd = u32(bytes, 20);
-  const stackSize = u32(bytes, 24);
-  const relocStart = u32(bytes, 28);
-  const relocCount = u32(bytes, 32);
-  const flags = u32(bytes, 36);
-  const buildDate = u32(bytes, 40);
+  const revision = readUint32At(bytes, 4, false);
+  const entry = readUint32At(bytes, 8, false);
+  const dataStart = readUint32At(bytes, 12, false);
+  const dataEnd = readUint32At(bytes, 16, false);
+  const bssEnd = readUint32At(bytes, 20, false);
+  const stackSize = readUint32At(bytes, 24, false);
+  const relocStart = readUint32At(bytes, 28, false);
+  const relocCount = readUint32At(bytes, 32, false);
+  const flags = readUint32At(bytes, 36, false);
+  const buildDate = readUint32At(bytes, 40, false);
   const limitations: string[] = [];
   let complete = true;
 
@@ -394,7 +388,7 @@ export const parseBflt = (
       tableRead = true;
       outOfRange = relocLimit === null ? null : 0;
       for (let index = 0; index < relocCount; index += 1) {
-        const value = u32(table, index * RELOCATION_BYTES);
+        const value = readUint32At(table, index * RELOCATION_BYTES, false);
         if (index < BFLT_LISTED_RELOCATIONS) relocations.push(value);
         if (outOfRange !== null && relocLimit !== null && value > relocLimit)
           outOfRange += 1;

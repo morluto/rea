@@ -844,6 +844,17 @@ const readTypeSignature = (
   }
 };
 
+const signatureDecodeIssue = (cause: unknown): ManagedParseIssue => {
+  if (
+    cause instanceof ManagedReaderFailure &&
+    (cause.issue.code === "invalid-blob" ||
+      cause.issue.code === "invalid-row" ||
+      cause.issue.code === "unsupported-signature")
+  )
+    return cause.issue;
+  throw cause;
+};
+
 /**
  * Signature decoders report blob-relative offsets; coverage issues use
  * artifact file offsets.
@@ -901,14 +912,9 @@ export const readLocalSignatureFacts = (
       has_context_dependent_types: contextDependent,
     });
   } catch (cause: unknown) {
-    if (
-      !(cause instanceof ManagedReaderFailure) ||
-      (cause.issue.code !== "invalid-blob" &&
-        cause.issue.code !== "invalid-row" &&
-        cause.issue.code !== "unsupported-signature")
-    )
-      throw cause;
-    return err(artifactSignatureIssue(cause.issue, scope, blobOffset));
+    return err(
+      artifactSignatureIssue(signatureDecodeIssue(cause), scope, blobOffset),
+    );
   }
 };
 
@@ -993,19 +999,8 @@ export const specSignatureFacts = (
       nominalGenericType,
     };
   } catch (cause: unknown) {
-    if (
-      !(cause instanceof ManagedReaderFailure) ||
-      (cause.issue.code !== "invalid-blob" &&
-        cause.issue.code !== "invalid-row" &&
-        cause.issue.code !== "unsupported-signature")
-    )
-      throw cause;
-    throw managedFailure(
-      cause.issue.code,
-      owner.scope,
-      cause.issue.detail,
-      owner.offset,
-    );
+    const issue = signatureDecodeIssue(cause);
+    throw managedFailure(issue.code, owner.scope, issue.detail, owner.offset);
   } finally {
     budget.releaseTransient();
   }
@@ -1097,28 +1092,19 @@ const decodeSignature = (
       issue: offset === blob.length ? null : "Trailing signature data",
     };
   } catch (cause: unknown) {
-    if (!(cause instanceof ManagedReaderFailure)) throw cause;
-    if (
-      cause.issue.code !== "invalid-blob" &&
-      cause.issue.code !== "invalid-row" &&
-      cause.issue.code !== "unsupported-signature"
-    )
-      throw cause;
-    if (cause.issue.code === "invalid-row")
-      issueSink?.({ ...cause.issue, scope });
+    const issue = signatureDecodeIssue(cause);
+    if (issue.code === "invalid-row") issueSink?.({ ...issue, scope });
     return {
-      kind: cause.issue.code === "invalid-row" ? kind : "unknown",
+      kind: issue.code === "invalid-row" ? kind : "unknown",
       parse_status:
-        cause.issue.code === "unsupported-signature"
-          ? "unsupported"
-          : "malformed",
+        issue.code === "unsupported-signature" ? "unsupported" : "malformed",
       calling_convention: null,
       generic_parameter_count: null,
       parameter_count: null,
       return_type: null,
       parameter_types: [],
       field_type: null,
-      issue: cause.issue.detail,
+      issue: issue.detail,
     };
   }
 };

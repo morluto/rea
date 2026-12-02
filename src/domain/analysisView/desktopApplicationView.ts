@@ -1,3 +1,4 @@
+import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
 import {
   desktopApplicationSchema,
@@ -179,9 +180,7 @@ export const projectDesktopApplicationView = (
       "Parent must identify the same examined directory snapshot.",
     );
   const shared = {
-    parent_evidence_id: parent.evidenceId,
-    parent_operation: "inspect_desktop_application" as const,
-    parent_digest: parent.evidenceId.slice(3),
+    ...viewParentIdentity(parent, "inspect_desktop_application"),
     artifact: { path: report.root.path, sha256: report.root.snapshot_sha256 },
     limitations: [...new Set([...parent.limitations, ...report.limitations])],
     unknowns: [

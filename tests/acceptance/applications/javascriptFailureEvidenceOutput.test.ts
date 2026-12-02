@@ -598,13 +598,28 @@ cliTest(
     await mkdir(cacheDirectory, { recursive: true, mode: 0o700 });
     const expectedCacheReal = await realpath(cacheDirectory);
 
+    // The cap below depends on both runs recording the same failure bytes.
+    // The 1 ms source deadline otherwise lands in different phases from run
+    // to run: during the worker launch, the failure also keeps the
+    // interrupted ownership inspection (about 7 KB on macOS). Holding the
+    // worker's runtime directory until the deadline has fired fixes the phase.
+    const publication = (fields: Record<string, unknown>) => ({
+      ...environment,
+      REA_TEST_EVIDENCE_PUBLICATION: JSON.stringify({
+        prefix: `${expectedCacheReal}${sep}`,
+        marker,
+        mkdtemp_delay: { prefix: "rea-javascript-analysis-", ms: 20 },
+        ...fields,
+      }),
+      NODE_OPTIONS: `--max-old-space-size=2048 --import=${pathToFileURL(resolve("tests/fixtures/evidencePublicationPreload.mjs")).href}`,
+    });
     // Measure the partial observation byte size so the cap admits the record
     // while the wrapped bundle exceeds it and triggers post-write removal.
     const baseline = await cli.run({
       cwd: work,
       delivery: "budgeted",
       arguments: timeoutArguments(root, "--no-retain"),
-      environment,
+      environment: publication({}),
     });
     expect(baseline.exitCode).toBe(1);
     const baselineFailure = failureSchema.parse(baseline.json);
@@ -619,14 +634,8 @@ cliTest(
       delivery: "budgeted",
       arguments: timeoutArguments(root),
       environment: {
-        ...environment,
+        ...publication({ rm_failures: 1 }),
         REA_CLI_RETAINED_EVIDENCE_BYTES: String(completeBytes + 32),
-        REA_TEST_EVIDENCE_PUBLICATION: JSON.stringify({
-          prefix: `${expectedCacheReal}${sep}`,
-          marker,
-          rm_failures: 1,
-        }),
-        NODE_OPTIONS: `--max-old-space-size=2048 --import=${pathToFileURL(resolve("tests/fixtures/evidencePublicationPreload.mjs")).href}`,
       },
     });
     expect(JSON.parse(await readFile(marker, "utf8"))).toEqual({

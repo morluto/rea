@@ -1,3 +1,4 @@
+import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
 import { digestSchema } from "../digests.js";
 import {
@@ -505,9 +506,7 @@ const projectSizedDocument = (
   return ok({
     kind: "cyclonedx" as const,
     view,
-    parent_evidence_id: parent.evidenceId,
-    parent_operation: parentOperation,
-    parent_digest: parent.evidenceId.slice(3),
+    ...viewParentIdentity(parent, parentOperation),
     artifact: { path: report.artifact.path, sha256: report.artifact.sha256 },
     coverage: completeWithinViewCoverage(components.length),
     limitations,

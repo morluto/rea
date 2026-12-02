@@ -1,3 +1,4 @@
+import { viewParentIdentity } from "./viewParentIdentity.js";
 import { selectViewRows } from "./selectViewRows.js";
 import type { z } from "zod";
 import {
@@ -19,7 +20,7 @@ import { createAnalysisViewResultReader } from "./analysisViewParent.js";
 import { analysisTextPage } from "./analysisViewText.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
-  assertOwnedView,
+  ownedView,
   type AdmittedView,
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
@@ -290,24 +291,22 @@ const pageRecords = (
 /** Project retained scenario Evidence without relaunching the browser or replaying actions. */
 export const projectBrowserScenarioView = (
   parent: AnalysisViewParent,
-  view: AdmittedView,
+  admitted: AdmittedView,
 ) => {
-  if (view.kind !== "summary" && view.kind !== "browser-scenario")
-    return invalidAnalysisView(
-      'Parent Evidence operation "capture_browser_scenario" supports summary and browser-scenario views, plus compatible environment views.',
-    );
-  assertOwnedView<SummaryAnalysisView | BrowserScenarioViewRequest>(
-    view,
+  const view = ownedView<SummaryAnalysisView | BrowserScenarioViewRequest>(
+    admitted,
     "summary",
     "browser-scenario",
   );
+  if (view === undefined)
+    return invalidAnalysisView(
+      'Parent Evidence operation "capture_browser_scenario" supports summary and browser-scenario views, plus compatible environment views.',
+    );
   const parsed = readCapture(parent);
   if (!parsed.ok) return parsed;
   const capture = parsed.value;
   const shared = {
-    parent_evidence_id: parent.evidenceId,
-    parent_operation: OPERATION,
-    parent_digest: parent.evidenceId.slice(3),
+    ...viewParentIdentity(parent, OPERATION),
     artifact: null,
     limitations: [...parent.limitations],
     unknowns: [

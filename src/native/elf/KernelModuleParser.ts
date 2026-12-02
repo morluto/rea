@@ -236,6 +236,13 @@ const parseModinfoStored = (
   };
 };
 
+const versionsRecordLayout = (bits: 32 | 64) =>
+  ({
+    layout:
+      bits === 64 ? "elf64_unsigned_long_name56" : "elf32_unsigned_long_name60",
+    entry_bytes: KERNEL_MODULE_VERSION_ENTRY_BYTES,
+  }) as const;
+
 const parseVersionsStored = (
   stored: Buffer,
   location: { offset: number; bytes: number },
@@ -245,9 +252,7 @@ const parseVersionsStored = (
   examined: { count: number },
   maxEntries: number,
 ): NonNullable<Report["versions"]> => {
-  const layout =
-    bits === 64 ? "elf64_unsigned_long_name56" : "elf32_unsigned_long_name60";
-  const entryBytes = KERNEL_MODULE_VERSION_ENTRY_BYTES;
+  const { layout, entry_bytes: entryBytes } = versionsRecordLayout(bits);
   if (compressed)
     return {
       status: "unsupported",
@@ -521,94 +526,36 @@ const signatureLimitation = (signature: Report["signature"]): string => {
   return "The appended signature trailer was not accepted as an unvalidated PKCS#7 range.";
 };
 
-const modinfoSectionLocation = (
+const locateStoredSection = <Reason extends string>(
   section: ElfSection | undefined,
   fileLength: number,
   use: SectionUse,
-):
-  | { readonly ready: false; readonly result: NonNullable<Report["modinfo"]> }
-  | {
-      readonly ready: true;
-      readonly location: { offset: number; bytes: number };
-      readonly compressed: boolean;
-    } => {
-  if (section === undefined)
-    return {
-      ready: false,
-      result: {
-        status: use.namesComplete ? "absent" : "unknown",
-        location: null,
-        sha256: null,
-        entries: [],
-        reason: null,
-      },
-    };
-  const location = elfSectionLocation(section);
+  malformedReason: Reason,
+) => {
+  const location = section === undefined ? null : elfSectionLocation(section);
   if (
-    section.type === 8 ||
-    location === null ||
-    !elfSectionFitsFile(section, fileLength)
+    section !== undefined &&
+    section.type !== 8 &&
+    location !== null &&
+    elfSectionFitsFile(section, fileLength)
   )
-    return {
-      ready: false,
-      result: {
-        status: "malformed",
-        location: null,
-        sha256: null,
-        entries: [],
-        reason: "modinfo_section_not_file_backed",
-      },
-    };
-  return { ready: true, location, compressed: section.compressed };
-};
-
-const versionsSectionLocation = (
-  section: ElfSection | undefined,
-  fileLength: number,
-  bits: 32 | 64,
-  use: SectionUse,
-):
-  | { readonly ready: false; readonly result: NonNullable<Report["versions"]> }
-  | {
-      readonly ready: true;
-      readonly location: { offset: number; bytes: number };
-      readonly compressed: boolean;
-    } => {
-  const layout =
-    bits === 64 ? "elf64_unsigned_long_name56" : "elf32_unsigned_long_name60";
-  const entryBytes = KERNEL_MODULE_VERSION_ENTRY_BYTES;
-  if (section === undefined)
-    return {
-      ready: false,
-      result: {
-        status: use.namesComplete ? "absent" : "unknown",
-        layout,
-        entry_bytes: entryBytes,
-        location: null,
-        sha256: null,
-        entries: [],
-        reason: null,
-      },
-    };
-  const location = elfSectionLocation(section);
-  if (
-    section.type === 8 ||
-    location === null ||
-    !elfSectionFitsFile(section, fileLength)
-  )
-    return {
-      ready: false,
-      result: {
-        status: "malformed",
-        layout,
-        entry_bytes: entryBytes,
-        location: null,
-        sha256: null,
-        entries: [],
-        reason: "versions_section_not_file_backed",
-      },
-    };
-  return { ready: true, location, compressed: section.compressed };
+    return { ready: true as const, location, compressed: section.compressed };
+  const status: "absent" | "unknown" | "malformed" =
+    section !== undefined
+      ? "malformed"
+      : use.namesComplete
+        ? "absent"
+        : "unknown";
+  return {
+    ready: false as const,
+    status,
+    report: {
+      location: null,
+      sha256: null,
+      entries: [],
+      reason: section === undefined ? null : malformedReason,
+    },
+  };
 };
 
 interface KernelModulePrepared {
@@ -810,10 +757,11 @@ export const parseKernelModuleFromHandle = async (
   const facts = headerFacts(image);
   if (facts.type !== 1) return notApplicable(artifact, facts);
   const prepared = prepareKernelModule(image);
-  const modinfoLoc = modinfoSectionLocation(
+  const modinfoLoc = locateStoredSection(
     prepared.modinfoSection,
     source.size,
     prepared.use,
+    "modinfo_section_not_file_backed",
   );
   const modinfo = modinfoLoc.ready
     ? parseModinfoStored(
@@ -828,12 +776,12 @@ export const parseKernelModuleFromHandle = async (
         prepared.examined,
         input,
       )
-    : modinfoLoc.result;
-  const versionsLoc = versionsSectionLocation(
+    : { status: modinfoLoc.status, ...modinfoLoc.report };
+  const versionsLoc = locateStoredSection(
     prepared.versionsSection,
     source.size,
-    image.bits,
     prepared.use,
+    "versions_section_not_file_backed",
   );
   const versions = versionsLoc.ready
     ? parseVersionsStored(
@@ -849,7 +797,11 @@ export const parseKernelModuleFromHandle = async (
         prepared.examined,
         input.max_entries,
       )
-    : versionsLoc.result;
+    : {
+        status: versionsLoc.status,
+        ...versionsRecordLayout(image.bits),
+        ...versionsLoc.report,
+      };
   const signature = await parseSignatureFromSource(source, signal);
   return finalizeKernelModule(
     source.size,

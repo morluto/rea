@@ -10,6 +10,7 @@ import {
   readStableArtifact,
   translateArtifactFailure,
   type StableArtifactSnapshot,
+  selectedFileRequirement,
 } from "../resources/index.js";
 import {
   classifyProviderFailure,
@@ -43,9 +44,8 @@ const OPERATION = "inspect_vsix_package";
 
 /**
  * The typed limit of an exhausted per-call budget, so the shared refusal
- * owner states the recovery. An early-stop read measures only a lower bound
- * of the requirement, so it is reported as `required_value` only when even
- * that bound exceeds the control's maximum: raising the budget cannot help.
+ * owner states the recovery. The parser names a requirement only when the
+ * package declares it, so a present one is the `required_value`.
  */
 const budgetRecovery = (
   parameter: VsixPackageBudget,
@@ -54,10 +54,7 @@ const budgetRecovery = (
 ) => ({
   limit: {
     ...vsixPackageBudgetLimit(parameter, selected),
-    ...(typeof required === "number" &&
-    required > VSIX_PACKAGE_BUDGETS[parameter].maximum
-      ? { required_value: required }
-      : {}),
+    ...(typeof required === "number" ? { required_value: required } : {}),
   },
 });
 
@@ -78,7 +75,10 @@ const vsixFileSizeFailure = (
     {
       ...details,
       retryable: false,
-      ...budgetRecovery("max_file_bytes", input.max_file_bytes),
+      limit: {
+        ...vsixPackageBudgetLimit("max_file_bytes", input.max_file_bytes),
+        ...selectedFileRequirement(cause),
+      },
     },
   );
 

@@ -5,6 +5,7 @@ import { expect } from "vitest";
 import { ownedPackageCommand } from "../../fixtures/ownedPackageRegistration.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
+import { setupCliInHome } from "./setupCliInHome.js";
 
 const setup = ["setup", "--client", "claude_code", "--skill=false", "--json"];
 
@@ -15,12 +16,7 @@ cliTest(
     const config = join(home, ".claude.json");
     const original = '{"mcpServers":{"peer":{"command":"peer"}}}\n';
     await writeFile(config, original);
-    const run = (arguments_: readonly string[]) =>
-      cli.run({
-        arguments: arguments_,
-        cwd: home,
-        environment: { HOME: home, USERPROFILE: home, CLAUDE_CONFIG_DIR: home },
-      });
+    const run = setupCliInHome(cli, home, "claude");
     expect((await run([...setup, "--yes"])).exitCode).toBe(0);
     const replacement =
       '{"mcpServers":{"rea":{"command":"peer-owned-server","args":["mcp"]},"peer":{"command":"peer-edited"}},"theme":"edited"}\n';
@@ -62,11 +58,14 @@ for (const [identity, entry] of [
       const config = join(home, ".claude.json");
       const original = JSON.stringify({ mcpServers: { rea: entry } });
       await writeFile(config, original);
-      const result = await cli.run({
-        arguments: ["setup", "--client", "claude_code", "--yes", "--json"],
-        cwd: home,
-        environment: { HOME: home, USERPROFILE: home, CLAUDE_CONFIG_DIR: home },
-      });
+      const run = setupCliInHome(cli, home, "claude");
+      const result = await run([
+        "setup",
+        "--client",
+        "claude_code",
+        "--yes",
+        "--json",
+      ]);
       expect(result.exitCode, result.stdout).toBe(1);
       expect(result.json).toMatchObject({
         status: "needs_human",
@@ -75,17 +74,13 @@ for (const [identity, entry] of [
         remediation: expect.stringContaining(`${identity} ownership`),
       });
       expect(await readFile(config, "utf8")).toBe(original);
-      const doctor = await cli.run({
-        arguments: [
-          "doctor",
-          "--client",
-          "claude_code",
-          "--skill=false",
-          "--json",
-        ],
-        cwd: home,
-        environment: { HOME: home, USERPROFILE: home, CLAUDE_CONFIG_DIR: home },
-      });
+      const doctor = await run([
+        "doctor",
+        "--client",
+        "claude_code",
+        "--skill=false",
+        "--json",
+      ]);
       expect(doctor.exitCode, doctor.stdout).toBe(1);
       expect(doctor.json).toMatchObject({
         identity: {
@@ -129,11 +124,8 @@ cliTest(
       },
     });
     await writeFile(config, original);
-    const result = await cli.run({
-      arguments: [...setup, "--yes"],
-      cwd: home,
-      environment: { HOME: home, USERPROFILE: home, CLAUDE_CONFIG_DIR: home },
-    });
+    const run = setupCliInHome(cli, home, "claude");
+    const result = await run([...setup, "--yes"]);
     expect(result.exitCode, result.stdout).toBe(0);
     expect(JSON.parse(await readFile(config, "utf8"))).toMatchObject({
       mcpServers: {
@@ -177,11 +169,8 @@ cliTest(
       },
     });
     await writeFile(config, original);
-    const result = await cli.run({
-      arguments: [...setup, "--yes"],
-      cwd: home,
-      environment: { HOME: home, USERPROFILE: home, CLAUDE_CONFIG_DIR: home },
-    });
+    const run = setupCliInHome(cli, home, "claude");
+    const result = await run([...setup, "--yes"]);
     expect(result.exitCode, result.stdout).toBe(0);
     expect(JSON.parse(await readFile(config, "utf8"))).toMatchObject({
       mcpServers: { rea: { command: process.execPath } },
@@ -211,11 +200,8 @@ cliTest(
       },
     });
     await writeFile(config, original);
-    const result = await cli.run({
-      arguments: [...setup, "--yes"],
-      cwd: home,
-      environment: { HOME: home, USERPROFILE: home, CLAUDE_CONFIG_DIR: home },
-    });
+    const run = setupCliInHome(cli, home, "claude");
+    const result = await run([...setup, "--yes"]);
     expect(result.exitCode, result.stdout).toBe(0);
     expect(JSON.parse(await readFile(config, "utf8"))).toMatchObject({
       mcpServers: {
@@ -257,22 +243,14 @@ for (const runtime of ["current", "other"] as const)
         },
       });
       await writeFile(config, original);
-      const environment = {
-        HOME: home,
-        USERPROFILE: home,
-        CLAUDE_CONFIG_DIR: home,
-      };
-      const doctor = await cli.run({
-        arguments: [
-          "doctor",
-          "--client",
-          "claude_code",
-          "--skill=false",
-          "--json",
-        ],
-        cwd: home,
-        environment,
-      });
+      const run = setupCliInHome(cli, home, "claude");
+      const doctor = await run([
+        "doctor",
+        "--client",
+        "claude_code",
+        "--skill=false",
+        "--json",
+      ]);
       expect(doctor.json).toMatchObject({
         identity: {
           registrations: expect.arrayContaining([
@@ -287,11 +265,7 @@ for (const runtime of ["current", "other"] as const)
           ]),
         },
       });
-      const result = await cli.run({
-        arguments: [...setup, "--yes"],
-        cwd: home,
-        environment,
-      });
+      const result = await run([...setup, "--yes"]);
       expect(result.exitCode, result.stdout).toBe(0);
       const refreshed = JSON.parse(await readFile(config, "utf8"));
       expect(refreshed).toMatchObject({
@@ -334,11 +308,8 @@ for (const [label, root, manifest, identity] of [
       mcpServers: { rea: { command: process.execPath, args: [script, "mcp"] } },
     });
     await writeFile(config, original);
-    const result = await cli.run({
-      arguments: [...setup, "--yes"],
-      cwd: home,
-      environment: { HOME: home, USERPROFILE: home, CLAUDE_CONFIG_DIR: home },
-    });
+    const run = setupCliInHome(cli, home, "claude");
+    const result = await run([...setup, "--yes"]);
     expect(result.exitCode, result.stdout).toBe(1);
     expect(result.json).toMatchObject({
       status: "needs_human",
@@ -377,22 +348,14 @@ for (const [runtime, launcher] of [
         },
       });
       await writeFile(config, original);
-      const environment = {
-        HOME: home,
-        USERPROFILE: home,
-        CLAUDE_CONFIG_DIR: home,
-      };
-      const doctor = await cli.run({
-        arguments: [
-          "doctor",
-          "--client",
-          "claude_code",
-          "--skill=false",
-          "--json",
-        ],
-        cwd: home,
-        environment,
-      });
+      const run = setupCliInHome(cli, home, "claude");
+      const doctor = await run([
+        "doctor",
+        "--client",
+        "claude_code",
+        "--skill=false",
+        "--json",
+      ]);
       expect(doctor.json).toMatchObject({
         identity: {
           registrations: expect.arrayContaining([
@@ -407,11 +370,7 @@ for (const [runtime, launcher] of [
           ]),
         },
       });
-      const result = await cli.run({
-        arguments: [...setup, "--yes"],
-        cwd: home,
-        environment,
-      });
+      const result = await run([...setup, "--yes"]);
       expect(result.exitCode, result.stdout).toBe(0);
       const refreshed = JSON.parse(await readFile(config, "utf8"));
       expect(refreshed).toMatchObject({
@@ -461,11 +420,8 @@ for (const [label, segments] of [
         mcpServers: { rea: { command: runtime, args: [script, "mcp"] } },
       });
       await writeFile(config, original);
-      const result = await cli.run({
-        arguments: [...setup, "--yes"],
-        cwd: home,
-        environment: { HOME: home, USERPROFILE: home, CLAUDE_CONFIG_DIR: home },
-      });
+      const run = setupCliInHome(cli, home, "claude");
+      const result = await run([...setup, "--yes"]);
       expect(result.exitCode, result.stdout).toBe(1);
       expect(result.json).toMatchObject({
         status: "needs_human",
@@ -499,11 +455,8 @@ cliTest.skipIf(process.platform === "win32")(
       },
     });
     await writeFile(config, original);
-    const result = await cli.run({
-      arguments: [...setup, "--yes"],
-      cwd: home,
-      environment: { HOME: home, USERPROFILE: home, CLAUDE_CONFIG_DIR: home },
-    });
+    const run = setupCliInHome(cli, home, "claude");
+    const result = await run([...setup, "--yes"]);
     expect(result.exitCode, result.stdout).toBe(1);
     expect(result.json).toMatchObject({
       status: "needs_human",
@@ -524,22 +477,15 @@ for (const repeated of [false, true])
       const owned = `"rea":${JSON.stringify({ type: "local", command: ownedPackageCommand })}`;
       const original = `{"mcp":{${foreign},${repeated ? `${owned},` : ""}"servers":{${owned}}}}`;
       await writeFile(config, original);
-      const result = await cli.run({
-        arguments: [
-          "setup",
-          "--client",
-          "opencode",
-          "--skill=false",
-          "--yes",
-          "--json",
-        ],
-        cwd: home,
-        environment: {
-          HOME: home,
-          USERPROFILE: home,
-          XDG_CONFIG_HOME: join(home, ".config"),
-        },
-      });
+      const run = setupCliInHome(cli, home, "xdg");
+      const result = await run([
+        "setup",
+        "--client",
+        "opencode",
+        "--skill=false",
+        "--yes",
+        "--json",
+      ]);
       expect(result.exitCode, result.stdout).toBe(1);
       expect(result.json).toMatchObject({
         status: "needs_human",
@@ -561,18 +507,15 @@ cliTest(
     const original =
       '{"mcpServers":{"rea":{"command":"other"},"peer":{"command":"peer"}}}';
     await writeFile(fallback, original);
-    const result = await cli.run({
-      arguments: [
-        "setup",
-        "--client",
-        "zcode",
-        "--skill=false",
-        "--yes",
-        "--json",
-      ],
-      cwd: home,
-      environment: { HOME: home, USERPROFILE: home },
-    });
+    const run = setupCliInHome(cli, home);
+    const result = await run([
+      "setup",
+      "--client",
+      "zcode",
+      "--skill=false",
+      "--yes",
+      "--json",
+    ]);
     expect(result.exitCode, result.stdout).toBe(1);
     expect(result.json).toMatchObject({
       status: "needs_human",
@@ -602,22 +545,15 @@ cliTest(
     const originalUpper = "{}";
     await writeFile(lower, originalLower);
     await writeFile(upper, originalUpper);
-    const result = await cli.run({
-      arguments: [
-        "setup",
-        "--client",
-        "opencode",
-        "--skill=false",
-        "--yes",
-        "--json",
-      ],
-      cwd: home,
-      environment: {
-        HOME: home,
-        USERPROFILE: home,
-        XDG_CONFIG_HOME: join(home, ".config"),
-      },
-    });
+    const run = setupCliInHome(cli, home, "xdg");
+    const result = await run([
+      "setup",
+      "--client",
+      "opencode",
+      "--skill=false",
+      "--yes",
+      "--json",
+    ]);
     expect(result.exitCode, result.stdout).toBe(1);
     expect(result.json).toMatchObject({
       status: "needs_human",
@@ -648,22 +584,15 @@ cliTest(
     });
     await writeFile(lower, originalLower);
     await writeFile(upper, originalUpper);
-    const result = await cli.run({
-      arguments: [
-        "setup",
-        "--client",
-        "opencode",
-        "--skill=false",
-        "--yes",
-        "--json",
-      ],
-      cwd: home,
-      environment: {
-        HOME: home,
-        USERPROFILE: home,
-        XDG_CONFIG_HOME: join(home, ".config"),
-      },
-    });
+    const run = setupCliInHome(cli, home, "xdg");
+    const result = await run([
+      "setup",
+      "--client",
+      "opencode",
+      "--skill=false",
+      "--yes",
+      "--json",
+    ]);
     expect(result.exitCode, result.stdout).toBe(0);
     expect(await readFile(lower, "utf8")).toBe(originalLower);
     expect(await readFile(`${upper}.rea.backup`, "utf8")).toBe(originalUpper);
@@ -674,22 +603,14 @@ cliTest(
       mcp: { rea: { command: ["other", "mcp"] } },
     });
     await writeFile(upper, foreignFragment);
-    const blocked = await cli.run({
-      arguments: [
-        "setup",
-        "--client",
-        "opencode",
-        "--skill=false",
-        "--yes",
-        "--json",
-      ],
-      cwd: home,
-      environment: {
-        HOME: home,
-        USERPROFILE: home,
-        XDG_CONFIG_HOME: join(home, ".config"),
-      },
-    });
+    const blocked = await run([
+      "setup",
+      "--client",
+      "opencode",
+      "--skill=false",
+      "--yes",
+      "--json",
+    ]);
     expect(blocked.exitCode, blocked.stdout).toBe(1);
     expect(blocked.json).toMatchObject({
       status: "needs_human",

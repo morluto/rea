@@ -184,6 +184,8 @@ export interface ProviderOperationToolOptions extends ProviderOperationOptions {
 /** Artifact resources a selected view may read, when the server owns them. */
 export interface AnalysisViewToolOptions {
   readonly resources?: ArtifactResourceScope | undefined;
+  /** The delivery's agent result budget seed, which sizes evidence-json pages. */
+  readonly agentBudgetSeed?: string | undefined;
 }
 
 const viewInputSourceSchema = z.looseObject({
@@ -500,7 +502,7 @@ const SERVICE_TOOL_BINDINGS = {
   })) satisfies Bind<AnalysisSettingsToolOptions>,
   // A selected view of other Evidence; its overflow recovery can name the
   // same retained source again.
-  analysisView: (({ resources }, retention) => ({
+  analysisView: (({ resources, agentBudgetSeed }, retention) => ({
     inspect_analysis_view: {
       admission: "application",
       viewSource: analysisViewOverflowSource,
@@ -508,6 +510,7 @@ const SERVICE_TOOL_BINDINGS = {
         inspectAnalysisView(input, retention.evidenceById, {
           ...(signal === undefined ? {} : { signal }),
           ...(resources === undefined ? {} : { resources }),
+          agentBudgetSeed,
         }),
     },
   })) satisfies Bind<AnalysisViewToolOptions>,

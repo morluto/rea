@@ -958,9 +958,10 @@ it.each([
     if (changed)
       await expect(result).rejects.toMatchObject({ reason: "target_changed" });
     else {
+      // An unproven read leaves the frame tree attach-limited whether or not
+      // an earlier loader was proven.
       const value = await result;
-      if (loaders[0] !== undefined)
-        expect(value.completeness.attach_limited_sections).toContain("frames");
+      expect(value.completeness.attach_limited_sections).toContain("frames");
     }
   },
 );

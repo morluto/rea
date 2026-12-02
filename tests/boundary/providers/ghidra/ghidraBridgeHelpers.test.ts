@@ -37,7 +37,7 @@ beforeAll(async () => {
   if (jdk === undefined) return;
   workspace = await createTestWorkspace("rea-ghidra-bridge-helpers-");
   probe = await compileBridgeProbe(jdk, workspace.root);
-}, 60_000);
+});
 
 afterAll(async () => {
   if (workspace !== undefined) {

@@ -6,7 +6,6 @@ import {
   ccobFixture,
   cubinFixture,
   cudaFixture,
-  elfFixture,
 } from "../../tests/fixtures/gpu/codeObjects.js";
 
 it.each(["cuda", "ccob", "ccob-v1"] as const)(
@@ -191,70 +190,8 @@ it.each(["standalone", "embedded"] as const)(
   },
 );
 
-const conflictingCudaCubin = (options: {
-  sharedSizes: readonly number[];
-  aliasShared?: boolean;
-  globalRegisterValues: readonly number[];
-  textRegisters?: number;
-}): Buffer => {
-  const name = "add_one";
-  const symbols = Buffer.alloc(48);
-  symbols.writeUInt32LE(1, 24);
-  symbols[28] = 0x12;
-  symbols[29] = 0x10;
-  symbols.writeUInt16LE(4, 30);
-  symbols.writeBigUInt64LE(16n, 40);
-  const global = Buffer.concat(
-    options.globalRegisterValues.map((value) => {
-      const record = Buffer.from("042f08000100000000000000", "hex");
-      record.writeUInt32LE(value, 8);
-      return record;
-    }),
-  );
-  const info = Buffer.from(
-    "03190c0004170c00000000000100080000f0110004170c00000000000000000000f02100",
-    "hex",
-  );
-  return elfFixture(
-    190,
-    [
-      { name: ".strtab", type: 3, bytes: Buffer.from(`\0${name}\0`) },
-      { name: ".symtab", type: 2, link: 2, entrySize: 24, bytes: symbols },
-      {
-        name: `.text.${name}`,
-        flags: 0x100006n,
-        info: ((options.textRegisters ?? 0) << 24) | 1,
-        bytes: Buffer.alloc(16),
-      },
-      ...(global.length > 0
-        ? [{ name: ".nv.info", type: 0x70000000, link: 3, bytes: global }]
-        : []),
-      {
-        name: `.nv.info.${name}`,
-        type: 0x70000000,
-        link: 3,
-        info: 4,
-        bytes: info,
-      },
-      ...options.sharedSizes.map((size, index) => ({
-        name:
-          index === 0 || options.aliasShared === true
-            ? `.nv.shared.${name}`
-            : `.nv.shared.${name}.${index}`,
-        type: 8,
-        info: 4,
-        size,
-      })),
-    ],
-    0x81,
-  );
-};
-
 it("names an unreadable shared section name instead of returning a bare null count", async () => {
-  const bytes = conflictingCudaCubin({
-    sharedSizes: [64],
-    globalRegisterValues: [10],
-  });
+  const bytes = cubinFixture({ shared: 64 });
   // The shared section is the last one this fixture writes; point its sh_name past the
   // string table so the name cannot be read and a shared section cannot be ruled out.
   const table = Number(bytes.readBigUInt64LE(40));
@@ -271,9 +208,9 @@ it("names an unreadable shared section name instead of returning a bare null cou
 });
 
 it("marks conflicting CUDA .nv.shared sections partial with null shared_bytes and provenance", async () => {
-  const bytes = conflictingCudaCubin({
-    sharedSizes: [64, 128],
-    globalRegisterValues: [10],
+  const bytes = cubinFixture({
+    shared: 64,
+    extraSharedSections: [{ suffix: ".1", size: 128 }],
   });
   const inventory = new GpuInventory({ path: "/fixture", analysis: "kernels" });
   await inventory.inspect(new GpuBufferSource(bytes, "fixture"));
@@ -296,8 +233,8 @@ it.each([
   },
   {
     label: "multiple nv.info values alongside .text section header",
-    bytes: conflictingCudaCubin({
-      sharedSizes: [64],
+    bytes: cubinFixture({
+      shared: 64,
       globalRegisterValues: [10, 12],
       textRegisters: 16,
     }),
@@ -325,8 +262,8 @@ it.each([
 
 it("keeps non-conflicting CUDA register fallbacks, agreeing declarations, and aliased .nv.shared headers complete", async () => {
   // 1. No .nv.info register records: fall back to .text header sh_info >>> 24.
-  const textOnly = conflictingCudaCubin({
-    sharedSizes: [64],
+  const textOnly = cubinFixture({
+    shared: 64,
     globalRegisterValues: [],
     textRegisters: 24,
   });
@@ -363,10 +300,9 @@ it("keeps non-conflicting CUDA register fallbacks, agreeing declarations, and al
   });
 
   // 3. Identical aliased .nv.shared.* section headers deduplicate via seenMetadata.
-  const aliasedShared = conflictingCudaCubin({
-    sharedSizes: [64, 64],
-    aliasShared: true,
-    globalRegisterValues: [10],
+  const aliasedShared = cubinFixture({
+    shared: 64,
+    extraSharedSections: [{ suffix: "", size: 64 }],
   });
   const aliasedInventory = new GpuInventory({
     path: "/fixture",

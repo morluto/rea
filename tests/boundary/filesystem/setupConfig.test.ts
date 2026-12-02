@@ -64,7 +64,9 @@ it.skipIf(process.platform === "win32")(
       await configureClientConfiguration(client, {}, [real, "mcp"]),
     ).toEqual({ status: "unchanged" });
     expect(await readFile(configPath, "utf8")).toBe(original);
-    await expect(readFile(`${configPath}.rea.backup`)).rejects.toThrow();
+    await expect(readFile(`${configPath}.rea.backup`)).rejects.toMatchObject({
+      code: "ENOENT",
+    });
     const other = join(home, "another-launcher");
     await writeFile(other, "different launcher\n");
     expect(
@@ -342,7 +344,7 @@ describe("JSON client configuration transaction: writing configuration through s
     expect((await lstat(configPath)).isSymbolicLink()).toBe(true);
     await expect(
       readFile(`${configPath}.rea.backup`, "utf8"),
-    ).rejects.toThrow();
+    ).rejects.toMatchObject({ code: "ENOENT" });
   });
 });
 
@@ -366,7 +368,7 @@ describe("JSON client configuration transaction: keeping matching configuration 
     });
     await expect(
       readFile(`${configPath}.rea.backup`, "utf8"),
-    ).rejects.toThrow();
+    ).rejects.toMatchObject({ code: "ENOENT" });
   });
 
   it("does not rewrite an equivalent configuration with reordered environment keys", async () => {
@@ -404,7 +406,7 @@ describe("JSON client configuration transaction: keeping matching configuration 
     ).toEqual({ status: "unchanged" });
     await expect(
       readFile(`${configPath}.rea.backup`, "utf8"),
-    ).rejects.toThrow();
+    ).rejects.toMatchObject({ code: "ENOENT" });
   });
 });
 
@@ -554,7 +556,7 @@ describe("invalid JSON client configuration preservation", () => {
     expect(await readFile(configPath, "utf8")).toBe(original);
     await expect(
       readFile(`${configPath}.rea.backup`, "utf8"),
-    ).rejects.toThrow();
+    ).rejects.toMatchObject({ code: "ENOENT" });
   });
 
   it("preserves a non-object mcpServers value", async () => {
@@ -577,7 +579,7 @@ describe("invalid JSON client configuration preservation", () => {
     expect(await readFile(configPath, "utf8")).toBe(original);
     await expect(
       readFile(`${configPath}.rea.backup`, "utf8"),
-    ).rejects.toThrow();
+    ).rejects.toMatchObject({ code: "ENOENT" });
   });
 });
 

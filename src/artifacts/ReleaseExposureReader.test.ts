@@ -28,7 +28,7 @@ import {
 import { dotnetBundleFixture } from "./dotnet/DotnetBundle.fixture.js";
 import {
   cArchiveExecutable,
-  pyzArchive,
+  storedPyzMember,
   PYTHON_39_MAGIC,
 } from "./pyinstaller/CArchive.fixture.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
@@ -1064,7 +1064,7 @@ describe("ReleaseExposureReader package carrier identity", () => {
   );
 });
 
-it("names audit_release_exposure in recovery for a missing artifact", async () => {
+it("names the path to correct for a missing artifact", async () => {
   const root = await createTestTempDirectory("rea-release-exposure-missing-");
   const reader = new ReleaseExposureReader();
   try {
@@ -1074,10 +1074,12 @@ it("names audit_release_exposure in recovery for a missing artifact", async () =
       ignoreText,
     );
     if (result.ok) throw new Error("Expected a missing artifact refusal.");
-    expect(projectAnalysisError(result.error).recovery).toEqual({
-      kind: "inspect_input_contract",
-      operation: "audit_release_exposure",
-    });
+    const projected = projectAnalysisError(result.error);
+    // The path is well formed, so the schema cannot correct it.
+    expect(projected.recovery).toBeUndefined();
+    expect(projected.remediation.action).toBe(
+      "Select an existing, readable regular file as path, then retry.",
+    );
   } finally {
     await reader.close();
   }
@@ -3951,21 +3953,16 @@ it("keeps encrypted text-named PyInstaller members unclassified", async () => {
           payload: Buffer.from("key"),
           compress: false,
         },
-        {
-          name: "PYZ.pyz",
-          typeCode: "z",
-          payload: pyzArchive({
-            magic: PYTHON_39_MAGIC,
-            modules: [
-              {
-                name: "payload.json",
-                typeCode: 2,
-                body: Buffer.from("opaque"),
-              },
-            ],
-          }),
-          compress: false,
-        },
+        storedPyzMember({
+          magic: PYTHON_39_MAGIC,
+          modules: [
+            {
+              name: "payload.json",
+              typeCode: 2,
+              body: Buffer.from("opaque"),
+            },
+          ],
+        }),
       ],
     }),
   );

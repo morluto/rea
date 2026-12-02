@@ -88,6 +88,76 @@ it("reads GNU and BSD long names and aligns stored member ranges", async () => {
   });
 });
 
+it("reads Microsoft COFF long names from a NUL-terminated name table", async () => {
+  // lib.exe writes two "/" linker members, then a "//" longnames member
+  // whose entries are NUL-terminated (PE/COFF specification, section 7).
+  const result = await inspect(
+    Buffer.concat([
+      AR_MAGIC,
+      arMember("/", "first-linker"),
+      arMember("/", "second-linker"),
+      arMember(
+        "//",
+        "api-ms-win-core-synch-l1-2-0.dll\0obj\\long-object-name.obj\0",
+      ),
+      arMember("/0", "one"),
+      arMember("/33", "two"),
+      arMember("aclui.dll/", "three"),
+    ]),
+  );
+  expect([...result.contents]).toEqual([
+    ["api-ms-win-core-synch-l1-2-0.dll", "one"],
+    ["obj\\long-object-name.obj", "two"],
+    ["aclui.dll", "three"],
+  ]);
+  expect(result.metadata).toMatchObject({ symbol_tables: 2 });
+  expect(result.coverage).toEqual([{ status: "complete", limitations: [] }]);
+});
+
+it("lists absolute member names under their last component", async () => {
+  // lib.exe records the absolute object path it was given; `llvm-ar t`
+  // lists the recorded name and `llvm-ar x` writes its last component.
+  const result = await inspect(
+    Buffer.concat([
+      AR_MAGIC,
+      arMember("/", "first-linker"),
+      arMember("/", "second-linker"),
+      arMember(
+        "//",
+        "C:\\build\\Release\\decode.obj\0D:/out/reflect.obj\0C:\\build\\..\0/usr/lib/a\\b.o\0",
+      ),
+      arMember("/0", "one"),
+      arMember("/28", "two"),
+      arMember("/47", "unsafe"),
+      arMember("/59", "three"),
+    ]),
+  );
+  expect([...result.contents]).toEqual([
+    ["decode.obj", "one"],
+    ["reflect.obj", "two"],
+    ["a\\b.o", "three"],
+  ]);
+  expect(
+    result.entries.map(
+      (entry) =>
+        (entry.formatMetadata as { readonly source_path: string }).source_path,
+    ),
+  ).toEqual([
+    "C:\\build\\Release\\decode.obj",
+    "D:/out/reflect.obj",
+    "/usr/lib/a\\b.o",
+  ]);
+  expect(result.coverage).toEqual([
+    {
+      status: "unknown",
+      limitations: [
+        "3 ar member name(s) are absolute paths; each logical path keeps the last path component and each occurrence's source_path keeps the recorded name.",
+        "1 ar member name(s) could not be decoded or represented as safe paths.",
+      ],
+    },
+  ]);
+});
+
 it("preserves earlier entries when a later member is truncated", async () => {
   const result = await inspect(
     Buffer.concat([
