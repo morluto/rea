@@ -252,6 +252,7 @@
 * **capture:** share JSON delimiter handling ([#15517](https://github.com/morluto/rea/issues/15517)) ([2426bb6](https://github.com/morluto/rea/commit/2426bb6383fa897c9983f96619c27b0e5d0960ef))
 * **capture:** share JSON value dispatch ([#15539](https://github.com/morluto/rea/issues/15539)) ([91a6856](https://github.com/morluto/rea/commit/91a6856c0781b92a5d50f22d81e98b919cefe2d5))
 * **comparison:** share semantic input refusals ([#15460](https://github.com/morluto/rea/issues/15460)) ([82bdf33](https://github.com/morluto/rea/commit/82bdf33eac7af5e48ff1f560da3639a74a9da0a9))
+* **config:** share the final YAML member edit ([#15766](https://github.com/morluto/rea/issues/15766)) ([c19f474](https://github.com/morluto/rea/commit/c19f47445365035d72e141e4b1aa23b64302af60))
 * **contracts:** share API Evidence construction ([#15623](https://github.com/morluto/rea/issues/15623)) ([cab1047](https://github.com/morluto/rea/commit/cab10478700af19157abdf5c436bc729a6ef5cf6))
 * **contracts:** share Evidence example construction ([#15526](https://github.com/morluto/rea/issues/15526)) ([a7039c7](https://github.com/morluto/rea/commit/a7039c73e59b1b8daa3e7984806b2ad3ec18946a))
 * **contracts:** share indexed schema traversal ([#15540](https://github.com/morluto/rea/issues/15540)) ([6efdece](https://github.com/morluto/rea/commit/6efdece1bf8c523909346ce5027be0251ee004c0))
