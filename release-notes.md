@@ -331,6 +331,7 @@
 * **views:** share web bundle page selection ([#15596](https://github.com/morluto/rea/issues/15596)) ([a6c2ab8](https://github.com/morluto/rea/commit/a6c2ab8efc86393f2147d823b7692c03e3e424bf))
 * **vsix:** share top-level manifest reads ([#15487](https://github.com/morluto/rea/issues/15487)) ([5a33808](https://github.com/morluto/rea/commit/5a3380839a3d4810361c68a3155a599cd8b5dca4))
 * **xml:** let a caller admit declared ISO-8859-1 XML text ([70fc6b7](https://github.com/morluto/rea/commit/70fc6b745b7fd8cbf648b458458592d147cdb22f))
+* **zip:** share local record projection ([#15716](https://github.com/morluto/rea/issues/15716)) ([1010b14](https://github.com/morluto/rea/commit/1010b14e8e503e266633cb012773376b59459f3c))
 * **zstandard:** share node decoder options ([#15680](https://github.com/morluto/rea/issues/15680)) ([8c63052](https://github.com/morluto/rea/commit/8c630520bdc89799c371bfc8ca9112f010f2783a))
 * **zstd:** share prepared frame finalization ([#15600](https://github.com/morluto/rea/issues/15600)) ([135356a](https://github.com/morluto/rea/commit/135356a75090e75121243bbefb178e744143f8f2))
 
