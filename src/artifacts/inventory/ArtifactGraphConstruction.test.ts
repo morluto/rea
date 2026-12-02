@@ -796,6 +796,23 @@ it("classifies a streamed XML plist whose prolog passes the retained prefix", ()
   expect(other.finish(root.length).xmlPlistSignature).toBe(false);
 });
 
+it.each([
+  ["<plist", "/", true],
+  ["<plist", "[", false],
+  ["<!DOCTYPE plist", "[", true],
+  ["<!DOCTYPE plist", "/", false],
+])(
+  "classifies a plist name split before its delimiter (%s, %s)",
+  (name, delimiter, expected) => {
+    const probe = createArtifactClassificationProbe();
+    probe.write(Buffer.from(name));
+    probe.write(Buffer.from(delimiter));
+    expect(probe.finish(name.length + delimiter.length).xmlPlistSignature).toBe(
+      expected,
+    );
+  },
+);
+
 it("preserves path-selected inventory roles for XML content", () => {
   const xml = Buffer.from(
     '<?xml version="1.0"?><plist version="1.0"><dict/></plist>',
