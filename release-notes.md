@@ -425,6 +425,7 @@
 * **macos:** share package archive metadata merging ([#16014](https://github.com/morluto/rea/issues/16014)) ([31082ca](https://github.com/morluto/rea/commit/31082cacc9c51bb9337983426680016301b86f09))
 * **managed:** derive completion claim IDs from scenario IDs ([#16131](https://github.com/morluto/rea/issues/16131)) ([d8e2593](https://github.com/morluto/rea/commit/d8e25935291338630b04f06941b22f0e40a29415))
 * **managed:** retain validated TypeDef member ranges ([#16140](https://github.com/morluto/rea/issues/16140)) ([6970af8](https://github.com/morluto/rea/commit/6970af8213a2ed269e59452765f669a052f35f7f))
+* **managed:** reuse parsed ILSpy import facts ([#16145](https://github.com/morluto/rea/issues/16145)) ([cdf12a8](https://github.com/morluto/rea/commit/cdf12a874d5126c3237c7f0866c275a22c2ffc96))
 * **managed:** share ambiguous member projection ([#15728](https://github.com/morluto/rea/issues/15728)) ([15e539b](https://github.com/morluto/rea/commit/15e539b939615a076f9ed899b5ad16284eabf4da))
 * **managed:** share artifact-local graph node projection ([#16043](https://github.com/morluto/rea/issues/16043)) ([f79a5ae](https://github.com/morluto/rea/commit/f79a5aeb42e245fa9db5acc0e3d31489e3cdf3c1))
 * **managed:** share projected member page construction ([#15786](https://github.com/morluto/rea/issues/15786)) ([71eeaf5](https://github.com/morluto/rea/commit/71eeaf584f2c8b2df04b32f6d55248b4ab7e7de6))
