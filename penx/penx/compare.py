@@ -214,16 +214,18 @@ def compare(reference_html: str, candidate_html: str, examples: int = 3) -> dict
 def markdown(r: dict, title: str) -> str:
     e = r["elements"]
     lines = [f"## {title}", "",
-             "| measure | value |", "| --- | --- |",
-             f"| structure (matched / union of element keys) | {r['structure']:.2%} ({e['matched']} / "
-             f"{e['matched'] + e['penOnly'] + e['penxOnly']}) |",
-             f"| elements Pen / penx | {e['pen']} / {e['penx']} (only Pen {e['penOnly']}, only penx {e['penxOnly']}) |",
-             f"| same tag | {r['tags']:.2%} |",
-             f"| same text | {r['text']['agreement']:.2%} ({r['text']['same']} / {r['text']['compared']}) |",
-             f"| same CSS declarations | {r['style']['agreement']:.2%} ({r['style']['same']} / "
-             f"{r['style']['declarations']}) |", "",
-             "| property | agree | differ | Pen only | penx only | example (Pen → penx) |",
-             "| --- | ---: | ---: | ---: | ---: | --- |"]
+             "| measure | value |", "| --- | --- |"]
+    if r.get("via"):
+        lines.append(f"| penx output | {'Export with the layout pass' if r['via'] == 'export' else 'render, no layout'} |")
+    lines += [f"| structure (matched / union of element keys) | {r['structure']:.2%} ({e['matched']} / "
+              f"{e['matched'] + e['penOnly'] + e['penxOnly']}) |",
+              f"| elements Pen / penx | {e['pen']} / {e['penx']} (only Pen {e['penOnly']}, only penx {e['penxOnly']}) |",
+              f"| same tag | {r['tags']:.2%} |",
+              f"| same text | {r['text']['agreement']:.2%} ({r['text']['same']} / {r['text']['compared']}) |",
+              f"| same CSS declarations | {r['style']['agreement']:.2%} ({r['style']['same']} / "
+              f"{r['style']['declarations']}) |", "",
+              "| property | agree | differ | Pen only | penx only | example (Pen → penx) |",
+              "| --- | ---: | ---: | ---: | ---: | --- |"]
     for p in r["style"]["properties"]:
         ex = p["examples"][0] if p["examples"] else None
         sample = f"`{ex['pen']}` → `{ex['penx']}`" if ex else ""

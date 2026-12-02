@@ -400,6 +400,70 @@ def cmd_shot(a) -> int:
     return EXIT_FINDINGS if any(s.horizontal_scroll for s in run.shots) else EXIT_OK
 
 
+def _export_unavailable(a) -> str | None:
+    """Why penx's Export cannot run here (it needs Playwright and Pen's app for Pen's code writer), or None."""
+    import importlib.util  # noqa: PLC0415
+
+    from .pen import PenApp, PenAppError  # noqa: PLC0415
+
+    if a.use_backup:
+        return "--use-backup draws Pen's recovery backup; Export reads the file itself"
+    if importlib.util.find_spec("playwright") is None:
+        return "Playwright is not installed"
+    try:
+        PenApp.locate(a.pen_app)
+    except PenAppError as exc:
+        return str(exc)
+    return None
+
+
+def _exported(a, src: str):
+    """FILE's page (or --node) through penx's Export(..., "html-css", {includeLayerIds: true}), the counterpart
+    of Pen's export: the sandbox lays the document out first. Returns the HTML or an exit code."""
+    import tempfile  # noqa: PLC0415
+
+    from .render import RenderError, _pick_page  # noqa: PLC0415
+    from .render import html as H  # noqa: PLC0415
+    from .render.tree import expand  # noqa: PLC0415
+    from .tools.app import App  # noqa: PLC0415
+    from .tools.execute import Runtime  # noqa: PLC0415
+
+    try:
+        ld, notes = _open(src, False)
+    except PenLoadError as exc:
+        _load_error(src, exc, False)
+        return EXIT_LOAD
+    for n in notes:
+        sys.stderr.write(f"{src}: {n.code}: {n.message}\n")
+    target = a.node
+    if target is None:
+        exp = expand(ld.doc)
+        variables = H.Variables(ld.doc)
+        try:
+            target = _pick_page([H.build(p, None, variables.default_theme, variables) for p in exp.pages],
+                                a.page).r.id
+        except RenderError as exc:
+            sys.stderr.write(f"{src}: {exc}\n")
+            return EXIT_LOAD
+    with tempfile.TemporaryDirectory(prefix="penx-compare-") as tmp:
+        out = Path(tmp) / "export.html"
+        try:
+            app = App(src, Runtime(a.browser, a.timeout), pen_app=a.pen_app, workspace=tmp)
+        except PenLoadError as exc:
+            _load_error(src, exc, False)
+            return EXIT_LOAD
+        try:
+            code = f"Export([{json.dumps(target)}], \"html-css\", {json.dumps(str(out))}, {{includeLayerIds: true}})"
+            r = app.call("execute", {"uri": app.session.uri, "description": "compare", "input": code})
+        finally:
+            for reason in app.close():
+                sys.stderr.write(f"penx compare: {reason}\n")
+        if r.is_error or not out.is_file():
+            sys.stderr.write(f"{src}: penx's Export failed: {_short(r.text, 1000)}\n")
+            return EXIT_LOAD
+        return out.read_text(encoding="utf-8")
+
+
 def cmd_compare(a) -> int:
     from .compare import compare, markdown  # noqa: PLC0415
 
@@ -408,6 +472,7 @@ def cmd_compare(a) -> int:
     except OSError as exc:
         sys.stderr.write(f"{a.pen_export}: {exc}\n")
         return EXIT_LOAD
+    via = None  # how penx produced the candidate: "export" (with the layout pass) or "render"
     if Path(a.candidate).suffix.lower() in (".html", ".htm"):
         try:
             candidate = Path(a.candidate).read_text(encoding="utf-8")
@@ -415,11 +480,23 @@ def cmd_compare(a) -> int:
             sys.stderr.write(f"{a.candidate}: {exc}\n")
             return EXIT_LOAD
     else:
-        res = _render(a, a.candidate)
-        if isinstance(res, int):
-            return res
-        candidate = res.html
-    r = {"pen": a.pen_export, "penx": a.candidate, **compare(reference, candidate)}
+        why = _export_unavailable(a) if a.via != "render" else None
+        if a.via == "export" and why:
+            sys.stderr.write(f"{a.candidate}: penx's Export cannot run: {why}\n")
+            return EXIT_LOAD
+        via = "render" if a.via == "render" or why else "export"
+        if why:
+            sys.stderr.write(f"{a.candidate}: compared through render, without the layout pass ({why})\n")
+        if via == "export":
+            candidate = _exported(a, a.candidate)
+            if isinstance(candidate, int):
+                return candidate
+        else:
+            res = _render(a, a.candidate)
+            if isinstance(res, int):
+                return res
+            candidate = res.html
+    r = {"pen": a.pen_export, "penx": a.candidate, **({"via": via} if via else {}), **compare(reference, candidate)}
     if a.markdown:
         Path(a.markdown).write_text(markdown(r, a.title or f"{Path(a.candidate).name} vs Pen export"),
                                     encoding="utf-8")
@@ -427,7 +504,8 @@ def cmd_compare(a) -> int:
         _emit_json(r)
     else:
         e = r["elements"]
-        print(f"{a.pen_export} (Pen) vs {a.candidate} (penx)")
+        how = {"export": "penx Export", "render": "penx render, no layout pass"}.get(via, "penx")
+        print(f"{a.pen_export} (Pen) vs {a.candidate} ({how})")
         print(f"  structure {r['structure']:.2%}: matched {e['matched']}, only Pen {e['penOnly']}, "
               f"only penx {e['penxOnly']}")
         print(f"  same tag {r['tags']:.2%}, same text {r['text']['agreement']:.2%}, "
@@ -543,10 +621,17 @@ def build_parser() -> argparse.ArgumentParser:
     _render_options(sh)
     sh.set_defaults(func=cmd_shot)
 
-    c = sub.add_parser("compare", help="compare Pen's html-css export (with layer ids) to penx's render, element "
-                                       "by element")
+    c = sub.add_parser("compare", help="compare Pen's html-css export (with layer ids) to penx's, element by element")
     c.add_argument("pen_export", help="HTML Pen exported with includeLayerIds")
-    c.add_argument("candidate", help=".pen document to render, or an .html penx rendered")
+    c.add_argument("candidate", help=".pen document to export (or render), or an .html penx wrote")
+    c.add_argument("--via", choices=("auto", "export", "render"), default="auto",
+                   help="how penx produces the candidate from a .pen: export = penx's Export(..., \"html-css\") with "
+                        "the layout pass, as Pen exports (needs Playwright and Pen's app); render = penx render, "
+                        "without layout; auto (default) = export when it can run, else render")
+    c.add_argument("--pen-app", metavar="PATH", help="Pen's app.asar, unpacked folder or snapshot ZIP for Export's "
+                                                    "code writer (default: PENX_PEN_APP, then the per-user install)")
+    c.add_argument("--browser", help="Chromium/Chrome/Edge executable for the layout pass")
+    c.add_argument("--timeout", type=float, default=120.0, help="seconds the layout pass may run (default %(default)g)")
     c.add_argument("--json", action="store_true")
     c.add_argument("--markdown", metavar="FILE", help="also write the result as a Markdown table")
     c.add_argument("--title", help="heading for --markdown")

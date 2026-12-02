@@ -1,7 +1,9 @@
-"""`penx compare`: matching Pen's code export to penx's render by `data-pencil-id`."""
+"""`penx compare`: matching Pen's code export to penx's (Export or render) by `data-pencil-id`."""
 from __future__ import annotations
 
+import importlib.util
 import json
+import shutil
 import tempfile
 import unittest
 from pathlib import Path
@@ -9,6 +11,12 @@ from pathlib import Path
 from penx.compare import compare, keyed, parse, parse_style, same_value
 
 from .helpers import VALID, run_cli
+
+HAS_PLAYWRIGHT = importlib.util.find_spec("playwright") is not None
+CACHE = Path(__file__).resolve().parents[2] / ".cache"
+SNAPSHOT = CACHE / "pen-inspection-20261201-075018" / "results" / "extracted-snapshot.zip"
+PEN_EXPORT = CACHE / "pen-compare-20261202" / "out" / "pencil-shadcn" / "page.html"  # Pen 2.0.0's own export
+PEN_DOC = CACHE / "pen-compare-20261202" / "docs" / "pencil-shadcn.pen"
 
 # Shaped like Pen's html-css export with includeLayerIds: a scaffold with a <style> block, inline styles,
 # id-less wrappers, and an instance whose copies keep their prototype's ids.
@@ -95,9 +103,10 @@ class Command(unittest.TestCase):
             html = Path(d) / "v.html"
             self.assertEqual(run_cli("render", VALID, "-o", html)[0], 0)
             md = Path(d) / "r.md"
-            code, out, _ = run_cli("compare", "--json", "--markdown", md, html, VALID)
+            code, out, _ = run_cli("compare", "--via", "render", "--json", "--markdown", md, html, VALID)
             r = json.loads(out)
             self.assertEqual(code, 0)
+            self.assertEqual(r["via"], "render")
             self.assertEqual(r["structure"], 1.0)
             self.assertEqual(r["elements"]["matched"], 12)
             self.assertIn("| structure (matched / union of element keys) | 100.00% (12 / 12) |",
@@ -115,6 +124,39 @@ class Command(unittest.TestCase):
 
     def test_missing_export_exits_2(self):
         self.assertEqual(run_cli("compare", "nope.html", VALID)[0], 2)
+
+    def test_without_pens_app_auto_says_it_used_render_and_export_refuses(self):
+        with tempfile.TemporaryDirectory() as d:
+            html = Path(d) / "v.html"
+            run_cli("render", VALID, "-o", html)
+            missing = Path(d) / "no-pen-app"
+            code, out, err = run_cli("compare", "--json", "--pen-app", missing, html, VALID)
+            self.assertEqual((code, json.loads(out)["via"]), (0, "render"))
+            self.assertIn("compared through render, without the layout pass (", err)  # no Pen app or Playwright
+            code, out, err = run_cli("compare", "--via", "export", "--pen-app", missing, html, VALID)
+            self.assertEqual((code, out), (2, ""))
+            self.assertIn("penx's Export cannot run: ", err)
+
+
+@unittest.skipUnless(SNAPSHOT.is_file() and PEN_EXPORT.is_file() and HAS_PLAYWRIGHT,
+                     "needs the inspection snapshot, a Pen export from pen-compare and playwright")
+class AgainstPensExport(unittest.TestCase):
+    def test_export_path_matches_pens_html_css_export(self):
+        """pencil-shadcn's page as Pen 2.0.0 exported it (html-css, includeLayerIds): rounded-corner shadows,
+        empty image fills and laid-out sizes all agree through penx's Export."""
+        with tempfile.TemporaryDirectory() as d:
+            doc = Path(d) / "pencil-shadcn.pen"
+            shutil.copy(PEN_DOC, doc)
+            before = doc.read_bytes()
+            code, out, err = run_cli("compare", "--json", "--pen-app", SNAPSHOT, PEN_EXPORT, doc)
+            self.assertEqual(code, 0, err)
+            r = json.loads(out)
+            self.assertEqual(r["via"], "export")
+            self.assertEqual((r["structure"], r["tags"], r["text"]["agreement"], r["style"]["agreement"]),
+                             (1.0, 1.0, 1.0, 1.0))
+            self.assertEqual(r["style"]["declarations"], 4613)
+            self.assertEqual(doc.read_bytes(), before)
+            self.assertEqual(sorted(p.name for p in Path(d).iterdir()), ["pencil-shadcn.pen"])
 
 
 if __name__ == "__main__":
