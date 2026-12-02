@@ -147,16 +147,20 @@ it
           : [...arguments_, join(root, "rea.ps1")];
     const commands = await createVerifierCommands();
     try {
+      // The deadline is not the behavior under test, only that it fires and
+      // settles after the descendant stopped writing; a cold Windows host can
+      // take over ten seconds to start the launcher's Node child.
       await expect(
         executePortableCommand(commands, command, args, {
           cwd: root,
           env: process.env,
-          timeout: 10_000,
+          timeout: 30_000,
           maxBuffer: 4096,
           windowsVerbatimArguments: mode === "batch",
         }),
       ).rejects.toMatchObject({ code: "ETIMEDOUT" });
-      // The marker proves the actual bundled launcher started its Node child.
+      // The marker proves the actual bundled launcher started its Node child
+      // before the timeout settled the command.
       const atCompletion = await readFile(activity, "utf8");
       expect(atCompletion.length).toBeGreaterThan(0);
       await delay(200);
@@ -168,5 +172,4 @@ it
       await commands.close();
     }
   },
-  20_000,
 );

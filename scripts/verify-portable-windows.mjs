@@ -24,6 +24,11 @@ const { values } = parseArgs({
 if (process.platform !== "win32" || !values.directory)
   throw new Error("Use --directory <extracted portable directory> on Windows.");
 const directory = resolve(values.directory);
+// The delivery budget both adapters are pinned to: the sample's retained
+// summary envelope is about 12 KB and its complete analysis Evidence about
+// 40 KB, so this pin exercises the summary path on either adapter without
+// depending on the default budget.
+const pinnedDeliveryBudgetBytes = 20_480;
 const reportStage = (stage) =>
   console.error(`[portable verification] ${stage}`);
 reportStage("inventory and SHA-256");
@@ -80,11 +85,11 @@ try {
     npm_command: "exec",
     REA_PORTABLE_PROBE: "expanded-probe",
     // Pin the delivery budget so both adapters deterministically deliver the
-    // retained-summary view this verification reads. With the default budget
-    // the shape depends on the analysis Evidence staying larger than it. 4096
-    // is MINIMUM_AGENT_RESULT_BUDGET_BYTES, so the pin must stay within the
-    // documented seed range or the assertions below report the wrong cause.
-    REA_AGENT_RESULT_BUDGET_BYTES: "4096",
+    // retained-summary view this verification reads. The pin must sit above
+    // the summary view and below the complete analysis Evidence; at the
+    // documented minimum the summary is withheld too, and the default leaves
+    // little margin on the complete side.
+    REA_AGENT_RESULT_BUDGET_BYTES: String(pinnedDeliveryBudgetBytes),
     NO_COLOR: "1",
   };
   // Prove the preload actually reaches a child before reporting its protection.
@@ -289,13 +294,13 @@ try {
   // sample rather than merely projecting an empty view.
   assert.ok(
     cli.summary,
-    "The pinned delivery budget must yield the retained-summary envelope {summary, delivery}; 4096 must stay within the documented seed range",
+    "The pinned delivery budget must yield the retained-summary envelope {summary, delivery}",
   );
   assert.equal(cli.summary.operation, "inspect_analysis_view");
   assert.equal(cli.delivery?.kind, "agent-budget-summary");
   // Proves the pinned seed reached the child; without it the shape above is
   // incidental to the default budget.
-  assert.equal(cli.delivery?.budget_bytes, 4096);
+  assert.equal(cli.delivery?.budget_bytes, pinnedDeliveryBudgetBytes);
   assert.equal(
     cli.summary.normalized_result.parent_operation,
     "analyze_javascript_application",
@@ -455,7 +460,7 @@ if ($LASTEXITCODE -ne 0 -or -not $piped.healthy) { throw 'Piped doctor failed' }
       // The MCP child is spawned by a different path, so prove the seed
       // reached it too; without this the summary shape would still pass on
       // the default budget and hide a regression.
-      assert.equal(payload.delivery?.budget_bytes, 4096);
+      assert.equal(payload.delivery?.budget_bytes, pinnedDeliveryBudgetBytes);
       assert.equal(
         payload.summary.normalized_result.parent_operation,
         "analyze_javascript_application",
