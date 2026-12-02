@@ -5,6 +5,8 @@
 
 # REA : rétro-ingénierie de tout
 
+<img src="../assets/rea-logo.png" alt="REA : rétro-ingénierie de tout" width="240">
+
 ### Un seul MCP pour la rétro-ingénierie des binaires, des applications et du comportement à l'exécution.
 
 **Repérez une fonctionnalité qui vous plaît. Comprenez son fonctionnement, jusqu'au niveau du binaire.**
@@ -19,7 +21,7 @@
 
 **[Site web](https://rea.tools/fr/) · [Guides](https://rea.tools/fr/guides/) · [Études de cas](https://rea.tools/fr/showcase/)**
 
-<a href="https://discord.com/invite/GkcryMnJDM"><img alt="Rejoignez la communauté REA sur Discord" src="https://img.shields.io/badge/Join%20us%20on%20Discord-5865F2?style=for-the-badge&logo=discord&logoColor=white" height="40"></a>
+<a href="https://discord.com/invite/GkcryMnJDM"><img alt="Rejoignez la communauté REA sur Discord" src="https://img.shields.io/badge/Join%20us%20on%20Discord-5865F2?style=for-the-badge&logo=discord&logoColor=white" height="40"></a> <a href="https://x.com/intent/follow?screen_name=reatools"><img alt="Suivez REA sur X" src="https://img.shields.io/badge/Follow%20us%20on%20X-000000?style=for-the-badge&logo=x&logoColor=white" height="40"></a>
 
 [Démarrage rapide](#démarrage-rapide) · [Études de cas](#études-de-cas) · [Comment fonctionne REA](#comment-fonctionne-rea) · [Ce que vous pouvez analyser](#ce-que-vous-pouvez-analyser) · [Créer des environnements RL](#build-rl-environments) · [Questions fréquentes](#questions-fréquentes) · [Documentation](#documentation)
 
@@ -47,6 +49,16 @@
     <strong>Rejoignez la communauté de rétro-ingénierie</strong>
   </a><br />
   <sub>Discord · Questions et réponses · Partage de projets</sub>
+</td>
+<td align="center" width="360">
+  <a href="https://x.com/intent/follow?screen_name=reatools">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="../assets/x-dark.svg" />
+      <img src="../assets/x.svg" height="42" alt="X" />
+    </picture><br />
+    <strong>Suivez REA sur X</strong>
+  </a><br />
+  <sub>@reatools · Versions · Vitrines</sub>
 </td>
 </tr>
 </table>

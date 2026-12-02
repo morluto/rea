@@ -48,7 +48,7 @@ const functionWorkflow = <Name extends FunctionWorkflowName>(
     ...(FUNCTION_WORKFLOW_CLI_CONTRACTS.has(name)
       ? { cli: true as const }
       : {}),
-    requiresActiveTarget: true,
+    availability: "active-target",
     inputSchema,
     outputSchema,
     examples: [

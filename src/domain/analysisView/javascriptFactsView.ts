@@ -1,3 +1,4 @@
+import { appendToMapList } from "../appendToMapList.js";
 import { selectViewRows } from "./selectViewRows.js";
 import { z } from "zod";
 import { canonicalJson } from "../comparisonSemantics.js";
@@ -133,16 +134,6 @@ const factsIndexes = new WeakMap<
   { readonly nodes: readonly ApplicationNode[]; readonly index: FactsIndex }
 >();
 
-const pushIndex = (
-  map: Map<string, number[]>,
-  key: string,
-  ordinal: number,
-): void => {
-  const existing = map.get(key);
-  if (existing === undefined) map.set(key, [ordinal]);
-  else existing.push(ordinal);
-};
-
 const buildFactsIndex = (nodes: readonly ApplicationNode[]): FactsIndex => {
   const all: FactEntry[] = [];
   const byKind = new Map<string, number[]>();
@@ -153,15 +144,15 @@ const buildFactsIndex = (nodes: readonly ApplicationNode[]): FactsIndex => {
     for (const observation of node.observations) {
       const ordinal = all.length;
       all.push({ node, observation });
-      pushIndex(byKind, node.kind, ordinal);
+      appendToMapList(byKind, node.kind, ordinal);
       const path = observationPath(observation);
       if (path !== null) {
-        pushIndex(byPath, path, ordinal);
+        appendToMapList(byPath, path, ordinal);
         if (kindPaths === undefined) {
           kindPaths = new Map();
           byKindAndPath.set(node.kind, kindPaths);
         }
-        pushIndex(kindPaths, path, ordinal);
+        appendToMapList(kindPaths, path, ordinal);
       }
     }
   }
@@ -289,21 +280,12 @@ const seekBucketOffsets = (
   return { cursors, skipped };
 };
 
-const selectMultiBucketPage = (
+/** Merge sorted, disjoint buckets by canonical observation ordinal. */
+const mergeBucketOrdinals = (
   buckets: readonly (readonly number[])[],
-  offset: number,
-  limit: number,
-  total: number,
-): readonly number[] => {
-  if (offset >= total || limit <= 0) return [];
-  const pageSize = Math.min(limit, total - offset);
+  cursors: Uint32Array,
+): (() => number | undefined) => {
   const bucketCount = buckets.length;
-  const seekThreshold = Math.max(64, bucketCount * 8);
-  const { cursors, skipped } =
-    offset > seekThreshold
-      ? seekBucketOffsets(buckets, offset)
-      : { cursors: new Uint32Array(bucketCount), skipped: 0 };
-
   const heapBucket = new Uint32Array(bucketCount);
   const heapOrdinal = new Uint32Array(bucketCount);
   let heapSize = 0;
@@ -339,7 +321,7 @@ const selectMultiBucketPage = (
 
   for (let i = (heapSize >>> 1) - 1; i >= 0; i--) siftDown(i);
 
-  const popNextOrdinal = (): number | undefined => {
+  return () => {
     if (heapSize === 0) return undefined;
     const ordinal = heapOrdinal[0]!;
     const bIdx = heapBucket[0]!;
@@ -359,7 +341,24 @@ const selectMultiBucketPage = (
     }
     return ordinal;
   };
+};
 
+const selectMultiBucketPage = (
+  buckets: readonly (readonly number[])[],
+  offset: number,
+  limit: number,
+  total: number,
+): readonly number[] => {
+  if (offset >= total || limit <= 0) return [];
+  const pageSize = Math.min(limit, total - offset);
+  const bucketCount = buckets.length;
+  const seekThreshold = Math.max(64, bucketCount * 8);
+  const { cursors, skipped } =
+    offset > seekThreshold
+      ? seekBucketOffsets(buckets, offset)
+      : { cursors: new Uint32Array(bucketCount), skipped: 0 };
+
+  const popNextOrdinal = mergeBucketOrdinals(buckets, cursors);
   for (let i = skipped; i < offset; i++) {
     if (popNextOrdinal() === undefined) break;
   }
@@ -463,11 +462,20 @@ const forEachMatchingFact = (
       for (const entry of index.all) accept(entry);
       return;
     }
-    const ordinals =
-      buckets.length === 1
-        ? buckets[0]!
-        : buckets.flat().sort((left, right) => left - right);
-    for (const ordinal of ordinals) accept(index.all[ordinal]!);
+    if (buckets.length <= 1) {
+      for (const ordinal of buckets[0] ?? []) accept(index.all[ordinal]!);
+      return;
+    }
+    const nextOrdinal = mergeBucketOrdinals(
+      buckets,
+      new Uint32Array(buckets.length),
+    );
+    for (
+      let ordinal = nextOrdinal();
+      ordinal !== undefined;
+      ordinal = nextOrdinal()
+    )
+      accept(index.all[ordinal]!);
     return;
   }
   for (const node of nodes) {
@@ -538,6 +546,35 @@ export const projectJavaScriptFacts = (
   return { rows, total };
 };
 
+/** Keep only the sorted prefix needed by a shallow page. */
+const factGroupPage = <Group>(
+  groups: ReadonlyMap<string, Group>,
+  { offset, limit }: FactGroupsRequest,
+): [string, Group][] => {
+  if (offset >= groups.size || limit === 0) return [];
+  const end = Math.min(groups.size, offset + limit);
+  const compare = ([left]: [string, Group], [right]: [string, Group]) =>
+    left < right ? -1 : left > right ? 1 : 0;
+  if (end === 1) {
+    let first: [string, Group] | undefined;
+    for (const entry of groups)
+      if (first === undefined || compare(entry, first) < 0) first = entry;
+    return first === undefined ? [] : [first];
+  }
+  // For deep pages the usual sort avoids repeatedly ordering a large prefix.
+  if (end > groups.size / 4)
+    return [...groups].sort(compare).slice(offset, end);
+
+  const candidates: [string, Group][] = [];
+  for (const entry of groups) {
+    candidates.push(entry);
+    if (candidates.length < end * 2) continue;
+    candidates.sort(compare);
+    candidates.length = end;
+  }
+  return candidates.sort(compare).slice(offset, end);
+};
+
 /** Count distinct selected property combinations over every matching observation. */
 export const projectJavaScriptFactGroups = (
   nodes: readonly ApplicationNode[],
@@ -550,7 +587,8 @@ export const projectJavaScriptFactGroups = (
     {
       readonly properties: FactGroupRow["properties"];
       observations: number;
-      readonly nodes: Set<string>;
+      nodeCount: number;
+      lastNodeId: string;
     }
   >();
   forEachMatchingFact(
@@ -577,21 +615,24 @@ export const projectJavaScriptFactGroups = (
         groups.set(identity, {
           properties,
           observations: 1,
-          nodes: new Set([node.node_id]),
+          nodeCount: 1,
+          lastNodeId: node.node_id,
         });
       else {
         existing.observations += 1;
-        existing.nodes.add(node.node_id);
+        // Matching facts follow graph order, where each node ID is unique and
+        // all observations for that node are contiguous.
+        if (existing.lastNodeId !== node.node_id) {
+          existing.nodeCount += 1;
+          existing.lastNodeId = node.node_id;
+        }
       }
     },
   );
-  const rows = [...groups]
-    .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
-    .slice(view.offset, view.offset + view.limit)
-    .map(([, group]) => ({
-      properties: group.properties,
-      observation_count: group.observations,
-      node_count: group.nodes.size,
-    }));
+  const rows = factGroupPage(groups, view).map(([, group]) => ({
+    properties: group.properties,
+    observation_count: group.observations,
+    node_count: group.nodeCount,
+  }));
   return { rows, total: groups.size };
 };

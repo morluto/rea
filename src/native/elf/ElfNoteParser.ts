@@ -648,7 +648,9 @@ const decodeCore = (
 };
 
 type ElfNoteEntry = Omit<ElfNotes["entries"][number], "index">;
-type ElfNoteTable = ElfNotes["tables"][number];
+type ElfNoteTable = ElfNotes["tables"][number] & {
+  readonly alignment: ElfNoteAlignment;
+};
 type ElfNoteScanInput = Pick<
   InspectElfNotesInput,
   "max_entries" | "max_file_bytes"
@@ -940,6 +942,26 @@ const parseElfNoteSteps = function* (
     compressedNoteSpans.length > 0
       ? elfNoteSpanOverlapIndex(compressedNoteSpans)
       : undefined;
+  const visitTable = function* (table: ElfNoteTable): ElfNoteSteps<void> {
+    const { offset, bytes } = table.location;
+    tables.push(table);
+    const noteTableBytes = yield* readElfStep(
+      fileSize,
+      offset,
+      bytes,
+      "note-table",
+    );
+    for (const note of parseNoteStreamFromTable(
+      noteTableBytes,
+      offset,
+      little,
+      table.alignment,
+      input.max_entries,
+      examined,
+      text,
+    ))
+      visitNote(note, table, header, text);
+  };
   if (phnum !== 0) {
     if (phoff < header.headerSize)
       return fail("ELF program header table overlaps the native header.");
@@ -976,30 +998,13 @@ const parseElfNoteSteps = function* (
         continue;
       }
       const alignment = noteAlignment(Number(program.alignment));
-      const table: ElfNoteTable = {
+      yield* visitTable({
         kind: "program",
         index,
         name: null,
         location: { offset: fileOffset, bytes: tableSize },
         alignment,
-      };
-      tables.push(table);
-      const noteTableBytes = yield* readElfStep(
-        fileSize,
-        fileOffset,
-        tableSize,
-        "note-table",
-      );
-      for (const note of parseNoteStreamFromTable(
-        noteTableBytes,
-        fileOffset,
-        little,
-        alignment,
-        input.max_entries,
-        examined,
-        text,
-      ))
-        visitNote(note, table, header, text);
+      });
     }
   }
   if (sectionTableOverlapsHeader)
@@ -1040,30 +1045,13 @@ const parseElfNoteSteps = function* (
         : readElfSectionName(shstrtab, nameOffset, text);
     if (sectionName.limitation !== null)
       sectionNameLimitations.add(sectionName.limitation);
-    const table: ElfNoteTable = {
+    yield* visitTable({
       kind: "section",
       index,
       name: sectionName.name,
       location: { offset: fileOffset, bytes: tableSize },
       alignment,
-    };
-    tables.push(table);
-    const noteTableBytes = yield* readElfStep(
-      fileSize,
-      fileOffset,
-      tableSize,
-      "note-table",
-    );
-    for (const note of parseNoteStreamFromTable(
-      noteTableBytes,
-      fileOffset,
-      little,
-      alignment,
-      input.max_entries,
-      examined,
-      text,
-    ))
-      visitNote(note, table, header, text);
+    });
   }
   return {
     header,
@@ -1140,23 +1128,6 @@ const decodeElfNoteSteps = <T>(bytes: Buffer, steps: ElfNoteSteps<T>): T => {
       step.kind !== "decode-section-names"
         ? bytes.subarray(step.offset, step.offset + step.length)
         : decodeElfSectionNameRequest(step.request),
-    );
-  }
-  return next.value;
-};
-
-const decodeElfNoteStepsCooperative = async <T>(
-  bytes: Buffer,
-  steps: ElfNoteSteps<T>,
-  decode: CooperativeElfSectionNameDecoder,
-): Promise<T> => {
-  let next = steps.next();
-  while (!next.done) {
-    const step = next.value;
-    next = steps.next(
-      step.kind !== "decode-section-names"
-        ? bytes.subarray(step.offset, step.offset + step.length)
-        : await decode(step.request),
     );
   }
   return next.value;
@@ -1274,18 +1245,6 @@ export const readElfBuildIds = (
   decodeElfNoteSteps(
     bytes,
     readElfBuildIdSteps(bytes.length, input, maximumBuildIdBytes),
-  );
-
-export const readElfBuildIdsCooperative = (
-  bytes: Buffer,
-  input: ElfNoteScanInput,
-  maximumBuildIdBytes: number,
-  decode: CooperativeElfSectionNameDecoder,
-): Promise<ElfGnuBuildIdNotes> =>
-  decodeElfNoteStepsCooperative(
-    bytes,
-    readElfBuildIdSteps(bytes.length, input, maximumBuildIdBytes),
-    decode,
   );
 
 /** Read GNU build IDs positionally over a bounded file handle. */

@@ -1,7 +1,8 @@
-import { selectIndexedViewRows, selectViewRows } from "./selectViewRows.js";
+import { viewParentIdentity } from "./viewParentIdentity.js";
+import { filterSet, selectViewRows } from "./selectViewRows.js";
 import { z } from "zod";
 import {
-  analysisViewInputError,
+  invalidAnalysisViewSubject,
   invalidAnalysisView,
 } from "./analysisViewErrors.js";
 import type { AnalysisError } from "../analysisErrorBase.js";
@@ -27,7 +28,7 @@ import {
   il2cppMetadataBinaryCollections,
   il2cppMetadataTypeSchema,
 } from "../il2cpp/il2cppMetadata.js";
-import { err, ok, type Result } from "../result.js";
+import { ok, type Result } from "../result.js";
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
@@ -40,6 +41,15 @@ import {
   pageViewCoverage,
 } from "./analysisViewCoverage.js";
 import { evidenceFileTarget } from "../evidence.js";
+
+const createStateCountsSchema = () =>
+  z
+    .strictObject({
+      code: z.number().int().nonnegative(),
+      no_body: z.number().int().nonnegative(),
+      unknown: z.number().int().nonnegative(),
+    })
+    .nullable();
 
 const countsSchema = z.strictObject({
   sections: z.number().int().nonnegative(),
@@ -55,26 +65,14 @@ const countsSchema = z.strictObject({
   code_gen_modules: z.number().int().nonnegative().nullable(),
   method_addresses: z.number().int().nonnegative().nullable(),
   /** method_addresses rows per state; null when native observations were not collected. */
-  method_address_states: z
-    .strictObject({
-      code: z.number().int().nonnegative(),
-      no_body: z.number().int().nonnegative(),
-      unknown: z.number().int().nonnegative(),
-    })
-    .nullable(),
+  method_address_states: createStateCountsSchema(),
   return_types: z.number().int().nonnegative().nullable(),
   field_types: z.number().int().nonnegative().nullable(),
   parameter_types: z.number().int().nonnegative().nullable(),
   /** Null unless generic_instances was requested, or before it was collected. */
   generic_method_instances: z.number().int().nonnegative().nullable(),
   /** generic_method_instances rows per state; null as above. */
-  generic_method_instance_states: z
-    .strictObject({
-      code: z.number().int().nonnegative(),
-      no_body: z.number().int().nonnegative(),
-      unknown: z.number().int().nonnegative(),
-    })
-    .nullable(),
+  generic_method_instance_states: createStateCountsSchema(),
   /** generic_methods.issues rows; null as above. */
   generic_method_issues: z.number().int().nonnegative().nullable(),
 });
@@ -298,6 +296,19 @@ const readMetadataReport = createAnalysisViewResultReader(
 // The validated immutable report owns its derived counts for its lifetime.
 const checkedReports = new WeakMap<object, CheckedReport>();
 
+const countStates = (
+  rows: readonly { readonly state: string }[] | null | undefined,
+) => {
+  if (rows == null) return null;
+  const counts = { code: 0, no_body: 0, unknown: 0 };
+  for (const { state } of rows) {
+    if (state === "code") counts.code++;
+    else if (state === "no-body") counts.no_body++;
+    else counts.unknown++;
+  }
+  return counts;
+};
+
 const parseMetadataReport = (
   parent: AnalysisViewParent,
 ): Result<CheckedReport, AnalysisError> => {
@@ -307,6 +318,8 @@ const parseMetadataReport = (
   const reusable = isImmutableJsonSnapshot(report);
   const cached = reusable ? checkedReports.get(report) : undefined;
   if (cached !== undefined) return ok(cached);
+  const methodAddresses =
+    report.binary == null ? undefined : report.method_addresses;
   const checked = {
     report,
     counts: {
@@ -324,20 +337,8 @@ const parseMetadataReport = (
       parameters: report.parameters?.length ?? null,
       string_literals: report.string_literals?.length ?? null,
       code_gen_modules: report.binary?.code_gen_modules.length ?? null,
-      method_addresses:
-        report.binary == null
-          ? null
-          : (report.method_addresses?.length ?? null),
-      method_address_states:
-        (report.binary == null ? undefined : report.method_addresses)?.reduce(
-          (states, row) => {
-            if (row.state === "code") states.code++;
-            else if (row.state === "no-body") states.no_body++;
-            else states.unknown++;
-            return states;
-          },
-          { code: 0, no_body: 0, unknown: 0 },
-        ) ?? null,
+      method_addresses: methodAddresses?.length ?? null,
+      method_address_states: countStates(methodAddresses),
       return_types:
         report.binary == null ? null : (report.return_types?.length ?? null),
       field_types:
@@ -345,16 +346,9 @@ const parseMetadataReport = (
       parameter_types:
         report.binary == null ? null : (report.parameter_types?.length ?? null),
       generic_method_instances: report.generic_method_instances?.length ?? null,
-      generic_method_instance_states:
-        report.generic_method_instances?.reduce(
-          (states, row) => {
-            if (row.state === "code") states.code++;
-            else if (row.state === "no-body") states.no_body++;
-            else states.unknown++;
-            return states;
-          },
-          { code: 0, no_body: 0, unknown: 0 },
-        ) ?? null,
+      generic_method_instance_states: countStates(
+        report.generic_method_instances,
+      ),
       generic_method_issues:
         report.binary?.generic_methods?.issues.length ?? null,
     },
@@ -535,15 +529,8 @@ export const projectIl2cppMetadataView = (
     subject != null &&
     (subject.format !== "file" || subject.sha256 !== report.artifact.sha256)
   )
-    return err(
-      analysisViewInputError([
-        {
-          path: ["source", "subject"],
-          reason: "invalid_value",
-          message:
-            "IL2CPP metadata artifact identity does not match its parent subject.",
-        },
-      ]),
+    return invalidAnalysisViewSubject(
+      "IL2CPP metadata artifact identity does not match its parent subject.",
     );
   const {
     sections,
@@ -584,9 +571,7 @@ export const projectIl2cppMetadataView = (
     generic_method_instances,
   };
   const shared = {
-    parent_evidence_id: parent.evidenceId,
-    parent_operation: "inspect_il2cpp_metadata" as const,
-    parent_digest: parent.evidenceId.slice(3),
+    ...viewParentIdentity(parent, "inspect_il2cpp_metadata"),
     artifact: { path: report.artifact.path, sha256: report.artifact.sha256 },
     limitations: [...parent.limitations],
     unknowns: [
@@ -668,41 +653,26 @@ export const projectIl2cppMetadataView = (
     ].includes(view.collection);
   const rows = nativeUnavailable ? undefined : allRows[view.collection];
   if (rows === null)
-    return err(
-      analysisViewInputError([
-        {
-          path: ["view", "collection"],
-          reason: "invalid_value",
-          message:
-            "Generic method instances were not requested for this Evidence, so they are unknown; inspect again with generic_instances and binary_path.",
-        },
-      ]),
+    return invalidAnalysisView(
+      "Generic method instances were not requested for this Evidence, so they are unknown; inspect again with generic_instances and binary_path.",
+      "collection",
     );
   if (rows === undefined)
-    return err(
-      analysisViewInputError([
-        {
-          path: ["view", "collection"],
-          reason: "invalid_value",
-          message: `Retained Evidence did not collect ${view.collection}; inspect the metadata again to acquire these facts.`,
-        },
-      ]),
+    return invalidAnalysisView(
+      `Retained Evidence did not collect ${view.collection}; inspect the metadata again to acquire these facts.`,
+      "collection",
     );
   const matches = selection(view, report);
-  const selectedFields =
-    view.fields === undefined ? undefined : new Set<string>(view.fields);
+  const selectedFields = filterSet<string>(view.fields);
   const project = (row: Row, index: number) =>
     selectFields(row, index, selectedFields);
-  const { rows: items, total } =
-    view.indices === undefined
-      ? selectViewRows(rows, view, matches, project)
-      : selectIndexedViewRows(
-          rows,
-          new Set(view.indices),
-          view,
-          matches,
-          project,
-        );
+  const { rows: items, total } = selectViewRows(
+    rows,
+    view,
+    matches,
+    project,
+    filterSet(view.indices),
+  );
   return ok({
     kind: "il2cpp-metadata" as const,
     view,

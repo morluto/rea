@@ -1,8 +1,9 @@
+import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
 import { digestSchema } from "../digests.js";
 import {
   fixedCeilingConstraint,
-  AnalysisUnsupportedTargetError,
+  unsupportedTarget,
 } from "../analysisErrorCore.js";
 import type { GoModule } from "../go/goBinary.js";
 import { goBinarySchema } from "../go/goBinary.js";
@@ -505,9 +506,7 @@ const projectSizedDocument = (
   return ok({
     kind: "cyclonedx" as const,
     view,
-    parent_evidence_id: parent.evidenceId,
-    parent_operation: parentOperation,
-    parent_digest: parent.evidenceId.slice(3),
+    ...viewParentIdentity(parent, parentOperation),
     artifact: { path: report.artifact.path, sha256: report.artifact.sha256 },
     coverage: completeWithinViewCoverage(components.length),
     limitations,
@@ -750,9 +749,10 @@ export const projectCycloneDxView = (
   if (parent.operation === "inspect_rust_binary")
     return projectRustCycloneDx(parent, view);
   return err(
-    new AnalysisUnsupportedTargetError(
+    unsupportedTarget(
       INSPECT_ANALYSIS_VIEW_OPERATION,
       parentArtifactPath(parent),
+      "evidence",
       `View cyclonedx is unsupported for parent operation ${parent.operation}; cyclonedx requires inspect_go_binary or inspect_rust_binary.`,
     ),
   );

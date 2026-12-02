@@ -1,3 +1,4 @@
+import { isGregorianCalendarDay } from "../domain/gregorianCalendar.js";
 import {
   isAlias,
   isMap,
@@ -107,23 +108,11 @@ const parseHermesTimestamp = (
   const year = Number(yearText);
   const month = Number(monthText);
   const dayOfMonth = Number(dayText);
-  if (year < 1 || year > 9999 || month < 1 || month > 12) return undefined;
-  const leapYear = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
-  const monthDays = [
-    31,
-    leapYear ? 29 : 28,
-    31,
-    30,
-    31,
-    30,
-    31,
-    31,
-    30,
-    31,
-    30,
-    31,
-  ];
-  if (dayOfMonth < 1 || dayOfMonth > (monthDays[month - 1] ?? 0))
+  if (
+    year < 1 ||
+    year > 9999 ||
+    !isGregorianCalendarDay(year, month, dayOfMonth)
+  )
     return undefined;
   const date = `${yearText}-${monthText.padStart(2, "0")}-${dayText.padStart(2, "0")}`;
   const day = civilDay(year, month, dayOfMonth);

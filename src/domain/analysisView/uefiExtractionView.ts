@@ -1,3 +1,6 @@
+import { viewParentIdentity } from "./viewParentIdentity.js";
+import { exactNames, indexedRow, pageLimit } from "./uefiViewSelection.js";
+import { namedCounts } from "./analysisViewCounts.js";
 import { z } from "zod";
 import { boundedList } from "../boundedList.js";
 import { evidenceSubjectTarget } from "../evidence.js";
@@ -10,7 +13,7 @@ import {
 } from "../uefi/uefiFirmwareAnalysis.js";
 import { invalidAnalysisView } from "./analysisViewErrors.js";
 import {
-  boundedViewMessages,
+  boundedViewLimitations,
   completeWithinViewCoverage,
   pageViewCoverage,
 } from "./analysisViewCoverage.js";
@@ -20,7 +23,7 @@ import {
   type AnalysisViewParent,
 } from "./analysisViewParent.js";
 import {
-  assertOwnedView,
+  ownedView,
   type AdmittedView,
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
@@ -36,12 +39,6 @@ const sourceIndex = {
   ),
 };
 const offset = z.int().nonnegative().default(0);
-const exactNames = <Schema extends z.ZodType>(schema: Schema, what: string) =>
-  z
-    .array(schema)
-    .min(1)
-    .optional()
-    .describe(`Exact ${what}; any listed value matches`);
 
 /** Published files shown inline with a summary before paging is needed. */
 export const UEFI_EXTRACTION_PREVIEW_FILES = 8;
@@ -71,20 +68,20 @@ export const uefiExtractionViewRequestSchema = z.discriminatedUnion(
           "source keeps publication order; size-desc lists the largest files first, ties in publication order",
         ),
       offset,
-      limit: z.int().positive().max(256).default(16),
+      limit: pageLimit(16),
     }),
     z.strictObject({
       kind: z.literal("uefi-extraction"),
       collection: z.literal("derivations"),
       offset,
-      limit: z.int().positive().max(256).default(32),
+      limit: pageLimit(32),
     }),
     z.strictObject({
       kind: z.literal("uefi-extraction"),
       collection: z.literal("gaps"),
       gap_kinds: exactNames(gapRecord.shape.kind, "gap kinds"),
       offset,
-      limit: z.int().positive().max(256).default(32),
+      limit: pageLimit(32),
     }),
   ],
 );
@@ -136,12 +133,6 @@ type ExtractedFile = UefiExtractResult["files"][number];
 
 const readReport = createAnalysisViewResultReader(extraction);
 
-const tallied = <Name>(names: Iterable<Name>) => {
-  const counts = new Map<Name, number>();
-  for (const name of names) counts.set(name, (counts.get(name) ?? 0) + 1);
-  return [...counts].map(([name, n]) => ({ name, count: n }));
-};
-
 /** Counts and the size order derived once per retained report. */
 interface ExtractionIndex {
   readonly context: PageContext;
@@ -170,11 +161,6 @@ const extractionIndex = (r: UefiExtractResult): ExtractionIndex => {
   return index;
 };
 
-const indexedRow = <Row extends object>(row: Row, source_index: number) => ({
-  ...row,
-  source_index,
-});
-
 const extractionSummary = (
   r: UefiExtractResult,
   index: ExtractionIndex,
@@ -183,9 +169,9 @@ const extractionSummary = (
   const preview = boundedList(r.files, UEFI_EXTRACTION_PREVIEW_FILES);
   index.summary = {
     ...index.context,
-    sources: tallied(r.files.map((file) => file.source)),
-    media_types: tallied(r.files.map((file) => file.media_type)),
-    gap_kinds: tallied(r.extraction_gaps.map((gap) => gap.kind)),
+    sources: namedCounts(r.files.map((file) => file.source)),
+    media_types: namedCounts(r.files.map((file) => file.media_type)),
+    gap_kinds: namedCounts(r.extraction_gaps.map((gap) => gap.kind)),
     files_preview: {
       items: preview.items.map(indexedRow),
       omitted: preview.omitted,
@@ -273,35 +259,29 @@ const selectedRows = (
 /** Page a retained extraction manifest without repeating the extraction. */
 export const projectUefiExtractionView = (
   parent: AnalysisViewParent,
-  view: AdmittedView,
+  admitted: AdmittedView,
 ) => {
-  if (view.kind !== "summary" && view.kind !== "uefi-extraction")
-    return invalidAnalysisView(
-      "UEFI extraction Evidence supports summary and uefi-extraction views.",
-    );
-  assertOwnedView<SummaryAnalysisView | UefiExtractionView>(
-    view,
+  const view = ownedView<SummaryAnalysisView | UefiExtractionView>(
+    admitted,
     "summary",
     "uefi-extraction",
   );
+  if (view === undefined)
+    return invalidAnalysisView(
+      "UEFI extraction Evidence supports summary and uefi-extraction views.",
+    );
   const parsed = readReport(parent);
   if (!parsed.ok) return parsed;
   const r = parsed.value;
   const index = extractionIndex(r);
   const subject = evidenceSubjectTarget(parent.subject);
   const shared = {
-    parent_evidence_id: parent.evidenceId,
-    parent_operation: "extract_uefi_firmware" as const,
-    parent_digest: parent.evidenceId.slice(3),
+    ...viewParentIdentity(parent, "extract_uefi_firmware"),
     artifact: {
       path: subject?.path ?? parentArtifactPath(parent),
       sha256: subject?.sha256 ?? null,
     },
-    limitations: boundedViewMessages(
-      [...parent.limitations],
-      parent.evidenceId,
-      "limitations",
-    ),
+    limitations: boundedViewLimitations(parent),
     unknowns: [
       "Page exhaustion covers published files and recorded gaps only; extraction gaps and parser limits name what was not published.",
     ],
