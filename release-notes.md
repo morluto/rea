@@ -543,6 +543,7 @@
 * **browser:** ask for one comparison pair when neither is supplied ([7ff5e7f](https://github.com/morluto/rea/commit/7ff5e7fa71dad203c9af210993568f952884f7b9))
 * **browser:** share complete capture fixture ([#15755](https://github.com/morluto/rea/issues/15755)) ([8872e4b](https://github.com/morluto/rea/commit/8872e4bb921391240fb0fb6ba856e1ae2f580fc3))
 * **bun:** expect resource_constraint for the Bun module-count admission ([#15686](https://github.com/morluto/rea/issues/15686)) ([761dd47](https://github.com/morluto/rea/commit/761dd472b1373802ce855b3a6db45876adb408f4))
+* **capabilities:** reuse open executable status fixture ([#16025](https://github.com/morluto/rea/issues/16025)) ([7c53f21](https://github.com/morluto/rea/commit/7c53f21da2782ac1885ecc1b613ff4e818ea0f33))
 * **catalog:** share generated catalog fixtures ([#15894](https://github.com/morluto/rea/issues/15894)) ([206ba46](https://github.com/morluto/rea/commit/206ba46e7d9f4787ae72c536b8a95446c94f239a))
 * **ci:** share timing report fixture writes ([#15903](https://github.com/morluto/rea/issues/15903)) ([8df3a46](https://github.com/morluto/rea/commit/8df3a468d5d78a48a7cc0ea8d43f240c5cd3009e))
 * **clients:** assert the scoped catalog refusal ([#15791](https://github.com/morluto/rea/issues/15791)) ([d0b4ba6](https://github.com/morluto/rea/commit/d0b4ba608c6a7fbc8a1895c4b131d658d25b2c12))
