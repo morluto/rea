@@ -16,6 +16,7 @@ import {
   inspectAnalysisSettingsInputSchema,
   updateAnalysisSettingsInputSchema,
 } from "../contracts/analysisSettingsContracts.js";
+import { toolContractEntry } from "../contracts/toolContracts.js";
 import { analysisInputErrorFromIssues } from "../domain/inputIssueProjection.js";
 import { AnalysisInputError } from "../domain/analysisErrorCore.js";
 import { err, ok } from "../domain/result.js";
@@ -48,6 +49,33 @@ export class AnalysisSettings {
     );
   }
   inspect(input: z.infer<typeof inspectAnalysisSettingsInputSchema> = {}) {
+    const { operation } = input;
+    if (
+      operation !== undefined &&
+      toolContractEntry(operation) === undefined &&
+      !analysisSettingIds.some((id) =>
+        analysisSettingDefinition(id).operations.includes(operation),
+      )
+    )
+      throw new AnalysisInputError(
+        "inspect_analysis_settings",
+        {
+          // The field is a free string in the schema; refuse names that are
+          // neither an advertised tool nor an operation a setting applies to.
+          conformsToInputContract: true,
+          userMessage: `Unknown operation ${JSON.stringify(operation)}.`,
+          remediationAction:
+            "Call inspect_analysis_settings without operation, or pass an advertised tool name or an operation listed on a setting.",
+        },
+        [
+          {
+            path: ["operation"],
+            reason: "invalid_value",
+            message:
+              "Operation must be an advertised tool name or an operation a setting applies to.",
+          },
+        ],
+      );
     return {
       revision: this.#current.revision,
       scope: "rea-runtime" as const,
