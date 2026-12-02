@@ -125,6 +125,12 @@ export interface RomfsImage {
   readonly limitations: readonly string[];
   /** Why the walk stopped early; the entries and omissions before it stand. */
   readonly stoppedBy?: RomfsWalkFailure;
+  /**
+   * The path-budget limit met while resolving hardlink targets after the
+   * walk had already stopped; `stoppedBy` keeps the walk's own failure, and
+   * this limit's message is in `limitations`.
+   */
+  readonly targetResolutionLimit?: ParseFailureError<"limit">;
 }
 
 export interface RomfsParseOptions {
@@ -1014,6 +1020,7 @@ export async function inventoryRomfsImage(
     entries.map((entry) => [entry.headerOffset, entry.path]),
   );
   let hardlinkTargetsExhausted = false;
+  let targetResolutionLimit: ParseFailureError<"limit"> | undefined;
   const budgetSpentLimitation = `romfs hardlink target was not resolved because expanded paths reached the ${String(maxPathBytes)}-byte path budget; hardlink_target is unknown.`;
   const resolvedEntries = entries.map((entry): RomfsEntry => {
     if (entry.entryType !== "hardlink") return entry;
@@ -1031,7 +1038,7 @@ export async function inventoryRomfsImage(
       } else {
         hardlinkTargetsExhausted = true;
         complete = false;
-        stoppedBy ??= decodeLimit(
+        const spentLimit = decodeLimit(
           ROMFS_FORMAT,
           `romfs expanded paths exceed the ${String(maxPathBytes)}-byte path budget`,
           {
@@ -1041,6 +1048,10 @@ export async function inventoryRomfsImage(
           },
           { offset: entry.headerOffset + 4, field: "spec_info" },
         );
+        // A walk that already stopped keeps its own failure; the spent path
+        // budget is then reported separately instead of being dropped.
+        if (stoppedBy === undefined) stoppedBy = spentLimit;
+        else targetResolutionLimit = spentLimit;
         limitation = budgetSpentLimitation;
       }
     }
@@ -1079,6 +1090,11 @@ export async function inventoryRomfsImage(
       `romfs directory walk stopped early: ${stoppedBy.message}`,
     );
   }
+  if (targetResolutionLimit !== undefined) {
+    limitations.push(
+      `romfs hardlink target resolution stopped early: ${targetResolutionLimit.message}`,
+    );
+  }
 
   return ok({
     metadata: {
@@ -1102,5 +1118,6 @@ export async function inventoryRomfsImage(
     complete,
     limitations,
     ...(stoppedBy === undefined ? {} : { stoppedBy }),
+    ...(targetResolutionLimit === undefined ? {} : { targetResolutionLimit }),
   });
 }

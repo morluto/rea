@@ -361,6 +361,54 @@ describe("romfs domain parser", () => {
     expect(roomy.ok).toBe(true);
   });
 
+  it("keeps a malformed walk stop and reports the hardlink path limit separately", async () => {
+    const built = buildRomfsImage({
+      entries: [
+        { kind: "file", name: "aa", content: "x" },
+        { kind: "hardlink", name: "b", targetPath: "aa" },
+        { kind: "hardlink", name: "c", targetPath: "aa" },
+        {
+          kind: "directory",
+          name: "d",
+          includeDotEntries: false,
+          children: [{ kind: "file", name: "child.txt", content: "x" }],
+        },
+      ],
+    });
+    const dirHeader = built.headerOffsets.get("d")!;
+    // Point d's spec_info back to itself so the walk stops as malformed.
+    const cyclicDir = Buffer.from(built.bytes);
+    cyclicDir.writeUInt32BE(dirHeader, dirHeader + 4);
+    // Listed paths charge 4 + 2 + 2 + 2 bytes; the first resolved target
+    // would charge 2 more, past the 10-byte budget.
+    const reader = { ...bufferReader(cyclicDir), maxPathBytes: 10 };
+
+    const result = await inventoryRomfsImage(cyclicDir.length, reader);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value.complete).toBe(false);
+    expect(result.value.stoppedBy?.kind).toBe("malformed");
+    expect(result.value.stoppedBy?.message).toContain("cycle");
+    expect(result.value.targetResolutionLimit?.kind).toBe("limit");
+    expect(result.value.targetResolutionLimit?.failure.limit).toMatchObject({
+      name: ROMFS_PATH_BYTES_LIMIT,
+      maximum: 10,
+      required: 12,
+    });
+    const joined = result.value.limitations.join("\n");
+    expect(joined).toMatch(/walk stopped early: .*cycle/u);
+    expect(joined).toMatch(/hardlink target resolution stopped early/u);
+    const byPath = new Map(result.value.entries.map((e) => [e.path, e]));
+    expect(byPath.get("b")?.metadata.hardlink_target).toBeNull();
+    expect(byPath.get("c")?.metadata.hardlink_target).toBeNull();
+    expect(byPath.get("c")?.limitations).toContainEqual(
+      expect.stringMatching(/path budget; hardlink_target is unknown/u),
+    );
+
+    const refused = await parseRomfsImage(cyclicDir.length, reader);
+    expect(refused).toMatchObject({ ok: false, error: { kind: "malformed" } });
+  });
+
   it("records superblock checksum mismatch as a limitation and drops completeness", async () => {
     const built = buildRomfsImage({
       volumeName: "bad-sb",

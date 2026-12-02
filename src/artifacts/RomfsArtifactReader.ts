@@ -143,11 +143,17 @@ export class RomfsArtifactReader extends PositionalArtifactReader<
     const limitations = [...image.limitations];
     // A walk stopped by a parser bound publishes its established prefix and
     // then reports the bound. A malformed pointer stays a limitation with
-    // unknown coverage, so its reason is not relabelled as a limit.
+    // unknown coverage, so its reason is not relabelled as a limit; but when
+    // hardlink target resolution then spent the path budget, that budget is
+    // the effective limit and is reported as the terminal failure.
     let terminalFailure =
       image.stoppedBy?.failure.kind === "limit"
         ? asReaderFailure(mapRomfsFailure(image.stoppedBy, signal))
-        : undefined;
+        : image.targetResolutionLimit !== undefined
+          ? asReaderFailure(
+              mapRomfsFailure(image.targetResolutionLimit, signal),
+            )
+          : undefined;
     for (const item of image.entries) {
       const adapterKey = `romfs:${String(item.headerOffset)}`;
       if (item.kind === "file") {

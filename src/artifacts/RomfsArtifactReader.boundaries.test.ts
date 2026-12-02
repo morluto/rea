@@ -9,7 +9,10 @@ import {
 import { collectEntries } from "../../tests/fixtures/artifactEntries.js";
 import { artifactReaderLifecycleCases } from "../../tests/fixtures/artifactReaderLifecycle.js";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
-import type { ArtifactReaderTraversal } from "../resources/index.js";
+import {
+  artifactFixedLimitFailure,
+  type ArtifactReaderTraversal,
+} from "../resources/index.js";
 import {
   RomfsArtifactReader,
   type RomfsReaderLimitOverrides,
@@ -240,6 +243,54 @@ describe("RomfsArtifactReader partial inventories", () => {
     expect(counted.failure).toMatchObject({
       reason: "limit",
       fixedAllowance: { name: "The romfs entry count allowance", limit: 2 },
+    });
+  });
+
+  it("reports the hardlink path limit after a cyclic walk stop", async () => {
+    const built = buildRomfsImage({
+      includeRootDotEntries: false,
+      entries: [
+        { kind: "file", name: "aa", content: "x" },
+        { kind: "hardlink", name: "b", targetPath: "aa" },
+        { kind: "hardlink", name: "c", targetPath: "aa" },
+        {
+          kind: "directory",
+          name: "d",
+          includeDotEntries: false,
+          children: [{ kind: "file", name: "child.txt", content: "x" }],
+        },
+      ],
+    });
+    const dirHeader = built.headerOffsets.get("d")!;
+    const cyclic = Buffer.from(built.bytes);
+    cyclic.writeUInt32BE(dirHeader, dirHeader + 4);
+    const cyclicPath = await writeBoundaryImage(cyclic);
+
+    // Listed paths charge 4 + 2 + 2 + 2 bytes; the first resolved hardlink
+    // target would charge 2 more, past the 10-byte budget.
+    const read = await traverseBoundary(cyclicPath, undefined, {
+      maxPathBytes: 10,
+    });
+    expect(read.paths).toEqual(["aa", "b", "c", "d"]);
+    expect(read.coverage?.status).toBe("unknown");
+    // The cyclic pointer stays a limitation instead of being relabelled.
+    const joined = read.coverage?.limitations.join("\n") ?? "";
+    expect(joined).toMatch(/walk stopped early: .*cycle/u);
+    expect(joined).toMatch(/hardlink target resolution stopped early/u);
+    // The spent path budget is the reported limit, with its recovery facts.
+    expect(read.failure).toMatchObject({
+      reason: "limit",
+      message: "romfs expanded paths exceed the 10-byte path budget",
+      fixedAllowance: artifactFixedLimitFailure(
+        {
+          name: "The romfs expanded path allowance",
+          kind: "parser",
+          limit: 10,
+          unit: "bytes",
+        },
+        "path budget",
+        "memory",
+      ).fixedAllowance,
     });
   });
 });
