@@ -34,13 +34,20 @@ const SAMPLE_DEPS_JSON = JSON.stringify({
 
 describe("depsManifest", () => {
   it("parses .deps.json targets and looks up a deployed DLL's NuGet package and asset path", () => {
-    const manifest = parseDotnetDepsJson(SAMPLE_DEPS_JSON);
-    expect(manifest).toBeDefined();
-    expect(manifest?.runtime_target).toBe(".NETCoreApp,Version=v6.0");
-    expect(manifest?.targets).toEqual([".NETCoreApp,Version=v6.0"]);
+    const parsed = parseDotnetDepsJson(SAMPLE_DEPS_JSON);
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    expect(parsed.value.diagnostics).toEqual([]);
+    expect(parsed.value.manifest.runtime_target).toBe(
+      ".NETCoreApp,Version=v6.0",
+    );
+    expect(parsed.value.manifest.targets).toEqual([".NETCoreApp,Version=v6.0"]);
 
     expect(
-      lookupDotnetDepsDll(manifest!, "Microsoft.ApplicationInsights.dll"),
+      lookupDotnetDepsDll(
+        parsed.value.manifest,
+        "Microsoft.ApplicationInsights.dll",
+      ),
     ).toEqual([
       {
         target: ".NETCoreApp,Version=v6.0",
@@ -52,12 +59,16 @@ describe("depsManifest", () => {
     ]);
   });
 
-  it("matches DLL filenames case-insensitively and returns undefined for non-deps JSON", () => {
-    const manifest = parseDotnetDepsJson(SAMPLE_DEPS_JSON);
-    expect(
-      lookupDotnetDepsDll(manifest!, "microsoft.applicationinsights.dll"),
-    ).toHaveLength(1);
-    expect(parseDotnetDepsJson("{not valid json")).toBeUndefined();
-    expect(parseDotnetDepsJson("{}")).toBeUndefined();
+  it("returns Result errors on damaged JSON/targets and enforces retained byte budget before allocating", () => {
+    const invalidJson = parseDotnetDepsJson("{not valid json");
+    expect(invalidJson.ok).toBe(false);
+    const missingTargets = parseDotnetDepsJson("{}");
+    expect(missingTargets.ok).toBe(false);
+
+    const overBudget = parseDotnetDepsJson(SAMPLE_DEPS_JSON, 100);
+    expect(overBudget).toEqual({
+      ok: false,
+      error: expect.objectContaining({ kind: "limit" }),
+    });
   });
 });

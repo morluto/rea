@@ -282,20 +282,17 @@ export const inspectDesktopFile = async (
   if ((native || mz) && size >= 12)
     await observe(() => inspectPckTrailer(size, read, fact));
   if (row.path.toLowerCase().endsWith(".deps.json") && size > 0)
-    await observe(() => inspectDepsJson(prefix, size, budget, read, fact));
+    await observe(() => inspectDepsJson(prefix, size, row, budget, read, fact));
 };
-
-const MAX_DEPS_JSON_BYTES = 1024 * 1024;
 
 const inspectDepsJson = async (
   prefix: Buffer,
   size: number,
+  row: DesktopFile,
   budget: DesktopReadBudget,
   read: DesktopByteRead,
   fact: RecordDesktopFact,
 ): Promise<void> => {
-  const remaining = budget.maximum - budget.bytes;
-  if (size > MAX_DEPS_JSON_BYTES || size - prefix.length > remaining) return;
   const full =
     size <= prefix.length
       ? prefix.subarray(0, size)
@@ -303,15 +300,31 @@ const inspectDepsJson = async (
           prefix,
           await read(prefix.length, size - prefix.length),
         ]);
-  const manifest = parseDotnetDepsJson(full.toString("utf8"));
-  if (manifest === undefined) return;
+  const availableRetained = Math.max(
+    0,
+    budget.maximumRetainedBytes - budget.retainedBytes - RETAINED_FACT_BYTES,
+  );
+  const parsed = parseDotnetDepsJson(full.toString("utf8"), availableRetained);
+  if (!parsed.ok) {
+    if (parsed.error.kind === "limit") throw retainedFactsLimit();
+    row.issues.push(parsed.error.message);
+    return;
+  }
+  for (const diagnostic of parsed.value.diagnostics)
+    row.issues.push(diagnostic);
   fact({
     kind: "dotnet-deps-manifest",
     offset: 0,
     value: {
-      runtime_target: manifest.runtime_target,
-      targets: [...manifest.targets],
-      assets: manifest.assets.map((asset) => ({ ...asset })),
+      runtime_target: parsed.value.manifest.runtime_target,
+      targets: parsed.value.manifest.targets as string[],
+      assets: parsed.value.manifest.assets as {
+        target: string;
+        library: string;
+        asset_path: string;
+        file_name: string;
+        asset_kind: "runtime" | "native" | "resource";
+      }[],
     },
   });
 };
