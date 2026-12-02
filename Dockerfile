@@ -14,6 +14,11 @@ ARG TEMURIN_JDK_MAJOR=25
 ARG GHIDRA_URL=https://github.com/NationalSecurityAgency/ghidra/releases/download/Ghidra_12.2_build/ghidra_12.2_PUBLIC_20261016.zip
 ARG GHIDRA_SHA256=
 
+# Selector args must exist at global scope so they can parameterise FROM.
+ARG WITH_APKTOOL=0
+ARG WITH_JADX=0
+ARG WITH_GHIDRA=0
+
 # ---------------------------------------------------------------------------
 # base: core OS + REA. Everything else is additive.
 # ---------------------------------------------------------------------------
@@ -21,11 +26,21 @@ FROM node:24-bookworm-slim@${BASE_DIGEST} AS base
 SHELL ["/bin/sh", "-euxc"]
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     --mount=type=cache,target=/var/lib/apt,sharing=locked \
-    apt-get update && apt-get install -y --no-install-recommends \
-      ca-certificates curl git file binutils xxd unzip procps python3
+    apt-get update \
+ && apt-get install -y --no-install-recommends \
+      ca-certificates curl git file binutils xxd unzip procps python3 netcat-openbsd \
+ && apt-get clean \
+ && rm -rf /var/lib/apt/lists/*
 ARG REA_VERSION
 RUN --mount=type=cache,target=/root/.npm,sharing=locked \
     npm install --global "rea-agents@${REA_VERSION}"
+
+# ---------------------------------------------------------------------------
+# empty-src: the "tool is off" source for conditional COPY. Keeps /out empty
+# so the runtime COPY can always succeed without materialising a downloader.
+# ---------------------------------------------------------------------------
+FROM base AS empty-src
+RUN mkdir -p /out
 
 # ---------------------------------------------------------------------------
 # Tool downloaders. Each stage caches on its own build args — flipping
@@ -60,6 +75,27 @@ RUN curl -fsSLo /tmp/ghidra.zip "$GHIDRA_URL" \
  && mkdir -p /out && unzip -q /tmp/ghidra.zip -d /out && mv /out/ghidra_*_PUBLIC /out/ghidra
 
 # ---------------------------------------------------------------------------
+# Conditional source selectors. BuildKit only builds stages reachable from
+# the final COPY --from, so when WITH_X=0 the matching fetch-X stage is
+# skipped entirely and nothing is downloaded or shipped. Variable expansion
+# is only supported in FROM, not in COPY --from, so we alias each selected
+# stage to a static name once and let the runtime stage COPY from that.
+# ---------------------------------------------------------------------------
+FROM empty-src       AS src-apktool-0
+FROM fetch-apktool   AS src-apktool-1
+FROM empty-src       AS src-jadx-0
+FROM fetch-jadx      AS src-jadx-1
+FROM empty-src       AS src-temurin-0
+FROM fetch-temurin   AS src-temurin-1
+FROM empty-src       AS src-ghidra-0
+FROM fetch-ghidra    AS src-ghidra-1
+
+FROM src-apktool-${WITH_APKTOOL} AS apktool-source
+FROM src-jadx-${WITH_JADX}       AS jadx-source
+FROM src-temurin-${WITH_GHIDRA}  AS temurin-source
+FROM src-ghidra-${WITH_GHIDRA}   AS ghidra-source
+
+# ---------------------------------------------------------------------------
 # runtime: the shipped image. Every WITH_<tool>=1 enables one feature.
 # ---------------------------------------------------------------------------
 FROM base AS runtime
@@ -68,60 +104,88 @@ ARG WITH_JDK=0
 ARG WITH_APKTOOL=0
 ARG WITH_JADX=0
 ARG WITH_ADB=0
-ARG WITH_FRIDA=0
 ARG WITH_GDB=0
 ARG WITH_YARA=0
 ARG WITH_PLAYWRIGHT=0
 ARG WITH_GHIDRA=0
 
-# One apt layer for every selected OS tool.
+# One apt layer per selected OS tool. Build the package list first so an
+# empty selection skips `apt-get install` (which errors with no args), and
+# chain with && so a failing `apt-get update` fails the whole RUN.
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     --mount=type=cache,target=/var/lib/apt,sharing=locked \
-    apt-get update && apt-get install -y --no-install-recommends \
-      $([ "$WITH_JDK$WITH_APKTOOL$WITH_JADX" != "000" ] && [ "$WITH_GHIDRA" != "1" ] && echo default-jdk-headless) \
-      $([ "$WITH_ADB" = "1" ] && echo android-tools-adb) \
-      $([ "$WITH_FRIDA" = "1" ] && echo python3-pip) \
-      $([ "$WITH_GDB" = "1" ] && echo gdb gdb-multiarch) \
-      $([ "$WITH_YARA" = "1" ] && echo yara) \
-      ; apt-get clean
+    set -eu; \
+    PKGS=""; \
+    [ "$WITH_ADB"  = "1" ] && PKGS="$PKGS android-tools-adb" || true; \
+    [ "$WITH_GDB"  = "1" ] && PKGS="$PKGS gdb gdb-multiarch" || true; \
+    [ "$WITH_YARA" = "1" ] && PKGS="$PKGS yara" || true; \
+    # Debian JDK covers JADX/Apktool when Ghidra is off; WITH_GHIDRA brings Temurin 25.
+    if [ "$WITH_GHIDRA" != "1" ] && \
+       { [ "$WITH_JDK" = "1" ] || [ "$WITH_APKTOOL" = "1" ] || [ "$WITH_JADX" = "1" ]; }; then \
+      PKGS="$PKGS default-jdk-headless"; \
+    fi; \
+    if [ -n "$PKGS" ]; then \
+      apt-get update \
+   && apt-get install -y --no-install-recommends $PKGS \
+   && apt-get clean \
+   && rm -rf /var/lib/apt/lists/*; \
+    fi
 
 # JDK — Ghidra 12.2+ needs JDK 25 (Temurin). Otherwise use Debian default-jdk.
 RUN if [ "$WITH_GHIDRA" = "1" ]; then \
       ln -sfn /opt/jdk-temurin /opt/jdk; \
-    elif [ "$WITH_JDK$WITH_APKTOOL$WITH_JADX" != "000" ]; then \
+    elif [ "$WITH_JDK" = "1" ] || [ "$WITH_APKTOOL" = "1" ] || [ "$WITH_JADX" = "1" ]; then \
       ln -sfn /usr/lib/jvm/default-java /opt/jdk; \
     fi
 
-# Pull each selected tool from its downloader stage.
-COPY --from=fetch-apktool /out/apktool     /tmp/with-apktool/apktool
-COPY --from=fetch-apktool /out/apktool.jar /tmp/with-apktool/apktool.jar
-COPY --from=fetch-jadx    /out/jadx-headless-mcp.jar /tmp/with-jadx/jadx-headless-mcp.jar
-COPY --from=fetch-temurin /out/jdk         /tmp/with-ghidra/jdk-temurin
-COPY --from=fetch-ghidra  /out/ghidra      /tmp/with-ghidra/ghidra
-RUN if [ "$WITH_APKTOOL" = "1" ]; then mv /tmp/with-apktool/apktool /usr/local/bin/ && mv /tmp/with-apktool/apktool.jar /usr/local/bin/; fi \
- && if [ "$WITH_JADX"    = "1" ]; then mv /tmp/with-jadx/jadx-headless-mcp.jar /opt/; fi \
- && if [ "$WITH_GHIDRA"  = "1" ]; then mv /tmp/with-ghidra/jdk-temurin /opt/ && mv /tmp/with-ghidra/ghidra /opt/; fi \
- && rm -rf /tmp/with-*
+# Conditional COPY: the *-source aliases above resolve to empty-src when the
+# matching WITH_X flag is 0, so nothing from a downloader ever enters the
+# image layers in the minimal build.
+COPY --from=apktool-source /out /tmp/apktool-src
+COPY --from=jadx-source    /out /tmp/jadx-src
+COPY --from=temurin-source /out /tmp/temurin-src
+COPY --from=ghidra-source  /out /tmp/ghidra-src
+RUN set -e; \
+    if [ "$WITH_APKTOOL" = "1" ]; then \
+      mv /tmp/apktool-src/apktool     /usr/local/bin/apktool; \
+      mv /tmp/apktool-src/apktool.jar /usr/local/bin/apktool.jar; \
+    fi; \
+    if [ "$WITH_JADX" = "1" ]; then \
+      mv /tmp/jadx-src/jadx-headless-mcp.jar /opt/jadx-headless-mcp.jar; \
+    fi; \
+    if [ "$WITH_GHIDRA" = "1" ]; then \
+      mv /tmp/temurin-src/jdk /opt/jdk-temurin; \
+      mv /tmp/ghidra-src/ghidra /opt/ghidra; \
+    fi; \
+    rm -rf /tmp/apktool-src /tmp/jadx-src /tmp/temurin-src /tmp/ghidra-src
 
-RUN if [ "$WITH_FRIDA" = "1" ]; then \
-      pip3 install --no-cache-dir --break-system-packages frida-tools; \
-    fi
-
+# Playwright: set PLAYWRIGHT_BROWSERS_PATH in the install command itself so
+# Chromium lands in the shared directory, not root's $HOME cache (the runtime
+# user is `node` and would otherwise lose access).
 ARG PLAYWRIGHT_VERSION
 RUN if [ "$WITH_PLAYWRIGHT" = "1" ]; then \
       mkdir -p /ms-playwright \
-      && npx --yes "playwright@${PLAYWRIGHT_VERSION}" install --with-deps chromium \
-      && chmod -R a+rX /ms-playwright; \
+   && PLAYWRIGHT_BROWSERS_PATH=/ms-playwright \
+        npx --yes "playwright@${PLAYWRIGHT_VERSION}" install --with-deps chromium \
+   && chmod -R a+rX /ms-playwright; \
     fi
+
+# Entrypoint wrapper: only expose provider paths that actually exist in this
+# image. Setting REA_JADX_MCP_JAR or GHIDRA_INSTALL_DIR unconditionally would
+# make `rea doctor` report "configured but broken" for tools that are simply
+# not installed.
+COPY --chmod=0755 <<'SCRIPT' /usr/local/bin/rea-entrypoint
+#!/bin/sh
+[ -x /usr/local/bin/apktool ]      && export REA_APKTOOL_COMMAND=/usr/local/bin/apktool
+[ -f /opt/jadx-headless-mcp.jar ]  && export REA_JADX_MCP_JAR=/opt/jadx-headless-mcp.jar
+[ -d /opt/ghidra ]                 && export GHIDRA_INSTALL_DIR=/opt/ghidra
+exec rea "$@"
+SCRIPT
 
 ENV JAVA_HOME=/opt/jdk \
     PATH=/opt/jdk/bin:/usr/local/bin:/usr/bin:/bin \
-    REA_APKTOOL_COMMAND=/usr/local/bin/apktool \
-    REA_JADX_MCP_JAR=/opt/jadx-headless-mcp.jar \
     REA_JADX_HEAP_MIB=8192 \
-    ADB_SERVER_SOCKET=tcp:adb:5037 \
-    PLAYWRIGHT_BROWSERS_PATH=/ms-playwright \
-    GHIDRA_INSTALL_DIR=/opt/ghidra
+    PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
 
 LABEL org.opencontainers.image.title="REA" \
       org.opencontainers.image.description="Reverse Engineer Anything — CLI and MCP server" \
@@ -132,5 +196,5 @@ RUN mkdir -p /work && chown node:node /work
 USER node
 WORKDIR /work
 
-ENTRYPOINT ["rea"]
+ENTRYPOINT ["/usr/local/bin/rea-entrypoint"]
 CMD ["mcp"]

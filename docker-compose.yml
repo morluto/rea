@@ -6,7 +6,6 @@ x-rea-build: &rea-build
     WITH_APKTOOL: ${WITH_APKTOOL:-1}
     WITH_JADX: ${WITH_JADX:-1}
     WITH_ADB: ${WITH_ADB:-1}
-    WITH_FRIDA: ${WITH_FRIDA:-1}
     WITH_GDB: ${WITH_GDB:-1}
     WITH_YARA: ${WITH_YARA:-1}
     WITH_PLAYWRIGHT: ${WITH_PLAYWRIGHT:-0}
@@ -23,6 +22,8 @@ services:
     volumes:
       - ${TARGET_DIR:-./targets}:/work:ro
     environment:
+      # Compose-only default: the image does not hardcode this hostname, so
+      # standalone `docker run` with WITH_ADB=1 still finds a USB or TCP device.
       ADB_SERVER_SOCKET: tcp:adb:5037
     networks: [rea]
     restart: unless-stopped
@@ -30,17 +31,28 @@ services:
       resources:
         limits:
           memory: 12g
-    command: ["sleep", "infinity"]
+    # The image's ENTRYPOINT is `rea`, so overriding only `command` would run
+    # `rea sleep infinity` and crash-loop. Override the entrypoint instead to
+    # keep the service alive for `docker compose exec rea rea <subcommand>`.
+    entrypoint: ["sleep", "infinity"]
 
   adb:
     profiles: [android]
     image: devicefarmer/adb:latest
     container_name: rea-adb
     restart: unless-stopped
-    ports: ["5037:5037"]
+    # Bind to loopback: REA reaches adb over the compose network as `adb:5037`,
+    # so the host port is only for local debugging and need not be world-reachable.
+    ports: ["127.0.0.1:5037:5037"]
     networks: [rea]
     healthcheck:
-      test: ["CMD-SHELL", "adb version >/dev/null 2>&1 || exit 1"]
+      # `adb devices` contacts the server over 5037, so this reflects server
+      # readiness; `adb version` only checks the client binary is installed.
+      test:
+        [
+          "CMD-SHELL",
+          "adb -H 127.0.0.1 -P 5037 devices >/dev/null 2>&1 || exit 1",
+        ]
       interval: 10s
       timeout: 3s
       retries: 6
@@ -51,7 +63,7 @@ services:
     container_name: rea-android
     privileged: true
     restart: unless-stopped
-    ports: ["5555:5555"]
+    ports: ["127.0.0.1:5555:5555"]
     volumes:
       - redroid-data:/data
     networks: [rea]

@@ -22,7 +22,6 @@ Enable the modules you need. Each is a build arg that defaults to `0`:
 | `WITH_APKTOOL=1`    | Apktool wrapper + `apktool.jar` (pulls JDK)             | `decode-android-resources`, `inspect-apktool-client`                                                                       |
 | `WITH_JADX=1`       | `jadx-headless-mcp` 0.8.0 (pulls JDK, SHA-256 verified) | `inspect-android-package`, `inspect-android-class`, `inspect-android-method`, `inspect-android-jni-bindings`               |
 | `WITH_ADB=1`        | `android-tools-adb`                                     | every `*-adb-*` tool                                                                                                       |
-| `WITH_FRIDA=1`      | `frida-tools` (PyPI)                                    | `instrument-with-frida`, `observe-javascript-runtime`                                                                      |
 | `WITH_GDB=1`        | `gdb` + `gdb-multiarch`                                 | `debug-with-gdb`                                                                                                           |
 | `WITH_YARA=1`       | `yara`                                                  | `inspect-yara-matches`                                                                                                     |
 | `WITH_PLAYWRIGHT=1` | Playwright + Chromium                                   | `capture-browser-scenario`, `capture-web-screenshot`, `inspect-web-*`, `discover-webmcp-tools`, `inspect-playwright-trace` |
@@ -35,10 +34,14 @@ docker build -t rea:android \
   --build-arg WITH_APKTOOL=1 \
   --build-arg WITH_JADX=1 \
   --build-arg WITH_ADB=1 \
-  --build-arg WITH_FRIDA=1 \
   --build-arg WITH_GHIDRA=1 \
   .
 ```
+
+REA's Frida support ships through its npm binding and is always available —
+there is no `WITH_FRIDA` flag. If you also want the Python Frida CLI
+(`frida-ls-devices`, `frida-trace`), install `frida-tools` yourself inside the
+running container.
 
 Pin a specific REA release with `--build-arg REA_VERSION=x.y.z`. Overridable
 tool versions: `APKTOOL_VERSION`, `JADX_VERSION`, `JADX_SHA256`,
@@ -98,12 +101,12 @@ Build args above wire in JADX, Apktool and Ghidra. If you prefer to keep them on
 the host (or already have a licensed install), build without the flag and mount
 the tool in at run time:
 
-| Engine | Build without, mount at run time                                                                                    |
-| ------ | ------------------------------------------------------------------------------------------------------------------- |
-| Ghidra | `-v /opt/ghidra:/opt/ghidra:ro -e GHIDRA_INSTALL_DIR=/opt/ghidra` (needs a JDK on PATH — set `WITH_JDK=1` at build) |
-| JADX   | Mount `jadx-headless-mcp-0.8.0-all.jar` and set `-e REA_JADX_MCP_JAR=/path/in/container.jar` (needs a JDK)          |
-| Kuna   | `-e REA_KUNA_COMMAND=/path/to/kuna` (mount the binary)                                                              |
-| IDA    | `-e REA_IDA_MCP_CONFIG=...` (see [IDA provider](../providers/ida-provider.md))                                      |
+| Engine | Build without, mount at run time                                                                                                                                                                                                                                                           |
+| ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Ghidra | Ghidra 12.2 requires JDK 25. Easiest path: build with `WITH_GHIDRA=1` to ship the pinned JDK 25 Temurin at `/opt/jdk`, then overlay your own Ghidra tree: `-v /opt/ghidra:/opt/ghidra:ro -e GHIDRA_INSTALL_DIR=/opt/ghidra`. Otherwise mount a JDK 25 at `/opt/jdk` in addition to Ghidra. |
+| JADX   | Mount `jadx-headless-mcp-0.8.0-all.jar` and set `-e REA_JADX_MCP_JAR=/path/in/container.jar` (needs a JDK; `WITH_JDK=1` ships Debian's `default-jdk-headless` which works for JADX)                                                                                                        |
+| Kuna   | `-e REA_KUNA_COMMAND=/path/to/kuna` (mount the binary)                                                                                                                                                                                                                                     |
+| IDA    | `-e REA_IDA_MCP_CONFIG=...` (see [IDA provider](../providers/ida-provider.md))                                                                                                                                                                                                             |
 
 Run `rea doctor` inside the container to print the exact version and remediation
 for each provider:
@@ -114,9 +117,10 @@ docker run --rm rea doctor
 
 ## Dynamic analysis
 
-Enabling `WITH_FRIDA=1` installs the Frida client. Frida still needs an Android
-target it can reach: either a device exported into the container (USB passthrough
-or `adb connect` to a device on your network) or an Android container such as
+REA's Frida support uses the npm `frida` binding shipped with `rea-agents`, so
+`instrument-with-frida` works in any image. Frida still needs an Android target
+it can reach: either a device exported into the container (USB passthrough or
+`adb connect` to a device on your network) or an Android container such as
 [redroid](https://github.com/remote-android/redroid-doc) on the same Docker
 network — see [`docker-compose.yml`](https://github.com/morluto/rea/blob/main/docker-compose.yml)
 for a setup that wires both together.
