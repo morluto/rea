@@ -21,7 +21,7 @@ import {
   boundedViewLimitations,
   pageViewCoverage,
 } from "./analysisViewCoverage.js";
-import { assertOwnedView, type AdmittedView } from "./analysisViewShape.js";
+import { ownedView, type AdmittedView } from "./analysisViewShape.js";
 import { selectByteBoundedViewRows } from "./byteBoundedViewRows.js";
 
 export const nativeInstructionReferencesRequestSchema = z.strictObject({
@@ -51,16 +51,15 @@ const read = createAnalysisViewResultReader(nativeInstructionSchema);
 
 export const projectNativeInstructionReferencesView = (
   parent: AnalysisViewParent,
-  view: AdmittedView,
+  admitted: AdmittedView,
 ) => {
-  if (view.kind !== "native-instruction-references")
+  const view = ownedView<
+    z.output<typeof nativeInstructionReferencesRequestSchema>
+  >(admitted, "native-instruction-references");
+  if (view === undefined)
     return invalidAnalysisView(
       "Use native-instruction-references with this source.",
     );
-  assertOwnedView<z.output<typeof nativeInstructionReferencesRequestSchema>>(
-    view,
-    "native-instruction-references",
-  );
   const parsed = read(parent);
   if (!parsed.ok) return parsed;
   const source = parsed.value;

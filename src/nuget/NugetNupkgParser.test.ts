@@ -539,7 +539,13 @@ const largeRelsFixture = () =>
 it.each([
   { phase: "declared size", required: 4096, reads: 0, appended: [] },
   { phase: "decoder initialization", required: 4096, reads: 1, appended: [] },
-  { phase: "each decoder chunk", required: 1280, reads: 1, appended: [768] },
+  // The chunk path stops at the first excess; the member total is unknown.
+  {
+    phase: "each decoder chunk",
+    required: undefined,
+    reads: 1,
+    appended: [768],
+  },
 ])(
   "enforces the relationships metadata budget at $phase",
   async ({ phase, required, reads, appended }) => {
@@ -579,18 +585,24 @@ it.each([
         return true;
       });
     try {
-      await expect(
-        parseNugetNupkg(bufferByteSource(bytes), artifactOf(bytes), {
-          ...defaults,
-          max_nuspec_bytes: 1024,
-        }),
-      ).rejects.toMatchObject({
-        constructor: ParseFailureError,
+      const refused = await parseNugetNupkg(
+        bufferByteSource(bytes),
+        artifactOf(bytes),
+        { ...defaults, max_nuspec_bytes: 1024 },
+      ).then(
+        () => undefined,
+        (cause: unknown) => cause,
+      );
+      expect(refused).toBeInstanceOf(ParseFailureError);
+      expect(refused).toMatchObject({
         failure: {
           kind: "limit",
-          limit: { name: "max_nuspec_bytes", maximum: 1024, required },
+          limit: { name: "max_nuspec_bytes", maximum: 1024 },
         },
       });
+      if (required === undefined)
+        expect(refused).not.toHaveProperty("failure.limit.required");
+      else expect(refused).toHaveProperty("failure.limit.required", required);
       expect(memberReads).toBe(reads);
       expect(initialize.mock.calls.map(([size]) => size)).toEqual(appended);
       expect(sink.mock.calls.map(([chunk]) => chunk.byteLength)).toEqual(

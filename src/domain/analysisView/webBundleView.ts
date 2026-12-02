@@ -13,7 +13,7 @@ import { selectByteBoundedViewRows } from "./byteBoundedViewRows.js";
 import { filterSet, pickSourceOrderedFields } from "./selectViewRows.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
-  assertOwnedView,
+  ownedView,
   type AdmittedView,
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
@@ -142,14 +142,13 @@ const viewSourceUnknowns = (
 /** Historical projection of completed analyze_web_bundle Evidence. */
 export const projectWebBundleView = (
   parent: AnalysisViewParent,
-  selected: AdmittedView,
+  admitted: AdmittedView,
 ) => {
-  if (selected.kind !== "web-bundle" && selected.kind !== "summary")
-    return invalidAnalysisView("Select a web-bundle or summary view.", "kind");
-
-  assertOwnedView<
+  const selected = ownedView<
     SummaryAnalysisView | z.output<typeof webBundleViewRequestSchema>
-  >(selected, "summary", "web-bundle");
+  >(admitted, "summary", "web-bundle");
+  if (selected === undefined)
+    return invalidAnalysisView("Select a web-bundle or summary view.", "kind");
   if (parent.operation !== "analyze_web_bundle")
     return err(
       analysisViewInputError([

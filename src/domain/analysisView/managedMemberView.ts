@@ -1,3 +1,8 @@
+import type { JsonValue } from "../jsonValue.js";
+import {
+  PLACEHOLDER_COVERAGE,
+  selectByteBoundedViewRows,
+} from "./byteBoundedViewRows.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import { appendToMapList } from "../appendToMapList.js";
 import { invalidAnalysisView } from "./analysisViewErrors.js";
@@ -10,7 +15,7 @@ import {
 import { ok } from "../result.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
-  assertOwnedView,
+  ownedView,
   type AdmittedView,
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
@@ -402,15 +407,15 @@ const summarizeMembers = (
 /** Project authenticated member Evidence without reading a path or invoking a provider. */
 export const projectManagedMemberView = (
   parent: AnalysisViewParent,
-  view: AdmittedView,
+  admitted: AdmittedView,
 ) => {
-  if (view.kind !== "summary" && view.kind !== "managed-members")
+  const view = ownedView<
+    SummaryAnalysisView | z.output<typeof managedMembersViewRequestSchema>
+  >(admitted, "summary", "managed-members");
+  if (view === undefined)
     return invalidAnalysisView(
       "Managed member inspection supports summary and managed-members views.",
     );
-  assertOwnedView<
-    SummaryAnalysisView | z.output<typeof managedMembersViewRequestSchema>
-  >(view, "summary", "managed-members");
   const parsed = parseMemberReport(parent);
   if (!parsed.ok) return parsed;
   const report = parsed.value;
@@ -481,10 +486,9 @@ export const projectManagedMemberView = (
     shared.unknowns.push(
       `${page.unresolved_filter_rows} source rows have unknown requested names or declaring types and may match the filters; the matched total excludes them.`,
     );
-  return ok({
+  const envelope = {
     kind: "managed-members" as const,
     view,
-    page,
     ...shared,
     module: report.module,
     signature_resolution: report.signature_resolution,
@@ -511,6 +515,28 @@ export const projectManagedMemberView = (
             issues: report.user_strings.issues,
           }
         : report.coverage,
+  };
+  type PageRow = (typeof page.rows)[number];
+  const bounded = selectByteBoundedViewRows<PageRow, PageRow>(
+    page.rows,
+    { offset: 0, limit: page.rows.length },
+    { matches: undefined, project: (row) => row },
+    {
+      parentEvidenceId: parent.evidenceId,
+      envelope: {
+        ...envelope,
+        page: { ...page, rows: [] },
+        coverage: PLACEHOLDER_COVERAGE,
+      } as unknown as JsonValue,
+      facet: `managed ${view.collection}`,
+    },
+  );
+  if (!bounded.ok) return bounded;
+  // Every selection owns its row array. Keep the collection-specific row type.
+  page.rows.length = bounded.value.rows.length;
+  return ok({
+    ...envelope,
+    page,
     coverage: pageViewCoverage(view.offset, page.rows.length, total),
   });
 };

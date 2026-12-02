@@ -946,3 +946,80 @@ it("binds views to their parent and each page to its own collection", async () =
   ])
     expect(parseMcpToolError(rejected).error.code).toBe("invalid_request");
 });
+
+it.each([
+  { bytes: 3_000_000, lengths: [1, 1, 1] },
+  { bytes: 400_000, lengths: [2, 1] },
+])(
+  "continues retained batch pages with $bytes bytes per body",
+  async ({ bytes, lengths }) => {
+    const items = ["a", "b", "c"].map((address, index) => ({
+      address,
+      procedure: {
+        status: "resolved",
+        address: "0x" + String(index + 1),
+        name: null,
+      },
+      status: "ok",
+      pseudocode: "/*" + address.repeat(bytes) + "*/",
+    }));
+    const parent = createEvidence(
+      unknownTarget("not-observed"),
+      { id: "fixture", name: "Fixture", version: "1" },
+      {
+        operation: "batch_decompile",
+        parameters: {},
+        result: { items, total: 3, succeeded: 3, failed: 0 },
+        predicateType: "rea.analysis",
+        confidence: "derived",
+        authority: "shipped-artifact",
+      },
+    );
+    const session = createTestBinarySession(() => {
+      throw new Error("Retained views must not call a provider");
+    });
+    expect(session.recordEvidence(parent).ok).toBe(true);
+    const { client, close } = await createApplicationMcpHarness({ session });
+    onTestFinished(close);
+    let offset = 0;
+    for (const length of lengths) {
+      const reply = await client.callTool({
+        name: "inspect_analysis_view",
+        arguments: {
+          source: retained(parent.evidence_id),
+          view: {
+            kind: "batch-decompile",
+            collection: "items",
+            include_pseudocode: true,
+            limit: 3,
+            offset,
+          },
+        },
+      });
+      expect(reply.isError).not.toBe(true);
+      const page = z
+        .object({
+          items: z.array(
+            z.object({ index: z.number(), pseudocode: z.string() }),
+          ),
+          coverage: z.object({
+            total: z.number(),
+            next_offset: z.number().nullable(),
+          }),
+        })
+        .parse(parseEvidence(reply.structuredContent).normalized_result);
+      expect(page.items).toHaveLength(length);
+      for (const [i, row] of page.items.entries())
+        expect(row).toMatchObject({
+          index: offset + i,
+          pseudocode: items[offset + i]!.pseudocode,
+        });
+      const next = offset + length;
+      expect(page.coverage).toMatchObject({
+        total: 3,
+        next_offset: next < 3 ? next : null,
+      });
+      offset = page.coverage.next_offset ?? next;
+    }
+  },
+);
