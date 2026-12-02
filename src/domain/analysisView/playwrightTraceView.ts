@@ -222,6 +222,30 @@ const selectCandidateRows = <Source, Row>(
   );
 };
 
+const selectSingleFieldRows = <
+  Key extends string,
+  Source extends Record<Key, string | null>,
+  Row,
+>(
+  report: PlaywrightTrace,
+  selection: {
+    readonly rows: readonly Source[];
+    readonly key: Key;
+    readonly values: readonly string[] | undefined;
+  },
+  view: { readonly offset: number; readonly limit: number },
+  project: (row: Source) => Row,
+) => {
+  const { rows, key, values } = selection;
+  const filter = filterSet(values);
+  if (filter === undefined)
+    return selectViewRows(rows, view, undefined, project);
+  const candidates = candidateIndices(report, rows, key, filter);
+  return candidates === undefined
+    ? selectViewRows(rows, view, (row) => allows(filter, row[key]), project)
+    : selectCandidateRows(rows, candidates, view, undefined, project);
+};
+
 const selectRows = (
   report: PlaywrightTrace,
   view: Exclude<View, { collection: "event-text" }>,
@@ -301,9 +325,6 @@ const selectRows = (
     return selectViewRows(report.members, view, undefined, projectMember);
   }
   if (view.collection === "streams") {
-    const ids = filterSet(view.stream_ids);
-    const matchStream = (row: PlaywrightTrace["streams"][number]): boolean =>
-      allows(ids, row.stream_id);
     const streamFields = view.fields ?? [
       "producer",
       "lines",
@@ -317,29 +338,13 @@ const selectRows = (
       version: row.version,
       state: row.state,
     });
-    if (ids !== undefined) {
-      const candidates = candidateIndices(
-        report,
-        report.streams,
-        "stream_id",
-        ids,
-      );
-      if (candidates !== undefined)
-        return selectCandidateRows(
-          report.streams,
-          candidates,
-          view,
-          undefined,
-          projectStream,
-        );
-      return selectViewRows(report.streams, view, matchStream, projectStream);
-    }
-    return selectViewRows(report.streams, view, undefined, projectStream);
+    return selectSingleFieldRows(
+      report,
+      { rows: report.streams, key: "stream_id", values: view.stream_ids },
+      view,
+      projectStream,
+    );
   }
-  const codes = filterSet(view.codes);
-  const matchDiagnostic = (
-    row: PlaywrightTrace["diagnostics"][number],
-  ): boolean => allows(codes, row.code);
   const diagnosticFields = view.fields ?? ["message"];
   const projectDiagnostic = (row: PlaywrightTrace["diagnostics"][number]) => ({
     ...pickFields(row, diagnosticFields),
@@ -348,29 +353,12 @@ const selectRows = (
     line: row.line,
     code: row.code,
   });
-  if (codes !== undefined) {
-    const candidates = candidateIndices(
-      report,
-      report.diagnostics,
-      "code",
-      codes,
-    );
-    if (candidates !== undefined)
-      return selectCandidateRows(
-        report.diagnostics,
-        candidates,
-        view,
-        undefined,
-        projectDiagnostic,
-      );
-    return selectViewRows(
-      report.diagnostics,
-      view,
-      matchDiagnostic,
-      projectDiagnostic,
-    );
-  }
-  return selectViewRows(report.diagnostics, view, undefined, projectDiagnostic);
+  return selectSingleFieldRows(
+    report,
+    { rows: report.diagnostics, key: "code", values: view.codes },
+    view,
+    projectDiagnostic,
+  );
 };
 const selectEventText = (
   report: PlaywrightTrace,

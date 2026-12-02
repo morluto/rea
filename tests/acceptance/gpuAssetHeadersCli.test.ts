@@ -135,6 +135,27 @@ cliTest.for([
     extent: "truncated",
   },
   {
+    label: "an R1_UNORM payload missing its final byte",
+    dxgiFormat: 66,
+    payloadBytes: 8_191,
+    expected: 8_192,
+    extent: "truncated",
+  },
+  {
+    label: "a complete G8R8_G8B8_UNORM payload",
+    dxgiFormat: 69,
+    payloadBytes: 131_072,
+    expected: 131_072,
+    extent: "consistent",
+  },
+  {
+    label: "an R8G8_B8G8_UNORM payload with a trailing byte",
+    dxgiFormat: 68,
+    payloadBytes: 131_073,
+    expected: 131_072,
+    extent: "trailing-bytes",
+  },
+  {
     label: "an NV12 header with no payload",
     dxgiFormat: 103,
     payloadBytes: 0,

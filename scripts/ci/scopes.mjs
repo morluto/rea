@@ -887,3 +887,7 @@ export const MANUAL_VERIFIERS = [
   "scripts/lib/ghidra-*-snapshot-e2e.mjs",
   "scripts/lib/real-ghidra-snapshot-lifecycle.mjs",
 ];
+
+// The OpenCode verifier also runs in the pull-request registration workflow.
+// Keep edits to it out of the manual-only verifier path.
+export const AUTOMATIC_VERIFIERS = ["scripts/verify-opencode-client.mjs"];
