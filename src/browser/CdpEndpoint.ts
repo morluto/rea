@@ -495,7 +495,8 @@ export const readCdpJson = async (
     };
     request_ = request(
       url,
-      { method: "GET", headers: { Accept: "application/json" } },
+      // An idle socket from earlier discovery can be retired by the endpoint.
+      { method: "GET", agent: false, headers: { Accept: "application/json" } },
       (received) => {
         response = received;
         if (settled) {

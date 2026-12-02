@@ -2465,6 +2465,7 @@ const scopesSchema = z.object({
     }),
   ),
   MANUAL_VERIFIERS: z.array(z.string()),
+  AUTOMATIC_VERIFIERS: z.array(z.string()),
 });
 
 const loadScopes = async () =>
@@ -2516,7 +2517,8 @@ it("owns every explicit native-host test path with the lane that runs it", async
 });
 
 it("never runs a manual-only verifier from an automatic workflow", async () => {
-  const { MANUAL_VERIFIERS, CI_LANES } = await loadScopes();
+  const { MANUAL_VERIFIERS, AUTOMATIC_VERIFIERS, CI_LANES } =
+    await loadScopes();
   const ownedAutomaticInputs = Object.values(CI_LANES).flatMap(
     (lane) => lane.earlyInputs ?? [],
   );
@@ -2559,9 +2561,15 @@ it("never runs a manual-only verifier from an automatic workflow", async () => {
   }
   expect(files.size).toBeGreaterThan(0);
   expect(
+    [...files].filter((file) =>
+      AUTOMATIC_VERIFIERS.some((pattern) => matchesGlob(file, pattern)),
+    ),
+  ).toEqual(AUTOMATIC_VERIFIERS);
+  expect(
     [...files].filter(
       (file) =>
         MANUAL_VERIFIERS.some((pattern) => matchesGlob(file, pattern)) &&
+        !AUTOMATIC_VERIFIERS.some((pattern) => matchesGlob(file, pattern)) &&
         !ownedAutomaticInputs.some((pattern) => matchesGlob(file, pattern)),
     ),
   ).toEqual([]);

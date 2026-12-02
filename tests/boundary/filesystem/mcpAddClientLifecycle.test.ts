@@ -3,7 +3,6 @@ import { registerMcpClientsOnHost } from "../../fixtures/mcpRegistration.js";
 import { HOST_PLATFORM } from "../../../src/platform/HostPlatform.js";
 import {
   chmod,
-  copyFile,
   lstat,
   mkdir,
   readFile,
@@ -15,7 +14,6 @@ import {
   symlink,
   writeFile,
 } from "node:fs/promises";
-import { constants as fsConstants } from "node:fs";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { parseClientConfiguration } from "../../../src/application/ClientConfigurationDocument.js";
@@ -40,11 +38,11 @@ import {
   systemUninstallHost,
 } from "../../../src/application/Uninstall.js";
 import type { UninstallFileSystem } from "../../../src/application/UninstallShared.js";
-import { ClientConfigurationPublication } from "../../../src/application/ClientConfigurationPublication.js";
 import { existingMaintenanceScope } from "../../../src/application/UpdateMaintenance.js";
 import { ArtifactResourceScope } from "../../../src/resources/ArtifactResourceScope.js";
 import { OwnedFileHandle } from "../../../src/filesystem/OwnedFileHandle.js";
 import { clearClientLocationEnvironment } from "../../fixtures/clientEnvironment.js";
+import { uninstallFileSystem } from "../../support/uninstallFileSystem.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
 const platform = process.platform;
@@ -891,18 +889,13 @@ it.skipIf(platform === "win32")(
     // The system layer belongs to another user; only REA's write target must
     // be the caller's.
     const fileSystem: UninstallFileSystem = {
-      readText: (path) => readFile(path, "utf8"),
-      copy: (source, destination) =>
-        copyFile(source, destination, fsConstants.COPYFILE_EXCL),
-      publishConfiguration: (path, contents, original) =>
-        ClientConfigurationPublication.write(path, contents, original),
+      ...uninstallFileSystem,
       stat: async (path) => {
         const stats = await lstat(path);
         if (path === system) stats.uid += 1;
         return stats;
       },
-      realpath: (path) => realpath(path),
-      remove: (path) => rm(path, { recursive: true }),
+      realpath,
     };
     const uninstall = await runUninstall(
       false,

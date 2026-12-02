@@ -572,6 +572,19 @@ it("serves every input schema within Codex's compaction threshold with setting I
       Buffer.byteLength(JSON.stringify(tool.inputSchema)),
       tool.name,
     ).toBeLessThanOrEqual(5_000);
+  // A reduced schema near the budget drops name-derived descriptions before
+  // its rules.
+  const bundle = served.find(({ name }) => name === "analyze_web_bundle");
+  expect(bundle?.inputSchema).toMatchObject({
+    properties: {
+      detail: { enum: ["complete", "summary"] },
+      cdp_endpoint: { pattern: expect.any(String) },
+      discovery_timeout_ms: { minimum: 1 },
+    },
+  });
+  expect(
+    bundle?.inputSchema.properties?.include_console_text,
+  ).not.toHaveProperty("description");
   const settings = served.find(
     ({ name }) => name === "update_analysis_settings",
   );

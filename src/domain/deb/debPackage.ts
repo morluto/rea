@@ -133,7 +133,6 @@ export const DEB_MAINTAINER_SCRIPTS = [
   "prerm",
   "postrm",
   "config",
-  "triggers",
 ] as const;
 
 export const DEB_RELATIONSHIP_FIELDS = [
@@ -520,7 +519,8 @@ const tarEntrySchema = z.strictObject({
 });
 
 const maintainerScriptSchema = z.strictObject({
-  name: z.enum(DEB_MAINTAINER_SCRIPTS),
+  // Reports saved by earlier releases may list the triggers directive file.
+  name: z.enum([...DEB_MAINTAINER_SCRIPTS, "triggers"]),
   interpreter: nullableText,
   bytes: uint,
 });

@@ -1,3 +1,4 @@
+import { hasUnpairedSurrogate } from "../kernel/hasUnpairedSurrogate.js";
 import { constants } from "node:buffer";
 import type { Writable } from "node:stream";
 
@@ -30,7 +31,6 @@ import {
   delimitedOutputInputError,
   containsUnpairedSurrogate,
   containsUnrepresentableMarkdown,
-  hasUnpairedSurrogate,
 } from "./cliOutputFormatter.js";
 import {
   cliEvidencePublicationReceipt,
@@ -233,6 +233,16 @@ export const createCliResultOutput = (
         >;
       }
     | undefined;
+  const writeOwnedOutput = async (send: () => Promise<void>): Promise<true> => {
+    handled = true;
+    try {
+      await send();
+    } catch (cause: unknown) {
+      failed = true;
+      throw cause;
+    }
+    return true;
+  };
   const recoverFormattingFailure = async (cause: unknown): Promise<boolean> => {
     // A rejected command never reaches write(). Destination failures retain
     // handled ownership. Only a completed, unwritten result can be replaced.
@@ -317,14 +327,7 @@ export const createCliResultOutput = (
       format === "jsonl" ? jsonLinesErrorRecord(document) : document,
       recoveryFormat,
     );
-    handled = true;
-    try {
-      await writeOutputText(destination, `${text}\n`);
-    } catch (writeFailure: unknown) {
-      failed = true;
-      throw writeFailure;
-    }
-    return true;
+    return writeOwnedOutput(() => writeOutputText(destination, `${text}\n`));
   };
   const write = async (
     value: unknown,
@@ -440,17 +443,9 @@ export const createCliResultOutput = (
     );
     if (humanFailure !== undefined) {
       onHumanFailure();
-      handled = true;
-      try {
-        await writeOutputText(
-          destination,
-          renderHumanAnalysisError(humanFailure),
-        );
-      } catch (cause: unknown) {
-        failed = true;
-        throw cause;
-      }
-      return true;
+      return writeOwnedOutput(() =>
+        writeOutputText(destination, renderHumanAnalysisError(humanFailure)),
+      );
     }
     const filterPaths = options.filterPaths?.ok
       ? options.filterPaths.value
@@ -511,19 +506,14 @@ export const createCliResultOutput = (
                 metadata.command,
               ),
             );
-        handled = true;
-        try {
-          await writeJsonOutput(
+        return writeOwnedOutput(() =>
+          writeJsonOutput(
             options.fullOutput
               ? { ok: false, error: operationFailure, meta }
               : operationFailure,
             destination,
-          );
-        } catch (cause: unknown) {
-          failed = true;
-          throw cause;
-        }
-        return true;
+          ),
+        );
       }
       const selection = resolveDelimitedRows(
         value,
@@ -540,27 +530,19 @@ export const createCliResultOutput = (
         error = projectAnalysisError(
           retainCliPublicationOnError(prepared.error),
         );
-        handled = true;
-        try {
-          await writeJsonOutput(
+        await writeOwnedOutput(() =>
+          writeJsonOutput(
             options.fullOutput ? { ok: false, error, meta } : error,
             destination,
-          );
-        } catch (writeFailure: unknown) {
-          failed = true;
-          throw writeFailure;
-        }
+          ),
+        );
       } else {
-        handled = true;
-        try {
-          await writeOutputParts(
+        await writeOwnedOutput(() =>
+          writeOutputParts(
             destination,
             formatDelimitedOutputParts(prepared.value),
-          );
-        } catch (cause: unknown) {
-          failed = true;
-          throw cause;
-        }
+          ),
+        );
       }
       return true;
     }
@@ -641,17 +623,9 @@ export const createCliResultOutput = (
             meta: { command: metadata.command, duration: metadata.duration },
           }
         : error;
-      handled = true;
-      try {
-        await writeOutputText(
-          destination,
-          `${formatCliOutput(document, format)}\n`,
-        );
-      } catch (cause: unknown) {
-        failed = true;
-        throw cause;
-      }
-      return true;
+      return writeOwnedOutput(() =>
+        writeOutputText(destination, `${formatCliOutput(document, format)}\n`),
+      );
     };
     if (
       format === "md" &&
@@ -756,14 +730,9 @@ export const createCliResultOutput = (
             formatted += part;
         } else formatted = `${formatCliOutput(tokenValue, format)}\n`;
         const count = estimateTokenCount(formatted);
-        handled = true;
-        try {
-          await writeOutputText(destination, `${count}\n`);
-          return true;
-        } catch (cause: unknown) {
-          failed = true;
-          throw cause;
-        }
+        return writeOwnedOutput(() =>
+          writeOutputText(destination, `${count}\n`),
+        );
       }
       error = projectAnalysisError(
         retainCliPublicationOnError(
@@ -816,19 +785,14 @@ export const createCliResultOutput = (
             format,
           )
         : window.text;
-      handled = true;
-      try {
-        await writeOutputText(
+      return writeOwnedOutput(() =>
+        writeOutputText(
           destination,
           outputDocument.endsWith("\n")
             ? outputDocument
             : `${outputDocument}\n`,
-        );
-      } catch (cause: unknown) {
-        failed = true;
-        throw cause;
-      }
-      return true;
+        ),
+      );
     }
     if (format === "toon") {
       await writeToonOutput(
@@ -1007,12 +971,12 @@ const applyCliOutputFilter = (
 ): FilterProjection => {
   if (paths.length === 0) return ok(value);
   if (Array.isArray(value)) {
-    if (paths.some((path) => path[0] !== undefined && "start" in path[0]))
+    if (paths.some((path) => path[0] !== undefined && !("key" in path[0])))
       return projectArraySlices(
         value,
         paths.flatMap((path) => {
           const first = path[0];
-          if (first === undefined || "start" in first) return [path];
+          if (first === undefined || !("key" in first)) return [path];
           // Root keys retain implicit per-record traversal, including
           // numeric keys. Only nested array keys address array positions.
           return expandImplicitArrayPath(value, path);
@@ -1109,7 +1073,7 @@ const projectChildPaths = (
 ): FilterProjection => {
   if (typeof value !== "object" || value === null) return ok(undefined);
   return Array.isArray(value) &&
-    paths.some((path) => path[0] !== undefined && "start" in path[0])
+    paths.some((path) => path[0] !== undefined && !("key" in path[0]))
     ? projectArraySlices(value, paths)
     : projectObjectPaths(value, paths);
 };
@@ -1143,6 +1107,12 @@ const projectArraySlices = (
           `The --filter-output selection mixes array slices with the non-index property ${JSON.stringify(segment.key)}. These selections cannot share an array result.`,
         );
       select(index, tail);
+      continue;
+    }
+    if ("index" in segment) {
+      const { index } = segment;
+      const position = index < 0 ? source.length + index : index;
+      if (position >= 0 && position < source.length) select(position, tail);
       continue;
     }
     const start = normalizeSliceIndex(segment.start, source.length);

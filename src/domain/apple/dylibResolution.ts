@@ -117,7 +117,10 @@ export type MachoDependency = z.infer<typeof dependencySchema>;
 export type MachoSlice = z.infer<typeof machoSliceSchema>;
 
 /** Header parse of one file; an unreadable image keeps the owner's failure. */
-export type MachoImageFacts =
+export type MachoImageFacts = {
+  /** End of a verified FAT table, including a declared hidden ARM64 row. */
+  readonly fatTableEnd?: number;
+} & (
   | {
       readonly status: "parsed";
       readonly slices: readonly MachoSlice[];
@@ -125,7 +128,8 @@ export type MachoImageFacts =
       readonly hiddenSlices?: readonly MachoSlice[];
     }
   | { readonly status: "failed"; readonly failure: MachoReadFailure }
-  | { readonly status: "not-mach-o" };
+  | { readonly status: "not-mach-o" }
+);
 
 /** Return every slice that can participate in architecture selection. */
 export const machoImageSlices = (

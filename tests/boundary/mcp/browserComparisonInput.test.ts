@@ -18,7 +18,9 @@ import { browserScenarioCaptureSchema } from "../../../src/domain/browserScenari
 import { createToolResultDelivery } from "../../../src/server/toolResult.js";
 import { toolRegistrationOptions } from "../../../src/server/toolRegistrationOptions.js";
 import { startFakeCdpBrowser } from "../../fixtures/fakeCdpBrowser.js";
+import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { servedToolCatalog } from "../../fixtures/servedToolCatalog.js";
 
 const delivery = createToolResultDelivery(STDIO_DEFAULT_MAX_BUFFER_SIZE);
@@ -248,4 +250,21 @@ describe("browser comparison input boundary", () => {
       ]);
     }
   });
+});
+
+it("asks for one comparison pair when neither is supplied", async () => {
+  const { call } = await connectLocalToolsMcp();
+  const response = await call("compare_web_captures", {});
+  expect(parseMcpToolError(response).error.details?.issues).toEqual([
+    {
+      path: [],
+      reason: "missing_argument",
+      expected: [
+        ["before", "after"],
+        ["before_scenario", "after_scenario"],
+      ],
+      message:
+        "Provide before and after, or before_scenario and after_scenario.",
+    },
+  ]);
 });

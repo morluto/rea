@@ -1,3 +1,4 @@
+import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
 import {
   goBinarySchema,
@@ -20,7 +21,7 @@ import {
   boundedViewLimitations,
   boundedViewMessages,
   completeWithinViewCoverage,
-  pageViewCoverage,
+  selectedViewPage,
   unavailableViewCoverage,
 } from "./analysisViewCoverage.js";
 import { invalidAnalysisView } from "./analysisViewErrors.js";
@@ -198,9 +199,7 @@ export const projectGoBinaryView = (
   const unknowns = goBinaryUnknowns(report);
   const stringLiterals = report.string_literals;
   const shared = {
-    parent_evidence_id: parent.evidenceId,
-    parent_operation: "inspect_go_binary" as const,
-    parent_digest: parent.evidenceId.slice(3),
+    ...viewParentIdentity(parent, "inspect_go_binary"),
     artifact: { path: report.artifact.path, sha256: report.artifact.sha256 },
     source_coverage: {
       build_info_available: info !== null,
@@ -275,6 +274,27 @@ export const projectGoBinaryView = (
   }
   const indices = filterSet(view.indices);
   const fields = filterSet<string>(view.fields);
+  const projectPage = <
+    Request extends z.output<typeof goBinaryViewRequestSchema>,
+    Source,
+    Row,
+  >(
+    request: Request,
+    rows: readonly Source[],
+    matches: ((row: Source, index: number) => boolean) | undefined,
+    project: (row: Source, index: number) => Row,
+  ) => {
+    const selected = selectViewRows(rows, request, matches, project, indices);
+    const { items, coverage } = selectedViewPage(request.offset, selected);
+    const collection: Request["collection"] = request.collection;
+    return ok({
+      kind: "go" as const,
+      view: request,
+      ...shared,
+      page: { collection, rows: items },
+      coverage,
+    });
+  };
   if (view.collection === "string_literals") {
     if (stringLiterals === undefined)
       return invalidAnalysisView(
@@ -303,24 +323,12 @@ export const projectGoBinaryView = (
         reference_count: row.reference_count,
       }),
     });
-    const selected = selectViewRows(
-      stringLiterals.items,
+    return projectPage(
       view,
+      stringLiterals.items,
       matchLiteral,
       projectLiteral,
-      indices,
     );
-    return ok({
-      kind: "go" as const,
-      view,
-      ...shared,
-      page: { collection: "string_literals" as const, rows: selected.rows },
-      coverage: pageViewCoverage(
-        view.offset,
-        selected.rows.length,
-        selected.total,
-      ),
-    });
   }
   if (info === null)
     return ok({
@@ -349,24 +357,7 @@ export const projectGoBinaryView = (
         replacement: row.replacement,
       }),
     });
-    const selected = selectViewRows(
-      info.module.dependencies,
-      view,
-      matchDep,
-      projectDep,
-      indices,
-    );
-    return ok({
-      kind: "go" as const,
-      view,
-      ...shared,
-      page: { collection: "dependencies" as const, rows: selected.rows },
-      coverage: pageViewCoverage(
-        view.offset,
-        selected.rows.length,
-        selected.total,
-      ),
-    });
+    return projectPage(view, info.module.dependencies, matchDep, projectDep);
   }
   const keys = filterSet(view.keys);
   const matchSetting =
@@ -381,22 +372,5 @@ export const projectGoBinaryView = (
     ...((fields?.has("key") ?? true) && { key: row.key }),
     ...((fields?.has("value") ?? true) && { value: row.value }),
   });
-  const selected = selectViewRows(
-    info.module.settings,
-    view,
-    matchSetting,
-    projectSetting,
-    indices,
-  );
-  return ok({
-    kind: "go" as const,
-    view,
-    ...shared,
-    page: { collection: "settings" as const, rows: selected.rows },
-    coverage: pageViewCoverage(
-      view.offset,
-      selected.rows.length,
-      selected.total,
-    ),
-  });
+  return projectPage(view, info.module.settings, matchSetting, projectSetting);
 };

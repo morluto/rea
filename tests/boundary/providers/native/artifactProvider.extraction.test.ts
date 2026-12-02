@@ -79,7 +79,9 @@ describe("artifact extraction", () => {
       ok: false,
       error: { _tag: "ArtifactOperationError", reason: "cancelled" },
     });
-    await expect(access(cancelledOutput)).rejects.toThrow();
+    await expect(access(cancelledOutput)).rejects.toMatchObject({
+      code: "ENOENT",
+    });
     const output = join(root, "output");
     const result = await withArtifactClient(targetValue, (client) =>
       client.execute(

@@ -30,8 +30,10 @@ ArtifactOperationError,reason=limit,partial,partial,change_first,false
 ArtifactOperationError,reason=path,artifact_operation_failed,execution_failure,never,false
 ArtifactOperationError,reason=unavailable,artifact_operation_failed,unavailable,change_first,false
 ArtifactOperationError,reason=io,artifact_operation_failed,execution_failure,never,false
+ArtifactOperationError,reason=limit; reader limit that can be raised,resource_constraint,resource_constraint,change_first,false
+ArtifactOperationError,reason=limit; reader limit already at its maximum,resource_constraint,resource_constraint,never,false
 ArtifactOperationError,reason=integrity; artifact identity reported,artifact_integrity_mismatch,integrity_mismatch,never,false
-ArtifactOperationError,reason=limit; release-fixed allowance,partial,partial,never,false
+ArtifactOperationError,reason=limit; release-fixed allowance,resource_constraint,resource_constraint,never,false
 ArtifactOperationError,reason=integrity; the session's admitted identity no longer matches,artifact_operation_failed,integrity_mismatch,change_first,false
 ArtifactOperationError,reason=integrity; target changed during the read,artifact_changed,integrity_mismatch,same_call,true
 BinaryTargetError,constraint=unconstrained,target_unavailable,unavailable,change_first,false
@@ -87,7 +89,7 @@ EvidenceFileError,reason=path-limit,resource_constraint,resource_constraint,chan
 EvidenceFileError,reason=storage-limit,resource_constraint,resource_constraint,change_first,false
 EvidenceFileError,reason=io,execution_failure,execution_failure,never,false
 EvidenceIntegrityError,analysis snapshot selected for a resource-only session,invalid_request,invalid_input,change_first,false
-EvidenceIntegrityError,referenced Evidence missing from this session,evidence_integrity_mismatch,integrity_mismatch,change_first,false
+EvidenceIntegrityError,referenced Evidence missing from this session,invalid_request,invalid_input,change_first,false
 ProcessCaptureError,,process_capture_failed,execution_failure,never,false
 ProcessCaptureError,caused by cancellation,cancelled,cancelled,same_call,true
 ProviderSelectionError,reason=unknown_provider,capability_unavailable,unsupported_provider,change_first,false

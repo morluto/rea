@@ -52,6 +52,20 @@ const parseRuntimeCaptures = (inputs: readonly unknown[]) =>
     parseRuntimeCapture(value, ["runtime_observations", i]),
   );
 
+function expectCaptureScopeIssue(
+  evidence: unknown,
+  path: readonly (string | number)[],
+) {
+  const issueAt = (path: readonly (string | number)[]) =>
+    expect.objectContaining({
+      issues: expect.arrayContaining([expect.objectContaining({ path })]),
+    });
+  expect(() => parseRuntimeCaptures([evidence])).toThrow(
+    issueAt(["runtime_observations", 0, ...path]),
+  );
+  expect(() => selectScriptCapture(evidence)).toThrow(issueAt(path));
+}
+
 const createBrowserEvidence = (
   operation: Parameters<typeof createEvidenceReport>[0],
   input: Parameters<typeof createEvidenceReport>[1],
@@ -640,14 +654,14 @@ it.each(["length", "cdp_hash", "is_module", "language"] as const)(
 );
 
 it.each([
-  "target",
-  "origin",
-  "origin-url",
-  "unsanitized-page",
-  "page-source-selection",
-])(
+  ["target", ["parameters", "target_id"]],
+  ["origin", ["parameters", "allowed_origins"]],
+  ["origin-url", ["normalized_result", "target"]],
+  ["unsanitized-page", ["normalized_result", "target", "url"]],
+  ["page-source-selection", ["parameters", "include_script_sources"]],
+] as const)(
   "rejects inconsistent captured page Evidence in both consumers: %s",
-  async (mismatch) => {
+  async (mismatch, path) => {
     const { provider, input } = await fixture();
     const captured = await provider.inspectPage(input);
     if (!captured.ok) throw captured.error;
@@ -681,8 +695,7 @@ it.each([
         provider.identity(),
       );
       expect(() => parseEvidence(evidence)).not.toThrow();
-      expect(() => parseRuntimeCaptures([evidence])).toThrow();
-      expect(() => selectScriptCapture(evidence)).toThrow();
+      expectCaptureScopeIssue(evidence, path);
       expect(() => selectScriptCapture(inspection)).not.toThrow();
     }
   },
@@ -2905,6 +2918,15 @@ it("authenticates explicit worker selections in retained Evidence", async () => 
   expect(selectScriptCapture(evidence).sourceEvidenceId).toBe(
     evidence.evidence_id,
   );
+  const sharedIndex = captured.value.workers.findIndex(
+    (worker) => worker.target_id === "shared",
+  );
+  const workerPath = [
+    "normalized_result",
+    "workers",
+    sharedIndex,
+    "observation",
+  ];
   for (const worker_target_ids of [undefined, [], ["other"]]) {
     const inconsistent = createBrowserEvidence(
       "inspect_web_page",
@@ -2912,12 +2934,9 @@ it("authenticates explicit worker selections in retained Evidence", async () => 
       captured.value,
       provider.identity(),
     );
-    expect(() => parseRuntimeCaptures([inconsistent])).toThrow();
-    expect(() => selectScriptCapture(inconsistent)).toThrow();
+    expectCaptureScopeIssue(inconsistent, workerPath);
   }
-  const unknown = captured.value.workers.find(
-    (w) => w.target_id === "shared",
-  )!.observation!;
+  const unknown = captured.value.workers[sharedIndex]!.observation!;
   unknown.selected_explicitly = false;
   const unselected = createBrowserEvidence(
     "inspect_web_page",
@@ -2925,8 +2944,7 @@ it("authenticates explicit worker selections in retained Evidence", async () => 
     captured.value,
     provider.identity(),
   );
-  expect(() => parseRuntimeCaptures([unselected])).toThrow();
-  expect(() => selectScriptCapture(unselected)).toThrow();
+  expectCaptureScopeIssue(unselected, workerPath);
 });
 
 it.each(["explicit", "worker", "iframe"] as const)(
@@ -3176,14 +3194,7 @@ it.each(["target_id", "allowed_origins", "include_script_sources"] as const)(
         limitations: original.limitations,
       },
     );
-    const checked = browserWorkerEvidenceScopeSchema.safeParse(evidence);
-    expect(checked.success).toBe(false);
-    if (checked.success) throw new Error("Expected contradictory selection");
-    expect(checked.error.issues).toContainEqual(
-      expect.objectContaining({ path: ["parameters", field] }),
-    );
-    expect(() => parseRuntimeCaptures([evidence])).toThrow();
-    expect(() => selectScriptCapture(evidence)).toThrow();
+    expectCaptureScopeIssue(evidence, ["parameters", field]);
   },
 );
 

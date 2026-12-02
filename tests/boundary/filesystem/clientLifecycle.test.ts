@@ -1,8 +1,6 @@
 import { HOST_PLATFORM } from "../../../src/platform/HostPlatform.js";
-import { constants as fsConstants } from "node:fs";
 import {
   chmod,
-  copyFile,
   lstat,
   mkdir,
   readFile,
@@ -16,9 +14,9 @@ import { parse as parseToml } from "smol-toml";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { parse as parseJsonc } from "jsonc-parser";
 
+import { uninstallFileSystem } from "../../support/uninstallFileSystem.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { npmCmdShim } from "../../fixtures/npmCmdShim.js";
-import { ClientConfigurationPublication } from "../../../src/application/ClientConfigurationPublication.js";
 import { clearClientLocationEnvironment } from "../../fixtures/clientEnvironment.js";
 import { supportedClients } from "../../../src/application/SupportedClients.js";
 import { supportedClientRegistrationProfile } from "../../fixtures/clientRegistrationProfile.js";
@@ -289,7 +287,7 @@ describe("client configuration filesystem lifecycle", () => {
     expect(await readFile(configPath, "utf8")).toBe(original);
     await expect(
       readFile(`${configPath}.rea.backup`, "utf8"),
-    ).rejects.toThrow();
+    ).rejects.toMatchObject({ code: "ENOENT" });
   });
 });
 
@@ -402,7 +400,7 @@ describe("client configuration filesystem lifecycle", () => {
     expect((await lstat(configPath)).isSymbolicLink()).toBe(true);
     await expect(
       readFile(`${configPath}.rea.backup`, "utf8"),
-    ).rejects.toThrow();
+    ).rejects.toMatchObject({ code: "ENOENT" });
   });
 });
 
@@ -1721,7 +1719,9 @@ describe("client configuration filesystem removal", () => {
     expect(JSON.parse(await readFile(cursor, "utf8"))).toEqual({
       mcpServers: { other: { command: "other" } },
     });
-    await expect(readFile(skill, "utf8")).rejects.toThrow();
+    await expect(readFile(skill, "utf8")).rejects.toMatchObject({
+      code: "ENOENT",
+    });
     expect(first.items).toContainEqual(
       expect.objectContaining({
         name: "cache",
@@ -1847,7 +1847,7 @@ describe("uninstall configuration symlink ownership", () => {
     expect((await lstat(configPath)).isSymbolicLink()).toBe(true);
     await expect(
       readFile(`${configPath}.rea.backup`, "utf8"),
-    ).rejects.toThrow();
+    ).rejects.toMatchObject({ code: "ENOENT" });
   });
 });
 
@@ -2092,7 +2092,9 @@ describe("uninstall configuration preflight", () => {
       code: "ENOENT",
     });
     for (const path of managed.slice(1))
-      await expect(readFile(path, "utf8")).rejects.toThrow();
+      await expect(readFile(path, "utf8")).rejects.toMatchObject({
+        code: "ENOENT",
+      });
   });
 });
 
@@ -2336,14 +2338,8 @@ describe("skill root client identifier labels", () => {
 });
 
 const testFileSystem: UninstallFileSystem = {
-  readText: (path) => readFile(path, "utf8"),
-  copy: (source, destination) =>
-    copyFile(source, destination, fsConstants.COPYFILE_EXCL),
-  publishConfiguration: (path, contents, original) =>
-    ClientConfigurationPublication.write(path, contents, original),
-  stat: (path) => lstat(path),
-  realpath: (path) => realpath(path),
-  remove: (path) => rm(path, { recursive: true }),
+  ...uninstallFileSystem,
+  realpath,
 };
 
 const uninstallFixture = async (): Promise<{
