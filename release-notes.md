@@ -473,6 +473,7 @@
 ### Continuous Integration
 
 * **hooks:** check the advertised-schema summary before pushing source changes ([#15428](https://github.com/morluto/rea/issues/15428)) ([866ff01](https://github.com/morluto/rea/commit/866ff0104f26dbed9c2efad3b3428ced7a33f3c9))
+* **test-selection:** run every portable test when error classification changes ([#15705](https://github.com/morluto/rea/issues/15705)) ([df081bf](https://github.com/morluto/rea/commit/df081bf7ac61538275ebe28e46e8d00d38910dd6))
 
 ---
 This PR was generated with [Release Please](https://github.com/googleapis/release-please). See [documentation](https://github.com/googleapis/release-please#release-please).
