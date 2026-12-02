@@ -260,6 +260,13 @@ const contributeKeySchema = z.strictObject({
 const contributeCommandSchema = z.strictObject({
   command: nullableText,
   title: nullableText,
+  default_title: z
+    .string()
+    .min(1)
+    .exactOptional()
+    .describe(
+      "Default localized title from extension/package.nls.json for a manifest title key.",
+    ),
 });
 
 // A side is null when its manifest was not read, so no disagreement is

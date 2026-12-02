@@ -9,7 +9,10 @@ import { contractNamed } from "../../../src/cli/contractCliDescription.js";
 import { createServer } from "../../../src/server/createServer.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
-import { vsixPackageFixture } from "../../../src/vsix/VsixPackage.fixture.js";
+import {
+  defaultPackageJson,
+  vsixPackageFixture,
+} from "../../../src/vsix/VsixPackage.fixture.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { mcpTest, type TestMcp } from "../../support/mcp/mcpFixture.js";
 import {
@@ -56,7 +59,20 @@ mcpTest(
       });
       const root = await createTestTempDirectory("rea-vsix-mcp-");
       const path = join(root, "demo.hello.vsix");
-      await writeFile(path, await vsixPackageFixture());
+      await writeFile(
+        path,
+        await vsixPackageFixture({
+          packageJson: JSON.stringify({
+            ...JSON.parse(defaultPackageJson),
+            contributes: {
+              commands: [{ command: "demo.local", title: "%demo.title%" }],
+            },
+          }),
+          extraMembers: {
+            "extension/package.nls.json": '{"demo.title":"Run Demo"}',
+          },
+        }),
+      );
       const response = await client.callTool({
         name: "inspect_vsix_package",
         arguments: { path },
@@ -68,6 +84,13 @@ mcpTest(
       expect(evidence.normalized_result.vsix_identity?.id).toBe("demo.hello");
       expect(evidence.normalized_result.vsix_identity?.version).toBe("1.2.3");
       expect(evidence.normalized_result.package_identity?.name).toBe("hello");
+      expect(evidence.normalized_result.contributes.commands).toEqual([
+        {
+          command: "demo.local",
+          title: "%demo.title%",
+          default_title: "Run Demo",
+        },
+      ]);
     } finally {
       await session.close();
     }

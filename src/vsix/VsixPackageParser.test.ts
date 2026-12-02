@@ -259,6 +259,72 @@ it("records identity, engine and dependency disagreements", async () => {
   expect(report.extension_dependencies.disagreement).toBe(true);
 });
 
+it("adds default localized command titles while preserving manifest keys", async () => {
+  const bytes = await vsixPackageFixture({
+    packageJson: JSON.stringify({
+      ...JSON.parse(defaultPackageJson),
+      contributes: {
+        commands: [
+          { command: "demo.run", title: "%demo.run.title%" },
+          { command: "demo.missing", title: "%missing%" },
+          { command: "demo.literal", title: "Run 100%" },
+        ],
+      },
+    }),
+    extraMembers: {
+      "extension/package.nls.json": JSON.stringify({
+        "demo.run.title": "Run Demo",
+      }),
+      "extension/package.nls.fr.json": JSON.stringify({
+        "demo.run.title": "Lancer la démo",
+      }),
+    },
+  });
+  const report = await parseVsixPackage(bytes, artifactOf(bytes), defaults);
+  expect(report.contributes.commands).toEqual([
+    {
+      command: "demo.run",
+      title: "%demo.run.title%",
+      default_title: "Run Demo",
+    },
+    { command: "demo.missing", title: "%missing%" },
+    { command: "demo.literal", title: "Run 100%" },
+  ]);
+});
+
+it("bounds repeated localized titles and keeps rows if the sidecar is oversized", async () => {
+  const title = "%demo.title%";
+  const first = { command: "demo.first", title };
+  const second = { command: "demo.second", title };
+  const defaultTitle = "a".repeat(3000);
+  const bytes = await vsixPackageFixture({
+    packageJson: JSON.stringify({ contributes: { commands: [first, second] } }),
+    extraMembers: {
+      "extension/package.nls.json": JSON.stringify({
+        "demo.title": defaultTitle,
+      }),
+    },
+  });
+  const inspect = (max_manifest_bytes: number) =>
+    parseVsixPackage(bytes, artifactOf(bytes), {
+      ...defaults,
+      max_manifest_bytes,
+    });
+  const bounded = await inspect(4096);
+  expect(bounded.contributes.commands).toEqual([
+    { ...first, default_title: defaultTitle },
+    second,
+  ]);
+  expect(bounded.limitations).toContainEqual(
+    expect.stringContaining("delivered title text"),
+  );
+  const oversized = await inspect(2048);
+  expect(oversized.contributes.commands).toEqual([first, second]);
+  expect(oversized.limitations).toContainEqual(
+    expect.stringContaining("Could not read default command titles"),
+  );
+});
+
 it("caps contributed commands and keeps the omitted count", async () => {
   const commands = Array.from(
     { length: VSIX_COMMANDS_CAP + 3 },
