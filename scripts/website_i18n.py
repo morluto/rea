@@ -224,12 +224,17 @@ def prose_units(source, path):
     """Extract paragraph-sized units, or individual orphan text when structure requires it."""
     document = Document(source)
     units = []
+    shared_bounds = [
+        (
+            source.find(f"<!-- website:{name}:start -->"),
+            source.find(f"<!-- website:{name}:end -->"),
+        )
+        for name in ("sharing", "header", "footer")
+    ]
 
     def context(start):
-        for name in ("sharing", "header", "footer"):
-            begin, end = source.find(f"<!-- website:{name}:start -->"), source.find(f"<!-- website:{name}:end -->")
-            if begin >= 0 and begin < start < end:
-                return "shared"
+        if any(0 <= begin < start < end for begin, end in shared_bounds):
+            return "shared"
         return "page:" + path
 
     def visit(node):
