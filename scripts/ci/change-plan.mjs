@@ -137,14 +137,6 @@ const changedTestMayGateDarwin = (repository, head, files) => {
   return undefined;
 };
 
-/**
- * Plan the CI lanes for one event. `repository` answers the Git questions the
- * plan asks, so the classification runs without a process per decision.
- *
- * @param {import("./change-plan.d.mts").ChangePlanRequest} request
- * @param {import("./change-plan.d.mts").ChangePlanRepository} repository
- * @returns {import("./change-plan.d.mts").ChangePlan}
- */
 const owningLanes = (file, namedOnly = false) =>
   Object.entries(CI_LANES)
     .filter(([, { paths }]) =>
@@ -155,6 +147,14 @@ const owningLanes = (file, namedOnly = false) =>
     )
     .map(([owner]) => owner);
 
+/**
+ * Plan the CI lanes for one event. `repository` answers the Git questions the
+ * plan asks, so the classification runs without a process per decision.
+ *
+ * @param {import("./change-plan.d.mts").ChangePlanRequest} request
+ * @param {import("./change-plan.d.mts").ChangePlanRepository} repository
+ * @returns {import("./change-plan.d.mts").ChangePlan}
+ */
 export function planChanges(request, repository) {
   const selected = Object.fromEntries(flags.map((flag) => [flag, false]));
   const reasons = [];
