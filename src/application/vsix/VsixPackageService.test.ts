@@ -1,8 +1,8 @@
+import { vsixInspectionReport } from "../../../tests/fixtures/vsixInspectionReport.js";
 import { expectInvalidInspectionInputs } from "../../../tests/support/expectInvalidInspectionInputs.js";
 import { lateCancellationEvidence } from "../../../tests/support/lateCancellationEvidence.js";
 import { expect, it } from "vitest";
 import { VsixPackageService } from "./VsixPackageService.js";
-import type { VsixPackage } from "../../domain/vsix/vsixPackage.js";
 import { ok } from "../../domain/result.js";
 import { AnalysisOutputError } from "../../domain/analysisErrorCore.js";
 
@@ -12,7 +12,7 @@ const identity = {
   version: "1",
 };
 
-const report: VsixPackage = {
+const report = vsixInspectionReport({
   artifact: {
     path: "/artifacts/demo.vsix",
     sha256: "a".repeat(64),
@@ -26,31 +26,10 @@ const report: VsixPackage = {
     display_name: "Hello Demo",
     description: "A tiny fixture extension.",
   },
-  package_identity: {
-    name: "hello",
-    publisher: "demo",
-    version: "1.2.3",
-  },
-  identity_disagreements: [],
-  engine: {
-    vsixmanifest: "^1.74.0",
-    package_json: "^1.74.0",
-    disagreement: false,
-  },
   target_platform: "win32-x64",
   entry_points: {
     main: { path: "extension/out/extension.js", present: true },
     browser: { path: "extension/out/web/extension.js", present: true },
-  },
-  activation_events: [
-    { event: "onCommand:demo.hello", eager: false },
-    { event: "*", eager: true },
-  ],
-  contributes: {
-    keys: [{ name: "commands", count: 1 }],
-    commands: [{ command: "demo.hello", title: "Say Hello" }],
-    commands_total: 1,
-    commands_omitted: 0,
   },
   extension_dependencies: {
     vsixmanifest: ["other.dep"],
@@ -68,42 +47,12 @@ const report: VsixPackage = {
     virtual_workspaces: null,
   },
   enabled_api_proposals: ["testObserver"],
-  assets: [],
-  signatures: { p7s: false, manifest: false },
-  contents: [
-    {
-      name: "extension.vsixmanifest",
-      path: "extension.vsixmanifest",
-      uncompressed_size: 12,
-      compressed_size: 12,
-      encrypted: false,
-      kind: "vsixmanifest",
-      traverses: false,
-    },
-  ],
-  member_kind_counts: {
-    vsixmanifest: 1,
-    package_json: 0,
-    content_types: 0,
-    opc: 0,
-    signature: 0,
-    javascript: 0,
-    native_addon: 0,
-    wasm: 0,
-    executable: 0,
-    shell_script: 0,
-    nested_archive: 0,
-    unknown: 0,
-  },
-  interesting_members: [],
-  duplicate_paths: [],
-  vsixmanifest: { path: "extension.vsixmanifest", bytes: 12 },
   package_json: null,
   coverage: { status: "complete", entries: 1, examined_manifest_bytes: 12 },
   limitations: [
     "This workflow reads the .vsix ZIP, extension.vsixmanifest and extension/package.json without installing, executing, or contacting a marketplace.",
   ],
-};
+});
 
 it("rejects relative paths, extra arguments, and NUL paths before reading", async () => {
   await expectInvalidInspectionInputs(
