@@ -276,6 +276,7 @@
 * **elf:** share version table admission ([#15514](https://github.com/morluto/rea/issues/15514)) ([8535d82](https://github.com/morluto/rea/commit/8535d8215884ab87fbfb6de91fd0f30de8eaad5a))
 * **environment:** share state entity key extraction ([#15688](https://github.com/morluto/rea/issues/15688)) ([c62e1fe](https://github.com/morluto/rea/commit/c62e1fe51eba0674372c953cf01601f82d3cc720))
 * **errors:** reuse nested input issue traversal ([#15467](https://github.com/morluto/rea/issues/15467)) ([773903d](https://github.com/morluto/rea/commit/773903d90f489b224d90a42b37e9de897b6e4422))
+* **errors:** share top-level projection options ([#15768](https://github.com/morluto/rea/issues/15768)) ([3e25603](https://github.com/morluto/rea/commit/3e2560349674b3753769b4d11d5d96e6fcac4e95))
 * **errors:** share unavailable binary target classifications ([#15764](https://github.com/morluto/rea/issues/15764)) ([64fbea6](https://github.com/morluto/rea/commit/64fbea619128f7629e2f461c4572319a747cf859))
 * **esp-nvs:** track claims by selected chunk ([#15765](https://github.com/morluto/rea/issues/15765)) ([79855af](https://github.com/morluto/rea/commit/79855af75597d25157a23fb51dd2570036c82d55))
 * **evidence:** reuse canonical manifest ordering ([#15574](https://github.com/morluto/rea/issues/15574)) ([cb9e54a](https://github.com/morluto/rea/commit/cb9e54afbb43dbde9ee633e9912646e3f4399a2b))
