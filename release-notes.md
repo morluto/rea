@@ -365,6 +365,7 @@
 * **javascript:** reuse source-map original evidence ([#15989](https://github.com/morluto/rea/issues/15989)) ([1ef8442](https://github.com/morluto/rea/commit/1ef8442117690d928e580c4857bb0f6108c1cec5))
 * **javascript:** share built-in graph relation resolution ([#15881](https://github.com/morluto/rea/issues/15881)) ([f8767e9](https://github.com/morluto/rea/commit/f8767e9b7115991567899b9c3e52ec8a780ab4e3))
 * **javascript:** share Electron graph edge projection ([#15479](https://github.com/morluto/rea/issues/15479)) ([3e565f4](https://github.com/morluto/rea/commit/3e565f4bf638bee3eb19e822ed52758118a3dbf6))
+* **javascript:** share semantic callable node lookup ([#16018](https://github.com/morluto/rea/issues/16018)) ([3abd5b2](https://github.com/morluto/rea/commit/3abd5b25cdf7d8ad9d34731c1f8cf6035c034a14))
 * **javascript:** share semantic discovery page projection ([#15474](https://github.com/morluto/rea/issues/15474)) ([9c6fd8a](https://github.com/morluto/rea/commit/9c6fd8a5bac089a98d2b0ccd92b36226de33cf0a))
 * **javascript:** share semantic fingerprint commitments ([#15481](https://github.com/morluto/rea/issues/15481)) ([d9b9836](https://github.com/morluto/rea/commit/d9b98366d82c2d51c206f4fc4b9cb8fe7d542e8d))
 * **javascript:** share semantic map list appends ([#15639](https://github.com/morluto/rea/issues/15639)) ([82eebbc](https://github.com/morluto/rea/commit/82eebbcb1e42abf2283a6a3c102c05ceb1dbe26f))
