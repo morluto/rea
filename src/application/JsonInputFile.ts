@@ -40,6 +40,7 @@ import {
 import {
   AnalysisInputError,
   AnalysisResourceConstraintError,
+  measuredHeapConstraint,
 } from "../domain/analysisErrorCore.js";
 import { fixedAllowanceOptions } from "../domain/fixedAllowanceRemediation.js";
 import { hostRangeErrorKind } from "../domain/parseFailure.js";
@@ -701,9 +702,8 @@ const admitJsonAssembly = (
       const requiredBytes =
         projectedBytes * retainedMultiplier + READ_CHUNK_BYTES;
       if (requiredBytes > heap.total_available_size)
-        throw new AnalysisResourceConstraintError(
+        throw measuredHeapConstraint(
           operation,
-          "memory",
           "Insufficient heap headroom to materialize the complete JSON value",
           {
             input_path: path,
@@ -713,10 +713,7 @@ const admitJsonAssembly = (
             available_heap_bytes: heap.total_available_size,
             heap_size_limit_bytes: heap.heap_size_limit,
           },
-          {
-            measuredExhaustion: true,
-            remediationAction: JSON_INPUT_RESOURCE_REMEDIATION,
-          },
+          JSON_INPUT_RESOURCE_REMEDIATION,
         );
       nextCheck = projectedBytes + READ_CHUNK_BYTES;
     }
@@ -737,9 +734,8 @@ const requireStringAssemblyHeadroom = (
   // UTF-16 representation and the next coalesced part before that allocation.
   const requiredBytes = 2 * (stringCodeUnits + PACKED_TOKEN_PART_CODE_UNITS);
   if (requiredBytes > heap.total_available_size)
-    throw new AnalysisResourceConstraintError(
+    throw measuredHeapConstraint(
       operation,
-      "memory",
       "Insufficient heap headroom to assemble a complete JSON string",
       {
         input_path: path,
@@ -749,10 +745,7 @@ const requireStringAssemblyHeadroom = (
         available_heap_bytes: heap.total_available_size,
         heap_size_limit_bytes: heap.heap_size_limit,
       },
-      {
-        measuredExhaustion: true,
-        remediationAction: JSON_INPUT_RESOURCE_REMEDIATION,
-      },
+      JSON_INPUT_RESOURCE_REMEDIATION,
     );
 };
 
