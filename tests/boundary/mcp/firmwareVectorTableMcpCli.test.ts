@@ -7,10 +7,7 @@ import { silentLogger } from "../../../src/logger.js";
 import { AGENT_RESULT_BUDGET_ENVIRONMENT } from "../../../src/domain/agentResultBudget.js";
 import { analysisRefusalRemediation } from "../../../src/domain/analysisRefusal.js";
 import type { AdjustableBudget } from "../../../src/domain/analysisRefusal.js";
-import {
-  DEFAULT_AGENT_RESULT_BUDGET_BYTES,
-  MINIMUM_AGENT_RESULT_BUDGET_BYTES,
-} from "../../../src/domain/analysisResourceLimits.js";
+import { DEFAULT_AGENT_RESULT_BUDGET_BYTES } from "../../../src/domain/analysisResourceLimits.js";
 import { clientProjections } from "../../fixtures/mcpClientProjection.js";
 import { createServer } from "../../../src/server/createServer.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
@@ -464,10 +461,12 @@ describe("inspect_firmware_vector_table CLI and MCP parity", () => {
   });
 
   it("delivers a retained summary only when the complete result exceeds the selected agent result budget", async () => {
+    const SELECTED_BUDGET_BYTES = 12_000;
     const dir = await createTestTempDirectory("rea-fw-vt-budget-");
     const fwPath = join(dir, "vt.bin");
-    // 48 slots: a complete report between the 4096-byte minimum budget and
-    // the 32768-byte default, so only the selected budget summarizes it.
+    // 48 slots: a complete report (about 18 KB) above a 12,000-byte budget,
+    // whose summary answer still fits it, and under the 32768-byte default,
+    // so only the selected budget summarizes it.
     const img = Buffer.alloc(48 * 4, 0);
     img.writeUInt32LE(0x20020000, 0);
     for (let i = 1; i < 48; i += 1)
@@ -511,9 +510,7 @@ describe("inspect_firmware_vector_table CLI and MCP parity", () => {
 
     const summarized = await inspectWith({
       ...defaults,
-      [AGENT_RESULT_BUDGET_ENVIRONMENT]: String(
-        MINIMUM_AGENT_RESULT_BUDGET_BYTES,
-      ),
+      [AGENT_RESULT_BUDGET_ENVIRONMENT]: String(SELECTED_BUDGET_BYTES),
     });
     expect(summarized.isError).not.toBe(true);
     const { summary, delivery } = clientProjections(summarized) as {
@@ -523,10 +520,8 @@ describe("inspect_firmware_vector_table CLI and MCP parity", () => {
         readonly complete_bytes: number;
       };
     };
-    expect(delivery.budget_bytes).toBe(MINIMUM_AGENT_RESULT_BUDGET_BYTES);
-    expect(delivery.complete_bytes).toBeGreaterThan(
-      MINIMUM_AGENT_RESULT_BUDGET_BYTES,
-    );
+    expect(delivery.budget_bytes).toBe(SELECTED_BUDGET_BYTES);
+    expect(delivery.complete_bytes).toBeGreaterThan(SELECTED_BUDGET_BYTES);
     expect(delivery.complete_bytes).toBeLessThanOrEqual(
       DEFAULT_AGENT_RESULT_BUDGET_BYTES,
     );

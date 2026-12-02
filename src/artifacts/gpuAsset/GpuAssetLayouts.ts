@@ -40,10 +40,19 @@ const DXGI_BLOCK_BYTES = new Map<number, number>([
     (id) => [id, 16] as const,
   ),
 ]);
+const dxgiRange = (first: number, last: number): number[] =>
+  Array.from({ length: last - first + 1 }, (_, index) => first + index);
+// Formats with a fixed number of bytes per texel. R1_UNORM, the packed 2x1
+// R8G8_B8G8/G8R8_G8B8 formats and planar video formats are not listed.
 const DXGI_PIXEL_BYTES = new Map<number, number>([
-  ...[1, 2, 3, 4].map((id) => [id, 16] as const),
-  ...[9, 10, 11, 12, 13, 14].map((id) => [id, 8] as const),
-  ...[27, 28, 29, 30, 31, 32, 87, 91].map((id) => [id, 4] as const),
+  ...dxgiRange(1, 4).map((id) => [id, 16] as const),
+  ...dxgiRange(5, 8).map((id) => [id, 12] as const),
+  ...dxgiRange(9, 22).map((id) => [id, 8] as const),
+  ...[...dxgiRange(23, 47), 67, ...dxgiRange(87, 93)].map(
+    (id) => [id, 4] as const,
+  ),
+  ...[...dxgiRange(48, 59), 85, 86, 115].map((id) => [id, 2] as const),
+  ...dxgiRange(60, 65).map((id) => [id, 1] as const),
 ]);
 const DXGI_NAMES = new Map<number, string>([
   [2, "R32G32B32A32_FLOAT"],
@@ -194,6 +203,14 @@ export const ddsLayout = (
     extent = expected > payloadBytes ? "truncated" : "trailing-bytes";
     limitations.push(
       `DDS payload holds ${String(payloadBytes)} byte(s) but its declared dimensions, mips and format need ${String(expected)}; the file is ${extent === "truncated" ? "truncated" : "followed by undeclared bytes"}.`,
+    );
+  }
+  // Every DDS surface holds at least one texel, so an empty payload is short
+  // even when the format's exact size is not derived.
+  if (expected === null && payloadBytes === 0) {
+    extent = "truncated";
+    limitations.push(
+      "DDS payload holds 0 bytes but the header declares at least one texel; the file is truncated.",
     );
   }
   if (expected === null)

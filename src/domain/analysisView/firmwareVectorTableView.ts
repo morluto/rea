@@ -1,3 +1,4 @@
+import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
 import {
   firmwareVectorTableSchema,
@@ -6,7 +7,7 @@ import {
 import { ok } from "../result.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
-  assertOwnedView,
+  ownedView,
   type AdmittedView,
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
@@ -17,7 +18,7 @@ import {
   completeWithinViewCoverage,
   selectedViewPage,
 } from "./analysisViewCoverage.js";
-import { selectViewRows } from "./selectViewRows.js";
+import { indexedRow, selectViewRows } from "./selectViewRows.js";
 
 export const firmwareVectorTableViewRequestSchema = z.strictObject({
   kind: z.literal("firmware-vector-table"),
@@ -140,15 +141,15 @@ const primarySlotCount = (
 
 export const projectFirmwareVectorTableView = (
   parent: AnalysisViewParent,
-  view: AdmittedView,
+  admitted: AdmittedView,
 ) => {
-  if (view.kind !== "summary" && view.kind !== "firmware-vector-table")
+  const view = ownedView<
+    SummaryAnalysisView | z.output<typeof firmwareVectorTableViewRequestSchema>
+  >(admitted, "summary", "firmware-vector-table");
+  if (view === undefined)
     return invalidAnalysisView(
       "Firmware vector table Evidence supports summary and firmware-vector-table views.",
     );
-  assertOwnedView<
-    SummaryAnalysisView | z.output<typeof firmwareVectorTableViewRequestSchema>
-  >(view, "summary", "firmware-vector-table");
   const parsed = readReport(parent);
   if (!parsed.ok) return parsed;
   const r = parsed.value;
@@ -182,9 +183,7 @@ export const projectFirmwareVectorTableView = (
     anomaly_count: r.anomalies.length,
   };
   const shared = {
-    parent_evidence_id: parent.evidenceId,
-    parent_operation: "inspect_firmware_vector_table" as const,
-    parent_digest: parent.evidenceId.slice(3),
+    ...viewParentIdentity(parent, "inspect_firmware_vector_table"),
     artifact: { path: r.artifact.path, sha256: r.artifact.sha256 },
     limitations: boundedViewLimitations(parent, r.limitations),
     unknowns: [
@@ -200,27 +199,23 @@ export const projectFirmwareVectorTableView = (
       coverage: completeWithinViewCoverage(primarySlotCount(r)),
     });
 
-  const withIndex = <Row extends object>(row: Row, source_index: number) => ({
-    ...row,
-    source_index,
-  });
   const selected =
     view.collection === "arm_entries"
-      ? selectViewRows(r.arm_entries, view, undefined, withIndex)
+      ? selectViewRows(r.arm_entries, view, undefined, indexedRow)
       : view.collection === "arm_ar_slots"
-        ? selectViewRows(r.arm_ar_slots, view, undefined, withIndex)
+        ? selectViewRows(r.arm_ar_slots, view, undefined, indexedRow)
         : view.collection === "riscv_slots"
-          ? selectViewRows(r.riscv_slots, view, undefined, withIndex)
+          ? selectViewRows(r.riscv_slots, view, undefined, indexedRow)
           : view.collection === "avr_slots"
-            ? selectViewRows(r.avr_slots, view, undefined, withIndex)
+            ? selectViewRows(r.avr_slots, view, undefined, indexedRow)
             : view.collection === "m68k_entries"
-              ? selectViewRows(r.m68k_entries, view, undefined, withIndex)
+              ? selectViewRows(r.m68k_entries, view, undefined, indexedRow)
               : view.collection === "shared_handler_groups"
                 ? selectViewRows(
                     r.shared_handler_groups,
                     view,
                     undefined,
-                    withIndex,
+                    indexedRow,
                   )
                 : selectViewRows(
                     r.anomalies,

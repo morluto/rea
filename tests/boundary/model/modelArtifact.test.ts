@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { sha256 as hash } from "../../support/sha256.js";
 import { open, writeFile, symlink, truncate } from "node:fs/promises";
 import { join } from "node:path";
+import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { ModelArtifactProvider } from "../../../src/model/ModelArtifactProvider.js";
 import { ModelHeaderReader } from "../../../src/model/ModelHeaderReader.js";
@@ -47,6 +48,25 @@ const providerAt = async (bytes: Buffer) => {
   onTestFinished(() => provider.close());
   return { provider, ...fixture };
 };
+
+it("refuses a missing model file as the shared selected-file input refusal", async () => {
+  const root = await createTestTempDirectory("rea-model-missing-");
+  const provider = new ModelArtifactProvider();
+  onTestFinished(() => provider.close());
+  const result = await provider.inspect({
+    path: join(root, "absent.gguf"),
+    hash: "header",
+  });
+  if (result.ok) throw new Error("Missing model file was admitted");
+  expect(projectAnalysisError(result.error)).toMatchObject({
+    code: "invalid_request",
+    retry_class: "change_first",
+    details: { issues: [{ path: ["path"], reason: "invalid_value" }] },
+    remediation: {
+      action: "Select an existing, readable regular file as path, then retry.",
+    },
+  });
+});
 
 it.each([
   ["01000000", 1, 16_777_216],
@@ -351,11 +371,9 @@ it("retains the absolute header budget for GGUF without allocating that extent",
   await file.truncate(MODEL_HEADER_BYTES + 9);
   const reader = new ModelHeaderReader(file, MODEL_HEADER_BYTES + 9);
   expect(() => reader.guarantee(MODEL_HEADER_BYTES)).not.toThrow();
-  expect(() => reader.guarantee(MODEL_HEADER_BYTES + 1)).toThrow(
-    ParseFailureError,
-  );
   try {
     reader.guarantee(MODEL_HEADER_BYTES + 1);
+    expect.unreachable("Expected a model header capacity failure");
   } catch (cause) {
     expect(cause).toBeInstanceOf(ParseFailureError);
     if (!(cause instanceof ParseFailureError))
@@ -1504,7 +1522,11 @@ it("admits a valid model after refusing pickle and rejects unapproved path types
   await symlink(path, alias);
   const linked = await provider.inspect({ path: alias, hash: "header" });
   if (linked.ok) throw new Error("Selected symlink admitted");
-  expect(linked.error.message).toMatch(/symlink|symbolic.link/iu);
+  // The shared selected-file refusal, caused by the rejected symlink.
+  expect(linked.error).toMatchObject({
+    _tag: "AnalysisInputError",
+    cause: { name: "RejectedRegularFileSymlink", code: "ELOOP" },
+  });
   const service = createModelArtifactService();
   onTestFinished(() => service.close());
   const invalid = await service.inspect({

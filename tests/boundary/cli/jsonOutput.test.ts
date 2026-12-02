@@ -363,9 +363,13 @@ describe("CLI result output surface", () => {
 it.each([
   { flags: ["--json", "--filter-output", "healthy"], expected: "false" },
   {
+    flags: ["--json", "--filter-output", "checks[0].name"],
+    expected: { checks: [{ name: "provider" }] },
+  },
+  {
     flags: ["--json", "--filter-output", "checks[0].name", "--token-count"],
-    // The estimate for the selected `"provider"`, not the whole report.
-    expected: String(estimateTokenCount('"provider"\n')),
+    // Nested selections retain their path and array shape in JSON output.
+    expected: String(estimateTokenCount('{"checks":[{"name":"provider"}]}\n')),
   },
   {
     flags: ["--json", "--full-output", "--filter-output", "healthy"],

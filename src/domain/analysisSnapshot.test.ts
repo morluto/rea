@@ -805,7 +805,16 @@ describe("analysis snapshot Evidence binding", () => {
       missingCoverageEntry.execution,
       "relationship_coverage",
     );
-    expect(() => parseAnalysisSnapshot(missingCoverage)).toThrow();
+    expect(() => parseAnalysisSnapshot(missingCoverage)).toThrow(
+      expect.objectContaining({
+        issues: [
+          expect.objectContaining({
+            path: ["entries", 0, "execution", "relationship_coverage"],
+            code: "invalid_type",
+          }),
+        ],
+      }),
+    );
 
     expect(() =>
       parseAnalysisSnapshot({
@@ -815,7 +824,16 @@ describe("analysis snapshot Evidence binding", () => {
     ).toThrow(/no profile-bound Evidence/u);
     const { workflow_entries: _workflows, ...missingWorkflowEntries } =
       snapshot;
-    expect(() => parseAnalysisSnapshot(missingWorkflowEntries)).toThrow();
+    expect(() => parseAnalysisSnapshot(missingWorkflowEntries)).toThrow(
+      expect.objectContaining({
+        issues: [
+          expect.objectContaining({
+            path: ["workflow_entries"],
+            code: "invalid_type",
+          }),
+        ],
+      }),
+    );
 
     const alterations = [
       (altered: typeof snapshot) => {
