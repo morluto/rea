@@ -1063,17 +1063,21 @@ export const parseVsixPackage = async (
             if (catalog?.text !== undefined)
               addDefaultCommandTitles(commands, catalog.text, limitations);
           } catch (cause: unknown) {
-            if (
-              !(
-                cause instanceof ParseFailureError &&
-                cause.failure.kind === "limit" &&
-                cause.failure.limit?.name === "max_manifest_bytes"
-              )
-            )
+            if (!(cause instanceof ParseFailureError)) throw cause;
+            if (cause.failure.kind === "unsupported") {
+              limitations.push(
+                `Default command titles were not read from ${catalogPath}: ${cause.message}`,
+              );
+            } else if (
+              cause.failure.kind === "limit" &&
+              cause.failure.limit?.name === "max_manifest_bytes"
+            ) {
+              limitations.push(
+                `Default command titles were not read: ${catalogPath} exceeds the ${String(input.max_manifest_bytes)}-byte manifest allowance.`,
+              );
+            } else {
               throw cause;
-            limitations.push(
-              `Default command titles were not read: ${catalogPath} exceeds the ${String(input.max_manifest_bytes)}-byte manifest allowance.`,
-            );
+            }
           }
         }
       }
