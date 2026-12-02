@@ -424,6 +424,7 @@
 * **views:** share Android component page selection ([#15601](https://github.com/morluto/rea/issues/15601)) ([122d23a](https://github.com/morluto/rea/commit/122d23a2247ac96a90d563d976729d6e5e59f20f))
 * **views:** share artifact summary fields ([#15554](https://github.com/morluto/rea/issues/15554)) ([58bd0fe](https://github.com/morluto/rea/commit/58bd0febff5083579e6ea0a747d66631b0ee2444))
 * **views:** share byte-bounded item page envelopes ([#15718](https://github.com/morluto/rea/issues/15718)) ([1d0588f](https://github.com/morluto/rea/commit/1d0588f6f330c1488e2fc75eae516af4ce1f758c))
+* **views:** share byte-bounded items page projection ([#15928](https://github.com/morluto/rea/issues/15928)) ([d472a9e](https://github.com/morluto/rea/commit/d472a9e3cb2097c1806e972d1a3a27122269f027))
 * **views:** share managed member page selection ([#15576](https://github.com/morluto/rea/issues/15576)) ([7e6092f](https://github.com/morluto/rea/commit/7e6092fb0a46c3425f62de427dca7405f784356a))
 * **views:** share native feature trace pagination ([#15592](https://github.com/morluto/rea/issues/15592)) ([a4a8076](https://github.com/morluto/rea/commit/a4a80763cc5c350d602bc416e37a9e1d6f7f268c))
 * **views:** share package summary fields ([#15610](https://github.com/morluto/rea/issues/15610)) ([d71836b](https://github.com/morluto/rea/commit/d71836b7f16eeb4bc18ed7ff2eb89d4d9def49ec))
