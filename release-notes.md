@@ -530,6 +530,7 @@
 * **javascript:** share single-source map fixtures ([#15874](https://github.com/morluto/rea/issues/15874)) ([8257ffe](https://github.com/morluto/rea/commit/8257ffe5fb8fd04a984ca93132a3d9ca1d101989))
 * **javascript:** share version comparison fixture nodes ([#15679](https://github.com/morluto/rea/issues/15679)) ([00b4f99](https://github.com/morluto/rea/commit/00b4f99a6624315057054cb438d992c0c310332f))
 * **javascript:** share worker source fixtures ([#15606](https://github.com/morluto/rea/issues/15606)) ([90c07a9](https://github.com/morluto/rea/commit/90c07a92d72377ea726f37164b3c7c53c216f95a))
+* **java:** share Maven and Gradle parser failure assertions ([#15888](https://github.com/morluto/rea/issues/15888)) ([df43966](https://github.com/morluto/rea/commit/df439661d371b75fb25afa58282bcb9d86876048))
 * **keyed-archive:** share XML and bundle fixtures ([#15475](https://github.com/morluto/rea/issues/15475)) ([9bce30b](https://github.com/morluto/rea/commit/9bce30bd202a1c4d36c212977cf501e304af901f))
 * **kimi:** share registration status lookups ([#15886](https://github.com/morluto/rea/issues/15886)) ([95f6b4f](https://github.com/morluto/rea/commit/95f6b4f4f0918f669d51c184aa1941d4cac345f4))
 * **macho:** reuse lipo output fixtures ([#15461](https://github.com/morluto/rea/issues/15461)) ([0e7bb9e](https://github.com/morluto/rea/commit/0e7bb9e18e70333c014971631f4a4b148385b853))
