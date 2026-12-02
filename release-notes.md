@@ -292,6 +292,7 @@
 * **capture:** share JSON delimiter handling ([#15517](https://github.com/morluto/rea/issues/15517)) ([2426bb6](https://github.com/morluto/rea/commit/2426bb6383fa897c9983f96619c27b0e5d0960ef))
 * **capture:** share JSON value dispatch ([#15539](https://github.com/morluto/rea/issues/15539)) ([91a6856](https://github.com/morluto/rea/commit/91a6856c0781b92a5d50f22d81e98b919cefe2d5))
 * **capture:** share literal normalization finalization ([#15891](https://github.com/morluto/rea/issues/15891)) ([d86ff13](https://github.com/morluto/rea/commit/d86ff13135ee994bd97e0a79bb6991cb392fc7fe))
+* **ci:** consolidate health report input validation ([#16117](https://github.com/morluto/rea/issues/16117)) ([3e2547f](https://github.com/morluto/rea/commit/3e2547f44df9be5721cf5b1d15c2c3b72813fdbf))
 * **ci:** consolidate Python test phase dispatch ([#16120](https://github.com/morluto/rea/issues/16120)) ([dba1a37](https://github.com/morluto/rea/commit/dba1a371b5223e2bdce2148f7b814cfceb3f7595))
 * **ci:** reuse job timing samples in report totals ([#15985](https://github.com/morluto/rea/issues/15985)) ([c58cc71](https://github.com/morluto/rea/commit/c58cc7151cb07a4951d85713d5ca457e1db51263))
 * **ci:** share changed-path lane ownership lookup ([#16058](https://github.com/morluto/rea/issues/16058)) ([3930e84](https://github.com/morluto/rea/commit/3930e84b1033237aa7d38cabaab23fd38911e441))
