@@ -45,11 +45,27 @@ export const agentEvaluationPassed = (
 export const assertAgentEvaluationReportPassed = (
   results: readonly (AgentEvaluationGateResult & { readonly id: string })[],
 ): void => {
-  const failed = results.filter((result) => !agentEvaluationPassed(result));
-  if (failed.length > 0)
-    throw new Error(
-      `Agent routing/workflow/answer checks failed: ${failed.map(({ id }) => id).join(", ")}`,
-    );
+  const rejected = results.filter((result) => !agentEvaluationPassed(result));
+  if (rejected.length === 0) return;
+  // A client that exits non-zero usually fails the transcript checks too, so
+  // its recorded code is named first instead of attributing the rejection to
+  // the agent's routing, workflow, or answer.
+  const exited = rejected.filter(({ exitCode }) => exitCode !== 0);
+  const checked = rejected.filter(({ exitCode }) => exitCode === 0);
+  throw new Error(
+    [
+      ...(exited.length === 0
+        ? []
+        : [
+            `Agent client exited non-zero (exitCode and stderr are in the report): ${exited.map(({ id, exitCode }) => `${id} (exit ${String(exitCode)})`).join(", ")}`,
+          ]),
+      ...(checked.length === 0
+        ? []
+        : [
+            `Agent routing/workflow/answer checks failed: ${checked.map(({ id }) => id).join(", ")}`,
+          ]),
+    ].join("; "),
+  );
 };
 
 /** Keep assessed fixture outcomes and scenarios without truth oracles distinct. */
