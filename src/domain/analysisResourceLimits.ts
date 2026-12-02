@@ -250,11 +250,9 @@ export const DEFAULT_DEBUGGER_MAX_COMMAND_OUTPUT_BYTES = 16 * 1024 * 1024;
 
 /**
  * Node's single-string ceiling, in UTF-16 code units. This is the same V8
- * bound `MAXIMUM_BRIDGE_MAX_REQUEST_BYTES` leaves room under. UTF-8 decodes to
- * at most one code unit per byte, so output decoded as one string is bounded
- * by this many bytes.
+ * bound `MAXIMUM_BRIDGE_MAX_REQUEST_BYTES` leaves room under.
  */
-export const NODE_MAX_STRING_LENGTH = 536_870_888;
+const NODE_MAX_STRING_LENGTH = 536_870_888;
 
 /**
  * `JSON.stringify` encodes U+0000–U+001F as `\uXXXX` (6 code units). Evidence
@@ -298,6 +296,12 @@ export const MAXIMUM_BRIDGE_MAX_REQUEST_BYTES = 536_870_888 - 1;
 export const DEFAULT_BRIDGE_MAX_REPLY_BYTES = 256 * 1024 * 1024;
 export const MINIMUM_BRIDGE_MAX_REPLY_BYTES = 1024 * 1024;
 export const MAXIMUM_BRIDGE_MAX_REPLY_BYTES = NODE_MAX_STRING_LENGTH;
+
+/**
+ * Largest tool stdout REA decodes as one string, in bytes. UTF-8 decodes to at
+ * most one UTF-16 code unit per byte, so this is Node's string ceiling.
+ */
+export const MAXIMUM_SINGLE_STRING_OUTPUT_BYTES = NODE_MAX_STRING_LENGTH;
 
 /** MCP client SDK default request timeout. JEB uses it when the setting is unset. */
 export const DEFAULT_JEB_MCP_TIMEOUT_MS = 60_000;
