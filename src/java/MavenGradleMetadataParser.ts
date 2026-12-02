@@ -233,12 +233,17 @@ const requestedFromGradle = (
   return version.requires ?? version.strictly ?? version.prefers;
 };
 
-/** The `<exclusion>` elements of one POM dependency row. */
-const mavenExclusionElements = (element: Element): Element[] => {
-  const container = soleNamed(element, "exclusions");
+/** Read immediate rows from a single POM list container in source order. */
+const mavenRows = (
+  parent: Element | undefined,
+  containerName: string,
+  rowName: string,
+): Element[] => {
+  if (parent === undefined) return [];
+  const container = soleNamed(parent, containerName);
   return container === undefined
     ? []
-    : xmlChildrenNamed(container, "exclusion", container.namespaceURI ?? "");
+    : xmlChildrenNamed(container, rowName, container.namespaceURI ?? "");
 };
 
 const parseMavenDependency = <
@@ -260,10 +265,12 @@ const parseMavenDependency = <
   const bom_import =
     origin === "dependencyManagement" &&
     ((type === "pom" && scope === "import") || (maven4Model && type === "bom"));
-  const exclusions = mavenExclusionElements(element).map((exclusion) => ({
-    group_id: childText(exclusion, "groupId"),
-    artifact_id: childText(exclusion, "artifactId"),
-  }));
+  const exclusions = mavenRows(element, "exclusions", "exclusion").map(
+    (exclusion) => ({
+      group_id: childText(exclusion, "groupId"),
+      artifact_id: childText(exclusion, "artifactId"),
+    }),
+  );
   const owner =
     origin === "dependencies" ? "dependency" : "dependency_management";
   unresolved.coordinates(
@@ -381,27 +388,12 @@ const parsePom = (
           // expanded names: different prefixes remain different keys.
           return { name: property.tagName, value, value_credentials_redacted };
         });
-  const dependencyManagementElement = soleNamed(root, "dependencyManagement");
-  const managedContainer = dependencyManagementElement
-    ? soleNamed(dependencyManagementElement, "dependencies")
-    : undefined;
-  const managedElements =
-    managedContainer === undefined
-      ? []
-      : xmlChildrenNamed(
-          managedContainer,
-          "dependency",
-          managedContainer.namespaceURI ?? "",
-        );
-  const dependenciesContainer = soleNamed(root, "dependencies");
-  const dependencyElements =
-    dependenciesContainer === undefined
-      ? []
-      : xmlChildrenNamed(
-          dependenciesContainer,
-          "dependency",
-          dependenciesContainer.namespaceURI ?? "",
-        );
+  const managedElements = mavenRows(
+    soleNamed(root, "dependencyManagement"),
+    "dependencies",
+    "dependency",
+  );
+  const dependencyElements = mavenRows(root, "dependencies", "dependency");
   admit(
     "dependency_rows",
     limits.dependency_rows,
@@ -411,7 +403,8 @@ const parsePom = (
     "exclusions",
     limits.exclusions,
     [...managedElements, ...dependencyElements].reduce(
-      (count, element) => count + mavenExclusionElements(element).length,
+      (count, element) =>
+        count + mavenRows(element, "exclusions", "exclusion").length,
       0,
     ),
   );

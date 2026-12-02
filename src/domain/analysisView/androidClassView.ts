@@ -144,16 +144,6 @@ const nameFilter = (
       prefixes.some((prefix) => name.startsWith(prefix)));
 };
 
-const both = <Row>(
-  first: ((row: Row) => boolean) | undefined,
-  second: ((row: Row) => boolean) | undefined,
-) =>
-  first === undefined
-    ? second
-    : second === undefined
-      ? first
-      : (row: Row) => first(row) && second(row);
-
 const memberPage = <View extends ClassView, Row, E>(
   view: View,
   selected: Result<ByteBoundedRows<Row>, E>,
@@ -168,6 +158,34 @@ const memberPage = <View extends ClassView, Row, E>(
   });
 };
 
+const selectNamedMemberPage = <
+  View extends Extract<ClassView, { facet: "methods" | "fields" }>,
+  Row extends { readonly name: string },
+>(
+  rows: readonly Row[],
+  view: View,
+  owner: ByteBoundedPageOwner,
+  flag: boolean | undefined,
+  readFlag: (row: Row) => boolean,
+) => {
+  const name = nameFilter(view.names, view.name_prefixes);
+  const matches =
+    name === undefined && flag === undefined
+      ? undefined
+      : (row: Row) =>
+          (name === undefined || name(row.name)) &&
+          (flag === undefined || readFlag(row) === flag);
+  return memberPage(
+    view,
+    selectByteBoundedViewRows(
+      rows,
+      view,
+      { matches, project: (row, index) => ({ ...row, index }) },
+      owner,
+    ),
+  );
+};
+
 /** One page of the selected member facet, with the total that match. */
 const selectMembers = (
   value: AndroidClass,
@@ -175,50 +193,22 @@ const selectMembers = (
   owner: ByteBoundedPageOwner,
 ) => {
   switch (view.facet) {
-    case "methods": {
-      const name = nameFilter(view.names, view.name_prefixes);
-      const constructors = view.constructors;
-      const rows = selectByteBoundedViewRows<
-        AndroidClass["methods"][number],
-        z.output<typeof androidClassMethodRowSchema>
-      >(
+    case "methods":
+      return selectNamedMemberPage(
         value.methods,
         view,
-        {
-          matches: both<AndroidClass["methods"][number]>(
-            name === undefined ? undefined : (row) => name(row.name),
-            constructors === undefined
-              ? undefined
-              : (row) => row.is_constructor === constructors,
-          ),
-          project: (row, index) => ({ ...row, index }),
-        },
         owner,
+        view.constructors,
+        (row) => row.is_constructor,
       );
-      return memberPage(view, rows);
-    }
-    case "fields": {
-      const name = nameFilter(view.names, view.name_prefixes);
-      const statics = view.static_values;
-      const rows = selectByteBoundedViewRows<
-        AndroidClass["fields"][number],
-        z.output<typeof androidClassFieldRowSchema>
-      >(
+    case "fields":
+      return selectNamedMemberPage(
         value.fields,
         view,
-        {
-          matches: both<AndroidClass["fields"][number]>(
-            name === undefined ? undefined : (row) => name(row.name),
-            statics === undefined
-              ? undefined
-              : (row) => (row.dex_static_value !== null) === statics,
-          ),
-          project: (row, index) => ({ ...row, index }),
-        },
         owner,
+        view.static_values,
+        (row) => row.dex_static_value !== null,
       );
-      return memberPage(view, rows);
-    }
     case "inner-classes": {
       const rows = selectByteBoundedViewRows(
         value.inner_classes,

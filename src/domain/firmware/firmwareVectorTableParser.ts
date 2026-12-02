@@ -291,13 +291,19 @@ interface ReportContext {
   readonly anomalies: string[];
 }
 
-const finalizeTableCoverage = (
-  options: ParseFirmwareVectorTableOptions,
-  entryCount: number,
-  addressableEntries: number,
+const finalizeTableHeader = (
+  ctx: ReportContext,
   consumedBytes: number,
-  limitations: string[],
-): FirmwareVectorTable["coverage"] => {
+  vtorAligned: boolean | null,
+) => {
+  const {
+    options,
+    baseAddress,
+    vtorUnsigned,
+    entryCount,
+    addressableEntries,
+    limitations,
+  } = ctx;
   const availableFromOffset =
     options.artifact.bytes - options.vectorTableOffset;
   const coverageAcc = new CoverageAccumulator().recordComplete();
@@ -313,14 +319,27 @@ const finalizeTableCoverage = (
     limitations.push(omission);
   }
   return {
-    status: coverageAcc.finalizeKnown(),
-    examined_bytes: consumedBytes,
-    available_from_offset_bytes: availableFromOffset,
+    artifact: options.artifact,
+    architecture: options.architecture,
+    base_address: hex32(baseAddress),
+    vector_table_offset: options.vectorTableOffset,
+    vector_table_address: hex32(vtorUnsigned),
+    vtor_aligned: vtorAligned,
+    examined_entries: entryCount,
+    table_file_range: {
+      start: options.vectorTableOffset,
+      end: options.vectorTableOffset + consumedBytes,
+    },
+    coverage: {
+      status: coverageAcc.finalizeKnown(),
+      examined_bytes: consumedBytes,
+      available_from_offset_bytes: availableFromOffset,
+    },
   };
 };
 
 const buildRiscvVectorReport = (ctx: ReportContext): FirmwareVectorTable => {
-  const { options, baseAddress, vtorUnsigned, entryCount, limitations } = ctx;
+  const { options, vtorUnsigned, entryCount, limitations } = ctx;
   if ((vtorUnsigned & 0x3) !== 0) {
     ctx.anomalies.push(
       `Trap table address ${hex32(vtorUnsigned)} is not 4-byte aligned as required by RISC-V mtvec.BASE.`,
@@ -334,13 +353,7 @@ const buildRiscvVectorReport = (ctx: ReportContext): FirmwareVectorTable => {
       entryCount,
       svdMap: options.svdMap,
     });
-  const coverage = finalizeTableCoverage(
-    options,
-    entryCount,
-    ctx.addressableEntries,
-    consumedBytes,
-    limitations,
-  );
+  const header = finalizeTableHeader(ctx, consumedBytes, null);
   limitations.push(
     "RISC-V mtvec Direct vs Vectored dispatch is controlled at runtime by mtvec.MODE; static slot decoding reports jump-stub structure without proving runtime CSR state. In vectored mode slot 0 also receives every synchronous exception.",
     "A CLIC table (mtvec.MODE 0b11 with mtvt) holds handler addresses, not jump instructions, so its slots decode as unrecognized.",
@@ -358,18 +371,7 @@ const buildRiscvVectorReport = (ctx: ReportContext): FirmwareVectorTable => {
         : "empty_or_unrecognized";
 
   return {
-    artifact: options.artifact,
-    architecture: options.architecture,
-    base_address: hex32(baseAddress),
-    vector_table_offset: options.vectorTableOffset,
-    vector_table_address: hex32(vtorUnsigned),
-    vtor_aligned: null,
-    examined_entries: entryCount,
-    table_file_range: {
-      start: options.vectorTableOffset,
-      end: options.vectorTableOffset + consumedBytes,
-    },
-    coverage,
+    ...header,
     initial_stack_pointer: null,
     // RISC-V mtvec slot 0 is the synchronous exception / trap entry, not CPU reset.
     reset_code_address: null,
@@ -395,18 +397,12 @@ const buildArmVectorReport = (
   ctx: ReportContext,
   architecture: ArchitectureVariant,
 ): FirmwareVectorTable => {
-  const { options, baseAddress, vtorUnsigned, entryCount, anomalies } = ctx;
+  const { options, vtorUnsigned, entryCount, anomalies } = ctx;
   const consumedBytes = entryCount * WORD_BYTES;
-  const coverage = finalizeTableCoverage(
-    options,
-    entryCount,
-    ctx.addressableEntries,
-    consumedBytes,
-    ctx.limitations,
-  );
   const minimumAlignment = ARM_MIN_VTOR_ALIGNMENT_BYTES[architecture];
   const vtorAligned =
     minimumAlignment === null ? null : vtorUnsigned % minimumAlignment === 0;
+  const header = finalizeTableHeader(ctx, consumedBytes, vtorAligned);
   if (vtorAligned === false) {
     anomalies.push(
       `Vector table address ${hex32(vtorUnsigned)} is not ${String(minimumAlignment)}-byte aligned, the minimum ${architecture} VTOR alignment.`,
@@ -447,18 +443,7 @@ const buildArmVectorReport = (
     );
   }
   return {
-    artifact: options.artifact,
-    architecture: options.architecture,
-    base_address: hex32(baseAddress),
-    vector_table_offset: options.vectorTableOffset,
-    vector_table_address: hex32(vtorUnsigned),
-    vtor_aligned: vtorAligned,
-    examined_entries: entryCount,
-    table_file_range: {
-      start: options.vectorTableOffset,
-      end: options.vectorTableOffset + consumedBytes,
-    },
-    coverage,
+    ...header,
     initial_stack_pointer: initialSpWord === null ? null : hex32(initialSpWord),
     reset_code_address:
       resetEntry?.status === "active" ? resetEntry.target_code_address : null,

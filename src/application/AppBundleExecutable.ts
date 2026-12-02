@@ -149,29 +149,19 @@ const resolveAppBundleExecutable = async (
   fileSystem: AppBundleFileSystem,
   options: AppBundleResolutionOptions,
 ): Promise<Result<ResolvedAppBundle, BinaryTargetError>> => {
-  try {
-    const layout = await presentLayout(path);
-    if (layout !== undefined)
-      return await resolveLayoutExecutable(path, layout, fileSystem, options);
-    const wrapped = await wrappedBundle(path);
-    if (wrapped !== undefined) {
-      const wrappedLayout = await presentLayout(wrapped);
-      if (wrappedLayout !== undefined)
-        return await resolveLayoutExecutable(
-          wrapped,
-          wrappedLayout,
-          fileSystem,
-          options,
-        );
-    }
-  } catch (cause: unknown) {
-    if (cause instanceof AnalysisCancelledError) throw cause;
-    // A broken internal assumption is a REA defect, not a fact about the bundle.
-    if (cause instanceof InternalInvariantError) throw cause;
-    if (cause instanceof BinaryTargetError) return err(cause);
-    return err(
-      new BinaryTargetError(path, errorReason(cause, path), { cause }),
-    );
+  const layout = await presentLayout(path);
+  if (layout !== undefined)
+    return resolveLayoutExecutable(path, layout, fileSystem, options);
+  const wrapped = await wrappedBundle(path);
+  if (wrapped !== undefined) {
+    const wrappedLayout = await presentLayout(wrapped);
+    if (wrappedLayout !== undefined)
+      return resolveLayoutExecutable(
+        wrapped,
+        wrappedLayout,
+        fileSystem,
+        options,
+      );
   }
   return err(
     new BinaryTargetError(
@@ -203,9 +193,10 @@ export const resolveAppleBundleExecutable = async (
       readBundleInfoPlist(plistPath, options.signal),
     realpath,
   };
-  if (extname(path).toLowerCase() === ".app")
-    return resolveAppBundleExecutable(path, fileSystem, options);
+  const isApp = extname(path).toLowerCase() === ".app";
   try {
+    if (isApp)
+      return await resolveAppBundleExecutable(path, fileSystem, options);
     const layout = await declaredBundleLayout(path, fileSystem.realpath);
     if (!layout.ok) return layout;
     return await resolveLayoutExecutable(

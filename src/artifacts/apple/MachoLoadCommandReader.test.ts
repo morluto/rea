@@ -852,12 +852,12 @@ it.each([false, true])(
     bytes.writeUInt32BE(bytes.readUInt32BE(20), 40);
     if (hidden) bytes.writeUInt32BE(1, 4);
     const readAt = vi.fn(readerOf(bytes));
-    expect(await readMachoImage(readAt, bytes.length)).toEqual({
+    expect(await readMachoImage(readAt, bytes.length)).toMatchObject({
       status: "failed",
-      failure: expect.objectContaining({
+      failure: {
         kind: "malformed",
         detail: "Mach-O slices 0 and 1 overlap.",
-      }),
+      },
     });
     // Header identity probes are allowed; load-command payloads are not.
     const firstOffset = bytes.readUInt32BE(16);
@@ -2147,6 +2147,7 @@ describe("Mach-O load command reader defect precedence", () => {
       const fat = fatImage(slices.map((bytes) => ({ cpu: CPU.arm64, bytes })));
       expect(await read(fat)).toEqual({
         status: "failed",
+        fatTableEnd: 48,
         failure: expect.objectContaining({
           kind: "malformed",
           detail: "load commands extend beyond the Mach-O slice",
@@ -2163,6 +2164,7 @@ describe("Mach-O load command reader defect precedence", () => {
     new DataView(ranged.buffer).setUint32(8 + 20 + 12, ranged.length, false);
     expect(await read(ranged)).toEqual({
       status: "failed",
+      fatTableEnd: 48,
       failure: expect.objectContaining({
         kind: "unsupported",
         detail: expect.stringMatching(
@@ -2243,6 +2245,7 @@ it("does not borrow Mach-O header bytes beyond a short FAT declaration", async (
   ).toEqual([]);
   expect(result).toEqual({
     status: "failed",
+    fatTableEnd: 48,
     failure: expect.objectContaining({
       kind: "truncated",
       detail: "Mach-O header is truncated",
