@@ -2,6 +2,7 @@
  * ISO 9660 directory members: the records of one file or directory grouped,
  * their identifiers decoded, and the path segments inventory lists them by.
  */
+import { decodeUtf8PreservingBomOrNull } from "../strictUtf8.js";
 import { win32 } from "node:path";
 
 import { byteToHex } from "../../kernel/byteToHex.js";
@@ -56,6 +57,7 @@ export interface Iso9660Member {
   readonly identifier: string;
   /** The identifier without its version suffix or empty extension dot. */
   readonly name: string;
+  readonly rockRidgeName?: string;
   readonly directory: boolean;
   readonly flags: number;
   readonly recordingDate: string | null;
@@ -163,6 +165,48 @@ const extentLayout = (
   return layout;
 };
 
+const SUSP_SP = Buffer.from([0x53, 0x50, 7, 1, 0xbe, 0xef]);
+
+/** The primary root self record has a one-byte identifier. XA discs can
+ * reserve 14 bytes before SP; the SP length-to-skip applies to other records. */
+export const iso9660SuspSkip = (rootDirectory: Buffer): number | undefined => {
+  const systemUse = rootDirectory.subarray(34, rootDirectory[0]);
+  for (const offset of [0, 14]) {
+    if (
+      systemUse.subarray(offset, offset + 6).equals(SUSP_SP) &&
+      offset + 6 < systemUse.length
+    )
+      return systemUse[offset + 6];
+  }
+  return undefined;
+};
+
+const inlineAlternateName = (
+  area: Buffer,
+  skip: number,
+): string | undefined => {
+  const parts: Buffer[] = [];
+  for (let at = skip; at + 4 <= area.length;) {
+    const signature = area.toString("latin1", at, at + 2);
+    const length = area[at + 2]!;
+    if (length < 4 || at + length > area.length || signature === "ST") break;
+    if (signature === "NM") {
+      const flags = area[at + 4];
+      if (area[at + 3] !== 1 || length < 5 || (flags !== 0 && flags !== 1))
+        return undefined;
+      parts.push(area.subarray(at + 5, at + length));
+      if (flags === 0) {
+        const name = decodeUtf8PreservingBomOrNull(Buffer.concat(parts));
+        return name && !name.includes("/") && !name.includes("\0")
+          ? name
+          : undefined;
+      }
+    }
+    at += length;
+  }
+  return undefined;
+};
+
 const memberOf = (
   first: Iso9660DirectoryRecord,
   joliet: boolean,
@@ -170,13 +214,19 @@ const memberOf = (
   dataLength: number,
   layout: Iso9660ExtentLayout,
   dataLengthDisagreements: readonly Iso9660DataLengthDisagreement[],
+  suspSkip: number | undefined,
 ): Iso9660Member => {
   const decoded = decodeIdentifier(first, joliet);
+  const alternate =
+    suspSkip !== undefined && first.systemUse
+      ? inlineAlternateName(first.systemUse, suspSkip)
+      : undefined;
   const directory = (first.flags & ISO9660_FLAG_DIRECTORY) !== 0;
   return {
     recordOffset: first.offset,
     ...decoded,
     name: memberName(decoded.identifier, directory),
+    ...(alternate === undefined ? {} : { rockRidgeName: alternate }),
     directory,
     flags: first.flags,
     recordingDate: first.recordingDate,
@@ -212,6 +262,7 @@ export function* groupIso9660Members(
     disagreement: Iso9660DataLengthDisagreement,
     role: "." | "..",
   ) => void,
+  suspSkip?: number,
 ): Generator<Iso9660Member | undefined> {
   let first: Iso9660DirectoryRecord | undefined;
   let extents: Iso9660Extent[] = [];
@@ -265,7 +316,15 @@ export function* groupIso9660Members(
       yield undefined;
       continue;
     }
-    yield memberOf(first, joliet, extents, dataLength, layout, disagreements);
+    yield memberOf(
+      first,
+      joliet,
+      extents,
+      dataLength,
+      layout,
+      disagreements,
+      suspSkip,
+    );
     first = undefined;
     extents = [];
     dataLength = 0;

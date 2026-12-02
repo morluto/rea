@@ -32,6 +32,7 @@ import {
   iso9660MemberIsAssociated,
   iso9660MemberIsHidden,
   iso9660PathSegment,
+  iso9660SuspSkip,
   type Iso9660DataLengthDisagreement,
   type Iso9660Member,
 } from "../domain/iso9660/iso9660Members.js";
@@ -238,6 +239,7 @@ export class Iso9660ArtifactReader extends PositionalArtifactReader<
       this.expandedBytes,
       this.limits,
     );
+    let suspSkip: number | undefined;
     let records = 0;
     const charge = () => {
       if (++records > this.limits.record_count)
@@ -271,6 +273,7 @@ export class Iso9660ArtifactReader extends PositionalArtifactReader<
         signal,
       );
       this.assertOpen(signal);
+      if (!joliet && directory.depth === 0) suspSkip = iso9660SuspSkip(bytes);
       const members = groupIso9660Members(
         parseIso9660DirectoryExtent(
           bytes,
@@ -295,6 +298,7 @@ export class Iso9660ArtifactReader extends PositionalArtifactReader<
               `${role} record in directory ${JSON.stringify(directory.path || "/")}`,
             ),
           ),
+        suspSkip,
       );
       const used = new Set<string>();
       const children: PendingDirectory[] = [];
@@ -558,6 +562,9 @@ const entryFor = (
       kind: "iso9660-entry",
       index,
       identifier: member.identifier,
+      ...(member.rockRidgeName === undefined
+        ? {}
+        : { rock_ridge_name: member.rockRidgeName }),
       extent_location: first.location,
       extended_attribute_length: first.extendedAttributeLength,
       extent_count: member.extents.length,

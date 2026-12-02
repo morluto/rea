@@ -645,7 +645,7 @@ const NON_ZIP_FORMATS = {
     extractable: true,
     absentInventory: "unavailable",
     readerLimitation:
-      "ISO 9660 inventory establishes volume descriptor facts, the directory tree (Joliet names when present) and stored file bytes. Rock Ridge and UDF structures and El Torito boot images are not decoded, and nothing is mounted or executed.",
+      "ISO 9660 inventory establishes volume descriptor facts, the directory tree (Joliet names when present) and stored file bytes. Rock Ridge alternate names are read from primary directory records only. Rock Ridge continuation areas, UDF structures and El Torito boot images are not decoded, and nothing is mounted or executed.",
     createReader: (path, options) =>
       new Iso9660ArtifactReader(
         path,
