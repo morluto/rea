@@ -36,6 +36,7 @@ interface JavaScriptStaticReferenceState {
   readonly kind:
     | "static-import"
     | "dynamic-import"
+    | "import-meta-resolve"
     | "require"
     | "worker"
     | "service-worker";

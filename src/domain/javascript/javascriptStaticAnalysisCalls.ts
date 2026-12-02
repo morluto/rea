@@ -54,6 +54,7 @@ import {
 import {
   isUnmodifiedGlobalReference,
   isUnmodifiedImportMetaUrl,
+  isUnmodifiedImportMetaProperty,
 } from "./javascriptSemanticGlobalReference.js";
 import {
   evaluateSemanticExpression,
@@ -132,6 +133,17 @@ export const inspectCall = (
       ...(requireCall.loaderAuthority === undefined
         ? {}
         : { loaderAuthority: requireCall.loaderAuthority }),
+    });
+  if (
+    !t.isNewExpression(node) &&
+    isUnmodifiedImportMetaProperty(node.callee, bindings, "resolve")
+  )
+    addReference(context, {
+      node,
+      kind: "import-meta-resolve",
+      operation: "resolve",
+      // A second parent URL depends on the host and its launch flags.
+      specifier: node.arguments.length === 1 ? first : undefined,
     });
   const chunkLoad = chunkLoadSpecifier(node, bindings, context);
   if (chunkLoad !== null)

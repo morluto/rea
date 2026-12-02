@@ -128,6 +128,13 @@ not verified emitted code or execution. A declaration file found only through
 an emitted-extension fallback is retained as a candidate, not a runtime target;
 an explicitly selected path keeps its original identity.
 
+Direct `import.meta.resolve("./plugin.mjs")` calls retain an
+`import-meta-resolve` reference with `operation: "resolve"` and ESM resolution
+mode. The relationship locates a module; it does not claim the module was loaded
+or executed. Visible replacements of `import.meta.resolve` are not treated as
+native resolvers. Dynamic arguments and calls supplying a second parent URL keep
+their source expression unresolved; aliases of the resolver are not followed.
+
 ## Evidence and authority
 
 Every observation and edge carries all of the following:

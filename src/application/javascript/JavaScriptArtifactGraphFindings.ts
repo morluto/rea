@@ -338,6 +338,7 @@ const addReference = (
       resolution_mode:
         input.value.kind === "static-import" ||
         input.value.kind === "dynamic-import" ||
+        input.value.kind === "import-meta-resolve" ||
         (input.value.kind === "require" &&
           input.value.loader_authority !== "candidate")
           ? moduleResolutionModeForJavaScriptReference(
@@ -810,7 +811,8 @@ const resolveReference = (
             unanalyzedFiles: context.unanalyzedFiles,
             ...("require" === reference.kind ||
             "static-import" === reference.kind ||
-            "dynamic-import" === reference.kind
+            "dynamic-import" === reference.kind ||
+            "import-meta-resolve" === reference.kind
               ? {
                   moduleKind: moduleResolutionModeForJavaScriptReference(
                     resolutionSourcePath,
