@@ -413,6 +413,30 @@ describe("evidence bundle audit leak rules", () => {
     expect(JSON.stringify(result)).not.toContain(homePath);
   });
 
+  it("numbers private keys bundle-wide, not per record", () => {
+    // The same private key keeps one placeholder across records, and two
+    // different keys never share one: a reader must be able to tell whether
+    // two findings sit under the same directory.
+    const bundle = createEvidenceBundle([
+      record({
+        "/Users/alice/private": { stdout: "Bearer aaa111bbb222ccc333" },
+      }),
+      record({
+        "/Users/carol/secret": { stdout: "Bearer ddd444eee555fff666" },
+        "/Users/alice/private": { stdout: "Bearer eee777fff888ggg999" },
+      }),
+    ]);
+    const result = auditEvidenceBundle(bundle);
+    const pointers = result.findings
+      .filter((finding) => finding.rule_id === "credential-bearer-token")
+      .map((finding) => finding.pointer);
+    expect(pointers).toEqual([
+      "/normalized_result/<key#1>/stdout",
+      "/normalized_result/<key#1>/stdout",
+      "/normalized_result/<key#2>/stdout",
+    ]);
+  });
+
   it("omits hash prefixes for low-entropy matches", () => {
     const bundle = createEvidenceBundle([
       record({ note: "cached at /Users/alice/Downloads/prog.exe" }),

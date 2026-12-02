@@ -318,9 +318,15 @@ const pointerToken = (
 ): string => {
   if (!isCredentialShaped(key) && !isLocalPathShaped(key))
     return escapePointer(key);
-  const occurrence = (privateKeys.get(key) ?? 0) + 1;
-  privateKeys.set(key, occurrence);
-  return `<key#${String(occurrence)}>`;
+  // One bundle-wide table: a private key keeps the same placeholder wherever
+  // it reappears, and two different keys never share one. The number is the
+  // order of first sight, so it reveals nothing about the key itself.
+  let assigned = privateKeys.get(key);
+  if (assigned === undefined) {
+    assigned = privateKeys.size + 1;
+    privateKeys.set(key, assigned);
+  }
+  return `<key#${String(assigned)}>`;
 };
 
 const escapePointer = (token: string): string =>
@@ -397,7 +403,10 @@ const isCredentialHeaderValue = (
 };
 
 /** Audit one Evidence record and return unsorted finding candidates. */
-const auditRecord = (record: Evidence): readonly FindingCandidate[] => {
+const auditRecord = (
+  record: Evidence,
+  privateKeys: Map<string, number>,
+): readonly FindingCandidate[] => {
   const candidates: FindingCandidate[] = [];
   const evidenceId = record.evidence_id;
   const decompiledPointers = decompiledResultPointers(record);
@@ -496,7 +505,15 @@ const auditRecord = (record: Evidence): readonly FindingCandidate[] => {
   // Envelope fields are audited too: the subject path and the caller-supplied
   // parameters travel with the bundle and can leak just as the results can.
   if (record.subject !== null) {
-    walkValue(record.subject, "/subject", visitMetadataText);
+    walkValue(
+      record.subject,
+      "/subject",
+      visitMetadataText,
+      undefined,
+      undefined,
+      undefined,
+      privateKeys,
+    );
   }
   if (record.subject !== null && record.subject.local_path !== null) {
     pushMatch(
@@ -514,10 +531,42 @@ const auditRecord = (record: Evidence): readonly FindingCandidate[] => {
       record.caller_input_path,
     );
   }
-  walkValue(record.parameters, "/parameters", visitMetadataText);
-  walkValue(record.environment, "/environment", visitMetadataText);
-  walkValue(record.raw_result, "/raw_result", visitResultText);
-  walkValue(record.normalized_result, "/normalized_result", visitResultText);
+  walkValue(
+    record.parameters,
+    "/parameters",
+    visitMetadataText,
+    undefined,
+    undefined,
+    undefined,
+    privateKeys,
+  );
+  walkValue(
+    record.environment,
+    "/environment",
+    visitMetadataText,
+    undefined,
+    undefined,
+    undefined,
+    privateKeys,
+  );
+  walkValue(
+    record.raw_result,
+    "/raw_result",
+    visitResultText,
+    undefined,
+    undefined,
+    undefined,
+    privateKeys,
+  );
+  walkValue(
+    record.normalized_result,
+    "/normalized_result",
+    visitResultText,
+    undefined,
+    undefined,
+    undefined,
+    privateKeys,
+  );
 
   // Free-form fields travel with the bundle like every other field; a host
   // path in a limitation string is as much a leak as one in a result.
@@ -532,10 +581,22 @@ const auditRecord = (record: Evidence): readonly FindingCandidate[] => {
       record.relationship_coverage,
       "/relationship_coverage",
       visitMetadataText,
+      undefined,
+      undefined,
+      undefined,
+      privateKeys,
     );
   }
   if (record.analysis_profile !== null) {
-    walkValue(record.analysis_profile, "/analysis_profile", visitMetadataText);
+    walkValue(
+      record.analysis_profile,
+      "/analysis_profile",
+      visitMetadataText,
+      undefined,
+      undefined,
+      undefined,
+      privateKeys,
+    );
   }
 
   return candidates;
@@ -545,8 +606,11 @@ const auditRecord = (record: Evidence): readonly FindingCandidate[] => {
 export const auditEvidenceBundle = (
   bundle: EvidenceBundle,
 ): EvidenceAuditResult => {
+  // Private-key placeholders are numbered bundle-wide so the same key keeps
+  // one placeholder across records and two keys never share one.
+  const privateKeys = new Map<string, number>();
   const recordFindings = bundle.records.flatMap((record) =>
-    auditRecord(record),
+    auditRecord(record, privateKeys),
   );
   const seenUnknownFindingKeys = new Set<string>();
   const unknownFindings = bundle.unknowns.flatMap((unknown) => {
@@ -580,7 +644,15 @@ export const auditEvidenceBundle = (
       }
       applyHomePathRules(text, pointer, pushMatch);
     };
-    walkValue(unknown, "", visitText);
+    walkValue(
+      unknown,
+      "",
+      visitText,
+      undefined,
+      undefined,
+      undefined,
+      privateKeys,
+    );
     return candidates;
   });
 
