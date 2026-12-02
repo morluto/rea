@@ -290,6 +290,7 @@ export interface ArtifactReader {
     | "android-sparse-image"
     | "android-super-image"
     | "ubi-image"
+    | "squashfs"
     | "iso9660"
     | "uefi"
     | "pyinstaller"

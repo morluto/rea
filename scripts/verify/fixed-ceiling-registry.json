@@ -159,6 +159,13 @@
       "reason": "Bounds aggregate UTF-8 bytes of expanded FNT member paths (16 MiB) before allocation so 61,440 files under deep prefixes cannot expand an 8 MiB FNT into gigabytes of retained path strings."
     }
   },
+  "src/artifacts/SquashfsImageArtifactReader.ts": {
+    "`The ${parserLimit.name} allowance`": {
+      "class": "pending",
+      "issue": 14236,
+      "reason": "SquashFS inode count, directory depth, retained metadata bytes, total data-block entries (8,388,608, so overlapping inode records cannot re-decode one block list per inode) and expanded path bytes (64 MiB, as the Nintendo DS reader bounds its expanded paths) are resource policies that bound inventory memory; the Zstandard window ceiling matches the other Zstandard readers."
+    }
+  },
   "src/artifacts/UbiImageArtifactReader.ts": {
     "`The ${parserLimit.name} allowance`": {
       "class": "pending",

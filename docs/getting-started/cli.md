@@ -433,6 +433,16 @@ rea extract-artifact ./nand.ubi --json
 See [UBI images](../guides/firmware/ubi-images.md) for eraseblock layout, the volume
 table, LEB reassembly and missing-LEB refusals.
 
+Inventory a SquashFS root filesystem and extract its files without mounting it:
+
+```sh
+rea inspect-artifact ./rootfs.sqfs --detail summary --evidence_output rootfs.json --json
+rea extract-artifact ./rootfs.sqfs --json
+```
+
+See [SquashFS images](../guides/firmware/squashfs-images.md) for supported
+variants and compressors, entry facts and validation.
+
 `inspect-artifact` and `extract-artifact` also read ZIP members compressed with
 Zstandard (standard method 93). They retain the shared ZIP CRC, declared-size,
 overlap and archive expansion checks. The native streaming decoder keeps the

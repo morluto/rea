@@ -9,6 +9,7 @@ import { ANDROID_OTA_PAYLOAD_LIMITATIONS } from "../domain/firmware/androidOtaPa
 import { ANDROID_SPARSE_IMAGE_LIMITATIONS } from "../domain/firmware/androidSparseImage.js";
 import { ESP_IMAGE_LIMITATIONS } from "../domain/firmware/espImageFacts.js";
 import { UBI_IMAGE_LIMITATIONS } from "../domain/firmware/ubiImage.js";
+import { SQUASHFS_IMAGE_LIMITATIONS } from "../domain/firmware/squashfsImage.js";
 import {
   ZIP_PACKAGE_FORMATS,
   type ZipPackageFormat,
@@ -69,6 +70,7 @@ import { ANDROID_SUPER_INVENTORY_SCOPE } from "../domain/firmware/androidSuperIm
 import { SystemdJournalArtifactReader } from "./SystemdJournalArtifactReader.js";
 import { AndroidSparseImageArtifactReader } from "./AndroidSparseImageArtifactReader.js";
 import { UbiImageArtifactReader } from "./UbiImageArtifactReader.js";
+import { SquashfsImageArtifactReader } from "./SquashfsImageArtifactReader.js";
 import { UImageArtifactReader } from "./UImageArtifactReader.js";
 import { BfltArtifactReader } from "./BfltArtifactReader.js";
 import { SwitchExecutableArtifactReader } from "./SwitchExecutableArtifactReader.js";
@@ -638,6 +640,15 @@ const NON_ZIP_FORMATS = {
     readerLimitation: UBI_IMAGE_LIMITATIONS.inventoryScope,
     createReader: (path, options) =>
       new UbiImageArtifactReader(path, sourceOf(options)),
+  }),
+  squashfs: container("squashfs", {
+    roleContainer: true,
+    retainClassifiedSource: true,
+    extractable: true,
+    absentInventory: "unavailable",
+    readerLimitation: SQUASHFS_IMAGE_LIMITATIONS.inventoryScope,
+    createReader: (path, options) =>
+      new SquashfsImageArtifactReader(path, sourceOf(options)),
   }),
   iso9660: container("iso9660", {
     roleContainer: true,

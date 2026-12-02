@@ -637,6 +637,58 @@ export const ubiVolumeMetadataSchema = z.strictObject({
 export type UbiVolumeMetadata = z.infer<typeof ubiVolumeMetadataSchema>;
 
 /**
+ * SquashFS 4.0 superblock facts. Table offsets are null when the superblock
+ * marks the table absent. `inventory` is unavailable when the compressor is
+ * not decoded; the superblock facts are still read.
+ */
+export const squashfsImageMetadataSchema = z.strictObject({
+  kind: z.literal("squashfs-image"),
+  magic: z.literal("hsqs"),
+  version: z.literal("4.0"),
+  compressor: z.enum(["unknown", "gzip", "lzma", "lzo", "xz", "lz4", "zstd"]),
+  compressor_id: z.number().int().min(0).max(0xffff),
+  block_size: uint32,
+  flags: z.number().int().min(0).max(0xffff),
+  flag_names: z.array(z.string()),
+  unknown_flags: z.number().int().min(0).max(0xffff),
+  inode_count: uint32,
+  fragment_count: uint32,
+  id_count: z.number().int().min(0).max(0xffff),
+  bytes_used: offset,
+  mkfs_time: uint32,
+  inode_table_start: offset.nullable(),
+  directory_table_start: offset.nullable(),
+  fragment_table_start: offset.nullable(),
+  id_table_start: offset.nullable(),
+  export_table_start: offset.nullable(),
+  xattr_table_start: offset.nullable(),
+  inventory: z.enum(["available", "unavailable"]),
+  file_count: uint32,
+  directory_count: uint32,
+  symlink_count: uint32,
+  special_count: uint32,
+});
+export type SquashfsImageMetadata = z.infer<typeof squashfsImageMetadataSchema>;
+
+/** One SquashFS inode as a directory entry names it. */
+export const squashfsEntryMetadataSchema = z.strictObject({
+  kind: z.literal("squashfs-entry"),
+  inode: uint32,
+  inode_type: z.number().int().min(1).max(14),
+  /** Permission bits, including set-ID and sticky bits. */
+  mode: z.number().int().min(0).max(0xffff),
+  uid: uint32,
+  gid: uint32,
+  mtime: uint32,
+  /** Names this inode has in the image; above 1 for hard links. */
+  link_count: uint32,
+  data_block_count: uint32,
+  sparse_block_count: uint32,
+  fragment_tail_bytes: uint32,
+});
+export type SquashfsEntryMetadata = z.infer<typeof squashfsEntryMetadataSchema>;
+
+/**
  * uClinux bFLT flat header facts (all fields big-endian). Header offsets count
  * from the start of the file. Revision 4 relocation entries count from the
  * byte after the header and are listed up to a fixed inline count; the full

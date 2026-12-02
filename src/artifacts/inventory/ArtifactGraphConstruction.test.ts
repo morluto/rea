@@ -47,6 +47,10 @@ import {
 import { devicetreeFixture } from "../../domain/firmware/devicetree.fixture.js";
 import { fitFixture } from "../fit/FitImage.fixture.js";
 import { twoVolumeUbiImage } from "../../domain/firmware/ubiImage.fixture.js";
+import {
+  buildSquashfsImage,
+  sampleSquashfsTree,
+} from "../../domain/firmware/squashfsImage.fixture.js";
 import { sampleAndroidVbmeta } from "../../domain/firmware/androidVbmeta.fixture.js";
 
 it("joins only observed PE signature bytes across stream chunks", () => {
@@ -592,6 +596,19 @@ it("classifies nested UBI images as containers by a valid UBI# header", () => {
   });
   image.writeUInt32BE(0, 60);
   expect(classifyArtifactBytesAtPath("nand/rootfs.ubi", image)).toEqual({
+    kind: "resource",
+    format: "file",
+  });
+});
+
+it("classifies nested SquashFS images as containers by a 4.0 superblock", () => {
+  const image = buildSquashfsImage(sampleSquashfsTree());
+  expect(classifyArtifactBytesAtPath("ubi/rootfs", image)).toEqual({
+    kind: "container",
+    format: "squashfs",
+  });
+  image.write("nope", 0, "latin1");
+  expect(classifyArtifactBytesAtPath("ubi/rootfs", image)).toEqual({
     kind: "resource",
     format: "file",
   });

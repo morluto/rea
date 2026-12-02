@@ -459,6 +459,11 @@ export const documentationSections = [
         route: "/ubi-images",
       },
       {
+        text: "SquashFS images",
+        source: "guides/firmware/squashfs-images.md",
+        route: "/squashfs-images",
+      },
+      {
         text: "Flattened devicetree inspection",
         source: "devicetree.md",
         route: "/devicetree",

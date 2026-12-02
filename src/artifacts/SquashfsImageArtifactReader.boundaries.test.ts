@@ -1,0 +1,203 @@
+import { buffer } from "node:stream/consumers";
+
+import { describe, expect, it } from "vitest";
+
+import { createTestTempFile } from "../../tests/fixtures/temporaryDirectory.js";
+import type { ArtifactEntry } from "../resources/index.js";
+import {
+  buildSquashfsImage,
+  sampleSquashfsTree,
+  SQUASHFS_ENTRY_FIELDS,
+  squashfsPlainLayout,
+  type SquashfsFixtureNode,
+} from "../domain/firmware/squashfsImage.fixture.js";
+import {
+  SQUASHFS_DIRECTORY_DEPTH_LIMIT,
+  SQUASHFS_MAX_DIRECTORY_DEPTH,
+} from "../domain/firmware/squashfsImage.js";
+import { SquashfsImageArtifactReader } from "./SquashfsImageArtifactReader.js";
+
+const read = async (bytes: Buffer) => {
+  const reader = new SquashfsImageArtifactReader(
+    await createTestTempFile("rea-squashfs-boundary-", "rootfs.sqfs", bytes),
+  );
+  const entries: ArtifactEntry[] = [];
+  try {
+    for await (const entry of reader.entries()) entries.push(entry);
+    const contents = new Map<string, Buffer>();
+    for (const entry of entries)
+      if (entry.kind === "file")
+        contents.set(entry.path, await buffer(await reader.open(entry)));
+    return { entries, contents };
+  } finally {
+    await reader.close();
+  }
+};
+
+/** Metadata stays uncompressed so records can be patched in place. */
+const plain = (...children: SquashfsFixtureNode[]): Buffer =>
+  buildSquashfsImage(children, { uncompressedMetadata: true });
+
+const file = (name: string): SquashfsFixtureNode => ({
+  kind: "file",
+  name,
+  data: Buffer.from(`${name} bytes`),
+});
+
+/** Root listing entry `index` of one-letter names: 12-byte header, 9 per entry. */
+const rootEntry = (bytes: Buffer, index: number): number =>
+  squashfsPlainLayout(bytes).directoryData + 12 + 9 * index;
+
+const refusedAsMalformed = (detail: string) => ({
+  reason: "malformed",
+  parseFailure: {
+    kind: "malformed",
+    format: "squashfs",
+    detail: expect.stringContaining(detail),
+  },
+});
+
+describe("SquashFS image boundaries", () => {
+  it("refuses a superblock cut short as truncated", async () => {
+    await expect(
+      read(buildSquashfsImage(sampleSquashfsTree()).subarray(0, 64)),
+    ).rejects.toMatchObject({
+      parseFailure: { kind: "truncated", format: "squashfs" },
+    });
+  });
+
+  it("refuses a directory cycle", async () => {
+    // Root is inode 1, d is 2 and x is 3; point x back at the root.
+    const bytes = plain({
+      kind: "directory",
+      name: "d",
+      children: [file("x")],
+    });
+    const { directoryData, rootOffset } = squashfsPlainLayout(bytes);
+    bytes.writeUInt32LE(1, directoryData + 8);
+    bytes.writeUInt16LE(
+      rootOffset,
+      directoryData + 12 + SQUASHFS_ENTRY_FIELDS.offset,
+    );
+    bytes.writeUInt16LE(1, directoryData + 12 + SQUASHFS_ENTRY_FIELDS.type);
+    await expect(read(bytes)).rejects.toMatchObject(
+      refusedAsMalformed("SquashFS directory cycle at d/x"),
+    );
+  });
+
+  it("refuses a directory reached by two names", async () => {
+    const bytes = plain(
+      { kind: "directory", name: "a", children: [] },
+      { kind: "directory", name: "b", children: [] },
+    );
+    bytes.writeUInt16LE(0, rootEntry(bytes, 1) + SQUASHFS_ENTRY_FIELDS.offset);
+    bytes.writeInt16LE(
+      0,
+      rootEntry(bytes, 1) + SQUASHFS_ENTRY_FIELDS.inodeDelta,
+    );
+    await expect(read(bytes)).rejects.toMatchObject(
+      refusedAsMalformed("SquashFS hard-linked directory at b"),
+    );
+  });
+
+  describe("a second name that reuses an inode number", () => {
+    // a and b are files 2 and 3; a's inode record is at offset 0, b's at 32.
+    const reuse = (offset: number, type: number): Buffer => {
+      const bytes = plain(file("a"), file("b"));
+      const entry = rootEntry(bytes, 1);
+      bytes.writeUInt16LE(offset, entry + SQUASHFS_ENTRY_FIELDS.offset);
+      bytes.writeInt16LE(0, entry + SQUASHFS_ENTRY_FIELDS.inodeDelta);
+      bytes.writeUInt16LE(type, entry + SQUASHFS_ENTRY_FIELDS.type);
+      return bytes;
+    };
+
+    it("extracts the shared content when it names the same record", async () => {
+      const { entries, contents } = await read(reuse(0, 2));
+      expect(entries.map((entry) => entry.path)).toEqual(["a", "b"]);
+      expect(contents.get("b")?.toString()).toBe("a bytes");
+    });
+
+    it("is refused instead of borrowing another record's content", async () => {
+      await expect(read(reuse(32, 2))).rejects.toMatchObject(
+        refusedAsMalformed(
+          "directory entry b points at inode 2 in a different inode record",
+        ),
+      );
+    });
+
+    it("is refused when its type does not match the record", async () => {
+      await expect(read(reuse(0, 3))).rejects.toMatchObject(
+        refusedAsMalformed(
+          "directory entry b type 3 does not match inode type 2",
+        ),
+      );
+    });
+  });
+
+  it("refuses an entry whose inode number disagrees with its record", async () => {
+    const bytes = plain(file("a"));
+    bytes.writeInt16LE(
+      5,
+      rootEntry(bytes, 0) + SQUASHFS_ENTRY_FIELDS.inodeDelta,
+    );
+    await expect(read(bytes)).rejects.toMatchObject(
+      refusedAsMalformed(
+        "directory entry a points at inode 7 but the inode number is 2",
+      ),
+    );
+  });
+
+  it("refuses an id index outside the id table", async () => {
+    const bytes = plain(file("a"));
+    const { inodeData, rootOffset } = squashfsPlainLayout(bytes);
+    bytes.writeUInt16LE(9, inodeData + rootOffset + 4);
+    await expect(read(bytes)).rejects.toMatchObject(
+      refusedAsMalformed("SquashFS id index 9 is outside the id table"),
+    );
+  });
+
+  it("refuses a fragment index outside the fragment table", async () => {
+    const bytes = plain(file("a"));
+    bytes.writeUInt32LE(7, squashfsPlainLayout(bytes).inodeData + 16 + 4);
+    await expect(read(bytes)).rejects.toMatchObject(
+      refusedAsMalformed(
+        "SquashFS fragment index 7 is outside the fragment table",
+      ),
+    );
+  });
+
+  it("refuses a data block whose stored size exceeds the block size", async () => {
+    const bytes = plain({
+      kind: "file",
+      name: "a",
+      data: Buffer.alloc(4096, 1),
+      fragment: false,
+    });
+    bytes.writeUInt32LE(4097, squashfsPlainLayout(bytes).inodeData + 32);
+    await expect(read(bytes)).rejects.toMatchObject(
+      refusedAsMalformed(
+        "SquashFS data block stored size 4097 exceeds the 4096-byte block size",
+      ),
+    );
+  });
+
+  it("refuses nesting past the directory depth allowance with typed facts", async () => {
+    let nested: SquashfsFixtureNode = file("leaf");
+    for (let depth = 0; depth <= SQUASHFS_MAX_DIRECTORY_DEPTH; depth += 1)
+      nested = { kind: "directory", name: "d", children: [nested] };
+    await expect(read(buildSquashfsImage([nested]))).rejects.toMatchObject({
+      reason: "limit",
+      boundary: "capacity",
+      parserLimit: {
+        name: SQUASHFS_DIRECTORY_DEPTH_LIMIT,
+        maximum: SQUASHFS_MAX_DIRECTORY_DEPTH,
+      },
+      fixedAllowance: {
+        kind: "parser",
+        name: `The ${SQUASHFS_DIRECTORY_DEPTH_LIMIT} allowance`,
+        limit: SQUASHFS_MAX_DIRECTORY_DEPTH,
+        unit: "directories",
+      },
+    });
+  });
+});

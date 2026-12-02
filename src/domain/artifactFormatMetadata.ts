@@ -54,6 +54,8 @@ import {
   uf2RegionMetadataSchema,
   ubiImageMetadataSchema,
   ubiVolumeMetadataSchema,
+  squashfsImageMetadataSchema,
+  squashfsEntryMetadataSchema,
   uImageEntryMetadataSchema,
   uImageMetadataSchema,
 } from "./formatMetadata/firmwareMetadata.js";
@@ -130,6 +132,8 @@ export const artifactFormatMetadataSchema = z.discriminatedUnion("kind", [
   androidSuperPartitionMetadataSchema,
   ubiImageMetadataSchema,
   ubiVolumeMetadataSchema,
+  squashfsImageMetadataSchema,
+  squashfsEntryMetadataSchema,
   espImageMetadataSchema,
   espImageSegmentMetadataSchema,
   espImageSignatureBlockMetadataSchema,
@@ -421,6 +425,20 @@ const declarationsByKind: {
       alignment: metadata.alignment,
       update_marker: metadata.update_marker,
       flags: metadata.flags,
+    }),
+  },
+  "squashfs-image": {
+    notCompared:
+      "Its superblock facts and counts come from the image's own bytes, which content comparison covers.",
+  },
+  /** How the image declares a member, independent of where its blocks sit. */
+  "squashfs-entry": {
+    declaration: (metadata) => ({
+      inode_type: metadata.inode_type,
+      mode: metadata.mode,
+      uid: metadata.uid,
+      gid: metadata.gid,
+      link_count: metadata.link_count,
     }),
   },
   "esp-image": {

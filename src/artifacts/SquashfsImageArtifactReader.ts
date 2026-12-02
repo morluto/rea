@@ -1,0 +1,363 @@
+import { Readable } from "node:stream";
+import { setImmediate } from "node:timers/promises";
+
+import type {
+  SquashfsEntryMetadata,
+  SquashfsImageMetadata,
+} from "../domain/formatMetadata/firmwareMetadata.js";
+import { ParseFailureError } from "../domain/parseFailure.js";
+import { observedSymlinkTarget } from "../domain/symlinkTarget.js";
+import {
+  parseSquashfsImage,
+  squashfsFileChunks,
+  SQUASHFS_DATA_BLOCK_COUNT_LIMIT,
+  SQUASHFS_INODE_COUNT_LIMIT,
+  SQUASHFS_DIRECTORY_DEPTH_LIMIT,
+  type SquashfsEntry,
+  type SquashfsImage,
+  type SquashfsParseError,
+} from "../domain/firmware/squashfsImage.js";
+import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
+import type { ArtifactTraversalOmissionKind } from "../domain/artifactGraph.js";
+import {
+  assertArtifactReadActive,
+  ArtifactReaderFailure,
+  copyArtifactEntry,
+  malformedArtifact,
+  truncatedArtifact,
+  assertProducedEntry,
+  type ArtifactEntry,
+  type ArtifactReader,
+  type ArtifactTraversalOmission,
+  type ArtifactTraversalOptions,
+  ArtifactResourceScope,
+  ArtifactFileSource,
+} from "../resources/index.js";
+import { ArtifactPreparation } from "./ArtifactPreparation.js";
+import { readArtifactFileBytes } from "./ArtifactFileRange.js";
+import {
+  ArtifactStreamLifecycle,
+  checkedArtifactMemberStream,
+  ownArtifactStream,
+} from "./OwnedArtifactStream.js";
+
+const FORMAT = "squashfs";
+const LABEL = "SquashFS image";
+
+type SquashfsArtifactEntry = ArtifactEntry & {
+  readonly inode: SquashfsEntry;
+  readonly formatMetadata: SquashfsEntryMetadata;
+};
+
+const OMITTED_KINDS: Readonly<
+  Partial<Record<SquashfsEntry["kind"], ArtifactTraversalOmissionKind>>
+> = {
+  "block-device": "block-device",
+  "char-device": "character-device",
+  fifo: "fifo",
+  socket: "socket",
+};
+
+/** Inventory a SquashFS 4.0 image and stream its regular files. */
+export class SquashfsImageArtifactReader implements ArtifactReader {
+  readonly format = "squashfs" as const;
+  readonly #scope = new ArtifactResourceScope();
+  readonly #entries = new Map<string, SquashfsArtifactEntry>();
+  readonly #omissions: ArtifactTraversalOmission[] = [];
+  readonly #lifecycle = new ArtifactStreamLifecycle(LABEL);
+  readonly #source: ArtifactFileSource;
+  readonly #preparation = new ArtifactPreparation();
+  #image: SquashfsImage | undefined;
+
+  constructor(path: string, admitted?: StableRegularFileDescriptor) {
+    this.#source = new ArtifactFileSource(path, LABEL, admitted);
+  }
+
+  formatMetadata(): SquashfsImageMetadata | undefined {
+    return this.#image === undefined ? undefined : toMetadata(this.#image);
+  }
+
+  async prepareContainer(
+    expectedSha256: string,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    await this.#scope.run(async () => {
+      this.#assertOpen(signal);
+      await this.#source.bindSha256(expectedSha256, signal);
+    });
+  }
+
+  async *entries(
+    signal?: AbortSignal,
+    options?: ArtifactTraversalOptions,
+  ): AsyncIterable<ArtifactEntry> {
+    await this.#scope.run(async () => {
+      this.#assertOpen(signal);
+      await this.#preparation.run(
+        signal,
+        () => this.#prepare(signal),
+        () => this.#assertOpen(signal),
+      );
+      await this.#source.read(signal);
+    });
+    this.#assertOpen(signal);
+    const image = this.#image;
+    for (const omission of this.#omissions)
+      options?.onOmission?.({ ...omission });
+    options?.onCoverage?.({
+      status: image?.inventory === "available" ? "complete" : "unknown",
+      limitations: [...(image?.limitations ?? [])],
+    });
+    let index = 0;
+    for (const entry of this.#entries.values()) {
+      if (index % 256 === 0) await setImmediate();
+      index += 1;
+      this.#assertOpen(signal);
+      yield copyArtifactEntry(publicEntry(entry));
+    }
+    this.#assertOpen(signal);
+  }
+
+  async open(entry: ArtifactEntry, signal?: AbortSignal): Promise<Readable> {
+    return this.#scope.run(async () => {
+      this.#assertOpen(signal);
+      const stored = this.#entries.get(entry.adapterKey);
+      assertProducedEntry(
+        entry,
+        stored,
+        "SquashFS entry does not match its owning inventory",
+      );
+      const image = this.#image;
+      const content = stored.inode.content;
+      if (stored.kind !== "file" || content === null || image === undefined)
+        throw new ArtifactReaderFailure(
+          "unavailable",
+          `${LABEL} entry ${stored.path} has no file content`,
+        );
+      const { handle, initial } = await this.#source.read(signal);
+      this.#assertOpen(signal);
+      const lifecycle = this.#lifecycle.member(signal);
+      const { signal: streamSignal, cancellationFailure } = lifecycle;
+      const size = initial.size;
+      const chunks = squashfsFileChunks(
+        image.superblock,
+        content,
+        (offset, length) =>
+          readArtifactFileBytes(
+            FORMAT,
+            handle,
+            offset,
+            length,
+            size,
+            streamSignal,
+          ),
+        () => {
+          if (streamSignal.aborted)
+            throw cancellationFailure(streamSignal.reason);
+        },
+      );
+      const source = Readable.from(
+        (async function* () {
+          try {
+            for await (const chunk of chunks) {
+              if (streamSignal.aborted)
+                throw cancellationFailure(streamSignal.reason);
+              yield chunk;
+            }
+          } catch (cause) {
+            if (cause instanceof ParseFailureError)
+              throw parseFailure(cause as SquashfsParseError);
+            throw cause;
+          }
+        })(),
+        { objectMode: false },
+      );
+      const output = checkedArtifactMemberStream(
+        stored,
+        LABEL,
+        (detail) => formatFailure(detail),
+        () => lifecycle.verify((active) => this.#source.read(active)),
+      );
+      ownArtifactStream(source, output, {
+        scope: this.#scope,
+        signal: streamSignal,
+        cancellationFailure,
+        label: LABEL,
+      });
+      return output;
+    });
+  }
+
+  async close(): Promise<void> {
+    this.#lifecycle.close();
+    await this.#scope.close();
+    await this.#source.close();
+    this.#entries.clear();
+    this.#omissions.length = 0;
+    this.#image = undefined;
+  }
+
+  provenance(): readonly [] {
+    return [];
+  }
+
+  #assertOpen(signal?: AbortSignal): void {
+    assertArtifactReadActive(signal);
+    if (this.#lifecycle.closed)
+      throw new ArtifactReaderFailure("unavailable", `${LABEL} reader closed`);
+  }
+
+  async #prepare(signal?: AbortSignal): Promise<void> {
+    const { handle, initial } = await this.#source.read(signal);
+    const size = initial.size;
+    const parsed = await parseSquashfsImage(
+      size,
+      (offset, length) =>
+        readArtifactFileBytes(FORMAT, handle, offset, length, size, signal),
+      {
+        checkpoint: async (yieldControl) => {
+          if (yieldControl) await setImmediate();
+          this.#assertOpen(signal);
+        },
+      },
+    );
+    if (!parsed.ok) throw parseFailure(parsed.error);
+    await this.#source.read(signal);
+    this.#assertOpen(signal);
+    const image = parsed.value;
+    this.#image = image;
+    this.#entries.clear();
+    this.#omissions.length = 0;
+    for (const inode of image.entries) {
+      const omitted = OMITTED_KINDS[inode.kind];
+      if (omitted !== undefined) {
+        this.#omissions.push({ path: inode.path, kind: omitted });
+        continue;
+      }
+      const entry = entryFor(inode);
+      this.#entries.set(entry.adapterKey, entry);
+    }
+  }
+}
+
+const formatFailure = (
+  detail: string,
+  options?: ErrorOptions,
+): ArtifactReaderFailure =>
+  malformedArtifact(FORMAT, `${LABEL} is malformed: ${detail}`, options);
+
+const parseFailure = (failure: SquashfsParseError): ArtifactReaderFailure => {
+  switch (failure.kind) {
+    case "limit": {
+      const parserLimit = failure.failure.limit;
+      return new ArtifactReaderFailure("limit", failure.message, {
+        boundary: "capacity",
+        cause: failure,
+        parserLimit,
+        fixedAllowance: {
+          kind: "parser",
+          name: `The ${parserLimit.name} allowance`,
+          limit: parserLimit.maximum,
+          unit:
+            parserLimit.name === SQUASHFS_INODE_COUNT_LIMIT
+              ? "inodes"
+              : parserLimit.name === SQUASHFS_DIRECTORY_DEPTH_LIMIT
+                ? "directories"
+                : parserLimit.name === SQUASHFS_DATA_BLOCK_COUNT_LIMIT
+                  ? "blocks"
+                  : "bytes",
+        },
+      });
+    }
+    case "unsupported":
+      return new ArtifactReaderFailure("unavailable", failure.message, {
+        cause: failure,
+      });
+    case "truncated":
+      return truncatedArtifact(
+        FORMAT,
+        `${LABEL} is truncated: ${failure.message}`,
+        {
+          cause: failure,
+        },
+      );
+    case "malformed":
+      return formatFailure(failure.message, { cause: failure });
+  }
+};
+
+/** The returned entry, without the reader's private block map. */
+const publicEntry = ({
+  inode: _inode,
+  ...entry
+}: SquashfsArtifactEntry): ArtifactEntry => entry;
+
+const entryFor = (inode: SquashfsEntry): SquashfsArtifactEntry => {
+  const content = inode.content;
+  const kind =
+    inode.kind === "directory" || inode.kind === "symlink"
+      ? inode.kind
+      : "file";
+  return {
+    path: inode.path,
+    kind,
+    ...(inode.symlink === null
+      ? {}
+      : { linkTarget: observedSymlinkTarget(inode.symlink) }),
+    declaredSize: kind === "file" ? inode.size : null,
+    compressedSize: null,
+    executable: kind === "file" ? (inode.mode & 0o111) !== 0 : null,
+    encrypted: false,
+    byteOffset: null,
+    declaredIntegrity: null,
+    unpacked: false,
+    limitations: [],
+    adapterKey: `squashfs:inode:${String(inode.inode)}:${inode.path}`,
+    formatMetadata: {
+      kind: "squashfs-entry",
+      inode: inode.inode,
+      inode_type: inode.typeCode,
+      mode: inode.mode,
+      uid: inode.uid,
+      gid: inode.gid,
+      mtime: inode.mtime,
+      link_count: inode.linkCount,
+      data_block_count: content?.blockWords.length ?? 0,
+      sparse_block_count: content?.sparseBlockCount ?? 0,
+      fragment_tail_bytes: content?.fragment?.size ?? 0,
+    },
+    sourcePath: inode.path,
+    inode,
+  };
+};
+
+const toMetadata = (image: SquashfsImage): SquashfsImageMetadata => {
+  const block = image.superblock;
+  return {
+    kind: "squashfs-image",
+    magic: "hsqs",
+    version: "4.0",
+    compressor: block.compressor,
+    compressor_id: block.compressorId,
+    block_size: block.blockSize,
+    flags: block.flags,
+    flag_names: [...block.flagNames],
+    unknown_flags: block.unknownFlags,
+    inode_count: block.inodeCount,
+    fragment_count: block.fragmentCount,
+    id_count: block.idCount,
+    bytes_used: block.bytesUsed,
+    mkfs_time: block.mkfsTime,
+    inode_table_start: block.inodeTableStart,
+    directory_table_start: block.directoryTableStart,
+    fragment_table_start: block.fragmentTableStart,
+    id_table_start: block.idTableStart,
+    export_table_start: block.exportTableStart,
+    xattr_table_start: block.xattrTableStart,
+    inventory: image.inventory,
+    file_count: image.fileCount,
+    directory_count: image.directoryCount,
+    symlink_count: image.symlinkCount,
+    special_count: image.specialCount,
+  };
+};

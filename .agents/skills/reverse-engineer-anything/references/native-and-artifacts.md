@@ -1232,6 +1232,14 @@ stays inventoried with unavailable content. UBIFS inside a volume is not
 decoded. See
 [UBI images](https://github.com/morluto/rea/blob/main/docs/guides/firmware/ubi-images.md).
 
+SquashFS 4.0 images (`hsqs` at offset 0, a firmware root filesystem, an
+AppImage or Snap payload, or a UBI volume) use the same workflows on every
+host without Binwalk or Unblob. Files, directories and symlinks keep their
+image paths, modes and link counts; device nodes are omissions. gzip, zstd
+and LZ4 contents extract; an xz, LZMA or LZO image reports only superblock
+facts with a named limitation. See
+[SquashFS images](https://github.com/morluto/rea/blob/main/docs/guides/firmware/squashfs-images.md).
+
 Nintendo Switch NSO modules (`NSO0`) and NRO executables (`NRO0` at `0x10`)
 use the same inspection and extraction workflows, without running or
 disassembling them. Root metadata holds the `module_id` build id and MOD0
