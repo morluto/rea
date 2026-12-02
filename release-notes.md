@@ -214,6 +214,7 @@
 * **artifacts:** isolate offline session composition from deep providers ([#15194](https://github.com/morluto/rea/issues/15194)) ([aa01be1](https://github.com/morluto/rea/commit/aa01be1d0d5b333ce659024e5627455ca38cb1fa))
 * **audit:** avoid copying complete log lines ([#15184](https://github.com/morluto/rea/issues/15184)) ([2910817](https://github.com/morluto/rea/commit/291081729c2dd7565e0518687923a9f265ab0e49))
 * **ci:** confirm test-only macOS selection on Linux ([#15203](https://github.com/morluto/rea/issues/15203)) ([c12177c](https://github.com/morluto/rea/commit/c12177ce0dec26450538c6c7d71e04a345006780))
+* **ci:** narrow the Android metadata checkout ([#15794](https://github.com/morluto/rea/issues/15794)) ([38a0750](https://github.com/morluto/rea/commit/38a075041b469ea31ad3a59dffc05bc56e38bed1))
 * **ci:** narrow the Windows NativeAOT fixture checkout ([#15462](https://github.com/morluto/rea/issues/15462)) ([6a06b3d](https://github.com/morluto/rea/commit/6a06b3defa2899057fe95901d33fb23b6bdcb047))
 * **ci:** summarize coverage on qualification shards ([#15145](https://github.com/morluto/rea/issues/15145)) ([4446a71](https://github.com/morluto/rea/commit/4446a71d705d840c4d4cf2a1a864e200d02ff520))
 * **cli:** isolate JavaScript application command startup ([#15209](https://github.com/morluto/rea/issues/15209)) ([bb3bf13](https://github.com/morluto/rea/commit/bb3bf139ea211b074550b7fa0f37346990541102))
