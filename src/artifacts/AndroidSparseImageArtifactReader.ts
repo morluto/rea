@@ -1,3 +1,4 @@
+import { androidParserFailure } from "./AndroidParserFailure.js";
 import { ArtifactPreparation } from "./ArtifactPreparation.js";
 import type { FileHandle } from "node:fs/promises";
 import type { Readable } from "node:stream";
@@ -8,8 +9,6 @@ import {
   ArtifactReaderFailure,
   ArtifactResourceScope,
   ArtifactFileSource,
-  artifactFixedLimitFailure,
-  artifactParseFailure,
   artifactReaderLimitFailure,
   assertArtifactReadActive,
   assertProducedEntry,
@@ -42,7 +41,6 @@ import {
   parseAndroidSparseChunk,
   parseAndroidSparseFileHeader,
   type AndroidSparseImage,
-  type AndroidSparseImageParseError,
   type AndroidSparseRun,
 } from "../domain/firmware/androidSparseImage.js";
 
@@ -288,7 +286,10 @@ export class AndroidSparseImageArtifactReader implements ArtifactReader {
     this.#prepared = {
       image: image.value,
       entry: entryFor(image.value),
-      coverage: { status: "complete", limitations: image.value.limitations },
+      coverage: {
+        status: image.value.trailingBytes === 0 ? "complete" : "unknown",
+        limitations: image.value.limitations,
+      },
     };
   }
 }
@@ -456,25 +457,7 @@ async function* expandRuns(
   if (pending !== undefined) yield pending;
 }
 
-const parseFailure = (failure: AndroidSparseImageParseError): unknown => {
-  const facts = failure.failure;
-  if (facts.kind === "limit") {
-    const ceiling = ANDROID_SPARSE_FIXED_LIMITS.get(facts.limit.name);
-    if (ceiling !== undefined)
-      return artifactFixedLimitFailure(
-        {
-          name: ceiling.name,
-          kind: "parser",
-          limit: facts.limit.maximum,
-          unit: ceiling.unit,
-        },
-        failure.message,
-        "capacity",
-        { cause: failure },
-      );
-  }
-  return artifactParseFailure(failure, undefined, () => "capacity");
-};
+const parseFailure = androidParserFailure(ANDROID_SPARSE_FIXED_LIMITS);
 
 const entryFor = (image: AndroidSparseImage): ArtifactEntry => ({
   path: ANDROID_SPARSE_IMAGE_CHILD_PATH,

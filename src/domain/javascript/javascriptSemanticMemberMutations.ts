@@ -22,6 +22,8 @@ import {
   semanticRequireExportsIdentity,
   semanticRequireOrigin,
   semanticRequireOriginCandidate,
+  semanticAcquiredModuleOrigin,
+  hasModuleAcquisitionSyntax,
   semanticRequireLoaderAt,
   hasSemanticCreateRequireFactoryOrigin,
 } from "./javascriptSemanticRequireOrigin.js";
@@ -46,6 +48,9 @@ import {
   bindingProjectedContentsMayChangeAt,
   semanticAmbientArrayIterationUnknown,
   semanticArrayPrototypeIterationMayChange,
+  semanticBindingStoresAtOrBelow,
+  semanticEscapedStorePaths,
+  semanticStoredSourcesReaching,
 } from "./javascriptSemanticEffectLog.js";
 import { semanticContainer } from "./javascriptSemanticSlots.js";
 import {
@@ -78,7 +83,10 @@ import type {
 } from "./javascriptSemanticIterationFacts.js";
 import { semanticGetterReceiverReferences } from "./javascriptSemanticGetterResults.js";
 import { semanticCallableResultExpressions } from "./javascriptSemanticCallableResults.js";
-import { createSemanticReturnedReferences } from "./javascriptSemanticReturnedReferences.js";
+import {
+  createSemanticReturnedReferences,
+  type SemanticReturnedReference,
+} from "./javascriptSemanticReturnedReferences.js";
 import {
   semanticMutationInitializers,
   semanticBindingAtRead,
@@ -117,6 +125,7 @@ import {
   childNodes,
 } from "./javascriptSemanticTraversal.js";
 import {
+  primitiveOwnKeys,
   semanticStaticPropertyKey,
   semanticMemberChain,
   semanticWriteTargets,
@@ -125,6 +134,7 @@ import {
 
 type PropertyPath = JavaScriptSemanticPropertyPath;
 interface MutationSelectionContext {
+  readonly awaitDepths?: readonly number[] | undefined;
   readonly memberReadAt?: t.Node | undefined;
   readonly capturedSelections?:
     | readonly SemanticCapturedSelection[]
@@ -132,6 +142,12 @@ interface MutationSelectionContext {
 }
 
 type ValueEffect = "write" | "escape";
+
+const collapsedAwaitDepths = (
+  selection: MutationSelectionContext | undefined,
+  depth: number,
+): readonly number[] | undefined =>
+  selection?.awaitDepths?.includes(depth) ? [0] : undefined;
 
 /** Preserve uncertainty from property writes and references exposed to calls, yielding during traversal and fixpoint iteration. */
 
@@ -560,6 +576,33 @@ export function* collectSemanticMemberMutationsSteps(
     );
   };
   const returnedReferences = createSemanticReturnedReferences(state);
+  const hasModuleAcquisitions = hasModuleAcquisitionSyntax(state);
+  const directModuleReturns = createSemanticReturnedReferences(
+    state,
+    "direct-call",
+  );
+  const awaitedModuleReturns = createSemanticReturnedReferences(
+    state,
+    "awaited-call",
+  );
+  const moduleReturnReferences = (
+    expression: t.Node,
+    awaited: boolean,
+  ): readonly SemanticReturnedReference[] => {
+    if (
+      !hasModuleAcquisitions ||
+      !(
+        t.isCallExpression(expression) ||
+        t.isOptionalCallExpression(expression) ||
+        t.isNewExpression(expression)
+      )
+    )
+      return [];
+    return (awaited ? awaitedModuleReturns : directModuleReturns)(
+      expression.callee,
+      t.isNewExpression(expression) ? undefined : expression,
+    ).references;
+  };
   const propertyReadEffects = (
     root: t.Node,
     path: PropertyPath,
@@ -669,7 +712,10 @@ export function* collectSemanticMemberMutationsSteps(
     return effects;
   };
   const parents = state.parentsByNode;
-  const observablePaths = observableMutationPaths(state);
+  const observablePaths = observableMutationPaths(
+    state,
+    moduleReturnReferences,
+  );
   const recordedRequiredEffects = new Set<string>();
   let recordedEffectCount = 0;
   const recordRequiredEffect = (
@@ -880,6 +926,7 @@ export function* collectSemanticMemberMutationsSteps(
       reference.memberReadAt?.start,
       reference.memberReadAt?.end,
       capturedSelectionKey(reference.capturedSelections),
+      reference.awaitDepths ?? [],
       reference.iterationOnly,
       reference.arrayPattern?.start,
       reference.widenedGetterResult === true,
@@ -1018,6 +1065,7 @@ export function* collectSemanticMemberMutationsSteps(
         value.path.length,
         value.widenedGetterResult === true,
         unobservedPrefix,
+        value.awaitDepths ?? [],
       ]);
       const captures = capturedSelectionKey(value.capturedSelections);
       // Distinct selection times remain distinct; syntactic histories with
@@ -1069,6 +1117,83 @@ export function* collectSemanticMemberMutationsSteps(
         joined: { key, value: joined },
       });
     };
+    // A destructuring site selects each receiver at its own pattern element,
+    // so a store in a later default may follow that read. The pattern's
+    // iterator and close owners select the stores an element can see.
+    const sitePattern =
+      t.isVariableDeclarator(mutation) && t.isPattern(mutation.id)
+        ? mutation.id
+        : t.isAssignmentExpression(mutation) && t.isPattern(mutation.left)
+          ? mutation.left
+          : undefined;
+    const storedBySitePattern = (node: t.Node): boolean => {
+      if (sitePattern === undefined) return false;
+      for (
+        let ancestor: t.Node | undefined = node;
+        ancestor !== undefined && ancestor !== mutation;
+        ancestor = parents.get(ancestor)
+      )
+        if (ancestor === sitePattern) return true;
+      return false;
+    };
+    // An escape exposes the values earlier writes stored at or below the
+    // escaped path; the receiver's initializers reach only their own slots.
+    // `followed` is a receiver path whose stored values are already queued.
+    const escapeStoredValues = (
+      binding: JavaScriptSemanticBindingState,
+      current: PendingValue,
+      nested: ReadonlySet<string>,
+      followed?: PropertyPath,
+    ): void => {
+      // A collapsed escape names no site, so it may follow any store. Each
+      // stored value escapes whole without a site, and later collapsed
+      // queries stop where an earlier one covered it.
+      if (queryCollapsed) {
+        for (const stored of storedSourceNodes([
+          ...semanticStoredSourcesReaching(binding, current.path),
+        ]))
+          if (!primitiveStore(stored))
+            enqueue({
+              node: stored,
+              path: [],
+              bindings: nested,
+              definiteReceiver: false,
+              originAt: stored,
+            });
+        return;
+      }
+      for (const storedPath of semanticEscapedStorePaths(binding, current.path))
+        if (storedPath !== followed)
+          for (const source of semanticProjectedSourceFactsAtRead(
+            binding,
+            current.node,
+            storedPath,
+            state,
+            false,
+            current.memberReadAt ?? current.originAt ?? current.node,
+            current.capturedSelections,
+          )?.storedSources ?? [])
+            if (
+              !primitiveStore(source.node) &&
+              !storedBySitePattern(source.node)
+            )
+              enqueue({
+                node: source.node,
+                path: source.path,
+                bindings: nested,
+                definiteReceiver: false,
+                originAt: source.node,
+                memberReadAt: current.memberReadAt,
+                awaitDepths: current.awaitDepths,
+                capturedSelections: semanticNormalizeCapturedSelections([
+                  ...(semanticShiftCapturedSelections(
+                    current.capturedSelections,
+                    source.path.length - storedPath.length,
+                  ) ?? []),
+                  ...(source.capturedSelections ?? []),
+                ]),
+              });
+    };
     enqueue({
       node,
       path,
@@ -1077,6 +1202,7 @@ export function* collectSemanticMemberMutationsSteps(
       definiteReceiver,
       memberReadAt:
         selection?.memberReadAt ?? patternClose ?? mutation ?? originAt,
+      awaitDepths: selection?.awaitDepths,
       capturedSelections: selection?.capturedSelections,
       ...(ownerInitializer === undefined ? {} : { ownerInitializer }),
     });
@@ -1093,6 +1219,23 @@ export function* collectSemanticMemberMutationsSteps(
       )
         continue;
       const expression = unwrapJavaScriptExpression(current.node).node;
+      const acquired = hasModuleAcquisitions
+        ? semanticAcquiredModuleOrigin(
+            expression,
+            state,
+            current.awaitDepths?.includes(current.path.length) === true,
+          )
+        : undefined;
+      if (acquired !== undefined) {
+        const shared = semanticMutableBuiltinOrigin(
+          acquired,
+          current.path,
+          effect === "escape",
+        );
+        if (shared !== undefined)
+          recordRequiredEffect(shared.specifier, shared.path, effect, mutation);
+        continue;
+      }
       const required = semanticRequireOriginCandidate(expression, state, true);
       if (required !== undefined) {
         recordRequiredEffect(
@@ -1178,6 +1321,7 @@ export function* collectSemanticMemberMutationsSteps(
           captureKeyOf(binding, current.originAt, current.ownerInitializer),
           current.memberReadAt?.start,
           current.memberReadAt?.end,
+          current.awaitDepths ?? [],
         ]);
         const lifetime = lifetimeKey(captureKey, current.path);
         if (current.bindings.has(lifetime)) continue;
@@ -1195,7 +1339,22 @@ export function* collectSemanticMemberMutationsSteps(
           current.path,
           effect,
         );
-        if (path === null) continue;
+        if (path === null) {
+          // Initializers place no object at this escaped path, but a value a
+          // store put at or below it still escapes. A path only a store above
+          // it reaches stays pruned: through a self store such as
+          // `s.c = s.c.p`, it would grow on every visit.
+          if (
+            effect === "escape" &&
+            semanticBindingStoresAtOrBelow(binding, current.path)
+          )
+            escapeStoredValues(
+              binding,
+              current,
+              new Set([...current.bindings, lifetime, captureKey]),
+            );
+          continue;
+        }
         const selectorIndex = path.findIndex(
           (key) => key !== null && typeof key === "object",
         );
@@ -1264,7 +1423,7 @@ export function* collectSemanticMemberMutationsSteps(
           current.originAt?.start ?? -1
         }\u0001${current.originAt?.end ?? -1}\u0001${
           current.ownerInitializer?.start ?? -1
-        }\u0001${current.ownerInitializer?.end ?? -1}\u0001${widenedGetterResult}\u0001${definiteReceiver}\u0001${assignedSources?.[0]?.target?.start ?? -1}\u0001${current.memberReadAt?.start ?? -1}\u0001${current.memberReadAt?.end ?? -1}\u0001${queryCollapsed}`;
+        }\u0001${current.ownerInitializer?.end ?? -1}\u0001${widenedGetterResult}\u0001${definiteReceiver}\u0001${assignedSources?.[0]?.target?.start ?? -1}\u0001${current.memberReadAt?.start ?? -1}\u0001${current.memberReadAt?.end ?? -1}\u0001${queryCollapsed}\u0001${JSON.stringify(current.awaitDepths ?? [])}`;
         let covering = coveringPaths.get(pathState);
         if (covering === undefined) {
           covering = new SemanticPropertyPathCoverage();
@@ -1300,6 +1459,7 @@ export function* collectSemanticMemberMutationsSteps(
             nodeIdentity(current.node),
             nodeIdentity(current.originAt),
             nodeIdentity(current.ownerInitializer),
+            current.awaitDepths ?? [],
           ]);
           if (collapsedEscapes.has(identity)) continue;
           collapsedEscapes.add(identity);
@@ -1310,6 +1470,7 @@ export function* collectSemanticMemberMutationsSteps(
             enqueue({
               node: current.node,
               path: [],
+              awaitDepths: collapsedAwaitDepths(current, current.path.length),
               bindings: new Set(),
               originAt: current.originAt,
               definiteReceiver: true,
@@ -1335,7 +1496,10 @@ export function* collectSemanticMemberMutationsSteps(
               widenedGetterResult,
               undefined,
               undefined,
-              current,
+              {
+                ...current,
+                awaitDepths: collapsedAwaitDepths(current, current.path.length),
+              },
             );
           continue;
         }
@@ -1529,6 +1693,7 @@ export function* collectSemanticMemberMutationsSteps(
                   patternClose === undefined
                     ? current.memberReadAt
                     : source.node,
+                awaitDepths: current.awaitDepths,
                 capturedSelections: semanticNormalizeCapturedSelections([
                   ...(semanticShiftCapturedSelections(
                     current.capturedSelections,
@@ -1538,6 +1703,8 @@ export function* collectSemanticMemberMutationsSteps(
                 ]),
               });
           }
+          if (effect === "escape")
+            escapeStoredValues(binding, current, nested, storedReceiverPath);
           // A directly invoked function's parameter starts as its argument,
           // which therefore did not escape at the call.
           const argument = semanticDirectInvocationArgument(
@@ -1553,6 +1720,7 @@ export function* collectSemanticMemberMutationsSteps(
               definiteReceiver: false,
               originAt: argument,
               memberReadAt: current.memberReadAt,
+              awaitDepths: current.awaitDepths,
               capturedSelections: current.capturedSelections,
             });
           for (const initializer of retainsInitializers
@@ -1569,6 +1737,7 @@ export function* collectSemanticMemberMutationsSteps(
                   1,
               originAt: initializer.node,
               memberReadAt: current.memberReadAt,
+              awaitDepths: current.awaitDepths,
               capturedSelections: semanticShiftCapturedSelections(
                 current.capturedSelections,
                 initializer.projection.length,
@@ -1601,6 +1770,7 @@ export function* collectSemanticMemberMutationsSteps(
             ...(widenedGetterResult ? { widenedGetterResult: true } : {}),
             originAt: initializer.node,
             memberReadAt: current.memberReadAt,
+            awaitDepths: current.awaitDepths,
             capturedSelections: semanticShiftCapturedSelections(
               current.capturedSelections,
               copiedPath.length - path.length,
@@ -1623,6 +1793,7 @@ export function* collectSemanticMemberMutationsSteps(
           definiteReceiver: current.definiteReceiver && key !== null,
           originAt: current.originAt,
           memberReadAt: current.memberReadAt,
+          awaitDepths: current.awaitDepths,
           capturedSelections: semanticNormalizeCapturedSelections([
             ...(semanticShiftCapturedSelections(
               current.capturedSelections,
@@ -1634,8 +1805,34 @@ export function* collectSemanticMemberMutationsSteps(
               : []),
           ]),
         });
+      } else if (t.isAwaitExpression(expression)) {
+        enqueue({
+          node: expression.argument,
+          path: current.path,
+          bindings: current.bindings,
+          definiteReceiver: false,
+          originAt: current.originAt,
+          memberReadAt: current.memberReadAt,
+          capturedSelections: current.capturedSelections,
+          awaitDepths: [
+            ...new Set([...(current.awaitDepths ?? []), current.path.length]),
+          ].sort((left, right) => left - right),
+        });
       } else {
-        const references =
+        const childAwaitDepths =
+          t.isObjectExpression(expression) || t.isArrayExpression(expression)
+            ? current.awaitDepths?.filter(
+                (depth) => depth !== current.path.length,
+              )
+            : current.awaitDepths;
+        const moduleReturns = moduleReturnReferences(
+          expression,
+          current.awaitDepths?.includes(current.path.length) === true,
+        ).map((source) => ({
+          node: source.node,
+          path: [...source.projection, ...current.path],
+        }));
+        const ordinaryReferences =
           effect === "escape"
             ? escapedReferenceLeaves(
                 expression,
@@ -1643,6 +1840,10 @@ export function* collectSemanticMemberMutationsSteps(
                 widenedGetterResult,
               )
             : expandedValues(expression, current.path, effect);
+        const references: readonly ReferencedValue[] = [
+          ...ordinaryReferences,
+          ...moduleReturns,
+        ];
         for (const value of references) {
           if (
             value.inherited &&
@@ -1667,7 +1868,7 @@ export function* collectSemanticMemberMutationsSteps(
               widenedGetterResult || value.widenedGetterResult === true,
               undefined,
               undefined,
-              current,
+              { ...current, awaitDepths: childAwaitDepths },
             );
           else if (value.iterableFallbackPath !== undefined)
             deferIterable({
@@ -1681,6 +1882,7 @@ export function* collectSemanticMemberMutationsSteps(
               effect,
               originAt: current.originAt,
               memberReadAt: current.memberReadAt,
+              awaitDepths: childAwaitDepths,
               capturedSelections: semanticShiftCapturedSelections(
                 current.capturedSelections,
                 value.path.length - current.path.length,
@@ -1709,6 +1911,7 @@ export function* collectSemanticMemberMutationsSteps(
                 ),
               originAt: current.originAt,
               memberReadAt: current.memberReadAt,
+              awaitDepths: childAwaitDepths,
               capturedSelections: semanticNormalizeCapturedSelections([
                 ...(semanticShiftCapturedSelections(
                   current.capturedSelections,
@@ -1794,7 +1997,10 @@ export function* collectSemanticMemberMutationsSteps(
           widenedGetterResult,
           undefined,
           undefined,
-          selection,
+          {
+            ...selection,
+            awaitDepths: collapsedAwaitDepths(selection, path.length),
+          },
         );
         for (const stored of storedSourceNodes(assignedSources ?? []))
           walkValue(stored, [], new Set(), "escape", undefined);
@@ -1874,6 +2080,19 @@ export function* collectSemanticMemberMutationsSteps(
     leaves: ReferencedValue[],
     identities: Set<string>,
   ): boolean {
+    if (
+      hasModuleAcquisitions &&
+      (t.isAwaitExpression(node) ||
+        t.isImportExpression(node) ||
+        t.isObjectExpression(node) ||
+        t.isArrayExpression(node) ||
+        t.isCallExpression(node) ||
+        t.isOptionalCallExpression(node) ||
+        t.isNewExpression(node))
+    ) {
+      leaves.push(value);
+      return true;
+    }
     if (
       value.iterableFallbackPath !== undefined ||
       t.isMemberExpression(node) ||
@@ -2395,6 +2614,7 @@ export function* collectSemanticMemberMutationsSteps(
             : {}),
           originAt: initializer.node,
           memberReadAt: reference.memberReadAt,
+          awaitDepths: reference.awaitDepths,
           capturedSelections: reference.capturedSelections,
           ...(reference.mutation === undefined
             ? {}
@@ -2422,6 +2642,7 @@ export function* collectSemanticMemberMutationsSteps(
             : {}),
           originAt: reference.originAt,
           memberReadAt: reference.memberReadAt,
+          awaitDepths: reference.awaitDepths,
           capturedSelections: reference.capturedSelections,
           ...(reference.mutation === undefined
             ? {}
@@ -2760,8 +2981,16 @@ const storedSourceNodes = (
   return nodes;
 };
 
+/** Whether a stored expression is an operator result, which is primitive. */
+const primitiveStore = (node: t.Node): boolean =>
+  primitiveOwnKeys(unwrapJavaScriptExpression(node).node) !== null;
+
 const observableMutationPaths = (
   state: JavaScriptSemanticAnalysisState,
+  moduleReturnReferences: (
+    expression: t.Node,
+    awaited: boolean,
+  ) => readonly SemanticReturnedReference[],
 ): {
   readonly normalize: (
     bindingId: string,
@@ -2910,6 +3139,14 @@ const observableMutationPaths = (
           )
             (observer.origins ??= new Set()).add("opaque");
         }
+        // Promises and awaited results can own observable members. This is
+        // admission for the value walk, not proof of a module identity.
+        if (
+          t.isImportExpression(expression) ||
+          t.isAwaitExpression(expression) ||
+          semanticAcquiredModuleOrigin(expression, state, false) !== undefined
+        )
+          (observer.origins ??= new Set()).add("opaque");
         if (t.isFunction(expression))
           // Keep own-member writes precise without replacing the existing
           // links to references handed to a function's eventual caller.
@@ -2971,12 +3208,13 @@ const observableMutationPaths = (
             observer,
           );
         else
-          for (const reference of referencedValues(
-            expression,
-            [],
-            "escape",
-            state,
-          ))
+          for (const reference of [
+            ...referencedValues(expression, [], "escape", state),
+            ...moduleReturnReferences(expression, false).map((source) => ({
+              node: source.node,
+              path: source.projection,
+            })),
+          ])
             link(
               project(expressionNode(reference.node), reference.path),
               observer,

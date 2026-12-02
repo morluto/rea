@@ -1,0 +1,158 @@
+import { describe, expect, it } from "vitest";
+import {
+  createJournalDecoder,
+  hasSystemdJournalHeader,
+  JOURNAL_INLINE_OBJECT_LIMIT,
+} from "./systemdJournal.js";
+
+const MAGIC = Buffer.from("LPKSHHRH", "ascii");
+const HEADER_SIZE = 208;
+
+const makeJournalHeader = (
+  overrides: {
+    readonly compatibleFlags?: number;
+    readonly incompatibleFlags?: number;
+    readonly state?: number;
+    readonly headerSize?: bigint;
+    readonly arenaSize?: bigint;
+    readonly tailObjectOffset?: bigint;
+    readonly nObjects?: bigint;
+  } = {},
+): Buffer => {
+  const buf = Buffer.alloc(HEADER_SIZE);
+  MAGIC.copy(buf, 0);
+  buf.writeUInt32LE(overrides.compatibleFlags ?? 0, 8);
+  buf.writeUInt32LE(overrides.incompatibleFlags ?? 0, 12);
+  buf[16] = overrides.state ?? 1; // online
+  buf.writeBigUInt64LE(overrides.headerSize ?? BigInt(HEADER_SIZE), 88);
+  buf.writeBigUInt64LE(overrides.arenaSize ?? 0n, 96);
+  buf.writeBigUInt64LE(overrides.tailObjectOffset ?? 0n, 136);
+  buf.writeBigUInt64LE(overrides.nObjects ?? 0n, 144);
+  return buf;
+};
+
+const makeObject = (type: number, payloadBytes: number): Buffer => {
+  const total = 16 + payloadBytes;
+  const aligned = (total + 7) & ~7;
+  const buf = Buffer.alloc(aligned);
+  buf[0] = type;
+  buf[1] = 0; // flags
+  buf.writeBigUInt64LE(BigInt(total), 8);
+  return buf;
+};
+
+const decodeAll = (bytes: Buffer, objectHeaderStart = 0, chunkSize = 64) => {
+  const created = createJournalDecoder(bytes.length, objectHeaderStart);
+  if (!created.ok) throw new Error(created.error.message);
+  const decoder = created.value;
+  for (let offset = 0; offset < bytes.length; offset += chunkSize) {
+    const step = decoder.write(bytes.subarray(offset, offset + chunkSize));
+    if (!step.ok) return step;
+  }
+  return decoder.finish();
+};
+
+describe("hasSystemdJournalHeader", () => {
+  it("recognizes the 8-byte LPKSHHRH signature and rejects shorter or mismatched prefixes", () => {
+    expect(hasSystemdJournalHeader(MAGIC)).toBe(true);
+    expect(hasSystemdJournalHeader(makeJournalHeader())).toBe(true);
+    expect(hasSystemdJournalHeader(MAGIC.subarray(0, 7))).toBe(false);
+    expect(hasSystemdJournalHeader(Buffer.from("NOTJRNAL", "ascii"))).toBe(
+      false,
+    );
+  });
+});
+
+describe("createJournalDecoder", () => {
+  it("rejects negative or non-integer file size and object header start", () => {
+    expect(createJournalDecoder(-1).ok).toBe(false);
+    expect(createJournalDecoder(100, -1).ok).toBe(false);
+    expect(createJournalDecoder(1.5).ok).toBe(false);
+    expect(createJournalDecoder(Number.MAX_SAFE_INTEGER + 1).ok).toBe(false);
+  });
+
+  it("rejects input without a valid journal signature", () => {
+    const result = decodeAll(Buffer.alloc(HEADER_SIZE, 0x41));
+    expect(result.ok).toBe(false);
+  });
+
+  it("parses header facts and distinguishes boot_id from tail_entry_boot_id via compatible flags", () => {
+    const legacy = decodeAll(makeJournalHeader({ compatibleFlags: 0 }));
+    if (!legacy.ok) throw new Error(legacy.error.message);
+    expect(legacy.value.metadata.kind).toBe("systemd-journal");
+    expect(legacy.value.metadata.header.state).toBe("online");
+    expect(legacy.value.metadata.header.boot_id).not.toBeNull();
+    expect(legacy.value.metadata.header.tail_entry_boot_id).toBeNull();
+
+    // COMPATIBLE_TAIL_ENTRY_BOOT_ID = 1 << 1 = 2
+    const withTailBoot = decodeAll(makeJournalHeader({ compatibleFlags: 2 }));
+    if (!withTailBoot.ok) throw new Error(withTailBoot.error.message);
+    expect(withTailBoot.value.metadata.header.boot_id).toBeNull();
+    expect(
+      withTailBoot.value.metadata.header.tail_entry_boot_id,
+    ).not.toBeNull();
+  });
+
+  it("inventories valid and unknown-type objects streamed across small chunks", () => {
+    const dataObj = makeObject(1, 8); // DATA
+    const unknownObj = makeObject(99, 4); // unknown type
+    const arenaSize = BigInt(dataObj.length + unknownObj.length);
+    const header = makeJournalHeader({
+      arenaSize,
+      tailObjectOffset: BigInt(HEADER_SIZE + dataObj.length),
+      nObjects: 2n,
+    });
+    const file = Buffer.concat([header, dataObj, unknownObj]);
+
+    const result = decodeAll(file, 0, 17);
+    if (!result.ok) throw new Error(result.error.message);
+    expect(result.value.metadata.object_count).toBe(2);
+    expect(result.value.metadata.valid_object_count).toBe(2);
+    expect(result.value.metadata.unknown_type_object_count).toBe(1);
+    expect(result.value.metadata.truncated_object_count).toBe(0);
+    expect(result.value.metadata.trailing_bytes).toBe(0);
+  });
+
+  it("bounds retained object headers to JOURNAL_INLINE_OBJECT_LIMIT and supports windowing", () => {
+    const count = JOURNAL_INLINE_OBJECT_LIMIT + 5;
+    const objects = Array.from({ length: count }, () => makeObject(1, 8));
+    const arenaSize = BigInt(objects.reduce((sum, b) => sum + b.length, 0));
+    const tailObjectOffset = BigInt(
+      HEADER_SIZE + objects.slice(0, -1).reduce((sum, b) => sum + b.length, 0),
+    );
+    const file = Buffer.concat([
+      makeJournalHeader({
+        arenaSize,
+        tailObjectOffset,
+        nObjects: BigInt(count),
+      }),
+      ...objects,
+    ]);
+
+    const firstPage = decodeAll(file, 0);
+    if (!firstPage.ok) throw new Error(firstPage.error.message);
+    expect(firstPage.value.metadata.object_count).toBe(count);
+    expect(firstPage.value.metadata.object_headers).toHaveLength(
+      JOURNAL_INLINE_OBJECT_LIMIT,
+    );
+    expect(firstPage.value.metadata.omitted_object_headers).toBe(5);
+
+    const secondPage = decodeAll(file, JOURNAL_INLINE_OBJECT_LIMIT);
+    if (!secondPage.ok) throw new Error(secondPage.error.message);
+    expect(secondPage.value.metadata.object_headers).toHaveLength(5);
+  });
+
+  it("clamps uint64 fields beyond Number.MAX_SAFE_INTEGER and records a limitation", () => {
+    const header = makeJournalHeader({
+      nObjects: BigInt(Number.MAX_SAFE_INTEGER) + 100n,
+    });
+    const result = decodeAll(header);
+    if (!result.ok) throw new Error(result.error.message);
+    expect(result.value.metadata.header.n_objects).toBe(
+      Number.MAX_SAFE_INTEGER,
+    );
+    expect(
+      result.value.limitations.some((line) => line.includes("n_objects")),
+    ).toBe(true);
+  });
+});

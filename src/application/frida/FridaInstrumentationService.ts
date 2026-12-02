@@ -19,7 +19,10 @@ import {
   isAborted,
 } from "../../domain/analysisErrorCore.js";
 import { err, ok, type Result } from "../../domain/result.js";
-import { fridaSessionStatusInputSchema } from "../../domain/fridaSessionStatus.js";
+import {
+  fridaDetachmentOutput,
+  fridaSessionStatusInputSchema,
+} from "../../domain/fridaSessionStatus.js";
 import { parseAnalysisInput } from "../AnalysisInput.js";
 import { summarizeRetainedAnalysis } from "../analysisView/AnalysisViewService.js";
 import {
@@ -608,6 +611,7 @@ const sessionStatusOutput = (status: FridaSessionStatus) => ({
   session_id: status.sessionId,
   device_id: status.deviceId,
   state: status.state,
+  ...fridaDetachmentOutput(status.detachment),
   target: status.target,
   pid: status.pid,
   mode: status.mode,

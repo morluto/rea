@@ -7,6 +7,7 @@ import { z } from "zod";
 import type { ToolContract } from "./toolContractTypes.js";
 import { advertisedInputExamples } from "./advertisedInputExamples.js";
 import { presentInputJsonSchema } from "./inputSchemaPresentation.js";
+import { fallbackPropertyDescription } from "./propertyFallbackDescriptions.js";
 import { presentOutputJsonSchema } from "./outputSchemaPresentation.js";
 import {
   schemaArrays,
@@ -21,52 +22,12 @@ import {
   isDeclaredEvidenceRecord,
 } from "../domain/evidenceInputContract.js";
 import { isRecord } from "../kernel/isRecord.js";
-import { schemaAnnotations } from "../domain/schemaAnnotations.js";
-
-const PROPERTY_DESCRIPTIONS: Readonly<Record<string, string>> = {
-  addresses: "Ordered provider-normalized procedure addresses to analyze.",
-  after: "The later or right-hand observation to compare.",
-  before: "The earlier or left-hand observation to compare.",
-  boundary_id: "Exact reconstruction boundary identifier to evaluate.",
-  case_sensitive:
-    "Whether text matching distinguishes uppercase and lowercase.",
-  cdp_endpoint: "Literal loopback Chrome DevTools Protocol endpoint.",
-  comment: "Exact analyst comment text to write.",
-  comparisons: "Validated comparison Evidence records to aggregate.",
-  coverage: "Exact reconstruction-coverage commitment to verify.",
-  direction: "Direction in which to traverse or compare relationships.",
-  document: "Exact provider document or program identity.",
-  error: "Structured, caller-actionable error when the operation fails.",
-  evidence: "Evidence record produced by this operation.",
-  evidence_id: "Stable identifier of the recorded Evidence observation.",
-  executable: "Command name or executable path to run.",
-  format: "Declared input artifact format.",
-  name: "Exact name used by this operation.",
-  pattern:
-    "Literal text or regular expression used to filter matching results.",
-  phase: "Current plan or execution phase of the operation.",
-  plan: "Content-bound execution plan and its digest commitment.",
-  query: "Non-empty feature or text query to investigate.",
-  question: "Concrete unresolved question to retain for later investigation.",
-  result: "Primary structured result returned by this operation.",
-  left: "Left-hand input used for comparison or differential execution.",
-  limits:
-    "Resource budgets that bound execution and retained output for this operation.",
-  mode: "Operation mode that selects the requested behavior.",
-  overwrite: "Whether an existing destination may be replaced.",
-  path: "Local filesystem path used by this operation.",
-  provider_id:
-    "Exact deep-analysis provider ID, or automatic selection when omitted.",
-  right: "Right-hand input used for comparison or differential execution.",
-  source_evidence:
-    "Evidence records supporting the prepared source transformation.",
-  status: "Current lifecycle or verification status.",
-  summary: "Concise evidence-backed summary of the result.",
-  symbols: "Ordered Swift symbols to demangle.",
-  target_id:
-    "Exact CDP target identifier selected from the endpoint's target listing.",
-  unknown_id: "Exact residual-unknown identifier.",
-};
+import {
+  presentObjectRoot,
+  schemaAnnotations,
+} from "../domain/schemaAnnotations.js";
+import { agentBudgetSummaryResultOf } from "../domain/agentResultBudget.js";
+import { isAgentBudgetOperation } from "../domain/agentBudgetOperations.js";
 
 type JsonSchemaProjection = z.ZodType["~standard"]["jsonSchema"]["input"];
 
@@ -213,13 +174,31 @@ export const advertisedInputJsonSchema = <Contract extends ToolContract>(
     target: "draft-2020-12",
   }) as Record<string, unknown>;
 
+/**
+ * Every structured result MCP delivers for a contract: its declared output,
+ * and for an operation whose omitted `detail` is budgeted, also the
+ * `{summary, delivery}` result that replaces complete Evidence over the
+ * agent result budget. The delivery layer owns that alternative, so no
+ * contract declares it.
+ */
+const deliveredOutputSchema = (contract: ToolContract): z.ZodType =>
+  isAgentBudgetOperation(contract.name)
+    ? presentObjectRoot(
+        z.union([
+          contract.outputSchema as unknown as z.ZodObject,
+          agentBudgetSummaryResultOf(contract.outputSchema),
+        ]),
+      )
+    : contract.outputSchema;
+
 /** Share output definitions and content-bound validator identities on the wire. */
 export const toolOutputSchemaWithMetadata = <Contract extends ToolContract>(
   contract: Contract,
 ): Contract["outputSchema"] =>
-  oncePerContract(advertisedOutputSchemas, contract, () =>
-    withAdvertisedJsonSchema(
-      contract.outputSchema,
+  oncePerContract(advertisedOutputSchemas, contract, () => {
+    const delivered = deliveredOutputSchema(contract);
+    return withAdvertisedJsonSchema(
+      delivered,
       "output",
       (project) => (options) => {
         const projected = project({
@@ -228,7 +207,7 @@ export const toolOutputSchemaWithMetadata = <Contract extends ToolContract>(
         });
         const shared = shareOutputDefinitions(
           presentOutputJsonSchema(
-            schemaAnnotations(contract.outputSchema)?.objectRoot === true
+            schemaAnnotations(delivered)?.objectRoot === true
               ? objectRoot(projected)
               : projected,
           ),
@@ -245,8 +224,8 @@ export const toolOutputSchemaWithMetadata = <Contract extends ToolContract>(
           )}`,
         };
       },
-    ),
-  );
+    ) as Contract["outputSchema"];
+  });
 
 /**
  * Return the canonical output JSON Schema registered on MCP for a target: the
@@ -457,36 +436,4 @@ const memoizeByTarget = (
     byTarget.set(options.target, projected);
     return projected;
   };
-};
-
-const fallbackPropertyDescription = (property: string): string | undefined => {
-  const explicit = Object.hasOwn(PROPERTY_DESCRIPTIONS, property)
-    ? PROPERTY_DESCRIPTIONS[property]
-    : undefined;
-  if (explicit !== undefined) return explicit;
-  const words = property.replaceAll("_", " ");
-  if (property.startsWith("max_"))
-    return `Maximum permitted ${words.slice(4)} for this operation.`;
-  if (property.startsWith("include_"))
-    return `Whether to include ${words.slice(8)} in the result.`;
-  if (property.startsWith("expected_"))
-    return `Expected ${words.slice(9)} used to reject stale or mismatched input.`;
-  if (property.endsWith("_sha256"))
-    return `Exact SHA-256 digest of ${words.slice(0, -7)}.`;
-  if (property.endsWith("_evidence_id"))
-    return `Exact Evidence identifier for the ${words.slice(0, -12)} observation.`;
-  if (property.endsWith("_evidence_ids"))
-    return `Ordered Evidence identifiers for the ${words.slice(0, -13)} observations.`;
-  if (property.endsWith("_path"))
-    return `Local filesystem path for ${words.slice(0, -5)}.`;
-  if (property.endsWith("_uri"))
-    return `Canonical URI for ${words.slice(0, -4)}.`;
-  if (property.endsWith("_bytes"))
-    return `Byte count for ${words.slice(0, -6)}.`;
-  if (property.endsWith("_root") || property.endsWith("_roots"))
-    return `Local filesystem ${words} selected for this operation.`;
-  if (property.startsWith("is_") || property.startsWith("has_"))
-    return `Whether ${words}.`;
-  // A generic sentence would only restate the property name in every schema.
-  return undefined;
 };

@@ -1,4 +1,8 @@
 import { ParseFailureError } from "../domain/parseFailure.js";
+import {
+  XML_ELEMENT_DEPTH_ALLOWANCE,
+  XML_ELEMENT_DEPTH_LIMIT,
+} from "../domain/xmlDocument.js";
 import { expect, it, vi } from "vitest";
 import { createHash } from "node:crypto";
 import { writeFile } from "node:fs/promises";
@@ -505,6 +509,71 @@ it("inventories a package with no vsixmanifest and leaves vsix identity unknown"
   expect(report.extension_pack.disagreement).toBe(false);
 });
 
+it.each([
+  [
+    "<DisplayName>Demo notes</DisplayName>",
+    { display_name: "Demo notes", description: null },
+  ],
+  [
+    "<Description>Release notes</Description>",
+    { display_name: null, description: "Release notes" },
+  ],
+  [
+    "<DisplayName> </DisplayName><x:Description>Catalog notes</x:Description>",
+    null,
+  ],
+] as const)(
+  "reports %s without a VSIX Identity element",
+  async (field, text) => {
+    const bytes = await vsixPackageFixture({
+      vsixmanifest: `<PackageManifest xmlns="http://schemas.microsoft.com/developer/vsx-schema/2011" xmlns:x="urn:catalog">
+      <Metadata><x:Identity Id="catalog.record"/>${field}</Metadata>
+    </PackageManifest>`,
+    });
+    const report = await parseVsixPackage(bytes, artifactOf(bytes), defaults);
+    expect(report.vsix_identity).toEqual(
+      text === null
+        ? null
+        : {
+            id: null,
+            version: null,
+            publisher: null,
+            target_platform: null,
+            ...text,
+          },
+    );
+    expect(report.identity_disagreements).toEqual([]);
+  },
+);
+
+it("keeps custom XML elements separate from VSIX metadata and assets", async () => {
+  const bytes = await vsixPackageFixture({
+    vsixmanifest: `<m:PackageManifest xmlns:m="http://schemas.microsoft.com/developer/vsx-schema/2011" xmlns:x="urn:catalog">
+      <x:Metadata/><m:Metadata>
+        <x:Identity Id="catalog.record"/><m:Identity Id="demo.hello" Version="1.2.3" Publisher="demo"/>
+        <x:DisplayName>Catalog name</x:DisplayName><m:DisplayName>Hello Demo</m:DisplayName>
+        <x:Description>Catalog description</x:Description>
+        <x:Properties/><m:Properties>
+          <x:Property Id="Microsoft.VisualStudio.Code.Engine" Value="catalog"/>
+          <m:Property Id="Microsoft.VisualStudio.Code.Engine" Value="^1.74.0"/>
+        </m:Properties>
+      </m:Metadata>
+      <x:Assets/><m:Assets><x:Asset Path="catalog.txt"/><m:Asset Path="extension/package.json"/></m:Assets>
+    </m:PackageManifest>`,
+  });
+  const report = await parseVsixPackage(bytes, artifactOf(bytes), defaults);
+  expect(report.vsix_identity).toMatchObject({
+    id: "demo.hello",
+    display_name: "Hello Demo",
+    description: null,
+  });
+  expect(report.identity_disagreements).toEqual([]);
+  expect(report.engine.vsixmanifest).toBe("^1.74.0");
+  expect(report.assets).toEqual([
+    { type: null, path: "extension/package.json", present: true },
+  ]);
+});
+
 it("inventories a package whose vsixmanifest is not well-formed XML", async () => {
   const bytes = await vsixPackageMalformedManifestFixture();
   const report = vsixPackageSchema.parse(
@@ -533,6 +602,24 @@ it("inventories a package whose package.json is not well-formed JSON", async () 
   expect(report.extension_dependencies.disagreement).toBe(false);
   expect(report.extension_pack.package_json).toBeNull();
   expect(report.extension_pack.disagreement).toBe(false);
+});
+
+it("counts selected manifest bytes even when text decoding fails", async () => {
+  const bytes = await vsixPackageFixture({
+    includeManifest: false,
+    packageJson: null,
+    extraBinaryMembers: {
+      "extension.vsixmanifest": Uint8Array.of(0xff),
+      "extension/package.json": Uint8Array.of(0xff, 0x41),
+    },
+  });
+  expect(
+    await parseVsixPackage(bytes, artifactOf(bytes), defaults),
+  ).toMatchObject({
+    vsixmanifest: { path: "extension.vsixmanifest", bytes: 1 },
+    package_json: { path: "extension/package.json", bytes: 2 },
+    coverage: { examined_manifest_bytes: 3 },
+  });
 });
 
 it("records a path-traversal member without extracting it", async () => {
@@ -583,9 +670,21 @@ it("rejects a vsixmanifest document type without decoding identity", async () =>
 
 it("refuses a non-ZIP file without claiming a package inventory", async () => {
   const bytes = Buffer.from("not a zip");
-  await expect(
-    parseVsixPackage(bytes, artifactOf(bytes), defaults),
-  ).rejects.toBeInstanceOf(ParseFailureError);
+  const parsed = parseVsixPackage(bytes, artifactOf(bytes), defaults);
+  await expect(parsed).rejects.toBeInstanceOf(ParseFailureError);
+  // Bytes without a ZIP signature are another format: the refusal carries
+  // only the unrecognized-format fact, no partial inventory.
+  await expect(parsed).rejects.toSatisfy(
+    (error: ParseFailureError) =>
+      Object.keys(error).sort().join(",") === "_tag,failure,name",
+  );
+  await expect(parsed).rejects.toMatchObject({
+    failure: {
+      kind: "unrecognized",
+      format: "vsix-package",
+      detail: "Selected file is not a ZIP archive (VS Code .vsix).",
+    },
+  });
 });
 
 it.each([
@@ -610,7 +709,7 @@ it.each([
   },
 );
 
-it("stops ZIP enumeration as soon as the entry budget is exceeded", async () => {
+it("stops ZIP enumeration at the entry budget and reports the declared total", async () => {
   const bytes = await vsixPackageFixture({
     extraMembers: Object.fromEntries(
       Array.from({ length: 20 }, (_, index) => [
@@ -619,6 +718,12 @@ it("stops ZIP enumeration as soon as the entry budget is exceeded", async () => 
       ]),
     ),
   });
+  // The end-of-central-directory record declares the archive's entry total.
+  const packed = Buffer.from(bytes);
+  const declared = packed.readUInt16LE(
+    packed.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06])) + 10,
+  );
+  expect(declared).toBeGreaterThan(20);
   const original = ZipReader.prototype.getEntriesGenerator;
   let yielded = 0;
   const enumeration = vi
@@ -640,7 +745,7 @@ it("stops ZIP enumeration as soon as the entry budget is exceeded", async () => 
       constructor: ParseFailureError,
       failure: {
         kind: "limit",
-        limit: { name: "max_entries", maximum: 2, required: 3 },
+        limit: { name: "max_entries", maximum: 2, required: declared },
       },
     });
     expect(yielded).toBe(3);
@@ -743,6 +848,49 @@ it("reports the package.json value refusal as a fixed parser allowance", async (
     expect(JSON.stringify(projectAnalysisError(result.error))).not.toMatch(
       /more memory|Raise /,
     );
+  } finally {
+    await provider.close();
+  }
+});
+
+it("reports a deep vsixmanifest as the XML element-depth ceiling", async () => {
+  const root = await createTestTempDirectory("rea-vsix-depth-");
+  const path = join(root, "demo.hello-1.2.3.vsix");
+  const nested = XML_ELEMENT_DEPTH_LIMIT;
+  await writeFile(
+    path,
+    await vsixPackageFixture({
+      vsixmanifest: `<PackageManifest>${"<a>".repeat(nested)}x${"</a>".repeat(nested)}</PackageManifest>`,
+    }),
+  );
+  const provider = new VsixPackageProvider();
+  try {
+    const result = await provider.inspect(
+      inspectVsixPackageInputSchema.parse({ path }),
+    );
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(projectAnalysisError(result.error)).toMatchObject({
+      code: "resource_constraint",
+      retryable: false,
+      details: {
+        reported_limits: {
+          boundary: "xml-element-depth",
+          maximum: XML_ELEMENT_DEPTH_LIMIT,
+          required: XML_ELEMENT_DEPTH_LIMIT + 1,
+        },
+        refusal: {
+          kind: "fixed_ceiling",
+          allowance: XML_ELEMENT_DEPTH_ALLOWANCE.name,
+          allowance_kind: "parser",
+          limit: XML_ELEMENT_DEPTH_LIMIT,
+          unit: "levels",
+        },
+      },
+      remediation: {
+        action: expect.stringContaining("no runtime override"),
+      },
+    });
   } finally {
     await provider.close();
   }

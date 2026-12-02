@@ -524,7 +524,7 @@ export class UnityAddressablesProvider implements UnityAddressablesPort {
       OPERATION,
       "Only one Unity Addressables catalog inspection is admitted per reader.",
       {
-        retryable: true,
+        retry: "same_call",
         remediationAction:
           "Retry after the active Unity Addressables catalog inspection on this reader completes.",
       },

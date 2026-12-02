@@ -5,6 +5,13 @@ import { declaredByPatterns } from "./schemaConstraints.js";
 /** Portable ASCII identifier starting with a letter. */
 export const IDENTIFIER_PATTERN = /^[A-Za-z][A-Za-z0-9._\x2d]*$/u;
 
+/**
+ * Text with at least one non-whitespace character. A served pattern, unlike a
+ * `trim()` refinement, lets a client see that blank text is refused.
+ */
+export const NON_BLANK_PATTERN = /\S/u;
+export const NON_BLANK_MESSAGE = "must contain a non-whitespace character";
+
 /** Stable evidence identifier, also admitting namespace and path separators. */
 export const STABLE_IDENTIFIER_PATTERN = /^[A-Za-z][A-Za-z0-9._:\x2f\x2d]*$/u;
 

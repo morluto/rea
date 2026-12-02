@@ -107,7 +107,7 @@ input.on('line', (line) => {
       timeoutMs: 5000,
     },
     {},
-    idaConnectionDependencies({ maxStdioMessageBytes: 4096 }),
+    idaConnectionDependencies({ maxMessageBytes: 4096 }),
   );
   try {
     expect(await connection.connect()).toEqual(["large"]);
