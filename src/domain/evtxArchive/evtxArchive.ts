@@ -37,8 +37,12 @@ export type EvtxArchiveArtifact = z.output<typeof evtxArchiveArtifactSchema>;
  */
 const recordIdSchema = z.string().regex(/^(0|[1-9][0-9]{0,19})$/u);
 
-/** A decimal field as the event XML writes it; providers have emitted text here. */
-const decimalTextSchema = z.string().regex(/^(0|[1-9][0-9]{0,19})$/u);
+/**
+ * A numeric XML field as the document writes it. Providers have emitted text
+ * here (a leading zero, a word), so this must not reject a value the reader
+ * preserves; callers compare it as text.
+ */
+const decimalTextSchema = z.string();
 
 export const evtxEventSchema = z.strictObject({
   event_id: prefixedDigestSchema("evtx_event"),
@@ -74,6 +78,8 @@ export const evtxEventSchema = z.strictObject({
   related_activity_id: z.string().nullable(),
   process_id: decimalTextSchema.nullable(),
   thread_id: decimalTextSchema.nullable(),
+  /** `Security/@UserID`, as written, when present. */
+  user_id: z.string().nullable(),
   /** `UserData`'s child element local name; its fields are not decoded. */
   user_data_element: z.string().nullable(),
   /** `EventData` values in document order, with their `Name` where one is set. */
@@ -89,6 +95,7 @@ export const evtxEventSchema = z.strictObject({
       "not-utf8",
       "empty",
       "not-well-formed",
+      "element-depth-limit",
       "doctype-refused",
       "missing-event-element",
       "missing-system-element",
@@ -175,7 +182,11 @@ export const evtxArchiveSchema = z.strictObject({
     status: z.enum(["complete-within-scope", "partial"]),
     /** `decoded` when every listed record's XML was read; `partial` when some were not. */
     event_xml: z.enum(["decoded", "partial"]),
-    typed_payload_values: z.literal("not-decoded"),
+    /**
+     * `decoded` once an `EventData` value actually carries text: every string
+     * here is the document's own text. `not-decoded` while the list is empty.
+     */
+    typed_payload_values: z.enum(["decoded", "not-decoded"]),
     templates: z.literal("not-resolved"),
     record_checksums: z.literal("not-verified"),
     network: z.literal("not-contacted"),

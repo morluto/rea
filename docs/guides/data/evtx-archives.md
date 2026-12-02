@@ -26,8 +26,8 @@ live inside the embedded event XML, which every listed record's document is
 read for. Each event reports `channel`, `provider_name`, `provider_guid`,
 `xml_event_id`, `version`, `level`, `task`, `opcode`, `keywords`,
 `event_timestamp` (`TimeCreated/@SystemTime`), `computer`, `xml_record_id`,
-`activity_id`, `related_activity_id`, `process_id`, `thread_id`,
-`user_data_element` and its `EventData` values in document order. Nothing is
+`activity_id`, `related_activity_id`, `process_id`, `thread_id`, `user_id`
+(`Security/@UserID`) and its `EventData` values in document order. Nothing is
 inferred from the record number: a field the document omits is `null`, and
 `xml_event_id` / `xml_record_id` / `process_id` and the other numeric fields
 keep the document's text, because providers have emitted non-decimal text

@@ -272,6 +272,7 @@ const readChunk = (
         related_activity_id: fields.related_activity_id,
         process_id: fields.process_id,
         thread_id: fields.thread_id,
+        user_id: fields.user_id,
         user_data_element: fields.user_data_element,
         data: [...fields.data],
         xml_problem: xml.ok ? null : xml.problem,
@@ -324,6 +325,7 @@ const EMPTY_XML = {
   related_activity_id: null,
   process_id: null,
   thread_id: null,
+  user_id: null,
   user_data_element: null,
   data: [],
 } as const;
@@ -331,18 +333,19 @@ const EMPTY_XML = {
 const coverage = (
   complete: boolean,
   withoutXml: number,
+  hasPayloadValues: boolean,
 ): EvtxArchive["source_coverage"] => ({
   scope: "record-headers",
   status: complete ? "complete-within-scope" : "partial",
   event_xml: withoutXml === 0 ? "decoded" : "partial",
-  typed_payload_values: "not-decoded",
+  typed_payload_values: hasPayloadValues ? "decoded" : "not-decoded",
   templates: "not-resolved",
   record_checksums: "not-verified",
   network: "not-contacted",
 });
 
 const LIMITATIONS = [
-  "Record headers and embedded event XML are read; typed payload values and templates are not resolved.",
+  "Record headers and embedded event XML are read; event templates are not resolved.",
   "UserData contents and binary event payloads are not decoded.",
   "Only the chunk header checksum is evaluated; per-record integrity and template resolution are not verified.",
 ];
@@ -383,7 +386,7 @@ const emptyArchive = (
     events_without_xml: 0,
     diagnostics: state.diagnostics.length,
   },
-  source_coverage: coverage(false, 0),
+  source_coverage: coverage(false, 0, false),
   limitations: LIMITATIONS,
 });
 
@@ -596,7 +599,13 @@ export const parseEvtxArchive = (
       events_without_xml: withoutXml,
       diagnostics: state.diagnostics.length,
     },
-    source_coverage: coverage(complete, withoutXml),
+    source_coverage: coverage(
+      complete,
+      withoutXml,
+      state.events.some((event) =>
+        event.data.some((entry) => entry.value !== null),
+      ),
+    ),
     limitations: LIMITATIONS,
   });
 };

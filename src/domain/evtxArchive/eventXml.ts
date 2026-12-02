@@ -38,6 +38,8 @@ export interface EvtxEventXml {
   readonly related_activity_id: string | null;
   readonly process_id: string | null;
   readonly thread_id: string | null;
+  /** `Security/@UserID`: the account the event ran as, as the document writes it. */
+  readonly user_id: string | null;
   /** `UserData` child element's local name, null when the event has none. */
   readonly user_data_element: string | null;
   /** `EventData` values, keyed by their `Name` attribute where one is set. */
@@ -52,6 +54,7 @@ export type EvtxEventXmlProblem =
   | "not-utf8"
   | "empty"
   | "not-well-formed"
+  | "element-depth-limit"
   | "doctype-refused"
   | "missing-event-element"
   | "missing-system-element"
@@ -97,13 +100,16 @@ const decode = (
 
 const decodeUtf8 = (bytes: Buffer): string | null => decode(bytes, "utf-8");
 
-const decodeUtf16 = (bytes: Buffer): string | null =>
-  decode(bytes.subarray(0, bytes.length - (bytes.length % 2)), "utf-16le");
+const decodeUtf16 = (bytes: Buffer): string | null => {
+  // A UTF-16 code unit is two bytes: an odd final byte is damage, not padding,
+  // and decoding without it would report a truncated document as read.
+  if (bytes.length % 2 !== 0) return null;
+  return decode(bytes, "utf-16le");
+};
 
 const decodeUtf16Be = (bytes: Buffer): string | null => {
-  const even = Buffer.from(
-    bytes.subarray(0, bytes.length - (bytes.length % 2)),
-  );
+  if (bytes.length % 2 !== 0) return null;
+  const even = Buffer.from(bytes);
   even.swap16();
   return decode(even, "utf-16le");
 };
@@ -149,17 +155,6 @@ const childAttribute = (
 };
 
 /**
- * `Provider.Guid`, `Correlation.ActivityID` and the like are `{...}`
- * boilerplate; keep the document's text but normalize its case so two
- * renderings of one GUID compare equal.
- */
-const normalizedGuid = (value: string | null): string | null =>
-  value !== null &&
-  /^\{[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}\}$/u.test(value)
-    ? value.toUpperCase()
-    : value;
-
-/**
  * Reads one record's embedded XML. A record whose XML is empty, not text,
  * ill-formed or not an `Event` document yields the problem instead of a
  * half-filled shape, so the caller can attach it to that record and keep the
@@ -184,7 +179,9 @@ export const readEvtxEventXml = (bytes: Buffer): EvtxEventXmlResult => {
       problem:
         parsed.error.kind === "unsupported"
           ? "doctype-refused"
-          : "not-well-formed",
+          : parsed.error.kind === "limit"
+            ? "element-depth-limit"
+            : "not-well-formed",
     };
   }
   const document = parsed.value;
@@ -201,6 +198,7 @@ export const readEvtxEventXml = (bytes: Buffer): EvtxEventXmlResult => {
   const system = systems[0]!;
   const execution = xmlFirstChildNamed(system, "Execution");
   const correlation = xmlFirstChildNamed(system, "Correlation");
+  const security = xmlFirstChildNamed(system, "Security");
   const data = xmlFirstChildNamed(root, "EventData");
   const userData = xmlFirstChildNamed(root, "UserData");
   return {
@@ -209,7 +207,7 @@ export const readEvtxEventXml = (bytes: Buffer): EvtxEventXmlResult => {
       namespace: root.namespaceURI,
       channel: childText(system, "Channel"),
       provider_name: childAttribute(system, "Provider", "Name"),
-      provider_guid: normalizedGuid(childAttribute(system, "Provider", "Guid")),
+      provider_guid: childAttribute(system, "Provider", "Guid"),
       event_id: childText(system, "EventID"),
       version: childText(system, "Version"),
       level: childText(system, "Level"),
@@ -222,13 +220,11 @@ export const readEvtxEventXml = (bytes: Buffer): EvtxEventXmlResult => {
       activity_id:
         correlation === undefined
           ? null
-          : normalizedGuid(xmlTrimmedAttribute(correlation, "ActivityID")),
+          : xmlTrimmedAttribute(correlation, "ActivityID"),
       related_activity_id:
         correlation === undefined
           ? null
-          : normalizedGuid(
-              xmlTrimmedAttribute(correlation, "RelatedActivityID"),
-            ),
+          : xmlTrimmedAttribute(correlation, "RelatedActivityID"),
       process_id:
         execution === undefined
           ? null
@@ -237,6 +233,10 @@ export const readEvtxEventXml = (bytes: Buffer): EvtxEventXmlResult => {
         execution === undefined
           ? null
           : xmlTrimmedAttribute(execution, "ThreadID"),
+      user_id:
+        security === undefined
+          ? null
+          : xmlTrimmedAttribute(security, "UserID"),
       user_data_element:
         userData === undefined
           ? null

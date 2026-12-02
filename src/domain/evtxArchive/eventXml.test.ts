@@ -37,7 +37,7 @@ describe("readEvtxEventXml", () => {
       namespace: "http://schemas.microsoft.com/win/2004/08/events/event",
       channel: "Security",
       provider_name: "Microsoft-Windows-Security-Auditing",
-      provider_guid: "{54849625-5478-4994-A5BA-3E3B0328C30D}",
+      provider_guid: "{54849625-5478-4994-a5ba-3e3b0328c30d}",
       event_id: "4624",
       version: "0",
       level: "0",
@@ -47,8 +47,8 @@ describe("readEvtxEventXml", () => {
       timestamp: "2023-11-14T22:13:20.0001234Z",
       computer: "host.example",
       record_id: "77",
-      activity_id: "{BBBBBBBB-1111-2222-3333-444444444444}",
-      related_activity_id: "{AAAAAAAA-1111-2222-3333-444444444444}",
+      activity_id: "{bbbbbbbb-1111-2222-3333-444444444444}",
+      related_activity_id: "{aaaaaaaa-1111-2222-3333-444444444444}",
       process_id: "4",
       thread_id: "8",
       user_data_element: null,
@@ -168,5 +168,51 @@ describe("readEvtxEventXml", () => {
     const result = readEvtxEventXml(utf8(document));
     expect(performance.now() - started).toBeLessThan(1_000);
     expect(result.ok).toBe(false);
+  });
+
+  it("reads the Security element's UserID as the account, not a header fact", () => {
+    const result = readEvtxEventXml(
+      utf8(
+        '<Event><System><Security UserID="S-1-5-18"/></System><EventData/></Event>',
+      ),
+    );
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value.user_id).toBe("S-1-5-18");
+  });
+
+  it("keeps the source spelling of provider and correlation GUIDs", () => {
+    const result = readEvtxEventXml(
+      utf8(
+        '<Event><System><Provider Guid="{54849625-5478-4994-A5ba-3E3B0328C30D}"/>' +
+          '<Correlation ActivityID="{0A0A0A0A-1B1B-2C2C-3D3D-4e4e4e4e4e4e}"/></System></Event>',
+      ),
+    );
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value.provider_guid).toBe(
+      "{54849625-5478-4994-A5ba-3E3B0328C30D}",
+    );
+    expect(result.value.activity_id).toBe(
+      "{0A0A0A0A-1B1B-2C2C-3D3D-4e4e4e4e4e4e}",
+    );
+  });
+
+  it("reports a truncated UTF-16 code unit as undecodable, not as read", () => {
+    // A valid document plus a stray final byte leaves an odd-length payload.
+    const document = utf16("<Event><System/></Event>");
+    const damaged = Buffer.concat([document, Buffer.from([0x41])]);
+    expect(readEvtxEventXml(damaged)).toEqual({
+      ok: false,
+      problem: "not-utf8",
+    });
+  });
+
+  it("reports an element depth over the ceiling as a limit, not damage", () => {
+    const nested = `${"<a>".repeat(2_000)}${"</a>".repeat(2_000)}`;
+    expect(readEvtxEventXml(utf8(nested))).toEqual({
+      ok: false,
+      problem: "element-depth-limit",
+    });
   });
 });

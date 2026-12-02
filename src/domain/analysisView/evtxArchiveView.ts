@@ -75,6 +75,6 @@ export const projectEvtxArchiveView = (
       parent.evidenceId,
       "limitations",
     ),
-    unknowns: ["Event XML and payload values are not decoded."],
+    unknowns: ["Event templates and binary payloads are not decoded."],
   });
 };
