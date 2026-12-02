@@ -134,6 +134,8 @@ mode. The relationship locates a module; it does not claim the module was loaded
 or executed. Visible replacements of `import.meta.resolve` are not treated as
 native resolvers. Dynamic arguments and calls supplying a second parent URL keep
 their source expression unresolved; aliases of the resolver are not followed.
+Native imports and resolvers keep their file/package targets inside recovered
+factories; only proven factory loaders look up bundle module or chunk keys.
 
 ## Evidence and authority
 

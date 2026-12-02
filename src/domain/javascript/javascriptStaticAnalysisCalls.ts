@@ -150,7 +150,7 @@ export const inspectCall = (
     addReference(context, {
       node,
       kind: "dynamic-import",
-      specifier: chunkLoad.specifier,
+      ...chunkLoad,
     });
   for (const specifier of vitePreloadDependencySpecifiers(
     node,
@@ -387,9 +387,8 @@ export const finishModuleRequireCalls = (
         ...(call.resolutionBasePath === undefined
           ? {}
           : { resolutionBasePath: call.resolutionBasePath }),
-        // A factory or `createRequire` loader saved under a member named `require`
-        // still names a bundle module key, not a package. Dropping the loader here
-        // would read that key as an external specifier.
+        // Preserve whether a member-held loader names a bundle key or a native
+        // module specifier, including a createRequire base.
         ...(call.loader === undefined ? {} : { loader: call.loader }),
         ...(call.loaderAuthority === undefined
           ? {}
@@ -415,7 +414,7 @@ const chunkLoadSpecifier = (
   node: JavaScriptCallLike,
   bindings: JavaScriptSemanticAnalysisState,
   context: FindingContext,
-): { readonly specifier: string | undefined } | null => {
+): Pick<ReferenceInput, "specifier" | "loader"> | null => {
   const loader = semanticFactoryLoaderMemberAt(
     node,
     bindings,
@@ -424,7 +423,10 @@ const chunkLoadSpecifier = (
   );
   if (loader === undefined) return null;
   if (loader === "unknown") return { specifier: undefined };
-  return { specifier: prefixedArgument("chunk:", node.arguments[0]) };
+  return {
+    specifier: prefixedArgument("chunk:", node.arguments[0]),
+    loader: "factory-loader",
+  };
 };
 
 const vitePreloadDependencySpecifiers = (
