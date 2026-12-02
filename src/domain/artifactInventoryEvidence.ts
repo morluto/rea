@@ -25,11 +25,14 @@ import {
   occurrenceIdForLocation,
 } from "./artifactIdentity.js";
 import {
+  createEvidence,
   evidenceFileTarget,
   evidenceTargetIdentity,
   type Evidence,
   type EvidenceSubjectTarget,
 } from "./evidence.js";
+import { ARTIFACT_GRAPH_PROVIDER } from "./investigationProviders.js";
+import type { JsonValue } from "./jsonValue.js";
 import { unknownTarget, type UnknownTargetIdentity } from "./targetIdentity.js";
 import { z } from "zod";
 import { EvidenceIntegrityError } from "./evidenceErrors.js";
@@ -339,6 +342,27 @@ export const artifactInventorySubject = (
       }
     : unknownTarget("not-observed");
 };
+
+/** Seal the observed inventory for nested or partial Evidence delivery. */
+export const createArtifactInventoryEvidence = (
+  subject: ArtifactInventorySubject,
+  parameters: Readonly<Record<string, JsonValue>>,
+  inventory: ArtifactInventoryResult,
+): Evidence =>
+  createEvidence(
+    subject,
+    ARTIFACT_GRAPH_PROVIDER,
+    {
+      operation: "inventory_artifact",
+      parameters,
+      result: freezeJsonSnapshot(inventory),
+      rawResult: null,
+      limitations: inventory.limitations,
+      // The inventory already names every occurrence's logical path.
+      locations: [],
+    },
+    { immutable: true },
+  );
 
 /**
  * Whether a subject is the one `artifactInventorySubject` gives this root,

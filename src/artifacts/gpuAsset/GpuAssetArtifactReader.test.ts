@@ -1,20 +1,18 @@
-import { buffer } from "node:stream/consumers";
+import { readArtifactEntries } from "../../../tests/fixtures/artifactEntries.js";
 
 import { describe, expect, it } from "vitest";
 
 import { createTestTempFile } from "../../../tests/fixtures/temporaryDirectory.js";
 import { inventoryArtifact } from "../../../tests/fixtures/artifactInventory.js";
 import { recognizeArtifactFormat } from "../../domain/artifactFormatRecognition.js";
-import type {
-  ArtifactEntry,
-  ArtifactReaderTraversal,
-} from "../../resources/index.js";
+import type { ArtifactEntry } from "../../resources/index.js";
 import {
   GpuAssetArtifactReader,
   type GpuAssetFormat,
 } from "./GpuAssetArtifactReader.js";
 import {
   ddsBc7Fixture,
+  ddsDx10Fixture,
   GLB_IMAGE,
   glbFixture,
   ktx2Fixture,
@@ -29,20 +27,7 @@ const read = async (format: GpuAssetFormat, bytes: Buffer) => {
     await write(`asset.${format}`, bytes),
     format,
   );
-  const coverage: ArtifactReaderTraversal[] = [];
-  const entries: ArtifactEntry[] = [];
-  try {
-    for await (const entry of reader.entries(undefined, {
-      onCoverage: (value) => coverage.push(value),
-    }))
-      entries.push(entry);
-    const contents = new Map<string, Buffer>();
-    for (const entry of entries)
-      contents.set(entry.path, await buffer(await reader.open(entry)));
-    return { entries, coverage, contents, metadata: reader.formatMetadata() };
-  } finally {
-    await reader.close();
-  }
+  return readArtifactEntries(reader);
 };
 
 const regions = (entries: readonly ArtifactEntry[]) =>
@@ -80,6 +65,153 @@ describe("GPU asset recognition", () => {
 });
 
 describe("DDS headers", () => {
+  it.each([
+    ["BC4S", 8],
+    ["BC5S", 16],
+  ] as const)(
+    "checks the payload extent for legacy %s blocks",
+    async (fourCc, blockBytes) => {
+      const header = ddsBc7Fixture(0).subarray(0, 128);
+      header.write(fourCc, 84, "latin1");
+      header.writeUInt32LE(4, 12);
+      header.writeUInt32LE(4, 16);
+      header.writeUInt32LE(blockBytes, 20);
+      for (const [difference, expectedExtent] of [
+        [0, "consistent"],
+        [-1, "truncated"],
+        [1, "trailing-bytes"],
+      ] as const) {
+        const payload = Buffer.alloc(blockBytes + difference, 0x55);
+        const result = await read("dds", Buffer.concat([header, payload]));
+        expect(result.metadata).toMatchObject({
+          four_cc: fourCc,
+          expected_payload_bytes: blockBytes,
+          payload_bytes: payload.length,
+          extent_check: expectedExtent,
+        });
+        expect(result.contents.get("payload.bin")?.equals(payload)).toBe(true);
+      }
+    },
+  );
+
+  it.each([
+    [1, 16],
+    [4, 16],
+    [5, 12],
+    [8, 12],
+    [9, 8],
+    [22, 8],
+    [23, 4],
+    [47, 4],
+    [67, 4],
+    [87, 4],
+    [93, 4],
+    [48, 2],
+    [59, 2],
+    [85, 2],
+    [86, 2],
+    [115, 2],
+    [60, 1],
+    [65, 1],
+  ] as const)(
+    "checks the payload extent of DXGI format %i at %i bytes per texel",
+    async (dxgiFormat, texelBytes) => {
+      const header = ddsDx10Fixture(dxgiFormat, 0);
+      header.writeUInt32LE(4, 12);
+      header.writeUInt32LE(4, 16);
+      const expected = 16 * texelBytes;
+      for (const [difference, extent] of [
+        [0, "consistent"],
+        [-1, "truncated"],
+        [1, "trailing-bytes"],
+      ] as const) {
+        const payload = Buffer.alloc(expected + difference, 0x55);
+        const result = await read("dds", Buffer.concat([header, payload]));
+        expect(result.metadata).toMatchObject({
+          dx10: { dxgi_format: dxgiFormat },
+          expected_payload_bytes: expected,
+          payload_bytes: payload.length,
+          extent_check: extent,
+        });
+      }
+    },
+  );
+
+  it.each([
+    { dxgiFormat: 66, width: 9, pitch: 2, layers: 2, expected: 14 },
+    { dxgiFormat: 68, width: 6, pitch: 12, layers: 1, expected: 44 },
+    { dxgiFormat: 69, width: 6, pitch: 12, layers: 1, expected: 44 },
+  ])(
+    "rounds each mip row of packed DXGI format $dxgiFormat before sizing the payload",
+    async ({ dxgiFormat, width, pitch, layers, expected }) => {
+      for (const [delta, extent] of [
+        [0, "consistent"],
+        [-1, "truncated"],
+        [1, "trailing-bytes"],
+      ] as const) {
+        const bytes = ddsDx10Fixture(dxgiFormat, expected + delta, {
+          width,
+          height: 3,
+          pitch,
+          mips: 2,
+          layers,
+        });
+        const result = await read("dds", bytes);
+        expect(result.metadata).toMatchObject({
+          dx10: { dxgi_format: dxgiFormat, array_size: layers },
+          expected_payload_bytes: expected,
+          payload_bytes: expected + delta,
+          extent_check: extent,
+        });
+        expect(
+          result.contents.get("payload.bin")?.equals(bytes.subarray(148)),
+        ).toBe(true);
+      }
+    },
+  );
+
+  it.each(["RGBG", "GRGB"])("sizes legacy packed %s rows", async (fourCc) => {
+    // Four texels have two four-byte RGB pairs in each of three rows.
+    const bytes = ddsDx10Fixture(68, 23, { width: 4, height: 3, pitch: 8 });
+    const header = bytes.subarray(0, 128);
+    header.write(fourCc, 84, "latin1");
+    const payload = bytes.subarray(148);
+    const result = await read("dds", Buffer.concat([header, payload]));
+    expect(result.metadata).toMatchObject({
+      four_cc: fourCc,
+      dx10: null,
+      expected_payload_bytes: 24,
+      payload_bytes: 23,
+      extent_check: "truncated",
+    });
+    expect(result.contents.get("payload.bin")?.equals(payload)).toBe(true);
+  });
+
+  it("leaves a padded packed DDS pitch unresolved", async () => {
+    const bytes = ddsDx10Fixture(66, 12, { width: 9, height: 3, pitch: 4 });
+    const result = await read("dds", bytes);
+    expect(result.metadata).toMatchObject({
+      expected_payload_bytes: null,
+      payload_bytes: 12,
+      extent_check: "consistent",
+    });
+    expect(result.coverage[0]?.limitations).toContain(
+      "The DDS rows are padded to a declared pitch; the payload size was not derived.",
+    );
+  });
+
+  it.each([100, 114])(
+    "does not derive a payload size for DXGI format %i",
+    async (dxgiFormat) => {
+      const result = await read("dds", ddsDx10Fixture(dxgiFormat, 17));
+      expect(result.metadata).toMatchObject({
+        expected_payload_bytes: null,
+        payload_bytes: 17,
+        extent_check: "consistent",
+      });
+    },
+  );
+
   it("reports DX10 facts and a payload matching the derived size", async () => {
     const result = await read("dds", ddsBc7Fixture());
     expect(result.metadata).toMatchObject({

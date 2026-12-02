@@ -1,5 +1,6 @@
 import { registerPlaywrightTraceCommand } from "./playwrightTraceCommand.js";
 import { registerApiContractCommand } from "./apiContractCommand.js";
+import { registerEvtxArchiveCommand } from "./evtxArchiveCommand.js";
 import { registerNtfsJournalCommand } from "./ntfsJournalCommand.js";
 import type { CliInstance } from "./types.js";
 
@@ -35,7 +36,9 @@ const workflowJsonDescription = "Inline workflow JSON or JSON file path";
 export const registerApplicationCommands = (
   cli: CliInstance,
   logger: Logger,
+  environment: Readonly<Record<string, string | undefined>> = process.env,
 ): void => {
+  registerPlaywrightTraceCommand(cli, logger, environment);
   registerEvidenceJsonCommand({
     cli,
     logger,
@@ -46,12 +49,10 @@ export const registerApplicationCommands = (
     },
     description:
       "Trace a typed seed through authenticated application Evidence JSON",
-    workflow: async (input, lookup, signal) => {
-      const { traceApplicationFeatureEvidence } =
-        await import("../application/javascript/JavaScriptApplicationWorkflowService.js");
-      const result = traceApplicationFeatureEvidence(input, lookup, { signal });
-      return result.ok ? { ok: true, value: result.value.evidence } : result;
-    },
+    loadWorkflow: async () =>
+      (
+        await import("../application/javascript/JavaScriptApplicationWorkflowService.js")
+      ).traceApplicationFeatureEvidence,
   });
   registerEvidenceJsonCommand({
     cli,
@@ -60,14 +61,10 @@ export const registerApplicationCommands = (
     operation: "trace_javascript_semantics",
     description:
       "Trace bounded static semantic relations through authenticated application Evidence",
-    workflow: async (input, lookup, signal) => {
-      const { traceJavaScriptSemanticsEvidence } =
-        await import("../application/javascript/JavaScriptSemanticTraceService.js");
-      const result = traceJavaScriptSemanticsEvidence(input, lookup, {
-        signal,
-      });
-      return result.ok ? { ok: true, value: result.value.evidence } : result;
-    },
+    loadWorkflow: async () =>
+      (
+        await import("../application/javascript/JavaScriptSemanticTraceService.js")
+      ).traceJavaScriptSemanticsEvidence,
   });
   registerEvidenceJsonCommand({
     cli,
@@ -76,18 +73,14 @@ export const registerApplicationCommands = (
     operation: "compare_application_versions",
     description:
       "Compare two authenticated JavaScript Application Graph versions",
-    workflow: async (input, lookup, signal) => {
-      const { compareApplicationVersionsEvidence } =
-        await import("../application/javascript/JavaScriptApplicationWorkflowService.js");
-      const result = compareApplicationVersionsEvidence(input, lookup, {
-        signal,
-      });
-      return result.ok ? { ok: true, value: result.value.evidence } : result;
-    },
+    loadWorkflow: async () =>
+      (
+        await import("../application/javascript/JavaScriptApplicationWorkflowService.js")
+      ).compareApplicationVersionsEvidence,
   });
   registerApiContractCommand(cli, logger);
+  registerEvtxArchiveCommand(cli, logger);
   registerNtfsJournalCommand(cli, logger);
-  registerPlaywrightTraceCommand(cli, logger);
   registerEvidenceJsonCommand({
     cli,
     logger,
@@ -95,14 +88,10 @@ export const registerApplicationCommands = (
     operation: "compare_javascript_export_shapes",
     description:
       "Compare exact static JavaScript export return shapes without execution",
-    workflow: async (input, lookup, signal) => {
-      const { compareJavaScriptExportShapesEvidence } =
-        await import("../application/javascript/JavaScriptApplicationWorkflowService.js");
-      const result = compareJavaScriptExportShapesEvidence(input, lookup, {
-        signal,
-      });
-      return result.ok ? { ok: true, value: result.value.evidence } : result;
-    },
+    loadWorkflow: async () =>
+      (
+        await import("../application/javascript/JavaScriptApplicationWorkflowService.js")
+      ).compareJavaScriptExportShapesEvidence,
   });
   registerObligationLedgerCommand(cli, logger);
   registerCoverageCommand(cli, logger);
@@ -113,14 +102,9 @@ export const registerApplicationCommands = (
     operation: "project_android_application_graph",
     description:
       "Project authenticated APK inventory Evidence into an Android application graph",
-    workflow: async (input, lookup, signal) => {
-      const { projectAndroidApplicationEvidence } =
-        await import("../application/InventoryProjectionEvidence.js");
-      const result = projectAndroidApplicationEvidence(input, lookup, {
-        signal,
-      });
-      return result.ok ? { ok: true, value: result.value.evidence } : result;
-    },
+    loadWorkflow: async () =>
+      (await import("../application/InventoryProjectionEvidence.js"))
+        .projectAndroidApplicationEvidence,
   });
   registerEvidenceJsonCommand({
     cli,
@@ -129,12 +113,9 @@ export const registerApplicationCommands = (
     operation: "project_apple_application_graph",
     description:
       "Project authenticated IPA or macOS app inventory Evidence into an Apple application graph",
-    workflow: async (input, lookup, signal) => {
-      const { projectAppleApplicationEvidence } =
-        await import("../application/InventoryProjectionEvidence.js");
-      const result = projectAppleApplicationEvidence(input, lookup, { signal });
-      return result.ok ? { ok: true, value: result.value.evidence } : result;
-    },
+    loadWorkflow: async () =>
+      (await import("../application/InventoryProjectionEvidence.js"))
+        .projectAppleApplicationEvidence,
   });
   registerEvidenceJsonCommand({
     cli,
@@ -143,14 +124,9 @@ export const registerApplicationCommands = (
     operation: "project_harmony_application_graph",
     description:
       "Project authenticated HarmonyOS HAP, HSP, or App Pack inventory Evidence into an application graph",
-    workflow: async (input, lookup, signal) => {
-      const { projectHarmonyApplicationEvidence } =
-        await import("../application/InventoryProjectionEvidence.js");
-      const result = projectHarmonyApplicationEvidence(input, lookup, {
-        signal,
-      });
-      return result.ok ? { ok: true, value: result.value.evidence } : result;
-    },
+    loadWorkflow: async () =>
+      (await import("../application/InventoryProjectionEvidence.js"))
+        .projectHarmonyApplicationEvidence,
   });
 };
 
@@ -230,7 +206,7 @@ const registerEvidenceJsonCommand = ({
   operation,
   description,
   omit,
-  workflow,
+  loadWorkflow,
 }: {
   readonly cli: CliInstance;
   readonly logger: Logger;
@@ -238,11 +214,13 @@ const registerEvidenceJsonCommand = ({
   readonly operation: EvidenceWorkflowOperation;
   readonly description: string;
   readonly omit?: Readonly<Record<string, string>>;
-  readonly workflow: (
-    input: unknown,
-    lookup: EvidenceLookup | undefined,
-    signal: AbortSignal,
-  ) => Promise<Result<Evidence, AnalysisError>>;
+  readonly loadWorkflow: () => Promise<
+    (
+      input: unknown,
+      lookup: EvidenceLookup | undefined,
+      options: { readonly signal: AbortSignal },
+    ) => Result<{ readonly evidence: Evidence }, AnalysisError>
+  >;
 }): void =>
   registerContractDocumentCommand(
     cli,
@@ -259,7 +237,13 @@ const registerEvidenceJsonCommand = ({
       const result = await runEvidenceInputCommand(
         input,
         { operation, signal, frame, cliOptions },
-        (lookup) => workflow(input, lookup, signal),
+        async (lookup) => {
+          const workflow = await loadWorkflow();
+          const selected = workflow(input, lookup, { signal });
+          return selected.ok
+            ? { ok: true, value: selected.value.evidence }
+            : selected;
+        },
       );
       return result.ok
         ? result.value

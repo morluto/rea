@@ -4,9 +4,14 @@ import {
   qlogCaptureFactsSchema,
   type QlogCaptureFacts,
 } from "../qlogCapture.js";
-import { err, ok, type Result } from "../result.js";
+import { ok, type Result } from "../result.js";
 import type { AnalysisError } from "../analysisErrorBase.js";
-import { analysisViewInputError } from "./analysisViewErrors.js";
+import { invalidAnalysisView } from "./analysisViewErrors.js";
+import type { JsonValue } from "../jsonValue.js";
+import {
+  PLACEHOLDER_COVERAGE,
+  selectByteBoundedViewRows,
+} from "./byteBoundedViewRows.js";
 import { pageViewCoverage } from "./analysisViewCoverage.js";
 
 const traceSchema = qlogCaptureFactsSchema.shape.traces.element;
@@ -163,83 +168,88 @@ const summarizeStream = ({
 });
 
 /** Array offsets refer to retained facts, whose scope remains all recorded events. */
-export const projectQlogCapturePage = (
+export const projectQlogCapturePage = <
+  Shared extends { readonly parent_evidence_id: string },
+>(
   qlog: QlogCaptureFacts,
   view: QlogViewRequest,
+  shared: Shared,
 ): Result<
-  {
+  Shared & {
+    kind: "qlog";
+    view: QlogViewRequest;
     context: z.output<typeof qlogViewContextSchema>;
     page: QlogViewPage;
     coverage: ReturnType<typeof pageViewCoverage>;
   },
   AnalysisError
 > => {
-  const invalid = (field: string, message: string) =>
-    err(
-      analysisViewInputError([
-        { path: ["view", field], reason: "invalid_value", message },
-      ]),
+  const { traces, ...context } = qlog;
+  const envelope = { ...shared, kind: "qlog" as const, view, context };
+  const select = <Facet extends string, Source, Row>(
+    facet: Facet,
+    rows: readonly Source[],
+    project: (row: Source) => Row,
+  ) => {
+    const selected = selectByteBoundedViewRows(
+      rows,
+      view,
+      { matches: undefined, project },
+      {
+        parentEvidenceId: shared.parent_evidence_id,
+        envelope: {
+          ...envelope,
+          page: { facet, items: [] },
+          coverage: PLACEHOLDER_COVERAGE,
+        } as unknown as JsonValue,
+        facet: `qlog ${facet}`,
+      },
     );
-  const slice = <T>(items: readonly T[]) =>
-    items.slice(view.offset, view.offset + view.limit);
-  let page: QlogViewPage;
-  let total: number;
-  if (view.facet === "traces") {
-    total = qlog.traces.length;
-    page = {
-      facet: "traces",
-      items: slice(qlog.traces).map(summarizeTrace),
-    };
-  } else {
-    const matches = qlog.traces.filter(
-      (trace) => trace.trace_index === view.trace_index,
+    if (!selected.ok) return selected;
+    const { rows: items, total } = selected.value;
+    return ok({
+      ...envelope,
+      page: { facet, items },
+      coverage: pageViewCoverage(view.offset, items.length, total),
+    });
+  };
+
+  if (view.facet === "traces")
+    return select(view.facet, traces, summarizeTrace);
+
+  const tracesByIndex = traces.filter(
+    (trace) => trace.trace_index === view.trace_index,
+  );
+  if (tracesByIndex.length !== 1)
+    return invalidAnalysisView(
+      "Select one unambiguous retained trace index.",
+      "trace_index",
     );
-    if (matches.length !== 1)
-      return invalid(
-        "trace_index",
-        "Select one unambiguous retained trace index.",
-      );
-    const trace = matches[0]!;
-    if (view.facet === "streams") {
-      total = trace.streams.length;
-      page = {
-        facet: "streams",
-        items: slice(trace.streams).map(summarizeStream),
-      };
-    } else if (view.facet === "loss-declarations") {
-      total = trace.loss_declarations.length;
-      page = { facet: view.facet, items: slice(trace.loss_declarations) };
-    } else if (view.facet === "incomplete-records") {
-      total = trace.incomplete_fact_records.length;
-      page = { facet: view.facet, items: slice(trace.incomplete_fact_records) };
-    } else {
-      const matches = trace.streams.filter(
-        (stream) =>
-          stream.stream_id === view.stream_id &&
-          stream.direction === view.direction,
-      );
-      if (matches.length !== 1)
-        return invalid(
-          "stream_id",
-          "Select one unambiguous retained stream ID and direction within the trace.",
-        );
-      const stream = matches[0]!;
-      if (view.facet === "contributions") {
-        total = stream.contributions.length;
-        page = { facet: view.facet, items: slice(stream.contributions) };
-      } else if (view.facet === "ranges") {
-        total = stream.covered_ranges.length;
-        page = { facet: view.facet, items: slice(stream.covered_ranges) };
-      } else {
-        total = stream.reported_final_sizes.length;
-        page = { facet: view.facet, items: slice(stream.reported_final_sizes) };
-      }
-    }
-  }
-  const { traces: _traces, ...context } = qlog;
-  return ok({
-    context,
-    page,
-    coverage: pageViewCoverage(view.offset, page.items.length, total),
-  });
+
+  const trace = tracesByIndex[0]!;
+  const identity = <Row>(row: Row): Row => row;
+  if (view.facet === "streams")
+    return select(view.facet, trace.streams, summarizeStream);
+  if (view.facet === "loss-declarations")
+    return select(view.facet, trace.loss_declarations, identity);
+  if (view.facet === "incomplete-records")
+    return select(view.facet, trace.incomplete_fact_records, identity);
+
+  const streams = trace.streams.filter(
+    (stream) =>
+      stream.stream_id === view.stream_id &&
+      stream.direction === view.direction,
+  );
+  if (streams.length !== 1)
+    return invalidAnalysisView(
+      "Select one unambiguous retained stream ID and direction within the trace.",
+      "stream_id",
+    );
+
+  const stream = streams[0]!;
+  if (view.facet === "contributions")
+    return select(view.facet, stream.contributions, identity);
+  if (view.facet === "ranges")
+    return select(view.facet, stream.covered_ranges, identity);
+  return select(view.facet, stream.reported_final_sizes, identity);
 };

@@ -1,3 +1,9 @@
+import { viewParentIdentity } from "./viewParentIdentity.js";
+import {
+  filterSet,
+  pickSourceOrderedFields,
+  selectViewRows,
+} from "./selectViewRows.js";
 import { analysisViewPageFields } from "./analysisViewPageFields.js";
 import { z } from "zod";
 import {
@@ -25,7 +31,7 @@ import {
 import { invalidAnalysisView } from "./analysisViewErrors.js";
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
 import {
-  boundedViewMessages,
+  boundedViewLimitations,
   completeWithinViewCoverage,
   pageViewCoverage,
   unavailableViewCoverage,
@@ -188,37 +194,22 @@ type PageRequest = z.output<typeof nativeLoadImageViewRequestSchema>;
 /** Exact source indices need no inventory scan or persistent lookup index. */
 const selectRows = (source: readonly (Row | string)[], view: PageRequest) => {
   const selectedFields = view.fields ?? defaultFields[view.collection];
-  const fields =
-    selectedFields === undefined ? undefined : new Set<string>(selectedFields);
+  const fields = filterSet<string>(selectedFields);
   const project = (value: Row | string, source_index: number) => {
     const record = typeof value === "string" ? { address: value } : value;
     return {
       source_index,
       record:
-        fields === undefined
-          ? record
-          : Object.fromEntries(
-              Object.entries(record).filter(([key]) => fields.has(key)),
-            ),
+        fields === undefined ? record : pickSourceOrderedFields(record, fields),
     };
   };
-  if (view.indices === undefined)
-    return {
-      total: source.length,
-      rows: source
-        .slice(view.offset, view.offset + view.limit)
-        .map((value, index) => project(value, view.offset + index)),
-    };
-  const indices = [...new Set(view.indices)]
-    .filter((index) => index < source.length)
-    .sort((left, right) => left - right);
-  return {
-    total: indices.length,
-    // The format owner validated a dense collection; these indices are in range.
-    rows: indices
-      .slice(view.offset, view.offset + view.limit)
-      .map((index) => project(source[index]!, index)),
-  };
+  return selectViewRows(
+    source,
+    view,
+    undefined,
+    project,
+    filterSet(view.indices),
+  );
 };
 
 /** Query the owner's parsed observations without reopening the target. */
@@ -257,18 +248,12 @@ export const projectNativeLoadImageView = (
     ...identity
   } = observed;
   const shared = {
-    parent_evidence_id: parent.evidenceId,
-    parent_operation: "inspect_native_load_image" as const,
-    parent_digest: parent.evidenceId.slice(3),
+    ...viewParentIdentity(parent, "inspect_native_load_image"),
     artifact: parent.artifact ?? null,
     source_provider: parent.provider ?? null,
     source_analysis_profile_digest: parent.analysisProfile?.digest ?? null,
     source_parameters: jsonValueSchema.parse(parent.parameters ?? null),
-    limitations: boundedViewMessages(
-      [...parent.limitations, ...limitations],
-      parent.evidenceId,
-      "limitations",
-    ),
+    limitations: boundedViewLimitations(parent, limitations),
     unknowns: [
       "Counts and pages describe retained provider observations, not complete runtime mappings or relocation behavior.",
       "Null collection counts or rows mean not recorded or not applicable, not observed absence.",

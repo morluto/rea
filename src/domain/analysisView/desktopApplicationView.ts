@@ -1,3 +1,4 @@
+import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
 import {
   desktopApplicationSchema,
@@ -26,9 +27,8 @@ import {
   type AdmittedView,
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
-import { pickFields, selectViewRows } from "./selectViewRows.js";
+import { filterSet, pickFields, selectViewRows } from "./selectViewRows.js";
 import { ok } from "../result.js";
-import { evidenceFileTarget } from "../evidence.js";
 
 // Bound diagnostic context independently of the retained report size. Previews
 // are display values; stable file IDs select the original paths and all issues.
@@ -168,19 +168,19 @@ export const projectDesktopApplicationView = (
   const parsed = readDesktopApplication(parent);
   if (!parsed.ok) return parsed;
   const report = parsed.value;
-  const subject = evidenceFileTarget(parent);
-  if (
-    subject === undefined ||
-    subject.format !== "directory" ||
-    subject.sha256 !== report.root.snapshot_sha256
-  )
+  const target = parent.subject?.identity;
+  const unobserved =
+    target?.kind === "unknown" && target.reason === "not-observed";
+  const legacySnapshot =
+    (target?.kind === "directory" ||
+      (target?.kind === "file" && target.format === "directory")) &&
+    target.sha256 === report.root.snapshot_sha256;
+  if (!unobserved && !legacySnapshot)
     return invalidAnalysisViewSubject(
       "Parent must identify the same examined directory snapshot.",
     );
   const shared = {
-    parent_evidence_id: parent.evidenceId,
-    parent_operation: "inspect_desktop_application" as const,
-    parent_digest: parent.evidenceId.slice(3),
+    ...viewParentIdentity(parent, "inspect_desktop_application"),
     artifact: { path: report.root.path, sha256: report.root.snapshot_sha256 },
     limitations: [...new Set([...parent.limitations, ...report.limitations])],
     unknowns: [
@@ -277,9 +277,9 @@ export const projectDesktopApplicationView = (
   const rows: readonly DesktopViewRow[] = report[view.collection];
   let matches: ((row: DesktopViewRow) => boolean) | undefined;
   if (view.collection === "files" || view.collection === "omissions") {
-    const paths = view.paths === undefined ? undefined : new Set(view.paths);
+    const paths = filterSet(view.paths);
     const ids = view.collection === "files" ? view.file_ids : view.omission_ids;
-    const selected = ids === undefined ? undefined : new Set(ids);
+    const selected = filterSet(ids);
     const withIssues =
       view.collection === "files" ? view.has_issues : undefined;
     if (

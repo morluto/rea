@@ -1,6 +1,9 @@
 import { MavenGradleUnresolvedCollector } from "./MavenGradleUnresolvedCollector.js";
 import { Budget } from "../domain/budget.js";
-import { decodeStrictUtf8 } from "../domain/strictUtf8.js";
+import {
+  decodeXmlPlistText,
+  XmlPlistTextDecodeError,
+} from "../domain/propertyListXmlText.js";
 import { parseJsonWithDuplicatePolicy } from "../domain/jsonDuplicateMember.js";
 import { isRecord } from "../kernel/isRecord.js";
 import { malformedInput, unsupportedInput } from "../domain/parseFailure.js";
@@ -51,16 +54,21 @@ const soleNamed = (element: Element, local: string): Element | undefined => {
   return match;
 };
 
-const MAVEN_POM_NAMESPACE = "http://maven.apache.org/POM/4.0.0";
+/** Maven names each POM model namespace by this prefix and its model version. */
+const MAVEN_POM_NAMESPACE_PREFIX = "http://maven.apache.org/POM/";
+/** Model versions released Maven reads: 4.0.0, and 4.1.0 for Maven 4 builds. */
+const MAVEN_POM_MODEL_VERSIONS: readonly string[] = ["4.0.0", "4.1.0"];
+const MAVEN_4_MODEL_VERSION = "4.1.0";
 
 /**
- * A Maven POM root: `project` in the POM namespace, or a namespace-free
+ * A Maven POM root: `project` in a Maven POM namespace, or a namespace-free
  * `project` that declares `modelVersion` or `artifactId`. Ant and other
  * `project` vocabularies declare neither and are not POMs.
  */
 const isMavenProjectRoot = (root: Node | null): root is Element => {
   if (!isXmlElement(root) || root.localName !== "project") return false;
-  if (root.namespaceURI === MAVEN_POM_NAMESPACE) return true;
+  if (root.namespaceURI?.startsWith(MAVEN_POM_NAMESPACE_PREFIX) === true)
+    return true;
   return (
     (root.namespaceURI === null || root.namespaceURI === "") &&
     (xmlFirstChildNamed(root, "modelVersion", "") !== undefined ||
@@ -107,6 +115,31 @@ const mavenText = (element: Element): string | null => {
 const childText = (element: Element, local: string): string | null => {
   const child = soleNamed(element, local);
   return child === undefined ? null : mavenText(child);
+};
+
+/**
+ * The POM model version: `modelVersion` when declared, otherwise the version
+ * named by the project namespace, as Maven 4 derives it. A namespaced POM must
+ * name a supported model both ways; legacy namespace-free POMs keep any
+ * declared `modelVersion`.
+ */
+const mavenModelVersion = (root: Element): string | null => {
+  const namespace = root.namespaceURI ?? "";
+  if (!namespace.startsWith(MAVEN_POM_NAMESPACE_PREFIX))
+    return childText(root, "modelVersion");
+  const namespaceVersion = namespace.slice(MAVEN_POM_NAMESPACE_PREFIX.length);
+  if (!MAVEN_POM_MODEL_VERSIONS.includes(namespaceVersion))
+    throw unsupportedInput(
+      MAVEN_GRADLE_METADATA_FORMAT,
+      "Maven POM uses a model namespace this reader does not support; it reads the 4.0.0 and 4.1.0 POM models.",
+    );
+  const declared = childText(root, "modelVersion");
+  if (declared !== null && !MAVEN_POM_MODEL_VERSIONS.includes(declared))
+    throw unsupportedInput(
+      MAVEN_GRADLE_METADATA_FORMAT,
+      "Maven POM declares a modelVersion this reader does not support; it reads the 4.0.0 and 4.1.0 POM models.",
+    );
+  return declared ?? namespaceVersion;
 };
 
 /** Keep Gradle JSON spelling for Evidence and exact comparisons. */
@@ -200,12 +233,17 @@ const requestedFromGradle = (
   return version.requires ?? version.strictly ?? version.prefers;
 };
 
-/** The `<exclusion>` elements of one POM dependency row. */
-const mavenExclusionElements = (element: Element): Element[] => {
-  const container = soleNamed(element, "exclusions");
+/** Read immediate rows from a single POM list container in source order. */
+const mavenRows = (
+  parent: Element | undefined,
+  containerName: string,
+  rowName: string,
+): Element[] => {
+  if (parent === undefined) return [];
+  const container = soleNamed(parent, containerName);
   return container === undefined
     ? []
-    : xmlChildrenNamed(container, "exclusion", container.namespaceURI ?? "");
+    : xmlChildrenNamed(container, rowName, container.namespaceURI ?? "");
 };
 
 const parseMavenDependency = <
@@ -215,18 +253,24 @@ const parseMavenDependency = <
   origin: Origin,
   index: number,
   unresolved: MavenGradleUnresolvedCollector,
+  maven4Model: boolean,
 ): MavenGradleDependency<Origin> => {
   const group_id = childText(element, "groupId");
   const artifact_id = childText(element, "artifactId");
   const version = childText(element, "version");
   const type = childText(element, "type");
   const scope = childText(element, "scope");
+  // Maven 4 also imports a managed `bom` type, whatever its scope. Only a
+  // 4.1.0 model POM is certain to be built by Maven 4 rather than Maven 3.
   const bom_import =
-    origin === "dependencyManagement" && type === "pom" && scope === "import";
-  const exclusions = mavenExclusionElements(element).map((exclusion) => ({
-    group_id: childText(exclusion, "groupId"),
-    artifact_id: childText(exclusion, "artifactId"),
-  }));
+    origin === "dependencyManagement" &&
+    ((type === "pom" && scope === "import") || (maven4Model && type === "bom"));
+  const exclusions = mavenRows(element, "exclusions", "exclusion").map(
+    (exclusion) => ({
+      group_id: childText(exclusion, "groupId"),
+      artifact_id: childText(exclusion, "artifactId"),
+    }),
+  );
   const owner =
     origin === "dependencies" ? "dependency" : "dependency_management";
   unresolved.coordinates(
@@ -283,6 +327,7 @@ const parsePom = (
       parsed.error.maximum,
       parsed.error.required,
     );
+  if (!parsed.ok && parsed.error.kind === "limit") throw parsed.error;
   if (!parsed.ok)
     throw parsed.error.kind === "unsupported"
       ? unsupportedInput(
@@ -299,6 +344,7 @@ const parsePom = (
       MAVEN_GRADLE_METADATA_FORMAT,
       "Selected XML document is not a Maven project POM.",
     );
+  const maven4Model = mavenModelVersion(root) === MAVEN_4_MODEL_VERSION;
   const unresolved = new MavenGradleUnresolvedCollector(
     limits.unresolved_records,
   );
@@ -342,27 +388,12 @@ const parsePom = (
           // expanded names: different prefixes remain different keys.
           return { name: property.tagName, value, value_credentials_redacted };
         });
-  const dependencyManagementElement = soleNamed(root, "dependencyManagement");
-  const managedContainer = dependencyManagementElement
-    ? soleNamed(dependencyManagementElement, "dependencies")
-    : undefined;
-  const managedElements =
-    managedContainer === undefined
-      ? []
-      : xmlChildrenNamed(
-          managedContainer,
-          "dependency",
-          managedContainer.namespaceURI ?? "",
-        );
-  const dependenciesContainer = soleNamed(root, "dependencies");
-  const dependencyElements =
-    dependenciesContainer === undefined
-      ? []
-      : xmlChildrenNamed(
-          dependenciesContainer,
-          "dependency",
-          dependenciesContainer.namespaceURI ?? "",
-        );
+  const managedElements = mavenRows(
+    soleNamed(root, "dependencyManagement"),
+    "dependencies",
+    "dependency",
+  );
+  const dependencyElements = mavenRows(root, "dependencies", "dependency");
   admit(
     "dependency_rows",
     limits.dependency_rows,
@@ -372,19 +403,36 @@ const parsePom = (
     "exclusions",
     limits.exclusions,
     [...managedElements, ...dependencyElements].reduce(
-      (count, element) => count + mavenExclusionElements(element).length,
+      (count, element) =>
+        count + mavenRows(element, "exclusions", "exclusion").length,
       0,
     ),
   );
   const dependency_management = managedElements.map((element, index) =>
-    parseMavenDependency(element, "dependencyManagement", index, unresolved),
+    parseMavenDependency(
+      element,
+      "dependencyManagement",
+      index,
+      unresolved,
+      maven4Model,
+    ),
   );
   const dependencies = dependencyElements.map((element, index) =>
-    parseMavenDependency(element, "dependencies", index, unresolved),
+    parseMavenDependency(
+      element,
+      "dependencies",
+      index,
+      unresolved,
+      maven4Model,
+    ),
   );
   if (parent !== null)
     limitations.push(
       "Parent coordinates are recorded as spelled; the parent POM was not read and inheritance was not applied.",
+    );
+  if (maven4Model)
+    limitations.push(
+      "Maven 4 can infer omitted parent coordinates and, in model version 4.1.0, omitted dependency and managed dependency group IDs and versions from the local project tree; that inference was not applied.",
     );
   if (soleNamed(root, "repositories") !== undefined)
     limitations.push(
@@ -667,6 +715,30 @@ const parseGradle = (
   };
 };
 
+/**
+ * Read text by XML encoding rules, which also cover UTF-8 JSON. Maven reads a
+ * POM in its declared encoding, and ISO-8859-1 POMs are common.
+ */
+const decodeMetadataText = (bytes: Uint8Array): string => {
+  try {
+    return decodeXmlPlistText(bytes, ["iso-8859-1"]);
+  } catch (cause: unknown) {
+    if (!(cause instanceof XmlPlistTextDecodeError)) throw cause;
+    if (cause.reason === "unsupported-encoding")
+      throw unsupportedInput(MAVEN_GRADLE_METADATA_FORMAT, cause.message, {
+        cause,
+        undecodedContent: true,
+      });
+    throw malformedInput(
+      MAVEN_GRADLE_METADATA_FORMAT,
+      cause.reason === "encoding-mismatch"
+        ? "Selected file's XML encoding declaration disagrees with its bytes."
+        : "Selected file is not valid text in its detected encoding.",
+      { cause },
+    );
+  }
+};
+
 /** Decode one bounded Maven POM or Gradle module-metadata document without resolution. */
 export const parseMavenGradleMetadata = (
   bytes: Uint8Array,
@@ -683,15 +755,7 @@ export const parseMavenGradleMetadata = (
       MAVEN_GRADLE_METADATA_FORMAT,
       "Selected file is empty.",
     );
-  let source: string;
-  try {
-    source = decodeStrictUtf8(bytes, "strip-signature");
-  } catch {
-    throw malformedInput(
-      MAVEN_GRADLE_METADATA_FORMAT,
-      "Selected file is not valid UTF-8.",
-    );
-  }
+  const source = decodeMetadataText(bytes);
   const trimmed = source.trimStart();
   if (trimmed.startsWith("{") || trimmed.startsWith("["))
     return parseGradle(source, artifact, limits);
