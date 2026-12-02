@@ -351,6 +351,7 @@
 * **il2cpp:** share metadata view state counts ([#15650](https://github.com/morluto/rea/issues/15650)) ([be205c9](https://github.com/morluto/rea/commit/be205c981c0aa24f9f454992c6e283f5d21360b3))
 * **image4:** share fixed-limit failure projection ([#15484](https://github.com/morluto/rea/issues/15484)) ([16b91f3](https://github.com/morluto/rea/commit/16b91f3e67ac0a1b98e53dea20592d926f40cfb5))
 * **inventory:** forward reader-owned snapshot facts ([#15846](https://github.com/morluto/rea/issues/15846)) ([d70e3c0](https://github.com/morluto/rea/commit/d70e3c0afe11a9d3f6428d217d5429bded978c5e))
+* **inventory:** reuse parsed inspection sources ([#15984](https://github.com/morluto/rea/issues/15984)) ([19b9c89](https://github.com/morluto/rea/commit/19b9c89e88577dbaa858ee4ae630a9a8a2a20dde))
 * **inventory:** share page result projection ([#15909](https://github.com/morluto/rea/issues/15909)) ([e31cdb4](https://github.com/morluto/rea/commit/e31cdb45c9dc47c90b1f32e363bf124c7a3129b2))
 * **investigation:** finish linked Evidence through one path ([#15860](https://github.com/morluto/rea/issues/15860)) ([761b7a4](https://github.com/morluto/rea/commit/761b7a439a6e084744f4b23e9518d296103f3338))
 * **iso9660:** reuse unpaired surrogate matcher ([#15902](https://github.com/morluto/rea/issues/15902)) ([8333d1c](https://github.com/morluto/rea/commit/8333d1c655a07176f9c1f03826409eb576381abc))
