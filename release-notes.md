@@ -270,6 +270,7 @@
 * **beam:** share optional row table framing ([#15781](https://github.com/morluto/rea/issues/15781)) ([f3dcbc0](https://github.com/morluto/rea/commit/f3dcbc06759fcf49c32b99f8ce9570dca264717f))
 * **binary:** reuse bflt and mega drive integer reads ([#15656](https://github.com/morluto/rea/issues/15656)) ([56aa273](https://github.com/morluto/rea/commit/56aa273ee4ed8337e1506bd68220eb6f0a3acdf3))
 * **binary:** share guid text formatting ([#15670](https://github.com/morluto/rea/issues/15670)) ([83785b0](https://github.com/morluto/rea/commit/83785b0b97cbb90f7d72f50455d86e766bc235b0))
+* **binary:** share raw load address projection ([#15901](https://github.com/morluto/rea/issues/15901)) ([c6aa2a0](https://github.com/morluto/rea/commit/c6aa2a0f858553f4442864180161cac72d8e4999))
 * **bink:** share table layout results ([#15736](https://github.com/morluto/rea/issues/15736)) ([67a4531](https://github.com/morluto/rea/commit/67a4531be25d7bf393178c08007e3857eb47c1ad))
 * **browser:** share captured-script resource ownership ([#15537](https://github.com/morluto/rea/issues/15537)) ([866dac2](https://github.com/morluto/rea/commit/866dac2e9bf6ecf644641a71caa303c640a41dae))
 * **browser:** share scenario artifact difference formatting ([#15710](https://github.com/morluto/rea/issues/15710)) ([8441418](https://github.com/morluto/rea/commit/84414182c9ed6b0154cc903219388b1cee63b132))
