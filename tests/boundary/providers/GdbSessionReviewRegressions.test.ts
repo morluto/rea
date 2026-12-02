@@ -202,7 +202,7 @@ process.stdin.on("data", (chunk) => {
       stopProcess: async (session) => {
         detachChecked = true;
         await session.detachInferior?.();
-        return { status: "stopped" };
+        return { status: "stopped", inferior: { state: "none_observed" } };
       },
     });
     managers.push(manager);
@@ -893,7 +893,9 @@ setTimeout(() => process.exit(0), 500);
     const closed = await manager.close(started.value.session_id);
 
     expect(closed.ok).toBe(false);
-    await expect(readFile(detachPath, "utf8")).rejects.toThrow();
+    await expect(readFile(detachPath, "utf8")).rejects.toMatchObject({
+      code: "ENOENT",
+    });
   },
 );
 
@@ -1016,7 +1018,9 @@ setInterval(() => {}, 1000);
         expect(closed.error.cleanupIncomplete).toBe(true);
       }
       expect(manager.status(sessionId)?.state).toBe("closed");
-      await expect(manager.closeAll()).rejects.toThrow();
+      await expect(manager.closeAll()).rejects.toMatchObject({
+        errors: [expect.objectContaining({ code: "stop-failed" })],
+      });
       expect(manager.status(sessionId)?.state).toBe("closed");
     } finally {
       if (ownedLaunch !== undefined) {

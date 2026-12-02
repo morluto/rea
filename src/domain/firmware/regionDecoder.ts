@@ -16,11 +16,14 @@ export interface RegionDecodeFailure {
     readonly requiredBytes: number;
   };
   readonly boundary?: ArtifactLimitBoundary;
-  /** Exact per-call admission and measured requirement at the decoder boundary. */
+  /**
+   * Exact per-call admission at the decoder boundary, and its requirement
+   * when the input declares it.
+   */
   readonly readerLimit?: {
     readonly parameter: ArtifactReaderLimitParameter;
     readonly effective: number;
-    readonly required: number;
+    readonly required?: number;
     readonly unit: "bytes" | "count";
   };
   /**

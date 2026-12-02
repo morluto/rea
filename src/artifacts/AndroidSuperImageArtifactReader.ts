@@ -23,7 +23,7 @@ import {
   type ArtifactReader,
   type ArtifactTraversalOptions,
 } from "../resources/index.js";
-import { readArtifactFileBytes } from "./ArtifactFileRange.js";
+import { createExactArtifactRead } from "./ArtifactFileRange.js";
 import { ArtifactPreparation } from "./ArtifactPreparation.js";
 import { ArtifactTraversalLimitFailure } from "./ArtifactTraversalObservation.js";
 
@@ -132,17 +132,10 @@ export class AndroidSuperImageArtifactReader implements ArtifactReader {
 
   async #prepare(signal?: AbortSignal): Promise<void> {
     const { handle, initial } = await this.#source.read(signal);
+    const fileSize = initial.size;
     const inventory = await readAndroidSuperImage(
-      initial.size,
-      (offset, length) =>
-        readArtifactFileBytes(
-          this.format,
-          handle,
-          offset,
-          length,
-          initial.size,
-          signal,
-        ),
+      fileSize,
+      createExactArtifactRead(this.format, handle, fileSize, signal),
       this.limits,
     );
     await this.#source.read(signal);

@@ -204,6 +204,13 @@ it("selects tests under shared-boundary directories and declared fixture owners,
     mode: "full",
     reason: "Shared boundary: src/process/OwnedCommand.ts",
   });
+  // Boundary tests pin refusal codes without importing their classifier.
+  expect(
+    plan(["src/domain/analysisErrorClassification.ts"], sources),
+  ).toMatchObject({
+    mode: "full",
+    reason: "Error classification: src/domain/analysisErrorClassification.ts",
+  });
   expect(
     selectedFiles(
       plan(["tests/fixtures/cli-parity/error-unknown-command.txt"], sources),

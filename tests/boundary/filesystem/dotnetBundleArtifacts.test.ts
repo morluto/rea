@@ -711,7 +711,7 @@ it.each([
         resourceScope: new ArtifactResourceScope(),
       }),
     ).rejects.toMatchObject({ reason });
-    await expect(access(outputRoot)).rejects.toThrow();
+    await expect(access(outputRoot)).rejects.toMatchObject({ code: "ENOENT" });
   },
 );
 
@@ -808,7 +808,7 @@ it("rejects a replaced host even when its inventoried members are unchanged", as
       snapshot,
     ),
   ).rejects.toMatchObject({ reason: "integrity" });
-  await expect(access(outputRoot)).rejects.toThrow();
+  await expect(access(outputRoot)).rejects.toMatchObject({ code: "ENOENT" });
 });
 
 it("detects a renamed host, cancels an active compressed stream, and closes its descriptor", async () => {
@@ -1160,7 +1160,7 @@ it.each(["pe", "elf"] as const)(
         resourceScope: new ArtifactResourceScope(),
       }),
     ).rejects.toMatchObject({ _tag: "AnalysisTargetFailureError" });
-    await expect(access(outputRoot)).rejects.toThrow();
+    await expect(access(outputRoot)).rejects.toMatchObject({ code: "ENOENT" });
   },
 );
 

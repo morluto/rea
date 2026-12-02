@@ -819,7 +819,17 @@ describe("call path evidence admission", () => {
     });
     expect(() =>
       run([observe("0x1000", [])], { start: { address: "1000" } }),
-    ).toThrow();
+    ).toThrow(
+      expect.objectContaining({
+        _tag: "AnalysisInputError",
+        issues: [
+          expect.objectContaining({
+            path: ["start", "address"],
+            reason: "invalid_format",
+          }),
+        ],
+      }),
+    );
     const one = observe("0x1000", []);
     expect(() => run([one, one])).toThrow(AnalysisInputError);
     expect(() => run([one, observe("0x2000", [], "other")])).toThrow(
@@ -844,7 +854,17 @@ describe("call path evidence admission", () => {
       run([observe("0x1000", [])], {
         goal: { address: "overlay%ZZ:0x4000" },
       }),
-    ).toThrow();
+    ).toThrow(
+      expect.objectContaining({
+        _tag: "AnalysisInputError",
+        issues: [
+          expect.objectContaining({
+            path: ["goal", "address"],
+            reason: "invalid_format",
+          }),
+        ],
+      }),
+    );
   });
 
   it("refuses functions from the same bytes opened at different entry points", () => {
@@ -1034,7 +1054,17 @@ describe("call path enumeration capacity", () => {
         goal: { address: goal },
         max_paths: Number.MAX_SAFE_INTEGER + 1,
       }),
-    ).toThrow();
+    ).toThrow(
+      expect.objectContaining({
+        _tag: "AnalysisInputError",
+        issues: expect.arrayContaining([
+          expect.objectContaining({
+            path: ["max_paths"],
+            reason: "out_of_range",
+          }),
+        ]),
+      }),
+    );
     expect(() =>
       buildCallPath({
         functions,
@@ -1042,7 +1072,17 @@ describe("call path enumeration capacity", () => {
         goal: { address: goal },
         max_paths: 0,
       }),
-    ).toThrow();
+    ).toThrow(
+      expect.objectContaining({
+        _tag: "AnalysisInputError",
+        issues: [
+          expect.objectContaining({
+            path: ["max_paths"],
+            reason: "out_of_range",
+          }),
+        ],
+      }),
+    );
   });
 
   it("reports no paths and no truncation when no shortest path exists", () => {

@@ -4,6 +4,8 @@
  * UTC in 15-minute units. Unrecorded or out-of-range dates are `null`.
  */
 
+import { isGregorianCalendarDay } from "../gregorianCalendar.js";
+
 interface Clock {
   readonly year: number;
   readonly month: number;
@@ -21,14 +23,6 @@ const utcOffset = (quarterHours: number): string | null => {
   return `${quarterHours < 0 ? "-" : "+"}${pad(Math.floor(minutes / 60))}:${pad(minutes % 60)}`;
 };
 
-const MONTH_DAYS = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31] as const;
-
-const leapYear = (year: number): boolean =>
-  year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
-
-const daysInMonth = (year: number, month: number): number =>
-  month === 2 && leapYear(year) ? 29 : MONTH_DAYS[month - 1]!;
-
 const validClock = ({
   year,
   month,
@@ -37,10 +31,7 @@ const validClock = ({
   minute,
   second,
 }: Clock): boolean =>
-  month >= 1 &&
-  month <= 12 &&
-  day >= 1 &&
-  day <= daysInMonth(year, month) &&
+  isGregorianCalendarDay(year, month, day) &&
   hour <= 23 &&
   minute <= 59 &&
   second <= 59;

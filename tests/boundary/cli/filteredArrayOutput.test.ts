@@ -1,5 +1,6 @@
 import { registerCliCommand } from "../../../src/cli/commandRegistry.js";
 import { createCommandCli } from "../../support/cli/commandCli.js";
+import { captureOutput } from "../../support/cli/capturedOutput.js";
 import { Writable } from "node:stream";
 
 import { estimateTokenCount } from "tokenx";
@@ -36,15 +37,10 @@ const runFilteredCli = async (
     ...(filter === undefined ? [] : ["--filter-output", filter]),
     ...(fields === undefined ? [] : ["--columns", fields.join(",")]),
   ];
-  const chunks: Buffer[] = [];
+  const { destination, text: capturedText } = captureOutput();
   const output = createCliResultOutput(
     parseCliOutputArguments(args),
-    new Writable({
-      write(chunk: Buffer, _encoding, callback) {
-        chunks.push(chunk);
-        callback();
-      },
-    }),
+    destination,
   );
   if (output === undefined) throw new Error("Missing CLI output owner");
   const cli = createCommandCli(output);
@@ -61,8 +57,57 @@ const runFilteredCli = async (
   expect(fallback).toBe("");
   expect(output.handled).toBe(true);
   expect(output.failed).toBe(false);
-  return Buffer.concat(chunks).toString("utf8");
+  return capturedText();
 };
+
+it.each([
+  ["rows[0].name", ["first"]],
+  ["rows[1].name", ["second"]],
+  ["rows[-1].name", ["third"]],
+  ["rows[1,].name", ["second", "third"]],
+  ["rows[-1,].name", ["third"]],
+  ["rows[,2].name", ["first", "second"]],
+  ["rows[].name", ["first", "second", "third"]],
+  ["rows[-4].name", []],
+  ["rows[3].name", []],
+] as const)("selects the requested rows for %s", async (filter, names) => {
+  const value = freezeRecursively({
+    rows: [{ name: "first" }, { name: "second" }, { name: "third" }],
+  });
+  const output = await runFilteredCli(value, "json", filter);
+  expect(JSON.parse(output)).toEqual({ rows: names.map((name) => ({ name })) });
+});
+
+it("keeps index and open-ended selections consistent in JSON Lines", async () => {
+  const value = freezeRecursively({
+    rows: [{ name: "first" }, { name: "second" }, { name: "third" }],
+  });
+  const output = await runFilteredCli(
+    value,
+    "jsonl",
+    "rows[0].name,rows[-1,].name",
+  );
+  const records = output
+    .trimEnd()
+    .split("\n")
+    .map((line) => JSON.parse(line));
+  expect(records.slice(0, -1)).toEqual([{ name: "first" }, { name: "third" }]);
+  expect(records.at(-1)).toMatchObject({
+    $rea: "jsonl/v1",
+    type: "metadata",
+    records: { emitted: 2, source: 3 },
+  });
+});
+
+it("selects indices directly from a root array in source order", async () => {
+  const value = freezeRecursively([
+    { name: "first" },
+    { name: "second" },
+    { name: "third" },
+  ]);
+  const output = await runFilteredCli(value, "json", "[-1].name,[0].name");
+  expect(JSON.parse(output)).toEqual([{ name: "first" }, { name: "third" }]);
+});
 
 it.each(["yaml", "toon", "md"] as const)(
   "emits a selected null as %s",
@@ -275,15 +320,10 @@ it.each(
       "selected",
       ...(full ? ["--full-output"] : []),
     ];
-    const chunks: Buffer[] = [];
+    const { destination, text: capturedText } = captureOutput();
     const output = createCliResultOutput(
       parseCliOutputArguments(args),
-      new Writable({
-        write(chunk: Buffer, _encoding, callback) {
-          chunks.push(chunk);
-          callback();
-        },
-      }),
+      destination,
     );
     if (output === undefined) throw new Error("Missing CLI output owner");
     const cli = createCommandCli(output);
@@ -298,7 +338,7 @@ it.each(
         status = code;
       },
     });
-    const text = Buffer.concat(chunks).toString("utf8");
+    const text = capturedText();
     if (full && format === "jsonl") {
       const records = text
         .trimEnd()
@@ -339,15 +379,10 @@ it.each(["json", "jsonl"] as const)(
       "selected",
       "--token-count",
     ];
-    const chunks: Buffer[] = [];
+    const { destination, text: capturedText } = captureOutput();
     const output = createCliResultOutput(
       parseCliOutputArguments(args),
-      new Writable({
-        write(chunk: Buffer, _encoding, callback) {
-          chunks.push(chunk);
-          callback();
-        },
-      }),
+      destination,
     );
     if (output === undefined) throw new Error("Missing CLI output owner");
     const cli = createCommandCli(output);
@@ -361,7 +396,7 @@ it.each(["json", "jsonl"] as const)(
         if (!output.handled) fallback += text;
       },
     });
-    expect(Buffer.concat(chunks).toString()).toBe(
+    expect(capturedText()).toBe(
       `${estimateTokenCount(format === "json" ? renderCliDocument([1, null, null], "json", false) : formatCliOutput([1, null, null], format) + "\n")}\n`,
     );
     expect(fallback).toBe("");
@@ -373,21 +408,16 @@ it.each(["selected", "toString", "constructor"])(
   async (filter) => {
     const value = [[{ selected: false }, {}], [{ selected: 0 }], []];
     const before = structuredClone(value);
-    const chunks: Buffer[] = [];
+    const { destination, text: capturedText } = captureOutput();
     const output = createCliResultOutput(
       parseCliOutputArguments(["--json", "--filter-output", filter]),
-      new Writable({
-        write(chunk: Buffer, _encoding, callback) {
-          chunks.push(chunk);
-          callback();
-        },
-      }),
+      destination,
     );
     await output?.write(value, {
       command: "rows",
       duration: "0ms",
     });
-    expect(JSON.parse(Buffer.concat(chunks).toString())).toEqual(
+    expect(JSON.parse(capturedText())).toEqual(
       filter === "selected"
         ? [[false, null], [0], []]
         : [[null, null], [null], []],
@@ -681,22 +711,17 @@ it.each(["json", "jsonl", "yaml", "toon", "md"] as const)(
       "--filter-output",
       "rows[0,1],rows.length",
     ];
-    const chunks: Buffer[] = [];
+    const { destination, text: capturedText } = captureOutput();
     const output = createCliResultOutput(
       parseCliOutputArguments(args),
-      new Writable({
-        write(chunk: Buffer, _encoding, callback) {
-          chunks.push(chunk);
-          callback();
-        },
-      }),
+      destination,
     );
     await output?.write({ rows: [1, 2] }, { command: "rows", duration: "0ms" });
     expect(output?.error).toMatchObject({
       code: "invalid_request",
       message: expect.stringContaining("non-index property"),
     });
-    expect(Buffer.concat(chunks).toString()).toContain("invalid_request");
+    expect(capturedText()).toContain("invalid_request");
   },
 );
 

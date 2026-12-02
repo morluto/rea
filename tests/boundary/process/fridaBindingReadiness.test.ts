@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import { UpdateCommandRunner } from "../../../src/application/UpdateCommandRunner.js";
 import { fridaBindingReadiness } from "../../../src/frida/FridaBindingReadiness.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { processHasStopped } from "../../support/process/observePosixProcess.js";
 
 const readinessFixture = async (source?: string) => {
   const root = await createTestTempDirectory("rea-frida-readiness-");
@@ -224,7 +225,7 @@ describe("Frida resolution and repair ownership", () => {
 const assertStopped = async (pidPath: string) => {
   const pid = Number(await readFile(pidPath, "utf8"));
   expect(Number.isSafeInteger(pid) && pid > 0).toBe(true);
-  expect(() => process.kill(pid, 0)).toThrow();
+  expect(await processHasStopped(pid)).toBe(true);
 };
 
 describe("Frida probe process failure diagnostics", () => {
