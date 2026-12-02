@@ -7,6 +7,7 @@
 
 ### ⚠ BREAKING CHANGES
 
+* **pe:** inspect_pe_imports and inspect_pe_resources output is now complete Evidence or, when detail is omitted and the Evidence exceeds the agent result budget, the inspect_analysis_view summary with delivery facts. Callers that need the complete record inline pass detail "complete" (CLI --detail complete); otherwise follow delivery.next.
 * **native:** read_bytes refuses length above 1048576 with invalid_request on length. Read longer ranges as consecutive calls that start at the previous address plus returned_bytes.
 * **evtx:** inspect_evtx_archive results now require page. Evidence saved before this change has no page, and inspect_analysis_view refuses to summarise it. Re-run inspect_evtx_archive on the log to produce current Evidence.
 * **errors:** error codes change for three refusals. A non-LabVIEW file given to inspect_labview_artifact is unsupported_target (was invalid_request). A missing or non-regular selected file for inspect_gpu_code_objects, inspect_model_artifact or Apktool operations is invalid_request (was target_unavailable). A missing retained Evidence reference (details.reason "missing") is invalid_request with category invalid_input (was evidence_integrity_mismatch / integrity_mismatch). Callers that branch on these codes should match the new values; details.reason, retry_class and the remediation are unchanged in meaning.
@@ -154,6 +155,7 @@
 * **paths:** keep console device extensions nonportable ([8f3878c](https://github.com/morluto/rea/commit/8f3878cc11413a9091a02e05b1116c0970969908))
 * **paths:** reject dotted console device names for portability ([#15220](https://github.com/morluto/rea/issues/15220)) ([8f3878c](https://github.com/morluto/rea/commit/8f3878cc11413a9091a02e05b1116c0970969908))
 * **paths:** reject Windows console device names ([#14972](https://github.com/morluto/rea/issues/14972)) ([4ca43e2](https://github.com/morluto/rea/commit/4ca43e2cb20f0edd86cdbf315a9c99c7b9b87468))
+* **pe:** deliver inspect_pe_imports and inspect_pe_resources within the agent result budget ([#15687](https://github.com/morluto/rea/issues/15687)) ([925dce1](https://github.com/morluto/rea/commit/925dce1ded628af7770fd5e9e72a747e09c92857))
 * **process:** accept legal characters in Windows batch paths ([#15128](https://github.com/morluto/rea/issues/15128)) ([9d5c5f6](https://github.com/morluto/rea/commit/9d5c5f687d66e6da45e9bea552b64bc48c8ec629))
 * **process:** compare Windows server paths by native realpath ([#15044](https://github.com/morluto/rea/issues/15044)) ([60de294](https://github.com/morluto/rea/commit/60de294646b7a2fa2d651a78e092ffbdb82f7175))
 * **process:** report denied inspection as typed cleanup failures ([#9261](https://github.com/morluto/rea/issues/9261)) ([f5055cd](https://github.com/morluto/rea/commit/f5055cd2ed46a6d3bab28e8f90d82fd9381a5dbe))
@@ -245,6 +247,7 @@
 * **desktop:** share xml member attribute lookup ([#15657](https://github.com/morluto/rea/issues/15657)) ([5bfd26f](https://github.com/morluto/rea/commit/5bfd26f719155b085da9982d5b3104ca3f0d3d94))
 * **desktop:** share XML member position analysis ([#15572](https://github.com/morluto/rea/issues/15572)) ([07a7135](https://github.com/morluto/rea/commit/07a7135762c789932ab24d591e090b4e534594a1))
 * **domain:** reuse graph projection and validation helpers ([#15173](https://github.com/morluto/rea/issues/15173)) ([5a213e4](https://github.com/morluto/rea/commit/5a213e43cac104918ce22f322121d6af4de77627))
+* **dotnet:** share assembly reference row identity ([#15702](https://github.com/morluto/rea/issues/15702)) ([7851c78](https://github.com/morluto/rea/commit/7851c78de1d0dd1beb5f0bc2768e7d6383c91034))
 * **dotnet:** share managed signature decode issue classification ([#15689](https://github.com/morluto/rea/issues/15689)) ([c7cb5b1](https://github.com/morluto/rea/commit/c7cb5b15058f903081aeff5338fc6765efbdde3b))
 * **dwarf:** reuse file inspection evidence ([#15585](https://github.com/morluto/rea/issues/15585)) ([1497102](https://github.com/morluto/rea/commit/14971020db80a68cb21f7ee4a11a8768d4e8c776))
 * **elf:** reuse debug section location outcomes ([#15655](https://github.com/morluto/rea/issues/15655)) ([86239c7](https://github.com/morluto/rea/commit/86239c716b2b17d1163c53bc8687c6b6112c6954))
