@@ -367,7 +367,12 @@ const NON_ZIP_FORMATS = {
     requiresDarwin: true,
     absentInventory: "platform",
     createReader: (path, options) =>
-      new NativeDmgArtifactReader(path, options.environment),
+      new NativeDmgArtifactReader(
+        path,
+        options.environment,
+        undefined,
+        options.unreadableDirectories,
+      ),
   }),
   pkg: container("pkg", {
     roleContainer: true,

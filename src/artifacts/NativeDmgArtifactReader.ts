@@ -234,6 +234,7 @@ export class NativeDmgArtifactReader implements ArtifactReader {
     private readonly path: string,
     environment: Readonly<NodeJS.ProcessEnv>,
     host?: NativeDmgHost,
+    private readonly unreadableDirectories: "fail" | "omit" = "fail",
   ) {
     // The system host mounts through this host's hdiutil.
     if (HOST_PLATFORM.platform !== "darwin" && host === undefined)
@@ -580,7 +581,10 @@ export class NativeDmgArtifactReader implements ArtifactReader {
             ? `DMG attachment ownership is uncertain: ${this.#ownershipUncertainty ?? "no unique mount under the owned root"}`
             : "hdiutil did not mount a new image beneath the owned root",
         );
-      this.#directory = new DirectoryArtifactReader(mountRoot);
+      this.#directory = new DirectoryArtifactReader(
+        mountRoot,
+        this.unreadableDirectories,
+      );
     } catch (cause: unknown) {
       if (cause instanceof NativeDmgCommandFailure)
         this.#provenance.push(

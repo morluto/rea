@@ -1,4 +1,4 @@
-import { mkdir, realpath, writeFile } from "node:fs/promises";
+import { chmod, mkdir, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { describe, expect } from "vitest";
@@ -107,6 +107,84 @@ describe.skipIf(process.platform !== "darwin")(
         const attached = await hdiutil("info");
         expect(attached.stdout).not.toContain(raw);
         expect(attached.stdout).not.toContain(compressed);
+      },
+    );
+
+    cliTest.skipIf(process.getuid?.() === 0)(
+      "inventories a DMG whose volume has an unreadable folder",
+      async ({ cli }) => {
+        const root = await realpath(
+          await createTestTempDirectory("rea-dmg-cli-unreadable-"),
+        );
+        const source = join(root, "source");
+        await mkdir(join(source, "locked"), { recursive: true });
+        await writeFile(join(source, "hello.txt"), "readable\n");
+        const writable = join(root, "writable.dmg");
+        const image = join(root, "image.dmg");
+        const mountPoint = join(root, "mount");
+        await hdiutil(
+          "create",
+          "-quiet",
+          "-volname",
+          "Fixture",
+          "-srcfolder",
+          source,
+          "-format",
+          "UDRW",
+          "-fs",
+          "HFS+",
+          writable,
+        );
+        // Like a Finder .Trashes folder: writable and searchable, not listable.
+        await hdiutil(
+          "attach",
+          "-quiet",
+          "-nobrowse",
+          "-mountpoint",
+          mountPoint,
+          writable,
+        );
+        try {
+          await chmod(join(mountPoint, "locked"), 0o1333);
+        } finally {
+          await hdiutil("detach", "-quiet", mountPoint);
+        }
+        await hdiutil(
+          "convert",
+          "-quiet",
+          writable,
+          "-format",
+          "UDZO",
+          "-o",
+          image,
+        );
+
+        const result = await cli.run({
+          arguments: ["inspect-artifact", image, "--json", "--full-output"],
+          environment: { REA_LOG_LEVEL: "silent" },
+        });
+        expect(result.exitCode, result.stdout + result.stderr).toBe(0);
+        const inventory = artifactInspectionResultSchema.parse(
+          parseEvidence(envelope.parse(result.json).data).normalized_result,
+        ).substeps[0]?.evidence.normalized_result;
+        if (inventory === undefined)
+          throw new Error("Expected inventory Evidence");
+        expect(inventory.coverage).toEqual({
+          scope: "container-entries",
+          status: "unknown",
+        });
+        expect(
+          inventory.occurrences.map(({ logical_path }) => logical_path),
+        ).toEqual(
+          expect.arrayContaining([
+            "image.dmg/Fixture/hello.txt",
+            "image.dmg/Fixture/locked",
+          ]),
+        );
+        expect(inventory.limitations).toContain(
+          'Artifact traversal omitted directory-descendants at "image.dmg/Fixture/locked".',
+        );
+        expect((await hdiutil("info")).stdout).not.toContain(image);
       },
     );
 
