@@ -232,6 +232,7 @@
 ### Code Refactoring
 
 * **api-contract:** share parser heap admission ([#15725](https://github.com/morluto/rea/issues/15725)) ([cacaefe](https://github.com/morluto/rea/commit/cacaefe8f827b6bc01ea511df04380a2bd410805))
+* **apple-ips:** share lossless JSON container parsing ([#15730](https://github.com/morluto/rea/issues/15730)) ([3454894](https://github.com/morluto/rea/commit/34548945c5d20bf24a55c1bd058f1d55b2fd7291))
 * **artifacts:** reuse signature word readers ([#15603](https://github.com/morluto/rea/issues/15603)) ([c04b064](https://github.com/morluto/rea/commit/c04b0649451b460256abe856ea5d745a29d0457c))
 * **artifacts:** share Android parser limit projection ([#15469](https://github.com/morluto/rea/issues/15469)) ([6625dc1](https://github.com/morluto/rea/commit/6625dc153b3746a4a3e1f439dad3917f5b684e7a))
 * **artifacts:** share audit log reader lifecycle ([#15148](https://github.com/morluto/rea/issues/15148)) ([09a6374](https://github.com/morluto/rea/commit/09a6374afefa7cde2cbb8609a89661de4114977e))
