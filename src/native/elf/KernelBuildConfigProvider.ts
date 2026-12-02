@@ -143,19 +143,16 @@ const kernelBuildConfigFailure = (
             failure.boundary ?? "memory",
             failure.message,
             reportedBudgetContext(input),
-            {
-              cause: failure,
-              ...(failure.boundary !== "capacity" &&
-              failure.boundary !== "file-size"
-                ? {}
-                : {
-                    retryable: false as const,
-                    limit: kernelBuildConfigBudgetLimit(
-                      "max_file_bytes",
-                      input.max_file_bytes,
-                    ),
-                  }),
-            },
+            failure.boundary !== "capacity" && failure.boundary !== "file-size"
+              ? { cause: failure }
+              : {
+                  cause: failure,
+                  retryable: false,
+                  limit: kernelBuildConfigBudgetLimit(
+                    "max_file_bytes",
+                    input.max_file_bytes,
+                  ),
+                },
           );
         }
         return undefined;

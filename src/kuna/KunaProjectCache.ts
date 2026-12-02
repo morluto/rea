@@ -1020,16 +1020,6 @@ export class KunaProjectCache {
           `This export occupies ${String(total)} bytes, more than the whole Kuna cache may hold.`,
           { cache_max_bytes: this.#maxBytes, export_bytes: total },
           {
-            limit: {
-              control_kind: "environment",
-              environment: "REA_KUNA_CACHE_MAX_BYTES",
-              effective_value: this.#maxBytes,
-              unit: "bytes",
-              minimum: MINIMUM_KUNA_CACHE_MAX_BYTES,
-              maximum: MAXIMUM_KUNA_CACHE_MAX_BYTES,
-              default_value: DEFAULT_KUNA_CACHE_MAX_BYTES,
-              applies_at: "next_startup",
-            },
             remediationAction:
               "Raise REA_KUNA_CACHE_MAX_BYTES above the export size, or analyze this target with another provider.",
           },

@@ -139,10 +139,6 @@ const tooLarge = (maxBytes: number, parentEvidenceId: string) =>
           default_value: DEFAULT_PAGE_BYTES,
           applies_at: "next_call",
         },
-        remediationAction:
-          maxBytes < MAX_SOURCE_MAP_ENCODED_BYTES
-            ? `Select a smaller source-location limit or increase view.max_bytes (maximum ${String(MAX_SOURCE_MAP_ENCODED_BYTES)}) and retry this retained parent. A single metadata row may require a larger allowance; complete Evidence remains available for export.`
-            : "view.max_bytes is already at its supported maximum. Select a smaller source-location limit or export complete parent Evidence; a single metadata row that cannot fit requires export.",
       },
     ),
   );

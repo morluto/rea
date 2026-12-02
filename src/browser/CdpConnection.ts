@@ -231,8 +231,9 @@ class CdpTransportCore {
         reject(
           new BrowserObservationError(operation, "timeout", {
             detail: recovery.userMessage,
-            remediationAction: recovery.remediationAction,
-            limit: recovery.limit,
+            ...(recovery.limit !== undefined
+              ? { limit: recovery.limit }
+              : { remediationAction: recovery.remediationAction }),
           }),
         );
       };
@@ -770,8 +771,9 @@ const waitForOpen = async (
       reject(
         new BrowserObservationError(operation, "timeout", {
           detail: recovery.userMessage,
-          remediationAction: recovery.remediationAction,
-          limit: recovery.limit,
+          ...(recovery.limit !== undefined
+            ? { limit: recovery.limit }
+            : { remediationAction: recovery.remediationAction }),
         }),
       );
     }, boundedTimeoutMs);

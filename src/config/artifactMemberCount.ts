@@ -92,7 +92,6 @@ export const zipMemberCountRefusal = (
     { member_count: resolved.value },
     {
       ...(cause === undefined ? {} : { cause }),
-      remediationAction: memberCountRecovery,
       limit: analysisSettingLimit(
         ARTIFACT_MEMBER_COUNT_SETTING,
         resolved.value,

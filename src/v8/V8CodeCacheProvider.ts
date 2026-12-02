@@ -143,10 +143,6 @@ const v8CodeCacheFailure = (
               "max_strings",
               failure.failure.limit.maximum,
             ),
-            remediationAction: observationBudgetRemediation(
-              failure.failure.limit.maximum,
-              input,
-            ),
           });
         if (
           origin === "owned-or-classified" &&
@@ -158,18 +154,16 @@ const v8CodeCacheFailure = (
             failure.boundary ?? "memory",
             failure.message,
             reportedLimits,
-            {
-              cause: failure,
-              ...(failure.boundary === "file-size"
-                ? {
-                    retryable: false,
-                    limit: fileSizeBudgetLimit(
-                      input.max_file_bytes,
-                      failure.observedBytes,
-                    ),
-                  }
-                : {}),
-            },
+            failure.boundary === "file-size"
+              ? {
+                  cause: failure,
+                  retryable: false,
+                  limit: fileSizeBudgetLimit(
+                    input.max_file_bytes,
+                    failure.observedBytes,
+                  ),
+                }
+              : { cause: failure },
           );
         return undefined;
       },

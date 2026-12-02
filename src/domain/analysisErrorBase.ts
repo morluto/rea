@@ -184,6 +184,22 @@ export interface AnalysisErrorOptions extends ErrorOptions {
 }
 
 /**
+ * Enforce mutual exclusion between a typed `limit` (whose recovery is derived
+ * by presentation) and a free-text `remediationAction` on error options.
+ */
+export type ExclusiveLimitOrRemediation<
+  Options extends AnalysisErrorOptions = AnalysisErrorOptions,
+> =
+  | (Omit<Options, "limit"> & {
+      readonly limit?: undefined;
+      readonly remediationAction?: string;
+    })
+  | (Options & {
+      readonly limit: AnalysisLimit;
+      readonly remediationAction?: never;
+    });
+
+/**
  * A completed observation for one argument of a composite request, kept
  * beside the failing operation's own partial observation.
  */

@@ -1045,7 +1045,6 @@ export class JavaScriptAnalysisWorker {
           this.limits.heapMb,
           this.limits.heapSource,
         ),
-        remediationAction: javaScriptWorkerHeapRemediation(this.limits.heapMb),
       },
     );
   }
@@ -1303,8 +1302,7 @@ export class JavaScriptAnalysisWorker {
                   this.limits.heapSource,
                 ),
               }
-            : {}),
-          remediationAction: recovery.remediationAction,
+            : { remediationAction: recovery.remediationAction }),
         },
       );
     }

@@ -45,10 +45,6 @@ export class NativeMatchingAdmission {
       { maximum_bytes: this.#maximum },
       {
         retryable: false,
-        remediationAction: nativeMatchingAllowanceRecovery({
-          maximumBytes: this.#maximum,
-          source: this.#source,
-        }),
         limit: analysisSettingLimit(
           "native.matching_representation_bytes",
           this.#maximum,

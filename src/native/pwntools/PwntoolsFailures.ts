@@ -337,6 +337,7 @@ const pwntoolsCommandContext = (
           ? outcome.exitCode
           : undefined;
       const marked = failureEvidence.marker?.resource;
+      const { limit: _ignoredLimit, ...restDetails } = details;
       if (
         marked === "file-size" &&
         reservedExit === PWNTOOLS_FILE_SIZE_FAILURE_EXIT
@@ -347,22 +348,27 @@ const pwntoolsCommandContext = (
           `The owned Python bridge reported EFBIG while writing a file; the exact write failure cause is unknown.${reportFailure} ${allowance}`,
           reportedLimits,
           {
-            ...details,
-            remediationAction: fileSizeRecovery,
-            limit: fileSizeLimit,
+            ...restDetails,
+            ...(fileSizeLimit !== undefined
+              ? { limit: fileSizeLimit }
+              : { remediationAction: fileSizeRecovery }),
           },
         );
-      if (marked === "memory" && reservedExit === PWNTOOLS_MEMORY_FAILURE_EXIT)
+      if (
+        marked === "memory" &&
+        reservedExit === PWNTOOLS_MEMORY_FAILURE_EXIT
+      ) {
         return new AnalysisResourceConstraintError(
           context.operation,
           "memory",
           `The owned Python bridge reported a memory allocation failure without a structured reply; the exact allocation cause is unknown.${reportFailure} The selected producer_limits.address_space_bytes allowance is ${String(limits.address_space_bytes)} bytes; tighter inherited limits remain enforced.`,
           reportedLimits,
           {
-            ...details,
+            ...restDetails,
             remediationAction: `Review the reported worker memory limits and available host memory. ${budgetRecovery}`,
           },
         );
+      }
       // The shared owner already carries the command's output as
       // `details.capturedOutput` and reports the examined exit facts.
       return unclassified({

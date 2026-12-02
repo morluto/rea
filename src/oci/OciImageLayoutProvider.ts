@@ -130,9 +130,8 @@ const layoutFailureDialect = (
         {
           path: input.path,
           retryable: false,
-          ...options,
           ...(parameter === undefined
-            ? {}
+            ? { limit: undefined }
             : {
                 limit: {
                   ...ociImageLayoutBudgetLimit(parameter, limit.maximum),

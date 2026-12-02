@@ -87,16 +87,6 @@ const toolsListPageBudgetError = (
   const error = toolsListPageBudgetConstraint(budget, toolName, {
     remediationAction: mcpToolsListPageBudgetRecovery(budget),
     retryable: false,
-    limit: {
-      control_kind: "environment",
-      environment: budget.setting,
-      effective_value: budget.bytes,
-      unit: "bytes",
-      minimum: budget.floorBytes,
-      maximum: budget.maximumBytes,
-      default_value: budget.defaultBytes,
-      applies_at: "next_startup",
-    },
   });
   return {
     jsonrpc: "2.0",

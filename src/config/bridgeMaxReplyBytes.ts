@@ -80,7 +80,6 @@ export const bridgeReplyOversizeError = (
     `${peer} bridge reply exceeded the ${String(limit.maximumBytes)}-byte reply limit: one reply line reached ${String(observedBytes)} bytes, and REA stopped reading it. ${recovery}`,
     { max_reply_bytes: limit.maximumBytes, observed_bytes: observedBytes },
     {
-      remediationAction: recovery,
       retryable: false,
       limit: analysisSettingLimit(
         "bridge.max_reply_bytes",

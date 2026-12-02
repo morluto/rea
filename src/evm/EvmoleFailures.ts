@@ -31,7 +31,7 @@ const OPERATION = "inspect_evm_interface";
 /** Both a structured worker refusal and reply-file admission name this allowance. */
 export const evmReplyBudgetFailure = (
   reason: string,
-  options: AnalysisErrorOptions,
+  options: Omit<AnalysisErrorOptions, "limit">,
   limits: EvmProducerLimits = selectedEvmProducerLimits(undefined),
 ) =>
   new AnalysisResourceConstraintError(
@@ -104,7 +104,7 @@ export const evmFailureDialect = (
             path,
             description: "bytecode carrier",
             retainCompletedIdentity: true,
-            fileSize: (limit, details) =>
+            fileSize: (limit, { limit: _ignored, ...details }) =>
               new AnalysisResourceConstraintError(
                 OPERATION,
                 "file-size",
@@ -202,14 +202,15 @@ const evmCommandContext = (
         fileFailure?.verified === true &&
         outcome.exitCode === EVM_FILE_SIZE_FAILURE_EXIT &&
         outcome.signal === null
-      )
+      ) {
+        const { limit: _ignored, ...restDetails } = details;
         return new AnalysisResourceConstraintError(
           OPERATION,
           "file-size",
           "Owned EVM worker reported EFBIG while writing its reply; the exact write failure cause is unknown. Effective worker limits are unknown. Configured soft limits are retained separately.",
           configuredWorkerLimits(workerLimits),
           {
-            ...details,
+            ...restDetails,
             retryable: false,
             remediationAction: evmProducerLimitRecovery(
               producerLimits,
@@ -217,6 +218,7 @@ const evmCommandContext = (
             ),
           },
         );
+      }
       return unclassified({
         diagnostics: evmWorkerDiagnostics(context),
       });

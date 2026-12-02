@@ -126,12 +126,8 @@ export const analysisErrorRemediationAction = (
     return unclassifiedProviderRemediation(error.providerId);
   if (error instanceof BrowserObservationError) {
     const refusal = analysisErrorRefusal(error);
-    if (refusal !== undefined) {
-      const base = analysisRefusalRemediation(refusal, callerLifetime);
-      return error.remediationAction === undefined
-        ? base
-        : `${base} ${error.remediationAction}`;
-    }
+    if (refusal !== undefined)
+      return analysisRefusalRemediation(refusal, callerLifetime);
     if (error.remediationAction !== undefined) return error.remediationAction;
   }
   if (
@@ -169,12 +165,8 @@ export const analysisErrorRemediationAction = (
     );
   if (error instanceof AnalysisResourceConstraintError) {
     const refusal = analysisErrorRefusal(error);
-    if (refusal !== undefined) {
-      const base = analysisRefusalRemediation(refusal, callerLifetime);
-      return error.remediationAction === undefined
-        ? base
-        : `${base} ${error.remediationAction}`;
-    }
+    if (refusal !== undefined)
+      return analysisRefusalRemediation(refusal, callerLifetime);
     if (error.remediationAction !== undefined) return error.remediationAction;
     return measuredResourceRemediation(error.resource);
   }
@@ -186,12 +178,8 @@ export const analysisErrorRemediationAction = (
   if (error instanceof AnalysisTimeoutError) return timeoutRemediation(error);
   if (error instanceof ArtifactOperationError) {
     const refusal = analysisErrorRefusal(error);
-    if (refusal !== undefined) {
-      const base = analysisRefusalRemediation(refusal, callerLifetime);
-      return error.remediationAction === undefined
-        ? base
-        : `${base} ${error.remediationAction}`;
-    }
+    if (refusal !== undefined)
+      return analysisRefusalRemediation(refusal, callerLifetime);
     if (error.remediationAction !== undefined) return error.remediationAction;
   }
   if (

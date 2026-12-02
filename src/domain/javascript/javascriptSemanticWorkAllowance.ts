@@ -83,7 +83,6 @@ export const javaScriptMemberMutationRefusal = (
   limits: Readonly<Record<string, unknown>> = {},
   capturedOutput?: AnalysisCapturedOutput,
 ): AnalysisResourceConstraintError => {
-  const remediationAction = recovery(allowance);
   return new AnalysisResourceConstraintError(
     operation,
     "cpu",
@@ -94,7 +93,6 @@ export const javaScriptMemberMutationRefusal = (
     },
     {
       retryable: false,
-      remediationAction,
       limit: analysisSettingLimit(
         "javascript.member_mutation_alias_states",
         allowance.aliasStates,

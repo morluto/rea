@@ -162,7 +162,6 @@ it("keeps the structured limit when a resource refusal changes operation", () =>
     "status exceeded the ceiling",
     { max_request_bytes: 8192 },
     {
-      remediationAction: "Raise the ceiling.",
       retryable: false,
       limit,
       related: {
