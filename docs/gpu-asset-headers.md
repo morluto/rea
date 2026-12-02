@@ -57,6 +57,11 @@ disagreement is reported as a fact, not a refusal:
 
 - A truncated DDS keeps its partial `payload.bin` and reports
   `payload_bytes` next to `expected_payload_bytes`.
+- A DDS whose exact size is not derived is still `truncated` when the file
+  holds no payload bytes after its header, provided the header describes a
+  DXGI surface inside the 1–99 range REA's unit table covers, or a legacy
+  uncompressed pixel format. Such a surface cannot be complete with no
+  payload. The limitations say why the size was not derived.
 - A GLB, KTX or KTX2 region that ends past the file is not listed. A region
   is never clipped. A limitation names the region and the file end.
 - Bytes after every declared region are counted in a limitation.

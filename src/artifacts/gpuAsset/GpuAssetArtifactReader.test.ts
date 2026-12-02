@@ -233,6 +233,20 @@ describe("declared-extent edge cases", () => {
     });
   });
 
+  it("keeps a legacy FourCC with an underived size consistent", async () => {
+    const header = ddsBc7Fixture(0).subarray(0, 128);
+    header.write("G8R8", 84, "latin1");
+    header.writeUInt32LE(1, 12);
+    header.writeUInt32LE(1, 16);
+    const result = await read("dds", header);
+    expect(result.metadata).toMatchObject({
+      four_cc: "G8R8",
+      payload_bytes: 0,
+      expected_payload_bytes: null,
+      extent_check: "consistent",
+    });
+  });
+
   it("refuses a GLB whose chunks stop short of its declared length", async () => {
     const bytes = glbFixture();
     const padded = Buffer.concat([bytes, Buffer.alloc(4)]);
@@ -306,6 +320,61 @@ describe("declared-extent edge cases", () => {
         "1 GLB image(s) name no URI and no bufferView that resolves inside the BIN chunk; they were not listed.",
       ],
     });
+  });
+});
+
+describe("DX10 surface extents", () => {
+  /** A 256x256 DX10 DDS whose `format` is unlisted, with `payloadBytes` of pixels. */
+  const dx10Dds = (format: number, payloadBytes = 65_536): Buffer => {
+    const bytes = ddsBc7Fixture(payloadBytes);
+    bytes.writeUInt32LE(format, 128);
+    return bytes;
+  };
+
+  it("reports an unlisted R8_UNORM surface with no pixel data as truncated", async () => {
+    const result = await read("dds", dx10Dds(61, 0));
+    expect(result.metadata).toMatchObject({
+      dx10: { dxgi_format: 61, dxgi_format_name: null },
+      payload_bytes: 0,
+      expected_payload_bytes: null,
+      extent_check: "truncated",
+    });
+    expect(result.entries).toEqual([]);
+    expect(result.coverage[0]?.limitations).toEqual([
+      "The DDS header declares a surface but the file holds no payload bytes after the header; the file is truncated.",
+      "The DDS payload size was not derived for this pixel format; payload bytes are listed but not checked against the declared dimensions.",
+    ]);
+  });
+
+  it("reports an unlisted R8_UINT surface with no pixel data as truncated", async () => {
+    const result = await read("dds", dx10Dds(62, 0));
+    expect(result.metadata).toMatchObject({
+      dx10: { dxgi_format: 62, dxgi_format_name: null },
+      payload_bytes: 0,
+      expected_payload_bytes: null,
+      extent_check: "truncated",
+    });
+  });
+
+  it("still reports an unlisted DX10 surface with a payload as consistent", async () => {
+    const result = await read("dds", dx10Dds(62, 65_536));
+    expect(result.metadata).toMatchObject({
+      payload_bytes: 65_536,
+      expected_payload_bytes: null,
+      extent_check: "consistent",
+    });
+  });
+
+  it("does not claim truncation for a DX10 format outside the listed span", async () => {
+    const result = await read("dds", dx10Dds(0, 0));
+    expect(result.metadata).toMatchObject({
+      payload_bytes: 0,
+      expected_payload_bytes: null,
+      extent_check: "consistent",
+    });
+    expect(result.coverage[0]?.limitations).toEqual([
+      "The DDS payload size was not derived for this pixel format; payload bytes are listed but not checked against the declared dimensions.",
+    ]);
   });
 });
 

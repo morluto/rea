@@ -67,6 +67,13 @@ const DXGI_NAMES = new Map<number, string>([
   [98, "BC7_UNORM"],
   [99, "BC7_UNORM_SRGB"],
 ]);
+/**
+ * Lowest and highest DXGI formats with a derived unit (R32G32B32A32_* through
+ * BC7_*_SRGB). An unlisted format inside this span still describes a surface
+ * of at least one byte per pixel or block: its size is not modeled here, but
+ * a surface still needs payload bytes.
+ */
+const DXGI_FORMAT_SPAN: readonly [number, number] = [1, 99];
 const FOURCC_BLOCK_BYTES = new Map<string, number>([
   ["DXT1", 8],
   ["DXT2", 16],
@@ -196,7 +203,23 @@ export const ddsLayout = (
       `DDS payload holds ${String(payloadBytes)} byte(s) but its declared dimensions, mips and format need ${String(expected)}; the file is ${extent === "truncated" ? "truncated" : "followed by undeclared bytes"}.`,
     );
   }
-  if (expected === null)
+  if (expected === null) {
+    // A surface in the listed DXGI span, or a pixel format in any of the
+    // uncompressed alpha/colour bits, needs some payload. When none of its
+    // bytes are present the file is truncated even if the exact size is not
+    // derived. An unlisted FourCC may name a format that stores no pixels
+    // (a DX10 variant), so only a declared DXGI surface counts here.
+    const surface =
+      dx10 !== null
+        ? dx10.dxgi_format >= DXGI_FORMAT_SPAN[0] &&
+          dx10.dxgi_format <= DXGI_FORMAT_SPAN[1]
+        : fourCc === null && (pfFlags & DDPF_UNCOMPRESSED) !== 0;
+    if (payloadBytes === 0 && surface) {
+      extent = "truncated";
+      limitations.push(
+        "The DDS header declares a surface but the file holds no payload bytes after the header; the file is truncated.",
+      );
+    }
     limitations.push(
       mips === undefined
         ? `The DDS header declares ${String(declaredMips)} mip levels, more than ${String(MAX_LEVELS)}; the payload size was not derived.`
@@ -204,6 +227,7 @@ export const ddsLayout = (
           ? "The DDS rows are padded to a declared pitch; the payload size was not derived."
           : "The DDS payload size was not derived for this pixel format; payload bytes are listed but not checked against the declared dimensions.",
     );
+  }
   return {
     metadata: {
       kind: "dds",
