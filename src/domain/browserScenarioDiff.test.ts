@@ -212,17 +212,13 @@ it("reports event-family selection mismatch as unknown", () => {
       ...capture,
       scenario: { ...capture.scenario, event_families: families },
     });
-  const compare = (
-    before: BrowserScenarioCapture,
-    after: BrowserScenarioCapture,
-  ) => compareCapturePair(before, after);
-  const eventDiffs = (compared: ReturnType<typeof compare>) =>
+  const eventDiffs = (compared: ReturnType<typeof compareCapturePair>) =>
     compared.steps
       .flatMap((step) => step.artifact_diffs)
       .filter(({ artifact }) => artifact === "events");
 
   const widened = withFamilies(consoleOnly, ["page-errors", "console"]);
-  const mismatched = compare(consoleOnly, widened);
+  const mismatched = compareCapturePair(consoleOnly, widened);
   expect(mismatched.overall_status).toBe("unknown");
   expect(eventDiffs(mismatched)).toContainEqual(
     expect.objectContaining({
@@ -235,7 +231,7 @@ it("reports event-family selection mismatch as unknown", () => {
     }),
   );
   expect(
-    compare(
+    compareCapturePair(
       withFamilies(consoleOnly, ["console", "page-errors"]),
       withFamilies(consoleOnly, ["page-errors", "console"]),
     ).overall_status,
@@ -255,14 +251,16 @@ it("reports event-family selection mismatch as unknown", () => {
     ...withFamilies(consoleOnly, []),
     events: { retained: 0, dropped: 0, items: [], omissions: noEventOmissions },
   });
-  const differentEvents = compare(quiet, widened);
+  const differentEvents = compareCapturePair(quiet, widened);
   expect(differentEvents.overall_status).toBe("unknown");
   expect(eventDiffs(differentEvents).map(({ status }) => status)).toEqual([
     "unknown",
     "unknown",
   ]);
 
-  const both = eventDiffs(compare(networkCapture(1, 0), consoleOnly));
+  const both = eventDiffs(
+    compareCapturePair(networkCapture(1, 0), consoleOnly),
+  );
   expect(both).toContainEqual(
     expect.objectContaining({
       reason: expect.stringMatching(
@@ -314,13 +312,8 @@ it("retains network coverage guidance alongside independent console changes", ()
         ],
       },
     });
-  const compare = (
-    before_scenario: BrowserScenarioCapture,
-    after_scenario: BrowserScenarioCapture,
-  ) => compareCapturePair(before_scenario, after_scenario);
-
   const original = capture();
-  const matching = compare(original, original);
+  const matching = compareCapturePair(original, original);
   expect(matching.overall_status).toBe("unchanged");
   expect(matching.artifact_diffs.total).toBe(0);
   const missing = capture({ unknownPredecessor: true });
@@ -345,9 +338,9 @@ it("retains network coverage guidance alongside independent console changes", ()
   ]) {
     if (reason === undefined)
       throw new Error("Expected incomplete network coverage");
-    const quiet = compare(before, quietAfter);
+    const quiet = compareCapturePair(before, quietAfter);
     expect(quiet.overall_status).toBe("unknown");
-    const changed = compare(before, changedAfter);
+    const changed = compareCapturePair(before, changedAfter);
     expect(changed.overall_status).toBe("changed");
 
     for (const [result, consoleStatus] of [
@@ -702,11 +695,6 @@ describe("browser scenario network request times", () => {
     });
   };
 
-  const compare = (
-    before: BrowserScenarioCapture,
-    after: BrowserScenarioCapture,
-  ) => compareCapturePair(before, after);
-
   it("ignores volatile timing and attributes a changed late failure to the request step", () => {
     const statuses = { a: 200, b: 404 };
     const untimed = ended(concurrentCapture(["a", "b"], statuses), 0);
@@ -714,14 +702,14 @@ describe("browser scenario network request times", () => {
     const early = timed(untimed, 0);
     const late = timed(ended(reordered, 1), 7_000);
 
-    const compared = compare(early, late);
+    const compared = compareCapturePair(early, late);
     expect(compared.overall_status).toBe("unchanged");
     expect(compared.normalization.built_in_rules).toContain(
       "ignore_network_request_timing",
     );
-    expect(compare(untimed, late).overall_status).toBe("unchanged");
+    expect(compareCapturePair(untimed, late).overall_status).toBe("unchanged");
 
-    const changed = compare(
+    const changed = compareCapturePair(
       early,
       timed(ended(reordered, 1, "net::ERR_CONNECTION_RESET"), 7_000),
     );
