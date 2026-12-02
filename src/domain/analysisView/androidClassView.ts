@@ -25,9 +25,8 @@ import {
   type AdmittedView,
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
-import type { JsonValue } from "../jsonValue.js";
 import {
-  PLACEHOLDER_COVERAGE,
+  byteBoundedItemsPageOwner,
   selectByteBoundedViewRows,
   type ByteBoundedPageOwner,
   type ByteBoundedRows,
@@ -293,15 +292,10 @@ export const projectAndroidClassView = (
     view,
     class_name: value.class_name,
   };
-  const page = selectMembers(value, view, {
-    parentEvidenceId: parent.evidenceId,
-    envelope: {
-      ...context,
-      items: [],
-      byte_limited: false,
-      coverage: PLACEHOLDER_COVERAGE,
-    } as unknown as JsonValue,
-    facet: view.facet,
-  });
+  const page = selectMembers(
+    value,
+    view,
+    byteBoundedItemsPageOwner(parent.evidenceId, view.facet, context),
+  );
   return page.ok ? ok({ ...context, ...page.value }) : page;
 };
