@@ -531,6 +531,33 @@ describe("Windows output backpressure and cleanup", () => {
     }
   });
 
+  it.each(["stdout", "stderr"] as const)(
+    "preserves complete %s when its final chunk is backpressured",
+    async (pipe) => {
+      vi.useFakeTimers();
+      try {
+        const chunk = Buffer.alloc(65536, 0x65);
+        const { native } = authority({
+          polls: [
+            { ...idlePoll, [pipe]: chunk, [`${pipe}Ended`]: true },
+            { ...settledPoll, stderr: Buffer.alloc(0) },
+          ],
+        });
+        const child = launch(native);
+        const closed = once(child, "close");
+        await vi.advanceTimersByTimeAsync(25);
+        const output: Buffer[] = [];
+        child[pipe].on("data", (bytes: Buffer) => output.push(bytes));
+        await vi.advanceTimersByTimeAsync(25);
+        await closed;
+        expect(Buffer.concat(output).equals(chunk)).toBe(true);
+        expect(child.outputIncomplete).toBe(false);
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+
   it("discards blocked output during cleanup so the owned job can settle", async () => {
     vi.useFakeTimers();
     try {
