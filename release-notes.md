@@ -374,6 +374,7 @@
 * **cli:** share destination write ownership ([#15815](https://github.com/morluto/rea/issues/15815)) ([02d8457](https://github.com/morluto/rea/commit/02d8457458871b9bfe8cb8398ee36b2139883ea6))
 * **cli:** share failure envelope rendering ([#16463](https://github.com/morluto/rea/issues/16463)) ([f937c81](https://github.com/morluto/rea/commit/f937c81af77cb260f4050e79250fe55dbae5b459))
 * **cli:** share failure output presentation ([#16202](https://github.com/morluto/rea/issues/16202)) ([54c2b14](https://github.com/morluto/rea/commit/54c2b1456b5ecfe1fe3361cc8f87bb4438c7c491))
+* **cli:** share formatting failure documents ([#16479](https://github.com/morluto/rea/issues/16479)) ([daa6a88](https://github.com/morluto/rea/commit/daa6a8842f134d055c4ad6493b46dc65568a32c1))
 * **cli:** share help row alignment ([#16336](https://github.com/morluto/rea/issues/16336)) ([ae19a87](https://github.com/morluto/rea/commit/ae19a87dd51e496b3aa44912137ee4b7b38f71e2))
 * **cli:** share help schema field projection ([#16470](https://github.com/morluto/rea/issues/16470)) ([515d9b6](https://github.com/morluto/rea/commit/515d9b6580edff6e6c4a399c0b6eca33db4fa4b4))
 * **cli:** share JSON option text decoding ([#15842](https://github.com/morluto/rea/issues/15842)) ([6261699](https://github.com/morluto/rea/commit/62616992ebecc0b4c7700dab9ed94b7ec6dcae01))
