@@ -10,12 +10,12 @@ import {
   assertArtifactReadActive,
   bindArtifactFileCleanup,
   ArtifactResourceScope,
-  DirectoryArtifactReader,
+  type DirectoryArtifactReader,
   DirectoryArtifactEntryAccessDenied,
-  translateArtifactOperationFailure,
   artifactParseFailure,
   malformedArtifact,
 } from "../../resources/index.js";
+import { withBundleReader } from "./AppleBundleReaderOperation.js";
 import {
   decodeLimit,
   isHostLimitFailure,
@@ -58,8 +58,6 @@ import {
   keyedArchiveResultSchema,
   projectKeyedArchive,
 } from "../../domain/apple/keyedArchive.js";
-import { AnalysisError } from "../../domain/analysisErrorBase.js";
-import { analysisErrorWithCleanupDependencies } from "../../domain/analysisErrorCleanup.js";
 import { analysisInputErrorFromIssues } from "../../domain/inputIssueProjection.js";
 
 import { decodeXmlPlistText } from "../../domain/propertyListXmlText.js";
@@ -223,42 +221,12 @@ interface BundleKeyedArchiveInput {
 export const inspectBundleKeyedArchive = (input: BundleKeyedArchiveInput) => {
   const resources = input.resources ?? new ArtifactResourceScope();
   return resources.run(async () => {
-    const reader = new DirectoryArtifactReader(input.bundlePath);
-    let outcome:
-      | {
-          kind: "completed";
-          value: Awaited<ReturnType<typeof readSelectedKeyedArchive>>;
-        }
-      | { kind: "failed"; cause: unknown };
-    try {
-      outcome = {
-        kind: "completed",
-        value: await readSelectedKeyedArchive(input, reader),
-      };
-    } catch (cause: unknown) {
-      outcome = { kind: "failed", cause };
-    }
-    const released = await resources.release({
-      kind: "reader",
-      reader,
-      resource: input.bundlePath,
-    });
-    if (released.kind === "failed") {
-      if (outcome.kind === "failed" && outcome.cause instanceof AnalysisError) {
-        const cleanup = translateArtifactOperationFailure(
-          "inspect_keyed_archive",
-          resources.cleanupFailure({ kind: "completed" }, [released]),
-        );
-        throw analysisErrorWithCleanupDependencies(
-          outcome.cause,
-          cleanup,
-          "inspect_keyed_archive",
-        );
-      }
-      throw resources.cleanupFailure(outcome, [released]);
-    }
-    if (outcome.kind === "failed") throw outcome.cause;
-    return outcome.value;
+    return withBundleReader(
+      "inspect_keyed_archive",
+      resources,
+      input.bundlePath,
+      (reader) => readSelectedKeyedArchive(input, reader),
+    );
   });
 };
 

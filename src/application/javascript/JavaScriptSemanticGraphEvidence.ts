@@ -147,8 +147,12 @@ export const builtinSemanticNode = (
 /** Keep conditional built-in authority and relation resolution together. */
 export const builtinSemanticRelation = (
   file: JavaScriptArtifactFile,
-  operation: SemanticBuiltinOperation,
-  resolution: "resolved" | "candidate",
+  operation: SemanticBuiltinOperation & {
+    readonly resolution: "complete" | "partial" | "unresolved";
+  },
+  resolution: "resolved" | "candidate" = operation.resolution === "complete"
+    ? "resolved"
+    : "candidate",
 ): {
   readonly resolution: "resolved" | "candidate";
   readonly evidence?: ApplicationGraphEvidence;

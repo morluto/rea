@@ -92,30 +92,33 @@ const transport = new StdioClientTransport({
 // The MCP server child reads files under the root until it has exited.
 root.releaseAfter(() => client.close());
 root.releaseAfter(() => transport.close());
-// Independently synthesize 9600-baud 8N1 samples at 1 MHz: bytes 52 45 41.
-const lines = [
-  "$timescale 1 us $end",
-  "$scope module logic $end",
-  "$var wire 1 ! RX $end",
-  "$upscope $end",
-  "$enddefinitions $end",
-  "#0",
-  "1!",
-];
-let tick = 1000;
-for (const byte of Buffer.from("REA")) {
-  for (const bit of [
-    0,
-    ...Array.from({ length: 8 }, (_, i) => (byte >> i) & 1),
-    1,
-  ]) {
-    lines.push(`#${tick}`, `${bit}!`);
-    tick += 104;
+// Independently synthesize 9600-baud 8N1 samples at 1 MHz.
+const uartRecording = (bytes) => {
+  const lines = [
+    "$timescale 1 us $end",
+    "$scope module logic $end",
+    "$var wire 1 ! RX $end",
+    "$upscope $end",
+    "$enddefinitions $end",
+    "#0",
+    "1!",
+  ];
+  let tick = 1000;
+  for (const byte of bytes) {
+    for (const bit of [
+      0,
+      ...Array.from({ length: 8 }, (_, i) => (byte >> i) & 1),
+      1,
+    ]) {
+      lines.push(`#${tick}`, `${bit}!`);
+      tick += 104;
+    }
+    tick += 208;
   }
-  tick += 208;
-}
-lines.push(`#${tick + 1000}`, "1!");
-const source = lines.join("\n") + "\n";
+  lines.push(`#${tick + 1000}`, "1!");
+  return lines.join("\n") + "\n";
+};
+const source = uartRecording(Buffer.from("REA"));
 let cases = 0;
 const discoveryMeasurements = [];
 
@@ -219,21 +222,7 @@ await withVerifierFixture(root, async () => {
   );
   assert.match(channelError.details.captured_output.stdout, /uart-1:/u);
   cases++;
-  const pagedLines = lines.slice(0, 7);
-  let pagedTick = 1000;
-  for (const byte of Array.from({ length: 120 }, (_, i) => i)) {
-    for (const bit of [
-      0,
-      ...Array.from({ length: 8 }, (_, i) => (byte >> i) & 1),
-      1,
-    ]) {
-      pagedLines.push(`#${pagedTick}`, `${bit}!`);
-      pagedTick += 104;
-    }
-    pagedTick += 208;
-  }
-  pagedLines.push(`#${pagedTick + 1000}`, "1!");
-  const pagedSource = pagedLines.join("\n") + "\n";
+  const pagedSource = uartRecording(Array.from({ length: 120 }, (_, i) => i));
   await writeFile(pagedPath, pagedSource);
   for (const [options, first, count] of [
     [{}, 0, 50],

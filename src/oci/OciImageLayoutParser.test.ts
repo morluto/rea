@@ -3921,6 +3921,23 @@ const rewriteManifestDocument = async (
   return digest;
 };
 
+it("reports invalid layer annotations without retaining valid pairs", async () => {
+  const root = await createTestTempDirectory("rea-oci-layer-annotations-");
+  await rewriteManifestDocument(root, (manifest) => {
+    const [layer] = manifest.layers as Record<string, unknown>[];
+    if (layer === undefined) throw new Error("Expected a layer descriptor");
+    layer.annotations = { large: "a".repeat(2048), invalid: 1 };
+  });
+  const report = await inspectLayout(root, { max_descriptor_bytes: 1024 });
+  expect(report.images[0]?.layers).toHaveLength(1);
+  expect(report.findings).toContainEqual(
+    expect.objectContaining({
+      kind: "malformed_blob_json",
+      message: expect.stringContaining("layers[0] annotations has 1 value"),
+    }),
+  );
+});
+
 it("diagnoses a manifest whose own mediaType conflicts with its descriptor", async () => {
   const root = await createTestTempDirectory("rea-oci-manifest-conflict-");
   const digest = await rewriteManifestDocument(root, (manifest) => {
