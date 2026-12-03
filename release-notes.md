@@ -323,6 +323,7 @@
 * **deb:** count relationship separators in one branch ([#15895](https://github.com/morluto/rea/issues/15895)) ([dba4dc2](https://github.com/morluto/rea/commit/dba4dc246a8911a5ff343b153e3ad664542ba588))
 * **debian:** retain one tar inventory result ([#15743](https://github.com/morluto/rea/issues/15743)) ([d81ec91](https://github.com/morluto/rea/commit/d81ec9193fe95ea67ef2f983d71e3de4b1f5f239))
 * **deb:** reuse observed file evidence assembly ([#16021](https://github.com/morluto/rea/issues/16021)) ([fa712e9](https://github.com/morluto/rea/commit/fa712e9aa7328484e51dd8c75b7575ca8cdf8903))
+* **deno:** share extracted text assertions in verifier ([#16151](https://github.com/morluto/rea/issues/16151)) ([b29d9d0](https://github.com/morluto/rea/commit/b29d9d0a4357df5b1fa33aa591b9a09ff1e3c52f))
 * **deno:** share record copying in the reader ([#15641](https://github.com/morluto/rea/issues/15641)) ([ecc6ba0](https://github.com/morluto/rea/commit/ecc6ba0f96825e86a6277ce3da4b2fcfaf1c6b9a))
 * **desktop:** retain generated JSON record selectors directly ([#16143](https://github.com/morluto/rea/issues/16143)) ([7439a26](https://github.com/morluto/rea/commit/7439a26be50ebd1aac726aa8db8228942fe990dc))
 * **desktop:** reuse withheld export refusal helper ([#15580](https://github.com/morluto/rea/issues/15580)) ([38de12c](https://github.com/morluto/rea/commit/38de12c9b9ff0c9f71a2df79bfd19dfc58e2551a))
