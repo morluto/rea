@@ -714,6 +714,7 @@
 * **filesystem:** share file snapshot finalization checks ([#15691](https://github.com/morluto/rea/issues/15691)) ([ecd7e69](https://github.com/morluto/rea/commit/ecd7e692cfd56eb39825bb1a26a24973d1a662a8))
 * fix false-pass assertions, consolidate suites, and close coverage gaps ([#15519](https://github.com/morluto/rea/issues/15519)) ([a698376](https://github.com/morluto/rea/commit/a69837647b8757b4b7db00b44fa3285265063ba3))
 * **fixtures:** share unsigned LEB128 encoding ([#15630](https://github.com/morluto/rea/issues/15630)) ([c3dbd0f](https://github.com/morluto/rea/commit/c3dbd0f1e4fab21334a955a8574beeb22799d30e))
+* **functions:** share available reference kind fixtures ([#16217](https://github.com/morluto/rea/issues/16217)) ([0435464](https://github.com/morluto/rea/commit/0435464c38a90e98e379a2996fdefe8a6227b865))
 * **ghidra,process:** assert the refusal each verifier and process check expects ([23d743f](https://github.com/morluto/rea/commit/23d743f945c75823739ce92c67236de123dd25fd))
 * **ghidra:** wait for each fixture spawn before expiring startup ([#15172](https://github.com/morluto/rea/issues/15172)) ([112aac7](https://github.com/morluto/rea/commit/112aac745bd49411922908ffbb8364769b6a2c83))
 * **go:** share binary service fixture setup ([#16091](https://github.com/morluto/rea/issues/16091)) ([7616dea](https://github.com/morluto/rea/commit/7616dea80244a2c195214764e7718466ecd2ecb5))
