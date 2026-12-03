@@ -5,6 +5,7 @@ import {
   isMmioRegionKind,
   mmioAttributionBasis,
   type FirmwareMmioAccess,
+  type FirmwareMmioRegionKind,
   type FirmwareMmioPeripheralGroup,
 } from "./firmwareMmio.js";
 
@@ -30,20 +31,29 @@ interface GroupAccumulator {
   readonly samples: string[];
 }
 
-/** Grouping identity of one MMIO access: SVD peripheral, architectural block, or 4 KiB page. */
+/**
+ * Grouping identity of one MMIO access: SVD peripheral, architectural block,
+ * or 4 KiB page of one region kind, since a page can hold SVD-covered and
+ * convention-classified addresses.
+ */
 export type MmioGroupIdentity =
   | {
       readonly kind: "svd" | "block";
       readonly name: string;
       readonly base: bigint;
     }
-  | { readonly kind: "page"; readonly base: bigint };
+  | {
+      readonly kind: "page";
+      readonly base: bigint;
+      readonly regionKind: FirmwareMmioRegionKind;
+    };
 
 export const mmioGroupIdentity = (access: {
   readonly address: bigint;
   readonly peripheralName: string | null;
   readonly peripheralBase: bigint | null;
   readonly architecturalBlock: string | null;
+  readonly regionKind: FirmwareMmioRegionKind;
 }): MmioGroupIdentity => {
   if (access.peripheralName !== null && access.peripheralBase !== null) {
     return {
@@ -54,7 +64,7 @@ export const mmioGroupIdentity = (access: {
   }
   const page = access.address & PAGE_MASK;
   return access.architecturalBlock === null
-    ? { kind: "page", base: page }
+    ? { kind: "page", base: page, regionKind: access.regionKind }
     : { kind: "block", name: access.architecturalBlock, base: page };
 };
 
@@ -64,24 +74,30 @@ export const mmioGroupIdentity = (access: {
  */
 export class MmioGroupIndex<T> {
   readonly #named = { svd: new Map<string, T>(), block: new Map<string, T>() };
-  readonly #pages = new Map<bigint, T>();
+  readonly #pages = new Map<FirmwareMmioRegionKind, Map<bigint, T>>();
 
   get(identity: MmioGroupIdentity): T | undefined {
     return identity.kind === "page"
-      ? this.#pages.get(identity.base)
+      ? this.#pages.get(identity.regionKind)?.get(identity.base)
       : this.#named[identity.kind].get(identity.name);
   }
 
   set(identity: MmioGroupIdentity, value: T): void {
-    if (identity.kind === "page") this.#pages.set(identity.base, value);
-    else this.#named[identity.kind].set(identity.name, value);
+    if (identity.kind === "page") {
+      let pages = this.#pages.get(identity.regionKind);
+      if (pages === undefined) {
+        pages = new Map();
+        this.#pages.set(identity.regionKind, pages);
+      }
+      pages.set(identity.base, value);
+    } else this.#named[identity.kind].set(identity.name, value);
   }
 
   values(): T[] {
     return [
       ...this.#named.svd.values(),
       ...this.#named.block.values(),
-      ...this.#pages.values(),
+      ...[...this.#pages.values()].flatMap((pages) => [...pages.values()]),
     ];
   }
 }
@@ -97,6 +113,7 @@ const groupAccess = (access: FirmwareMmioAccess) =>
     peripheralBase:
       access.peripheral_base === null ? null : BigInt(access.peripheral_base),
     architecturalBlock: access.architectural_block,
+    regionKind: access.region_kind,
   });
 
 const groupBytes = (
@@ -211,8 +228,8 @@ export const buildMmioPeripheralGroups = (
       b.access_count - a.access_count ||
       compareBigints(BigInt(a.base_address), BigInt(b.base_address)) ||
       compareUnicodeCodePoints(
-        a.peripheral_name ?? a.architectural_block ?? "",
-        b.peripheral_name ?? b.architectural_block ?? "",
+        a.peripheral_name ?? a.architectural_block ?? a.region_kind,
+        b.peripheral_name ?? b.architectural_block ?? b.region_kind,
       ),
   );
   return groups;
