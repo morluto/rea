@@ -37,10 +37,13 @@ from pathlib import Path
 from urllib.parse import unquote, urljoin, urlparse
 
 from .. import fonts
+from ..font_catalog import FONT_CATALOG
 from ..paths import network_file_url
-from ..pen import PenApp, PenAppError, PenCode
 from ..render.png import fence
+from .dom_import import convert_snapshot, prepare_snapshot
 from .execute import ToolError, ToolResult
+
+PAGE_API_FILE = Path(__file__).resolve().parent / "page_api.js"
 
 ACTIONS = ("load-page", "import-to-canvas", "screenshot-to-canvas", "return-element", "return-screenshot", "cdp")
 TIMEOUTS = {"load-page": 30, "import-to-canvas": 300, "screenshot-to-canvas": 60, "return-element": 10,
@@ -72,50 +75,6 @@ def _get(request, url: str):
 SKIA_IMAGE_FORMATS = {"png", "jpg", "gif", "webp", "svg", "bmp"}  # unverified: @ha/shared SKIA_IMAGE_FORMATS
 VIEWPORT = {"width": 1280, "height": 800}  # unverified: the sidebar's size depends on Pen's window
 LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
-INJECT_DIST = "node_modules/@ha/browser-inject/dist/"
-
-# Glue around Pen's functions (called by their bundle names). Prepare: the asset references (`Gqt`) and the
-# embedded data: images `aot` saves (`PMn`, plus data: images inside inline SVG, which `JSe` resolves through
-# the same callback). Convert: `IMn`'s document fonts, then `B7n` with `aot`'s options.
-PREPARE = """function __penxImportPrepare(snapshot) {
-  const refs = Gqt(snapshot);
-  const data = PMn(snapshot.root);
-  const svg = new Set();
-  const walk = (n) => {
-    if (n.svgSource && n.svgSource.includes("<image")) for (const h of HNt(n.svgSource)) if (h.startsWith("data:")) svg.add(h);
-    for (const c of n.children || []) walk(c);
-  };
-  walk(snapshot.root);
-  return { fonts: refs.fonts.map((f) => ({ url: f.url, cssFormat: f.cssFormat ?? null })), images: refs.images.map((i) => i.url),
-           dataImages: [...new Set([...data, ...svg])] };
-}"""
-CONVERT = """async function __penxImportConvert(snapshot, imageUrls, embedded, fontUrls, fontNames) {
-  const fonts = [];
-  const byName = new Map();
-  for (const d of w7n(snapshot.fontFaces ?? []).filter((d) => !TXe(d.family))) {
-    const h = d.url.startsWith("data:") ? fontUrls[d.url] : fontUrls[cX(d.url, snapshot.url) ?? d.url] ?? d.url;
-    if (!h) continue;
-    let f = byName.get(d.family.toLowerCase());
-    if (!f) { f = { name: d.family, styles: [] }; byName.set(d.family.toLowerCase(), f); fonts.push(f); }
-    const w = Array.isArray(d.weight) ? d.weight[0] : d.weight;
-    const style = { url: h, weight: w, italic: d.italic };
-    if (Array.isArray(d.weight)) style.axes = [{ tag: "wght", start: d.weight[0], end: d.weight[1] }];
-    f.styles.push(style);
-  }
-  const known = new Map(fontNames.map((n) => [n.toLowerCase(), n]));
-  for (const f of fonts) if (!known.has(f.name.toLowerCase())) known.set(f.name.toLowerCase(), f.name);
-  const r = await B7n(snapshot, {
-    fontResolver: (family) => known.get(String(family).trim().toLowerCase()),
-    resolveImageUrl: (c) => (c.startsWith("data:") ? embedded[c] : imageUrls[cX(c, snapshot.url) ?? c] ?? c),
-    convertSvg: (c, u, d) => JSe(null, u ?? null, c, d, async (h) => embedded[h]),
-    includeMetadata: false,
-  });
-  for (const w of r.warnings) {
-    const m = /ReferenceError: ([\\w$]+) is not defined/.exec(w);
-    if (m && !/^(?:iZ|we)$/.test(m[1])) throw new ReferenceError(`${m[1]} is not defined`);
-  }
-  return { nodes: r.nodes, warnings: r.warnings, fonts: fonts.filter((f) => f.styles.length > 0) };
-}"""
 
 ENCODE = """async ({pngs, max, quality}) => {
   const bitmaps = await Promise.all(pngs.map((b64) => createImageBitmap(new Blob([Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))], {type: "image/png"}))));
@@ -149,17 +108,6 @@ def is_local(url: str) -> bool:
         host = (u.hostname or "").lower()
         return host in LOCAL_HOSTS or host.endswith(".localhost")
     return False
-
-
-def page_api_source(app: PenApp) -> str:
-    """@ha/browser-inject's `PAGE_API_SOURCE` (it installs `window.__pencil`), read from the Pen install."""
-    index = app.text(INJECT_DIST + "index.mjs")
-    m = index and re.search(r'import \{ t as page_api_iife_default \} from "\./([\w.-]+\.mjs)"', index)
-    mod = m and app.text(INJECT_DIST + m.group(1))
-    lit = mod and re.search(r'var page_api_iife_default = ("(?:[^"\\]|\\.)*");', mod, re.S)
-    if not lit:
-        raise PenAppError(f"the browser page API is not in {INJECT_DIST} of the Pen app")
-    return json.loads(lit.group(1).replace("\\'", "'"), strict=False)
 
 
 def call(method: str, *args) -> str:
@@ -380,10 +328,10 @@ class Browser:
         return t.page.url if t is not None and not t.page.is_closed() and self.loaded(t) else None
 
     def api(self, t: _Target) -> None:
-        """`ensurePageApi`."""
+        """Install PenX's clean-room page API (`window.__pencil`) into the page."""
         if not t.page.evaluate("!!window.__pencil"):
             if self._api is None:
-                self._api = page_api_source(self.pen())
+                self._api = PAGE_API_FILE.read_text(encoding="utf-8")
             t.page.evaluate(self._api)
 
     def q(self, t: _Target, method: str, *args, default=None):
@@ -699,10 +647,7 @@ class Browser:
         if not isinstance(snapshot, dict) or not snapshot.get("root"):
             raise ToolError("Failed to import the page!")
         self._element_shots(t, snapshot)
-        code = self.import_code()
-        code.define("__penxImportPrepare", PREPARE)
-        code.define("__penxImportConvert", CONVERT)
-        prep = _pen(code, "__penxImportPrepare", snapshot)
+        prep = prepare_snapshot(snapshot)
         folder = s.path.parent
         site = sanitize_site(snapshot.get("url") or "")
         image_urls, font_urls = self._assets(t, prep, folder, site)
@@ -718,11 +663,9 @@ class Browser:
             data, mime = decoded
             path = import_file(folder, f"embedded-image.{IMAGE_EXT.get(mime, 'png')}", data)
             embedded[uri] = _relative(path, folder)
-        from ..export import font_index  # noqa: PLC0415
-
         names = [f["name"] for f in s.doc.get("fonts") or [] if isinstance(f, dict) and f.get("name")]
-        names += [f["name"] for f in font_index(code) if isinstance(f, dict) and f.get("name")]
-        out = _pen(code, "__penxImportConvert", snapshot, image_urls, embedded, font_urls, names)
+        names += [f["name"] for f in FONT_CATALOG if isinstance(f, dict) and f.get("name")]
+        out = convert_snapshot(snapshot, image_urls, embedded, font_urls, names)
         if not out["nodes"]:
             raise ToolError("DOM snapshot produced no nodes.")
         if out["fonts"]:  # IMn: the page's own fonts join the document's, by family name
@@ -848,11 +791,4 @@ def _cdp_message(exc: Exception) -> str:
     return m.group(1) if m else text
 
 
-def _pen(code: PenCode, entry: str, *args):
-    r = code.call(entry, *args)
-    if not r.get("ok"):
-        raise ToolError(f"Failed to import the page! {r.get('name')}: {r.get('message')}")
-    return r["value"]
-
-
-__all__ = ["Browser", "is_local", "page_api_source"]
+__all__ = ["Browser", "is_local"]
