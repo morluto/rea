@@ -1,0 +1,323 @@
+import {
+  maxFileBytesReadBudget,
+  PE_FILE_CEILING_BYTES,
+} from "../../domain/artifactReadBudget.js";
+import {
+  artifactFileCeilingConstraint,
+  artifactFilePrimaryFacts,
+  artifactParseFailure,
+  artifactReadBudgetConstraint,
+  ArtifactReaderFailure,
+  ArtifactResourceScope,
+  closeArtifactResources,
+  projectStableArtifactFailure,
+  withStableArtifactHandle,
+} from "../../resources/index.js";
+import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
+import { classifyProviderFailure } from "../../providers/classifyProviderFailure.js";
+import { offlineArtifactFailureDialect } from "../../providers/offlineArtifactFailure.js";
+import { AUTOIT_AUTOHOTKEY_PROVIDER } from "../../domain/investigationProviders.js";
+import {
+  isParseLimit,
+  parseLimitConstraint,
+} from "../../domain/parseFailureAnalysisError.js";
+import { peResourceEntryLimit } from "../../domain/native/peResources.js";
+import { peResourceLimitBoundary } from "../../domain/pe/peResourceInventory.js";
+import { err, ok } from "../../domain/result.js";
+import {
+  readPeImageFromReader,
+  type PeImageSection,
+} from "../../domain/native/peImage.js";
+import { computePeOverlay } from "../../domain/native/peOverlay.js";
+import { locatePeResourcePayloads } from "../../domain/pe/peResourceLayout.js";
+import { binaryMetadataArchitecture } from "../../domain/binaryMetadataArchitecture.js";
+import {
+  AU3_CONTAINER_HEADER_BYTES,
+  AUTOHOTKEY_SCRIPT_RESOURCE_ID,
+  AUTOHOTKEY_SCRIPT_RESOURCE_NAME,
+  AUTOIT_SCRIPT_RESOURCE_NAME,
+  autoitAutohotkeySchema,
+  classifyCompiledScript,
+  PACKER_SECTION_NAMES,
+  readAu3Subtype,
+  readAutohotkeyScript,
+  RT_RCDATA,
+  type AutohotkeyScript,
+  type AutoitAutohotkeyReport,
+  type AutoitContainer,
+  type InspectAutoitAutohotkeyInput,
+} from "../../domain/native/autoitAutohotkey.js";
+import { sha256Hex } from "../../kernel/sha256Hex.js";
+
+const OPERATION = "inspect_autoit_autohotkey";
+const HEADER_PREFIX_BYTES = 4096;
+
+const LIMITATIONS = [
+  "AutoHotkey scripts are read from the RT_RCDATA resource Ahk2Exe writes (named >AUTOHOTKEY SCRIPT<, or ID 1 when it starts with Ahk2Exe's ; <COMPILER: vX> line). Scripts compiled before Ahk2Exe stored plain text, and scripts added by other tools, are not recognized.",
+  "AutoIt is identified from the AU3 container in the RT_RCDATA SCRIPT resource, at the start of the PE overlay, or at the start of an .a3x file. The container's script is encrypted and compressed by the compiler and is not decrypted or decompiled.",
+  "A UPX- or MPRESS-packed image keeps its resources compressed; unpack it before inspection. The executable is not run.",
+] as const;
+
+type Source = {
+  readonly size: number;
+  readonly prefix: Buffer;
+  readRange(offset: number, length: number): Promise<Buffer>;
+};
+
+/** Portable reader for Ahk2Exe and Aut2Exe payloads, without executing the image. */
+export class AutoitAutohotkeyProvider {
+  readonly identity = AUTOIT_AUTOHOTKEY_PROVIDER;
+  readonly #resources = new ArtifactResourceScope();
+
+  close(): Promise<void> {
+    return closeArtifactResources(
+      () => this.#resources.close(),
+      AUTOIT_AUTOHOTKEY_PROVIDER,
+      OPERATION,
+    );
+  }
+
+  async inspect(
+    input: InspectAutoitAutohotkeyInput,
+    options?: ExecutionOptions,
+  ) {
+    let observed:
+      | { readonly sha256: string; readonly bytes: number }
+      | undefined;
+    try {
+      return await this.#resources.run(async () =>
+        withStableArtifactHandle(
+          input.path,
+          PE_FILE_CEILING_BYTES,
+          {
+            readBudget: maxFileBytesReadBudget(
+              input.max_file_bytes,
+              PE_FILE_CEILING_BYTES,
+            ),
+            retainBytes: (size) => Math.min(size, HEADER_PREFIX_BYTES),
+            signal: options?.signal,
+            resourceScope: this.#resources,
+            onIdentity: (identity) => {
+              observed = identity;
+            },
+          },
+          async (handle) => {
+            try {
+              const report = await inspectSource(
+                handle,
+                {
+                  path: input.path,
+                  sha256: handle.sha256,
+                  bytes: handle.size,
+                },
+                input,
+                options?.signal,
+              );
+              return ok(autoitAutohotkeySchema.parse(report));
+            } catch (cause) {
+              if (
+                isParseLimit(cause, "pe") &&
+                !Object.is(cause, options?.signal?.reason)
+              )
+                throw cause;
+              throw artifactParseFailure(cause, options?.signal);
+            }
+          },
+        ),
+      );
+    } catch (cause) {
+      return err(autoitAutohotkeyFailure(cause, input, observed));
+    }
+  }
+}
+
+const inspectSource = async (
+  source: Source,
+  artifact: AutoitAutohotkeyReport["artifact"],
+  input: InspectAutoitAutohotkeyInput,
+  signal: AbortSignal | undefined,
+): Promise<AutoitAutohotkeyReport> => {
+  signal?.throwIfAborted();
+  const leading = readAu3Subtype(source.prefix);
+  if (leading !== undefined)
+    return finish({
+      artifact,
+      format: "a3x",
+      architecture: null,
+      autohotkey_scripts: [],
+      autoit_containers: [
+        { location: "file-start", offset: 0, bytes: source.size, ...leading },
+      ],
+      packer_sections: [],
+    });
+  const image = await readPeImageFromReader(source, "headers");
+  const sections: readonly PeImageSection[] = image.sections;
+  const read = (offset: number, length: number) =>
+    source.readRange(offset, length);
+  const locate = (name: string | number) =>
+    locatePeResourcePayloads(
+      source.prefix,
+      source.size,
+      read,
+      RT_RCDATA,
+      name,
+      input.max_entries,
+      "complete",
+    );
+
+  const scripts: AutohotkeyScript[] = [];
+  for (const key of [
+    AUTOHOTKEY_SCRIPT_RESOURCE_NAME,
+    AUTOHOTKEY_SCRIPT_RESOURCE_ID,
+  ] as const) {
+    for (const range of await locate(key)) {
+      signal?.throwIfAborted();
+      const bytes = await source.readRange(range.offset, range.bytes);
+      const facts = readAutohotkeyScript(bytes);
+      // ID 1 is a common resource ID; only Ahk2Exe's first line ties it to AutoHotkey.
+      if (typeof key === "number" && facts.compiler_version === null) continue;
+      scripts.push({
+        resource:
+          typeof key === "string"
+            ? { kind: "name", name: key }
+            : { kind: "id", id: key },
+        offset: range.offset,
+        bytes: range.bytes,
+        sha256: sha256Hex(bytes),
+        ...facts,
+      });
+    }
+  }
+
+  const containers: AutoitContainer[] = [];
+  for (const range of await locate(AUTOIT_SCRIPT_RESOURCE_NAME)) {
+    const header = await source.readRange(
+      range.offset,
+      Math.min(range.bytes, AU3_CONTAINER_HEADER_BYTES),
+    );
+    const subtype = readAu3Subtype(header);
+    if (subtype !== undefined)
+      containers.push({
+        location: "rcdata-script",
+        offset: range.offset,
+        bytes: range.bytes,
+        ...subtype,
+      });
+  }
+  const overlay = computePeOverlay(
+    {
+      sizeOfHeaders: image.pe_size_of_headers,
+      sectionAlignment: image.pe_section_alignment,
+      fileAlignment: image.pe_file_alignment,
+      sections: sections.map((section, index) => ({
+        index,
+        name: section.name,
+        pointerToRawData: section.raw_offset,
+        sizeOfRawData: section.raw_size,
+        characteristics: section.characteristics,
+      })),
+    },
+    source.size,
+    image.pe_data_directories[4],
+  );
+  const overlayStart = overlay.image_end;
+  if (source.size - overlayStart >= AU3_CONTAINER_HEADER_BYTES) {
+    const subtype = readAu3Subtype(
+      await source.readRange(overlayStart, AU3_CONTAINER_HEADER_BYTES),
+    );
+    if (subtype !== undefined)
+      containers.push({
+        location: "overlay",
+        offset: overlayStart,
+        bytes: source.size - overlayStart,
+        ...subtype,
+      });
+  }
+
+  const packed = new Set<string>(PACKER_SECTION_NAMES);
+  return finish({
+    artifact,
+    format: "pe",
+    architecture: binaryMetadataArchitecture(image.architecture) ?? null,
+    autohotkey_scripts: scripts,
+    autoit_containers: containers,
+    packer_sections: sections
+      .map((section) => section.name)
+      .filter((name) => packed.has(name)),
+  });
+};
+
+const finish = (
+  report: Omit<AutoitAutohotkeyReport, "verdict" | "limitations">,
+): AutoitAutohotkeyReport => ({
+  ...report,
+  verdict: classifyCompiledScript(report),
+  limitations: [...LIMITATIONS],
+});
+
+const autoitAutohotkeyFailure = (
+  cause: unknown,
+  input: InspectAutoitAutohotkeyInput,
+  observed?: { readonly sha256: string; readonly bytes: number },
+) => {
+  const facts = artifactFilePrimaryFacts(cause);
+  const reportedLimitContext = {
+    max_file_bytes: input.max_file_bytes,
+    max_entries: input.max_entries,
+  };
+  const primary = classifyProviderFailure(
+    facts.cause,
+    offlineArtifactFailureDialect(facts, {
+      providerId: AUTOIT_AUTOHOTKEY_PROVIDER.id,
+      operation: OPERATION,
+      path: input.path,
+      description: "PE executable or AutoIt .a3x file",
+      fallbackMessage: "AutoIt and AutoHotkey inspection failed.",
+      recognise: (failure, origin) => {
+        const readBudget = artifactReadBudgetConstraint(
+          OPERATION,
+          failure,
+          reportedLimitContext,
+        );
+        if (readBudget !== undefined) return readBudget;
+        if (
+          origin === "owned-or-classified" &&
+          failure instanceof ArtifactReaderFailure &&
+          failure.reason === "limit" &&
+          failure.boundary === "file-size"
+        )
+          return artifactFileCeilingConstraint(
+            OPERATION,
+            failure,
+            {
+              name: "The PE whole-file ceiling (32-bit file offsets)",
+              bytes: PE_FILE_CEILING_BYTES,
+            },
+            reportedLimitContext,
+          );
+        if (
+          origin === "owned-or-classified" &&
+          isParseLimit(failure, "pe") &&
+          peResourceLimitBoundary(failure.failure.limit) === "capacity"
+        )
+          return parseLimitConstraint(OPERATION, "capacity", failure, {
+            reportedLimitContext: {
+              ...reportedLimitContext,
+              max_entries: failure.failure.limit.maximum,
+            },
+            retryable: false,
+            limit: peResourceEntryLimit(failure.failure.limit.maximum),
+          });
+        return undefined;
+      },
+    }),
+  );
+  return projectStableArtifactFailure(
+    cause,
+    primary,
+    input.path,
+    AUTOIT_AUTOHOTKEY_PROVIDER.id,
+    OPERATION,
+    observed,
+  );
+};

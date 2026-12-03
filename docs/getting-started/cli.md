@@ -764,6 +764,18 @@ only, and a declared section that could not be decoded is partial coverage. Pass
 opened; pass the DWARF file inside it. See
 [DWARF compile units](../guides/native/dwarf-units.md).
 
+Identify a compiled AutoIt or AutoHotkey executable and read its AutoHotkey
+script:
+
+```bash
+rea inspect-autoit-autohotkey /absolute/path/to/tool.exe --json
+```
+
+AutoHotkey scripts are stored as text and are returned whole. AutoIt scripts
+are encrypted by the compiler; REA reports where the AU3 container is and its
+EA05/EA06 subtype, but does not decrypt it. See
+[AutoIt and AutoHotkey executables](../guides/native/autoit-autohotkey.md).
+
 Identify a Nim, Zig, GHC, OCaml or D toolchain, including in a stripped image:
 
 ```bash

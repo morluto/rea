@@ -256,6 +256,10 @@ explicit path or endpoint and do not need it.
     ([certificates](https://github.com/morluto/rea/blob/main/docs/pe-certificates.md),
     [imports](https://github.com/morluto/rea/blob/main/docs/pe-imports.md),
     [load configuration](https://github.com/morluto/rea/blob/main/docs/pe-load-config.md)).
+  - Compiled AutoHotkey or AutoIt `.exe`, or an AutoIt `.a3x`:
+    `inspect_autoit_autohotkey` returns the AutoHotkey script text; AutoIt
+    scripts are located but stay encrypted
+    ([AutoIt and AutoHotkey guide](https://github.com/morluto/rea/blob/main/docs/guides/native/autoit-autohotkey.md)).
   - Windows `.lnk` shortcut: `inspect_windows_shortcut`; the target is not
     resolved ([shortcut guide](https://github.com/morluto/rea/blob/main/docs/guides/native/windows-shortcut.md)).
   - ELF, PE and Mach-O hardening: `inspect_binary_hardening`; use

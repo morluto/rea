@@ -405,6 +405,7 @@ export const ENTRY_FILES = Object.freeze(
         "pe/PeOverlayProvider.ts",
         "pe/PeResourcesProvider.ts",
         "pwntools/PwntoolsDecoder.ts",
+        "compiledScript/AutoitAutohotkeyProvider.ts",
         "pwntools/PwntoolsLayoutProvider.ts",
         "pwntools/PwntoolsProviderIdentity.ts",
         "pwntools/PwntoolsRecordedCrashProvider.ts",
