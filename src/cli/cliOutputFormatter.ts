@@ -478,44 +478,20 @@ const formatMarkdown = (
   value: unknown,
   path: readonly string[] = [],
 ): string => {
-  if (value === undefined) return "";
-  if (isScalar(value)) {
-    if (path.length === 0) return escapeMarkdownText(String(value));
-    return `${markdownHeading(path)}${escapeMarkdownText(String(value))}`;
-  }
+  const section = (text: string): string =>
+    path.length === 0 ? text : `${markdownHeading(path)}${text}`;
+  if (value === undefined && path.length === 0) return "";
+  if (isScalar(value)) return section(escapeMarkdownText(String(value)));
   if (Array.isArray(value)) {
-    if (isObjectArray(value)) {
-      const table = formatObjectTable(value);
-      return path.length === 0 ? table : `${markdownHeading(path)}${table}`;
-    }
-    return formatMarkdown(markdownCell(value), path);
+    if (isObjectArray(value)) return section(formatObjectTable(value));
+    const cell = markdownCell(value);
+    return path.length === 0
+      ? formatMarkdown(cell)
+      : section(escapeMarkdownText(cell));
   }
-
   const object = value as Record<string, unknown>;
-  const entries = Object.entries(object);
-  if (path.length === 0 && isFlatObject(object))
-    return formatKeyValueTable(object);
-
-  const needsHeadings =
-    path.length > 0 ||
-    entries.length > 1 ||
-    entries.some(([, child]) => !isScalar(child));
-  if (!needsHeadings) return formatKeyValueTable(object);
-
-  return entries
-    .map(([key, child]) => {
-      const childPath = [...path, key];
-      const heading = markdownHeading(childPath);
-      if (isScalar(child))
-        return `${heading}${escapeMarkdownText(String(child))}`;
-      if (isObjectArray(child)) return `${heading}${formatObjectTable(child)}`;
-      if (isRecord(child)) {
-        const nested = child as Record<string, unknown>;
-        return isFlatObject(nested)
-          ? `${heading}${formatKeyValueTable(nested)}`
-          : formatMarkdown(nested, childPath);
-      }
-      return `${heading}${escapeMarkdownText(markdownCell(child))}`;
-    })
+  if (isFlatObject(object)) return section(formatKeyValueTable(object));
+  return Object.entries(object)
+    .map(([key, child]) => formatMarkdown(child, [...path, key]))
     .join("\n\n");
 };
