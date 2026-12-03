@@ -8,6 +8,11 @@ import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { parseEvidence } from "../dist/domain/evidence.js";
 import {
+  completeEvidenceCliArguments,
+  completeEvidenceClient,
+} from "./lib/complete-evidence.mjs";
+import { requireVerifierGhidraInstallation } from "./lib/ghidra-installation-inspection.mjs";
+import {
   requireMcpOperationResult,
   requireMcpOutput,
   requireMcpToolError,
@@ -28,10 +33,7 @@ if (!["linux", "darwin"].includes(process.platform))
   throw new Error(
     "TriCore ELF verification requires a Linux or macOS Ghidra host.",
   );
-if (process.env.GHIDRA_INSTALL_DIR === undefined)
-  throw new Error(
-    "Set GHIDRA_INSTALL_DIR to a bring-your-own Ghidra installation.",
-  );
+const installation = await requireVerifierGhidraInstallation(process.env);
 
 /**
  * Build a deterministic 0x110-byte little-endian TriCore ELF32 executable:
@@ -116,14 +118,20 @@ await writeFile(path, bytes);
 await writeFile(relPath, buildTriCoreElf({ type: 1 }));
 const entrypoint = join(root, "scripts", "rea.mjs");
 const env = {
-  ...process.env,
+  PATH: process.env.PATH ?? "/usr/bin:/bin",
   TMPDIR: runtime,
   TMP: runtime,
   TEMP: runtime,
   REA_LOG_LEVEL: "silent",
   REA_ANALYSIS_PROVIDER: "ghidra",
   REA_PROCESS_RUN_ID: run.run_id,
+  GHIDRA_INSTALL_DIR: installation.installDir,
+  JAVA_HOME: installation.javaHome,
+  HOPPER_LAUNCHER_PATH: "/rea-unconfigured-deep-provider/hopper",
 };
+for (const setting of ["GHIDRA_HEADLESS_MAXMEM", "GHIDRA_MAXMEM"]) {
+  if (process.env[setting] !== undefined) env[setting] = process.env[setting];
+}
 const commands = await createVerifierCommands();
 const transport = new StdioClientTransport({
   command: process.execPath,
@@ -131,7 +139,9 @@ const transport = new StdioClientTransport({
   env,
   stderr: "pipe",
 });
-const client = new Client({ name: "rea-real-tricore-proof", version: "1" });
+const client = completeEvidenceClient(
+  new Client({ name: "rea-real-tricore-proof", version: "1" }),
+);
 let stderr = "";
 transport.stderr?.on("data", (chunk) => {
   stderr = (stderr + chunk.toString()).slice(-65536);
@@ -147,9 +157,15 @@ try {
   assert.equal(opened.architecture, "tricore");
   const status = await call("binary_session");
   const image = evidence(await call("inspect_native_load_image"));
-  assert.equal(image.normalized_result.architecture, "tricore");
-  assert.equal(image.normalized_result.language_id, "tricore:LE:32:tc29x");
-  assert.equal(image.normalized_result.compiler_spec_id, "default");
+  assert.equal(image.subject.identity.architecture, "tricore");
+  assert.equal(
+    image.normalized_result.observations.language_id,
+    "tricore:LE:32:tc29x",
+  );
+  assert.equal(
+    image.normalized_result.observations.compiler_spec_id,
+    "default",
+  );
   assert.equal(
     image.analysis_profile.parameters.language_id,
     "tricore:LE:32:tc29x",
@@ -206,11 +222,13 @@ try {
     process.execPath,
     [
       entrypoint,
-      "inspect-native-load-image",
-      path,
-      "--provider",
-      "ghidra",
-      "--json",
+      ...completeEvidenceCliArguments([
+        "inspect-native-load-image",
+        path,
+        "--provider",
+        "ghidra",
+        "--json",
+      ]),
     ],
     { env, timeout: 240000, maxBuffer: 16 * 1024 * 1024 },
   );
