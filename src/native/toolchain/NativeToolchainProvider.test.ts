@@ -1,7 +1,11 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it } from "vitest";
-import { identifyNativeToolchainInputSchema } from "../../domain/native/nativeToolchain.js";
+import {
+  identifyNativeToolchainInputSchema,
+  MAX_TOOLCHAIN_VERSION_BYTES,
+  toolchainVersionBytes,
+} from "../../domain/native/nativeToolchain.js";
 import {
   CPU_ARM64,
   CPU_X86_64,
@@ -405,4 +409,45 @@ it("refuses a non-native file as a target failure", async () => {
   const { result } = await inspect(Buffer.from("plain text, not an image"));
   expect(result.ok).toBe(false);
   if (!result.ok) expect(result.error._tag).toBe("AnalysisTargetFailureError");
+});
+
+it("stops before a string that would take stated versions past their byte bound", async () => {
+  const versions = Array.from(
+    { length: 8000 },
+    (_, index) => `zig 0.0.${String(index)}`,
+  );
+  let kept = 0;
+  let used = 0;
+  while (
+    used + toolchainVersionBytes(versions[kept]!.slice(4)) <=
+    MAX_TOOLCHAIN_VERSION_BYTES
+  ) {
+    used += toolchainVersionBytes(versions[kept]!.slice(4));
+    kept += 1;
+  }
+  const { result, bytes } = await inspect(
+    elfImage({
+      sections: [
+        {
+          name: ".rodata",
+          body: strings("attempt to unwrap error", ...versions),
+        },
+      ],
+    }),
+  );
+  if (!result.ok) throw new Error(result.error.message);
+  const value = result.value;
+  const stop =
+    bytes.indexOf(Buffer.from(`\0${versions[kept]!}\0`, "latin1")) + 1;
+  const producer = value.markers.find((marker) => marker.id === "zig.producer");
+  expect(producer?.versions).toEqual(
+    versions.slice(0, kept).map((text) => text.slice(4)),
+  );
+  expect(producer?.occurrences).toBe(kept);
+  expect(value.coverage).toMatchObject({ status: "partial" });
+  expect(value.coverage.reason).toContain(`image byte ${String(stop)}`);
+  expect(value.coverage.examined_bytes).toBeLessThan(
+    value.coverage.image_bytes,
+  );
+  expect(value.verdict).toMatchObject({ language: "zig", version: null });
 });

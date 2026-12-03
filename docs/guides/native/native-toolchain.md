@@ -90,6 +90,10 @@ earlier code stays unread. `coverage` reports `examined_bytes`, `image_bytes`,
 `strings_examined`, and `strings_truncated` (runs longer than the 4096 bytes
 matched). It is `partial`, with a reason, when the budget stopped the search;
 a verdict from partial coverage is based on the bytes examined.
+The `versions` of all markers together are kept up to 64 KiB of JSON. A
+compiler states one version, so only a crafted image reaches this: the search
+then stops before the string that would pass the bound, and `coverage` is
+`partial` with a reason that names that string's file offset.
 `max_file_bytes` (default and maximum 512 MiB) refuses a larger file.
 
 UTF-16 text is not searched, and Go and Rust markers are not listed here.

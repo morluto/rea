@@ -56,6 +56,15 @@ export const MIN_TOOLCHAIN_STRING_BYTES = 4;
 export const MAX_TOOLCHAIN_STRING_BYTES = 4096;
 /** Locations retained per marker; `occurrences` still counts every match. */
 export const MAX_TOOLCHAIN_MARKER_LOCATIONS = 4;
+/**
+ * JSON bytes of distinct stated versions one scan may keep, across all markers.
+ * A compiler states one version; the scan stops before a string that would pass
+ * this, so every version it reports is kept and the rest of the image is unread.
+ */
+export const MAX_TOOLCHAIN_VERSION_BYTES = 64 * 1024;
+/** JSON bytes one stated version adds to a version list, comma included. */
+export const toolchainVersionBytes = (version: string): number =>
+  JSON.stringify(version).length + 1;
 /** Characters of matched text retained per location. */
 export const MAX_TOOLCHAIN_MARKER_TEXT = 160;
 
@@ -653,6 +662,21 @@ export const nativeToolchainSchema = z
   })
   .superRefine((report, context) => {
     const { coverage } = report;
+    if (
+      report.markers.reduce(
+        (total, marker) =>
+          marker.versions.reduce(
+            (sum, version) => sum + toolchainVersionBytes(version),
+            total,
+          ),
+        0,
+      ) > MAX_TOOLCHAIN_VERSION_BYTES
+    )
+      context.addIssue({
+        code: "custom",
+        path: ["markers"],
+        message: `Stated versions exceed ${String(MAX_TOOLCHAIN_VERSION_BYTES)} JSON bytes`,
+      });
     if ((coverage.status === "complete") !== (coverage.reason === null))
       context.addIssue({
         code: "custom",

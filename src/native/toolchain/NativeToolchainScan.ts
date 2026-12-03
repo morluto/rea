@@ -7,8 +7,10 @@ import {
   MAX_TOOLCHAIN_MARKER_LOCATIONS,
   MAX_TOOLCHAIN_MARKER_TEXT,
   MAX_TOOLCHAIN_STRING_BYTES,
+  MAX_TOOLCHAIN_VERSION_BYTES,
   MIN_TOOLCHAIN_STRING_BYTES,
   matchToolchainMarkers,
+  toolchainVersionBytes,
   TOOLCHAIN_MARKERS,
   type NativeToolchainMarker,
   type NativeToolchainReport,
@@ -183,6 +185,9 @@ export const scanToolchainMarkers = async (
   >();
   let stringsExamined = 0;
   let stringsTruncated = 0;
+  let versionBytes = 0;
+  /** Image offset of the string that would pass MAX_TOOLCHAIN_VERSION_BYTES. */
+  let stoppedAt: number | undefined;
 
   let runStart = -1;
   let runLength = 0;
@@ -198,9 +203,23 @@ export const scanToolchainMarkers = async (
 
   const emit = (text: string) => {
     if (runLength >= MIN_TOOLCHAIN_STRING_BYTES) {
+      const hits = matchToolchainMarkers(text);
+      // Account for new versions before keeping any fact from this string.
+      let added = 0;
+      for (const hit of hits)
+        if (
+          hit.version !== null &&
+          found.get(hit.marker.id)?.versions.has(hit.version) !== true
+        )
+          added += toolchainVersionBytes(hit.version);
+      if (versionBytes + added > MAX_TOOLCHAIN_VERSION_BYTES) {
+        stoppedAt = runStart;
+        return;
+      }
+      versionBytes += added;
       stringsExamined += 1;
       if (runLength > MAX_TOOLCHAIN_STRING_BYTES) stringsTruncated += 1;
-      for (const hit of matchToolchainMarkers(text)) {
+      for (const hit of hits) {
         const entry = found.get(hit.marker.id) ?? {
           occurrences: 0,
           locations: [],
@@ -230,7 +249,7 @@ export const scanToolchainMarkers = async (
   };
 
   let examined = 0;
-  for (const range of order) {
+  scan: for (const range of order) {
     const end = Math.min(range.end, range.start + (scanBytes - examined));
     if (end <= range.start) break;
     for (let base = range.start; base < end; base += SCAN_CHUNK_BYTES) {
@@ -249,18 +268,27 @@ export const scanToolchainMarkers = async (
           runLength += 1;
           continue;
         }
-        if (runStart >= 0)
+        if (runStart >= 0) {
           emit(
             runLength >= MIN_TOOLCHAIN_STRING_BYTES
               ? textOf(chunk, segmentStart, index)
               : "",
           );
+          if (stoppedAt !== undefined) {
+            examined += stoppedAt - range.start;
+            break scan;
+          }
+        }
       }
       // A run still open continues into the next chunk from its first byte.
       if (runStart >= 0) carried = textOf(chunk, segmentStart, chunk.length);
     }
     // A run ends with its range; one cut by max_scan_bytes is matched on the bytes examined.
     if (runStart >= 0) emit(carried);
+    if (stoppedAt !== undefined) {
+      examined += stoppedAt - range.start;
+      break;
+    }
     examined += end - range.start;
   }
 
@@ -296,7 +324,9 @@ export const scanToolchainMarkers = async (
       strings_truncated: stringsTruncated,
       reason: complete
         ? null
-        : `max_scan_bytes stopped the search after ${String(examined)} of ${String(source.size)} image bytes; markers in the remaining bytes were not examined. Sections without instructions are searched first, then bytes outside sections, then instruction sections.`,
+        : stoppedAt !== undefined
+          ? `The next string would take stated versions past ${String(MAX_TOOLCHAIN_VERSION_BYTES)} JSON bytes, so the search stopped before the string at image byte ${String(stoppedAt + fileOffset)}, after ${String(examined)} of ${String(source.size)} image bytes; markers in the remaining bytes were not examined. A compiler states one version; examine the listed version marker locations.`
+          : `max_scan_bytes stopped the search after ${String(examined)} of ${String(source.size)} image bytes; markers in the remaining bytes were not examined. Sections without instructions are searched first, then bytes outside sections, then instruction sections.`,
     },
   };
 };
