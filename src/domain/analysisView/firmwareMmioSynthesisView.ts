@@ -43,41 +43,27 @@ export const firmwareMmioSynthesisViewItemsSchema = z.union([
   ),
 ]);
 
-const {
-  artifact,
-  architecture,
-  base_address,
-  scan_offset,
-  scan_start_address,
-  mmio_only,
-  decoded_instructions,
-  scan_file_range,
-  coverage,
-  svd_peripherals,
-} = firmwareMmioSynthesisSchema.shape;
-
-const counts = {
-  synthesis_count: z.int().nonnegative(),
-  load_synthesis_count: z.int().nonnegative(),
-  store_synthesis_count: z.int().nonnegative(),
-  materialization_synthesis_count: z.int().nonnegative(),
-  peripheral_group_count: z.int().nonnegative(),
-  anomaly_count: z.int().nonnegative(),
-};
-
-export const firmwareMmioSynthesisSummarySchema = z.strictObject({
-  artifact,
-  architecture,
-  base_address,
-  scan_offset,
-  scan_start_address,
-  mmio_only,
-  decoded_instructions,
-  scan_file_range,
-  coverage,
-  svd_peripherals,
-  ...counts,
-});
+export const firmwareMmioSynthesisSummarySchema = firmwareMmioSynthesisSchema
+  .pick({
+    artifact: true,
+    architecture: true,
+    base_address: true,
+    scan_offset: true,
+    scan_start_address: true,
+    mmio_only: true,
+    decoded_instructions: true,
+    scan_file_range: true,
+    coverage: true,
+    svd_peripherals: true,
+  })
+  .extend({
+    synthesis_count: z.int().nonnegative(),
+    load_synthesis_count: z.int().nonnegative(),
+    store_synthesis_count: z.int().nonnegative(),
+    materialization_synthesis_count: z.int().nonnegative(),
+    peripheral_group_count: z.int().nonnegative(),
+    anomaly_count: z.int().nonnegative(),
+  });
 
 const readReport = createAnalysisViewResultReader(firmwareMmioSynthesisSchema);
 
