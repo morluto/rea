@@ -789,6 +789,7 @@
 * **adb:** link stub executables to one launched dispatcher ([#15698](https://github.com/morluto/rea/issues/15698)) ([6bcec12](https://github.com/morluto/rea/commit/6bcec126c7aa820ec2c3d813f040323d65fb4356))
 * **admission:** pin process-capture host, Mach-O target and timer-ceiling admission ([#15397](https://github.com/morluto/rea/issues/15397)) ([3df3253](https://github.com/morluto/rea/commit/3df325342860a429b461b5a33e8cafbc4dda18a7))
 * **analysis-view:** reuse graph binding for source fixtures ([#16338](https://github.com/morluto/rea/issues/16338)) ([1b3e3ee](https://github.com/morluto/rea/commit/1b3e3ee83ed0b9feb35d08c194caffa9d9d42dc3))
+* **analysis-view:** share Go build info fixtures ([#16487](https://github.com/morluto/rea/issues/16487)) ([c9fdde5](https://github.com/morluto/rea/commit/c9fdde5b4ad0940e9843a688b9827d6356f237b8))
 * **analysis-view:** share managed method request fixtures ([#16460](https://github.com/morluto/rea/issues/16460)) ([3d46797](https://github.com/morluto/rea/commit/3d46797864c5c2ec6578fbea022fed0d03adb996))
 * **analysis-view:** share module reference page fixtures ([#16227](https://github.com/morluto/rea/issues/16227)) ([48eaf6c](https://github.com/morluto/rea/commit/48eaf6ceb71c44bd56534ba8583505634301c081))
 * **analysis-view:** share procedure reference page fixtures ([#16480](https://github.com/morluto/rea/issues/16480)) ([ae83a42](https://github.com/morluto/rea/commit/ae83a42131d1c7c892af6f830e1dd61cd131325a))
