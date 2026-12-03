@@ -306,6 +306,7 @@
 * **bink:** share table layout results ([#15736](https://github.com/morluto/rea/issues/15736)) ([67a4531](https://github.com/morluto/rea/commit/67a4531be25d7bf393178c08007e3857eb47c1ad))
 * **browser:** share capture dimension result assembly ([#15988](https://github.com/morluto/rea/issues/15988)) ([f8eea84](https://github.com/morluto/rea/commit/f8eea8407662515c637de11010a9cfe69cd94e29))
 * **browser:** share captured-script resource ownership ([#15537](https://github.com/morluto/rea/issues/15537)) ([866dac2](https://github.com/morluto/rea/commit/866dac2e9bf6ecf644641a71caa303c640a41dae))
+* **browser:** share ordinary event digest projection ([#16300](https://github.com/morluto/rea/issues/16300)) ([b485510](https://github.com/morluto/rea/commit/b4855108d28562898b5fd79afc1324707aca3222))
 * **browser:** share scenario artifact difference formatting ([#15710](https://github.com/morluto/rea/issues/15710)) ([8441418](https://github.com/morluto/rea/commit/84414182c9ed6b0154cc903219388b1cee63b132))
 * **browser:** share scenario record page assembly ([#15797](https://github.com/morluto/rea/issues/15797)) ([f0173f7](https://github.com/morluto/rea/commit/f0173f7f308f0a2dbbbc18a2e90808ab0e65fadc))
 * **bun:** share graph suffix reads ([#15975](https://github.com/morluto/rea/issues/15975)) ([4e4b508](https://github.com/morluto/rea/commit/4e4b508509f3788f2faa927d4f7b9176bc6e7f57))
