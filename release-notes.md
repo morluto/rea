@@ -725,6 +725,7 @@
 * **cli:** select export-web-scripts' capture file in the contract parity check ([#15418](https://github.com/morluto/rea/issues/15418)) ([0b7f222](https://github.com/morluto/rea/commit/0b7f2229b52b02dd34b0f5e84819ef76e352171d))
 * **cli:** share address and procedure discovery fixtures ([#15871](https://github.com/morluto/rea/issues/15871)) ([48f886b](https://github.com/morluto/rea/commit/48f886bdef398e5b49d31d8fc308c34aed1af636))
 * **cli:** share artifact inspection response parsing ([#16176](https://github.com/morluto/rea/issues/16176)) ([7214570](https://github.com/morluto/rea/commit/72145706eac9154a8433f25fb0459ce29a40d4bc))
+* **cli:** share literal Evidence bundle arguments ([#16291](https://github.com/morluto/rea/issues/16291)) ([cf54d0a](https://github.com/morluto/rea/commit/cf54d0af983711776974189e766e813a26ad1b28))
 * **cli:** share Markdown literal Evidence fixtures ([#15858](https://github.com/morluto/rea/issues/15858)) ([23c4318](https://github.com/morluto/rea/commit/23c43186c8f75e9a4c6a39c9b92b7d4db5d43c0d))
 * **cli:** share probe contract fixtures ([#16278](https://github.com/morluto/rea/issues/16278)) ([4f0f74f](https://github.com/morluto/rea/commit/4f0f74f43bf61e7e23746723929c07bc61bd65a6))
 * **cli:** share reference-source import fixture ([#16166](https://github.com/morluto/rea/issues/16166)) ([5951ceb](https://github.com/morluto/rea/commit/5951ceb10587511fe777038800dc78d3ee1925d3))
