@@ -452,6 +452,7 @@
 * **javascript:** share built-in graph relation resolution ([#15881](https://github.com/morluto/rea/issues/15881)) ([f8767e9](https://github.com/morluto/rea/commit/f8767e9b7115991567899b9c3e52ec8a780ab4e3))
 * **javascript:** share bundler registration retention ([#16026](https://github.com/morluto/rea/issues/16026)) ([552fc71](https://github.com/morluto/rea/commit/552fc7149ad902ad71ee2fcd312b76e915a6a448))
 * **javascript:** share bundler runtime edge projection ([#16044](https://github.com/morluto/rea/issues/16044)) ([cc01f91](https://github.com/morluto/rea/commit/cc01f9116182c79f49f5a556e85e2d7daea60448))
+* **javascript:** share container entry graph identities ([#16293](https://github.com/morluto/rea/issues/16293)) ([4af8651](https://github.com/morluto/rea/commit/4af8651f6d6864974f0792b54743b52acda1931d))
 * **javascript:** share Electron graph edge projection ([#15479](https://github.com/morluto/rea/issues/15479)) ([3e565f4](https://github.com/morluto/rea/commit/3e565f4bf638bee3eb19e822ed52758118a3dbf6))
 * **javascript:** share graph finding source projection ([#16243](https://github.com/morluto/rea/issues/16243)) ([103fbab](https://github.com/morluto/rea/commit/103fbabb6c2eb53307ccd0e4843f79a83fa855bd))
 * **javascript:** share semantic callable node lookup ([#16018](https://github.com/morluto/rea/issues/16018)) ([3abd5b2](https://github.com/morluto/rea/commit/3abd5b25cdf7d8ad9d34731c1f8cf6035c034a14))
