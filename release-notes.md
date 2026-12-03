@@ -857,6 +857,7 @@
 * **javascript:** reuse source-to-bundle graph fixtures ([#16312](https://github.com/morluto/rea/issues/16312)) ([e414ae0](https://github.com/morluto/rea/commit/e414ae0fd20e36fd2321a22b9e71b5d9a9d5382f))
 * **javascript:** share application version comparison CLI setup ([#15986](https://github.com/morluto/rea/issues/15986)) ([567441f](https://github.com/morluto/rea/commit/567441f50cc4e34706b25cf030f2d22ac543d70d))
 * **javascript:** share CLI and MCP Evidence checks ([#15741](https://github.com/morluto/rea/issues/15741)) ([ca0ab10](https://github.com/morluto/rea/commit/ca0ab102ababadccaec0275341ba909d84f0dac3))
+* **javascript:** share CLI and MCP session app fixtures ([#16368](https://github.com/morluto/rea/issues/16368)) ([b352b30](https://github.com/morluto/rea/commit/b352b301c72c837787c1fb6b6ea50215c59da552))
 * **javascript:** share graph comparison inputs ([#15763](https://github.com/morluto/rea/issues/15763)) ([55d86fa](https://github.com/morluto/rea/commit/55d86facac584f9884ee10f06b0ba6dd69883fd0))
 * **javascript:** share literal mapping assertions ([#16360](https://github.com/morluto/rea/issues/16360)) ([7a06eba](https://github.com/morluto/rea/commit/7a06eba0f5890452bd197ba5579ff381e45266d7))
 * **javascript:** share named call fixture traversal ([#15962](https://github.com/morluto/rea/issues/15962)) ([f02b3e3](https://github.com/morluto/rea/commit/f02b3e3ada232c66d0802c9bf7fdc5a65f61928b))
