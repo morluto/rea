@@ -89,6 +89,24 @@ type StoredEntry = ArtifactEntry & {
     | { readonly kind: "memory"; readonly bytes: Buffer };
 };
 
+const xarEntryMetadata = (
+  file: XarTocFile,
+  data: XarTocFile["data"],
+): MacosPkgEntryMetadata => ({
+  kind: "macos-pkg-entry",
+  role: "xar-file",
+  encoding: data?.encoding ?? null,
+  data_offset: data?.offset ?? null,
+  archived_length: data?.length ?? null,
+  extracted_size: data?.size ?? null,
+  archived_checksum: data?.archivedChecksum ?? null,
+  extracted_checksum: data?.extractedChecksum ?? null,
+  mode: file.mode,
+  uid: null,
+  gid: null,
+  symlink_target: file.link,
+});
+
 const xarExpansionCharge = (entry: StoredEntry): number =>
   entry.origin.kind === "xar" &&
   entry.origin.archivedLength > 0 &&
@@ -432,6 +450,10 @@ export class MacosPkgArtifactReader implements ArtifactReader {
     this.#expansionBudgetBytes =
       this.#expandedBytes ?? artifactExpansionBudgetBytes(initial.size);
     const metadata = emptyMetadata();
+    const finishUnknown = (message: string): void => {
+      this.#metadata = metadata;
+      this.#coverage = { status: "unknown", limitations: [message] };
+    };
     const prefix = await readArtifactFileBytes(
       MACOS_PKG_FORMAT,
       handle,
@@ -453,23 +475,13 @@ export class MacosPkgArtifactReader implements ArtifactReader {
         message: `XAR header is truncated: ${String(prefix.length)} bytes, expected ${String(XAR_HEADER_MIN_BYTES)}`,
         path: null,
       });
-      this.#metadata = metadata;
-      this.#coverage = {
-        status: "unknown",
-        limitations: [metadata.refusals[0]!.message],
-      };
-      return;
+      return finishUnknown(metadata.refusals[0]!.message);
     }
     const parsed = parseXarHeader(prefix);
     if (!parsed.ok) {
       metadata.refusals.push(refusalFromParse(parsed.error, null));
       if (parsed.error.kind === "limit") throw readerFailure(parsed.error);
-      this.#metadata = metadata;
-      this.#coverage = {
-        status: "unknown",
-        limitations: [parsed.error.message],
-      };
-      return;
+      return finishUnknown(parsed.error.message);
     }
     const header = parsed.value;
     metadata.xar = {
@@ -495,12 +507,7 @@ export class MacosPkgArtifactReader implements ArtifactReader {
         message: `XAR TOC compressed length ${String(header.tocCompressedLength)} extends past the ${String(initial.size)}-byte file`,
         path: null,
       });
-      this.#metadata = metadata;
-      this.#coverage = {
-        status: "unknown",
-        limitations: [metadata.refusals.at(-1)!.message],
-      };
-      return;
+      return finishUnknown(metadata.refusals.at(-1)!.message);
     }
     const compressedToc = await readArtifactFileBytes(
       MACOS_PKG_FORMAT,
@@ -535,23 +542,13 @@ export class MacosPkgArtifactReader implements ArtifactReader {
             : "XAR TOC zlib inflate failed",
         path: null,
       });
-      this.#metadata = metadata;
-      this.#coverage = {
-        status: "unknown",
-        limitations: [metadata.refusals.at(-1)!.message],
-      };
-      return;
+      return finishUnknown(metadata.refusals.at(-1)!.message);
     }
     const toc = parseXarTocXml(tocXml);
     if (!toc.ok) {
       if (toc.error.kind === "limit") throw readerFailure(toc.error);
       metadata.refusals.push(refusalFromParse(toc.error, null));
-      this.#metadata = metadata;
-      this.#coverage = {
-        status: "unknown",
-        limitations: [toc.error.message],
-      };
-      return;
+      return finishUnknown(toc.error.message);
     }
     const heapLength = metadata.xar.heap_length ?? 0;
     const signatures = toc.value.signatures;
@@ -666,7 +663,6 @@ export class MacosPkgArtifactReader implements ArtifactReader {
   ): string | undefined {
     const data = file.data;
     if (data === null) return undefined;
-    const role = "xar-file" as const;
     // Key by TOC occurrence: a later record at the same path is a distinct
     // occurrence, not a replacement of the earlier one.
     const adapterKey = `pkg:xar:${String(tocIndex)}:${file.path}`;
@@ -691,20 +687,7 @@ export class MacosPkgArtifactReader implements ArtifactReader {
       limitations: [],
       adapterKey,
       ...(linkTarget === undefined ? {} : { linkTarget }),
-      formatMetadata: {
-        kind: "macos-pkg-entry",
-        role,
-        encoding: data.encoding,
-        data_offset: data.offset,
-        archived_length: data.length,
-        extracted_size: data.size,
-        archived_checksum: data.archivedChecksum,
-        extracted_checksum: data.extractedChecksum,
-        mode: file.mode,
-        uid: null,
-        gid: null,
-        symlink_target: file.link,
-      },
+      formatMetadata: xarEntryMetadata(file, data),
       origin: {
         kind: "xar",
         heapOffset: heapStart + data.offset,
@@ -758,20 +741,7 @@ export class MacosPkgArtifactReader implements ArtifactReader {
           : [],
       adapterKey,
       ...(linkTarget === undefined ? {} : { linkTarget }),
-      formatMetadata: {
-        kind: "macos-pkg-entry",
-        role: "xar-file",
-        encoding: null,
-        data_offset: null,
-        archived_length: null,
-        extracted_size: null,
-        archived_checksum: null,
-        extracted_checksum: null,
-        mode: file.mode,
-        uid: null,
-        gid: null,
-        symlink_target: file.link,
-      },
+      formatMetadata: xarEntryMetadata(file, null),
       origin: { kind: "memory", bytes },
     });
   }

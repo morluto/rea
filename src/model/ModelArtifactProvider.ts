@@ -266,6 +266,8 @@ export class ModelArtifactProvider implements ModelArtifactPort {
     const parsed =
       format === "gguf"
         ? await new GgufHeader(reader).read({
+            metadata: partial.metadata,
+            tensorDeclarations: partial.tensor_declarations,
             onHeader: (info) => {
               partial.version = info.version;
               partial.byte_order = info.byte_order;
@@ -273,17 +275,13 @@ export class ModelArtifactProvider implements ModelArtifactPort {
               partial.declared_tensor_count = info.declared_tensor_count;
               partial.coverage.metadata = "partial";
             },
-            onMetadata: (row) => partial.metadata.push(row),
             onAlignment: (alignment) => {
               partial.alignment = alignment;
             },
-            onMetadataComplete: () => {
+            onTensorDirectoryStart: () => {
               partial.coverage.metadata = "complete";
-            },
-            onTensorsStarted: () => {
               partial.coverage.tensors = "partial";
             },
-            onTensorDeclaration: (row) => partial.tensor_declarations.push(row),
             onLimitation: (message) => partial.limitations.push(message),
           })
         : await readSafetensorsHeader(reader, first);

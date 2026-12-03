@@ -1124,20 +1124,8 @@ const availabilityForModes = (
       remediation: availability.remediation,
     };
   });
-  const modes: ToolAvailabilityMode[] = modeResults.map((mode) =>
-    mode.available
-      ? {
-          name: mode.name,
-          available: true,
-          missing_operations: [],
-          remediation: null,
-        }
-      : {
-          name: mode.name,
-          available: false,
-          missing_operations: [...mode.missing_operations],
-          remediation: mode.remediation,
-        },
+  const modes: ToolAvailabilityMode[] = modeResults.map(
+    ({ reason: _reason, ...mode }) => mode,
   );
   const availableMode = modeResults.find((mode) => mode.available);
   const failures = modeResults.flatMap((mode) =>

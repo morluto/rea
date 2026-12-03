@@ -4,14 +4,10 @@ import {
   qlogCaptureFactsSchema,
   type QlogCaptureFacts,
 } from "../qlogCapture.js";
-import { ok, type Result } from "../result.js";
+import type { Result } from "../result.js";
 import type { AnalysisError } from "../analysisErrorBase.js";
 import { invalidAnalysisView } from "./analysisViewErrors.js";
-import type { JsonValue } from "../jsonValue.js";
-import {
-  PLACEHOLDER_COVERAGE,
-  selectByteBoundedViewRows,
-} from "./byteBoundedViewRows.js";
+import { selectByteBoundedFacetPage } from "./byteBoundedViewRows.js";
 import { pageViewCoverage } from "./analysisViewCoverage.js";
 
 const traceSchema = qlogCaptureFactsSchema.shape.traces.element;
@@ -187,29 +183,12 @@ export const projectQlogCapturePage = <
     facet: Facet,
     rows: readonly Source[],
     project: (row: Source) => Row,
-  ) => {
-    const selected = selectByteBoundedViewRows(
-      rows,
-      view,
-      { matches: undefined, project },
-      {
-        parentEvidenceId: shared.parent_evidence_id,
-        envelope: {
-          ...envelope,
-          page: { facet, items: [] },
-          coverage: PLACEHOLDER_COVERAGE,
-        } as unknown as JsonValue,
-        facet: `qlog ${facet}`,
-      },
-    );
-    if (!selected.ok) return selected;
-    const { rows: items, total } = selected.value;
-    return ok({
-      ...envelope,
-      page: { facet, items },
-      coverage: pageViewCoverage(view.offset, items.length, total),
+  ) =>
+    selectByteBoundedFacetPage(rows, view, envelope, {
+      facet,
+      label: `qlog ${facet}`,
+      project,
     });
-  };
 
   if (view.facet === "traces")
     return select(view.facet, traces, summarizeTrace);
