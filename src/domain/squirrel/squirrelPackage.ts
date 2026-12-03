@@ -69,7 +69,7 @@ export const inspectSquirrelPackageInputSchema = z.strictObject({
   max_entries: parameterBudgetSchema(
     SQUIRREL_PACKAGE_BUDGETS.max_entries,
   ).describe(
-    "Maximum ZIP entries to inventory in the Setup bundle and in each package; exceeding the budget fails without partial success",
+    "Maximum ZIP entries to inventory across the Setup bundle and every package it holds, counted together; exceeding the budget fails without partial success",
   ),
   max_package_bytes: parameterBudgetSchema(
     SQUIRREL_PACKAGE_BUDGETS.max_package_bytes,

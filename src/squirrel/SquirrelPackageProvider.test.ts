@@ -19,7 +19,9 @@ import {
   squirrelDeltaPackage,
   squirrelFullPackage,
   squirrelSetupImage,
+  zipOf,
 } from "./SquirrelPackage.fixture.js";
+import { parseSquirrelPackage } from "./SquirrelPackageParser.js";
 import { SquirrelPackageProvider } from "./SquirrelPackageProvider.js";
 
 const inspectFile = async (
@@ -335,4 +337,138 @@ it("refuses a bundled package that expands past max_package_bytes", async () => 
   expect(result.error).toMatchObject({
     limit: { parameter: "max_package_bytes" },
   });
+});
+
+it("charges max_entries once across the bundle and every package in it", async () => {
+  // Each package alone fits the budget; the bundle and both packages do not.
+  const first = await squirrelFullPackage();
+  const second = await squirrelFullPackage({ version: "1.2.4" });
+  const bundle = await zipOf([
+    { name: "Update.exe", data: "MZ synthetic Update.exe" },
+    { name: "DemoApp-1.2.3-full.nupkg", data: first, stored: true },
+    { name: "DemoApp-1.2.4-full.nupkg", data: second, stored: true },
+  ]);
+  const result = await inspectFile("Setup.exe", squirrelSetupImage(bundle), {
+    max_entries: 9,
+  });
+  expect(result.ok).toBe(false);
+  if (result.ok) return;
+  expect(result.error).toMatchObject({
+    limit: { parameter: "max_entries", effective_value: 9 },
+  });
+});
+
+it("checks a bundled RELEASES entry against the member beside it, not a same-named one elsewhere", async () => {
+  const pkg = await squirrelFullPackage();
+  const other = await squirrelFullPackage({ version: "9.9.9" });
+  const text = releasesText([
+    {
+      sha1: sha1Hex(pkg),
+      filename: "DemoApp-1.2.3-full.nupkg",
+      size: pkg.length,
+    },
+    {
+      sha1: sha1Hex(pkg),
+      filename: "https://updates.invalid/DemoApp-1.2.3-full.nupkg",
+      size: pkg.length,
+    },
+  ]);
+  const bundle = await zipOf([
+    { name: "RELEASES", data: `${text}\r\nnot a release line` },
+    { name: "DemoApp-1.2.3-full.nupkg", data: pkg, stored: true },
+    { name: "backup/DemoApp-1.2.3-full.nupkg", data: other, stored: true },
+  ]);
+  const report = reportOf(
+    await inspectFile("Setup.exe", squirrelSetupImage(bundle)),
+  );
+  expect(
+    report.releases?.entries.map(({ check }) => [check.status, check.compared]),
+  ).toEqual([
+    ["match", "DemoApp-1.2.3-full.nupkg"],
+    ["not-checked", "https://updates.invalid/DemoApp-1.2.3-full.nupkg"],
+  ]);
+  expect(report.releases?.malformed_lines).toEqual([3]);
+  // Malformed and unchecked RELEASES lines leave the reading partial.
+  expect(report.coverage.status).toBe("partial");
+});
+
+it("reads a package named on several RELEASES lines once", async () => {
+  const root = await createTestTempDirectory("rea-squirrel-repeat-");
+  const full = await squirrelFullPackage();
+  await writeFile(join(root, "DemoApp-1.2.3-full.nupkg"), full);
+  const line = {
+    sha1: sha1Hex(full),
+    filename: "DemoApp-1.2.3-full.nupkg",
+    size: full.length,
+  };
+  const text = Buffer.from(releasesText([line, line, line]));
+  const observed: string[] = [];
+  const report = await parseSquirrelPackage(
+    {
+      prefix: text.subarray(0, 4),
+      size: text.length,
+      readRange: async (at, length) => text.subarray(at, at + length),
+    },
+    {
+      artifact: {
+        path: join(root, "RELEASES"),
+        sha256: "0".repeat(64),
+        bytes: text.length,
+      },
+      input: inspectSquirrelPackageInputSchema.parse({
+        path: join(root, "RELEASES"),
+      }),
+      observeSibling: async (filename) => {
+        observed.push(filename);
+        return {
+          status: "found",
+          path: filename,
+          sha1: sha1Hex(full),
+          bytes: full.length,
+        };
+      },
+    },
+  );
+  expect(observed).toEqual(["DemoApp-1.2.3-full.nupkg"]);
+  expect(report.releases?.entries.map(({ check }) => check.status)).toEqual([
+    "match",
+    "match",
+    "match",
+  ]);
+});
+
+it("keeps cancellation during a bundled package read as cancellation", async () => {
+  const { bundle, fullPackage } = await squirrelBundle();
+  const image = squirrelSetupImage(bundle);
+  const dataStart = image.indexOf(fullPackage);
+  const controller = new AbortController();
+  const source = {
+    prefix: image.subarray(0, 4096),
+    size: image.length,
+    readRange: async (at: number, length: number) => {
+      // The payload hash reads the whole bundle at once; the package read
+      // that follows the listing is the first smaller read of its bytes.
+      if (
+        length < bundle.length &&
+        at < dataStart + fullPackage.length &&
+        at + length > dataStart
+      )
+        controller.abort(new Error("caller stopped"));
+      return image.subarray(at, at + length);
+    },
+  };
+  await expect(
+    parseSquirrelPackage(source, {
+      artifact: {
+        path: "/artifacts/Setup.exe",
+        sha256: "0".repeat(64),
+        bytes: image.length,
+      },
+      input: inspectSquirrelPackageInputSchema.parse({
+        path: "/artifacts/Setup.exe",
+      }),
+      signal: controller.signal,
+      observeSibling: () => Promise.reject(new Error("not used")),
+    }),
+  ).rejects.toMatchObject({ reason: "cancelled" });
 });
