@@ -56,10 +56,9 @@ import {
   PE_UNWIND_RANGES_PROVIDER,
   PE_OVERLAY_PROVIDER,
   PE_RESOURCES_PROVIDER,
-  FIRMWARE_LITERAL_POOLS_PROVIDER,
   RELEASE_EXPOSURE_PROVIDER,
   ESP_NVS_PROVIDER,
-  FIRMWARE_MMIO_SYNTHESIS_PROVIDER,
+  FIRMWARE_MMIO_PROVIDER,
   FIRMWARE_VECTOR_TABLE_PROVIDER,
   WEB_SCRIPT_EXPORT_PROVIDER,
   WINDOWS_SHORTCUT_PROVIDER,
@@ -333,11 +332,9 @@ export const CAPABILITY_DECLARATIONS = {
   espNvs: {
     providers: [providerBinding(ESP_NVS_PROVIDER, ["inspect_esp_nvs"])],
   },
-  firmwareMmioSynthesis: {
+  firmwareMmio: {
     providers: [
-      providerBinding(FIRMWARE_MMIO_SYNTHESIS_PROVIDER, [
-        "inspect_firmware_mmio_synthesis",
-      ]),
+      providerBinding(FIRMWARE_MMIO_PROVIDER, ["inspect_firmware_mmio"]),
     ],
   },
   firmwareVectorTable: {
@@ -364,13 +361,6 @@ export const CAPABILITY_DECLARATIONS = {
       providerBinding(FRIDA_PROVIDER_IDENTITY, {
         group: "FRIDA_TOOL_CONTRACTS",
       }),
-    ],
-  },
-  firmwareLiteralPools: {
-    providers: [
-      providerBinding(FIRMWARE_LITERAL_POOLS_PROVIDER, [
-        "inspect_firmware_literal_pools",
-      ]),
     ],
   },
   gdbSessions: {

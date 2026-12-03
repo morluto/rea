@@ -24,9 +24,9 @@ const MINI_SVD = `<device>
   </peripherals>
 </device>`;
 
-describe("inspect_firmware_literal_pools CLI and MCP parity", () => {
+describe("inspect_firmware_mmio literal-pool CLI and MCP parity", () => {
   it("disassembles Thumb literal-pool MMIO loads with CLI and advertised MCP parity", async () => {
-    const dir = await createTestTempDirectory("rea-literal-pools-");
+    const dir = await createTestTempDirectory("rea-fw-mmio-literal-pool-");
     const fwPath = join(dir, "stm32.bin");
     const image = Buffer.alloc(24, 0x00);
     image.writeUInt16LE(0x4802, 0x00);
@@ -44,7 +44,7 @@ describe("inspect_firmware_literal_pools CLI and MCP parity", () => {
       { environment: {}, logger: silentLogger },
     );
     const client = new Client(
-      { name: "firmware-literal-pools-test", version: "1" },
+      { name: "firmware-mmio-literal-pool-test", version: "1" },
       { jsonSchemaValidator: createMcpSchemaValidation() },
     );
     onTestFinished(async () => {
@@ -58,10 +58,10 @@ describe("inspect_firmware_literal_pools CLI and MCP parity", () => {
     await client.connect(clientTransport);
 
     const mcpRes = await client.callTool({
-      name: "inspect_firmware_literal_pools",
+      name: "inspect_firmware_mmio",
       arguments: {
         path: fwPath,
-        isa: "arm-thumb",
+        architecture: "arm-thumb",
         base_address: "0x08000000",
         svd_xml: MINI_SVD,
       },
@@ -71,28 +71,28 @@ describe("inspect_firmware_literal_pools CLI and MCP parity", () => {
       evidence_id: string;
       parameters: Record<string, unknown>;
       normalized_result: {
-        references: {
-          loaded_value: string;
-          svd_peripheral: string | null;
+        accesses: {
+          address: string;
+          peripheral_name: string | null;
           architectural_block: string | null;
         }[];
       };
     };
     expect(Object.keys(mcpStructured.parameters).sort()).toEqual([
+      "architecture",
       "base_address",
-      "isa",
       "path",
       "svd_xml_sha256",
     ]);
-    expect(mcpStructured.normalized_result.references).toMatchObject([
+    expect(mcpStructured.normalized_result.accesses).toMatchObject([
       {
-        loaded_value: "0xe000ed08",
-        svd_peripheral: null,
+        address: "0xe000ed08",
+        peripheral_name: null,
         architectural_block: "SCB.VTOR",
       },
       {
-        loaded_value: "0x4001080c",
-        svd_peripheral: "GPIOA",
+        address: "0x4001080c",
+        peripheral_name: "GPIOA",
         architectural_block: null,
       },
     ]);
@@ -101,9 +101,9 @@ describe("inspect_firmware_literal_pools CLI and MCP parity", () => {
     let cliExitCode = 0;
     await createCli({}).serve(
       [
-        "inspect-firmware-literal-pools",
+        "inspect-firmware-mmio",
         fwPath,
-        "--isa",
+        "--architecture",
         "arm-thumb",
         "--base-address",
         "0x08000000",
@@ -131,8 +131,8 @@ describe("inspect_firmware_literal_pools CLI and MCP parity", () => {
     );
   });
 
-  it("retains complete Evidence behind summary delivery and pages mmio_summary and references via inspect_analysis_view", async () => {
-    const dir = await createTestTempDirectory("rea-literal-pools-view-");
+  it("retains complete Evidence behind summary delivery and pages accesses via inspect_analysis_view", async () => {
+    const dir = await createTestTempDirectory("rea-fw-mmio-literal-pool-view-");
     const fwPath = join(dir, "stm32_view.bin");
     const bundlePath = join(dir, "bundle.json");
     const image = Buffer.alloc(28, 0x00);
@@ -153,7 +153,7 @@ describe("inspect_firmware_literal_pools CLI and MCP parity", () => {
       { environment: {}, logger: silentLogger },
     );
     const client = new Client(
-      { name: "firmware-literal-pools-view-test", version: "1" },
+      { name: "firmware-mmio-literal-pool-view-test", version: "1" },
       { jsonSchemaValidator: createMcpSchemaValidation() },
     );
     onTestFinished(async () => {
@@ -167,10 +167,10 @@ describe("inspect_firmware_literal_pools CLI and MCP parity", () => {
     await client.connect(clientTransport);
 
     const summaryRes = await client.callTool({
-      name: "inspect_firmware_literal_pools",
+      name: "inspect_firmware_mmio",
       arguments: {
         path: fwPath,
-        isa: "arm-thumb",
+        architecture: "arm-thumb",
         base_address: "0x08000000",
         svd_xml: MINI_SVD,
         detail: "summary",
@@ -182,15 +182,17 @@ describe("inspect_firmware_literal_pools CLI and MCP parity", () => {
         kind: string;
         parent_evidence_id: string;
         summary: {
-          mmio_group_count: number;
-          counts: { resolved_pool_loads: number };
+          peripheral_group_count: number;
+          decoder: { resolved_pool_loads: number };
         };
       };
     };
     expect(summaryContent.normalized_result.kind).toBe("summary");
-    expect(summaryContent.normalized_result.summary.mmio_group_count).toBe(3);
     expect(
-      summaryContent.normalized_result.summary.counts.resolved_pool_loads,
+      summaryContent.normalized_result.summary.peripheral_group_count,
+    ).toBe(3);
+    expect(
+      summaryContent.normalized_result.summary.decoder.resolved_pool_loads,
     ).toBe(3);
 
     const parentId = summaryContent.normalized_result.parent_evidence_id;
@@ -199,8 +201,8 @@ describe("inspect_firmware_literal_pools CLI and MCP parity", () => {
       arguments: {
         source: { kind: "retained-evidence", evidence_id: parentId },
         view: {
-          kind: "firmware-literal-pools",
-          collection: "references",
+          kind: "firmware-mmio",
+          collection: "accesses",
           offset: 1,
           limit: 2,
         },
@@ -209,7 +211,7 @@ describe("inspect_firmware_literal_pools CLI and MCP parity", () => {
     expect(pageRes.isError).not.toBe(true);
     const pageContent = pageRes.structuredContent as {
       normalized_result: {
-        items: { source_index: number; loaded_value: string }[];
+        items: { source_index: number; address: string }[];
         coverage: { total: number; examined: number };
       };
     };
@@ -218,18 +220,18 @@ describe("inspect_firmware_literal_pools CLI and MCP parity", () => {
       examined: 2,
     });
     expect(pageContent.normalized_result.items).toMatchObject([
-      { source_index: 1, loaded_value: "0x4001080c" },
-      { source_index: 2, loaded_value: "0xe000edd0" },
+      { source_index: 1, address: "0x4001080c" },
+      { source_index: 2, address: "0xe000edd0" },
     ]);
 
-    // CLI summary + evidence bundle retains all 3 references, and bad base-address returns invalid_request:
+    // CLI summary + evidence bundle retains all 3 accesses, and bad base-address returns invalid_request:
     let cliExit = 0;
     let cliOut = "";
     await createCli({}).serve(
       [
-        "inspect-firmware-literal-pools",
+        "inspect-firmware-mmio",
         fwPath,
-        "--isa",
+        "--architecture",
         "arm-thumb",
         "--base-address",
         "0x08000000",
@@ -253,19 +255,17 @@ describe("inspect_firmware_literal_pools CLI and MCP parity", () => {
     expect(cliExit).toBe(0);
     expect(JSON.parse(cliOut)).toHaveProperty("summary");
     const savedBundle = JSON.parse(await readFile(bundlePath, "utf8")) as {
-      records: { normalized_result: { references: unknown[] } }[];
+      records: { normalized_result: { accesses: unknown[] } }[];
     };
-    expect(savedBundle.records[0]?.normalized_result.references).toHaveLength(
-      3,
-    );
+    expect(savedBundle.records[0]?.normalized_result.accesses).toHaveLength(3);
 
     let errOut = "";
     let errExit = 0;
     await createCli({}).serve(
       [
-        "inspect-firmware-literal-pools",
+        "inspect-firmware-mmio",
         fwPath,
-        "--isa",
+        "--architecture",
         "arm-thumb",
         "--base-address",
         "0x08000001",
