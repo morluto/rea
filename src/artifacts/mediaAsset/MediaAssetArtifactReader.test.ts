@@ -1,4 +1,5 @@
 import { readArtifactEntries } from "../../../tests/fixtures/artifactEntries.js";
+import { recognitionInput } from "../../../tests/fixtures/artifactFormatRecognition.js";
 
 import { describe, expect, it } from "vitest";
 
@@ -53,34 +54,26 @@ describe("media asset recognition", () => {
     ["bink2", bink2Fixture()],
     ["vulkan-pipeline-cache", vulkanPipelineCacheFixture()],
   ] as const)("recognizes %s from its leading bytes", (format, bytes) => {
-    expect(
-      recognizeArtifactFormat({
-        prefix: bytes.subarray(0, 4096),
-        fileSize: bytes.length,
-      }),
-    ).toMatchObject({ state: "recognized", format });
+    expect(recognizeArtifactFormat(recognitionInput(bytes))).toMatchObject({
+      state: "recognized",
+      format,
+    });
   });
 
   it("does not claim a plain PCM WAVE as XMA2", () => {
     const bytes = riffXma2Fixture();
     bytes.writeUInt16LE(1, 20);
-    expect(
-      recognizeArtifactFormat({
-        prefix: bytes.subarray(0, 4096),
-        fileSize: bytes.length,
-      })?.format,
-    ).not.toBe("riff-xma2");
+    expect(recognizeArtifactFormat(recognitionInput(bytes))?.format).not.toBe(
+      "riff-xma2",
+    );
   });
 
   it("does not claim Ogg without OpusHead", () => {
     const bytes = oggOpusFixture();
     bytes.write("Vorbis\0\0", 28, "latin1");
-    expect(
-      recognizeArtifactFormat({
-        prefix: bytes.subarray(0, 4096),
-        fileSize: bytes.length,
-      })?.format,
-    ).not.toBe("ogg-opus");
+    expect(recognizeArtifactFormat(recognitionInput(bytes))?.format).not.toBe(
+      "ogg-opus",
+    );
   });
 });
 
