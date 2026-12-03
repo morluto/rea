@@ -546,6 +546,7 @@
 * **plist:** share OpenStep Unicode escape scans ([#16017](https://github.com/morluto/rea/issues/16017)) ([9f2e7a5](https://github.com/morluto/rea/commit/9f2e7a52608adf058e7ab77cafa2a13b807fbab5))
 * **plist:** share XML signature delimiter checks ([#15784](https://github.com/morluto/rea/issues/15784)) ([134af8f](https://github.com/morluto/rea/commit/134af8fa5aae587ca0a1a8d0ef728ddb68577324))
 * **protobuf:** share descriptor admission failures ([#15926](https://github.com/morluto/rea/issues/15926)) ([0fb0814](https://github.com/morluto/rea/commit/0fb08144643ce9a74b533edb259839f5de12df63))
+* **protobuf:** share trailer observation failures ([#16319](https://github.com/morluto/rea/issues/16319)) ([a290975](https://github.com/morluto/rea/commit/a290975e53f8e4e3b621d465b1d6756d73c0e377))
 * **pyinstaller:** share CArchive name decoding ([#16090](https://github.com/morluto/rea/issues/16090)) ([da3c31b](https://github.com/morluto/rea/commit/da3c31b346fd8dfc219184fce72492ea6008b29a))
 * **pyinstaller:** share entry source metadata ([#15843](https://github.com/morluto/rea/issues/15843)) ([6ac2074](https://github.com/morluto/rea/commit/6ac20743d044d0f2111664c34c13cd156ac43fd1))
 * **pyinstaller:** share opaque PYZ result construction ([#16313](https://github.com/morluto/rea/issues/16313)) ([795bb16](https://github.com/morluto/rea/commit/795bb16dbc0bd93485d73653c70e591ed855a9d5))
