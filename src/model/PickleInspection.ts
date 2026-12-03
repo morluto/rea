@@ -230,18 +230,63 @@ interface TensorCall {
 
 type TensorReading = TensorCall | "uninterpretable" | undefined;
 
-const tensorCall = (node: PickleNode): TensorReading => {
+/** Read the rebuild call a node states; parameter wrappers unwrap iteratively. */
+const readTensor = (
+  node: PickleNode,
+  memo: Map<PickleNode, TensorReading>,
+): TensorReading => {
   if (node.kind !== "call") return undefined;
-  const name = calleeName(node.callable);
-  const args = tupleItems(node.args);
-  if (name !== null && PARAMETER_REBUILDERS.has(name)) {
-    const data = args?.[0];
-    const inner = data === undefined ? undefined : tensorCall(data);
-    return inner === undefined || inner === "uninterpretable"
-      ? "uninterpretable"
-      : { ...inner, call: node };
+  // Collect a wrapper chain first, so a deep chain neither recurses nor repeats work.
+  const wrappers: PickleCall[] = [];
+  let current: PickleNode = node;
+  let reading: TensorReading;
+  for (;;) {
+    if (memo.has(current)) {
+      reading = memo.get(current);
+      break;
+    }
+    if (current.kind !== "call") {
+      reading = wrappers.length === 0 ? undefined : "uninterpretable";
+      break;
+    }
+    const name = calleeName(current.callable);
+    const args = tupleItems(current.args);
+    if (name !== null && PARAMETER_REBUILDERS.has(name)) {
+      const data = args?.[0];
+      wrappers.push(current);
+      if (data === undefined) {
+        reading = "uninterpretable";
+        break;
+      }
+      current = data;
+      continue;
+    }
+    if (name === null || !TENSOR_REBUILDERS.has(name)) {
+      reading = wrappers.length === 0 ? undefined : "uninterpretable";
+      memo.set(current, undefined);
+      break;
+    }
+    reading = rebuildCall(current, args);
+    memo.set(current, reading);
+    break;
   }
-  if (name === null || !TENSOR_REBUILDERS.has(name)) return undefined;
+  // A non-tensor reached through a wrapper is not a tensor of that wrapper.
+  if (reading === undefined && wrappers.length > 0) reading = "uninterpretable";
+  for (let index = wrappers.length - 1; index >= 0; index--) {
+    const wrapper = wrappers[index]!;
+    reading =
+      reading === undefined || reading === "uninterpretable"
+        ? "uninterpretable"
+        : { ...reading, call: wrapper };
+    memo.set(wrapper, reading);
+  }
+  return reading;
+};
+
+const rebuildCall = (
+  call: PickleCall,
+  args: PickleNode[] | undefined,
+): TensorReading => {
   const storage =
     args?.[0] === undefined ? undefined : storageReference(args[0]);
   const storageOffset = exactInt(args?.[1]);
@@ -256,7 +301,7 @@ const tensorCall = (node: PickleNode): TensorReading => {
     shape.length !== stride.length
   )
     return "uninterpretable";
-  return { call: node, storage, storageOffset, shape, stride };
+  return { call, storage, storageOffset, shape, stride };
 };
 
 type Edge = { readonly parent: PickleNode; readonly label: string | null };
@@ -305,19 +350,31 @@ export interface PlacedTensor {
   readonly path: string[] | undefined;
 }
 
-/** Find tensors reachable from the root and name those with one unshared key path. */
+interface PathState {
+  readonly named: boolean;
+  /** Characters of the dotted name, -1 for the root's empty path. */
+  readonly length: number;
+}
+
+/**
+ * Find tensors reachable from the root and name those with one unshared key
+ * path. Every node is expanded and resolved once, and names are charged to
+ * the report budget before they are built, so work stays linear in the stream.
+ */
 export const placeTensors = (
   root: PickleNode,
+  budget: ModelReportBudget,
 ): { tensors: PlacedTensor[]; uninterpretable: number } => {
   const indegree = new Map<PickleNode, number>();
   const parents = new Map<PickleNode, Edge>();
+  const readings = new Map<PickleNode, TensorReading>();
   const found: TensorCall[] = [];
   let uninterpretable = 0;
   const expanded = new Set<PickleNode>([root]);
   const pending: PickleNode[] = [root];
   while (pending.length > 0) {
     const node = pending.pop()!;
-    const reading = tensorCall(node);
+    const reading = readTensor(node, readings);
     if (reading === "uninterpretable") {
       uninterpretable++;
       continue;
@@ -335,23 +392,53 @@ export const placeTensors = (
       }
     }
   }
-  found.sort((left, right) => left.call.offset - right.call.offset);
-  const tensors = found.map((tensor): PlacedTensor => {
-    const path: string[] = [];
-    let current: PickleNode = tensor.call;
-    if (current === root || (indegree.get(root) ?? 0) > 0)
-      return { tensor, path: undefined };
-    while (current !== root) {
+  const states = new Map<PickleNode, PathState>([
+    [root, { named: (indegree.get(root) ?? 0) === 0, length: -1 }],
+  ]);
+  const resolve = (start: PickleNode): PathState => {
+    const chain: PickleNode[] = [];
+    let current = start;
+    let state: PathState | undefined;
+    for (;;) {
+      state = states.get(current);
+      if (state !== undefined) break;
       const edge = parents.get(current);
       if (
         edge === undefined ||
         edge.label === null ||
         (indegree.get(current) ?? 0) !== 1
-      )
-        return { tensor, path: undefined };
-      path.unshift(edge.label);
+      ) {
+        state = { named: false, length: 0 };
+        states.set(current, state);
+        break;
+      }
+      chain.push(current);
       current = edge.parent;
     }
+    for (let index = chain.length - 1; index >= 0; index--) {
+      const node = chain[index]!;
+      const label = parents.get(node)!.label!;
+      state = state.named
+        ? { named: true, length: state.length + 1 + label.length }
+        : { named: false, length: 0 };
+      states.set(node, state);
+    }
+    return state;
+  };
+  found.sort((left, right) => left.call.offset - right.call.offset);
+  const tensors = found.map((tensor): PlacedTensor => {
+    if (tensor.call === root) return { tensor, path: undefined };
+    const state = resolve(tensor.call);
+    if (!state.named) return { tensor, path: undefined };
+    // The name and its JSON pointer are retained; charge both before building them.
+    budget.charge(4 * state.length);
+    const path: string[] = [];
+    for (let current: PickleNode = tensor.call; current !== root;) {
+      const edge: Edge = parents.get(current)!;
+      path.push(edge.label!);
+      current = edge.parent;
+    }
+    path.reverse();
     return { tensor, path };
   });
   return { tensors, uninterpretable };
@@ -375,15 +462,15 @@ const safe = (value: bigint, what: string): number => {
   return Number(value);
 };
 
-/** Storage rows in first-reference order, keyed by storage key. */
+/** Storage rows for every storage persistent ID, in first-reference order. */
 export const storageRows = (
-  tensors: readonly PlacedTensor[],
+  references: readonly StorageReference[],
   record: (key: string) => StorageRecord | undefined,
   budget: ModelReportBudget,
 ): Map<string, PytorchStorage> => {
   const rows = new Map<string, PytorchStorage>();
-  for (const { tensor } of tensors) {
-    const { key, storageType: type, location, elementCount } = tensor.storage;
+  for (const reference of references) {
+    const { key, storageType: type, location, elementCount } = reference;
     if (rows.has(key)) continue;
     budget.charge(256 + 2 * (key.length + (type?.length ?? 0)));
     const known = storageType(type);

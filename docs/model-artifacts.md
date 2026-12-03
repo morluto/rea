@@ -351,16 +351,18 @@ named by its key path from the pickled root, joined with `.`, when every step
 is a string or integer dict key, `OrderedDict` key or list index and no
 container on the path is shared; `json_pointer` then gives the exact path.
 Other tensors are named `#<index>` with a `null` pointer, and a key path that
-collides with another row is treated the same way. `pytorch.storages` lists each
-referenced storage with its key, class, dtype, location, element count, byte
-length and record or file offset.
+collides with another row is treated the same way. `pytorch.storages` lists every
+storage persistent ID in the data pickle, whether or not a tensor uses it, with
+its key, class, dtype, location, element count, byte length and record or file
+offset. Each one must have its storage bytes in the archive or legacy file.
 
 Malformed opcodes, truncated streams and memo misuse are refused as target
 failures (`unsupported_target`) with `details.failure_kind` `malformed` or
 `truncated` and `details.offset`: a file offset, or, inside a ZIP, an offset in the record that
 `details.field` names. The MCP summary keeps `pickle.streams`,
-`pickle.callables` and a reference count; complete Evidence keeps every
-reference and storage. Format references:
+`pickle.callables`, a reference count, a storage count and the first 16
+`pytorch.records` with `record_count` and `records_omitted`; complete Evidence
+keeps every reference, record and storage. Format references:
 [pickletools opcodes](https://github.com/python/cpython/blob/v3.13.0/Lib/pickletools.py),
 [torch.serialization](https://github.com/pytorch/pytorch/blob/v2.5.0/torch/serialization.py).
 

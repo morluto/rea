@@ -36,6 +36,7 @@ import {
   pageViewCoverage,
 } from "./analysisViewCoverage.js";
 import { evidenceFileTarget } from "../evidence.js";
+import { boundedList } from "../boundedList.js";
 
 const HEADLINE_TEXT_LIMIT = 512;
 
@@ -43,9 +44,13 @@ const HEADLINE_TEXT_LIMIT = 512;
 const pickleSummarySchema = pickleSchema
   .omit({ references: true, opcodes: true })
   .extend({ reference_count: z.number().int().nonnegative() });
-const pytorchSummarySchema = pytorchSchema
-  .omit({ storages: true })
-  .extend({ storage_count: z.number().int().nonnegative() });
+/** Archive records are one per storage; the summary previews the first ones and counts the rest. */
+const SUMMARY_RECORD_LIMIT = 16;
+const pytorchSummarySchema = pytorchSchema.omit({ storages: true }).extend({
+  storage_count: z.number().int().nonnegative(),
+  record_count: z.number().int().nonnegative(),
+  records_omitted: z.number().int().nonnegative(),
+});
 
 export const modelArtifactSummarySchema = modelArtifactObjectSchema
   .omit({
@@ -117,7 +122,11 @@ const summarizeModel = (
           pytorch: {
             layout: pytorch.layout,
             archive_prefix: pytorch.archive_prefix,
-            records: pytorch.records,
+            ...(({ items, omitted }) => ({
+              records: [...items],
+              records_omitted: omitted,
+            }))(boundedList(pytorch.records, SUMMARY_RECORD_LIMIT)),
+            record_count: pytorch.records.length,
             storage_count: pytorch.storages.length,
           },
         }),

@@ -7,7 +7,7 @@ import {
 } from "../domain/parseFailure.js";
 import { Budget } from "../domain/budget.js";
 import { BinaryReader } from "../domain/binaryContainer.js";
-import { decodeStrictUtf8 } from "../domain/strictUtf8.js";
+import { decodeStrictUtf8, isStrictUtf8 } from "../domain/strictUtf8.js";
 import { byteToHex } from "../kernel/byteToHex.js";
 import { MODEL_FORMAT } from "./ModelFormat.js";
 
@@ -167,6 +167,8 @@ export class PickleWalker {
   #stack: PickleNode[] = [];
   readonly #marks: number[] = [];
   readonly #memo = new Map<number, PickleNode>();
+  /** Entry positions by key identity, for keys whose equality the stream states exactly. */
+  readonly #entryKeys = new WeakMap<object, Map<string, number>>();
   #buffer: Buffer = Buffer.alloc(0);
   #reader = new BinaryReader(this.#buffer, true, MODEL_FORMAT);
   #end = 0;
@@ -297,6 +299,54 @@ export class PickleWalker {
     }
   }
 
+  /** BINUNICODE strings: UTF-8 with Python's surrogatepass, so lone surrogates are valid. */
+  #unicode(bytes: Buffer, what: string): string {
+    if (isStrictUtf8(bytes)) return decodeStrictUtf8(bytes, "preserve");
+    const text = decodeSurrogatePass(bytes);
+    if (text === undefined)
+      throw this.malformed(`Pickle ${what} is not valid UTF-8`);
+    return text;
+  }
+
+  /** Protocol 0 UNICODE: raw-unicode-escape, where only an odd backslash run before u or U escapes. */
+  #rawUnicode(line: Buffer): string {
+    const text = line.toString("latin1");
+    const parts: string[] = [];
+    let index = 0;
+    while (index < text.length) {
+      const slash = text.indexOf("\\", index);
+      if (slash < 0) {
+        parts.push(text.slice(index));
+        break;
+      }
+      parts.push(text.slice(index, slash));
+      let end = slash;
+      while (text[end] === "\\") end++;
+      const run = end - slash;
+      const marker = text[end];
+      if (run % 2 === 0 || (marker !== "u" && marker !== "U")) {
+        parts.push(text.slice(slash, end));
+        index = end;
+        continue;
+      }
+      parts.push("\\".repeat(run - 1));
+      const digits = marker === "u" ? 4 : 8;
+      const hex = text.slice(end + 1, end + 1 + digits);
+      if (!new RegExp(`^[0-9a-fA-F]{${String(digits)}}$`, "u").test(hex))
+        throw this.malformed(
+          `Pickle UNICODE has a truncated \\${marker} escape`,
+        );
+      const point = parseInt(hex, 16);
+      if (point > 0x10ffff)
+        throw this.malformed(
+          `Pickle UNICODE escape \\U${hex} is beyond U+10FFFF`,
+        );
+      parts.push(String.fromCodePoint(point));
+      index = end + 1 + digits;
+    }
+    return parts.join("");
+  }
+
   #decimal(line: Buffer, what: string): bigint {
     const text = line.toString("latin1").trim();
     if (!/^[+-]?[0-9]+$/u.test(text))
@@ -388,8 +438,9 @@ export class PickleWalker {
   }
 
   #items(target: PickleNode, items: PickleNode[], opcode: string): void {
+    // A loop, not a spread: one APPENDS may carry more values than a call accepts.
     if (target.kind === "list" || target.kind === "call")
-      target.items.push(...items);
+      for (const item of items) target.items.push(item);
     else
       throw this.malformed(`Pickle ${opcode} target is not a list or object`);
   }
@@ -399,8 +450,25 @@ export class PickleWalker {
       throw this.malformed(`Pickle ${opcode} has an unpaired key`);
     if (target.kind !== "dict" && target.kind !== "call")
       throw this.malformed(`Pickle ${opcode} target is not a dict or object`);
-    for (let index = 0; index < items.length; index += 2)
-      target.entries.push([items[index]!, items[index + 1]!]);
+    // SETITEM replaces an equal key, so the model keeps only the value loading would leave.
+    let keys = this.#entryKeys.get(target);
+    if (keys === undefined) {
+      keys = new Map();
+      this.#entryKeys.set(target, keys);
+    }
+    for (let index = 0; index < items.length; index += 2) {
+      const entry: [PickleNode, PickleNode] = [
+        items[index]!,
+        items[index + 1]!,
+      ];
+      const identity = entryIdentity(entry[0]);
+      const existing = identity === undefined ? undefined : keys.get(identity);
+      if (existing !== undefined) target.entries[existing] = entry;
+      else {
+        if (identity !== undefined) keys.set(identity, target.entries.length);
+        target.entries.push(entry);
+      }
+    }
   }
 
   #long(bytes: Buffer): PickleNode {
@@ -432,10 +500,13 @@ export class PickleWalker {
         this.protocol ??= protocol;
         return;
       }
-      case 0x95:
-        this.#length64();
+      case 0x95: {
+        // An unpickler reads a whole frame before its opcodes; a short frame is truncated here.
+        const length = this.#length64();
+        if (this.position + length > this.#end) throw NEED_MORE;
         this.#count(code);
         return;
+      }
       case 0x2e:
         this.#count(code);
         this.#stop();
@@ -553,22 +624,22 @@ export class PickleWalker {
       case 0x56:
         return push({
           kind: "str",
-          value: rawUnicodeEscape(this.#line()),
+          value: this.#rawUnicode(this.#line()),
         });
       case 0x58:
         return push({
           kind: "str",
-          value: this.#utf8(this.#bytes(this.#u32()), "BINUNICODE"),
+          value: this.#unicode(this.#bytes(this.#u32()), "BINUNICODE"),
         });
       case 0x8c:
         return push({
           kind: "str",
-          value: this.#utf8(this.#bytes(this.#u8()), "SHORT_BINUNICODE"),
+          value: this.#unicode(this.#bytes(this.#u8()), "SHORT_BINUNICODE"),
         });
       case 0x8d:
         return push({
           kind: "str",
-          value: this.#utf8(this.#bytes(this.#length64()), "BINUNICODE8"),
+          value: this.#unicode(this.#bytes(this.#length64()), "BINUNICODE8"),
         });
       case 0x42:
         return push({ kind: "bytes", length: this.#bytes(this.#u32()).length });
@@ -629,7 +700,7 @@ export class PickleWalker {
           const target = this.#top();
           if (target.kind !== "set" && target.kind !== "call")
             throw this.malformed("Pickle ADDITEMS target is not a set");
-          target.items.push(...items);
+          for (const item of items) target.items.push(item);
         };
       case 0x73:
         return () => {
@@ -803,13 +874,64 @@ export class PickleWalker {
   }
 }
 
-/** Protocol 0 UNICODE: raw-unicode-escape over Latin-1 bytes. */
-const rawUnicodeEscape = (line: Buffer): string =>
-  line
-    .toString("latin1")
-    .replace(/\\u([0-9a-fA-F]{4})|\\U([0-9a-fA-F]{8})/gu, (_m, four, eight) =>
-      String.fromCodePoint(parseInt((four ?? eight) as string, 16)),
-    );
+/** Python treats equal str, int and bool keys as one dict key; other keys stay distinct. */
+const entryIdentity = (key: PickleNode): string | undefined => {
+  switch (key.kind) {
+    case "str":
+      return `s${key.value}`;
+    case "int":
+      return key.value === null ? undefined : `i${key.value.toString()}`;
+    case "bool":
+      return key.value ? "i1" : "i0";
+    case "none":
+      return "n";
+    default:
+      return undefined;
+  }
+};
+
+/**
+ * UTF-8 that also admits encoded surrogates (U+D800–U+DFFF), as Python's
+ * surrogatepass handler does. Undefined for any other invalid sequence.
+ */
+const decodeSurrogatePass = (bytes: Uint8Array): string | undefined => {
+  const units: number[] = [];
+  const parts: string[] = [];
+  const flush = () => {
+    parts.push(String.fromCharCode(...units));
+    units.length = 0;
+  };
+  for (let index = 0; index < bytes.length;) {
+    const lead = bytes[index]!;
+    const width =
+      lead < 0x80
+        ? 1
+        : lead >= 0xc2 && lead < 0xe0
+          ? 2
+          : lead >= 0xe0 && lead < 0xf0
+            ? 3
+            : lead >= 0xf0 && lead < 0xf5
+              ? 4
+              : 0;
+    if (width === 0 || index + width > bytes.length) return undefined;
+    let point = width === 1 ? lead : lead & (0xff >> (width + 1));
+    for (let offset = 1; offset < width; offset++) {
+      const next = bytes[index + offset]!;
+      if ((next & 0xc0) !== 0x80) return undefined;
+      point = (point << 6) | (next & 0x3f);
+    }
+    const minimum = [0, 0, 0x80, 0x800, 0x10000][width]!;
+    if (point < minimum || point > 0x10ffff) return undefined;
+    if (point >= 0x10000) {
+      point -= 0x10000;
+      units.push(0xd800 + (point >> 10), 0xdc00 + (point & 0x3ff));
+    } else units.push(point);
+    if (units.length >= 8192) flush();
+    index += width;
+  }
+  flush();
+  return parts.join("");
+};
 
 /** The qualified name of a callable when the stream states it. */
 export const calleeName = (node: PickleNode): string | null =>

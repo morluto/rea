@@ -205,8 +205,16 @@ const interpret = (
   record: (key: string) => StorageRecord | undefined,
   budget: ModelReportBudget,
 ) => {
-  const { tensors: placed, uninterpretable } = placeTensors(data.result!);
-  const storages = storageRows(placed, record, budget);
+  // Every storage persistent ID is inventoried and checked, whether or not a tensor uses it.
+  const storages = storageRows(
+    [...storageReferences(data).values()],
+    record,
+    budget,
+  );
+  const { tensors: placed, uninterpretable } = placeTensors(
+    data.result!,
+    budget,
+  );
   const { rows, unnamed } = tensorRows(placed, storages, budget);
   const limitations: string[] = [];
   if (unnamed > 0)

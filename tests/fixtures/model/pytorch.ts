@@ -15,6 +15,7 @@ export const op = {
   emptyDict: Buffer.from("}"),
   emptyList: Buffer.from("]"),
   setitems: Buffer.from("u"),
+  setitem: Buffer.from("s"),
   appends: Buffer.from("e"),
   reduce: Buffer.from("R"),
   build: Buffer.from("b"),
@@ -72,9 +73,41 @@ const ints = (values: readonly number[]) =>
   pickle(op.mark, ...values.map(op.int), op.tuple);
 
 /**
- * The OrderedDict state dict torch.save pickles: each value is
  * `_rebuild_tensor_v2(persistent storage, offset, size, stride, False, OrderedDict())`.
+ * The callable and OrderedDict default to GLOBALs; a caller may pass memo reads.
  */
+export const tensorRebuild = (
+  tensor: TensorSpec,
+  options: {
+    readonly legacy?: boolean;
+    readonly rebuild?: Buffer;
+    readonly orderedDict?: Buffer;
+  } = {},
+): Buffer =>
+  pickle(
+    options.rebuild ?? op.global("torch._utils", "_rebuild_tensor_v2"),
+    op.mark,
+    op.mark,
+    op.unicode("storage"),
+    op.global("torch", tensor.storageType ?? "FloatStorage"),
+    op.unicode(tensor.storage),
+    op.unicode("cpu"),
+    op.int(tensor.elements),
+    ...(options.legacy === true ? [op.none] : []),
+    op.tuple,
+    op.binpersid,
+    op.int(tensor.offset ?? 0),
+    ints(tensor.shape),
+    ints(tensor.stride),
+    op.newFalse,
+    options.orderedDict ?? op.global("collections", "OrderedDict"),
+    op.emptyTuple,
+    op.reduce,
+    op.tuple,
+    op.reduce,
+  );
+
+/** The OrderedDict state dict torch.save pickles, with each value a {@link tensorRebuild}. */
 export const stateDictPickle = (
   tensors: readonly TensorSpec[],
   options: { readonly legacy?: boolean } = {},
@@ -89,28 +122,17 @@ export const stateDictPickle = (
     op.mark,
     ...tensors.flatMap((tensor, index) => [
       op.unicode(tensor.name),
-      index === 0
-        ? pickle(op.global("torch._utils", "_rebuild_tensor_v2"), op.binput(2))
-        : op.binget(2),
-      op.mark,
-      op.mark,
-      op.unicode("storage"),
-      op.global("torch", tensor.storageType ?? "FloatStorage"),
-      op.unicode(tensor.storage),
-      op.unicode("cpu"),
-      op.int(tensor.elements),
-      ...(options.legacy === true ? [op.none] : []),
-      op.tuple,
-      op.binpersid,
-      op.int(tensor.offset ?? 0),
-      ints(tensor.shape),
-      ints(tensor.stride),
-      op.newFalse,
-      op.binget(0),
-      op.emptyTuple,
-      op.reduce,
-      op.tuple,
-      op.reduce,
+      tensorRebuild(tensor, {
+        ...options,
+        rebuild:
+          index === 0
+            ? pickle(
+                op.global("torch._utils", "_rebuild_tensor_v2"),
+                op.binput(2),
+              )
+            : op.binget(2),
+        orderedDict: op.binget(0),
+      }),
     ]),
     op.setitems,
     // state_dict() carries a _metadata attribute that BUILD sets on the OrderedDict.
@@ -119,7 +141,7 @@ export const stateDictPickle = (
     op.binget(0),
     op.emptyTuple,
     op.reduce,
-    Buffer.from("s"), // SETITEM
+    op.setitem,
     op.build,
     op.stop,
   );

@@ -15,6 +15,7 @@ import {
   SAMPLE_TENSORS,
   stateDictPickle,
   storedZip,
+  tensorRebuild,
 } from "../../fixtures/model/pytorch.js";
 
 const inspect = async (
@@ -420,4 +421,168 @@ it("keeps every reference in complete Evidence and records only caller-set pickl
     hash: "header",
     max_pickle_opcodes: 1000,
   });
+});
+
+it("walks a 200,000-value APPENDS without spreading it onto the call stack", async () => {
+  const count = 200_000;
+  const report = await inspected(
+    pickle(
+      op.proto(2),
+      op.emptyList,
+      op.mark,
+      Buffer.alloc(count, op.none[0]!),
+      op.appends,
+      op.stop,
+    ),
+  );
+  expect(report.pickle?.streams[0]).toMatchObject({ opcode_count: count + 5 });
+});
+
+it("unwraps a deep _rebuild_parameter chain without recursion", async () => {
+  const depth = 20_000;
+  const wrapper = op.global("torch._utils", "_rebuild_parameter");
+  const report = await inspected(
+    pickle(
+      op.proto(2),
+      wrapper,
+      op.binput(3),
+      op.mark,
+      ...Array.from({ length: depth - 1 }, () => pickle(op.binget(3), op.mark)),
+      tensorRebuild(SAMPLE_TENSORS[0]!),
+      ...Array.from({ length: depth }, () =>
+        pickle(op.newFalse, op.emptyDict, op.tuple, op.reduce),
+      ),
+      op.stop,
+    ),
+  );
+  expect(report.tensors).toMatchObject([
+    { name: "#0", type: "float32", parameter_count: "6" },
+  ]);
+});
+
+it("names a tensor at the end of a deep key path in linear work", async () => {
+  const depth = 20_000;
+  const report = await inspected(
+    pickle(
+      op.proto(2),
+      ...Array.from({ length: depth }, () =>
+        pickle(op.emptyDict, op.shortUnicode("a")),
+      ),
+      tensorRebuild(SAMPLE_TENSORS[0]!),
+      Buffer.alloc(depth, op.setitem[0]!),
+      op.stop,
+    ),
+  );
+  const name = Array.from({ length: depth }, () => "a").join(".");
+  expect(report.tensors).toMatchObject([
+    { name, json_pointer: `/${name.replaceAll(".", "/")}` },
+  ]);
+});
+
+it("keeps the last value of a repeated dict key, as unpickling would", async () => {
+  const [first, second] = SAMPLE_TENSORS;
+  const report = await inspected(
+    pickle(
+      op.proto(2),
+      op.emptyDict,
+      op.mark,
+      op.unicode("w"),
+      tensorRebuild(first!),
+      op.unicode("w"),
+      tensorRebuild(second!),
+      op.setitems,
+      op.stop,
+    ),
+  );
+  expect(report.tensors).toMatchObject([
+    { name: "w", json_pointer: "/w", type: "float16", parameter_count: "3" },
+  ]);
+});
+
+const directStorage = pickle(
+  op.proto(2),
+  op.mark,
+  op.unicode("storage"),
+  op.global("torch", "FloatStorage"),
+  op.unicode("7"),
+  op.unicode("cpu"),
+  op.int(2),
+  op.tuple,
+  op.binpersid,
+  op.stop,
+);
+
+it("inventories a storage the pickle saves without a tensor", async () => {
+  const report = await inspected(
+    storedZip([
+      ["archive/data.pkl", directStorage],
+      ["archive/data/7", Buffer.alloc(8)],
+      ["archive/version", Buffer.from("3\n")],
+    ]),
+  );
+  expect(report.tensors).toEqual([]);
+  expect(report.pytorch?.storages).toMatchObject([
+    {
+      key: "7",
+      dtype: "float32",
+      element_count: "2",
+      byte_length: 8,
+      record: "archive/data/7",
+      record_bytes: 8,
+      validation: "consistent",
+    },
+  ]);
+});
+
+it("refuses a tensor-less storage the archive lacks", async () => {
+  const error = await refusal(
+    storedZip([
+      ["archive/data.pkl", directStorage],
+      ["archive/version", Buffer.from("3\n")],
+    ]),
+  );
+  expect(error).toMatchObject({ details: { failure_kind: "malformed" } });
+});
+
+it.each([
+  [
+    "a FRAME longer than the stream",
+    pickle(op.proto(4), Buffer.of(0x95, 100, 0, 0, 0, 0, 0, 0, 0), op.stop),
+    "truncated",
+  ],
+  [
+    "a \\U escape past U+10FFFF",
+    pickle(op.proto(2), Buffer.from("V\\U00110000\n"), op.stop),
+    "malformed",
+  ],
+  [
+    "a short \\u escape",
+    pickle(op.proto(2), Buffer.from("V\\u12\n"), op.stop),
+    "malformed",
+  ],
+  [
+    "BINUNICODE that is not UTF-8",
+    pickle(op.proto(2), Buffer.of(0x8c, 2, 0xc3, 0x28), op.stop),
+    "malformed",
+  ],
+] as const)("refuses %s", async (_name, bytes, failure_kind) => {
+  const error = await refusal(bytes);
+  expect(error).toMatchObject({
+    code: "unsupported_target",
+    details: { failure_kind },
+  });
+});
+
+it.each([
+  [
+    "a lone surrogate in BINUNICODE, which pickle writes with surrogatepass",
+    pickle(op.proto(2), Buffer.of(0x8c, 3, 0xed, 0xa0, 0x80), op.stop),
+  ],
+  [
+    "an escaped backslash before u in raw-unicode-escape text",
+    pickle(op.proto(2), Buffer.from("V\\\\u12\n"), op.stop),
+  ],
+] as const)("admits %s", async (_name, bytes) => {
+  const report = await inspected(bytes);
+  expect(report.format).toBe("pickle");
 });
