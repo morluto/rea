@@ -2,6 +2,7 @@ import type {
   PsxExeEntryMetadata,
   PsxExeMetadata,
 } from "./formatMetadata/psxExeMetadata.js";
+import { BinaryReader } from "./binaryContainer.js";
 import { malformedInput, truncatedInput } from "./parseFailure.js";
 
 export type { PsxExeMetadata };
@@ -36,21 +37,17 @@ export const PSX_EXE_FIELD = {
 export const PSX_EXE_HEADER_ENTRY = "header.bin";
 export const PSX_EXE_TEXT_ENTRY = "text.bin";
 
-const REGIONS: Readonly<Record<string, NonNullable<PsxExeMetadata["region"]>>> =
-  {
-    "Sony Computer Entertainment Inc. for North America area": "north-america",
-    "Sony Computer Entertainment Inc. for Japan area": "japan",
-    "Sony Computer Entertainment Inc. for Europe area": "europe",
-  };
+// A Map, so a marker such as "constructor" cannot match an inherited key.
+const REGIONS: ReadonlyMap<
+  string,
+  NonNullable<PsxExeMetadata["region"]>
+> = new Map([
+  ["Sony Computer Entertainment Inc. for North America area", "north-america"],
+  ["Sony Computer Entertainment Inc. for Japan area", "japan"],
+  ["Sony Computer Entertainment Inc. for Europe area", "europe"],
+]);
 
 const hex = (value: number): string => `0x${value.toString(16)}`;
-
-const readLe32 = (bytes: Uint8Array, at: number): number =>
-  ((bytes[at] ?? 0) |
-    ((bytes[at + 1] ?? 0) << 8) |
-    ((bytes[at + 2] ?? 0) << 16) |
-    ((bytes[at + 3] ?? 0) << 24)) >>>
-  0;
 
 /** Whether the prefix starts with the eight magic bytes. */
 export const hasPsxExeMagic = (prefix: Uint8Array): boolean =>
@@ -135,7 +132,13 @@ export const parsePsxExe = (
       `The header needs ${String(PSX_EXE_HEADER_BYTES)} leading bytes; ${String(header.length)} were supplied.`,
       { offset: 0, field: "header" },
     );
-  const word = (at: number): number => readLe32(header, at);
+  // The length was checked above, so every field read stays in range.
+  const reader = new BinaryReader(
+    Buffer.from(header.buffer, header.byteOffset, header.byteLength),
+    true,
+    PSX_EXE_FORMAT,
+  );
+  const word = (at: number): number => reader.u32(at);
   const limitations: string[] = [];
 
   const text = {
@@ -162,7 +165,7 @@ export const parsePsxExe = (
     offset: word(PSX_EXE_FIELD.stackOffset),
   };
   const marker = regionMarker(header);
-  const region = REGIONS[marker] ?? null;
+  const region = REGIONS.get(marker) ?? null;
   const textLength = Math.min(text.size, Math.max(available, 0));
 
   const metadata = {

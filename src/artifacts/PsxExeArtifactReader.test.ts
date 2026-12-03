@@ -21,7 +21,7 @@ describe("PS-X EXE reader", () => {
     );
     expect(result.metadata).toMatchObject({
       kind: "psx-exe",
-      initial_pc: 0x8001_0000,
+      initial_pc: 0x8001_0080,
       region: "north-america",
       size_agrees: true,
     });

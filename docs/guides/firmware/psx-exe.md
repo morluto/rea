@@ -56,7 +56,8 @@ Coverage is `complete` only when nothing below applies. Otherwise coverage is
 - The text size is not a multiple of 2048 bytes, the sector size the BIOS
   loader reads.
 
-There is no fixed size ceiling. Only the header is read during inventory.
+There is no fixed size ceiling. Only the header is parsed. Inventory still
+reads the stored members, including `text.bin`, to hash them.
 
 ## CLI
 

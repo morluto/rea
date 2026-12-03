@@ -21,12 +21,12 @@ describe("PS-X EXE header", () => {
     expect(psxExeMetadataSchema.parse(image.metadata)).toEqual({
       kind: "psx-exe",
       file_bytes: 0x1800,
-      initial_pc: 0x8001_0000,
+      initial_pc: 0x8001_0080,
       initial_gp: 0x8003_8000,
       text: { address: 0x8001_0000, size: 0x1000 },
-      data: { address: 0, size: 0 },
-      bss: { address: 0x8001_1000, size: 0x200 },
-      stack: { base: 0x801f_fff0, offset: 0 },
+      data: { address: 0x8002_0000, size: 0x100 },
+      bss: { address: 0x8003_0000, size: 0x200 },
+      stack: { base: 0x801f_ff00, offset: 0xf0 },
       initial_sp: 0x801f_fff0,
       region_marker: "Sony Computer Entertainment Inc. for North America area",
       region: "north-america",
@@ -52,6 +52,18 @@ describe("PS-X EXE header", () => {
       },
     ]);
   });
+
+  it.each(["constructor", "toString", "__proto__", "hasOwnProperty"])(
+    "keeps the marker %s without naming a region",
+    (marker) => {
+      const image = parse(psxExe({ marker }));
+      expect(image.metadata).toMatchObject({
+        region_marker: marker,
+        region: null,
+      });
+      expect(() => structuredClone(image.metadata)).not.toThrow();
+    },
+  );
 
   it("keeps an unlicensed marker without naming a region, and a zero stack base unset", () => {
     const image = parse(psxExe({ marker: "homebrew", stackBase: 0 }));

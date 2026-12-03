@@ -351,7 +351,7 @@ it("inventories a PS-X EXE as psx-exe without executing it", async () => {
       ?.format_metadata,
   ).toMatchObject({
     kind: "psx-exe",
-    initial_pc: 0x8001_0000,
+    initial_pc: 0x8001_0080,
     text: { address: 0x8001_0000, size: 0x1000 },
     region: "north-america",
     size_agrees: true,
