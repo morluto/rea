@@ -6,6 +6,8 @@ import type { BinaryHardeningService } from "../application/binaryDiagnostics/Bi
 import type { ByteEntropyService } from "../application/binaryDiagnostics/ByteEntropyService.js";
 import type { DevicetreeService } from "../application/binaryDiagnostics/DevicetreeService.js";
 import type { EspNvsService } from "../application/binaryDiagnostics/EspNvsService.js";
+import type { FirmwareLiteralPoolsService } from "../application/binaryDiagnostics/FirmwareLiteralPoolsService.js";
+import type { FirmwareMmioSynthesisService } from "../application/binaryDiagnostics/FirmwareMmioSynthesisService.js";
 import type { FirmwareRegisterBitfieldsService } from "../application/binaryDiagnostics/FirmwareRegisterBitfieldsService.js";
 import type { FirmwareVectorTableService } from "../application/binaryDiagnostics/FirmwareVectorTableService.js";
 import type { DwarfUnitsService } from "../application/binaryDiagnostics/DwarfUnitsService.js";
@@ -347,6 +349,18 @@ export const OFFLINE_INSPECTION_TOOL_BINDINGS = {
       run: (input, options) => service.inspect(input, options, retention),
     },
   })) satisfies Bind<EspNvsService>,
+  firmwareLiteralPools: ((service) => ({
+    inspect_firmware_literal_pools: {
+      admission: "application",
+      summary: (input, options) => service.inspect(input, options),
+    },
+  })) satisfies Bind<FirmwareLiteralPoolsService>,
+  firmwareMmioSynthesis: ((service) => ({
+    inspect_firmware_mmio_synthesis: {
+      admission: "application",
+      summary: (input, options) => service.inspect(input, options),
+    },
+  })) satisfies Bind<FirmwareMmioSynthesisService>,
   firmwareVectorTable: ((service) => ({
     inspect_firmware_vector_table: {
       admission: "application",

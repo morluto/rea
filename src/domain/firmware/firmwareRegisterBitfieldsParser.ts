@@ -1,5 +1,6 @@
 import { boundedList } from "../boundedList.js";
 import { CoverageAccumulator } from "../coverageAccumulator.js";
+import { jsonValueByteLength } from "../jsonValueByteLength.js";
 import { decodeLimit, type ParseFailureError } from "../parseFailure.js";
 import { err, ok, type Result } from "../result.js";
 import {
@@ -275,7 +276,7 @@ const assembleBitfieldsReport = (
     limitations,
   };
 
-  const repBytes = Buffer.byteLength(JSON.stringify(report), "utf8");
+  const repBytes = jsonValueByteLength(report);
   if (repBytes > options.maxRepresentationBytes) {
     return err(
       decodeLimit(

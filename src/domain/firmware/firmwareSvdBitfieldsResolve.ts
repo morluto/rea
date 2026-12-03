@@ -63,10 +63,65 @@ export const maskRange64 = (lsb: number, msb: number): bigint => {
   return ((1n << BigInt(width)) - 1n) << BigInt(lsb);
 };
 
+const HEX_RE = /^0[xX]([0-9a-fA-F]{1,16})$/u;
+const BIN_0B_RE = /^0[bB]([01]{1,64})$/u;
+const BIN_HASH_RE = /^#([01]{1,64})$/u;
+const BIN_HASH_X_RE = /^#([01xX]{1,16})$/u;
+const DEC_RE = /^([0-9]{1,19})$/u;
+
+export const parseSvdUint = (raw: string | null): bigint | null => {
+  if (raw === null) return null;
+  const h = HEX_RE.exec(raw);
+  if (h !== null) return BigInt(`0x${h[1]!}`);
+  const b0 = BIN_0B_RE.exec(raw);
+  if (b0 !== null) return BigInt(`0b${b0[1]!}`);
+  const bh = BIN_HASH_RE.exec(raw);
+  if (bh !== null) return BigInt(`0b${bh[1]!}`);
+  const d = DEC_RE.exec(raw);
+  if (d !== null) return BigInt(d[1]!);
+  return null;
+};
+
+export const expandBinaryDontCare = (raw: string | null): readonly bigint[] => {
+  const exact = parseSvdUint(raw);
+  if (exact !== null) return [exact];
+  if (raw === null) return [];
+  const m = BIN_HASH_X_RE.exec(raw);
+  if (m === null) return [];
+  const pat = m[1]!.toLowerCase();
+  const xPositions: number[] = [];
+  let base = 0n;
+  for (let i = 0; i < pat.length; i += 1) {
+    base <<= 1n;
+    const ch = pat[i];
+    if (ch === "1") base |= 1n;
+    else if (ch === "x") xPositions.push(pat.length - 1 - i);
+  }
+  if (xPositions.length > 4) return [];
+  const total = 1 << xPositions.length;
+  const out: bigint[] = [];
+  for (let combo = 0; combo < total; combo += 1) {
+    let v = base;
+    for (let b = 0; b < xPositions.length; b += 1) {
+      if (((combo >>> b) & 1) !== 0) v |= 1n << BigInt(xPositions[b]!);
+    }
+    out.push(v);
+  }
+  return out;
+};
+
+export const parseSvdAccess = (raw: string | null): SvdAccessMode => {
+  if (raw === "read-only") return "read-only";
+  if (raw === "write-only" || raw === "writeOnce") return "write-only";
+  if (raw === "read-write" || raw === "read-writeOnce") return "read-write";
+  return null;
+};
+
 export interface RawRegisterEntry {
   readonly regName: string;
   readonly relOffset: bigint;
-  readonly byteWidth: number;
+  readonly ownByteWidth: number | null;
+  readonly inheritedByteWidth: number;
   readonly ownAccess: SvdAccessMode;
   readonly inheritedAccess: SvdAccessMode;
   readonly derivedFrom: string | null;
@@ -106,24 +161,48 @@ interface PeriphScopeState {
 }
 
 const mergeRegisterFields = (
-  baseFields: readonly SvdBitfieldSpec[],
+  baseResolved: ResolvedRegisterEntry | null,
   ownFields: readonly SvdBitfieldSpec[],
-  regAccess: SvdAccessMode,
-): {
-  readonly fields: readonly SvdBitfieldSpec[];
-  readonly definedMask: bigint;
-} => {
+  spec: {
+    readonly byteWidth: number;
+    readonly regAccess: SvdAccessMode;
+    readonly budget: SvdCharBudget;
+  },
+): Result<
+  {
+    readonly fields: readonly SvdBitfieldSpec[];
+    readonly definedMask: bigint;
+  },
+  ParseFailureError<"limit">
+> => {
+  const maxBit = spec.byteWidth * 8;
+  const baseFields = baseResolved?.fields ?? [];
+  if (
+    ownFields.length === 0 &&
+    baseResolved !== null &&
+    baseFields.every(
+      (f) => f.msb < maxBit && f.access === (f.ownAccess ?? spec.regAccess),
+    )
+  ) {
+    return ok({ fields: baseFields, definedMask: baseResolved.definedMask });
+  }
   const byName = new Map<string, SvdBitfieldSpec>();
   for (const f of baseFields) {
-    byName.set(f.name, { ...f, access: f.ownAccess ?? f.access ?? regAccess });
+    if (f.msb >= maxBit) continue;
+    const lim = chargeSvdChars(spec.budget, f.name.length + 16);
+    if (lim !== null) return err(lim);
+    byName.set(f.name, { ...f, access: f.ownAccess ?? spec.regAccess });
   }
   for (const f of ownFields) {
-    byName.set(f.name, { ...f, access: f.ownAccess ?? regAccess });
+    if (f.msb >= maxBit) continue;
+    const lim = chargeSvdChars(spec.budget, f.name.length + 16);
+    if (lim !== null) return err(lim);
+    byName.set(f.name, { ...f, access: f.ownAccess ?? spec.regAccess });
   }
   const fields = [...byName.values()].sort((a, b) => a.lsb - b.lsb);
   let definedMask = 0n;
   for (const f of fields) definedMask |= maskRange64(f.lsb, f.msb);
-  return { fields, definedMask };
+  return ok({ fields, definedMask });
 };
 
 const lookupDerivedBaseRegister = (
@@ -185,19 +264,21 @@ function resolveOneRegister(
 
   const regAccess =
     raw.ownAccess ?? baseResolved?.regAccess ?? raw.inheritedAccess;
-  const byteWidth = raw.byteWidth || baseResolved?.byteWidth || 4;
+  const byteWidth =
+    raw.ownByteWidth ?? baseResolved?.byteWidth ?? raw.inheritedByteWidth;
   const merged = mergeRegisterFields(
-    baseResolved?.fields ?? [],
+    baseResolved,
     raw.hasOwnFields ? raw.ownFields : [],
-    regAccess,
+    { byteWidth, regAccess, budget: ctx.budget },
   );
+  if (!merged.ok) return merged;
   const resolved: ResolvedRegisterEntry = {
     regName: raw.regName,
     relOffset: raw.relOffset,
     byteWidth,
     regAccess,
-    definedMask: merged.definedMask,
-    fields: merged.fields,
+    definedMask: merged.value.definedMask,
+    fields: merged.value.fields,
   };
   scope.localResolved.set(raw.regName, resolved);
   return ok(resolved);
@@ -279,6 +360,8 @@ const insertRegisterIntoAddressMap = (
   const label = `${p.name}.${r.regName}`;
   const prev = rawByAddress.get(addr);
   if (prev === undefined) {
+    const lim = chargeSvdChars(budget, label.length + 8);
+    if (lim !== null) return lim;
     rawByAddress.set(addr, {
       ambiguous: false,
       spec: {

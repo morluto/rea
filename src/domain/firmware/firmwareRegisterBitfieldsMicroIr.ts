@@ -439,12 +439,25 @@ export const readPoolWord = (
   targetOff: number,
 ): number | null => {
   const rel = targetOff - ctx.scanOffset;
-  if (rel >= 0 && rel + 4 <= ctx.scanBytes.length) {
+  if (rel < 0) return null;
+  if (rel + 4 <= ctx.scanBytes.length) {
     return readUint32At(ctx.scanBytes, rel, true);
   }
   const litRel = rel - ctx.scanBytes.length;
   if (litRel >= 0 && litRel + 4 <= ctx.literalBytes.length) {
     return readUint32At(ctx.literalBytes, litRel, true);
+  }
+  const totalAvail = ctx.scanBytes.length + ctx.literalBytes.length;
+  if (rel < ctx.scanBytes.length && rel + 4 <= totalAvail) {
+    const straddle = Buffer.allocUnsafe(4);
+    for (let i = 0; i < 4; i += 1) {
+      const idx = rel + i;
+      straddle[i] =
+        idx < ctx.scanBytes.length
+          ? ctx.scanBytes[idx]!
+          : ctx.literalBytes[idx - ctx.scanBytes.length]!;
+    }
+    return readUint32At(straddle, 0, true);
   }
   return null;
 };

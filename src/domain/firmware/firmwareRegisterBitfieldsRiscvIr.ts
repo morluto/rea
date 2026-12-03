@@ -57,6 +57,12 @@ const decodeRiscvImmAlu = (
   if (funct3 === 0) {
     if (rd === rs1 && simm12 < 0n) {
       stepCounterReg(st, rd, simm12, { fileOff, setsFlags: false });
+      if (opcode === 0x1b) {
+        const stepped = getConstReg(st, rd);
+        if (stepped !== undefined) {
+          setConstReg(st, rd, signExtendWord32ToArch(stepped, st));
+        }
+      }
       return;
     }
     const c1 = getConstReg(st, rs1);

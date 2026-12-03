@@ -414,3 +414,84 @@ describe("inspectFirmwareRegisterBitfields SVD inheritance, RMW combined effects
     }
   });
 });
+
+describe("inspectFirmwareRegisterBitfields follow-up invariants", () => {
+  it("handles derived 64-bit size & RO overrides, SVD dim budget, A32 post-index, RV64 ADDIW, and split literals", () => {
+    // 1) Huge <dim> fails max_svd_expanded_chars without allocating millions of labels
+    const hugeDim = parseSvdBitfieldCatalog({
+      svdXml: `<device><name>D</name><peripherals><peripheral><name>P</name><baseAddress>0x40000000</baseAddress><registers><register><name>R%s</name><dim>500</dim><dimIncrement>4</dimIncrement><addressOffset>0</addressOffset></register></registers></peripheral></peripherals></device>`,
+      maxExpandedChars: 200,
+    });
+    expect(hugeDim.ok).toBe(false);
+
+    // 2) Derived register inherits 64-bit <size> over 32-bit device default, and RO override updates inherited fields
+    const svd64 = parseSvdBitfieldCatalog({
+      svdXml: `<device><name>D64</name><size>32</size><peripherals><peripheral><name>TIM</name><baseAddress>0x7ffffff0</baseAddress><registers><register><name>CNT64</name><addressOffset>0x0</addressOffset><size>64</size><access>read-write</access><fields><field><name>VAL</name><bitOffset>0</bitOffset><bitWidth>64</bitWidth></field></fields></register><register derivedFrom="CNT64"><name>SNAP64_RO</name><addressOffset>0xc</addressOffset><access>read-only</access></register></registers></peripheral></peripherals></device>`,
+    });
+    expect(svd64.ok).toBe(true);
+    if (!svd64.ok) return;
+
+    // RV64: LUI a0(x10), 0x80000 (0x80000537 -> 0xffffffff80000000); ADDIW a0, a0, -4 (0xffc5051b -> 0x7ffffffc = SNAP64_RO!);
+    // ADDI a1(x11), x0, 5 (0x00500593); SD a1, 0(a0) (0x00b53023 -> 8-byte write to SNAP64_RO!)
+    const rv64 = Buffer.alloc(16, 0);
+    rv64.writeUInt32LE(0x8000_0537, 0);
+    rv64.writeUInt32LE(0xffc5_051b, 4);
+    rv64.writeUInt32LE(0x0050_0593, 8);
+    rv64.writeUInt32LE(0x00b5_3023, 12);
+    const rvRes = inspectFirmwareRegisterBitfields({
+      artifactPath: "/fw/rv64_addiw.bin",
+      artifactSha256: "5".repeat(64),
+      artifactSizeBytes: rv64.length,
+      architecture: "riscv64",
+      baseAddress: 0x1000_0000n,
+      scanOffset: 0,
+      scanBytes: rv64,
+      literalBytes: Buffer.alloc(0),
+      maxScanBytes: 64,
+      svdCatalog: svd64.value,
+      maxOperations: 16,
+      maxRepresentationBytes: 65_536,
+    });
+    expect(rvRes.ok).toBe(true);
+    if (rvRes.ok) {
+      expect(rvRes.value.operations[0]).toMatchObject({
+        target_address: "0x7ffffffc",
+        register_name: "SNAP64_RO",
+        written_value: "0x5",
+      });
+      expect(rvRes.value.anomalies.map((a) => a.code)).toContain(
+        "write_to_read_only_bitfield",
+      );
+    }
+
+    // 3) A32 post-indexed STR r1, [r0], #4 (0xe4801004) writes to 0x40021000 then advances r0 to 0x40021004,
+    //    AND reads literal pool constant straddling scanBytes/literalBytes boundary!
+    const a32Full = Buffer.alloc(20, 0);
+    a32Full.writeUInt32LE(0xe59f_0008, 0); // ldr r0, [pc, #8] -> fileOff 16 (straddles 17-byte split!)
+    a32Full.writeUInt32LE(0xe3a0_1007, 4); // mov r1, #7
+    a32Full.writeUInt32LE(0xe480_1004, 8); // str r1, [r0], #4 -> writes 0x40021000, r0 := 0x40021004
+    a32Full.writeUInt32LE(0xe580_1000, 12); // str r1, [r0, #0] -> writes 0x40021004
+    a32Full.writeUInt32LE(0x4002_1000, 16);
+    const a32Res = inspectFirmwareRegisterBitfields({
+      artifactPath: "/fw/a32_post.bin",
+      artifactSha256: "6".repeat(64),
+      artifactSizeBytes: a32Full.length,
+      architecture: "arm-a32",
+      baseAddress: 0x0800_0000n,
+      scanOffset: 0,
+      scanBytes: a32Full.subarray(0, 17),
+      literalBytes: a32Full.subarray(17),
+      maxScanBytes: 17,
+      svdCatalog: null,
+      maxOperations: 16,
+      maxRepresentationBytes: 65_536,
+    });
+    expect(a32Res.ok).toBe(true);
+    if (a32Res.ok) {
+      expect(a32Res.value.operations.map((o) => o.target_address)).toEqual([
+        "0x40021000",
+        "0x40021004",
+      ]);
+    }
+  });
+});

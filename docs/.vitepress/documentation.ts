@@ -344,6 +344,16 @@ export const documentationSections = [
         route: "/firmware-architecture-candidates",
       },
       {
+        text: "Firmware split-immediate MMIO disassembly",
+        source: "guides/firmware/firmware-mmio-synthesis.md",
+        route: "/firmware-mmio-synthesis",
+      },
+      {
+        text: "Non-MMIO hardware instruction channels",
+        source: "guides/firmware/hardware-instruction-channels.md",
+        route: "/hardware-instruction-channels",
+      },
+      {
         text: "Android OTA update payloads",
         source: "guides/firmware/android-ota-payload.md",
         route: "/android-ota-payload",
@@ -364,6 +374,11 @@ export const documentationSections = [
         route: "/ubi-images",
       },
       guideAtRoute("Flattened devicetree inspection", "/devicetree"),
+      {
+        text: "Firmware literal-pool MMIO disassembly",
+        source: "guides/firmware/firmware-literal-pools.md",
+        route: "/firmware-literal-pools",
+      },
       {
         text: "Firmware register bitfields and RMW",
         source: "guides/firmware/firmware-register-bitfields.md",

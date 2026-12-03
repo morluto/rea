@@ -277,15 +277,19 @@ const emitArmA32MemOp = (
     readonly disp: bigint;
     readonly width: AccessByteWidth;
     readonly isLoad: boolean;
+    readonly preIndexed: boolean;
+    readonly writeBack: boolean;
     readonly loc: { readonly fileOff: number; readonly pc: bigint };
   },
 ): void => {
   const base = spec.rn === 0xf ? undefined : getConstReg(st, spec.rn);
   if (base === undefined) {
-    if (spec.isLoad) killReg(st, spec.rd);
+    if (spec.writeBack && spec.rn < 0xf) killReg(st, spec.rn);
+    if (spec.isLoad && spec.rd < 0xf) killReg(st, spec.rd);
     return;
   }
-  const addr = (base + spec.disp) & 0xffff_ffffn;
+  const wbAddr = (base + spec.disp) & 0xffff_ffffn;
+  const addr = spec.preIndexed ? wbAddr : base;
   if (spec.isLoad) {
     recordMmioLoad(st, {
       fileOff: spec.loc.fileOff,
@@ -293,6 +297,9 @@ const emitArmA32MemOp = (
       addr,
       accessBytes: spec.width,
     });
+    if (spec.writeBack && spec.rd !== spec.rn) {
+      setConstReg(st, spec.rn, wbAddr);
+    }
   } else {
     recordMmioStore(st, {
       fileOff: spec.loc.fileOff,
@@ -301,6 +308,9 @@ const emitArmA32MemOp = (
       addr,
       accessBytes: spec.width,
     });
+    if (spec.writeBack) {
+      setConstReg(st, spec.rn, wbAddr);
+    }
   }
 };
 
@@ -314,6 +324,8 @@ const decodeArmA32Word = (
   const rn = (w >>> 16) & 0xf;
   const rd = (w >>> 12) & 0xf;
   const u = (w & 0x0080_0000) !== 0;
+  const preIndexed = (w & 0x0100_0000) !== 0;
+  const writeBack = !preIndexed || (w & 0x0020_0000) !== 0;
   if ((w & 0x0f7f_0000) === 0x051f_0000) {
     const imm12 = w & 0xfff;
     const loaded = readPoolWord(
@@ -332,6 +344,8 @@ const decodeArmA32Word = (
       disp: u ? imm12 : -imm12,
       width: (w & 0x0040_0000) !== 0 ? 1 : 4,
       isLoad: (w & 0x0010_0000) !== 0,
+      preIndexed,
+      writeBack,
       loc,
     });
     return;
@@ -344,6 +358,8 @@ const decodeArmA32Word = (
       disp: u ? imm8 : -imm8,
       width: 2,
       isLoad: (w & 0x0010_0000) !== 0,
+      preIndexed,
+      writeBack,
       loc,
     });
     return;

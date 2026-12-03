@@ -17,6 +17,9 @@ import {
 import {
   buildResolvedSvdCatalog,
   chargeSvdChars,
+  expandBinaryDontCare,
+  parseSvdAccess,
+  parseSvdUint,
   type RawPeriph,
   type RawRegisterEntry,
   type SvdCharBudget,
@@ -74,11 +77,6 @@ export type SvdBitfieldParseError =
   | ParseFailureError<"unsupported">
   | ParseFailureError<"limit">;
 
-const HEX_RE = /^0[xX]([0-9a-fA-F]{1,16})$/u;
-const BIN_0B_RE = /^0[bB]([01]{1,64})$/u;
-const BIN_HASH_RE = /^#([01]{1,64})$/u;
-const BIN_HASH_X_RE = /^#([01xX]{1,16})$/u;
-const DEC_RE = /^([0-9]{1,19})$/u;
 const BIT_RANGE_RE = /^\[([0-9]{1,2}):([0-9]{1,2})\]$/u;
 
 const textOf = (el: Element | undefined): string | null => {
@@ -87,61 +85,13 @@ const textOf = (el: Element | undefined): string | null => {
   return t.length > 0 ? t : null;
 };
 
-export const parseSvdUint = (raw: string | null): bigint | null => {
-  if (raw === null) return null;
-  const h = HEX_RE.exec(raw);
-  if (h !== null) return BigInt(`0x${h[1]!}`);
-  const b0 = BIN_0B_RE.exec(raw);
-  if (b0 !== null) return BigInt(`0b${b0[1]!}`);
-  const bh = BIN_HASH_RE.exec(raw);
-  if (bh !== null) return BigInt(`0b${bh[1]!}`);
-  const d = DEC_RE.exec(raw);
-  if (d !== null) return BigInt(d[1]!);
-  return null;
-};
-
-const expandBinaryDontCare = (raw: string | null): readonly bigint[] => {
-  const exact = parseSvdUint(raw);
-  if (exact !== null) return [exact];
-  if (raw === null) return [];
-  const m = BIN_HASH_X_RE.exec(raw);
-  if (m === null) return [];
-  const pat = m[1]!.toLowerCase();
-  const xPositions: number[] = [];
-  let base = 0n;
-  for (let i = 0; i < pat.length; i += 1) {
-    base <<= 1n;
-    const ch = pat[i];
-    if (ch === "1") base |= 1n;
-    else if (ch === "x") xPositions.push(pat.length - 1 - i);
-  }
-  if (xPositions.length > 4) return [];
-  const total = 1 << xPositions.length;
-  const out: bigint[] = [];
-  for (let combo = 0; combo < total; combo += 1) {
-    let v = base;
-    for (let b = 0; b < xPositions.length; b += 1) {
-      if (((combo >>> b) & 1) !== 0) v |= 1n << BigInt(xPositions[b]!);
-    }
-    out.push(v);
-  }
-  return out;
-};
-
-const parseAccess = (raw: string | null): SvdAccessMode => {
-  if (raw === "read-only") return "read-only";
-  if (raw === "write-only" || raw === "writeOnce") return "write-only";
-  if (raw === "read-write" || raw === "read-writeOnce") return "read-write";
-  return null;
-};
-
-const parseByteWidth = (el: Element, fallbackBytes: number): number => {
+const parseExplicitByteWidth = (el: Element): number | null => {
   const sizeBits = parseSvdUint(textOf(xmlFirstChildNamed(el, "size")));
   if (sizeBits === 8n) return 1;
   if (sizeBits === 16n) return 2;
   if (sizeBits === 32n) return 4;
   if (sizeBits === 64n) return 8;
-  return fallbackBytes;
+  return null;
 };
 
 const parseFieldBitBounds = (
@@ -182,28 +132,31 @@ const parseFieldBitBounds = (
   return null;
 };
 
-const parseDimIndices = (
+const resolveDimLabelGetter = (
   dimIndexText: string | null,
   count: number,
-): string[] => {
+  budget: SvdCharBudget,
+): Result<(index: number) => string, ParseFailureError<"limit">> => {
   if (dimIndexText !== null) {
     if (dimIndexText.includes(",")) {
+      const lim = chargeSvdChars(budget, dimIndexText.length);
+      if (lim !== null) return err(lim);
       const parts = dimIndexText
         .split(",")
         .map((s) => s.trim())
         .filter((s) => s.length > 0);
-      if (parts.length === count) return parts;
+      if (parts.length === count) return ok((i) => parts[i]!);
     }
     const dash = /^([0-9]+)-([0-9]+)$/u.exec(dimIndexText);
     if (dash !== null) {
       const start = Number.parseInt(dash[1]!, 10);
       const end = Number.parseInt(dash[2]!, 10);
       if (end >= start && end - start + 1 === count) {
-        return Array.from({ length: count }, (_, i) => String(start + i));
+        return ok((i) => String(start + i));
       }
     }
   }
-  return Array.from({ length: count }, (_, i) => String(i));
+  return ok((i) => String(i));
 };
 
 const expandDimElement = (
@@ -236,13 +189,16 @@ const expandDimElement = (
     );
   }
   const count = Number(dimVal);
-  const labels = parseDimIndices(
+  const labelRes = resolveDimLabelGetter(
     textOf(xmlFirstChildNamed(el, "dimIndex")),
     count,
+    budget,
   );
+  if (!labelRes.ok) return labelRes;
+  const labelAt = labelRes.value;
   const out: { readonly name: string; readonly delta: bigint }[] = [];
   for (let i = 0; i < count; i += 1) {
-    const lbl = labels[i]!;
+    const lbl = labelAt(i);
     const instName = rawName.includes("%s")
       ? rawName.replace("%s", lbl)
       : count === 1
@@ -311,7 +267,7 @@ const parseRegisterOwnFields = (
     if (!dimRes.ok) return dimRes;
     const enumsRes = parseFieldEnums(fEl, budget);
     if (!enumsRes.ok) return enumsRes;
-    const ownAcc = parseAccess(textOf(xmlFirstChildNamed(fEl, "access")));
+    const ownAcc = parseSvdAccess(textOf(xmlFirstChildNamed(fEl, "access")));
     const width = bounds.msb - bounds.lsb + 1;
     for (const inst of dimRes.value) {
       const lsb = bounds.lsb + Number(inst.delta);
@@ -345,54 +301,66 @@ interface ScopeWalkContext {
   readonly budget: SvdCharBudget;
 }
 
+const collectOneRegisterEl = (
+  rEl: Element,
+  scope: ScopeWalkContext,
+): SvdBitfieldParseError | null => {
+  const rNameRaw = textOf(xmlFirstChildNamed(rEl, "name"));
+  const relOff = parseSvdUint(textOf(xmlFirstChildNamed(rEl, "addressOffset")));
+  if (rNameRaw === null || relOff === null) return null;
+  const dimRes = expandDimElement(rEl, rNameRaw, scope.budget);
+  if (!dimRes.ok) return dimRes.error;
+  const ownAcc = parseSvdAccess(textOf(xmlFirstChildNamed(rEl, "access")));
+  const effAcc = ownAcc ?? scope.inheritedAccess;
+  const ownByteWidth = parseExplicitByteWidth(rEl);
+  const derivedAttr = (rEl.getAttribute("derivedFrom") ?? "").trim();
+  const fieldMaxByteWidth =
+    ownByteWidth ?? (derivedAttr.length > 0 ? 8 : scope.inheritedByteWidth);
+  const parsedFields = parseRegisterOwnFields(
+    rEl,
+    {
+      pName: scope.pName,
+      rName: rNameRaw,
+      byteWidth: fieldMaxByteWidth,
+      inheritedAccess: effAcc,
+    },
+    scope.budget,
+  );
+  if (!parsedFields.ok) return parsedFields.error;
+  const resolvedDerived =
+    derivedAttr.length === 0
+      ? null
+      : derivedAttr.includes(".")
+        ? derivedAttr
+        : `${scope.namePrefix}${derivedAttr}`;
+
+  for (const inst of dimRes.value) {
+    const fullName = `${scope.namePrefix}${inst.name}`;
+    const instLim = chargeSvdChars(scope.budget, fullName.length + 8);
+    if (instLim !== null) return instLim;
+    scope.out.push({
+      regName: fullName,
+      relOffset: scope.baseOffset + relOff + inst.delta,
+      ownByteWidth,
+      inheritedByteWidth: scope.inheritedByteWidth,
+      ownAccess: ownAcc,
+      inheritedAccess: scope.inheritedAccess,
+      derivedFrom: resolvedDerived,
+      hasOwnFields: parsedFields.value.hasOwnFields,
+      ownFields: parsedFields.value.fields,
+    });
+  }
+  return null;
+};
+
 const collectScopeRegisters = (
   containerEl: Element,
   scope: ScopeWalkContext,
 ): SvdBitfieldParseError | null => {
   for (const rEl of xmlChildrenNamed(containerEl, "register")) {
-    const rNameRaw = textOf(xmlFirstChildNamed(rEl, "name"));
-    const relOff = parseSvdUint(
-      textOf(xmlFirstChildNamed(rEl, "addressOffset")),
-    );
-    if (rNameRaw === null || relOff === null) continue;
-    const dimRes = expandDimElement(rEl, rNameRaw, scope.budget);
-    if (!dimRes.ok) return dimRes.error;
-    const ownAcc = parseAccess(textOf(xmlFirstChildNamed(rEl, "access")));
-    const effAcc = ownAcc ?? scope.inheritedAccess;
-    const byteWidth = parseByteWidth(rEl, scope.inheritedByteWidth);
-    const derivedAttr = (rEl.getAttribute("derivedFrom") ?? "").trim();
-    const parsedFields = parseRegisterOwnFields(
-      rEl,
-      {
-        pName: scope.pName,
-        rName: rNameRaw,
-        byteWidth,
-        inheritedAccess: effAcc,
-      },
-      scope.budget,
-    );
-    if (!parsedFields.ok) return parsedFields.error;
-
-    for (const inst of dimRes.value) {
-      const fullName = `${scope.namePrefix}${inst.name}`;
-      scope.out.push({
-        regName: fullName,
-        relOffset: scope.baseOffset + relOff + inst.delta,
-        byteWidth,
-        ownAccess: ownAcc,
-        inheritedAccess: scope.inheritedAccess,
-        derivedFrom:
-          derivedAttr.length === 0
-            ? null
-            : derivedAttr.includes(".")
-              ? derivedAttr
-              : `${scope.namePrefix}${derivedAttr}`,
-        hasOwnFields: parsedFields.value.hasOwnFields,
-        ownFields: parsedFields.value.fields,
-      });
-    }
+    const errReg = collectOneRegisterEl(rEl, scope);
+    if (errReg !== null) return errReg;
   }
-
   for (const cEl of xmlChildrenNamed(containerEl, "cluster")) {
     const cNameRaw = textOf(xmlFirstChildNamed(cEl, "name"));
     const cOff = parseSvdUint(textOf(xmlFirstChildNamed(cEl, "addressOffset")));
@@ -400,9 +368,9 @@ const collectScopeRegisters = (
     const dimRes = expandDimElement(cEl, cNameRaw, scope.budget);
     if (!dimRes.ok) return dimRes.error;
     const cAcc =
-      parseAccess(textOf(xmlFirstChildNamed(cEl, "access"))) ??
+      parseSvdAccess(textOf(xmlFirstChildNamed(cEl, "access"))) ??
       scope.inheritedAccess;
-    const cWidth = parseByteWidth(cEl, scope.inheritedByteWidth);
+    const cWidth = parseExplicitByteWidth(cEl) ?? scope.inheritedByteWidth;
     for (const inst of dimRes.value) {
       const errChild = collectScopeRegisters(cEl, {
         pName: scope.pName,
@@ -415,6 +383,58 @@ const collectScopeRegisters = (
       });
       if (errChild !== null) return errChild;
     }
+  }
+  return null;
+};
+
+const collectPeripheralEl = (
+  pEl: Element,
+  defaults: {
+    readonly deviceAccess: SvdAccessMode;
+    readonly deviceByteWidth: number;
+    readonly budget: SvdCharBudget;
+  },
+  out: {
+    readonly rawByName: Map<string, RawPeriph>;
+    readonly rawList: RawPeriph[];
+  },
+): SvdBitfieldParseError | null => {
+  const pNameRaw = textOf(xmlFirstChildNamed(pEl, "name"));
+  const baseVal = parseSvdUint(textOf(xmlFirstChildNamed(pEl, "baseAddress")));
+  if (pNameRaw === null || baseVal === null) return null;
+  const pDim = expandDimElement(pEl, pNameRaw, defaults.budget);
+  if (!pDim.ok) return pDim.error;
+  const pAccess =
+    parseSvdAccess(textOf(xmlFirstChildNamed(pEl, "access"))) ??
+    defaults.deviceAccess;
+  const pWidth = parseExplicitByteWidth(pEl) ?? defaults.deviceByteWidth;
+  const regsEl = xmlFirstChildNamed(pEl, "registers");
+  const ownRegs: RawRegisterEntry[] = [];
+  if (regsEl !== undefined) {
+    const walkErr = collectScopeRegisters(regsEl, {
+      pName: pNameRaw,
+      namePrefix: "",
+      baseOffset: 0n,
+      inheritedAccess: pAccess,
+      inheritedByteWidth: pWidth,
+      out: ownRegs,
+      budget: defaults.budget,
+    });
+    if (walkErr !== null) return walkErr;
+  }
+  const derivedAttr = (pEl.getAttribute("derivedFrom") ?? "").trim();
+  const derivedFrom = derivedAttr.length > 0 ? derivedAttr : null;
+  for (const inst of pDim.value) {
+    const pLim = chargeSvdChars(defaults.budget, inst.name.length + 16);
+    if (pLim !== null) return pLim;
+    const entry: RawPeriph = {
+      name: inst.name,
+      base: baseVal + inst.delta,
+      derivedFrom,
+      ownRegisters: ownRegs,
+    };
+    out.rawByName.set(inst.name, entry);
+    out.rawList.push(entry);
   }
   return null;
 };
@@ -455,55 +475,20 @@ export const parseSvdBitfieldCatalog = (options: {
     });
   }
 
-  const deviceAccess = parseAccess(textOf(xmlFirstChildNamed(root, "access")));
-  const deviceByteWidth = parseByteWidth(root, 4);
-  const budget: SvdCharBudget = {
-    maxExpandedChars:
-      options.maxExpandedChars ?? DEFAULT_BITFIELD_SVD_EXPANDED_CHARS,
-    usedChars: 0,
+  const defaults = {
+    deviceAccess: parseSvdAccess(textOf(xmlFirstChildNamed(root, "access"))),
+    deviceByteWidth: parseExplicitByteWidth(root) ?? 4,
+    budget: {
+      maxExpandedChars:
+        options.maxExpandedChars ?? DEFAULT_BITFIELD_SVD_EXPANDED_CHARS,
+      usedChars: 0,
+    },
   };
   const rawByName = new Map<string, RawPeriph>();
   const rawList: RawPeriph[] = [];
-
   for (const pEl of xmlChildrenNamed(peripheralsEl, "peripheral")) {
-    const pNameRaw = textOf(xmlFirstChildNamed(pEl, "name"));
-    const baseVal = parseSvdUint(
-      textOf(xmlFirstChildNamed(pEl, "baseAddress")),
-    );
-    if (pNameRaw === null || baseVal === null) continue;
-    const pDim = expandDimElement(pEl, pNameRaw, budget);
-    if (!pDim.ok) return pDim;
-    const pAccess =
-      parseAccess(textOf(xmlFirstChildNamed(pEl, "access"))) ?? deviceAccess;
-    const pWidth = parseByteWidth(pEl, deviceByteWidth);
-    const regsEl = xmlFirstChildNamed(pEl, "registers");
-    const ownRegs: RawRegisterEntry[] = [];
-    if (regsEl !== undefined) {
-      const walkErr = collectScopeRegisters(regsEl, {
-        pName: pNameRaw,
-        namePrefix: "",
-        baseOffset: 0n,
-        inheritedAccess: pAccess,
-        inheritedByteWidth: pWidth,
-        out: ownRegs,
-        budget,
-      });
-      if (walkErr !== null) return err(walkErr);
-    }
-    const derivedAttr = (pEl.getAttribute("derivedFrom") ?? "").trim();
-    for (const inst of pDim.value) {
-      const pLim = chargeSvdChars(budget, inst.name.length + 16);
-      if (pLim !== null) return err(pLim);
-      const entry: RawPeriph = {
-        name: inst.name,
-        base: baseVal + inst.delta,
-        derivedFrom: derivedAttr.length > 0 ? derivedAttr : null,
-        ownRegisters: ownRegs,
-      };
-      rawByName.set(inst.name, entry);
-      rawList.push(entry);
-    }
+    const pErr = collectPeripheralEl(pEl, defaults, { rawByName, rawList });
+    if (pErr !== null) return err(pErr);
   }
-
-  return buildResolvedSvdCatalog(rawList, rawByName, budget);
+  return buildResolvedSvdCatalog(rawList, rawByName, defaults.budget);
 };
