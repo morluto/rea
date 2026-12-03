@@ -28,10 +28,12 @@
 
 ### Features
 
+* **api-contract:** resolve same-document OpenAPI path item references ([#15966](https://github.com/morluto/rea/issues/15966)) ([d318d75](https://github.com/morluto/rea/commit/d318d752a598a3389b9ddfeb9c414e04d878f732))
 * **artifacts:** extract stored Unix ar members ([#15248](https://github.com/morluto/rea/issues/15248)) ([dd52af8](https://github.com/morluto/rea/commit/dd52af8c92d614a02f13270bb6ac64aa2262406a))
 * **artifacts:** inspect SWF and extract embedded payloads ([#15264](https://github.com/morluto/rea/issues/15264)) ([3e3c2ba](https://github.com/morluto/rea/commit/3e3c2ba1cca0b65e53f3e194c70d24cffb75a55a)), refs [#3614](https://github.com/morluto/rea/issues/3614)
 * **artifacts:** inventory Android super image metadata ([#14928](https://github.com/morluto/rea/issues/14928)) ([a5aee4f](https://github.com/morluto/rea/commit/a5aee4f9e954e68496b0e50d377dab79baae29cf))
 * **artifacts:** inventory standalone Unix ar archives offline ([#15224](https://github.com/morluto/rea/issues/15224)) ([bd6ff67](https://github.com/morluto/rea/commit/bd6ff678c4e73aedf2a096e3e8bc35bc5554e6df))
+* **config:** persist REA_WABT_BIN_DIRECTORY in the user config file ([30bac88](https://github.com/morluto/rea/commit/30bac88e18d3d79908e388c7c583dd3c4135a0ec))
 * **evidence:** page retained procedure aliases ([#9325](https://github.com/morluto/rea/issues/9325)) ([6a728ba](https://github.com/morluto/rea/commit/6a728ba419aa09867b4adff5477b9fcf99e631c2))
 * **evtx:** inventory Windows event log records offline ([aea385c](https://github.com/morluto/rea/commit/aea385cda1f940cc069ddabe469f94d49f03134b))
 * **evtx:** page event records with offset and report page facts ([#15636](https://github.com/morluto/rea/issues/15636)) ([44fbcfc](https://github.com/morluto/rea/commit/44fbcfc787e5daee1bb0956236742bc3279752b4))
@@ -101,6 +103,7 @@
 * **cli:** reject non-integer output filter indices ([#15491](https://github.com/morluto/rea/issues/15491)) ([2c78ff1](https://github.com/morluto/rea/commit/2c78ff1f755e6c13a0fe436de88aa3b1e9c96e00))
 * **cli:** suggest npx rea-agents@latest setup in the update notice under npx ([#15251](https://github.com/morluto/rea/issues/15251)) ([02c6d3c](https://github.com/morluto/rea/commit/02c6d3c8bc637be49a4abb8bb130f8c25f491106))
 * **comparison:** retain function CFG entry identity ([#14082](https://github.com/morluto/rea/issues/14082)) ([4dccd4d](https://github.com/morluto/rea/commit/4dccd4d252a88a1d479ce92cc86d866904c125ee))
+* **config:** leave environment WABT directory admission to the WASM lane ([75b8a9f](https://github.com/morluto/rea/commit/75b8a9f9ebcd55d3e56cf9d1d112e03c0f347e61))
 * **config:** validate target and loader options before printing MCP registrations ([#9279](https://github.com/morluto/rea/issues/9279)) ([66f0882](https://github.com/morluto/rea/commit/66f0882ece9c4c7b96d7d5633a9622dee27d7de4))
 * **conformance:** validate paired fixture count expectations ([#14125](https://github.com/morluto/rea/issues/14125)) ([81384ec](https://github.com/morluto/rea/commit/81384ecfdc58ea132a0b773d3bf91bdd8e50e7ab))
 * **contracts:** refuse empty enhanced selector strings ([#15589](https://github.com/morluto/rea/issues/15589)) ([81adf5f](https://github.com/morluto/rea/commit/81adf5ff742ffa19380658d45d1f82b38f6f0a8a))
