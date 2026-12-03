@@ -284,6 +284,13 @@ const keyEntries = (view: JsonValue): Map<string, string> => {
   return entries;
 };
 
+/** Convert a keyEntries identifier into a pointer into the key file view. */
+export const keyEntryPointer = (entry: string): string => {
+  const separator = entry.lastIndexOf("/");
+  const group = escapeJsonPointerToken(entry.slice(0, separator));
+  return `/groups/${group}${entry.slice(separator)}`;
+};
+
 const tablesOf = (view: JsonValue): Record<string, JsonValue> =>
   isRecord(view) && isRecord(view.tables) ? view.tables : {};
 

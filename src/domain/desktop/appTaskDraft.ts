@@ -1,7 +1,6 @@
 import { countValues } from "../valueCounts.js";
 import { boundedList } from "../boundedList.js";
 import { ellipsisExcerpt } from "../excerpt.js";
-import { escapeJsonPointerToken } from "../jsonPointer.js";
 import type { JsonValue } from "../jsonValue.js";
 import { isTimestamp, type DesktopTaskCheckInput } from "./appTask.js";
 import {
@@ -35,7 +34,11 @@ import {
   type DesktopStatePath,
   type StateEnds,
 } from "./desktopState.js";
-import { diffNamedMembers, diffStateViews } from "./stateChanges.js";
+import {
+  diffNamedMembers,
+  diffStateViews,
+  keyEntryPointer,
+} from "./stateChanges.js";
 import { DRAFT_VIEW_CHARS } from "./valueCuts.js";
 import { resolvePointer } from "./viewPointer.js";
 import { isRecord } from "../../kernel/isRecord.js";
@@ -163,23 +166,6 @@ const textSuggestions = (
   return result;
 };
 
-/** `group/key` entries of key file views as JSON pointers into the view. */
-const keyPointers = (
-  views: readonly (JsonValue | null)[],
-): ReadonlyMap<string, string> =>
-  new Map<string, string>(
-    views.flatMap((view) =>
-      Object.entries(
-        isRecord(view) && isRecord(view.groups) ? view.groups : {},
-      ).flatMap(([group, keys]) =>
-        Object.keys(isRecord(keys) ? keys : {}).map((key): [string, string] => [
-          `${group}/${escapeJsonPointerToken(key)}`,
-          `/groups/${escapeJsonPointerToken(group)}/${escapeJsonPointerToken(key)}`,
-        ]),
-      ),
-    ),
-  );
-
 /** A file's draft: its suggested checks, the values its change holds, guards, and the facts its notes rest on. */
 interface FileDraft {
   readonly suggested: readonly Suggestion[];
@@ -201,14 +187,11 @@ const plainChange = (
   if (format === "json")
     return diffNamedMembers(baseline.view, final.view, "json");
   const change = diffStateViews(format, baseline.view, final.view);
-  const pointers = keyPointers([baseline.view, final.view]);
-  const at = (entries: readonly string[]) =>
-    entries.flatMap((entry) => pointers.get(entry) ?? []);
   return {
     ...change,
-    added: at(change.added),
-    changed: at(change.changed),
-    removed: at(change.removed),
+    added: change.added.map(keyEntryPointer),
+    changed: change.changed.map(keyEntryPointer),
+    removed: change.removed.map(keyEntryPointer),
   };
 };
 
@@ -275,9 +258,8 @@ const valueSuggestions = (
   const change = diffStateViews(format, baseline.view, final.view, {
     named: true,
   });
-  const pointers = keyPointers([baseline.view, final.view]);
   const pointer = (entry: string) =>
-    format === "keyfile" ? pointers.get(entry) : entry;
+    format === "keyfile" ? keyEntryPointer(entry) : entry;
   // Key file entries are flat; a group may hold `/`, so prefixes mean nothing there.
   const leaves = (entries: readonly string[]) =>
     format === "keyfile" ? entries : innermost(entries);
@@ -293,11 +275,8 @@ const valueSuggestions = (
   const newRecordIds = new Set(
     change.added.flatMap((entry) => {
       const at = pointer(entry);
-      const value =
-        at === undefined ? undefined : resolvePointer(final.view, at, format);
-      return at !== undefined && generatedId(at) && typeof value === "string"
-        ? [value]
-        : [];
+      const value = resolvePointer(final.view, at, format);
+      return generatedId(at) && typeof value === "string" ? [value] : [];
     }),
   );
   // A key file's entries hold no array, so no record of one is added whole.
@@ -305,10 +284,8 @@ const valueSuggestions = (
   const generatedReferences: string[] = [];
   for (const entry of leaves([...change.added, ...change.changed])) {
     const at = pointer(entry);
-    const value =
-      at === undefined ? undefined : resolvePointer(final.view, at, format);
+    const value = resolvePointer(final.view, at, format);
     const generatedReference =
-      at !== undefined &&
       typeof value === "string" &&
       newRecordIds.has(value) &&
       Array.isArray(
@@ -317,7 +294,6 @@ const valueSuggestions = (
     if (generatedReference) generatedReferences.push(at);
     // An id the app generates, as TreeLine's uuid1 `uid`, holds nothing another save repeats.
     if (
-      at !== undefined &&
       at !== "" &&
       value !== undefined &&
       !isTimestamp(value) &&
@@ -330,8 +306,7 @@ const valueSuggestions = (
   const listed = ownNamesUnreadOtherwise(edits);
   for (const entry of wholes(change.removed)) {
     const at = pointer(entry);
-    if (at !== undefined && at !== "")
-      listed.push({ kind: "value_absent", file, pointer: at });
+    if (at !== "") listed.push({ kind: "value_absent", file, pointer: at });
   }
   const suggestions = decisive(listed, ends);
   const { values, cut } = plainValues(
