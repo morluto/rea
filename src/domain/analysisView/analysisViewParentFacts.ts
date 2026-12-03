@@ -1,3 +1,4 @@
+import { isImmutableJsonSnapshot } from "../immutableJson.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import type { UnsignedAnalysisView } from "./analysisViewResult.js";
 
@@ -12,8 +13,28 @@ import type { UnsignedAnalysisView } from "./analysisViewResult.js";
 export const parentFactStrings = (
   parent: AnalysisViewParent,
 ): ReadonlySet<string> => {
-  const facts = new Set<string>(parent.limitations);
-  collectLimitations(parent.normalizedResult, facts);
+  const nested = resultFactStrings(parent);
+  if (parent.limitations.length === 0) return nested;
+  const facts = new Set<string>(nested);
+  for (const limitation of parent.limitations) facts.add(limitation);
+  return facts;
+};
+
+/** Walk each sealed retained result once, not once per requested page. */
+const sealedResultFacts = new WeakMap<object, ReadonlySet<string>>();
+
+const resultFactStrings = (parent: AnalysisViewParent): ReadonlySet<string> => {
+  const source = parent.normalizedResult;
+  const reusable =
+    parent.sealedResult === true &&
+    typeof source === "object" &&
+    source !== null &&
+    isImmutableJsonSnapshot(source);
+  const known = reusable ? sealedResultFacts.get(source) : undefined;
+  if (known !== undefined) return known;
+  const facts = new Set<string>();
+  collectLimitations(source, facts);
+  if (reusable) sealedResultFacts.set(source, facts);
   return facts;
 };
 
