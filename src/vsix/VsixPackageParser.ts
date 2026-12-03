@@ -1,4 +1,10 @@
 import { posix } from "node:path";
+import {
+  getNodeValue,
+  parseTree,
+  stripComments,
+  type ParseError,
+} from "jsonc-parser";
 import { isRecord } from "../kernel/isRecord.js";
 import { accountZipMemberRegion } from "../domain/zip/zipMemberRegion.js";
 import {
@@ -616,8 +622,10 @@ const addDefaultCommandTitles = (
   limitations: string[],
 ): void => {
   if (
-    countJsonValues(text, MAX_INSPECT_VSIX_PACKAGE_MANIFEST_JSON_VALUES) >
-    MAX_INSPECT_VSIX_PACKAGE_MANIFEST_JSON_VALUES
+    countJsonValues(
+      stripComments(text, " "),
+      MAX_INSPECT_VSIX_PACKAGE_MANIFEST_JSON_VALUES,
+    ) > MAX_INSPECT_VSIX_PACKAGE_MANIFEST_JSON_VALUES
   ) {
     limitations.push(
       "Default command titles were not read: extension/package.nls.json exceeds the manifest JSON value allowance.",
@@ -628,7 +636,16 @@ const addDefaultCommandTitles = (
   try {
     messages = JSON.parse(text);
   } catch {
-    // Invalid catalogs still leave the original command declarations available.
+    // JSONC allows comments and trailing commas in localization catalogs.
+    const errors: ParseError[] = [];
+    try {
+      const root = parseTree(text, errors, { allowTrailingComma: true });
+      if (root?.type === "object" && errors.length === 0)
+        messages = getNodeValue(root);
+    } catch (error) {
+      // The JSONC parser can exceed its call stack on deeply nested input.
+      if (!(error instanceof RangeError)) throw error;
+    }
   }
   if (!isRecord(messages)) {
     limitations.push(

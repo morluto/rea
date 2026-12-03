@@ -315,10 +315,11 @@ it("keeps the manifest key and reports the default localized command title", asy
   const bytes = await vsixPackageFixture({
     packageJson: JSON.stringify({ contributes: { commands } }),
     extraMembers: {
-      "extension/package.nls.json": JSON.stringify({
-        "hello.title": "Say hello",
-        detailed: { message: "Show details", comment: ["Command Palette"] },
-      }),
+      "extension/package.nls.json": `{
+        // Default translations for the Command Palette.
+        "hello.title": "Say hello", /* translators' note */
+        "detailed": { "message": "Show details", "comment": ["Command Palette",], },
+      }`,
       "extension/package.nls.fr.json": JSON.stringify({
         "hello.title": "Bonjour",
       }),
@@ -338,6 +339,8 @@ it("keeps the manifest key and reports the default localized command title", asy
 it("keeps localized keys when the optional default catalog cannot be read", async () => {
   for (const [catalog, maxManifestBytes] of [
     ["invalid", 1024],
+    ['{"a":"Run",,}', 1024],
+    ['{"a":"Run"} /* unfinished', 1024],
     [" ".repeat(2048), 1024],
   ] as const) {
     const bytes = await vsixPackageFixture({
@@ -358,6 +361,26 @@ it("keeps localized keys when the optional default catalog cannot be read", asyn
       "extension/package.nls.json",
     );
   }
+});
+
+it("counts catalog values independently of quotes inside comments", async () => {
+  const values = "0,".repeat(MAX_INSPECT_VSIX_PACKAGE_MANIFEST_JSON_VALUES);
+  const bytes = await vsixPackageFixture({
+    packageJson: JSON.stringify({
+      contributes: { commands: { command: "a", title: "%a%" } },
+    }),
+    extraMembers: {
+      "extension/package.nls.json": `{/* " */ "a":"Run","padding":[${values}0]}`,
+    },
+  });
+  const report = await parseVsixPackage(bytes, artifactOf(bytes), {
+    ...defaults,
+    max_manifest_bytes: MAX_INSPECT_VSIX_PACKAGE_MANIFEST_BYTES,
+  });
+  expect(report.contributes.commands).toEqual([{ command: "a", title: "%a%" }]);
+  expect(report.limitations.join(" ")).toContain(
+    "manifest JSON value allowance",
+  );
 });
 
 it("retains the command key when only the catalog compression is unsupported", async () => {
