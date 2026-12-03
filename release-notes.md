@@ -468,6 +468,7 @@
 * **gradle:** share variant row projection ([#16277](https://github.com/morluto/rea/issues/16277)) ([400d282](https://github.com/morluto/rea/commit/400d282848b43cbbdd54a2e5f341be3133efd713))
 * **graphql:** retain facts when charging their budget ([#15960](https://github.com/morluto/rea/issues/15960)) ([646e41d](https://github.com/morluto/rea/commit/646e41d3400b29f060ed8fd05d745cbdc8e04970))
 * **graphql:** share collection page selector context ([#15904](https://github.com/morluto/rea/issues/15904)) ([8e5031b](https://github.com/morluto/rea/commit/8e5031b2e51fc5ab15051691aeb8174cbb974921))
+* **graphql:** share required view fields ([#16406](https://github.com/morluto/rea/issues/16406)) ([6fff8e5](https://github.com/morluto/rea/commit/6fff8e57835576d168ea87a31b2acf27ba6b3e89))
 * **guidance:** keep cache selection with bundle reads ([#16030](https://github.com/morluto/rea/issues/16030)) ([cc33989](https://github.com/morluto/rea/commit/cc339895c72f4bb914025c9a795a46e86a42794e))
 * **guidance:** share documentation result formatting ([#15700](https://github.com/morluto/rea/issues/15700)) ([8c9516a](https://github.com/morluto/rea/commit/8c9516ae3e45294f842b8ff8ca4510f1c83c1d35))
 * **guidance:** share invalid cursor errors ([#15806](https://github.com/morluto/rea/issues/15806)) ([b9e5a53](https://github.com/morluto/rea/commit/b9e5a53ff93da00055a3f4ede85936e54606e1ea))
