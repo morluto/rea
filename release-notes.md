@@ -372,6 +372,7 @@
 * **diagnostics:** reuse artifact range validation ([#16011](https://github.com/morluto/rea/issues/16011)) ([690b109](https://github.com/morluto/rea/commit/690b109ad25fd292854e0c184f0377a81be03e13))
 * **docs:** compare translated readme links directly ([#16068](https://github.com/morluto/rea/issues/16068)) ([7bf3850](https://github.com/morluto/rea/commit/7bf3850b8fe064c882c4289385ec667b670593ce))
 * **docs:** derive guide sources from unchanged routes ([#16093](https://github.com/morluto/rea/issues/16093)) ([00a0d98](https://github.com/morluto/rea/commit/00a0d986202357c28e0a4a27ced9d3e8025a0e07))
+* **docs:** share product catalog reference checks ([#16340](https://github.com/morluto/rea/issues/16340)) ([d422981](https://github.com/morluto/rea/commit/d422981f4d8a1835f621cb503f21d068dc5bfa98))
 * **doctor:** share provider check classification ([#15754](https://github.com/morluto/rea/issues/15754)) ([8412025](https://github.com/morluto/rea/commit/8412025724edbb4c153b22f98820a915c00bacbe))
 * **dol:** reuse validated header sections ([#15978](https://github.com/morluto/rea/issues/15978)) ([1085c14](https://github.com/morluto/rea/commit/1085c1449114172510c483942674cdc1080ee61d))
 * **domain:** reuse graph projection and validation helpers ([#15173](https://github.com/morluto/rea/issues/15173)) ([5a213e4](https://github.com/morluto/rea/commit/5a213e43cac104918ce22f322121d6af4de77627))
