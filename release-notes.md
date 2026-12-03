@@ -742,6 +742,7 @@
 * **cli:** share probe contract fixtures ([#16278](https://github.com/morluto/rea/issues/16278)) ([4f0f74f](https://github.com/morluto/rea/commit/4f0f74f43bf61e7e23746723929c07bc61bd65a6))
 * **cli:** share reference-source import fixture ([#16166](https://github.com/morluto/rea/issues/16166)) ([5951ceb](https://github.com/morluto/rea/commit/5951ceb10587511fe777038800dc78d3ee1925d3))
 * **config:** reuse the Codex lifecycle client fixture ([#16038](https://github.com/morluto/rea/issues/16038)) ([4357caa](https://github.com/morluto/rea/commit/4357caa24431f0c2949bab2bc73a4143b65cdb38))
+* **contracts:** share advertised schema validator fixtures ([#16303](https://github.com/morluto/rea/issues/16303)) ([ae36c98](https://github.com/morluto/rea/commit/ae36c980ff1e66658b1d74e0e19d2bea45bac71a))
 * **contracts:** share output schema metadata fixtures ([#16016](https://github.com/morluto/rea/issues/16016)) ([e1afb0b](https://github.com/morluto/rea/commit/e1afb0bb15c0cfb67d95de6d7037a66a27c1c844))
 * **cyclonedx:** share complete Go report fixtures ([#15976](https://github.com/morluto/rea/issues/15976)) ([adc8321](https://github.com/morluto/rea/commit/adc83212af83df6afba0a937feb9ac75fbb46f5a))
 * **datetime:** share explicit spelling fixtures ([#15933](https://github.com/morluto/rea/issues/15933)) ([e8cc27f](https://github.com/morluto/rea/commit/e8cc27f1e814b6437ae7851a98c08a3c173b8316))
