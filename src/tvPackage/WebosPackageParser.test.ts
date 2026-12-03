@@ -2,7 +2,12 @@ import { describe, expect, it } from "vitest";
 import { inspectWebosPackageInputSchema } from "../domain/tvPackage/tvPackage.js";
 import { parseWebosPackage } from "./WebosPackageParser.js";
 
-type Entry = { name: string; body?: string; type?: string; link?: string };
+type Entry = {
+  name: string;
+  body?: string | Buffer;
+  type?: string;
+  link?: string;
+};
 const tar = (entries: Entry[]) =>
   Buffer.concat([
     ...entries.flatMap(({ name, body = "", type = "0", link = "" }) => {
@@ -84,7 +89,7 @@ describe("webOS archive boundaries", () => {
       ]) {
         const result = await parseWebosPackage(
           ar([[archiveName, tar(entries)]]),
-          { ...input, max_entries: 1 },
+          { ...input, max_entries: 2 },
         );
         expect(name === "control" ? result.control : result.appinfo).toBeNull();
         expect(result.coverage.status).toBe("partial");
@@ -94,6 +99,65 @@ describe("webOS archive boundaries", () => {
       }
     },
   );
+  it.each(["control", "appinfo.json"])(
+    "does not select %s beyond max_entries",
+    async (name) => {
+      const archiveName = name === "control" ? "control.tar" : "data.tar";
+      const result = await parseWebosPackage(
+        ar([[archiveName, tar([{ name: "first" }, { name, body: "{}" }])]]),
+        { ...input, max_entries: 1 },
+      );
+      expect(name === "control" ? result.control : result.appinfo).toBeNull();
+      expect(result.coverage.truncated).toBe(true);
+      expect(result.coverage.examined_manifest_bytes).toBe(0);
+    },
+  );
+  it.each(["control", "appinfo.json"])(
+    "ignores duplicate %s beyond max_entries",
+    async (name) => {
+      const archiveName = name === "control" ? "control.tar" : "data.tar";
+      const result = await parseWebosPackage(
+        ar([
+          [
+            archiveName,
+            tar([
+              { name, body: "{}" },
+              { name, body: "{}" },
+            ]),
+          ],
+        ]),
+        { ...input, max_entries: 1 },
+      );
+      expect(
+        name === "control" ? result.control : result.appinfo,
+      ).not.toBeNull();
+      expect(result.coverage.truncated).toBe(true);
+      expect(result.coverage.limitations.join(" ")).not.toMatch(/duplicate/i);
+    },
+  );
+  it.each([
+    ["oversized", Buffer.from("Package: too long"), 1, /manifest.*budget/i, 0],
+    ["invalid UTF-8", Buffer.from([0xff]), 100, /control.*UTF-8/i, 1],
+  ])(
+    "reports %s control manifests",
+    async (_label, body, max, message, examined) => {
+      const result = await parseWebosPackage(
+        ar([["control.tar", tar([{ name: "control", body }])]]),
+        { ...input, max_manifest_bytes: max },
+      );
+      expect(result.control).toBeNull();
+      expect(result.coverage.unreadable_entries).toBe(1);
+      expect(result.coverage.examined_manifest_bytes).toBe(examined);
+      expect(result.coverage.limitations.join(" ")).toMatch(message);
+    },
+  );
+  it("rejects truncated archive entry data", async () => {
+    const complete = tar([{ name: "file", body: "x".repeat(1024) }]);
+    const truncated = complete.subarray(0, 1024);
+    await expect(
+      parseWebosPackage(ar([["data.tar", truncated]]), input),
+    ).rejects.toThrow(/truncated tar entry data/i);
+  });
   it("rejects partial tar headers and missing end markers", async () => {
     const complete = tar([{ name: "a", body: "x" }]);
     for (const broken of [

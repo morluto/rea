@@ -140,6 +140,110 @@ const decompressTarMember = async (
   return null;
 };
 
+const readTarEntry = (tarBytes: Buffer, offset: number, header: Buffer) => {
+  if (!tarHeaderChecksumMatches(header)) {
+    throw malformedInput(
+      WEBOS_PACKAGE_FORMAT,
+      `Invalid tar header checksum at offset ${String(offset)}.`,
+    );
+  }
+
+  const parsedSize = parseTarNumber(header.subarray(124, 136));
+  if (
+    parsedSize === undefined ||
+    parsedSize < 0n ||
+    parsedSize > BigInt(Number.MAX_SAFE_INTEGER)
+  )
+    throw malformedInput(WEBOS_PACKAGE_FORMAT, "Invalid tar entry size.");
+  const sizeRaw = Number(parsedSize);
+  const typeflag = header[156] ?? 0;
+  const nameField = header.subarray(0, 100);
+  const nameEnd = nameField.indexOf(0);
+  const rawName = decodeUtf8PreservingBomOrNull(
+    nameField.subarray(0, nameEnd === -1 ? 100 : nameEnd),
+  );
+  const prefixField = header.subarray(345, 500);
+  const prefixEnd = prefixField.indexOf(0);
+  const rawPrefix = decodeUtf8PreservingBomOrNull(
+    prefixField.subarray(0, prefixEnd === -1 ? 155 : prefixEnd),
+  );
+  const linkField = header.subarray(157, 257);
+  const linkEnd = linkField.indexOf(0);
+  const linkName = decodeUtf8PreservingBomOrNull(
+    linkField.subarray(0, linkEnd === -1 ? 100 : linkEnd),
+  );
+
+  const dataSize = tarStoredDataBytes(typeflag, rawName ?? "", sizeRaw);
+  const dataStart = offset + TAR_BLOCK_BYTES;
+  const dataEnd = dataStart + dataSize;
+  if (dataStart + tarPaddedSize(dataSize) > tarBytes.byteLength) {
+    throw malformedInput(
+      WEBOS_PACKAGE_FORMAT,
+      `Truncated tar entry data at offset ${String(offset)}.`,
+    );
+  }
+  const data = tarBytes.subarray(dataStart, dataEnd);
+  const nextOffset = dataStart + tarPaddedSize(dataSize);
+
+  return { sizeRaw, typeflag, rawName, rawPrefix, linkName, data, nextOffset };
+};
+
+const readPaxHeader = (
+  data: Buffer,
+  typeflag: number,
+  globalPax: Partial<Record<"path" | "linkpath", string>>,
+  localPax: Partial<Record<"path" | "linkpath", string>>,
+) => {
+  const target = typeflag === TAR_TYPEFLAGS.paxGlobal ? globalPax : localPax;
+  let invalidValue = false;
+  const error = walkPaxRecords(data, (keyBytes, valueBytes) => {
+    const key = Buffer.from(keyBytes).toString("utf8");
+    if (key !== "path" && key !== "linkpath") return;
+    const value = decodeUtf8PreservingBomOrNull(valueBytes);
+    if (value === null) {
+      invalidValue = true;
+      return;
+    }
+    if (typeflag === TAR_TYPEFLAGS.paxGlobal && value === "")
+      delete target[key];
+    else target[key] = value;
+  });
+  if (error !== undefined || invalidValue)
+    throw malformedInput(WEBOS_PACKAGE_FORMAT, "Invalid PAX extended header.");
+};
+
+const validateTarEnd = (tarBytes: Buffer, offset: number): void => {
+  if (
+    offset + 2 * TAR_BLOCK_BYTES > tarBytes.byteLength ||
+    !isZeroBlock(
+      tarBytes.subarray(offset + TAR_BLOCK_BYTES, offset + 2 * TAR_BLOCK_BYTES),
+    )
+  )
+    throw malformedInput(
+      WEBOS_PACKAGE_FORMAT,
+      "Truncated tar end-of-archive markers.",
+    );
+};
+
+const tarEntryNames = (
+  rawName: string | null,
+  rawPrefix: string | null,
+  linkName: string | null,
+  pendingLongName: string | null,
+  globalPax: Partial<Record<"path" | "linkpath", string>>,
+  localPax: Partial<Record<"path" | "linkpath", string>>,
+) => {
+  const combinedName =
+    localPax.path ??
+    globalPax.path ??
+    pendingLongName ??
+    (rawPrefix && rawPrefix.length > 0
+      ? `${rawPrefix}/${rawName ?? ""}`
+      : (rawName ?? ""));
+  const effectiveLink = localPax.linkpath ?? globalPax.linkpath ?? linkName;
+  return { combinedName, effectiveLink };
+};
+
 const walkTarEntries = (
   tarBytes: Buffer,
   maxEntries: number,
@@ -169,65 +273,20 @@ const walkTarEntries = (
     if (signal?.aborted) throw cancelledBy("inspect_webos_package", signal);
     const header = tarBytes.subarray(offset, offset + TAR_BLOCK_BYTES);
     if (isZeroBlock(header)) {
-      if (
-        offset + 2 * TAR_BLOCK_BYTES > tarBytes.byteLength ||
-        !isZeroBlock(
-          tarBytes.subarray(
-            offset + TAR_BLOCK_BYTES,
-            offset + 2 * TAR_BLOCK_BYTES,
-          ),
-        )
-      )
-        throw malformedInput(
-          WEBOS_PACKAGE_FORMAT,
-          "Truncated tar end-of-archive markers.",
-        );
+      validateTarEnd(tarBytes, offset);
       ended = true;
       break;
     }
-    if (!tarHeaderChecksumMatches(header)) {
-      throw malformedInput(
-        WEBOS_PACKAGE_FORMAT,
-        `Invalid tar header checksum at offset ${String(offset)}.`,
-      );
-    }
-
-    const parsedSize = parseTarNumber(header.subarray(124, 136));
-    if (
-      parsedSize === undefined ||
-      parsedSize < 0n ||
-      parsedSize > BigInt(Number.MAX_SAFE_INTEGER)
-    )
-      throw malformedInput(WEBOS_PACKAGE_FORMAT, "Invalid tar entry size.");
-    const sizeRaw = Number(parsedSize);
-    const typeflag = header[156] ?? 0;
-    const nameField = header.subarray(0, 100);
-    const nameEnd = nameField.indexOf(0);
-    const rawName = decodeUtf8PreservingBomOrNull(
-      nameField.subarray(0, nameEnd === -1 ? 100 : nameEnd),
-    );
-    const prefixField = header.subarray(345, 500);
-    const prefixEnd = prefixField.indexOf(0);
-    const rawPrefix = decodeUtf8PreservingBomOrNull(
-      prefixField.subarray(0, prefixEnd === -1 ? 155 : prefixEnd),
-    );
-    const linkField = header.subarray(157, 257);
-    const linkEnd = linkField.indexOf(0);
-    const linkName = decodeUtf8PreservingBomOrNull(
-      linkField.subarray(0, linkEnd === -1 ? 100 : linkEnd),
-    );
-
-    const dataSize = tarStoredDataBytes(typeflag, rawName ?? "", sizeRaw);
-    const dataStart = offset + TAR_BLOCK_BYTES;
-    const dataEnd = dataStart + dataSize;
-    if (dataStart + tarPaddedSize(dataSize) > tarBytes.byteLength) {
-      throw malformedInput(
-        WEBOS_PACKAGE_FORMAT,
-        `Truncated tar entry data at offset ${String(offset)}.`,
-      );
-    }
-    const data = tarBytes.subarray(dataStart, dataEnd);
-    offset = dataStart + tarPaddedSize(dataSize);
+    const {
+      sizeRaw,
+      typeflag,
+      rawName,
+      rawPrefix,
+      linkName,
+      data,
+      nextOffset,
+    } = readTarEntry(tarBytes, offset, header);
+    offset = nextOffset;
 
     if (typeflag === TAR_TYPEFLAGS.gnuLongName) {
       pendingLongName =
@@ -239,37 +298,18 @@ const walkTarEntries = (
       typeflag === TAR_TYPEFLAGS.paxLocal ||
       typeflag === TAR_TYPEFLAGS.paxGlobal
     ) {
-      const target =
-        typeflag === TAR_TYPEFLAGS.paxGlobal ? globalPax : localPax;
-      let invalidValue = false;
-      const error = walkPaxRecords(data, (keyBytes, valueBytes) => {
-        const key = Buffer.from(keyBytes).toString("utf8");
-        if (key !== "path" && key !== "linkpath") return;
-        const value = decodeUtf8PreservingBomOrNull(valueBytes);
-        if (value === null) {
-          invalidValue = true;
-          return;
-        }
-        if (typeflag === TAR_TYPEFLAGS.paxGlobal && value === "")
-          delete target[key];
-        else target[key] = value;
-      });
-      if (error !== undefined || invalidValue)
-        throw malformedInput(
-          WEBOS_PACKAGE_FORMAT,
-          "Invalid PAX extended header.",
-        );
+      readPaxHeader(data, typeflag, globalPax, localPax);
       continue;
     }
 
-    const combinedName =
-      localPax.path ??
-      globalPax.path ??
-      pendingLongName ??
-      (rawPrefix && rawPrefix.length > 0
-        ? `${rawPrefix}/${rawName ?? ""}`
-        : (rawName ?? ""));
-    const effectiveLink = localPax.linkpath ?? globalPax.linkpath ?? linkName;
+    const { combinedName, effectiveLink } = tarEntryNames(
+      rawName,
+      rawPrefix,
+      linkName,
+      pendingLongName,
+      globalPax,
+      localPax,
+    );
     pendingLongName = null;
     localPax = {};
     const entry: TarEntryRecord = {
@@ -279,14 +319,15 @@ const walkTarEntries = (
       linkTarget: effectiveLink || null,
       data,
     };
+    if (isTarDirectoryHeader(typeflag, combinedName)) continue;
+    totalEntries += 1;
     if (
+      totalEntries <= maxEntries &&
       (entry.path === manifestName ||
         entry.path.endsWith(`/${manifestName}`)) &&
       manifests.length < 2
     )
       manifests.push(entry);
-    if (isTarDirectoryHeader(typeflag, combinedName)) continue;
-    totalEntries += 1;
     if (entries.length < maxEntries) entries.push(entry);
   }
   if (!ended)
@@ -353,32 +394,52 @@ export interface ParsedWebosArchive {
   readonly coverage: WebosPackage["coverage"];
 }
 
-/** Parse an LG webOS .ipk ar archive into a bounded inspection report. */
-export const parseWebosPackage = async (
-  bytes: Uint8Array,
-  input: InspectWebosPackageInput,
-  signal?: AbortSignal,
-): Promise<ParsedWebosArchive> => {
-  if (signal?.aborted) throw cancelledBy("inspect_webos_package", signal);
-  const buf = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  if (
-    buf.byteLength < DEB_AR_MAGIC.byteLength ||
-    !buf.subarray(0, DEB_AR_MAGIC.byteLength).equals(DEB_AR_MAGIC)
-  ) {
-    throw unrecognizedInput(
-      WEBOS_PACKAGE_FORMAT,
-      "Input does not start with the ar archive magic (!<arch>\\n).",
-    );
+type ArMemberName = Exclude<
+  Extract<ReturnType<typeof readArHeader>, { ok: true }>["value"]["name"],
+  { kind: "gnu-table" | "symbol-table" }
+>;
+const resolveArMember = (
+  name: ArMemberName,
+  memberData: Buffer,
+  nameTable: ArNameTable | null,
+) => {
+  let resolvedName: string;
+  let payload = memberData;
+  if (name.kind === "short") {
+    resolvedName = name.value;
+  } else if (name.kind === "gnu-reference") {
+    if (nameTable === null) {
+      throw malformedInput(
+        WEBOS_PACKAGE_FORMAT,
+        "ar member references GNU long-name table before // appeared.",
+      );
+    }
+    const lookup = nameTable.resolve(name.offset, MAX_AR_MEMBER_NAME_BYTES);
+    if (!lookup.ok) {
+      throw malformedInput(
+        WEBOS_PACKAGE_FORMAT,
+        `Invalid ar long-name reference at offset ${String(name.offset)}.`,
+      );
+    }
+    resolvedName = decodeUtf8PreservingBomOrNull(lookup.value) ?? "";
+  } else {
+    const inlineLen = Math.min(name.length, memberData.byteLength);
+    const inlineBytes = arInlineName(memberData.subarray(0, inlineLen));
+    resolvedName =
+      inlineBytes === null
+        ? ""
+        : (decodeUtf8PreservingBomOrNull(inlineBytes) ?? "");
+    payload = memberData.subarray(inlineLen);
   }
 
-  const limitations = new Set<string>([
-    WEBOS_LIMITATIONS.noExecution,
-    WEBOS_LIMITATIONS.memberKinds,
-  ]);
-  const expansionBudget = new Budget(
-    artifactExpansionBudgetBytes(buf.byteLength),
-  );
+  return { resolvedName, payload };
+};
 
+const readArMembers = (
+  buf: Buffer,
+  input: InspectWebosPackageInput,
+  signal?: AbortSignal,
+) => {
   let offset = DEB_AR_MAGIC.byteLength;
   let nameTable: ArNameTable | null = null;
   let arTruncated = false;
@@ -419,37 +480,11 @@ export const parseWebosPackage = async (
       continue;
     }
 
-    let resolvedName: string;
-    let payload = memberData;
-    if (header.name.kind === "short") {
-      resolvedName = header.name.value;
-    } else if (header.name.kind === "gnu-reference") {
-      if (nameTable === null) {
-        throw malformedInput(
-          WEBOS_PACKAGE_FORMAT,
-          "ar member references GNU long-name table before // appeared.",
-        );
-      }
-      const lookup = nameTable.resolve(
-        header.name.offset,
-        MAX_AR_MEMBER_NAME_BYTES,
-      );
-      if (!lookup.ok) {
-        throw malformedInput(
-          WEBOS_PACKAGE_FORMAT,
-          `Invalid ar long-name reference at offset ${String(header.name.offset)}.`,
-        );
-      }
-      resolvedName = decodeUtf8PreservingBomOrNull(lookup.value) ?? "";
-    } else {
-      const inlineLen = Math.min(header.name.length, memberData.byteLength);
-      const inlineBytes = arInlineName(memberData.subarray(0, inlineLen));
-      resolvedName =
-        inlineBytes === null
-          ? ""
-          : (decodeUtf8PreservingBomOrNull(inlineBytes) ?? "");
-      payload = memberData.subarray(inlineLen);
-    }
+    const { resolvedName, payload } = resolveArMember(
+      header.name,
+      memberData,
+      nameTable,
+    );
 
     const role = debArMemberRole(resolvedName);
     if (arMembers.length < input.max_entries)
@@ -466,8 +501,16 @@ export const parseWebosPackage = async (
     }
   }
 
-  if (arTruncated)
-    limitations.add("ar member listing was truncated by max_entries.");
+  return { arMembers, arTruncated, controlArchive, dataArchive };
+};
+
+const readControlArchive = async (
+  controlArchive: { name: string; data: Buffer } | null,
+  input: InspectWebosPackageInput,
+  expansionBudget: Budget,
+  limitations: Set<string>,
+  signal?: AbortSignal,
+) => {
   let controlTruncated = false;
   let examinedManifestBytes = 0;
   let unreadableEntries = 0;
@@ -508,10 +551,23 @@ export const parseWebosPackage = async (
         controlEntry.typeflag !== TAR_TYPEFLAGS.regular[0]
       ) {
         limitations.add("The control manifest is not a regular file.");
-      } else if (controlEntry.data.byteLength <= input.max_manifest_bytes) {
+      } else if (controlEntry.data.byteLength > input.max_manifest_bytes) {
+        unreadableEntries += 1;
+        limitations.add(
+          WEBOS_LIMITATIONS.oversizedAppInfo(
+            controlEntry.path,
+            input.max_manifest_bytes,
+          ),
+        );
+      } else {
         examinedManifestBytes += controlEntry.data.byteLength;
         const controlText = decodeUtf8PreservingBomOrNull(controlEntry.data);
-        if (controlText !== null) {
+        if (controlText === null) {
+          unreadableEntries += 1;
+          limitations.add(
+            `Control manifest ${JSON.stringify(controlEntry.path)} is not valid UTF-8.`,
+          );
+        } else {
           const fields = parseControlFields(controlText);
           controlResult = {
             present: true,
@@ -527,6 +583,142 @@ export const parseWebosPackage = async (
     }
   }
 
+  return {
+    controlTruncated,
+    examinedManifestBytes,
+    unreadableEntries,
+    controlResult,
+  };
+};
+
+const parseAppInfoJson = (
+  appInfoEntry: TarEntryRecord,
+  limitations: Set<string>,
+): unknown => {
+  const jsonText = decodeUtf8PreservingBomOrNull(appInfoEntry.data);
+  let parsed: unknown = null;
+  if (jsonText !== null) {
+    const valueCount = countJsonValues(
+      jsonText,
+      MAX_TV_PACKAGE_MANIFEST_JSON_VALUES,
+    );
+    if (valueCount > MAX_TV_PACKAGE_MANIFEST_JSON_VALUES) {
+      limitations.add(
+        WEBOS_LIMITATIONS.overgrownAppInfo(
+          appInfoEntry.path,
+          MAX_TV_PACKAGE_MANIFEST_JSON_VALUES,
+        ),
+      );
+    } else {
+      try {
+        parsed = JSON.parse(jsonText.replace(/^\uFEFF/u, ""));
+      } catch {
+        parsed = null;
+      }
+    }
+  }
+  return parsed;
+};
+
+const readAppInfo = (
+  walked: ReturnType<typeof walkTarEntries>,
+  memberPaths: Set<string>,
+  input: InspectWebosPackageInput,
+  limitations: Set<string>,
+) => {
+  let appinfoResult: WebosPackage["appinfo"] = null;
+  let examinedManifestBytes = 0;
+  let unreadableEntries = 0;
+  const appInfoEntry = walked.manifests[0];
+  if (appInfoEntry === undefined) {
+    limitations.add(WEBOS_LIMITATIONS.noAppInfo);
+  } else if (walked.manifests.length > 1) {
+    limitations.add(
+      "Duplicate appinfo.json manifest candidates were not parsed.",
+    );
+  } else if (
+    appInfoEntry.typeflag !== 0 &&
+    appInfoEntry.typeflag !== TAR_TYPEFLAGS.regular[0]
+  ) {
+    limitations.add("The appinfo.json manifest is not a regular file.");
+  } else if (appInfoEntry.data.byteLength > input.max_manifest_bytes) {
+    unreadableEntries += 1;
+    limitations.add(
+      WEBOS_LIMITATIONS.oversizedAppInfo(
+        appInfoEntry.path,
+        input.max_manifest_bytes,
+      ),
+    );
+  } else {
+    examinedManifestBytes += appInfoEntry.data.byteLength;
+    const digest = sha256Hex(appInfoEntry.data);
+    const parsed = parseAppInfoJson(appInfoEntry, limitations);
+    if (!isRecord(parsed)) {
+      limitations.add(WEBOS_LIMITATIONS.malformedAppInfo);
+      appinfoResult = {
+        present: true,
+        path: appInfoEntry.path,
+        bytes: appInfoEntry.data.byteLength,
+        sha256: digest,
+        well_formed: false,
+        id: null,
+        version: null,
+        vendor: null,
+        type: null,
+        main: null,
+        main_present: null,
+        title: null,
+        required_permissions: [],
+        services: [],
+      };
+    } else {
+      const mainValue = stringField(parsed, "main");
+      const appDir = posix.dirname(appInfoEntry.path);
+      const resolvedMain =
+        mainValue === null
+          ? null
+          : appDir === "."
+            ? posix.normalize(tvPackageLogicalPath(mainValue))
+            : posix.normalize(
+                posix.join(appDir, tvPackageLogicalPath(mainValue)),
+              );
+      appinfoResult = {
+        present: true,
+        path: appInfoEntry.path,
+        bytes: appInfoEntry.data.byteLength,
+        sha256: digest,
+        well_formed: true,
+        id: stringField(parsed, "id"),
+        version: stringField(parsed, "version"),
+        vendor: stringField(parsed, "vendor"),
+        type: stringField(parsed, "type"),
+        main: mainValue,
+        main_present:
+          resolvedMain === null
+            ? null
+            : memberPaths.has(resolvedMain)
+              ? true
+              : walked.truncated
+                ? null
+                : false,
+        title: stringField(parsed, "title"),
+        required_permissions: stringArrayField(parsed, "requiredPermissions"),
+        services: stringArrayField(parsed, "services"),
+      };
+    }
+  }
+  return { appinfoResult, examinedManifestBytes, unreadableEntries };
+};
+
+const readDataArchive = async (
+  dataArchive: { name: string; data: Buffer } | null,
+  input: InspectWebosPackageInput,
+  expansionBudget: Budget,
+  limitations: Set<string>,
+  signal?: AbortSignal,
+) => {
+  let examinedManifestBytes = 0;
+  let unreadableEntries = 0;
   const contents: WebosPackage["contents"] = [];
   const interestingItems: WebosPackage["interesting_members"][number][] = [];
   let totalEntries = 0;
@@ -586,114 +778,79 @@ export const parseWebosPackage = async (
         }
       }
 
-      const appInfoEntry = walked.manifests[0];
-      if (appInfoEntry === undefined) {
-        limitations.add(WEBOS_LIMITATIONS.noAppInfo);
-      } else if (walked.manifests.length > 1) {
-        limitations.add(
-          "Duplicate appinfo.json manifest candidates were not parsed.",
-        );
-      } else if (
-        appInfoEntry.typeflag !== 0 &&
-        appInfoEntry.typeflag !== TAR_TYPEFLAGS.regular[0]
-      ) {
-        limitations.add("The appinfo.json manifest is not a regular file.");
-      } else if (appInfoEntry.data.byteLength > input.max_manifest_bytes) {
-        unreadableEntries += 1;
-        limitations.add(
-          WEBOS_LIMITATIONS.oversizedAppInfo(
-            appInfoEntry.path,
-            input.max_manifest_bytes,
-          ),
-        );
-      } else {
-        examinedManifestBytes += appInfoEntry.data.byteLength;
-        const digest = sha256Hex(appInfoEntry.data);
-        const jsonText = decodeUtf8PreservingBomOrNull(appInfoEntry.data);
-        let parsed: unknown = null;
-        let wellFormed = false;
-        if (jsonText !== null) {
-          const valueCount = countJsonValues(
-            jsonText,
-            MAX_TV_PACKAGE_MANIFEST_JSON_VALUES,
-          );
-          if (valueCount > MAX_TV_PACKAGE_MANIFEST_JSON_VALUES) {
-            limitations.add(
-              WEBOS_LIMITATIONS.overgrownAppInfo(
-                appInfoEntry.path,
-                MAX_TV_PACKAGE_MANIFEST_JSON_VALUES,
-              ),
-            );
-          } else {
-            try {
-              parsed = JSON.parse(jsonText.replace(/^\uFEFF/u, ""));
-              if (isRecord(parsed)) {
-                wellFormed = true;
-              }
-            } catch {
-              wellFormed = false;
-            }
-          }
-        }
-        if (!wellFormed || !isRecord(parsed)) {
-          limitations.add(WEBOS_LIMITATIONS.malformedAppInfo);
-          appinfoResult = {
-            present: true,
-            path: appInfoEntry.path,
-            bytes: appInfoEntry.data.byteLength,
-            sha256: digest,
-            well_formed: false,
-            id: null,
-            version: null,
-            vendor: null,
-            type: null,
-            main: null,
-            main_present: null,
-            title: null,
-            required_permissions: [],
-            services: [],
-          };
-        } else {
-          const mainValue = stringField(parsed, "main");
-          const appDir = posix.dirname(appInfoEntry.path);
-          const resolvedMain =
-            mainValue === null
-              ? null
-              : appDir === "."
-                ? posix.normalize(tvPackageLogicalPath(mainValue))
-                : posix.normalize(
-                    posix.join(appDir, tvPackageLogicalPath(mainValue)),
-                  );
-          appinfoResult = {
-            present: true,
-            path: appInfoEntry.path,
-            bytes: appInfoEntry.data.byteLength,
-            sha256: digest,
-            well_formed: true,
-            id: stringField(parsed, "id"),
-            version: stringField(parsed, "version"),
-            vendor: stringField(parsed, "vendor"),
-            type: stringField(parsed, "type"),
-            main: mainValue,
-            main_present:
-              resolvedMain === null
-                ? null
-                : memberPaths.has(resolvedMain)
-                  ? true
-                  : walked.truncated
-                    ? null
-                    : false,
-            title: stringField(parsed, "title"),
-            required_permissions: stringArrayField(
-              parsed,
-              "requiredPermissions",
-            ),
-            services: stringArrayField(parsed, "services"),
-          };
-        }
-      }
+      const appinfo = readAppInfo(walked, memberPaths, input, limitations);
+      appinfoResult = appinfo.appinfoResult;
+      examinedManifestBytes += appinfo.examinedManifestBytes;
+      unreadableEntries += appinfo.unreadableEntries;
     }
   }
+
+  return {
+    contents,
+    interestingItems,
+    totalEntries,
+    truncated,
+    appinfoResult,
+    examinedManifestBytes,
+    unreadableEntries,
+  };
+};
+
+/** Parse an LG webOS .ipk ar archive into a bounded inspection report. */
+export const parseWebosPackage = async (
+  bytes: Uint8Array,
+  input: InspectWebosPackageInput,
+  signal?: AbortSignal,
+): Promise<ParsedWebosArchive> => {
+  if (signal?.aborted) throw cancelledBy("inspect_webos_package", signal);
+  const buf = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  if (
+    buf.byteLength < DEB_AR_MAGIC.byteLength ||
+    !buf.subarray(0, DEB_AR_MAGIC.byteLength).equals(DEB_AR_MAGIC)
+  ) {
+    throw unrecognizedInput(
+      WEBOS_PACKAGE_FORMAT,
+      "Input does not start with the ar archive magic (!<arch>\\n).",
+    );
+  }
+
+  const limitations = new Set<string>([
+    WEBOS_LIMITATIONS.noExecution,
+    WEBOS_LIMITATIONS.memberKinds,
+  ]);
+  const expansionBudget = new Budget(
+    artifactExpansionBudgetBytes(buf.byteLength),
+  );
+
+  const { arMembers, arTruncated, controlArchive, dataArchive } = readArMembers(
+    buf,
+    input,
+    signal,
+  );
+
+  if (arTruncated)
+    limitations.add("ar member listing was truncated by max_entries.");
+  const control = await readControlArchive(
+    controlArchive,
+    input,
+    expansionBudget,
+    limitations,
+    signal,
+  );
+  const { controlTruncated, controlResult } = control;
+  let { examinedManifestBytes, unreadableEntries } = control;
+
+  const data = await readDataArchive(
+    dataArchive,
+    input,
+    expansionBudget,
+    limitations,
+    signal,
+  );
+  const { contents, interestingItems, totalEntries, truncated, appinfoResult } =
+    data;
+  examinedManifestBytes += data.examinedManifestBytes;
+  unreadableEntries += data.unreadableEntries;
 
   const interestingList = boundedList(interestingItems, input.max_entries);
   const hasPartial =
