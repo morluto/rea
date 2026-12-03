@@ -791,6 +791,7 @@
 * **cli:** share Markdown literal Evidence fixtures ([#15858](https://github.com/morluto/rea/issues/15858)) ([23c4318](https://github.com/morluto/rea/commit/23c43186c8f75e9a4c6a39c9b92b7d4db5d43c0d))
 * **cli:** share probe contract fixtures ([#16278](https://github.com/morluto/rea/issues/16278)) ([4f0f74f](https://github.com/morluto/rea/commit/4f0f74f43bf61e7e23746723929c07bc61bd65a6))
 * **cli:** share reference-source import fixture ([#16166](https://github.com/morluto/rea/issues/16166)) ([5951ceb](https://github.com/morluto/rea/commit/5951ceb10587511fe777038800dc78d3ee1925d3))
+* **cli:** share stream graph output fixtures ([#16388](https://github.com/morluto/rea/issues/16388)) ([fcf976e](https://github.com/morluto/rea/commit/fcf976e8aa60a6c7531c04a7fe21d121832012b3))
 * **cli:** share timing flag fixture matrix ([#16327](https://github.com/morluto/rea/issues/16327)) ([b635ff7](https://github.com/morluto/rea/commit/b635ff751e53cb661016fe63d4ab32bd684f8c6d))
 * **cli:** share Unicode output capture setup ([#16307](https://github.com/morluto/rea/issues/16307)) ([246f63a](https://github.com/morluto/rea/commit/246f63a30469d5723e8b75916f6db48a9143efde))
 * **config:** reuse the Codex lifecycle client fixture ([#16038](https://github.com/morluto/rea/issues/16038)) ([4357caa](https://github.com/morluto/rea/commit/4357caa24431f0c2949bab2bc73a4143b65cdb38))
