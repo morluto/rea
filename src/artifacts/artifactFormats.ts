@@ -753,10 +753,7 @@ const NON_ZIP_FORMATS = {
       new CompoundFileArtifactReader(path, sourceOf(options)),
   }),
   mcuboot: container("mcuboot", {
-    roleContainer: true,
-    retainClassifiedSource: true,
-    extractable: true,
-    absentInventory: "unavailable",
+    ...EXTRACTABLE_ROLE_CONTAINER,
     readerLimitation: MCUBOOT_INVENTORY_SCOPE,
     createReader: (path, options) =>
       new McubootArtifactReader(path, sourceOf(options), options.integrity),
