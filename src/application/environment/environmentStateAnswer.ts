@@ -7,7 +7,6 @@ import {
   collectionMatch,
   collectionPathOf,
   decodedSegment,
-  allLines,
   listItems,
   listsAll,
   missingRequiredFields,
@@ -59,8 +58,7 @@ import {
   callQuery,
   callSegments,
   checkedLine,
-  queryLine,
-  unfilteredLine,
+  fallbackListLine,
 } from "./environmentStateCallLines.js";
 import type { EnvironmentStateStore } from "./environmentStateStore.js";
 
@@ -610,13 +608,7 @@ const answerCheckedLine = (
   const base =
     named?.exchange ??
     (view.shape === "list"
-      ? (unfilteredLine(
-          serving.source,
-          tool,
-          allLines(view),
-          args,
-          observedQuery,
-        ) ?? queryLine(serving.source, tool, view, args, observedQuery))
+      ? fallbackListLine(serving.source, tool, view, args, observedQuery)
       : undefined);
   if (base === undefined)
     return fromRecording(
