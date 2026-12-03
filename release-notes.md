@@ -33,12 +33,14 @@
 * **artifacts:** inspect SWF and extract embedded payloads ([#15264](https://github.com/morluto/rea/issues/15264)) ([3e3c2ba](https://github.com/morluto/rea/commit/3e3c2ba1cca0b65e53f3e194c70d24cffb75a55a)), refs [#3614](https://github.com/morluto/rea/issues/3614)
 * **artifacts:** inventory Android super image metadata ([#14928](https://github.com/morluto/rea/issues/14928)) ([a5aee4f](https://github.com/morluto/rea/commit/a5aee4f9e954e68496b0e50d377dab79baae29cf))
 * **artifacts:** inventory standalone Unix ar archives offline ([#15224](https://github.com/morluto/rea/issues/15224)) ([bd6ff67](https://github.com/morluto/rea/commit/bd6ff678c4e73aedf2a096e3e8bc35bc5554e6df))
+* **build:** add non-turbo source-build path for freebsd ([#15247](https://github.com/morluto/rea/issues/15247)) ([cfaee2f](https://github.com/morluto/rea/commit/cfaee2f5f75e25d55f600a5e3647e580e82bd94f))
 * **config:** persist REA_WABT_BIN_DIRECTORY in the user config file ([30bac88](https://github.com/morluto/rea/commit/30bac88e18d3d79908e388c7c583dd3c4135a0ec))
 * **evidence:** page retained procedure aliases ([#9325](https://github.com/morluto/rea/issues/9325)) ([6a728ba](https://github.com/morluto/rea/commit/6a728ba419aa09867b4adff5477b9fcf99e631c2))
 * **evtx:** inventory Windows event log records offline ([aea385c](https://github.com/morluto/rea/commit/aea385cda1f940cc069ddabe469f94d49f03134b))
 * **evtx:** page event records with offset and report page facts ([#15636](https://github.com/morluto/rea/issues/15636)) ([44fbcfc](https://github.com/morluto/rea/commit/44fbcfc787e5daee1bb0956236742bc3279752b4))
 * **iso9660:** stream files across separated extents ([#15190](https://github.com/morluto/rea/issues/15190)) ([358e4e5](https://github.com/morluto/rea/commit/358e4e52ad25a8c61860fb7d6a2809e8d97cbb6d))
 * **mcp:** advertise each tool's family in tools/list _meta ([#7154](https://github.com/morluto/rea/issues/7154)) ([d840860](https://github.com/morluto/rea/commit/d840860bd79472e167fb74c7a0219c8823a2ebf3))
+* **setup:** register Mistral Vibe CLI client ([#15278](https://github.com/morluto/rea/issues/15278)) ([07de725](https://github.com/morluto/rea/commit/07de725f17f2d6a1cf76a9c348cdc9a45bb41f0f))
 * **website:** add a footer with product and community links ([0a9eb0a](https://github.com/morluto/rea/commit/0a9eb0af6b17a89a03a2ee4bec4582edf173c456))
 
 
