@@ -861,6 +861,7 @@
 * **runtime:** assert exact device effects, limitations and cleanup resources ([#15380](https://github.com/morluto/rea/issues/15380)) ([44d3658](https://github.com/morluto/rea/commit/44d3658e4aad9322e5ab592e137cff6c32b8e5e4))
 * **rust:** reuse the package paging fixture ([#16079](https://github.com/morluto/rea/issues/16079)) ([be815bb](https://github.com/morluto/rea/commit/be815bbd4da44e43947c1f3ed9020ad53e87a1cc))
 * **rust:** share binary service fixture setup ([#16241](https://github.com/morluto/rea/issues/16241)) ([28dcb84](https://github.com/morluto/rea/commit/28dcb8478a5772fbb2870b4590f058e0743dc97a))
+* **search:** share predicate input fixtures ([#16275](https://github.com/morluto/rea/issues/16275)) ([8038e8e](https://github.com/morluto/rea/commit/8038e8e0efabdec9914b81170d27b6d05b3dd913))
 * **settings:** fail analysis settings setup steps with the refusal ([#15704](https://github.com/morluto/rea/issues/15704)) ([7547407](https://github.com/morluto/rea/commit/75474075c46a7b6d9529265eb4ed5986fd796825))
 * **settings:** refuse an unknown operation through MCP ([1eb6b08](https://github.com/morluto/rea/commit/1eb6b081750ff7230c030df78d1192dcc697ba0f))
 * **setup:** cover shared Copilot CLI project configuration ([#15275](https://github.com/morluto/rea/issues/15275)) ([a8fa921](https://github.com/morluto/rea/commit/a8fa92107cb6dabe7aa83000d4f812b8ba3f7314))
