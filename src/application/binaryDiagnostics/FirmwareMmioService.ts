@@ -1,6 +1,6 @@
 import { sha256Hex } from "../../kernel/sha256Hex.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
-import type { FirmwareLiteralPoolsPort } from "../../ports/binaryDiagnostics/FirmwareLiteralPoolsPort.js";
+import type { FirmwareMmioPort } from "../../ports/binaryDiagnostics/FirmwareMmioPort.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
 import { AnalysisInputError } from "../../domain/analysisErrorCore.js";
 import {
@@ -9,58 +9,58 @@ import {
 } from "../../domain/evidence.js";
 import { freezeOwnedJsonSnapshotSteps } from "../../domain/immutableJson.js";
 import {
-  firmwareLiteralPoolsReportSchema,
-  inspectFirmwareLiteralPoolsInputSchema,
-  type FirmwareLiteralPoolsReport,
-  type InspectFirmwareLiteralPoolsInput,
-} from "../../domain/firmware/firmwareLiteralPools.js";
+  firmwareMmioReportSchema,
+  inspectFirmwareMmioInputSchema,
+  isLiteralPoolArchitecture,
+  mmioAccessCountsMatch,
+  type FirmwareMmioReport,
+  type InspectFirmwareMmioInput,
+} from "../../domain/firmware/firmwareMmio.js";
 import { validateLiteralPoolAddressAlignment } from "../../domain/firmware/firmwareLiteralPoolScanner.js";
 import { err, ok, type Result } from "../../domain/result.js";
 import { callerAnalysisParameters } from "../AnalysisInput.js";
 import { executeArtifactInspection } from "../ArtifactInspectionExecution.js";
 
-const OPERATION = "inspect_firmware_literal_pools";
+const OPERATION = "inspect_firmware_mmio";
 
-const validLiteralPoolsReport = (
-  report: FirmwareLiteralPoolsReport,
-  input: InspectFirmwareLiteralPoolsInput,
-): boolean => {
-  if (report.artifact.path !== input.path) return false;
-  if (report.isa !== input.isa) return false;
-  if (report.artifact.bytes > input.max_file_bytes) return false;
-  if (report.references.length > input.max_references) return false;
-  if (report.references.length !== report.counts.resolved_pool_loads)
-    return false;
-  if (report.coverage.retained_references !== report.references.length)
-    return false;
-  if (report.coverage.omitted_references !== 0) return false;
-  if (report.scan_range.scanned_bytes > input.max_scan_bytes) return false;
-  if (report.scan_range.end > report.artifact.bytes) return false;
-  return true;
-};
+const SVD_TEXT_LIMITATION =
+  "Inline svd_xml UTF-8 text is not retained in Evidence and is unavailable from this record; parameters.svd_xml_sha256 records the SHA-256 digest of the caller-supplied svd_xml.";
 
-type FirmwareLiteralPoolsEvidenceParameters = Readonly<
-  Record<string, string | number | boolean | null>
->;
+const validMmioReport = (
+  report: FirmwareMmioReport,
+  input: InspectFirmwareMmioInput,
+): boolean =>
+  report.artifact.path === input.path &&
+  report.artifact.bytes <= input.max_file_bytes &&
+  report.architecture === input.architecture &&
+  report.mmio_only === input.mmio_only &&
+  report.scan_range.start === input.scan_offset &&
+  report.scan_range.end - report.scan_range.start <= input.max_scan_bytes &&
+  report.scan_range.end <= report.artifact.bytes &&
+  report.decoder.kind ===
+    (isLiteralPoolArchitecture(input.architecture)
+      ? "literal_pool"
+      : "split_immediate") &&
+  mmioAccessCountsMatch(report);
 
 const buildEvidenceObservation = (
-  value: FirmwareLiteralPoolsReport,
+  value: FirmwareMmioReport,
   selected: Readonly<Record<string, unknown>>,
 ) => {
   const { svd_xml, ...restSelected } = selected;
-  const evidenceParams =
-    typeof svd_xml !== "string"
-      ? restSelected
-      : {
-          ...restSelected,
-          svd_xml_sha256: sha256Hex(svd_xml),
-        };
+  const supplied = typeof svd_xml === "string";
   return {
     operation: OPERATION,
-    parameters: evidenceParams as FirmwareLiteralPoolsEvidenceParameters,
+    parameters: (supplied
+      ? { ...restSelected, svd_xml_sha256: sha256Hex(svd_xml) }
+      : restSelected) as Readonly<
+      Record<string, string | number | boolean | null>
+    >,
     result: value,
     confidence: "derived" as const,
-    limitations: value.limitations,
+    limitations: supplied
+      ? [...value.limitations, SVD_TEXT_LIMITATION]
+      : value.limitations,
     locations: [
       { kind: "artifact-path" as const, path: value.artifact.path },
       {
@@ -73,8 +73,8 @@ const buildEvidenceObservation = (
 };
 
 /** Shared caller validation, output parsing, and cooperative Evidence provenance for CLI/MCP. */
-export class FirmwareLiteralPoolsService {
-  constructor(readonly provider: FirmwareLiteralPoolsPort) {}
+export class FirmwareMmioService {
+  constructor(readonly provider: FirmwareMmioPort) {}
 
   close(): Promise<void> {
     return this.provider.close?.() ?? Promise.resolve();
@@ -88,27 +88,33 @@ export class FirmwareLiteralPoolsService {
     return executeArtifactInspection(
       {
         operation: OPERATION,
-        inputSchema: inspectFirmwareLiteralPoolsInputSchema,
-        outputSchema: firmwareLiteralPoolsReportSchema,
+        inputSchema: inspectFirmwareMmioInputSchema,
+        outputSchema: firmwareMmioReportSchema,
         provider: this.provider,
         retainCompletedReport: true,
         invalidOutputMessage:
-          "Firmware literal-pools provider returned malformed output or mismatched artifact identity.",
+          "Firmware MMIO provider returned malformed output or mismatched artifact identity.",
         checkInput: (input) => {
+          if (!isLiteralPoolArchitecture(input.architecture)) {
+            return ok(undefined);
+          }
           const staticCheck = validateLiteralPoolAddressAlignment({
-            isa: input.isa,
+            architecture: input.architecture,
             baseAddressHex: input.base_address,
             scanOffset: input.scan_offset,
           });
-          if (staticCheck.issues.length > 0) {
-            return err(
-              new AnalysisInputError(OPERATION, undefined, staticCheck.issues),
-            );
-          }
-          return ok(undefined);
+          return staticCheck.issues.length > 0
+            ? err(
+                new AnalysisInputError(
+                  OPERATION,
+                  undefined,
+                  staticCheck.issues,
+                ),
+              )
+            : ok(undefined);
         },
         toParameters: (input) => input,
-        validateReport: validLiteralPoolsReport,
+        validateReport: validMmioReport,
         buildEvidence: {
           partialObservation: (report) => report,
           steps: function* (value, identity, parameters) {

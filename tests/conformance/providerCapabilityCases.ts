@@ -87,11 +87,11 @@ export const PROVIDER_CAPABILITY_CONFORMANCE: Readonly<
   firmwareArchitectureCandidates: {
     cases: ["tests/boundary/mcp/firmwareArchitectureCandidatesMcpCli.test.ts"],
   },
-  firmwareLiteralPools: {
-    cases: ["tests/boundary/mcp/firmwareLiteralPoolsMcpCli.test.ts"],
-  },
-  firmwareMmioSynthesis: {
-    cases: ["tests/boundary/mcp/firmwareMmioSynthesisMcpCli.test.ts"],
+  firmwareMmio: {
+    cases: [
+      "tests/boundary/mcp/firmwareMmioLiteralPoolMcpCli.test.ts",
+      "tests/boundary/mcp/firmwareMmioSplitImmediateMcpCli.test.ts",
+    ],
   },
   firmwareVectorTable: {
     cases: ["tests/boundary/mcp/firmwareVectorTableMcpCli.test.ts"],

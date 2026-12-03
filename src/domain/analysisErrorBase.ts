@@ -10,9 +10,8 @@ import type { KernelBuildConfig } from "./native/kernelBuildConfig.js";
 import type { FirmwareArchitectureCandidates } from "./firmware/firmwareArchitectureCandidates.js";
 import type { KernelModule } from "./native/kernelModule.js";
 import type { EspNvsReport } from "./firmware/espNvs.js";
-import type { FirmwareLiteralPoolsReport } from "./firmware/firmwareLiteralPools.js";
-import type { FirmwareMmioSynthesis } from "./firmware/firmwareMmioSynthesis.js";
 import type { FirmwareRegisterBitfieldsReport } from "./firmware/firmwareRegisterBitfields.js";
+import type { FirmwareMmioReport } from "./firmware/firmwareMmio.js";
 import type { FirmwareVectorTable } from "./firmware/firmwareVectorTable.js";
 import type { V8CodeCache } from "./v8/v8CodeCache.js";
 import type { InterfaceBuilderAnalysis } from "./apple/interfaceBuilderGraph.js";
@@ -815,8 +814,7 @@ export type AnalysisPartialObservation =
   | AdbDisplayPartialObservation
   | EspNvsReport
   | FirmwareArchitectureCandidates
-  | FirmwareLiteralPoolsReport
-  | FirmwareMmioSynthesis
+  | FirmwareMmioReport
   | FirmwareRegisterBitfieldsReport
   | FirmwareVectorTable
   | YaraMatches;

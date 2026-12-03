@@ -344,9 +344,14 @@ export const documentationSections = [
         route: "/firmware-architecture-candidates",
       },
       {
-        text: "Firmware split-immediate MMIO disassembly",
-        source: "guides/firmware/firmware-mmio-synthesis.md",
-        route: "/firmware-mmio-synthesis",
+        text: "Firmware MMIO access disassembly",
+        source: "guides/firmware/firmware-mmio.md",
+        route: "/firmware-mmio",
+      },
+      {
+        text: "Firmware register bitfields and RMW",
+        source: "guides/firmware/firmware-register-bitfields.md",
+        route: "/firmware-register-bitfields",
       },
       {
         text: "Non-MMIO hardware instruction channels",
@@ -374,16 +379,6 @@ export const documentationSections = [
         route: "/ubi-images",
       },
       guideAtRoute("Flattened devicetree inspection", "/devicetree"),
-      {
-        text: "Firmware literal-pool MMIO disassembly",
-        source: "guides/firmware/firmware-literal-pools.md",
-        route: "/firmware-literal-pools",
-      },
-      {
-        text: "Firmware register bitfields and RMW",
-        source: "guides/firmware/firmware-register-bitfields.md",
-        route: "/firmware-register-bitfields",
-      },
       guideAtRoute("ESP flash images", "/esp-flash-image"),
       {
         text: "ESP-IDF NVS partitions",
