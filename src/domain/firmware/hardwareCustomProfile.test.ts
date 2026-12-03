@@ -954,4 +954,66 @@ describe("CMSIS-SVD XML comments and iterative traversal", () => {
       expect(parsed.error).toContain("exceeds maximum 65536 steps");
     }
   });
+
+  it("indexes SVD sibling containers once so 20,000 derivedFrom registers resolve linearly without quadratic scans", () => {
+    const derivedFromFirst = Array.from(
+      { length: 19_999 },
+      (_, idx) =>
+        `<register derivedFrom="R0"><name>R${idx + 1}</name><addressOffset>0x${((idx + 1) * 4).toString(16)}</addressOffset></register>`,
+    ).join("");
+    const startFirst = performance.now();
+    const firstResult = parseCmsisSvd(
+      `<device><name>DenseDerivedFirst</name><peripherals>
+        <peripheral>
+          <name>P0</name>
+          <baseAddress>0x40000000</baseAddress>
+          <registers>
+            <register><name>R0</name><addressOffset>0x0</addressOffset><size>16</size><description>Shared halfword</description></register>
+            ${derivedFromFirst}
+          </registers>
+        </peripheral>
+      </peripherals></device>`,
+    );
+    const elapsedFirstMs = performance.now() - startFirst;
+    expect(firstResult.ok).toBe(true);
+    expect(elapsedFirstMs).toBeLessThan(3_000);
+    if (firstResult.ok) {
+      expect(firstResult.value.peripherals[0]?.registers).toHaveLength(20_000);
+      expect(firstResult.value.peripherals[0]?.registers[19_999]).toEqual({
+        offset: BigInt(19_999 * 4),
+        mnemonic: "P0_R19999",
+        name: "P0 Shared halfword",
+      });
+    }
+
+    const derivedFromTail = Array.from(
+      { length: 9_999 },
+      (_, idx) =>
+        `<register derivedFrom="R_TAIL"><name>H${idx}</name><addressOffset>0x${(idx * 4).toString(16)}</addressOffset></register>`,
+    ).join("");
+    const tailResult = parseCmsisSvd(
+      `<device><name>DenseDerivedTail</name><peripherals>
+        <peripheral>
+          <name>P0</name>
+          <baseAddress>0x50000000</baseAddress>
+          <registers>
+            ${derivedFromTail}
+            <register><name>R_TAIL</name><addressOffset>0x20000</addressOffset><size>8</size><description>Tail byte</description></register>
+          </registers>
+        </peripheral>
+        <peripheral>
+          <name>P1</name>
+          <baseAddress>0x50100000</baseAddress>
+          <registers>
+            <register derivedFrom="P0.R_TAIL"><name>MIRROR</name><addressOffset>0x0</addressOffset></register>
+          </registers>
+        </peripheral>
+      </peripherals></device>`,
+    );
+    expect(tailResult.ok).toBe(true);
+    if (tailResult.ok) {
+      expect(tailResult.value.peripherals[0]?.registers).toHaveLength(10_000);
+      expect(tailResult.value.peripherals[1]?.sizeBytes).toBe(1);
+    }
+  });
 });

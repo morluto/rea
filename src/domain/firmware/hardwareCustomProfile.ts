@@ -911,118 +911,246 @@ const normalizedSvdDescription = (
   return normalized;
 };
 
-const svdElementMatchesName = (
+interface SvdDimCandidate {
+  readonly element: Element;
+  readonly order: number;
+  readonly rawName: string;
+  readonly count: number;
+}
+
+interface SvdElementNameIndex {
+  readonly exactByName: ReadonlyMap<
+    string,
+    { readonly element: Element; readonly order: number }
+  >;
+  readonly dimCandidates: readonly SvdDimCandidate[];
+  readonly minDimOrder: number;
+  dimByName: Map<
+    string,
+    { readonly element: Element; readonly order: number }
+  > | null;
+}
+
+interface SvdLookupCaches {
+  readonly descCache: WeakMap<Element, string | null>;
+  readonly dimTokenCache: WeakMap<Element, readonly string[]>;
+  readonly treeChildrenCache: WeakMap<Element, readonly Element[]>;
+  readonly registersRootCache: WeakMap<Element, Element | null>;
+  readonly peripheralRegistersCache: WeakMap<Element, Element | null>;
+  readonly elementIndexCache: WeakMap<readonly Element[], SvdElementNameIndex>;
+}
+
+const createSvdLookupCaches = (): SvdLookupCaches => ({
+  descCache: new WeakMap(),
+  dimTokenCache: new WeakMap(),
+  treeChildrenCache: new WeakMap(),
+  registersRootCache: new WeakMap(),
+  peripheralRegistersCache: new WeakMap(),
+  elementIndexCache: new WeakMap(),
+});
+
+const getSvdTreeChildren = (
+  container: Element,
+  caches: SvdLookupCaches,
+): readonly Element[] => {
+  const cached = caches.treeChildrenCache.get(container);
+  if (cached !== undefined) return cached;
+  const out: Element[] = [];
+  for (
+    let child: Node | null = container.firstChild;
+    child !== null;
+    child = child.nextSibling
+  ) {
+    if (child.nodeType !== 1) continue;
+    const element = child as Element;
+    const tag = elementTagLower(element);
+    if (tag === "register" || tag === "cluster") {
+      out.push(element);
+    }
+  }
+  caches.treeChildrenCache.set(container, out);
+  return out;
+};
+
+const getSvdPeripheralRegistersEl = (
+  periphEl: Element,
+  caches: SvdLookupCaches,
+): Element | undefined => {
+  if (caches.peripheralRegistersCache.has(periphEl)) {
+    return caches.peripheralRegistersCache.get(periphEl) ?? undefined;
+  }
+  const regsEl = directChildElements(periphEl, "registers")[0] ?? null;
+  caches.peripheralRegistersCache.set(periphEl, regsEl);
+  return regsEl ?? undefined;
+};
+
+const getOwningRegistersRoot = (
   element: Element,
+  caches: SvdLookupCaches,
+): Element | null => {
+  if (caches.registersRootCache.has(element)) {
+    return caches.registersRootCache.get(element) ?? null;
+  }
+  let found: Element | null = null;
+  let cursor: Node | null = element.parentNode;
+  while (cursor !== null && cursor.nodeType === 1) {
+    const parentEl = cursor as Element;
+    if (elementTagLower(parentEl) === "registers") {
+      found = parentEl;
+      break;
+    }
+    if (caches.registersRootCache.has(parentEl)) {
+      found = caches.registersRootCache.get(parentEl) ?? null;
+      break;
+    }
+    cursor = parentEl.parentNode;
+  }
+  caches.registersRootCache.set(element, found);
+  return found;
+};
+
+const getOrBuildSvdElementIndex = (
+  elements: readonly Element[],
+  caches: SvdLookupCaches,
+): SvdElementNameIndex => {
+  const cached = caches.elementIndexCache.get(elements);
+  if (cached !== undefined) return cached;
+  const exactByName = new Map<
+    string,
+    { readonly element: Element; readonly order: number }
+  >();
+  const dimCandidates: SvdDimCandidate[] = [];
+  for (let order = 0; order < elements.length; order += 1) {
+    const element = elements[order]!;
+    const rawName = directChildText(element, "name");
+    if (rawName === null) continue;
+    if (!exactByName.has(rawName)) {
+      exactByName.set(rawName, { element, order });
+    }
+    const dimRaw = directChildText(element, "dim");
+    if (dimRaw === null) continue;
+    const dimVal = parseSvdInt(dimRaw);
+    const dimInc = parseSvdInt(directChildText(element, "dimincrement"));
+    if (
+      dimVal === null ||
+      dimVal <= 0n ||
+      dimVal > BigInt(MAX_SVD_DIM_ELEMENTS) ||
+      dimInc === null
+    ) {
+      continue;
+    }
+    dimCandidates.push({
+      element,
+      order,
+      rawName,
+      count: Number(dimVal),
+    });
+  }
+  const built: SvdElementNameIndex = {
+    exactByName,
+    dimCandidates,
+    minDimOrder: dimCandidates[0]?.order ?? Number.POSITIVE_INFINITY,
+    dimByName: dimCandidates.length === 0 ? new Map() : null,
+  };
+  caches.elementIndexCache.set(elements, built);
+  return built;
+};
+
+const populateSvdDimLookup = (
+  index: SvdElementNameIndex,
+  budget: SvdExpansionBudget,
+  caches: SvdLookupCaches,
+): Result<
+  ReadonlyMap<string, { readonly element: Element; readonly order: number }>,
+  string
+> => {
+  if (index.dimByName !== null) return ok(index.dimByName);
+  const builtDim = new Map<
+    string,
+    { readonly element: Element; readonly order: number }
+  >();
+  for (const candidate of index.dimCandidates) {
+    budget.remainingSteps -= candidate.count;
+    if (budget.remainingSteps < 0) {
+      return err(
+        `CMSIS-SVD expanded peripheral/register count exceeds maximum ${MAX_SVD_EXPANSION_STEPS} steps`,
+      );
+    }
+    const tokensResult = resolveSvdDimTokens(
+      candidate.element,
+      candidate.count,
+      budget,
+      caches.dimTokenCache,
+    );
+    if (!tokensResult.ok) return tokensResult;
+    const tokens = tokensResult.value;
+    const placeholderCount = countDimPlaceholders(candidate.rawName);
+    for (let idx = 0; idx < candidate.count; idx += 1) {
+      const token = tokens[idx] ?? String(idx);
+      const expandedLen = projectedDimNameLength(
+        candidate.rawName,
+        placeholderCount,
+        token,
+      );
+      const lenCharge = chargeSvdTextBudget(budget, expandedLen);
+      if (!lenCharge.ok) return lenCharge;
+      const expandedName = formatDimName(candidate.rawName, token);
+      if (!builtDim.has(expandedName)) {
+        builtDim.set(expandedName, {
+          element: candidate.element,
+          order: candidate.order,
+        });
+      }
+    }
+  }
+  index.dimByName = builtDim;
+  return ok(builtDim);
+};
+
+const findIndexedSvdElementByName = (
+  elements: readonly Element[],
   targetName: string,
   budget: SvdExpansionBudget,
-  dimTokenCache: WeakMap<Element, readonly string[]>,
-): Result<boolean, string> => {
+  caches: SvdLookupCaches,
+): Result<Element | undefined, string> => {
   budget.remainingSteps -= 1;
   if (budget.remainingSteps < 0) {
     return err(
       `CMSIS-SVD expanded peripheral/register count exceeds maximum ${MAX_SVD_EXPANSION_STEPS} steps`,
     );
   }
-  const rawName = directChildText(element, "name");
-  if (rawName === null) return ok(false);
-  if (rawName === targetName) return ok(true);
-  const dimRaw = directChildText(element, "dim");
-  const dimVal = dimRaw === null ? null : parseSvdInt(dimRaw);
-  const dimInc = parseSvdInt(directChildText(element, "dimincrement"));
+  const index = getOrBuildSvdElementIndex(elements, caches);
+  const exact = index.exactByName.get(targetName);
+  if (exact !== undefined && exact.order < index.minDimOrder) {
+    return ok(exact.element);
+  }
+  const dimMapResult = populateSvdDimLookup(index, budget, caches);
+  if (!dimMapResult.ok) return dimMapResult;
+  const dimHit = dimMapResult.value.get(targetName);
   if (
-    dimVal === null ||
-    dimVal <= 0n ||
-    dimVal > BigInt(MAX_SVD_DIM_ELEMENTS) ||
-    dimInc === null
+    exact !== undefined &&
+    (dimHit === undefined || exact.order <= dimHit.order)
   ) {
-    return ok(false);
+    return ok(exact.element);
   }
-  const placeholder = rawName.indexOf("%s");
-  const prefix = placeholder >= 0 ? rawName.slice(0, placeholder) : rawName;
-  if (!targetName.startsWith(prefix)) return ok(false);
-  const count = Number(dimVal);
-  budget.remainingSteps -= count;
-  if (budget.remainingSteps < 0) {
-    return err(
-      `CMSIS-SVD expanded peripheral/register count exceeds maximum ${MAX_SVD_EXPANSION_STEPS} steps`,
-    );
-  }
-  const tokensResult = resolveSvdDimTokens(
-    element,
-    count,
-    budget,
-    dimTokenCache,
-  );
-  if (!tokensResult.ok) return tokensResult;
-  const tokens = tokensResult.value;
-  const placeholderCount = countDimPlaceholders(rawName);
-  for (let idx = 0; idx < count; idx += 1) {
-    const token = tokens[idx] ?? String(idx);
-    const expandedLen = projectedDimNameLength(
-      rawName,
-      placeholderCount,
-      token,
-    );
-    const lenCharge = chargeSvdTextBudget(budget, expandedLen);
-    if (!lenCharge.ok) return lenCharge;
-    if (expandedLen !== targetName.length) continue;
-    if (formatDimName(rawName, token) === targetName) {
-      return ok(true);
-    }
-  }
-  return ok(false);
-};
-
-const findSvdChildByName = (
-  children: readonly Element[],
-  targetName: string,
-  budget: SvdExpansionBudget,
-  dimTokenCache: WeakMap<Element, readonly string[]>,
-): Result<Element | undefined, string> => {
-  for (const child of children) {
-    const tag = elementTagLower(child);
-    if (tag !== "register" && tag !== "cluster") continue;
-    const matched = svdElementMatchesName(
-      child,
-      targetName,
-      budget,
-      dimTokenCache,
-    );
-    if (!matched.ok) return matched;
-    if (matched.value) return ok(child);
-  }
-  return ok(undefined);
+  return ok(dimHit?.element);
 };
 
 const findSvdPeripheralRegistersByName = (
   peripheralElements: readonly Element[],
   targetName: string,
   budget: SvdExpansionBudget,
-  dimTokenCache: WeakMap<Element, readonly string[]>,
+  caches: SvdLookupCaches,
 ): Result<Element | undefined, string> => {
-  for (const periphEl of peripheralElements) {
-    const matched = svdElementMatchesName(
-      periphEl,
-      targetName,
-      budget,
-      dimTokenCache,
-    );
-    if (!matched.ok) return matched;
-    if (matched.value) {
-      return ok(directChildElements(periphEl, "registers")[0]);
-    }
-  }
-  return ok(undefined);
-};
-
-const owningRegistersRoot = (element: Element): Element | null => {
-  let cursor: Node | null = element.parentNode;
-  while (cursor !== null && cursor.nodeType === 1) {
-    const parentEl = cursor as Element;
-    if (elementTagLower(parentEl) === "registers") return parentEl;
-    cursor = parentEl.parentNode;
-  }
-  return null;
+  const matched = findIndexedSvdElementByName(
+    peripheralElements,
+    targetName,
+    budget,
+    caches,
+  );
+  if (!matched.ok) return matched;
+  if (matched.value === undefined) return ok(undefined);
+  return ok(getSvdPeripheralRegistersEl(matched.value, caches));
 };
 
 const lookupSvdDerivedElement = (
@@ -1032,23 +1160,25 @@ const lookupSvdDerivedElement = (
     readonly rootRegistersEl: Element;
     readonly peripheralElements: readonly Element[];
     readonly budget: SvdExpansionBudget;
-    readonly dimTokenCache: WeakMap<Element, readonly string[]>;
+    readonly caches: SvdLookupCaches;
   },
 ): Result<Element | null, string> => {
   if (!ref.includes(".")) {
-    const localHit = findSvdChildByName(
+    const localHit = findIndexedSvdElementByName(
       ctx.currentChildren,
       ref,
       ctx.budget,
-      ctx.dimTokenCache,
+      ctx.caches,
     );
     if (!localHit.ok) return localHit;
     if (localHit.value !== undefined) return ok(localHit.value);
-    const rootHit = findSvdChildByName(
-      directChildElements(ctx.rootRegistersEl),
+    const rootChildren = getSvdTreeChildren(ctx.rootRegistersEl, ctx.caches);
+    if (rootChildren === ctx.currentChildren) return ok(null);
+    const rootHit = findIndexedSvdElementByName(
+      rootChildren,
       ref,
       ctx.budget,
-      ctx.dimTokenCache,
+      ctx.caches,
     );
     if (!rootHit.ok) return rootHit;
     return ok(rootHit.value ?? null);
@@ -1057,11 +1187,11 @@ const lookupSvdDerivedElement = (
   if (parts.length === 0) return ok(null);
   let container: Element | undefined;
   let startIndex = 0;
-  const siblingClusterResult = findSvdChildByName(
+  const siblingClusterResult = findIndexedSvdElementByName(
     ctx.currentChildren,
     parts[0]!,
     ctx.budget,
-    ctx.dimTokenCache,
+    ctx.caches,
   );
   if (!siblingClusterResult.ok) return siblingClusterResult;
   const siblingCluster = siblingClusterResult.value;
@@ -1073,12 +1203,16 @@ const lookupSvdDerivedElement = (
     container = siblingCluster;
     startIndex = 1;
   } else {
-    const localFirstResult = findSvdChildByName(
-      directChildElements(ctx.rootRegistersEl),
-      parts[0]!,
-      ctx.budget,
-      ctx.dimTokenCache,
-    );
+    const rootChildren = getSvdTreeChildren(ctx.rootRegistersEl, ctx.caches);
+    const localFirstResult =
+      rootChildren === ctx.currentChildren
+        ? ok(undefined)
+        : findIndexedSvdElementByName(
+            rootChildren,
+            parts[0]!,
+            ctx.budget,
+            ctx.caches,
+          );
     if (!localFirstResult.ok) return localFirstResult;
     const localFirst = localFirstResult.value;
     if (localFirst !== undefined && elementTagLower(localFirst) === "cluster") {
@@ -1090,7 +1224,7 @@ const lookupSvdDerivedElement = (
         ctx.peripheralElements,
         parts[0]!,
         ctx.budget,
-        ctx.dimTokenCache,
+        ctx.caches,
       );
       if (!periphHit.ok) return periphHit;
       container = periphHit.value;
@@ -1100,11 +1234,11 @@ const lookupSvdDerivedElement = (
   if (container === undefined || startIndex >= parts.length) return ok(null);
   let cursorEl: Element | undefined = container;
   for (let idx = startIndex; idx < parts.length; idx += 1) {
-    const matchResult = findSvdChildByName(
-      directChildElements(cursorEl),
+    const matchResult = findIndexedSvdElementByName(
+      getSvdTreeChildren(cursorEl, ctx.caches),
       parts[idx]!,
       ctx.budget,
-      ctx.dimTokenCache,
+      ctx.caches,
     );
     if (!matchResult.ok) return matchResult;
     const match = matchResult.value;
@@ -1121,19 +1255,23 @@ const lookupSvdDerivedElement = (
 
 const mergeClusterChildren = (
   chainOldestFirst: readonly Element[],
-): readonly Element[] => {
+  budget: SvdExpansionBudget,
+  caches: SvdLookupCaches,
+): Result<readonly Element[], string> => {
   if (chainOldestFirst.length === 1) {
-    return directChildElements(chainOldestFirst[0]!).filter((el) => {
-      const t = elementTagLower(el);
-      return t === "register" || t === "cluster";
-    });
+    return ok(getSvdTreeChildren(chainOldestFirst[0]!, caches));
   }
   const merged: Element[] = [];
   const indexByName = new Map<string, number>();
   for (const clusterEl of chainOldestFirst) {
-    for (const child of directChildElements(clusterEl)) {
-      const tag = elementTagLower(child);
-      if (tag !== "register" && tag !== "cluster") continue;
+    const children = getSvdTreeChildren(clusterEl, caches);
+    budget.remainingSteps -= children.length;
+    if (budget.remainingSteps < 0) {
+      return err(
+        `CMSIS-SVD expanded cluster/register count exceeds maximum ${MAX_SVD_EXPANSION_STEPS} steps`,
+      );
+    }
+    for (const child of children) {
       const childName = directChildText(child, "name");
       if (childName === null) continue;
       const existingIdx = indexByName.get(childName);
@@ -1145,7 +1283,7 @@ const mergeClusterChildren = (
       }
     }
   }
-  return merged;
+  return ok(merged);
 };
 
 const resolveSvdTreeTemplate = (
@@ -1156,8 +1294,7 @@ const resolveSvdTreeTemplate = (
     readonly currentChildren: readonly Element[];
     readonly rootRegistersEl: Element;
     readonly peripheralElements: readonly Element[];
-    readonly descCache: WeakMap<Element, string | null>;
-    readonly dimTokenCache: WeakMap<Element, readonly string[]>;
+    readonly caches: SvdLookupCaches;
     readonly budget: SvdExpansionBudget;
   },
 ): Result<
@@ -1174,14 +1311,9 @@ const resolveSvdTreeTemplate = (
       explicitByteWidth: parseSvdBitWidthToBytes(
         directChildText(itemEl, "size"),
       ),
-      description: normalizedSvdDescription(itemEl, ctx.descCache),
+      description: normalizedSvdDescription(itemEl, ctx.caches.descCache),
       clusterChildren:
-        tag === "cluster"
-          ? directChildElements(itemEl).filter((el) => {
-              const t = elementTagLower(el);
-              return t === "register" || t === "cluster";
-            })
-          : [],
+        tag === "cluster" ? getSvdTreeChildren(itemEl, ctx.caches) : [],
     });
   }
 
@@ -1190,7 +1322,7 @@ const resolveSvdTreeTemplate = (
   let nextRef: string | null = firstDerived;
   let scopeChildren: readonly Element[] = ctx.currentChildren;
   let scopeRootRegistersEl: Element =
-    owningRegistersRoot(itemEl) ?? ctx.rootRegistersEl;
+    getOwningRegistersRoot(itemEl, ctx.caches) ?? ctx.rootRegistersEl;
 
   while (nextRef !== null) {
     ctx.budget.remainingSteps -= 1;
@@ -1209,7 +1341,7 @@ const resolveSvdTreeTemplate = (
       rootRegistersEl: scopeRootRegistersEl,
       peripheralElements: ctx.peripheralElements,
       budget: ctx.budget,
-      dimTokenCache: ctx.dimTokenCache,
+      caches: ctx.caches,
     });
     if (!targetResult.ok) return targetResult;
     const target = targetResult.value;
@@ -1225,28 +1357,41 @@ const resolveSvdTreeTemplate = (
     }
     visited.add(target);
     chainNewestFirst.push(target);
-    scopeChildren =
-      target.parentNode !== null && target.parentNode.nodeType === 1
-        ? directChildElements(target.parentNode as Element)
-        : [];
-    scopeRootRegistersEl = owningRegistersRoot(target) ?? scopeRootRegistersEl;
-    nextRef = elementAttributeCaseInsensitive(target, "derivedfrom");
+    const nextDerived = elementAttributeCaseInsensitive(target, "derivedfrom");
+    if (nextDerived !== null) {
+      scopeChildren =
+        target.parentNode !== null && target.parentNode.nodeType === 1
+          ? getSvdTreeChildren(target.parentNode as Element, ctx.caches)
+          : [];
+      scopeRootRegistersEl =
+        getOwningRegistersRoot(target, ctx.caches) ?? scopeRootRegistersEl;
+    }
+    nextRef = nextDerived;
   }
 
   let explicitByteWidth: number | null = null;
   let description: string | null = null;
   for (const el of chainNewestFirst) {
     explicitByteWidth ??= parseSvdBitWidthToBytes(directChildText(el, "size"));
-    description ??= normalizedSvdDescription(el, ctx.descCache);
+    description ??= normalizedSvdDescription(el, ctx.caches.descCache);
   }
-  const clusterChildren =
-    tag === "cluster"
-      ? mergeClusterChildren([...chainNewestFirst].reverse())
-      : [];
+  if (tag !== "cluster") {
+    return ok({
+      explicitByteWidth,
+      description,
+      clusterChildren: [],
+    });
+  }
+  const mergedChildren = mergeClusterChildren(
+    [...chainNewestFirst].reverse(),
+    ctx.budget,
+    ctx.caches,
+  );
+  if (!mergedChildren.ok) return mergedChildren;
   return ok({
     explicitByteWidth,
     description,
-    clusterChildren,
+    clusterChildren: mergedChildren.value,
   });
 };
 
@@ -1270,15 +1415,14 @@ const parseSvdRegisterTree = (
     readonly limitations: string[];
     readonly budget: SvdExpansionBudget;
     readonly peripheralElements: readonly Element[];
-    readonly descCache: WeakMap<Element, string | null>;
-    readonly dimTokenCache: WeakMap<Element, readonly string[]>;
+    readonly caches: SvdLookupCaches;
   },
 ): Result<RawSvdRegister[], string> => {
   const results: RawSvdRegister[] = [];
   const stack: SvdRegisterWorkItem[] = [
     {
       kind: "container",
-      children: directChildElements(registersContainer),
+      children: getSvdTreeChildren(registersContainer, ctx.caches),
       baseOffset: 0n,
       prefix: "",
       inheritedByteWidth: null,
@@ -1311,8 +1455,7 @@ const parseSvdRegisterTree = (
         currentChildren: work.children,
         rootRegistersEl: registersContainer,
         peripheralElements: ctx.peripheralElements,
-        descCache: ctx.descCache,
-        dimTokenCache: ctx.dimTokenCache,
+        caches: ctx.caches,
         budget: ctx.budget,
       });
       if (!resolvedTemplate.ok) return resolvedTemplate;
@@ -1359,7 +1502,7 @@ const parseSvdRegisterTree = (
           itemEl,
           count,
           ctx.budget,
-          ctx.dimTokenCache,
+          ctx.caches.dimTokenCache,
         );
         if (!tokensResult.ok) return tokensResult;
         tokens = tokensResult.value;
@@ -1679,8 +1822,7 @@ export const parseCmsisSvd = (
     remainingSteps: MAX_SVD_EXPANSION_STEPS,
     remainingTextChars: MAX_SVD_EXPANDED_TEXT_CHARS,
   };
-  const descCache = new WeakMap<Element, string | null>();
-  const dimTokenCache = new WeakMap<Element, readonly string[]>();
+  const caches = createSvdLookupCaches();
   const peripheralElements = directChildElements(peripheralsEl, "peripheral");
 
   const limitations: string[] = [];
@@ -1765,14 +1907,13 @@ export const parseCmsisSvd = (
     }
 
     let registers: RawSvdRegister[] = [];
-    const regsEl = directChildElements(periphEl, "registers")[0];
+    const regsEl = getSvdPeripheralRegistersEl(periphEl, caches);
     if (regsEl !== undefined) {
       const parsedRegs = parseSvdRegisterTree(regsEl, {
         limitations,
         budget,
         peripheralElements,
-        descCache,
-        dimTokenCache,
+        caches,
       });
       if (!parsedRegs.ok) return parsedRegs;
       registers = parsedRegs.value;
@@ -1793,7 +1934,7 @@ export const parseCmsisSvd = (
         periphEl,
         count,
         budget,
-        dimTokenCache,
+        caches.dimTokenCache,
       );
       if (!tokensResult.ok) return tokensResult;
       tokens = tokensResult.value;
