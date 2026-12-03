@@ -401,8 +401,51 @@ describe("FirmwareVectorTableProvider", () => {
         base_address: "0x08000000",
       }),
     );
-    await provider.close();
     if (shortRes.ok) throw new Error("Expected short target failure");
     expect(shortRes.error).toBeInstanceOf(AnalysisTargetFailureError);
+
+    // 5. AVR out-of-range offset on an 8-byte file advertises 2-byte alignment and maximum 6
+    const avr8Path = join(dir, "avr8.bin");
+    await writeFile(avr8Path, Buffer.alloc(8, 0));
+    const avrOffRes = await provider.inspect(
+      inspectFirmwareVectorTableInputSchema.parse({
+        path: avr8Path,
+        architecture: "avr",
+        base_address: "0x00000000",
+        vector_table_offset: 8,
+      }),
+    );
+    if (avrOffRes.ok || !(avrOffRes.error instanceof AnalysisInputError))
+      throw new Error("Expected AVR offset AnalysisInputError");
+    const projectedAvrOff = projectAnalysisError(avrOffRes.error);
+    expect(projectedAvrOff.remediation.action).toContain(
+      "Pass a 2-byte aligned vector_table_offset between 0 and 6",
+    );
+    expect(projectedAvrOff.details).toMatchObject({
+      issues: [{ path: ["vector_table_offset"], maximum: 6 }],
+    });
+
+    // 6. ARM A/R slice retains 0x1024 bytes so FIQ (+0x1c) LDR pc, [pc, #0xffc] reads literal at 0x1020
+    const armFarPath = join(dir, "arm_far.bin");
+    const armFar = Buffer.alloc(0x1024, 0xff);
+    armFar.writeUInt32LE(0xe59f_fffc, 0x1c); // FIQ: ldr pc, [pc, #0xffc] -> 0x1c + 8 + 0xffc = 0x1020
+    armFar.writeUInt32LE(0x0000_8000, 0x1020);
+    await writeFile(armFarPath, armFar);
+    const armFarRes = await provider.inspect(
+      inspectFirmwareVectorTableInputSchema.parse({
+        path: armFarPath,
+        architecture: "arm-a-r",
+        base_address: "0x00000000",
+      }),
+    );
+    await provider.close();
+    expect(armFarRes.ok).toBe(true);
+    if (armFarRes.ok) {
+      expect(armFarRes.value.arm_ar_slots[7]).toMatchObject({
+        name: "FIQ",
+        literal_pool_address: "0x1020",
+        target_code_address: "0x8000",
+      });
+    }
   });
 });
