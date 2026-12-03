@@ -17,7 +17,9 @@ import {
   tarHeaderChecksumMatches,
   tarPaddedSize,
   tarStoredDataBytes,
+  walkPaxRecords,
 } from "../domain/tarFormat.js";
+import { cancelledBy } from "../domain/analysisErrorCore.js";
 import { countJsonValues } from "../domain/jsonValue.js";
 import { decodeUtf8PreservingBomOrNull } from "../domain/strictUtf8.js";
 import { Budget } from "../domain/budget.js";
@@ -141,19 +143,48 @@ const decompressTarMember = async (
 const walkTarEntries = (
   tarBytes: Buffer,
   maxEntries: number,
+  manifestName: string,
+  signal?: AbortSignal,
 ): {
   readonly entries: TarEntryRecord[];
   readonly totalEntries: number;
   readonly truncated: boolean;
+  readonly manifests: TarEntryRecord[];
 } => {
+  if (tarBytes.byteLength % TAR_BLOCK_BYTES !== 0)
+    throw malformedInput(
+      WEBOS_PACKAGE_FORMAT,
+      "Truncated tar header or padding.",
+    );
   const entries: TarEntryRecord[] = [];
   let totalEntries = 0;
   let offset = 0;
   let pendingLongName: string | null = null;
+  const globalPax: Partial<Record<"path" | "linkpath", string>> = {};
+  let localPax: Partial<Record<"path" | "linkpath", string>> = {};
+  const manifests: TarEntryRecord[] = [];
+  let ended = false;
 
   while (offset + TAR_BLOCK_BYTES <= tarBytes.byteLength) {
+    if (signal?.aborted) throw cancelledBy("inspect_webos_package", signal);
     const header = tarBytes.subarray(offset, offset + TAR_BLOCK_BYTES);
-    if (isZeroBlock(header)) break;
+    if (isZeroBlock(header)) {
+      if (
+        offset + 2 * TAR_BLOCK_BYTES > tarBytes.byteLength ||
+        !isZeroBlock(
+          tarBytes.subarray(
+            offset + TAR_BLOCK_BYTES,
+            offset + 2 * TAR_BLOCK_BYTES,
+          ),
+        )
+      )
+        throw malformedInput(
+          WEBOS_PACKAGE_FORMAT,
+          "Truncated tar end-of-archive markers.",
+        );
+      ended = true;
+      break;
+    }
     if (!tarHeaderChecksumMatches(header)) {
       throw malformedInput(
         WEBOS_PACKAGE_FORMAT,
@@ -189,7 +220,7 @@ const walkTarEntries = (
     const dataSize = tarStoredDataBytes(typeflag, rawName ?? "", sizeRaw);
     const dataStart = offset + TAR_BLOCK_BYTES;
     const dataEnd = dataStart + dataSize;
-    if (dataEnd > tarBytes.byteLength) {
+    if (dataStart + tarPaddedSize(dataSize) > tarBytes.byteLength) {
       throw malformedInput(
         WEBOS_PACKAGE_FORMAT,
         `Truncated tar entry data at offset ${String(offset)}.`,
@@ -204,37 +235,69 @@ const walkTarEntries = (
       continue;
     }
 
-    const combinedName =
-      pendingLongName ??
-      (rawPrefix && rawPrefix.length > 0
-        ? `${rawPrefix}/${rawName ?? ""}`
-        : (rawName ?? ""));
-    pendingLongName = null;
-
-    if (isTarDirectoryHeader(typeflag, combinedName)) {
-      continue;
-    }
     if (
       typeflag === TAR_TYPEFLAGS.paxLocal ||
       typeflag === TAR_TYPEFLAGS.paxGlobal
     ) {
+      const target =
+        typeflag === TAR_TYPEFLAGS.paxGlobal ? globalPax : localPax;
+      let invalidValue = false;
+      const error = walkPaxRecords(data, (keyBytes, valueBytes) => {
+        const key = Buffer.from(keyBytes).toString("utf8");
+        if (key !== "path" && key !== "linkpath") return;
+        const value = decodeUtf8PreservingBomOrNull(valueBytes);
+        if (value === null) {
+          invalidValue = true;
+          return;
+        }
+        if (typeflag === TAR_TYPEFLAGS.paxGlobal && value === "")
+          delete target[key];
+        else target[key] = value;
+      });
+      if (error !== undefined || invalidValue)
+        throw malformedInput(
+          WEBOS_PACKAGE_FORMAT,
+          "Invalid PAX extended header.",
+        );
       continue;
     }
 
+    const combinedName =
+      localPax.path ??
+      globalPax.path ??
+      pendingLongName ??
+      (rawPrefix && rawPrefix.length > 0
+        ? `${rawPrefix}/${rawName ?? ""}`
+        : (rawName ?? ""));
+    const effectiveLink = localPax.linkpath ?? globalPax.linkpath ?? linkName;
+    pendingLongName = null;
+    localPax = {};
+    const entry: TarEntryRecord = {
+      path: tvPackageLogicalPath(combinedName),
+      bytes: sizeRaw,
+      typeflag,
+      linkTarget: effectiveLink || null,
+      data,
+    };
+    if (
+      (entry.path === manifestName ||
+        entry.path.endsWith(`/${manifestName}`)) &&
+      manifests.length < 2
+    )
+      manifests.push(entry);
+    if (isTarDirectoryHeader(typeflag, combinedName)) continue;
     totalEntries += 1;
-    if (entries.length < maxEntries) {
-      entries.push({
-        path: tvPackageLogicalPath(combinedName),
-        bytes: sizeRaw ?? data.byteLength,
-        typeflag,
-        linkTarget: linkName && linkName.length > 0 ? linkName : null,
-        data,
-      });
-    }
+    if (entries.length < maxEntries) entries.push(entry);
   }
+  if (!ended)
+    throw malformedInput(
+      WEBOS_PACKAGE_FORMAT,
+      "Truncated tar header or missing end-of-archive markers.",
+    );
 
   return {
     entries,
+    manifests,
     totalEntries,
     truncated: totalEntries > maxEntries,
   };
@@ -294,7 +357,9 @@ export interface ParsedWebosArchive {
 export const parseWebosPackage = async (
   bytes: Uint8Array,
   input: InspectWebosPackageInput,
+  signal?: AbortSignal,
 ): Promise<ParsedWebosArchive> => {
+  if (signal?.aborted) throw cancelledBy("inspect_webos_package", signal);
   const buf = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   if (
     buf.byteLength < DEB_AR_MAGIC.byteLength ||
@@ -316,11 +381,15 @@ export const parseWebosPackage = async (
 
   let offset = DEB_AR_MAGIC.byteLength;
   let nameTable: ArNameTable | null = null;
+  let arTruncated = false;
   const arMembers: WebosPackage["ar_members"] = [];
   let controlArchive: { name: string; data: Buffer } | null = null;
   let dataArchive: { name: string; data: Buffer } | null = null;
 
-  while (offset + DEB_AR_HEADER_BYTES <= buf.byteLength) {
+  while (offset < buf.byteLength) {
+    if (signal?.aborted) throw cancelledBy("inspect_webos_package", signal);
+    if (buf.byteLength - offset < DEB_AR_HEADER_BYTES)
+      throw malformedInput(WEBOS_PACKAGE_FORMAT, "Truncated ar member header.");
     const headerResult = readArHeader(
       buf.subarray(offset, offset + DEB_AR_HEADER_BYTES),
     );
@@ -383,11 +452,13 @@ export const parseWebosPackage = async (
     }
 
     const role = debArMemberRole(resolvedName);
-    arMembers.push({
-      name: resolvedName,
-      bytes: payload.byteLength,
-      role,
-    });
+    if (arMembers.length < input.max_entries)
+      arMembers.push({
+        name: resolvedName,
+        bytes: payload.byteLength,
+        role,
+      });
+    else arTruncated = true;
     if (role === "control" && controlArchive === null) {
       controlArchive = { name: resolvedName, data: payload };
     } else if (role === "data" && dataArchive === null) {
@@ -395,6 +466,9 @@ export const parseWebosPackage = async (
     }
   }
 
+  if (arTruncated)
+    limitations.add("ar member listing was truncated by max_entries.");
+  let controlTruncated = false;
   let examinedManifestBytes = 0;
   let unreadableEntries = 0;
   let controlResult: WebosPackage["control"] = null;
@@ -411,12 +485,29 @@ export const parseWebosPackage = async (
         WEBOS_LIMITATIONS.unsupportedArchiveCompression(controlArchive.name),
       );
     } else {
-      const walked = walkTarEntries(controlTar, input.max_entries);
-      const controlEntry = walked.entries.find(
-        (entry) => entry.path === "control" || entry.path.endsWith("/control"),
+      const walked = walkTarEntries(
+        controlTar,
+        input.max_entries,
+        "control",
+        signal,
       );
+      controlTruncated = walked.truncated;
+      if (walked.truncated)
+        limitations.add(
+          "Control archive listing was truncated by max_entries.",
+        );
+      const controlEntry = walked.manifests[0];
       if (controlEntry === undefined) {
         limitations.add(WEBOS_LIMITATIONS.noControl);
+      } else if (walked.manifests.length > 1) {
+        limitations.add(
+          "Duplicate control manifest candidates were not parsed.",
+        );
+      } else if (
+        controlEntry.typeflag !== 0 &&
+        controlEntry.typeflag !== TAR_TYPEFLAGS.regular[0]
+      ) {
+        limitations.add("The control manifest is not a regular file.");
       } else if (controlEntry.data.byteLength <= input.max_manifest_bytes) {
         examinedManifestBytes += controlEntry.data.byteLength;
         const controlText = decodeUtf8PreservingBomOrNull(controlEntry.data);
@@ -454,11 +545,19 @@ export const parseWebosPackage = async (
         WEBOS_LIMITATIONS.unsupportedArchiveCompression(dataArchive.name),
       );
     } else {
-      const walked = walkTarEntries(dataTar, input.max_entries);
+      const walked = walkTarEntries(
+        dataTar,
+        input.max_entries,
+        "appinfo.json",
+        signal,
+      );
       totalEntries = walked.totalEntries;
       truncated = walked.truncated;
+      if (walked.truncated)
+        limitations.add("Data archive listing was truncated by max_entries.");
       const memberPaths = new Set<string>();
       for (const entry of walked.entries) {
+        if (signal?.aborted) throw cancelledBy("inspect_webos_package", signal);
         if (tvPackagePathTraverses(entry.path)) {
           limitations.add(WEBOS_LIMITATIONS.traversalMember(entry.path));
         }
@@ -487,12 +586,18 @@ export const parseWebosPackage = async (
         }
       }
 
-      const appInfoEntry = walked.entries.find(
-        (entry) =>
-          entry.path === "appinfo.json" || entry.path.endsWith("/appinfo.json"),
-      );
+      const appInfoEntry = walked.manifests[0];
       if (appInfoEntry === undefined) {
         limitations.add(WEBOS_LIMITATIONS.noAppInfo);
+      } else if (walked.manifests.length > 1) {
+        limitations.add(
+          "Duplicate appinfo.json manifest candidates were not parsed.",
+        );
+      } else if (
+        appInfoEntry.typeflag !== 0 &&
+        appInfoEntry.typeflag !== TAR_TYPEFLAGS.regular[0]
+      ) {
+        limitations.add("The appinfo.json manifest is not a regular file.");
       } else if (appInfoEntry.data.byteLength > input.max_manifest_bytes) {
         unreadableEntries += 1;
         limitations.add(
@@ -571,7 +676,13 @@ export const parseWebosPackage = async (
             type: stringField(parsed, "type"),
             main: mainValue,
             main_present:
-              resolvedMain === null ? null : memberPaths.has(resolvedMain),
+              resolvedMain === null
+                ? null
+                : memberPaths.has(resolvedMain)
+                  ? true
+                  : walked.truncated
+                    ? null
+                    : false,
             title: stringField(parsed, "title"),
             required_permissions: stringArrayField(
               parsed,
@@ -587,6 +698,8 @@ export const parseWebosPackage = async (
   const interestingList = boundedList(interestingItems, input.max_entries);
   const hasPartial =
     truncated ||
+    arTruncated ||
+    controlTruncated ||
     unreadableEntries > 0 ||
     controlResult === null ||
     appinfoResult === null ||
@@ -603,7 +716,7 @@ export const parseWebosPackage = async (
       status: hasPartial ? "partial" : "complete",
       entries: contents.length,
       total_entries: totalEntries,
-      truncated,
+      truncated: truncated || arTruncated || controlTruncated,
       examined_manifest_bytes: examinedManifestBytes,
       unreadable_entries: unreadableEntries,
       limitations: [...limitations],
