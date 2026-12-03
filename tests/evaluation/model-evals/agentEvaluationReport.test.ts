@@ -3,7 +3,8 @@ import { describe, expect, it } from "vitest";
 import {
   agentEvaluationPassed,
   assertAgentEvaluationReportPassed,
-  summarizeFactualCorrectness,
+  summarizeAgentEvaluation,
+  type FixtureCorrectness,
 } from "./AgentEvaluationReport.js";
 
 const routingSuccess = {
@@ -112,27 +113,29 @@ describe("scoped factual report", () => {
   });
 
   it("reports assessed failures separately from unassessed scenarios", () => {
-    expect(
-      summarizeFactualCorrectness([
-        { factualCorrectness: "passed" },
-        { factualCorrectness: "failed" },
-        { factualCorrectness: "not_assessed" },
-      ]),
-    ).toEqual({
+    const summarize = (...statuses: FixtureCorrectness[]) =>
+      summarizeAgentEvaluation(
+        statuses.map((factualCorrectness, index) => ({
+          ...routingSuccess,
+          factualCorrectness,
+          naturalUse: index === 0,
+          inputTokens: 100 + index,
+          cachedInputTokens: index,
+        })),
+      );
+    const mixed = summarize("passed", "failed", "not_assessed");
+    expect(mixed.factualCorrectness).toEqual({
       status: "failed",
       scope: "configured_fixture_claims",
       counts: { assessed: 2, passed: 1, failed: 1, notAssessed: 1 },
     });
-    expect(
-      summarizeFactualCorrectness([
-        { factualCorrectness: "passed" },
-        { factualCorrectness: "not_assessed" },
-      ]).status,
-    ).toBe("passed");
-    expect(
-      summarizeFactualCorrectness([{ factualCorrectness: "not_assessed" }])
-        .status,
-    ).toBe("not_assessed");
-    expect(summarizeFactualCorrectness([]).status).toBe("not_assessed");
+    expect(mixed.totals.inputTokens).toBe(303);
+    expect(mixed.totals.cachedInputTokens).toBe(3);
+    expect(mixed.totals.naturalUse).toBe(1);
+    const status = (...statuses: FixtureCorrectness[]) =>
+      summarize(...statuses).factualCorrectness.status;
+    expect(status("passed", "not_assessed")).toBe("passed");
+    expect(status("not_assessed")).toBe("not_assessed");
+    expect(status()).toBe("not_assessed");
   });
 });
