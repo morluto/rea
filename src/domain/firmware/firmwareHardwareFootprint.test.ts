@@ -402,4 +402,41 @@ describe("firmwareHardwareFootprint A32, RV64, and mtvec invariants", () => {
       expect(outBounds.value.recommended_probes).toEqual([]);
     }
   });
+
+  it("applies resolved architecture and derived image range before charging max_apertures", () => {
+    const stm = Buffer.alloc(64, 0);
+    stm.writeUInt32LE(0x2000_2000, 0); // SP in SRAM
+    stm.writeUInt32LE(0x0800_0021, 4); // Reset_Handler (Thumb)
+    for (let i = 2; i < 8; i += 1) {
+      stm.writeUInt32LE(0x0800_0025, i * 4);
+    }
+    stm.writeUInt32LE(0x1000_2000, 32); // RISC-V QEMU/SiFive MMIO word, not ARM MMIO
+    stm.writeUInt32LE(0x4002_3800, 36); // STM32 RCC peripheral pointer
+
+    const res = inspectFirmwareHardwareFootprint({
+      artifactPath: "/fw/stm32_max1.bin",
+      artifactSha256: "c".repeat(64),
+      artifactSizeBytes: stm.length,
+      architectureHint: null,
+      baseAddressHint: null,
+      scanOffset: 0,
+      scanBytes: stm,
+      truncatedByScanBudget: false,
+      maxApertures: 1,
+      maxRepresentationBytes: 1_048_576,
+    });
+    expect(res.ok).toBe(true);
+    if (res.ok) {
+      expect(res.value.architecture_candidates[0]?.architecture).toBe(
+        "arm-thumb",
+      );
+      expect(res.value.mmio_apertures).toEqual([
+        expect.objectContaining({
+          page_base_address: "0x40023000",
+          region_role: "vendor_mmio_peripheral",
+          reference_count: 1,
+        }),
+      ]);
+    }
+  });
 });

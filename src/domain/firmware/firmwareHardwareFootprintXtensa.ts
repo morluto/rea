@@ -6,7 +6,23 @@ import {
   type FootprintArchitectureCandidate,
   type FootprintMmioAperture,
 } from "./firmwareHardwareFootprint.js";
-import type { SubsystemFlags } from "./firmwareHardwareFootprintRiscv.js";
+import {
+  buildRiscvFootprintCandidate,
+  type SubsystemFlags,
+} from "./firmwareHardwareFootprintRiscv.js";
+
+export interface StreamDiscovery {
+  xtensaSignals: number;
+  xtensaConsumedBytes: number;
+  espPeripheralSeen: boolean;
+  riscvSignals: number;
+  riscvConsumedBytes: number;
+  riscvMmioSeen: boolean;
+  riscvDerivedBase: bigint | null;
+  riscvMtvecAddress: bigint | null;
+  riscvEntrySp: bigint | null;
+  readonly rvFlags: SubsystemFlags;
+}
 
 export const MAX_SAMPLED_APERTURE_OFFSETS = 16;
 
@@ -184,6 +200,39 @@ export function* walkXtensaInstructionStream(
   return { xtensaSignals, consumedBytes: off };
 }
 
+export const emptySubsystemFlags = (): SubsystemFlags => ({
+  vectorTable: false,
+  timersOrIrqs: false,
+  mpuOrPmp: false,
+  watchdog: false,
+  fpuSetup: false,
+});
+
+export const mergeSubsystemFlags = (
+  target: SubsystemFlags,
+  source: SubsystemFlags,
+): void => {
+  if (source.vectorTable) target.vectorTable = true;
+  if (source.timersOrIrqs) target.timersOrIrqs = true;
+  if (source.mpuOrPmp) target.mpuOrPmp = true;
+  if (source.watchdog) target.watchdog = true;
+  if (source.fpuSetup) target.fpuSetup = true;
+};
+
+export function* scanEspLiteralEvidence(
+  scanBytes: Buffer,
+  isInImageRange: (addr: bigint) => boolean,
+): Generator<"step", boolean, void> {
+  for (let off = 0; off + 4 <= scanBytes.length; off += 4) {
+    if (off > 0 && (off & 0x3fff) === 0) yield "step";
+    const addr = BigInt(readUint32At(scanBytes, off, true));
+    if (!isInImageRange(addr) && isEspPeripheralPage(addr & ~0xfffn)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export const buildXtensaFootprintCandidate = (spec: {
   readonly xtensaSignals: number;
   readonly hasEspPeripheralEvidence: boolean;
@@ -215,4 +264,75 @@ export const buildXtensaFootprintCandidate = (spec: {
       "Observed Xtensa ENTRY/L32R framing alongside Espressif peripheral bus literals",
     ],
   };
+};
+
+export const appendStreamCandidates = (
+  candidates: FootprintArchitectureCandidate[],
+  discovery: StreamDiscovery,
+  options: {
+    readonly architectureHint: FootprintArchitecture | null;
+    readonly baseAddressHint: bigint | null;
+    readonly scanOffset: number;
+  },
+): void => {
+  const rv = buildRiscvFootprintCandidate({
+    riscvSignals: discovery.riscvSignals,
+    riscvDerivedBase: discovery.riscvDerivedBase,
+    riscvEntrySp: discovery.riscvEntrySp,
+    architectureHint: options.architectureHint,
+    baseAddressHint: options.baseAddressHint,
+    scanOffset: options.scanOffset,
+  });
+  if (rv !== null) candidates.push(rv);
+  const xt = buildXtensaFootprintCandidate({
+    xtensaSignals: discovery.xtensaSignals,
+    hasEspPeripheralEvidence: discovery.espPeripheralSeen,
+    architectureHint: options.architectureHint,
+    baseAddressHint: options.baseAddressHint,
+    scanOffset: options.scanOffset,
+  });
+  if (xt !== null) candidates.push(xt);
+  if (candidates.length === 0 && options.architectureHint !== null) {
+    candidates.push({
+      architecture: options.architectureHint,
+      endianness: options.architectureHint === "m68k" ? "big" : "little",
+      candidate_base_address:
+        options.baseAddressHint === null
+          ? null
+          : formatFootprintHex(options.baseAddressHint),
+      initial_stack_pointer: null,
+      entry_address: null,
+      score: 50,
+      basis: "caller_hint",
+      supporting_observations: [
+        "Retained caller-supplied architecture_hint; scanned slice lacked stronger vector header markers",
+      ],
+    });
+  }
+  candidates.sort((a, b) => b.score - a.score);
+};
+
+export const resolveStreamExaminedBytes = (
+  scanByteLength: number,
+  architectureHint: FootprintArchitecture | null,
+  discovery: StreamDiscovery,
+  finalArch: FootprintArchitecture | null,
+): number => {
+  let examined = Math.floor(scanByteLength / 4) * 4;
+  if (
+    (finalArch === null ||
+      finalArch === "riscv32" ||
+      finalArch === "riscv64") &&
+    discovery.riscvConsumedBytes > examined
+  ) {
+    examined = discovery.riscvConsumedBytes;
+  }
+  if (
+    (architectureHint === "xtensa" ||
+      (discovery.xtensaSignals >= 2 && discovery.espPeripheralSeen)) &&
+    discovery.xtensaConsumedBytes > examined
+  ) {
+    examined = discovery.xtensaConsumedBytes;
+  }
+  return examined;
 };
