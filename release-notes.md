@@ -342,6 +342,7 @@
 * **cli:** share managed inspection runner ([#16224](https://github.com/morluto/rea/issues/16224)) ([c9eaf85](https://github.com/morluto/rea/commit/c9eaf853bedc1aa71c67b9e32a046d6788de6dc5))
 * **cli:** share one-shot artifact inspection scopes ([#15836](https://github.com/morluto/rea/issues/15836)) ([a442621](https://github.com/morluto/rea/commit/a442621e8316f9a2a5627d371db3d2fe218653fc))
 * **cli:** share output control rejection construction ([#16236](https://github.com/morluto/rea/issues/16236)) ([0c37579](https://github.com/morluto/rea/commit/0c375797264aa71ec3af65d2e310344cef60859a))
+* **cli:** share projected flag binding lookup ([#16333](https://github.com/morluto/rea/issues/16333)) ([175fc29](https://github.com/morluto/rea/commit/175fc298af7179aa03a446fed707abc01020c598))
 * **cli:** share structured manifest construction ([#16220](https://github.com/morluto/rea/issues/16220)) ([66ab139](https://github.com/morluto/rea/commit/66ab13961ac161ef9da3719fd60686f12fcd33ad))
 * **comparison:** share semantic input refusals ([#15460](https://github.com/morluto/rea/issues/15460)) ([82bdf33](https://github.com/morluto/rea/commit/82bdf33eac7af5e48ff1f560da3639a74a9da0a9))
 * **config:** share delimited TOML server edits ([#16034](https://github.com/morluto/rea/issues/16034)) ([6275181](https://github.com/morluto/rea/commit/62751819440179c782161dc4f441b197c0a08f9c))
