@@ -172,8 +172,7 @@ const isXtensa24BitSignal = (
   b0: number,
   op0: number,
 ): boolean =>
-  (b0 === 0x36 && (scanBytes[off + 1]! & 0xf) === 0x1) ||
-  (op0 === 0x1 && (scanBytes[off + 2]! & 0x80) !== 0);
+  (b0 === 0x36 && (scanBytes[off + 1]! & 0xf) === 0x1) || op0 === 0x1;
 
 export function* walkXtensaInstructionStream(
   scanBytes: Buffer,

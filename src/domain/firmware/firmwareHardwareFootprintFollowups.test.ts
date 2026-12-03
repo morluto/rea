@@ -83,11 +83,11 @@ describe("firmwareHardwareFootprint RISC-V MMIO bounds and mtvec writes", () => 
       0x0d,
       0xf0, // 2-byte narrow Xtensa instruction
       0x21,
-      0xfe,
-      0xff, // L32R at offset 6
+      0x36,
+      0x01, // L32R at >128 KiB negative displacement (offset16 = 0x0136, bit 15 = 0)
       0x31,
       0xfd,
-      0xff, // L32R at offset 9
+      0xff, // L32R at near negative displacement
     ]);
     const xtRes = inspectFirmwareHardwareFootprint({
       artifactPath: "/fw/esp32_xtensa.bin",
