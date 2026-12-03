@@ -785,6 +785,7 @@
 * **environment:** share bundle export inputs ([#16115](https://github.com/morluto/rea/issues/16115)) ([bbb4a94](https://github.com/morluto/rea/commit/bbb4a949d1b587c57781a7ea04fb4949e7a0bee1))
 * **environment:** share export CLI fixture arguments ([#15777](https://github.com/morluto/rea/issues/15777)) ([58d36e5](https://github.com/morluto/rea/commit/58d36e555066440b713137524c3779b978b8164d))
 * **environment:** share linked create note fixtures ([#16324](https://github.com/morluto/rea/issues/16324)) ([387ddfe](https://github.com/morluto/rea/commit/387ddfebc2c58f1c87ef758e0d31cc9cbd337f4e))
+* **environment:** share recorded probe fixtures ([#16331](https://github.com/morluto/rea/issues/16331)) ([4caa302](https://github.com/morluto/rea/commit/4caa302c809e38813793799338a5f41ec7bb95e1))
 * **environment:** share the loopback capture fixture ([#15196](https://github.com/morluto/rea/issues/15196)) ([6aa231d](https://github.com/morluto/rea/commit/6aa231d20fabcf6e9f7dc20a4f65fe6e9096c651))
 * **environment:** share varied-call bundle fixtures ([#15800](https://github.com/morluto/rea/issues/15800)) ([6a6f1f8](https://github.com/morluto/rea/commit/6a6f1f827ccf1bfbcb76829830f8c4b3888c978a))
 * **erlang:** share BEAM chunk framing ([#16184](https://github.com/morluto/rea/issues/16184)) ([24573a2](https://github.com/morluto/rea/commit/24573a2a0f964cceb995d1c87a5492f0379bd8dc))
