@@ -406,6 +406,7 @@
 * **desktop:** prepare each member pairing side once ([#16468](https://github.com/morluto/rea/issues/16468)) ([85308d9](https://github.com/morluto/rea/commit/85308d9873e0ee5507283a097f97939bb1ae4775))
 * **desktop:** retain generated JSON record selectors directly ([#16143](https://github.com/morluto/rea/issues/16143)) ([7439a26](https://github.com/morluto/rea/commit/7439a26be50ebd1aac726aa8db8228942fe990dc))
 * **desktop:** reuse added XML field text and ancestor resolution ([#16471](https://github.com/morluto/rea/issues/16471)) ([ee683fe](https://github.com/morluto/rea/commit/ee683fe8270465e51837d48a3f252d5669eee417))
+* **desktop:** reuse attribute text ancestors ([#16499](https://github.com/morluto/rea/issues/16499)) ([86324f6](https://github.com/morluto/rea/commit/86324f6cc888cf7fa6fce54f2e400f882bb0f553))
 * **desktop:** reuse escaped paths in state diffs ([#16490](https://github.com/morluto/rea/issues/16490)) ([66a670a](https://github.com/morluto/rea/commit/66a670a6c405d420366e3dcc7fd8324489d0ec56))
 * **desktop:** reuse JSON array count facts ([#16474](https://github.com/morluto/rea/issues/16474)) ([726fd2d](https://github.com/morluto/rea/commit/726fd2d86caf44c7b49aee86f61ef4cd418b1ea4))
 * **desktop:** reuse located values in draft previews ([#16478](https://github.com/morluto/rea/issues/16478)) ([7d90ec9](https://github.com/morluto/rea/commit/7d90ec913f49a7f7181632178cebe64ea20f86c6))
