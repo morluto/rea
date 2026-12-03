@@ -334,6 +334,7 @@
 * **cli:** share binary diagnostics path declarations ([#15810](https://github.com/morluto/rea/issues/15810)) ([3cb459d](https://github.com/morluto/rea/commit/3cb459d8ad6332b2552d34a5b8d0577fe5208262))
 * **cli:** share command index insertion ([#16279](https://github.com/morluto/rea/issues/16279)) ([6dddf4c](https://github.com/morluto/rea/commit/6dddf4c9a8f4f94152f16e0640dff96678d4517f))
 * **cli:** share decimal wrapper traversal ([#15849](https://github.com/morluto/rea/issues/15849)) ([dee1c8c](https://github.com/morluto/rea/commit/dee1c8c1a07b92efc9cff92f033a45206d3aeb9a))
+* **cli:** share delimited metadata owner lookup ([#16323](https://github.com/morluto/rea/issues/16323)) ([4b2e58d](https://github.com/morluto/rea/commit/4b2e58d21913f40c85ed62c08d866b88b6ef0e0e))
 * **cli:** share destination write ownership ([#15815](https://github.com/morluto/rea/issues/15815)) ([02d8457](https://github.com/morluto/rea/commit/02d8457458871b9bfe8cb8398ee36b2139883ea6))
 * **cli:** share failure output presentation ([#16202](https://github.com/morluto/rea/issues/16202)) ([54c2b14](https://github.com/morluto/rea/commit/54c2b1456b5ecfe1fe3361cc8f87bb4438c7c491))
 * **cli:** share JSON option text decoding ([#15842](https://github.com/morluto/rea/issues/15842)) ([6261699](https://github.com/morluto/rea/commit/62616992ebecc0b4c7700dab9ed94b7ec6dcae01))
