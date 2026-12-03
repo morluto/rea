@@ -435,6 +435,7 @@
 * **iso9660:** share timestamp formatting ([#16226](https://github.com/morluto/rea/issues/16226)) ([dc6f34c](https://github.com/morluto/rea/commit/dc6f34cad7ad3afc508a4f334c092540a8f6386e))
 * **javascript:** count version comparison outcomes together ([#16057](https://github.com/morluto/rea/issues/16057)) ([345caad](https://github.com/morluto/rea/commit/345caadc6c69ebfb85362efc87e6d790d0564dea))
 * **javascript:** reuse authenticated comparison source projection ([#16024](https://github.com/morluto/rea/issues/16024)) ([880d032](https://github.com/morluto/rea/commit/880d0325597297e50caf63bebdc76e0fe9e71747))
+* **javascript:** reuse invalid source-map projection ([#16265](https://github.com/morluto/rea/issues/16265)) ([100dcab](https://github.com/morluto/rea/commit/100dcabeb615dda73d0034e473bd89fcfc9a3938))
 * **javascript:** reuse source-map original evidence ([#15989](https://github.com/morluto/rea/issues/15989)) ([1ef8442](https://github.com/morluto/rea/commit/1ef8442117690d928e580c4857bb0f6108c1cec5))
 * **javascript:** share artifact graph evidence construction ([#16109](https://github.com/morluto/rea/issues/16109)) ([40dda21](https://github.com/morluto/rea/commit/40dda21d9091bf49a55344270d7f331d4b16da9d))
 * **javascript:** share built-in graph relation resolution ([#15881](https://github.com/morluto/rea/issues/15881)) ([f8767e9](https://github.com/morluto/rea/commit/f8767e9b7115991567899b9c3e52ec8a780ab4e3))
