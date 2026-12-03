@@ -1150,9 +1150,11 @@ setup's scope and are not verified offline unless reflected in `config.toml`.
 Vibe discovers user skills from `~/.agents/skills` (as well as `~/.vibe/skills`),
 so setup uses the shared `~/.agents/skills` destination instead of writing a
 second copy. Disposable-profile TOML round trips, collisions, malformed files,
-and `enable_mcp = false` checks are covered by REA's tests; loading this
-registration and discovering tools in a native Mistral Vibe CLI binary remains
-unverified.
+and `enable_mcp = false` checks are covered by REA's tests. With Mistral Vibe
+3.2.0 on Linux, Vibe's configuration schema loaded this registration and its
+MCP integration discovered REA's tools over stdio; after `vibe mcp add`
+rewrote the file, setup left it unchanged and `rea uninstall` removed only the
+REA entry. Other Vibe releases and platforms are unverified.
 
 ## WorkBuddy
 
