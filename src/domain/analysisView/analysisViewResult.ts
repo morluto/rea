@@ -251,6 +251,10 @@ import { firmwareMmioSynthesisSummaryViewResultSchema } from "./summarySchemas/f
 import { firmwareVectorTableSummaryViewResultSchema } from "./summarySchemas/firmwareVectorTableSummarySchema.js";
 import { labviewArtifactSummaryViewResultSchema } from "./summarySchemas/labviewArtifactSummarySchema.js";
 import {
+  firmwareLiteralPoolsPageViewResultSchema,
+  firmwareLiteralPoolsSummaryViewResultSchema,
+} from "./summarySchemas/firmwareLiteralPoolsSummarySchema.js";
+import {
   uefiExtractionPageViewResultSchema,
   uefiExtractionSummaryViewResultSchema,
 } from "./summarySchemas/uefiExtractionSummarySchema.js";
@@ -381,6 +385,8 @@ export {
   desktopApplicationSummaryViewResultSchema,
   devicetreeSummaryViewResultSchema,
   espNvsSummaryViewResultSchema,
+  firmwareLiteralPoolsPageViewResultSchema,
+  firmwareLiteralPoolsSummaryViewResultSchema,
   firmwareMmioSynthesisSummaryViewResultSchema,
   firmwareVectorTableSummaryViewResultSchema,
   labviewArtifactSummaryViewResultSchema,
@@ -466,6 +472,7 @@ const viewResultBase = {
     "inspect_erlang_beam",
     "inspect_devicetree",
     "inspect_esp_nvs",
+    "inspect_firmware_literal_pools",
     "inspect_firmware_mmio_synthesis",
     "inspect_firmware_vector_table",
     "inspect_labview_artifact",
@@ -850,6 +857,7 @@ export const analysisViewResultSchema = z.discriminatedUnion("kind", [
     devicetreeSummaryViewResultSchema,
     evtxArchiveSummaryViewResultSchema,
     espNvsSummaryViewResultSchema,
+    firmwareLiteralPoolsSummaryViewResultSchema,
     firmwareMmioSynthesisSummaryViewResultSchema,
     firmwareVectorTableSummaryViewResultSchema,
     labviewArtifactSummaryViewResultSchema,
@@ -953,6 +961,7 @@ export const analysisViewResultSchema = z.discriminatedUnion("kind", [
   }),
   uefiFirmwarePageViewResultSchema,
   uefiExtractionPageViewResultSchema,
+  firmwareLiteralPoolsPageViewResultSchema,
   byteEntropyPageViewResultSchema,
   webSourceLocationMatchesViewResultSchema,
   webSourceLocationTextViewResultSchema,
