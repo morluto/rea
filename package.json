@@ -151,6 +151,8 @@
     "check:ci:deep:tasks": "node scripts/run-turbo.mjs run compile metadata:check jscpd scan:todos",
     "ci:static-context": "node scripts/ci/static-task-context.mjs",
     "build:cached": "node scripts/check-dependency-install.mjs && node scripts/run-exclusive.mjs artifacts node scripts/run-turbo.mjs run artifacts:skills",
+    "build:direct": "node scripts/check-dependency-install.mjs && node scripts/run-exclusive.mjs artifacts npm run build:direct:run",
+    "build:direct:run": "npm run metadata:check && npm run compile && npm run artifacts:skills",
     "build:termux": "node scripts/run-exclusive.mjs artifacts npm run build:termux:run",
     "build:termux:run": "npm run compile:termux && npm run artifacts:skills",
     "format": "oxfmt .",
