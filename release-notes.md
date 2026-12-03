@@ -548,6 +548,7 @@
 * **protobuf:** share descriptor admission failures ([#15926](https://github.com/morluto/rea/issues/15926)) ([0fb0814](https://github.com/morluto/rea/commit/0fb08144643ce9a74b533edb259839f5de12df63))
 * **pyinstaller:** share CArchive name decoding ([#16090](https://github.com/morluto/rea/issues/16090)) ([da3c31b](https://github.com/morluto/rea/commit/da3c31b346fd8dfc219184fce72492ea6008b29a))
 * **pyinstaller:** share entry source metadata ([#15843](https://github.com/morluto/rea/issues/15843)) ([6ac2074](https://github.com/morluto/rea/commit/6ac20743d044d0f2111664c34c13cd156ac43fd1))
+* **pyinstaller:** share opaque PYZ result construction ([#16313](https://github.com/morluto/rea/issues/16313)) ([795bb16](https://github.com/morluto/rea/commit/795bb16dbc0bd93485d73653c70e591ed855a9d5))
 * **pyinstaller:** share PYZ container projection ([#15485](https://github.com/morluto/rea/issues/15485)) ([e233afb](https://github.com/morluto/rea/commit/e233afbe50762131a29efe216b63069ef5652eda))
 * **python:** share constant summary cases ([#16276](https://github.com/morluto/rea/issues/16276)) ([7c88b2e](https://github.com/morluto/rea/commit/7c88b2ea920c7e3746a18917b33210fbc253c88d))
 * **python:** share marshal remaining-byte checks ([#15799](https://github.com/morluto/rea/issues/15799)) ([16e14fa](https://github.com/morluto/rea/commit/16e14faf94e86f2567c65b9ee1467d29f212c0c6))
