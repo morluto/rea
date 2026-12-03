@@ -21,6 +21,8 @@ export const isEspPeripheralPage = (page: bigint): boolean =>
   (page >= 0x6000_0000n && page <= 0x600f_f000n);
 
 const isRiscvVendorMmioPage = (page: bigint): boolean =>
+  (page >= 0x0201_0000n && page < 0x0300_0000n) ||
+  (page >= 0x1000_0000n && page < 0x1800_0000n) ||
   (page >= 0x4000_0000n && page < 0x4008_0000n) ||
   (page >= 0x5000_0000n && page < 0x5008_0000n);
 
@@ -38,6 +40,18 @@ const classifyRiscvMmioPage = (
   return isRiscvVendorMmioPage(page) ? "vendor_mmio_peripheral" : null;
 };
 
+const classifyNonArmUnknownPage = (
+  page: bigint,
+): FootprintMmioAperture["region_role"] | null => {
+  if (isEspPeripheralPage(page)) return "esp_dport_or_periph";
+  if (page >= 0x0200_0000n && page <= 0x0200_f000n) return "riscv_clint";
+  if (page >= 0x0c00_0000n && page <= 0x0fff_f000n) return "riscv_plic";
+  return (page >= 0x0201_0000n && page < 0x0300_0000n) ||
+    (page >= 0x1000_2000n && page < 0x1800_0000n)
+    ? "vendor_mmio_peripheral"
+    : null;
+};
+
 const classifyCortexMOrUnknownMmioPage = (
   page: bigint,
   includeNonArm: boolean,
@@ -46,9 +60,8 @@ const classifyCortexMOrUnknownMmioPage = (
   if (page === 0xd000_0000n) return "rp2040_sio";
   if (page === 0x1000_0000n || page === 0x1000_1000n) return "ficr_uicr_config";
   if (includeNonArm) {
-    if (isEspPeripheralPage(page)) return "esp_dport_or_periph";
-    if (page >= 0x0200_0000n && page <= 0x0200_f000n) return "riscv_clint";
-    if (page >= 0x0c00_0000n && page <= 0x0fff_f000n) return "riscv_plic";
+    const nonArm = classifyNonArmUnknownPage(page);
+    if (nonArm !== null) return nonArm;
   }
   return page >= 0x4000_0000n && page <= 0x5fff_f000n
     ? "vendor_mmio_peripheral"
