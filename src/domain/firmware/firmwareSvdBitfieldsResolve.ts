@@ -345,15 +345,22 @@ const stepPeriphTask = (
   return null;
 };
 
-export function resolvePeripheralMap(
+function* resolvePeripheralMapSteps(
   ctx: ResolveContext,
   startP: RawPeriph,
-): Result<
-  ReadonlyMap<string, ResolvedRegisterEntry>,
-  ParseFailureError<"limit">
+): Generator<
+  "step",
+  Result<
+    ReadonlyMap<string, ResolvedRegisterEntry>,
+    ParseFailureError<"limit">
+  >,
+  void
 > {
   const stack: ResolveTask[] = [{ kind: "periph", p: startP, stage: "enter" }];
+  let steps = 0;
   while (stack.length > 0) {
+    steps += 1;
+    if ((steps & 0x3ff) === 0) yield "step";
     const task = stack.pop()!;
     const lim =
       task.kind === "periph"
@@ -418,11 +425,15 @@ const insertRegisterIntoAddressMap = (
   return null;
 };
 
-export const buildResolvedSvdCatalog = (
+export function* buildResolvedSvdCatalogSteps(
   rawList: readonly RawPeriph[],
   rawByName: ReadonlyMap<string, RawPeriph>,
   budget: SvdCharBudget,
-): Result<ParsedSvdBitfieldCatalog, ParseFailureError<"limit">> => {
+): Generator<
+  "step",
+  Result<ParsedSvdBitfieldCatalog, ParseFailureError<"limit">>,
+  void
+> {
   const ctx: ResolveContext = {
     rawByName,
     periphMemo: new Map(),
@@ -435,11 +446,14 @@ export const buildResolvedSvdCatalog = (
   const rawByAddress = new Map<bigint, RawAddrEntry>();
   // not-an-allowance: count of parsed SVD register descriptors
   let totalRegistersParsed = 0;
+  let steps = 0;
   for (const p of rawList) {
-    const merged = resolvePeripheralMap(ctx, p);
+    const merged = yield* resolvePeripheralMapSteps(ctx, p);
     if (!merged.ok) return merged;
     for (const r of merged.value.values()) {
       totalRegistersParsed += 1;
+      steps += 1;
+      if ((steps & 0x3ff) === 0) yield "step";
       const lim = insertRegisterIntoAddressMap(rawByAddress, p, r, budget);
       if (lim !== null) return err(lim);
     }
@@ -470,6 +484,8 @@ export const buildResolvedSvdCatalog = (
   return ok({
     totalRegistersParsed,
     byAddress,
-    unresolvedDerivedFrom: [...ctx.unresolved].sort(),
+    unresolvedDerivedFrom: [...ctx.unresolved].sort((a, b) =>
+      a < b ? -1 : a > b ? 1 : 0,
+    ),
   });
-};
+}

@@ -14,8 +14,18 @@
 rea inspect-firmware-register-bitfields ./firmware.bin \
   --architecture arm-thumb \
   --base-address 0x08000000 \
+  --svd-xml "$(cat ./STM32F103.svd)"
+```
+
+To request summary delivery on the CLI and retain the full Evidence bundle on disk:
+
+```bash
+rea inspect-firmware-register-bitfields ./firmware.bin \
+  --architecture arm-thumb \
+  --base-address 0x08000000 \
   --svd-xml "$(cat ./STM32F103.svd)" \
-  --detail summary
+  --detail summary \
+  --evidence_output ./bitfields-bundle.json
 ```
 
 ## Paging Retained Views

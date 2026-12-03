@@ -4,6 +4,7 @@ import {
   FIRMWARE_REGISTER_BITFIELDS_FORMAT,
   formatBitfieldHex,
   type BitfieldAnomaly,
+  type BitfieldArchitecture,
   type DecodedFieldEffect,
   type RegisterBitfieldOperation,
 } from "./firmwareRegisterBitfields.js";
@@ -19,40 +20,124 @@ import type {
 } from "./firmwareSvdBitfields.js";
 import { maskRange64 } from "./firmwareSvdValueParsers.js";
 
+const sortStringsByCodePoint = (values: Iterable<string>): string[] =>
+  [...values].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+
+const bindingCandidates = (binding: SvdAddressBinding): readonly string[] =>
+  binding.ambiguous
+    ? binding.candidates
+    : [`${binding.spec.peripheralName}.${binding.spec.registerName}`];
+
 export const lookupSvdAddressBinding = (
   catalog: ParsedSvdBitfieldCatalog,
   targetAddress: bigint,
   accessBytes: number,
 ): SvdAddressBinding | undefined => {
-  for (let back = 0; back < 8; back += 1) {
-    if (targetAddress < BigInt(back)) break;
-    const cand = targetAddress - BigInt(back);
+  const accessEnd = targetAddress + BigInt(accessBytes);
+  const minCand = targetAddress >= 7n ? targetAddress - 7n : 0n;
+  const maxCand = accessEnd - 1n;
+  const hits: {
+    readonly cand: bigint;
+    readonly entry: NonNullable<
+      ReturnType<ParsedSvdBitfieldCatalog["byAddress"]["get"]>
+    >;
+  }[] = [];
+  for (let cand = minCand; cand <= maxCand; cand += 1n) {
     const entry = catalog.byAddress.get(cand);
     if (entry === undefined) continue;
     const regBytes = entry.ambiguous ? entry.byteWidth : entry.spec.byteWidth;
-    if (back + accessBytes <= regBytes) {
-      return entry.ambiguous
-        ? {
-            ambiguous: true,
-            registerAddress: cand,
-            candidates: entry.candidates,
-          }
-        : { ambiguous: false, spec: entry.spec, byteLaneOffset: back };
+    if (targetAddress < cand + BigInt(regBytes)) {
+      hits.push({ cand, entry });
     }
   }
+  if (hits.length === 0) return undefined;
+  if (hits.length > 1 || hits[0]!.entry.ambiguous) {
+    const candidateSet = new Set<string>();
+    for (const h of hits) {
+      if (h.entry.ambiguous) {
+        for (const c of h.entry.candidates) candidateSet.add(c);
+      } else {
+        candidateSet.add(
+          `${h.entry.spec.peripheralName}.${h.entry.spec.registerName}`,
+        );
+      }
+    }
+    return {
+      ambiguous: true,
+      registerAddress: targetAddress,
+      candidates: sortStringsByCodePoint(candidateSet),
+    };
+  }
+  const sole = hits[0]!;
+  if (sole.entry.ambiguous) return undefined;
+  const { spec } = sole.entry;
+  if (
+    sole.cand <= targetAddress &&
+    accessEnd <= sole.cand + BigInt(spec.byteWidth)
+  ) {
+    return {
+      ambiguous: false,
+      spec,
+      byteLaneOffset: Number(targetAddress - sole.cand),
+    };
+  }
   return undefined;
+};
+
+const mipsPhysicalAddress = (
+  architecture: BitfieldArchitecture,
+  virtualAddr: bigint,
+): bigint | null =>
+  architecture === "mips32le" &&
+  virtualAddr >= 0x8000_0000n &&
+  virtualAddr <= 0xbfff_ffffn
+    ? virtualAddr & 0x1fff_ffffn
+    : null;
+
+export const resolveArchitectureSvdBinding = (
+  catalog: ParsedSvdBitfieldCatalog,
+  architecture: BitfieldArchitecture,
+  targetAddress: bigint,
+  accessBytes: number,
+): SvdAddressBinding | undefined => {
+  const direct = lookupSvdAddressBinding(catalog, targetAddress, accessBytes);
+  const physAddr = mipsPhysicalAddress(architecture, targetAddress);
+  if (physAddr === null || physAddr === targetAddress) return direct;
+  const phys = lookupSvdAddressBinding(catalog, physAddr, accessBytes);
+  if (direct === undefined) return phys;
+  if (phys === undefined) return direct;
+  if (
+    !direct.ambiguous &&
+    !phys.ambiguous &&
+    direct.spec.peripheralName === phys.spec.peripheralName &&
+    direct.spec.registerName === phys.spec.registerName &&
+    direct.byteLaneOffset === phys.byteLaneOffset
+  ) {
+    return direct;
+  }
+  const merged = new Set([
+    ...bindingCandidates(direct),
+    ...bindingCandidates(phys),
+  ]);
+  return {
+    ambiguous: true,
+    registerAddress: targetAddress,
+    candidates: sortStringsByCodePoint(merged),
+  };
 };
 
 export const escapedUtf8Bytes = (text: string): number =>
   Buffer.byteLength(JSON.stringify(text), "utf8");
 
 export interface EventAccumulator {
+  readonly architecture: BitfieldArchitecture;
   readonly operations: RegisterBitfieldOperation[];
   readonly anomalies: BitfieldAnomaly[];
   readonly seenAmbiguous: Set<bigint>;
   readonly touchedMap: Map<
     bigint,
     {
+      readonly displayAddress: bigint;
       readonly peripheralName: string;
       readonly registerName: string;
       count: number;
@@ -144,61 +229,6 @@ const isWhollyReadOnlyLane = (
   return seen;
 };
 
-const projectDirectWriteEffects = (
-  ctx: ProjectionContext,
-  writtenValue: bigint,
-): Result<
-  { readonly effects: DecodedFieldEffect[]; readonly touchedNames: string[] },
-  ParseFailureError<"limit">
-> => {
-  const effects: DecodedFieldEffect[] = [];
-  const touchedNames: string[] = [];
-  const shiftedVal = (writtenValue << ctx.shiftBits) & ctx.laneMask;
-  const stray = shiftedVal & ~ctx.spec.definedMask & ctx.laneMask;
-  if (ctx.spec.fields.length > 0 && stray !== 0n) {
-    const lim = appendAnomalyCharged(ctx.acc, {
-      code: "reserved_bits_modified",
-      severity: "warning",
-      instruction_address: ctx.insnHex,
-      target_address: ctx.targetHex,
-      detail: `Write ${formatBitfieldHex(writtenValue)} to ${ctx.spec.peripheralName}.${ctx.spec.registerName} sets undeclared/reserved bitmask ${formatBitfieldHex(stray)}.`,
-    });
-    if (lim !== null) return err(lim);
-  }
-  const allLaneRo =
-    ctx.spec.registerAccess === "read-only" ||
-    isWhollyReadOnlyLane(ctx.spec.fields, ctx.laneMask);
-  for (const f of ctx.spec.fields) {
-    const fMask = maskRange64(f.lsb, f.msb);
-    const overlap = fMask & ctx.laneMask;
-    if (overlap === 0n) continue;
-    touchedNames.push(f.name);
-    const fullFieldCovered = overlap === fMask;
-    const fieldVal = (shiftedVal & overlap) >> BigInt(f.lsb);
-    if (f.access === "read-only" && (fieldVal !== 0n || allLaneRo)) {
-      const lim = appendAnomalyCharged(ctx.acc, {
-        code: "write_to_read_only_bitfield",
-        severity: "error",
-        instruction_address: ctx.insnHex,
-        target_address: ctx.targetHex,
-        detail: `Direct write at ${ctx.insnHex} writes ${formatBitfieldHex(fieldVal)} into read-only bitfield ${ctx.spec.peripheralName}.${ctx.spec.registerName}.${f.name}.`,
-      });
-      if (lim !== null) return err(lim);
-    }
-    const effLim = appendFieldEffectCharged(ctx.acc, effects, {
-      field_name: f.name,
-      bit_range: `[${String(f.msb)}:${String(f.lsb)}]`,
-      action: "write_value",
-      numeric_value: formatBitfieldHex(fieldVal),
-      enumerated_name: fullFieldCovered
-        ? (f.enums.get(fieldVal) ?? null)
-        : null,
-    });
-    if (effLim !== null) return err(effLim);
-  }
-  return ok({ effects, touchedNames });
-};
-
 const emitRmwFieldEffects = (
   acc: EventAccumulator,
   effects: DecodedFieldEffect[],
@@ -238,6 +268,79 @@ const emitRmwFieldEffects = (
     if (lim !== null) return lim;
   }
   return null;
+};
+
+const emitSingleDirectWriteField = (
+  ctx: ProjectionContext,
+  effects: DecodedFieldEffect[],
+  f: SvdBitfieldSpec,
+  state: { readonly shiftedVal: bigint; readonly allLaneRo: boolean },
+): ParseFailureError<"limit"> | null => {
+  const fMask = maskRange64(f.lsb, f.msb);
+  const overlap = fMask & ctx.laneMask;
+  const fieldVal = (state.shiftedVal & overlap) >> BigInt(f.lsb);
+  if (f.access === "read-only" && (fieldVal !== 0n || state.allLaneRo)) {
+    const lim = appendAnomalyCharged(ctx.acc, {
+      code: "write_to_read_only_bitfield",
+      severity: "error",
+      instruction_address: ctx.insnHex,
+      target_address: ctx.targetHex,
+      detail: `Direct write at ${ctx.insnHex} writes ${formatBitfieldHex(fieldVal)} into read-only bitfield ${ctx.spec.peripheralName}.${ctx.spec.registerName}.${f.name}.`,
+    });
+    if (lim !== null) return lim;
+  }
+  if (overlap === fMask) {
+    return appendFieldEffectCharged(ctx.acc, effects, {
+      field_name: f.name,
+      bit_range: `[${String(f.msb)}:${String(f.lsb)}]`,
+      action: "write_value",
+      numeric_value: formatBitfieldHex(fieldVal),
+      enumerated_name: f.enums.get(fieldVal) ?? null,
+    });
+  }
+  const fullMask = (1n << BigInt(f.msb - f.lsb + 1)) - 1n;
+  const fClr = (~state.shiftedVal & overlap) >> BigInt(f.lsb);
+  return emitRmwFieldEffects(ctx.acc, effects, f, {
+    fSet: fieldVal,
+    fClr,
+    fullMask,
+  });
+};
+
+const projectDirectWriteEffects = (
+  ctx: ProjectionContext,
+  writtenValue: bigint,
+): Result<
+  { readonly effects: DecodedFieldEffect[]; readonly touchedNames: string[] },
+  ParseFailureError<"limit">
+> => {
+  const effects: DecodedFieldEffect[] = [];
+  const touchedNames: string[] = [];
+  const shiftedVal = (writtenValue << ctx.shiftBits) & ctx.laneMask;
+  const stray = shiftedVal & ~ctx.spec.definedMask & ctx.laneMask;
+  if (ctx.spec.fields.length > 0 && stray !== 0n) {
+    const lim = appendAnomalyCharged(ctx.acc, {
+      code: "reserved_bits_modified",
+      severity: "warning",
+      instruction_address: ctx.insnHex,
+      target_address: ctx.targetHex,
+      detail: `Write ${formatBitfieldHex(writtenValue)} to ${ctx.spec.peripheralName}.${ctx.spec.registerName} sets undeclared/reserved bitmask ${formatBitfieldHex(stray)}.`,
+    });
+    if (lim !== null) return err(lim);
+  }
+  const allLaneRo =
+    ctx.spec.registerAccess === "read-only" ||
+    isWhollyReadOnlyLane(ctx.spec.fields, ctx.laneMask);
+  for (const f of ctx.spec.fields) {
+    if ((maskRange64(f.lsb, f.msb) & ctx.laneMask) === 0n) continue;
+    touchedNames.push(f.name);
+    const effLim = emitSingleDirectWriteField(ctx, effects, f, {
+      shiftedVal,
+      allLaneRo,
+    });
+    if (effLim !== null) return err(effLim);
+  }
+  return ok({ effects, touchedNames });
 };
 
 const projectRmwEffects = (

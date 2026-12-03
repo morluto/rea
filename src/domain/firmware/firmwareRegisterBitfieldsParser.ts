@@ -17,8 +17,8 @@ import {
   appendAnomalyCharged,
   chargeRepBytes,
   escapedUtf8Bytes,
-  lookupSvdAddressBinding,
   projectFieldEffects,
+  resolveArchitectureSvdBinding,
   type EventAccumulator,
 } from "./firmwareRegisterBitfieldsProjection.js";
 import type { ParsedSvdBitfieldCatalog } from "./firmwareSvdBitfields.js";
@@ -53,8 +53,9 @@ const attributeSvdEvent = (
   if (acc.svdCatalog === null) {
     return ok({ peripheralName: null, registerName: null, decodedFields: [] });
   }
-  const binding = lookupSvdAddressBinding(
+  const binding = resolveArchitectureSvdBinding(
     acc.svdCatalog,
+    acc.architecture,
     ev.targetAddress,
     ev.accessBytes,
   );
@@ -93,7 +94,13 @@ const attributeSvdEvent = (
       escapedUtf8Bytes(peripheralName) + escapedUtf8Bytes(registerName) + 96,
     );
     if (sliceLim !== null) return err(sliceLim);
-    touched = { peripheralName, registerName, count: 0, fields: new Set() };
+    touched = {
+      displayAddress: ev.targetAddress - BigInt(binding.byteLaneOffset),
+      peripheralName,
+      registerName,
+      count: 0,
+      fields: new Set(),
+    };
     acc.touchedMap.set(binding.spec.address, touched);
   }
   touched.count += 1;
@@ -161,9 +168,9 @@ const buildTouchedSlices = (
   touchedMap: EventAccumulator["touchedMap"],
 ): TouchedSvdRegisterSlice[] => {
   const slices: TouchedSvdRegisterSlice[] = [];
-  for (const [addr, info] of touchedMap) {
+  for (const info of touchedMap.values()) {
     slices.push({
-      target_address: formatBitfieldHex(addr),
+      target_address: formatBitfieldHex(info.displayAddress),
       peripheral_name: info.peripheralName,
       register_name: info.registerName,
       access_count: info.count,
@@ -308,11 +315,17 @@ export function* inspectFirmwareRegisterBitfieldsSteps(
     baseAddress: options.baseAddress,
     hasExplicitSvdAddress: (addr) =>
       options.svdCatalog !== null &&
-      lookupSvdAddressBinding(options.svdCatalog, addr, 1) !== undefined,
+      resolveArchitectureSvdBinding(
+        options.svdCatalog,
+        options.architecture,
+        addr,
+        1,
+      ) !== undefined,
   });
   yield "step";
 
   const acc: EventAccumulator = {
+    architecture: options.architecture,
     operations: [],
     anomalies: [],
     seenAmbiguous: new Set(),

@@ -292,3 +292,133 @@ describe("inspectFirmwareRegisterBitfields predication and deep iterative SVD", 
     }
   });
 });
+
+describe("inspectFirmwareRegisterBitfields SVD cluster budget, MIPS physical SVD, partial writes, and overlapping spans", () => {
+  it("refuses 80000 x 500 empty singleton SVD clusters before 40M visits and resolves MIPS KSEG1 physical SVD bindings", () => {
+    const emptyChildren = Array.from(
+      { length: 500 },
+      (_, i) =>
+        `<cluster><name>E${String(i)}</name><addressOffset>0x0</addressOffset></cluster>`,
+    ).join("");
+    const bombXml = `<device><name>B</name><peripherals><peripheral><name>P</name><baseAddress>0x40000000</baseAddress><registers><cluster><name>OUTER%s</name><dim>80000</dim><dimIncrement>0x4</dimIncrement><addressOffset>0x0</addressOffset>${emptyChildren}</cluster></registers></peripheral></peripherals></device>`;
+    const bombRes = parseSvdBitfieldCatalog({ svdXml: bombXml });
+    expect(bombRes.ok).toBe(false);
+    if (!bombRes.ok && bombRes.error.kind === "limit") {
+      expect(bombRes.error.failure.limit.name).toBe("max_svd_expanded_chars");
+    }
+
+    // MIPS32LE KSEG1 access at 0xbf806000 binds physical SVD peripheral at 0x1f806000 while keeping virtual target_address
+    const mipsPhysSvd = parseSvdBitfieldCatalog({
+      svdXml: `<device><name>PIC32</name><peripherals><peripheral><name>PORTB</name><baseAddress>0x1f806000</baseAddress><registers><register><name>LATB</name><addressOffset>0x0</addressOffset><access>read-only</access><fields><field><name>LATB15</name><bitOffset>15</bitOffset><bitWidth>1</bitWidth></field></fields></register></registers></peripheral></peripherals></device>`,
+    });
+    expect(mipsPhysSvd.ok).toBe(true);
+    if (!mipsPhysSvd.ok) return;
+
+    const mipsImg = packU32Le([
+      0x3c08_bf80, // lui $t0, 0xbf80
+      0x3508_6000, // ori $t0, $t0, 0x6000 -> 0xbf806000
+      0x8d09_0000, // lw $t1, 0($t0)
+      0x3529_8000, // ori $t1, $t1, 0x8000
+      0xad09_0000, // sw $t1, 0($t0)
+    ]);
+    const mipsRes = inspectFirmwareRegisterBitfields({
+      artifactPath: "/fw/pic32.bin",
+      artifactSha256: "9".repeat(64),
+      artifactSizeBytes: mipsImg.length,
+      architecture: "mips32le",
+      baseAddress: 0x9fc0_0000n,
+      scanOffset: 0,
+      scanBytes: mipsImg,
+      literalBytes: Buffer.alloc(0),
+      maxScanBytes: 65_536,
+      svdCatalog: mipsPhysSvd.value,
+      maxOperations: 32,
+      maxRepresentationBytes: 262_144,
+    });
+    expect(mipsRes.ok).toBe(true);
+    if (!mipsRes.ok) return;
+    expect(mipsRes.value.operations[0]).toMatchObject({
+      target_address: "0xbf806000",
+      peripheral_name: "PORTB",
+      register_name: "LATB",
+    });
+    expect(mipsRes.value.touched_svd_registers[0]).toMatchObject({
+      target_address: "0xbf806000",
+      peripheral_name: "PORTB",
+      register_name: "LATB",
+      touched_field_names: ["LATB15"],
+    });
+    expect(mipsRes.value.anomalies.map((a) => a.code)).toContain(
+      "write_to_read_only_bitfield",
+    );
+  });
+
+  it("reports affected set/clear masks on partial sub-field writes and flags overlapping register spans as ambiguous", () => {
+    const overlapSvd = parseSvdBitfieldCatalog({
+      svdXml: `<device><name>OV</name><peripherals><peripheral><name>DMA</name><baseAddress>0x40000000</baseAddress><registers><register><name>DATA32</name><addressOffset>0x0</addressOffset><size>32</size><fields><field><name>WORD</name><bitOffset>0</bitOffset><bitWidth>32</bitWidth></field></fields></register><register><name>OVER32</name><addressOffset>0x10</addressOffset><size>32</size><fields><field><name>W</name><bitOffset>0</bitOffset><bitWidth>32</bitWidth></field></fields></register><register><name>ALIAS8</name><addressOffset>0x11</addressOffset><size>8</size><fields><field><name>B1</name><bitOffset>0</bitOffset><bitWidth>8</bitWidth></field></fields></register></registers></peripheral></peripherals></device>`,
+    });
+    expect(overlapSvd.ok).toBe(true);
+    if (!overlapSvd.ok) return;
+
+    // RISC-V:
+    // 1) SB 0x12 to 0x40000001 (byte lane 1 of DATA32.WORD [31:0]) -> set_bits 0x1200 + clear_bits 0xed00 (NOT write_value!)
+    // 2) SB 0x34 to 0x40000011 (covered by BOTH OVER32 @ 0x40000010 and ALIAS8 @ 0x40000011) -> ambiguous_svd_register_address!
+    const rv = packU32Le([
+      0x4000_0537, // lui a0(x10), 0x40000
+      0x0120_0593, // addi a1(x11), x0, 0x12
+      0x00b5_00a3, // sb a1, 1(a0) -> 0x40000001
+      0x0340_0613, // addi a2(x12), x0, 0x34
+      0x00c5_08a3, // sb a2, 0x11(a0) -> 0x40000011
+    ]);
+    const res = inspectFirmwareRegisterBitfields({
+      artifactPath: "/fw/partial_overlap.bin",
+      artifactSha256: "a".repeat(64),
+      artifactSizeBytes: rv.length,
+      architecture: "riscv32",
+      baseAddress: 0x8000_0000n,
+      scanOffset: 0,
+      scanBytes: rv,
+      literalBytes: Buffer.alloc(0),
+      maxScanBytes: 65_536,
+      svdCatalog: overlapSvd.value,
+      maxOperations: 32,
+      maxRepresentationBytes: 262_144,
+    });
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+
+    expect(res.value.operations[0]).toMatchObject({
+      target_address: "0x40000001",
+      register_name: "DATA32",
+      written_value: "0x12",
+      decoded_fields: [
+        {
+          field_name: "WORD",
+          bit_range: "[31:0]",
+          action: "set_bits",
+          numeric_value: "0x1200",
+          enumerated_name: null,
+        },
+        {
+          field_name: "WORD",
+          bit_range: "[31:0]",
+          action: "clear_bits",
+          numeric_value: "0xed00",
+          enumerated_name: null,
+        },
+      ],
+    });
+    expect(res.value.operations[1]).toMatchObject({
+      target_address: "0x40000011",
+      peripheral_name: null,
+      register_name: null,
+      decoded_fields: [],
+    });
+    expect(res.value.anomalies).toContainEqual(
+      expect.objectContaining({
+        code: "ambiguous_svd_register_address",
+        target_address: "0x40000011",
+      }),
+    );
+  });
+});

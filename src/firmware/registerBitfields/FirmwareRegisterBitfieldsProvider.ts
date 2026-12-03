@@ -10,7 +10,7 @@ import {
 } from "../../domain/firmware/firmwareRegisterBitfields.js";
 import { inspectFirmwareRegisterBitfieldsSteps } from "../../domain/firmware/firmwareRegisterBitfieldsParser.js";
 import {
-  parseSvdBitfieldCatalog,
+  parseSvdBitfieldCatalogSteps,
   type ParsedSvdBitfieldCatalog,
 } from "../../domain/firmware/firmwareSvdBitfields.js";
 import { FIRMWARE_REGISTER_BITFIELDS_PROVIDER } from "../../domain/investigationProviders.js";
@@ -87,14 +87,38 @@ const svdInputError = (
       "Pass a well-formed CMSIS-SVD XML document rooted at <device>, or omit svd_xml.",
   });
 
-const validatePreHandleInputs = (
-  input: InspectFirmwareRegisterBitfieldsInput,
-): {
+interface PreparedBitfieldsInputs {
   readonly baseAddress: bigint;
   readonly align: number;
   readonly maxAddrSpace: bigint;
   readonly svdCatalog: ParsedSvdBitfieldCatalog | null;
-} => {
+}
+
+const loadSvdCatalogCooperative = async (
+  input: InspectFirmwareRegisterBitfieldsInput,
+  signal: AbortSignal | undefined,
+): Promise<ParsedSvdBitfieldCatalog | null> => {
+  if (input.svd_xml === undefined) return null;
+  const steps = parseSvdBitfieldCatalogSteps({
+    svdXml: input.svd_xml,
+    maxXmlNodes: input.max_svd_xml_nodes,
+    maxExpandedChars: input.max_svd_expanded_chars,
+  });
+  while (true) {
+    const next = steps.next();
+    if (next.done) {
+      if (next.value.ok) return next.value.value;
+      if (next.value.error.kind === "limit") throw next.value.error;
+      throw svdInputError(next.value.error);
+    }
+    await yieldArtifactRead(signal);
+  }
+};
+
+const prepareBitfieldsInputs = async (
+  input: InspectFirmwareRegisterBitfieldsInput,
+  signal: AbortSignal | undefined,
+): Promise<PreparedBitfieldsInputs> => {
   const align = minInstructionAlignment(input.architecture);
   if (input.scan_offset % align !== 0) {
     throw bitfieldInputError({
@@ -122,26 +146,14 @@ const validatePreHandleInputs = (
       remediationAction: `Reduce base_address or scan_offset so the starting instruction address fits the ${input.architecture} address space.`,
     });
   }
-  let svdCatalog: ParsedSvdBitfieldCatalog | null = null;
-  if (input.svd_xml !== undefined) {
-    const parsed = parseSvdBitfieldCatalog({
-      svdXml: input.svd_xml,
-      maxXmlNodes: input.max_svd_xml_nodes,
-      maxExpandedChars: input.max_svd_expanded_chars,
-    });
-    if (!parsed.ok) {
-      if (parsed.error.kind === "limit") throw parsed.error;
-      throw svdInputError(parsed.error);
-    }
-    svdCatalog = parsed.value;
-  }
+  const svdCatalog = await loadSvdCatalogCooperative(input, signal);
   return { baseAddress, align, maxAddrSpace, svdCatalog };
 };
 
 const readAndDecodeBitfieldsHandle = async (
   handle: StableArtifactHandle,
   input: InspectFirmwareRegisterBitfieldsInput,
-  pre: ReturnType<typeof validatePreHandleInputs>,
+  pre: PreparedBitfieldsInputs,
   signal: AbortSignal | undefined,
 ): Promise<FirmwareRegisterBitfieldsReport> => {
   assertArtifactReadActive(signal);
@@ -250,7 +262,7 @@ export class FirmwareRegisterBitfieldsProvider implements FirmwareRegisterBitfie
     try {
       return await this.#resources.run(async () => {
         assertArtifactReadActive(options?.signal);
-        const pre = validatePreHandleInputs(input);
+        const pre = await prepareBitfieldsInputs(input, options?.signal);
         const report =
           await withStableArtifactHandle<FirmwareRegisterBitfieldsReport>(
             input.path,
