@@ -257,6 +257,7 @@ export const projectWebBundleView = (
     rows: readonly T[],
     matches: ((row: T, source_index: number) => boolean) | undefined,
     project: (row: T, source_index: number) => Item,
+    candidateIndices: ReadonlySet<number> | undefined,
   ) => {
     const baseEnvelope = {
       ...shared,
@@ -272,7 +273,7 @@ export const projectWebBundleView = (
     const selectedRows = selectByteBoundedViewRows(
       rows,
       view,
-      { matches, project },
+      { matches, project, candidateIndices },
       {
         parentEvidenceId: parent.evidenceId,
         envelope: baseEnvelope as unknown as JsonValue,
@@ -300,15 +301,14 @@ export const projectWebBundleView = (
     const scriptKeys = filterSet(view.script_keys);
     const mechanisms = filterSet(view.mechanisms);
 
-    const filters = [indices, values, scriptKeys, mechanisms];
+    const filters = [values, scriptKeys, mechanisms];
     return deliverRows(
-      filters.some((filter) => filter?.size === 0)
+      indices?.size === 0 || filters.some((filter) => filter?.size === 0)
         ? []
         : report.observations.endpoints,
       filters.every((filter) => filter === undefined)
         ? undefined
-        : (row, index) =>
-            (indices === undefined || indices.has(index)) &&
+        : (row) =>
             (values === undefined || values.has(row.value)) &&
             (scriptKeys === undefined ||
               (row.script_keys !== undefined
@@ -319,6 +319,7 @@ export const projectWebBundleView = (
         source_index,
         ...pickSourceOrderedFields(row, fields),
       }),
+      indices,
     );
   }
 
@@ -327,13 +328,14 @@ export const projectWebBundleView = (
   const values = filterSet(view.values);
   const scriptKeys = filterSet(view.script_keys);
 
-  const filters = [indices, kinds, values, scriptKeys];
+  const filters = [kinds, values, scriptKeys];
   return deliverRows(
-    filters.some((filter) => filter?.size === 0) ? [] : report.inferences,
+    indices?.size === 0 || filters.some((filter) => filter?.size === 0)
+      ? []
+      : report.inferences,
     filters.every((filter) => filter === undefined)
       ? undefined
-      : (row, index) =>
-          (indices === undefined || indices.has(index)) &&
+      : (row) =>
           (kinds === undefined || kinds.has(row.kind)) &&
           (values === undefined || values.has(row.value)) &&
           (scriptKeys === undefined ||
@@ -342,5 +344,6 @@ export const projectWebBundleView = (
       source_index,
       ...pickSourceOrderedFields(row, fields),
     }),
+    indices,
   );
 };

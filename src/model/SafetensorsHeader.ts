@@ -80,6 +80,15 @@ class HeaderJson {
     }
     return rejectModel("Unterminated safetensors JSON string");
   }
+  #requireDigits(): void {
+    const start = this.#position;
+    while (this.#position < this.text.length) {
+      const digit = this.text.charCodeAt(this.#position);
+      if (digit < 0x30 || digit > 0x39) break;
+      this.#position++;
+    }
+    if (this.#position === start) rejectModel("Invalid safetensors JSON value");
+  }
   #number(): bigint | JsonNumber {
     const text = this.text;
     const len = text.length;
@@ -89,33 +98,12 @@ class HeaderJson {
       this.#position++;
       isNonNegativeInt = false;
     }
-    const integerStart = this.#position;
-    if (this.#position < len) {
-      const firstDigit = text.charCodeAt(this.#position);
-      if (firstDigit === 0x30) {
-        this.#position++;
-      } else if (firstDigit >= 0x31 && firstDigit <= 0x39) {
-        this.#position++;
-        while (this.#position < len) {
-          const d = text.charCodeAt(this.#position);
-          if (d >= 0x30 && d <= 0x39) this.#position++;
-          else break;
-        }
-      }
-    }
-    if (this.#position === integerStart)
-      return rejectModel("Invalid safetensors JSON value");
+    if (text.charCodeAt(this.#position) === 0x30) this.#position++;
+    else this.#requireDigits();
     if (this.#position < len && text.charCodeAt(this.#position) === 0x2e) {
       isNonNegativeInt = false;
       this.#position++;
-      const fractionStart = this.#position;
-      while (this.#position < len) {
-        const d = text.charCodeAt(this.#position);
-        if (d >= 0x30 && d <= 0x39) this.#position++;
-        else break;
-      }
-      if (this.#position === fractionStart)
-        return rejectModel("Invalid safetensors JSON value");
+      this.#requireDigits();
     }
     if (this.#position < len) {
       const exp = text.charCodeAt(this.#position);
@@ -126,14 +114,7 @@ class HeaderJson {
           const sign = text.charCodeAt(this.#position);
           if (sign === 0x2b || sign === 0x2d) this.#position++;
         }
-        const exponentStart = this.#position;
-        while (this.#position < len) {
-          const d = text.charCodeAt(this.#position);
-          if (d >= 0x30 && d <= 0x39) this.#position++;
-          else break;
-        }
-        if (this.#position === exponentStart)
-          return rejectModel("Invalid safetensors JSON value");
+        this.#requireDigits();
       }
     }
     const numeric = text.slice(start, this.#position);

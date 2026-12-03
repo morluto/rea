@@ -2192,7 +2192,10 @@ count disagreement makes coverage `unknown`. A malformed FAT table still fails.
 lipo places each slice at the first offset its declared alignment allows, so
 only that gap is padding. Bytes after the last slice, or before a slice beyond
 its padding, keep coverage `unknown`, and a limitation states how many there
-are and where the first one starts.
+are and where the first one starts. If slice decoding is unsupported, the reader
+keeps the FAT table extent it already measured. If the table extent is unknown,
+the reader reports the prefix as unknown and counts gaps between or after the
+reported slices.
 
 If native DMG child traversal is unavailable after carrier identification,
 the typed failure retains a revalidated root-only inventory under

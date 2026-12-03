@@ -15,6 +15,7 @@ import { RegularFileCleanupFailure } from "../filesystem/OwnedRegularFile.js";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import { readClientPolicyBlock } from "./GeminiClientSettings.js";
 import {
+  throwCleanupFailure,
   contributingRegistrationSource,
   hasProjectRegistrationContribution,
   inlineRegistrationOrigins,
@@ -349,11 +350,7 @@ export const readClientRegistrationInspections = async (
         options.resources,
       );
       if (!managed.ok) {
-        if (
-          options.resources === undefined &&
-          managed.error.cleanupFailure !== undefined
-        )
-          throw managed.error.cleanupFailure;
+        throwCleanupFailure(managed.error, options.resources);
         recordUnavailable("invalid", {
           path: managed.error.path,
           message: managed.error.detail,
@@ -376,11 +373,7 @@ export const readClientRegistrationInspections = async (
       );
       if (!configuration.ok) {
         const { error } = configuration;
-        if (
-          options.resources === undefined &&
-          error.cleanupFailure !== undefined
-        )
-          throw error.cleanupFailure;
+        throwCleanupFailure(error, options.resources);
         recordUnavailable(
           error.kind === "unresolved" || error.kind === "unknown_project_root"
             ? "unknown"
@@ -409,11 +402,7 @@ export const readClientRegistrationInspections = async (
           options.resources,
         );
         if (!qwen.ok) {
-          if (
-            options.resources === undefined &&
-            qwen.error.cleanupFailure !== undefined
-          )
-            throw qwen.error.cleanupFailure;
+          throwCleanupFailure(qwen.error, options.resources);
           recordUnavailable("invalid", {
             path: qwen.error.path,
             message: qwen.error.detail,
@@ -480,11 +469,7 @@ export const readClientRegistrationInspections = async (
                 options.platform,
               );
       if (!policy.ok) {
-        if (
-          options.resources === undefined &&
-          policy.error.cleanupFailure !== undefined
-        )
-          throw policy.error.cleanupFailure;
+        throwCleanupFailure(policy.error, options.resources);
         recordUnavailable("invalid", {
           path: configPath,
           scope: selectedScope,
@@ -821,8 +806,7 @@ const retiredRegistrationAdvisory = async (
   for (const path of paths) {
     const source = await readConfigurationFile(path, client.format, resources);
     if (!source.ok) {
-      if (resources === undefined && source.error.cleanupFailure !== undefined)
-        throw source.error.cleanupFailure;
+      throwCleanupFailure(source.error, resources);
       messages.push(
         `${source.error.detail} Review that former setup file for an older REA launcher.`,
       );
