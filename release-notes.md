@@ -7,6 +7,7 @@
 
 ### ⚠ BREAKING CHANGES
 
+* **firmware:** inspect_firmware_literal_pools and inspect_firmware_mmio_synthesis (CLI inspect-firmware-literal-pools and inspect-firmware-mmio-synthesis) and the retained view kinds firmware-literal-pools and firmware-mmio-synthesis are replaced by inspect_firmware_mmio (inspect-firmware-mmio) and view kind firmware-mmio. isa becomes architecture, max_svd_nodes becomes max_svd_xml_nodes, and max_references and max_syntheses are removed. Neither old tool has been released.
 * **resources:** On Windows, extract_artifact and other output-tree writers now refuse a path with a segment ending in a dot or space, where they used to write it. To extract the rest of such an archive on Windows, select occurrence_ids that leave those members out, or extract on a non-Windows host. Web script export on Windows writes such URL paths under its isolated layout instead.
 * **pe:** inspect_pe_imports and inspect_pe_resources output is now complete Evidence or, when detail is omitted and the Evidence exceeds the agent result budget, the inspect_analysis_view summary with delivery facts. Callers that need the complete record inline pass detail "complete" (CLI --detail complete); otherwise follow delivery.next.
 * **native:** read_bytes refuses length above 1048576 with invalid_request on length. Read longer ranges as consecutive calls that start at the previous address plus returned_bytes.
@@ -44,6 +45,7 @@
 * **firmware:** disassemble ARM and Xtensa PC-relative literal-pool MMIO loads ([#14447](https://github.com/morluto/rea/issues/14447)) ([04d473c](https://github.com/morluto/rea/commit/04d473ca0b4250b68ff4799836206779a5948cff))
 * **firmware:** disassemble RISC-V, MIPS32, PowerPC, and ARM64 split-immediate MMIO accesses ([#15413](https://github.com/morluto/rea/issues/15413)) ([0af842a](https://github.com/morluto/rea/commit/0af842ad26181ba834d0bb43d6bac9ac70461623))
 * **firmware:** propose CPU, endianness, and load-base candidates for firmware blobs ([#14419](https://github.com/morluto/rea/issues/14419)) ([c50b1ba](https://github.com/morluto/rea/commit/c50b1bae9d47b34954bdaa0ec22dba25ac471f4d))
+* **firmware:** replace the literal-pool and split-immediate MMIO tools with inspect_firmware_mmio ([766c45d](https://github.com/morluto/rea/commit/766c45de1d6afe273bbe40c3d761326a89036b3a))
 * **iso9660:** stream files across separated extents ([#15190](https://github.com/morluto/rea/issues/15190)) ([358e4e5](https://github.com/morluto/rea/commit/358e4e52ad25a8c61860fb7d6a2809e8d97cbb6d))
 * **mcp:** advertise each tool's family in tools/list _meta ([#7154](https://github.com/morluto/rea/issues/7154)) ([d840860](https://github.com/morluto/rea/commit/d840860bd79472e167fb74c7a0219c8823a2ebf3))
 * **setup:** register Mistral Vibe CLI client ([#15278](https://github.com/morluto/rea/issues/15278)) ([07de725](https://github.com/morluto/rea/commit/07de725f17f2d6a1cf76a9c348cdc9a45bb41f0f))
@@ -69,6 +71,7 @@
 * **analysis-view:** keep PTX text pages on Unicode boundaries ([#15222](https://github.com/morluto/rea/issues/15222)) ([913406f](https://github.com/morluto/rea/commit/913406fcf8396c33c793a2cc5b44a3db043f10a3))
 * **analysis-view:** preserve indexed batch paging ([#15852](https://github.com/morluto/rea/issues/15852)) ([2b6599c](https://github.com/morluto/rea/commit/2b6599c0e7027c381ff26b3c2e7a4779a585df65))
 * **analysis-view:** preserve indexed web bundle paging ([#15855](https://github.com/morluto/rea/issues/15855)) ([9ad8631](https://github.com/morluto/rea/commit/9ad8631efd99a64a596a165b9cf5f5336a3bb4ec))
+* **analysis-view:** refuse firmware-mmio filters a collection cannot apply ([bdf9c34](https://github.com/morluto/rea/commit/bdf9c347e9ccb4caef80d1f33e5584314e632699))
 * **analysis-view:** return continuation for GPU pages at the byte limit ([#15206](https://github.com/morluto/rea/issues/15206)) ([81657cc](https://github.com/morluto/rea/commit/81657ccedea257a7138c11908a4681dc5986eca3))
 * **analysis-view:** return continuation for oversized batch decompile pages ([#15557](https://github.com/morluto/rea/issues/15557)) ([c06ed13](https://github.com/morluto/rea/commit/c06ed13ddf661c74d68fcca487126d07af304113))
 * **android-ota:** report bytes beyond the declared payload ([#15113](https://github.com/morluto/rea/issues/15113)) ([18dfe17](https://github.com/morluto/rea/commit/18dfe174253e20dff692f6cc89c2f97d4c31417d))
@@ -140,6 +143,9 @@
 * **errors:** vsix and pyc limit refusals state recovery from the measured requirement ([#15407](https://github.com/morluto/rea/issues/15407)) ([b211f21](https://github.com/morluto/rea/commit/b211f216d8dac0d8a9f78908c8a1f774faa935f0))
 * **evidence:** route web script export and WASM comparison through shared Evidence inputs ([#15385](https://github.com/morluto/rea/issues/15385)) ([fbfcad3](https://github.com/morluto/rea/commit/fbfcad3152af4eab7ad57dbc296316047a539d05))
 * **evtx:** treat zero-filled slots after the declared chunks as unused ([#15621](https://github.com/morluto/rea/issues/15621)) ([5b5d66d](https://github.com/morluto/rea/commit/5b5d66dcfc552fda17c02987424bad594b1c44e6)), refs [#15611](https://github.com/morluto/rea/issues/15611)
+* **firmware:** bound competing peripheral names in ambiguous CMSIS-SVD anomalies ([9b8eb0b](https://github.com/morluto/rea/commit/9b8eb0b07e4421ac225806335fe5c189e44400e7))
+* **firmware:** group a page's MMIO accesses by region kind ([24f37be](https://github.com/morluto/rea/commit/24f37becf57dee71a46ea885e9398de591ab32d5))
+* **firmware:** keep literal-pool constants that competing SVD peripherals cover ([505fc0c](https://github.com/morluto/rea/commit/505fc0cdb79b89bc0fb179d399b49ee5e5adbac8))
 * **firmware:** name a phandle two nodes declare instead of resolving it silently ([#14119](https://github.com/morluto/rea/issues/14119)) ([bbc3699](https://github.com/morluto/rea/commit/bbc369979b3126e8ee311460fe1a92879055b0cf))
 * **firmware:** recheck decoded member source on completion ([#15211](https://github.com/morluto/rea/issues/15211)) ([78c6d4c](https://github.com/morluto/rea/commit/78c6d4c5a862c8cad8fd74cb74d5bf10bb522731))
 * **frida:** recover detached sessions and report why Frida detached them ([#15357](https://github.com/morluto/rea/issues/15357)) ([4d84c69](https://github.com/morluto/rea/commit/4d84c6919f25880e5032c378b7060610597d7d76))
@@ -246,6 +252,7 @@
 * **evidence:** resume oversized JSON paging across requests ([#15752](https://github.com/morluto/rea/issues/15752)) ([afd746f](https://github.com/morluto/rea/commit/afd746fba4e148b98cabc54c8e20728ad25a35fa))
 * **evidence:** retain snapshots across duplicate imports ([#15186](https://github.com/morluto/rea/issues/15186)) ([ea9dad0](https://github.com/morluto/rea/commit/ea9dad0039df6a50f09eb53251e10f7392e60313))
 * **evidence:** use ledger lookups for exact record selection ([#15221](https://github.com/morluto/rea/issues/15221)) ([d99b510](https://github.com/morluto/rea/commit/d99b51051c09f1e13dd430151ec78bac9b036555))
+* **firmware:** measure each literal-pool peripheral name once ([3d41ed7](https://github.com/morluto/rea/commit/3d41ed79acb270fd673fa69d5adefbceadcd9f4f))
 * **go:** size quoted build-info decoding to the field ([#15445](https://github.com/morluto/rea/issues/15445)) ([ebffd53](https://github.com/morluto/rea/commit/ebffd53a8970c810f376ebad19d6f7f5a0eee383))
 * **mcp:** complete retained Evidence without rebuilding bundles ([#15210](https://github.com/morluto/rea/issues/15210)) ([891a999](https://github.com/morluto/rea/commit/891a999a127e47c93a53de817a4953f799364a6c))
 * **mcp:** measure and serialize retained Evidence in one pass ([#15749](https://github.com/morluto/rea/issues/15749)) ([bde7ff5](https://github.com/morluto/rea/commit/bde7ff59e55c1f5c18f522e633a8a2f4b0fe5b35))
@@ -261,6 +268,7 @@
 ### Code Refactoring
 
 * **analysis-view:** derive firmware summary from report schema ([#16346](https://github.com/morluto/rea/issues/16346)) ([744ed63](https://github.com/morluto/rea/commit/744ed63c1b30439e695905ed861b05bcffd4091d))
+* **analysis-view:** pick the firmware-mmio page context from the report schema ([78fed40](https://github.com/morluto/rea/commit/78fed40e50749be0f18a18f8178d5fb41dd4f45d))
 * **analysis-view:** project native observation rows directly ([#16351](https://github.com/morluto/rea/issues/16351)) ([f9e3634](https://github.com/morluto/rea/commit/f9e363435f2749c7158d9ffc79d8ffa7c5693639))
 * **analysis-view:** reuse Devicetree page selection ([#16096](https://github.com/morluto/rea/issues/16096)) ([9880145](https://github.com/morluto/rea/commit/9880145c572f156879fe0599d6be63f850ff041c))
 * **analysis-view:** reuse retained load-image collections ([#16197](https://github.com/morluto/rea/issues/16197)) ([b2ff7b0](https://github.com/morluto/rea/commit/b2ff7b01105f920eca21e2fa4af6894807177ff0))
@@ -480,6 +488,7 @@
 * **javascript:** share unresolved module target projection ([#15979](https://github.com/morluto/rea/issues/15979)) ([e0a1522](https://github.com/morluto/rea/commit/e0a152291174991fc34da9e32a310f213415877b))
 * **javascript:** share workflow graph input validation ([#15864](https://github.com/morluto/rea/issues/15864)) ([9ec3ca8](https://github.com/morluto/rea/commit/9ec3ca87bc524f0e2089387e2bf582ba07b9ea5c))
 * **javascript:** tally export shape changes in one pass ([#15924](https://github.com/morluto/rea/issues/15924)) ([01d98ff](https://github.com/morluto/rea/commit/01d98ffe142b11092f1ade4db8654b5a06915dfc))
+* **javascript:** use recorded version match confidence ([#16358](https://github.com/morluto/rea/issues/16358)) ([d5127d1](https://github.com/morluto/rea/commit/d5127d16cb94db04cdad811e6649e524157f68da))
 * **json:** centralize input read failure handling ([#15567](https://github.com/morluto/rea/issues/15567)) ([3b73422](https://github.com/morluto/rea/commit/3b734220048628b510d9b8617c015f82527d9b32))
 * **json:** reuse reader failure type in public signatures ([#16294](https://github.com/morluto/rea/issues/16294)) ([37365a3](https://github.com/morluto/rea/commit/37365a363e45cf7e769a24887b4b92f9f46fc632))
 * **js:** share final with-scope property scan ([#16192](https://github.com/morluto/rea/issues/16192)) ([c9affa1](https://github.com/morluto/rea/commit/c9affa1316d7524103d7c00116caf5c4b36e3be4))
@@ -675,6 +684,8 @@
 * **cline:** explain heap exhaustion and how to raise each heap ([#15394](https://github.com/morluto/rea/issues/15394)) ([3394771](https://github.com/morluto/rea/commit/33947717457bb1e07a63cd31e899beb493c71542))
 * **contributing:** explain which Node.js Git hooks use ([#15448](https://github.com/morluto/rea/issues/15448)) ([1b0612c](https://github.com/morluto/rea/commit/1b0612c73ee22b0fdbd55df9e28c8f53e4a3c96d))
 * **contributing:** select each repository's .nvmrc for Husky hooks ([#15451](https://github.com/morluto/rea/issues/15451)) ([6d24049](https://github.com/morluto/rea/commit/6d2404983fbc2d5d9778510cecb49e20bc08d948))
+* **firmware:** document inspect_firmware_mmio ([f06019c](https://github.com/morluto/rea/commit/f06019cf097e546bace17320f6c7f3883964dccc))
+* **firmware:** list the filters each firmware-mmio collection accepts ([baafd35](https://github.com/morluto/rea/commit/baafd3535d82bb76079661fe31c25a6f31176b08))
 * **ghidra:** correct MIPS relocatable lane identifier ([#15260](https://github.com/morluto/rea/issues/15260)) ([70c6848](https://github.com/morluto/rea/commit/70c684894d165801248d72a34a46be4d0823ac45))
 * **godot:** describe normalized PCK logical paths ([#15257](https://github.com/morluto/rea/issues/15257)) ([b445a04](https://github.com/morluto/rea/commit/b445a0445f9d86ccaf942d17aebf2f95bae22a64))
 * **godot:** include PCK format 1 in supported formats ([#15270](https://github.com/morluto/rea/issues/15270)) ([3772cab](https://github.com/morluto/rea/commit/3772cab2e5cff7a30e097ff270480ecf87a1e2bd))
@@ -809,6 +820,7 @@
 * **filesystem:** name the refusal behind bare toThrow assertions ([#15522](https://github.com/morluto/rea/issues/15522)) ([bf5a3b0](https://github.com/morluto/rea/commit/bf5a3b05c988da63f6bfa6de62aaeb1da3a07efe))
 * **filesystem:** reuse artifact file selection assertions ([#15709](https://github.com/morluto/rea/issues/15709)) ([330dd59](https://github.com/morluto/rea/commit/330dd598d2c636fa91c203f79a44ba8e8ee023e0))
 * **filesystem:** share file snapshot finalization checks ([#15691](https://github.com/morluto/rea/issues/15691)) ([ecd7e69](https://github.com/morluto/rea/commit/ecd7e692cfd56eb39825bb1a26a24973d1a662a8))
+* **firmware:** check access counts with a schema-valid report ([823c2df](https://github.com/morluto/rea/commit/823c2df0688ef775adbceb0e9a704c45416c66c9))
 * fix false-pass assertions, consolidate suites, and close coverage gaps ([#15519](https://github.com/morluto/rea/issues/15519)) ([a698376](https://github.com/morluto/rea/commit/a69837647b8757b4b7db00b44fa3285265063ba3))
 * **fixtures:** share unsigned LEB128 encoding ([#15630](https://github.com/morluto/rea/issues/15630)) ([c3dbd0f](https://github.com/morluto/rea/commit/c3dbd0f1e4fab21334a955a8574beeb22799d30e))
 * **functions:** share available reference kind fixtures ([#16217](https://github.com/morluto/rea/issues/16217)) ([0435464](https://github.com/morluto/rea/commit/0435464c38a90e98e379a2996fdefe8a6227b865))
