@@ -56,8 +56,6 @@ export const MIN_TOOLCHAIN_STRING_BYTES = 4;
 export const MAX_TOOLCHAIN_STRING_BYTES = 4096;
 /** Locations retained per marker; `occurrences` still counts every match. */
 export const MAX_TOOLCHAIN_MARKER_LOCATIONS = 4;
-/** Distinct versions retained per marker; `versions_omitted` counts the rest. */
-export const MAX_TOOLCHAIN_MARKER_VERSIONS = 8;
 /** Characters of matched text retained per location. */
 export const MAX_TOOLCHAIN_MARKER_TEXT = 160;
 
@@ -580,10 +578,8 @@ const markerSchema = z.strictObject({
   description: z.string().min(1),
   occurrences: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER),
   locations: z.array(locationSchema).min(1).max(MAX_TOOLCHAIN_MARKER_LOCATIONS),
-  /** Distinct versions this marker states, in scan order. */
-  versions: z.array(z.string().min(1)).max(MAX_TOOLCHAIN_MARKER_VERSIONS),
-  /** Further distinct versions this marker stated that are not listed. */
-  versions_omitted: z.number().int().min(0),
+  /** Every distinct version this marker states, in scan order. */
+  versions: z.array(z.string().min(1)),
 });
 
 const candidateSchema = z.strictObject({
@@ -592,9 +588,8 @@ const candidateSchema = z.strictObject({
   weak_markers: z.number().int().min(0),
   /** At least two distinct markers, one of them strong. */
   supported: z.boolean(),
-  /** The language's version marker's listed versions; each language has at most one version marker. */
-  versions: z.array(z.string().min(1)).max(MAX_TOOLCHAIN_MARKER_VERSIONS),
-  versions_omitted: z.number().int().min(0),
+  /** Every distinct version its version marker states; each language has at most one version marker. */
+  versions: z.array(z.string().min(1)),
 });
 
 export const TOOLCHAIN_UNKNOWN_REASONS = [
@@ -747,7 +742,7 @@ const distinct = (values: readonly string[]): string[] => [...new Set(values)];
 export const classifyToolchainMarkers = (
   markers: readonly Pick<
     NativeToolchainMarker,
-    "id" | "language" | "strength" | "versions" | "versions_omitted"
+    "id" | "language" | "strength" | "versions"
   >[],
 ): {
   readonly candidates: NativeToolchainCandidate[];
@@ -770,10 +765,6 @@ export const classifyToolchainMarkers = (
           weak_markers: weak,
           supported: strong >= 1 && strong + weak >= 2,
           versions: distinct(own.flatMap((marker) => marker.versions)),
-          versions_omitted: own.reduce(
-            (total, marker) => total + marker.versions_omitted,
-            0,
-          ),
         },
       ];
     },
@@ -782,7 +773,7 @@ export const classifyToolchainMarkers = (
   if (supported.length === 1) {
     const [only] = supported as [NativeToolchainCandidate];
     const confidence = only.strong_markers >= 2 ? "high" : "medium";
-    const stated = only.versions.length + only.versions_omitted;
+    const stated = only.versions.length;
     return {
       candidates,
       verdict: {

@@ -16,7 +16,6 @@ const marker = (
   language: (typeof TOOLCHAIN_MARKERS)[number]["language"];
   strength: (typeof TOOLCHAIN_MARKERS)[number]["strength"];
   versions: string[];
-  versions_omitted: number;
 } => {
   const definition = TOOLCHAIN_MARKERS.find((entry) => entry.id === id);
   if (definition === undefined) throw new Error(`No marker ${id}`);
@@ -25,7 +24,6 @@ const marker = (
     language: definition.language,
     strength: definition.strength,
     versions: [...versions],
-    versions_omitted: 0,
   };
 };
 
@@ -193,12 +191,6 @@ describe("toolchain verdicts", () => {
     ]);
     expect(split.verdict).toMatchObject({ language: "zig", version: null });
     expect(split.candidates[0]?.versions).toEqual(["0.12.0", "0.13.0"]);
-    // One listed version with others omitted is still more than one.
-    const omitted = classifyToolchainMarkers([
-      marker("zig.std_builtin"),
-      { ...marker("zig.producer", ["0.13.0"]), versions_omitted: 3 },
-    ]);
-    expect(omitted.verdict.version).toBeNull();
-    expect(omitted.verdict.basis).toContain("4 different versions");
+    expect(split.verdict.basis).toContain("2 different versions");
   });
 });

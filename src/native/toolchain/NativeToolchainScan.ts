@@ -6,7 +6,6 @@ import type { ByteSource } from "../../domain/byteSource.js";
 import {
   MAX_TOOLCHAIN_MARKER_LOCATIONS,
   MAX_TOOLCHAIN_MARKER_TEXT,
-  MAX_TOOLCHAIN_MARKER_VERSIONS,
   MAX_TOOLCHAIN_STRING_BYTES,
   MIN_TOOLCHAIN_STRING_BYTES,
   matchToolchainMarkers,
@@ -178,9 +177,8 @@ export const scanToolchainMarkers = async (
     {
       occurrences: number;
       locations: NativeToolchainMarker["locations"];
-      versions: string[];
-      /** Every distinct version seen, for constant-time membership. */
-      distinct: Set<string>;
+      /** Every distinct version seen, in scan order. */
+      versions: Set<string>;
     }
   >();
   let stringsExamined = 0;
@@ -206,8 +204,7 @@ export const scanToolchainMarkers = async (
         const entry = found.get(hit.marker.id) ?? {
           occurrences: 0,
           locations: [],
-          versions: [],
-          distinct: new Set<string>(),
+          versions: new Set<string>(),
         };
         entry.occurrences += 1;
         if (entry.locations.length < MAX_TOOLCHAIN_MARKER_LOCATIONS) {
@@ -223,11 +220,7 @@ export const scanToolchainMarkers = async (
               text.length > MAX_TOOLCHAIN_MARKER_TEXT,
           });
         }
-        if (hit.version !== null && !entry.distinct.has(hit.version)) {
-          entry.distinct.add(hit.version);
-          if (entry.versions.length < MAX_TOOLCHAIN_MARKER_VERSIONS)
-            entry.versions.push(hit.version);
-        }
+        if (hit.version !== null) entry.versions.add(hit.version);
         found.set(hit.marker.id, entry);
       }
     }
@@ -285,8 +278,7 @@ export const scanToolchainMarkers = async (
               description: marker.description,
               occurrences: entry.occurrences,
               locations: entry.locations,
-              versions: entry.versions,
-              versions_omitted: entry.distinct.size - entry.versions.length,
+              versions: [...entry.versions],
             },
           ];
     },

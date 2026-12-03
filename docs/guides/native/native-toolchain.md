@@ -43,8 +43,7 @@ are not decoded. Each observed marker is returned with:
 - `occurrences`, and up to four `locations` with file `offset`, containing
   `section` (or Mach-O `segment` outside every section), and the matched
   `text`;
-- up to eight distinct `versions` stated by a version-bearing marker, with
-  `versions_omitted` counting the rest.
+- `versions`: every distinct version stated by a version-bearing marker.
 
 Symbol markers match with or without one leading underscore, so Mach-O
 `_NimMain` and `__Dmain` count. One string counts as at most one marker per

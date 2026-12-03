@@ -119,7 +119,6 @@ it("identifies Zig and reads the version a producer string states", async () => 
       weak_markers: 0,
       supported: true,
       versions: ["0.13.0"],
-      versions_omitted: 0,
     },
   ]);
 });
@@ -255,7 +254,6 @@ it("keeps one marker insufficient", async () => {
       weak_markers: 0,
       supported: false,
       versions: [],
-      versions_omitted: 0,
     },
   ]);
 });
@@ -328,7 +326,7 @@ it("matches a string that straddles a read chunk", async () => {
   ).toBeGreaterThan(chunk);
 });
 
-it("lists a bounded number of stated versions and counts the rest", async () => {
+it("lists every distinct stated version", async () => {
   const versions = Array.from(
     { length: 12 },
     (_, index) => `zig 0.${String(index)}.0`,
@@ -344,8 +342,8 @@ it("lists a bounded number of stated versions and counts the rest", async () => 
     }),
   );
   const producer = value.markers.find((marker) => marker.id === "zig.producer");
-  expect(producer).toMatchObject({ occurrences: 24, versions_omitted: 4 });
-  expect(producer?.versions).toHaveLength(8);
+  expect(producer).toMatchObject({ occurrences: 24 });
+  expect(producer?.versions).toEqual(versions.map((text) => text.slice(4)));
   expect(value.verdict).toMatchObject({ language: "zig", version: null });
   expect(value.verdict.basis).toContain("12 different versions");
 });
