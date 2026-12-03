@@ -846,6 +846,18 @@ class ProtocolProducerTest(unittest.TestCase):
 
 
 class RequestFrameLimitTest(unittest.TestCase):
+    def test_recovery_for_the_fixed_hello_limit(self):
+        message = str(bridge._hello_frame_limit_exceeded(bridge.HELLO_FRAME_MAX_BYTES))
+        self.assertIn("fixed %d-byte payload limit" % bridge.HELLO_FRAME_MAX_BYTES, message)
+        self.assertIn("Send a smaller hello", message)
+        self.assertNotIn("REA_BRIDGE_MAX_REQUEST_BYTES", message)
+
+    def test_recovery_for_the_configured_request_limit(self):
+        message = str(bridge._frame_limit_exceeded())
+        self.assertIn("%d-byte payload limit" % bridge.MAX_FRAME_BYTES, message)
+        self.assertIn("Set REA_BRIDGE_MAX_REQUEST_BYTES", message)
+        self.assertIn("restart REA", message)
+
     def test_payload_limit_excludes_the_line_terminator(self):
         payload = b"{}" + b" " * (bridge.MAX_FRAME_BYTES - 2)
         self.assertEqual(
