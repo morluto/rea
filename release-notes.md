@@ -884,6 +884,7 @@
 * **mcp:** judge every site in the generated parity and first-contact sweeps ([#15499](https://github.com/morluto/rea/issues/15499)) ([419724e](https://github.com/morluto/rea/commit/419724e345de3422b8566f0badfbea1277bf092c))
 * **mcp:** model target lifecycle sequences and scan Evidence for planted credentials ([#15382](https://github.com/morluto/rea/issues/15382)) ([02aa23a](https://github.com/morluto/rea/commit/02aa23afbc5dbaca27c8e413c1c6f5003600c64c))
 * **mcp:** remove stale first-contact exceptions ([#15482](https://github.com/morluto/rea/issues/15482)) ([4fbb76d](https://github.com/morluto/rea/commit/4fbb76ddaf3a4dc5d6306bbcc1a8ad7ae1aa87f8))
+* **mcp:** reuse keyed archive tool success fixture ([#16365](https://github.com/morluto/rea/issues/16365)) ([66ab6d5](https://github.com/morluto/rea/commit/66ab6d5e72457c55f8823a9c8acfba31e23a8816))
 * **mcp:** reuse package catalog tool rows fixture ([#16066](https://github.com/morluto/rea/issues/16066)) ([c2498b8](https://github.com/morluto/rea/commit/c2498b8c756b78fdc0ff0b6cf05e456d92041b62))
 * **mcp:** reuse sensitive-count capture fixtures ([#15868](https://github.com/morluto/rea/issues/15868)) ([7cfbdb0](https://github.com/morluto/rea/commit/7cfbdb058b74910fda9206017e50f56b36ed53a5))
 * **mcp:** share artifact client setup ([#16234](https://github.com/morluto/rea/issues/16234)) ([01ebd15](https://github.com/morluto/rea/commit/01ebd15b6c4703438f8640c8ec44b94cbf71d2b9))
