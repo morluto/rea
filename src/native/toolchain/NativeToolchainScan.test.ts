@@ -1,0 +1,76 @@
+import { expect, it } from "vitest";
+import type { BinaryContainer } from "../../domain/binaryContainer.js";
+import { toolchainScanOrder } from "./NativeToolchainScan.js";
+
+/** ELF sections at `[offset, offset + size)`; flags 6 marks instructions. */
+const container = (
+  sections: readonly { offset: number; size: number; code?: boolean }[],
+): BinaryContainer =>
+  ({
+    format: "elf",
+    sections: sections.map(({ offset, size, code }) => ({
+      format: "elf",
+      name: ".s",
+      type: 1,
+      flags: code === true ? 6n : 2n,
+      address: 0n,
+      declared_range: { offset: BigInt(offset), size: BigInt(size) },
+      offset,
+      size,
+      file_backed: true,
+      read_only: false,
+      compressed: false,
+    })),
+  }) as unknown as BinaryContainer;
+
+const covers = (
+  ranges: readonly { start: number; end: number }[],
+  size: number,
+) => {
+  const seen = new Uint8Array(size);
+  for (const { start, end } of ranges)
+    for (let at = start; at < end; at += 1) seen[at]! += 1;
+  return seen.every((count) => count === 1);
+};
+
+it("orders data sections, then unsectioned bytes, then instruction sections", () => {
+  const order = toolchainScanOrder(
+    container([
+      { offset: 100, size: 100, code: true },
+      // Data overlapping code wins the overlap.
+      { offset: 150, size: 100 },
+      { offset: 400, size: 50 },
+    ]),
+    500,
+  );
+  expect(order).toEqual([
+    { start: 150, end: 250 },
+    { start: 400, end: 450 },
+    { start: 0, end: 100 },
+    { start: 250, end: 400 },
+    { start: 450, end: 500 },
+    { start: 100, end: 150 },
+  ]);
+  expect(covers(order, 500)).toBe(true);
+});
+
+it("clips sections that leave the image", () => {
+  const order = toolchainScanOrder(container([{ offset: 80, size: 50 }]), 100);
+  expect(order).toEqual([
+    { start: 80, end: 100 },
+    { start: 0, end: 80 },
+  ]);
+});
+
+it("orders tens of thousands of interleaved sections in linear time", () => {
+  const sections = Array.from({ length: 50_000 }, (_, index) => ({
+    offset: index * 16,
+    size: 8,
+    code: index % 2 === 0,
+  }));
+  const size = 50_000 * 16;
+  const started = performance.now();
+  const order = toolchainScanOrder(container(sections), size);
+  expect(performance.now() - started).toBeLessThan(2000);
+  expect(covers(order, size)).toBe(true);
+});

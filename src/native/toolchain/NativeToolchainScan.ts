@@ -93,6 +93,26 @@ const merge = (ranges: readonly ByteRange[], size: number): ByteRange[] => {
   return merged;
 };
 
+/** Overlap of two sorted, merged range lists, in one linear pass. */
+const intersect = (
+  left: readonly ByteRange[],
+  right: readonly ByteRange[],
+): ByteRange[] => {
+  const overlap: ByteRange[] = [];
+  let i = 0;
+  let j = 0;
+  while (i < left.length && j < right.length) {
+    const a = left[i]!;
+    const b = right[j]!;
+    const start = Math.max(a.start, b.start);
+    const end = Math.min(a.end, b.end);
+    if (end > start) overlap.push({ start, end });
+    if (a.end < b.end) i += 1;
+    else j += 1;
+  }
+  return overlap;
+};
+
 /** `[0, size)` minus merged `covered` ranges. */
 const complement = (
   covered: readonly ByteRange[],
@@ -132,15 +152,7 @@ export const toolchainScanOrder = (
     size,
   );
   const all = merge(backed.map(range), size);
-  const code = complement(data, size).flatMap((gap) =>
-    merge(
-      all.map((covered) => ({
-        start: Math.max(gap.start, covered.start),
-        end: Math.min(gap.end, covered.end),
-      })),
-      size,
-    ),
-  );
+  const code = intersect(all, complement(data, size));
   return [...data, ...complement(all, size), ...code];
 };
 
