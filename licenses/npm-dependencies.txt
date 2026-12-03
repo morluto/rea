@@ -4210,11 +4210,11 @@ to-buffer@1.2.2 | runtime | MIT
   Package: https://www.npmjs.com/package/to-buffer/v/1.2.2
   Archive: https://registry.npmjs.org/to-buffer/-/to-buffer-1.2.2.tgz
   Integrity: sha512-db0E3UJjcFhpDhAF4tLo03oli3pwl3dbnzXOUIlRKrp+ldk/VUxzpWYZENsw2SZiuBjHAk7DfB0VU7NKdpb6sw==
-tokenx@2.2.0 | runtime | MIT
+tokenx@2.2.2 | runtime | MIT
   Lockfile path: node_modules/tokenx
-  Package: https://www.npmjs.com/package/tokenx/v/2.2.0
-  Archive: https://registry.npmjs.org/tokenx/-/tokenx-2.2.0.tgz
-  Integrity: sha512-VdOqWPybBSlPVATvuxkoa8XfrYOPmOUkpp1xesb0LZjmUBmXDVND2lPlm4tiEc5MHP1OlswxCY4s2KXkc5p3JA==
+  Package: https://www.npmjs.com/package/tokenx/v/2.2.2
+  Archive: https://registry.npmjs.org/tokenx/-/tokenx-2.2.2.tgz
+  Integrity: sha512-Oq0Vgd88BUj+Mey7YBdpvRx4SmV2Wv0FwWhBQ1X91L8oihNu5XR0xmK9cD4/ryml7ynVm8y9kzUk1DFABc72SQ==
 tree-kill@1.2.2 | development | MIT
   Lockfile path: node_modules/tree-kill
   Package: https://www.npmjs.com/package/tree-kill/v/1.2.2
