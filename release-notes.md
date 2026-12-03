@@ -744,6 +744,7 @@
 * **capabilities:** reuse open executable status fixture ([#16025](https://github.com/morluto/rea/issues/16025)) ([7c53f21](https://github.com/morluto/rea/commit/7c53f21da2782ac1885ecc1b613ff4e818ea0f33))
 * **catalog:** share generated catalog fixtures ([#15894](https://github.com/morluto/rea/issues/15894)) ([206ba46](https://github.com/morluto/rea/commit/206ba46e7d9f4787ae72c536b8a95446c94f239a))
 * **ci:** reuse package lane fixture expectations ([#16027](https://github.com/morluto/rea/issues/16027)) ([21fde2f](https://github.com/morluto/rea/commit/21fde2fbfcfa75558dccec9f58241c24f108b1e6))
+* **ci:** share missing timing history assertions ([#16359](https://github.com/morluto/rea/issues/16359)) ([a095642](https://github.com/morluto/rea/commit/a095642e2c7c6b6a62d9d101e769d7dbe8c5c4ed))
 * **ci:** share PR health fixture inputs ([#16292](https://github.com/morluto/rea/issues/16292)) ([5532889](https://github.com/morluto/rea/commit/553288963f12112edcba13292517f2196bf15e49))
 * **ci:** share timing report fixture writes ([#15903](https://github.com/morluto/rea/issues/15903)) ([8df3a46](https://github.com/morluto/rea/commit/8df3a468d5d78a48a7cc0ea8d43f240c5cd3009e))
 * **clients:** assert the scoped catalog refusal ([#15791](https://github.com/morluto/rea/issues/15791)) ([d0b4ba6](https://github.com/morluto/rea/commit/d0b4ba608c6a7fbc8a1895c4b131d658d25b2c12))
