@@ -622,6 +622,7 @@
 * **resources:** reuse artifact cleanup failure composition ([#15459](https://github.com/morluto/rea/issues/15459)) ([b7ad8b4](https://github.com/morluto/rea/commit/b7ad8b4b219b2f26bae78ed4194b9ec966032034))
 * **rust:** reuse indexed dependency row projection ([#16020](https://github.com/morluto/rea/issues/16020)) ([edb3b9a](https://github.com/morluto/rea/commit/edb3b9a99600ae69c9ac8863eb4c0949e1fa2268))
 * **rust:** share view page assembly ([#15651](https://github.com/morluto/rea/issues/15651)) ([2f304e5](https://github.com/morluto/rea/commit/2f304e5c293d86ed23fd153c3a526cfa0ba46d2b))
+* **sbom:** share CycloneDX projection result type ([#16429](https://github.com/morluto/rea/issues/16429)) ([6697cfb](https://github.com/morluto/rea/commit/6697cfbee0a68dce09981fa111978438b5eedf48))
 * **settings:** return the unknown-operation refusal as a Result ([9841b45](https://github.com/morluto/rea/commit/9841b45512317cef10a4dff1e77768dbb88d9b14))
 * **settings:** share ASAR setting scope metadata ([#15772](https://github.com/morluto/rea/issues/15772)) ([9cd574c](https://github.com/morluto/rea/commit/9cd574c50718080cf3a1a69866667418f41cfdfa))
 * **setup:** reuse configuration cleanup failure handling ([#15856](https://github.com/morluto/rea/issues/15856)) ([552ec32](https://github.com/morluto/rea/commit/552ec327fe4faf5f730d35d5a3bea251c71927f8))
