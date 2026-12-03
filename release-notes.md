@@ -750,6 +750,7 @@
 * **cli:** share artifact inspection response parsing ([#16176](https://github.com/morluto/rea/issues/16176)) ([7214570](https://github.com/morluto/rea/commit/72145706eac9154a8433f25fb0459ce29a40d4bc))
 * **cli:** share expected require resolution edges ([#16298](https://github.com/morluto/rea/issues/16298)) ([2ecbb73](https://github.com/morluto/rea/commit/2ecbb734c8ea487bdcc484ed4281708d57b2dea1))
 * **cli:** share filtered rows command fixtures ([#16301](https://github.com/morluto/rea/issues/16301)) ([753feb5](https://github.com/morluto/rea/commit/753feb550d16f87e823fbae091df95f8d437ae3a))
+* **cli:** share instructions completion fixtures ([#16330](https://github.com/morluto/rea/issues/16330)) ([34599ec](https://github.com/morluto/rea/commit/34599ec5ff58ece3a9fa38c5d050f1e4fbfb0320))
 * **cli:** share literal Evidence bundle arguments ([#16291](https://github.com/morluto/rea/issues/16291)) ([cf54d0a](https://github.com/morluto/rea/commit/cf54d0af983711776974189e766e813a26ad1b28))
 * **cli:** share logged command fixture execution ([#16320](https://github.com/morluto/rea/issues/16320)) ([d3e70b8](https://github.com/morluto/rea/commit/d3e70b88a2c7740cd3f7962cad9141bc61e4770f))
 * **cli:** share Markdown literal Evidence fixtures ([#15858](https://github.com/morluto/rea/issues/15858)) ([23c4318](https://github.com/morluto/rea/commit/23c43186c8f75e9a4c6a39c9b92b7d4db5d43c0d))
