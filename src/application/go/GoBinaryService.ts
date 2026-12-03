@@ -1,5 +1,5 @@
 import {
-  machoSelectionAnswersArchitecture,
+  metadataReportAnswersSelection,
   metadataReportSubjectFacts,
 } from "../../domain/apple/machoTargetSelection.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
@@ -43,12 +43,7 @@ export class GoBinaryService {
         toParameters: ({ detail: _detail, ...providerInput }) => providerInput,
         selectRetainedView: ({ detail }) =>
           detail === "summary" ? { kind: "summary" } : undefined,
-        validateReport: (report, parameters) =>
-          report.artifact.path === parameters.path &&
-          machoSelectionAnswersArchitecture(
-            report.selected_slice,
-            parameters.architecture,
-          ),
+        validateReport: metadataReportAnswersSelection,
         buildEvidence: (value, identity, parameters) => {
           return observedFileEvidence(
             value,

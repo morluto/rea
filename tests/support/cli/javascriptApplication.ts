@@ -41,6 +41,32 @@ export const resolveJavaScriptApplicationMcpCall = async (
   return (await connectLocalToolsMcp(INLINE_EVIDENCE_MCP_ENVIRONMENT)).call;
 };
 
+const analysisEnvelopeSchema = z.object({
+  normalized_result: javascriptApplicationAnalysisResultSchema,
+});
+
+/** Analyze a path through the default CLI or MCP format detection. */
+export const analyzeJavaScriptPath = async (
+  surface: "CLI" | "stdio MCP",
+  cli: TestCli,
+  path: string,
+) => {
+  if (surface === "CLI") {
+    const response = await cli.run({
+      arguments: ["analyze-javascript-application", path, "--json"],
+    });
+    expect(response.exitCode, response.stderr).toBe(0);
+    return analysisEnvelopeSchema.parse(response.json).normalized_result;
+  }
+  const { call } = await connectLocalToolsMcp();
+  const response = await call("analyze_javascript_application", {
+    input_path: path,
+  });
+  expect(response.isError, JSON.stringify(response)).not.toBe(true);
+  return analysisEnvelopeSchema.parse(response.structuredContent)
+    .normalized_result;
+};
+
 /**
  * Analyze a directory. A supplied MCP caller reuses its test-owned connection.
  * CLI uses the driver's file-scoped process when present, and a fresh process
@@ -83,9 +109,7 @@ export const analyzeJavaScriptDirectory = async (
     expect(response.isError, JSON.stringify(response)).not.toBe(true);
     document = response.structuredContent;
   }
-  return z
-    .object({ normalized_result: javascriptApplicationAnalysisResultSchema })
-    .parse(document).normalized_result;
+  return analysisEnvelopeSchema.parse(document).normalized_result;
 };
 
 export const compareJavaScriptApplicationVersions = async (

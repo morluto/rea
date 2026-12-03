@@ -213,28 +213,24 @@ export const projectElfDependenciesView = (
       coverage: completeWithinViewCoverage(report.needed.length),
     });
   const indices = filterSet(view.indices);
-  if (view.collection === "issues") {
-    const selected = selectViewRows(
-      report.issues,
-      view,
-      undefined,
-      indexedRow,
-      indices,
-    );
-    return ok({
+  const finishPage = <Row>(selected: { rows: Row[]; total: number }) =>
+    ok({
       ...shared,
       kind: "elf-dependencies" as const,
       view,
       dependencies: summary,
       ...selectedViewPage(view.offset, selected),
     });
-  }
+  if (view.collection === "issues")
+    return finishPage(
+      selectViewRows(report.issues, view, undefined, indexedRow, indices),
+    );
+  const fieldsOf = view.fields;
   const names = filterSet(view.names);
   const prefixes = view.name_prefixes;
   const pageRows = <Row extends Record<string, unknown>>(
     rows: readonly Row[],
     allowed: readonly string[],
-    fieldsOf: readonly string[] | undefined,
     label: string,
     nameOf: (row: Row) => string | null,
   ) => {
@@ -259,27 +255,15 @@ export const projectElfDependenciesView = (
               (prefixes === undefined || startsWithAny(name, prefixes))
             );
           };
-    const selected = selectViewRows(
-      rows,
-      view,
-      matchesName,
-      projectRow,
-      indices,
+    return finishPage(
+      selectViewRows(rows, view, matchesName, projectRow, indices),
     );
-    return ok({
-      ...shared,
-      kind: "elf-dependencies" as const,
-      view,
-      dependencies: summary,
-      ...selectedViewPage(view.offset, selected),
-    });
   };
   switch (view.collection) {
     case "needed":
       return pageRows(
         report.needed,
         neededRow.keyof().options,
-        view.fields,
         "needed",
         (row) => row.name,
       );
@@ -287,7 +271,6 @@ export const projectElfDependenciesView = (
       return pageRows(
         flattenVersions(report),
         versionRowSchema.keyof().options,
-        view.fields,
         "version",
         (row) => row.name,
       );
@@ -295,7 +278,6 @@ export const projectElfDependenciesView = (
       return pageRows(
         report.version_definitions.names,
         definitionRow.keyof().options,
-        view.fields,
         "version-definition",
         (row) => row.name,
       );
@@ -303,7 +285,6 @@ export const projectElfDependenciesView = (
       return pageRows(
         report.derived_version_maxima,
         maximumRow.keyof().options,
-        view.fields,
         "derived-maximum",
         (row) => row.namespace,
       );
@@ -311,7 +292,6 @@ export const projectElfDependenciesView = (
       return pageRows(
         report.imports,
         importRow.keyof().options,
-        view.fields,
         "import",
         (row) => row.name,
       );

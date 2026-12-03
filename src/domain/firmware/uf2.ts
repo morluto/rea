@@ -1,7 +1,11 @@
 import { boundedList, describeBoundedList } from "../boundedList.js";
 import type { Uf2Metadata } from "../formatMetadata/firmwareMetadata.js";
 import { err, ok, type Result } from "../result.js";
-import { mergeArenaRuns, type RunConflict } from "./addressRuns.js";
+import {
+  mergeArenaRuns,
+  type ArenaRun,
+  type RunConflict,
+} from "./addressRuns.js";
 import type { RegionDecodeFailure, RegionDecoder } from "./regionDecoder.js";
 import { UF2_FAMILY_REGISTRY, uf2FamilyName } from "./uf2Families.js";
 import { byteToHex } from "../../kernel/byteToHex.js";
@@ -54,15 +58,8 @@ export interface Uf2Image {
   readonly limitations: readonly string[];
 }
 
-/** Consecutive main-flash blocks of one family whose addresses continue each other. */
-interface BlockRun {
+interface BlockRun extends ArenaRun {
   readonly familyId: number | null;
-  readonly address: number;
-  readonly offset: number;
-  length: number;
-  blockCount: number;
-  readonly firstFileBlock: number;
-  lastFileBlock: number;
 }
 
 /**
@@ -350,17 +347,17 @@ class StreamingUf2Decoder implements RegionDecoder<Uf2Image> {
       run.address + run.length === address
     ) {
       run.length += data.length;
-      run.blockCount += 1;
-      run.lastFileBlock = block;
+      run.sourceCount += 1;
+      run.lastSource = block;
     } else
       this.#runs.push({
         familyId,
         address,
         offset: this.#arenaWriteOffset,
         length: data.length,
-        blockCount: 1,
-        firstFileBlock: block,
-        lastFileBlock: block,
+        sourceCount: 1,
+        firstSource: block,
+        lastSource: block,
       });
     this.#arena.set(data, this.#arenaWriteOffset);
     this.#arenaWriteOffset += data.length;
@@ -440,9 +437,9 @@ class StreamingUf2Decoder implements RegionDecoder<Uf2Image> {
 }
 
 const blockSpan = (run: BlockRun): string =>
-  run.firstFileBlock === run.lastFileBlock
-    ? `block ${String(run.firstFileBlock)}`
-    : `blocks ${String(run.firstFileBlock)}-${String(run.lastFileBlock)}`;
+  run.firstSource === run.lastSource
+    ? `block ${String(run.firstSource)}`
+    : `blocks ${String(run.firstSource)}-${String(run.lastSource)}`;
 
 /** Merge each family's runs by address; overlaps must repeat the same bytes. */
 const mergeRuns = (
@@ -456,23 +453,17 @@ const mergeRuns = (
   const merged = mergeArenaRuns(runs, arena, (run) => run.familyId ?? -1);
   if (!merged.ok) return err(conflict(merged.error));
   return ok({
-    regions: merged.value.ranges.map(({ start, bytes, runs: group }) => {
-      const familyId = group[0]?.familyId ?? null;
+    regions: merged.value.ranges.map((range) => {
+      const { familyId } = range.head;
       return {
         familyId,
         familyName: familyId === null ? null : uf2FamilyName(familyId),
-        start,
-        end: start + bytes.length - 1,
-        bytes,
-        blockCount: group.reduce((sum, run) => sum + run.blockCount, 0),
-        firstFileBlock: group.reduce(
-          (block, run) => Math.min(block, run.firstFileBlock),
-          Number.MAX_SAFE_INTEGER,
-        ),
-        lastFileBlock: group.reduce(
-          (block, run) => Math.max(block, run.lastFileBlock),
-          0,
-        ),
+        start: range.start,
+        end: range.end,
+        bytes: range.bytes,
+        blockCount: range.sourceCount,
+        firstFileBlock: range.firstSource,
+        lastFileBlock: range.lastSource,
       };
     }),
     duplicateBytes: merged.value.duplicateBytes,

@@ -1,3 +1,5 @@
+import type { z } from "zod";
+import type { ResolvedEvidenceRequestInput } from "../../domain/evidenceInputContract.js";
 import { unknownTarget } from "../../domain/targetIdentity.js";
 import {
   callPathRequestSchema,
@@ -63,6 +65,40 @@ type InvestigationObservation = Omit<
   };
 };
 
+const retainedEvidenceWorkflow =
+  <Schema extends z.ZodType>(
+    operation: string,
+    schema: Schema,
+    project: (
+      input: ResolvedEvidenceRequestInput<z.output<Schema>>,
+      reader: Reader,
+    ) => Result<InvestigationWorkflowExecution, AnalysisError>,
+  ) =>
+  (
+    input: unknown,
+    reader: Reader,
+    signal?: AbortSignal,
+  ): Result<InvestigationWorkflowExecution, AnalysisError> => {
+    const selected = resolveEvidenceRequest(
+      operation,
+      input,
+      schema,
+      reader.evidenceForAnalysis.bind(reader),
+      {
+        ...(signal === undefined ? {} : { signal }),
+        referenceScope: "retained-closure",
+        readEvidence: readImmutableEvidence,
+      },
+    );
+    if (!selected.ok) return selected;
+    try {
+      return project(selected.value.input, reader);
+    } catch (cause: unknown) {
+      if (cause instanceof AnalysisError) return err(cause);
+      throw cause;
+    }
+  };
+
 const finish = (
   reader: Reader,
   sources: readonly Evidence[],
@@ -104,26 +140,12 @@ const finish = (
 };
 
 /** Compose exact existing dossiers without starting a provider or resending payloads. */
-export const buildCallPathEvidence = (
-  input: unknown,
-  reader: Reader,
-  signal?: AbortSignal,
-): Result<InvestigationWorkflowExecution, AnalysisError> => {
-  const selected = resolveEvidenceRequest(
-    "build_call_path",
-    input,
-    callPathRequestSchema,
-    reader.evidenceForAnalysis.bind(reader),
-    {
-      ...(signal === undefined ? {} : { signal }),
-      referenceScope: "retained-closure",
-      readEvidence: readImmutableEvidence,
-    },
-  );
-  if (!selected.ok) return selected;
-  try {
-    const result = buildCallPath(selected.value.input);
-    const sources = selected.value.input.functions;
+export const buildCallPathEvidence = retainedEvidenceWorkflow(
+  "build_call_path",
+  callPathRequestSchema,
+  (input, reader) => {
+    const result = buildCallPath(input);
+    const sources = input.functions;
     return finish(
       reader,
       sources,
@@ -135,14 +157,14 @@ export const buildCallPathEvidence = (
           workflow_revision: 2,
         }),
         parameters: {
-          start: selected.value.input.start.address,
-          goal: selected.value.input.goal.address,
+          start: input.start.address,
+          goal: input.goal.address,
           // Omission and an explicit count preference are different requests, so
           // record one only when the caller selected it. The effective default is
           // applied by buildCallPath, where the count is consumed.
-          ...(selected.value.input.max_paths === undefined
+          ...(input.max_paths === undefined
             ? {}
-            : { max_paths: selected.value.input.max_paths }),
+            : { max_paths: input.max_paths }),
         },
         result,
         confidence: "derived",
@@ -163,35 +185,16 @@ export const buildCallPathEvidence = (
         ],
       },
     );
-  } catch (cause: unknown) {
-    if (cause instanceof AnalysisError) return err(cause);
-    throw cause;
-  }
-};
+  },
+);
 
 /** Aggregate caller-selected comparisons and preserve their exact source closure. */
-export const findChangedBehaviorEvidence = (
-  input: unknown,
-  reader: Reader,
-  signal?: AbortSignal,
-): Result<InvestigationWorkflowExecution, AnalysisError> => {
-  const selected = resolveEvidenceRequest(
-    "find_changed_behavior",
-    input,
-    changedBehaviorInputSchema,
-    reader.evidenceForAnalysis.bind(reader),
-    {
-      ...(signal === undefined ? {} : { signal }),
-      referenceScope: "retained-closure",
-      readEvidence: readImmutableEvidence,
-    },
-  );
-  if (!selected.ok) return selected;
-  try {
-    const { result, comparisonEvidenceIds } = findChangedBehavior(
-      selected.value.input,
-    );
-    const sources = selected.value.input.comparisons;
+export const findChangedBehaviorEvidence = retainedEvidenceWorkflow(
+  "find_changed_behavior",
+  changedBehaviorInputSchema,
+  (input, reader) => {
+    const { result, comparisonEvidenceIds } = findChangedBehavior(input);
+    const sources = input.comparisons;
     return finish(
       reader,
       sources,
@@ -221,39 +224,19 @@ export const findChangedBehaviorEvidence = (
         ],
       },
     );
-  } catch (cause: unknown) {
-    if (cause instanceof AnalysisError) return err(cause);
-    throw cause;
-  }
-};
+  },
+);
 
 /** Keep correlation hypotheses explicit while resolving record transport centrally. */
-export const correlateStaticAndRuntimeEvidence = (
-  input: unknown,
-  reader: Reader,
-  signal?: AbortSignal,
-): Result<InvestigationWorkflowExecution, AnalysisError> => {
-  const selected = resolveEvidenceRequest(
-    "correlate_static_and_runtime",
-    input,
-    staticRuntimeCorrelationRequestSchema,
-    reader.evidenceForAnalysis.bind(reader),
-    {
-      ...(signal === undefined ? {} : { signal }),
-      referenceScope: "retained-closure",
-      readEvidence: readImmutableEvidence,
-    },
-  );
-  if (!selected.ok) return selected;
-  try {
-    const sources = [
-      ...selected.value.input.static_comparisons,
-      ...selected.value.input.runtime_comparisons,
-    ];
+export const correlateStaticAndRuntimeEvidence = retainedEvidenceWorkflow(
+  "correlate_static_and_runtime",
+  staticRuntimeCorrelationRequestSchema,
+  (input, reader) => {
+    const sources = [...input.static_comparisons, ...input.runtime_comparisons];
     const supplied = new Map(
       sources.map((source) => [source.evidence_id, source]),
     );
-    const result = correlateStaticAndRuntime(selected.value.input, {
+    const result = correlateStaticAndRuntime(input, {
       sourceEvidence: (id) =>
         supplied.get(id) ?? reader.evidenceForAnalysis(id),
     });
@@ -264,7 +247,7 @@ export const correlateStaticAndRuntimeEvidence = (
         provider: STATIC_RUNTIME_PROVIDER,
         predicateType: "rea.static-runtime-correlation",
         operation: "correlate_static_and_runtime",
-        parameters: { mapping_count: selected.value.input.mappings.length },
+        parameters: { mapping_count: input.mappings.length },
         result,
         confidence: "inferred",
       },
@@ -284,11 +267,8 @@ export const correlateStaticAndRuntimeEvidence = (
         ],
       },
     );
-  } catch (cause: unknown) {
-    if (cause instanceof AnalysisError) return err(cause);
-    throw cause;
-  }
-};
+  },
+);
 
 /**
  * Verify a reconstruction specification against the session's immutable
