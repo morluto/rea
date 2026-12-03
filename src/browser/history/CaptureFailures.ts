@@ -214,7 +214,7 @@ const historicalCaptureResourceConstraint = (
   reportedLimits: NonNullable<
     ConstructorParameters<typeof AnalysisResourceConstraintError>[3]
   >,
-  options: AnalysisErrorOptions & ResourceConstraintRecovery,
+  options: ConstructorParameters<typeof AnalysisResourceConstraintError>[4],
 ): AnalysisResourceConstraintError =>
   new AnalysisResourceConstraintError(
     OPERATION,
@@ -599,8 +599,9 @@ export const captureMemoryFailure = (
               heap.source,
             ),
           }
-        : {}),
-      remediationAction: `Use a smaller capture exported by its producer, or another decoder with sufficient capacity for the original capture. Preserve the original for provenance; a subset does not establish complete-capture coverage.${input.format !== "mitmproxy" ? ` ${recovery}` : ""}${input.format !== "mitmproxy" && processMemoryLimitBytes !== null ? ` The Windows Job Object commit limit for this decoder is ${String(processMemoryLimitBytes)} bytes, ${String(heap.oldGenerationMiB)} MiB plus a 512 MiB Bun reserve.` : ""}`,
+        : {
+            remediationAction: `Use a smaller capture exported by its producer, or another decoder with sufficient capacity for the original capture. Preserve the original for provenance; a subset does not establish complete-capture coverage.${input.format !== "mitmproxy" ? ` ${recovery}` : ""}${input.format !== "mitmproxy" && processMemoryLimitBytes !== null ? ` The Windows Job Object commit limit for this decoder is ${String(processMemoryLimitBytes)} bytes, ${String(heap.oldGenerationMiB)} MiB plus a 512 MiB Bun reserve.` : ""}`,
+          }),
       ...(input.format === "mitmproxy"
         ? {}
         : {

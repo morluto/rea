@@ -67,7 +67,8 @@ export const analysisErrorRefusal = (
   if (
     error instanceof BrowserObservationError &&
     error.limit !== undefined &&
-    !("control_kind" in error.limit)
+    (!("control_kind" in error.limit) ||
+      error.limit.control_kind === "parameter")
   )
     return {
       kind: "adjustable_budget",

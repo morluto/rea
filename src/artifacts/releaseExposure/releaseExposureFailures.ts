@@ -49,7 +49,6 @@ const asarHeaderAdmissionFailure = (
     {
       cause,
       retryable: false,
-      remediationAction: asarHeaderAdmissionRecovery(admission),
       limit: {
         ...analysisSettingLimit(
           "asar.max_header_bytes",

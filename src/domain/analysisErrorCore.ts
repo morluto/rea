@@ -13,6 +13,7 @@ import {
 import {
   AnalysisError,
   type AnalysisErrorOptions,
+  type ExclusiveLimitOrRemediation,
 } from "./analysisErrorBase.js";
 
 /**
@@ -127,7 +128,7 @@ export class AnalysisResourceConstraintError extends AnalysisError {
     readonly resource: (typeof ANALYSIS_RESOURCE_KINDS)[number],
     readonly reason: string,
     readonly reportedLimits: Readonly<Record<string, JsonValue>> | null,
-    options?: AnalysisErrorOptions &
+    options?: ExclusiveLimitOrRemediation &
       ResourceConstraintRecovery & { readonly requestSent?: boolean },
   ) {
     super(`Resource constraint during ${operation}: ${reason}`, options);
@@ -209,7 +210,7 @@ const resourceConstraintRecoveryFrom = (
 export const reattributedResourceConstraint = (
   operation: string,
   error: AnalysisResourceConstraintError,
-  options?: AnalysisErrorOptions,
+  options?: Omit<AnalysisErrorOptions, "limit">,
 ): AnalysisResourceConstraintError =>
   new AnalysisResourceConstraintError(
     operation,
@@ -218,9 +219,14 @@ export const reattributedResourceConstraint = (
     error.reportedLimits,
     {
       ...options,
-      ...resourceConstraintRecovery(error),
-      ...(error.limit === undefined ? {} : { limit: error.limit }),
-
+      ...(error.limit !== undefined
+        ? {
+            limit: error.limit,
+            ...(error.retryable === undefined
+              ? {}
+              : { retryable: error.retryable }),
+          }
+        : resourceConstraintRecovery(error)),
       ...(error.related === undefined ? {} : { related: error.related }),
       ...(error.requestSent === undefined
         ? {}
@@ -307,7 +313,10 @@ export const occupiedHostCapacityConstraint = (
   operation: string,
   reason: string,
   reportedLimits: Readonly<Record<string, JsonValue>>,
-  options: AnalysisErrorOptions & { readonly remediationAction: string },
+  options: Omit<AnalysisErrorOptions, "limit"> & {
+    readonly limit?: undefined;
+    readonly remediationAction: string;
+  },
 ): AnalysisResourceConstraintError =>
   new AnalysisResourceConstraintError(
     operation,
@@ -326,11 +335,11 @@ export const sessionSettingConstraint = (
   resource: (typeof ANALYSIS_RESOURCE_KINDS)[number],
   reason: string,
   reportedLimits: Readonly<Record<string, JsonValue>> | null,
-  options: Omit<AnalysisErrorOptions, "limit"> &
-    ResourceConstraintRecovery & {
-      readonly limit: NonNullable<AnalysisErrorOptions["limit"]>;
-      readonly requestSent?: boolean;
-    },
+  options: Omit<AnalysisErrorOptions, "limit"> & {
+    readonly limit: NonNullable<AnalysisErrorOptions["limit"]>;
+    readonly remediationAction?: never;
+    readonly requestSent?: boolean;
+  },
 ): AnalysisResourceConstraintError =>
   new AnalysisResourceConstraintError(
     operation,

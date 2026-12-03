@@ -112,10 +112,6 @@ export const playwrightTraceLimitRecovery = (
 ) => ({
   retryable: false as const,
   limit: playwrightTraceLimit(field, limits),
-  remediationAction:
-    limits[field] < PLAYWRIGHT_TRACE_LIMIT_BOUNDS[field].maximum
-      ? `Pass a larger trace_limits.${field} (up to ${String(PLAYWRIGHT_TRACE_LIMIT_BOUNDS[field].maximum)}) on the next call for the same complete trace; no restart is required. Reply paging does not raise it.`
-      : `trace_limits.${field} is at its maximum of ${String(limits[field])}; select a smaller complete recorder chunk.`,
 });
 
 export const traceMemberSchema = z.strictObject({

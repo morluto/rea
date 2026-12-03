@@ -4,7 +4,10 @@ import {
   AnalysisResourceConstraintError,
   type ResourceConstraintRecovery,
 } from "./analysisErrorCore.js";
-import type { AnalysisErrorOptions } from "./analysisErrorBase.js";
+import type {
+  AnalysisErrorOptions,
+  ExclusiveLimitOrRemediation,
+} from "./analysisErrorBase.js";
 import type { JsonValue } from "./jsonValue.js";
 import { ParseFailureError, reportedParseLimit } from "./parseFailure.js";
 
@@ -29,7 +32,7 @@ export const parseLimitConstraint = (
   operation: string,
   resource: (typeof ANALYSIS_RESOURCE_KINDS)[number],
   cause: ParseFailureError<"limit">,
-  options: Omit<AnalysisErrorOptions, "cause"> &
+  options: ExclusiveLimitOrRemediation<Omit<AnalysisErrorOptions, "cause">> &
     ResourceConstraintRecovery & {
       readonly path?: string | undefined;
       readonly legacyMaximumKey?: string;
@@ -71,7 +74,7 @@ export const toolsListPageBudgetConstraint = (
     readonly maximumBytes: number;
   },
   toolName: string,
-  options: Omit<AnalysisErrorOptions, "cause"> &
+  options: ExclusiveLimitOrRemediation<Omit<AnalysisErrorOptions, "cause">> &
     ResourceConstraintRecovery & { readonly requestSent?: boolean },
 ): AnalysisResourceConstraintError => {
   return new AnalysisResourceConstraintError(

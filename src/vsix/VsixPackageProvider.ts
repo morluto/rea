@@ -118,7 +118,7 @@ const vsixParseLimit = (
       // parseLimitConstraint preserves the measured bound in
       // details.reported_limits; budgetRecovery decides what it establishes.
       ...(parameter === undefined
-        ? {}
+        ? { limit: undefined }
         : budgetRecovery(
             parameter,
             cause.failure.limit.maximum,

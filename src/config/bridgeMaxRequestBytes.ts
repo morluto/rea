@@ -141,7 +141,6 @@ export const bridgeRequestOversizeError = (
         : { payload_bytes_at_least: payload.bytesAtLeast }),
     },
     {
-      remediationAction: recovery,
       retryable: false,
       limit: bridgeRequestLimit(limit),
       requestSent: false,
@@ -167,7 +166,6 @@ export const bridgeRequestLimitMismatchError = (
       client_max_request_bytes: limit.maximumBytes,
     },
     {
-      remediationAction: recovery,
       retryable: false,
       limit: bridgeRequestLimit(limit),
       requestSent: false,
@@ -186,7 +184,6 @@ export const bridgeResponseOversizeError = (
     `Cutter bridge response exceeded its framed transport limit of ${String(limit.maximumBytes)} bytes. ${recovery}`,
     limitFacts(limit),
     {
-      remediationAction: recovery,
       retryable: false,
       limit: bridgeRequestLimit(limit),
       requestSent: true,

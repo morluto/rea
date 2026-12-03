@@ -114,7 +114,7 @@ const beamFailure = (
             legacyMaximumKey: limit.name,
             retryable: false,
             ...(parameter === undefined
-              ? {}
+              ? { limit: undefined }
               : {
                   limit: {
                     ...erlangBeamBudgetLimit(parameter, limit.maximum),
@@ -135,18 +135,16 @@ const beamFailure = (
             failure.boundary ?? "memory",
             failure.message,
             reportedLimits,
-            {
-              cause: failure,
-              ...(failure.boundary === "file-size"
-                ? {
-                    retryable: false,
-                    limit: erlangBeamBudgetLimit(
-                      "max_file_bytes",
-                      input.max_file_bytes,
-                    ),
-                  }
-                : {}),
-            },
+            failure.boundary === "file-size"
+              ? {
+                  cause: failure,
+                  retryable: false,
+                  limit: erlangBeamBudgetLimit(
+                    "max_file_bytes",
+                    input.max_file_bytes,
+                  ),
+                }
+              : { cause: failure },
           );
         return undefined;
       },

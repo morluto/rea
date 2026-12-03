@@ -366,7 +366,6 @@ const inputBudgetExceeded = (
     },
     {
       retryable: false,
-      remediationAction,
       // Only a larger selectable budget admits the file.
       ...(observedBytes !== null &&
       observedBytes <= MAXIMUM_DISPATCH_METADATA_INPUT_BYTES
@@ -382,7 +381,7 @@ const inputBudgetExceeded = (
               applies_at: "next_call",
             } as const,
           }
-        : {}),
+        : { remediationAction }),
     },
   );
 };

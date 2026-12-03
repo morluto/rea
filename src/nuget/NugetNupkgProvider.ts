@@ -78,7 +78,7 @@ const nupkgFailure = (
               path: input.path,
               retryable: false,
               ...(parameter === undefined
-                ? {}
+                ? { limit: undefined }
                 : budgetRecovery(
                     parameter,
                     failure.failure.limit.maximum,

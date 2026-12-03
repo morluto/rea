@@ -129,7 +129,6 @@ export class SourceMapDecoder implements WebSourceMapPort {
         `${input.path}: Source-map admission exhausted. ${recovery}`,
         {
           limit: sourceMapBudgetLimit(field, value, requiredValue),
-          remediationAction: recovery,
         },
       );
     };

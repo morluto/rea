@@ -88,7 +88,6 @@ describe("EspNvsService", () => {
             {
               retryable: false,
               limit: espNvsBudgetLimit("max_file_bytes", input.max_file_bytes),
-              remediationAction: "Raise max_file_bytes.",
             },
           ),
         ),

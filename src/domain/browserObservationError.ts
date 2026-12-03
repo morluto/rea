@@ -6,6 +6,7 @@ import {
   AnalysisError,
   type AnalysisCleanupObservation,
   type AnalysisErrorOptions,
+  type ExclusiveLimitOrRemediation,
 } from "./analysisErrorBase.js";
 import { AnalysisCancelledError } from "./analysisErrorCore.js";
 import { errorMessage } from "../kernel/errorMessage.js";
@@ -50,9 +51,8 @@ export class BrowserObservationError extends AnalysisError {
   constructor(
     readonly operation: BrowserObservationOperation,
     readonly reason: BrowserObservationFailureReason,
-    options?: AnalysisErrorOptions & {
+    options?: ExclusiveLimitOrRemediation & {
       readonly detail?: string;
-      readonly remediationAction?: string;
       readonly reportedLimits?: Readonly<Record<string, JsonValue>>;
     },
   ) {
@@ -86,13 +86,16 @@ export class BrowserObservationError extends AnalysisError {
     operation: BrowserObservationOperation,
   ): BrowserObservationError {
     if (operation === this.operation) return this;
+    const recovery =
+      this.limit !== undefined
+        ? { limit: this.limit }
+        : this.remediationAction === undefined
+          ? {}
+          : { remediationAction: this.remediationAction };
     return new BrowserObservationError(operation, this.reason, {
       cause: this.cause,
       ...(this.detail === undefined ? {} : { detail: this.detail }),
-      ...(this.remediationAction === undefined
-        ? {}
-        : { remediationAction: this.remediationAction }),
-      ...(this.limit === undefined ? {} : { limit: this.limit }),
+      ...recovery,
       ...(this.reportedLimits === undefined
         ? {}
         : { reportedLimits: this.reportedLimits }),

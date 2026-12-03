@@ -124,15 +124,11 @@ export const analysisErrorRemediationAction = (
     return error.remediationAction;
   if (error instanceof ProviderAdapterError && error.userMessage === undefined)
     return unclassifiedProviderRemediation(error.providerId);
-  if (
-    error instanceof BrowserObservationError &&
-    error.remediationAction !== undefined
-  )
-    return error.remediationAction;
   if (error instanceof BrowserObservationError) {
     const refusal = analysisErrorRefusal(error);
     if (refusal !== undefined)
       return analysisRefusalRemediation(refusal, callerLifetime);
+    if (error.remediationAction !== undefined) return error.remediationAction;
   }
   if (
     error instanceof BrowserObservationError &&
@@ -168,11 +164,11 @@ export const analysisErrorRemediationAction = (
       analysisErrorRelatedInputs(error),
     );
   if (error instanceof AnalysisResourceConstraintError) {
-    if (error.remediationAction !== undefined) return error.remediationAction;
     const refusal = analysisErrorRefusal(error);
-    return refusal === undefined
-      ? measuredResourceRemediation(error.resource)
-      : analysisRefusalRemediation(refusal, callerLifetime);
+    if (refusal !== undefined)
+      return analysisRefusalRemediation(refusal, callerLifetime);
+    if (error.remediationAction !== undefined) return error.remediationAction;
+    return measuredResourceRemediation(error.resource);
   }
   if (
     error instanceof AnalysisTimeoutError &&
@@ -180,15 +176,11 @@ export const analysisErrorRemediationAction = (
   )
     return error.remediationAction;
   if (error instanceof AnalysisTimeoutError) return timeoutRemediation(error);
-  if (
-    error instanceof ArtifactOperationError &&
-    error.remediationAction !== undefined
-  )
-    return error.remediationAction;
   if (error instanceof ArtifactOperationError) {
     const refusal = analysisErrorRefusal(error);
     if (refusal !== undefined)
       return analysisRefusalRemediation(refusal, callerLifetime);
+    if (error.remediationAction !== undefined) return error.remediationAction;
   }
   if (
     error instanceof ArtifactOperationError &&

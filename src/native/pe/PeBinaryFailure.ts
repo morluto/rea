@@ -41,9 +41,7 @@ interface PeBinaryFailureOptions<Limit extends string> {
   readonly limitRecovery?: (
     limit: Limit,
     failure: BinaryResourceFailure,
-  ) => ResourceConstraintRecovery & {
-    readonly limit?: AnalysisErrorOptions["limit"];
-  };
+  ) => Parameters<typeof parseLimitConstraint>[3];
   /** A verified report the failure keeps, such as one completed before final cleanup failed. */
   readonly completed?: AnalysisPartialObservation;
 }

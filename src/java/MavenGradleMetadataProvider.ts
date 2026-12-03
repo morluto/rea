@@ -114,23 +114,26 @@ const mavenGradleMetadataFailure = (
             return undefined;
           const { name, maximum, required } = failure.failure.limit;
           const field = REPORT_LIMIT_FIELDS.find((field) => field === name);
-          const limit =
+          const baseLimit =
             field === undefined
               ? undefined
               : mavenGradleReportLimit(field, maximum);
+          const isEarlyStopCount =
+            field === "xml_nodes" || field === "unresolved_records";
+          const limit =
+            baseLimit === undefined
+              ? undefined
+              : {
+                  ...baseLimit,
+                  ...(typeof required === "number" &&
+                  (!isEarlyStopCount || required > baseLimit.maximum)
+                    ? { required_value: required }
+                    : {}),
+                };
           return parseLimitConstraint(OPERATION, "memory", failure, {
             path: input.path,
             retryable: false,
-            ...(limit === undefined
-              ? {}
-              : {
-                  limit,
-                  remediationAction:
-                    maximum < limit.maximum &&
-                    (required === undefined || required <= limit.maximum)
-                      ? `Pass a larger ${limit.parameter}${required === undefined ? "" : ` (at least ${String(required)})`} on the next call for the same document; no restart is required.`
-                      : `${limit.parameter} cannot exceed ${String(limit.maximum)}, which does not admit this document; select a document within that bound.`,
-                }),
+            ...(limit === undefined ? { limit: undefined } : { limit }),
           });
         },
         fileSize: (failure) =>

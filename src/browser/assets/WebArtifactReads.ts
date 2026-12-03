@@ -213,10 +213,11 @@ const webArtifactPrimaryError = (
         : cause.message,
       {
         cause,
-        ...(limit === undefined ? {} : { limit }),
-        ...(cause.reason === "limit" && context.limitRecovery !== undefined
-          ? { remediationAction: context.limitRecovery }
-          : {}),
+        ...(limit !== undefined
+          ? { limit }
+          : cause.reason === "limit" && context.limitRecovery !== undefined
+            ? { remediationAction: context.limitRecovery }
+            : {}),
         ...(cause.integrityCheck === undefined
           ? {}
           : { integrityCheck: cause.integrityCheck }),

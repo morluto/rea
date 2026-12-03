@@ -179,9 +179,10 @@ export const debuggerResourceConstraintError = (
     `${summary} ${recovery}`,
     { ...facts, ...reported },
     {
-      remediationAction: `${remediation} ${recovery}`,
       diagnostics: facts,
-      ...(limit === undefined ? {} : { limit }),
+      ...(limit === undefined
+        ? { remediationAction: `${remediation} ${recovery}` }
+        : { limit }),
     },
   );
 };
