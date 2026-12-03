@@ -584,6 +584,7 @@
 * **pyinstaller:** share PYZ container projection ([#15485](https://github.com/morluto/rea/issues/15485)) ([e233afb](https://github.com/morluto/rea/commit/e233afbe50762131a29efe216b63069ef5652eda))
 * **python:** share constant summary cases ([#16276](https://github.com/morluto/rea/issues/16276)) ([7c88b2e](https://github.com/morluto/rea/commit/7c88b2ea920c7e3746a18917b33210fbc253c88d))
 * **python:** share marshal remaining-byte checks ([#15799](https://github.com/morluto/rea/issues/15799)) ([16e14fa](https://github.com/morluto/rea/commit/16e14faf94e86f2567c65b9ee1467d29f212c0c6))
+* **python:** share marshal string projection ([#16385](https://github.com/morluto/rea/issues/16385)) ([51475a6](https://github.com/morluto/rea/commit/51475a6341c256530f9f9e943692962d414e7e38))
 * **qlog:** reuse facet request shapes ([#16023](https://github.com/morluto/rea/issues/16023)) ([8393d3b](https://github.com/morluto/rea/commit/8393d3bf07d3f18294b21aed6753b96fcba5a4f2))
 * **query:** reuse canonical ordering for environment roles ([#15857](https://github.com/morluto/rea/issues/15857)) ([e1c8b0b](https://github.com/morluto/rea/commit/e1c8b0b0de4a7315741dec81c1158731ae8e0bbf))
 * **reconstruction:** share surface artifact digest lookup ([#16152](https://github.com/morluto/rea/issues/16152)) ([0cf144d](https://github.com/morluto/rea/commit/0cf144d516b9025386e5a101a0eec39dc632c3a3))
