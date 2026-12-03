@@ -570,6 +570,7 @@
 * **ntfs:** share buffered record slices ([#15645](https://github.com/morluto/rea/issues/15645)) ([b892fa3](https://github.com/morluto/rea/commit/b892fa37fd2bf6d242ccc0a609d23c8f2c940dfc))
 * **ntfs:** share MFT inventory accounting ([#16182](https://github.com/morluto/rea/issues/16182)) ([0bd7b96](https://github.com/morluto/rea/commit/0bd7b9625cc69ef48ed196e9743c67c3169d9c1b))
 * **nuget:** share manifest report construction ([#15483](https://github.com/morluto/rea/issues/15483)) ([be4cdec](https://github.com/morluto/rea/commit/be4cdec7ca8913928a7986433ee70bbaabb6c07a))
+* **nuget:** share nuspec metadata child lookup ([#16421](https://github.com/morluto/rea/issues/16421)) ([d918061](https://github.com/morluto/rea/commit/d91806102f81a9b71364127d8eb514a3fcdaa7fe))
 * **nuget:** share package XML metadata parsing ([#15873](https://github.com/morluto/rea/issues/15873)) ([f3df7b5](https://github.com/morluto/rea/commit/f3df7b54708d76e2ab551738d717085114db5c0c))
 * **nvs:** share decoded slot provenance ([#16199](https://github.com/morluto/rea/issues/16199)) ([7cfee63](https://github.com/morluto/rea/commit/7cfee63b4323d2dd9e7d863b619c5158a6ad2a84))
 * **nvs:** share variable-span entry assembly ([#15993](https://github.com/morluto/rea/issues/15993)) ([e83aa9f](https://github.com/morluto/rea/commit/e83aa9f1127f9d4ce1ee7a98092d3189cbdb70e4))
