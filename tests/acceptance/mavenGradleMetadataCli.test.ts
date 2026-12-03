@@ -4,8 +4,7 @@ import { join } from "node:path";
 import { expect } from "vitest";
 import { contractNamed } from "../../src/cli/contractCliDescription.js";
 import { MAVEN_GRADLE_METADATA_TOOL_CONTRACTS } from "../../src/contracts/java/mavenGradleMetadataToolContracts.js";
-import { SESSION_TOOL_CONTRACTS } from "../../src/contracts/sessionToolContracts.js";
-import { parseEvidenceBundle } from "../../src/domain/evidenceBundle.js";
+import { parseMcpEvidenceBundle } from "../fixtures/mcpEvidenceBundle.js";
 import { parseMcpToolError } from "../fixtures/mcpToolError.js";
 import {
   gradleModuleFixture,
@@ -14,16 +13,33 @@ import {
   qualifiedMavenPropertiesFixture,
 } from "../../src/java/MavenGradleMetadata.fixture.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
-import { cliTest } from "../support/cli/cliFixture.js";
+import { cliTest, type TestCli } from "../support/cli/cliFixture.js";
 
 const outputSchema = contractNamed(
   MAVEN_GRADLE_METADATA_TOOL_CONTRACTS,
   "inspect_maven_gradle_metadata",
 ).outputSchema;
-const bundleOutputSchema = contractNamed(
-  SESSION_TOOL_CONTRACTS,
-  "get_evidence_bundle",
-).outputSchema;
+const checkRetainedMavenEvidence = async (
+  cli: TestCli,
+  path: string,
+  report: ReturnType<typeof outputSchema.parse>["normalized_result"],
+) => {
+  const call = await cli.sharedMcpCall?.();
+  if (call === undefined) throw new Error("Expected a stdio MCP session");
+  const response = await call("inspect_maven_gradle_metadata", { path });
+  expect(response.isError, JSON.stringify(response)).not.toBe(true);
+  const evidence = outputSchema.parse(response.structuredContent);
+  expect(evidence.normalized_result).toEqual(report);
+  const retained = await call("get_evidence_bundle", { detail: "complete" });
+  expect(retained.isError, JSON.stringify(retained)).not.toBe(true);
+  const bundle = parseMcpEvidenceBundle(retained);
+  expect(
+    bundle.records.find(
+      (record) => record.evidence_id === evidence.evidence_id,
+    ),
+  ).toEqual(evidence);
+  return { response, retained };
+};
 
 cliTest(
   "refuses a POM at report_limits.xml_nodes and reports it when raised through CLI and MCP",
@@ -146,22 +162,11 @@ cliTest(
       status: "complete",
       examined_bytes: bytes.length,
     });
-    const call = await cli.sharedMcpCall?.();
-    if (call === undefined) throw new Error("Expected a stdio MCP session");
-    const response = await call("inspect_maven_gradle_metadata", { path });
-    expect(response.isError, JSON.stringify(response)).not.toBe(true);
-    const evidence = outputSchema.parse(response.structuredContent);
-    expect(evidence.normalized_result).toEqual(report);
-    const retained = await call("get_evidence_bundle", { detail: "complete" });
-    expect(retained.isError, JSON.stringify(retained)).not.toBe(true);
-    const bundle = parseEvidenceBundle(
-      bundleOutputSchema.parse(retained.structuredContent).result,
+    const { response, retained } = await checkRetainedMavenEvidence(
+      cli,
+      path,
+      report,
     );
-    expect(
-      bundle.records.find(
-        (record) => record.evidence_id === evidence.evidence_id,
-      ),
-    ).toEqual(evidence);
     expect(JSON.stringify([cliEvidence, response, retained])).not.toContain(
       "fixture-password",
     );
@@ -219,22 +224,7 @@ cliTest(
       bytes: bytes.length,
       sha256: createHash("sha256").update(bytes).digest("hex"),
     });
-    const call = await cli.sharedMcpCall?.();
-    if (call === undefined) throw new Error("Expected a stdio MCP session");
-    const response = await call("inspect_maven_gradle_metadata", { path });
-    expect(response.isError, JSON.stringify(response)).not.toBe(true);
-    const evidence = outputSchema.parse(response.structuredContent);
-    expect(evidence.normalized_result).toEqual(report);
-    const retained = await call("get_evidence_bundle", { detail: "complete" });
-    expect(retained.isError, JSON.stringify(retained)).not.toBe(true);
-    const bundle = parseEvidenceBundle(
-      bundleOutputSchema.parse(retained.structuredContent).result,
-    );
-    expect(
-      bundle.records.find(
-        (record) => record.evidence_id === evidence.evidence_id,
-      ),
-    ).toEqual(evidence);
+    await checkRetainedMavenEvidence(cli, path, report);
     expect((await readFile(path)).equals(bytes)).toBe(true);
   },
 );
@@ -285,22 +275,7 @@ cliTest(
       coverage: { examined_bytes: Buffer.byteLength(source) },
       unresolved: expected,
     });
-    const call = await cli.sharedMcpCall?.();
-    if (call === undefined) throw new Error("Expected a stdio MCP session");
-    const response = await call("inspect_maven_gradle_metadata", { path });
-    expect(response.isError, JSON.stringify(response)).not.toBe(true);
-    const evidence = outputSchema.parse(response.structuredContent);
-    expect(evidence.normalized_result).toEqual(cliEvidence.normalized_result);
-    const retained = await call("get_evidence_bundle", { detail: "complete" });
-    expect(retained.isError, JSON.stringify(retained)).not.toBe(true);
-    const bundle = parseEvidenceBundle(
-      bundleOutputSchema.parse(retained.structuredContent).result,
-    );
-    expect(
-      bundle.records.find(
-        (record) => record.evidence_id === evidence.evidence_id,
-      ),
-    ).toEqual(evidence);
+    await checkRetainedMavenEvidence(cli, path, cliEvidence.normalized_result);
   },
 );
 
@@ -455,9 +430,7 @@ cliTest(
         detail: "complete",
       });
       expect(retained.isError, JSON.stringify(retained)).not.toBe(true);
-      const bundle = parseEvidenceBundle(
-        bundleOutputSchema.parse(retained.structuredContent).result,
-      );
+      const bundle = parseMcpEvidenceBundle(retained);
       for (const evidence of observed)
         expect(
           bundle.records.find(

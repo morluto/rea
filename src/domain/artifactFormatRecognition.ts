@@ -7,6 +7,10 @@ import { hasImage4Prefix } from "./apple/image4.js";
 import { hasDfuSePrefix, isDfuSeFile } from "./firmware/dfuse.js";
 import { ESP8266_REFUSAL, recognizeEspImage } from "./firmware/espImage.js";
 import { hasFitImagesNode } from "./firmware/fitImage.js";
+import {
+  MCUBOOT_V1_REFUSAL,
+  recognizeMcubootPrefix,
+} from "./firmware/mcuboot.js";
 import { detectHexRecordEncoding } from "./firmware/hexRecords.js";
 import { hasUf2Block } from "./firmware/uf2.js";
 import { hasGodotPckHeader } from "./godotPckFormat.js";
@@ -107,6 +111,7 @@ export type RecognizedArtifactFormat = Extract<
   | "esp-image"
   | "fit"
   | "swf"
+  | "mcuboot"
   | "qualcomm-mbn"
   | "apple-img4"
   | "ntfs-mft"
@@ -194,6 +199,25 @@ const when =
   ({ prefix }: ArtifactRecognitionInput): Recognition | undefined =>
     claims(prefix) ? { state: "recognized", format } : undefined;
 
+const whenClaimed =
+  (
+    format: RecognizedArtifactFormat,
+    recognize: (
+      prefix: Buffer,
+      fileSize: number,
+    ) =>
+      | { state: "recognized" }
+      | { state: "refused"; reason: string }
+      | undefined,
+  ): ArtifactFormatRecognizer =>
+  ({ prefix, fileSize }) => {
+    const claim = recognize(prefix, fileSize);
+    if (claim === undefined) return undefined;
+    return claim.state === "recognized"
+      ? { state: "recognized", format }
+      : { state: "refused", format, reason: claim.reason };
+  };
+
 /**
  * The Mega Drive layout this prefix shows. It yields to ELF, Mach-O, DOS MZ
  * and FAT, so a native header is not claimed because its bytes also match.
@@ -225,13 +249,7 @@ export const ARTIFACT_FORMAT_RECOGNIZERS: readonly ArtifactFormatRecognizer[] =
         ? { state: "recognized", format: "ines" }
         : { state: "refused", format: "ines", reason: layout.error.detail };
     },
-    ({ prefix, fileSize }) => {
-      const claim = n64RomRecognition(prefix, fileSize);
-      if (claim === undefined) return undefined;
-      return claim.state === "recognized"
-        ? { state: "recognized", format: "n64-rom" }
-        : { state: "refused", format: "n64-rom", reason: claim.reason };
-    },
+    whenClaimed("n64-rom", n64RomRecognition),
     when("zip", hasZipSignature),
     when("godot-pck", hasGodotPckHeader),
     when("unityfs", hasUnityFsHeader),
@@ -258,40 +276,21 @@ export const ARTIFACT_FORMAT_RECOGNIZERS: readonly ArtifactFormatRecognizer[] =
     when("bink2", hasBink2Header),
     when("vulkan-pipeline-cache", hasVulkanPipelineCacheHeader),
     when("uimage", hasUImageMagic),
+    ({ prefix }) => {
+      const mcuboot = recognizeMcubootPrefix(prefix);
+      if (mcuboot === undefined) return undefined;
+      return mcuboot === "mcuboot"
+        ? { state: "recognized", format: "mcuboot" }
+        : { state: "refused", format: "mcuboot", reason: MCUBOOT_V1_REFUSAL };
+    },
     when("nso", hasNsoMagic),
     when("nro", hasNroMagic),
     when("android-boot-image", hasAndroidBootImageMagic),
     when("android-dtbo", hasAndroidDtboMagic),
     when("android-vbmeta", hasAndroidVbmetaMagic),
-    ({ prefix }) => {
-      const ota = recognizeAndroidOtaPayload(prefix);
-      if (ota === undefined) return undefined;
-      return ota.state === "recognized"
-        ? { state: "recognized", format: "android-ota-payload" }
-        : {
-            state: "refused",
-            format: "android-ota-payload",
-            reason: ota.reason,
-          };
-    },
-    ({ prefix, fileSize }) => {
-      const ubi = recognizeUbiImage(prefix, fileSize);
-      if (ubi === undefined) return undefined;
-      return ubi.state === "recognized"
-        ? { state: "recognized", format: "ubi-image" }
-        : { state: "refused", format: "ubi-image", reason: ubi.reason };
-    },
-    ({ prefix }) => {
-      const sparse = recognizeAndroidSparseImage(prefix);
-      if (sparse === undefined) return undefined;
-      return sparse.state === "recognized"
-        ? { state: "recognized", format: "android-sparse-image" }
-        : {
-            state: "refused",
-            format: "android-sparse-image",
-            reason: sparse.reason,
-          };
-    },
+    whenClaimed("android-ota-payload", recognizeAndroidOtaPayload),
+    whenClaimed("ubi-image", recognizeUbiImage),
+    whenClaimed("android-sparse-image", recognizeAndroidSparseImage),
     ({ prefix }) => {
       const format = detectHexRecordEncoding(prefix);
       return format === undefined ? undefined : { state: "recognized", format };

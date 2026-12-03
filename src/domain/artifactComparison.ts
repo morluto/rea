@@ -517,20 +517,6 @@ const classifyIntegrity = (
   return null;
 };
 
-const classifyAvailability = (
-  input: ClassifyPathInput,
-  base: ReturnType<typeof buildArtifactChangeBase>,
-): ArtifactChange | null => {
-  if (
-    input.leftOccurrence?.hash_status !== "verified" ||
-    input.rightOccurrence?.hash_status !== "verified" ||
-    input.leftNode === undefined ||
-    input.rightNode === undefined
-  )
-    return { ...base, classification: "unknown", dimensions: ["availability"] };
-  return null;
-};
-
 const classifyPath = (input: ClassifyPathInput): ArtifactChange | null => {
   const base = buildArtifactChangeBase(input);
   // A declared/observed mismatch is known even without an opposite occurrence.
@@ -540,15 +526,20 @@ const classifyPath = (input: ClassifyPathInput): ArtifactChange | null => {
   if (presence !== null) return presence;
   const stored = classifyStoredRecords(input, base);
   if (stored !== undefined) return stored;
-  const availability = classifyAvailability(input, base);
-  if (availability !== null) {
-    const known = occurrenceDifferences(input);
+  const occurrence = occurrenceDifferences(input);
+  const { leftNode: left, rightNode: right } = input;
+  if (
+    input.leftOccurrence?.hash_status !== "verified" ||
+    input.rightOccurrence?.hash_status !== "verified" ||
+    left === undefined ||
+    right === undefined
+  ) {
     const dimensions: ArtifactChange["dimensions"] = [];
-    if (known.kind) dimensions.push("kind");
-    if (known.format) dimensions.push("format");
-    if (known.executable) dimensions.push("executable");
+    if (occurrence.kind) dimensions.push("kind");
+    if (occurrence.format) dimensions.push("format");
+    if (occurrence.executable) dimensions.push("executable");
     if (input.relations === "changed") dimensions.push("relations");
-    if (known.metadata || declaredDigestsDiffer(input))
+    if (occurrence.metadata || declaredDigestsDiffer(input))
       dimensions.push("metadata");
     dimensions.push("availability");
     return {
@@ -559,8 +550,7 @@ const classifyPath = (input: ClassifyPathInput): ArtifactChange | null => {
       dimensions,
     };
   }
-  const dimensions = changedDimensions(input);
-  const occurrence = occurrenceDifferences(input);
+  const dimensions = changedDimensions(left, right, occurrence, input);
   if (
     input.rootContentIdentityUnknown ||
     declarationUnknown(input.metadata) ||
@@ -568,15 +558,9 @@ const classifyPath = (input: ClassifyPathInput): ArtifactChange | null => {
     occurrence.formatUnknown ||
     occurrence.executableUnknown ||
     input.relations === "unknown" ||
-    differsWithUnknown(input.leftNode?.format, input.rightNode?.format) ||
-    differsWithMissing(
-      input.leftNode?.media_type,
-      input.rightNode?.media_type,
-    ) ||
-    differsWithMissing(
-      input.leftNode?.architecture,
-      input.rightNode?.architecture,
-    )
+    differsWithUnknown(left.format, right.format) ||
+    differsWithMissing(left.media_type, right.media_type) ||
+    differsWithMissing(left.architecture, right.architecture)
   ) {
     if (dimensions.length === 0)
       return {
@@ -852,19 +836,12 @@ const declaredDigestsDiffer = (input: OccurrencePair): boolean => {
   return left.algorithm === right.algorithm && left.digest !== right.digest;
 };
 
-const changedDimensions = (input: {
-  readonly metadata: OccurrenceMetadata;
-  readonly leftNode: ArtifactNode | undefined;
-  readonly rightNode: ArtifactNode | undefined;
-  readonly leftOccurrence: ArtifactOccurrence | undefined;
-  readonly rightOccurrence: ArtifactOccurrence | undefined;
-  readonly relations: FactComparison;
-  readonly compareRootContentDigest: boolean;
-}): z.infer<typeof comparisonDimensionSchema>[] => {
-  const left = input.leftNode;
-  const right = input.rightNode;
-  if (left === undefined || right === undefined) return ["availability"];
-  const occurrence = occurrenceDifferences(input);
+const changedDimensions = (
+  left: ArtifactNode,
+  right: ArtifactNode,
+  occurrence: ReturnType<typeof occurrenceDifferences>,
+  input: Pick<ClassifyPathInput, "relations" | "compareRootContentDigest">,
+): ArtifactChange["dimensions"] => {
   const checks: readonly [
     z.infer<typeof comparisonDimensionSchema>,
     boolean,

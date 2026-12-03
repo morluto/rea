@@ -17,15 +17,8 @@ import {
   type AdmittedView,
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
-import {
-  completeWithinViewCoverage,
-  pageViewCoverage,
-} from "./analysisViewCoverage.js";
-import type { JsonValue } from "../jsonValue.js";
-import {
-  PLACEHOLDER_COVERAGE,
-  selectByteBoundedViewRows,
-} from "./byteBoundedViewRows.js";
+import { completeWithinViewCoverage } from "./analysisViewCoverage.js";
+import { selectByteBoundedFacetPage } from "./byteBoundedViewRows.js";
 import { analysisTextPage } from "./analysisViewText.js";
 import { evidenceFileTarget } from "../evidence.js";
 
@@ -129,7 +122,6 @@ export const pcapSummarySchema = captureSchema
 type Capture = z.output<typeof captureSchema>;
 type DnsQuery = Capture["dns_queries"][number];
 type PcapView = z.output<typeof pcapViewRequestSchema>;
-type Page = z.output<typeof pcapViewPageSchema>;
 
 const readCaptureParent = createAnalysisViewResultReader(captureSchema);
 
@@ -232,39 +224,21 @@ const selectDnsQuery = (
   return matched;
 };
 
-const selectRows = (
+const selectRows = <Envelope extends { readonly parent_evidence_id: string }>(
   capture: Capture,
   view: Exclude<PcapView, { facet: "diagnostics" }>,
-  envelope: Record<string, unknown> & { readonly parent_evidence_id: string },
-): Result<
-  { page: Exclude<Page, { facet: "diagnostics" }>; total: number },
-  AnalysisError
-> => {
+  envelope: Envelope,
+) => {
   const select = <Facet extends string, Source, Row>(
     facet: Facet,
     rows: readonly Source[],
     project: (row: Source) => Row,
-  ) => {
-    const bounded = selectByteBoundedViewRows(
-      rows,
-      view,
-      { matches: undefined, project },
-      {
-        parentEvidenceId: envelope.parent_evidence_id,
-        envelope: {
-          ...envelope,
-          page: { facet, items: [] },
-          coverage: PLACEHOLDER_COVERAGE,
-        } as JsonValue,
-        facet: `PCAP ${facet}`,
-      },
-    );
-    if (!bounded.ok) return bounded;
-    return ok({
-      page: { facet, items: bounded.value.rows },
-      total: bounded.value.total,
+  ) =>
+    selectByteBoundedFacetPage(rows, view, envelope, {
+      facet,
+      label: `PCAP ${facet}`,
+      project,
     });
-  };
   const identity = <Row>(row: Row): Row => row;
   switch (view.facet) {
     case "endpoints":
@@ -371,16 +345,5 @@ export const projectPcapCaptureView = (
     ...shared,
     source_coverage: capture.coverage,
   };
-  const selected = selectRows(capture, view, envelope);
-  return selected.ok
-    ? ok({
-        ...envelope,
-        page: selected.value.page,
-        coverage: pageViewCoverage(
-          view.offset,
-          selected.value.page.items.length,
-          selected.value.total,
-        ),
-      })
-    : selected;
+  return selectRows(capture, view, envelope);
 };

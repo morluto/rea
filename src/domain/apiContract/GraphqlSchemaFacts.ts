@@ -78,8 +78,7 @@ export function* collectGraphqlSchemaFacts(
           : [],
       source,
     };
-    inventory.retain(row);
-    inventory.types.push(row);
+    inventory.retain(inventory.types, row);
     if ("fields" in definition) {
       for (const field of definition.fields ?? []) {
         const location = graphqlSource(input.artifact, "schema", field);
@@ -94,8 +93,7 @@ export function* collectGraphqlSchemaFacts(
           named_type: namedType(field.type),
           source: location,
         };
-        inventory.retain(fact);
-        inventory.fields.push(fact);
+        inventory.retain(inventory.fields, fact);
         inventory.fieldIdsByStart.set(location.start_utf16, fact.field_id);
         if (++examined % 128 === 0) yield;
       }

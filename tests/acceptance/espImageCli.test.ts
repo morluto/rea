@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, onTestFinished } from "vitest";
+import { readArtifactInspection } from "../support/cli/artifactInspection.js";
 import { cliTest } from "../support/cli/cliFixture.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import {
@@ -13,10 +14,8 @@ import {
 } from "../fixtures/espImage.js";
 import { ESP8266_REFUSAL } from "../../src/domain/firmware/espImage.js";
 import { parseEvidence } from "../../src/domain/evidence.js";
-import { artifactInspectionResultSchema } from "../../src/domain/artifactInspection.js";
 import {
   artifactExtractionResultSchema,
-  artifactInventoryResultSchema,
   type ArtifactInventoryResult,
 } from "../../src/domain/artifactGraph.js";
 import { ESP_IMAGE_LIMITATIONS } from "../../src/domain/firmware/espImageFacts.js";
@@ -130,13 +129,7 @@ cliTest.for(cases)(
     const inspected = await cli.run({
       arguments: ["inspect-artifact", source, "--json"],
     });
-    expect(inspected.exitCode, inspected.stdout + inspected.stderr).toBe(0);
-    const inspection = artifactInspectionResultSchema.parse(
-      parseEvidence(inspected.json).normalized_result,
-    );
-    const graph = artifactInventoryResultSchema.parse(
-      inspection.substeps[0]?.evidence.normalized_result,
-    );
+    const { inspection, graph } = readArtifactInspection(inspected);
     expect(graph.manifest.root_format).toBe("esp-image");
     expect(graph.coverage.status).toBe("complete");
     if (role === "app") assertAppFacts(graph, bytes);

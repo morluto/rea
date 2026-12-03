@@ -56,6 +56,20 @@ def markdown_ids(path):
     return identifiers | parser.ids
 
 
+def checked_references(references, label, errors, *, obsolete_hint=""):
+    """Yield parsed references while recording rejected URLs in encounter order."""
+    for reference in references:
+        try:
+            url = split_reference(reference)
+        except ValueError as error:
+            errors.append(f"{label}: invalid URL {reference!r}: {error}")
+            continue
+        if url.hostname == LEGACY_ORIGIN and (url.path == "/rea" or url.path.startswith("/rea/")):
+            errors.append(f"{label}: obsolete website URL: {reference}{obsolete_hint}")
+            continue
+        yield reference, url
+
+
 def check_repository_links(root):
     """Check local links in website Markdown and current-repository source links."""
     root = root.resolve()
@@ -69,15 +83,7 @@ def check_repository_links(root):
         sources[path] = parser.references
     for path, references in sources.items():
         label = path.relative_to(root).as_posix()
-        for reference in references:
-            try:
-                url = split_reference(reference)
-            except ValueError as error:
-                errors.append(f"{label}: invalid URL {reference!r}: {error}")
-                continue
-            if url.hostname == LEGACY_ORIGIN and (url.path == "/rea" or url.path.startswith("/rea/")):
-                errors.append(f"{label}: obsolete website URL: {reference}")
-                continue
+        for reference, url in checked_references(references, label, errors):
             if url.hostname == "github.com":
                 match = re.match(r"^/morluto/rea/(?:blob|tree)/main/(.+)$", url.path)
                 if not match:
@@ -327,18 +333,13 @@ def check_search_metadata(site, pages):
                 "robots.txt: expected crawl access and one absolute rea.tools sitemap directive"
             )
 
+    preview_header = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR" + struct.pack(">II", 1200, 630)
     for preview in sorted(previews):
         image = site / preview
         if not image.is_file():
             errors.append(f"Social preview PNG is missing: {preview}; run scripts/prepare-website.py")
-        else:
-            header = image.read_bytes()[:24]
-            if (
-                len(header) != 24
-                or header[:16] != b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"
-                or struct.unpack(">II", header[16:24]) != (1200, 630)
-            ):
-                errors.append("Social preview must be a 1200 × 630 PNG")
+        elif not image.read_bytes().startswith(preview_header):
+            errors.append("Social preview must be a 1200 Ã— 630 PNG")
     return len(indexable), errors
 
 
@@ -363,15 +364,7 @@ def check_site(site):
             if identifier not in page.ids:
                 errors.append(f"{label}: missing copy target: {identifier}")
         text_urls = [match.group().rstrip(".,;)") for match in SITE_TEXT_URL.finditer(" ".join(page.text))]
-        for reference in page.references + text_urls:
-            try:
-                url = split_reference(reference)
-            except ValueError as error:
-                errors.append(f"{label}: invalid URL {reference!r}: {error}")
-                continue
-            if url.hostname == LEGACY_ORIGIN and (url.path == "/rea" or url.path.startswith("/rea/")):
-                errors.append(f"{label}: obsolete website URL: {reference}; use rea.tools")
-                continue
+        for reference, url in checked_references(page.references + text_urls, label, errors, obsolete_hint="; use rea.tools"):
             if url.hostname == "rea.tools":
                 if url.scheme != "https" or url.netloc != "rea.tools":
                     errors.append(f"{label}: website URL must use {SITE_ORIGIN}: {reference}")

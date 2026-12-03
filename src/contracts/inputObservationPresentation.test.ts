@@ -4,6 +4,7 @@ import { expect, it } from "vitest";
 
 import { z } from "zod";
 
+import { validatorFor } from "./advertisedSchemaValidator.fixture.js";
 import { BROWSER_TOOL_CONTRACTS } from "./browserToolContracts.js";
 import { presentOutputJsonSchema } from "./outputSchemaPresentation.js";
 import {
@@ -205,10 +206,7 @@ it.each(
       ...schema,
     };
     const advertised = presentOutputJsonSchema(canonical);
-    const create = () =>
-      dialect === "draft-07"
-        ? new Ajv({ strict: false })
-        : new Ajv2020({ strict: false });
+    const create = () => validatorFor(dialect);
     expect(create().compile(canonical)(input), `${name} canonical`).toBe(true);
     expect(create().compile(advertised)(input), `${name} advertised`).toBe(
       true,
@@ -369,10 +367,7 @@ it.each(["draft-07", "draft-2020-12"] as const)(
       unevaluatedProperties: false,
     };
     const advertised = presentOutputJsonSchema(canonical);
-    const create = () =>
-      dialect === "draft-07"
-        ? new Ajv({ strict: false })
-        : new Ajv2020({ strict: false });
+    const create = () => validatorFor(dialect);
     const input = { value: true, stable: "kept" };
     expect(create().compile(canonical)(input)).toBe(true);
     const validate = create().compile(advertised);
