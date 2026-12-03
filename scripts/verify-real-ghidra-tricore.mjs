@@ -222,13 +222,13 @@ try {
     process.execPath,
     [
       entrypoint,
-      ...completeEvidenceCliArguments([
+      ...(await completeEvidenceCliArguments([
         "inspect-native-load-image",
         path,
         "--provider",
         "ghidra",
         "--json",
-      ]),
+      ])),
     ],
     { env, timeout: 240000, maxBuffer: 16 * 1024 * 1024 },
   );
