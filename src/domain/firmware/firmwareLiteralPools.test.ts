@@ -1151,5 +1151,59 @@ describe("firmwareLiteralPools domain scanner", () => {
     if (advAccepted.ok) {
       expect(advAccepted.value.peripheralCount).toBe(300);
     }
+
+    // 11. Register-level derivedFrom inherits narrower bit-widths before applying 32-bit defaults,
+    // unresolved derivedFrom leaves extents unmatched, and child <registers> preserve inherited <addressBlock> spans.
+    const regAndBlockInhXml = `<device>
+      <size>32</size>
+      <peripherals>
+        <peripheral>
+          <name>NARROW_REGS</name>
+          <baseAddress>0x40040000</baseAddress>
+          <registers>
+            <register><name>R0</name><addressOffset>0x0</addressOffset><size>8</size></register>
+            <register derivedFrom="R0"><name>R1</name><addressOffset>0x20</addressOffset></register>
+            <register derivedFrom="MISSING_TEMPLATE"><name>R_BAD</name><addressOffset>0x30</addressOffset></register>
+          </registers>
+        </peripheral>
+        <peripheral>
+          <name>BLOCK_BASE</name>
+          <baseAddress>0x40050000</baseAddress>
+          <addressBlock><offset>0x0</offset><size>0x100</size><usage>registers</usage></addressBlock>
+        </peripheral>
+        <peripheral derivedFrom="BLOCK_BASE">
+          <name>BLOCK_CHILD</name>
+          <baseAddress>0x40060000</baseAddress>
+          <registers>
+            <register><name>EXTRA_REG</name><addressOffset>0x20</addressOffset><size>32</size></register>
+          </registers>
+        </peripheral>
+      </peripherals>
+    </device>`;
+    const regAndBlockRes = parseSvdPeripheralSpans(regAndBlockInhXml);
+    expect(regAndBlockRes.ok).toBe(true);
+    if (regAndBlockRes.ok) {
+      const checkAddr = (value: number) =>
+        classifyLoadedConstant({
+          value,
+          isa: "arm-thumb",
+          baseAddress: 0x0800_0000,
+          fileBytes: 64,
+          svdProfile: regAndBlockRes.value,
+        });
+      expect(checkAddr(0x4004_0020)).toMatchObject({
+        basis: "explicit_profile",
+        svdPeripheral: "NARROW_REGS",
+        svdRegisterOffset: "0x20",
+      });
+      expect(checkAddr(0x4004_0021).svdPeripheral).toBeNull();
+      expect(checkAddr(0x4004_0023).svdPeripheral).toBeNull();
+      expect(checkAddr(0x4004_0030).svdPeripheral).toBeNull();
+      expect(checkAddr(0x4006_0040)).toMatchObject({
+        basis: "explicit_profile",
+        svdPeripheral: "BLOCK_CHILD",
+        svdRegisterOffset: "0x40",
+      });
+    }
   });
 });
