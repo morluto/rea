@@ -1393,6 +1393,24 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
       ),
     ),
   ),
+  "rea-firmware-hardware-footprint": inProcess(
+    covered(
+      test(
+        "tests/boundary/mcp/firmwareHardwareFootprintMcpCli.test.ts",
+        "triages unknown STM32 and RISC-V firmware images in one pass with CLI and advertised MCP parity",
+      ),
+    ),
+    covered(
+      test(
+        "src/firmware/hardwareFootprint/FirmwareHardwareFootprintProvider.test.ts",
+        "returns typed resource, integrity, and cancellation failures",
+      ),
+      test(
+        "src/application/binaryDiagnostics/FirmwareHardwareFootprintService.test.ts",
+        "retains completed Evidence and caller selections on late cancellation",
+      ),
+    ),
+  ),
   "rea-harmony-application": inProcess(
     covered(
       test(

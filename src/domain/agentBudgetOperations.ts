@@ -28,6 +28,7 @@ export const AGENT_BUDGET_OPERATIONS = [
   "inspect_esp_nvs",
   "inspect_evm_interface",
   "inspect_evtx_archive",
+  "inspect_firmware_hardware_footprint",
   "inspect_firmware_vector_table",
   "inspect_go_binary",
   "inspect_labview_artifact",

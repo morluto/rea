@@ -57,6 +57,7 @@ import {
   PE_RESOURCES_PROVIDER,
   RELEASE_EXPOSURE_PROVIDER,
   ESP_NVS_PROVIDER,
+  FIRMWARE_HARDWARE_FOOTPRINT_PROVIDER,
   FIRMWARE_VECTOR_TABLE_PROVIDER,
   WEB_SCRIPT_EXPORT_PROVIDER,
   WINDOWS_SHORTCUT_PROVIDER,
@@ -334,6 +335,13 @@ export const CAPABILITY_DECLARATIONS = {
     providers: [
       providerBinding(FIRMWARE_VECTOR_TABLE_PROVIDER, [
         "inspect_firmware_vector_table",
+      ]),
+    ],
+  },
+  firmwareHardwareFootprint: {
+    providers: [
+      providerBinding(FIRMWARE_HARDWARE_FOOTPRINT_PROVIDER, [
+        "inspect_firmware_hardware_footprint",
       ]),
     ],
   },

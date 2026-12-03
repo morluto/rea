@@ -359,6 +359,11 @@ export const documentationSections = [
         route: "/ubi-images",
       },
       guideAtRoute("Flattened devicetree inspection", "/devicetree"),
+      {
+        text: "Bare-metal hardware footprint triage",
+        source: "guides/firmware/firmware-hardware-footprint.md",
+        route: "/firmware-hardware-footprint",
+      },
       guideAtRoute("ESP flash images", "/esp-flash-image"),
       {
         text: "ESP-IDF NVS partitions",

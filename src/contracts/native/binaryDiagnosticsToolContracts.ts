@@ -5,7 +5,12 @@ import {
 import { binaryLayoutSummaryViewResultSchema } from "../../domain/analysisView/summarySchemas/binaryLayoutSummarySchema.js";
 import { devicetreeSummaryViewResultSchema } from "../../domain/analysisView/summarySchemas/devicetreeSummarySchema.js";
 import { espNvsSummaryViewResultSchema } from "../../domain/analysisView/summarySchemas/espNvsSummarySchema.js";
+import { firmwareHardwareFootprintSummaryViewResultSchema } from "../../domain/analysisView/summarySchemas/firmwareHardwareFootprintSummarySchema.js";
 import { firmwareVectorTableSummaryViewResultSchema } from "../../domain/analysisView/summarySchemas/firmwareVectorTableSummarySchema.js";
+import {
+  firmwareHardwareFootprintReportSchema,
+  inspectFirmwareHardwareFootprintInputSchema,
+} from "../../domain/firmware/firmwareHardwareFootprint.js";
 import { elfDependenciesSummaryViewResultSchema } from "../../domain/analysisView/summarySchemas/elfDependenciesSummarySchema.js";
 import { nativeExportsSummaryViewResultSchema } from "../../domain/analysisView/summarySchemas/nativeExportsSummarySchema.js";
 import { peImportsSummaryViewResultSchema } from "../../domain/analysisView/summarySchemas/peImportsSummarySchema.js";
@@ -671,6 +676,43 @@ export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
           architecture: "armv7-m",
           base_address: "0x08000000",
           detail: "summary",
+        },
+      },
+    ],
+  },
+  {
+    name: "inspect_firmware_hardware_footprint",
+    availability: "standalone",
+    cli: true,
+    ...toolContractMetadata(
+      "inspect_firmware_hardware_footprint",
+      evidenceEffects,
+    ),
+    kind: "native-provider",
+    description:
+      "Triage a local bare-metal firmware image in a single pass without guessing architecture or base_address: probes ARM Cortex-M Thumb, ARM A32, RISC-V, Xtensa, and M68000 vector/entry headers, histograms 4 KiB MMIO peripheral apertures, matches table-driven SoC family signatures (STM32/GD32, Nordic nRF5x, Raspberry Pi RP2040/RP2350, Espressif ESP32, NXP i.MX RT/Kinetis, RISC-V CLINT/PLIC), reports present hardware subsystems (vector_table, mmio_peripherals, system_timers_or_irqs, memory_protection_mpu_pmp, hardware_watchdog, fpu_coprocessor_setup), and returns targeted next-probe tool arguments so agents avoid blind multi-call retries. Summary delivery keeps first-turn context compact while retaining complete Evidence for inspect_analysis_view kind firmware-hardware-footprint.",
+    inputSchema: inspectFirmwareHardwareFootprintInputSchema.extend({
+      detail: analysisDetailSchema,
+    }),
+    outputSchema: analysisDetailOutputSchemaOf(
+      firmwareHardwareFootprintReportSchema,
+      firmwareHardwareFootprintSummaryViewResultSchema,
+    ),
+    examples: [
+      {
+        title:
+          "Zero-guess single-pass hardware triage of an unknown firmware dump",
+        input: {
+          path: "/artifacts/unknown_mcu.bin",
+          detail: "summary",
+        },
+      },
+      {
+        title:
+          "Full hardware aperture and SoC family triage with a known RISC-V hint",
+        input: {
+          path: "/artifacts/rtos.bin",
+          architecture_hint: "riscv32",
         },
       },
     ],
