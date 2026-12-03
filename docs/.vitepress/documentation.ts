@@ -369,6 +369,11 @@ export const documentationSections = [
         route: "/ubi-images",
       },
       guideAtRoute("Flattened devicetree inspection", "/devicetree"),
+      {
+        text: "Firmware literal-pool MMIO disassembly",
+        source: "guides/firmware/firmware-literal-pools.md",
+        route: "/firmware-literal-pools",
+      },
       guideAtRoute("ESP flash images", "/esp-flash-image"),
       {
         text: "ESP-IDF NVS partitions",
