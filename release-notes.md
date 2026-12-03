@@ -648,6 +648,7 @@
 
 * **adb:** link stub executables to one launched dispatcher ([#15698](https://github.com/morluto/rea/issues/15698)) ([6bcec12](https://github.com/morluto/rea/commit/6bcec126c7aa820ec2c3d813f040323d65fb4356))
 * **admission:** pin process-capture host, Mach-O target and timer-ceiling admission ([#15397](https://github.com/morluto/rea/issues/15397)) ([3df3253](https://github.com/morluto/rea/commit/3df325342860a429b461b5a33e8cafbc4dda18a7))
+* **analysis-view:** share module reference page fixtures ([#16227](https://github.com/morluto/rea/issues/16227)) ([48eaf6c](https://github.com/morluto/rea/commit/48eaf6ceb71c44bd56534ba8583505634301c081))
 * **android:** share package report fixtures ([#15785](https://github.com/morluto/rea/issues/15785)) ([4bee4d1](https://github.com/morluto/rea/commit/4bee4d199ccfda9159cf102cf32b1626607dfe50))
 * **api-contract:** report only the invalid field when format is omitted ([37000bb](https://github.com/morluto/rea/commit/37000bb7376f44f42d09bf95819c23ede79a8e30))
 * **apktool:** share decoded string assertions ([#16003](https://github.com/morluto/rea/issues/16003)) ([1018ea6](https://github.com/morluto/rea/commit/1018ea65f4efa2c3d52ba350ea96229a1169aba7))
