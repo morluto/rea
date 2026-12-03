@@ -377,6 +377,21 @@
   const JUSTIFY = { start: 0, center: 1, space_between: 2, space_around: 3, end: 4 };
   const ALIGN = { start: 0, center: 1, end: 2 };
   let measurer = null;
+  // Pen's fallback fonts for characters the primary font lacks, in the order its paragraphs try them (`jqt`
+  // in Pen 2.0.0's editor bundle). Pen downloads them; penx measures with the ones installed here, and a
+  // missing one falls through to the next (unverified against Pen where that changes the font).
+  const FALLBACK_FONTS = [
+    "Noto Sans", "Noto Sans Armenian", "Noto Sans Georgian", "Noto Sans Hebrew", "Noto Sans Arabic",
+    "Noto Sans Syriac", "Noto Sans Thaana", "Noto Emoji", "Noto Sans Symbols", "Noto Sans Symbols 2",
+    "Noto Sans Math", "Noto Sans Ethiopic", "Noto Sans Tifinagh", "Noto Sans Adlam", "Noto Sans Vai",
+    "Noto Sans Devanagari", "Noto Sans Bengali", "Noto Sans Gurmukhi", "Noto Sans Gujarati", "Noto Sans Oriya",
+    "Noto Sans Tamil", "Noto Sans Telugu", "Noto Sans Kannada", "Noto Sans Malayalam", "Noto Sans Sinhala",
+    "Noto Sans Ol Chiki", "Noto Sans Meetei Mayek", "Noto Serif Tibetan", "Noto Sans Hanifi Rohingya",
+    "Noto Sans Thai", "Noto Sans Lao", "Noto Sans Khmer", "Noto Sans Myanmar", "Noto Sans Chakma",
+    "Noto Sans Tai Viet", "Noto Sans Javanese", "Noto Sans Balinese", "Noto Sans Sundanese", "Noto Sans Cherokee",
+    "Noto Sans Canadian Aboriginal", "Noto Sans JP", "Noto Sans SC", "Noto Sans TC", "Noto Sans KR",
+    "Noto Sans Mongolian", "Noto Sans Yi", "Noto Sans Lisu"
+  ].map((n) => `"${n}"`).join(", ");
   let graphemeSeg = null;
   const CJK_RE = /[\u1100-\u11FF\u3040-\u30FF\u3130-\u318F\u3400-\u4DBF\u4E00-\u9FFF\uAC00-\uD7AF\uF900-\uFAFF]/;
   const TRAIL_PUNCT_RE = /^[.,!?;:)\]}"'’”…]+/;
@@ -449,11 +464,16 @@
     const g = measurer;
     const fam = String(resolveVars(t.fontFamily, undefined, theme) ?? "Inter").replace(/"/g, "");
     const size = lnum(t.fontSize, theme) ?? 14;
-    g.font = `${resolveVars(t.fontStyle, undefined, theme) === "italic" ? "italic " : ""}${fontWeight(t.fontWeight, theme)} ${size}px "${fam}", sans-serif`;
-    try { g.letterSpacing = `${lnum(t.letterSpacing, theme) ?? 0}px`; } catch {}
+    const font = (px) => `${resolveVars(t.fontStyle, undefined, theme) === "italic" ? "italic " : ""}${
+      fontWeight(t.fontWeight, theme)} ${px}px "${fam}", ${FALLBACK_FONTS}, sans-serif`;
     const lh = lnum(t.lineHeight, theme) ?? 0;
+    // The primary font's line box. Canvas metrics come in whole pixels; measured at 1000px they are exact enough
+    // (Inter at 18px: 21.78, not 21), as Pen's are.
+    g.font = font(1000);
     const probe = g.measureText("Hg");
-    const lineH = lh > 0 ? Math.round(lh * size) : probe.fontBoundingBoxAscent + probe.fontBoundingBoxDescent;
+    const lineH = lh > 0 ? Math.round(lh * size) : (probe.fontBoundingBoxAscent + probe.fontBoundingBoxDescent) * size / 1000;
+    g.font = font(size);
+    try { g.letterSpacing = `${lnum(t.letterSpacing, theme) ?? 0}px`; } catch {}
     const content = textString(t.content).replace(/\r\n/g, "\n").replace(/\n+$/, "");
     let lines = 0, widest = 0;
     for (const para of content.split("\n")) {

@@ -119,16 +119,64 @@ class InspectCommand(unittest.TestCase):
         self.assertEqual(run_cli("inspect", "--node", "nope", VALID)[0], 1)
 
 
-class Planned(unittest.TestCase):
-    def test_later_milestones_exit_3(self):
-        for cmd in ("fixture",):
-            with self.subTest(cmd):
-                code, _, err = run_cli(cmd, VALID)
-                self.assertEqual(code, 3)
-                self.assertIn("not implemented", err)
+class Fixture(unittest.TestCase):
+    def test_generate_validate_render_and_preserve(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "layout.pen"
+            self.assertEqual(run_cli("fixture", path)[0], 0)
+            before = path.read_bytes()
+            self.assertEqual(run_cli("validate", "--strict", path)[0], 0)
+            self.assertEqual(run_cli("render", path)[0], 0)
+            self.assertIn("미리보기", path.with_suffix(".html").read_text(encoding="utf-8"))
+            self.assertEqual(run_cli("fixture", path, "--case", "duplicate-id")[0], 1)
+            self.assertEqual(path.read_bytes(), before)
+            for case, expected in [("duplicate-id", "id.duplicate"), ("unbound-variable", "variable.unbound")]:
+                bad = Path(d) / f"{case}.pen"
+                self.assertEqual(run_cli("fixture", bad, "--case", case)[0], 0)
+                code, out, _ = run_cli("validate", bad)
+                self.assertEqual(code, 1)
+                self.assertIn(expected, out)
+
+    def test_features_come_with_their_picture_or_not_at_all(self):
+        with tempfile.TemporaryDirectory() as d:
+            path, picture = Path(d) / "features.pen", Path(d) / "features.png"
+            picture.write_bytes(b"mine")
+            self.assertEqual(run_cli("fixture", path, "--case", "features")[0], 1)
+            self.assertEqual((picture.read_bytes(), path.exists()), (b"mine", False))
+            picture.unlink()
+            path.write_bytes(b"mine")
+            self.assertEqual(run_cli("fixture", path, "--case", "features")[0], 1)
+            self.assertEqual((path.read_bytes(), picture.exists()), (b"mine", False))  # the new picture is gone
+            path.unlink()
+            self.assertEqual(run_cli("fixture", path, "--case", "features")[0], 0)
+            self.assertEqual(run_cli("validate", "--strict", path)[0], 0)
+            self.assertEqual(picture.read_bytes()[:8], b"\x89PNG\r\n\x1a\n")
+            code, out, _ = run_cli("render", path, "--json")
+            self.assertEqual(code, 0)
+            self.assertEqual(json.loads(out)["unresolvedNodes"], 0)
 
 
 class Module(unittest.TestCase):
+    def test_diff_apply_unicode_pipe_with_local_code_page(self):
+        env = {**os.environ, "PYTHONIOENCODING": "cp949:surrogateescape"}
+        base = {"version": "2.26", "children": [{"type": "page", "id": "p", "children": []}]}
+        name = "당신의 판단 · 📝"
+        with tempfile.TemporaryDirectory() as d:
+            old, new, output = (Path(d) / n for n in ("old.pen", "new.pen", "out.pen"))
+            old.write_text(json.dumps(base), encoding="utf-8")
+            base["children"][0]["name"] = name
+            new.write_text(json.dumps(base, ensure_ascii=False), encoding="utf-8")
+            cmd = [sys.executable, "-s", "-m", "penx"]
+            diff = subprocess.run([*cmd, "diff", old, new], cwd=ROOT, env=env, capture_output=True)
+            self.assertEqual(diff.returncode, 1, diff.stderr)
+            self.assertEqual(json.loads(diff.stdout)[0]["value"], name)
+            for prefix in (b"", bytes.fromhex("efbbbf")):
+                apply = subprocess.run([*cmd, "apply", old, "-", "-o", output],
+                                       cwd=ROOT, env=env, input=prefix + diff.stdout, capture_output=True)
+                self.assertEqual(apply.returncode, 0, apply.stderr)
+                self.assertEqual(json.loads(output.read_bytes()), base)
+                output.unlink()
+
     def test_python_m_penx(self):
         env = {k: v for k, v in os.environ.items() if not k.startswith("PYTHON")}
         r = subprocess.run([sys.executable, "-E", "-s", "-m", "penx", "validate", str(VALID)], cwd=ROOT, env=env,

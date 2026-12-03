@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PenX 미리보기</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#15171b;color:#eeeff3;font:14px system-ui,sans-serif;height:100dvh;display:flex;flex-direction:column}
+header,footer{display:flex;align-items:center;gap:14px;padding:12px 18px;flex-wrap:wrap}
+strong{letter-spacing:-.6px;font-size:18px}
+#name{flex:1;overflow-wrap:anywhere}
+#live{color:#75e8b3}
+select{font:inherit;color:inherit;background:#292d34;border:1px solid #515762;border-radius:6px;padding:5px}
+main{flex:1;min-height:0;overflow:hidden;padding:18px;background:radial-gradient(#434754 1px,transparent 1px) 0 0/16px 16px}
+iframe{width:100%;height:100%;display:block;border:0;background:white}
+footer{color:#c0c7d2;font-size:13px}
+#problem{padding:10px 18px;color:#ffe6ac;background:#493213;overflow-wrap:anywhere}
+</style>
+<header><strong>PenX</strong><span id="name"></span><span id="live" role="status">연결 중</span>
+<select id="page" aria-label="페이지" hidden></select>
+<select id="scale" aria-label="확대 비율"><option>25%</option><option>50%</option><option>75%</option><option selected>100%</option><option>125%</option><option>150%</option><option>200%</option></select></header>
+<div id="problem" hidden role="alert"></div>
+<main><iframe sandbox="allow-same-origin" title="읽기 전용 디자인"></iframe></main>
+<footer><b id="mode">render · 읽기 전용</b><span id="info"></span></footer>
+<script>
+const el = id => document.getElementById(id);
+const frame = document.querySelector('iframe');
+el('scale').onchange = () => {
+  const zoom = parseInt(el('scale').value) / 100;
+  frame.style.transformOrigin = 'top left';
+  frame.style.transform = 'scale(' + zoom + ')';
+  frame.style.width = frame.style.height = 100 / zoom + '%';
+};
+// allow-same-origin without allow-scripts: the design's scripts never run, and this page can keep its scroll.
+let tag, last, want = null, toTop = false, scroll = [0, 0];
+el('page').onchange = () => { want = el('page').value; tag = null; toTop = true; poll(); };
+frame.onload = () => frame.contentWindow.scrollTo(scroll[0], scroll[1]);
+function pages(data) {
+  const select = el('page');
+  select.hidden = !data.pages || data.pages.length < 2;
+  const names = data.pages.map((p, i) => p.name || p.id || String(i + 1));
+  if (select.options.length !== names.length || names.some((n, i) => select.options[i].text !== n)) {
+    select.replaceChildren(...names.map((n, i) => new Option(n, String(i))));
+  }
+  select.value = String(data.page.index);
+}
+// A local HTTP filter (AdGuard, for one) can inspect Python's loopback traffic and rewrite or hold the answer.
+const FILTER = ' penx view가 아직 실행 중이라면, 이 컴퓨터의 로컬 HTTP 필터(예: AdGuard)가 127.0.0.1 응답을 ' +
+  '검사하거나 바꾸고 있을 수 있습니다. 필터에서 Python을 제외하거나 로컬 주소 필터링을 끄세요.';
+let shownError = '', failures = 0;
+function trouble(text) {
+  el('problem').hidden = false;
+  el('problem').textContent = text + FILTER;
+}
+function untroubled() {
+  el('problem').hidden = !shownError;
+  el('problem').textContent = shownError;
+}
+function show(data) {
+  shownError = data.error || '';
+  untroubled();
+  if (data.error) {
+    el('live').textContent = last ? '이전 화면 유지 중' : '대기 중';
+    return;
+  }
+  last = data.dirty ? '저장 전' : '업데이트됨';
+  el('live').textContent = last;
+  el('name').textContent = data.name + '  /  ' + (data.page.name || data.page.id);
+  pages(data);
+  const view = frame.contentWindow;  // an update keeps the scroll position; another page starts at the top
+  scroll = toTop || !view ? [0, 0] : [view.scrollX, view.scrollY];
+  toTop = false;
+  el('mode').textContent = 'render · 읽기 전용 · ' +
+    (data.layout === 'layout pass' ? '레이아웃 계산' : '저장된 좌표' + (data.layout.includes('(') ? ' (레이아웃 계산 불가)' : ''));
+  el('mode').title = data.layout;
+  el('info').textContent = '미해결 ' + data.unresolved + ' · 생략 ' + data.dropped +
+    ' · 근사 ' + data.approximated + ' · 경고 ' + data.warnings + ' · 외부 이미지 및 파일 링크 차단';
+  frame.srcdoc = data.html;
+}
+let timer;
+async function poll() {
+  clearTimeout(timer);
+  const asked = want;
+  // The first answer of a large document with the layout pass can take a while: say so, and give up only
+  // after the server's own limit for a layout pass has surely passed.
+  const control = new AbortController();
+  const slow = setTimeout(() => trouble('상태 응답이 15초 넘게 오지 않습니다. 큰 문서의 레이아웃 계산일 수도 있습니다.'), 15000);
+  const stop = setTimeout(() => control.abort(), 150000);
+  try {
+    const url = asked === null ? 'state' : 'state?page=' + encodeURIComponent(asked);
+    const response = await fetch(url, {headers: tag ? {'If-None-Match':tag} : {}, signal: control.signal});
+    if (asked !== want) return;  // the page changed while this answer was on its way
+    if (response.status !== 304) {
+      if (!response.ok) throw Error('HTTP ' + response.status);
+      const body = await response.arrayBuffer();
+      const sent = response.headers.get('X-Penx-Length');  // Content-Length is what a filter rewrites
+      let data;
+      try {
+        if (sent !== null && Number(sent) !== body.byteLength) throw Error();
+        data = JSON.parse(new TextDecoder().decode(body));
+      } catch {
+        throw {changed: '상태 응답이 오는 도중 바뀌었습니다 (보낸 ' + sent + '바이트, 받은 ' + body.byteLength + '바이트).'};
+      }
+      if (asked !== want) return;
+      show(data);
+      tag = response.headers.get('ETag');
+    } else {
+      untroubled();
+    }
+    failures = 0;
+  } catch (err) {
+    tag = null;
+    failures++;
+    el('live').textContent = '연결 끊김 · 재시도 중';
+    if (err && err.changed) trouble(err.changed);
+    else if (failures >= 3) trouble('상태 응답을 ' + failures + '번 연속 받지 못했습니다.');
+  } finally {
+    clearTimeout(slow);
+    clearTimeout(stop);
+    if (asked === want) timer = setTimeout(poll, 750);  // a superseded request ends its loop
+  }
+}
+poll();
+</script>
+</html>

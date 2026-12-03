@@ -468,6 +468,14 @@ class Protocol(unittest.TestCase):
 @unittest.skipUnless(HAS_PLAYWRIGHT and HARNESS.is_file(), "needs playwright and the inspection harness")
 class HarnessRun(unittest.TestCase):
     def test_run_against_penx_serve(self):
+        for attempt in range(3):
+            if self._run_against_penx_serve(last=attempt == 2):
+                return
+
+    def _run_against_penx_serve(self, last: bool) -> bool:
+        """False when the harness lost its loopback connection to the scripted model: a local HTTP filter
+        (AdGuard, on the machine these tests were written on) now and then resets connections between Python
+        processes, about 1 run in 10 here; see test_preview._open. The run starts over with a fresh document."""
         server = scripted_model.start()
         try:
             with tempfile.TemporaryDirectory() as d:
@@ -477,6 +485,8 @@ class HarnessRun(unittest.TestCase):
                                     str(server.server_address[1]), "--backend", sys.executable, "-E", "-s", "-m",
                                     "penx", "serve", str(p)], cwd=ROOT, env=_env(), capture_output=True, text=True,
                                    encoding="utf-8", timeout=300)
+                if r.returncode != 0 and not last and "ConnectionResetError" in r.stderr:
+                    return False
                 self.assertEqual(r.returncode, 0, r.stderr)
                 messages = json.loads(r.stdout)
                 tools = [m["content"] for m in messages if m["role"] == "tool"]
@@ -491,6 +501,7 @@ class HarnessRun(unittest.TestCase):
                 self.assertTrue((Path(d) / "doc.pen.bak-1").is_file())
                 offered = {t["function"]["name"]: t["function"]["parameters"] for t in server.requests[0]["tools"]}
                 self.assertEqual(offered["save"]["required"], ["uri"])  # from the backend, not the null fixture schema
+                return True
         finally:
             server.shutdown()
             server.server_close()

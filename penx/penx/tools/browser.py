@@ -52,6 +52,22 @@ CDP_DOMAINS = ("DOM", "Input", "Page", "Runtime", "Emulation", "CSS", "Accessibi
 CDP_BLOCKED = {"Page.getCookies", "Page.deleteCookie", "Page.setDownloadBehavior", "Page.close", "Page.crash"}
 MAX_RESULT_CHARS = 64000
 MAX_REDIRECTS = 20  # Node fetch's limit (unverified: Pen downloads with Electron's net.fetch)
+FETCH_TRIES = 3
+
+
+def _get(request, url: str):
+    """One hop of a download, or None when it failed (Pen logs failed downloads and goes on). A transport
+    fault before the body arrived whole is tried again: a local HTTP filter (AdGuard, for one) sometimes cuts a
+    loopback answer after its headers. HTTP statuses are answers and timeouts are not retried."""
+    for attempt in range(FETCH_TRIES):
+        try:
+            r = request.get(url, timeout=15000, fail_on_status_code=False, max_redirects=0)
+            r.body()  # the body is read here, so a cut body fails inside this try
+            return r
+        except Exception as exc:  # noqa: BLE001
+            if "Timeout" in type(exc).__name__ or "Timeout" in str(exc)[:200] or attempt == FETCH_TRIES - 1:
+                return None
+    return None
 SKIA_IMAGE_FORMATS = {"png", "jpg", "gif", "webp", "svg", "bmp"}  # unverified: @ha/shared SKIA_IMAGE_FORMATS
 VIEWPORT = {"width": 1280, "height": 800}  # unverified: the sidebar's size depends on Pen's window
 LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
@@ -780,9 +796,8 @@ class Browser:
         for _ in range(MAX_REDIRECTS + 1):
             if not is_local(url):
                 return None  # penx makes no remote calls, also not through a local redirect
-            try:  # redirects are followed here, one checked hop at a time
-                r = request.get(url, timeout=15000, fail_on_status_code=False, max_redirects=0)
-            except Exception:  # noqa: BLE001 - Pen logs failed downloads and goes on
+            r = _get(request, url)  # redirects are followed here, one checked hop at a time
+            if r is None:
                 return None
             location = r.headers.get("location")
             if 300 <= r.status < 400 and location:

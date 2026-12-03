@@ -23,15 +23,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import quote, unquote, urlparse
 
+from ..fonts import css_family as quote_family
 from ..jsval import number_to_string
 from . import props as P
 from . import svgpath
 from .tree import RNode, _yne
 
 ICONS = json.loads((Path(__file__).with_name("icons.json")).read_text(encoding="utf-8"))
-GENERIC = {"apple-system", "blinkmacsystemfont", "sans-serif", "serif", "system-ui", "monospace", "cursive",
-           "fantasy", "ui-monospace", "ui-sans-serif", "ui-serif"}
-IDENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_-]*$")
 BOX, BOX_WITH_CHILDREN, SILHOUETTE = 0, 1, 2
 
 
@@ -1417,13 +1415,6 @@ def font_weight(w) -> int:
     return {"normal": 400, "bold": 700}.get(w) or (int(w) if isinstance(w, str) and w in
                                                    ("100", "200", "300", "400", "500", "600", "700", "800", "900",
                                                     "950") else 400)
-
-
-def quote_family(f: str) -> str:
-    """`ast`."""
-    if IDENT.match(f) and f.lower() not in GENERIC:
-        return f
-    return '"' + f.replace('"', '\\"') + '"'
 
 
 def gradient_points(f: dict, w: float, h: float):

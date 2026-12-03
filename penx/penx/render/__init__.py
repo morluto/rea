@@ -135,12 +135,15 @@ def _font_faces(families: set[str], font_dir: Path | None, doc_fonts: list | Non
 
 
 def render(doc: dict, base: Path | None = None, page=None, node: str | None = None, fit: str = "width",
-           font_dir: Path | None = None, title: str | None = None, boxes: dict | None = None) -> Result:
+           font_dir: Path | None = None, title: str | None = None, boxes: dict | None = None,
+           assets: str = "absolute") -> Result:
+    """`assets`: how local image and font urls are written, "absolute" (file: URLs) or "embed" (data: URLs, for a
+    page that may not load files)."""
     exp = expand(doc)
     variables = H.Variables(doc)
     pages = [H.build(p, None, variables.default_theme, variables) for p in exp.pages]
     pg = _pick_page(pages, page)
-    w = H.Writer(base, boxes=boxes)
+    w = H.Writer(base, boxes=boxes, asset_mode=assets)
     canvas = H.El("div", {"class": "penx-canvas", "data-pencil-page": pg.r.id})
     w.roots.append(canvas)
     w.stack.append(canvas)
@@ -198,6 +201,7 @@ def render(doc: dict, base: Path | None = None, page=None, node: str | None = No
     elements = sum(1 for _ in _walk(w.roots)) - 1 - len(roots)
     report = {
         "page": {"id": pg.r.id, "name": pg.p.get("name"), "index": pages.index(pg), "count": len(pages)},
+        "pages": [{"id": p.r.id, "name": p.p.get("name")} for p in pages],
         "node": node,
         "elements": elements,
         "unresolved": w.unresolved_list,

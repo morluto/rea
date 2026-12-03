@@ -45,9 +45,6 @@ FONT_INDEX_FILE = "node_modules/@ha/fonts/dist/index.mjs"
 ASSETS = "out/editor/assets/"
 FONT_FORMATS = {".woff2": ("woff2", "font/woff2"), ".woff": ("woff", "font/woff"), ".ttf": ("truetype", "font/ttf"),
                 ".otf": ("opentype", "font/otf")}  # rQ
-CSS_GENERIC = {"cursive", "emoji", "fangsong", "fantasy", "math", "monospace", "sans-serif", "serif", "system-ui",
-               "ui-monospace", "ui-rounded", "ui-sans-serif", "ui-serif"}  # tB
-CSS_KEYWORDS = {"default", "inherit", "initial", "revert", "revert-layer", "unset"}  # eB
 
 
 class ExportError(Exception):
@@ -280,12 +277,6 @@ def font_usages(writer_usages, doc_fonts: list, index: list[dict]) -> list[dict]
     return out
 
 
-def _css_family(name: str) -> str:
-    """`rB`."""
-    ident = bool(name) and name.lower() not in CSS_KEYWORDS and re.match(r"^-?[a-zA-Z_][a-zA-Z0-9_-]*$", name)
-    return name if ident and name.lower() not in CSS_GENERIC else '"' + name.replace('"', '\\"') + '"'
-
-
 def font_face_css(usages: list[dict], asset_url) -> str | None:
     """`NMe` + `FMe` for the document's own fonts (relative asset mode: the url, rebased like images).
     unverified: Python's sort stands in for `localeCompare` on family names."""
@@ -302,7 +293,7 @@ def font_face_css(usages: list[dict], asset_url) -> str | None:
         if not src:
             continue
         ext = next((e for e in FONT_FORMATS if src.split("?")[0].lower().endswith(e)), ".woff2")
-        lines = [f"  font-family: {_css_family(rec['name'])};",
+        lines = [f"  font-family: {fonts.css_family(rec['name'])};",
                  f'  src: url("{src.replace(chr(92), chr(92) * 2).replace(chr(34), chr(92) + chr(34))}") '
                  f'format("{FONT_FORMATS[ext][0]}");', "  font-display: swap;"]
         axis = next((a for a in st.get("axes") or [] if a.get("tag") == "wght"), None)

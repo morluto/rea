@@ -138,6 +138,19 @@ class CssMapping(unittest.TestCase):
         self.assertEqual(w["width"], "80px")
         self.assertNotIn("white-space", w)
 
+    def test_font_family_matches_pen_exporter(self):
+        # Pen 2.0.0 editor bundle: P8n -> ast / zxn. CSS keywords and generic families
+        # used as a document font name must be quoted so they remain literal names.
+        samples = {"inherit": '"inherit"', "revert-layer": '"revert-layer"', "FangSong": '"FangSong"',
+                   "emoji": '"emoji"', "math": '"math"', "ui-rounded": '"ui-rounded"',
+                   "-apple-system": "-apple-system", "BlinkMacSystemFont": "BlinkMacSystemFont",
+                   "Inter": "Inter", "Noto Serif KR": '"Noto Serif KR"'}
+        for family, expected in samples.items():
+            with self.subTest(family=family):
+                doc = page({"type": "text", "id": "t", "content": "판단", "fontFamily": family})
+                self.assertEqual(style_of(rendered(doc).html, "t")["font-family"],
+                                 expected + ", system-ui, sans-serif")
+
     def test_stroke_alignment(self):
         doc = page({"type": "rectangle", "id": "in", "width": 10, "height": 10, "stroke": "#000000",
                     "strokeWidth": 2, "strokeAlignment": "inner"},

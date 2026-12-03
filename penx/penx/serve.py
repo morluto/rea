@@ -111,7 +111,7 @@ def _key(mid):
     return json.dumps(mid, sort_keys=True)
 
 
-def serve(app: App, inp=None, out=None, err=None) -> int:
+def serve(app: App, inp=None, out=None, err=None, *, preview=None) -> int:
     inp = inp or sys.stdin.buffer
     out = out or sys.stdout.buffer
     err = err or sys.stderr
@@ -152,6 +152,8 @@ def serve(app: App, inp=None, out=None, err=None) -> int:
         finally:
             pending.put(None)
 
+    if preview:
+        preview.publish(app.session)
     threading.Thread(target=read, name="penx-stdin", daemon=True).start()
     try:
         while (msg := pending.get()) is not None:
@@ -162,6 +164,8 @@ def serve(app: App, inp=None, out=None, err=None) -> int:
                         continue
             try:
                 reply = handle(app, msg)
+                if preview and msg.get("method") == "tools/call":
+                    preview.publish(app.session)
             except Exception as exc:  # noqa: BLE001 - report, keep serving
                 reply = _error(msg.get("id"), -32603, f"{type(exc).__name__}: {exc}")
             if msg.get("id") is not None:

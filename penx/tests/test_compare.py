@@ -15,8 +15,7 @@ from .helpers import VALID, run_cli
 HAS_PLAYWRIGHT = importlib.util.find_spec("playwright") is not None
 CACHE = Path(__file__).resolve().parents[2] / ".cache"
 SNAPSHOT = CACHE / "pen-inspection-20261201-075018" / "results" / "extracted-snapshot.zip"
-PEN_EXPORT = CACHE / "pen-compare-20261202" / "out" / "pencil-shadcn" / "page.html"  # Pen 2.0.0's own export
-PEN_DOC = CACHE / "pen-compare-20261202" / "docs" / "pencil-shadcn.pen"
+REFERENCE = CACHE / "pen-compare-20261202"
 
 # Shaped like Pen's html-css export with includeLayerIds: a scaffold with a <style> block, inline styles,
 # id-less wrappers, and an instance whose copies keep their prototype's ids.
@@ -95,6 +94,48 @@ class Compare(unittest.TestCase):
     def test_identical(self):
         r = compare(PENX, PENX)
         self.assertEqual((r["structure"], r["style"]["agreement"], r["text"]["agreement"]), (1.0, 1.0, 1.0))
+
+
+class Markup(unittest.TestCase):
+    STROKE = ('<div data-pencil-id="r"><svg data-pencil-id="i" viewBox="0 0 1 1"><path d="M0 .5L1 .5" fill="none" '
+              'stroke="#000" stroke-width="2"/></svg></div>')
+
+    def test_number_spelling_is_the_same_markup(self):
+        other = self.STROKE.replace('d="M0 .5L1 .5"', 'd="M 0,0.5 L 1.004 0.5"')
+        r = compare(self.STROKE, other)
+        self.assertEqual((r["markup"]["compared"], r["markup"]["agreement"]), (1, 1.0))
+
+    def test_a_stroke_and_its_outline_differ(self):
+        # Pen outlines vector strokes into filled paths; style and structure alone cannot see it.
+        outline = self.STROKE.replace('d="M0 .5L1 .5" fill="none" stroke="#000" stroke-width="2"',
+                                      'd="M0 -.5h1v2h-1z" fill="#000"')
+        r = compare(self.STROKE, outline)
+        self.assertEqual((r["structure"], r["style"]["agreement"]), (1.0, 1.0))
+        self.assertEqual((r["markup"]["agreement"], r["markup"]["examples"]), (0.0, ["/r/i"]))
+        self.assertEqual(compare(self.STROKE, self.STROKE.replace("<path", "<path id='x'"))["markup"]["agreement"],
+                         0.0)
+
+
+class Urls(unittest.TestCase):
+    """Pen's Export keeps a document's relative image URL; render writes an absolute file URL."""
+    PEN = """<div data-pencil-id="r" style="background-image: url('dot.png')"><img data-pencil-id="i" src="dot.png"></div>"""
+    PENX = ('<div data-pencil-id="r" style="background-image: url(&#x27;file:///D:/docs/dot.png&#x27;)">'
+            '<img data-pencil-id="i" src="file:///D:/docs/dot.png"></div>')
+
+    def test_spellings_of_one_resource_agree_against_their_bases(self):
+        r = compare(self.PEN, self.PENX, reference_base="file:///D:/docs/", candidate_base="file:///D:/out/")
+        self.assertEqual(r["style"]["agreement"], 1.0)
+        self.assertEqual(compare(self.PEN, self.PENX)["style"]["agreement"], 0.0)  # without bases: exact
+
+    def test_an_empty_url_stays_empty(self):
+        empty = '<div data-pencil-id="r" style="background-image: url('')"></div>'
+        r = compare(empty, empty.replace("''", '""'), reference_base="file:///D:/docs/",
+                    candidate_base="file:///D:/out/")
+        self.assertEqual(r["style"]["agreement"], 1.0)
+
+    def test_another_resource_still_differs(self):
+        r = compare(self.PEN, self.PENX, reference_base="file:///D:/other/", candidate_base="file:///D:/out/")
+        self.assertEqual(r["style"]["agreement"], 0.0)
 
 
 class Command(unittest.TestCase):
@@ -176,25 +217,36 @@ class ExportWithoutABrowser(unittest.TestCase):
             self.assertIn("penx compare: could not close browser: stuck", err)
 
 
-@unittest.skipUnless(SNAPSHOT.is_file() and PEN_EXPORT.is_file() and HAS_PLAYWRIGHT,
-                     "needs the inspection snapshot, a Pen export from pen-compare and playwright")
+@unittest.skipUnless(SNAPSHOT.is_file() and HAS_PLAYWRIGHT, "needs the Pen snapshot and Playwright")
 class AgainstPensExport(unittest.TestCase):
-    def test_export_path_matches_pens_html_css_export(self):
-        """pencil-shadcn's page as Pen 2.0.0 exported it (html-css, includeLayerIds): rounded-corner shadows,
-        empty image fills and laid-out sizes all agree through penx's Export."""
+    def test_demo(self):
+        self.check_export("pencil-demo", 27110)
+
+    def test_shadcn(self):
+        self.check_export("pencil-shadcn", 4613)
+
+    def test_welcome(self):
+        self.check_export("pencil-welcome", 30)
+
+    def check_export(self, name, declarations):
+        original = REFERENCE / "docs" / f"{name}.pen"
+        exported = REFERENCE / "out" / name / "page.html"
+        for path in (original, exported):
+            if not path.is_file():
+                self.skipTest(f"missing Pen 2.0.0 reference: {path}")
         with tempfile.TemporaryDirectory() as d:
-            doc = Path(d) / "pencil-shadcn.pen"
-            shutil.copy(PEN_DOC, doc)
+            doc = Path(d) / original.name
+            shutil.copy(original, doc)
             before = doc.read_bytes()
-            code, out, err = run_cli("compare", "--json", "--pen-app", SNAPSHOT, PEN_EXPORT, doc)
+            code, out, err = run_cli("compare", "--json", "--via", "export", "--pen-app", SNAPSHOT, exported, doc)
             self.assertEqual(code, 0, err)
             r = json.loads(out)
             self.assertEqual(r["via"], "export")
             self.assertEqual((r["structure"], r["tags"], r["text"]["agreement"], r["style"]["agreement"]),
                              (1.0, 1.0, 1.0, 1.0))
-            self.assertEqual(r["style"]["declarations"], 4613)
+            self.assertEqual(r["style"]["declarations"], declarations)
             self.assertEqual(doc.read_bytes(), before)
-            self.assertEqual(sorted(p.name for p in Path(d).iterdir()), ["pencil-shadcn.pen"])
+            self.assertEqual(sorted(p.name for p in Path(d).iterdir()), [original.name])
 
 
 if __name__ == "__main__":

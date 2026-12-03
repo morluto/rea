@@ -245,7 +245,12 @@ class LocalPage(unittest.TestCase):
         threading.Thread(target=server.serve_forever, daemon=True).start()
         try:
             url = f"http://127.0.0.1:{server.server_address[1]}/index.html"
-            self.assertFalse(self.call(action="load-page", nodeId="bn", url=url).is_error)
+            r = self.call(action="load-page", nodeId="bn", url=url)
+            if r.is_error and "Timeout" in r.text:
+                # A local HTTP filter (AdGuard, on the machine these tests were written on) now and then holds a
+                # loopback answer of a Python server, so Chromium never sees `load`; see test_preview._open.
+                r = self.call(action="load-page", nodeId="bn", url=url)
+            self.assertFalse(r.is_error, r.text)
             r = self.call(action="import-to-canvas", nodeId="bn", pageId="pg", target="query", querySelector="img")
             self.assertFalse(r.is_error, r.text)
         finally:

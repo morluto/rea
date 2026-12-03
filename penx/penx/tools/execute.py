@@ -312,6 +312,27 @@ def _issue_key(i) -> tuple:
     return (i.code, i.node_id or "", i.message)
 
 
+def laid_out(rt: "Runtime", doc: dict, target: str) -> tuple[dict | None, str | None]:
+    """`rt`'s layout pass over `doc` for the page or node `target`: the boxes Export and TakeScreenshot draw with,
+    so render can draw the same layout. Returns (boxes, why there are none)."""
+    r = rt.run(json.loads(serialize(doc)), f"TakeScreenshot([{json.dumps(target)}])")
+    shots = r.get("shots") or []
+    if not r.get("ok") or not shots:
+        return None, "; ".join(r.get("errors") or r.get("warnings") or ["the layout pass drew nothing"])
+    return shots[0].get("layout"), None
+
+
+def layout_boxes(doc: dict, target: str, browser: str | None = None,
+                 timeout: float = 60.0) -> tuple[dict | None, str | None, list[str]]:
+    """`laid_out` in a runtime of its own. Returns (boxes, why there are none, what did not close)."""
+    rt = Runtime(browser, timeout)
+    try:
+        boxes, why = laid_out(rt, doc, target)
+    finally:
+        unclosed = rt.close()
+        unclosed = unclosed and rt.close()  # what failed once stays owned by the runtime and is retried
+    return boxes, why, unclosed
+
 class Session:
     """The document `penx serve` has open: Pen's canvas editor for one file."""
 
