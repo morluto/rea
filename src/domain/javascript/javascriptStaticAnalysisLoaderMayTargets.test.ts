@@ -15,7 +15,7 @@ it("keeps the actual CommonJS module export separate from an ESM synthetic defau
       "const load=require('node:module').default.createRequire(base);load('node:path');",
       { require, base: import.meta.url },
     ),
-  ).toThrow();
+  ).toThrow("Cannot read properties of undefined (reading 'createRequire')");
   const analysis = analyzeJavaScriptStaticSource(
     "const load=require('node:module').default.createRequire(import.meta.url);load('node:path');",
   );

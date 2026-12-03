@@ -80,6 +80,7 @@ import type { ArtifactResourceScope } from "../resources/index.js";
 import { DeclaredValue } from "./contractToolHandler.js";
 import type { OverflowRecovery } from "./ToolResultDelivery.js";
 import type { ContractToolBindings } from "./contractToolBindings.js";
+import { overwriteExceptOpenTarget } from "../application/binary/openTargetOverwrite.js";
 
 /**
  * The session that admits and records derived Evidence, and the artifact
@@ -620,7 +621,7 @@ export const bindSessionRecordTools = ({
       const written = await writeEvidenceBundle(
         bundle,
         input.path,
-        input.overwrite,
+        overwriteExceptOpenTarget(input.overwrite, session.activeTarget()),
         resources,
         signal,
       );

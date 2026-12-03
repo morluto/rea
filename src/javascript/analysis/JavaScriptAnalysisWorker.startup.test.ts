@@ -1,7 +1,6 @@
-import { createHash } from "node:crypto";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { JavaScriptAnalysisWorker } from "./JavaScriptAnalysisWorker.js";
-import type { JavaScriptArtifactFile } from "../../domain/javascript/javascriptArtifactFiles.js";
+import { javaScriptWorkerSource } from "../../../tests/fixtures/javascriptWorkerSource.js";
 import {
   AnalysisOutputError,
   AnalysisResourceConstraintError,
@@ -12,28 +11,10 @@ import { spawnOwnedProviderProcess } from "../../process/ProviderProcess.js";
 import { WorkerFrameSignal } from "../../process/WorkerFrameSignal.js";
 import { EventEmitter } from "node:events";
 import { phaseArrival } from "../../../tests/support/lifecycleHarness.js";
+import { processHasStopped } from "../../../tests/support/process/observePosixProcess.js";
 
-const text = "export const observed = 1;";
-const file: JavaScriptArtifactFile = {
-  path: "app.mjs",
-  sha256: createHash("sha256").update(text).digest("hex"),
-  container_sha256: "1".repeat(64),
-  bytes: Buffer.byteLength(text),
-  inventory_artifact_id: "fixture-source",
-  kind: "javascript",
-  unpacked: false,
-  text: { included: true, value: text },
-};
+const file = javaScriptWorkerSource("app.mjs", "export const observed = 1;");
 const budget = { nodes: 100, unknowns: 100 };
-
-const alive = (pid: number): boolean => {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-};
 
 /** Launch a stand-in worker script under the real owned-process launcher. */
 const standInWorker = (script: string) => {
@@ -69,7 +50,9 @@ it("refuses a worker that emits facts before its ready frame and stops it", asyn
   expect(worker.canReuse()).toBe(false);
   // The refusal itself stops the child; close() is only teardown.
   expect(fixture.pids).toHaveLength(1);
-  expect(fixture.pids.filter(alive)).toEqual([]);
+  expect(fixture.pids.length).toBeGreaterThan(0);
+  for (const pid of fixture.pids)
+    expect(await processHasStopped(pid)).toBe(true);
 });
 
 it("times out a worker whose ready frame never arrives and stops it", async () => {
@@ -101,7 +84,9 @@ it("times out a worker whose ready frame never arrives and stops it", async () =
   expect(refused.error.error.cleanupIncomplete).toBe(false);
   // The refusal itself stops the child; close() is only teardown.
   expect(fixture.pids).toHaveLength(1);
-  expect(fixture.pids.filter(alive)).toEqual([]);
+  expect(fixture.pids.length).toBeGreaterThan(0);
+  for (const pid of fixture.pids)
+    expect(await processHasStopped(pid)).toBe(true);
 });
 
 it("wakes a silent worker on an owned memory refusal before the deadline", async () => {

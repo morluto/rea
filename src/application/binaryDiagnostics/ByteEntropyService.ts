@@ -8,7 +8,6 @@ import { BYTE_ENTROPY_PROVIDER } from "../../domain/investigationProviders.js";
 import { AnalysisError } from "../../domain/analysisErrorBase.js";
 import {
   AnalysisOutputError,
-  AnalysisAccessDeniedError,
   AnalysisArtifactChangedError,
   AnalysisInputError,
   AnalysisResourceConstraintError,
@@ -42,6 +41,7 @@ import {
   assertArtifactReadActive,
   artifactFileCancellationError,
   artifactSelectedPathErrno,
+  projectSelectedArtifactFileFailure,
   ArtifactReaderFailure,
 } from "../../resources/index.js";
 import { analysisErrorWithCleanupDependencies } from "../../domain/analysisErrorCleanup.js";
@@ -149,42 +149,28 @@ export class ByteEntropyService {
     let admitted = false;
     const readFailure = (cause: unknown): AnalysisError => {
       if (cause instanceof AnalysisError) return cause;
-      if (cause instanceof Error && "code" in cause) {
-        if (cause.code === "EACCES" || cause.code === "EPERM")
-          return new AnalysisAccessDeniedError(
-            OPERATION,
-            input.path,
-            cause.code,
-            { cause },
-          );
-        const pathErrno = artifactSelectedPathErrno(cause);
-        if (pathErrno !== undefined)
-          return admitted
-            ? new AnalysisArtifactChangedError(
-                OPERATION,
-                input.path,
-                "Selected file path changed during entropy inspection.",
-                { cause },
-              )
-            : new AnalysisInputError(OPERATION, { cause }, [
-                {
-                  path: ["path"],
-                  reason: "invalid_value",
-                  message:
-                    pathErrno === "ENOENT" || pathErrno === "ENOTDIR"
-                      ? "Selected file could not be found."
-                      : pathErrno === "ELOOP"
-                        ? `Selected file path could not be resolved because symbolic-link traversal looped or exceeded the host limit (ELOOP): ${input.path}`
-                        : `Selected file path exceeds the host path or component length limit (ENAMETOOLONG): ${input.path}`,
-                },
-              ]);
-      }
-      return new AnalysisOutputError(
-        OPERATION,
-        cause instanceof ArtifactReaderFailure
-          ? cause.message
-          : "Could not read complete byte entropy evidence.",
-        { cause },
+      // Once admitted, losing the path is a change to the selected file.
+      if (admitted && artifactSelectedPathErrno(cause) !== undefined)
+        return new AnalysisArtifactChangedError(
+          OPERATION,
+          input.path,
+          "Selected file path changed during entropy inspection.",
+          { cause },
+        );
+      return (
+        projectSelectedArtifactFileFailure(
+          cause,
+          OPERATION,
+          input.path,
+          "file",
+        ) ??
+        new AnalysisOutputError(
+          OPERATION,
+          cause instanceof ArtifactReaderFailure
+            ? cause.message
+            : "Could not read complete byte entropy evidence.",
+          { cause },
+        )
       );
     };
     try {

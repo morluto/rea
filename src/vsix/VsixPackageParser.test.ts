@@ -1,8 +1,6 @@
+import { expectXmlElementDepthRefusal } from "../../tests/support/expectXmlElementDepthRefusal.js";
 import { ParseFailureError } from "../domain/parseFailure.js";
-import {
-  XML_ELEMENT_DEPTH_ALLOWANCE,
-  XML_ELEMENT_DEPTH_LIMIT,
-} from "../domain/xmlDocument.js";
+import { XML_ELEMENT_DEPTH_LIMIT } from "../domain/xmlDocument.js";
 import { expect, it, vi } from "vitest";
 import { createHash } from "node:crypto";
 import { writeFile } from "node:fs/promises";
@@ -604,6 +602,24 @@ it("inventories a package whose package.json is not well-formed JSON", async () 
   expect(report.extension_pack.disagreement).toBe(false);
 });
 
+it("counts selected manifest bytes even when text decoding fails", async () => {
+  const bytes = await vsixPackageFixture({
+    includeManifest: false,
+    packageJson: null,
+    extraBinaryMembers: {
+      "extension.vsixmanifest": Uint8Array.of(0xff),
+      "extension/package.json": Uint8Array.of(0xff, 0x41),
+    },
+  });
+  expect(
+    await parseVsixPackage(bytes, artifactOf(bytes), defaults),
+  ).toMatchObject({
+    vsixmanifest: { path: "extension.vsixmanifest", bytes: 1 },
+    package_json: { path: "extension/package.json", bytes: 2 },
+    coverage: { examined_manifest_bytes: 3 },
+  });
+});
+
 it("records a path-traversal member without extracting it", async () => {
   const bytes = await vsixPackageTraversalFixture();
   const report = vsixPackageSchema.parse(
@@ -691,7 +707,7 @@ it.each([
   },
 );
 
-it("stops ZIP enumeration as soon as the entry budget is exceeded", async () => {
+it("stops ZIP enumeration at the entry budget and reports the declared total", async () => {
   const bytes = await vsixPackageFixture({
     extraMembers: Object.fromEntries(
       Array.from({ length: 20 }, (_, index) => [
@@ -700,6 +716,12 @@ it("stops ZIP enumeration as soon as the entry budget is exceeded", async () => 
       ]),
     ),
   });
+  // The end-of-central-directory record declares the archive's entry total.
+  const packed = Buffer.from(bytes);
+  const declared = packed.readUInt16LE(
+    packed.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06])) + 10,
+  );
+  expect(declared).toBeGreaterThan(20);
   const original = ZipReader.prototype.getEntriesGenerator;
   let yielded = 0;
   const enumeration = vi
@@ -721,7 +743,7 @@ it("stops ZIP enumeration as soon as the entry budget is exceeded", async () => 
       constructor: ParseFailureError,
       failure: {
         kind: "limit",
-        limit: { name: "max_entries", maximum: 2, required: 3 },
+        limit: { name: "max_entries", maximum: 2, required: declared },
       },
     });
     expect(yielded).toBe(3);
@@ -846,27 +868,7 @@ it("reports a deep vsixmanifest as the XML element-depth ceiling", async () => {
     );
     expect(result.ok).toBe(false);
     if (result.ok) return;
-    expect(projectAnalysisError(result.error)).toMatchObject({
-      code: "resource_constraint",
-      retryable: false,
-      details: {
-        reported_limits: {
-          boundary: "xml-element-depth",
-          maximum: XML_ELEMENT_DEPTH_LIMIT,
-          required: XML_ELEMENT_DEPTH_LIMIT + 1,
-        },
-        refusal: {
-          kind: "fixed_ceiling",
-          allowance: XML_ELEMENT_DEPTH_ALLOWANCE.name,
-          allowance_kind: "parser",
-          limit: XML_ELEMENT_DEPTH_LIMIT,
-          unit: "levels",
-        },
-      },
-      remediation: {
-        action: expect.stringContaining("no runtime override"),
-      },
-    });
+    expectXmlElementDepthRefusal(result.error);
   } finally {
     await provider.close();
   }

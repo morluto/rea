@@ -465,6 +465,29 @@ export const estimateBinaryPlistExpansion = (
     false,
     "binary-plist",
   );
+  const readExtendedLength = (markerOffset: number) => {
+    const marker = bytes[markerOffset] ?? 0;
+    if (marker >> 4 !== 1 || (marker & 0x0f) > 3)
+      throw malformedInput(
+        "plist",
+        "binary plist extended object size is invalid",
+      );
+    const width = 1 << (marker & 0x0f);
+    const size = readInteger(markerOffset + 1, width);
+    const cursor = markerOffset + 1 + width;
+    // A length record crossing the object area is truncated before its value is checked.
+    if (cursor > objectsEnd)
+      throw truncatedInput(
+        "plist",
+        "binary plist extended object size is truncated",
+      );
+    if (size < 0)
+      throw malformedInput(
+        "plist",
+        "binary plist extended object size is invalid",
+      );
+    return { size, cursor };
+  };
   const dictionaryKeys = new Map<number, string>();
   const readDictionaryKey = (object: number): string => {
     const prior = dictionaryKeys.get(object);
@@ -481,27 +504,7 @@ export const estimateBinaryPlistExpansion = (
       );
     let size = marker & 0x0f;
     let cursor = offset + 1;
-    if (size === 15) {
-      const extended = bytes[cursor] ?? 0;
-      if (extended >> 4 !== 1 || (extended & 15) > 3)
-        throw malformedInput(
-          "plist",
-          "binary plist extended object size is invalid",
-        );
-      const width = 1 << (extended & 15);
-      size = readInteger(cursor + 1, width);
-      cursor += 1 + width;
-      if (cursor > objectsEnd)
-        throw truncatedInput(
-          "plist",
-          "binary plist extended object size is truncated",
-        );
-      if (size < 0)
-        throw malformedInput(
-          "plist",
-          "binary plist extended object size is invalid",
-        );
-    }
+    if (size === 15) ({ size, cursor } = readExtendedLength(cursor));
     if (cursor + size * (type === 6 ? 2 : 1) > objectsEnd)
       throw truncatedInput("plist", "binary plist scalar object is truncated");
     let key = "";
@@ -610,30 +613,8 @@ export const estimateBinaryPlistExpansion = (
     }
     let size = marker & 0x0f;
     let cursor = offset + 1;
-    if (size === 0x0f && type !== 0 && type !== 8) {
-      const extMarker = bytes[cursor] ?? 0;
-      if (extMarker >> 4 !== 1 || (extMarker & 0x0f) > 3)
-        throw malformedInput(
-          "plist",
-          "binary plist extended object size is invalid",
-        );
-      cursor += 1;
-      const integerSize = 1 << (extMarker & 0x0f);
-      size = readInteger(cursor, integerSize);
-      cursor += integerSize;
-      // The length record crossing the object area is missing bytes; a
-      // complete record whose value is not a safe length is invalid.
-      if (cursor > objectsEnd)
-        throw truncatedInput(
-          "plist",
-          "binary plist extended object size is truncated",
-        );
-      if (size < 0)
-        throw malformedInput(
-          "plist",
-          "binary plist extended object size is invalid",
-        );
-    }
+    if (size === 0x0f && type !== 0 && type !== 8)
+      ({ size, cursor } = readExtendedLength(cursor));
     if (type === 4 || type === 5 || type === 6) {
       const byteLength = type === 6 ? size * 2 : size;
       if (cursor + byteLength > objectsEnd)
@@ -743,10 +724,11 @@ export const estimateBinaryPlistExpansion = (
       );
     return width;
   };
-  if (!numberProjection) {
+  const chargeCloneExpansion = (scalarOffsets?: ReadonlySet<number>) => {
     const cloneLengths = [
       ...uidOffsetsToNormalize.map(({ width }) => width + 1),
       ...containerCloneLengths,
+      ...Array.from(scalarOffsets ?? [], () => 9),
     ];
     const normalizedOffsetSize = normalizeOffsetWidth(cloneLengths);
     if (
@@ -756,20 +738,27 @@ export const estimateBinaryPlistExpansion = (
     ) {
       const cloneBytes = cloneLengths.reduce((sum, length) => sum + length, 0);
       estimate += 2 * (cloneBytes + objectCount * normalizedOffsetSize + 32);
-      if (estimate > maxBytes)
+      if (estimate > maxBytes) {
+        const stage = scalarOffsets === undefined ? "UID-copy" : "scalar-copy";
         throw decodeBudgetExceeded(
-          `binary plist UID-copy expansion exceeds ${budget}`,
+          `binary plist ${stage} expansion exceeds ${budget}`,
           maxBytes,
         );
+      }
     }
+    return normalizedOffsetSize;
+  };
+  const createBinaryValuePlan = () => ({
+    topObject,
+    scalars: [...scalarObjects.values()],
+    containers: [...sourceContainers.values()],
+    uidIdentity: uidProjection,
+  });
+  if (!numberProjection) {
+    const normalizedOffsetSize = chargeCloneExpansion();
     return {
       estimatedBytes: estimate,
-      binaryValuePlan: {
-        topObject,
-        scalars: [...scalarObjects.values()],
-        containers: [...sourceContainers.values()],
-        uidIdentity: uidProjection,
-      },
+      binaryValuePlan: createBinaryValuePlan(),
       datePrecisionOverlapCount: 0,
       reachableDateOffsets: [],
       overlappingDateOffsets: [],
@@ -814,37 +803,14 @@ export const estimateBinaryPlistExpansion = (
     ...precisionUnknownDateOffsets,
     ...overlappingWideIntegerOffsets,
   ]);
-  const cloneLengths = [
-    ...uidOffsetsToNormalize.map(({ width }) => width + 1),
-    ...containerCloneLengths,
-    ...Array.from(cloneOffsets, () => 9),
-  ];
-  const normalizedOffsetSize = normalizeOffsetWidth(cloneLengths);
-  if (
-    cloneLengths.length > 0 ||
-    normalizedOffsetSize !== offsetSize ||
-    normalizedReferenceSize !== referenceSize
-  ) {
-    const cloneBytes = cloneLengths.reduce((sum, length) => sum + length, 0);
-    estimate += 2 * (cloneBytes + objectCount * normalizedOffsetSize + 32);
-    if (estimate > maxBytes)
-      throw decodeBudgetExceeded(
-        `binary plist scalar-copy expansion exceeds ${budget}`,
-        maxBytes,
-      );
-  }
+  const normalizedOffsetSize = chargeCloneExpansion(cloneOffsets);
   const precisionUnknownOffsets = new Set(precisionUnknownDateOffsets);
   const datePrecisionOverlapCount = reachableDateOccurrences.filter((offset) =>
     precisionUnknownOffsets.has(offset),
   ).length;
   return {
     estimatedBytes: estimate,
-    binaryValuePlan: {
-      topObject,
-      scalars: [...scalarObjects.values()],
-      containers: [...sourceContainers.values()],
-      uidIdentity: uidProjection,
-    },
+    binaryValuePlan: createBinaryValuePlan(),
     datePrecisionOverlapCount,
     reachableDateOffsets: [...reachableDateOffsets].sort(
       (left, right) => left - right,

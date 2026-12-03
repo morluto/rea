@@ -1825,25 +1825,11 @@ describe("package exports subpath encapsulation", () => {
     },
   );
   it("keeps subpaths encapsulated when only a root target is exported", () => {
-    const files = fileMap([
-      file("app/src/consumer.js", "root"),
-      file(
-        "app/node_modules/fixture/package.json",
-        "root",
-        JSON.stringify({ exports: "./index.cjs" }),
-      ),
-      file("app/node_modules/fixture/index.cjs", "root"),
-      file("app/node_modules/fixture/parser.cjs", "root"),
-    ]);
-
     expect(
-      resolve({
-        declaredPath: "fixture/parser",
-        sourcePath: "app/src/consumer.js",
-        context: "module-specifier",
-        moduleKind: "require",
-        files,
-      }),
+      resolveFixtureParserSubpath(JSON.stringify({ exports: "./index.cjs" }), [
+        "index.cjs",
+        "parser.cjs",
+      ]),
     ).toMatchObject({
       resolution_status: "external",
       resolved_path: null,
@@ -1852,26 +1838,13 @@ describe("package exports subpath encapsulation", () => {
   });
 
   it("blocks subpaths with an explicit null target", () => {
-    const files = fileMap([
-      file("app/src/consumer.js", "root"),
-      file(
-        "app/node_modules/fixture/package.json",
-        "root",
+    expect(
+      resolveFixtureParserSubpath(
         JSON.stringify({
           exports: { ".": "./index.cjs", "./parser": null },
         }),
+        ["index.cjs"],
       ),
-      file("app/node_modules/fixture/index.cjs", "root"),
-    ]);
-
-    expect(
-      resolve({
-        declaredPath: "fixture/parser",
-        sourcePath: "app/src/consumer.js",
-        context: "module-specifier",
-        moduleKind: "require",
-        files,
-      }),
     ).toMatchObject({
       resolution_status: "external",
       resolved_path: null,
@@ -2041,26 +2014,13 @@ describe("package subpath legacy lookup and metadata failures", () => {
   });
 
   it("rejects subpath metadata that mixes subpath and condition keys", () => {
-    const files = fileMap([
-      file("app/src/consumer.js", "root"),
-      file(
-        "app/node_modules/fixture/package.json",
-        "root",
+    expect(
+      resolveFixtureParserSubpath(
         JSON.stringify({
           exports: { "./parser": "./parser.cjs", node: "./index.cjs" },
         }),
+        ["parser.cjs"],
       ),
-      file("app/node_modules/fixture/parser.cjs", "root"),
-    ]);
-
-    expect(
-      resolve({
-        declaredPath: "fixture/parser",
-        sourcePath: "app/src/consumer.js",
-        context: "module-specifier",
-        moduleKind: "require",
-        files,
-      }),
     ).toMatchObject({
       resolution_status: "rejected",
       resolved_path: null,
@@ -2069,21 +2029,7 @@ describe("package subpath legacy lookup and metadata failures", () => {
   });
 
   it("reports malformed subpath package metadata as unavailable", () => {
-    const files = fileMap([
-      file("app/src/consumer.js", "root"),
-      file("app/node_modules/fixture/package.json", "root", "{"),
-      file("app/node_modules/fixture/parser.cjs", "root"),
-    ]);
-
-    expect(
-      resolve({
-        declaredPath: "fixture/parser",
-        sourcePath: "app/src/consumer.js",
-        context: "module-specifier",
-        moduleKind: "require",
-        files,
-      }),
-    ).toMatchObject({
+    expect(resolveFixtureParserSubpath("{", ["parser.cjs"])).toMatchObject({
       resolution_status: "unavailable",
       resolved_path: null,
       limitations: [expect.stringContaining("not valid package JSON")],
@@ -2091,21 +2037,7 @@ describe("package subpath legacy lookup and metadata failures", () => {
   });
 
   it("reports unavailable metadata text for subpath resolution", () => {
-    const files = fileMap([
-      file("app/src/consumer.js", "root"),
-      file("app/node_modules/fixture/package.json", "root", null),
-      file("app/node_modules/fixture/parser.cjs", "root"),
-    ]);
-
-    expect(
-      resolve({
-        declaredPath: "fixture/parser",
-        sourcePath: "app/src/consumer.js",
-        context: "module-specifier",
-        moduleKind: "require",
-        files,
-      }),
-    ).toMatchObject({
+    expect(resolveFixtureParserSubpath(null, ["parser.cjs"])).toMatchObject({
       resolution_status: "unavailable",
       resolved_path: null,
       limitations: [expect.stringContaining("text is unavailable")],
@@ -3086,6 +3018,24 @@ const file = (
       ? { included: false, reason: "invalid-utf8" }
       : { included: true, value: text },
 });
+
+const resolveFixtureParserSubpath = (
+  metadata: string | null,
+  members: readonly string[],
+) =>
+  resolve({
+    declaredPath: "fixture/parser",
+    sourcePath: "app/src/consumer.js",
+    context: "module-specifier",
+    moduleKind: "require",
+    files: fileMap([
+      file("app/src/consumer.js", "root"),
+      file("app/node_modules/fixture/package.json", "root", metadata),
+      ...members.map((name) =>
+        file(`app/node_modules/fixture/${name}`, "root"),
+      ),
+    ]),
+  });
 
 const aliasFiles = (
   entries: Readonly<Record<string, string | null>>,

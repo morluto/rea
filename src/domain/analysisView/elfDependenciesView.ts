@@ -1,3 +1,4 @@
+import { viewParentIdentity } from "./viewParentIdentity.js";
 import { analysisViewPageFields } from "./analysisViewPageFields.js";
 import { z } from "zod";
 import {
@@ -8,7 +9,7 @@ import {
 import { ok } from "../result.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
-  assertOwnedView,
+  ownedView,
   type AdmittedView,
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
@@ -20,7 +21,12 @@ import {
   completeWithinViewCoverage,
   selectedViewPage,
 } from "./analysisViewCoverage.js";
-import { filterSet, pickFields, selectViewRows } from "./selectViewRows.js";
+import {
+  indexedRow,
+  filterSet,
+  pickFields,
+  selectViewRows,
+} from "./selectViewRows.js";
 
 const neededRow = elfDependenciesReportSchema.shape.needed.element;
 const importRow = elfDependenciesReportSchema.shape.imports.element;
@@ -40,75 +46,55 @@ const versionRowSchema = z.strictObject({
   index: z.number().int().min(0).max(0x7fff),
 });
 
+const namedCollection = <Collection extends string, Fields extends z.ZodEnum>(
+  collection: Collection,
+  fields: Fields,
+  namesDescription: string,
+  prefixLabel: string,
+) =>
+  z.strictObject({
+    ...page,
+    collection: z.literal(collection),
+    names: z.array(z.string()).optional().describe(namesDescription),
+    name_prefixes: namePrefixesSchema(prefixLabel),
+    indices: z.array(z.int().nonnegative()).optional(),
+    fields: z.array(fields).optional(),
+  });
+
 /** Exact names preserve duplicate DT_NEEDED rows; indices are scoped to the complete parent. */
 export const elfDependenciesViewRequestSchema = z.discriminatedUnion(
   "collection",
   [
-    z.strictObject({
-      ...page,
-      collection: z.literal("needed"),
-      names: z
-        .array(z.string())
-        .optional()
-        .describe(
-          "Exact DT_NEEDED names. Omitted includes all names; [] matches none.",
-        ),
-      name_prefixes: namePrefixesSchema("DT_NEEDED names"),
-      indices: z.array(z.int().nonnegative()).optional(),
-      fields: z.array(neededRow.keyof()).optional(),
-    }),
-    z.strictObject({
-      ...page,
-      collection: z.literal("versions"),
-      names: z
-        .array(z.string())
-        .optional()
-        .describe(
-          "Exact version names. Omitted includes all names; [] matches none.",
-        ),
-      name_prefixes: namePrefixesSchema("version names"),
-      indices: z.array(z.int().nonnegative()).optional(),
-      fields: z.array(versionRowSchema.keyof()).optional(),
-    }),
-    z.strictObject({
-      ...page,
-      collection: z.literal("definitions"),
-      names: z
-        .array(z.string())
-        .optional()
-        .describe(
-          "Exact GNU version-definition names. Omitted includes all names; [] matches none.",
-        ),
-      name_prefixes: namePrefixesSchema("GNU version-definition names"),
-      indices: z.array(z.int().nonnegative()).optional(),
-      fields: z.array(definitionRow.keyof()).optional(),
-    }),
-    z.strictObject({
-      ...page,
-      collection: z.literal("maxima"),
-      names: z
-        .array(z.string())
-        .optional()
-        .describe(
-          "Exact version namespaces, such as GLIBC. Omitted includes all namespaces; [] matches none.",
-        ),
-      name_prefixes: namePrefixesSchema("version namespaces"),
-      indices: z.array(z.int().nonnegative()).optional(),
-      fields: z.array(maximumRow.keyof()).optional(),
-    }),
-    z.strictObject({
-      ...page,
-      collection: z.literal("imports"),
-      names: z
-        .array(z.string())
-        .optional()
-        .describe(
-          "Exact undefined-symbol names. Omitted includes all names; [] matches none.",
-        ),
-      name_prefixes: namePrefixesSchema("undefined-symbol names"),
-      indices: z.array(z.int().nonnegative()).optional(),
-      fields: z.array(importRow.keyof()).optional(),
-    }),
+    namedCollection(
+      "needed",
+      neededRow.keyof(),
+      "Exact DT_NEEDED names. Omitted includes all names; [] matches none.",
+      "DT_NEEDED names",
+    ),
+    namedCollection(
+      "versions",
+      versionRowSchema.keyof(),
+      "Exact version names. Omitted includes all names; [] matches none.",
+      "version names",
+    ),
+    namedCollection(
+      "definitions",
+      definitionRow.keyof(),
+      "Exact GNU version-definition names. Omitted includes all names; [] matches none.",
+      "GNU version-definition names",
+    ),
+    namedCollection(
+      "maxima",
+      maximumRow.keyof(),
+      "Exact version namespaces, such as GLIBC. Omitted includes all namespaces; [] matches none.",
+      "version namespaces",
+    ),
+    namedCollection(
+      "imports",
+      importRow.keyof(),
+      "Exact undefined-symbol names. Omitted includes all names; [] matches none.",
+      "undefined-symbol names",
+    ),
     z.strictObject({
       ...page,
       collection: z.literal("issues"),
@@ -168,15 +154,15 @@ const flattenVersions = (report: ElfDependencies) =>
 /** Read selected dynamic-dependency facts without reopening the artifact. */
 export const projectElfDependenciesView = (
   parent: AnalysisViewParent,
-  view: AdmittedView,
+  admitted: AdmittedView,
 ) => {
-  if (view.kind !== "summary" && view.kind !== "elf-dependencies")
+  const view = ownedView<
+    SummaryAnalysisView | z.output<typeof elfDependenciesViewRequestSchema>
+  >(admitted, "summary", "elf-dependencies");
+  if (view === undefined)
     return invalidAnalysisView(
       "ELF dependency Evidence supports summary and elf-dependencies views.",
     );
-  assertOwnedView<
-    SummaryAnalysisView | z.output<typeof elfDependenciesViewRequestSchema>
-  >(view, "summary", "elf-dependencies");
   const parsed = readReport(parent);
   if (!parsed.ok) return parsed;
   const report = parsed.value;
@@ -207,9 +193,7 @@ export const projectElfDependenciesView = (
     limitation_count: report.limitations.length,
   };
   const shared = {
-    parent_evidence_id: parent.evidenceId,
-    parent_operation: "inspect_elf_dependencies" as const,
-    parent_digest: parent.evidenceId.slice(3),
+    ...viewParentIdentity(parent, "inspect_elf_dependencies"),
     artifact: { path: report.artifact.path, sha256: report.artifact.sha256 },
     limitations: boundedViewLimitations(parent, report.limitations),
     unknowns:
@@ -234,7 +218,7 @@ export const projectElfDependenciesView = (
       report.issues,
       view,
       undefined,
-      (row, source_index) => ({ ...row, source_index }),
+      indexedRow,
       indices,
     );
     return ok({

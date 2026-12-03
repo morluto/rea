@@ -1425,7 +1425,14 @@ it.each([
     if (layout.blobIndexSize === 2)
       image.writeUInt16LE(0xffff, reference.offset + 12);
     else image.writeUInt32LE(0xffff_ffff, reference.offset + 12);
-    expect(() => readAssemblyReference(image, layout, 1)).toThrow();
+    expect(() => readAssemblyReference(image, layout, 1)).toThrow(
+      expect.objectContaining({
+        issue: expect.objectContaining({
+          code: "invalid-heap-index",
+          scope: "metadata.#Blob",
+        }),
+      }),
+    );
     await put(root, `${managedDirectory}/Assembly-CSharp.dll`, image);
     const { report } = await inspect(root);
     expect(report.candidates.map((candidate) => candidate.family)).toEqual([

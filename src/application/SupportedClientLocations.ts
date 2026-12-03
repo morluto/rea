@@ -162,46 +162,21 @@ const gitAncestorDirectories = (
   }
 };
 
-/** Directories from the nearest Git marker down to cwd, or cwd outside a repository. */
-const antigravityProjectDirectories = (
+const gitProjectConfigurationPaths = (
   projectDirectory: string,
   paths: Pick<typeof posix, "dirname" | "join">,
-): Result<readonly string[], ProjectRootLookupFailure> =>
-  gitAncestorDirectories(projectDirectory, paths, "Antigravity");
-
-/**
- * Copilot CLI loads both files in each directory from the Git root down to
- * cwd. `.mcp.json` comes last so it replaces `.github/mcp.json`.
- */
-const copilotProjectConfigurationPaths = (
-  projectDirectory: string,
-  paths: Pick<typeof posix, "dirname" | "join">,
+  clientLabel: string,
+  relativeFiles: readonly string[],
 ): Result<readonly string[], ProjectRootLookupFailure> => {
   const directories = gitAncestorDirectories(
     projectDirectory,
     paths,
-    "GitHub Copilot CLI",
+    clientLabel,
   );
   return directories.ok
     ? ok(
-        directories.value.flatMap((directory) => [
-          paths.join(directory, ".github", "mcp.json"),
-          paths.join(directory, ".mcp.json"),
-        ]),
-      )
-    : directories;
-};
-
-/** Codex project files from the Git root down to cwd. Trust is applied by the reader. */
-const codexProjectConfigurationPaths = (
-  projectDirectory: string,
-  paths: Pick<typeof posix, "dirname" | "join">,
-): Result<readonly string[], ProjectRootLookupFailure> => {
-  const directories = gitAncestorDirectories(projectDirectory, paths, "Codex");
-  return directories.ok
-    ? ok(
-        directories.value.map((directory) =>
-          paths.join(directory, ".codex", "config.toml"),
+        directories.value.flatMap((directory) =>
+          relativeFiles.map((file) => paths.join(directory, file)),
         ),
       )
     : directories;
@@ -390,16 +365,13 @@ export const clientProjectConfigurationPaths = (
     return ok([paths.join(projectDirectory, ".pi", "mcp.json")]);
   if (client.name === "devin")
     return devinProjectConfigurationPaths(projectDirectory, paths);
-  if (client.name === "antigravity") {
-    const directories = antigravityProjectDirectories(projectDirectory, paths);
-    return directories.ok
-      ? ok(
-          directories.value.map((directory) =>
-            paths.join(directory, ".agents", "mcp_config.json"),
-          ),
-        )
-      : directories;
-  }
+  if (client.name === "antigravity")
+    return gitProjectConfigurationPaths(
+      projectDirectory,
+      paths,
+      "Antigravity",
+      [".agents/mcp_config.json"],
+    );
   if (client.format === "mastracode" && purpose !== "uninstall")
     return ok([
       // A shared .mcp.json alone does not establish Mastra Code applicability.
@@ -409,9 +381,17 @@ export const clientProjectConfigurationPaths = (
       paths.join(projectDirectory, ...MASTRA_CODE_CONFIGURATION_PATH),
     ]);
   if (client.name === "copilot_cli")
-    return copilotProjectConfigurationPaths(projectDirectory, paths);
+    // In each directory, .mcp.json replaces entries from .github/mcp.json.
+    return gitProjectConfigurationPaths(
+      projectDirectory,
+      paths,
+      "GitHub Copilot CLI",
+      [".github/mcp.json", ".mcp.json"],
+    );
   if (client.name === "codex")
-    return codexProjectConfigurationPaths(projectDirectory, paths);
+    return gitProjectConfigurationPaths(projectDirectory, paths, "Codex", [
+      ".codex/config.toml",
+    ]);
   if (client.name === "kiro")
     return kiroProjectConfigurationPaths(
       projectDirectory,
@@ -616,7 +596,10 @@ export const clineVscodeSettingsDirectory = clineSettingsDirectory("Code");
 /** Flathub's Zed (`dev.zed.Zed`) gets this XDG_CONFIG_HOME inside its sandbox. */
 const ZED_FLATPAK_CONFIG = [".var", "app", "dev.zed.Zed", "config"] as const;
 
-const directoryPresent = (path: string): Result<boolean, ClientPathFailure> => {
+const clientPathPresent = (
+  path: string,
+  client: string,
+): Result<boolean, ClientPathFailure> => {
   try {
     lstatSync(path);
     return ok(true);
@@ -624,7 +607,7 @@ const directoryPresent = (path: string): Result<boolean, ClientPathFailure> => {
     if (isEnoentError(cause)) return ok(false);
     return err({
       path,
-      message: `Cannot determine whether ${path} exists: ${errorMessage(cause)}. Repair its access before configuring Zed.`,
+      message: `Cannot determine whether ${path} exists: ${errorMessage(cause)}. Repair its access before configuring ${client}.`,
     });
   }
 };
@@ -684,10 +667,10 @@ export const zedLocation = ({
   }
   const native = join(absoluteXdgConfigHome({ home, env }), "zed");
   const sandboxed = join(home, ...ZED_FLATPAK_CONFIG, "zed");
-  const flatpak = directoryPresent(sandboxed);
+  const flatpak = clientPathPresent(sandboxed, "Zed");
   if (!flatpak.ok) return flatpak;
   if (!flatpak.value) return ok(at(native));
-  const nativePresent = directoryPresent(native);
+  const nativePresent = clientPathPresent(native, "Zed");
   if (!nativePresent.ok) return nativePresent;
   if (!nativePresent.value) return ok(at(sandboxed));
   // XDG_CONFIG_HOME or a link may make both names one folder.
@@ -699,21 +682,6 @@ export const zedLocation = ({
         path: sandboxed,
         message: `Both ${native} and the Flatpak Zed folder ${sandboxed} exist, so REA cannot tell which Zed you use. Remove the configuration of the Zed you no longer use, then configure Zed again.`,
       });
-};
-
-const regularPathPresent = (
-  path: string,
-): Result<boolean, ClientPathFailure> => {
-  try {
-    lstatSync(path);
-    return ok(true);
-  } catch (cause: unknown) {
-    if (isEnoentError(cause)) return ok(false);
-    return err({
-      path,
-      message: `Cannot determine whether ${path} exists: ${errorMessage(cause)}. Repair its access before configuring MCPorter.`,
-    });
-  }
 };
 
 /**
@@ -758,7 +726,7 @@ export const mcporterLocation = ({
     ],
   );
   for (const candidate of candidates) {
-    const present = regularPathPresent(candidate);
+    const present = clientPathPresent(candidate, "MCPorter");
     if (!present.ok) return present;
     // The loaded file's folder is the evidence, even when it is the legacy one.
     if (present.value)
@@ -812,16 +780,9 @@ export const ampLocation = ({
   const candidates = AMP_SETTINGS_FILES.map((name) => join(directory, name));
   const present: string[] = [];
   for (const candidate of candidates) {
-    try {
-      lstatSync(candidate);
-      present.push(candidate);
-    } catch (cause: unknown) {
-      if (!isEnoentError(cause))
-        return err({
-          path: candidate,
-          message: `Cannot determine whether ${candidate} exists: ${errorMessage(cause)}. Repair its access before configuring Amp.`,
-        });
-    }
+    const found = clientPathPresent(candidate, "Amp");
+    if (!found.ok) return found;
+    if (found.value) present.push(candidate);
   }
   if (present.length > 1)
     return err({

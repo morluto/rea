@@ -1,7 +1,6 @@
 import { createHash } from "node:crypto";
 import { Readable } from "node:stream";
 
-import { AnalysisInputError } from "../../domain/analysisErrorCore.js";
 import { isPathWithinRoot } from "../../domain/localPath.js";
 import {
   consentFileSchema,
@@ -25,6 +24,7 @@ import { safeParseUtf8Json } from "../../domain/safeJson.js";
 import { RegularFileCleanupFailure } from "../../filesystem/OwnedRegularFile.js";
 import { readRegularFile } from "../../process/RegularFileRead.js";
 import type { SeedVersion } from "./DesktopExportFiles.js";
+import { refuse } from "./DesktopExportInstall.js";
 import {
   planOutputTree,
   writeOutputTree,
@@ -43,17 +43,6 @@ const OPERATION = "export_desktop_application";
 const SEED_MAX_BYTES = 1024 * 1024 * 1024;
 /** An empty file's digest: an empty withheld file holds nothing another can copy. */
 const EMPTY_SHA256 = createHash("sha256").digest("hex");
-
-const refused = (
-  field: string,
-  userMessage: string,
-  remediationAction: string,
-) =>
-  new AnalysisInputError(
-    OPERATION,
-    { userMessage, remediationAction, conformsToInputContract: true },
-    [{ path: [field], reason: "invalid_value", message: userMessage }],
-  );
 
 /** What the export asks of withheld state: which files, whether to seed them with the person's consent, and that consent's file. */
 export interface WithheldRequest {
@@ -79,9 +68,9 @@ const readConsent = async (path: string | undefined) => {
     bytes = await readRegularFile(path, { symlinks: "reject" });
   } catch (cause: unknown) {
     if (cause instanceof RegularFileCleanupFailure) throw cause;
-    throw refused(
-      "consent",
+    throw refuse(
       `The consent file ${path} could not be read as a stable regular file.`,
+      "consent",
       "Pass the original consent record as a readable regular file and keep it unchanged while exporting.",
     );
   }
@@ -90,9 +79,9 @@ const readConsent = async (path: string | undefined) => {
     ? consentFileSchema.safeParse(parsed.value)
     : undefined;
   if (consent?.success !== true)
-    throw refused(
-      "consent",
+    throw refuse(
       `The consent file ${path} is not a consent record REA writes.`,
+      "consent",
       "Pass the consent.json record_build_consent's records were written to.",
     );
   return consent.data;
@@ -118,9 +107,9 @@ const refuseWithheldCopies = (
       : [`${home} (a copy of ${original})`];
   });
   if (copies.length > 0)
-    throw refused(
-      "withhold",
+    throw refuse(
       `The seed holds withheld bytes under another name: ${copies.join(", ")}, so REA wrote no bundle.`,
+      "withhold",
       "Trash each copy in the app or the file manager before marking seed and capture again, or name it in withhold too, then export again.",
     );
 };
@@ -150,9 +139,9 @@ export const planWithheld = async (
     request.withhold ?? {},
   );
   if (!files.ok)
-    throw refused(
-      "withhold",
+    throw refuse(
       `REA cannot withhold the sign-in state: ${files.error}.`,
+      "withhold",
       `Mark ${SIGN_IN_START} before signing in and ${SIGN_IN_END} after it, and name only files under the owned paths.`,
     );
   const seedFiles = [...state.seeds.keys()];
@@ -165,9 +154,9 @@ export const planWithheld = async (
     (path) => !seedFiles.some((file) => isWithinAny(file, [path])),
   );
   if (unmatched.length > 0)
-    throw refused(
-      "withhold",
+    throw refuse(
       `${unmatched.join(", ")} names no file the seed holds, so REA cannot tell what to withhold.`,
+      "withhold",
       "Name each file, or the folder holding it, as the draft's files list them.",
     );
   const consent = await readConsent(request.consent);
@@ -178,9 +167,9 @@ export const planWithheld = async (
     consent === undefined ? undefined : `${JSON.stringify(consent, null, 2)}\n`;
   if (request.seedWithheld === true) {
     if (consent?.consents.some(({ kind }) => kind === "seed_sign_in") !== true)
-      throw refused(
-        "seed_withheld",
+      throw refuse(
         "Seeding the withheld sign-in state needs the person's consent to it, and the consent file holds none.",
+        "seed_withheld",
         "Ask the person whether the bundle may hold their signed-in state, record their answer with record_build_consent, kind seed_sign_in, and export again; or export without seeding it.",
       );
     return { ...state, withheld: [], consented: seeded, consent: shipped };
@@ -240,9 +229,9 @@ export const refuseSignInDconf = (
     )
     .map(([key]) => key);
   if (changed.length > 0)
-    throw refused(
-      "withhold",
+    throw refuse(
       `The app's dconf keys ${changed.join(", ")} changed between ${from} and ${to}, and the seed holds them, but REA withholds files, not dconf keys, so it wrote no bundle.`,
+      "withhold",
       "If the person consents to ship them, record it with record_build_consent, kind seed_sign_in, and export with seed_sign_in; otherwise capture again on a new build computer, signing out of the app before marking seed.",
     );
 };
@@ -260,15 +249,15 @@ const readWithheld = async (
     const read =
       digest === undefined ? undefined : await content.read(digest, signal);
     if (read?.ok !== true)
-      throw refused(
-        "withhold",
+      throw refuse(
         `The retained content of ~/${file} could not be read.`,
+        "withhold",
         "Capture again.",
       );
     if (read.value.length > MAX_WITHHELD_BYTES)
-      throw refused(
-        "withhold",
+      throw refuse(
         `~/${file} holds ${String(read.value.length)} bytes, more than the ${String(MAX_WITHHELD_BYTES)} a setting can take back at run time.`,
+        "withhold",
         "Withhold only the file that holds the sign-in or licence, or seed it with the person's consent.",
       );
     bytes.set(file, read.value);
@@ -309,9 +298,9 @@ const refuseCopyInBundle = (
     isPathWithinRoot(bundle.physical, copy.physical) ||
     isPathWithinRoot(copy.physical, bundle.physical)
   )
-    throw refused(
-      "withheld_copy",
+    throw refuse(
       `The withheld copy ${copy.requested} lies in the bundle ${bundle.requested}, or holds it, so the withheld files would ship with it.`,
+      "withheld_copy",
       "Name a copy folder outside the bundle's folder.",
     );
 };
