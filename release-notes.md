@@ -382,6 +382,7 @@
 * **environment:** share argument name reservation ([#15896](https://github.com/morluto/rea/issues/15896)) ([c8beaeb](https://github.com/morluto/rea/commit/c8beaeb995f8f5a326894e80ae5d54fe6d2dd2db))
 * **environment:** share sibling route grouping keys ([#16146](https://github.com/morluto/rea/issues/16146)) ([a365354](https://github.com/morluto/rea/commit/a365354ec5c85645eb1818f9e93236f3567766c3))
 * **environment:** share state entity key extraction ([#15688](https://github.com/morluto/rea/issues/15688)) ([c62e1fe](https://github.com/morluto/rea/commit/c62e1fe51eba0674372c953cf01601f82d3cc720))
+* **environment:** share two-value difference formatting ([#16269](https://github.com/morluto/rea/issues/16269)) ([53afc0b](https://github.com/morluto/rea/commit/53afc0b14a06f96c13a065e6e5d16f7199bcce84))
 * **errors:** reuse nested input issue traversal ([#15467](https://github.com/morluto/rea/issues/15467)) ([773903d](https://github.com/morluto/rea/commit/773903d90f489b224d90a42b37e9de897b6e4422))
 * **errors:** share top-level projection options ([#15768](https://github.com/morluto/rea/issues/15768)) ([3e25603](https://github.com/morluto/rea/commit/3e2560349674b3753769b4d11d5d96e6fcac4e95))
 * **errors:** share unavailable binary target classifications ([#15764](https://github.com/morluto/rea/issues/15764)) ([64fbea6](https://github.com/morluto/rea/commit/64fbea619128f7629e2f461c4572319a747cf859))
