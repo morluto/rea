@@ -465,6 +465,7 @@
 * **managed:** retain validated TypeDef member ranges ([#16140](https://github.com/morluto/rea/issues/16140)) ([6970af8](https://github.com/morluto/rea/commit/6970af8213a2ed269e59452765f669a052f35f7f))
 * **managed:** retain verified manifest method tokens ([#16147](https://github.com/morluto/rea/issues/16147)) ([369de39](https://github.com/morluto/rea/commit/369de39fbdb8ae3f4cd76730629913dbc6e5bba3))
 * **managed:** reuse parsed ILSpy import facts ([#16145](https://github.com/morluto/rea/issues/16145)) ([cdf12a8](https://github.com/morluto/rea/commit/cdf12a874d5126c3237c7f0866c275a22c2ffc96))
+* **managed:** reuse the BOM-preserving UTF-8 decoder ([#16228](https://github.com/morluto/rea/issues/16228)) ([7a2fa44](https://github.com/morluto/rea/commit/7a2fa449a9df2d2b192cef74760c0741a01ed3ba))
 * **managed:** share ambiguous member projection ([#15728](https://github.com/morluto/rea/issues/15728)) ([15e539b](https://github.com/morluto/rea/commit/15e539b939615a076f9ed899b5ad16284eabf4da))
 * **managed:** share artifact-local graph node projection ([#16043](https://github.com/morluto/rea/issues/16043)) ([f79a5ae](https://github.com/morluto/rea/commit/f79a5aeb42e245fa9db5acc0e3d31489e3cdf3c1))
 * **managed:** share projected member page construction ([#15786](https://github.com/morluto/rea/issues/15786)) ([71eeaf5](https://github.com/morluto/rea/commit/71eeaf584f2c8b2df04b32f6d55248b4ab7e7de6))
