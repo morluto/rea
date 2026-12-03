@@ -115,6 +115,60 @@ it("reads Microsoft COFF long names from a NUL-terminated name table", async () 
   expect(result.coverage).toEqual([{ status: "complete", limitations: [] }]);
 });
 
+const coffLinkerMembers = [
+  arMember("/", "first-linker"),
+  arMember("/", "second-linker"),
+] as const;
+const coffNameTable = arMember("//", "long-object-name.obj\0");
+
+it.for([
+  {
+    label: "after a GNU64 symbol table",
+    magic: AR_MAGIC,
+    preceding: [arMember("/SYM64/", "gnu-index"), coffLinkerMembers[0]],
+    paths: [],
+  },
+  {
+    label: "after an ordinary COFF member",
+    magic: AR_MAGIC,
+    preceding: [...coffLinkerMembers, arMember("prior.obj/", "prior")],
+    paths: ["prior.obj"],
+  },
+  {
+    label: "after a name table and an ordinary COFF member",
+    magic: AR_MAGIC,
+    preceding: [...coffLinkerMembers, coffNameTable, arMember("/0", "prior")],
+    paths: ["long-object-name.obj"],
+  },
+  {
+    label: "when the name table precedes the two linker members",
+    magic: AR_MAGIC,
+    preceding: [coffNameTable, ...coffLinkerMembers],
+    paths: [],
+  },
+  {
+    label: "in a thin archive",
+    magic: Buffer.from("!<thin>\n"),
+    preceding: coffLinkerMembers,
+    paths: [],
+  },
+])(
+  "does not classify the EC index $label",
+  async ({ magic, preceding, paths }) => {
+    const result = await inspect(
+      Buffer.concat([
+        magic,
+        ...preceding,
+        arMember("/<ECSYMBOLS>/", "ec-index"),
+        arMember("next.obj/", "next"),
+      ]),
+    );
+    expect(result.entries.map(({ path }) => path)).toEqual(paths);
+    expect(result.coverage).toMatchObject([{ status: "unknown" }]);
+    expect(result.metadata).toMatchObject({ symbol_tables: 2 });
+  },
+);
+
 it("lists absolute member names under their last component", async () => {
   // lib.exe records the absolute object path it was given; `llvm-ar t`
   // lists the recorded name and `llvm-ar x` writes its last component.

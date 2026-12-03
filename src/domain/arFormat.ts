@@ -57,6 +57,7 @@ export const AR_SYMBOL_NAMES: ReadonlySet<string> = new Set([
 export const readArHeader = (
   bytes: Uint8Array,
   archiveKind: "regular" | "thin" = "regular",
+  allowCoffEcIndex = false,
 ): Result<ArHeader, "header" | "size" | "name"> => {
   const header = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   if (
@@ -72,7 +73,10 @@ export const readArHeader = (
   const rawName = header.toString("latin1", 0, 16).replace(/ +$/u, "");
   let name: ArName;
   if (rawName === "//") name = { kind: "gnu-table" };
-  else if (AR_SYMBOL_NAMES.has(rawName))
+  else if (
+    AR_SYMBOL_NAMES.has(rawName) ||
+    (allowCoffEcIndex && rawName === "/<ECSYMBOLS>/")
+  )
     name = { kind: "symbol-table", value: rawName };
   else if (rawName.startsWith("#1/")) {
     const length = numberField(rawName.slice(3), 10);
