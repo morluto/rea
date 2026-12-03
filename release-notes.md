@@ -942,6 +942,7 @@
 * **guidance:** share fixture search reader ([#16461](https://github.com/morluto/rea/issues/16461)) ([428c279](https://github.com/morluto/rea/commit/428c27910209501283e9bf54a77b0dc3cdfb8477))
 * **hermes:** share REA registration fixture edits ([#15998](https://github.com/morluto/rea/issues/15998)) ([3ed9129](https://github.com/morluto/rea/commit/3ed912944c2a883f5d39a4bf8314aa0c57fa6a13))
 * **hopper:** wait for the bridge to accept before queueing a reconnect ([#15398](https://github.com/morluto/rea/issues/15398)) ([313365b](https://github.com/morluto/rea/commit/313365bdfbcfdc95426560f4164b5ae0f4356509))
+* **ida:** compare verifier reads in one database state ([#16483](https://github.com/morluto/rea/issues/16483)) ([fe29cab](https://github.com/morluto/rea/commit/fe29cab95a436b7fa51da931d561e5a752fcd073))
 * **il2cpp:** share fixture header prefix ([#16171](https://github.com/morluto/rea/issues/16171)) ([0d8770e](https://github.com/morluto/rea/commit/0d8770e439cf3289159897fd7b2c6245e3a48663))
 * **il2cpp:** share metadata and binary request arguments ([#16112](https://github.com/morluto/rea/issues/16112)) ([fdaa06a](https://github.com/morluto/rea/commit/fdaa06a304baf369c302755df7948a777e5409a3))
 * **il2cpp:** share metadata fixture refusal setup ([#15959](https://github.com/morluto/rea/issues/15959)) ([3f33f14](https://github.com/morluto/rea/commit/3f33f1411a55dfef8395c6e94adc64be352c9fc6))
