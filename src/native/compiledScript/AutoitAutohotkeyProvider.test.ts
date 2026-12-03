@@ -36,9 +36,7 @@ const inspect = async (
   }
 };
 
-const report = (bytes: Buffer) => report2(bytes);
-
-const report2 = async (
+const report = async (
   bytes: Buffer,
   input: Parameters<typeof inspect>[1] = {},
 ) => {
@@ -117,7 +115,7 @@ describe("AutoHotkey script resources", () => {
 
   it("rules out a large unrelated ID 1 resource without reading it", async () => {
     const payload = Buffer.alloc(256 * 1024, 0x41);
-    const value = await report2(
+    const value = await report(
       peResourceFixture(false, [rcdata(1, payload)], payload.length + 4096)
         .bytes,
       { max_file_bytes: 64 * 1024 },

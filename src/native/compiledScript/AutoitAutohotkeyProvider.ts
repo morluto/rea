@@ -56,6 +56,7 @@ import { sha256Hex } from "../../kernel/sha256Hex.js";
 
 const OPERATION = "inspect_autoit_autohotkey";
 const HEADER_PREFIX_BYTES = 4096;
+const PACKER_SECTIONS: ReadonlySet<string> = new Set(PACKER_SECTION_NAMES);
 
 const LIMITATIONS = [
   "AutoHotkey scripts are read from the RT_RCDATA resource Ahk2Exe writes (named >AUTOHOTKEY SCRIPT<, or ID 1 when it starts with Ahk2Exe's ; <COMPILER: vX> line). Scripts compiled before Ahk2Exe stored plain text, and scripts added by other tools, are not recognized.",
@@ -255,7 +256,6 @@ const inspectSource = async (
       });
   }
 
-  const packed = new Set<string>(PACKER_SECTION_NAMES);
   return finish({
     artifact,
     format: "pe",
@@ -264,7 +264,7 @@ const inspectSource = async (
     autoit_containers: containers,
     packer_sections: sections
       .map((section) => section.name)
-      .filter((name) => packed.has(name)),
+      .filter((name) => PACKER_SECTIONS.has(name)),
   });
 };
 
