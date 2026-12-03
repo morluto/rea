@@ -1,0 +1,548 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PenX Studio</title>
+<style>
+*{box-sizing:border-box}
+:root{--bg:#12141a;--panel:#181b22;--panel2:#212631;--border:#2d3342;--text:#eef1f7;--muted:#94a0b8;--accent:#3b82f6;--ok:#34d399;--warn:#fbbf24;--err:#f87171}
+body{margin:0;background:var(--bg);color:var(--text);font:12.5px/1.4 system-ui,-apple-system,sans-serif;height:100dvh;display:flex;flex-direction:column;overflow:hidden}
+#tabbar{display:flex;align-items:center;gap:4px;padding:4px 10px 0;background:#0e1015;border-bottom:1px solid var(--border);overflow-x:auto;flex-shrink:0}
+.tab{display:flex;align-items:center;gap:6px;padding:6px 12px;border-radius:6px 6px 0 0;background:#161920;color:var(--muted);cursor:pointer;border:1px solid transparent;border-bottom:0;user-select:none}
+.tab.active{background:var(--panel);color:#fff;border-color:var(--border)}
+.tab-dot{width:6px;height:6px;border-radius:50%;background:var(--warn);display:inline-block}
+.tab-close{font-size:11px;opacity:.6;padding:0 2px}
+.tab-close:hover{opacity:1;color:var(--err)}
+header{display:flex;align-items:center;gap:6px;padding:6px 10px;background:var(--panel);border-bottom:1px solid var(--border);flex-wrap:wrap;flex-shrink:0}
+.sep{width:1px;height:20px;background:var(--border);margin:0 2px}
+button,select,input{font:inherit;color:var(--text);background:var(--panel2);border:1px solid var(--border);border-radius:5px;padding:4px 8px}
+button{cursor:pointer}
+button:hover{background:#2b3242;border-color:#4b556b}
+button.active{background:var(--accent);border-color:var(--accent);color:#fff}
+button.primary{background:#2563eb;border-color:#2563eb;color:#fff;font-weight:600}
+button:disabled{opacity:.4;cursor:default}
+#status-pill{font-size:11.5px;padding:2px 8px;border-radius:999px;background:#1c2f28;color:var(--ok)}
+#status-pill.dirty{background:#3c2f14;color:var(--warn)}
+#banner{padding:7px 12px;background:#451a1a;color:#fecaca;display:flex;align-items:center;gap:10px;font-size:12px}
+#banner[hidden]{display:none}
+.workspace{flex:1;min-height:0;display:flex;overflow:hidden}
+aside{width:240px;background:var(--panel);border-right:1px solid var(--border);display:flex;flex-direction:column;min-height:0;flex-shrink:0}
+aside.right{width:280px;border-right:0;border-left:1px solid var(--border)}
+.phead{padding:7px 10px;font-size:11px;font-weight:600;color:var(--muted);text-transform:uppercase;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center}
+.pbody{flex:1;overflow:auto;padding:8px}
+.tree-row{display:flex;align-items:center;gap:5px;padding:4px 6px;border-radius:4px;cursor:pointer;user-select:none}
+.tree-row:hover{background:var(--panel2)}
+.tree-row.selected{background:#233863;color:#fff}
+.tree-type{font-size:10px;padding:1px 4px;border-radius:3px;background:#2a3040;color:#93c5fd}
+main{flex:1;min-width:0;min-height:0;position:relative;overflow:auto;padding:16px;background:radial-gradient(#313746 1px,transparent 1px) 0 0/16px 16px}
+#canvas-stage{position:relative;display:inline-block;transform-origin:0 0}
+iframe#canvas-frame{width:1280px;height:900px;border:0;background:#fff;display:block;box-shadow:0 8px 32px rgba(0,0,0,.4)}
+#sel-box{position:absolute;pointer-events:none;border:2px solid #3b82f6;display:none;z-index:10}
+.handle{position:absolute;width:8px;height:8px;background:#fff;border:1.5px solid #3b82f6;pointer-events:auto;cursor:nwse-resize}
+.handle.se{right:-5px;bottom:-5px}
+#marquee-box{position:absolute;pointer-events:none;border:1px dashed #60a5fa;background:rgba(59,130,246,.14);display:none;z-index:12}
+#guides-overlay{position:absolute;inset:0;pointer-events:none;z-index:11}
+.snap-guide{position:absolute;background:#f43f5e}
+.snap-guide.v{width:1px;top:0;bottom:0}
+.snap-guide.h{height:1px;left:0;right:0}
+#inline-text-editor{position:absolute;z-index:20;display:none;background:#0f172a;color:#fff;border:2px solid #3b82f6;border-radius:4px;padding:4px 6px;font:14px/1.3 system-ui,sans-serif;min-width:120px}
+.field-grid{display:grid;grid-template-columns:76px 1fr;gap:6px 8px;align-items:center;margin-bottom:10px}
+.field-grid label{color:var(--muted);font-size:11.5px}
+.field-grid input,.field-grid select{width:100%}
+.sec-title{font-size:11px;font-weight:600;color:var(--muted);text-transform:uppercase;margin:10px 0 6px;padding-top:8px;border-top:1px solid var(--border)}
+#lint-panel{max-height:140px;overflow:auto;border-top:1px solid var(--border);padding:6px 10px;background:#151820;font-size:12px}
+#lint-panel[hidden]{display:none}
+.lint-row{padding:3px 0;border-bottom:1px solid #222735}
+.lint-err{color:var(--err)} .lint-warn{color:var(--warn)}
+</style>
+<div id="tabbar"></div>
+<header>
+  <strong>PenX Studio</strong>
+  <select id="page-select" aria-label="페이지"></select>
+  <span class="sep"></span>
+  <button id="tool-select" class="active" data-tool="select" title="선택 (V)">V 선택</button>
+  <button id="tool-frame" data-tool="frame" title="프레임 (F)">F 프레임</button>
+  <button id="tool-rectangle" data-tool="rectangle" title="사각형 (R)">R 사각형</button>
+  <button id="tool-ellipse" data-tool="ellipse" title="원형 (O)">O 원</button>
+  <button id="tool-line" data-tool="line" title="선 (L)">L 선</button>
+  <button id="tool-path" data-tool="path" title="펜 경로 (P)">P 펜</button>
+  <button id="tool-text" data-tool="text" title="텍스트 (T)">T 텍스트</button>
+  <button id="tool-image" data-tool="image" title="이미지 (I)">I 이미지</button>
+  <span class="sep"></span>
+  <button id="btn-snap" class="active" title="스냅 가이드 토글">스냅</button>
+  <span class="sep"></span>
+  <button id="btn-undo" title="실행 취소 (Ctrl+Z)">↶</button>
+  <button id="btn-redo" title="다시 실행 (Ctrl+Y)">↷</button>
+  <button id="btn-dup" title="복제 (Ctrl+D)">복제</button>
+  <button id="btn-group" title="그룹 (Ctrl+G)">그룹</button>
+  <button id="btn-ungroup" title="그룹 해제 (Ctrl+Shift+G)">해제</button>
+  <button id="btn-mask" title="마스크">마스크</button>
+  <select id="bool-select" aria-label="불리언 연산">
+    <option value="">불리언...</option>
+    <option value="union">합치기 (Union)</option>
+    <option value="subtract">빼기 (Subtract)</option>
+    <option value="intersect">교차 (Intersect)</option>
+    <option value="exclude">제외 (Exclude)</option>
+  </select>
+  <select id="align-select" aria-label="정렬">
+    <option value="">정렬...</option>
+    <option value="left">왼쪽</option><option value="center">가로 중앙</option><option value="right">오른쪽</option>
+    <option value="top">위쪽</option><option value="middle">세로 중앙</option><option value="bottom">아래쪽</option>
+  </select>
+  <button id="btn-del" title="삭제 (Delete)">삭제</button>
+  <span class="sep"></span>
+  <button id="btn-lint">검사</button>
+  <select id="theme-select" aria-label="테마" hidden></select>
+  <span id="status-pill">저장됨</span>
+  <button id="btn-save" class="primary" title="저장 (Ctrl+S)">저장</button>
+</header>
+<div id="banner" hidden><span id="banner-text"></span><button id="banner-action" type="button" hidden></button></div>
+<div class="workspace">
+  <aside>
+    <div class="phead"><span>레이어</span><span id="layer-count">0</span></div>
+    <div class="pbody" id="layer-tree"></div>
+  </aside>
+  <main id="canvas-main">
+    <div id="canvas-stage">
+      <iframe id="canvas-frame" sandbox="allow-same-origin" title="PenX Studio Canvas"></iframe>
+      <div id="guides-overlay"></div>
+      <div id="marquee-box"></div>
+      <div id="sel-box"><div class="handle se" id="resize-se"></div></div>
+      <textarea id="inline-text-editor" rows="2"></textarea>
+    </div>
+  </main>
+  <aside class="right">
+    <div class="phead"><span>속성 편집</span><span id="sel-chip"></span></div>
+    <div class="pbody" id="inspector"></div>
+  </aside>
+</div>
+<div id="lint-panel" hidden></div>
+<script>
+const $ = id => document.getElementById(id);
+const frame = $('canvas-frame');
+let state = null;
+let selected = [];
+let tool = 'select';
+let drag = null;
+let marquee = null;
+let resizing = null;
+let snapEnabled = true;
+let guideTimer = null;
+
+function showGuides(guides) {
+  const host = $('guides-overlay');
+  clearTimeout(guideTimer);
+  host.replaceChildren();
+  if (!Array.isArray(guides) || !guides.length) return;
+  for (const g of guides) {
+    const line = document.createElement('div');
+    if (g.axis === 'x') {
+      line.className = 'snap-guide v';
+      line.style.left = Math.round(g.position) + 'px';
+    } else {
+      line.className = 'snap-guide h';
+      line.style.top = Math.round(g.position) + 'px';
+    }
+    host.appendChild(line);
+  }
+  guideTimer = setTimeout(() => host.replaceChildren(), 900);
+}
+
+async function loadSettings() {
+  try {
+    const s = await api('settings');
+    snapEnabled = s.snapToGrid !== false;
+    $('btn-snap').classList.toggle('active', snapEnabled);
+  } catch { /* ignore */ }
+}
+$('btn-snap').onclick = async () => {
+  snapEnabled = !snapEnabled;
+  $('btn-snap').classList.toggle('active', snapEnabled);
+  try { await api('settings', {snapToGrid: snapEnabled}); } catch { /* ignore */ }
+};
+
+async function api(path, body = null) {
+  const opts = body === null ? {} : {
+    method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)
+  };
+  const res = await fetch(path, opts);
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    showBanner(data.error || ('HTTP ' + res.status), data.conflict ? '강제 저장' : null,
+      data.conflict ? async () => { await api('save', {force: true}); hideBanner(); await refresh(); } : null);
+    throw new Error(data.error || 'Request failed');
+  }
+  return data;
+}
+function showBanner(msg, btnText = null, fn = null) {
+  $('banner').hidden = false; $('banner-text').textContent = msg;
+  const b = $('banner-action');
+  if (btnText && fn) { b.hidden = false; b.textContent = btnText; b.onclick = fn; }
+  else b.hidden = true;
+}
+function hideBanner() { $('banner').hidden = true; }
+
+function setTool(t) {
+  tool = t;
+  document.querySelectorAll('[data-tool]').forEach(b => b.classList.toggle('active', b.dataset.tool === t));
+}
+document.querySelectorAll('[data-tool]').forEach(b => b.onclick = () => setTool(b.dataset.tool));
+
+async function refresh(pageArg = null) {
+  const q = pageArg !== null ? ('state?page=' + encodeURIComponent(pageArg)) : 'state';
+  state = await api(q);
+  if (state.empty) return;
+  renderTabs();
+  renderPages();
+  renderThemes();
+  renderTree();
+  selected = selected.filter(id => state.nodes && state.nodes[id]);
+  renderInspector();
+  $('btn-undo').disabled = !state.canUndo;
+  $('btn-redo').disabled = !state.canRedo;
+  $('status-pill').textContent = state.dirty ? '저장 안 됨' : '저장됨';
+  $('status-pill').classList.toggle('dirty', !!state.dirty);
+  if (state.hasRecovery) {
+    showBanner('이전 비정상 종료 복구본이 있습니다 (' + (state.recoveryLabel || 'snapshot') + ').', '복구하기',
+      async () => { await api('recovery/restore', {}); hideBanner(); await refresh(); });
+  } else {
+    hideBanner();
+  }
+  frame.srcdoc = state.html;
+}
+
+function renderTabs() {
+  const bar = $('tabbar');
+  bar.replaceChildren(...(state.tabs || []).map(t => {
+    const el = document.createElement('div');
+    el.className = 'tab' + (t.index === state.activeIndex ? ' active' : '');
+    if (t.dirty) { const dot = document.createElement('span'); dot.className = 'tab-dot'; el.appendChild(dot); }
+    el.appendChild(document.createTextNode(t.name));
+    el.onclick = async () => { selected = []; await api('tabs/switch', {index: t.index}); await refresh(); };
+    if (state.tabs.length > 1) {
+      const x = document.createElement('span'); x.className = 'tab-close'; x.textContent = '×';
+      x.onclick = async ev => { ev.stopPropagation(); selected = []; await api('tabs/close', {index: t.index}); await refresh(); };
+      el.appendChild(x);
+    }
+    return el;
+  }));
+}
+
+function renderPages() {
+  const sel = $('page-select');
+  sel.replaceChildren(...(state.pages || []).map((p, i) => new Option(p.name || p.id || ('Page ' + (i+1)), String(i))));
+  if (state.page) sel.value = String(state.page.index);
+}
+$('page-select').onchange = () => { selected = []; refresh($('page-select').value); };
+
+function renderThemes() {
+  const sel = $('theme-select');
+  const themes = state.themes || {};
+  const axes = Object.keys(themes);
+  sel.hidden = axes.length === 0;
+  if (!axes.length) return;
+  const axis = axes[0];
+  sel.replaceChildren(new Option('테마: 기본', ''), ...(themes[axis] || []).map(v => new Option(axis + ': ' + v, v)));
+  sel.value = (state.activeTheme && state.activeTheme[axis]) || '';
+  sel.onchange = async () => {
+    const theme = sel.value ? {[axis]: sel.value} : {};
+    await api('op', {op: 'theme', theme});
+    await refresh();
+  };
+}
+
+function renderTree() {
+  const host = $('layer-tree');
+  let count = 0;
+  const frag = document.createDocumentFragment();
+  function walk(node, depth) {
+    count++;
+    const row = document.createElement('div');
+    row.className = 'tree-row' + (selected.includes(node.id) ? ' selected' : '');
+    row.dataset.id = node.id;
+    row.style.paddingLeft = (6 + depth * 12) + 'px';
+    const badge = document.createElement('span'); badge.className = 'tree-type'; badge.textContent = node.type;
+    row.append(badge, document.createTextNode(node.name || node.id));
+    row.onclick = ev => {
+      if (ev.shiftKey) {
+        if (selected.includes(node.id)) selected = selected.filter(x => x !== node.id);
+        else selected = [...selected, node.id];
+      } else {
+        selected = [node.id];
+      }
+      renderTree(); renderInspector(); updateSelBox();
+    };
+    frag.appendChild(row);
+    for (const c of node.children || []) walk(c, depth + 1);
+  }
+  for (const r of state.tree || []) walk(r, 0);
+  host.replaceChildren(frag);
+  $('layer-count').textContent = String(count);
+}
+
+function updateSelBox() {
+  const box = $('sel-box');
+  if (selected.length !== 1 || !frame.contentDocument) { box.style.display = 'none'; return; }
+  const target = frame.contentDocument.querySelector('[data-pencil-id="' + CSS.escape(selected[0]) + '"]');
+  if (!target) { box.style.display = 'none'; return; }
+  const r = target.getBoundingClientRect();
+  box.style.display = 'block';
+  box.style.left = r.left + 'px'; box.style.top = r.top + 'px';
+  box.style.width = Math.max(4, r.width) + 'px'; box.style.height = Math.max(4, r.height) + 'px';
+}
+
+function renderInspector() {
+  const host = $('inspector');
+  $('sel-chip').textContent = selected.length === 1 ? ('#' + selected[0]) : (selected.length > 1 ? selected.length + '개 선택' : '');
+  if (selected.length === 0) {
+    host.innerHTML = '<div style="color:var(--muted)">노드를 선택하거나 상단 도구로 캔버스에 클릭해 새 요소를 만드세요.</div>';
+    return;
+  }
+  const n = state.nodes[selected[0]];
+  if (!n) return;
+  host.innerHTML = '';
+  const patchProp = async (k, v) => { await api('op', {op: 'update', ids: selected, props: {[k]: v}}); await refresh(); };
+  function addFields(title, items) {
+    const st = document.createElement('div'); st.className = 'sec-title'; st.textContent = title; host.appendChild(st);
+    const g = document.createElement('div'); g.className = 'field-grid';
+    for (const item of items) {
+      const lbl = document.createElement('label'); lbl.textContent = item.label;
+      let ctrl;
+      if (item.options) {
+        ctrl = document.createElement('select');
+        for (const opt of item.options) ctrl.appendChild(new Option(opt, opt));
+        ctrl.value = item.value ?? '';
+        ctrl.onchange = () => patchProp(item.key, ctrl.value || null);
+      } else {
+        ctrl = document.createElement('input');
+        ctrl.type = item.type || 'text';
+        ctrl.id = 'prop-' + item.key;
+        ctrl.value = item.value ?? '';
+        ctrl.onchange = () => {
+          const v = item.type === 'number' ? Number(ctrl.value) : ctrl.value;
+          patchProp(item.key, v);
+        };
+      }
+      g.append(lbl, ctrl);
+    }
+    host.appendChild(g);
+  }
+  addFields('기본 · 위치', [
+    {label: '이름', key: 'name', value: n.name || ''},
+    {label: 'X', key: 'x', type: 'number', value: n.x ?? 0},
+    {label: 'Y', key: 'y', type: 'number', value: n.y ?? 0},
+    {label: '너비', key: 'width', type: 'number', value: typeof n.width === 'number' ? n.width : (n.box ? n.box.width : 100)},
+    {label: '높이', key: 'height', type: 'number', value: typeof n.height === 'number' ? n.height : (n.box ? n.box.height : 40)},
+    {label: '회전', key: 'rotation', type: 'number', value: n.rotation ?? 0},
+    {label: '불투명도', key: 'opacity', type: 'number', value: n.opacity ?? 1},
+  ]);
+  addFields('스타일', [
+    {label: '채우기', key: 'fill', value: typeof n.fill === 'string' ? n.fill : ''},
+    {label: '선 색', key: 'stroke', value: typeof n.stroke === 'string' ? n.stroke : ''},
+    {label: '선 두께', key: 'strokeWidth', type: 'number', value: typeof n.strokeWidth === 'number' ? n.strokeWidth : 0},
+    {label: '모서리', key: 'cornerRadius', type: 'number', value: typeof n.cornerRadius === 'number' ? n.cornerRadius : 0},
+  ]);
+  if (n.type === 'frame') {
+    addFields('자동 배치', [
+      {label: '방향', key: 'layout', value: n.layout || 'none', options: ['none', 'horizontal', 'vertical']},
+      {label: '간격', key: 'gap', type: 'number', value: n.gap ?? 0},
+      {label: '여백', key: 'padding', type: 'number', value: typeof n.padding === 'number' ? n.padding : 0},
+      {label: '정렬', key: 'alignItems', value: n.alignItems || 'start', options: ['start', 'center', 'end']},
+      {label: '주축', key: 'justifyContent', value: n.justifyContent || 'start', options: ['start', 'center', 'end', 'space_between', 'space_around']},
+    ]);
+  }
+  if (n.type === 'text') {
+    addFields('텍스트', [
+      {label: '내용', key: 'content', value: n.content || ''},
+      {label: '글꼴', key: 'fontFamily', value: n.fontFamily || 'Inter'},
+      {label: '크기', key: 'fontSize', type: 'number', value: n.fontSize ?? 16},
+      {label: '굵기', key: 'fontWeight', value: String(n.fontWeight || '400'), options: ['300','400','500','600','700','800']},
+    ]);
+  }
+}
+
+// Direct resize via SE handle
+$('resize-se').addEventListener('pointerdown', e => {
+  if (selected.length !== 1) return;
+  e.stopPropagation(); e.preventDefault();
+  const box = $('sel-box');
+  resizing = {
+    id: selected[0],
+    x0: e.clientX, y0: e.clientY,
+    w0: parseFloat(box.style.width) || 40,
+    h0: parseFloat(box.style.height) || 40,
+  };
+  $('resize-se').setPointerCapture(e.pointerId);
+});
+window.addEventListener('pointermove', e => {
+  if (!resizing) return;
+  const nw = Math.max(4, Math.round(resizing.w0 + (e.clientX - resizing.x0)));
+  const nh = Math.max(4, Math.round(resizing.h0 + (e.clientY - resizing.y0)));
+  $('sel-box').style.width = nw + 'px';
+  $('sel-box').style.height = nh + 'px';
+  resizing.nw = nw; resizing.nh = nh;
+});
+window.addEventListener('pointerup', async () => {
+  if (!resizing) return;
+  const r = resizing; resizing = null;
+  if (r.nw != null && r.nh != null && (r.nw !== Math.round(r.w0) || r.nh !== Math.round(r.h0))) {
+    await api('op', {op: 'resize', id: r.id, width: r.nw, height: r.nh});
+    await refresh();
+  }
+});
+
+// Inline text editor helper
+const inlineEditor = $('inline-text-editor');
+let editingTextId = null;
+async function commitInlineText(save) {
+  if (!editingTextId) return;
+  const nid = editingTextId;
+  const val = inlineEditor.value;
+  editingTextId = null;
+  inlineEditor.style.display = 'none';
+  if (save) {
+    await api('op', {op: 'update', ids: [nid], props: {content: val}});
+    await refresh();
+  }
+}
+inlineEditor.addEventListener('keydown', e => {
+  if (e.key === 'Escape') { e.preventDefault(); commitInlineText(false); }
+  else if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); commitInlineText(true); }
+});
+inlineEditor.addEventListener('blur', () => commitInlineText(true));
+
+frame.onload = () => {
+  const doc = frame.contentDocument;
+  if (!doc) return;
+  updateSelBox();
+  doc.addEventListener('dblclick', e => {
+    const hit = e.target && e.target.closest ? e.target.closest('[data-pencil-id]') : null;
+    const nid = hit ? hit.getAttribute('data-pencil-id') : null;
+    if (!nid || !state || !state.nodes || !state.nodes[nid] || state.nodes[nid].type !== 'text') return;
+    const r = hit.getBoundingClientRect();
+    editingTextId = nid;
+    inlineEditor.value = state.nodes[nid].content || '';
+    inlineEditor.style.left = r.left + 'px';
+    inlineEditor.style.top = r.top + 'px';
+    inlineEditor.style.width = Math.max(140, r.width + 24) + 'px';
+    inlineEditor.style.display = 'block';
+    inlineEditor.focus();
+    inlineEditor.select();
+  });
+  doc.addEventListener('pointerdown', async e => {
+    const x = Math.round(e.clientX), y = Math.round(e.clientY);
+    if (tool !== 'select') {
+      const parentId = state.page ? state.page.id : null;
+      const res = await api('op', {op: 'create', parentId, type: tool, props: {x, y}});
+      selected = [res.created];
+      setTool('select');
+      await refresh();
+      return;
+    }
+    const hit = e.target && e.target.closest ? e.target.closest('[data-pencil-id]') : null;
+    const nid = hit ? hit.getAttribute('data-pencil-id') : null;
+    if (nid) {
+      if (e.shiftKey) selected = selected.includes(nid) ? selected.filter(v => v !== nid) : [...selected, nid];
+      else if (!selected.includes(nid)) selected = [nid];
+      drag = {ids: [...selected], x0: e.clientX, y0: e.clientY};
+    } else {
+      selected = [];
+      marquee = {x0: e.clientX, y0: e.clientY, x1: e.clientX, y1: e.clientY};
+      const mb = $('marquee-box');
+      mb.style.left = e.clientX + 'px'; mb.style.top = e.clientY + 'px';
+      mb.style.width = '0px'; mb.style.height = '0px'; mb.style.display = 'block';
+    }
+    renderTree(); renderInspector(); updateSelBox();
+  });
+  doc.addEventListener('pointermove', e => {
+    if (!marquee) return;
+    marquee.x1 = e.clientX; marquee.y1 = e.clientY;
+    const mb = $('marquee-box');
+    const l = Math.min(marquee.x0, marquee.x1), t = Math.min(marquee.y0, marquee.y1);
+    mb.style.left = l + 'px'; mb.style.top = t + 'px';
+    mb.style.width = Math.abs(marquee.x1 - marquee.x0) + 'px';
+    mb.style.height = Math.abs(marquee.y1 - marquee.y0) + 'px';
+  });
+  doc.addEventListener('pointerup', async e => {
+    if (marquee) {
+      const m = marquee; marquee = null;
+      $('marquee-box').style.display = 'none';
+      const x0 = Math.min(m.x0, m.x1), x1 = Math.max(m.x0, m.x1);
+      const y0 = Math.min(m.y0, m.y1), y1 = Math.max(m.y0, m.y1);
+      if (x1 - x0 > 4 || y1 - y0 > 4) {
+        const picked = [];
+        doc.querySelectorAll('[data-pencil-id]').forEach(el => {
+          const nid = el.getAttribute('data-pencil-id');
+          if (!nid || !state.nodes[nid]) return;
+          const r = el.getBoundingClientRect();
+          if (r.right >= x0 && r.left <= x1 && r.bottom >= y0 && r.top <= y1) picked.push(nid);
+        });
+        selected = [...new Set(picked)];
+        renderTree(); renderInspector(); updateSelBox();
+      }
+      return;
+    }
+    if (!drag) return;
+    const dx = Math.round(e.clientX - drag.x0), dy = Math.round(e.clientY - drag.y0);
+    const ids = drag.ids; drag = null;
+    if (Math.abs(dx) > 2 || Math.abs(dy) > 2) {
+      const r = await api('op', {op: 'move', ids, dx, dy, snap: snapEnabled});
+      showGuides(r.guides || []);
+      await refresh();
+    }
+  });
+};
+
+// Action bar handlers
+$('btn-undo').onclick = async () => { await api('undo', {}); await refresh(); };
+$('btn-redo').onclick = async () => { await api('redo', {}); await refresh(); };
+$('btn-dup').onclick = async () => { if (!selected.length) return; const r = await api('op', {op: 'duplicate', ids: selected}); selected = r.created || []; await refresh(); };
+$('btn-group').onclick = async () => { if (!selected.length) return; const r = await api('op', {op: 'group', ids: selected}); selected = [r.id]; await refresh(); };
+$('btn-ungroup').onclick = async () => { if (selected.length !== 1) return; const r = await api('op', {op: 'ungroup', id: selected[0]}); selected = r.children || []; await refresh(); };
+$('btn-mask').onclick = async () => { if (!selected.length) return; const r = await api('op', {op: 'mask', ids: selected}); selected = [r.id]; await refresh(); };
+$('btn-del').onclick = async () => { if (!selected.length) return; await api('op', {op: 'delete', ids: selected}); selected = []; await refresh(); };
+$('btn-save').onclick = async () => { await api('save', {}); await refresh(); };
+$('bool-select').onchange = async () => {
+  const mode = $('bool-select').value; $('bool-select').value = '';
+  if (!mode || selected.length < 2) return;
+  const r = await api('op', {op: 'boolean', ids: selected, mode});
+  selected = [r.id]; await refresh();
+};
+$('align-select').onchange = async () => {
+  const mode = $('align-select').value; $('align-select').value = '';
+  if (!mode || selected.length < 2) return;
+  await api('op', {op: 'align', ids: selected, mode}); await refresh();
+};
+$('btn-lint').onclick = async () => {
+  const lp = $('lint-panel');
+  const r = await api('lint');
+  lp.hidden = false;
+  if (!r.findings.length) { lp.innerHTML = '<div style="color:var(--ok)">디자인 검사 통과 (이슈 0건)</div>'; return; }
+  lp.replaceChildren(...r.findings.map(f => {
+    const d = document.createElement('div');
+    d.className = 'lint-row ' + (f.severity === 'error' ? 'lint-err' : 'lint-warn');
+    d.textContent = `[${f.severity}] ${f.code} (${f.node_id}): ${f.message}`;
+    return d;
+  }));
+};
+
+// Keyboard shortcuts
+window.addEventListener('keydown', async e => {
+  if (['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName)) return;
+  const mod = e.ctrlKey || e.metaKey;
+  if (mod && e.key.toLowerCase() === 'z' && !e.shiftKey) { e.preventDefault(); $('btn-undo').click(); }
+  else if (mod && (e.key.toLowerCase() === 'y' || (e.shiftKey && e.key.toLowerCase() === 'z'))) { e.preventDefault(); $('btn-redo').click(); }
+  else if (mod && e.key.toLowerCase() === 's') { e.preventDefault(); $('btn-save').click(); }
+  else if (mod && e.key.toLowerCase() === 'd') { e.preventDefault(); $('btn-dup').click(); }
+  else if (mod && e.key.toLowerCase() === 'g' && !e.shiftKey) { e.preventDefault(); $('btn-group').click(); }
+  else if (mod && e.key.toLowerCase() === 'g' && e.shiftKey) { e.preventDefault(); $('btn-ungroup').click(); }
+  else if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); $('btn-del').click(); }
+  else if (!mod && {v:'select',f:'frame',r:'rectangle',o:'ellipse',l:'line',p:'path',t:'text',i:'image'}[e.key.toLowerCase()]) {
+    setTool({v:'select',f:'frame',r:'rectangle',o:'ellipse',l:'line',p:'path',t:'text',i:'image'}[e.key.toLowerCase()]);
+  }
+});
+
+loadSettings();
+refresh();
+</script>
+</html>
