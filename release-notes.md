@@ -777,6 +777,7 @@
 * **javascript:** share version comparison fixture nodes ([#15679](https://github.com/morluto/rea/issues/15679)) ([00b4f99](https://github.com/morluto/rea/commit/00b4f99a6624315057054cb438d992c0c310332f))
 * **javascript:** share worker source fixtures ([#15606](https://github.com/morluto/rea/issues/15606)) ([90c07a9](https://github.com/morluto/rea/commit/90c07a92d72377ea726f37164b3c7c53c216f95a))
 * **java:** share Maven and Gradle parser failure assertions ([#15888](https://github.com/morluto/rea/issues/15888)) ([df43966](https://github.com/morluto/rea/commit/df439661d371b75fb25afa58282bcb9d86876048))
+* **json-shape:** share nested property expectations ([#16263](https://github.com/morluto/rea/issues/16263)) ([3efef07](https://github.com/morluto/rea/commit/3efef07859619106a56eb9cb77e53c58af2e12fd))
 * **js:** share path autodetection fixture ([#16172](https://github.com/morluto/rea/issues/16172)) ([31a7159](https://github.com/morluto/rea/commit/31a71597adbcb22d26e862398333bbe3c0b3090f))
 * **keyed-archive:** share XML and bundle fixtures ([#15475](https://github.com/morluto/rea/issues/15475)) ([9bce30b](https://github.com/morluto/rea/commit/9bce30bd202a1c4d36c212977cf501e304af901f))
 * **kimi:** share registration status lookups ([#15886](https://github.com/morluto/rea/issues/15886)) ([95f6b4f](https://github.com/morluto/rea/commit/95f6b4f4f0918f669d51c184aa1941d4cac345f4))
