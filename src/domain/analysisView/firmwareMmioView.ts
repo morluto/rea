@@ -40,7 +40,7 @@ export const firmwareMmioViewRequestSchema = z.strictObject({
     .describe("Optional exact CMSIS-SVD peripheral name filter."),
   access_kind: firmwareMmioAccessKindSchema
     .optional()
-    .describe("Optional exact access_kind filter for accesses."),
+    .describe("Optional exact access_kind filter; accesses only."),
   offset: z.int().nonnegative().default(0),
   limit: z.int().positive().max(256).default(64),
 });
@@ -113,8 +113,7 @@ const matchesFilter = (
   (view.peripheral_name === undefined ||
     row.peripheral_name === view.peripheral_name) &&
   (view.access_kind === undefined ||
-    !("access_kind" in row) ||
-    row.access_kind === view.access_kind);
+    ("access_kind" in row && row.access_kind === view.access_kind));
 
 const UNKNOWNS = [
   "Linear disassembly does not establish runtime MMU/MPU translation, peripheral clock gating, or accesses through computed pointers.",
@@ -174,6 +173,19 @@ export const projectFirmwareMmioView = (
       },
       coverage: completeWithinViewCoverage(r.accesses.length),
     });
+  }
+  const unsupported =
+    view.collection === "anomalies"
+      ? (["region_kind", "peripheral_name", "access_kind"] as const)
+      : view.collection === "peripheral_groups"
+        ? (["access_kind"] as const)
+        : ([] as const);
+  const ignored = unsupported.filter((field) => view[field] !== undefined);
+  if (ignored.length > 0) {
+    return invalidAnalysisView(
+      `Firmware MMIO collection ${view.collection} does not support ${ignored.join(", ")}; filter accesses by region_kind, peripheral_name or access_kind, and peripheral_groups by region_kind or peripheral_name.`,
+      ignored[0]!,
+    );
   }
   const hasFilter =
     view.region_kind !== undefined ||
