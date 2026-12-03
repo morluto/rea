@@ -34,6 +34,7 @@ import {
   BYTE_ENTROPY_PROVIDER,
   DEVICETREE_PROVIDER,
   DWARF_UNITS_PROVIDER,
+  AUTOIT_AUTOHOTKEY_PROVIDER,
   NATIVE_TOOLCHAIN_PROVIDER,
   ELF_DEBUG_LINK_PROVIDER,
   ELF_DEPENDENCIES_PROVIDER,
@@ -260,6 +261,13 @@ export const CAPABILITY_DECLARATIONS = {
   },
   dwarfUnits: {
     providers: [providerBinding(DWARF_UNITS_PROVIDER, ["inspect_dwarf_units"])],
+  },
+  autoitAutohotkey: {
+    providers: [
+      providerBinding(AUTOIT_AUTOHOTKEY_PROVIDER, [
+        "inspect_autoit_autohotkey",
+      ]),
+    ],
   },
   nativeToolchain: {
     providers: [

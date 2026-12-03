@@ -194,11 +194,20 @@ class PeResourceTree {
   }
 }
 
+/**
+ * How a lookup treats what it could not examine. A `probe` reports no ranges
+ * when the tree is unadmitted or never reaches the name; a `complete` lookup
+ * is a claim of absence, so an unadmitted tree, an unreadable type branch or
+ * an exhausted entry allowance fails even when nothing matched.
+ */
+export type PeResourceLookup = "probe" | "complete";
+
 const openPeResourceTree = async (
   prefix: Buffer,
   fileSize: number,
   read: PeRangeReader,
   maxEntries: number,
+  lookup: PeResourceLookup = "probe",
 ): Promise<PeResourceTree | undefined> => {
   try {
     const layout = await readPeResourceLayoutAt(prefix, fileSize, read);
@@ -213,9 +222,10 @@ const openPeResourceTree = async (
     // The shared image owner also refuses headers as truncated; an image
     // this probe cannot admit carries no named resource.
     if (
-      (cause instanceof ParseFailureError &&
+      lookup === "probe" &&
+      ((cause instanceof ParseFailureError &&
         (cause.kind === "malformed" || cause.kind === "truncated")) ||
-      (cause instanceof BinaryFormatFailure && cause.kind === "unsupported")
+        (cause instanceof BinaryFormatFailure && cause.kind === "unsupported"))
     )
       return undefined;
     throw cause;
@@ -227,22 +237,29 @@ interface NamedResourceWalk {
   unresolved?: DirectoryFailure;
 }
 
+/** A resource directory entry selected by its string name or its integer ID. */
+export type PeResourceKey = string | number;
+
 /**
  * Targets of the `name` entries under each `typeId` type directory. A type
  * branch that is not a directory, whose names directory cannot be read, or a
  * name entry whose string cannot be read is recorded in `walk` rather than
- * treated as absent.
+ * treated as absent. A numeric `name` selects an integer-ID entry.
  */
 async function* namedResourceTargets(
   tree: PeResourceTree,
   typeId: number,
-  name: string,
+  name: PeResourceKey,
   walk: NamedResourceWalk,
 ) {
   const root = await tree.directory(0);
-  if (!root.ok) return;
+  if (!root.ok) {
+    walk.unresolved = root.error;
+    return;
+  }
   const types = root.value;
-  const expected = Buffer.from(name, "utf16le");
+  const expected =
+    typeof name === "string" ? Buffer.from(name, "utf16le") : undefined;
   for (let at = 0; at < types.length; at += PE_RESOURCE_ENTRY_BYTES) {
     const type = readPeResourceEntryFacts(
       types.subarray(at, at + PE_RESOURCE_ENTRY_BYTES),
@@ -266,6 +283,10 @@ async function* namedResourceTargets(
       const { identity, target } = readPeResourceEntryFacts(
         names.subarray(entry, entry + PE_RESOURCE_ENTRY_BYTES),
       );
+      if (expected === undefined) {
+        if (identity.kind === "id" && identity.id === name) yield target;
+        continue;
+      }
       if (identity.kind !== "name") continue;
       const nameAt = identity.offset;
       const length = await tree.relative(nameAt, PE_RESOURCE_NAME_PREFIX_BYTES);
@@ -279,7 +300,7 @@ async function* namedResourceTargets(
         walk.unresolved = "unreadable";
         continue;
       }
-      if (utf16Units !== name.length) continue;
+      if (utf16Units * 2 !== expected.length) continue;
       const candidate = await tree.relative(payloadAt, payloadBytes);
       if (candidate === undefined) walk.unresolved = "unreadable";
       else if (candidate.equals(expected)) yield target;
@@ -298,7 +319,7 @@ export const hasPeResourceName = async (
   fileSize: number,
   read: PeRangeReader,
   typeId: number,
-  name: string,
+  name: PeResourceKey,
   maxEntries: number,
 ): Promise<boolean> => {
   const tree = await openPeResourceTree(prefix, fileSize, read, maxEntries);
@@ -309,30 +330,39 @@ export const hasPeResourceName = async (
 
 /**
  * Payload ranges of the `typeId` resource named `name`, from the same bounded
- * walk as `hasPeResourceName`. The image is not read whole. A tree that never
- * reaches the name reports no ranges. Once the name is found, unreadable
- * framing in the selected path or a peer type branch remains malformed and
- * an exhausted entry allowance remains a limit failure.
+ * walk as `hasPeResourceName`. The image is not read whole. In a `probe`, a
+ * tree that never reaches the name reports no ranges; once the name is found,
+ * or always in a `complete` lookup, unreadable framing in the selected path
+ * or a peer type branch remains malformed and an exhausted entry allowance
+ * remains a limit failure.
  */
 export const locatePeResourcePayloads = async (
   prefix: Buffer,
   fileSize: number,
   read: PeRangeReader,
   typeId: number,
-  name: string,
+  name: PeResourceKey,
   maxEntries: number,
+  lookup: PeResourceLookup = "probe",
 ): Promise<readonly PeResourcePayloadRange[]> => {
-  const tree = await openPeResourceTree(prefix, fileSize, read, maxEntries);
+  const tree = await openPeResourceTree(
+    prefix,
+    fileSize,
+    read,
+    maxEntries,
+    lookup,
+  );
   if (tree === undefined) return [];
+  const label = typeof name === "string" ? name : `#${String(name)}`;
   const found: PeResourcePayloadRange[] = [];
   const walk: NamedResourceWalk = {};
   for await (const target of namedResourceTargets(tree, typeId, name, walk)) {
     if (target.kind !== "directory")
-      return peFailure(`PE ${name} resource directory is unreadable.`);
+      return peFailure(`PE ${label} resource directory is unreadable.`);
     const directory = await tree.directory(target.offset);
     if (!directory.ok) {
       if (directory.error === "unreadable")
-        return peFailure(`PE ${name} resource directory is unreadable.`);
+        return peFailure(`PE ${label} resource directory is unreadable.`);
       throw directory.error;
     }
     const languages = directory.value;
@@ -342,23 +372,28 @@ export const locatePeResourcePayloads = async (
         languages.subarray(at, at + PE_RESOURCE_ENTRY_BYTES),
       );
       if (language.target.kind !== "data")
-        return peFailure(`PE ${name} resource language entry is a directory.`);
+        return peFailure(`PE ${label} resource language entry is a directory.`);
       const data = await tree.relative(
         language.target.offset,
         PE_RESOURCE_DATA_ENTRY_BYTES,
       );
       if (data === undefined)
-        return peFailure(`PE ${name} resource data entry is truncated.`);
+        return peFailure(`PE ${label} resource data entry is truncated.`);
       const { rva, size } = readPeResourceDataEntryFacts(data);
       found.push({ offset: tree.layout.map(rva, size), bytes: size });
     }
     if (found.length === before)
-      return peFailure(`PE ${name} resource has no data entry.`);
+      return peFailure(`PE ${label} resource has no data entry.`);
   }
-  if (walk.unresolved !== undefined && found.length > 0) {
+  if (
+    walk.unresolved !== undefined &&
+    (found.length > 0 || lookup === "complete")
+  ) {
     if (walk.unresolved === "unreadable")
       return peFailure(
-        `PE ${name} resource sits beside a resource type branch that cannot be read.`,
+        found.length > 0
+          ? `PE ${label} resource sits beside a resource type branch that cannot be read.`
+          : `PE resource tree cannot be read completely to rule out the ${label} resource.`,
       );
     throw walk.unresolved;
   }

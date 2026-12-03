@@ -1307,6 +1307,19 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
     ),
     typedFailures("tests/boundary/filesystem/dwarfUnits.test.ts"),
   ),
+  "rea-autoit-autohotkey": inProcess(
+    covered(
+      test(
+        "tests/acceptance/autoitAutohotkeyCli.test.ts",
+        "reads a compiled AutoHotkey script through the public CLI",
+      ),
+      test(
+        "tests/boundary/mcp/autoitAutohotkeyMcp.test.ts",
+        "advertises inspect_autoit_autohotkey and identifies an AutoIt overlay",
+      ),
+    ),
+    typedFailures("tests/boundary/filesystem/autoitAutohotkey.test.ts"),
+  ),
   "rea-native-toolchain": inProcess(
     covered(
       test(
