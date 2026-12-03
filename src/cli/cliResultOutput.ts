@@ -243,6 +243,17 @@ export const createCliResultOutput = (
     }
     return true;
   };
+  const presentationFailureDocument = (
+    failure: AnalysisErrorProjection,
+    metadata: CliResultOutputMetadata,
+  ) =>
+    options.fullOutput
+      ? {
+          ok: false,
+          error: failure,
+          meta: { command: metadata.command, duration: metadata.duration },
+        }
+      : failure;
   const recoverFormattingFailure = async (cause: unknown): Promise<boolean> => {
     // A rejected command never reaches write(). Destination failures retain
     // handled ownership. Only a completed, unwritten result can be replaced.
@@ -309,16 +320,7 @@ export const createCliResultOutput = (
           )
         : refusal,
     );
-    const document = options.fullOutput
-      ? {
-          ok: false,
-          error,
-          meta: {
-            command: completed.metadata.command,
-            duration: completed.metadata.duration,
-          },
-        }
-      : error;
+    const document = presentationFailureDocument(error, completed.metadata);
     // Recovery must remain actionable even when a token window/count was
     // requested. Do not apply those controls to this small typed failure.
     const recoveryFormat =
@@ -571,13 +573,7 @@ export const createCliResultOutput = (
           ),
         ),
       );
-      const document = options.fullOutput
-        ? {
-            ok: false,
-            error,
-            meta: { command: metadata.command, duration: metadata.duration },
-          }
-        : error;
+      const document = presentationFailureDocument(error, metadata);
       handled = true;
       await writeOutputText(
         destination,
@@ -616,13 +612,7 @@ export const createCliResultOutput = (
           ),
         ),
       );
-      const document = options.fullOutput
-        ? {
-            ok: false,
-            error,
-            meta: { command: metadata.command, duration: metadata.duration },
-          }
-        : error;
+      const document = presentationFailureDocument(error, metadata);
       return writeOwnedOutput(() =>
         writeOutputText(destination, `${formatCliOutput(document, format)}\n`),
       );
