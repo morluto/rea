@@ -258,6 +258,7 @@
 * **api-contract:** share parser heap admission ([#15725](https://github.com/morluto/rea/issues/15725)) ([cacaefe](https://github.com/morluto/rea/commit/cacaefe8f827b6bc01ea511df04380a2bd410805))
 * **apktool:** derive unavailable string counts from status ([#16130](https://github.com/morluto/rea/issues/16130)) ([727331e](https://github.com/morluto/rea/commit/727331ed9571f8afe640658d376cf9e224bf4c12))
 * **apple-ips:** share lossless JSON container parsing ([#15730](https://github.com/morluto/rea/issues/15730)) ([3454894](https://github.com/morluto/rea/commit/34548945c5d20bf24a55c1bd058f1d55b2fd7291))
+* **apple:** derive Interface Builder graph truncation from coverage ([#16167](https://github.com/morluto/rea/issues/16167)) ([0722a52](https://github.com/morluto/rea/commit/0722a5291b7faf01218837058e4261e80a333b2d))
 * **apple:** resolve bundle content directories once ([#16046](https://github.com/morluto/rea/issues/16046)) ([fa7853d](https://github.com/morluto/rea/commit/fa7853d9a7555d882387dca0de65f0191d431f2e))
 * **apple:** reuse asset catalog coverage defaults ([#15938](https://github.com/morluto/rea/issues/15938)) ([c3e73a8](https://github.com/morluto/rea/commit/c3e73a808c0113b89611dad28718d8a83fffd9f0))
 * **apple:** share bundle executable error handling ([#15869](https://github.com/morluto/rea/issues/15869)) ([0b24390](https://github.com/morluto/rea/commit/0b243905e47cda04688af82788e069680d32324c))
