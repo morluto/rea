@@ -795,6 +795,7 @@
 * **deno:** share Intel trailer fixture records ([#15607](https://github.com/morluto/rea/issues/15607)) ([39ec1f7](https://github.com/morluto/rea/commit/39ec1f7113604e1b0fe22dc72b98f93bc6f40ab2))
 * **desktop:** reuse archive draft checks ([#16061](https://github.com/morluto/rea/issues/16061)) ([330b111](https://github.com/morluto/rea/commit/330b1115860c0528496abacd2ffeb615dc5c0ab3))
 * **desktop:** share export deadline test fixtures ([#15862](https://github.com/morluto/rea/issues/15862)) ([eec2009](https://github.com/morluto/rea/commit/eec2009d915bcfc92da96d15a63d396025300716))
+* **desktop:** share fresh bundle destinations ([#16363](https://github.com/morluto/rea/issues/16363)) ([bec6394](https://github.com/morluto/rea/commit/bec6394874bc8dc7518db88600eea94687d8a576))
 * **desktop:** share library ownership query fixtures ([#15839](https://github.com/morluto/rea/issues/15839)) ([a82a42b](https://github.com/morluto/rea/commit/a82a42b3b56e1e997dba094f9564ed4d6a845b43))
 * **desktop:** share state role facts setup ([#16149](https://github.com/morluto/rea/issues/16149)) ([ca71ef2](https://github.com/morluto/rea/commit/ca71ef2d5c93af009a0f1938c12570650d2489e5))
 * **desktop:** share task draft text guard fixtures ([#15827](https://github.com/morluto/rea/issues/15827)) ([1f9136a](https://github.com/morluto/rea/commit/1f9136a01ec9408fc16d56723c6a44aa2ead44b1))
