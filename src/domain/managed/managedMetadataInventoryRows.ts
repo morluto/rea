@@ -1,5 +1,5 @@
 import { BinaryReader } from "../binaryContainer.js";
-import { decodeStrictUtf8 } from "../strictUtf8.js";
+import { decodeUtf8PreservingBomOrNull } from "../strictUtf8.js";
 import { readMemberReferenceRowFacts } from "./managedMemberReferenceRows.js";
 import { readTypeDefinitionRowFacts } from "./managedTypeDefinitionRows.js";
 import { managedDecodeBudget } from "./managedDecodeBudget.js";
@@ -417,13 +417,7 @@ const decodeFixedString = (
   const start = 2 + width;
   if (start > blob.length - length) return null;
   managedDecodeBudget(layout).reserveString(length, metadataBlobOffset(layout));
-  try {
-    return decodeStrictUtf8(blob.subarray(start, start + length), "preserve");
-  } catch (cause: unknown) {
-    // Invalid UTF-8 blobs decode as null.
-    void cause;
-    return null;
-  }
+  return decodeUtf8PreservingBomOrNull(blob.subarray(start, start + length));
 };
 
 export const readCustomAttribute = (
