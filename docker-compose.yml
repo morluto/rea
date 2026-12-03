@@ -1,0 +1,104 @@
+x-rea-build: &rea-build
+  context: .
+  args:
+    REA_VERSION: ${REA_VERSION:-latest}
+    WITH_JDK: ${WITH_JDK:-0}
+    WITH_APKTOOL: ${WITH_APKTOOL:-1}
+    WITH_JADX: ${WITH_JADX:-1}
+    WITH_ADB: ${WITH_ADB:-1}
+    WITH_GDB: ${WITH_GDB:-1}
+    WITH_YARA: ${WITH_YARA:-1}
+    WITH_PLAYWRIGHT: ${WITH_PLAYWRIGHT:-0}
+
+services:
+  rea:
+    build: *rea-build
+    image: rea:local
+    container_name: rea
+    stdin_open: true
+    tty: true
+    working_dir: /work
+    volumes:
+      - ${TARGET_DIR:-./targets}:/work:ro
+    environment:
+      # Compose-only default: the image does not hardcode this hostname, so
+      # standalone `docker run` with WITH_ADB=1 still finds a USB or TCP device.
+      ADB_SERVER_SOCKET: tcp:adb:5037
+    networks: [rea]
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          memory: 12g
+    # The image's ENTRYPOINT is `rea` (a PATH wrapper that fills in
+    # REA_<tool> provider paths), so overriding only `command` would run
+    # `rea sleep infinity` and crash-loop. Override the entrypoint instead
+    # to keep the service alive for `docker compose exec rea rea <subcommand>`,
+    # which still goes through the wrapper because it lives at `rea` itself.
+    entrypoint: ["sleep", "infinity"]
+
+  adb:
+    profiles: [android]
+    image: devicefarmer/adb:latest
+    container_name: rea-adb
+    restart: unless-stopped
+    # Bind to loopback: REA reaches adb over the compose network as `adb:5037`,
+    # so the host port is only for local debugging and need not be world-reachable.
+    ports: ["127.0.0.1:5037:5037"]
+    networks: [rea]
+    healthcheck:
+      # `adb devices` contacts the server over 5037, so this reflects server
+      # readiness; `adb version` only checks the client binary is installed.
+      test:
+        [
+          "CMD-SHELL",
+          "adb -H 127.0.0.1 -P 5037 devices >/dev/null 2>&1 || exit 1",
+        ]
+      interval: 10s
+      timeout: 3s
+      retries: 6
+
+  android:
+    profiles: [android]
+    image: redroid/redroid:14.0.0_64only-latest
+    container_name: rea-android
+    privileged: true
+    restart: unless-stopped
+    ports: ["127.0.0.1:5555:5555"]
+    volumes:
+      - redroid-data:/data
+    networks: [rea]
+    command: ["androidboot.redroid_gpu_mode=guest"]
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z localhost 5555 || exit 1"]
+      interval: 15s
+      timeout: 3s
+      retries: 10
+
+  # One-shot: register the Redroid target with the compose adb server once
+  # both are healthy. REA's adb-device-analysis guide says REA "only operates
+  # on already-connected devices and does not expose adb connect", so without
+  # this step `rea list-adb-devices` stays empty with `--profile android`.
+  # Points the client at the shared server via ADB_SERVER_SOCKET so the
+  # connection registers there, not in a transient client-local server.
+  adb-connect:
+    profiles: [android]
+    image: devicefarmer/adb:latest
+    container_name: rea-adb-connect
+    depends_on:
+      adb:
+        condition: service_healthy
+      android:
+        condition: service_healthy
+    environment:
+      ADB_SERVER_SOCKET: tcp:adb:5037
+    networks: [rea]
+    restart: "no"
+    entrypoint: ["adb", "connect", "android:5555"]
+
+networks:
+  rea:
+    driver: bridge
+
+volumes:
+  redroid-data:

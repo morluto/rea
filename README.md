@@ -126,6 +126,15 @@ For native analysis, configure a provider first. The
 native commands, snapshots, and scripting. For Linux prerequisites, see the
 [installation guide](docs/getting-started/installation.md#linux-owned-process-prerequisite).
 
+### Run with Docker
+
+The root [`Dockerfile`](Dockerfile) runs REA as a container — the MCP server
+by default, and the CLI — with each optional analysis tool (JADX, Apktool,
+adb, GDB, YARA, Playwright) behind its own `WITH_<tool>=1` build arg. Ghidra
+and IDA stay bring-your-own, mounted at run time. Frida ships through REA's
+own npm binding and is always available. See the
+[Docker guide](docs/getting-started/docker.md).
+
 ### Update REA
 
 For a global npm or Bun installation, run the updater and follow its setup
