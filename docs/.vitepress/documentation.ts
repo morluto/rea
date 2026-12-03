@@ -91,6 +91,11 @@ export const documentationSections = [
         "guides/native/",
       ),
       guideAtRoute(
+        "AutoIt and AutoHotkey executables",
+        "/autoit-autohotkey",
+        "guides/native/",
+      ),
+      guideAtRoute(
         "Offline binary diagnostics",
         "/binary-diagnostics",
         "guides/native/",

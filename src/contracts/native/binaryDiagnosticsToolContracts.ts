@@ -37,6 +37,11 @@ import {
   inspectBinaryHardeningInputSchema,
 } from "../../domain/native/binaryHardening.js";
 import {
+  autoitAutohotkeySchema,
+  inspectAutoitAutohotkeyInputSchema,
+} from "../../domain/native/autoitAutohotkey.js";
+import { autoitAutohotkeySummaryViewResultSchema } from "../../domain/analysisView/summarySchemas/autoitAutohotkeySummarySchema.js";
+import {
   identifyNativeToolchainInputSchema,
   nativeToolchainSchema,
 } from "../../domain/native/nativeToolchain.js";
@@ -582,6 +587,28 @@ export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
       {
         title: "Inspect PE resource identities and icon relationships",
         input: { path: "/artifacts/application.exe" },
+      },
+    ],
+  },
+  {
+    name: "inspect_autoit_autohotkey",
+    availability: "standalone",
+    cli: true,
+    ...toolContractMetadata("inspect_autoit_autohotkey", evidenceEffects),
+    kind: "native-provider",
+    description:
+      "Identify whether a local PE executable was compiled by AutoHotkey (Ahk2Exe) or AutoIt (Aut2Exe), or whether a file is an AutoIt .a3x script, without executing it. AutoHotkey scripts are stored as plain text: each RT_RCDATA script resource (>AUTOHOTKEY SCRIPT<, or ID 1 starting with Ahk2Exe's ; <COMPILER: vX> line) is returned with its file range, SHA-256, compiler version and complete UTF-8 text. AutoIt is identified from the AU3 container in the RT_RCDATA SCRIPT resource, at the overlay start or at the .a3x file start, with its offset, size and EA05/EA06 subtype; the encrypted AutoIt script is not decrypted or decompiled. Both kinds of payload, or none, are unknown; UPX or MPRESS sections mark a packed image whose resources must be unpacked first. Omitted detail returns complete Evidence within the agent result budget and otherwise the retained summary without script text; inspect_analysis_view kind evidence-json pages the complete record.",
+    inputSchema: inspectAutoitAutohotkeyInputSchema.extend({
+      detail: analysisDetailSchema,
+    }),
+    outputSchema: analysisDetailOutputSchemaOf(
+      autoitAutohotkeySchema,
+      autoitAutohotkeySummaryViewResultSchema,
+    ),
+    examples: [
+      {
+        title: "Read the script of a compiled AutoHotkey executable",
+        input: { path: "/artifacts/tool.exe" },
       },
     ],
   },

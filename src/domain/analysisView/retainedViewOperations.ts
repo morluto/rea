@@ -77,6 +77,7 @@ export const RETAINED_VIEW_OPERATIONS = {
   inspect_native_exports: AGENT_BUDGET,
   inspect_pe_imports: AGENT_BUDGET,
   inspect_pe_resources: AGENT_BUDGET,
+  inspect_autoit_autohotkey: AGENT_BUDGET,
   inspect_elf_dependencies: AGENT_BUDGET,
   inspect_native_load_image: AGENT_BUDGET,
   inspect_python_pyc: AGENT_BUDGET,
