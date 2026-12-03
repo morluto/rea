@@ -425,6 +425,7 @@
 * **inventory:** reuse parsed inspection sources ([#15984](https://github.com/morluto/rea/issues/15984)) ([19b9c89](https://github.com/morluto/rea/commit/19b9c89e88577dbaa858ee4ae630a9a8a2a20dde))
 * **inventory:** share page result projection ([#15909](https://github.com/morluto/rea/issues/15909)) ([e31cdb4](https://github.com/morluto/rea/commit/e31cdb45c9dc47c90b1f32e363bf124c7a3129b2))
 * **investigation:** finish linked Evidence through one path ([#15860](https://github.com/morluto/rea/issues/15860)) ([761b7a4](https://github.com/morluto/rea/commit/761b7a439a6e084744f4b23e9518d296103f3338))
+* **investigation:** share retained evidence resolution ([#16229](https://github.com/morluto/rea/issues/16229)) ([18dad5a](https://github.com/morluto/rea/commit/18dad5a9e1ae6a5a44f10555787fdac89cc1ce4b))
 * **iso9660:** reuse unpaired surrogate matcher ([#15902](https://github.com/morluto/rea/issues/15902)) ([8333d1c](https://github.com/morluto/rea/commit/8333d1c655a07176f9c1f03826409eb576381abc))
 * **iso9660:** share timestamp formatting ([#16226](https://github.com/morluto/rea/issues/16226)) ([dc6f34c](https://github.com/morluto/rea/commit/dc6f34cad7ad3afc508a4f334c092540a8f6386e))
 * **javascript:** count version comparison outcomes together ([#16057](https://github.com/morluto/rea/issues/16057)) ([345caad](https://github.com/morluto/rea/commit/345caadc6c69ebfb85362efc87e6d790d0564dea))
