@@ -26,12 +26,10 @@ const readThumbPcLiteral = (
   pc: bigint,
   signedDisp: bigint,
 ): number | null => {
-  const alignedPc = (pc + 4n) & ~3n;
-  const fileOffBig = alignedPc + signedDisp - ctx.baseAddress;
-  if (fileOffBig < 0n || fileOffBig > BigInt(Number.MAX_SAFE_INTEGER)) {
-    return null;
-  }
-  return readPoolWord(ctx, Number(fileOffBig));
+  const off = ((pc + 4n) & ~3n) + signedDisp - ctx.baseAddress;
+  return off >= 0n && off <= 0x1f_ffff_ffff_ffffn
+    ? readPoolWord(ctx, Number(off))
+    : null;
 };
 
 const expandThumbModifiedImm = (
@@ -44,9 +42,7 @@ const expandThumbModifiedImm = (
   if (top === 0) return BigInt(imm8 >>> 0);
   if (top === 1) return BigInt(((imm8 << 16) | imm8) >>> 0);
   if (top === 2) return BigInt(((imm8 << 24) | (imm8 << 8)) >>> 0);
-  if (top === 3) {
-    return BigInt(((imm8 << 24) | (imm8 << 16) | (imm8 << 8) | imm8) >>> 0);
-  }
+  if (top === 3) return BigInt(Math.imul(imm8, 0x0101_0101) >>> 0);
   const rot = code >>> 7;
   const unrot = 0x80 | (imm8 & 0x7f);
   return BigInt(((unrot >>> rot) | (unrot << (32 - rot))) >>> 0);
@@ -92,10 +88,8 @@ const decodeThumb32Bitwise = (
 };
 
 const thumb32MemWidth = (opHi: number): AccessByteWidth | null => {
-  if (opHi === 0xf8d0 || opHi === 0xf8c0) return 4;
-  if (opHi === 0xf8b0 || opHi === 0xf8a0) return 2;
-  if (opHi === 0xf890 || opHi === 0xf880) return 1;
-  return null;
+  const b = opHi & 0xffe0;
+  return b === 0xf8c0 ? 4 : b === 0xf8a0 ? 2 : b === 0xf880 ? 1 : null;
 };
 
 const decodeThumb32Branch = (
@@ -155,23 +149,39 @@ const decodeThumb32Branch = (
   return true;
 };
 
+const killRegMask = (
+  st: MicroSolverState,
+  mask: number,
+  count: number,
+): void => {
+  for (let r = 0; r < count; r += 1) {
+    if ((mask & (1 << r)) !== 0) killReg(st, r);
+  }
+};
+
 const decodeThumb32MiscCtrl = (
   st: MicroSolverState,
   hw1: number,
   hw2: number,
 ): boolean => {
-  if ((hw1 & 0xfff0) === 0xe8d0 && (hw2 & 0xffe0) === 0xf000) {
+  if (
+    (hw2 & 0xf000) === 0xf000 &&
+    ((hw1 & 0xff50) === 0xf810 || (hw1 & 0xff70) === 0xf910)
+  ) {
+    return true;
+  }
+  if (
+    ((hw1 & 0xfff0) === 0xf850 && (hw2 & 0xf000) === 0xf000) ||
+    ((hw1 & 0xfff0) === 0xe8d0 && (hw2 & 0xffe0) === 0xf000)
+  ) {
     recordControlJump(st);
     return true;
   }
   if ((hw1 & 0xfe50) === 0xe810) {
-    if ((hw2 & 0x8000) !== 0) {
-      recordControlJump(st);
-    } else {
+    if ((hw2 & 0x8000) !== 0) recordControlJump(st);
+    else {
       if ((hw1 & 0x0020) !== 0 && (hw1 & 0xf) < 0xf) killReg(st, hw1 & 0xf);
-      for (let r = 0; r < 15; r += 1) {
-        if ((hw2 & (1 << r)) !== 0) killReg(st, r);
-      }
+      killRegMask(st, hw2, 15);
     }
     return true;
   }
@@ -228,7 +238,7 @@ const decodeThumb32ConstOrMem = (
     const rt = (hw2 >>> 12) & 0xf;
     const isLoad = (hw1 & 0x0010) !== 0;
     if (isLoad && rt === 0xf) {
-      recordControlJump(st);
+      if (width === 4) recordControlJump(st);
       return;
     }
     const base = getConstReg(st, hw1 & 0xf);
@@ -308,12 +318,10 @@ const thumb16ImmMemSpec = (
   hw1: number,
 ): { readonly width: AccessByteWidth; readonly isLoad: boolean } | null => {
   const top = hw1 & 0xf800;
-  if (top === 0x6800 || top === 0x6000)
-    return { width: 4, isLoad: top === 0x6800 };
-  if (top === 0x8800 || top === 0x8000)
-    return { width: 2, isLoad: top === 0x8800 };
-  if (top === 0x7800 || top === 0x7000)
-    return { width: 1, isLoad: top === 0x7800 };
+  const isLoad = (top & 0x0800) !== 0;
+  if ((top & 0xf000) === 0x6000) return { width: 4, isLoad };
+  if ((top & 0xf000) === 0x8000) return { width: 2, isLoad };
+  if ((top & 0xf000) === 0x7000) return { width: 1, isLoad };
   return null;
 };
 
@@ -349,18 +357,12 @@ const decodeThumb16SpecialOrPop = (
   }
   if ((hw1 & 0xfe00) === 0xbc00) {
     if ((hw1 & 0x0100) !== 0) recordControlJump(st);
-    else {
-      for (let r = 0; r < 8; r += 1) {
-        if ((hw1 & (1 << r)) !== 0) killReg(st, r);
-      }
-    }
+    else killRegMask(st, hw1, 8);
     return true;
   }
   if ((hw1 & 0xf800) === 0xc800) {
     killReg(st, (hw1 >>> 8) & 7);
-    for (let r = 0; r < 8; r += 1) {
-      if ((hw1 & (1 << r)) !== 0) killReg(st, r);
-    }
+    killRegMask(st, hw1, 8);
     return true;
   }
   return false;

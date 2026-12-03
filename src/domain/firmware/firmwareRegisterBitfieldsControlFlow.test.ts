@@ -215,6 +215,38 @@ describe("inspectFirmwareRegisterBitfields predication and deep iterative SVD", 
     });
     expect(itRes.ok).toBe(true);
     if (itRes.ok) expect(itRes.value.operations).toEqual([]);
+
+    const thumbPldImg = packU16Le([
+      0xf241,
+      0x0000, // movw r0, #0x1000
+      0xf2c4,
+      0x0002, // movt r0, #0x4002
+      0x2103, // movs r1, #3
+      0xf892,
+      0xf000, // pld [r2, #0]
+      0xf812,
+      0xf003, // pld [r2, r3]
+      0x6001, // str r1, [r0]
+    ]);
+    const pldRes = inspectFirmwareRegisterBitfields({
+      artifactPath: "/fw/thumb_pld.bin",
+      artifactSha256: "8".repeat(64),
+      artifactSizeBytes: thumbPldImg.length,
+      architecture: "arm-thumb",
+      baseAddress: 0x0800_0000n,
+      scanOffset: 0,
+      scanBytes: thumbPldImg,
+      literalBytes: Buffer.alloc(0),
+      maxScanBytes: 65_536,
+      svdCatalog: null,
+      maxOperations: 32,
+      maxRepresentationBytes: 262_144,
+    });
+    expect(pldRes.ok).toBe(true);
+    if (pldRes.ok) {
+      expect(pldRes.value.operations).toHaveLength(1);
+      expect(pldRes.value.operations[0]?.written_value).toBe("0x3");
+    }
   });
 
   it("resolves deep 3000-hop SVD derivedFrom register and peripheral chains iteratively without stack overflow", () => {
