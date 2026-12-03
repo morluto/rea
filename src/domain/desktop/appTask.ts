@@ -1,4 +1,7 @@
-import { isPortableBundleName } from "../portableBundleName.js";
+import {
+  isPortableBundleName,
+  PORTABLE_BUNDLE_NAME_CONSTRAINT,
+} from "../portableBundleName.js";
 import { z } from "zod";
 
 import { jsonRecordSchema } from "../jsonRecord.js";
@@ -413,7 +416,7 @@ export const parseDesktopTask = (
   const { name, prompt, checks, readers } = parsed.data;
   if (!isPortableBundleName(name) || name === "smoke")
     return err(
-      `name ${JSON.stringify(name)} must be a portable bundle name other than smoke: lowercase letters, digits and hyphens.`,
+      `name ${JSON.stringify(name)} must be a portable bundle name other than smoke: ${PORTABLE_BUNDLE_NAME_CONSTRAINT}.`,
     );
   if (prompt.trim() === DRAFT_PROMPT)
     return err(

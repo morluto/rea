@@ -9,7 +9,7 @@ import { MITMPROXY_CAPTURE_PROVIDER_IDENTITY } from "./CaptureProviderIdentities
 import { snapshotEnvironment } from "../../process/snapshotEnvironment.js";
 const OPERATION = "inspect_web_network_capture";
 const MITMDUMP_REQUIREMENT =
-  "Native capture decoding requires Linux and an absolute REA_MITMDUMP_COMMAND path to caller-supplied mitmdump 12.3.1; HAR needs no external engine.";
+  "Native capture decoding requires an absolute REA_MITMDUMP_COMMAND path to caller-supplied mitmdump 12.3.1; HAR needs no external engine.";
 
 /** Native mitmproxy decoding is offline and uses only an explicitly configured Linux tool. */
 export class MitmproxyCaptureAdapter implements HistoricalCaptureFormatAdapter {
@@ -30,12 +30,22 @@ export class MitmproxyCaptureAdapter implements HistoricalCaptureFormatAdapter {
     requestPath: string,
     runtimePath: string,
   ): Promise<{ command: string; arguments: readonly string[] }> {
+    // No setting makes another host supported, so the host is refused before
+    // the configuration is read.
+    if (this.platform !== "linux") {
+      const reason = `Native mitmproxy capture decoding runs only on Linux; this host is ${this.platform}`;
+      throw new AnalysisCapabilityUnavailableError(
+        "mitmproxy",
+        OPERATION,
+        reason,
+        {
+          userMessage: `${reason}. HAR needs no external engine.`,
+          remediationAction: `Decode native mitmproxy captures on a Linux host with REA_MITMDUMP_COMMAND set, or supply a HAR capture; no setting enables native decoding on this host.`,
+        },
+      );
+    }
     const command = this.environment.REA_MITMDUMP_COMMAND;
-    if (
-      this.platform !== "linux" ||
-      command === undefined ||
-      !isAbsolute(command)
-    )
+    if (command === undefined || !isAbsolute(command))
       throw new AnalysisCapabilityUnavailableError(
         "mitmproxy",
         OPERATION,
