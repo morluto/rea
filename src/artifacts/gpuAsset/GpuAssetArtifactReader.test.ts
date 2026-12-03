@@ -1,4 +1,5 @@
 import { readArtifactEntries } from "../../../tests/fixtures/artifactEntries.js";
+import { recognitionInput } from "../../../tests/fixtures/artifactFormatRecognition.js";
 
 import { describe, expect, it } from "vitest";
 
@@ -44,23 +45,18 @@ describe("GPU asset recognition", () => {
     ["ktx", ktxFixture()],
     ["ktx2", ktx2Fixture()],
   ] as const)("recognizes %s from its leading bytes", (format, bytes) => {
-    expect(
-      recognizeArtifactFormat({
-        prefix: bytes.subarray(0, 4096),
-        fileSize: bytes.length,
-      }),
-    ).toMatchObject({ state: "recognized", format });
+    expect(recognizeArtifactFormat(recognitionInput(bytes))).toMatchObject({
+      state: "recognized",
+      format,
+    });
   });
 
   it("does not claim a DDS magic without a 124-byte header", () => {
     const bytes = ddsBc7Fixture();
     bytes.writeUInt32LE(100, 4);
-    expect(
-      recognizeArtifactFormat({
-        prefix: bytes.subarray(0, 4096),
-        fileSize: bytes.length,
-      })?.format,
-    ).not.toBe("dds");
+    expect(recognizeArtifactFormat(recognitionInput(bytes))?.format).not.toBe(
+      "dds",
+    );
   });
 });
 
