@@ -1,12 +1,14 @@
 import { z } from "zod";
-import type {
-  AnalysisError,
-  AnalysisErrorOptions,
-  AnalysisPartialObservation,
+import {
+  primaryAnalysisError,
+  type AnalysisError,
+  type AnalysisErrorOptions,
+  type AnalysisPartialObservation,
 } from "../domain/analysisErrorBase.js";
 import {
   AnalysisCancelledError,
   AnalysisOutputError,
+  cancelledBy,
 } from "../domain/analysisErrorCore.js";
 import type { Evidence } from "../domain/evidence.js";
 import {
@@ -19,7 +21,7 @@ import { err, ok, type Result } from "../domain/result.js";
 import type {
   AnalysisExecution,
   ExecutionOptions,
-} from "./AnalysisProvider.js";
+} from "../ports/AnalysisProvider.js";
 import { createAnalysisExecutionEvidence } from "../domain/analysisObservation.js";
 
 /** Validated caller-selected request carrying its operation input. */
@@ -52,11 +54,10 @@ export const executeProviderOperation = async <
   schema: z.ZodType<TRequest>,
   provider: ProviderOperationPort<TRequest>,
   confidence: "observed" | "derived",
+  buildEvidence?: (request: TRequest, execution: AnalysisExecution) => Evidence,
 ): Promise<Result<Evidence, AnalysisError>> => {
   if (options?.signal?.aborted)
-    return err(
-      new AnalysisCancelledError(operation, { cause: options.signal.reason }),
-    );
+    return err(cancelledBy(operation, options.signal));
   const request = schema.safeParse({ operation, input });
   if (!request.success)
     return err(
@@ -69,14 +70,68 @@ export const executeProviderOperation = async <
     );
   const executed = await provider.execute(request.data, options);
   if (!executed.ok) return executed;
-  const evidence = createAnalysisExecutionEvidence(
-    operation,
-    request.data.input,
-    executed.value,
-    confidence,
-  );
+  const evidence =
+    buildEvidence !== undefined
+      ? buildEvidence(request.data, executed.value)
+      : createAnalysisExecutionEvidence(
+          operation,
+          request.data.input,
+          executed.value,
+          confidence,
+        );
   return completeProviderEvidence(evidence, options?.signal);
 };
+
+/**
+ * Shared single-request provider service wrapping {@link executeProviderOperation}
+ * and optional provider cleanup. Replaces per-provider pass-through service classes.
+ */
+export class ProviderOperationService<
+  TOperation extends string,
+  TRequest extends ProviderOperationRequest,
+  TPort extends ProviderOperationPort<TRequest> =
+    ProviderOperationPort<TRequest>,
+> {
+  constructor(
+    readonly provider: TPort,
+    private readonly schema: z.ZodType<TRequest>,
+    private readonly confidence:
+      | "observed"
+      | "derived"
+      | ((operation: TOperation) => "observed" | "derived") = "observed",
+    private readonly buildEvidence?: (
+      request: TRequest,
+      execution: AnalysisExecution,
+    ) => Evidence,
+  ) {}
+
+  close(): Promise<void> {
+    return (
+      (this.provider as { close?: () => Promise<void> }).close?.() ??
+      Promise.resolve()
+    );
+  }
+
+  execute(
+    operation: TOperation,
+    input: unknown,
+    options?: ExecutionOptions,
+  ): Promise<Result<Evidence, AnalysisError>> {
+    const resolvedConfidence =
+      typeof this.confidence === "function"
+        ? this.confidence(operation)
+        : this.confidence;
+    return executeProviderOperation(
+      operation,
+      input,
+      options,
+      this.schema,
+      this.provider,
+      resolvedConfidence,
+      this.buildEvidence,
+    );
+  }
+}
 
 /** Classify completion after Evidence assembly, preserving facts on late abort. */
 export const completeProviderEvidence = (
@@ -86,13 +141,46 @@ export const completeProviderEvidence = (
 ): Result<Evidence, AnalysisCancelledError> => {
   if (signal?.aborted)
     return err(
-      new AnalysisCancelledError(evidence.operation, {
-        cause: signal.reason,
+      cancelledBy(evidence.operation, signal, {
         partialObservation: evidence,
         ...(capturedOutput === undefined ? {} : { capturedOutput }),
       }),
     );
   return ok(evidence);
+};
+
+/** Select the observation visible on a failure, then on its primary owner. */
+export const artifactFailureObservation = (failure: AnalysisError) =>
+  failure.partialObservation ??
+  primaryAnalysisError(failure).partialObservation;
+
+/** Share projected partial Evidence with cleanup owners retaining the same source or no observation. */
+export const retainProjectedArtifactObservation = (
+  failure: AnalysisError,
+  source: AnalysisPartialObservation | undefined,
+  evidence: AnalysisPartialObservation,
+  includeEmptyOwners = true,
+): void => {
+  for (
+    let owner: AnalysisError | undefined = failure;
+    owner !== undefined;
+    owner = owner.cleanupPrimary
+  )
+    if (
+      owner.partialObservation === source ||
+      (includeEmptyOwners && owner.partialObservation === undefined)
+    )
+      owner.partialObservation = evidence;
+};
+
+/** Use the admitted Evidence on every failure retaining the same report. */
+export const retainCompletedArtifactEvidence = (
+  error: AnalysisError,
+  evidence: AnalysisPartialObservation,
+): void => {
+  const source = error.partialObservation;
+  if (source !== undefined)
+    retainProjectedArtifactObservation(error, source, evidence, false);
 };
 
 /**

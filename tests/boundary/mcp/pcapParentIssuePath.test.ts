@@ -1,3 +1,4 @@
+import { emptyPcapCaptureFields } from "../../fixtures/pcap/emptyPcapCaptureFields.js";
 import { withVerifierCleanup } from "../../../scripts/lib/verifier-cleanup.mjs";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { expect, it } from "vitest";
@@ -6,6 +7,7 @@ import { createEvidence } from "../../../src/domain/evidence.js";
 import { createServer } from "../../../src/server/createServer.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
+import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 
 it("locates malformed pcap parent fields beneath the analysis-view source", async () => {
   const target = { path: "example.pcap", sha256: "a".repeat(64), bytes: 24 };
@@ -14,41 +16,26 @@ it("locates malformed pcap parent fields beneath the analysis-view source", asyn
       tshark_command: "tshark",
       tshark_source: "path",
       tshark_version: "4.6.6",
+      tshark_resolved_path: null,
+      tshark_sha256: null,
+      tshark_identity_status: "unresolved",
       capinfos_command: "capinfos",
       capinfos_source: "path",
       capinfos_version: "4.6.6",
+      capinfos_resolved_path: null,
+      capinfos_sha256: null,
+      capinfos_identity_status: "unresolved",
     },
     target,
-    file_type: "pcap",
-    encapsulation: "Ethernet",
-    packet_count: 0,
-    capture_start: null,
-    capture_end: null,
-    capture_duration_seconds: null,
-    snapshot_length: null,
-    endpoints: [],
-    endpoint_count: 0,
-    dns_queries: [],
-    dns_query_count: 0,
-    tls_sni_values: [],
-    tls_sni_count: 0,
-    protocol_distribution: [],
-    protocol_count: 0,
-    http_request_uris: [],
-    http_request_uri_count: 0,
-    http_uri_redaction_count: 0,
-    unattributed_dns_addresses: [],
-    unattributed_dns_address_count: 0,
-    unattributed_dns_packet_count: 0,
-    coverage: "complete",
+    ...emptyPcapCaptureFields(),
     diagnostics: { tshark_stderr: "", capinfos_stderr: "" },
   };
   const parent = (result: JsonValue) =>
     createEvidence(
       { ...target, format: "file" },
       {
-        id: "historical-pcap",
-        name: "Historical packet capture",
+        id: "retained-pcap",
+        name: "Retained packet capture",
         version: "1",
       },
       {
@@ -63,7 +50,10 @@ it("locates malformed pcap parent fields beneath the analysis-view source", asyn
     throw new Error("provider must not run");
   });
   const server = createServer({ kind: "session", session });
-  const client = new Client({ name: "pcap-parent-path-repro", version: "1" });
+  const client = new Client(
+    { name: "pcap-parent-path-repro", version: "1" },
+    { jsonSchemaValidator: createMcpSchemaValidation() },
+  );
   await withVerifierCleanup(async () => {
     const [clientTransport, serverTransport] =
       InMemoryTransport.createLinkedPair();

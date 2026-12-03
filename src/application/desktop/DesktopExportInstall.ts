@@ -1,13 +1,14 @@
 import { AnalysisError } from "../../domain/analysisErrorBase.js";
 import {
-  AnalysisCancelledError,
   AnalysisInputError,
+  cancelledBy,
+  carriedReason,
 } from "../../domain/analysisErrorCore.js";
 import { RegularFileCleanupFailure } from "../../filesystem/OwnedRegularFile.js";
 import {
   readRegularFileText,
   RegularFileReadFailure,
-} from "../RegularFileRead.js";
+} from "../../process/RegularFileRead.js";
 import {
   downloadInstallFiles,
   downloadInstallSchema,
@@ -25,7 +26,10 @@ import {
   withExtraPackages,
 } from "../../domain/desktop/appExportInstall.js";
 import type { DesktopApplicationCapture } from "../../domain/desktop/desktopCapture.js";
-import { isPortableBundleName } from "../../domain/portableBundleName.js";
+import {
+  isPortableBundleName,
+  PORTABLE_BUNDLE_NAME_CONSTRAINT,
+} from "../../domain/portableBundleName.js";
 
 const OPERATION = "export_desktop_application";
 const MAX_DOWNLOAD_INSTALL_BYTES = 64 * 1024;
@@ -60,7 +64,7 @@ export const exportEnvironmentName = (
     throw refuse(
       `${source} is not a portable environment name.`,
       "name",
-      "Pass --name with lowercase letters, digits and hyphens.",
+      `Pass --name with ${PORTABLE_BUNDLE_NAME_CONSTRAINT}; for example app-1.`,
     );
   return source;
 };
@@ -85,7 +89,7 @@ export const readDownloadInstall = async (
     text = await readRegularFileText(path, {
       signal,
       cancellationFailure: (reason) =>
-        new AnalysisCancelledError(OPERATION, { cause: reason }),
+        cancelledBy(OPERATION, carriedReason(reason)),
       admit: (state) => {
         if (state.size > MAX_DOWNLOAD_INSTALL_BYTES) throw unreadable();
       },

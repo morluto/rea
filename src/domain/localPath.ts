@@ -14,9 +14,13 @@ import { rejectUnpairedSurrogates } from "./stringPatterns.js";
  * one advertised pattern cannot compile. See `offsetDateTimeSchema` for the
  * same hex-escape convention.
  */
+const NUL_PATH_MESSAGE = "Local filesystem paths cannot contain NUL";
+const UNPAIRED_SURROGATE_PATH_MESSAGE =
+  "Local filesystem paths must contain well-formed Unicode";
+
 export const nulFreeStringSchema = z
   .string()
-  .regex(/^[^\x00]*$/u, "Local filesystem paths cannot contain NUL");
+  .regex(/^[^\x00]*$/u, NUL_PATH_MESSAGE);
 
 /**
  * A selected local filesystem path: nonempty, NUL-free, and representable
@@ -25,22 +29,65 @@ export const nulFreeStringSchema = z
  */
 export const localPathStringSchema = rejectUnpairedSurrogates(
   nulFreeStringSchema.min(1),
-  "Local filesystem paths must contain well-formed Unicode",
+  UNPAIRED_SURROGATE_PATH_MESSAGE,
 );
 
 /**
  * A Windows absolute path: rooted, UNC, or drive-qualified. The classes spell
  * backslash and slash as `\x5C` and `\x2F` because `v` mode rejects an
- * unescaped `/` inside a class, and Windows hosts advertise this pattern.
+ * unescaped `/` inside a class. This also admits every POSIX absolute path,
+ * so it is a portable envelope for catalogs built once and shipped to any host.
  */
 export const windowsAbsolutePathPattern =
   /^(?:[\x5C\x2F]|[A-Za-z]:[\x5C\x2F])/u;
 
-/** A caller-selected path that is absolute on the host running REA. */
-export const absoluteLocalPathStringSchema = localPathStringSchema.regex(
-  process.platform === "win32" ? windowsAbsolutePathPattern : /^\//u,
-  "must be an absolute local filesystem path",
+/**
+ * The absolute envelope over a NUL-free path, as one pattern. Two regex checks
+ * would serialize as `allOf` patterns, and the portable dialect can advertise
+ * only one pattern per string.
+ */
+const absoluteNulFreePathPattern = new RegExp(
+  `${windowsAbsolutePathPattern.source}[^\\x00]*$`,
+  "u",
 );
+
+/**
+ * A caller-selected path that is absolute on the host running REA.
+ * Advertise the host-independent envelope: choosing a regex on the build host
+ * bakes that host's rules into the recorded CLI/MCP catalogs. Runtime admission
+ * still uses the executing host's path rules, without serializing that choice.
+ * NUL is refused first, unadvertised, so its message is not "not absolute".
+ */
+export const absoluteLocalPathStringSchema = rejectUnpairedSurrogates(
+  z
+    .string()
+    // Reported as the format issue the NUL-free pattern raised before, so
+    // the refusal's reason does not depend on how the rule is advertised.
+    .superRefine((value, context) => {
+      if (value.includes("\0"))
+        context.addIssue({
+          code: "invalid_format",
+          format: "regex",
+          message: NUL_PATH_MESSAGE,
+          input: value,
+          continue: false,
+        });
+    })
+    .min(1)
+    .regex(absoluteNulFreePathPattern, {
+      message: "must be an absolute local filesystem path",
+      abort: true,
+    }),
+  UNPAIRED_SURROGATE_PATH_MESSAGE,
+).superRefine((value, context) => {
+  if (!isAbsolute(value))
+    context.addIssue({
+      code: "invalid_format",
+      format: "regex",
+      message: "must be an absolute local filesystem path",
+      input: value,
+    });
+});
 
 /** Test lexical containment on the host platform; callers must resolve symlinks first. */
 export const isPathWithinRoot = (root: string, path: string): boolean => {

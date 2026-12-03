@@ -20,7 +20,7 @@ import {
 } from "../../../fixtures/artifactInventory.js";
 import { projectAnalysisError } from "../../../../src/domain/analysisErrorProjection.js";
 import { createTestTempDirectory } from "../../../fixtures/temporaryDirectory.js";
-import { DirectoryArtifactReader } from "../../../../src/artifacts/DirectoryArtifactReader.js";
+import { DirectoryArtifactReader } from "../../../../src/resources/index.js";
 
 it.for([false, true])(
   "preserves source traversal coverage when invalid-byte names are present: %s",
@@ -104,9 +104,10 @@ it.each(["file", "directory"] as const)(
     );
     await expect(materialize()).rejects.toMatchObject({
       reason: "integrity",
-      message: expect.stringMatching(/not materialized.*z\/missing\.txt/iu),
+      integrityCheck: "traversal-coverage",
+      message: expect.stringContaining("z/missing.txt"),
     });
-    await expect(access(output)).rejects.toThrow();
+    await expect(access(output)).rejects.toMatchObject({ code: "ENOENT" });
     expect(
       createHash("sha256")
         .update(await readFile(join(source, "a.txt")))
@@ -129,11 +130,10 @@ it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
     onTestFinished(() => chmod(child, 0o755));
     await expect(materialize()).rejects.toMatchObject({
       reason: "integrity",
-      message: expect.stringMatching(
-        /not materialized.*child\/selected\.txt/iu,
-      ),
+      integrityCheck: "traversal-coverage",
+      message: expect.stringContaining("child/selected.txt"),
     });
-    await expect(access(output)).rejects.toThrow();
+    await expect(access(output)).rejects.toMatchObject({ code: "ENOENT" });
     await chmod(child, 0o755);
     expect(await readFile(join(child, "selected.txt"), "utf8")).toBe(
       "selected bytes\n",
@@ -151,9 +151,10 @@ it("still refuses a regular file added after inventory and rolls back", async ()
   await writeFile(join(source, "z.txt"), "new\n");
   await expect(materialize()).rejects.toMatchObject({
     reason: "integrity",
-    message: "Regular artifact entry is missing from inventory: z.txt",
+    integrityCheck: "inventory-node",
+    message: expect.stringContaining("z.txt"),
   });
-  await expect(access(output)).rejects.toThrow();
+  await expect(access(output)).rejects.toMatchObject({ code: "ENOENT" });
 });
 
 it
@@ -327,7 +328,7 @@ it("rolls back when cancellation arrives while closing the materialization reade
         controller.signal,
       ),
     ).rejects.toMatchObject({ reason: "cancelled" });
-    await expect(access(output)).rejects.toThrow();
+    await expect(access(output)).rejects.toMatchObject({ code: "ENOENT" });
   } finally {
     closeSpy.mockRestore();
   }
@@ -398,7 +399,7 @@ it("ignores unavailable members of a nested ASAR but refuses them as active entr
     category: "unavailable",
     details: { logical_path: "native/addon.node", unpacked: true },
   });
-  await expect(access(activeOutput)).rejects.toThrow();
+  await expect(access(activeOutput)).rejects.toMatchObject({ code: "ENOENT" });
 });
 
 const inventoriedExtraction = async (source: string, output: string) => {

@@ -8,12 +8,16 @@ import type {
   AnalysisClient,
   AnalysisProvider,
   CapabilityDescriptor,
-} from "../../../src/application/AnalysisProvider.js";
-import { createAnalysisExecution } from "../../../src/application/AnalysisProvider.js";
+} from "../../../src/ports/AnalysisProvider.js";
+import { createAnalysisExecution } from "../../../src/ports/AnalysisProvider.js";
 import { ok } from "../../../src/domain/result.js";
 import type { ProviderRejectionCode } from "../../../src/domain/providerSelection.js";
 import { toolContract } from "../../../src/contracts/toolContracts.js";
 import { expandToolAvailability } from "../../../src/contracts/toolOutputSchemaPrimitives.js";
+import {
+  noProviderEffects,
+  createFixtureProviderIdentity,
+} from "../../fixtures/analysisExecution.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { createSessionMcpHarness } from "./sessionMcpHarness.js";
@@ -28,20 +32,8 @@ afterEach(async () => {
   directory = undefined;
 });
 
-const providerIdentity = {
-  id: "fixture",
-  name: "Fixture analysis provider",
-  version: "1",
-};
-const effects = {
-  mutatesArtifact: false,
-  launchesProcess: false,
-  mayShowUi: false,
-  mayAccessNetwork: false,
-  mayWriteFilesystem: false,
-  changesPermissions: false,
-  requiresRoot: false,
-};
+const providerIdentity = createFixtureProviderIdentity();
+const effects = noProviderEffects();
 const addressBySymbol = new Map([
   ["start", "0x1000"],
   ["goal", "0x2000"],

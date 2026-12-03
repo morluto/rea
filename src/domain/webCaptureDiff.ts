@@ -1,3 +1,4 @@
+import { countValues } from "./valueCounts.js";
 import { digestCanonicalValue } from "./canonicalDigest.js";
 import {
   compareUnicodeCodePoints,
@@ -75,6 +76,27 @@ const compareIdentities = (
   );
 };
 
+const finishDimension = (
+  changes: Change[],
+  incompleteReason: string | null,
+): Dimension => {
+  if (changes.length > 0)
+    return {
+      status: "changed",
+      total_changes: changes.length,
+      changes,
+      reason: null,
+    };
+  return incompleteReason === null
+    ? { status: "unchanged", total_changes: 0, changes: [], reason: null }
+    : {
+        status: "unknown",
+        total_changes: 0,
+        changes: [],
+        reason: incompleteReason,
+      };
+};
+
 const compareDimension = (
   before: ReadonlyMap<string, string>,
   after: ReadonlyMap<string, string>,
@@ -90,26 +112,7 @@ const compareDimension = (
         ? inventoryComplete
         : inventoryComplete(identity)),
   );
-  if (all.length > 0)
-    return {
-      status: "changed",
-      total_changes: all.length,
-      changes: all,
-      reason: null,
-    };
-  return complete
-    ? {
-        status: "unchanged",
-        total_changes: 0,
-        changes: [],
-        reason: null,
-      }
-    : {
-        status: "unknown",
-        total_changes: 0,
-        changes: [],
-        reason,
-      };
+  return finishDimension(all, complete ? null : reason);
 };
 
 const accessibilityDimension = (
@@ -125,13 +128,7 @@ const accessibilityDimension = (
     after.accessibility.nodes.every((node) => node.role !== null);
   const reason =
     "Accessibility tree, role, or text capture was incomplete in at least one observation.";
-  if (!nodesComparable)
-    return {
-      status: "unknown",
-      total_changes: 0,
-      changes: [],
-      reason,
-    };
+  if (!nodesComparable) return finishDimension([], reason);
   return compareDimension(
     singleton(
       "accessibility_tree",
@@ -173,12 +170,6 @@ const storageDimension = (
     before.storage,
     after.storage,
   );
-  const indexedDbVersionCovered = [before.storage, after.storage].every(
-    (storage) =>
-      storage.content_fingerprints
-        .filter(({ scope }) => scope === "indexed_db_schema")
-        .every(({ projection_version }) => projection_version === 2),
-  );
   return compareDimension(
     storageMap(
       before.storage,
@@ -194,10 +185,9 @@ const storageDimension = (
     ),
     keysComplete &&
       usageComplete &&
-      indexedDbVersionCovered &&
       before.storage.fingerprints_complete &&
       after.storage.fingerprints_complete,
-    "Storage fingerprints, inventories, usage, quota, or IndexedDB schema version coverage were unavailable or truncated in at least one observation.",
+    "Storage fingerprints, inventories, usage, or quota were unavailable or truncated in at least one observation.",
     keysComplete,
   );
 };
@@ -249,8 +239,7 @@ const compareResources = (
     "Resource inventory or content-size evidence was incomplete in at least one observation.";
   // Retained rows from an unavailable collection cannot prove addition,
   // removal, or equality. Truncation still uses directional coverage.
-  if (!beforeReadable || !afterReadable)
-    return { status: "unknown", total_changes: 0, changes: [], reason };
+  if (!beforeReadable || !afterReadable) return finishDimension([], reason);
   const complete = beforeComplete && afterComplete;
   const left = resourceGroups(before);
   const right = resourceGroups(after);
@@ -285,18 +274,10 @@ const compareResources = (
     )
       changes.push({ identity, change: "modified" });
   }
-  if (changes.length > 0)
-    return {
-      status: "changed",
-      total_changes: changes.length,
-      changes: changes.sort((leftChange, rightChange) =>
-        compareUnicodeCodePoints(leftChange.identity, rightChange.identity),
-      ),
-      reason: null,
-    };
-  if (!complete || unresolved)
-    return { status: "unknown", total_changes: 0, changes: [], reason };
-  return { status: "unchanged", total_changes: 0, changes: [], reason: null };
+  changes.sort((leftChange, rightChange) =>
+    compareUnicodeCodePoints(leftChange.identity, rightChange.identity),
+  );
+  return finishDimension(changes, complete && !unresolved ? null : reason);
 };
 
 const resourceGroups = (
@@ -434,7 +415,7 @@ const sharedNetworkMetadata = (
     for (const request of inspection.network.requests) {
       const identity = networkIdentity(request);
       retainKnownFields(identity, request, networkResponseFields);
-      for (const [index, redirect] of (request.redirects ?? []).entries())
+      for (const [index, redirect] of request.redirects.entries())
         retainKnownFields(
           redirectNetworkIdentity(identity, index),
           redirect,
@@ -612,15 +593,12 @@ const networkDimension = (
   const responseEvidenceReason =
     "HTTP response or redirect status, MIME type, byte count, or resource-type evidence is incomplete.";
   if (compared.status === "changed") return compared;
-  return {
-    status: "unknown",
-    total_changes: 0,
-    changes: [],
-    reason:
-      compared.reason === null
-        ? responseEvidenceReason
-        : `${responseEvidenceReason} ${compared.reason}`,
-  };
+  return finishDimension(
+    [],
+    compared.reason === null
+      ? responseEvidenceReason
+      : `${responseEvidenceReason} ${compared.reason}`,
+  );
 };
 
 const networkMap = (
@@ -649,7 +627,7 @@ const networkMap = (
     values.push(
       digestCanonicalValue({
         ...response,
-        redirects: (request.redirects ?? []).map(
+        redirects: request.redirects.map(
           (
             {
               request_timestamp: _requestTimestamp,
@@ -719,9 +697,7 @@ const samplesContained = (
   samples: readonly string[],
   complete: readonly string[],
 ): boolean => {
-  const counts = new Map<string, number>();
-  for (const sample of complete)
-    counts.set(sample, (counts.get(sample) ?? 0) + 1);
+  const counts = countValues(complete);
   for (const sample of samples) {
     const count = counts.get(sample) ?? 0;
     if (count === 0) return false;
@@ -796,6 +772,7 @@ const webSocketPayloadMaps = (
       beforeGroup.connections.length !== afterGroup.connections.length
     )
       continue;
+    // optional-fact-default: equal connection counts; with none there are no events to pair.
     const eventCount = beforeGroup.connections[0]?.events.length ?? 0;
     const comparableBytes = new Set<number>();
     const comparableShapes = new Set<number>();
@@ -854,6 +831,7 @@ const webMcpDimension = (
 ): Dimension => {
   const groups = (discovery: WebMcpDiscovery | null) => {
     const result = new Map<string, Tool[]>();
+    // optional-fact-default: null discovery fails webMcpComplete, so its values are unknown.
     for (const tool of discovery?.tools.items ?? []) {
       const identity = `webmcp_${digestCanonicalValue({
         name: tool.name,
@@ -1082,8 +1060,7 @@ const domValueLengthsComparable = (
   after: WebPageInspection["dom"],
 ): boolean =>
   (before.nodes.length === 0 && after.nodes.length === 0) ||
-  (before.node_value_length_unit !== undefined &&
-    before.node_value_length_unit === after.node_value_length_unit);
+  before.node_value_length_unit === after.node_value_length_unit;
 
 /** Compare parsed node facts without serializing or copying the inventories. */
 const domNodesDiffer = (
@@ -1134,22 +1111,12 @@ const domDimension = (
     changes.push({ identity: "document", change: "modified" });
   if (framesComplete && beforeFrames !== afterFrames)
     changes.push({ identity: "frames", change: "modified" });
-  if (changes.length > 0)
-    return {
-      status: "changed",
-      total_changes: changes.length,
-      changes,
-      reason: null,
-    };
-  return nodesComplete && framesComplete && lengthsComparable
-    ? { status: "unchanged", total_changes: 0, changes: [], reason: null }
-    : {
-        status: "unknown",
-        total_changes: 0,
-        changes: [],
-        reason:
-          "DOM or frame capture was incomplete, frame ancestry was unresolved, or DOM value-length units were missing or different in at least one observation.",
-      };
+  return finishDimension(
+    changes,
+    nodesComplete && framesComplete && lengthsComparable
+      ? null
+      : "DOM or frame capture was incomplete, frame ancestry was unresolved, or DOM value-length units were missing or different in at least one observation.",
+  );
 };
 
 type ScriptMapCandidate<Metadata> = {
@@ -1661,26 +1628,13 @@ const storageFingerprintIdentities = (
   const afterComplete = completeStorageFingerprints(after);
   const bothComplete =
     before.fingerprints_complete && after.fingerprints_complete;
-  const candidates = bothComplete
+  return bothComplete
     ? new Set([...beforeComplete.keys(), ...afterComplete.keys()])
     : new Set(
         [...beforeComplete.keys()].filter((identity) =>
           afterComplete.has(identity),
         ),
       );
-  return new Set(
-    [...candidates].filter((identity) => {
-      const beforeSchema = beforeComplete.get(identity);
-      const afterSchema = afterComplete.get(identity);
-      if ((beforeSchema ?? afterSchema)?.scope !== "indexed_db_schema")
-        return true;
-      return (
-        beforeSchema === undefined ||
-        afterSchema === undefined ||
-        beforeSchema.projection_version === afterSchema.projection_version
-      );
-    }),
-  );
 };
 
 const completeStorageFingerprints = (

@@ -3,10 +3,9 @@ import {
   jsonPointerTokens,
   unescapeJsonPointerToken,
 } from "../jsonPointer.js";
-import type { JsonValue } from "../jsonValue.js";
+import { equalJsonValues, type JsonValue } from "../jsonValue.js";
 import type { DesktopTaskCheckInput } from "./appTask.js";
 import type { FileNote } from "./appTaskDraftFileNotes.js";
-import { sameJson } from "./appTaskChecks.js";
 import {
   MAX_GUARDS,
   MAX_GUARDS_PER_CHECK,
@@ -31,6 +30,7 @@ const locatePointer = (view: JsonValue | null, pointer: string) =>
 const resolvePointer = (view: JsonValue | null, pointer: string) =>
   resolveView(view, pointer, "json");
 import { selectorOf, spellCondition } from "./viewSelector.js";
+import { isRecord } from "../../kernel/isRecord.js";
 
 type Suggestion = DesktopTaskCheckInput;
 
@@ -44,7 +44,7 @@ export const generatedRecordId = (
 ) => {
   const lists = new Map<
     string,
-    | { readonly field: string; readonly generated: ReadonlySet<string> }
+    | { readonly field: string; readonly selectors: ReadonlySet<string> }
     | undefined
   >();
   return (pointer: string): boolean => {
@@ -60,24 +60,12 @@ export const generatedRecordId = (
       const paired = Array.isArray(after)
         ? pairRecordsById(after, Array.isArray(before) ? before : [])
         : undefined;
-      lists.set(
-        list,
-        paired === undefined
-          ? undefined
-          : {
-              field: paired.idField,
-              generated: new Set(
-                paired.newer.keys.filter(
-                  (_, index) => paired.generated[index] === true,
-                ),
-              ),
-            },
-      );
+      lists.set(list, paired?.generatedIds);
     }
     const paired = lists.get(list);
     if (paired === undefined || field !== paired.field || member === undefined)
       return false;
-    return paired.generated.has(member);
+    return paired.selectors.has(member);
   };
 };
 
@@ -181,11 +169,6 @@ export const ownNamesUnreadOtherwise = (
   });
   return kept;
 };
-
-const isRecord = (
-  value: JsonValue | undefined,
-): value is Record<string, JsonValue> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 /** The array a member pointer sits in, when its parent is one in a view. The empty pointer is the view itself, as a file whose top level is an array. */
 const arrayOf = (view: JsonValue | null, pointer: string) => {
@@ -292,6 +275,7 @@ export const jsonCounts = (
       return seed !== end && Math.max(seed ?? 0, end ?? 0) > 1;
     })
     .map((counted) => countOf(file, counted, ends.final))
+    // generation-cap: suggested count checks
     .slice(0, MAX_COUNTS);
   // Edits stop at the first guard, and each list is read once, however many records they touch.
   const guards: Suggestion[] = [];
@@ -391,7 +375,7 @@ export const isLikeDefault = (
     record.field !== "/" &&
     record.likes.final.length > 0 &&
     record.likes.final.every(({ item }) =>
-      sameJson(resolvePointer(item, record.field), value),
+      equalJsonValues(resolvePointer(item, record.field), value),
     )
   );
 };
@@ -420,7 +404,7 @@ const recordGuard = (
   return before !== undefined &&
     after !== undefined &&
     typeof before !== "object" &&
-    sameJson(after, before) &&
+    equalJsonValues(after, before) &&
     !isStamp(before)
     ? valueEqualsCheck(file, pointer, before)
     : undefined;
@@ -493,6 +477,7 @@ export const recordGuards = (
           ? []
           : [`${record.list}/${escapeJsonPointerToken(key)}`];
       })
+      // generation-cap: siblings read while looking for a guard
       .slice(0, MAX_SIBLINGS_READ);
     let found = 0;
     for (const member of siblings) {
@@ -509,6 +494,7 @@ export const recordGuards = (
       found += 1;
     }
   }
+  // generation-cap: suggested guards
   return guards.slice(0, MAX_GUARDS);
 };
 
@@ -528,7 +514,10 @@ export const decisive = (
 ): Suggestion[] =>
   suggestions.filter((check) =>
     check.kind === "value_equals"
-      ? !sameJson(resolvePointer(ends.baseline, check.pointer), check.value)
+      ? !equalJsonValues(
+          resolvePointer(ends.baseline, check.pointer),
+          check.value,
+        )
       : check.kind !== "value_absent" ||
         locatePointer(ends.final, check.pointer).kind === "none",
   );
@@ -552,6 +541,7 @@ export const positionalNotes = (
           code: "by_position",
           file,
           message: `${String(pointers.length)} suggested check(s) of ~/${file} reach their value only by position, as nothing names the record they read: another save may order its array otherwise, so check the record by a value another way, such as a count.`,
+          // sample-cap: example pointers; the note states the full count and the file's change lists every pointer
           pointers: pointers.slice(0, MAX_LISTED),
         },
       ];

@@ -1,9 +1,8 @@
-import { createHash } from "node:crypto";
-
 import type { JsonValue } from "../jsonValue.js";
 import { err, ok, type Result } from "../result.js";
 import {
   detectStateFormat,
+  isTextualFormat,
   textualView,
   type DesktopStateFormat,
 } from "./stateFormats.js";
@@ -14,6 +13,8 @@ import {
   desktopViewByteDisplay,
   type DesktopViewPolicy,
 } from "./desktopViewPolicy.js";
+import { isRecord } from "../../kernel/isRecord.js";
+import { sha256Hex } from "../../kernel/sha256Hex.js";
 
 /** Why an archive has no view; the exported reader words it the same. */
 export const UNREADABLE_ZIP = "not a readable zip archive";
@@ -66,12 +67,8 @@ const entryView = (
   bytes: Uint8Array,
   policy: DesktopViewPolicy,
 ): Result<JsonValue, string> => {
+  if (isTextualFormat(format)) return textualView(format, bytes, policy);
   switch (format) {
-    case "text":
-    case "json":
-    case "keyfile":
-    case "xml":
-      return textualView(format, bytes, policy);
     case "sqlite":
       return err("a SQLite database inside an archive is not read");
     case "dconf":
@@ -94,7 +91,7 @@ export const zipEntry = (
   return {
     name: header.name,
     size: header.size,
-    sha256: createHash("sha256").update(bytes).digest("hex"),
+    sha256: sha256Hex(bytes),
     format,
     view: read.ok ? read.value : null,
     view_error: read.ok ? null : read.error,
@@ -110,11 +107,6 @@ export const zipView = (
   entry_count: count,
   truncated: count > entries.length,
 });
-
-const isRecord = (
-  value: JsonValue | null | undefined,
-): value is Record<string, JsonValue> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 /** Whether an entry's view is missing or holds only part of it. */
 const entryLeavesOut = (entry: JsonValue): boolean =>
@@ -142,14 +134,6 @@ export const zipEntryAt = (
   return isRecord(entry.value) ? entry.value : undefined;
 };
 
-/** Formats an entry's view is read in; any other entry's `view` is `null` for want of one. */
-const VIEW_FORMATS: ReadonlySet<JsonValue> = new Set([
-  "text",
-  "json",
-  "keyfile",
-  "xml",
-]);
-
 /** Why an entry has no view a check can read: binary, unread, or of a format with none; undefined when it has one. */
 export const entryWithoutView = (
   entry: Record<string, JsonValue>,
@@ -157,7 +141,9 @@ export const entryWithoutView = (
   if (typeof entry.view_error === "string")
     return `has no view: ${entry.view_error}`;
   if (entry.format === "binary") return "is binary and has no view";
-  return VIEW_FORMATS.has(entry.format ?? null) ? undefined : "has no view";
+  return typeof entry.format === "string" && isTextualFormat(entry.format)
+    ? undefined
+    : "has no view";
 };
 
 /**

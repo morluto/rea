@@ -2,16 +2,18 @@
 
 from html.parser import HTMLParser
 from pathlib import Path
+import json
 import re
 import struct
 import sys
 import unicodedata
-from urllib.parse import unquote, urlsplit
+from urllib.parse import unquote
 import xml.etree.ElementTree as ET
 from zipfile import BadZipFile, ZipFile
 
-from website import NOTES_FIXTURES, SITE_ORIGIN, authored_markdown, page_url, sync_pages
+from website import NOTES_FIXTURES, SITE_ORIGIN, authored_markdown, page_url, ranked_contributors, social_image_path, sync_pages
 from website_i18n import is_language_code
+from website_references import markdown_references, parse_markdown, split_reference
 
 LEGACY_ORIGIN = "morluto.github.io"
 SITE_TEXT_URL = re.compile(
@@ -19,28 +21,53 @@ SITE_TEXT_URL = re.compile(
 )
 
 
+def heading_text(tokens):
+    """Yield visible heading text from parsed inline tokens."""
+    for token in tokens:
+        if token.type in ("text", "code_inline"):
+            yield token.content
+        elif token.type in ("softbreak", "hardbreak"):
+            yield " "
+        elif token.type == "image":
+            yield from heading_text(token.children or ())
+
+
 def markdown_ids(path):
     """Collect GitHub heading anchors and explicit HTML IDs in local Markdown."""
-    source = path.read_text(encoding="utf-8")
+    tokens = parse_markdown(path.read_text(encoding="utf-8"))
     parser = HtmlReferences()
-    parser.feed(source)
-    identifiers = set(parser.ids)
+    identifiers = set()
     counts = {}
-    fenced = False
-    for line in source.splitlines():
-        if line.lstrip().startswith(("```", "~~~")):
-            fenced = not fenced
-        if fenced:
+    for index, token in enumerate(tokens):
+        if token.type == "html_block":
+            parser.feed(token.content)
+        elif token.type == "inline":
+            for child in token.children or ():
+                if child.type == "html_inline":
+                    parser.feed(child.content)
+        if token.type != "heading_open":
             continue
-        heading = re.match(r"^ {0,3}#{1,6}\s+(.+?)(?:\s+#+)?\s*$", line)
-        if not heading:
-            continue
-        text = re.sub(r"<[^>]*>", "", heading[1]).lower()
+        text = "".join(heading_text(tokens[index + 1].children or ())).lower()
         slug = "".join(c for c in text if c in "-_ " or unicodedata.category(c)[0] in "LN").replace(" ", "-")
         count = counts.get(slug, 0)
         identifiers.add(f"{slug}-{count}" if count else slug)
         counts[slug] = count + 1
-    return identifiers
+    parser.close()
+    return identifiers | parser.ids
+
+
+def checked_references(references, label, errors, *, obsolete_hint=""):
+    """Yield parsed references while recording rejected URLs in encounter order."""
+    for reference in references:
+        try:
+            url = split_reference(reference)
+        except ValueError as error:
+            errors.append(f"{label}: invalid URL {reference!r}: {error}")
+            continue
+        if url.hostname == LEGACY_ORIGIN and (url.path == "/rea" or url.path.startswith("/rea/")):
+            errors.append(f"{label}: obsolete website URL: {reference}{obsolete_hint}")
+            continue
+        yield reference, url
 
 
 def check_repository_links(root):
@@ -49,23 +76,14 @@ def check_repository_links(root):
     errors = []
     sources = {}
     for path in authored_markdown(root):
-        text = re.sub(r"(?ms)^\s*(```|~~~).*?^\s*\1[^\n]*$", "", path.read_text(encoding="utf-8"))
-        text = re.sub(r"`[^`]*`", "", text)
-        sources[path] = re.findall(r"\[[^\]\n]*\]\(([^\s)]+)\)", text)
+        sources[path] = list(markdown_references(path.read_text(encoding="utf-8")))
     for path in sorted((root / "website/public").rglob("*.html")):
         parser = HtmlReferences()
         parser.feed(path.read_text(encoding="utf-8"))
         sources[path] = parser.references
     for path, references in sources.items():
-        for reference in references:
-            try:
-                url = urlsplit(reference)
-            except ValueError as error:
-                errors.append(f"{path.relative_to(root)}: invalid URL {reference!r}: {error}")
-                continue
-            if url.hostname == LEGACY_ORIGIN and (url.path == "/rea" or url.path.startswith("/rea/")):
-                errors.append(f"{path.relative_to(root)}: obsolete website URL: {reference}")
-                continue
+        label = path.relative_to(root)
+        for reference, url in checked_references(references, label, errors):
             if url.hostname == "github.com":
                 match = re.match(r"^/morluto/rea/(?:blob|tree)/main/(.+)$", url.path)
                 if not match:
@@ -76,9 +94,9 @@ def check_repository_links(root):
             else:
                 target = (path.parent / unquote(url.path)).resolve() if url.path else path
             if not target.is_relative_to(root) or not target.exists():
-                errors.append(f"{path.relative_to(root)}: missing repository target: {reference}")
+                errors.append(f"{label}: missing repository target: {reference}")
             elif target.suffix == ".md" and url.fragment and unquote(url.fragment) not in markdown_ids(target):
-                errors.append(f"{path.relative_to(root)}: missing Markdown fragment: {reference}")
+                errors.append(f"{label}: missing Markdown fragment: {reference}")
     return errors
 
 
@@ -174,6 +192,7 @@ def check_search_metadata(site, pages):
     errors = []
     indexable = set()
     titles = set()
+    previews = {"assets/social-card.png"}
     for path, page in pages.items():
         label = path.relative_to(site).as_posix()
         title = page.titles[0].strip() if len(page.titles) == 1 else ""
@@ -208,13 +227,19 @@ def check_search_metadata(site, pages):
         description = descriptions[0].strip() if len(descriptions) == 1 else ""
         if not description:
             errors.append(f"{label}: needs exactly one nonempty head description")
+        relative = path.relative_to(site)
+        if is_language_code(relative.parts[0]):
+            relative = Path(*relative.parts[1:])
+        route = relative.as_posix().removesuffix("index.html")
+        preview = social_image_path(route)
+        previews.add(preview)
         expected_og = {
-            "og:type": "website",
+            "og:type": "article" if route.startswith("blog/") and route != "blog/" else "website",
             "og:site_name": "REA",
             "og:title": title,
             "og:description": description,
             "og:url": url,
-            "og:image": f"{SITE_ORIGIN}/assets/social-card.png",
+            "og:image": f"{SITE_ORIGIN}/{preview}",
             "og:image:type": "image/png",
             "og:image:width": "1200",
             "og:image:height": "630",
@@ -245,7 +270,11 @@ def check_search_metadata(site, pages):
             if page.alternates.get(page.lang) != url:
                 errors.append(f"{label}: hreflang must include its own canonical")
             for language, target in page.alternates.items():
-                parsed = urlsplit(target)
+                try:
+                    parsed = split_reference(target)
+                except ValueError as error:
+                    errors.append(f"{label}: invalid hreflang URL {target!r}: {error}")
+                    continue
                 if parsed.scheme != "https" or parsed.netloc != "rea.tools":
                     errors.append(f"{label}: hreflang needs absolute rea.tools URLs")
                     continue
@@ -304,16 +333,12 @@ def check_search_metadata(site, pages):
                 "robots.txt: expected crawl access and one absolute rea.tools sitemap directive"
             )
 
-    image = site / "assets/social-card.png"
-    if not image.is_file():
-        errors.append("Social preview PNG is missing; run scripts/prepare-website.py")
-    else:
-        header = image.read_bytes()[:24]
-        if (
-            len(header) != 24
-            or header[:16] != b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"
-            or struct.unpack(">II", header[16:24]) != (1200, 630)
-        ):
+    preview_header = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR" + struct.pack(">II", 1200, 630)
+    for preview in sorted(previews):
+        image = site / preview
+        if not image.is_file():
+            errors.append(f"Social preview PNG is missing: {preview}; run scripts/prepare-website.py")
+        elif not image.read_bytes().startswith(preview_header):
             errors.append("Social preview must be a 1200 × 630 PNG")
     return len(indexable), errors
 
@@ -339,15 +364,7 @@ def check_site(site):
             if identifier not in page.ids:
                 errors.append(f"{label}: missing copy target: {identifier}")
         text_urls = [match.group().rstrip(".,;)") for match in SITE_TEXT_URL.finditer(" ".join(page.text))]
-        for reference in page.references + text_urls:
-            try:
-                url = urlsplit(reference)
-            except ValueError as error:
-                errors.append(f"{label}: invalid URL {reference!r}: {error}")
-                continue
-            if url.hostname == LEGACY_ORIGIN and (url.path == "/rea" or url.path.startswith("/rea/")):
-                errors.append(f"{label}: obsolete website URL: {reference}; use rea.tools")
-                continue
+        for reference, url in checked_references(page.references + text_urls, label, errors, obsolete_hint="; use rea.tools"):
             if url.hostname == "rea.tools":
                 if url.scheme != "https" or url.netloc != "rea.tools":
                     errors.append(f"{label}: website URL must use {SITE_ORIGIN}: {reference}")
@@ -445,6 +462,12 @@ def main():
     errors.extend(check_repository_links(root))
     try:
         sync_pages(root, check=True)
+        from PIL import Image
+        directory = root / "website/_site/contributors"
+        people = ranked_contributors(json.loads((directory / "people.json").read_text()))
+        with Image.open(directory / "avatars.png") as grid:
+            if grid.info.get("contributor_ids") != ",".join(str(p["id"]) for p in people):
+                errors.append("Contributor grid differs from the directory; refresh contributors.")
     except (OSError, ValueError, KeyError) as error:
         errors.append(str(error))
     if errors:

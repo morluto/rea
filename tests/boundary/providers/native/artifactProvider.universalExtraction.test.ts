@@ -8,7 +8,7 @@ import { createTestTempDirectory } from "../../../fixtures/temporaryDirectory.js
 import { CPU_ARM64, universalMacho } from "../../../fixtures/universalMacho.js";
 import { thinMach } from "../../../../src/domain/binaryTarget.fixture.js";
 
-import { ArtifactReaderFailure } from "../../../../src/artifacts/ArtifactReader.js";
+import { ArtifactReaderFailure } from "../../../../src/resources/ArtifactReader.js";
 import { parseBinaryTarget } from "../../../../src/application/BinaryTargetResolver.js";
 import { artifactExtractionExecutionSchema } from "../../../../src/contracts/artifactToolContracts.js";
 
@@ -70,5 +70,5 @@ it("routes universal Mach-O extraction through slice inventory", async () => {
     },
   });
   expect(sliceReader.reached).toHaveBeenCalledOnce();
-  await expect(access(output)).rejects.toThrow();
+  await expect(access(output)).rejects.toMatchObject({ code: "ENOENT" });
 });

@@ -92,9 +92,9 @@ it.each([
           kind: "unretained-evidence",
           evidence: source,
         },
+        // The session owner reads the session, so retention is known.
         completed_observation: {
-          kind: "inline-evidence",
-          retention: "unknown",
+          kind: "unretained-evidence",
           source_closure: "not-established",
           evidence: { operation: name, evidence_links: [source.evidence_id] },
         },
@@ -169,4 +169,34 @@ it("composes managed workflows from retained sources without opening an engine",
     },
   });
   expect(session.exportEvidenceBundle()).toEqual(before);
+});
+
+it("asks for one managed Evidence source when none is supplied", async () => {
+  const { client } = await createApplicationMcpHarness({
+    session: createTestBinarySession(() => {
+      throw new Error("Evidence composition must not open a provider");
+    }),
+  });
+  const response = await client.callTool({
+    name: "project_managed_application_graph",
+    arguments: {},
+  });
+  expect(parseMcpToolError(response).error).toMatchObject({
+    code: "invalid_request",
+    details: {
+      issues: [
+        {
+          path: [],
+          reason: "missing_argument",
+          expected: [
+            ["managed_artifact"],
+            ["managed_members"],
+            ["managed_native_boundaries"],
+          ],
+          message:
+            "Provide managed_artifact, or managed_members, or managed_native_boundaries.",
+        },
+      ],
+    },
+  });
 });

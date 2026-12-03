@@ -14,7 +14,9 @@ import { observeProcessStartIdentity } from "../../../../src/process/ProcessOwne
 import {
   ProviderProcessSupervisor,
   spawnOwnedProviderProcess,
+  type ProviderProcessHandle,
 } from "../../../../src/process/ProviderProcess.js";
+import { stopTestChild } from "../../../support/process/stopTestChild.js";
 import type { NativeCallTracer } from "../../../../src/native/LldbCallTracer.js";
 import { LldbCallTracer } from "../../../../src/native/LldbCallTracer.js";
 import { NativeMacOSProvider } from "../../../../src/native/NativeMacOSProvider.js";
@@ -22,6 +24,10 @@ import {
   NativeFixtureRunner,
   nativeMachoTarget,
 } from "../../../fixtures/nativeCommands.js";
+import {
+  expectProcessRunning,
+  processHasStopped,
+} from "../../../support/process/observePosixProcess.js";
 
 const request: Parameters<NativeCallTracer["trace"]>[0] = {
   executable: "/fixture/target",
@@ -86,6 +92,8 @@ it.skipIf(process.platform === "win32")(
   async () => {
     let cleanupFailures = 2;
     let ownedPid: number | undefined;
+    let targetPid: number | undefined;
+    let ownedProcess: ProviderProcessHandle | undefined;
     const tracer = createTracer(async (_exe, _args, options) => {
       const target = spawn(process.execPath, ["-e", "process.exit(0)"], {
         stdio: "ignore",
@@ -94,12 +102,14 @@ it.skipIf(process.platform === "win32")(
       if (target.pid === undefined)
         throw new Error("Fixture target had no PID");
       await writeFile(options.pidPath, String(target.pid));
+      targetPid = target.pid;
       const launched = await spawnOwnedProviderProcess({
         command: process.execPath,
         arguments: ["-e", "setInterval(() => {}, 1000)"],
         runId: randomUUID(),
         hostEnvironment: options.environment,
       });
+      ownedProcess = launched.process;
       ownedPid = launched.process.pid;
       const supervisor = new ProviderProcessSupervisor({
         ...launched,
@@ -135,19 +145,26 @@ it.skipIf(process.platform === "win32")(
       expect(trace.error).toBeInstanceOf(ProviderCleanupError);
       if (!(trace.error instanceof ProviderCleanupError)) return;
       expect(trace.error.cleanupResources).toContain("lldb-process-group");
-      expect(trace.error.partialObservation).toBeDefined();
       const root = runtimeRoot(trace.error);
       await expect(access(root)).resolves.toBeUndefined();
       if (ownedPid === undefined) throw new Error("Expected owned process PID");
+      // The partial observation names the selected target and its process.
+      expect(trace.error.partialObservation).toMatchObject({
+        kind: "native-call-observation",
+        target: { path: "/fixture/target" },
+        process: { pid: targetPid },
+        coverage: { status: "partial", reason: "cleanup-failure" },
+      });
       const pid = ownedPid;
-      expect(() => process.kill(pid, 0)).not.toThrow();
+      await expectProcessRunning(pid);
       expect((await client.close()).ok).toBe(false);
-      expect(() => process.kill(pid, 0)).not.toThrow();
+      await expectProcessRunning(pid);
       await expect(access(root)).resolves.toBeUndefined();
       expect((await client.close()).ok).toBe(true);
-      expect(() => process.kill(pid, 0)).toThrow();
-      await expect(access(root)).rejects.toThrow();
+      expect(await processHasStopped(pid)).toBe(true);
+      await expect(access(root)).rejects.toMatchObject({ code: "ENOENT" });
     } finally {
+      if (ownedProcess !== undefined) await stopTestChild(ownedProcess);
       await client.close();
     }
   },
@@ -197,13 +214,13 @@ it.skipIf(process.platform === "win32")(
       expect(trace.error.cleanupResources).toContain(`native-target:${pid}`);
       const root = runtimeRoot(trace.error);
       await expect(access(root)).resolves.toBeUndefined();
-      expect(() => process.kill(pid, 0)).not.toThrow();
+      await expectProcessRunning(pid);
       expect((await client.close()).ok).toBe(false);
-      expect(() => process.kill(pid, 0)).not.toThrow();
+      await expectProcessRunning(pid);
       await expect(access(root)).resolves.toBeUndefined();
       await stopChild(child);
       expect((await client.close()).ok).toBe(true);
-      await expect(access(root)).rejects.toThrow();
+      await expect(access(root)).rejects.toMatchObject({ code: "ENOENT" });
     } finally {
       await stopChild(child);
       await client.close();
@@ -237,7 +254,7 @@ it.skipIf(process.platform === "win32")(
       expect(trace.error).toBeInstanceOf(ProviderCleanupError);
       if (!(trace.error instanceof ProviderCleanupError)) return;
       expect(trace.error.cleanupResources).toContain("native-target:unknown");
-      expect(() => process.kill(pid, 0)).not.toThrow();
+      await expectProcessRunning(pid);
       const root = runtimeRoot(trace.error);
       await stopChild(child);
       await writeFile(join(root, "pid"), String(pid));
@@ -245,6 +262,56 @@ it.skipIf(process.platform === "win32")(
     } finally {
       await stopChild(child);
       await client.close();
+    }
+  },
+);
+
+it.skipIf(process.platform === "win32")(
+  "counts a killed target that its parent has not reaped yet as terminated",
+  async () => {
+    // The shell replaces itself with a parent that never waits, like a
+    // debugserver that has not reaped its killed debuggee yet.
+    const parent = spawn(
+      "/bin/sh",
+      ["-c", "sleep 60 & echo $!; exec sleep 60"],
+      { detached: true, stdio: ["ignore", "pipe", "ignore"] },
+    );
+    try {
+      const [line] = (await once(parent.stdout!, "data")) as [Buffer];
+      const pid = Number(line.toString("utf8").trim());
+      const identity = await observeProcessStartIdentity(pid);
+      if (identity?.state !== "readable")
+        throw new Error("Host could not read fixture process identity");
+      const tracer = createTracer(async (_exe, _args, options) => {
+        await writeFile(options.pidPath, String(pid));
+        return {
+          kind: "exited",
+          targetLaunched: true,
+          exitCode: 0,
+          output: "",
+          targetIdentity: identity.identity,
+          cleanupFailure: undefined,
+        };
+      });
+      const client = createClient(tracer);
+      try {
+        const trace = await tracer.trace(request);
+        if (trace.ok) throw new Error("Expected a missing tracer result");
+        expect(trace.error).not.toBeInstanceOf(ProviderCleanupError);
+        expect(trace.error.message).not.toContain("SIGKILL");
+        // The PID still answers kill(pid, 0), but its start identity has exited.
+        expect(() => process.kill(pid, 0)).not.toThrow();
+        expect(await observeProcessStartIdentity(pid)).toBeUndefined();
+        expect((await client.close()).ok).toBe(true);
+      } finally {
+        await client.close();
+      }
+    } finally {
+      // The unreaped parent still holds its process group, so this stops the
+      // background target too even when setup failed before the tracer ran.
+      if (parent.exitCode === null && parent.signalCode === null)
+        process.kill(-parent.pid!, "SIGKILL");
+      await stopChild(parent);
     }
   },
 );

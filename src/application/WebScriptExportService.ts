@@ -1,52 +1,73 @@
-import { createHash } from "node:crypto";
+import { decodeStrictUtf8 } from "../domain/strictUtf8.js";
 
 import { z } from "zod";
 
-import { ArtifactReaderFailure } from "../artifacts/ArtifactReader.js";
 import {
+  ArtifactReaderFailure,
   AnalysisCleanupLeaseGroup,
   type AnalysisCleanupLease,
-} from "../artifacts/AnalysisCleanupLease.js";
-import type { ArtifactResourceScope } from "../artifacts/ArtifactResourceScope.js";
-import { publishWebScripts } from "../browser/assets/PublishWebScripts.js";
-import { selectScriptCapture } from "../browser/assets/ScriptCaptureAdapters.js";
+  type ArtifactResourceScope,
+  withArtifactCleanupFailure,
+  artifactOperationReason,
+  artifactReaderTargetFailure,
+} from "../resources/index.js";
+import { publishWebScripts } from "./PublishWebScripts.js";
+import {
+  selectEvidenceScriptCapture,
+  selectScriptCapture,
+  UNSUPPORTED_SCRIPT_CAPTURE_MESSAGE,
+} from "../domain/webScriptCaptureAdapters.js";
+import { readEvidence } from "../domain/evidenceValidation.js";
+import { invariantViolation } from "../domain/internalInvariant.js";
+import { unknownTarget } from "../domain/targetIdentity.js";
+import type { EvidenceInputPath } from "../domain/evidenceInputContract.js";
+import {
+  resolveEvidenceRequest,
+  type EvidenceLookup,
+} from "./EvidenceInputResolver.js";
+import { recordEvidenceSources } from "./investigation/recordEvidenceSources.js";
+import type { EvidenceWriter } from "./investigation/InvestigationRecordPort.js";
 import {
   AnalysisAccessDeniedError,
-  AnalysisCancelledError,
   AnalysisInputError,
   AnalysisOutputError,
+  cancelledBy,
+  carriedReason,
 } from "../domain/analysisErrorCore.js";
 import { AnalysisError } from "../domain/analysisErrorBase.js";
+import { analysisErrorWithCancellation } from "../domain/analysisErrorCancellation.js";
+import { WindowsChangeTimeConfigurationError } from "../config/windowsChangeTimeSettle.js";
 import { ConfigurationError } from "../domain/configurationErrors.js";
 import { createEvidence, type Evidence } from "../domain/evidence.js";
 import { analysisErrorWithCleanupFailure } from "../domain/analysisErrorCleanup.js";
-import { analysisInputErrorFromIssues } from "../domain/inputIssueProjection.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import { err, ok, type Result } from "../domain/result.js";
 import { safeParseJson } from "../domain/safeJson.js";
 import {
   exportWebScriptsInputSchema,
+  WEB_SCRIPT_CAPTURE_PRODUCERS,
   type ExportWebScriptsInput,
 } from "../domain/webScriptExport.js";
 import { WebScriptExportError } from "../domain/webScriptExportError.js";
-import type { ExecutionOptions } from "./AnalysisProvider.js";
+import type { ExecutionOptions } from "../ports/AnalysisProvider.js";
 import { WEB_SCRIPT_EXPORT_PROVIDER as PROVIDER } from "../domain/investigationProviders.js";
 import {
   readRegularFile,
   RegularFileReadFailure,
   retryRegularFileCleanup,
-} from "./RegularFileRead.js";
+} from "../process/RegularFileRead.js";
 import {
   NonRegularFileReadError,
   RegularFileChangedError,
   RegularFileOperationCancelled,
 } from "../filesystem/RegularFile.js";
-import { bindArtifactFileCleanup } from "../artifacts/ArtifactFileOperation.js";
 import {
   RegularFileCleanupFailure,
   regularFileCancellation,
 } from "../filesystem/OwnedRegularFile.js";
+import { errorMessage } from "../kernel/errorMessage.js";
+import { sha256Hex } from "../kernel/sha256Hex.js";
 
 const OPERATION = "export_web_scripts";
 
@@ -61,67 +82,98 @@ interface CaptureRead {
 }
 
 interface PreparedCapture {
-  readonly bytes: Buffer;
+  /** The selected file's bytes; undefined for a capture supplied as Evidence. */
+  readonly bytes: Buffer | undefined;
   readonly loaded: ReturnType<typeof selectScriptCapture>;
 }
 
-/** Export one local capture through the shared CLI/MCP application workflow. */
+/**
+ * Export one capture through the shared CLI/MCP application workflow. A
+ * capture supplied as Evidence resolves through the shared Evidence input
+ * owner: a retained reference, or a summary that names its retained parent.
+ * The session retains that capture before anything is written, so a full
+ * retention allowance refuses the export instead of hiding a completed one,
+ * and a later failure never leaves the export without its source.
+ */
 export const exportWebScripts = async (
   rawInput: unknown,
   resources: ArtifactResourceScope,
   options: ExecutionOptions = {},
+  evidence: {
+    readonly lookup?: EvidenceLookup | undefined;
+    readonly recordEvidence?: EvidenceWriter["recordEvidence"] | undefined;
+  } = {},
 ): Promise<Result<Evidence, AnalysisError>> => {
-  const input = exportWebScriptsInputSchema.safeParse(rawInput);
-  return input.success
-    ? exportWebScriptsValidated(input.data, resources, options)
-    : err(
-        analysisInputErrorFromIssues(OPERATION, input.error.issues, rawInput),
-      );
-};
-
-/** Publish input already parsed by a named adapter contract. */
-export const exportWebScriptsValidated = async (
-  input: ExportWebScriptsInput,
-  resources: ArtifactResourceScope,
-  options: ExecutionOptions = {},
-): Promise<Result<Evidence, AnalysisError>> => {
+  const resolved = resolveEvidenceRequest(
+    OPERATION,
+    rawInput,
+    exportWebScriptsInputSchema,
+    evidence.lookup,
+    {
+      ...(options.signal === undefined ? {} : { signal: options.signal }),
+      completeProducers: WEB_SCRIPT_CAPTURE_PRODUCERS,
+      readEvidence: admitCapture,
+    },
+  );
+  if (!resolved.ok) return resolved;
+  const { capture, ...selection } = resolved.value.input;
+  const input: ExportWebScriptsInput = selection;
+  if (capture !== undefined) {
+    const retained = recordEvidenceSources(evidence.recordEvidence, [capture]);
+    if (!retained.ok) return retained;
+  }
   try {
     if (options.signal?.aborted)
-      return err(
-        new AnalysisCancelledError(OPERATION, { cause: options.signal.reason }),
+      return err(cancelledBy(OPERATION, options.signal));
+    const prepared =
+      capture !== undefined
+        ? evidenceCapture(capture)
+        : input.capture_path !== undefined
+          ? await prepareCapture(input.capture_path, resources, options.signal)
+          : undefined;
+    if (prepared === undefined)
+      throw invariantViolation(
+        "The export_web_scripts input admits exactly one capture selector",
       );
-    const prepared = await prepareCapture(
-      input.capture_path,
-      resources,
-      options.signal,
-    );
     if (!prepared.ok) return prepared;
-    const { bytes, loaded } = prepared.value;
+    const { loaded } = prepared.value;
     if (options.signal?.aborted)
-      return err(
-        new AnalysisCancelledError(OPERATION, { cause: options.signal.reason }),
-      );
-    const sha256 = createHash("sha256").update(bytes).digest("hex");
+      return err(cancelledBy(OPERATION, options.signal));
+    const sha256 =
+      prepared.value.bytes === undefined
+        ? null
+        : sha256Hex(prepared.value.bytes);
     const result = await publishWebScripts(input, loaded, sha256, {
       resources,
       ...(options.signal === undefined ? {} : { signal: options.signal }),
     });
     if (options.signal?.aborted === true)
       return err(
-        new AnalysisCancelledError(OPERATION, {
-          cause: options.signal.reason,
+        cancelledBy(OPERATION, options.signal, {
           partialObservation: { kind: "web-script-export", result },
         }),
       );
     return ok(
       createEvidence(
-        { path: input.capture_path, sha256, format: "file" },
+        input.capture_path === undefined || sha256 === null
+          ? unknownTarget("derived-from-linked-evidence")
+          : { path: input.capture_path, sha256, format: "file" },
         PROVIDER,
         {
           predicateType: "rea.web-script-export",
           operation: OPERATION,
           parameters: {
-            capture_path: input.capture_path,
+            ...(input.capture_path === undefined
+              ? {}
+              : { capture_path: input.capture_path }),
+            ...(capture === undefined
+              ? {}
+              : {
+                  capture: {
+                    kind: "retained-evidence",
+                    evidence_id: capture.evidence_id,
+                  },
+                }),
             output_directory: input.output_directory,
           },
           result,
@@ -138,6 +190,49 @@ export const exportWebScriptsValidated = async (
   } catch (cause: unknown) {
     return err(mapExportFailure(cause, input));
   }
+};
+
+/** Authenticate a capture record and require one of its producers. */
+const admitCapture = (
+  input: unknown,
+  path: EvidenceInputPath,
+): Result<Evidence, AnalysisError> => {
+  const record = readEvidence(input);
+  if (
+    !record.ok ||
+    (WEB_SCRIPT_CAPTURE_PRODUCERS as readonly string[]).includes(
+      record.value.operation,
+    )
+  )
+    return record;
+  const message = `Expected inspect_web_page or capture_browser_scenario Evidence, received ${record.value.operation}`;
+  return err(
+    new AnalysisInputError(OPERATION, { userMessage: message }, [
+      { path: [...path], reason: "invalid_value", message },
+    ]),
+  );
+};
+
+/** The capture an admitted record retains; it has no file bytes of its own. */
+const evidenceCapture = (
+  evidence: Evidence,
+): Result<PreparedCapture, AnalysisError> => {
+  const loaded = selectEvidenceScriptCapture(evidence);
+  return loaded === undefined
+    ? err(
+        new AnalysisInputError(
+          OPERATION,
+          { userMessage: UNSUPPORTED_SCRIPT_CAPTURE_MESSAGE },
+          [
+            {
+              path: ["capture"],
+              reason: "invalid_format",
+              message: UNSUPPORTED_SCRIPT_CAPTURE_MESSAGE,
+            },
+          ],
+        ),
+      )
+    : ok({ bytes: undefined, loaded });
 };
 
 const prepareCapture = async (
@@ -183,30 +278,22 @@ const mapExportFailure = (
   if (cause instanceof AnalysisError) return cause;
   if (cause instanceof ArtifactReaderFailure) {
     const primary =
-      cause.cancellation === undefined
-        ? new WebScriptExportError(
-            cause.reason,
+      cause.cancellation !== undefined
+        ? cancelledBy(OPERATION, carriedReason(cause.cancellation.reason), {
+            partialObservation: cause.partialObservation,
+          })
+        : (artifactReaderTargetFailure(
+            OPERATION,
+            input.capture_path ?? input.output_directory,
+            cause,
+          ) ??
+          new WebScriptExportError(
+            artifactOperationReason(cause),
             input.output_directory,
             cause.message,
             { cause, partialObservation: cause.partialObservation },
-          )
-        : new AnalysisCancelledError(OPERATION, {
-            cause: cause.cancellation.reason,
-            partialObservation: cause.partialObservation,
-          });
-    if (cause.cleanup === undefined) return primary;
-    const error = analysisErrorWithCleanupFailure(
-      primary,
-      new ProviderCleanupError(
-        PROVIDER.id,
-        cause.cleanup.resources,
-        { reason: cause.cleanup.reason },
-        { cause, operation: OPERATION },
-      ),
-      OPERATION,
-    );
-    bindArtifactFileCleanup(cause, error);
-    return error;
+          ));
+    return withArtifactCleanupFailure(cause, primary, PROVIDER.id, OPERATION);
   }
   if (cause instanceof z.ZodError)
     return new AnalysisOutputError(OPERATION, cause.message, { cause });
@@ -217,14 +304,14 @@ const mapExportFailure = (
   )
     return new WebScriptExportError(
       "io",
-      `${input.capture_path} → ${input.output_directory}`,
+      `${input.capture_path ?? "capture Evidence"} → ${input.output_directory}`,
       cause.message,
       { cause },
     );
   return new ProviderAdapterError(PROVIDER.id, OPERATION, {
     cause,
     diagnostics: {
-      capture_path: input.capture_path,
+      capture_path: input.capture_path ?? null,
       output_directory: input.output_directory,
       error_name: cause instanceof Error ? cause.name : "UnknownError",
       error_message:
@@ -265,27 +352,32 @@ const readCapture = async (
           ? {}
           : { lease: retry.cleanupLease }),
       };
-      if (retry.outcome.kind === "completed") {
+      if (cause.outcome.kind === "completed") {
         const cancellation =
-          signal?.aborted === true
-            ? { reason: signal.reason }
-            : regularFileCancellation(cause);
+          regularFileCancellation(cause) ??
+          (signal?.aborted === true ? { reason: signal.reason } : undefined);
         if (cancellation !== undefined) {
-          const primary = new AnalysisCancelledError(OPERATION, {
-            cause: cancellation.reason,
-          });
+          const primary = cancelledBy(
+            OPERATION,
+            carriedReason(cancellation.reason),
+          );
           return err(
             retry.cleanup === undefined
               ? primary
               : incompleteCaptureCleanup(primary, path, cleanup),
           );
         }
-        return ok({ bytes: retry.outcome.value as Buffer, cleanup });
+        return ok({ bytes: cause.outcome.value as Buffer, cleanup });
       }
-      const primary = captureReadFailure(
-        path,
-        cause,
-        retry.cleanup === undefined ? { cause: cause.cleanupCause } : undefined,
+      const primary = captureReadErrorWithCancellation(
+        captureReadFailure(
+          path,
+          cause,
+          retry.cleanup === undefined
+            ? { cause: cause.cleanupCause }
+            : undefined,
+        ),
+        signal,
       );
       return err(
         retry.cleanup === undefined
@@ -293,9 +385,19 @@ const readCapture = async (
           : incompleteCaptureCleanup(primary, path, cleanup),
       );
     }
-    return err(captureReadFailure(path, cause));
+    return err(
+      captureReadErrorWithCancellation(captureReadFailure(path, cause), signal),
+    );
   }
 };
+
+const captureReadErrorWithCancellation = (
+  error: AnalysisError,
+  signal: AbortSignal | undefined,
+): AnalysisError =>
+  signal?.aborted === true
+    ? analysisErrorWithCancellation(error, cancelledBy(OPERATION, signal))
+    : error;
 
 const captureReadFailure = (
   path: string,
@@ -304,9 +406,7 @@ const captureReadFailure = (
 ): AnalysisError => {
   const cancellation = regularFileCancellation(failure);
   if (cancellation !== undefined)
-    return new AnalysisCancelledError(OPERATION, {
-      cause: cancellation.reason,
-    });
+    return cancelledBy(OPERATION, carriedReason(cancellation.reason));
   const primary =
     failure instanceof RegularFileCleanupFailure &&
     failure.outcome.kind === "failed"
@@ -324,7 +424,7 @@ const captureReadFailure = (
           "Capture read and file-handle close both failed",
           { cause },
         );
-  if (cause instanceof ConfigurationError) {
+  if (cause instanceof WindowsChangeTimeConfigurationError) {
     if (closeFailure === undefined) return cause;
     return new ConfigurationError(cause.message, {
       cause: causeWithClose,
@@ -369,7 +469,7 @@ const captureReadFailure = (
     diagnostics: {
       capture_path: path,
       error_name: cause instanceof Error ? cause.name : "UnknownError",
-      error_message: cause instanceof Error ? cause.message : String(cause),
+      error_message: errorMessage(cause),
     },
   });
 };
@@ -394,18 +494,12 @@ const incompleteCaptureCleanup = (
   return error;
 };
 
-const errorMessage = (cause: unknown): string =>
-  cause instanceof Error ? cause.message : String(cause);
-
 const parseCapture = (
   bytes: Buffer,
   closeFailure?: { readonly cause: unknown },
 ): Result<ReturnType<typeof selectScriptCapture>, AnalysisError> => {
   try {
-    const text = new TextDecoder("utf-8", {
-      fatal: true,
-      ignoreBOM: true,
-    }).decode(bytes);
+    const text = decodeStrictUtf8(bytes, "preserve");
     const json = safeParseJson(text);
     if (!json.ok) throw new TypeError(json.error);
     return ok(selectScriptCapture(json.value));

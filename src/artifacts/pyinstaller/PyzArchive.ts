@@ -1,12 +1,17 @@
 import type { FileHandle } from "node:fs/promises";
 import { hashReadable } from "../ArtifactHash.js";
-import { readArtifactFileChunks } from "../readArtifactFileChunks.js";
+import {
+  ArtifactReaderFailure,
+  readArtifactFileChunks,
+} from "../../resources/index.js";
 import { readPyInstallerBytes } from "./PyInstallerBytes.js";
 
+import { BinaryReader } from "../../domain/binaryContainer.js";
 import { err, ok, type Result } from "../../domain/result.js";
 import { readMarshalSubset, type MarshalValue } from "./MarshalSubset.js";
 import {
   pyInstallerFailure,
+  pyInstallerLayoutFailure,
   type PyInstallerFailure,
 } from "./PyInstallerFailure.js";
 import { pythonVersionForMagic } from "./PythonBytecode.js";
@@ -47,7 +52,6 @@ export type PyzArchive =
 const MAX_PYZ_TABLE_BYTES = 16 * 1024 * 1024;
 
 interface PyzHeaderFacts {
-  readonly signatureMatches: boolean;
   readonly pythonMagic: Buffer;
   readonly pythonVersion: string | undefined;
   readonly tocOffset: number;
@@ -56,11 +60,17 @@ interface PyzHeaderFacts {
 }
 
 /** Called only after the exact fixed-header read has succeeded. */
-const readPyzHeaderFacts = (header: Buffer, size: number): PyzHeaderFacts => {
+const readPyzHeaderFacts = (
+  header: Buffer,
+  size: number,
+): Result<PyzHeaderFacts, PyInstallerFailure> => {
+  if (!header.subarray(0, 4).equals(PYZ_MAGIC))
+    return err(
+      pyInstallerFailure("malformed", "PYZ archive magic does not match"),
+    );
   const pythonMagic = Buffer.from(header.subarray(4, 8));
-  const tocOffset = header.readUInt32BE(8);
-  return {
-    signatureMatches: header.subarray(0, 4).equals(PYZ_MAGIC),
+  const tocOffset = new BinaryReader(header, false, "pyz").u32(8);
+  return ok({
     pythonMagic,
     pythonVersion: pythonVersionForMagic(pythonMagic),
     tocOffset,
@@ -68,7 +78,7 @@ const readPyzHeaderFacts = (header: Buffer, size: number): PyzHeaderFacts => {
       tocOffset >= PYZ_HEADER_BYTES && tocOffset <= size
         ? size - tocOffset
         : null,
-  };
+  });
 };
 
 /** Parse only the header and table in memory; hash the complete file range in chunks. */
@@ -77,19 +87,23 @@ export const readPyzArchive = async (
   start: number,
   size: number,
   signal?: AbortSignal,
+  measuredEnd?: number,
 ): Promise<Result<PyzArchive, PyInstallerFailure>> => {
   if (size < PYZ_HEADER_BYTES)
     return err(
-      pyInstallerFailure("format", "PYZ archive magic does not match"),
+      pyInstallerFailure("malformed", "PYZ archive magic does not match"),
     );
   const headerRead = await readPyInstallerBytes(handle, {
+    ...(measuredEnd === undefined ? {} : { measuredEnd }),
     position: start,
     length: PYZ_HEADER_BYTES,
     label: "PYZ header",
     signal,
   });
   if (!headerRead.ok) return headerRead;
-  const header = readPyzHeaderFacts(headerRead.value, size);
+  const admitted = readPyzHeaderFacts(headerRead.value, size);
+  if (!admitted.ok) return admitted;
+  const header = admitted.value;
   const tableSize =
     header.pythonVersion === undefined ? 0 : (header.tableBytes ?? 0);
   if (tableSize > MAX_PYZ_TABLE_BYTES)
@@ -100,6 +114,7 @@ export const readPyzArchive = async (
       ),
     );
   const read = await readPyInstallerBytes(handle, {
+    ...(measuredEnd === undefined ? {} : { measuredEnd }),
     position: start + header.tocOffset,
     length: tableSize,
     label: "PYZ table",
@@ -115,10 +130,17 @@ export const readPyzArchive = async (
     }),
     signal,
   );
-  if (digest.bytes !== size)
+  if (digest.bytes !== size) {
+    if (measuredEnd !== undefined && start + size <= measuredEnd)
+      throw new ArtifactReaderFailure(
+        "integrity",
+        "PYZ image ended before the measured file size",
+        { integrityCheck: "read-coverage" },
+      );
     return err(
-      pyInstallerFailure("format", "PYZ image extends outside the file"),
+      pyInstallerFailure("malformed", "PYZ image extends outside the file"),
     );
+  }
   return parsePyzParts(header, table, digest.sha256);
 };
 
@@ -127,47 +149,37 @@ const parsePyzParts = (
   table: Buffer,
   sha256: string,
 ): Result<PyzArchive, PyInstallerFailure> => {
-  if (!header.signatureMatches)
-    return err(
-      pyInstallerFailure("format", "PYZ archive magic does not match"),
-    );
   const { pythonMagic, pythonVersion, tocOffset } = header;
-  if (pythonVersion === undefined)
-    return ok({
-      kind: "opaque",
+  const opaque = (limitation: string) =>
+    ok({
+      kind: "opaque" as const,
       pythonMagic,
       pythonVersion,
       sha256,
-      limitation: `PYZ Python magic ${pythonMagic.toString("hex")} is not in the supported set; the member was left opaque.`,
+      limitation,
     });
+  if (pythonVersion === undefined)
+    return opaque(
+      `PYZ Python magic ${pythonMagic.toString("hex")} is not in the supported set; the member was left opaque.`,
+    );
   if (header.tableBytes === null)
     return err(
       pyInstallerFailure(
-        "format",
+        "malformed",
         "PYZ table of contents is outside the archive",
       ),
     );
   const marshalled = readMarshalSubset(table);
   if (!marshalled.ok) {
-    if (marshalled.error.reason !== "format") return marshalled;
-    return ok({
-      kind: "opaque",
-      pythonMagic,
-      pythonVersion,
-      sha256,
-      limitation: `PYZ table of contents could not be parsed (${marshalled.error.message}); the member was left opaque.`,
-    });
+    if (marshalled.error.reason !== "malformed") return marshalled;
+    return opaque(
+      `PYZ table of contents could not be parsed (${marshalled.error.message}); the member was left opaque.`,
+    );
   }
   const entries = pyzEntries(marshalled.value, tocOffset, table.length);
   if (!entries.ok)
-    return entries.error.reason === "format"
-      ? ok({
-          kind: "opaque",
-          pythonMagic,
-          pythonVersion,
-          sha256,
-          limitation: `${entries.error.message}; the member was left opaque.`,
-        })
+    return entries.error.reason === "malformed"
+      ? opaque(`${entries.error.message}; the member was left opaque.`)
       : entries;
   return ok({
     kind: "entries",
@@ -191,7 +203,7 @@ const pyzEntries = (
 ): Result<readonly PyzEntry[], PyInstallerFailure> => {
   if (!Array.isArray(value))
     return err(
-      pyInstallerFailure("format", "PYZ table of contents is not a list"),
+      pyInstallerFailure("malformed", "PYZ table of contents is not a list"),
     );
   const entries: PyzEntry[] = [];
   const nameByteBudget = tableBytes * 2;
@@ -220,7 +232,7 @@ const onePyzEntry = (
   if (!Array.isArray(item) || item.length !== 2)
     return err(
       pyInstallerFailure(
-        "format",
+        "malformed",
         "PYZ table entry is not a name and position pair",
       ),
     );
@@ -232,7 +244,7 @@ const onePyzEntry = (
   )
     return err(
       pyInstallerFailure(
-        "format",
+        "malformed",
         "PYZ table entry is not a name, type, offset, and length",
       ),
     );
@@ -244,7 +256,7 @@ const onePyzEntry = (
   )
     return err(
       pyInstallerFailure(
-        "format",
+        "malformed",
         "PYZ table entry positions are not integers",
       ),
     );
@@ -252,14 +264,14 @@ const onePyzEntry = (
   if (role === undefined)
     return err(
       pyInstallerFailure(
-        "format",
+        "malformed",
         `PYZ table entry type ${String(typeCode)} is not a known module, package, data, or namespace code`,
       ),
     );
   if (role !== "namespace" && length === 0)
     return err(
       pyInstallerFailure(
-        "format",
+        "malformed",
         `PYZ entry at table index ${String(index)} has no compressed bytes`,
       ),
     );
@@ -271,8 +283,7 @@ const onePyzEntry = (
     (length > 0 && offset < PYZ_HEADER_BYTES)
   )
     return err(
-      pyInstallerFailure(
-        "integrity",
+      pyInstallerLayoutFailure(
         `PYZ entry at table index ${String(index)} extends outside the archive payload region`,
       ),
     );

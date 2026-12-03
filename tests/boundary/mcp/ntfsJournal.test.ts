@@ -3,8 +3,11 @@ import { join } from "node:path";
 
 import { expect, vi } from "vitest";
 import { z } from "zod";
-import { linkedMftFixture } from "../../fixtures/ntfsMftExtension.js";
-import * as stableArtifact from "../../../src/artifacts/readStableArtifact.js";
+import {
+  emptyJournalMftRecord,
+  linkedMftFixture,
+} from "../../fixtures/ntfsMftExtension.js";
+import * as stableArtifact from "../../../src/resources/readStableArtifact.js";
 import * as mftDecoder from "../../../src/domain/windows/ntfsMft.js";
 
 import { createBinarySession } from "../../../src/composition/binary.js";
@@ -21,18 +24,7 @@ import { serveCli } from "../cli/cliServeHarness.js";
 const createAcquisitions = async (directory: string) => {
   const mftPath = join(directory, "records");
   const journalPath = join(directory, "journal");
-  const record = Buffer.alloc(1024);
-  record.write("FILE");
-  record.writeUInt16LE(48, 4);
-  record.writeUInt16LE(3, 6);
-  record.writeUInt16LE(1, 48);
-  record.writeUInt16LE(1, 510);
-  record.writeUInt16LE(1, 1022);
-  record.writeUInt16LE(2, 16);
-  record.writeUInt16LE(56, 20);
-  record.writeUInt32LE(64, 24);
-  record.writeUInt32LE(1024, 28);
-  record.writeUInt32LE(0xffff_ffff, 56);
+  const record = emptyJournalMftRecord(2);
   const journal = Buffer.alloc(64);
   journal.writeUInt32LE(64);
   journal.writeUInt16LE(2, 4);
@@ -78,6 +70,11 @@ mcpTest(
     ]);
     expect(cli.exitCode, cli.stdout).toBe(0);
     const fromCli = parseEvidence(JSON.parse(cli.stdout));
+    // The journal is the inspected input; the MFT is its paired companion.
+    expect(fromCli).toMatchObject({
+      caller_input_path: journalPath,
+      caller_input_paths: { mft_path: mftPath },
+    });
     const expected = ntfsJournalResultSchema.parse(fromCli.normalized_result);
     expect(expected).toMatchObject({
       mft: { path: mftPath, bytes: 33792 },
@@ -129,9 +126,9 @@ mcpTest(
       "inspect-ntfs-journal",
       mftPath,
       journalPath,
-      "--mftRecordStart=32",
-      "--mftRecordLimit=1",
-      "--startFileOffset=224",
+      "--mft-record-start=32",
+      "--mft-record-limit=1",
+      "--start-file-offset=224",
       "--json",
     ]);
     expect(pageCli.exitCode, pageCli.stdout).toBe(0);
@@ -219,6 +216,75 @@ mcpTest(
 );
 
 mcpTest(
+  "CLI and MCP name max_file_bytes and re-admit a retained acquisition under it",
+  async ({ mcp, onTestFinished }) => {
+    const directory = await createTestTempDirectory("rea-ntfs-budget-");
+    const { mftPath, journalPath } = await createAcquisitions(directory);
+    const limit = {
+      control_kind: "parameter",
+      parameter: "max_file_bytes",
+      effective_value: 1024,
+      unit: "bytes",
+      minimum: 1,
+      maximum: Number.MAX_SAFE_INTEGER,
+      default_value: 64 * 1024 * 1024,
+      applies_at: "next_call",
+    };
+    const cli = await serveCli([
+      "inspect-ntfs-journal",
+      mftPath,
+      journalPath,
+      "--max-file-bytes=1024",
+      "--json",
+    ]);
+    expect(JSON.parse(cli.stdout)).toMatchObject({
+      code: "resource_constraint",
+      retryable: false,
+      details: { limit },
+    });
+
+    const config = parseConfig({});
+    if (!config.ok) throw config.error;
+    const session = createBinarySession(config.value, silentLogger, {});
+    onTestFinished(async () => {
+      const closed = await session.close();
+      if (!closed.ok) throw closed.error;
+    });
+    const client = await mcp.connect(
+      createServer({ kind: "session", session }),
+    );
+    const admitted = await client.callTool({
+      name: "inspect_ntfs_journal",
+      arguments: { mft_path: mftPath, journal_path: journalPath },
+    });
+    expect(admitted.isError, JSON.stringify(admitted.content)).not.toBe(true);
+    // The retained 33,792-byte MFT is admitted again under the lower budget.
+    const lowered = await client.callTool({
+      name: "inspect_ntfs_journal",
+      arguments: {
+        mft_path: mftPath,
+        journal_path: journalPath,
+        max_file_bytes: 1024,
+      },
+    });
+    expect(lowered.isError).toBe(true);
+    expect(parseMcpToolError(lowered).error).toMatchObject({
+      code: "resource_constraint",
+      details: { limit },
+    });
+    const raised = await client.callTool({
+      name: "inspect_ntfs_journal",
+      arguments: {
+        mft_path: mftPath,
+        journal_path: journalPath,
+        max_file_bytes: 33792,
+      },
+    });
+    expect(raised.isError, JSON.stringify(raised.content)).not.toBe(true);
+  },
+);
+
+mcpTest(
   "CLI/MCP retain extension facts through independent detail pages and later journal failure",
   async ({ mcp, onTestFinished }) => {
     const directory = await createTestTempDirectory("rea-ntfs-linked-");
@@ -235,7 +301,7 @@ mcpTest(
       "inspect-ntfs-journal",
       mftPath,
       journalPath,
-      "--mftRecordLimit=1",
+      "--mft-record-limit=1",
       "--json",
     ]);
     expect(cli.exitCode, cli.stdout).toBe(0);

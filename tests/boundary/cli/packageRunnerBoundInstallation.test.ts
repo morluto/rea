@@ -3,10 +3,11 @@ import {
   mkdir,
   readFile,
   rename,
+  rm,
   symlink,
   writeFile,
 } from "node:fs/promises";
-import { delimiter, join, resolve } from "node:path";
+import { delimiter, join, relative, resolve, sep } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import {
   StdioClientTransport,
@@ -18,6 +19,7 @@ import { npmInvocation } from "../../../scripts/lib/npm-invocation.mjs";
 import { PRODUCT_IDENTITY } from "../../../src/identity.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
+import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 
 const registrationSchema = z.object({
   mcpServers: z.object({
@@ -70,7 +72,6 @@ cliTest.skipIf(process.platform === "win32")(
     const setup = await processes.run(npm.command, npm.arguments, {
       cwd: trusted,
       env: environment,
-      timeoutMs: 30_000,
     });
     expect(setup.exitCode, setup.stderr).toBe(0);
     const configPath = join(home, ".omp", "agent", "mcp.json");
@@ -132,10 +133,13 @@ cliTest.skipIf(process.platform === "win32")(
         env: clientEnvironment,
         stderr: "pipe",
       });
-      const client = new Client({
-        name: "real-npm-registration",
-        version: "1",
-      });
+      const client = new Client(
+        {
+          name: "real-npm-registration",
+          version: "1",
+        },
+        { jsonSchemaValidator: createMcpSchemaValidation() },
+      );
       try {
         await client.connect(transport);
         expect(client.getServerVersion()?.version).toBe(
@@ -160,7 +164,7 @@ cliTest.skipIf(process.platform === "win32")(
       const missing = await processes.run(
         registration.command,
         registration.args,
-        { cwd: project, env: clientEnvironment, timeoutMs: 10_000 },
+        { cwd: project, env: clientEnvironment },
       );
       expect(missing.exitCode).not.toBe(0);
       await expect(access(marker)).rejects.toMatchObject({ code: "ENOENT" });
@@ -171,7 +175,112 @@ cliTest.skipIf(process.platform === "win32")(
     expect(await readFile(configPath, "utf8")).toBe(original);
     await expect(access(marker)).rejects.toMatchObject({ code: "ENOENT" });
   },
-  60_000,
+);
+
+// `npx rea-agents setup` is the onboarding path; npm exec is what npx runs.
+cliTest.skipIf(process.platform === "win32")(
+  "real npx setup starts the MCP server and repairs itself after the npx cache is pruned",
+  async ({ cli, processes }) => {
+    const root = await createTestTempDirectory("rea-real-npx-setup-");
+    const home = join(root, "home"),
+      trusted = join(root, "trusted"),
+      cache = join(root, "cache");
+    for (const path of [home, trusted]) await mkdir(path, { recursive: true });
+    const environment = {
+      ...process.env,
+      HOME: home,
+      USERPROFILE: home,
+      npm_config_cache: cache,
+      npm_config_prefix: join(root, "prefix"),
+      npm_config_userconfig: join(root, "user.npmrc"),
+      npm_config_globalconfig: join(root, "global.npmrc"),
+      npm_config_update_notifier: "false",
+    };
+    const configPath = join(home, ".omp", "agent", "mcp.json");
+    const npxSetup = async () => {
+      const npm = npmInvocation(
+        [
+          "exec",
+          "--offline",
+          "--ignore-scripts",
+          "--yes",
+          `--package=file:${resolve(".")}`,
+          "--",
+          "rea",
+          "setup",
+          "--client",
+          "omp",
+          "--no-skill",
+          "--yes",
+          "--json",
+        ],
+        environment,
+      );
+      const setup = await processes.run(npm.command, npm.arguments, {
+        cwd: trusted,
+        env: environment,
+      });
+      expect(setup.exitCode, setup.stderr).toBe(0);
+      return registrationSchema.parse(
+        JSON.parse(await readFile(configPath, "utf8")),
+      ).mcpServers.rea;
+    };
+    const connect = async (registration: {
+      command: string;
+      args: string[];
+    }) => {
+      const transport = new StdioClientTransport({
+        ...registration,
+        cwd: trusted,
+        env: { ...getDefaultEnvironment(), HOME: home },
+        stderr: "pipe",
+      });
+      const client = new Client(
+        { name: "real-npx-setup", version: "1" },
+        { jsonSchemaValidator: createMcpSchemaValidation() },
+      );
+      try {
+        await client.connect(transport);
+        expect(client.getServerVersion()?.version).toBe(
+          PRODUCT_IDENTITY.packageVersion,
+        );
+      } finally {
+        await client.close();
+        await transport.close();
+      }
+    };
+
+    const registration = await npxSetup();
+    await connect(registration);
+    const script = registration.args[0] ?? "";
+    const [npxRoot, key] = relative(cache, script).split(sep);
+    expect(npxRoot).toBe("_npx");
+    expect(key).toMatch(/^[0-9a-f]{16}$/u);
+    // npm prunes the whole cache entry; this removes only the test's own cache.
+    await rm(join(cache, "_npx", key ?? ""), { recursive: true, force: true });
+
+    const doctor = await cli.run({
+      arguments: ["doctor", "--client", "omp", "--skill=false", "--json"],
+      cwd: trusted,
+      environment: { HOME: home, USERPROFILE: home },
+    });
+    expect(doctor.json).toMatchObject({
+      identity: {
+        registrations: expect.arrayContaining([
+          expect.objectContaining({
+            client: "omp",
+            command_identity: "owned",
+            state: "stale",
+            remediation: expect.stringContaining(
+              `Run npx ${PRODUCT_IDENTITY.packageSpecifier} setup`,
+            ),
+          }),
+        ]),
+      },
+    });
+
+    await connect(await npxSetup());
+  },
 );
 
 cliTest.skipIf(process.platform === "win32")(
@@ -193,7 +302,6 @@ cliTest.skipIf(process.platform === "win32")(
           USERPROFILE: home,
           PATH: [bin, process.env.PATH ?? ""].join(delimiter),
         },
-        timeoutMs: 20_000,
       },
     );
     expect(result.exitCode, result.stderr).toBe(0);
@@ -212,7 +320,7 @@ cliTest.skipIf(process.platform === "win32")(
     const start = await processes.run(
       settings["amp.mcpServers"].rea.command,
       [alias, "--version"],
-      { cwd: home, timeoutMs: 10_000 },
+      { cwd: home },
     );
     expect(start.exitCode, start.stderr).toBe(0);
     expect(start.stdout).toContain(PRODUCT_IDENTITY.packageVersion);

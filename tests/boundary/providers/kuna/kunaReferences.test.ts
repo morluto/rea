@@ -3,6 +3,7 @@ import { expect, it as test } from "vitest";
 import { executeFunctionAnalysisEvidence } from "../../../../src/application/FunctionAnalysisEvidence.js";
 import { EnhancedTools } from "../../../../src/application/EnhancedTools.js";
 import { fakeKunaCalls, setFakeKunaBehavior } from "./fakeKuna.js";
+import { processHasStopped } from "../../../support/process/observePosixProcess.js";
 import { FUNCTIONS, run, session } from "./kunaSessionFixture.js";
 
 const it = test.skipIf(process.platform === "win32");
@@ -15,10 +16,9 @@ it("preserves observed edges while qualifying undiscovered calls in both directi
   const client = open();
   try {
     const tools = new EnhancedTools(client);
-    const forward = await tools.execute("trace_call_path", {
-      start: "main",
-      goal: "0x2000",
-      direction: "forward",
+    const forward = await tools.executeValidated({
+      name: "trace_call_path",
+      input: { start: "main", goal: "0x2000", direction: "forward" },
     });
     if (!forward.ok) throw forward.error;
     expect(forward.value).toMatchObject({
@@ -35,10 +35,9 @@ it("preserves observed edges while qualifying undiscovered calls in both directi
       },
       truncated: false,
     });
-    const backward = await tools.execute("trace_call_path", {
-      start: "0x2000",
-      goal: "main",
-      direction: "backward",
+    const backward = await tools.executeValidated({
+      name: "trace_call_path",
+      input: { start: "0x2000", goal: "main", direction: "backward" },
     });
     if (!backward.ok) throw backward.error;
     expect(backward.value).toMatchObject({
@@ -48,10 +47,9 @@ it("preserves observed edges while qualifying undiscovered calls in both directi
         observed_goal_status: "not_reached",
       },
     });
-    const observed = await tools.execute("trace_call_path", {
-      start: "main",
-      goal: "parse",
-      direction: "forward",
+    const observed = await tools.executeValidated({
+      name: "trace_call_path",
+      input: { start: "main", goal: "parse", direction: "forward" },
     });
     if (!observed.ok) throw observed.error;
     expect(observed.value).toMatchObject({
@@ -74,9 +72,9 @@ it("resolves graph-only imports as graph roots and path endpoints without export
       expect.objectContaining({ address: "0x2000" }),
     );
     const tools = new EnhancedTools(client);
-    const graph = await tools.execute("get_call_graph", {
-      address: "0x2000",
-      direction: "backward",
+    const graph = await tools.executeValidated({
+      name: "get_call_graph",
+      input: { address: "0x2000", direction: "backward" },
     });
     if (!graph.ok) throw graph.error;
     expect(graph.value).toMatchObject({
@@ -86,10 +84,9 @@ it("resolves graph-only imports as graph roots and path endpoints without export
       ["main", "0x2000", "forward"],
       ["0x2000", "main", "backward"],
     ] as const) {
-      const path = await tools.execute("trace_call_path", {
-        start,
-        goal,
-        direction,
+      const path = await tools.executeValidated({
+        name: "trace_call_path",
+        input: { start, goal, direction },
       });
       if (!path.ok) throw path.error;
       expect(path.value).toMatchObject({ goal_status: "reached" });
@@ -305,10 +302,8 @@ it("caps distinct pending xrefs and cancels queued work without launching it", a
   );
   try {
     await expect
-      .poll(
-        async () =>
-          (await fakeKunaCalls(kuna)).some(({ argv }) => argv[0] === "xrefs"),
-        { timeout: 5000 },
+      .poll(async () =>
+        (await fakeKunaCalls(kuna)).some(({ argv }) => argv[0] === "xrefs"),
       )
       .toBe(true);
     expect(await client.execute("xrefs", { address: "0x5000" })).toMatchObject({
@@ -436,8 +431,17 @@ it("stops an abandoned graph and allows retry on the same session", async () => 
         ),
       )
       .toBe(true);
+    const graph = (await fakeKunaCalls(kuna)).find(
+      ({ argv }) => argv[0] === "decompile-graph",
+    );
+    if (graph === undefined) throw new Error("decompile-graph was not called");
     controller.abort();
-    expect(await first).toMatchObject({ ok: false });
+    expect(await first).toMatchObject({
+      ok: false,
+      error: { _tag: "AnalysisCancelledError" },
+    });
+    // Cancellation stopped the hung graph child, not only its waiter.
+    await expect.poll(() => processHasStopped(graph.pid)).toBe(true);
     await setFakeKunaBehavior(kuna, { functions: FUNCTIONS });
     expect(
       (await run(client, "procedure_callees", { procedure: "main" })).result,

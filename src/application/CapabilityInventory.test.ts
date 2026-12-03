@@ -2,6 +2,7 @@ import { sqliteDatabaseCapability } from "./sqlite/SqliteDatabaseCapability.js";
 import { persistentDebuggerHostSupported } from "../process/PersistentDebuggerHost.js";
 import { pcapCaptureHostSupported } from "../domain/pcap/pcapAnalysis.js";
 import { describe, expect, it } from "vitest";
+import { z } from "zod";
 
 import {
   buildCapabilityInventory,
@@ -76,17 +77,19 @@ it("adds the retaining close owner's prerequisite without guessing from a pendin
   expect(unknownOwner?.reason).toBe("target_required");
 });
 
+type FixtureCapability = {
+  readonly operation: string;
+  readonly available: boolean;
+  readonly reason: string | null;
+  readonly availability_code?: "unsupported_host";
+};
+
 const status = (
   options: {
     readonly open?: boolean;
     readonly kind?: "executable" | "database" | "archive" | "artifact";
     readonly format?: string;
-    readonly capabilities?: readonly {
-      readonly operation: string;
-      readonly available: boolean;
-      readonly reason: string | null;
-      readonly availability_code?: "unsupported_host";
-    }[];
+    readonly capabilities?: readonly FixtureCapability[];
   } = {},
 ) => ({
   open: options.open ?? false,
@@ -112,6 +115,9 @@ const status = (
           },
         ],
 });
+
+const openExecutableStatus = (capabilities: readonly FixtureCapability[]) =>
+  status({ open: true, kind: "executable", capabilities });
 
 const entry = (
   name: string,
@@ -153,7 +159,6 @@ it("reports the active resource session's dispatch policy without limiting indep
   };
   const entries = buildCapabilityInventory(resourceStatus, enabledPolicy);
   for (const name of [
-    "inspect_artifact",
     "extract_artifact",
     "trace_dylib_resolution",
     "get_navigation_context",
@@ -170,6 +175,8 @@ it("reports the active resource session's dispatch policy without limiting indep
     "inspect_keyed_archive",
     "inspect_pe_imports",
     "inspect_desktop_application",
+    // A selected path needs no open target.
+    "inspect_artifact",
     "close_binary",
   ])
     expect(entries.find((item) => item.name === name)).toMatchObject({
@@ -210,17 +217,13 @@ it("derives closed-session address and explicit-path APK availability from their
   expect(
     entry(
       "inspect_address_context",
-      status({
-        open: true,
-        kind: "executable",
-        capabilities: [
-          {
-            operation: "inspect_address_context",
-            available: true,
-            reason: null,
-          },
-        ],
-      }),
+      openExecutableStatus([
+        {
+          operation: "inspect_address_context",
+          available: true,
+          reason: null,
+        },
+      ]),
     ),
   ).toMatchObject({ available: true, reason: "available" });
   expect(entry("inspect_apk_signature", status({ open: true }))).toMatchObject({
@@ -355,52 +358,40 @@ describe("capability failure reasons", () => {
     {
       label: "distinguishes an unsupported host",
       name: "current_address",
-      sessionStatus: status({
-        open: true,
-        kind: "executable",
-        capabilities: [
-          {
-            operation: "current_address",
-            available: false,
-            availability_code: "unsupported_host",
-            reason: "Operation requires macOS",
-          },
-        ],
-      }),
+      sessionStatus: openExecutableStatus([
+        {
+          operation: "current_address",
+          available: false,
+          availability_code: "unsupported_host",
+          reason: "Operation requires macOS",
+        },
+      ]),
       reason: "unsupported_host",
       remediation: "macOS",
     },
     {
       label: "retains a provider failure",
       name: "current_address",
-      sessionStatus: status({
-        open: true,
-        kind: "executable",
-        capabilities: [
-          {
-            operation: "current_address",
-            available: false,
-            reason: "Provider session is unhealthy",
-          },
-        ],
-      }),
+      sessionStatus: openExecutableStatus([
+        {
+          operation: "current_address",
+          available: false,
+          reason: "Provider session is unhealthy",
+        },
+      ]),
       reason: "provider_unavailable",
       remediation: "unhealthy",
     },
     {
       label: "reports an available provider operation",
       name: "current_address",
-      sessionStatus: status({
-        open: true,
-        kind: "executable",
-        capabilities: [
-          {
-            operation: "current_address",
-            available: true,
-            reason: null,
-          },
-        ],
-      }),
+      sessionStatus: openExecutableStatus([
+        {
+          operation: "current_address",
+          available: true,
+          reason: null,
+        },
+      ]),
       reason: "available",
       remediation: null,
     },
@@ -600,7 +591,7 @@ describe("partial navigation availability", () => {
     expect(
       TOOL_CONTRACTS.find((tool) => tool.name === "get_navigation_context"),
     ).toMatchObject({
-      requiresActiveTarget: true,
+      availability: "active-target",
     });
   });
   it("allows explicit documents when the provider has no current-document getter", () => {
@@ -614,10 +605,7 @@ describe("partial navigation availability", () => {
       reason: null,
     }));
     expect(
-      entry(
-        "get_navigation_context",
-        status({ open: true, kind: "executable", capabilities }),
-      ),
+      entry("get_navigation_context", openExecutableStatus(capabilities)),
     ).toMatchObject({
       available: true,
       reason: "available",
@@ -630,11 +618,7 @@ describe("partial navigation availability", () => {
     expect(
       entry(
         "get_navigation_context",
-        status({
-          open: true,
-          kind: "executable",
-          capabilities: capabilities.slice(1),
-        }),
+        openExecutableStatus(capabilities.slice(1)),
       ),
     ).toMatchObject({
       available: true,
@@ -648,11 +632,7 @@ describe("partial navigation availability", () => {
     expect(
       entry(
         "get_navigation_context",
-        status({
-          open: true,
-          kind: "executable",
-          capabilities: capabilities.slice(1, 2),
-        }),
+        openExecutableStatus(capabilities.slice(1, 2)),
       ),
     ).toMatchObject({
       available: false,
@@ -665,23 +645,19 @@ describe("partial navigation availability", () => {
     expect(
       entry(
         "get_navigation_context",
-        status({
-          open: true,
-          kind: "executable",
-          capabilities: [
-            {
-              operation: "current_address",
-              available: false,
-              availability_code: "unsupported_host",
-              reason: "Navigation requires macOS.",
-            },
-            {
-              operation: "resolve_containing_procedure",
-              available: true,
-              reason: null,
-            },
-          ],
-        }),
+        openExecutableStatus([
+          {
+            operation: "current_address",
+            available: false,
+            availability_code: "unsupported_host",
+            reason: "Navigation requires macOS.",
+          },
+          {
+            operation: "resolve_containing_procedure",
+            available: true,
+            reason: null,
+          },
+        ]),
       ),
     ).toMatchObject({
       available: false,
@@ -762,17 +738,13 @@ describe("binary_overview capability requirements", () => {
     expect(
       entry(
         "binary_overview",
-        status({
-          open: true,
-          kind: "executable",
-          capabilities: [
-            {
-              operation: "read_binary_inventory_summary",
-              available: true,
-              reason: null,
-            },
-          ],
-        }),
+        openExecutableStatus([
+          {
+            operation: "read_binary_inventory_summary",
+            available: true,
+            reason: null,
+          },
+        ]),
       ),
     ).toMatchObject({ available: true, reason: "available" });
   });
@@ -783,10 +755,7 @@ describe("binary_overview capability requirements", () => {
       "list_strings",
     ].map((operation) => ({ operation, available: true, reason: null }));
     expect(
-      entry(
-        "binary_overview",
-        status({ open: true, kind: "executable", capabilities }),
-      ),
+      entry("binary_overview", openExecutableStatus(capabilities)),
     ).toMatchObject({
       available: true,
       reason: "available",
@@ -801,10 +770,7 @@ describe("binary_overview capability requirements", () => {
       "list_strings",
     ].map((operation) => ({ operation, available: true, reason: null }));
     expect(
-      entry(
-        "binary_overview",
-        status({ open: true, kind: "executable", capabilities }),
-      ),
+      entry("binary_overview", openExecutableStatus(capabilities)),
     ).toMatchObject({
       available: true,
       reason: "available",
@@ -819,10 +785,7 @@ describe("binary_overview capability requirements", () => {
       "list_strings",
     ].map((operation) => ({ operation, available: true, reason: null }));
     expect(
-      entry(
-        "binary_overview",
-        status({ open: true, kind: "executable", capabilities }),
-      ),
+      entry("binary_overview", openExecutableStatus(capabilities)),
     ).toMatchObject({
       available: false,
       reason: "provider_missing",
@@ -844,10 +807,7 @@ describe("binary_overview capability requirements", () => {
       { operation: "list_strings", available: true, reason: null },
     ];
     expect(
-      entry(
-        "binary_overview",
-        status({ open: true, kind: "executable", capabilities }),
-      ),
+      entry("binary_overview", openExecutableStatus(capabilities)),
     ).toMatchObject({ available: true, reason: "available" });
   });
 
@@ -863,10 +823,7 @@ describe("binary_overview capability requirements", () => {
       { operation: "list_strings", available: true, reason: null },
     ];
     expect(
-      entry(
-        "binary_overview",
-        status({ open: true, kind: "executable", capabilities }),
-      ),
+      entry("binary_overview", openExecutableStatus(capabilities)),
     ).toMatchObject({
       available: false,
       reason: "provider_unavailable",
@@ -887,15 +844,9 @@ describe("trace_feature requirements", () => {
     expect(
       entry(
         "trace_feature",
-        status({
-          open: true,
-          kind: "executable",
-          capabilities: capabilities([
-            "search_strings",
-            "search_procedures",
-            "xrefs",
-          ]),
-        }),
+        openExecutableStatus(
+          capabilities(["search_strings", "search_procedures", "xrefs"]),
+        ),
       ),
     ).toMatchObject({ available: true, reason: "available" });
   });
@@ -904,16 +855,14 @@ describe("trace_feature requirements", () => {
     expect(
       entry(
         "trace_feature",
-        status({
-          open: true,
-          kind: "executable",
-          capabilities: capabilities([
+        openExecutableStatus(
+          capabilities([
             "search_strings",
             "search_procedures",
             "xrefs",
             "resolve_containing_procedure",
           ]),
-        }),
+        ),
       ),
     ).toMatchObject({ available: true, reason: "available" });
   });
@@ -929,14 +878,7 @@ describe("trace_feature requirements", () => {
       ].filter((operation) => operation !== missing);
 
       expect(
-        entry(
-          "trace_feature",
-          status({
-            open: true,
-            kind: "executable",
-            capabilities: capabilities(operations),
-          }),
-        ),
+        entry("trace_feature", openExecutableStatus(capabilities(operations))),
       ).toMatchObject({ available: false, reason: "provider_missing" });
     },
   );
@@ -945,16 +887,14 @@ describe("trace_feature requirements", () => {
     expect(
       entry(
         "trace_feature",
-        status({
-          open: true,
-          kind: "executable",
-          capabilities: capabilities([
+        openExecutableStatus(
+          capabilities([
             "list_strings",
             "list_procedures",
             "xrefs",
             "resolve_containing_procedure",
           ]),
-        }),
+        ),
       ),
     ).toMatchObject({ available: false, reason: "provider_missing" });
   });
@@ -1215,4 +1155,117 @@ describe("summary tool availability", () => {
         .toSorted(byName),
     );
   });
+});
+
+describe("declared contract availability", () => {
+  const declared = TOOL_CONTRACTS.flatMap((contract) =>
+    "availability" in contract && contract.availability !== undefined
+      ? [{ name: contract.name, availability: contract.availability }]
+      : [],
+  );
+  const failed = { providerId: "fixture", reason: "load failed" };
+  const inventory = (policy: Parameters<typeof buildCapabilityInventory>[1]) =>
+    new Map(
+      buildCapabilityInventory({ open: false, capabilities: [] }, policy).map(
+        (tool) => [tool.name, tool],
+      ),
+    );
+
+  it("keeps standalone workflows available without providers, a target or configuration", () => {
+    const tools = inventory({
+      processCaptureEnabled: false,
+      optionalProviderLoadFailures: {
+        browserObservation: failed,
+        browserScenarioCapture: failed,
+        electronObservation: failed,
+        electronActiveObservation: failed,
+        javascriptRuntimeObservation: failed,
+        fridaInstrumentation: failed,
+      },
+    });
+    const standalone = declared.filter(
+      ({ availability }) => availability === "standalone",
+    );
+    expect(standalone.length).toBeGreaterThan(0);
+    for (const { name } of standalone)
+      expect(tools.get(name), name).toMatchObject({
+        available: true,
+        reason: "available",
+      });
+  });
+
+  it("declares an open target only for tools that take no caller-selected file, and reports it as required", () => {
+    const activeTarget = TOOL_CONTRACTS.filter(
+      (contract) =>
+        "availability" in contract && contract.availability === "active-target",
+    );
+    expect(activeTarget.length).toBeGreaterThan(0);
+    const tools = inventory({ processCaptureEnabled: false });
+    // A union input declares `path` inside its alternatives, not at the root.
+    const requiredFields = (
+      schema: Readonly<Record<string, unknown>>,
+    ): readonly unknown[] => [
+      ...(Array.isArray(schema["required"]) ? schema["required"] : []),
+      ...["anyOf", "oneOf", "allOf"].flatMap((key) => {
+        const alternatives = schema[key];
+        return Array.isArray(alternatives)
+          ? alternatives.flatMap((alternative: Record<string, unknown>) =>
+              requiredFields(alternative),
+            )
+          : [];
+      }),
+    ];
+    const requiredOf = (name: string): readonly unknown[] => {
+      const contract = TOOL_CONTRACTS.find((entry) => entry.name === name);
+      if (contract === undefined) throw new Error(`missing contract ${name}`);
+      return requiredFields(
+        z.toJSONSchema(contract.inputSchema, { io: "input" }),
+      );
+    };
+    // Controls: these file-taking tools require `path` only in alternatives.
+    expect(requiredOf("inspect_python_pyc")).toContain("path");
+    expect(requiredOf("inspect_erlang_beam")).toContain("path");
+    for (const contract of activeTarget) {
+      expect(requiredOf(contract.name), contract.name).not.toContain("path");
+      expect(tools.get(contract.name), contract.name).toMatchObject({
+        available: false,
+        reason: "target_required",
+      });
+    }
+  });
+
+  it("refuses each host-restricted declaration on an unsupported host before its configuration", () => {
+    const hosted = declared.flatMap(({ name, availability }) =>
+      typeof availability === "string" ? [] : [{ name, ...availability }],
+    );
+    expect(hosted.length).toBeGreaterThan(0);
+    const tools = inventory({
+      processCaptureEnabled: true,
+      hostUnsupported: Object.fromEntries(
+        hosted.map(({ host }) => [host, true]),
+      ),
+    });
+    for (const { name } of hosted)
+      expect(tools.get(name), name).toMatchObject({
+        available: false,
+        reason: "unsupported_host",
+        remediation: expect.any(String),
+      });
+  });
+});
+
+it("isolates mutable client requirements between tools and inventory calls", () => {
+  const status = { open: false, capabilities: [] };
+  const entries = buildCapabilityInventory(status, {
+    processCaptureEnabled: false,
+  });
+  const [first, second] = entries;
+  if (first === undefined || second === undefined)
+    throw new Error("Expected multiple capabilities");
+  first.client_requirements.required.push("elicitation_form");
+  expect(second.client_requirements.required).toEqual([]);
+  expect(
+    buildCapabilityInventory(status, { processCaptureEnabled: false })[0]
+      ?.client_requirements.required,
+  ).toEqual([]);
 });

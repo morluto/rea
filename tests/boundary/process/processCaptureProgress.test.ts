@@ -15,6 +15,7 @@ import { silentLogger } from "../../../src/logger.js";
 import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { callOk } from "../../support/mcp/toolResult.js";
 import { itWithCaptureCapability } from "./processCaptureCapability.js";
 
 const PROGRESS_INTERVAL_MS = 100;
@@ -585,7 +586,7 @@ itWithCaptureCapability(
 
     const cancelling = await connectProgressClient(true);
     // Prepare the SDK's full output-schema cache before timing capture control.
-    await cancelling.client.callTool({ name: "binary_session", arguments: {} });
+    await callOk(cancelling.client, "binary_session");
     const controller = new AbortController();
     const stall = setTimeout(() => controller.abort(), 5_000);
     onTestFinished(() => clearTimeout(stall));
@@ -608,12 +609,10 @@ itWithCaptureCapability(
     );
     try {
       await expect
-        .poll(
-          () =>
-            cancelling.notifications.some((note) =>
-              note.params.message?.startsWith("running:"),
-            ),
-          { timeout: 4_000 },
+        .poll(() =>
+          cancelling.notifications.some((note) =>
+            note.params.message?.startsWith("running:"),
+          ),
         )
         .toBe(true);
       controller.abort();
@@ -634,7 +633,7 @@ itWithCaptureCapability(
       cancelling.notifications
         .map((note) => note.params.message)
         .find((message) => message?.startsWith("cleanup:"));
-    await expect.poll(cleanupMessage, { timeout: 15_000 }).toBeDefined();
+    await expect.poll(cleanupMessage).toBeDefined();
     expect(cleanupMessage()).toContain("disposition=cancelled");
     expect(cleanupMessage()).toContain("owned_process_group=cleaned");
     expect(JSON.stringify(cancelling.notifications)).not.toMatch(

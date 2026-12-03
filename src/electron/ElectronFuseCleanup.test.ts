@@ -7,6 +7,7 @@ import { dirname, join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { withVerifierCleanup } from "../../scripts/lib/verifier-cleanup.mjs";
 import { awaitAcknowledgement } from "../../tests/fixtures/lifecycleAcknowledgement.js";
+import { phaseGate } from "../../tests/support/lifecycleHarness.js";
 
 import { thinFuseImage } from "../../tests/fixtures/electron/fuseImage.js";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
@@ -16,7 +17,7 @@ import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import { ElectronFuseProvider } from "./ElectronFuseProvider.js";
 import { PlaywrightElectronActiveProvider } from "../browser/PlaywrightElectronActiveProvider.js";
 import { electronActiveObservationInputSchema } from "../domain/javascript/electronActiveObservation.js";
-import { ArtifactResourceScope } from "../artifacts/ArtifactResourceScope.js";
+import { ArtifactResourceScope } from "../resources/ArtifactResourceScope.js";
 import { assertNodeCliInspectArgumentsSupported } from "../browser/PlaywrightElectronActiveFuses.js";
 
 afterEach(() => {
@@ -60,7 +61,9 @@ it("retains the exact rejected fuse descriptor until its owner can close it", as
     expect(result.error.cleanupIncomplete).toBe(true);
     denyClose = false;
     await provider.close();
-    expect(() => fstatSync(descriptors[0]!)).toThrow();
+    expect(() => fstatSync(descriptors[0]!)).toThrow(
+      expect.objectContaining({ code: "EBADF" }),
+    );
     expect(result.error.cleanupIncomplete).toBe(false);
   } finally {
     denyClose = false;
@@ -337,14 +340,7 @@ it("awaits an admitted preflight's final close before projecting cancellation", 
   const physical = Object.assign(new Error("preflight read failed"), {
     code: "EIO",
   });
-  let releaseClose!: () => void;
-  const closeGate = new Promise<void>((resolve) => {
-    releaseClose = resolve;
-  });
-  let markClose!: () => void;
-  const closeEntered = new Promise<void>((resolve) => {
-    markClose = resolve;
-  });
+  const preflightClose = phaseGate();
   let denied = true;
   const fixture = await faultyFuse({
     read: async () => {
@@ -352,8 +348,7 @@ it("awaits an admitted preflight's final close before projecting cancellation", 
       throw physical;
     },
     close: async () => {
-      markClose();
-      await closeGate;
+      await preflightClose.hold();
       if (denied) throw new Error("preflight close denied");
     },
   });
@@ -377,10 +372,10 @@ it("awaits an admitted preflight's final close before projecting cancellation", 
       return result;
     });
   await withVerifierCleanup(async () => {
-    await awaitAcknowledgement(closeEntered, running, "preflight close");
+    await preflightClose.reached(running, "preflight close");
     await new Promise<void>((resolve) => setImmediate(resolve));
     expect(settled).toBe(false);
-    releaseClose();
+    preflightClose.release();
     const result = await running;
     if (result.ok) throw new Error("Expected preflight failure");
     expect(result.error.cleanupIncomplete).toBe(true);
@@ -399,7 +394,7 @@ it("awaits an admitted preflight's final close before projecting cancellation", 
     expect(retry.error.cleanupIncomplete).toBe(false);
   }, [
     () => {
-      releaseClose();
+      preflightClose.release();
       denied = false;
     },
     async () => {
@@ -583,7 +578,9 @@ it("releases successful descriptor peers while retaining the failed owner's exac
       cleanupIncomplete: true,
       cleanupResources: [paths[1]],
     });
-    expect(() => fstatSync(first.descriptor)).toThrow();
+    expect(() => fstatSync(first.descriptor)).toThrow(
+      expect.objectContaining({ code: "EBADF" }),
+    );
     expect(fstatSync(second.descriptor)).toBeDefined();
     expect(results[0]).toMatchObject({
       error: { cleanupIncomplete: false, cleanupResources: [] },
@@ -600,7 +597,9 @@ it("releases successful descriptor peers while retaining the failed owner's exac
     expect(results[1]).toMatchObject({
       error: { cleanupIncomplete: false, cleanupResources: [] },
     });
-    expect(() => fstatSync(second.descriptor)).toThrow();
+    expect(() => fstatSync(second.descriptor)).toThrow(
+      expect.objectContaining({ code: "EBADF" }),
+    );
   } finally {
     for (const control of controls.values()) {
       control.allowed = true;

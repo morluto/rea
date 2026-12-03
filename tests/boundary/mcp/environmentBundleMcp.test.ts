@@ -1,5 +1,6 @@
+import { listFixtureFiles } from "../../support/workspace/listFixtureFiles.js";
 import { access, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
-import { join, sep } from "node:path";
+import { join } from "node:path";
 
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { expect, it, onTestFinished } from "vitest";
@@ -11,17 +12,18 @@ import {
 import { evidenceFileBytes } from "../../../src/application/environment/environmentEvidenceBytes.js";
 import { environmentExportFile } from "../../../src/application/environment/environmentExport.js";
 import { toolContract } from "../../../src/contracts/toolContracts.js";
-import type { Evidence } from "../../../src/domain/evidence.js";
 import { createServer } from "../../../src/server/createServer.js";
 import { advertisedMcpToolSchemas } from "../../fixtures/advertisedMcpTool.js";
 import {
   analysisViewCaptureEvidence,
   environmentManifestCaptureFixture,
+  loopbackCapture,
   timedCaptureEvidence,
 } from "../../fixtures/analysisView.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 
 const TOOL = "export_environment_bundle";
 
@@ -32,10 +34,13 @@ const connect = async () => {
   const server = createServer(
     { kind: "session", session },
     {
-      environment: { ...process.env, REA_MCP_INPUT_SCHEMA_PROFILE: "full" },
+      environment: { ...process.env },
     },
   );
-  const client = new Client({ name: "environment-bundle-mcp", version: "1" });
+  const client = new Client(
+    { name: "environment-bundle-mcp", version: "1" },
+    { jsonSchemaValidator: createMcpSchemaValidation() },
+  );
   onTestFinished(async () => {
     await client.close();
     await server.close();
@@ -47,27 +52,6 @@ const connect = async () => {
   await client.connect(clientTransport);
   return { client, session };
 };
-
-const listFiles = async (root: string): Promise<string[]> =>
-  (await readdir(root, { recursive: true, withFileTypes: true }))
-    .filter((entry) => entry.isFile())
-    .map((entry) =>
-      join(entry.parentPath, entry.name)
-        .slice(root.length + 1)
-        .split(sep)
-        .join("/"),
-    )
-    .sort();
-
-const loopbackCapture = (): Evidence =>
-  analysisViewCaptureEvidence(
-    JSON.parse(
-      JSON.stringify(environmentManifestCaptureFixture()).replaceAll(
-        /https?:\/\/grafana\.example/gu,
-        "http://127.0.0.1:3000",
-      ),
-    ) as ReturnType<typeof environmentManifestCaptureFixture>,
-  );
 
 it("reports an unmodelled literal delete without claiming recorded reads are absent", async () => {
   const { client, session } = await connect();
@@ -151,8 +135,8 @@ it("writes the bundle environment-build writes from retained capture Evidence", 
     dryRun: false,
   });
   if (!reference.ok) throw reference.error;
-  const files = await listFiles(input.output_directory);
-  expect(files).toEqual(await listFiles(join(root, "reference")));
+  const files = await listFixtureFiles(input.output_directory);
+  expect(files).toEqual(await listFixtureFiles(join(root, "reference")));
   for (const path of files)
     expect(
       Buffer.compare(

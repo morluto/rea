@@ -15,7 +15,7 @@ import type {
   AnalysisError,
 } from "../domain/analysisErrorBase.js";
 import type { SetupClient } from "./SupportedClients.js";
-import type { DesktopBuildSetupHost } from "./SetupDesktopBuild.js";
+import type { DesktopBuildSetupHost } from "../ports/DesktopBuildHost.js";
 import type {
   SetupFailureCode,
   SetupHopperInstallResult,
@@ -39,7 +39,13 @@ export interface SetupInitialState {
 export type ClientConfigurationResult =
   | {
       readonly status: "failed";
-      readonly reason: "registration_ownership";
+      readonly reason: "registration_ownership" | "invalid_configuration";
+      readonly detail: string;
+    }
+  | {
+      readonly status: "failed";
+      /** A read-only layer above the write target overrides REA's entry. */
+      readonly reason: "read_only_override";
       readonly detail: string;
     }
   | {
@@ -95,10 +101,14 @@ export type ClientConfigurationResult =
 
 /** Read-only state used to block unsafe setup plans before any mutation. */
 export type ClientConfigurationInspection =
-  | { readonly status: "already_current" }
+  | {
+      readonly status: "already_current";
+      readonly targetClient?: SetupClient;
+    }
   | {
       readonly status: "create" | "update";
       readonly backupPath?: string;
+      readonly targetClient?: SetupClient;
     }
   | {
       readonly status: "invalid";
@@ -288,6 +298,8 @@ export interface SetupConfirmationContext {
   readonly clientStates: readonly SetupClientState[];
   readonly selectedClientIds: readonly string[];
   readonly clientSelectionAllowed: boolean;
+  /** Known manual completion required after the approved local changes. */
+  readonly remediation?: string;
 }
 
 /** Adapter-owned selection and confirmation for the setup workflow. */

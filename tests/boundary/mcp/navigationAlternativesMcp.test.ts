@@ -84,6 +84,7 @@ describe("address navigation refusals", () => {
             category: "unsupported_provider",
             message: `The selected provider does not declare ${name}.`,
             retryable: false,
+            retry_class: "never",
             remediation: {
               action: remediationFor(name, GHIDRA_ALTERNATIVES),
             },
@@ -132,7 +133,6 @@ describe("address navigation refusals", () => {
         await harness.close();
       }
     },
-    30_000,
   );
 });
 
@@ -204,7 +204,7 @@ describe("address navigation refusal alternatives", () => {
     } finally {
       await harness.close();
     }
-  }, 30_000);
+  });
 
   it("keep generic advice when the provider offers no declared alternative", async () => {
     const [target] = await createBinarySessionTargets();
@@ -227,6 +227,7 @@ describe("address navigation refusal alternatives", () => {
         category: "unsupported_provider",
         message: `The selected provider does not declare ${name}.`,
         retryable: false,
+        retry_class: "never",
         remediation: { action: expect.stringContaining("binary_session") },
         details: {
           provider_id: "fixture",

@@ -23,6 +23,22 @@ import type { FilesystemCoverage } from "./processCaptureCoverage.js";
 
 expectTypeOf<UnverifiedProcessCapture>().not.toExtend<ProcessCapture>();
 
+it("rejects unrecognized fields when admitting a recorded process capture", () => {
+  const parsed = processCaptureSchema.safeParse({
+    ...emptyCapture(),
+    extra_observations: [],
+  });
+  if (parsed.success)
+    throw new Error("Expected unknown observations to be rejected");
+  expect(parsed.error.issues).toEqual([
+    expect.objectContaining({
+      code: "unrecognized_keys",
+      keys: ["extra_observations"],
+      path: [],
+    }),
+  ]);
+});
+
 it.each(["reports", "\ufffd"])(
   "requires stored target bytes instead of deriving them from symlink text %j",
   (text) => {
@@ -435,6 +451,41 @@ it("rejects altered v4 commitments and accepts canonical key reordering", () => 
   ).toThrow("executable_identity");
 });
 
+it("withholds the root process identity exactly when PID normalization is selected", () => {
+  const capture = emptyCapture();
+  const observed = {
+    state: "observed",
+    pid: 4242,
+    start_time: "linux-starttime:1",
+  } as const;
+  const withPids = (pids: boolean, root_process: object) =>
+    parseProcessCapture({
+      ...capture,
+      normalization: { ...capture.normalization, pids },
+      manifest: {
+        ...capture.manifest,
+        root_process,
+        normalization_sha256: digestProcessCommitment({
+          ...capture.normalization,
+          pids,
+        }),
+      },
+    });
+
+  expect(
+    () => withPids(true, observed),
+    "a normalized capture never commits the raw root PID",
+  ).toThrow("root_process");
+  expect(
+    () => withPids(false, { state: "withheld-by-caller" }),
+    "an identity is withheld only by the caller's normalization",
+  ).toThrow("root_process");
+  expect(
+    withPids(false, observed).manifest.root_process,
+    "an unnormalized capture keeps the observed root",
+  ).toEqual(observed);
+});
+
 it("requires producer coverage accounting in every parsed capture", () => {
   const capture = emptyCapture();
   const { truncation_details: _details, ...missingCoverage } = capture;
@@ -514,9 +565,9 @@ it("does not infer normalized retention budget from missing scenario defaults", 
   ).toContain("manifest.scenario.limits.output_bytes");
 });
 
-it("rejects settlement and cleanup combinations that cannot occur", () => {
+it("accepts post-quiescence cleanup and rejects unverified settlement combinations", () => {
   const capture = emptyCapture();
-  expect(() =>
+  expect(
     parseProcessCapture({
       ...capture,
       settlement: {
@@ -525,7 +576,9 @@ it("rejects settlement and cleanup combinations that cannot occur", () => {
         cleanup_outcome: "cleaned",
       },
     }),
-  ).toThrow("cleanup_outcome");
+  ).toMatchObject({
+    settlement: { state: "quiesced", cleanup_outcome: "cleaned" },
+  });
   expect(() =>
     parseProcessCapture({
       ...capture,
@@ -858,7 +911,16 @@ it("validates finalization evidence in partial captures and rejects malformed re
         }),
       ),
     "only SIGTERM can start finalization",
-  ).toThrow();
+  ).toThrow(
+    expect.objectContaining({
+      issues: [
+        expect.objectContaining({
+          path: ["exit", "finalization", "signals", 0, "signal"],
+          code: "invalid_value",
+        }),
+      ],
+    }),
+  );
   expect(
     () =>
       parseProcessCapture(
@@ -870,7 +932,16 @@ it("validates finalization evidence in partial captures and rejects malformed re
         }),
       ),
     "elapsed time cannot be negative",
-  ).toThrow();
+  ).toThrow(
+    expect.objectContaining({
+      issues: expect.arrayContaining([
+        expect.objectContaining({
+          path: ["exit", "finalization", "elapsed_ms"],
+          code: "too_small",
+        }),
+      ]),
+    }),
+  );
 });
 
 it("binds the comparison contract to the committed finalization interval", () => {
@@ -1236,7 +1307,16 @@ it("rejects old executable identity representations without migration", () => {
   } = capture.manifest;
   expect(() =>
     parseProcessCapture({ ...capture, manifest: oldManifest }),
-  ).toThrow();
+  ).toThrow(
+    expect.objectContaining({
+      issues: expect.arrayContaining([
+        expect.objectContaining({
+          path: ["manifest", "selected_executable_sha256"],
+          code: "invalid_type",
+        }),
+      ]),
+    }),
+  );
   expect(() =>
     parseProcessCapture({
       ...capture,

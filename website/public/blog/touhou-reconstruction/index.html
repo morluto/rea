@@ -8,7 +8,28 @@
       name="description"
       content="N0zoM1z0 reflects on manual reverse engineering, Touhou reconstruction with AI agents, and how knowledge compounds across TH08, TH095 and PC-98 TH04."
     />
+    <!-- website:theme:start -->
+    <meta name="theme-color" content="#ffffff" />
+    <script>
+      (() => {
+        let theme;
+        try {
+          theme = localStorage.getItem("rea-theme");
+        } catch {}
+        if (theme !== "light" && theme !== "dark")
+          theme = matchMedia("(prefers-color-scheme: dark)").matches
+            ? "dark"
+            : "light";
+        document.documentElement.dataset.theme = theme;
+        document.querySelector('meta[name="theme-color"]').content =
+          theme === "dark" ? "#1e1e2e" : "#ffffff";
+      })();
+    </script>
+    <script defer src="../../assets/theme.js"></script>
+    <!-- website:theme:end -->
+    <link rel="stylesheet" href="../../assets/styles.css" />
     <!-- website:sharing:start -->
+    <meta name="robots" content="max-image-preview:large" />
     <!-- prettier-ignore -->
     <link rel="canonical" href="https://rea.tools/blog/touhou-reconstruction/" />
     <!-- website:languages:start -->
@@ -63,9 +84,8 @@
     <!-- prettier-ignore -->
     <link rel="alternate" hreflang="x-default" href="https://rea.tools/blog/touhou-reconstruction/" />
     <!-- website:languages:end -->
-    <!-- prettier-ignore -->
-    <meta property="og:type" content="website" />
-    <!-- prettier-ignore -->
+    <meta property="og:type" content="article" />
+    <link rel="apple-touch-icon" href="../../assets/rea-icon.png" />
     <meta property="og:site_name" content="REA" />
     <!-- prettier-ignore -->
     <meta property="og:title" content="Reverse Engineering’s Industrial Revolution — REA" />
@@ -74,7 +94,7 @@
     <!-- prettier-ignore -->
     <meta property="og:url" content="https://rea.tools/blog/touhou-reconstruction/" />
     <!-- prettier-ignore -->
-    <meta property="og:image" content="https://rea.tools/assets/social-card.png" />
+    <meta property="og:image" content="https://rea.tools/assets/share/th04-bullet-ring.png" />
     <!-- prettier-ignore -->
     <meta property="og:image:type" content="image/png" />
     <!-- prettier-ignore -->
@@ -84,29 +104,23 @@
     <!-- prettier-ignore -->
     <meta
       property="og:image:alt"
-      content="REA: Find out how software works. Reverse engineering with your coding agent."
+      content="Reverse Engineering’s Industrial Revolution — REA"
     />
-    <!-- prettier-ignore -->
+    <link rel="icon" sizes="192x192" href="../../assets/rea-icon.png" />
     <meta name="twitter:card" content="summary_large_image" />
     <!-- prettier-ignore -->
     <meta name="twitter:title" content="Reverse Engineering’s Industrial Revolution — REA" />
     <!-- prettier-ignore -->
     <meta name="twitter:description" content="N0zoM1z0 reflects on manual reverse engineering, Touhou reconstruction with AI agents, and how knowledge compounds across TH08, TH095 and PC-98 TH04." />
     <!-- prettier-ignore -->
-    <meta name="twitter:image" content="https://rea.tools/assets/social-card.png" />
+    <meta name="twitter:image" content="https://rea.tools/assets/share/th04-bullet-ring.png" />
     <!-- prettier-ignore -->
     <meta
       name="twitter:image:alt"
-      content="REA: Find out how software works. Reverse engineering with your coding agent."
+      content="Reverse Engineering’s Industrial Revolution — REA"
     />
     <!-- website:sharing:end -->
-    <!-- website:theme:start -->
-    <meta name="theme-color" content="#ffffff" />
-    <!-- Apply the saved theme before styles load, to avoid a flash on navigation. -->
-    <script src="../../assets/theme.js"></script>
-    <!-- website:theme:end -->
-    <link rel="icon" href="../../assets/favicon.svg" type="image/svg+xml" />
-    <link rel="stylesheet" href="../../assets/styles.css" />
+    <link rel="icon" href="../../assets/favicon.svg?v=2" type="image/svg+xml" />
     <script src="../../assets/main.js" defer></script>
   </head>
   <body id="top" class="blog-article">
@@ -177,7 +191,7 @@
           </a>
           <a
             class="nav-x"
-            href="https://x.com/reatools"
+            href="https://x.com/intent/follow?screen_name=reatools"
             aria-label="Follow REA on X"
             title="Follow REA on X"
           >
@@ -947,7 +961,7 @@
             </p>
           </section>
           <section class="article-section" id="sources">
-            <details class="native-details">
+            <details class="evidence-details">
               <summary>Project milestones and sources</summary>
               <p>
                 The dates describe recorded project checkpoints, checked against
@@ -1075,16 +1089,36 @@
     <!-- website:footer:start -->
     <!-- prettier-ignore -->
     <footer class="site-footer">
-      <div class="container footer-inner">
-        <p>REA · Reverse Engineer Anything</p>
-        <div class="footer-links">
-          <a href="../../faq/">FAQ</a
-          ><a href="../../contributors/">Contributors</a
-          ><a href="https://github.com/morluto/rea">Source</a
-          ><a href="https://github.com/morluto/rea/blob/main/LICENSE">MIT license</a
-          ><a href="https://discord.gg/GkcryMnJDM">Join the community</a
-          ><a href="https://x.com/reatools">Follow us on X</a>
+      <div class="container">
+        <div class="footer-grid">
+          <div class="footer-about">
+            <a class="footer-brand" href="../../"
+              ><span class="brand-name">REA</span
+              ><span class="footer-caption" data-i18n-skip>Reverse Engineer Anything</span></a
+            >
+            <p>Understand how any app works, with your coding agent. Free and open source for macOS, Windows and Linux.</p>
+          </div>
+          <nav class="footer-column" aria-labelledby="footer-product">
+            <h2 id="footer-product">Product</h2>
+            <ul>
+              <li><a href="../../get-started/">Get started</a></li>
+              <li><a href="../../guides/">Guides</a></li>
+              <li><a href="../../showcase/">Showcases</a></li>
+              <li><a href="../../faq/">FAQ</a></li>
+              <li><a href="https://github.com/morluto/rea/tree/main/docs">Docs</a></li>
+            </ul>
+          </nav>
+          <nav class="footer-column" aria-labelledby="footer-community">
+            <h2 id="footer-community">Community</h2>
+            <ul>
+              <li><a href="https://github.com/morluto/rea">GitHub</a></li>
+              <li><a href="https://discord.gg/GkcryMnJDM">Discord</a></li>
+              <li><a href="https://x.com/intent/follow?screen_name=reatools">X</a></li>
+              <li><a href="../../contributors/">Contributors</a></li>
+            </ul>
+          </nav>
         </div>
+        <p class="footer-legal"><a href="https://github.com/morluto/rea/blob/main/LICENSE">MIT license</a></p>
       </div>
     </footer>
     <p class="sr-only" id="copy-status" role="status" aria-live="polite"></p>

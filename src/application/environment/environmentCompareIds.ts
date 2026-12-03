@@ -4,12 +4,10 @@ import type { BodyAddress } from "../../domain/analysisView/environmentStateWrit
 import { isUuid } from "../../domain/analysisView/environmentStateWriteValues.js";
 import type { JsonValue } from "../../domain/jsonValue.js";
 import type { ProbeToolCall } from "./environmentCompareMatch.js";
+import { isRecord } from "../../kernel/isRecord.js";
 
 /** Field names that hold an identifier: `id`, `uuid`, `guid`, or names ending in `id` or `_id`. */
 export const ID_FIELD = /^(id|uuid|guid)$|(_id|Id|ID|_uuid|Uuid)$/u;
-
-const isObject = (value: JsonValue | undefined): value is JsonObject =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 const isScalarId = (value: JsonValue | undefined): value is string | number =>
   (typeof value === "string" && value !== "") ||
@@ -179,7 +177,7 @@ const pairing = (
     ),
     by,
   });
-  if (!live.every(isObject) || !env.every(isObject))
+  if (!live.every(isRecord) || !env.every(isRecord))
     return byPosition("position");
   const liveItems = live as readonly JsonObject[];
   const envItems = env as readonly JsonObject[];
@@ -218,7 +216,7 @@ const keyedByIds = (
     ([key, value]) =>
       /^\d+$/u.test(key) ||
       isUuid(key) ||
-      (isObject(value) &&
+      (isRecord(value) &&
         Object.entries(value).some(
           ([field, held]) =>
             IDENTITY_FIELD.test(field) &&
@@ -237,7 +235,7 @@ export const keyedByLearnedIds = (
   if (!entries.some(([key]) => map.hasLive(key))) return false;
   return entries.some(([key]) => Object.hasOwn(env, key))
     ? keyedByIds(entries)
-    : entries.every(([, value]) => isObject(value)) || keyedByIds(entries);
+    : entries.every(([, value]) => isRecord(value)) || keyedByIds(entries);
 };
 
 /**
@@ -258,8 +256,8 @@ const learnKeyedEntries = (
     liveEntries.length === 0 ||
     envEntries.length === 0 ||
     shared === liveEntries.length ||
-    !liveEntries.every(([, value]) => isObject(value)) ||
-    !envEntries.every(([, value]) => isObject(value))
+    !liveEntries.every(([, value]) => isRecord(value)) ||
+    !envEntries.every(([, value]) => isRecord(value))
   )
     return false;
   const paired = pairing(
@@ -299,22 +297,6 @@ interface LearnContext {
   readonly identity: boolean;
 }
 
-/** Two values under one key as a pair of ids, when they are: an identifier field, or outside one only a string the state holds as an id, since a counter that equals an id is not one. */
-const idPair = (
-  key: string,
-  value: JsonValue,
-  other: JsonValue | undefined,
-  heldIds: ReadonlySet<string>,
-): readonly [string | number, string | number] | undefined =>
-  isScalarId(value) &&
-  isScalarId(other) &&
-  (ID_FIELD.test(key) ||
-    (typeof value === "string" &&
-      typeof other === "string" &&
-      heldIds.has(other)))
-    ? [value, other]
-    : undefined;
-
 const childPointer = (at: string, key: string | number): string =>
   `${at}/${escapeJsonPointerToken(String(key))}`;
 
@@ -340,7 +322,7 @@ const learnAt = (
       });
     return;
   }
-  if (!isObject(live) || !isObject(env)) {
+  if (!isRecord(live) || !isRecord(env)) {
     if (
       context.identity &&
       place.at === context.entityAt &&
@@ -355,23 +337,29 @@ const learnAt = (
   for (const [key, value] of Object.entries(live)) {
     if (!Object.hasOwn(env, key)) continue;
     const other = env[key];
-    const pair = idPair(key, value, other, context.heldIds);
-    if (pair !== undefined) {
-      const stateReferenceField =
-        !ID_FIELD.test(key) &&
-        typeof value === "string" &&
-        typeof other === "string" &&
-        context.heldIds.has(other);
-      context.map.learn(
-        ...pair,
-        own && IDENTITY_FIELD.test(key) ? context.scope : undefined,
-        stateReferenceField ? key : undefined,
-      );
-    } else
-      learnAt(value, other, context, {
-        at: childPointer(place.at, key),
-        own: false,
-      });
+    // Outside identifier fields, only strings held as ids can teach a
+    // mapping. A numeric counter that equals an id must stay literal.
+    if (isScalarId(value) && isScalarId(other)) {
+      const identifierField = ID_FIELD.test(key);
+      if (
+        identifierField ||
+        (typeof value === "string" &&
+          typeof other === "string" &&
+          context.heldIds.has(other))
+      ) {
+        context.map.learn(
+          value,
+          other,
+          own && IDENTITY_FIELD.test(key) ? context.scope : undefined,
+          identifierField ? undefined : key,
+        );
+        continue;
+      }
+    }
+    learnAt(value, other, context, {
+      at: childPointer(place.at, key),
+      own: false,
+    });
   }
 };
 
@@ -407,10 +395,13 @@ export const learnIds = (
   );
 
 /** A live identifier as the environment's value, in its own type; unchanged when unmapped. */
-const inEnvTerms = (
-  value: string | number,
-  env: string | number | undefined,
+const translateScalarId = (
+  value: JsonValue,
+  map: IdMap,
+  scope?: string,
 ): JsonValue => {
+  if (!isScalarId(value)) return value;
+  const env = map.env(value, scope);
   if (env === undefined) return value;
   return typeof value === "string"
     ? String(env)
@@ -423,14 +414,14 @@ const inEnvTerms = (
 export const translateValue = (value: JsonValue, map: IdMap): JsonValue => {
   if (Array.isArray(value))
     return value.map((item) => translateValue(item, map));
-  if (isObject(value))
+  if (isRecord(value))
     return Object.fromEntries(
       Object.entries(value).map(([key, item]) => [
         key,
         translateValue(item, map),
       ]),
     );
-  return isScalarId(value) ? inEnvTerms(value, map.env(value)) : value;
+  return translateScalarId(value, map);
 };
 
 /** A bulk write's body argument, how it names its entities, and the collection whose own mapping translates those ids. */
@@ -449,13 +440,13 @@ const translateBulkBody = (
 ): JsonValue => {
   const { address, idField, scope } = bulk;
   const id = (value: JsonValue): JsonValue =>
-    isScalarId(value) ? inEnvTerms(value, map.env(value, scope)) : value;
+    translateScalarId(value, map, scope);
   const entries = (value: JsonValue): JsonValue =>
     Array.isArray(value)
       ? value.map((entry) =>
           address.by === "ids"
             ? id(entry)
-            : isObject(entry) && Object.hasOwn(entry, idField)
+            : isRecord(entry) && Object.hasOwn(entry, idField)
               ? {
                   ...(translateValue(entry, map) as JsonObject),
                   [idField]: id(entry[idField]!),
@@ -464,7 +455,7 @@ const translateBulkBody = (
         )
       : translateValue(value, map);
   if (address.member === null) return entries(body);
-  return isObject(body)
+  return isRecord(body)
     ? Object.fromEntries(
         Object.entries(body).map(([key, value]) => [
           key,

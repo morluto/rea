@@ -1,17 +1,36 @@
-import { lstat, mkdir, readlink, symlink, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  lstat,
+  mkdir,
+  readlink,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { join, sep as separator } from "node:path";
 
-import { expect, it as test } from "vitest";
+import { expect, it as test, vi } from "vitest";
 
 import { inspectKunaProviderOwned as inspectKunaProvider } from "./kunaResourceScope.js";
 import { createTestTempDirectory } from "../../../fixtures/temporaryDirectory.js";
+import { processHasStopped } from "../../../support/process/observePosixProcess.js";
 import { fakeKunaCalls, writeFakeKuna } from "./fakeKuna.js";
 import { createSystemDoctorHost } from "../../../../src/doctorRuntime.js";
 import { runDoctorOwned } from "../../../../src/application/Doctor.js";
-import { AnalysisCancelledError } from "../../../../src/domain/analysisErrorCore.js";
-import { STARTUP_OWNER_CLOSED } from "../../../../src/process/SharedStartupAttempt.js";
+import { explicitSetupRegistrationEnvironment } from "../../../../src/application/SetupRegistrationEnvironment.js";
+import { absoluteCallerPath } from "../../../../src/filesystem/callerPath.js";
+import { KunaProvider } from "../../../../src/kuna/KunaProvider.js";
+import { runWithAnalysisOperationSnapshot } from "../../../../src/domain/analysisOperationSnapshot.js";
+import * as StableFileHash from "../../../../src/filesystem/StableFileHash.js";
+import {
+  AnalysisCancelledError,
+  OwnerCancellation,
+} from "../../../../src/domain/analysisErrorCore.js";
 
 const it = test.skipIf(process.platform === "win32");
+
+// The production `kuna --version` deadline (KunaInstallation). A stop that
+// regressed would still end the gated probe there, so cancellation must win.
+const VERSION_PROBE_DEADLINE_MS = 10_000;
 
 it("reports an unconfigured Kuna as a missing optional engine", async () => {
   expect(await inspectKunaProvider({})).toMatchObject({
@@ -34,35 +53,45 @@ it("reports an unconfigured Kuna as a missing optional engine", async () => {
 it("publishes the caller's explicit settings once the installation validates", async () => {
   const root = await createTestTempDirectory("rea-kuna-doctor-");
   const kuna = await writeFakeKuna(root, {
-    version: { stdout: "kuna 1.990\n" },
+    version: { stdout: "kuna 1.1000\n" },
   });
   const cache = join(root, "cache");
+  const specs = join(root, "specs");
+  await mkdir(specs);
 
   const inspection = await inspectKunaProvider({
     REA_KUNA_COMMAND: kuna,
     REA_KUNA_CACHE_DIR: cache,
     REA_KUNA_JOBS: "4",
+    KUNA_SPECS: specs,
     UNRELATED: "not published",
   });
 
   expect(inspection).toMatchObject({
     configured: true,
     available: true,
-    providerVersion: "1.990",
+    providerVersion: "1.1000",
     registrationEnvironment: {
       REA_KUNA_COMMAND: kuna,
       REA_KUNA_CACHE_DIR: cache,
       REA_KUNA_JOBS: "4",
+      KUNA_SPECS: specs,
     },
     checks: [
       {
         name: "installation",
         ok: true,
+        remediation: null,
+        details: { command: kuna },
+      },
+      {
+        name: "version",
+        ok: true,
         detail: expect.stringMatching(
-          /reports Kuna 1\.990 \(sha256 [a-f0-9]{64}\)\.$/u,
+          /reports Kuna 1\.1000 \(sha256 [a-f0-9]{64}\)\.$/u,
         ),
         remediation: null,
-        details: { version: "1.990", verified_version: "1.990" },
+        details: { version: "1.1000", verified_version: "1.1000" },
       },
       {
         name: "cache",
@@ -71,7 +100,45 @@ it("publishes the caller's explicit settings once the installation validates", a
       },
     ],
   });
-  expect(Object.keys(inspection.registrationEnvironment)).toHaveLength(3);
+  expect(Object.keys(inspection.registrationEnvironment)).toHaveLength(4);
+});
+
+it("publishes selected specification roots into the client registration", async () => {
+  const root = await createTestTempDirectory("rea-kuna-doctor-specs-");
+  const kuna = await writeFakeKuna(root, {
+    version: { stdout: "kuna 1.1000\n" },
+  });
+  const specs = join(root, "specs");
+  const sleigh = join(root, "sleigh");
+  await mkdir(specs);
+  await mkdir(sleigh);
+  const inspection = await inspectKunaProvider({
+    REA_KUNA_COMMAND: kuna,
+    KUNA_SPECS: specs,
+    SLEIGHHOME: sleigh,
+  });
+  expect(inspection.registrationEnvironment).toMatchObject({
+    REA_KUNA_COMMAND: kuna,
+    KUNA_SPECS: specs,
+    SLEIGHHOME: sleigh,
+  });
+  expect(
+    explicitSetupRegistrationEnvironment({
+      KUNA_SPECS: specs,
+      SLEIGHHOME: sleigh,
+      UNRELATED: "not published",
+    }),
+  ).toEqual({
+    KUNA_SPECS: specs,
+    SLEIGHHOME: sleigh,
+  });
+  expect(
+    explicitSetupRegistrationEnvironment({
+      KUNA_SPECS: "relative/specs",
+    }),
+  ).toEqual({
+    KUNA_SPECS: absoluteCallerPath("relative/specs"),
+  });
 });
 
 it("flags an unverified release without failing the installation", async () => {
@@ -82,13 +149,14 @@ it("flags an unverified release without failing the installation", async () => {
 
   const inspection = await inspectKunaProvider({ REA_KUNA_COMMAND: kuna });
 
-  expect(inspection.checks[0]).toMatchObject({
+  expect(inspection.checks[1]).toMatchObject({
+    name: "version",
     ok: true,
     detail: expect.stringContaining(
       "You may continue with the selected unverified release.",
     ),
     remediation: expect.stringContaining("setting REA_KUNA_COMMAND"),
-    details: { verified_version: "1.990" },
+    details: { verified_version: "1.1000" },
   });
 });
 
@@ -109,9 +177,10 @@ it("reports a cache root REA cannot use without creating anything", async () => 
     REA_KUNA_CACHE_DIR: existing,
   });
 
-  expect(blocked.available).toBe(false);
+  // The cache is a health check; admission (settings and command) decides readiness.
+  expect(blocked.available).toBe(true);
   expect(blocked.checks[0]).toMatchObject({ name: "installation", ok: true });
-  expect(blocked.checks[1]).toMatchObject({
+  expect(blocked.checks.find(({ name }) => name === "cache")).toMatchObject({
     name: "cache",
     ok: false,
     code: "open_options_invalid",
@@ -120,7 +189,7 @@ it("reports a cache root REA cannot use without creating anything", async () => 
     REA_KUNA_COMMAND: kuna,
     REA_KUNA_CACHE_DIR: occupied,
   });
-  expect(ready.checks[1]).toMatchObject({
+  expect(ready.checks.find(({ name }) => name === "cache")).toMatchObject({
     name: "cache",
     ok: true,
     detail: expect.stringContaining(`cached in ${existing}`),
@@ -144,12 +213,14 @@ it("reports a cache root REA cannot create under its nearest existing parent", a
     REA_KUNA_CACHE_DIR: join(occupied, "cache"),
   });
 
-  expect(underReadOnly.checks[1]).toMatchObject({
+  expect(
+    underReadOnly.checks.find(({ name }) => name === "cache"),
+  ).toMatchObject({
     name: "cache",
     ok: false,
     detail: expect.stringContaining(`${readOnly} is not writable`),
   });
-  expect(underFile.checks[1]).toMatchObject({
+  expect(underFile.checks.find(({ name }) => name === "cache")).toMatchObject({
     name: "cache",
     ok: false,
     // stat reports ENOTDIR for a path beneath a regular file.
@@ -190,8 +261,8 @@ it("reports a dangling cache link as unusable and accepts a resolving link", asy
   });
 
   for (const blocked of [direct, trailing, beneath]) {
-    expect(blocked.available).toBe(false);
-    expect(blocked.checks[1]).toMatchObject({
+    expect(blocked.available).toBe(true);
+    expect(blocked.checks.find(({ name }) => name === "cache")).toMatchObject({
       name: "cache",
       ok: false,
       code: "open_options_invalid",
@@ -200,23 +271,27 @@ it("reports a dangling cache link as unusable and accepts a resolving link", asy
       ),
     });
   }
-  expect(trailing.checks[1]).toMatchObject({
+  expect(trailing.checks.find(({ name }) => name === "cache")).toMatchObject({
     detail: expect.stringContaining(`${dangling}${separator}`),
     details: { cache_root: `${dangling}${separator}` },
   });
   for (const usable of [ready, readyTrailing]) {
     expect(usable.available).toBe(true);
-    expect(usable.checks[1]).toMatchObject({
+    expect(usable.checks.find(({ name }) => name === "cache")).toMatchObject({
       name: "cache",
       ok: true,
       detail: expect.stringContaining("cached in"),
     });
   }
-  expect(ready.checks[1]?.detail).toContain(resolving);
+  expect(ready.checks.find(({ name }) => name === "cache")?.detail).toContain(
+    resolving,
+  );
   // Diagnosis neither creates the cache nor repairs the link.
   expect(await readlink(dangling)).toBe(missing);
   await expect(lstat(missing)).rejects.toMatchObject({ code: "ENOENT" });
-  await expect(lstat(join(dangling, "nested"))).rejects.toThrow();
+  await expect(lstat(join(dangling, "nested"))).rejects.toMatchObject({
+    code: "ENOENT",
+  });
 });
 
 it("keeps a trailing backslash as part of a POSIX cache path", async () => {
@@ -232,8 +307,8 @@ it("keeps a trailing backslash as part of a POSIX cache path", async () => {
     REA_KUNA_CACHE_DIR: named,
   });
 
-  expect(inspection.available).toBe(false);
-  expect(inspection.checks[1]).toMatchObject({
+  expect(inspection.available).toBe(true);
+  expect(inspection.checks.find(({ name }) => name === "cache")).toMatchObject({
     name: "cache",
     ok: false,
     code: "open_options_invalid",
@@ -284,30 +359,25 @@ it.each(["caller", "host"] as const)(
     try {
       // The preceding Ghidra probe may prepare Darwin process ownership before
       // Kuna starts; keep startup separate from the bounded post-abort join.
-      await expect
-        .poll(async () => (await fakeKunaCalls(kuna)).length, {
-          timeout: 10_000,
-        })
-        .toBe(1);
+      await expect.poll(async () => (await fakeKunaCalls(kuna)).length).toBe(1);
       const probe = (await fakeKunaCalls(kuna))[0];
       if (probe === undefined) throw new Error("Missing Kuna version probe");
       expect(probe.argv).toEqual(["--version"]);
       if (source === "caller") controller.abort(reason);
       else closing = host.close!();
-      // The unreleased probe normally waits for its ten-second deadline.
-      await expect.poll(() => settled, { timeout: 2_000 }).toBe(true);
+      await expect.poll(() => settled).toBe(true);
+      // The unreleased probe would otherwise end at its own deadline.
+      expect(Date.now() - probe.at).toBeLessThan(VERSION_PROBE_DEADLINE_MS);
       const failure = await inspection;
       expect(failure).toBeInstanceOf(AnalysisCancelledError);
       if (!(failure instanceof AnalysisCancelledError))
         throw new Error("Expected Kuna inspection cancellation");
       expect(failure.operation).toBe("doctor");
       expect(failure.cause).toBe(
-        source === "caller" ? reason : STARTUP_OWNER_CLOSED,
+        source === "caller" ? reason : OwnerCancellation.startupOwnerClosed,
       );
       // Cancellation only settles once execFile has reaped its direct child.
-      expect(() => process.kill(probe.pid, 0)).toThrowError(
-        expect.objectContaining({ code: "ESRCH" }),
-      );
+      expect(await processHasStopped(probe.pid)).toBe(true);
       await closing;
       expect(await fakeKunaCalls(kuna)).toHaveLength(1);
     } finally {
@@ -416,3 +486,95 @@ it.each([
     await expect(lstat(command)).rejects.toMatchObject({ code: "ENOENT" });
   },
 );
+
+it.each([
+  { name: "a failing version probe", setup: "probe" },
+  { name: "a non-executable command", setup: "mode" },
+  { name: "a missing command", setup: "missing" },
+] as const)("agrees with runtime availability for $name", async ({ setup }) => {
+  const root = await createTestTempDirectory("rea-kuna-doctor-admission-");
+  const kuna =
+    setup === "missing"
+      ? join(root, "missing-kuna")
+      : await writeFakeKuna(
+          root,
+          setup === "probe" ? { version: { exit: 3 } } : {},
+        );
+  if (setup === "mode") await chmod(kuna, 0o644);
+  const environment = { REA_KUNA_COMMAND: kuna };
+
+  const doctor = await inspectKunaProvider(environment);
+  const runtime = new KunaProvider(environment).inspectAvailability();
+
+  expect(doctor.available).toBe(runtime.status === "available");
+  expect(doctor.available).toBe(setup === "probe");
+  if (runtime.status === "unavailable")
+    expect(doctor.checks[0]).toMatchObject({
+      name: "installation",
+      ok: false,
+      code: runtime.code,
+      detail: runtime.reason,
+      remediation: runtime.remediation,
+    });
+  // The version probe is a health check reported beside admission.
+  if (setup === "probe")
+    expect(doctor.checks[1]).toMatchObject({
+      name: "version",
+      ok: false,
+      code: "version_unresolved",
+    });
+});
+
+it("reports a spec read that exceeds the function timeout as a failed check", async () => {
+  const root = await createTestTempDirectory("rea-kuna-doctor-spec-timeout-");
+  const kuna = await writeFakeKuna(root, {
+    version: { stdout: "kuna 1.1000\n" },
+  });
+  const specs = join(root, "specs");
+  await mkdir(specs);
+  await writeFile(join(specs, "x.sla"), "spec");
+  // The paused hash ends on the scan deadline, or on the test-owned release.
+  let releaseHash: () => void = () => undefined;
+  const hashReleased = new Promise<void>((resolve) => {
+    releaseHash = resolve;
+  });
+  const original = StableFileHash.hashStableFile;
+  const hash = vi
+    .spyOn(StableFileHash, "hashStableFile")
+    .mockImplementation(async (path, options) => {
+      if (String(path).endsWith(".sla"))
+        await new Promise<void>((resolve) => {
+          void hashReleased.then(resolve);
+          if (options.signal?.aborted === true) resolve();
+          options.signal?.addEventListener("abort", () => resolve(), {
+            once: true,
+          });
+        });
+      return original(path, options);
+    });
+  try {
+    const inspection = await runWithAnalysisOperationSnapshot(
+      { revision: 1, overrides: { "kuna.function_timeout_ms": 50 } },
+      () =>
+        inspectKunaProvider({
+          REA_KUNA_COMMAND: kuna,
+          REA_KUNA_CACHE_DIR: join(root, "cache"),
+          KUNA_SPECS: specs,
+        }),
+    );
+    expect(inspection.available).toBe(true);
+    expect(inspection.checks).toContainEqual(
+      expect.objectContaining({
+        name: "version",
+        ok: false,
+        code: "provider_timeout",
+        classification: "runtime_failure",
+        remediation: expect.stringContaining("kuna.function_timeout_ms"),
+        details: { timeout_ms: 50 },
+      }),
+    );
+  } finally {
+    releaseHash();
+    hash.mockRestore();
+  }
+});

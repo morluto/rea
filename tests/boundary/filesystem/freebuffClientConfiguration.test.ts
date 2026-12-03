@@ -1,20 +1,11 @@
+import { HOST_PLATFORM } from "../../../src/platform/HostPlatform.js";
 import { currentClientRegistrationCommand } from "../../../src/application/ClientRegistrationIdentity.js";
-import { constants as fsConstants } from "node:fs";
-import {
-  copyFile,
-  lstat,
-  mkdir,
-  readFile,
-  rm,
-  symlink,
-  writeFile,
-} from "node:fs/promises";
+import { mkdir, readFile, symlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { readClientRegistrationStatuses } from "../../../src/application/ClientRegistrationStatus.js";
-import { ClientConfigurationPublication } from "../../../src/application/ClientConfigurationPublication.js";
 
 import { configureClientConfiguration } from "../../../src/application/SetupClientConfiguration.js";
 import { detectClients } from "../../../src/application/SetupHost.js";
@@ -27,10 +18,13 @@ import {
 import {
   runUninstall,
   systemUninstallHost,
-  type UninstallFileSystem,
 } from "../../../src/application/Uninstall.js";
+import type { UninstallFileSystem } from "../../../src/application/UninstallShared.js";
+import { uninstallFileSystem } from "../../support/uninstallFileSystem.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { clearClientLocationEnvironment } from "../../fixtures/clientEnvironment.js";
+
+import { jsonClientRegistrationContract } from "../../support/jsonClientRegistrationContract.js";
 
 /**
  * The registration command setup writes on the host running the tests. Windows
@@ -106,6 +100,7 @@ describe("FreeBuff configuration paths", () => {
       await symlink(join(home, "removed-profile"), profile, "dir");
       const statuses = (options = {}) =>
         readClientRegistrationStatuses(home, undefined, {
+          platform: HOST_PLATFORM.platform,
           environment: {},
           ...options,
         });
@@ -149,7 +144,9 @@ describe("FreeBuff configuration paths", () => {
   });
 
   it("resolves the personal skills directory FreeBuff discovers", () => {
-    expect(skillDestinations("/home/a", ["freebuff"])).toEqual([
+    expect(
+      skillDestinations("/home/a", ["freebuff"], {}, process.platform),
+    ).toEqual([
       {
         client: "shared",
         path: join("/home/a", ".agents", "skills", "reverse-engineer-anything"),
@@ -158,7 +155,18 @@ describe("FreeBuff configuration paths", () => {
   });
 });
 
-describe("FreeBuff JSON registration", () => {
+jsonClientRegistrationContract({
+  clientName: "freebuff",
+  displayName: "FreeBuff",
+  resolveLocation: (home) => ({
+    markerPath: join(home, ".config", "freebuff-desktop"),
+    configPath: join(home, ".agents", "mcp.json"),
+  }),
+  initialSettings: { agents: { discoverSkills: true } },
+  settingsWithoutServers: { agents: { discoverSkills: true } },
+});
+
+describe("FreeBuff shared-row activation", () => {
   const freebuffClient = async () => {
     const home = await createTestTempDirectory("rea-freebuff-");
     const client = freebuffPath(home, process.platform);
@@ -167,42 +175,6 @@ describe("FreeBuff JSON registration", () => {
     await mkdir(client.markerPath!, { recursive: true });
     return { home, client };
   };
-
-  it("upserts rea into mcpServers while preserving unrelated settings", async () => {
-    const { home, client } = await freebuffClient();
-    await writeFile(
-      client.configPath,
-      `{
-  "mcpServers": {
-    "other": { "command": "other-server" }
-  },
-  "agents": { "discoverSkills": true }
-}`,
-    );
-
-    expect(
-      (await configureClientConfiguration(client, {}, command)).status,
-    ).toBe("configured");
-    const parsed = JSON.parse(await readFile(client.configPath, "utf8"));
-    expect(parsed.mcpServers.other).toEqual({ command: "other-server" });
-    expect(parsed.agents).toEqual({ discoverSkills: true });
-    expect(parsed.mcpServers.rea).toEqual({
-      command: command[0],
-      args: command.slice(1),
-    });
-
-    expect(await configureClientConfiguration(client, {}, command)).toEqual({
-      status: "unchanged",
-    });
-    expect(
-      (
-        await readClientRegistrationStatuses(home, undefined, {
-          platform: process.platform,
-          environment: {},
-        })
-      ).find(({ client }) => client === "freebuff"),
-    ).toMatchObject({ state: "aligned", command });
-  });
 
   it("preserves a shared-row enable:false while repairing FreeBuff", async () => {
     // The shared file doubles as ZCode's fallback: its `enable: false` binds
@@ -236,7 +208,7 @@ describe("FreeBuff JSON registration", () => {
   it("reports a preserved shared disable as a manual conflict, not a setup repair", async () => {
     // The shared row's `enable: false` survives repair, so a stale doctor
     // result must not point at an endlessly ineffective setup run: the
-    // remediation names the manual conflict instead.
+    // status names the manual conflict instead.
     const { home, client } = await freebuffClient();
     await writeFile(
       client.configPath,
@@ -256,65 +228,30 @@ describe("FreeBuff JSON registration", () => {
         environment: {},
       })
     ).find(({ client }) => client === "freebuff");
-    expect(status).toMatchObject({ state: "stale" });
-    expect(status?.remediation).toEqual(
-      expect.stringContaining("enable: false"),
-    );
-    expect(status?.remediation).toEqual(
-      expect.stringContaining("will not change"),
-    );
-  });
-
-  it("creates the mcpServers table in an existing file without servers", async () => {
-    const { client } = await freebuffClient();
-    await writeFile(
-      client.configPath,
-      JSON.stringify({ agents: { discoverSkills: true } }, null, 2),
-    );
-    expect(
-      (await configureClientConfiguration(client, {}, command)).status,
-    ).toBe("configured");
-    const parsed = JSON.parse(await readFile(client.configPath, "utf8"));
-    expect(parsed.agents).toEqual({ discoverSkills: true });
-    expect(parsed.mcpServers.rea).toEqual({
-      command: command[0],
-      args: command.slice(1),
+    expect(status).toMatchObject({
+      state: "stale",
+      manual_conflict: "shared_disabled_activation",
     });
-  });
-
-  it("registers into an empty settings file", async () => {
-    const { client } = await freebuffClient();
-    await writeFile(client.configPath, "");
-    expect(
-      (await configureClientConfiguration(client, {}, command)).status,
-    ).toBe("configured");
-    const parsed = JSON.parse(await readFile(client.configPath, "utf8"));
-    expect(parsed.mcpServers.rea).toEqual({
-      command: command[0],
-      args: command.slice(1),
-    });
-  });
-
-  it("removes only the rea entry on uninstall", async () => {
-    const { home, client } = await freebuffClient();
-    await writeFile(
-      client.configPath,
-      JSON.stringify(
-        { mcpServers: { other: { command: "other-server" } } },
-        null,
-        2,
-      ),
-    );
-    await configureClientConfiguration(client, {}, command);
-
-    expect((await systemUninstallHost(home).removeClient(client)).status).toBe(
-      "removed",
-    );
-    const parsed = JSON.parse(await readFile(client.configPath, "utf8"));
-    expect(parsed.mcpServers.other).toEqual({ command: "other-server" });
-    expect(parsed.mcpServers.rea).toBeUndefined();
   });
 });
+
+const unreadableClientFileSystem = (
+  configPath: string,
+  profilePath: string,
+): UninstallFileSystem => {
+  const denied = () => Object.assign(new Error("denied"), { code: "EACCES" });
+  return {
+    ...uninstallFileSystem,
+    readText: (path) =>
+      path === configPath
+        ? Promise.reject(denied())
+        : uninstallFileSystem.readText(path),
+    stat: (path) =>
+      path === profilePath
+        ? Promise.reject(denied())
+        : uninstallFileSystem.stat(path),
+  };
+};
 
 describe("uninstall applicability for shared FreeBuff storage", () => {
   it("retains malformed shared settings without blocking unrelated REA removal", async () => {
@@ -362,21 +299,10 @@ describe("uninstall applicability for shared FreeBuff storage", () => {
     const shared = join(home, ".agents", "mcp.json");
     await mkdir(dirname(shared), { recursive: true });
     await writeFile(shared, "{malformed shared data");
-    const discovery = zcode.discoveryPaths![0];
-    const denied = () => Object.assign(new Error("denied"), { code: "EACCES" });
-    const fileSystem: UninstallFileSystem = {
-      readText: (path) =>
-        path === zcode.configPath
-          ? Promise.reject(denied())
-          : readFile(path, "utf8"),
-      copy: (source, destination) =>
-        copyFile(source, destination, fsConstants.COPYFILE_EXCL),
-      publishConfiguration: (path, contents, original) =>
-        ClientConfigurationPublication.write(path, contents, original),
-      stat: (path) =>
-        path === discovery ? Promise.reject(denied()) : lstat(path),
-      remove: (path) => rm(path, { recursive: true }),
-    };
+    const discovery = zcode.discoveryPaths?.[0];
+    if (discovery === undefined)
+      throw new Error("Expected ZCode discovery path");
+    const fileSystem = unreadableClientFileSystem(zcode.configPath, discovery);
 
     const result = await runUninstall(
       false,
@@ -434,20 +360,7 @@ describe("uninstall applicability for shared FreeBuff storage", () => {
     const state = join(home, ".rea", "state.json");
     await mkdir(dirname(state), { recursive: true });
     await writeFile(state, "{}\n");
-    const denied = () => Object.assign(new Error("denied"), { code: "EACCES" });
-    const fileSystem: UninstallFileSystem = {
-      readText: (path) =>
-        path === client.configPath
-          ? Promise.reject(denied())
-          : readFile(path, "utf8"),
-      copy: (source, destination) =>
-        copyFile(source, destination, fsConstants.COPYFILE_EXCL),
-      publishConfiguration: (path, contents, original) =>
-        ClientConfigurationPublication.write(path, contents, original),
-      stat: (path) =>
-        path === profile ? Promise.reject(denied()) : lstat(path),
-      remove: (path) => rm(path, { recursive: true }),
-    };
+    const fileSystem = unreadableClientFileSystem(client.configPath, profile);
 
     const result = await runUninstall(
       true,

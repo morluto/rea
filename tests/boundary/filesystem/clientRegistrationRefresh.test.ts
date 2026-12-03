@@ -1,10 +1,14 @@
+import { parse as parseToml } from "smol-toml";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import { configureClientConfiguration } from "../../../src/application/SetupClientConfiguration.js";
-import { parseClientConfiguration } from "../../../src/application/ClientConfigurationDocument.js";
+import {
+  ownedPackageCommand,
+  ownedPackageRegistration,
+} from "../../fixtures/ownedPackageRegistration.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { supportedClientRegistrationProfile } from "../../../src/application/SupportedClients.js";
+import { supportedClientRegistrationProfile } from "../../fixtures/clientRegistrationProfile.js";
 
 it.each([90, 120])(
   "preserves caller-selected Grok startup timeout %s when refreshing its launcher",
@@ -20,21 +24,22 @@ it.each([90, 120])(
       format: "grok",
     } as const;
     expect(
-      await configureClientConfiguration(client, {}, ["rea", "mcp"]),
+      await configureClientConfiguration(client, {}, ownedPackageCommand),
     ).toMatchObject({ status: "configured" });
     const refreshed = await readFile(configPath, "utf8");
-    expect(
-      parseClientConfiguration(refreshed, "grok").servers.rea,
-    ).toMatchObject({
-      command: "rea",
-      args: ["mcp"],
-      startup_timeout_sec: timeout,
-      custom_policy: "caller",
-      env: { PATH: "/caller/bin:/usr/bin", CUSTOM: "preserved" },
+    expect(parseToml(refreshed, { integersAsBigInt: true })).toEqual({
+      mcp_servers: {
+        rea: {
+          ...ownedPackageRegistration,
+          startup_timeout_sec: BigInt(timeout),
+          custom_policy: "caller",
+          env: { PATH: "/caller/bin:/usr/bin", CUSTOM: "preserved" },
+        },
+      },
     });
     expect(await readFile(`${configPath}.rea.backup`, "utf8")).toBe(source);
     expect(
-      await configureClientConfiguration(client, {}, ["rea", "mcp"]),
+      await configureClientConfiguration(client, {}, ownedPackageCommand),
     ).toEqual({ status: "unchanged" });
     expect(await readFile(configPath, "utf8")).toBe(refreshed);
     expect(await readFile(`${configPath}.rea.backup`, "utf8")).toBe(source);

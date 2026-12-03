@@ -1,4 +1,4 @@
-import { Cli } from "incur";
+import { createCommandCli } from "../support/cli/commandCli.js";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { registerFlutterCommands } from "../../src/cli/flutterCommands.js";
 import { aotFixtureImage } from "../../src/flutter/FlutterBuild.fixture.js";
@@ -39,8 +39,8 @@ const serveWithCleanupRetry = async (
   });
   const provider = new FlutterBuildProvider();
   onTestFinished(() => provider.close());
-  const cli = Cli.create("flutter-cleanup-retry-test", { sync: false });
-  registerFlutterCommands(cli, silentLogger, provider);
+  const cli = createCommandCli();
+  registerFlutterCommands(cli, silentLogger, process.env, provider);
   let stdout = "";
   await cli.serve([command, apk, "--format", "json"], {
     stdout: (text) => {

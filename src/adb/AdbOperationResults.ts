@@ -1,4 +1,5 @@
-import { createAnalysisExecution } from "../application/AnalysisProvider.js";
+import { createAnalysisExecution } from "../ports/AnalysisProvider.js";
+import type { AdbListingPage } from "../domain/adb/adbDeviceAnalysis.js";
 import type { AdbUnparsedLines } from "./AdbUnparsedLines.js";
 import type {
   AdbBinarySelection,
@@ -20,6 +21,32 @@ export type AdbProviderIdentity = {
   id: string;
   name: string;
   version: string | null;
+};
+
+/** Slice a parsed listing by optional caller-selected offset and limit. */
+export const pageListingItems = <T>(
+  items: readonly T[],
+  paging: {
+    readonly limit?: number | undefined;
+    readonly offset?: number | undefined;
+  },
+): { readonly items: T[]; readonly page: AdbListingPage } => {
+  const offset = paging.offset ?? 0;
+  const sliced = items.slice(
+    offset,
+    paging.limit === undefined ? undefined : offset + paging.limit,
+  );
+  const end = offset + sliced.length;
+  return {
+    items: sliced,
+    page: {
+      offset,
+      limit: paging.limit ?? null,
+      returned: sliced.length,
+      total: items.length,
+      next_offset: end < items.length ? end : null,
+    },
+  };
 };
 
 /**

@@ -6,6 +6,7 @@ import {
   AnalysisAccessDeniedError,
   AnalysisArtifactChangedError,
   AnalysisInputError,
+  type AnalysisInputErrorOptions,
   type AnalysisInputIssue,
   AnalysisOutputError,
   AnalysisCapabilityUnavailableError,
@@ -13,6 +14,7 @@ import {
   resourceConstraintRecovery,
   AnalysisCancelledError,
   AnalysisTimeoutError,
+  cancelledBy,
 } from "./analysisErrorCore.js";
 import { redactExplicitText } from "./explicitSensitiveValues.js";
 import type { JsonValue } from "./jsonValue.js";
@@ -91,6 +93,41 @@ export const redactSensitiveFailure = (
   return redacted === error ? error : mirrorCleanup(error, redacted, text);
 };
 
+/** An input refusal's own text and contract side, with sensitive values redacted. */
+const inputRefusalText = (
+  error: AnalysisInputError,
+  text: (value: string) => string,
+  json: (value: JsonValue) => JsonValue,
+): AnalysisInputErrorOptions => {
+  const userMessage =
+    error.userMessage === undefined ? undefined : text(error.userMessage);
+  const remediationAction =
+    error.remediationAction === undefined
+      ? undefined
+      : text(error.remediationAction);
+  if (error.ambiguousSelector !== undefined)
+    return {
+      // Candidates are target values and may hold an excluded one.
+      ambiguousSelector: {
+        field: error.ambiguousSelector.field,
+        candidates: error.ambiguousSelector.candidates.map(json),
+      },
+      ...(userMessage === undefined ? {} : { userMessage }),
+      ...(remediationAction === undefined ? {} : { remediationAction }),
+    };
+  // A conforming refusal always carries both; the constructor requires them.
+  if (
+    error.conformsToInputContract &&
+    userMessage !== undefined &&
+    remediationAction !== undefined
+  )
+    return { conformsToInputContract: true, userMessage, remediationAction };
+  return {
+    ...(userMessage === undefined ? {} : { userMessage }),
+    ...(remediationAction === undefined ? {} : { remediationAction }),
+  };
+};
+
 const redactFailure = (
   error: AnalysisError,
   text: (value: string) => string,
@@ -146,6 +183,8 @@ const redactFailure = (
   const context = {
     cause: error,
     ...(error.limit === undefined ? {} : { limit: error.limit }),
+
+    ...(error.related === undefined ? {} : { related: error.related }),
     ...(guidance === undefined
       ? {}
       : {
@@ -207,6 +246,9 @@ const redactFailure = (
         ? {}
         : { systemCode: error.systemCode }),
       ...(retainedPath === undefined ? {} : { path: retainedPath }),
+      ...(error.detectedKind === undefined
+        ? {}
+        : { detectedKind: error.detectedKind }),
       ...(error.userMessage === undefined
         ? {}
         : { userMessage: text(error.userMessage) }),
@@ -223,14 +265,15 @@ const redactFailure = (
         : { contentIssues: error.contentIssues.map(issueProjection) }),
     });
   }
-  if (error instanceof AnalysisCancelledError)
-    return new AnalysisCancelledError(error.operation, {
-      ...context,
-      cause: error.cause,
+  if (error instanceof AnalysisCancelledError) {
+    const { cause: _redacted, ...cancellationContext } = context;
+    return cancelledBy(error.operation, error, {
+      ...cancellationContext,
       ...(error.userMessage === undefined
         ? {}
         : { userMessage: text(error.userMessage) }),
     });
+  }
   if (error instanceof AnalysisTimeoutError)
     return new AnalysisTimeoutError(error.operation, error.timeoutMs, {
       ...context,
@@ -241,6 +284,8 @@ const redactFailure = (
         ? {}
         : { remediationAction: text(error.remediationAction) }),
       ...(error.limit === undefined ? {} : { limit: error.limit }),
+
+      ...(error.related === undefined ? {} : { related: error.related }),
     });
   if (error instanceof AnalysisAccessDeniedError)
     return new AnalysisAccessDeniedError(
@@ -254,20 +299,14 @@ const redactFailure = (
       error.operation,
       text(error.path),
       text(error.reason),
-      context,
+      { ...context, integrityCheck: error.integrityCheck },
     );
   if (error instanceof AnalysisInputError)
     return new AnalysisInputError(
       error.operation,
       {
         ...context,
-        ...(error.userMessage === undefined
-          ? {}
-          : { userMessage: text(error.userMessage) }),
-        ...(error.remediationAction === undefined
-          ? {}
-          : { remediationAction: text(error.remediationAction) }),
-        conformsToInputContract: error.conformsToInputContract,
+        ...inputRefusalText(error, text, visit),
       },
       error.issues.map(issueProjection),
     );
@@ -313,7 +352,7 @@ const redactFailure = (
                 ]),
               ),
             }),
-        ...(error.retryable ? { retryable: true } : {}),
+        retry: error.retry,
       },
     );
   if (error instanceof AnalysisResourceConstraintError)
@@ -326,6 +365,11 @@ const redactFailure = (
         ...context,
         ...resourceConstraintRecovery(error, text),
         ...(error.limit === undefined ? {} : { limit: error.limit }),
+
+        ...(error.related === undefined ? {} : { related: error.related }),
+        ...(error.requestSent === undefined
+          ? {}
+          : { requestSent: error.requestSent }),
       },
     );
   if (error instanceof ProviderCleanupError)

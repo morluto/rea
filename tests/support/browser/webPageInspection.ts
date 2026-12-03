@@ -1,3 +1,4 @@
+import { completeCapture } from "../../../src/domain/browserCompleteness.fixture.js";
 import { webPageInspectionSchema } from "../../../src/domain/browserObservationSchemas.js";
 import { createWebTextArtifact } from "../../../src/domain/webContentArtifact.js";
 
@@ -7,6 +8,7 @@ export interface WebPageScriptFixture {
   url: string;
   origin: string;
   cdpHash: string;
+  language?: string | null;
 }
 
 const origin = "https://app.example.test";
@@ -36,26 +38,17 @@ export const createWebPageInspection = (
       observation_ms: 1_000,
     },
     completeness: {
+      ...completeCapture(),
       status: "attach_limited",
       conditions: ["attach_limited"],
-      policy_filtered_sections: [],
       attach_limited_sections: ["network_requests"],
-      truncated_sections: [],
-      unavailable_sections: [],
-      excluded: [],
-      dropped_events: {
-        scripts: 0,
-        network_requests: 0,
-        console_events: 0,
-        websocket_connections: 0,
-        websocket_frames: 0,
-        webmcp_tools: 0,
-        timeline_events: 0,
-        total: 0,
-      },
     },
     frames: [],
-    dom: { total_nodes: 0, nodes: [] },
+    dom: {
+      total_nodes: 0,
+      node_value_length_unit: "utf16-code-units",
+      nodes: [],
+    },
     accessibility: {
       total_nodes: 0,
       text_capture: {
@@ -68,14 +61,22 @@ export const createWebPageInspection = (
     scripts: {
       total: scripts.length,
       items: scripts.map(
-        ({ source, scriptKey, url, origin: scriptOrigin, cdpHash }) => ({
+        ({
+          source,
+          scriptKey,
+          url,
+          origin: scriptOrigin,
+          cdpHash,
+          language = "JavaScript",
+        }) => ({
           script_key: scriptKey,
+          frame_id: null,
           url,
           origin: scriptOrigin,
           cdp_hash: cdpHash,
           length: Buffer.byteLength(source),
           is_module: true,
-          language: "JavaScript",
+          language,
           source_map_url: null,
           resource_reconciliation: {
             status: "unmatched",
@@ -116,6 +117,9 @@ export const createWebPageInspection = (
       session_storage_keys: [],
       indexed_db_names: [],
       cache_names: [],
+      content_fingerprints: [],
+      fingerprint_algorithm: "sha256",
+      fingerprints_complete: false,
       values_redacted: true,
     },
     limitations: [],

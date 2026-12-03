@@ -1,8 +1,7 @@
 import { failedInspectionDescriptor } from "../../../tests/fixtures/processInspectionCleanup.js";
-import { createHash } from "node:crypto";
 import { expect, it, vi } from "vitest";
 import { JavaScriptAnalysisWorker } from "./JavaScriptAnalysisWorker.js";
-import type { JavaScriptArtifactFile } from "../../domain/javascript/javascriptArtifactFiles.js";
+import { javaScriptWorkerSource } from "../../../tests/fixtures/javascriptWorkerSource.js";
 import { AnalysisCancelledError } from "../../domain/analysisErrorCore.js";
 import { primaryAnalysisError } from "../../domain/analysisErrorBase.js";
 import { ProviderCleanupError } from "../../domain/providerCleanupError.js";
@@ -13,18 +12,9 @@ import {
   ProcessOwnershipIdentityBatchFailure,
 } from "../../process/ProcessInspectionCancellation.js";
 import * as ownership from "../../process/ProcessOwnershipObservation.js";
+import { releaseOwnedCleanup } from "../../../tests/support/cleanupRelease.js";
 
-const text = "export const observed = 1;";
-const file: JavaScriptArtifactFile = {
-  path: "app.mjs",
-  sha256: createHash("sha256").update(text).digest("hex"),
-  container_sha256: "1".repeat(64),
-  bytes: Buffer.byteLength(text),
-  inventory_artifact_id: "fixture-source",
-  kind: "javascript",
-  unpacked: false,
-  text: { included: true, value: text },
-};
+const file = javaScriptWorkerSource("app.mjs", "export const observed = 1;");
 
 it.each(["prepare", "launch"] as const)(
   "uses owned cancellation facts at %s while preserving physical rejection",
@@ -101,7 +91,7 @@ it("retries the exact failed inspection owner before releasing its error", async
   const owner = {
     close: vi.fn(async () => {
       if (denied) throw cleanup;
-      cleanup.resolveCleanup();
+      releaseOwnedCleanup(cleanup);
     }),
   };
   const prepare = vi
@@ -236,16 +226,22 @@ it.each(["cancelled", "physical"] as const)(
       const result = await worker.analyze(file, { nodes: 100, unknowns: 100 });
       if (result.ok) throw new Error("Expected startup failure");
       const error = primaryAnalysisError(result.error.error);
-      if (origin === "cancelled")
-        expect(error._tag).toBe("AnalysisTimeoutError");
+      const deadline = {
+        _tag: "AnalysisTimeoutError",
+        related: { parameters: ["source_paths"] },
+        remediationAction: expect.not.stringContaining("--source-path"),
+        limit: expect.objectContaining({
+          setting: "javascript.analysis_timeout_ms",
+          effective_value: 20,
+        }),
+      };
+      if (origin === "cancelled") expect(error).toMatchObject(deadline);
       else {
         expect(error.userCategory).not.toBe("cancelled");
         expect(error.cause).toBe(physical);
-        expect(
-          error.secondaryFailures.some(
-            (failure) => failure._tag === "AnalysisTimeoutError",
-          ),
-        ).toBe(true);
+        expect(error.secondaryFailures).toContainEqual(
+          expect.objectContaining(deadline),
+        );
       }
       expect(launcher).toHaveBeenCalledOnce();
     } finally {
@@ -283,7 +279,7 @@ it("joins a late inspection cleanup handoff before worker close completes", asyn
     close: vi.fn(async () => {
       acknowledgeRetry();
       await release;
-      cleanup.resolveCleanup();
+      releaseOwnedCleanup(cleanup);
     }),
   };
   const prepare = vi

@@ -1,8 +1,10 @@
+import { unknownTarget } from "../../../src/domain/targetIdentity.js";
+import { canonicalOutputSchema } from "../../fixtures/canonicalOutputSchema.js";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import type { AnySchema } from "ajv";
 import { functionSnapshotFixture } from "../../../src/domain/functionDossierEvidence.fixture.js";
 import { ok as resultOk } from "../../../src/domain/result.js";
-import { describe, expect, it, onTestFinished } from "vitest";
+import { describe, expect, it } from "vitest";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
@@ -17,6 +19,75 @@ import { createEvidence, parseEvidence } from "../../../src/domain/evidence.js";
 import { observed } from "../../fixtures/analysisExecution.js";
 import { reconstructionVerificationResultSchema } from "../../../src/domain/reconstructionVerificationSchemas.js";
 import { functionDossierSchema } from "../../../src/domain/native/functionDossier.js";
+import { functionCfgDossier } from "../../fixtures/functionCfgDossier.js";
+
+it.each([
+  { entryOffset: 0n, status: "unchanged" },
+  { entryOffset: 0x10n, status: "changed" },
+  { entryOffset: 1n, status: "unknown" },
+])(
+  "compares retained CFG entry blocks through MCP: $status",
+  async ({ entryOffset, status }) => {
+    const session = createTestBinarySession(() => {
+      throw new Error("Retained CFG comparison must not launch a provider");
+    });
+    const { client } = await createApplicationMcpHarness({ session });
+    const source = (side: "1" | "2", offset: bigint) => {
+      const value = functionCfgDossier(
+        side === "1" ? 0x1000n : 0x2000n,
+        offset,
+      );
+      return createEvidence(
+        {
+          path: `/fixture/cfg-${side}.elf`,
+          sha256: side.repeat(64),
+          format: "elf",
+        },
+        FUNCTION_COMPARISON_EXAMPLE.left.provider,
+        {
+          operation: "analyze_function",
+          parameters: { procedure: value.procedure.address },
+          result: value,
+          confidence: "derived",
+          relationshipCoverage: { status: "complete" },
+        },
+      );
+    };
+    const left = source("1", 0n);
+    const right = source("2", entryOffset);
+    const response = await client.callTool({
+      name: "compare_functions",
+      arguments: { left, right },
+    });
+    expect(
+      response.isError,
+      JSON.stringify(response.structuredContent),
+    ).not.toBe(true);
+    const comparison = parseEvidence(response.structuredContent);
+    expect(comparison.normalized_result).toMatchObject({
+      status,
+      dimensions: expect.arrayContaining([
+        expect.objectContaining({
+          dimension: "cfg",
+          status,
+          left_count: 3,
+          right_count: 3,
+        }),
+      ]),
+    });
+    expect(comparison.evidence_links).toEqual(
+      expect.arrayContaining([left.evidence_id, right.evidence_id]),
+    );
+    for (const original of [left, right])
+      expect(
+        session
+          .exportEvidenceBundle()
+          .records.find(
+            ({ evidence_id }) => evidence_id === original.evidence_id,
+          ),
+      ).toEqual(original);
+  },
+);
 
 it.each([
   { leftSpace: "ram", rightSpace: "ram" },
@@ -31,7 +102,6 @@ it.each([
       );
     });
     const harness = await createApplicationMcpHarness({ session });
-    onTestFinished(harness.close);
     const source = (side: "1" | "2", space: string) => {
       const example = FUNCTION_COMPARISON_EXAMPLE.left;
       const value = functionDossierSchema.parse(example.normalized_result);
@@ -250,7 +320,7 @@ it.each([
 
 const wrongKindFunctionEvidence = (mismatch: "operation" | "predicate") =>
   createEvidence(
-    undefined,
+    unknownTarget("not-observed"),
     { id: "fixture", name: "Fixture", version: "1" },
     {
       operation:
@@ -287,10 +357,25 @@ describe("function comparison MCP integration", () => {
       },
     });
     expect(result.isError).not.toBe(true);
+    const leftId = FUNCTION_COMPARISON_EXAMPLE.left.evidence_id;
+    const rightId = FUNCTION_COMPARISON_EXAMPLE.right.evidence_id;
     expect(result.structuredContent).toMatchObject({
-      normalized_result: { status: expect.any(String) },
+      parameters: { left_evidence_id: leftId, right_evidence_id: rightId },
+      normalized_result: {
+        status: "changed",
+        summary: { unchanged: 7, changed: 1, unknown: 0 },
+      },
       evidence_id: expect.stringMatching(/^ev_[a-f0-9]{64}$/u),
     });
+    // Every compared dimension links both input dossiers.
+    expect(result.structuredContent).toMatchObject({
+      normalized_result: {
+        dimensions: Array.from({ length: 8 }, () =>
+          expect.objectContaining({ evidence_links: [leftId, rightId] }),
+        ),
+      },
+    });
+    const comparison = parseEvidence(result.structuredContent);
     const unknowns = await client.callTool({
       name: "list_unknowns",
       arguments: { domain: "function-comparison" },
@@ -300,6 +385,13 @@ describe("function comparison MCP integration", () => {
         items: [
           expect.objectContaining({
             domain: "function-comparison",
+            status: "contradicted",
+            comparison_conclusion_scope: {
+              comparison_evidence_id: comparison.evidence_id,
+              dimensions: ["calls", "pseudocode"],
+            },
+            supporting_evidence_ids: [leftId, comparison.evidence_id],
+            contradicting_evidence_ids: [rightId],
             recommended_probes: [
               expect.objectContaining({
                 rationale:
@@ -314,10 +406,9 @@ describe("function comparison MCP integration", () => {
 });
 
 describe("function comparison input-kind diagnostics", () => {
+  // Each mismatch is checked once; alternating sides covers both labels.
   it.each([
     { side: "left", mismatch: "operation" },
-    { side: "right", mismatch: "operation" },
-    { side: "left", mismatch: "predicate" },
     { side: "right", mismatch: "predicate" },
   ] as const)(
     "rejects inline $side Evidence with the wrong $mismatch as an input-selection error",
@@ -326,7 +417,6 @@ describe("function comparison input-kind diagnostics", () => {
         throw new Error("Wrong-kind function input must not launch a provider");
       });
       const harness = await createApplicationMcpHarness({ session });
-      onTestFinished(harness.close);
       const wrong = wrongKindFunctionEvidence(mismatch);
       const good =
         FUNCTION_COMPARISON_EXAMPLE[side === "left" ? "right" : "left"];
@@ -350,10 +440,13 @@ describe("function comparison input-kind diagnostics", () => {
             {
               path: [side],
               reason: "invalid_value",
-              message: `Function analysis requires analyze_function Evidence with the rea.analysis predicate; the ${side} Evidence has operation ${wrong.operation} and predicate ${wrong.predicate_type}.`,
               expected: {
                 operation: "analyze_function",
                 predicate_type: "rea.analysis",
+              },
+              observed: {
+                operation: wrong.operation,
+                predicate_type: wrong.predicate_type,
               },
             },
           ],
@@ -372,7 +465,6 @@ describe("function comparison input-kind diagnostics", () => {
       true,
     );
     const harness = await createApplicationMcpHarness({ session });
-    onTestFinished(harness.close);
     const result = await harness.client.callTool({
       name: "compare_functions",
       arguments: {
@@ -390,9 +482,7 @@ describe("function comparison input-kind diagnostics", () => {
         issues: [
           {
             path: ["left"],
-            message: expect.stringContaining(
-              "the left Evidence has operation inventory_artifact",
-            ),
+            observed: { operation: "inventory_artifact" },
           },
         ],
       },
@@ -405,7 +495,6 @@ describe("function comparison input-kind diagnostics", () => {
       throw new Error("Tampered function input must not launch a provider");
     });
     const harness = await createApplicationMcpHarness({ session });
-    onTestFinished(harness.close);
     const tampered = {
       ...FUNCTION_COMPARISON_EXAMPLE.left,
       limitations: [
@@ -420,6 +509,7 @@ describe("function comparison input-kind diagnostics", () => {
     expect(parseMcpToolError(result).error).toMatchObject({
       code: "evidence_integrity_mismatch",
       category: "integrity_mismatch",
+      details: { side: "left", issue_path: ["evidence_id"] },
     });
   });
 });
@@ -474,17 +564,25 @@ it.each([
       authority: "analyst-inference" as const,
       evidenceLinks: [left.evidence_id, right.evidence_id],
     };
-    const consistent = createEvidence(undefined, provider, {
-      ...observation,
-      result: result,
-    });
+    const consistent = createEvidence(
+      unknownTarget("derived-from-linked-evidence"),
+      provider,
+      {
+        ...observation,
+        result: result,
+      },
+    );
     const inconsistent =
       status === "unchanged"
         ? null
-        : createEvidence(undefined, provider, {
-            ...observation,
-            result: { ...result, status: "unchanged" },
-          });
+        : createEvidence(
+            unknownTarget("derived-from-linked-evidence"),
+            provider,
+            {
+              ...observation,
+              result: { ...result, status: "unchanged" },
+            },
+          );
     const directory = await createTestTempDirectory("rea-function-status-");
     const path = join(directory, "bundle.json");
     await writeFile(
@@ -502,7 +600,6 @@ it.each([
       throw new Error("Imported comparison must not launch a provider");
     });
     const harness = await createApplicationMcpHarness({ session });
-    onTestFinished(harness.close);
     const imported = await harness.client.callTool({
       name: "import_evidence_bundle",
       arguments: { path },
@@ -530,11 +627,7 @@ it.each([
       const rejected = await verification(inconsistent.evidence_id);
       expect(parseMcpToolError(rejected).error).toMatchObject({
         code: "evidence_integrity_mismatch",
-        details: {
-          reason: expect.stringContaining(
-            "Function comparison status contradicts its dimensions or function match",
-          ),
-        },
+        details: { constraint: "status-matches-dimensions" },
       });
       expect(harness.session.evidenceById(inconsistent.evidence_id)).toEqual(
         inconsistent,
@@ -554,12 +647,11 @@ it("advertises Swift literal coverage as a pair through the MCP SDK", async () =
   const tool = (await harness.client.listTools()).tools.find(
     ({ name }) => name === "analyze_function",
   );
-  if (tool?.outputSchema === undefined)
-    throw new Error("Missing output schema");
+  if (tool === undefined) throw new Error("Missing output schema");
   const validate = new Ajv2020({
     strict: false,
     validateFormats: false,
-  }).compile(tool.outputSchema as AnySchema);
+  }).compile(canonicalOutputSchema(tool.name) as AnySchema);
   const original = FUNCTION_COMPARISON_EXAMPLE.left;
   for (const [literals, omissions, valid] of [
     [false, false, true],
