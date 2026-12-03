@@ -388,8 +388,9 @@ it("keeps the recorded exit status when collecting worker output failed", () => 
 });
 
 it("gives unsupported-host and invalid-limiter refusals distinct remediation instead of repeating the message", async () => {
-  const { EvmoleInterfaceProvider } =
+  const { EvmoleInterfaceProvider, evmLimiterAvailability } =
     await import("./EvmoleInterfaceProvider.js");
+  const { resolve } = await import("node:path");
   const unsupportedHost = new EvmoleInterfaceProvider(
     {},
     undefined,
@@ -426,5 +427,63 @@ it("gives unsupported-host and invalid-limiter refusals distinct remediation ins
     expect(projected.code).toBe("capability_unavailable");
     expect(projected.remediation.action).not.toBe(projected.message);
     expect(projected.remediation.action).toContain("REA_EVM_PRLIMIT_COMMAND");
+  }
+
+  const missingPath = resolve("/missing-prlimit");
+  const enoent = Object.assign(new Error("no such file"), { code: "ENOENT" });
+  const missingAvailability = await evmLimiterAvailability(
+    { REA_EVM_PRLIMIT_COMMAND: missingPath },
+    {
+      platform: "linux",
+      arch: "x64",
+      fs: {
+        access: async () => {
+          throw enoent;
+        },
+        stat: async () => ({ isFile: () => true }),
+      },
+    },
+  );
+  expect(missingAvailability).toMatchObject({
+    status: "unavailable",
+    code: "executable_missing",
+  });
+  if (missingAvailability?.status === "unavailable") {
+    expect(missingAvailability.remediation).not.toBe(
+      missingAvailability.reason,
+    );
+    expect(missingAvailability.remediation).toContain(
+      "REA_EVM_PRLIMIT_COMMAND",
+    );
+    expect(missingAvailability.remediation).toContain("was not found");
+  }
+
+  const deniedPath = resolve("/denied-prlimit");
+  const eacces = Object.assign(new Error("permission denied"), {
+    code: "EACCES",
+  });
+  const deniedAvailability = await evmLimiterAvailability(
+    { REA_EVM_PRLIMIT_COMMAND: deniedPath },
+    {
+      platform: "linux",
+      arch: "x64",
+      fs: {
+        access: async () => {
+          throw eacces;
+        },
+        stat: async () => ({ isFile: () => true }),
+      },
+    },
+  );
+  expect(deniedAvailability).toMatchObject({
+    status: "unavailable",
+    code: "runtime_unavailable",
+  });
+  if (deniedAvailability?.status === "unavailable") {
+    expect(deniedAvailability.remediation).not.toBe(deniedAvailability.reason);
+    expect(deniedAvailability.remediation).toContain(
+      "Grant execute permission",
+    );
+    expect(deniedAvailability.remediation).toContain("REA_EVM_PRLIMIT_COMMAND");
   }
 });
