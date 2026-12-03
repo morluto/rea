@@ -63,7 +63,9 @@ _AUTHENTICATED_WRITE_BUFFER_BYTES = 64 * 1024
 # string escape, so a piece stays far below the frame ceiling.
 _JSON_CHUNK_CHARS = 64 * 1024
 # Fixed admission cap. It does not follow REA_BRIDGE_MAX_REQUEST_BYTES.
-# A further accept is closed. Starting a worker must not stop the listener.
+# When every slot is taken, a new accept evicts the oldest connection that
+# has not proved the token; with none left to evict it is closed. Starting a
+# worker must not stop the listener.
 MAX_CONNECTION_WORKERS = 8
 
 
@@ -657,6 +659,12 @@ class _BridgeServer(threading.Thread):
         self._command_lock = threading.Lock()
         self._connections_lock = threading.Lock()
         self._connections: set[socket.socket] = set()
+        # Connections that have not proved the token, oldest first. Only
+        # these can be evicted; a connection leaves when it authenticates.
+        self._unauthenticated: dict[socket.socket, None] = {}
+        # Evicted connections whose workers have not finished. They no
+        # longer occupy a slot.
+        self._evicted: set[socket.socket] = set()
         self._workers: list[threading.Thread] = []
         self._finished_through = 0
         self._finished_ordinals: set[int] = set()
@@ -732,7 +740,7 @@ class _BridgeServer(threading.Thread):
                 self._workers = [
                     worker for worker in self._workers if worker.is_alive()
                 ]
-                at_capacity = len(self._workers) >= MAX_CONNECTION_WORKERS
+                at_capacity = not self._admit_slot_locked()
             if at_capacity:
                 _close_socket(connection)
                 continue
@@ -746,12 +754,13 @@ class _BridgeServer(threading.Thread):
             )
             with self._connections_lock:
                 self._connections.add(connection)
+                self._unauthenticated[connection] = None
                 self._workers.append(worker)
             try:
                 worker.start()
             except RuntimeError:
                 with self._connections_lock:
-                    self._connections.discard(connection)
+                    self._release_connection_locked(connection)
                     if worker in self._workers:
                         self._workers.remove(worker)
                 self._note_connection_finished(connection_ordinal)
@@ -802,6 +811,12 @@ class _BridgeServer(threading.Thread):
                     if not isinstance(request, dict) or request.get("session_id") != self.session_id:
                         self._send(connection, {"ok": False, "error": "authentication-failed"})
                         return
+                    with self._connections_lock:
+                        # An evicted connection has already lost its slot and
+                        # had its socket shut down; it must not run a command.
+                        if connection in self._evicted:
+                            return
+                        self._unauthenticated.pop(connection, None)
                     authenticated = True
                     with self._command_lock:
                         connection.settimeout(SOCKET_TIMEOUT_SECONDS)
@@ -855,7 +870,34 @@ class _BridgeServer(threading.Thread):
         finally:
             self._note_connection_finished(connection_ordinal)
             with self._connections_lock:
-                self._connections.discard(connection)
+                self._release_connection_locked(connection)
+
+    def _admit_slot_locked(self) -> bool:
+        """Free a slot for a new connection; the caller holds the lock.
+
+        An authenticated connection is never evicted. Otherwise the oldest
+        connection still authenticating gives up its slot, so peers that
+        never prove the token cannot keep the REA client out.
+        """
+        if len(self._connections) - len(self._evicted) < MAX_CONNECTION_WORKERS:
+            return True
+        victim = next(iter(self._unauthenticated), None)
+        if victim is None:
+            return False
+        del self._unauthenticated[victim]
+        self._evicted.add(victim)
+        # Shut down rather than close: the worker still owns the socket and
+        # closes it on exit. Its blocked read returns and it releases itself.
+        try:
+            victim.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+        return True
+
+    def _release_connection_locked(self, connection: socket.socket) -> None:
+        self._connections.discard(connection)
+        self._unauthenticated.pop(connection, None)
+        self._evicted.discard(connection)
 
     def _note_connection_finished(self, ordinal: int) -> None:
         """Record one accepted connection as terminated.
