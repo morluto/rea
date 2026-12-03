@@ -869,6 +869,7 @@
 * **pi:** share registration JSON fixture writes ([#15883](https://github.com/morluto/rea/issues/15883)) ([996ab21](https://github.com/morluto/rea/commit/996ab21e101b2c51fc557b8688bb5dda18895691))
 * **playwright:** share trace decoder resource scopes ([#15995](https://github.com/morluto/rea/issues/15995)) ([6e689d2](https://github.com/morluto/rea/commit/6e689d262790faed797b29c0c75b21dc650ba2ee))
 * **plist:** reuse binary object table fixtures ([#15584](https://github.com/morluto/rea/issues/15584)) ([823981d](https://github.com/morluto/rea/commit/823981d1c5c982c02765c23dc93c3301f513bb94))
+* **plist:** share native CLI fixture invocations ([#16310](https://github.com/morluto/rea/issues/16310)) ([d5ed402](https://github.com/morluto/rea/commit/d5ed402722b95af0dd9e9d30bf27a6f8b5459134))
 * **png:** share visual diff fixture assembly ([#15906](https://github.com/morluto/rea/issues/15906)) ([b769284](https://github.com/morluto/rea/commit/b769284c8c261fe7c03a7c0d9be3d74606bcf3b5))
 * **process:** share V8 heap exhaustion snapshots ([#15769](https://github.com/morluto/rea/issues/15769)) ([2e8babb](https://github.com/morluto/rea/commit/2e8babb23a3eb1445e47958e259af9916af78a67))
 * **protobuf:** reuse frozen capture projection fixtures ([#16069](https://github.com/morluto/rea/issues/16069)) ([0152b21](https://github.com/morluto/rea/commit/0152b2195cf59f85dd969af4fd29dc1c6ffb8448))
