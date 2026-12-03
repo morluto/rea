@@ -831,6 +831,7 @@
 * **systemd:** share journal scan setup ([#16125](https://github.com/morluto/rea/issues/16125)) ([32cbb5e](https://github.com/morluto/rea/commit/32cbb5e5c05ddb55d3206c5162348fa060ae5384))
 * **ubi:** share volume table padding fixture ([#15529](https://github.com/morluto/rea/issues/15529)) ([a7000d5](https://github.com/morluto/rea/commit/a7000d50880362d84c32d7f317225046d3a37fd6))
 * **uefi:** reuse NVRAM GUID encoding fixture ([#15602](https://github.com/morluto/rea/issues/15602)) ([980e1dd](https://github.com/morluto/rea/commit/980e1ddfd82984ffc8964337b0a24176ee4c4216))
+* **uf2:** share standalone block setup ([#16214](https://github.com/morluto/rea/issues/16214)) ([4135b14](https://github.com/morluto/rea/commit/4135b14dc69a35e91580c41d1d2f78eb46f5f563))
 * **unblob:** share firmware stat fixture records ([#16007](https://github.com/morluto/rea/issues/16007)) ([47cf740](https://github.com/morluto/rea/commit/47cf740665b3e8fcead7c73146700e700df510f8))
 * **uninstall:** share filesystem operations across client suites ([#15197](https://github.com/morluto/rea/issues/15197)) ([68111c8](https://github.com/morluto/rea/commit/68111c83e2705af8003023eec322adf0529d1a61))
 * **vsix:** share the inspection report fixture ([#15729](https://github.com/morluto/rea/issues/15729)) ([b0a6081](https://github.com/morluto/rea/commit/b0a6081ef2e8e334bcb7f77e4916ba824a73eaee))
