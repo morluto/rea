@@ -33,6 +33,7 @@ export class AutoitAutohotkeyService {
         inputSchema: inspectAutoitAutohotkeyInputSchema,
         outputSchema: autoitAutohotkeySchema,
         provider: this.provider,
+        retainCompletedReport: true,
         invalidOutputMessage:
           "AutoIt and AutoHotkey provider returned malformed output or changed artifact identity.",
         toParameters: (input) => input,

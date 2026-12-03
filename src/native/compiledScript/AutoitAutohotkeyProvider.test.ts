@@ -18,7 +18,10 @@ const au3 = (subtype: string, body = "encrypted") =>
 
 const inspect = async (
   bytes: Buffer,
-  input: { readonly max_entries?: number } = {},
+  input: {
+    readonly max_entries?: number;
+    readonly max_file_bytes?: number;
+  } = {},
 ) => {
   const root = await createTestTempDirectory("rea-autoit-ahk-provider-");
   const path = join(root, "sample.exe");
@@ -33,8 +36,13 @@ const inspect = async (
   }
 };
 
-const report = async (bytes: Buffer) => {
-  const result = await inspect(bytes);
+const report = (bytes: Buffer) => report2(bytes);
+
+const report2 = async (
+  bytes: Buffer,
+  input: Parameters<typeof inspect>[1] = {},
+) => {
+  const result = await inspect(bytes, input);
   if (!result.ok) throw new Error(result.error.message);
   return result.value;
 };
@@ -87,6 +95,35 @@ describe("AutoHotkey script resources", () => {
     );
     expect(unrelated.autohotkey_scripts).toEqual([]);
     expect(unrelated.verdict.unknown_reason).toBe("no_markers");
+  });
+
+  it("keeps the compiler line of an ID 1 script whose body is not UTF-8", async () => {
+    const payload = Buffer.concat([
+      Buffer.from("; <COMPILER: v1.1.37.01>\n"),
+      Buffer.from([0xff, 0xfe, 0x0a]),
+    ]);
+    const value = await report(
+      peResourceFixture(false, [rcdata(1, payload)]).bytes,
+    );
+    expect(value.autohotkey_scripts).toMatchObject([
+      {
+        resource: { kind: "id", id: 1 },
+        compiler_version: "1.1.37.01",
+        encoding: "not-utf-8",
+        text: null,
+      },
+    ]);
+  });
+
+  it("rules out a large unrelated ID 1 resource without reading it", async () => {
+    const payload = Buffer.alloc(256 * 1024, 0x41);
+    const value = await report2(
+      peResourceFixture(false, [rcdata(1, payload)], payload.length + 4096)
+        .bytes,
+      { max_file_bytes: 64 * 1024 },
+    );
+    expect(value.autohotkey_scripts).toEqual([]);
+    expect(value.verdict.unknown_reason).toBe("no_markers");
   });
 
   it("keeps a named script that is not UTF-8 without text", async () => {
@@ -223,6 +260,19 @@ describe("incomplete resource walks", () => {
       _tag: "AnalysisResourceConstraintError",
       resource: "capacity",
     });
+  });
+
+  it("fails when a declared resource root is too short for its header", async () => {
+    const { bytes, directoryAt } = peResourceFixture(false, [
+      rcdata(7, Buffer.from("a")),
+    ]);
+    const rva = bytes.readUInt32LE(directoryAt);
+    const size = bytes.readUInt32LE(directoryAt + 4);
+    // Point the root at the last 8 file-backed bytes of the section.
+    bytes.writeUInt32LE(rva + size - 8, directoryAt);
+    const result = await inspect(bytes);
+    if (result.ok) throw new Error("Expected a malformed target");
+    expect(result.error._tag).toBe("AnalysisTargetFailureError");
   });
 
   it("fails on a resource directory that cannot be read", async () => {

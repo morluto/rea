@@ -2,6 +2,7 @@ import { z } from "zod";
 import {
   autoitAutohotkeyFieldsSchema,
   autoitAutohotkeySchema,
+  countTextLines,
   type AutohotkeyScript,
 } from "../native/autoitAutohotkey.js";
 import { ok } from "../result.js";
@@ -55,12 +56,7 @@ export const autoitAutohotkeySummarySchema = autoitAutohotkeyFieldsSchema
 const readReport = createAnalysisViewResultReader(autoitAutohotkeySchema);
 
 const lineCount = (script: AutohotkeyScript): number | null =>
-  script.text === null
-    ? null
-    : script.text.length === 0
-      ? 0
-      : script.text.split(/\r\n|\r|\n/).length -
-        (/(?:\r\n|\r|\n)$/.test(script.text) ? 1 : 0);
+  script.text === null ? null : countTextLines(script.text);
 
 /** Summarize retained compiled-script facts without reopening the image. */
 export const projectAutoitAutohotkeyView = (
