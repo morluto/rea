@@ -421,6 +421,7 @@
 * **javascript:** share workflow graph input validation ([#15864](https://github.com/morluto/rea/issues/15864)) ([9ec3ca8](https://github.com/morluto/rea/commit/9ec3ca87bc524f0e2089387e2bf582ba07b9ea5c))
 * **javascript:** tally export shape changes in one pass ([#15924](https://github.com/morluto/rea/issues/15924)) ([01d98ff](https://github.com/morluto/rea/commit/01d98ffe142b11092f1ade4db8654b5a06915dfc))
 * **json:** centralize input read failure handling ([#15567](https://github.com/morluto/rea/issues/15567)) ([3b73422](https://github.com/morluto/rea/commit/3b734220048628b510d9b8617c015f82527d9b32))
+* **js:** share returned-reference child enqueueing ([#16186](https://github.com/morluto/rea/issues/16186)) ([bfde1a4](https://github.com/morluto/rea/commit/bfde1a4b9d75ca0d9178437df01bfc740921fb05))
 * **jvm:** centralize constant-pool tag reference checks ([#16150](https://github.com/morluto/rea/issues/16150)) ([3ccf253](https://github.com/morluto/rea/commit/3ccf2532f9dad8bda1db1eb54fcdb6d51c7492d9))
 * **kernel-module:** share section admission ([#15511](https://github.com/morluto/rea/issues/15511)) ([c72115f](https://github.com/morluto/rea/commit/c72115f803665ee224ec8966b36565788d4a921f))
 * **labview:** derive report facts during block traversal ([#15905](https://github.com/morluto/rea/issues/15905)) ([127b5a5](https://github.com/morluto/rea/commit/127b5a53cbc88f14d386cd711c5bb6596bded309))
