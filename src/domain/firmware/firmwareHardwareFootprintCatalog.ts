@@ -1,4 +1,5 @@
 import { readUint32At } from "../binaryContainer.js";
+import { decodeArmArVectorSlots } from "./firmwareArmArVector.js";
 import {
   formatFootprintHex,
   type FootprintArchitecture,
@@ -7,6 +8,7 @@ import {
   type FootprintRecommendedProbe,
   type FootprintSocFamilyMatch,
 } from "./firmwareHardwareFootprint.js";
+import { resolveRiscvTrapTableOffset } from "./firmwareHardwareFootprintRiscv.js";
 
 const allowsArch = (
   hint: FootprintArchitecture | null,
@@ -55,17 +57,44 @@ const probeCortexMHeader = (
 };
 
 const isA32VectorWord = (w: number): boolean =>
-  w >>> 24 === 0xea || (w & 0xffff_f000) >>> 0 === 0xe59f_f000;
+  w >>> 24 === 0xea ||
+  (w & 0xff7f_f000) >>> 0 === 0xe51f_f000 ||
+  (w & 0xfff0_f000) >>> 0 === 0xe3a0_f000;
 
-const readA32ResetLiteralTarget = (
+const decodeA32ResetSlot0 = (scanBytes: Buffer, vtorAddress: number) =>
+  decodeArmArVectorSlots({
+    tableBytes: scanBytes,
+    vectorTableOffset: 0,
+    vtorAddress,
+    entryCount: 1,
+    anomalies: [],
+  }).slots[0];
+
+const resolveA32BaseAndEntry = (
   scanBytes: Buffer,
-  w0: number,
-): bigint | null => {
-  if ((w0 & 0xffff_f000) >>> 0 !== 0xe59f_f000) return null;
-  const literalOff = 8 + (w0 & 0xfff);
-  if (literalOff + 4 > scanBytes.length) return null;
-  const target = readUint32At(scanBytes, literalOff, true);
-  return target === 0 ? null : BigInt(target >>> 0);
+  baseAddressHint: bigint | null,
+): {
+  readonly candidateBase: string | null;
+  readonly entryAddr: string | null;
+} => {
+  const probe0 = decodeA32ResetSlot0(scanBytes, 0);
+  const isAbsEncoding =
+    probe0?.encoding === "ldr_pc_literal" || probe0?.encoding === "mov_pc_imm";
+  const absReset =
+    isAbsEncoding && probe0.target_code_address !== null
+      ? BigInt(probe0.target_code_address)
+      : null;
+  const baseBig =
+    baseAddressHint ?? (absReset === null ? null : absReset & 0xfff0_0000n);
+  if (baseBig === null) return { candidateBase: null, entryAddr: null };
+  const targetHex =
+    decodeA32ResetSlot0(scanBytes, Number(baseBig))?.target_code_address ??
+    null;
+  return {
+    candidateBase: formatFootprintHex(baseBig),
+    entryAddr:
+      targetHex === null ? null : formatFootprintHex(BigInt(targetHex)),
+  };
 };
 
 const probeArmA32Header = (
@@ -73,32 +102,35 @@ const probeArmA32Header = (
   architectureHint: FootprintArchitecture | null,
   baseAddressHint: bigint | null,
 ): FootprintArchitectureCandidate | null => {
-  if (!allowsArch(architectureHint, "arm-a32")) return null;
+  if (
+    !allowsArch(architectureHint, "arm-a32") ||
+    (baseAddressHint !== null && baseAddressHint > 0xffff_ffffn)
+  ) {
+    return null;
+  }
   const w0 = readUint32At(scanBytes, 0, true);
   const w1 = readUint32At(scanBytes, 4, true);
   const w2 = readUint32At(scanBytes, 8, true);
   if (!isA32VectorWord(w0) || (!isA32VectorWord(w1) && !isA32VectorWord(w2))) {
     return null;
   }
-  const literalReset = readA32ResetLiteralTarget(scanBytes, w0);
-  const candidateBase =
-    baseAddressHint ??
-    (literalReset === null ? null : literalReset & 0xfff0_0000n);
-  const entryAddr = baseAddressHint ?? literalReset;
+  const { candidateBase, entryAddr } = resolveA32BaseAndEntry(
+    scanBytes,
+    baseAddressHint,
+  );
   return {
     architecture: "arm-a32",
     endianness: "little",
-    candidate_base_address:
-      candidateBase === null ? null : formatFootprintHex(candidateBase),
+    candidate_base_address: candidateBase,
     initial_stack_pointer: null,
-    entry_address: entryAddr === null ? null : formatFootprintHex(entryAddr),
+    entry_address: entryAddr,
     score: 88,
     basis:
       architectureHint === "arm-a32"
         ? "caller_hint"
         : "vector_header_and_instructions",
     supporting_observations: [
-      `Offset 0x00 holds A32 exception vector branch/literal load (${formatFootprintHex(BigInt(w0))})`,
+      `Offset 0x00 holds A32 exception vector instruction (${formatFootprintHex(BigInt(w0))})`,
     ],
   };
 };
@@ -342,7 +374,13 @@ const buildRawOpenBinaryProbe = (spec: {
   if (baseVal > 0xffff_ffffn) return null;
 
   if (topCandidate.architecture === "arm-thumb") {
-    const variant = spec.fpuSetup ? "armv7e-m" : "armv7-m";
+    const baseArgs = {
+      path: spec.artifactPath,
+      format: "raw-binary",
+      architecture: "arm",
+      architecture_variant: spec.fpuSetup ? "armv7e-m" : "armv7-m",
+      base_address: topCandidate.candidate_base_address,
+    };
     if (
       spec.scanOffset === 0 &&
       spec.hasVectorTable &&
@@ -352,32 +390,23 @@ const buildRawOpenBinaryProbe = (spec: {
         operation: "open_binary",
         reason:
           "Open deep static disassembly/decompilation as an ARM M-profile raw binary reading Reset from its vector table (adjust architecture_variant if the target uses armv6-m or armv8-m.main).",
-        suggested_arguments: {
-          path: spec.artifactPath,
-          format: "raw-binary",
-          architecture: "arm",
-          architecture_variant: variant,
-          base_address: topCandidate.candidate_base_address,
-        },
+        suggested_arguments: baseArgs,
       };
     }
-    if (topCandidate.entry_address !== null) {
-      const entryVal = BigInt(topCandidate.entry_address);
-      if (entryVal <= 0xffff_ffffn && (entryVal & 1n) === 0n) {
-        return {
-          operation: "open_binary",
-          reason:
-            "Open deep static disassembly/decompilation as an ARM M-profile raw binary at the triaged base_address and even code entry_point.",
-          suggested_arguments: {
-            path: spec.artifactPath,
-            format: "raw-binary",
-            architecture: "arm",
-            architecture_variant: variant,
-            base_address: topCandidate.candidate_base_address,
-            entry_point: topCandidate.entry_address,
-          },
-        };
-      }
+    const entryHex = topCandidate.entry_address;
+    const entryVal = entryHex === null ? null : BigInt(entryHex);
+    if (
+      entryHex !== null &&
+      entryVal !== null &&
+      entryVal <= 0xffff_ffffn &&
+      (entryVal & 1n) === 0n
+    ) {
+      return {
+        operation: "open_binary",
+        reason:
+          "Open deep static disassembly/decompilation as an ARM M-profile raw binary at the triaged base_address and even code entry_point.",
+        suggested_arguments: { ...baseArgs, entry_point: entryHex },
+      };
     }
     return null;
   }
@@ -386,34 +415,54 @@ const buildRawOpenBinaryProbe = (spec: {
     (topCandidate.architecture === "arm-a32" ||
       topCandidate.architecture === "m68k") &&
     spec.scanOffset === 0 &&
-    topCandidate.entry_address !== null &&
     topCandidate.entry_address === topCandidate.candidate_base_address
   ) {
-    const entryVal = BigInt(topCandidate.entry_address);
-    if (entryVal <= 0xffff_ffffn) {
-      return {
-        operation: "open_binary",
-        reason:
-          "Open deep static disassembly/decompilation as a raw binary mapped at entry_point.",
-        suggested_arguments: {
-          path: spec.artifactPath,
-          format: "raw-binary",
-          architecture:
-            topCandidate.architecture === "arm-a32" ? "arm" : "m68k",
-          entry_point: topCandidate.entry_address,
-        },
-      };
-    }
+    return {
+      operation: "open_binary",
+      reason:
+        "Open deep static disassembly/decompilation as a raw binary mapped at entry_point.",
+      suggested_arguments: {
+        path: spec.artifactPath,
+        format: "raw-binary",
+        architecture: topCandidate.architecture === "arm-a32" ? "arm" : "m68k",
+        entry_point: topCandidate.candidate_base_address,
+      },
+    };
   }
   return null;
 };
 
+const resolveVectorTableOffset = (spec: {
+  readonly vecArch: string;
+  readonly baseVal: bigint;
+  readonly scanOffset: number;
+  readonly artifactSizeBytes: number;
+  readonly riscvMtvecAddress: bigint | null;
+}): number | null => {
+  if (spec.vecArch === "riscv") {
+    return resolveRiscvTrapTableOffset(
+      spec.riscvMtvecAddress,
+      spec.baseVal,
+      spec.artifactSizeBytes,
+    );
+  }
+  if (spec.scanOffset !== 0) return null;
+  const reqAlign =
+    spec.vecArch === "arm-a-r" ? 0x1fn : spec.vecArch === "m68k" ? 0x3n : 0x7fn;
+  const reqBytes = spec.vecArch === "arm-a-r" ? 32 : 8;
+  return (spec.baseVal & reqAlign) === 0n && spec.artifactSizeBytes >= reqBytes
+    ? 0
+    : null;
+};
+
 export const buildRecommendedProbes = (spec: {
   readonly artifactPath: string;
+  readonly artifactSizeBytes: number;
   readonly scanOffset: number;
   readonly topCandidate: FootprintArchitectureCandidate | null;
   readonly hasVectorTable: boolean;
   readonly fpuSetup: boolean;
+  readonly riscvMtvecAddress: bigint | null;
 }): FootprintRecommendedProbe[] => {
   const { topCandidate } = spec;
   if (topCandidate === null || topCandidate.candidate_base_address === null) {
@@ -427,7 +476,17 @@ export const buildRecommendedProbes = (spec: {
     spec.hasVectorTable && baseVal <= 0xffff_ffffn
       ? vectorProbeArch(topCandidate.architecture, spec.fpuSetup)
       : null;
-  if (vecArch !== null) {
+  const vecOffset =
+    vecArch === null
+      ? null
+      : resolveVectorTableOffset({
+          vecArch,
+          baseVal,
+          scanOffset: spec.scanOffset,
+          artifactSizeBytes: spec.artifactSizeBytes,
+          riscvMtvecAddress: spec.riscvMtvecAddress,
+        });
+  if (vecArch !== null && vecOffset !== null) {
     probes.push({
       operation: "inspect_firmware_vector_table",
       reason:
@@ -436,9 +495,7 @@ export const buildRecommendedProbes = (spec: {
         path: spec.artifactPath,
         architecture: vecArch,
         base_address: baseHex,
-        ...(spec.scanOffset > 0
-          ? { vector_table_offset: spec.scanOffset }
-          : {}),
+        ...(vecOffset > 0 ? { vector_table_offset: vecOffset } : {}),
         detail: "summary",
       },
     });

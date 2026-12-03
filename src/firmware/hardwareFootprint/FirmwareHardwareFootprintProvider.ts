@@ -109,19 +109,17 @@ const readAndTriageFootprintHandle = async (
   }
 
   const availableFromScan = Math.max(0, handle.size - input.scan_offset);
-  const alignedSpan =
-    Math.floor(Math.min(availableFromScan, input.max_scan_bytes) / 4) * 4;
+  const windowBytes = Math.min(availableFromScan, input.max_scan_bytes);
   const slice =
     input.scan_offset === 0
-      ? handle.prefix.subarray(0, alignedSpan)
+      ? handle.prefix.subarray(0, windowBytes)
       : await readAdmittedRange(
           FIRMWARE_HARDWARE_FOOTPRINT_FORMAT,
           handle,
           input.scan_offset,
-          alignedSpan,
+          windowBytes,
         );
-  const truncatedByScanBudget =
-    alignedSpan < Math.floor(availableFromScan / 4) * 4;
+  const truncatedByScanBudget = windowBytes < availableFromScan;
 
   const steps = inspectFirmwareHardwareFootprintSteps({
     artifactPath: input.path,

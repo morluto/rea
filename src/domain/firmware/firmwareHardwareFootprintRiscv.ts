@@ -1,4 +1,9 @@
 import { BinaryReader } from "../binaryContainer.js";
+import {
+  formatFootprintHex,
+  type FootprintArchitecture,
+  type FootprintArchitectureCandidate,
+} from "./firmwareHardwareFootprint.js";
 
 const signExtend32 = (val: number, bits: number): bigint => {
   const shift = 32 - bits;
@@ -14,20 +19,51 @@ export interface SubsystemFlags {
 }
 
 export interface RiscvFootprintState {
+  readonly isRv64: boolean;
   readonly rvLuiRegs: Map<number, bigint>;
   riscvSignals: number;
   riscvDerivedBase: bigint | null;
+  riscvMtvecAddress: bigint | null;
   riscvEntrySp: bigint | null;
   readonly flags: SubsystemFlags;
   readonly shouldStop?: () => boolean;
   readonly onMmioAddress: (addr: bigint) => void;
 }
 
+const archMaskOf = (state: RiscvFootprintState): bigint =>
+  state.isRv64 ? 0xffff_ffff_ffff_ffffn : 0xffff_ffffn;
+
+const signExtendWord32ToArch = (
+  state: RiscvFootprintState,
+  val: bigint,
+): bigint => {
+  const signed32 = BigInt(Number(val & 0xffff_ffffn) | 0);
+  return state.isRv64 ? signed32 & 0xffff_ffff_ffff_ffffn : val & 0xffff_ffffn;
+};
+
 const CORE_CSRS = new Set([0x100, 0x300, 0x304, 0x305, 0x341, 0x342]);
 const FP_CSRS = new Set([0x001, 0x002, 0x003]);
 
 const isCsrWriteOrNonzeroSet = (funct3: number, rs1: number): boolean =>
   funct3 === 1 || (funct3 === 2 && rs1 !== 0);
+
+const applyRiscvCsrWriteEffect = (
+  state: RiscvFootprintState,
+  csr: number,
+  rs1: number,
+): void => {
+  const srcVal = rs1 === 0 ? 0n : state.rvLuiRegs.get(rs1);
+  if (srcVal === undefined) return;
+  if ((csr === 0x300 || csr === 0x100) && (srcVal & 0x6000n) !== 0n) {
+    state.flags.fpuSetup = true;
+  }
+  if (csr === 0x305 && rs1 !== 0) {
+    const trapBase = srcVal & ~0x3n & archMaskOf(state);
+    state.riscvMtvecAddress ??= trapBase;
+    const pagePrefixMask = state.isRv64 ? 0xffff_ffff_fff0_0000n : 0xfff0_0000n;
+    state.riscvDerivedBase ??= trapBase & pagePrefixMask;
+  }
+};
 
 const inspectRiscvCsr = (state: RiscvFootprintState, word: number): void => {
   const csr = (word >>> 20) & 0xfff;
@@ -43,26 +79,28 @@ const inspectRiscvCsr = (state: RiscvFootprintState, word: number): void => {
   if (csr === 0x304) state.flags.timersOrIrqs = true;
   if (isPmp) state.flags.mpuOrPmp = true;
 
-  if (!isCsrWriteOrNonzeroSet(funct3, rs1)) return;
-  const srcVal = rs1 === 0 ? 0n : state.rvLuiRegs.get(rs1);
-  if (srcVal === undefined) return;
-  if ((csr === 0x300 || csr === 0x100) && (srcVal & 0x6000n) !== 0n) {
-    state.flags.fpuSetup = true;
-  }
-  if (csr === 0x305 && rs1 !== 0 && state.riscvDerivedBase === null) {
-    state.riscvDerivedBase = srcVal & 0xfff0_0000n;
+  if (isCsrWriteOrNonzeroSet(funct3, rs1)) {
+    applyRiscvCsrWriteEffect(state, csr, rs1);
   }
 };
 
-const inspectRiscvOpImm = (state: RiscvFootprintState, word: number): void => {
+const inspectRiscvOpImm = (
+  state: RiscvFootprintState,
+  word: number,
+  isWordOp: boolean,
+): void => {
   const rd = (word >>> 7) & 0x1f;
   const funct3 = (word >>> 12) & 0x7;
   const rs1 = (word >>> 15) & 0x1f;
   const baseVal = rs1 === 0 ? undefined : state.rvLuiRegs.get(rs1);
   const imm12 = signExtend32(word >>> 20, 12);
+  const mask = archMaskOf(state);
 
   if (funct3 === 0 && baseVal !== undefined) {
-    const eff = (baseVal + imm12) & 0xffff_ffffn;
+    const rawSum = baseVal + imm12;
+    const eff = isWordOp
+      ? signExtendWord32ToArch(state, rawSum)
+      : rawSum & mask;
     state.onMmioAddress(eff);
     if (rd !== 0) state.rvLuiRegs.set(rd, eff);
     if (rd === 2 && rs1 === 2 && state.riscvEntrySp !== null) {
@@ -70,14 +108,17 @@ const inspectRiscvOpImm = (state: RiscvFootprintState, word: number): void => {
     }
     return;
   }
-  if (funct3 === 6 && baseVal !== undefined && imm12 >= 0n) {
-    const eff = (baseVal | imm12) & 0xffff_ffffn;
+  if (funct3 === 6 && !isWordOp && baseVal !== undefined && imm12 >= 0n) {
+    const eff = (baseVal | imm12) & mask;
     state.onMmioAddress(eff);
     if (rd !== 0) state.rvLuiRegs.set(rd, eff);
     return;
   }
   if (funct3 === 0 && rs1 === 0 && rd !== 0) {
-    state.rvLuiRegs.set(rd, imm12 & 0xffff_ffffn);
+    state.rvLuiRegs.set(
+      rd,
+      isWordOp ? signExtendWord32ToArch(state, imm12) : imm12 & mask,
+    );
     return;
   }
   if (rd !== 0) state.rvLuiRegs.delete(rd);
@@ -97,7 +138,7 @@ const inspectRiscvMemory = (
     const delta = isStore
       ? signExtend32(((word >>> 25) << 5) | rd, 12)
       : signExtend32(word >>> 20, 12);
-    state.onMmioAddress((baseVal + delta) & 0xffff_ffffn);
+    state.onMmioAddress((baseVal + delta) & archMaskOf(state));
     state.riscvSignals += 1;
   }
   if (!isStore && rd !== 0) state.rvLuiRegs.delete(rd);
@@ -108,9 +149,12 @@ const inspectRiscvLui = (
   word: number,
   rd: number,
 ): void => {
-  const upper = BigInt((word & 0xffff_f000) >>> 0);
+  const rawUpper32 = (word & 0xffff_f000) >>> 0;
+  const upper = state.isRv64
+    ? BigInt(rawUpper32 | 0) & 0xffff_ffff_ffff_ffffn
+    : BigInt(rawUpper32);
   if (rd !== 0) state.rvLuiRegs.set(rd, upper);
-  if (rd === 2 && upper >= 0x2000_0000n && upper <= 0x9000_0000n) {
+  if (rd === 2 && rawUpper32 >= 0x2000_0000 && rawUpper32 <= 0x9000_0000) {
     state.riscvSignals += 2;
     state.riscvEntrySp ??= upper;
   }
@@ -140,8 +184,8 @@ export const inspectRiscvWord = (
     inspectRiscvLui(state, word, rd);
     return;
   }
-  if (opcode === 0x13 || opcode === 0x1b) {
-    inspectRiscvOpImm(state, word);
+  if (opcode === 0x13 || (opcode === 0x1b && state.isRv64)) {
+    inspectRiscvOpImm(state, word, opcode === 0x1b);
     return;
   }
   if (opcode === 0x03 || opcode === 0x23) {
@@ -168,25 +212,25 @@ const inspectRvcAddiOrLui = (
 ): void => {
   const rd = (hw >>> 7) & 0x1f;
   if (rd === 0) return;
-  if (f3 === 0) {
-    const nzimm = signExtend32(
-      (((hw >>> 12) & 1) << 5) | ((hw >>> 2) & 0x1f),
-      6,
-    );
-    if (nzimm === 0n) return;
+  const mask = archMaskOf(state);
+  const imm6 = signExtend32((((hw >>> 12) & 1) << 5) | ((hw >>> 2) & 0x1f), 6);
+  if (f3 === 0 || (f3 === 1 && state.isRv64)) {
+    if (f3 === 0 && imm6 === 0n) return;
     const prev = state.rvLuiRegs.get(rd);
     if (prev === undefined) {
       state.rvLuiRegs.delete(rd);
       return;
     }
-    const eff = (prev + nzimm) & 0xffff_ffffn;
+    const eff =
+      f3 === 1
+        ? signExtendWord32ToArch(state, prev + imm6)
+        : (prev + imm6) & mask;
     state.onMmioAddress(eff);
     state.rvLuiRegs.set(rd, eff);
     return;
   }
   if (f3 === 2) {
-    const imm = signExtend32((((hw >>> 12) & 1) << 5) | ((hw >>> 2) & 0x1f), 6);
-    state.rvLuiRegs.set(rd, imm & 0xffff_ffffn);
+    state.rvLuiRegs.set(rd, imm6 & mask);
     return;
   }
   if (rd === 2) {
@@ -197,30 +241,21 @@ const inspectRvcAddiOrLui = (
     (((hw >>> 12) & 1) << 17) | (((hw >>> 2) & 0x1f) << 12),
     18,
   );
-  if (nzimm !== 0n) state.rvLuiRegs.set(rd, nzimm & 0xffff_ffffn);
+  if (nzimm !== 0n) state.rvLuiRegs.set(rd, nzimm & mask);
   else state.rvLuiRegs.delete(rd);
 };
 
-const inspectRvcQuadrant1 = (
-  state: RiscvFootprintState,
-  hw: number,
-  isRv64: boolean,
-): void => {
+const inspectRvcQuadrant1 = (state: RiscvFootprintState, hw: number): void => {
   const f3 = (hw >>> 13) & 0x7;
-  if (f3 === 5 || f3 === 6 || f3 === 7 || (f3 === 1 && !isRv64)) {
+  if (f3 === 5 || f3 === 6 || f3 === 7 || (f3 === 1 && !state.isRv64)) {
     state.rvLuiRegs.clear();
     return;
   }
-  if (f3 === 0 || f3 === 2 || f3 === 3) {
+  if (f3 === 0 || f3 === 1 || f3 === 2 || f3 === 3) {
     inspectRvcAddiOrLui(state, hw, f3);
     return;
   }
-  if (f3 === 4) {
-    state.rvLuiRegs.delete(8 + ((hw >>> 7) & 0x7));
-    return;
-  }
-  const rd = (hw >>> 7) & 0x1f;
-  if (rd !== 0) state.rvLuiRegs.delete(rd);
+  state.rvLuiRegs.delete(8 + ((hw >>> 7) & 0x7));
 };
 
 const inspectRvcQuadrant2 = (state: RiscvFootprintState, hw: number): void => {
@@ -246,28 +281,30 @@ const inspectRvcQuadrant2 = (state: RiscvFootprintState, hw: number): void => {
 export const inspectRiscvCompressed = (
   state: RiscvFootprintState,
   hw: number,
-  isRv64: boolean,
 ): void => {
   const q = hw & 0x3;
   const f3 = (hw >>> 13) & 0x7;
   if (q === 0) {
     const rs1p = 8 + ((hw >>> 7) & 0x7);
     const rdp = 8 + ((hw >>> 2) & 0x7);
+    const isWordMem = f3 === 2 || f3 === 6;
+    const isDwordMem = state.isRv64 && (f3 === 3 || f3 === 7);
     const baseVal =
-      f3 === 2 || f3 === 6 ? state.rvLuiRegs.get(rs1p) : undefined;
+      isWordMem || isDwordMem ? state.rvLuiRegs.get(rs1p) : undefined;
     if (baseVal !== undefined) {
-      const uimm =
-        (((hw >>> 5) & 1) << 6) |
-        (((hw >>> 10) & 7) << 3) |
-        (((hw >>> 6) & 1) << 2);
-      state.onMmioAddress((baseVal + BigInt(uimm)) & 0xffff_ffffn);
+      const uimm = isWordMem
+        ? (((hw >>> 5) & 1) << 6) |
+          (((hw >>> 10) & 7) << 3) |
+          (((hw >>> 6) & 1) << 2)
+        : (((hw >>> 5) & 3) << 6) | (((hw >>> 10) & 7) << 3);
+      state.onMmioAddress((baseVal + BigInt(uimm)) & archMaskOf(state));
       state.riscvSignals += 1;
     }
     if (f3 === 0 || f3 === 2 || f3 === 3) state.rvLuiRegs.delete(rdp);
     return;
   }
   if (q === 1) {
-    inspectRvcQuadrant1(state, hw, isRv64);
+    inspectRvcQuadrant1(state, hw);
     return;
   }
   inspectRvcQuadrant2(state, hw);
@@ -276,15 +313,15 @@ export const inspectRiscvCompressed = (
 export function* walkRiscvInstructionStream(
   scanBytes: Buffer,
   state: RiscvFootprintState,
-  isRv64: boolean,
-): Generator<"step", void, void> {
+): Generator<"step", number, void> {
   const reader = new BinaryReader(
     scanBytes,
     true,
     "firmware-hardware-footprint",
   );
   let nextYield = 0x4000;
-  for (let pcOff = 0; pcOff + 2 <= scanBytes.length;) {
+  let pcOff = 0;
+  for (; pcOff + 2 <= scanBytes.length;) {
     if (state.shouldStop?.() === true) break;
     if (pcOff >= nextYield) {
       yield "step";
@@ -292,7 +329,7 @@ export function* walkRiscvInstructionStream(
     }
     const hw = reader.u16(pcOff);
     if ((hw & 0x3) !== 0x3) {
-      inspectRiscvCompressed(state, hw, isRv64);
+      inspectRiscvCompressed(state, hw);
       pcOff += 2;
     } else {
       if (pcOff + 4 > scanBytes.length) break;
@@ -300,4 +337,50 @@ export function* walkRiscvInstructionStream(
       pcOff += 4;
     }
   }
+  return pcOff;
 }
+
+export const resolveRiscvTrapTableOffset = (
+  mtvec: bigint | null,
+  baseVal: bigint,
+  artifactSizeBytes: number,
+): number | null => {
+  if (mtvec === null || mtvec < baseVal || mtvec > 0xffff_ffffn) return null;
+  const off = mtvec - baseVal;
+  if ((off & 0x3n) !== 0n || off + 4n > BigInt(artifactSizeBytes)) return null;
+  return Number(off);
+};
+
+export const buildRiscvFootprintCandidate = (spec: {
+  readonly riscvSignals: number;
+  readonly riscvDerivedBase: bigint | null;
+  readonly riscvEntrySp: bigint | null;
+  readonly architectureHint: FootprintArchitecture | null;
+  readonly baseAddressHint: bigint | null;
+  readonly scanOffset: number;
+}): FootprintArchitectureCandidate | null => {
+  const hint = spec.architectureHint;
+  if (
+    spec.riscvSignals < 3 ||
+    (hint !== null && hint !== "riscv32" && hint !== "riscv64")
+  ) {
+    return null;
+  }
+  const arch: FootprintArchitecture =
+    hint === "riscv64" ? "riscv64" : "riscv32";
+  const base = spec.baseAddressHint ?? spec.riscvDerivedBase;
+  const entry = spec.scanOffset === 0 ? spec.baseAddressHint : null;
+  return {
+    architecture: arch,
+    endianness: "little",
+    candidate_base_address: base === null ? null : formatFootprintHex(base),
+    initial_stack_pointer:
+      spec.riscvEntrySp === null ? null : formatFootprintHex(spec.riscvEntrySp),
+    entry_address: entry === null ? null : formatFootprintHex(entry),
+    score: Math.min(95, 65 + spec.riscvSignals * 4),
+    basis: hint === arch ? "caller_hint" : "instruction_stream_heuristic",
+    supporting_observations: [
+      `Observed ${String(spec.riscvSignals)} RISC-V LUI+load/store and machine-mode CSR (mtvec/mstatus/mie/pmp) idioms`,
+    ],
+  };
+};

@@ -145,6 +145,30 @@ describe("FirmwareHardwareFootprintProvider", () => {
       expect(shortRes.error).toBeInstanceOf(AnalysisTargetFailureError);
     }
 
+    // 2-mod-4 file length (6 bytes: 4-byte LUI a0(x10), 0x02004 + 2-byte C.LW a1(x11), 0(a0) = 0x410c)
+    // must inspect the final 2-byte compressed instruction and report complete coverage!
+    const rvcTailPath = join(dir, "rvc6.bin");
+    const rvc6 = Buffer.alloc(6, 0);
+    rvc6.writeUInt32LE(0x0200_4537, 0); // lui a0, 0x02004
+    rvc6.writeUInt16LE(0x410c, 4); // c.lw a1, 0(a0)
+    await writeFile(rvcTailPath, rvc6);
+    const rvc6Res = await provider.inspect(
+      inspectFirmwareHardwareFootprintInputSchema.parse({
+        path: rvcTailPath,
+      }),
+    );
+    expect(rvc6Res.ok).toBe(true);
+    if (rvc6Res.ok) {
+      expect(rvc6Res.value.coverage).toEqual({
+        status: "complete",
+        examined_bytes: 6,
+        available_from_offset_bytes: 6,
+      });
+      expect(rvc6Res.value.mmio_apertures[0]?.page_base_address).toBe(
+        "0x2004000",
+      );
+    }
+
     await provider.close();
     await mutatingProvider.close();
   });

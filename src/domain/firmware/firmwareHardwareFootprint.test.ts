@@ -279,7 +279,7 @@ describe("firmwareHardwareFootprint limit and omission invariants", () => {
       ).toBe(true);
     }
 
-    // Small max_representation_bytes refuses before allocating unbounded aperture structures or JSON strings
+    // Early pre-allocation max_representation_bytes refusal omits exact required; full assembly reports exact required
     const manyPages = Buffer.alloc(64 * 4, 0);
     for (let i = 0; i < 64; i += 1) {
       manyPages.writeUInt32LE((0x4000_0000 + i * 0x1000) >>> 0, i * 4);
@@ -298,11 +298,108 @@ describe("firmwareHardwareFootprint limit and omission invariants", () => {
     });
     expect(repRefused.ok).toBe(false);
     if (!repRefused.ok) {
-      expect(repRefused.error.failure.limit).toMatchObject({
+      expect(repRefused.error.failure.limit).toEqual({
         name: "max_representation_bytes",
         maximum: 1_024,
       });
-      expect(repRefused.error.failure.limit?.required).toBeGreaterThan(1_024);
+    }
+  });
+});
+
+describe("firmwareHardwareFootprint A32, RV64, and mtvec invariants", () => {
+  it("preserves A32 reset target under base_address_hint, RV64 sign-extended SP, and mtvec vector_table_offset", () => {
+    // 1) A32 vector at base 0x80000000 whose slot-0 LDR pc, [pc, #8] loads 0x80001000
+    const a32Lit = Buffer.alloc(32, 0);
+    a32Lit.writeUInt32LE(0xe59f_f008, 0); // ldr pc, [pc, #8] -> reads offset 16
+    a32Lit.writeUInt32LE(0xea00_0002, 4);
+    a32Lit.writeUInt32LE(0x8000_1000, 16);
+    const a32Res = inspectFirmwareHardwareFootprint({
+      artifactPath: "/fw/a32_lit.bin",
+      artifactSha256: "8".repeat(64),
+      artifactSizeBytes: a32Lit.length,
+      architectureHint: "arm-a32",
+      baseAddressHint: 0x8000_0000n,
+      scanOffset: 0,
+      scanBytes: a32Lit,
+      truncatedByScanBudget: false,
+      maxApertures: 64,
+      maxRepresentationBytes: 1_048_576,
+    });
+    expect(a32Res.ok).toBe(true);
+    if (a32Res.ok) {
+      expect(a32Res.value.architecture_candidates[0]).toMatchObject({
+        candidate_base_address: "0x80000000",
+        entry_address: "0x80001000",
+      });
+    }
+
+    // 2) RV64 sign-extended LUI sp, 0x80020 -> 0xffffffff80020000
+    const rv64 = Buffer.alloc(16, 0);
+    rv64.writeUInt32LE(0x8002_0137, 0); // lui sp, 0x80020
+    rv64.writeUInt32LE(0x3040_2573, 4); // csrr a0, mie
+    const rv64Res = inspectFirmwareHardwareFootprint({
+      artifactPath: "/fw/rv64_sp.bin",
+      artifactSha256: "9".repeat(64),
+      artifactSizeBytes: rv64.length,
+      architectureHint: "riscv64",
+      baseAddressHint: null,
+      scanOffset: 0,
+      scanBytes: rv64,
+      truncatedByScanBudget: false,
+      maxApertures: 64,
+      maxRepresentationBytes: 1_048_576,
+    });
+    expect(rv64Res.ok).toBe(true);
+    if (rv64Res.ok) {
+      expect(rv64Res.value.architecture_candidates[0]).toMatchObject({
+        architecture: "riscv64",
+        initial_stack_pointer: "0xffffffff80020000",
+      });
+    }
+
+    // 3) RISC-V mtvec = 0x80001000 with base 0x80000000 -> vector_table_offset = 0x1000 when in file, omitted when out of file
+    const rvMtvec = Buffer.alloc(12, 0);
+    rvMtvec.writeUInt32LE(0x8000_12b7, 0); // lui t0, 0x80001
+    rvMtvec.writeUInt32LE(0x3052_9073, 4); // csrw mtvec, t0
+    const inBounds = inspectFirmwareHardwareFootprint({
+      artifactPath: "/fw/rv_trap.bin",
+      artifactSha256: "a".repeat(64),
+      artifactSizeBytes: 0x1020,
+      architectureHint: "riscv32",
+      baseAddressHint: 0x8000_0000n,
+      scanOffset: 0,
+      scanBytes: rvMtvec,
+      truncatedByScanBudget: true,
+      maxApertures: 64,
+      maxRepresentationBytes: 1_048_576,
+    });
+    expect(inBounds.ok).toBe(true);
+    if (inBounds.ok) {
+      expect(inBounds.value.recommended_probes[0]?.suggested_arguments).toEqual(
+        {
+          path: "/fw/rv_trap.bin",
+          architecture: "riscv",
+          base_address: "0x80000000",
+          vector_table_offset: 0x1000,
+          detail: "summary",
+        },
+      );
+    }
+    const outBounds = inspectFirmwareHardwareFootprint({
+      artifactPath: "/fw/rv_trap_short.bin",
+      artifactSha256: "b".repeat(64),
+      artifactSizeBytes: rvMtvec.length,
+      architectureHint: "riscv32",
+      baseAddressHint: 0x8000_0000n,
+      scanOffset: 0,
+      scanBytes: rvMtvec,
+      truncatedByScanBudget: false,
+      maxApertures: 64,
+      maxRepresentationBytes: 1_048_576,
+    });
+    expect(outBounds.ok).toBe(true);
+    if (outBounds.ok) {
+      expect(outBounds.value.recommended_probes).toEqual([]);
     }
   });
 });

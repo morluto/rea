@@ -21,6 +21,7 @@ import {
   probeLeadingVectorHeaders,
 } from "./firmwareHardwareFootprintCatalog.js";
 import {
+  buildRiscvFootprintCandidate,
   walkRiscvInstructionStream,
   type RiscvFootprintState,
   type SubsystemFlags,
@@ -34,12 +35,18 @@ const MIN_OFFSET_ITEM_JSON_BYTES = 6;
 
 const makeRepBytesLimitError = (
   maximum: number,
-  required: number,
+  exactRequired?: number,
 ): ParseFailureError<"limit"> =>
   decodeLimit(
     FIRMWARE_HARDWARE_FOOTPRINT_FORMAT,
-    `Hardware footprint report requires ${String(required)} UTF-8 bytes, exceeding max_representation_bytes (${String(maximum)}).`,
-    { name: "max_representation_bytes", maximum, required },
+    exactRequired === undefined
+      ? `Hardware footprint report exceeds max_representation_bytes (${String(maximum)}).`
+      : `Hardware footprint report requires ${String(exactRequired)} UTF-8 bytes, exceeding max_representation_bytes (${String(maximum)}).`,
+    {
+      name: "max_representation_bytes",
+      maximum,
+      ...(exactRequired === undefined ? {} : { required: exactRequired }),
+    },
   );
 
 export interface ParseFirmwareHardwareFootprintOptions {
@@ -97,9 +104,11 @@ interface StreamScanState {
   readonly maxRepresentationBytes: number;
   reservedRepBytes: number;
   repBudgetExceeded: boolean;
+  examinedBytes: number;
   xtensaSignals: number;
   riscvSignals: number;
   riscvDerivedBase: bigint | null;
+  riscvMtvecAddress: bigint | null;
   riscvEntrySp: bigint | null;
 }
 
@@ -126,12 +135,11 @@ const chargeRepBytes = (state: StreamScanState, delta: number): boolean => {
 };
 
 const recordMmioAddress = (state: StreamScanState, addr: bigint): void => {
-  if (state.repBudgetExceeded) return;
-  const u32 = addr & 0xffff_ffffn;
-  const page = u32 & ~0xfffn;
+  if (state.repBudgetExceeded || addr < 0n || addr > 0xffff_ffffn) return;
+  const page = addr & ~0xfffn;
   const role = classifyMmioPageRole(page);
   if (role === null) return;
-  updateFlagsFromMmio(u32, page, role, state.flags);
+  updateFlagsFromMmio(addr, page, role, state.flags);
 
   let bucket = state.buckets.get(page);
   if (bucket === undefined) {
@@ -144,7 +152,7 @@ const recordMmioAddress = (state: StreamScanState, addr: bigint): void => {
     state.buckets.set(page, bucket);
   }
   bucket.count += 1;
-  const pageOff = Number(u32 - page);
+  const pageOff = Number(addr - page);
   if (!bucket.offsets.has(pageOff)) {
     if (
       bucket.offsets.size >= 1 &&
@@ -186,35 +194,6 @@ const scanAlignedLiteralAndXtensaWord = (
 const nullableHex = (val: bigint | null): string | null =>
   val === null ? null : formatFootprintHex(val);
 
-const buildRiscvCandidate = (
-  state: StreamScanState,
-  options: ParseFirmwareHardwareFootprintOptions,
-): FootprintArchitectureCandidate | null => {
-  const hint = options.architectureHint;
-  if (
-    state.riscvSignals < 3 ||
-    (hint !== null && hint !== "riscv32" && hint !== "riscv64")
-  ) {
-    return null;
-  }
-  const arch: FootprintArchitecture =
-    hint === "riscv64" ? "riscv64" : "riscv32";
-  const base = options.baseAddressHint ?? state.riscvDerivedBase;
-  const entry = options.scanOffset === 0 ? options.baseAddressHint : null;
-  return {
-    architecture: arch,
-    endianness: "little",
-    candidate_base_address: nullableHex(base),
-    initial_stack_pointer: nullableHex(state.riscvEntrySp),
-    entry_address: nullableHex(entry),
-    score: Math.min(95, 65 + state.riscvSignals * 4),
-    basis: hint === arch ? "caller_hint" : "instruction_stream_heuristic",
-    supporting_observations: [
-      `Observed ${String(state.riscvSignals)} RISC-V LUI+load/store and machine-mode CSR (mtvec/mstatus/mie/pmp) idioms`,
-    ],
-  };
-};
-
 const buildXtensaCandidate = (
   state: StreamScanState,
   options: ParseFirmwareHardwareFootprintOptions,
@@ -243,7 +222,14 @@ const appendStreamCandidates = (
   state: StreamScanState,
   options: ParseFirmwareHardwareFootprintOptions,
 ): void => {
-  const rv = buildRiscvCandidate(state, options);
+  const rv = buildRiscvFootprintCandidate({
+    riscvSignals: state.riscvSignals,
+    riscvDerivedBase: state.riscvDerivedBase,
+    riscvEntrySp: state.riscvEntrySp,
+    architectureHint: options.architectureHint,
+    baseAddressHint: options.baseAddressHint,
+    scanOffset: options.scanOffset,
+  });
   if (rv !== null) candidates.push(rv);
   const xt = buildXtensaCandidate(state, options);
   if (xt !== null) candidates.push(xt);
@@ -306,10 +292,12 @@ const assembleFootprintReport = (
   );
   const probes = buildRecommendedProbes({
     artifactPath: options.artifactPath,
+    artifactSizeBytes: options.artifactSizeBytes,
     scanOffset: options.scanOffset,
     topCandidate,
     hasVectorTable: state.flags.vectorTable,
     fpuSetup: state.flags.fpuSetup,
+    riscvMtvecAddress: state.riscvMtvecAddress,
   });
   const coverageAcc = new CoverageAccumulator().recordComplete();
   const limitations: string[] = [
@@ -319,8 +307,10 @@ const assembleFootprintReport = (
     0,
     options.artifactSizeBytes - options.scanOffset,
   );
-  if (options.truncatedByScanBudget) {
-    const msg = `Scanned ${String(options.scanBytes.length)} of ${String(availableFromOffset)} available byte(s) from offset ${String(options.scanOffset)} due to max_scan_bytes.`;
+  if (state.examinedBytes < availableFromOffset) {
+    const msg = options.truncatedByScanBudget
+      ? `Scanned ${String(state.examinedBytes)} of ${String(availableFromOffset)} available byte(s) from offset ${String(options.scanOffset)} due to max_scan_bytes.`
+      : `Skipped ${String(availableFromOffset - state.examinedBytes)} trailing byte(s) at offset ${String(options.scanOffset + state.examinedBytes)} that did not form a complete instruction.`;
     coverageAcc.recordOmission(msg);
     limitations.push(msg);
   }
@@ -345,11 +335,11 @@ const assembleFootprintReport = (
     },
     scan_range: {
       start: options.scanOffset,
-      end: options.scanOffset + options.scanBytes.length,
+      end: options.scanOffset + state.examinedBytes,
     },
     coverage: {
       status: coverageAcc.finalizeKnown(),
-      examined_bytes: options.scanBytes.length,
+      examined_bytes: state.examinedBytes,
       available_from_offset_bytes: availableFromOffset,
     },
     architecture_candidates: [...candidates],
@@ -394,21 +384,21 @@ const runOptionalRiscvStream = function* (
     return;
   }
   const rvState: RiscvFootprintState = {
+    isRv64: hint === "riscv64",
     rvLuiRegs: new Map(),
     riscvSignals: 0,
     riscvDerivedBase: null,
+    riscvMtvecAddress: null,
     riscvEntrySp: null,
     flags: state.flags,
     shouldStop: () => state.repBudgetExceeded,
     onMmioAddress: (addr) => recordMmioAddress(state, addr),
   };
-  yield* walkRiscvInstructionStream(
-    options.scanBytes,
-    rvState,
-    hint === "riscv64",
-  );
+  const rvBytes = yield* walkRiscvInstructionStream(options.scanBytes, rvState);
+  if (rvBytes > state.examinedBytes) state.examinedBytes = rvBytes;
   state.riscvSignals = rvState.riscvSignals;
   state.riscvDerivedBase = rvState.riscvDerivedBase;
+  state.riscvMtvecAddress = rvState.riscvMtvecAddress;
   state.riscvEntrySp = rvState.riscvEntrySp;
 };
 
@@ -432,12 +422,11 @@ export function* inspectFirmwareHardwareFootprintSteps(
     jsonStringByteLength(options.artifactPath) +
     candidates.length * MIN_CANDIDATE_JSON_BYTES;
   if (initialReserved > options.maxRepresentationBytes) {
-    return err(
-      makeRepBytesLimitError(options.maxRepresentationBytes, initialReserved),
-    );
+    return err(makeRepBytesLimitError(options.maxRepresentationBytes));
   }
   yield "step";
 
+  const alignedBytes = Math.floor(options.scanBytes.length / 4) * 4;
   const state: StreamScanState = {
     buckets: new Map(),
     overflowPages: new Set(),
@@ -447,9 +436,11 @@ export function* inspectFirmwareHardwareFootprintSteps(
     maxRepresentationBytes: options.maxRepresentationBytes,
     reservedRepBytes: initialReserved,
     repBudgetExceeded: false,
+    examinedBytes: alignedBytes,
     xtensaSignals: 0,
     riscvSignals: 0,
     riscvDerivedBase: null,
+    riscvMtvecAddress: null,
     riscvEntrySp: null,
   };
 
@@ -485,12 +476,7 @@ export function* inspectFirmwareHardwareFootprintSteps(
     );
   }
   if (state.repBudgetExceeded) {
-    return err(
-      makeRepBytesLimitError(
-        options.maxRepresentationBytes,
-        state.reservedRepBytes,
-      ),
-    );
+    return err(makeRepBytesLimitError(options.maxRepresentationBytes));
   }
 
   appendStreamCandidates(candidates, state, options);
