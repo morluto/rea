@@ -277,6 +277,7 @@
 * **analysis-view:** share required Protobuf page fields ([#16087](https://github.com/morluto/rea/issues/16087)) ([f910b59](https://github.com/morluto/rea/commit/f910b59e58e8f8cf6257a3a191f89f91f10f6e03))
 * **analysis-view:** share retained capture facet paging ([#16189](https://github.com/morluto/rea/issues/16189)) ([ac37460](https://github.com/morluto/rea/commit/ac37460f8e964dc01aaa1c236eee50f7029c8529))
 * **analysis-view:** share source-text result assembly ([#16343](https://github.com/morluto/rea/issues/16343)) ([663e48f](https://github.com/morluto/rea/commit/663e48fd73578f077c0f56e84805f27b1acbf500))
+* **analysis:** reuse managed graph coverage ([#16419](https://github.com/morluto/rea/issues/16419)) ([63acffa](https://github.com/morluto/rea/commit/63acffaca4a46405236be4cd527aa0a138e49491))
 * **analysis:** share feature trace collection paging ([#16412](https://github.com/morluto/rea/issues/16412)) ([fd4c5aa](https://github.com/morluto/rea/commit/fd4c5aa1497d6bb7d30cb5a691e40d38cc9153f2))
 * **analysis:** share managed collection selection context ([#16387](https://github.com/morluto/rea/issues/16387)) ([cef2112](https://github.com/morluto/rea/commit/cef21127f7ff06fa2bcf8b598c0d5754389b8bbe))
 * **analysis:** share mapping limitation representation ([#16394](https://github.com/morluto/rea/issues/16394)) ([0f3e495](https://github.com/morluto/rea/commit/0f3e4955ac26038d852049b25577f92f2b8fa1e0))
