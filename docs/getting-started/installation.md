@@ -675,6 +675,11 @@ These commands do not build the Windows x64 native addon or its manifest.
 Windows workflows that need native controls require the extra step in
 [Windows source checkouts](https://github.com/morluto/rea/blob/main/CONTRIBUTING.md#windows-source-checkouts).
 
+On hosts where Turborepo does not ship a binary (such as FreeBSD), run
+`npm run build:direct` instead of `npm run build:cached` (and after `git pull`).
+See [FreeBSD and other non-Turborepo source checkouts](https://github.com/morluto/rea/blob/main/CONTRIBUTING.md#freebsd-and-other-non-turborepo-source-checkouts)
+for the produced artifacts and available checks.
+
 Then run `npm link` once in the checkout to put its `rea` on your `PATH`, or,
 wherever these docs say `rea …`, run
 `node /absolute/path/to/rea/scripts/rea.mjs …`. Setup run this way registers
@@ -779,6 +784,7 @@ hosted connector; see [its configuration](client-configuration.md#other-client-s
 | Junie                     | `junie`                 |
 | Goose                     | `goose`                 |
 | Kilo Code                 | `kilo`                  |
+| Mistral Vibe CLI          | `vibe`                  |
 
 Some clients require a minimum release.
 `droid`, `dsh`, `kimi`, `qoder`, `trae`, `workbuddy` and `zcode` require
@@ -787,12 +793,30 @@ reject `rea setup --client freebuff` as an unsupported client. `lm_studio`
 requires a release after 6.8.0. `cline_vscode`, `cline_vscode_insiders`,
 `cline_vscodium`, `cline_cursor`, `cline_windsurf`, `kiro`, `mastracode`, `zed`,
 `amp`, `mcporter`, `fx`, `junie`, `goose` and `kilo` require a release after
-6.9.0. Setup never selects
+6.9.0. `vibe` requires a release after 7.0.0. Setup never selects
 `mcporter` from detection, because MCPorter already imports the registrations
 setup writes for other clients; select it with `--client mcporter`.
 
 See [client configuration and troubleshooting](client-configuration.md) for
 configuration paths, profiles, trust policies, and schema-limit workarounds.
+
+### Mistral Vibe CLI
+
+`rea setup --client vibe` manages a named `[[mcp_servers]]` stdio entry in
+`~/.vibe/config.toml` (or `$VIBE_HOME/config.toml`). To register REA manually
+when `rea` is on `PATH`:
+
+```bash
+vibe mcp add rea --transport stdio --command rea --arg mcp
+```
+
+Setup writes user-level configuration only (not project `.vibe/config.toml` or
+remote admin configuration). When `enable_mcp = false` is set in `config.toml`
+(or `VIBE_ENABLE_MCP` disables MCP), Vibe blocks MCP tools and native
+registration commands; setup refuses to report a usable registration and
+`rea doctor` explains why it is unavailable. See
+[Mistral Vibe CLI configuration](client-configuration.md#mistral-vibe-cli) for
+details and limits.
 
 ### DeepSeek Harness
 
@@ -2389,38 +2413,30 @@ without asking npm to resolve the workspace's dependency graph.
 
 ### Global installation wrapper
 
-The optional curl wrapper installs only the global npm package:
+The optional curl wrapper installs only the global npm package. Review an
+installer from a release tag before running it. This example uses 6.10.1.
+Replace the version to install a different release.
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/morluto/rea/main/install.sh | bash
+rea_version=6.10.1
+curl -fsSL "https://raw.githubusercontent.com/morluto/rea/rea-agents-${rea_version}/install.sh" -o rea-install.sh &&
+  less rea-install.sh &&
+  bash rea-install.sh --version "$rea_version"
 ```
 
-It prints the version, runtime, npm command, and destination before installing. When a controlling terminal exists it starts `rea setup`; otherwise it prints the command to run later.
+The tag selects the script revision. `--version` selects the npm package
+version. These commands do not verify a signature on the downloaded script. The
+script prints the version, runtime, npm command, and destination before
+installing. When a controlling terminal exists, it starts `rea setup`. Otherwise,
+it prints the command to run later.
 
-Pass options with `bash -s --`:
+The default-branch URL tracks `main` and is not a pinned release. Use it only
+when that moving script is intentional:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/morluto/rea/main/install.sh |
   bash -s -- --dry-run
 ```
-
-To review a version-pinned installer before running it, select the release
-version, download its tagged script, and inspect the downloaded file:
-
-```bash
-rea_version=6.7.0
-curl -fsSL "https://raw.githubusercontent.com/morluto/rea/rea-agents-${rea_version}/install.sh" -o rea-install.sh
-less rea-install.sh
-```
-
-After reviewing it, install the same package version:
-
-```bash
-bash rea-install.sh --version "$rea_version"
-```
-
-The tag pins the selected script revision; `--version` selects the npm package
-version. Neither command verifies a signature on the downloaded script.
 
 Supported options are `--version <semver>`, `--dry-run`, `--no-setup`, `--no-prompt`, and `--verbose`. Neither `--no-prompt` nor a non-interactive shell grants permission to install external dependencies.
 

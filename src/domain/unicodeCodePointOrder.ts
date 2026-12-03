@@ -3,6 +3,7 @@ export const compareUnicodeCodePoints = (
   left: string,
   right: string,
 ): number => {
+  if (left === right) return 0;
   let leftIndex = 0;
   let rightIndex = 0;
   while (leftIndex < left.length && rightIndex < right.length) {

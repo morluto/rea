@@ -71,7 +71,7 @@ msgstr "작성자: N0zoM1z0 · 2026년 10월 10일"
 #: website/public/examples/dino-lab/index.html:520
 #: website/public/faq/index.html:619
 #: website/public/first-investigation/index.html:579
-#: website/public/get-started/index.html:1897
+#: website/public/get-started/index.html:1902
 #: website/public/guides/browser/index.html:552
 #: website/public/guides/index.html:346
 #: website/public/guides/javascript/index.html:556
@@ -3029,10 +3029,10 @@ msgstr "터미널"
 #: website/public/get-started/index.html:1617
 #: website/public/get-started/index.html:1676
 #: website/public/get-started/index.html:1695
-#: website/public/get-started/index.html:1717
-#: website/public/get-started/index.html:1760
-#: website/public/get-started/index.html:1790
-#: website/public/get-started/index.html:1812
+#: website/public/get-started/index.html:1719
+#: website/public/get-started/index.html:1765
+#: website/public/get-started/index.html:1795
+#: website/public/get-started/index.html:1817
 msgctxt "page:get-started/index.html"
 msgid "Copy"
 msgstr "복사"
@@ -3246,7 +3246,7 @@ msgid ""
 msgstr "{ph0}모든 시스템:{ph1} 폴더를 터미널 창으로 드래그하면 해당 경로가 나타납니다."
 
 #: website/public/get-started/index.html:1022
-#: website/public/get-started/index.html:1783
+#: website/public/get-started/index.html:1788
 msgctxt "page:get-started/index.html"
 msgid "In a terminal, put quotes around a path that contains spaces."
 msgstr "터미널에서는 공백이 있는 경로를 따옴표로 감싸세요."
@@ -3386,18 +3386,18 @@ msgid ""
 msgstr ""
 "macOS 또는 Linux에서 Hopper를 연결하세요. 위 설정 명령은 기존 설치를 찾거나, 승인할 수 있는 설치 계획을 제안합니다."
 
-#: website/public/get-started/index.html:1741
+#: website/public/get-started/index.html:1746
 msgctxt "page:get-started/index.html"
 msgid "Getting help"
 msgstr "도움 받기"
 
-#: website/public/get-started/index.html:1743
+#: website/public/get-started/index.html:1748
 msgctxt "page:get-started/index.html"
 msgid "If your agent doesn't see REA"
 msgstr "에이전트에서 REA가 보이지 않을 때"
 
 #. {ph0}: <code>doctor</code>
-#: website/public/get-started/index.html:1744
+#: website/public/get-started/index.html:1749
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -3405,22 +3405,22 @@ msgid ""
 "{ph0}; for Codex:"
 msgstr "설정 후 클라이언트를 다시 시작하거나 연결하세요. {ph0}로 REA 연결을 확인할 수 있습니다. Codex의 예:"
 
-#: website/public/get-started/index.html:1755
+#: website/public/get-started/index.html:1760
 msgctxt "page:get-started/index.html"
 msgid "If a provider needs attention"
 msgstr "분석 도구에 문제가 있을 때"
 
-#: website/public/get-started/index.html:1756
+#: website/public/get-started/index.html:1761
 msgctxt "page:get-started/index.html"
 msgid "Check the provider you're using. For Ghidra:"
 msgstr "사용 중인 분석 도구를 확인하세요. Ghidra의 예:"
 
-#: website/public/get-started/index.html:1759
+#: website/public/get-started/index.html:1764
 msgctxt "page:get-started/index.html"
 msgid "Check one provider"
 msgstr "분석 도구 하나 진단"
 
-#: website/public/get-started/index.html:1771
+#: website/public/get-started/index.html:1776
 msgctxt "page:get-started/index.html"
 msgid "The report gives the failed check and a suggested next step."
 msgstr "보고서에 실패한 검사와 권장 후속 조치가 나옵니다."
@@ -3429,7 +3429,7 @@ msgstr "보고서에 실패한 검사와 권장 후속 조치가 나옵니다."
 #. {ph1}: </a >
 #. {ph2}: <span>
 #. {ph3}: </span>
-#: website/public/get-started/index.html:1837
+#: website/public/get-started/index.html:1842
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -3440,7 +3440,7 @@ msgstr "{ph0}REA FAQ{ph1}{ph2}업데이트, 에이전트, 분석에 관한 자�
 #. {ph1}: </a >
 #. {ph2}: <span >
 #. {ph3}: </span >
-#: website/public/get-started/index.html:1841
+#: website/public/get-started/index.html:1846
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -3452,7 +3452,7 @@ msgstr "{ph0}분석 가이드 선택{ph1}{ph2}바이너리, Electron 앱, 브라
 #. {ph1}: </a >
 #. {ph2}: <span>
 #. {ph3}: </span>
-#: website/public/get-started/index.html:1848
+#: website/public/get-started/index.html:1853
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -3464,7 +3464,7 @@ msgstr "{ph0}GitHub 이슈{ph1}{ph2}실행한 명령과 진단 결과를 첨부�
 #. {ph1}: </a >
 #. {ph2}: <span>
 #. {ph3}: </span>
-#: website/public/get-started/index.html:1852
+#: website/public/get-started/index.html:1857
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -3537,12 +3537,12 @@ msgctxt "page:get-started/index.html"
 msgid "Copy CLI installation command"
 msgstr "CLI 설치 명령 복사"
 
-#: website/public/get-started/index.html:1760
+#: website/public/get-started/index.html:1765
 msgctxt "page:get-started/index.html"
 msgid "Copy provider diagnosis command"
 msgstr "분석 도구 진단 명령 복사"
 
-#: website/public/get-started/index.html:1897
+#: website/public/get-started/index.html:1902
 msgctxt "page:get-started/index.html"
 msgid "Back to top"
 msgstr "맨 위로"
@@ -13090,14 +13090,7 @@ msgid ""
 "list. Ghidra must be configured first."
 msgstr "{ph0}을 대상의 함수 목록에 있는 함수 이름이나 주소로 바꾸세요. 먼저 Ghidra를 설정해야 합니다."
 
-#: website/public/get-started/index.html:1710
-msgctxt "page:get-started/index.html"
-msgid ""
-"On macOS or Linux, you can also use the curl installer after preparing "
-"Node.js:"
-msgstr "macOS나 Linux에서는 Node.js를 준비한 뒤 curl 설치 프로그램을 사용할 수도 있습니다."
-
-#: website/public/get-started/index.html:1748
+#: website/public/get-started/index.html:1753
 msgctxt "page:get-started/index.html"
 msgid ""
 "Use the client check in step 3 with your setup ID. In editor clients, enable"
@@ -13106,12 +13099,12 @@ msgstr ""
 "3단계의 클라이언트 검사에 사용하는 설정 ID를 지정하세요. 편집기 클라이언트에서는 MCP 설정에서 REA를 활성화하고 에이전트 채팅에서"
 " 도구 사용을 허용하세요."
 
-#: website/public/get-started/index.html:1776
+#: website/public/get-started/index.html:1781
 msgctxt "page:get-started/index.html"
 msgid "Windows, WSL and paths with spaces"
 msgstr "Windows, WSL, 공백이 포함된 경로"
 
-#: website/public/get-started/index.html:1777
+#: website/public/get-started/index.html:1782
 msgctxt "page:get-started/index.html"
 msgid ""
 "Use Windows PowerShell for Windows clients and analysis tools. If your agent"
@@ -13122,19 +13115,19 @@ msgstr ""
 "Linux 환경 안에 Node.js와 REA를 설치하고 Linux 경로를 사용하세요. 헤드리스 분석 도구는 REA와 같은 호스트에서 "
 "실행됩니다."
 
-#: website/public/get-started/index.html:1786
+#: website/public/get-started/index.html:1791
 msgctxt "page:get-started/index.html"
 msgid "Windows setup command:"
 msgstr "Windows 설정 명령어:"
 
-#: website/public/get-started/index.html:1803
+#: website/public/get-started/index.html:1808
 msgctxt "page:get-started/index.html"
 msgid "Update or remove REA"
 msgstr "REA 업데이트 또는 제거하기"
 
 #. {ph0}: <code>rea update</code>
 #. {ph1}: <code>npx rea-agents@latest uninstall</code>
-#: website/public/get-started/index.html:1823
+#: website/public/get-started/index.html:1828
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -13145,7 +13138,7 @@ msgstr "전역 CLI를 설치했다면 {ph0}로 업데이트하세요. REA의 클
 #. {ph0}: <a href="https://github.com/morluto/rea/blob/main/docs/getting-
 #. started/installation.md#diagnose-update-and-remove" >
 #. {ph1}: </a >
-#: website/public/get-started/index.html:1829
+#: website/public/get-started/index.html:1834
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid "{ph0}Update and uninstall details{ph1}"
@@ -13177,9 +13170,9 @@ msgstr "Windows REA 설정 명령어 복사"
 #: website/public/get-started/index.html:1357
 #: website/public/get-started/index.html:1374
 #: website/public/get-started/index.html:1695
-#: website/public/get-started/index.html:1717
-#: website/public/get-started/index.html:1790
-#: website/public/get-started/index.html:1812
+#: website/public/get-started/index.html:1719
+#: website/public/get-started/index.html:1795
+#: website/public/get-started/index.html:1817
 msgctxt "page:get-started/index.html"
 msgid "Copy command"
 msgstr "명령어 복사"
@@ -13752,7 +13745,7 @@ msgid "Other install options: {ph0}{ph1} →{ph2}"
 msgstr "다른 설치 방법: {ph0}{ph1} →{ph2}"
 
 #. {ph0}: <code>rea setup</code>
-#: website/public/get-started/index.html:1728
+#: website/public/get-started/index.html:1733
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -13789,7 +13782,7 @@ msgstr "빌드한 소스 디렉터리에서 아래 {ph2} 명령 대신 {ph0}와 
 
 #. {ph0}: <code>rea</code>
 #. {ph1}: <code>"$HOME/.local/bin/rea" setup</code>
-#: website/public/get-started/index.html:1732
+#: website/public/get-started/index.html:1737
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid ""
@@ -14765,7 +14758,7 @@ msgid ""
 "commands, use {ph0} followed by the command."
 msgstr "업데이트가 출력하는 설정 갱신 명령을 실행하세요. CLI를 한 번 실행할 때는 {ph0} 뒤에 원하는 명령을 붙이세요."
 
-#: website/public/get-started/index.html:1804
+#: website/public/get-started/index.html:1809
 msgctxt "page:get-started/index.html"
 msgid ""
 "To refresh your agent connection, run the latest setup command again, review"
@@ -14782,7 +14775,7 @@ msgstr ""
 #: website/public/examples/dino-lab/index.html:494
 #: website/public/faq/index.html:593
 #: website/public/first-investigation/index.html:553
-#: website/public/get-started/index.html:1871
+#: website/public/get-started/index.html:1876
 #: website/public/guides/browser/index.html:526
 #: website/public/guides/index.html:320
 #: website/public/guides/javascript/index.html:530
@@ -14807,7 +14800,7 @@ msgstr "코딩 에이전트와 함께 어떤 앱이든 작동 방식을 이해�
 #: website/public/examples/dino-lab/index.html:497
 #: website/public/faq/index.html:596
 #: website/public/first-investigation/index.html:556
-#: website/public/get-started/index.html:1874
+#: website/public/get-started/index.html:1879
 #: website/public/guides/browser/index.html:529
 #: website/public/guides/index.html:323
 #: website/public/guides/javascript/index.html:533
@@ -14832,7 +14825,7 @@ msgstr "제품"
 #: website/public/examples/dino-lab/index.html:499
 #: website/public/faq/index.html:598
 #: website/public/first-investigation/index.html:558
-#: website/public/get-started/index.html:1876
+#: website/public/get-started/index.html:1881
 #: website/public/guides/browser/index.html:531
 #: website/public/guides/index.html:325
 #: website/public/guides/javascript/index.html:535
@@ -14858,7 +14851,7 @@ msgstr "{ph0}시작하기{ph1}"
 #: website/public/examples/dino-lab/index.html:500
 #: website/public/faq/index.html:599
 #: website/public/first-investigation/index.html:559
-#: website/public/get-started/index.html:1877
+#: website/public/get-started/index.html:1882
 #: website/public/guides/browser/index.html:532
 #: website/public/guides/index.html:326
 #: website/public/guides/javascript/index.html:536
@@ -14884,7 +14877,7 @@ msgstr "{ph0}가이드{ph1}"
 #: website/public/examples/dino-lab/index.html:501
 #: website/public/faq/index.html:600
 #: website/public/first-investigation/index.html:560
-#: website/public/get-started/index.html:1878
+#: website/public/get-started/index.html:1883
 #: website/public/guides/browser/index.html:533
 #: website/public/guides/index.html:327
 #: website/public/guides/javascript/index.html:537
@@ -14910,7 +14903,7 @@ msgstr "{ph0}사례{ph1}"
 #: website/public/examples/dino-lab/index.html:503
 #: website/public/faq/index.html:602
 #: website/public/first-investigation/index.html:562
-#: website/public/get-started/index.html:1880
+#: website/public/get-started/index.html:1885
 #: website/public/guides/browser/index.html:535
 #: website/public/guides/index.html:329
 #: website/public/guides/javascript/index.html:539
@@ -14934,7 +14927,7 @@ msgstr "{ph0}문서{ph1}"
 #: website/public/examples/dino-lab/index.html:507
 #: website/public/faq/index.html:606
 #: website/public/first-investigation/index.html:566
-#: website/public/get-started/index.html:1884
+#: website/public/get-started/index.html:1889
 #: website/public/guides/browser/index.html:539
 #: website/public/guides/index.html:333
 #: website/public/guides/javascript/index.html:543
@@ -14959,7 +14952,7 @@ msgstr "커뮤니티"
 #: website/public/examples/dino-lab/index.html:511
 #: website/public/faq/index.html:610
 #: website/public/first-investigation/index.html:570
-#: website/public/get-started/index.html:1888
+#: website/public/get-started/index.html:1893
 #: website/public/guides/browser/index.html:543
 #: website/public/guides/index.html:337
 #: website/public/guides/javascript/index.html:547
@@ -14985,7 +14978,7 @@ msgstr "{ph0}X{ph1}"
 #: website/public/examples/dino-lab/index.html:512
 #: website/public/faq/index.html:611
 #: website/public/first-investigation/index.html:571
-#: website/public/get-started/index.html:1889
+#: website/public/get-started/index.html:1894
 #: website/public/guides/browser/index.html:544
 #: website/public/guides/index.html:338
 #: website/public/guides/javascript/index.html:548
@@ -15011,7 +15004,7 @@ msgstr "{ph0}기여자{ph1}"
 #: website/public/examples/dino-lab/index.html:516
 #: website/public/faq/index.html:615
 #: website/public/first-investigation/index.html:575
-#: website/public/get-started/index.html:1893
+#: website/public/get-started/index.html:1898
 #: website/public/guides/browser/index.html:548
 #: website/public/guides/index.html:342
 #: website/public/guides/javascript/index.html:552
@@ -15027,6 +15020,23 @@ msgstr "{ph0}기여자{ph1}"
 msgctxt "shared"
 msgid "{ph0}MIT license{ph1}"
 msgstr "{ph0}MIT 라이선스{ph1}"
+
+#: website/public/get-started/index.html:1710
+msgctxt "page:get-started/index.html"
+msgid ""
+"On macOS or Linux, prepare Node.js first. Review an installer from a release"
+" tag before running it. This example uses 6.10.1. The default-branch script "
+"tracks main and is not a pinned release."
+msgstr ""
+"macOS 또는 Linux에서는 먼저 Node.js를 준비하세요. 릴리스 태그에서 가져온 설치 프로그램을 실행하기 전에 내용을 "
+"검토하세요. 이 예제에서는 6.10.1을 사용합니다. 기본 브랜치의 스크립트는 main의 변경 사항을 따라가며 특정 릴리스에 고정되어 "
+"있지 않습니다."
+
+#~ msgctxt "page:get-started/index.html"
+#~ msgid ""
+#~ "On macOS or Linux, you can also use the curl installer after preparing "
+#~ "Node.js:"
+#~ msgstr "macOS나 Linux에서는 Node.js를 준비한 뒤 curl 설치 프로그램을 사용할 수도 있습니다."
 
 #~ msgctxt "page:blog/index.html"
 #~ msgid "REA home"

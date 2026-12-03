@@ -1,3 +1,4 @@
+import { copyOwnRecord } from "../../kernel/isRecord.js";
 import {
   ArtifactReaderFailure,
   malformedArtifact,
@@ -362,13 +363,13 @@ const taggedEntry = (
       readonly body: Record<string, unknown>;
     }
   | undefined => {
-  const record = asRecord(value);
+  const record = copyOwnRecord(value);
   if (record === undefined) return undefined;
   const keys = Object.keys(record);
   const key = keys[0];
   if (keys.length !== 1 || key === undefined) return undefined;
   if (key !== "Dir" && key !== "File" && key !== "Symlink") return undefined;
-  const body = asRecord(record[key]);
+  const body = copyOwnRecord(record[key]);
   if (body === undefined) return undefined;
   return { kind: key, body };
 };
@@ -507,12 +508,6 @@ const booleanField = (
 
 const isSafeInteger = (value: unknown): value is number =>
   typeof value === "number" && Number.isSafeInteger(value);
-
-const asRecord = (value: unknown): Record<string, unknown> | undefined => {
-  if (typeof value !== "object" || value === null || Array.isArray(value))
-    return undefined;
-  return Object.fromEntries(Object.entries(value));
-};
 
 /** The walk stops at the first entry past the allowance; the total is unknown. */
 const denoVfsEntryLimit = (limits: DenoReaderLimits): ArtifactReaderFailure =>

@@ -211,9 +211,7 @@ const summarizeEvent = (
   };
   const text = (value: unknown): string | null => {
     const valid = stringOrNull(value);
-    return valid !== null && reserve(retainedTextBytes(valid))
-      ? detachedText(valid)
-      : null;
+    return valid !== null && reserve(retainedTextBytes(valid)) ? valid : null;
   };
   const list = (value: unknown): readonly string[] | null => {
     const valid = stringArrayOrNull(value);
@@ -222,7 +220,7 @@ const summarizeEvent = (
       (total, item) => total + retainedTextBytes(item),
       0,
     );
-    return reserve(bytes) ? valid.map(detachedText) : null;
+    return reserve(bytes) ? valid.slice() : null;
   };
   return {
     audit_id: auditId,
@@ -455,7 +453,7 @@ class KubernetesAuditScanner extends AuditLogLines {
       this.#unlistedVerbLines += 1;
       return;
     }
-    this.#verbCounts.set(detachedText(verb), 1);
+    this.#verbCounts.set(verb, 1);
   }
 
   #record(
@@ -497,11 +495,10 @@ class KubernetesAuditScanner extends AuditLogLines {
       response_code: suppressFields ? null : responseCode(event),
     };
     if (sampled === undefined) {
-      const key = detachedText(auditId);
-      this.#sample.set(key, {
+      this.#sample.set(auditId, {
         summary: summarizeEvent(
           suppressFields ? undefined : event,
-          key,
+          auditId,
           stageRecord,
           unsupported,
           this.#sampleFields,
@@ -509,7 +506,7 @@ class KubernetesAuditScanner extends AuditLogLines {
         seenStages: new Set([stage]),
         fieldsRecorded: !suppressFields,
       });
-      const created = this.#sample.get(key);
+      const created = this.#sample.get(auditId);
       if (created !== undefined && (depthLimited || budgetOmitted))
         created.summary = {
           ...created.summary,

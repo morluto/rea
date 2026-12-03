@@ -56,14 +56,24 @@ const recordCatalog = async () => {
       const closed = await session.close({ retainProviderDocuments: true });
       if (!closed.ok) throw closed.error;
     });
-    const server = createServer({ kind: "session", session }, { environment });
-    cleanup.push(() => server.close());
-    const client = new Client({ name: "rea-catalog-recorder", version: "1" });
-    cleanup.push(() => client.close());
-    const [clientTransport, serverTransport] =
-      InMemoryTransport.createLinkedPair();
-    await server.connect(serverTransport);
-    await client.connect(clientTransport);
+    const connectRecorder = async (
+      serverEnvironment,
+      name = "rea-catalog-recorder",
+    ) => {
+      const server = createServer(
+        { kind: "session", session },
+        { environment: serverEnvironment },
+      );
+      cleanup.push(() => server.close());
+      const client = new Client({ name, version: "1" });
+      cleanup.push(() => client.close());
+      const [clientTransport, serverTransport] =
+        InMemoryTransport.createLinkedPair();
+      await server.connect(serverTransport);
+      await client.connect(clientTransport);
+      return { server, client };
+    };
+    const { server, client } = await connectRecorder(environment);
     const tools = (await client.listTools()).tools.map((tool) => {
       const contract = TOOL_CONTRACTS.find(({ name }) => name === tool.name);
       if (contract === undefined) throw new Error(`Missing tool ${tool.name}`);
@@ -83,25 +93,10 @@ const recordCatalog = async () => {
     });
     // Record the compact schemas a legacy client receives. The SDK stamps or
     // wraps a non-object root before REA compacts that listing.
-    const compactServer = createServer(
-      { kind: "session", session },
-      {
-        environment: {
-          ...environment,
-          REA_MCP_OUTPUT_SCHEMA_PROFILE: "compact",
-        },
-      },
+    const { client: compactClient } = await connectRecorder(
+      { ...environment, REA_MCP_OUTPUT_SCHEMA_PROFILE: "compact" },
+      "rea-catalog-recorder-compact",
     );
-    cleanup.push(() => compactServer.close());
-    const compactClient = new Client({
-      name: "rea-catalog-recorder-compact",
-      version: "1",
-    });
-    cleanup.push(() => compactClient.close());
-    const [compactClientTransport, compactServerTransport] =
-      InMemoryTransport.createLinkedPair();
-    await compactServer.connect(compactServerTransport);
-    await compactClient.connect(compactClientTransport);
     const compactOutputSchemas = Object.fromEntries(
       (await compactClient.listTools()).tools.flatMap((tool) =>
         tool.outputSchema === undefined ? [] : [[tool.name, tool.outputSchema]],

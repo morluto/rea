@@ -567,6 +567,10 @@ const readOpenedBinaryTarget = async (
       new BinaryTargetError(path, reason, {
         constraint: "file_format_rejected",
         ...(diagnostics === undefined ? {} : { diagnostics }),
+        // inspect_artifact shares this detection, so only the explicit
+        // raw-binary load admits a file whose header no route recognizes.
+        remediationAction:
+          'Select a supported, well-formed target. To analyze a headerless firmware or memory image, open it with format "raw-binary", architecture and entry_point.',
       }),
     );
   }

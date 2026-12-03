@@ -307,6 +307,7 @@ export interface ArtifactReader {
     | "esp-flash-image"
     | "fit"
     | "swf"
+    | "mcuboot"
     | "qualcomm-mbn"
     | "apple-img4"
     | "ntfs-mft"

@@ -48,8 +48,8 @@ it("keeps the Android super record-limit error inline when the verified slot exc
     });
     const error = parseMcpToolError(limited).error;
     expect(error).toMatchObject({
-      code: "partial",
-      retryable: true,
+      code: "resource_constraint",
+      retryable: false,
       details: {
         reader_limit: {
           parameter: "artifact_limits.android_super_image.record_count",
@@ -112,8 +112,8 @@ it("keeps the Android super record-limit error inline when the verified slot exc
       },
     });
     expect(parseMcpToolError(explicit).error).toMatchObject({
-      code: "partial",
-      retryable: true,
+      code: "resource_constraint",
+      retryable: false,
       details: {
         partial_observation: { kind: "retained-evidence", evidence_id },
       },
@@ -148,8 +148,8 @@ it("opens backup geometry, then retains Android super partition provenance throu
     });
     const error = parseMcpToolError(limited).error;
     expect(error).toMatchObject({
-      code: "partial",
-      retryable: true,
+      code: "resource_constraint",
+      retryable: false,
       details: {
         reader_limit: {
           parameter: "artifact_limits.android_super_image.record_count",

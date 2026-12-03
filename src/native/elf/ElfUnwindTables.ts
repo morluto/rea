@@ -1460,7 +1460,7 @@ const decodeHeader = (
   }
   if (version !== 1) {
     fail(`.eh_frame_hdr version ${String(version)} is not decoded.`);
-    return { ...base, version };
+    return base;
   }
   const pointer = readEncoded(location.offset + 4, end, ptrEnc, {
     datarel,
@@ -1470,24 +1470,31 @@ const decodeHeader = (
   });
   if (pointer === null || pointer === "omit") {
     fail(".eh_frame_hdr eh_frame_ptr could not be decoded.");
-    return { ...base, version };
+    return base;
   }
   // An indirect eh_frame_ptr names a pointer slot, not .eh_frame, and is not
   // followed, so it locates nothing.
   if (pointer.indirect) {
     fail(INDIRECT_FRAME_POINTER);
-    return { ...base, version };
+    return base;
   }
+  const withPointer = (
+    facts: Partial<
+      Pick<
+        HeaderDecode,
+        "status" | "fde_count" | "table_entries" | "rows" | "decoded"
+      >
+    > = {},
+  ): HeaderDecode => ({
+    ...base,
+    eh_frame_pointer: hex(pointer.address),
+    ehFramePointer: pointer.address,
+    ...facts,
+  });
+
   // GNU ld writes omitted count and table encodings when it cannot build the
   // binary-search table. That is a valid header with no table, not a failure.
-  if (countEnc === DW_EH_PE_OMIT)
-    return {
-      ...base,
-      status: "present",
-      version,
-      eh_frame_pointer: hex(pointer.address),
-      ehFramePointer: pointer.address,
-    };
+  if (countEnc === DW_EH_PE_OMIT) return withPointer({ status: "present" });
   const countValue = readEncoded(pointer.next, end, countEnc, {
     datarel,
     textrel,
@@ -1496,65 +1503,32 @@ const decodeHeader = (
   });
   if (countValue === null || countValue === "omit" || countValue.address < 0n) {
     fail(".eh_frame_hdr FDE count could not be decoded.");
-    return {
-      ...base,
-      version,
-      eh_frame_pointer: hex(pointer.address),
-      ehFramePointer: pointer.address,
-    };
+    return withPointer();
   }
   // A non-zero indirect count is the address of a slot holding the count. The
   // slot is not followed, so the count, and with it the table, is unknown.
   if ((countEnc & 0x80) !== 0 && countValue.address !== 0n) {
     fail(INDIRECT_COUNT);
-    return {
-      ...base,
-      version,
-      eh_frame_pointer: hex(pointer.address),
-      ehFramePointer: pointer.address,
-    };
+    return withPointer();
   }
   if (countValue.address > 0xffffffffn) {
     fail(".eh_frame_hdr FDE count does not fit in 32 bits.");
-    return {
-      ...base,
-      version,
-      eh_frame_pointer: hex(pointer.address),
-      ehFramePointer: pointer.address,
-    };
+    return withPointer();
   }
   const count = safeInt(countValue.address);
   if (count === null || count < 0) {
     fail(".eh_frame_hdr FDE count could not be decoded.");
-    return {
-      ...base,
-      version,
-      eh_frame_pointer: hex(pointer.address),
-      ehFramePointer: pointer.address,
-    };
+    return withPointer();
   }
   // An omitted table is a valid header without a binary-search table; libgcc
   // then searches linearly. Test the sentinel before the indirect bit it sets.
   if (tableEnc === DW_EH_PE_OMIT)
-    return {
-      ...base,
-      status: "present",
-      version,
-      eh_frame_pointer: hex(pointer.address),
-      ehFramePointer: pointer.address,
-      fde_count: count,
-    };
+    return withPointer({ status: "present", fde_count: count });
   // Indirect table entries name pointer slots, not starts or FDEs. They are
   // not followed, so the table is neither compared nor used as a scan bound.
   if ((tableEnc & 0x80) !== 0) {
     fail(INDIRECT_TABLE);
-    return {
-      ...base,
-      version,
-      eh_frame_pointer: hex(pointer.address),
-      ehFramePointer: pointer.address,
-      fde_count: count,
-    };
+    return withPointer({ fde_count: count });
   }
   // The declared count is target-controlled: bound rows by the caller's
   // max_ranges budget and by how many rows the section bytes can hold before
@@ -1582,15 +1556,7 @@ const decodeHeader = (
     });
     if (start === null || start === "omit") {
       fail(".eh_frame_hdr table is truncated.");
-      return {
-        ...base,
-        version,
-        eh_frame_pointer: hex(pointer.address),
-        ehFramePointer: pointer.address,
-        fde_count: count,
-        table_entries: rows.length,
-        rows,
-      };
+      break;
     }
     const fde = readEncoded(start.next, end, tableEnc, {
       datarel,
@@ -1600,15 +1566,7 @@ const decodeHeader = (
     });
     if (fde === null || fde === "omit") {
       fail(".eh_frame_hdr table is truncated.");
-      return {
-        ...base,
-        version,
-        eh_frame_pointer: hex(pointer.address),
-        ehFramePointer: pointer.address,
-        fde_count: count,
-        table_entries: rows.length,
-        rows,
-      };
+      break;
     }
     rows.push({
       startValue: start.address,
@@ -1616,30 +1574,14 @@ const decodeHeader = (
     });
     cursor = fde.next;
   }
-  if (readable < count)
-    return {
-      ...base,
-      version,
-      eh_frame_pointer: hex(pointer.address),
-      ehFramePointer: pointer.address,
-      fde_count: count,
-      table_entries: rows.length,
-      rows,
-    };
-  return {
-    status: "present",
-    location,
-    version,
-    eh_frame_pointer_encoding: base.eh_frame_pointer_encoding,
-    fde_count_encoding: base.fde_count_encoding,
-    table_encoding: base.table_encoding,
-    eh_frame_pointer: hex(pointer.address),
-    ehFramePointer: pointer.address,
+  const decoded = rows.length === count;
+  return withPointer({
+    status: decoded ? "present" : "incomplete",
     fde_count: count,
     table_entries: rows.length,
     rows,
-    decoded: true,
-  };
+    decoded,
+  });
 };
 
 /** Fewest bytes one DW_EH_PE value of this encoding can occupy. */

@@ -1061,7 +1061,12 @@ it("keeps a supplied registration scope responsible for diagnostics and cleanup 
       ).find((status) => status.client === "cursor"),
     ).toMatchObject({ state: "invalid", command: [] });
     expect(resources.hasPending).toBe(true);
-    await expect(resources.close()).rejects.toThrow();
+    await expect(resources.close()).rejects.toMatchObject({
+      cleanup: {
+        reason: "held scoped registration descriptor",
+        resources: [config],
+      },
+    });
     held.release();
     await resources.close();
     expect(resources.hasPending).toBe(false);
@@ -1120,10 +1125,13 @@ it("keeps a supplied maintenance scope responsible for a refresh-check read whos
     expect(closeAttempts.length).toBeGreaterThan(0);
     // The scope owns the failed close, so its close retries it.
     expect(resources.hasPending).toBe(true);
-    await expect(resources.close()).rejects.toThrow();
+    await expect(resources.close()).rejects.toMatchObject({
+      cleanup: { reason: "held refresh-check descriptor", resources: [config] },
+    });
     released = true;
     await resources.close();
     expect(resources.hasPending).toBe(false);
+    expect(closeAttempts.length).toBeGreaterThan(0);
     expect(closeAttempts.every((handle) => handle.fd === -1)).toBe(true);
     expect(execute).not.toHaveBeenCalled();
   } finally {

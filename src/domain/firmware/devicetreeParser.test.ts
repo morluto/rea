@@ -53,13 +53,18 @@ describe("flattened devicetree", () => {
     },
   );
   it.each([
-    ["truncated header", (b: Buffer) => b.subarray(0, 32)],
+    [
+      "truncated header",
+      (b: Buffer) => b.subarray(0, 32),
+      "Truncated FDT header",
+    ],
     [
       "overlapping blocks",
       (b: Buffer) => {
         b.writeUInt32BE(72, 12);
         return b;
       },
+      "Overlapping FDT blocks",
     ],
     [
       "unterminated node",
@@ -67,6 +72,7 @@ describe("flattened devicetree", () => {
         b.fill(65, 76, b.readUInt32BE(12));
         return b;
       },
+      "Unterminated FDT name",
     ],
     [
       "bad string offset",
@@ -74,6 +80,7 @@ describe("flattened devicetree", () => {
         b.writeUInt32BE(0xffffffff, 88);
         return b;
       },
+      "FDT property string offset out of range",
     ],
     [
       "misaligned structure",
@@ -81,6 +88,7 @@ describe("flattened devicetree", () => {
         b.writeUInt32BE(73, 8);
         return b;
       },
+      "Misaligned FDT block",
     ],
     [
       "missing end",
@@ -88,9 +96,16 @@ describe("flattened devicetree", () => {
         b.writeUInt32BE(4, b.readUInt32BE(12) - 4);
         return b;
       },
+      "Missing FDT_END",
     ],
-  ] as const)("rejects %s", (_name, mutate) =>
-    expect(() => parse(mutate(devicetreeFixture()))).toThrow(),
+  ] as const)("rejects %s", (_name, mutate, message) =>
+    expect(() => parse(mutate(devicetreeFixture()))).toThrow(
+      expect.objectContaining({
+        _tag: "ParseFailureError",
+        kind: "malformed",
+        message,
+      }),
+    ),
   );
   it.each([16, 17])(
     "checks padding and required closing tokens before the v%s property limit",
@@ -458,6 +473,14 @@ it("accounts for string values serialized again in the summary", () => {
     }),
   ).not.toThrow();
 });
+it("rejects duplicate property-free sibling paths", () => {
+  const bytes = devicetreeFixture({
+    name: "",
+    children: [{ name: "empty" }, { name: "empty" }],
+  });
+  expect(() => parse(bytes)).toThrow("Duplicate FDT node path");
+});
+
 it("retains undecodable alias identities and labels the summary derived", () => {
   const report = parse(
     devicetreeFixture({
