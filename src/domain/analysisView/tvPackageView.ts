@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { artifactSummaryViewFields } from "./analysisViewBase.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
+import { boundedList } from "../boundedList.js";
 import { ok } from "../result.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
@@ -86,31 +87,43 @@ export const projectTizenPackageView = (
         ? null
         : {
             ...report.config_xml,
-            privileges: report.config_xml.privileges.slice(
-              0,
-              SUMMARY_ARRAY_LIMIT,
-            ),
-            features: report.config_xml.features.slice(0, SUMMARY_ARRAY_LIMIT),
-            access_origins: report.config_xml.access_origins.slice(
-              0,
-              SUMMARY_ARRAY_LIMIT,
-            ),
-            metadata: report.config_xml.metadata.slice(0, SUMMARY_ARRAY_LIMIT),
-            app_controls: report.config_xml.app_controls.slice(
-              0,
-              SUMMARY_ARRAY_LIMIT,
-            ),
+            privileges: [
+              ...boundedList(report.config_xml.privileges, SUMMARY_ARRAY_LIMIT)
+                .items,
+            ],
+            features: [
+              ...boundedList(report.config_xml.features, SUMMARY_ARRAY_LIMIT)
+                .items,
+            ],
+            access_origins: [
+              ...boundedList(
+                report.config_xml.access_origins,
+                SUMMARY_ARRAY_LIMIT,
+              ).items,
+            ],
+            metadata: [
+              ...boundedList(report.config_xml.metadata, SUMMARY_ARRAY_LIMIT)
+                .items,
+            ],
+            app_controls: [
+              ...boundedList(
+                report.config_xml.app_controls,
+                SUMMARY_ARRAY_LIMIT,
+              ).items,
+            ],
           },
     signatures: {
       ...report.signatures,
-      distributor_signatures: report.signatures.distributor_signatures.slice(
-        0,
-        SUMMARY_ARRAY_LIMIT,
-      ),
-      referenced_uris: report.signatures.referenced_uris.slice(
-        0,
-        SUMMARY_ARRAY_LIMIT,
-      ),
+      distributor_signatures: [
+        ...boundedList(
+          report.signatures.distributor_signatures,
+          SUMMARY_ARRAY_LIMIT,
+        ).items,
+      ],
+      referenced_uris: [
+        ...boundedList(report.signatures.referenced_uris, SUMMARY_ARRAY_LIMIT)
+          .items,
+      ],
     },
     coverage: report.coverage,
     content_count: report.contents.length,
@@ -164,11 +177,16 @@ export const projectWebosPackageView = (
         ? null
         : {
             ...report.appinfo,
-            required_permissions: report.appinfo.required_permissions.slice(
-              0,
-              SUMMARY_ARRAY_LIMIT,
-            ),
-            services: report.appinfo.services.slice(0, SUMMARY_ARRAY_LIMIT),
+            required_permissions: [
+              ...boundedList(
+                report.appinfo.required_permissions,
+                SUMMARY_ARRAY_LIMIT,
+              ).items,
+            ],
+            services: [
+              ...boundedList(report.appinfo.services, SUMMARY_ARRAY_LIMIT)
+                .items,
+            ],
           },
     coverage: report.coverage,
     content_count: report.contents.length,
