@@ -814,6 +814,7 @@
 * **cli:** share Unicode output capture setup ([#16307](https://github.com/morluto/rea/issues/16307)) ([246f63a](https://github.com/morluto/rea/commit/246f63a30469d5723e8b75916f6db48a9143efde))
 * **config:** reuse the Codex lifecycle client fixture ([#16038](https://github.com/morluto/rea/issues/16038)) ([4357caa](https://github.com/morluto/rea/commit/4357caa24431f0c2949bab2bc73a4143b65cdb38))
 * **config:** share Goose REA extension edit fixtures ([#16373](https://github.com/morluto/rea/issues/16373)) ([8901add](https://github.com/morluto/rea/commit/8901add08a6898e07f6b339c6eddf28fec5a9be0))
+* **config:** share stale DeepSeek Harness registration fixtures ([#16411](https://github.com/morluto/rea/issues/16411)) ([a1e101d](https://github.com/morluto/rea/commit/a1e101db1d965b1a37f7553240491212d4393edd))
 * **config:** share successful Vibe serialization fixtures ([#16369](https://github.com/morluto/rea/issues/16369)) ([6c31247](https://github.com/morluto/rea/commit/6c31247aa7b2afe6cc74a6eefe41d7fd76b94f55))
 * **contracts:** share advertised schema validator fixtures ([#16303](https://github.com/morluto/rea/issues/16303)) ([ae36c98](https://github.com/morluto/rea/commit/ae36c980ff1e66658b1d74e0e19d2bea45bac71a))
 * **contracts:** share output schema metadata fixtures ([#16016](https://github.com/morluto/rea/issues/16016)) ([e1afb0b](https://github.com/morluto/rea/commit/e1afb0bb15c0cfb67d95de6d7037a66a27c1c844))
