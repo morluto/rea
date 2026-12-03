@@ -366,7 +366,8 @@ const modules = {
   ),
   webSourceLocation: service(
     ({ environment, options }) =>
-      options.webSourceLocation ?? createWebSourceLocationService(environment),
+      options.webSourceLocation ??
+      createWebSourceLocationService(environment, true),
   ),
   webModuleTrace: service(
     ({ environment, options }) =>

@@ -26,6 +26,16 @@ const unusedManagedEvidence = (): never => {
   throw new Error("No managed comparison runs in this test");
 };
 
+const capturedResultOutput = (argv: readonly string[], missing: string) => {
+  const { destination, text: readText } = captureOutput();
+  const output = createCliResultOutput(
+    parseCliOutputArguments(argv),
+    destination,
+  );
+  if (output === undefined) throw new Error(missing);
+  return { output, readText };
+};
+
 const collect = async (
   value: unknown,
   format: "json" | "jsonl" = "json",
@@ -200,13 +210,10 @@ describe("incremental CLI JSON", () => {
 
 describe("CLI command output wrapping", () => {
   it("delivers a registered command through the result owner", async () => {
-    const { destination, text: readText } = captureOutput();
-    const output = createCliResultOutput(
-      parseCliOutputArguments(["--format", "json", "--full-output"]),
-      destination,
+    const { output, readText } = capturedResultOutput(
+      ["--format", "json", "--full-output"],
+      "Missing structured output surface",
     );
-    if (output === undefined)
-      throw new Error("Missing structured output surface");
 
     const cli = createCommandCli(output);
     registerCliCommand(cli, "fixture", {
@@ -234,7 +241,6 @@ describe("CLI result output surface", () => {
   it.each(["json", "yaml", "toon", "md"] as const)(
     "places typed analysis failures in the full-output error envelope (%s)",
     async (format) => {
-      const { destination, text: readText } = captureOutput();
       const failure = {
         error: "Analysis failed",
         code: "target_unavailable",
@@ -255,12 +261,10 @@ describe("CLI result output surface", () => {
         "--filter-output",
         "message",
       ];
-      const output = createCliResultOutput(
-        parseCliOutputArguments(argv),
-        destination,
+      const { output, readText } = capturedResultOutput(
+        argv,
+        "Missing structured output surface",
       );
-      if (output === undefined)
-        throw new Error("Missing structured output surface");
       const cli = createCommandCli(output);
       registerManagedCommands(cli, silentLogger, {
         runProviderAnalysis: async () => ({ ok: false, error: failure }),
@@ -329,13 +333,11 @@ describe("CLI result output surface", () => {
       isFailure: undefined,
     },
   ])("preserves $name as a full-output error payload", async (scenario) => {
-    const { destination, text: readText } = captureOutput();
     const argv = ["fixture", "--json", "--full-output"];
-    const output = createCliResultOutput(
-      parseCliOutputArguments(argv),
-      destination,
+    const { output, readText } = capturedResultOutput(
+      argv,
+      "Missing JSON output surface",
     );
-    if (output === undefined) throw new Error("Missing JSON output surface");
     const cli = createCommandCli(output);
     registerCliCommand(cli, "fixture", {
       run: () =>
@@ -400,13 +402,11 @@ it.each([
 ])(
   "applies $flags to an unhealthy doctor report and keeps exit 1",
   async ({ flags, expected, selectsDetail }) => {
-    const { destination, text: readText } = captureOutput();
     const argv = ["fixture", ...flags];
-    const output = createCliResultOutput(
-      parseCliOutputArguments(argv),
-      destination,
+    const { output, readText } = capturedResultOutput(
+      argv,
+      "Missing JSON output surface",
     );
-    if (output === undefined) throw new Error("Missing JSON output surface");
     const cli = createCommandCli(output);
     registerCliCommand(cli, "fixture", {
       run: () =>
@@ -435,7 +435,6 @@ it.each([
 
 describe("full-output token windows", () => {
   it("preserves token-window metadata when truncating a TOON failure", async () => {
-    const { destination, text: readText } = captureOutput();
     const argv = [
       "inspect-managed-artifact",
       "missing.dll",
@@ -445,11 +444,10 @@ describe("full-output token windows", () => {
       "--token-limit",
       "3",
     ];
-    const output = createCliResultOutput(
-      parseCliOutputArguments(argv),
-      destination,
+    const { output, readText } = capturedResultOutput(
+      argv,
+      "Missing TOON output surface",
     );
-    if (output === undefined) throw new Error("Missing TOON output surface");
     const cli = createCommandCli(output);
     registerManagedCommands(cli, silentLogger, {
       runProviderAnalysis: async () => ({
@@ -481,7 +479,6 @@ describe("full-output token windows", () => {
 
 describe("logger classification handoff", () => {
   it("honors an explicit success for data containing error-shaped fields", async () => {
-    const { destination, text: readText } = captureOutput();
     const result = {
       error: {
         code: "target_unavailable",
@@ -493,11 +490,10 @@ describe("logger classification handoff", () => {
       source: "captured-metadata",
     };
     const argv = ["fixture", "--json", "--full-output"];
-    const output = createCliResultOutput(
-      parseCliOutputArguments(argv),
-      destination,
+    const { output, readText } = capturedResultOutput(
+      argv,
+      "Missing JSON output surface",
     );
-    if (output === undefined) throw new Error("Missing JSON output surface");
     const cli = createCommandCli(output);
     registerCliCommand(cli, "fixture", {
       run: () =>
@@ -524,7 +520,6 @@ describe("logger classification handoff", () => {
 
 describe("full-output token counts", () => {
   it("counts the full failure payload before applying output filters", async () => {
-    const { destination, text: readText } = captureOutput();
     const failure = {
       code: "target_unavailable",
       category: "unavailable",
@@ -542,11 +537,10 @@ describe("full-output token counts", () => {
       "--filter-output",
       "message",
     ];
-    const output = createCliResultOutput(
-      parseCliOutputArguments(argv),
-      destination,
+    const { output, readText } = capturedResultOutput(
+      argv,
+      "Missing JSON output surface",
     );
-    if (output === undefined) throw new Error("Missing JSON output surface");
     await output.write(failure, {
       command: "inspect-managed-artifact",
       duration: "0ms",
@@ -601,9 +595,8 @@ describe("full-output token counts", () => {
   });
 
   it("normalizes exhausted failure window display coordinates", async () => {
-    const { destination, text: readText } = captureOutput();
-    const output = createCliResultOutput(
-      parseCliOutputArguments([
+    const { output, readText } = capturedResultOutput(
+      [
         "fixture",
         "--format",
         "toon",
@@ -612,10 +605,9 @@ describe("full-output token counts", () => {
         "100000",
         "--token-limit",
         "3",
-      ]),
-      destination,
+      ],
+      "Missing output surface",
     );
-    if (output === undefined) throw new Error("Missing output surface");
     await output.write(
       {
         code: "target_unavailable",
@@ -787,17 +779,10 @@ describe("streamed CLI filtered selections", () => {
   ] as const)(
     "keeps the selected value of --filter-output %s in %s",
     async (filter, format, expected) => {
-      const { destination, text: readText } = captureOutput();
-      const output = createCliResultOutput(
-        parseCliOutputArguments([
-          "--format",
-          format,
-          "--filter-output",
-          filter,
-        ]),
-        destination,
+      const { output, readText } = capturedResultOutput(
+        ["--format", format, "--filter-output", filter],
+        "Missing JSON output surface",
       );
-      if (output === undefined) throw new Error("Missing JSON output surface");
       await output.write(
         { raw_result: null, nested: { value: null }, count: 0, enabled: false },
         { command: "fixture", duration: "1ms" },

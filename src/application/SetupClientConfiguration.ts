@@ -2,6 +2,7 @@ import type { ArtifactResourceScope } from "../resources/index.js";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import { readClientPolicyBlock } from "./GeminiClientSettings.js";
 import {
+  throwCleanupFailure,
   readClientConfigurationFiles,
   selectKiroAgentConfigurationPath,
   inlineRegistrationEnvironment,
@@ -1137,10 +1138,6 @@ const inspectClientDocument = async (
     status: "update",
     backupPath: backupSelection.value.backupPath,
   };
-};
-
-const throwCleanupFailure = (error: ClientConfigurationFileError): void => {
-  if (error.cleanupFailure !== undefined) throw error.cleanupFailure;
 };
 
 /** Setup cannot write around a read-only inline layer that overrides REA. */

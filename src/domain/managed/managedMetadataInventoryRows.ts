@@ -127,16 +127,8 @@ export const readAssembly = (
     layout,
     cursor.readIndex(layout.blobIndexSize),
   );
-  const name = readMetadataString(
-    bytes,
-    layout,
-    cursor.readIndex(layout.stringIndexSize),
-  );
-  const culture = readMetadataString(
-    bytes,
-    layout,
-    cursor.readIndex(layout.stringIndexSize),
-  );
+  const name = cursor.readString(layout);
+  const culture = cursor.readString(layout);
   return {
     name,
     version,
@@ -168,11 +160,7 @@ const assemblyRefHeader = (
     version,
     flags: cursor.u32(),
     keyIndex: cursor.readIndex(layout.blobIndexSize),
-    name: readMetadataString(
-      bytes,
-      layout,
-      cursor.readIndex(layout.stringIndexSize),
-    ),
+    name: cursor.readString(layout),
     token: metadataToken(35, row),
     row_offset: cursor.start,
   };
@@ -197,11 +185,7 @@ export const readAssemblyReference = (
     assemblyRefHeader(bytes, layout, row);
   try {
     const keyOrToken = readMetadataBlob(bytes, layout, keyIndex);
-    const culture = readMetadataString(
-      bytes,
-      layout,
-      cursor.readIndex(layout.stringIndexSize),
-    );
+    const culture = cursor.readString(layout);
     const hashValue = readMetadataBlob(
       bytes,
       layout,
@@ -535,11 +519,7 @@ export const readResource = ({
   const cursor = metadataRowCursor(bytes, layout, 40, row);
   const declaredOffset = cursor.u32();
   const flags = cursor.u32();
-  const name = readMetadataString(
-    bytes,
-    layout,
-    cursor.readIndex(layout.stringIndexSize),
-  );
+  const name = cursor.readString(layout);
   const implementationOffset = cursor.offset;
   const implementationRaw = cursor.readIndex(
     layout.codedIndexSize("Implementation"),

@@ -262,6 +262,7 @@ export const analysisViewCaptureFixture = () =>
 
 export const analysisViewCaptureEvidence = (
   capture = analysisViewCaptureFixture(),
+  sensitiveValueCount = 0,
 ): Evidence =>
   createEvidence(
     capture.artifact.sha256 === null
@@ -274,7 +275,7 @@ export const analysisViewCaptureEvidence = (
     { id: "fixture", name: "fixture", version: "1" },
     {
       operation: "inspect_web_network_capture",
-      parameters: { sensitive_value_count: 0 },
+      parameters: { sensitive_value_count: sensitiveValueCount },
       result: capture,
       confidence: "observed",
     },

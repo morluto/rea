@@ -118,10 +118,17 @@ const unityFsTruncatedFailure = (detail: string): ArtifactReaderFailure =>
 
 const align16 = (value: number): number => (value + 15) & ~15;
 
-const unityFsBlockNeedsDecode = (compression: number): boolean =>
-  compression === UNITYFS_COMPRESSION_LZMA ||
-  compression === UNITYFS_COMPRESSION_LZ4 ||
-  compression === UNITYFS_COMPRESSION_LZ4HC;
+export const unityFsBlockCodec = (
+  compression: number,
+): "LZMA" | "LZ4" | undefined => {
+  if (compression === UNITYFS_COMPRESSION_LZMA) return "LZMA";
+  if (
+    compression === UNITYFS_COMPRESSION_LZ4 ||
+    compression === UNITYFS_COMPRESSION_LZ4HC
+  )
+    return "LZ4";
+  return undefined;
+};
 
 /**
  * Whether a block's content can be decoded within this reader's per-decode
@@ -135,7 +142,8 @@ const blockUnavailability = (
 ): UnityFsBlock["unavailable"] => {
   if (uncompressedSize === 0 || compression === UNITYFS_COMPRESSION_NONE)
     return undefined;
-  if (!unityFsBlockNeedsDecode(compression)) return "unsupported-compression";
+  if (unityFsBlockCodec(compression) === undefined)
+    return "unsupported-compression";
   // Name the bound that refused the block, decoded first.
   if (uncompressedSize > MAX_BLOCK_UNCOMPRESSED_BYTES) return "decoded-budget";
   if (compressedSize > MAX_BLOCK_ENCODED_BYTES) return "encoded-budget";
@@ -209,7 +217,7 @@ export const readUnityFsHeader = async (
     return { ...common, layout: { status: "unsupported-layout" } };
   if (
     compression !== UNITYFS_COMPRESSION_NONE &&
-    !unityFsBlockNeedsDecode(compression)
+    unityFsBlockCodec(compression) === undefined
   )
     return { ...common, layout: { status: "unsupported-compression" } };
   const position = layout.headerAligned
@@ -251,19 +259,10 @@ const decodeBlocksInfoTable = async (
       );
     return compressed;
   }
-  if (
-    compression === UNITYFS_COMPRESSION_LZ4 ||
-    compression === UNITYFS_COMPRESSION_LZ4HC
-  )
+  const codec = unityFsBlockCodec(compression);
+  if (codec !== undefined)
     return decodeUnityFsCompressedBlock(
-      "LZ4",
-      compressed,
-      header.uncompressedBlocksInfoSize,
-      signal,
-    );
-  if (compression === UNITYFS_COMPRESSION_LZMA)
-    return decodeUnityFsCompressedBlock(
-      "LZMA",
+      codec,
       compressed,
       header.uncompressedBlocksInfoSize,
       signal,
