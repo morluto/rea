@@ -916,6 +916,7 @@
 * **labview:** share single-block RSRC fixture assembly ([#15980](https://github.com/morluto/rea/issues/15980)) ([36f26c2](https://github.com/morluto/rea/commit/36f26c263747282f67b88476bda589ef3f9410b1))
 * **lint:** reuse the numeric limit registry fixture ([#16156](https://github.com/morluto/rea/issues/16156)) ([27444f5](https://github.com/morluto/rea/commit/27444f5ee69a06b3f9f5c055645ea9143fcbb74e))
 * **lint:** share repository project fixture execution ([#15923](https://github.com/morluto/rea/issues/15923)) ([18e2808](https://github.com/morluto/rea/commit/18e2808013e2101ebc63dcbc30d424e32c0d1e00))
+* **linux:** share utmp record defaults ([#16420](https://github.com/morluto/rea/issues/16420)) ([3df45ce](https://github.com/morluto/rea/commit/3df45ce8168231a0c3a2dcbb9095b1e46ad60604))
 * **macho:** reuse lipo output fixtures ([#15461](https://github.com/morluto/rea/issues/15461)) ([0e7bb9e](https://github.com/morluto/rea/commit/0e7bb9e18e70333c014971631f4a4b148385b853))
 * **macho:** share dylib platform fixtures ([#16254](https://github.com/morluto/rea/issues/16254)) ([8eabbd1](https://github.com/morluto/rea/commit/8eabbd1ca4b8489aa6c4a5a36b29d14ffa8ccf68))
 * **macos-pkg:** reuse gzip CPIO fixture ([#15489](https://github.com/morluto/rea/issues/15489)) ([a260cac](https://github.com/morluto/rea/commit/a260cac0205fb303a8e9d7897ad5b84168dbeb63))
