@@ -66,7 +66,7 @@ const executeWakaruRecovery = async (context: RecoveryWorkspace) => {
   const staging = join(root, "modules");
   const commandContext = {
     command: engine.command.invocationPath,
-    limiter: engine.limiter.invocationPath,
+    limiter: engine.limiter?.invocationPath ?? null,
     cwd: root,
     deadline: context.deadline,
     environment: environment,
@@ -74,13 +74,17 @@ const executeWakaruRecovery = async (context: RecoveryWorkspace) => {
     ...(launcher === undefined ? {} : { launcher: launcher }),
     resources,
   };
+  const assertedCommands = [
+    engine.command,
+    ...(engine.limiter === null ? [] : [engine.limiter]),
+  ];
   const run = async (execution: Parameters<typeof runWakaruCommand>[0]) => {
-    for (const selected of [engine.command, engine.limiter])
+    for (const selected of assertedCommands)
       await assertArtifactCommandPath(selected, OPERATION, {
         signal: options?.signal,
       });
     const output = await runWakaruCommand(execution);
-    for (const selected of [engine.command, engine.limiter])
+    for (const selected of assertedCommands)
       await assertArtifactCommandPath(selected, OPERATION, {
         capturedOutput: {
           stdout: output.stdout,
@@ -235,7 +239,14 @@ export const prepareWakaruExecution = async (context: RecoveryWorkspace) => {
           path: module.artifact.path,
         })),
       ],
-      limitations: result.limitations,
+      limitations: [
+        ...result.limitations,
+        ...(engine.limiter === null
+          ? [
+              `Resource limits are not enforced on this host: util-linux prlimit is unavailable, so the Wakaru worker runs without the ${String(RECOVERY_LIMITS.addressSpaceBytes)}-byte address-space ceiling, ${String(RECOVERY_LIMITS.outputBytes)}-byte output cap and ${String(RECOVERY_LIMITS.cpuSeconds)}-second CPU limit. The ${String(RECOVERY_LIMITS.timeoutMs)} ms operation deadline still applies.`,
+            ]
+          : []),
+      ],
     },
   );
 };
