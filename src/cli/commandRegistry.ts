@@ -238,25 +238,18 @@ const getOperationCommandIndex = (
   for (const entry of entries) {
     const own = commandOwnOperations(entry);
     const primaryName = own[0]?.name;
-    for (let index = 0; index < own.length; index += 1) {
-      const matched = own[index]!;
-      const opName = matched.name;
+    for (const { name: opName, selector } of own) {
       const command =
-        matched.selector === undefined
-          ? entry.name
-          : `${entry.name} ${matched.selector}`;
+        selector === undefined ? entry.name : `${entry.name} ${selector}`;
       if (entry.name === cliCommandFor(opName) && !canonical.has(opName))
         canonical.set(opName, command);
-      if (entry.source.kind === "contract") {
-        if (primaryName === opName) {
-          if (!contractPrimary.has(opName))
-            contractPrimary.set(opName, command);
-        } else if (!contractSecondary.has(opName)) {
-          contractSecondary.set(opName, command);
-        }
-      } else if (!otherMatch.has(opName)) {
-        otherMatch.set(opName, command);
-      }
+      const tier =
+        entry.source.kind !== "contract"
+          ? otherMatch
+          : primaryName === opName
+            ? contractPrimary
+            : contractSecondary;
+      if (!tier.has(opName)) tier.set(opName, command);
     }
   }
   cached = { canonical, contractPrimary, contractSecondary, otherMatch };

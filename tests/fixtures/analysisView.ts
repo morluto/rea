@@ -173,15 +173,7 @@ export const analysisViewJavaScriptAnalysisWithSource =
       coverage: analysis.graph.coverage,
       limitations: analysis.graph.limitations,
     });
-    const { graph_id: _graphId, ...semantic } = analysis.semantic_graph;
-    return javascriptApplicationAnalysisResultSchema.parse({
-      ...analysis,
-      graph,
-      semantic_graph: createJavaScriptSemanticGraph({
-        ...semantic,
-        application_graph_id: graph.graph_id,
-      }),
-    });
+    return analysisViewBindJavaScriptGraphs(analysis, graph);
   };
 
 /** Rebind a companion semantic graph after replacing the application graph. */

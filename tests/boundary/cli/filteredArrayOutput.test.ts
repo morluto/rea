@@ -23,20 +23,12 @@ const freezeRecursively = <T>(value: T): T => {
   return Object.freeze(value);
 };
 
-const runFilteredCli = async (
+const runRows = async (
   value: unknown,
-  format: "json" | "jsonl" | "yaml" | "toon" | "md" | "csv" | "tsv",
-  filter?: string,
-  fields?: readonly string[],
+  flags: readonly string[],
   expectedExitCode = 0,
 ): Promise<string> => {
-  const args = [
-    "rows",
-    "--format",
-    format,
-    ...(filter === undefined ? [] : ["--filter-output", filter]),
-    ...(fields === undefined ? [] : ["--columns", fields.join(",")]),
-  ];
+  const args = ["rows", ...flags];
   const { destination, text: capturedText } = captureOutput();
   const output = createCliResultOutput(
     parseCliOutputArguments(args),
@@ -59,6 +51,24 @@ const runFilteredCli = async (
   expect(output.failed).toBe(false);
   return capturedText();
 };
+
+const runFilteredCli = (
+  value: unknown,
+  format: "json" | "jsonl" | "yaml" | "toon" | "md" | "csv" | "tsv",
+  filter?: string,
+  fields?: readonly string[],
+  expectedExitCode = 0,
+): Promise<string> =>
+  runRows(
+    value,
+    [
+      "--format",
+      format,
+      ...(filter === undefined ? [] : ["--filter-output", filter]),
+      ...(fields === undefined ? [] : ["--columns", fields.join(",")]),
+    ],
+    expectedExitCode,
+  );
 
 it.each([
   ["rows[0].name", ["first"]],
@@ -312,33 +322,13 @@ it.each(
     const value = Object.freeze(
       source.map((item) => Object.freeze({ ...item })),
     );
-    const args = [
-      "rows",
+    const text = await runRows(value, [
       "--format",
       format,
       "--filter-output",
       "selected",
       ...(full ? ["--full-output"] : []),
-    ];
-    const { destination, text: capturedText } = captureOutput();
-    const output = createCliResultOutput(
-      parseCliOutputArguments(args),
-      destination,
-    );
-    if (output === undefined) throw new Error("Missing CLI output owner");
-    const cli = createCommandCli(output);
-    registerCliCommand(cli, "rows", { run: () => value });
-    let fallback = "";
-    let status = 0;
-    await cli.serve(args, {
-      stdout: (text) => {
-        if (!output.handled) fallback += text;
-      },
-      exit: (code) => {
-        status = code;
-      },
-    });
-    const text = capturedText();
+    ]);
     if (full && format === "jsonl") {
       const records = text
         .trimEnd()
@@ -360,10 +350,6 @@ it.each(
     else if (format === "json")
       expect(JSON.parse(text)).toEqual([1, null, null]);
     else expect(text).toBe("1\nnull\nnull\n");
-    expect(fallback).toBe("");
-    expect(status).toBe(0);
-    expect(output.handled).toBe(true);
-    expect(output.failed).toBe(false);
     expect(value).toEqual(source);
   },
 );
@@ -371,35 +357,16 @@ it.each(
 it.each(["json", "jsonl"] as const)(
   "counts the normalized filtered %s records",
   async (format) => {
-    const args = [
-      "rows",
+    const text = await runRows(source, [
       "--format",
       format,
       "--filter-output",
       "selected",
       "--token-count",
-    ];
-    const { destination, text: capturedText } = captureOutput();
-    const output = createCliResultOutput(
-      parseCliOutputArguments(args),
-      destination,
-    );
-    if (output === undefined) throw new Error("Missing CLI output owner");
-    const cli = createCommandCli(output);
-    registerCliCommand(cli, "rows", { run: () => source });
-    let fallback = "";
-    await cli.serve(args, {
-      exit: (code) => {
-        expect(code).toBe(0);
-      },
-      stdout: (text) => {
-        if (!output.handled) fallback += text;
-      },
-    });
-    expect(capturedText()).toBe(
+    ]);
+    expect(text).toBe(
       `${estimateTokenCount(format === "json" ? renderCliDocument([1, null, null], "json", false) : formatCliOutput([1, null, null], format) + "\n")}\n`,
     );
-    expect(fallback).toBe("");
   },
 );
 
