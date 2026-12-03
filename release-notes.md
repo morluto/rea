@@ -992,6 +992,7 @@
 * **kimi:** share registration status lookups ([#15886](https://github.com/morluto/rea/issues/15886)) ([95f6b4f](https://github.com/morluto/rea/commit/95f6b4f4f0918f669d51c184aa1941d4cac345f4))
 * **labview:** share single-block RSRC fixture assembly ([#15980](https://github.com/morluto/rea/issues/15980)) ([36f26c2](https://github.com/morluto/rea/commit/36f26c263747282f67b88476bda589ef3f9410b1))
 * **lint:** reuse the numeric limit registry fixture ([#16156](https://github.com/morluto/rea/issues/16156)) ([27444f5](https://github.com/morluto/rea/commit/27444f5ee69a06b3f9f5c055645ea9143fcbb74e))
+* **lint:** share buffer equality fixture diagnostics ([#16510](https://github.com/morluto/rea/issues/16510)) ([6e85a56](https://github.com/morluto/rea/commit/6e85a561d67a94908995e356a8c33c5c62b9b5d5))
 * **lint:** share raw file-handle close expectations ([#16436](https://github.com/morluto/rea/issues/16436)) ([1a66acd](https://github.com/morluto/rea/commit/1a66acd6447b31862668221604dc9119f929707c))
 * **lint:** share repository project fixture execution ([#15923](https://github.com/morluto/rea/issues/15923)) ([18e2808](https://github.com/morluto/rea/commit/18e2808013e2101ebc63dcbc30d424e32c0d1e00))
 * **linux:** share utmp record defaults ([#16420](https://github.com/morluto/rea/issues/16420)) ([3df45ce](https://github.com/morluto/rea/commit/3df45ce8168231a0c3a2dcbb9095b1e46ad60604))
