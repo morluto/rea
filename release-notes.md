@@ -392,6 +392,7 @@
 * **desktop:** share checkpoint version traversal ([#16272](https://github.com/morluto/rea/issues/16272)) ([ad6f213](https://github.com/morluto/rea/commit/ad6f2130ed0871969eba7889cc53718debad50c9))
 * **desktop:** share completed command answer recovery ([#15156](https://github.com/morluto/rea/issues/15156)) ([e6a39f8](https://github.com/morluto/rea/commit/e6a39f815a0854b25b7cd99c2935ba29312f802c))
 * **desktop:** share listed state difference construction ([#16374](https://github.com/morluto/rea/issues/16374)) ([6b109f7](https://github.com/morluto/rea/commit/6b109f7aa44c937083d178c49b8571e64fe70cc6))
+* **desktop:** share placed note text checks ([#16416](https://github.com/morluto/rea/issues/16416)) ([3a78b43](https://github.com/morluto/rea/commit/3a78b4324cdc52b564cff996746345cf8733b062))
 * **desktop:** share xml member attribute lookup ([#15657](https://github.com/morluto/rea/issues/15657)) ([5bfd26f](https://github.com/morluto/rea/commit/5bfd26f719155b085da9982d5b3104ca3f0d3d94))
 * **desktop:** share XML member position analysis ([#15572](https://github.com/morluto/rea/issues/15572)) ([07a7135](https://github.com/morluto/rea/commit/07a7135762c789932ab24d591e090b4e534594a1))
 * **desktop:** share XML selector container checks ([#16329](https://github.com/morluto/rea/issues/16329)) ([57274a7](https://github.com/morluto/rea/commit/57274a7cdff6da87d4d84a01eb6720c3cbe2c349))
