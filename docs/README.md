@@ -219,6 +219,7 @@ The [REA website](https://rea.tools/) has worked examples and product pages.
 - [Settings and recovery](reference/limits-and-recovery.md)
 - [REA limit inventory](reference/rea-limit-inventory.md)
 - [MCP tool design](development/tool-design.md)
+- [Adding an artifact format](development/artifact-formats.md)
 - [Testing REA](development/testing.md)
 - [Client and agent verification](development/client-verification.md)
 - [Reconstruction readiness conformance](development/reconstruction-readiness.md)
