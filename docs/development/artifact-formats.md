@@ -4,7 +4,7 @@ This guide covers adding a file format that `inspect_artifact` recognizes and
 `extract_artifact` can extract, such as a firmware image, a ROM, or a compiled
 program container. Read it with the [tool design guide](tool-design.md) and the
 [testing guide](testing.md). Format inspection and ordinary extraction are in
-[contribution scope](../../CONTRIBUTING.md#contribution-scope); decrypting or
+[contribution scope](https://github.com/morluto/rea/blob/main/CONTRIBUTING.md#contribution-scope); decrypting or
 otherwise recovering protected content is not, and needs a maintainer decision
 first.
 
@@ -19,9 +19,8 @@ are regions of the file. Pick the reader base from what the entries are:
 | Bytes REA decodes, such as decompressed or de-interleaved data | `DecodedRegionArtifactReader`; the whole file is buffered under a fixed ceiling                     |
 | Nothing to list; a dedicated tool reads the file               | A standalone format in `STANDALONE_ARTIFACT_FORMATS`, routed to that tool                           |
 
-Start from the nearest existing format of the same shape. Image4, Nintendo DS
-and MetaTrader programs are positional readers; bFLT, UF2 and SWF decode
-regions.
+Start from the nearest existing format of the same shape. Image4 and Nintendo
+DS are positional readers; bFLT, UF2 and SWF decode regions.
 
 ## Files to add
 
@@ -45,14 +44,15 @@ Enforced by `tsc`:
 - `src/resources/ArtifactReader.ts`: the reader `format` union.
 - `src/artifacts/artifactFormats.ts`: the `container(...)` descriptor, with a
   `readerLimitation` that says what is and is not read.
-- `src/domain/artifactFormatRecognition.ts`: the recognized-format union and a
-  recognizer in `ARTIFACT_FORMAT_RECOGNIZERS`.
+- `src/domain/artifactFormatRecognition.ts`: the recognized-format union.
 - `src/domain/targetFormats.ts`: the target format kind, usually `archive`.
 - `src/domain/artifactFormatMetadata.ts`: both metadata schemas in the union,
   and a `declarationsByKind` entry deciding what artifact comparison compares.
 
 Not enforced:
 
+- `src/domain/artifactFormatRecognition.ts`: a recognizer in
+  `ARTIFACT_FORMAT_RECOGNIZERS`. Without it the format is never recognized.
 - `src/domain/analysisView/artifactInventoryView.ts`: the formats whose summary
   includes hash status counts.
 - `src/domain/native/peOverlay.ts`: `PE_OVERLAY_LEADING_FORMATS`, so PE overlay
@@ -86,8 +86,9 @@ magic establishes; let the parser refuse a file that is too short.
   that only look opaque keep `encrypted: false` with a limitation saying their
   encoding is unknown, and get a neutral name such as `.stored` rather than an
   extension they do not hold.
-- Do not copy key material, IVs or other secret-bearing blocks into metadata,
-  limitations or errors.
+- Preserve declared fields, including public cryptographic values such as IVs
+  and key identifiers. Redact only transport credentials and values the format
+  explicitly marks as sensitive; do not infer secrecy from a field's name.
 
 ## Limits
 
