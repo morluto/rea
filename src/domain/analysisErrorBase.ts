@@ -11,6 +11,7 @@ import type { FirmwareArchitectureCandidates } from "./firmware/firmwareArchitec
 import type { KernelModule } from "./native/kernelModule.js";
 import type { EspNvsReport } from "./firmware/espNvs.js";
 import type { FirmwareVectorTable } from "./firmware/firmwareVectorTable.js";
+import type { EvmProxyPartialObservation } from "./evm/evmProxy.js";
 import type { V8CodeCache } from "./v8/v8CodeCache.js";
 import type { InterfaceBuilderAnalysis } from "./apple/interfaceBuilderGraph.js";
 import type { PartialTaskMeasurement } from "./desktop/taskDifficulty.js";
@@ -813,4 +814,5 @@ export type AnalysisPartialObservation =
   | EspNvsReport
   | FirmwareArchitectureCandidates
   | FirmwareVectorTable
+  | EvmProxyPartialObservation
   | YaraMatches;
