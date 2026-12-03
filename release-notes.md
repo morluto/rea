@@ -771,6 +771,7 @@
 * **il2cpp:** share metadata fixture refusal setup ([#15959](https://github.com/morluto/rea/issues/15959)) ([3f33f14](https://github.com/morluto/rea/commit/3f33f1411a55dfef8395c6e94adc64be352c9fc6))
 * **inputs:** reuse rejected input projection fixtures ([#16033](https://github.com/morluto/rea/issues/16033)) ([e874dce](https://github.com/morluto/rea/commit/e874dce51ba3894ce72f6e6167d822eed7b06b00))
 * **interface-builder:** share app bundle fixture setup ([#15695](https://github.com/morluto/rea/issues/15695)) ([691e089](https://github.com/morluto/rea/commit/691e089197f4bb91f0c47cd09e45caf0237237ab))
+* **ips:** share report inspection fixtures ([#16281](https://github.com/morluto/rea/issues/16281)) ([7cc831f](https://github.com/morluto/rea/commit/7cc831fef95a421670575f8ea169201817b8f997))
 * **iso9660:** reuse root directory parsing fixtures ([#16056](https://github.com/morluto/rea/issues/16056)) ([d8b5fb2](https://github.com/morluto/rea/commit/d8b5fb2b58acf9e8d8383deaf7bb65ce98457b13))
 * **jadx:** share java home fixtures ([#15671](https://github.com/morluto/rea/issues/15671)) ([8626c4f](https://github.com/morluto/rea/commit/8626c4f1ac6d4dc64f14ff67f5fb492a4bd5ac91))
 * **javascript:** fix the deadline phase in the oversized bundle test ([#15703](https://github.com/morluto/rea/issues/15703)) ([941af21](https://github.com/morluto/rea/commit/941af21c7330743a21526a83f720690ec1fe83e9))
