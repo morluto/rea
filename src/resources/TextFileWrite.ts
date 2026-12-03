@@ -1,4 +1,5 @@
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
+import { hardLinkRefusalCode } from "../kernel/hardLinkRefusal.js";
 import {
   link,
   lstat,
@@ -235,8 +236,13 @@ const classifyWriteFailure = (
   cause: unknown,
 ): {
   readonly reason: EvidenceFileError["reason"];
-  readonly systemCode?: "EFBIG" | "ENOSPC" | "EDQUOT";
+  readonly systemCode?: EvidenceFileError["systemCode"];
 } => {
+  if (
+    cause instanceof EvidenceFileError &&
+    cause.reason === "hard-link-refused"
+  )
+    return { reason: cause.reason, systemCode: cause.systemCode };
   const code = fileErrorCode(cause);
   return code === "EFBIG" || code === "ENOSPC" || code === "EDQUOT"
     ? { reason: "storage-limit", systemCode: code }
@@ -315,7 +321,19 @@ const publishFile = async (
       owner.recordPublishedRename();
     }
     // A hard link publishes complete bytes atomically and cannot replace an existing name.
-    else await link(staged, destination);
+    else {
+      try {
+        await link(staged, destination);
+      } catch (cause: unknown) {
+        const systemCode = hardLinkRefusalCode(cause);
+        if (systemCode === undefined) throw cause;
+        throw new EvidenceFileError("write", "hard-link-refused", {
+          cause,
+          path: destination,
+          systemCode,
+        });
+      }
+    }
     outcome = ok({ path: destination, bytes: written.value });
   } catch (cause: unknown) {
     outcome = err(cause);

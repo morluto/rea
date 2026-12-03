@@ -1,8 +1,10 @@
 import {
   AnalysisError,
   type AnalysisErrorOptions,
+  type AnalysisErrorOwnPresentation,
 } from "./analysisErrorBase.js";
 import type { AnalysisInputIssue } from "./analysisErrorCore.js";
+import type { HardLinkRefusalCode } from "../kernel/hardLinkRefusal.js";
 
 /** Receipt retained when publication succeeded but staging cleanup did not. */
 export interface PublishedEvidenceFile {
@@ -108,7 +110,12 @@ export class EvidenceFileError extends AnalysisError {
   readonly published: PublishedEvidenceFileObservation | undefined;
   /** Schema issues relative to the selected file's JSON root, never the request envelope. */
   readonly contentIssues: readonly AnalysisInputIssue[] | undefined;
-  readonly systemCode: "EFBIG" | "ENOSPC" | "EDQUOT" | undefined;
+  readonly systemCode:
+    | "EFBIG"
+    | "ENOSPC"
+    | "EDQUOT"
+    | HardLinkRefusalCode
+    | undefined;
   /** For `wrong-kind`: the recognized kind the file holds instead, when known. */
   readonly detectedKind: EvidenceFileDetectedKind | undefined;
 
@@ -122,6 +129,7 @@ export class EvidenceFileError extends AnalysisError {
       | "missing"
       | "path-limit"
       | "storage-limit"
+      | "hard-link-refused"
       | "symlink-traversal"
       | "io",
     options?: AnalysisErrorOptions & {
@@ -129,7 +137,7 @@ export class EvidenceFileError extends AnalysisError {
       readonly published?: PublishedEvidenceFileObservation;
       readonly userMessage?: string;
       readonly contentIssues?: readonly AnalysisInputIssue[];
-      readonly systemCode?: "EFBIG" | "ENOSPC" | "EDQUOT";
+      readonly systemCode?: "EFBIG" | "ENOSPC" | "EDQUOT" | HardLinkRefusalCode;
       readonly detectedKind?: EvidenceFileDetectedKind;
     },
   ) {
@@ -140,5 +148,18 @@ export class EvidenceFileError extends AnalysisError {
     this.contentIssues = options?.contentIssues;
     this.systemCode = options?.systemCode;
     this.detectedKind = options?.detectedKind;
+  }
+
+  override ownPresentation(): AnalysisErrorOwnPresentation | undefined {
+    if (this.reason !== "hard-link-refused" || this.published !== undefined)
+      return undefined;
+    return {
+      code: "execution_failure",
+      category: "execution_failure",
+      retry: "change_first",
+      message: "The host refused atomic Evidence publication by hard link.",
+      remediation:
+        "Select an output directory that permits hard links. For operations that offer overwrite, explicitly enable it only if replacing the destination is intended; overwrite publishes by rename instead. Repeating the unchanged request will fail again.",
+    };
   }
 }
