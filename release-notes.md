@@ -744,6 +744,7 @@
 * **apple:** share asset catalog page fixtures ([#16019](https://github.com/morluto/rea/issues/16019)) ([185b1b1](https://github.com/morluto/rea/commit/185b1b12cd38a3af59a70bfffedcf7de945ad95a))
 * **apple:** share asset catalog reference fixtures ([#16097](https://github.com/morluto/rea/issues/16097)) ([5d69bad](https://github.com/morluto/rea/commit/5d69bad664beb3dac70dda9c81e0975be8b2a5a7))
 * **apple:** share Interface Builder document setup ([#15990](https://github.com/morluto/rea/issues/15990)) ([43f5417](https://github.com/morluto/rea/commit/43f5417cc2e990ae4cc229adefe4ee7bbedcffa4))
+* **apple:** share inventory projection fixture setup ([#16393](https://github.com/morluto/rea/issues/16393)) ([902892d](https://github.com/morluto/rea/commit/902892d45c07f24ccf4962a3a0d46a84b59c7a4a))
 * **apple:** share keyed archive scalar parity fixtures ([#16190](https://github.com/morluto/rea/issues/16190)) ([dc6bf4a](https://github.com/morluto/rea/commit/dc6bf4a30651bf1e26c7c0fe06b775c8459eb3f2))
 * **application/desktop/browser/process:** assert the specific refusal behind each bare toThrow ([#15524](https://github.com/morluto/rea/issues/15524)) ([08db651](https://github.com/morluto/rea/commit/08db65115fe97f20056b67caa27c96206b0f7a3f))
 * **application:** reuse inspection input refusals ([#15724](https://github.com/morluto/rea/issues/15724)) ([106dbf8](https://github.com/morluto/rea/commit/106dbf8e72eda293f437c5621afb14ab7a16cc4f))
