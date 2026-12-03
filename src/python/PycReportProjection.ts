@@ -146,12 +146,6 @@ export const asBytes = (value: MarshalValue, field: string): Buffer => {
   return value.value;
 };
 
-export const asString = (value: MarshalValue, field: string): string => {
-  if (value.kind !== "str")
-    return malformed(`${field} is not a marshal string.`);
-  return value.value;
-};
-
 export const asStringWithRaw = (
   value: MarshalValue,
   field: string,
