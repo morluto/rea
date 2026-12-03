@@ -137,6 +137,23 @@ const probeArmA32Header = (
 const isEven24BitPtr = (w: number, minVal: number): boolean =>
   w >= minVal && w < 0x0100_0000 && (w & 1) === 0;
 
+const hasCoherentM68kCoreVectors = (
+  scanBytes: Buffer,
+  w0Be: number,
+  w1Be: number,
+): boolean => {
+  const w2Be = readUint32At(scanBytes, 8, false);
+  const w3Be = readUint32At(scanBytes, 12, false);
+  return (
+    isEven24BitPtr(w0Be, 0x400) &&
+    isEven24BitPtr(w1Be, 0x10) &&
+    isEven24BitPtr(w2Be, 0x10) &&
+    isEven24BitPtr(w3Be, 0x10) &&
+    ((w2Be ^ w1Be) & 0xfff0_0000) === 0 &&
+    ((w3Be ^ w1Be) & 0xfff0_0000) === 0
+  );
+};
+
 const probeM68kHeader = (
   scanBytes: Buffer,
   architectureHint: FootprintArchitecture | null,
@@ -146,7 +163,11 @@ const probeM68kHeader = (
   if (hadCortexM || !allowsArch(architectureHint, "m68k")) return null;
   const w0Be = readUint32At(scanBytes, 0, false);
   const w1Be = readUint32At(scanBytes, 4, false);
-  if (!isEven24BitPtr(w0Be, 2) || !isEven24BitPtr(w1Be, 8)) return null;
+  const valid =
+    architectureHint === "m68k"
+      ? isEven24BitPtr(w0Be, 2) && isEven24BitPtr(w1Be, 8)
+      : hasCoherentM68kCoreVectors(scanBytes, w0Be, w1Be);
+  if (!valid) return null;
   return {
     architecture: "m68k",
     endianness: "big",

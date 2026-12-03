@@ -112,3 +112,82 @@ describe("firmwareHardwareFootprint RISC-V MMIO bounds and mtvec writes", () => 
     }
   });
 });
+
+describe("firmwareHardwareFootprint M68k endianness and header-derived flash ranges", () => {
+  it("reads big-endian literal words on M68k and excludes vector-derived NXP 0x60000000 flash pointers from Xtensa discovery", () => {
+    // 1) M68k big-endian vector table: SSP=0x00100000, Reset=0x00000440 (in-image if size=0x1000, BE).
+    // Reading 0x00000440 little-endian would misinterpret it as 0x40040000 peripheral MMIO!
+    const m68k = Buffer.alloc(0x500, 0);
+    m68k.writeUInt32BE(0x0010_0000, 0); // Initial SSP
+    m68k.writeUInt32BE(0x0000_0440, 4); // Reset PC (big-endian; LE would be 0x40040000!)
+    for (let v = 2; v < 8; v += 1) {
+      m68k.writeUInt32BE(0x0000_0480, v * 4);
+    }
+    m68k.writeUInt32BE(0x4000_1008, 0x450); // ColdFire IPSBAR peripheral pointer (big-endian)
+    const m68kRes = inspectFirmwareHardwareFootprint({
+      artifactPath: "/fw/m68k_boot.bin",
+      artifactSha256: "7".repeat(64),
+      artifactSizeBytes: m68k.length,
+      architectureHint: null,
+      baseAddressHint: null,
+      scanOffset: 0,
+      scanBytes: m68k,
+      truncatedByScanBudget: false,
+      maxApertures: 64,
+      maxRepresentationBytes: 1_048_576,
+    });
+    expect(m68kRes.ok).toBe(true);
+    if (m68kRes.ok) {
+      expect(m68kRes.value.architecture_candidates[0]).toMatchObject({
+        architecture: "m68k",
+        endianness: "big",
+      });
+      expect(m68kRes.value.mmio_apertures).toEqual([
+        expect.objectContaining({
+          page_base_address: "0x40001000",
+          distinct_offsets: ["0x8"],
+          region_role: "vendor_mmio_peripheral",
+        }),
+      ]);
+      expect(m68kRes.value.active_subsystems.mmio_peripherals).toBe(true);
+    }
+
+    // 2) NXP i.MX RT Cortex-M7 XIP flash at 0x60000000 with unused NMI (0), 12 Thumb movs r0,#1 (0x2001 LE -> 0x01 0x20),
+    // and NXP CCM/IOMUXC peripheral pointer 0x400d8000.
+    const imxrt = Buffer.alloc(0x200, 0);
+    imxrt.writeUInt32LE(0x2020_8000, 0); // SP in OCRAM
+    imxrt.writeUInt32LE(0x6000_0101, 4); // Reset_Handler in FlexSPI XIP flash
+    imxrt.writeUInt32LE(0x0000_0000, 8); // Unused NMI
+    imxrt.writeUInt32LE(0x6000_0121, 12); // HardFault_Handler
+    for (let i = 0; i < 12; i += 1) {
+      imxrt.writeUInt16LE(0x2001, 0x100 + i * 2); // Thumb: movs r0, #1
+    }
+    imxrt.writeUInt32LE(0x400d_8000, 0x140); // NXP peripheral pointer
+
+    const imxRes = inspectFirmwareHardwareFootprint({
+      artifactPath: "/fw/imxrt1060.bin",
+      artifactSha256: "8".repeat(64),
+      artifactSizeBytes: imxrt.length,
+      architectureHint: null,
+      baseAddressHint: null,
+      scanOffset: 0,
+      scanBytes: imxrt,
+      truncatedByScanBudget: false,
+      maxApertures: 64,
+      maxRepresentationBytes: 1_048_576,
+    });
+    expect(imxRes.ok).toBe(true);
+    if (imxRes.ok) {
+      expect(imxRes.value.architecture_candidates[0]).toMatchObject({
+        architecture: "arm-thumb",
+        candidate_base_address: "0x60000000",
+      });
+      expect(imxRes.value.mmio_apertures).toMatchObject([
+        {
+          page_base_address: "0x400d8000",
+          region_role: "vendor_mmio_peripheral",
+        },
+      ]);
+    }
+  });
+});

@@ -28,6 +28,7 @@ import {
   applyRetainedMmioFlags,
   buildSortedApertures,
   classifyMmioPageRole,
+  createDiscoveryRangePredicate,
   emptySubsystemFlags,
   isEspPeripheralPage,
   mergeSubsystemFlags,
@@ -100,6 +101,7 @@ interface StreamScanState {
   overflowExceededMaxBudget: boolean;
   readonly flags: SubsystemFlags;
   readonly effectiveArch: FootprintArchitecture | null;
+  readonly littleEndian: boolean;
   readonly imageRange: AddressRange | null;
   readonly maxApertures: number;
   readonly maxRepresentationBytes: number;
@@ -270,7 +272,7 @@ const isRiscvCompatibleArch = (arch: FootprintArchitecture | null): boolean =>
 
 const discoverOptionalStreams = function* (
   options: ParseFirmwareHardwareFootprintOptions,
-  hintRange: AddressRange | null,
+  isInDiscoveryRange: (addr: bigint) => boolean,
 ): Generator<"step", StreamDiscovery, void> {
   const discovery: StreamDiscovery = {
     xtensaSignals: 0,
@@ -299,7 +301,7 @@ const discoverOptionalStreams = function* (
         discovery.riscvMmioSeen = true;
         if (
           !discovery.espPeripheralSeen &&
-          !inAddressRange(hintRange, addr) &&
+          !isInDiscoveryRange(addr) &&
           isEspPeripheralPage(addr & ~0xfffn)
         ) {
           discovery.espPeripheralSeen = true;
@@ -319,6 +321,7 @@ const discoverOptionalStreams = function* (
     const xt = yield* walkXtensaInstructionStream(
       options.scanBytes,
       () => false,
+      isInDiscoveryRange,
     );
     discovery.xtensaSignals = xt.xtensaSignals;
     discovery.xtensaConsumedBytes = xt.consumedBytes;
@@ -328,7 +331,7 @@ const discoverOptionalStreams = function* (
     ) {
       discovery.espPeripheralSeen = yield* scanEspLiteralEvidence(
         options.scanBytes,
-        (addr) => inAddressRange(hintRange, addr),
+        isInDiscoveryRange,
       );
     }
   }
@@ -348,7 +351,7 @@ const collectArchitectureApertures = function* (
     if (off > 0 && (off & 0x3fff) === 0) yield "step";
     recordMmioAddress(
       state,
-      BigInt(readUint32At(options.scanBytes, off, true)),
+      BigInt(readUint32At(options.scanBytes, off, state.littleEndian)),
     );
   }
   const arch = state.effectiveArch;
@@ -385,6 +388,9 @@ const createScanState = (
 ): StreamScanState => {
   const finalArch =
     resolved.topCandidate?.architecture ?? options.architectureHint;
+  const finalEndianness =
+    resolved.topCandidate?.endianness ??
+    (finalArch === "m68k" ? "big" : "little");
   if (isRiscvCompatibleArch(finalArch)) {
     mergeSubsystemFlags(flags, discovery.rvFlags);
   }
@@ -398,6 +404,7 @@ const createScanState = (
     overflowExceededMaxBudget: false,
     flags,
     effectiveArch: finalArch,
+    littleEndian: finalEndianness !== "big",
     imageRange: imageRangeFor(topBase, options.artifactSizeBytes),
     maxApertures: options.maxApertures,
     maxRepresentationBytes: options.maxRepresentationBytes,
@@ -454,11 +461,14 @@ export function* inspectFirmwareHardwareFootprintSteps(
   }
   yield "step";
 
-  const hintRange = imageRangeFor(
-    options.baseAddressHint,
-    options.artifactSizeBytes,
+  const discovery = yield* discoverOptionalStreams(
+    options,
+    createDiscoveryRangePredicate(
+      options.baseAddressHint,
+      candidates,
+      options.artifactSizeBytes,
+    ),
   );
-  const discovery = yield* discoverOptionalStreams(options, hintRange);
   appendStreamCandidates(candidates, discovery, options);
   const initialReserved =
     envelopeBase + candidates.length * MIN_CANDIDATE_JSON_BYTES;

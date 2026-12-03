@@ -153,9 +153,32 @@ export const buildSortedApertures = (
   return apertures;
 };
 
+const isSkippableXtensaLiteralWord = (
+  scanBytes: Buffer,
+  off: number,
+  isInImageRange?: (addr: bigint) => boolean,
+): boolean => {
+  if ((off & 3) !== 0 || off + 4 > scanBytes.length) return false;
+  const w = readUint32At(scanBytes, off, true);
+  if (w === 0) return true;
+  if ((w & 3) !== 0) return false;
+  const addr = BigInt(w >>> 0);
+  return isInImageRange?.(addr) !== true && isEspPeripheralPage(addr & ~0xfffn);
+};
+
+const isXtensa24BitSignal = (
+  scanBytes: Buffer,
+  off: number,
+  b0: number,
+  op0: number,
+): boolean =>
+  (b0 === 0x36 && (scanBytes[off + 1]! & 0xf) === 0x1) ||
+  (op0 === 0x1 && (scanBytes[off + 2]! & 0x80) !== 0);
+
 export function* walkXtensaInstructionStream(
   scanBytes: Buffer,
   shouldStop?: () => boolean,
+  isInImageRange?: (addr: bigint) => boolean,
 ): Generator<
   "step",
   { readonly xtensaSignals: number; readonly consumedBytes: number },
@@ -170,15 +193,9 @@ export function* walkXtensaInstructionStream(
       yield "step";
       nextYield = off + 0x4000;
     }
-    if ((off & 3) === 0 && off + 4 <= scanBytes.length) {
-      const w = readUint32At(scanBytes, off, true);
-      if (
-        w === 0 ||
-        ((w & 3) === 0 && isEspPeripheralPage(BigInt(w >>> 0) & ~0xfffn))
-      ) {
-        off += 4;
-        continue;
-      }
+    if (isSkippableXtensaLiteralWord(scanBytes, off, isInImageRange)) {
+      off += 4;
+      continue;
     }
     const b0 = scanBytes[off]!;
     const op0 = b0 & 0xf;
@@ -189,9 +206,7 @@ export function* walkXtensaInstructionStream(
     }
     if (op0 <= 0x7) {
       if (off + 3 > scanBytes.length) break;
-      if (b0 === 0x36 || op0 === 0x1) {
-        xtensaSignals += 1;
-      }
+      if (isXtensa24BitSignal(scanBytes, off, b0, op0)) xtensaSignals += 1;
       off += 3;
       continue;
     }
@@ -199,6 +214,28 @@ export function* walkXtensaInstructionStream(
   }
   return { xtensaSignals, consumedBytes: off };
 }
+
+export const createDiscoveryRangePredicate = (
+  baseAddressHint: bigint | null,
+  candidates: readonly FootprintArchitectureCandidate[],
+  artifactSizeBytes: number,
+): ((addr: bigint) => boolean) => {
+  if (artifactSizeBytes <= 0) return () => false;
+  const bases: bigint[] = [];
+  if (baseAddressHint !== null) {
+    bases.push(baseAddressHint);
+  } else {
+    for (const c of candidates) {
+      if (c.candidate_base_address !== null) {
+        bases.push(BigInt(c.candidate_base_address));
+      }
+    }
+  }
+  if (bases.length === 0) return () => false;
+  const size = BigInt(artifactSizeBytes);
+  return (addr: bigint) =>
+    bases.some((start) => addr >= start && addr < start + size);
+};
 
 export const emptySubsystemFlags = (): SubsystemFlags => ({
   vectorTable: false,
