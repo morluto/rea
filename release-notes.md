@@ -849,6 +849,7 @@
 * **ci:** share static task context fixtures ([#16433](https://github.com/morluto/rea/issues/16433)) ([9873058](https://github.com/morluto/rea/commit/9873058a8dd259a88be4aa4bdc8f98cd867c90e7))
 * **ci:** share timing report fixture writes ([#15903](https://github.com/morluto/rea/issues/15903)) ([8df3a46](https://github.com/morluto/rea/commit/8df3a468d5d78a48a7cc0ea8d43f240c5cd3009e))
 * **clients:** assert the scoped catalog refusal ([#15791](https://github.com/morluto/rea/issues/15791)) ([d0b4ba6](https://github.com/morluto/rea/commit/d0b4ba608c6a7fbc8a1895c4b131d658d25b2c12))
+* **clients:** share JavaScript fixture literal assertions ([#16502](https://github.com/morluto/rea/issues/16502)) ([472db72](https://github.com/morluto/rea/commit/472db72f3ed601eb6887fa0825b913c83790b1b2))
 * **clients:** verify native OpenCode integration against OpenCode V2 ([#10178](https://github.com/morluto/rea/issues/10178)) ([104c1c1](https://github.com/morluto/rea/commit/104c1c189e5996a7e46314744d1591e9e43036e7))
 * **cli:** reuse captured result output setup ([#16045](https://github.com/morluto/rea/issues/16045)) ([e9447b2](https://github.com/morluto/rea/commit/e9447b2ad82af5f33e5c1379bc21c8164c235637))
 * **cli:** reuse filtered output capture streams ([#15897](https://github.com/morluto/rea/issues/15897)) ([dda7527](https://github.com/morluto/rea/commit/dda75275169fc5592ba9f6fe33fa20eb3e968090))
