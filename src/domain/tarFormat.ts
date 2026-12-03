@@ -1,4 +1,4 @@
-import { constants as zlibConstants, gunzipSync } from "node:zlib";
+import { constants as zlibConstants, crc32, gunzipSync } from "node:zlib";
 
 import { isStrictUtf8 } from "./strictUtf8.js";
 
@@ -283,11 +283,52 @@ export const hasGzipTarPrefix = (prefix: Uint8Array): boolean => {
   }
 };
 
-/** Plain or gzip-wrapped tar, from a file's leading bytes. */
+/** Plain, gzip- or xz-wrapped tar, from a file's leading bytes. */
 export const recognizeTarPrefix = (
   prefix: Uint8Array,
-): "none" | "gzip" | undefined =>
-  hasTarHeader(prefix) ? "none" : hasGzipTarPrefix(prefix) ? "gzip" : undefined;
+): "none" | "gzip" | "xz" | undefined =>
+  hasTarHeader(prefix)
+    ? "none"
+    : hasGzipTarPrefix(prefix)
+      ? "gzip"
+      : hasXzStreamHeader(prefix)
+        ? "xz"
+        : undefined;
+
+/** The `.xz` stream header magic (XZ spec §2.1.1). */
+const XZ_MAGIC = Buffer.from([0xfd, 0x37, 0x7a, 0x58, 0x5a, 0x00]);
+const XZ_STREAM_HEADER_BYTES = 12;
+/** XZ `Check` field types with a defined per-block size (spec §6.2). */
+const XZ_CHECK_BYTES: Readonly<Record<number, number>> = {
+  0x00: 0, // none
+  0x01: 4, // CRC32
+  0x04: 8, // CRC64
+  0x0a: 32, // SHA-256
+};
+
+/** Whether `bytes` begins with the `.xz` magic. */
+export const hasXzMagic = (bytes: Uint8Array): boolean =>
+  bytes.length >= XZ_MAGIC.length &&
+  XZ_MAGIC.every((byte, index) => bytes[index] === byte);
+
+/**
+ * Whether `bytes` begins with a valid XZ stream header: magic, zero reserved
+ * stream-flag bits, a defined check type, and the header CRC32. This is the
+ * framing the magic alone cannot establish; each block's check and the block
+ * stream after it are left to the decoder, which verifies them.
+ */
+export const hasXzStreamHeader = (bytes: Uint8Array): boolean => {
+  if (bytes.length < XZ_STREAM_HEADER_BYTES) return false;
+  if (!hasXzMagic(bytes)) return false;
+  const flags0 = bytes[6]!;
+  const flags1 = bytes[7]!;
+  if (flags0 !== 0x00 || XZ_CHECK_BYTES[flags1 & 0x0f] === undefined)
+    return false;
+  const declared =
+    (bytes[8]! | (bytes[9]! << 8) | (bytes[10]! << 16) | (bytes[11]! << 24)) >>>
+    0;
+  return crc32(bytes.subarray(6, 8)) === declared;
+};
 
 /**
  * Why a first block that carries the ustar or GNU magic is not a header REA

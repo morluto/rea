@@ -499,7 +499,7 @@ const NON_ZIP_FORMATS = {
   tar: container("tar", {
     ...EXTRACTABLE_ROLE_CONTAINER,
     readerLimitation:
-      "tar inventory lists ustar, pax and GNU members of a plain or gzip-compressed tar stream. Hard links, devices, FIFOs and sparse members are reported as omissions and not read; member bytes are not interpreted.",
+      "tar inventory lists ustar, pax and GNU members of a plain, gzip- or xz-compressed tar stream. Hard links, devices, FIFOs and sparse members are reported as omissions and not read; member bytes are not interpreted.",
     createReader: (path, options) =>
       new TarArtifactReader(
         path,

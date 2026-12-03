@@ -1,15 +1,21 @@
 import type { FileHandle } from "node:fs/promises";
-import { pipeline, Readable } from "node:stream";
+import { createRequire } from "node:module";
+import { Readable, pipeline } from "node:stream";
 import { setImmediate } from "node:timers/promises";
 import { createGunzip, type Gunzip } from "node:zlib";
 
 import { readFileHandleChunks } from "../../filesystem/readFileHandleChunks.js";
 import { readArtifactFileBytes } from "../ArtifactFileRange.js";
-import { assertArtifactReadActive } from "../../resources/index.js";
+import {
+  ArtifactReaderFailure,
+  assertArtifactReadActive,
+} from "../../resources/index.js";
+import { errorMessage } from "../../kernel/errorMessage.js";
 import {
   ParseFailureError,
   type ParseFailure,
 } from "../../domain/parseFailure.js";
+import { hasXzStreamHeader } from "../../domain/tarFormat.js";
 
 const SCAN_CHUNK_BYTES = 64 * 1024;
 
@@ -327,3 +333,217 @@ const gzipStreamFailure = (cause: unknown, position: number): unknown => {
     );
   return cause;
 };
+
+type XzDecoderApi = {
+  readonly decompressStream: (
+    input: ReadableStream<Uint8Array>,
+  ) => ReadableStream<Buffer>;
+};
+
+let loadedXz: XzDecoderApi | null | undefined;
+
+/** The native xz streaming decoder, or null when this platform lacks it. */
+const loadXzDecoder = (): XzDecoderApi | null => {
+  if (loadedXz !== undefined) return loadedXz;
+  try {
+    const require = createRequire(import.meta.url);
+    const api = require("@napi-rs/lzma/xz") as Partial<XzDecoderApi>;
+    loadedXz =
+      typeof api.decompressStream === "function"
+        ? { decompressStream: api.decompressStream.bind(api) }
+        : null;
+  } catch {
+    loadedXz = null;
+  }
+  return loadedXz;
+};
+
+/** Substitute the xz decoder in tests; pass undefined to restore. */
+export const replaceXzDecoderForTests = (
+  api: XzDecoderApi | null | undefined,
+): void => {
+  loadedXz = api;
+};
+
+const xzStreamFailure = (cause: unknown, position: number): unknown => {
+  const message = errorMessage(cause);
+  if (/failed to fill whole buffer|unexpected eof/iu.test(message))
+    return new TarStreamEnded(
+      {
+        kind: "truncated",
+        format: "xz",
+        detail: `xz stream ends before its end marker after ${String(position)} decompressed byte(s)`,
+      },
+      cause,
+    );
+  return new TarStreamEnded(
+    {
+      kind: "malformed",
+      format: "xz",
+      detail: `xz stream is malformed after ${String(position)} decompressed byte(s): ${message}`,
+    },
+    cause,
+  );
+};
+
+/**
+ * The `.xz` decompression of an xz carrier (LZMA2 in the XZ container),
+ * pulled on demand. Streams the whole carrier through the native decoder and
+ * queues decompressed bytes before pausing it, charging each chunk to the
+ * caller's plaintext-work allowance exactly as `GzipTarStream` does.
+ */
+export class XzTarStream implements TarByteStream {
+  #position = 0;
+  #pending: Buffer = Buffer.alloc(0);
+  readonly #handle: Pick<FileHandle, "read">;
+  readonly #size: number;
+  readonly #output: Readable;
+  readonly #queue: Buffer[] = [];
+  #queuedBytes = 0;
+  #state: "open" | "ended" | { readonly failure: unknown } = "open";
+  #wake: (() => void) | undefined;
+  #closed = false;
+
+  constructor(
+    handle: Pick<FileHandle, "read">,
+    size: number,
+    private readonly charge: (bytes: number) => void,
+  ) {
+    this.#handle = handle;
+    this.#size = size;
+    const decoder = loadXzDecoder();
+    if (decoder === null)
+      throw new ArtifactReaderFailure(
+        "unavailable",
+        "xz decompression is unavailable on this platform",
+      );
+    const output = decoder.decompressStream(
+      Readable.toWeb(
+        readFileHandleChunks(handle, { start: 0, end: Math.max(0, size - 1) }),
+      ) as ReadableStream<Uint8Array>,
+    );
+    this.#output = Readable.fromWeb(
+      output as import("node:stream/web").ReadableStream<Uint8Array>,
+    );
+    this.#output.on("data", (chunk: Buffer) => {
+      if (this.#state !== "open") return;
+      try {
+        this.charge(chunk.length);
+      } catch (failure: unknown) {
+        this.#state = { failure };
+        this.#output.destroy();
+        this.#notify();
+        return;
+      }
+      this.#queue.push(chunk);
+      this.#queuedBytes += chunk.length;
+      if (this.#queuedBytes > QUEUE_HIGH_WATER_BYTES) this.#output.pause();
+      this.#notify();
+    });
+    this.#output.once("end", () => {
+      if (this.#state === "open") this.#state = "ended";
+      this.#notify();
+    });
+    this.#output.once("error", (failure: unknown) => {
+      if (this.#state === "open") this.#state = { failure };
+      this.#notify();
+    });
+  }
+
+  get position(): number {
+    return this.#position;
+  }
+
+  async read(length: number, signal?: AbortSignal): Promise<Buffer> {
+    const parts: Buffer[] = [];
+    let collected = 0;
+    while (collected < length) {
+      const chunk = await this.#take(length - collected, signal);
+      if (chunk === undefined) break;
+      parts.push(chunk);
+      collected += chunk.length;
+    }
+    return parts.length === 1 ? parts[0]! : Buffer.concat(parts, collected);
+  }
+
+  async skip(length: number, signal?: AbortSignal): Promise<number> {
+    let skipped = 0;
+    while (skipped < length) {
+      const chunk = await this.#take(length - skipped, signal);
+      if (chunk === undefined) break;
+      skipped += chunk.length;
+    }
+    return skipped;
+  }
+
+  async trailingCarrierNonZero(
+    signal?: AbortSignal,
+  ): Promise<TrailingCarrierBytes> {
+    // The decoder consumes the whole carrier; nothing can trail its stream.
+    assertArtifactReadActive(signal);
+    return { offset: this.#size, nonZeroBytes: 0 };
+  }
+
+  close(): void {
+    this.#closed = true;
+    this.#pending = Buffer.alloc(0);
+    this.#queue.length = 0;
+    this.#queuedBytes = 0;
+    this.#output.destroy();
+    this.#notify();
+  }
+
+  #notify(): void {
+    const wake = this.#wake;
+    this.#wake = undefined;
+    wake?.();
+  }
+
+  async #next(signal: AbortSignal | undefined): Promise<Buffer | undefined> {
+    for (;;) {
+      assertArtifactReadActive(signal);
+      const chunk = this.#queue.shift();
+      if (chunk !== undefined) {
+        this.#queuedBytes -= chunk.length;
+        if (this.#queuedBytes <= QUEUE_HIGH_WATER_BYTES / 2)
+          this.#output.resume();
+        return chunk;
+      }
+      if (this.#closed) return undefined;
+      const state = this.#state;
+      if (state === "ended") return undefined;
+      if (state !== "open") {
+        this.#state = "ended";
+        throw xzStreamFailure(state.failure, this.#position);
+      }
+      this.#output.resume();
+      await new Promise<void>((resolve) => {
+        const onAbort = (): void => resolve();
+        signal?.addEventListener("abort", onAbort, { once: true });
+        this.#wake = () => {
+          signal?.removeEventListener("abort", onAbort);
+          resolve();
+        };
+      });
+    }
+  }
+
+  async #take(
+    length: number,
+    signal: AbortSignal | undefined,
+  ): Promise<Buffer | undefined> {
+    if (this.#pending.length === 0) {
+      const next = await this.#next(signal);
+      if (next === undefined) return undefined;
+      this.#pending = next;
+    }
+    const chunk = this.#pending.subarray(0, length);
+    this.#pending = this.#pending.subarray(chunk.length);
+    this.#position += chunk.length;
+    return chunk;
+  }
+}
+
+/** Whether this prefix begins with an XZ stream header the decoder can open. */
+export const hasXzTarPrefix = (prefix: Buffer): boolean =>
+  hasXzStreamHeader(prefix);

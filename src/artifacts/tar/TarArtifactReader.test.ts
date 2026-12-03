@@ -15,6 +15,7 @@ import {
   scanArtifactInventory,
 } from "../../../tests/fixtures/artifactInventory.js";
 import { recognizeTarPrefix } from "../../domain/tarFormat.js";
+import { recognizeArtifactFormat } from "../../domain/artifactFormatRecognition.js";
 import type {
   ArtifactEntry,
   ArtifactReaderTraversal,
@@ -26,6 +27,7 @@ import { DEFAULT_TAR_READER_LIMITS } from "../../domain/artifactReaderLimits.js"
 import { GzipTarStream, TarStreamEnded } from "./TarByteStream.js";
 import {
   gzipTarFixture,
+  xzTarFixture,
   RELEASE_TAR_MEMBERS,
   tarFixture,
   tarHeader,
@@ -86,7 +88,17 @@ describe("tar recognition", () => {
     expect(recognizeTarPrefix(gzipTarFixture(RELEASE_TAR_MEMBERS))).toBe(
       "gzip",
     );
+    expect(recognizeTarPrefix(xzTarFixture(RELEASE_TAR_MEMBERS))).toBe("xz");
     expect(recognizeTarPrefix(gzipSync(Buffer.alloc(2048, 7)))).toBeUndefined();
+    // The shared recognizer table routes the xz carrier to the tar reader.
+    const xzBytes = xzTarFixture(RELEASE_TAR_MEMBERS);
+    expect(
+      recognizeArtifactFormat({
+        prefix: xzBytes,
+        fileSize: xzBytes.length,
+        espFlashLayout: false,
+      }),
+    ).toMatchObject({ state: "recognized", format: "tar" });
   });
 
   it("does not claim a header whose checksum is wrong", () => {
@@ -99,6 +111,7 @@ describe("tar recognition", () => {
 describe.each([
   ["stored", tarFixture, "none"],
   ["gzip", gzipTarFixture, "gzip"],
+  ["xz", xzTarFixture, "xz"],
 ] as const)("%s tar inventory", (_name, build, compression) => {
   it("lists members with modes, links and complete coverage", async () => {
     const result = await read(build(RELEASE_TAR_MEMBERS));
@@ -357,6 +370,24 @@ describe("truncated tar", () => {
       end_offset: 1024,
     });
     expect(result.coverage[0]?.status).toBe("unknown");
+  });
+
+  it("refuses a cut xz stream as truncated rather than reporting an empty archive", async () => {
+    const whole = xzTarFixture([
+      { name: "a.txt", data: "a" },
+      {
+        name: "noise.bin",
+        data: createHash("sha512").update("seed").digest("hex").repeat(400),
+      },
+    ]);
+    // The XZ decoder buffers the stream and yields nothing before it fails, so
+    // a cut carrier is a truncation, not a partial inventory like gzip's.
+    await expect(
+      read(whole.subarray(0, whole.length - 200)),
+    ).rejects.toMatchObject({
+      reason: "truncated",
+      parseFailure: { kind: "truncated", format: "xz" },
+    });
   });
 
   it("reports a cut gzip stream as truncated and keeps the complete members", async () => {

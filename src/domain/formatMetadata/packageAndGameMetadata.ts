@@ -324,8 +324,8 @@ export type DenoStandaloneEntryMetadata = z.infer<
 /** What the tar walk observed about the archive, independent of member bytes. */
 export const tarMetadataSchema = z.strictObject({
   kind: z.literal("tar"),
-  /** `gzip` when the tar stream is the RFC 1952 decompression of the file. */
-  compression: z.enum(["none", "gzip"]),
+  /** `gzip` or `xz` when the tar stream is that decompression of the file. */
+  compression: z.enum(["none", "gzip", "xz"]),
   /** Header dialects seen, from each header's magic: POSIX ustar or GNU. */
   dialects: z.array(z.enum(["gnu", "ustar"])),
   pax_headers: offset,
