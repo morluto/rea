@@ -671,6 +671,11 @@ const occurrenceIndices = (
     .sort((left, right) => left - right);
 };
 
+const indicesForValues = <Value>(
+  values: readonly Value[] | undefined,
+  index: ReadonlyMap<Value, number | readonly number[]>,
+): number[] => [...new Set(values)].flatMap((value) => index.get(value) ?? []);
+
 /** Narrow by the most selective exact index; remaining selectors filter. */
 const exactCandidates = (
   source: InventorySource,
@@ -696,17 +701,10 @@ const exactCandidates = (
   }
   const lookup = source.index;
   if (view.occurrence_ids !== undefined)
-    return [...new Set(view.occurrence_ids)].flatMap((id) => {
-      const index = lookup.byId.get(id);
-      return index === undefined ? [] : [index];
-    });
+    return indicesForValues(view.occurrence_ids, lookup.byId);
   if (view.logical_paths !== undefined)
-    return [...new Set(view.logical_paths)].flatMap(
-      (path) => lookup.byPath.get(path) ?? [],
-    );
-  return [...new Set(view.entry_kinds)].flatMap(
-    (kind) => lookup.byKind.get(kind) ?? [],
-  );
+    return indicesForValues(view.logical_paths, lookup.byPath);
+  return indicesForValues(view.entry_kinds, lookup.byKind);
 };
 
 const nodeIndices = (
@@ -718,12 +716,7 @@ const nodeIndices = (
   const byId = (source.nodeIndex ??= new Map(
     source.inventory.nodes.map((row, index) => [row.artifact_id, index]),
   ));
-  return [...new Set(ids)]
-    .flatMap((id) => {
-      const index = byId.get(id);
-      return index === undefined ? [] : [index];
-    })
-    .sort((left, right) => left - right);
+  return indicesForValues(ids, byId).sort((left, right) => left - right);
 };
 
 const selectFields = <Row extends object>(
