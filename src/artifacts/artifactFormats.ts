@@ -735,7 +735,12 @@ const NON_ZIP_FORMATS = {
     readerLimitation:
       "FIT inventory reports each /images node's stored bytes and its declared type, architecture, OS, compression, load and entry. Image data is not decompressed or decrypted, signatures are not verified, nothing is executed, and load and entry addresses are declarations.",
     createReader: (path, options) =>
-      new FitArtifactReader(path, sourceOf(options), options.integrity),
+      new FitArtifactReader(
+        path,
+        sourceOf(options),
+        options.integrity,
+        options.readerLimits?.expanded_bytes,
+      ),
   }),
   "apple-img4": container("apple-img4", {
     ...EXTRACTABLE_ROLE_CONTAINER,
