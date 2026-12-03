@@ -17,6 +17,7 @@ import {
   ghidraProfileInstallationHost as host,
   simulatedInstallDirectory,
 } from "./GhidraInstallation.fixture.js";
+import { ghidraHeadlessArguments } from "./GhidraLauncher.js";
 import { GhidraProvider } from "./GhidraProvider.js";
 
 const TRICORE_LDEFS = `<?xml version="1.0" encoding="UTF-8"?>
@@ -138,6 +139,48 @@ describe("bounded Ghidra Infineon TriCore ELF admission", () => {
       code: "architecture_unsupported",
     });
     expect(support.reason).toContain(text);
+  });
+
+  it("forwards -processor and -cspec default to analyzeHeadless and declines Windows Ghidra P0", async () => {
+    const t = target({ flags: 0x0040_0000 });
+    const ghidra = new GhidraProvider(config, silentLogger, {}, host);
+    const resolved = await ghidra.resolveAnalysisProfile(t);
+    if (!resolved.ok) throw resolved.error;
+    const params = resolved.value.profile?.parameters ?? {};
+    const languageOverride = ghidraProfileLanguageOverride(params);
+    expect(languageOverride).toEqual({
+      languageId: "tricore:LE:32:tc29x",
+      compilerSpecId: "default",
+    });
+    if (languageOverride === undefined) {
+      throw new Error("expected TriCore languageOverride");
+    }
+    const args = ghidraHeadlessArguments({
+      projectRoot: "/tmp/project",
+      targetPath: "/tmp/aurix_ecu.elf",
+      bridgeScriptPath: "/package/bridge/ReaGhidraBridge.java",
+      descriptorPath: "/tmp/session.json",
+      ghidraLogPath: "/tmp/ghidra.log",
+      scriptLogPath: "/tmp/script.log",
+      languageOverride,
+    });
+    const procIdx = args.indexOf("-processor");
+    expect(procIdx).toBeGreaterThanOrEqual(0);
+    expect(args[procIdx + 1]).toBe("tricore:LE:32:tc29x");
+    const cspecIdx = args.indexOf("-cspec");
+    expect(cspecIdx).toBeGreaterThanOrEqual(0);
+    expect(args[cspecIdx + 1]).toBe("default");
+
+    const windowsGhidra = new GhidraProvider(
+      config,
+      silentLogger,
+      {},
+      { ...host, platform: "win32" },
+    );
+    expect(windowsGhidra.inspectTargetSupport(t)).toMatchObject({
+      status: "unsupported",
+      code: "target_format_unsupported",
+    });
   });
 
   it("declines TriCore cleanly in Hopper and IDA with Ghidra guidance", () => {

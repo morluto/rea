@@ -46,7 +46,13 @@ optional `EF_TRICORE_PCP` or `EF_TRICORE_PCP2`) report `tricore` and bind
 `tricore:LE:32:default`, `tricore:LE:32:tc176x`, `tricore:LE:32:tc172x`, or
 `tricore:LE:32:tc29x` with the `default` compiler specification (replaceable
 via `REA_GHIDRA_LANGUAGE_ID`), avoiding Ghidra's `tricore.opinion`
-`compilerSpecID="gcc"` mismatch against `tricore.ldefs`.
+`compilerSpecID="gcc"` mismatch against `tricore.ldefs`. Headless import,
+language/compiler selection, and instruction disassembly (`mov`, `call`, `add`,
+`ret`) were verified against Ghidra 12.1.4 with JDK 21 on `tricore:LE:32:tc29x`
+(`cspec` `default`); use `npm run verify:ghidra:tricore` on a Linux or macOS
+Ghidra host to run the full MCP/CLI session and cleanup verifier (`tricore:LE:32:default`,
+`tc176x`, `tc172x`, and PCP coprocessor execution remain unverified against real
+hardware firmware).
 Processor extensions and calling-convention compatibility remain specific to
 the selected Ghidra language; family recognition alone does not establish them.
 
