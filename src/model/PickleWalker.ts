@@ -21,7 +21,13 @@ export type PickleNode =
   | { readonly kind: "bool"; readonly value: boolean }
   /** `null` when the encoded integer is too long to retain exactly. */
   | { readonly kind: "int"; readonly value: bigint | null }
-  | { readonly kind: "str"; readonly value: string }
+  | {
+      readonly kind: "str";
+      /** Display text; Python surrogate code points may pair into one astral character here. */
+      readonly value: string;
+      /** Set when `value` holds Python surrogate code points: their exact sequence, for key equality. */
+      readonly identity?: string;
+    }
   | { readonly kind: "bytes"; readonly length: number }
   | { readonly kind: "tuple"; readonly items: PickleNode[] }
   | { readonly kind: "list" | "set"; readonly items: PickleNode[] }
@@ -303,38 +309,34 @@ export class PickleWalker {
   }
 
   /** BINUNICODE strings: UTF-8 with Python's surrogatepass, so lone surrogates are valid. */
-  #unicode(bytes: Buffer, what: string): string {
-    if (isStrictUtf8(bytes)) return decodeStrictUtf8(bytes, "preserve");
-    const text = decodeSurrogatePass(bytes);
-    if (text === undefined)
+  #unicode(bytes: Buffer, what: string): PickleNode {
+    if (isStrictUtf8(bytes))
+      return { kind: "str", value: decodeStrictUtf8(bytes, "preserve") };
+    const decoded = decodeSurrogatePass(bytes);
+    if (decoded === undefined)
       throw this.malformed(`Pickle ${what} is not valid UTF-8`);
-    return text;
+    return { kind: "str", ...decoded };
   }
 
   /** Protocol 0 UNICODE: raw-unicode-escape, where only an odd backslash run before u or U escapes. */
-  #rawUnicode(line: Buffer): string {
+  #rawUnicode(line: Buffer): PickleNode {
     const text = line.toString("latin1");
-    const parts: string[] = [];
+    const value = new ChunkedText();
+    let surrogates = false;
     let index = 0;
-    while (index < text.length) {
-      const slash = text.indexOf("\\", index);
-      if (slash < 0) {
-        parts.push(text.slice(index));
-        break;
-      }
-      parts.push(text.slice(index, slash));
-      let end = slash;
-      while (text[end] === "\\") end++;
-      const run = end - slash;
-      const marker = text[end];
-      if (run % 2 === 0 || (marker !== "u" && marker !== "U")) {
-        parts.push(text.slice(slash, end));
-        index = end;
-        continue;
-      }
-      parts.push("\\".repeat(run - 1));
+    // Only an odd backslash run before u or U escapes; other text is copied in slices.
+    const escape = /(\\+)([uU])/gu;
+    for (
+      let match = escape.exec(text);
+      match !== null;
+      match = escape.exec(text)
+    ) {
+      const run = match[1]!.length;
+      if (run % 2 === 0) continue;
+      const marker = match[2]!;
       const digits = marker === "u" ? 4 : 8;
-      const hex = text.slice(end + 1, end + 1 + digits);
+      const start = match.index + run + 1;
+      const hex = text.slice(start, start + digits);
       if (!new RegExp(`^[0-9a-fA-F]{${String(digits)}}$`, "u").test(hex))
         throw this.malformed(
           `Pickle UNICODE has a truncated \\${marker} escape`,
@@ -344,10 +346,36 @@ export class PickleWalker {
         throw this.malformed(
           `Pickle UNICODE escape \\U${hex} is beyond U+10FFFF`,
         );
-      parts.push(String.fromCodePoint(point));
-      index = end + 1 + digits;
+      if (point >= 0xd800 && point <= 0xdfff) surrogates = true;
+      value.push(text.slice(index, match.index + run - 1));
+      value.push(String.fromCodePoint(point));
+      index = start + digits;
+      escape.lastIndex = index;
     }
-    return parts.join("");
+    value.push(text.slice(index));
+    if (!surrogates) return { kind: "str", value: value.join() };
+    // Rebuild with every decoded escape, so surrogate code points stay distinct in the identity.
+    const identity = new ChunkedText();
+    identity.push("p");
+    index = 0;
+    escape.lastIndex = 0;
+    for (
+      let match = escape.exec(text);
+      match !== null;
+      match = escape.exec(text)
+    ) {
+      const run = match[1]!.length;
+      if (run % 2 === 0) continue;
+      const digits = match[2] === "u" ? 4 : 8;
+      const start = match.index + run + 1;
+      const point = parseInt(text.slice(start, start + digits), 16);
+      identity.push(identityText(text.slice(index, match.index + run - 1)));
+      identity.push(identityPoint(point));
+      index = start + digits;
+      escape.lastIndex = index;
+    }
+    identity.push(identityText(text.slice(index)));
+    return { kind: "str", value: value.join(), identity: identity.join() };
   }
 
   /**
@@ -479,7 +507,9 @@ export class PickleWalker {
       ];
       const identity = entryIdentity(entry[0]);
       const existing = identity === undefined ? undefined : keys.get(identity);
-      if (existing !== undefined) target.entries[existing] = entry;
+      // Python keeps the first equal key and replaces only its value.
+      if (existing !== undefined)
+        target.entries[existing] = [target.entries[existing]![0], entry[1]];
       else {
         if (identity !== undefined) keys.set(identity, target.entries.length);
         target.entries.push(entry);
@@ -638,25 +668,15 @@ export class PickleWalker {
           value: this.#bytes(this.#u8()).toString("latin1"),
         });
       case 0x56:
-        return push({
-          kind: "str",
-          value: this.#rawUnicode(this.#line()),
-        });
+        return push(this.#rawUnicode(this.#line()));
       case 0x58:
-        return push({
-          kind: "str",
-          value: this.#unicode(this.#bytes(this.#u32()), "BINUNICODE"),
-        });
+        return push(this.#unicode(this.#bytes(this.#u32()), "BINUNICODE"));
       case 0x8c:
-        return push({
-          kind: "str",
-          value: this.#unicode(this.#bytes(this.#u8()), "SHORT_BINUNICODE"),
-        });
+        return push(this.#unicode(this.#bytes(this.#u8()), "SHORT_BINUNICODE"));
       case 0x8d:
-        return push({
-          kind: "str",
-          value: this.#unicode(this.#bytes(this.#length64()), "BINUNICODE8"),
-        });
+        return push(
+          this.#unicode(this.#bytes(this.#length64()), "BINUNICODE8"),
+        );
       case 0x42:
         return push({ kind: "bytes", length: this.#bytes(this.#u32()).length });
       case 0x43:
@@ -911,11 +931,23 @@ const PYTHON_STRING_ESCAPES: Readonly<Record<string, string>> = {
   v: "\v",
 };
 
-/** Python treats equal str, int and bool keys as one dict key; other keys stay distinct. */
+const entryIdentities = new WeakMap<PickleNode, string>();
+
+/**
+ * Python treats equal str, int and bool keys as one dict key; other keys stay
+ * distinct. A key node's identity is built once, so a memoized key reused in
+ * many writes is hashed once rather than rebuilt per write.
+ */
 const entryIdentity = (key: PickleNode): string | undefined => {
   switch (key.kind) {
-    case "str":
-      return `s${key.value}`;
+    case "str": {
+      let identity = entryIdentities.get(key);
+      if (identity === undefined) {
+        identity = key.identity ?? `s${key.value}`;
+        entryIdentities.set(key, identity);
+      }
+      return identity;
+    }
     case "int":
       return key.value === null ? undefined : `i${key.value.toString()}`;
     case "bool":
@@ -927,17 +959,57 @@ const entryIdentity = (key: PickleNode): string | undefined => {
   }
 };
 
+/** Joins text slices in bounded batches, so a long string never holds one array slot per slice. */
+class ChunkedText {
+  readonly #chunks: string[] = [];
+  readonly #batch: string[] = [];
+
+  push(text: string): void {
+    if (text.length === 0) return;
+    this.#batch.push(text);
+    if (this.#batch.length >= 4096) this.#flush();
+  }
+
+  join(): string {
+    this.#flush();
+    return this.#chunks.join("");
+  }
+
+  #flush(): void {
+    if (this.#batch.length === 0) return;
+    this.#chunks.push(this.#batch.join(""));
+    this.#batch.length = 0;
+  }
+}
+
+/**
+ * Identity text for a str holding Python surrogate code points: backslashes are
+ * doubled and each surrogate is `\uXXXX`, so the code point sequence is exact.
+ */
+const identityText = (text: string): string => text.replaceAll("\\", "\\\\");
+
+const identityPoint = (point: number): string =>
+  point >= 0xd800 && point <= 0xdfff
+    ? `\\u${point.toString(16).padStart(4, "0")}`
+    : identityText(String.fromCodePoint(point));
+
 /**
  * UTF-8 that also admits encoded surrogates (U+D800–U+DFFF), as Python's
  * surrogatepass handler does. Undefined for any other invalid sequence.
  */
-const decodeSurrogatePass = (bytes: Uint8Array): string | undefined => {
+const decodeSurrogatePass = (
+  bytes: Uint8Array,
+): { value: string; identity: string } | undefined => {
+  const value = new ChunkedText();
+  const identity = new ChunkedText();
+  identity.push("p");
   const units: number[] = [];
-  const parts: string[] = [];
   const flush = () => {
-    parts.push(String.fromCharCode(...units));
+    const text = String.fromCharCode(...units);
+    value.push(text);
     units.length = 0;
   };
+  let literal = 0;
   for (let index = 0; index < bytes.length;) {
     const lead = bytes[index]!;
     const width =
@@ -959,6 +1031,17 @@ const decodeSurrogatePass = (bytes: Uint8Array): string | undefined => {
     }
     const minimum = [0, 0, 0x80, 0x800, 0x10000][width]!;
     if (point < minimum || point > 0x10ffff) return undefined;
+    if (point >= 0xd800 && point <= 0xdfff) {
+      // The identity copies the strict text before this surrogate, then marks the surrogate.
+      flush();
+      identity.push(
+        identityText(
+          decodeStrictUtf8(bytes.subarray(literal, index), "preserve"),
+        ),
+      );
+      identity.push(identityPoint(point));
+      literal = index + width;
+    }
     if (point >= 0x10000) {
       point -= 0x10000;
       units.push(0xd800 + (point >> 10), 0xdc00 + (point & 0x3ff));
@@ -967,7 +1050,10 @@ const decodeSurrogatePass = (bytes: Uint8Array): string | undefined => {
     index += width;
   }
   flush();
-  return parts.join("");
+  identity.push(
+    identityText(decodeStrictUtf8(bytes.subarray(literal), "preserve")),
+  );
+  return { value: value.join(), identity: identity.join() };
 };
 
 /** The qualified name of a callable when the stream states it. */

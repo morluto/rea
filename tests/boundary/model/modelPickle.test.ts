@@ -735,3 +735,86 @@ it("applies the session ZIP member count to PyTorch archives", async () => {
     },
   });
 });
+
+const keyed = (...pairs: (readonly [Buffer, Buffer])[]) =>
+  pickle(
+    op.proto(2),
+    op.emptyDict,
+    op.mark,
+    ...pairs.flat(),
+    op.setitems,
+    op.stop,
+  );
+
+it("keeps an astral character and its surrogate pair as distinct dict keys", async () => {
+  const report = await inspected(
+    keyed(
+      [
+        Buffer.of(0x8c, 4, 0xf0, 0x9f, 0x98, 0x80),
+        tensorRebuild(SAMPLE_TENSORS[0]!),
+      ],
+      [
+        Buffer.of(0x8c, 6, 0xed, 0xa0, 0xbd, 0xed, 0xb8, 0x80),
+        tensorRebuild(SAMPLE_TENSORS[1]!),
+      ],
+    ),
+  );
+  // Both tensors survive; their equal display names are not unambiguous.
+  expect(report.tensors).toMatchObject([
+    { name: "#0", parameter_count: "6" },
+    { name: "#1", parameter_count: "3" },
+  ]);
+});
+
+it("treats raw-unicode-escape and surrogatepass surrogates as one key", async () => {
+  const report = await inspected(
+    keyed(
+      [Buffer.from("V\\ud83d\\ude00\n"), tensorRebuild(SAMPLE_TENSORS[0]!)],
+      [
+        Buffer.of(0x8c, 6, 0xed, 0xa0, 0xbd, 0xed, 0xb8, 0x80),
+        tensorRebuild(SAMPLE_TENSORS[1]!),
+      ],
+    ),
+  );
+  expect(report.tensors).toMatchObject([{ parameter_count: "3" }]);
+});
+
+it("keeps the first equal key when a later key replaces its value", async () => {
+  const report = await inspected(
+    keyed(
+      [op.int(1), tensorRebuild(SAMPLE_TENSORS[0]!)],
+      [op.newTrue, tensorRebuild(SAMPLE_TENSORS[1]!)],
+    ),
+  );
+  expect(report.tensors).toMatchObject([
+    { name: "1", json_pointer: "/1", type: "float16" },
+  ]);
+});
+
+it("decodes UNICODE text full of literal backslashes in bounded slices", async () => {
+  const report = await inspected(
+    pickle(op.proto(2), Buffer.from(`V${"\\x".repeat(4_000_000)}\n`), op.stop),
+  );
+  expect(report.format).toBe("pickle");
+});
+
+it("writes a memoized 1 MiB key many times without rebuilding its identity", async () => {
+  const writes = 100_000;
+  const report = await inspected(
+    pickle(
+      op.proto(2),
+      op.emptyDict,
+      op.unicode("k".repeat(1024 * 1024)),
+      op.binput(1),
+      op.none,
+      op.setitem,
+      ...Array.from({ length: writes }, () =>
+        pickle(op.binget(1), op.none, op.setitem),
+      ),
+      op.stop,
+    ),
+  );
+  expect(report.pickle?.streams[0]).toMatchObject({
+    opcode_count: 7 + 3 * writes,
+  });
+}, 20_000);
