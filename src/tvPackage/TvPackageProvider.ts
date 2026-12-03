@@ -26,7 +26,10 @@ import {
 } from "../domain/parseFailureAnalysisError.js";
 import { decodeLimit } from "../domain/parseFailure.js";
 import { xmlElementDepthConstraint } from "../domain/xmlDocument.js";
-import { fixedCeilingConstraint } from "../domain/analysisErrorCore.js";
+import {
+  cancelledBy,
+  fixedCeilingConstraint,
+} from "../domain/analysisErrorCore.js";
 import { ArtifactOperationError } from "../domain/artifactOperationError.js";
 import {
   TIZEN_PACKAGE_FORMAT,
@@ -217,6 +220,8 @@ export class TvPackageProvider {
     let snapshot: StableArtifactSnapshot | undefined;
     try {
       return await this.#resources.run(async () => {
+        if (options?.signal?.aborted)
+          throw cancelledBy("inspect_tizen_package", options.signal);
         snapshot = await readStableArtifact(
           input.path,
           input.max_file_bytes,
@@ -224,7 +229,15 @@ export class TvPackageProvider {
           undefined,
           this.#resources,
         );
-        const parsed = await parseTizenPackage(snapshot.bytes, input);
+        if (options?.signal?.aborted)
+          throw cancelledBy("inspect_tizen_package", options.signal);
+        const parsed = await parseTizenPackage(
+          snapshot.bytes,
+          input,
+          options?.signal,
+        );
+        if (options?.signal?.aborted)
+          throw cancelledBy("inspect_tizen_package", options.signal);
         return ok({
           artifact: {
             path: input.path,
@@ -235,6 +248,8 @@ export class TvPackageProvider {
         });
       });
     } catch (cause) {
+      if (options?.signal?.aborted)
+        return err(cancelledBy("inspect_tizen_package", options.signal));
       return err(
         tvFailure(
           "inspect_tizen_package",
@@ -255,6 +270,8 @@ export class TvPackageProvider {
     let snapshot: StableArtifactSnapshot | undefined;
     try {
       return await this.#resources.run(async () => {
+        if (options?.signal?.aborted)
+          throw cancelledBy("inspect_webos_package", options.signal);
         snapshot = await readStableArtifact(
           input.path,
           input.max_file_bytes,
@@ -262,7 +279,11 @@ export class TvPackageProvider {
           undefined,
           this.#resources,
         );
+        if (options?.signal?.aborted)
+          throw cancelledBy("inspect_webos_package", options.signal);
         const parsed = await parseWebosPackage(snapshot.bytes, input);
+        if (options?.signal?.aborted)
+          throw cancelledBy("inspect_webos_package", options.signal);
         return ok({
           artifact: {
             path: input.path,
@@ -273,6 +294,8 @@ export class TvPackageProvider {
         });
       });
     } catch (cause) {
+      if (options?.signal?.aborted)
+        return err(cancelledBy("inspect_webos_package", options.signal));
       return err(
         tvFailure(
           "inspect_webos_package",
