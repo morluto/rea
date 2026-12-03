@@ -12,7 +12,7 @@ import { inspectFirmwareRegisterBitfieldsInputSchema } from "../../domain/firmwa
 import {
   buildThumbRmwAndPollImage,
   SAMPLE_RCC_SVD_XML,
-} from "../../domain/firmware/firmwareRegisterBitfields.test.js";
+} from "../../domain/firmware/firmwareRegisterBitfields.fixture.js";
 import { FirmwareRegisterBitfieldsProvider } from "./FirmwareRegisterBitfieldsProvider.js";
 
 const handleBackedLstat = async (p: string) => {
@@ -86,6 +86,38 @@ describe("FirmwareRegisterBitfieldsProvider", () => {
     expect(badAlign.ok).toBe(false);
     if (!badAlign.ok) {
       expect(badAlign.error).toBeInstanceOf(AnalysisInputError);
+    }
+
+    // Overflowing 32-bit address space (0xfffffff0 + 32 > 0x100000000) must fail closed with AnalysisInputError
+    const overflowAddr = await provider.inspect(
+      inspectFirmwareRegisterBitfieldsInputSchema.parse({
+        path: fwPath,
+        architecture: "arm-thumb",
+        base_address: "0xfffffff0",
+      }),
+    );
+    expect(overflowAddr.ok).toBe(false);
+    if (!overflowAddr.ok) {
+      expect(overflowAddr.error).toBeInstanceOf(AnalysisInputError);
+    }
+
+    // 5-byte arm-a32 file and truncated 32-bit Thumb-2 tail must report coverage.status === "partial"
+    const fiveBytePath = join(dir, "five_a32.bin");
+    await writeFile(fiveBytePath, Buffer.from([0, 0, 0xa0, 0xe1, 0xff]));
+    const fiveRes = await provider.inspect(
+      inspectFirmwareRegisterBitfieldsInputSchema.parse({
+        path: fiveBytePath,
+        architecture: "arm-a32",
+        base_address: "0x00000000",
+      }),
+    );
+    expect(fiveRes.ok).toBe(true);
+    if (fiveRes.ok) {
+      expect(fiveRes.value.coverage).toEqual({
+        status: "partial",
+        examined_bytes: 4,
+        available_from_offset_bytes: 5,
+      });
     }
 
     const controller = new AbortController();

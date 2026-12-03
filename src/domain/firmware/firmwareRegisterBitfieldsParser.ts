@@ -1,176 +1,26 @@
+import { boundedList } from "../boundedList.js";
 import { CoverageAccumulator } from "../coverageAccumulator.js";
 import { decodeLimit, type ParseFailureError } from "../parseFailure.js";
 import { err, ok, type Result } from "../result.js";
 import {
   FIRMWARE_REGISTER_BITFIELDS_FORMAT,
   formatBitfieldHex,
-  type BitfieldAnomaly,
   type BitfieldArchitecture,
   type DecodedFieldEffect,
   type FirmwareRegisterBitfieldsReport,
-  type RegisterBitfieldOperation,
   type TouchedSvdRegisterSlice,
 } from "./firmwareRegisterBitfields.js";
-import { decodeHardwareBitfieldEvents } from "./firmwareRegisterBitfieldsDecoders.js";
+import { decodeHardwareBitfieldEventsSteps } from "./firmwareRegisterBitfieldsDecoders.js";
 import type { RawDecodedBitfieldEvent } from "./firmwareRegisterBitfieldsMicroIr.js";
-import type {
-  ParsedSvdBitfieldCatalog,
-  SvdRegisterBitfieldSpec,
-} from "./firmwareSvdBitfields.js";
-
-const maskForField = (lsb: number, msb: number): number => {
-  const width = msb - lsb + 1;
-  return width >= 32 ? 0xffff_ffff : (((1 << width) - 1) << lsb) >>> 0;
-};
-
-interface ProjectionContext {
-  readonly spec: SvdRegisterBitfieldSpec;
-  readonly insnHex: string;
-  readonly targetHex: string;
-  readonly anomalies: BitfieldAnomaly[];
-}
-
-const projectDirectWriteEffects = (
-  ctx: ProjectionContext,
-  writtenValue: number,
-): {
-  readonly effects: DecodedFieldEffect[];
-  readonly touchedNames: string[];
-} => {
-  const effects: DecodedFieldEffect[] = [];
-  const touchedNames: string[] = [];
-  const val = writtenValue >>> 0;
-  const stray = (val & ~ctx.spec.definedMask) >>> 0;
-  if (ctx.spec.fields.length > 0 && stray !== 0) {
-    ctx.anomalies.push({
-      code: "reserved_bits_modified",
-      severity: "warning",
-      instruction_address: ctx.insnHex,
-      target_address: ctx.targetHex,
-      detail: `Write ${formatBitfieldHex(BigInt(val))} to ${ctx.spec.peripheralName}.${ctx.spec.registerName} sets undeclared/reserved bitmask ${formatBitfieldHex(BigInt(stray))}.`,
-    });
-  }
-  for (const f of ctx.spec.fields) {
-    const fieldVal = ((val & maskForField(f.lsb, f.msb)) >>> f.lsb) >>> 0;
-    if (fieldVal === 0) continue;
-    touchedNames.push(f.name);
-    if (f.access === "read-only") {
-      ctx.anomalies.push({
-        code: "write_to_read_only_bitfield",
-        severity: "error",
-        instruction_address: ctx.insnHex,
-        target_address: ctx.targetHex,
-        detail: `Direct write at ${ctx.insnHex} writes non-zero value ${formatBitfieldHex(BigInt(fieldVal))} into read-only bitfield ${ctx.spec.peripheralName}.${ctx.spec.registerName}.${f.name}.`,
-      });
-    }
-    effects.push({
-      field_name: f.name,
-      bit_range: `[${String(f.msb)}:${String(f.lsb)}]`,
-      action: "write_value",
-      numeric_value: formatBitfieldHex(BigInt(fieldVal)),
-      enumerated_name: f.enums.get(fieldVal) ?? null,
-    });
-  }
-  return { effects, touchedNames };
-};
-
-const projectRmwEffects = (
-  ctx: ProjectionContext,
-  setMask: number,
-  clearedMask: number,
-): {
-  readonly effects: DecodedFieldEffect[];
-  readonly touchedNames: string[];
-} => {
-  const effects: DecodedFieldEffect[] = [];
-  const touchedNames: string[] = [];
-  const combined = (setMask | clearedMask) >>> 0;
-  const stray = (combined & ~ctx.spec.definedMask) >>> 0;
-  if (ctx.spec.fields.length > 0 && stray !== 0) {
-    ctx.anomalies.push({
-      code: "reserved_bits_modified",
-      severity: "warning",
-      instruction_address: ctx.insnHex,
-      target_address: ctx.targetHex,
-      detail: `Read-modify-write on ${ctx.spec.peripheralName}.${ctx.spec.registerName} alters undeclared/reserved bitmask ${formatBitfieldHex(BigInt(stray))}.`,
-    });
-  }
-  for (const f of ctx.spec.fields) {
-    const m = maskForField(f.lsb, f.msb);
-    const fSet = ((setMask & m) >>> f.lsb) >>> 0;
-    const fClr = ((clearedMask & m) >>> f.lsb) >>> 0;
-    if (fSet === 0 && fClr === 0) continue;
-    touchedNames.push(f.name);
-    if (f.access === "read-only") {
-      ctx.anomalies.push({
-        code: "write_to_read_only_bitfield",
-        severity: "error",
-        instruction_address: ctx.insnHex,
-        target_address: ctx.targetHex,
-        detail: `Read-modify-write at ${ctx.insnHex} modifies read-only bitfield ${ctx.spec.peripheralName}.${ctx.spec.registerName}.${f.name}.`,
-      });
-    }
-    effects.push({
-      field_name: f.name,
-      bit_range: `[${String(f.msb)}:${String(f.lsb)}]`,
-      action: fSet !== 0 ? "set_bits" : "clear_bits",
-      numeric_value: formatBitfieldHex(BigInt(fSet !== 0 ? fSet : fClr)),
-      enumerated_name: f.enums.get(fSet !== 0 ? fSet : 0) ?? null,
-    });
-  }
-  return { effects, touchedNames };
-};
-
-const projectPollEffects = (
-  spec: SvdRegisterBitfieldSpec,
-  polledMask: number,
-): {
-  readonly effects: DecodedFieldEffect[];
-  readonly touchedNames: string[];
-} => {
-  const effects: DecodedFieldEffect[] = [];
-  const touchedNames: string[] = [];
-  const pollM = polledMask >>> 0;
-  for (const f of spec.fields) {
-    const hit = ((pollM & maskForField(f.lsb, f.msb)) >>> f.lsb) >>> 0;
-    if (hit === 0) continue;
-    touchedNames.push(f.name);
-    effects.push({
-      field_name: f.name,
-      bit_range: `[${String(f.msb)}:${String(f.lsb)}]`,
-      action: "poll_mask",
-      numeric_value: formatBitfieldHex(BigInt(hit)),
-      enumerated_name: f.enums.get(hit) ?? null,
-    });
-  }
-  return { effects, touchedNames };
-};
-
-const projectFieldEffects = (
-  spec: SvdRegisterBitfieldSpec,
-  ev: RawDecodedBitfieldEvent,
-  anomalies: BitfieldAnomaly[],
-): {
-  readonly effects: DecodedFieldEffect[];
-  readonly touchedNames: string[];
-} => {
-  const ctx: ProjectionContext = {
-    spec,
-    insnHex: formatBitfieldHex(ev.instructionAddress),
-    targetHex: formatBitfieldHex(ev.targetAddress),
-    anomalies,
-  };
-  if (ev.kind === "direct_constant_write" && ev.writtenValue !== null) {
-    return projectDirectWriteEffects(ctx, ev.writtenValue);
-  }
-  if (ev.kind === "read_modify_write") {
-    return projectRmwEffects(ctx, ev.setMask ?? 0, ev.clearedMask ?? 0);
-  }
-  if (ev.kind === "status_poll_loop" && ev.polledMask !== null) {
-    return projectPollEffects(spec, ev.polledMask);
-  }
-  return { effects: [], touchedNames: [] };
-};
+import {
+  appendAnomalyCharged,
+  chargeRepBytes,
+  escapedUtf8Bytes,
+  projectFieldEffects,
+  type EventAccumulator,
+} from "./firmwareRegisterBitfieldsProjection.js";
+import type { ParsedSvdBitfieldCatalog } from "./firmwareSvdBitfields.js";
+import { lookupSvdAddressBinding } from "./firmwareSvdBitfieldsResolve.js";
 
 export interface InspectFirmwareRegisterBitfieldsOptions {
   readonly artifactPath: string;
@@ -181,57 +31,16 @@ export interface InspectFirmwareRegisterBitfieldsOptions {
   readonly scanOffset: number;
   readonly scanBytes: Buffer;
   readonly literalBytes: Buffer;
-  readonly truncatedByScanBudget: boolean;
+  readonly maxScanBytes: number;
   readonly svdCatalog: ParsedSvdBitfieldCatalog | null;
   readonly maxOperations: number;
   readonly maxRepresentationBytes: number;
 }
 
-interface EventAccumulator {
-  readonly operations: RegisterBitfieldOperation[];
-  readonly anomalies: BitfieldAnomaly[];
-  readonly seenAmbiguous: Set<bigint>;
-  readonly touchedMap: Map<
-    bigint,
-    {
-      readonly peripheralName: string;
-      readonly registerName: string;
-      count: number;
-      readonly fields: Set<string>;
-    }
-  >;
-  readonly svdCatalog: ParsedSvdBitfieldCatalog | null;
-  readonly maxRepresentationBytes: number;
-  estimatedRepBytes: number;
-  rmwCount: number;
-  pollCount: number;
-}
-
-const chargeRepBytes = (
-  acc: EventAccumulator,
-  delta: number,
-): ParseFailureError<"limit"> | null => {
-  const next = acc.estimatedRepBytes + delta;
-  if (next > acc.maxRepresentationBytes) {
-    return decodeLimit(
-      FIRMWARE_REGISTER_BITFIELDS_FORMAT,
-      `Bitfield report requires at least ${String(next)} UTF-8 bytes, exceeding max_representation_bytes (${String(acc.maxRepresentationBytes)}).`,
-      {
-        name: "max_representation_bytes",
-        maximum: acc.maxRepresentationBytes,
-        required: next,
-      },
-    );
-  }
-  acc.estimatedRepBytes = next;
-  return null;
-};
-
 const attributeSvdEvent = (
   acc: EventAccumulator,
   ev: RawDecodedBitfieldEvent,
-  insnHex: string,
-  targetHex: string,
+  coords: { readonly insnHex: string; readonly targetHex: string },
 ): Result<
   {
     readonly peripheralName: string | null;
@@ -240,52 +49,64 @@ const attributeSvdEvent = (
   },
   ParseFailureError<"limit">
 > => {
-  const svdEntry = acc.svdCatalog?.byAddress.get(ev.targetAddress);
-  if (svdEntry === undefined) {
+  if (acc.svdCatalog === null) {
     return ok({ peripheralName: null, registerName: null, decodedFields: [] });
   }
-  if (svdEntry.ambiguous) {
-    if (!acc.seenAmbiguous.has(ev.targetAddress)) {
-      acc.seenAmbiguous.add(ev.targetAddress);
-      let candChars = 0;
-      for (const c of svdEntry.candidates) {
-        candChars += Buffer.byteLength(c, "utf8") + 2;
-      }
-      const lim = chargeRepBytes(acc, candChars + 180);
-      if (lim !== null) return err(lim);
-      acc.anomalies.push({
+  const binding = lookupSvdAddressBinding(
+    acc.svdCatalog,
+    ev.targetAddress,
+    ev.accessBytes,
+  );
+  if (binding === undefined) {
+    return ok({ peripheralName: null, registerName: null, decodedFields: [] });
+  }
+  if (binding.ambiguous) {
+    if (!acc.seenAmbiguous.has(binding.registerAddress)) {
+      acc.seenAmbiguous.add(binding.registerAddress);
+      const lim = appendAnomalyCharged(acc, {
         code: "ambiguous_svd_register_address",
         severity: "warning",
-        instruction_address: insnHex,
-        target_address: targetHex,
-        detail: `Address ${targetHex} matches multiple CMSIS-SVD register definitions (${svdEntry.candidates.join(", ")}); bitfield attribution remains null.`,
+        instruction_address: coords.insnHex,
+        target_address: coords.targetHex,
+        detail: `Address ${coords.targetHex} matches multiple CMSIS-SVD register definitions (${binding.candidates.join(", ")}); bitfield attribution remains null.`,
       });
+      if (lim !== null) return err(lim);
     }
     return ok({ peripheralName: null, registerName: null, decodedFields: [] });
   }
 
-  const peripheralName = svdEntry.spec.peripheralName;
-  const registerName = svdEntry.spec.registerName;
-  const projected = projectFieldEffects(svdEntry.spec, ev, acc.anomalies);
-  const lim = chargeRepBytes(
+  const { peripheralName, registerName } = binding.spec;
+  const nameLim = chargeRepBytes(
     acc,
-    Buffer.byteLength(peripheralName, "utf8") +
-      Buffer.byteLength(registerName, "utf8") +
-      projected.effects.length * 140,
+    escapedUtf8Bytes(peripheralName) + escapedUtf8Bytes(registerName),
   );
-  if (lim !== null) return err(lim);
+  if (nameLim !== null) return err(nameLim);
 
-  let touched = acc.touchedMap.get(ev.targetAddress);
+  const projected = projectFieldEffects(acc, binding, ev, coords);
+  if (!projected.ok) return projected;
+
+  let touched = acc.touchedMap.get(binding.spec.address);
   if (touched === undefined) {
+    const sliceLim = chargeRepBytes(
+      acc,
+      escapedUtf8Bytes(peripheralName) + escapedUtf8Bytes(registerName) + 96,
+    );
+    if (sliceLim !== null) return err(sliceLim);
     touched = { peripheralName, registerName, count: 0, fields: new Set() };
-    acc.touchedMap.set(ev.targetAddress, touched);
+    acc.touchedMap.set(binding.spec.address, touched);
   }
   touched.count += 1;
-  for (const fn of projected.touchedNames) touched.fields.add(fn);
+  for (const fn of projected.value.touchedNames) {
+    if (!touched.fields.has(fn)) {
+      const fnLim = chargeRepBytes(acc, escapedUtf8Bytes(fn) + 4);
+      if (fnLim !== null) return err(fnLim);
+      touched.fields.add(fn);
+    }
+  }
   return ok({
     peripheralName,
     registerName,
-    decodedFields: projected.effects,
+    decodedFields: projected.value.effects,
   });
 };
 
@@ -296,19 +117,17 @@ const recordDecodedOperation = (
   const targetHex = formatBitfieldHex(ev.targetAddress);
   const insnHex = formatBitfieldHex(ev.instructionAddress);
   if (ev.kind === "status_poll_loop" && ev.hasTimeoutGuard === false) {
-    const detail = `Status polling loop at ${insnHex} spins on ${targetHex} (mask ${formatBitfieldHex(BigInt(ev.polledMask ?? 0))}) without an observed loop counter decrement.`;
-    const lim = chargeRepBytes(acc, detail.length + 128);
-    if (lim !== null) return lim;
-    acc.anomalies.push({
+    const lim = appendAnomalyCharged(acc, {
       code: "unbounded_mmio_poll_loop",
       severity: "warning",
       instruction_address: insnHex,
       target_address: targetHex,
-      detail,
+      detail: `Status polling loop at ${insnHex} spins on ${targetHex} (mask ${formatBitfieldHex(ev.polledMask ?? 0n)}) without an observed loop-exit timeout guard.`,
     });
+    if (lim !== null) return lim;
   }
 
-  const svdRes = attributeSvdEvent(acc, ev, insnHex, targetHex);
+  const svdRes = attributeSvdEvent(acc, ev, { insnHex, targetHex });
   if (!svdRes.ok) return svdRes.error;
   const opLim = chargeRepBytes(acc, 240);
   if (opLim !== null) return opLim;
@@ -316,8 +135,8 @@ const recordDecodedOperation = (
   if (ev.kind === "read_modify_write") acc.rmwCount += 1;
   else if (ev.kind === "status_poll_loop") acc.pollCount += 1;
 
-  const optHex = (v: number | null) =>
-    v === null ? null : formatBitfieldHex(BigInt(v >>> 0));
+  const optHex = (v: bigint | null): string | null =>
+    v === null ? null : formatBitfieldHex(v);
   acc.operations.push({
     operation_id: `op_${String(acc.operations.length)}`,
     kind: ev.kind,
@@ -362,30 +181,64 @@ const buildTouchedSlices = (
   return slices;
 };
 
+const recordCoverageLimitations = (
+  options: InspectFirmwareRegisterBitfieldsOptions,
+  consumedBytes: number,
+  truncatedOps: number,
+  state: {
+    readonly retainedOps: number;
+    readonly coverageAcc: CoverageAccumulator;
+    readonly limitations: string[];
+  },
+): number => {
+  const availableFromOffset = Math.max(
+    0,
+    options.artifactSizeBytes - options.scanOffset,
+  );
+  if (consumedBytes < availableFromOffset) {
+    const windowCapped = options.scanBytes.length < availableFromOffset;
+    const unconsumedInWindow = options.scanBytes.length - consumedBytes;
+    const msg = windowCapped
+      ? unconsumedInWindow > 0
+        ? `Examined ${String(consumedBytes)} of ${String(availableFromOffset)} available byte(s) from offset ${String(options.scanOffset)} within max_scan_bytes (${String(options.maxScanBytes)}); ${String(unconsumedInWindow)} trailing window byte(s) did not form a complete ${options.architecture} instruction.`
+        : `Examined ${String(consumedBytes)} of ${String(availableFromOffset)} available byte(s) from offset ${String(options.scanOffset)} within max_scan_bytes (${String(options.maxScanBytes)}).`
+      : `Skipped ${String(availableFromOffset - consumedBytes)} trailing byte(s) at offset ${String(options.scanOffset + consumedBytes)} that did not form a complete ${options.architecture} instruction.`;
+    state.coverageAcc.recordOmission(msg);
+    state.limitations.push(msg);
+  }
+  if (truncatedOps > 0) {
+    const msg = `Retained ${String(state.retainedOps)} bitfield operation(s) up to max_operations; ${String(truncatedOps)} additional candidate operation(s) were omitted.`;
+    state.coverageAcc.recordOmission(msg);
+    state.limitations.push(msg);
+  }
+  if (
+    options.svdCatalog !== null &&
+    options.svdCatalog.unresolvedDerivedFrom.length > 0
+  ) {
+    const sample = boundedList(options.svdCatalog.unresolvedDerivedFrom, 8);
+    state.limitations.push(
+      `Skipped ${String(options.svdCatalog.unresolvedDerivedFrom.length)} unresolved or cyclic CMSIS-SVD derivedFrom reference(s): ${sample.items.join(", ")}.`,
+    );
+  }
+  return availableFromOffset;
+};
+
 const assembleBitfieldsReport = (
   options: InspectFirmwareRegisterBitfieldsOptions,
   acc: EventAccumulator,
-  truncatedOps: number,
+  bounds: { readonly consumedBytes: number; readonly truncatedOps: number },
 ): Result<FirmwareRegisterBitfieldsReport, ParseFailureError<"limit">> => {
   const touchedSvdRegisters = buildTouchedSlices(acc.touchedMap);
   const coverageAcc = new CoverageAccumulator().recordComplete();
   const limitations: string[] = [
     "Universal Micro-IR bitfield decoding tracks intra-window register dataflow and touch-only CMSIS-SVD register slices; indirect pointer tables, DMA descriptor writes, and cross-function register state are not resolved.",
   ];
-  const availableFromOffset = Math.max(
-    0,
-    options.artifactSizeBytes - options.scanOffset,
+  const availableFromOffset = recordCoverageLimitations(
+    options,
+    bounds.consumedBytes,
+    bounds.truncatedOps,
+    { retainedOps: acc.operations.length, coverageAcc, limitations },
   );
-  if (options.truncatedByScanBudget) {
-    const msg = `Scanned ${String(options.scanBytes.length)} of ${String(availableFromOffset)} available byte(s) from offset ${String(options.scanOffset)} due to max_scan_bytes.`;
-    coverageAcc.recordOmission(msg);
-    limitations.push(msg);
-  }
-  if (truncatedOps > 0) {
-    const msg = `Retained ${String(acc.operations.length)} bitfield operation(s) up to max_operations; ${String(truncatedOps)} additional candidate operation(s) were omitted.`;
-    coverageAcc.recordOmission(msg);
-    limitations.push(msg);
-  }
 
   const report: FirmwareRegisterBitfieldsReport = {
     artifact: {
@@ -397,11 +250,11 @@ const assembleBitfieldsReport = (
     base_address: formatBitfieldHex(options.baseAddress),
     scan_range: {
       start: options.scanOffset,
-      end: options.scanOffset + options.scanBytes.length,
+      end: options.scanOffset + bounds.consumedBytes,
     },
     coverage: {
       status: coverageAcc.finalizeKnown(),
-      examined_bytes: options.scanBytes.length,
+      examined_bytes: bounds.consumedBytes,
       available_from_offset_bytes: availableFromOffset,
     },
     svd_slicing: {
@@ -446,14 +299,15 @@ export function* inspectFirmwareRegisterBitfieldsSteps(
   Result<FirmwareRegisterBitfieldsReport, ParseFailureError<"limit">>,
   void
 > {
-  const rawEvents = decodeHardwareBitfieldEvents({
+  const decoded = yield* decodeHardwareBitfieldEventsSteps({
     architecture: options.architecture,
     scanBytes: options.scanBytes,
     literalBytes: options.literalBytes,
     scanOffset: options.scanOffset,
     baseAddress: options.baseAddress,
     hasExplicitSvdAddress: (addr) =>
-      options.svdCatalog !== null && options.svdCatalog.byAddress.has(addr),
+      options.svdCatalog !== null &&
+      lookupSvdAddressBinding(options.svdCatalog, addr, 1) !== undefined,
   });
   yield "step";
 
@@ -464,12 +318,14 @@ export function* inspectFirmwareRegisterBitfieldsSteps(
     touchedMap: new Map(),
     svdCatalog: options.svdCatalog,
     maxRepresentationBytes: options.maxRepresentationBytes,
-    estimatedRepBytes: 512,
+    estimatedRepBytes: 640 + escapedUtf8Bytes(options.artifactPath) * 2,
     rmwCount: 0,
     pollCount: 0,
   };
   let truncatedOps = 0;
-  for (const ev of rawEvents) {
+  for (let i = 0; i < decoded.events.length; i += 1) {
+    if (i > 0 && (i & 0x3ff) === 0) yield "step";
+    const ev = decoded.events[i]!;
     if (acc.operations.length >= options.maxOperations) {
       truncatedOps += 1;
       continue;
@@ -479,7 +335,10 @@ export function* inspectFirmwareRegisterBitfieldsSteps(
   }
   yield "step";
 
-  return assembleBitfieldsReport(options, acc, truncatedOps);
+  return assembleBitfieldsReport(options, acc, {
+    consumedBytes: decoded.consumedBytes,
+    truncatedOps,
+  });
 }
 
 export const inspectFirmwareRegisterBitfields = (

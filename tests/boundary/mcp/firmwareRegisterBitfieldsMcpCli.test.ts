@@ -10,7 +10,7 @@ import {
   buildRiscvRmwAndGuardedPollImage,
   buildThumbRmwAndPollImage,
   SAMPLE_RCC_SVD_XML,
-} from "../../../src/domain/firmware/firmwareRegisterBitfields.test.js";
+} from "../../../src/domain/firmware/firmwareRegisterBitfields.fixture.js";
 import { silentLogger } from "../../../src/logger.js";
 import { createServer } from "../../../src/server/createServer.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";

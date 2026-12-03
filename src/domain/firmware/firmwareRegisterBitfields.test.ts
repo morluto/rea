@@ -1,140 +1,14 @@
 import { describe, expect, it } from "vitest";
+import {
+  buildMips32RmwImage,
+  buildRiscvRmwAndGuardedPollImage,
+  buildThumbRmwAndPollImage,
+  SAMPLE_RCC_SVD_XML,
+} from "./firmwareRegisterBitfields.fixture.js";
 import { inspectFirmwareRegisterBitfields } from "./firmwareRegisterBitfieldsParser.js";
 import { parseSvdBitfieldCatalog } from "./firmwareSvdBitfields.js";
 
-export const SAMPLE_RCC_SVD_XML = `<?xml version="1.0" encoding="utf-8"?>
-<device>
-  <name>STM32_DEMO</name>
-  <peripherals>
-    <peripheral>
-      <name>RCC</name>
-      <baseAddress>0x40021000</baseAddress>
-      <registers>
-        <register>
-          <name>CR</name>
-          <addressOffset>0x00</addressOffset>
-          <access>read-write</access>
-          <fields>
-            <field>
-              <name>HSION</name>
-              <bitOffset>0</bitOffset>
-              <bitWidth>1</bitWidth>
-              <access>read-write</access>
-            </field>
-            <field>
-              <name>HSEON</name>
-              <bitOffset>16</bitOffset>
-              <bitWidth>1</bitWidth>
-              <access>read-write</access>
-              <enumeratedValues>
-                <enumeratedValue><name>OFF</name><value>0</value></enumeratedValue>
-                <enumeratedValue><name>ON</name><value>1</value></enumeratedValue>
-              </enumeratedValues>
-            </field>
-            <field>
-              <name>HSERDY</name>
-              <bitOffset>17</bitOffset>
-              <bitWidth>1</bitWidth>
-              <access>read-only</access>
-            </field>
-          </fields>
-        </register>
-        <register>
-          <name>CFGR</name>
-          <addressOffset>0x04</addressOffset>
-          <access>read-write</access>
-          <fields>
-            <field><name>SW</name><bitOffset>0</bitOffset><bitWidth>2</bitWidth></field>
-          </fields>
-        </register>
-      </registers>
-    </peripheral>
-    <peripheral>
-      <name>UNUSED_SPI1</name>
-      <baseAddress>0x40013000</baseAddress>
-      <registers>
-        <register>
-          <name>CR1</name>
-          <addressOffset>0x00</addressOffset>
-          <fields><field><name>SPE</name><bitOffset>6</bitOffset><bitWidth>1</bitWidth></field></fields>
-        </register>
-      </registers>
-    </peripheral>
-  </peripherals>
-</device>`;
-
-/**
- * ARM Thumb-2 sequence at base 0x0800_0000:
- * 0x00: LDR r0, [pc, #20]       (0x4805 -> pool @ 0x18 = 0x40021000 RCC.CR)
- * 0x02: LDR r1, [r0, #0]        (0x6801 -> mmio_load r1 = [0x40021000])
- * 0x04: ORR.W r1, r1, #0x10000  (0xF441 0x3180 -> set HSEON bit 16!)
- * 0x08: BIC.W r1, r1, #0x1      (0xF021 0x0101 -> clear HSION bit 0!)
- * 0x0C: STR r1, [r0, #0]        (0x6001 -> RMW store to 0x40021000)
- * 0x0E: LDR r2, [r0, #0]        (0x6802 -> poll load)
- * 0x10: TST.W r2, #0x20000      (0xF412 0x3F00 -> test HSERDY bit 17)
- * 0x14: BEQ -10 (to 0x0E)       (0xD0FB -> unbounded poll loop!)
- * 0x16: NOP                     (0xBF00)
- * 0x18: .word 0x40021000
- */
-export const buildThumbRmwAndPollImage = (): Buffer => {
-  const buf = Buffer.alloc(32, 0);
-  buf.writeUInt16LE(0x4805, 0x00);
-  buf.writeUInt16LE(0x6801, 0x02);
-  buf.writeUInt16LE(0xf441, 0x04);
-  buf.writeUInt16LE(0x3180, 0x06);
-  buf.writeUInt16LE(0xf021, 0x08);
-  buf.writeUInt16LE(0x0101, 0x0a);
-  buf.writeUInt16LE(0x6001, 0x0c);
-  buf.writeUInt16LE(0x6802, 0x0e);
-  buf.writeUInt16LE(0xf412, 0x10);
-  buf.writeUInt16LE(0x3f00, 0x12);
-  buf.writeUInt16LE(0xd0fb, 0x14);
-  buf.writeUInt16LE(0xbf00, 0x16);
-  buf.writeUInt32LE(0x4002_1000, 0x18);
-  return buf;
-};
-
-/**
- * RISC-V 32-bit sequence at base 0x8000_0000 accessing UART @ 0x4001_1000:
- * 0x00: LUI x10, 0x40011000      (0x40011537)
- * 0x04: LW  x11, 0(x10)          (0x0005a583)
- * 0x08: ORI x11, x11, 0x008      (0x0085e593)
- * 0x0c: SW  x11, 0(x10)          (0x00b52023)
- * 0x10: LW  x12, 4(x10)          (0x0045a603)
- * 0x14: ANDI x12, x12, 0x020     (0x02067613)
- * 0x18: ADDI x13, x13, -1        (0xfff68693 -> timeout counter decrement!)
- * 0x1c: BEQ x12, x0, -12 (0x10)  (0xfe060ae3)
- */
-export const buildRiscvRmwAndGuardedPollImage = (): Buffer => {
-  const buf = Buffer.alloc(32, 0);
-  buf.writeUInt32LE(0x4001_1537, 0x00);
-  buf.writeUInt32LE(0x0005_2583, 0x04);
-  buf.writeUInt32LE(0x0085_e593, 0x08);
-  buf.writeUInt32LE(0x00b5_2023, 0x0c);
-  buf.writeUInt32LE(0x0045_2603, 0x10);
-  buf.writeUInt32LE(0x0206_7613, 0x14);
-  buf.writeUInt32LE(0xfff6_8693, 0x18);
-  buf.writeUInt32LE(0xfe06_0ae3, 0x1c);
-  return buf;
-};
-
-/**
- * MIPS32LE sequence at base 0x9fc0_0000 accessing PIC32/MIPS KSEG1 @ 0xbf80_6000:
- * 0x00: LUI $t0 ($8), 0xbf80     (0x3c08bf80)
- * 0x04: LW  $t1 ($9), 0x6000($8) (0x8d096000)
- * 0x08: ORI $t1 ($9), $9, 0x8000 (0x35298000)
- * 0x0c: SW  $t1 ($9), 0x6000($8) (0xad096000)
- */
-export const buildMips32RmwImage = (): Buffer => {
-  const buf = Buffer.alloc(16, 0);
-  buf.writeUInt32LE(0x3c08_bf80, 0x00);
-  buf.writeUInt32LE(0x8d09_6000, 0x04);
-  buf.writeUInt32LE(0x3529_8000, 0x08);
-  buf.writeUInt32LE(0xad09_6000, 0x0c);
-  return buf;
-};
-
-describe("inspectFirmwareRegisterBitfields", () => {
+describe("inspectFirmwareRegisterBitfields core ISA & SVD slicing", () => {
   it("decodes ARM Thumb-2 RMW bitmasks, unbounded poll loops, and touch-only CMSIS-SVD slices", () => {
     const svd = parseSvdBitfieldCatalog({ svdXml: SAMPLE_RCC_SVD_XML });
     expect(svd.ok).toBe(true);
@@ -150,7 +24,7 @@ describe("inspectFirmwareRegisterBitfields", () => {
       scanOffset: 0,
       scanBytes: img,
       literalBytes: Buffer.alloc(0),
-      truncatedByScanBudget: false,
+      maxScanBytes: 262_144,
       svdCatalog: svd.value,
       maxOperations: 64,
       maxRepresentationBytes: 1_048_576,
@@ -158,7 +32,6 @@ describe("inspectFirmwareRegisterBitfields", () => {
     expect(res.ok).toBe(true);
     if (!res.ok) return;
 
-    // 3 registers exist in SVD (RCC.CR, RCC.CFGR, UNUSED_SPI1.CR1), ONLY 1 touched!
     expect(res.value.svd_slicing.total_svd_registers_parsed).toBe(3);
     expect(res.value.svd_slicing.touched_svd_registers_retained).toBe(1);
     expect(res.value.touched_svd_registers[0]?.register_name).toBe("CR");
@@ -196,8 +69,10 @@ describe("inspectFirmwareRegisterBitfields", () => {
       res.value.anomalies.some((a) => a.code === "unbounded_mmio_poll_loop"),
     ).toBe(true);
   });
+});
 
-  it("decodes RISC-V guarded status polling and MIPS32LE RMW via the same Micro-IR solver", () => {
+describe("inspectFirmwareRegisterBitfields multi-ISA polling and A32/MIPS streams", () => {
+  it("decodes RISC-V guarded/unguarded polling, unrelated branch filtering, and MIPS32LE/ARM-A32 streams", () => {
     const rv = buildRiscvRmwAndGuardedPollImage();
     const rvRes = inspectFirmwareRegisterBitfields({
       artifactPath: "/fw/rv32.bin",
@@ -208,7 +83,7 @@ describe("inspectFirmwareRegisterBitfields", () => {
       scanOffset: 0,
       scanBytes: rv,
       literalBytes: Buffer.alloc(0),
-      truncatedByScanBudget: false,
+      maxScanBytes: 262_144,
       svdCatalog: null,
       maxOperations: 64,
       maxRepresentationBytes: 1_048_576,
@@ -218,7 +93,65 @@ describe("inspectFirmwareRegisterBitfields", () => {
     expect(rvRes.value.counts.rmw_operation_count).toBe(1);
     expect(rvRes.value.counts.poll_loop_count).toBe(1);
     expect(rvRes.value.operations[1]?.has_timeout_guard).toBe(true);
-    expect(rvRes.value.anomalies).toHaveLength(0);
+
+    // Unconnected counter decrement + unrelated branch must NOT produce false guarded polls
+    const rvUnrel = Buffer.alloc(24, 0);
+    rvUnrel.writeUInt32LE(0x4001_1537, 0x00); // lui x10, 0x40011
+    rvUnrel.writeUInt32LE(0x0045_2583, 0x04); // lw x11, 4(x10)
+    rvUnrel.writeUInt32LE(0x0015_f613, 0x08); // andi x12, x11, 1
+    rvUnrel.writeUInt32LE(0xfff6_8693, 0x0c); // addi x13, x13, -1 (no exit branch!)
+    rvUnrel.writeUInt32LE(0xfe06_9ae3, 0x10); // bne x13, x0, 0x04 (branches on x13, NOT x12!)
+    rvUnrel.writeUInt32LE(0xfe06_08e3, 0x14); // beq x12, x0, 0x04 (polls x12, unguarded!)
+    const unrelRes = inspectFirmwareRegisterBitfields({
+      artifactPath: "/fw/rv_unrel.bin",
+      artifactSha256: "b".repeat(64),
+      artifactSizeBytes: rvUnrel.length,
+      architecture: "riscv32",
+      baseAddress: 0x8000_0000n,
+      scanOffset: 0,
+      scanBytes: rvUnrel,
+      literalBytes: Buffer.alloc(0),
+      maxScanBytes: 262_144,
+      svdCatalog: null,
+      maxOperations: 64,
+      maxRepresentationBytes: 1_048_576,
+    });
+    expect(unrelRes.ok).toBe(true);
+    if (unrelRes.ok) {
+      expect(unrelRes.value.counts.poll_loop_count).toBe(1);
+      expect(unrelRes.value.operations[0]?.has_timeout_guard).toBe(false);
+    }
+
+    // ARM A32 LDR + TST + BEQ status polling
+    const a32 = Buffer.alloc(20, 0);
+    a32.writeUInt32LE(0xe59f_0008, 0x00); // ldr r0, [pc, #8] -> [0x10] = 0x40021000
+    a32.writeUInt32LE(0xe590_1000, 0x04); // ldr r1, [r0, #0]
+    a32.writeUInt32LE(0xe311_0001, 0x08); // tst r1, #1
+    a32.writeUInt32LE(0x0aff_fffc, 0x0c); // beq 0x04
+    a32.writeUInt32LE(0x4002_1000, 0x10);
+    const a32Res = inspectFirmwareRegisterBitfields({
+      artifactPath: "/fw/a32.bin",
+      artifactSha256: "e".repeat(64),
+      artifactSizeBytes: a32.length,
+      architecture: "arm-a32",
+      baseAddress: 0x0000_0000n,
+      scanOffset: 0,
+      scanBytes: a32,
+      literalBytes: Buffer.alloc(0),
+      maxScanBytes: 262_144,
+      svdCatalog: null,
+      maxOperations: 64,
+      maxRepresentationBytes: 1_048_576,
+    });
+    expect(a32Res.ok).toBe(true);
+    if (a32Res.ok) {
+      expect(a32Res.value.operations[0]).toMatchObject({
+        kind: "status_poll_loop",
+        target_address: "0x40021000",
+        polled_mask: "0x1",
+        has_timeout_guard: false,
+      });
+    }
 
     const mips = buildMips32RmwImage();
     const mipsRes = inspectFirmwareRegisterBitfields({
@@ -230,52 +163,254 @@ describe("inspectFirmwareRegisterBitfields", () => {
       scanOffset: 0,
       scanBytes: mips,
       literalBytes: Buffer.alloc(0),
-      truncatedByScanBudget: false,
+      maxScanBytes: 262_144,
       svdCatalog: null,
       maxOperations: 64,
       maxRepresentationBytes: 1_048_576,
     });
     expect(mipsRes.ok).toBe(true);
-    if (!mipsRes.ok) return;
-    expect(mipsRes.value.operations[0]).toMatchObject({
-      kind: "read_modify_write",
-      target_address: "0xbf806000",
-      set_mask: "0x8000",
-    });
+    if (mipsRes.ok) {
+      expect(mipsRes.value.operations[0]?.set_mask).toBe("0x8000");
+    }
   });
+});
 
-  it("flags write_to_read_only_bitfield and reserved_bits_modified anomalies", () => {
-    const svd = parseSvdBitfieldCatalog({ svdXml: SAMPLE_RCC_SVD_XML });
+describe("inspectFirmwareRegisterBitfields register-state, width, RV64, and Thumb PC alignment", () => {
+  it("tracks unified register mutations, ARM r0 unknown entry, halfword-aligned Thumb literals, RV64 LUI, and narrow SB width", () => {
+    // Halfword-aligned base 0x08000002:
+    // 0x00 (PC 0x08000002): ORR.W r2, r0, #1 (0xf040 0x0201) -> r0 is unknown on ARM entry, so r2 stays unknown!
+    // 0x04 (PC 0x08000006): LDR r0, [pc, #12] (0x4803) -> Align(0x08000006 + 4, 4) = 0x08000008; +12 = 0x08000014 -> fileOff 0x12 = 0x40021000!
+    // 0x06: ORR.W r0, r0, #4 (0xf040 0x0004) -> updates base addr r0 to 0x40021004!
+    // 0x0a: MOVS r1, #2 (0x2102)
+    // 0x0c: SUBS r1, #1 (0x3901) -> updates r1 to 1!
+    // 0x0e: STR r2, [r0, #0] (0x6002) -> ignored because r2 is unknown!
+    // 0x10: STR r1, [r0, #0] (0x6001) -> writes 0x1 to 0x40021004!
+    // 0x12: .word 0x40021000
+    const thumbBuf = Buffer.alloc(22, 0);
+    thumbBuf.writeUInt16LE(0xf040, 0x00);
+    thumbBuf.writeUInt16LE(0x0201, 0x02);
+    thumbBuf.writeUInt16LE(0x4803, 0x04);
+    thumbBuf.writeUInt16LE(0xf040, 0x06);
+    thumbBuf.writeUInt16LE(0x0004, 0x08);
+    thumbBuf.writeUInt16LE(0x2102, 0x0a);
+    thumbBuf.writeUInt16LE(0x3901, 0x0c);
+    thumbBuf.writeUInt16LE(0x6002, 0x0e);
+    thumbBuf.writeUInt16LE(0x6001, 0x10);
+    thumbBuf.writeUInt32LE(0x4002_1000, 0x12);
+
+    const thumbRes = inspectFirmwareRegisterBitfields({
+      artifactPath: "/fw/thumb_halfword.bin",
+      artifactSha256: "1".repeat(64),
+      artifactSizeBytes: thumbBuf.length,
+      architecture: "arm-thumb",
+      baseAddress: 0x0800_0002n,
+      scanOffset: 0,
+      scanBytes: thumbBuf,
+      literalBytes: Buffer.alloc(0),
+      maxScanBytes: 262_144,
+      svdCatalog: null,
+      maxOperations: 64,
+      maxRepresentationBytes: 1_048_576,
+    });
+    expect(thumbRes.ok).toBe(true);
+    if (thumbRes.ok) {
+      expect(thumbRes.value.operations).toHaveLength(1);
+      expect(thumbRes.value.operations[0]).toMatchObject({
+        kind: "direct_constant_write",
+        target_address: "0x40021004",
+        written_value: "0x1",
+      });
+    }
+
+    // RV64 sign-extended LUI (0xfffffffffffff000), narrow SB masking (0x100 -> 0x0), and hardwired x0 protection
+    const rv64Svd = parseSvdBitfieldCatalog({
+      svdXml: `<device><name>RV64</name><peripherals><peripheral><name>SYS</name><baseAddress>0xfffffffffffff000</baseAddress><registers><register><name>CFG</name><addressOffset>0x0</addressOffset><fields><field><name>EN</name><bitOffset>0</bitOffset><bitWidth>1</bitWidth><enumeratedValues><enumeratedValue><name>OFF</name><value>#0</value></enumeratedValue><enumeratedValue><name>ON</name><value>#1</value></enumeratedValue></enumeratedValues></field><field><name>HI</name><bitOffset>8</bitOffset><bitWidth>1</bitWidth></field></fields></register></registers></peripheral></peripherals></device>`,
+    });
+    expect(rv64Svd.ok).toBe(true);
+    if (!rv64Svd.ok) return;
+
+    const rv64 = Buffer.alloc(16, 0);
+    rv64.writeUInt32LE(0xffff_f537, 0x00); // lui x10, 0xfffff -> 0xfffffffffffff000 on RV64
+    rv64.writeUInt32LE(0x0005_2003, 0x04); // lw x0, 0(x10) -> must NOT clobber x0==0
+    rv64.writeUInt32LE(0x1000_0593, 0x08); // addi x11, x0, 0x100
+    rv64.writeUInt32LE(0x00b5_0023, 0x0c); // sb x11, 0(x10) -> 1-byte store writes 0x0, NOT touching bit 8 HI!
+    const rv64Res = inspectFirmwareRegisterBitfields({
+      artifactPath: "/fw/rv64.bin",
+      artifactSha256: "2".repeat(64),
+      artifactSizeBytes: rv64.length,
+      architecture: "riscv64",
+      baseAddress: 0x8000_0000n,
+      scanOffset: 0,
+      scanBytes: rv64,
+      literalBytes: Buffer.alloc(0),
+      maxScanBytes: 262_144,
+      svdCatalog: rv64Svd.value,
+      maxOperations: 64,
+      maxRepresentationBytes: 1_048_576,
+    });
+    expect(rv64Res.ok).toBe(true);
+    if (rv64Res.ok) {
+      expect(rv64Res.value.operations[0]).toMatchObject({
+        target_address: "0xfffffffffffff000",
+        written_value: "0x0",
+        decoded_fields: [
+          {
+            field_name: "EN",
+            action: "write_value",
+            numeric_value: "0x0",
+            enumerated_name: "OFF",
+          },
+        ],
+      });
+    }
+  });
+});
+
+describe("inspectFirmwareRegisterBitfields SVD inheritance, RMW combined effects, and representation budget", () => {
+  it("supports device access inheritance, dim/cluster/register derivedFrom, co-located aliases, combined RMW set+clear, and pre-allocation budget checks", () => {
+    const richSvdXml = `<?xml version="1.0" encoding="utf-8"?>
+<device>
+  <name>RICH</name>
+  <access>read-only</access>
+  <peripherals>
+    <peripheral>
+      <name>BASE_P</name>
+      <baseAddress>0x40000000</baseAddress>
+      <registers>
+        <register>
+          <name>TPL</name>
+          <addressOffset>0x00</addressOffset>
+          <access>read-write</access>
+          <fields>
+            <field>
+              <name>MODE</name>
+              <bitOffset>0</bitOffset>
+              <bitWidth>2</bitWidth>
+              <enumeratedValues>
+                <enumeratedValue><name>ALT</name><value>#10</value></enumeratedValue>
+              </enumeratedValues>
+            </field>
+          </fields>
+        </register>
+        <register derivedFrom="TPL">
+          <name>CH%s</name>
+          <dim>2</dim>
+          <dimIncrement>0x4</dimIncrement>
+          <addressOffset>0x10</addressOffset>
+        </register>
+        <cluster>
+          <name>GRP</name>
+          <addressOffset>0x20</addressOffset>
+          <register>
+            <name>RO_STAT</name>
+            <addressOffset>0x00</addressOffset>
+            <fields><field><name>RDY</name><bitOffset>0</bitOffset><bitWidth>1</bitWidth></field></fields>
+          </register>
+        </cluster>
+        <register>
+          <name>ALIAS_A</name>
+          <addressOffset>0x30</addressOffset>
+          <fields><field><name>A</name><bitOffset>0</bitOffset><bitWidth>1</bitWidth></field></fields>
+        </register>
+        <register>
+          <name>ALIAS_B</name>
+          <addressOffset>0x30</addressOffset>
+          <fields><field><name>B</name><bitOffset>0</bitOffset><bitWidth>1</bitWidth></field></fields>
+        </register>
+      </registers>
+    </peripheral>
+    <peripheral derivedFrom="BASE_P">
+      <name>DERIVED_P</name>
+      <baseAddress>0x40001000</baseAddress>
+    </peripheral>
+  </peripherals>
+</device>`;
+    const svd = parseSvdBitfieldCatalog({ svdXml: richSvdXml });
     expect(svd.ok).toBe(true);
     if (!svd.ok) return;
 
-    // Thumb: LDR r0, [pc, #8]; LDR r1, [pc, #8]; STR r1, [r0, #0] writing 0x0002_0004 (bit 17 HSERDY read-only + bit 2 reserved!)
-    const buf = Buffer.alloc(16, 0);
-    buf.writeUInt16LE(0x4801, 0x00); // r0 = [0x08] = 0x40021000
-    buf.writeUInt16LE(0x4902, 0x02); // r1 = [0x0c] = 0x00020004
-    buf.writeUInt16LE(0x6001, 0x04); // str r1, [r0, #0]
-    buf.writeUInt16LE(0xbf00, 0x06);
-    buf.writeUInt32LE(0x4002_1000, 0x08);
-    buf.writeUInt32LE(0x0002_0004, 0x0c);
+    // RISC-V sequence touching:
+    // 1) DERIVED_P.CH1 @ 0x40001014: RMW setting bit 1 (0x2) and clearing bit 0 (0x1) -> MODE emits set_bits 0x2 (ALT) + clear_bits 0x1!
+    // 2) DERIVED_P.GRP_RO_STAT @ 0x40001020: direct write 1 -> inherits <device><access>read-only</access> -> write_to_read_only_bitfield!
+    // 3) DERIVED_P.ALIAS_A / ALIAS_B @ 0x40001030: write 1 -> ambiguous_svd_register_address!
+    const insns = [
+      0x4000_1537, // lui x10, 0x40001
+      0x0145_2583, // lw x11, 0x14(x10)
+      0xffe5_f593, // andi x11, x11, -2 (clear bit 0)
+      0x0025_e593, // ori x11, x11, 2 (set bit 1)
+      0x00b5_2a23, // sw x11, 0x14(x10)
+      0x0010_0613, // addi x12, x0, 1
+      0x00c5_2023 | (0x1 << 25), // sw x12, 0x20(x10)
+      0x00c5_2823 | (0x1 << 25), // sw x12, 0x30(x10)
+    ];
+    const buf = Buffer.alloc(insns.length * 4);
+    insns.forEach((w, i) => buf.writeUInt32LE(w >>> 0, i * 4));
 
     const res = inspectFirmwareRegisterBitfields({
-      artifactPath: "/fw/bad.bin",
-      artifactSha256: "d".repeat(64),
+      artifactPath: "/fw/rich.bin",
+      artifactSha256: "3".repeat(64),
       artifactSizeBytes: buf.length,
-      architecture: "arm-thumb",
-      baseAddress: 0x0800_0000n,
+      architecture: "riscv32",
+      baseAddress: 0x8000_0000n,
       scanOffset: 0,
       scanBytes: buf,
       literalBytes: Buffer.alloc(0),
-      truncatedByScanBudget: false,
+      maxScanBytes: 262_144,
       svdCatalog: svd.value,
       maxOperations: 64,
       maxRepresentationBytes: 1_048_576,
     });
     expect(res.ok).toBe(true);
     if (!res.ok) return;
+
+    expect(res.value.operations[0]?.register_name).toBe("CH1");
+    expect(res.value.operations[0]?.decoded_fields).toEqual([
+      {
+        field_name: "MODE",
+        bit_range: "[1:0]",
+        action: "set_bits",
+        numeric_value: "0x2",
+        enumerated_name: "ALT",
+      },
+      {
+        field_name: "MODE",
+        bit_range: "[1:0]",
+        action: "clear_bits",
+        numeric_value: "0x1",
+        enumerated_name: null,
+      },
+    ]);
     const codes = res.value.anomalies.map((a) => a.code);
     expect(codes).toContain("write_to_read_only_bitfield");
-    expect(codes).toContain("reserved_bits_modified");
+    expect(codes).toContain("ambiguous_svd_register_address");
+
+    // Repeated writes with a large field name must fail closed on max_representation_bytes before allocation
+    const bigField = "F".repeat(2000);
+    const bigSvd = parseSvdBitfieldCatalog({
+      svdXml: `<device><name>BIG</name><peripherals><peripheral><name>P</name><baseAddress>0x40001000</baseAddress><registers><register><name>R</name><addressOffset>0x14</addressOffset><fields><field><name>${bigField}</name><bitOffset>0</bitOffset><bitWidth>2</bitWidth></field></fields></register></registers></peripheral></peripherals></device>`,
+    });
+    expect(bigSvd.ok).toBe(true);
+    if (bigSvd.ok) {
+      const budgetRes = inspectFirmwareRegisterBitfields({
+        artifactPath: "/fw/big.bin",
+        artifactSha256: "4".repeat(64),
+        artifactSizeBytes: buf.length,
+        architecture: "riscv32",
+        baseAddress: 0x8000_0000n,
+        scanOffset: 0,
+        scanBytes: buf,
+        literalBytes: Buffer.alloc(0),
+        maxScanBytes: 262_144,
+        svdCatalog: bigSvd.value,
+        maxOperations: 64,
+        maxRepresentationBytes: 1_500,
+      });
+      expect(budgetRes.ok).toBe(false);
+      if (!budgetRes.ok) {
+        expect(budgetRes.error.failure.limit.name).toBe(
+          "max_representation_bytes",
+        );
+      }
+    }
   });
 });

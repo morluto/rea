@@ -48,6 +48,9 @@ const LITERAL_TAIL_ALLOWANCE = 4096;
 const minInstructionAlignment = (arch: BitfieldArchitecture): number =>
   arch === "arm-a32" || arch === "mips32le" ? 4 : 2;
 
+const maxArchAddressExclusive = (arch: BitfieldArchitecture): bigint =>
+  arch === "riscv64" ? 0x1_0000_0000_0000_0000n : 0x1_0000_0000n;
+
 const bitfieldInputError = (spec: {
   readonly parameter: "base_address" | "scan_offset" | "svd_xml";
   readonly reason: "invalid_format" | "out_of_range";
@@ -89,6 +92,7 @@ const validatePreHandleInputs = (
 ): {
   readonly baseAddress: bigint;
   readonly align: number;
+  readonly maxAddrSpace: bigint;
   readonly svdCatalog: ParsedSvdBitfieldCatalog | null;
 } => {
   const align = minInstructionAlignment(input.architecture);
@@ -101,16 +105,21 @@ const validatePreHandleInputs = (
     });
   }
   const baseAddress = BigInt(input.base_address);
-  const maxAddrSpace =
-    input.architecture === "riscv64"
-      ? 0x1_0000_0000_0000_0000n
-      : 0x1_0000_0000n;
+  const maxAddrSpace = maxArchAddressExclusive(input.architecture);
   if (baseAddress >= maxAddrSpace) {
     throw bitfieldInputError({
       parameter: "base_address",
       reason: "out_of_range",
       message: `base_address (${input.base_address}) exceeds the ${input.architecture} address space.`,
       remediationAction: `Pass a hex base_address within the ${input.architecture} address space.`,
+    });
+  }
+  if (baseAddress + BigInt(input.scan_offset) >= maxAddrSpace) {
+    throw bitfieldInputError({
+      parameter: "scan_offset",
+      reason: "out_of_range",
+      message: `base_address (${input.base_address}) + scan_offset (${String(input.scan_offset)}) exceeds the ${input.architecture} address space.`,
+      remediationAction: `Reduce base_address or scan_offset so the starting instruction address fits the ${input.architecture} address space.`,
     });
   }
   let svdCatalog: ParsedSvdBitfieldCatalog | null = null;
@@ -126,7 +135,7 @@ const validatePreHandleInputs = (
     }
     svdCatalog = parsed.value;
   }
-  return { baseAddress, align, svdCatalog };
+  return { baseAddress, align, maxAddrSpace, svdCatalog };
 };
 
 const readAndDecodeBitfieldsHandle = async (
@@ -155,12 +164,21 @@ const readAndDecodeBitfieldsHandle = async (
   }
 
   const availableFromScan = Math.max(0, handle.size - input.scan_offset);
-  const alignedSpan =
-    Math.floor(Math.min(availableFromScan, input.max_scan_bytes) / pre.align) *
-    pre.align;
+  const windowBytes = Math.min(availableFromScan, input.max_scan_bytes);
+  const endMappedExclusive =
+    pre.baseAddress + BigInt(input.scan_offset) + BigInt(windowBytes);
+  if (endMappedExclusive > pre.maxAddrSpace) {
+    throw bitfieldInputError({
+      parameter: "base_address",
+      reason: "out_of_range",
+      message: `Examined range [${input.base_address} + ${String(input.scan_offset)}, +${String(windowBytes)} bytes) overflows the ${input.architecture} address space.`,
+      remediationAction: `Lower base_address or max_scan_bytes so all examined instruction bytes fit within the ${input.architecture} address space.`,
+    });
+  }
+
   const tailEnd = Math.min(
     handle.size,
-    input.scan_offset + alignedSpan + LITERAL_TAIL_ALLOWANCE,
+    input.scan_offset + windowBytes + LITERAL_TAIL_ALLOWANCE,
   );
   const totalReadLen = tailEnd - input.scan_offset;
   const combinedSlice =
@@ -172,10 +190,8 @@ const readAndDecodeBitfieldsHandle = async (
           input.scan_offset,
           totalReadLen,
         );
-  const scanBytes = combinedSlice.subarray(0, alignedSpan);
-  const literalBytes = combinedSlice.subarray(alignedSpan);
-  const truncatedByScanBudget =
-    alignedSpan < Math.floor(availableFromScan / pre.align) * pre.align;
+  const scanBytes = combinedSlice.subarray(0, windowBytes);
+  const literalBytes = combinedSlice.subarray(windowBytes);
 
   const steps = inspectFirmwareRegisterBitfieldsSteps({
     artifactPath: input.path,
@@ -186,7 +202,7 @@ const readAndDecodeBitfieldsHandle = async (
     scanOffset: input.scan_offset,
     scanBytes,
     literalBytes,
-    truncatedByScanBudget,
+    maxScanBytes: input.max_scan_bytes,
     svdCatalog: pre.svdCatalog,
     maxOperations: input.max_operations,
     maxRepresentationBytes: input.max_representation_bytes,

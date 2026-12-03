@@ -1,64 +1,6 @@
-import { readUint16At, readUint32At } from "../binaryContainer.js";
+import { readUint32At } from "../binaryContainer.js";
 
-/** Universal hardware Micro-IR emitted by every ISA frontend. */
-export type HardwareMicroOp =
-  | {
-      readonly kind: "const_set";
-      readonly offset: number;
-      readonly pc: bigint;
-      readonly dst: number;
-      readonly value: number;
-    }
-  | {
-      readonly kind: "mmio_load";
-      readonly offset: number;
-      readonly pc: bigint;
-      readonly dst: number;
-      readonly addr: bigint;
-    }
-  | {
-      readonly kind: "bit_or";
-      readonly offset: number;
-      readonly pc: bigint;
-      readonly dst: number;
-      readonly src: number;
-      readonly mask: number;
-    }
-  | {
-      readonly kind: "bit_clear";
-      readonly offset: number;
-      readonly pc: bigint;
-      readonly dst: number;
-      readonly src: number;
-      readonly clearMask: number;
-    }
-  | {
-      readonly kind: "bit_test";
-      readonly offset: number;
-      readonly pc: bigint;
-      readonly src: number;
-      readonly mask: number;
-    }
-  | {
-      readonly kind: "counter_step";
-      readonly offset: number;
-      readonly pc: bigint;
-      readonly reg: number;
-    }
-  | {
-      readonly kind: "mmio_store";
-      readonly offset: number;
-      readonly pc: bigint;
-      readonly srcValReg: number;
-      readonly addr: bigint;
-    }
-  | {
-      readonly kind: "cond_branch_back";
-      readonly offset: number;
-      readonly pc: bigint;
-      readonly targetOffset: number;
-      readonly branchWhenZero: boolean;
-    };
+export type AccessByteWidth = 1 | 2 | 4 | 8;
 
 export interface RawDecodedBitfieldEvent {
   readonly kind:
@@ -68,10 +10,11 @@ export interface RawDecodedBitfieldEvent {
   readonly instructionOffset: number;
   readonly instructionAddress: bigint;
   readonly targetAddress: bigint;
-  readonly writtenValue: number | null;
-  readonly setMask: number | null;
-  readonly clearedMask: number | null;
-  readonly polledMask: number | null;
+  readonly accessBytes: AccessByteWidth;
+  readonly writtenValue: bigint | null;
+  readonly setMask: bigint | null;
+  readonly clearedMask: bigint | null;
+  readonly polledMask: bigint | null;
   readonly pollCondition: "wait_until_any_set" | "wait_until_all_clear" | null;
   readonly hasTimeoutGuard: boolean | null;
 }
@@ -83,9 +26,412 @@ export interface FrontendScanContext {
   readonly baseAddress: bigint;
 }
 
+export type RegFact =
+  | { readonly kind: "const"; readonly value: bigint }
+  | {
+      readonly kind: "rmw";
+      readonly originAddr: bigint;
+      readonly accessBytes: AccessByteWidth;
+      readonly loadOffset: number;
+      readonly setMask: bigint;
+      readonly clearMask: bigint;
+    }
+  | {
+      readonly kind: "tested";
+      readonly originAddr: bigint;
+      readonly accessBytes: AccessByteWidth;
+      readonly loadOffset: number;
+      readonly mask: bigint;
+    };
+
+export type FlagsFact =
+  | {
+      readonly kind: "mmio_bits";
+      readonly originAddr: bigint;
+      readonly accessBytes: AccessByteWidth;
+      readonly loadOffset: number;
+      readonly mask: bigint;
+    }
+  | {
+      readonly kind: "counter";
+      readonly reg: number;
+      readonly stepOffset: number;
+    };
+
+export interface MicroSolverState {
+  readonly ctx: FrontendScanContext;
+  readonly hasZeroReg: boolean;
+  readonly is64Bit: boolean;
+  readonly archMask: bigint;
+  readonly isTargetMmio: (addr: bigint) => boolean;
+  readonly regs: Map<number, RegFact>;
+  readonly lastCounterStepByReg: Map<number, number>;
+  readonly events: RawDecodedBitfieldEvent[];
+  flags: FlagsFact | null;
+  lastGuardedExit: {
+    readonly stepOffset: number;
+    readonly exitTargetOffset: number;
+  } | null;
+}
+
+export const createMicroSolverState = (spec: {
+  readonly ctx: FrontendScanContext;
+  readonly hasZeroReg: boolean;
+  readonly is64Bit: boolean;
+  readonly isTargetMmio: (addr: bigint) => boolean;
+}): MicroSolverState => ({
+  ctx: spec.ctx,
+  hasZeroReg: spec.hasZeroReg,
+  is64Bit: spec.is64Bit,
+  archMask: spec.is64Bit ? 0xffff_ffff_ffff_ffffn : 0xffff_ffffn,
+  isTargetMmio: spec.isTargetMmio,
+  regs: new Map(),
+  lastCounterStepByReg: new Map(),
+  events: [],
+  flags: null,
+  lastGuardedExit: null,
+});
+
+export const accessMaskForWidth = (width: AccessByteWidth): bigint => {
+  if (width === 1) return 0xffn;
+  if (width === 2) return 0xffffn;
+  if (width === 4) return 0xffff_ffffn;
+  return 0xffff_ffff_ffff_ffffn;
+};
+
 export const signExtend32 = (val: number, bits: number): bigint => {
   const shift = 32 - bits;
   return BigInt((val << shift) >> shift);
+};
+
+export const getRegFact = (
+  st: MicroSolverState,
+  reg: number,
+): RegFact | undefined => {
+  if (st.hasZeroReg && reg === 0) return { kind: "const", value: 0n };
+  return st.regs.get(reg);
+};
+
+export const getConstReg = (
+  st: MicroSolverState,
+  reg: number,
+): bigint | undefined => {
+  const f = getRegFact(st, reg);
+  return f?.kind === "const" ? f.value : undefined;
+};
+
+export const setConstReg = (
+  st: MicroSolverState,
+  reg: number,
+  value: bigint,
+): void => {
+  if (st.hasZeroReg && reg === 0) return;
+  st.regs.set(reg, { kind: "const", value: value & st.archMask });
+};
+
+export const killReg = (st: MicroSolverState, reg: number): void => {
+  if (st.hasZeroReg && reg === 0) return;
+  st.regs.delete(reg);
+};
+
+export const stepCounterReg = (
+  st: MicroSolverState,
+  reg: number,
+  delta: bigint,
+  loc: { readonly fileOff: number; readonly setsFlags: boolean },
+): void => {
+  if (st.hasZeroReg && reg === 0) return;
+  const prev = getRegFact(st, reg);
+  if (prev?.kind === "const") {
+    setConstReg(st, reg, prev.value + delta);
+  } else {
+    killReg(st, reg);
+  }
+  if (delta < 0n) {
+    st.lastCounterStepByReg.set(reg, loc.fileOff);
+    if (loc.setsFlags) {
+      st.flags = { kind: "counter", reg, stepOffset: loc.fileOff };
+    }
+  } else if (loc.setsFlags) {
+    st.flags = null;
+  }
+};
+
+export const applyBitOr = (
+  st: MicroSolverState,
+  spec: {
+    readonly dst: number;
+    readonly src: number;
+    readonly mask: bigint;
+    readonly setsFlags: boolean;
+  },
+): void => {
+  if (spec.setsFlags) st.flags = null;
+  if (st.hasZeroReg && spec.dst === 0) return;
+  const m = spec.mask & st.archMask;
+  const prev = getRegFact(st, spec.src);
+  if (prev === undefined) {
+    killReg(st, spec.dst);
+    return;
+  }
+  if (prev.kind === "const") {
+    setConstReg(st, spec.dst, prev.value | m);
+    return;
+  }
+  if (prev.kind === "rmw") {
+    const laneMask = accessMaskForWidth(prev.accessBytes);
+    st.regs.set(spec.dst, {
+      ...prev,
+      setMask: (prev.setMask | m) & laneMask,
+      clearMask: prev.clearMask & ~m & laneMask,
+    });
+    return;
+  }
+  killReg(st, spec.dst);
+};
+
+export const applyBitClear = (
+  st: MicroSolverState,
+  spec: {
+    readonly dst: number;
+    readonly src: number;
+    readonly clearMask: bigint;
+    readonly setsFlags: boolean;
+  },
+): void => {
+  if (spec.setsFlags) st.flags = null;
+  if (st.hasZeroReg && spec.dst === 0) return;
+  const clr = spec.clearMask & st.archMask;
+  const prev = getRegFact(st, spec.src);
+  if (prev === undefined) {
+    killReg(st, spec.dst);
+    return;
+  }
+  if (prev.kind === "const") {
+    setConstReg(st, spec.dst, prev.value & ~clr);
+    return;
+  }
+  if (prev.kind === "rmw") {
+    const laneMask = accessMaskForWidth(prev.accessBytes);
+    st.regs.set(spec.dst, {
+      ...prev,
+      clearMask: (prev.clearMask | clr) & laneMask,
+      setMask: prev.setMask & ~clr & laneMask,
+    });
+    return;
+  }
+  killReg(st, spec.dst);
+};
+
+export const applyAndTest = (
+  st: MicroSolverState,
+  spec: {
+    readonly dst: number | null;
+    readonly src: number;
+    readonly keepMask: bigint;
+    readonly setsFlags: boolean;
+  },
+): void => {
+  const prev = getRegFact(st, spec.src);
+  const keep = spec.keepMask & st.archMask;
+  if (prev?.kind === "rmw" || prev?.kind === "tested") {
+    const laneMask = accessMaskForWidth(prev.accessBytes);
+    const effMask =
+      prev.kind === "tested"
+        ? prev.mask & keep & laneMask
+        : keep & ~prev.clearMask & laneMask;
+    st.flags =
+      spec.setsFlags && effMask !== 0n
+        ? {
+            kind: "mmio_bits",
+            originAddr: prev.originAddr,
+            accessBytes: prev.accessBytes,
+            loadOffset: prev.loadOffset,
+            mask: effMask,
+          }
+        : spec.setsFlags
+          ? null
+          : st.flags;
+    if (spec.dst !== null && !(st.hasZeroReg && spec.dst === 0)) {
+      st.regs.set(
+        spec.dst,
+        prev.kind === "rmw"
+          ? {
+              kind: "rmw",
+              originAddr: prev.originAddr,
+              accessBytes: prev.accessBytes,
+              loadOffset: prev.loadOffset,
+              setMask: prev.setMask & keep & laneMask,
+              clearMask: (prev.clearMask | ~keep) & laneMask,
+            }
+          : { ...prev, mask: effMask },
+      );
+    }
+    return;
+  }
+  if (spec.setsFlags) st.flags = null;
+  if (spec.dst !== null) {
+    if (prev?.kind === "const") setConstReg(st, spec.dst, prev.value & keep);
+    else killReg(st, spec.dst);
+  }
+};
+
+export const recordMmioLoad = (
+  st: MicroSolverState,
+  spec: {
+    readonly fileOff: number;
+    readonly dst: number;
+    readonly addr: bigint;
+    readonly accessBytes: AccessByteWidth;
+  },
+): void => {
+  const maskedAddr = spec.addr & st.archMask;
+  if (st.hasZeroReg && spec.dst === 0) return;
+  if (st.isTargetMmio(maskedAddr)) {
+    st.regs.set(spec.dst, {
+      kind: "rmw",
+      originAddr: maskedAddr,
+      accessBytes: spec.accessBytes,
+      loadOffset: spec.fileOff,
+      setMask: 0n,
+      clearMask: 0n,
+    });
+  } else {
+    killReg(st, spec.dst);
+  }
+};
+
+export const recordMmioStore = (
+  st: MicroSolverState,
+  spec: {
+    readonly fileOff: number;
+    readonly pc: bigint;
+    readonly srcValReg: number;
+    readonly addr: bigint;
+    readonly accessBytes: AccessByteWidth;
+  },
+): void => {
+  const maskedAddr = spec.addr & st.archMask;
+  if (!st.isTargetMmio(maskedAddr)) return;
+  const valFlow = getRegFact(st, spec.srcValReg);
+  const laneMask = accessMaskForWidth(spec.accessBytes);
+  if (
+    valFlow?.kind === "rmw" &&
+    valFlow.originAddr === maskedAddr &&
+    valFlow.accessBytes === spec.accessBytes
+  ) {
+    const sMask = valFlow.setMask & laneMask;
+    const cMask = valFlow.clearMask & laneMask;
+    if (sMask !== 0n || cMask !== 0n) {
+      st.events.push({
+        kind: "read_modify_write",
+        instructionOffset: spec.fileOff,
+        instructionAddress: spec.pc,
+        targetAddress: maskedAddr,
+        accessBytes: spec.accessBytes,
+        writtenValue: null,
+        setMask: sMask,
+        clearedMask: cMask,
+        polledMask: null,
+        pollCondition: null,
+        hasTimeoutGuard: null,
+      });
+    }
+    return;
+  }
+  if (valFlow?.kind === "const") {
+    st.events.push({
+      kind: "direct_constant_write",
+      instructionOffset: spec.fileOff,
+      instructionAddress: spec.pc,
+      targetAddress: maskedAddr,
+      accessBytes: spec.accessBytes,
+      writtenValue: valFlow.value & laneMask,
+      setMask: null,
+      clearedMask: null,
+      polledMask: null,
+      pollCondition: null,
+      hasTimeoutGuard: null,
+    });
+  }
+};
+
+export const recordForwardCondExit = (
+  st: MicroSolverState,
+  targetOffset: number,
+  condReg: number | "flags",
+): void => {
+  if (condReg === "flags") {
+    if (st.flags?.kind === "counter") {
+      st.lastGuardedExit = {
+        stepOffset: st.flags.stepOffset,
+        exitTargetOffset: targetOffset,
+      };
+    }
+    return;
+  }
+  const stepOff = st.lastCounterStepByReg.get(condReg);
+  if (stepOff !== undefined) {
+    st.lastGuardedExit = {
+      stepOffset: stepOff,
+      exitTargetOffset: targetOffset,
+    };
+  }
+};
+
+const extractRegPollSource = (fact: RegFact | undefined) => {
+  if (fact === undefined || fact.kind === "const") return null;
+  const laneMask = accessMaskForWidth(fact.accessBytes);
+  if (fact.kind === "tested") return fact.mask === 0n ? null : fact;
+  if (fact.setMask !== 0n) return null;
+  const mask = fact.clearMask === 0n ? laneMask : ~fact.clearMask & laneMask;
+  return mask === 0n
+    ? null
+    : {
+        originAddr: fact.originAddr,
+        accessBytes: fact.accessBytes,
+        loadOffset: fact.loadOffset,
+        mask,
+      };
+};
+
+export const recordBackwardCondBranch = (
+  st: MicroSolverState,
+  spec: {
+    readonly fileOff: number;
+    readonly pc: bigint;
+    readonly targetOffset: number;
+    readonly branchWhenZero: boolean;
+    readonly condSource: number | "flags";
+  },
+): void => {
+  const pollSrc =
+    spec.condSource === "flags"
+      ? st.flags?.kind === "mmio_bits"
+        ? st.flags
+        : null
+      : extractRegPollSource(getRegFact(st, spec.condSource));
+  if (pollSrc === null || spec.targetOffset > pollSrc.loadOffset) return;
+  const guarded =
+    st.lastGuardedExit !== null &&
+    st.lastGuardedExit.stepOffset >= spec.targetOffset &&
+    st.lastGuardedExit.exitTargetOffset > spec.fileOff;
+  st.events.push({
+    kind: "status_poll_loop",
+    instructionOffset: spec.fileOff,
+    instructionAddress: spec.pc,
+    targetAddress: pollSrc.originAddr,
+    accessBytes: pollSrc.accessBytes,
+    writtenValue: null,
+    setMask: null,
+    clearedMask: null,
+    polledMask: pollSrc.mask,
+    pollCondition: spec.branchWhenZero
+      ? "wait_until_any_set"
+      : "wait_until_all_clear",
+    hasTimeoutGuard: guarded,
+  });
+  if (spec.condSource === "flags") st.flags = null;
 };
 
 export const readPoolWord = (
@@ -101,331 +447,4 @@ export const readPoolWord = (
     return readUint32At(ctx.literalBytes, litRel, true);
   }
   return null;
-};
-
-const expandThumbModifiedImm = (
-  i: number,
-  imm3: number,
-  imm8: number,
-): number => {
-  const code = (i << 11) | (imm3 << 8) | imm8;
-  const top = code >>> 8;
-  if (top === 0) return imm8 >>> 0;
-  if (top === 1) return ((imm8 << 16) | imm8) >>> 0;
-  if (top === 2) return ((imm8 << 24) | (imm8 << 8)) >>> 0;
-  if (top === 3) {
-    return ((imm8 << 24) | (imm8 << 16) | (imm8 << 8) | imm8) >>> 0;
-  }
-  const rot = code >>> 7;
-  const unrot = 0x80 | (imm8 & 0x7f);
-  return ((unrot >>> rot) | (unrot << (32 - rot))) >>> 0;
-};
-
-interface ThumbState {
-  readonly ctx: FrontendScanContext;
-  readonly addrConsts: Map<number, bigint>;
-  readonly ops: HardwareMicroOp[];
-}
-
-const decodeThumb32Bitwise = (
-  st: ThumbState,
-  hw1: number,
-  hw2: number,
-  loc: { readonly fileOff: number; readonly pc: bigint },
-): boolean => {
-  if ((hw2 & 0x8000) !== 0) return false;
-  const rn = hw1 & 0xf;
-  const rd = (hw2 >>> 8) & 0xf;
-  const imm = expandThumbModifiedImm(
-    (hw1 >>> 10) & 1,
-    (hw2 >>> 12) & 7,
-    hw2 & 0xff,
-  );
-  if ((hw1 & 0xfbe0) === 0xf040) {
-    if (rn === 0xf) {
-      st.addrConsts.set(rd, BigInt(imm));
-      st.ops.push({
-        kind: "const_set",
-        offset: loc.fileOff,
-        pc: loc.pc,
-        dst: rd,
-        value: imm,
-      });
-    } else {
-      st.ops.push({
-        kind: "bit_or",
-        offset: loc.fileOff,
-        pc: loc.pc,
-        dst: rd,
-        src: rn,
-        mask: imm,
-      });
-    }
-    return true;
-  }
-  if ((hw1 & 0xfbe0) === 0xf020) {
-    st.ops.push({
-      kind: "bit_clear",
-      offset: loc.fileOff,
-      pc: loc.pc,
-      dst: rd,
-      src: rn,
-      clearMask: imm,
-    });
-    return true;
-  }
-  if ((hw1 & 0xfbe0) === 0xf000) {
-    if (rd !== 0xf) {
-      st.ops.push({
-        kind: "bit_clear",
-        offset: loc.fileOff,
-        pc: loc.pc,
-        dst: rd,
-        src: rn,
-        clearMask: ~imm >>> 0,
-      });
-    }
-    if (rd === 0xf || (hw1 & 0x0010) !== 0) {
-      st.ops.push({
-        kind: "bit_test",
-        offset: loc.fileOff,
-        pc: loc.pc,
-        src: rn,
-        mask: imm,
-      });
-    }
-    return true;
-  }
-  return false;
-};
-
-const decodeThumb32ConstOrMem = (
-  st: ThumbState,
-  hw1: number,
-  hw2: number,
-  loc: { readonly fileOff: number; readonly pc: bigint },
-): void => {
-  if ((hw1 & 0xff7f) === 0xf85f) {
-    const rt = (hw2 >>> 12) & 0xf;
-    const imm12 = hw2 & 0xfff;
-    const alignedPc = (loc.fileOff + 4) & ~3;
-    const poolOff =
-      (hw1 & 0x0080) !== 0 ? alignedPc + imm12 : alignedPc - imm12;
-    const w = readPoolWord(st.ctx, poolOff);
-    if (w !== null) {
-      st.addrConsts.set(rt, BigInt(w >>> 0));
-      st.ops.push({
-        kind: "const_set",
-        offset: loc.fileOff,
-        pc: loc.pc,
-        dst: rt,
-        value: w >>> 0,
-      });
-    }
-    return;
-  }
-  if (
-    ((hw1 & 0xfbf0) === 0xf240 || (hw1 & 0xfbf0) === 0xf2c0) &&
-    (hw2 & 0x8000) === 0
-  ) {
-    const rd = (hw2 >>> 8) & 0xf;
-    const imm16 =
-      (((hw1 & 0xf) << 12) |
-        (((hw1 >>> 10) & 1) << 11) |
-        (((hw2 >>> 12) & 7) << 8) |
-        (hw2 & 0xff)) >>>
-      0;
-    const val =
-      (hw1 & 0xfbf0) === 0xf2c0
-        ? ((imm16 << 16) | Number((st.addrConsts.get(rd) ?? 0n) & 0xffffn)) >>>
-          0
-        : imm16;
-    st.addrConsts.set(rd, BigInt(val));
-    st.ops.push({
-      kind: "const_set",
-      offset: loc.fileOff,
-      pc: loc.pc,
-      dst: rd,
-      value: val,
-    });
-    return;
-  }
-  if ((hw1 & 0xfff0) === 0xf8d0 || (hw1 & 0xfff0) === 0xf8c0) {
-    const base = st.addrConsts.get(hw1 & 0xf);
-    if (base === undefined) return;
-    const rt = (hw2 >>> 12) & 0xf;
-    const addr = (base + BigInt(hw2 & 0xfff)) & 0xffff_ffffn;
-    if ((hw1 & 0xfff0) === 0xf8d0) {
-      st.addrConsts.delete(rt);
-      st.ops.push({
-        kind: "mmio_load",
-        offset: loc.fileOff,
-        pc: loc.pc,
-        dst: rt,
-        addr,
-      });
-    } else {
-      st.ops.push({
-        kind: "mmio_store",
-        offset: loc.fileOff,
-        pc: loc.pc,
-        srcValReg: rt,
-        addr,
-      });
-    }
-  }
-};
-
-const decodeThumb16Alu = (
-  st: ThumbState,
-  hw1: number,
-  loc: { readonly fileOff: number; readonly pc: bigint },
-): boolean => {
-  if ((hw1 & 0xf800) === 0x2000) {
-    const rd = (hw1 >>> 8) & 7;
-    const v = hw1 & 0xff;
-    st.addrConsts.set(rd, BigInt(v));
-    st.ops.push({
-      kind: "const_set",
-      offset: loc.fileOff,
-      pc: loc.pc,
-      dst: rd,
-      value: v,
-    });
-    return true;
-  }
-  if ((hw1 & 0xf800) === 0x3800 && (hw1 & 0xff) > 0) {
-    st.ops.push({
-      kind: "counter_step",
-      offset: loc.fileOff,
-      pc: loc.pc,
-      reg: (hw1 >>> 8) & 7,
-    });
-    return true;
-  }
-  const m = st.addrConsts.get((hw1 >>> 3) & 7);
-  if (m === undefined) return false;
-  const rdn = hw1 & 7;
-  const mask = Number(m) >>> 0;
-  if ((hw1 & 0xffc0) === 0x4300) {
-    st.ops.push({
-      kind: "bit_or",
-      offset: loc.fileOff,
-      pc: loc.pc,
-      dst: rdn,
-      src: rdn,
-      mask,
-    });
-    return true;
-  }
-  if ((hw1 & 0xffc0) === 0x4380) {
-    st.ops.push({
-      kind: "bit_clear",
-      offset: loc.fileOff,
-      pc: loc.pc,
-      dst: rdn,
-      src: rdn,
-      clearMask: mask,
-    });
-    return true;
-  }
-  if ((hw1 & 0xffc0) === 0x4200) {
-    st.ops.push({
-      kind: "bit_test",
-      offset: loc.fileOff,
-      pc: loc.pc,
-      src: rdn,
-      mask,
-    });
-    return true;
-  }
-  return false;
-};
-
-const decodeThumb16MemOrBranch = (
-  st: ThumbState,
-  hw1: number,
-  loc: { readonly fileOff: number; readonly pc: bigint },
-): void => {
-  if ((hw1 & 0xf800) === 0x4800) {
-    const rt = (hw1 >>> 8) & 7;
-    const poolOff = ((loc.fileOff + 4) & ~3) + (hw1 & 0xff) * 4;
-    const w = readPoolWord(st.ctx, poolOff);
-    if (w !== null) {
-      st.addrConsts.set(rt, BigInt(w >>> 0));
-      st.ops.push({
-        kind: "const_set",
-        offset: loc.fileOff,
-        pc: loc.pc,
-        dst: rt,
-        value: w >>> 0,
-      });
-    }
-    return;
-  }
-  if ((hw1 & 0xf800) === 0x6800 || (hw1 & 0xf800) === 0x6000) {
-    const base = st.addrConsts.get((hw1 >>> 3) & 7);
-    if (base === undefined) return;
-    const rt = hw1 & 7;
-    const addr = (base + BigInt(((hw1 >>> 6) & 0x1f) * 4)) & 0xffff_ffffn;
-    if ((hw1 & 0xf800) === 0x6800) {
-      st.addrConsts.delete(rt);
-      st.ops.push({
-        kind: "mmio_load",
-        offset: loc.fileOff,
-        pc: loc.pc,
-        dst: rt,
-        addr,
-      });
-    } else {
-      st.ops.push({
-        kind: "mmio_store",
-        offset: loc.fileOff,
-        pc: loc.pc,
-        srcValReg: rt,
-        addr,
-      });
-    }
-    return;
-  }
-  if ((hw1 & 0xfe00) === 0xd000) {
-    const disp = Number(signExtend32((hw1 & 0xff) << 1, 9));
-    const targetOff = loc.fileOff + 4 + disp;
-    if (disp < 0 && targetOff >= st.ctx.scanOffset) {
-      st.ops.push({
-        kind: "cond_branch_back",
-        offset: loc.fileOff,
-        pc: loc.pc,
-        targetOffset: targetOff,
-        branchWhenZero: (hw1 & 0x0100) === 0,
-      });
-    }
-  }
-};
-
-export const lowerArmThumbToMicroOps = (
-  ctx: FrontendScanContext,
-): HardwareMicroOp[] => {
-  const st: ThumbState = { ctx, addrConsts: new Map(), ops: [] };
-  let off = 0;
-  while (off + 2 <= ctx.scanBytes.length) {
-    const hw1 = readUint16At(ctx.scanBytes, off, true);
-    const fileOff = ctx.scanOffset + off;
-    const loc = { fileOff, pc: ctx.baseAddress + BigInt(fileOff) };
-    const top5 = hw1 & 0xf800;
-    if (top5 === 0xe800 || top5 === 0xf000 || top5 === 0xf800) {
-      if (off + 4 > ctx.scanBytes.length) break;
-      const hw2 = readUint16At(ctx.scanBytes, off + 2, true);
-      if (!decodeThumb32Bitwise(st, hw1, hw2, loc)) {
-        decodeThumb32ConstOrMem(st, hw1, hw2, loc);
-      }
-      off += 4;
-    } else {
-      if (!decodeThumb16Alu(st, hw1, loc)) {
-        decodeThumb16MemOrBranch(st, hw1, loc);
-      }
-      off += 2;
-    }
-  }
-  return st.ops;
 };
