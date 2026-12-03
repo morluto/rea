@@ -827,6 +827,7 @@
 * **cli:** share instructions completion fixtures ([#16330](https://github.com/morluto/rea/issues/16330)) ([34599ec](https://github.com/morluto/rea/commit/34599ec5ff58ece3a9fa38c5d050f1e4fbfb0320))
 * **cli:** share literal Evidence bundle arguments ([#16291](https://github.com/morluto/rea/issues/16291)) ([cf54d0a](https://github.com/morluto/rea/commit/cf54d0af983711776974189e766e813a26ad1b28))
 * **cli:** share logged command fixture execution ([#16320](https://github.com/morluto/rea/issues/16320)) ([d3e70b8](https://github.com/morluto/rea/commit/d3e70b88a2c7740cd3f7962cad9141bc61e4770f))
+* **cli:** share managed summary arguments ([#16442](https://github.com/morluto/rea/issues/16442)) ([917646c](https://github.com/morluto/rea/commit/917646c7237721f7ea0ea18985c1e61f6489e617))
 * **cli:** share Markdown literal Evidence fixtures ([#15858](https://github.com/morluto/rea/issues/15858)) ([23c4318](https://github.com/morluto/rea/commit/23c43186c8f75e9a4c6a39c9b92b7d4db5d43c0d))
 * **cli:** share probe contract fixtures ([#16278](https://github.com/morluto/rea/issues/16278)) ([4f0f74f](https://github.com/morluto/rea/commit/4f0f74f43bf61e7e23746723929c07bc61bd65a6))
 * **cli:** share reference-source import fixture ([#16166](https://github.com/morluto/rea/issues/16166)) ([5951ceb](https://github.com/morluto/rea/commit/5951ceb10587511fe777038800dc78d3ee1925d3))
