@@ -390,6 +390,7 @@
 * **go:** share retained page field projection ([#16078](https://github.com/morluto/rea/issues/16078)) ([66fb81d](https://github.com/morluto/rea/commit/66fb81d21fdf7dd64a1010d1fc80b9c6203bffc6))
 * **gpu:** decode admitted AMD metadata strings directly ([#15931](https://github.com/morluto/rea/issues/15931)) ([8acbabf](https://github.com/morluto/rea/commit/8acbabf4686b72b967717b841ba3d382ab8f48bf))
 * **gpu:** derive evidence budget fields from the schema ([#16116](https://github.com/morluto/rea/issues/16116)) ([726175e](https://github.com/morluto/rea/commit/726175e2f4c3e81ae8aa960cf89c4af48fb765d2))
+* **gpu:** share code-object Evidence assembly ([#16195](https://github.com/morluto/rea/issues/16195)) ([9c1aa59](https://github.com/morluto/rea/commit/9c1aa598d3910aa8991ec4d8576c7d68eb53aa58))
 * **graphql:** retain facts when charging their budget ([#15960](https://github.com/morluto/rea/issues/15960)) ([646e41d](https://github.com/morluto/rea/commit/646e41d3400b29f060ed8fd05d745cbdc8e04970))
 * **graphql:** share collection page selector context ([#15904](https://github.com/morluto/rea/issues/15904)) ([8e5031b](https://github.com/morluto/rea/commit/8e5031b2e51fc5ab15051691aeb8174cbb974921))
 * **guidance:** keep cache selection with bundle reads ([#16030](https://github.com/morluto/rea/issues/16030)) ([cc33989](https://github.com/morluto/rea/commit/cc339895c72f4bb914025c9a795a46e86a42794e))
