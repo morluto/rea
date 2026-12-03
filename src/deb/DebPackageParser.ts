@@ -455,11 +455,11 @@ const parseTar = (
 ): TarParse => {
   const entries: DebTarEntry[] = [];
   const files = new Map<string, Uint8Array>();
+  const result = { entries, files, undecodableNames: 0 };
   let offset = 0;
   let longname: string | null = null;
   let longnameUndecodable = false;
   let longlinkUndecodable = false;
-  let undecodableNames = 0;
   let longlink: string | null = null;
   // Only the PAX keys this reader uses are kept, so a run of headers with
   // fresh keys cannot grow or repeatedly copy an object.
@@ -480,12 +480,10 @@ const parseTar = (
   let charged = bytes.length;
   while (offset + TAR_BLOCK_BYTES <= bytes.length) {
     const header = bytes.subarray(offset, offset + TAR_BLOCK_BYTES);
-    if (isZeroBlock(header)) return { entries, files, undecodableNames };
+    if (isZeroBlock(header)) return result;
     if (!tarHeaderChecksumMatches(header))
       return {
-        entries,
-        files,
-        undecodableNames,
+        ...result,
         error: new DebPackageFormatFailure(
           "malformed",
           `tar header checksum failed in ${memberName} at offset ${String(offset)}.`,
@@ -496,9 +494,7 @@ const parseTar = (
     // extension blocks their size field does not count.
     if (typeFlag === TAR_TYPEFLAGS.gnuSparse)
       return {
-        entries,
-        files,
-        undecodableNames,
+        ...result,
         error: sparseTarFailure(memberName, offset),
       };
     const extension =
@@ -514,9 +510,7 @@ const parseTar = (
       const parsedSize = paxId(pax.size);
       if (parsedSize === undefined)
         return {
-          entries,
-          files,
-          undecodableNames,
+          ...result,
           error: new DebPackageFormatFailure(
             "malformed",
             `PAX size record is not a decimal byte count in ${memberName} at offset ${String(offset)}.`,
@@ -526,9 +520,7 @@ const parseTar = (
     } else if (!extension && globalSize !== undefined) {
       if (globalSize === "invalid")
         return {
-          entries,
-          files,
-          undecodableNames,
+          ...result,
           error: new DebPackageFormatFailure(
             "malformed",
             `PAX size record is not a decimal byte count in ${memberName} at offset ${String(offset)}.`,
@@ -540,9 +532,7 @@ const parseTar = (
     }
     if (size === null)
       return {
-        entries,
-        files,
-        undecodableNames,
+        ...result,
         error: new DebPackageFormatFailure(
           "malformed",
           `tar size field is unreadable in ${memberName} at offset ${String(offset)}.`,
@@ -564,9 +554,7 @@ const parseTar = (
     const dataStart = offset + TAR_BLOCK_BYTES;
     if (dataStart + storedSize > bytes.length)
       return {
-        entries,
-        files,
-        undecodableNames,
+        ...result,
         error: new DebPackageFormatFailure(
           "truncated",
           `tar member in ${memberName} extends past the end of the archive.`,
@@ -577,9 +565,7 @@ const parseTar = (
       extensionHeaders += 1;
       if (extensionHeaders > MAX_TAR_EXTENSION_HEADERS)
         return {
-          entries,
-          files,
-          undecodableNames,
+          ...result,
           error: new DebPackageAllowanceFailure(
             "tar_extension_headers",
             MAX_TAR_EXTENSION_HEADERS,
@@ -621,9 +607,7 @@ const parseTar = (
       });
       if (paxError !== undefined)
         return {
-          entries,
-          files,
-          undecodableNames,
+          ...result,
           error: new DebPackageFormatFailure(
             "malformed",
             `PAX extended header in ${memberName} at offset ${String(offset)} has an unreadable record at byte ${String(paxError.offset)}.`,
@@ -633,9 +617,7 @@ const parseTar = (
       // segments, so its name, size and bytes would all be wrong as a file.
       if (sparse)
         return {
-          entries,
-          files,
-          undecodableNames,
+          ...result,
           error: sparseTarFailure(memberName, offset),
         };
       const isGlobal = typeFlag === TAR_TYPEFLAGS.paxGlobal;
@@ -670,9 +652,7 @@ const parseTar = (
     }
     if (entries.length >= maxEntries)
       return {
-        entries,
-        files,
-        undecodableNames,
+        ...result,
         error: new DebPackageCapacityFailure(
           memberName.startsWith("control")
             ? "max_control_entries"
@@ -687,9 +667,7 @@ const parseTar = (
     }
     if (charged > byteBudget.maximum)
       return {
-        entries,
-        files,
-        undecodableNames,
+        ...result,
         error: new DebPackageCapacityFailure(
           byteBudget.resource,
           byteBudget.maximum,
@@ -717,7 +695,7 @@ const parseTar = (
         : longlink === null
           ? headerLink.undecodable
           : longlinkUndecodable;
-    if (nameUndecodable || linkUndecodable) undecodableNames += 1;
+    if (nameUndecodable || linkUndecodable) result.undecodableNames += 1;
     const mode = nonNegativeTarNumber(header.subarray(100, 108));
     // PAX owner records override the fixed fields, which can hold shortened
     // or fallback values.
@@ -762,15 +740,13 @@ const parseTar = (
   // boundary; a partial header or missing member padding means it was cut off.
   if (offset !== bytes.length)
     return {
-      entries,
-      files,
-      undecodableNames,
+      ...result,
       error: new DebPackageFormatFailure(
         "truncated",
         `${memberName} ends inside a tar block at offset ${String(Math.min(offset, bytes.length))}.`,
       ),
     };
-  return { entries, files, undecodableNames };
+  return result;
 };
 
 const detectCompression = (

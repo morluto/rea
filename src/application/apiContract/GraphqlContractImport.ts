@@ -1,15 +1,8 @@
 import { decodeStrictUtf8 } from "../../domain/strictUtf8.js";
-import { getHeapStatistics } from "node:v8";
 import { version } from "graphql";
 import type { ArtifactResourceScope } from "../../resources/index.js";
-import {
-  primaryAnalysisError,
-  type AnalysisError,
-} from "../../domain/analysisErrorBase.js";
-import {
-  AnalysisInputError,
-  AnalysisResourceConstraintError,
-} from "../../domain/analysisErrorCore.js";
+import type { AnalysisError } from "../../domain/analysisErrorBase.js";
+import { AnalysisInputError } from "../../domain/analysisErrorCore.js";
 import { fileSnapshotPartialObservationSchema } from "../../domain/fileSnapshotObservation.js";
 import {
   API_CONTRACT_OPERATION as operation,
@@ -20,11 +13,17 @@ import { graphqlContractSchema } from "../../domain/apiContract/graphqlContract.
 import { GraphqlInventory } from "../../domain/apiContract/GraphqlInventory.js";
 import { parseGraphqlContractSteps } from "../../domain/apiContract/parseGraphqlContract.js";
 import { err, ok, type Result } from "../../domain/result.js";
-import { nativeJsonParseRequiredBytes } from "../JsonInputFile.js";
-import { completeProviderEvidence } from "../ProviderOperationExecution.js";
+import {
+  artifactFailureObservation,
+  completeProviderEvidence,
+  retainProjectedArtifactObservation,
+} from "../ProviderOperationExecution.js";
 import { completeApiContractSteps } from "./ApiContractTraversal.js";
 import { apiContractEvidence } from "./ApiContractEvidence.js";
-import { readApiContract } from "./ApiContractRead.js";
+import {
+  apiContractParseMemoryFailure,
+  readApiContract,
+} from "./ApiContractRead.js";
 
 type GraphqlInput = Extract<InspectApiContractInput, { format: "graphql-sdl" }>;
 const inputFailure = (parameter: string, message: string, cause?: unknown) =>
@@ -36,27 +35,12 @@ const decode = (
   bytes: Buffer,
   parameter: string,
 ): Result<string, AnalysisError> => {
-  // Reuse the existing conservative document-expansion admission before text/AST allocation.
-  const required = nativeJsonParseRequiredBytes(bytes.length);
-  const available = getHeapStatistics().total_available_size;
-  if (required > available)
-    return err(
-      new AnalysisResourceConstraintError(
-        operation,
-        "memory",
-        "Insufficient parser headroom for GraphQL text and AST expansion.",
-        {
-          input_bytes: bytes.length,
-          required_bytes: required,
-          available_heap_bytes: available,
-        },
-        {
-          measuredExhaustion: true,
-          remediationAction:
-            "Select a smaller complete document or free parser memory; reply paging does not reduce parsing work.",
-        },
-      ),
-    );
+  const memoryFailure = apiContractParseMemoryFailure(
+    bytes.length,
+    "Insufficient parser headroom for GraphQL text and AST expansion.",
+    "Select a smaller complete document or free parser memory; reply paging does not reduce parsing work.",
+  );
+  if (memoryFailure !== undefined) return err(memoryFailure);
   try {
     return ok(decodeStrictUtf8(bytes, "preserve"));
   } catch (cause) {
@@ -78,9 +62,7 @@ const retainFailure = (
   artifact: ApiContractArtifact,
   operationArtifact: ApiContractArtifact | null,
 ) => {
-  const prior =
-    failure.partialObservation ??
-    primaryAnalysisError(failure).partialObservation;
+  const prior = artifactFailureObservation(failure);
   const parsed = graphqlContractSchema.safeParse(prior);
   const snapshot = fileSnapshotPartialObservationSchema.safeParse(prior);
   const secondary =
@@ -104,15 +86,7 @@ const retainFailure = (
         input.operations_path !== undefined,
       ).finish(true);
   const projected = apiContractEvidence(input, report);
-  let current: AnalysisError | undefined = failure;
-  while (current !== undefined) {
-    if (
-      current.partialObservation === prior ||
-      current.partialObservation === undefined
-    )
-      current.partialObservation = projected;
-    current = current.cleanupPrimary;
-  }
+  retainProjectedArtifactObservation(failure, prior, projected);
   return err(failure);
 };
 

@@ -89,6 +89,7 @@ import {
 } from "../domain/adb/adbDeviceAnalysis.js";
 import { awaitAcknowledgement } from "../../tests/fixtures/lifecycleAcknowledgement.js";
 import { waitFor } from "../../tests/support/testWait.js";
+import { writeShellStub } from "../../tests/fixtures/shellStub.js";
 
 const it = test.skipIf(process.platform === "win32");
 
@@ -105,14 +106,11 @@ const writeAdbStub = async (
 ): Promise<{ readonly binary: string; readonly root: string }> => {
   const root = await mkdtemp(join("/tmp", "rea-adb-"));
   onTestFinished(() => rm(root, { recursive: true, force: true }));
-  const binary = join(root, "adb");
   // A running adb server makes `adb start-server` a successful no-op.
-  await writeFile(
-    binary,
-    `#!/bin/sh\nif [ "$1" = "start-server" ]; then exit 0; fi\n${body(root)}\n`,
-    { mode: 0o755 },
+  const binary = await writeShellStub(
+    join(root, "adb"),
+    `if [ "$1" = "start-server" ]; then exit 0; fi\n${body(root)}\n`,
   );
-  await chmod(binary, 0o755);
   return { binary, root };
 };
 

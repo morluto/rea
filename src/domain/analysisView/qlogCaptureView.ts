@@ -28,42 +28,39 @@ export const qlogSummarySchema = qlogViewContextSchema.extend({
 
 /** Select retained trace facts without copying event inventories or every contribution. */
 const pageRequestShape = analysisViewPageFields("qlog");
-const traceSelectorShape = { trace_index: z.int().nonnegative() };
-const streamSelectorShape = {
-  ...traceSelectorShape,
+const traceRequestShape = {
+  ...pageRequestShape,
+  trace_index: z.int().nonnegative(),
+};
+const streamRequestShape = {
+  ...traceRequestShape,
   stream_id: streamSchema.shape.stream_id,
   direction: streamSchema.shape.direction,
 };
 export const qlogViewRequestSchema = z.discriminatedUnion("facet", [
   z.strictObject({ ...pageRequestShape, facet: z.literal("traces") }),
   z.strictObject({
-    ...pageRequestShape,
-    ...traceSelectorShape,
+    ...traceRequestShape,
     facet: z.literal("streams"),
   }),
   z.strictObject({
-    ...pageRequestShape,
-    ...traceSelectorShape,
+    ...traceRequestShape,
     facet: z.literal("loss-declarations"),
   }),
   z.strictObject({
-    ...pageRequestShape,
-    ...traceSelectorShape,
+    ...traceRequestShape,
     facet: z.literal("incomplete-records"),
   }),
   z.strictObject({
-    ...pageRequestShape,
-    ...streamSelectorShape,
+    ...streamRequestShape,
     facet: z.literal("contributions"),
   }),
   z.strictObject({
-    ...pageRequestShape,
-    ...streamSelectorShape,
+    ...streamRequestShape,
     facet: z.literal("ranges"),
   }),
   z.strictObject({
-    ...pageRequestShape,
-    ...streamSelectorShape,
+    ...streamRequestShape,
     facet: z.literal("final-sizes"),
   }),
 ]);

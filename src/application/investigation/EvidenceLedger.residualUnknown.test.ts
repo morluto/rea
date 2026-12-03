@@ -295,6 +295,59 @@ describe("residual unknown dependency histories", () => {
   });
 });
 
+it("pages combined Unknown filters in ID order and sees revised heads", () => {
+  const store = ledger();
+  const rows = Array.from({ length: 12 }, (_, index) => {
+    const result = store.recordUnknown(
+      input(`Question ${String(index)}`, {
+        domain: index < 8 ? "protocol" : "other",
+        severity: index % 2 === 0 ? "high" : "low",
+      }),
+      mutation(`page-${String(index)}`),
+    );
+    if (!result.ok) throw result.error;
+    return result.value;
+  });
+  const matches = [rows[0]!, rows[2]!, rows[4]!, rows[6]!].sort((left, right) =>
+    left.unknown_id.localeCompare(right.unknown_id),
+  );
+  const query = {
+    status: "open",
+    severity: "high",
+    domain: "protocol",
+  } as const;
+  expect(store.listUnknownsPage({ ...query, offset: 1, limit: 1 })).toEqual({
+    items: matches.slice(1, 2),
+    total: 4,
+    offset: 1,
+    next_offset: 2,
+  });
+  expect(store.listUnknownsPage({ ...query, offset: 4, limit: 1 })).toEqual({
+    items: [],
+    total: 4,
+    offset: 4,
+    next_offset: null,
+  });
+  expect(store.listUnknownsPage({ ...query, offset: 9, limit: 1 })).toEqual({
+    items: [],
+    total: 4,
+    offset: 9,
+    next_offset: null,
+  });
+  expect(
+    store.updateUnknown(update(matches[0]!), mutation("page-revision")).ok,
+  ).toBe(true);
+  expect(store.listUnknownsPage({ ...query, limit: 1 })).toEqual({
+    items: matches.slice(1, 2),
+    total: 3,
+    offset: 0,
+    next_offset: 1,
+  });
+  expect(
+    store.listUnknowns({ ...query, status: "investigating" }),
+  ).toMatchObject([{ unknown_id: matches[0]!.unknown_id, revision: 2 }]);
+});
+
 describe("residual unknown registry resolution and history", () => {
   it("rejects inference for observed resolution, then accepts matching live evidence", () => {
     const store = ledger();

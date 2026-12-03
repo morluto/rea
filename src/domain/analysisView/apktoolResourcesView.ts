@@ -7,11 +7,10 @@ import {
   type ApktoolDecodeResult,
 } from "../apktool/apktoolResourceAnalysis.js";
 import { apktoolResourcesViewRequestSchema } from "../apktool/apktoolResourcesQuery.js";
-import type { JsonValue } from "../jsonValue.js";
 import { isRecord } from "../../kernel/isRecord.js";
 import { ok } from "../result.js";
 import {
-  PLACEHOLDER_COVERAGE,
+  byteBoundedItemsPageOwner,
   selectByteBoundedViewRows,
 } from "./byteBoundedViewRows.js";
 import { filterSet } from "./selectViewRows.js";
@@ -23,7 +22,7 @@ import {
 import {
   boundedViewLimitations,
   completeWithinViewCoverage,
-  pageViewCoverage,
+  byteBoundedItemsPage,
 } from "./analysisViewCoverage.js";
 import {
   ownedView,
@@ -172,28 +171,10 @@ const stringsPage = <Shared extends object>(
     rows,
     view,
     { matches, project: (row) => row },
-    {
-      parentEvidenceId: parent.evidenceId,
-      envelope: {
-        ...context,
-        items: [],
-        byte_limited: false,
-        coverage: PLACEHOLDER_COVERAGE,
-      } as unknown as JsonValue,
-      facet: "strings",
-    },
+    byteBoundedItemsPageOwner(parent.evidenceId, "strings", context),
   );
   if (!page.ok) return page;
-  return ok({
-    ...context,
-    items: page.value.rows,
-    byte_limited: page.value.byte_limited,
-    coverage: pageViewCoverage(
-      view.offset,
-      page.value.rows.length,
-      page.value.total,
-    ),
-  });
+  return ok(byteBoundedItemsPage(context, page.value));
 };
 
 /** Project a retained decode's summary, one strings page or one manifest page. */

@@ -15,7 +15,7 @@ import {
   completeWithinViewCoverage,
   selectedViewPage,
 } from "./analysisViewCoverage.js";
-import { selectViewRows } from "./selectViewRows.js";
+import { indexedRow, selectViewRows } from "./selectViewRows.js";
 
 export const firmwareVectorTableViewRequestSchema = z.strictObject({
   kind: z.literal("firmware-vector-table"),
@@ -51,49 +51,31 @@ export const firmwareVectorTableViewItemsSchema = z.union([
   ),
 ]);
 
-const {
-  artifact,
-  architecture,
-  base_address,
-  vector_table_offset,
-  vector_table_address,
-  vtor_aligned,
-  examined_entries,
-  table_file_range,
-  coverage,
-  initial_stack_pointer,
-  reset_code_address,
-  trap_entry_address,
-  riscv_table_shape,
-  svd_interrupts,
-} = firmwareVectorTableSchema.shape;
-
-const counts = {
-  arm_entry_count: z.int().nonnegative(),
-  active_arm_entry_count: z.int().nonnegative(),
-  riscv_slot_count: z.int().nonnegative(),
-  recognized_riscv_slot_count: z.int().nonnegative(),
-  shared_handler_group_count: z.int().nonnegative(),
-  anomaly_count: z.int().nonnegative(),
-};
-
-export const firmwareVectorTableSummarySchema = z.strictObject({
-  artifact,
-  architecture,
-  base_address,
-  vector_table_offset,
-  vector_table_address,
-  vtor_aligned,
-  examined_entries,
-  table_file_range,
-  coverage,
-  initial_stack_pointer,
-  reset_code_address,
-  trap_entry_address,
-  riscv_table_shape,
-  svd_interrupts,
-  ...counts,
-});
+export const firmwareVectorTableSummarySchema = firmwareVectorTableSchema
+  .pick({
+    artifact: true,
+    architecture: true,
+    base_address: true,
+    vector_table_offset: true,
+    vector_table_address: true,
+    vtor_aligned: true,
+    examined_entries: true,
+    table_file_range: true,
+    coverage: true,
+    initial_stack_pointer: true,
+    reset_code_address: true,
+    trap_entry_address: true,
+    riscv_table_shape: true,
+    svd_interrupts: true,
+  })
+  .extend({
+    arm_entry_count: z.int().nonnegative(),
+    active_arm_entry_count: z.int().nonnegative(),
+    riscv_slot_count: z.int().nonnegative(),
+    recognized_riscv_slot_count: z.int().nonnegative(),
+    shared_handler_group_count: z.int().nonnegative(),
+    anomaly_count: z.int().nonnegative(),
+  });
 
 const readReport = createAnalysisViewResultReader(firmwareVectorTableSchema);
 
@@ -156,30 +138,11 @@ export const projectFirmwareVectorTableView = (
 
   const selected =
     view.collection === "arm_entries"
-      ? selectViewRows(r.arm_entries, view, undefined, (row, source_index) => ({
-          ...row,
-          source_index,
-        }))
+      ? selectViewRows(r.arm_entries, view, undefined, indexedRow)
       : view.collection === "riscv_slots"
-        ? selectViewRows(
-            r.riscv_slots,
-            view,
-            undefined,
-            (row, source_index) => ({
-              ...row,
-              source_index,
-            }),
-          )
+        ? selectViewRows(r.riscv_slots, view, undefined, indexedRow)
         : view.collection === "shared_handler_groups"
-          ? selectViewRows(
-              r.shared_handler_groups,
-              view,
-              undefined,
-              (row, source_index) => ({
-                ...row,
-                source_index,
-              }),
-            )
+          ? selectViewRows(r.shared_handler_groups, view, undefined, indexedRow)
           : selectViewRows(
               r.anomalies,
               view,

@@ -1,3 +1,11 @@
+export const indexedRow = <Row extends object>(
+  row: Row,
+  source_index: number,
+) => ({
+  ...row,
+  source_index,
+});
+
 /** An omitted filter admits every value; an empty filter admits none. */
 export const filterSet = <Value>(values: readonly Value[] | undefined) =>
   values === undefined ? undefined : new Set(values);

@@ -186,5 +186,6 @@ export {
   zipEntryPath,
   zipDirectoryRecords,
   zipListingCoverage,
+  zipLocalRecord,
   throwZipPackageFailure,
 } from "./ZipArtifactReader.js";
