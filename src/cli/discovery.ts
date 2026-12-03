@@ -24,8 +24,7 @@ import {
   commandSchemaDocument,
   formatLlmsFull,
   formatLlmsIndex,
-  llmsFullManifest,
-  llmsIndexManifest,
+  llmsManifest,
 } from "./commandManifests.js";
 import { cliCommands, type CliCommandEntry } from "./commandRegistry.js";
 import { suggestCommand } from "./commandSuggestion.js";
@@ -236,9 +235,7 @@ const llmsAnswer = (
         : formatLlmsIndex(cli.name, commands, CLI_DESCRIPTION),
     );
   return documentAnswer(
-    full
-      ? llmsFullManifest(commands, CLI_CUSTOM_GLOBAL_OPTIONS)
-      : llmsIndexManifest(commands, CLI_CUSTOM_GLOBAL_OPTIONS),
+    llmsManifest(commands, CLI_CUSTOM_GLOBAL_OPTIONS, full),
     format,
   );
 };
