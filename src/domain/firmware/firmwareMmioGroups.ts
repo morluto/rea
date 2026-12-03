@@ -14,7 +14,7 @@ const BASE_GROUP_JSON_BYTES = 320;
 const PAGE_MASK = ~0xfffn;
 
 interface GroupAccumulator {
-  readonly groupKey: string;
+  readonly nameBytes: number;
   baseAddress: bigint;
   readonly first: FirmwareMmioAccess;
   // not-an-allowance: observed accesses in this peripheral group
@@ -30,24 +30,67 @@ interface GroupAccumulator {
   readonly samples: string[];
 }
 
-/** Group key and base of one MMIO access: SVD peripheral, architectural block, or 4 KiB page. */
+/** Grouping identity of one MMIO access: SVD peripheral, architectural block, or 4 KiB page. */
+export type MmioGroupIdentity =
+  | {
+      readonly kind: "svd" | "block";
+      readonly name: string;
+      readonly base: bigint;
+    }
+  | { readonly kind: "page"; readonly base: bigint };
+
 export const mmioGroupIdentity = (access: {
   readonly address: bigint;
   readonly peripheralName: string | null;
   readonly peripheralBase: bigint | null;
   readonly architecturalBlock: string | null;
-}): { readonly key: string; readonly base: bigint } => {
+}): MmioGroupIdentity => {
   if (access.peripheralName !== null && access.peripheralBase !== null) {
-    return { key: `svd:${access.peripheralName}`, base: access.peripheralBase };
+    return {
+      kind: "svd",
+      name: access.peripheralName,
+      base: access.peripheralBase,
+    };
   }
   const page = access.address & PAGE_MASK;
-  if (access.architecturalBlock !== null) {
-    return { key: `block:${access.architecturalBlock}`, base: page };
-  }
-  return { key: `page:${formatHexAddress(page)}`, base: page };
+  return access.architecturalBlock === null
+    ? { kind: "page", base: page }
+    : { kind: "block", name: access.architecturalBlock, base: page };
 };
 
-const groupIdentity = (access: FirmwareMmioAccess) =>
+/**
+ * Groups keyed by identity without building a string key per access, so a
+ * long peripheral name is hashed once per string rather than copied per access.
+ */
+export class MmioGroupIndex<T> {
+  readonly #named = { svd: new Map<string, T>(), block: new Map<string, T>() };
+  readonly #pages = new Map<bigint, T>();
+
+  get(identity: MmioGroupIdentity): T | undefined {
+    return identity.kind === "page"
+      ? this.#pages.get(identity.base)
+      : this.#named[identity.kind].get(identity.name);
+  }
+
+  set(identity: MmioGroupIdentity, value: T): void {
+    if (identity.kind === "page") this.#pages.set(identity.base, value);
+    else this.#named[identity.kind].set(identity.name, value);
+  }
+
+  values(): T[] {
+    return [
+      ...this.#named.svd.values(),
+      ...this.#named.block.values(),
+      ...this.#pages.values(),
+    ];
+  }
+}
+
+/** UTF-8 bytes of the identifying name a group repeats in its row. */
+export const mmioGroupNameBytes = (identity: MmioGroupIdentity): number =>
+  identity.kind === "page" ? 0 : Buffer.byteLength(identity.name, "utf8");
+
+const groupAccess = (access: FirmwareMmioAccess) =>
   mmioGroupIdentity({
     address: BigInt(access.address),
     peripheralName: access.peripheral_name,
@@ -57,15 +100,13 @@ const groupIdentity = (access: FirmwareMmioAccess) =>
   });
 
 const groupBytes = (
-  groupKey: string,
+  nameBytes: number,
   shownAddresses: number,
   samples: number,
   registerNames: readonly string[],
 ): number => {
   let bytes =
-    BASE_GROUP_JSON_BYTES +
-    Buffer.byteLength(groupKey, "utf8") * 2 +
-    (shownAddresses + samples) * 22;
+    BASE_GROUP_JSON_BYTES + nameBytes * 2 + (shownAddresses + samples) * 22;
   for (const name of registerNames) {
     bytes += Buffer.byteLength(name, "utf8") + 3;
   }
@@ -73,9 +114,9 @@ const groupBytes = (
 };
 
 /** Upper bound of one group's representation bytes when no register names are bound. */
-export const maxUnnamedGroupBytes = (groupKey: string): number =>
+export const maxUnnamedGroupBytes = (nameBytes: number): number =>
   groupBytes(
-    groupKey,
+    nameBytes,
     DISTINCT_ADDRESS_DISPLAY_COUNT,
     SAMPLE_ADDRESS_DISPLAY_COUNT,
     [],
@@ -92,14 +133,14 @@ export const buildMmioPeripheralGroups = (
   accesses: readonly FirmwareMmioAccess[],
   charge: (bytes: number) => void,
 ): FirmwareMmioPeripheralGroup[] => {
-  const byKey = new Map<string, GroupAccumulator>();
+  const index = new MmioGroupIndex<GroupAccumulator>();
   for (const access of accesses) {
     if (!isMmioRegionKind(access.region_kind)) continue;
-    const identity = groupIdentity(access);
-    let group = byKey.get(identity.key);
+    const identity = groupAccess(access);
+    let group = index.get(identity);
     if (group === undefined) {
       group = {
-        groupKey: identity.key,
+        nameBytes: mmioGroupNameBytes(identity),
         baseAddress: identity.base,
         first: access,
         accessCount: 0,
@@ -110,7 +151,7 @@ export const buildMmioPeripheralGroups = (
         registerNames: new Set(),
         samples: [],
       };
-      byKey.set(identity.key, group);
+      index.set(identity, group);
     } else if (identity.base < group.baseAddress) {
       group.baseAddress = identity.base;
     }
@@ -128,7 +169,7 @@ export const buildMmioPeripheralGroups = (
   }
 
   const groups: FirmwareMmioPeripheralGroup[] = [];
-  for (const group of byKey.values()) {
+  for (const group of index.values()) {
     const distinct = [...group.addresses].sort(compareBigints);
     const shown = boundedList(
       distinct,
@@ -139,7 +180,7 @@ export const buildMmioPeripheralGroups = (
     );
     charge(
       groupBytes(
-        group.groupKey,
+        group.nameBytes,
         shown.length,
         group.samples.length,
         registerNames,
