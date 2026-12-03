@@ -55,6 +55,8 @@ export const TIZEN_LIMITATIONS = {
   memberKinds:
     "Member kinds are derived from ZIP paths and, for hashed members, from leading magic bytes.",
   noConfigXml: "No config.xml was found in the .wgt package.",
+  configXmlBeyondLimit:
+    "config.xml appears beyond the max_entries limit and was not parsed.",
   malformedConfigXml: "config.xml is not well-formed XML.",
   malformedSignatureXml: (path: string): string =>
     `Signature ${JSON.stringify(path)} is not well-formed XML.`,
@@ -238,6 +240,7 @@ type TizenArchiveState = {
   configXml: TizenPackage["config_xml"];
   input: InspectTizenPackageInput;
   truncated: boolean;
+  configXmlExists: boolean;
   readMember: (
     entry: FileEntry,
     maximum: number,
@@ -301,7 +304,11 @@ const malformedConfig = (
 const readConfig = async (state: TizenArchiveState) => {
   const configEntry = state.entryByLogicalPath.get("config.xml");
   if (configEntry === undefined) {
-    state.limitations.add(TIZEN_LIMITATIONS.noConfigXml);
+    state.limitations.add(
+      state.configXmlExists
+        ? TIZEN_LIMITATIONS.configXmlBeyondLimit
+        : TIZEN_LIMITATIONS.noConfigXml,
+    );
   } else if (state.duplicatePaths.has("config.xml")) {
     state.unreadableEntries += 1;
   } else if (configEntry.encrypted) {
@@ -679,6 +686,7 @@ const createArchiveState = (
     configXml,
     input,
     truncated,
+    configXmlExists: seenPaths.has("config.xml"),
     readMember,
     distributorSignatures,
     referencedUris,
