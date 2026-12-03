@@ -322,6 +322,11 @@ export const documentationSections = [
         source: "guides/managed/vsix-package.md",
         route: "/vsix-package",
       },
+      {
+        text: "Squirrel.Windows installers",
+        source: "guides/artifacts/squirrel-windows.md",
+        route: "/squirrel-windows",
+      },
       guideAtRoute(".NET single-file bundles", "/dotnet-bundles"),
       guideAtRoute("IL2CPP metadata", "/il2cpp-metadata"),
     ],

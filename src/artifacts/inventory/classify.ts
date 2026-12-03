@@ -44,6 +44,7 @@ import type { StableRegularFileDescriptor } from "../../filesystem/RegularFile.j
 import type { OwnedFileHandle } from "../../filesystem/OwnedFileHandle.js";
 
 import { decodeNodeSeaBlob } from "../nodeSea/NodeSeaBlob.js";
+import { locateSquirrelSetupBundle } from "../SquirrelSetupArtifactReader.js";
 import { locatesQualcommMbnHashSegment } from "../QualcommMbnLocation.js";
 import { readNodeSeaBlob } from "../nodeSea/NodeSeaLocation.js";
 import { classifyArtifactContent } from "./ArtifactGraphConstruction.js";
@@ -524,6 +525,15 @@ const classifyRootFormat = async (
         cookie: embedded.cookie,
         carrierPathDialect: format === "pe" ? "windows" : "posix",
       };
+    if (format === "pe" && embedded === undefined) {
+      const bundle = await locateSquirrelSetupBundle(
+        read,
+        evidence.prefix,
+        archiveBytes,
+      );
+      if (bundle !== undefined)
+        return { kind: "squirrel-setup", source, payload: bundle };
+    }
     if (
       format === "elf" &&
       embedded === undefined &&

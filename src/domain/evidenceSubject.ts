@@ -33,6 +33,7 @@ export const evidenceSubjectFormatSchema = z.enum([
   "pyinstaller",
   "node-sea",
   "dotnet-bundle",
+  "squirrel-setup",
   "bun-standalone",
   "deno-standalone",
   ...nonArtifactTargetFormats.slice(trailingArchiveIndex),

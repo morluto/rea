@@ -270,11 +270,13 @@ explicit path or endpoint and do not need it.
     inventory. See [Debian packages](references/native-and-artifacts.md#debian-packages).
   - CPython `.pyc`: `inspect_python_pyc`; Erlang `.beam`:
     `inspect_erlang_beam`; NuGet `.nupkg`: `inspect_nuget_nupkg`; VS Code
-    `.vsix`: `inspect_vsix_package`
+    `.vsix`: `inspect_vsix_package`; Squirrel.Windows `Setup.exe`,
+    release `.nupkg` or `RELEASES`: `inspect_squirrel_package`
     ([pyc](https://github.com/morluto/rea/blob/main/docs/python-pyc.md),
     [BEAM](https://github.com/morluto/rea/blob/main/docs/erlang-beam.md),
     [NuGet](https://github.com/morluto/rea/blob/main/docs/guides/managed/nuget-nupkg.md),
-    [VSIX](https://github.com/morluto/rea/blob/main/docs/guides/managed/vsix-package.md)).
+    [VSIX](https://github.com/morluto/rea/blob/main/docs/guides/managed/vsix-package.md),
+    [Squirrel](https://github.com/morluto/rea/blob/main/docs/guides/artifacts/squirrel-windows.md)).
   - YARA rules the caller supplies against one local file:
     `inspect_yara_matches` with the file and `rule_paths`, run by the installed
     `yara` command ([YARA guide](https://github.com/morluto/rea/blob/main/docs/guides/native/yara-matches.md)).

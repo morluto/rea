@@ -737,6 +737,7 @@ const ABSOLUTE_PATH_FIELDS = [
   "inspect_oci_image_layout path",
   "inspect_playwright_trace path",
   "inspect_python_pyc path",
+  "inspect_squirrel_package path",
   "inspect_uefi_firmware path",
   "inspect_uefi_nvram path",
   "inspect_v8_code_cache path",
