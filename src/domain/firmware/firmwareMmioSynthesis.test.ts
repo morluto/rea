@@ -821,6 +821,10 @@ describe("parseFirmwareMmioSynthesis across hardware ISAs", () => {
       expect(boundedAmb.ok).toBe(true);
       if (boundedAmb.ok) {
         expect(boundedAmb.value.syntheses).toHaveLength(4);
+        // Each anomaly names 8 of the 4,000 competing peripherals and counts the rest.
+        expect(boundedAmb.value.anomalies[0]).toBe(
+          "Synthesized address 0x30000000 matches 4000 CMSIS-SVD peripherals (S0, S1, S10, S100, S1000, S1001, S1002, S1003, and 3992 more); peripheral_name and register_name remain null.",
+        );
       }
     }
 

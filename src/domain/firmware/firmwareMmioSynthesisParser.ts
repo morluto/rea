@@ -1,3 +1,4 @@
+import { boundedList } from "../boundedList.js";
 import { CoverageAccumulator } from "../coverageAccumulator.js";
 import {
   decodeLimit,
@@ -115,6 +116,17 @@ const classifyAddressRegion = (
     return "architectural_mmio";
   }
   return "non_mmio_or_ram_flash";
+};
+
+const AMBIGUOUS_CANDIDATE_DISPLAY_COUNT = 8;
+
+const ambiguousSvdAnomaly = (
+  address: string,
+  candidates: readonly string[],
+): string => {
+  const shown = boundedList(candidates, AMBIGUOUS_CANDIDATE_DISPLAY_COUNT);
+  const more = shown.omitted > 0 ? `, and ${String(shown.omitted)} more` : "";
+  return `Synthesized address ${address} matches ${String(candidates.length)} CMSIS-SVD peripherals (${shown.items.join(", ")}${more}); peripheral_name and register_name remain null.`;
 };
 
 export interface ParseFirmwareMmioSynthesisOptions {
@@ -401,12 +413,11 @@ export const parseFirmwareMmioSynthesis = (
           if (svdHit.ambiguous) {
             if (!recordedAmbiguousSvd.has(cand.synthesizedAddress)) {
               recordedAmbiguousSvd.add(cand.synthesizedAddress);
-              let preChargeBytes = 128 + synthHex.length;
-              for (const name of svdHit.candidatePeripherals) {
-                preChargeBytes += Buffer.byteLength(name, "utf8") + 2;
-              }
-              chargeRepresentation(preChargeBytes);
-              const ambMsg = `Synthesized address ${synthHex} matches multiple CMSIS-SVD peripherals (${svdHit.candidatePeripherals.join(", ")}); peripheral_name and register_name remain null.`;
+              const ambMsg = ambiguousSvdAnomaly(
+                synthHex,
+                svdHit.candidatePeripherals,
+              );
+              chargeRepresentation(Buffer.byteLength(ambMsg, "utf8") + 8);
               anomalies.push(ambMsg);
             }
           } else {
