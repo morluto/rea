@@ -1,8 +1,6 @@
+import { expectXmlElementDepthRefusal } from "../../tests/support/expectXmlElementDepthRefusal.js";
 import { ParseFailureError } from "../domain/parseFailure.js";
-import {
-  XML_ELEMENT_DEPTH_ALLOWANCE,
-  XML_ELEMENT_DEPTH_LIMIT,
-} from "../domain/xmlDocument.js";
+import { XML_ELEMENT_DEPTH_LIMIT } from "../domain/xmlDocument.js";
 import { expect, it, vi } from "vitest";
 import { createHash } from "node:crypto";
 import { writeFile } from "node:fs/promises";
@@ -870,27 +868,7 @@ it("reports a deep vsixmanifest as the XML element-depth ceiling", async () => {
     );
     expect(result.ok).toBe(false);
     if (result.ok) return;
-    expect(projectAnalysisError(result.error)).toMatchObject({
-      code: "resource_constraint",
-      retryable: false,
-      details: {
-        reported_limits: {
-          boundary: "xml-element-depth",
-          maximum: XML_ELEMENT_DEPTH_LIMIT,
-          required: XML_ELEMENT_DEPTH_LIMIT + 1,
-        },
-        refusal: {
-          kind: "fixed_ceiling",
-          allowance: XML_ELEMENT_DEPTH_ALLOWANCE.name,
-          allowance_kind: "parser",
-          limit: XML_ELEMENT_DEPTH_LIMIT,
-          unit: "levels",
-        },
-      },
-      remediation: {
-        action: expect.stringContaining("no runtime override"),
-      },
-    });
+    expectXmlElementDepthRefusal(result.error);
   } finally {
     await provider.close();
   }

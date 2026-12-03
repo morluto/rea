@@ -376,9 +376,9 @@ export const projectBatchDecompileView = (
       batch.items,
       view,
       {
-        matches: (item, index) =>
-          (indices === undefined || indices.has(index)) && matches(item),
+        matches,
         project: projectItem,
+        candidateIndices: indices,
       },
       {
         parentEvidenceId: parent.evidenceId,

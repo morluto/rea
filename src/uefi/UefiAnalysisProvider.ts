@@ -60,14 +60,20 @@ const inflateBounded = promisify(inflate);
 
 const hex = (value: number): string => `0x${value.toString(16)}`;
 
-const dataDigest = (
+const projectVariableData = (
   image: Buffer,
-  offset: number,
-  length: number,
+  {
+    dataOffset,
+    dataLength,
+  }: { readonly dataOffset: number; readonly dataLength: number },
   checkpoint: () => void,
-): string => {
+) => {
   checkpoint();
-  return sha256Hex(image.subarray(offset, offset + length));
+  return {
+    data_offset: dataOffset,
+    data_length: dataLength,
+    data_sha256: sha256Hex(image.subarray(dataOffset, dataOffset + dataLength)),
+  };
 };
 
 const mapAmiNvramStores = (
@@ -87,14 +93,7 @@ const mapAmiNvramStores = (
       guid: variable.guid,
       depth: variable.depth,
       parent_offset: variable.parentOffset,
-      data_offset: variable.dataOffset,
-      data_length: variable.dataLength,
-      data_sha256: dataDigest(
-        image,
-        variable.dataOffset,
-        variable.dataLength,
-        checkpoint,
-      ),
+      ...projectVariableData(image, variable, checkpoint),
     })),
     trailing_padding: store.trailingPadding,
   }));
@@ -118,14 +117,7 @@ const mapEdk2NvramStores = (
       state_raw: variable.stateRaw,
       attributes: variable.attributes,
       vendor_guid: variable.vendorGuid,
-      data_offset: variable.dataOffset,
-      data_length: variable.dataLength,
-      data_sha256: dataDigest(
-        image,
-        variable.dataOffset,
-        variable.dataLength,
-        checkpoint,
-      ),
+      ...projectVariableData(image, variable, checkpoint),
     })),
   }));
 

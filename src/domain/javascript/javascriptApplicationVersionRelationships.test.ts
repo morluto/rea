@@ -6,6 +6,7 @@ import {
   type JavaScriptApplicationGraph,
 } from "./javascriptApplicationGraph.js";
 import {
+  graphComparisonInput,
   artifactEvidence,
   fixtureNode,
   completeCoverage,
@@ -71,20 +72,9 @@ const compare = (
   left: JavaScriptApplicationGraph,
   right: JavaScriptApplicationGraph,
 ) => {
-  return compareJavaScriptApplicationVersions({
-    left: {
-      evidenceId: `ev_${"1".repeat(64)}`,
-      rootArtifactSha256: LEFT_SHA,
-      graph: left,
-    },
-    right: {
-      evidenceId: `ev_${"2".repeat(64)}`,
-      rootArtifactSha256: RIGHT_SHA,
-      graph: right,
-    },
-    leftNativeEvidence: [],
-    rightNativeEvidence: [],
-  });
+  return compareJavaScriptApplicationVersions(
+    graphComparisonInput(left, right),
+  );
 };
 
 const BASE_EDGES: readonly EdgeSpec[] = [

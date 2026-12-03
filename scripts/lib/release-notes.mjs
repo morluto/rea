@@ -70,21 +70,23 @@ export async function requireCompleteReleaseHistory(run) {
     );
 }
 
+export async function resolveReleaseCommit(run, ref) {
+  return sha.parse(
+    (
+      await run("git", [
+        "rev-parse",
+        "--verify",
+        "--end-of-options",
+        `${ref}^{commit}`,
+      ])
+    ).trim(),
+  );
+}
+
 export async function readReleaseHistory(run, base, target) {
   await requireCompleteReleaseHistory(run);
-  const resolve = async (ref) =>
-    sha.parse(
-      (
-        await run("git", [
-          "rev-parse",
-          "--verify",
-          "--end-of-options",
-          `${ref}^{commit}`,
-        ])
-      ).trim(),
-    );
-  const baseSha = await resolve(base);
-  const targetSha = await resolve(target);
+  const baseSha = await resolveReleaseCommit(run, base);
+  const targetSha = await resolveReleaseCommit(run, target);
   await run("git", ["merge-base", "--is-ancestor", baseSha, targetSha]);
   const text = await run("git", [
     "log",
@@ -472,16 +474,7 @@ export async function verifyInventoryHistory(run, raw, source) {
       if (!numbers.has(number))
         throw new Error(`Commit refers to missing PR #${number}`);
   if (source !== undefined) {
-    const resolved = sha.parse(
-      (
-        await run("git", [
-          "rev-parse",
-          "--verify",
-          "--end-of-options",
-          `${source}^{commit}`,
-        ])
-      ).trim(),
-    );
+    const resolved = await resolveReleaseCommit(run, source);
     const parent = (await run("git", ["rev-parse", `${resolved}^1`])).trim();
     if (parent !== inventory.target)
       throw new Error(

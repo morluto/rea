@@ -473,6 +473,14 @@ it("accounts for string values serialized again in the summary", () => {
     }),
   ).not.toThrow();
 });
+it("rejects duplicate property-free sibling paths", () => {
+  const bytes = devicetreeFixture({
+    name: "",
+    children: [{ name: "empty" }, { name: "empty" }],
+  });
+  expect(() => parse(bytes)).toThrow("Duplicate FDT node path");
+});
+
 it("retains undecodable alias identities and labels the summary derived", () => {
   const report = parse(
     devicetreeFixture({

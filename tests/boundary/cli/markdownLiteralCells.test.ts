@@ -18,6 +18,17 @@ import { renderedText } from "../../support/cli/renderedText.js";
 
 afterAll(() => disposeMdItInstance());
 
+const writeLiteralBundle = async (path: string, result: unknown) => {
+  const record = createEvidence(
+    unknownTarget("not-observed"),
+    { id: "fixture", name: "Fixture", version: "1" },
+    { operation: "ordinary-json", parameters: {}, result },
+  );
+  const saved = JSON.stringify(createEvidenceBundle([record]));
+  await writeFile(path, saved);
+  return saved;
+};
+
 const renderedCells = (html: string): string[] => {
   const cells: string[] = [];
   const visit = (node: DefaultTreeAdapterTypes.Node): void => {
@@ -120,13 +131,7 @@ cliTest(
       ...edgeSpaceEntries,
     };
     const result = { scalar: { [literal]: literal }, rows: [row] };
-    const record = createEvidence(
-      unknownTarget("not-observed"),
-      { id: "fixture", name: "Fixture", version: "1" },
-      { operation: "ordinary-json", parameters: {}, result },
-    );
-    const saved = JSON.stringify(createEvidenceBundle([record]));
-    await writeFile(path, saved);
+    const saved = await writeLiteralBundle(path, result);
     const base = [
       "inspect-evidence-bundle",
       JSON.stringify({ path, detail: "complete" }),
@@ -183,17 +188,9 @@ cliTest(
     const root = await createTestTempDirectory("rea-markdown-long-whitespace-");
     const path = join(root, "bundle.json");
     const literal = `left${"\u00a0\u202f\u2003".repeat(80_000)}right`;
-    const record = createEvidence(
-      unknownTarget("not-observed"),
-      { id: "fixture", name: "Fixture", version: "1" },
-      {
-        operation: "ordinary-json",
-        parameters: {},
-        result: { rows: [{ [literal]: literal }] },
-      },
-    );
-    const saved = JSON.stringify(createEvidenceBundle([record]));
-    await writeFile(path, saved);
+    const saved = await writeLiteralBundle(path, {
+      rows: [{ [literal]: literal }],
+    });
     // The parent enforces this deadline even if the CLI is stuck in a regexp.
     const markdown = await cli.run({
       arguments: [
@@ -257,12 +254,7 @@ cliTest(
       rows: [{ value: ":)", nested: { path: ";) :smile: 8-)" } }],
       after: "still visible",
     };
-    const record = createEvidence(
-      unknownTarget("not-observed"),
-      { id: "fixture", name: "Fixture", version: "1" },
-      { operation: "ordinary-json", parameters: {}, result },
-    );
-    await writeFile(path, JSON.stringify(createEvidenceBundle([record])));
+    await writeLiteralBundle(path, result);
     const base = [
       "inspect-evidence-bundle",
       JSON.stringify({ path, detail: "complete" }),
@@ -375,12 +367,7 @@ cliTest(
       indented: "    literal\n- next\n# heading",
       nested: { value: 1 },
     };
-    const record = createEvidence(
-      unknownTarget("not-observed"),
-      { id: "fixture", name: "Fixture", version: "1" },
-      { operation: "ordinary-json", parameters: {}, result },
-    );
-    await writeFile(path, JSON.stringify(createEvidenceBundle([record])));
+    await writeLiteralBundle(path, result);
     const base = [
       "inspect-evidence-bundle",
       JSON.stringify({ path, detail: "complete" }),
@@ -421,16 +408,7 @@ cliTest(
     const writeBundle = async (name: string, spaces: number) => {
       const path = join(root, name);
       const key = `${" ".repeat(spaces)}x`;
-      const record = createEvidence(
-        unknownTarget("not-observed"),
-        { id: "fixture", name: "Fixture", version: "1" },
-        {
-          operation: "ordinary-json",
-          parameters: {},
-          result: { [key]: { value: 1 } },
-        },
-      );
-      await writeFile(path, JSON.stringify(createEvidenceBundle([record])));
+      await writeLiteralBundle(path, { [key]: { value: 1 } });
       return path;
     };
     const warmupPath = await writeBundle("warmup.json", 8);

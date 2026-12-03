@@ -52,43 +52,21 @@ const numericStack = (
   for (;;) {
     if (description === undefined && current.description !== undefined)
       description = current.description;
-    if (current instanceof z.ZodDefault) {
+    if (current instanceof z.ZodDefault || current instanceof z.ZodPrefault)
       wrappers.push({
-        kind: "default",
+        kind: current instanceof z.ZodDefault ? "default" : "prefault",
         value: current.parse(undefined) as number | null,
       });
-      current = unwrapSchema(current);
-      continue;
-    }
-    if (current instanceof z.ZodPrefault) {
-      wrappers.push({
-        kind: "prefault",
-        value: current.parse(undefined) as number | null,
-      });
-      current = unwrapSchema(current);
-      continue;
-    }
-    if (current instanceof z.ZodOptional) {
+    else if (current instanceof z.ZodOptional)
       wrappers.push({ kind: "optional" });
-      current = unwrapSchema(current);
-      continue;
-    }
-    if (current instanceof z.ZodExactOptional) {
+    else if (current instanceof z.ZodExactOptional)
       wrappers.push({ kind: "exactOptional" });
-      current = unwrapSchema(current);
-      continue;
-    }
-    if (current instanceof z.ZodNullable) {
+    else if (current instanceof z.ZodNullable)
       wrappers.push({ kind: "nullable" });
-      current = unwrapSchema(current);
-      continue;
-    }
-    if (current instanceof z.ZodReadonly) {
+    else if (current instanceof z.ZodReadonly)
       wrappers.push({ kind: "readonly" });
-      current = unwrapSchema(current);
-      continue;
-    }
-    break;
+    else break;
+    current = unwrapSchema(current);
   }
   return current instanceof z.ZodNumber
     ? { core: current, wrappers, description }

@@ -4,14 +4,10 @@ import {
   qlogCaptureFactsSchema,
   type QlogCaptureFacts,
 } from "../qlogCapture.js";
-import { ok, type Result } from "../result.js";
+import type { Result } from "../result.js";
 import type { AnalysisError } from "../analysisErrorBase.js";
 import { invalidAnalysisView } from "./analysisViewErrors.js";
-import type { JsonValue } from "../jsonValue.js";
-import {
-  PLACEHOLDER_COVERAGE,
-  selectByteBoundedViewRows,
-} from "./byteBoundedViewRows.js";
+import { selectByteBoundedFacetPage } from "./byteBoundedViewRows.js";
 import { pageViewCoverage } from "./analysisViewCoverage.js";
 
 const traceSchema = qlogCaptureFactsSchema.shape.traces.element;
@@ -28,42 +24,39 @@ export const qlogSummarySchema = qlogViewContextSchema.extend({
 
 /** Select retained trace facts without copying event inventories or every contribution. */
 const pageRequestShape = analysisViewPageFields("qlog");
-const traceSelectorShape = { trace_index: z.int().nonnegative() };
-const streamSelectorShape = {
-  ...traceSelectorShape,
+const traceRequestShape = {
+  ...pageRequestShape,
+  trace_index: z.int().nonnegative(),
+};
+const streamRequestShape = {
+  ...traceRequestShape,
   stream_id: streamSchema.shape.stream_id,
   direction: streamSchema.shape.direction,
 };
 export const qlogViewRequestSchema = z.discriminatedUnion("facet", [
   z.strictObject({ ...pageRequestShape, facet: z.literal("traces") }),
   z.strictObject({
-    ...pageRequestShape,
-    ...traceSelectorShape,
+    ...traceRequestShape,
     facet: z.literal("streams"),
   }),
   z.strictObject({
-    ...pageRequestShape,
-    ...traceSelectorShape,
+    ...traceRequestShape,
     facet: z.literal("loss-declarations"),
   }),
   z.strictObject({
-    ...pageRequestShape,
-    ...traceSelectorShape,
+    ...traceRequestShape,
     facet: z.literal("incomplete-records"),
   }),
   z.strictObject({
-    ...pageRequestShape,
-    ...streamSelectorShape,
+    ...streamRequestShape,
     facet: z.literal("contributions"),
   }),
   z.strictObject({
-    ...pageRequestShape,
-    ...streamSelectorShape,
+    ...streamRequestShape,
     facet: z.literal("ranges"),
   }),
   z.strictObject({
-    ...pageRequestShape,
-    ...streamSelectorShape,
+    ...streamRequestShape,
     facet: z.literal("final-sizes"),
   }),
 ]);
@@ -190,29 +183,12 @@ export const projectQlogCapturePage = <
     facet: Facet,
     rows: readonly Source[],
     project: (row: Source) => Row,
-  ) => {
-    const selected = selectByteBoundedViewRows(
-      rows,
-      view,
-      { matches: undefined, project },
-      {
-        parentEvidenceId: shared.parent_evidence_id,
-        envelope: {
-          ...envelope,
-          page: { facet, items: [] },
-          coverage: PLACEHOLDER_COVERAGE,
-        } as unknown as JsonValue,
-        facet: `qlog ${facet}`,
-      },
-    );
-    if (!selected.ok) return selected;
-    const { rows: items, total } = selected.value;
-    return ok({
-      ...envelope,
-      page: { facet, items },
-      coverage: pageViewCoverage(view.offset, items.length, total),
+  ) =>
+    selectByteBoundedFacetPage(rows, view, envelope, {
+      facet,
+      label: `qlog ${facet}`,
+      project,
     });
-  };
 
   if (view.facet === "traces")
     return select(view.facet, traces, summarizeTrace);

@@ -76,6 +76,27 @@ const compareIdentities = (
   );
 };
 
+const finishDimension = (
+  changes: Change[],
+  incompleteReason: string | null,
+): Dimension => {
+  if (changes.length > 0)
+    return {
+      status: "changed",
+      total_changes: changes.length,
+      changes,
+      reason: null,
+    };
+  return incompleteReason === null
+    ? { status: "unchanged", total_changes: 0, changes: [], reason: null }
+    : {
+        status: "unknown",
+        total_changes: 0,
+        changes: [],
+        reason: incompleteReason,
+      };
+};
+
 const compareDimension = (
   before: ReadonlyMap<string, string>,
   after: ReadonlyMap<string, string>,
@@ -91,26 +112,7 @@ const compareDimension = (
         ? inventoryComplete
         : inventoryComplete(identity)),
   );
-  if (all.length > 0)
-    return {
-      status: "changed",
-      total_changes: all.length,
-      changes: all,
-      reason: null,
-    };
-  return complete
-    ? {
-        status: "unchanged",
-        total_changes: 0,
-        changes: [],
-        reason: null,
-      }
-    : {
-        status: "unknown",
-        total_changes: 0,
-        changes: [],
-        reason,
-      };
+  return finishDimension(all, complete ? null : reason);
 };
 
 const accessibilityDimension = (
@@ -126,13 +128,7 @@ const accessibilityDimension = (
     after.accessibility.nodes.every((node) => node.role !== null);
   const reason =
     "Accessibility tree, role, or text capture was incomplete in at least one observation.";
-  if (!nodesComparable)
-    return {
-      status: "unknown",
-      total_changes: 0,
-      changes: [],
-      reason,
-    };
+  if (!nodesComparable) return finishDimension([], reason);
   return compareDimension(
     singleton(
       "accessibility_tree",
@@ -243,8 +239,7 @@ const compareResources = (
     "Resource inventory or content-size evidence was incomplete in at least one observation.";
   // Retained rows from an unavailable collection cannot prove addition,
   // removal, or equality. Truncation still uses directional coverage.
-  if (!beforeReadable || !afterReadable)
-    return { status: "unknown", total_changes: 0, changes: [], reason };
+  if (!beforeReadable || !afterReadable) return finishDimension([], reason);
   const complete = beforeComplete && afterComplete;
   const left = resourceGroups(before);
   const right = resourceGroups(after);
@@ -279,18 +274,10 @@ const compareResources = (
     )
       changes.push({ identity, change: "modified" });
   }
-  if (changes.length > 0)
-    return {
-      status: "changed",
-      total_changes: changes.length,
-      changes: changes.sort((leftChange, rightChange) =>
-        compareUnicodeCodePoints(leftChange.identity, rightChange.identity),
-      ),
-      reason: null,
-    };
-  if (!complete || unresolved)
-    return { status: "unknown", total_changes: 0, changes: [], reason };
-  return { status: "unchanged", total_changes: 0, changes: [], reason: null };
+  changes.sort((leftChange, rightChange) =>
+    compareUnicodeCodePoints(leftChange.identity, rightChange.identity),
+  );
+  return finishDimension(changes, complete && !unresolved ? null : reason);
 };
 
 const resourceGroups = (
@@ -606,15 +593,12 @@ const networkDimension = (
   const responseEvidenceReason =
     "HTTP response or redirect status, MIME type, byte count, or resource-type evidence is incomplete.";
   if (compared.status === "changed") return compared;
-  return {
-    status: "unknown",
-    total_changes: 0,
-    changes: [],
-    reason:
-      compared.reason === null
-        ? responseEvidenceReason
-        : `${responseEvidenceReason} ${compared.reason}`,
-  };
+  return finishDimension(
+    [],
+    compared.reason === null
+      ? responseEvidenceReason
+      : `${responseEvidenceReason} ${compared.reason}`,
+  );
 };
 
 const networkMap = (
@@ -1127,22 +1111,12 @@ const domDimension = (
     changes.push({ identity: "document", change: "modified" });
   if (framesComplete && beforeFrames !== afterFrames)
     changes.push({ identity: "frames", change: "modified" });
-  if (changes.length > 0)
-    return {
-      status: "changed",
-      total_changes: changes.length,
-      changes,
-      reason: null,
-    };
-  return nodesComplete && framesComplete && lengthsComparable
-    ? { status: "unchanged", total_changes: 0, changes: [], reason: null }
-    : {
-        status: "unknown",
-        total_changes: 0,
-        changes: [],
-        reason:
-          "DOM or frame capture was incomplete, frame ancestry was unresolved, or DOM value-length units were missing or different in at least one observation.",
-      };
+  return finishDimension(
+    changes,
+    nodesComplete && framesComplete && lengthsComparable
+      ? null
+      : "DOM or frame capture was incomplete, frame ancestry was unresolved, or DOM value-length units were missing or different in at least one observation.",
+  );
 };
 
 type ScriptMapCandidate<Metadata> = {

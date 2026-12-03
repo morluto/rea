@@ -46,75 +46,55 @@ const versionRowSchema = z.strictObject({
   index: z.number().int().min(0).max(0x7fff),
 });
 
+const namedCollection = <Collection extends string, Fields extends z.ZodEnum>(
+  collection: Collection,
+  fields: Fields,
+  namesDescription: string,
+  prefixLabel: string,
+) =>
+  z.strictObject({
+    ...page,
+    collection: z.literal(collection),
+    names: z.array(z.string()).optional().describe(namesDescription),
+    name_prefixes: namePrefixesSchema(prefixLabel),
+    indices: z.array(z.int().nonnegative()).optional(),
+    fields: z.array(fields).optional(),
+  });
+
 /** Exact names preserve duplicate DT_NEEDED rows; indices are scoped to the complete parent. */
 export const elfDependenciesViewRequestSchema = z.discriminatedUnion(
   "collection",
   [
-    z.strictObject({
-      ...page,
-      collection: z.literal("needed"),
-      names: z
-        .array(z.string())
-        .optional()
-        .describe(
-          "Exact DT_NEEDED names. Omitted includes all names; [] matches none.",
-        ),
-      name_prefixes: namePrefixesSchema("DT_NEEDED names"),
-      indices: z.array(z.int().nonnegative()).optional(),
-      fields: z.array(neededRow.keyof()).optional(),
-    }),
-    z.strictObject({
-      ...page,
-      collection: z.literal("versions"),
-      names: z
-        .array(z.string())
-        .optional()
-        .describe(
-          "Exact version names. Omitted includes all names; [] matches none.",
-        ),
-      name_prefixes: namePrefixesSchema("version names"),
-      indices: z.array(z.int().nonnegative()).optional(),
-      fields: z.array(versionRowSchema.keyof()).optional(),
-    }),
-    z.strictObject({
-      ...page,
-      collection: z.literal("definitions"),
-      names: z
-        .array(z.string())
-        .optional()
-        .describe(
-          "Exact GNU version-definition names. Omitted includes all names; [] matches none.",
-        ),
-      name_prefixes: namePrefixesSchema("GNU version-definition names"),
-      indices: z.array(z.int().nonnegative()).optional(),
-      fields: z.array(definitionRow.keyof()).optional(),
-    }),
-    z.strictObject({
-      ...page,
-      collection: z.literal("maxima"),
-      names: z
-        .array(z.string())
-        .optional()
-        .describe(
-          "Exact version namespaces, such as GLIBC. Omitted includes all namespaces; [] matches none.",
-        ),
-      name_prefixes: namePrefixesSchema("version namespaces"),
-      indices: z.array(z.int().nonnegative()).optional(),
-      fields: z.array(maximumRow.keyof()).optional(),
-    }),
-    z.strictObject({
-      ...page,
-      collection: z.literal("imports"),
-      names: z
-        .array(z.string())
-        .optional()
-        .describe(
-          "Exact undefined-symbol names. Omitted includes all names; [] matches none.",
-        ),
-      name_prefixes: namePrefixesSchema("undefined-symbol names"),
-      indices: z.array(z.int().nonnegative()).optional(),
-      fields: z.array(importRow.keyof()).optional(),
-    }),
+    namedCollection(
+      "needed",
+      neededRow.keyof(),
+      "Exact DT_NEEDED names. Omitted includes all names; [] matches none.",
+      "DT_NEEDED names",
+    ),
+    namedCollection(
+      "versions",
+      versionRowSchema.keyof(),
+      "Exact version names. Omitted includes all names; [] matches none.",
+      "version names",
+    ),
+    namedCollection(
+      "definitions",
+      definitionRow.keyof(),
+      "Exact GNU version-definition names. Omitted includes all names; [] matches none.",
+      "GNU version-definition names",
+    ),
+    namedCollection(
+      "maxima",
+      maximumRow.keyof(),
+      "Exact version namespaces, such as GLIBC. Omitted includes all namespaces; [] matches none.",
+      "version namespaces",
+    ),
+    namedCollection(
+      "imports",
+      importRow.keyof(),
+      "Exact undefined-symbol names. Omitted includes all names; [] matches none.",
+      "undefined-symbol names",
+    ),
     z.strictObject({
       ...page,
       collection: z.literal("issues"),
@@ -233,28 +213,24 @@ export const projectElfDependenciesView = (
       coverage: completeWithinViewCoverage(report.needed.length),
     });
   const indices = filterSet(view.indices);
-  if (view.collection === "issues") {
-    const selected = selectViewRows(
-      report.issues,
-      view,
-      undefined,
-      indexedRow,
-      indices,
-    );
-    return ok({
+  const finishPage = <Row>(selected: { rows: Row[]; total: number }) =>
+    ok({
       ...shared,
       kind: "elf-dependencies" as const,
       view,
       dependencies: summary,
       ...selectedViewPage(view.offset, selected),
     });
-  }
+  if (view.collection === "issues")
+    return finishPage(
+      selectViewRows(report.issues, view, undefined, indexedRow, indices),
+    );
+  const fieldsOf = view.fields;
   const names = filterSet(view.names);
   const prefixes = view.name_prefixes;
   const pageRows = <Row extends Record<string, unknown>>(
     rows: readonly Row[],
     allowed: readonly string[],
-    fieldsOf: readonly string[] | undefined,
     label: string,
     nameOf: (row: Row) => string | null,
   ) => {
@@ -279,27 +255,15 @@ export const projectElfDependenciesView = (
               (prefixes === undefined || startsWithAny(name, prefixes))
             );
           };
-    const selected = selectViewRows(
-      rows,
-      view,
-      matchesName,
-      projectRow,
-      indices,
+    return finishPage(
+      selectViewRows(rows, view, matchesName, projectRow, indices),
     );
-    return ok({
-      ...shared,
-      kind: "elf-dependencies" as const,
-      view,
-      dependencies: summary,
-      ...selectedViewPage(view.offset, selected),
-    });
   };
   switch (view.collection) {
     case "needed":
       return pageRows(
         report.needed,
         neededRow.keyof().options,
-        view.fields,
         "needed",
         (row) => row.name,
       );
@@ -307,7 +271,6 @@ export const projectElfDependenciesView = (
       return pageRows(
         flattenVersions(report),
         versionRowSchema.keyof().options,
-        view.fields,
         "version",
         (row) => row.name,
       );
@@ -315,7 +278,6 @@ export const projectElfDependenciesView = (
       return pageRows(
         report.version_definitions.names,
         definitionRow.keyof().options,
-        view.fields,
         "version-definition",
         (row) => row.name,
       );
@@ -323,7 +285,6 @@ export const projectElfDependenciesView = (
       return pageRows(
         report.derived_version_maxima,
         maximumRow.keyof().options,
-        view.fields,
         "derived-maximum",
         (row) => row.namespace,
       );
@@ -331,7 +292,6 @@ export const projectElfDependenciesView = (
       return pageRows(
         report.imports,
         importRow.keyof().options,
-        view.fields,
         "import",
         (row) => row.name,
       );

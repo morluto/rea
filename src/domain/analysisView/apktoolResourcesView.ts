@@ -22,7 +22,7 @@ import {
 import {
   boundedViewLimitations,
   completeWithinViewCoverage,
-  pageViewCoverage,
+  byteBoundedItemsPage,
 } from "./analysisViewCoverage.js";
 import {
   ownedView,
@@ -174,16 +174,7 @@ const stringsPage = <Shared extends object>(
     byteBoundedItemsPageOwner(parent.evidenceId, "strings", context),
   );
   if (!page.ok) return page;
-  return ok({
-    ...context,
-    items: page.value.rows,
-    byte_limited: page.value.byte_limited,
-    coverage: pageViewCoverage(
-      view.offset,
-      page.value.rows.length,
-      page.value.total,
-    ),
-  });
+  return ok(byteBoundedItemsPage(context, page.value));
 };
 
 /** Project a retained decode's summary, one strings page or one manifest page. */
