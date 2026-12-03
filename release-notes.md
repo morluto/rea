@@ -754,6 +754,7 @@
 * **admission:** pin process-capture host, Mach-O target and timer-ceiling admission ([#15397](https://github.com/morluto/rea/issues/15397)) ([3df3253](https://github.com/morluto/rea/commit/3df325342860a429b461b5a33e8cafbc4dda18a7))
 * **analysis-view:** reuse graph binding for source fixtures ([#16338](https://github.com/morluto/rea/issues/16338)) ([1b3e3ee](https://github.com/morluto/rea/commit/1b3e3ee83ed0b9feb35d08c194caffa9d9d42dc3))
 * **analysis-view:** share module reference page fixtures ([#16227](https://github.com/morluto/rea/issues/16227)) ([48eaf6c](https://github.com/morluto/rea/commit/48eaf6ceb71c44bd56534ba8583505634301c081))
+* **analysis:** share GET descriptor fixtures ([#16423](https://github.com/morluto/rea/issues/16423)) ([090e97c](https://github.com/morluto/rea/commit/090e97c90b83d523a770aae38c05d8cee3c0f557))
 * **analysis:** share recorded GET URL projection fixtures ([#16390](https://github.com/morluto/rea/issues/16390)) ([048b396](https://github.com/morluto/rea/commit/048b39674507f7f2e7e95f1b70b38a68f04903ae))
 * **android:** share package report fixtures ([#15785](https://github.com/morluto/rea/issues/15785)) ([4bee4d1](https://github.com/morluto/rea/commit/4bee4d199ccfda9159cf102cf32b1626607dfe50))
 * **api-contract:** report only the invalid field when format is omitted ([37000bb](https://github.com/morluto/rea/commit/37000bb7376f44f42d09bf95819c23ede79a8e30))
