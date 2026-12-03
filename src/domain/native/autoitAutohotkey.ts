@@ -22,7 +22,9 @@ export const AUTOHOTKEY_SCRIPT_RESOURCE_ID = 1;
 export const AUTOIT_SCRIPT_RESOURCE_NAME = "SCRIPT";
 /** The first line Ahk2Exe writes before the compiled script. */
 export const AUTOHOTKEY_COMPILER_LINE =
-  /^; <COMPILER: v([0-9][0-9A-Za-z.+-]*)>\r?\n/;
+  /^; <COMPILER: v([0-9][0-9A-Za-z.+-]{0,31})>\r?\n/;
+/** Bytes that hold a UTF-8 signature and the longest compiler line. */
+export const AUTOHOTKEY_COMPILER_PROBE_BYTES = 64;
 /** AU3 container magic: 16 fixed bytes then `AU3!`; a 4-byte subtype follows. */
 export const AU3_CONTAINER_MAGIC = Buffer.concat([
   Buffer.from("a3484bbe986c4aa9994c530a86d6487d", "hex"),
@@ -210,6 +212,25 @@ export const classifyCompiledScript = (
       };
 };
 
+const hasUtf8Signature = (bytes: Buffer): boolean =>
+  bytes.length >= 3 &&
+  bytes[0] === 0xef &&
+  bytes[1] === 0xbb &&
+  bytes[2] === 0xbf;
+
+/**
+ * The version from Ahk2Exe's first line, read from the leading bytes alone:
+ * the line is ASCII, so an undecodable byte later in the script does not hide
+ * it. `bytes` may be just the first AUTOHOTKEY_COMPILER_PROBE_BYTES.
+ */
+export const readAutohotkeyCompilerVersion = (bytes: Buffer): string | null => {
+  const body = hasUtf8Signature(bytes) ? bytes.subarray(3) : bytes;
+  const line = body
+    .subarray(0, AUTOHOTKEY_COMPILER_PROBE_BYTES - 3)
+    .toString("latin1");
+  return AUTOHOTKEY_COMPILER_LINE.exec(line)?.[1] ?? null;
+};
+
 /** Script facts from one Ahk2Exe RT_RCDATA payload. */
 export const readAutohotkeyScript = (
   bytes: Buffer,
@@ -217,22 +238,34 @@ export const readAutohotkeyScript = (
   AutohotkeyScript,
   "compiler_version" | "utf8_bom" | "encoding" | "text"
 > => {
-  const utf8Bom =
-    bytes.length >= 3 &&
-    bytes[0] === 0xef &&
-    bytes[1] === 0xbb &&
-    bytes[2] === 0xbf;
-  const body = utf8Bom ? bytes.subarray(3) : bytes;
-  // The signature was stripped above and is reported as utf8_bom.
-  const text = decodeUtf8PreservingBomOrNull(body);
-  const version =
-    text === null ? null : (AUTOHOTKEY_COMPILER_LINE.exec(text)?.[1] ?? null);
+  const utf8Bom = hasUtf8Signature(bytes);
+  // The signature is stripped here and reported as utf8_bom.
+  const text = decodeUtf8PreservingBomOrNull(
+    utf8Bom ? bytes.subarray(3) : bytes,
+  );
   return {
-    compiler_version: version,
+    compiler_version: readAutohotkeyCompilerVersion(bytes),
     utf8_bom: utf8Bom,
     encoding: text === null ? "not-utf-8" : "utf-8",
     text,
   };
+};
+
+/**
+ * Text lines as an editor counts them: separated by CRLF, CR or LF, with a
+ * final terminator not starting another line. One pass, no allocation.
+ */
+export const countTextLines = (text: string): number => {
+  if (text.length === 0) return 0;
+  let lines = 1;
+  for (let index = 0; index < text.length; index += 1) {
+    const code = text.charCodeAt(index);
+    if (code === 0x0d) {
+      if (text.charCodeAt(index + 1) === 0x0a) index += 1;
+    } else if (code !== 0x0a) continue;
+    if (index + 1 < text.length) lines += 1;
+  }
+  return lines;
 };
 
 /** The AU3 subtype after the magic, when `bytes` starts with a container header. */

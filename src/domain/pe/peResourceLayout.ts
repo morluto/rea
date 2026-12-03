@@ -211,7 +211,15 @@ const openPeResourceTree = async (
 ): Promise<PeResourceTree | undefined> => {
   try {
     const layout = await readPeResourceLayoutAt(prefix, fileSize, read);
-    if (layout.size < PE_RESOURCE_DIRECTORY_BYTES) return undefined;
+    if (layout.size < PE_RESOURCE_DIRECTORY_BYTES) {
+      // A zero RVA declares no tree. A declared root too short for its
+      // directory header cannot establish that a resource is absent.
+      if (lookup === "complete" && layout.rva !== 0)
+        return peFailure(
+          `PE resource root at RVA 0x${layout.rva.toString(16)} has ${String(layout.size)} file-backed bytes; a resource directory needs ${String(PE_RESOURCE_DIRECTORY_BYTES)}.`,
+        );
+      return undefined;
+    }
     return new PeResourceTree(
       layout,
       layout.map(layout.rva, layout.size),
