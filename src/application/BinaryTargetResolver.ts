@@ -85,7 +85,7 @@ import {
 import { hasDiskImageSignature } from "../domain/apple/diskImageFormat.js";
 import { KubernetesAuditEventProbe } from "../domain/linux/kubernetesAuditEventProbe.js";
 import { recognizeArtifactFormat } from "../domain/artifactFormatRecognition.js";
-import { gzipTarExtraFieldProbeBytes } from "../domain/tarFormat.js";
+import { gzipTarProbePrefixBytes } from "../domain/tarFormat.js";
 import {
   ISO9660_DESCRIPTOR_OFFSET,
   ISO9660_SIGNATURE_BYTES,
@@ -789,10 +789,7 @@ const detectArtifactFormat = async (
     initial.size,
     () => throwIfTargetResolutionCancelled(signal),
   );
-  const gzipProbeBytes = Math.min(
-    initial.size,
-    gzipTarExtraFieldProbeBytes(magic),
-  );
+  const gzipProbeBytes = Math.min(initial.size, gzipTarProbePrefixBytes(magic));
   const recognitionPrefix =
     gzipProbeBytes > magic.length
       ? Buffer.concat([
