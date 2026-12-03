@@ -119,6 +119,7 @@ it("identifies Zig and reads the version a producer string states", async () => 
       weak_markers: 0,
       supported: true,
       versions: ["0.13.0"],
+      versions_omitted: 0,
     },
   ]);
 });
@@ -254,6 +255,7 @@ it("keeps one marker insufficient", async () => {
       weak_markers: 0,
       supported: false,
       versions: [],
+      versions_omitted: 0,
     },
   ]);
 });
@@ -296,7 +298,10 @@ it("searches data sections before instruction sections", async () => {
 });
 
 it("matches a string that straddles a read chunk", async () => {
-  const lead = Buffer.alloc(1024 * 1024 - 300 - 3);
+  const chunk = 1024 * 1024;
+  // .rodata is the only data section, so its reads start at its file offset
+  // and the first chunk boundary falls five bytes into OCAMLRUNPARAM.
+  const lead = Buffer.alloc(chunk - 6);
   const image = elfImage({
     sections: [
       {
@@ -305,18 +310,44 @@ it("matches a string that straddles a read chunk", async () => {
       },
     ],
   });
+  // The ELF64 fixture places section data after its header and three section headers.
+  const rodataStart = 64 + 3 * 64;
   const value = await report(image);
   expect(value.verdict.language).toBe("ocaml");
-  for (const marker of value.markers) {
-    const location = marker.locations[0]!;
-    expect(
-      image.toString(
-        "latin1",
-        location.offset,
-        location.offset + location.text.length,
-      ),
-    ).toBe(location.text);
-  }
+  const location = value.markers.find(
+    (marker) => marker.id === "ocaml.OCAMLRUNPARAM",
+  )?.locations[0];
+  expect(location).toMatchObject({
+    offset: rodataStart + chunk - 5,
+    section: ".rodata",
+    text: "OCAMLRUNPARAM",
+  });
+  expect(location!.offset - rodataStart).toBeLessThan(chunk);
+  expect(
+    location!.offset - rodataStart + "OCAMLRUNPARAM".length,
+  ).toBeGreaterThan(chunk);
+});
+
+it("lists a bounded number of stated versions and counts the rest", async () => {
+  const versions = Array.from(
+    { length: 12 },
+    (_, index) => `zig 0.${String(index)}.0`,
+  );
+  const value = await report(
+    elfImage({
+      sections: [
+        {
+          name: ".rodata",
+          body: strings(...versions, ...versions, "attempt to unwrap error"),
+        },
+      ],
+    }),
+  );
+  const producer = value.markers.find((marker) => marker.id === "zig.producer");
+  expect(producer).toMatchObject({ occurrences: 24, versions_omitted: 4 });
+  expect(producer?.versions).toHaveLength(8);
+  expect(value.verdict).toMatchObject({ language: "zig", version: null });
+  expect(value.verdict.basis).toContain("12 different versions");
 });
 
 it("reads one selected universal Mach-O slice and reports original file offsets", async () => {

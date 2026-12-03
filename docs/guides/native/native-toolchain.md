@@ -43,7 +43,8 @@ are not decoded. Each observed marker is returned with:
 - `occurrences`, and up to four `locations` with file `offset`, containing
   `section` (or Mach-O `segment` outside every section), and the matched
   `text`;
-- `versions` stated by a version-bearing marker.
+- up to eight distinct `versions` stated by a version-bearing marker, with
+  `versions_omitted` counting the rest.
 
 Symbol markers match with or without one leading underscore, so Mach-O
 `_NimMain` and `__Dmain` count. One string counts as at most one marker per
@@ -81,10 +82,12 @@ toolchain.
 
 ## Coverage and limits
 
-`max_scan_bytes` (default 64 MiB, at most 512 MiB) bounds the image bytes
-searched. Sections that hold no instructions are searched first, then bytes
-outside every section (headers and Mach-O `__LINKEDIT`), then instruction
-sections. `coverage` reports `examined_bytes`, `image_bytes`,
+`max_scan_bytes` (default 64 MiB, at most 512 MiB) bounds the total image
+bytes searched. Sections that hold no instructions are searched first, then
+bytes outside every section (headers and Mach-O `__LINKEDIT`), then
+instruction sections. The budget is counted in that order, so it is not a
+file-offset window: a small budget can find markers far into the file while
+earlier code stays unread. `coverage` reports `examined_bytes`, `image_bytes`,
 `strings_examined`, and `strings_truncated` (runs longer than the 4096 bytes
 matched). It is `partial`, with a reason, when the budget stopped the search;
 a verdict from partial coverage is based on the bytes examined.

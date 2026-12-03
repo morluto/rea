@@ -30,7 +30,11 @@ export const NATIVE_TOOLCHAIN_FILE_BYTES = {
   unit: "bytes",
 } as const satisfies ParameterBudget;
 
-/** `max_scan_bytes`: image bytes searched for markers. Unscanned bytes make coverage partial. */
+/**
+ * `max_scan_bytes`: total image bytes searched for markers, counted in scan
+ * order (sections without instructions, bytes outside sections, then
+ * instruction sections). Unscanned bytes make coverage partial.
+ */
 export const NATIVE_TOOLCHAIN_SCAN_BYTES = {
   minimum: 4096,
   maximum: MAX_IDENTIFY_NATIVE_TOOLCHAIN_FILE_BYTES,
@@ -52,6 +56,8 @@ export const MIN_TOOLCHAIN_STRING_BYTES = 4;
 export const MAX_TOOLCHAIN_STRING_BYTES = 4096;
 /** Locations retained per marker; `occurrences` still counts every match. */
 export const MAX_TOOLCHAIN_MARKER_LOCATIONS = 4;
+/** Distinct versions retained per marker; `versions_omitted` counts the rest. */
+export const MAX_TOOLCHAIN_MARKER_VERSIONS = 8;
 /** Characters of matched text retained per location. */
 export const MAX_TOOLCHAIN_MARKER_TEXT = 160;
 
@@ -548,7 +554,7 @@ export const identifyNativeToolchainInputSchema = z.strictObject({
     "Largest stable artifact to admit, in bytes (default 512 MiB). Only max_scan_bytes of the image are searched",
   ),
   max_scan_bytes: parameterBudgetSchema(NATIVE_TOOLCHAIN_SCAN_BYTES).describe(
-    "Image bytes searched for markers, from the image start (default 64 MiB). Bytes past it are not examined and coverage is partial",
+    "Total image bytes searched for markers (default 64 MiB), counted in scan order: sections without instructions first, then bytes outside sections, then instruction sections. It is not a file-offset window; when it stops the search, coverage is partial",
   ),
 });
 export type IdentifyNativeToolchainInput = z.infer<
@@ -574,8 +580,10 @@ const markerSchema = z.strictObject({
   description: z.string().min(1),
   occurrences: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER),
   locations: z.array(locationSchema).min(1).max(MAX_TOOLCHAIN_MARKER_LOCATIONS),
-  /** Distinct versions this marker states, in first-seen order. */
-  versions: z.array(z.string().min(1)),
+  /** Distinct versions this marker states, in scan order. */
+  versions: z.array(z.string().min(1)).max(MAX_TOOLCHAIN_MARKER_VERSIONS),
+  /** Further distinct versions this marker stated that are not listed. */
+  versions_omitted: z.number().int().min(0),
 });
 
 const candidateSchema = z.strictObject({
@@ -584,7 +592,9 @@ const candidateSchema = z.strictObject({
   weak_markers: z.number().int().min(0),
   /** At least two distinct markers, one of them strong. */
   supported: z.boolean(),
-  versions: z.array(z.string().min(1)),
+  /** The language's version marker's listed versions; each language has at most one version marker. */
+  versions: z.array(z.string().min(1)).max(MAX_TOOLCHAIN_MARKER_VERSIONS),
+  versions_omitted: z.number().int().min(0),
 });
 
 export const TOOLCHAIN_UNKNOWN_REASONS = [
@@ -636,7 +646,7 @@ export const nativeToolchainSchema = z
     markers: z.array(markerSchema).max(TOOLCHAIN_MARKERS.length),
     coverage: z.strictObject({
       status: coverageStatusSchema.exclude(["unknown"]),
-      /** Image bytes searched, from the start of the selected image. */
+      /** Total image bytes searched, in scan order; not a file-offset window. */
       examined_bytes: safeInt,
       image_bytes: safeInt,
       strings_examined: safeInt,
@@ -737,7 +747,7 @@ const distinct = (values: readonly string[]): string[] => [...new Set(values)];
 export const classifyToolchainMarkers = (
   markers: readonly Pick<
     NativeToolchainMarker,
-    "id" | "language" | "strength" | "versions"
+    "id" | "language" | "strength" | "versions" | "versions_omitted"
   >[],
 ): {
   readonly candidates: NativeToolchainCandidate[];
@@ -760,6 +770,10 @@ export const classifyToolchainMarkers = (
           weak_markers: weak,
           supported: strong >= 1 && strong + weak >= 2,
           versions: distinct(own.flatMap((marker) => marker.versions)),
+          versions_omitted: own.reduce(
+            (total, marker) => total + marker.versions_omitted,
+            0,
+          ),
         },
       ];
     },
@@ -768,6 +782,7 @@ export const classifyToolchainMarkers = (
   if (supported.length === 1) {
     const [only] = supported as [NativeToolchainCandidate];
     const confidence = only.strong_markers >= 2 ? "high" : "medium";
+    const stated = only.versions.length + only.versions_omitted;
     return {
       candidates,
       verdict: {
@@ -775,8 +790,8 @@ export const classifyToolchainMarkers = (
         language: only.language,
         confidence,
         unknown_reason: null,
-        version: only.versions.length === 1 ? only.versions[0]! : null,
-        basis: `${LANGUAGE_LABELS[only.language]}: ${String(only.strong_markers)} strong and ${String(only.weak_markers)} weak distinct markers${only.versions.length > 1 ? `; markers state ${String(only.versions.length)} different versions, so none is reported` : ""}.`,
+        version: stated === 1 ? only.versions[0]! : null,
+        basis: `${LANGUAGE_LABELS[only.language]}: ${String(only.strong_markers)} strong and ${String(only.weak_markers)} weak distinct markers${stated > 1 ? `; markers state ${String(stated)} different versions, so none is reported` : ""}.`,
       },
     };
   }
