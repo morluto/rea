@@ -602,6 +602,7 @@
 * **reference:** share import key ordering ([#15642](https://github.com/morluto/rea/issues/15642)) ([2e5147f](https://github.com/morluto/rea/commit/2e5147ffd25a6dfa725633347f0d5a71d54cb3a9))
 * **reference:** share source graph index checks ([#16005](https://github.com/morluto/rea/issues/16005)) ([2fb9c2d](https://github.com/morluto/rea/commit/2fb9c2d6b0e5870715c3c1b105fe5fb5a340f2e2))
 * **release:** bind checkpoint reads to the candidate ([#16107](https://github.com/morluto/rea/issues/16107)) ([37e47cd](https://github.com/morluto/rea/commit/37e47cd7bc4942a69e256d29253d48340b726414))
+* **release:** share editorial reference membership ([#16398](https://github.com/morluto/rea/issues/16398)) ([c3634c7](https://github.com/morluto/rea/commit/c3634c71fb4738f751543c6de4b8178f0e4ac523))
 * **release:** share reviewed commit resolution ([#16047](https://github.com/morluto/rea/issues/16047)) ([cf93b37](https://github.com/morluto/rea/commit/cf93b37240206a65957f6a0c9763c24175186ce8))
 * **resources:** reuse artifact cleanup failure composition ([#15459](https://github.com/morluto/rea/issues/15459)) ([b7ad8b4](https://github.com/morluto/rea/commit/b7ad8b4b219b2f26bae78ed4194b9ec966032034))
 * **rust:** reuse indexed dependency row projection ([#16020](https://github.com/morluto/rea/issues/16020)) ([edb3b9a](https://github.com/morluto/rea/commit/edb3b9a99600ae69c9ac8863eb4c0949e1fa2268))
