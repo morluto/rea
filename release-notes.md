@@ -395,6 +395,7 @@
 * **evidence:** share normalized result validation ([#16029](https://github.com/morluto/rea/issues/16029)) ([4a431f9](https://github.com/morluto/rea/commit/4a431f9302624f700bb65d4510c7402d328cfefb))
 * **evidence:** share unknown history grouping ([#15599](https://github.com/morluto/rea/issues/15599)) ([86a56f2](https://github.com/morluto/rea/commit/86a56f23c22ab92b707350bf10455609e0abf3d2))
 * **evtx:** return the published chunk row from the reader ([#16158](https://github.com/morluto/rea/issues/16158)) ([1cfca6c](https://github.com/morluto/rea/commit/1cfca6c987c1b08f288ee8804187135496184ee7))
+* **evtx:** share archive result construction ([#16264](https://github.com/morluto/rea/issues/16264)) ([7c7cd6b](https://github.com/morluto/rea/commit/7c7cd6bc4accd664658f38f3c9d9e7e21739215b))
 * **evtx:** share artifact summary projection helpers ([#15783](https://github.com/morluto/rea/issues/15783)) ([11ff41d](https://github.com/morluto/rea/commit/11ff41ddbbe0830972dc0b292751a89f463b1948))
 * **exports:** share exact and prefix name identity checks ([#16137](https://github.com/morluto/rea/issues/16137)) ([538e388](https://github.com/morluto/rea/commit/538e388e7428e56dcdf4ce531545c9016f8bf40a))
 * **firmware:** aggregate source spans with address runs ([#16165](https://github.com/morluto/rea/issues/16165)) ([6da69f7](https://github.com/morluto/rea/commit/6da69f7f842912da6cbf50c48f35284e7ef6af57))
