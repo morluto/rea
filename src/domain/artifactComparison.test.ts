@@ -674,6 +674,38 @@ it("compares MetaTrader resource declarations with identical payload bytes", () 
   ).toMatchObject({ status: "unchanged" });
 });
 
+it("keeps an unreadable MetaTrader resource name unknown", () => {
+  const resource = {
+    kind: "mql-program-entry",
+    role: "resource",
+    table_index: 0,
+    name: "res\\Close.bmp",
+    resource_kind: 2,
+    record_index: 0,
+    unpacked_size: 1080,
+  } as const satisfies FormatMetadata;
+  const content = { content: "1" };
+  const result = compareArtifacts(
+    recordObservation({ ...resource, name: null }, content),
+    recordObservation(resource, content),
+  );
+  expect(result).toMatchObject({
+    status: "unknown",
+    changes: [{ classification: "unknown", dimensions: ["availability"] }],
+  });
+  // Facts that remain readable still compare.
+  expect(
+    compareArtifacts(
+      recordObservation({ ...resource, name: null }, content),
+      recordObservation({ ...resource, resource_kind: 3 }, content),
+    ).changes,
+  ).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ classification: "changed" }),
+    ]),
+  );
+});
+
 it("compares NDS CPU entry addresses with identical member content", () => {
   const arm9 = {
     kind: "nds-entry",

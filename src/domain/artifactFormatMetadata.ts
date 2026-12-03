@@ -483,9 +483,12 @@ const declarationsByKind: {
   /**
    * A resource's record fields live in the resource table, outside the stored
    * payload that content comparison hashes. Role and table index are layout;
-   * the body declares nothing.
+   * the body declares nothing. A resource whose name is not well-formed UTF-16LE
+   * has no readable name, which is unknown rather than a declared value.
    */
   "mql-program-entry": {
+    unreadable: ({ role, name }) =>
+      role === "resource" && name === null ? ["name"] : [],
     declaration: ({ role, name, resource_kind, record_index, unpacked_size }) =>
       role === "body"
         ? undefined
