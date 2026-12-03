@@ -90,26 +90,16 @@ describe("scoped factual report", () => {
   });
 
   it("retains heuristic checks only for unassessed scenarios", () => {
-    expect(
-      agentEvaluationPassed({
-        ...routingSuccess,
-        factualCorrectness: "not_assessed",
-      }),
-    ).toBe(true);
-    expect(
-      agentEvaluationPassed({
-        ...routingSuccess,
-        factualCorrectness: "not_assessed",
-        answerHeuristicsMet: false,
-      }),
-    ).toBe(false);
-    expect(
-      agentEvaluationPassed({
-        ...routingSuccess,
-        factualCorrectness: "not_assessed",
-        epistemicCuePresent: false,
-      }),
-    ).toBe(false);
+    const unassessed = {
+      ...routingSuccess,
+      factualCorrectness: "not_assessed" as const,
+    };
+    expect(agentEvaluationPassed(unassessed)).toBe(true);
+    for (const change of [
+      { answerHeuristicsMet: false },
+      { epistemicCuePresent: false },
+    ])
+      expect(agentEvaluationPassed({ ...unassessed, ...change })).toBe(false);
   });
 
   it("reports assessed failures separately from unassessed scenarios", () => {
@@ -119,8 +109,14 @@ describe("scoped factual report", () => {
           ...routingSuccess,
           factualCorrectness,
           naturalUse: index === 0,
+          correctFirstTool: index !== 1,
+          repeatedCallCount: index + 1,
+          inputValidationFailureCount: index * 3,
+          requiredToolSubsequenceMet: index === 2,
           inputTokens: 100 + index,
           cachedInputTokens: index,
+          answerHeuristicsMet: index < 2,
+          epistemicCuePresent: index === 1,
         })),
       );
     const mixed = summarize("passed", "failed", "not_assessed");
@@ -129,9 +125,24 @@ describe("scoped factual report", () => {
       scope: "configured_fixture_claims",
       counts: { assessed: 2, passed: 1, failed: 1, notAssessed: 1 },
     });
-    expect(mixed.totals.inputTokens).toBe(303);
-    expect(mixed.totals.cachedInputTokens).toBe(3);
-    expect(mixed.totals.naturalUse).toBe(1);
+    expect(Object.entries(mixed.totals)).toEqual([
+      ["scenarios", 3],
+      ["naturalUse", 1],
+      ["correctFirstTool", 2],
+      ["repeatedCallCount", 6],
+      ["inputValidationFailureCount", 9],
+      ["requiredToolSubsequence", 1],
+      ["inputTokens", 303],
+      ["cachedInputTokens", 3],
+      ["answerHeuristicsMet", 2],
+      ["epistemicCuePresent", 1],
+      ["factualScenariosPassed", 1],
+      ["factualScenariosFailed", 1],
+      ["factualScenariosNotAssessed", 1],
+    ]);
+    expect(Object.entries(summarize().totals)).toEqual(
+      Object.keys(mixed.totals).map((key) => [key, 0]),
+    );
     const status = (...statuses: FixtureCorrectness[]) =>
       summarize(...statuses).factualCorrectness.status;
     expect(status("passed", "not_assessed")).toBe("passed");
