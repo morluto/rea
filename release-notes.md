@@ -309,6 +309,7 @@
 * **ci:** share changed-path lane ownership lookup ([#16058](https://github.com/morluto/rea/issues/16058)) ([3930e84](https://github.com/morluto/rea/commit/3930e84b1033237aa7d38cabaab23fd38911e441))
 * **ci:** share direct member checks for Darwin gates ([#16136](https://github.com/morluto/rea/issues/16136)) ([7b247b4](https://github.com/morluto/rea/commit/7b247b4946d16d97123fa99ee8f73ad343731b2f))
 * **ci:** share PR health page scanning ([#15994](https://github.com/morluto/rea/issues/15994)) ([71340a7](https://github.com/morluto/rea/commit/71340a7ab977945b7ae62b2469bc63ddbf5cecc7))
+* **ci:** share workflow identity validation ([#16204](https://github.com/morluto/rea/issues/16204)) ([b894741](https://github.com/morluto/rea/commit/b8947412f7a1617990fb71e9f60e452a4ea37549))
 * **ci:** simplify ordered failure predicates ([#16113](https://github.com/morluto/rea/issues/16113)) ([e6a4a20](https://github.com/morluto/rea/commit/e6a4a20ea8224298161a97cab6784e60f64806ed))
 * **cli:** collect projected command fields once ([#16206](https://github.com/morluto/rea/issues/16206)) ([f464877](https://github.com/morluto/rea/commit/f4648773cffb974540a4b8486142f94b2f5b1037))
 * **cli:** share application workflow registration ([#15872](https://github.com/morluto/rea/issues/15872)) ([76259e7](https://github.com/morluto/rea/commit/76259e71cd67d5db3f103c8ae0e7dce03a053364))
