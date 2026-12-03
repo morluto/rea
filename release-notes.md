@@ -383,6 +383,7 @@
 * **elf:** share version table admission ([#15514](https://github.com/morluto/rea/issues/15514)) ([8535d82](https://github.com/morluto/rea/commit/8535d8215884ab87fbfb6de91fd0f30de8eaad5a))
 * **environment:** classify learned identifier pairs once ([#15828](https://github.com/morluto/rea/issues/15828)) ([74fa22c](https://github.com/morluto/rea/commit/74fa22cc71fa9d7360bc9d7498853f7f7f48bb7b))
 * **environment:** share argument name reservation ([#15896](https://github.com/morluto/rea/issues/15896)) ([c8beaeb](https://github.com/morluto/rea/commit/c8beaeb995f8f5a326894e80ae5d54fe6d2dd2db))
+* **environment:** share recorded list selection ([#16287](https://github.com/morluto/rea/issues/16287)) ([504064c](https://github.com/morluto/rea/commit/504064c4b9af493dc23f8634ab8169c2953100a2))
 * **environment:** share recorded-answer fallback ([#16284](https://github.com/morluto/rea/issues/16284)) ([bfe2c7c](https://github.com/morluto/rea/commit/bfe2c7cf0c54d53531c3048e052141df927156d8))
 * **environment:** share sibling route grouping keys ([#16146](https://github.com/morluto/rea/issues/16146)) ([a365354](https://github.com/morluto/rea/commit/a365354ec5c85645eb1818f9e93236f3567766c3))
 * **environment:** share state entity key extraction ([#15688](https://github.com/morluto/rea/issues/15688)) ([c62e1fe](https://github.com/morluto/rea/commit/c62e1fe51eba0674372c953cf01601f82d3cc720))
