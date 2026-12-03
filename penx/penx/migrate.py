@@ -1,19 +1,19 @@
-"""Document migrations 2.0 -> 2.26, ported from Pen 2.0.0 (`Fit` and its steps L3n..c5n).
+"""Document migrations 1.0 -> 2.26, ported from Pen 2.0.0 (`Fit`, `O3n`/`oge`, and steps L3n..c5n).
 
-Source: `out/editor/assets/index.js` in results/extracted-snapshot.zip, offsets 5314428-5323214.
+Source: `out/editor/assets/index.js` in results/extracted-snapshot.zip, offsets 5314428-5327000.
 Pen migrates in place before validating; this port does the same on the object it is given.
-Not ported: the 1.0 -> 2.0 converter (`O3n`/`oge`), so 1.0 documents are reported as unsupported.
 Assignments of possibly-undefined values keep the key with UNDEF, as JavaScript does.
 """
 from __future__ import annotations
 
 import math
 import re
+import uuid
 
 from .jsval import UNDEF, encode_uri_component, get, is_number, keys, stringify
 
 STEPS: dict[str, tuple[str, object]] = {}
-OLDEST = "2.0"
+OLDEST = "1.0"
 # Name Pen gives the wrapping page in 2.25 -> 2.26: `$I(1)` (c5n, out/editor/assets/index.js:433:10909),
 # the i18n message below (index.js:360:145648). penx writes its default text; a localised Pen UI writes
 # its translation of the same key instead (unverified which text each locale uses).
@@ -71,6 +71,218 @@ def _descendant_values(n) -> list:
     if isinstance(d, (list, str)):
         return list(d)
     return []
+
+
+_RGBA_RE = re.compile(r"^rgba?\((\d+),(\d+),(\d+)(?:,([0-9]*\.?[0-9]+))?\)$")
+
+
+def _rgb_to_hex(color: str) -> str | None:
+    """Port of `g5n`: rgb()/rgba() string to #rrggbb or #rrggbbaa."""
+    if not isinstance(color, str):
+        return None
+    m = _RGBA_RE.match(re.sub(r"\s", "", color).lower())
+    if not m:
+        return None
+    r, g, b = int(m.group(1), 10), int(m.group(2), 10), int(m.group(3), 10)
+    a = min(1.0, max(0.0, float(m.group(4)))) if m.group(4) is not None else 1.0
+    if not (0 <= r <= 255 and 0 <= g <= 255 and 0 <= b <= 255):
+        return None
+    hx = f"#{r:02x}{g:02x}{b:02x}"
+    return f"{hx}{round(a * 255):02x}" if a < 1.0 else hx
+
+
+def _parse_hex_rgba(color: str) -> list[float]:
+    s = color[1:] if isinstance(color, str) and color.startswith("#") else (color if isinstance(color, str) else "")
+    try:
+        if len(s) in (3, 4):
+            v = [int(ch, 16) * 17 / 255.0 for ch in s]
+            return [v[0], v[1], v[2], v[3] if len(v) == 4 else 1.0]
+        if len(s) in (6, 8):
+            return [int(s[0:2], 16) / 255.0, int(s[2:4], 16) / 255.0, int(s[4:6], 16) / 255.0,
+                    int(s[6:8], 16) / 255.0 if len(s) == 8 else 1.0]
+    except ValueError:
+        pass
+    return [0.0, 0.0, 0.0, 1.0]
+
+
+def _format_hex_rgba(rgba: list[float]) -> str:
+    r, g, b, a = (max(0, min(255, round(v * 255))) for v in rgba)
+    return f"#{r:02x}{g:02x}{b:02x}{a:02x}" if a < 255 else f"#{r:02x}{g:02x}{b:02x}"
+
+
+def _convert_v1_node(t: dict) -> dict | None:
+    """Port of `oge` (1.0 -> 2.0 legacy node converter)."""
+    if not isinstance(t, dict):
+        return None
+    e = t.get("properties")
+    if not isinstance(e, dict):
+        e = {}
+    base: dict = {
+        "id": t.get("id") or str(uuid.uuid4()),
+        "x": _nullish(get(e, "x"), 0),
+        "y": _nullish(get(e, "y"), 0),
+    }
+    if _truthy(get(e, "flipX")):
+        base["flipX"] = True
+    if _truthy(get(e, "flipY")):
+        base["flipY"] = True
+    if _truthy(get(e, "disabled")):
+        base["disabled"] = True
+    rot = get(e, "rotation")
+    if _truthy(rot) and is_number(rot):
+        base["rotation"] = (rot * (180.0 / math.pi)) * -1.0
+    op = get(e, "opacity")
+    if not _is_nullish(op) and op != 1:
+        base["opacity"] = op
+    if _truthy(get(e, "strokeColor")) and _truthy(get(e, "strokeWidth")):
+        st: dict = {}
+        if _truthy(get(e, "strokeWidth")):
+            st["thickness"] = e["strokeWidth"]
+        if _truthy(get(e, "lineJoin")):
+            st["join"] = e["lineJoin"]
+        if _truthy(get(e, "strokeColor")):
+            st["fill"] = e["strokeColor"]
+        align = get(e, "strokeAlignment")
+        if align == 0:
+            st["align"] = "outside"
+        elif align == 0.5:
+            st["align"] = "center"
+        elif align == 1:
+            st["align"] = "inside"
+        st["cap"] = get(e, "lineCap")
+        base["stroke"] = st
+    blur = get(e, "blurFilter")
+    shadow = get(e, "dropShadowFilter")
+    has_blur = is_number(blur) and blur > 0
+    has_shadow = isinstance(shadow, dict) and _truthy(get(shadow, "enabled"))
+    if has_blur or has_shadow:
+        effs = []
+        if has_blur:
+            effs.append({"type": "blur", "radius": blur})
+        if has_shadow:
+            col = _nullish(get(shadow, "color"), "#000000ff")
+            rgba = _parse_hex_rgba(col if isinstance(col, str) else "#000000ff")
+            alpha = _nullish(get(shadow, "alpha"), 1)
+            rgba[3] *= alpha if is_number(alpha) else 1
+            if _truthy(get(shadow, "color")):
+                off = shadow.get("offset") if isinstance(shadow.get("offset"), dict) else {}
+                effs.append({
+                    "type": "shadow",
+                    "shadowType": "outer",
+                    "offset": {"x": _nullish(get(off, "x"), 0), "y": _nullish(get(off, "y"), 0)},
+                    "blur": _nullish(get(shadow, "blur"), 0),
+                    "spread": _nullish(get(shadow, "spread"), 0),
+                    "color": _format_hex_rgba(rgba),
+                })
+        base["effect"] = effs[0] if len(effs) == 1 else effs
+    fc = get(e, "fillColor")
+    fg = get(e, "fillGradient")
+    if (not _is_nullish(fc) and fc != "transparent") or not _is_nullish(fg):
+        if _truthy(fg):
+            fill_val = None
+        elif not _is_nullish(fc):
+            fill_val = _rgb_to_hex(fc) if isinstance(fc, str) else None
+            fill_val = fill_val if fill_val is not None else fc
+        else:
+            fill_val = "#000000"
+        if fill_val is not None:
+            base["fill"] = fill_val
+
+    kind = get(t, "type")
+    kids = t.get("children") if isinstance(t.get("children"), list) else []
+    if kind == "frame":
+        out = {"type": "frame", **base, "width": _nullish(get(e, "width"), 0), "height": _nullish(get(e, "height"), 0)}
+        if _truthy(get(e, "cornerRadius")):
+            out["cornerRadius"] = e["cornerRadius"]
+        if get(e, "frameMaskDisabled") is not UNDEF:
+            out["frameMaskDisabled"] = e["frameMaskDisabled"]
+        if kids:
+            out["children"] = [c for c in (_convert_v1_node(k) for k in kids) if c is not None]
+        return out
+    if kind == "group":
+        out = {"type": "group", **base}
+        if kids:
+            out["children"] = [c for c in (_convert_v1_node(k) for k in kids) if c is not None]
+        return out
+    if kind == "rectangle":
+        out = {"type": "rectangle", **base, "width": _nullish(get(e, "width"), 0), "height": _nullish(get(e, "height"), 0)}
+        if _truthy(get(e, "cornerRadius")):
+            out["cornerRadius"] = e["cornerRadius"]
+        return out
+    if kind in ("ellipse", "line"):
+        return {"type": kind, **base, "width": _nullish(get(e, "width"), 0), "height": _nullish(get(e, "height"), 0)}
+    if kind == "path":
+        out = {"type": "path", **base, "width": _nullish(get(e, "width"), 0), "height": _nullish(get(e, "height"), 0)}
+        if _truthy(get(e, "pathData")):
+            out["geometry"] = e["pathData"]
+        return out
+    if kind == "text":
+        out = {"type": "text", **base}
+        for src_k, dst_k in (("textContent", "content"), ("fontFamily", "fontFamily"), ("fontSize", "fontSize"),
+                             ("letterSpacing", "letterSpacing"), ("textGrowth", "textGrowth"),
+                             ("lineHeight", "lineHeight"), ("textAlign", "textAlign")):
+            if _truthy(get(e, src_k)):
+                out[dst_k] = e[src_k]
+        if _truthy(get(e, "fontWeight")):
+            out["fontWeight"] = str(e["fontWeight"])
+        if _truthy(get(e, "fontStyle")) and e["fontStyle"] != "normal":
+            out["fontStyle"] = e["fontStyle"]
+        tav = get(e, "textAlignVertical")
+        if tav == "top":
+            out["textAlignVertical"] = "top"
+        elif tav in ("center", "middle"):
+            out["textAlignVertical"] = "middle"
+        elif tav == "bottom":
+            out["textAlignVertical"] = "bottom"
+        tg = get(e, "textGrowth")
+        if tg == "fixed-width":
+            out["width"] = _nullish(get(e, "width"), 0)
+        elif tg == "fixed-width-height":
+            out["width"] = _nullish(get(e, "width"), 0)
+            out["height"] = _nullish(get(e, "height"), 0)
+        return out
+    if kind == "sticky_note":
+        out = {"type": "note", **base, "width": _nullish(get(e, "width"), 0), "height": _nullish(get(e, "height"), 0)}
+        for src_k, dst_k in (("textContent", "content"), ("fontFamily", "fontFamily"), ("fontSize", "fontSize"),
+                             ("letterSpacing", "letterSpacing"), ("fillColor", "color")):
+            if _truthy(get(e, src_k)):
+                out[dst_k] = e[src_k]
+        if _truthy(get(e, "fontWeight")):
+            out["fontWeight"] = str(e["fontWeight"])
+        if _truthy(get(e, "fontStyle")) and e["fontStyle"] != "normal":
+            out["fontStyle"] = e["fontStyle"]
+        return out
+    if kind == "icon_font":
+        out = {"type": "icon_font", **base, "width": _nullish(get(e, "width"), 0), "height": _nullish(get(e, "height"), 0)}
+        if _truthy(get(e, "iconFontName")):
+            out["iconFontName"] = e["iconFontName"]
+        if _truthy(get(e, "iconFontFamily")):
+            out["iconFontFamily"] = e["iconFontFamily"]
+        return out
+    return None
+
+
+@step("1.0", "2.0")  # O3n
+def _legacy_v1(doc):
+    converted = []
+    if _truthy(get(doc, "children")):
+        for n in _list(get(doc, "children")):
+            c = _convert_v1_node(n)
+            if c is not None:
+                converted.append(c)
+    if _truthy(get(doc, "connections")):
+        for conn in _list(get(doc, "connections")):
+            if isinstance(conn, dict):
+                converted.append({
+                    "type": "connection",
+                    "id": conn.get("id") or str(uuid.uuid4()),
+                    "x": 0,
+                    "y": 0,
+                    "source": {"path": get(conn, "sourceNodeId"), "anchor": get(conn, "sourceAnchor")},
+                    "target": {"path": get(conn, "targetNodeId"), "anchor": get(conn, "targetAnchor")},
+                })
+    doc.pop("connections", None)
+    doc["children"] = converted
 
 
 @step("2.0", "2.1")  # L3n

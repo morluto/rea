@@ -208,8 +208,6 @@ def _version_hint(version) -> str:
     number = tuple(int(p) for p in parts)
     if number < (1, 0):
         return " (1.0 미만 미지원: versions below 1.0 are not supported)"
-    if number == (1, 0):
-        return " (1.0 conversion is not ported)"
     return ""
 
 

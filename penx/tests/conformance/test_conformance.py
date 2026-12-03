@@ -82,8 +82,10 @@ class Conformance(unittest.TestCase):
     def test_migration_from_every_source_version(self):
         docs = corpus.mutations(self.raw_units, CASES, seed=12)
         rng = random.Random(12)
+        # oracle.mjs extracts Pen's 2.0..2.26 migration chain (Fit); 1.0->2.0 legacy conversion is tested in test_m1_document_model.py
+        v2_steps = sorted(v for v in STEPS if v != "1.0")
         for d in docs:
-            d["version"] = rng.choice(sorted(STEPS))
+            d["version"] = rng.choice(v2_steps)
         self.assert_migration_parity(docs)
 
     def test_bundled_documents_validate_identically(self):

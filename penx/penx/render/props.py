@@ -150,8 +150,17 @@ def fills(r: Reader, v, problems: list) -> list | None:
             if isinstance(f.get("transform"), list):
                 img["transform"] = f["transform"][:6]
             out.append(img)
-        elif t in ("shader", "mesh_gradient"):
-            out.append({"type": t, "enabled": enabled, "blendMode": f.get("blendMode")})
+        elif t == "mesh_gradient":
+            op = r.num(f.get("opacity"))
+            cols = r.num(f.get("columns"))
+            rows = r.num(f.get("rows"))
+            colors = [r.color(c) or "#000000" for c in (f.get("colors") or [])] if isinstance(f.get("colors"), list) else []
+            out.append({"type": "mesh_gradient", "enabled": enabled, "blendMode": f.get("blendMode"),
+                        "opacityPercent": 100.0 if op is None else op * 100,
+                        "columns": int(cols) if cols else 2, "rows": int(rows) if rows else 2,
+                        "colors": colors, "points": f.get("points") if isinstance(f.get("points"), list) else None})
+        elif t == "shader":
+            out.append({"type": t, "enabled": enabled, "blendMode": f.get("blendMode"), "url": f.get("url")})
         else:
             problems.append(f"fill.unsupported-type: {t!r}")
     return out
@@ -240,6 +249,8 @@ def _layout(r: Reader, p: dict, raw: dict) -> None:
     p["align"] = raw.get("alignItems") if raw.get("alignItems") in ("start", "end", "center") else "start"
     p["justify"] = {"start": "start", "end": "end", "center": "center", "space_between": "space-between",
                     "space_around": "space-around"}.get(raw.get("justifyContent"), "start")
+    inc = r.flag(raw.get("layoutIncludeStroke"))
+    p["layoutIncludeStroke"] = bool(inc) if inc is not None else False
 
 
 KIND = {"page": "page", "frame": "frame", "variants": "frame", "group": "group", "rectangle": "rectangle",
@@ -279,6 +290,10 @@ def convert(raw: dict, lookup) -> tuple[dict, list[str], list[str]]:
     p["layoutPosition"] = "absolute" if raw.get("layoutPosition") == "absolute" else "auto"
     if kind in ("ellipse", "line", "polygon", "path", "frame", "rectangle"):
         _size(p, raw)
+        for ck in ("minWidth", "maxWidth", "minHeight", "maxHeight"):
+            cv = r.num(raw.get(ck))
+            if cv is not None:
+                p[ck] = cv
         p["effects"] = effects(r, raw.get("effect"), problems)
         f = fills(r, raw.get("fill"), problems)
         if f is not None:
@@ -309,10 +324,31 @@ def convert(raw: dict, lookup) -> tuple[dict, list[str], list[str]]:
         p["vSizing"] = sizing(raw.get("height") if isinstance(raw.get("height"), str) else None)[0]
     elif kind == "text":
         content = raw.get("content")
-        if isinstance(content, list):  # styled runs: their text, in order; each run's own style is not drawn
-            p["content"] = "".join(r["content"] for r in content if isinstance(r, dict) and isinstance(
-                r.get("content"), str))
+        if isinstance(content, list):  # styled runs: preserve full per-run styles as well as flat text
+            p["content"] = "".join(run["content"] for run in content if isinstance(run, dict) and isinstance(
+                run.get("content"), str))
             p["styledRuns"] = len(content)
+            parsed_runs = []
+            for run in content:
+                if not isinstance(run, dict) or not isinstance(run.get("content"), str):
+                    continue
+                rd: dict = {"content": run["content"]}
+                for rk, rfn in (("fontSize", r.num), ("fontFamily", r.text), ("fontWeight", r.text),
+                                ("fontStyle", r.text), ("letterSpacing", r.num), ("lineHeight", r.num)):
+                    rv = rfn(run.get(rk))
+                    if rv is not None:
+                        rd[rk] = rv
+                for bf in ("underline", "strikethrough"):
+                    bv = r.flag(run.get(bf))
+                    if bv is not None:
+                        rd[bf] = bv
+                if isinstance(run.get("href"), str) and run["href"]:
+                    rd["href"] = run["href"]
+                rf = fills(r, run.get("fill"), problems)
+                if rf is not None:
+                    rd["fills"] = rf
+                parsed_runs.append(rd)
+            p["runs"] = parsed_runs
         else:
             p["content"] = content if isinstance(content, str) else ""
         for key, fn in (("fontSize", r.num), ("fontFamily", r.text), ("fontWeight", r.text),
@@ -320,6 +356,12 @@ def convert(raw: dict, lookup) -> tuple[dict, list[str], list[str]]:
             v = fn(raw.get(key))
             if v is not None:
                 p[key] = v
+        for bf in ("underline", "strikethrough"):
+            bv = r.flag(raw.get(bf))
+            if bv is not None:
+                p[bf] = bv
+        if isinstance(raw.get("href"), str) and raw["href"]:
+            p["href"] = raw["href"]
         p["lineHeight"] = r.num(raw.get("lineHeight")) or 0.0
         for key in ("textGrowth", "textAlign", "textAlignVertical"):
             if raw.get(key) is not None:

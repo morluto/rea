@@ -18,9 +18,11 @@ import math
 from urllib.parse import unquote
 
 from . import schema
+from .imports import ImportRegistry
 from .jsval import UNDEF, get, is_number, keys, number_to_string
 from .model import Visit, node_children, walk
 from .penio import Issue, Loaded
+from .render.tree import resolve_variant_child
 
 # Pen's validator checks only that x/y are numbers (no minimum or maximum in `$mn`), so this is a
 # warning, not an error. unverified: Pen does not document a coordinate range. Its renderer works in 32-bit floats, which stop
@@ -40,9 +42,10 @@ def run(loaded: Loaded, max_coord: float = MAX_COORD) -> tuple[list[Issue], sche
     issues += _structure(doc, visits)
     index, id_issues = _identity(visits)
     issues += id_issues
-    issues += _references(doc, visits, index, loaded)
+    registry = ImportRegistry(doc, loaded.path.parent if loaded.path is not None else None, doc_path=loaded.path)
+    issues += _references(doc, visits, index, loaded, registry)
     issues += _cycles(visits, index)
-    issues += _bindings(doc, ctx.bindings | _unchecked_bindings(visits, index))
+    issues += _bindings(doc, ctx.bindings | _unchecked_bindings(visits, index), registry)
     issues += _coordinates(visits, max_coord)
     return issues, ctx
 
@@ -110,7 +113,8 @@ def _external(name: str, imports: dict) -> str | None:
     return None
 
 
-def _references(doc, visits: list[Visit], index: dict, loaded: Loaded) -> list[Issue]:
+def _references(doc, visits: list[Visit], index: dict, loaded: Loaded,
+                registry: ImportRegistry | None = None) -> list[Issue]:
     out = []
     imports = _imports(doc)
     for v in visits:
@@ -122,28 +126,41 @@ def _references(doc, visits: list[Visit], index: dict, loaded: Loaded) -> list[I
         rid = _node_id(v.node)
         if target in index:
             t = index[target].node
+            if get(t, "type") == "variants":
+                picked = resolve_variant_child(t, get(v.node, "variant"))
+                if picked is not None:
+                    t = picked[0]
             d = get(v.node, "descendants")
             if isinstance(d, dict):
                 for k in keys(d):
                     if _find_descendant(t, k, index) is None:
                         out.append(Issue("ref.missing-descendant", "warning", f"{v.path}/descendants/{k}",
                                          f"override path {k!r} is not inside {target!r}; Pen reports an invalid "
-                                         "override path and skips it (unverified: path matching across nested "
-                                         "instances)", "pen", rid))
-        elif _external(target, imports) is None:
-            hint = ""
-            if ":" in target:
-                hint = f" (no import named {target.split(':', 1)[0]!r})"
-            out.append(Issue("ref.missing-target", "error", f"{v.path}/ref", f"ref points at {target!r}, which is not "
-                             f"in the document{hint}", "pen", rid))
-    for alias, uri in imports.items():
-        if not isinstance(uri, str) or uri.startswith("pencil:") or "://" in uri or loaded.path is None:
-            continue
-        f = (loaded.path.parent / unquote(uri)).resolve()
-        if not f.exists():
-            out.append(Issue("import.missing-file", "warning", f"/imports/{alias}", f"import {alias!r} points at "
-                             f"{uri!r}, which does not exist next to the document; Pen reports it as a problem",
-                             "pen"))
+                                         "override path and skips it", "pen", rid))
+        else:
+            alias = _external(target, imports)
+            if alias is None:
+                hint = ""
+                if ":" in target:
+                    hint = f" (no import named {target.split(':', 1)[0]!r})"
+                out.append(Issue("ref.missing-target", "error", f"{v.path}/ref", f"ref points at {target!r}, which is not "
+                                 f"in the document{hint}", "pen", rid))
+            elif registry is not None and alias in registry.imports and registry.resolve_node(target) is None:
+                out.append(Issue("ref.missing-target", "error", f"{v.path}/ref",
+                                 f"ref points at {target!r}, which is not in imported library {alias!r}", "pen", rid))
+    if registry is not None:
+        for err in registry.errors:
+            sev = "error" if err.code in ("import.cycle", "import.network-refused") else "warning"
+            out.append(Issue(err.code, sev, f"/imports/{err.alias}", err.message, "pen"))
+    else:
+        for alias, uri in imports.items():
+            if not isinstance(uri, str) or uri.startswith("pencil:") or "://" in uri or loaded.path is None:
+                continue
+            f = (loaded.path.parent / unquote(uri)).resolve()
+            if not f.exists():
+                out.append(Issue("import.missing-file", "warning", f"/imports/{alias}", f"import {alias!r} points at "
+                                 f"{uri!r}, which does not exist next to the document; Pen reports it as a problem",
+                                 "pen"))
     return out
 
 
@@ -288,12 +305,17 @@ def _unchecked_bindings(visits: list[Visit], index: dict) -> dict:
         target = get(v.node, "ref")
         if not (isinstance(target, str) and target in index):
             continue
+        target_node = index[target].node
+        if get(target_node, "type") == "variants":
+            picked = resolve_variant_child(target_node, get(v.node, "variant"))
+            if picked is not None:
+                target_node = picked[0]
         d = v.node["descendants"]
         for k in keys(d):
             entry = d[k]
             if not isinstance(entry, dict) or "type" in entry:
                 continue
-            node = _find_descendant(index[target].node, k, index)
+            node = _find_descendant(target_node, k, index)
             if node is None or not isinstance(get(node, "type"), str):
                 continue
             probe = {p: entry[p] for p in entry if p != "children"}
@@ -302,7 +324,7 @@ def _unchecked_bindings(visits: list[Visit], index: dict) -> dict:
     return found
 
 
-def _bindings(doc, bindings: dict) -> list[Issue]:
+def _bindings(doc, bindings: dict, registry: ImportRegistry | None = None) -> list[Issue]:
     out = []
     variables = get(doc, "variables")
     names = set(keys(variables)) if isinstance(variables, dict) else set()
@@ -311,7 +333,14 @@ def _bindings(doc, bindings: dict) -> list[Issue]:
         last = path.rsplit("/", 1)[-1]
         if last == "content" or "/inputs/" in path:
             continue
-        if name in names or _external(name, imports) is not None:
+        if name in names:
+            continue
+        alias = _external(name, imports)
+        if alias is not None:
+            if registry is None or alias not in registry.imports or registry.resolve_variable(name) is not None:
+                continue
+            out.append(Issue("variable.unbound", "error", path,
+                             f"${name} is not a variable of imported library {alias!r}", "pen"))
             continue
         out.append(Issue("variable.unbound", "error", path, f"${name} is not a variable of this document"
                          + (f" (no import named {name.split(':', 1)[0]!r})" if ":" in name else ""), "pen"))

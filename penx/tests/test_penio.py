@@ -94,9 +94,12 @@ class VersionTests(unittest.TestCase):
         ld = parse_bytes(b'{"version": "9.9", "children": []}')
         self.assertEqual(codes(ld), ["version.unsupported"])
 
-    def test_1_0_is_not_ported(self):
+    def test_1_0_migrates_to_current(self):
         ld = parse_bytes(b'{"version": "1.0", "children": []}')
-        self.assertIn("not ported", ld.issues[0].message)
+        self.assertEqual(ld.doc["version"], "2.26")
+        self.assertEqual(codes(ld), ["version.migrated"])
+        self.assertEqual(ld.migrated_through[0], "2.0")
+        self.assertEqual(ld.migrated_through[-1], "2.26")
 
     def test_below_1_0_says_so(self):
         ld = parse_bytes(b'{"version": "0.9", "children": []}')
