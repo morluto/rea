@@ -470,6 +470,18 @@ inventory and limitations. Encrypted members are listed and not extracted.
 Roles are folder conventions, not restore-time asset selection. See
 [NuGet packages](https://github.com/morluto/rea/blob/main/docs/guides/managed/nuget-nupkg.md).
 
+## Squirrel.Windows installers
+
+Use `inspect_squirrel_package` for an explicit local Squirrel.Windows
+`Setup.exe`, `-full`/`-delta` `.nupkg`, or `RELEASES` file when the question is
+which app an installer carries, where its payload sits, or whether RELEASES
+hashes match the packages. Nothing is run or applied. The CLI equivalent is
+`inspect-squirrel-package PATH`. A Setup.exe with no located payload succeeds
+with unknown coverage; do not read that as "no app". For an Electron app,
+extract the full package and then `resources/app.asar` with `extract_artifact`
+before `analyze_javascript_application`. See
+[Squirrel.Windows installers](https://github.com/morluto/rea/blob/main/docs/guides/artifacts/squirrel-windows.md).
+
 ## VS Code extension packages
 
 Use `inspect_vsix_package` for an explicit local `.vsix` when the question

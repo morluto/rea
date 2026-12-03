@@ -307,6 +307,7 @@ import { debPackageSummaryViewResultSchema } from "./summarySchemas/debPackageSu
 import { peImportsSummaryViewResultSchema } from "./summarySchemas/peImportsSummarySchema.js";
 import { peResourcesSummaryViewResultSchema } from "./summarySchemas/peResourcesSummarySchema.js";
 import { nugetNupkgSummaryViewResultSchema } from "./summarySchemas/nugetNupkgSummarySchema.js";
+import { squirrelPackageSummaryViewResultSchema } from "./summarySchemas/squirrelPackageSummarySchema.js";
 import { objdumpSummaryViewResultSchema } from "./summarySchemas/objdumpSummarySchema.js";
 import { ociImageLayoutSummaryViewResultSchema } from "./summarySchemas/ociImageLayoutSummarySchema.js";
 import { pcapCaptureSummaryViewResultSchema } from "./summarySchemas/pcapCaptureSummarySchema.js";
@@ -425,6 +426,7 @@ export {
   nativeProcedureReferencesSummaryViewResultSchema,
   nativeValueTraceSummaryViewResultSchema,
   nugetNupkgSummaryViewResultSchema,
+  squirrelPackageSummaryViewResultSchema,
   objdumpSummaryViewResultSchema,
   peImportsSummaryViewResultSchema,
   peResourcesSummaryViewResultSchema,
@@ -472,6 +474,7 @@ const viewResultBase = {
     "inspect_python_pyc",
     "inspect_deb_package",
     "inspect_nuget_nupkg",
+    "inspect_squirrel_package",
     "inspect_vsix_package",
     "inspect_baml",
     "inspect_uniffi_library",
@@ -907,6 +910,7 @@ export const analysisViewResultSchema = z.discriminatedUnion("kind", [
     androidReferencesSummaryViewResultSchema,
     artifactExtractionSummaryViewResultSchema,
     nugetNupkgSummaryViewResultSchema,
+    squirrelPackageSummaryViewResultSchema,
     vsixPackageSummaryViewResultSchema,
     bamlDocumentSummaryViewResultSchema,
     uniffiLibrarySummaryViewResultSchema,

@@ -4,17 +4,17 @@ import {
   malformedInput,
   unrecognizedInput,
 } from "../domain/parseFailure.js";
-import { Reader, ZipReader, type Entry, type FileEntry } from "@zip.js/zip.js";
+import { ZipReader, type Entry, type FileEntry } from "@zip.js/zip.js";
 import type { Element, Node } from "@xmldom/xmldom";
 
 import {
   assertArtifactReadActive,
   ArtifactReaderFailure,
-  malformedArtifact,
   zipDirectoryRecords,
   zipEntryNameLimitations,
   throwZipPackageFailure,
   ZIP_READER_OPTIONS,
+  ByteSourceZipReader,
   zipEntryPath,
   zipListingCoverage,
   zipLocalRecord,
@@ -438,38 +438,6 @@ const findNuspec = (
   return undefined;
 };
 
-class RandomAccessZipReader extends Reader<undefined> {
-  readonly #source: PrefixedByteSource;
-  readonly #path: string;
-
-  constructor(source: PrefixedByteSource, path: string) {
-    super(undefined);
-    this.#source = source;
-    this.#path = path;
-    this.size = source.size;
-  }
-
-  override async readUint8Array(
-    index: number,
-    length: number,
-  ): Promise<Uint8Array> {
-    const readBytes = Math.min(length, this.size - index);
-    if (readBytes < 0)
-      throw malformedArtifact(
-        "zip",
-        `ZIP archive is malformed: read at ${String(index)} extends beyond the ${String(this.size)}-byte archive`,
-      );
-    const bytes = await this.#source.readRange(index, readBytes);
-    if (bytes.length !== readBytes)
-      throw new ArtifactReaderFailure(
-        "integrity",
-        `ZIP source ended before its admitted extent: ${this.#path}`,
-        { integrityCheck: "read-coverage" },
-      );
-    return bytes;
-  }
-}
-
 /** Decode one bounded NuGet .nupkg without restore, execution, or network. */
 export const parseNugetNupkg = async (
   source: PrefixedByteSource,
@@ -489,7 +457,7 @@ export const parseNugetNupkg = async (
       "Selected file is not a ZIP archive (NuGet .nupkg).",
     );
   const reader = new ZipReader(
-    new RandomAccessZipReader(source, artifact.path),
+    new ByteSourceZipReader(source, artifact.path),
     ZIP_READER_OPTIONS,
   );
   const readLocalRange = (at: number, length: number): Promise<Uint8Array> =>

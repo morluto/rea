@@ -34,6 +34,7 @@ export const evidenceSubjectFormatSchema = z.enum([
   "node-sea",
   "dotnet-bundle",
   "dotnet-assembly",
+  "squirrel-setup",
   "bun-standalone",
   "deno-standalone",
   ...nonArtifactTargetFormats.slice(trailingArchiveIndex),

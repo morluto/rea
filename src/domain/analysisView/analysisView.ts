@@ -30,6 +30,7 @@ import { projectErlangBeamView } from "./erlangBeamView.js";
 import { projectPythonPycView } from "./pythonPycView.js";
 import { projectDebPackageView } from "./debPackageView.js";
 import { projectNugetNupkgView } from "./nugetNupkgView.js";
+import { projectSquirrelPackageView } from "./squirrelPackageView.js";
 import { projectVsixPackageView } from "./vsixPackageView.js";
 import { projectBamlDocumentView } from "./bamlDocumentView.js";
 import { projectUniffiLibraryView } from "./uniffiLibraryView.js";
@@ -227,6 +228,7 @@ const retainedViewProjectors = new Map<string, RetainedViewProjector>([
   retain("inspect_python_pyc", projectPythonPycView),
   retain("inspect_deb_package", projectDebPackageView),
   retain("inspect_nuget_nupkg", projectNugetNupkgView),
+  retain("inspect_squirrel_package", projectSquirrelPackageView),
   retain("inspect_vsix_package", projectVsixPackageView),
   retain("inspect_baml", projectBamlDocumentView),
   retain("inspect_uniffi_library", projectUniffiLibraryView),

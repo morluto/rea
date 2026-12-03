@@ -1,0 +1,267 @@
+import { createHash } from "node:crypto";
+import { lstat } from "node:fs/promises";
+import { dirname, join } from "node:path";
+
+import { SQUIRREL_PACKAGE_PROVIDER_IDENTITY } from "./SquirrelPackageProviderIdentity.js";
+import {
+  parseSquirrelPackage,
+  type SquirrelSiblingObservation,
+} from "./SquirrelPackageParser.js";
+import {
+  ArtifactReaderFailure,
+  ArtifactResourceScope,
+  artifactFilePrimaryFacts,
+  closeArtifactResources,
+  projectStableArtifactFailure,
+  selectedFileRequirement,
+  streamStableArtifact,
+  translateArtifactFailure,
+  withStableArtifactHandle,
+} from "../resources/index.js";
+import {
+  isParseLimit,
+  parseLimitConstraint,
+} from "../domain/parseFailureAnalysisError.js";
+import { decodeLimit } from "../domain/parseFailure.js";
+import { fixedCeilingConstraint } from "../domain/analysisErrorCore.js";
+import { ArtifactOperationError } from "../domain/artifactOperationError.js";
+import { NUGET_NUPKG_FORMAT } from "../domain/nuget/nupkg.js";
+import {
+  SQUIRREL_PACKAGE_BUDGETS,
+  SQUIRREL_PACKAGE_FORMAT,
+  squirrelPackageBudgetLimit,
+  type InspectSquirrelPackageInput,
+  type SquirrelPackageBudget,
+} from "../domain/squirrel/squirrelPackage.js";
+import { err, ok } from "../domain/result.js";
+import { errorMessage } from "../kernel/errorMessage.js";
+import { classifyProviderFailure } from "../providers/classifyProviderFailure.js";
+import { offlineArtifactFailureDialect } from "../providers/offlineArtifactFailure.js";
+import { xmlElementDepthConstraint } from "../domain/xmlDocument.js";
+
+const OPERATION = "inspect_squirrel_package";
+/** Retained leading bytes: enough for the PE headers the payload locator reads first. */
+const PREFIX_BYTES = 4096;
+
+const budgetParameter = (name: string): SquirrelPackageBudget | undefined =>
+  (Object.keys(SQUIRREL_PACKAGE_BUDGETS) as SquirrelPackageBudget[]).find(
+    (parameter) => parameter === name,
+  );
+
+const squirrelFailure = (
+  cause: unknown,
+  input: InspectSquirrelPackageInput,
+  identity?: { readonly sha256: string; readonly bytes: number },
+) => {
+  const facts = artifactFilePrimaryFacts(cause);
+  const primary = classifyProviderFailure(
+    facts.cause,
+    offlineArtifactFailureDialect(facts, {
+      providerId: SQUIRREL_PACKAGE_PROVIDER_IDENTITY.id,
+      operation: OPERATION,
+      path: input.path,
+      description: "Squirrel.Windows artifact",
+      recognise: (failure, origin) => {
+        const depth = xmlElementDepthConstraint(OPERATION, input.path, failure);
+        if (depth !== undefined) return depth;
+        if (
+          isParseLimit(failure, SQUIRREL_PACKAGE_FORMAT) ||
+          isParseLimit(failure, NUGET_NUPKG_FORMAT) ||
+          isParseLimit(failure, "pe")
+        ) {
+          const { limit } = failure.failure;
+          const parameter = budgetParameter(limit.name);
+          return parseLimitConstraint(
+            OPERATION,
+            limit.name === "max_entries" ? "capacity" : "memory",
+            failure,
+            {
+              path: input.path,
+              retryable: false,
+              ...(parameter === undefined
+                ? {}
+                : {
+                    limit: {
+                      ...squirrelPackageBudgetLimit(parameter, limit.maximum),
+                      ...(typeof limit.required === "number"
+                        ? { required_value: limit.required }
+                        : {}),
+                    },
+                  }),
+            },
+          );
+        }
+        if (
+          origin === "owned-or-classified" &&
+          failure instanceof ArtifactReaderFailure
+        ) {
+          if (
+            failure.reason === "limit" &&
+            failure.fixedAllowance !== undefined
+          )
+            return fixedCeilingConstraint(
+              OPERATION,
+              failure.boundary ?? "memory",
+              failure.message,
+              failure.fixedAllowance,
+              { cause: failure },
+            );
+          if (failure.reason === "limit" && failure.boundary === "file-size")
+            return undefined;
+          if (
+            failure.reason !== "path" &&
+            failure.reason !== "integrity" &&
+            failure.reason !== "cancelled"
+          )
+            return translateArtifactFailure(OPERATION, input.path, failure);
+        }
+        return undefined;
+      },
+      fileSize: (failure) =>
+        parseLimitConstraint(
+          OPERATION,
+          "file-size",
+          decodeLimit(
+            SQUIRREL_PACKAGE_FORMAT,
+            failure.message,
+            { name: "max_file_bytes", maximum: input.max_file_bytes },
+            { cause: failure },
+          ),
+          {
+            retryable: false,
+            limit: {
+              ...squirrelPackageBudgetLimit(
+                "max_file_bytes",
+                input.max_file_bytes,
+              ),
+              ...selectedFileRequirement(failure),
+            },
+          },
+        ),
+      unclassified: (failure) =>
+        new ArtifactOperationError(
+          OPERATION,
+          "io",
+          undefined,
+          errorMessage(failure),
+          { cause: failure },
+        ),
+    }),
+  );
+  return projectStableArtifactFailure(
+    cause,
+    primary,
+    input.path,
+    SQUIRREL_PACKAGE_PROVIDER_IDENTITY.id,
+    OPERATION,
+    identity,
+  );
+};
+
+/** Portable parser over one bounded, identity-checked regular file. */
+export class SquirrelPackageProvider {
+  readonly identity = SQUIRREL_PACKAGE_PROVIDER_IDENTITY;
+  readonly #resources = new ArtifactResourceScope();
+
+  close(): Promise<void> {
+    return closeArtifactResources(
+      () => this.#resources.close(),
+      SQUIRREL_PACKAGE_PROVIDER_IDENTITY,
+      OPERATION,
+    );
+  }
+
+  async inspect(
+    input: InspectSquirrelPackageInput,
+    options?: { readonly signal?: AbortSignal },
+  ) {
+    let identity:
+      | { readonly sha256: string; readonly bytes: number }
+      | undefined;
+    try {
+      return await this.#resources.run(async () =>
+        withStableArtifactHandle(
+          input.path,
+          input.max_file_bytes,
+          {
+            retainBytes: (size) => Math.min(size, PREFIX_BYTES),
+            signal: options?.signal,
+            resourceScope: this.#resources,
+            onIdentity: (verified) => {
+              identity = verified;
+            },
+          },
+          async ({ prefix, size, sha256, readRange }) =>
+            ok(
+              await parseSquirrelPackage(
+                { prefix, size, readRange },
+                {
+                  artifact: { path: input.path, sha256, bytes: size },
+                  input,
+                  ...(options?.signal === undefined
+                    ? {}
+                    : { signal: options.signal }),
+                  observeSibling: (filename) =>
+                    this.#observeSibling(
+                      join(dirname(input.path), filename),
+                      input.max_file_bytes,
+                      options?.signal,
+                    ),
+                },
+              ),
+            ),
+        ),
+      );
+    } catch (cause) {
+      return err(squirrelFailure(cause, input, identity));
+    }
+  }
+
+  /** SHA-1 and length of one package file a RELEASES entry names, in one stable pass. */
+  async #observeSibling(
+    path: string,
+    maximumBytes: number,
+    signal: AbortSignal | undefined,
+  ): Promise<SquirrelSiblingObservation> {
+    let stat;
+    try {
+      stat = await lstat(path);
+    } catch (cause: unknown) {
+      if ((cause as NodeJS.ErrnoException).code === "ENOENT")
+        return { status: "missing", path };
+      return { status: "not-checked", path, reason: errorMessage(cause) };
+    }
+    if (!stat.isFile())
+      return {
+        status: "not-checked",
+        path,
+        reason: "The named package is not a regular file.",
+      };
+    if (stat.size > maximumBytes)
+      return {
+        status: "not-checked",
+        path,
+        reason: `The package is ${String(stat.size)} bytes, above max_file_bytes (${String(maximumBytes)}).`,
+      };
+    const hash = createHash("sha1");
+    try {
+      const streamed = await streamStableArtifact(path, maximumBytes, {
+        retainBytes: () => 0,
+        onChunk: (chunk) => {
+          hash.update(chunk);
+        },
+        signal,
+        resourceScope: this.#resources,
+      });
+      return {
+        status: "found",
+        path,
+        sha1: hash.digest("hex"),
+        bytes: streamed.size,
+      };
+    } catch (cause: unknown) {
+      if (signal?.aborted === true) throw cause;
+      return { status: "not-checked", path, reason: errorMessage(cause) };
+    }
+  }
+}

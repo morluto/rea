@@ -81,6 +81,7 @@ export const UNIT_LAYERS = Object.freeze(
       "model",
       "native",
       "nuget",
+      "squirrel",
       "vsix",
       "objdump",
       "oci",
@@ -421,6 +422,10 @@ export const ENTRY_FILES = Object.freeze(
         "windows/WindowsShortcutProvider.ts",
       ],
       nuget: ["NugetNupkgProvider.ts", "NugetNupkgProviderIdentity.ts"],
+      squirrel: [
+        "SquirrelPackageProvider.ts",
+        "SquirrelPackageProviderIdentity.ts",
+      ],
       vsix: ["VsixPackageProvider.ts", "VsixPackageProviderIdentity.ts"],
       objdump: ["ObjdumpCommand.ts", "ObjdumpProviderIdentity.ts"],
       oci: ["OciImageLayoutProvider.ts", "OciImageLayoutProviderIdentity.ts"],
@@ -494,6 +499,13 @@ export const PROVIDER_DEPENDENCIES = Object.freeze([
     files: Object.freeze(["UefiArtifactReader.ts", "UefiFormatProbe.ts"]),
     reason:
       "artifact inventory uses the UEFI provider's format admission and FV/FFS reader",
+  }),
+  Object.freeze({
+    from: "squirrel",
+    to: "nuget",
+    files: Object.freeze(["NugetNupkgParser.ts"]),
+    reason:
+      "Squirrel release packages are .nupkg files; package identity uses the NuGet reader",
   }),
   Object.freeze({
     from: "inspector",
