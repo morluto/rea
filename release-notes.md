@@ -702,6 +702,7 @@
 * **analysis-view:** share module reference page fixtures ([#16227](https://github.com/morluto/rea/issues/16227)) ([48eaf6c](https://github.com/morluto/rea/commit/48eaf6ceb71c44bd56534ba8583505634301c081))
 * **android:** share package report fixtures ([#15785](https://github.com/morluto/rea/issues/15785)) ([4bee4d1](https://github.com/morluto/rea/commit/4bee4d199ccfda9159cf102cf32b1626607dfe50))
 * **api-contract:** report only the invalid field when format is omitted ([37000bb](https://github.com/morluto/rea/commit/37000bb7376f44f42d09bf95819c23ede79a8e30))
+* **api-contract:** share retained view fixture calls ([#16335](https://github.com/morluto/rea/issues/16335)) ([aef3fb7](https://github.com/morluto/rea/commit/aef3fb790dd5c9a718204c736caed5a919261e48))
 * **apktool:** share decoded string assertions ([#16003](https://github.com/morluto/rea/issues/16003)) ([1018ea6](https://github.com/morluto/rea/commit/1018ea65f4efa2c3d52ba350ea96229a1169aba7))
 * **apple:** share archive CLI projection fixtures ([#16304](https://github.com/morluto/rea/issues/16304)) ([77235a7](https://github.com/morluto/rea/commit/77235a7fd365e66828bc5c70f0b620d7f279e98e))
 * **apple:** share asset catalog page fixtures ([#16019](https://github.com/morluto/rea/issues/16019)) ([185b1b1](https://github.com/morluto/rea/commit/185b1b12cd38a3af59a70bfffedcf7de945ad95a))
