@@ -1512,6 +1512,81 @@ describe("Objective-C ivar layout assigned by a Swift metadata initializer", () 
   });
 });
 
+/** A 4,803-byte C++ struct encoding, longer than one 4 KiB page. */
+const longTypeEncoding = `{Wide=${'"m"i'.repeat(1199)}}`;
+
+/**
+ * Fixture whose `state` ivar type is `longTypeEncoding` at the start of the
+ * mapping's second page. Without the terminator, the string runs to the end
+ * of the only mapping.
+ */
+const longStringFixture = (terminated: boolean) => {
+  const page = fixture();
+  const bytes = Buffer.alloc(page.length + longTypeEncoding.length + 1);
+  page.copy(bytes);
+  // __DATA vmsize and filesize cover the appended string.
+  bytes.writeBigUInt64LE(BigInt(bytes.length), 64);
+  bytes.writeBigUInt64LE(BigInt(bytes.length), 80);
+  // Root class and metaclass, so superclass bindings add no coverage reasons.
+  bytes.writeUInt32LE(2, 0x300);
+  bytes.writeUInt32LE(3, 0x380);
+  bytes.writeBigUInt64LE(base + BigInt(page.length), 0x518);
+  bytes.write(
+    terminated ? `${longTypeEncoding}\0` : `${longTypeEncoding}i`,
+    page.length,
+  );
+  return decodeAppleDispatchMetadata(bytes, 100, provenance);
+};
+
+describe("Objective-C metadata strings longer than a page", () => {
+  it("decodes a type encoding of any length that ends inside its mapping", () => {
+    const result = longStringFixture(true);
+    expect(longTypeEncoding).toHaveLength(4803);
+    expect(result.objc_classes.map(({ name }) => name)).toEqual([
+      "Fixture",
+      "Fixture",
+    ]);
+    expect(
+      result.objc_ivars.map(
+        ({ name, type_encoding, offset, size, decode }) => ({
+          name,
+          type_encoding,
+          offset,
+          size,
+          decode,
+        }),
+      ),
+    ).toEqual([
+      {
+        name: "state",
+        type_encoding: longTypeEncoding,
+        offset: 8,
+        size: 0,
+        decode: { status: "decoded", reason: null },
+      },
+    ]);
+    expect(
+      result.coverage.find(
+        ({ facet }) => facet === "objc_class_method_ivar_metadata",
+      ),
+    ).toMatchObject({ status: "complete", reason: null });
+  });
+
+  it("reports a string without a terminator before its mapping ends", () => {
+    const result = longStringFixture(false);
+    expect(result.objc_classes).toEqual([]);
+    expect(
+      result.coverage.find(
+        ({ facet }) => facet === "objc_class_method_ivar_metadata",
+      ),
+    ).toMatchObject({
+      status: "partial",
+      reason:
+        "0x100000180: Unterminated or unmapped metadata string 0x100001000",
+    });
+  });
+});
+
 describe("Apple dispatch coverage ownership", () => {
   it("keeps unsupported pointers and record truncation explicit", () => {
     const bytes = fixture();
