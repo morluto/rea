@@ -102,9 +102,9 @@ const linesOf = (version: Version): readonly string[] =>
     : [];
 
 /** Lines found at both ends whose number of occurrences changed. */
-const lineCounts = (baseline: Version, final: Version) => {
-  const before = countValues(linesOf(baseline));
-  return [...countValues(linesOf(final))]
+const lineCounts = (baseline: readonly string[], final: readonly string[]) => {
+  const before = countValues(baseline);
+  return [...countValues(final)]
     .filter(([line, n]) => (before.get(line) ?? n) !== n)
     .map(([line, n]) => ({ line, baseline: before.get(line) ?? 0, final: n }));
 };
@@ -113,9 +113,12 @@ const textSuggestions = (
   file: string,
   baseline: Version,
   final: Version,
-): { suggestions: Suggestion[]; notes: FileNote[] } => {
-  const before = new Set(baseline.present ? linesOf(baseline) : []);
-  const after = new Set(linesOf(final));
+): FileDraft => {
+  const baselineLines = linesOf(baseline);
+  const beforeLines = baseline.present ? baselineLines : [];
+  const afterLines = linesOf(final);
+  const before = new Set(beforeLines);
+  const after = new Set(afterLines);
   const added = [...after].filter((line) => !before.has(line));
   const gone = [...before].filter((line) => !after.has(line));
   const suggestions: Suggestion[] = [];
@@ -127,43 +130,44 @@ const textSuggestions = (
     added.length > 0 && added.length <= MAX_SUGGESTIONS
       ? addedLineChecks(
           file,
-          {
-            before: baseline.present ? linesOf(baseline) : [],
-            after: linesOf(final),
-          },
+          { before: beforeLines, after: afterLines },
           { added, counted: !truncated },
         )
       : { checks: [], notes: [] };
   suggestions.push(...gained.checks);
-  const formatNotes = readAsTextNotes(file, linesOf(final));
+  const formatNotes = readAsTextNotes(file, afterLines);
   const unreadableAttributes = gained.notes.find(
     ({ code }) => code === "read_as_text",
   );
-  const result = {
-    suggestions,
-    notes: [
-      ...gained.notes.filter(({ code }) => code !== "read_as_text"),
-      ...(unreadableAttributes !== undefined && formatNotes.length === 0
-        ? [unreadableAttributes]
-        : formatNotes.map((note) =>
-            unreadableAttributes === undefined
-              ? note
-              : {
-                  ...note,
-                  message: `${note.message} ${unreadableAttributes.message}`,
-                },
-          )),
-    ],
+  const notes = [
+    ...gained.notes.filter(({ code }) => code !== "read_as_text"),
+    ...(unreadableAttributes !== undefined && formatNotes.length === 0
+      ? [unreadableAttributes]
+      : formatNotes.map((note) =>
+          unreadableAttributes === undefined
+            ? note
+            : {
+                ...note,
+                message: `${note.message} ${unreadableAttributes.message}`,
+              },
+        )),
+  ];
+  if (!truncated) {
+    if (gone.length > 0 && gone.length <= MAX_SUGGESTIONS)
+      suggestions.push({ kind: "lines_absent", file, lines: gone });
+    // A line of digits and punctuation is usually a value a rewrite renumbers, not something the user made.
+    for (const { line, final: n } of lineCounts(
+      baselineLines,
+      afterLines,
+    ).filter(({ line }) => /\p{L}/u.test(line)))
+      suggestions.push({ kind: "line_count", file, exact: line, equals: n });
+  }
+  return {
+    ...NO_VALUES,
+    suggested: suggestions,
+    notes,
+    guards: baseline.present ? lineGuards(file, beforeLines, afterLines) : [],
   };
-  if (truncated) return result;
-  if (gone.length > 0 && gone.length <= MAX_SUGGESTIONS)
-    suggestions.push({ kind: "lines_absent", file, lines: gone });
-  // A line of digits and punctuation is usually a value a rewrite renumbers, not something the user made.
-  for (const { line, final: n } of lineCounts(baseline, final).filter(
-    ({ line }) => /\p{L}/u.test(line),
-  ))
-    suggestions.push({ kind: "line_count", file, exact: line, equals: n });
-  return result;
 };
 
 /** A file's draft: its suggested checks, the values its change holds, guards, and the facts its notes rest on. */
@@ -351,20 +355,9 @@ const suggestedChecks = (
   const created: Suggestion[] = baseline.present
     ? []
     : [{ kind: "file_present", file }];
-  const lines =
+  const content: FileDraft =
     final.format === "text"
       ? textSuggestions(file, baseline, final)
-      : undefined;
-  const content: FileDraft =
-    lines !== undefined
-      ? {
-          ...NO_VALUES,
-          suggested: lines.suggestions,
-          notes: lines.notes,
-          guards: baseline.present
-            ? lineGuards(file, linesOf(baseline), linesOf(final))
-            : [],
-        }
       : !baseline.present
         ? { suggested: [], ...NO_VALUES, ...presenceOnly(baseline, final) }
         : final.format === "sqlite"
@@ -420,7 +413,7 @@ const netChange = (baseline: Version, final: Version) => {
     ...difference,
     added: [...new Set(difference.added)],
     removed: [...new Set(difference.removed)],
-    line_counts: lineCounts(baseline, final).slice(0, 100),
+    line_counts: lineCounts(linesOf(baseline), linesOf(final)).slice(0, 100),
   };
 };
 
