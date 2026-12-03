@@ -211,6 +211,450 @@ export interface ParsedTizenArchive {
   readonly coverage: TizenPackage["coverage"];
 }
 
+type TizenArchiveState = {
+  selectedEntries: FileEntry[];
+  limitations: Set<string>;
+  seenPaths: Map<string, number>;
+  duplicatePaths: Set<string>;
+  memberPaths: Set<string>;
+  contents: TizenPackage["contents"];
+  entryByLogicalPath: Map<string, FileEntry>;
+  encryptedEntries: number;
+  unreadableEntries: number;
+  examinedManifestBytes: number;
+  configXml: TizenPackage["config_xml"];
+  input: InspectTizenPackageInput;
+  truncated: boolean;
+  readMember: (
+    entry: FileEntry,
+    maximum: number,
+    name: "max_manifest_bytes" | "max_member_bytes",
+  ) => Promise<Uint8Array>;
+  distributorSignatures: string[];
+  referencedUris: Set<string>;
+  interestingItems: TizenPackage["interesting_members"];
+  signal: AbortSignal | undefined;
+};
+
+const collectEntries = (state: TizenArchiveState) => {
+  for (const entry of state.selectedEntries) {
+    const rawPath = zipEntryPath(entry);
+    const logicalPath = tvPackageLogicalPath(rawPath);
+    if (tvPackagePathTraverses(rawPath)) {
+      state.limitations.add(TIZEN_LIMITATIONS.traversalMember(rawPath));
+    }
+    const count = (state.seenPaths.get(logicalPath) ?? 0) + 1;
+    state.seenPaths.set(logicalPath, count);
+    if (count > 1) {
+      state.duplicatePaths.add(logicalPath);
+      state.limitations.add(TIZEN_LIMITATIONS.duplicatePath(logicalPath));
+    } else {
+      state.entryByLogicalPath.set(logicalPath, entry);
+    }
+    state.memberPaths.add(logicalPath);
+    if (entry.encrypted) state.encryptedEntries += 1;
+    const kind = tvPackagePathKind(logicalPath);
+    const size = zipMemberSize(entry.uncompressedSize);
+    const compressedSize = zipMemberSize(entry.compressedSize);
+    if (size === null || compressedSize === null)
+      throw malformedInput(TIZEN_PACKAGE_FORMAT, "Invalid ZIP member size.");
+    state.contents.push({
+      path: logicalPath,
+      bytes: size,
+      compressed_bytes: compressedSize,
+      kind,
+      encrypted: entry.encrypted,
+    });
+  }
+};
+
+const malformedConfig = (
+  memberBytes: Uint8Array,
+  digest: string,
+): NonNullable<TizenPackage["config_xml"]> => ({
+  present: true,
+  path: "config.xml",
+  bytes: memberBytes.byteLength,
+  sha256: digest,
+  well_formed: false,
+  widget_id: null,
+  widget_version: null,
+  name: null,
+  content_src: null,
+  content_src_present: null,
+  tizen_application: null,
+  privileges: [],
+  features: [],
+  access_origins: [],
+  metadata: [],
+  app_controls: [],
+});
+
+const readConfig = async (state: TizenArchiveState) => {
+  const configEntry = state.entryByLogicalPath.get("config.xml");
+  if (configEntry === undefined) {
+    state.limitations.add(TIZEN_LIMITATIONS.noConfigXml);
+  } else if (state.duplicatePaths.has("config.xml")) {
+    state.unreadableEntries += 1;
+  } else if (configEntry.encrypted) {
+    state.unreadableEntries += 1;
+    state.limitations.add(TIZEN_LIMITATIONS.encryptedConfigXml);
+  } else if (configEntry.uncompressedSize > state.input.max_manifest_bytes) {
+    state.unreadableEntries += 1;
+    state.limitations.add(
+      TIZEN_LIMITATIONS.oversizedManifest(
+        "config.xml",
+        state.input.max_manifest_bytes,
+      ),
+    );
+  } else {
+    const memberBytes = await state.readMember(
+      configEntry,
+      state.input.max_manifest_bytes,
+      "max_manifest_bytes",
+    );
+    state.examinedManifestBytes += memberBytes.byteLength;
+    const digest = sha256Hex(memberBytes);
+    const text = decodeUtf8PreservingBomOrNull(memberBytes);
+    if (text === null) {
+      state.unreadableEntries += 1;
+      state.limitations.add(TIZEN_LIMITATIONS.malformedConfigXml);
+      state.configXml = malformedConfig(memberBytes, digest);
+    } else {
+      try {
+        const doc = parseXmlDocumentWithinNodeLimit(text, {
+          maximumNodes: MAX_TV_PACKAGE_MANIFEST_XML_NODES,
+          lineEndings: "normalize",
+        });
+        const widgetRoot =
+          doc.ok && doc.value.documentElement?.localName === "widget"
+            ? doc.value.documentElement
+            : null;
+        if (widgetRoot === null) {
+          state.limitations.add(
+            !doc.ok && doc.error.kind === "node-limit"
+              ? TIZEN_LIMITATIONS.overgrownManifest(
+                  "config.xml",
+                  doc.error.maximum,
+                )
+              : TIZEN_LIMITATIONS.malformedConfigXml,
+          );
+          state.configXml = malformedConfig(memberBytes, digest);
+        } else {
+          state.configXml = {
+            present: true,
+            path: "config.xml",
+            bytes: memberBytes.byteLength,
+            sha256: digest,
+            well_formed: true,
+            ...parseConfigXmlFields(
+              widgetRoot,
+              state.memberPaths,
+              state.truncated,
+            ),
+          };
+        }
+      } catch (cause) {
+        if (
+          cause instanceof Error &&
+          "failure" in cause &&
+          (cause as { failure?: { kind?: string } }).failure?.kind === "limit"
+        ) {
+          state.limitations.add(
+            TIZEN_LIMITATIONS.overgrownManifest(
+              "config.xml",
+              MAX_TV_PACKAGE_MANIFEST_XML_NODES,
+            ),
+          );
+        } else {
+          state.limitations.add(TIZEN_LIMITATIONS.malformedConfigXml);
+        }
+        state.configXml = malformedConfig(memberBytes, digest);
+      }
+    }
+  }
+};
+
+const readSignatures = async (state: TizenArchiveState) => {
+  for (const [logicalPath, entry] of state.entryByLogicalPath) {
+    if (
+      logicalPath !== "author-signature.xml" &&
+      !/^signature\d+\.xml$/iu.test(logicalPath)
+    ) {
+      continue;
+    }
+    if (logicalPath !== "author-signature.xml") {
+      state.distributorSignatures.push(logicalPath);
+    }
+    if (
+      entry.encrypted ||
+      state.duplicatePaths.has(logicalPath) ||
+      entry.uncompressedSize > state.input.max_manifest_bytes
+    ) {
+      continue;
+    }
+    const sigBytes = await state.readMember(
+      entry,
+      state.input.max_manifest_bytes,
+      "max_manifest_bytes",
+    );
+    state.examinedManifestBytes += sigBytes.byteLength;
+    const sigText = decodeUtf8PreservingBomOrNull(sigBytes);
+    const sigDoc =
+      sigText === null
+        ? null
+        : parseXmlDocumentWithinNodeLimit(sigText, {
+            maximumNodes: MAX_TV_PACKAGE_MANIFEST_XML_NODES,
+            lineEndings: "normalize",
+          });
+    if (sigDoc?.ok && sigDoc.value.documentElement !== null) {
+      for (const ref of xmlDescendantsNamed(
+        sigDoc.value.documentElement,
+        "Reference",
+      )) {
+        const uri = xmlTrimmedAttribute(ref, "URI");
+        if (uri !== null && uri.length > 0) state.referencedUris.add(uri);
+      }
+    } else {
+      state.unreadableEntries += 1;
+      state.limitations.add(
+        sigDoc !== null && !sigDoc.ok && sigDoc.error.kind === "node-limit"
+          ? TIZEN_LIMITATIONS.overgrownManifest(
+              logicalPath,
+              sigDoc.error.maximum,
+            )
+          : TIZEN_LIMITATIONS.malformedSignatureXml(logicalPath),
+      );
+    }
+  }
+};
+
+const collectInterestingMembers = async (state: TizenArchiveState) => {
+  for (const item of state.contents) {
+    const entry = state.entryByLogicalPath.get(item.path);
+    let effectiveKind: TvMemberKind = item.kind;
+    let memberHash: string | null = null;
+    let memberByteCount: number | null = null;
+    const shouldProbe =
+      isTvInterestingMemberKind(item.kind) || item.kind === "unknown";
+    if (
+      shouldProbe &&
+      entry !== undefined &&
+      !entry.encrypted &&
+      !state.duplicatePaths.has(item.path) &&
+      entry.uncompressedSize <= state.input.max_member_bytes
+    ) {
+      try {
+        const memberBytes = await state.readMember(
+          entry,
+          state.input.max_member_bytes,
+          "max_member_bytes",
+        );
+        effectiveKind = tvMemberMagicKind(memberBytes, item.kind);
+        if (isTvInterestingMemberKind(effectiveKind)) {
+          memberHash = sha256Hex(memberBytes);
+          memberByteCount = memberBytes.byteLength;
+        }
+      } catch (cause) {
+        state.signal?.throwIfAborted();
+        if (
+          cause instanceof Error &&
+          "failure" in cause &&
+          (cause as { failure?: { kind?: string } }).failure?.kind === "limit"
+        )
+          throw cause;
+        state.unreadableEntries += 1;
+      }
+    }
+    if (isTvInterestingMemberKind(effectiveKind)) {
+      state.interestingItems.push({
+        path: item.path,
+        kind: effectiveKind,
+        bytes: memberByteCount,
+        sha256: memberHash,
+      });
+    }
+  }
+};
+
+const createMemberReader = (
+  bytes: Uint8Array,
+  signal?: AbortSignal,
+): TizenArchiveState["readMember"] => {
+  const expansionBudget = new Budget(
+    artifactExpansionBudgetBytes(bytes.byteLength),
+  );
+  return async (
+    entry: FileEntry,
+    maximum: number,
+    name: "max_manifest_bytes" | "max_member_bytes",
+  ) => {
+    const limit = Math.min(maximum, expansionBudget.remaining);
+    const result = await readBoundedZipMember(
+      entry,
+      signal,
+      limit,
+      (required) =>
+        decodeLimit(TIZEN_PACKAGE_FORMAT, "ZIP member exceeds its budget.", {
+          name: limit < maximum ? "max_expansion_bytes" : name,
+          maximum: limit < maximum ? expansionBudget.maximum : limit,
+          ...(required === undefined
+            ? {}
+            : {
+                required:
+                  limit < maximum ? expansionBudget.used + required : required,
+              }),
+        }),
+    );
+    expansionBudget.charge(result.byteLength, () =>
+      decodeLimit(TIZEN_PACKAGE_FORMAT, "ZIP expansion budget exceeded.", {
+        name: "max_expansion_bytes",
+        maximum: expansionBudget.maximum,
+      }),
+    );
+    return result;
+  };
+};
+
+const finishArchive = async (
+  state: TizenArchiveState,
+  reader: ZipReader<Uint8Array>,
+  archive: {
+    rawEntries: Parameters<typeof zipLocalRecord>[0][];
+    bytes: Uint8Array;
+    totalEntries: number;
+  },
+): Promise<ParsedTizenArchive> => {
+  const { rawEntries, bytes, totalEntries } = archive;
+  const {
+    interestingItems,
+    input,
+    truncated,
+    limitations,
+    signal,
+    distributorSignatures,
+    referencedUris,
+    contents,
+  } = state;
+  const authorSigPresent = state.entryByLogicalPath.has("author-signature.xml");
+  const interestingList = boundedList(interestingItems, input.max_entries);
+
+  const hasPartial =
+    truncated ||
+    state.encryptedEntries > 0 ||
+    state.unreadableEntries > 0 ||
+    state.configXml === null ||
+    !state.configXml.well_formed;
+
+  const listingCoverage = zipListingCoverage(
+    reader.directoryOffset === undefined
+      ? undefined
+      : await accountZipMemberRegion(
+          rawEntries.map(zipLocalRecord),
+          reader.directoryOffset,
+          (at, length) => Promise.resolve(bytes.subarray(at, at + length)),
+        ),
+  );
+  for (const note of listingCoverage.limitations) limitations.add(note);
+  if (
+    listingCoverage.status !== "complete" &&
+    state.configXml?.content_src_present === false
+  ) {
+    state.configXml.content_src_present = null;
+  }
+  signal?.throwIfAborted();
+
+  return {
+    package_kind: "wgt",
+    config_xml: state.configXml,
+    signatures: {
+      author_signature_present: authorSigPresent,
+      distributor_signatures: distributorSignatures.sort(),
+      referenced_uris: [...referencedUris].sort(),
+      verified: false,
+    },
+    contents,
+    interesting_members: [...interestingList.items],
+    coverage: {
+      status:
+        listingCoverage.status === "unknown"
+          ? "unknown"
+          : hasPartial || listingCoverage.status !== "complete"
+            ? "partial"
+            : "complete",
+      entries: contents.length,
+      total_entries: totalEntries,
+      truncated,
+      examined_manifest_bytes: state.examinedManifestBytes,
+      encrypted_entries: state.encryptedEntries,
+      unreadable_entries: state.unreadableEntries,
+      limitations: [...limitations],
+    },
+  };
+};
+
+const createArchiveState = (
+  rawEntries: Parameters<typeof zipLocalRecord>[0][],
+  bytes: Uint8Array,
+  input: InspectTizenPackageInput,
+  signal?: AbortSignal,
+): { state: TizenArchiveState; totalEntries: number } => {
+  const fileEntries = rawEntries.filter(isZipFileEntry);
+  const totalEntries = fileEntries.length;
+  const truncated = totalEntries > input.max_entries;
+  const selectedEntries = fileEntries.slice(0, input.max_entries);
+
+  const limitations = new Set<string>([
+    TIZEN_LIMITATIONS.noExecution,
+    TIZEN_LIMITATIONS.signaturesUnverified,
+    TIZEN_LIMITATIONS.memberKinds,
+  ]);
+  for (const entry of selectedEntries) {
+    for (const entryNote of zipEntryNameLimitations(entry))
+      limitations.add(entryNote);
+  }
+
+  const readMember = createMemberReader(bytes, signal);
+  const seenPaths = new Map<string, number>();
+  const duplicatePaths = new Set<string>();
+  const memberPaths = new Set<string>();
+  const contents: TizenPackage["contents"] = [];
+  const entryByLogicalPath = new Map<string, FileEntry>();
+  let encryptedEntries = 0;
+  let unreadableEntries = 0;
+
+  let examinedManifestBytes = 0;
+  let configXml: TizenPackage["config_xml"] = null;
+
+  const distributorSignatures: string[] = [];
+
+  const referencedUris = new Set<string>();
+
+  const interestingItems: TizenPackage["interesting_members"][number][] = [];
+
+  const state: TizenArchiveState = {
+    selectedEntries,
+    limitations,
+    seenPaths,
+    duplicatePaths,
+    memberPaths,
+    contents,
+    entryByLogicalPath,
+    encryptedEntries,
+    unreadableEntries,
+    examinedManifestBytes,
+    configXml,
+    input,
+    truncated,
+    readMember,
+    distributorSignatures,
+    referencedUris,
+    interestingItems,
+    signal,
+  };
+  return { state, totalEntries };
+};
+
 /** Parse a Samsung Tizen .wgt ZIP buffer into a bounded inspection report. */
 export const parseTizenPackage = async (
   bytes: Uint8Array,
@@ -232,381 +676,25 @@ export const parseTizenPackage = async (
       .catch((cause: unknown) =>
         throwZipPackageFailure(cause, TIZEN_PACKAGE_FORMAT, "Tizen package"),
       );
-    const fileEntries = rawEntries.filter(isZipFileEntry);
-    const totalEntries = fileEntries.length;
-    const truncated = totalEntries > input.max_entries;
-    const selectedEntries = fileEntries.slice(0, input.max_entries);
-
-    const limitations = new Set<string>([
-      TIZEN_LIMITATIONS.noExecution,
-      TIZEN_LIMITATIONS.signaturesUnverified,
-      TIZEN_LIMITATIONS.memberKinds,
-    ]);
-    for (const entry of selectedEntries) {
-      for (const entryNote of zipEntryNameLimitations(entry))
-        limitations.add(entryNote);
-    }
-
-    const expansionBudget = new Budget(
-      artifactExpansionBudgetBytes(bytes.byteLength),
+    const { state, totalEntries } = createArchiveState(
+      rawEntries,
+      bytes,
+      input,
+      signal,
     );
-    const readMember = async (
-      entry: FileEntry,
-      maximum: number,
-      name: "max_manifest_bytes" | "max_member_bytes",
-    ) => {
-      const limit = Math.min(maximum, expansionBudget.remaining);
-      const result = await readBoundedZipMember(
-        entry,
-        signal,
-        limit,
-        (required) =>
-          decodeLimit(TIZEN_PACKAGE_FORMAT, "ZIP member exceeds its budget.", {
-            name: limit < maximum ? "max_expansion_bytes" : name,
-            maximum: limit < maximum ? expansionBudget.maximum : limit,
-            ...(required === undefined
-              ? {}
-              : {
-                  required:
-                    limit < maximum
-                      ? expansionBudget.used + required
-                      : required,
-                }),
-          }),
-      );
-      expansionBudget.charge(result.byteLength, () =>
-        decodeLimit(TIZEN_PACKAGE_FORMAT, "ZIP expansion budget exceeded.", {
-          name: "max_expansion_bytes",
-          maximum: expansionBudget.maximum,
-        }),
-      );
-      return result;
-    };
-    const seenPaths = new Map<string, number>();
-    const duplicatePaths = new Set<string>();
-    const memberPaths = new Set<string>();
-    const contents: TizenPackage["contents"] = [];
-    const entryByLogicalPath = new Map<string, FileEntry>();
-    let encryptedEntries = 0;
-    let unreadableEntries = 0;
+    collectEntries(state);
 
-    for (const entry of selectedEntries) {
-      const rawPath = zipEntryPath(entry);
-      const logicalPath = tvPackageLogicalPath(rawPath);
-      if (tvPackagePathTraverses(rawPath)) {
-        limitations.add(TIZEN_LIMITATIONS.traversalMember(rawPath));
-      }
-      const count = (seenPaths.get(logicalPath) ?? 0) + 1;
-      seenPaths.set(logicalPath, count);
-      if (count > 1) {
-        duplicatePaths.add(logicalPath);
-        limitations.add(TIZEN_LIMITATIONS.duplicatePath(logicalPath));
-      } else {
-        entryByLogicalPath.set(logicalPath, entry);
-      }
-      memberPaths.add(logicalPath);
-      if (entry.encrypted) encryptedEntries += 1;
-      const kind = tvPackagePathKind(logicalPath);
-      const size = zipMemberSize(entry.uncompressedSize);
-      const compressedSize = zipMemberSize(entry.compressedSize);
-      if (size === null || compressedSize === null)
-        throw malformedInput(TIZEN_PACKAGE_FORMAT, "Invalid ZIP member size.");
-      contents.push({
-        path: logicalPath,
-        bytes: size,
-        compressed_bytes: compressedSize,
-        kind,
-        encrypted: entry.encrypted,
-      });
-    }
+    await readConfig(state);
 
-    let examinedManifestBytes = 0;
-    let configXml: TizenPackage["config_xml"] = null;
-    const configEntry = entryByLogicalPath.get("config.xml");
-    if (configEntry === undefined) {
-      limitations.add(TIZEN_LIMITATIONS.noConfigXml);
-    } else if (duplicatePaths.has("config.xml")) {
-      unreadableEntries += 1;
-    } else if (configEntry.encrypted) {
-      unreadableEntries += 1;
-      limitations.add(TIZEN_LIMITATIONS.encryptedConfigXml);
-    } else if (configEntry.uncompressedSize > input.max_manifest_bytes) {
-      unreadableEntries += 1;
-      limitations.add(
-        TIZEN_LIMITATIONS.oversizedManifest(
-          "config.xml",
-          input.max_manifest_bytes,
-        ),
-      );
-    } else {
-      const memberBytes = await readMember(
-        configEntry,
-        input.max_manifest_bytes,
-        "max_manifest_bytes",
-      );
-      examinedManifestBytes += memberBytes.byteLength;
-      const digest = sha256Hex(memberBytes);
-      const text = decodeUtf8PreservingBomOrNull(memberBytes);
-      if (text === null) {
-        unreadableEntries += 1;
-        limitations.add(TIZEN_LIMITATIONS.malformedConfigXml);
-        configXml = {
-          present: true,
-          path: "config.xml",
-          bytes: memberBytes.byteLength,
-          sha256: digest,
-          well_formed: false,
-          widget_id: null,
-          widget_version: null,
-          name: null,
-          content_src: null,
-          content_src_present: null,
-          tizen_application: null,
-          privileges: [],
-          features: [],
-          access_origins: [],
-          metadata: [],
-          app_controls: [],
-        };
-      } else {
-        try {
-          const doc = parseXmlDocumentWithinNodeLimit(text, {
-            maximumNodes: MAX_TV_PACKAGE_MANIFEST_XML_NODES,
-            lineEndings: "normalize",
-          });
-          const widgetRoot =
-            doc.ok && doc.value.documentElement?.localName === "widget"
-              ? doc.value.documentElement
-              : null;
-          if (widgetRoot === null) {
-            limitations.add(
-              !doc.ok && doc.error.kind === "node-limit"
-                ? TIZEN_LIMITATIONS.overgrownManifest(
-                    "config.xml",
-                    doc.error.maximum,
-                  )
-                : TIZEN_LIMITATIONS.malformedConfigXml,
-            );
-            configXml = {
-              present: true,
-              path: "config.xml",
-              bytes: memberBytes.byteLength,
-              sha256: digest,
-              well_formed: false,
-              widget_id: null,
-              widget_version: null,
-              name: null,
-              content_src: null,
-              content_src_present: null,
-              tizen_application: null,
-              privileges: [],
-              features: [],
-              access_origins: [],
-              metadata: [],
-              app_controls: [],
-            };
-          } else {
-            configXml = {
-              present: true,
-              path: "config.xml",
-              bytes: memberBytes.byteLength,
-              sha256: digest,
-              well_formed: true,
-              ...parseConfigXmlFields(widgetRoot, memberPaths, truncated),
-            };
-          }
-        } catch (cause) {
-          if (
-            cause instanceof Error &&
-            "failure" in cause &&
-            (cause as { failure?: { kind?: string } }).failure?.kind === "limit"
-          ) {
-            limitations.add(
-              TIZEN_LIMITATIONS.overgrownManifest(
-                "config.xml",
-                MAX_TV_PACKAGE_MANIFEST_XML_NODES,
-              ),
-            );
-          } else {
-            limitations.add(TIZEN_LIMITATIONS.malformedConfigXml);
-          }
-          configXml = {
-            present: true,
-            path: "config.xml",
-            bytes: memberBytes.byteLength,
-            sha256: digest,
-            well_formed: false,
-            widget_id: null,
-            widget_version: null,
-            name: null,
-            content_src: null,
-            content_src_present: null,
-            tizen_application: null,
-            privileges: [],
-            features: [],
-            access_origins: [],
-            metadata: [],
-            app_controls: [],
-          };
-        }
-      }
-    }
+    await readSignatures(state);
 
-    const authorSigPresent = entryByLogicalPath.has("author-signature.xml");
-    const distributorSignatures: string[] = [];
-    const referencedUris = new Set<string>();
-    for (const [logicalPath, entry] of entryByLogicalPath) {
-      if (
-        logicalPath !== "author-signature.xml" &&
-        !/^signature\d+\.xml$/iu.test(logicalPath)
-      ) {
-        continue;
-      }
-      if (logicalPath !== "author-signature.xml") {
-        distributorSignatures.push(logicalPath);
-      }
-      if (
-        entry.encrypted ||
-        duplicatePaths.has(logicalPath) ||
-        entry.uncompressedSize > input.max_manifest_bytes
-      ) {
-        continue;
-      }
-      const sigBytes = await readMember(
-        entry,
-        input.max_manifest_bytes,
-        "max_manifest_bytes",
-      );
-      examinedManifestBytes += sigBytes.byteLength;
-      const sigText = decodeUtf8PreservingBomOrNull(sigBytes);
-      const sigDoc =
-        sigText === null
-          ? null
-          : parseXmlDocumentWithinNodeLimit(sigText, {
-              maximumNodes: MAX_TV_PACKAGE_MANIFEST_XML_NODES,
-              lineEndings: "normalize",
-            });
-      if (sigDoc?.ok && sigDoc.value.documentElement !== null) {
-        for (const ref of xmlDescendantsNamed(
-          sigDoc.value.documentElement,
-          "Reference",
-        )) {
-          const uri = xmlTrimmedAttribute(ref, "URI");
-          if (uri !== null && uri.length > 0) referencedUris.add(uri);
-        }
-      } else {
-        unreadableEntries += 1;
-        limitations.add(
-          sigDoc !== null && !sigDoc.ok && sigDoc.error.kind === "node-limit"
-            ? TIZEN_LIMITATIONS.overgrownManifest(
-                logicalPath,
-                sigDoc.error.maximum,
-              )
-            : TIZEN_LIMITATIONS.malformedSignatureXml(logicalPath),
-        );
-      }
-    }
+    await collectInterestingMembers(state);
 
-    const interestingItems: TizenPackage["interesting_members"][number][] = [];
-    for (const item of contents) {
-      const entry = entryByLogicalPath.get(item.path);
-      let effectiveKind: TvMemberKind = item.kind;
-      let memberHash: string | null = null;
-      let memberByteCount: number | null = null;
-      const shouldProbe =
-        isTvInterestingMemberKind(item.kind) || item.kind === "unknown";
-      if (
-        shouldProbe &&
-        entry !== undefined &&
-        !entry.encrypted &&
-        !duplicatePaths.has(item.path) &&
-        entry.uncompressedSize <= input.max_member_bytes
-      ) {
-        try {
-          const memberBytes = await readMember(
-            entry,
-            input.max_member_bytes,
-            "max_member_bytes",
-          );
-          effectiveKind = tvMemberMagicKind(memberBytes, item.kind);
-          if (isTvInterestingMemberKind(effectiveKind)) {
-            memberHash = sha256Hex(memberBytes);
-            memberByteCount = memberBytes.byteLength;
-          }
-        } catch (cause) {
-          signal?.throwIfAborted();
-          if (
-            cause instanceof Error &&
-            "failure" in cause &&
-            (cause as { failure?: { kind?: string } }).failure?.kind === "limit"
-          )
-            throw cause;
-          unreadableEntries += 1;
-        }
-      }
-      if (isTvInterestingMemberKind(effectiveKind)) {
-        interestingItems.push({
-          path: item.path,
-          kind: effectiveKind,
-          bytes: memberByteCount,
-          sha256: memberHash,
-        });
-      }
-    }
-    const interestingList = boundedList(interestingItems, input.max_entries);
-
-    const hasPartial =
-      truncated ||
-      encryptedEntries > 0 ||
-      unreadableEntries > 0 ||
-      configXml === null ||
-      !configXml.well_formed;
-
-    const listingCoverage = zipListingCoverage(
-      reader.directoryOffset === undefined
-        ? undefined
-        : await accountZipMemberRegion(
-            rawEntries.map(zipLocalRecord),
-            reader.directoryOffset,
-            (at, length) => Promise.resolve(bytes.subarray(at, at + length)),
-          ),
-    );
-    for (const note of listingCoverage.limitations) limitations.add(note);
-    if (
-      listingCoverage.status !== "complete" &&
-      configXml?.content_src_present === false
-    ) {
-      configXml.content_src_present = null;
-    }
-    signal?.throwIfAborted();
-
-    return {
-      package_kind: "wgt",
-      config_xml: configXml,
-      signatures: {
-        author_signature_present: authorSigPresent,
-        distributor_signatures: distributorSignatures.sort(),
-        referenced_uris: [...referencedUris].sort(),
-        verified: false,
-      },
-      contents,
-      interesting_members: [...interestingList.items],
-      coverage: {
-        status:
-          listingCoverage.status === "unknown"
-            ? "unknown"
-            : hasPartial || listingCoverage.status !== "complete"
-              ? "partial"
-              : "complete",
-        entries: contents.length,
-        total_entries: totalEntries,
-        truncated,
-        examined_manifest_bytes: examinedManifestBytes,
-        encrypted_entries: encryptedEntries,
-        unreadable_entries: unreadableEntries,
-        limitations: [...limitations],
-      },
-    };
+    return await finishArchive(state, reader, {
+      rawEntries,
+      bytes,
+      totalEntries,
+    });
   } catch (cause) {
     signal?.throwIfAborted();
     if (
