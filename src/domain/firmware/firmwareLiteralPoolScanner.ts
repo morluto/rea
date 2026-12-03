@@ -230,6 +230,9 @@ interface CandidateScanContext {
   readonly mmioOnly: boolean;
 }
 
+const ambiguousSvdAnomaly = (address: number): string =>
+  `Loaded constant ${formatHexAddress(address)} lies in more than one equal-width CMSIS-SVD peripheral; peripheral_name remains null.`;
+
 const classificationGroup = (
   value: number,
   classified: ConstantClassification,
@@ -245,7 +248,8 @@ const classificationGroup = (
   });
 
 /**
- * Measure the UTF-8 bytes of the access rows a collection pass would emit, plus an upper bound for each peripheral group they form. Name
+ * Measure the UTF-8 bytes of the access rows and anomalies a collection pass
+ * would emit, plus an upper bound for each peripheral group they form. Name
  * byte lengths are computed once per name, not once per access.
  */
 function* measureRepresentationBytesSteps(
@@ -268,6 +272,7 @@ function* measureRepresentationBytesSteps(
     return bytes;
   };
   const groups = new MmioGroupIndex<true>();
+  const ambiguous = new Set<number>();
   let totalBytes = BASE_REPORT_JSON_BYTES;
   // not-an-allowance: cooperative byte accumulator for yielding during representation measurement
   let bytesSinceYield = 0;
@@ -291,6 +296,10 @@ function* measureRepresentationBytesSteps(
       BASE_ACCESS_JSON_BYTES +
       utf8Length(classified.svdPeripheral) +
       utf8Length(classified.architecturalBlock);
+    if (classified.svdAmbiguous && !ambiguous.has(loadedValue)) {
+      ambiguous.add(loadedValue);
+      rowBytes += Buffer.byteLength(ambiguousSvdAnomaly(loadedValue)) + 8;
+    }
     if (isMmio) {
       const identity = classificationGroup(loadedValue, classified);
       if (groups.get(identity) === undefined) {
@@ -314,6 +323,8 @@ function* collectAccessesSteps(context: CandidateScanContext) {
     svdProfile: context.svdProfile,
   });
   const accesses: FirmwareMmioAccess[] = [];
+  const anomalies: string[] = [];
+  const ambiguous = new Set<number>();
   const distinctSlots = new Set<number>();
   // not-an-allowance: tally of literal-pool loads classified as MMIO
   let mmioCount = 0;
@@ -347,6 +358,10 @@ function* collectAccessesSteps(context: CandidateScanContext) {
     const isMmio = isMmioRegionKind(classified.regionKind);
     if (isMmio) mmioCount += 1;
     if (context.mmioOnly && !isMmio) continue;
+    if (classified.svdAmbiguous && !ambiguous.has(cand.loadedValue)) {
+      ambiguous.add(cand.loadedValue);
+      anomalies.push(ambiguousSvdAnomaly(cand.loadedValue));
+    }
     bytesSinceYield +=
       BASE_ACCESS_JSON_BYTES +
       (classified.svdPeripheral?.length ?? 0) +
@@ -380,6 +395,7 @@ function* collectAccessesSteps(context: CandidateScanContext) {
 
   return {
     accesses,
+    anomalies,
     distinctSlotCount: distinctSlots.size,
     mmioCount,
     svdMatchedCount,
@@ -518,7 +534,7 @@ export function* scanFirmwareLiteralPoolsSteps(
     },
     accesses: collected.accesses,
     peripheral_groups: peripheralGroups,
-    anomalies: [],
+    anomalies: collected.anomalies,
     limitations: buildScanLimitations({
       architecture: options.architecture,
       scanTruncated,
