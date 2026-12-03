@@ -18,7 +18,7 @@ Enable the modules you need. Each is a build arg that defaults to `0`:
 
 | Build arg           | Adds                                                    | Enables                                                                                                                    |
 | ------------------- | ------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
-| `WITH_JDK=1`        | `default-jdk-headless`                                  | explicit JDK (JADX/Apktool/Ghidra auto-pull it)                                                                            |
+| `WITH_JDK=1`        | `default-jdk-headless`                                  | explicit JDK (`WITH_APKTOOL=1` and `WITH_JADX=1` auto-pull it)                                                             |
 | `WITH_APKTOOL=1`    | Apktool wrapper + `apktool.jar` (pulls JDK)             | `decode-android-resources`, `inspect-apktool-client`                                                                       |
 | `WITH_JADX=1`       | `jadx-headless-mcp` 0.8.0 (pulls JDK, SHA-256 verified) | `inspect-android-package`, `inspect-android-class`, `inspect-android-method`, `inspect-android-jni-bindings`               |
 | `WITH_ADB=1`        | `android-tools-adb`                                     | every `*-adb-*` tool                                                                                                       |
