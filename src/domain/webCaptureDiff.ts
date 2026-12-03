@@ -1577,6 +1577,10 @@ const accessibilityProjection = (
 const storageKeysComparable = (inspection: WebPageInspection): boolean =>
   sectionsComplete(inspection, ["storage_keys"]);
 
+const storageFingerprintKey = (
+  fingerprint: WebPageInspection["storage"]["content_fingerprints"][number],
+) => `${fingerprint.scope}:${fingerprint.identity_sha256}`;
+
 const storageMap = (
   storage: WebPageInspection["storage"],
   includeKeys: boolean,
@@ -1610,7 +1614,7 @@ const storageMap = (
     add("cache", storage.cache_names);
   }
   for (const fingerprint of storage.content_fingerprints) {
-    const identity = `${fingerprint.scope}:${fingerprint.identity_sha256}`;
+    const identity = storageFingerprintKey(fingerprint);
     if (!fingerprintIdentities.has(identity)) continue;
     map.set(
       `storage:content:${identity}`,
@@ -1624,30 +1628,20 @@ const storageFingerprintIdentities = (
   before: WebPageInspection["storage"],
   after: WebPageInspection["storage"],
 ): ReadonlySet<string> => {
-  const beforeComplete = completeStorageFingerprints(before);
-  const afterComplete = completeStorageFingerprints(after);
-  const bothComplete =
-    before.fingerprints_complete && after.fingerprints_complete;
-  return bothComplete
-    ? new Set([...beforeComplete.keys(), ...afterComplete.keys()])
-    : new Set(
-        [...beforeComplete.keys()].filter((identity) =>
-          afterComplete.has(identity),
-        ),
-      );
+  const beforeComplete = completeStorageFingerprintKeys(before);
+  const afterComplete = completeStorageFingerprintKeys(after);
+  if (before.fingerprints_complete && after.fingerprints_complete)
+    return new Set([...beforeComplete, ...afterComplete]);
+  return new Set(
+    [...beforeComplete].filter((identity) => afterComplete.has(identity)),
+  );
 };
 
-const completeStorageFingerprints = (
+const completeStorageFingerprintKeys = (
   storage: WebPageInspection["storage"],
-): ReadonlyMap<
-  string,
-  WebPageInspection["storage"]["content_fingerprints"][number]
-> =>
-  new Map(
-    storage.content_fingerprints
-      .filter(({ complete }) => complete)
-      .map((fingerprint) => [
-        `${fingerprint.scope}:${fingerprint.identity_sha256}`,
-        fingerprint,
-      ]),
-  );
+): ReadonlySet<string> => {
+  const keys = new Set<string>();
+  for (const fingerprint of storage.content_fingerprints)
+    if (fingerprint.complete) keys.add(storageFingerprintKey(fingerprint));
+  return keys;
+};
