@@ -75,8 +75,13 @@ const fn = (address: string) => ({
 /**
  * Decompiling can update the live database (IDA 9.5 merges stack slots), so
  * `main`'s assembly text changes once it has been decompiled `shiftsAt` times.
+ * Its pseudocode differs only on decompilation number `pseudocodeAt`.
  */
-type AssemblyState = { decompiled: number; readonly shiftsAt: number | null };
+type AssemblyState = {
+  decompiled: number;
+  readonly shiftsAt: number | null;
+  readonly pseudocodeAt: number | null;
+};
 const observation = (
   name: string,
   args: Readonly<Record<string, JsonValue>>,
@@ -124,9 +129,11 @@ const observation = (
         addr,
         ok: true,
         pseudocode:
-          addr === "0x1000"
-            ? "int main(void) { return 42; }"
-            : "int helper(void) { return 55; }",
+          addr !== "0x1000"
+            ? "int helper(void) { return 55; }"
+            : assembly.decompiled === assembly.pseudocodeAt
+              ? "int main(void) { return 43; }"
+              : "int main(void) { return 42; }",
         lines: 1,
       };
     }
@@ -171,12 +178,14 @@ const fixture = async (
   empty: readonly string[],
   omitMore: boolean,
   assemblyShiftsAt: number | null,
+  pseudocodeAt: number | null,
 ) => {
   const root = await mkdtemp(join(tmpdir(), "rea-ida-verifier-"));
   const target = sharedTarget;
   const assembly: AssemblyState = {
     decompiled: 0,
     shiftsAt: assemblyShiftsAt,
+    pseudocodeAt,
   };
   const server = createServer(async (request, response) => {
     try {
@@ -272,6 +281,7 @@ const base = {
   omitMore: false,
   oracles: true,
   shiftsAt: null as number | null,
+  pseudocodeAt: null as number | null,
 };
 it.each([
   { ...base, passed: true },
@@ -287,10 +297,12 @@ it.each([
   { ...base, shiftsAt: 3, passed: false },
   // Only the instruction window, read after procedure_pseudo_code, changes.
   { ...base, shiftsAt: 4, passed: false },
+  // Only the post-decompilation dossier's pseudocode differs.
+  { ...base, pseudocodeAt: 3, passed: false },
 ])(
-  "checks real-verifier values for $empty / omitted more=$omitMore / oracles=$oracles / assembly shifts at $shiftsAt",
-  async ({ empty, omitMore, oracles, shiftsAt, passed }) => {
-    const upstream = await fixture(empty, omitMore, shiftsAt);
+  "checks real-verifier values for $empty / omitted more=$omitMore / oracles=$oracles / assembly shifts at $shiftsAt / pseudocode differs at $pseudocodeAt",
+  async ({ empty, omitMore, oracles, shiftsAt, pseudocodeAt, passed }) => {
+    const upstream = await fixture(empty, omitMore, shiftsAt, pseudocodeAt);
     let cleanupConfirmed = false;
     try {
       const reportPath = join(upstream.root, "report.json");
@@ -362,6 +374,8 @@ it.each([
         expect(report.failure?.phase).toBe(
           "production MCP read_function_instructions",
         );
+      else if (pseudocodeAt === 3)
+        expect(report.failure?.phase).toBe("production MCP analyze_function");
       else if (omitMore) {
         expect(report.failure?.phase).toBe("production CLI function analysis");
         expect(JSON.parse(report.failed_cli!.stdout)).toMatchObject({

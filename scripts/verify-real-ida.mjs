@@ -340,6 +340,9 @@ const mcp = async (cliDossier) => {
         }),
       ),
     );
+    assert.equal(settled.procedure.address, dossier.procedure.address);
+    assert.equal(settled.procedure.name, dossier.procedure.name);
+    assert.equal(settled.pseudocode, dossier.pseudocode);
     for (const [name, args] of [
       ["list_procedures", {}],
       ["list_strings", {}],
