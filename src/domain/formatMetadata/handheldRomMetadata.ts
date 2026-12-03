@@ -113,8 +113,9 @@ const armBranchSchema = z.strictObject({
 /** The multiboot fields at 0xC0..0xE4, read when they could apply. */
 const gbaMultibootSchema = z.strictObject({
   ram_entry: armBranchSchema,
-  boot_mode: uint8,
-  slave_id: uint8,
+  /** Null when the file ends before the field. */
+  boot_mode: uint8.nullable(),
+  slave_id: uint8.nullable(),
   joybus_entry: armBranchSchema.nullable(),
 });
 

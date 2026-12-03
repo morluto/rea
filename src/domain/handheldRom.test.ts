@@ -7,10 +7,15 @@ import {
 } from "./formatMetadata/handheldRomMetadata.js";
 import {
   addGameBoyGlobalChecksum,
+  gameBoyHeaderChecksum,
   parseGameBoyRom,
   registerGameBoyTestLogo,
 } from "./gameBoyRomHeader.js";
-import { armBranchTarget, parseGbaRom } from "./gbaRomHeader.js";
+import {
+  armBranchTarget,
+  gbaComplementCheck,
+  parseGbaRom,
+} from "./gbaRomHeader.js";
 import { gameBoyRom, gbaRom } from "./handheldRom.fixture.js";
 
 const parseGb = (rom: Buffer) =>
@@ -22,6 +27,59 @@ const recognize = (bytes: Buffer) =>
     fileSize: bytes.length,
     espFlashLayout: false,
   });
+
+// Hand-derived from the published formulas, independent of the fixtures:
+// header x = x - byte - 1 over 0x134..0x14C (25 bytes); global = 16-bit sum
+// of every byte but 0x14E and 0x14F; GBA complement = -(sum 0xA0..0xBC) - 0x19.
+describe("checksum vectors", () => {
+  it("computes the Game Boy header checksum over 0x134..0x14C only", () => {
+    const header = new Uint8Array(0x150);
+    expect(gameBoyHeaderChecksum(header)).toBe(0xe7);
+    header[0x134] = 0x41;
+    expect(gameBoyHeaderChecksum(header)).toBe(0xa6);
+    // Bytes before 0x134 and from 0x14D on are outside the range.
+    header[0x133] = 0x55;
+    header[0x14d] = 0x55;
+    expect(gameBoyHeaderChecksum(header)).toBe(0xa6);
+  });
+
+  it("sums the Game Boy global checksum without its own two bytes", () => {
+    const rom = new Uint8Array(0x150).fill(0x01);
+    rom[0x14e] = 0xff;
+    rom[0x14f] = 0xff;
+    expect(addGameBoyGlobalChecksum(0, rom, 0)).toBe(0x014e);
+    // Chunks at their file offsets give the same sum, and the sum wraps.
+    const large = new Uint8Array(70_000).fill(0xff);
+    const split = addGameBoyGlobalChecksum(
+      addGameBoyGlobalChecksum(0, large.subarray(0, 0x14f), 0),
+      large.subarray(0x14f),
+      0x14f,
+    );
+    expect(split).toBe(0x5c92);
+    expect(addGameBoyGlobalChecksum(0, large, 0)).toBe(0x5c92);
+  });
+
+  it("parses a zeroed header whose declared checksum is 0xE7 as a match", () => {
+    const rom = new Uint8Array(0x8000);
+    rom[0x14d] = 0xe7;
+    rom[0x14e] = 0x00;
+    rom[0x14f] = 0xe7;
+    expect(parseGameBoyRom(rom, rom.length, 0xe7).metadata).toMatchObject({
+      header_checksum: { status: "match", declared: 0xe7, computed: 0xe7 },
+      global_checksum: { status: "match", declared: 0x00e7, computed: 0x00e7 },
+    });
+  });
+
+  it("computes the GBA complement check over 0xA0..0xBC only", () => {
+    const header = new Uint8Array(0xc0);
+    expect(gbaComplementCheck(header)).toBe(0xe7);
+    header[0xa0] = 0x41;
+    expect(gbaComplementCheck(header)).toBe(0xa6);
+    header[0x9f] = 0x55;
+    header[0xbd] = 0x55;
+    expect(gbaComplementCheck(header)).toBe(0xa6);
+  });
+});
 
 describe("Game Boy cartridge header", () => {
   it("reports every header fact with matching checksums and complete coverage", () => {
@@ -66,13 +124,13 @@ describe("Game Boy cartridge header", () => {
       version: 0x02,
       header_checksum: {
         status: "match",
-        declared: image.metadata.header_checksum.computed,
-        computed: image.metadata.header_checksum.computed,
+        declared: 0x74,
+        computed: 0x74,
       },
       global_checksum: {
         status: "match",
-        declared: image.metadata.global_checksum.computed,
-        computed: image.metadata.global_checksum.computed,
+        declared: 0x0f2b,
+        computed: 0x0f2b,
       },
     });
     expect(
@@ -201,8 +259,8 @@ describe("Game Boy Advance cartridge header", () => {
       software_version: 1,
       complement_check: {
         status: "match",
-        declared: image.metadata.complement_check.computed,
-        computed: image.metadata.complement_check.computed,
+        declared: 0x9a,
+        computed: 0x9a,
       },
       multiboot_layout: "possible",
       multiboot: {
@@ -239,6 +297,24 @@ describe("Game Boy Advance cartridge header", () => {
     });
     const code = gbaRom({ ramEntryWord: 0xe3a0_0000 });
     expect(parseGbaRom(code, code.length).metadata.multiboot).toBeNull();
+  });
+
+  it("keeps multiboot fields past the end of the file unknown", () => {
+    const rom = gbaRom().subarray(0, 0xc5);
+    const image = parseGbaRom(rom, rom.length);
+    expect(image.metadata.multiboot).toEqual({
+      ram_entry: { instruction: 0xea00_0006, target_offset: 0xe0 },
+      boot_mode: 0x03,
+      slave_id: null,
+      joybus_entry: null,
+    });
+    expect(image.limitations).toEqual([
+      "The multiboot fields run to 0xe4; the file ends at offset 0xc5, so the fields past it are unknown.",
+    ]);
+    const shorter = gbaRom().subarray(0, 0xc4);
+    expect(
+      parseGbaRom(shorter, shorter.length).metadata.multiboot,
+    ).toMatchObject({ boot_mode: null, slave_id: null });
   });
 
   it("decodes backward branches and leaves a non-branch entry unknown", () => {

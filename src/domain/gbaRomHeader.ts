@@ -233,14 +233,21 @@ export const parseGbaRom = (
     ramEntry.target_offset !== null
       ? {
           ram_entry: ramEntry,
-          boot_mode: byte(GBA_FIELD.bootMode),
-          slave_id: byte(GBA_FIELD.slaveId),
+          boot_mode:
+            fileSize > GBA_FIELD.bootMode ? byte(GBA_FIELD.bootMode) : null,
+          slave_id:
+            fileSize > GBA_FIELD.slaveId ? byte(GBA_FIELD.slaveId) : null,
           joybus_entry:
             fileSize >= GBA_MULTIBOOT_HEADER_END
               ? branchAt(header, GBA_FIELD.joybusEntry)
               : null,
         }
       : null;
+  // A missing field stays null instead of reading as zero.
+  if (multiboot !== null && fileSize < GBA_MULTIBOOT_HEADER_END)
+    limitations.push(
+      `The multiboot fields run to ${hex(GBA_MULTIBOOT_HEADER_END, 2)}; the file ends at offset ${hex(fileSize, 2)}, so the fields past it are unknown.`,
+    );
 
   const [titleStart, titleEnd] = GBA_FIELD.title;
   const [gameStart, gameEnd] = GBA_FIELD.gameCode;

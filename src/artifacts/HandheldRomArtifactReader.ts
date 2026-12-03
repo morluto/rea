@@ -3,12 +3,15 @@ import {
   addGameBoyGlobalChecksum,
   GAME_BOY_FORMAT,
   GAME_BOY_HEADER_END,
+  gameBoyRomRegions,
   parseGameBoyRom,
   type GameBoyRomMetadata,
 } from "../domain/gameBoyRomHeader.js";
 import {
   GBA_FORMAT,
+  GBA_HEADER_BYTES,
   GBA_MULTIBOOT_HEADER_END,
+  gbaRomRegions,
   parseGbaRom,
   type GbaRomMetadata,
 } from "../domain/gbaRomHeader.js";
@@ -64,6 +67,14 @@ abstract class HandheldRomArtifactReader<
     return metadata === undefined ? undefined : structuredClone(metadata);
   }
 
+  /** Bytes the header occupies; a shorter file is refused by the parser. */
+  protected abstract readonly headerEnd: number;
+
+  /** Member ranges, which depend only on the file size. */
+  protected abstract memberRegions(
+    fileSize: number,
+  ): readonly { readonly length: number }[];
+
   protected abstract parse(
     read: ExactRead,
     fileSize: number,
@@ -75,6 +86,9 @@ abstract class HandheldRomArtifactReader<
   ): Promise<PositionalArtifactEntries<Metadata>> {
     const { handle, initial } = await this.verifyCarrier(signal);
     const fileSize = initial.size;
+    // The members follow from the size alone, so the allowance is charged
+    // before the Game Boy checksum reads the whole file.
+    if (fileSize >= this.headerEnd) this.#admitMembers(fileSize);
     let image: HandheldImage<Metadata>;
     try {
       image = await this.parse(
@@ -88,19 +102,6 @@ abstract class HandheldRomArtifactReader<
         throw artifactParseFailure(cause, signal);
       throw cause;
     }
-    // The program member repeats the header range; each is hashed separately.
-    const expansionBudget =
-      this.expandedBytes ?? artifactExpansionBudgetBytes(fileSize);
-    let declared = 0n;
-    for (const region of image.entries) declared += BigInt(region.length);
-    if (declared > BigInt(expansionBudget))
-      throw artifactReaderLimitFailure(
-        "artifact_limits.expanded_bytes",
-        expansionBudget,
-        "bytes",
-        declared,
-        "memory",
-      );
     return {
       entries: image.entries.map((region) =>
         positionalRegionEntry(region, this.format, region.metadata),
@@ -111,6 +112,23 @@ abstract class HandheldRomArtifactReader<
       },
       formatMetadata: image.metadata,
     };
+  }
+
+  /** The program member repeats the header range; each is hashed separately. */
+  #admitMembers(fileSize: number): void {
+    const expansionBudget =
+      this.expandedBytes ?? artifactExpansionBudgetBytes(fileSize);
+    let declared = 0n;
+    for (const region of this.memberRegions(fileSize))
+      declared += BigInt(region.length);
+    if (declared > BigInt(expansionBudget))
+      throw artifactReaderLimitFailure(
+        "artifact_limits.expanded_bytes",
+        expansionBudget,
+        "bytes",
+        declared,
+        "memory",
+      );
   }
 }
 
@@ -128,6 +146,12 @@ export class GameBoyRomArtifactReader extends HandheldRomArtifactReader<GameBoyR
     expandedBytes?: number,
   ) {
     super(path, "Game Boy ROM", admitted, expandedBytes);
+  }
+
+  protected override readonly headerEnd = GAME_BOY_HEADER_END;
+
+  protected override memberRegions(fileSize: number) {
+    return gameBoyRomRegions(fileSize);
   }
 
   protected override async parse(
@@ -160,6 +184,12 @@ export class GbaRomArtifactReader extends HandheldRomArtifactReader<GbaRomMetada
     expandedBytes?: number,
   ) {
     super(path, "Game Boy Advance ROM", admitted, expandedBytes);
+  }
+
+  protected override readonly headerEnd = GBA_HEADER_BYTES;
+
+  protected override memberRegions(fileSize: number) {
+    return gbaRomRegions(fileSize);
   }
 
   protected override async parse(read: ExactRead, fileSize: number) {

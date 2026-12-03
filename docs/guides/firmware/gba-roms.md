@@ -31,7 +31,8 @@ Root `format_metadata` (`kind: "gba-rom"`) holds:
   cable into 256 KiB of work RAM at `0x02000000` and repeats this header with
   extra fields at `0xC0..0xE4`. The layout is `possible` when the file fits
   in 256 KiB and the word at `0xC0` is an ARM `B`; `multiboot` then holds
-  `ram_entry`, `boot_mode`, `slave_id` and `joybus_entry`. Nothing in the
+  `ram_entry`, `boot_mode`, `slave_id` and `joybus_entry`. A field the file
+  ends before is null, not zero. Nothing in the
   header states how an image is booted, so `possible` is not a claim that it
   is a multiboot image.
 
@@ -56,6 +57,8 @@ Coverage is `complete` only when nothing below applies. Otherwise coverage is
 - The fixed value at `0xB2` is not `0x96`.
 - The declared complement check differs from the computed one.
 - Reserved bytes at `0xB5..0xBC` or `0xBE..0xC0` are not zero.
+- The multiboot layout could apply but the file ends before `0xE4`; the
+  limitation names that offset.
 - The file is longer than the 32 MiB cartridge window; the limitation names
   the offset where the extra bytes begin.
 
