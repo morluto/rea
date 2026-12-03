@@ -462,6 +462,7 @@
 * **mcp:** share catalog recorder client setup ([#16098](https://github.com/morluto/rea/issues/16098)) ([fc9433d](https://github.com/morluto/rea/commit/fc9433d6f9a76c4945bf65ee65dc91d9a4cdb78d))
 * **mcp:** share client configuration presence checks ([#15708](https://github.com/morluto/rea/issues/15708)) ([98c7ee5](https://github.com/morluto/rea/commit/98c7ee53a0d4f8dc8d6bed40dae3571f974aaf3a))
 * **media:** simplify RIFF XMA2 framing state ([#15961](https://github.com/morluto/rea/issues/15961)) ([96beae7](https://github.com/morluto/rea/commit/96beae708e762769a6848e9966399ee44c4b6cec))
+* **metadata:** share Go and Rust artifact selection validation ([#16212](https://github.com/morluto/rea/issues/16212)) ([413181e](https://github.com/morluto/rea/commit/413181e06bb9c97d09a45d38a4c996ebc019393e))
 * **model:** share Safetensors digit consumption ([#15811](https://github.com/morluto/rea/issues/15811)) ([80eb15f](https://github.com/morluto/rea/commit/80eb15f70b5499ccd56d4abdd916c63df2472312))
 * **models:** select model view collections in one place ([#15996](https://github.com/morluto/rea/issues/15996)) ([7e06777](https://github.com/morluto/rea/commit/7e067771127a1a4e811c1ba0d6c408e8b781f934))
 * **nativeaot:** assemble method-table scan results once ([#16148](https://github.com/morluto/rea/issues/16148)) ([dd46f52](https://github.com/morluto/rea/commit/dd46f5289ed1273e8e57168a596f877ba68dedc1))
