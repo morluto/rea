@@ -112,12 +112,17 @@ const mavenGradleMetadataFailure = (
           if (depth !== undefined) return depth;
           if (!isParseLimit(failure, MAVEN_GRADLE_METADATA_FORMAT))
             return undefined;
-          const { name, maximum } = failure.failure.limit;
+          const { name, maximum, required } = failure.failure.limit;
           const field = REPORT_LIMIT_FIELDS.find((field) => field === name);
           const limit =
             field === undefined
               ? undefined
-              : mavenGradleReportLimit(field, maximum);
+              : {
+                  ...mavenGradleReportLimit(field, maximum),
+                  ...(typeof required === "number"
+                    ? { required_value: required }
+                    : {}),
+                };
           return parseLimitConstraint(OPERATION, "memory", failure, {
             path: input.path,
             retryable: false,

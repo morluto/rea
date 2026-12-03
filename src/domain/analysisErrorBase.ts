@@ -194,6 +194,13 @@ export type ExclusiveLimitOrRemediation<
       readonly limit?: undefined;
       readonly remediationAction?: string;
     })
+  | (Omit<Options, "limit"> & {
+      readonly limit: Extract<
+        AnalysisLimit,
+        { readonly control_kind: "environment" }
+      >;
+      readonly remediationAction?: string;
+    })
   | (Options & {
       readonly limit: AnalysisLimit;
       readonly remediationAction?: never;

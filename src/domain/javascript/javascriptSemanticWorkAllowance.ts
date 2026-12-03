@@ -63,15 +63,6 @@ export const javaScriptMemberMutationAllowanceFromField = (
   source: field.source,
 });
 
-const recovery = (allowance: JavaScriptMemberMutationAllowance): string => {
-  const current = `The effective javascript.member_mutation_alias_states value is ${String(allowance.aliasStates)} alias states (source ${allowance.source}; default ${String(DEFAULT_JAVASCRIPT_MEMBER_MUTATION_ALIAS_STATES)}, maximum ${String(MAXIMUM_JAVASCRIPT_MEMBER_MUTATION_ALIAS_STATES)}).`;
-  const change =
-    allowance.aliasStates >= MAXIMUM_JAVASCRIPT_MEMBER_MUTATION_ALIAS_STATES
-      ? "It is already at the maximum; do not increase it further. Select another complete source within the allowance."
-      : `Raise it with update_analysis_settings on MCP, or ${JAVASCRIPT_MEMBER_MUTATION_ALIAS_STATES_ENVIRONMENT} for CLI or future REA processes, then retry. Each scheduled state retains about 1–2 KiB of worker heap until its query finishes, so raise max_heap_mb with it (about 2 MiB per 1,024 states).`;
-  return `${current} ${change} max_heap_mb, analysis_timeout_ms and semantic_precision alone do not admit the same source. Repeating the unchanged request fails the same way.`;
-};
-
 /**
  * The refusal for a source whose member-mutation phase exceeded the allowance.
  * Worker parents rebuild it from the allowance they sent, so every adapter

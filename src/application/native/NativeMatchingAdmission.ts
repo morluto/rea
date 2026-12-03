@@ -5,7 +5,6 @@ import type { Evidence } from "../../domain/evidence.js";
 import { analysisSettingLimit } from "../../domain/analysisSettingDefinitions.js";
 import {
   DEFAULT_NATIVE_MATCHING_ALLOWANCE,
-  nativeMatchingAllowanceRecovery,
   nativeMatchingByteAllowance,
   type NativeMatchingAllowance,
 } from "../../config/nativeMatchingAllowance.js";

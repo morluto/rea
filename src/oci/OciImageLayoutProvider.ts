@@ -121,6 +121,7 @@ const layoutFailureDialect = (
       const parameter = (
         Object.keys(OCI_IMAGE_LAYOUT_BUDGETS) as OciImageLayoutBudget[]
       ).find((name) => name === limit.name);
+      const { limit: _ignoredLimit, ...restOptions } = options ?? {};
       return parseLimitConstraint(
         OPERATION,
         limit.name === "max_entries" || limit.name === "max_descriptors"
@@ -130,6 +131,7 @@ const layoutFailureDialect = (
         {
           path: input.path,
           retryable: false,
+          ...restOptions,
           ...(parameter === undefined
             ? { limit: undefined }
             : {
