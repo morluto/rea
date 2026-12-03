@@ -736,6 +736,7 @@
 * **cli:** reuse formatting recovery output capture ([#16106](https://github.com/morluto/rea/issues/16106)) ([753cd9d](https://github.com/morluto/rea/commit/753cd9d51b55f1c598a0ea3028ec351c7fb1f392))
 * **cli:** reuse Unicode output capture streams ([#15900](https://github.com/morluto/rea/issues/15900)) ([2ab61af](https://github.com/morluto/rea/commit/2ab61af2a9bd387ca2ffc1bdb3ce2e05e2e92d5b))
 * **cli:** select export-web-scripts' capture file in the contract parity check ([#15418](https://github.com/morluto/rea/issues/15418)) ([0b7f222](https://github.com/morluto/rea/commit/0b7f2229b52b02dd34b0f5e84819ef76e352171d))
+* **cli:** share accessibility comparison result checks ([#16317](https://github.com/morluto/rea/issues/16317)) ([baaabb3](https://github.com/morluto/rea/commit/baaabb3dfa5c88f0d41cc0208df3afbfd1d55069))
 * **cli:** share address and procedure discovery fixtures ([#15871](https://github.com/morluto/rea/issues/15871)) ([48f886b](https://github.com/morluto/rea/commit/48f886bdef398e5b49d31d8fc308c34aed1af636))
 * **cli:** share analysis view request fixtures ([#16314](https://github.com/morluto/rea/issues/16314)) ([b013a2f](https://github.com/morluto/rea/commit/b013a2ff288d75b8fe41ef28cfb50d8fdb997086))
 * **cli:** share artifact inspection response parsing ([#16176](https://github.com/morluto/rea/issues/16176)) ([7214570](https://github.com/morluto/rea/commit/72145706eac9154a8433f25fb0459ce29a40d4bc))
