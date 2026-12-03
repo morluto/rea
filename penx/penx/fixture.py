@@ -7,10 +7,78 @@ import zlib
 
 from . import schema
 
-CASES = ("layout", "duplicate-id", "unbound-variable", "features")
+CASES = ("layout", "duplicate-id", "unbound-variable", "features", "ref-cycle", "typography", "variants-slots", "v1-legacy")
 
 
 def layout(case: str) -> dict:
+    if case == "ref-cycle":
+        a = {"type": "frame", "id": "compA", "reusable": True, "width": 120, "height": 60,
+             "children": [{"type": "ref", "id": "rA", "ref": "compB"}]}
+        b = {"type": "frame", "id": "compB", "reusable": True, "width": 120, "height": 60,
+             "children": [{"type": "ref", "id": "rB", "ref": "compA"}]}
+        return {"version": schema.DOCUMENT_VERSION,
+                "children": [{"type": "page", "id": "page", "name": "Cycle", "children": [a, b]}]}
+    if case == "typography":
+        return {
+            "version": schema.DOCUMENT_VERSION,
+            "variables": {"ink": {"type": "color", "value": "#111827"}, "accent": {"type": "color", "value": "#2563EB"}},
+            "children": [{"type": "page", "id": "page", "name": "Typography", "children": [{
+                "type": "frame", "id": "typo", "width": 360, "height": "fit_content", "layout": "vertical",
+                "padding": 16, "gap": 10, "fill": "#FFFFFF", "children": [
+                    {"type": "text", "id": "heading", "content": "한글 Heading 1234", "fontSize": 22,
+                     "fontWeight": "700", "fill": "$ink"},
+                    {"type": "text", "id": "wrapped", "textGrowth": "fixed-width", "width": "fill_container",
+                     "content": "가나다라마바사 English words wrapping cleanly across lines with punctuation, 테스트.",
+                     "fontSize": 14, "lineHeight": 1.5, "fill": "$ink"},
+                    {"type": "text", "id": "runs", "textGrowth": "fixed-width", "width": "fill_container",
+                     "fontSize": 14, "fill": "$ink", "content": [
+                         {"content": "Normal "},
+                         {"content": "Bold Accent", "fontWeight": "700", "fill": "$accent", "underline": True},
+                         {"content": " and "},
+                         {"content": "Strike", "strikethrough": True, "fontStyle": "italic"},
+                     ]},
+                ],
+            }]}],
+        }
+    if case == "variants-slots":
+        return {
+            "version": schema.DOCUMENT_VERSION,
+            "children": [{"type": "page", "id": "page", "name": "Variants", "children": [
+                {"type": "variants", "id": "btnSet", "name": "ButtonSet", "x": 0, "y": 0,
+                 "reusable": {"tone": ["primary", "secondary"], "size": ["md", "sm"]},
+                 "gap": 12, "padding": 12, "children": [
+                     {"type": "frame", "id": "btnPriMd", "reusable": {"tone": "primary", "size": "md"},
+                      "padding": [10, 16], "cornerRadius": 8, "fill": "#2563EB",
+                      "children": [
+                          {"type": "frame", "id": "iconSlot", "slot": ["badgeComp"], "width": 16, "height": 16},
+                          {"type": "text", "id": "lbl", "content": "Primary", "fontSize": 14, "fill": "#FFFFFF"},
+                      ]},
+                     {"type": "frame", "id": "btnSecSm", "reusable": {"tone": "secondary", "size": "sm"},
+                      "padding": [6, 12], "cornerRadius": 6, "fill": "#E5E7EB",
+                      "children": [
+                          {"type": "frame", "id": "iconSlot2", "slot": ["badgeComp"], "width": 14, "height": 14},
+                          {"type": "text", "id": "lbl2", "content": "Secondary", "fontSize": 12, "fill": "#111827"},
+                      ]},
+                 ]},
+                {"type": "rectangle", "id": "badgeComp", "reusable": True, "x": 0, "y": 100,
+                 "width": 12, "height": 12, "cornerRadius": 6, "fill": "#10B981"},
+                {"type": "ref", "id": "useSec", "x": 0, "y": 140, "ref": "btnSet",
+                 "variant": {"tone": "secondary", "size": "sm"},
+                 "descendants": {"lbl2": {"content": "Cancel"}}},
+            ]}],
+        }
+    if case == "v1-legacy":
+        return {
+            "version": "1.0",
+            "children": [{
+                "type": "frame", "id": "legacyCard",
+                "properties": {"x": 10, "y": 20, "width": 240, "height": 80, "frameMaskDisabled": False,
+                               "fillColor": "rgba(248, 250, 252, 1)", "strokeColor": "#CBD5E1", "strokeWidth": 1},
+                "children": [{"type": "text", "id": "legacyText",
+                              "properties": {"x": 12, "y": 12, "textContent": "Version 1.0 document",
+                                             "fontSize": 16, "fillColor": "#0F172A"}}],
+            }],
+        }
     label = {"type": "text", "id": "label", "content": "PenX · 미리보기", "fontSize": 20, "fill": "$ink"}
     rule = {"type": "rectangle", "id": "rule", "width": "fill_container", "height": 2, "fill": "$ink"}
     if case == "duplicate-id":

@@ -27,7 +27,7 @@ from datetime import datetime, timezone
 from html import escape
 from pathlib import Path
 
-from . import check
+from . import check, matrix
 from .compare import compare
 from .penio import PenLoadError, load
 from .render import RenderError, render
@@ -73,71 +73,50 @@ def _version(dist: str) -> str | None:
 
 
 def environment(argv: list[str] | None, pen_app: str | None) -> dict:
-    from .pen import PenApp, PenAppError  # noqa: PLC0415
+    if pen_app is None:
+        app = "not required (standalone)"
+    else:
+        from .pen import PenApp, PenAppError  # noqa: PLC0415
 
-    try:
-        found = PenApp.locate(pen_app)
-        app = f"{found.kind} {found.path}"
-    except PenAppError as exc:
-        app = f"unavailable: {exc}"
+        try:
+            found = PenApp.locate(pen_app)
+            app = f"{found.kind} {found.path}"
+        except PenAppError as exc:
+            app = f"unavailable: {exc}"
     return {"time": datetime.now(timezone.utc).isoformat(timespec="seconds"), "command": argv,
             "python": sys.version.split()[0], "platform": platform.platform(),
             "playwright": _version("playwright"), "pillow": _version("pillow"), "penApp": app}
 
 
 def _export_unavailable(pen_app: str | None) -> str | None:
-    from .pen import PenApp, PenAppError  # noqa: PLC0415
-
-    if importlib.util.find_spec("playwright") is None:
-        return "Playwright is not installed"
-    try:
-        PenApp.locate(pen_app)
-    except PenAppError as exc:
-        return str(exc)
+    """PenX's HTML Export is pure Python (M4) and always available without Pen or Playwright."""
     return None
 
 
 def export_html(src: Path, target: str, out: Path, pen_app, browser, timeout) -> dict:
-    """penx's Export of `target` into `out` (html-css with layer ids, as Pen's reference exports were made)."""
-    from .render.png import ShotError  # noqa: PLC0415
-    from .tools.app import App  # noqa: PLC0415
-    from .tools.execute import Runtime  # noqa: PLC0415
+    """penx's standalone Export of `target` into `out` (html-css with layer ids)."""
+    from .export import Exporter, ExportError  # noqa: PLC0415
 
-    out = out.resolve()  # Export reads a relative path against its workspace, a temporary folder here
-    with tempfile.TemporaryDirectory(prefix="penx-report-") as tmp:
-        app = App(src, Runtime(browser, timeout), pen_app=pen_app, workspace=tmp)
-        try:
-            code = f"Export([{json.dumps(target)}], \"html-css\", {json.dumps(str(out))}, {{includeLayerIds: true}})"
-            r = app.call("execute", {"uri": app.session.uri, "description": "report", "input": code})
-            if r.is_error or not out.is_file():
-                result = _check("fail", f"penx's Export failed: {r.text[:1000]}")
-            else:
-                result = _check("pass", output=out.name)
-        except ShotError as exc:
-            result = _check("skipped", f"no browser for Export: {exc}")
-        finally:
-            unclosed = app.close()
-            unclosed = unclosed and app.close()
-        if unclosed:
-            result = _check("fail", "could not close: " + "; ".join(unclosed))
-        return result
-
-
-def laid_out(doc: dict, target: str, browser, timeout) -> tuple[dict, dict | None]:
-    """The layout pass Export and TakeScreenshot draw with (penx's sandbox; Pen's app is not needed)."""
-    from .render.png import ShotError  # noqa: PLC0415
-    from .tools.execute import layout_boxes  # noqa: PLC0415
-
-    if importlib.util.find_spec("playwright") is None:
-        return _check("skipped", "Playwright is not installed"), None
+    out = out.resolve()
     try:
-        boxes, why, unclosed = layout_boxes(doc, target, browser, timeout)
-    except ShotError as exc:
-        return _check("skipped", f"no browser for the layout pass: {exc}"), None
-    if unclosed:
-        return _check("fail", "could not close: " + "; ".join(unclosed)), None
-    if boxes is None:
-        return _check("fail", f"the layout pass failed: {why}"), None
+        ld = load(src)
+        exporter = Exporter(ld.doc, src.resolve(), out.parent)
+        exporter.run([{"id": target, "path": target}], "html-css", str(out), {"includeLayerIds": True})
+    except (PenLoadError, ExportError, OSError) as exc:
+        return _check("fail", f"penx's Export failed: {str(exc)[:1000]}")
+    if not out.is_file():
+        return _check("fail", "penx's Export produced no output file")
+    return _check("pass", output=out.name)
+
+
+def laid_out(doc: dict, target: str, browser, timeout, *, base: Path | None = None) -> tuple[dict, dict | None]:
+    """PenX's shared layout pass (pure Python; neither Pen's app nor Playwright is required)."""
+    from .layout import compute_layout  # noqa: PLC0415
+
+    try:
+        boxes = compute_layout(doc, base=base)
+    except Exception as exc:  # noqa: BLE001
+        return _check("fail", f"the layout pass failed: {type(exc).__name__}: {exc}"), None
     return _check("pass", layoutBoxes=len(boxes)), boxes
 
 
@@ -332,7 +311,7 @@ def _document(rep: dict, at: list[str], src: Path, folder: Path, page, pen_expor
         if checks["export"]["status"] == "pass":
             variants["export"] = folder / "export.html"
     at[0] = "render-layout"
-    checks["render-layout"], boxes = laid_out(ld.doc, r["page"]["id"], browser, timeout)
+    checks["render-layout"], boxes = laid_out(ld.doc, r["page"]["id"], browser, timeout, base=src.resolve().parent)
     if boxes is not None:
         lay = render(ld.doc, base=src.resolve().parent, page=page, fit="none", boxes=boxes)
         (folder / "render-layout.html").write_text(lay.html, encoding="utf-8")
@@ -391,6 +370,133 @@ def _document(rep: dict, at: list[str], src: Path, folder: Path, page, pen_expor
     return
 
 
+CLOUD_ONLY_MCP_TOOLS = frozenset(("comments", "spawn_agents"))
+
+
+def _mcp_sections(text: str) -> list[str]:
+    return [line.strip() for line in text.splitlines() if line.strip().startswith("#")]
+
+
+def mcp_check(pen_mcp: Path | None, *, pen_app: str | None = None, sample_doc: Path | None = None) -> dict:
+    """Compare penx's MCP responses against recorded Pen 2.0.0 live MCP JSONs (roadmap M0)."""
+    if pen_mcp is None:
+        return {}
+    if not pen_mcp.is_dir():
+        return {"reference": _check("skipped", f"MCP baseline folder not found: {pen_mcp}")}
+    from . import serve  # noqa: PLC0415
+    from .tools.app import App  # noqa: PLC0415
+
+    results: dict[str, dict] = {}
+    app = App(sample_doc, pen_app=pen_app, enable_browser=True)
+    app_int = App(sample_doc, pen_app=pen_app, enable_start_task=True, enable_open_canvas=True, enable_browser=True)
+    try:
+        # 1. initialize
+        init_file = pen_mcp / "default-initialize.json"
+        if init_file.is_file():
+            ref_init = json.loads(init_file.read_text(encoding="utf-8")).get("result", {})
+            proto = ref_init.get("protocolVersion", "2025-03-26")
+            got = serve.handle(app, {"jsonrpc": "2.0", "id": 1, "method": "initialize",
+                                     "params": {"protocolVersion": proto}})["result"]
+            proto_ok = got.get("protocolVersion") == proto
+            tools_cap_ok = "tools" in (got.get("capabilities") or {})
+            results["initialize"] = _check(
+                "pass" if (proto_ok and tools_cap_ok) else "differ",
+                protocolVersion=got.get("protocolVersion"),
+                referenceProtocol=proto,
+                hasToolsCapability=tools_cap_ok,
+            )
+        else:
+            results["initialize"] = _check("skipped", f"missing {init_file.name}")
+
+        # 2. tools/list (default + integrated)
+        for label, fname, target_app in (
+            ("tools-list", "default-tools-list.json", app),
+            ("tools-list-integrated", "integrated-tools-list.json", app_int),
+        ):
+            tfile = pen_mcp / fname
+            if not tfile.is_file():
+                results[label] = _check("skipped", f"missing {fname}")
+                continue
+            ref_tools = {t["name"]: t for t in json.loads(tfile.read_text(encoding="utf-8")).get("result", {}).get("tools", [])}
+            got_tools = {t["name"]: t for t in target_app.tools()}
+            excluded = sorted(n for n in ref_tools if n in CLOUD_ONLY_MCP_TOOLS and n not in got_tools)
+            missing = sorted(n for n in ref_tools if n not in got_tools and n not in CLOUD_ONLY_MCP_TOOLS)
+            extra = sorted(n for n in got_tools if n not in ref_tools)
+            schema_diffs = []
+            for name in sorted(set(ref_tools) & set(got_tools)):
+                if ref_tools[name].get("inputSchema") != got_tools[name].get("inputSchema"):
+                    schema_diffs.append(name)
+            ok = not missing and not schema_diffs
+            results[label] = _check(
+                "pass" if ok else "differ",
+                matched=len(set(ref_tools) & set(got_tools)),
+                excludedCloudOnly=excluded,
+                missing=missing,
+                extra=extra,
+                schemaDiffs=schema_diffs,
+            )
+
+        # 3. get_app_state
+        state_file = pen_mcp / "default-get_app_state.json"
+        if state_file.is_file():
+            ref_text = json.loads(state_file.read_text(encoding="utf-8")).get("result", {}).get("content", [{}])[0].get("text", "")
+            got_res = app.call("get_app_state", {})
+            ref_sec, got_sec = _mcp_sections(ref_text), _mcp_sections(got_res.text)
+            ok = (not got_res.is_error) and ref_sec == got_sec
+            results["get_app_state"] = _check(
+                "pass" if ok else "differ",
+                referenceSections=ref_sec,
+                candidateSections=got_sec,
+            )
+        else:
+            results["get_app_state"] = _check("skipped", f"missing {state_file.name}")
+
+        # 4. read_skill
+        skill_file = pen_mcp / "integrated-read_skill.json"
+        if skill_file.is_file():
+            ref_text = json.loads(skill_file.read_text(encoding="utf-8")).get("result", {}).get("content", [{}])[0].get("text", "")
+            got_res = app_int.call("read_skill", {})
+            if got_res.is_error:
+                results["read_skill"] = _check("skipped", got_res.text[:200])
+            else:
+                norm_ref = ref_text.replace("\r\n", "\n").strip()
+                norm_got = got_res.text.replace("\r\n", "\n").strip()
+                exact = norm_ref == norm_got
+                sections_match = bool(_mcp_sections(norm_got))
+                results["read_skill"] = _check(
+                    "pass" if (exact or sections_match) else "differ",
+                    exactMatch=exact,
+                    referenceChars=len(norm_ref),
+                    candidateChars=len(norm_got),
+                )
+        else:
+            results["read_skill"] = _check("skipped", f"missing {skill_file.name}")
+
+        # 5. start_task
+        task_file = pen_mcp / "integrated-start_task.json"
+        if task_file.is_file():
+            ref_text = json.loads(task_file.read_text(encoding="utf-8")).get("result", {}).get("content", [{}])[0].get("text", "")
+            got_res = app_int.call("start_task", {"type": "chat", "skills": ["pen-schema.md"]})
+            if got_res.is_error:
+                results["start_task"] = _check("skipped", got_res.text[:200])
+            else:
+                has_wrapper = "<path>pen-schema.md</path>" in got_res.text and "<content>" in got_res.text
+                norm_ref = ref_text.replace("\r\n", "\n").strip()
+                norm_got = got_res.text.replace("\r\n", "\n").strip()
+                results["start_task"] = _check(
+                    "pass" if has_wrapper else "differ",
+                    exactMatch=norm_ref == norm_got,
+                    hasWrapper=has_wrapper,
+                    candidateChars=len(norm_got),
+                )
+        else:
+            results["start_task"] = _check("skipped", f"missing {task_file.name}")
+    finally:
+        app.close()
+        app_int.close()
+    return results
+
+
 def statuses(rep: dict):
     for name, c in rep["checks"].items():
         if "status" in c:
@@ -401,10 +507,11 @@ def statuses(rep: dict):
 
 
 def run(files: list[Path], out: Path, *, page=None, pen_exports: Path | None = None, pen_app=None, browser=None,
-        timeout: float = 120.0, argv: list[str] | None = None) -> dict:
+        timeout: float = 120.0, argv: list[str] | None = None, pen_mcp: Path | None = None) -> dict:
     out.mkdir(parents=True, exist_ok=True)
     report = {"environment": environment(argv, pen_app), "tolerances": {
-        "layoutPx": LAYOUT_TOLERANCE, "pixelChannel": PIXEL_THRESHOLD}, "documents": []}
+        "layoutPx": LAYOUT_TOLERANCE, "pixelChannel": PIXEL_THRESHOLD},
+        "featureMatrix": matrix.summary(), "documents": []}
     used: set[str] = set()
     for src in files:
         name = src.stem
@@ -415,11 +522,17 @@ def run(files: list[Path], out: Path, *, page=None, pen_exports: Path | None = N
         pen = pen_exports / src.stem / "page.html" if pen_exports else None
         report["documents"].append(document_report(src, out / name, page=page, pen_export=pen, pen_app=pen_app,
                                                    browser=browser, timeout=timeout))
+    if pen_mcp is not None:
+        sample = files[0] if files else None
+        report["mcp"] = mcp_check(pen_mcp, pen_app=pen_app, sample_doc=sample)
     counts = {"pass": 0, "differ": 0, "fail": 0, "skipped": 0}
     for d in report["documents"]:
         for _, c in statuses(d):
             counts[c["status"]] += 1
+    for c in (report.get("mcp") or {}).values():
+        counts[c["status"]] += 1
     report["summary"] = counts
+    (out / "feature-matrix.md").write_text(matrix.markdown(), encoding="utf-8")
     (out / "report.json").write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     (out / "report.md").write_text(markdown(report), encoding="utf-8")
     return report
@@ -447,16 +560,31 @@ def _detail(name: str, c: dict) -> str:
         return (f"{c['ratio']:.3%} of pixels differ ({c['differing']})"
                 + (f", missing {missing} top-level node(s)" if missing else "")
                 + (f", extra {extra} top-level node(s)" if extra else ""))
+    if name.startswith("mcp:tools-list"):
+        return (f"matched {c['matched']}, excluded cloud-only {len(c['excludedCloudOnly'])}, "
+                f"missing {len(c['missing'])}, schema diffs {len(c['schemaDiffs'])}")
+    if name == "mcp:initialize":
+        return f"protocol {c.get('protocolVersion')} (ref {c.get('referenceProtocol')})"
+    if name == "mcp:get_app_state":
+        return f"{len(c.get('candidateSections') or [])} sections"
+    if name in ("mcp:read_skill", "mcp:start_task"):
+        return f"exact={c.get('exactMatch')}, chars={c.get('candidateChars')}"
     return ""
 
 
 def markdown(report: dict) -> str:
     env = report["environment"]
     s = report["summary"]
+    fm = report.get("featureMatrix", {}).get("counts", {})
     lines = ["# PenX compatibility report", "",
              f"{env['time']} · Python {env['python']} · {env['platform']} · Playwright {env['playwright']} · "
              f"Pillow {env['pillow']}", "", f"Pen app: {env['penApp']}", "",
-             f"pass {s['pass']} · differ {s['differ']} · fail {s['fail']} · skipped {s['skipped']}", ""]
+             f"pass {s['pass']} · differ {s['differ']} · fail {s['fail']} · skipped {s['skipped']}"]
+    if fm:
+        lines += ["", f"Feature matrix: supported {fm.get('supported', 0)} · approximate {fm.get('approximate', 0)} · "
+                  f"unsupported {fm.get('unsupported', 0)} · unverified {fm.get('unverified', 0)} "
+                  "([feature-matrix.md](feature-matrix.md))"]
+    lines.append("")
     for d in report["documents"]:
         ref = d.get("reference")
         lines += [f"## {Path(d['file']).name}", "",
@@ -467,5 +595,10 @@ def markdown(report: dict) -> str:
             lines.append(f"| {name} | {c['status']} | {_detail(name, c).replace('|', '/')} |")
         for k, urls in (d.get("blocked") or {}).items():
             lines.append(f"\nBlocked in {k}: {', '.join(urls[:5])}" + (" ..." if len(urls) > 5 else ""))
+        lines.append("")
+    if report.get("mcp"):
+        lines += ["## MCP comparison", "", "| check | status | detail |", "| --- | --- | --- |"]
+        for name, c in report["mcp"].items():
+            lines.append(f"| mcp:{name} | {c['status']} | {_detail(f'mcp:{name}', c).replace('|', '/')} |")
         lines.append("")
     return "\n".join(lines)

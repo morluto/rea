@@ -1,0 +1,25 @@
+[build-system]
+requires = []
+build-backend = "_build_backend"
+backend-path = ["."]
+
+[project]
+name = "penx"
+version = "1.0.0"
+description = "Local-first .pen design document engine, interactive studio, exporter, and MCP server."
+readme = "README.md"
+license = {text = "MIT"}
+requires-python = ">=3.11"
+authors = [{name = "PenX Contributors"}]
+dependencies = []
+
+[project.optional-dependencies]
+fonts = ["fonttools>=4.50"]
+imaging = ["pillow>=10.0"]
+browser = ["playwright>=1.45"]
+pdf = ["pymupdf>=1.24"]
+all = ["fonttools>=4.50", "pillow>=10.0", "playwright>=1.45"]
+dev = ["pytest>=8.0", "fonttools>=4.50", "pillow>=10.0", "playwright>=1.45"]
+
+[project.scripts]
+penx = "penx.cli:main"

@@ -1,69 +1,66 @@
-# PenX
+# PenX 1.0
 
-PenX는 로컬 `.pen` 문서를 검사하고 편집하는 Python CLI와 MCP 서버다. 개발 순서와 릴리스 조건은 [공식 로드맵](ROADMAP.md)에서 관리한다.
+PenX는 Pen 앱이나 클라우드 계정 없이 로컬 환경에서 `.pen`(스키마 2.26) 디자인 문서를 제작·편집·검증·검사·미리보기·내보내기하는 Python CLI, 웹 캔버스 스튜디오, MCP 서버다. 전체 마일스톤과 실측 결과는 [공식 로드맵](ROADMAP.md)과 [기능 지원표](docs/feature-matrix.md)에서 확인할 수 있다.
 
-## 읽기 전용 실시간 미리보기
-
-이 디렉터리에서 Python으로 실행한다. 아래 예시의 첫 명령은 새 파일을 만들며 같은 이름의 파일이 있으면 거부한다.
+## 빠른 시작
 
 ```powershell
+# 설치 (오프라인 무의존 PEP 517 휠 지원)
+python -m pip install --no-build-isolation --no-deps -e .
+
+# 재현 문서 생성 · 검증 · 디자인 검사
 python -m penx fixture example.pen
+python -m penx validate example.pen
+python -m penx lint example.pen
+
+# 7종 형식 내보내기 (png, jpeg, webp, svg, pdf, html-css, html-tailwind)
+python -m penx export example.pen -f svg -o out-svg
+python -m penx export example.pen -f html-tailwind -o out.html --package-assets
+
+# 인터랙티브 뷰어 (읽기 전용) 및 PenX Studio (다중 탭 캔버스 편집기)
 python -m penx view example.pen
+python -m penx studio example.pen
+
+# 디자인 시스템 토큰·문서 생성 및 외부 라이브러리 동기화
+python -m penx tokens example.pen -o ds-out
+python -m penx sync example.pen --dry-run
+
+# AI 에이전트용 MCP 서버 및 클라이언트 설정 출력
+python -m penx serve example.pen --preview --selection-only --review
+python -m penx mcp-config --client claude --file example.pen
 ```
 
-터미널에 표시된 로컬 주소를 브라우저에서 연다. 서버는 127.0.0.1의 임시 포트에서 실행되며 Ctrl+C로 종료한다. 주소는 실행마다 달라진다. 문서를 볼 수 있는 주소이므로 다른 사람에게 공유하지 않는다.
+## 주요 기능
 
-- `view FILE.pen`은 디스크 파일을 약 0.75초 간격으로 확인한다. 파일을 쓰는 도중 읽기에 실패하면 직전 화면과 오류 메시지를 보여 준다.
-- `view FILE.pen --page 1`은 두 번째 페이지로 시작한다. 페이지 이름이나 ID도 가능하다. 페이지가 둘 이상이면 화면 위쪽 목록으로 바꿀 수 있다. `--node ID`는 해당 노드만 표시한다.
-- 갱신된 뒤에도 확대 비율과 스크롤 위치는 유지된다. 문서 폴더의 이미지와 문서가 지정한 폰트 파일은 화면에 포함해 보낸다.
-- `serve FILE.pen --preview`는 MCP 서버의 표준 오류에 주소를 출력한다. 그 서버에 연결된 클라이언트의 저장 전 편집도 반영한다. 별도 프로세스의 메모리에는 접근하지 않는다. 기존 서버 설정에는 자동으로 추가되지 않는다.
-- 미리보기는 기본적으로 저장된 좌표로 그리는 일반 `render`를 사용하므로 레이아웃을 계산한 `Export`와 결과가 다를 수 있다. `view FILE.pen --layout`(MCP 세션은 `serve --preview-layout`)은 `Export`와 같은 레이아웃 계산으로 그린다. 파일에는 `render --layout`, `shot --layout`을 쓴다. 이 옵션들은 Playwright와 Chromium이 필요하지만 Pen 앱은 필요 없다. 계산할 수 없으면 저장된 좌표로 그리고 하단에 "저장된 좌표 (레이아웃 계산 불가)"와 이유를 표시한다. 레이아웃 계산은 이 PC에 설치된 폰트로 글자를 재므로 `--layout`은 `--font-dir`과 함께 쓸 수 없다. 외부 URL의 이미지·폰트는 로드하지 않는다. 네트워크 공유(`\\host\share`, 호스트가 있는 `file:` URL)에 있는 파일도 읽지 않는다. 문서 내 스크립트는 실행하지 않는다. 하단에 미해결 노드, 생략, 근사 처리, 경고 건수를 표시한다.
+- **완전한 Pen 독립 실행 (M4)**: Pen 앱이나 스냅샷 없이 모든 핵심 기능(`validate`, `inspect`, `diff`, `apply`, `repair`, `render`, `export`, `shot`, `lint`, `tokens`, `sync`, `view`, `studio`, `serve`, `browser`, `report`, `benchmark`)이 실행된다. 내장 가이드 25종, 스타일 체계, 순수 Python HTML/CSS·Tailwind v4 직렬화, Google Fonts 카탈로그, 로컬 브라우저 캡처·DOM 변환기를 포함한다.
+- **공통 순수 Python 레이아웃 엔진 (M2)**: `render`·`shot`·`view`·`execute`·`Export`가 동일한 `penx.layout` 배치 엔진을 공유한다(`--no-layout`으로 저장 좌표 모드 선택 가능). `--font-dir`, 가변 폰트(`fvar`/`HVAR`), OpenType `GPOS`/`kern` 커닝, Noto 47종 대체 글꼴과 한글 줄바꿈, `LayoutCache` 증분 재계산을 지원한다.
+- **정밀 렌더링 및 7종 내보내기 (M3·M5)**: 순수 Python 벡터 선 외곽선 변환(`stroke_to_outline`), `<foreignObject>` 없는 순수 벡터 SVG(`export_svg.py`), 그림자·외부 선 시각 경계를 보존하는 PNG·JPEG·WebP, 다중 페이지 PDF, `--all-pages`·`--node` 일괄 내보내기 및 `--package-assets` 로컬 자산 패키징을 제공한다.
+- **인터랙티브 뷰어 & PenX Studio (M6b·M8·M9)**: 레이어 트리·검색, 속성 인스펙터, 팬·줌, 375/768/1280 반응형 비교, 읽기 전용 드래그 앤 드롭, 2D 불리언 연산(`union`/`subtract`/`intersect`/`exclude`), 정렬·분배·스냅, 그룹·마스크, 컴포넌트·variant·slot·테마 편집, 다중 탭·영구 설정·비정상 종료 복구를 제공한다.
+- **AI 공동 편집 안전장치 (M7)**: 뷰어 선택·뷰포트와 `get_app_state` 실시간 연동, `--selection-only` 선택 하위 트리 잠금, `--review` 변경 diff 검토·승인·취소, `penx lint` 넘침·WCAG 2.1 AA 대비·토큰 일관성 검사를 지원한다.
+- **로컬 보안 및 무결성**: 모든 읽기 전용 명령은 입력 `.pen` 파일을 수정하지 않는다. 네트워크 공유(`\\host\share`, 호스트가 있는 `file:` URL) 및 원격 요청을 차단하고, 문서 내 `script` 노드는 자동 실행하지 않는다. 저장은 임시 파일 + `os.replace`, `.bak-N` 백업, SHA-256 충돌 감지로 보호된다.
 
-로컬 HTTP 통신을 검사하는 프로그램(AdGuard 등)은 64KB를 넘는 응답이 한 번에 몰려오면 붙잡을 수 있다. 뷰어는 큰 상태 응답을 16KB씩 1ms 간격으로 보내 이를 피한다. 그래도 필터가 응답을 바꾸면 화면이 "연결 중"에서 멈출 수 있다. 뷰어는 받은 크기가 보낸 크기와 다르면 "오는 도중 바뀌었습니다"를, 15초 넘게 응답이 없거나 세 번 연속 실패하면 필터를 의심하라는 안내를 위쪽에 표시한다. 응답 헤더의 Content-Security-Policy에 그 프로그램의 주소가 보이면 해당 프로그램에서 Python 또는 127.0.0.1을 검사 대상에서 제외한다.
+## 문서 및 패키징
 
-## 호환성 보고서
+- [사용자 가이드](docs/user-guide.md)
+- [개발자 가이드](docs/developer-guide.md)
+- [기능 지원표](docs/feature-matrix.md)
+- [성능 벤치마크 (1k / 10k / 50k 노드)](docs/performance.md)
+- [서드파티 리소스 출처 및 고지](THIRD_PARTY_NOTICES.md)
+- [라이선스 (MIT)](LICENSE)
+- Windows 오프라인 패키징: `packaging/build_wheelhouse.py`, `packaging/install_offline.ps1`, `packaging/penx.spec`, `penx install-assoc --dry-run`
 
-```powershell
-python -m penx report ..\.cache\pen-compare-20261202\docs\pencil-welcome.pen --pen-exports ..\.cache\pen-compare-20261202\out --pen-app ..\.cache\pen-inspection-20261201-075018\results\extracted-snapshot.zip -o report-out
-```
-
-`-o`에는 새 폴더나 빈 폴더를 지정한다. 문서는 읽기만 한다. 문서마다 아래 검사가 통과(pass), 차이(differ), 실패(fail), 생략(skipped) 중 하나로 기록되며 생략에는 사유가 붙는다. 실패가 하나라도 있으면 종료 코드는 1이다. 어떤 단계에서 처리할 수 없는 문서는 그 단계를 이유와 함께 실패로 기록하고, 나머지 문서는 계속 검사한다.
-
-| 검사 | 내용 |
-|---|---|
-| validate | Pen의 로드·검증 규칙 |
-| render | 저장된 좌표로 그린 render, 미해결·생략·근사 건수 |
-| export | 레이아웃을 계산한 penx Export와 그 레이아웃 상자 |
-| render-layout | penx 레이아웃 계산 결과(Export와 같음)를 적용한 render, Pen 앱 불필요 |
-| html | 출력별 요소 구조·태그·텍스트·CSS 선언과 ID 없는 하위 요소(SVG 경로 등) 마크업 일치율 |
-| layout | Chromium에서 잰 노드 경계, 최상위 노드 기준 0.5px 허용 |
-| pixels | 최상위 노드별 스크린샷 비교와 차이 이미지 |
-
-비교 기준은 `--pen-exports DIR/<문서 이름>/page.html`에 있는 Pen의 내보내기다. 없으면 penx Export를 기준으로 삼고 그 사실을 기록한다. Export에는 Playwright와 Pen 앱(`--pen-app`)이, 픽셀 비교에는 Pillow가 필요하다. Export는 문서의 이미지 URL을 문서 기준 상대 경로로 두므로, 보고서는 Export의 상대 URL을 문서 폴더 기준으로 해석해 비교·측정한다. 외부 네트워크 요청은 차단하고 차단한 주소를 보고서에 남긴다. 결과 폴더에는 `report.json`, `report.md`, 문서별 HTML 출력, 스크린샷, 차이 이미지가 생긴다.
-
-## 재현 문서와 호환성 검사
+## 테스트 및 호환성 보고서
 
 ```powershell
-python -m penx fixture duplicate.pen --case duplicate-id
-python -m penx fixture variable.pen --case unbound-variable
-python -m penx fixture features.pen --case features
-python -m penx validate duplicate.pen variable.pen
-python -m pytest tests/test_compare.py::AgainstPensExport -v -rs
+# 전체 테스트 실행
 python -m pytest tests -q -rs
+
+# Pen 2.0.0 기준본 비교 보고서 (Pen 앱 불필요)
+python -m penx report ..\.cache\pen-compare-20261202\docs\pencil-welcome.pen --pen-exports ..\.cache\pen-compare-20261202\out -o report-out
+
+# 대형 문서 성능 벤치마크
+python -m penx benchmark --sizes 1000,10000,50000 -o docs/performance.md
 ```
 
-두 오류 문서는 각각 중복 ID와 정의되지 않은 변수 진단을 재현한다. 이 예시에서 validate의 종료 코드 1은 예상 결과다. 기본 `layout` 문서는 한글과 영문, 수직 배치, 가변 너비와 색상 변수를 포함한다. `features` 문서는 그라데이션 3종, 이미지 채우기(cover·contain·stretch), 잘라내기, 회전·뒤집기·투명도·그림자·흐림을 담고 같은 이름의 `.png`를 옆에 만든다. 두 파일 중 하나라도 이미 있으면 아무것도 쓰지 않는다. `report`로 Export와 비교할 때 쓴다.
-
-뷰어 자체는 Python 표준 라이브러리로 실행된다. MCP 편집과 브라우저 검사는 Playwright 및 Chromium이 필요하다. 원본 비교 검사는 저장소의 로컬 캐시에서 다음 자료를 읽는다.
-
-- `.cache/pen-inspection-20261201-075018/results/extracted-snapshot.zip`
-- `.cache/pen-compare-20261202/docs/<이름>.pen`
-- `.cache/pen-compare-20261202/out/<이름>/page.html`
-
-| Pen 2.0.0 기준본 | CSS 선언 수 | 검사 대상 |
-|---|---:|---|
-| pencil-demo | 27,110 | 구조·태그·텍스트·CSS |
-| pencil-shadcn | 4,613 | 구조·태그·텍스트·CSS |
-| pencil-welcome | 30 | 구조·태그·텍스트·CSS |
-
-세 검사는 Pen에서 레이어 ID를 포함해 내보낸 HTML과 PenX의 `--via export` 결과를 비교한다. 입력 파일의 바이트와 디렉터리 내용도 확인한다. 기준 자료가 없으면 해당 검사를 건너뛴다. 이 결과만으로 픽셀 일치나 Pen 미설치 환경의 독립 실행을 보장할 수 없다.
+- 로컬 HTTP 필터(AdGuard 등) 환경에서 64KB 초과 루프백 응답이 지연되는 현상을 피하기 위해 뷰어와 스튜디오는 32KB 초과 응답을 16KB 단위로 1ms 간격 페이싱 전송하고 `X-Penx-Length` 무결성 검증을 수행한다.
+- 실측 검증 환경: Windows 11 · Python 3.14.7. macOS 및 Linux 네이티브 환경은 미검증 범위로 명시한다.

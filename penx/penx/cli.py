@@ -10,7 +10,7 @@ import sys
 from collections import Counter
 from pathlib import Path
 
-from . import check, patch, schema
+from . import __version__, check, patch, schema
 from .jsval import UNDEF, get, keys, to_plain
 from .model import walk
 from .penio import Issue, Loaded, PenLoadError, is_pen_format, load, parse_bytes, serialize, write_document
@@ -304,15 +304,13 @@ def _apply_report(a, report: dict, code: int) -> int:
 
 
 def _render(a, src: str):
-    """Render FILE to HTML; returns the Result or an exit code."""
+    """Render FILE to HTML; returns the Result or an exit code.
+
+    M2 default: uses PenX's shared pure-Python layout engine (fast, no Playwright required, supports --font-dir).
+    Pass --no-layout / --stored-geometry to draw raw stored coordinates instead.
+    """
     from .render import RenderError, render  # noqa: PLC0415 - keep validate/inspect start-up light
 
-    if a.font_dir and getattr(a, "layout", False):
-        # The layout pass measures text with the fonts installed here, as Export does; drawing with other fonts
-        # than it measured would wrap text into boxes made for different glyphs.
-        sys.stderr.write("--font-dir cannot be used with --layout: the layout pass measures text with the fonts "
-                         "installed on this machine, not the folder's\n")
-        return EXIT_LOAD
     try:
         ld, notes = _open(src, a.use_backup)
     except PenLoadError as exc:
@@ -325,44 +323,18 @@ def _render(a, src: str):
         sys.stderr.write(f"--font-dir {a.font_dir}: not a directory\n")
         return EXIT_LOAD
     base = Path(src).resolve().parent
+    use_layout = not getattr(a, "no_layout", False)
     try:
-        res = render(ld.doc, base=base, page=a.page, node=a.node, fit=a.fit, font_dir=font_dir)
-        if not getattr(a, "layout", False):
+        if not use_layout:
+            res = render(ld.doc, base=base, page=a.page, node=a.node, fit=a.fit, font_dir=font_dir)
             res.report["layout"] = "stored geometry"
             return res
-        boxes = _layout_boxes(a, src, ld.doc, a.node or res.report["page"]["id"])
-        if isinstance(boxes, int):
-            return boxes
-        res = render(ld.doc, base=base, page=a.page, node=a.node, fit=a.fit, font_dir=font_dir, boxes=boxes)
+        res = render(ld.doc, base=base, page=a.page, node=a.node, fit=a.fit, font_dir=font_dir, use_layout=True)
         res.report["layout"] = "layout pass"
         return res
     except RenderError as exc:
         sys.stderr.write(f"{src}: {exc}\n")
         return EXIT_LOAD
-
-
-def _layout_boxes(a, src: str, doc: dict, target: str):
-    """The boxes of the sandbox's layout pass (the layout Export and TakeScreenshot use), or an exit code."""
-    import importlib.util  # noqa: PLC0415
-
-    from .render.png import ShotError  # noqa: PLC0415
-    from .tools.execute import layout_boxes  # noqa: PLC0415
-
-    if importlib.util.find_spec("playwright") is None:
-        sys.stderr.write(f"{src}: --layout needs Playwright and Chromium for the layout pass\n")
-        return EXIT_LOAD
-    try:
-        boxes, why, unclosed = layout_boxes(doc, target, getattr(a, "browser", None), a.layout_timeout)
-    except ShotError as exc:
-        sys.stderr.write(f"{src}: --layout: {exc}\n")
-        return EXIT_LOAD
-    for reason in unclosed:
-        sys.stderr.write(f"{src}: --layout could not close {reason}\n")
-    if boxes is None or unclosed:
-        if why:
-            sys.stderr.write(f"{src}: the layout pass failed: {_short(why, 1000)}\n")
-        return EXIT_LOAD
-    return boxes
 
 
 def _render_summary(src: str, out: Path, r: dict) -> None:
@@ -447,40 +419,23 @@ def cmd_shot(a) -> int:
 
 
 def _export_unavailable(a) -> str | None:
-    """Why penx's Export cannot run here (it needs Playwright and Pen's app for Pen's code writer), or None."""
-    import importlib.util  # noqa: PLC0415
-
-    from .pen import PenApp, PenAppError  # noqa: PLC0415
-
+    """Why penx's standalone pure-Python HTML Export cannot run here, or None."""
     if a.use_backup:
         return "--use-backup draws Pen's recovery backup; Export reads the file itself"
     if a.font_dir:
         return "--font-dir reaches render only; Export lays text out with the fonts the document names"
-    if importlib.util.find_spec("playwright") is None:
-        return "Playwright is not installed"
-    try:
-        PenApp.locate(a.pen_app)
-    except PenAppError as exc:
-        return str(exc)
     return None
 
 
-class _ExportUnavailable(Exception):
-    """No browser started for Export."""
-
-
 def _exported(a, src: str, unclosed: list[str]):
-    """FILE's page (or --node) through penx's Export(..., "html-css", {includeLayerIds: true}), the counterpart
-    of Pen's export: the sandbox lays the document out first. Returns the HTML or an exit code, and raises
-    _ExportUnavailable when no browser starts. What could not be closed is added to `unclosed`."""
+    """FILE's page (or --node) through penx's standalone Export(..., 'html-css', {includeLayerIds: true}).
+    Pure Python (shared layout + codegen): requires neither Pen app nor Playwright."""
     import tempfile  # noqa: PLC0415
 
+    from .export import Exporter, ExportError  # noqa: PLC0415
     from .render import RenderError, _pick_page  # noqa: PLC0415
-    from .render.png import ShotError  # noqa: PLC0415
     from .render import html as H  # noqa: PLC0415
     from .render.tree import expand  # noqa: PLC0415
-    from .tools.app import App  # noqa: PLC0415
-    from .tools.execute import Runtime  # noqa: PLC0415
 
     try:
         ld, notes = _open(src, False)
@@ -491,8 +446,8 @@ def _exported(a, src: str, unclosed: list[str]):
         sys.stderr.write(f"{src}: {n.code}: {n.message}\n")
     target = a.node
     if target is None:
-        exp = expand(ld.doc)
-        variables = H.Variables(ld.doc)
+        exp = expand(ld.doc, base=Path(src).resolve().parent)
+        variables = H.Variables(ld.doc, base=Path(src).resolve().parent)
         try:
             target = _pick_page([H.build(p, None, variables.default_theme, variables) for p in exp.pages],
                                 a.page).r.id
@@ -502,20 +457,10 @@ def _exported(a, src: str, unclosed: list[str]):
     with tempfile.TemporaryDirectory(prefix="penx-compare-") as tmp:
         out = Path(tmp) / "export.html"
         try:
-            app = App(src, Runtime(a.browser, a.timeout), pen_app=a.pen_app, workspace=tmp)
-        except PenLoadError as exc:
-            _load_error(src, exc, False)
-            return EXIT_LOAD
-        try:
-            code = f"Export([{json.dumps(target)}], \"html-css\", {json.dumps(str(out))}, {{includeLayerIds: true}})"
-            r = app.call("execute", {"uri": app.session.uri, "description": "compare", "input": code})
-        except ShotError as exc:
-            raise _ExportUnavailable(str(exc)) from None
-        finally:
-            # what fails to close stays owned by the runtime, so a second close retries exactly those
-            unclosed += app.close() and app.close()
-        if r.is_error or not out.is_file():
-            sys.stderr.write(f"{src}: penx's Export failed: {_short(r.text, 1000)}\n")
+            exporter = Exporter(ld.doc, Path(src).resolve(), Path(tmp))
+            exporter.run([{"id": target, "path": target}], "html-css", str(out), {"includeLayerIds": True})
+        except (ExportError, OSError) as exc:
+            sys.stderr.write(f"{src}: penx's Export failed: {_short(str(exc), 1000)}\n")
             return EXIT_LOAD
         return out.read_text(encoding="utf-8")
 
@@ -594,6 +539,7 @@ def _unclosed_exit(unclosed: list[str], code: int) -> int:
 
 
 def cmd_serve(a) -> int:
+    from .lifecycle import McpLifecycle  # noqa: PLC0415
     from .serve import serve  # noqa: PLC0415
     from .tools.app import App  # noqa: PLC0415
     from .tools.execute import Runtime  # noqa: PLC0415
@@ -601,7 +547,9 @@ def cmd_serve(a) -> int:
     try:
         app = App(a.file, Runtime(a.browser, a.timeout), pen_app=a.pen_app, workspace=a.workspace,
                   enable_start_task=a.enable_start_task, enable_open_canvas=a.enable_open_canvas,
-                  disable_save_tool=a.disable_save_tool, enable_browser=a.enable_browser)
+                  disable_save_tool=a.disable_save_tool, enable_browser=a.enable_browser,
+                  selection_only=a.selection_only, review_mode=a.review,
+                  allow_multi_canvas=a.multi_canvas)
     except PenLoadError as exc:
         _load_error(a.file, exc, False)
         return EXIT_LOAD
@@ -614,14 +562,15 @@ def cmd_serve(a) -> int:
                              "serves the file itself\n")
     where = session.uri if session is not None else f"no document yet (new ones go to {app.workspace})"
     sys.stderr.write(f"penx serve: {where} (MCP on stdio; tools: {', '.join(app.tool_names())})\n")
+    lifecycle = McpLifecycle(doc_path=session.path if session is not None else None)
     if not (a.preview or a.preview_layout):
-        return serve(app)
+        return serve(app, lifecycle=lifecycle)
     from .preview import Preview
 
-    preview = Preview(layout=a.preview_layout, browser=a.browser)
+    preview = Preview(layout=not getattr(a, "no_preview_layout", False), browser=a.browser)
     with preview:
         print(f"PenX preview: {preview.url}", file=sys.stderr, flush=True)
-        code = serve(app, preview=preview)
+        code = serve(app, preview=preview, lifecycle=lifecycle)
     for reason in preview.unclosed:
         print(f"penx serve: preview could not close {reason}", file=sys.stderr)
     return EXIT_LOAD if preview.unclosed else code
@@ -663,10 +612,14 @@ def cmd_report(a) -> int:
     if a.pen_exports and not Path(a.pen_exports).is_dir():
         print(f"penx report: --pen-exports {a.pen_exports}: not a folder", file=sys.stderr)
         return EXIT_LOAD
+    if a.pen_mcp and not Path(a.pen_mcp).is_dir():
+        print(f"penx report: --pen-mcp {a.pen_mcp}: not a folder", file=sys.stderr)
+        return EXIT_LOAD
     try:
         r = report.run([Path(f) for f in a.files], out, page=a.page,
                        pen_exports=Path(a.pen_exports) if a.pen_exports else None, pen_app=a.pen_app,
-                       browser=a.browser, timeout=a.timeout, argv=a.argv)
+                       browser=a.browser, timeout=a.timeout, argv=a.argv,
+                       pen_mcp=Path(a.pen_mcp) if a.pen_mcp else None)
     except OSError as exc:
         print(f"penx report: {exc}", file=sys.stderr)
         return EXIT_LOAD
@@ -680,7 +633,331 @@ def cmd_report(a) -> int:
             for name, c in report.statuses(d):
                 if c["status"] != "pass":
                     print(f"  {Path(d['file']).name}  {name}: {c['status']}  {report._detail(name, c)}")
+        for name, c in (r.get("mcp") or {}).items():
+            if c["status"] != "pass":
+                print(f"  mcp:{name}: {c['status']}  {report._detail(f'mcp:{name}', c)}")
     return EXIT_FINDINGS if r["summary"]["fail"] else EXIT_OK
+
+
+def cmd_repair(a) -> int:
+    from . import repair  # noqa: PLC0415
+
+    src = Path(a.file)
+    if not src.is_file():
+        sys.stderr.write(f"penx repair: file not found: {a.file}\n")
+        return EXIT_LOAD
+    try:
+        res, backup = repair.repair_file(src, output=a.output, dry_run=a.dry_run)
+    except (OSError, ValueError) as exc:
+        sys.stderr.write(f"penx repair: {exc}\n")
+        return EXIT_LOAD
+    target = Path(a.output) if a.output else src
+    payload = {
+        "file": str(src),
+        "target": str(target),
+        "changed": res.changed,
+        "written": (not a.dry_run) and (res.changed or a.output is not None),
+        "backup": str(backup) if backup else None,
+        "actions": [x.as_dict() for x in res.actions],
+        "remainingErrors": res.remaining_issues,
+    }
+    if a.json:
+        _emit_json(payload)
+    else:
+        print(f"{target}: {len(res.actions)} repair action(s), {len(res.remaining_issues)} remaining error(s)")
+        for x in res.actions:
+            print(f"  {x.code:<24} {x.path or '-'}  {x.message}")
+        if backup:
+            print(f"  backup: {backup}")
+    return EXIT_FINDINGS if res.remaining_issues else EXIT_OK
+
+
+def cmd_export(a) -> int:
+    from .export import FORMATS, HTML_FORMATS, Exporter, ExportError  # noqa: PLC0415
+    from .render import RenderError, _pick_page  # noqa: PLC0415
+    from .tools.execute import Runtime  # noqa: PLC0415
+
+    src = Path(a.file)
+    try:
+        ld, notes = _open(a.file, a.use_backup)
+    except PenLoadError as exc:
+        report = _load_error(a.file, exc, a.json)
+        if report is not None:
+            _emit_json(report)
+        return EXIT_LOAD
+    for n in notes:
+        sys.stderr.write(f"{a.file}: {n.code}: {n.message}\n")
+
+    fmt = a.format
+    if fmt not in FORMATS:
+        sys.stderr.write(f"penx export: unsupported format {fmt!r}\n")
+        return EXIT_LOAD
+
+    needs_browser = fmt in ("png", "jpeg", "webp", "pdf")
+    runtime = Runtime(a.browser, a.timeout) if needs_browser else None
+    out_path = Path(a.output)
+    workspace = out_path.parent if fmt in HTML_FORMATS else out_path
+    unclosed: list[str] = []
+    try:
+        exporter = Exporter(ld.doc, src.resolve(), workspace, runtime=runtime)
+        targets: list[dict] = []
+        if a.nodes:
+            for nid in a.nodes:
+                targets.append({"id": nid.replace("/", "_"), "path": nid})
+        elif a.all_pages:
+            for pg in exporter.pages:
+                targets.append({"id": pg.r.id, "path": pg.r.id})
+        else:
+            try:
+                pg = _pick_page(exporter.pages, a.page)
+            except RenderError as exc:
+                sys.stderr.write(f"{a.file}: {exc}\n")
+                return EXIT_LOAD
+            targets.append({"id": pg.r.id, "path": pg.r.id})
+        if not targets:
+            sys.stderr.write(f"{a.file}: no pages or nodes to export\n")
+            return EXIT_LOAD
+
+        options = {
+            "scale": a.scale,
+            "quality": a.quality,
+            "includeHtmlScaffold": not a.no_scaffold,
+            "includeLayerIds": a.layer_ids,
+            "includeLayerNames": not a.no_layer_names,
+            "packageAssets": a.package_assets,
+        }
+        # Batch HTML exports across multiple pages/nodes when --all-pages or multiple --node targets given
+        if fmt in HTML_FORMATS and a.all_pages and len(targets) > 1:
+            all_files: list[str] = []
+            all_warnings: list[str] = []
+            out_dir = out_path
+            out_dir.mkdir(parents=True, exist_ok=True)
+            for t in targets:
+                res = exporter.run([t], fmt, str(out_dir / f"{t['id']}.html"), options)
+                all_files.extend(res.files)
+                all_warnings.extend(w for w in res.warnings if w not in all_warnings)
+            exported_files, warnings = all_files, all_warnings
+        else:
+            res = exporter.run(targets, fmt, str(out_path), options)
+            exported_files, warnings = res.files, res.warnings
+    except (ExportError, OSError) as exc:
+        sys.stderr.write(f"penx export: {exc}\n")
+        return EXIT_LOAD
+    finally:
+        if runtime is not None:
+            unclosed = runtime.close()
+            for reason in unclosed:
+                sys.stderr.write(f"penx export: could not close {reason}\n")
+
+    if unclosed:
+        return EXIT_LOAD
+    payload = {"file": a.file, "format": fmt, "files": exported_files, "warnings": warnings}
+    if a.json:
+        _emit_json(payload)
+    else:
+        for f in exported_files:
+            print(f"Exported {f}")
+        for w in warnings:
+            sys.stderr.write(f"warning: {w}\n")
+    return EXIT_OK
+
+
+def cmd_studio(a) -> int:
+    from .studio import Studio  # noqa: PLC0415
+    from .tools.app import empty_document  # noqa: PLC0415
+
+    paths: list[Path] = []
+    for raw in a.files:
+        p = Path(raw)
+        if not p.exists():
+            if a.new:
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_text(empty_document(), encoding="utf-8")
+            else:
+                print(f"penx studio: file not found: {raw} (pass --new to create it)", file=sys.stderr)
+                return EXIT_LOAD
+        paths.append(p)
+    studio = Studio(paths)
+    try:
+        with studio:
+            print(studio.url, flush=True)
+            while studio.thread.is_alive():
+                studio.thread.join(0.5)
+    except KeyboardInterrupt:
+        pass
+    except OSError as exc:
+        print(f"penx studio: {exc}", file=sys.stderr)
+        return EXIT_LOAD
+    return EXIT_OK
+
+
+def cmd_benchmark(a) -> int:
+    from . import benchmark  # noqa: PLC0415
+
+    try:
+        sizes = tuple(int(x.strip()) for x in a.sizes.split(",") if x.strip())
+    except ValueError:
+        sys.stderr.write(f"--sizes {a.sizes!r}: expected comma-separated integers\n")
+        return EXIT_LOAD
+    rep = benchmark.run_benchmarks(sizes)
+    if a.output:
+        out = Path(a.output)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        text = (json.dumps(rep, ensure_ascii=False, indent=2) + "\n") if a.json else benchmark.markdown(rep)
+        out.write_text(text, encoding="utf-8")
+    if a.json:
+        _emit_json(rep)
+    else:
+        sys.stdout.write(benchmark.markdown(rep))
+    return EXIT_OK
+
+
+def cmd_mcp_config(a) -> int:
+    from .lifecycle import mcp_client_config  # noqa: PLC0415
+
+    cfg = mcp_client_config(
+        a.client, file_path=a.file, workspace=a.workspace,
+        enable_browser=a.enable_browser, preview=a.preview, review=a.review,
+    )
+    _emit_json(cfg)
+    return EXIT_OK
+
+
+def cmd_install_assoc(a) -> int:
+    from . import file_assoc  # noqa: PLC0415
+
+    actions = file_assoc.plan_association(a.executable)
+    dry_run = a.dry_run
+    if not dry_run and not a.yes:
+        if not a.json and sys.stdin.isatty():
+            print("Planned PenX Windows .pen HKCU file association changes:")
+            for act in actions:
+                print(f"  HKCU\\{act.key} [{act.value_name or '(Default)'}] = {act.new_value} "
+                      f"(was: {act.previous_value!r})")
+            try:
+                ans = input("Apply these HKCU registry changes? [y/N]: ").strip().lower()
+            except EOFError:
+                ans = ""
+            dry_run = ans not in ("y", "yes")
+        else:
+            dry_run = True
+    res = file_assoc.apply_association(actions, dry_run=dry_run)
+    if a.json:
+        _emit_json(res)
+    else:
+        mode = "DRY RUN (pass --yes to apply)" if res["dryRun"] else "APPLIED"
+        print(f"PenX Windows .pen file association [{mode}]:")
+        for act in res["actions"]:
+            print(f"  HKCU\\{act['key']} [{act['value_name'] or '(Default)'}] = {act['new_value']} "
+                  f"(was: {act['previous_value']!r})")
+        if res.get("backup"):
+            print(f"  backup saved: {res['backup']}")
+    return EXIT_OK
+
+
+def cmd_tokens(a) -> int:
+    from . import design_system  # noqa: PLC0415
+
+    src = Path(a.file)
+    try:
+        ld, _ = _open(a.file, a.use_backup)
+    except PenLoadError as exc:
+        report = _load_error(a.file, exc, a.json)
+        if report is not None:
+            _emit_json(report)
+        return EXIT_LOAD
+    out_dir = Path(a.output)
+    title = a.title or src.stem
+    files = design_system.export_design_system(ld.doc, out_dir, title=title, base=src.resolve().parent, fmt=a.format)
+    payload = {"file": a.file, "output": str(out_dir.resolve()), "format": a.format, "files": files}
+    if a.json:
+        _emit_json(payload)
+    else:
+        for f in files:
+            print(f"Wrote {f}")
+    return EXIT_OK
+
+
+def cmd_sync(a) -> int:
+    from . import design_system  # noqa: PLC0415
+    from .session import DocumentSession  # noqa: PLC0415
+
+    src = Path(a.file)
+    if not src.is_file():
+        sys.stderr.write(f"penx sync: file not found: {a.file}\n")
+        return EXIT_LOAD
+    try:
+        sess = DocumentSession.open(src, record_recovery=False)
+    except (PenLoadError, OSError) as exc:
+        sys.stderr.write(f"penx sync: {exc}\n")
+        return EXIT_LOAD
+    rep = design_system.sync_imports(sess, apply=not a.dry_run)
+    backup = None
+    saved = False
+    if not a.dry_run and sess.dirty:
+        backup = sess.save()
+        saved = True
+    payload = {
+        "file": str(src),
+        "dryRun": bool(a.dry_run),
+        "saved": saved,
+        "backup": str(backup) if backup else None,
+        **rep.as_dict(),
+    }
+    if a.json:
+        _emit_json(payload)
+    else:
+        print(f"{src}: updated components {len(rep.updated_components)}, updated tokens {len(rep.updated_tokens)}, "
+              f"preserved overrides {rep.preserved_overrides}, errors {len(rep.errors)}")
+        for e in rep.errors:
+            print(f"  error: {e}")
+    return EXIT_FINDINGS if rep.errors else EXIT_OK
+
+
+def cmd_lint(a) -> int:
+    from . import lint  # noqa: PLC0415
+
+    src = Path(a.file)
+    try:
+        ld, notes = _open(a.file, a.use_backup)
+    except PenLoadError as exc:
+        report = _load_error(a.file, exc, a.json)
+        if report is not None:
+            _emit_json(report)
+        return EXIT_LOAD
+    findings = lint.lint_document(ld.doc, base=src.resolve().parent, page=a.page, strict=a.strict)
+    summary = lint.summarize(findings)
+    if a.json:
+        _emit_json({
+            "file": a.file,
+            "findings": [f.as_dict() for f in findings],
+            "summary": summary,
+        })
+    else:
+        print(f"{a.file}: {summary['counts']['error']} error(s), {summary['counts']['warning']} warning(s), "
+              f"{summary['counts']['info']} info")
+        for f in findings:
+            print(f"  {f.severity:<7} {f.code:<26} {f.node_id or '-'}  {_short(f.message)}")
+    failing = summary["counts"]["error"] or (a.strict and summary["counts"]["warning"])
+    return EXIT_FINDINGS if failing else EXIT_OK
+
+
+def cmd_matrix(a) -> int:
+    from . import matrix  # noqa: PLC0415
+
+    if a.json:
+        text = json.dumps(matrix.as_dict(), ensure_ascii=False, indent=2) + "\n"
+    else:
+        text = matrix.markdown()
+    if a.output:
+        out = Path(a.output)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(text, encoding="utf-8")
+    elif a.json:
+        _emit_json(matrix.as_dict())
+    else:
+        sys.stdout.write(text)
+    return EXIT_OK
 
 
 def _render_options(p: argparse.ArgumentParser) -> None:
@@ -732,7 +1009,7 @@ def _max_coord(p: argparse.ArgumentParser) -> None:
 
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="penx", description="Work with Pen .pen documents without Pen.")
-    p.add_argument("--version", action="version", version=f"penx (document schema {schema.DOCUMENT_VERSION})")
+    p.add_argument("--version", action="version", version=f"penx {__version__} (document schema {schema.DOCUMENT_VERSION})")
     sub = p.add_subparsers(dest="command", required=True)
 
     v = sub.add_parser("validate", help="check documents against Pen's validator and load rules")
@@ -775,9 +1052,10 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("--json", action="store_true", help="print the render report as JSON")
     _render_options(r)
     r.add_argument("--layout", action="store_true",
-                   help="lay the document out first (penx's sandbox layout pass, as Export and TakeScreenshot do; "
-                        "needs Playwright) instead of drawing the stored geometry")
-    r.add_argument("--layout-timeout", type=float, default=60.0, help="seconds the layout pass may run")
+                   help="use PenX's shared layout pass (enabled by default since M2)")
+    r.add_argument("--no-layout", "--stored-geometry", action="store_true", dest="no_layout",
+                   help="skip the layout pass and draw raw stored coordinates instead")
+    r.add_argument("--layout-timeout", type=float, default=60.0, help="seconds an external layout pass may run")
     r.set_defaults(func=cmd_render)
 
     view = sub.add_parser("view", help="watch a .pen file in a read-only local browser preview")
@@ -785,9 +1063,11 @@ def build_parser() -> argparse.ArgumentParser:
     target = view.add_mutually_exclusive_group()
     target.add_argument("--page", help="page index, id or name")
     target.add_argument("--node", help="show only this node id")
-    view.add_argument("--layout", action="store_true", help="draw with penx's layout pass, as Export does (needs "
-                                                           "Playwright; falls back to the stored geometry and says so)")
-    view.add_argument("--browser", help="Chromium/Chrome/Edge executable for --layout")
+    view.add_argument("--layout", action="store_true", default=True,
+                      help="draw with PenX's shared layout pass (default since M2)")
+    view.add_argument("--no-layout", "--stored-geometry", action="store_false", dest="layout",
+                      help="draw raw stored coordinates instead of running the layout pass")
+    view.add_argument("--browser", help="Chromium/Chrome/Edge executable (optional)")
     view.set_defaults(func=cmd_view)
 
     sh = sub.add_parser("shot", help="screenshot a rendered page at several widths, offline (exit 1 on "
@@ -801,9 +1081,10 @@ def build_parser() -> argparse.ArgumentParser:
     sh.add_argument("--json", action="store_true")
     _render_options(sh)
     sh.add_argument("--layout", action="store_true",
-                   help="lay the document out first (penx's sandbox layout pass, as Export and TakeScreenshot do; "
-                        "needs Playwright) instead of drawing the stored geometry")
-    sh.add_argument("--layout-timeout", type=float, default=60.0, help="seconds the layout pass may run")
+                    help="use PenX's shared layout pass (enabled by default since M2)")
+    sh.add_argument("--no-layout", "--stored-geometry", action="store_true", dest="no_layout",
+                    help="skip the layout pass and draw raw stored coordinates instead")
+    sh.add_argument("--layout-timeout", type=float, default=60.0, help="seconds an external layout pass may run")
     sh.set_defaults(func=cmd_shot)
 
     c = sub.add_parser("compare", help="compare Pen's html-css export (with layer ids) to penx's, element by element")
@@ -844,16 +1125,75 @@ def build_parser() -> argparse.ArgumentParser:
                     help="do not list save")
     sv.add_argument("--enable-browser", "--enable_browser", action="store_true", dest="enable_browser",
                     help="list browser (penx's own switch; it loads local pages only: file: and localhost URLs)")
-    sv.add_argument("--preview", action="store_true", help="print a live read-only preview URL to stderr")
-    sv.add_argument("--preview-layout", action="store_true", help="draw the preview with penx's layout pass "
-                                                                 "(implies --preview)")
+    sv.add_argument("--preview", action="store_true", help="print a live read-only preview URL to stderr (with shared layout)")
+    sv.add_argument("--preview-layout", action="store_true", help="alias for --preview (shared layout is enabled by default)")
+    sv.add_argument("--no-preview-layout", action="store_true",
+                    help="draw live preview with raw stored geometry instead of running the layout pass")
+    sv.add_argument("--selection-only", action="store_true",
+                    help="restrict AI execute edits to the currently selected node subtree(s)")
+    sv.add_argument("--review", action="store_true",
+                    help="stage AI execute mutations for explicit approve/reject review before committing")
+    sv.add_argument("--multi-canvas", action="store_true",
+                    help="allow open_canvas to hold and switch between multiple open documents")
     sv.set_defaults(func=cmd_serve)
+
+    st = sub.add_parser("studio", aliases=["edit"],
+                        help="open one or more .pen files in the interactive PenX Studio canvas editor")
+    st.add_argument("files", nargs="+", help=".pen file(s) to open as editor tabs")
+    st.add_argument("--new", action="store_true", help="create missing .pen file(s) as empty v2.26 documents")
+    st.set_defaults(func=cmd_studio)
+
+    bm = sub.add_parser("benchmark", help="measure large-document performance (1k / 10k / 50k nodes)")
+    bm.add_argument("--sizes", default="1000,10000,50000", help="comma-separated target node counts")
+    bm.add_argument("-o", "--output", help="write benchmark Markdown or JSON report to FILE")
+    bm.add_argument("--json", action="store_true")
+    bm.set_defaults(func=cmd_benchmark)
+
+    mc = sub.add_parser("mcp-config", help="print ready-to-paste MCP client configuration JSON")
+    mc.add_argument("--client", choices=("generic", "claude", "cursor", "codex", "antigravity"), default="generic")
+    mc.add_argument("--file", help="optional .pen document to open on startup")
+    mc.add_argument("--workspace", help="optional default workspace folder")
+    mc.add_argument("--enable-browser", action="store_true")
+    mc.add_argument("--preview", action="store_true")
+    mc.add_argument("--review", action="store_true")
+    mc.set_defaults(func=cmd_mcp_config)
+
+    ia = sub.add_parser("install-assoc", help="preview or apply per-user Windows .pen file association with backup")
+    ia.add_argument("--executable", help="custom penx.exe or python.exe path")
+    ia.add_argument("--dry-run", action="store_true", help="show planned registry changes without writing (default)")
+    ia.add_argument("--yes", action="store_true", help="approve and write planned HKCU registry keys after backup")
+    ia.add_argument("--json", action="store_true")
+    ia.set_defaults(func=cmd_install_assoc)
+
+    tk = sub.add_parser("tokens", help="export W3C Design Tokens JSON, CSS custom properties, and design system docs")
+    tk.add_argument("file")
+    tk.add_argument("-o", "--output", required=True, help="output folder for tokens.json, tokens.css, design-system.md/html")
+    tk.add_argument("-f", "--format", choices=("all", "json", "css", "md", "html"), default="all")
+    tk.add_argument("--title", help="design system documentation title")
+    tk.add_argument("--use-backup", action="store_true")
+    tk.add_argument("--json", action="store_true")
+    tk.set_defaults(func=cmd_tokens)
+
+    sy = sub.add_parser("sync", help="synchronize imported external .pen libraries while preserving instance overrides and themes")
+    sy.add_argument("file")
+    sy.add_argument("--dry-run", action="store_true", help="report upstream changes without writing to FILE")
+    sy.add_argument("--json", action="store_true")
+    sy.set_defaults(func=cmd_sync)
+
+    lt = sub.add_parser("lint", help="audit a .pen document for overflow, WCAG contrast, and token consistency")
+    lt.add_argument("file")
+    lt.add_argument("--page", help="audit only this page index, id, or name")
+    lt.add_argument("--strict", action="store_true", help="fail on warnings too and flag unnamed top-level frames")
+    lt.add_argument("--use-backup", action="store_true", help="lint Pen's newer recovery backup instead")
+    lt.add_argument("--json", action="store_true")
+    lt.set_defaults(func=cmd_lint)
 
     rp = sub.add_parser("report", help="one compatibility report: validate, render, Export, layout and pixels per "
                                        "document against Pen's export (exit 1 if a check fails)")
     rp.add_argument("files", nargs="+", help=".pen documents (only read)")
     rp.add_argument("-o", "--output", required=True, help="new or empty folder for report.json, report.md and images")
     rp.add_argument("--pen-exports", metavar="DIR", help="Pen's html-css exports with layer ids as DIR/<name>/page.html")
+    rp.add_argument("--pen-mcp", metavar="DIR", help="folder of recorded Pen MCP JSON responses to compare against")
     rp.add_argument("--page", help="page index, id or name in every document (default: the first)")
     rp.add_argument("--pen-app", metavar="PATH", help="Pen's app.asar, unpacked folder or snapshot ZIP for Export")
     rp.add_argument("--browser", help="Chromium/Chrome/Edge executable")
@@ -861,9 +1201,47 @@ def build_parser() -> argparse.ArgumentParser:
     rp.add_argument("--json", action="store_true")
     rp.set_defaults(func=cmd_report)
 
+    rep = sub.add_parser("repair", help="salvage and normalize a damaged or legacy .pen file safely with backup")
+    rep.add_argument("file")
+    rep.add_argument("-o", "--output", help="write repaired document to this path instead of updating FILE")
+    rep.add_argument("--dry-run", action="store_true", help="report repair actions without writing")
+    rep.add_argument("--json", action="store_true")
+    rep.set_defaults(func=cmd_repair)
+
+    ex = sub.add_parser("export", help="export a .pen document to png, jpeg, webp, svg, pdf, html-css or html-tailwind")
+    ex.add_argument("file")
+    ex.add_argument("-f", "--format", required=True,
+                    choices=("png", "jpeg", "webp", "svg", "pdf", "html-css", "html-tailwind"),
+                    help="output format")
+    ex.add_argument("-o", "--output", required=True,
+                    help="output file (html-css/html-tailwind) or folder (png/jpeg/webp/svg/pdf or batch)")
+    ex.add_argument("--page", help="page index, id or name (default: the first page)")
+    ex.add_argument("--all-pages", action="store_true", help="export every page in the document")
+    ex.add_argument("--node", action="append", dest="nodes", metavar="ID",
+                    help="export specific node id(s); pass multiple times for batch export")
+    ex.add_argument("--scale", type=float, default=2.0, help="raster export scale factor (default %(default)g)")
+    ex.add_argument("--quality", type=int, help="JPEG/WebP quality (1..100)")
+    ex.add_argument("--no-scaffold", action="store_true", help="omit <!doctype html> wrapper for HTML formats")
+    ex.add_argument("--layer-ids", action="store_true", help="include data-pencil-id attributes")
+    ex.add_argument("--no-layer-names", action="store_true", help="omit data-pencil-name attributes")
+    ex.add_argument("--package-assets", action="store_true",
+                    help="copy referenced local images/fonts into assets/ next to HTML output and rewrite URLs")
+    ex.add_argument("--use-backup", action="store_true", help="export Pen's newer recovery backup instead")
+    ex.add_argument("--browser", help="Chromium/Chrome/Edge executable for raster/PDF export")
+    ex.add_argument("--timeout", type=float, default=60.0, help="browser timeout in seconds")
+    ex.add_argument("--json", action="store_true")
+    ex.set_defaults(func=cmd_export)
+
+    mx = sub.add_parser("matrix", help="print or write the PenX feature support matrix")
+    mx.add_argument("--json", action="store_true", help="output JSON instead of Markdown")
+    mx.add_argument("-o", "--output", help="write to FILE instead of stdout")
+    mx.set_defaults(func=cmd_matrix)
+
+    from . import fixture as _fixture  # noqa: PLC0415
+
     fixture = sub.add_parser("fixture", help="create a reproducible .pen test document without overwriting files")
     fixture.add_argument("file")
-    fixture.add_argument("--case", choices=("layout", "duplicate-id", "unbound-variable", "features"),
+    fixture.add_argument("--case", choices=_fixture.CASES,
                          default="layout", help="features: fills, masks and transforms, with FILE's .png next to it")
     fixture.set_defaults(func=cmd_fixture)
     return p

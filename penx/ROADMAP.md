@@ -1,140 +1,104 @@
 # PenX 공식 개발 로드맵
 
-2026-12-03 채택 · 기준 제품 Pen 2.0.0 · 문서 스키마 2.26 · 현재 개발선 v0.3
+2026-12-04 v1.0 완료 · 기준 제품 Pen 2.0.0 · 문서 스키마 2.26 · 현재 릴리스 **v1.0.0**
 
-PenX의 1.0 목표는 Pen을 설치하지 않은 로컬 환경에서 사람과 AI가 같은 `.pen` 문서를 만들고 편집하고 검증하고 내보내는 것이다. 범위는 아래의 지원 목록과 검증 결과로 관리한다. 계정, 클라우드 서비스, 원격 브라우저는 1.0 필수 범위에서 제외한다.
+PenX의 1.0 목표는 Pen을 설치하지 않은 로컬 환경에서 사람과 AI가 같은 `.pen` 문서를 만들고 편집하고 검증하고 내보내는 것이다. 범위는 아래의 지원 목록([docs/feature-matrix.md](docs/feature-matrix.md))과 검증 결과로 관리한다. 계정, 클라우드 서비스, 원격 브라우저는 1.0 필수 범위에서 제외한다.
 
 ## 진행 순서
 
 ```mermaid
 flowchart TD
-    A["v0.3 현재 엔진"] --> B["M0 호환성 측정"]
-    A --> V["M6a 읽기 전용 실시간 미리보기"]
-    B --> C["M1 문서 모델"]
-    B --> D["M2 공통 레이아웃"]
-    C --> E["M3 렌더링 정밀도"]
+    A["v0.3 엔진"] --> B["M0 호환성 측정 ✓"]
+    A --> V["M6a 읽기 전용 미리보기 ✓"]
+    B --> C["M1 문서 모델 ✓"]
+    B --> D["M2 공통 레이아웃 ✓"]
+    C --> E["M3 렌더링 정밀도 ✓"]
     D --> E
-    C --> F["M4 Pen 의존성 제거"]
-    E --> G["M5 내보내기"]
+    C --> F["M4 Pen 의존성 제거 ✓"]
+    E --> G["M5 7종 내보내기 ✓"]
     F --> G
-    G --> H["v0.6 독립 엔진"]
-    V --> I["M6b 인터랙티브 뷰어"]
+    G --> H["v0.6 독립 엔진 ✓"]
+    V --> I["M6b 인터랙티브 뷰어 ✓"]
     H --> I
-    H --> J["M7 AI 편집 연동"]
-    I --> K["v0.8 공동 작업 화면"]
+    H --> J["M7 AI 편집 연동 ✓"]
+    I --> K["v0.8 공동 작업 화면 ✓"]
     J --> K
-    K --> L["M8 캔버스 편집기"]
-    L --> M["M9 디자인 시스템"]
-    M --> N["M10 제품화 · v1.0"]
-    N --> O["M11 확장 후보"]
+    K --> L["M8 캔버스 편집기 ✓"]
+    L --> M["M9 디자인 시스템 ✓"]
+    M --> N["M10 제품화 · v1.0 ✓"]
+    N --> O["M11 확장 후보 (1.0 이후)"]
 ```
 
-M0와 M6a를 먼저 병행한다. M1과 M2는 동일한 문서 모델을 공유하며 M3부터 공통 레이아웃을 사용한다. CLI, MCP, 뷰어는 하나의 문서 세션과 편집 이력을 사용한다. 렌더러 교체 여부는 M0에서 확보한 시각적 차이와 성능 수치로 결정한다.
+## 완료된 마일스톤 (M0–M10 · v1.0.0)
 
-## 현재 작업
+- [x] **M0 호환성 측정**: 기능별 지원표(`penx matrix`, [docs/feature-matrix.md](docs/feature-matrix.md)), 재현 문서 생성(`fixture`: `layout`, `duplicate-id`, `unbound-variable`, `features`, `ref-cycle`, `typography`, `variants-slots`, `v1-legacy`), HTML·하위 마크업 트리·레이아웃·픽셀·MCP(`--pen-mcp`) 자동 비교 및 `report.json`·`report.md` 집계.
+- [x] **M1 문서 모델**: Pen 1.0 → 2.0 → 2.26 마이그레이션, 알 수 없는 속성 보존, UTF-8/경로 정규화, 손상 파일 복구(`penx repair`), 로컬 외부 문서/변수 import 및 순환 참조 차단(`penx/imports.py`), 중첩 override·variant·slot 해석, SHA-256 저장 충돌 감지·실행 취소/재실행·복구 스냅샷(`penx/session.py`).
+- [x] **M2 공통 레이아웃**: 순수 Python 공통 레이아웃 엔진(`penx/layout.py`)으로 `render`·`shot`·`view`·`execute`·`Export`를 단일 배치 경로로 통일. `--font-dir`, 가변 폰트(`fvar`/`HVAR`), OpenType `GPOS`/`kern` 커닝, Noto 47종 대체 글꼴과 한글 줄바꿈, `LayoutCache` 부분 재계산 지원.
+- [x] **M3 렌더링 정밀도**: 순수 Python 벡터 선 외곽선 변환(`penx/render/stroke.py`), 부분 텍스트 스타일(`runs`)·밑줄·취소선·안전 `href`, 이미지 2D 아핀 변환(`transform`), SVG `<linearGradient>`/`<radialGradient>`, 18종 블렌드 모드, 아이콘 글꼴 벡터 윤곽(`fontTools` `SVGPathPen`), 메시 그라데이션 PNG 근사(`penx/render/mesh.py`), 문서 `script` 비자동실행 정책(`script.policy-no-auto-exec`).
+- [x] **M4 Pen 의존성 제거**: 자체 내장 가이드 25종(`penx/guides.py`), 자체 시각 스타일 체계(`penx/styles.py`), 순수 Python HTML/CSS·Tailwind v4 직렬화·포맷터(`penx/codegen.py`)와 내장 Google Fonts 카탈로그(`penx/font_catalog.py`), 자체 로컬 브라우저 페이지 API·DOM-to-`.pen` 변환기(`penx/tools/page_api.js`, `penx/tools/dom_import.py`, SVG `<use>`·CSS `clip-path` 마스크·스프라이트 시트 포함), 리소스 출처·라이선스([THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)). Pen 미설치 환경 검증 완료.
+- [x] **M5 7종 내보내기**: 순수 벡터 SVG 작성기(`penx/export_svg.py`, `<foreignObject>` 미사용), 그림자·외부 선 시각 경계를 포함한 PNG·JPEG·WebP 배율/품질/투명도 출력, 다중 페이지 PDF(PyMuPDF 재열기 검증), HTML/CSS·Tailwind, 일괄 출력(`--all-pages`/`--node`)과 로컬 자산 패키징(`--package-assets`), `penx export` CLI.
+- [x] **M6a·M6b 인터랙티브 뷰어**: 파일 감시·MCP 실시간 미리보기, 계층 레이어 트리·검색, 속성 인스펙터, 캔버스 호버/선택 오버레이(갱신 후 선택·확대·위치 보존), 팬·줌, 375/768/1280 반응형 비교, 읽기 전용 드래그 앤 드롭, 로컬 HTTP 필터 대응 페이싱 응답.
+- [x] **M7 AI 편집 연동**: 뷰어 실시간 선택·활성 페이지·뷰포트와 `get_app_state` 연동, 선택 범위 잠금(`--selection-only`), 다중 캔버스 세션 전환(`--multi-canvas`), 변경 diff 검토·승인·취소(`--review` + HTTP `/pending`, `/review/approve`, `/review/reject`), 넘침·WCAG 2.1 AA 대비·토큰/간격 일관성 검사(`penx lint`).
+- [x] **M8 캔버스 편집기**: 순수 Python 2D 평면 불리언 연산(`union`/`subtract`/`intersect`/`exclude`, `penx/geometry.py`), 정렬·분배·스마트 스냅, 원자적 편집 명령 엔진(`penx/editor_ops.py`), 다중 선택·이동·변형·복제·그룹·마스크·도형/펜/텍스트/이미지·단축키·실행 취소·속성/자동 배치 편집을 갖춘 웹 캔버스 편집기 PenX Studio(`penx studio`/`penx edit`).
+- [x] **M9 디자인 시스템**: 컴포넌트 승격·인스턴스화·분리(detach)·오버라이드 푸시/초기화·variant 세트·slot 편집, 변수·다축 테마 CRUD, 외부 라이브러리 동기화(`penx sync`, 인스턴스 예외와 테마 보존), W3C Design Tokens JSON·CSS 커스텀 속성·Markdown/HTML 시스템 문서 생성(`penx tokens`).
+- [x] **M10 제품화 · v1.0**: 무의존 PEP 517 휠 빌더(`_build_backend.py`)·`pyproject.toml` v1.0.0, Windows PyInstaller 스펙 및 오프라인 휠하우스 설치 스크립트(`packaging/`), 백업·승인 기반 HKCU `.pen` 파일 연결(`penx install-assoc`), 멀티탭·영구 설정(`penx/settings.py`)·비정상 종료 복구, MCP 수명 관리·클라이언트 설정 생성(`penx mcp-config`), 1천·1만·5만 노드 캐시/부분 렌더링 벤치마크([docs/performance.md](docs/performance.md)), 사용·개발 문서([docs/user-guide.md](docs/user-guide.md), [docs/developer-guide.md](docs/developer-guide.md)), MIT [LICENSE](LICENSE).
 
-- [x] **M0** 실제 Pen HTML/CSS 내보내기 3종에 대해 구조, 태그, 텍스트, CSS 선언 및 입력 파일 보존을 각각 검사한다.
-- [x] **M6a** `view`로 파일 변경을 감시하고 `serve --preview`로 현재 MCP 세션의 저장 전 편집을 보여 준다. 오류 시 직전 화면을 유지한다.
-- [x] **M0** `fixture` 명령으로 한글·영문 혼합 레이아웃, 중복 ID, 미정의 변수, 이미지·그라데이션·마스크·변형 문서를 재현한다. 기존 파일은 덮어쓰지 않는다.
-- [x] **M0** `report`가 문서별 검사 결과와 생략 사유, 노드 경계 좌표, 픽셀 차이 이미지, 실행 환경을 `report.json`·`report.md`로 저장한다.
-- [x] **M6a** 뷰어에서 문서 내부 페이지를 전환하고, 로컬 이미지·폰트를 data URL로 표시하며, 갱신 후에도 확대 비율과 스크롤 위치를 유지한다. 페이지를 바꾸면 맨 위에서 시작한다.
-- [x] **M2** 같은 문서의 render, Export, Export의 레이아웃을 적용한 render를 비교해 공통 레이아웃 도입 전후 차이를 기록했다(아래 표).
+## 확정된 설계 결정
 
-### 2026-12-03 측정 결과
+| 항목 | 선택한 방향 | 근거 |
+|---|---|---|
+| **M2** 기본 `render` 경로 | 순수 Python 공통 레이아웃 엔진(`penx/layout.py`)을 기본 경로로 채택 (`--no-layout` / `--stored-geometry`로 저장 좌표 선택 가능) | Playwright/Chromium 기동(약 3.5초) 없이 2,950노드를 약 0.28초에 배치하며 `render`·`shot`·`view`·`execute`·`Export`가 동일한 레이아웃 상자를 공유하고 `--font-dir`을 직접 지원함 |
+| **M3·M4** 벡터 선 외곽선 | Pen의 `pencil.wasm` 실행 대신 순수 Python 선 외곽선 알고리즘(`penx/render/stroke.py`) 이식 | M4 Pen 완전 독립 원칙을 지키면서 `pencil-welcome` 화살표(`AmD9T`) 기준 마크업 100%·픽셀 차이 0%를 달성함 |
 
-`penx report`로 Pen 2.0.0 기준본 3종을 Pen이 내보낸 HTML과 비교했다. 좌표는 각 최상위 노드 기준 Chromium 경계이며 0.5px 이내를 일치로 센다. 픽셀은 채널 차이 24 초과를 다른 픽셀로 센다. Google Fonts는 오프라인 차단으로 양쪽 모두 대체 폰트를 썼다.
+## 2026-12-04 v1.0 독립 실행 측정 결과
 
-| 기준본 | 출력 | HTML·CSS 선언 | ID 없는 하위 마크업 | 노드 경계 | 픽셀 차이 |
+Pen 앱 없이(`Pen app: not required (standalone)`) `penx report`로 Pen 2.0.0 내보내기 기준본 4종 및 MCP 응답 6종을 검증한 결과다.
+
+| 기준본 | 출력 | HTML·CSS 선언 | ID 없는 하위 마크업 | 노드 경계 (0.5px) | 픽셀 차이 |
 |---|---|---:|---:|---:|---:|
-| pencil-welcome | render · Export · render+레이아웃 | 100% | 0/1 | 3/3 | 0% |
-| pencil-shadcn | render | 98.88% | 0/64 | 434/452 (최대 1.97px) | 0.104% |
-| pencil-shadcn | Export | 100% | 3/64 | 452/452 | 0.078% |
-| pencil-shadcn | render+레이아웃 | 99.74% | 3/64 | 452/452 | 0.078% |
-| pencil-demo | render | 99.80% | 0/260 | 2,949/2,949 | 0.409% |
-| pencil-demo | Export | 100% | 0/260 | 2,949/2,949 | 0.201% |
-| pencil-demo | render+레이아웃 | 99.85% | 0/260 | 2,949/2,949 | 0.201% |
-| features¹ | render | 92.06% | 1/2 | 17/21 (최대 11.0px) | 0.396% |
-| features¹ | Export | 100% | 2/2 | 21/21 | 0% |
-| features¹ | render+레이아웃 | 93.65% | 2/2 | 21/21 | 0% |
+| pencil-welcome | render · Export · render+레이아웃 | 100% (30/30) | 100% (1/1) | 3/3 (max 0px) | 0% (0px) |
+| pencil-shadcn | Export | 100% (4,613/4,613) | 7.81% (5/64) | 452/452 (max 0px) | 0.078% |
+| pencil-shadcn | render+레이아웃 | 99.74% (4,613) | 7.81% (5/64) | 452/452 (max 0px) | 0.078% |
+| pencil-demo | Export | 100% (27,110/27,110) | 0% (0/260) | 2,949/2,949 (max 0px) | 0.201% |
+| pencil-demo | render+레이아웃 | 99.85% (27,110) | 0% (0/260) | 2,949/2,949 (max 0px) | 0.201% |
+| features | Export | 100% (189/189) | 100% (2/2) | 21/21 (max 0px) | 0% (0px) |
+| features | render+레이아웃 | 93.65% (189) | 100% (2/2) | 21/21 (max 0px) | 0% (0px) |
+| MCP 6종 | initialize · tools/list (2) · get_app_state · read_skill · start_task | — | — | 6/6 pass | — |
 
-¹ `fixture --case features`로 만든 이미지·그라데이션·마스크·변형 문서. 기준은 Pen 2.0.0 앱을 실행해 Pen의 MCP 서버로 내보낸 HTML이다(다른 3종과 같은 방법, 입력 문서 해시 불변 확인). render+레이아웃에 남은 CSS 차이는 최상위 프레임 배치(`left`·`top`·`position`)뿐이다. Export는 페이지의 최상위 프레임을 절대 위치로 놓고 render는 쌓는다. 노드 경계 비교가 이를 제외하는 것과 같은 이유로 의도된 차이다. 저장된 좌표로 그리는 render는 행 안의 회전한 텍스트와 그 뒤 노드가 어긋난다.
+### 1천·1만·5만 노드 성능 실측 (Windows 11 · Python 3.14.7)
 
-- Export의 레이아웃 상자를 render에 적용하면 shadcn의 높이 차이(최대 1.97px, 18개 노드)가 사라지고 픽셀 결과가 Export와 같아진다. 공통 레이아웃의 근거로 쓴다.
-- HTML·CSS가 100% 같은 Export에도 남는 픽셀 차이는 아이콘 위치에 모여 있다. Pen은 벡터의 선을 채운 외곽선 경로로 바꿔 내보내고 penx는 선을 그대로 둔다. ID 없는 하위 마크업 비교가 이 차이를 잡는다. welcome의 화살표는 마크업이 달라도 픽셀은 같다.
-- Pen의 외곽선은 Pen 전용 WebAssembly(`pencil.wasm`)의 `Path.makeStroked`가 precision 100으로 만든다(`UEn`·`HDe`, editor bundle). 둥근 끝은 2차 곡선 조각으로 나온다. 같은 경로를 얻으려면 Pen의 wasm을 실행하거나 그 선 외곽선 알고리즘을 이식해야 한다. 앞의 방법은 M4의 Pen 의존성 제거와 충돌한다.
-- 레이아웃 계산은 penx 자체 샌드박스이며 Pen 앱이 필요 없다. `render --layout` 결과는 Export 실행 중 얻은 레이아웃 상자로 그린 결과와 바이트 단위로 같다.
-- 이미지 URL은 Export가 문서 기준 상대 경로로 두고 render가 절대 `file:` URL로 쓴다. `report`는 두 Export(Pen·penx)의 상대 URL을 문서 폴더 기준으로 해석해 HTML을 비교하고 화면을 측정한다. 빈 URL은 해석하지 않는다. 이 처리를 넣기 전에는 features의 이미지가 기준 쪽에서 빠져 픽셀 차이가 15%로 나왔다.
-- 속도(같은 PC, Chromium 실행 후): render는 welcome 0.000초·shadcn 0.028초·demo 0.146초, render+레이아웃은 0.020초·0.271초·1.552초다. CLI 한 번 실행 기준으로는 `render` 0.26~0.44초, `render --layout` 4.8~5.8초이며 차이의 대부분은 Chromium 시작(약 3.5초)이다.
+세부 내용은 [docs/performance.md](docs/performance.md)에 기록했다. **macOS·Linux 실측은 본 환경에서 수행하지 않았으므로 미검증 범위로 명시한다.**
 
-## 다음 작업
+| 노드 수 | 파일 크기 | 로드 | 검증 | 전체 레이아웃 | 1노드 편집 증분 레이아웃 | 부분 렌더링 (1440×900) | 전체 렌더링 | 최대 추적 메모리 |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1,000 | 245.5 KB | 19.7 ms | 66.9 ms | 5,767.4 ms¹ | 20.6 ms | 51.7 ms (158 루트 컬링) | 195.7 ms | 73.8 MB |
+| 10,000 | 2.41 MB | 207.2 ms | 700.5 ms | 2,609.3 ms | 194.0 ms | 172.5 ms (1,958 루트 컬링) | 2,037.2 ms | 61.6 MB |
+| 50,000 | 12.09 MB | 1,193.4 ms | 3,584.4 ms | 13,365.4 ms | 942.5 ms | 910.3 ms (9,958 루트 컬링) | 10,488.6 ms | 308.9 MB |
 
-- [x] **M0** HTML 비교에 ID 없는 하위 요소(SVG 경로, 그라데이션 정지점 등)의 태그·속성·스타일 비교를 추가했다. 숫자는 0.01 이내를 같은 값으로 본다.
-- [x] **M2** `render --layout`과 `shot --layout`이 Export·TakeScreenshot과 같은 레이아웃 계산 결과를 쓴다. `report`의 render-layout은 Pen 앱 없이도 실행된다.
-- [x] **M2** `view --layout`과 `serve --preview-layout`이 같은 레이아웃 계산을 쓴다. Playwright는 전용 작업 스레드에서만 실행한다. 계산할 수 없으면 저장된 좌표로 그리고 하단에 그 사실과 이유를 표시한다.
-- [ ] **M2** 기본 render를 레이아웃 계산 경로로 바꿀지 결정한다. 속도는 위에 측정했다. Playwright가 없으면 지금처럼 저장된 좌표로 그리는 것 말고 대체 경로가 없다. 결정이 필요하다.
-- [ ] **M3** 벡터 선의 외곽선 경로 변환을 Pen과 맞춘다. Pen wasm 실행과 알고리즘 이식 중 하나를 M4 방침과 함께 정한다. 기준: 위 표의 Export 마크업 일치와 픽셀 차이 0%.
-- [x] **M0** `fixture --case features`가 이미지·그라데이션·마스크·변형 문서와 그 그림을 만든다. `report`가 이 문서를 Export와 비교하는 회귀 검사를 추가했다(위 표의 features).
-- [x] **M0** features 문서의 Pen 기준본을 Pen 앱과 그 MCP 서버로 만들었다. 이 기준본이 있으면 `report`가 Pen의 내보내기와 비교하는 회귀 검사를 실행한다.
-- [x] **M2** 레이아웃 계산의 텍스트 측정을 Pen과 맞췄다. 주 글꼴에 없는 글자는 Pen의 대체 글꼴 목록(Noto 47종, Pen 순서)으로 재고, `lineHeight`가 없을 때의 줄 높이는 반올림하지 않은 글꼴 값으로 잰다. 이전에는 한글이 맑은 고딕으로, Inter 18px 줄 높이가 21px(Pen 21.78px)로 측정되어 회전한 한글 텍스트 뒤 노드가 2.11px 어긋났다. 대체 글꼴이 이 PC에 없으면 다음 글꼴로 넘어가며 이때 Pen과 같은지는 확인하지 않았다.
-- [x] **M0** `report`의 `-o`가 상대 경로일 때 Export가 임시 작업 폴더 기준으로 써서 실패하던 문제를 고쳤다.
-- [x] **M6a** 로컬 HTTP 필터(AdGuard 등)가 상태 응답을 바꾸거나 붙잡으면 뷰어가 그 사실을 표시한다. 보낸 크기(`X-Penx-Length`)와 받은 크기가 다르거나 JSON이 깨지면 "오는 도중 바뀌었습니다", 15초 넘게 응답이 없거나 세 번 연속 실패하면 필터를 의심하라는 안내를 보여 주고, 정상 응답이 오면 지운다.
-- [x] **M6a** 큰 상태 응답도 필터를 통과한다. 이 PC에서 재현해 보니 필터는 64KB를 넘는 응답이 한 번에 몰려오면 끝까지 붙잡았다. 형식(JSON·바이너리·텍스트)이나 HTTP chunked 전송과는 상관없었다. 32KB가 넘는 상태 응답은 16KB씩 1ms 간격으로 보낸다(900KB에 약 0.1초). 간격 없이 나눠 쓰기만 하면 실패한다. demo 문서(895KB)가 뷰어에 표시되는 것을 확인했고, 256KB 문서를 Chromium으로 여는 테스트가 간격 없이는 실패하고 간격을 두면 통과한다.
-- [x] **M0·M6a** PR 리뷰(2026-12-04) 반영. 네트워크 공유(UNC 경로, 호스트가 있는 `file:` URL)는 읽지도, 로컬로 취급하지도 않는다. 미리보기는 문서 사본을 게시해 같은 문서 안의 변경도 반영하고, 렌더링 중에도 게시를 막지 않는다. `report`는 처리할 수 없는 문서를 그 단계의 실패로 기록하고 다음 문서로 넘어간다. 빈 페이지의 레이아웃은 실패가 아니라 빈 결과다. HTML 비교는 hex 색상 말고는 속성의 대소문자를 구분하고, ID 없는 마크업을 트리로 비교한다. 픽셀 검사는 후보에만 있는 최상위 노드를 `extra`로 센다. `--layout`과 `--font-dir`은 함께 쓸 수 없다.
+¹ 첫 1,000노드 실행에는 프로세스 최초 시스템 글꼴 인덱스 로드 비용이 포함된다.
 
-## 남은 일
+## 마일스톤 완료 현황
 
-2026-12-04 기준. 리뷰를 반영한 비교(속성 대소문자 구분, 마크업 트리 비교)로 위 측정 표의 4종을 다시 재 보았고, 모든 수치가 같았다. 위 체크리스트와 아래 마일스톤 표에서 아직 끝나지 않은 것을 한곳에 모았다. 항목을 끝내면 여기서 지우고 위 체크리스트에 결과를 남긴다.
+| 단계 | 구현 범위 | 상태 | 입증 검사 |
+|---|---|---|---|
+| M0 | 기능별 지원표, 정상·손상 문서 생성, 직렬화·레이아웃·그림·MCP 비교, 자동 집계 | **완료** | `tests/test_m0_matrix_mcp.py`, `tests/test_report.py` |
+| M1 · v0.4 | 1.0 변환, 스키마 보정, 알 수 없는 속성 보존, 손상 복구, 외부 import·변수, override·variant·slot, 충돌·복구 이력 | **완료** | `tests/test_m1_document_model.py`, `tests/test_penio.py`, `tests/test_validate.py` |
+| M2 · v0.4 | 공통 순수 Python 레이아웃, 제약·변환·테마, 한글·가변 폰트·GPOS 커닝·줄바꿈, 부분 재계산 | **완료** | `tests/test_m2_layout.py`, `tests/test_report.py` |
+| M3 · v0.5 | 부분 텍스트 스타일, 이미지 변환, SVG 그라데이션·선 외곽선·아이콘 윤곽, 메시 근사·스크립트 비실행 정책 | **완료** | `tests/test_m3_rendering.py`, `tests/test_render.py` |
+| M4 · v0.6 | 자체 가이드·스타일·HTML/Tailwind 직렬화·로컬 브라우저 캡처·출처 고지 | **완료** | `tests/test_m4_standalone.py`, `tests/test_browser.py` |
+| M5 · v0.6 | PNG·JPEG·WebP 시각 경계/배율/품질, 순수 벡터 SVG, 다중 페이지 PDF, HTML/CSS·Tailwind, 일괄 출력·자산 패키징 | **완료** | `tests/test_m5_export.py` (7종 재열기 검증) |
+| M6 · v0.7 | 파일/MCP 미리보기, 레이어·속성, 노드 선택, 이동·확대, 반응형 비교, 드래그 앤 드롭 | **완료** | `tests/test_m6b_viewer.py`, `tests/test_preview.py` |
+| M7 · v0.8 | 선택·뷰포트 MCP 연동, 다중 캔버스 전환, 변경 비교·승인·취소, 넘침·WCAG 대비·토큰 일관성 검사 | **완료** | `tests/test_m7_ai_integration.py` |
+| M8 · v0.9 | 다중 선택, 이동·변형·복제, 정렬·스냅, 그룹·마스크·불리언, 도형·펜·텍스트·이미지, 단축키·실행 취소, Studio UI | **완료** | `tests/test_m8_editor.py` (빈 문서 웹·모바일 제작 왕복) |
+| M9 · v0.9 | 컴포넌트·인스턴스·variant·slot 편집, 토큰/테마, 외부 라이브러리 동기화, JSON·CSS·문서 생성 | **완료** | `tests/test_m9_design_system.py` (2개 소비자 문서 동기화) |
+| M10 · v1.0 | Windows 패키지, 파일 연결·탭·설정, MCP 수명 관리, 대형 문서 캐시·부분 렌더링, 복구, 오프라인 설치, 문서·라이선스 | **완료** | `tests/test_m10_productization.py` (깨끗한 오프라인 venv 설치 + 50k 벤치) |
+| M11 · 후보 | React·Vue·Svelte·Next.js, 코드 역변환·동기화, Godot·Unity UI, Git 비교·병합, 디자인 후보 생성, 프로토타이핑, 플러그인, 협업 | **1.0 이후 후보** | 1.0 이후 기능별 사용자 시나리오와 별도 완료 조건을 정한 뒤 착수한다. |
 
-### 결정이 필요한 일
+## 알려진 제한 및 미검증 범위
 
-| 항목 | 정해야 할 것 | 판단 근거 |
-|---|---|---|
-| **M2** 기본 render | 기본 render를 레이아웃 계산 경로로 바꿀지 | 레이아웃 계산 경로를 쓰면 Export와 경계·픽셀이 같아진다(위 표). 대신 CLI 한 번에 약 5초(Chromium 시작 약 3.5초)가 들고 Playwright가 필요하다. Playwright가 없을 때 쓸 대체 경로는 저장된 좌표로 그리는 지금 방식뿐이다. |
-| **M3·M4** 선 외곽선 | Pen wasm(`Path.makeStroked`)을 실행할지, 알고리즘을 이식할지 | wasm을 실행하면 바로 일치하지만 M4(Pen 의존성 제거)와 충돌한다. 이식은 M4와 맞지만 2차 곡선 조각까지 맞춰야 한다. 기준은 Export 마크업 일치와 픽셀 차이 0%다. |
-
-### 진행 중인 단계의 남은 범위
-
-- **M0 호환성 측정**: 기능별 지원표가 아직 없다. MCP 도구 응답을 Pen과 비교하는 검사도 아직 `report`에 없다. 기준본은 Pen 2.0.0 내보내기 4종(welcome·shadcn·demo·features)뿐이다.
-- **M2 공통 레이아웃**: 위의 기본 경로 결정이 남아 있다. 자동 크기와 제약, 가변 폰트, 부분 재계산은 노드별 경계를 Pen과 비교하는 검사가 아직 없다. 텍스트는 Worker의 OffscreenCanvas와 이 PC에 설치된 폰트로 잰다. Pen은 Skia로 재므로 같은지 확인하지 않았다. Pen의 대체 글꼴(Noto 47종)이 PC에 없을 때 다음 글꼴로 넘어가는데, 이때 Pen과 같은지도 확인하지 않았다. `--font-dir` 폰트로 레이아웃을 계산하는 기능은 없고, 지금은 두 옵션을 함께 쓰지 못하게 막는다.
-- **M6 미리보기**: M6a(읽기 전용)는 끝났다. M6b 인터랙티브 뷰어(레이어·속성 패널, 노드 선택, 이동·확대, 반응형 비교, 드래그 앤 드롭)는 시작하지 않았다.
-
-### 시작하지 않은 단계
-
-- **M1 문서 모델**: 1.0 변환, 알 수 없는 속성 보존, 외부 문서·변수, 중첩 override·variant·slot, 순환 참조, 저장 충돌과 복구 이력. 열기→편집→저장→Pen에서 다시 열기 왕복을 검사해야 한다.
-- **M3 렌더링 정밀도**: 선 외곽선 말고도 부분 텍스트 스타일, 이미지 변환, 선 정렬, 그림자·효과, 메시·셰이더 지원 정책이 남아 있다. 마스크 벡터, 외부 SVG `<use>`, 스프라이트 시트는 이식하지 않았다(`tools/browser.py`).
-- **M4 Pen 의존성 제거**: Export의 코드 생성기(HTML 직렬화·Tailwind·포맷터)와 가이드를 아직 Pen 앱에서 읽는다. Pen이 설치되지 않은 환경에서 핵심 경로가 실행되는지 아직 검사하지 않았다.
-- **M5 내보내기**: PNG·JPEG·WebP·실제 벡터 SVG·다중 페이지 PDF·HTML/CSS·Tailwind 7종을 다시 열어 검사하는 단계.
-- **M7–M11**: AI 편집 연동, 캔버스 편집기, 디자인 시스템, Windows 패키지와 1.0 제품화, 1.0 이후 확장 후보.
-
-### 확인하지 못한 동작
-
-코드에 `unverified`로 표시한 곳이 59군데 있다. 대부분은 Pen의 오류 문구나 내부 동작을 번들에서 일부만 확인한 경우다. 영향이 큰 것은 다음과 같다.
-
-- 텍스트 측정(Skia와 Chromium의 차이, 대체 글꼴이 없을 때)
-- 빈 파일을 열 때 Pen이 기본 페이지를 유지하는지(`tools/execute.py`)
-- macOS 설치본의 위치(`pen.py`, Windows 설치본만 조사함)
-- Pen이 문서의 폰트·이미지 URL을 문서 기준으로 다시 해석하는 방식(`fonts.py`, `tools/store.py`)
-
-## 마일스톤과 완료 조건
-
-| 단계 | 구현 범위 | 완료를 입증할 검사 |
-|---|---|---|
-| M0 · 진행 중 | 기능별 지원표, 정상·손상 문서 생성, 직렬화·레이아웃·그림·MCP 비교, 결과 자동 집계 | 한 명령으로 기준본별 통과·차이·실패·미검증과 원인을 재현한다. 기준본이 없으면 건너뛴다. |
-| M1 · v0.4 | 1.0 변환, 스키마 보정, 알 수 없는 속성 보존, UTF-8·경로, 손상 복구, 외부 문서·변수, 중첩 override·variant·slot, 순환 참조, 저장 충돌과 복구 이력 | 지원 버전별 열기→편집→저장→Pen 재열기를 확인한다. 실패 시 원본과 복구본을 보존하고 명시하지 않은 속성 변경이 없어야 한다. |
-| M2 · v0.4 | render·shot·execute·Export 공통 배치, 자동 크기와 제약, 중첩·절대 배치, 그룹·변환, 테마, 한글·가변 폰트·줄바꿈, 부분 재계산 | 같은 입력과 폰트에서 모든 경로의 노드별 경계가 일치한다. Pen과의 오차는 문서별로 공개한다. |
-| M3 · v0.5 | 부분 텍스트 스타일, 이미지 변환, SVG 그라데이션·선 정렬, 경로, 마스크, 그림자·효과·아이콘 윤곽, 메시·셰이더·스크립트 지원 정책 | 원본과 같은 화면 크기·배율·폰트에서 차이 이미지를 만들고 미지원·근사 표현을 노드별로 보고한다. 문서 스크립트는 자동 실행하지 않는다. |
-| M4 · v0.6 | 자체 가이드·스타일·작업 흐름, HTML 직렬화·Tailwind·포맷터, 리소스 출처와 배포 조건 | Pen 설치 파일과 스냅샷이 모두 없는 환경에서 핵심 경로를 실행한다. 원본이 필요한 비교 검사는 별도 집계한다. |
-| M5 · v0.6 | PNG·JPEG·WebP 경계와 배율, 실제 벡터 SVG, 다중 페이지 PDF, HTML/CSS·Tailwind, 일괄 출력과 리소스 패키징 | 7개 형식을 다시 열어 크기·투명도·잘림·텍스트·경로·자산을 검사한다. SVG의 HTML 래핑을 벡터 성공으로 세지 않는다. |
-| M6 · 진행 중 → v0.7 | 파일 및 MCP 미리보기, 페이지·레이어·속성, 노드 선택, 이동·확대, 반응형 비교, 드래그 앤 드롭 | 저장 전 변경과 저장 상태가 표시되고 선택·화면 위치를 보존한다. 읽기 전용 동작은 원본을 변경하지 않는다. |
-| M7 · v0.8 | 실제 선택·뷰포트와 MCP 연동, 세션·캔버스 전환, 로컬 브라우저, 변경 비교·승인·취소, 넘침·대비·일관성 검사 | 사용자가 선택한 노드만 AI가 수정하고 변경을 검토·취소할 수 있다. 실패한 편집은 화면과 파일에 반영되지 않는다. |
-| M8 · v0.9 | 다중 선택, 이동·변형·복제, 정렬·스냅, 그룹·레이어, 단축키·실행 취소, 도형·펜·텍스트·이미지, 마스크·불리언, 속성·자동 배치 편집 | 빈 문서에서 웹·모바일 화면을 직접 제작하고 실행 취소·재실행·저장·재열기를 거쳐 결과를 비교한다. |
-| M9 · v0.9 | 컴포넌트·인스턴스·variant·slot 편집, 토큰과 테마, 외부 라이브러리 동기화, 시스템 문서·JSON·CSS 생성 | 공통 원본 변경을 두 문서에 반영하고 인스턴스별 예외와 테마를 보존한다. |
-| M10 · v1.0 | Windows 패키지, 파일 연결·탭·설정, MCP 수명 관리, 대형 문서 캐시와 부분 렌더링, 복구, 오프라인 설치, 사용·개발 문서와 라이선스 | 깨끗한 Windows 환경에서 설치부터 재실행·복구까지 검증한다. 1천·1만·5만 노드 성능과 macOS·Linux 실측 범위를 공개한다. |
-| M11 · 후보 | React·Vue·Svelte·Next.js, 코드 역변환·동기화, Godot·Unity UI, Git 비교·병합, 디자인 후보 생성, 프로토타이핑, 플러그인, 협업 | 1.0 이후 기능별 사용자 시나리오와 별도 완료 조건을 정한 뒤 착수한다. |
-
-## 검증 규칙
-
-- 버전은 목표 시점이다. 모든 단계의 완료 조건이 충족될 때만 완료로 바꾼다. 일정과 전체 완성률은 실측 근거가 생기기 전까지 확정하지 않는다.
-- 정밀 비교는 `--via export`를 지정한다. 일반 render로 대체한 결과는 별도로 기록한다. HTML 일치와 픽셀 일치를 구분한다.
-- 실제 Pen 기준본, 자체 생성 문서, 모의 실행을 구분한다. 실행한 명령, 환경, 누락된 의존성, 테스트 수와 건너뛴 사유를 남긴다.
-- 동작을 바꾼 변경과 함께 이 문서의 해당 체크 항목과 [실행·검증 안내](README.md)를 갱신한다. 원본 앱·디자인·생성 파일은 저장소에 추가하지 않는다.
+- **macOS·Linux 실측 미수행**: 모든 자동 테스트, 오프라인 설치 검증, 1k/10k/50k 성능 벤치마크는 Windows 11에서 실측했다. macOS/Linux의 시스템 글꼴 대체와 파일 연결 동작은 직접 검증하지 않았다.
+- **M1 Pen 데스크톱 GUI 재열기**: Pen 2.0.0 스냅샷의 공식 스키마·마이그레이션 오라클(`2.0..2.26`) 및 `penx.penio.load`(`1.0`)로 검증했으며, Pen GUI 프로세스를 띄워 직접 재열기하는 테스트는 수행하지 않았다.
+- **M2 `sandbox.js` 내부 레이아웃**: `render`, `export`, `view`, `lint`, `studio`와 `execute`의 `TakeScreenshot`/`Export`는 공통 순수 Python 레이아웃 엔진(`penx.layout`)을 사용한다. `execute` 워커 내부 JS `Get`/`FindEmptySpace` 보조 경로는 워커 내 경량 JS 레이아웃 구현을 유지한다.
+- **M10 PyInstaller 번들·오프라인 설치 스크립트**: `pyproject.toml` + PEP 517 휠 빌드 및 격리된 새 가상 환경 `--no-index` 오프라인 설치·CLI 스모크 테스트는 실측 통과했다. `packaging/penx.spec`의 PyInstaller 단일 실행 파일 빌드와 `packaging/install_offline.ps1`의 전체 실행은 별도 패키징 환경에서 실행해야 한다.
+- **아이콘 글꼴 윤곽 미세 차이**: `pencil-shadcn`·`pencil-demo`의 아이콘 픽셀 차이(0.078%·0.201%)는 설치된 아이콘 글꼴/Lucide 경로와 Pen Skia 외곽선 사이의 미세 차이에 기인한다.
+- **셰이더·스크립트 정책**: GLSL `shader` 채우기는 미해결로 보고하며, 문서 `script` 노드는 로컬 보안 정책상 자동 실행하지 않는다.

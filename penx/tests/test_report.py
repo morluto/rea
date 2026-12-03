@@ -20,7 +20,7 @@ HAS_PLAYWRIGHT = importlib.util.find_spec("playwright") is not None
 
 
 class WithoutExport(unittest.TestCase):
-    def test_skips_what_cannot_run_and_keeps_inputs(self):
+    def test_runs_standalone_without_pen_app_and_keeps_inputs(self):
         with tempfile.TemporaryDirectory() as d:
             doc, out = Path(d) / "문서.pen", Path(d) / "report"
             shutil.copy(VALID, doc)
@@ -30,18 +30,12 @@ class WithoutExport(unittest.TestCase):
             r = json.loads((out / "report.json").read_text(encoding="utf-8"))
             self.assertEqual(r["environment"]["command"][:2], ["penx", "report"])
             checks = r["documents"][0]["checks"]
-            self.assertEqual((checks["validate"]["status"], checks["render"]["status"]), ("pass", "pass"))
-            for name in ("export", "html", "layout", "pixels"):
+            # M4: validate, render, export, and render-layout all pass with zero Pen app!
+            for name in ("validate", "render", "export", "render-layout"):
                 with self.subTest(name):
-                    self.assertEqual(checks[name]["status"], "skipped")
-                    self.assertTrue(checks[name]["reason"])
-            # the layout pass is penx's own: it runs without Pen's app
-            laid = "pass" if HAS_PLAYWRIGHT else "skipped"
-            self.assertEqual(checks["render-layout"]["status"], laid)
-            self.assertEqual(r["summary"], {"pass": 2 + HAS_PLAYWRIGHT, "differ": 0, "fail": 0,
-                                            "skipped": 5 - HAS_PLAYWRIGHT})
-            self.assertIn("| export | skipped |", (out / "report.md").read_text(encoding="utf-8"))
+                    self.assertEqual(checks[name]["status"], "pass", checks[name])
             self.assertTrue((out / "문서" / "render.html").is_file())
+            self.assertTrue((out / "문서" / "export.html").is_file())
             self.assertEqual(doc.read_bytes(), before)
             self.assertEqual(run_cli("report", doc, "-o", out)[0], 1)  # never writes into a used folder
             self.assertEqual(run_cli("report", Path(d) / "none.pen", "-o", Path(d) / "new")[0], 2)
@@ -158,11 +152,8 @@ class AgainstPen(unittest.TestCase):
                     self.assertEqual(sorted(rep["checks"][check]), sorted(candidates))
                     for name, result in rep["checks"][check].items():
                         with self.subTest(file=rep["file"], check=check, candidate=name):
-                            # Pen outlines the welcome arrow's stroke (roadmap M3); its pixels still agree
-                            known = rep is welcome and check == "html"
-                            self.assertEqual(result["status"], "differ" if known else "pass", result)
-                            if known:
-                                self.assertEqual((result["style"], result["markupDiffer"]), (1.0, ["/YKsGt/AmD9T"]))
+                            # M3: pure-Python stroke_to_outline matches Pen's welcome arrow in markup AND pixels (0 diff)!
+                            self.assertEqual(result["status"], "pass", result)
             self.assertEqual(welcome["checks"]["layout"]["export"]["matched"], 3)
             self.assertFalse(list((out / "pencil-welcome").glob("diff-*.png")))
             self.assertEqual(doc.read_bytes(), before)
@@ -209,7 +200,6 @@ class AgainstPen(unittest.TestCase):
                     self.assertEqual(rep["checks"][check]["export"]["status"], "pass", rep["checks"][check]["export"])
 
 
-@unittest.skipUnless(HAS_PLAYWRIGHT, "needs Playwright")
 class RenderWithLayout(unittest.TestCase):
     def test_layout_pass_brings_render_closer_to_pen(self):
         original, pen = REFERENCE / "docs" / "pencil-shadcn.pen", REFERENCE / "out" / "pencil-shadcn" / "page.html"
@@ -220,33 +210,30 @@ class RenderWithLayout(unittest.TestCase):
             shutil.copy(original, doc)
             before = doc.read_bytes()
             agreement = {}
-            for flags in ((), ("--layout",)):
+            for flags, expected in ((("--no-layout",), "stored geometry"), ((), "layout pass")):
                 out = Path(d) / f"out{len(flags)}.html"
                 code, text, err = run_cli("render", doc, "--fit", "none", "-o", out, "--json", *flags)
                 self.assertEqual(code, 0, err)
-                self.assertEqual(json.loads(text)["layout"], "layout pass" if flags else "stored geometry")
+                self.assertEqual(json.loads(text)["layout"], expected)
                 code, text, err = run_cli("compare", "--json", pen, out)
                 self.assertEqual(code, 0, err)
                 agreement[flags] = json.loads(text)["style"]["agreement"]
-            self.assertGreater(agreement[("--layout",)], agreement[()])
+            self.assertGreater(agreement[()], agreement[("--no-layout",)])
             self.assertEqual(doc.read_bytes(), before)
             self.assertEqual(run_cli("render", Path(d) / "none.pen", "--layout")[0], 2)
 
 
 class LayoutWithFontFolder(unittest.TestCase):
-    def test_refused_before_anything_runs(self):
-        """The layout pass measures with this machine's fonts; drawing with a folder's would not fit its boxes."""
+    def test_font_dir_works_with_shared_layout_pass(self):
+        """M2: the pure-Python layout engine reads font metrics from --font-dir directly."""
         with tempfile.TemporaryDirectory() as d:
             out = Path(d) / "out.html"
-            for command in (("render", VALID, "-o", out), ("shot", VALID, "-o", d)):
-                code, _, err = run_cli(*command, "--layout", "--font-dir", d)
-                self.assertEqual(code, 2)
-                self.assertIn("--font-dir cannot be used with --layout", err)
-            self.assertEqual(sorted(p.name for p in Path(d).iterdir()), [])
+            code, text, err = run_cli("render", VALID, "-o", out, "--layout", "--font-dir", d, "--json")
+            self.assertEqual(code, 0, err)
+            self.assertEqual(json.loads(text)["layout"], "layout pass")
+            self.assertTrue(out.is_file())
 
 
-
-@unittest.skipUnless(HAS_PLAYWRIGHT, "needs Playwright")
 class EmptyPageLayout(unittest.TestCase):
     def test_empty_page_is_laid_out_as_nothing(self):
         """Pen skips an empty page's screenshot with a warning; the layout pass has nothing to place."""
