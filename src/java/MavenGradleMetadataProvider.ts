@@ -114,12 +114,19 @@ const mavenGradleMetadataFailure = (
             return undefined;
           const { name, maximum, required } = failure.failure.limit;
           const field = REPORT_LIMIT_FIELDS.find((field) => field === name);
-          const limit =
+          const baseLimit =
             field === undefined
               ? undefined
+              : mavenGradleReportLimit(field, maximum);
+          const isEarlyStopCount =
+            field === "xml_nodes" || field === "unresolved_records";
+          const limit =
+            baseLimit === undefined
+              ? undefined
               : {
-                  ...mavenGradleReportLimit(field, maximum),
-                  ...(typeof required === "number"
+                  ...baseLimit,
+                  ...(typeof required === "number" &&
+                  (!isEarlyStopCount || required > baseLimit.maximum)
                     ? { required_value: required }
                     : {}),
                 };
