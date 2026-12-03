@@ -8,13 +8,13 @@ import {
 } from "../../domain/xmlDocument.js";
 import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
 import * as scannerModule from "../../domain/firmware/firmwareLiteralPoolScanner.js";
-import { DEFAULT_LITERAL_POOL_MAX_REFERENCES } from "../../domain/firmware/firmwareLiteralPools.js";
+import { FIRMWARE_LITERAL_POOL_BUDGETS } from "../../domain/firmware/firmwareLiteralPools.js";
 import { FirmwareLiteralPoolsProvider } from "./FirmwareLiteralPoolsProvider.js";
 
 const DEFAULTS = {
   scan_offset: 0,
   max_scan_bytes: 1024 * 1024,
-  max_references: DEFAULT_LITERAL_POOL_MAX_REFERENCES,
+  max_references: FIRMWARE_LITERAL_POOL_BUDGETS.max_references.default_value,
   max_representation_bytes: 16 * 1024 * 1024,
   max_svd_nodes: 200_000,
   max_file_bytes: 32 * 1024 * 1024,

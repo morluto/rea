@@ -24,12 +24,6 @@ export const MAX_LITERAL_POOL_FILE_BYTES = 64 * 1024 * 1024;
 export const DEFAULT_LITERAL_POOL_MAX_SCAN_BYTES = 1024 * 1024;
 export const MAX_LITERAL_POOL_SCAN_BYTES = 16 * 1024 * 1024;
 export const MAX_LITERAL_POOL_REFERENCES = 131_072;
-/**
- * The count is checked only after the scan, and max_representation_bytes
- * bounds the Evidence these rows build, so the default admits every count
- * the representation allowance can hold instead of forcing a retry.
- */
-export const DEFAULT_LITERAL_POOL_MAX_REFERENCES = MAX_LITERAL_POOL_REFERENCES;
 export const DEFAULT_LITERAL_POOL_MAX_REPRESENTATION_BYTES = 16 * 1024 * 1024;
 export const MAX_LITERAL_POOL_REPRESENTATION_BYTES = 64 * 1024 * 1024;
 export const DEFAULT_LITERAL_POOL_MAX_SVD_XML_NODES = 200_000;
@@ -53,7 +47,10 @@ export const FIRMWARE_LITERAL_POOL_BUDGETS = {
   max_references: {
     minimum: 1,
     maximum: MAX_LITERAL_POOL_REFERENCES,
-    default_value: DEFAULT_LITERAL_POOL_MAX_REFERENCES,
+    // The count is checked only after the scan, and max_representation_bytes
+    // bounds the Evidence these rows build, so the default admits every count
+    // the representation allowance can hold instead of forcing a retry.
+    default_value: MAX_LITERAL_POOL_REFERENCES,
     unit: "count",
   },
   max_representation_bytes: {
