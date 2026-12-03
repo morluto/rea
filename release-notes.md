@@ -545,6 +545,7 @@
 * **vsix:** share top-level manifest reads ([#15487](https://github.com/morluto/rea/issues/15487)) ([5a33808](https://github.com/morluto/rea/commit/5a3380839a3d4810361c68a3155a599cd8b5dca4))
 * **vsix:** simplify bounded summary text ([#16067](https://github.com/morluto/rea/issues/16067)) ([7c39e57](https://github.com/morluto/rea/commit/7c39e5727f268c5d22463dc33c8aed16068829cc))
 * **wasm:** reuse interface inventory coverage ([#15977](https://github.com/morluto/rea/issues/15977)) ([f4b0fa3](https://github.com/morluto/rea/commit/f4b0fa3c60ef498215c0457df7be9d13cd9b3b54))
+* **wasm:** reuse MCP artifact inspection in verifier ([#16157](https://github.com/morluto/rea/issues/16157)) ([4579de3](https://github.com/morluto/rea/commit/4579de3ddf15c912ff95306d9a17a0c107ab4f2f))
 * **wasm:** share WAT whitespace and comment scanning ([#16118](https://github.com/morluto/rea/issues/16118)) ([7a4f094](https://github.com/morluto/rea/commit/7a4f09441f5c030011995afea6f8480584ca7a6a))
 * **website:** compare the social preview PNG header directly ([#16072](https://github.com/morluto/rea/issues/16072)) ([88625f0](https://github.com/morluto/rea/commit/88625f0bb356165889fb1a9c12b3d980580cd3f2))
 * **website:** find shared prose regions once per page ([#16065](https://github.com/morluto/rea/issues/16065)) ([24021db](https://github.com/morluto/rea/commit/24021dbfa43db121b2a6ba53f20319be7fa0da26))
