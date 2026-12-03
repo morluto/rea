@@ -3,6 +3,7 @@ import {
   ghidraMipsGnuAttributesUnsupportedReason,
   ghidraMipsIncompleteDeclarationsReason,
   ghidraMipsUnsupportedReason,
+  type GhidraMipsAdmissionOptions,
 } from "./GhidraMipsProfile.js";
 import { ghidraPowerPcUnsupportedReason } from "./GhidraPowerPcProfile.js";
 import { ghidraRiscvUnsupportedReason } from "./GhidraRiscvProfile.js";
@@ -18,6 +19,7 @@ export const isGhidraPspTarget = (target: BinaryTarget): boolean =>
 /** PSP has its own verified interpretation; generic MIPS rules remain unchanged. */
 export const ghidraProcessorUnsupportedReason = (
   target: BinaryTarget,
+  options?: GhidraMipsAdmissionOptions,
 ): string | null => {
   // DOL admission establishes its processor from the caller-selected format; the ELF PowerPC gate does not apply.
   if (target.kind === "executable" && target.format === "gamecube-dol")
@@ -31,7 +33,7 @@ export const ghidraProcessorUnsupportedReason = (
     target.architecture !== "mips" ||
     !isGhidraPspTarget(target)
   )
-    return ghidraMipsUnsupportedReason(target);
+    return ghidraMipsUnsupportedReason(target, options);
   const metadata = target.mips;
   if (metadata === undefined) return "PSP analysis requires ELF metadata.";
   const gnuAttributesReason =

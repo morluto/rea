@@ -22,7 +22,6 @@ import type { ProviderInspectionScope } from "../ports/ProviderInspectionScope.j
 import { analysisClientFailureForOperation } from "../providers/AnalysisClientFailure.js";
 import { finalizedResult, runOwned } from "../providers/runOwned.js";
 import {
-  AnalysisCleanupLease,
   ArtifactResourceScope,
   ArtifactReaderFailure,
   bindArtifactFileCleanup,
@@ -87,6 +86,7 @@ import {
   ghidraProcessorUnsupportedReason,
   isGhidraPspTarget,
 } from "./GhidraPspProfile.js";
+import { ghidraMipsAdmissionOptions } from "./GhidraMipsProfile.js";
 import { resolveGhidraExtensions } from "./extensions/GhidraExtensions.js";
 import { GHIDRA_PROVIDER_IDENTITY } from "./GhidraProviderMetadata.js";
 import {
@@ -114,6 +114,7 @@ const GHIDRA_ARCHITECTURES = {
   m68k: true,
   hexagon: true,
   xtensa: true,
+  "8051": true,
 } as const satisfies Record<BinaryArchitecture, boolean>;
 
 /** Names every admitted family, so the refusal cannot drift from the set. */
@@ -142,15 +143,7 @@ export class GhidraProvider implements AnalysisProviderCandidate {
   #inspectionAttempt:
     | SharedStartupAttempt<Result<GhidraInstallationInspection, AnalysisError>>
     | undefined;
-  readonly #inspectionOwner: RetainedResourceScope = {
-    retain: (owner, resource) =>
-      this.#inspectionResources.retain({
-        kind: "lease",
-        resource,
-        lease: AnalysisCleanupLease.forCloseOwner(owner, resource),
-      }),
-    run: (operation) => this.#inspectionResources.run(operation),
-  };
+  readonly #inspectionOwner = this.#inspectionResources.forCloseOwners();
   #closing: Promise<Result<null, AnalysisError>> | undefined;
   private readonly environment: NodeJS.ProcessEnv;
 
@@ -308,7 +301,10 @@ export class GhidraProvider implements AnalysisProviderCandidate {
         (this.installationHost?.architecture ?? HOST_PLATFORM.architecture) !==
           "x64")
         ? "The initial PSP Allegrex profile is verified on Linux x64 only."
-        : ghidraProcessorUnsupportedReason(target);
+        : ghidraProcessorUnsupportedReason(
+            target,
+            ghidraMipsAdmissionOptions(this.environment),
+          );
     if (mipsReason !== null)
       return {
         status: "unsupported",
@@ -449,7 +445,10 @@ export class GhidraProvider implements AnalysisProviderCandidate {
     ) {
       if (
         installation.platform === "win32" ||
-        ghidraPinnedLanguage(target) !== undefined ||
+        ghidraPinnedLanguage(
+          target,
+          ghidraMipsAdmissionOptions(this.environment),
+        ) !== undefined ||
         !(
           target.format === "elf" ||
           target.format === "pe" ||
@@ -482,6 +481,7 @@ export class GhidraProvider implements AnalysisProviderCandidate {
       options?.signal,
       this.config.ghidraLanguageOverride,
       this.config.ghidraDisabledAnalyzers,
+      ghidraMipsAdmissionOptions(this.environment),
     );
     if (!resolved.ok || resolved.value.profile === null) return resolved;
     const override = this.config.ghidraLanguageOverride;
@@ -551,7 +551,10 @@ export class GhidraProvider implements AnalysisProviderCandidate {
           target.format === "pe" ||
           isMachOFormat(target.format)
         ) ||
-        ghidraPinnedLanguage(target) !== undefined ||
+        ghidraPinnedLanguage(
+          target,
+          ghidraMipsAdmissionOptions(this.environment),
+        ) !== undefined ||
         extensions.value.length !== 0 ||
         baseProfile.parameters.loader !== "auto-from-header" ||
         // A committed ELF image base is an import-time loader option; restoring
