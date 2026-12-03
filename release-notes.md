@@ -473,6 +473,7 @@
 * **evidence:** share normalized result validation ([#16029](https://github.com/morluto/rea/issues/16029)) ([4a431f9](https://github.com/morluto/rea/commit/4a431f9302624f700bb65d4510c7402d328cfefb))
 * **evidence:** share request input type projection ([#16451](https://github.com/morluto/rea/issues/16451)) ([524c763](https://github.com/morluto/rea/commit/524c76396a1acc51b80538d1834ab8dea49d11c4))
 * **evidence:** share unknown history grouping ([#15599](https://github.com/morluto/rea/issues/15599)) ([86a56f2](https://github.com/morluto/rea/commit/86a56f23c22ab92b707350bf10455609e0abf3d2))
+* **evidence:** share unresolved text comparison output ([#16493](https://github.com/morluto/rea/issues/16493)) ([47906c1](https://github.com/morluto/rea/commit/47906c1c1da2361ca199f877a6f5651144187ba2))
 * **evidence:** tally changed-behavior findings once ([#16491](https://github.com/morluto/rea/issues/16491)) ([5305166](https://github.com/morluto/rea/commit/53051663d3c5e262be112692d6f52444d034e8e5))
 * **evtx:** return the published chunk row from the reader ([#16158](https://github.com/morluto/rea/issues/16158)) ([1cfca6c](https://github.com/morluto/rea/commit/1cfca6c987c1b08f288ee8804187135496184ee7))
 * **evtx:** share archive result construction ([#16264](https://github.com/morluto/rea/issues/16264)) ([7c7cd6b](https://github.com/morluto/rea/commit/7c7cd6bc4accd664658f38f3c9d9e7e21739215b))
