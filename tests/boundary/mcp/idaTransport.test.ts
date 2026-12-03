@@ -47,7 +47,10 @@ type IdaTransportFixtureOptions = {
   readonly toolStatus?: number;
   readonly toolStatusText?: string;
   readonly toolContentType?: string;
-  readonly toolResponseBody?: string | Buffer;
+  readonly toolResponseBody?:
+    | string
+    | Buffer
+    | ((id: string | number) => string | Buffer);
   readonly configurationHeaders?: Readonly<Record<string, string>>;
   readonly connectionDependencies?: Partial<IdaMcpConnectionDependencies>;
 };
@@ -164,7 +167,9 @@ const fixture = async (options: IdaTransportFixtureOptions = {}) => {
     });
     response.end(
       input.method === "tools/call" && toolResponseBody !== undefined
-        ? toolResponseBody
+        ? typeof toolResponseBody === "function"
+          ? toolResponseBody(input.id)
+          : toolResponseBody
         : JSON.stringify({
             jsonrpc: "2.0",
             id: input.id,
@@ -247,7 +252,7 @@ it("omits an oversized HTTP error body before retaining or redacting it", async 
 it("rejects redirects instead of forwarding transport credentials to another endpoint", async () => {
   const destination = await fixture();
   const { connection } = await fixture({ redirectUrl: destination.url });
-  await expect(connection.connect()).rejects.toThrow();
+  await expect(connection.connect()).rejects.toThrow("fetch failed");
   expect(destination.headers).toEqual([]);
 });
 
@@ -269,7 +274,14 @@ it("reads native metadata resources and complete JSON text through the real SDK 
     path: "/fixture/input.i64",
     sha256: "a".repeat(64),
   });
-  await expect(connection.readResource?.("ida://other")).rejects.toThrow();
+  await expect(connection.readResource?.("ida://other")).rejects.toMatchObject({
+    issues: [
+      expect.objectContaining({
+        code: "invalid_value",
+        path: ["contents", 0, "uri"],
+      }),
+    ],
+  });
   expect(methods).toContain("resources/read");
 });
 
@@ -313,6 +325,54 @@ process.stdin.on("data", (chunk) => {
     "x".repeat(11 * 1024 * 1024),
   );
 });
+
+it.each(["json", "sse", "sse-cr"] as const)(
+  "refuses an HTTP %s reply message over the message limit and accepts SSE events that each fit",
+  async (format) => {
+    const limit = 4096;
+    const reply = (id: string | number, text: string) =>
+      JSON.stringify({
+        jsonrpc: "2.0",
+        id,
+        result: { content: [], structuredContent: { result: text } },
+      });
+    const progress = JSON.stringify({
+      jsonrpc: "2.0",
+      method: "notifications/message",
+      params: { level: "info", data: "p".repeat(3000) },
+    });
+    let size = 3000;
+    const { connection } = await fixture({
+      toolContentType:
+        format === "json" ? "application/json" : "text/event-stream",
+      toolResponseBody: (id) =>
+        format === "json"
+          ? reply(id, "x".repeat(size))
+          : format === "sse"
+            ? `event: message\r\ndata: ${progress}\r\n\r\nevent: message\ndata: ${reply(id, "x".repeat(size))}\n\n`
+            : `event: message\rdata: ${progress}\r\revent: message\rdata: ${reply(id, "x".repeat(size))}\r\r:\r`,
+      connectionDependencies: { maxMessageBytes: limit },
+    });
+    await connection.connect();
+    // Every message fits; an SSE stream totals more than the limit. The
+    // CR-only stream ends with a comment line because the SDK parser holds a
+    // final CR until it knows no LF follows.
+    expect(await connection.call("first", {})).toEqual("x".repeat(size));
+    size = 2 * limit;
+    const failure = await connection
+      .call("first", {})
+      .catch((cause: unknown) => cause);
+    expect(failure).toMatchObject({
+      _tag: "AnalysisResourceConstraintError",
+      operation: "first",
+      resource: "transport",
+      reportedLimits: { max_response_bytes: limit },
+    });
+    expect(
+      projectAnalysisError(failure as AnalysisProtocolError),
+    ).toMatchObject({ code: "resource_constraint", retryable: false });
+  },
+);
 
 it.each([false, true])(
   "preserves an upstream tool rejection through SDK transport and public error projection (native: %s)",

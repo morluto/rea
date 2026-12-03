@@ -6,6 +6,13 @@ import { readImportSpecifiers } from "./import-specifiers.mjs";
 import { isLayerException } from "./module-layers.mjs";
 
 const PURE_LAYERS = new Set(["kernel", "domain", "contracts"]);
+const OUTER_LAYERS = new Set([
+  "application",
+  "composition",
+  "server",
+  "cli",
+  "main",
+]);
 const MIGRATED_PROVIDER_ROOTS = new Set([
   "sqlite",
   "evm",
@@ -104,13 +111,9 @@ const failedBoundary = (file, target, typeOnly) => {
   if (!file.startsWith("src/") || !target.startsWith("src/")) return undefined;
   const layer = file.split("/")[1];
   const targetLayer = target.split("/")[1];
-  if (
-    file.startsWith("src/process/capture/") &&
-    (["application", "composition", "server", "cli", "main"].includes(
-      targetLayer,
-    ) ||
-      /^src\/(?:cli|main)\./u.test(target))
-  )
+  const entryPoint = /^src\/(?:cli|main)\./u.test(target);
+  const importsOuterLayer = entryPoint || OUTER_LAYERS.has(targetLayer);
+  if (file.startsWith("src/process/capture/") && importsOuterLayer)
     return "process-capture";
   if (
     file.startsWith("src/application/javascript/") &&
@@ -125,16 +128,13 @@ const failedBoundary = (file, target, typeOnly) => {
       file.startsWith("src/artifacts/inventory/") ||
       file.startsWith("src/artifacts/extraction/") ||
       /^src\/artifacts\/ArtifactHash\.(?:js|ts)$/u.test(file)) &&
-    (["application", "composition", "server", "cli", "main"].includes(
-      targetLayer,
-    ) ||
-      /^src\/(?:cli|main)\./u.test(target))
+    importsOuterLayer
   )
     return "artifact-acquisition";
   if (PURE_LAYERS.has(layer) && !isLayerException(file, target)) {
     if (
       (/^src\/[^/]+\//u.test(target) && !PURE_LAYERS.has(targetLayer)) ||
-      /^src\/(?:cli|main)\./u.test(target)
+      entryPoint
     )
       return "pure-layer";
   }
@@ -142,13 +142,8 @@ const failedBoundary = (file, target, typeOnly) => {
     return "application-composition";
   if (
     (layer === "application" || layer === "server") &&
-    !typeOnly &&
-    CENTRALIZED_CONSTRUCTOR_OWNER.test(target)
-  )
-    return "provider-construction";
-  if (
-    (layer === "application" || layer === "server") &&
-    (MIGRATED_PROVIDER_ROOTS.has(targetLayer) ||
+    ((!typeOnly && CENTRALIZED_CONSTRUCTOR_OWNER.test(target)) ||
+      MIGRATED_PROVIDER_ROOTS.has(targetLayer) ||
       /^src\/(?:artifacts\/ArtifactProvider|dotnet\/ManagedStaticProvider|native\/NativeMacOSProvider)\.[^/]+$/u.test(
         target,
       ) ||

@@ -603,7 +603,7 @@ it("rejects stale retained IDs and unsupported parent operations", async () => {
   });
   expect(rejected).toMatchObject({
     ok: false,
-    error: { _tag: "AnalysisTargetFailureError" },
+    error: { _tag: "AnalysisInputError", conformsToInputContract: true },
   });
   expect(
     await inspectAnalysisView({
@@ -1713,7 +1713,7 @@ it.each(["file", "bundle"] as const)(
       expect(controller.signal.aborted).toBe(true);
       expect(result).toMatchObject({
         ok: false,
-        error: { _tag: "AnalysisTargetFailureError" },
+        error: { _tag: "AnalysisInputError", conformsToInputContract: true },
       });
     } finally {
       interrupt.mockRestore();

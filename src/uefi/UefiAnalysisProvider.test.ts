@@ -178,9 +178,10 @@ it("retains the unsupported guided observation with either carrier publication p
     ["file-limit", { max_output_files: 1 }, ["raw-section"]],
   ] as const) {
     const output = join(directory, name);
-    const extracted = expectOk(
+    const execution = expectOk(
       await provider.execute(extractRequest(imagePath, output, overrides)),
-    ).value.result as UefiExtractResult;
+    ).value;
+    const extracted = execution.result as UefiExtractResult;
     expect(extracted.coverage).toBe("partial");
     expect(extracted.extraction_gaps.map(({ kind }) => kind)).toContain(
       "unknown-guid-handler",
@@ -203,8 +204,13 @@ it("retains the unsupported guided observation with either carrier publication p
         }),
         expect.objectContaining({
           logical_path: expect.stringContaining(GUID_RAW),
+          detail: expect.stringMatching(/^max_output_files 1 prevented/u),
         }),
       ]);
+      // One limitation names the control that stopped publication.
+      expect(execution.limitations?.[0]).toBe(
+        `The output budget kept 2 payload(s) (${String(GUIDED_BODY.length + RAW_BODY.length)} bytes) from publication: max_output_files 1 (maximum 10000) stopped 2. Extract again into another absent output_directory with a larger limit, or select a volume, file or section target.`,
+      );
     }
   }
 });
@@ -672,7 +678,20 @@ it("rolls back staged files if the receipts cannot form a valid extraction resul
     });
   try {
     const result = await provider.execute(extractRequest(imagePath, output));
-    expect(result.ok).toBe(false);
+    // The invalid receipt fails result validation, not cleanup.
+    expect(result).toMatchObject({
+      ok: false,
+      error: {
+        _tag: "ProviderAdapterError",
+        cleanupIncomplete: false,
+        diagnostics: { path: output },
+      },
+    });
+    // The retained schema failure names the invalid receipt field.
+    if (result.ok) return;
+    expect(result.error.cause).toMatchObject({
+      issues: [expect.objectContaining({ path: ["files", 0, "sha256"] })],
+    });
     expect(existsSync(output)).toBe(false);
   } finally {
     writing.mockRestore();
@@ -992,6 +1011,15 @@ it("preserves caller cancellation and cleans up the runtime root when worker sta
       expect(result.error._tag).toBe("AnalysisCancelledError");
       expect(result.error.cleanupIncomplete).toBe(false);
       expect(result.error.secondaryFailures).toEqual([]);
+      // The caller's reason stays in the cancellation's cause chain.
+      const causes: unknown[] = [];
+      for (
+        let cause: unknown = result.error.cause;
+        cause !== undefined;
+        cause = cause instanceof Error ? cause.cause : undefined
+      )
+        causes.push(cause);
+      expect(causes.at(-1)).toBe("caller cancelled during startup");
     }
     expect(createdRootPath).toBeDefined();
     expect(existsSync(createdRootPath!)).toBe(false);

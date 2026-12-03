@@ -335,6 +335,7 @@ const PATH_SCOPES = {
     "tests/boundary/filesystem/safeOutputTree.test.ts",
     "tests/boundary/filesystem/safeOutputTreePublication.test.ts",
     "tests/boundary/providers/native/artifactProvider.archiveSafety.test.ts",
+    "tests/boundary/providers/native/artifactExtractionWindowsNames.test.ts",
     "tests/boundary/providers/native/artifactProvider.extractionCompleteness.test.ts",
     "tests/boundary/filesystem/setupUnavailableProvider.test.ts",
     "tests/boundary/filesystem/windowsNpxRegistration.test.ts",
@@ -886,3 +887,7 @@ export const MANUAL_VERIFIERS = [
   "scripts/lib/ghidra-*-snapshot-e2e.mjs",
   "scripts/lib/real-ghidra-snapshot-lifecycle.mjs",
 ];
+
+// The OpenCode verifier also runs in the pull-request registration workflow.
+// Keep edits to it out of the manual-only verifier path.
+export const AUTOMATIC_VERIFIERS = ["scripts/verify-opencode-client.mjs"];

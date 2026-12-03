@@ -1,9 +1,10 @@
+import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
 import { espNvsReportSchema } from "../firmware/espNvs.js";
 import { ok } from "../result.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
-  assertOwnedView,
+  ownedView,
   type AdmittedView,
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
@@ -14,7 +15,7 @@ import {
   completeWithinViewCoverage,
   selectedViewPage,
 } from "./analysisViewCoverage.js";
-import { selectViewRows } from "./selectViewRows.js";
+import { indexedRow, selectViewRows } from "./selectViewRows.js";
 
 export const espNvsViewRequestSchema = z.strictObject({
   kind: z.literal("esp-nvs"),
@@ -80,15 +81,15 @@ const readReport = createAnalysisViewResultReader(espNvsReportSchema);
 
 export const projectEspNvsView = (
   parent: AnalysisViewParent,
-  view: AdmittedView,
+  admitted: AdmittedView,
 ) => {
-  if (view.kind !== "summary" && view.kind !== "esp-nvs")
+  const view = ownedView<
+    SummaryAnalysisView | z.output<typeof espNvsViewRequestSchema>
+  >(admitted, "summary", "esp-nvs");
+  if (view === undefined)
     return invalidAnalysisView(
       "ESP-IDF NVS Evidence supports summary and esp-nvs views.",
     );
-  assertOwnedView<
-    SummaryAnalysisView | z.output<typeof espNvsViewRequestSchema>
-  >(view, "summary", "esp-nvs");
   const parsed = readReport(parent);
   if (!parsed.ok) return parsed;
   const r = parsed.value;
@@ -104,9 +105,7 @@ export const projectEspNvsView = (
     anomaly_count: r.anomalies.length,
   };
   const shared = {
-    parent_evidence_id: parent.evidenceId,
-    parent_operation: "inspect_esp_nvs" as const,
-    parent_digest: parent.evidenceId.slice(3),
+    ...viewParentIdentity(parent, "inspect_esp_nvs"),
     artifact: { path: r.artifact.path, sha256: r.artifact.sha256 },
     limitations: boundedViewLimitations(parent, r.limitations),
     unknowns: [
@@ -135,20 +134,12 @@ export const projectEspNvsView = (
           view.namespace === undefined
             ? undefined
             : (entry) => entry.namespace === view.namespace,
-          (entry, source_index) => ({ ...entry, source_index }),
+          indexedRow,
         )
       : view.collection === "pages"
-        ? selectViewRows(r.pages, view, undefined, (row, source_index) => ({
-            ...row,
-            source_index,
-          }))
+        ? selectViewRows(r.pages, view, undefined, indexedRow)
         : view.collection === "namespaces"
-          ? selectViewRows(
-              r.namespaces,
-              view,
-              undefined,
-              (row, source_index) => ({ ...row, source_index }),
-            )
+          ? selectViewRows(r.namespaces, view, undefined, indexedRow)
           : selectViewRows(
               r.anomalies,
               view,

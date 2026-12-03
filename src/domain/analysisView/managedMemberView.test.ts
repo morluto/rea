@@ -7,6 +7,7 @@ import {
   managedMembersViewRequestSchema,
   managedMembersViewPageSchema,
 } from "./managedMemberViewSchemas.js";
+import { ANALYSIS_VIEW_PAGE_BYTES } from "./analysisViewErrors.js";
 import { projectManagedMemberView } from "./managedMemberView.js";
 
 const parent = (normalizedResult: unknown): AnalysisViewParent => ({
@@ -443,4 +444,43 @@ it("preserves paging and unknown counts on first and repeated sealed-parent quer
       });
     }
   }
+});
+
+it("continues byte-limited managed user-string pages", () => {
+  const report = methodFacts();
+  const literals = Array.from({ length: 16 }, (_, index) => ({
+    token: "0x70" + (index + 1).toString(16).padStart(6, "0"),
+    offset: index * 80_002,
+    value: String(index) + ":" + "é".repeat(40_000),
+  }));
+  const input = parent({
+    ...report,
+    user_strings: { state: "complete", issues: [], literals },
+  });
+  const read = (offset: number) => {
+    const result = projectManagedMemberView(
+      input,
+      managedMembersViewRequestSchema.parse({
+        kind: "managed-members",
+        collection: "user_strings",
+        offset,
+        limit: literals.length,
+      }),
+    );
+    if (!result.ok) throw result.error;
+    if (!("page" in result.value))
+      throw new Error("Expected managed member page");
+    expect(Buffer.byteLength(JSON.stringify(result.value))).toBeLessThanOrEqual(
+      ANALYSIS_VIEW_PAGE_BYTES,
+    );
+    return result.value;
+  };
+  const first = read(0);
+  expect(first.coverage.total).toBe(literals.length);
+  const next = first.coverage.next_offset;
+  if (next === null) throw new Error("Expected continuation");
+  expect(next).toBe(first.page.rows.length);
+  const second = read(next);
+  expect(second.coverage.next_offset).toBeNull();
+  expect([...first.page.rows, ...second.page.rows]).toEqual(literals);
 });

@@ -1,5 +1,6 @@
 import { parseOpenStep } from "plist";
 
+import { hexDigitValue } from "../kernel/hexDigitValue.js";
 import { MAX_PLIST_DEPTH, PlistNestingLimitError } from "./apple/plistValue.js";
 import { ParseFailureError } from "./parseFailure.js";
 import { markPlistDictionary } from "./apple/plistUid.js";
@@ -36,6 +37,18 @@ const NEXT_STEP_LATIN_TABLE: readonly number[] = [
   0x0131, 0x00fc, 0x00fd, 0x0142, 0x00f8, 0x0153, 0x00df, 0x00fe, 0x00ff,
   0xfffd, 0xfffd,
 ];
+
+const readUnicodeEscape = (content: string, start: number) => {
+  let value = 0;
+  let end = start;
+  while (end < content.length && end - start < 4) {
+    const digit = hexDigitValue(content.charCodeAt(end));
+    if (digit < 0) break;
+    value = (value << 4) | digit;
+    end += 1;
+  }
+  return { value, end };
+};
 
 /**
  * Decode OpenStep quoted string escape sequences according to Apple CoreFoundation CFOldStylePList:
@@ -90,36 +103,19 @@ export const decodeOpenStepQuotedString = (token: string): string => {
         result += "\n";
         break;
       case "U": {
-        let num = 0;
-        let digits = 0;
-        while (digits < 4 && i < content.length) {
-          const hexChar = content[i]!;
-          if (/^[0-9a-fA-F]$/.test(hexChar)) {
-            num = (num << 4) | parseInt(hexChar, 16);
-            i += 1;
-            digits += 1;
-          } else {
-            break;
-          }
-        }
+        const { value: num, end } = readUnicodeEscape(content, i);
+        i = end;
         if (num >= 0xd800 && num <= 0xdbff) {
           if (content[i] === "\\" && content[i + 1] === "U") {
-            let lowNum = 0;
-            let lowDigits = 0;
-            let j = i + 2;
-            while (lowDigits < 4 && j < content.length) {
-              const hexChar = content[j]!;
-              if (/^[0-9a-fA-F]$/.test(hexChar)) {
-                lowNum = (lowNum << 4) | parseInt(hexChar, 16);
-                j += 1;
-                lowDigits += 1;
-              } else {
-                break;
-              }
-            }
-            if (lowDigits === 4 && lowNum >= 0xdc00 && lowNum <= 0xdfff) {
-              i = j;
-              result += String.fromCharCode(num, lowNum);
+            const lowStart = i + 2;
+            const low = readUnicodeEscape(content, lowStart);
+            if (
+              low.end - lowStart === 4 &&
+              low.value >= 0xdc00 &&
+              low.value <= 0xdfff
+            ) {
+              i = low.end;
+              result += String.fromCharCode(num, low.value);
               break;
             }
           }

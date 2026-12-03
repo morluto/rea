@@ -505,3 +505,21 @@ export const contentNode = (
     },
     observations: [{ label: "module", properties, evidence }],
   });
+
+export const graphComparisonInput = (
+  left: JavaScriptApplicationGraph,
+  right: JavaScriptApplicationGraph,
+) => ({
+  left: {
+    evidenceId: "ev_" + "1".repeat(64),
+    rootArtifactSha256: "a".repeat(64),
+    graph: left,
+  },
+  right: {
+    evidenceId: "ev_" + "2".repeat(64),
+    rootArtifactSha256: "b".repeat(64),
+    graph: right,
+  },
+  leftNativeEvidence: [],
+  rightNativeEvidence: [],
+});
