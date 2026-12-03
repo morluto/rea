@@ -3,7 +3,8 @@ import { join } from "node:path";
 import { gzipSync } from "node:zlib";
 import { TextReader, Uint8ArrayWriter, ZipWriter } from "@zip.js/zip.js";
 import { expect, it, vi } from "vitest";
-import { createTvPackageService } from "../../composition/tvPackage.js";
+import { TvPackageService } from "./TvPackageService.js";
+import { TvPackageProvider } from "../../tvPackage/TvPackageProvider.js";
 import { inspectAnalysisView } from "../analysisView/AnalysisViewService.js";
 import {
   tizenPackageSummaryViewResultSchema,
@@ -61,7 +62,7 @@ it.each(["tizen", "webos"] as const)(
   "inspects %s and validates its summary projection",
   async (kind) => {
     const dir = await mkdtemp(join(process.cwd(), ".tv-service-test-"));
-    const service = createTvPackageService();
+    const service = new TvPackageService(new TvPackageProvider());
     try {
       const path = join(dir, kind === "tizen" ? "app.wgt" : "app.ipk");
       await writeFile(path, kind === "tizen" ? await zip() : ipk());
@@ -94,7 +95,7 @@ it.each(["tizen", "webos"] as const)(
 
 it("propagates cancellation through both parser paths", async () => {
   const dir = await mkdtemp(join(process.cwd(), ".tv-service-test-"));
-  const service = createTvPackageService();
+  const service = new TvPackageService(new TvPackageProvider());
   const tizenAbort = new AbortController();
   const webosAbort = new AbortController();
   const xml = vi.spyOn(xmlDocument, "parseXmlDocumentWithinNodeLimit");
