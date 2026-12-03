@@ -4,11 +4,13 @@ import type { UnsignedAnalysisView } from "./analysisViewResult.js";
 
 /**
  * Strings the retained parent already states: its Evidence-level
- * `limitations` plus every string under a `limitations` key anywhere in its
- * normalized result (top-level, graph, semantic-graph, flow, and API
- * limitations all live there). A paged view that repeats one of these strings
- * restates a parent fact; the string stays exactly reachable on the parent
- * through the view's `parent_evidence_id`.
+ * `limitations`, the `limitations` arrays its normalized result reaches
+ * through object properties (top-level, graph, semantic-graph, API and
+ * collection caveats), and the caveat each record of an array states
+ * directly. The walk does not descend into a record's other members, which
+ * hold captured target data such as HAR bodies; a `limitations` key there is
+ * not a REA caveat and must never hide one. A paged view that repeats a
+ * parent fact references it through `parent_evidence_id`.
  */
 export const parentFactStrings = (
   parent: AnalysisViewParent,
@@ -38,22 +40,31 @@ const resultFactStrings = (parent: AnalysisViewParent): ReadonlySet<string> => {
   return facts;
 };
 
-/** Collect strings from `limitations` arrays without recursing into them. */
+/** Collect caveats through object properties and each record's own caveat. */
 const collectLimitations = (value: unknown, facts: Set<string>): void => {
   const pending: unknown[] = [value];
   while (pending.length > 0) {
     const current = pending.pop();
+    if (typeof current !== "object" || current === null) continue;
     if (Array.isArray(current)) {
-      for (const item of current) pending.push(item);
+      for (const record of current) addRecordLimitations(record, facts);
       continue;
     }
-    if (typeof current !== "object" || current === null) continue;
     for (const [key, item] of Object.entries(current)) {
       if (key === "limitations" && Array.isArray(item))
         addLimitations(item, facts);
       else pending.push(item);
     }
   }
+};
+
+/** A record's own caveat, without reading the data the record carries. */
+const addRecordLimitations = (record: unknown, facts: Set<string>): void => {
+  if (typeof record !== "object" || record === null || Array.isArray(record))
+    return;
+  const limitations = (record as { readonly limitations?: unknown })
+    .limitations;
+  if (Array.isArray(limitations)) addLimitations(limitations, facts);
 };
 
 /** Add every string in one `limitations` array to the parent-fact set. */

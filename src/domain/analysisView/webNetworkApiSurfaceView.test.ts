@@ -42,6 +42,22 @@ const project = (
   );
 };
 
+it("keeps its grouping caveat when captured JSON repeats it under a limitations key", () => {
+  const warning =
+    "Grouping does not establish handler identity, URL-space schemas or causality.";
+  const capture = analysisViewCaptureFixture();
+  for (const record of capture.records)
+    record.reported = {
+      request: { method: "GET", url: "https://api.test/items" },
+      response: { status: 200, content: { mimeType: "application/json" } },
+      limitations: [warning],
+    };
+  const page = project(capture);
+  if (!page.ok) throw page.error;
+  // Captured target data is not a REA caveat, so it cannot hide one.
+  expect(page.value.limitations).toContain(warning);
+});
+
 it("selects query names without values, retains source ordinals and leaves default groups unchanged", () => {
   const capture = analysisViewCaptureFixture();
   capture.records = capture.records.slice(0, 3);
