@@ -16,6 +16,7 @@ import {
 } from "./firmwareMmioSynthesis.js";
 import { disassembleSplitImmediateStream } from "./firmwareMmioSynthesisDecoders.js";
 import {
+  hasSvdAddressMatch,
   matchSvdAddress,
   type SvdPeripheralBlock,
 } from "./firmwareSvdPeripherals.js";
@@ -48,9 +49,19 @@ const mipsPhysicalAddress = (
 const classifyAddressRegion = (
   architecture: FirmwareMmioArchitecture,
   synthesizedAddress: bigint,
-  hasSvdMatch: boolean,
+  options: {
+    readonly hasSvdMatch: boolean;
+    readonly imageStart: bigint;
+    readonly imageEnd: bigint;
+  },
 ): MmioRegionClass => {
-  if (hasSvdMatch) return "svd_peripheral";
+  if (options.hasSvdMatch) return "svd_peripheral";
+  if (
+    synthesizedAddress >= options.imageStart &&
+    synthesizedAddress < options.imageEnd
+  ) {
+    return "non_mmio_or_ram_flash";
+  }
   if (architecture === "mips32le" || architecture === "mips32be") {
     if (
       synthesizedAddress >= 0xa000_0000n &&
@@ -64,17 +75,22 @@ const classifyAddressRegion = (
     return "non_mmio_or_ram_flash";
   }
   if (architecture === "riscv32" || architecture === "riscv64") {
-    // Common RISC-V SoC peripheral / CLINT / PLIC / vendor MMIO windows
+    // Narrow RISC-V platform/MCU peripheral apertures (CLINT, PLIC, SiFive/QEMU, GD32VF/CH32V APB/AHB, ESP32-C3/C6/H2 MMIO, QingKe PFIC/SysTick)
+    // excluding ESP32-C3/C6 mapped flash (0x3c00_0000..0x3dff_ffff, 0x4200_0000..0x43ff_ffff) and SRAM (0x4037_c000..0x408f_ffff).
     if (
       (synthesizedAddress >= 0x0200_0000n &&
         synthesizedAddress < 0x0300_0000n) ||
       (synthesizedAddress >= 0x0c00_0000n &&
-        synthesizedAddress < 0x2000_0000n) ||
-      (synthesizedAddress >= 0x4000_0000n &&
-        synthesizedAddress < 0x8000_0000n) ||
+        synthesizedAddress < 0x1000_0000n) ||
       (synthesizedAddress >= 0x1000_0000n &&
         synthesizedAddress < 0x1800_0000n) ||
-      (synthesizedAddress >= 0xe000_0000n && synthesizedAddress <= 0xffff_ffffn)
+      (synthesizedAddress >= 0x4000_0000n &&
+        synthesizedAddress < 0x4008_0000n) ||
+      (synthesizedAddress >= 0x5000_0000n &&
+        synthesizedAddress < 0x5008_0000n) ||
+      (synthesizedAddress >= 0x6000_0000n &&
+        synthesizedAddress < 0x6010_0000n) ||
+      (synthesizedAddress >= 0xe000_0000n && synthesizedAddress < 0xe010_0000n)
     ) {
       return "architectural_mmio";
     }
@@ -328,6 +344,8 @@ export const parseFirmwareMmioSynthesis = (
     let svdExactReg = 0;
     let truncatedSyntheses = 0;
 
+    const imageStart = baseAddress;
+    const imageEnd = baseAddress + BigInt(artifact.bytes);
     const decoded = disassembleSplitImmediateStream({
       architecture,
       bytes: boundedSlice,
@@ -335,23 +353,28 @@ export const parseFirmwareMmioSynthesis = (
       scanStartAddress,
       maxWindowInstructions,
       onCandidate: (cand) => {
+        const phys = mipsPhysicalAddress(architecture, cand.synthesizedAddress);
         if (syntheses.length >= maxSyntheses) {
           if (!mmioOnly) {
             truncatedSyntheses += 1;
             return;
           }
+          const svdCovered =
+            svdPeripherals.length > 0 &&
+            (hasSvdAddressMatch(svdPeripherals, cand.synthesizedAddress) ||
+              (phys !== null && hasSvdAddressMatch(svdPeripherals, phys)));
           if (
-            classifyAddressRegion(
-              architecture,
-              cand.synthesizedAddress,
-              false,
-            ) !== "non_mmio_or_ram_flash"
+            classifyAddressRegion(architecture, cand.synthesizedAddress, {
+              hasSvdMatch: svdCovered,
+              imageStart,
+              imageEnd,
+            }) !== "non_mmio_or_ram_flash"
           ) {
             truncatedSyntheses += 1;
             return;
           }
+          return;
         }
-        const phys = mipsPhysicalAddress(architecture, cand.synthesizedAddress);
         const svdHit =
           svdPeripherals.length > 0
             ? (matchSvdAddress(svdPeripherals, cand.synthesizedAddress) ??
@@ -360,7 +383,11 @@ export const parseFirmwareMmioSynthesis = (
         const regionClass = classifyAddressRegion(
           architecture,
           cand.synthesizedAddress,
-          svdHit !== null,
+          {
+            hasSvdMatch: svdHit !== null,
+            imageStart,
+            imageEnd,
+          },
         );
         if (mmioOnly && regionClass === "non_mmio_or_ram_flash") {
           return;
@@ -442,10 +469,9 @@ export const parseFirmwareMmioSynthesis = (
       const afterOffset = scanOffset + decoded.consumedBytes;
       const reason = decoded.stoppedByAddressEnd
         ? `Scanned ${String(decoded.consumedBytes)} bytes (${String(decoded.decodedInstructions)} instructions); later bytes would cross the end of the ${architecture} address space.`
-        : boundedSlice.length < availableFromOffset &&
-            decoded.consumedBytes === boundedSlice.length
-          ? `Scanned ${String(decoded.consumedBytes)} bytes up to max_scan_bytes; ${String(availableFromOffset - decoded.consumedBytes)} trailing byte(s) past offset ${String(afterOffset)} were not disassembled.`
-          : `Scanned ${String(decoded.consumedBytes)} bytes; ${String(availableFromOffset - decoded.consumedBytes)} trailing byte(s) past offset ${String(afterOffset)} do not form a complete instruction.`;
+        : boundedSlice.length < availableFromOffset
+          ? `Scanned ${String(decoded.consumedBytes)} bytes within max_scan_bytes (${String(maxScanBytes)}); ${String(availableFromOffset - decoded.consumedBytes)} trailing byte(s) past offset ${String(afterOffset)} were not disassembled.`
+          : `Scanned ${String(decoded.consumedBytes)} bytes; ${String(availableFromOffset - decoded.consumedBytes)} trailing byte(s) at end of file past offset ${String(afterOffset)} do not form a complete instruction.`;
       coverageAcc.recordOmission(reason);
       limitations.push(reason);
     }

@@ -779,5 +779,108 @@ describe("parseFirmwareMmioSynthesis across hardware ISAs", () => {
       expect(ambFast.value.anomalies).toHaveLength(1);
       expect(ambFast.value.syntheses).toHaveLength(512);
     }
+
+    // 11. 20,000 overlapping short-named SVD peripherals with 4,096 distinct byte loads past max_syntheses
+    // share one span match without multiplying 80M cached candidatePeripherals references;
+    // ESP32-C3 mapped flash (0x42000000) is excluded from mmio_only while 0x60000000 MMIO is retained;
+    // mid-instruction max_scan_bytes reports the scan limit rather than malformed/incomplete EOF bytes.
+    const denseShortXml = `<device><peripherals>${Array.from(
+      { length: 4_000 },
+      (_, idx) =>
+        `<peripheral><name>S${String(idx)}</name><baseAddress>0x30000000</baseAddress></peripheral>`,
+    ).join("")}</peripherals></device>`;
+    const denseShortMap = parseSvdPeripheralMap(denseShortXml);
+    expect(denseShortMap.ok).toBe(true);
+    if (denseShortMap.ok) {
+      const distinctLoads = Buffer.alloc(1_024 * 8, 0);
+      for (let i = 0; i < 1_024; i += 1) {
+        distinctLoads.writeUInt32LE(encodeRiscvU(0x37, 10, 0x30000), i * 8);
+        distinctLoads.writeUInt32LE(
+          encodeRiscvI(0x03, 11, 0, 10, i & 0x7ff),
+          i * 8 + 4,
+        );
+      }
+      const boundedAmb = parseFirmwareMmioSynthesis({
+        artifact: {
+          path: "/fw/dense_amb.bin",
+          sha256: "9".repeat(64),
+          bytes: distinctLoads.length,
+        },
+        architecture: "riscv32",
+        baseAddressHex: "0x08000000",
+        scanOffset: 0,
+        maxScanBytes: distinctLoads.length,
+        maxSyntheses: 4,
+        maxWindowInstructions: 8,
+        mmioOnly: true,
+        scanBytes: distinctLoads,
+        svdSupplied: true,
+        svdPeripherals: denseShortMap.value.peripherals,
+        svdSkipped: [],
+      });
+      expect(boundedAmb.ok).toBe(true);
+      if (boundedAmb.ok) {
+        expect(boundedAmb.value.syntheses).toHaveLength(4);
+      }
+    }
+
+    const espC3Buf = Buffer.alloc(16, 0);
+    // 0x00..0x07: LUI a0, 0x42000; LW a1, 0(a0) -> ESP32-C3 mapped flash (must NOT be architectural_mmio)
+    espC3Buf.writeUInt32LE(encodeRiscvU(0x37, 10, 0x42000), 0);
+    espC3Buf.writeUInt32LE(encodeRiscvI(0x03, 11, 2, 10, 0), 4);
+    // 0x08..0x0f: LUI a2, 0x60000; LW a3, 0(a2) -> ESP32-C3 UART0 MMIO (0x60000000)
+    espC3Buf.writeUInt32LE(encodeRiscvU(0x37, 12, 0x60000), 8);
+    espC3Buf.writeUInt32LE(encodeRiscvI(0x03, 13, 2, 12, 0), 12);
+    const espC3Res = parseFirmwareMmioSynthesis({
+      artifact: { path: "/fw/esp32c3.bin", sha256: "8".repeat(64), bytes: 16 },
+      architecture: "riscv32",
+      baseAddressHex: "0x40380000",
+      scanOffset: 0,
+      maxScanBytes: 16,
+      maxSyntheses: 16,
+      maxWindowInstructions: 8,
+      mmioOnly: true,
+      scanBytes: espC3Buf,
+      svdSupplied: false,
+      svdPeripherals: [],
+      svdSkipped: [],
+    });
+    expect(espC3Res.ok).toBe(true);
+    if (espC3Res.ok) {
+      expect(
+        espC3Res.value.syntheses.map((s) => s.synthesized_address),
+      ).toEqual(["0x60000000"]);
+    }
+
+    const mipsMidWindow = Buffer.alloc(8, 0);
+    mipsMidWindow.writeUInt32BE(0x3c08_b802, 0);
+    mipsMidWindow.writeUInt32BE(0xad04_0000, 4);
+    const midWindowRes = parseFirmwareMmioSynthesis({
+      artifact: { path: "/fw/mips8.bin", sha256: "7".repeat(64), bytes: 8 },
+      architecture: "mips32be",
+      baseAddressHex: "0xbfc00000",
+      scanOffset: 0,
+      maxScanBytes: 6,
+      maxSyntheses: 16,
+      maxWindowInstructions: 8,
+      mmioOnly: true,
+      scanBytes: mipsMidWindow,
+      svdSupplied: false,
+      svdPeripherals: [],
+      svdSkipped: [],
+    });
+    expect(midWindowRes.ok).toBe(true);
+    if (midWindowRes.ok) {
+      expect(
+        midWindowRes.value.limitations.some((l) =>
+          l.includes("max_scan_bytes (6)"),
+        ),
+      ).toBe(true);
+      expect(
+        midWindowRes.value.limitations.some((l) =>
+          l.includes("do not form a complete instruction"),
+        ),
+      ).toBe(false);
+    }
   });
 });

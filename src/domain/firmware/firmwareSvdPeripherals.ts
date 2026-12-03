@@ -52,9 +52,18 @@ interface IndexedSvdInterval {
   readonly peripheral: SvdPeripheralBlock;
 }
 
+interface CachedAmbiguousSpan {
+  readonly start: bigint;
+  readonly end: bigint;
+  readonly match: SvdAddressMatch;
+}
+
 interface CachedSvdIndex {
   readonly intervals: readonly IndexedSvdInterval[];
   readonly matchCache: Map<bigint, SvdAddressMatch | null>;
+  // not-an-allowance: tracks retained reference slots inside matchCache so overlapping matches cannot amplify memory
+  cachedRefWeight: number;
+  lastAmbiguousSpan: CachedAmbiguousSpan | null;
 }
 
 const HEX_UINT = /^0x([0-9a-fA-F]+)$/u;
@@ -68,6 +77,8 @@ const DEFAULT_UNDECLARED_SPAN = 0x1000n;
 const CHAR_COST_PER_EXPANDED_INTERVAL = 16;
 // not-an-allowance: bounded memoization table evicted on overflow
 const MATCH_CACHE_CAPACITY = 4096;
+// not-an-allowance: bounds total cached reference slots across matchCache entries
+const MATCH_CACHE_MAX_REF_WEIGHT = 16_384;
 
 const intervalIndexCache = new WeakMap<
   readonly SvdPeripheralBlock[],
@@ -191,6 +202,8 @@ const buildSvdIntervalIndex = (
   const built: CachedSvdIndex = {
     intervals: indexed,
     matchCache: new Map(),
+    cachedRefWeight: 0,
+    lastAmbiguousSpan: null,
   };
   intervalIndexCache.set(peripherals, built);
   return built;
@@ -543,22 +556,75 @@ export type SvdAddressMatch =
       readonly registerName: null;
     };
 
+/** Allocation-free check whether `address` falls inside any declared CMSIS-SVD peripheral interval. */
+export const hasSvdAddressMatch = (
+  peripherals: readonly SvdPeripheralBlock[],
+  address: bigint,
+): boolean => {
+  if (peripherals.length === 0) return false;
+  const { intervals, lastAmbiguousSpan } = buildSvdIntervalIndex(peripherals);
+  if (intervals.length === 0) return false;
+  if (
+    lastAmbiguousSpan !== null &&
+    address >= lastAmbiguousSpan.start &&
+    address < lastAmbiguousSpan.end
+  ) {
+    return true;
+  }
+  let lo = 0;
+  let hi = intervals.length - 1;
+  let candidateIdx = -1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >>> 1;
+    if (intervals[mid]!.start <= address) {
+      candidateIdx = mid;
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  for (let i = candidateIdx; i >= 0; i -= 1) {
+    const cur = intervals[i]!;
+    if (cur.prefixMaxEnd <= address) return false;
+    if (address < cur.end) return true;
+  }
+  return false;
+};
+
 /** Resolve `address` to a CMSIS-SVD peripheral `<addressBlock>` and exact register offset using an augmented interval index. */
 export const matchSvdAddress = (
   peripherals: readonly SvdPeripheralBlock[],
   address: bigint,
 ): SvdAddressMatch | null => {
   if (peripherals.length === 0) return null;
-  const { intervals, matchCache } = buildSvdIntervalIndex(peripherals);
+  const index = buildSvdIntervalIndex(peripherals);
+  const { intervals, matchCache } = index;
   if (intervals.length === 0) return null;
+  if (
+    index.lastAmbiguousSpan !== null &&
+    address >= index.lastAmbiguousSpan.start &&
+    address < index.lastAmbiguousSpan.end
+  ) {
+    return index.lastAmbiguousSpan.match;
+  }
   if (matchCache.has(address)) {
     return matchCache.get(address) ?? null;
   }
 
   const remember = (result: SvdAddressMatch | null): SvdAddressMatch | null => {
-    // not-an-allowance: evict bounded memoization cache without changing semantics
-    if (matchCache.size >= MATCH_CACHE_CAPACITY) matchCache.clear();
+    const weight = 1 + (result?.candidatePeripherals.length ?? 0);
+    if (weight > MATCH_CACHE_MAX_REF_WEIGHT) {
+      return result;
+    }
+    if (
+      matchCache.size >= MATCH_CACHE_CAPACITY ||
+      index.cachedRefWeight + weight > MATCH_CACHE_MAX_REF_WEIGHT
+    ) {
+      matchCache.clear();
+      index.cachedRefWeight = 0;
+    }
     matchCache.set(address, result);
+    index.cachedRefWeight += weight;
     return result;
   };
 
@@ -576,18 +642,30 @@ export const matchSvdAddress = (
   }
   if (candidateIdx < 0) return remember(null);
 
+  let spanStart = 0n;
+  let spanEnd =
+    candidateIdx + 1 < intervals.length
+      ? intervals[candidateIdx + 1]!.start
+      : MAX_ADDR_SPACE_END;
   const matchedByRank = new Map<number, SvdPeripheralBlock>();
   for (let i = candidateIdx; i >= 0; i -= 1) {
     const cur = intervals[i]!;
-    if (cur.prefixMaxEnd <= address) break;
+    if (cur.prefixMaxEnd <= address) {
+      if (cur.prefixMaxEnd > spanStart) spanStart = cur.prefixMaxEnd;
+      break;
+    }
     if (address < cur.end) {
+      if (cur.start > spanStart) spanStart = cur.start;
+      if (cur.end < spanEnd) spanEnd = cur.end;
       matchedByRank.set(cur.nameRank, cur.peripheral);
+    } else if (cur.end > spanStart) {
+      spanStart = cur.end;
     }
   }
   if (matchedByRank.size === 0) return remember(null);
   if (matchedByRank.size > 1) {
     const sortedRanks = [...matchedByRank.keys()].sort((a, b) => a - b);
-    return remember({
+    const ambiguousMatch: SvdAddressMatch = {
       ambiguous: true,
       candidatePeripherals: sortedRanks.map(
         (rank) => matchedByRank.get(rank)!.name,
@@ -596,7 +674,13 @@ export const matchSvdAddress = (
       peripheralBase: null,
       registerOffset: null,
       registerName: null,
-    });
+    };
+    index.lastAmbiguousSpan = {
+      start: spanStart,
+      end: spanEnd,
+      match: ambiguousMatch,
+    };
+    return remember(ambiguousMatch);
   }
 
   const [only] = matchedByRank.values();
