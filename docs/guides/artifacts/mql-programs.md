@@ -70,6 +70,11 @@ Inventory lists the body as `body.stored` and each resource payload as
 | `record_index`  | Record field 0x10; its ordering is unknown                                               |
 | `unpacked_size` | Declared size before the stored encoding                                                 |
 
+`compare-artifacts` compares each resource's `name`, `resource_kind`,
+`record_index` and `unpacked_size`, which the resource table declares outside
+the stored payload, so a changed declaration is reported even when the payload
+bytes match. The body declares nothing beyond its bytes.
+
 `extract-artifact` writes the stored bytes unchanged. A resource payload is not
 the original file: its stored size is smaller than `unpacked_size` and its
 encoding is unknown, so it is named `.stored` rather than after the resource.

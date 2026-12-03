@@ -480,8 +480,17 @@ const declarationsByKind: {
     "Its fields come from the container's own DER, which content comparison covers. Keybag values are not recorded.",
   "mql-program":
     "Its fields come from the program's own header and resource table, which content comparison covers.",
-  "mql-program-entry":
-    "Its role and table index are layout and its record fields come from the program's own resource table; content comparison covers its stored bytes.",
+  /**
+   * A resource's record fields live in the resource table, outside the stored
+   * payload that content comparison hashes. Role and table index are layout;
+   * the body declares nothing.
+   */
+  "mql-program-entry": {
+    declaration: ({ role, name, resource_kind, record_index, unpacked_size }) =>
+      role === "body"
+        ? undefined
+        : { name, resource_kind, record_index, unpacked_size },
+  },
   "apple-img4-entry":
     "Role, encryption and compression restate the entry path and the root facts; decoded is always false.",
   /**
