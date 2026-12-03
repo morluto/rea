@@ -80,6 +80,8 @@ cliTest(
       [["compare", "", "bundle.json"], "left"],
       [["compare", "bundle.json", ""], "right"],
       [["evidence-export", "missing.json", ""], "output"],
+      [["evidence-report", "", "report.md"], "source"],
+      [["evidence-report", "bundle.json", ""], "output"],
     ] as const) {
       const result = await cli.run({
         arguments: [...args, "--json"],
@@ -173,12 +175,84 @@ cliTest(
 );
 
 cliTest(
+  "writes a Markdown report of an authenticated bundle without replacing existing output",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-evidence-report-");
+    const source = "bundle.json";
+    const output = "report.md";
+    const outputPath = join(root, output);
+    const bundle = revisionBundle();
+    const encoded = JSON.stringify(bundle);
+    await writeFile(join(root, source), encoded);
+    const args = ["evidence-report", source, output, "--json"];
+
+    const written = await cli.run({ arguments: args, cwd: root });
+    expect(written.exitCode, written.stderr).toBe(0);
+    const report = await readFile(outputPath, "utf8");
+    expect(written.json).toMatchObject({
+      path: outputPath,
+      bytes: Buffer.byteLength(report),
+      records: 2,
+      unknowns: 2,
+    });
+    expect(report).toMatch(/^# REA Evidence report\n/u);
+    expect(report).toContain("- Questions still open: 1 of 1");
+    expect(report).toContain("### How is this input handled?");
+    expect(report).toContain("- Status: investigating; severity: high");
+    for (const record of bundle.records)
+      expect(report).toContain(`<a id="${record.evidence_id}"></a>`);
+
+    const previous = "previous report\n";
+    await writeFile(outputPath, previous);
+    const collision = await cli.run({ arguments: args, cwd: root });
+    expect(collision.exitCode).toBe(1);
+    expect(collision.json).toMatchObject({
+      code: "invalid_request",
+      details: { operation: "write", reason: "exists", path: outputPath },
+    });
+    expect(await readFile(outputPath, "utf8")).toBe(previous);
+
+    const replaced = await cli.run({
+      arguments: [...args, "--overwrite"],
+      cwd: root,
+    });
+    expect(replaced.exitCode, replaced.stderr).toBe(0);
+    expect(await readFile(outputPath, "utf8")).toBe(report);
+    expect(await readFile(join(root, source), "utf8")).toBe(encoded);
+    expect((await readdir(root)).sort()).toEqual([source, output].sort());
+  },
+);
+
+cliTest(
+  "refuses a tampered bundle before writing a report",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-evidence-report-tamper-");
+    const bundle = revisionBundle();
+    const [first, ...rest] = bundle.records;
+    if (first === undefined) throw new Error("Missing fixture Evidence");
+    const tampered = {
+      ...bundle,
+      records: [{ ...first, operation: "rewritten" }, ...rest],
+    };
+    await writeFile(join(root, "bundle.json"), JSON.stringify(tampered));
+    const result = await cli.run({
+      arguments: ["evidence-report", "bundle.json", "report.md", "--json"],
+      cwd: root,
+    });
+    expect(result.exitCode).toBe(1);
+    expect(result.json).toMatchObject({ error: "Analysis failed" });
+    expect(await readdir(root)).toEqual(["bundle.json"]);
+  },
+);
+
+cliTest(
   "advertises the same nonempty path constraints to schema clients",
   async ({ cli }) => {
     const ajv = new Ajv2020({ strict: false, validateFormats: false });
     for (const [command, valid] of [
       ["evidence-import", { path: " bundle.json" }],
       ["evidence-export", { source: " bundle.json", output: " exported.json" }],
+      ["evidence-report", { source: " bundle.json", output: " report.md" }],
       ["compare", { left: " bundle.json", right: " other.json" }],
     ] as const) {
       const result = await cli.run({
