@@ -162,6 +162,35 @@ describe("Windows native release retry", () => {
   });
 });
 
+it("delivers the final stdout bytes and eof while stderr and the job stay open", async () => {
+  vi.useFakeTimers();
+  try {
+    const { native, calls } = authority({
+      polls: [
+        { ...idlePoll, stdout: Buffer.from("{"), stdoutEnded: true },
+        { ...idlePoll, stdoutEnded: true },
+        settledPoll,
+      ],
+    });
+    const child = launch(native);
+    const output: string[] = [];
+    child.stdout.on("data", (bytes: Buffer) => output.push(bytes.toString()));
+    child.stdout.on("end", () => output.push("end"));
+    child.stderr.resume();
+    await vi.advanceTimersByTimeAsync(25);
+    expect(output).toEqual(["{", "end"]);
+    expect(child.stderr.readableEnded).toBe(false);
+    expect(calls.some(({ operation }) => operation === "process_close")).toBe(
+      false,
+    );
+    await vi.advanceTimersByTimeAsync(50);
+    expect(child.stderr.readableEnded).toBe(true);
+    expect(calls.at(-1)?.operation).toBe("process_close");
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it.each([
   ["launcher exit", { exitCode: null }],
   ["stdout EOF", { stdoutEnded: false }],

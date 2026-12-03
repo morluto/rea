@@ -502,6 +502,18 @@ export class WindowsOwnedProcess extends EventEmitter {
       const idle = state.stdout.length === 0 && state.stderr.length === 0;
       this.#writeOutput(this.stdout, state.stdout);
       this.#writeOutput(this.stderr, state.stderr);
+      if (
+        state.stdoutEnded &&
+        !this.stdout.writableEnded &&
+        !this.stdout.destroyed
+      )
+        this.stdout.end();
+      if (
+        state.stderrEnded &&
+        !this.stderr.writableEnded &&
+        !this.stderr.destroyed
+      )
+        this.stderr.end();
       if (state.exitCode !== null && this.exitCode === null) {
         this.exitCode = state.exitCode;
         this.emit("exit", state.exitCode, null);
