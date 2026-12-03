@@ -42,6 +42,22 @@ const project = (
   );
 };
 
+it("keeps its grouping caveat when captured JSON repeats it under a limitations key", () => {
+  const warning =
+    "Grouping does not establish handler identity, URL-space schemas or causality.";
+  const capture = analysisViewCaptureFixture();
+  for (const record of capture.records)
+    record.reported = {
+      request: { method: "GET", url: "https://api.test/items" },
+      response: { status: 200, content: { mimeType: "application/json" } },
+      limitations: [warning],
+    };
+  const page = project(capture);
+  if (!page.ok) throw page.error;
+  // Captured target data is not a REA caveat, so it cannot hide one.
+  expect(page.value.limitations).toContain(warning);
+});
+
 it("selects query names without values, retains source ordinals and leaves default groups unchanged", () => {
   const capture = analysisViewCaptureFixture();
   capture.records = capture.records.slice(0, 3);
@@ -791,11 +807,25 @@ it("treats malformed media types as unknown and keeps source limitations", () =>
     flags: [],
   });
   expect(result.value.unknowns).not.toEqual([]);
-  expect(result.value.limitations).toContain(caveat);
-  expect(result.value.limitations).toContain(captureCaveat);
-  expect(result.value.limitations.filter((item) => item === caveat)).toEqual([
-    caveat,
-  ]);
+  // A page states source limitations by reference: the retained capture
+  // still holds them, and the summary states them once.
+  expect(result.value.limitations).not.toContain(caveat);
+  expect(result.value.limitations).not.toContain(captureCaveat);
+  const evidence = analysisViewCaptureEvidence(capture);
+  const summary = projectAnalysisView(
+    {
+      predicateType: evidence.predicate_type,
+      evidenceId: evidence.evidence_id,
+      operation: evidence.operation,
+      normalizedResult: evidence.normalized_result,
+      limitations: evidence.limitations,
+      subject: evidence.subject,
+    },
+    { kind: "summary" },
+  );
+  if (!summary.ok) throw summary.error;
+  expect(summary.value.limitations).toContain(caveat);
+  expect(summary.value.limitations).toContain(captureCaveat);
 });
 
 it("compares media types case-insensitively and counts templated groups across pages", () => {

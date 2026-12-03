@@ -77,8 +77,16 @@ it("keeps parent ordinals, duplicate declarations and coverage after filtering, 
     sha256: "a".repeat(64),
   });
   expect(page.parent_evidence_id).toBe(source.evidenceId);
-  expect(page.limitations).toEqual(
-    expect.arrayContaining(["Parent condition", "Producer component limit"]),
+  // A page states parent limitations by reference: the retained parent still
+  // holds them, and the summary states them once.
+  expect(page.limitations).not.toContain("Parent condition");
+  expect(page.limitations).not.toContain("Producer component limit");
+  const summary = project(source, { kind: "summary" });
+  // The summary states the parent condition once; the producer limit stays
+  // exactly reachable on the retained parent.
+  expect(summary.limitations).toContain("Parent condition");
+  expect(JSON.stringify(source.normalizedResult)).toContain(
+    "Producer component limit",
   );
   expect(JSON.stringify(source)).toBe(before);
 });

@@ -10,7 +10,10 @@ import { AnalysisProviderRegistry } from "../../../../src/application/binary/Ana
 import { composeBinarySession } from "../../../../src/application/binary/BinarySessionComposition.js";
 import { ENHANCED_TOOL_CONTRACTS } from "../../../../src/contracts/enhancedToolContracts.js";
 import { SESSION_TOOL_CONTRACTS } from "../../../../src/contracts/sessionToolContracts.js";
-import { parseEvidence } from "../../../../src/domain/evidence.js";
+import {
+  parseEvidence,
+  type Evidence,
+} from "../../../../src/domain/evidence.js";
 import { evidenceBundleSchema } from "../../../../src/domain/evidenceBundle.js";
 import { KunaProvider } from "../../../../src/kuna/KunaProvider.js";
 import { elfNoteFixture } from "../../../../src/native/elf/ElfNotes.fixture.js";
@@ -70,6 +73,22 @@ const expectRetainedItems = async (
   expect(row("puts")).toMatchObject({
     pseudocode_absence: { kind: "not-in-export" },
     limitations: puts.limitations,
+  });
+};
+
+/** A retained page names the dossier; its summary states the warning once. */
+const expectPageReferencesWarning = (
+  summary: Evidence,
+  page: Evidence,
+  warning: string,
+) => {
+  const states = (evidence: Evidence) =>
+    evidence.limitations.some((item) => item.includes(warning));
+  expect([states(summary), states(page)]).toEqual([true, false]);
+  expect(page.normalized_result).toMatchObject({
+    parent_evidence_id: (
+      summary.normalized_result as { parent_evidence_id: string }
+    ).parent_evidence_id,
   });
 };
 
@@ -160,9 +179,7 @@ test("keeps each Kuna no-pseudocode observation's limitations on its batch item"
         })
       ).structuredContent,
     );
-    expect(page.limitations).toContainEqual(
-      expect.stringContaining(verificationWarning),
-    );
+    expectPageReferencesWarning(summary, page, verificationWarning);
     if (batchDecompile === undefined || getEvidenceBundle === undefined)
       throw new Error(
         "Missing batch_decompile or get_evidence_bundle contract",

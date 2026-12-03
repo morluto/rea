@@ -9,6 +9,7 @@ import {
   analysisViewObjectDenseCapture,
   environmentManifestCaptureFixture,
   environmentStateCaptureFixture,
+  analysisViewJavaScriptAnalysis,
   analysisViewJavaScriptAnalysisWithSource,
   analysisViewJavaScriptEvidence,
   analysisViewLayoutEvidence,
@@ -18,6 +19,7 @@ import { BINARY_LAYOUT_TEST_PROVIDER } from "../../../tests/fixtures/binaryDiagn
 import { describe, expect, it, vi } from "vitest";
 
 import { JAVASCRIPT_APPLICATION_EVIDENCE_EXAMPLE } from "../../contracts/javascript/javascriptRuntimeReconciliationExample.js";
+import { javascriptApplicationAnalysisResultSchema } from "../../domain/javascript/javascriptApplicationAnalysis.js";
 import {
   createEvidence,
   parseEvidence,
@@ -815,6 +817,42 @@ it("refuses an object-dense borrowed capture before making a full schema clone",
     });
   }
   expect(ledger.forAnalysis(parent.evidence_id)).toBe(borrowed);
+});
+
+it("does not mirror parent limitations onto a retained javascript-fact-groups page", async () => {
+  const parentLimitation =
+    `Parent limitation: ${"parent fact ".repeat(120)}`.trim();
+  const analysis = javascriptApplicationAnalysisResultSchema.parse({
+    ...analysisViewJavaScriptAnalysis(),
+    limitations: [parentLimitation],
+  });
+  const parent = analysisViewJavaScriptEvidence(analysis);
+  const page = await inspectAnalysisView({
+    source: { kind: "inline", evidence: parent },
+    view: {
+      kind: "javascript-fact-groups",
+      where: {},
+      group_by: ["tag"],
+      offset: 0,
+      limit: 256,
+    },
+  });
+  if (!page.ok) throw page.error;
+  expect(page.value.evidence_links).toEqual([parent.evidence_id]);
+  expect(page.value.parameters).toMatchObject({
+    parent_evidence_id: parent.evidence_id,
+  });
+  // Neither the page's normalized result nor its Evidence-level mirror
+  // repeats the parent limitation; the page names the parent that states it.
+  expect(JSON.stringify(page.value)).not.toContain(parentLimitation);
+  expect(page.value.limitations).not.toContain(parentLimitation);
+  expect(parent.limitations).toEqual([parentLimitation]);
+  const summary = await inspectAnalysisView({
+    source: { kind: "inline", evidence: parent },
+    view: { kind: "summary" },
+  });
+  if (!summary.ok) throw summary.error;
+  expect(summary.value.limitations).toContain(parentLimitation);
 });
 
 it("seals an inferred environment manifest and a derived manifest without templated groups", async () => {

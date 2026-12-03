@@ -250,7 +250,9 @@ cliTest(
       expect(tensorView.items).toEqual([weight]);
       expect(tensorView.source).toMatchObject({ path, sha256 });
       expect(tensorView.source_coverage).toMatchObject(coverage);
-      expect(tensorView.limitations).toContainEqual(limitation);
+      // The page references the parent, whose summary states the limitation.
+      expect(tensorView.parent_evidence_id).toBe(summary.parent_evidence_id);
+      expect(tensorView.limitations).not.toContainEqual(limitation);
 
       const typeResponse = await call("inspect_analysis_view", {
         source,

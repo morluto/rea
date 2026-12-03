@@ -290,10 +290,20 @@ it("retains binary names and exact numbers alongside partial command fields", ()
       throw new Error("Expected Mach-O page");
     expect(projected.value.item).toEqual([expected]);
     expect(projected.value.source_exhaustive).toBe(facet === "load_commands");
-    if (facet === "load_commands")
-      expect(projected.value.limitations).toContain(
+    if (facet === "load_commands") {
+      // A page states producer limitations by reference; the summary states
+      // them once and the retained parent still holds them.
+      expect(projected.value.limitations).not.toContain(
         "Some binary command fields are not decoded.",
       );
+      const summary = projectAnalysisView(parent(observed), {
+        kind: "summary",
+      });
+      if (!summary.ok) throw summary.error;
+      expect(summary.value.limitations).toContain(
+        "Some binary command fields are not decoded.",
+      );
+    }
     expect(projected.value.unknowns).not.toEqual([]);
     expect(analysisViewResultSchema.safeParse(projected.value).success).toBe(
       true,
@@ -374,7 +384,12 @@ describe("Mach-O analysis views", () => {
       source_exhaustive: false,
       coverage: { status: "page", examined: 1, total: 3, next_offset: 2 },
     });
-    expect(first.value.limitations).toContain(
+    expect(first.value.limitations).not.toContain(
+      "nm output may omit stripped symbols.",
+    );
+    const summary = projectAnalysisView(parent(), { kind: "summary" });
+    if (!summary.ok) throw summary.error;
+    expect(summary.value.limitations).toContain(
       "nm output may omit stripped symbols.",
     );
     // Rows whose keys include an earlier row shape's keys stay whole.

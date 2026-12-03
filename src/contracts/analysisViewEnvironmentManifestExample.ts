@@ -19,7 +19,7 @@ export const ENVIRONMENT_MANIFEST_EXAMPLE = {
     parent_digest:
       "1a31b4220696ceccde6d160fb323d246ca82c16b0c5df5621876b5525e8c3f1e",
     view_digest:
-      "0d9304a63677ad9d8a37b73a56d0c389fa750ab2d0161c8c90344cfec8fe0f7c",
+      "97404273b01fed3ee32c65c5c83867536f4554433c021f51a0a7f2dfd8364b13",
     artifact: {
       path: "/fixtures/environment-manifest.har",
       sha256:
@@ -34,7 +34,6 @@ export const ENVIRONMENT_MANIFEST_EXAMPLE = {
     },
     limitations: [
       "Body shapes list top-level JSON key types from one recorded request each; they do not establish required fields or a complete schema.",
-      "HAR text without an encoding declaration is producer-decoded Unicode. Unsupported declared body encodings remain opaque; original body bytes remain unknown unless content explicitly uses valid base64. Declared sizes are preserved independently of retained bytes. mitmproxy 12.2.3/12.3.1 SaveHar may report null optional postData.text; that null is retained and omitted only from the upstream validation copy.",
       "Observed query parameter names do not establish required parameters, value types or a complete API schema.",
       "Opt-in template rules after-uid-literal merge recorded literals by shape; merged parameters may conflate distinct resources.",
       "Tool templates, parameters and names are inferences from recorded request lines; they do not establish handler identity, URL-space schemas or causality.",

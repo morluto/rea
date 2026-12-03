@@ -273,8 +273,14 @@ it("preserves native relationship coverage through inline and retained MCP views
       expect(evidence.normalized_result).toMatchObject({
         item: [],
         coverage: { total: 0, exhausted: true },
-        limitations: expect.arrayContaining(["Fixture dossier caveat"]),
+        parent_evidence_id: parent.evidence_id,
+        // A page states no parent fact twice: the dossier caveat stays on
+        // the retained parent, reachable through parent_evidence_id.
+        limitations: expect.not.arrayContaining(["Fixture dossier caveat"]),
       });
+      expect(
+        JSON.stringify(session.evidenceById(parent.evidence_id)),
+      ).toContain("Fixture dossier caveat");
       expect(session.evidenceById(evidence.evidence_id)).toEqual(evidence);
       outputs.push(evidence);
     }
@@ -874,7 +880,7 @@ it("rejects self-contained WASM and EVM Evidence views when the subject format d
 it("admits portable captures before SDK Evidence parsing and preserves capture caveats", async () => {
   // Reach portable-capture memory admission with the 100,000-header fixture;
   // the lower transport default has separate coverage.
-  const { client } = await connect(undefined, undefined, 524_288);
+  const { client, session } = await connect(undefined, undefined, 524_288);
   const dense = analysisViewCaptureEvidence(analysisViewObjectDenseCapture());
   const refused = await client.callTool({
     name: "inspect_analysis_view",
@@ -900,6 +906,8 @@ it("admits portable captures before SDK Evidence parsing and preserves capture c
   };
   const parent = analysisViewCaptureEvidence(capture);
   expect(parent.limitations).not.toContain(caveat);
+  const recorded = session.recordEvidence(parent);
+  if (!recorded.ok) throw recorded.error;
   const response = await client.callTool({
     name: "inspect_analysis_view",
     arguments: {
@@ -908,14 +916,18 @@ it("admits portable captures before SDK Evidence parsing and preserves capture c
     },
   });
   const result = parseEvidence(response.structuredContent);
-  expect(result.limitations.filter((value) => value === caveat)).toEqual([
-    caveat,
-  ]);
+  // A page states no parent fact twice: the capture caveat stays on the
+  // retained parent, reachable through the view's parent_evidence_id.
+  expect(result.limitations).not.toContain(caveat);
   expect(result.normalized_result).toMatchObject({
     groups: [{ content_types: [], flags: ["single-sample"] }],
-    limitations: expect.arrayContaining([caveat]),
+    parent_evidence_id: parent.evidence_id,
+    limitations: expect.not.arrayContaining([caveat]),
     unknowns: [expect.stringMatching(/unavailable status or content type/iu)],
   });
+  expect(JSON.stringify(session.evidenceById(parent.evidence_id))).toContain(
+    caveat,
+  );
 });
 
 it("rejects inconsistent portable coverage and accepts caller-ordered ordinal subsets", async () => {
