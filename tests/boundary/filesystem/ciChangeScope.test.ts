@@ -1650,74 +1650,31 @@ it.each([
     "tests/boundary/filesystem/inesCancellation.test.ts",
     { code: true, apple: true, package: false, runtime: false },
   ],
-  [
+  ...[
     "scripts/ci/qualified-package-envelope.mjs",
-    { code: true, package: true, runtime: true, apple: false },
-  ],
-  [
     "scripts/ci/prepare-npm-publication.mjs",
-    { code: true, package: true, runtime: true, apple: false },
-  ],
-  [
     "scripts/ci/npm-release-state.mjs",
-    { code: true, package: true, runtime: true, apple: false },
-  ],
-  [
     "tests/boundary/filesystem/windowsNpxRegistration.test.ts",
-    { code: true, package: true, runtime: true, apple: false },
-  ],
-  [
     "tests/boundary/filesystem/clientConfigurationEnvironment.test.ts",
-    { code: true, package: true, runtime: true, apple: false },
-  ],
-  [
     "tests/boundary/filesystem/clientConfigurationLayeredEnvironment.test.ts",
-    { code: true, package: true, runtime: true, apple: false },
-  ],
-  [
     "tests/acceptance/setup/registrationRuntimeEnvironmentCli.test.ts",
-    { code: true, package: true, runtime: true, apple: false },
-  ],
-  [
     "src/application/ClientRegistrationEnvironment.ts",
-    { code: true, package: true, runtime: true, apple: false },
-  ],
-  [
     "src/application/ClientRegistrationStatus.ts",
-    { code: true, package: true, runtime: true, apple: false },
-  ],
-  [
     "src/application/ClientRegistrationIdentity.ts",
-    { code: true, package: true, runtime: true, apple: false },
-  ],
-  [
     "src/application/ClientConfigurationDocument.ts",
-    { code: true, package: true, runtime: true, apple: false },
-  ],
-  [
     "src/application/ClientConfigurationFiles.ts",
-    { code: true, package: true, runtime: true, apple: false },
-  ],
-  [
     "src/application/ClientConfigurationPublication.ts",
-    { code: true, package: true, runtime: true, apple: false },
-  ],
-  [
     "src/application/ClientConfigurationCleanup.ts",
-    { code: true, package: true, runtime: true, apple: false },
-  ],
-  [
     "src/application/DshCordisPatch.ts",
-    { code: true, package: true, runtime: true, apple: false },
-  ],
-  [
     "src/application/DshCordisYaml.ts",
-    { code: true, package: true, runtime: true, apple: false },
-  ],
-  [
     "src/desktop/AgentEnvBridgeSources.ts",
-    { code: true, package: true, runtime: true, apple: false },
-  ],
+  ].map(
+    (path) =>
+      [
+        path,
+        { code: true, package: true, runtime: true, apple: false },
+      ] satisfies [string, Record<string, boolean>],
+  ),
   [
     "scripts/verify-packed-bridge.mjs",
     {
@@ -2577,6 +2534,7 @@ it.each([
   "scripts/run-typescript.mjs",
   "scripts/run-typescript.d.mts",
   "scripts/run-turbo.mjs",
+  "scripts/run-turbo.d.mts",
   "turbo.json",
   "tsconfig.json",
   "tsconfig.build.json",

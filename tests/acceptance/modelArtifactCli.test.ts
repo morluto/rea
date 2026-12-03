@@ -44,6 +44,21 @@ const modelMcp = createSharedMcpSession(async (registerCleanup) => {
 });
 afterAll(() => modelMcp.close());
 
+const parseModelView = (
+  response: {
+    readonly isError?: boolean | undefined;
+    readonly structuredContent?: unknown;
+  },
+  failureMessage: string,
+) => {
+  expect(response.isError, JSON.stringify(response)).not.toBe(true);
+  const view = analysisViewResultSchema.parse(
+    parseEvidence(response.structuredContent).normalized_result,
+  );
+  if (view.kind !== "model-artifact") throw new Error(failureMessage);
+  return view;
+};
+
 cliTest(
   "reports a file that is not a model as unrecognized on both adapters",
   async ({ cli }) => {
@@ -228,14 +243,10 @@ cliTest(
           fields: Object.keys(weight).filter((field) => field !== "index"),
         },
       });
-      expect(tensorResponse.isError, JSON.stringify(tensorResponse)).not.toBe(
-        true,
+      const tensorView = parseModelView(
+        tensorResponse,
+        "Incorrect tensor view",
       );
-      const tensorView = analysisViewResultSchema.parse(
-        parseEvidence(tensorResponse.structuredContent).normalized_result,
-      );
-      if (tensorView.kind !== "model-artifact")
-        throw new Error("Incorrect tensor view");
       expect(tensorView.items).toEqual([weight]);
       expect(tensorView.source).toMatchObject({ path, sha256 });
       expect(tensorView.source_coverage).toMatchObject(coverage);
@@ -250,12 +261,7 @@ cliTest(
           fields: ["type", "parameter_count", "bytes"],
         },
       });
-      expect(typeResponse.isError, JSON.stringify(typeResponse)).not.toBe(true);
-      const typeView = analysisViewResultSchema.parse(
-        parseEvidence(typeResponse.structuredContent).normalized_result,
-      );
-      if (typeView.kind !== "model-artifact")
-        throw new Error("Incorrect type view");
+      const typeView = parseModelView(typeResponse, "Incorrect type view");
       expect(typeView.items).toEqual([
         { index: 1, type: "Q8_1", parameter_count: "320", bytes: null },
       ]);
@@ -295,12 +301,7 @@ const assertRetainedLayoutViews = async (
       ],
     },
   });
-  expect(tensorResponse.isError, JSON.stringify(tensorResponse)).not.toBe(true);
-  const tensorView = analysisViewResultSchema.parse(
-    parseEvidence(tensorResponse.structuredContent).normalized_result,
-  );
-  if (tensorView.kind !== "model-artifact")
-    throw new Error("Incorrect tensor view");
+  const tensorView = parseModelView(tensorResponse, "Incorrect tensor view");
   expect(tensorView.items).toEqual(
     report.tensors
       .filter((tensor) => types.includes(tensor.type))
@@ -335,12 +336,7 @@ const assertRetainedLayoutViews = async (
       fields: ["type", "bytes"],
     },
   });
-  expect(typeResponse.isError, JSON.stringify(typeResponse)).not.toBe(true);
-  const typeView = analysisViewResultSchema.parse(
-    parseEvidence(typeResponse.structuredContent).normalized_result,
-  );
-  if (typeView.kind !== "model-artifact")
-    throw new Error("Incorrect type view");
+  const typeView = parseModelView(typeResponse, "Incorrect type view");
   expect(typeView.items).toEqual(
     report.totals.by_type.flatMap((row, index) =>
       types.includes(row.type) ? [{ index, type: row.type, bytes: null }] : [],
@@ -619,11 +615,7 @@ it.each(["named", "default", "inventory-only"] as const)(
         fields: ["key", "value"],
       },
     });
-    expect(pageResponse.isError, JSON.stringify(pageResponse)).not.toBe(true);
-    const page = analysisViewResultSchema.parse(
-      parseEvidence(pageResponse.structuredContent).normalized_result,
-    );
-    if (page.kind !== "model-artifact") throw new Error("Incorrect model view");
+    const page = parseModelView(pageResponse, "Incorrect model view");
     expect(page.model.chat_template_present).toBe(present);
     expect(
       page.items.map((row) => ("key" in row ? row.key : undefined)),
@@ -817,11 +809,7 @@ const assertHistoricalModelPages = async (
         fields: ["name", "type", "shape", "file_offset"],
       },
     });
-    expect(page.isError, JSON.stringify(page)).not.toBe(true);
-    const selected = analysisViewResultSchema.parse(
-      parseEvidence(page.structuredContent).normalized_result,
-    );
-    if (selected.kind !== "model-artifact") throw new Error("Incorrect view");
+    const selected = parseModelView(page, "Incorrect view");
     expect(selected.source.header_sha256).toBe(report.artifact.header_sha256);
     expect(selected.source.sha256).toBeNull();
     pages.push(...selected.items);
@@ -886,12 +874,10 @@ const assertHistoricalModelPages = async (
       fields: ["name", "storage_validation", "byte_length"],
     },
   });
-  expect(unverified.isError, JSON.stringify(unverified)).not.toBe(true);
-  const unverifiedView = analysisViewResultSchema.parse(
-    parseEvidence(unverified.structuredContent).normalized_result,
+  const unverifiedView = parseModelView(
+    unverified,
+    "Incorrect storage selection",
   );
-  if (unverifiedView.kind !== "model-artifact")
-    throw new Error("Incorrect storage selection");
   expect(unverifiedView.items).toEqual(
     report.tensors
       .filter((row) => row.storage_validation === "unknown")
@@ -914,12 +900,7 @@ const assertHistoricalModelPages = async (
       fields: ["type", "tensors", "parameter_count", "bytes"],
     },
   });
-  expect(histogram.isError, JSON.stringify(histogram)).not.toBe(true);
-  const histogramView = analysisViewResultSchema.parse(
-    parseEvidence(histogram.structuredContent).normalized_result,
-  );
-  if (histogramView.kind !== "model-artifact")
-    throw new Error("Incorrect histogram view");
+  const histogramView = parseModelView(histogram, "Incorrect histogram view");
   expect(histogramView.items).toEqual(
     report.totals.by_type.flatMap((row, index) =>
       row.type === "F32" ? [{ index, ...row }] : [],
@@ -993,12 +974,7 @@ cliTest(
           fields: ["name", "type", "shape", "file_offset"],
         },
       });
-      expect(direct.isError, JSON.stringify(direct)).not.toBe(true);
-      const directView = analysisViewResultSchema.parse(
-        parseEvidence(direct.structuredContent).normalized_result,
-      );
-      if (directView.kind !== "model-artifact")
-        throw new Error("Incorrect direct selection");
+      const directView = parseModelView(direct, "Incorrect direct selection");
       expect(directView.model.counts.tensors).toBe(report.tensors.length);
       expect(directView.items).toEqual(
         report.tensors
@@ -1307,11 +1283,7 @@ cliTest(
         fields: ["key", "type", "value", "source_offset", "source_length"],
       },
     });
-    expect(page.isError, JSON.stringify(page)).not.toBe(true);
-    const selected = analysisViewResultSchema.parse(
-      parseEvidence(page.structuredContent).normalized_result,
-    );
-    if (selected.kind !== "model-artifact") throw new Error("Incorrect view");
+    const selected = parseModelView(page, "Incorrect view");
     expect(selected.items.map((row) => ("key" in row ? row.key : ""))).toEqual([
       "custom.exact",
       "tokenizer.chat_template",

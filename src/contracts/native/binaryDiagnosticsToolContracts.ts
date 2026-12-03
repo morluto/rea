@@ -112,6 +112,10 @@ import {
   inspectEspNvsInputSchema,
 } from "../../domain/firmware/espNvs.js";
 import {
+  firmwareArchitectureCandidatesSchema,
+  inspectFirmwareArchitectureCandidatesInputSchema,
+} from "../../domain/firmware/firmwareArchitectureCandidates.js";
+import {
   firmwareVectorTableSchema,
   inspectFirmwareVectorTableInputSchema,
 } from "../../domain/firmware/firmwareVectorTable.js";
@@ -642,12 +646,33 @@ export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
     ],
   },
   {
+    name: "inspect_firmware_architecture_candidates",
+    availability: "standalone",
+    cli: true,
+    ...toolContractMetadata(
+      "inspect_firmware_architecture_candidates",
+      evidenceEffects,
+    ),
+    kind: "native-provider",
+    description:
+      "Propose ranked CPU family, word-size, byte-order, and Cortex-M load-base candidates for a local firmware blob or container without opening a disassembler session or changing open_binary's explicit-choice contract. Combines CRC-verified U-Boot uImage headers (keeping raw ih_arch beside its name and qualifying payload-relative load/entry addresses), validated embedded ELF e_machine censuses (reporting mixed when no strict majority exists), 128-byte aligned ARM M-profile vector-table load-base candidates, and instruction prologue/return signature censuses with alignment, hit counts, and runner-up margins. Reports explicit unknown with examined detector coverage when nothing qualifies, and states whether each candidate is admitted by open_binary format=raw-binary today.",
+    inputSchema: inspectFirmwareArchitectureCandidatesInputSchema,
+    outputSchema: evidenceResultOf(firmwareArchitectureCandidatesSchema),
+    examples: [
+      {
+        title:
+          "Inspect CPU and load-base candidates for a headerless firmware dump",
+        input: { path: "/artifacts/firmware.bin" },
+      },
+    ],
+  },
+  {
     name: "inspect_firmware_vector_table",
     cli: true,
     ...toolContractMetadata("inspect_firmware_vector_table", evidenceEffects),
     kind: "native-provider",
     description:
-      "Decode an ARM M-profile (armv6-m, armv7-m, armv7e-m, armv8-m.base, armv8-m.main, armv8.1-m.main) interrupt vector table or RISC-V mtvec trap table from a local firmware binary at an explicit base_address and optional vector_table_offset without opening a session or executing code. Reports InitialSP, profile-specific architectural system exceptions (Reset, NMI, HardFault, SVCall, PendSV, SysTick; MemManage/BusFault/UsageFault/DebugMonitor on ARMv7-M and ARMv8-M Mainline; SecureFault on ARMv8-M Mainline), external IRQ handler addresses, Thumb bit-0 violations, shared default-handler stubs, and RISC-V JAL/C.J/AUIPC+JALR jump slots with trap_entry_address (keeping reset_code_address null on RISC-V). Optional svd_xml binds external IRQ numbers to CMSIS-SVD peripheral interrupt names within max_svd_xml_nodes and max_svd_expanded_chars; unmapped IRQs keep name: null. Complete detail returns all decoded slots inline; summary (or omitted detail over the agent result budget) retains complete Evidence for inspect_analysis_view kind firmware-vector-table (collections arm_entries, riscv_slots, shared_handler_groups, anomalies) or evidence-json.",
+      "Decode an ARM M-profile (armv6-m, armv7-m, armv7e-m, armv8-m.base, armv8-m.main, armv8.1-m.main), classic ARM A/R (arm-a-r), RISC-V mtvec (riscv), Atmel AVR (avr), or Motorola 68000 (m68k) interrupt/exception vector table from a local firmware binary at an explicit base_address and optional vector_table_offset without opening a session or executing code. Reports InitialSP/InitialSSP, profile-specific architectural system exceptions, ARM A/R A32 B/LDR pc,[pc,#imm12]/MOV pc,#imm exception instructions (resolving in-slice literal pool handler pointers and Thumb bit-0 interworking), RISC-V JAL/C.J/AUIPC+JALR jump slots with trap_entry_address, AVR 2-byte RJMP and 4-byte JMP/RETI flash jump slots, M68000 big-endian exception/autovector/TRAP/user device vectors (flagging odd code/stack addresses), and shared default-handler stubs. Optional svd_xml binds external IRQ numbers to CMSIS-SVD peripheral interrupt names within max_svd_xml_nodes and max_svd_expanded_chars; unmapped IRQs keep name: null. Complete detail returns all decoded slots inline; summary (or omitted detail over the agent result budget) retains complete Evidence for inspect_analysis_view kind firmware-vector-table (collections arm_entries, arm_ar_slots, riscv_slots, avr_slots, m68k_entries, shared_handler_groups, anomalies) or evidence-json.",
     inputSchema: inspectFirmwareVectorTableInputSchema.extend({
       detail: analysisDetailSchema,
     }),

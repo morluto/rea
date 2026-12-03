@@ -23,7 +23,10 @@ import {
 } from "./analysisErrorCore.js";
 import { EvidenceIntegrityError } from "./evidenceErrors.js";
 import { analysisInputErrorFromIssues } from "./inputIssueProjection.js";
-import { readEvidencePayload } from "./evidenceValidation.js";
+import {
+  readEvidencePayload,
+  readEvidenceResult,
+} from "./evidenceValidation.js";
 import { functionDossierSchema } from "./native/functionDossier.js";
 import { assessFunctionCallCoverage } from "./functionCallCoverage.js";
 import {
@@ -319,11 +322,7 @@ const indexScreenshotCaptures = (records: Iterable<Evidence>) => {
       source.predicate_type !== "rea.web-screenshot"
     )
       continue;
-    const parsed = readEvidencePayload(
-      webScreenshotSchema,
-      source.normalized_result,
-      { within: ["normalized_result"] },
-    );
+    const parsed = readEvidenceResult(webScreenshotSchema, source);
     if (!parsed.ok) throw parsed.error;
     const sha256 = parsed.value.artifact.sha256;
     const capture = {
@@ -549,22 +548,14 @@ const readValidatedSourceFacts = (
   const processSources: ValidatedSourceFacts["processes"][number][] = [];
   for (const source of sources) {
     if (claim.kind === "behavioral") {
-      const capture = readEvidencePayload(
-        processCaptureSchema,
-        source.normalized_result,
-        { within: ["normalized_result"] },
-      );
+      const capture = readEvidenceResult(processCaptureSchema, source);
       if (!capture.ok) throw capture.error;
       processSources.push({
         evidence_id: source.evidence_id,
         capture: capture.value,
       });
     } else if (claim.kind === "structural-function") {
-      const parsedDossier = readEvidencePayload(
-        functionDossierSchema,
-        source.normalized_result,
-        { within: ["normalized_result"] },
-      );
+      const parsedDossier = readEvidenceResult(functionDossierSchema, source);
       if (!parsedDossier.ok) throw parsedDossier.error;
       const dossier = parsedDossier.value;
       const callCoverage = assessFunctionCallCoverage(

@@ -287,7 +287,7 @@ const buildErlangBeamReport = (
         required: tableRows,
       },
     );
-  const exports = mapRows(exportTable, (reader, start) => {
+  const readFunctionRow = (reader: BinaryReader, start: number) => {
     const functionIndex = reader.u32(start);
     return {
       function_index: functionIndex,
@@ -295,7 +295,8 @@ const buildErlangBeamReport = (
       arity: reader.u32(start + 4),
       label: reader.u32(start + 8),
     };
-  });
+  };
+  const exports = mapRows(exportTable, readFunctionRow);
   const imports = mapRows(importTable, (reader, start) => {
     const moduleIndex = reader.u32(start);
     const functionIndex = reader.u32(start + 4);
@@ -308,18 +309,12 @@ const buildErlangBeamReport = (
     };
   });
   // A four-byte zero count remains a decoded, explicitly empty table.
-  const lambdas = mapRows(lambdaTable, (reader, start) => {
-    const functionIndex = reader.u32(start);
-    return {
-      function_index: functionIndex,
-      function: atomAt(atoms, functionIndex),
-      arity: reader.u32(start + 4),
-      label: reader.u32(start + 8),
-      index: reader.u32(start + 12),
-      free_vars: reader.u32(start + 16),
-      old_unique: reader.u32(start + 20),
-    };
-  });
+  const lambdas = mapRows(lambdaTable, (reader, start) => ({
+    ...readFunctionRow(reader, start),
+    index: reader.u32(start + 12),
+    free_vars: reader.u32(start + 16),
+    old_unique: reader.u32(start + 20),
+  }));
   const codeChunk = payloads.get("Code");
   const code =
     codeChunk === undefined
