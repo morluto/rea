@@ -10,6 +10,7 @@ import {
 } from "../../tests/fixtures/espImage.js";
 import { androidSuperFixture } from "../../tests/fixtures/androidSuperImage.js";
 import { buildFv } from "../../tests/fixtures/uefiImage.js";
+import { buildGodotPck } from "../../tests/fixtures/godotPck.js";
 import { DEB_AR_HEADER_BYTES, DEB_AR_MAGIC } from "./deb/debPackage.js";
 import {
   recognizeArtifactFormat,
@@ -544,6 +545,17 @@ it.each(["ex4", "ex5"] as const)(
     });
   },
 );
+
+it("keeps a Godot pack whose content holds ustar at 257 without a valid tar header", () => {
+  const pack = buildGodotPck(2, [
+    { path: "a".repeat(153) + "ustar", data: Buffer.alloc(1024) },
+  ]);
+  expect(pack.subarray(257, 263).toString("latin1")).toBe("ustar\0");
+  expect(recognize(pack)).toMatchObject({
+    state: "recognized",
+    format: "godot-pck",
+  });
+});
 
 it.each(["EX-report.txt", "EX5notes.txt", "GDPC.txt", "UnityFS"])(
   "recognizes a tar whose first member name %s spells another format's magic",

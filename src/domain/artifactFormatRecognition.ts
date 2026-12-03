@@ -253,17 +253,13 @@ export const ARTIFACT_FORMAT_RECOGNIZERS: readonly ArtifactFormatRecognizer[] =
     },
     whenClaimed("n64-rom", n64RomRecognition),
     when("zip", hasZipSignature),
-    // A ustar or GNU header, or a gzip member whose first block is one. Its
-    // magic and checksum at 257 outrank the printable magics below, which a
-    // tar's first member name can spell, such as `GDPC`, `UnityFS` or `EX-`.
-    ({ prefix }) => {
-      if (recognizeTarPrefix(prefix) !== undefined)
-        return { state: "recognized", format: "tar" };
-      const reason = tarHeaderRefusal(prefix);
-      return reason === undefined
+    // A valid ustar or GNU header, or a gzip member whose first block is one.
+    // Its magic and checksum outrank the printable magics below, which a tar's
+    // first member name can spell, such as `GDPC`, `UnityFS` or `EX-`.
+    ({ prefix }) =>
+      recognizeTarPrefix(prefix) === undefined
         ? undefined
-        : { state: "refused", format: "tar", reason };
-    },
+        : { state: "recognized", format: "tar" },
     when("godot-pck", hasGodotPckHeader),
     when("unityfs", hasUnityFsHeader),
     when(
@@ -272,6 +268,14 @@ export const ARTIFACT_FORMAT_RECOGNIZERS: readonly ArtifactFormatRecognizer[] =
     ),
     when("apple-img4", hasImage4Prefix),
     when("mql-program", hasMqlProgramMagic),
+    // An invalid tar header is refused only after those magics: their own
+    // content can hold `ustar` at 257 without a valid tar checksum.
+    ({ prefix }) => {
+      const reason = tarHeaderRefusal(prefix);
+      return reason === undefined
+        ? undefined
+        : { state: "refused", format: "tar", reason };
+    },
     when("dds", hasDdsHeader),
     when("glb", hasGlbHeader),
     when("ktx", hasKtx1Identifier),
