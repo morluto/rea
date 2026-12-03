@@ -238,19 +238,19 @@ const compareUnknowns = (left: EvidenceBundle, right: EvidenceBundle) => {
       changes.push(unknownChange(id, "unknown", leftHistory, rightHistory));
       continue;
     }
-    const leftDigests = leftHistory.map(
-      ({ revision_digest: digest }) => digest,
-    );
-    const rightDigests = rightHistory.map(
-      ({ revision_digest: digest }) => digest,
-    );
-    if (same(leftDigests, rightDigests)) {
+    const sharedLength = Math.min(leftHistory.length, rightHistory.length);
+    let matching = 0;
+    while (
+      matching < sharedLength &&
+      leftHistory[matching]!.revision_digest ===
+        rightHistory[matching]!.revision_digest
+    )
+      matching += 1;
+    const advanced = matching === sharedLength;
+    if (advanced && leftHistory.length === rightHistory.length) {
       summary.unknowns_unchanged += 1;
       continue;
     }
-    const advanced =
-      isPrefix(leftDigests, rightDigests) ||
-      isPrefix(rightDigests, leftDigests);
     summary[advanced ? "unknowns_advanced" : "unknowns_diverged"] += 1;
     changes.push(
       unknownChange(
@@ -296,17 +296,6 @@ const historyEvidenceIds = (history: readonly ResidualUnknown[]): string[] =>
 
 const bundleDigest = (bundle: EvidenceBundle): string =>
   sha256Hex(serializeValidatedEvidenceBundle(bundle));
-
-const same = (left: readonly string[], right: readonly string[]): boolean =>
-  left.length === right.length &&
-  left.every((value, index) => value === right[index]);
-
-const isPrefix = (
-  shorter: readonly string[],
-  longer: readonly string[],
-): boolean =>
-  shorter.length < longer.length &&
-  shorter.every((value, index) => value === longer[index]);
 
 const ascii = (left: string, right: string): number =>
   left < right ? -1 : left > right ? 1 : 0;
