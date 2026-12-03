@@ -974,6 +974,12 @@ Cortex-M PPB/SCS (`SCB`, `NVIC`, `SysTick`, `MPU`, `SAU`, `FPU` for `arm-thumb`)
 and peripheral MMIO targets before or without opening an external deep
 disassembler; page retained `mmio_summary` and `references` with
 `inspect_analysis_view` kind `firmware-literal-pools`. See [Firmware literal-pool MMIO disassembly](https://github.com/morluto/rea/blob/main/docs/guides/firmware/firmware-literal-pools.md).
+When analyzing disassembled bootloaders, RTOS handlers, kernels, or BIOS/UEFI
+functions in an open target, use `inspect_procedure_hardware_instructions`
+(`rea inspect-procedure-hardware-instructions TARGET PROCEDURE --hardware-architecture ARCH`)
+to extract non-MMIO hardware channels (`MRS`/`MSR`, `CPSID`, `MCR`/`MRC`,
+RISC-V `csrr*`, Xtensa `rsr`/`wsr`, MIPS `mfc0`/`mtc0`, x86 `in`/`out` and
+`rdmsr`/`wrmsr`/`cr*`). See [hardware instruction channels](https://github.com/morluto/rea/blob/main/docs/guides/firmware/hardware-instruction-channels.md).
 
 For other headerless images (embedded firmware without ELF/Mach-O/PE/MZ
 headers), open with `format: "raw-binary"`, `architecture` (`x86`, `x86_64`,

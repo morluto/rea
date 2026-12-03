@@ -201,8 +201,6 @@ export const oggOpusLayout = async (
   };
 
   const pages: OggPageRecord[] = [];
-  /** Pages of the Opus stream that carry the OpusTags packet, in order. */
-  const tagsPages: OggPageRecord[] = [];
   const tagsPrefixChunks: Buffer[] = [];
   let tagsPrefixBytes = 0;
   let headPacket: Buffer | undefined;
@@ -273,7 +271,6 @@ export const oggOpusLayout = async (
       ) {
         tagsPacketOpen = true;
         pages.push(page);
-        tagsPages.push(page);
         tagsPrefixChunks.push(probe);
         tagsPrefixBytes += probe.length;
         at = page.offset + page.length;
@@ -308,7 +305,6 @@ export const oggOpusLayout = async (
         `The OpusTags packet continues onto the page at offset ${String(page.offset)}, but that page does not set the continued-packet flag.`,
       );
     pages.push(page);
-    tagsPages.push(page);
     at = page.offset + page.length;
     if (!page.continues) {
       tagsComplete = true;
@@ -328,17 +324,18 @@ export const oggOpusLayout = async (
   // RFC 7845 section 3: OpusHead is alone on its page, and the audio data
   // begins on a fresh page after OpusTags. Bytes that break this are not read
   // as header fields; they are named here.
-  const headPageRecord = pages[0]!;
-  if (headPageRecord.continues || headPageRecord.bytesAfterFirstPacket > 0)
+  const headPage = pages[0]!;
+  if (headPage.continues || headPage.bytesAfterFirstPacket > 0)
     limitations.push(
       "The OpusHead page carries more than the single OpusHead packet RFC 7845 allows; only the OpusHead packet was read.",
     );
-  const lastTagsPage = tagsComplete ? tagsPages.at(-1) : undefined;
+  // Completing OpusTags ends the walk immediately after retaining that page.
+  const lastTagsPage = tagsComplete ? pages.at(-1) : undefined;
   if (lastTagsPage !== undefined && lastTagsPage.bytesAfterFirstPacket > 0)
     limitations.push(
       `The page at offset ${String(lastTagsPage.offset)} that ends OpusTags also starts another packet; RFC 7845 requires audio to begin on a fresh page.`,
     );
-  if ((pages[0]!.headerType & OGG_BEGINNING_OF_STREAM) === 0)
+  if ((headPage.headerType & OGG_BEGINNING_OF_STREAM) === 0)
     limitations.push(
       "The OpusHead page does not set the beginning-of-stream flag that RFC 7845 requires.",
     );
@@ -351,7 +348,6 @@ export const oggOpusLayout = async (
     // A finished page still declared packet continuation past EOF.
     truncated = true;
 
-  const headPage = pages[0]!;
   if (
     headPacket === undefined ||
     headPacket.length < OPUS_HEAD_BYTES ||
@@ -377,7 +373,7 @@ export const oggOpusLayout = async (
   const mappingFamily = head.u8(18);
 
   let vendor: string | null = null;
-  if (tagsPages.length > 0) {
+  if (tagsPacketOpen) {
     // Only the packet prefix that holds the vendor is assembled; comment
     // payloads, which may be large pictures, stay in their page regions.
     const tagsPrefix = Buffer.concat(tagsPrefixChunks, tagsPrefixBytes);
@@ -411,10 +407,7 @@ export const oggOpusLayout = async (
     }
   }
 
-  const pageEnd = pages.reduce(
-    (end, page) => Math.max(end, page.offset + page.length),
-    0,
-  );
+  const pageEnd = at;
   const regions: MediaAssetRegion[] = pages.map((page, index) => ({
     path: `pages/${String(index)}.bin`,
     role: "ogg-page" as const,

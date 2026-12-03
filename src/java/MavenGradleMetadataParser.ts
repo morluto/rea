@@ -647,28 +647,24 @@ const parseGradle = (
         repeatedVariantNames.used + repeated,
       ),
     );
+    const projectRow = <
+      Origin extends Parameters<typeof parseGradleDependency>[1],
+    >(
+      value: unknown,
+      origin: Origin,
+    ) =>
+      parseGradleDependency(
+        value,
+        origin,
+        name,
+        platform,
+        nextIndex++,
+        unresolved,
+      );
     for (const dependency of variantDependencies)
-      dependencies.push(
-        parseGradleDependency(
-          dependency,
-          "variant-dependencies",
-          name,
-          platform,
-          nextIndex++,
-          unresolved,
-        ),
-      );
+      dependencies.push(projectRow(dependency, "variant-dependencies"));
     for (const constraint of constraints)
-      dependency_management.push(
-        parseGradleDependency(
-          constraint,
-          "variant-constraints",
-          name,
-          platform,
-          nextIndex++,
-          unresolved,
-        ),
-      );
+      dependency_management.push(projectRow(constraint, "variant-constraints"));
     gradleVariants.push({
       name,
       category,
