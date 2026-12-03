@@ -6,7 +6,7 @@ import {
 } from "../parseFailure.js";
 import { err, ok, type Result } from "../result.js";
 import {
-  DEFAULT_MMIO_REPRESENTATION_BYTES,
+  MAX_MMIO_REPRESENTATION_BYTES,
   formatHexAddress,
   type FirmwareMmioArchitecture,
   type FirmwareMmioPeripheralGroup,
@@ -277,7 +277,7 @@ export const parseFirmwareMmioSynthesis = (
   }
 
   const maxRepresentationBytes =
-    options.maxRepresentationBytes ?? DEFAULT_MMIO_REPRESENTATION_BYTES;
+    options.maxRepresentationBytes ?? MAX_MMIO_REPRESENTATION_BYTES;
   // not-an-allowance: running UTF-8 byte estimate bounded by max_representation_bytes
   let representationBytes = 640 + Buffer.byteLength(artifact.path, "utf8");
   const chargeRepresentation = (delta: number): void => {

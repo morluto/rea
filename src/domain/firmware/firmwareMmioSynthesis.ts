@@ -39,11 +39,7 @@ export const MAX_MMIO_SYNTHESIS_FILE_BYTES = 64 * 1024 * 1024;
  * summary delivery bounds what reaches the agent.
  */
 export const MAX_MMIO_SYNTHESIS_SCAN_BYTES = 4 * 1024 * 1024;
-export const DEFAULT_MMIO_SYNTHESIS_MAX_SCAN_BYTES =
-  MAX_MMIO_SYNTHESIS_SCAN_BYTES;
 export const MAX_MMIO_SYNTHESIS_SYNTHESES = 32_768;
-export const DEFAULT_MMIO_SYNTHESIS_MAX_SYNTHESES =
-  MAX_MMIO_SYNTHESIS_SYNTHESES;
 export const DEFAULT_MMIO_SYNTHESIS_WINDOW_INSTRUCTIONS = 16;
 export const MAX_MMIO_SYNTHESIS_WINDOW_INSTRUCTIONS = 64;
 export const MAX_SVD_XML_CHARS = 4 * 1024 * 1024;
@@ -52,19 +48,18 @@ export const MAX_SVD_XML_NODES = 1_000_000;
 export const DEFAULT_SVD_EXPANDED_CHARS = 1 * 1024 * 1024;
 export const MAX_SVD_EXPANDED_CHARS = 8 * 1024 * 1024;
 export const MAX_MMIO_REPRESENTATION_BYTES = 16 * 1024 * 1024;
-export const DEFAULT_MMIO_REPRESENTATION_BYTES = MAX_MMIO_REPRESENTATION_BYTES;
 
 export const FIRMWARE_MMIO_SYNTHESIS_BUDGETS = {
   max_scan_bytes: {
     minimum: 4,
     maximum: MAX_MMIO_SYNTHESIS_SCAN_BYTES,
-    default_value: DEFAULT_MMIO_SYNTHESIS_MAX_SCAN_BYTES,
+    default_value: MAX_MMIO_SYNTHESIS_SCAN_BYTES,
     unit: "bytes",
   },
   max_syntheses: {
     minimum: 1,
     maximum: MAX_MMIO_SYNTHESIS_SYNTHESES,
-    default_value: DEFAULT_MMIO_SYNTHESIS_MAX_SYNTHESES,
+    default_value: MAX_MMIO_SYNTHESIS_SYNTHESES,
     unit: "count",
   },
   max_window_instructions: {
@@ -76,7 +71,7 @@ export const FIRMWARE_MMIO_SYNTHESIS_BUDGETS = {
   max_representation_bytes: {
     minimum: 4096,
     maximum: MAX_MMIO_REPRESENTATION_BYTES,
-    default_value: DEFAULT_MMIO_REPRESENTATION_BYTES,
+    default_value: MAX_MMIO_REPRESENTATION_BYTES,
     unit: "bytes",
   },
   max_file_bytes: {
