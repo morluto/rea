@@ -28,6 +28,29 @@ const bindingCandidates = (binding: SvdAddressBinding): readonly string[] =>
     ? binding.candidates
     : [`${binding.spec.peripheralName}.${binding.spec.registerName}`];
 
+type CatalogEntry = NonNullable<
+  ReturnType<ParsedSvdBitfieldCatalog["byAddress"]["get"]>
+>;
+
+const mergeHitCandidates = (
+  hits: readonly { readonly entry: CatalogEntry }[],
+): readonly string[] => {
+  if (hits.length === 1 && hits[0]!.entry.ambiguous) {
+    return hits[0]!.entry.candidates;
+  }
+  const candidateSet = new Set<string>();
+  for (const h of hits) {
+    if (h.entry.ambiguous) {
+      for (const c of h.entry.candidates) candidateSet.add(c);
+    } else {
+      candidateSet.add(
+        `${h.entry.spec.peripheralName}.${h.entry.spec.registerName}`,
+      );
+    }
+  }
+  return sortStringsByCodePoint(candidateSet);
+};
+
 export const lookupSvdAddressBinding = (
   catalog: ParsedSvdBitfieldCatalog,
   targetAddress: bigint,
@@ -36,12 +59,7 @@ export const lookupSvdAddressBinding = (
   const accessEnd = targetAddress + BigInt(accessBytes);
   const minCand = targetAddress >= 7n ? targetAddress - 7n : 0n;
   const maxCand = accessEnd - 1n;
-  const hits: {
-    readonly cand: bigint;
-    readonly entry: NonNullable<
-      ReturnType<ParsedSvdBitfieldCatalog["byAddress"]["get"]>
-    >;
-  }[] = [];
+  const hits: { readonly cand: bigint; readonly entry: CatalogEntry }[] = [];
   for (let cand = minCand; cand <= maxCand; cand += 1n) {
     const entry = catalog.byAddress.get(cand);
     if (entry === undefined) continue;
@@ -52,20 +70,10 @@ export const lookupSvdAddressBinding = (
   }
   if (hits.length === 0) return undefined;
   if (hits.length > 1 || hits[0]!.entry.ambiguous) {
-    const candidateSet = new Set<string>();
-    for (const h of hits) {
-      if (h.entry.ambiguous) {
-        for (const c of h.entry.candidates) candidateSet.add(c);
-      } else {
-        candidateSet.add(
-          `${h.entry.spec.peripheralName}.${h.entry.spec.registerName}`,
-        );
-      }
-    }
     return {
       ambiguous: true,
       registerAddress: targetAddress,
-      candidates: sortStringsByCodePoint(candidateSet),
+      candidates: mergeHitCandidates(hits),
     };
   }
   const sole = hits[0]!;
@@ -94,7 +102,37 @@ const mipsPhysicalAddress = (
     ? virtualAddr & 0x1fff_ffffn
     : null;
 
-export const resolveArchitectureSvdBinding = (
+const hasDirectSvdCoverage = (
+  catalog: ParsedSvdBitfieldCatalog,
+  addr: bigint,
+): boolean => {
+  const minCand = addr >= 7n ? addr - 7n : 0n;
+  for (let cand = minCand; cand <= addr; cand += 1n) {
+    const entry = catalog.byAddress.get(cand);
+    if (entry === undefined) continue;
+    const regBytes = entry.ambiguous ? entry.byteWidth : entry.spec.byteWidth;
+    if (addr < cand + BigInt(regBytes)) return true;
+  }
+  return false;
+};
+
+export const hasArchitectureSvdCoverage = (
+  catalog: ParsedSvdBitfieldCatalog,
+  architecture: BitfieldArchitecture,
+  targetAddress: bigint,
+): boolean => {
+  if (hasDirectSvdCoverage(catalog, targetAddress)) return true;
+  const phys = mipsPhysicalAddress(architecture, targetAddress);
+  return phys !== null && hasDirectSvdCoverage(catalog, phys);
+};
+
+const MAX_BINDING_CACHE_ENTRIES = 4_096;
+const resolvedBindingCache = new WeakMap<
+  ParsedSvdBitfieldCatalog,
+  Map<string, SvdAddressBinding | null>
+>();
+
+const computeArchitectureSvdBinding = (
   catalog: ParsedSvdBitfieldCatalog,
   architecture: BitfieldArchitecture,
   targetAddress: bigint,
@@ -124,6 +162,31 @@ export const resolveArchitectureSvdBinding = (
     registerAddress: targetAddress,
     candidates: sortStringsByCodePoint(merged),
   };
+};
+
+export const resolveArchitectureSvdBinding = (
+  catalog: ParsedSvdBitfieldCatalog,
+  architecture: BitfieldArchitecture,
+  targetAddress: bigint,
+  accessBytes: number,
+): SvdAddressBinding | undefined => {
+  let cache = resolvedBindingCache.get(catalog);
+  if (cache === undefined) {
+    cache = new Map();
+    resolvedBindingCache.set(catalog, cache);
+  }
+  const key = `${architecture}:${String(accessBytes)}:${String(targetAddress)}`;
+  const cached = cache.get(key);
+  if (cached !== undefined) return cached ?? undefined;
+  const computed = computeArchitectureSvdBinding(
+    catalog,
+    architecture,
+    targetAddress,
+    accessBytes,
+  );
+  if (cache.size >= MAX_BINDING_CACHE_ENTRIES) cache.clear();
+  cache.set(key, computed ?? null);
+  return computed;
 };
 
 export const escapedUtf8Bytes = (text: string): number =>

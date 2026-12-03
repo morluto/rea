@@ -420,5 +420,36 @@ describe("inspectFirmwareRegisterBitfields SVD cluster budget, MIPS physical SVD
         target_address: "0x40000011",
       }),
     );
+
+    // 4,000 co-located register aliases + 8,000 repeated LW loads must reuse stored candidates in O(1) per load
+    const manyAliases = Array.from(
+      { length: 4_000 },
+      (_, i) =>
+        `<register><name>A${String(i)}</name><addressOffset>0x0</addressOffset></register>`,
+    ).join("");
+    const aliasSvd = parseSvdBitfieldCatalog({
+      svdXml: `<device><name>AL</name><peripherals><peripheral><name>P</name><baseAddress>0x30000000</baseAddress><registers>${manyAliases}</registers></peripheral></peripherals></device>`,
+    });
+    expect(aliasSvd.ok).toBe(true);
+    if (aliasSvd.ok) {
+      const loadWords = [0x3000_0537]; // lui a0, 0x30000
+      for (let i = 0; i < 8_000; i += 1) loadWords.push(0x0005_2583); // lw a1, 0(a0)
+      const loadImg = packU32Le(loadWords);
+      const loadRes = inspectFirmwareRegisterBitfields({
+        artifactPath: "/fw/many_loads.bin",
+        artifactSha256: "b".repeat(64),
+        artifactSizeBytes: loadImg.length,
+        architecture: "riscv32",
+        baseAddress: 0x8000_0000n,
+        scanOffset: 0,
+        scanBytes: loadImg,
+        literalBytes: Buffer.alloc(0),
+        maxScanBytes: 65_536,
+        svdCatalog: aliasSvd.value,
+        maxOperations: 32,
+        maxRepresentationBytes: 262_144,
+      });
+      expect(loadRes.ok).toBe(true);
+    }
   });
 });

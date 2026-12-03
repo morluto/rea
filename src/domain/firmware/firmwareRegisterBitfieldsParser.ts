@@ -17,6 +17,7 @@ import {
   appendAnomalyCharged,
   chargeRepBytes,
   escapedUtf8Bytes,
+  hasArchitectureSvdCoverage,
   projectFieldEffects,
   resolveArchitectureSvdBinding,
   type EventAccumulator,
@@ -315,12 +316,11 @@ export function* inspectFirmwareRegisterBitfieldsSteps(
     baseAddress: options.baseAddress,
     hasExplicitSvdAddress: (addr) =>
       options.svdCatalog !== null &&
-      resolveArchitectureSvdBinding(
+      hasArchitectureSvdCoverage(
         options.svdCatalog,
         options.architecture,
         addr,
-        1,
-      ) !== undefined,
+      ),
   });
   yield "step";
 
