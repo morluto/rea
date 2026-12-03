@@ -542,6 +542,7 @@
 * **maven:** share POM list row selection ([#15870](https://github.com/morluto/rea/issues/15870)) ([0058744](https://github.com/morluto/rea/commit/0058744131d12b533abee95703f4b92b5123a408))
 * **mbn:** share ELF hash segment selection ([#15569](https://github.com/morluto/rea/issues/15569)) ([4b83645](https://github.com/morluto/rea/commit/4b8364581bc25ee82e122d5ff3bf37b55efa22ff))
 * **mcp:** reuse application input parser ([#16218](https://github.com/morluto/rea/issues/16218)) ([6ed6f62](https://github.com/morluto/rea/commit/6ed6f62b21efbb58aa7dd69acd46707e18fd5079))
+* **mcp:** share catalog pattern change formatting ([#16410](https://github.com/morluto/rea/issues/16410)) ([f3c6dcf](https://github.com/morluto/rea/commit/f3c6dcfd089c9dd445610241f8cd23bfb17f7c9f))
 * **mcp:** share catalog recorder client setup ([#16098](https://github.com/morluto/rea/issues/16098)) ([fc9433d](https://github.com/morluto/rea/commit/fc9433d6f9a76c4945bf65ee65dc91d9a4cdb78d))
 * **mcp:** share client configuration presence checks ([#15708](https://github.com/morluto/rea/issues/15708)) ([98c7ee5](https://github.com/morluto/rea/commit/98c7ee53a0d4f8dc8d6bed40dae3571f974aaf3a))
 * **media:** reuse Ogg Opus page facts ([#16242](https://github.com/morluto/rea/issues/16242)) ([b80a771](https://github.com/morluto/rea/commit/b80a7714497d80d1dbc1f9119e6c64f9769beb79))
