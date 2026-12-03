@@ -143,6 +143,8 @@ export type FootprintArchitectureCandidate = z.infer<
 export const footprintMmioApertureSchema = z.strictObject({
   page_base_address: z.string(),
   reference_count: z.int().positive(),
+  distinct_offset_count: z.int().positive(),
+  omitted_offset_count: z.int().nonnegative(),
   distinct_offsets: z.array(z.string()),
   region_role: z.enum([
     "cortex_m_scs_ppb",
@@ -183,10 +185,6 @@ export const footprintSubsystemPresenceSchema = z.strictObject({
   hardware_watchdog: z.boolean(),
   fpu_coprocessor_setup: z.boolean(),
 });
-
-export type FootprintSubsystemPresence = z.infer<
-  typeof footprintSubsystemPresenceSchema
->;
 
 export const footprintRecommendedProbeSchema = z.strictObject({
   operation: z.string(),

@@ -15,7 +15,7 @@ import {
   type AdjustableBudget,
 } from "../../domain/analysisRefusal.js";
 import { inspectFirmwareHardwareFootprintInputSchema } from "../../domain/firmware/firmwareHardwareFootprint.js";
-import { buildUnknownStm32Dump } from "../../domain/firmware/firmwareHardwareFootprint.test.js";
+import { buildUnknownStm32Dump } from "../../domain/firmware/firmwareHardwareFootprint.fixture.js";
 import { FirmwareHardwareFootprintProvider } from "./FirmwareHardwareFootprintProvider.js";
 
 const formattedRecovery = (projected: { readonly details?: unknown }): string =>

@@ -3,12 +3,13 @@ import { join } from "node:path";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { createCli } from "../../../src/cli.js";
+import { openBinaryInputSchema } from "../../../src/contracts/sessionLifecycleInputs.js";
 import { AGENT_RESULT_BUDGET_ENVIRONMENT } from "../../../src/domain/agentResultBudget.js";
 import { DEFAULT_AGENT_RESULT_BUDGET_BYTES } from "../../../src/domain/analysisResourceLimits.js";
 import {
   buildUnknownRiscvDump,
   buildUnknownStm32Dump,
-} from "../../../src/domain/firmware/firmwareHardwareFootprint.test.js";
+} from "../../../src/domain/firmware/firmwareHardwareFootprint.fixture.js";
 import { silentLogger } from "../../../src/logger.js";
 import { createServer } from "../../../src/server/createServer.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
@@ -53,11 +54,22 @@ describe("inspect_firmware_hardware_footprint CLI and MCP parity", () => {
       evidence_id: string;
       normalized_result: {
         soc_family_matches: { family_id: string }[];
+        recommended_probes: {
+          operation: string;
+          suggested_arguments: Record<string, unknown>;
+        }[];
       };
     };
     expect(
       mcpStructured.normalized_result.soc_family_matches[0]?.family_id,
     ).toBe("stm32_gd32_cortex_m");
+    const openProbe = mcpStructured.normalized_result.recommended_probes.find(
+      (p) => p.operation === "open_binary",
+    );
+    expect(openProbe).toBeDefined();
+    expect(
+      openBinaryInputSchema.safeParse(openProbe?.suggested_arguments).success,
+    ).toBe(true);
 
     const viewRes = await client.callTool({
       name: "inspect_analysis_view",

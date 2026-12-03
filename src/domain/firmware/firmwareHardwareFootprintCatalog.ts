@@ -57,6 +57,17 @@ const probeCortexMHeader = (
 const isA32VectorWord = (w: number): boolean =>
   w >>> 24 === 0xea || (w & 0xffff_f000) >>> 0 === 0xe59f_f000;
 
+const readA32ResetLiteralTarget = (
+  scanBytes: Buffer,
+  w0: number,
+): bigint | null => {
+  if ((w0 & 0xffff_f000) >>> 0 !== 0xe59f_f000) return null;
+  const literalOff = 8 + (w0 & 0xfff);
+  if (literalOff + 4 > scanBytes.length) return null;
+  const target = readUint32At(scanBytes, literalOff, true);
+  return target === 0 ? null : BigInt(target >>> 0);
+};
+
 const probeArmA32Header = (
   scanBytes: Buffer,
   architectureHint: FootprintArchitecture | null,
@@ -69,13 +80,18 @@ const probeArmA32Header = (
   if (!isA32VectorWord(w0) || (!isA32VectorWord(w1) && !isA32VectorWord(w2))) {
     return null;
   }
-  const baseHex = formatFootprintHex(baseAddressHint ?? 0n);
+  const literalReset = readA32ResetLiteralTarget(scanBytes, w0);
+  const candidateBase =
+    baseAddressHint ??
+    (literalReset === null ? null : literalReset & 0xfff0_0000n);
+  const entryAddr = baseAddressHint ?? literalReset;
   return {
     architecture: "arm-a32",
     endianness: "little",
-    candidate_base_address: baseHex,
+    candidate_base_address:
+      candidateBase === null ? null : formatFootprintHex(candidateBase),
     initial_stack_pointer: null,
-    entry_address: baseHex,
+    entry_address: entryAddr === null ? null : formatFootprintHex(entryAddr),
     score: 88,
     basis:
       architectureHint === "arm-a32"
@@ -158,7 +174,7 @@ export interface SocApertureRule {
   readonly minMatchedPages: number;
 }
 
-/** Table-driven SoC MMIO aperture signatures — adding a new MCU family requires one row, zero new code. */
+/** Table-driven SoC MMIO aperture signatures — every signature entry is normalized to its 4 KiB page base. */
 export const SOC_APERTURE_CATALOG: readonly SocApertureRule[] = [
   {
     familyId: "stm32_gd32_cortex_m",
@@ -167,7 +183,7 @@ export const SOC_APERTURE_CATALOG: readonly SocApertureRule[] = [
     flashPrefix: 0x0800_0000n,
     signaturePages: [
       0x4002_1000n,
-      0x4002_3800n,
+      0x4002_3000n,
       0x4001_1000n,
       0x4001_3000n,
       0x4000_3000n,
@@ -302,54 +318,141 @@ export const matchSocApertureRules = (
   return matches;
 };
 
-const vectorProbeArch = (arch: FootprintArchitecture): string | null => {
-  if (arch === "arm-thumb") return "armv7-m";
+const vectorProbeArch = (
+  arch: FootprintArchitecture,
+  fpuSetup: boolean,
+): string | null => {
+  if (arch === "arm-thumb") return fpuSetup ? "armv7e-m" : "armv7-m";
+  if (arch === "arm-a32") return "arm-a-r";
   if (arch === "riscv32" || arch === "riscv64") return "riscv";
+  if (arch === "m68k") return "m68k";
   return null;
 };
 
-const supportsDeepOpen = (arch: FootprintArchitecture): boolean =>
-  arch === "arm-thumb" ||
-  arch === "arm-a32" ||
-  arch === "riscv32" ||
-  arch === "riscv64";
+const buildRawOpenBinaryProbe = (spec: {
+  readonly artifactPath: string;
+  readonly scanOffset: number;
+  readonly topCandidate: FootprintArchitectureCandidate;
+  readonly hasVectorTable: boolean;
+  readonly fpuSetup: boolean;
+}): FootprintRecommendedProbe | null => {
+  const { topCandidate } = spec;
+  if (topCandidate.candidate_base_address === null) return null;
+  const baseVal = BigInt(topCandidate.candidate_base_address);
+  if (baseVal > 0xffff_ffffn) return null;
 
-export const buildRecommendedProbes = (
-  artifactPath: string,
-  topCandidate: FootprintArchitectureCandidate | null,
-  hasVectorTable: boolean,
-): FootprintRecommendedProbe[] => {
+  if (topCandidate.architecture === "arm-thumb") {
+    const variant = spec.fpuSetup ? "armv7e-m" : "armv7-m";
+    if (
+      spec.scanOffset === 0 &&
+      spec.hasVectorTable &&
+      (baseVal & 0x7fn) === 0n
+    ) {
+      return {
+        operation: "open_binary",
+        reason:
+          "Open deep static disassembly/decompilation as an ARM M-profile raw binary reading Reset from its vector table (adjust architecture_variant if the target uses armv6-m or armv8-m.main).",
+        suggested_arguments: {
+          path: spec.artifactPath,
+          format: "raw-binary",
+          architecture: "arm",
+          architecture_variant: variant,
+          base_address: topCandidate.candidate_base_address,
+        },
+      };
+    }
+    if (topCandidate.entry_address !== null) {
+      const entryVal = BigInt(topCandidate.entry_address);
+      if (entryVal <= 0xffff_ffffn && (entryVal & 1n) === 0n) {
+        return {
+          operation: "open_binary",
+          reason:
+            "Open deep static disassembly/decompilation as an ARM M-profile raw binary at the triaged base_address and even code entry_point.",
+          suggested_arguments: {
+            path: spec.artifactPath,
+            format: "raw-binary",
+            architecture: "arm",
+            architecture_variant: variant,
+            base_address: topCandidate.candidate_base_address,
+            entry_point: topCandidate.entry_address,
+          },
+        };
+      }
+    }
+    return null;
+  }
+
+  if (
+    (topCandidate.architecture === "arm-a32" ||
+      topCandidate.architecture === "m68k") &&
+    spec.scanOffset === 0 &&
+    topCandidate.entry_address !== null &&
+    topCandidate.entry_address === topCandidate.candidate_base_address
+  ) {
+    const entryVal = BigInt(topCandidate.entry_address);
+    if (entryVal <= 0xffff_ffffn) {
+      return {
+        operation: "open_binary",
+        reason:
+          "Open deep static disassembly/decompilation as a raw binary mapped at entry_point.",
+        suggested_arguments: {
+          path: spec.artifactPath,
+          format: "raw-binary",
+          architecture:
+            topCandidate.architecture === "arm-a32" ? "arm" : "m68k",
+          entry_point: topCandidate.entry_address,
+        },
+      };
+    }
+  }
+  return null;
+};
+
+export const buildRecommendedProbes = (spec: {
+  readonly artifactPath: string;
+  readonly scanOffset: number;
+  readonly topCandidate: FootprintArchitectureCandidate | null;
+  readonly hasVectorTable: boolean;
+  readonly fpuSetup: boolean;
+}): FootprintRecommendedProbe[] => {
+  const { topCandidate } = spec;
   if (topCandidate === null || topCandidate.candidate_base_address === null) {
     return [];
   }
   const baseHex = topCandidate.candidate_base_address;
+  const baseVal = BigInt(baseHex);
   const probes: FootprintRecommendedProbe[] = [];
-  const vecArch = hasVectorTable
-    ? vectorProbeArch(topCandidate.architecture)
-    : null;
+
+  const vecArch =
+    spec.hasVectorTable && baseVal <= 0xffff_ffffn
+      ? vectorProbeArch(topCandidate.architecture, spec.fpuSetup)
+      : null;
   if (vecArch !== null) {
     probes.push({
       operation: "inspect_firmware_vector_table",
       reason:
-        "Observed interrupt/trap vector structure; decode exact IRQ handler targets with pre-filled architecture and base_address.",
+        "Observed interrupt/trap vector structure; decode IRQ/trap handler targets with pre-filled architecture and base_address.",
       suggested_arguments: {
-        path: artifactPath,
+        path: spec.artifactPath,
         architecture: vecArch,
         base_address: baseHex,
+        ...(spec.scanOffset > 0
+          ? { vector_table_offset: spec.scanOffset }
+          : {}),
         detail: "summary",
       },
     });
   }
-  if (supportsDeepOpen(topCandidate.architecture)) {
-    probes.push({
-      operation: "open_binary",
-      reason:
-        "Open deep static disassembly/decompilation directly with the triaged architecture and load base instead of trial-and-error probing.",
-      suggested_arguments: {
-        path: artifactPath,
-        base_address: baseHex,
-      },
-    });
+
+  const openProbe = buildRawOpenBinaryProbe({
+    artifactPath: spec.artifactPath,
+    scanOffset: spec.scanOffset,
+    topCandidate,
+    hasVectorTable: spec.hasVectorTable,
+    fpuSetup: spec.fpuSetup,
+  });
+  if (openProbe !== null) {
+    probes.push(openProbe);
   }
   return probes;
 };

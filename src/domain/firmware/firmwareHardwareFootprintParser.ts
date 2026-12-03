@@ -1,9 +1,11 @@
 import { readUint32At } from "../binaryContainer.js";
+import { boundedList } from "../boundedList.js";
 import { CoverageAccumulator } from "../coverageAccumulator.js";
 import { decodeLimit, type ParseFailureError } from "../parseFailure.js";
 import { err, ok, type Result } from "../result.js";
 import {
   FIRMWARE_HARDWARE_FOOTPRINT_FORMAT,
+  MAX_FOOTPRINT_APERTURES,
   formatFootprintHex,
   type FirmwareHardwareFootprintReport,
   type FootprintArchitecture,
@@ -16,11 +18,12 @@ import {
   matchSocApertureRules,
   probeLeadingVectorHeaders,
 } from "./firmwareHardwareFootprintCatalog.js";
+import {
+  walkRiscvInstructionStream,
+  type RiscvFootprintState,
+} from "./firmwareHardwareFootprintRiscv.js";
 
-const signExtend32 = (val: number, bits: number): bigint => {
-  const shift = 32 - bits;
-  return BigInt((val << shift) >> shift);
-};
+const MAX_SAMPLED_APERTURE_OFFSETS = 16;
 
 export interface ParseFirmwareHardwareFootprintOptions {
   readonly artifactPath: string;
@@ -46,7 +49,7 @@ interface SubsystemFlags {
 interface ApertureBucket {
   readonly role: FootprintMmioAperture["region_role"];
   count: number;
-  readonly offsets: Set<string>;
+  readonly offsets: Set<number>;
 }
 
 const probeVectorHeaderCandidates = (
@@ -78,12 +81,12 @@ const updateFlagsFromMmio = (
 
 interface StreamScanState {
   readonly buckets: Map<bigint, ApertureBucket>;
-  readonly rvLuiRegs: Map<number, bigint>;
+  readonly overflowPages: Set<bigint>;
+  overflowExceededMaxBudget: boolean;
   readonly flags: SubsystemFlags;
   readonly maxApertures: number;
-  apertureOverflowRequired: number | null;
-  riscvSignals: number;
   xtensaSignals: number;
+  riscvSignals: number;
   riscvDerivedBase: bigint | null;
   riscvEntrySp: bigint | null;
 }
@@ -98,84 +101,29 @@ const recordMmioAddress = (state: StreamScanState, addr: bigint): void => {
   let bucket = state.buckets.get(page);
   if (bucket === undefined) {
     if (state.buckets.size >= state.maxApertures) {
-      state.apertureOverflowRequired =
-        (state.apertureOverflowRequired ?? state.buckets.size) + 1;
+      if (!state.overflowPages.has(page)) {
+        if (
+          state.buckets.size + state.overflowPages.size <=
+          MAX_FOOTPRINT_APERTURES
+        ) {
+          state.overflowPages.add(page);
+        } else {
+          state.overflowExceededMaxBudget = true;
+        }
+      }
       return;
     }
     bucket = { role, count: 0, offsets: new Set() };
     state.buckets.set(page, bucket);
   }
   bucket.count += 1;
-  if (bucket.offsets.size < 16) {
-    bucket.offsets.add(formatFootprintHex(u32 - page));
-  }
+  bucket.offsets.add(Number(u32 - page));
 };
 
-const inspectRiscvCsr = (
+const scanAlignedLiteralAndXtensaWord = (
   state: StreamScanState,
-  csr: number,
-  rs1: number,
+  word: number,
 ): void => {
-  const isPmp = csr >= 0x3a0 && csr <= 0x3ef;
-  const isCoreCsr =
-    csr === 0x300 ||
-    csr === 0x304 ||
-    csr === 0x305 ||
-    csr === 0x341 ||
-    csr === 0x342;
-  if (!isCoreCsr && !isPmp) return;
-  state.riscvSignals += 3;
-  if (csr === 0x305) state.flags.vectorTable = true;
-  if (csr === 0x304) state.flags.timersOrIrqs = true;
-  if (csr === 0x300) state.flags.fpuSetup = true;
-  if (isPmp) state.flags.mpuOrPmp = true;
-  const baseVal = state.rvLuiRegs.get(rs1);
-  if (
-    csr === 0x305 &&
-    baseVal !== undefined &&
-    state.riscvDerivedBase === null
-  ) {
-    state.riscvDerivedBase = baseVal & 0xfff0_0000n;
-  }
-};
-
-const inspectRiscvWord = (state: StreamScanState, word: number): void => {
-  const opcode = word & 0x7f;
-  const rd = (word >>> 7) & 0x1f;
-  const funct3 = (word >>> 12) & 0x7;
-  const rs1 = (word >>> 15) & 0x1f;
-  if (opcode === 0x37) {
-    const upper = BigInt((word & 0xffff_f000) >>> 0);
-    if (rd !== 0) state.rvLuiRegs.set(rd, upper);
-    if (rd === 2 && upper >= 0x2000_0000n && upper <= 0x9000_0000n) {
-      state.riscvSignals += 2;
-      state.riscvEntrySp ??= upper;
-    }
-    return;
-  }
-  const baseVal = state.rvLuiRegs.get(rs1);
-  if (
-    (opcode === 0x13 || opcode === 0x03 || opcode === 0x23) &&
-    baseVal !== undefined
-  ) {
-    const delta =
-      opcode === 0x23
-        ? signExtend32(((word >>> 25) << 5) | rd, 12)
-        : signExtend32(word >>> 20, 12);
-    const eff = (baseVal + delta) & 0xffff_ffffn;
-    recordMmioAddress(state, eff);
-    if (opcode !== 0x13) state.riscvSignals += 1;
-    else if (rd === 2 && rs1 === 2 && state.riscvEntrySp !== null) {
-      state.riscvEntrySp = eff;
-    }
-    return;
-  }
-  if (opcode === 0x73 && funct3 >= 1 && funct3 <= 6) {
-    inspectRiscvCsr(state, (word >>> 20) & 0xfff, rs1);
-  }
-};
-
-const scanWordSignals = (state: StreamScanState, word: number): void => {
   const uWord = BigInt(word >>> 0);
   if (classifyMmioPageRole(uWord & ~0xfffn) !== null) {
     recordMmioAddress(state, uWord);
@@ -188,7 +136,6 @@ const scanWordSignals = (state: StreamScanState, word: number): void => {
   ) {
     state.flags.watchdog = true;
   }
-  inspectRiscvWord(state, word);
   if (
     ((word & 0xff) === 0x36 || (word & 0xf) === 0x1) &&
     (state.buckets.has(0x3ff0_0000n) ||
@@ -199,59 +146,75 @@ const scanWordSignals = (state: StreamScanState, word: number): void => {
   }
 };
 
+const nullableHex = (val: bigint | null): string | null =>
+  val === null ? null : formatFootprintHex(val);
+
+const buildRiscvCandidate = (
+  state: StreamScanState,
+  options: ParseFirmwareHardwareFootprintOptions,
+): FootprintArchitectureCandidate | null => {
+  const hint = options.architectureHint;
+  if (
+    state.riscvSignals < 3 ||
+    (hint !== null && hint !== "riscv32" && hint !== "riscv64")
+  ) {
+    return null;
+  }
+  const arch: FootprintArchitecture =
+    hint === "riscv64" ? "riscv64" : "riscv32";
+  const base = options.baseAddressHint ?? state.riscvDerivedBase;
+  const entry = options.scanOffset === 0 ? options.baseAddressHint : null;
+  return {
+    architecture: arch,
+    endianness: "little",
+    candidate_base_address: nullableHex(base),
+    initial_stack_pointer: nullableHex(state.riscvEntrySp),
+    entry_address: nullableHex(entry),
+    score: Math.min(95, 65 + state.riscvSignals * 4),
+    basis: hint === arch ? "caller_hint" : "instruction_stream_heuristic",
+    supporting_observations: [
+      `Observed ${String(state.riscvSignals)} RISC-V LUI+load/store and machine-mode CSR (mtvec/mstatus/mie/pmp) idioms`,
+    ],
+  };
+};
+
+const buildXtensaCandidate = (
+  state: StreamScanState,
+  options: ParseFirmwareHardwareFootprintOptions,
+): FootprintArchitectureCandidate | null => {
+  const hint = options.architectureHint;
+  if (state.xtensaSignals < 2 || (hint !== null && hint !== "xtensa")) {
+    return null;
+  }
+  const entry = options.scanOffset === 0 ? options.baseAddressHint : null;
+  return {
+    architecture: "xtensa",
+    endianness: "little",
+    candidate_base_address: nullableHex(options.baseAddressHint),
+    initial_stack_pointer: null,
+    entry_address: nullableHex(entry),
+    score: Math.min(90, 60 + state.xtensaSignals * 3),
+    basis: hint === "xtensa" ? "caller_hint" : "instruction_stream_heuristic",
+    supporting_observations: [
+      "Observed Xtensa ENTRY/L32R framing alongside Espressif peripheral bus literals",
+    ],
+  };
+};
+
 const appendStreamCandidates = (
   candidates: FootprintArchitectureCandidate[],
   state: StreamScanState,
   options: ParseFirmwareHardwareFootprintOptions,
 ): void => {
-  const hint = options.architectureHint;
-  if (
-    state.riscvSignals >= 3 &&
-    (hint === null || hint === "riscv32" || hint === "riscv64")
-  ) {
-    const arch: FootprintArchitecture =
-      hint === "riscv64" ? "riscv64" : "riscv32";
-    const base =
-      options.baseAddressHint ?? state.riscvDerivedBase ?? 0x8000_0000n;
+  const rv = buildRiscvCandidate(state, options);
+  if (rv !== null) candidates.push(rv);
+  const xt = buildXtensaCandidate(state, options);
+  if (xt !== null) candidates.push(xt);
+  if (candidates.length === 0 && options.architectureHint !== null) {
     candidates.push({
-      architecture: arch,
-      endianness: "little",
-      candidate_base_address: formatFootprintHex(base),
-      initial_stack_pointer:
-        state.riscvEntrySp === null
-          ? null
-          : formatFootprintHex(state.riscvEntrySp),
-      entry_address: formatFootprintHex(base),
-      score: Math.min(95, 65 + state.riscvSignals * 4),
-      basis: hint === arch ? "caller_hint" : "instruction_stream_heuristic",
-      supporting_observations: [
-        `Observed ${String(state.riscvSignals)} RISC-V LUI+load/store and machine-mode CSR (mtvec/mstatus/mie/pmp) idioms`,
-      ],
-    });
-  }
-  if (state.xtensaSignals >= 2 && (hint === null || hint === "xtensa")) {
-    const base = options.baseAddressHint ?? 0x400d_0000n;
-    candidates.push({
-      architecture: "xtensa",
-      endianness: "little",
-      candidate_base_address: formatFootprintHex(base),
-      initial_stack_pointer: null,
-      entry_address: formatFootprintHex(base),
-      score: Math.min(90, 60 + state.xtensaSignals * 3),
-      basis: hint === "xtensa" ? "caller_hint" : "instruction_stream_heuristic",
-      supporting_observations: [
-        "Observed Xtensa ENTRY/L32R framing alongside Espressif peripheral bus literals",
-      ],
-    });
-  }
-  if (candidates.length === 0 && hint !== null) {
-    candidates.push({
-      architecture: hint,
-      endianness: hint === "m68k" ? "big" : "little",
-      candidate_base_address:
-        options.baseAddressHint === null
-          ? null
-          : formatFootprintHex(options.baseAddressHint),
+      architecture: options.architectureHint,
+      endianness: options.architectureHint === "m68k" ? "big" : "little",
+      candidate_base_address: nullableHex(options.baseAddressHint),
       initial_stack_pointer: null,
       entry_address: null,
       score: 50,
@@ -269,10 +232,16 @@ const buildSortedApertures = (
 ): FootprintMmioAperture[] => {
   const apertures: FootprintMmioAperture[] = [];
   for (const [page, b] of buckets) {
+    const sortedOffsets = [...b.offsets].sort((x, y) => x - y);
+    const sampled = boundedList(sortedOffsets, MAX_SAMPLED_APERTURE_OFFSETS);
     apertures.push({
       page_base_address: formatFootprintHex(page),
       reference_count: b.count,
-      distinct_offsets: [...b.offsets].sort(),
+      distinct_offset_count: sortedOffsets.length,
+      omitted_offset_count: sampled.omitted,
+      distinct_offsets: sampled.items.map((off) =>
+        formatFootprintHex(BigInt(off)),
+      ),
       region_role: b.role,
     });
   }
@@ -298,11 +267,13 @@ const assembleFootprintReport = (
     topCandidate,
     new Set(state.buckets.keys()),
   );
-  const probes = buildRecommendedProbes(
-    options.artifactPath,
+  const probes = buildRecommendedProbes({
+    artifactPath: options.artifactPath,
+    scanOffset: options.scanOffset,
     topCandidate,
-    state.flags.vectorTable,
-  );
+    hasVectorTable: state.flags.vectorTable,
+    fpuSetup: state.flags.fpuSetup,
+  });
   const coverageAcc = new CoverageAccumulator().recordComplete();
   const limitations: string[] = [
     "Hardware footprint triage derives candidate base addresses and SoC family matches from static vector headers and MMIO address-aperture signatures; exact part numbers and pinout variants require an explicit CMSIS-SVD or Devicetree profile.",
@@ -315,6 +286,18 @@ const assembleFootprintReport = (
     const msg = `Scanned ${String(options.scanBytes.length)} of ${String(availableFromOffset)} available byte(s) from offset ${String(options.scanOffset)} due to max_scan_bytes.`;
     coverageAcc.recordOmission(msg);
     limitations.push(msg);
+  }
+  const omittedOffsetTotal = apertures.reduce(
+    (sum, a) => sum + a.omitted_offset_count,
+    0,
+  );
+  if (omittedOffsetTotal > 0) {
+    const omittedPageCount = apertures.filter(
+      (a) => a.omitted_offset_count > 0,
+    ).length;
+    limitations.push(
+      `Sampled the first ${String(MAX_SAMPLED_APERTURE_OFFSETS)} distinct_offsets in ${String(omittedPageCount)} MMIO aperture(s); ${String(omittedOffsetTotal)} additional distinct offset(s) are counted in omitted_offset_count.`,
+    );
   }
 
   const report: FirmwareHardwareFootprintReport = {
@@ -370,6 +353,37 @@ const assembleFootprintReport = (
   return ok(report);
 };
 
+const runOptionalRiscvStream = function* (
+  options: ParseFirmwareHardwareFootprintOptions,
+  state: StreamScanState,
+): Generator<"step", void, void> {
+  const hint = options.architectureHint;
+  if (hint !== null && hint !== "riscv32" && hint !== "riscv64") return;
+  const rvState: RiscvFootprintState = {
+    rvLuiRegs: new Map(),
+    riscvSignals: 0,
+    riscvDerivedBase: null,
+    riscvEntrySp: null,
+    vectorTable: state.flags.vectorTable,
+    timersOrIrqs: state.flags.timersOrIrqs,
+    mpuOrPmp: state.flags.mpuOrPmp,
+    fpuSetup: state.flags.fpuSetup,
+    onMmioAddress: (addr) => recordMmioAddress(state, addr),
+  };
+  yield* walkRiscvInstructionStream(
+    options.scanBytes,
+    rvState,
+    hint === "riscv64",
+  );
+  state.riscvSignals = rvState.riscvSignals;
+  state.riscvDerivedBase = rvState.riscvDerivedBase;
+  state.riscvEntrySp = rvState.riscvEntrySp;
+  state.flags.vectorTable = rvState.vectorTable;
+  state.flags.timersOrIrqs = rvState.timersOrIrqs;
+  state.flags.mpuOrPmp = rvState.mpuOrPmp;
+  state.flags.fpuSetup = rvState.fpuSetup;
+};
+
 export function* inspectFirmwareHardwareFootprintSteps(
   options: ParseFirmwareHardwareFootprintOptions,
 ): Generator<
@@ -389,30 +403,39 @@ export function* inspectFirmwareHardwareFootprintSteps(
 
   const state: StreamScanState = {
     buckets: new Map(),
-    rvLuiRegs: new Map(),
+    overflowPages: new Set(),
+    overflowExceededMaxBudget: false,
     flags,
     maxApertures: options.maxApertures,
-    apertureOverflowRequired: null,
-    riscvSignals: 0,
     xtensaSignals: 0,
+    riscvSignals: 0,
     riscvDerivedBase: null,
     riscvEntrySp: null,
   };
 
   for (let off = 0; off + 4 <= options.scanBytes.length; off += 4) {
     if (off > 0 && (off & 0x3fff) === 0) yield "step";
-    scanWordSignals(state, readUint32At(options.scanBytes, off, true));
+    scanAlignedLiteralAndXtensaWord(
+      state,
+      readUint32At(options.scanBytes, off, true),
+    );
   }
+  yield* runOptionalRiscvStream(options, state);
 
-  if (state.apertureOverflowRequired !== null) {
+  if (state.overflowPages.size > 0 || state.overflowExceededMaxBudget) {
+    const totalDistinct = state.buckets.size + state.overflowPages.size;
     return err(
       decodeLimit(
         FIRMWARE_HARDWARE_FOOTPRINT_FORMAT,
-        `Observed at least ${String(state.apertureOverflowRequired)} distinct 4 KiB MMIO apertures, exceeding max_apertures (${String(options.maxApertures)}).`,
+        state.overflowExceededMaxBudget
+          ? `Observed more than ${String(MAX_FOOTPRINT_APERTURES)} distinct 4 KiB MMIO apertures, exceeding max_apertures (${String(options.maxApertures)}).`
+          : `Observed ${String(totalDistinct)} distinct 4 KiB MMIO apertures, exceeding max_apertures (${String(options.maxApertures)}).`,
         {
           name: "max_apertures",
           maximum: options.maxApertures,
-          required: state.apertureOverflowRequired,
+          required: state.overflowExceededMaxBudget
+            ? MAX_FOOTPRINT_APERTURES + 1
+            : totalDistinct,
         },
       ),
     );
