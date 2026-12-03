@@ -1,4 +1,5 @@
 import { byteToHex } from "../kernel/byteToHex.js";
+import { BinaryReader } from "./binaryContainer.js";
 import { sha256Hex as sha256 } from "../kernel/sha256Hex.js";
 import type {
   GameBoyRomEntryMetadata,
@@ -227,12 +228,16 @@ export const addGameBoyGlobalChecksum = (
   return total & 0xffff;
 };
 
-const entryJumpTarget = (entry: Uint8Array): number | null => {
+const entryJumpTarget = (reader: BinaryReader): number | null => {
   // JP a16 is C3 lo hi; headers usually put a NOP (00) first.
+  const first = reader.u8(GAME_BOY_HEADER_OFFSET);
   const at =
-    entry[0] === 0xc3 ? 0 : entry[0] === 0x00 && entry[1] === 0xc3 ? 1 : -1;
-  if (at < 0) return null;
-  return (entry[at + 1] ?? 0) | ((entry[at + 2] ?? 0) << 8);
+    first === 0xc3
+      ? GAME_BOY_HEADER_OFFSET
+      : first === 0x00 && reader.u8(GAME_BOY_HEADER_OFFSET + 1) === 0xc3
+        ? GAME_BOY_HEADER_OFFSET + 1
+        : -1;
+  return at < 0 ? null : reader.u16(at + 1);
 };
 
 const cgbMode = (flag: number): GameBoyRomMetadata["cgb"] => {
@@ -303,7 +308,13 @@ export const parseGameBoyRom = (
       { offset: 0, field: "header" },
     );
   const limitations: string[] = [];
-  const byte = (offset: number): number => header[offset] ?? 0;
+  // The length was checked above, so every header read stays in range.
+  const reader = new BinaryReader(
+    Buffer.from(header.buffer, header.byteOffset, header.byteLength),
+    true,
+    GAME_BOY_FORMAT,
+  );
+  const byte = (offset: number): number => reader.u8(offset);
 
   const nintendoLogo = logoStatus(header);
   if (nintendoLogo === "top-half")
@@ -381,9 +392,7 @@ export const parseGameBoyRom = (
     entry_hex: hexBytes(
       header.subarray(GAME_BOY_HEADER_OFFSET, GAME_BOY_LOGO_OFFSET),
     ),
-    entry_jump_target: entryJumpTarget(
-      header.subarray(GAME_BOY_HEADER_OFFSET, GAME_BOY_LOGO_OFFSET),
-    ),
+    entry_jump_target: entryJumpTarget(reader),
     nintendo_logo: nintendoLogo,
     title_raw_hex: hexBytes(header.subarray(titleStart, titleEnd)),
     title: handheldText(header.subarray(titleStart, titleSpanEnd)),

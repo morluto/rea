@@ -62,7 +62,8 @@ Coverage is `complete` only when nothing below applies. Otherwise coverage is
 - The file is longer than the 32 MiB cartridge window; the limitation names
   the offset where the extra bytes begin.
 
-There is no fixed size ceiling. Only the header is read.
+There is no fixed size ceiling. Only the header is parsed. Inventory still
+reads the stored members, including `program.bin`, to hash them.
 
 ## CLI
 

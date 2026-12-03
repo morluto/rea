@@ -76,8 +76,9 @@ Coverage is `complete` only when nothing below applies. Otherwise coverage is
 - The cartridge type, ROM size code or RAM size code is outside the
   documented table.
 
-There is no fixed size ceiling. The global checksum is summed in bounded
-reads, so a large file is read once and not held in memory.
+There is no fixed size ceiling. The header is parsed and the global checksum
+is summed in bounded reads, so the file is not held in memory. Inventory
+still reads the stored members, including `program.bin`, to hash them.
 
 ## CLI
 

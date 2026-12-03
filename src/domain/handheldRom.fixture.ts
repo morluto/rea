@@ -1,22 +1,18 @@
 import {
-  GAME_BOY_FIELD,
-  GAME_BOY_LOGO_BYTES,
-  GAME_BOY_LOGO_OFFSET,
   addGameBoyGlobalChecksum,
   gameBoyHeaderChecksum,
   registerGameBoyTestLogo,
 } from "./gameBoyRomHeader.js";
-import {
-  GBA_FIELD,
-  GBA_FIXED_VALUE,
-  gbaComplementCheck,
-  registerGbaTestLogo,
-} from "./gbaRomHeader.js";
+import { gbaComplementCheck, registerGbaTestLogo } from "./gbaRomHeader.js";
 
 /**
  * Synthetic Game Boy and GBA images. The logo areas carry test patterns, not
  * the boot logos; importing this module registers those patterns so the
- * parsers treat them as matching. No commercial ROM bytes are used.
+ * parsers treat them as matching. Field offsets are written out from Pan Docs
+ * and GBATEK rather than taken from the parsers, so a misplaced read in a
+ * parser shows up as a wrong value. Checksums use the production functions;
+ * the checksum vectors in handheldRom.test.ts pin those functions on their
+ * own. No commercial ROM bytes are used.
  */
 
 const pattern = (length: number, seed: number): Buffer => {
@@ -26,13 +22,10 @@ const pattern = (length: number, seed: number): Buffer => {
   return bytes;
 };
 
-export const GAME_BOY_TEST_LOGO = pattern(GAME_BOY_LOGO_BYTES, 0x31);
+export const GAME_BOY_TEST_LOGO = pattern(48, 0x31);
 registerGameBoyTestLogo(GAME_BOY_TEST_LOGO);
 
-export const GBA_TEST_LOGO = pattern(
-  GBA_FIELD.logo[1] - GBA_FIELD.logo[0],
-  0x5a,
-);
+export const GBA_TEST_LOGO = pattern(156, 0x5a);
 registerGbaTestLogo(GBA_TEST_LOGO);
 
 export interface GameBoyRomFixtureOptions {
@@ -64,36 +57,32 @@ export const gameBoyRom = (options: GameBoyRomFixtureOptions = {}): Buffer => {
   const rom = Buffer.alloc(Math.max(length, 0x150), 0xff);
   // NOP; JP 0x0150
   rom.set([0x00, 0xc3, 0x50, 0x01], 0x100);
-  GAME_BOY_TEST_LOGO.copy(rom, GAME_BOY_LOGO_OFFSET);
+  GAME_BOY_TEST_LOGO.copy(rom, 0x104);
   if (options.breakLogoAt !== undefined)
-    for (let index = options.breakLogoAt; index < GAME_BOY_LOGO_BYTES; index++)
-      rom.writeUInt8(
-        rom.readUInt8(GAME_BOY_LOGO_OFFSET + index) ^ 0xff,
-        GAME_BOY_LOGO_OFFSET + index,
-      );
+    for (let index = options.breakLogoAt; index < 48; index++)
+      rom.writeUInt8(rom.readUInt8(0x104 + index) ^ 0xff, 0x104 + index);
   rom.fill(0, 0x134, 0x144);
   rom.write(options.title ?? "REA TEST", 0x134, "latin1");
   if (options.manufacturerCode !== undefined)
     rom.write(options.manufacturerCode, 0x13f, "latin1");
   // A DMG title may use 0x143, so the flag is written only when given.
-  if (options.cgbFlag !== undefined)
-    rom[GAME_BOY_FIELD.cgbFlag] = options.cgbFlag;
+  if (options.cgbFlag !== undefined) rom[0x143] = options.cgbFlag;
   rom.write(options.newLicensee ?? "01", 0x144, "latin1");
-  rom[GAME_BOY_FIELD.sgbFlag] = options.sgbFlag ?? 0x00;
-  rom[GAME_BOY_FIELD.cartridgeType] = options.cartridgeType ?? 0x00;
-  rom[GAME_BOY_FIELD.romSize] = romSizeCode;
-  rom[GAME_BOY_FIELD.ramSize] = options.ramSizeCode ?? 0x00;
-  rom[GAME_BOY_FIELD.destination] = 0x01;
-  rom[GAME_BOY_FIELD.oldLicensee] = options.oldLicensee ?? 0x33;
-  rom[GAME_BOY_FIELD.version] = 0x02;
+  rom[0x146] = options.sgbFlag ?? 0x00;
+  rom[0x147] = options.cartridgeType ?? 0x00;
+  rom[0x148] = romSizeCode;
+  rom[0x149] = options.ramSizeCode ?? 0x00;
+  rom[0x14a] = 0x01;
+  rom[0x14b] = options.oldLicensee ?? 0x33;
+  rom[0x14c] = 0x02;
   for (let offset = 0x150; offset < rom.length; offset++)
     rom[offset] = offset & 0xff;
-  rom[GAME_BOY_FIELD.headerChecksum] =
+  rom[0x14d] =
     (gameBoyHeaderChecksum(rom) ^ (options.badHeaderChecksum ? 0x5a : 0)) &
     0xff;
   const sum =
     addGameBoyGlobalChecksum(0, rom, 0) ^ (options.badGlobalChecksum ? 1 : 0);
-  rom.writeUInt16BE(sum, GAME_BOY_FIELD.globalChecksum);
+  rom.writeUInt16BE(sum, 0x14e);
   return length < 0x150 ? rom.subarray(0, length) : rom;
 };
 
@@ -118,22 +107,22 @@ export const gbaRom = (options: GbaRomFixtureOptions = {}): Buffer => {
   const rom = Buffer.alloc(Math.max(length, 0xe4), 0x00);
   rom.writeUInt32LE(
     options.entryWord ?? (0xea00_0000 | (options.entryWords ?? 0x2e)) >>> 0,
-    GBA_FIELD.entry,
+    0x00,
   );
   const logo = Buffer.from(GBA_TEST_LOGO);
   if (options.breakLogo) logo.writeUInt8(logo.readUInt8(0) ^ 0xff, 0);
-  logo.copy(rom, GBA_FIELD.logo[0]);
-  rom.write(options.title ?? "REA TEST", GBA_FIELD.title[0], "latin1");
-  rom.write(options.gameCode ?? "AREE", GBA_FIELD.gameCode[0], "latin1");
-  rom.write(options.makerCode ?? "01", GBA_FIELD.makerCode[0], "latin1");
-  rom[GBA_FIELD.fixedValue] = options.fixedValue ?? GBA_FIXED_VALUE;
-  rom[GBA_FIELD.softwareVersion] = 0x01;
-  rom[GBA_FIELD.complement] =
+  logo.copy(rom, 0x04);
+  rom.write(options.title ?? "REA TEST", 0xa0, "latin1");
+  rom.write(options.gameCode ?? "AREE", 0xac, "latin1");
+  rom.write(options.makerCode ?? "01", 0xb0, "latin1");
+  rom[0xb2] = options.fixedValue ?? 0x96;
+  rom[0xbc] = 0x01;
+  rom[0xbd] =
     (gbaComplementCheck(rom) ^ (options.badComplement ? 0x33 : 0)) & 0xff;
-  rom.writeUInt32LE(options.ramEntryWord ?? 0xea00_0006, GBA_FIELD.ramEntry);
-  rom[GBA_FIELD.bootMode] = 0x03;
-  rom[GBA_FIELD.slaveId] = 0x01;
-  rom.writeUInt32LE(0xea00_0010, GBA_FIELD.joybusEntry);
+  rom.writeUInt32LE(options.ramEntryWord ?? 0xea00_0006, 0xc0);
+  rom[0xc4] = 0x03;
+  rom[0xc5] = 0x01;
+  rom.writeUInt32LE(0xea00_0010, 0xe0);
   for (let offset = 0xe4; offset < rom.length; offset++)
     rom[offset] = offset & 0xff;
   return length < 0xe4 ? rom.subarray(0, length) : rom;

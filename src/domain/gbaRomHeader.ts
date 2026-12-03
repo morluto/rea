@@ -1,4 +1,5 @@
 import { byteToHex } from "../kernel/byteToHex.js";
+import { BinaryReader } from "./binaryContainer.js";
 import { sha256Hex } from "../kernel/sha256Hex.js";
 import type {
   GbaRomEntryMetadata,
@@ -60,12 +61,13 @@ const hexBytes = (bytes: Uint8Array): string =>
 const hex = (value: number, digits: number): string =>
   `0x${value.toString(16).padStart(digits, "0")}`;
 
-const readLe32 = (bytes: Uint8Array, offset: number): number =>
-  ((bytes[offset] ?? 0) |
-    ((bytes[offset + 1] ?? 0) << 8) |
-    ((bytes[offset + 2] ?? 0) << 16) |
-    ((bytes[offset + 3] ?? 0) << 24)) >>>
-  0;
+/** A little-endian {@link BinaryReader} over caller-validated header bytes. */
+const headerReader = (bytes: Uint8Array): BinaryReader =>
+  new BinaryReader(
+    Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength),
+    true,
+    GBA_FORMAT,
+  );
 
 /** Whether `word` is ARM `B` with condition AL (top byte 0xEA). */
 const isArmBranch = (word: number): boolean => word >>> 24 === 0xea;
@@ -79,8 +81,8 @@ export const armBranchTarget = (word: number, at: number): number | null => {
   return target >= 0 ? target : null;
 };
 
-const branchAt = (bytes: Uint8Array, at: number) => {
-  const instruction = readLe32(bytes, at);
+const branchAt = (reader: BinaryReader, at: number) => {
+  const instruction = reader.u32(at);
   return { instruction, target_offset: armBranchTarget(instruction, at) };
 };
 
@@ -121,7 +123,7 @@ const logoMatches = (header: Uint8Array): boolean => {
  */
 export const hasGbaRomHeader = (prefix: Uint8Array): boolean => {
   if (prefix.length < GBA_HEADER_BYTES) return false;
-  if (!isArmBranch(readLe32(prefix, GBA_FIELD.entry))) return false;
+  if (!isArmBranch(headerReader(prefix).u32(GBA_FIELD.entry))) return false;
   if (prefix[GBA_FIELD.fixedValue] !== GBA_FIXED_VALUE) return false;
   return (
     logoMatches(prefix) ||
@@ -187,9 +189,12 @@ export const parseGbaRom = (
       { offset: 0, field: "header" },
     );
   const limitations: string[] = [];
-  const byte = (offset: number): number => header[offset] ?? 0;
+  // Every read below stays within the supplied bytes: fields past 0xC0 are
+  // read only when the file reaches them.
+  const reader = headerReader(header);
+  const byte = (offset: number): number => reader.u8(offset);
 
-  const entry = branchAt(header, GBA_FIELD.entry);
+  const entry = branchAt(reader, GBA_FIELD.entry);
   if (entry.target_offset === null)
     limitations.push(
       `The word at 0x00 is ${hex(entry.instruction, 8)}, not an ARM branch, so the entry point is unknown.`,
@@ -225,7 +230,7 @@ export const parseGbaRom = (
 
   const ramEntry =
     fileSize >= GBA_FIELD.ramEntry + 4
-      ? branchAt(header, GBA_FIELD.ramEntry)
+      ? branchAt(reader, GBA_FIELD.ramEntry)
       : undefined;
   const multiboot =
     fileSize <= GBA_MULTIBOOT_MAX_BYTES &&
@@ -239,7 +244,7 @@ export const parseGbaRom = (
             fileSize > GBA_FIELD.slaveId ? byte(GBA_FIELD.slaveId) : null,
           joybus_entry:
             fileSize >= GBA_MULTIBOOT_HEADER_END
-              ? branchAt(header, GBA_FIELD.joybusEntry)
+              ? branchAt(reader, GBA_FIELD.joybusEntry)
               : null,
         }
       : null;
