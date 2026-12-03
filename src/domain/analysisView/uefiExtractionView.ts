@@ -1,5 +1,5 @@
 import { viewParentIdentity } from "./viewParentIdentity.js";
-import { exactNames, indexedRow, pageLimit } from "./uefiViewSelection.js";
+import { exactNames, matchesName, pageLimit } from "./uefiViewSelection.js";
 import { namedCounts } from "./analysisViewCounts.js";
 import { z } from "zod";
 import { boundedList } from "../boundedList.js";
@@ -23,11 +23,11 @@ import {
   type AnalysisViewParent,
 } from "./analysisViewParent.js";
 import {
-  assertOwnedView,
+  ownedView,
   type AdmittedView,
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
-import { selectViewRows } from "./selectViewRows.js";
+import { indexedRow, selectViewRows } from "./selectViewRows.js";
 
 const extraction = uefiResultSchemas.extract_uefi_firmware;
 const fileRecord = extraction.shape.files.element;
@@ -192,17 +192,11 @@ const fileFilter = (view: FilesView) =>
         // Older Evidence omits the owner; an unrecorded owner matches no owner filter.
         const owner = file.ffs_file ?? null;
         return (
-          (view.media_types === undefined ||
-            (file.media_type !== null &&
-              view.media_types.includes(file.media_type))) &&
-          (view.sources === undefined || view.sources.includes(file.source)) &&
-          (view.ffs_guids === undefined ||
-            (owner !== null && view.ffs_guids.includes(owner.guid))) &&
-          (view.ffs_ui_names === undefined ||
-            (owner?.ui_string != null &&
-              view.ffs_ui_names.includes(owner.ui_string))) &&
-          (view.ffs_type_names === undefined ||
-            (owner !== null && view.ffs_type_names.includes(owner.type_name)))
+          matchesName(view.media_types, file.media_type) &&
+          matchesName(view.sources, file.source) &&
+          matchesName(view.ffs_guids, owner?.guid) &&
+          matchesName(view.ffs_ui_names, owner?.ui_string) &&
+          matchesName(view.ffs_type_names, owner?.type_name)
         );
       };
 
@@ -259,17 +253,17 @@ const selectedRows = (
 /** Page a retained extraction manifest without repeating the extraction. */
 export const projectUefiExtractionView = (
   parent: AnalysisViewParent,
-  view: AdmittedView,
+  admitted: AdmittedView,
 ) => {
-  if (view.kind !== "summary" && view.kind !== "uefi-extraction")
-    return invalidAnalysisView(
-      "UEFI extraction Evidence supports summary and uefi-extraction views.",
-    );
-  assertOwnedView<SummaryAnalysisView | UefiExtractionView>(
-    view,
+  const view = ownedView<SummaryAnalysisView | UefiExtractionView>(
+    admitted,
     "summary",
     "uefi-extraction",
   );
+  if (view === undefined)
+    return invalidAnalysisView(
+      "UEFI extraction Evidence supports summary and uefi-extraction views.",
+    );
   const parsed = readReport(parent);
   if (!parsed.ok) return parsed;
   const r = parsed.value;

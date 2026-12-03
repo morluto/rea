@@ -226,7 +226,7 @@ export class ToolResultDelivery {
     ) => Readonly<Record<string, JsonValue>> = () => ({}),
     private readonly noTargetRecovery?: string,
     /** REA_AGENT_RESULT_BUDGET_BYTES from the environment this server captured. */
-    private readonly agentBudgetSeed?: string,
+    readonly agentBudgetSeed?: string,
   ) {
     this.maximumResponseBytes = maximumResponseBytes;
     this.resultBudgetBytes = maximumResponseBytes - 1024;
@@ -310,9 +310,8 @@ export class ToolResultDelivery {
         "The tool's own result, without the forwarded content, is details.result; use its ids, and ask for a smaller image: a screenshot region, or format jpeg with a lower quality.",
     });
     return this.toErrorToolResult(
-      new AnalysisResourceConstraintError(
+      responseRefusal(
         contract.name,
-        "transport",
         projected.reason,
         {
           boundary: "mcp-response",
@@ -320,7 +319,7 @@ export class ToolResultDelivery {
           response_bytes_at_least: measured.bytesAtLeast,
           constraint: measured.constraint,
         },
-        { remediationAction: projected.remediationAction },
+        projected.remediationAction,
       ),
       contract.returnsTargetContent,
       { result: result.ok ? result.value : null },
@@ -349,6 +348,11 @@ export class ToolResultDelivery {
             agentBudgetSeed: this.agentBudgetSeed,
             resultBudgetBytes: this.resultBudgetBytes,
           });
+    if (budgeted?.kind === "summary-over-budget")
+      return this.toErrorToolResult(
+        summaryOverBudget(contract, budgeted.delivery),
+        contract.returnsTargetContent,
+      );
     if (budgeted !== undefined) {
       // The delivery facts travel inside the structured result, so clients
       // that forward only `structuredContent` and clients that forward only
@@ -698,9 +702,8 @@ export class ToolResultDelivery {
       nextStep: overflowNextStep(overflow, contract),
     });
     return this.toErrorToolResult(
-      new AnalysisResourceConstraintError(
+      responseRefusal(
         contract.name,
-        "transport",
         projected.reason,
         {
           boundary: "mcp-response",
@@ -715,7 +718,7 @@ export class ToolResultDelivery {
             ? {}
             : { next_operation: overflow.next.operation }),
         },
-        { remediationAction: projected.remediationAction },
+        projected.remediationAction,
       ),
       contract.returnsTargetContent,
     );
@@ -740,9 +743,14 @@ const overBudgetSummary = (
   },
 ):
   | {
+      readonly kind: "summary";
       readonly summary: Evidence;
       readonly delivery: AgentBudgetDelivery;
       readonly link: ResourceLink | undefined;
+    }
+  | {
+      readonly kind: "summary-over-budget";
+      readonly delivery: AgentBudgetDelivery;
     }
   | undefined => {
   if (evidence.operation === INSPECT_ANALYSIS_VIEW_OPERATION) return undefined;
@@ -763,26 +771,72 @@ const overBudgetSummary = (
   const summary = summarizeOverBudgetEvidence(evidence);
   if (!summary.ok || !contract.outputSchema.safeParse(summary.value).success)
     return undefined;
+  const facts = {
+    operation: evidence.operation,
+    evidenceId: evidence.evidence_id,
+    completeBytes,
+    budget,
+    recovery: { kind: "session" },
+  } as const;
+  const delivery = agentBudgetDelivery(facts);
+  // MCP sends the summary beside its delivery facts. When that answer is
+  // itself over the budget, refuse with the same facts instead: the complete
+  // Evidence is retained, and delivery.next pages it.
+  const answerBytes = jsonValueByteLength(
+    { summary: summary.value, delivery } as unknown as JsonValue,
+    budget.bytes + 1,
+  );
+  if (answerBytes > budget.bytes)
+    return {
+      kind: "summary-over-budget",
+      delivery: agentBudgetDelivery({ ...facts, withheld: true }),
+    };
   // The summary is retained like an explicit one, so its own ID resolves;
   // a summary that cannot be retained leaves complete delivery in place.
   if (recordSummary === undefined || !recordSummary(summary.value).ok)
     return undefined;
   return {
+    kind: "summary",
     summary: summary.value,
     link: retainedEvidenceLink(
       evidence,
       completeBytes,
       limits.resultBudgetBytes,
     ),
-    delivery: agentBudgetDelivery({
-      operation: evidence.operation,
-      evidenceId: evidence.evidence_id,
-      completeBytes,
-      budget,
-      recovery: { kind: "session" },
-    }),
+    delivery,
   };
 };
+
+/**
+ * The refusal for complete Evidence whose summary is also over the agent
+ * result budget. The complete Evidence is retained; its delivery facts name
+ * the inspect_analysis_view call that pages it within the budget.
+ */
+/** A delivery refusal: a response over a boundary this delivery enforces. */
+const responseRefusal = (
+  operation: string,
+  reason: string,
+  facts: Readonly<Record<string, JsonValue>>,
+  remediationAction: string,
+): AnalysisResourceConstraintError =>
+  new AnalysisResourceConstraintError(operation, "transport", reason, facts, {
+    remediationAction,
+  });
+
+const summaryOverBudget = (
+  contract: ToolContract,
+  delivery: AgentBudgetDelivery,
+): AnalysisResourceConstraintError =>
+  responseRefusal(
+    contract.name,
+    `The complete result and its summary are both over the agent result budget of ${String(delivery.budget_bytes)} bytes; complete Evidence ${delivery.evidence_id} is retained.`,
+    { agent_budget: delivery as unknown as JsonValue },
+    // Only an idempotent call is safe to repeat; one with effects already
+    // ran, so the retained record is its result.
+    contract.effects.idempotent
+      ? "Page the retained complete Evidence with inspect_analysis_view, using details.reported_limits.agent_budget.next.arguments, or repeat the call with detail complete."
+      : "Page the retained complete Evidence with inspect_analysis_view, using details.reported_limits.agent_budget.next.arguments. Do not repeat the completed call; its actions already ran.",
+  );
 
 /** Wire bytes one more content block adds, with its array separator. */
 const contentBlockBytes = (block: ResourceLink): number =>

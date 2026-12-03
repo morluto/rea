@@ -8,7 +8,7 @@ import {
   artifactFilePrimaryFacts,
   artifactFileCancellationError,
   artifactFileCompletion,
-  selectedFileTargetError,
+  projectSelectedArtifactFileFailure,
 } from "../resources/index.js";
 import { MODEL_ARTIFACT_PROVIDER_IDENTITY } from "./ModelArtifactProviderIdentity.js";
 import { lstat, type FileHandle } from "node:fs/promises";
@@ -113,6 +113,14 @@ export class ModelArtifactProvider implements ModelArtifactPort {
         input.path,
         primary,
       );
+      const selectedFile = isSelectedRegularFileError(primary)
+        ? projectSelectedArtifactFileFailure(
+            primary,
+            OPERATION,
+            input.path,
+            "model artifact",
+          )
+        : undefined;
       let error: AnalysisError;
       if (origin === "owned-or-classified" && primary instanceof AnalysisError)
         error = primary;
@@ -155,8 +163,7 @@ export class ModelArtifactProvider implements ModelArtifactPort {
           {},
           { cause: primary },
         );
-      else if (isSelectedRegularFileError(primary))
-        error = selectedFileTargetError(input.path, primary, cause);
+      else if (selectedFile !== undefined) error = selectedFile;
       // Descriptor pressure is occupied host capacity, not a provider fault.
       else
         error =
@@ -259,6 +266,8 @@ export class ModelArtifactProvider implements ModelArtifactPort {
     const parsed =
       format === "gguf"
         ? await new GgufHeader(reader).read({
+            metadata: partial.metadata,
+            tensorDeclarations: partial.tensor_declarations,
             onHeader: (info) => {
               partial.version = info.version;
               partial.byte_order = info.byte_order;
@@ -266,17 +275,13 @@ export class ModelArtifactProvider implements ModelArtifactPort {
               partial.declared_tensor_count = info.declared_tensor_count;
               partial.coverage.metadata = "partial";
             },
-            onMetadata: (row) => partial.metadata.push(row),
             onAlignment: (alignment) => {
               partial.alignment = alignment;
             },
-            onMetadataComplete: () => {
+            onTensorDirectoryStart: () => {
               partial.coverage.metadata = "complete";
-            },
-            onTensorsStarted: () => {
               partial.coverage.tensors = "partial";
             },
-            onTensorDeclaration: (row) => partial.tensor_declarations.push(row),
             onLimitation: (message) => partial.limitations.push(message),
           })
         : await readSafetensorsHeader(reader, first);

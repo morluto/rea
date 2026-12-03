@@ -18,7 +18,11 @@ import {
   completeWithinViewCoverage,
   selectedViewPage,
 } from "./analysisViewCoverage.js";
-import { filterSet, selectViewRows } from "./selectViewRows.js";
+import {
+  filterSet,
+  pickSourceOrderedFields,
+  selectViewRows,
+} from "./selectViewRows.js";
 
 const code = pythonPycSchema.shape.code_objects.element;
 
@@ -93,9 +97,7 @@ export const projectPythonPycView = (
   const indices = filterSet(view.indices);
   const fields = new Set<string>(view.fields ?? code.keyof().options);
   const projectRow = (row: PythonPycCodeObject, source_index: number) => ({
-    ...Object.fromEntries(
-      Object.entries(row).filter(([key]) => fields.has(key)),
-    ),
+    ...pickSourceOrderedFields(row, fields),
     source_index,
   });
   const matches =

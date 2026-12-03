@@ -310,6 +310,7 @@ export interface ArtifactReader {
     | "fit"
     | "compound-file"
     | "swf"
+    | "mcuboot"
     | "qualcomm-mbn"
     | "apple-img4"
     | "ntfs-mft"

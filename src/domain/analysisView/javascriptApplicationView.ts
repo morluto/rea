@@ -36,7 +36,7 @@ import {
 } from "./analysisViewCoverage.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
-  assertOwnedView,
+  ownedView,
   type AdmittedView,
   type ItemAnalysisView,
   type PageAnalysisView,
@@ -423,20 +423,9 @@ const selectModule = (
 export const projectJavaScriptApplicationView = (
   parent: AnalysisViewParent,
   analysis: JavaScriptApplicationAnalysisResult,
-  view: AdmittedView,
+  admitted: AdmittedView,
 ) => {
-  if (
-    view.kind !== "summary" &&
-    view.kind !== "item" &&
-    view.kind !== "page" &&
-    view.kind !== "javascript" &&
-    view.kind !== "javascript-facts" &&
-    view.kind !== "javascript-fact-groups"
-  )
-    return invalidAnalysisView(
-      "JavaScript application Evidence supports summary, module item/page, typed module references, selected JavaScript facts or JavaScript fact groups.",
-    );
-  assertOwnedView<
+  const view = ownedView<
     | SummaryAnalysisView
     | ItemAnalysisView
     | PageAnalysisView
@@ -444,7 +433,7 @@ export const projectJavaScriptApplicationView = (
     | z.output<typeof javascriptFactsViewRequestSchema>
     | z.output<typeof javascriptFactGroupsViewRequestSchema>
   >(
-    view,
+    admitted,
     "summary",
     "item",
     "page",
@@ -452,6 +441,10 @@ export const projectJavaScriptApplicationView = (
     "javascript-facts",
     "javascript-fact-groups",
   );
+  if (view === undefined)
+    return invalidAnalysisView(
+      "JavaScript application Evidence supports summary, module item/page, typed module references, selected JavaScript facts or JavaScript fact groups.",
+    );
   const sourceCoverage = javascriptApplicationSourceCoverage(analysis);
   const { fields: shared, limitationCount } = parentFields(
     parent,

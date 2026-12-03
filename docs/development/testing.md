@@ -126,6 +126,10 @@ API dependency, and independent fixture compiler oracles keep their existing
 TypeScript versions.
 
 `npm run build:cached` compiles the CLI/MCP runtime and its packaged skill.
+On FreeBSD and other hosts without a Turborepo binary, `npm run build:direct`
+runs the same `metadata:check`, `compile`, and `artifacts:skills` stages
+directly without Turborepo; see
+[FreeBSD and other non-Turborepo source checkouts](https://github.com/morluto/rea/blob/main/CONTRIBUTING.md#freebsd-and-other-non-turborepo-source-checkouts).
 The build also records `dist/mcp-catalog.json` from the canonical SDK
 registrations, including each tool's compact output advertisement, and binds
 it to the runtime with its SHA-256 digest. Target-free stdio MCP startup with
@@ -412,6 +416,14 @@ instrumentation.
 Vitest worker limits do not bound subprocesses launched within a test. Bound
 those batches separately so repeated CLI validation cannot oversubscribe the
 runner. Preserve simultaneous launches where concurrency is itself under test.
+
+On macOS, the first launch of a newly written executable waits for a host-wide
+check that handles one file at a time (about 150 ms each; 50 fresh stubs
+launched together took 9 s). A stub written per test therefore waits behind
+every other test's stubs, inside whichever production deadline first runs it.
+Write per-test shell stubs with `writeShellStub` from
+`tests/fixtures/shellStub.ts`: each one is a hard link to a dispatcher the test
+process has already launched, so no stub pays that wait.
 
 Coordinate expensive checks across agents sharing a host. If a test unexpectedly
 consumes heavy CPU, stop its owned process family, retain its log and revision,
@@ -1530,6 +1542,9 @@ The PR falls back to the complete fast suite when it cannot decide:
 - a shared production boundary (`src/process/`, `src/filesystem/`,
   `src/contracts/tool*`, `src/server/createServer*`, `src/cli.ts`,
   `scripts/ci/`) changed;
+- the error classification (`src/domain/analysisError*`) changed. Boundary
+  tests pin the code, category and retry class a refusal reports without
+  importing it;
 - any other changed input is not traced, such as workflows, package metadata,
   build and test-runner scripts, untraced `scripts/lib/` consumers, or unmapped
   fixtures and data;

@@ -64,7 +64,7 @@ export class GraphqlInventory {
     this.operations = requestedOperations ? "unavailable" : "not-supplied";
   }
 
-  retain(value: unknown): void {
+  retain<T>(rows: T[], value: T): void {
     this.#bytes += 512 + Buffer.byteLength(JSON.stringify(value)) * 4;
     if (this.#bytes > API_CONTRACT_FACT_BYTES)
       throw new AnalysisResourceConstraintError(
@@ -74,6 +74,7 @@ export class GraphqlInventory {
         { retained_fact_allowance: API_CONTRACT_FACT_BYTES },
         contractFactAllowance,
       );
+    rows.push(value);
   }
 
   diagnostic(
@@ -96,8 +97,7 @@ export class GraphqlInventory {
       source_role: role,
       source,
     };
-    this.retain(row);
-    this.diagnostics.push(row);
+    this.retain(this.diagnostics, row);
   }
 
   finish(incomplete = false): GraphqlContract {
