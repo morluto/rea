@@ -1,6 +1,13 @@
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { expect, it, onTestFinished, vi } from "vitest";
-import { JavaScriptAnalysisWorker } from "./JavaScriptAnalysisWorker.js";
+import {
+  JavaScriptAnalysisWorker,
+  javascriptWorkerEnvironment,
+} from "./JavaScriptAnalysisWorker.js";
 import { javaScriptWorkerSource } from "../../../tests/fixtures/javascriptWorkerSource.js";
+import type { JavaScriptArtifactFile } from "../../domain/javascript/javascriptArtifactFiles.js";
 import {
   AnalysisOutputError,
   AnalysisResourceConstraintError,
@@ -87,6 +94,34 @@ it("times out a worker whose ready frame never arrives and stops it", async () =
   expect(fixture.pids.length).toBeGreaterThan(0);
   for (const pid of fixture.pids)
     expect(await processHasStopped(pid)).toBe(true);
+});
+
+it("strips an ambient NODE_OPTIONS and honors only a valid verification preload", () => {
+  const ambient: NodeJS.ProcessEnv = {
+    ...process.env,
+    NODE_OPTIONS: "--require /hostile/user-preload.cjs",
+    UV_THREADPOOL_SIZE: "8",
+  };
+  const stripped = javascriptWorkerEnvironment(ambient, undefined);
+  expect(stripped.NODE_OPTIONS).toBeUndefined();
+  expect(stripped.UV_THREADPOOL_SIZE).toBe("1");
+
+  const root = mkdtempSync(join(tmpdir(), "rea-worker-preload-"));
+  onTestFinished(() => rmSync(root, { recursive: true, force: true }));
+  const preload = join(root, "guard.cjs");
+  writeFileSync(preload, "");
+  expect(javascriptWorkerEnvironment(ambient, preload).NODE_OPTIONS).toBe(
+    `--require ${JSON.stringify(preload)}`,
+  );
+  for (const invalid of [
+    "relative-guard.cjs",
+    join(root, "missing.cjs"),
+    join(root, "guard.js"),
+  ]) {
+    expect(
+      javascriptWorkerEnvironment(ambient, invalid).NODE_OPTIONS,
+    ).toBeUndefined();
+  }
 });
 
 it("wakes a silent worker on an owned memory refusal before the deadline", async () => {
