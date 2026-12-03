@@ -36,10 +36,13 @@ virtual `synthesized_address` and translated `physical_address`.
 ## Budgets, views, and limitations
 
 - Admission and scan controls: `max_file_bytes` (default 32 MiB, max 64 MiB),
-  `max_scan_bytes` (default 256 KiB, max 4 MiB), `max_syntheses` (default 512,
-  max 4096), `max_window_instructions` (default 16, max 64),
-  `max_representation_bytes` (default 4 MiB, max 16 MiB),
-  `max_svd_xml_nodes`, and `max_svd_expanded_chars`. Competing CMSIS-SVD
+  `max_scan_bytes` (default and max 4 MiB), `max_syntheses` (default and max
+  32768), `max_window_instructions` (default 16, max 64),
+  `max_representation_bytes` (default and max 16 MiB),
+  `max_svd_xml_nodes`, and `max_svd_expanded_chars`. The defaults scan a whole
+  MCU application image in one call: the 1.36 MB IROM segment of a MicroPython
+  ESP32-C3 image yields 4,073 syntheses in about 1 s. Larger inputs page with
+  `scan_offset`, or a report over `max_representation_bytes` is refused. Competing CMSIS-SVD
   `<peripheral>` declarations covering the same address keep
   `peripheral_name: null` and `register_name: null` with an anomaly rather than
   guessing by XML order.

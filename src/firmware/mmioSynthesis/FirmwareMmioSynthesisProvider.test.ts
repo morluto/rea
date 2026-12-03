@@ -28,6 +28,36 @@ const formattedRecovery = (projected: { readonly details?: unknown }): string =>
   });
 
 describe("FirmwareMmioSynthesisProvider", () => {
+  it("covers a whole application image past 256 KiB and 512 accesses with default controls", async () => {
+    const dir = await createTestTempDirectory("rea-fw-mmio-defaults-");
+    const fwPath = join(dir, "app.bin");
+    const image = Buffer.alloc(320 * 1024, 0);
+    // 600 LUI a5,0x40013 + LW a4,4(a5) pairs spread across the image.
+    for (let i = 0; i < 600; i += 1) {
+      const at = i * 544;
+      image.writeUInt32LE(0x400137b7, at);
+      image.writeUInt32LE(0x0047a703, at + 4);
+    }
+    await writeFile(fwPath, image);
+    const provider = new FirmwareMmioSynthesisProvider();
+    const res = await provider.inspect(
+      inspectFirmwareMmioSynthesisInputSchema.parse({
+        path: fwPath,
+        architecture: "riscv32",
+        base_address: "0x08000000",
+      }),
+    );
+    await provider.close();
+    if (!res.ok) throw res.error;
+    expect(res.value.coverage).toMatchObject({
+      status: "complete",
+      examined_bytes: image.length,
+    });
+    expect(res.value.load_synthesis_count).toBe(600);
+    expect(res.value.syntheses).toHaveLength(600);
+    expect(res.value.limitations.join("\n")).not.toContain("omitted");
+  });
+
   it("streams whole-file SHA-256 and reads only the bounded scan slice at non-zero offsets", async () => {
     const dir = await createTestTempDirectory("rea-fw-mmio-slice-");
     const fwPath = join(dir, "large.bin");

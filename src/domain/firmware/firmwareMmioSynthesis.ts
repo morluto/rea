@@ -33,10 +33,17 @@ export const formatHexAddress = (value: bigint): string =>
 
 export const DEFAULT_MMIO_SYNTHESIS_MAX_FILE_BYTES = 32 * 1024 * 1024;
 export const MAX_MMIO_SYNTHESIS_FILE_BYTES = 64 * 1024 * 1024;
-export const DEFAULT_MMIO_SYNTHESIS_MAX_SCAN_BYTES = 256 * 1024;
+/**
+ * Scan and synthesis defaults cover a whole MCU application image in one
+ * call; max_representation_bytes bounds the report they build, and retained
+ * summary delivery bounds what reaches the agent.
+ */
 export const MAX_MMIO_SYNTHESIS_SCAN_BYTES = 4 * 1024 * 1024;
-export const DEFAULT_MMIO_SYNTHESIS_MAX_SYNTHESES = 512;
-export const MAX_MMIO_SYNTHESIS_SYNTHESES = 4096;
+export const DEFAULT_MMIO_SYNTHESIS_MAX_SCAN_BYTES =
+  MAX_MMIO_SYNTHESIS_SCAN_BYTES;
+export const MAX_MMIO_SYNTHESIS_SYNTHESES = 32_768;
+export const DEFAULT_MMIO_SYNTHESIS_MAX_SYNTHESES =
+  MAX_MMIO_SYNTHESIS_SYNTHESES;
 export const DEFAULT_MMIO_SYNTHESIS_WINDOW_INSTRUCTIONS = 16;
 export const MAX_MMIO_SYNTHESIS_WINDOW_INSTRUCTIONS = 64;
 export const MAX_SVD_XML_CHARS = 4 * 1024 * 1024;
@@ -44,8 +51,8 @@ export const DEFAULT_SVD_XML_NODES = 200_000;
 export const MAX_SVD_XML_NODES = 1_000_000;
 export const DEFAULT_SVD_EXPANDED_CHARS = 1 * 1024 * 1024;
 export const MAX_SVD_EXPANDED_CHARS = 8 * 1024 * 1024;
-export const DEFAULT_MMIO_REPRESENTATION_BYTES = 4 * 1024 * 1024;
 export const MAX_MMIO_REPRESENTATION_BYTES = 16 * 1024 * 1024;
+export const DEFAULT_MMIO_REPRESENTATION_BYTES = MAX_MMIO_REPRESENTATION_BYTES;
 
 export const FIRMWARE_MMIO_SYNTHESIS_BUDGETS = {
   max_scan_bytes: {
