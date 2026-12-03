@@ -261,6 +261,7 @@
 ### Code Refactoring
 
 * **analysis-view:** derive firmware summary from report schema ([#16346](https://github.com/morluto/rea/issues/16346)) ([744ed63](https://github.com/morluto/rea/commit/744ed63c1b30439e695905ed861b05bcffd4091d))
+* **analysis-view:** project native observation rows directly ([#16351](https://github.com/morluto/rea/issues/16351)) ([f9e3634](https://github.com/morluto/rea/commit/f9e363435f2749c7158d9ffc79d8ffa7c5693639))
 * **analysis-view:** reuse Devicetree page selection ([#16096](https://github.com/morluto/rea/issues/16096)) ([9880145](https://github.com/morluto/rea/commit/9880145c572f156879fe0599d6be63f850ff041c))
 * **analysis-view:** reuse retained load-image collections ([#16197](https://github.com/morluto/rea/issues/16197)) ([b2ff7b0](https://github.com/morluto/rea/commit/b2ff7b01105f920eca21e2fa4af6894807177ff0))
 * **analysis-view:** share JavaScript fact selection ([#16164](https://github.com/morluto/rea/issues/16164)) ([69d68e2](https://github.com/morluto/rea/commit/69d68e2b504b64e1c1fce5a00e097558c9bbaa90))
