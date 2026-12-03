@@ -1,15 +1,18 @@
-import { isEnoentError } from "./ClientConfigPath.js";
+import { HOST_PLATFORM } from "../platform/HostPlatform.js";
+import { isAbsentClientConfigPath, isEnoentError } from "./ClientConfigPath.js";
 import type {
   ClientRegistrationConnectionProfile,
   NativeStdioIncompatibility,
 } from "./ClientRegistrationProfile.js";
 import { dirname, join, posix, resolve, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
-import { lstatSync, statSync } from "node:fs";
+import { lstatSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { err, ok, type Result } from "../domain/result.js";
+import { compareUnicodeCodePoints } from "../domain/unicodeCodePointOrder.js";
 import {
   absoluteCallerPath,
   appendCallerPath,
+  hasParentTraversal,
   isQualifiedCallerPath,
 } from "../filesystem/callerPath.js";
 import {
@@ -118,17 +121,284 @@ export const piProjectSettings = (
   };
 };
 
-/** Native cwd-relative candidates in load order. This provides no write authority. */
-export const clientProjectConfigurationPaths = (
-  client: Pick<SetupClient, "format">,
+export const MASTRA_CODE_CONFIGURATION_PATH = [
+  ".mastracode",
+  "mcp.json",
+] as const;
+
+export interface ProjectRootLookupFailure {
+  readonly kind: "unknown_project_root";
+  readonly scope: "project";
+  readonly path: string;
+  readonly detail: string;
+}
+
+/** Directories from the Git root down to cwd, or only cwd outside a repository. */
+const gitAncestorDirectories = (
+  projectDirectory: string,
+  paths: Pick<typeof posix, "dirname" | "join">,
+  clientLabel: string,
+): Result<readonly string[], ProjectRootLookupFailure> => {
+  const directories = [projectDirectory];
+  let current = projectDirectory;
+  for (;;) {
+    const marker = paths.join(current, ".git");
+    try {
+      lstatSync(marker);
+      return ok(directories.reverse());
+    } catch (cause: unknown) {
+      if (!isEnoentError(cause))
+        return err({
+          kind: "unknown_project_root",
+          scope: "project",
+          path: marker,
+          detail: `${clientLabel}'s repository root could not be established because ${marker} could not be inspected: ${errorMessage(cause)}.`,
+        });
+    }
+    const parent = paths.dirname(current);
+    if (parent === current) return ok([projectDirectory]);
+    current = parent;
+    directories.push(current);
+  }
+};
+
+const gitProjectConfigurationPaths = (
+  projectDirectory: string,
+  paths: Pick<typeof posix, "dirname" | "join">,
+  clientLabel: string,
+  relativeFiles: readonly string[],
+): Result<readonly string[], ProjectRootLookupFailure> => {
+  const directories = gitAncestorDirectories(
+    projectDirectory,
+    paths,
+    clientLabel,
+  );
+  return directories.ok
+    ? ok(
+        directories.value.flatMap((directory) =>
+          relativeFiles.map((file) => paths.join(directory, file)),
+        ),
+      )
+    : directories;
+};
+
+/** A JSON file directly inside a Kiro `agents` directory. */
+export const isKiroAgentConfigurationPath = (
+  path: string,
+  platform: NodeJS.Platform,
+): boolean => {
+  const paths = platform === "win32" ? win32 : posix;
+  const parent = paths.basename(paths.dirname(path));
+  const name = paths.basename(path);
+  const agents =
+    platform === "win32"
+      ? parent.toLowerCase() === "agents"
+      : parent === "agents";
+  const json =
+    platform === "win32"
+      ? name.toLowerCase().endsWith(".json")
+      : name.endsWith(".json");
+  return agents && json;
+};
+
+/** JSON files directly in a Kiro `agents` directory, in code-point order. */
+export const kiroAgentConfigurationFiles = (
+  directory: string,
+  platform: NodeJS.Platform,
+): Result<readonly string[], ProjectRootLookupFailure> => {
+  const paths = platform === "win32" ? win32 : posix;
+  const listed = (() => {
+    try {
+      return ok(readdirSync(directory, { withFileTypes: true }));
+    } catch (cause: unknown) {
+      if (isEnoentError(cause)) return ok(undefined);
+      return err({
+        kind: "unknown_project_root" as const,
+        scope: "project" as const,
+        path: directory,
+        detail: `Kiro agent configuration in ${directory} could not be inspected: ${errorMessage(cause)}.`,
+      });
+    }
+  })();
+  if (!listed.ok) return listed;
+  if (listed.value === undefined) return ok([]);
+  const jsonName = (name: string): boolean =>
+    platform === "win32"
+      ? name.toLowerCase().endsWith(".json")
+      : name.endsWith(".json");
+  return ok(
+    listed.value
+      .flatMap((entry) =>
+        (!entry.isFile() && !entry.isSymbolicLink()) || !jsonName(entry.name)
+          ? []
+          : [entry.name],
+      )
+      .sort(compareUnicodeCodePoints)
+      .map((name) => paths.join(directory, name)),
+  );
+};
+
+/**
+ * Kiro's working-directory settings, then profile agent files, then workspace
+ * agent files. A later file replaces the same-named server.
+ */
+const kiroProjectConfigurationPaths = (
   projectDirectory: string,
   platform: NodeJS.Platform,
-): readonly string[] => {
-  if (!isQualifiedCallerPath(projectDirectory, platform)) return [];
+  markerPath: string | undefined,
+): Result<readonly string[], ProjectRootLookupFailure> => {
   const paths = platform === "win32" ? win32 : posix;
+  const workspaceAgents = kiroAgentConfigurationFiles(
+    paths.join(projectDirectory, ".kiro", "agents"),
+    platform,
+  );
+  if (!workspaceAgents.ok) return workspaceAgents;
+  const userAgents =
+    markerPath === undefined
+      ? ok([])
+      : kiroAgentConfigurationFiles(paths.join(markerPath, "agents"), platform);
+  if (!userAgents.ok) return userAgents;
+  return ok([
+    paths.join(projectDirectory, ".kiro", "settings", "mcp.json"),
+    ...userAgents.value,
+    ...workspaceAgents.value,
+  ]);
+};
+
+const AMP_SETTINGS_FILES = ["settings.json", "settings.jsonc"] as const;
+
+/** An inaccessible settings file can still be the selected source. */
+const mayHaveAmpSettings = (path: string): boolean => {
+  try {
+    lstatSync(path);
+    return true;
+  } catch (cause: unknown) {
+    return !isAbsentClientConfigPath(cause);
+  }
+};
+
+/** Amp reads the nearest workspace file up to the Git root, or only cwd outside Git. */
+const ampWorkspaceSettingsPath = (
+  projectDirectory: string,
+  paths: typeof posix,
+): Result<readonly string[], ProjectRootLookupFailure> => {
+  const settingsIn = (directory: string) =>
+    AMP_SETTINGS_FILES.map((name) => paths.join(directory, ".amp", name)).find(
+      mayHaveAmpSettings,
+    );
+  const workingSettings = settingsIn(projectDirectory);
+  const fallback = paths.join(projectDirectory, ".amp", AMP_SETTINGS_FILES[0]);
+  let nearest = workingSettings;
+  let current = projectDirectory;
+  for (;;) {
+    const marker = paths.join(current, ".git");
+    try {
+      lstatSync(marker);
+      return ok([nearest ?? fallback]);
+    } catch (cause: unknown) {
+      if (!isAbsentClientConfigPath(cause))
+        return err({
+          kind: "unknown_project_root",
+          scope: "project",
+          path: marker,
+          detail: `Amp's repository root could not be established because ${marker} could not be inspected: ${errorMessage(cause)}.`,
+        });
+    }
+    const parent = paths.dirname(current);
+    if (parent === current) return ok([workingSettings ?? fallback]);
+    current = parent;
+    nearest ??= settingsIn(current);
+  }
+};
+
+/**
+ * Devin loads shared and then local settings in each directory, from the
+ * nearest Git or Jujutsu root down to cwd. Outside a project it reads only cwd.
+ */
+const devinProjectConfigurationPaths = (
+  projectDirectory: string,
+  paths: typeof posix,
+): Result<readonly string[], ProjectRootLookupFailure> => {
+  const filesIn = (directory: string) =>
+    ["mcp_config.json", "mcp_config.local.json"].map((name) =>
+      paths.join(directory, ".devin", name),
+    );
+  const directories = [projectDirectory];
+  let current = projectDirectory;
+  for (;;) {
+    for (const marker of [".git", ".jj"]) {
+      const path = paths.join(current, marker);
+      try {
+        lstatSync(path);
+        return ok(directories.reverse().flatMap(filesIn));
+      } catch (cause: unknown) {
+        if (!isAbsentClientConfigPath(cause))
+          return err({
+            kind: "unknown_project_root",
+            scope: "project",
+            path,
+            detail: `Devin's project boundary at ${path} could not be inspected: ${errorMessage(cause)}.`,
+          });
+      }
+    }
+    const parent = paths.dirname(current);
+    if (parent === current) return ok(filesIn(projectDirectory));
+    current = parent;
+    directories.push(current);
+  }
+};
+
+/** Native cwd-relative candidates in load order. This provides no write authority. */
+export const clientProjectConfigurationPaths = (
+  client: Pick<SetupClient, "name" | "format"> & {
+    readonly markerPath?: string;
+  },
+  projectDirectory: string,
+  platform: NodeJS.Platform,
+  purpose: "registration" | "discovery" | "uninstall" = "registration",
+): Result<readonly string[], ProjectRootLookupFailure> => {
+  if (!isQualifiedCallerPath(projectDirectory, platform)) return ok([]);
+  const paths = platform === "win32" ? win32 : posix;
+  if (client.format === "amp")
+    return ampWorkspaceSettingsPath(projectDirectory, paths);
   if (client.format === "pi")
-    return [paths.join(projectDirectory, ".pi", "mcp.json")];
-  if (client.format !== "opencode") return [];
+    return ok([paths.join(projectDirectory, ".pi", "mcp.json")]);
+  if (client.name === "devin")
+    return devinProjectConfigurationPaths(projectDirectory, paths);
+  if (client.name === "antigravity")
+    return gitProjectConfigurationPaths(
+      projectDirectory,
+      paths,
+      "Antigravity",
+      [".agents/mcp_config.json"],
+    );
+  if (client.format === "mastracode" && purpose !== "uninstall")
+    return ok([
+      // A shared .mcp.json alone does not establish Mastra Code applicability.
+      ...(purpose === "discovery"
+        ? []
+        : [paths.join(projectDirectory, ".mcp.json")]),
+      paths.join(projectDirectory, ...MASTRA_CODE_CONFIGURATION_PATH),
+    ]);
+  if (client.name === "copilot_cli")
+    // In each directory, .mcp.json replaces entries from .github/mcp.json.
+    return gitProjectConfigurationPaths(
+      projectDirectory,
+      paths,
+      "GitHub Copilot CLI",
+      [".github/mcp.json", ".mcp.json"],
+    );
+  if (client.name === "codex")
+    return gitProjectConfigurationPaths(projectDirectory, paths, "Codex", [
+      ".codex/config.toml",
+    ]);
+  if (client.name === "kiro")
+    return kiroProjectConfigurationPaths(
+      projectDirectory,
+      platform,
+      client.markerPath,
+    );
+  if (client.format !== "opencode") return ok([]);
   const directories: string[] = [];
   let current = projectDirectory;
   for (;;) {
@@ -140,14 +410,14 @@ export const clientProjectConfigurationPaths = (
   directories.reverse();
   const names = ["opencode.json", "opencode.jsonc"];
   // OpenCode loads all direct files before visiting any nested .opencode directory.
-  return [
+  return ok([
     ...directories.flatMap((directory) =>
       names.map((name) => paths.join(directory, name)),
     ),
     ...directories.flatMap((directory) =>
       names.map((name) => paths.join(directory, ".opencode", name)),
     ),
-  ];
+  ]);
 };
 
 export const copilotDirectory = ({ home, env }: ClientPathContext): string =>
@@ -180,6 +450,41 @@ const openCodeDirectoryConfigPaths = (directory: string): readonly string[] => [
   resolve(directory, "opencode.json"),
   resolve(directory, "opencode.jsonc"),
 ];
+
+/**
+ * OpenCode's system files in load order. They override user and project files.
+ */
+export const openCodeSystemConfigPaths = (
+  context: ClientPathContext,
+): readonly string[] => {
+  const directory =
+    context.systemPaths?.openCodeSystemDirectory ??
+    (context.platform === "win32"
+      ? win32.join(context.env.PROGRAMDATA || "C:\\ProgramData", "opencode")
+      : context.platform === "darwin"
+        ? "/Library/Application Support/opencode"
+        : "/etc/opencode");
+  return openCodeDirectoryConfigPaths(directory);
+};
+
+/**
+ * macOS managed preference candidates, which override the system files. The
+ * first present one applies: a user's profile replaces the machine-wide one.
+ */
+export const openCodeManagedPreferencePaths = (
+  context: ClientPathContext,
+  user: string | undefined,
+): readonly string[] => {
+  if (context.platform !== "darwin") return [];
+  const directory =
+    context.systemPaths?.openCodeManagedPreferencesDirectory ??
+    "/Library/Managed Preferences";
+  const file = "ai.opencode.managed.plist";
+  return [
+    ...(user === undefined ? [] : [posix.join(directory, user, file)]),
+    posix.join(directory, file),
+  ];
+};
 
 export const openCodeUserOverridePaths = (
   context: ClientPathContext,
@@ -291,7 +596,10 @@ export const clineVscodeSettingsDirectory = clineSettingsDirectory("Code");
 /** Flathub's Zed (`dev.zed.Zed`) gets this XDG_CONFIG_HOME inside its sandbox. */
 const ZED_FLATPAK_CONFIG = [".var", "app", "dev.zed.Zed", "config"] as const;
 
-const directoryPresent = (path: string): Result<boolean, ClientPathFailure> => {
+const clientPathPresent = (
+  path: string,
+  client: string,
+): Result<boolean, ClientPathFailure> => {
   try {
     lstatSync(path);
     return ok(true);
@@ -299,7 +607,7 @@ const directoryPresent = (path: string): Result<boolean, ClientPathFailure> => {
     if (isEnoentError(cause)) return ok(false);
     return err({
       path,
-      message: `Cannot determine whether ${path} exists: ${errorMessage(cause)}. Repair its access before configuring Zed.`,
+      message: `Cannot determine whether ${path} exists: ${errorMessage(cause)}. Repair its access before configuring ${client}.`,
     });
   }
 };
@@ -359,10 +667,10 @@ export const zedLocation = ({
   }
   const native = join(absoluteXdgConfigHome({ home, env }), "zed");
   const sandboxed = join(home, ...ZED_FLATPAK_CONFIG, "zed");
-  const flatpak = directoryPresent(sandboxed);
+  const flatpak = clientPathPresent(sandboxed, "Zed");
   if (!flatpak.ok) return flatpak;
   if (!flatpak.value) return ok(at(native));
-  const nativePresent = directoryPresent(native);
+  const nativePresent = clientPathPresent(native, "Zed");
   if (!nativePresent.ok) return nativePresent;
   if (!nativePresent.value) return ok(at(sandboxed));
   // XDG_CONFIG_HOME or a link may make both names one folder.
@@ -374,21 +682,6 @@ export const zedLocation = ({
         path: sandboxed,
         message: `Both ${native} and the Flatpak Zed folder ${sandboxed} exist, so REA cannot tell which Zed you use. Remove the configuration of the Zed you no longer use, then configure Zed again.`,
       });
-};
-
-const regularPathPresent = (
-  path: string,
-): Result<boolean, ClientPathFailure> => {
-  try {
-    lstatSync(path);
-    return ok(true);
-  } catch (cause: unknown) {
-    if (isEnoentError(cause)) return ok(false);
-    return err({
-      path,
-      message: `Cannot determine whether ${path} exists: ${errorMessage(cause)}. Repair its access before configuring MCPorter.`,
-    });
-  }
 };
 
 /**
@@ -433,7 +726,7 @@ export const mcporterLocation = ({
     ],
   );
   for (const candidate of candidates) {
-    const present = regularPathPresent(candidate);
+    const present = clientPathPresent(candidate, "MCPorter");
     if (!present.ok) return present;
     // The loaded file's folder is the evidence, even when it is the legacy one.
     if (present.value)
@@ -484,21 +777,12 @@ export const ampLocation = ({
   home,
 }: ClientPathContext): Result<ClientLocation, ClientPathFailure> => {
   const directory = join(home, ".config", "amp");
-  const candidates = ["settings.json", "settings.jsonc"].map((name) =>
-    join(directory, name),
-  );
+  const candidates = AMP_SETTINGS_FILES.map((name) => join(directory, name));
   const present: string[] = [];
   for (const candidate of candidates) {
-    try {
-      lstatSync(candidate);
-      present.push(candidate);
-    } catch (cause: unknown) {
-      if (!isEnoentError(cause))
-        return err({
-          path: candidate,
-          message: `Cannot determine whether ${candidate} exists: ${errorMessage(cause)}. Repair its access before configuring Amp.`,
-        });
-    }
+    const found = clientPathPresent(candidate, "Amp");
+    if (!found.ok) return found;
+    if (found.value) present.push(candidate);
   }
   if (present.length > 1)
     return err({
@@ -559,6 +843,107 @@ export const fxLocation = ({
     configPath: pathApi.join(normalizedTarget, "mcp.json"),
     markerPath: normalizedTarget,
   });
+};
+
+/**
+ * Kiro's global root: an absolute `KIRO_HOME` moves it, including
+ * `settings/mcp.json`. Kiro ignores the variable and falls back to `~/.kiro`
+ * when it is relative (or drive-less on Windows), the filesystem root, the
+ * home folder, or an ancestor of home, so REA does the same instead of
+ * refusing the value.
+ */
+export const kiroLocation = ({
+  home,
+  platform,
+  env,
+}: ClientPathContext): Result<ClientLocation, ClientPathFailure> => {
+  const pathApi = platform === "win32" ? win32 : posix;
+  const at = (directory: string): ClientLocation => ({
+    configPath: appendCallerPath(directory, "settings/mcp.json", platform),
+    markerPath: directory,
+  });
+  const fallback = at(appendCallerPath(home, ".kiro", platform));
+  const value = env.KIRO_HOME;
+  if (!value || clientPathDependence(value, platform) !== undefined)
+    return ok(fallback);
+  const normalized =
+    platform === "win32"
+      ? win32.normalize(value)
+      : absoluteCallerPath(value, { platform });
+  const root = pathApi.parse(normalized).root;
+  const selected =
+    normalized.length > root.length && normalized.endsWith(pathApi.sep)
+      ? normalized.slice(0, -1)
+      : normalized;
+  const isRoot = (directory: string): boolean =>
+    directory === pathApi.parse(directory).root ||
+    // win32.parse stops at the verbatim UNC prefix, before the server and share.
+    (platform === "win32" &&
+      /^\\\\\?\\UNC\\[^\\]+\\[^\\]+\\?$/iu.test(directory));
+  const isHomeOrAncestor = (directory: string, userHome: string): boolean => {
+    const relativeHome = pathApi.relative(directory, userHome);
+    return (
+      relativeHome !== ".." &&
+      !relativeHome.startsWith(`..${pathApi.sep}`) &&
+      !pathApi.isAbsolute(relativeHome)
+    );
+  };
+  // path.relative collapses `..` lexically. On POSIX the filesystem must
+  // follow the preceding component before deciding where `..` leads.
+  const canCompareLexically =
+    platform === "win32" ||
+    (!hasParentTraversal(selected) && !hasParentTraversal(home));
+  if (
+    isRoot(selected) ||
+    (canCompareLexically && isHomeOrAncestor(selected, home))
+  )
+    return ok(fallback);
+  if (platform === HOST_PLATFORM.platform) {
+    let inspecting = selected;
+    try {
+      const physicalDirectory = realpathSync.native(selected);
+      if (isRoot(physicalDirectory)) return ok(fallback);
+      inspecting = home;
+      const physicalHome = realpathSync.native(home);
+      if (isHomeOrAncestor(physicalDirectory, physicalHome))
+        return ok(fallback);
+    } catch (cause: unknown) {
+      if (!isEnoentError(cause))
+        return err({
+          path: inspecting,
+          message: `Could not verify the Kiro profile path ${inspecting}: ${errorMessage(cause)}`,
+        });
+    }
+  }
+  return ok(at(selected));
+};
+
+/**
+ * Mistral Vibe CLI's home: `VIBE_HOME` when non-empty (with leading `~`
+ * expanded to the user's home), else `~/.vibe`. A relative or drive-less
+ * `VIBE_HOME` depends on Vibe's working directory, so REA refuses it.
+ */
+export const vibeLocation = ({
+  home,
+  platform,
+  env,
+}: ClientPathContext): Result<ClientLocation, ClientPathFailure> => {
+  const override = env.VIBE_HOME?.trim();
+  const selected =
+    override !== undefined && override.length > 0
+      ? absoluteClientRoot(
+          mcporterExpandHome(override, home),
+          "VIBE_HOME",
+          "Mistral Vibe CLI",
+          platform,
+        )
+      : ok(appendCallerPath(home, ".vibe", platform));
+  return selected.ok
+    ? ok({
+        configPath: appendCallerPath(selected.value, "config.toml", platform),
+        markerPath: selected.value,
+      })
+    : selected;
 };
 
 /**

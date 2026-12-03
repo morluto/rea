@@ -4,9 +4,14 @@ import type { ElfDebugLink } from "./native/elfDebugLink.js";
 import type { ElfDependencies } from "./native/elfDependencies.js";
 import type { ElfNotes } from "./native/elfNotes.js";
 import type { ElfUnwindRanges } from "./native/elfUnwindRanges.js";
+import type { MachoFunctionStarts } from "./native/machoFunctionStarts.js";
 import type { PeUnwindRanges } from "./native/peUnwindRanges.js";
 import type { KernelBuildConfig } from "./native/kernelBuildConfig.js";
+import type { FirmwareArchitectureCandidates } from "./firmware/firmwareArchitectureCandidates.js";
 import type { KernelModule } from "./native/kernelModule.js";
+import type { EspNvsReport } from "./firmware/espNvs.js";
+import type { FirmwareMmioReport } from "./firmware/firmwareMmio.js";
+import type { FirmwareVectorTable } from "./firmware/firmwareVectorTable.js";
 import type { V8CodeCache } from "./v8/v8CodeCache.js";
 import type { InterfaceBuilderAnalysis } from "./apple/interfaceBuilderGraph.js";
 import type { PartialTaskMeasurement } from "./desktop/taskDifficulty.js";
@@ -15,7 +20,7 @@ import type { PlaywrightTrace } from "./playwrightTrace/playwrightTrace.js";
 import type { ErlangBeam } from "./erlang/beam.js";
 import type { ApiContract } from "./apiContract/apiContract.js";
 import type { GraphqlContract } from "./apiContract/graphqlContract.js";
-import type { SavedAnalysisSnapshotPartialObservation } from "./savedAnalysisSnapshot.js";
+import type { CloseOutcomePartialObservation } from "./engineCloseReport.js";
 import type { AnalysisLimit } from "./analysisSettings.js";
 import type { JsonValue } from "./jsonValue.js";
 import type { AnalysisCleanupRetry } from "./analysisErrorRecovery.js";
@@ -252,8 +257,8 @@ export interface AnalysisErrorOwnPresentation {
   readonly continuing?: AnalysisContinuingCallerGuidance;
   /** The next step; absent keeps the shared fallback. */
   readonly remediation?: string;
-  /** False when the failure cannot clear on retry whatever its code. */
-  readonly retryable?: false;
+  /** What the caller must do before the request can succeed. */
+  readonly retry: AnalysisRetryClass;
   readonly details?: Readonly<Record<string, JsonValue>>;
 }
 
@@ -668,6 +673,7 @@ import type { FileOffsetPartialObservation } from "./native/fileOffsetPartialObs
 import type { NativeCallPartialObservation } from "./native/nativeCallPartialObservation.js";
 import type { HopperCallerReconciliationPartial } from "./native/hopperCallerReconciliation.js";
 import type { AnalysisErrorProjection } from "./analysisErrorProjection.js";
+import type { AnalysisRetryClass } from "./analysisErrorClassification.js";
 import type {
   ElectronActiveObservationResult,
   ElectronActivePartialObservation,
@@ -726,6 +732,7 @@ import type { CutterBridgeDiscovery } from "./cutterDiscovery.js";
 
 import type { WebTraceObservation } from "./webTraceObservation.js";
 import type { WebArtifactAcquisition } from "./webArtifactAcquisition.js";
+import type { YaraMatches } from "./yara/yaraMatches.js";
 
 /** Provider-neutral evidence collected before a typed analysis failure. */
 export type AnalysisPartialObservation =
@@ -735,6 +742,7 @@ export type AnalysisPartialObservation =
   | ElfDependencies
   | ElfNotes
   | ElfUnwindRanges
+  | MachoFunctionStarts
   | PeUnwindRanges
   | KernelBuildConfig
   | KernelModule
@@ -753,7 +761,7 @@ export type AnalysisPartialObservation =
   | ApiContract
   | GraphqlContract
   | PlaywrightTrace
-  | SavedAnalysisSnapshotPartialObservation
+  | CloseOutcomePartialObservation
   | WebArtifactAcquisition
   | WebTraceObservation
   | CutterBridgeDiscovery
@@ -802,4 +810,9 @@ export type AnalysisPartialObservation =
   | AdbActivityStartPartialObservation
   | AdbAcquiredFilePartialObservation
   | AdbPackagePullPartialObservation
-  | AdbDisplayPartialObservation;
+  | AdbDisplayPartialObservation
+  | EspNvsReport
+  | FirmwareArchitectureCandidates
+  | FirmwareMmioReport
+  | FirmwareVectorTable
+  | YaraMatches;

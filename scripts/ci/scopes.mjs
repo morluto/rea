@@ -97,6 +97,7 @@ const PATH_SCOPES = {
     "src/application/reverse/**",
     "src/application/binary/BinarySession.ts",
     "src/cutter/**",
+    "src/domain/analysisResourceLimits.ts",
     "src/gdb/**",
     "src/frida/frida-bindings.d.ts",
     "src/objdump/**",
@@ -150,6 +151,7 @@ const PATH_SCOPES = {
     "stryker.semantics.config.mjs",
     "tsconfig.reverse-tools-mutation.json",
     "scripts/prepare-reverse-tools-mutation.mjs",
+    "scripts/verify/mutation-target-tsconfig.mjs",
     "scripts/lib/reverse-tools-mutation-targets.mjs",
   ],
   // Apple artifact CLI/MCP lane on macOS, including its focused regressions.
@@ -162,6 +164,13 @@ const PATH_SCOPES = {
     "tests/boundary/filesystem/inesCancellation.test.ts",
     "src/artifacts/NdsRomArtifactReader*.ts",
     "src/domain/ndsRom*.ts",
+    "src/artifacts/Image4ArtifactReader*.ts",
+    "src/domain/apple/image4*.ts",
+    "docs/guides/apple/image4-containers.md",
+    "src/artifacts/MegaDriveRomArtifactReader*.ts",
+    "src/domain/megaDriveRom*.ts",
+    "src/artifacts/N64RomArtifactReader*.ts",
+    "src/domain/n64Rom*.ts",
     "src/hopper/BridgeLauncher.ts",
     "src/hopper/HopperErrors.ts",
     "tests/boundary/providers/hopper/hopperMacLaunchArguments.test.ts",
@@ -221,7 +230,7 @@ const PATH_SCOPES = {
     // Both host compilers must be exercised when their installation, options,
     // or entrypoints change; Linux's accelerated checker cannot stand in for Go.
     "scripts/run-typescript.*",
-    "scripts/run-turbo.mjs",
+    "scripts/run-turbo.*",
     "turbo.json",
     "tsconfig.json",
     "tsconfig.build.json",
@@ -314,6 +323,8 @@ const PATH_SCOPES = {
     "src/contracts/sessionPathInputs.test.ts",
     "tests/boundary/filesystem/directAnalysisSnapshotReplay.test.ts",
     "tests/boundary/mcp/rawBinaryMcp.test.ts",
+    "tests/boundary/filesystem/windowsTargetSeparators.test.ts",
+    "tests/boundary/mcp/serverIdentity.test.ts",
     "src/contracts/advertisedDialect*.ts",
     "tests/boundary/mcp/advertisedDialect.test.ts",
     // The advertised absolute-path pattern is host-specific (#7151).
@@ -324,9 +335,11 @@ const PATH_SCOPES = {
     "tests/boundary/filesystem/safeOutputTree.test.ts",
     "tests/boundary/filesystem/safeOutputTreePublication.test.ts",
     "tests/boundary/providers/native/artifactProvider.archiveSafety.test.ts",
+    "tests/boundary/providers/native/artifactExtractionWindowsNames.test.ts",
     "tests/boundary/providers/native/artifactProvider.extractionCompleteness.test.ts",
     "tests/boundary/filesystem/setupUnavailableProvider.test.ts",
     "tests/boundary/filesystem/windowsNpxRegistration.test.ts",
+    "tests/boundary/filesystem/clientCmdShimOwnership.test.ts",
     "tests/boundary/filesystem/claudeDesktopSkillUninstallWindows.test.ts",
     "tests/boundary/filesystem/clientConfigurationEnvironment.test.ts",
     "tests/boundary/filesystem/clientConfigurationLayeredEnvironment.test.ts",
@@ -351,6 +364,8 @@ const PATH_SCOPES = {
     "src/ghidra/GhidraInstallation.test.ts",
     "tests/boundary/filesystem/ghidraJavaProbe.test.ts",
     "tests/boundary/providers/ghidra/ghidraTransport.test.ts",
+    "tests/boundary/providers/ghidra/ghidraClientTransport.test.ts",
+    "tests/boundary/mcp/ghidraInventoryMcp.test.ts",
     "tests/boundary/providers/ghidra/ghidraTargetSnapshot.test.ts",
     "tests/boundary/providers/ghidra/ghidraLauncher.test.ts",
     "tests/boundary/providers/hopper/hopperClient.cleanupRetry.test.ts",
@@ -361,6 +376,7 @@ const PATH_SCOPES = {
     "src/process/ProcessOwnership.part2.test.ts",
     "src/process/ProcessOwnership.part3.test.ts",
     "src/process/ProcessOwnership.validation.test.ts",
+    "src/process/WindowsBatchCommand.test.ts",
     "src/application/Update.test.ts",
     "tests/process-global/updateMaintenance.test.ts",
     "tests/conformance/providers/ghidra/realGhidraWindowsWorkflow.test.ts",
@@ -871,3 +887,7 @@ export const MANUAL_VERIFIERS = [
   "scripts/lib/ghidra-*-snapshot-e2e.mjs",
   "scripts/lib/real-ghidra-snapshot-lifecycle.mjs",
 ];
+
+// The OpenCode verifier also runs in the pull-request registration workflow.
+// Keep edits to it out of the manual-only verifier path.
+export const AUTOMATIC_VERIFIERS = ["scripts/verify-opencode-client.mjs"];

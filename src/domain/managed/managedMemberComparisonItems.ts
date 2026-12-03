@@ -121,34 +121,24 @@ const methodDimensions = (
       fieldTargetUnknown: false,
       exceptionTargetUnknown: false,
     };
-  const sameCallShape =
-    referenceShape(left.body.anchors, "method") ===
-    referenceShape(right.body.anchors, "method");
-  const callTargets = sameCallShape
-    ? compareReferenceTargets(
-        left,
-        right,
-        "method",
-        leftCallEdgesByCaller.get(left.token) ?? [],
-        rightCallEdgesByCaller.get(right.token) ?? [],
-        (edge) => edge.target_token,
-        sameArtifact,
-      )
-    : { changed: false, unknown: false };
-  const sameFieldShape =
-    referenceShape(left.body.anchors, "field") ===
-    referenceShape(right.body.anchors, "field");
-  const fieldTargets = sameFieldShape
-    ? compareReferenceTargets(
-        left,
-        right,
-        "field",
-        leftFieldAccessesByCaller.get(left.token) ?? [],
-        rightFieldAccessesByCaller.get(right.token) ?? [],
-        (edge) => edge.field_token,
-        sameArtifact,
-      )
-    : { changed: false, unknown: false };
+  const callTargets = compareReferenceTargets(
+    left,
+    right,
+    "method",
+    leftCallEdgesByCaller,
+    rightCallEdgesByCaller,
+    (edge) => edge.target_token,
+    sameArtifact,
+  );
+  const fieldTargets = compareReferenceTargets(
+    left,
+    right,
+    "field",
+    leftFieldAccessesByCaller,
+    rightFieldAccessesByCaller,
+    (edge) => edge.field_token,
+    sameArtifact,
+  );
   const sameExceptionShape =
     exceptionShape(left.body.exception_regions) ===
     exceptionShape(right.body.exception_regions);
@@ -171,7 +161,7 @@ const methodDimensions = (
       fieldTargetUnknown: fieldTargets.unknown,
       exceptionTargetUnknown: exceptionTargets.unknown,
     };
-  if (!sameCallShape) dimensions.push("call-shape");
+  if (!callTargets.sameShape) dimensions.push("call-shape");
   // The decoded fingerprint omits switch targets and is not exact CIL identity.
   if (
     left.body.il_sha256 !== right.body.il_sha256 ||
@@ -183,7 +173,7 @@ const methodDimensions = (
     serializeCanonicalValue(right.body.opcode_counts)
   )
     dimensions.push("opcode-shape");
-  if (!sameFieldShape) dimensions.push("field-shape");
+  if (!fieldTargets.sameShape) dimensions.push("field-shape");
   if (!sameExceptionShape) dimensions.push("exception-shape");
   return {
     dimensions,
@@ -294,29 +284,26 @@ const referenceAnchors = (
       anchor.operand_kind === kind,
   );
 
-const referenceShape = (
-  anchors: Method["body"]["anchors"],
-  kind: "method" | "field",
-) =>
-  JSON.stringify(
-    referenceAnchors(anchors, kind).map(({ opcode, operand_kind }) => [
-      opcode,
-      operand_kind,
-    ]),
-  );
-
 /** Join each edge to its instruction site, then compare aligned instructions. */
 const compareReferenceTargets = <Edge extends ReferenceEdge>(
   left: Method,
   right: Method,
   kind: "field" | "method",
-  leftTargets: readonly Edge[],
-  rightTargets: readonly Edge[],
+  leftTargets: ReadonlyMap<string, readonly Edge[]>,
+  rightTargets: ReadonlyMap<string, readonly Edge[]>,
   tokenOf: (edge: Edge) => string,
   sameArtifact: boolean,
-): { readonly changed: boolean; readonly unknown: boolean } => {
-  const align = (method: Method, targets: readonly Edge[]) => {
-    const anchors = referenceAnchors(method.body.anchors, kind);
+) => {
+  const leftAnchors = referenceAnchors(left.body.anchors, kind);
+  const rightAnchors = referenceAnchors(right.body.anchors, kind);
+  if (
+    leftAnchors.length !== rightAnchors.length ||
+    leftAnchors.some(
+      (anchor, index) => anchor.opcode !== rightAnchors[index]?.opcode,
+    )
+  )
+    return { sameShape: false, changed: false, unknown: false };
+  const align = (anchors: typeof leftAnchors, targets: readonly Edge[]) => {
     const byOffset = new Map<number | null, Edge | null>();
     for (const target of targets)
       byOffset.set(
@@ -338,15 +325,11 @@ const compareReferenceTargets = <Edge extends ReferenceEdge>(
     });
     return { aligned, unknown };
   };
-  const a = align(left, leftTargets);
-  const b = align(right, rightTargets);
+  const a = align(leftAnchors, leftTargets.get(left.token) ?? []);
+  const b = align(rightAnchors, rightTargets.get(right.token) ?? []);
   let changed = false;
-  let unknown = a.unknown || b.unknown || a.aligned.length !== b.aligned.length;
-  for (
-    let index = 0;
-    index < Math.max(a.aligned.length, b.aligned.length);
-    index += 1
-  ) {
+  let unknown = a.unknown || b.unknown;
+  for (let index = 0; index < a.aligned.length; index += 1) {
     const leftTarget = a.aligned[index];
     const rightTarget = b.aligned[index];
     if (leftTarget == null || rightTarget == null) {
@@ -379,7 +362,7 @@ const compareReferenceTargets = <Edge extends ReferenceEdge>(
       continue;
     unknown = true;
   }
-  return { changed, unknown };
+  return { sameShape: true, changed, unknown };
 };
 
 const methodIdentity = (item: Method): NonNullable<MethodItem["left"]> => ({
@@ -695,6 +678,45 @@ const compareLocalSignatures = (
   return { changed: a.raw_sha256 !== b.raw_sha256, unknown: false };
 };
 
+const ambiguousMemberItem = <
+  Facets extends Partial<Pick<MethodItem, "dimensions">>,
+>(
+  ambiguous: (ManagedMethodMatches | ManagedFieldMatches)["ambiguous"][number],
+  context: ComparisonItemContext,
+  kind: "method" | "field",
+  facets: Facets,
+) => {
+  const left = ambiguous.left.map(({ item }) => item.token);
+  const right = ambiguous.right.map(({ item }) => item.token);
+  const { basis } = ambiguous;
+  return {
+    item_id: `mmc_${kind}_${digestCanonicalValue(
+      kind === "method" ? { left, right, basis } : { left, right },
+      "Managed comparison",
+    )}`,
+    status: "unknown" as const,
+    left: null,
+    right: null,
+    match: {
+      status: "ambiguous" as const,
+      basis,
+      confidence: "unknown" as const,
+      candidate_left_tokens: left,
+      candidate_right_tokens: right,
+    },
+    ...facets,
+    evidence_links: [context.leftEvidenceId, context.rightEvidenceId],
+    limitations: [
+      ambiguityLimitation(
+        kind === "method" ? "methods" : "fields",
+        basis,
+        ambiguous.left.some((item) => item.identityUnavailable) ||
+          ambiguous.right.some((item) => item.identityUnavailable),
+      ),
+    ],
+  };
+};
+
 export const buildMethodItems = (
   matches: ManagedMethodMatches,
   context: ComparisonItemContext,
@@ -823,38 +845,12 @@ export const buildMethodItems = (
       ],
     });
   }
-  for (const ambiguous of matches.ambiguous) {
-    items.push({
-      item_id: `mmc_method_${digestCanonicalValue(
-        {
-          left: ambiguous.left.map(({ item }) => item.token),
-          right: ambiguous.right.map(({ item }) => item.token),
-          basis: ambiguous.basis,
-        },
-        "Managed comparison",
-      )}`,
-      status: "unknown",
-      left: null,
-      right: null,
-      match: {
-        status: "ambiguous",
-        basis: ambiguous.basis,
-        confidence: "unknown",
-        candidate_left_tokens: ambiguous.left.map(({ item }) => item.token),
-        candidate_right_tokens: ambiguous.right.map(({ item }) => item.token),
-      },
-      dimensions: ["availability"],
-      evidence_links: [context.leftEvidenceId, context.rightEvidenceId],
-      limitations: [
-        ambiguityLimitation(
-          "methods",
-          ambiguous.basis,
-          ambiguous.left.some((item) => item.identityUnavailable) ||
-            ambiguous.right.some((item) => item.identityUnavailable),
-        ),
-      ],
-    });
-  }
+  for (const ambiguous of matches.ambiguous)
+    items.push(
+      ambiguousMemberItem(ambiguous, context, "method", {
+        dimensions: ["availability"] satisfies MethodItem["dimensions"],
+      }),
+    );
   const undecoded = undecodedOneSidedNames(matches);
   for (const side of ["left", "right"] as const) {
     const members = side === "left" ? matches.leftOnly : matches.rightOnly;
@@ -915,34 +911,7 @@ export const buildFieldItems = (
     });
   }
   for (const ambiguous of matches.ambiguous)
-    items.push({
-      item_id: `mmc_field_${digestCanonicalValue(
-        {
-          left: ambiguous.left.map(({ item }) => item.token),
-          right: ambiguous.right.map(({ item }) => item.token),
-        },
-        "Managed comparison",
-      )}`,
-      status: "unknown",
-      left: null,
-      right: null,
-      match: {
-        status: "ambiguous",
-        basis: ambiguous.basis,
-        confidence: "unknown",
-        candidate_left_tokens: ambiguous.left.map(({ item }) => item.token),
-        candidate_right_tokens: ambiguous.right.map(({ item }) => item.token),
-      },
-      evidence_links: [context.leftEvidenceId, context.rightEvidenceId],
-      limitations: [
-        ambiguityLimitation(
-          "fields",
-          ambiguous.basis,
-          ambiguous.left.some((item) => item.identityUnavailable) ||
-            ambiguous.right.some((item) => item.identityUnavailable),
-        ),
-      ],
-    });
+    items.push(ambiguousMemberItem(ambiguous, context, "field", {}));
   const undecoded = undecodedOneSidedNames(matches);
   for (const side of ["left", "right"] as const) {
     const members = side === "left" ? matches.leftOnly : matches.rightOnly;

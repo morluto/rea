@@ -21,11 +21,17 @@ export const AGENT_BUDGET_OPERATIONS = [
   "inspect_binary_layout",
   "inspect_byte_entropy",
   "inspect_dart_aot",
+  "inspect_deb_package",
   "inspect_devicetree",
   "inspect_elf_dependencies",
   "inspect_erlang_beam",
+  "inspect_esp_nvs",
   "inspect_evm_interface",
+  "inspect_evtx_archive",
+  "inspect_firmware_mmio",
+  "inspect_firmware_vector_table",
   "inspect_go_binary",
+  "inspect_labview_artifact",
   "inspect_macho",
   "inspect_managed_artifact",
   "inspect_managed_members",
@@ -34,6 +40,8 @@ export const AGENT_BUDGET_OPERATIONS = [
   "inspect_nuget_nupkg",
   "inspect_oci_image_layout",
   "inspect_pcap_capture",
+  "inspect_pe_imports",
+  "inspect_pe_resources",
   "inspect_python_pyc",
   "inspect_rust_binary",
   "inspect_vsix_package",
@@ -58,3 +66,11 @@ export const AGENT_BUDGET_OPERATIONS = [
   "trace_web_source_location",
   "xrefs",
 ] as const;
+
+const AGENT_BUDGET_OPERATION_NAMES: ReadonlySet<string> = new Set(
+  AGENT_BUDGET_OPERATIONS,
+);
+
+/** Whether this operation's omitted `detail` is decided by the agent result budget. */
+export const isAgentBudgetOperation = (name: string): boolean =>
+  AGENT_BUDGET_OPERATION_NAMES.has(name);

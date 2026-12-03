@@ -212,11 +212,7 @@ const walkFiles = (
       return err(
         macosPkgLimitFailure(
           `XAR TOC declares more than ${String(MACOS_PKG_MAX_TOC_FILES)} files`,
-          {
-            name: "macos_pkg_toc_files",
-            maximum: MACOS_PKG_MAX_TOC_FILES,
-            required: state.visitedFiles + 1,
-          },
+          { name: "macos_pkg_toc_files", maximum: MACOS_PKG_MAX_TOC_FILES },
           "file",
         ),
       );
@@ -317,6 +313,8 @@ export const parseXarTocXml = (
   });
   if (!document.ok) {
     const failure = document.error;
+    if (failure instanceof ParseFailureError && failure.kind === "limit")
+      return err(failure);
     return err(
       failure instanceof ParseFailureError
         ? malformedInput(MACOS_PKG_FORMAT, failure.failure.detail, {

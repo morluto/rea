@@ -11,12 +11,19 @@ import { scanCanonicalArtifactInventory } from "../../tests/fixtures/artifactInv
 import { ARTIFACT_COMPARISON_EXAMPLE } from "../contracts/artifactComparisonExample.js";
 import { compareArtifacts } from "../domain/artifactComparison.js";
 import { createEvidence } from "../domain/evidence.js";
+import { macosPkgMetadataSchema } from "../domain/formatMetadata/macosPkgMetadata.js";
 import {
   MACOS_PKG_MAX_CPIO_MEMBERS,
   MACOS_PKG_MAX_METADATA_RECORDS,
   MACOS_PKG_MAX_TOC_PATH_BYTES,
   MACOS_PKG_MAX_TOTAL_METADATA_XML_BYTES,
 } from "../domain/macosPkgFormat.js";
+import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
+import {
+  XML_ELEMENT_DEPTH_ALLOWANCE,
+  XML_ELEMENT_DEPTH_LIMIT,
+} from "../domain/xmlDocument.js";
+import { translateArtifactFailure } from "../resources/index.js";
 import { ArtifactEntryContentUnavailable } from "../resources/ArtifactReader.js";
 import { MacosPkgArtifactReader } from "./MacosPkgArtifactReader.js";
 import { parseXarHeader } from "./macosPkg/XarHeader.js";
@@ -55,9 +62,16 @@ import {
   buildTocPastEofPackage,
   truncatedPkgHeader,
   buildCpioOdc,
+  appleDoubleHardLinkMembers,
+  appleDoubleResourceFork,
+  gzipCpio,
   buildXar,
 } from "./macosPkg/MacosPkg.fixture.js";
-import { parseCpioOdc } from "./macosPkg/CpioOdc.js";
+import {
+  CPIO_ODC_HEADER_BYTES,
+  parseCpioOdc,
+  parseCpioOdcPrefix,
+} from "./macosPkg/CpioOdc.js";
 
 const writePkg = (name: string, bytes: Buffer): Promise<string> =>
   createTestTempFile("rea-macos-pkg-", name, bytes);
@@ -83,6 +97,24 @@ const entriesOf = async (
   }
 };
 
+it("refuses cpio members past the member allowance without claiming a total", () => {
+  const archive = buildCpioOdc(
+    Array.from({ length: 5 }, (_, index) => ({
+      name: `f${String(index)}`,
+      mode: 0o100644,
+      data: Buffer.from("x"),
+    })),
+  );
+  const parsed = parseCpioOdcPrefix(archive, 2, 2);
+  expect(parsed.members).toHaveLength(2);
+  expect(parsed.failure).toMatchObject({
+    kind: "limit",
+    failure: { limit: { name: "macos_pkg_cpio_members", maximum: 2 } },
+  });
+  // cpio declares no member count, so the stop says nothing about the total.
+  expect(parsed.failure).not.toHaveProperty("failure.limit.required");
+});
+
 it("round-trips odc cpio members including a symlink", () => {
   const archive = buildCpioOdc([
     { name: "hello.txt", mode: 0o100644, data: Buffer.from("hi") },
@@ -103,6 +135,329 @@ it("round-trips odc cpio members including a symlink", () => {
       symlinkTarget: "hello.txt",
     },
   ]);
+});
+
+it("resolves single-body cpio hard-link aliases and retires completed groups", () => {
+  const linked = { mode: 0o100644, device: 7, inode: 12, links: 2 };
+  const parsed = parseCpioOdcPrefix(
+    buildCpioOdc([
+      { ...linked, name: "alias.txt" },
+      { ...linked, name: "original.txt", data: Buffer.from("retained") },
+      { ...linked, name: "empty.txt" },
+      { ...linked, name: "empty-alias.txt" },
+      { ...linked, device: 8, name: "other-device.txt" },
+    ]),
+  );
+  expect(parsed.failure).toBeNull();
+  expect(parsed.aliasBytes).toBe(8);
+  expect(parsed.members.map((member) => member.contents?.toString())).toEqual([
+    "retained",
+    "retained",
+    "",
+    "",
+    "",
+  ]);
+
+  const disagreeing = parseCpioOdc(
+    buildCpioOdc([
+      { ...linked, links: 3, name: "first.txt", data: Buffer.from("first") },
+      { ...linked, links: 3, name: "second.txt", data: Buffer.from("second") },
+      { ...linked, links: 3, name: "unresolved.txt" },
+    ]),
+  );
+  if (!disagreeing.ok) throw disagreeing.error;
+  expect(
+    disagreeing.value.map((member) => member.contents?.toString()),
+  ).toEqual(["first", "second", undefined]);
+});
+
+it("keeps AppleDouble bytes out of cpio data bodies when an inode is reused", () => {
+  const linked = { mode: 0o100644, device: 7, inode: 12, links: 2 };
+  const metadata = appleDoubleResourceFork();
+  const contentsOf = (members: Parameters<typeof buildCpioOdc>[0]) => {
+    const parsed = parseCpioOdc(buildCpioOdc(members));
+    if (!parsed.ok) throw parsed.error;
+    return new Map(
+      parsed.value.map((member) => [member.name, member.contents]),
+    );
+  };
+
+  const combined = contentsOf(appleDoubleHardLinkMembers(metadata));
+  expect(combined.get("._ordinary")?.toString()).toBe("A");
+  expect(combined.get("./base")?.toString()).toBe("C");
+  expect(combined.get("._alias")?.length).toBe(0);
+  expect(combined.get("._base")?.equals(metadata)).toBe(true);
+
+  const aliasFirst = contentsOf([
+    { ...linked, name: "alias", data: Buffer.from("C") },
+    { ...linked, name: "._alias" },
+    { ...linked, name: "._base", data: metadata },
+    { ...linked, name: "base" },
+  ]);
+  expect(aliasFirst.get("base")?.toString()).toBe("C");
+  expect(aliasFirst.get("._alias")?.length).toBe(0);
+
+  const empty = contentsOf([
+    { ...linked, name: "empty.txt" },
+    { ...linked, name: "._empty.txt", data: metadata },
+    { ...linked, name: "empty-alias.txt" },
+    { ...linked, name: "._empty-alias.txt", data: metadata },
+  ]);
+  expect(empty.get("empty.txt")?.length).toBe(0);
+  expect(empty.get("empty-alias.txt")?.length).toBe(0);
+  expect(empty.get("._empty.txt")?.equals(metadata)).toBe(true);
+  expect(empty.get("._empty-alias.txt")?.equals(metadata)).toBe(true);
+});
+
+it("preserves an unresolved AppleDouble sidecar at a partial cpio boundary", () => {
+  const linked = { mode: 0o100644, device: 7, inode: 12, links: 2 };
+  const metadata = appleDoubleResourceFork();
+  const archive = buildCpioOdc([
+    { ...linked, name: "._original", data: metadata },
+    { ...linked, name: "original", data: Buffer.from("hello") },
+    { ...linked, name: "._alias" },
+  ]);
+  // Drop the trailer record: the alias record itself is complete, but its
+  // data sibling was never read.
+  const parsed = parseCpioOdcPrefix(
+    archive.subarray(0, archive.length - CPIO_ODC_HEADER_BYTES - 11),
+  );
+  expect(parsed.failure).not.toBeNull();
+  expect(parsed.members.at(-1)?.name).toBe("._alias");
+  expect(parsed.members.at(-1)?.contents).toBeNull();
+});
+
+it("resolves a maximum-size cpio hard-link group in one bounded pass", () => {
+  const members = Array.from({ length: 4096 }, (_, index) => ({
+    name: `f${String(index)}`,
+    mode: 0o100644,
+    device: 7,
+    inode: 12,
+    links: 4096,
+    ...(index === 0 ? { data: Buffer.from("x") } : {}),
+  }));
+  const parsed = parseCpioOdcPrefix(buildCpioOdc(members));
+  expect(parsed.failure).toBeNull();
+  expect(parsed.aliasBytes).toBe(4095);
+  expect(parsed.members.at(-1)?.contents?.toString()).toBe("x");
+});
+
+it("resolves a large hard-link group with many trailing AppleDouble sidecars", () => {
+  const metadata = appleDoubleResourceFork();
+  const linked = { mode: 0o100644, device: 7, inode: 12, links: 2048 };
+  const members = [
+    ...Array.from({ length: 2048 }, (_, index) => ({
+      ...linked,
+      name: `f${String(index)}`,
+      ...(index === 0 ? { data: Buffer.from("x") } : {}),
+    })),
+    ...Array.from({ length: 2048 }, (_, index) => ({
+      ...linked,
+      name: `._f${String(index)}`,
+      data: metadata,
+    })),
+  ];
+  const parsed = parseCpioOdcPrefix(buildCpioOdc(members));
+  expect(parsed.failure).toBeNull();
+  expect(parsed.aliasBytes).toBe(2047);
+  expect(parsed.members[2047]?.contents?.toString()).toBe("x");
+  expect(parsed.members.at(-1)?.contents?.equals(metadata)).toBe(true);
+});
+
+it("consumes a trailing AppleDouble sidecar so the next hard-link group resolves", () => {
+  const linked = { mode: 0o100644, device: 7, inode: 12, links: 2 };
+  const metadata = appleDoubleResourceFork();
+  const parsed = parseCpioOdc(
+    buildCpioOdc([
+      { ...linked, name: "a1", data: Buffer.from("A") },
+      { ...linked, name: "a2" },
+      { ...linked, name: "._a1", data: metadata },
+      { ...linked, name: "b1", data: Buffer.from("B") },
+      { ...linked, name: "b2" },
+      { ...linked, name: "c1", data: Buffer.from("C") },
+    ]),
+  );
+  if (!parsed.ok) throw parsed.error;
+  const contents = new Map(
+    parsed.value.map((member) => [member.name, member.contents]),
+  );
+  expect(contents.get("a2")?.toString()).toBe("A");
+  expect(contents.get("b2")?.toString()).toBe("B");
+  expect(contents.get("._a1")?.equals(metadata)).toBe(true);
+  expect(contents.get("c1")?.toString()).toBe("C");
+});
+
+it("preserves a completed group before an ambiguous empty ._ file on a reused inode", () => {
+  const linked = { mode: 0o100644, device: 7, inode: 12, links: 2 };
+  const metadata = appleDoubleResourceFork();
+  const parsed = parseCpioOdc(
+    buildCpioOdc([
+      { ...linked, name: "a1", data: Buffer.from("A") },
+      { ...linked, name: "a2" },
+      { ...linked, name: "._a1", data: metadata },
+      { ...linked, name: "._a2" },
+      { ...linked, name: "b1", data: Buffer.from("B") },
+    ]),
+  );
+  if (!parsed.ok) throw parsed.error;
+  const contents = new Map(
+    parsed.value.map((member) => [member.name, member.contents]),
+  );
+  expect(contents.get("a2")?.toString()).toBe("A");
+  expect(contents.get("._a1")?.equals(metadata)).toBe(true);
+  // This empty name could also be a sidecar of a2, leaving b1 alone.
+  expect(contents.get("._a2")).toBeNull();
+  expect(contents.get("b1")?.toString()).toBe("B");
+});
+
+it("refuses cpio files with malformed hard-link identity fields", () => {
+  const archive = buildCpioOdc([
+    { name: "first.txt", mode: 0o100644, data: Buffer.from("first") },
+    { name: "second.txt", mode: 0o100644, device: 7, inode: 12, links: 2 },
+  ]);
+  const secondHeader = CPIO_ODC_HEADER_BYTES + "first.txt\0".length + 5;
+  const badLinks = Buffer.from(archive);
+  badLinks.write("000008", secondHeader + 36, "ascii");
+  const parsed = parseCpioOdcPrefix(badLinks);
+  expect(parsed.failure).not.toBeNull();
+  expect(parsed.members.map((member) => member.name)).toEqual(["first.txt"]);
+  const badInode = Buffer.from(archive);
+  badInode.write("000009", secondHeader + 12, "ascii");
+  expect(parseCpioOdcPrefix(badInode).failure?.failure).toMatchObject({
+    kind: "malformed",
+    field: "ino",
+  });
+  const badDevice = Buffer.from(archive);
+  badDevice[secondHeader + 6] = 0x38;
+  expect(parseCpioOdcPrefix(badDevice).failure?.failure).toMatchObject({
+    kind: "malformed",
+    field: "dev",
+  });
+});
+
+it("retains known files and reports ambiguous reused-inode aliases as unavailable", async () => {
+  const linked = { mode: 0o100644, device: 7, inode: 12, links: 2 };
+  const metadata = appleDoubleResourceFork();
+  const { reader, entries, coverage } = await entriesOf(
+    buildXar({
+      files: [
+        {
+          path: "Payload",
+          bytes: gzipCpio([
+            { ...linked, name: "ordinary", data: Buffer.from("A") },
+            { ...linked, name: "._ordinary" },
+            { ...linked, name: "._base", data: metadata },
+            { ...linked, name: "./base" },
+            { ...linked, name: "alias", data: Buffer.from("C") },
+            { ...linked, name: "._alias" },
+          ]),
+        },
+      ],
+    }),
+  );
+  try {
+    expect(coverage).toEqual([expect.objectContaining({ status: "unknown" })]);
+    for (const path of ["._ordinary", "base", "._alias"]) {
+      const entry = entries.find((item) => item.path === `Payload/${path}`)!;
+      expect(entry.declaredSize).toBeNull();
+      await expect(reader.open(entry)).rejects.toBeInstanceOf(
+        ArtifactEntryContentUnavailable,
+      );
+    }
+    for (const [path, body] of [
+      ["ordinary", Buffer.from("A")],
+      ["alias", Buffer.from("C")],
+      ["._base", metadata],
+    ] as const) {
+      const entry = entries.find((item) => item.path === `Payload/${path}`)!;
+      expect(await buffer(await reader.open(entry))).toEqual(body);
+    }
+  } finally {
+    await reader.close();
+  }
+});
+
+it("withholds ambiguous contents for duplicate and orphan AppleDouble records", () => {
+  const link = { mode: 0o100644, inode: 12, links: 2 };
+  const meta = Buffer.from("0005160700020000" + "00".repeat(18), "hex");
+  // Duplicate sidecar paths cannot identify which occurrence belongs to a data file.
+  const duplicate = parseCpioOdcPrefix(
+    buildCpioOdc([
+      { ...link, name: "a" },
+      { ...link, name: "._a", data: meta },
+      { ...link, name: "._a" },
+      { ...link, name: "b", data: Buffer.from("B") },
+      { ...link, name: "._b" },
+    ]),
+  );
+  expect(duplicate.members.map((member) => member.contents)).toEqual([
+    null,
+    meta,
+    null,
+    Buffer.from("B"),
+    null,
+  ]);
+  const orphan = parseCpioOdcPrefix(
+    buildCpioOdc([
+      { ...link, name: "a", data: Buffer.from("A") },
+      { ...link, name: "a-link" },
+      { ...link, name: "partial" },
+      { ...link, name: "._missing", data: meta },
+      { ...link, name: "empty" },
+      { ...link, name: "later", data: Buffer.from("B") },
+      { ...link, name: "later-link" },
+      { ...link, uid: 1, name: "independent", data: Buffer.from("C") },
+      { ...link, uid: 1, name: "independent-link" },
+    ]),
+  );
+  expect(orphan.members.map((member) => member.contents)).toEqual([
+    Buffer.from("A"),
+    Buffer.from("A"),
+    null,
+    meta,
+    null,
+    Buffer.from("B"),
+    null,
+    Buffer.from("C"),
+    Buffer.from("C"),
+  ]);
+  expect(orphan.aliasBytes).toBe(2);
+});
+
+it("reports an Apple bundle's release version separately from its build version", async () => {
+  const { reader } = await entriesOf(
+    buildXar({
+      files: [
+        {
+          path: "PackageInfo",
+          bytes: Buffer.from(`<pkg-info identifier="org.example.installer">
+  <bundle id="org.example.app" path="./App.app" CFBundleShortVersionString="1.2.3" CFBundleVersion="7"/>
+  <bundle id="org.example.helper" path="./Helper.app" CFBundleVersion="14"/>
+</pkg-info>`),
+        },
+      ],
+    }),
+  );
+  try {
+    const metadata = macosPkgMetadataSchema.parse(reader.formatMetadata());
+    expect(metadata.packages[0]?.bundles).toEqual([
+      {
+        id: "org.example.app",
+        path: "./App.app",
+        cf_bundle_identifier: null,
+        cf_bundle_version: "7",
+        cf_bundle_short_version: "1.2.3",
+      },
+      {
+        id: "org.example.helper",
+        path: "./Helper.app",
+        cf_bundle_identifier: null,
+        cf_bundle_version: "14",
+      },
+    ]);
+  } finally {
+    await reader.close();
+  }
 });
 
 it("inventories a product archive's Distribution, scripts and payload", async () => {
@@ -384,6 +739,118 @@ it("keeps members read before a damaged cpio tail next to the refusal", async ()
   }
 });
 
+it("rejects a cpio trailer that declares a member body", () => {
+  const archive = buildCpioOdc([]);
+  archive.write("00000000001", 65, "ascii");
+  expect(parseCpioOdc(archive)).toMatchObject({
+    ok: false,
+    error: {
+      message: expect.stringContaining("trailer declares a non-zero size"),
+    },
+  });
+});
+
+it.each([
+  { name: "stored", wrap: (bytes: Buffer) => bytes },
+  { name: "gzip", wrap: gzipSync },
+])(
+  "keeps prior package members when a $name cpio has bytes after its trailer",
+  async ({ wrap }) => {
+    const archive = buildCpioOdc([
+      { name: "preinstall", mode: 0o100755, data: Buffer.from("fixture") },
+    ]);
+    const padding = Buffer.alloc(512);
+    const tail = buildCpioOdc([
+      { name: "postinstall", mode: 0o100755, data: Buffer.from("fixture") },
+    ]);
+    const { reader, coverage, entries } = await entriesOf(
+      buildXar({
+        files: [
+          { path: "Payload", bytes: wrap(Buffer.concat([archive, padding])) },
+          {
+            path: "Scripts",
+            bytes: wrap(Buffer.concat([archive, padding, tail])),
+          },
+        ],
+      }),
+      "cpio-tail.pkg",
+    );
+    try {
+      expect(entries.map((entry) => entry.path)).toEqual(
+        expect.arrayContaining(["Payload/preinstall", "Scripts/preinstall"]),
+      );
+      expect(
+        entries.some((entry) => entry.path === "Scripts/postinstall"),
+      ).toBe(false);
+      expect(reader.formatMetadata()?.refusals).toEqual([
+        expect.objectContaining({
+          path: "Scripts",
+          code: "cpio-malformed",
+          message: expect.stringContaining(
+            `non-zero data at offset ${String(archive.length + padding.length)}`,
+          ),
+        }),
+      ]);
+      expect(coverage).toEqual([
+        expect.objectContaining({ status: "unknown" }),
+      ]);
+    } finally {
+      await reader.close();
+    }
+  },
+);
+
+it.each([
+  { name: "stored", wrap: (bytes: Buffer) => bytes },
+  { name: "gzip", wrap: gzipSync },
+])(
+  "keeps prior members when a $name cpio hides bytes in its trailer name",
+  async ({ wrap }) => {
+    const archive = buildCpioOdc([
+      { name: "preinstall", mode: 0o100755, data: Buffer.from("fixture") },
+    ]);
+    const nameOffset = archive.length - Buffer.byteLength("TRAILER!!!\0");
+    const trailerName = Buffer.from("TRAILER!!!\0X");
+    const malformed = Buffer.concat([
+      archive.subarray(0, nameOffset),
+      trailerName,
+    ]);
+    malformed.write(
+      trailerName.length.toString(8).padStart(6, "0"),
+      nameOffset - CPIO_ODC_HEADER_BYTES + 59,
+      "ascii",
+    );
+    const { reader, coverage, entries } = await entriesOf(
+      buildXar({
+        files: [
+          { path: "Payload", bytes: wrap(archive) },
+          { path: "Scripts", bytes: wrap(malformed) },
+        ],
+      }),
+      "cpio-trailer-name.pkg",
+    );
+    try {
+      expect(entries.map((entry) => entry.path)).toEqual(
+        expect.arrayContaining(["Payload/preinstall", "Scripts/preinstall"]),
+      );
+      expect(reader.formatMetadata()?.refusals).toEqual([
+        expect.objectContaining({
+          path: "Scripts",
+          code: "cpio-malformed",
+          message: expect.stringContaining(
+            "trailer name is not exactly NUL-terminated",
+          ),
+        }),
+      ]);
+      expect(coverage).toEqual([
+        expect.objectContaining({ status: "unknown" }),
+      ]);
+    } finally {
+      await reader.close();
+    }
+  },
+);
+
 it("records a cpio name refusal even when it matches the remaining budget", async () => {
   const payload = buildCpioOdc([]);
   payload.write("000000", 59, "ascii");
@@ -564,6 +1031,34 @@ it("refuses open() of an oversize gzip member without inflating", async () => {
   }
 });
 
+it.each(["scripts", "payload"] as const)(
+  "retains compression from the first %s archive with members",
+  async (role) => {
+    const name = role === "scripts" ? "Scripts" : "Payload";
+    const member = (name: string) => ({ name, mode: 0o100644 });
+    const archives = [
+      buildCpioOdc([]),
+      gzipCpio([member("preinstall")]),
+      buildCpioOdc([member("postinstall")]),
+    ];
+    const files = archives.map((bytes, i) => ({
+      path: String(i) + ".pkg/" + name,
+      bytes,
+    }));
+    const { reader } = await entriesOf(buildXar({ files }));
+    try {
+      const archive = reader.formatMetadata()?.[role];
+      expect(archive?.compression).toBe("gzip-cpio-odc");
+      const names = archive?.members.map(({ name }) => name);
+      expect(names).toEqual(["preinstall", "postinstall"]);
+      if (role === "scripts")
+        expect(archive).toMatchObject({ preinstall: true, postinstall: true });
+    } finally {
+      await reader.close();
+    }
+  },
+);
+
 it("expands Scripts and Payload for every product-archive component", async () => {
   const { reader, entries, coverage } = await entriesOf(
     buildMultiComponentProductArchive(),
@@ -708,6 +1203,129 @@ it("charges decoded payload bytes against the shared expansion budget", async ()
             /Did not expand Scripts\/Payload for B\.pkg\/Payload/u,
           ),
         ],
+      }),
+    ]);
+  } finally {
+    await reader.close();
+  }
+});
+
+it("charges cpio hard-link aliases against the expansion budget", async () => {
+  const body = Buffer.alloc(128 * 1024, 0x61);
+  const linked = { mode: 0o100644, device: 7, inode: 12, links: 2 };
+  const pkg = buildXar({
+    files: [
+      {
+        path: "PackageInfo",
+        bytes: Buffer.from(`<pkg-info identifier="com.rea.alias"/>`),
+      },
+      {
+        path: "Payload",
+        bytes: gzipCpio([
+          { name: ".", mode: 0o040755 },
+          { ...linked, name: "original.bin", data: body },
+          { ...linked, name: "alias.bin" },
+        ]),
+      },
+    ],
+  });
+  // The decoded cpio fits in 192 KiB, but decoded plus alias bytes do not.
+  const skipped = await entriesOf(pkg, "alias-budget.pkg", 192 * 1024);
+  try {
+    const paths = skipped.entries.map((entry) => entry.path);
+    expect(paths).toContain("Payload");
+    expect(paths).not.toContain("Payload/original.bin");
+    expect(paths).not.toContain("Payload/alias.bin");
+    expect(skipped.coverage).toEqual([
+      expect.objectContaining({
+        status: "unknown",
+        limitations: expect.arrayContaining([
+          expect.stringContaining("Did not expand Scripts/Payload for Payload"),
+        ]),
+      }),
+    ]);
+  } finally {
+    await skipped.reader.close();
+  }
+  const admitted = await entriesOf(
+    pkg,
+    "alias-budget-admitted.pkg",
+    512 * 1024,
+  );
+  try {
+    const alias = admitted.entries.find(
+      (entry) => entry.path === "Payload/alias.bin",
+    )!;
+    expect((await buffer(await admitted.reader.open(alias))).equals(body)).toBe(
+      true,
+    );
+  } finally {
+    await admitted.reader.close();
+  }
+});
+
+it("lets admitted cpio aliases exhaust the budget for a later component", async () => {
+  const body = Buffer.alloc(128 * 1024, 0x62);
+  const linked = { mode: 0o100644, device: 7, inode: 12, links: 2 };
+  const pkg = buildXar({
+    files: [
+      {
+        path: "Distribution",
+        bytes: Buffer.from(`<?xml version="1.0" encoding="UTF-8"?>
+<installer-gui-script minSpecVersion="2">
+  <title>REA Alias Budget</title>
+  <pkg-ref id="com.rea.alias.a" version="1.0.0" installKBytes="1">#A.pkg</pkg-ref>
+  <pkg-ref id="com.rea.alias.b" version="1.0.0" installKBytes="1">#B.pkg</pkg-ref>
+</installer-gui-script>
+`),
+      },
+      { path: "A.pkg", type: "directory" },
+      {
+        path: "A.pkg/PackageInfo",
+        bytes: Buffer.from(`<pkg-info identifier="com.rea.alias.a"/>`),
+      },
+      {
+        path: "A.pkg/Payload",
+        bytes: gzipCpio([
+          { name: ".", mode: 0o040755 },
+          { ...linked, name: "original.bin", data: body },
+          { ...linked, name: "alias.bin" },
+        ]),
+      },
+      { path: "B.pkg", type: "directory" },
+      {
+        path: "B.pkg/PackageInfo",
+        bytes: Buffer.from(`<pkg-info identifier="com.rea.alias.b"/>`),
+      },
+      {
+        path: "B.pkg/Payload",
+        bytes: gzipCpio([
+          { name: ".", mode: 0o040755 },
+          { name: "big.bin", mode: 0o100644, data: body },
+        ]),
+      },
+    ],
+  });
+  // A charges decoded plus alias bytes (~256 KiB), leaving too little of
+  // the 320 KiB budget for B's decoded payload (~128 KiB).
+  const { reader, entries, coverage } = await entriesOf(
+    pkg,
+    "alias-components.pkg",
+    320 * 1024,
+  );
+  try {
+    const paths = entries.map((entry) => entry.path);
+    expect(paths).toContain("A.pkg/Payload/alias.bin");
+    expect(paths).toContain("B.pkg/Payload");
+    expect(paths).not.toContain("B.pkg/Payload/big.bin");
+    expect(coverage).toEqual([
+      expect.objectContaining({
+        status: "unknown",
+        limitations: expect.arrayContaining([
+          expect.stringMatching(
+            /Did not expand Scripts\/Payload for B\.pkg\/Payload/u,
+          ),
+        ]),
       }),
     ]);
   } finally {
@@ -1045,6 +1663,9 @@ it("records an oversize refusal when a zlib PackageInfo inflates past its metada
     expect(reader.formatMetadata()?.refusals).toEqual([
       expect.objectContaining({
         code: "oversize",
+        message: expect.stringContaining(
+          "raise artifact_limits.expanded_bytes to admit larger installer metadata",
+        ),
         path: "PackageInfo",
       }),
     ]);
@@ -1085,6 +1706,74 @@ it("refuses a TOC whose repeated directory prefix exceeds the expanded path-byte
   } finally {
     await reader.close();
   }
+});
+
+it("reports a deep TOC as the XML element-depth allowance", async () => {
+  const base = buildXar({ files: [] });
+  const parsedHeader = parseXarHeader(base);
+  if (!parsedHeader.ok) throw parsedHeader.error;
+  const { headerSize, tocCompressedLength } = parsedHeader.value;
+  const required = XML_ELEMENT_DEPTH_LIMIT + 1;
+  const uncompressedToc = Buffer.from(
+    `<?xml version="1.0"?><xar><toc>${"<e>".repeat(required)}${"</e>".repeat(required)}</toc></xar>`,
+    "utf8",
+  );
+  const compressedToc = deflateSync(uncompressedToc);
+  const checksum = createHash("sha1").update(compressedToc).digest();
+  const header = Buffer.from(base.subarray(0, headerSize));
+  header.writeBigUInt64BE(BigInt(compressedToc.length), 8);
+  header.writeBigUInt64BE(BigInt(uncompressedToc.length), 16);
+  const heapRest = base.subarray(
+    headerSize + tocCompressedLength + checksum.length,
+  );
+  const path = await writePkg(
+    "deep-toc.pkg",
+    Buffer.concat([header, compressedToc, checksum, heapRest]),
+  );
+  const reader = new MacosPkgArtifactReader(path);
+  let failure: unknown;
+  try {
+    for await (const _entry of reader.entries()) {
+      /* Exhaust the iterator. */
+    }
+  } catch (cause: unknown) {
+    failure = cause;
+  } finally {
+    await reader.close();
+  }
+  expect(failure).toMatchObject({
+    reason: "limit",
+    boundary: "capacity",
+    parserLimit: {
+      name: "xml-element-depth",
+      maximum: XML_ELEMENT_DEPTH_LIMIT,
+      required,
+    },
+    fixedAllowance: XML_ELEMENT_DEPTH_ALLOWANCE,
+  });
+  expect(
+    projectAnalysisError(
+      translateArtifactFailure("inspect_artifact", path, failure),
+    ),
+  ).toMatchObject({
+    code: "resource_constraint",
+    details: {
+      boundary: "capacity",
+      reported_limits: {
+        boundary: "xml-element-depth",
+        maximum: XML_ELEMENT_DEPTH_LIMIT,
+        required,
+      },
+      refusal: {
+        kind: "fixed_ceiling",
+        operation: "inspect_artifact",
+        allowance: XML_ELEMENT_DEPTH_ALLOWANCE.name,
+        allowance_kind: "parser",
+        limit: XML_ELEMENT_DEPTH_LIMIT,
+        unit: "levels",
+      },
+    },
+  });
 });
 
 it("keeps intact PackageInfo, payload and signature when an unrelated TOC file record is damaged", async () => {
@@ -1166,12 +1855,10 @@ it("populates linkTarget for XAR and cpio symlinks, keeps raw cpio target bytes,
         { path: "xar-link", type: "symlink", link: xarTarget },
         {
           path: "Payload",
-          bytes: gzipSync(
-            buildCpioOdc([
-              { name: ".", mode: 0o040755 },
-              { name: "cpio-link", mode: 0o120777, data: cpioTarget },
-            ]),
-          ),
+          bytes: gzipCpio([
+            { name: ".", mode: 0o040755 },
+            { name: "cpio-link", mode: 0o120777, data: cpioTarget },
+          ]),
         },
       ],
     });
@@ -1251,13 +1938,11 @@ it("populates linkTarget for XAR and cpio symlinks, keeps raw cpio target bytes,
 
 it("enforces a package-wide cpio member cap across multiple Payload archives", async () => {
   const emptyMembers = (prefix: string, count: number) =>
-    gzipSync(
-      buildCpioOdc(
-        Array.from({ length: count }, (_, index) => ({
-          name: `${prefix}${String(index)}`,
-          mode: 0o100644,
-        })),
-      ),
+    gzipCpio(
+      Array.from({ length: count }, (_, index) => ({
+        name: `${prefix}${String(index)}`,
+        mode: 0o100644,
+      })),
     );
   const { reader, entries, coverage } = await entriesOf(
     buildXar({
@@ -1668,12 +2353,10 @@ it("charges stored PackageInfo reads against the shared artifact_limits.expanded
     `<pkg-info identifier="com.rea.shared" version="1.0.0">${" ".repeat(64 * 1024)}</pkg-info>`,
     "utf8",
   );
-  const payloadBytes = gzipSync(
-    buildCpioOdc([
-      { name: ".", mode: 0o040755 },
-      { name: "big.bin", mode: 0o100644, data: Buffer.alloc(64 * 1024, 0x61) },
-    ]),
-  );
+  const payloadBytes = gzipCpio([
+    { name: ".", mode: 0o040755 },
+    { name: "big.bin", mode: 0o100644, data: Buffer.alloc(64 * 1024, 0x61) },
+  ]);
   const pkg = buildXar({
     files: [
       { path: "PackageInfo", bytes: pkgInfo },
@@ -1705,13 +2388,11 @@ it("charges stored PackageInfo reads against the shared artifact_limits.expanded
 });
 
 it("strips repeated leading ./ prefixes from cpio member names while preserving sourcePath and archive-root entries", async () => {
-  const payload = gzipSync(
-    buildCpioOdc([
-      { name: "./.", mode: 0o040755 },
-      { name: "././", mode: 0o040755 },
-      { name: "././usr/bin/tool", mode: 0o100755, data: Buffer.from("tool\n") },
-    ]),
-  );
+  const payload = gzipCpio([
+    { name: "./.", mode: 0o040755 },
+    { name: "././", mode: 0o040755 },
+    { name: "././usr/bin/tool", mode: 0o100755, data: Buffer.from("tool\n") },
+  ]);
   const pkgBytes = buildXar({
     files: [
       {
@@ -1761,13 +2442,11 @@ it("strips repeated leading ./ prefixes from cpio member names while preserving 
 
 it("raises cpio member-count and decoded-archive-byte allowances when artifact_limits.expanded_bytes is raised", async () => {
   const emptyMembers = (prefix: string, count: number) =>
-    gzipSync(
-      buildCpioOdc(
-        Array.from({ length: count }, (_, index) => ({
-          name: `${prefix}${String(index)}`,
-          mode: 0o100644,
-        })),
-      ),
+    gzipCpio(
+      Array.from({ length: count }, (_, index) => ({
+        name: `${prefix}${String(index)}`,
+        mode: 0o100644,
+      })),
     );
   const manyMembersPkg = buildXar({
     files: [
@@ -1819,12 +2498,10 @@ it("raises cpio member-count and decoded-archive-byte allowances when artifact_l
   // A > 64 MiB gzip-decoded Payload is refused under the 64 MiB default and
   // admitted when artifact_limits.expanded_bytes is raised above its decoded size.
   const over64MibSize = 64 * 1024 * 1024 + 4096;
-  const largePayloadGz = gzipSync(
-    buildCpioOdc([
-      { name: ".", mode: 0o040755 },
-      { name: "big.bin", mode: 0o100644, data: Buffer.alloc(over64MibSize) },
-    ]),
-  );
+  const largePayloadGz = gzipCpio([
+    { name: ".", mode: 0o040755 },
+    { name: "big.bin", mode: 0o100644, data: Buffer.alloc(over64MibSize) },
+  ]);
   const largePayloadPkg = buildXar({
     files: [
       {

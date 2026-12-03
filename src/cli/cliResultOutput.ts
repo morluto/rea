@@ -1,9 +1,11 @@
+import { hasUnpairedSurrogate } from "../kernel/hasUnpairedSurrogate.js";
 import { constants } from "node:buffer";
 import type { Writable } from "node:stream";
 
 import { estimateTokenCount } from "tokenx";
 
 import { analysisErrorProjectionSchema } from "../domain/analysisErrorProjectionSchema.js";
+import { FAILURE_DELIVERY } from "../domain/agentResultBudget.js";
 import { isRecord } from "../kernel/isRecord.js";
 import type { ParsedCliOutputArguments } from "./cliOutput.js";
 import {
@@ -29,7 +31,6 @@ import {
   delimitedOutputInputError,
   containsUnpairedSurrogate,
   containsUnrepresentableMarkdown,
-  hasUnpairedSurrogate,
 } from "./cliOutputFormatter.js";
 import {
   cliEvidencePublicationReceipt,
@@ -148,6 +149,8 @@ const hasPreservedFailureEvidence = (
     details.completed_observation !== undefined ||
     details.argument_observations !== undefined ||
     details.captured_output !== undefined ||
+    // A bounded failure names the retained record that pages its whole.
+    details[FAILURE_DELIVERY] !== undefined ||
     details.cleanup === "incomplete"
   )
     return true;
@@ -230,6 +233,16 @@ export const createCliResultOutput = (
         >;
       }
     | undefined;
+  const writeOwnedOutput = async (send: () => Promise<void>): Promise<true> => {
+    handled = true;
+    try {
+      await send();
+    } catch (cause: unknown) {
+      failed = true;
+      throw cause;
+    }
+    return true;
+  };
   const recoverFormattingFailure = async (cause: unknown): Promise<boolean> => {
     // A rejected command never reaches write(). Destination failures retain
     // handled ownership. Only a completed, unwritten result can be replaced.
@@ -314,14 +327,7 @@ export const createCliResultOutput = (
       format === "jsonl" ? jsonLinesErrorRecord(document) : document,
       recoveryFormat,
     );
-    handled = true;
-    try {
-      await writeOutputText(destination, `${text}\n`);
-    } catch (writeFailure: unknown) {
-      failed = true;
-      throw writeFailure;
-    }
-    return true;
+    return writeOwnedOutput(() => writeOutputText(destination, `${text}\n`));
   };
   const write = async (
     value: unknown,
@@ -437,17 +443,9 @@ export const createCliResultOutput = (
     );
     if (humanFailure !== undefined) {
       onHumanFailure();
-      handled = true;
-      try {
-        await writeOutputText(
-          destination,
-          renderHumanAnalysisError(humanFailure),
-        );
-      } catch (cause: unknown) {
-        failed = true;
-        throw cause;
-      }
-      return true;
+      return writeOwnedOutput(() =>
+        writeOutputText(destination, renderHumanAnalysisError(humanFailure)),
+      );
     }
     const filterPaths = options.filterPaths?.ok
       ? options.filterPaths.value
@@ -508,19 +506,14 @@ export const createCliResultOutput = (
                 metadata.command,
               ),
             );
-        handled = true;
-        try {
-          await writeJsonOutput(
+        return writeOwnedOutput(() =>
+          writeJsonOutput(
             options.fullOutput
               ? { ok: false, error: operationFailure, meta }
               : operationFailure,
             destination,
-          );
-        } catch (cause: unknown) {
-          failed = true;
-          throw cause;
-        }
-        return true;
+          ),
+        );
       }
       const selection = resolveDelimitedRows(
         value,
@@ -537,27 +530,19 @@ export const createCliResultOutput = (
         error = projectAnalysisError(
           retainCliPublicationOnError(prepared.error),
         );
-        handled = true;
-        try {
-          await writeJsonOutput(
+        await writeOwnedOutput(() =>
+          writeJsonOutput(
             options.fullOutput ? { ok: false, error, meta } : error,
             destination,
-          );
-        } catch (writeFailure: unknown) {
-          failed = true;
-          throw writeFailure;
-        }
+          ),
+        );
       } else {
-        handled = true;
-        try {
-          await writeOutputParts(
+        await writeOwnedOutput(() =>
+          writeOutputParts(
             destination,
             formatDelimitedOutputParts(prepared.value),
-          );
-        } catch (cause: unknown) {
-          failed = true;
-          throw cause;
-        }
+          ),
+        );
       }
       return true;
     }
@@ -638,17 +623,9 @@ export const createCliResultOutput = (
             meta: { command: metadata.command, duration: metadata.duration },
           }
         : error;
-      handled = true;
-      try {
-        await writeOutputText(
-          destination,
-          `${formatCliOutput(document, format)}\n`,
-        );
-      } catch (cause: unknown) {
-        failed = true;
-        throw cause;
-      }
-      return true;
+      return writeOwnedOutput(() =>
+        writeOutputText(destination, `${formatCliOutput(document, format)}\n`),
+      );
     };
     if (
       format === "md" &&
@@ -753,14 +730,9 @@ export const createCliResultOutput = (
             formatted += part;
         } else formatted = `${formatCliOutput(tokenValue, format)}\n`;
         const count = estimateTokenCount(formatted);
-        handled = true;
-        try {
-          await writeOutputText(destination, `${count}\n`);
-          return true;
-        } catch (cause: unknown) {
-          failed = true;
-          throw cause;
-        }
+        return writeOwnedOutput(() =>
+          writeOutputText(destination, `${count}\n`),
+        );
       }
       error = projectAnalysisError(
         retainCliPublicationOnError(
@@ -813,19 +785,14 @@ export const createCliResultOutput = (
             format,
           )
         : window.text;
-      handled = true;
-      try {
-        await writeOutputText(
+      return writeOwnedOutput(() =>
+        writeOutputText(
           destination,
           outputDocument.endsWith("\n")
             ? outputDocument
             : `${outputDocument}\n`,
-        );
-      } catch (cause: unknown) {
-        failed = true;
-        throw cause;
-      }
-      return true;
+        ),
+      );
     }
     if (format === "toon") {
       await writeToonOutput(
@@ -947,37 +914,30 @@ const delimitedMetadata = (
   format: "csv" | "tsv",
   metadata: CliResultOutputMetadata,
 ): Readonly<Record<string, unknown>> => {
-  const valueFromOwner = (
-    key: string,
-  ): { readonly found: boolean; readonly value: unknown } => {
-    for (let index = selection.ancestors.length - 1; index >= 0; index -= 1) {
-      const owner = selection.ancestors[index]!;
-      if (Object.hasOwn(owner, key)) return { found: true, value: owner[key] };
-    }
-    return { found: false, value: undefined };
-  };
+  const ownerOf = (key: string) =>
+    selection.ancestors.findLast((owner) => Object.hasOwn(owner, key));
   const projectOwnFields = (
     keys: readonly string[],
   ): Readonly<Record<string, unknown>> =>
     Object.fromEntries(
       keys.flatMap((key) => {
-        const found = valueFromOwner(key);
-        return found.found ? [[key, found.value]] : [];
+        const owner = ownerOf(key);
+        return owner === undefined ? [] : [[key, owner[key]]];
       }),
     );
-  const metadataValue = (key: string): unknown => valueFromOwner(key).value;
+  const metadataValue = (key: string): unknown => ownerOf(key)?.[key] ?? null;
   return {
     version: 1,
     format,
     command: metadata.command,
     duration: metadata.duration,
     selected_path: selection.path,
-    coverage: metadataValue("coverage") ?? null,
-    source_coverage: metadataValue("source_coverage") ?? null,
-    source_complete: metadataValue("source_complete") ?? null,
-    view: metadataValue("view") ?? null,
-    limitations: metadataValue("limitations") ?? null,
-    unknowns: metadataValue("unknowns") ?? null,
+    coverage: metadataValue("coverage"),
+    source_coverage: metadataValue("source_coverage"),
+    source_complete: metadataValue("source_complete"),
+    view: metadataValue("view"),
+    limitations: metadataValue("limitations"),
+    unknowns: metadataValue("unknowns"),
     provenance: projectOwnFields([
       "parent_evidence_id",
       "parent_operation",
@@ -1004,12 +964,12 @@ const applyCliOutputFilter = (
 ): FilterProjection => {
   if (paths.length === 0) return ok(value);
   if (Array.isArray(value)) {
-    if (paths.some((path) => path[0] !== undefined && "start" in path[0]))
+    if (paths.some((path) => path[0] !== undefined && !("key" in path[0])))
       return projectArraySlices(
         value,
         paths.flatMap((path) => {
           const first = path[0];
-          if (first === undefined || "start" in first) return [path];
+          if (first === undefined || !("key" in first)) return [path];
           // Root keys retain implicit per-record traversal, including
           // numeric keys. Only nested array keys address array positions.
           return expandImplicitArrayPath(value, path);
@@ -1106,7 +1066,7 @@ const projectChildPaths = (
 ): FilterProjection => {
   if (typeof value !== "object" || value === null) return ok(undefined);
   return Array.isArray(value) &&
-    paths.some((path) => path[0] !== undefined && "start" in path[0])
+    paths.some((path) => path[0] !== undefined && !("key" in path[0]))
     ? projectArraySlices(value, paths)
     : projectObjectPaths(value, paths);
 };
@@ -1140,6 +1100,12 @@ const projectArraySlices = (
           `The --filter-output selection mixes array slices with the non-index property ${JSON.stringify(segment.key)}. These selections cannot share an array result.`,
         );
       select(index, tail);
+      continue;
+    }
+    if ("index" in segment) {
+      const { index } = segment;
+      const position = index < 0 ? source.length + index : index;
+      if (position >= 0 && position < source.length) select(position, tail);
       continue;
     }
     const start = normalizeSliceIndex(segment.start, source.length);

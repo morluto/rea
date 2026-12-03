@@ -14,10 +14,7 @@ import {
 } from "../EvidenceBundleFiles.js";
 import type { ResetInvestigationReceipt } from "../../domain/investigationLifecycle.js";
 
-import {
-  retainSavedAnalysisSnapshot,
-  type SavedAnalysisSnapshot,
-} from "../../domain/savedAnalysisSnapshot.js";
+import type { SavedAnalysisSnapshot } from "../../domain/savedAnalysisSnapshot.js";
 
 import type { BinaryTarget } from "../../domain/binaryTargetTypes.js";
 import { AnalysisCleanupRelease } from "../../domain/analysisCleanupRelease.js";
@@ -28,7 +25,6 @@ import {
 import {
   AnalysisCancelledError,
   AnalysisCapabilityUnavailableError,
-  AnalysisOutputError,
   isAborted,
   cancelledBy,
   OwnerCancellation,
@@ -93,6 +89,11 @@ import {
   commitExecutionProfile,
   prepareSessionExecution,
 } from "./BinarySessionExecution.js";
+import {
+  retainCloseOutcome,
+  type ClosedWithSnapshot,
+  type EngineCloseReport,
+} from "../../domain/engineCloseReport.js";
 import { closeAnalysisClient } from "../../providers/AnalysisClientCleanup.js";
 import { bundleExecutableProvenance } from "../../domain/apple/bundleExecutableProvenance.js";
 import {
@@ -116,7 +117,14 @@ import type {
   ActiveBundleResourceSession,
   BundleResourceClientFactory,
 } from "./BundleResourceSession.js";
-import { BUNDLE_RESOURCE_OPERATIONS } from "../../ports/BundleResourceOperations.js";
+import { invariantViolation } from "../../domain/internalInvariant.js";
+import { overwriteExceptOpenTarget } from "./openTargetOverwrite.js";
+import {
+  admitActiveTargetOperation,
+  admitExternalMutation,
+  sessionRefusalError,
+  type SessionLane,
+} from "./sessionAdmission.js";
 import {
   deliverSessionLimitations,
   type SessionLimitationDelivery,
@@ -277,6 +285,11 @@ export class BinarySession
       if (!resolved.ok) return resolved;
       if (isAborted(options.signal))
         return err(cancelledBy("open_bundle_resources", options.signal));
+      const unreported = this.#refuseUnreportedRelease(
+        "open_bundle_resources",
+        { active: true },
+      );
+      if (unreported !== undefined) return err(unreported);
       const pendingClosed = await this.#retryPendingCleanup();
       if (!pendingClosed.ok) return pendingClosed;
       const pendingResourcesClosed =
@@ -623,6 +636,10 @@ export class BinarySession
     await this.#drainCalls(admittedThrough);
     if (isAborted(options.signal))
       return err(cancelledBy("open_binary", options.signal));
+    const unreported = this.#refuseUnreportedRelease("open_binary", {
+      active: false,
+    });
+    if (unreported !== undefined) return err(unreported);
     const pendingClosed = await this.#retryPendingCleanup();
     if (!pendingClosed.ok) return pendingClosed;
     const pendingResourcesClosed =
@@ -639,6 +656,11 @@ export class BinarySession
       );
       if (fastPath !== undefined) return fastPath;
     }
+    // A live retained engine stays bound above; replacing one releases it.
+    const replacing = this.#refuseUnreportedRelease("open_binary", {
+      active: true,
+    });
+    if (replacing !== undefined) return err(replacing);
     const previous = this.#active;
     this.#active = undefined;
     if (previous !== undefined) {
@@ -787,14 +809,10 @@ export class BinarySession
         ),
       );
     return this.#serialize(async (admittedThrough) => {
-      if (this.#activeBundleResources !== undefined)
-        return err(
-          new AnalysisCapabilityUnavailableError(
-            "bundle-resources",
-            operationName,
-            "External mutation requires an active executable analysis target.",
-          ),
-        );
+      // Transitions are serialized, so the lane cannot change before dispatch.
+      const refusal = admitExternalMutation(this.#lane());
+      if (refusal !== undefined)
+        return err(sessionRefusalError(operationName, refusal));
       if (isAborted(signal)) return err(cancelledBy(operationName, signal));
       await this.#drainCalls(admittedThrough);
       if (isAborted(signal)) return err(cancelledBy(operationName, signal));
@@ -826,6 +844,10 @@ export class BinarySession
         this.#externalMutationCleanupFailure = undefined;
       }
 
+      const unreported = this.#refuseUnreportedRelease(operationName, {
+        active: true,
+      });
+      if (unreported !== undefined) return err(unreported);
       const pendingCleanup = await this.#retryPendingCleanup();
       if (!pendingCleanup.ok)
         return err(
@@ -839,13 +861,6 @@ export class BinarySession
       if (isAborted(signal)) return err(cancelledBy(operationName, signal));
 
       const activeAtDispatch = this.#active;
-      if (activeAtDispatch?.route.binding?.identity.id === "ghidra")
-        return err(
-          new AnalysisOutputError(
-            operationName,
-            "Close the active Ghidra session explicitly before an external mutation; rebinding would discard its ephemeral analysis edits.",
-          ),
-        );
       // A protocol reply does not prove that background writers have stopped.
       // Retire the old analysis and require an explicit fresh open rather than
       // silently binding a snapshot while an unrestricted command can still write.
@@ -914,7 +929,7 @@ export class BinarySession
       readonly retainProviderDocuments?: boolean;
       readonly cleanupRetry?: AnalysisCleanupRetry;
     } = {},
-  ): Promise<Result<null, AnalysisError>> {
+  ): Promise<Result<EngineCloseReport | null, AnalysisError>> {
     return this.#serialize(async (admittedThrough) => {
       await this.#drainCalls(admittedThrough);
       return this.#offerCleanupRetry(
@@ -931,7 +946,7 @@ export class BinarySession
     options: Pick<ExecutionOptions, "progress"> & {
       readonly cleanupRetry?: AnalysisCleanupRetry;
     } = {},
-  ): Promise<Result<SavedAnalysisSnapshot, AnalysisError>> {
+  ): Promise<Result<ClosedWithSnapshot, AnalysisError>> {
     return this.#serialize(async (admittedThrough) => {
       await this.#drainCalls(admittedThrough);
       const snapshot = this.exportAnalysisSnapshot();
@@ -955,8 +970,8 @@ export class BinarySession
         options.cleanupRetry,
       );
       return closed.ok
-        ? ok(receipt)
-        : err(retainSavedAnalysisSnapshot(closed.error, receipt));
+        ? ok(closed.value === null ? receipt : { ...receipt, ...closed.value })
+        : err(retainCloseOutcome(closed.error, { saved_snapshot: receipt }));
     });
   }
 
@@ -969,9 +984,11 @@ export class BinarySession
     this.beginShutdown();
     return this.#serialize(async (admittedThrough) => {
       await this.#drainCalls(admittedThrough);
+      // Disposal ends the process; no caller remains to read a close report.
       const closed = await this.#closeActive(options);
-      if (closed.ok) this.disposeInvestigationRecords();
-      return closed;
+      if (!closed.ok) return closed;
+      this.disposeInvestigationRecords();
+      return ok(null);
     });
   }
 
@@ -1004,6 +1021,10 @@ export class BinarySession
         return adapterResources;
       if (this.#externalMutationCleanupFailure?.cleanupIncomplete === true)
         return err(this.#externalMutationCleanupFailure);
+      const unreported = this.#refuseUnreportedRelease("reset_investigation", {
+        active: false,
+      });
+      if (unreported !== undefined) return err(unreported);
       const pending = await this.#retryPendingCleanup();
       if (!pending.ok) return pending;
       const bundles = await this.#retryPendingBundleResourceCleanup();
@@ -1023,7 +1044,10 @@ export class BinarySession
         const written = await writeEvidenceBundle(
           bundle,
           options.savePath,
-          options.overwrite ?? false,
+          overwriteExceptOpenTarget(
+            options.overwrite ?? false,
+            this.activeTarget(),
+          ),
           this.fileResources,
           options.signal,
           "reset_investigation",
@@ -1055,10 +1079,10 @@ export class BinarySession
   }
 
   /** Offer the caller's retry only while this session retains the failed cleanup. */
-  #offerCleanupRetry(
-    closed: Result<null, AnalysisError>,
+  #offerCleanupRetry<Value>(
+    closed: Result<Value, AnalysisError>,
     retry: AnalysisCleanupRetry | undefined,
-  ): Result<null, AnalysisError> {
+  ): Result<Value, AnalysisError> {
     this.#lastCloseCleanupFailure = undefined;
     if (
       !closed.ok &&
@@ -1070,6 +1094,22 @@ export class BinarySession
       this.#lastCloseCleanupFailure = closed.error;
     }
     return closed;
+  }
+
+  /** What the session holds now, as session admission reads it. */
+  sessionLane(): SessionLane {
+    return this.#lane();
+  }
+
+  #lane(): SessionLane {
+    if (this.#activeBundleResources !== undefined)
+      return { kind: "bundle_resources" };
+    if (this.#active === undefined)
+      return { kind: "none", cleanupRetry: this.#statusCleanupRetry() };
+    return {
+      kind: "analysis",
+      bindingId: this.#active.route.binding?.identity.id,
+    };
   }
 
   /** Only a retired target's known close owner can offer this status retry. */
@@ -1094,12 +1134,39 @@ export class BinarySession
     );
   }
 
+  /**
+   * Only close_binary reports engine state released unsaved, so another
+   * transition that would release it refuses instead of dropping the report.
+   * `active` includes the bound engine for transitions that replace it.
+   */
+  #refuseUnreportedRelease(
+    operation: string,
+    { active }: { readonly active: boolean },
+  ): AnalysisError | undefined {
+    const report =
+      this.#pendingCleanup?.run.client.unsavedCloseReport?.() ??
+      (active ? (this.#active?.client.unsavedCloseReport?.() ?? null) : null);
+    if (report === null) return undefined;
+    return new AnalysisCapabilityUnavailableError(
+      this.#pendingCleanup?.run.route.identity.id ??
+        this.#active?.route.identity.id ??
+        "rea",
+      operation,
+      "this session holds Program edits whose checkpoint save was refused, and this call would release them without reporting it",
+      {
+        userMessage: `Another REA session saved this target's checkpoint at ${JSON.stringify(report.checkpoint.directory)} first, so this session's Program edits cannot be saved; ${operation} would discard them.`,
+        remediationAction:
+          "Call close_binary first: it discards those edits and reports it. Then repeat this call, and reapply the edits to the current checkpoint if you still need them.",
+      },
+    );
+  }
+
   async #closeActive(
     options: Pick<ExecutionOptions, "progress"> & {
       readonly retainProviderDocuments?: boolean;
     },
     onCleanupFailure?: (failure: AnalysisError) => void,
-  ): Promise<Result<null, AnalysisError>> {
+  ): Promise<Result<EngineCloseReport | null, AnalysisError>> {
     const previous = this.#active;
     const previousResources = this.#activeBundleResources;
     this.#active = undefined;
@@ -1149,17 +1216,20 @@ export class BinarySession
           "close_binary",
         );
       }
-    if (!closed.ok && resourceFailure !== undefined) {
-      return err(
-        analysisErrorWithCloseRejections(
-          closed.error,
-          resourceFailure,
-          "close_binary",
-        ),
-      );
-    }
-    if (!closed.ok) return closed;
-    return resourceFailure === undefined ? ok(null) : err(resourceFailure);
+    if (resourceFailure === undefined) return closed;
+    // A released engine's report stays with the close that released it.
+    return err(
+      retainCloseOutcome(
+        closed.ok
+          ? resourceFailure
+          : analysisErrorWithCloseRejections(
+              closed.error,
+              resourceFailure,
+              "close_binary",
+            ),
+        closed,
+      ),
+    );
   }
 
   async #retryPendingBundleResourceCleanup(
@@ -1201,7 +1271,7 @@ export class BinarySession
       readonly retainDocument?: boolean;
       readonly onCleanupFailure?: (failure: AnalysisError) => void;
     } = {},
-  ): Promise<Result<null, AnalysisError>> {
+  ): Promise<Result<EngineCloseReport | null, AnalysisError>> {
     this.#pendingCleanup = {
       run,
       retainDocument: options.retainDocument === true,
@@ -1218,7 +1288,7 @@ export class BinarySession
     progress?: ExecutionOptions["progress"],
     retainDocument?: boolean,
     onCleanupFailure?: (failure: AnalysisError) => void,
-  ): Promise<Result<null, AnalysisError>> {
+  ): Promise<Result<EngineCloseReport | null, AnalysisError>> {
     let pending = this.#pendingCleanup;
     if (pending === undefined) return ok(null);
     if (retainDocument !== undefined) {
@@ -1497,16 +1567,11 @@ export class BinarySession
       transition,
     );
     if (!transitioned.ok) return transitioned;
+    const admission = admitActiveTargetOperation(name, this.#lane());
+    if (admission !== undefined)
+      return err(sessionRefusalError(name, admission));
     const resources = this.#activeBundleResources;
     if (resources !== undefined) {
-      if (!BUNDLE_RESOURCE_OPERATIONS.has(name))
-        return err(
-          new AnalysisCapabilityUnavailableError(
-            "bundle-resources",
-            name,
-            "This operation requires an executable analysis target; the active session contains only app resource access.",
-          ),
-        );
       const result = unrecordedExecution(
         await resources.client.execute(name, arguments_, options),
       );
@@ -1515,6 +1580,10 @@ export class BinarySession
       return ok(execution);
     }
     const sessionBinding = this.#active;
+    if (sessionBinding === undefined)
+      throw invariantViolation(
+        `Session admission admitted ${name} without a target`,
+      );
     const prepared = prepareSessionExecution({
       active: sessionBinding,
       operation: name,

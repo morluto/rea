@@ -1,3 +1,4 @@
+import { viewParentIdentity } from "./viewParentIdentity.js";
 import { analysisViewPageFields } from "./analysisViewPageFields.js";
 import { z } from "zod";
 import type { StaticObservedEndpointComparison } from "../javascript/staticObservedEndpointSchemas.js";
@@ -17,11 +18,11 @@ import {
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
 import {
-  boundedViewMessages,
+  boundedViewLimitations,
   completeWithinViewCoverage,
-  pageViewCoverage,
+  selectedViewPage,
 } from "./analysisViewCoverage.js";
-import { pickFields, selectViewRows } from "./selectViewRows.js";
+import { pickFields, selectViewRows, filterSet } from "./selectViewRows.js";
 import { invalidAnalysisView } from "./analysisViewErrors.js";
 import { ok } from "../result.js";
 
@@ -77,8 +78,6 @@ export const endpointComparisonViewContextSchema =
 const readReport = createAnalysisViewResultReader(
   staticObservedEndpointComparisonSchema,
 );
-const set = (values: readonly string[] | undefined) =>
-  values === undefined ? undefined : new Set(values);
 const selectComparisonRows = (
   report: StaticObservedEndpointComparison,
   view: z.output<typeof endpointComparisonViewRequestSchema>,
@@ -89,8 +88,8 @@ const selectComparisonRows = (
     total: number;
   };
   if (view.collection === "static-endpoints") {
-    const ids = set(view.endpoint_ids),
-      statuses = set(view.statuses);
+    const ids = filterSet(view.endpoint_ids),
+      statuses = filterSet(view.statuses);
     const fields = view.fields ?? [
       "method",
       "method_basis",
@@ -116,8 +115,8 @@ const selectComparisonRows = (
       }),
     );
   } else if (view.collection === "observed-groups") {
-    const ids = set(view.group_ids),
-      statuses = set(view.statuses);
+    const ids = filterSet(view.group_ids),
+      statuses = filterSet(view.statuses);
     const fields = view.fields ?? [
       "method",
       "origin",
@@ -139,8 +138,8 @@ const selectComparisonRows = (
       }),
     );
   } else {
-    const endpoints = set(view.endpoint_ids),
-      groups = set(view.group_ids);
+    const endpoints = filterSet(view.endpoint_ids),
+      groups = filterSet(view.group_ids);
     const fields = view.fields ?? ["basis", "supporting_record_ordinal"];
     selected = selectViewRows(
       matches,
@@ -183,15 +182,9 @@ export const projectEndpointComparisonView = (
     ...context
   } = parsed.value;
   const shared = {
-    parent_evidence_id: parent.evidenceId,
-    parent_operation: "compare_static_and_observed_endpoints" as const,
-    parent_digest: parent.evidenceId.slice(3),
+    ...viewParentIdentity(parent, "compare_static_and_observed_endpoints"),
     artifact: null,
-    limitations: boundedViewMessages(
-      [...parent.limitations, ...limitations],
-      parent.evidenceId,
-      "limitations",
-    ),
+    limitations: boundedViewLimitations(parent, limitations),
     unknowns:
       parsed.value.summary.unknown > 0
         ? [
@@ -213,11 +206,6 @@ export const projectEndpointComparisonView = (
     ...context,
     kind: "endpoint-comparison" as const,
     view,
-    items: selected.rows,
-    coverage: pageViewCoverage(
-      view.offset,
-      selected.rows.length,
-      selected.total,
-    ),
+    ...selectedViewPage(view.offset, selected),
   });
 };

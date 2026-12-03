@@ -63,6 +63,7 @@ import type { AvailabilityPolicy } from "../application/CapabilityInventory.js";
 import { sessionAvailabilityPolicy } from "./sessionAvailabilityPolicy.js";
 import {
   withAdmittedAnalysis,
+  toolAdmission,
   type ServerAnalysisSource,
 } from "./analysisAdmission.js";
 import {
@@ -135,6 +136,17 @@ const createMcpServer = (
   );
 };
 
+/** A scoped connection without session tools cannot open a target itself. */
+const scopedNoTargetRecovery = (
+  hasSession: boolean,
+  advertisedToolFamilies: ReadonlySet<string> | undefined,
+): string | undefined =>
+  hasSession &&
+  advertisedToolFamilies !== undefined &&
+  !advertisedToolFamilies.has("session")
+    ? SCOPED_NO_TARGET_RECOVERY
+    : undefined;
+
 /**
  * Construct one MCP server without acquiring subprocess resources.
  * Supplying a session adds target lifecycle tools; omitting it retains the
@@ -166,12 +178,14 @@ export const createServer = (
     host.platform,
   );
   const baseDelivery = selectToolResultDelivery(environment, options.delivery);
+  const noTargetRecovery = scopedNoTargetRecovery(
+    session !== undefined,
+    advertisedToolFamilies,
+  );
   const delivery =
-    session !== undefined &&
-    advertisedToolFamilies !== undefined &&
-    !advertisedToolFamilies.has("session")
-      ? baseDelivery.withNoTargetRecovery(SCOPED_NO_TARGET_RECOVERY)
-      : baseDelivery;
+    noTargetRecovery === undefined
+      ? baseDelivery
+      : baseDelivery.withNoTargetRecovery(noTargetRecovery);
   const capabilities = createCapabilityServices({
     environment,
     providerEnvironment,
@@ -197,8 +211,12 @@ export const createServer = (
     gpuCodeObjects,
     il2cppMetadata,
     peResources,
+    labviewArtifact,
     nativeExports,
     devicetree,
+    espNvs,
+    firmwareMmio,
+    firmwareVectorTable,
     elfNotes,
     elfDebugLink,
     nativeInitializers,
@@ -208,16 +226,19 @@ export const createServer = (
     kernelBuildConfig,
     peLoadConfig,
     peUnwindRanges,
+    machoFunctionStarts,
     peOverlay,
     binaryHardening,
     peCertificates,
     peImports,
     windowsShortcut,
+    firmwareArchitectureCandidates,
     electronFuses,
     releaseExposure,
     nugetNupkg,
     vsixPackage,
     ociImageLayout,
+    yaraMatches,
     pythonPyc,
     debPackage,
     mavenGradleMetadata,
@@ -333,6 +354,7 @@ export const createServer = (
   if (evidenceById !== undefined) server.serveRetainedEvidence(evidenceById);
   const analysisAdmission = withAdmittedAnalysis(source);
   server.withAdmittedAnalysis = analysisAdmission;
+  server.toolAdmission = toolAdmission(source, noTargetRecovery);
   server.registerTransportCloseHook(() => {
     void closeProviders().catch((cause: unknown) => {
       logger.error(
@@ -396,8 +418,12 @@ export const createServer = (
         binaryLayout,
         byteEntropy: createByteEntropyService(artifactResources),
         peResources,
+        labviewArtifact,
         nativeExports,
         devicetree,
+        espNvs,
+        firmwareMmio,
+        firmwareVectorTable,
         elfNotes,
         elfDebugLink,
         nativeInitializers,
@@ -407,12 +433,14 @@ export const createServer = (
         kernelBuildConfig,
         peLoadConfig,
         peUnwindRanges,
+        machoFunctionStarts,
         peOverlay,
         releaseExposure,
         binaryHardening,
         peCertificates,
         peImports,
         windowsShortcut,
+        firmwareArchitectureCandidates,
         recordedCrash,
         dwarfUnits,
         elfDependencies,
@@ -440,6 +468,7 @@ export const createServer = (
         nugetNupkg,
         vsixPackage,
         ociImageLayout,
+        yaraMatches,
         pythonPyc,
         debPackage,
         erlangBeam,
@@ -552,13 +581,20 @@ export const createServer = (
           settings: analysisSettings,
           delivery: server.delivery,
         },
-        analysisView: { resources: artifactResources },
+        analysisView: {
+          resources: artifactResources,
+          agentBudgetSeed: server.delivery.agentBudgetSeed,
+        },
         webScripts: artifactResources,
         guidance: artifactResources,
         webModuleTrace,
         webSourceLocation,
         javascriptRecovery: javascriptRecoveryService,
-        applicationWorkflows: { resources: artifactResources },
+        applicationWorkflows: {
+          resources: artifactResources,
+          environment,
+          settings: analysisSettings.read,
+        },
         guidedWorkflows: promptsForToolFamilies(server.advertisedToolFamilies),
       });
       // Build tool responses are redacted as a whole; they record nothing.

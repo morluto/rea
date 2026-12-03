@@ -253,7 +253,7 @@ const cliConflictRemediation = (
   );
   if (!remediation.action.startsWith(mcp)) return undefined;
   const cliInputFields = inputFields.map((field) => {
-    const flag = cliFlagForFlags(field, binding.flags);
+    const flag = cliFlagFor(field, binding);
     if (flag !== undefined) return flag;
     return Object.hasOwn(binding.fields, field)
       ? (binding.fields[field] ?? field)
@@ -281,17 +281,19 @@ const cliTargetFailureRemediation = (
   details: Record<string, JsonValue>,
   context: CliCommandOutputProjectionContext,
 ): Record<string, JsonValue> | undefined => {
-  const { remediation, retry } = error;
-  // `io` is the only kind whose table text depends on the retry hint.
-  // cleanup_incomplete keeps the target recovery and drops `retry`, so the
-  // other kinds still rewrite when the action starts with that table text.
+  const { remediation, retry_class: retryClass } = error;
+  // `io` is the only kind whose table text depends on the retry class. A
+  // cleanup_incomplete error keeps the target recovery but its retry class
+  // is the cleanup's, so its `io` text is left as produced; the other kinds
+  // still rewrite when the action starts with that table text.
   if (
     !isObject(remediation) ||
     typeof remediation.action !== "string" ||
     !isTargetFailureKind(details.failure_kind) ||
     typeof details.format !== "string" ||
     typeof details.operation !== "string" ||
-    (details.failure_kind === "io" && typeof retry !== "string")
+    (details.failure_kind === "io" &&
+      (error.code === "cleanup_incomplete" || typeof retryClass !== "string"))
   )
     return undefined;
   const inputFields = targetInputFields(details);
@@ -300,7 +302,7 @@ const cliTargetFailureRemediation = (
     kind: details.failure_kind,
     format: details.format,
     inputFields,
-    transient: retry === "backoff",
+    transient: retryClass === "same_call",
     alternatives: {
       operations: stringList(details.related_operations),
       providers: stringList(details.related_providers),
@@ -517,9 +519,9 @@ const limitParameter = (limit: JsonValue | undefined): string | undefined =>
  * parameter path names the flag: a flattened member option, else the option
  * of the whole field (such as `--producer-limits` JSON).
  */
-const cliFlagForFlags = (
+const cliFlagFor = (
   parameter: string,
-  flags: Readonly<Record<string, string>>,
+  { flags }: Pick<CliInputFieldBinding, "flags">,
 ): string | undefined => {
   const segments = parameter.split(".");
   for (let length = segments.length; length > 0; length -= 1) {
@@ -529,17 +531,12 @@ const cliFlagForFlags = (
   return undefined;
 };
 
-const cliFlagFor = (
-  parameter: string,
-  binding: Pick<CliInputFieldBinding, "flags">,
-): string | undefined => cliFlagForFlags(parameter, binding.flags);
-
 const cliFlagForOperations = (
   parameter: string,
   operations: readonly CliCommandOperation[],
 ): string | undefined => {
   for (const operation of operations) {
-    const flag = cliFlagForFlags(parameter, operation.flags);
+    const flag = cliFlagFor(parameter, operation);
     if (flag !== undefined) return flag;
   }
   return undefined;

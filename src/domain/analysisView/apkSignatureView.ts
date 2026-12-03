@@ -1,3 +1,4 @@
+import { viewParentIdentity } from "./viewParentIdentity.js";
 import { digestSchema } from "../digests.js";
 import { z } from "zod";
 import {
@@ -15,9 +16,10 @@ import { isImmutableJsonSnapshot } from "../immutableJson.js";
 import type { JsonValue } from "../jsonValue.js";
 import { ok, type Result } from "../result.js";
 import type { AnalysisError } from "../analysisErrorBase.js";
+import { filterSet } from "./selectViewRows.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
-  assertOwnedView,
+  ownedView,
   type AdmittedView,
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
@@ -27,6 +29,7 @@ import {
   invalidAnalysisView,
 } from "./analysisViewErrors.js";
 import {
+  boundedViewLimitations,
   boundedViewMessages,
   completeWithinViewCoverage,
   pageViewCoverage,
@@ -191,8 +194,7 @@ function* records(
   report: ApkSignatureResult,
   selection: Selection,
 ): Generator<Record<string, JsonValue> & { id: string; signer_id?: string }> {
-  const wanted =
-    selection.schemes === undefined ? undefined : new Set(selection.schemes);
+  const wanted = filterSet(selection.schemes);
   for (const scheme of schemes) {
     if (wanted !== undefined && !wanted.has(scheme)) continue;
     for (const [signerIndex, signer] of report.schemes[
@@ -260,28 +262,22 @@ function* records(
 
 export const projectApkSignatureView = (
   parent: AnalysisViewParent,
-  view: AdmittedView,
+  admitted: AdmittedView,
 ) => {
-  if (view.kind !== "summary" && view.kind !== "apk-signature")
+  const view = ownedView<
+    SummaryAnalysisView | z.output<typeof apkSignatureViewRequestSchema>
+  >(admitted, "summary", "apk-signature");
+  if (view === undefined)
     return invalidAnalysisView(
       "APK Evidence supports summary and apk-signature signer/digest/lineage pages",
     );
-  assertOwnedView<
-    SummaryAnalysisView | z.output<typeof apkSignatureViewRequestSchema>
-  >(view, "summary", "apk-signature");
   const parsed = read(parent);
   if (!parsed.ok) return parsed;
   const { report, summary } = parsed.value;
   const shared = {
-    parent_evidence_id: parent.evidenceId,
-    parent_operation: "inspect_apk_signature" as const,
-    parent_digest: parent.evidenceId.slice(3),
+    ...viewParentIdentity(parent, "inspect_apk_signature"),
     artifact: { path: report.artifact.path, sha256: report.artifact.sha256 },
-    limitations: boundedViewMessages(
-      parent.limitations,
-      parent.evidenceId,
-      "limitations",
-    ),
+    limitations: boundedViewLimitations(parent),
     unknowns: boundedViewMessages(
       parsed.value.unknowns,
       parent.evidenceId,
@@ -296,11 +292,9 @@ export const projectApkSignatureView = (
       summary,
       coverage: completeWithinViewCoverage(1),
     });
-  const ids = view.ids === undefined ? undefined : new Set(view.ids);
-  const signers =
-    view.signer_ids === undefined ? undefined : new Set(view.signer_ids);
-  const fields =
-    view.fields === undefined ? undefined : new Set<string>(view.fields);
+  const ids = filterSet(view.ids);
+  const signers = filterSet(view.signer_ids);
+  const fields = filterSet<string>(view.fields);
   const items: Record<string, JsonValue>[] = [];
   let total = 0;
   const rows =

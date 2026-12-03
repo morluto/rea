@@ -1,3 +1,4 @@
+import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
 
 import {
@@ -5,32 +6,30 @@ import {
   integrityContradictionSchema,
   type ArtifactExtractionResult,
 } from "../artifactGraph.js";
-import { boundedList } from "../boundedList.js";
+import { boundedList, byteBoundedList } from "../boundedList.js";
 import { prefixedDigestSchema } from "../digests.js";
 import { evidenceSubjectTarget } from "../evidence.js";
-import type { JsonValue } from "../jsonValue.js";
-import { jsonValueByteLength } from "../jsonValueByteLength.js";
-import { err, ok } from "../result.js";
+import { ok } from "../result.js";
 import {
-  PLACEHOLDER_COVERAGE,
+  byteBoundedItemsPageOwner,
   selectByteBoundedViewRows,
   type ByteBoundedPageOwner,
 } from "./byteBoundedViewRows.js";
 import {
-  analysisViewInputError,
   invalidAnalysisViewSubject,
+  invalidAnalysisView,
 } from "./analysisViewErrors.js";
 import {
   createAnalysisViewResultReader,
   type AnalysisViewParent,
 } from "./analysisViewParent.js";
 import {
-  boundedViewMessages,
+  boundedViewLimitations,
   completeWithinViewCoverage,
-  pageViewCoverage,
+  byteBoundedItemsPage,
 } from "./analysisViewCoverage.js";
 import {
-  assertOwnedView,
+  ownedView,
   type AdmittedView,
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
@@ -38,7 +37,7 @@ import {
   compileInventoryPathGlob,
   inventoryPathGlobSchema,
 } from "./inventoryPathGlob.js";
-import { pickFields } from "./selectViewRows.js";
+import { filterSet, pickFields } from "./selectViewRows.js";
 
 export const EXTRACT_ARTIFACT_OPERATION = "extract_artifact" as const;
 
@@ -149,16 +148,7 @@ const readExtraction = createAnalysisViewResultReader(
 /** A leading sample bounded by count and bytes; an oversized row ends it. */
 const sample = <Item>(items: readonly Item[]) => {
   const listed = boundedList(items, SUMMARY_SAMPLE);
-  const kept: Item[] = [];
-  let bytes = 0;
-  for (const item of listed.items) {
-    bytes += jsonValueByteLength(
-      item as unknown as JsonValue,
-      SUMMARY_SAMPLE_BYTES - bytes,
-    );
-    if (bytes > SUMMARY_SAMPLE_BYTES) break;
-    kept.push(item);
-  }
+  const kept = byteBoundedList(listed.items, SUMMARY_SAMPLE_BYTES).items;
   return { items: kept, omitted: items.length - kept.length };
 };
 
@@ -204,12 +194,8 @@ const artifactMatcher = (
 ) => {
   const selectors = [view.relative_paths, view.path_globs, view.artifact_ids];
   if (selectors.every((selector) => selector === undefined)) return undefined;
-  const paths =
-    view.relative_paths === undefined
-      ? undefined
-      : new Set(view.relative_paths);
-  const ids =
-    view.artifact_ids === undefined ? undefined : new Set(view.artifact_ids);
+  const paths = filterSet(view.relative_paths);
+  const ids = filterSet(view.artifact_ids);
   const globs = view.path_globs?.map(compileInventoryPathGlob);
   return (row: Extracted) =>
     (paths === undefined || paths.has(row.relative_path)) &&
@@ -224,7 +210,7 @@ const collectionPage = (
   owner: ByteBoundedPageOwner,
 ) => {
   if (view.collection === "artifacts") {
-    const fields = view.fields === undefined ? undefined : new Set(view.fields);
+    const fields = filterSet(view.fields);
     return selectByteBoundedViewRows(
       extraction.artifacts,
       view,
@@ -256,23 +242,18 @@ const collectionPage = (
 /** Project a retained extraction's summary or one page of its lists. */
 export const projectArtifactExtractionView = (
   parent: AnalysisViewParent,
-  admitted: AdmittedView,
+  request: AdmittedView,
 ) => {
-  if (admitted.kind !== "artifact-extraction" && admitted.kind !== "summary")
-    return err(
-      analysisViewInputError([
-        {
-          path: ["view", "kind"],
-          reason: "invalid_value",
-          message: "Select an artifact-extraction or summary view.",
-        },
-      ]),
-    );
-  assertOwnedView<SummaryAnalysisView | ExtractionView>(
-    admitted,
+  const admitted = ownedView<SummaryAnalysisView | ExtractionView>(
+    request,
     "summary",
     "artifact-extraction",
   );
+  if (admitted === undefined)
+    return invalidAnalysisView(
+      "Select an artifact-extraction or summary view.",
+      "kind",
+    );
   const parsed = readExtraction(parent);
   if (!parsed.ok) return parsed;
   const subject = evidenceSubjectTarget(parent.subject);
@@ -282,15 +263,9 @@ export const projectArtifactExtractionView = (
     );
   const extraction = parsed.value;
   const shared = {
-    parent_evidence_id: parent.evidenceId,
-    parent_operation: EXTRACT_ARTIFACT_OPERATION,
-    parent_digest: parent.evidenceId.slice(3),
+    ...viewParentIdentity(parent, EXTRACT_ARTIFACT_OPERATION),
     artifact: { path: subject.path, sha256: subject.sha256 },
-    limitations: boundedViewMessages(
-      [...parent.limitations],
-      parent.evidenceId,
-      "limitations",
-    ),
+    limitations: boundedViewLimitations(parent),
     unknowns: [
       "Written files reflect the extraction when it ran; later changes under output_root are not observed.",
     ],
@@ -310,26 +285,12 @@ export const projectArtifactExtractionView = (
     view,
     output_root: extraction.output_root,
   };
-  const owner = {
-    parentEvidenceId: parent.evidenceId,
-    envelope: {
-      ...context,
-      items: [],
-      byte_limited: false,
-      coverage: PLACEHOLDER_COVERAGE,
-    } as unknown as JsonValue,
-    facet: view.collection,
-  };
+  const owner = byteBoundedItemsPageOwner(
+    parent.evidenceId,
+    view.collection,
+    context,
+  );
   const page = collectionPage(extraction, view, owner);
   if (!page.ok) return page;
-  return ok({
-    ...context,
-    items: page.value.rows,
-    byte_limited: page.value.byte_limited,
-    coverage: pageViewCoverage(
-      view.offset,
-      page.value.rows.length,
-      page.value.total,
-    ),
-  });
+  return ok(byteBoundedItemsPage(context, page.value));
 };

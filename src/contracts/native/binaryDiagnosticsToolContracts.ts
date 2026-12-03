@@ -4,8 +4,17 @@ import {
 } from "../../domain/firmware/devicetree.js";
 import { binaryLayoutSummaryViewResultSchema } from "../../domain/analysisView/summarySchemas/binaryLayoutSummarySchema.js";
 import { devicetreeSummaryViewResultSchema } from "../../domain/analysisView/summarySchemas/devicetreeSummarySchema.js";
+import { espNvsSummaryViewResultSchema } from "../../domain/analysisView/summarySchemas/espNvsSummarySchema.js";
+import { firmwareMmioSummaryViewResultSchema } from "../../domain/analysisView/summarySchemas/firmwareMmioSummarySchema.js";
+import { firmwareVectorTableSummaryViewResultSchema } from "../../domain/analysisView/summarySchemas/firmwareVectorTableSummarySchema.js";
+import {
+  firmwareMmioReportSchema,
+  inspectFirmwareMmioInputSchema,
+} from "../../domain/firmware/firmwareMmio.js";
 import { elfDependenciesSummaryViewResultSchema } from "../../domain/analysisView/summarySchemas/elfDependenciesSummarySchema.js";
 import { nativeExportsSummaryViewResultSchema } from "../../domain/analysisView/summarySchemas/nativeExportsSummarySchema.js";
+import { peImportsSummaryViewResultSchema } from "../../domain/analysisView/summarySchemas/peImportsSummarySchema.js";
+import { peResourcesSummaryViewResultSchema } from "../../domain/analysisView/summarySchemas/peResourcesSummarySchema.js";
 import {
   peLoadConfigSchema,
   inspectPeLoadConfigInputSchema,
@@ -14,6 +23,10 @@ import {
   peUnwindRangesSchema,
   inspectPeUnwindRangesInputSchema,
 } from "../../domain/native/peUnwindRanges.js";
+import {
+  inspectMachoFunctionStartsInputSchema,
+  machoFunctionStartsSchema,
+} from "../../domain/native/machoFunctionStarts.js";
 import {
   binaryHardeningSchema,
   inspectBinaryHardeningInputSchema,
@@ -99,6 +112,18 @@ import {
   inspectWindowsShortcutInputSchema,
   windowsShortcutSchema,
 } from "../../domain/native/windowsShortcut.js";
+import {
+  espNvsReportSchema,
+  inspectEspNvsInputSchema,
+} from "../../domain/firmware/espNvs.js";
+import {
+  firmwareArchitectureCandidatesSchema,
+  inspectFirmwareArchitectureCandidatesInputSchema,
+} from "../../domain/firmware/firmwareArchitectureCandidates.js";
+import {
+  firmwareVectorTableSchema,
+  inspectFirmwareVectorTableInputSchema,
+} from "../../domain/firmware/firmwareVectorTable.js";
 
 /** Caller-selected delivery of completed binary layout Evidence. */
 export const inspectBinaryLayoutRequestSchema =
@@ -123,7 +148,7 @@ export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
     ...toolContractMetadata("inspect_devicetree", evidenceEffects),
     kind: "native-provider",
     description:
-      "Inspect an explicit local flattened devicetree blob (FDT v16/v17) without execution or external tools. Returns validated header, memory reservations, full node/property tree with bounded raw hex, derived standard strings, cells and parent-sized reg tuples, aliases and selected single-cell phandle references with unresolved targets. Binding-specific arrays, overlays and runtime hardware remain unknown. Malformed structure or exhausted named budgets fails without partial success. Complete detail returns all Evidence inline; summary retains it for inspect_analysis_view kind devicetree, collections nodes, properties (requires exact path), reservations and references, with offset/limit pagination.",
+      "Inspect an explicit local flattened devicetree blob (FDT v16, v17 and later versions backwards compatible with v17) without execution or external tools. Returns validated header, memory reservations, full node/property tree with bounded raw hex, derived standard strings, cells and parent-sized reg tuples, aliases and selected single-cell phandle references with unresolved targets. Binding-specific arrays, overlays and runtime hardware remain unknown. Malformed structure or exhausted named budgets fails without partial success. Complete detail returns all Evidence inline; summary retains it for inspect_analysis_view kind devicetree, collections nodes, properties (requires exact path), reservations and references, with offset/limit pagination.",
     inputSchema: inspectDevicetreeInputSchema.extend({
       detail: analysisDetailSchema,
     }),
@@ -301,6 +326,27 @@ export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
     ],
   },
   {
+    name: "inspect_macho_function_starts",
+    availability: "standalone",
+    cli: true,
+    ...toolContractMetadata("inspect_macho_function_starts", evidenceEffects),
+    kind: "native-provider",
+    description:
+      "Decode LC_FUNCTION_STARTS and LC_DATA_IN_CODE for one thin Mach-O or one selected universal slice: paged function-start VM addresses and data-in-code entries (offset, length, kind, owning start). Counts cover every entry. Duplicate commands, tables outside __LINKEDIT, truncated ULEB128, non-monotonic or out-of-text addresses, and data-in-code entries that leave their section are limitations. A missing command is observed absence. No execution or disassembler. A universal file requires architecture. A table larger than max_entries fails without partial success.",
+    inputSchema: inspectMachoFunctionStartsInputSchema,
+    outputSchema: evidenceResultOf(machoFunctionStartsSchema),
+    examples: [
+      {
+        title: "List Mach-O function starts and data-in-code entries",
+        input: { path: "/artifacts/program" },
+      },
+      {
+        title: "Count starts in one universal slice",
+        input: { path: "/artifacts/program", architecture: "arm64", limit: 0 },
+      },
+    ],
+  },
+  {
     name: "inspect_apple_ips",
     availability: "standalone",
     cli: true,
@@ -437,9 +483,14 @@ export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
     ...toolContractMetadata("inspect_pe_imports", evidenceEffects),
     kind: "native-provider",
     description:
-      "Inspect local PE32/PE32+ standard and delay-load imports without execution. Returns DLL/named/ordinal imports, ILT/IAT RVAs, descriptors and a pefile-compatible standard-table import hash only when its row sequence is complete and comparable. Missing declarations do not establish no API use; loaded IAT, bound snapshots and forward resolution remain unknown. Unreadable names/thunks or missing tables yield partial coverage; malformed headers or exhausted budgets fail. No Windows SDK or disassembler required.",
-    inputSchema: inspectPeImportsInputSchema,
-    outputSchema: evidenceResultOf(peImportsSchema),
+      "Inspect local PE32/PE32+ standard and delay-load imports without execution. Returns DLL/named/ordinal imports, ILT/IAT RVAs, descriptors and a pefile-compatible standard-table import hash only when its row sequence is complete and comparable. Missing declarations do not establish no API use; loaded IAT, bound snapshots and forward resolution remain unknown. Unreadable names/thunks or missing tables yield partial coverage; malformed headers or exhausted budgets fail. No Windows SDK or disassembler required. Omitted detail returns complete Evidence within the agent result budget and otherwise the retained summary of image identity, imphash, coverage and one name/function-count/delay-load row per DLL; inspect_analysis_view kind evidence-json pages the complete record.",
+    inputSchema: inspectPeImportsInputSchema.extend({
+      detail: analysisDetailSchema,
+    }),
+    outputSchema: analysisDetailOutputSchemaOf(
+      peImportsSchema,
+      peImportsSummaryViewResultSchema,
+    ),
     examples: [
       {
         title: "Inspect PE import and delay-load identities",
@@ -471,9 +522,14 @@ export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
     ...toolContractMetadata("inspect_pe_resources", evidenceEffects),
     kind: "native-provider",
     description:
-      "Inspect a local PE32/PE32+ resource tree without execution: type/name/language identities, empty branches, UTF-16 names, payload RVA/file ranges/digests and static group-icon candidates. Language fallback, image decoding and actual UI loading remain unknown. Malformed/ambiguous mappings, non-identical overlaps or exhausted budgets fail without partial success. No Windows SDK or disassembler required.",
-    inputSchema: inspectPeResourcesInputSchema,
-    outputSchema: evidenceResultOf(peResourcesSchema),
+      "Inspect a local PE32/PE32+ resource tree without execution: type/name/language identities, empty branches, UTF-16 names, payload RVA/file ranges/digests and static group-icon candidates. Language fallback, image decoding and actual UI loading remain unknown. Malformed/ambiguous mappings, non-identical overlaps or exhausted budgets fail without partial success. No Windows SDK or disassembler required. Omitted detail returns complete Evidence within the agent result budget and otherwise the retained summary of image identity, coverage, directory/resource/icon-group counts and resource counts by type and language; inspect_analysis_view kind evidence-json pages the complete record.",
+    inputSchema: inspectPeResourcesInputSchema.extend({
+      detail: analysisDetailSchema,
+    }),
+    outputSchema: analysisDetailOutputSchemaOf(
+      peResourcesSchema,
+      peResourcesSummaryViewResultSchema,
+    ),
     examples: [
       {
         title: "Inspect PE resource identities and icon relationships",
@@ -559,6 +615,127 @@ export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
         input: {
           path: "/artifacts/crash.core",
           include_debugger_context: true,
+        },
+      },
+    ],
+  },
+  {
+    name: "inspect_esp_nvs",
+    availability: "standalone",
+    cli: true,
+    ...toolContractMetadata("inspect_esp_nvs", evidenceEffects),
+    kind: "native-provider",
+    description:
+      "Decode an ESP-IDF v1/v2 Non-Volatile Storage (NVS) flash partition or a 4096-byte aligned slice of a raw ESP flash dump without executing code or decrypting keys. Verifies page-header, item-header, and variable-payload IEEE CRC32 checksums (seeded with 0xFFFFFFFF), reconstructs namespace tables, primitive integers (u8..u64, i8..i64), UTF-8 strings (sz), v1 single-page blobs, and v2 multi-chunk BLOB_IDX/BLOB_DATA records, recovers slot-by-slot past damaged item headers, and flags corrupt or XTS-AES encrypted pages explicitly. Complete detail returns all decoded entries inline; summary (or omitted detail over the agent result budget) retains complete Evidence for inspect_analysis_view kind esp-nvs (collections entries, pages, namespaces, anomalies) or evidence-json.",
+    inputSchema: inspectEspNvsInputSchema.extend({
+      detail: analysisDetailSchema,
+    }),
+    outputSchema: analysisDetailOutputSchemaOf(
+      espNvsReportSchema,
+      espNvsSummaryViewResultSchema,
+    ),
+    examples: [
+      {
+        title: "Decode a standalone carved nvs.bin partition",
+        input: { path: "/artifacts/nvs.bin" },
+      },
+      {
+        title:
+          "Decode the NVS partition at 0x9000 inside a full ESP32 flash dump",
+        input: {
+          path: "/artifacts/esp32_flash.bin",
+          partition_offset: 36864,
+          partition_bytes: 24576,
+        },
+      },
+    ],
+  },
+  {
+    name: "inspect_firmware_architecture_candidates",
+    availability: "standalone",
+    cli: true,
+    ...toolContractMetadata(
+      "inspect_firmware_architecture_candidates",
+      evidenceEffects,
+    ),
+    kind: "native-provider",
+    description:
+      "Propose ranked CPU family, word-size, byte-order, and Cortex-M load-base candidates for a local firmware blob or container without opening a disassembler session or changing open_binary's explicit-choice contract. Combines CRC-verified U-Boot uImage headers (keeping raw ih_arch beside its name and qualifying payload-relative load/entry addresses), validated embedded ELF e_machine censuses (reporting mixed when no strict majority exists), 128-byte aligned ARM M-profile vector-table load-base candidates, and instruction prologue/return signature censuses with alignment, hit counts, and runner-up margins. Reports explicit unknown with examined detector coverage when nothing qualifies, and states whether each candidate is admitted by open_binary format=raw-binary today.",
+    inputSchema: inspectFirmwareArchitectureCandidatesInputSchema,
+    outputSchema: evidenceResultOf(firmwareArchitectureCandidatesSchema),
+    examples: [
+      {
+        title:
+          "Inspect CPU and load-base candidates for a headerless firmware dump",
+        input: { path: "/artifacts/firmware.bin" },
+      },
+    ],
+  },
+  {
+    name: "inspect_firmware_vector_table",
+    cli: true,
+    ...toolContractMetadata("inspect_firmware_vector_table", evidenceEffects),
+    kind: "native-provider",
+    description:
+      "Decode an ARM M-profile (armv6-m, armv7-m, armv7e-m, armv8-m.base, armv8-m.main, armv8.1-m.main), classic ARM A/R (arm-a-r), RISC-V mtvec (riscv), Atmel AVR (avr), or Motorola 68000 (m68k) interrupt/exception vector table from a local firmware binary at an explicit base_address and optional vector_table_offset without opening a session or executing code. Reports InitialSP/InitialSSP, profile-specific architectural system exceptions, ARM A/R A32 B/LDR pc,[pc,#imm12]/MOV pc,#imm exception instructions (resolving in-slice literal pool handler pointers and Thumb bit-0 interworking), RISC-V JAL/C.J/AUIPC+JALR jump slots with trap_entry_address, AVR 2-byte RJMP and 4-byte JMP/RETI flash jump slots, M68000 big-endian exception/autovector/TRAP/user device vectors (flagging odd code/stack addresses), and shared default-handler stubs. Optional svd_xml binds external IRQ numbers to CMSIS-SVD peripheral interrupt names within max_svd_xml_nodes and max_svd_expanded_chars; unmapped IRQs keep name: null. Complete detail returns all decoded slots inline; summary (or omitted detail over the agent result budget) retains complete Evidence for inspect_analysis_view kind firmware-vector-table (collections arm_entries, arm_ar_slots, riscv_slots, avr_slots, m68k_entries, shared_handler_groups, anomalies) or evidence-json.",
+    inputSchema: inspectFirmwareVectorTableInputSchema.extend({
+      detail: analysisDetailSchema,
+    }),
+    outputSchema: analysisDetailOutputSchemaOf(
+      firmwareVectorTableSchema,
+      firmwareVectorTableSummaryViewResultSchema,
+    ),
+    examples: [
+      {
+        title: "Decode an STM32 Cortex-M4 vector table at 0x08000000",
+        input: {
+          path: "/artifacts/firmware.bin",
+          architecture: "armv7-m",
+          base_address: "0x08000000",
+        },
+      },
+      {
+        title: "Retain the decoded vector table and return its bounded summary",
+        input: {
+          path: "/artifacts/firmware.bin",
+          architecture: "armv7-m",
+          base_address: "0x08000000",
+          detail: "summary",
+        },
+      },
+    ],
+  },
+  {
+    name: "inspect_firmware_mmio",
+    cli: true,
+    ...toolContractMetadata("inspect_firmware_mmio", evidenceEffects),
+    kind: "native-provider",
+    description:
+      "Find the MMIO peripheral addresses a raw firmware image accesses, by linear disassembly at an explicit base_address without executing code. arm-thumb, arm-a32 and xtensa resolve PC-relative literal-pool loads (LDR, LDR.W, L32R) to in-image 32-bit pointers; riscv32/riscv64, mips32le/mips32be, ppc32be and arm64 pair high and low immediates (LUI/AUIPC, LIS, ADRP with ADDI/ORI/ADD or a load/store) into loads, stores and address materializations, with MIPS KSEG1 physical addresses. Addresses are classified by optional CMSIS-SVD svd_xml peripherals and registers, image bounds, and architectural maps (Cortex-M PPB/SCS blocks and peripheral bus, Espressif buses, RISC-V/PowerPC/ARM64 apertures) and grouped by peripheral. mmio_only (default true) drops RAM, flash and unclassified addresses. Summary retains complete Evidence for inspect_analysis_view kind firmware-mmio, collections accesses, peripheral_groups and anomalies.",
+    inputSchema: inspectFirmwareMmioInputSchema.extend({
+      detail: analysisDetailSchema,
+    }),
+    outputSchema: analysisDetailOutputSchemaOf(
+      firmwareMmioReportSchema,
+      firmwareMmioSummaryViewResultSchema,
+    ),
+    examples: [
+      {
+        title: "Find MMIO pointers in a Cortex-M Thumb application image",
+        input: {
+          path: "/artifacts/stm32_app.bin",
+          architecture: "arm-thumb",
+          base_address: "0x08000000",
+          detail: "summary",
+        },
+      },
+      {
+        title: "Find MIPS32 KSEG1 peripheral accesses in a router bootloader",
+        input: {
+          path: "/artifacts/router_bootloader.bin",
+          architecture: "mips32be",
+          base_address: "0xbfc00000",
+          detail: "summary",
         },
       },
     ],

@@ -1,5 +1,6 @@
 import { uniqueSorted } from "./canonicalOrdering.js";
 import { z } from "zod";
+import { NON_BLANK_MESSAGE, NON_BLANK_PATTERN } from "./stringPatterns.js";
 import { digestCanonicalValue } from "./canonicalDigest.js";
 import {
   compareUnicodeCodePoints,
@@ -13,7 +14,7 @@ import {
 
 const evidenceIdSchema = prefixedDigestSchema("ev");
 const unknownIdSchema = prefixedDigestSchema("unk");
-const text = z.string().trim().min(1);
+const text = z.string().regex(NON_BLANK_PATTERN, NON_BLANK_MESSAGE).trim();
 const environmentRequirementSchema = z.strictObject({
   id: z.string().min(1).nullable(),
   platform: z.string().min(1).nullable(),

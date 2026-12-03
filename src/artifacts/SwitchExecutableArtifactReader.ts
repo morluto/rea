@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { Readable } from "node:stream";
+import type { Readable } from "node:stream";
 
 import { decodeLz4Block } from "../compression/Lz4Block.js";
 import { artifactExpansionBudgetBytes } from "../domain/artifactExpansionBudget.js";
@@ -37,8 +37,15 @@ import {
   artifactReaderLimitFailure,
   malformedArtifact,
 } from "../resources/index.js";
-import { readArtifactFileBytes } from "./ArtifactFileRange.js";
-import type { ArtifactMemberLifecycle } from "./OwnedArtifactStream.js";
+import {
+  createExactArtifactRead,
+  readArtifactFileBytes,
+} from "./ArtifactFileRange.js";
+import {
+  decodedArtifactMemberSource,
+  type ArtifactMemberLifecycle,
+  type DecodedMemberReadState,
+} from "./OwnedArtifactStream.js";
 import {
   PositionalArtifactReader,
   type PositionalArtifactEntries,
@@ -124,32 +131,16 @@ export class SwitchExecutableArtifactReader extends PositionalArtifactReader<
     member: ArtifactMemberLifecycle,
   ): Readable | undefined {
     if (!entry.formatMetadata.compressed) return undefined;
-    const { signal, cancellationFailure } = member;
-    let readState: "idle" | "pending" | "failed" = "idle";
-    const source = Readable.from(
-      this.#decodedSegment(entry, carrier, member, (state) => {
-        readState = state;
-      }),
-      { objectMode: false },
+    return decodedArtifactMemberSource(member, (onStateChange) =>
+      this.#decodedSegment(entry, carrier, member, onStateChange),
     );
-    const onAbort = (): void => {
-      // A pending carrier read or decode owns its failure; once idle (such as
-      // paused on backpressure), destroy the source immediately so pipeline
-      // and reader.close() retire promptly.
-      if (readState === "idle" && !source.destroyed)
-        source.destroy(cancellationFailure(signal.reason));
-    };
-    signal.addEventListener("abort", onAbort, { once: true });
-    source.once("close", () => signal.removeEventListener("abort", onAbort));
-    if (signal.aborted) onAbort();
-    return source;
   }
 
   async *#decodedSegment(
     entry: SwitchEntry,
     { handle, initial }: StableRegularFileDescriptor,
     member: ArtifactMemberLifecycle,
-    onStateChange: (state: "idle" | "pending" | "failed") => void,
+    onStateChange: (state: DecodedMemberReadState) => void,
   ): AsyncIterable<Buffer> {
     const { signal, cancellationFailure } = member;
     let decoded: Buffer | undefined;
@@ -221,23 +212,16 @@ export class SwitchExecutableArtifactReader extends PositionalArtifactReader<
     this.#admittedStored.clear();
     this.#charged = 0;
     const { handle, initial } = await this.verifyCarrier(signal);
+    const fileSize = initial.size;
     this.#budget =
-      this.#expandedBytes ?? artifactExpansionBudgetBytes(initial.size);
-    const read = (offset: number, length: number): Promise<Buffer> =>
-      readArtifactFileBytes(
-        this.format,
-        handle,
-        offset,
-        length,
-        initial.size,
-        signal,
-      );
+      this.#expandedBytes ?? artifactExpansionBudgetBytes(fileSize);
+    const read = createExactArtifactRead(this.format, handle, fileSize, signal);
     const headerSize =
       this.format === "nso" ? NSO_HEADER_SIZE : NRO_HEADER_SIZE;
-    const headerBytes = await read(0, Math.min(initial.size, headerSize));
+    const headerBytes = await read(0, Math.min(fileSize, headerSize));
     return this.format === "nso"
-      ? this.#prepareNso(headerBytes, initial.size, read, signal)
-      : this.#prepareNro(headerBytes, initial.size, read, signal);
+      ? this.#prepareNso(headerBytes, fileSize, read, signal)
+      : this.#prepareNro(headerBytes, fileSize, read, signal);
   }
 
   async #prepareNso(
@@ -328,14 +312,12 @@ export class SwitchExecutableArtifactReader extends PositionalArtifactReader<
       );
     const mod0Offset =
       textPrefix === undefined ? null : parseTextMod0Offset(textPrefix);
-    return {
-      entries,
-      coverage: {
-        status: limitations.length === 0 ? "complete" : "unknown",
-        limitations,
-      },
-      formatMetadata: nsoMetadata(header, mod0Offset),
-    };
+    return executableReport(header, entries, limitations, {
+      mod0_offset: mod0Offset,
+      // Only the offset is available from the NSO text prefix.
+      mod0_present: null,
+      asset_section: null,
+    });
   }
 
   /** Read one NSO segment, decompressing it when flagged, and hash it. */
@@ -510,19 +492,28 @@ export class SwitchExecutableArtifactReader extends PositionalArtifactReader<
         asset.truncated,
         null,
       );
+    if (assets !== undefined) {
+      let assetEnd = assets.offset + NRO_ASSET_HEADER_SIZE;
+      for (const asset of assets.assets)
+        assetEnd = Math.max(assetEnd, asset.fileOffset + asset.size);
+      if (assetEnd < fileSize)
+        limitations.push(
+          `NRO has ${String(fileSize - assetEnd)} byte(s) at offset ${String(assetEnd)} after the ASET header and declared asset ranges; they are not interpreted.`,
+        );
+    }
     const mod0Extent = nroMod0MagicExtent(header, fileSize);
     const mod0Present =
       mod0Extent === undefined
         ? null
         : hasMod0Magic(await read(mod0Extent.offset, mod0Extent.size));
-    return {
-      entries,
-      coverage: {
-        status: limitations.length === 0 ? "complete" : "unknown",
-        limitations,
-      },
-      formatMetadata: nroMetadata(header, assets, mod0Present),
-    };
+    return executableReport(header, entries, limitations, {
+      mod0_offset: header.mod0Offset,
+      mod0_present: mod0Present,
+      asset_section:
+        assets === undefined
+          ? null
+          : { offset: assets.offset, version: assets.version },
+    });
   }
 
   /**
@@ -565,48 +556,34 @@ export class SwitchExecutableArtifactReader extends PositionalArtifactReader<
   }
 }
 
-const nsoMetadata = (
-  header: NsoHeader,
-  mod0Offset: number | null,
-): SwitchExecutableMetadata => ({
-  kind: "switch-executable",
-  format: "nso",
-  version: header.version,
-  flags: header.flags,
-  unknown_flags: header.unknownFlags,
-  module_id: header.moduleId,
-  bss_size: header.bssSize,
-  mod0_offset: mod0Offset,
-  // Checking the magic needs the loaded segment that holds the offset; only
-  // the offset is reported for NSO.
-  mod0_present: null,
-  embedded: { ...header.embedded },
-  dynstr: { ...header.dynstr },
-  dynsym: { ...header.dynsym },
-  image_size: null,
-  asset_section: null,
-});
-
-const nroMetadata = (
-  header: NroHeader,
-  assets: NroAssetSection | undefined,
-  mod0Present: boolean | null,
-): SwitchExecutableMetadata => ({
-  kind: "switch-executable",
-  format: "nro",
-  version: header.version,
-  flags: header.flags,
-  unknown_flags: 0,
-  module_id: header.moduleId,
-  bss_size: header.bssSize,
-  mod0_offset: header.mod0Offset,
-  mod0_present: mod0Present,
-  embedded: { ...header.embedded },
-  dynstr: { ...header.dynstr },
-  dynsym: { ...header.dynsym },
-  image_size: header.size,
-  asset_section:
-    assets === undefined
-      ? null
-      : { offset: assets.offset, version: assets.version },
+const executableReport = (
+  header: NsoHeader | NroHeader,
+  entries: readonly SwitchEntry[],
+  limitations: readonly string[],
+  observed: Pick<
+    SwitchExecutableMetadata,
+    "mod0_offset" | "mod0_present" | "asset_section"
+  >,
+): PositionalArtifactEntries<SwitchExecutableMetadata, SwitchEntry> => ({
+  entries,
+  coverage: {
+    status: limitations.length === 0 ? "complete" : "unknown",
+    limitations,
+  },
+  formatMetadata: {
+    kind: "switch-executable",
+    format: header.format,
+    version: header.version,
+    flags: header.flags,
+    unknown_flags: header.format === "nso" ? header.unknownFlags : 0,
+    module_id: header.moduleId,
+    bss_size: header.bssSize,
+    mod0_offset: observed.mod0_offset,
+    mod0_present: observed.mod0_present,
+    embedded: { ...header.embedded },
+    dynstr: { ...header.dynstr },
+    dynsym: { ...header.dynsym },
+    image_size: header.format === "nro" ? header.size : null,
+    asset_section: observed.asset_section,
+  },
 });

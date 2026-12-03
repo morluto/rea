@@ -149,6 +149,7 @@ export const DEFAULT_CONFFILES = "/etc/hello.conf\n";
 export const DEFAULT_MD5SUMS =
   "d41d8cd98f00b204e9800998ecf8427e  usr/bin/hello\n";
 export const DEFAULT_PREINST = "#!/bin/sh\nexit 0\n";
+export const DEFAULT_TRIGGERS = "activate-noawait ldconfig\n";
 
 const defaultControlEntries = (
   controlText: string,
@@ -175,19 +176,18 @@ const defaultControlEntries = (
       mode: 0o644,
     });
   if (options.scripts !== false) {
-    for (const name of [
-      "preinst",
-      "postinst",
-      "prerm",
-      "postrm",
-      "config",
-      "triggers",
-    ])
+    for (const name of ["preinst", "postinst", "prerm", "postrm", "config"])
       entries.push({
         name: `./${name}`,
         content: DEFAULT_PREINST,
         mode: 0o755,
       });
+    // triggers is a dpkg directive list, not a maintainer script.
+    entries.push({
+      name: "./triggers",
+      content: DEFAULT_TRIGGERS,
+      mode: 0o644,
+    });
   }
   return entries;
 };
@@ -303,4 +303,16 @@ export const truncatedAfterDebianBinaryBytes = (): Buffer => {
   ]);
   const header = arHeader("control.tar.gz", 64);
   return Buffer.concat([prefix, header, Buffer.from("short")]);
+};
+
+/** One byte-counted PAX record, including its decimal length and newline. */
+export const paxRecord = (key: string, value: string | Uint8Array): Buffer => {
+  const body = Buffer.concat([
+    Buffer.from(` ${key}=`, "utf8"),
+    typeof value === "string" ? Buffer.from(value, "utf8") : value,
+    Buffer.from("\n", "utf8"),
+  ]);
+  let length = body.length + 1;
+  while (String(length).length + body.length !== length) length += 1;
+  return Buffer.concat([Buffer.from(String(length), "utf8"), body]);
 };

@@ -234,14 +234,7 @@ export const evaluateSemanticBinding = (
         status: "unknown",
         reason: "Direct eval may have changed this lexical binding.",
       }
-    : evaluateBinding(binding, {
-        state,
-        bindings: new Map(),
-        expressionDepth: 0,
-        primitiveBindingValues: primitiveBindingValuesFor(state),
-        dependence: { lowest: CALLER_INDEPENDENT },
-        memo: createEvaluationMemo(state),
-      });
+    : evaluateBinding(binding, expressionEvaluationContext(state));
 
 const expressionEvaluationContext = (
   state: JavaScriptSemanticAnalysisState,
@@ -292,28 +285,17 @@ export const evaluateSemanticExpressionProvenance = (
   node: t.Node,
   state: JavaScriptSemanticAnalysisState,
 ): JavaScriptBindingProvenance =>
-  provenanceForExpression(node, {
-    state,
-    bindings: new Map(),
-    expressionDepth: 0,
-    primitiveBindingValues: primitiveBindingValuesFor(state),
-    dependence: { lowest: CALLER_INDEPENDENT },
-    memo: createEvaluationMemo(state),
-  });
+  provenanceForExpression(node, expressionEvaluationContext(state));
 
 /** Follow module provenance through destructuring, members, and aliases. */
 export const evaluateSemanticProvenance = (
   binding: JavaScriptSemanticBindingState,
   state: JavaScriptSemanticAnalysisState,
 ): JavaScriptBindingProvenance => {
-  const provenance = provenanceForBinding(binding, {
-    state,
-    bindings: new Map(),
-    expressionDepth: 0,
-    primitiveBindingValues: primitiveBindingValuesFor(state),
-    dependence: { lowest: CALLER_INDEPENDENT },
-    memo: createEvaluationMemo(state),
-  });
+  const provenance = provenanceForBinding(
+    binding,
+    expressionEvaluationContext(state),
+  );
   return opaqueCodeMayRebindBinding(binding, state)
     ? semanticAmbiguousProvenance(
         provenance.origins,
@@ -328,14 +310,7 @@ export const evaluateSemanticProvenanceAtRead = (
   read: t.Identifier,
   state: JavaScriptSemanticAnalysisState,
 ): JavaScriptBindingProvenance =>
-  provenanceForBindingAtRead(binding, read, {
-    state,
-    bindings: new Map(),
-    expressionDepth: 0,
-    primitiveBindingValues: primitiveBindingValuesFor(state),
-    dependence: { lowest: CALLER_INDEPENDENT },
-    memo: createEvaluationMemo(state),
-  });
+  provenanceForBindingAtRead(binding, read, expressionEvaluationContext(state));
 
 const readMemoizedEvaluation = <T>(
   entry: MemoizedEvaluation<T> | undefined,
