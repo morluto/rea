@@ -485,6 +485,7 @@
 * **javascript:** share semantic fingerprint commitments ([#15481](https://github.com/morluto/rea/issues/15481)) ([d9b9836](https://github.com/morluto/rea/commit/d9b98366d82c2d51c206f4fc4b9cb8fe7d542e8d))
 * **javascript:** share semantic map list appends ([#15639](https://github.com/morluto/rea/issues/15639)) ([82eebbc](https://github.com/morluto/rea/commit/82eebbcb1e42abf2283a6a3c102c05ceb1dbe26f))
 * **javascript:** share semantic query context ([#16339](https://github.com/morluto/rea/issues/16339)) ([e79a913](https://github.com/morluto/rea/commit/e79a913f203ddea564b6bb43f7c4ba28af07521c))
+* **javascript:** share semantic query result finalization ([#16367](https://github.com/morluto/rea/issues/16367)) ([a0bbc9d](https://github.com/morluto/rea/commit/a0bbc9d59fb42e542922f750b9dad499b4790654))
 * **javascript:** share static finding source lookup ([#16210](https://github.com/morluto/rea/issues/16210)) ([c98e199](https://github.com/morluto/rea/commit/c98e199c526c46ea6f52e48c2df960f0c7b2292b))
 * **javascript:** share unresolved module target projection ([#15979](https://github.com/morluto/rea/issues/15979)) ([e0a1522](https://github.com/morluto/rea/commit/e0a152291174991fc34da9e32a310f213415877b))
 * **javascript:** share workflow graph input validation ([#15864](https://github.com/morluto/rea/issues/15864)) ([9ec3ca8](https://github.com/morluto/rea/commit/9ec3ca87bc524f0e2089387e2bf582ba07b9ea5c))
