@@ -782,6 +782,7 @@
 * **mcp:** remove stale first-contact exceptions ([#15482](https://github.com/morluto/rea/issues/15482)) ([4fbb76d](https://github.com/morluto/rea/commit/4fbb76ddaf3a4dc5d6306bbcc1a8ad7ae1aa87f8))
 * **mcp:** reuse package catalog tool rows fixture ([#16066](https://github.com/morluto/rea/issues/16066)) ([c2498b8](https://github.com/morluto/rea/commit/c2498b8c756b78fdc0ff0b6cf05e456d92041b62))
 * **mcp:** reuse sensitive-count capture fixtures ([#15868](https://github.com/morluto/rea/issues/15868)) ([7cfbdb0](https://github.com/morluto/rea/commit/7cfbdb058b74910fda9206017e50f56b36ed53a5))
+* **mcp:** share artifact client setup ([#16234](https://github.com/morluto/rea/issues/16234)) ([01ebd15](https://github.com/morluto/rea/commit/01ebd15b6c4703438f8640c8ec44b94cbf71d2b9))
 * **mcp:** share artifact comparison fixture setup ([#16162](https://github.com/morluto/rea/issues/16162)) ([2d9a339](https://github.com/morluto/rea/commit/2d9a339afd23172af33d2305cd45de52952e7746))
 * **mcp:** share global registration client fixtures ([#15690](https://github.com/morluto/rea/issues/15690)) ([89fbd96](https://github.com/morluto/rea/commit/89fbd96bb90fa15a9129aaba31696796c1512fc0))
 * **mcp:** share listed tool calls across view suites ([#15149](https://github.com/morluto/rea/issues/15149)) ([e72779b](https://github.com/morluto/rea/commit/e72779bb268a75445a3569717ef5a201d2082614))
