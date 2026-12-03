@@ -8,16 +8,39 @@ import {
 } from "../../domain/xmlDocument.js";
 import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
 import * as scannerModule from "../../domain/firmware/firmwareLiteralPoolScanner.js";
+import { DEFAULT_LITERAL_POOL_MAX_REFERENCES } from "../../domain/firmware/firmwareLiteralPools.js";
 import { FirmwareLiteralPoolsProvider } from "./FirmwareLiteralPoolsProvider.js";
 
 const DEFAULTS = {
   scan_offset: 0,
   max_scan_bytes: 1024 * 1024,
-  max_references: 16_384,
+  max_references: DEFAULT_LITERAL_POOL_MAX_REFERENCES,
   max_representation_bytes: 16 * 1024 * 1024,
   max_svd_nodes: 200_000,
   max_file_bytes: 32 * 1024 * 1024,
 } as const;
+
+/** Thumb-2 LDR.W R0,[PC,#imm12] loads with a peripheral pool word every 2 KiB. */
+const thumb2LiteralLoads = (loadCount: number): Buffer => {
+  const poolOff = loadCount * 4;
+  const image = Buffer.alloc(poolOff + 4, 0x00);
+  for (let i = 0; i < loadCount; i += 1) {
+    const insnOff = i * 4;
+    const blockEndPool = Math.min(
+      poolOff,
+      (Math.floor(insnOff / 2048) + 1) * 2048,
+    );
+    if (insnOff === blockEndPool) continue;
+    const delta = blockEndPool - ((insnOff + 4) & ~3);
+    if (delta >= 0 && delta <= 4095) {
+      image.writeUInt16LE(0xf8df, insnOff);
+      image.writeUInt16LE(delta & 0x0fff, insnOff + 2);
+    }
+  }
+  for (let p = 2048; p <= poolOff; p += 2048)
+    image.writeUInt32LE(0x4000_0004, p);
+  return image;
+};
 
 describe("FirmwareLiteralPoolsProvider", () => {
   it("honors cancellation during literal-pool scanning and returns typed failures", async () => {
@@ -297,34 +320,28 @@ describe("FirmwareLiteralPoolsProvider", () => {
     await provider.close();
   });
 
+  it("completes a default call past 16384 loads, which an ESP32 IROM segment exceeds", async () => {
+    const dir = await createTestTempDirectory("rea-literal-pools-default-");
+    const binPath = join(dir, "many_loads.bin");
+    await writeFile(binPath, thumb2LiteralLoads(20_000));
+    const provider = new FirmwareLiteralPoolsProvider();
+    const res = await provider.inspect({
+      ...DEFAULTS,
+      path: binPath,
+      isa: "arm-thumb",
+      base_address: "0x08000000",
+    });
+    if (!res.ok) throw res.error;
+    expect(res.value.counts.resolved_pool_loads).toBeGreaterThan(16_384);
+    expect(res.value.coverage.omitted_references).toBe(0);
+    await provider.close();
+  });
+
   it("cancels promptly on 16384 repeated 1 MiB SVD peripheral attributions without string-hash stalls", async () => {
     const dir = await createTestTempDirectory("rea-literal-pools-svd-cancel-");
     const provider = new FirmwareLiteralPoolsProvider();
-    // 16384 Thumb-2 backward/forward LDR.W literal loads (4 bytes each = 65536 bytes) + 1 pool word at offset 65536
-    const loadCount = 16_384;
-    const poolOff = loadCount * 4;
-    const image = Buffer.alloc(poolOff + 4, 0x00);
-    for (let i = 0; i < loadCount; i += 1) {
-      const insnOff = i * 4;
-      // Thumb-2 LDR.W R0, [PC, #imm12] where imm12 <= 4095: place periodic pool words every 4096 bytes
-      const blockEndPool = Math.min(
-        poolOff,
-        (Math.floor(insnOff / 2048) + 1) * 2048,
-      );
-      if (insnOff === blockEndPool) {
-        image.writeUInt32LE(0x4000_0004, insnOff);
-        continue;
-      }
-      const pcAligned = (insnOff + 4) & ~3;
-      const delta = blockEndPool - pcAligned;
-      if (delta >= 0 && delta <= 4095) {
-        image.writeUInt16LE(0xf8df, insnOff);
-        image.writeUInt16LE(delta & 0x0fff, insnOff + 2);
-      }
-    }
-    for (let p = 2048; p <= poolOff; p += 2048) {
-      image.writeUInt32LE(0x4000_0004, p);
-    }
+    // 16384 Thumb-2 LDR.W literal loads (4 bytes each) and their pool words.
+    const image = thumb2LiteralLoads(16_384);
     const binPath = join(dir, "many_svd_loads.bin");
     await writeFile(binPath, image);
 
