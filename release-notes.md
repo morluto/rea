@@ -604,6 +604,7 @@
 * **website:** share reference URL validation ([#16102](https://github.com/morluto/rea/issues/16102)) ([d95e64f](https://github.com/morluto/rea/commit/d95e64f01d02ef14669ec9012e81b4deaa004086))
 * **website:** share reproducible ZIP member metadata ([#16059](https://github.com/morluto/rea/issues/16059)) ([2aeb51a](https://github.com/morluto/rea/commit/2aeb51a5f9b0d053aecbadeb8a3b7c15f6d6fa64))
 * **wxapkg:** retain one produced record per package member ([#15887](https://github.com/morluto/rea/issues/15887)) ([b9dd76c](https://github.com/morluto/rea/commit/b9dd76c687c4d34cb85017df8bbbc4680be43824))
+* **xml:** collect outermost ranges in source order ([#16235](https://github.com/morluto/rea/issues/16235)) ([e26fa4b](https://github.com/morluto/rea/commit/e26fa4bedb5116b054d617139af9c2b4a7dc23c5))
 * **xml:** let a caller admit declared ISO-8859-1 XML text ([70fc6b7](https://github.com/morluto/rea/commit/70fc6b745b7fd8cbf648b458458592d147cdb22f))
 * **zip:** reuse the textual view format predicate ([#15952](https://github.com/morluto/rea/issues/15952)) ([6932f97](https://github.com/morluto/rea/commit/6932f97bf466ce2da8ab652f7c5ad4a3cfa8aa6a))
 * **zip:** share local record projection ([#15716](https://github.com/morluto/rea/issues/15716)) ([1010b14](https://github.com/morluto/rea/commit/1010b14e8e503e266633cb012773376b59459f3c))
