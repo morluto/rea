@@ -13,10 +13,7 @@ import {
 import { MODEL_ARTIFACT_PROVIDER_IDENTITY } from "./ModelArtifactProviderIdentity.js";
 import { lstat, type FileHandle } from "node:fs/promises";
 import type { ModelArtifactPort } from "../ports/model/ModelArtifactPort.js";
-import {
-  createModelArtifactEvidence,
-  createModelArtifactPartialEvidence,
-} from "../domain/model/modelArtifactEvidence.js";
+import { createModelArtifactEvidence } from "../domain/model/modelArtifactEvidence.js";
 import type { ExecutionOptions } from "../ports/AnalysisProvider.js";
 import type {
   ModelArtifact,
@@ -205,11 +202,7 @@ export class ModelArtifactProvider implements ModelArtifactPort {
         const parsed = modelArtifactPartialSchema.safeParse(partialProgress);
         if (parsed.success)
           error.retainPartialObservation(
-            createModelArtifactPartialEvidence(
-              parsed.data,
-              this.identity,
-              input,
-            ),
+            createModelArtifactEvidence(parsed.data, this.identity, input),
           );
       }
       return err(error);
