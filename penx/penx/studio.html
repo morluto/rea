@@ -70,9 +70,19 @@ iframe#canvas-frame{width:1280px;height:900px;border:0;background:#fff;display:b
   <button id="tool-image" data-tool="image" title="이미지 (I)">I 이미지</button>
   <span class="sep"></span>
   <button id="btn-snap" class="active" title="스냅 가이드 토글">스냅</button>
+  <button id="btn-zoom-out" title="축소">-</button>
+  <select id="zoom-select" aria-label="확대 비율">
+    <option value="0.5">50%</option>
+    <option value="0.75">75%</option>
+    <option value="1" selected>100%</option>
+    <option value="1.25">125%</option>
+    <option value="1.5">150%</option>
+  </select>
+  <button id="btn-zoom-in" title="확대">+</button>
+  <button id="btn-zoom-fit" title="화면 맞춤 (Fit)">맞춤</button>
   <span class="sep"></span>
-  <button id="btn-undo" title="실행 취소 (Ctrl+Z)">↶</button>
-  <button id="btn-redo" title="다시 실행 (Ctrl+Y)">↷</button>
+  <button id="btn-undo" title="실행 취소 (Ctrl+Z)">↶ 취소</button>
+  <button id="btn-redo" title="다시 실행 (Ctrl+Y)">↷ 복구</button>
   <button id="btn-dup" title="복제 (Ctrl+D)">복제</button>
   <button id="btn-group" title="그룹 (Ctrl+G)">그룹</button>
   <button id="btn-ungroup" title="그룹 해제 (Ctrl+Shift+G)">해제</button>
@@ -128,6 +138,41 @@ let marquee = null;
 let resizing = null;
 let snapEnabled = true;
 let guideTimer = null;
+let studioZoom = 1;
+
+function applyStudioZoom(z) {
+  studioZoom = Math.max(0.25, Math.min(2, Math.round(z * 100) / 100));
+  $('canvas-stage').style.transform = studioZoom === 1 ? '' : ('scale(' + studioZoom + ')');
+  const sel = $('zoom-select');
+  const str = String(studioZoom);
+  let opt = [...sel.options].find(o => o.value === str);
+  if (!opt) {
+    let custom = $('zoom-fit-opt');
+    if (!custom) { custom = document.createElement('option'); custom.id = 'zoom-fit-opt'; sel.appendChild(custom); }
+    custom.value = str;
+    custom.textContent = Math.round(studioZoom * 100) + '%';
+    opt = custom;
+  }
+  sel.value = opt.value;
+}
+function fitStudioZoom() {
+  const main = $('canvas-main');
+  const doc = frame.contentDocument;
+  if (!main || !doc) return;
+  const canvas = doc.querySelector('.penx-canvas') || doc.body;
+  const cw = Math.max(1, canvas ? canvas.scrollWidth + 48 : 1280);
+  const availW = Math.max(240, main.clientWidth - 36);
+  applyStudioZoom(Math.min(1, availW / cw));
+}
+function clearLintPanel() {
+  const lp = $('lint-panel');
+  lp.hidden = true;
+  lp.replaceChildren();
+}
+$('zoom-select').onchange = () => applyStudioZoom(parseFloat($('zoom-select').value) || 1);
+$('btn-zoom-in').onclick = () => applyStudioZoom(studioZoom + 0.15);
+$('btn-zoom-out').onclick = () => applyStudioZoom(studioZoom - 0.15);
+$('btn-zoom-fit').onclick = fitStudioZoom;
 
 function showGuides(guides) {
   const host = $('guides-overlay');
@@ -218,10 +263,10 @@ function renderTabs() {
     el.className = 'tab' + (t.index === state.activeIndex ? ' active' : '');
     if (t.dirty) { const dot = document.createElement('span'); dot.className = 'tab-dot'; el.appendChild(dot); }
     el.appendChild(document.createTextNode(t.name));
-    el.onclick = async () => { selected = []; await api('tabs/switch', {index: t.index}); await refresh(); };
+    el.onclick = async () => { selected = []; clearLintPanel(); await api('tabs/switch', {index: t.index}); await refresh(); };
     if (state.tabs.length > 1) {
       const x = document.createElement('span'); x.className = 'tab-close'; x.textContent = '×';
-      x.onclick = async ev => { ev.stopPropagation(); selected = []; await api('tabs/close', {index: t.index}); await refresh(); };
+      x.onclick = async ev => { ev.stopPropagation(); selected = []; clearLintPanel(); await api('tabs/close', {index: t.index}); await refresh(); };
       el.appendChild(x);
     }
     return el;
@@ -376,8 +421,8 @@ $('resize-se').addEventListener('pointerdown', e => {
 });
 window.addEventListener('pointermove', e => {
   if (!resizing) return;
-  const nw = Math.max(4, Math.round(resizing.w0 + (e.clientX - resizing.x0)));
-  const nh = Math.max(4, Math.round(resizing.h0 + (e.clientY - resizing.y0)));
+  const nw = Math.max(4, Math.round(resizing.w0 + (e.clientX - resizing.x0) / studioZoom));
+  const nh = Math.max(4, Math.round(resizing.h0 + (e.clientY - resizing.y0) / studioZoom));
   $('sel-box').style.width = nw + 'px';
   $('sel-box').style.height = nh + 'px';
   resizing.nw = nw; resizing.nh = nh;

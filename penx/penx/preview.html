@@ -75,6 +75,7 @@ iframe.canvas-frame{width:100%;height:100%;display:block;border:0;background:#ff
   <button id="zoom-out" type="button" title="축소">-</button>
   <select id="scale" aria-label="확대 비율"><option>25%</option><option>50%</option><option>75%</option><option selected>100%</option><option>125%</option><option>150%</option><option>200%</option></select>
   <button id="zoom-in" type="button" title="확대">+</button>
+  <button id="zoom-fit" type="button" title="캔버스 화면 맞춤">맞춤</button>
   <button id="pan-reset" type="button" title="화면 초기화">Reset</button>
   <button id="responsive-btn" type="button" title="반응형 비교 (375 / 768 / 1280)">반응형 비교</button>
   <button id="toggle-layers" type="button" class="active">레이어</button>
@@ -124,9 +125,10 @@ let tag, last, want = null, toTop = false, scroll = [0, 0];
 let pan = [0, 0], isPanning = false, spaceHeld = false, panStart = [0, 0];
 let selectedId = null, hoveredId = null, latestData = null;
 let responsiveMode = false;
+let customZoom = null;
 const collapsed = new Set();
 
-function currentZoom() { return parseInt(el('scale').value, 10) / 100 || 1; }
+function currentZoom() { return customZoom || (parseInt(el('scale').value, 10) / 100 || 1); }
 function applyTransform() {
   const zoom = currentZoom();
   frame.style.transformOrigin = 'top left';
@@ -135,16 +137,47 @@ function applyTransform() {
   panLayer.style.transform = 'translate(' + pan[0] + 'px, ' + pan[1] + 'px)';
   updateOverlays();
 }
-el('scale').onchange = () => { applyTransform(); reportClientState(); };
+function clearCustomZoom() {
+  customZoom = null;
+  const opt = el('fit-scale-opt');
+  if (opt) opt.remove();
+}
+function fitToViewport() {
+  const wrap = el('stage-wrap');
+  const doc = frame.contentDocument;
+  if (!wrap || !doc) return;
+  const canvas = doc.querySelector('.penx-canvas') || doc.body;
+  const cw = Math.max(1, canvas ? canvas.scrollWidth : 1);
+  const ch = Math.max(1, canvas ? canvas.scrollHeight : 1);
+  const availW = Math.max(200, wrap.clientWidth - 36);
+  const availH = Math.max(200, wrap.clientHeight - 36);
+  const ratio = Math.max(0.25, Math.min(1, availW / cw, availH / ch));
+  customZoom = Math.round(ratio * 100) / 100;
+  const sel = el('scale');
+  let opt = el('fit-scale-opt');
+  if (!opt) { opt = document.createElement('option'); opt.id = 'fit-scale-opt'; sel.appendChild(opt); }
+  opt.textContent = Math.round(customZoom * 100) + '%';
+  opt.value = opt.textContent;
+  sel.value = opt.value;
+  pan = [0, 0];
+  if (frame.contentWindow) frame.contentWindow.scrollTo(0, 0);
+  applyTransform();
+  reportClientState();
+}
+el('scale').onchange = () => { if (el('scale').selectedOptions[0]?.id !== 'fit-scale-opt') clearCustomZoom(); applyTransform(); reportClientState(); };
 el('zoom-in').onclick = () => {
   const sel = el('scale');
+  clearCustomZoom();
   if (sel.selectedIndex < sel.options.length - 1) { sel.selectedIndex++; applyTransform(); reportClientState(); }
 };
 el('zoom-out').onclick = () => {
   const sel = el('scale');
+  clearCustomZoom();
   if (sel.selectedIndex > 0) { sel.selectedIndex--; applyTransform(); reportClientState(); }
 };
+el('zoom-fit').onclick = fitToViewport;
 el('pan-reset').onclick = () => {
+  clearCustomZoom();
   pan = [0, 0]; el('scale').value = '100%'; applyTransform();
   if (frame.contentWindow) frame.contentWindow.scrollTo(0, 0);
   reportClientState();
@@ -348,6 +381,7 @@ function fmtVal(v) {
 }
 function renderInspector(node) {
   const body = el('inspector-body');
+  el('sel-id-chip').textContent = node ? ('#' + node.id) : '';
   if (!node) {
     body.innerHTML = '<div class="empty-hint">캔버스나 레이어 트리에서 노드를 선택하세요.</div>';
     return;
@@ -374,10 +408,12 @@ function renderInspector(node) {
     s.appendChild(g);
     sections.push(s);
   }
+  const wLabel = node.width !== undefined ? fmtVal(node.width) : (node.box ? `${node.box.width} (auto)` : 'auto');
+  const hLabel = node.height !== undefined ? fmtVal(node.height) : (node.box ? `${node.box.height} (auto)` : 'auto');
   sec('노드', [['ID', node.id], ['타입', node.type], ['이름', node.name], ['표시', node.enabled !== false ? '보임' : '숨김'], ['컴포넌트', node.ref]]);
   sec('크기 · 위치', [
     ['x / y', (node.x ?? 0) + ', ' + (node.y ?? 0)],
-    ['w / h', fmtVal(node.width) + ' × ' + fmtVal(node.height)],
+    ['w / h', wLabel + ' × ' + hLabel],
     ['계산 박스', node.box ? `${node.box.x}, ${node.box.y} (${node.box.width}×${node.box.height})` : null],
     ['회전', node.rotation ? node.rotation + '°' : null],
     ['불투명도', node.opacity !== undefined ? node.opacity : null]
