@@ -401,6 +401,7 @@
 * **desktop:** prepare each member pairing side once ([#16468](https://github.com/morluto/rea/issues/16468)) ([85308d9](https://github.com/morluto/rea/commit/85308d9873e0ee5507283a097f97939bb1ae4775))
 * **desktop:** retain generated JSON record selectors directly ([#16143](https://github.com/morluto/rea/issues/16143)) ([7439a26](https://github.com/morluto/rea/commit/7439a26be50ebd1aac726aa8db8228942fe990dc))
 * **desktop:** reuse added XML field text and ancestor resolution ([#16471](https://github.com/morluto/rea/issues/16471)) ([ee683fe](https://github.com/morluto/rea/commit/ee683fe8270465e51837d48a3f252d5669eee417))
+* **desktop:** reuse JSON array count facts ([#16474](https://github.com/morluto/rea/issues/16474)) ([726fd2d](https://github.com/morluto/rea/commit/726fd2d86caf44c7b49aee86f61ef4cd418b1ea4))
 * **desktop:** reuse withheld export refusal helper ([#15580](https://github.com/morluto/rea/issues/15580)) ([38de12c](https://github.com/morluto/rea/commit/38de12c9b9ff0c9f71a2df79bfd19dfc58e2551a))
 * **desktop:** reuse XML text candidate projection ([#16001](https://github.com/morluto/rea/issues/16001)) ([aad8b47](https://github.com/morluto/rea/commit/aad8b47f7eea3c2208eeac4baf8d0dff9d3374f4))
 * **desktop:** share checkpoint difference rows ([#16425](https://github.com/morluto/rea/issues/16425)) ([00c8617](https://github.com/morluto/rea/commit/00c8617f6932c7d939946974b1c97261a382b92f))
