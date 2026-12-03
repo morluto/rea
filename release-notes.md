@@ -264,6 +264,7 @@
 * **apple:** reuse asset catalog coverage defaults ([#15938](https://github.com/morluto/rea/issues/15938)) ([c3e73a8](https://github.com/morluto/rea/commit/c3e73a808c0113b89611dad28718d8a83fffd9f0))
 * **apple:** share bundle executable error handling ([#15869](https://github.com/morluto/rea/issues/15869)) ([0b24390](https://github.com/morluto/rea/commit/0b243905e47cda04688af82788e069680d32324c))
 * **apple:** share bundle reader cleanup ownership ([#15865](https://github.com/morluto/rea/issues/15865)) ([2f19d05](https://github.com/morluto/rea/commit/2f19d0527a15fd9f2299ee673415b5c6010ebff6))
+* **apple:** share Interface Builder decode coverage assembly ([#16198](https://github.com/morluto/rea/issues/16198)) ([a76b065](https://github.com/morluto/rea/commit/a76b065bd59469c48c8767e17afc693f32998341))
 * **apple:** share keyed archive hierarchy traversal ([#16095](https://github.com/morluto/rea/issues/16095)) ([69458f3](https://github.com/morluto/rea/commit/69458f3077e138696ded90e2a61984039bb51d48))
 * **apple:** share missing bundle layout reporting ([#15757](https://github.com/morluto/rea/issues/15757)) ([6bb42af](https://github.com/morluto/rea/commit/6bb42af594bda51d61982d7b547658498bae8a4d))
 * **architecture:** share module boundary decisions ([#16006](https://github.com/morluto/rea/issues/16006)) ([d167474](https://github.com/morluto/rea/commit/d16747462d239026a3460ef6f2ef538494e5e13a))
