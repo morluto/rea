@@ -369,7 +369,7 @@ it("rejects Prefetch sizes the parser cannot report", async () => {
   for (const invalid of [0, 83, Number.MAX_SAFE_INTEGER + 1, -1, 1.5])
     expect(() =>
       prefetchMetadataSchema.parse({ ...facts, file_bytes: invalid }),
-    ).toThrow();
+    ).toThrow(expect.objectContaining({ issues: expect.any(Array) }));
 });
 
 it("rejects run facts a capture this small could not report", async () => {
@@ -395,7 +395,15 @@ it("rejects run facts a capture this small could not report", async () => {
   ])
     expect(() =>
       prefetchMetadataSchema.parse({ ...facts, ...impossible }),
-    ).toThrow();
+    ).toThrow(
+      expect.objectContaining({
+        issues: expect.arrayContaining([
+          expect.objectContaining({
+            path: [Object.keys(impossible)[0]],
+          }),
+        ]),
+      }),
+    );
   // Each fact becomes possible exactly at the byte the parser can reach it.
   for (const [version, fullFileBytes] of [
     ["17", 128],
@@ -408,7 +416,13 @@ it("rejects run facts a capture this small could not report", async () => {
         file_bytes: fullFileBytes - 1,
         run_time_slots: 1,
       }),
-    ).toThrow();
+    ).toThrow(
+      expect.objectContaining({
+        issues: expect.arrayContaining([
+          expect.objectContaining({ path: ["run_time_slots"] }),
+        ]),
+      }),
+    );
     expect(
       prefetchMetadataSchema.parse({
         ...facts,
@@ -431,7 +445,13 @@ it("rejects run facts a capture this small could not report", async () => {
         file_bytes: runCountBytes - 1,
         run_count: 7,
       }),
-    ).toThrow();
+    ).toThrow(
+      expect.objectContaining({
+        issues: expect.arrayContaining([
+          expect.objectContaining({ path: ["run_count"] }),
+        ]),
+      }),
+    );
     expect(
       prefetchMetadataSchema.parse({
         ...facts,
@@ -467,11 +487,23 @@ it("rejects a name hash that is not eight lowercase hex digits", async () => {
   // Evidence rather than an absent fact.
   expect(() =>
     prefetchMetadataSchema.parse({ ...facts, executable_path_hash: null }),
-  ).toThrow();
+  ).toThrow(
+    expect.objectContaining({
+      issues: expect.arrayContaining([
+        expect.objectContaining({ path: ["executable_path_hash"] }),
+      ]),
+    }),
+  );
   for (const invalid of ["not-a-hash", "1A2B3C4D", "1a2b3c4", "1a2b3c4d5"])
     expect(() =>
       prefetchMetadataSchema.parse({ ...facts, executable_path_hash: invalid }),
-    ).toThrow();
+    ).toThrow(
+      expect.objectContaining({
+        issues: expect.arrayContaining([
+          expect.objectContaining({ path: ["executable_path_hash"] }),
+        ]),
+      }),
+    );
 });
 
 it("bounds the executable name to what the header field holds", async () => {
@@ -499,7 +531,13 @@ it("bounds the executable name to what the header field holds", async () => {
   for (const invalid of ["", "GOOGLE\u0000.EXE", "A".repeat(31)])
     expect(() =>
       prefetchMetadataSchema.parse({ ...facts, executable_name: invalid }),
-    ).toThrow();
+    ).toThrow(
+      expect.objectContaining({
+        issues: expect.arrayContaining([
+          expect.objectContaining({ path: ["executable_name"] }),
+        ]),
+      }),
+    );
 });
 
 it("retries a shared preparation cancelled by another traversal", async () => {
