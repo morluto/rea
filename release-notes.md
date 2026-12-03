@@ -398,6 +398,7 @@
 * **harmony:** collect runtime families during classification ([#15958](https://github.com/morluto/rea/issues/15958)) ([109c7c5](https://github.com/morluto/rea/commit/109c7c5ae3190d7e9fab7e5b8a34f708273bd01f))
 * **il2cpp:** select retained metadata rows directly ([#16081](https://github.com/morluto/rea/issues/16081)) ([a71a4b5](https://github.com/morluto/rea/commit/a71a4b55e9e97762928d08ec5117c8123c7f373c))
 * **il2cpp:** share metadata view state counts ([#15650](https://github.com/morluto/rea/issues/15650)) ([be205c9](https://github.com/morluto/rea/commit/be205c981c0aa24f9f454992c6e283f5d21360b3))
+* **image4:** share DER entry projection ([#16185](https://github.com/morluto/rea/issues/16185)) ([1018091](https://github.com/morluto/rea/commit/101809195508b9a98ac5bf4cd0871512f652cd10))
 * **image4:** share fixed-limit failure projection ([#15484](https://github.com/morluto/rea/issues/15484)) ([16b91f3](https://github.com/morluto/rea/commit/16b91f3e67ac0a1b98e53dea20592d926f40cfb5))
 * **ines:** share region offset construction ([#16104](https://github.com/morluto/rea/issues/16104)) ([33790f4](https://github.com/morluto/rea/commit/33790f479f8aa45f189e295f748b9aa8f2b39478))
 * **inventory:** forward reader-owned snapshot facts ([#15846](https://github.com/morluto/rea/issues/15846)) ([d70e3c0](https://github.com/morluto/rea/commit/d70e3c0afe11a9d3f6428d217d5429bded978c5e))
