@@ -4,7 +4,7 @@ import {
   inspectTizenPackageInputSchema,
   inspectWebosPackageInputSchema,
 } from "../domain/tvPackage/tvPackage.js";
-import { parseTizenPackage } from "./TizenPackageParser.js";
+import { parseTizenPackage, TIZEN_LIMITATIONS } from "./TizenPackageParser.js";
 import { parseWebosPackage } from "./WebosPackageParser.js";
 import { TvPackageProvider } from "./TvPackageProvider.js";
 import {
@@ -81,6 +81,24 @@ const tizenInput = inspectTizenPackageInputSchema.parse({ path: "/app.wgt" });
 const webosInput = inspectWebosPackageInputSchema.parse({ path: "/app.ipk" });
 
 describe("TV package archive fixtures", () => {
+  it("reports config.xml beyond the entry limit without claiming it is absent", async () => {
+    const result = await parseTizenPackage(
+      await zipFixture([
+        ["index.html", "html"],
+        ["config.xml", "<widget/>"],
+      ]),
+      { ...tizenInput, max_entries: 1 },
+    );
+    expect(result.config_xml).toBeNull();
+    expect(result.coverage.truncated).toBe(true);
+    expect(result.coverage.limitations).toContain(
+      "config.xml appears beyond the max_entries limit and was not parsed.",
+    );
+    expect(result.coverage.limitations).not.toContain(
+      TIZEN_LIMITATIONS.noConfigXml,
+    );
+  });
+
   it.each(["config.xml", "author-signature.xml", "signature1.xml"])(
     "refuses a duplicate %s beyond the listing limit",
     async (name) => {
