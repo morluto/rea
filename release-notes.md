@@ -645,6 +645,7 @@
 * **switch:** share fixed header admission ([#15672](https://github.com/morluto/rea/issues/15672)) ([f65df94](https://github.com/morluto/rea/commit/f65df94ce8df3722402f895c4a209a3bd7d9cc9d))
 * **tar:** share gzip carrier tail accounting ([#15885](https://github.com/morluto/rea/issues/15885)) ([2601a0f](https://github.com/morluto/rea/commit/2601a0f615ff6cf9b9c14d25d1460065ec513081))
 * **test:** centralize conformance fixture output paths ([#16092](https://github.com/morluto/rea/issues/16092)) ([d45cb80](https://github.com/morluto/rea/commit/d45cb8016a16b1e2d04d0736d0f0885b98af8682))
+* **test:** derive project groups at declaration ([#16418](https://github.com/morluto/rea/issues/16418)) ([86a3784](https://github.com/morluto/rea/commit/86a378455c9199b223319e075e06fd206f243ace))
 * **test:** reuse sorted discovery inventory ([#16413](https://github.com/morluto/rea/issues/16413)) ([f58f8d8](https://github.com/morluto/rea/commit/f58f8d8afa0f54b3d35cdda5a16405f2e53e1342))
 * **text:** share unpaired surrogate checks ([#15770](https://github.com/morluto/rea/issues/15770)) ([8f8a853](https://github.com/morluto/rea/commit/8f8a8539fc066a3d7f330ea2658171b455fa303b))
 * **tooling:** collect module boundary facts in one pass ([#16111](https://github.com/morluto/rea/issues/16111)) ([6877531](https://github.com/morluto/rea/commit/6877531eae47a350a6a8548c5ba2071608f6d3a1))
