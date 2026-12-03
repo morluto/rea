@@ -98,23 +98,15 @@ describe("PNG visual diff", () => {
   });
 
   it("preserves RGB transparent-color samples when comparing RGBA pixels", () => {
-    const header = Buffer.alloc(13);
-    header.writeUInt32BE(2, 0);
-    header.writeUInt32BE(1, 4);
-    header[8] = 8;
-    header[9] = 2;
     const transparent = Buffer.alloc(6);
     transparent.writeUInt16BE(10, 0);
     transparent.writeUInt16BE(20, 2);
     transparent.writeUInt16BE(30, 4);
     const rgb = createWebScreenshotArtifact(
-      Buffer.concat([
-        Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
-        chunk("IHDR", header),
-        chunk("tRNS", transparent),
-        chunk("IDAT", deflateSync(Buffer.from([0, 10, 20, 30, 10, 20, 31]))),
-        chunk("IEND", Buffer.alloc(0)),
-      ]),
+      encodePng(2, 1, [0, 10, 20, 30, 10, 20, 31], {
+        colorType: 2,
+        transparency: transparent,
+      }),
     );
     const rgba = artifact(2, 1, [10, 20, 30, 0, 10, 20, 31, 255]);
     expect(
@@ -512,31 +504,31 @@ const png = (
   height: number,
   pixels: readonly number[],
 ): Buffer => {
+  const rows: number[] = [];
+  for (let row = 0; row < height; row += 1)
+    rows.push(0, ...pixels.slice(row * width * 4, (row + 1) * width * 4));
+  return encodePng(width, height, rows);
+};
+
+const headerOnlyPng = (width: number, height: number): Buffer =>
+  encodePng(width, height, [0]);
+
+const encodePng = (
+  width: number,
+  height: number,
+  scanlines: readonly number[],
+  format?: { colorType: number; transparency: Buffer },
+): Buffer => {
   const header = Buffer.alloc(13);
   header.writeUInt32BE(width, 0);
   header.writeUInt32BE(height, 4);
   header[8] = 8;
-  header[9] = 6;
-  const rows: number[] = [];
-  for (let row = 0; row < height; row += 1)
-    rows.push(0, ...pixels.slice(row * width * 4, (row + 1) * width * 4));
+  header[9] = format?.colorType ?? 6;
   return Buffer.concat([
     Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
     chunk("IHDR", header),
-    chunk("IDAT", deflateSync(Buffer.from(rows))),
-    chunk("IEND", Buffer.alloc(0)),
-  ]);
-};
-
-const headerOnlyPng = (width: number, height: number): Buffer => {
-  const header = Buffer.alloc(13);
-  header.writeUInt32BE(width, 0);
-  header.writeUInt32BE(height, 4);
-  header.set([8, 6, 0, 0, 0], 8);
-  return Buffer.concat([
-    Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
-    chunk("IHDR", header),
-    chunk("IDAT", deflateSync(Buffer.from([0]))),
+    ...(format === undefined ? [] : [chunk("tRNS", format.transparency)]),
+    chunk("IDAT", deflateSync(Buffer.from(scanlines))),
     chunk("IEND", Buffer.alloc(0)),
   ]);
 };
@@ -557,22 +549,10 @@ const transparencyArtifact = (
   colorType: number,
   transparency: Buffer,
   pixels: readonly number[],
-) => {
-  const header = Buffer.alloc(13);
-  header.writeUInt32BE(1, 0);
-  header.writeUInt32BE(1, 4);
-  header[8] = 8;
-  header[9] = colorType;
-  return createWebScreenshotArtifact(
-    Buffer.concat([
-      Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
-      chunk("IHDR", header),
-      chunk("tRNS", transparency),
-      chunk("IDAT", deflateSync(Buffer.from([0, ...pixels]))),
-      chunk("IEND", Buffer.alloc(0)),
-    ]),
+) =>
+  createWebScreenshotArtifact(
+    encodePng(1, 1, [0, ...pixels], { colorType, transparency }),
   );
-};
 
 describe("PNG scanline reconstruction", () => {
   // Independent PNG encodings, decoded byte-for-byte with Pillow 13.0.0.

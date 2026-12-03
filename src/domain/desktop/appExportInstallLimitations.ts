@@ -41,7 +41,25 @@ const packageFileLimitations = (
     : [
         `REA could not read a package name from these dependencies, so the computer does not install them: ${file.unreadDependencies.join(", ")}.`,
       ]),
+  ...providerLimitations(installed.package_file),
 ];
+
+/** What the export says about dependencies installed as the packages that provided them on the capture host, or why it could not tell which did. */
+const providerLimitations = (
+  file: DesktopPackage["package_file"],
+): readonly string[] => {
+  const provided = Object.entries(file?.dependency_providers ?? {});
+  return [
+    ...(provided.length === 0
+      ? []
+      : [
+          `The capture host had no package named by these dependencies, so the computer installs the packages that provided them there instead: ${provided.map(([name, by]) => `${name} as ${by.join(" and ")}`).join(", ")}.`,
+        ]),
+    ...(file?.dependency_providers_reason === undefined
+      ? []
+      : [`${file.dependency_providers_reason}.`]),
+  ];
+};
 
 /** What the export says about an AppImage or tarball the computer downloads and unpacks. */
 const downloadLimitations = (download: DownloadInstall): readonly string[] => [

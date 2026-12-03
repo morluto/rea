@@ -5,6 +5,7 @@ import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 
 import { validateRepository } from "./github-api.mjs";
+import { isGitHubId } from "./workflow-run.mjs";
 
 const execFileAsync = promisify(execFile);
 const MAX_BUFFER = 16 * 1024 * 1024;
@@ -108,10 +109,7 @@ function validateIdentity({ repository, runId, runAttempt }) {
 }
 
 function parsePositiveInteger(value, name) {
-  if (typeof value === "string" && /^[1-9]\d*$/u.test(value)) {
-    const parsed = Number(value);
-    if (Number.isSafeInteger(parsed)) return parsed;
-  }
+  if (typeof value === "string" && isGitHubId(value)) return Number(value);
   throw new Error(`${name} must be a positive safe integer`);
 }
 
@@ -161,23 +159,21 @@ function normalizeReport({ identity, jobs, observedAt }) {
   const queues = normalizedJobs
     .map(({ queue }) => queue.seconds)
     .filter((value) => value !== null);
-  const completedExecutions = normalizedJobs
-    .filter(
-      ({ status, conclusion }) =>
-        status === "completed" && conclusion !== "skipped",
-    )
+  const completed = normalizedJobs.filter(
+    ({ status }) => status === "completed",
+  );
+  const completedNonSkippedJobs = completed.filter(
+    ({ conclusion }) => conclusion !== "skipped",
+  );
+  const completedExecutions = completedNonSkippedJobs
     .map(({ execution }) => execution.seconds)
     .filter((value) => value !== null);
   const completedDurationSumSeconds = completedExecutions.reduce(
     (sum, seconds) => sum + seconds,
     0,
   );
-  const completedExecutionUnknown = normalizedJobs.filter(
-    ({ status, conclusion, execution }) =>
-      status === "completed" &&
-      conclusion !== "skipped" &&
-      execution.seconds === null,
-  ).length;
+  const completedExecutionUnknown =
+    completedNonSkippedJobs.length - completedExecutions.length;
   const skipped = normalizedJobs.filter(
     ({ conclusion }) => conclusion === "skipped",
   ).length;
@@ -193,21 +189,16 @@ function normalizeReport({ identity, jobs, observedAt }) {
       ...identity,
       observedAt,
       snapshot:
-        normalizedJobs.length > 0 &&
-        normalizedJobs.every(({ status }) => status === "completed")
+        normalizedJobs.length > 0 && completed.length === normalizedJobs.length
           ? "completed job status snapshot; unknown timestamps remain unmeasured"
           : "partial; job statuses may still be queued or in progress",
     },
     counts: {
       jobs: normalizedJobs.length,
-      completed: normalizedJobs.filter(({ status }) => status === "completed")
-        .length,
+      completed: completed.length,
       skipped,
-      queueUnknown: normalizedJobs.filter(({ queue }) => queue.seconds === null)
-        .length,
-      executionUnknown: normalizedJobs.filter(
-        ({ execution }) => execution.seconds === null,
-      ).length,
+      queueUnknown: normalizedJobs.length - queues.length,
+      executionUnknown: normalizedJobs.length - completedExecutions.length,
       completedExecutionUnknown,
     },
     aggregates: {

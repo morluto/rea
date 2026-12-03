@@ -149,16 +149,20 @@ mcpTest(
       const evidenceId = z
         .object({ parent_evidence_id: z.string() })
         .parse(receipt?.normalized_result).parent_evidence_id;
-      const page = await client.callTool({
-        name: "inspect_analysis_view",
-        arguments: {
-          source: {
-            kind: "retained-evidence",
-            evidence_id: evidenceId,
+      const nodes = (filter: { path?: string } = {}) =>
+        client.callTool({
+          name: "inspect_analysis_view",
+          arguments: {
+            source: { kind: "retained-evidence", evidence_id: evidenceId },
+            view: {
+              kind: "devicetree",
+              collection: "nodes",
+              limit: 2,
+              ...filter,
+            },
           },
-          view: { kind: "devicetree", collection: "nodes", limit: 2 },
-        },
-      });
+        });
+      const page = await nodes();
       expect(page.isError, JSON.stringify(page).slice(0, 4000)).not.toBe(true);
       expect(JSON.stringify(page).length).toBeLessThan(65536);
       expect(page.structuredContent).toMatchObject({
@@ -166,6 +170,14 @@ mcpTest(
           kind: "devicetree",
           devicetree: { alias_count: 0, reference_count: 0 },
           items: [{ path: "/" }, { path: "/chosen", property_count: 1 }],
+        },
+      });
+      expect(
+        (await nodes({ path: "/chosen" })).structuredContent,
+      ).toMatchObject({
+        normalized_result: {
+          items: [{ path: "/chosen", property_count: 1, source_index: 1 }],
+          coverage: { total: 1 },
         },
       });
     } finally {

@@ -2,8 +2,7 @@ import { vsixPackageSchema } from "../../../src/domain/vsix/vsixPackage.js";
 import { budgetedSummaryOf } from "../../fixtures/mcpClientProjection.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { ZipReader } from "@zip.js/zip.js";
-import { expect, vi } from "vitest";
+import { expect } from "vitest";
 import { VSIX_PACKAGE_TOOL_CONTRACTS } from "../../../src/contracts/vsix/vsixPackageToolContracts.js";
 import { contractNamed } from "../../../src/cli/contractCliDescription.js";
 import { createServer } from "../../../src/server/createServer.js";
@@ -11,6 +10,7 @@ import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { vsixPackageFixture } from "../../../src/vsix/VsixPackage.fixture.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { zstandardZipRefusalFixture } from "../../fixtures/zipZstandard.js";
 import { mcpTest, type TestMcp } from "../../support/mcp/mcpFixture.js";
 import {
   testDeliveryEnvironment,
@@ -298,26 +298,13 @@ mcpTest(
   "advises a fixed allowance, not more memory, for a Zstandard window refusal",
   async ({ mcp }) => {
     const { client, session } = await connect(mcp);
-    const refusal = Object.assign(new Error("Frame requires too much memory"), {
-      code: "ZSTD_error_frameParameter_windowTooLarge",
-    });
-    const original = ZipReader.prototype.getEntriesGenerator;
-    const enumeration = vi
-      .spyOn(ZipReader.prototype, "getEntriesGenerator")
-      .mockImplementation(async function* (this: ZipReader<unknown>, options) {
-        for await (const entry of original.call(this, options)) {
-          if (entry.filename === "extension.vsixmanifest" && !entry.directory) {
-            entry.compressionMethod = 93;
-            entry.getData = () => Promise.reject(refusal);
-          }
-          yield entry;
-        }
-        return true;
-      });
     try {
       const root = await createTestTempDirectory("rea-vsix-mcp-");
       const path = join(root, "demo.hello.vsix");
-      await writeFile(path, await vsixPackageFixture());
+      await writeFile(
+        path,
+        zstandardZipRefusalFixture("extension.vsixmanifest", "window"),
+      );
       const response = await client.callTool({
         name: "inspect_vsix_package",
         arguments: { path },
@@ -336,7 +323,6 @@ mcpTest(
         unit: "bytes",
       });
     } finally {
-      enumeration.mockRestore();
       await session.close();
     }
   },
@@ -346,26 +332,13 @@ mcpTest(
   "reports a Zstandard dictionary member as an unsupported target, not a malformed package",
   async ({ mcp }) => {
     const { client, session } = await connect(mcp);
-    const refusal = Object.assign(new Error("Dictionary mismatch"), {
-      code: "ZSTD_error_dictionary_wrong",
-    });
-    const original = ZipReader.prototype.getEntriesGenerator;
-    const enumeration = vi
-      .spyOn(ZipReader.prototype, "getEntriesGenerator")
-      .mockImplementation(async function* (this: ZipReader<unknown>, options) {
-        for await (const entry of original.call(this, options)) {
-          if (entry.filename === "extension.vsixmanifest" && !entry.directory) {
-            entry.compressionMethod = 93;
-            entry.getData = () => Promise.reject(refusal);
-          }
-          yield entry;
-        }
-        return true;
-      });
     try {
       const root = await createTestTempDirectory("rea-vsix-mcp-");
       const path = join(root, "demo.hello.vsix");
-      await writeFile(path, await vsixPackageFixture());
+      await writeFile(
+        path,
+        zstandardZipRefusalFixture("extension.vsixmanifest", "dictionary"),
+      );
       const response = await client.callTool({
         name: "inspect_vsix_package",
         arguments: { path },
@@ -374,7 +347,6 @@ mcpTest(
       expect(error.code).toBe("unsupported_target");
       expect(error.message).toMatch(/Zstandard dictionary/u);
     } finally {
-      enumeration.mockRestore();
       await session.close();
     }
   },

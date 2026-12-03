@@ -1650,74 +1650,31 @@ it.each([
     "tests/boundary/filesystem/inesCancellation.test.ts",
     { code: true, apple: true, package: false, runtime: false },
   ],
-  [
+  ...[
     "scripts/ci/qualified-package-envelope.mjs",
-    { code: true, package: true, runtime: true, apple: false },
-  ],
-  [
     "scripts/ci/prepare-npm-publication.mjs",
-    { code: true, package: true, runtime: true, apple: false },
-  ],
-  [
     "scripts/ci/npm-release-state.mjs",
-    { code: true, package: true, runtime: true, apple: false },
-  ],
-  [
     "tests/boundary/filesystem/windowsNpxRegistration.test.ts",
-    { code: true, package: true, runtime: true, apple: false },
-  ],
-  [
     "tests/boundary/filesystem/clientConfigurationEnvironment.test.ts",
-    { code: true, package: true, runtime: true, apple: false },
-  ],
-  [
     "tests/boundary/filesystem/clientConfigurationLayeredEnvironment.test.ts",
-    { code: true, package: true, runtime: true, apple: false },
-  ],
-  [
     "tests/acceptance/setup/registrationRuntimeEnvironmentCli.test.ts",
-    { code: true, package: true, runtime: true, apple: false },
-  ],
-  [
     "src/application/ClientRegistrationEnvironment.ts",
-    { code: true, package: true, runtime: true, apple: false },
-  ],
-  [
     "src/application/ClientRegistrationStatus.ts",
-    { code: true, package: true, runtime: true, apple: false },
-  ],
-  [
     "src/application/ClientRegistrationIdentity.ts",
-    { code: true, package: true, runtime: true, apple: false },
-  ],
-  [
     "src/application/ClientConfigurationDocument.ts",
-    { code: true, package: true, runtime: true, apple: false },
-  ],
-  [
     "src/application/ClientConfigurationFiles.ts",
-    { code: true, package: true, runtime: true, apple: false },
-  ],
-  [
     "src/application/ClientConfigurationPublication.ts",
-    { code: true, package: true, runtime: true, apple: false },
-  ],
-  [
     "src/application/ClientConfigurationCleanup.ts",
-    { code: true, package: true, runtime: true, apple: false },
-  ],
-  [
     "src/application/DshCordisPatch.ts",
-    { code: true, package: true, runtime: true, apple: false },
-  ],
-  [
     "src/application/DshCordisYaml.ts",
-    { code: true, package: true, runtime: true, apple: false },
-  ],
-  [
     "src/desktop/AgentEnvBridgeSources.ts",
-    { code: true, package: true, runtime: true, apple: false },
-  ],
+  ].map(
+    (path) =>
+      [
+        path,
+        { code: true, package: true, runtime: true, apple: false },
+      ] satisfies [string, Record<string, boolean>],
+  ),
   [
     "scripts/verify-packed-bridge.mjs",
     {
@@ -2463,6 +2420,7 @@ const scopesSchema = z.object({
     }),
   ),
   MANUAL_VERIFIERS: z.array(z.string()),
+  AUTOMATIC_VERIFIERS: z.array(z.string()),
 });
 
 const loadScopes = async () =>
@@ -2514,7 +2472,8 @@ it("owns every explicit native-host test path with the lane that runs it", async
 });
 
 it("never runs a manual-only verifier from an automatic workflow", async () => {
-  const { MANUAL_VERIFIERS, CI_LANES } = await loadScopes();
+  const { MANUAL_VERIFIERS, AUTOMATIC_VERIFIERS, CI_LANES } =
+    await loadScopes();
   const ownedAutomaticInputs = Object.values(CI_LANES).flatMap(
     (lane) => lane.earlyInputs ?? [],
   );
@@ -2557,9 +2516,15 @@ it("never runs a manual-only verifier from an automatic workflow", async () => {
   }
   expect(files.size).toBeGreaterThan(0);
   expect(
+    [...files].filter((file) =>
+      AUTOMATIC_VERIFIERS.some((pattern) => matchesGlob(file, pattern)),
+    ),
+  ).toEqual(AUTOMATIC_VERIFIERS);
+  expect(
     [...files].filter(
       (file) =>
         MANUAL_VERIFIERS.some((pattern) => matchesGlob(file, pattern)) &&
+        !AUTOMATIC_VERIFIERS.some((pattern) => matchesGlob(file, pattern)) &&
         !ownedAutomaticInputs.some((pattern) => matchesGlob(file, pattern)),
     ),
   ).toEqual([]);
@@ -2569,6 +2534,7 @@ it.each([
   "scripts/run-typescript.mjs",
   "scripts/run-typescript.d.mts",
   "scripts/run-turbo.mjs",
+  "scripts/run-turbo.d.mts",
   "turbo.json",
   "tsconfig.json",
   "tsconfig.build.json",

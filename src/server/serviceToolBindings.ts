@@ -40,7 +40,7 @@ import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import type { WebSourceLocationService } from "../application/WebSourceLocationService.js";
 import { toolContract } from "../contracts/toolContracts.js";
 import { redactExplicitFailure } from "../domain/explicitSensitiveFailure.js";
-import { analysisInputErrorFromIssues } from "../domain/inputIssueProjection.js";
+import { parseAnalysisInput } from "../application/AnalysisInput.js";
 import { err, ok, type Result } from "../domain/result.js";
 import { ownedJsonValueSchema, type JsonValue } from "../domain/jsonValue.js";
 import {
@@ -416,20 +416,19 @@ const SERVICE_TOOL_BINDINGS = {
         // issue paths as plain text.
         admission: "application",
         run: async (rawInput, options) => {
-          const parsed = contract.inputSchema.safeParse(rawInput);
-          if (!parsed.success)
+          const parsed = parseAnalysisInput(
+            contract.name,
+            rawInput,
+            contract.inputSchema,
+          );
+          if (!parsed.ok)
             return err(
               redactExplicitFailure(
-                analysisInputErrorFromIssues(
-                  contract.name,
-                  parsed.error.issues,
-                  rawInput,
-                  { cause: parsed.error },
-                ),
+                parsed.error,
                 captureSensitiveValues(rawInput),
               ),
             );
-          const { detail, ...input } = parsed.data;
+          const { detail, ...input } = parsed.value;
           const parameters = detail === undefined ? {} : { detail };
           const ready = delivery.preflight(parameters);
           if (!ready.ok) return ready;
@@ -487,13 +486,17 @@ const SERVICE_TOOL_BINDINGS = {
   analysisSettings: (({ settings, delivery }) => ({
     inspect_analysis_settings: {
       admission: "sdk",
-      value: async (input) =>
-        jsonValueResult(
-          ok({
-            ...settings.inspect(input),
-            constraints: analysisSettingsConstraints(delivery),
-          }),
-        ),
+      value: async (input) => {
+        const inspected = settings.inspect(input);
+        return jsonValueResult(
+          inspected.ok
+            ? ok({
+                ...inspected.value,
+                constraints: analysisSettingsConstraints(delivery),
+              })
+            : inspected,
+        );
+      },
     },
     update_analysis_settings: {
       admission: "application",
@@ -776,17 +779,13 @@ const SERVICE_TOOL_BINDINGS = {
       inspect_binary_layout: {
         admission: "application",
         run: async (rawInput, options) => {
-          const parsed = contract.inputSchema.safeParse(rawInput);
-          if (!parsed.success)
-            return err(
-              analysisInputErrorFromIssues(
-                contract.name,
-                parsed.error.issues,
-                rawInput,
-                { cause: parsed.error },
-              ),
-            );
-          const { detail, ...input } = parsed.data;
+          const parsed = parseAnalysisInput(
+            contract.name,
+            rawInput,
+            contract.inputSchema,
+          );
+          if (!parsed.ok) return parsed;
+          const { detail, ...input } = parsed.value;
           const parameters = detail === undefined ? {} : { detail };
           const ready = delivery.preflight(parameters);
           if (!ready.ok) return ready;

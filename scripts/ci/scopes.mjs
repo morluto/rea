@@ -230,7 +230,7 @@ const PATH_SCOPES = {
     // Both host compilers must be exercised when their installation, options,
     // or entrypoints change; Linux's accelerated checker cannot stand in for Go.
     "scripts/run-typescript.*",
-    "scripts/run-turbo.mjs",
+    "scripts/run-turbo.*",
     "turbo.json",
     "tsconfig.json",
     "tsconfig.build.json",
@@ -887,3 +887,7 @@ export const MANUAL_VERIFIERS = [
   "scripts/lib/ghidra-*-snapshot-e2e.mjs",
   "scripts/lib/real-ghidra-snapshot-lifecycle.mjs",
 ];
+
+// The OpenCode verifier also runs in the pull-request registration workflow.
+// Keep edits to it out of the manual-only verifier path.
+export const AUTOMATIC_VERIFIERS = ["scripts/verify-opencode-client.mjs"];

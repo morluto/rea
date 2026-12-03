@@ -133,6 +133,14 @@ export const machoSelectionAnswersArchitecture = (
         machoSliceSubtypeSelector(selection.cpu_type, selection.cpu_subtype) ===
           architecture);
 
+/** Match the selected artifact path and optional universal slice. */
+export const metadataReportAnswersSelection = (
+  report: { artifact: { path: string }; selected_slice?: MachoTargetSelection },
+  input: { path: string; architecture?: MachoSliceArchitecture | undefined },
+): boolean =>
+  report.artifact.path === input.path &&
+  machoSelectionAnswersArchitecture(report.selected_slice, input.architecture);
+
 /** Confirm the selected header's CPU family agrees with the caller's request. */
 export const machoTargetSelectionMatchesArchitecture = (
   selection: MachoTargetSelection,
