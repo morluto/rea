@@ -10,6 +10,8 @@ import type {
   AnalysisProviderSelection,
 } from "./AnalysisProviderRegistry.js";
 
+export type ProviderSelectionEvidenceOmission = "capacity" | "memory";
+
 /**
  * Closed vocabulary for the deterministic rule that produced a selection.
  *

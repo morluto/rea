@@ -1410,11 +1410,15 @@ engine. Reopen that target with a concrete `provider_id` before a deep operation
 While selection is pending, an operation with eligible providers returns
 `details.selection_reason: "ambiguous"` and names the candidates that can supply it.
 
-Each distinct decision retains one `rea.provider-selection` Evidence record with
+Each distinct decision involving configured candidates retains one
+`rea.provider-selection` Evidence record with
 the selector, decision rule, provider and candidate facts. Its authority is
 `analyst-inference`, confidence is `derived`, and `caller_rationale` is `null`.
 Equivalent reopens reuse the Evidence identity. A new choice for the same
 live provider updates the selection and retains the engine, run ID and snapshot.
+If the investigation's capacity or memory budget is exhausted, target
+admission continues and `analysis_provider_selection_evidence_omitted` reports
+the limiting resource. A subsequent open can retry retaining the decision.
 Selection Evidence carries no analysis profile and is separate from the provider
 provenance attached to fresh analysis observations.
 

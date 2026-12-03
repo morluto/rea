@@ -25,6 +25,7 @@ import {
 import {
   AnalysisCancelledError,
   AnalysisCapabilityUnavailableError,
+  AnalysisResourceConstraintError,
   isAborted,
   cancelledBy,
   OwnerCancellation,
@@ -50,6 +51,8 @@ import type {
   BinarySessionPort,
   BinaryOpenResult,
   OpenSelectionReceipt,
+  BinarySessionStatusOptions,
+  BinarySessionStatusSnapshot,
 } from "./BinarySessionPort.js";
 import { binaryTargetSummary } from "./BinaryTargetSummary.js";
 import {
@@ -76,10 +79,6 @@ import {
   requiresNativeSourceAdmissionBeforeReplay,
   snapshotNotSavedLimitation,
 } from "./AnalysisSnapshotCache.js";
-import type {
-  BinarySessionStatusOptions,
-  BinarySessionStatusSnapshot,
-} from "./BinarySessionPort.js";
 import { pendingProviderCandidates } from "./AutoProviderSelectionPolicy.js";
 import {
   resolveSessionOpen,
@@ -99,7 +98,10 @@ import {
   type EngineCloseReport,
 } from "../../domain/engineCloseReport.js";
 import { closeAnalysisClient } from "../../providers/AnalysisClientCleanup.js";
-import { createProviderSelectionEvidence } from "./ProviderSelectionEvidence.js";
+import {
+  createProviderSelectionEvidence,
+  type ProviderSelectionEvidenceOmission,
+} from "./ProviderSelectionEvidence.js";
 import { bundleExecutableProvenance } from "../../domain/apple/bundleExecutableProvenance.js";
 import {
   analysisErrorWithCleanupDependencies,
@@ -145,6 +147,9 @@ interface SessionBinding extends SessionRun {
   readonly target: BinaryTarget;
   readonly profile: AnalysisProfileCommitment | null;
   readonly profilelessWorkflowProfile?: AnalysisProfileCommitment;
+  readonly selectionEvidenceOmission?:
+    | ProviderSelectionEvidenceOmission
+    | undefined;
   nativeSourceAdmitted: boolean;
 }
 
@@ -433,15 +438,13 @@ export class BinarySession
       const imported = this.importAnalysisSnapshot(options.snapshot);
       if (!imported.ok) return imported;
     }
-    // An identical route object means the caller's selector resolved to the
-    // decision already in force, so there is nothing new to record or adopt.
-    if (route !== retained.route) {
-      // Record before adopting: a failed write must leave the retained session
-      // exactly as it was, because its client is still valid.
+    let selectionEvidenceOmission = retained.selectionEvidenceOmission;
+    if (route !== retained.route || selectionEvidenceOmission !== undefined) {
       const recorded = this.#recordProviderSelection(target, route);
       if (!recorded.ok) return recorded;
+      selectionEvidenceOmission = recorded.value;
     }
-    this.#active = { ...retained, target, route };
+    this.#active = { ...retained, target, route, selectionEvidenceOmission };
     return ok(target);
   }
 
@@ -810,6 +813,11 @@ export class BinarySession
       this.#active = undefined;
       return err(await this.#failedOpen(run, previous, recorded.error));
     }
+    if (recorded.value !== undefined)
+      this.#active = {
+        ...this.#active,
+        selectionEvidenceOmission: recorded.value,
+      };
     return ok(target);
   }
 
@@ -944,13 +952,23 @@ export class BinarySession
   #recordProviderSelection(
     target: BinaryTarget,
     route: SessionProviderRoute,
-  ): Result<null, AnalysisError> {
+  ): Result<ProviderSelectionEvidenceOmission | undefined, AnalysisError> {
     const selection = route.selection;
-    if (selection === undefined) return ok(null);
+    if (selection === undefined || selection.candidates.length === 0)
+      return ok(undefined);
     const created = createProviderSelectionEvidence(target, selection);
     if (!created.ok) return created;
     const recorded = this.recordEvidence(created.value);
-    return recorded.ok ? ok(null) : recorded;
+    if (recorded.ok) return ok(undefined);
+    const failure = recorded.error;
+    // Target admission has its own authority and cleanup. The bounded
+    // investigation ledger can refuse this optional history independently.
+    if (
+      failure instanceof AnalysisResourceConstraintError &&
+      (failure.resource === "capacity" || failure.resource === "memory")
+    )
+      return ok(failure.resource);
+    return recorded;
   }
 
   /**
@@ -1432,6 +1450,7 @@ export class BinarySession
     const client = run?.client;
     const cleanupRetry = this.#statusCleanupRetry();
     const route = this.#currentRoute();
+    const selectionEvidenceOmission = this.#active?.selectionEvidenceOmission;
     const status = await binarySessionStatus({
       ...options,
       investigation: this.investigationStatistics(),
@@ -1443,6 +1462,9 @@ export class BinarySession
             resourceCapabilities: resourceRun.capabilities,
           }),
       route,
+      ...(selectionEvidenceOmission === undefined
+        ? {}
+        : { selectionEvidenceOmission }),
       router: this.#providerRouter,
       runtimeUnavailability: this.#runtimeAvailability.entries,
       runId: run?.runId,

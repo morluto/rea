@@ -661,6 +661,12 @@ export const sessionProviderFacts = z
       .describe(
         "When provider candidate observations were collected: this status request, the retained target selection, or not applicable to a resource-only session.",
       ),
+    analysis_provider_selection_evidence_omitted: z
+      .enum(["capacity", "memory"])
+      .optional()
+      .describe(
+        "The investigation budget that prevented retention of the active provider selection decision.",
+      ),
     analysis_provider_binding: z
       .object({
         provider: providerIdentity,
