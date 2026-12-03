@@ -390,6 +390,49 @@ describe("decompile_all manifest", () => {
     ).toBe(true);
   });
 
+  it("writes an index whose JSON is longer than one string can hold", async () => {
+    const procedures = Array.from({ length: 40 }, (_, index) => ({
+      address: `0x${(0x1000 + index * 0x10).toString(16)}`,
+      name: `Foo::fn${index.toString()}`,
+    }));
+    const { tools } = harness({ procedures });
+    const stringify = JSON.stringify.bind(JSON);
+    const maxIndexStringLength = 8192;
+    const limit = vi
+      .spyOn(JSON, "stringify")
+      .mockImplementation((...args: Parameters<typeof JSON.stringify>) => {
+        const [value] = args;
+        const text = stringify(...args);
+        if (
+          typeof value === "object" &&
+          value !== null &&
+          "functions" in value &&
+          text.length > maxIndexStringLength
+        )
+          throw new RangeError("Invalid string length");
+        return text;
+      });
+    let result: Awaited<ReturnType<typeof run>>;
+    try {
+      result = await run(tools, directory());
+    } finally {
+      limit.mockRestore();
+    }
+
+    if (!result.ok) throw result.error;
+    expect(result.value).toMatchObject({ counts: { written: 40, failed: 0 } });
+    const text = await readFile(
+      join(directory(), DECOMPILE_DIRECTORY_INDEX_NAME),
+      "utf8",
+    );
+    expect(text.length).toBeGreaterThan(maxIndexStringLength);
+    const index = decompileDirectoryIndexSchema.parse(JSON.parse(text));
+    expect(text).toBe(`${JSON.stringify(index, null, 2)}\n`);
+    expect(index.functions.map((record) => record.address)).toEqual(
+      procedures.map((procedure) => procedure.address),
+    );
+  });
+
   it("attributes failures and continues writing later functions", async () => {
     const { tools } = harness({
       fail: { "0x1000": "timeout", "0x2000": "error" },
