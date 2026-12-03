@@ -249,6 +249,7 @@
 ### Code Refactoring
 
 * **analysis-view:** reuse Devicetree page selection ([#16096](https://github.com/morluto/rea/issues/16096)) ([9880145](https://github.com/morluto/rea/commit/9880145c572f156879fe0599d6be63f850ff041c))
+* **analysis-view:** share JavaScript fact selection ([#16164](https://github.com/morluto/rea/issues/16164)) ([69d68e2](https://github.com/morluto/rea/commit/69d68e2b504b64e1c1fce5a00e097558c9bbaa90))
 * **analysis-view:** share required Protobuf page fields ([#16087](https://github.com/morluto/rea/issues/16087)) ([f910b59](https://github.com/morluto/rea/commit/f910b59e58e8f8cf6257a3a191f89f91f10f6e03))
 * **android:** share boot component placement ([#16110](https://github.com/morluto/rea/issues/16110)) ([cccee45](https://github.com/morluto/rea/commit/cccee4500d1054355a1ca2e01f1332cdf61ef994))
 * **android:** share named member paging ([#15850](https://github.com/morluto/rea/issues/15850)) ([1f51cd9](https://github.com/morluto/rea/commit/1f51cd9adfe644ea9a174e85045b21c11c57517b))
@@ -372,6 +373,7 @@
 * **evtx:** return the published chunk row from the reader ([#16158](https://github.com/morluto/rea/issues/16158)) ([1cfca6c](https://github.com/morluto/rea/commit/1cfca6c987c1b08f288ee8804187135496184ee7))
 * **evtx:** share artifact summary projection helpers ([#15783](https://github.com/morluto/rea/issues/15783)) ([11ff41d](https://github.com/morluto/rea/commit/11ff41ddbbe0830972dc0b292751a89f463b1948))
 * **exports:** share exact and prefix name identity checks ([#16137](https://github.com/morluto/rea/issues/16137)) ([538e388](https://github.com/morluto/rea/commit/538e388e7428e56dcdf4ce531545c9016f8bf40a))
+* **firmware:** aggregate source spans with address runs ([#16165](https://github.com/morluto/rea/issues/16165)) ([6da69f7](https://github.com/morluto/rea/commit/6da69f7f842912da6cbf50c48f35284e7ef6af57))
 * **firmware:** derive the vector table summary schema ([#16070](https://github.com/morluto/rea/issues/16070)) ([c9b9376](https://github.com/morluto/rea/commit/c9b9376fc647b976a2878927eec70c22663be4d1))
 * **firmware:** reuse unsigned big-endian readers ([#15646](https://github.com/morluto/rea/issues/15646)) ([1bcf6ed](https://github.com/morluto/rea/commit/1bcf6eda476bb860607843da43937678a4250920))
 * **firmware:** share admitted-file decoder buffering ([#15198](https://github.com/morluto/rea/issues/15198)) ([22511ed](https://github.com/morluto/rea/commit/22511ed8c4a81ac2bdee2545ec9d425e4bab715e))
