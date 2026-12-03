@@ -960,27 +960,19 @@ to decode ARM M-profile exception/IRQ tables for the raw-image variant names
 or RISC-V `mtvec` jump slots, flag clear Thumb bit-0 anomalies and shared dummy
 handlers, and optionally bind CMSIS-SVD `<interrupt>` names via `svd_xml`.
 See [firmware vector tables](https://github.com/morluto/rea/blob/main/docs/guides/firmware/firmware-vector-tables.md).
-For RISC-V (`riscv32`/`riscv64`), MIPS32 (`mips32le`/`mips32be`), PowerPC (`ppc32be`),
-or bare-metal ARM64 (`arm64`) firmware images, use `inspect_firmware_mmio_synthesis`
-(`rea inspect-firmware-mmio-synthesis PATH --architecture ARCH --base-address HEX`)
-to disassemble split-immediate register pairs (`LUI`/`AUIPC`/`C.LUI`, `LUI` + `ORI`/`ADDIU`,
-`LIS` + `ORI`/`ADDI`, `ADRP` + `ADD`/load/store), map MIPS `KSEG1` virtual addresses to
-physical offsets, and bind optional CMSIS-SVD `<peripheral>` and `<register>` names.
-See [firmware split-immediate MMIO disassembly](https://github.com/morluto/rea/blob/main/docs/guides/firmware/firmware-mmio-synthesis.md).
+For raw firmware at a known `base_address`, use `inspect_firmware_mmio`
+(`rea inspect-firmware-mmio PATH --architecture ARCH --base-address HEX [--svd-xml XML] [--detail summary]`)
+to find the peripheral addresses the code accesses: literal-pool loads for
+`arm-thumb`, `arm-a32` and `xtensa`, and split-immediate pairs for `riscv32`/`riscv64`,
+`mips32le`/`mips32be`, `ppc32be` and `arm64`, attributed to optional CMSIS-SVD
+peripherals and registers or architectural blocks. Page retained `accesses` and
+`peripheral_groups` with `inspect_analysis_view` kind `firmware-mmio`.
+See [firmware MMIO access disassembly](https://github.com/morluto/rea/blob/main/docs/guides/firmware/firmware-mmio.md).
 For ESP32/ESP8266 flash dumps or carved `partitions/nvs.bin` files (`esp-nvs`), use
 `inspect_esp_nvs` (`rea inspect-esp-nvs PATH [--partition-offset N] [--partition-bytes N]`)
 to decode ESP-IDF v1/v2 Non-Volatile Storage pages, CRC32 checksums, namespaces,
 strings, integers, floats, and multi-chunk v2 blobs, marking older copies of a
 key `superseded`; encrypted NVS entries are not decrypted. See [ESP-IDF NVS partitions](https://github.com/morluto/rea/blob/main/docs/guides/firmware/esp-nvs.md).
-For stripped or headerless ARM Cortex-M/A32 (`arm-thumb`, `arm-a32`) and
-Espressif Xtensa (`xtensa`) firmware slices at a known `base_address`, use
-`inspect_firmware_literal_pools` (`rea inspect-firmware-literal-pools PATH --isa <arm-thumb|arm-a32|xtensa> --base-address <hex> [--svd-xml <xml>] [--detail summary]`)
-to disassemble PC-relative literal-pool loads (`LDR Rt,[PC,#imm]` / `LDR.W` / `L32R`),
-resolve 32-bit loaded constants, and attribute CMSIS-SVD `<peripheral>` blocks,
-Cortex-M PPB/SCS (`SCB`, `NVIC`, `SysTick`, `MPU`, `SAU`, `FPU` for `arm-thumb`),
-and peripheral MMIO targets before or without opening an external deep
-disassembler; page retained `mmio_summary` and `references` with
-`inspect_analysis_view` kind `firmware-literal-pools`. See [Firmware literal-pool MMIO disassembly](https://github.com/morluto/rea/blob/main/docs/guides/firmware/firmware-literal-pools.md).
 When analyzing disassembled bootloaders, RTOS handlers, kernels, or BIOS/UEFI
 functions in an open target, use `inspect_procedure_hardware_instructions`
 (`rea inspect-procedure-hardware-instructions TARGET PROCEDURE --hardware-architecture ARCH`)
