@@ -363,6 +363,7 @@ describe("firmwareLiteralPools domain scanner", () => {
     });
     expect(profiled).toEqual({
       regionKind: "svd_peripheral",
+      svdAmbiguous: false,
       architecturalBlock: null,
       svdPeripheral: "SYSCTL",
       svdRegisterOffset: "0x4",
@@ -1252,5 +1253,60 @@ describe("firmwareLiteralPools domain scanner", () => {
         svdRegisterOffset: "0x40",
       });
     }
+  });
+
+  it("keeps literal-pool constants that competing equal-width SVD peripherals cover, unnamed with an anomaly", () => {
+    // A32 `ldr r0, [pc, #0]` at 0 loads the word at 8 (0x1c200004).
+    const image = Buffer.alloc(12, 0x00);
+    image.writeUInt32LE(0xe59f_0000, 0);
+    image.writeUInt32LE(0xe1a0_0000, 4);
+    image.writeUInt32LE(0x1c20_0004, 8);
+    const block = (name: string) =>
+      `<peripheral><name>${name}</name><baseAddress>0x1c200000</baseAddress><addressBlock><offset>0x0</offset><size>0x100</size><usage>registers</usage></addressBlock></peripheral>`;
+    const scan = (peripherals: string) => {
+      const svd = parseSvdPeripheralSpans(
+        `<device><peripherals>${peripherals}</peripherals></device>`,
+      );
+      if (!svd.ok) throw new Error("expected SVD");
+      const res = scanFirmwareLiteralPools({
+        artifact: { path: "/tmp/a32.bin", sha256: "c".repeat(64), bytes: 12 },
+        fileBytes: image,
+        architecture: "arm-a32",
+        baseAddressHex: "0x00000000",
+        scanOffset: 0,
+        maxScanBytes: 12,
+        mmioOnly: true,
+        svdSupplied: true,
+        svdProfile: svd.value,
+      });
+      if (!res.ok) throw new Error("expected scan");
+      return res.value;
+    };
+    const named = scan(block("TIMER0"));
+    expect(named.accesses).toMatchObject([
+      { address: "0x1c200004", peripheral_name: "TIMER0" },
+    ]);
+    expect(named.anomalies).toEqual([]);
+
+    const ambiguous = scan(block("TIMER0") + block("TIMER1"));
+    expect(ambiguous.accesses).toMatchObject([
+      {
+        address: "0x1c200004",
+        region_kind: "svd_peripheral",
+        peripheral_name: null,
+        register_offset: null,
+      },
+    ]);
+    expect(ambiguous.anomalies).toEqual([
+      "Loaded constant 0x1c200004 lies in more than one equal-width CMSIS-SVD peripheral; peripheral_name remains null.",
+    ]);
+    expect(ambiguous.peripheral_groups).toMatchObject([
+      {
+        base_address: "0x1c200000",
+        region_kind: "svd_peripheral",
+        basis: "explicit_profile",
+      },
+    ]);
+    expect(ambiguous.svd_profile.matched_access_count).toBe(0);
   });
 });

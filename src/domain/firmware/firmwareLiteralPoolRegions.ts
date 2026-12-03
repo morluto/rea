@@ -56,6 +56,8 @@ export type SvdPeripheralParseError =
 
 export interface ConstantClassification {
   readonly regionKind: FirmwareMmioRegionKind;
+  /** Competing equal-width CMSIS-SVD peripherals cover the constant, so none is named. */
+  readonly svdAmbiguous: boolean;
   readonly architecturalBlock: string | null;
   readonly svdPeripheral: string | null;
   readonly svdRegisterOffset: string | null;
@@ -2085,10 +2087,15 @@ const classifyCortexMPpbBlock = (value: number): string | null => {
   return null;
 };
 
+/** A unique CMSIS-SVD peripheral at an address, or coverage by competing equal-width peripherals. */
+export type LiteralPoolSvdMatch =
+  | { readonly name: string; readonly baseAddress: number }
+  | "ambiguous";
+
 export const findSvdMatch = (
   value: number,
   svdProfile: SvdPeripheralProfile,
-): { readonly name: string; readonly baseAddress: number } | undefined => {
+): LiteralPoolSvdMatch | undefined => {
   const segments = svdProfile.segments;
   let low = 0;
   let high = segments.length - 1;
@@ -2100,7 +2107,7 @@ export const findSvdMatch = (
     } else if (value >= seg.endAddress) {
       low = mid + 1;
     } else {
-      return seg.match ?? undefined;
+      return seg.match ?? "ambiguous";
     }
   }
   return undefined;
@@ -2110,6 +2117,7 @@ const nonMmioClassification = (
   regionKind: FirmwareMmioRegionKind,
 ): ConstantClassification => ({
   regionKind,
+  svdAmbiguous: false,
   architecturalBlock: null,
   svdPeripheral: null,
   svdRegisterOffset: null,
@@ -2125,6 +2133,7 @@ const classifyExplicitSvdMatch = (
   if (isa === "arm-thumb" && u32 >= 0xe000_0000 && u32 <= 0xe00f_ffff) {
     return {
       regionKind: "cortex_m_ppb_scs",
+      svdAmbiguous: false,
       architecturalBlock: classifyCortexMPpbBlock(u32),
       svdPeripheral: svdMatch.name,
       svdRegisterOffset,
@@ -2139,6 +2148,7 @@ const classifyExplicitSvdMatch = (
         : "svd_peripheral";
   return {
     regionKind,
+    svdAmbiguous: false,
     architecturalBlock: null,
     svdPeripheral: svdMatch.name,
     svdRegisterOffset,
@@ -2153,6 +2163,7 @@ const classifyThumbArchitecturalFallback = (
   if (u32 >= 0xe000_0000 && u32 <= 0xe00f_ffff) {
     return {
       regionKind: "cortex_m_ppb_scs",
+      svdAmbiguous: false,
       architecturalBlock: classifyCortexMPpbBlock(u32),
       svdPeripheral: null,
       svdRegisterOffset: null,
@@ -2162,6 +2173,7 @@ const classifyThumbArchitecturalFallback = (
   if (u32 >= 0x4000_0000 && u32 <= 0x5fff_ffff) {
     return {
       regionKind: "cortex_m_peripheral",
+      svdAmbiguous: false,
       architecturalBlock: null,
       svdPeripheral: null,
       svdRegisterOffset: null,
@@ -2183,6 +2195,7 @@ const classifyXtensaArchitecturalFallback = (
   if (isEspPeriphBus) {
     return {
       regionKind: "esp_peripheral",
+      svdAmbiguous: false,
       architecturalBlock: null,
       svdPeripheral: null,
       svdRegisterOffset: null,
@@ -2218,6 +2231,23 @@ export const classifyLoadedConstant = (options: {
 }): ConstantClassification => {
   const u32 = options.value >>> 0;
   const svdMatch = findSvdMatch(u32, options.svdProfile);
+  if (svdMatch === "ambiguous") {
+    // The SVD establishes peripheral space even when it cannot name one owner.
+    const ppb =
+      options.isa === "arm-thumb"
+        ? classifyThumbArchitecturalFallback(u32)
+        : null;
+    return ppb?.regionKind === "cortex_m_ppb_scs"
+      ? { ...ppb, svdAmbiguous: true }
+      : {
+          regionKind: "svd_peripheral",
+          svdAmbiguous: true,
+          architecturalBlock: null,
+          svdPeripheral: null,
+          svdRegisterOffset: null,
+          mmioBaseAddress: (u32 & 0xffff_f000) >>> 0,
+        };
+  }
   if (svdMatch !== undefined) {
     return classifyExplicitSvdMatch(u32, options.isa, svdMatch);
   }
