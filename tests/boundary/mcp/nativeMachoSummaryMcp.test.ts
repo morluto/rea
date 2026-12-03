@@ -213,10 +213,8 @@ mcpTest(
         item: [expected],
         source_exhaustive: facet === "load_commands",
       });
-      // A facet page references the parent, which states its limitations.
-      expect(report.limitations).toContain(
-        "Some binary command fields are not decoded.",
-      );
+      // A facet page references the parent; its summary states every
+      // collection caveat once.
       expect(result).toMatchObject({ parent_evidence_id: source.evidence_id });
       expect(result).not.toMatchObject({
         limitations: expect.arrayContaining([
@@ -224,6 +222,19 @@ mcpTest(
         ]),
       });
     }
+    const summary = await client.callTool(
+      {
+        name: "inspect_analysis_view",
+        arguments: {
+          source: { kind: "inline", evidence: source },
+          view: { kind: "summary" },
+        },
+      },
+      { toolDefinition: view.toolDefinition },
+    );
+    expect(parseEvidence(summary.structuredContent).limitations).toContain(
+      "Some binary command fields are not decoded.",
+    );
     // A historical record can omit all fields introduced for exact byte names.
     const historicalSegment = {
       name: "__TEXT",
