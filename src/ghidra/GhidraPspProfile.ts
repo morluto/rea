@@ -6,6 +6,7 @@ import {
 } from "./GhidraMipsProfile.js";
 import { ghidraPowerPcUnsupportedReason } from "./GhidraPowerPcProfile.js";
 import { ghidraRiscvUnsupportedReason } from "./GhidraRiscvProfile.js";
+import { ghidraTriCoreUnsupportedReason } from "./GhidraTriCoreProfile.js";
 
 /** Allegrex's ELF machine declaration, not a filename or inferred instruction. */
 export const isGhidraPspTarget = (target: BinaryTarget): boolean =>
@@ -24,6 +25,8 @@ export const ghidraProcessorUnsupportedReason = (
     return null;
   if (target.kind === "executable" && target.architecture === "powerpc")
     return ghidraPowerPcUnsupportedReason(target);
+  if (target.kind === "executable" && target.architecture === "tricore")
+    return ghidraTriCoreUnsupportedReason(target);
   if (target.kind === "executable" && target.architecture === "riscv")
     return ghidraRiscvUnsupportedReason(target);
   if (

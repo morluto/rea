@@ -32,6 +32,7 @@ export const BINARY_ARCHITECTURES = [
   "6502",
   "riscv",
   "powerpc",
+  "tricore",
   "m68k",
   "hexagon",
   "xtensa",
@@ -123,6 +124,7 @@ export const ELF_METADATA_ARCHITECTURES = [
   "mips",
   "riscv",
   "powerpc",
+  "tricore",
 ] as const satisfies readonly BinaryArchitecture[];
 
 /** Families that require a specialized target variant instead of generic headers. */
@@ -376,6 +378,15 @@ export type BinaryTarget =
       readonly availableArchitectures: readonly "powerpc"[];
       /** Family identity does not select a processor variant. */
       readonly powerpc: ElfFamilyMetadata;
+      readonly executableRole?: never;
+      readonly managed?: never;
+    })
+  | (BinaryTargetIdentity & {
+      readonly kind: "executable";
+      readonly format: "elf";
+      readonly architecture: "tricore";
+      readonly availableArchitectures: readonly "tricore"[];
+      readonly tricore: ElfFamilyMetadata;
       readonly executableRole?: never;
       readonly managed?: never;
     })

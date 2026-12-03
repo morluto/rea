@@ -137,6 +137,8 @@ export const elfArchitecture = (
       return elfClass === 64 ? "powerpc" : undefined;
     case 40:
       return "arm";
+    case 44: // EM_TRICORE: Infineon TriCore 32-bit automotive MCU; EABI variant and endianness remain separate ELF facts.
+      return elfClass === 64 ? undefined : "tricore";
     case 164: // EM_HEXAGON: Qualcomm Hexagon DSP (QDSP6).
       return "hexagon";
     case 94: // EM_XTENSA: Tensilica Xtensa.

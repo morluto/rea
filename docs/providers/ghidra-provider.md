@@ -37,6 +37,16 @@ at the selected installation metadata.
 
 Xtensa ELF files (`EM_XTENSA = 94`) use the header-selected Ghidra import
 language and report the canonical `xtensa` architecture in CLI/MCP results.
+Little-endian Infineon TriCore ELF32 `ET_EXEC` files (`EM_TRICORE = 44`) with
+verified EABI core flags (`0x0`, `EF_TRICORE_V1_1 = 0x80000000`,
+`EF_TRICORE_V1_2 = 0x40000000`, `EF_TRICORE_V1_3 = 0x20000000`,
+`EF_TRICORE_V1_3_1 = 0x00800000`, `EF_TRICORE_V1_6 = 0x00400000`,
+`EF_TRICORE_V1_6_1 = 0x00200000`, or `EF_TRICORE_V1_6_2 = 0x00100000`, plus
+optional `EF_TRICORE_PCP` or `EF_TRICORE_PCP2`) report `tricore` and bind
+`tricore:LE:32:default`, `tricore:LE:32:tc176x`, `tricore:LE:32:tc172x`, or
+`tricore:LE:32:tc29x` with the `default` compiler specification (replaceable
+via `REA_GHIDRA_LANGUAGE_ID`), avoiding Ghidra's `tricore.opinion`
+`compilerSpecID="gcc"` mismatch against `tricore.ldefs`.
 Processor extensions and calling-convention compatibility remain specific to
 the selected Ghidra language; family recognition alone does not establish them.
 
