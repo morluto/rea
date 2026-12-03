@@ -27,7 +27,10 @@ import {
 } from "./ClientConfigurationFiles.js";
 
 export type { ClientRegistrationScope };
-import { effectiveClientServer } from "./ClientConfigurationDocument.js";
+import {
+  effectiveClientServer,
+  type ClientConfigurationDocument,
+} from "./ClientConfigurationDocument.js";
 import { lstat, stat } from "node:fs/promises";
 import { err, ok, type Result } from "../domain/result.js";
 
@@ -447,6 +450,27 @@ export const readClientRegistrationInspections = async (
       const reportsAbsence =
         selected || client.registrationApplicability !== true;
       if (parsed === undefined) {
+        if (client.name === "vibe") {
+          const envPolicy = await readClientPolicyBlock(
+            client,
+            undefined,
+            undefined,
+            options.resources,
+            options.environment ?? process.env,
+          );
+          if (envPolicy.ok && envPolicy.value !== undefined) {
+            record({
+              client: client.name,
+              config_path: configPath,
+              ...(selectedScope === undefined ? {} : { scope: selectedScope }),
+              command: [],
+              command_identity: "unknown",
+              state: "manual",
+              remediation: envPolicy.value,
+            });
+            continue;
+          }
+        }
         if (reportsAbsence)
           recordUnavailable("missing", {
             path: configPath,
@@ -478,9 +502,22 @@ export const readClientRegistrationInspections = async (
         continue;
       }
       const policyBlock = policy.value;
-      const mastraDisabled =
-        client.name === "mastracode" && policyBlock !== undefined;
+      const clientMcpDisabled =
+        (client.name === "mastracode" || client.name === "vibe") &&
+        policyBlock !== undefined;
       if (raw === undefined) {
+        if (client.name === "vibe" && policyBlock !== undefined) {
+          record({
+            client: client.name,
+            config_path: configPath,
+            ...(selectedScope === undefined ? {} : { scope: selectedScope }),
+            command: [],
+            command_identity: "unknown",
+            state: "manual",
+            remediation: policyBlock,
+          });
+          continue;
+        }
         const editabilityError =
           parsed.dialect === "dsh"
             ? dshDocument(parsed.document).editabilityError
@@ -673,16 +710,31 @@ export const readClientRegistrationInspections = async (
         client.name === "amp" &&
         scope === "project" &&
         activation === "enabled";
+      const duplicates = duplicateServerOwnership(
+        parsed,
+        effectiveClient,
+        currentCommandPath,
+        options.environment ?? process.env,
+      );
+      const effectiveIdentity: ClientRegistrationCommandIdentity =
+        commandFacts.identity !== "owned"
+          ? commandFacts.identity
+          : (duplicates.nonOwned ?? "owned");
       const status = configuredStatus({
         client: effectiveClient,
         command,
-        commandIdentity: commandFacts.identity,
+        commandIdentity: effectiveIdentity,
         state:
-          alignment === "unknown" || qwenApprovalUnknown || ampApprovalUnknown
+          alignment === "unknown" ||
+          effectiveIdentity === "unknown" ||
+          qwenApprovalUnknown ||
+          ampApprovalUnknown
             ? "unknown"
             : activation === "enabled" &&
                 !packageVersionDrift &&
                 alignment === "aligned" &&
+                effectiveIdentity === "owned" &&
+                duplicates.count === 0 &&
                 transientPaths.length === 0 &&
                 (parsed.dialect !== "dsh" ||
                   dshDocument(parsed.document).ready) &&
@@ -690,7 +742,7 @@ export const readClientRegistrationInspections = async (
               ? "aligned"
               : "stale",
         policyRemediation:
-          (mastraDisabled ? policyBlock : undefined) ??
+          (clientMcpDisabled ? policyBlock : undefined) ??
           qwenBlock ??
           (qwenApprovalUnknown
             ? "Run qwen mcp list in the workspace to check its server approval."
@@ -702,8 +754,8 @@ export const readClientRegistrationInspections = async (
                 effectiveClient,
               )
             : undefined) ??
-          (parsed.dialect !== "dsh" && commandFacts.identity !== "owned"
-            ? clientRegistrationOwnershipRemediation(commandFacts.identity, [
+          (parsed.dialect !== "dsh" && effectiveIdentity !== "owned"
+            ? clientRegistrationOwnershipRemediation(effectiveIdentity, [
                 ...new Set([
                   launcherPath,
                   ...inlineRegistrationOrigins(client),
@@ -732,7 +784,7 @@ export const readClientRegistrationInspections = async (
           (sharedDisabledConflict
             ? sharedDisabledActivationRemediation()
             : undefined) ??
-          (transientPaths.length > 0 && commandFacts.identity === "owned"
+          (transientPaths.length > 0 && effectiveIdentity === "owned"
             ? `The saved launcher uses a session path (${transientPaths.join(", ")}). ${remediation(effectiveClient, launcherPath, launcherRegistrationScope)}`
             : undefined) ??
           (commandFacts.removedNpxCache === true
@@ -740,6 +792,9 @@ export const readClientRegistrationInspections = async (
             : undefined) ??
           (commandFacts.installation === "other"
             ? `The saved launcher starts another installed ${PRODUCT_IDENTITY.packageName} package or runtime, not the installation running this check. ${remediation(effectiveClient, launcherPath, launcherRegistrationScope)}`
+            : undefined) ??
+          (duplicates.count > 0
+            ? `Multiple "${PRODUCT_IDENTITY.mcpServerKey}" registrations exist in ${configPath}. ${remediation(effectiveClient, configPath, selectedScope)}`
             : undefined),
         approvalRemediation: ampApprovalUnknown
           ? "Amp requires approval for workspace MCP servers. Run amp mcp doctor rea in the project to check its approval and connection."
@@ -752,7 +807,7 @@ export const readClientRegistrationInspections = async (
         configuration: effective,
         alignmentStale: alignment === "stale",
         providerSettings:
-          options.providerSettings === undefined || mastraDisabled
+          options.providerSettings === undefined || clientMcpDisabled
             ? undefined
             : recordedProviderSettings(
                 parsed,
@@ -771,7 +826,7 @@ export const readClientRegistrationInspections = async (
         sharedDisabledConflict && status.state !== "aligned"
           ? { ...status, manual_conflict: "shared_disabled_activation" }
           : status,
-        mastraDisabled
+        clientMcpDisabled
           ? "disabled"
           : qwenApprovalUnknown || ampApprovalUnknown
             ? "unknown"
@@ -793,6 +848,45 @@ export const readClientRegistrationInspections = async (
   return inspections.sort((left, right) =>
     compareUnicodeCodePoints(left.status.client, right.status.client),
   );
+};
+
+/** Inspect earlier shadowed rows with the same name in array-backed dialects. */
+const duplicateServerOwnership = (
+  parsed: ClientConfigurationDocument,
+  client: SetupClient,
+  currentCommandPath: string | undefined,
+  environment: NodeJS.ProcessEnv,
+): {
+  readonly count: number;
+  readonly nonOwned:
+    | Exclude<ClientRegistrationCommandIdentity, "owned">
+    | undefined;
+} => {
+  const duplicates =
+    parsed.duplicateServers?.[PRODUCT_IDENTITY.mcpServerKey] ?? [];
+  let nonOwned: Exclude<ClientRegistrationCommandIdentity, "owned"> | undefined;
+  for (const duplicate of duplicates) {
+    const launcher = parseClientRegistrationLauncher(duplicate, {
+      dialect: parsed.dialect,
+      profile: client.registrationProfile,
+    });
+    const identity = launcher.ok
+      ? inspectClientRegistrationCommand(
+          [launcher.value.command, ...launcher.value.args],
+          currentCommandPath,
+          clientRegistrationCommandLookup(
+            duplicate,
+            client,
+            environment,
+            parsed.environmentKey,
+          ),
+        ).identity
+      : "unknown";
+    if (identity === "foreign")
+      return { count: duplicates.length, nonOwned: "foreign" };
+    if (identity === "unknown") nonOwned ??= "unknown";
+  }
+  return { count: duplicates.length, nonOwned };
 };
 
 /** Former write targets can still serve older clients or explicit editor discovery. */

@@ -84,6 +84,9 @@ export const PROVIDER_CAPABILITY_CONFORMANCE: Readonly<
   espNvs: { cases: ["tests/boundary/mcp/espNvsMcpCli.test.ts"] },
   evmInterface: { cases: ["tests/boundary/mcp/evmInterfaceMcp.test.ts"] },
   firmwareAnalysis: { cases: ["tests/boundary/mcp/firmwareMcp.test.ts"] },
+  firmwareArchitectureCandidates: {
+    cases: ["tests/boundary/mcp/firmwareArchitectureCandidatesMcpCli.test.ts"],
+  },
   firmwareMmioSynthesis: {
     cases: ["tests/boundary/mcp/firmwareMmioSynthesisMcpCli.test.ts"],
   },

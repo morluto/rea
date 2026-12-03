@@ -339,6 +339,11 @@ export const documentationSections = [
         route: "/firmware-vector-tables",
       },
       {
+        text: "Firmware CPU and load-base candidates",
+        source: "guides/firmware/firmware-architecture-candidates.md",
+        route: "/firmware-architecture-candidates",
+      },
+      {
         text: "Firmware split-immediate MMIO disassembly",
         source: "guides/firmware/firmware-mmio-synthesis.md",
         route: "/firmware-mmio-synthesis",
@@ -381,6 +386,11 @@ export const documentationSections = [
         text: "Image4 containers",
         source: "guides/apple/image4-containers.md",
         route: "/image4-containers",
+      },
+      {
+        text: "MCUboot images",
+        source: "guides/firmware/mcuboot-images.md",
+        route: "/mcuboot-images",
       },
       guideAtRoute("Intel HEX and S-record images", "/hex-records"),
       guideAtRoute("UF2 and DfuSe images", "/uf2-dfuse"),

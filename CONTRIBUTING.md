@@ -286,7 +286,10 @@ keep the default Node.js.
 
 Run `npm run build:cached` when you need the standalone
 CLI or MCP server; it compiles the runtime and bundles the authored skill.
-`npm run build` forces those tasks to rerun. Neither command generates test
+`npm run build` forces those tasks to rerun. On hosts where Turborepo does not
+ship a binary (such as FreeBSD), run `npm run build:direct` instead; see
+[FreeBSD and other non-Turborepo source checkouts](#freebsd-and-other-non-turborepo-source-checkouts).
+None of these build commands generates test
 catalogs, documentation projections, or managed verification evidence. Turbo
 caches deterministic builds and static checks across Git worktrees. After a package, lockfile, or managed-skill version change, run
 `npm run metadata:generate` before building.
@@ -344,6 +347,69 @@ and lane selection.
 on Windows and can leave later submodules unchecked out. Apply the
 [Unblob checkout workaround](docs/guides/firmware/firmware-analysis.md#windows-submodule-checkout),
 then rerun the command.
+
+### FreeBSD and other non-Turborepo source checkouts
+
+The pinned `turbo` package ships native binaries only for Linux, macOS, and
+Windows (`x64` and `arm64`). On FreeBSD and other hosts without a Turborepo
+binary, `npm run build:cached`, `npm run build`, and other Turbo-orchestrated
+scripts exit with an error unless `TURBO_BINARY_PATH` points to a local binary.
+
+Build from source without Turborepo using:
+
+```bash
+npm ci
+npm run build:direct
+node scripts/rea.mjs --help
+```
+
+`npm run build:direct` checks lockfile freshness (`deps:check`) and runs
+`metadata:check`, `compile`, and `artifacts:skills` under the same `artifacts`
+lock that `build:cached` uses. It produces the same runtime and skill outputs
+as `build:cached`:
+
+- `dist/` — compiled runtime modules, `dist/mcp/main.js`,
+  `dist/cli-runtime/*.js`, recorded catalog digests
+  (`dist/contracts/catalog/recordedCatalogDigests.js`), recorded MCP catalog
+  (`dist/mcp-catalog.json` and `dist/recordedMcpCatalog.js`), and recorded CLI
+  command registrations (`dist/recordedCliCommandRegistrations.js`).
+- `skills/reverse-engineer-anything/` — packaged skill instructions, pinned
+  manifest metadata, and bundled references.
+
+On FreeBSD, `scripts/run-typescript.mjs` selects the official `typescript`
+compiler (which ships `freebsd-x64` and `freebsd-arm64` binaries), and
+`rolldown` ships a native `freebsd-x64` binding for runtime bundling. FreeBSD
+`arm64` bundling depends on upstream Rolldown support and has not been
+verified on a live host.
+
+Checks that run directly without Turborepo:
+
+- `npm run deps:check` and `npm run metadata:check`
+- `npm run typecheck`
+- `npm run lint` and `npm run format:check` (`oxlint` and `oxfmt` ship
+  `freebsd-x64` bindings)
+- `npm run verify:architecture-guards`, `npm run verify:module-boundaries`,
+  `npm run verify:test-discovery`, and `npm run scan:todos`
+- `node scripts/generate-skill-metadata.mjs --check` (verifies `skills/`
+  against the compiled `dist/` catalog)
+- `npm run test:local -- PATH...`, `npm run test:fast`, and
+  `npm run test:run -- PATH...` (runs Vitest directly against already-built
+  `dist/` and `skills/` without invoking Turborepo)
+- `npm run artifacts:product-catalog`, `npm run artifacts:managed-evidence`,
+  `npm run artifacts:error-schema`, and `node scripts/check-doc-facts.mjs --built`
+  (direct equivalent of the `docs:check` generated-artifact steps)
+
+Checks that remain unavailable on FreeBSD without separate native binaries:
+
+- Turbo-orchestrated aggregate scripts (`build:cached`, `build`, `check:fast`,
+  `check`, `check:changed`, `check:pr`, `test:prepare`, `docs:check`, and
+  `test:focused` for built test projects) unless `TURBO_BINARY_PATH` is set.
+- `npm run lint:typed` (`oxlint-tsgolint` ships Linux, macOS, and Windows
+  binaries only) and `npm run jscpd` (`jscpd` native packages ship Linux,
+  macOS, and Windows binaries only).
+
+This path covers source builds and CLI/MCP startup only; FreeBSD provider
+support (such as Ghidra and Java process ownership) is tracked separately.
 
 ## Documentation website
 

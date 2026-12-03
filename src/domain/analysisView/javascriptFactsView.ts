@@ -439,31 +439,43 @@ const matchesProperties = (
       values.has(observation.properties[key]),
   );
 
-/** Every observation matching the exact selection, in retained graph order. */
-const forEachMatchingFact = (
-  nodes: readonly ApplicationNode[],
-  where: FactWhere,
-  cacheOwner: object | undefined,
-  visit: (entry: FactEntry) => void,
-): void => {
+const factSelection = (where: FactWhere) => {
   const paths = where.paths === undefined ? null : new Set(where.paths);
   const kinds = where.kinds === undefined ? null : new Set(where.kinds);
   const properties = propertyFilter(where);
-  if (paths?.size === 0 || kinds?.size === 0) return;
-  if (properties?.some(([, values]) => values.size === 0)) return;
-  const accept = (entry: FactEntry) => {
-    if (properties === null || matchesProperties(entry.observation, properties))
-      visit(entry);
-  };
-  const index = getFactsIndex(nodes, cacheOwner);
+  if (
+    paths?.size === 0 ||
+    kinds?.size === 0 ||
+    properties?.some(([, values]) => values.size === 0)
+  )
+    return null;
+  return { paths, kinds, properties };
+};
+
+/** Every observation matching the exact selection, in retained graph order. */
+const forEachMatchingFact = (
+  nodes: readonly ApplicationNode[],
+  index: FactsIndex | undefined,
+  { paths, kinds, properties }: NonNullable<ReturnType<typeof factSelection>>,
+  visit: (node: ApplicationNode, observation: FactEntry["observation"]) => void,
+): void => {
+  const accept: typeof visit =
+    properties === null
+      ? visit
+      : (node, observation) => {
+          if (matchesProperties(observation, properties))
+            visit(node, observation);
+        };
   if (index !== undefined) {
+    const acceptEntry = ({ node, observation }: FactEntry) =>
+      accept(node, observation);
     const buckets = collectMatchingBuckets(index, kinds, paths);
     if (buckets === undefined) {
-      for (const entry of index.all) accept(entry);
+      for (const entry of index.all) acceptEntry(entry);
       return;
     }
     if (buckets.length <= 1) {
-      for (const ordinal of buckets[0] ?? []) accept(index.all[ordinal]!);
+      for (const ordinal of buckets[0] ?? []) acceptEntry(index.all[ordinal]!);
       return;
     }
     const nextOrdinal = mergeBucketOrdinals(
@@ -475,7 +487,7 @@ const forEachMatchingFact = (
       ordinal !== undefined;
       ordinal = nextOrdinal()
     )
-      accept(index.all[ordinal]!);
+      acceptEntry(index.all[ordinal]!);
     return;
   }
   for (const node of nodes) {
@@ -485,7 +497,7 @@ const forEachMatchingFact = (
         const path = observationPath(observation);
         if (path === null || !paths.has(path)) continue;
       }
-      accept({ node, observation });
+      accept(node, observation);
     }
   }
 };
@@ -496,53 +508,32 @@ export const projectJavaScriptFacts = (
   view: FactRequest,
   cacheOwner?: object,
 ): { readonly rows: FactRow[]; readonly total: number } => {
+  const selection = factSelection(view.where);
+  if (selection === null) return { rows: [], total: 0 };
   const keys = [...new Set(view.property_keys)];
-  if (view.where.properties !== undefined) {
-    const rows: FactRow[] = [];
-    let total = 0;
-    forEachMatchingFact(nodes, view.where, cacheOwner, (entry) => {
-      total += 1;
-      if (total <= view.offset || rows.length >= view.limit) return;
-      rows.push(
-        buildFactRow(
-          entry.node,
-          entry.observation,
-          keys,
-          view.include_available_property_keys,
-        ),
-      );
-    });
-    return { rows, total };
-  }
-  const paths =
-    view.where.paths === undefined ? null : new Set(view.where.paths);
-  const kinds =
-    view.where.kinds === undefined ? null : new Set(view.where.kinds);
-  if (paths?.size === 0 || kinds?.size === 0) return { rows: [], total: 0 };
   const index = getFactsIndex(nodes, cacheOwner);
-  if (index !== undefined)
-    return projectIndexedFacts(index, view, kinds, paths, keys);
+  if (index !== undefined && selection.properties === null)
+    return projectIndexedFacts(
+      index,
+      view,
+      selection.kinds,
+      selection.paths,
+      keys,
+    );
   const rows: FactRow[] = [];
   let total = 0;
-  for (const node of nodes) {
-    if (kinds !== null && !kinds.has(node.kind)) continue;
-    for (const observation of node.observations) {
-      if (paths !== null) {
-        const path = observationPath(observation);
-        if (path === null || !paths.has(path)) continue;
-      }
-      total += 1;
-      if (total <= view.offset || rows.length >= view.limit) continue;
-      rows.push(
-        buildFactRow(
-          node,
-          observation,
-          keys,
-          view.include_available_property_keys,
-        ),
-      );
-    }
-  }
+  forEachMatchingFact(nodes, index, selection, (node, observation) => {
+    total += 1;
+    if (total <= view.offset || rows.length >= view.limit) return;
+    rows.push(
+      buildFactRow(
+        node,
+        observation,
+        keys,
+        view.include_available_property_keys,
+      ),
+    );
+  });
   return { rows, total };
 };
 
@@ -581,6 +572,8 @@ export const projectJavaScriptFactGroups = (
   view: FactGroupsRequest,
   cacheOwner?: object,
 ): { readonly rows: FactGroupRow[]; readonly total: number } => {
+  const selection = factSelection(view.where);
+  if (selection === null) return { rows: [], total: 0 };
   const keys = [...new Set(view.group_by)];
   const groups = new Map<
     string,
@@ -593,9 +586,9 @@ export const projectJavaScriptFactGroups = (
   >();
   forEachMatchingFact(
     nodes,
-    view.where,
-    cacheOwner,
-    ({ node, observation }) => {
+    getFactsIndex(nodes, cacheOwner),
+    selection,
+    (node, observation) => {
       const properties = Object.fromEntries(
         keys.flatMap((key) =>
           Object.hasOwn(observation.properties, key)
