@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 
 import { im4p } from "./apple/image4.fixture.js";
-import { ex5Program } from "./mql5Ex5.fixture.js";
+import { mqlProgram } from "./mqlProgram.fixture.js";
 
 import {
   ESP32C3_APP_SEGMENTS,
@@ -535,12 +535,15 @@ it("recognizes an Image4 IM4P container", () => {
   ).toMatchObject({ state: "recognized", format: "apple-img4" });
 });
 
-it("recognizes a MetaTrader 5 EX5 program", () => {
-  expect(recognize(ex5Program())).toMatchObject({
-    state: "recognized",
-    format: "mql5-ex5",
-  });
-});
+it.each(["ex4", "ex5"] as const)(
+  "recognizes a MetaTrader %s program",
+  (container) => {
+    expect(recognize(mqlProgram({ container }))).toMatchObject({
+      state: "recognized",
+      format: "mql-program",
+    });
+  },
+);
 
 it("recognizes the descriptor signature at sector 16 or asks for it", () => {
   const { bytes } = buildIso9660Image();

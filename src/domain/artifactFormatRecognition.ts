@@ -32,7 +32,7 @@ import { claimsExecutableHeader } from "./binaryTarget.js";
 import { hasQualcommMbnHeader } from "./qualcommMbnImage.js";
 import { hasUImageMagic } from "./uimageFormat.js";
 import { hasBfltMagic } from "./bfltExecutable.js";
-import { hasMql5Ex5Magic } from "./mql5Ex5.js";
+import { hasMqlProgramMagic } from "./mqlProgram.js";
 import { hasNroMagic, hasNsoMagic } from "./switchExecutable.js";
 import { hasUnityFsHeader } from "./unityfsFormat.js";
 import { hasMftFileRecordHeader } from "./windows/ntfsMft.js";
@@ -115,7 +115,7 @@ export type RecognizedArtifactFormat = Extract<
   | "mcuboot"
   | "qualcomm-mbn"
   | "apple-img4"
-  | "mql5-ex5"
+  | "mql-program"
   | "ntfs-mft"
   | "systemd-journal"
   | "auditd-log"
@@ -260,7 +260,7 @@ export const ARTIFACT_FORMAT_RECOGNIZERS: readonly ArtifactFormatRecognizer[] =
       (prefix) => hasWxapkgEncryptedMagic(prefix) || hasWxapkgHeader(prefix),
     ),
     when("apple-img4", hasImage4Prefix),
-    when("mql5-ex5", hasMql5Ex5Magic),
+    when("mql-program", hasMqlProgramMagic),
     // A ustar or GNU header, or a gzip member whose first block is one.
     ({ prefix }) => {
       if (recognizeTarPrefix(prefix) !== undefined)

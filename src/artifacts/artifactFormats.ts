@@ -51,7 +51,7 @@ import { N64RomArtifactReader } from "./N64RomArtifactReader.js";
 import { NdsRomArtifactReader } from "./NdsRomArtifactReader.js";
 import { Iso9660ArtifactReader } from "./Iso9660ArtifactReader.js";
 import { Image4ArtifactReader } from "./Image4ArtifactReader.js";
-import { Mql5Ex5ArtifactReader } from "./Mql5Ex5ArtifactReader.js";
+import { MqlProgramArtifactReader } from "./MqlProgramArtifactReader.js";
 import { QualcommMbnArtifactReader } from "./QualcommMbnArtifactReader.js";
 import { HexRecordArtifactReader } from "./HexRecordArtifactReader.js";
 import { MachOSliceArtifactReader } from "./MachOSliceArtifactReader.js";
@@ -745,12 +745,12 @@ const NON_ZIP_FORMATS = {
     createReader: (path, options) =>
       new Image4ArtifactReader(path, sourceOf(options)),
   }),
-  "mql5-ex5": container("mql5-ex5", {
+  "mql-program": container("mql-program", {
     ...EXTRACTABLE_ROLE_CONTAINER,
     readerLimitation:
-      "MQL5 EX5 inventory reports the program type, compiler build, the copyright, link and version properties, and the resource table. The code body and resource payloads are listed as stored byte ranges; REA does not decrypt, decompress, disassemble or decompile them. #property description and other source facts are not in the readable header.",
+      "MetaTrader EX4 and EX5 inventory reports the container, program type, build value, the copyright, link and version properties, and the resource table. The code body and resource payloads are listed as stored byte ranges; REA does not decrypt, decompress, disassemble or decompile them. #property description and other source facts are not in the readable header.",
     createReader: (path, options) =>
-      new Mql5Ex5ArtifactReader(path, sourceOf(options)),
+      new MqlProgramArtifactReader(path, sourceOf(options)),
   }),
   mcuboot: container("mcuboot", {
     roleContainer: true,

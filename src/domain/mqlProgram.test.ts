@@ -1,24 +1,24 @@
 import { describe, expect, it } from "vitest";
 
-import { ex5Program } from "./mql5Ex5.fixture.js";
+import { mqlProgram } from "./mqlProgram.fixture.js";
 import {
-  MQL5_EX5_HEADER_BYTES,
-  MQL5_EX5_MAX_RESOURCES,
-  MQL5_EX5_RESOURCES_LIMIT,
-  hasMql5Ex5Magic,
-  mql5Ex5ResourceTableRange,
-  parseMql5Ex5Header,
-  parseMql5Ex5Layout,
-} from "./mql5Ex5.js";
+  MQL_PROGRAM_HEADER_BYTES,
+  MQL_PROGRAM_MAX_RESOURCES,
+  MQL_PROGRAM_RESOURCES_LIMIT,
+  hasMqlProgramMagic,
+  mqlProgramResourceTableRange,
+  parseMqlProgramHeader,
+  parseMqlProgramLayout,
+} from "./mqlProgram.js";
 import { ParseFailureError } from "./parseFailure.js";
 
 const layoutOf = (bytes: Buffer) => {
-  const header = parseMql5Ex5Header(
-    bytes.subarray(0, MQL5_EX5_HEADER_BYTES),
+  const header = parseMqlProgramHeader(
+    bytes.subarray(0, MQL_PROGRAM_HEADER_BYTES),
     bytes.length,
   );
-  const range = mql5Ex5ResourceTableRange(header, bytes.length);
-  return parseMql5Ex5Layout(
+  const range = mqlProgramResourceTableRange(header, bytes.length);
+  return parseMqlProgramLayout(
     header,
     range === undefined
       ? undefined
@@ -37,16 +37,17 @@ const failureOf = (run: () => unknown) => {
   throw new Error("expected a parse failure");
 };
 
-describe("MQL5 EX5 header", () => {
-  it("reads the program type, compiler build and property slots", () => {
+describe("MetaTrader program header", () => {
+  it("reads the EX5 program type, build and property slots", () => {
     const { metadata, regions, limitations } = layoutOf(
-      ex5Program({ programType: 4, compilerBuild: 3802, version: "5.50" }),
+      mqlProgram({ programType: 4, build: 3802, version: "5.50" }),
     );
     expect(metadata).toMatchObject({
-      kind: "mql5-ex5",
+      kind: "mql-program",
+      container: "ex5",
       program_type: "indicator",
       program_type_code: 4,
-      compiler_build: 3802,
+      build: 3802,
       properties: {
         copyright: {
           offset: 0xa8,
@@ -60,7 +61,7 @@ describe("MQL5 EX5 header", () => {
         },
         version: { offset: 0x2a8, state: "declared", text: "5.50" },
       },
-      body: { offset: MQL5_EX5_HEADER_BYTES, length: 17 },
+      body: { offset: MQL_PROGRAM_HEADER_BYTES, length: 17 },
       resource_count: 0,
       resource_section: null,
     });
@@ -74,8 +75,40 @@ describe("MQL5 EX5 header", () => {
     expect(limitations).toEqual([]);
   });
 
+  it("reads an EX4 library, which EX5 does not name", () => {
+    const ex4 = layoutOf(
+      mqlProgram({ container: "ex4", programType: 3, version: "" }),
+    );
+    expect(ex4.metadata).toMatchObject({
+      container: "ex4",
+      program_type: "library",
+      program_type_code: 3,
+      build: 2421,
+      properties: { version: { offset: 0x2a8, state: "empty", text: null } },
+      body: { offset: 0x2e8, length: 17 },
+    });
+    expect(ex4.metadata.unknown_header_fields[0]).toEqual({
+      offset: 0x04,
+      width: 2,
+      value: 112,
+    });
+    expect(layoutOf(mqlProgram({ programType: 3 })).metadata.program_type).toBe(
+      "unknown",
+    );
+  });
+
+  it("stops the version slot at its 64 bytes, before the opaque body", () => {
+    const bytes = mqlProgram({
+      version: "9".repeat(32),
+      body: Buffer.from("xy"),
+    });
+    const { metadata } = layoutOf(bytes);
+    expect(metadata.properties.version.text).toBe("9".repeat(32));
+    expect(metadata.body).toEqual({ offset: 0x2e8, length: 2 });
+  });
+
   it("keeps an unknown program type code and empty or ill-formed slots", () => {
-    const bytes = ex5Program({ programType: 7, copyright: "" });
+    const bytes = mqlProgram({ programType: 7, copyright: "" });
     // A lone high surrogate in the link slot.
     bytes.writeUInt16LE(0xd800, 0x1a8);
     bytes.writeUInt16LE(0x0041, 0x1aa);
@@ -94,26 +127,30 @@ describe("MQL5 EX5 header", () => {
     });
   });
 
-  it("recognizes only the EX5 magic", () => {
-    expect(hasMql5Ex5Magic(ex5Program())).toBe(true);
-    expect(hasMql5Ex5Magic(Buffer.from("EX4\u0002"))).toBe(false);
+  it("recognizes only the EX- and EX5 magics", () => {
+    expect(hasMqlProgramMagic(mqlProgram())).toBe(true);
+    expect(hasMqlProgramMagic(mqlProgram({ container: "ex4" }))).toBe(true);
+    expect(hasMqlProgramMagic(Buffer.from("EX4\u0002"))).toBe(false);
     expect(
-      failureOf(() => parseMql5Ex5Header(Buffer.from("MZ"), 2)),
+      failureOf(() => parseMqlProgramHeader(Buffer.from("MZ"), 2)),
     ).toMatchObject({ kind: "unrecognized", field: "magic" });
   });
 
   it("refuses a header shorter than its fixed size", () => {
-    const bytes = ex5Program().subarray(0, 0x100);
+    const bytes = mqlProgram().subarray(0, 0x100);
     expect(
-      failureOf(() => parseMql5Ex5Header(bytes, bytes.length)),
+      failureOf(() => parseMqlProgramHeader(bytes, bytes.length)),
     ).toMatchObject({
       kind: "truncated",
-      extent: { availableBytes: 0x100, requiredBytes: MQL5_EX5_HEADER_BYTES },
+      extent: {
+        availableBytes: 0x100,
+        requiredBytes: MQL_PROGRAM_HEADER_BYTES,
+      },
     });
   });
 });
 
-describe("MQL5 EX5 resources", () => {
+describe("MetaTrader program resources", () => {
   const resources = [
     {
       name: "res\\Close.bmp",
@@ -124,12 +161,12 @@ describe("MQL5 EX5 resources", () => {
   ];
 
   it("lists each resource payload as a stored range after the table", () => {
-    const bytes = ex5Program({ resources });
+    const bytes = mqlProgram({ resources });
     const { metadata, regions, limitations } = layoutOf(bytes);
-    const tableOffset = MQL5_EX5_HEADER_BYTES + 17;
+    const tableOffset = MQL_PROGRAM_HEADER_BYTES + 17;
     expect(metadata.resource_count).toBe(2);
     expect(metadata.body).toEqual({
-      offset: MQL5_EX5_HEADER_BYTES,
+      offset: MQL_PROGRAM_HEADER_BYTES,
       length: 17,
     });
     expect(metadata.resource_section).toEqual({
@@ -143,7 +180,7 @@ describe("MQL5 EX5 resources", () => {
         offset: payloadStart,
         length: 5,
         metadata: {
-          kind: "mql5-ex5-entry",
+          kind: "mql-program-entry",
           role: "resource",
           table_index: 0,
           name: "res\\Close.bmp",
@@ -165,7 +202,7 @@ describe("MQL5 EX5 resources", () => {
   });
 
   it("omits a payload that ends past the file and reports it", () => {
-    const bytes = ex5Program({ resources });
+    const bytes = mqlProgram({ resources });
     const tableOffset = bytes.readUInt32LE(0x18);
     bytes.writeUInt32LE(0xffff, tableOffset + 0x9c + 0x08);
     const { regions, limitations } = layoutOf(bytes);
@@ -179,13 +216,13 @@ describe("MQL5 EX5 resources", () => {
   });
 
   it("refuses a resource table that is inconsistent with the file", () => {
-    const bytes = ex5Program({ resources });
+    const bytes = mqlProgram({ resources });
     const header = (patch: (copy: Buffer) => void) => {
       const copy = Buffer.from(bytes);
       patch(copy);
       return () =>
-        mql5Ex5ResourceTableRange(
-          parseMql5Ex5Header(copy, copy.length),
+        mqlProgramResourceTableRange(
+          parseMqlProgramHeader(copy, copy.length),
           copy.length,
         );
     };
@@ -200,24 +237,26 @@ describe("MQL5 EX5 resources", () => {
     ).toMatchObject({ kind: "malformed", field: "resource_section_bytes" });
     expect(
       failureOf(
-        header((copy) => copy.writeUInt32LE(MQL5_EX5_MAX_RESOURCES + 1, 0x14)),
+        header((copy) =>
+          copy.writeUInt32LE(MQL_PROGRAM_MAX_RESOURCES + 1, 0x14),
+        ),
       ),
     ).toMatchObject({
       kind: "limit",
       limit: {
-        name: MQL5_EX5_RESOURCES_LIMIT,
-        maximum: MQL5_EX5_MAX_RESOURCES,
-        required: MQL5_EX5_MAX_RESOURCES + 1,
+        name: MQL_PROGRAM_RESOURCES_LIMIT,
+        maximum: MQL_PROGRAM_MAX_RESOURCES,
+        required: MQL_PROGRAM_MAX_RESOURCES + 1,
       },
     });
   });
 
   it("reports a stray table offset without resources as a limitation", () => {
-    const bytes = ex5Program();
+    const bytes = mqlProgram();
     bytes.writeUInt32LE(0x400, 0x18);
     const { metadata, limitations } = layoutOf(bytes);
     expect(metadata.resource_section).toBeNull();
-    expect(metadata.body.length).toBe(bytes.length - MQL5_EX5_HEADER_BYTES);
+    expect(metadata.body.length).toBe(bytes.length - MQL_PROGRAM_HEADER_BYTES);
     expect(limitations).toEqual([
       expect.stringContaining("declares no resources"),
     ]);

@@ -96,9 +96,9 @@ import {
   swfMetadataSchema,
 } from "./formatMetadata/swfMetadata.js";
 import {
-  mql5Ex5EntryMetadataSchema,
-  mql5Ex5MetadataSchema,
-} from "./formatMetadata/mql5Metadata.js";
+  mqlProgramEntryMetadataSchema,
+  mqlProgramMetadataSchema,
+} from "./formatMetadata/mqlProgramMetadata.js";
 import { ndsEntryMetadataSchema, ndsMetadataSchema } from "./ndsRom.js";
 
 export const artifactFormatMetadataSchema = z.discriminatedUnion("kind", [
@@ -157,8 +157,8 @@ export const artifactFormatMetadataSchema = z.discriminatedUnion("kind", [
   swfBinaryDataMetadataSchema,
   image4EntryMetadataSchema,
   image4MetadataSchema,
-  mql5Ex5MetadataSchema,
-  mql5Ex5EntryMetadataSchema,
+  mqlProgramMetadataSchema,
+  mqlProgramEntryMetadataSchema,
   mcubootMetadataSchema,
   mcubootEntryMetadataSchema,
   qualcommMbnMetadataSchema,
@@ -478,9 +478,9 @@ const declarationsByKind: {
     "Its header and hash-segment facts come from the image's own bytes, which content comparison covers. Signatures are located, not verified.",
   "apple-img4":
     "Its fields come from the container's own DER, which content comparison covers. Keybag values are not recorded.",
-  "mql5-ex5":
+  "mql-program":
     "Its fields come from the program's own header and resource table, which content comparison covers.",
-  "mql5-ex5-entry":
+  "mql-program-entry":
     "Its role and table index are layout and its record fields come from the program's own resource table; content comparison covers its stored bytes.",
   "apple-img4-entry":
     "Role, encryption and compression restate the entry path and the root facts; decoded is always false.",

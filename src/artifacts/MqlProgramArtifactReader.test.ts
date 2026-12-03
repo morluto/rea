@@ -5,7 +5,7 @@ import { expect, it } from "vitest";
 
 import { extractArtifact } from "./extraction/ArtifactExtraction.js";
 import { ArtifactResourceScope } from "../resources/ArtifactResourceScope.js";
-import { ex5Program } from "../domain/mql5Ex5.fixture.js";
+import { mqlProgram } from "../domain/mqlProgram.fixture.js";
 import {
   createTestTempDirectory,
   createTestTempFile,
@@ -18,18 +18,18 @@ it("inventories an EX5 program and extracts its stored ranges unchanged", async 
   const path = await createTestTempFile(
     "rea-ex5-",
     "Expert.ex5",
-    ex5Program({ body, resources: [{ name: "res\\Close.bmp", payload }] }),
+    mqlProgram({ body, resources: [{ name: "res\\Close.bmp", payload }] }),
   );
   const snapshot = await scanCanonicalArtifactInventory(path);
-  expect(snapshot.manifest.root_format).toBe("mql5-ex5");
+  expect(snapshot.manifest.root_format).toBe("mql-program");
   expect(snapshot.coverage).toMatchObject({ status: "complete" });
   expect(
     snapshot.occurrences.find((row) => row.logical_path === ".")
       ?.format_metadata,
   ).toMatchObject({
-    kind: "mql5-ex5",
+    kind: "mql-program",
     program_type: "expert",
-    compiler_build: 6275,
+    build: 6275,
     resource_count: 1,
   });
   expect(
@@ -38,7 +38,7 @@ it("inventories an EX5 program and extracts its stored ranges unchanged", async 
     ),
   ).toMatchObject({
     format_metadata: {
-      kind: "mql5-ex5-entry",
+      kind: "mql-program-entry",
       role: "resource",
       name: "res\\Close.bmp",
     },
@@ -49,7 +49,7 @@ it("inventories an EX5 program and extracts its stored ranges unchanged", async 
   try {
     const extracted = await extractArtifact({
       inputPath: path,
-      inputFormat: "mql5-ex5",
+      inputFormat: "mql-program",
       outputRoot: join(directory, "out"),
       environment: process.env,
       integrityPolicy: "fail",
@@ -64,11 +64,30 @@ it("inventories an EX5 program and extracts its stored ranges unchanged", async 
   }
 });
 
-it("refuses a truncated header with the EX5 format and extent", async () => {
+it("inventories an EX4 library with its container and program type", async () => {
+  const path = await createTestTempFile(
+    "rea-ex4-",
+    "stdlib.ex4",
+    mqlProgram({ container: "ex4", programType: 3 }),
+  );
+  const snapshot = await scanCanonicalArtifactInventory(path);
+  expect(snapshot.manifest.root_format).toBe("mql-program");
+  expect(
+    snapshot.occurrences.find((row) => row.logical_path === ".")
+      ?.format_metadata,
+  ).toMatchObject({
+    kind: "mql-program",
+    container: "ex4",
+    program_type: "library",
+    body: { offset: 0x2e8 },
+  });
+});
+
+it("refuses a truncated header with the format and extent", async () => {
   const path = await createTestTempFile(
     "rea-ex5-",
     "Short.ex5",
-    ex5Program().subarray(0, 0x80),
+    mqlProgram().subarray(0, 0x80),
   );
   await expect(scanCanonicalArtifactInventory(path)).rejects.toMatchObject({
     reason: "truncated",

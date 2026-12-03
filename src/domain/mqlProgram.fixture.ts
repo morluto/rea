@@ -1,14 +1,14 @@
 /**
- * Synthetic MQL5 `.ex5` programs. Not compiled by MetaEditor: the header
- * follows the layout `mql5Ex5.ts` documents, and the body and payloads are
+ * Synthetic MetaTrader `.ex4` and `.ex5` programs. Not compiled by MetaEditor: the header
+ * follows the layout `mqlProgram.ts` documents, and the body and payloads are
  * placeholder bytes.
  */
 import {
-  MQL5_EX5_HEADER_BYTES,
-  MQL5_EX5_RESOURCE_RECORD_BYTES,
-} from "./mql5Ex5.js";
+  MQL_PROGRAM_HEADER_BYTES,
+  MQL_PROGRAM_RESOURCE_RECORD_BYTES,
+} from "./mqlProgram.js";
 
-export interface Ex5FixtureResource {
+export interface MqlFixtureResource {
   readonly name: string;
   readonly payload: Buffer;
   readonly unpackedSize?: number;
@@ -16,14 +16,15 @@ export interface Ex5FixtureResource {
   readonly recordIndex?: number;
 }
 
-export interface Ex5FixtureOptions {
+export interface MqlFixtureOptions {
+  readonly container?: "ex4" | "ex5";
   readonly programType?: number;
-  readonly compilerBuild?: number;
+  readonly build?: number;
   readonly copyright?: string;
   readonly link?: string;
   readonly version?: string;
   readonly body?: Buffer;
-  readonly resources?: readonly Ex5FixtureResource[];
+  readonly resources?: readonly MqlFixtureResource[];
 }
 
 const align16 = (length: number): number => (length + 15) & ~15;
@@ -32,13 +33,14 @@ const writeSlot = (header: Buffer, offset: number, text: string): void => {
   header.write(text, offset, "utf16le");
 };
 
-/** An EX5 program with the given header facts, body and resources. */
-export const ex5Program = (options: Ex5FixtureOptions = {}): Buffer => {
-  const header = Buffer.alloc(MQL5_EX5_HEADER_BYTES);
-  header.write("EX5", 0, "latin1");
+/** An EX4 or EX5 program with the given header facts, body and resources. */
+export const mqlProgram = (options: MqlFixtureOptions = {}): Buffer => {
+  const ex4 = options.container === "ex4";
+  const header = Buffer.alloc(MQL_PROGRAM_HEADER_BYTES);
+  header.write(ex4 ? "EX-" : "EX5", 0, "latin1");
   header.writeUInt8(options.programType ?? 2, 3);
-  header.writeUInt16LE(113, 0x04);
-  header.writeUInt16LE(options.compilerBuild ?? 6275, 0x06);
+  header.writeUInt16LE(ex4 ? 112 : 113, 0x04);
+  header.writeUInt16LE(options.build ?? (ex4 ? 2421 : 6275), 0x06);
   header.writeUInt32LE(0x400, 0x08);
   header.writeUInt16LE(1, 0x0e);
   header.writeUInt32LE(1252, 0x10);
@@ -49,11 +51,13 @@ export const ex5Program = (options: Ex5FixtureOptions = {}): Buffer => {
   const resources = options.resources ?? [];
   if (resources.length === 0) return Buffer.concat([header, body]);
 
-  const table = Buffer.alloc(resources.length * MQL5_EX5_RESOURCE_RECORD_BYTES);
+  const table = Buffer.alloc(
+    resources.length * MQL_PROGRAM_RESOURCE_RECORD_BYTES,
+  );
   const payloads: Buffer[] = [];
   let payloadOffset = 0;
   resources.forEach((resource, index) => {
-    const record = index * MQL5_EX5_RESOURCE_RECORD_BYTES;
+    const record = index * MQL_PROGRAM_RESOURCE_RECORD_BYTES;
     table.writeUInt32LE(payloadOffset, record);
     table.writeUInt32LE(
       resource.unpackedSize ?? resource.payload.length * 2,

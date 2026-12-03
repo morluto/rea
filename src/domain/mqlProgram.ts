@@ -1,7 +1,7 @@
 import type {
-  Mql5Ex5EntryMetadata,
-  Mql5Ex5Metadata,
-} from "./formatMetadata/mql5Metadata.js";
+  MqlProgramEntryMetadata,
+  MqlProgramMetadata,
+} from "./formatMetadata/mqlProgramMetadata.js";
 import { BinaryReader } from "./binaryContainer.js";
 import {
   malformedInput,
@@ -11,42 +11,54 @@ import {
 } from "./parseFailure.js";
 
 /**
- * MetaTrader 5 compiled MQL5 program (`.ex5`). Only the plaintext header and
- * resource table are read. The layout was established from 170 programs
- * compiled by MetaEditor builds 3802, 3808 and 6275 with matching `.mq5`
- * sources; MetaQuotes does not publish it. All integers are little-endian.
+ * MetaTrader compiled MQL programs: MetaTrader 4 `.ex4` (magic `EX-`) and
+ * MetaTrader 5 `.ex5` (magic `EX5`). Both share one header and resource table
+ * layout. Only the plaintext header and resource table are read. The layout
+ * was established from 28 `.ex4` programs (build value 2421) and 170 `.ex5`
+ * programs (builds 3802, 3808 and 6275) with matching sources; MetaQuotes
+ * does not publish it. All integers are little-endian.
  *
- * - `0x00` `EX5`, then the program type byte.
- * - `0x06` u16 compiler build.
+ * - `0x00` the three-byte magic, then the program type byte.
+ * - `0x06` u16 build value.
  * - `0x14` u32 resource count, `0x18` u32 resource table offset, `0x1C` u32
  *   resource section size (table plus payloads, ending at end of file).
- * - `0xA8`, `0x1A8`, `0x2A8`: 256-byte UTF-16LE `copyright`, `link` and
- *   `version` property slots.
- * - `0x3A8` onward: an opaque body. `0x20..0x2F` and `0x78..0xA7` are opaque
+ * - `0xA8` and `0x1A8`: 256-byte UTF-16LE `copyright` and `link` slots;
+ *   `0x2A8`: 64-byte UTF-16LE `version` slot.
+ * - `0x2E8` onward: an opaque body. `0x20..0x2F` and `0x78..0xA7` are opaque
  *   too and are not reported.
  */
-export const MQL5_EX5_FORMAT = "mql5-ex5";
-export const MQL5_EX5_HEADER_BYTES = 0x3a8;
-export const MQL5_EX5_RESOURCE_RECORD_BYTES = 0x9c;
+export const MQL_PROGRAM_FORMAT = "mql-program";
+export const MQL_PROGRAM_HEADER_BYTES = 0x2e8;
+export const MQL_PROGRAM_RESOURCE_RECORD_BYTES = 0x9c;
 /**
  * Resource records admitted from one program. Real programs embed tens; the
  * cap bounds retained inventory rows before the table is read.
  */
-export const MQL5_EX5_MAX_RESOURCES = 65_536;
-export const MQL5_EX5_RESOURCES_LIMIT = "mql5_ex5_resources";
+export const MQL_PROGRAM_MAX_RESOURCES = 65_536;
+export const MQL_PROGRAM_RESOURCES_LIMIT = "mql_program_resources";
 
-const MAGIC = [0x45, 0x58, 0x35] as const;
-const PROPERTY_SLOT_BYTES = 0x100;
-const PROPERTY_OFFSETS = {
-  copyright: 0xa8,
-  link: 0x1a8,
-  version: 0x2a8,
+type Container = MqlProgramMetadata["container"];
+type ProgramType = Exclude<MqlProgramMetadata["program_type"], "unknown">;
+
+const MAGICS: Readonly<Record<Container, readonly number[]>> = {
+  ex4: [0x45, 0x58, 0x2d],
+  ex5: [0x45, 0x58, 0x35],
+};
+/** Type codes observed in each container; code 3 has only been seen in EX4. */
+const PROGRAM_TYPES: Readonly<
+  Record<Container, Readonly<Record<number, ProgramType>>>
+> = {
+  ex4: { 1: "script", 2: "expert", 3: "library", 4: "indicator" },
+  ex5: { 1: "script", 2: "expert", 4: "indicator" },
+};
+const PROPERTY_SLOTS = {
+  copyright: { offset: 0xa8, bytes: 0x100 },
+  link: { offset: 0x1a8, bytes: 0x100 },
+  version: { offset: 0x2a8, bytes: 0x40 },
 } as const;
 const RECORD_NAME_OFFSET = 0x1c;
-const RECORD_NAME_BYTES = MQL5_EX5_RESOURCE_RECORD_BYTES - RECORD_NAME_OFFSET;
-const PROGRAM_TYPES: Readonly<
-  Record<number, Exclude<Mql5Ex5Metadata["program_type"], "unknown">>
-> = { 1: "script", 2: "expert", 4: "indicator" };
+const RECORD_NAME_BYTES =
+  MQL_PROGRAM_RESOURCE_RECORD_BYTES - RECORD_NAME_OFFSET;
 /**
  * Header fields outside the established ones and the opaque blocks. Only
  * nonzero values are reported.
@@ -63,18 +75,27 @@ const UNKNOWN_FIELDS: readonly (readonly [offset: number, width: 2 | 4])[] = [
   ),
 ];
 
-/** Whether the leading bytes carry the `EX5` magic. */
-export const hasMql5Ex5Magic = (prefix: Uint8Array): boolean =>
-  MAGIC.every((byte, index) => prefix[index] === byte);
+/** The container whose magic the leading bytes carry, if any. */
+export const mqlProgramContainer = (
+  prefix: Uint8Array,
+): Container | undefined =>
+  (Object.keys(MAGICS) as Container[]).find((container) =>
+    MAGICS[container].every((byte, index) => prefix[index] === byte),
+  );
 
-export interface Mql5Ex5Header {
+/** Whether the leading bytes carry the `EX-` or `EX5` magic. */
+export const hasMqlProgramMagic = (prefix: Uint8Array): boolean =>
+  mqlProgramContainer(prefix) !== undefined;
+
+export interface MqlProgramHeader {
+  readonly container: Container;
   readonly programTypeCode: number;
-  readonly compilerBuild: number;
-  readonly properties: Mql5Ex5Metadata["properties"];
+  readonly build: number;
+  readonly properties: MqlProgramMetadata["properties"];
   readonly resourceCount: number;
   readonly resourceTableOffset: number;
   readonly resourceSectionBytes: number;
-  readonly unknownFields: Mql5Ex5Metadata["unknown_header_fields"];
+  readonly unknownFields: MqlProgramMetadata["unknown_header_fields"];
 }
 
 /** Little-endian, range-checked reads over caller-sized bytes. */
@@ -82,8 +103,11 @@ const reader = (bytes: Uint8Array): BinaryReader =>
   new BinaryReader(
     Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength),
     true,
-    MQL5_EX5_FORMAT,
+    MQL_PROGRAM_FORMAT,
   );
+
+/** Refuses lone surrogates instead of substituting U+FFFD. */
+const STRICT_UTF16LE = new TextDecoder("utf-16le", { fatal: true });
 
 /** UTF-16LE text up to the first NUL unit; null when not well-formed. */
 const utf16Text = (
@@ -104,16 +128,11 @@ const utf16Text = (
   }
 };
 
-/** Refuses lone surrogates instead of substituting U+FFFD. */
-const STRICT_UTF16LE = new TextDecoder("utf-16le", { fatal: true });
-
 const propertySlot = (
   header: Uint8Array,
-  offset: number,
-): Mql5Ex5Metadata["properties"]["copyright"] => {
-  const { text, empty } = utf16Text(
-    header.subarray(offset, offset + PROPERTY_SLOT_BYTES),
-  );
+  { offset, bytes }: { readonly offset: number; readonly bytes: number },
+): MqlProgramMetadata["properties"]["copyright"] => {
+  const { text, empty } = utf16Text(header.subarray(offset, offset + bytes));
   if (empty) return { offset, state: "empty", text: null };
   return text === null
     ? { offset, state: "malformed", text: null }
@@ -121,28 +140,33 @@ const propertySlot = (
 };
 
 /**
- * Decode the fixed header from the file's first {@link MQL5_EX5_HEADER_BYTES}.
- * @throws ParseFailureError when the bytes are not EX5 or end early.
+ * Decode the fixed header from the file's first
+ * {@link MQL_PROGRAM_HEADER_BYTES}.
+ * @throws ParseFailureError when the bytes are not EX4 or EX5 or end early.
  */
-export const parseMql5Ex5Header = (
+export const parseMqlProgramHeader = (
   bytes: Uint8Array,
   fileSize: number,
-): Mql5Ex5Header => {
-  if (!hasMql5Ex5Magic(bytes))
-    throw unrecognizedInput(MQL5_EX5_FORMAT, "EX5 magic is absent.", {
+): MqlProgramHeader => {
+  const container = mqlProgramContainer(bytes);
+  if (container === undefined)
+    throw unrecognizedInput(MQL_PROGRAM_FORMAT, "EX4 or EX5 magic is absent.", {
       offset: 0,
       field: "magic",
     });
-  if (fileSize < MQL5_EX5_HEADER_BYTES || bytes.length < MQL5_EX5_HEADER_BYTES)
+  if (
+    fileSize < MQL_PROGRAM_HEADER_BYTES ||
+    bytes.length < MQL_PROGRAM_HEADER_BYTES
+  )
     throw truncatedInput(
-      MQL5_EX5_FORMAT,
-      `EX5 header needs ${String(MQL5_EX5_HEADER_BYTES)} bytes; the file has ${String(fileSize)}.`,
+      MQL_PROGRAM_FORMAT,
+      `${container.toUpperCase()} header needs ${String(MQL_PROGRAM_HEADER_BYTES)} bytes; the file has ${String(fileSize)}.`,
       {
         offset: 0,
         field: "header",
         extent: {
           availableBytes: fileSize,
-          requiredBytes: MQL5_EX5_HEADER_BYTES,
+          requiredBytes: MQL_PROGRAM_HEADER_BYTES,
         },
       },
     );
@@ -152,12 +176,13 @@ export const parseMql5Ex5Header = (
     return value === 0 ? [] : [{ offset, width, value }];
   });
   return {
+    container,
     programTypeCode: data.u8(3),
-    compilerBuild: data.u16(0x06),
+    build: data.u16(0x06),
     properties: {
-      copyright: propertySlot(bytes, PROPERTY_OFFSETS.copyright),
-      link: propertySlot(bytes, PROPERTY_OFFSETS.link),
-      version: propertySlot(bytes, PROPERTY_OFFSETS.version),
+      copyright: propertySlot(bytes, PROPERTY_SLOTS.copyright),
+      link: propertySlot(bytes, PROPERTY_SLOTS.link),
+      version: propertySlot(bytes, PROPERTY_SLOTS.version),
     },
     resourceCount: data.u32(0x14),
     resourceTableOffset: data.u32(0x18),
@@ -170,38 +195,39 @@ export const parseMql5Ex5Header = (
  * The resource table's file range, or undefined when the program declares no
  * resources.
  * @throws ParseFailureError when the declared table does not fit the file or
- * exceeds {@link MQL5_EX5_MAX_RESOURCES}.
+ * exceeds {@link MQL_PROGRAM_MAX_RESOURCES}.
  */
-export const mql5Ex5ResourceTableRange = (
-  header: Mql5Ex5Header,
+export const mqlProgramResourceTableRange = (
+  header: MqlProgramHeader,
   fileSize: number,
 ): { readonly offset: number; readonly length: number } | undefined => {
   const { resourceCount: count, resourceTableOffset: offset } = header;
+  const label = header.container.toUpperCase();
   if (count === 0) return undefined;
-  if (count > MQL5_EX5_MAX_RESOURCES)
+  if (count > MQL_PROGRAM_MAX_RESOURCES)
     throw new ParseFailureError({
       kind: "limit",
-      format: MQL5_EX5_FORMAT,
-      detail: `EX5 declares ${String(count)} resources, above the ${String(MQL5_EX5_MAX_RESOURCES)}-record allowance. This release has no runtime override.`,
+      format: MQL_PROGRAM_FORMAT,
+      detail: `${label} declares ${String(count)} resources, above the ${String(MQL_PROGRAM_MAX_RESOURCES)}-record allowance. This release has no runtime override.`,
       offset: 0x14,
       field: "resource_count",
       limit: {
-        name: MQL5_EX5_RESOURCES_LIMIT,
-        maximum: MQL5_EX5_MAX_RESOURCES,
+        name: MQL_PROGRAM_RESOURCES_LIMIT,
+        maximum: MQL_PROGRAM_MAX_RESOURCES,
         required: count,
       },
     });
-  const length = count * MQL5_EX5_RESOURCE_RECORD_BYTES;
-  if (offset < MQL5_EX5_HEADER_BYTES)
+  const length = count * MQL_PROGRAM_RESOURCE_RECORD_BYTES;
+  if (offset < MQL_PROGRAM_HEADER_BYTES)
     throw malformedInput(
-      MQL5_EX5_FORMAT,
-      `EX5 resource table offset 0x${offset.toString(16)} is inside the ${String(MQL5_EX5_HEADER_BYTES)}-byte header.`,
+      MQL_PROGRAM_FORMAT,
+      `${label} resource table offset 0x${offset.toString(16)} is inside the ${String(MQL_PROGRAM_HEADER_BYTES)}-byte header.`,
       { offset: 0x18, field: "resource_table_offset" },
     );
   if (offset + length > fileSize)
     throw truncatedInput(
-      MQL5_EX5_FORMAT,
-      `EX5 resource table of ${String(count)} records at 0x${offset.toString(16)} ends past the ${String(fileSize)}-byte file.`,
+      MQL_PROGRAM_FORMAT,
+      `${label} resource table of ${String(count)} records at 0x${offset.toString(16)} ends past the ${String(fileSize)}-byte file.`,
       {
         offset,
         field: "resource_table",
@@ -210,23 +236,23 @@ export const mql5Ex5ResourceTableRange = (
     );
   if (offset + header.resourceSectionBytes !== fileSize)
     throw malformedInput(
-      MQL5_EX5_FORMAT,
-      `EX5 resource section of ${String(header.resourceSectionBytes)} bytes at 0x${offset.toString(16)} does not end at the ${String(fileSize)}-byte file end.`,
+      MQL_PROGRAM_FORMAT,
+      `${label} resource section of ${String(header.resourceSectionBytes)} bytes at 0x${offset.toString(16)} does not end at the ${String(fileSize)}-byte file end.`,
       { offset: 0x1c, field: "resource_section_bytes" },
     );
   return { offset, length };
 };
 
-export interface Mql5Ex5Region {
+export interface MqlProgramRegion {
   readonly path: string;
   readonly offset: number;
   readonly length: number;
-  readonly metadata: Mql5Ex5EntryMetadata;
+  readonly metadata: MqlProgramEntryMetadata;
 }
 
-export interface Mql5Ex5Layout {
-  readonly metadata: Mql5Ex5Metadata;
-  readonly regions: readonly Mql5Ex5Region[];
+export interface MqlProgramLayout {
+  readonly metadata: MqlProgramMetadata;
+  readonly regions: readonly MqlProgramRegion[];
   readonly limitations: readonly string[];
 }
 
@@ -235,15 +261,17 @@ const resourcePath = (index: number): string =>
 
 /**
  * Describe the body and resource payloads as stored ranges. `table` holds the
- * bytes {@link mql5Ex5ResourceTableRange} named, or is undefined without one.
+ * bytes {@link mqlProgramResourceTableRange} named, or is undefined without
+ * one.
  */
-export const parseMql5Ex5Layout = (
-  header: Mql5Ex5Header,
+export const parseMqlProgramLayout = (
+  header: MqlProgramHeader,
   table: Uint8Array | undefined,
   fileSize: number,
-): Mql5Ex5Layout => {
+): MqlProgramLayout => {
+  const label = header.container.toUpperCase();
   const limitations: string[] = [];
-  const regions: Mql5Ex5Region[] = [];
+  const regions: MqlProgramRegion[] = [];
   const tableOffset =
     table === undefined ? undefined : header.resourceTableOffset;
   if (
@@ -251,19 +279,19 @@ export const parseMql5Ex5Layout = (
     (header.resourceTableOffset !== 0 || header.resourceSectionBytes !== 0)
   )
     limitations.push(
-      `EX5 declares no resources but a resource table offset of 0x${header.resourceTableOffset.toString(16)} and a section of ${String(header.resourceSectionBytes)} bytes; the body is reported to the end of the file.`,
+      `${label} declares no resources but a resource table offset of 0x${header.resourceTableOffset.toString(16)} and a section of ${String(header.resourceSectionBytes)} bytes; the body is reported to the end of the file.`,
     );
   const bodyEnd = tableOffset ?? fileSize;
   const body = {
-    offset: MQL5_EX5_HEADER_BYTES,
-    length: bodyEnd - MQL5_EX5_HEADER_BYTES,
+    offset: MQL_PROGRAM_HEADER_BYTES,
+    length: bodyEnd - MQL_PROGRAM_HEADER_BYTES,
   };
   if (body.length > 0)
     regions.push({
       path: "body.stored",
       ...body,
       metadata: {
-        kind: "mql5-ex5-entry",
+        kind: "mql-program-entry",
         role: "body",
         table_index: null,
         name: null,
@@ -277,7 +305,7 @@ export const parseMql5Ex5Layout = (
     const payloadStart = tableOffset + table.length;
     const payloadBytes = fileSize - payloadStart;
     for (let index = 0; index < header.resourceCount; index += 1) {
-      const record = index * MQL5_EX5_RESOURCE_RECORD_BYTES;
+      const record = index * MQL_PROGRAM_RESOURCE_RECORD_BYTES;
       const payloadOffset = data.u32(record);
       const unpackedSize = data.u32(record + 0x04);
       const storedSize = data.u32(record + 0x08);
@@ -289,11 +317,11 @@ export const parseMql5Ex5Layout = (
       );
       if (name === null)
         limitations.push(
-          `EX5 resource record ${String(index)} name is not well-formed UTF-16LE.`,
+          `${label} resource record ${String(index)} name is not well-formed UTF-16LE.`,
         );
       if (payloadOffset + storedSize > payloadBytes) {
         limitations.push(
-          `EX5 resource record ${String(index)} payload of ${String(storedSize)} bytes at payload offset ${String(payloadOffset)} ends past the ${String(payloadBytes)}-byte payload area; it is omitted.`,
+          `${label} resource record ${String(index)} payload of ${String(storedSize)} bytes at payload offset ${String(payloadOffset)} ends past the ${String(payloadBytes)}-byte payload area; it is omitted.`,
         );
         continue;
       }
@@ -302,7 +330,7 @@ export const parseMql5Ex5Layout = (
         offset: payloadStart + payloadOffset,
         length: storedSize,
         metadata: {
-          kind: "mql5-ex5-entry",
+          kind: "mql-program-entry",
           role: "resource",
           table_index: index,
           name,
@@ -315,10 +343,12 @@ export const parseMql5Ex5Layout = (
   }
   return {
     metadata: {
-      kind: "mql5-ex5",
-      program_type: PROGRAM_TYPES[header.programTypeCode] ?? "unknown",
+      kind: "mql-program",
+      container: header.container,
+      program_type:
+        PROGRAM_TYPES[header.container][header.programTypeCode] ?? "unknown",
       program_type_code: header.programTypeCode,
-      compiler_build: header.compilerBuild,
+      build: header.build,
       properties: header.properties,
       body,
       resource_count: header.resourceCount,

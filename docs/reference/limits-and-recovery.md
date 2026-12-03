@@ -645,11 +645,12 @@ Image4 property allowance is 256 properties. The Image4 string allowance is
 string counts as one element and is not loaded to measure it. See
 [Image4 containers](../guides/apple/image4-containers.md).
 
-MQL5 EX5 inventory refuses a program declaring more than 65,536 resources at
-the MQL5 EX5 resource record allowance, before the resource table is read.
+MetaTrader EX4 and EX5 inventory refuses a program declaring more than 65,536
+resources at the MQL program resource record allowance, before the resource
+table is read.
 Each record becomes an inventory row, and real programs embed tens. This
 release has no runtime override. See
-[MetaTrader 5 compiled programs](../guides/artifacts/mql5-programs.md).
+[MetaTrader compiled programs](../guides/artifacts/mql-programs.md).
 
 ## Typed refusals
 
