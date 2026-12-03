@@ -111,10 +111,10 @@ const ownerFirstPage = (evidence: Evidence): JsonValue | undefined =>
                   offset: 0,
                   limit: 64,
                 }
-              : evidence.operation === "inspect_firmware_mmio_synthesis"
+              : evidence.operation === "inspect_firmware_mmio"
                 ? {
-                    kind: "firmware-mmio-synthesis",
-                    collection: "syntheses",
+                    kind: "firmware-mmio",
+                    collection: "accesses",
                     offset: 0,
                     limit: 64,
                   }

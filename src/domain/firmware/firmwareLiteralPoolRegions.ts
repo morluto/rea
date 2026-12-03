@@ -11,12 +11,12 @@ import {
   xmlFirstChildNamed,
 } from "../xmlDocument.js";
 import {
-  DEFAULT_LITERAL_POOL_MAX_SVD_XML_NODES,
-  MAX_LITERAL_POOL_SVD_XML_NODES,
-  type FirmwareLiteralPoolIsa,
-  type LiteralPoolAttributionBasis,
-  type LiteralPoolRegionKind,
-} from "./firmwareLiteralPools.js";
+  DEFAULT_SVD_XML_NODES,
+  formatHexAddress,
+  MAX_SVD_XML_NODES,
+  type FirmwareLiteralPoolArchitecture,
+  type FirmwareMmioRegionKind,
+} from "./firmwareMmio.js";
 
 export interface SvdAddressInterval {
   readonly name: string;
@@ -55,8 +55,9 @@ export type SvdPeripheralParseError =
   | ParseFailureError<"limit">;
 
 export interface ConstantClassification {
-  readonly regionKind: LiteralPoolRegionKind;
-  readonly basis: LiteralPoolAttributionBasis;
+  readonly regionKind: FirmwareMmioRegionKind;
+  /** Competing equal-width CMSIS-SVD peripherals cover the constant, so none is named. */
+  readonly svdAmbiguous: boolean;
   readonly architecturalBlock: string | null;
   readonly svdPeripheral: string | null;
   readonly svdRegisterOffset: string | null;
@@ -109,12 +110,6 @@ interface RawSvdPeripheral {
 
 const CLASSIFICATION_CACHE_CAPACITY = 65_536;
 const SVD_COOPERATIVE_STEP = 16_384;
-
-export const formatHex32 = (value: number): string =>
-  `0x${(value >>> 0).toString(16).padStart(8, "0")}`;
-
-export const formatHexCompact = (value: number): string =>
-  `0x${(value >>> 0).toString(16)}`;
 
 const trimmedText = (element: Element | undefined): string | null => {
   if (element === undefined) return null;
@@ -563,7 +558,7 @@ interface UnnamedSlotCounter {
   nextId: number;
 }
 
-const MAX_MEASURABLE_SVD_WORK = BigInt(MAX_LITERAL_POOL_SVD_XML_NODES) + 1n;
+const MAX_MEASURABLE_SVD_WORK = BigInt(MAX_SVD_XML_NODES) + 1n;
 const MAX_SVD_DERIVED_ITEM_DEPTH = 64;
 const MAX_INDEXED_DIM_LOOKUP_COUNT = 1_024;
 
@@ -1928,7 +1923,7 @@ function* measurePeripheralWorkSteps(
 /** Cooperative generator parsing CMSIS-SVD `<peripheral>` spans and multi-hop `derivedFrom` chains. */
 export function* parseSvdPeripheralSpansSteps(
   svdXml: string,
-  maxSvdNodes: number = DEFAULT_LITERAL_POOL_MAX_SVD_XML_NODES,
+  maxSvdNodes: number = DEFAULT_SVD_XML_NODES,
 ): Generator<
   "step",
   Result<SvdPeripheralProfile, SvdPeripheralParseError>,
@@ -1945,7 +1940,7 @@ export function* parseSvdPeripheralSpansSteps(
         decodeLimit(
           "cmsis-svd",
           `svd_xml exceeded the ${String(failure.maximum)}-node XML budget`,
-          { name: "max_svd_nodes", maximum: failure.maximum },
+          { name: "max_svd_xml_nodes", maximum: failure.maximum },
         ),
       );
     }
@@ -2002,9 +1997,9 @@ export function* parseSvdPeripheralSpansSteps(
     return err(
       decodeLimit(
         "cmsis-svd",
-        `svd_xml peripheral inheritance and register clusters expand to ${cappedAtCeiling ? "at least " : ""}${String(totalRequired)} items, exceeding max_svd_nodes (${String(maxSvdNodes)}).`,
+        `svd_xml peripheral inheritance and register clusters expand to ${cappedAtCeiling ? "at least " : ""}${String(totalRequired)} items, exceeding max_svd_xml_nodes (${String(maxSvdNodes)}).`,
         {
-          name: "max_svd_nodes",
+          name: "max_svd_xml_nodes",
           maximum: maxSvdNodes,
           ...(cappedAtCeiling ? {} : { required: Number(totalRequired) }),
         },
@@ -2029,7 +2024,7 @@ export function* parseSvdPeripheralSpansSteps(
 /** Synchronous drain of `parseSvdPeripheralSpansSteps` for callers without an event loop. */
 export const parseSvdPeripheralSpans = (
   svdXml: string,
-  maxSvdNodes: number = DEFAULT_LITERAL_POOL_MAX_SVD_XML_NODES,
+  maxSvdNodes: number = DEFAULT_SVD_XML_NODES,
 ): Result<SvdPeripheralProfile, SvdPeripheralParseError> => {
   const steps = parseSvdPeripheralSpansSteps(svdXml, maxSvdNodes);
   let next = steps.next();
@@ -2092,10 +2087,15 @@ const classifyCortexMPpbBlock = (value: number): string | null => {
   return null;
 };
 
+/** A unique CMSIS-SVD peripheral at an address, or coverage by competing equal-width peripherals. */
+export type LiteralPoolSvdMatch =
+  | { readonly name: string; readonly baseAddress: number }
+  | "ambiguous";
+
 export const findSvdMatch = (
   value: number,
   svdProfile: SvdPeripheralProfile,
-): { readonly name: string; readonly baseAddress: number } | undefined => {
+): LiteralPoolSvdMatch | undefined => {
   const segments = svdProfile.segments;
   let low = 0;
   let high = segments.length - 1;
@@ -2107,18 +2107,17 @@ export const findSvdMatch = (
     } else if (value >= seg.endAddress) {
       low = mid + 1;
     } else {
-      return seg.match ?? undefined;
+      return seg.match ?? "ambiguous";
     }
   }
   return undefined;
 };
 
 const nonMmioClassification = (
-  regionKind: LiteralPoolRegionKind,
-  basis: LiteralPoolAttributionBasis,
+  regionKind: FirmwareMmioRegionKind,
 ): ConstantClassification => ({
   regionKind,
-  basis,
+  svdAmbiguous: false,
   architecturalBlock: null,
   svdPeripheral: null,
   svdRegisterOffset: null,
@@ -2127,21 +2126,21 @@ const nonMmioClassification = (
 
 const classifyExplicitSvdMatch = (
   u32: number,
-  isa: FirmwareLiteralPoolIsa,
+  isa: FirmwareLiteralPoolArchitecture,
   svdMatch: { readonly name: string; readonly baseAddress: number },
 ): ConstantClassification => {
-  const svdRegisterOffset = formatHexCompact(u32 - svdMatch.baseAddress);
+  const svdRegisterOffset = formatHexAddress(u32 - svdMatch.baseAddress);
   if (isa === "arm-thumb" && u32 >= 0xe000_0000 && u32 <= 0xe00f_ffff) {
     return {
       regionKind: "cortex_m_ppb_scs",
-      basis: "explicit_profile",
+      svdAmbiguous: false,
       architecturalBlock: classifyCortexMPpbBlock(u32),
       svdPeripheral: svdMatch.name,
       svdRegisterOffset,
       mmioBaseAddress: svdMatch.baseAddress,
     };
   }
-  const regionKind: LiteralPoolRegionKind =
+  const regionKind: FirmwareMmioRegionKind =
     isa === "arm-thumb"
       ? "cortex_m_peripheral"
       : isa === "xtensa"
@@ -2149,7 +2148,7 @@ const classifyExplicitSvdMatch = (
         : "svd_peripheral";
   return {
     regionKind,
-    basis: "explicit_profile",
+    svdAmbiguous: false,
     architecturalBlock: null,
     svdPeripheral: svdMatch.name,
     svdRegisterOffset,
@@ -2164,7 +2163,7 @@ const classifyThumbArchitecturalFallback = (
   if (u32 >= 0xe000_0000 && u32 <= 0xe00f_ffff) {
     return {
       regionKind: "cortex_m_ppb_scs",
-      basis: "architecture_manual",
+      svdAmbiguous: false,
       architecturalBlock: classifyCortexMPpbBlock(u32),
       svdPeripheral: null,
       svdRegisterOffset: null,
@@ -2174,7 +2173,7 @@ const classifyThumbArchitecturalFallback = (
   if (u32 >= 0x4000_0000 && u32 <= 0x5fff_ffff) {
     return {
       regionKind: "cortex_m_peripheral",
-      basis: "address_map_convention",
+      svdAmbiguous: false,
       architecturalBlock: null,
       svdPeripheral: null,
       svdRegisterOffset: null,
@@ -2182,7 +2181,7 @@ const classifyThumbArchitecturalFallback = (
     };
   }
   if (u32 >= 0x2000_0000 && u32 <= 0x3fff_ffff) {
-    return nonMmioClassification("cortex_m_sram", "address_map_convention");
+    return nonMmioClassification("cortex_m_sram");
   }
   return null;
 };
@@ -2196,7 +2195,7 @@ const classifyXtensaArchitecturalFallback = (
   if (isEspPeriphBus) {
     return {
       regionKind: "esp_peripheral",
-      basis: "address_map_convention",
+      svdAmbiguous: false,
       architecturalBlock: null,
       svdPeripheral: null,
       svdRegisterOffset: null,
@@ -2204,14 +2203,14 @@ const classifyXtensaArchitecturalFallback = (
     };
   }
   if (u32 >= 0x3ff8_0000 && u32 <= 0x3fff_ffff) {
-    return nonMmioClassification("esp_sram_rtc", "address_map_convention");
+    return nonMmioClassification("esp_sram_rtc");
   }
   return null;
 };
 
 const isWithinMappedImage = (
   value: number,
-  isa: FirmwareLiteralPoolIsa,
+  isa: FirmwareLiteralPoolArchitecture,
   baseAddress: number,
   fileBytes: number,
 ): boolean => {
@@ -2225,13 +2224,30 @@ const isWithinMappedImage = (
 /** Classify a 32-bit literal-pool constant by SVD profile, mapped bounds, and ISA memory map. */
 export const classifyLoadedConstant = (options: {
   readonly value: number;
-  readonly isa: FirmwareLiteralPoolIsa;
+  readonly isa: FirmwareLiteralPoolArchitecture;
   readonly baseAddress: number;
   readonly fileBytes: number;
   readonly svdProfile: SvdPeripheralProfile;
 }): ConstantClassification => {
   const u32 = options.value >>> 0;
   const svdMatch = findSvdMatch(u32, options.svdProfile);
+  if (svdMatch === "ambiguous") {
+    // The SVD establishes peripheral space even when it cannot name one owner.
+    const ppb =
+      options.isa === "arm-thumb"
+        ? classifyThumbArchitecturalFallback(u32)
+        : null;
+    return ppb?.regionKind === "cortex_m_ppb_scs"
+      ? { ...ppb, svdAmbiguous: true }
+      : {
+          regionKind: "svd_peripheral",
+          svdAmbiguous: true,
+          architecturalBlock: null,
+          svdPeripheral: null,
+          svdRegisterOffset: null,
+          mmioBaseAddress: (u32 & 0xffff_f000) >>> 0,
+        };
+  }
   if (svdMatch !== undefined) {
     return classifyExplicitSvdMatch(u32, options.isa, svdMatch);
   }
@@ -2243,7 +2259,7 @@ export const classifyLoadedConstant = (options: {
       options.fileBytes,
     )
   ) {
-    return nonMmioClassification("mapped_image", "observed_bounds");
+    return nonMmioClassification("mapped_image");
   }
   if (options.isa === "arm-thumb") {
     const thumbMatch = classifyThumbArchitecturalFallback(u32);
@@ -2252,12 +2268,12 @@ export const classifyLoadedConstant = (options: {
     const xtensaMatch = classifyXtensaArchitecturalFallback(u32);
     if (xtensaMatch !== null) return xtensaMatch;
   }
-  return nonMmioClassification("other", "unclassified");
+  return nonMmioClassification("other");
 };
 
 /** Create a bounded per-scan memoizing constant classifier. */
 export const createConstantClassifier = (context: {
-  readonly isa: FirmwareLiteralPoolIsa;
+  readonly isa: FirmwareLiteralPoolArchitecture;
   readonly baseAddress: number;
   readonly fileBytes: number;
   readonly svdProfile: SvdPeripheralProfile;

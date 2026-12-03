@@ -914,37 +914,30 @@ const delimitedMetadata = (
   format: "csv" | "tsv",
   metadata: CliResultOutputMetadata,
 ): Readonly<Record<string, unknown>> => {
-  const valueFromOwner = (
-    key: string,
-  ): { readonly found: boolean; readonly value: unknown } => {
-    for (let index = selection.ancestors.length - 1; index >= 0; index -= 1) {
-      const owner = selection.ancestors[index]!;
-      if (Object.hasOwn(owner, key)) return { found: true, value: owner[key] };
-    }
-    return { found: false, value: undefined };
-  };
+  const ownerOf = (key: string) =>
+    selection.ancestors.findLast((owner) => Object.hasOwn(owner, key));
   const projectOwnFields = (
     keys: readonly string[],
   ): Readonly<Record<string, unknown>> =>
     Object.fromEntries(
       keys.flatMap((key) => {
-        const found = valueFromOwner(key);
-        return found.found ? [[key, found.value]] : [];
+        const owner = ownerOf(key);
+        return owner === undefined ? [] : [[key, owner[key]]];
       }),
     );
-  const metadataValue = (key: string): unknown => valueFromOwner(key).value;
+  const metadataValue = (key: string): unknown => ownerOf(key)?.[key] ?? null;
   return {
     version: 1,
     format,
     command: metadata.command,
     duration: metadata.duration,
     selected_path: selection.path,
-    coverage: metadataValue("coverage") ?? null,
-    source_coverage: metadataValue("source_coverage") ?? null,
-    source_complete: metadataValue("source_complete") ?? null,
-    view: metadataValue("view") ?? null,
-    limitations: metadataValue("limitations") ?? null,
-    unknowns: metadataValue("unknowns") ?? null,
+    coverage: metadataValue("coverage"),
+    source_coverage: metadataValue("source_coverage"),
+    source_complete: metadataValue("source_complete"),
+    view: metadataValue("view"),
+    limitations: metadataValue("limitations"),
+    unknowns: metadataValue("unknowns"),
     provenance: projectOwnFields([
       "parent_evidence_id",
       "parent_operation",

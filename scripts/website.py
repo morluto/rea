@@ -219,35 +219,21 @@ def authored_markdown(root):
     ]
 
 
-class PageMetadata(HTMLParser):
-    """Read the authored title, description and indexing policy from the head."""
+class HeadTitleParser(HTMLParser):
+    """Track head scope and collect title text for authored pages."""
 
     def __init__(self):
         super().__init__()
         self.in_head = False
         self.in_title = False
         self.titles = []
-        self.descriptions = []
-        self.noindex = False
 
     def handle_starttag(self, tag, attrs):
         if tag == "head":
             self.in_head = True
-        if not self.in_head:
-            return
-        if tag == "title":
+        if self.in_head and tag == "title":
             self.in_title = True
             self.titles.append("")
-        if tag == "meta":
-            attributes = dict(attrs)
-            name = (attributes.get("name") or "").lower()
-            content = attributes.get("content") or ""
-            if name == "description":
-                self.descriptions.append(content)
-            if name in ("robots", "googlebot"):
-                self.noindex |= bool(
-                    set(content.lower().replace(",", " ").split()) & {"noindex", "none"}
-                )
 
     def handle_endtag(self, tag):
         if tag == "head":
@@ -271,6 +257,30 @@ def indexable_pages(site, excluded=()):
         # Drafts and English fallbacks keep their HTML indexing policy intact.
         if not metadata.noindex:
             yield path, source, metadata
+
+
+class PageMetadata(HeadTitleParser):
+    """Read the authored title, description and indexing policy from the head."""
+
+    def __init__(self):
+        super().__init__()
+        self.descriptions = []
+        self.noindex = False
+
+    def handle_starttag(self, tag, attrs):
+        super().handle_starttag(tag, attrs)
+        if not self.in_head:
+            return
+        if tag == "meta":
+            attributes = dict(attrs)
+            name = (attributes.get("name") or "").lower()
+            content = attributes.get("content") or ""
+            if name == "description":
+                self.descriptions.append(content)
+            if name in ("robots", "googlebot"):
+                self.noindex |= bool(
+                    set(content.lower().replace(",", " ").split()) & {"noindex", "none"}
+                )
 
 
 def page_route(site, path):

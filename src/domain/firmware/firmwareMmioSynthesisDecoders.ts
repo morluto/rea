@@ -1,9 +1,9 @@
 import { readUint16At, readUint32At } from "../binaryContainer.js";
 import {
   formatHexAddress,
-  type FirmwareMmioArchitecture,
-  type MmioAccessKind,
-} from "./firmwareMmioSynthesis.js";
+  type FirmwareSplitImmediateArchitecture,
+  type FirmwareMmioAccessKind,
+} from "./firmwareMmio.js";
 
 export interface RawSynthesizedCandidate {
   readonly highFileOffset: number;
@@ -14,7 +14,7 @@ export interface RawSynthesizedCandidate {
   readonly lowMnemonic: string;
   readonly baseRegister: string;
   readonly pattern: string;
-  readonly accessKind: MmioAccessKind;
+  readonly accessKind: FirmwareMmioAccessKind;
   readonly accessWidthBytes: number | null;
   readonly synthesizedAddress: bigint;
 }
@@ -631,17 +631,19 @@ const decodeMips32Stream = (options: {
       op === 0x29 ||
       op === 0x2b
     ) {
-      const memSpec: Record<number, readonly [string, MmioAccessKind, number]> =
-        {
-          0x20: ["lb", "load", 1],
-          0x21: ["lh", "load", 2],
-          0x23: ["lw", "load", 4],
-          0x24: ["lbu", "load", 1],
-          0x25: ["lhu", "load", 2],
-          0x28: ["sb", "store", 1],
-          0x29: ["sh", "store", 2],
-          0x2b: ["sw", "store", 4],
-        };
+      const memSpec: Record<
+        number,
+        readonly [string, FirmwareMmioAccessKind, number]
+      > = {
+        0x20: ["lb", "load", 1],
+        0x21: ["lh", "load", 2],
+        0x23: ["lw", "load", 4],
+        0x24: ["lbu", "load", 1],
+        0x25: ["lhu", "load", 2],
+        0x28: ["sb", "store", 1],
+        0x29: ["sh", "store", 2],
+        0x2b: ["sw", "store", 4],
+      };
       const spec = memSpec[op]!;
       const tracked = states.get(rs);
       if (tracked !== undefined) {
@@ -871,7 +873,7 @@ const decodePpc32Stream = (options: {
     } else if (op >= 32 && op <= 45) {
       const ppcMem: Record<
         number,
-        readonly [string, MmioAccessKind, number, boolean] | undefined
+        readonly [string, FirmwareMmioAccessKind, number, boolean] | undefined
       > = {
         32: ["lwz", "load", 4, false],
         33: ["lwzu", "load", 4, true],
@@ -1309,7 +1311,7 @@ const decodeArm64Stream = (options: {
 
 /** Disassemble split-immediate high/low register pairs for the selected `architecture`. */
 export const disassembleSplitImmediateStream = (options: {
-  readonly architecture: FirmwareMmioArchitecture;
+  readonly architecture: FirmwareSplitImmediateArchitecture;
   readonly bytes: Buffer;
   readonly scanOffset: number;
   readonly scanStartAddress: bigint;

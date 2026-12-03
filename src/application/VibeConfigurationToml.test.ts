@@ -48,16 +48,26 @@ const REA_ENTRY = {
   env: { GHIDRA_INSTALL_DIR: "/opt/ghidra" },
 };
 
+const serializeVibeServers = (
+  configuration: Parameters<typeof withClientServers>[0],
+  servers: Parameters<typeof withClientServers>[1],
+  source: string | undefined,
+) =>
+  expectResultValue(
+    serializeClientConfiguration(
+      withClientServers(configuration, servers, HOST_PLATFORM.platform),
+      "vibe",
+      source,
+    ),
+  );
+
 describe("Mistral Vibe TOML configuration", () => {
   it("creates a fresh [[mcp_servers]] config from an empty document", () => {
     const parsed = expectResultValue(parseClientConfiguration("", "vibe"));
-    const updated = withClientServers(
+    const serialized = serializeVibeServers(
       parsed,
       { rea: REA_ENTRY },
-      HOST_PLATFORM.platform,
-    );
-    const serialized = expectResultValue(
-      serializeClientConfiguration(updated, "vibe", undefined),
+      undefined,
     );
     expect(serialized).toContain("[[mcp_servers]]");
     expect(serialized).toContain('name = "rea"');
@@ -81,13 +91,10 @@ describe("Mistral Vibe TOML configuration", () => {
       ]);
 
       // Add rea
-      const addedDoc = withClientServers(
+      const addedText = serializeVibeServers(
         parsed,
         { ...parsed.servers, rea: REA_ENTRY },
-        HOST_PLATFORM.platform,
-      );
-      const addedText = expectResultValue(
-        serializeClientConfiguration(addedDoc, "vibe", source),
+        source,
       );
       for (const comment of [
         "# Top-level Vibe configuration",
@@ -110,13 +117,10 @@ describe("Mistral Vibe TOML configuration", () => {
         ...REA_ENTRY,
         command: "/opt/node24/bin/node",
       };
-      const updatedDoc = withClientServers(
+      const updatedText = serializeVibeServers(
         afterAdd,
         { ...afterAdd.servers, rea: updatedEntry },
-        HOST_PLATFORM.platform,
-      );
-      const updatedText = expectResultValue(
-        serializeClientConfiguration(updatedDoc, "vibe", addedText),
+        addedText,
       );
       const afterUpdate = expectResultValue(
         parseClientConfiguration(updatedText, "vibe"),
@@ -127,13 +131,10 @@ describe("Mistral Vibe TOML configuration", () => {
       // Remove rea
       const { rea: removed, ...remainingServers } = afterUpdate.servers;
       expect(removed).toBeDefined();
-      const removedDoc = withClientServers(
+      const removedText = serializeVibeServers(
         afterUpdate,
         remainingServers,
-        HOST_PLATFORM.platform,
-      );
-      const removedText = expectResultValue(
-        serializeClientConfiguration(removedDoc, "vibe", updatedText),
+        updatedText,
       );
       const afterRemove = expectResultValue(
         parseClientConfiguration(removedText, "vibe"),
@@ -151,16 +152,10 @@ describe("Mistral Vibe TOML configuration", () => {
       "",
     ].join("\n");
     const parsed = expectResultValue(parseClientConfiguration(source, "vibe"));
-    const withRea = expectResultValue(
-      serializeClientConfiguration(
-        withClientServers(
-          parsed,
-          { ...parsed.servers, rea: REA_ENTRY },
-          HOST_PLATFORM.platform,
-        ),
-        "vibe",
-        source,
-      ),
+    const withRea = serializeVibeServers(
+      parsed,
+      { ...parsed.servers, rea: REA_ENTRY },
+      source,
     );
     expect(withRea).toContain("# inline note");
     const reparsed = expectResultValue(
@@ -170,13 +165,7 @@ describe("Mistral Vibe TOML configuration", () => {
     expect(reparsed.servers.rea).toEqual(REA_ENTRY);
 
     const { rea: _removed, ...rest } = reparsed.servers;
-    const removed = expectResultValue(
-      serializeClientConfiguration(
-        withClientServers(reparsed, rest, HOST_PLATFORM.platform),
-        "vibe",
-        withRea,
-      ),
-    );
+    const removed = serializeVibeServers(reparsed, rest, withRea);
     expect(
       expectResultValue(parseClientConfiguration(removed, "vibe")).document,
     ).toEqual(parsed.document);
@@ -191,16 +180,10 @@ describe("Mistral Vibe TOML configuration", () => {
       "",
     ].join("\n");
     const parsed = expectResultValue(parseClientConfiguration(source, "vibe"));
-    const updated = expectResultValue(
-      serializeClientConfiguration(
-        withClientServers(
-          parsed,
-          { ...parsed.servers, rea: REA_ENTRY },
-          HOST_PLATFORM.platform,
-        ),
-        "vibe",
-        source,
-      ),
+    const updated = serializeVibeServers(
+      parsed,
+      { ...parsed.servers, rea: REA_ENTRY },
+      source,
     );
     expect(updated).toContain("# Top-level user comment");
     expect(updated).toContain("# model note");
@@ -256,16 +239,10 @@ describe("Mistral Vibe TOML configuration", () => {
       legacyServers: [],
     });
 
-    const collapsedText = expectResultValue(
-      serializeClientConfiguration(
-        withClientServers(
-          parsed,
-          { ...parsed.servers, rea: REA_ENTRY },
-          HOST_PLATFORM.platform,
-        ),
-        "vibe",
-        duplicated,
-      ),
+    const collapsedText = serializeVibeServers(
+      parsed,
+      { ...parsed.servers, rea: REA_ENTRY },
+      duplicated,
     );
     const reparsed = expectResultValue(
       parseClientConfiguration(collapsedText, "vibe"),
@@ -316,16 +293,10 @@ describe("Mistral Vibe TOML configuration", () => {
     );
 
     // Update rea in place (changes launcher and env)
-    const updatedText = expectResultValue(
-      serializeClientConfiguration(
-        withClientServers(
-          parsed,
-          { ...parsed.servers, rea: REA_ENTRY },
-          HOST_PLATFORM.platform,
-        ),
-        "vibe",
-        separated,
-      ),
+    const updatedText = serializeVibeServers(
+      parsed,
+      { ...parsed.servers, rea: REA_ENTRY },
+      separated,
     );
     for (const comment of [
       "# Top comment",
@@ -351,13 +322,7 @@ describe("Mistral Vibe TOML configuration", () => {
 
     // Remove rea cleanly even when its [mcp_servers.env] is separated by [tools]
     const { rea: _removed, ...remaining } = parsed.servers;
-    const removedText = expectResultValue(
-      serializeClientConfiguration(
-        withClientServers(parsed, remaining, HOST_PLATFORM.platform),
-        "vibe",
-        separated,
-      ),
-    );
+    const removedText = serializeVibeServers(parsed, remaining, separated);
     for (const comment of [
       "# Top comment",
       "# Unrelated section between rea and its env table",

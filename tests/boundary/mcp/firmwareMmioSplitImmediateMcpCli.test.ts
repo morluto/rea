@@ -14,7 +14,7 @@ import { clientProjections } from "../../fixtures/mcpClientProjection.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
-describe("inspect_firmware_mmio_synthesis CLI and MCP parity", () => {
+describe("inspect_firmware_mmio split-immediate CLI and MCP parity", () => {
   it("disassembles RISC-V split-immediate MMIO accesses with CLI and advertised MCP parity and enforces max_file_bytes", async () => {
     const dir = await createTestTempDirectory("rea-fw-mmio-");
     const fwPath = join(dir, "riscv.bin");
@@ -50,7 +50,7 @@ describe("inspect_firmware_mmio_synthesis CLI and MCP parity", () => {
     await client.connect(clientTransport);
 
     const mcpRes = await client.callTool({
-      name: "inspect_firmware_mmio_synthesis",
+      name: "inspect_firmware_mmio",
       arguments: {
         path: fwPath,
         architecture: "riscv32",
@@ -63,30 +63,29 @@ describe("inspect_firmware_mmio_synthesis CLI and MCP parity", () => {
       parameters: Record<string, unknown>;
       limitations: string[];
       normalized_result: {
-        load_synthesis_count: number;
-        store_synthesis_count: number;
-        syntheses: {
-          synthesized_address: string;
+        counts: { loads: number; stores: number };
+        accesses: {
+          address: string;
           peripheral_name: string | null;
           register_name: string | null;
         }[];
       };
     };
-    expect(mcpStructured.normalized_result.load_synthesis_count).toBe(1);
-    expect(mcpStructured.normalized_result.store_synthesis_count).toBe(1);
-    expect(mcpStructured.normalized_result.syntheses[0]).toMatchObject({
-      synthesized_address: "0x40013000",
+    expect(mcpStructured.normalized_result.counts.loads).toBe(1);
+    expect(mcpStructured.normalized_result.counts.stores).toBe(1);
+    expect(mcpStructured.normalized_result.accesses[0]).toMatchObject({
+      address: "0x40013000",
       peripheral_name: "USART1",
       register_name: "SR",
     });
-    expect(mcpStructured.normalized_result.syntheses[1]).toMatchObject({
-      synthesized_address: "0x40013004",
+    expect(mcpStructured.normalized_result.accesses[1]).toMatchObject({
+      address: "0x40013004",
       peripheral_name: "USART1",
       register_name: "DR",
     });
 
     const oversizedRes = await client.callTool({
-      name: "inspect_firmware_mmio_synthesis",
+      name: "inspect_firmware_mmio",
       arguments: {
         path: fwPath,
         architecture: "riscv32",
@@ -103,7 +102,7 @@ describe("inspect_firmware_mmio_synthesis CLI and MCP parity", () => {
         remediation: {
           action: analysisRefusalRemediation({
             kind: "adjustable_budget",
-            operation: "inspect_firmware_mmio_synthesis",
+            operation: "inspect_firmware_mmio",
             budget: oversizedError.error.details.limit,
           }),
         },
@@ -122,7 +121,7 @@ describe("inspect_firmware_mmio_synthesis CLI and MCP parity", () => {
     let cliExitCode = 0;
     await createCli({}).serve(
       [
-        "inspect-firmware-mmio-synthesis",
+        "inspect-firmware-mmio",
         fwPath,
         "--architecture",
         "riscv32",
@@ -155,7 +154,7 @@ describe("inspect_firmware_mmio_synthesis CLI and MCP parity", () => {
 
     // MCP summary + inspect_analysis_view pagination
     const mcpSummaryRes = await client.callTool({
-      name: "inspect_firmware_mmio_synthesis",
+      name: "inspect_firmware_mmio",
       arguments: {
         path: fwPath,
         architecture: "riscv32",
@@ -171,16 +170,16 @@ describe("inspect_firmware_mmio_synthesis CLI and MCP parity", () => {
         parent_evidence_id: string;
         parent_operation: string;
         summary: {
-          synthesis_count: number;
+          access_count: number;
           peripheral_group_count: number;
         };
       };
     };
     expect(summaryRecord.normalized_result).toMatchObject({
       kind: "summary",
-      parent_operation: "inspect_firmware_mmio_synthesis",
+      parent_operation: "inspect_firmware_mmio",
       summary: {
-        synthesis_count: 2,
+        access_count: 2,
         peripheral_group_count: 1,
       },
     });
@@ -193,7 +192,7 @@ describe("inspect_firmware_mmio_synthesis CLI and MCP parity", () => {
           evidence_id: summaryRecord.normalized_result.parent_evidence_id,
         },
         view: {
-          kind: "firmware-mmio-synthesis",
+          kind: "firmware-mmio",
           collection: "peripheral_groups",
           offset: 0,
           limit: 10,
@@ -203,10 +202,10 @@ describe("inspect_firmware_mmio_synthesis CLI and MCP parity", () => {
     expect(pageRes.isError).not.toBe(true);
     expect(pageRes.structuredContent).toMatchObject({
       normalized_result: {
-        kind: "firmware-mmio-synthesis",
+        kind: "firmware-mmio",
         items: [
           {
-            group_base_address: "0x40013000",
+            base_address: "0x40013000",
             peripheral_name: "USART1",
             access_count: 2,
             source_index: 0,
@@ -219,7 +218,7 @@ describe("inspect_firmware_mmio_synthesis CLI and MCP parity", () => {
     let cliSummaryExit = 0;
     await createCli({}).serve(
       [
-        "inspect-firmware-mmio-synthesis",
+        "inspect-firmware-mmio",
         fwPath,
         "--architecture",
         "riscv32",
@@ -245,9 +244,7 @@ describe("inspect_firmware_mmio_synthesis CLI and MCP parity", () => {
       records: { operation: string }[];
     };
     expect(
-      savedBundle.records.some(
-        (r) => r.operation === "inspect_firmware_mmio_synthesis",
-      ),
+      savedBundle.records.some((r) => r.operation === "inspect_firmware_mmio"),
     ).toBe(true);
   });
 
@@ -284,7 +281,7 @@ describe("inspect_firmware_mmio_synthesis CLI and MCP parity", () => {
       await server.connect(serverTransport);
       await client.connect(clientTransport);
       return client.callTool({
-        name: "inspect_firmware_mmio_synthesis",
+        name: "inspect_firmware_mmio",
         arguments: {
           path: fwPath,
           architecture: "riscv32",
@@ -316,7 +313,7 @@ describe("inspect_firmware_mmio_synthesis CLI and MCP parity", () => {
       operation: "inspect_analysis_view",
       normalized_result: {
         kind: "summary",
-        parent_operation: "inspect_firmware_mmio_synthesis",
+        parent_operation: "inspect_firmware_mmio",
       },
     });
   });

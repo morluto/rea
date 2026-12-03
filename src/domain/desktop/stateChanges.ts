@@ -5,7 +5,7 @@ import { holdsTagOnly, pairMembers } from "./memberPairing.js";
 import { memberLookup } from "./viewPointer.js";
 import { zipEntryAt, zipLeavesOut } from "./zipView.js";
 import { isRecord } from "../../kernel/isRecord.js";
-import { boundedList, type BoundedList } from "../boundedList.js";
+import { boundedList } from "../boundedList.js";
 
 const MAX_LISTED = 100;
 
@@ -210,25 +210,21 @@ const compareTrees = (
 };
 
 /** Each list bounded to `MAX_LISTED`, with how many it held in all. */
-const listed = (
+const listedDifference = (
+  kind: DesktopStateDifference["kind"],
   added: readonly string[],
   removed: readonly string[],
   changed: readonly string[],
-) => {
-  const total = ({ items, omitted }: BoundedList<string>) =>
-    items.length + omitted;
-  const a = boundedList(added, MAX_LISTED);
-  const r = boundedList(removed, MAX_LISTED);
-  const c = boundedList(changed, MAX_LISTED);
-  return {
-    added: a.items,
-    removed: r.items,
-    changed: c.items,
-    added_count: total(a),
-    removed_count: total(r),
-    changed_count: total(c),
-  };
-};
+): DesktopStateDifference => ({
+  kind,
+  added: boundedList(added, MAX_LISTED).items,
+  removed: boundedList(removed, MAX_LISTED).items,
+  changed: boundedList(changed, MAX_LISTED).items,
+  added_count: added.length,
+  removed_count: removed.length,
+  changed_count: changed.length,
+  complete: true,
+});
 
 const compareMaps = (
   kind: DesktopStateDifference["kind"],
@@ -244,11 +240,7 @@ const compareMaps = (
     else if (previous !== value) changed.push(key);
   }
   for (const key of before.keys()) if (!after.has(key)) removed.push(key);
-  return {
-    kind,
-    ...listed(added, removed, changed),
-    complete: true,
-  };
+  return listedDifference(kind, added, removed, changed);
 };
 
 /** Lines whose count differs between versions, as a multiset difference. */
@@ -271,11 +263,7 @@ const lineDifference = (
     for (let index = 0; index < count; index += 1) added.push(line);
     for (let index = 0; index > count; index -= 1) removed.push(line);
   }
-  return {
-    kind: "lines",
-    ...listed(added, removed, []),
-    complete: true,
-  };
+  return listedDifference("lines", added, removed, []);
 };
 
 /**
