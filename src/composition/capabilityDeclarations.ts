@@ -34,6 +34,7 @@ import {
   BYTE_ENTROPY_PROVIDER,
   DEVICETREE_PROVIDER,
   DWARF_UNITS_PROVIDER,
+  NATIVE_TOOLCHAIN_PROVIDER,
   ELF_DEBUG_LINK_PROVIDER,
   ELF_DEPENDENCIES_PROVIDER,
   ELF_NOTES_PROVIDER,
@@ -258,6 +259,11 @@ export const CAPABILITY_DECLARATIONS = {
   },
   dwarfUnits: {
     providers: [providerBinding(DWARF_UNITS_PROVIDER, ["inspect_dwarf_units"])],
+  },
+  nativeToolchain: {
+    providers: [
+      providerBinding(NATIVE_TOOLCHAIN_PROVIDER, ["identify_native_toolchain"]),
+    ],
   },
   electronActiveObservation: {
     providers: [

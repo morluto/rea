@@ -84,6 +84,11 @@ export const documentationSections = [
         route: "/dwarf-units",
       },
       {
+        text: "Native toolchain identification",
+        source: "guides/native/native-toolchain.md",
+        route: "/native-toolchain",
+      },
+      {
         text: "Offline binary diagnostics",
         source: "guides/native/binary-diagnostics.md",
         route: "/binary-diagnostics",
