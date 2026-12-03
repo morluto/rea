@@ -209,6 +209,8 @@ export const modelArtifactPartialSchema = z.strictObject({
   metadata: z.array(modelMetadataSchema),
   tensor_declarations: z.array(modelArtifactPartialTensorSchema),
   tensors: z.array(modelTensorSchema),
+  pickle: pickleSchema.optional(),
+  pytorch: pytorchSchema.optional(),
   coverage: z.strictObject({
     header: knownCoverageStatusSchema,
     metadata: z.enum(["not-started", ...knownCoverageStatusSchema.options]),

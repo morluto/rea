@@ -351,7 +351,10 @@ named by its key path from the pickled root, joined with `.`, when every step
 is a string or integer dict key, `OrderedDict` key or list index and no
 container on the path is shared; `json_pointer` then gives the exact path.
 Other tensors are named `#<index>` with a `null` pointer, and a key path that
-collides with another row is treated the same way. `pytorch.storages` lists every
+collides with another row is treated the same way. A rebuild call whose
+arguments cannot be read has no row; `coverage.storage_sizes` and
+`coverage.tensor_ranges` are then `partial`. A protocol 0 integer longer than
+an exact 64-byte long is reported as unknown rather than converted. `pytorch.storages` lists every
 storage persistent ID in the data pickle, whether or not a tensor uses it, with
 its key, class, dtype, location, element count, byte length and record or file
 offset. Each one must have its storage bytes in the archive or legacy file.
@@ -362,7 +365,10 @@ failures (`unsupported_target`) with `details.failure_kind` `malformed` or
 `details.field` names. The MCP summary keeps `pickle.streams`,
 `pickle.callables`, a reference count, a storage count and the first 16
 `pytorch.records` with `record_count` and `records_omitted`; complete Evidence
-keeps every reference, record and storage. Format references:
+keeps every reference, record and storage. If full-file hashing fails or is
+cancelled, the partial observation keeps the completed tensors, `pickle` and
+`pytorch` facts. A PyTorch ZIP is read under the session ZIP member count,
+`artifact.member_count`. Format references:
 [pickletools opcodes](https://github.com/python/cpython/blob/v3.13.0/Lib/pickletools.py),
 [torch.serialization](https://github.com/pytorch/pytorch/blob/v2.5.0/torch/serialization.py).
 

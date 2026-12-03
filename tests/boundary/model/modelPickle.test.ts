@@ -1,12 +1,14 @@
 import { createHash } from "node:crypto";
-import { writeFile } from "node:fs/promises";
+import { writeFile, open } from "node:fs/promises";
 import { join } from "node:path";
-import { expect, it, onTestFinished } from "vitest";
+import { expect, it, onTestFinished, vi } from "vitest";
 import { createModelArtifactService } from "../../../src/composition/model.js";
 import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
 import { modelArtifactSchema } from "../../../src/domain/model/modelArtifact.js";
 import { ModelArtifactProvider } from "../../../src/model/ModelArtifactProvider.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { ggufFixture } from "../../fixtures/model/model.js";
+import { parseEvidence } from "../../../src/domain/evidence.js";
 import {
   legacyCheckpointFixture,
   op,
@@ -585,4 +587,151 @@ it.each([
 ] as const)("admits %s", async (_name, bytes) => {
   const report = await inspected(bytes);
   expect(report.format).toBe("pickle");
+});
+
+it("keeps a LONG with more digits than an exact long as an unknown integer", async () => {
+  const report = await inspected(
+    pickle(op.proto(2), Buffer.from(`L${"9".repeat(100_000)}L\n`), op.stop),
+  );
+  expect(report.format).toBe("pickle");
+});
+
+it("refuses a protocol 0 memo key that exceeds exact precision", async () => {
+  const error = await refusal(
+    pickle(op.proto(2), op.none, Buffer.from(`p${"1".repeat(200)}\n`), op.stop),
+  );
+  expect(error).toMatchObject({
+    code: "unsupported_target",
+    details: { failure_kind: "malformed", offset: 3 },
+  });
+});
+
+it("decodes STRING keys with Python's escapes, keeping unknown escapes", async () => {
+  const report = await inspected(
+    pickle(
+      op.proto(2),
+      op.emptyDict,
+      op.mark,
+      Buffer.from("S'left\\fright\\q'\n"),
+      tensorRebuild(SAMPLE_TENSORS[0]!),
+      op.setitems,
+      op.stop,
+    ),
+  );
+  expect(report.tensors).toMatchObject([{ name: "left\fright\\q" }]);
+});
+
+it("marks tensor coverage partial when a rebuild call cannot be read", async () => {
+  const report = await inspected(
+    pickle(
+      op.proto(2),
+      op.global("torch._utils", "_rebuild_tensor_v2"),
+      op.mark,
+      op.none,
+      op.tuple,
+      op.reduce,
+      op.stop,
+    ),
+  );
+  expect(report.tensors).toEqual([]);
+  expect(report.coverage).toMatchObject({
+    storage_sizes: "partial",
+    tensor_ranges: "partial",
+  });
+});
+
+it("classifies a model whose first positional read returns fewer bytes", async () => {
+  const root = await createTestTempDirectory("rea-model-short-peek-");
+  const path = join(root, "model.bin");
+  await writeFile(path, ggufFixture().bytes);
+  const sample = await open(path, "r");
+  const prototype = Object.getPrototypeOf(sample) as {
+    read: (
+      buffer: Buffer,
+      offset: number,
+      length: number,
+      position: number,
+    ) => Promise<{ bytesRead: number }>;
+  };
+  await sample.close();
+  const originalRead = prototype.read;
+  const spy = vi.spyOn(prototype, "read").mockImplementation(function (
+    this: unknown,
+    buffer: Buffer,
+    offset: number,
+    length: number,
+    position: number,
+  ) {
+    // The first read of the file returns three bytes, as a positional read may.
+    return originalRead.call(
+      this,
+      buffer,
+      offset,
+      position === 0 ? Math.min(length, 3) : length,
+      position,
+    );
+  });
+  onTestFinished(() => spy.mockRestore());
+  const provider = new ModelArtifactProvider();
+  onTestFinished(() => provider.close());
+  const result = await provider.inspect({ path, hash: "header" });
+  expect(result).toMatchObject({ ok: true, value: { format: "gguf" } });
+});
+
+it("retains completed pickle facts when full-file hashing is cancelled", async () => {
+  const root = await createTestTempDirectory("rea-model-pickle-partial-");
+  const path = join(root, "checkpoint.pt");
+  const tail = 32 * 1024 * 1024;
+  await writeFile(
+    path,
+    Buffer.concat([stateDictPickle(SAMPLE_TENSORS), Buffer.alloc(tail)]),
+  );
+  const controller = new AbortController();
+  const reason = { marker: "cancel-during-full-hash" };
+  const sample = await open(path, "r");
+  const prototype = Object.getPrototypeOf(sample) as {
+    read: (...args: unknown[]) => Promise<{ bytesRead: number }>;
+  };
+  await sample.close();
+  const originalRead = prototype.read;
+  const spy = vi.spyOn(prototype, "read").mockImplementation(async function (
+    this: unknown,
+    ...args: unknown[]
+  ) {
+    const result = await originalRead.apply(this, args);
+    if ((args[3] as number) > tail / 2) controller.abort(reason);
+    return result;
+  });
+  onTestFinished(() => spy.mockRestore());
+  const provider = new ModelArtifactProvider();
+  onTestFinished(() => provider.close());
+  const result = await provider.inspect(
+    { path, hash: "full" },
+    { signal: controller.signal },
+  );
+  if (result.ok) throw new Error("Expected hashing cancellation");
+  expect(result.error.cause).toBe(reason);
+  const evidence = parseEvidence(result.error.partialObservation);
+  expect(evidence.normalized_result).toMatchObject({
+    kind: "model-artifact-partial",
+    format: "pickle",
+    artifact: { sha256: null, file_identity: "unverified" },
+    coverage: { header: "complete", tensors: "complete" },
+    tensors: [{ name: "encoder.weight" }, { name: "encoder.bias" }],
+    pickle: { streams: [{ role: "data" }] },
+  });
+});
+
+it("applies the session ZIP member count to PyTorch archives", async () => {
+  vi.stubEnv("REA_ARTIFACT_MEMBER_COUNT", "2");
+  onTestFinished(() => {
+    vi.unstubAllEnvs();
+  });
+  const error = await refusal(pytorchZipFixture());
+  expect(error).toMatchObject({
+    code: "resource_constraint",
+    details: {
+      limit: { setting: "artifact.member_count", effective_value: 2 },
+    },
+  });
 });

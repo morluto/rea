@@ -33,7 +33,12 @@ import {
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 import { err, ok, type Result } from "../domain/result.js";
 import { ModelHeaderReader } from "./ModelHeaderReader.js";
-import { readPickleFile, readPytorchZip } from "./PytorchArtifactReader.js";
+import {
+  readPickleFile,
+  readPytorchZip,
+  type PickleArtifact,
+} from "./PytorchArtifactReader.js";
+import { readFileHandleRange } from "../filesystem/readFileHandleRange.js";
 import {
   MODEL_PICKLE_BUDGETS,
   modelPickleBudgetLimit,
@@ -259,20 +264,31 @@ export class ModelArtifactProvider implements ModelArtifactPort {
         "Model file exceeds exact host offset precision",
       );
     const size = Number(initial.size);
-    const peek = Buffer.alloc(Math.min(9, size));
-    const { bytesRead: peeked } = await file.read(peek, 0, peek.length, 0);
-    const container = classifyModelPrefix(peek.subarray(0, peeked), size);
-    const { header_length, ...parsedWithHashes } =
+    // Fill the whole peek: one positional read may return fewer bytes.
+    const peek = await readFileHandleRange(file, 0, Math.min(9, size));
+    const container = classifyModelPrefix(peek, size);
+    const { header_length, tensors_complete, ...parsedWithHashes } =
       container === "pickle" || container === "zip"
-        ? await this.#readPickle(source, container, input, size, signal)
-        : await this.#readHeader(
-            file,
+        ? await this.#readPickle(
+            source,
             container,
             input,
             size,
             signal,
             retainProgress,
-          );
+          )
+        : {
+            ...(await this.#readHeader(
+              file,
+              container,
+              input,
+              size,
+              signal,
+              retainProgress,
+            )),
+            // Header formats declare every tensor in their directory.
+            tensors_complete: true,
+          };
     const { header_sha256, sha256, bytes_read, ...parsed } = parsedWithHashes;
     const hashes = { header_sha256, sha256, bytes_read };
     const after = await file.stat({ bigint: true });
@@ -354,14 +370,17 @@ export class ModelArtifactProvider implements ModelArtifactPort {
         array_values: parsed.metadata.every((row) => row.preview_complete)
           ? ("complete" as const)
           : ("partial" as const),
-        storage_sizes: parsed.tensors.every(
-          (row) => row.storage_validation === "consistent",
-        )
-          ? ("complete" as const)
-          : ("partial" as const),
-        tensor_ranges: parsed.tensors.every((row) => row.byte_length !== null)
-          ? ("complete" as const)
-          : ("partial" as const),
+        // A tensor rebuild call that could not be read leaves its tensor out of both.
+        storage_sizes:
+          tensors_complete &&
+          parsed.tensors.every((row) => row.storage_validation === "consistent")
+            ? ("complete" as const)
+            : ("partial" as const),
+        tensor_ranges:
+          tensors_complete &&
+          parsed.tensors.every((row) => row.byte_length !== null)
+            ? ("complete" as const)
+            : ("partial" as const),
       },
       limitations: [
         "Facts are file declarations; model behavior, weight values and compatibility with an inference runtime were not verified.",
@@ -392,7 +411,42 @@ export class ModelArtifactProvider implements ModelArtifactPort {
     input: ModelArtifactInput,
     size: number,
     signal: AbortSignal | undefined,
+    retainProgress: (progress: ModelArtifactPartial) => void,
   ) {
+    // Completed facts stay retainable if full-file hashing then fails or is cancelled.
+    const retain = (facts: PickleArtifact) => {
+      retainProgress({
+        kind: "model-artifact-partial",
+        artifact: {
+          path: input.path,
+          observed_file_size: size,
+          header_sha256: null,
+          sha256: null,
+          file_identity: "unverified",
+        },
+        format: facts.format,
+        version: facts.version,
+        byte_order: facts.byte_order,
+        alignment: facts.alignment,
+        declared_metadata_count: null,
+        declared_tensor_count: null,
+        metadata: [],
+        tensor_declarations: [],
+        tensors: facts.tensors,
+        coverage: {
+          header: "complete",
+          metadata: "complete",
+          tensors: facts.tensors_complete ? "complete" : "partial",
+        },
+        pickle: facts.pickle,
+        ...(facts.pytorch === undefined ? {} : { pytorch: facts.pytorch }),
+        limitations: [
+          "Full-file hashing did not complete; the full-file SHA-256 and final file identity are unknown.",
+          "No model behavior or tensor payload values were interpreted.",
+          ...facts.limitations,
+        ],
+      });
+    };
     const budgets = {
       max_pickle_opcodes:
         input.max_pickle_opcodes ??
@@ -403,8 +457,8 @@ export class ModelArtifactProvider implements ModelArtifactPort {
     };
     const full = input.hash === "full";
     return container === "pickle"
-      ? readPickleFile(source.handle, size, full, budgets, signal)
-      : readPytorchZip(input.path, source, size, full, budgets, signal);
+      ? readPickleFile(source.handle, size, full, budgets, signal, retain)
+      : readPytorchZip(input.path, source, size, full, budgets, signal, retain);
   }
 
   async #readHeader(

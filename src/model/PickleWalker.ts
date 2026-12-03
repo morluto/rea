@@ -142,6 +142,9 @@ const OPCODES: Readonly<Record<number, string>> = {
 
 /** Integers longer than this are retained as unknown values rather than decoded. */
 const EXACT_LONG_BYTES = 64;
+/** Decimal digits of the largest exact binary long, 2^(8 * EXACT_LONG_BYTES). */
+const EXACT_DECIMAL_DIGITS =
+  Math.ceil(EXACT_LONG_BYTES * 8 * Math.log10(2)) + 1;
 const NONE: PickleNode = { kind: "none" };
 const FLOAT: PickleNode = { kind: "float" };
 
@@ -347,11 +350,24 @@ export class PickleWalker {
     return parts.join("");
   }
 
-  #decimal(line: Buffer, what: string): bigint {
+  /**
+   * A protocol 0 decimal argument. Digits past the exact binary-long bound are
+   * validated but not converted, so one opcode cannot force an unbounded BigInt.
+   */
+  #decimal(line: Buffer, what: string): bigint | null {
     const text = line.toString("latin1").trim();
     if (!/^[+-]?[0-9]+$/u.test(text))
       throw this.malformed(`Pickle ${what} argument is not a decimal integer`);
-    return BigInt(text);
+    const digits = text.length - (/^[+-]/u.test(text) ? 1 : 0);
+    return digits > EXACT_DECIMAL_DIGITS ? null : BigInt(text);
+  }
+
+  /** A protocol 0 GET or PUT memo key, which must be exact. */
+  #decimalKey(what: string): bigint {
+    const key = this.#decimal(this.#line(), what);
+    if (key === null)
+      throw this.malformed(`Pickle ${what} memo key exceeds exact precision`);
+    return key;
   }
 
   #push(node: PickleNode): void {
@@ -714,7 +730,7 @@ export class PickleWalker {
           this.#entries(this.#top(), items, name);
         };
       case 0x67: {
-        const key = this.#decimal(this.#line(), "GET");
+        const key = this.#decimalKey("GET");
         return () => this.#push(this.#memoGet(key));
       }
       case 0x68: {
@@ -726,7 +742,7 @@ export class PickleWalker {
         return () => this.#push(this.#memoGet(key));
       }
       case 0x70: {
-        const key = this.#putKey(this.#decimal(this.#line(), "PUT"));
+        const key = this.#putKey(this.#decimalKey("PUT"));
         return () => this.#memoPut(key, this.#top());
       }
       case 0x71: {
@@ -859,20 +875,41 @@ export class PickleWalker {
       text.at(-1) !== quote
     )
       throw this.malformed("Pickle STRING argument is not quoted");
+    // Python's string-escape rules; an unknown escape keeps its backslash.
     return text
       .slice(1, -1)
       .replace(
-        /\\(x[0-9a-fA-F]{2}|[0-7]{1,3}|.)/gu,
+        /\\(x[0-9a-fA-F]{2}|[0-7]{1,3}|[\s\S]|$)/gu,
         (_match, escape: string) => {
-          if (escape.startsWith("x"))
+          if (escape === "" || escape === "x")
+            throw this.malformed(
+              escape === ""
+                ? "Pickle STRING argument ends with a lone backslash"
+                : "Pickle STRING argument has a truncated \\x escape",
+            );
+          if (escape.length === 3 && escape[0] === "x")
             return String.fromCharCode(parseInt(escape.slice(1), 16));
           if (/^[0-7]/u.test(escape))
             return String.fromCharCode(parseInt(escape, 8) & 0xff);
-          return { n: "\n", t: "\t", r: "\r", "0": "\0" }[escape] ?? escape;
+          return PYTHON_STRING_ESCAPES[escape] ?? `\\${escape}`;
         },
       );
   }
 }
+
+const PYTHON_STRING_ESCAPES: Readonly<Record<string, string>> = {
+  "\n": "",
+  "\\": "\\",
+  "'": "'",
+  '"': '"',
+  a: "\x07",
+  b: "\b",
+  f: "\f",
+  n: "\n",
+  r: "\r",
+  t: "\t",
+  v: "\v",
+};
 
 /** Python treats equal str, int and bool keys as one dict key; other keys stay distinct. */
 const entryIdentity = (key: PickleNode): string | undefined => {

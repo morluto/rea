@@ -913,8 +913,8 @@ recovery names both routes: the field for one large artifact, then
 repeated work. When a non-default session value applies, inventory and
 extraction report the resolved `effective_limits` even if the call selected no
 `artifact_limits`. Other reader fields are per-call only. Flutter APK
-inventory, Playwright trace import, and SAZ decoding have no `artifact_limits`
-field. They admit central-directory records at this session count. A refusal
+inventory, Playwright trace import, SAZ decoding and PyTorch checkpoint
+inspection have no `artifact_limits` field. They admit central-directory records at this session count. A refusal
 stays that count and reports `artifact.member_count` as the limit, with
 `parameter` unset. Raise the count with `update_analysis_settings`, or correct
 `REA_ARTIFACT_MEMBER_COUNT` for a CLI process. Android JNI library inventory

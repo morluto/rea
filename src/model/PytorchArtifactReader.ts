@@ -26,11 +26,16 @@ import {
 import {
   MODEL_FORMAT,
   MODEL_HEADER_BYTES,
+  MODEL_REPORT_BYTES,
   modelCapacityFailure,
   ModelReportBudget,
   rejectForeignZip,
   rejectModel,
 } from "./ModelFormat.js";
+import {
+  operationZipMemberCount,
+  zipMemberCountConstraint,
+} from "../config/artifactMemberCount.js";
 import {
   pickleFacts,
   placeTensors,
@@ -58,6 +63,8 @@ export interface PickleArtifact {
   readonly tensor_data_offset: number | null;
   readonly metadata: [];
   readonly tensors: ModelTensor[];
+  /** False when a tensor rebuild call could not be read, so rows omit tensors. */
+  readonly tensors_complete: boolean;
   readonly limitations: string[];
   readonly pickle: PickleFacts;
   readonly pytorch?: PytorchFacts;
@@ -72,6 +79,7 @@ const LEGACY_MAGIC = 0x1950a86a20f9469cfc6cn;
 const LEGACY_PROTOCOL = 1001n;
 const FEED_SLICE = 4 * 1024 * 1024;
 const RECORD_TEXT_BYTES = 4096;
+const MODEL_OPERATION = "inspect_model_artifact";
 
 /** Feed one complete or growing stream in bounded slices so cancellation is observed. */
 const feedSlices = async (
@@ -225,8 +233,16 @@ const interpret = (
     limitations.push(
       `${String(uninterpretable)} tensor rebuild call(s) have arguments that do not state a storage, offset, shape and stride; they remain in pickle.references without tensor rows.`,
     );
-  return { rows, storages: [...storages.values()], limitations };
+  return {
+    rows,
+    storages: [...storages.values()],
+    limitations,
+    complete: uninterpretable === 0,
+  };
 };
+
+/** Facts a reader has completed, offered before full-file hashing can fail or be cancelled. */
+export type RetainPickleFacts = (facts: PickleArtifact) => void;
 
 /** Standalone pickle or legacy torch.save file, read as a sequential prefix. */
 export const readPickleFile = async (
@@ -235,6 +251,7 @@ export const readPickleFile = async (
   full: boolean,
   budgets: PickleBudgets,
   signal: AbortSignal | undefined,
+  retain: RetainPickleFacts,
 ): Promise<PickleArtifact> => {
   const budget = new ModelReportBudget();
   const prefix = new FilePrefix(file, size, signal);
@@ -375,14 +392,7 @@ export const readPickleFile = async (
   }
   const interpreted = interpret(data, (key) => records.get(key), budget);
   const facts = pickleFacts(streams, budget);
-  const header_sha256 = sha256Hex(prefix.buffer.subarray(0, headerEnd));
-  let sha: string | null = null;
-  if (full) {
-    const hash = createHash("sha256").update(prefix.buffer);
-    await hashRemainder(file, size, prefix.loaded, hash, signal);
-    sha = hash.digest("hex");
-  }
-  return {
+  const artifact: PickleArtifact = {
     format: legacy ? "pytorch-legacy" : "pickle",
     version,
     byte_order: byteOrder,
@@ -390,6 +400,7 @@ export const readPickleFile = async (
     tensor_data_offset: tensorDataOffset,
     metadata: [],
     tensors: interpreted.rows,
+    tensors_complete: interpreted.complete,
     limitations: [
       ...facts.limitations,
       ...limitations,
@@ -407,10 +418,15 @@ export const readPickleFile = async (
         }
       : {}),
     header_length: headerEnd,
-    header_sha256,
-    sha256: sha,
-    bytes_read: full ? size : prefix.loaded + prefix.extraBytes,
+    header_sha256: sha256Hex(prefix.buffer.subarray(0, headerEnd)),
+    sha256: null,
+    bytes_read: prefix.loaded + prefix.extraBytes,
   };
+  if (!full) return artifact;
+  retain(artifact);
+  const hash = createHash("sha256").update(prefix.buffer);
+  await hashRemainder(file, size, prefix.loaded, hash, signal);
+  return { ...artifact, sha256: hash.digest("hex"), bytes_read: size };
 };
 
 const legacyByteOrder = (node: PickleNode): "little" | "big" | null => {
@@ -476,8 +492,18 @@ export const readPytorchZip = async (
   full: boolean,
   budgets: PickleBudgets,
   signal: AbortSignal | undefined,
+  retain: RetainPickleFacts,
 ): Promise<PickleArtifact> => {
-  const reader = new ZipArtifactReader(path, "zip", undefined, source);
+  const memberCount = operationZipMemberCount(process.env);
+  // No directory read may exceed what a report could retain.
+  const reader = new ZipArtifactReader(
+    path,
+    "zip",
+    MODEL_REPORT_BYTES,
+    source,
+    undefined,
+    memberCount.value,
+  );
   try {
     return await readPytorchArchive(
       reader,
@@ -486,8 +512,14 @@ export const readPytorchZip = async (
       full,
       budgets,
       signal,
+      retain,
     );
   } catch (cause) {
+    const count =
+      cause instanceof ArtifactReaderFailure
+        ? zipMemberCountConstraint(MODEL_OPERATION, cause, memberCount)
+        : undefined;
+    if (count !== undefined) throw count;
     // An encrypted or otherwise unsupported archive feature is outside this reader's coverage.
     if (
       cause instanceof ArtifactReaderFailure &&
@@ -511,11 +543,16 @@ const readPytorchArchive = async (
   full: boolean,
   budgets: PickleBudgets,
   signal: AbortSignal | undefined,
+  retain: RetainPickleFacts,
 ): Promise<PickleArtifact> => {
   const budget = new ModelReportBudget();
   const files: ArtifactEntry[] = [];
+  // Each listed name may become a record row; charge it as it is enumerated.
   for await (const entry of reader.entries(signal))
-    if (entry.kind === "file") files.push(entry);
+    if (entry.kind === "file") {
+      budget.charge(128 + 2 * entry.path.length);
+      files.push(entry);
+    }
   const prefixes = files.flatMap((entry) => {
     const match = /^([^/]+)\/data\.pkl$/u.exec(entry.path);
     return match?.[1] === undefined ? [] : [match[1]];
@@ -566,7 +603,8 @@ const readPytorchArchive = async (
         );
       values.set(role, value);
     }
-    budget.charge(128 + 2 * (entry.path.length + (value?.length ?? 0)));
+    // The row and its name were charged at enumeration.
+    budget.charge(2 * (value?.length ?? 0));
     records.push({
       name: entry.path,
       role,
@@ -625,15 +663,13 @@ const readPytorchArchive = async (
     budget,
   );
   for (const [key, entry] of storageEntries)
-    if (!referenced.has(key)) {
-      budget.charge(128 + 2 * entry.path.length);
+    if (!referenced.has(key))
       records.push({
         name: entry.path,
         role: "storage",
         bytes: entry.declaredSize,
         value: null,
       });
-    }
   if (records.some((record) => record.role === "other"))
     limitations.push(
       "Archive records with role other were listed but not interpreted.",
@@ -649,13 +685,7 @@ const readPytorchArchive = async (
     limitations.push(
       `${String(pickleBytes.length - data.position)} byte(s) follow STOP in ${dataEntry!.path} and were not interpreted.`,
     );
-  let sha: string | null = null;
-  if (full) {
-    const hash = createHash("sha256");
-    await hashRemainder(source.handle, size, 0, hash, signal);
-    sha = hash.digest("hex");
-  }
-  return {
+  const artifact: PickleArtifact = {
     format: "pytorch-zip",
     version: decimal("version"),
     byte_order: (byteorder ?? null) as "little" | "big" | null,
@@ -663,6 +693,7 @@ const readPytorchArchive = async (
     tensor_data_offset: null,
     metadata: [],
     tensors: interpreted.rows,
+    tensors_complete: interpreted.complete,
     limitations: [
       ...facts.limitations,
       ...limitations,
@@ -677,7 +708,12 @@ const readPytorchArchive = async (
     },
     header_length: pickleBytes.length,
     header_sha256: sha256Hex(pickleBytes),
-    sha256: sha,
-    bytes_read: full ? size : bytesRead,
+    sha256: null,
+    bytes_read: bytesRead,
   };
+  if (!full) return artifact;
+  retain(artifact);
+  const hash = createHash("sha256");
+  await hashRemainder(source.handle, size, 0, hash, signal);
+  return { ...artifact, sha256: hash.digest("hex"), bytes_read: size };
 };
