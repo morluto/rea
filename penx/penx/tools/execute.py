@@ -27,8 +27,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .. import check
+from ..paths import local_path
 from ..penio import PenLoadError, load, parse_bytes, serialize, write_document
 from ..render.png import fence
+from ..session import ConflictError, HistoryEntry, RecoveryStore, _sha256
 from .store import file_uri, pending_recovery
 
 HERE = Path(__file__).resolve().parent
@@ -324,15 +326,16 @@ def laid_out(rt: "Runtime", doc: dict, target: str) -> tuple[dict | None, str | 
 
 
 def layout_boxes(doc: dict, target: str, browser: str | None = None,
-                 timeout: float = 60.0) -> tuple[dict | None, str | None, list[str]]:
-    """`laid_out` in a runtime of its own. Returns (boxes, why there are none, what did not close)."""
-    rt = Runtime(browser, timeout)
+                 timeout: float = 60.0, *, base: Path | None = None,
+                 font_dir: Path | None = None) -> tuple[dict | None, str | None, list[str]]:
+    """Shared layout pass over `doc` using PenX's pure-Python layout engine (fast, no Playwright required).
+    Returns (boxes, why there are none, unclosed)."""
+    from ..layout import compute_layout  # noqa: PLC0415
+
     try:
-        boxes, why = laid_out(rt, doc, target)
-    finally:
-        unclosed = rt.close()
-        unclosed = unclosed and rt.close()  # what failed once stays owned by the runtime and is retried
-    return boxes, why, unclosed
+        return compute_layout(doc, base=base, font_dir=font_dir), None, []
+    except Exception as exc:  # noqa: BLE001
+        return None, f"{type(exc).__name__}: {exc}", []
 
 class Session:
     """The document `penx serve` has open: Pen's canvas editor for one file."""
@@ -357,10 +360,60 @@ class Session:
             self.doc["children"] = [{"type": "page", "id": _short_id(), "name": "Page 1", "children": []}]
         self.uri = file_uri(self.path)
         self.dirty = False
+        self.base_sha256 = _sha256(ld.raw)
+        self.undo_stack: list[HistoryEntry] = []
+        self.redo_stack: list[HistoryEntry] = []
+        self.penx_recovery = RecoveryStore()
         self.recovery = pending_recovery(self.path)
         self.runtime = runtime or Runtime()
         self.failed_sources: dict[str, str] = {}
         self._known = {_issue_key(i) for i in self._issues(self.doc)}
+
+    def commit_doc(self, next_doc: dict, label: str = "edit") -> None:
+        """Record an edit in the shared undo/redo stack and write a crash-recovery snapshot."""
+        import copy as _copy  # noqa: PLC0415
+        import time as _time  # noqa: PLC0415
+
+        self.undo_stack.append(HistoryEntry(label=label, timestamp=_time.time(), doc=_copy.deepcopy(self.doc)))
+        if len(self.undo_stack) > 100:
+            self.undo_stack.pop(0)
+        self.redo_stack.clear()
+        self.doc = next_doc
+        self.dirty = True
+        try:
+            self.penx_recovery.write(self.path, serialize(self.doc), self.base_sha256, label)
+        except OSError:
+            pass  # recovery write failure must not break in-memory editing
+
+    def undo(self) -> str | None:
+        import copy as _copy  # noqa: PLC0415
+        import time as _time  # noqa: PLC0415
+
+        if not self.undo_stack:
+            return None
+        entry = self.undo_stack.pop()
+        self.redo_stack.append(HistoryEntry(label=entry.label, timestamp=_time.time(), doc=_copy.deepcopy(self.doc)))
+        self.doc = entry.doc
+        self.dirty = True
+        return entry.label
+
+    def redo(self) -> str | None:
+        import copy as _copy  # noqa: PLC0415
+        import time as _time  # noqa: PLC0415
+
+        if not self.redo_stack:
+            return None
+        entry = self.redo_stack.pop()
+        self.undo_stack.append(HistoryEntry(label=entry.label, timestamp=_time.time(), doc=_copy.deepcopy(self.doc)))
+        self.doc = entry.doc
+        self.dirty = True
+        return entry.label
+
+    def has_conflict(self) -> bool:
+        try:
+            return _sha256(self.path.read_bytes()) != self.base_sha256
+        except OSError:
+            return True
 
     @staticmethod
     def _issues(doc) -> list:
@@ -377,8 +430,21 @@ class Session:
     def save(self, args: dict) -> ToolResult:
         self._check_uri(args)
         if self.dirty:
-            write_document(self.path, serialize(self.doc))
+            force = bool(args.get("force", False))
+            if not force and self.has_conflict():
+                try:
+                    disk = _sha256(self.path.read_bytes())
+                except OSError:
+                    disk = None
+                raise ToolError(str(ConflictError(self.path, self.base_sha256, disk)))
+            data = serialize(self.doc)
+            write_document(self.path, data)
+            self.base_sha256 = _sha256(data)
             self.dirty = False
+            try:
+                self.penx_recovery.clear_active(self.path)
+            except OSError:
+                pass
         return ToolResult("Saved the document.")
 
     # ---- execute ---------------------------------------------------------------------------------------
@@ -428,7 +494,7 @@ class Session:
             src = repl.join(parts)
         return src, edit_id
 
-    def execute(self, args: dict) -> ToolResult:
+    def execute(self, args: dict, *, pre_commit=None) -> ToolResult:
         self._check_uri(args)
         try:
             source, edit_id = self._source(args)
@@ -440,9 +506,19 @@ class Session:
         except ToolError as exc:
             return ToolResult(_failure([str(exc)], "- Resend the full corrected snippet in `input`."), is_error=True)
         r = self.runtime.run(self.doc, source)
+        staged = None
+        if r.get("ok") and pre_commit is not None:
+            decision = pre_commit(r)
+            if decision is not None:
+                action = decision[0]
+                if action == "reject":
+                    self.runtime.rollback()
+                    return ToolResult(decision[1], is_error=True)
+                if action == "stage":
+                    staged = decision[1]
         if r.get("ok"):
             try:
-                extra, images = self._after(r)
+                extra, images = self._after(r, run_exports=(staged is None), record_known=(staged is None))
             except Exception as exc:  # noqa: BLE001 - the call fails as a whole: document and globals stay as before
                 self.runtime.rollback()
                 r = {"ok": False, "errors": [str(exc) if isinstance(exc, ToolError) else f"{type(exc).__name__}: {exc}"]}
@@ -462,11 +538,14 @@ class Session:
             return ToolResult(_failure(r.get("errors") or ["unknown error"], tail), is_error=True)
         if edit_id is not None:
             self.failed_sources.pop(edit_id, None)
-        self.doc = r["doc"]
-        self.dirty = True
+        if staged is not None:
+            self.runtime.rollback()
+            return staged(r, _response(r, extra), images)
+        label = str(args.get("description") or "execute")
+        self.commit_doc(r["doc"], label=label)
         return ToolResult(_response(r, extra), images)
 
-    def _after(self, r: dict) -> tuple[str, list[bytes]]:
+    def _after(self, r: dict, *, run_exports: bool = True, record_known: bool = True) -> tuple[str, list[bytes]]:
         """Validation, screenshots and exports of a successful call (Python side). An Export left a marker in
         the print output where Pen prints its `Exported <path>` lines."""
         extra = ""
@@ -479,16 +558,23 @@ class Session:
         exports = r.get("exports") or []
         lines: dict[int, list[str]] = {}
         if shots:
+            from ..layout import compute_layout  # noqa: PLC0415
+
             with tempfile.TemporaryDirectory(prefix="penx-execute-") as tmp:
                 for shot in shots:  # each drawn from the document as it was when TakeScreenshot ran
-                    images.append(self._shot(shot["doc"], shot["id"], Path(tmp), 1.0, shot.get("layout")))
+                    boxes = compute_layout(shot["doc"], base=self.path.parent)
+                    images.append(self._shot(shot["doc"], shot["id"], Path(tmp), 1.0, boxes))
             r["shots"] = [shot["id"] for shot in shots]
-        if exports:
+        if exports and not run_exports:
+            warnings.append("Export calls were deferred while change is staged for review.")
+        elif exports:
             from ..export import Exporter, ExportError  # noqa: PLC0415
+            from ..layout import compute_layout  # noqa: PLC0415
             from ..pen import PenAppError  # noqa: PLC0415
 
             for i, x in enumerate(exports):  # each from the document and layout as they were when Export ran
-                exporter = Exporter(x["doc"], self.path, self.workspace, self.runtime, self._code, x.get("layout"))
+                boxes = compute_layout(x["doc"], base=self.path.parent)
+                exporter = Exporter(x["doc"], self.path, self.workspace, self.runtime, self._code, boxes)
                 try:
                     done = exporter.run(x["nodes"], x["format"], x["outputPath"], x["options"])
                 except (ExportError, PenAppError, OSError) as exc:
@@ -503,7 +589,8 @@ class Session:
         r["printed"] = printed
         if warnings:
             extra += "\n## Warnings\n" + "\n".join(f"- {w}" for w in warnings) + "\n"
-        self._known = {_issue_key(i) for i in now}  # only once the call succeeds
+        if record_known:
+            self._known = {_issue_key(i) for i in now}  # only once the call succeeds
         return extra, images
 
     def _code(self):
@@ -608,15 +695,10 @@ def _safe(nid: str) -> str:
 
 
 def _uri_path(uri: str) -> str:
-    from urllib.parse import unquote, urlparse  # noqa: PLC0415
-
-    u = urlparse(uri)
-    if u.scheme != "file":
-        return uri
-    p = unquote(u.path)
-    if len(p) > 2 and p[0] == "/" and p[2] == ":":
-        p = p[1:]
-    return p
+    p = local_path(uri)
+    if p is None:
+        raise ToolError(f"Refusing network or non-local URI: {uri!r}")
+    return str(p)
 
 
 def image_content(data: bytes) -> dict:

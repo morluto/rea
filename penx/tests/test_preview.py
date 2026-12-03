@@ -116,7 +116,8 @@ class LiveView(unittest.TestCase):
             data = json.loads(view.snapshot()[1])
             self.assertEqual(data["layout"], "layout pass")
             self.assertEqual(data["html"], want)
-            self.assertEqual(json.loads(Preview(self.path).snapshot()[1])["layout"], "stored geometry")
+            self.assertEqual(json.loads(Preview(self.path, layout=False).snapshot()[1])["layout"], "stored geometry")
+            self.assertEqual(json.loads(Preview(self.path).snapshot()[1])["layout"], "layout pass")
         self.assertEqual(view.unclosed, [])
 
     @unittest.skipUnless(importlib.util.find_spec("playwright"), "needs Playwright")

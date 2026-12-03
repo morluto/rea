@@ -2,60 +2,450 @@
 <html lang="ko">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>PenX 미리보기</title>
+<title>PenX 뷰어</title>
 <style>
 *{box-sizing:border-box}
-body{margin:0;background:#15171b;color:#eeeff3;font:14px system-ui,sans-serif;height:100dvh;display:flex;flex-direction:column}
-header,footer{display:flex;align-items:center;gap:14px;padding:12px 18px;flex-wrap:wrap}
-strong{letter-spacing:-.6px;font-size:18px}
-#name{flex:1;overflow-wrap:anywhere}
-#live{color:#75e8b3}
-select{font:inherit;color:inherit;background:#292d34;border:1px solid #515762;border-radius:6px;padding:5px}
-main{flex:1;min-height:0;overflow:hidden;padding:18px;background:radial-gradient(#434754 1px,transparent 1px) 0 0/16px 16px}
-iframe{width:100%;height:100%;display:block;border:0;background:white}
-footer{color:#c0c7d2;font-size:13px}
-#problem{padding:10px 18px;color:#ffe6ac;background:#493213;overflow-wrap:anywhere}
+:root{--bg:#13151a;--panel:#1a1d24;--panel2:#222630;--border:#2d323f;--text:#edf0f6;--muted:#9ba3b4;--accent:#5b8cff;--ok:#6ee7b7;--warn:#fcd34d}
+body{margin:0;background:var(--bg);color:var(--text);font:13px/1.4 system-ui,-apple-system,sans-serif;height:100dvh;display:flex;flex-direction:column;overflow:hidden}
+header,footer{display:flex;align-items:center;gap:10px;padding:8px 14px;background:var(--panel);border-bottom:1px solid var(--border);flex-wrap:wrap;flex-shrink:0}
+footer{border-bottom:0;border-top:1px solid var(--border);color:var(--muted);font-size:12px}
+strong{letter-spacing:-.5px;font-size:16px;color:#fff}
+#name{flex:1;min-width:120px;overflow-wrap:anywhere;font-weight:500}
+#live{font-size:12px;padding:2px 8px;border-radius:999px;background:#1d2e28;color:var(--ok);font-weight:500}
+#live.dirty{background:#3a2d14;color:var(--warn)}
+select,button,input{font:inherit;color:var(--text);background:var(--panel2);border:1px solid var(--border);border-radius:6px;padding:4px 8px}
+button{cursor:pointer}
+button:hover{background:#2a303d;border-color:#454d60}
+button.active{background:var(--accent);border-color:var(--accent);color:#fff}
+#problem,#drop-banner,#review-panel{padding:8px 14px;font-size:12px;display:flex;align-items:center;gap:10px;flex-shrink:0}
+#problem{color:#ffe6ac;background:#493213;overflow-wrap:anywhere}
+#drop-banner{color:#dbeafe;background:#1e3a5f}
+#review-panel{flex-direction:column;align-items:stretch;gap:6px;background:#1e293b;border-bottom:1px solid #334155;color:#e2e8f0;max-height:190px;overflow:auto}
+#problem[hidden],#drop-banner[hidden],#review-panel[hidden]{display:none}
+.review-item{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:6px 8px;border-radius:6px;background:#0f172a;border:1px solid #334155}
+.review-meta{flex:1;min-width:180px}
+.review-ops{font-family:ui-monospace,Consolas,monospace;font-size:11px;color:#93c5fd;margin-top:3px;max-height:56px;overflow:auto}
+button.approve-btn{background:#166534;border-color:#22c55e;color:#fff}
+button.reject-btn{background:#7f1d1d;border-color:#ef4444;color:#fff}
+.workspace{flex:1;min-height:0;display:flex;overflow:hidden;position:relative}
+aside{width:250px;background:var(--panel);border-right:1px solid var(--border);display:flex;flex-direction:column;min-height:0;flex-shrink:0}
+aside.right{width:270px;border-right:0;border-left:1px solid var(--border)}
+aside[hidden]{display:none}
+.panel-head{padding:8px 10px;font-weight:600;font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em;border-bottom:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;gap:6px}
+#sel-id-chip{text-transform:none;font-family:ui-monospace,Consolas,monospace;color:#93c5fd}
+.panel-body{flex:1;overflow:auto;padding:6px}
+#layer-search{width:100%;margin-bottom:6px;padding:5px 8px;font-size:12px}
+.tree-row{display:flex;align-items:center;gap:4px;padding:4px 6px;border-radius:5px;cursor:pointer;user-select:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tree-row:hover{background:var(--panel2)}
+.tree-row.selected{background:#24365c;color:#fff}
+.tree-row.dim{opacity:.48}
+.tree-toggle{width:14px;text-align:center;color:var(--muted);font-size:10px;flex-shrink:0}
+.tree-type{font-size:10px;padding:1px 4px;border-radius:3px;background:#2a2f3d;color:#a5b4fc;flex-shrink:0}
+.tree-label{overflow:hidden;text-overflow:ellipsis}
+main{flex:1;min-width:0;min-height:0;position:relative;overflow:hidden;background:radial-gradient(#343946 1px,transparent 1px) 0 0/16px 16px;display:flex;flex-direction:column}
+#stage-wrap{flex:1;min-height:0;position:relative;overflow:hidden;padding:14px}
+#pan-layer{width:100%;height:100%;position:relative;transform-origin:0 0}
+iframe.canvas-frame{width:100%;height:100%;display:block;border:0;background:#fff;box-shadow:0 8px 30px rgba(0,0,0,.35)}
+#sel-overlay,#hover-overlay{position:absolute;pointer-events:none;z-index:10;display:none}
+#sel-overlay{border:2px solid #3b82f6;background:rgba(59,130,246,.06)}
+#hover-overlay{border:1px dashed #93c5fd}
+#sel-badge{position:absolute;top:-22px;left:-2px;background:#3b82f6;color:#fff;font-size:11px;padding:1px 6px;border-radius:3px;white-space:nowrap}
+#responsive-stage{flex:1;min-height:0;overflow:auto;padding:16px;display:flex;gap:18px;align-items:flex-start}
+#responsive-stage[hidden],#stage-wrap[hidden]{display:none}
+.vp-card{background:var(--panel);border:1px solid var(--border);border-radius:8px;overflow:hidden;flex-shrink:0;display:flex;flex-direction:column}
+.vp-head{padding:6px 10px;background:var(--panel2);border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;font-size:12px}
+.vp-badge{font-size:11px;padding:1px 6px;border-radius:4px;background:#1d2e28;color:var(--ok)}
+.vp-badge.over{background:#4c1d1d;color:#fca5a5}
+.vp-card iframe{border:0;background:#fff;display:block;height:620px}
+.prop-sec{margin-bottom:10px;padding-bottom:8px;border-bottom:1px solid var(--border)}
+.prop-sec h4{margin:0 0 6px;font-size:11px;color:var(--muted);text-transform:uppercase}
+.prop-grid{display:grid;grid-template-columns:86px 1fr;gap:4px 8px;font-size:12px}
+.prop-k{color:var(--muted)}
+.prop-v{word-break:break-word;font-family:ui-monospace,Consolas,monospace;font-size:11.5px}
+.swatch{display:inline-block;width:11px;height:11px;border-radius:2px;border:1px solid rgba(255,255,255,.3);vertical-align:middle;margin-right:5px}
+#drop-overlay{position:fixed;inset:0;background:rgba(37,99,235,.22);border:3px dashed #60a5fa;z-index:99;display:none;align-items:center;justify-content:center;font-size:18px;font-weight:600;color:#fff;pointer-events:none}
+#drop-overlay.show{display:flex}
+.empty-hint{color:var(--muted);padding:12px 6px;font-size:12px}
 </style>
-<header><strong>PenX</strong><span id="name"></span><span id="live" role="status">연결 중</span>
-<select id="page" aria-label="페이지" hidden></select>
-<select id="scale" aria-label="확대 비율"><option>25%</option><option>50%</option><option>75%</option><option selected>100%</option><option>125%</option><option>150%</option><option>200%</option></select></header>
+<header>
+  <strong>PenX</strong>
+  <span id="name"></span>
+  <span id="live" role="status">연결 중</span>
+  <select id="page" aria-label="페이지" hidden></select>
+  <button id="zoom-out" type="button" title="축소">-</button>
+  <select id="scale" aria-label="확대 비율"><option>25%</option><option>50%</option><option>75%</option><option selected>100%</option><option>125%</option><option>150%</option><option>200%</option></select>
+  <button id="zoom-in" type="button" title="확대">+</button>
+  <button id="pan-reset" type="button" title="화면 초기화">Reset</button>
+  <button id="responsive-btn" type="button" title="반응형 비교 (375 / 768 / 1280)">반응형 비교</button>
+  <button id="toggle-layers" type="button" class="active">레이어</button>
+  <button id="toggle-inspector" type="button" class="active">속성</button>
+</header>
 <div id="problem" hidden role="alert"></div>
-<main><iframe sandbox="allow-same-origin" title="읽기 전용 디자인"></iframe></main>
-<footer><b id="mode">render · 읽기 전용</b><span id="info"></span></footer>
+<div id="drop-banner" hidden><span id="drop-label"></span><button id="clear-drop" type="button">원본 문서로 복귀</button></div>
+<div id="review-panel" hidden aria-label="AI 변경 검토 대기 목록"></div>
+<div class="workspace">
+  <aside id="layers-panel">
+    <div class="panel-head"><span>레이어</span><span id="layer-count">0</span></div>
+    <div class="panel-body">
+      <input id="layer-search" type="search" placeholder="레이어 검색 (이름, ID, 타입)..." aria-label="레이어 검색">
+      <div id="layer-tree" role="tree"></div>
+    </div>
+  </aside>
+  <main id="viewport">
+    <div id="stage-wrap">
+      <div id="pan-layer">
+        <iframe class="canvas-frame" sandbox="allow-same-origin" title="읽기 전용 디자인"></iframe>
+        <div id="hover-overlay"></div>
+        <div id="sel-overlay"><span id="sel-badge"></span></div>
+      </div>
+    </div>
+    <div id="responsive-stage" hidden></div>
+  </main>
+  <aside id="inspector-panel" class="right">
+    <div class="panel-head"><span>속성 인스펙터</span><span id="sel-id-chip"></span></div>
+    <div class="panel-body" id="inspector-body"><div class="empty-hint">캔버스나 레이어 트리에서 노드를 선택하세요.</div></div>
+  </aside>
+</div>
+<footer>
+  <b id="mode">render · 읽기 전용</b>
+  <span id="info"></span>
+</footer>
+<div id="drop-overlay">.pen 파일을 놓아 읽기 전용으로 미리보기</div>
 <script>
 const el = id => document.getElementById(id);
-const frame = document.querySelector('iframe');
-el('scale').onchange = () => {
-  const zoom = parseInt(el('scale').value) / 100;
+const frame = document.querySelector('iframe.canvas-frame');
+const panLayer = el('pan-layer');
+const selOverlay = el('sel-overlay');
+const hoverOverlay = el('hover-overlay');
+const selBadge = el('sel-badge');
+
+// Viewer state preserved across live reloads
+let tag, last, want = null, toTop = false, scroll = [0, 0];
+let pan = [0, 0], isPanning = false, spaceHeld = false, panStart = [0, 0];
+let selectedId = null, hoveredId = null, latestData = null;
+let responsiveMode = false;
+const collapsed = new Set();
+
+function currentZoom() { return parseInt(el('scale').value, 10) / 100 || 1; }
+function applyTransform() {
+  const zoom = currentZoom();
   frame.style.transformOrigin = 'top left';
   frame.style.transform = 'scale(' + zoom + ')';
-  frame.style.width = frame.style.height = 100 / zoom + '%';
+  frame.style.width = frame.style.height = (100 / zoom) + '%';
+  panLayer.style.transform = 'translate(' + pan[0] + 'px, ' + pan[1] + 'px)';
+  updateOverlays();
+}
+el('scale').onchange = () => { applyTransform(); reportClientState(); };
+el('zoom-in').onclick = () => {
+  const sel = el('scale');
+  if (sel.selectedIndex < sel.options.length - 1) { sel.selectedIndex++; applyTransform(); reportClientState(); }
 };
-// allow-same-origin without allow-scripts: the design's scripts never run, and this page can keep its scroll.
-let tag, last, want = null, toTop = false, scroll = [0, 0];
-el('page').onchange = () => { want = el('page').value; tag = null; toTop = true; poll(); };
-frame.onload = () => frame.contentWindow.scrollTo(scroll[0], scroll[1]);
+el('zoom-out').onclick = () => {
+  const sel = el('scale');
+  if (sel.selectedIndex > 0) { sel.selectedIndex--; applyTransform(); reportClientState(); }
+};
+el('pan-reset').onclick = () => {
+  pan = [0, 0]; el('scale').value = '100%'; applyTransform();
+  if (frame.contentWindow) frame.contentWindow.scrollTo(0, 0);
+  reportClientState();
+};
+el('toggle-layers').onclick = () => {
+  const p = el('layers-panel'); p.hidden = !p.hidden;
+  el('toggle-layers').classList.toggle('active', !p.hidden);
+  setTimeout(updateOverlays, 30);
+};
+el('toggle-inspector').onclick = () => {
+  const p = el('inspector-panel'); p.hidden = !p.hidden;
+  el('toggle-inspector').classList.toggle('active', !p.hidden);
+  setTimeout(updateOverlays, 30);
+};
+el('responsive-btn').onclick = () => {
+  responsiveMode = !responsiveMode;
+  el('responsive-btn').classList.toggle('active', responsiveMode);
+  el('stage-wrap').hidden = responsiveMode;
+  el('responsive-stage').hidden = !responsiveMode;
+  if (responsiveMode && latestData) renderResponsive(latestData.html);
+};
+el('layer-search').oninput = () => { if (latestData) renderTree(latestData.tree || []); };
+
+// Space+drag / middle-button pan & Ctrl+wheel zoom
+window.addEventListener('keydown', e => { if (e.code === 'Space' && document.activeElement.tagName !== 'INPUT') spaceHeld = true; });
+window.addEventListener('keyup', e => { if (e.code === 'Space') spaceHeld = false; });
+el('stage-wrap').addEventListener('pointerdown', e => {
+  if (e.button === 1 || (e.button === 0 && spaceHeld)) {
+    isPanning = true; panStart = [e.clientX - pan[0], e.clientY - pan[1]];
+    el('stage-wrap').setPointerCapture(e.pointerId);
+    e.preventDefault();
+  }
+});
+el('stage-wrap').addEventListener('pointermove', e => {
+  if (!isPanning) return;
+  pan = [e.clientX - panStart[0], e.clientY - panStart[1]];
+  applyTransform();
+});
+el('stage-wrap').addEventListener('pointerup', () => { isPanning = false; reportClientState(); });
+el('stage-wrap').addEventListener('wheel', e => {
+  if (!e.ctrlKey && !e.metaKey) return;
+  e.preventDefault();
+  const sel = el('scale');
+  if (e.deltaY < 0 && sel.selectedIndex < sel.options.length - 1) sel.selectedIndex++;
+  else if (e.deltaY > 0 && sel.selectedIndex > 0) sel.selectedIndex--;
+  applyTransform(); reportClientState();
+}, {passive: false});
+
+// Drag & Drop local .pen preview (read-only in-memory)
+let dragDepth = 0;
+window.addEventListener('dragenter', e => { e.preventDefault(); dragDepth++; el('drop-overlay').classList.add('show'); });
+window.addEventListener('dragover', e => { e.preventDefault(); });
+window.addEventListener('dragleave', () => { dragDepth = Math.max(0, dragDepth - 1); if (!dragDepth) el('drop-overlay').classList.remove('show'); });
+window.addEventListener('drop', async e => {
+  e.preventDefault(); dragDepth = 0; el('drop-overlay').classList.remove('show');
+  const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+  if (!file) return;
+  const content = await file.text();
+  const res = await fetch('drop', {
+    method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({name: file.name, content})
+  });
+  if (res.ok) { tag = null; toTop = true; selectedId = null; poll(); }
+  else {
+    const err = await res.json().catch(() => ({error: '드롭한 파일을 열 수 없습니다.'}));
+    el('problem').hidden = false; el('problem').textContent = err.error || '오류';
+  }
+});
+el('clear-drop').onclick = async () => {
+  await fetch('clear-drop', {method: 'POST'});
+  tag = null; toTop = true; selectedId = null; poll();
+};
+
+function reportClientState() {
+  const view = frame.contentWindow;
+  const rect = el('stage-wrap').getBoundingClientRect();
+  const zoom = currentZoom();
+  const vp = view ? {
+    x: Math.round((view.scrollX - pan[0]) / zoom),
+    y: Math.round((view.scrollY - pan[1]) / zoom),
+    width: Math.round(rect.width / zoom),
+    height: Math.round(rect.height / zoom),
+    zoom
+  } : null;
+  fetch('client-state', {
+    method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({
+      selected: selectedId ? [selectedId] : [],
+      pageId: latestData && latestData.page ? latestData.page.id : null,
+      viewport: vp
+    })
+  }).catch(() => {});
+}
+
+// Selection & Inspector
+function selectNode(id, scrollIntoView = false) {
+  selectedId = id || null;
+  el('sel-id-chip').textContent = selectedId ? '#' + selectedId : '';
+  document.querySelectorAll('.tree-row').forEach(r => r.classList.toggle('selected', r.dataset.id === selectedId));
+  renderInspector(selectedId && latestData && latestData.nodes ? latestData.nodes[selectedId] : null);
+  if (scrollIntoView && selectedId && frame.contentDocument) {
+    const target = frame.contentDocument.querySelector('[data-pencil-id="' + CSS.escape(selectedId) + '"]');
+    if (target) target.scrollIntoView({block: 'nearest', inline: 'nearest'});
+  }
+  updateOverlays();
+  reportClientState();
+}
+
+function positionBox(boxEl, nodeId, showBadge) {
+  if (!nodeId || !frame.contentDocument || responsiveMode) { boxEl.style.display = 'none'; return; }
+  const target = frame.contentDocument.querySelector('[data-pencil-id="' + CSS.escape(nodeId) + '"]');
+  if (!target) { boxEl.style.display = 'none'; return; }
+  const r = target.getBoundingClientRect();
+  const zoom = currentZoom();
+  boxEl.style.display = 'block';
+  boxEl.style.left = (r.left * zoom) + 'px';
+  boxEl.style.top = (r.top * zoom) + 'px';
+  boxEl.style.width = Math.max(2, r.width * zoom) + 'px';
+  boxEl.style.height = Math.max(2, r.height * zoom) + 'px';
+  if (showBadge) {
+    const info = latestData && latestData.nodes && latestData.nodes[nodeId];
+    const label = (info && info.name) ? info.name : nodeId;
+    selBadge.textContent = label + ' · ' + Math.round(r.width) + '×' + Math.round(r.height);
+  }
+}
+function updateOverlays() {
+  positionBox(selOverlay, selectedId, true);
+  positionBox(hoverOverlay, hoveredId && hoveredId !== selectedId ? hoveredId : null, false);
+}
+
+function attachFrameListeners() {
+  const doc = frame.contentDocument;
+  if (!doc) return;
+  doc.addEventListener('click', e => {
+    const hit = e.target && e.target.closest ? e.target.closest('[data-pencil-id]') : null;
+    selectNode(hit ? hit.getAttribute('data-pencil-id') : null, false);
+  });
+  doc.addEventListener('mousemove', e => {
+    const hit = e.target && e.target.closest ? e.target.closest('[data-pencil-id]') : null;
+    const nid = hit ? hit.getAttribute('data-pencil-id') : null;
+    if (nid !== hoveredId) { hoveredId = nid; updateOverlays(); }
+  });
+  doc.addEventListener('mouseleave', () => { hoveredId = null; updateOverlays(); });
+  if (frame.contentWindow) {
+    frame.contentWindow.addEventListener('scroll', () => { updateOverlays(); });
+  }
+}
+
+function renderTree(tree) {
+  const container = el('layer-tree');
+  const q = (el('layer-search').value || '').trim().toLowerCase();
+  let count = 0;
+  const frag = document.createDocumentFragment();
+  function matches(node) {
+    if (!q) return true;
+    const hay = ((node.name || '') + ' ' + (node.id || '') + ' ' + (node.type || '')).toLowerCase();
+    return hay.includes(q) || (node.children || []).some(matches);
+  }
+  function add(node, depth) {
+    if (!matches(node)) return;
+    count++;
+    const hasKids = node.children && node.children.length > 0;
+    const isCollapsed = !q && collapsed.has(node.id);
+    const row = document.createElement('div');
+    row.className = 'tree-row' + (node.id === selectedId ? ' selected' : '') + (node.enabled === false ? ' dim' : '');
+    row.dataset.id = node.id;
+    row.setAttribute('role', 'treeitem');
+    row.style.paddingLeft = (6 + depth * 14) + 'px';
+    const tog = document.createElement('span');
+    tog.className = 'tree-toggle';
+    tog.textContent = hasKids ? (isCollapsed ? '▸' : '▾') : '';
+    if (hasKids) {
+      tog.onclick = ev => {
+        ev.stopPropagation();
+        if (collapsed.has(node.id)) collapsed.delete(node.id); else collapsed.add(node.id);
+        renderTree(tree);
+      };
+    }
+    const badge = document.createElement('span');
+    badge.className = 'tree-type';
+    badge.textContent = node.type;
+    const lbl = document.createElement('span');
+    lbl.className = 'tree-label';
+    lbl.textContent = node.name || node.id;
+    row.append(tog, badge, lbl);
+    row.onclick = () => selectNode(node.id, true);
+    frag.appendChild(row);
+    if (hasKids && !isCollapsed) {
+      for (const c of node.children) add(c, depth + 1);
+    }
+  }
+  for (const r of tree) add(r, 0);
+  container.replaceChildren(frag);
+  el('layer-count').textContent = String(count);
+}
+
+function fmtVal(v) {
+  if (v === null || v === undefined) return '';
+  if (typeof v === 'string') return v;
+  return JSON.stringify(v);
+}
+function renderInspector(node) {
+  const body = el('inspector-body');
+  if (!node) {
+    body.innerHTML = '<div class="empty-hint">캔버스나 레이어 트리에서 노드를 선택하세요.</div>';
+    return;
+  }
+  const sections = [];
+  function sec(title, rows) {
+    const valid = rows.filter(([, v]) => v !== undefined && v !== null && v !== '');
+    if (!valid.length) return;
+    const s = document.createElement('div');
+    s.className = 'prop-sec';
+    const h = document.createElement('h4'); h.textContent = title; s.appendChild(h);
+    const g = document.createElement('div'); g.className = 'prop-grid';
+    for (const [k, v] of valid) {
+      const ke = document.createElement('div'); ke.className = 'prop-k'; ke.textContent = k;
+      const ve = document.createElement('div'); ve.className = 'prop-v';
+      if (typeof v === 'string' && /^#[0-9a-f]{3,8}$/i.test(v)) {
+        const sw = document.createElement('span'); sw.className = 'swatch'; sw.style.background = v;
+        ve.append(sw, document.createTextNode(v));
+      } else {
+        ve.textContent = fmtVal(v);
+      }
+      g.append(ke, ve);
+    }
+    s.appendChild(g);
+    sections.push(s);
+  }
+  sec('노드', [['ID', node.id], ['타입', node.type], ['이름', node.name], ['표시', node.enabled !== false ? '보임' : '숨김'], ['컴포넌트', node.ref]]);
+  sec('크기 · 위치', [
+    ['x / y', (node.x ?? 0) + ', ' + (node.y ?? 0)],
+    ['w / h', fmtVal(node.width) + ' × ' + fmtVal(node.height)],
+    ['계산 박스', node.box ? `${node.box.x}, ${node.box.y} (${node.box.width}×${node.box.height})` : null],
+    ['회전', node.rotation ? node.rotation + '°' : null],
+    ['불투명도', node.opacity !== undefined ? node.opacity : null]
+  ]);
+  sec('자동 배치', [
+    ['방향', node.layout], ['간격', node.gap], ['안쪽 여백', node.padding],
+    ['교차 정렬', node.alignItems], ['주축 정렬', node.justifyContent], ['클립', node.clip ? 'true' : null]
+  ]);
+  sec('스타일', [
+    ['채우기', node.fill], ['선', node.stroke], ['선 두께', node.strokeWidth],
+    ['선 정렬', node.strokeAlignment], ['모서리', node.cornerRadius], ['효과', node.effect]
+  ]);
+  sec('타이포그래피', [
+    ['글꼴', node.fontFamily], ['크기', node.fontSize], ['굵기', node.fontWeight],
+    ['행간', node.lineHeight], ['자간', node.letterSpacing], ['정렬', node.textAlign], ['내용', node.content]
+  ]);
+  body.replaceChildren(...sections);
+}
+
+function renderResponsive(html) {
+  const stage = el('responsive-stage');
+  const widths = [{label: 'Mobile', w: 375}, {label: 'Tablet', w: 768}, {label: 'Desktop', w: 1280}];
+  stage.replaceChildren(...widths.map(({label, w}) => {
+    const card = document.createElement('div'); card.className = 'vp-card';
+    const head = document.createElement('div'); head.className = 'vp-head';
+    const title = document.createElement('span'); title.textContent = label + ' · ' + w + 'px';
+    const badge = document.createElement('span'); badge.className = 'vp-badge'; badge.textContent = '검사 중';
+    head.append(title, badge);
+    const fr = document.createElement('iframe');
+    fr.sandbox = 'allow-same-origin'; fr.style.width = w + 'px'; fr.title = label + ' ' + w + 'px';
+    fr.onload = () => {
+      try {
+        const de = fr.contentDocument.documentElement;
+        const over = Math.round(de.scrollWidth - de.clientWidth);
+        badge.textContent = over > 1 ? ('가로 넘침 +' + over + 'px') : 'OK';
+        badge.classList.toggle('over', over > 1);
+      } catch {}
+    };
+    fr.srcdoc = html;
+    card.append(head, fr);
+    return card;
+  }));
+}
+
+el('page').onchange = () => { want = el('page').value; tag = null; toTop = true; pan = [0, 0]; selectedId = null; poll(); };
+frame.onload = () => {
+  if (frame.contentWindow) frame.contentWindow.scrollTo(scroll[0], scroll[1]);
+  attachFrameListeners();
+  updateOverlays();
+  reportClientState();
+};
+
 function pages(data) {
   const select = el('page');
   select.hidden = !data.pages || data.pages.length < 2;
-  const names = data.pages.map((p, i) => p.name || p.id || String(i + 1));
+  const names = (data.pages || []).map((p, i) => p.name || p.id || String(i + 1));
   if (select.options.length !== names.length || names.some((n, i) => select.options[i].text !== n)) {
     select.replaceChildren(...names.map((n, i) => new Option(n, String(i))));
   }
-  select.value = String(data.page.index);
+  if (data.page) select.value = String(data.page.index);
 }
-// A local HTTP filter (AdGuard, for one) can inspect Python's loopback traffic and rewrite or hold the answer.
+
 const FILTER = ' penx view가 아직 실행 중이라면, 이 컴퓨터의 로컬 HTTP 필터(예: AdGuard)가 127.0.0.1 응답을 ' +
   '검사하거나 바꾸고 있을 수 있습니다. 필터에서 Python을 제외하거나 로컬 주소 필터링을 끄세요.';
 let shownError = '', failures = 0;
-function trouble(text) {
-  el('problem').hidden = false;
-  el('problem').textContent = text + FILTER;
-}
-function untroubled() {
-  el('problem').hidden = !shownError;
-  el('problem').textContent = shownError;
-}
+function trouble(text) { el('problem').hidden = false; el('problem').textContent = text + FILTER; }
+function untroubled() { el('problem').hidden = !shownError; el('problem').textContent = shownError; }
+
 function show(data) {
   shownError = data.error || '';
   untroubled();
@@ -63,11 +453,15 @@ function show(data) {
     el('live').textContent = last ? '이전 화면 유지 중' : '대기 중';
     return;
   }
+  latestData = data;
   last = data.dirty ? '저장 전' : '업데이트됨';
   el('live').textContent = last;
+  el('live').classList.toggle('dirty', !!data.dirty);
   el('name').textContent = data.name + '  /  ' + (data.page.name || data.page.id);
+  el('drop-banner').hidden = !data.droppedDoc;
+  if (data.droppedDoc) el('drop-label').textContent = '드롭된 문서 미리보기 중 (읽기 전용): ' + data.name;
   pages(data);
-  const view = frame.contentWindow;  // an update keeps the scroll position; another page starts at the top
+  const view = frame.contentWindow;
   scroll = toTop || !view ? [0, 0] : [view.scrollX, view.scrollY];
   toTop = false;
   el('mode').textContent = 'render · 읽기 전용 · ' +
@@ -75,25 +469,86 @@ function show(data) {
   el('mode').title = data.layout;
   el('info').textContent = '미해결 ' + data.unresolved + ' · 생략 ' + data.dropped +
     ' · 근사 ' + data.approximated + ' · 경고 ' + data.warnings + ' · 외부 이미지 및 파일 링크 차단';
+  renderTree(data.tree || []);
+  if (selectedId && !(data.nodes && data.nodes[selectedId])) selectedId = null;
+  renderInspector(selectedId && data.nodes ? data.nodes[selectedId] : null);
   frame.srcdoc = data.html;
+  applyTransform();
+  if (responsiveMode) renderResponsive(data.html);
 }
+
+let lastPendingKey = '';
+async function pollPending() {
+  try {
+    const res = await fetch('pending');
+    if (!res.ok) return;
+    const data = await res.json();
+    const list = (data && Array.isArray(data.pending)) ? data.pending : [];
+    const key = JSON.stringify(list.map(c => [c.id, c.opsCount]));
+    if (key === lastPendingKey) return;
+    lastPendingKey = key;
+    const panel = el('review-panel');
+    panel.hidden = list.length === 0;
+    if (!list.length) { panel.replaceChildren(); return; }
+    const frag = document.createDocumentFragment();
+    for (const ch of list) {
+      const row = document.createElement('div');
+      row.className = 'review-item';
+      const meta = document.createElement('div');
+      meta.className = 'review-meta';
+      const title = document.createElement('div');
+      const strong = document.createElement('strong');
+      strong.style.fontSize = '12px';
+      strong.textContent = ch.description || 'execute';
+      title.append(strong, document.createTextNode('  [#' + ch.id + ' · ' + ch.opsCount + ' ops]'));
+      meta.appendChild(title);
+      if (Array.isArray(ch.ops) && ch.ops.length) {
+        const opsDiv = document.createElement('div');
+        opsDiv.className = 'review-ops';
+        opsDiv.textContent = ch.ops.slice(0, 6).map(o => o.op + ' ' + o.path).join(' | ') +
+          (ch.ops.length > 6 ? ' ... +' + (ch.ops.length - 6) : '');
+        meta.appendChild(opsDiv);
+      }
+      const approveBtn = document.createElement('button');
+      approveBtn.type = 'button';
+      approveBtn.className = 'approve-btn';
+      approveBtn.dataset.approveId = ch.id;
+      approveBtn.textContent = '승인';
+      approveBtn.onclick = async () => {
+        await fetch('review/approve', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({id: ch.id})});
+        lastPendingKey = ''; tag = null; await pollPending(); poll();
+      };
+      const rejectBtn = document.createElement('button');
+      rejectBtn.type = 'button';
+      rejectBtn.className = 'reject-btn';
+      rejectBtn.dataset.rejectId = ch.id;
+      rejectBtn.textContent = '취소';
+      rejectBtn.onclick = async () => {
+        await fetch('review/reject', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({id: ch.id})});
+        lastPendingKey = ''; await pollPending();
+      };
+      row.append(meta, approveBtn, rejectBtn);
+      frag.appendChild(row);
+    }
+    panel.replaceChildren(frag);
+  } catch { /* ignore when review provider not attached */ }
+}
+
 let timer;
 async function poll() {
   clearTimeout(timer);
   const asked = want;
-  // The first answer of a large document with the layout pass can take a while: say so, and give up only
-  // after the server's own limit for a layout pass has surely passed.
   const control = new AbortController();
   const slow = setTimeout(() => trouble('상태 응답이 15초 넘게 오지 않습니다. 큰 문서의 레이아웃 계산일 수도 있습니다.'), 15000);
   const stop = setTimeout(() => control.abort(), 150000);
   try {
     const url = asked === null ? 'state' : 'state?page=' + encodeURIComponent(asked);
     const response = await fetch(url, {headers: tag ? {'If-None-Match':tag} : {}, signal: control.signal});
-    if (asked !== want) return;  // the page changed while this answer was on its way
+    if (asked !== want) return;
     if (response.status !== 304) {
       if (!response.ok) throw Error('HTTP ' + response.status);
       const body = await response.arrayBuffer();
-      const sent = response.headers.get('X-Penx-Length');  // Content-Length is what a filter rewrites
+      const sent = response.headers.get('X-Penx-Length');
       let data;
       try {
         if (sent !== null && Number(sent) !== body.byteLength) throw Error();
@@ -107,6 +562,7 @@ async function poll() {
     } else {
       untroubled();
     }
+    pollPending();
     failures = 0;
   } catch (err) {
     tag = null;
@@ -117,7 +573,7 @@ async function poll() {
   } finally {
     clearTimeout(slow);
     clearTimeout(stop);
-    if (asked === want) timer = setTimeout(poll, 750);  // a superseded request ends its loop
+    if (asked === want) timer = setTimeout(poll, 750);
   }
 }
 poll();

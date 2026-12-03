@@ -16,7 +16,7 @@ import queue
 import sys
 import threading
 
-from . import schema
+from . import __version__, schema
 from .tools.app import App
 from .tools.execute import image_content
 
@@ -82,7 +82,7 @@ def handle(app: App, msg: dict) -> dict | None:
         asked = params.get("protocolVersion")
         result = {"protocolVersion": asked if asked in PROTOCOLS else PROTOCOLS[1],
                   "capabilities": {"tools": {}},
-                  "serverInfo": {"name": "penx", "version": f"0.3 (document schema {schema.DOCUMENT_VERSION})"},
+                  "serverInfo": {"name": "penx", "version": f"{__version__} (document schema {schema.DOCUMENT_VERSION})"},
                   "instructions": INSTRUCTIONS}
     elif method == "ping":
         result = {}
@@ -111,7 +111,7 @@ def _key(mid):
     return json.dumps(mid, sort_keys=True)
 
 
-def serve(app: App, inp=None, out=None, err=None, *, preview=None) -> int:
+def serve(app: App, inp=None, out=None, err=None, *, preview=None, lifecycle=None) -> int:
     inp = inp or sys.stdin.buffer
     out = out or sys.stdout.buffer
     err = err or sys.stderr
@@ -152,10 +152,14 @@ def serve(app: App, inp=None, out=None, err=None, *, preview=None) -> int:
         finally:
             pending.put(None)
 
-    if preview:
-        preview.publish(app.session)
-    threading.Thread(target=read, name="penx-stdin", daemon=True).start()
     try:
+        if lifecycle is not None:
+            lifecycle.start(preview_url=getattr(preview, "url", None))
+            lifecycle.install_signal_handlers(lambda: pending.put(None))
+        if preview:
+            app.bind_preview(preview)
+            preview.publish(app.session)
+        threading.Thread(target=read, name="penx-stdin", daemon=True).start()
         while (msg := pending.get()) is not None:
             if msg.get("id") is not None:
                 with state_lock:
@@ -175,6 +179,8 @@ def serve(app: App, inp=None, out=None, err=None, *, preview=None) -> int:
                 write(reply)
     finally:
         failed = app.close()
+        if lifecycle is not None:
+            lifecycle.stop()
     for why in failed:
         print(f"penx serve: could not close {why}", file=err)
     return 1 if failed else 0

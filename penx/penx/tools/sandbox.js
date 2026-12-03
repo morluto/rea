@@ -88,7 +88,42 @@
     if (byName.length > 1) fail(`Found multiple descendants named '${seg}'`);
     return byName[0] || null;
   }
-  const target = (ref) => (typeof ref.ref === "string" ? S.idx.get(ref.ref) || null : null);
+  function variantChildren(vnode) {
+    const out = [];
+    const collect = (n) => {
+      if (!isObj(n)) return;
+      if (isObj(n.reusable) || n.reusable === true) { out.push(n); return; }
+      for (const c of kids(n) || []) collect(c);
+    };
+    for (const c of kids(vnode) || []) collect(c);
+    return out;
+  }
+  function resolveVariantChild(vnode, requested) {
+    const cands = variantChildren(vnode);
+    if (!cands.length) return null;
+    const axes = isObj(vnode.reusable) ? vnode.reusable : null;
+    if (!axes) return cands[0];
+    const req = isObj(requested) ? requested : {};
+    const resolved = {};
+    for (const [axis, vals] of Object.entries(axes)) {
+      if (!Array.isArray(vals) || !vals.length) continue;
+      resolved[axis] = vals.includes(req[axis]) ? req[axis] : vals[0];
+    }
+    for (const cand of cands) {
+      if (!isObj(cand.reusable)) return cand;
+      let ok = true;
+      for (const [axis, val] of Object.entries(cand.reusable)) {
+        if (Array.isArray(axes[axis]) && axes[axis].includes(val) && resolved[axis] !== val) { ok = false; break; }
+      }
+      if (ok) return cand;
+    }
+    return cands[0];
+  }
+  const target = (ref) => {
+    const t = typeof ref.ref === "string" ? S.idx.get(ref.ref) || null : null;
+    if (t && t.type === "variants") return resolveVariantChild(t, ref.variant) || t;
+    return t;
+  };
   // -> null | {node} | {node, instance, key}: `node` is the stored node, or the component node an instance shows.
   function lookup(path) {
     const segs = path.split("/");
@@ -177,7 +212,10 @@
       const t = typeof x.ref === "string" ? S.idx.get(x.ref) : null;
       if (!t) fail(`Invalid ref '${x.ref}'`); // unverified message
       if (parent && isDescendant(parent, t)) fail(`'${x.ref}' contains '${parent.id}', so an instance of it can't be placed there`); // unverified
-      if (x.descendants !== undefined) x.descendants = normalizeDescendants(t, x.ref, x.descendants);
+      if (x.descendants !== undefined) {
+        const dt = t.type === "variants" ? (resolveVariantChild(t, x.variant) || t) : t;
+        x.descendants = normalizeDescendants(dt, x.ref, x.descendants);
+      }
     });
   }
   function resolveParent(path, verb) {

@@ -293,10 +293,11 @@ class Execute(_Doc):
         self.assertEqual(len(re.findall(rb"/Type\s*/Page[^s]", (out / "export.pdf").read_bytes())), 2)
         self.assertNotIn("## Exported files", r.text)
 
-    def test_code_export_needs_the_pen_app(self):
+    def test_code_export_works_without_pen_app(self):
         r = self.run_js('Export(["screen"],"html-css","out/screen.html")')
-        self.assertTrue(r.is_error)
-        self.assertIn("run Pen's code writer from the Pen app", r.text)
+        self.assertFalse(r.is_error, r.text)
+        html = (Path(self.tmp.name) / "out" / "screen.html").read_text(encoding="utf-8")
+        self.assertIn("<!doctype html>", html)
 
 
 NESTED_DOC = {"version": "2.26", "children": [{"type": "page", "id": "pg", "name": "P", "children": [
@@ -369,7 +370,9 @@ class Instances(unittest.TestCase):
 
     def test_failed_export_rolls_back_globals_and_export_sees_call_time_state(self):
         before = json.dumps(self.s.doc)
-        r = self.s.execute({"uri": self.s.uri, "input": 'kept = 1\nExport(["inner"],"html-css","out.html")'})
+        blocker = Path(self.tmp.name) / "blocker"
+        blocker.mkdir()
+        r = self.s.execute({"uri": self.s.uri, "input": 'kept = 1\nExport(["inner"],"html-css","blocker")'})
         self.assertTrue(r.is_error)
         self.assertEqual(json.dumps(self.s.doc), before)
         self.assertEqual(self.printed("typeof kept"), "undefined")
