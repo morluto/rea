@@ -489,6 +489,7 @@
 * **image4:** share fixed-limit failure projection ([#15484](https://github.com/morluto/rea/issues/15484)) ([16b91f3](https://github.com/morluto/rea/commit/16b91f3e67ac0a1b98e53dea20592d926f40cfb5))
 * **ines:** share region offset construction ([#16104](https://github.com/morluto/rea/issues/16104)) ([33790f4](https://github.com/morluto/rea/commit/33790f479f8aa45f189e295f748b9aa8f2b39478))
 * **inventory:** forward reader-owned snapshot facts ([#15846](https://github.com/morluto/rea/issues/15846)) ([d70e3c0](https://github.com/morluto/rea/commit/d70e3c0afe11a9d3f6428d217d5429bded978c5e))
+* **inventory:** reuse ordered row pagination ([#16441](https://github.com/morluto/rea/issues/16441)) ([986e5ad](https://github.com/morluto/rea/commit/986e5ad05d9b858901dfdb0a010a89ed3fc42657))
 * **inventory:** reuse parsed inspection sources ([#15984](https://github.com/morluto/rea/issues/15984)) ([19b9c89](https://github.com/morluto/rea/commit/19b9c89e88577dbaa858ee4ae630a9a8a2a20dde))
 * **inventory:** share page result projection ([#15909](https://github.com/morluto/rea/issues/15909)) ([e31cdb4](https://github.com/morluto/rea/commit/e31cdb45c9dc47c90b1f32e363bf124c7a3129b2))
 * **inventory:** share scan result collections ([#16437](https://github.com/morluto/rea/issues/16437)) ([6dda69d](https://github.com/morluto/rea/commit/6dda69dc1d162d1b00034e5d3950e2957c6d35da))
