@@ -9,6 +9,8 @@ import {
   AnalysisCancelledError,
   AnalysisOutputError,
 } from "../../domain/analysisErrorCore.js";
+import { delphiFormFixture } from "../../domain/pe/DelphiForm.fixture.js";
+import { decodeDelphiFormStream } from "../../domain/pe/DelphiFormStream.js";
 
 it.each([
   "different-path",
@@ -166,3 +168,61 @@ it.each([
       expect(reason.cleanupIncomplete).toBe(true);
   },
 );
+
+const reportWithForm = async () => {
+  const report = await peResourceReportFixture();
+  const payload = delphiFormFixture();
+  const decoded = decodeDelphiFormStream(payload, 0, payload.length);
+  if (decoded === null) throw new Error("Missing decoded form fixture");
+  const signature = decoded.signature;
+  report.delphi_forms = [
+    {
+      resource_index: 0,
+      signature: signature.signature,
+      version: signature.version,
+      signature_location: { offset: 0, bytes: 4 },
+      prefix: null,
+      declared_code_page: 0,
+      code_page: decoded.code_page,
+      code_page_source: "default",
+      root: decoded.root,
+    },
+  ];
+  return report;
+};
+
+const inspectReport = (
+  report: Awaited<ReturnType<typeof peResourceReportFixture>>,
+) =>
+  new PeResourcesService({
+    identity: PE_RESOURCES_PROVIDER,
+    inspect: () => Promise.resolve(ok(report)),
+  }).inspect({ path: "/fixtures/example.exe" });
+
+it("accepts a decoded Delphi form in provider output", async () => {
+  expect(await inspectReport(await reportWithForm())).toMatchObject({
+    ok: true,
+  });
+});
+
+it("rejects a cyclic form tree before schema parsing", async () => {
+  const report = await reportWithForm();
+  const form = report.delphi_forms[0];
+  if (form === undefined) throw new Error("Missing form");
+  form.root.children.push(form.root);
+  expect(await inspectReport(report)).toMatchObject({
+    ok: false,
+    error: { _tag: "AnalysisOutputError" },
+  });
+});
+
+it("rejects two decoded forms for one resource", async () => {
+  const report = await reportWithForm();
+  const form = report.delphi_forms[0];
+  if (form === undefined) throw new Error("Missing form");
+  report.delphi_forms.push(form);
+  expect(await inspectReport(report)).toMatchObject({
+    ok: false,
+    error: { _tag: "AnalysisOutputError" },
+  });
+});

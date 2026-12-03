@@ -3,6 +3,7 @@ import { peHeaderAnomaliesSchema } from "./peHeaderAnomalies.js";
 import { peImageBaseSchema } from "./peAddressSpace.js";
 
 import { absoluteLocalPathStringSchema } from "../localPath.js";
+import { delphiFormResourceSchema } from "./delphiForm.js";
 import {
   parameterBudgetLimit,
   parameterBudgetSchema,
@@ -155,6 +156,7 @@ export const peResourcesSchema = z.strictObject({
       ),
     }),
   ),
+  delphi_forms: z.array(delphiFormResourceSchema),
   coverage: z.strictObject({
     status: z.literal("complete"),
     examined_entries: uint,

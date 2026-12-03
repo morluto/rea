@@ -16,6 +16,18 @@ import {
 import { peResourceFixture } from "./peResources.fixture.js";
 import { peResourceReportFixture } from "../../../tests/fixtures/binaryDiagnostics/peResources.js";
 import { ParseFailureError } from "../parseFailure.js";
+import { bufferByteSource } from "../byteSource.js";
+import type { PeResourceProjectionOptions } from "./peResourceInventory.js";
+import {
+  delphiBinary,
+  delphiBytes,
+  delphiComponent,
+  delphiForm,
+  delphiFormFixture,
+  delphiLString,
+  delphiProperty,
+  delphiShortString,
+} from "./DelphiForm.fixture.js";
 
 const parse = (bytes: Buffer, maxEntries = 4096, signal?: AbortSignal) =>
   peResourceReportFixture(bytes, maxEntries, signal);
@@ -1085,5 +1097,204 @@ it("preserves unsigned group-icon fields and rejects a partial entry", async () 
   });
   await expect(parse(fixture(group.subarray(0, 19)))).rejects.toMatchObject({
     kind: "malformed",
+  });
+});
+
+const parseWithOptions = (
+  bytes: Buffer,
+  maxEntries: number,
+  options: PeResourceProjectionOptions,
+) => {
+  const path = "/fixtures/example.exe";
+  return parsePeResourcesFromSource(
+    bufferByteSource(bytes),
+    {
+      path,
+      bytes: bytes.length,
+      sha256: createHash("sha256").update(bytes).digest("hex"),
+    },
+    inspectPeResourcesInputSchema.parse({ path, max_entries: maxEntries }),
+    undefined,
+    options,
+  );
+};
+
+const formFixture = (codePage: number, payload = delphiFormFixture()) => {
+  const fixture = peResourceFixture(false, [
+    { type: 10, name: 7, language: 1033, payload },
+  ]);
+  fixture.bytes.writeUInt32LE(codePage, (fixture.dataOffsets[0] ?? 0) + 8);
+  return fixture;
+};
+
+describe("Delphi forms inside PE resources", () => {
+  it("decodes a TPF0 RT_RCDATA payload against the resource it came from", async () => {
+    const { bytes } = formFixture(1252);
+    const result = peResourcesSchema.parse(await parse(bytes));
+    expect(result.delphi_forms).toHaveLength(1);
+    const [form] = result.delphi_forms;
+    expect(form).toMatchObject({
+      resource_index: 0,
+      signature: "TPF0",
+      version: "boVersion0",
+      code_page: "windows-1252",
+      code_page_source: "resource",
+    });
+    expect(form?.root.class_name?.text).toBe("TForm1");
+    expect(form?.root.component_name?.text).toBe("Form1");
+    expect(form?.root.children[0]?.class_name?.text).toBe("TButton");
+    expect(form?.root.properties[0]).toMatchObject({
+      name: { text: "Caption" },
+      value_type: "vaString",
+      value: { kind: "string", text: "Hello" },
+    });
+    // Offsets are absolute file offsets, traceable back to the resource.
+    const payload = result.resources[0]?.payload.location;
+    expect(form?.signature_location.offset).toBe(payload?.offset);
+    expect(form?.root.location.offset).toBe((payload?.offset ?? 0) + 4);
+    expect(result.limitations.some((line) => line.includes("TPF0"))).toBe(true);
+  });
+
+  it("records the code page as a default when the resource declares none", async () => {
+    const result = peResourcesSchema.parse(await parse(formFixture(0).bytes));
+    expect(result.delphi_forms[0]).toMatchObject({
+      code_page: "windows-1252",
+      code_page_source: "default",
+      declared_code_page: 0,
+    });
+  });
+
+  it("reports a declared code page this host cannot label as unsupported", async () => {
+    const result = peResourcesSchema.parse(await parse(formFixture(437).bytes));
+    expect(result.delphi_forms[0]).toMatchObject({
+      code_page: "latin1",
+      code_page_source: "unsupported",
+      declared_code_page: 437,
+    });
+  });
+
+  it("leaves RCDATA payloads without a filer signature out of the inventory", async () => {
+    const result = peResourcesSchema.parse(
+      await parse(peResourceFixture().bytes),
+    );
+    expect(result.delphi_forms).toEqual([]);
+  });
+
+  it("skips Delphi form projections in inventory-only mode", async () => {
+    const { bytes } = formFixture(1252);
+    const full = await parse(bytes);
+    expect(full.delphi_forms).toHaveLength(1);
+    const inventory = peResourcesSchema.parse(
+      await parseWithOptions(bytes, 4096, { decodePayloads: false }),
+    );
+    expect(inventory.resources).toHaveLength(1);
+    expect(inventory.delphi_forms).toEqual([]);
+    expect(
+      inventory.limitations.some((line) => line.includes("Inventory-only")),
+    ).toBe(true);
+  });
+
+  it("reads the payload through the bounded byte source", async () => {
+    // The inventory reads ranges from the source instead of buffering the PE
+    // image. A form whose signature sits behind a declared prefix is still
+    // found and the prefix is retained verbatim.
+    const payload = Buffer.concat([
+      Buffer.from([0xff, 0x0a, 0x00]),
+      delphiFormFixture(),
+    ]);
+    const result = peResourcesSchema.parse(
+      await parse(formFixture(1252, payload).bytes),
+    );
+    expect(result.delphi_forms[0]?.prefix).toMatchObject({
+      bytes_hex: "ff0a00",
+      location: { bytes: 3 },
+    });
+    expect(result.delphi_forms[0]?.signature_location.offset).toBe(
+      (result.resources[0]?.payload.location.offset ?? 0) + 3,
+    );
+  });
+
+  it("passes the remaining metadata allowance to the form decoder", async () => {
+    const names = "n".repeat(200);
+    const resources = Array.from({ length: 2400 }, (_, index) => ({
+      type: 10,
+      name: `${names}${String(index).padStart(4, "0")}`,
+      language: 1033,
+      payload: Buffer.from("opaque"),
+    }));
+    resources.push({
+      type: 10,
+      name: "ZFORM",
+      language: 1033,
+      payload: Buffer.from(
+        delphiForm(
+          delphiComponent("TForm1", "Form1", [
+            delphiProperty("Caption", delphiLString("A".repeat(500_000))),
+          ]),
+        ),
+      ),
+    });
+    const fixture = peResourceFixture(false, resources, 8 * 1024 * 1024);
+    const result = peResourcesSchema.parse(
+      await parseWithOptions(fixture.bytes, 10_000, {}),
+    );
+    expect(result.delphi_forms).toHaveLength(1);
+    expect(result.delphi_forms[0]?.root.unknown?.reason).toContain(
+      "string budget exhausted",
+    );
+    expect(result.delphi_forms[0]?.root.properties[0]?.value).toMatchObject({
+      kind: "string",
+      declared_bytes: 500_000,
+      truncated: true,
+      text: "",
+      bytes_hex: "",
+    });
+  });
+
+  it("decodes a declared OEM code page the host can label", async () => {
+    const payload = delphiForm(
+      delphiComponent("TForm1", "Form1", [
+        delphiProperty(
+          "Caption",
+          Buffer.concat([
+            delphiBytes(6),
+            delphiShortString(Buffer.from([0xc4, 0xe3])),
+          ]),
+        ),
+      ]),
+    );
+    const result = peResourcesSchema.parse(
+      await parse(formFixture(866, payload).bytes),
+    );
+    expect(result.delphi_forms[0]).toMatchObject({
+      code_page: "ibm866",
+      code_page_source: "resource",
+      declared_code_page: 866,
+    });
+    expect(result.delphi_forms[0]?.root.properties[0]?.value).toMatchObject({
+      kind: "string",
+    });
+  });
+
+  it("keeps a large binary payload out of the decoded projection", async () => {
+    const fixture = peResourceFixture(false, [
+      {
+        type: 10,
+        name: 7,
+        language: 1033,
+        payload: delphiForm(
+          delphiComponent("TForm1", "Form1", [
+            delphiProperty("Blob", delphiBinary(262144)),
+          ]),
+        ),
+      },
+    ]);
+    const result = peResourcesSchema.parse(await parse(fixture.bytes));
+    expect(result.delphi_forms).toHaveLength(1);
+    expect(result.delphi_forms[0]?.root.properties[0]?.value).toMatchObject({
+      kind: "binary",
+      declared_bytes: 262144,
+      truncated: true,
+    });
   });
 });

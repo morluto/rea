@@ -60,6 +60,7 @@ export const peResourcesSummarySchema = peResourcesSchema
     directory_count: count,
     resource_count: count,
     icon_group_count: count,
+    delphi_form_count: count,
     types: countList(
       z.strictObject({ type: identitySchema, resource_count: count }),
       "Resource counts by type",
@@ -123,6 +124,7 @@ export const projectPeResourcesView = (
     directory_count: report.directories.length,
     resource_count: report.resources.length,
     icon_group_count: report.icon_groups.length,
+    delphi_form_count: report.delphi_forms.length,
     types: byteBoundedList(
       countBy(report.resources, "type").map(([type, resource_count]) => ({
         type,
