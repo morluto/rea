@@ -365,6 +365,7 @@
 * **desktop:** share completed command answer recovery ([#15156](https://github.com/morluto/rea/issues/15156)) ([e6a39f8](https://github.com/morluto/rea/commit/e6a39f815a0854b25b7cd99c2935ba29312f802c))
 * **desktop:** share xml member attribute lookup ([#15657](https://github.com/morluto/rea/issues/15657)) ([5bfd26f](https://github.com/morluto/rea/commit/5bfd26f719155b085da9982d5b3104ca3f0d3d94))
 * **desktop:** share XML member position analysis ([#15572](https://github.com/morluto/rea/issues/15572)) ([07a7135](https://github.com/morluto/rea/commit/07a7135762c789932ab24d591e090b4e534594a1))
+* **desktop:** share XML selector container checks ([#16329](https://github.com/morluto/rea/issues/16329)) ([57274a7](https://github.com/morluto/rea/commit/57274a7cdff6da87d4d84a01eb6720c3cbe2c349))
 * **devicetree:** reuse the node property index ([#15936](https://github.com/morluto/rea/issues/15936)) ([b297fbd](https://github.com/morluto/rea/commit/b297fbd47d74a267c75834529fc93b2837c249e4))
 * **diagnostics:** reuse artifact range validation ([#16011](https://github.com/morluto/rea/issues/16011)) ([690b109](https://github.com/morluto/rea/commit/690b109ad25fd292854e0c184f0377a81be03e13))
 * **docs:** compare translated readme links directly ([#16068](https://github.com/morluto/rea/issues/16068)) ([7bf3850](https://github.com/morluto/rea/commit/7bf3850b8fe064c882c4289385ec667b670593ce))
