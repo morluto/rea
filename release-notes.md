@@ -249,6 +249,7 @@
 ### Code Refactoring
 
 * **analysis-view:** reuse Devicetree page selection ([#16096](https://github.com/morluto/rea/issues/16096)) ([9880145](https://github.com/morluto/rea/commit/9880145c572f156879fe0599d6be63f850ff041c))
+* **analysis-view:** reuse retained load-image collections ([#16197](https://github.com/morluto/rea/issues/16197)) ([b2ff7b0](https://github.com/morluto/rea/commit/b2ff7b01105f920eca21e2fa4af6894807177ff0))
 * **analysis-view:** share JavaScript fact selection ([#16164](https://github.com/morluto/rea/issues/16164)) ([69d68e2](https://github.com/morluto/rea/commit/69d68e2b504b64e1c1fce5a00e097558c9bbaa90))
 * **analysis-view:** share required Protobuf page fields ([#16087](https://github.com/morluto/rea/issues/16087)) ([f910b59](https://github.com/morluto/rea/commit/f910b59e58e8f8cf6257a3a191f89f91f10f6e03))
 * **analysis-view:** share retained capture facet paging ([#16189](https://github.com/morluto/rea/issues/16189)) ([ac37460](https://github.com/morluto/rea/commit/ac37460f8e964dc01aaa1c236eee50f7029c8529))
