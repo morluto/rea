@@ -378,8 +378,9 @@ that it cannot be analyzed. Keep working and keep the facts attributable:
 
 1. Start from `details.file_bytes` and `details.leading_bytes`, and identify
    the magic from published specifications where you can.
-2. Run `inspect_byte_entropy` for the SHA-256 and the plaintext and
-   high-entropy ranges. High entropy means compressed or encrypted, not which.
+2. Run `inspect_byte_entropy` for the SHA-256 and its high- and low-entropy
+   ranges, as places to inspect. Entropy measures byte distribution only: it
+   does not establish plaintext, compression or encryption.
    Use `inspect_yara_matches` when rules apply. Open with `raw-binary` only for
    headerless machine code with a known architecture and entry point.
 3. When REA has no tool for the next step, continue with read-only local
