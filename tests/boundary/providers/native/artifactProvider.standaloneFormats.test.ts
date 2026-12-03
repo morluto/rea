@@ -368,7 +368,7 @@ it("retains the ar prefix and exact reader-limit recovery through public inspect
     }),
   );
   expect(refused).toMatchObject({
-    code: "partial",
+    code: "resource_constraint",
     details: {
       reader_limit: {
         parameter: "artifact_limits.ar.header_count",

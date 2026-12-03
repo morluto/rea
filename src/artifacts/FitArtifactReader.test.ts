@@ -1,4 +1,7 @@
-import { artifactPreparationRecoveryCases } from "../../tests/fixtures/artifactReaderLifecycle.js";
+import {
+  artifactPreparationRecoveryCases,
+  expectPreAdmissionCancellation,
+} from "../../tests/fixtures/artifactReaderLifecycle.js";
 import { getEventListeners, once } from "node:events";
 import { mkdir, readFile, truncate, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -451,16 +454,7 @@ it("keeps the cancellation reason before admission", async () => {
   const reader = new FitArtifactReader(
     await writeFit("cancel.itb", FIT_EMBEDDED),
   );
-  const controller = new AbortController();
-  const reason = { stage: "before admission" };
-  controller.abort(reason);
-  try {
-    await expect(
-      reader.entries(controller.signal)[Symbol.asyncIterator]().next(),
-    ).rejects.toMatchObject({ reason: "cancelled", cause: reason });
-  } finally {
-    await reader.close();
-  }
+  await expectPreAdmissionCancellation(reader);
 });
 
 it("does not publish FIT entries when final source verification fails", async () => {

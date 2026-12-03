@@ -9,9 +9,11 @@ the [limit inventory](rea-limit-inventory.md), and the
 
 `inspect_analysis_settings` lists the curated settings, their current and launch
 values, source, bounds, application point and relevant operation names. Filters
-by exact setting IDs, provider or operation intersect. Inspection marks active
-worker values as `not_observed` and distinguishes known server limits from
-unknown client deadlines and receive buffers.
+by exact setting IDs, provider or operation intersect. An operation must be an
+advertised tool name or an operation a setting lists; any other name is refused
+as `invalid_request`, while a tool with no editable settings returns an empty
+list. Inspection marks active worker values as `not_observed` and distinguishes
+known server limits from unknown client deadlines and receive buffers.
 
 `update_analysis_settings` accepts an atomic `changes` array. Each entry names
 an exact `setting` and either `action: "set"` with a schema-validated `value`, or
@@ -89,6 +91,11 @@ describes coverage and how to continue.
 Frida process discovery applies `limit` and `offset` after enumerating the
 selected device. It reports `total_processes` and `truncated`. Moving to another
 page runs a fresh discovery on that device.
+
+`inspect_evtx_archive` walks every record but lists at most `max_records`
+(default and maximum 20,000, which bounds retained Evidence) from the
+zero-based `offset`. `page.total` counts every record and `page.next_offset`
+continues; see the [event log guide](../guides/data/evtx-archives.md#page-through-the-records).
 
 `inspect_gpu_code_objects` accepts per-call budgets `max_object_bytes` (default
 and maximum 128 MiB), `max_work_bytes` (default and maximum 512 MiB, covering
@@ -438,24 +445,40 @@ and settings inspection reports it. The stdio frame limit,
 `REA_MCP_MAX_RESPONSE_BYTES`, stays a separate transport safety net.
 
 When complete Evidence fits, it is delivered inline as before. When it does
-not, the work is never refused or truncated:
+not, the work is never truncated, and it is refused only when even its summary
+does not fit:
 
-- MCP retains the complete Evidence in the session and returns the
+- MCP retains the complete Evidence in the session and returns
+  `{"summary": …, "delivery": …}`, the shape the CLI prints. `summary` is the
   operation's summary view, the same record `detail: "summary"` returns, so
-  its identity holds wherever a summary is accepted. The delivery facts
-  travel beside it, in a second text block `{"delivery": …}` and in
-  `_meta["rea/agent-budget-delivery"]`: `budget_bytes`, `budget_source`, the
-  range, `complete_bytes`, `estimated_complete_tokens`, `evidence_id`,
-  `retained`, `next` (the exact `inspect_analysis_view` call that pages the
-  complete record) and a `note` with the recovery.
+  its identity holds wherever a summary is accepted. `delivery` carries
+  `budget_bytes`, `budget_source`, the range, `complete_bytes`,
+  `estimated_complete_tokens`, `evidence_id`, `retained`, `next` (the exact
+  `inspect_analysis_view` call that pages the complete record) and a `note`
+  with the recovery. Both are in `structuredContent`, and the one text block
+  is its serialization, so the facts reach the model whether its client
+  forwards only `structuredContent` (Codex, VS Code) or only text (Gemini
+  CLI, LangChain). Each budgeted tool's output schema admits this result.
+- When the summary itself is over the budget, MCP returns a
+  `resource_constraint` error instead. The complete Evidence is still retained,
+  and `details.reported_limits.agent_budget` carries the same delivery facts,
+  including `next`, so the next call pages the record within the budget.
+  The CLI prints the delivery facts without the summary, and `--evidence_output`
+  or the retained-Evidence cache still holds the complete Evidence that
+  `delivery.next` pages.
 - `inspect_analysis_view` with view
   `{kind: "evidence-json", offset, limit}` pages the exact JSON text of the
   retained record in UTF-16 code units. It is the recovery every client can
   follow. Joining every page in offset order
   reproduces it exactly, and no page splits a surrogate pair. With `limit`
-  omitted a page holds at most 24,576 bytes of escaped UTF-8 text, so with
-  its view Evidence it fits the default budget for any characters; an explicit `limit` counts code units,
-  up to 1,048,576. The producer's own views (`managed-members`, `inventory`
+  omitted, each page is the largest whose view Evidence (the page text with
+  its identity, subject, source and coverage, measured as delivered) fits
+  the effective agent result budget, up to 1,048,576 code units, so `next`
+  and every page after it fit for any characters. When that Evidence alone
+  exceeds the budget, as a very long subject path can at the minimum, each
+  page holds one character and exceeds the budget rather than stopping.
+  An explicit `limit` counts code units, up to 1,048,576, and is not sized
+  to the budget. The producer's own views (`managed-members`, `inventory`
   and so on) select facts more cheaply.
 - For clients that read MCP resources, the summary also carries a
   `resource_link` to `rea://evidence/<evidence_id>`, named
@@ -519,10 +542,9 @@ not, the work is never refused or truncated:
     fails keeps its receipt, paging cursor, and `retention_failure`. Caller inputs are never
     echoed, since they can carry access credentials; the note names both.
 
-A failure's own facts (code, `failure_kind`, retry, recovery and limits)
-are never budgeted. Its `details.partial_observation`, the complete Evidence
-of work that finished before the failure, gets the same decision with the
-budget the rest of the failure leaves. When it fits, it is delivered as
+A failure's `details.partial_observation`, when it is the complete
+Evidence of work that finished before the failure, gets the same decision
+with the budget the rest of the failure leaves. When it fits, it is delivered as
 before: inline, or on MCP as a `retained-evidence` reference when the
 session retained it. When it does not fit, it is replaced by its summary
 view, and `details.partial_observation_delivery` carries the same delivery
@@ -537,6 +559,23 @@ file. When retention is off (`--no-retain` or
 `REA_CLI_RETAINED_EVIDENCE_BYTES=0`) or fails, nothing is written and `rerun`
 names the arguments to add (with `retention_failure` when a write failed);
 cancelled failures do not write to the cache.
+
+Every failure is then held to the same budget. A failure whose text is
+still larger, for example one whose partial observation is an artifact
+inventory rather than Evidence, is retained whole as Evidence
+(`mcp_tool_error` in the MCP session, `cli_command_error` in the CLI's
+private cache) and replaced by a bounded summary. The summary keeps the
+code, category, retry, recovery and remediation, and every detail field
+that fits, smallest first. `details.omitted_details` names the detail fields
+left out, `details.truncated_fields` names the message or remediation text
+that had to be shortened, and `details.failure_delivery` carries the
+delivery facts, whose `next` pages the retained failure with
+`inspect_analysis_view`. On MCP, a `resource_link` to it follows the error
+text when one read can deliver it. A failure is delivered complete when
+the caller chose `detail: "complete"` (CLI `--detail complete` or
+`--filter-output`), when the run was cancelled, or when it cannot be
+retained or paged (CLI retention off or failed): the budget never withholds
+a failure. Input refusals the MCP SDK builds are budgeted the same way.
 
 Recovery: pass `detail: "complete"` (CLI `--detail complete`) for everything
 inline on one call, or raise the setting for the runtime with

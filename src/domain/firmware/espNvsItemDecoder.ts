@@ -341,45 +341,33 @@ const decodeVariableSpanItem = (
       anomalies,
     };
   }
-  const base = {
-    page_index: pageIndex,
-    entry_index: entryIndex,
-    file_offset: fileOffset,
-    namespace_id: nsIndex,
-    key,
-    keyId,
-    raw_type_code: typeCode,
-    span,
-    crc_valid: crcValid,
-    completeness: entryCompleteness(crcValid, true),
-    superseded: false,
-  };
-  if (typeCode === ITEM_TYPE.SZ) {
+  let text: string | null = null;
+  const isString = typeCode === ITEM_TYPE.SZ;
+  if (isString) {
     const nul = payload.indexOf(0);
-    const text = utf8OrNull(nul === -1 ? payload : payload.subarray(0, nul));
+    text = utf8OrNull(nul === -1 ? payload : payload.subarray(0, nul));
     if (text === null)
       anomalies.push(
         `${slotLabel(context, key)} stores a string that is not valid UTF-8; its bytes are reported as a blob digest and preview.`,
       );
-    return {
-      consumedSlots: span,
-      immediateEntry: {
-        ...base,
-        data_type: "sz",
-        ...emptyValues,
-        ...(text === null ? blobValues(payload) : { value_text: text }),
-      },
-      ...(crcValid ? {} : { damagedItem: true }),
-      anomalies,
-    };
   }
   return {
     consumedSlots: span,
     immediateEntry: {
-      ...base,
-      data_type: "blob_v1",
+      page_index: pageIndex,
+      entry_index: entryIndex,
+      file_offset: fileOffset,
+      namespace_id: nsIndex,
+      key,
+      keyId,
+      raw_type_code: typeCode,
+      span,
+      crc_valid: crcValid,
+      completeness: entryCompleteness(crcValid, true),
+      superseded: false,
+      data_type: isString ? "sz" : "blob_v1",
       ...emptyValues,
-      ...blobValues(payload),
+      ...(text === null ? blobValues(payload) : { value_text: text }),
     },
     ...(crcValid ? {} : { damagedItem: true }),
     anomalies,

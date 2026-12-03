@@ -16,6 +16,7 @@ import sys
 import tempfile
 from textwrap import indent
 from urllib.parse import quote, urlsplit
+from zipfile import ZIP_DEFLATED, ZipInfo
 
 
 SITE_ORIGIN = "https://rea.tools"
@@ -46,6 +47,14 @@ SOCIAL_FIGURES = {
     "guides/rl-environments/": "website/artwork/environments.svg",
     "blog/touhou-reconstruction/": "website/public/assets/figures/th04-bullet-ring.svg",
 }
+
+
+def write_download_member(archive, name, contents, *, compresslevel=None):
+    """Write a regular download member with reproducible ZIP metadata."""
+    entry = ZipInfo(name, (1980, 1, 1, 0, 0, 0))
+    entry.create_system = 3
+    entry.external_attr = 0o100644 << 16
+    archive.writestr(entry, contents, compress_type=ZIP_DEFLATED, compresslevel=compresslevel)
 
 
 def social_image_path(route):
@@ -249,6 +258,19 @@ class PageMetadata(HTMLParser):
     def handle_data(self, data):
         if self.in_title:
             self.titles[-1] += data
+
+
+def indexable_pages(site, excluded=()):
+    """Yield indexable HTML and its parsed head in path order."""
+    for path in sorted(site.rglob("*.html")):
+        if path.relative_to(site).as_posix() in excluded:
+            continue
+        source = path.read_text(encoding="utf-8")
+        metadata = PageMetadata()
+        metadata.feed(source)
+        # Drafts and English fallbacks keep their HTML indexing policy intact.
+        if not metadata.noindex:
+            yield path, source, metadata
 
 
 def page_route(site, path):

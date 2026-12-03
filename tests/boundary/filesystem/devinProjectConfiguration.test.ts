@@ -1,18 +1,16 @@
-import { chmod, mkdir, symlink, unlink, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { chmod, mkdir, symlink, unlink } from "node:fs/promises";
+import { join } from "node:path";
 import { expect, it, vi } from "vitest";
 
 import { effectiveClientServer } from "../../../src/application/ClientConfigurationDocument.js";
-import { readEffectiveClientRegistrationConfiguration } from "../../../src/application/ClientConfigurationFiles.js";
 import { readClientRegistrationStatuses } from "../../../src/application/ClientRegistrationStatus.js";
 import { clientProjectConfigurationPaths } from "../../../src/application/SupportedClientLocations.js";
 import { supportedClients } from "../../../src/application/SupportedClients.js";
+import {
+  readProjectRegistration,
+  writeProjectConfiguration as writeConfiguration,
+} from "../../fixtures/projectRegistration.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-
-const writeConfiguration = async (path: string, configuration: unknown) => {
-  await mkdir(dirname(path), { recursive: true });
-  await writeFile(path, JSON.stringify(configuration));
-};
 
 const server = (command: string, env?: Record<string, string>) => ({
   command,
@@ -44,13 +42,7 @@ const fixture = async (marker: ".git" | ".jj" | "none" = ".git") => {
     local: devin(projectDirectory, "mcp_config.local.json"),
     rootShared: devin(repository, "mcp_config.json"),
     rootLocal: devin(repository, "mcp_config.local.json"),
-    read: () =>
-      readEffectiveClientRegistrationConfiguration(
-        client,
-        undefined,
-        process.platform,
-        { projectDirectory },
-      ),
+    read: () => readProjectRegistration(client, projectDirectory),
   };
 };
 

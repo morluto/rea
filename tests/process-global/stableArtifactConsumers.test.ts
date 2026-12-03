@@ -1345,7 +1345,10 @@ it.each([
       expect(controller.signal.reason).toBe(lateReason);
       expect(fault.handles).toHaveLength(1);
       expect(fault.handles[0]!.fd).toBeGreaterThanOrEqual(0);
-      await expect(scope.close()).rejects.toThrow();
+      await expect(scope.close()).rejects.toMatchObject({
+        reason: "unavailable",
+        cleanup: { reason: "controlled Rust descriptor close failure" },
+      });
       expect(foreign.handle.fd).toBeGreaterThanOrEqual(0);
       fault.blocked.clear();
       await scope.close();

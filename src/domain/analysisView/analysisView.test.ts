@@ -1731,7 +1731,7 @@ it("rejects unsupported parent operations and incompatible collections", () => {
   );
   expect(unsupported).toMatchObject({
     ok: false,
-    error: { _tag: "AnalysisTargetFailureError" },
+    error: { _tag: "AnalysisInputError", conformsToInputContract: true },
   });
   const modulesOnLayout = projectAnalysisView(layoutParent(), {
     kind: "page",
@@ -2137,25 +2137,15 @@ it("preserves exact parity and WeakMap reuse for indexed JavaScript module and f
         offset: 1,
         limit: 5,
       },
-      {
-        kind: "javascript-facts",
-        where: { kinds: ["javascript-asset"], paths: ["a.js"] },
-        property_keys: ["tag"],
-        include_available_property_keys: false,
-        offset: 0,
-        limit: 10,
-      },
-      {
-        kind: "javascript-facts",
-        where: {
+      tagFactsPage({ kinds: ["javascript-asset"], paths: ["a.js"] }, 0, 10),
+      tagFactsPage(
+        {
           kinds: ["javascript-module", "javascript-asset"],
           paths: ["b.js", "a.js"],
         },
-        property_keys: ["tag"],
-        include_available_property_keys: false,
-        offset: 1,
-        limit: 4,
-      },
+        1,
+        4,
+      ),
       {
         kind: "javascript-facts",
         where: { kinds: [] },
@@ -2203,6 +2193,19 @@ it("preserves exact parity and WeakMap reuse for indexed JavaScript module and f
   } finally {
     parseSpy.mockRestore();
   }
+});
+
+const tagFactsPage = (
+  where: NonNullable<Parameters<typeof projectJavaScriptFacts>[1]["where"]>,
+  offset: number,
+  limit: number,
+) => ({
+  kind: "javascript-facts" as const,
+  where,
+  property_keys: ["tag"],
+  include_available_property_keys: false,
+  offset,
+  limit,
 });
 
 const interleavedFactsJavaScriptAnalysis = () => {
@@ -2442,17 +2445,14 @@ it("paginates multi-bucket JavaScript facts with exact parity across kinds, path
       const collected: typeof baseline.rows = [];
       let cursor = 0;
       while (true) {
-        const view: AnalysisViewRequest = {
-          kind: "javascript-facts",
-          where: {
+        const view: AnalysisViewRequest = tagFactsPage(
+          {
             ...(where.paths ? { paths: [...where.paths] } : {}),
             ...(where.kinds ? { kinds: [...where.kinds] } : {}),
           },
-          property_keys: ["tag"],
-          include_available_property_keys: false,
-          offset: cursor,
-          limit: pageLimit,
-        };
+          cursor,
+          pageLimit,
+        );
         const sealedRes = projectAnalysisView(sealed, view);
         const unsealedRes = projectAnalysisView(unsealed, view);
         expect(sealedRes).toEqual(unsealedRes);
@@ -2573,79 +2573,50 @@ it("handles missing buckets, deduplicated filters, and single-bucket fallback", 
 
   const edgeViews: readonly AnalysisViewRequest[] = [
     // Missing filter values mixed with populated multi-bucket filters
-    {
-      kind: "javascript-facts",
-      where: {
+    tagFactsPage(
+      {
         kinds: ["javascript-asset", "unknown", "javascript-module"],
         paths: ["a.js", "missing.js", "b.js"],
       },
-      property_keys: ["tag"],
-      include_available_property_keys: false,
-      offset: 1,
-      limit: 6,
-    },
-    {
-      kind: "javascript-facts",
-      where: { paths: ["missing.js", "a.js", "b.js"] },
-      property_keys: ["tag"],
-      include_available_property_keys: false,
-      offset: 2,
-      limit: 5,
-    },
+      1,
+      6,
+    ),
+    tagFactsPage({ paths: ["missing.js", "a.js", "b.js"] }, 2, 5),
     // All-missing buckets (buckets.length === 0)
-    {
-      kind: "javascript-facts",
-      where: { kinds: ["unknown"], paths: ["missing.js"] },
-      property_keys: ["tag"],
-      include_available_property_keys: false,
-      offset: 0,
-      limit: 5,
-    },
+    tagFactsPage({ kinds: ["unknown"], paths: ["missing.js"] }, 0, 5),
     // Single matching bucket alongside missing entries (buckets.length === 1)
-    {
-      kind: "javascript-facts",
-      where: {
+    tagFactsPage(
+      {
         kinds: ["javascript-asset", "unknown"],
         paths: ["a.js", "missing.js"],
       },
-      property_keys: ["tag"],
-      include_available_property_keys: false,
-      offset: 3,
-      limit: 4,
-    },
-    {
-      kind: "javascript-facts",
-      where: {
+      3,
+      4,
+    ),
+    tagFactsPage(
+      {
         kinds: ["javascript-asset", "unknown"],
         paths: ["a.js", "missing.js"],
       },
-      property_keys: ["tag"],
-      include_available_property_keys: false,
-      offset: 999,
-      limit: 4,
-    },
+      999,
+      4,
+    ),
     // Duplicate entries collapsing to single bucket vs multi-bucket
-    {
-      kind: "javascript-facts",
-      where: {
+    tagFactsPage(
+      {
         kinds: ["javascript-asset", "javascript-asset"],
         paths: ["a.js", "a.js"],
       },
-      property_keys: ["tag"],
-      include_available_property_keys: false,
-      offset: 0,
-      limit: 50,
-    },
-    {
-      kind: "javascript-facts",
-      where: {
+      0,
+      50,
+    ),
+    tagFactsPage(
+      {
         kinds: ["javascript-asset", "javascript-asset", "javascript-module"],
       },
-      property_keys: ["tag"],
-      include_available_property_keys: false,
-      offset: 1,
-      limit: 8,
-    },
+      1,
+      8,
+    ),
   ];
 
   for (const view of edgeViews) {
@@ -2694,14 +2665,7 @@ it("enforces limit boundaries and filter-order determinism across cold and warm 
       paths: ["a.js", "b.js"],
     },
   ]) {
-    const directZeroLimit = {
-      kind: "javascript-facts" as const,
-      where,
-      property_keys: ["tag"],
-      include_available_property_keys: false,
-      offset: 0,
-      limit: 0,
-    };
+    const directZeroLimit = tagFactsPage(where, 0, 0);
     const indexedZero = projectJavaScriptFacts(
       sealedNodes,
       directZeroLimit,
@@ -2723,17 +2687,14 @@ it("enforces limit boundaries and filter-order determinism across cold and warm 
     sealedResult: true,
     normalizedResult: freshColdResult,
   };
-  const forwardView = {
-    kind: "javascript-facts" as const,
-    where: {
+  const forwardView = tagFactsPage(
+    {
       kinds: ["javascript-asset" as const, "javascript-module" as const],
       paths: ["a.js", "b.js", "d.js"],
     },
-    property_keys: ["tag"],
-    include_available_property_keys: false,
-    offset: 2,
-    limit: 6,
-  };
+    2,
+    6,
+  );
   const reversedView = {
     ...forwardView,
     where: {

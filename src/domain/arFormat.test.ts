@@ -40,6 +40,20 @@ it.each(["/12junk", "/-1", "#1/+1", "#1/2x"])(
   },
 );
 
+it("keeps unsigned ar fields separate from signed modification times", () => {
+  const bytes = header("x.o/");
+  bytes.write("-1          ", 16, "ascii");
+  bytes.write("-1    ", 28, "ascii");
+  bytes.write("-1    ", 34, "ascii");
+  bytes.write("-1      ", 40, "ascii");
+  expect(readArHeader(bytes)).toMatchObject({
+    ok: true,
+    value: { mtime: -1, uid: null, gid: null, mode: null },
+  });
+  bytes.write("-1        ", 48, "ascii");
+  expect(readArHeader(bytes)).toEqual({ ok: false, error: "size" });
+});
+
 it("shares precise Debian recognition for plain and BSD names", () => {
   const prefix = (name: string, data = "2.0\n") =>
     Buffer.concat([Buffer.from("!<arch>\n"), header(name), Buffer.from(data)]);
@@ -65,6 +79,32 @@ it("preserves GNU whitespace and rejects missing delimiters and interior BSD NUL
     arInlineName(Buffer.from("x.o \0\0"))?.equals(Buffer.from("x.o ")),
   ).toBe(true);
   expect(arInlineName(Buffer.from("x\0.o"))).toBeNull();
+});
+
+it("resolves NUL-terminated Microsoft names only at entry starts", () => {
+  const names = new ArNameTable(Buffer.from("first.dll\0second.obj\0"));
+  expect(names.resolve(0, 64)).toEqual({
+    ok: true,
+    value: Buffer.from("first.dll"),
+  });
+  expect(names.resolve(10, 64)).toEqual({
+    ok: true,
+    value: Buffer.from("second.obj"),
+  });
+  for (const offset of [1, 9, 21])
+    expect(names.resolve(offset, 64)).toEqual({
+      ok: false,
+      error: { kind: "reference" },
+    });
+  expect(names.resolve(10, 4)).toEqual({
+    ok: false,
+    error: { kind: "limit", required: 10 },
+  });
+  // A GNU table keeps its "/\n" delimiter even when a NUL appears in a name.
+  expect(new ArNameTable(Buffer.from("a\0b.o/\n")).resolve(0, 64)).toEqual({
+    ok: true,
+    value: Buffer.from("a\0b.o"),
+  });
 });
 
 it("accepts nested-member offsets only in thin archive headers", () => {

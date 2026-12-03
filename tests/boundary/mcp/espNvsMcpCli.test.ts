@@ -186,6 +186,23 @@ describe("inspect_esp_nvs CLI and MCP parity", () => {
     await server.connect(serverTransport);
     await client.connect(clientTransport);
 
+    const exact = await client.callTool({
+      name: "inspect_esp_nvs",
+      arguments: { path: nvsPath, max_entries: 5 },
+    });
+    expect(exact.isError).not.toBe(true);
+    expect(exact.structuredContent).toMatchObject({
+      parameters: { path: nvsPath, max_entries: 5 },
+      evidence_links: [],
+      normalized_result: {
+        coverage: {
+          status: "complete",
+          retained_entries: 5,
+          omitted_entries: 0,
+        },
+      },
+    });
+
     // 1. Inline max_entries=2 bounds inline delivery while retaining all 5 entries in parent Evidence.
     const boundedRes = await client.callTool({
       name: "inspect_esp_nvs",
