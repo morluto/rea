@@ -325,6 +325,7 @@
 * **cli:** share destination write ownership ([#15815](https://github.com/morluto/rea/issues/15815)) ([02d8457](https://github.com/morluto/rea/commit/02d8457458871b9bfe8cb8398ee36b2139883ea6))
 * **cli:** share failure output presentation ([#16202](https://github.com/morluto/rea/issues/16202)) ([54c2b14](https://github.com/morluto/rea/commit/54c2b1456b5ecfe1fe3361cc8f87bb4438c7c491))
 * **cli:** share JSON option text decoding ([#15842](https://github.com/morluto/rea/issues/15842)) ([6261699](https://github.com/morluto/rea/commit/62616992ebecc0b4c7700dab9ed94b7ec6dcae01))
+* **cli:** share managed inspection runner ([#16224](https://github.com/morluto/rea/issues/16224)) ([c9eaf85](https://github.com/morluto/rea/commit/c9eaf853bedc1aa71c67b9e32a046d6788de6dc5))
 * **cli:** share one-shot artifact inspection scopes ([#15836](https://github.com/morluto/rea/issues/15836)) ([a442621](https://github.com/morluto/rea/commit/a442621e8316f9a2a5627d371db3d2fe218653fc))
 * **cli:** share structured manifest construction ([#16220](https://github.com/morluto/rea/issues/16220)) ([66ab139](https://github.com/morluto/rea/commit/66ab13961ac161ef9da3719fd60686f12fcd33ad))
 * **comparison:** share semantic input refusals ([#15460](https://github.com/morluto/rea/issues/15460)) ([82bdf33](https://github.com/morluto/rea/commit/82bdf33eac7af5e48ff1f560da3639a74a9da0a9))
