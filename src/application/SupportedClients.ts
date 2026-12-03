@@ -642,6 +642,27 @@ const CLINE_DEADLINES = [
   },
 ] as const satisfies readonly ClientDeadline[];
 
+const clineEditorClient = <
+  const Name extends string,
+  const DisplayName extends string,
+>(
+  name: Name,
+  displayName: DisplayName,
+  editor: string,
+) => {
+  const markerPath = clineSettingsDirectory(editor);
+  return defineClient({
+    name,
+    deadlines: CLINE_DEADLINES,
+    registrationConnection: { kind: "cline" },
+    displayName,
+    configPath: (context: ClientPathContext) =>
+      join(markerPath(context), "cline_mcp_settings.json"),
+    markerPath,
+    format: "json",
+  });
+};
+
 /** Stable product metadata used to derive setup discovery and documentation. */
 export const SUPPORTED_CLIENT_DEFINITIONS = [
   defineClient({
@@ -1205,58 +1226,14 @@ export const SUPPORTED_CLIENT_DEFINITIONS = [
     markerPath: clineVscodeSettingsDirectory,
     format: "json",
   }),
-  defineClient({
-    name: "cline_vscode_insiders",
-    deadlines: CLINE_DEADLINES,
-    registrationConnection: { kind: "cline" },
-    displayName: "Cline in VS Code Insiders",
-    configPath: (context: ClientPathContext) =>
-      join(
-        clineSettingsDirectory("Code - Insiders")(context),
-        "cline_mcp_settings.json",
-      ),
-    markerPath: clineSettingsDirectory("Code - Insiders"),
-    format: "json",
-  }),
-  defineClient({
-    name: "cline_vscodium",
-    deadlines: CLINE_DEADLINES,
-    registrationConnection: { kind: "cline" },
-    displayName: "Cline in VSCodium",
-    configPath: (context: ClientPathContext) =>
-      join(
-        clineSettingsDirectory("VSCodium")(context),
-        "cline_mcp_settings.json",
-      ),
-    markerPath: clineSettingsDirectory("VSCodium"),
-    format: "json",
-  }),
-  defineClient({
-    name: "cline_cursor",
-    deadlines: CLINE_DEADLINES,
-    registrationConnection: { kind: "cline" },
-    displayName: "Cline in Cursor",
-    configPath: (context: ClientPathContext) =>
-      join(
-        clineSettingsDirectory("Cursor")(context),
-        "cline_mcp_settings.json",
-      ),
-    markerPath: clineSettingsDirectory("Cursor"),
-    format: "json",
-  }),
-  defineClient({
-    name: "cline_windsurf",
-    deadlines: CLINE_DEADLINES,
-    registrationConnection: { kind: "cline" },
-    displayName: "Cline in Windsurf",
-    configPath: (context: ClientPathContext) =>
-      join(
-        clineSettingsDirectory("Windsurf")(context),
-        "cline_mcp_settings.json",
-      ),
-    markerPath: clineSettingsDirectory("Windsurf"),
-    format: "json",
-  }),
+  clineEditorClient(
+    "cline_vscode_insiders",
+    "Cline in VS Code Insiders",
+    "Code - Insiders",
+  ),
+  clineEditorClient("cline_vscodium", "Cline in VSCodium", "VSCodium"),
+  clineEditorClient("cline_cursor", "Cline in Cursor", "Cursor"),
+  clineEditorClient("cline_windsurf", "Cline in Windsurf", "Windsurf"),
   defineClient({
     name: "kiro",
     mcpAdd: { aliases: ["kiro"], projectPaths: [".kiro/settings/mcp.json"] },
