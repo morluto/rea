@@ -106,20 +106,6 @@ const diagnose = (
   state.diagnostics.push({ chunk_number: chunkNumber, ordinal, code, message });
 };
 
-interface ChunkInventory {
-  readonly chunk_number: number;
-  readonly ordinal: number;
-  readonly bytes: number;
-  readonly events: number;
-  readonly first_event_record_id: string | null;
-  readonly last_event_record_id: string | null;
-  readonly first_timestamp_ms: number | null;
-  readonly last_timestamp_ms: number | null;
-  readonly checksum: "matched" | "mismatched";
-  /** True when a damaged record ended the walk before the chunk's last one. */
-  readonly damaged: boolean;
-}
-
 /**
  * Walks one chunk's record list. A chunk whose record region has been consumed
  * still reports the events it produced: the unread tail is not an error, and a
@@ -130,12 +116,11 @@ const readChunk = (
   chunkNumber: number,
   ordinal: number,
   state: DecodeState,
-): ChunkInventory => {
+): EvtxArchive["chunks"][number] => {
   let cursor = CHUNK_HEADER_BYTES;
   let first: string | null = null;
   let last: string | null = null;
   let firstTs: number | null = null;
-  let lastTs: number | null = null;
   let events = 0;
   let damaged = false;
   const startOrdinal = state.records;
@@ -253,18 +238,21 @@ const readChunk = (
     cursor += size;
   }
   state.records += events;
-  if (events > 0) lastTs = timestamp(chunk, lastCursor + 16).milliseconds;
+  // A damaged tail leaves the chunk's true final record unobserved.
+  const lastTs =
+    !damaged && events > 0
+      ? timestamp(chunk, lastCursor + 16).milliseconds
+      : null;
   return {
     chunk_number: chunkNumber,
     ordinal,
     bytes: chunk.length,
-    events,
     first_event_record_id: first,
-    last_event_record_id: last,
+    last_event_record_id: damaged ? null : last,
     first_timestamp_ms: firstTs,
     last_timestamp_ms: lastTs,
+    events,
     checksum: chunkChecksumMatches(chunk, reading) ? "matched" : "mismatched",
-    damaged,
   };
 };
 
@@ -445,7 +433,6 @@ export const parseEvtxArchive = (
         `Chunk at position ${index} states its first record identifier is ${statedFirstRecordId}, but the first record reads ${inventory.first_event_record_id}.`,
       );
     if (
-      !inventory.damaged &&
       inventory.last_event_record_id !== null &&
       statedLastRecordId !== inventory.last_event_record_id
     )
@@ -468,23 +455,7 @@ export const parseEvtxArchive = (
         "chunk-checksum-mismatch",
         `Chunk at position ${index} stores a header checksum that does not match its bytes.`,
       );
-    // A damaged record ends the walk where the list is malformed, so the
-    // records after it were never examined. Their chunk's ending facts are
-    // unknown, and publishing the last good record there would claim the chunk
-    // ends on it.
-    chunks.push({
-      chunk_number: inventory.chunk_number,
-      ordinal: inventory.ordinal,
-      bytes: inventory.bytes,
-      first_event_record_id: inventory.first_event_record_id,
-      last_event_record_id: inventory.damaged
-        ? null
-        : inventory.last_event_record_id,
-      first_timestamp_ms: inventory.first_timestamp_ms,
-      last_timestamp_ms: inventory.damaged ? null : inventory.last_timestamp_ms,
-      events: inventory.events,
-      checksum: inventory.checksum,
-    });
+    chunks.push(inventory);
   }
   if (state.diagnosticsSuppressed)
     state.diagnostics.push({

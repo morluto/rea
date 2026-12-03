@@ -2420,11 +2420,11 @@ crc-32@1.2.2 | runtime | Apache-2.0
   Package: https://www.npmjs.com/package/crc-32/v/1.2.2
   Archive: https://registry.npmjs.org/crc-32/-/crc-32-1.2.2.tgz
   Integrity: sha512-ROmzCKrTnOwybPcJApAA6WBWij23HVfGVNKqqrZpuyZOHqK2CwHSvpGuyt/UNNvaIjEd8X5IFGp4Mh+Ie1IHJQ==
-cross-spawn@7.0.6 | runtime | MIT
+cross-spawn@7.1.2 | runtime | MIT
   Lockfile path: node_modules/cross-spawn
-  Package: https://www.npmjs.com/package/cross-spawn/v/7.0.6
-  Archive: https://registry.npmjs.org/cross-spawn/-/cross-spawn-7.0.6.tgz
-  Integrity: sha512-uV2QOWP2nWzsy2aMp8aRibhi9dlzF5Hgh5SHaB9OiTGEyDTiJJyx0uy51QXdyWbtAHNua4XJzUKca3OzKUd3vA==
+  Package: https://www.npmjs.com/package/cross-spawn/v/7.1.2
+  Archive: https://registry.npmjs.org/cross-spawn/-/cross-spawn-7.1.2.tgz
+  Integrity: sha512-8BPK2r+sKWC8sDinRwLwrFMq2lXTBBwzYYEB9LiCznfMurOi4FOvQflq3XOLGG+HPdMSVpe+k/s96+AtDEOgPg==
 css-select@5.2.2 | development | BSD-2-Clause
   Lockfile path: node_modules/css-select
   Package: https://www.npmjs.com/package/css-select/v/5.2.2
