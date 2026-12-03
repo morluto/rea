@@ -3,6 +3,7 @@ import {
   AU3_CONTAINER_MAGIC,
   autoitAutohotkeySchema,
   classifyCompiledScript,
+  countTextLines,
   readAu3Subtype,
   readAutohotkeyScript,
   type AutoitAutohotkeyReport,
@@ -96,6 +97,20 @@ describe("AutoHotkey script payload", () => {
       encoding: "not-utf-8",
       text: null,
     });
+  });
+});
+
+describe("script line count", () => {
+  it.each([
+    ["", 0],
+    ["one", 1],
+    ["one\n", 1],
+    ["one\r\ntwo", 2],
+    ["one\rtwo\r", 2],
+    ["\n\n\n", 3],
+    ["a\r\n\r\nb\n", 3],
+  ] as const)("counts %j as %i lines", (text, lines) => {
+    expect(countTextLines(text)).toBe(lines);
   });
 });
 
