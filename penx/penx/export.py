@@ -24,15 +24,16 @@ drawn element's box, not Pen's visual bounds (which include shadows). Pen's SVG 
 """
 from __future__ import annotations
 
-import json
+import hashlib
 import re
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import unquote, urlparse
 
-from . import fonts
-from .pen import PenCode, declared_before
+from . import codegen, export_svg, fonts
+from .font_catalog import FONT_CATALOG
+from .paths import local_url_path
 from .render import html as H
 from .render.html import layout_key
 from .render.tree import expand
@@ -41,8 +42,6 @@ FORMATS = ("png", "jpeg", "webp", "pdf", "svg", "html-tailwind", "html-css")  # 
 HTML_FORMATS = ("html-tailwind", "html-css")
 MIME = {"png": "image/png", "jpeg": "image/jpeg", "webp": "image/webp"}
 MAX_RESOLUTION = 8192  # o1: min(8192, maxTextureSize)
-FONT_INDEX_FILE = "node_modules/@ha/fonts/dist/index.mjs"
-ASSETS = "out/editor/assets/"
 FONT_FORMATS = {".woff2": ("woff2", "font/woff2"), ".woff": ("woff", "font/woff"), ".ttf": ("truetype", "font/ttf"),
                 ".otf": ("opentype", "font/otf")}  # rQ
 
@@ -60,9 +59,9 @@ class Exported:
 
 # ---- nodes ----------------------------------------------------------------------------------------------
 
-def _scene(doc: dict):
-    exp = expand(doc)
-    variables = H.Variables(doc)
+def _scene(doc: dict, base: Path | None = None):
+    exp = expand(doc, base=base)
+    variables = H.Variables(doc, base=base)
     return [H.build(p, None, variables.default_theme, variables) for p in exp.pages]
 
 
@@ -229,17 +228,6 @@ def pen_tree(e: H.El) -> dict:
 
 # ---- fonts (Pen's font manager: matchFont, registerFontUsage, NMe) --------------------------------------
 
-def font_index(code: PenCode) -> list[dict]:
-    src = code.app.text(FONT_INDEX_FILE)
-    if src is None:
-        raise ExportError(f"{FONT_INDEX_FILE} is missing from the Pen app")
-    at = src.find("const FONT_INDEX = ")
-    if at < 0:
-        raise ExportError(f"FONT_INDEX is not in {FONT_INDEX_FILE}")
-    value, _ = json.JSONDecoder().raw_decode(src, src.index("[", at))
-    return value
-
-
 def match_font(records: list[dict], family: str, weight: int, italic: bool):
     """`URe.matchFont`: the family by lower-case name, then the closest weight, preferring the right slant."""
     rec = next((r for r in records if isinstance(r, dict) and str(r.get("name", "")).lower() == family.lower()),
@@ -307,63 +295,22 @@ def font_face_css(usages: list[dict], asset_url) -> str | None:
     return "\n\n".join(faces) or None
 
 
-# ---- Pen's writer, formatters and Prettier, run from the installed app ----------------------------------
-
-GLUE = "__penxCodeExport"
-
-
-class PenFormatter:
-    """`finalize()` of Pen's code writer with Pen's html-css / html-tailwind formatter and Prettier."""
-
-    def __init__(self, code: PenCode):
-        self.code = code
-        src = code.source()
-        self.writer = declared_before(src, "this.formatter=e,this.sceneManager=")
-        names = {}
-        for fid in HTML_FORMATS:
-            m = re.search(r"([\w$]+)=\{id:\"" + re.escape(fid) + r"\",label:", src)
-            names[fid] = m.group(1) if m else None
-        m = re.search(r"let ([\w$]+);async function [\w$]+\(\)\{return \1\|\|\(\1=Promise\.all\(\[[\w$]+\(\(\)=>"
-                      r"import\(\"\./([\w.-]+\.js)\"\).{0,80}?import\(\"\./([\w.-]+\.js)\"\)", src)
-        if not (self.writer and all(names.values()) and m):
-            raise ExportError("Pen's code export (writer, formatters or Prettier loader) is not in the editor bundle")
-        self.cache, standalone, html = m.group(1), m.group(2), m.group(3)
-        self.modules = {"standalone": code.app.text(ASSETS + standalone), "html": code.app.text(ASSETS + html)}
-        if not all(self.modules.values()):
-            raise ExportError("Pen's bundled Prettier is missing from the Pen app")
-        code.define(GLUE, (
-            f"async function {GLUE}(format, roots, options, background, usages, fontFaceCss, mods) {{\n"
-            f"  const [a, b] = await Promise.all([import(mods.standalone), import(mods.html)]);\n"
-            f"  {self.cache} = Promise.resolve({{format: a.format, pluginHtml: \"default\" in b ? b.default : b}});\n"
-            f"  const w = new {self.writer}(format === \"html-css\" ? {names['html-css']} : "
-            f"{names['html-tailwind']}, null, options, background);\n"
-            f"  w.rootNodes = roots;\n"
-            f"  for (const u of usages) w.registerFontUsage(u);\n"
-            f"  w._fontFaceCss = fontFaceCss;\n"
-            f"  return await w.finalize();\n}}"))
-        code.define(self.cache, f"let {self.cache};")  # `let FG;` has no initialiser to cut out
-
-    def finalize(self, fmt: str, roots: list[dict], options: dict, background, usages, font_faces) -> str:
-        r = self.code.call(GLUE, fmt, roots, options, background, usages, font_faces, modules=self.modules)
-        if not r.get("ok"):
-            raise ExportError(f"Pen's code export failed: {r.get('name')}: {r.get('message')}")
-        return r["value"]
-
-
 # ---- the operation ------------------------------------------------------------------------------------
 
 class Exporter:
-    def __init__(self, doc: dict, doc_path: Path, workspace: Path | None, runtime, code_factory,
+    def __init__(self, doc: dict, doc_path: Path, workspace: Path | None, runtime=None, code_factory=None,
                  boxes: dict | None = None):
         self.doc = doc
-        self.boxes = boxes  # the sandbox's layout of the document (`layoutBoxes`), keyed by layout_key
+        self.boxes = boxes  # the shared layout of the document (`layoutBoxes`), keyed by layout_key
         self.doc_path = doc_path
         self.workspace = workspace or doc_path.parent
         self.runtime = runtime
-        self.code_factory = code_factory  # () -> PenCode, for the code formats
-        self.pages = _scene(doc)
-        self._formatter: PenFormatter | None = None
-        self._index: list[dict] | None = None
+        self.code_factory = code_factory  # optional legacy hook kept for signature compatibility
+        self.pages = _scene(doc, self.doc_path.parent)
+        if self.boxes is None:
+            from .layout import compute_layout  # noqa: PLC0415
+
+            self.boxes = compute_layout(doc, base=self.doc_path.parent, pages=self.pages)
 
     def target(self, path: str) -> Path:
         """`getFileURIForPath`: relative paths join the workspace folder."""
@@ -380,9 +327,13 @@ class Exporter:
         found = [(x["id"], self.node(x["path"])) for x in nodes]
         files: list[tuple[str, bytes]] = []
         warnings: list[str] = []
+        packaged: list[str] = []
         if fmt in HTML_FORMATS:
             roots = [r for _, n in found for r in roots_of(n)]
             code, warnings = self.code_export(roots, fmt, options)
+            target = self.target(output)
+            if options.get("packageAssets"):
+                code, packaged = package_assets(code, self.doc_path.parent, target.parent)
             files.append((output, code.encode("utf-8")))
         else:
             folder = re.sub(r"/+$", "", output)
@@ -391,7 +342,11 @@ class Exporter:
             else:
                 scale = float(options.get("scale", 2))
                 for nid, n in found:
-                    data, more = self.image(roots_of(n), fmt, scale, options.get("quality"))
+                    data, more = self.image(
+                        roots_of(n), fmt, scale, options.get("quality"),
+                        layer_ids=bool(options.get("includeLayerIds", False)),
+                        layer_names=bool(options.get("includeLayerNames", True)),
+                    )
                     files.append((f"{folder}/{nid}.{fmt}", data))
                     warnings += [w for w in more if w not in warnings]
         written, lines = [], []
@@ -402,6 +357,7 @@ class Exporter:
             absolute = Path(target).resolve() if not target.is_absolute() else target
             written.append(str(absolute))
             lines.append("Exported " + unquote(urlparse(absolute.as_uri()).path))  # Jn: decodedPath
+        written.extend(packaged)
         return Exported(written, lines, warnings)
 
     # -- html --
@@ -416,43 +372,45 @@ class Exporter:
         w = self.writer(layer_ids=opts["includeLayerIds"], layer_names=opts["includeLayerNames"],
                         asset_mode="relative")
         write_roots(w, roots, self.boxes)
-        code = self.code_factory()
-        if self._formatter is None:
-            self._formatter = PenFormatter(code)
-        if self._index is None:
-            self._index = font_index(code)
         doc_fonts = fonts.grouped(self.doc.get("fonts"))  # the file's flat records, grouped as Pen reads them
-        usages = font_usages(w.font_usages, doc_fonts, self._index)
+        usages = font_usages(w.font_usages, doc_fonts, FONT_CATALOG)
         faces = font_face_css(usages, lambda url: w.asset_url(url))
-        text = self._formatter.finalize(fmt, [pen_tree(e) for e in w.roots], opts, body_background(roots), usages,
-                                        faces)
+        text = codegen.finalize(fmt, [pen_tree(e) for e in w.roots], opts, body_background(roots), usages, faces)
         return text, _penx_warnings(w)
 
-    # -- pixels --
-    def page_html(self, roots: list[H.PNode], background: str, embed: bool = False) -> tuple[str, H.Writer]:
+    # -- pixels & vector SVG --
+    def page_html(self, roots: list[H.PNode], background: str, embed: bool = False,
+                  include_visual_bounds: bool = False) -> tuple[str, H.Writer]:
         w = self.writer(layer_ids=False, layer_names=False, asset_mode="embed" if embed else "absolute")
         write_roots(w, roots, self.boxes)
         body = "\n".join(H.emit(e, 2) for e in w.roots)
         faces = fonts.style_text(fonts.style_face_css(fonts.grouped(self.doc.get("fonts")), w.asset_url) or "")
+        pad_css = ""
+        if include_visual_bounds:
+            ol, ot, or_, ob = export_svg.visual_outsets(roots)
+            if any((ol, ot, or_, ob)):
+                pad_css = f" padding: {ot}px {or_}px {ob}px {ol}px;"
         return (f"<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<style>\n{faces}\n"
                 f"  html, body {{ margin: 0; padding: 0; background: {background}; }}\n"
-                f"  .penx-canvas {{ display: inline-block; vertical-align: top; }}\n"
+                f"  .penx-canvas {{ display: inline-block; vertical-align: top;{pad_css} }}\n"
                 f"  *, ::before, ::after {{ box-sizing: border-box; }}\n</style>\n</head>\n<body>\n"
                 f"<div class=\"penx-canvas\">\n{body}\n</div>\n</body>\n</html>\n"), w
 
-    def image(self, roots, fmt: str, scale: float, quality) -> tuple[bytes, list[str]]:
+    def image(self, roots, fmt: str, scale: float, quality, *,
+              layer_ids: bool = False, layer_names: bool = True) -> tuple[bytes, list[str]]:
+        if fmt == "svg":
+            data = export_svg.render_svg(
+                roots, self.boxes, doc_dir=self.doc_path.parent, doc_fonts=self.doc.get("fonts"),
+                layer_ids=layer_ids, layer_names=layer_names,
+            )
+            return data, []
         with tempfile.TemporaryDirectory(prefix="penx-export-") as tmp:
-            html, w = self.page_html(roots, "transparent", embed=fmt == "svg")
+            html, w = self.page_html(roots, "transparent", embed=False, include_visual_bounds=True)
             page = Path(tmp) / "page.html"
             page.write_text(html, encoding="utf-8")
-            if fmt == "svg":
-                data = self.runtime.svg(page)
-                more = ["penx: the SVG holds the HTML export in a <foreignObject>; Pen writes vector shapes"]
-            else:
-                data = self.runtime.raster(page, scale, MIME[fmt], quality,
-                                           "#ffffff" if fmt == "jpeg" else None, MAX_RESOLUTION)
-                more = []
-        return data, more + _penx_warnings(w)
+            data = self.runtime.raster(page, scale, MIME[fmt], quality,
+                                       "#ffffff" if fmt == "jpeg" else None, MAX_RESOLUTION)
+        return data, _penx_warnings(w)
 
     def pdf(self, nodes: list[H.PNode]) -> bytes:
         with tempfile.TemporaryDirectory(prefix="penx-export-") as tmp:
@@ -465,6 +423,59 @@ class Exporter:
             return self.runtime.pdf(pages)
 
 
+_ASSET_URL_RE = re.compile(r"""url\(\s*(['"]?)([^)'"]+)\1\s*\)""", re.I)
+_SRC_ATTR_RE = re.compile(r"""\bsrc=(['"])([^'"]+)\1""", re.I)
+
+
+def package_assets(html_text: str, doc_dir: Path, output_dir: Path) -> tuple[str, list[str]]:
+    """Copy local assets referenced by exported HTML into `<output_dir>/assets/` and rewrite URLs.
+
+    Never reads UNC/network paths or remote URLs. Returns `(rewritten_html, copied_absolute_paths)`.
+    """
+    assets_dir = output_dir / "assets"
+    mapping: dict[str, str] = {}
+    copied: list[str] = []
+    used_names: dict[str, bytes] = {}
+
+    def resolve_and_copy(raw: str) -> str:
+        s = raw.strip()
+        if not s or s.startswith(("data:", "http://", "https://", "//", "#")):
+            return raw
+        if s in mapping:
+            return mapping[s]
+        src = local_url_path(s, base=doc_dir)
+        if src is None or not src.is_file():
+            return raw
+        data = src.read_bytes()
+        name = src.name
+        if name in used_names and used_names[name] != data:
+            digest = hashlib.sha1(data).hexdigest()[:8]
+            name = f"{src.stem}-{digest}{src.suffix}"
+        assets_dir.mkdir(parents=True, exist_ok=True)
+        dest = assets_dir / name
+        if name not in used_names:
+            dest.write_bytes(data)
+            used_names[name] = data
+            copied.append(str(dest.resolve()))
+        rel = f"assets/{name}"
+        mapping[s] = rel
+        return rel
+
+    def repl_url(m: re.Match) -> str:
+        quote_ch, raw = m.group(1), m.group(2)
+        new = resolve_and_copy(raw)
+        return f"url({quote_ch}{new}{quote_ch})"
+
+    def repl_src(m: re.Match) -> str:
+        quote_ch, raw = m.group(1), m.group(2)
+        new = resolve_and_copy(raw)
+        return f"src={quote_ch}{new}{quote_ch}"
+
+    rewritten = _ASSET_URL_RE.sub(repl_url, html_text)
+    rewritten = _SRC_ATTR_RE.sub(repl_src, rewritten)
+    return rewritten, copied
+
+
 def _penx_warnings(w: H.Writer) -> list[str]:
     reasons = sorted({u["reason"].split(":")[0] for u in w.unresolved_list})
     if not reasons:
@@ -472,4 +483,4 @@ def _penx_warnings(w: H.Writer) -> list[str]:
     return [f"penx drew {len(w.unresolved_nodes)} node(s) differently from Pen ({', '.join(reasons)})"]
 
 
-__all__ = ["Exporter", "ExportError", "Exported", "FORMATS", "find"]
+__all__ = ["Exporter", "ExportError", "Exported", "FORMATS", "find", "package_assets"]

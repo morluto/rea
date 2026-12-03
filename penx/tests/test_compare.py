@@ -185,17 +185,15 @@ class Command(unittest.TestCase):
     def test_missing_export_exits_2(self):
         self.assertEqual(run_cli("compare", "nope.html", VALID)[0], 2)
 
-    def test_without_pens_app_auto_says_it_used_render_and_export_refuses(self):
+    def test_without_pens_app_export_still_runs_standalone(self):
         with tempfile.TemporaryDirectory() as d:
             html = Path(d) / "v.html"
             run_cli("render", VALID, "-o", html)
             missing = Path(d) / "no-pen-app"
             code, out, err = run_cli("compare", "--json", "--pen-app", missing, html, VALID)
-            self.assertEqual((code, json.loads(out)["via"]), (0, "render"))
-            self.assertIn("compared through render, without the layout pass (", err)  # no Pen app or Playwright
-            code, out, err = run_cli("compare", "--via", "export", "--pen-app", missing, html, VALID)
-            self.assertEqual((code, out), (2, ""))
-            self.assertIn("penx's Export cannot run: ", err)
+            self.assertEqual((code, json.loads(out)["via"]), (0, "export"), err)
+            code, out, err = run_cli("compare", "--json", "--via", "export", "--pen-app", missing, html, VALID)
+            self.assertEqual((code, json.loads(out)["via"]), (0, "export"), err)
 
 
     def test_font_dir_routes_to_render(self):
@@ -210,30 +208,19 @@ class Command(unittest.TestCase):
             self.assertIn("penx's Export cannot run: --font-dir", err)
 
 
-@unittest.skipUnless(SNAPSHOT.is_file() and HAS_PLAYWRIGHT, "needs the inspection snapshot (Pen's app) and playwright")
 class ExportWithoutABrowser(unittest.TestCase):
-    def test_auto_falls_back_export_refuses_and_unclosed_pieces_fail_the_command(self):
-        from penx.tools.app import App
+    def test_export_succeeds_without_browser_or_pen_app(self):
         with tempfile.TemporaryDirectory() as d:
             html = Path(d) / "v.html"
             run_cli("render", VALID, "-o", html)
             no_browser = Path(d) / "no-chromium.exe"
-            args = ("--pen-app", SNAPSHOT, "--browser", no_browser, html, VALID)
+            no_pen = Path(d) / "no-pen.asar"
+            args = ("--pen-app", no_pen, "--browser", no_browser, html, VALID)
             code, out, err = run_cli("compare", "--json", *args)
-            self.assertEqual((code, json.loads(out)["via"]), (0, "render"), err)
-            self.assertIn("compared through render, without the layout pass (browser ", err)
-            code, out, err = run_cli("compare", "--via", "export", *args)
-            self.assertEqual((code, out), (2, ""))
-            self.assertIn("penx's Export cannot run: browser ", err)
+            self.assertEqual((code, json.loads(out)["via"]), (0, "export"), err)
+            code, out, err = run_cli("compare", "--json", "--via", "export", *args)
+            self.assertEqual((code, json.loads(out)["via"]), (0, "export"), err)
             self.assertNotIn("Traceback", err)
-            close, calls = App.close, []
-            App.close = lambda app: calls.append(close(app)) or ["browser: stuck"]  # really closes, then reports
-            try:
-                code, out, err = run_cli("compare", "--json", *args)
-            finally:
-                App.close = close
-            self.assertEqual((code, json.loads(out)["via"], len(calls)), (2, "render", 2))  # retried once
-            self.assertIn("penx compare: could not close browser: stuck", err)
 
 
 @unittest.skipUnless(SNAPSHOT.is_file() and HAS_PLAYWRIGHT, "needs the Pen snapshot and Playwright")
