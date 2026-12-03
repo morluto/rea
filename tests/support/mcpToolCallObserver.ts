@@ -7,8 +7,11 @@ import {
   type JSONRPCErrorResponse,
   type JSONRPCResultResponse,
 } from "@modelcontextprotocol/server";
+import { setImmediate } from "node:timers/promises";
 import { vi } from "vitest";
 
+import { ErrorEvidenceTransport } from "../../src/server/ErrorEvidenceTransport.js";
+import { McpToolRequest } from "../../src/server/McpToolRequest.js";
 import { phaseArrival, phaseGate } from "./lifecycleHarness.js";
 
 /** The server message a call is held at, until the test releases it. */
@@ -41,6 +44,12 @@ export interface ObservedToolCall {
   cancelled(operation: Promise<unknown>, boundary: string): Promise<void>;
   /** Resolves once the server physically sent a result or error frame for this call. */
   replySent(operation: Promise<unknown>, boundary: string): Promise<void>;
+  /**
+   * Resolves once the server is done with this call: its tool handler
+   * returned, the SDK decided whether to reply, and any reply it handed to
+   * REA's transport finished writing. Assert on `replies` after this.
+   */
+  settled(operation: Promise<unknown>, boundary: string): Promise<void>;
   /** Progress texts delivered to the client for this call, held one included. */
   readonly progress: readonly string[];
   /** Result or error frames the server physically sent for this call. */
@@ -64,12 +73,38 @@ export const observeToolCall = (
   const gate = phaseGate<string>();
   const cancellation = phaseArrival();
   const reply = phaseArrival();
+  const handled = phaseArrival();
+  const writes: Promise<unknown>[] = [];
   const progress: string[] = [];
   const replies: ObservedReplyFrame[] = [];
   const originalSend = InMemoryTransport.prototype.send;
   let requestId: string | number | undefined;
   let progressToken: string | number | undefined;
   let holding = false;
+  const finishHandler = McpToolRequest.prototype.finishHandler;
+  const handler = vi
+    .spyOn(McpToolRequest.prototype, "finishHandler")
+    .mockImplementation(function (this: McpToolRequest) {
+      finishHandler.call(this);
+      if (requestId !== undefined && this.id === requestId) handled.arrive();
+    });
+  const offer = ErrorEvidenceTransport.prototype.send;
+  const offered = vi
+    .spyOn(ErrorEvidenceTransport.prototype, "send")
+    .mockImplementation(function (
+      this: ErrorEvidenceTransport,
+      message,
+      options,
+    ) {
+      const writing = offer.call(this, message, options);
+      if (
+        requestId !== undefined &&
+        (isJSONRPCResultResponse(message) || isJSONRPCErrorResponse(message)) &&
+        message.id === requestId
+      )
+        writes.push(writing.catch(() => undefined));
+      return writing;
+    });
   const spy = vi
     .spyOn(InMemoryTransport.prototype, "send")
     .mockImplementation(async function (
@@ -134,12 +169,20 @@ export const observeToolCall = (
     cancelled: (operation, boundary) =>
       cancellation.reached(operation, boundary),
     replySent: (operation, boundary) => reply.reached(operation, boundary),
+    settled: async (operation, boundary) => {
+      await handled.reached(operation, boundary);
+      // The SDK's reply decision follows the handler without I/O.
+      await setImmediate();
+      await Promise.all(writes);
+    },
     progress,
     replies,
     release: () => gate.release(),
     restore: () => {
       gate.release();
       spy.mockRestore();
+      handler.mockRestore();
+      offered.mockRestore();
     },
   };
 };

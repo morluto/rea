@@ -274,7 +274,7 @@ const cancelOneFileAt = async (
     expect(await test.completion()).toBe("error");
     const partial = partialStatistics(test, await test.delivered());
     expect(partial.error.code).toBe("cancelled");
-    await test.client.ping();
+    await observed.settled(SERVER_SIDE, "cancelled call settlement");
     expect(observed.replies).toEqual([]);
     return { test, progress: [...observed.progress], ...partial };
   } finally {
@@ -315,9 +315,8 @@ it("cancels one large source at its first worker boundary through the SDK and se
       parsed_javascript_files: 0,
       parse_failures: 0,
     });
-    // The SDK drops a cancelled request's reply; a later request proves that no
-    // late frame follows it.
-    await test.client.ping();
+    // The SDK drops a cancelled request's reply once its handler returns.
+    await observed.settled(SERVER_SIDE, "cancelled call settlement");
     expect(observed.replies).toEqual([]);
     expect(observed.progress.at(-1)).toBe(
       "javascript_worker_parse: JavaScript worker parse: main.js",
@@ -380,7 +379,7 @@ it("cancels between files of a multi-file application, keeping the parsed files"
     // Sources run in order: the held call never ran, the rest never started.
     expect(started).toBe(cancelledFile);
     expect(statistics.parsed_javascript_files).toBe(cancelledFile - 1);
-    await test.client.ping();
+    await observed.settled(SERVER_SIDE, "cancelled call settlement");
     expect(observed.replies).toEqual([]);
     await removed(test.roots);
     await expectRetainedAndServing(test, evidenceId);
