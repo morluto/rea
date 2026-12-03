@@ -195,7 +195,8 @@ export const projectUnrealPakView = (
     view.collection === "entries" ? entries : issues;
   // An omitted predicate lets an unfiltered page read only its own rows.
   const keep:
-    ((row: Readonly<Record<string, unknown>>) => boolean) | undefined = (() => {
+    | ((row: Readonly<Record<string, unknown>>) => boolean)
+    | undefined = (() => {
     if (view.collection === "entries") {
       if (view.paths === undefined) return undefined;
       const paths = new Set(view.paths);
