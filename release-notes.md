@@ -81,6 +81,7 @@
 * **apktool:** name apktool.yml when an Apktool 3 string escape is invalid ([#15530](https://github.com/morluto/rea/issues/15530)) ([8e4e067](https://github.com/morluto/rea/commit/8e4e06704fa4c66045b38f02f088a9c799e7cec9))
 * **artifacts/ar:** list members recorded under absolute paths ([#15631](https://github.com/morluto/rea/issues/15631)) ([3ff4a50](https://github.com/morluto/rea/commit/3ff4a5048169cc6af5d015a173d3aebc30fba6b3)), refs [#15618](https://github.com/morluto/rea/issues/15618)
 * **artifacts/ar:** read COFF long names before llvm-lib's newline pad ([#16274](https://github.com/morluto/rea/issues/16274)) ([f4e6c87](https://github.com/morluto/rea/commit/f4e6c8716373b44d00b24e3d954c38562bcb52f0))
+* **artifacts/ar:** recognize COFF EC symbol tables ([#16467](https://github.com/morluto/rea/issues/16467)) ([bde2994](https://github.com/morluto/rea/commit/bde2994aa7263aab3f4731c6f010798387e8e2ff))
 * **artifacts:** bound embedded GLB images by the declared buffer length ([#15207](https://github.com/morluto/rea/issues/15207)) ([177e26e](https://github.com/morluto/rea/commit/177e26effb0a40247ae4c633491b2e23e83129a7))
 * **artifacts:** bound GLB embedded images by their declared buffer ([177e26e](https://github.com/morluto/rea/commit/177e26effb0a40247ae4c633491b2e23e83129a7))
 * **artifacts:** check packed DDS payload extents ([#15731](https://github.com/morluto/rea/issues/15731)) ([ff188a3](https://github.com/morluto/rea/commit/ff188a3d29eccd87ff309dc39f9d45d6b6f6f0d5))
