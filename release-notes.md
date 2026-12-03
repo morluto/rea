@@ -644,6 +644,7 @@
 * **readme:** add follow on X button beside Discord ([26ffde2](https://github.com/morluto/rea/commit/26ffde221f24b5c262726bfe9421e67e15f44667))
 * **readme:** add follow on X community card ([7537f37](https://github.com/morluto/rea/commit/7537f37c85261bb170a0e69530981100e798f7a6))
 * **readme:** add REA logo ([e13607b](https://github.com/morluto/rea/commit/e13607beb48909173661ec821862c9a5dfdf355b))
+* **readme:** link the header showcases entry to the website ([#16253](https://github.com/morluto/rea/issues/16253)) ([47efad6](https://github.com/morluto/rea/commit/47efad6c1716f854fadb952a9cc4ece03311206d))
 * **readme:** replace the header link row with a website button ([#16250](https://github.com/morluto/rea/issues/16250)) ([7cd7f5b](https://github.com/morluto/rea/commit/7cd7f5bc85c0fc2c78d27d45ccf576a51e1e84ab))
 * **readme:** trim header badges and lead with quick start and showcases ([1279e52](https://github.com/morluto/rea/commit/1279e52ef9d0954909724692967a418cbbc0fdd1))
 * **settings:** describe the operation filter refusal ([37f2426](https://github.com/morluto/rea/commit/37f2426123e51fcc47396c2da04bdc5e1304734a))
