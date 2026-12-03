@@ -56,6 +56,8 @@ export const TIZEN_LIMITATIONS = {
     "Member kinds are derived from ZIP paths and, for hashed members, from leading magic bytes.",
   noConfigXml: "No config.xml was found in the .wgt package.",
   malformedConfigXml: "config.xml is not well-formed XML.",
+  malformedSignatureXml: (path: string): string =>
+    `Signature ${JSON.stringify(path)} is not well-formed XML.`,
   encryptedConfigXml: "config.xml is encrypted and could not be read.",
   duplicatePath: (path: string): string =>
     `Duplicate ZIP member path ${JSON.stringify(path)}; manifest selection refuses ambiguous duplicates.`,
@@ -119,6 +121,7 @@ const parseSubdomainsAttr = (value: string | null): boolean | null => {
 const parseConfigXmlFields = (
   root: XmlElement,
   memberPaths: ReadonlySet<string>,
+  truncated: boolean,
 ) => {
   const widgetId = xmlTrimmedAttribute(root, "id");
   const widgetVersion = xmlTrimmedAttribute(root, "version");
@@ -134,7 +137,11 @@ const parseConfigXmlFields = (
   const contentSrcPresent =
     normalizedContentSrc === null
       ? null
-      : memberPaths.has(normalizedContentSrc);
+      : memberPaths.has(normalizedContentSrc)
+        ? true
+        : truncated
+          ? null
+          : false;
 
   const appEl = xmlChildLocal(root, "application");
   const tizenApplication =
@@ -208,7 +215,9 @@ export interface ParsedTizenArchive {
 export const parseTizenPackage = async (
   bytes: Uint8Array,
   input: InspectTizenPackageInput,
+  signal?: AbortSignal,
 ): Promise<ParsedTizenArchive> => {
+  signal?.throwIfAborted();
   if (!hasZipSignature(bytes)) {
     throw unrecognizedInput(
       TIZEN_PACKAGE_FORMAT,
@@ -249,13 +258,20 @@ export const parseTizenPackage = async (
       const limit = Math.min(maximum, expansionBudget.remaining);
       const result = await readBoundedZipMember(
         entry,
-        undefined,
+        signal,
         limit,
         (required) =>
           decodeLimit(TIZEN_PACKAGE_FORMAT, "ZIP member exceeds its budget.", {
-            name,
-            maximum: limit,
-            ...(required === undefined ? {} : { required }),
+            name: limit < maximum ? "max_expansion_bytes" : name,
+            maximum: limit < maximum ? expansionBudget.maximum : limit,
+            ...(required === undefined
+              ? {}
+              : {
+                  required:
+                    limit < maximum
+                      ? expansionBudget.used + required
+                      : required,
+                }),
           }),
       );
       expansionBudget.charge(result.byteLength, () =>
@@ -396,7 +412,7 @@ export const parseTizenPackage = async (
               bytes: memberBytes.byteLength,
               sha256: digest,
               well_formed: true,
-              ...parseConfigXmlFields(widgetRoot, memberPaths),
+              ...parseConfigXmlFields(widgetRoot, memberPaths, truncated),
             };
           }
         } catch (cause) {
@@ -456,31 +472,38 @@ export const parseTizenPackage = async (
       ) {
         continue;
       }
-      try {
-        const sigBytes = await readMember(
-          entry,
-          input.max_manifest_bytes,
-          "max_manifest_bytes",
-        );
-        examinedManifestBytes += sigBytes.byteLength;
-        const sigText = decodeUtf8PreservingBomOrNull(sigBytes);
-        if (sigText !== null) {
-          const sigDoc = parseXmlDocumentWithinNodeLimit(sigText, {
-            maximumNodes: MAX_TV_PACKAGE_MANIFEST_XML_NODES,
-            lineEndings: "normalize",
-          });
-          if (sigDoc.ok && sigDoc.value.documentElement !== null) {
-            for (const ref of xmlDescendantsNamed(
-              sigDoc.value.documentElement,
-              "Reference",
-            )) {
-              const uri = xmlTrimmedAttribute(ref, "URI");
-              if (uri !== null && uri.length > 0) referencedUris.add(uri);
-            }
-          }
+      const sigBytes = await readMember(
+        entry,
+        input.max_manifest_bytes,
+        "max_manifest_bytes",
+      );
+      examinedManifestBytes += sigBytes.byteLength;
+      const sigText = decodeUtf8PreservingBomOrNull(sigBytes);
+      const sigDoc =
+        sigText === null
+          ? null
+          : parseXmlDocumentWithinNodeLimit(sigText, {
+              maximumNodes: MAX_TV_PACKAGE_MANIFEST_XML_NODES,
+              lineEndings: "normalize",
+            });
+      if (sigDoc?.ok && sigDoc.value.documentElement !== null) {
+        for (const ref of xmlDescendantsNamed(
+          sigDoc.value.documentElement,
+          "Reference",
+        )) {
+          const uri = xmlTrimmedAttribute(ref, "URI");
+          if (uri !== null && uri.length > 0) referencedUris.add(uri);
         }
-      } catch {
-        // Signature observation is best-effort; malformed signatures don't fail the inventory.
+      } else {
+        unreadableEntries += 1;
+        limitations.add(
+          sigDoc !== null && !sigDoc.ok && sigDoc.error.kind === "node-limit"
+            ? TIZEN_LIMITATIONS.overgrownManifest(
+                logicalPath,
+                sigDoc.error.maximum,
+              )
+            : TIZEN_LIMITATIONS.malformedSignatureXml(logicalPath),
+        );
       }
     }
 
@@ -510,7 +533,14 @@ export const parseTizenPackage = async (
             memberHash = sha256Hex(memberBytes);
             memberByteCount = memberBytes.byteLength;
           }
-        } catch {
+        } catch (cause) {
+          signal?.throwIfAborted();
+          if (
+            cause instanceof Error &&
+            "failure" in cause &&
+            (cause as { failure?: { kind?: string } }).failure?.kind === "limit"
+          )
+            throw cause;
           unreadableEntries += 1;
         }
       }
@@ -542,6 +572,13 @@ export const parseTizenPackage = async (
           ),
     );
     for (const note of listingCoverage.limitations) limitations.add(note);
+    if (
+      listingCoverage.status !== "complete" &&
+      configXml?.content_src_present === false
+    ) {
+      configXml.content_src_present = null;
+    }
+    signal?.throwIfAborted();
 
     return {
       package_kind: "wgt",
@@ -571,6 +608,7 @@ export const parseTizenPackage = async (
       },
     };
   } catch (cause) {
+    signal?.throwIfAborted();
     if (
       cause instanceof Error &&
       "failure" in cause &&
