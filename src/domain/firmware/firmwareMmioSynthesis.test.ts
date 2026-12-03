@@ -734,5 +734,50 @@ describe("parseFirmwareMmioSynthesis across hardware ISAs", () => {
         );
       }
     }
+
+    // Repeated ambiguous hits on two 400,000-char-prefix overlapping peripherals memoize
+    // by integer rank and address without re-sorting or rebuilding 800,000-char dedup keys.
+    const sharedPrefix = "SHARED_".repeat(57_000);
+    const overlapLongXml = `<device><peripherals>
+      <peripheral><name>${sharedPrefix}Z</name><baseAddress>0x40013000</baseAddress><addressBlock><offset>0</offset><size>0x100</size><usage>registers</usage></addressBlock></peripheral>
+      <peripheral><name>${sharedPrefix}A</name><baseAddress>0x40013000</baseAddress><addressBlock><offset>0</offset><size>0x100</size><usage>registers</usage></addressBlock></peripheral>
+    </peripherals></device>`;
+    const overlapLongSvd = parseSvdPeripheralMap(overlapLongXml, {
+      maxExpandedChars: 1_500_000,
+    });
+    expect(overlapLongSvd.ok).toBe(true);
+    if (!overlapLongSvd.ok) return;
+
+    const repeatedAmbStream = Buffer.alloc(4096 * 8, 0);
+    for (let i = 0; i < 4096; i += 1) {
+      repeatedAmbStream.writeUInt32LE(0x400137b7, i * 8);
+      repeatedAmbStream.writeUInt32LE(0x0007a703, i * 8 + 4);
+    }
+    const t0 = performance.now();
+    const ambFast = parseFirmwareMmioSynthesis({
+      artifact: {
+        path: "/fw/amb_fast.bin",
+        sha256: "f".repeat(64),
+        bytes: repeatedAmbStream.length,
+      },
+      architecture: "riscv32",
+      baseAddressHex: "0x08000000",
+      scanOffset: 0,
+      maxScanBytes: repeatedAmbStream.length,
+      maxSyntheses: 512,
+      maxWindowInstructions: 8,
+      maxRepresentationBytes: 4 * 1024 * 1024,
+      mmioOnly: true,
+      scanBytes: repeatedAmbStream,
+      svdSupplied: true,
+      svdPeripherals: overlapLongSvd.value.peripherals,
+      svdSkipped: [],
+    });
+    expect(ambFast.ok).toBe(true);
+    expect(performance.now() - t0).toBeLessThan(500);
+    if (ambFast.ok) {
+      expect(ambFast.value.anomalies).toHaveLength(1);
+      expect(ambFast.value.syntheses).toHaveLength(512);
+    }
   });
 });

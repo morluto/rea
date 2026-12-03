@@ -48,7 +48,13 @@ interface IndexedSvdInterval {
   readonly end: bigint;
   prefixMaxEnd: bigint;
   readonly order: number;
+  readonly nameRank: number;
   readonly peripheral: SvdPeripheralBlock;
+}
+
+interface CachedSvdIndex {
+  readonly intervals: readonly IndexedSvdInterval[];
+  readonly matchCache: Map<bigint, SvdAddressMatch | null>;
 }
 
 const HEX_UINT = /^0x([0-9a-fA-F]+)$/u;
@@ -60,10 +66,12 @@ const MAX_DEC_SIGNIFICANT_DIGITS = 20;
 const MAX_SKIPPED_DIAGNOSTICS = 32;
 const DEFAULT_UNDECLARED_SPAN = 0x1000n;
 const CHAR_COST_PER_EXPANDED_INTERVAL = 16;
+// not-an-allowance: bounded memoization table evicted on overflow
+const MATCH_CACHE_CAPACITY = 4096;
 
 const intervalIndexCache = new WeakMap<
   readonly SvdPeripheralBlock[],
-  readonly IndexedSvdInterval[]
+  CachedSvdIndex
 >();
 
 const stripLeadingZeros = (digits: string): string => {
@@ -132,20 +140,41 @@ const coalesceAddressBlocks = (
 
 const buildSvdIntervalIndex = (
   peripherals: readonly SvdPeripheralBlock[],
-): readonly IndexedSvdInterval[] => {
+): CachedSvdIndex => {
   const cached = intervalIndexCache.get(peripherals);
   if (cached !== undefined) return cached;
+
+  const sortedByNameIndices = Array.from(
+    { length: peripherals.length },
+    (_, idx) => idx,
+  ).sort((ia, ib) => {
+    const na = peripherals[ia]!.name;
+    const nb = peripherals[ib]!.name;
+    return na < nb ? -1 : na > nb ? 1 : 0;
+  });
+  const nameRankByOrder = new Uint32Array(peripherals.length);
+  for (let rank = 0; rank < sortedByNameIndices.length; rank += 1) {
+    nameRankByOrder[sortedByNameIndices[rank]!] = rank;
+  }
 
   const indexed: IndexedSvdInterval[] = [];
   for (let order = 0; order < peripherals.length; order += 1) {
     const peripheral = peripherals[order]!;
+    const nameRank = nameRankByOrder[order]!;
     for (const block of peripheral.addressBlocks) {
       if (block.size <= 0n) continue;
       const start = peripheral.baseAddress + block.offset;
       if (start >= MAX_ADDR_SPACE_END) continue;
       const rawEnd = start + block.size;
       const end = rawEnd > MAX_ADDR_SPACE_END ? MAX_ADDR_SPACE_END : rawEnd;
-      indexed.push({ start, end, prefixMaxEnd: 0n, order, peripheral });
+      indexed.push({
+        start,
+        end,
+        prefixMaxEnd: 0n,
+        order,
+        nameRank,
+        peripheral,
+      });
     }
   }
   indexed.sort((a, b) => {
@@ -159,8 +188,12 @@ const buildSvdIntervalIndex = (
     if (item.end > runningMaxEnd) runningMaxEnd = item.end;
     item.prefixMaxEnd = runningMaxEnd;
   }
-  intervalIndexCache.set(peripherals, indexed);
-  return indexed;
+  const built: CachedSvdIndex = {
+    intervals: indexed,
+    matchCache: new Map(),
+  };
+  intervalIndexCache.set(peripherals, built);
+  return built;
 };
 
 /** Parse CMSIS-SVD `<peripheral>` base addresses, `<addressBlock>` intervals, and `<register>` offsets under bounded XML budgets. */
@@ -516,8 +549,18 @@ export const matchSvdAddress = (
   address: bigint,
 ): SvdAddressMatch | null => {
   if (peripherals.length === 0) return null;
-  const intervals = buildSvdIntervalIndex(peripherals);
+  const { intervals, matchCache } = buildSvdIntervalIndex(peripherals);
   if (intervals.length === 0) return null;
+  if (matchCache.has(address)) {
+    return matchCache.get(address) ?? null;
+  }
+
+  const remember = (result: SvdAddressMatch | null): SvdAddressMatch | null => {
+    // not-an-allowance: evict bounded memoization cache without changing semantics
+    if (matchCache.size >= MATCH_CACHE_CAPACITY) matchCache.clear();
+    matchCache.set(address, result);
+    return result;
+  };
 
   let lo = 0;
   let hi = intervals.length - 1;
@@ -531,37 +574,40 @@ export const matchSvdAddress = (
       hi = mid - 1;
     }
   }
-  if (candidateIdx < 0) return null;
+  if (candidateIdx < 0) return remember(null);
 
-  const matchedPeripherals = new Set<SvdPeripheralBlock>();
+  const matchedByRank = new Map<number, SvdPeripheralBlock>();
   for (let i = candidateIdx; i >= 0; i -= 1) {
     const cur = intervals[i]!;
     if (cur.prefixMaxEnd <= address) break;
     if (address < cur.end) {
-      matchedPeripherals.add(cur.peripheral);
+      matchedByRank.set(cur.nameRank, cur.peripheral);
     }
   }
-  if (matchedPeripherals.size === 0) return null;
-  if (matchedPeripherals.size > 1) {
-    return {
+  if (matchedByRank.size === 0) return remember(null);
+  if (matchedByRank.size > 1) {
+    const sortedRanks = [...matchedByRank.keys()].sort((a, b) => a - b);
+    return remember({
       ambiguous: true,
-      candidatePeripherals: [...matchedPeripherals].map((p) => p.name).sort(),
+      candidatePeripherals: sortedRanks.map(
+        (rank) => matchedByRank.get(rank)!.name,
+      ),
       peripheralName: null,
       peripheralBase: null,
       registerOffset: null,
       registerName: null,
-    };
+    });
   }
 
-  const [only] = matchedPeripherals;
+  const [only] = matchedByRank.values();
   const offset = address - only!.baseAddress;
   const exact = only!.registers.get(offset);
-  return {
+  return remember({
     ambiguous: false,
     candidatePeripherals: [],
     peripheralName: only!.name,
     peripheralBase: only!.baseAddress,
     registerOffset: offset,
     registerName: exact?.name ?? null,
-  };
+  });
 };

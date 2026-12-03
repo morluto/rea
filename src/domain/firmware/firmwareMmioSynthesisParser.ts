@@ -315,7 +315,7 @@ export const parseFirmwareMmioSynthesis = (
         : scanBytes;
 
     const syntheses: FirmwareMmioSynthesisItem[] = [];
-    const recordedAmbiguousSvd = new Set<string>();
+    const recordedAmbiguousSvd = new Set<bigint>();
     // not-an-allowance: summary count of load syntheses
     let loadCount = 0;
     // not-an-allowance: summary count of store syntheses
@@ -335,6 +335,22 @@ export const parseFirmwareMmioSynthesis = (
       scanStartAddress,
       maxWindowInstructions,
       onCandidate: (cand) => {
+        if (syntheses.length >= maxSyntheses) {
+          if (!mmioOnly) {
+            truncatedSyntheses += 1;
+            return;
+          }
+          if (
+            classifyAddressRegion(
+              architecture,
+              cand.synthesizedAddress,
+              false,
+            ) !== "non_mmio_or_ram_flash"
+          ) {
+            truncatedSyntheses += 1;
+            return;
+          }
+        }
         const phys = mipsPhysicalAddress(architecture, cand.synthesizedAddress);
         const svdHit =
           svdPeripherals.length > 0
@@ -356,11 +372,14 @@ export const parseFirmwareMmioSynthesis = (
         const synthHex = formatHexAddress(cand.synthesizedAddress);
         if (svdHit !== null) {
           if (svdHit.ambiguous) {
-            const ambKey = `${synthHex}:${svdHit.candidatePeripherals.join(",")}`;
-            if (!recordedAmbiguousSvd.has(ambKey)) {
-              recordedAmbiguousSvd.add(ambKey);
+            if (!recordedAmbiguousSvd.has(cand.synthesizedAddress)) {
+              recordedAmbiguousSvd.add(cand.synthesizedAddress);
+              let preChargeBytes = 128 + synthHex.length;
+              for (const name of svdHit.candidatePeripherals) {
+                preChargeBytes += Buffer.byteLength(name, "utf8") + 2;
+              }
+              chargeRepresentation(preChargeBytes);
               const ambMsg = `Synthesized address ${synthHex} matches multiple CMSIS-SVD peripherals (${svdHit.candidatePeripherals.join(", ")}); peripheral_name and register_name remain null.`;
-              chargeRepresentation(Buffer.byteLength(ambMsg, "utf8") + 8);
               anomalies.push(ambMsg);
             }
           } else {
