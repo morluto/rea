@@ -494,6 +494,7 @@
 * **metadata:** share Go and Rust artifact selection validation ([#16212](https://github.com/morluto/rea/issues/16212)) ([413181e](https://github.com/morluto/rea/commit/413181e06bb9c97d09a45d38a4c996ebc019393e))
 * **model:** share Safetensors digit consumption ([#15811](https://github.com/morluto/rea/issues/15811)) ([80eb15f](https://github.com/morluto/rea/commit/80eb15f70b5499ccd56d4abdd916c63df2472312))
 * **models:** select model view collections in one place ([#15996](https://github.com/morluto/rea/issues/15996)) ([7e06777](https://github.com/morluto/rea/commit/7e067771127a1a4e811c1ba0d6c408e8b781f934))
+* **n64:** reuse cartridge CRC report fields ([#16271](https://github.com/morluto/rea/issues/16271)) ([9192daa](https://github.com/morluto/rea/commit/9192daaf3673285ba346c71addd7f7bb6546c037))
 * **nativeaot:** assemble method-table scan results once ([#16148](https://github.com/morluto/rea/issues/16148)) ([dd46f52](https://github.com/morluto/rea/commit/dd46f5289ed1273e8e57168a596f877ba68dedc1))
 * **nativeaot:** share Ghidra build manifest data ([#16105](https://github.com/morluto/rea/issues/16105)) ([a2d6c71](https://github.com/morluto/rea/commit/a2d6c71c2449ebbf31518cd4a0e9c7693dc8c33b))
 * **nativeaot:** share inline fixup hydration ([#16039](https://github.com/morluto/rea/issues/16039)) ([af01fb6](https://github.com/morluto/rea/commit/af01fb6abe7c1191e672c51a44771a5877df0e35))
