@@ -479,6 +479,11 @@ export const documentationSections = [
         source: "guides/artifacts/ar-archives.md",
         route: "/ar-archives",
       },
+      {
+        text: "MetaTrader 5 compiled programs (EX5)",
+        source: "guides/artifacts/mql5-programs.md",
+        route: "/mql5-programs",
+      },
       guideAtRoute("WeChat mini-program wxapkg archives", "/wxapkg"),
       guideAtRoute("macOS flat installer packages", "/macos-pkg"),
       {

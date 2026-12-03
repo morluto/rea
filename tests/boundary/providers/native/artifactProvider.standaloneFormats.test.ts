@@ -9,6 +9,7 @@ import { expect, it } from "vitest";
 import { im4p } from "../../../../src/domain/apple/image4.fixture.js";
 import { bfltFile } from "../../../../src/domain/bfltExecutable.fixture.js";
 import { megaDriveRom } from "../../../../src/domain/megaDriveRom.fixture.js";
+import { ex5Program } from "../../../../src/domain/mql5Ex5.fixture.js";
 import { n64RomImage } from "../../../../src/domain/n64Rom.fixture.js";
 import { windowsShortcutBytes } from "../../../fixtures/binaryDiagnostics/windowsShortcut.js";
 import { createSqliteDatabaseFixture } from "../../../fixtures/sqlite/database.js";
@@ -237,6 +238,40 @@ it("inventories an Image4 IM4P payload", async () => {
   expect(
     inventory?.occurrences.some((row) => row.logical_path === "payload"),
   ).toBe(true);
+});
+
+it("inventories a MetaTrader 5 EX5 program's header and stored ranges", async () => {
+  const directory = await createTestTempDirectory("rea-standalone-format-");
+  const path = await writeBytes("Expert.ex5", () =>
+    ex5Program({
+      resources: [{ name: "res\\Close.bmp", payload: Buffer.from("bitmap") }],
+    }),
+  )(directory);
+  const evidence = parseEvidence(
+    await runProviderAnalysis(path, "inspect_artifact", {}).then(
+      projectCliAnalysisResult,
+    ),
+  );
+  const inspection = artifactInspectionResultSchema.parse(
+    evidence.normalized_result,
+  );
+  expect(inspection.subject.root_format).toBe("mql5-ex5");
+  const inventory = artifactInventoryResultSchema.parse(
+    inspection.substeps[0]?.evidence.normalized_result,
+  );
+  expect(
+    inventory.occurrences.find((row) => row.logical_path === ".")
+      ?.format_metadata,
+  ).toMatchObject({
+    kind: "mql5-ex5",
+    program_type: "expert",
+    properties: { link: { state: "declared", text: "https://example.test" } },
+  });
+  expect(inventory.occurrences.map((row) => row.logical_path).sort()).toEqual([
+    ".",
+    "body.stored",
+    "resources/0000.stored",
+  ]);
 });
 
 it("classifies a synthetic Mega Drive ROM", async () => {

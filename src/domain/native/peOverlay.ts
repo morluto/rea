@@ -100,6 +100,7 @@ export const PE_OVERLAY_LEADING_FORMATS = [
   "swf",
   "qualcomm-mbn",
   "apple-img4",
+  "mql5-ex5",
   "ntfs-mft",
   "plist",
   "tar",

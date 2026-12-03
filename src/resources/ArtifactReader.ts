@@ -309,6 +309,7 @@ export interface ArtifactReader {
     | "mcuboot"
     | "qualcomm-mbn"
     | "apple-img4"
+    | "mql5-ex5"
     | "ntfs-mft"
     | "systemd-journal"
     | "auditd-log"
