@@ -460,14 +460,9 @@ const formatKeyValueTable = (value: Record<string, unknown>): string =>
 const formatObjectTable = (
   items: readonly Record<string, unknown>[],
 ): string => {
-  const headers: string[] = [];
-  const seen = new Set<string>();
-  for (const item of items)
-    for (const key of Object.keys(item))
-      if (!seen.has(key)) {
-        seen.add(key);
-        headers.push(key);
-      }
+  const keys = new Set<string>();
+  for (const item of items) for (const key of Object.keys(item)) keys.add(key);
+  const headers = [...keys];
   if (headers.length === 0) return markdownCell(items);
   return renderTable(
     headers,
