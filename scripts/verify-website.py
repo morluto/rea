@@ -339,7 +339,7 @@ def check_search_metadata(site, pages):
         if not image.is_file():
             errors.append(f"Social preview PNG is missing: {preview}; run scripts/prepare-website.py")
         elif not image.read_bytes().startswith(preview_header):
-            errors.append("Social preview must be a 1200 Ã— 630 PNG")
+            errors.append("Social preview must be a 1200 × 630 PNG")
     return len(indexable), errors
 
 
