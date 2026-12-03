@@ -53,20 +53,22 @@ const sampleReport = (
 });
 
 describe("FirmwareMmioService", () => {
-  it("refuses a provider report whose stored synthesis counts disagree with syntheses", async () => {
-    const mockPort: FirmwareMmioPort = {
-      identity: FIRMWARE_MMIO_PROVIDER,
-      inspect: async (input) =>
-        ok({
-          ...sampleReport(input.path, input.scan_offset),
-          load_synthesis_count: 1,
-        }),
-    };
-    const res = await new FirmwareMmioService(mockPort).inspect({
-      path: "/tmp/riscv.bin",
-      architecture: "riscv32",
-      base_address: "0x08000000",
-    });
+  it("refuses a provider report whose stored access counts disagree with its accesses", async () => {
+    const inspectWith = (counts: Partial<FirmwareMmioReport["counts"]>) =>
+      new FirmwareMmioService({
+        identity: FIRMWARE_MMIO_PROVIDER,
+        inspect: async (input) => {
+          const report = sampleReport(input.path, input.scan_offset);
+          return ok({ ...report, counts: { ...report.counts, ...counts } });
+        },
+      }).inspect({
+        path: "/tmp/riscv.bin",
+        architecture: "riscv32",
+        base_address: "0x08000000",
+      });
+    // Control: the schema-valid report with matching counts is accepted.
+    expect((await inspectWith({})).ok).toBe(true);
+    const res = await inspectWith({ loads: 1 });
     expect(res.ok).toBe(false);
     if (res.ok) return;
     expect(res.error.message).toContain("malformed output");
