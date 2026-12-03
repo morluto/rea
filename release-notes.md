@@ -281,6 +281,7 @@
 * **apple:** share keyed archive hierarchy traversal ([#16095](https://github.com/morluto/rea/issues/16095)) ([69458f3](https://github.com/morluto/rea/commit/69458f3077e138696ded90e2a61984039bb51d48))
 * **apple:** share missing bundle layout reporting ([#15757](https://github.com/morluto/rea/issues/15757)) ([6bb42af](https://github.com/morluto/rea/commit/6bb42af594bda51d61982d7b547658498bae8a4d))
 * **architecture:** share module boundary decisions ([#16006](https://github.com/morluto/rea/issues/16006)) ([d167474](https://github.com/morluto/rea/commit/d16747462d239026a3460ef6f2ef538494e5e13a))
+* **artifacts:** reuse occurrence differences in comparisons ([#16302](https://github.com/morluto/rea/issues/16302)) ([9a4c7b6](https://github.com/morluto/rea/commit/9a4c7b6ddff29b6c58e5b84267961f8f0f2513dc))
 * **artifacts:** reuse signature word readers ([#15603](https://github.com/morluto/rea/issues/15603)) ([c04b064](https://github.com/morluto/rea/commit/c04b0649451b460256abe856ea5d745a29d0457c))
 * **artifacts:** share Android parser limit projection ([#15469](https://github.com/morluto/rea/issues/15469)) ([6625dc1](https://github.com/morluto/rea/commit/6625dc153b3746a4a3e1f439dad3917f5b684e7a))
 * **artifacts:** share asset layout entry coverage ([#16215](https://github.com/morluto/rea/issues/16215)) ([2b37694](https://github.com/morluto/rea/commit/2b37694324726a33e148ac0aef4b1028760bd434))
