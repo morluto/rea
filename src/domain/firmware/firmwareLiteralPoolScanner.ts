@@ -245,6 +245,7 @@ const classificationGroup = (
         ? null
         : BigInt(classified.mmioBaseAddress),
     architecturalBlock: classified.architecturalBlock,
+    regionKind: classified.regionKind,
   });
 
 /**

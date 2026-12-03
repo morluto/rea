@@ -1309,4 +1309,51 @@ describe("firmwareLiteralPools domain scanner", () => {
     ]);
     expect(ambiguous.svd_profile.matched_access_count).toBe(0);
   });
+
+  it("splits one page into a group per region kind when SVD covers only part of it", () => {
+    // Thumb `ldr r0, [pc, #4]` and `ldr r1, [pc, #8]` load 0x40000004 and 0x40000104.
+    const image = Buffer.alloc(16, 0x00);
+    image.writeUInt16LE(0x4801, 0);
+    image.writeUInt16LE(0x4902, 2);
+    image.writeUInt16LE(0xbf00, 4);
+    image.writeUInt16LE(0xbf00, 6);
+    image.writeUInt32LE(0x4000_0004, 8);
+    image.writeUInt32LE(0x4000_0104, 12);
+    const block = (name: string) =>
+      `<peripheral><name>${name}</name><baseAddress>0x40000000</baseAddress><addressBlock><offset>0x0</offset><size>0x100</size><usage>registers</usage></addressBlock></peripheral>`;
+    const svd = parseSvdPeripheralSpans(
+      `<device><peripherals>${block("TIM2")}${block("TIM3")}</peripherals></device>`,
+    );
+    if (!svd.ok) throw new Error("expected SVD");
+    const res = scanFirmwareLiteralPools({
+      artifact: { path: "/tmp/thumb.bin", sha256: "f".repeat(64), bytes: 16 },
+      fileBytes: image,
+      architecture: "arm-thumb",
+      baseAddressHex: "0x08000000",
+      scanOffset: 0,
+      maxScanBytes: 16,
+      mmioOnly: true,
+      svdSupplied: true,
+      svdProfile: svd.value,
+    });
+    if (!res.ok) throw new Error("expected scan");
+    expect(res.value.accesses.map((row) => row.region_kind)).toEqual([
+      "svd_peripheral",
+      "cortex_m_peripheral",
+    ]);
+    expect(res.value.peripheral_groups).toMatchObject([
+      {
+        base_address: "0x40000000",
+        region_kind: "cortex_m_peripheral",
+        basis: "address_map_convention",
+        distinct_addresses: ["0x40000104"],
+      },
+      {
+        base_address: "0x40000000",
+        region_kind: "svd_peripheral",
+        basis: "explicit_profile",
+        distinct_addresses: ["0x40000004"],
+      },
+    ]);
+  });
 });
