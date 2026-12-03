@@ -132,10 +132,22 @@ const parseConfigXmlFields = (
   const contentEl = xmlChildLocal(root, "content");
   const contentSrc =
     contentEl === null ? null : xmlTrimmedAttribute(contentEl, "src");
-  const normalizedContentSrc =
-    contentSrc === null
-      ? null
-      : posix.normalize(tvPackageLogicalPath(contentSrc));
+  let normalizedContentSrc: string | null = null;
+  if (
+    contentSrc !== null &&
+    !/^[A-Za-z][A-Za-z0-9+.-]*:/u.test(contentSrc) &&
+    !contentSrc.startsWith("/")
+  ) {
+    try {
+      normalizedContentSrc = posix.normalize(
+        tvPackageLogicalPath(
+          decodeURIComponent(contentSrc.split(/[?#]/u, 1)[0]!),
+        ),
+      );
+    } catch {
+      // An invalid escape does not identify an archive member.
+    }
+  }
   const contentSrcPresent =
     normalizedContentSrc === null
       ? null
@@ -216,7 +228,6 @@ export interface ParsedTizenArchive {
 type TizenArchiveState = {
   selectedEntries: FileEntry[];
   limitations: Set<string>;
-  seenPaths: Map<string, number>;
   duplicatePaths: Set<string>;
   memberPaths: Set<string>;
   contents: TizenPackage["contents"];
@@ -245,12 +256,7 @@ const collectEntries = (state: TizenArchiveState) => {
     if (tvPackagePathTraverses(rawPath)) {
       state.limitations.add(TIZEN_LIMITATIONS.traversalMember(rawPath));
     }
-    const count = (state.seenPaths.get(logicalPath) ?? 0) + 1;
-    state.seenPaths.set(logicalPath, count);
-    if (count > 1) {
-      state.duplicatePaths.add(logicalPath);
-      state.limitations.add(TIZEN_LIMITATIONS.duplicatePath(logicalPath));
-    } else {
+    if (!state.entryByLogicalPath.has(logicalPath)) {
       state.entryByLogicalPath.set(logicalPath, entry);
     }
     state.memberPaths.add(logicalPath);
@@ -635,8 +641,16 @@ const createArchiveState = (
   }
 
   const readMember = createMemberReader(bytes, signal);
-  const seenPaths = new Map<string, number>();
+  const seenPaths = new Set<string>();
   const duplicatePaths = new Set<string>();
+  for (const entry of fileEntries) {
+    const path = tvPackageLogicalPath(zipEntryPath(entry));
+    if (seenPaths.has(path)) {
+      duplicatePaths.add(path);
+      limitations.add(TIZEN_LIMITATIONS.duplicatePath(path));
+    }
+    seenPaths.add(path);
+  }
   const memberPaths = new Set<string>();
   const contents: TizenPackage["contents"] = [];
   const entryByLogicalPath = new Map<string, FileEntry>();
@@ -655,7 +669,6 @@ const createArchiveState = (
   const state: TizenArchiveState = {
     selectedEntries,
     limitations,
-    seenPaths,
     duplicatePaths,
     memberPaths,
     contents,

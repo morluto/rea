@@ -81,6 +81,59 @@ const tizenInput = inspectTizenPackageInputSchema.parse({ path: "/app.wgt" });
 const webosInput = inspectWebosPackageInputSchema.parse({ path: "/app.ipk" });
 
 describe("TV package archive fixtures", () => {
+  it.each(["config.xml", "author-signature.xml", "signature1.xml"])(
+    "refuses a duplicate %s beyond the listing limit",
+    async (name) => {
+      const alternate = name.replace(/\.xml$/, ".xm_");
+      const xml =
+        name === "config.xml"
+          ? "<widget/>"
+          : '<Signature><Reference URI="index.html"/></Signature>';
+      const bytes = Buffer.from(
+        await zipFixture([
+          [name, xml],
+          [alternate, xml],
+        ]),
+      );
+      const original = Buffer.from(alternate);
+      for (
+        let at = bytes.indexOf(original);
+        at !== -1;
+        at = bytes.indexOf(original, at + 1)
+      )
+        bytes[at + original.length - 1] = 108;
+      const result = await parseTizenPackage(bytes, {
+        ...tizenInput,
+        max_entries: 1,
+      });
+      expect(result.coverage.unreadable_entries).toBe(1);
+      expect(result.coverage.limitations.join(" ")).toContain(
+        `Duplicate ZIP member path "${name}"`,
+      );
+      if (name === "config.xml") expect(result.config_xml).toBeNull();
+      else expect(result.signatures.referenced_uris).toEqual([]);
+    },
+  );
+
+  it.each([
+    ["pages/my%20page.html?mode=1#top", true],
+    ["./pages/my%20page.html#top", true],
+    ["missing.html?x=1", false],
+    ["https://example.com/index.html", null],
+    ["http:/index.html", null],
+    ["bad%ZZ.html", null],
+  ])("resolves content URI %s", async (src, present) => {
+    const result = await parseTizenPackage(
+      await zipFixture([
+        ["config.xml", `<widget><content src="${src}"/></widget>`],
+        ["pages/my page.html", "html"],
+      ]),
+      tizenInput,
+    );
+    expect(result.config_xml?.content_src).toBe(src);
+    expect(result.config_xml?.content_src_present).toBe(present);
+  });
+
   it("keeps missing content unknown when the listing is truncated", async () => {
     const bytes = await zipFixture([
       ["config.xml", '<widget><content src="index.html"/></widget>'],
