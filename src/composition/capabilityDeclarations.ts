@@ -112,6 +112,7 @@ import { PWNTOOLS_PROVIDER_IDENTITY } from "../native/pwntools/PwntoolsProviderI
 import { OBJDUMP_PROVIDER_IDENTITY } from "../objdump/ObjdumpProviderIdentity.js";
 import { PCAP_PROVIDER_IDENTITY } from "../pcap/PcapProviderIdentity.js";
 import { NUGET_NUPKG_PROVIDER_IDENTITY } from "../nuget/NugetNupkgProviderIdentity.js";
+import { SQUIRREL_PACKAGE_PROVIDER_IDENTITY } from "../squirrel/SquirrelPackageProviderIdentity.js";
 import { VSIX_PACKAGE_PROVIDER_IDENTITY } from "../vsix/VsixPackageProviderIdentity.js";
 import { OCI_IMAGE_LAYOUT_PROVIDER_IDENTITY } from "../oci/OciImageLayoutProviderIdentity.js";
 import { YARA_PROVIDER_IDENTITY } from "../yara/YaraProviderIdentity.js";
@@ -559,6 +560,13 @@ export const CAPABILITY_DECLARATIONS = {
     providers: [
       providerBinding(NUGET_NUPKG_PROVIDER_IDENTITY, {
         group: "NUGET_NUPKG_TOOL_CONTRACTS",
+      }),
+    ],
+  },
+  squirrelPackage: {
+    providers: [
+      providerBinding(SQUIRREL_PACKAGE_PROVIDER_IDENTITY, {
+        group: "SQUIRREL_PACKAGE_TOOL_CONTRACTS",
       }),
     ],
   },

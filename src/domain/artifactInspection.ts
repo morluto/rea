@@ -749,6 +749,21 @@ const probesForFormat = (
         "Extract the embedded manifest resources into a fresh owned directory, then inspect each separately; a .resources member is a .NET resource set that inspect_artifact lists by resource name.",
       ),
     ];
+  if (format === "squirrel-setup")
+    return [
+      {
+        operation: "inspect_squirrel_package",
+        authority: "artifact-bytes",
+        rationale:
+          "Report the bundled packages' NuGet identity, app files under lib/net45/, an Electron app at resources/app.asar or resources/app/, and RELEASES hash checks without running Setup.exe or Update.exe.",
+      },
+      {
+        operation: "extract_artifact",
+        authority: "artifact-bytes",
+        rationale:
+          "Extract the -full.nupkg into a fresh owned directory, then inventory or extract that package separately to reach its app files.",
+      },
+    ];
   if (format === "dotnet-bundle")
     return [
       extractionProbe(

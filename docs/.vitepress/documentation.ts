@@ -317,6 +317,11 @@ export const documentationSections = [
         "/vsix-package",
         "guides/managed/",
       ),
+      guideAtRoute(
+        "Squirrel.Windows installers",
+        "/squirrel-windows",
+        "guides/artifacts/",
+      ),
       guideAtRoute(".NET single-file bundles", "/dotnet-bundles"),
       guideAtRoute(
         ".NET resource sets",
