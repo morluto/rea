@@ -675,6 +675,11 @@ These commands do not build the Windows x64 native addon or its manifest.
 Windows workflows that need native controls require the extra step in
 [Windows source checkouts](https://github.com/morluto/rea/blob/main/CONTRIBUTING.md#windows-source-checkouts).
 
+On hosts where Turborepo does not ship a binary (such as FreeBSD), run
+`npm run build:direct` instead of `npm run build:cached` (and after `git pull`).
+See [FreeBSD and other non-Turborepo source checkouts](https://github.com/morluto/rea/blob/main/CONTRIBUTING.md#freebsd-and-other-non-turborepo-source-checkouts)
+for the produced artifacts and available checks.
+
 Then run `npm link` once in the checkout to put its `rea` on your `PATH`, or,
 wherever these docs say `rea …`, run
 `node /absolute/path/to/rea/scripts/rea.mjs …`. Setup run this way registers
