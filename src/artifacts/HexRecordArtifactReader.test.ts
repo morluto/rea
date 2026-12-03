@@ -1,6 +1,9 @@
 import { createHash } from "node:crypto";
 import { buffer } from "node:stream/consumers";
-import { artifactPreparationRecoveryCases } from "../../tests/fixtures/artifactReaderLifecycle.js";
+import {
+  artifactPreparationRecoveryCases,
+  expectPreAdmissionCancellation,
+} from "../../tests/fixtures/artifactReaderLifecycle.js";
 import { openRegularFile } from "../filesystem/RegularFile.js";
 import { readFile, stat, utimes, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
@@ -21,15 +24,14 @@ import {
   intelHexRecord,
   srecRecord,
 } from "../domain/firmware/hexRecords.fixture.js";
-import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
+import {
+  createTestTempDirectory,
+  createTestTempFile,
+} from "../../tests/fixtures/temporaryDirectory.js";
 import { scanCanonicalArtifactInventory } from "../../tests/fixtures/artifactInventory.js";
 
-const writeImage = async (name: string, text: string): Promise<string> => {
-  const directory = await createTestTempDirectory("rea-hex-records-");
-  const path = join(directory, name);
-  await writeFile(path, text);
-  return path;
-};
+const writeImage = (name: string, text: string): Promise<string> =>
+  createTestTempFile("rea-hex-records-", name, text);
 
 const firstRegion = async (reader: HexRecordArtifactReader) => {
   for await (const entry of reader.entries()) return entry;
@@ -334,16 +336,7 @@ it("honors cancellation before admitting a file with the exact reason", async ()
     await writeImage("cancel.hex", INTEL_HEX_I32_GAP),
     "intel-hex",
   );
-  const controller = new AbortController();
-  const reason = { stage: "before admission" };
-  controller.abort(reason);
-  try {
-    await expect(
-      reader.entries(controller.signal)[Symbol.asyncIterator]().next(),
-    ).rejects.toMatchObject({ reason: "cancelled", cause: reason });
-  } finally {
-    await reader.close();
-  }
+  await expectPreAdmissionCancellation(reader);
 });
 
 it.each(["cancel", "close"] as const)(

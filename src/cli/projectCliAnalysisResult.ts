@@ -15,6 +15,7 @@ import {
   renderInputSchemaRemediation,
   type InputSchemaRemediationSpelling,
 } from "../domain/analysisErrorPresentation.js";
+import type { AnalysisRefusalSpelling } from "../domain/analysisRefusalSpelling.js";
 import type { Result } from "../domain/result.js";
 import {
   cliCommandForOperation,
@@ -280,17 +281,19 @@ const cliTargetFailureRemediation = (
   details: Record<string, JsonValue>,
   context: CliCommandOutputProjectionContext,
 ): Record<string, JsonValue> | undefined => {
-  const { remediation, retry } = error;
-  // `io` is the only kind whose table text depends on the retry hint.
-  // cleanup_incomplete keeps the target recovery and drops `retry`, so the
-  // other kinds still rewrite when the action starts with that table text.
+  const { remediation, retry_class: retryClass } = error;
+  // `io` is the only kind whose table text depends on the retry class. A
+  // cleanup_incomplete error keeps the target recovery but its retry class
+  // is the cleanup's, so its `io` text is left as produced; the other kinds
+  // still rewrite when the action starts with that table text.
   if (
     !isObject(remediation) ||
     typeof remediation.action !== "string" ||
     !isTargetFailureKind(details.failure_kind) ||
     typeof details.format !== "string" ||
     typeof details.operation !== "string" ||
-    (details.failure_kind === "io" && typeof retry !== "string")
+    (details.failure_kind === "io" &&
+      (error.code === "cleanup_incomplete" || typeof retryClass !== "string"))
   )
     return undefined;
   const inputFields = targetInputFields(details);
@@ -299,7 +302,7 @@ const cliTargetFailureRemediation = (
     kind: details.failure_kind,
     format: details.format,
     inputFields,
-    transient: retry === "backoff",
+    transient: retryClass === "same_call",
     alternatives: {
       operations: stringList(details.related_operations),
       providers: stringList(details.related_providers),
@@ -543,6 +546,37 @@ const cliFlagForOperations = (
   }
   return undefined;
 };
+
+/**
+ * How this command names a refusal's per-call control and next request: the
+ * option that sets the control, or the whole field's JSON option that carries
+ * a member, and the command that runs the operation. A CLI caller's runtime
+ * ends with the invocation, so a setting's route is its launch environment.
+ */
+export const cliRefusalSpelling = (
+  context: CliCommandOutputProjectionContext,
+): AnalysisRefusalSpelling => ({
+  callerLifetime: "invocation",
+  control: (parameter, operation) => {
+    const operations = orderedOperations(context.operations, operation);
+    const flag = cliFlagForOperations(parameter, operations);
+    if (flag === undefined) return parameter;
+    return operations.some(({ flags }) => flags[parameter] === flag)
+      ? flag
+      : `${parameter} (in ${flag})`;
+  },
+  call: (operation) => {
+    const command = cliCommandForOperation(
+      operation,
+      context.commands,
+      context.cliName ?? "rea",
+      context.recordedCommands,
+    );
+    return command === undefined
+      ? `the next ${operation} call`
+      : `the next ${command} run`;
+  },
+});
 
 /** The reported per-call control with the flag that sets it. */
 const flaggedLimit = (

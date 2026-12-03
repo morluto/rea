@@ -335,9 +335,11 @@ type RecordedPath = {
 };
 
 type TargetPathUncertainty = {
+  linkInfo: boolean;
   local: boolean;
   network: boolean;
   suffix: boolean;
+  relativePath: boolean;
   environment: boolean;
 };
 
@@ -511,9 +513,11 @@ const observationsOf = (
         : "";
   const targets = targetPaths(report, uncertainty);
   const targetPathUnknown =
+    uncertainty.linkInfo ||
     uncertainty.local ||
     uncertainty.network ||
     uncertainty.suffix ||
+    uncertainty.relativePath ||
     uncertainty.environment;
   const iconDifference = iconDiffersFromTarget(
     report.string_data.icon_location,
@@ -654,71 +658,47 @@ const fits = (bytes: Buffer, offset: number, size: number): boolean =>
   offset <= bytes.length &&
   size <= bytes.length - offset;
 
-const readAnsiAt = (
-  view: Buffer,
-  base: number,
-  offset: number,
-  field: number,
-  walk: Walk,
-  minimum = 0,
-): string | null => {
-  if (offset === 0) return null;
-  if (offset < minimum || offset >= view.length) {
-    note(
-      walk,
-      "malformed_structure",
-      base + field,
-      "ANSI string offset is outside the data area",
-    );
-    return null;
-  }
-  const slice = view.subarray(offset);
-  const end = slice.indexOf(0);
-  if (end === -1) {
-    note(
-      walk,
-      "malformed_structure",
-      base + offset,
-      "ANSI string has no NUL terminator inside its structure",
-    );
-    return null;
-  }
-  charge(walk, end);
-  return slice.subarray(0, end).toString("latin1");
+const linkInfoStringReader = (encoding: "latin1" | "utf16le") => {
+  const unicode = encoding === "utf16le";
+  const label = unicode ? "Unicode" : "ANSI";
+  return (
+    view: Buffer,
+    base: number,
+    offset: number,
+    field: number,
+    walk: Walk,
+    minimum = 0,
+  ): string | null => {
+    if (offset === 0) return null;
+    if (offset < minimum || offset >= view.length) {
+      note(
+        walk,
+        "malformed_structure",
+        base + field,
+        `${label} string offset is outside the data area`,
+      );
+      return null;
+    }
+    const slice = view.subarray(offset);
+    const end = unicode ? utf16TerminatorOf(slice) : slice.indexOf(0);
+    if (end === -1) {
+      note(
+        walk,
+        unicode && slice.length % 2 === 1
+          ? "odd_unicode_length"
+          : "malformed_structure",
+        base + offset,
+        `${label} string has no NUL terminator inside its structure`,
+      );
+      return null;
+    }
+    charge(walk, end);
+    return slice.subarray(0, end).toString(encoding);
+  };
 };
 
-const readUtf16At = (
-  view: Buffer,
-  base: number,
-  offset: number,
-  field: number,
-  walk: Walk,
-  minimum = 0,
-): string | null => {
-  if (offset === 0) return null;
-  if (offset < minimum || offset >= view.length) {
-    note(
-      walk,
-      "malformed_structure",
-      base + field,
-      "Unicode string offset is outside the data area",
-    );
-    return null;
-  }
-  const slice = view.subarray(offset);
-  const end = utf16TerminatorOf(slice);
-  if (end === -1) {
-    note(
-      walk,
-      slice.length % 2 === 1 ? "odd_unicode_length" : "malformed_structure",
-      base + offset,
-      "Unicode string has no NUL terminator inside its structure",
-    );
-    return null;
-  }
-  charge(walk, end);
-  return slice.subarray(0, end).toString("utf16le");
-};
+const readAnsiAt = linkInfoStringReader("latin1");
+const readUtf16At = linkInfoStringReader("utf16le");
 
 const parseVolume = (
   linkInfo: BinaryReader,
@@ -968,20 +948,24 @@ const parseLinkInfo = (
       stringOffset,
     ),
   };
+  const missingUnicodeOffsets = declaresUnicodeOffsets && !hasUnicodeOffsets;
   walk.pathUncertainty.local ||=
     (flags & 0x1) !== 0 &&
+    (missingUnicodeOffsets ||
+      selectedPathUnreadable(
+        localOffset,
+        info.local_base_path,
+        localUnicodeOffset,
+        info.local_base_path_unicode,
+      ));
+  walk.pathUncertainty.suffix ||=
+    missingUnicodeOffsets ||
     selectedPathUnreadable(
-      localOffset,
-      info.local_base_path,
-      localUnicodeOffset,
-      info.local_base_path_unicode,
+      suffixOffset,
+      info.common_path_suffix,
+      suffixUnicodeOffset,
+      info.common_path_suffix_unicode,
     );
-  walk.pathUncertainty.suffix ||= selectedPathUnreadable(
-    suffixOffset,
-    info.common_path_suffix,
-    suffixUnicodeOffset,
-    info.common_path_suffix_unicode,
-  );
   walk.pathUncertainty.network ||=
     (flags & 0x2) !== 0 &&
     networkOffset !== 0 &&
@@ -1382,9 +1366,11 @@ export const parseWindowsShortcut = async (
     stringBytes: 0,
     maxStringBytes: input.max_string_bytes,
     pathUncertainty: {
+      linkInfo: false,
       local: false,
       network: false,
       suffix: false,
+      relativePath: false,
       environment: false,
     },
   };
@@ -1396,6 +1382,9 @@ export const parseWindowsShortcut = async (
     (flags & 0x00000002) !== 0 && !walk.stopped
       ? parseLinkInfo(reader, walk)
       : null;
+  if ((flags & 0x00000002) !== 0 && linkInfo === null) {
+    walk.pathUncertainty.linkInfo = true;
+  }
   const stringData: WindowsShortcut["string_data"] = {
     name: null,
     relative_path: null,
@@ -1419,6 +1408,9 @@ export const parseWindowsShortcut = async (
       stringData[key] = field;
       if (field === null) break;
     }
+  }
+  if ((flags & 0x00000008) !== 0 && stringData.relative_path === null) {
+    walk.pathUncertainty.relativePath = true;
   }
   const extraData = !walk.stopped
     ? await parseExtraData(reader, walk, input.max_extra_data_blocks, signal)

@@ -28,12 +28,12 @@ import {
 import { dotnetBundleFixture } from "./dotnet/DotnetBundle.fixture.js";
 import {
   cArchiveExecutable,
-  pyzArchive,
+  storedPyzMember,
   PYTHON_39_MAGIC,
 } from "./pyinstaller/CArchive.fixture.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import { asarHeaderBytes } from "../../tests/fixtures/asarHeader.js";
-import { binaryPlistObjectTable } from "../../tests/fixtures/binaryPlistObjectTable.js";
+import { binaryPlistFromObjects } from "../../tests/fixtures/binaryPlistObjectTable.js";
 import { javaClassFile } from "../../tests/fixtures/javaClassFile.js";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 import { universalMacho } from "../../tests/fixtures/universalMacho.js";
@@ -659,11 +659,14 @@ describe("ReleaseExposureReader member reads", () => {
     const root = await createTestTempDirectory("rea-release-exposure-class-");
     await writeFile(join(root, "Main.class"), javaClassFile());
     const scanned = await inspect(root);
-    expect(
-      scanned.native_images.some(
-        (image) => image.format === "mach-o-universal",
-      ),
-    ).toBe(false);
+    // The class file is examined and classified as no native image at all;
+    // the scan has no Java class category to report it under.
+    expect(scanned).toMatchObject({
+      coverage: "complete",
+      native_images: [],
+      limitations: [],
+      omitted: [],
+    });
   });
 
   it("refuses a directory member whose bytes change after inventory", async () => {
@@ -1061,7 +1064,7 @@ describe("ReleaseExposureReader package carrier identity", () => {
   );
 });
 
-it("names audit_release_exposure in recovery for a missing artifact", async () => {
+it("names the path to correct for a missing artifact", async () => {
   const root = await createTestTempDirectory("rea-release-exposure-missing-");
   const reader = new ReleaseExposureReader();
   try {
@@ -1071,10 +1074,12 @@ it("names audit_release_exposure in recovery for a missing artifact", async () =
       ignoreText,
     );
     if (result.ok) throw new Error("Expected a missing artifact refusal.");
-    expect(projectAnalysisError(result.error).recovery).toEqual({
-      kind: "inspect_input_contract",
-      operation: "audit_release_exposure",
-    });
+    const projected = projectAnalysisError(result.error);
+    // The path is well formed, so the schema cannot correct it.
+    expect(projected.recovery).toBeUndefined();
+    expect(projected.remediation.action).toBe(
+      "Select an existing, readable regular file as path, then retry.",
+    );
   } finally {
     await reader.close();
   }
@@ -2494,24 +2499,12 @@ const bundled = async (
 };
 
 /** One dictionary whose value objects are the given encoded objects. */
-const binaryPlist = (key: string, value: Buffer): Buffer => {
-  const objects = [
+const binaryPlist = (key: string, value: Buffer): Buffer =>
+  binaryPlistFromObjects([
     Buffer.from([0xd1, 1, 2]),
     Buffer.concat([Buffer.from([0x50 | key.length]), Buffer.from(key)]),
     value,
-  ];
-  const table =
-    8 + objects.reduce((length, object) => length + object.length, 0);
-  const bytes = Buffer.alloc(table + objects.length + 32);
-  let cursor = 8;
-  const offsets = objects.map((object) => {
-    const offset = cursor;
-    object.copy(bytes, cursor);
-    cursor += object.length;
-    return offset;
-  });
-  return binaryPlistObjectTable(bytes, offsets, table);
-};
+  ]);
 /** Length-prefixed object body; every test value here exceeds the short form. */
 const plistObject = (type: number, length: number, body: Buffer): Buffer =>
   Buffer.concat([Buffer.from([(type << 4) | 0x0f, 0x10, length]), body]);
@@ -3960,21 +3953,16 @@ it("keeps encrypted text-named PyInstaller members unclassified", async () => {
           payload: Buffer.from("key"),
           compress: false,
         },
-        {
-          name: "PYZ.pyz",
-          typeCode: "z",
-          payload: pyzArchive({
-            magic: PYTHON_39_MAGIC,
-            modules: [
-              {
-                name: "payload.json",
-                typeCode: 2,
-                body: Buffer.from("opaque"),
-              },
-            ],
-          }),
-          compress: false,
-        },
+        storedPyzMember({
+          magic: PYTHON_39_MAGIC,
+          modules: [
+            {
+              name: "payload.json",
+              typeCode: 2,
+              body: Buffer.from("opaque"),
+            },
+          ],
+        }),
       ],
     }),
   );
@@ -4977,6 +4965,39 @@ describe("ReleaseExposureReader Node shebang scripts", () => {
     expect(scanned.source_maps).toMatchObject({ embedded: 0, skipped: 0 });
   });
 });
+
+it.each([
+  ["#!/usr/bin/env -S -ia custom node", 1],
+  ["#!/usr/bin/env -S -iacustom node", 1],
+  ["#!/usr/bin/env -S -a custom node", 1],
+  ["#!/usr/bin/env -S --argv0 custom node", 1],
+  ["#!/usr/bin/env -S --argv0=custom node", 1],
+  ["#!/usr/bin/env -S -ia node deno", 0],
+  ["#!/usr/bin/env -S -iu NODE_OPTIONS node", 1],
+  ["#!/usr/bin/env -S -iuNODE_OPTIONS node", 1],
+  ["#!/usr/bin/env -S -iC /srv/app node", 1],
+  ["#!/usr/bin/env -S -iC/srv/app node", 1],
+  ["#!/usr/bin/env -S -u -v node", 1],
+  ["#!/usr/bin/env -S MODE=production -i node", 0],
+  ["#!/usr/bin/env -S MODE=production -u NODE_OPTIONS node", 0],
+  ["#!/usr/bin/env -S MODE=production -- node", 0],
+  ["#!/usr/bin/env -S -iu node deno", 0],
+] as const)(
+  "classifies env option ownership in %j",
+  async (shebang, embedded) => {
+    const root = await createTestTempDirectory("rea-release-env-operands-");
+    const map = embeddedSourceMap().toString("base64");
+    await writeFile(
+      join(root, "runner"),
+      `${shebang}\nrun();\n//# sourceMappingURL=data:application/json;base64,${map}\n`,
+    );
+    const scanned = await inspect(root);
+    expect(scanned.source_maps).toMatchObject({ embedded, skipped: 0 });
+    expect(sourceMapSourcesStatus(scanned)).toBe(
+      embedded === 1 ? "exposed" : "not_observed",
+    );
+  },
+);
 
 describe("ReleaseExposureReader env -S programs named by a variable", () => {
   const script = (shebang: string): string =>

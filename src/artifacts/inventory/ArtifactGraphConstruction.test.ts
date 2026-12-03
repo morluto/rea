@@ -18,7 +18,10 @@ import { ArtifactReaderFailure } from "../../resources/ArtifactReader.js";
 import { translateArtifactFailure } from "../../resources/index.js";
 import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
 import { artifactIdForContent } from "../../domain/artifactIdentity.js";
-import { pe } from "../../domain/binaryTarget.fixture.js";
+import {
+  dosMzWithHeaderPadding,
+  pe,
+} from "../../domain/binaryTarget.fixture.js";
 import { parseExecutableHeader } from "../../domain/binaryTarget.js";
 import {
   minimalElfImage,
@@ -43,6 +46,8 @@ import {
 } from "../../../tests/fixtures/espImage.js";
 import { devicetreeFixture } from "../../domain/firmware/devicetree.fixture.js";
 import { fitFixture } from "../fit/FitImage.fixture.js";
+import { twoVolumeUbiImage } from "../../domain/firmware/ubiImage.fixture.js";
+import { sampleAndroidVbmeta } from "../../domain/firmware/androidVbmeta.fixture.js";
 
 it("joins only observed PE signature bytes across stream chunks", () => {
   const bytes = pe(0x8664, 8190);
@@ -84,14 +89,7 @@ it("retains a PE record whose optional header crosses the retained prefix", () =
 });
 
 it("classifies original DOS header padding as an executable", () => {
-  const bytes = Buffer.alloc(128);
-  bytes.write("MZ", 0, "ascii");
-  bytes.writeUInt16LE(128, 2);
-  bytes.writeUInt16LE(1, 4);
-  bytes.writeUInt16LE(2, 6);
-  bytes.writeUInt16LE(4, 8);
-  bytes.writeUInt16LE(28, 24);
-  bytes.write("ABCD", 60, "ascii");
+  const bytes = dosMzWithHeaderPadding();
   expect(classifyArtifactBytesAtPath("legacy.exe", bytes)).toEqual({
     kind: "executable",
     format: "dos-mz",
@@ -586,6 +584,32 @@ it("classifies nested HEX and S-record content as containers by bytes", () => {
   ).toEqual({ kind: "resource", format: "file" });
 });
 
+it("classifies nested UBI images as containers by a valid UBI# header", () => {
+  const image = twoVolumeUbiImage();
+  expect(classifyArtifactBytesAtPath("nand/rootfs.ubi", image)).toEqual({
+    kind: "container",
+    format: "ubi-image",
+  });
+  image.writeUInt32BE(0, 60);
+  expect(classifyArtifactBytesAtPath("nand/rootfs.ubi", image)).toEqual({
+    kind: "resource",
+    format: "file",
+  });
+});
+
+it("classifies a standalone vbmeta image by AVB0 magic", () => {
+  expect(
+    classifyArtifactBytesAtPath("vbmeta.img", sampleAndroidVbmeta()),
+  ).toEqual({
+    kind: "container",
+    format: "android-vbmeta",
+  });
+  expect(classifyArtifactBytesAtPath("boot.img", Buffer.from("AVBf"))).toEqual({
+    kind: "resource",
+    format: "file",
+  });
+});
+
 it("classifies nested ESP images as containers by bytes", () => {
   const image = espImage({ segments: ESP32C3_APP_SEGMENTS });
   expect(classifyArtifactBytesAtPath("ota/update.dat", image)).toEqual({
@@ -772,6 +796,23 @@ it("classifies a streamed XML plist whose prolog passes the retained prefix", ()
   expect(other.finish(root.length).xmlPlistSignature).toBe(false);
 });
 
+it.each([
+  ["<plist", "/", true],
+  ["<plist", "[", false],
+  ["<!DOCTYPE plist", "[", true],
+  ["<!DOCTYPE plist", "/", false],
+])(
+  "classifies a plist name split before its delimiter (%s, %s)",
+  (name, delimiter, expected) => {
+    const probe = createArtifactClassificationProbe();
+    probe.write(Buffer.from(name));
+    probe.write(Buffer.from(delimiter));
+    expect(probe.finish(name.length + delimiter.length).xmlPlistSignature).toBe(
+      expected,
+    );
+  },
+);
+
 it("preserves path-selected inventory roles for XML content", () => {
   const xml = Buffer.from(
     '<?xml version="1.0"?><plist version="1.0"><dict/></plist>',
@@ -791,5 +832,25 @@ it("preserves path-selected inventory roles for XML content", () => {
   expect(classifyArtifactBytesAtPath("state.asar", xml)).toEqual({
     kind: "resource",
     format: "file",
+  });
+});
+
+it("keeps an auditd log a resource rather than an executable", () => {
+  const bytes = Buffer.from(
+    "type=SYSCALL msg=audit(1700000000.123:1000): success=yes\n",
+  );
+  const probe = createArtifactClassificationProbe();
+  probe.write(bytes);
+  expect(
+    classifyArtifactContent(
+      "/var/log/audit/audit.log",
+      probe.finish(bytes.length),
+      bytes.length,
+    ),
+  ).toEqual({
+    kind: "resource",
+    format: "auditd-log",
+    contentFormat: "auditd-log",
+    contentArchitecture: null,
   });
 });

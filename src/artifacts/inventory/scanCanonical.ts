@@ -1,4 +1,8 @@
 import type { ArtifactInventorySnapshot } from "../../domain/artifactInventorySnapshot.js";
+import {
+  artifactInventorySubject,
+  createArtifactInventoryEvidence,
+} from "../../domain/artifactInventoryEvidence.js";
 import type { InesInventory } from "../../domain/inesContainer.js";
 import type { ArtifactEmbeddedFormatProbeFacts } from "../ArtifactEmbeddedFormatProbes.js";
 import { compareUnicodeCodePoints } from "../../domain/unicodeCodePointOrder.js";
@@ -7,7 +11,6 @@ import { AsarArtifactReader } from "../AsarArtifactReader.js";
 import {
   InesArtifactReader,
   inesInventoryLimitation,
-  type InesRegionScan,
 } from "../InesArtifactReader.js";
 
 import { lstat } from "node:fs/promises";
@@ -19,7 +22,6 @@ import { isZipPackageFormat } from "../../domain/zipPackageFormat.js";
 import {
   ArtifactReaderFailure,
   type ArtifactReader,
-  type ArtifactReaderTraversal,
   type ArtifactResourceOwner,
   hashStableRootArtifact,
   hashStableRootArtifactHandle,
@@ -38,7 +40,6 @@ import {
   materializeDirectoryNodes,
   rekeyOccurrences,
   rootOccurrenceFor,
-  type ArtifactParentResolution,
   type MutableOccurrence,
 } from "./ArtifactGraphConstruction.js";
 import {
@@ -54,7 +55,6 @@ import {
   type PendingIntegrityContradiction,
 } from "./scanReader.js";
 import type { ArtifactInventoryOptions } from "./types.js";
-import type { ArtifactContainerIntegrityPair } from "../../domain/artifactIntegrity.js";
 import { errorMessage } from "../../kernel/errorMessage.js";
 import type { DirectoryRootDigest } from "../../domain/directoryTreeDigest.js";
 
@@ -158,15 +158,9 @@ const scanCanonical = async (
     if (reader instanceof AsarArtifactReader)
       await reader.prepareContainer(rootDigest?.sha256, options.signal);
     const {
-      nodes,
-      occurrences,
-      pendingContradictions,
-      caseCollisionLimitation,
-      inesRegionScan,
-      parentResolution,
-      traversal,
-      rootContradiction,
       rootDigest: treeDigest,
+      terminalLimit,
+      ...scan
     } = await scanReader(
       reader,
       ownedReaders,
@@ -175,9 +169,9 @@ const scanCanonical = async (
       options.asarHeaderAdmission,
       options.acquisitionLimits,
     );
-    outcome = {
-      kind: "completed",
-      snapshot: await buildInventorySnapshot({
+    const snapshot = await buildInventorySnapshot(
+      {
+        ...scan,
         path,
         metadata,
         rootFormat,
@@ -186,18 +180,34 @@ const scanCanonical = async (
         resourceScope: options.resourceScope,
         reader,
         signal: options.signal,
-        nodes,
-        occurrences,
-        pendingContradictions,
-        caseCollisionLimitation,
-        inesRegionScan,
-        parentResolution,
-        traversal,
-        rootContradiction,
         recognitionLimitations,
         treeDigest,
-      }),
-    };
+      },
+      terminalLimit,
+    );
+    if (terminalLimit === undefined) outcome = { kind: "completed", snapshot };
+    else {
+      const inventory = artifactInventoryResultSchema.parse({
+        ...snapshot,
+        ...(options.readerLimits === undefined
+          ? {}
+          : { effective_limits: options.readerLimits }),
+      });
+      const evidence = createArtifactInventoryEvidence(
+        artifactInventorySubject(selectedPath, inventory),
+        {
+          integrity_policy: options.integrity ?? "fail",
+          ...(options.requestedReaderLimits === undefined
+            ? {}
+            : { artifact_limits: options.requestedReaderLimits }),
+        },
+        inventory,
+      );
+      outcome = {
+        kind: "failed",
+        cause: terminalLimit.retainPartialObservation(evidence),
+      };
+    }
   } catch (cause: unknown) {
     outcome = { kind: "failed", cause };
     // A mount refusal does not erase the independently classified, hashed
@@ -419,7 +429,10 @@ const cleanupInventoryOwners = async ({
   };
 };
 
-interface SnapshotBuildInput {
+interface SnapshotBuildInput extends Omit<
+  Awaited<ReturnType<typeof scanReader>>,
+  "rootDigest" | "terminalLimit"
+> {
   readonly recognitionLimitations?: readonly string[] | undefined;
   readonly resourceScope: ArtifactInventoryOptions["resourceScope"];
   readonly path: string;
@@ -429,20 +442,13 @@ interface SnapshotBuildInput {
   readonly rootSource: RootInventorySource | undefined;
   readonly reader: ArtifactReader | undefined;
   readonly signal: AbortSignal | undefined;
-  readonly nodes: Map<string, ArtifactNode>;
-  readonly occurrences: MutableOccurrence[];
-  readonly pendingContradictions: PendingIntegrityContradiction[];
-  readonly caseCollisionLimitation: string | undefined;
-  readonly inesRegionScan: InesRegionScan | undefined;
-  readonly parentResolution: ArtifactParentResolution;
-  readonly traversal: ArtifactReaderTraversal;
-  readonly rootContradiction: ArtifactContainerIntegrityPair | undefined;
   /** A directory root's tree digest; absent for every other root. */
   readonly treeDigest: DirectoryRootDigest | undefined;
 }
 
 const buildInventorySnapshot = async (
   input: SnapshotBuildInput,
+  terminalLimit?: ArtifactReaderFailure,
 ): Promise<ArtifactInventorySnapshot> => {
   const { path, metadata, rootFormat, rootDigest, rootSource, reader, signal } =
     input;
@@ -507,13 +513,22 @@ const buildInventorySnapshot = async (
     ordinal,
   }));
 
-  await verifyRootDigest(
-    path,
-    rootDigest,
-    rootSource,
-    input.resourceScope,
-    signal,
-  );
+  try {
+    await verifyRootDigest(
+      path,
+      rootDigest,
+      rootSource,
+      input.resourceScope,
+      signal,
+    );
+  } catch (cause: unknown) {
+    if (terminalLimit === undefined) throw cause;
+    const failure =
+      cause instanceof ArtifactReaderFailure
+        ? cause
+        : new ArtifactReaderFailure("io", errorMessage(cause), { cause });
+    throw failure.retainSecondaryFailure(terminalLimit);
+  }
 
   const graphSha256 = artifactGraphDigest({
     nodes: orderedNodes,
@@ -604,8 +619,13 @@ const buildIntegrityContradictions = (
       unpacked: contradiction.unpacked,
       trust: "observed-untrusted",
       provenance: "container-integrity-metadata-versus-observed-bytes",
+      ...(contradiction.signingExplanation === undefined
+        ? {}
+        : { signing_explanation: contradiction.signingExplanation }),
       limitations: [
-        "Observed bytes contradict declared integrity metadata and cannot support equivalence.",
+        contradiction.signingExplanation === undefined
+          ? "Observed bytes contradict declared integrity metadata and cannot support equivalence."
+          : "Observed bytes contradict declared integrity metadata; stripping IMAGE_DIRECTORY_ENTRY_SECURITY restores the declared SHA-256 (signed-after-packing). Bytes remain observed-untrusted and cannot support equivalence.",
       ],
     };
   });
