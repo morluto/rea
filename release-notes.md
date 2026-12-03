@@ -278,6 +278,7 @@
 * **analysis-view:** share retained capture facet paging ([#16189](https://github.com/morluto/rea/issues/16189)) ([ac37460](https://github.com/morluto/rea/commit/ac37460f8e964dc01aaa1c236eee50f7029c8529))
 * **analysis-view:** share source-text result assembly ([#16343](https://github.com/morluto/rea/issues/16343)) ([663e48f](https://github.com/morluto/rea/commit/663e48fd73578f077c0f56e84805f27b1acbf500))
 * **analysis:** share managed collection selection context ([#16387](https://github.com/morluto/rea/issues/16387)) ([cef2112](https://github.com/morluto/rea/commit/cef21127f7ff06fa2bcf8b598c0d5754389b8bbe))
+* **analysis:** share mapping limitation representation ([#16394](https://github.com/morluto/rea/issues/16394)) ([0f3e495](https://github.com/morluto/rea/commit/0f3e4955ac26038d852049b25577f92f2b8fa1e0))
 * **analysis:** share unknown relationship endpoint construction ([#16377](https://github.com/morluto/rea/issues/16377)) ([8bb23fb](https://github.com/morluto/rea/commit/8bb23fb25170b471068c70432615c50999fc8b4f))
 * **android:** share boot component placement ([#16110](https://github.com/morluto/rea/issues/16110)) ([cccee45](https://github.com/morluto/rea/commit/cccee4500d1054355a1ca2e01f1332cdf61ef994))
 * **android:** share named member paging ([#15850](https://github.com/morluto/rea/issues/15850)) ([1f51cd9](https://github.com/morluto/rea/commit/1f51cd9adfe644ea9a174e85045b21c11c57517b))
