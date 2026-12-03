@@ -67,6 +67,10 @@ _JSON_CHUNK_CHARS = 64 * 1024
 # has not proved the token; with none left to evict it is closed. Starting a
 # worker must not stop the listener.
 MAX_CONNECTION_WORKERS = 8
+# An evicted connection keeps its slot until its worker exits, so worker
+# threads never exceed MAX_CONNECTION_WORKERS. The accept that evicted it
+# waits this long for that exit and is closed if the slot is still held.
+EVICTED_WORKER_EXIT_SECONDS = 1.0
 
 
 def _close_socket(connection: socket.socket) -> None:
@@ -658,12 +662,14 @@ class _BridgeServer(threading.Thread):
         # terminated, not "this status ordinal minus one".
         self._command_lock = threading.Lock()
         self._connections_lock = threading.Lock()
+        # Notified whenever a connection releases its slot.
+        self._slot_released = threading.Condition(self._connections_lock)
         self._connections: set[socket.socket] = set()
         # Connections that have not proved the token, oldest first. Only
         # these can be evicted; a connection leaves when it authenticates.
         self._unauthenticated: dict[socket.socket, None] = {}
-        # Evicted connections whose workers have not finished. They no
-        # longer occupy a slot.
+        # Evicted connections whose workers have not finished. They keep
+        # their slot until the worker releases it.
         self._evicted: set[socket.socket] = set()
         self._workers: list[threading.Thread] = []
         self._finished_through = 0
@@ -876,28 +882,35 @@ class _BridgeServer(threading.Thread):
         """Free a slot for a new connection; the caller holds the lock.
 
         An authenticated connection is never evicted. Otherwise the oldest
-        connection still authenticating gives up its slot, so peers that
-        never prove the token cannot keep the REA client out.
+        connection still authenticating is evicted, so peers that never
+        prove the token cannot keep the REA client out. The slot stays held
+        until the evicted worker exits; this waits a bounded time for that.
         """
-        if len(self._connections) - len(self._evicted) < MAX_CONNECTION_WORKERS:
+        if len(self._connections) < MAX_CONNECTION_WORKERS:
             return True
         victim = next(iter(self._unauthenticated), None)
-        if victim is None:
+        if victim is not None:
+            del self._unauthenticated[victim]
+            self._evicted.add(victim)
+            # Shut down rather than close: the worker still owns the socket
+            # and closes it on exit. Its blocked read returns and it releases
+            # its slot.
+            try:
+                victim.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+        elif not self._evicted:
             return False
-        del self._unauthenticated[victim]
-        self._evicted.add(victim)
-        # Shut down rather than close: the worker still owns the socket and
-        # closes it on exit. Its blocked read returns and it releases itself.
-        try:
-            victim.shutdown(socket.SHUT_RDWR)
-        except OSError:
-            pass
-        return True
+        return self._slot_released.wait_for(
+            lambda: len(self._connections) < MAX_CONNECTION_WORKERS,
+            EVICTED_WORKER_EXIT_SECONDS,
+        )
 
     def _release_connection_locked(self, connection: socket.socket) -> None:
         self._connections.discard(connection)
         self._unauthenticated.pop(connection, None)
         self._evicted.discard(connection)
+        self._slot_released.notify_all()
 
     def _note_connection_finished(self, ordinal: int) -> None:
         """Record one accepted connection as terminated.

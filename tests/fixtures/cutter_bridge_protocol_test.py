@@ -551,6 +551,10 @@ class ProtocolProducerTest(unittest.TestCase):
             })
             self.assertTrue(response["ok"])
             self._assert_closed_by_bridge(stalled[1])
+            # Only the refill peer is left once the status worker exits. A
+            # worker closes its socket before releasing it, so inspect the
+            # set only after it settles.
+            self._wait_for_slot_count(1)
             with self.server._connections_lock:
                 self.assertEqual(list(self.server._unauthenticated), [
                     connection for connection in self.server._connections
@@ -592,16 +596,73 @@ class ProtocolProducerTest(unittest.TestCase):
                 self._assert_closed_by_bridge(refused)
             finally:
                 refused.close()
-            self.dispatcher.finish_command.set()
-            holder.join(timeout=3)
-            self.assertFalse(holder.is_alive())
-            self.assertTrue(result["response"]["ok"])
-            self.assertEqual(result["response"]["execution_state"], "complete")
         finally:
             self.dispatcher.finish_command.set()
+            holder.join(timeout=3)
             bridge.MAX_CONNECTION_WORKERS = previous_workers
             bridge.SOCKET_TIMEOUT_SECONDS = previous_timeout
+        self.assertFalse(holder.is_alive())
+        self.assertTrue(result["response"]["ok"])
+        self.assertEqual(result["response"]["execution_state"], "complete")
         self._wait_for_idle_workers()
+        response, _nonce = self.exchange({
+            "kind": "status",
+            "session_id": self.server.session_id,
+        })
+        self.assertTrue(response["ok"])
+
+    def test_evicted_worker_keeps_its_slot_until_it_exits(self):
+        previous_workers = bridge.MAX_CONNECTION_WORKERS
+        previous_wait = bridge.EVICTED_WORKER_EXIT_SECONDS
+        bridge.MAX_CONNECTION_WORKERS = 1
+        bridge.EVICTED_WORKER_EXIT_SECONDS = 0.2
+        original_receive = self.server._receive_frame
+        gate = threading.Event()
+        busy = threading.Event()
+        frames = {}
+
+        def receive_frame(connection, *args, **kwargs):
+            # The victim's authenticated frame stays in processing after
+            # eviction, as a buffered frame being parsed would, and does not
+            # read the socket again until the gate opens.
+            count = frames.get(connection, 0) + 1
+            frames[connection] = count
+            if count == 2 and len(frames) == 1:
+                busy.set()
+                gate.wait(5)
+            return original_receive(connection, *args, **kwargs)
+
+        self.server._receive_frame = receive_frame
+        victim = socket.create_connection(("127.0.0.1", self.server.port), timeout=2)
+        try:
+            _send(victim, {"kind": "rea-auth-v2", "nonce": "d" * 64})
+            self.assertEqual(_frame(victim)["session_id"], self.server.session_id)
+            self.assertTrue(busy.wait(2))
+            # The victim's worker is still running, so this accept gets no
+            # slot: its hello is never answered.
+            refused = socket.create_connection(("127.0.0.1", self.server.port), timeout=2)
+            try:
+                try:
+                    _send(refused, {"kind": "rea-auth-v2", "nonce": "e" * 64})
+                except OSError:
+                    pass
+                self._assert_closed_by_bridge(refused)
+            finally:
+                refused.close()
+            with self.server._connections_lock:
+                alive = [worker for worker in self.server._workers if worker.is_alive()]
+                self.assertEqual(len(alive), 1)
+                self.assertEqual(len(self.server._evicted), 1)
+        finally:
+            gate.set()
+            victim.close()
+            self._wait_for_idle_workers()
+            del self.server._receive_frame
+            bridge.MAX_CONNECTION_WORKERS = previous_workers
+            bridge.EVICTED_WORKER_EXIT_SECONDS = previous_wait
+        with self.server._connections_lock:
+            self.assertEqual(self.server._connections, set())
+            self.assertEqual(self.server._evicted, set())
         response, _nonce = self.exchange({
             "kind": "status",
             "session_id": self.server.session_id,
