@@ -424,10 +424,12 @@ const renderTable = (
   if (headers.length === 0) return "";
   const escapedHeaders = headers.map(encodeMarkdownTableCell);
   const widths = escapedHeaders.map((header) => header.length);
+  // Both callers give this renderer fresh rows to use as scratch space.
   for (const row of rows) {
     for (let index = 0; index < escapedHeaders.length; index += 1) {
-      const width = encodeMarkdownTableCell(row[index] ?? "").length;
-      if (width > widths[index]!) widths[index] = width;
+      const cell = encodeMarkdownTableCell(row[index] ?? "");
+      row[index] = cell;
+      if (cell.length > widths[index]!) widths[index] = cell.length;
     }
   }
 
@@ -437,15 +439,7 @@ const renderTable = (
     `| ${escapedHeaders.map(pad).join(" | ")} |`,
     `|${widths.map((width) => "-".repeat(width + 2)).join("|")}|`,
   ];
-  for (const row of rows) {
-    lines.push(
-      `| ${escapedHeaders
-        .map((_, index) =>
-          pad(encodeMarkdownTableCell(row[index] ?? ""), index),
-        )
-        .join(" | ")} |`,
-    );
-  }
+  for (const row of rows) lines.push(`| ${row.map(pad).join(" | ")} |`);
   return lines.join("\n");
 };
 
@@ -466,14 +460,9 @@ const formatKeyValueTable = (value: Record<string, unknown>): string =>
 const formatObjectTable = (
   items: readonly Record<string, unknown>[],
 ): string => {
-  const headers: string[] = [];
-  const seen = new Set<string>();
-  for (const item of items)
-    for (const key of Object.keys(item))
-      if (!seen.has(key)) {
-        seen.add(key);
-        headers.push(key);
-      }
+  const keys = new Set<string>();
+  for (const item of items) for (const key of Object.keys(item)) keys.add(key);
+  const headers = [...keys];
   if (headers.length === 0) return markdownCell(items);
   return renderTable(
     headers,

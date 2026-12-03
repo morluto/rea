@@ -8,16 +8,21 @@ import {
 } from "../../domain/xmlDocument.js";
 import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
 import * as scannerModule from "../../domain/firmware/firmwareLiteralPoolScanner.js";
-import { FIRMWARE_LITERAL_POOL_BUDGETS } from "../../domain/firmware/firmwareLiteralPools.js";
-import { FirmwareLiteralPoolsProvider } from "./FirmwareLiteralPoolsProvider.js";
+import { FIRMWARE_MMIO_BUDGETS } from "../../domain/firmware/firmwareMmio.js";
+import { FirmwareMmioProvider } from "./FirmwareMmioProvider.js";
 
 const DEFAULTS = {
   scan_offset: 0,
-  max_scan_bytes: 1024 * 1024,
-  max_references: FIRMWARE_LITERAL_POOL_BUDGETS.max_references.default_value,
-  max_representation_bytes: 16 * 1024 * 1024,
-  max_svd_nodes: 200_000,
-  max_file_bytes: 32 * 1024 * 1024,
+  mmio_only: false,
+  max_scan_bytes: FIRMWARE_MMIO_BUDGETS.max_scan_bytes.default_value,
+  max_window_instructions:
+    FIRMWARE_MMIO_BUDGETS.max_window_instructions.default_value,
+  max_representation_bytes:
+    FIRMWARE_MMIO_BUDGETS.max_representation_bytes.default_value,
+  max_svd_xml_nodes: FIRMWARE_MMIO_BUDGETS.max_svd_xml_nodes.default_value,
+  max_svd_expanded_chars:
+    FIRMWARE_MMIO_BUDGETS.max_svd_expanded_chars.default_value,
+  max_file_bytes: FIRMWARE_MMIO_BUDGETS.max_file_bytes.default_value,
 } as const;
 
 /** Thumb-2 LDR.W R0,[PC,#imm12] loads with a peripheral pool word every 2 KiB. */
@@ -42,7 +47,7 @@ const thumb2LiteralLoads = (loadCount: number): Buffer => {
   return image;
 };
 
-describe("FirmwareLiteralPoolsProvider", () => {
+describe("FirmwareMmioProvider literal-pool architectures", () => {
   it("honors cancellation during literal-pool scanning and returns typed failures", async () => {
     const dir = await createTestTempDirectory("rea-literal-pools-provider-");
     const fwPath = join(dir, "large_thumb.bin");
@@ -54,7 +59,7 @@ describe("FirmwareLiteralPoolsProvider", () => {
     image.writeUInt32LE(0xe000_ed08, 0x04);
     await writeFile(fwPath, image);
 
-    const provider = new FirmwareLiteralPoolsProvider();
+    const provider = new FirmwareMmioProvider();
 
     const preAbort = new AbortController();
     const preReason = new Error("caller-cancelled-before-scan");
@@ -63,7 +68,7 @@ describe("FirmwareLiteralPoolsProvider", () => {
       {
         ...DEFAULTS,
         path: fwPath,
-        isa: "arm-thumb",
+        architecture: "arm-thumb",
         base_address: "0x08000000",
       },
       { signal: preAbort.signal },
@@ -97,7 +102,7 @@ describe("FirmwareLiteralPoolsProvider", () => {
       {
         ...DEFAULTS,
         path: fwPath,
-        isa: "arm-thumb",
+        architecture: "arm-thumb",
         base_address: "0x08000000",
       },
       { signal: midAbort.signal },
@@ -111,7 +116,7 @@ describe("FirmwareLiteralPoolsProvider", () => {
     const badAlign = await provider.inspect({
       ...DEFAULTS,
       path: fwPath,
-      isa: "arm-thumb",
+      architecture: "arm-thumb",
       base_address: "0x08000001",
     });
     expect(badAlign.ok).toBe(false);
@@ -121,7 +126,7 @@ describe("FirmwareLiteralPoolsProvider", () => {
     const badSvd = await provider.inspect({
       ...DEFAULTS,
       path: fwPath,
-      isa: "arm-thumb",
+      architecture: "arm-thumb",
       base_address: "0x08000000",
       svd_xml: "<notDevice/>",
     });
@@ -134,7 +139,7 @@ describe("FirmwareLiteralPoolsProvider", () => {
     const deepXmlRes = await provider.inspect({
       ...DEFAULTS,
       path: fwPath,
-      isa: "arm-thumb",
+      architecture: "arm-thumb",
       base_address: "0x08000000",
       svd_xml: `<device>${openDepth}x${closeDepth}</device>`,
     });
@@ -176,17 +181,17 @@ describe("FirmwareLiteralPoolsProvider", () => {
     const svdLimitRes = await provider.inspect({
       ...DEFAULTS,
       path: fwPath,
-      isa: "arm-thumb",
+      architecture: "arm-thumb",
       base_address: "0x08000000",
       svd_xml: `<device><peripherals><peripheral><name>BASE_P</name><baseAddress>0x40000000</baseAddress>${baseBlocks}</peripheral>${derivedClones}</peripherals></device>`,
-      max_svd_nodes: 300,
+      max_svd_xml_nodes: 300,
     });
     expect(svdLimitRes.ok).toBe(false);
     if (svdLimitRes.ok) throw new Error("expected SVD expansion limit");
     expect(svdLimitRes.error._tag).toBe("AnalysisResourceConstraintError");
     expect(svdLimitRes.error.limit).toMatchObject({
       control_kind: "parameter",
-      parameter: "max_svd_nodes",
+      parameter: "max_svd_xml_nodes",
       effective_value: 300,
       required_value: 21 * 20,
     });
@@ -201,42 +206,42 @@ describe("FirmwareLiteralPoolsProvider", () => {
     const clusterBudgetRes = await provider.inspect({
       ...DEFAULTS,
       path: fwPath,
-      isa: "arm-thumb",
+      architecture: "arm-thumb",
       base_address: "0x08000000",
       svd_xml: fourClustersXml,
-      max_svd_nodes: 500,
+      max_svd_xml_nodes: 500,
     });
     expect(clusterBudgetRes.ok).toBe(false);
     if (clusterBudgetRes.ok) throw new Error("expected cluster budget refusal");
     expect(clusterBudgetRes.error.limit).toMatchObject({
       control_kind: "parameter",
-      parameter: "max_svd_nodes",
+      parameter: "max_svd_xml_nodes",
       effective_value: 500,
       required_value: 1600,
     });
     const clusterRetryRes = await provider.inspect({
       ...DEFAULTS,
       path: fwPath,
-      isa: "arm-thumb",
+      architecture: "arm-thumb",
       base_address: "0x08000000",
       svd_xml: fourClustersXml,
-      max_svd_nodes: 1600,
+      max_svd_xml_nodes: 1600,
     });
     expect(clusterRetryRes.ok).toBe(true);
 
     const earlyXmlStopRes = await provider.inspect({
       ...DEFAULTS,
       path: fwPath,
-      isa: "arm-thumb",
+      architecture: "arm-thumb",
       base_address: "0x08000000",
       svd_xml: `<device><peripherals>${"<peripheral/>".repeat(30)}</peripherals></device>`,
-      max_svd_nodes: 16,
+      max_svd_xml_nodes: 16,
     });
     expect(earlyXmlStopRes.ok).toBe(false);
     if (earlyXmlStopRes.ok) throw new Error("expected early XML node limit");
     expect(earlyXmlStopRes.error.limit).toMatchObject({
       control_kind: "parameter",
-      parameter: "max_svd_nodes",
+      parameter: "max_svd_xml_nodes",
       effective_value: 16,
     });
     expect(earlyXmlStopRes.error.limit).not.toHaveProperty("required_value");
@@ -244,7 +249,7 @@ describe("FirmwareLiteralPoolsProvider", () => {
     const fileLimitRes = await provider.inspect({
       ...DEFAULTS,
       path: fwPath,
-      isa: "arm-thumb",
+      architecture: "arm-thumb",
       base_address: "0x08000000",
       max_file_bytes: 64,
     });
@@ -256,29 +261,6 @@ describe("FirmwareLiteralPoolsProvider", () => {
       parameter: "max_file_bytes",
       effective_value: 64,
       required_value: image.length,
-    });
-
-    const twoLoads = Buffer.alloc(16, 0x00);
-    twoLoads.writeUInt16LE(0x4801, 0x00);
-    twoLoads.writeUInt16LE(0x4901, 0x02);
-    twoLoads.writeUInt32LE(0xe000_ed08, 0x08);
-    const twoLoadsPath = join(dir, "two_loads.bin");
-    await writeFile(twoLoadsPath, twoLoads);
-    const refLimitRes = await provider.inspect({
-      ...DEFAULTS,
-      path: twoLoadsPath,
-      isa: "arm-thumb",
-      base_address: "0x08000000",
-      max_references: 1,
-    });
-    expect(refLimitRes.ok).toBe(false);
-    if (refLimitRes.ok) throw new Error("expected max_references limit");
-    expect(refLimitRes.error._tag).toBe("AnalysisResourceConstraintError");
-    expect(refLimitRes.error.limit).toMatchObject({
-      control_kind: "parameter",
-      parameter: "max_references",
-      effective_value: 1,
-      required_value: 2,
     });
 
     const longName = "P".repeat(2048);
@@ -293,7 +275,7 @@ describe("FirmwareLiteralPoolsProvider", () => {
     const repLimitRes = await provider.inspect({
       ...DEFAULTS,
       path: repLoadsPath,
-      isa: "arm-thumb",
+      architecture: "arm-thumb",
       base_address: "0x08000000",
       svd_xml: `<device><peripherals><peripheral><name>${longName}</name><baseAddress>0x40000000</baseAddress><addressBlock><offset>0x0</offset><size>0x10</size><usage>registers</usage></addressBlock></peripheral></peripherals></device>`,
       max_representation_bytes: 4096,
@@ -324,22 +306,26 @@ describe("FirmwareLiteralPoolsProvider", () => {
     const dir = await createTestTempDirectory("rea-literal-pools-default-");
     const binPath = join(dir, "many_loads.bin");
     await writeFile(binPath, thumb2LiteralLoads(20_000));
-    const provider = new FirmwareLiteralPoolsProvider();
+    const provider = new FirmwareMmioProvider();
     const res = await provider.inspect({
       ...DEFAULTS,
       path: binPath,
-      isa: "arm-thumb",
+      architecture: "arm-thumb",
       base_address: "0x08000000",
     });
     if (!res.ok) throw res.error;
-    expect(res.value.counts.resolved_pool_loads).toBeGreaterThan(16_384);
-    expect(res.value.coverage.omitted_references).toBe(0);
+    expect(res.value.accesses.length).toBeGreaterThan(16_384);
+    expect(res.value.decoder).toMatchObject({
+      kind: "literal_pool",
+      resolved_pool_loads: res.value.accesses.length,
+    });
+    expect(res.value.coverage.status).toBe("complete");
     await provider.close();
   });
 
   it("cancels promptly on 16384 repeated 1 MiB SVD peripheral attributions without string-hash stalls", async () => {
     const dir = await createTestTempDirectory("rea-literal-pools-svd-cancel-");
-    const provider = new FirmwareLiteralPoolsProvider();
+    const provider = new FirmwareMmioProvider();
     // 16384 Thumb-2 LDR.W literal loads (4 bytes each) and their pool words.
     const image = thumb2LiteralLoads(16_384);
     const binPath = join(dir, "many_svd_loads.bin");
@@ -356,7 +342,7 @@ describe("FirmwareLiteralPoolsProvider", () => {
       {
         ...DEFAULTS,
         path: binPath,
-        isa: "arm-thumb",
+        architecture: "arm-thumb",
         base_address: "0x08000000",
         svd_xml: svdXml,
       },
@@ -368,5 +354,34 @@ describe("FirmwareLiteralPoolsProvider", () => {
     expect(res.ok).toBe(false);
     expect(elapsedMs).toBeLessThan(1500);
     await provider.close();
+  });
+
+  it("refuses 16384 loads of one 1 MiB SVD peripheral name without rescanning the name per access", async () => {
+    const dir = await createTestTempDirectory("rea-literal-pools-svd-refuse-");
+    const provider = new FirmwareMmioProvider();
+    const binPath = join(dir, "many_svd_loads.bin");
+    await writeFile(binPath, thumb2LiteralLoads(16_384));
+    const megaName = "S".repeat(1024 * 1024);
+    const svdXml = `<device><peripherals><peripheral><name>${megaName}</name><baseAddress>0x40000000</baseAddress><addressBlock><offset>0x0</offset><size>0x100</size><usage>registers</usage></addressBlock></peripheral></peripherals></device>`;
+
+    const started = performance.now();
+    const res = await provider.inspect({
+      ...DEFAULTS,
+      path: binPath,
+      architecture: "arm-thumb",
+      base_address: "0x08000000",
+      svd_xml: svdXml,
+    });
+    const elapsedMs = performance.now() - started;
+    await provider.close();
+
+    if (res.ok) throw new Error("expected representation refusal");
+    expect(res.error.limit).toMatchObject({
+      parameter: "max_representation_bytes",
+      effective_value: DEFAULTS.max_representation_bytes,
+    });
+    // Measuring the name once per peripheral keeps refusal well under the
+    // seconds that per-access byte counting and key copying of 16 GiB took.
+    expect(elapsedMs).toBeLessThan(3000);
   });
 });

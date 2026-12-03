@@ -10,11 +10,11 @@ import {
   AnalysisTargetFailureError,
 } from "../../domain/analysisErrorCore.js";
 import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
-import { inspectFirmwareMmioSynthesisInputSchema } from "../../domain/firmware/firmwareMmioSynthesis.js";
+import { inspectFirmwareMmioInputSchema } from "../../domain/firmware/firmwareMmio.js";
 import { XML_ELEMENT_DEPTH_LIMIT } from "../../domain/xmlDocument.js";
 import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
 import { expectXmlElementDepthRefusal } from "../../../tests/support/expectXmlElementDepthRefusal.js";
-import { FirmwareMmioSynthesisProvider } from "./FirmwareMmioSynthesisProvider.js";
+import { FirmwareMmioProvider } from "./FirmwareMmioProvider.js";
 import {
   analysisRefusalRemediation,
   type AdjustableBudget,
@@ -23,11 +23,11 @@ import {
 const formattedRecovery = (projected: { readonly details?: unknown }): string =>
   analysisRefusalRemediation({
     kind: "adjustable_budget",
-    operation: "inspect_firmware_mmio_synthesis",
+    operation: "inspect_firmware_mmio",
     budget: (projected.details as { readonly limit: AdjustableBudget }).limit,
   });
 
-describe("FirmwareMmioSynthesisProvider", () => {
+describe("FirmwareMmioProvider", () => {
   it("covers a whole application image past 256 KiB and 512 accesses with default controls", async () => {
     const dir = await createTestTempDirectory("rea-fw-mmio-defaults-");
     const fwPath = join(dir, "app.bin");
@@ -39,9 +39,9 @@ describe("FirmwareMmioSynthesisProvider", () => {
       image.writeUInt32LE(0x0047a703, at + 4);
     }
     await writeFile(fwPath, image);
-    const provider = new FirmwareMmioSynthesisProvider();
+    const provider = new FirmwareMmioProvider();
     const res = await provider.inspect(
-      inspectFirmwareMmioSynthesisInputSchema.parse({
+      inspectFirmwareMmioInputSchema.parse({
         path: fwPath,
         architecture: "riscv32",
         base_address: "0x08000000",
@@ -51,10 +51,10 @@ describe("FirmwareMmioSynthesisProvider", () => {
     if (!res.ok) throw res.error;
     expect(res.value.coverage).toMatchObject({
       status: "complete",
-      examined_bytes: image.length,
+      available_from_offset_bytes: image.length,
     });
-    expect(res.value.load_synthesis_count).toBe(600);
-    expect(res.value.syntheses).toHaveLength(600);
+    expect(res.value.counts.loads).toBe(600);
+    expect(res.value.accesses).toHaveLength(600);
     expect(res.value.limitations.join("\n")).not.toContain("omitted");
   });
 
@@ -70,7 +70,7 @@ describe("FirmwareMmioSynthesisProvider", () => {
     const expectedSha256 = createHash("sha256").update(image).digest("hex");
 
     const positionalLengths: number[] = [];
-    const provider = new FirmwareMmioSynthesisProvider({
+    const provider = new FirmwareMmioProvider({
       fileSystem: {
         lstat: (path) => lstat(path, { bigint: true }),
         realpath,
@@ -98,7 +98,7 @@ describe("FirmwareMmioSynthesisProvider", () => {
       },
     });
 
-    const input = inspectFirmwareMmioSynthesisInputSchema.parse({
+    const input = inspectFirmwareMmioInputSchema.parse({
       path: fwPath,
       architecture: "riscv32",
       base_address: "0x08000000",
@@ -115,7 +115,7 @@ describe("FirmwareMmioSynthesisProvider", () => {
       sha256: expectedSha256,
       bytes: image.length,
     });
-    expect(res.value.syntheses[0]?.synthesized_address).toBe("0x40013004");
+    expect(res.value.accesses[0]?.address).toBe("0x40013004");
     expect(positionalLengths).toEqual([32]);
   });
 
@@ -127,10 +127,10 @@ describe("FirmwareMmioSynthesisProvider", () => {
     image.writeUInt32LE(0x0047a703, 4);
     await writeFile(fwPath, image);
 
-    const provider = new FirmwareMmioSynthesisProvider();
+    const provider = new FirmwareMmioProvider();
 
     const tooSmall = await provider.inspect(
-      inspectFirmwareMmioSynthesisInputSchema.parse({
+      inspectFirmwareMmioInputSchema.parse({
         path: fwPath,
         architecture: "riscv32",
         base_address: "0x08000000",
@@ -148,7 +148,7 @@ describe("FirmwareMmioSynthesisProvider", () => {
     );
 
     const tooManyNodes = await provider.inspect(
-      inspectFirmwareMmioSynthesisInputSchema.parse({
+      inspectFirmwareMmioInputSchema.parse({
         path: fwPath,
         architecture: "riscv32",
         base_address: "0x08000000",
@@ -168,7 +168,7 @@ describe("FirmwareMmioSynthesisProvider", () => {
 
     const longName = "P".repeat(128);
     const expandedRefusal = await provider.inspect(
-      inspectFirmwareMmioSynthesisInputSchema.parse({
+      inspectFirmwareMmioInputSchema.parse({
         path: fwPath,
         architecture: "riscv32",
         base_address: "0x08000000",
@@ -187,7 +187,7 @@ describe("FirmwareMmioSynthesisProvider", () => {
 
     const deepSvd = `${"<device>".repeat(XML_ELEMENT_DEPTH_LIMIT + 1)}${"</device>".repeat(XML_ELEMENT_DEPTH_LIMIT + 1)}`;
     const depthRefusal = await provider.inspect(
-      inspectFirmwareMmioSynthesisInputSchema.parse({
+      inspectFirmwareMmioInputSchema.parse({
         path: fwPath,
         architecture: "riscv32",
         base_address: "0x08000000",
@@ -199,7 +199,7 @@ describe("FirmwareMmioSynthesisProvider", () => {
 
     const abortReason = { reason: "caller-aborted-mmio-read" };
     const cancelled = await provider.inspect(
-      inspectFirmwareMmioSynthesisInputSchema.parse({
+      inspectFirmwareMmioInputSchema.parse({
         path: fwPath,
         architecture: "riscv32",
         base_address: "0x08000000",
@@ -210,7 +210,7 @@ describe("FirmwareMmioSynthesisProvider", () => {
     expect(cancelled.error).toBeInstanceOf(AnalysisCancelledError);
     expect(cancelled.error.cause).toBe(abortReason);
 
-    const shortReadProvider = new FirmwareMmioSynthesisProvider({
+    const shortReadProvider = new FirmwareMmioProvider({
       fileSystem: {
         lstat: (path) => lstat(path, { bigint: true }),
         realpath,
@@ -241,7 +241,7 @@ describe("FirmwareMmioSynthesisProvider", () => {
       },
     });
     const integrityRes = await shortReadProvider.inspect(
-      inspectFirmwareMmioSynthesisInputSchema.parse({
+      inspectFirmwareMmioInputSchema.parse({
         path: fwPath,
         architecture: "riscv32",
         base_address: "0x08000000",
@@ -262,11 +262,11 @@ describe("FirmwareMmioSynthesisProvider", () => {
     await writeFile(fwPath, Buffer.alloc(64, 0));
     await writeFile(tinyPath, Buffer.alloc(1, 0));
 
-    const provider = new FirmwareMmioSynthesisProvider();
+    const provider = new FirmwareMmioProvider();
 
     // Misaligned 2-byte offset on 4-byte MIPS32
     const alignRes = await provider.inspect(
-      inspectFirmwareMmioSynthesisInputSchema.parse({
+      inspectFirmwareMmioInputSchema.parse({
         path: fwPath,
         architecture: "mips32be",
         base_address: "0xbfc00000",
@@ -279,7 +279,7 @@ describe("FirmwareMmioSynthesisProvider", () => {
 
     // 64-bit base_address on 32-bit riscv32
     const overflowRes = await provider.inspect(
-      inspectFirmwareMmioSynthesisInputSchema.parse({
+      inspectFirmwareMmioInputSchema.parse({
         path: fwPath,
         architecture: "riscv32",
         base_address: "0x100000000",
@@ -293,7 +293,7 @@ describe("FirmwareMmioSynthesisProvider", () => {
 
     // Too-short 1-byte file at offset 0
     const tinyRes = await provider.inspect(
-      inspectFirmwareMmioSynthesisInputSchema.parse({
+      inspectFirmwareMmioInputSchema.parse({
         path: tinyPath,
         architecture: "riscv32",
         base_address: "0x08000000",

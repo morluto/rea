@@ -265,18 +265,14 @@ function requiredCredits(inventory, { references, links, prose }) {
 }
 
 function verifyEditorialCredits(inventory, bullets) {
-  const known = new Set(inventory.pullRequests.map((pr) => pr.number));
-  const issues = new Set(
-    inventory.pullRequests.flatMap((pr) =>
-      pr.issues
-        .filter(
-          (item) =>
-            item.repository.nameWithOwner.toLowerCase() ===
-            inventory.repository.toLowerCase(),
-        )
-        .map((item) => item.number),
-    ),
-  );
+  const referencesInRelease = new Set();
+  const repository = inventory.repository.toLowerCase();
+  for (const pr of inventory.pullRequests) {
+    referencesInRelease.add(pr.number);
+    for (const issue of pr.issues)
+      if (issue.repository.nameWithOwner.toLowerCase() === repository)
+        referencesInRelease.add(issue.number);
+  }
   const eligible = new Set(
     unique([
       ...inventory.pullRequests.flatMap((pr) => prCredits(inventory, pr)),
@@ -292,7 +288,7 @@ function verifyEditorialCredits(inventory, bullets) {
     const bullet = bulletCredits(parts, inventory.repository);
     const { references, thanked } = bullet;
     for (const number of references)
-      if (!known.has(number) && !issues.has(number))
+      if (!referencesInRelease.has(number))
         errors.push(`Unknown release reference #${number}`);
     for (const { handle, context } of requiredCredits(inventory, bullet)) {
       const required = requiredByContext.get(context) ?? new Set();

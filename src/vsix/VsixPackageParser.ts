@@ -750,26 +750,20 @@ const identityDisagreements = (
       vsixmanifest: vsix.id,
       package_json: expectedId,
     });
-  if (
-    vsix.publisher !== null &&
-    pkg.publisher !== null &&
-    vsix.publisher !== pkg.publisher
-  )
-    disagreements.push({
-      field: "publisher",
-      vsixmanifest: vsix.publisher,
-      package_json: pkg.publisher,
-    });
-  if (
-    vsix.version !== null &&
-    pkg.version !== null &&
-    vsix.version !== pkg.version
-  )
-    disagreements.push({
-      field: "version",
-      vsixmanifest: vsix.version,
-      package_json: pkg.version,
-    });
+  for (const field of ["publisher", "version"] as const) {
+    const manifestValue = vsix[field];
+    const packageValue = pkg[field];
+    if (
+      manifestValue !== null &&
+      packageValue !== null &&
+      manifestValue !== packageValue
+    )
+      disagreements.push({
+        field,
+        vsixmanifest: manifestValue,
+        package_json: packageValue,
+      });
+  }
   return disagreements;
 };
 
