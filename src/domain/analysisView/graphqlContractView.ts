@@ -41,44 +41,42 @@ export const graphqlContractViewContextSchema = graphqlContractSchema.omit({
   diagnostics: true,
   limitations: true,
 });
+const requiredFields = {
+  types: { type_id: true, source: true },
+  fields: { field_id: true, owner_type_id: true, source: true },
+  definitions: { definition_id: true, source: true },
+  references: {
+    reference_id: true,
+    definition_id: true,
+    source: true,
+    state: true,
+    reason: true,
+  },
+  fragment_spreads: {
+    spread_id: true,
+    definition_id: true,
+    source: true,
+    state: true,
+  },
+  diagnostics: {
+    diagnostic_id: true,
+    source: true,
+    source_role: true,
+    code: true,
+  },
+} as const;
 export const graphqlContractViewItemsSchema = z.union([
+  z.array(graphqlTypeSchema.partial().required(requiredFields.types)),
+  z.array(graphqlFieldSchema.partial().required(requiredFields.fields)),
   z.array(
-    graphqlTypeSchema.partial().required({ type_id: true, source: true }),
+    graphqlDefinitionSchema.partial().required(requiredFields.definitions),
+  ),
+  z.array(graphqlReferenceSchema.partial().required(requiredFields.references)),
+  z.array(
+    graphqlSpreadSchema.partial().required(requiredFields.fragment_spreads),
   ),
   z.array(
-    graphqlFieldSchema
-      .partial()
-      .required({ field_id: true, owner_type_id: true, source: true }),
-  ),
-  z.array(
-    graphqlDefinitionSchema
-      .partial()
-      .required({ definition_id: true, source: true }),
-  ),
-  z.array(
-    graphqlReferenceSchema.partial().required({
-      reference_id: true,
-      definition_id: true,
-      source: true,
-      state: true,
-      reason: true,
-    }),
-  ),
-  z.array(
-    graphqlSpreadSchema.partial().required({
-      spread_id: true,
-      definition_id: true,
-      source: true,
-      state: true,
-    }),
-  ),
-  z.array(
-    graphqlDiagnosticSchema.partial().required({
-      diagnostic_id: true,
-      source: true,
-      source_role: true,
-      code: true,
-    }),
+    graphqlDiagnosticSchema.partial().required(requiredFields.diagnostics),
   ),
 ]);
 type View = z.output<typeof graphqlContractViewRequestSchema>;
@@ -88,13 +86,11 @@ const createRowSelector =
   <Row extends object, Key extends keyof Row & string>(
     rows: readonly Row[],
     filters: Partial<Record<keyof Row, ReadonlySet<string> | undefined>>,
-    columns: {
-      readonly defaults: readonly string[];
-      readonly required: readonly Key[];
-    },
+    defaults: readonly string[],
+    required: Readonly<Record<Key, true>>,
   ) => {
-    const keys = new Set<string>(view.fields ?? columns.defaults);
-    for (const key of columns.required) keys.add(key);
+    const keys = new Set<string>(view.fields ?? defaults);
+    for (const key of Object.keys(required)) keys.add(key);
     const activeFilters = Object.entries(filters).filter(
       (entry): entry is [keyof Row & string, ReadonlySet<string>] =>
         entry[1] !== undefined,
@@ -124,17 +120,14 @@ const createRowSelector =
     );
   };
 
-const referenceColumns = {
-  defaults: [
-    "field_name",
-    "response_key",
-    "parent_type_name",
-    "schema_field_id",
-    "result_type",
-    "parent_reference_id",
-  ],
-  required: ["reference_id", "definition_id", "source", "state", "reason"],
-} as const;
+const referenceDefaults = [
+  "field_name",
+  "response_key",
+  "parent_type_name",
+  "schema_field_id",
+  "result_type",
+  "parent_reference_id",
+] as const;
 
 const selectRows = (
   report: GraphqlContract,
@@ -150,10 +143,8 @@ const selectRows = (
           type_id: filterSet(view.type_ids),
           name: filterSet(view.names),
         },
-        {
-          defaults: ["name", "kind", "extension"],
-          required: ["type_id", "source"],
-        },
+        ["name", "kind", "extension"],
+        requiredFields.types,
       );
     case "fields":
       return select(
@@ -163,10 +154,8 @@ const selectRows = (
           field_key: filterSet(view.field_keys),
           owner_type_name: filterSet(view.owner_type_names),
         },
-        {
-          defaults: ["field_key", "kind", "type_ref"],
-          required: ["field_id", "owner_type_id", "source"],
-        },
+        ["field_key", "kind", "type_ref"],
+        requiredFields.fields,
       );
     case "definitions":
       return select(
@@ -176,10 +165,8 @@ const selectRows = (
           name: filterSet(view.names),
           kind: filterSet(view.kinds),
         },
-        {
-          defaults: ["name", "kind", "type_condition"],
-          required: ["definition_id", "source"],
-        },
+        ["name", "kind", "type_condition"],
+        requiredFields.definitions,
       );
     case "references":
       return select(
@@ -190,7 +177,8 @@ const selectRows = (
           schema_field_id: filterSet(view.schema_field_ids),
           state: filterSet(view.states),
         },
-        referenceColumns,
+        referenceDefaults,
+        requiredFields.references,
       );
     case "fragment-spreads":
       return select(
@@ -200,15 +188,13 @@ const selectRows = (
           name: filterSet(view.names),
           state: filterSet(view.states),
         },
-        {
-          defaults: [
-            "name",
-            "target_definition_id",
-            "matching_definitions",
-            "parent_reference_id",
-          ],
-          required: ["spread_id", "definition_id", "source", "state"],
-        },
+        [
+          "name",
+          "target_definition_id",
+          "matching_definitions",
+          "parent_reference_id",
+        ],
+        requiredFields.fragment_spreads,
       );
     case "diagnostics":
       return select(
@@ -216,10 +202,8 @@ const selectRows = (
         {
           code: filterSet(view.codes),
         },
-        {
-          defaults: ["message"],
-          required: ["diagnostic_id", "source", "source_role", "code"],
-        },
+        ["message"],
+        requiredFields.diagnostics,
       );
   }
 };
