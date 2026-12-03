@@ -87,6 +87,7 @@ import {
 import { traceLiteralFeature } from "./EnhancedLiteralTracing.js";
 import type { ProgressReporter } from "../ports/ProgressReporter.js";
 import { projectNativeApiInspection } from "./native/NativeApiInspection.js";
+import { inspectProcedureHardwareInstructions } from "./firmware/HardwareInstructionChannelsService.js";
 import { projectHardwarePeripheralReconstruction } from "../domain/firmware/hardwarePeripheralReconstructionSchema.js";
 import { reconstructProcedureHardwareInteractions } from "./firmware/HardwarePeripheralReconstructionService.js";
 
@@ -145,6 +146,15 @@ export class EnhancedTools {
       }
       case "inspect_native_api": {
         const parsed = enhancedInputSchemas.inspect_native_api.safeParse(input);
+        return parsed.success
+          ? this.executeValidated({ name, input: parsed.data }, signal)
+          : invalidEnhancedInput(name, parsed.error, input);
+      }
+      case "inspect_procedure_hardware_instructions": {
+        const parsed =
+          enhancedInputSchemas.inspect_procedure_hardware_instructions.safeParse(
+            input,
+          );
         return parsed.success
           ? this.executeValidated({ name, input: parsed.data }, signal)
           : invalidEnhancedInput(name, parsed.error, input);
@@ -235,6 +245,8 @@ export class EnhancedTools {
         return this.#analyzeFunction(call.input, signal);
       case "inspect_native_api":
         return this.#inspectNativeApi(call.input, signal);
+      case "inspect_procedure_hardware_instructions":
+        return this.#inspectHardwareInstructions(call.input, signal);
       case "reconstruct_procedure_hardware_interactions":
         return this.#reconstructHardware(call.input, signal);
       case "trace_feature":
@@ -275,6 +287,21 @@ export class EnhancedTools {
     return ok(
       ownedJsonValueSchema.parse(projectNativeApiInspection(parsed.value)),
     );
+  }
+
+  async #inspectHardwareInstructions(
+    input: z.output<
+      typeof enhancedInputSchemas.inspect_procedure_hardware_instructions
+    >,
+    signal?: AbortSignal,
+  ): EnhancedResult {
+    const inspected = await inspectProcedureHardwareInstructions(
+      this.analysis,
+      input,
+      signal === undefined ? undefined : { signal },
+    );
+    if (!inspected.ok) return inspected;
+    return ok(ownedJsonValueSchema.parse(inspected.value));
   }
 
   async #reconstructHardware(

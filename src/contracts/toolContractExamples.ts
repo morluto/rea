@@ -53,6 +53,10 @@ export const TOOL_EXAMPLE_OVERRIDES: Readonly<
   },
   analyze_swift_types: { category: "classes", pattern: "Account" },
   inspect_native_api: { procedure: "main" },
+  inspect_procedure_hardware_instructions: {
+    procedure: "Reset_Handler",
+    hardware_architecture: "arm",
+  },
   reconstruct_procedure_hardware_interactions: {
     procedure: "reset_handler",
     hardware_architecture: "cortex-m",

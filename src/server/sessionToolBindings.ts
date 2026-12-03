@@ -570,6 +570,16 @@ export const bindEnhancedWorkflowTools = ({
         request,
       ),
   },
+  inspect_procedure_hardware_instructions: {
+    admission: "sdk",
+    analyze: (input, analysis, request) =>
+      executeSessionWorkflowEvidence(
+        { name: "inspect_procedure_hardware_instructions", input },
+        analysis,
+        session,
+        request,
+      ),
+  },
   reconstruct_procedure_hardware_interactions: {
     admission: "sdk",
     analyze: (input, analysis, request) =>
