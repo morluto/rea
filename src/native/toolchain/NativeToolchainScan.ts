@@ -17,6 +17,16 @@ import {
   type NativeToolchainReport,
 } from "../../domain/native/nativeToolchain.js";
 
+/** Recovery for a control that stopped the search, by whether it can still be raised. */
+export const toolchainScanRetry = (
+  parameter: string,
+  effective: number,
+  maximum: number,
+) =>
+  effective < maximum
+    ? `Retry with a larger ${parameter} (at most ${String(maximum)}) to search further.`
+    : `${parameter} is already at its maximum, ${String(maximum)}, and no narrower selection searches the remaining bytes, so this release cannot finish the search; the markers listed cover the examined bytes.`;
+
 /** Bytes read per step; the scan yields between steps. */
 const SCAN_CHUNK_BYTES = 1024 * 1024;
 
@@ -332,8 +342,8 @@ export const scanToolchainMarkers = async (
       reason: complete
         ? null
         : stoppedAt !== undefined
-          ? `max_version_bytes (${String(maxVersionBytes)}) stopped the search before the string at file offset ${String(stoppedAt + fileOffset)}, after ${String(examined)} of ${String(source.size)} image bytes, because its stated versions would pass the limit; markers in the remaining bytes were not examined. A compiler states one version; retry with a larger max_version_bytes (at most ${String(NATIVE_TOOLCHAIN_VERSION_BYTES.maximum)}) to search further.`
-          : `max_scan_bytes stopped the search after ${String(examined)} of ${String(source.size)} image bytes; markers in the remaining bytes were not examined. Sections without instructions are searched first, then bytes outside sections, then instruction sections. Retry with a larger max_scan_bytes (at most ${String(NATIVE_TOOLCHAIN_SCAN_BYTES.maximum)}) to search further.`,
+          ? `max_version_bytes (${String(maxVersionBytes)}) stopped the search before the string at file offset ${String(stoppedAt + fileOffset)}, after ${String(examined)} of ${String(source.size)} image bytes, because its stated versions would pass the limit; markers in the remaining bytes were not examined. A compiler states one version. ${toolchainScanRetry("max_version_bytes", maxVersionBytes, NATIVE_TOOLCHAIN_VERSION_BYTES.maximum)}`
+          : `max_scan_bytes stopped the search after ${String(examined)} of ${String(source.size)} image bytes; markers in the remaining bytes were not examined. Sections without instructions are searched first, then bytes outside sections, then instruction sections. ${toolchainScanRetry("max_scan_bytes", scanBytes, NATIVE_TOOLCHAIN_SCAN_BYTES.maximum)}`,
     },
   };
 };

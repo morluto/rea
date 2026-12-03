@@ -96,7 +96,8 @@ only an image with many distinct version strings reaches it: the search then
 stops before the string that would pass the limit, keeping every version it
 reports. `coverage.stopped_by` names the control that stopped a partial
 search, `max_scan_bytes` or `max_version_bytes`, and the reason gives the
-stopping file offset and the retry; a larger value searches further.
+stopping file offset and a retry with a larger value, or says that the search
+cannot finish when the control is already at its maximum.
 `max_file_bytes` (default and maximum 512 MiB) refuses a larger file.
 
 UTF-16 text is not searched, and Go and Rust markers are not listed here.

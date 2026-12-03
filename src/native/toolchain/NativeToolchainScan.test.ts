@@ -1,6 +1,9 @@
 import { expect, it } from "vitest";
 import type { BinaryContainer } from "../../domain/binaryContainer.js";
-import { toolchainScanOrder } from "./NativeToolchainScan.js";
+import {
+  toolchainScanOrder,
+  toolchainScanRetry,
+} from "./NativeToolchainScan.js";
 
 /** ELF sections at `[offset, offset + size)`; flags 6 marks instructions. */
 const container = (
@@ -73,4 +76,17 @@ it("orders tens of thousands of interleaved sections in linear time", () => {
   const order = toolchainScanOrder(container(sections), size);
   expect(performance.now() - started).toBeLessThan(2000);
   expect(covers(order, size)).toBe(true);
+});
+
+it("asks for a larger limit only while the control can still be raised", () => {
+  expect(toolchainScanRetry("max_version_bytes", 65_536, 16_777_216)).toBe(
+    "Retry with a larger max_version_bytes (at most 16777216) to search further.",
+  );
+  const atMaximum = toolchainScanRetry(
+    "max_version_bytes",
+    16_777_216,
+    16_777_216,
+  );
+  expect(atMaximum).not.toContain("Retry");
+  expect(atMaximum).toContain("cannot finish the search");
 });

@@ -457,6 +457,10 @@ it("stops before a string that would take stated versions past their byte bound"
   );
   expect(value.verdict).toMatchObject({ language: "zig", version: null });
 
+  expect(value.coverage.reason).toContain(
+    "Retry with a larger max_version_bytes",
+  );
+
   // Raising the control searches the whole image and keeps every version.
   const { result: raised } = await inspect(bytes, {
     max_version_bytes: NATIVE_TOOLCHAIN_VERSION_BYTES.default_value * 4,
