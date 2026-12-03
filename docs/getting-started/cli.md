@@ -697,7 +697,8 @@ The workflow lists each observed runtime symbol, message, mangled name, path
 and producer marker with its file offset and section, and derives the verdict
 from those markers only. Conflicting, too few or no markers are unknown. A
 version is reported only when a marker states it. `--max-scan-bytes` bounds
-the search and `coverage` reports what was examined. See
+the bytes searched, `--max-version-bytes` bounds the stated versions kept, and
+`coverage` reports what was examined and which limit stopped it. See
 [native toolchain identification](../guides/native/native-toolchain.md).
 
 Inspect ELF separate debug-file linkage without executing the image:

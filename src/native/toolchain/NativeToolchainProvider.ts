@@ -93,6 +93,7 @@ export class NativeToolchainProvider {
               selected.source,
               container,
               input.max_scan_bytes,
+              input.max_version_bytes,
               selected.fileOffset,
               pause,
             );

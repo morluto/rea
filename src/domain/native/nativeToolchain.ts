@@ -42,6 +42,24 @@ export const NATIVE_TOOLCHAIN_SCAN_BYTES = {
   unit: "bytes",
 } as const satisfies ParameterBudget;
 
+/**
+ * JSON bytes of distinct stated versions one scan may keep, across all markers.
+ * A compiler states one version; the scan stops before a string that would pass
+ * the effective value, so every version it reports is kept.
+ */
+export const NATIVE_TOOLCHAIN_VERSION_BYTES = {
+  minimum: 1024,
+  maximum: 16 * 1024 * 1024,
+  default_value: 64 * 1024,
+  unit: "bytes",
+} as const satisfies ParameterBudget;
+
+/** The control that stopped a partial search. */
+export const TOOLCHAIN_SCAN_STOPS = [
+  "max_scan_bytes",
+  "max_version_bytes",
+] as const;
+
 /** The `max_file_bytes` control that refused an image. */
 export const nativeToolchainFileLimit = (effectiveValue: number) =>
   parameterBudgetLimit(
@@ -56,15 +74,22 @@ export const MIN_TOOLCHAIN_STRING_BYTES = 4;
 export const MAX_TOOLCHAIN_STRING_BYTES = 4096;
 /** Locations retained per marker; `occurrences` still counts every match. */
 export const MAX_TOOLCHAIN_MARKER_LOCATIONS = 4;
-/**
- * JSON bytes of distinct stated versions one scan may keep, across all markers.
- * A compiler states one version; the scan stops before a string that would pass
- * this, so every version it reports is kept and the rest of the image is unread.
- */
-export const MAX_TOOLCHAIN_VERSION_BYTES = 64 * 1024;
 /** JSON bytes one stated version adds to a version list, comma included. */
 export const toolchainVersionBytes = (version: string): number =>
   JSON.stringify(version).length + 1;
+
+/** JSON bytes of every distinct version a report's markers state. */
+export const reportedToolchainVersionBytes = (
+  markers: readonly Pick<NativeToolchainMarker, "versions">[],
+): number =>
+  markers.reduce(
+    (total, marker) =>
+      marker.versions.reduce(
+        (sum, version) => sum + toolchainVersionBytes(version),
+        total,
+      ),
+    0,
+  );
 /** Characters of matched text retained per location. */
 export const MAX_TOOLCHAIN_MARKER_TEXT = 160;
 
@@ -563,6 +588,11 @@ export const identifyNativeToolchainInputSchema = z.strictObject({
   max_scan_bytes: parameterBudgetSchema(NATIVE_TOOLCHAIN_SCAN_BYTES).describe(
     "Total image bytes searched for markers (default 64 MiB), counted in scan order: sections without instructions first, then bytes outside sections, then instruction sections. It is not a file-offset window; when it stops the search, coverage is partial",
   ),
+  max_version_bytes: parameterBudgetSchema(
+    NATIVE_TOOLCHAIN_VERSION_BYTES,
+  ).describe(
+    "JSON bytes of distinct stated versions kept across all markers (default 64 KiB). A compiler states one version; when the next string would pass this, the search stops there and coverage is partial",
+  ),
 });
 export type IdentifyNativeToolchainInput = z.infer<
   typeof identifyNativeToolchainInputSchema
@@ -656,6 +686,8 @@ export const nativeToolchainSchema = z
       strings_examined: safeInt,
       /** Printable runs longer than the matched prefix; text past it was not matched. */
       strings_truncated: safeInt,
+      /** The control that stopped a partial search; null when complete. */
+      stopped_by: z.enum(TOOLCHAIN_SCAN_STOPS).nullable(),
       reason: z.string().min(1).nullable(),
     }),
     limitations: z.array(z.string().min(1)).min(1),
@@ -663,26 +695,24 @@ export const nativeToolchainSchema = z
   .superRefine((report, context) => {
     const { coverage } = report;
     if (
-      report.markers.reduce(
-        (total, marker) =>
-          marker.versions.reduce(
-            (sum, version) => sum + toolchainVersionBytes(version),
-            total,
-          ),
-        0,
-      ) > MAX_TOOLCHAIN_VERSION_BYTES
+      reportedToolchainVersionBytes(report.markers) >
+      NATIVE_TOOLCHAIN_VERSION_BYTES.maximum
     )
       context.addIssue({
         code: "custom",
         path: ["markers"],
-        message: `Stated versions exceed ${String(MAX_TOOLCHAIN_VERSION_BYTES)} JSON bytes`,
+        message: `Stated versions exceed ${String(NATIVE_TOOLCHAIN_VERSION_BYTES.maximum)} JSON bytes`,
       });
-    if ((coverage.status === "complete") !== (coverage.reason === null))
+    const complete = coverage.status === "complete";
+    if (
+      complete !== (coverage.reason === null) ||
+      complete !== (coverage.stopped_by === null)
+    )
       context.addIssue({
         code: "custom",
         path: ["coverage"],
         message:
-          "Partial coverage requires a reason; complete coverage has none",
+          "Partial coverage requires a reason and the control that stopped it; complete coverage has neither",
       });
     if (
       coverage.examined_bytes > coverage.image_bytes ||

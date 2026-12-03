@@ -10,6 +10,7 @@ import type { Evidence } from "../../domain/evidence.js";
 import {
   identifyNativeToolchainInputSchema,
   nativeToolchainSchema,
+  reportedToolchainVersionBytes,
   type IdentifyNativeToolchainInput,
   type NativeToolchainReport,
 } from "../../domain/native/nativeToolchain.js";
@@ -74,6 +75,8 @@ const validReport = (
 ): boolean => {
   if (report.artifact.bytes > input.max_file_bytes) return false;
   if (report.coverage.examined_bytes > input.max_scan_bytes) return false;
+  if (reportedToolchainVersionBytes(report.markers) > input.max_version_bytes)
+    return false;
   const requested = input.architecture;
   if (!machoSelectionAnswersArchitecture(report.selected_slice, requested))
     return false;

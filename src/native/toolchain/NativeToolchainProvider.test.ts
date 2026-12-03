@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { expect, it } from "vitest";
 import {
   identifyNativeToolchainInputSchema,
-  MAX_TOOLCHAIN_VERSION_BYTES,
+  NATIVE_TOOLCHAIN_VERSION_BYTES,
   toolchainVersionBytes,
 } from "../../domain/native/nativeToolchain.js";
 import {
@@ -24,6 +24,7 @@ const inspect = async (
   extra: {
     readonly architecture?: "x86_64" | "arm64";
     readonly max_scan_bytes?: number;
+    readonly max_version_bytes?: number;
   } = {},
 ) => {
   const root = await createTestTempDirectory("rea-native-toolchain-");
@@ -86,6 +87,7 @@ it("identifies a stripped Nim ELF from runtime text alone", async () => {
     status: "complete",
     examined_bytes: image.length,
     image_bytes: image.length,
+    stopped_by: null,
     reason: null,
   });
 });
@@ -277,6 +279,7 @@ it("reports partial coverage when max_scan_bytes stops before a marker", async (
     examined_bytes: 4096,
     image_bytes: image.length,
   });
+  expect(value.coverage.stopped_by).toBe("max_scan_bytes");
   expect(value.coverage.reason).toContain("max_scan_bytes");
   expect(value.limitations).toContain(value.coverage.reason);
   const full = await report(image);
@@ -420,7 +423,7 @@ it("stops before a string that would take stated versions past their byte bound"
   let used = 0;
   while (
     used + toolchainVersionBytes(versions[kept]!.slice(4)) <=
-    MAX_TOOLCHAIN_VERSION_BYTES
+    NATIVE_TOOLCHAIN_VERSION_BYTES.default_value
   ) {
     used += toolchainVersionBytes(versions[kept]!.slice(4));
     kept += 1;
@@ -444,10 +447,27 @@ it("stops before a string that would take stated versions past their byte bound"
     versions.slice(0, kept).map((text) => text.slice(4)),
   );
   expect(producer?.occurrences).toBe(kept);
-  expect(value.coverage).toMatchObject({ status: "partial" });
-  expect(value.coverage.reason).toContain(`image byte ${String(stop)}`);
+  expect(value.coverage).toMatchObject({
+    status: "partial",
+    stopped_by: "max_version_bytes",
+  });
+  expect(value.coverage.reason).toContain(`file offset ${String(stop)}`);
   expect(value.coverage.examined_bytes).toBeLessThan(
     value.coverage.image_bytes,
   );
   expect(value.verdict).toMatchObject({ language: "zig", version: null });
+
+  // Raising the control searches the whole image and keeps every version.
+  const { result: raised } = await inspect(bytes, {
+    max_version_bytes: NATIVE_TOOLCHAIN_VERSION_BYTES.default_value * 4,
+  });
+  if (!raised.ok) throw new Error(raised.error.message);
+  expect(raised.value.coverage).toMatchObject({
+    status: "complete",
+    stopped_by: null,
+  });
+  expect(
+    raised.value.markers.find((marker) => marker.id === "zig.producer")
+      ?.versions,
+  ).toHaveLength(versions.length);
 });

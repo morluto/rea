@@ -7,9 +7,10 @@ import {
   MAX_TOOLCHAIN_MARKER_LOCATIONS,
   MAX_TOOLCHAIN_MARKER_TEXT,
   MAX_TOOLCHAIN_STRING_BYTES,
-  MAX_TOOLCHAIN_VERSION_BYTES,
   MIN_TOOLCHAIN_STRING_BYTES,
   matchToolchainMarkers,
+  NATIVE_TOOLCHAIN_SCAN_BYTES,
+  NATIVE_TOOLCHAIN_VERSION_BYTES,
   toolchainVersionBytes,
   TOOLCHAIN_MARKERS,
   type NativeToolchainMarker,
@@ -168,6 +169,7 @@ export const scanToolchainMarkers = async (
   source: ByteSource,
   container: BinaryContainer,
   scanBytes: number,
+  maxVersionBytes: number,
   fileOffset: number,
   pause: () => Promise<void>,
 ): Promise<ToolchainScanResult> => {
@@ -186,7 +188,7 @@ export const scanToolchainMarkers = async (
   let stringsExamined = 0;
   let stringsTruncated = 0;
   let versionBytes = 0;
-  /** Image offset of the string that would pass MAX_TOOLCHAIN_VERSION_BYTES. */
+  /** Image offset of the string that would pass maxVersionBytes. */
   let stoppedAt: number | undefined;
 
   let runStart = -1;
@@ -212,7 +214,7 @@ export const scanToolchainMarkers = async (
           found.get(hit.marker.id)?.versions.has(hit.version) !== true
         )
           added += toolchainVersionBytes(hit.version);
-      if (versionBytes + added > MAX_TOOLCHAIN_VERSION_BYTES) {
+      if (versionBytes + added > maxVersionBytes) {
         stoppedAt = runStart;
         return;
       }
@@ -322,11 +324,16 @@ export const scanToolchainMarkers = async (
       image_bytes: source.size,
       strings_examined: stringsExamined,
       strings_truncated: stringsTruncated,
+      stopped_by: complete
+        ? null
+        : stoppedAt !== undefined
+          ? "max_version_bytes"
+          : "max_scan_bytes",
       reason: complete
         ? null
         : stoppedAt !== undefined
-          ? `The next string would take stated versions past ${String(MAX_TOOLCHAIN_VERSION_BYTES)} JSON bytes, so the search stopped before the string at image byte ${String(stoppedAt + fileOffset)}, after ${String(examined)} of ${String(source.size)} image bytes; markers in the remaining bytes were not examined. A compiler states one version; examine the listed version marker locations.`
-          : `max_scan_bytes stopped the search after ${String(examined)} of ${String(source.size)} image bytes; markers in the remaining bytes were not examined. Sections without instructions are searched first, then bytes outside sections, then instruction sections.`,
+          ? `max_version_bytes (${String(maxVersionBytes)}) stopped the search before the string at file offset ${String(stoppedAt + fileOffset)}, after ${String(examined)} of ${String(source.size)} image bytes, because its stated versions would pass the limit; markers in the remaining bytes were not examined. A compiler states one version; retry with a larger max_version_bytes (at most ${String(NATIVE_TOOLCHAIN_VERSION_BYTES.maximum)}) to search further.`
+          : `max_scan_bytes stopped the search after ${String(examined)} of ${String(source.size)} image bytes; markers in the remaining bytes were not examined. Sections without instructions are searched first, then bytes outside sections, then instruction sections. Retry with a larger max_scan_bytes (at most ${String(NATIVE_TOOLCHAIN_SCAN_BYTES.maximum)}) to search further.`,
     },
   };
 };
