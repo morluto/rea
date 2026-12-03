@@ -464,6 +464,7 @@
 * **javascript:** share workflow graph input validation ([#15864](https://github.com/morluto/rea/issues/15864)) ([9ec3ca8](https://github.com/morluto/rea/commit/9ec3ca87bc524f0e2089387e2bf582ba07b9ea5c))
 * **javascript:** tally export shape changes in one pass ([#15924](https://github.com/morluto/rea/issues/15924)) ([01d98ff](https://github.com/morluto/rea/commit/01d98ffe142b11092f1ade4db8654b5a06915dfc))
 * **json:** centralize input read failure handling ([#15567](https://github.com/morluto/rea/issues/15567)) ([3b73422](https://github.com/morluto/rea/commit/3b734220048628b510d9b8617c015f82527d9b32))
+* **json:** reuse reader failure type in public signatures ([#16294](https://github.com/morluto/rea/issues/16294)) ([37365a3](https://github.com/morluto/rea/commit/37365a363e45cf7e769a24887b4b92f9f46fc632))
 * **js:** share final with-scope property scan ([#16192](https://github.com/morluto/rea/issues/16192)) ([c9affa1](https://github.com/morluto/rea/commit/c9affa1316d7524103d7c00116caf5c4b36e3be4))
 * **js:** share returned-reference child enqueueing ([#16186](https://github.com/morluto/rea/issues/16186)) ([bfde1a4](https://github.com/morluto/rea/commit/bfde1a4b9d75ca0d9178437df01bfc740921fb05))
 * **jvm:** centralize constant-pool tag reference checks ([#16150](https://github.com/morluto/rea/issues/16150)) ([3ccf253](https://github.com/morluto/rea/commit/3ccf2532f9dad8bda1db1eb54fcdb6d51c7492d9))
