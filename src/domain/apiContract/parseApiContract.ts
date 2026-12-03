@@ -62,6 +62,8 @@ interface OperationSlot {
   readonly seenMethods: Set<string> | undefined;
 }
 
+type PathOperationContext = Omit<OperationSlot, "method">;
+
 type ReferenceReason = NonNullable<
   ApiContract["path_item_references"][number]["reason"]
 >;
@@ -275,23 +277,10 @@ const infoFacts = (
 
 function* additionalOperations(
   value: unknown,
-  context: {
-    inventory: ContractInventory;
-    path: string;
-    pointer: string;
-    unresolvedReference: boolean;
-    referenced: boolean;
-    seenMethods: Set<string> | undefined;
-  },
+  context: PathOperationContext,
+  inventory: ContractInventory,
 ): Generator<void, Result<void, AnalysisError>> {
-  const {
-    inventory,
-    path,
-    pointer,
-    unresolvedReference,
-    referenced,
-    seenMethods,
-  } = context;
+  const { pointer } = context;
   const operations = record(value);
   if (operations === undefined)
     return inventory.diagnostic(
@@ -315,12 +304,9 @@ function* additionalOperations(
             "The additional HTTP method is not a token or duplicates a fixed method; it is not treated as a valid operation.",
           )
         : inventory.operation(operations[method], {
-            path,
+            ...context,
             method,
             pointer: source,
-            unresolvedReference,
-            referenced,
-            seenMethods,
           });
     if (!added.ok) return added;
   }
@@ -454,15 +440,18 @@ function* pathItem(
       );
       if (!diagnostic.ok) return diagnostic;
     }
-    const added = yield* pathItemFields(source.item, {
+    const added = yield* pathItemFields(
+      source.item,
+      {
+        path,
+        pointer: source.pointer,
+        unresolvedReference,
+        referenced,
+        seenMethods,
+      },
       inventory,
-      path,
-      pointer: source.pointer,
       modern,
-      unresolvedReference,
-      referenced,
-      seenMethods,
-    });
+    );
     if (!added.ok) return added;
   }
   return ok(undefined);
@@ -470,25 +459,11 @@ function* pathItem(
 
 function* pathItemFields(
   item: Record<string, unknown>,
-  context: {
-    inventory: ContractInventory;
-    path: string;
-    pointer: string;
-    modern: boolean;
-    unresolvedReference: boolean;
-    referenced: boolean;
-    seenMethods: Set<string> | undefined;
-  },
+  context: PathOperationContext,
+  inventory: ContractInventory,
+  modern: boolean,
 ): Generator<void, Result<void, AnalysisError>> {
-  const {
-    inventory,
-    path,
-    pointer,
-    modern,
-    unresolvedReference,
-    referenced,
-    seenMethods,
-  } = context;
+  const { pointer } = context;
   const fixedMethods: readonly string[] = modern ? modernMethods : methods;
   let examined = 0;
   for (const key in item) {
@@ -496,23 +471,17 @@ function* pathItemFields(
     if (examined++ % 128 === 0) yield;
     if (fixedMethods.includes(key)) {
       const added = inventory.operation(item[key], {
-        path,
+        ...context,
         method: key.toUpperCase(),
         pointer: `${pointer}/${key}`,
-        unresolvedReference,
-        referenced,
-        seenMethods,
       });
       if (!added.ok) return added;
     } else if (key === "additionalOperations" && modern) {
-      const added = yield* additionalOperations(item[key], {
+      const added = yield* additionalOperations(
+        item[key],
+        { ...context, pointer: `${pointer}/${key}` },
         inventory,
-        path,
-        pointer: `${pointer}/${key}`,
-        unresolvedReference,
-        referenced,
-        seenMethods,
-      });
+      );
       if (!added.ok) return added;
     } else if (!pathMetadata.has(key) && !key.startsWith("x-")) {
       const admitted = inventory.reserve(512 + key.length * 24);
