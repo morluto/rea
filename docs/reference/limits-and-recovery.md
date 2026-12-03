@@ -872,7 +872,9 @@ SEA, PCK, ISO 9660, Deno, wxapkg, tar, macOS flat `.pkg` (including
 `Scripts`/`Payload` cpio archive decoding and scaled cpio member and path-byte
 allowances, plus `Distribution`/`PackageInfo` metadata decoding and scaled
 metadata record and XML-node allowances), Android sparse image and Android DTBO
-readers (every DTBO row is charged, including rows that share one payload), NSO
+readers (every DTBO row is charged, including rows that share one payload),
+FIT readers (every image is charged, including images linked to one range by
+`image-data`), NSO
 segment decompression, bFLT gzip decompression (which is also capped at a
 fixed 128 MiB in-memory inflation ceiling), and the zlib body of
 [Flash SWF files](../guides/artifacts/swf-artifacts.md), including repeated
