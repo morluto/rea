@@ -738,6 +738,7 @@
 * **mcp:** share artifact comparison fixture setup ([#16162](https://github.com/morluto/rea/issues/16162)) ([2d9a339](https://github.com/morluto/rea/commit/2d9a339afd23172af33d2305cd45de52952e7746))
 * **mcp:** share global registration client fixtures ([#15690](https://github.com/morluto/rea/issues/15690)) ([89fbd96](https://github.com/morluto/rea/commit/89fbd96bb90fa15a9129aaba31696796c1512fc0))
 * **mcp:** share listed tool calls across view suites ([#15149](https://github.com/morluto/rea/issues/15149)) ([e72779b](https://github.com/morluto/rea/commit/e72779bb268a75445a3569717ef5a201d2082614))
+* **mcp:** share retained comparison integrity setup ([#16183](https://github.com/morluto/rea/issues/16183)) ([407cedc](https://github.com/morluto/rea/commit/407cedca98a0ac6a468c36135bb2949dafe6aa2e))
 * **mcp:** share server result readers ([#15174](https://github.com/morluto/rea/issues/15174)) ([0460fb7](https://github.com/morluto/rea/commit/0460fb757a990d30233524a6dbce4d9fb1b17fea))
 * **mega-drive:** share refusal reader setup ([#16144](https://github.com/morluto/rea/issues/16144)) ([db25a43](https://github.com/morluto/rea/commit/db25a43c97545a22f73238dace4cb727c4eb8934))
 * **model:** share cancellation read spy ([#15782](https://github.com/morluto/rea/issues/15782)) ([34abfa1](https://github.com/morluto/rea/commit/34abfa167c366bd9cc0fe5dd952b32247220bbbe))
