@@ -498,66 +498,62 @@ function result(category, reason, runs) {
   };
 }
 
-async function listOpenPullRequests({ requestGet, identity }) {
+async function listPages(limit, readRows, parseRows) {
   const items = [];
-  let complete = false;
   let pages = 0;
-  let error = null;
-  for (let page = 1; page <= MAX_PULL_REQUEST_PAGES; page += 1) {
+  for (let page = 1; page <= limit; page += 1) {
     try {
-      const endpoint = `repos/${identity.repository}/pulls?state=open&sort=created&direction=desc&per_page=${PAGE_SIZE}&page=${page}`;
-      const response = await requestGet(endpoint);
-      if (!Array.isArray(response))
-        throw new Error("pull_request_page_malformed");
+      const rows = await readRows(page);
       pages += 1;
-      const normalized = response.map((raw) =>
-        normalizePullRequest(raw, identity),
-      );
-      if (
-        normalized.some(
-          (pull) => !Number.isFinite(Date.parse(pull.createdAt ?? "")),
-        )
-      )
-        throw new Error("pull_request_page_malformed");
-      items.push(...normalized);
-      if (response.length < PAGE_SIZE) {
-        complete = true;
-        break;
-      }
+      items.push(...parseRows(rows));
+      if (rows.length < PAGE_SIZE)
+        return { items, pages, complete: true, error: null };
     } catch (cause) {
-      error = safeErrorCode(cause);
-      break;
+      return { items, pages, complete: false, error: safeErrorCode(cause) };
     }
   }
-  return { items, pages, complete, error };
+  return { items, pages, complete: false, error: null };
 }
 
-async function listRecentWorkflowRuns({ requestGet, identity, cutoff }) {
-  const items = [];
-  let complete = false;
-  let pages = 0;
-  let error = null;
-  for (let page = 1; page <= MAX_WORKFLOW_RUN_PAGES; page += 1) {
-    try {
+function listOpenPullRequests({ requestGet, identity }) {
+  return listPages(
+    MAX_PULL_REQUEST_PAGES,
+    async (page) => {
+      const response = await requestGet(
+        `repos/${identity.repository}/pulls?state=open&sort=created&direction=desc&per_page=${PAGE_SIZE}&page=${page}`,
+      );
+      if (!Array.isArray(response))
+        throw new Error("pull_request_page_malformed");
+      return response;
+    },
+    (rows) => {
+      const pulls = rows.map((raw) => normalizePullRequest(raw, identity));
+      if (
+        pulls.some((pull) => !Number.isFinite(Date.parse(pull.createdAt ?? "")))
+      )
+        throw new Error("pull_request_page_malformed");
+      return pulls;
+    },
+  );
+}
+
+function listRecentWorkflowRuns({ requestGet, identity, cutoff }) {
+  return listPages(
+    MAX_WORKFLOW_RUN_PAGES,
+    async (page) => {
       const cutoffIso = new Date(cutoff).toISOString();
-      const endpoint = `repos/${identity.repository}/actions/workflows/ci.yml/runs?event=pull_request&created=%3E%3D${encodeURIComponent(cutoffIso)}&per_page=${PAGE_SIZE}&page=${page}`;
-      const response = await requestGet(endpoint);
+      const response = await requestGet(
+        `repos/${identity.repository}/actions/workflows/ci.yml/runs?event=pull_request&created=%3E%3D${encodeURIComponent(cutoffIso)}&per_page=${PAGE_SIZE}&page=${page}`,
+      );
       if (!isRecord(response) || !Array.isArray(response.workflow_runs))
         throw new Error("workflow_run_page_malformed");
-      pages += 1;
-      if (!response.workflow_runs.every(isRecord))
-        throw new Error("workflow_run_page_malformed");
-      items.push(...response.workflow_runs);
-      if (response.workflow_runs.length < PAGE_SIZE) {
-        complete = true;
-        break;
-      }
-    } catch (cause) {
-      error = safeErrorCode(cause);
-      break;
-    }
-  }
-  return { items, pages, complete, error };
+      return response.workflow_runs;
+    },
+    (rows) => {
+      if (!rows.every(isRecord)) throw new Error("workflow_run_page_malformed");
+      return rows;
+    },
+  );
 }
 
 async function getPullRequestDetails({ requestGet, identity, pull }) {
@@ -609,35 +605,26 @@ function validateInputs({
     /[\r\n]/u.test(defaultBranch)
   )
     throw new Error("CI_DEFAULT_BRANCH must be a nonempty branch name");
-  const parsedRepositoryId =
-    repositoryId === undefined || repositoryId === null || repositoryId === ""
-      ? null
-      : positiveInteger(repositoryId);
+  let parsedRepositoryId = null;
   if (
     repositoryId !== undefined &&
     repositoryId !== null &&
-    repositoryId !== "" &&
-    parsedRepositoryId === null
-  )
-    throw new Error("CI_REPOSITORY_ID must be a positive safe integer");
-  if (
-    lookbackDays !== undefined &&
-    (!Number.isInteger(lookbackDays) ||
-      lookbackDays < 1 ||
-      lookbackDays > MAX_LOOKBACK_DAYS)
-  )
-    throw new Error(
-      `lookbackDays must be an integer from 1 to ${String(MAX_LOOKBACK_DAYS)}`,
-    );
-  if (
-    lookbackHours !== undefined &&
-    (!Number.isInteger(lookbackHours) ||
-      lookbackHours < 1 ||
-      lookbackHours > MAX_LOOKBACK_HOURS)
-  )
-    throw new Error(
-      `lookbackHours must be an integer from 1 to ${String(MAX_LOOKBACK_HOURS)}`,
-    );
+    repositoryId !== ""
+  ) {
+    parsedRepositoryId = positiveInteger(repositoryId);
+    if (parsedRepositoryId === null)
+      throw new Error("CI_REPOSITORY_ID must be a positive safe integer");
+  }
+  for (const [name, value, max] of [
+    ["lookbackDays", lookbackDays, MAX_LOOKBACK_DAYS],
+    ["lookbackHours", lookbackHours, MAX_LOOKBACK_HOURS],
+  ]) {
+    if (
+      value !== undefined &&
+      (!Number.isInteger(value) || value < 1 || value > max)
+    )
+      throw new Error(`${name} must be an integer from 1 to ${String(max)}`);
+  }
   const resolvedHours =
     lookbackHours ??
     (lookbackDays !== undefined ? lookbackDays * 24 : LOOKBACK_HOURS);

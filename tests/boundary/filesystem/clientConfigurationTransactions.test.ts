@@ -1,6 +1,5 @@
 import {
   chmod,
-  copyFile,
   lstat,
   mkdir,
   open,
@@ -11,7 +10,6 @@ import {
   symlink,
   writeFile,
 } from "node:fs/promises";
-import { constants as fsConstants } from "node:fs";
 import { createHash } from "node:crypto";
 import { dirname, join } from "node:path";
 
@@ -27,6 +25,7 @@ import {
   systemUninstallHost,
 } from "../../../src/application/Uninstall.js";
 import type { UninstallFileSystem } from "../../../src/application/UninstallShared.js";
+import { uninstallFileSystem } from "../../support/uninstallFileSystem.js";
 import {
   ownedPackageCommand,
   ownedPackageRegistration,
@@ -108,17 +107,6 @@ it.skipIf(process.platform === "win32")(
     expect((await lstat(fresh)).mode & 0o777).toBe(0o600);
   },
 );
-
-const uninstallFileSystem: UninstallFileSystem = {
-  readText: (path) => readFile(path, "utf8"),
-  copy: (source, destination) =>
-    copyFile(source, destination, fsConstants.COPYFILE_EXCL),
-  publishConfiguration: (path, contents, original) =>
-    ClientConfigurationPublication.write(path, contents, original),
-  stat: (path) => lstat(path),
-  realpath: (path) => realpath(path),
-  remove: (path) => rm(path, { recursive: true }),
-};
 
 const editedSinceSetup = async (prefix: string) => {
   const root = await createTestTempDirectory(prefix);
@@ -202,6 +190,7 @@ describe("uninstall backups after edits made since setup", () => {
       };
       const fileSystem: UninstallFileSystem = {
         ...uninstallFileSystem,
+        realpath,
         publishConfiguration: async (path, contents, original) => {
           if (stage === "publication") throw fault;
           const publication = await uninstallFileSystem.publishConfiguration(
@@ -283,6 +272,7 @@ describe("uninstall backups after edits made since setup", () => {
       let writes = 0;
       const result = await systemUninstallHost(root, {
         ...uninstallFileSystem,
+        realpath,
         copy,
         publishConfiguration: async () => {
           writes += 1;

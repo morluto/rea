@@ -436,15 +436,36 @@ export class ApkSignatureProvider implements ApkSignaturePort {
             tail.centralDirectoryOffset,
             tail.centralDirectorySize,
           );
-    const v1Read = await readV1(handle, centralDirectory, tail, block.value);
+    const v1Read = await readV1(
+      handle,
+      centralDirectory,
+      tail,
+      block.value,
+      artifact.path,
+    );
     if (!v1Read.ok) return v1Read;
     const { v1, decoded: v1Decoded, duplicates } = v1Read.value;
 
-    const v2 = decodeScheme(block.value, APK_BLOCK_ID.signatureV2, "v2");
+    const v2 = decodeScheme(
+      block.value,
+      APK_BLOCK_ID.signatureV2,
+      "v2",
+      artifact.path,
+    );
     if (!v2.ok) return v2;
-    const v3 = decodeScheme(block.value, APK_BLOCK_ID.signatureV3, "v3");
+    const v3 = decodeScheme(
+      block.value,
+      APK_BLOCK_ID.signatureV3,
+      "v3",
+      artifact.path,
+    );
     if (!v3.ok) return v3;
-    const v31 = decodeScheme(block.value, APK_BLOCK_ID.signatureV31, "v3.1");
+    const v31 = decodeScheme(
+      block.value,
+      APK_BLOCK_ID.signatureV31,
+      "v3.1",
+      artifact.path,
+    );
     if (!v31.ok) return v31;
 
     // Account for representation expansion before allocating the report.
@@ -568,6 +589,7 @@ const readV1 = async (
   centralDirectory: Uint8Array,
   tail: ZipTail,
   block: ApkSigningBlock | null,
+  path: string,
 ): Promise<
   Result<
     {
@@ -586,7 +608,7 @@ const readV1 = async (
     tail.classicEntryCount,
     tail.centralDirectoryOffset,
   );
-  if (!entries.ok) return err(mapCentralDirectoryError(entries.error));
+  if (!entries.ok) return err(mapCentralDirectoryError(entries.error, path));
   const v1 = detectV1Signature(entries.value.entries);
   if (v1.signers.length > MAX_V1_SIGNERS)
     return err(v1SignerCapacityError(MAX_V1_SIGNERS));
@@ -632,19 +654,21 @@ const decodeScheme = (
   block: ApkSigningBlock | null,
   id: number,
   version: ApkSchemeVersion,
+  path: string,
 ): Result<DecodedScheme, AnalysisError> => {
   const pair = block?.pairs.find((p) => p.id === id);
   if (pair === undefined)
     return ok({ present: false, signers: [], uninterpretedBytes: 0 });
   const signers = decodeSigners(pair.value, version);
-  if (!signers.ok) return err(mapApkSchemeError(signers.error, version));
+  if (!signers.ok) return err(mapApkSchemeError(signers.error, version, path));
   const decoded: DecodedSigner[] = [];
   for (const signer of signers.value.signers) {
     const rotation =
       version === "v2"
         ? ok({ present: false } as const)
         : lineageOf(signer, version);
-    if (!rotation.ok) return err(mapApkSchemeError(rotation.error, version));
+    if (!rotation.ok)
+      return err(mapApkSchemeError(rotation.error, version, path));
     decoded.push({ signer, rotation: rotation.value });
   }
   return ok({

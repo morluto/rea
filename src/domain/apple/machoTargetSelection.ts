@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { binaryMetadataArchitecture } from "../binaryMetadataArchitecture.js";
 
 import type { AnalysisProfileCommitment } from "../analysisProfile.js";
 import type { BinaryArchitecture } from "../binaryTargetTypes.js";
@@ -172,14 +173,18 @@ export const sameMachoTargetSelection = (
   left.cpu_subtype === right.cpu_subtype &&
   left.container_table_sha256 === right.container_table_sha256;
 
+type MetadataReportContainer = {
+  readonly format: "elf" | "pe" | "macho" | "wasm";
+  readonly selected_slice?: MachoTargetSelection;
+};
+
 /**
  * Evidence subject format of a metadata report that read an ELF, PE, thin
  * Mach-O or universal slice, or a WebAssembly module, which is a file as for WABT.
  */
-export const metadataReportSubjectFormat = (report: {
-  readonly format: "elf" | "pe" | "macho" | "wasm";
-  readonly selected_slice?: MachoTargetSelection;
-}): "elf" | "pe" | "mach-o" | "mach-o-universal" | "file" =>
+export const metadataReportSubjectFormat = (
+  report: MetadataReportContainer,
+): "elf" | "pe" | "mach-o" | "mach-o-universal" | "file" =>
   report.format === "wasm"
     ? "file"
     : report.format !== "macho"
@@ -187,6 +192,20 @@ export const metadataReportSubjectFormat = (report: {
       : report.selected_slice === undefined
         ? "mach-o"
         : "mach-o-universal";
+
+/** Evidence container and known CPU family of an admitted metadata report. */
+export const metadataReportSubjectFacts = (
+  report: MetadataReportContainer & { readonly architecture: string | null },
+) => {
+  const architecture =
+    report.architecture === null
+      ? undefined
+      : binaryMetadataArchitecture(report.architecture);
+  return {
+    format: metadataReportSubjectFormat(report),
+    ...(architecture === undefined ? {} : { architecture }),
+  };
+};
 
 /**
  * Whether a metadata report's own container and CPU agree with the universal

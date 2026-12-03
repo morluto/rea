@@ -695,6 +695,45 @@ const compareLocalSignatures = (
   return { changed: a.raw_sha256 !== b.raw_sha256, unknown: false };
 };
 
+const ambiguousMemberItem = <
+  Facets extends Partial<Pick<MethodItem, "dimensions">>,
+>(
+  ambiguous: (ManagedMethodMatches | ManagedFieldMatches)["ambiguous"][number],
+  context: ComparisonItemContext,
+  kind: "method" | "field",
+  facets: Facets,
+) => {
+  const left = ambiguous.left.map(({ item }) => item.token);
+  const right = ambiguous.right.map(({ item }) => item.token);
+  const { basis } = ambiguous;
+  return {
+    item_id: `mmc_${kind}_${digestCanonicalValue(
+      kind === "method" ? { left, right, basis } : { left, right },
+      "Managed comparison",
+    )}`,
+    status: "unknown" as const,
+    left: null,
+    right: null,
+    match: {
+      status: "ambiguous" as const,
+      basis,
+      confidence: "unknown" as const,
+      candidate_left_tokens: left,
+      candidate_right_tokens: right,
+    },
+    ...facets,
+    evidence_links: [context.leftEvidenceId, context.rightEvidenceId],
+    limitations: [
+      ambiguityLimitation(
+        kind === "method" ? "methods" : "fields",
+        basis,
+        ambiguous.left.some((item) => item.identityUnavailable) ||
+          ambiguous.right.some((item) => item.identityUnavailable),
+      ),
+    ],
+  };
+};
+
 export const buildMethodItems = (
   matches: ManagedMethodMatches,
   context: ComparisonItemContext,
@@ -823,38 +862,12 @@ export const buildMethodItems = (
       ],
     });
   }
-  for (const ambiguous of matches.ambiguous) {
-    items.push({
-      item_id: `mmc_method_${digestCanonicalValue(
-        {
-          left: ambiguous.left.map(({ item }) => item.token),
-          right: ambiguous.right.map(({ item }) => item.token),
-          basis: ambiguous.basis,
-        },
-        "Managed comparison",
-      )}`,
-      status: "unknown",
-      left: null,
-      right: null,
-      match: {
-        status: "ambiguous",
-        basis: ambiguous.basis,
-        confidence: "unknown",
-        candidate_left_tokens: ambiguous.left.map(({ item }) => item.token),
-        candidate_right_tokens: ambiguous.right.map(({ item }) => item.token),
-      },
-      dimensions: ["availability"],
-      evidence_links: [context.leftEvidenceId, context.rightEvidenceId],
-      limitations: [
-        ambiguityLimitation(
-          "methods",
-          ambiguous.basis,
-          ambiguous.left.some((item) => item.identityUnavailable) ||
-            ambiguous.right.some((item) => item.identityUnavailable),
-        ),
-      ],
-    });
-  }
+  for (const ambiguous of matches.ambiguous)
+    items.push(
+      ambiguousMemberItem(ambiguous, context, "method", {
+        dimensions: ["availability"] satisfies MethodItem["dimensions"],
+      }),
+    );
   const undecoded = undecodedOneSidedNames(matches);
   for (const side of ["left", "right"] as const) {
     const members = side === "left" ? matches.leftOnly : matches.rightOnly;
@@ -915,34 +928,7 @@ export const buildFieldItems = (
     });
   }
   for (const ambiguous of matches.ambiguous)
-    items.push({
-      item_id: `mmc_field_${digestCanonicalValue(
-        {
-          left: ambiguous.left.map(({ item }) => item.token),
-          right: ambiguous.right.map(({ item }) => item.token),
-        },
-        "Managed comparison",
-      )}`,
-      status: "unknown",
-      left: null,
-      right: null,
-      match: {
-        status: "ambiguous",
-        basis: ambiguous.basis,
-        confidence: "unknown",
-        candidate_left_tokens: ambiguous.left.map(({ item }) => item.token),
-        candidate_right_tokens: ambiguous.right.map(({ item }) => item.token),
-      },
-      evidence_links: [context.leftEvidenceId, context.rightEvidenceId],
-      limitations: [
-        ambiguityLimitation(
-          "fields",
-          ambiguous.basis,
-          ambiguous.left.some((item) => item.identityUnavailable) ||
-            ambiguous.right.some((item) => item.identityUnavailable),
-        ),
-      ],
-    });
+    items.push(ambiguousMemberItem(ambiguous, context, "field", {}));
   const undecoded = undecodedOneSidedNames(matches);
   for (const side of ["left", "right"] as const) {
     const members = side === "left" ? matches.leftOnly : matches.rightOnly;

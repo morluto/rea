@@ -118,6 +118,12 @@ extraction. The equivalent CLI options are `--max-volumes`, `--max-files`, and
 `--max-depth`. Unparsed ranges
 within the selection appear in `extraction_gaps` and make extraction partial.
 The gap names the owning volume, file, or section and its source stream.
+A payload that `max_output_files` or `max_output_bytes` kept from publication
+is a `size-truncated` gap whose detail starts with that parameter and its
+value, and the first limitation states how many payloads and bytes the output
+budget withheld, the parameter that stopped them and its maximum. A
+`depth-limited` gap names `max_depth`. A target offset that maps nothing is
+refused with `inspect_uefi_firmware` as the way to find valid offsets.
 
 Each published file records its owning FFS file in `ffs_file` (GUID, UI name,
 type and logical path), or null for bytes outside any mapped file. A whole

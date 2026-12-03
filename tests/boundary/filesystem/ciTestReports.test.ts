@@ -16,6 +16,9 @@ import { workflowGit } from "../../support/workflowGit.js";
 const execute = promisify(execFile);
 const script = new URL("../../../scripts/ci/test-report.mjs", import.meta.url);
 
+const writeTimingReport = (root: string, report: unknown) =>
+  writeFile(join(root, "test-timings.json"), JSON.stringify(report));
+
 // Each report invocation owns its CI state and summary destination. Inherited
 // workflow flags must not change fixture outcomes or append to the real job.
 const executeTimingReport = async (
@@ -324,14 +327,11 @@ it("rejects successful shard reports with missing or duplicate portable files", 
     await writeFile(join(root, `tests/${name}.test.ts`), "// fixture\n");
   await workflowGit(root, ["add", "tests"]);
   const run = async (names: readonly string[]) => {
-    await writeFile(
-      join(root, "test-timings.json"),
-      JSON.stringify({
-        version: 1,
-        success: true,
-        files: names.map((name) => ({ name, durationMs: 1 })),
-      }),
-    );
+    await writeTimingReport(root, {
+      version: 1,
+      success: true,
+      files: names.map((name) => ({ name, durationMs: 1 })),
+    });
     return executeTimingReport(root, {
       CI_VERIFY_TEST_INVENTORY: "true",
     });
@@ -364,10 +364,7 @@ it("rejects successful shard reports with missing or duplicate portable files", 
 
   const empty = await createTestTempDirectory("rea-ci-report-empty-");
   await workflowGit(empty, ["init"]);
-  await writeFile(
-    join(empty, "test-timings.json"),
-    JSON.stringify({ version: 1, success: true, files: [] }),
-  );
+  await writeTimingReport(empty, { version: 1, success: true, files: [] });
   await expect(
     executeTimingReport(empty, { CI_VERIFY_TEST_INVENTORY: "true" }),
   ).rejects.toMatchObject({
@@ -383,21 +380,18 @@ it("reports skipped modules without treating an entirely skipped suite as succes
     await writeFile(join(root, `tests/${name}.test.ts`), "// fixture\n");
   await workflowGit(root, ["add", "tests"]);
   const run = async (requiredState: string) => {
-    await writeFile(
-      join(root, "test-timings.json"),
-      JSON.stringify({
-        version: 1,
-        success: true,
-        files: [
-          {
-            name: "tests/required.test.ts",
-            durationMs: 1,
-            state: requiredState,
-          },
-          { name: "tests/platform.test.ts", durationMs: 1, state: "skipped" },
-        ],
-      }),
-    );
+    await writeTimingReport(root, {
+      version: 1,
+      success: true,
+      files: [
+        {
+          name: "tests/required.test.ts",
+          durationMs: 1,
+          state: requiredState,
+        },
+        { name: "tests/platform.test.ts", durationMs: 1, state: "skipped" },
+      ],
+    });
     return executeTimingReport(root, { CI_VERIFY_TEST_INVENTORY: "true" });
   };
 
@@ -423,14 +417,11 @@ it("accepts an entirely skipped selection only when the macOS lane runs every mo
   await writeFile(join(root, "tests/portable.test.ts"), "// fixture\n");
   await workflowGit(root, ["add", "tests"]);
   const run = async (names: readonly string[], apple: string) => {
-    await writeFile(
-      join(root, "test-timings.json"),
-      JSON.stringify({
-        version: 1,
-        success: true,
-        files: names.map((name) => ({ name, durationMs: 1, state: "skipped" })),
-      }),
-    );
+    await writeTimingReport(root, {
+      version: 1,
+      success: true,
+      files: names.map((name) => ({ name, durationMs: 1, state: "skipped" })),
+    });
     return executeTimingReport(root, {
       CI_VERIFY_TEST_INVENTORY: "true",
       CI_APPLE_SELECTED: apple,
@@ -551,7 +542,7 @@ it("exports portable timing history and removes it on a failed, partial, or inva
     merge = "success",
     source?: string,
   ) => {
-    await writeFile(join(root, "test-timings.json"), JSON.stringify(value));
+    await writeTimingReport(root, value);
     return executeTimingReport(root, {
       SHARD_RESULT: shards,
       SOURCE_REQUIRED: String(source !== undefined),
@@ -660,16 +651,13 @@ it.each([
   "refuses a successful merge with $label and leaves diagnostics",
   async ({ success, state, reason, unhandledErrors }) => {
     const root = await createTestTempDirectory("rea-ci-conflicting-report-");
-    await writeFile(
-      join(root, "test-timings.json"),
-      JSON.stringify({
-        version: 1,
-        success,
-        reason,
-        unhandledErrors,
-        files: [{ name: "tests/sample.test.ts", durationMs: 1, state }],
-      }),
-    );
+    await writeTimingReport(root, {
+      version: 1,
+      success,
+      reason,
+      unhandledErrors,
+      files: [{ name: "tests/sample.test.ts", durationMs: 1, state }],
+    });
     await expect(executeTimingReport(root)).rejects.toMatchObject({ code: 1 });
     const summary = await readFile(join(root, "summary.md"), "utf8");
     expect(summary).toContain("## Merged test diagnostics");
@@ -821,23 +809,20 @@ it("recovers complete module costs from real blob reports without executing test
 
 it("caps the failed file list and limits partial diagnostics to reported modules", async () => {
   const root = await createTestTempDirectory("rea-ci-failed-sample-");
-  await writeFile(
-    join(root, "test-timings.json"),
-    JSON.stringify({
-      version: 1,
-      success: false,
-      unhandledErrors: 2,
-      files: [
-        ...Array.from({ length: 21 }, (_, index) => ({
-          name: `tests/z${String(20 - index).padStart(2, "0")}.test.ts`,
-          durationMs: 1,
-          state: "failed",
-        })),
-        { name: "tests/<tag>.test.ts", durationMs: 1, state: "failed" },
-        { name: "tests/passed.test.ts", durationMs: 1, state: "passed" },
-      ],
-    }),
-  );
+  await writeTimingReport(root, {
+    version: 1,
+    success: false,
+    unhandledErrors: 2,
+    files: [
+      ...Array.from({ length: 21 }, (_, index) => ({
+        name: `tests/z${String(20 - index).padStart(2, "0")}.test.ts`,
+        durationMs: 1,
+        state: "failed",
+      })),
+      { name: "tests/<tag>.test.ts", durationMs: 1, state: "failed" },
+      { name: "tests/passed.test.ts", durationMs: 1, state: "passed" },
+    ],
+  });
   const { summary, stdout } = await executeTimingReport(root, {
     SHARD_RESULT: "skipped",
     SOURCE_REQUIRED: "true",
@@ -872,18 +857,15 @@ it("compares a frozen prediction with partial failing reports without changing t
     path,
     JSON.stringify({ version: 1, sha, files: names.slice(0, 2) }),
   );
-  await writeFile(
-    join(root, "test-timings.json"),
-    JSON.stringify({
-      version: 1,
-      success: false,
-      files: [names[0], names[2]].map((name) => ({
-        name,
-        state: "failed",
-        durationMs: 25,
-      })),
-    }),
-  );
+  await writeTimingReport(root, {
+    version: 1,
+    success: false,
+    files: [names[0], names[2]].map((name) => ({
+      name,
+      state: "failed",
+      durationMs: 25,
+    })),
+  });
   const env = {
     CI_VERIFY_TEST_INVENTORY: "true",
     CI_COMPARE_TEST_SHADOW: "true",
@@ -937,14 +919,11 @@ it("verifies exactly the selected subset and never publishes it as timing histor
     shards: 2,
   };
   const run = async (names: readonly string[], plan: unknown = selection) => {
-    await writeFile(
-      join(root, "test-timings.json"),
-      JSON.stringify({
-        version: 1,
-        success: true,
-        files: names.map((name) => ({ name, durationMs: 1, state: "passed" })),
-      }),
-    );
+    await writeTimingReport(root, {
+      version: 1,
+      success: true,
+      files: names.map((name) => ({ name, durationMs: 1, state: "passed" })),
+    });
     return executeTimingReport(root, {
       CI_VERIFY_TEST_INVENTORY: "true",
       CI_TEST_SELECTION: JSON.stringify(plan),

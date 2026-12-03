@@ -1,23 +1,4 @@
-import { BinaryReader } from "./binaryContainer.js";
-
-/** The little-endian word at `offset`, when the prefix holds it. */
-const leU32 = (prefix: Uint8Array, offset: number): number | undefined =>
-  prefix.length < offset + 4
-    ? undefined
-    : new BinaryReader(
-        Buffer.from(prefix.buffer, prefix.byteOffset, prefix.length),
-        true,
-        "media-asset",
-      ).u32(offset);
-
-const leU16 = (prefix: Uint8Array, offset: number): number | undefined =>
-  prefix.length < offset + 2
-    ? undefined
-    : new BinaryReader(
-        Buffer.from(prefix.buffer, prefix.byteOffset, prefix.length),
-        true,
-        "media-asset",
-      ).u16(offset);
+import { readUint16At, readUint32At } from "./binaryContainer.js";
 
 const startsWith = (prefix: Uint8Array, magic: Uint8Array): boolean =>
   prefix.length >= magic.length &&
@@ -85,9 +66,8 @@ export const hasRiffXma2Header = (prefix: Uint8Array): boolean => {
     prefix[15] !== 0x20
   )
     return false;
-  const fmtSize = leU32(prefix, 16);
-  if (fmtSize === undefined || fmtSize < 16) return false;
-  return leU16(prefix, 20) === WAVE_FORMAT_XMA2;
+  if (readUint32At(prefix, 16, true) < 16) return false;
+  return readUint16At(prefix, 20, true) === WAVE_FORMAT_XMA2;
 };
 
 /**
@@ -112,5 +92,6 @@ export const hasBink2Header = (prefix: Uint8Array): boolean => {
  * its reader reports the header as truncated.
  */
 export const hasVulkanPipelineCacheHeader = (prefix: Uint8Array): boolean =>
-  leU32(prefix, 0) === VK_PIPELINE_CACHE_HEADER_SIZE &&
-  leU32(prefix, 4) === VK_PIPELINE_CACHE_HEADER_VERSION_ONE;
+  prefix.length >= 8 &&
+  readUint32At(prefix, 0, true) === VK_PIPELINE_CACHE_HEADER_SIZE &&
+  readUint32At(prefix, 4, true) === VK_PIPELINE_CACHE_HEADER_VERSION_ONE;

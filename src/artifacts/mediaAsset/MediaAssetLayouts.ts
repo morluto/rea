@@ -556,17 +556,15 @@ export const riffXma2Layout = async (
 
   const declaredEnd = 8 + riffDeclaredSize;
   const containerEnd = Math.min(fileSize, declaredEnd);
-  const chunks: { id: string; offset: number; length: number }[] = [];
-  const completeChunks: { id: string; offset: number; length: number }[] = [];
+  const chunks: RiffXma2Metadata["chunks"] = [];
+  const completeChunks: RiffXma2Metadata["chunks"] = [];
   let at = 12;
-  let stopped = false;
   let incompleteFraming = false;
   const limitations: string[] = [];
   while (at + 8 <= containerEnd) {
     admitMediaAssetRegions(chunks.length + 1, limits);
     const headerBytes = await readRange(at, 8);
     if (headerBytes === "truncated") {
-      stopped = true;
       incompleteFraming = true;
       break;
     }
@@ -588,7 +586,6 @@ export const riffXma2Layout = async (
       break;
     }
     if (payloadEnd > containerEnd) {
-      stopped = true;
       incompleteFraming = true;
       limitations.push(
         `RIFF chunk ${chunkLabel(id)} at offset ${String(at)} declares ${String(size)} byte(s) extending past the RIFF form end at ${String(containerEnd)}; its declared range is kept in metadata but omitted from extractable regions.`,
@@ -599,7 +596,6 @@ export const riffXma2Layout = async (
     at = alignedEnd;
   }
   if (at < containerEnd && at + 8 > containerEnd) {
-    stopped = true;
     incompleteFraming = true;
     limitations.push(
       `A partial RIFF chunk header remains at offset ${String(at)} before the RIFF form end at ${String(declaredEnd)}; framing is incomplete.`,
@@ -695,18 +691,12 @@ export const riffXma2Layout = async (
   const fitted = fitRegions("riff-xma2", regions, fileSize, declaredEnd);
   const allLimitations = [...limitations, ...fitted.limitations];
   const extent: AssetExtent = incompleteFraming ? "truncated" : fitted.extent;
-  let regionsExamined: "complete" | "unknown" = "complete";
-  if (stopped || incompleteFraming) regionsExamined = "unknown";
 
   return {
     metadata: {
       kind: "riff-xma2",
       riff_declared_size: riffDeclaredSize,
-      chunks: chunks.map((chunk) => ({
-        id: chunk.id,
-        offset: chunk.offset,
-        length: chunk.length,
-      })),
+      chunks,
       format_tag: formatTag,
       channels,
       samples_per_sec: samplesPerSec,
@@ -719,7 +709,7 @@ export const riffXma2Layout = async (
     },
     regions: fitted.regions,
     limitations: allLimitations,
-    regionsExamined,
+    regionsExamined: incompleteFraming ? "unknown" : "complete",
   };
 };
 
@@ -805,28 +795,6 @@ export const bink2Layout = (
     audio_track_count: audioTrackCount,
     declared_size_field: declaredSizeField,
   };
-  if (unplaced !== undefined) {
-    // Without the revision's layout the track and frame tables cannot be
-    // placed; nothing after the fixed header is listed or interpreted.
-    const fitted = fitRegions("bink2", [], fileSize, declaredEnd);
-    return {
-      metadata: {
-        ...metadataBase,
-        audio_tracks: null,
-        frame_offset_table_offset: null,
-        frame_offset_table_bytes: null,
-        extent_check: fitted.extent,
-      },
-      regions: [],
-      limitations: [
-        unplaced,
-        ...fitted.limitations.filter(
-          (line) => !line.includes("follow the last declared"),
-        ),
-      ],
-      regionsExamined: "unknown",
-    };
-  }
   const tracksOffset =
     BINK2_FIXED_HEADER_BYTES +
     (revisionChar !== null && BINK2_EXTRA_WORD_REVISIONS.has(revisionChar)
@@ -835,7 +803,7 @@ export const bink2Layout = (
   // Per track: max decoded size words, then (sample rate, flags) pairs, then
   // track IDs, each as one 32-bit word per track.
   const tracksEnd = tracksOffset + 12 * audioTrackCount;
-  if (tracksEnd > declaredEnd) {
+  if (unplaced !== undefined || tracksEnd > declaredEnd) {
     const fitted = fitRegions("bink2", [], fileSize, declaredEnd);
     return {
       metadata: {
@@ -844,11 +812,14 @@ export const bink2Layout = (
         frame_offset_table_offset: null,
         frame_offset_table_bytes: null,
         extent_check:
-          fitted.extent === "consistent" ? "truncated" : fitted.extent,
+          unplaced === undefined && fitted.extent === "consistent"
+            ? "truncated"
+            : fitted.extent,
       },
       regions: [],
       limitations: [
-        `Bink 2 audio track tables end at offset ${String(tracksEnd)} but the file declares only ${String(declaredEnd)} bytes; the audio track tables, frame-offset table and frames were not listed.`,
+        unplaced ??
+          `Bink 2 audio track tables end at offset ${String(tracksEnd)} but the file declares only ${String(declaredEnd)} bytes; the audio track tables, frame-offset table and frames were not listed.`,
         ...fitted.limitations.filter(
           (line) => !line.includes("follow the last declared"),
         ),
@@ -871,41 +842,7 @@ export const bink2Layout = (
   // frame_count + 1 offsets; a u32 count keeps this a safe integer.
   const tableBytes = (frameCount + 1) * 4;
   const framesOffset = tableOffset + tableBytes;
-  if (framesOffset > declaredEnd) {
-    const fitted = fitRegions(
-      "bink2",
-      [
-        {
-          path: "frame-offsets.bin",
-          role: "frame-offset-table",
-          index: 0,
-          offset: tableOffset,
-          length: tableBytes,
-        },
-      ],
-      fileSize,
-      declaredEnd,
-    );
-    return {
-      metadata: {
-        ...metadataBase,
-        audio_tracks: audioTracks,
-        frame_offset_table_offset: tableOffset,
-        frame_offset_table_bytes: tableBytes,
-        extent_check: fitted.extent,
-      },
-      regions: [],
-      limitations: [
-        `Bink 2 header tables end at offset ${String(framesOffset)} but the file declares only ${String(declaredEnd)} bytes; the frame-offset table and frames were not listed.`,
-        ...fitted.limitations.filter(
-          (line) =>
-            !line.includes("follow the last declared") &&
-            !line.includes("was not listed"),
-        ),
-      ],
-      regionsExamined: "unknown",
-    };
-  }
+  const tableBeyondDeclaredEnd = framesOffset > declaredEnd;
   const regions: MediaAssetRegion[] = [
     {
       path: "frame-offsets.bin",
@@ -932,9 +869,18 @@ export const bink2Layout = (
       frame_offset_table_bytes: tableBytes,
       extent_check: fitted.extent,
     },
-    regions: fitted.regions,
-    limitations: fitted.limitations,
-    regionsExamined: "complete",
+    regions: tableBeyondDeclaredEnd ? [] : fitted.regions,
+    limitations: tableBeyondDeclaredEnd
+      ? [
+          `Bink 2 header tables end at offset ${String(framesOffset)} but the file declares only ${String(declaredEnd)} bytes; the frame-offset table and frames were not listed.`,
+          ...fitted.limitations.filter(
+            (line) =>
+              !line.includes("follow the last declared") &&
+              !line.includes("was not listed"),
+          ),
+        ]
+      : fitted.limitations,
+    regionsExamined: tableBeyondDeclaredEnd ? "unknown" : "complete",
   };
 };
 
