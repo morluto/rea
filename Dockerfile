@@ -3,21 +3,26 @@
 # REA (Reverse Engineer Anything) container image.
 # Multi-stage: each heavy download runs in its own cached stage; the runtime
 # stage pulls only what each WITH_<tool>=1 build arg enables.
+#
+# Ghidra and IDA are bring-your-own per AGENTS.md ("Installers must not
+# install or upgrade unrelated software, including ... Java, or Ghidra;
+# Ghidra and IDA are bring-your-own."). This image therefore never bundles
+# Ghidra or a JDK 25 — mount them at /opt/ghidra and /opt/jdk at run time
+# and the `rea` wrapper on PATH fills in GHIDRA_INSTALL_DIR automatically.
 
 ARG BASE_DIGEST=sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f
 ARG REA_VERSION=latest
 ARG APKTOOL_VERSION=2.11.1
 ARG JADX_VERSION=0.8.0
 ARG JADX_SHA256=4b9a01c23845c123c217840182d2b5f2c26a7ca20dec3d08810b310fc80a2372
-ARG PLAYWRIGHT_VERSION=1.56
-ARG TEMURIN_JDK_MAJOR=25
-ARG GHIDRA_URL=https://github.com/NationalSecurityAgency/ghidra/releases/download/Ghidra_12.2_build/ghidra_12.2_PUBLIC_20261016.zip
-ARG GHIDRA_SHA256=
+# Playwright track. Keep aligned with rea-agents's pinned playwright-core
+# (package.json#playwright-core), otherwise the installed Chromium revision
+# does not match the driver REA imports.
+ARG PLAYWRIGHT_VERSION=1.65
 
 # Selector args must exist at global scope so they can parameterise FROM.
 ARG WITH_APKTOOL=0
 ARG WITH_JADX=0
-ARG WITH_GHIDRA=0
 
 # ---------------------------------------------------------------------------
 # base: core OS + REA. Everything else is additive.
@@ -61,19 +66,6 @@ RUN mkdir -p /out \
       "https://github.com/1013503897/jadx-headless-mcp/releases/download/v${JADX_VERSION}/jadx-headless-mcp-${JADX_VERSION}-all.jar" \
  && echo "${JADX_SHA256}  /out/jadx-headless-mcp.jar" | sha256sum -c -
 
-FROM base AS fetch-temurin
-ARG TEMURIN_JDK_MAJOR
-RUN mkdir -p /out/jdk \
- && curl -fsSL "https://api.adoptium.net/v3/binary/latest/${TEMURIN_JDK_MAJOR}/ga/linux/x64/jdk/hotspot/normal/eclipse" -o /tmp/jdk.tgz \
- && tar -xzf /tmp/jdk.tgz -C /out/jdk --strip-components=1
-
-FROM base AS fetch-ghidra
-ARG GHIDRA_URL
-ARG GHIDRA_SHA256
-RUN curl -fsSLo /tmp/ghidra.zip "$GHIDRA_URL" \
- && if [ -n "$GHIDRA_SHA256" ]; then echo "${GHIDRA_SHA256}  /tmp/ghidra.zip" | sha256sum -c -; fi \
- && mkdir -p /out && unzip -q /tmp/ghidra.zip -d /out && mv /out/ghidra_*_PUBLIC /out/ghidra
-
 # ---------------------------------------------------------------------------
 # Conditional source selectors. BuildKit only builds stages reachable from
 # the final COPY --from, so when WITH_X=0 the matching fetch-X stage is
@@ -85,15 +77,9 @@ FROM empty-src       AS src-apktool-0
 FROM fetch-apktool   AS src-apktool-1
 FROM empty-src       AS src-jadx-0
 FROM fetch-jadx      AS src-jadx-1
-FROM empty-src       AS src-temurin-0
-FROM fetch-temurin   AS src-temurin-1
-FROM empty-src       AS src-ghidra-0
-FROM fetch-ghidra    AS src-ghidra-1
 
 FROM src-apktool-${WITH_APKTOOL} AS apktool-source
 FROM src-jadx-${WITH_JADX}       AS jadx-source
-FROM src-temurin-${WITH_GHIDRA}  AS temurin-source
-FROM src-ghidra-${WITH_GHIDRA}   AS ghidra-source
 
 # ---------------------------------------------------------------------------
 # runtime: the shipped image. Every WITH_<tool>=1 enables one feature.
@@ -107,7 +93,6 @@ ARG WITH_ADB=0
 ARG WITH_GDB=0
 ARG WITH_YARA=0
 ARG WITH_PLAYWRIGHT=0
-ARG WITH_GHIDRA=0
 
 # One apt layer per selected OS tool. Build the package list first so an
 # empty selection skips `apt-get install` (which errors with no args), and
@@ -119,9 +104,7 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     [ "$WITH_ADB"  = "1" ] && PKGS="$PKGS android-tools-adb" || true; \
     [ "$WITH_GDB"  = "1" ] && PKGS="$PKGS gdb gdb-multiarch" || true; \
     [ "$WITH_YARA" = "1" ] && PKGS="$PKGS yara" || true; \
-    # Debian JDK covers JADX/Apktool when Ghidra is off; WITH_GHIDRA brings Temurin 25.
-    if [ "$WITH_GHIDRA" != "1" ] && \
-       { [ "$WITH_JDK" = "1" ] || [ "$WITH_APKTOOL" = "1" ] || [ "$WITH_JADX" = "1" ]; }; then \
+    if [ "$WITH_JDK" = "1" ] || [ "$WITH_APKTOOL" = "1" ] || [ "$WITH_JADX" = "1" ]; then \
       PKGS="$PKGS default-jdk-headless"; \
     fi; \
     if [ -n "$PKGS" ]; then \
@@ -131,10 +114,10 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
    && rm -rf /var/lib/apt/lists/*; \
     fi
 
-# JDK — Ghidra 12.2+ needs JDK 25 (Temurin). Otherwise use Debian default-jdk.
-RUN if [ "$WITH_GHIDRA" = "1" ]; then \
-      ln -sfn /opt/jdk-temurin /opt/jdk; \
-    elif [ "$WITH_JDK" = "1" ] || [ "$WITH_APKTOOL" = "1" ] || [ "$WITH_JADX" = "1" ]; then \
+# Stable JDK path. Debian's default-jdk covers JADX and Apktool. Users who
+# mount Ghidra and a JDK 25 themselves can override /opt/jdk with their own
+# bind mount at run time.
+RUN if [ "$WITH_JDK" = "1" ] || [ "$WITH_APKTOOL" = "1" ] || [ "$WITH_JADX" = "1" ]; then \
       ln -sfn /usr/lib/jvm/default-java /opt/jdk; \
     fi
 
@@ -143,8 +126,6 @@ RUN if [ "$WITH_GHIDRA" = "1" ]; then \
 # image layers in the minimal build.
 COPY --from=apktool-source /out /tmp/apktool-src
 COPY --from=jadx-source    /out /tmp/jadx-src
-COPY --from=temurin-source /out /tmp/temurin-src
-COPY --from=ghidra-source  /out /tmp/ghidra-src
 RUN set -e; \
     if [ "$WITH_APKTOOL" = "1" ]; then \
       mv /tmp/apktool-src/apktool     /usr/local/bin/apktool; \
@@ -153,11 +134,7 @@ RUN set -e; \
     if [ "$WITH_JADX" = "1" ]; then \
       mv /tmp/jadx-src/jadx-headless-mcp.jar /opt/jadx-headless-mcp.jar; \
     fi; \
-    if [ "$WITH_GHIDRA" = "1" ]; then \
-      mv /tmp/temurin-src/jdk /opt/jdk-temurin; \
-      mv /tmp/ghidra-src/ghidra /opt/ghidra; \
-    fi; \
-    rm -rf /tmp/apktool-src /tmp/jadx-src /tmp/temurin-src /tmp/ghidra-src
+    rm -rf /tmp/apktool-src /tmp/jadx-src
 
 # Playwright: set PLAYWRIGHT_BROWSERS_PATH in the install command itself so
 # Chromium lands in the shared directory, not root's $HOME cache (the runtime
@@ -179,7 +156,8 @@ RUN if [ "$WITH_PLAYWRIGHT" = "1" ]; then \
 # caller-supplied values (`-e REA_JADX_MCP_JAR=/mounted.jar` still wins
 # over the bundled jar), per AGENTS.md's rule that formatted inputs and
 # paths stay the caller's choice. The `-f`/`-d` checks keep `rea doctor`
-# in a minimal image reporting `not_configured` rather than "broken".
+# in a minimal image reporting `not_configured` rather than "broken", and
+# auto-detect a bring-your-own Ghidra mount at /opt/ghidra.
 RUN mv /usr/local/bin/rea /usr/local/bin/rea-npm
 COPY --chmod=0755 <<'SCRIPT' /usr/local/bin/rea
 #!/bin/sh

@@ -9,7 +9,6 @@ x-rea-build: &rea-build
     WITH_GDB: ${WITH_GDB:-1}
     WITH_YARA: ${WITH_YARA:-1}
     WITH_PLAYWRIGHT: ${WITH_PLAYWRIGHT:-0}
-    WITH_GHIDRA: ${WITH_GHIDRA:-0}
 
 services:
   rea:
@@ -75,6 +74,27 @@ services:
       interval: 15s
       timeout: 3s
       retries: 10
+
+  # One-shot: register the Redroid target with the compose adb server once
+  # both are healthy. REA's adb-device-analysis guide says REA "only operates
+  # on already-connected devices and does not expose adb connect", so without
+  # this step `rea list-adb-devices` stays empty with `--profile android`.
+  # Points the client at the shared server via ADB_SERVER_SOCKET so the
+  # connection registers there, not in a transient client-local server.
+  adb-connect:
+    profiles: [android]
+    image: devicefarmer/adb:latest
+    container_name: rea-adb-connect
+    depends_on:
+      adb:
+        condition: service_healthy
+      android:
+        condition: service_healthy
+    environment:
+      ADB_SERVER_SOCKET: tcp:adb:5037
+    networks: [rea]
+    restart: "no"
+    entrypoint: ["adb", "connect", "android:5555"]
 
 networks:
   rea:

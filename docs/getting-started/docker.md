@@ -25,16 +25,18 @@ Enable the modules you need. Each is a build arg that defaults to `0`:
 | `WITH_GDB=1`        | `gdb` + `gdb-multiarch`                                 | `debug-with-gdb`                                                                                                           |
 | `WITH_YARA=1`       | `yara`                                                  | `inspect-yara-matches`                                                                                                     |
 | `WITH_PLAYWRIGHT=1` | Playwright + Chromium                                   | `capture-browser-scenario`, `capture-web-screenshot`, `inspect-web-*`, `discover-webmcp-tools`, `inspect-playwright-trace` |
-| `WITH_GHIDRA=1`     | Ghidra 12.2 (pulls JDK)                                 | `analyze`, `decompile`, `function`, `inspect`, native call-graph tools                                                     |
 
-Example — an image with the full Android stack and Ghidra:
+Ghidra is not a build arg: it is bring-your-own per
+[AGENTS.md](https://github.com/morluto/rea/blob/main/AGENTS.md). See
+[Bring-your-own engines](#bring-your-own-engines) below.
+
+Example — an image with the full Android stack:
 
 ```bash
 docker build -t rea:android \
   --build-arg WITH_APKTOOL=1 \
   --build-arg WITH_JADX=1 \
   --build-arg WITH_ADB=1 \
-  --build-arg WITH_GHIDRA=1 \
   .
 ```
 
@@ -45,8 +47,14 @@ running container.
 
 Pin a specific REA release with `--build-arg REA_VERSION=x.y.z`. Overridable
 tool versions: `APKTOOL_VERSION`, `JADX_VERSION`, `JADX_SHA256`,
-`PLAYWRIGHT_VERSION`, `GHIDRA_URL`, `GHIDRA_SHA256`. Pin the base image by
-digest with `--build-arg BASE_DIGEST=sha256:...` for reproducible rebuilds.
+`PLAYWRIGHT_VERSION`. Pin the base image by digest with
+`--build-arg BASE_DIGEST=sha256:...`. Several build inputs still move
+under those pins — `apt-get update` resolves against the live Debian
+Bookworm repositories, the Apktool launcher script is fetched from
+`iBotPeaches/Apktool@master`, and `rea-agents` installs its npm
+dependencies live — so identical build args do not by themselves
+guarantee a byte-identical image. For reproducible rebuilds, vendor or
+snapshot those inputs yourself in a downstream Dockerfile.
 
 ## Run
 
@@ -97,16 +105,19 @@ docker run --rm -i --network none --cap-drop ALL --security-opt no-new-privilege
 
 ## Bring-your-own engines
 
-Build args above wire in JADX, Apktool and Ghidra. If you prefer to keep them on
-the host (or already have a licensed install), build without the flag and mount
-the tool in at run time:
+Ghidra and IDA are bring-your-own (
+[AGENTS.md](https://github.com/morluto/rea/blob/main/AGENTS.md):
+_"Installers must not install or upgrade unrelated software, including …
+Java, or Ghidra; Ghidra and IDA are bring-your-own."_). The image never
+ships them; mount your own copy at run time. Build args wire in JADX and
+Apktool when you want those baked in, or you can mount those too.
 
-| Engine | Build without, mount at run time                                                                                                                                                                                                                                                           |
-| ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Ghidra | Ghidra 12.2 requires JDK 25. Easiest path: build with `WITH_GHIDRA=1` to ship the pinned JDK 25 Temurin at `/opt/jdk`, then overlay your own Ghidra tree: `-v /opt/ghidra:/opt/ghidra:ro -e GHIDRA_INSTALL_DIR=/opt/ghidra`. Otherwise mount a JDK 25 at `/opt/jdk` in addition to Ghidra. |
-| JADX   | Mount `jadx-headless-mcp-0.8.0-all.jar` and set `-e REA_JADX_MCP_JAR=/path/in/container.jar` (needs a JDK; `WITH_JDK=1` ships Debian's `default-jdk-headless` which works for JADX)                                                                                                        |
-| Kuna   | `-e REA_KUNA_COMMAND=/path/to/kuna` (mount the binary)                                                                                                                                                                                                                                     |
-| IDA    | `-e REA_IDA_MCP_CONFIG=...` (see [IDA provider](../providers/ida-provider.md))                                                                                                                                                                                                             |
+| Engine | Build without, mount at run time                                                                                                                                                                                                                                                                                                                                       |
+| ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Ghidra | Ghidra 12.2+ needs JDK 25. Mount both: `-v /host/ghidra_12.2:/opt/ghidra:ro -v /host/jdk-25:/opt/jdk:ro`. The `rea` wrapper auto-detects `/opt/ghidra` and exports `GHIDRA_INSTALL_DIR`; your JDK 25 at `/opt/jdk` overrides the Debian default. For a non-standard layout, pass paths explicitly: `-e GHIDRA_INSTALL_DIR=/custom/ghidra -e JAVA_HOME=/custom/jdk-25`. |
+| JADX   | Mount `jadx-headless-mcp-0.8.0-all.jar` and set `-e REA_JADX_MCP_JAR=/path/in/container.jar` (needs a JDK; `WITH_JDK=1` ships Debian's `default-jdk-headless` which works for JADX).                                                                                                                                                                                   |
+| Kuna   | `-e REA_KUNA_COMMAND=/path/to/kuna` (mount the binary).                                                                                                                                                                                                                                                                                                                |
+| IDA    | `-e REA_IDA_MCP_CONFIG=...` (see [IDA provider](../providers/ida-provider.md)).                                                                                                                                                                                                                                                                                        |
 
 Run `rea doctor` inside the container to print the exact version and remediation
 for each provider:
@@ -125,12 +136,23 @@ it can reach: either a device exported into the container (USB passthrough or
 network — see [`docker-compose.yml`](https://github.com/morluto/rea/blob/main/docker-compose.yml)
 for a setup that wires both together.
 
+With the `android` profile, `docker compose --profile android up` starts the
+adb server, Redroid, and a one-shot `adb-connect` service that registers the
+Redroid target with the adb server once both are healthy. REA itself does not
+expose `adb connect`, so without this step `list-adb-devices` stays empty. To
+attach to a device on your own network instead of Redroid, bring the `android`
+service down and run `docker compose exec adb adb connect <host>:5555`.
+
 ## Notes
 
 - `rea setup` configures a **client** on the host; it is not needed inside the
   container, because your agent launches the container directly as the MCP server
   (see the snippet above).
-- `node:24-bookworm-slim` and the Debian package index move over time. Pin
-  `BASE_DIGEST` and the `*_VERSION` build args if byte-identical rebuilds matter.
+- `node:24-bookworm-slim` and the Debian package index move over time.
+  `BASE_DIGEST` and the `*_VERSION` build args pin the inputs the Dockerfile
+  controls, but `apt-get update`, the Apktool launcher from
+  `iBotPeaches/Apktool@master`, and `rea-agents`'s own npm install still
+  resolve live; for byte-identical rebuilds, vendor those inputs in a
+  downstream image.
 - Apple-native tools (Mach-O codesign, assetutil, Swift demangle, AX capture)
   require macOS and cannot be installed in a Linux container.
