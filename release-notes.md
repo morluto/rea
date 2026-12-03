@@ -910,6 +910,7 @@
 * **environment:** share varied-call bundle fixtures ([#15800](https://github.com/morluto/rea/issues/15800)) ([6a6f1f8](https://github.com/morluto/rea/commit/6a6f1f827ccf1bfbcb76829830f8c4b3888c978a))
 * **erlang:** share BEAM chunk framing ([#16184](https://github.com/morluto/rea/issues/16184)) ([24573a2](https://github.com/morluto/rea/commit/24573a2a0f964cceb995d1c87a5492f0379bd8dc))
 * **esp-nvs:** share empty service report fixtures ([#16088](https://github.com/morluto/rea/issues/16088)) ([e3496a5](https://github.com/morluto/rea/commit/e3496a5c95faa21bd11abf35b67d0c39cd82a71f))
+* **evaluation:** cover all scenario report totals ([#16484](https://github.com/morluto/rea/issues/16484)) ([74ecd82](https://github.com/morluto/rea/commit/74ecd82a3a6c857d764fd9c6b62470e2872c5e7d))
 * **evaluation:** share completed message fixtures ([#16414](https://github.com/morluto/rea/issues/16414)) ([00d695c](https://github.com/morluto/rea/commit/00d695c944e02294eb8879b1e7bc5564e975d648))
 * **evidence:** share health record fixtures ([#16342](https://github.com/morluto/rea/issues/16342)) ([9958666](https://github.com/morluto/rea/commit/9958666968f555eb3bd84e21fc2694771c13e34f))
 * **evm:** share Solidity CBOR trailer fixtures ([#16399](https://github.com/morluto/rea/issues/16399)) ([20aa2e4](https://github.com/morluto/rea/commit/20aa2e4b29607ed6e5fae983dbcddb7dee9b3b6e))
