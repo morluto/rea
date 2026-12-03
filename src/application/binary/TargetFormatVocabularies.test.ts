@@ -168,6 +168,7 @@ const TARGETS: TargetFixtures = {
   fit: { ...archive, format: "fit" },
   "windows-prefetch": { ...archive, format: "windows-prefetch" },
   swf: { ...archive, format: "swf" },
+  mcuboot: { ...archive, format: "mcuboot" },
   "ntfs-mft": { ...archive, format: "ntfs-mft" },
   "systemd-journal": { ...archive, format: "systemd-journal" },
   "auditd-log": { ...archive, format: "auditd-log" },

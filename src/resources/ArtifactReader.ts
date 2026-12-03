@@ -307,6 +307,7 @@ export interface ArtifactReader {
     | "fit"
     | "windows-prefetch"
     | "swf"
+    | "mcuboot"
     | "qualcomm-mbn"
     | "apple-img4"
     | "ntfs-mft"

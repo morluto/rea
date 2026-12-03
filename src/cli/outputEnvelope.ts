@@ -23,7 +23,11 @@
  */
 import { estimateTokenCount } from "tokenx";
 
-import { renderCliDocument, type CliOutputFormat } from "./cliOutput.js";
+import {
+  renderCliDocument,
+  type CliOutputFormat,
+  type ParsedCliOutputArguments,
+} from "./cliOutput.js";
 import { jsonLinesErrorRecord } from "./jsonLines.js";
 import { formatTokenWindow } from "./tokenWindow.js";
 
@@ -51,6 +55,20 @@ export interface EnvelopePresentation {
   readonly tokenLimit: number | undefined;
   readonly tokenOffset: number | undefined;
 }
+
+/** A failure stays a document when the caller requests a delimited table. */
+export const cliFailurePresentation = (
+  controls: ParsedCliOutputArguments,
+  human: boolean,
+  format = controls.format,
+): EnvelopePresentation => ({
+  format: format === "csv" || format === "tsv" ? "json" : format,
+  human,
+  fullOutput: controls.fullOutput,
+  tokenCount: controls.tokenCount,
+  tokenLimit: controls.tokenLimit,
+  tokenOffset: controls.tokenOffset,
+});
 
 /** `Error: message`, or `Error (CODE): message` for codes other than lookup failures. */
 const humanError = ({ code, message }: CliFailure): string =>
