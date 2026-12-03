@@ -55,32 +55,23 @@ export const firmwareMmioViewItemsSchema = z.union([
   z.array(z.strictObject({ anomaly: z.string(), ...sourceIndex })),
 ]);
 
-const {
-  artifact,
-  architecture,
-  base_address,
-  mmio_only,
-  scan_range,
-  coverage,
-  decoder,
-  counts,
-  svd_profile,
-} = firmwareMmioReportSchema.shape;
-
-export const firmwareMmioPageContextSchema = z.strictObject({
-  artifact,
-  architecture,
-  base_address,
-  mmio_only,
-  scan_range,
-  coverage,
-  decoder,
-  counts,
-  svd_profile,
-  access_count: z.int().nonnegative(),
-  peripheral_group_count: z.int().nonnegative(),
-  anomaly_count: z.int().nonnegative(),
-});
+export const firmwareMmioPageContextSchema = firmwareMmioReportSchema
+  .pick({
+    artifact: true,
+    architecture: true,
+    base_address: true,
+    mmio_only: true,
+    scan_range: true,
+    coverage: true,
+    decoder: true,
+    counts: true,
+    svd_profile: true,
+  })
+  .extend({
+    access_count: z.int().nonnegative(),
+    peripheral_group_count: z.int().nonnegative(),
+    anomaly_count: z.int().nonnegative(),
+  });
 
 const summaryGroupSchema = peripheral_groups.element.omit({
   distinct_addresses: true,
