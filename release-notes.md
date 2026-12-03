@@ -327,6 +327,7 @@
 * **browser:** share scenario artifact difference formatting ([#15710](https://github.com/morluto/rea/issues/15710)) ([8441418](https://github.com/morluto/rea/commit/84414182c9ed6b0154cc903219388b1cee63b132))
 * **browser:** share scenario record page assembly ([#15797](https://github.com/morluto/rea/issues/15797)) ([f0173f7](https://github.com/morluto/rea/commit/f0173f7f308f0a2dbbbc18a2e90808ab0e65fadc))
 * **browser:** share storage fingerprint key selection ([#16364](https://github.com/morluto/rea/issues/16364)) ([ced5981](https://github.com/morluto/rea/commit/ced598117cddde49a9695b19fbed52a0266e80fd))
+* **build:** share Cargo artifact path deduplication ([#16407](https://github.com/morluto/rea/issues/16407)) ([634b893](https://github.com/morluto/rea/commit/634b893269b556e0f2ed82879165519fc1d4487f))
 * **build:** share Cursor plugin metadata reads ([#16382](https://github.com/morluto/rea/issues/16382)) ([d470cc8](https://github.com/morluto/rea/commit/d470cc88b6de461ac2ee45b43d365a9e02cd14cf))
 * **build:** share generated skill text normalization ([#16375](https://github.com/morluto/rea/issues/16375)) ([791d3c6](https://github.com/morluto/rea/commit/791d3c665b16b2791c3d80693effe13a713aed7e))
 * **bun:** share graph suffix reads ([#15975](https://github.com/morluto/rea/issues/15975)) ([4e4b508](https://github.com/morluto/rea/commit/4e4b508509f3788f2faa927d4f7b9176bc6e7f57))
