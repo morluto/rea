@@ -377,6 +377,7 @@
 * **elf:** share empty debug-link build ID records ([#16135](https://github.com/morluto/rea/issues/16135)) ([56f9215](https://github.com/morluto/rea/commit/56f9215346f1ea8104b652880ee6d04566154471))
 * **elf:** share GNU version record accounting ([#16133](https://github.com/morluto/rea/issues/16133)) ([7fe0c02](https://github.com/morluto/rea/commit/7fe0c023c26b61ef6b0018b2d63c85612c9dd2a2))
 * **elf:** share kernel module entry-section validation ([#15875](https://github.com/morluto/rea/issues/15875)) ([48a29fc](https://github.com/morluto/rea/commit/48a29fcc15f0c6e3e265ea5c336fdc26c332b79f))
+* **elf:** share kernel version report fields ([#16286](https://github.com/morluto/rea/issues/16286)) ([f1c1787](https://github.com/morluto/rea/commit/f1c1787b8fb7a72b6027a4395e31e44536648903))
 * **elf:** share note table scanning ([#15488](https://github.com/morluto/rea/issues/15488)) ([ee3f887](https://github.com/morluto/rea/commit/ee3f8879676604f8a630f3e9d479d4e4852206e7))
 * **elf:** share unwind-header result assembly ([#15735](https://github.com/morluto/rea/issues/15735)) ([160df1c](https://github.com/morluto/rea/commit/160df1cda3f833ac0a155ca143e0b558e29a2dd1))
 * **elf:** share version table admission ([#15514](https://github.com/morluto/rea/issues/15514)) ([8535d82](https://github.com/morluto/rea/commit/8535d8215884ab87fbfb6de91fd0f30de8eaad5a))
