@@ -126,6 +126,11 @@ class EntryBudget {
   charge(count: number): void {
     this.#budget.charge(count, () => this.exceeded(this.used + count));
   }
+
+  /** Return a charge whose rows are not retained. */
+  refund(count: number): void {
+    this.#budget.refund(count);
+  }
 }
 
 /**
@@ -610,6 +615,9 @@ const parseSetup = async (
       content: isPackage ? ("package" as const) : ("bundle" as const),
     };
     if (isPackage) {
+      // The payload is the package: its listing rows are not retained beside
+      // the package's own contents, so they are charged once, by readPackage.
+      budget.refund(listing.entries.length);
       const entry = await readPackage(
         bundle,
         `${context.artifact.path}#${payload.location}`,
@@ -646,11 +654,11 @@ const parseSetup = async (
       encrypted: entry.encrypted === true,
     }));
     const packages: SquirrelPackageEntry[] = [];
-    // Member hashes by full logical path; a RELEASES entry resolves to the
-    // member beside it, never to a same-named member elsewhere in the bundle.
-    const hashed = new Map<string, { sha1: string; bytes: number }>();
+    // Member hashes by ZIP record, so members whose names normalize alike
+    // keep their own bytes. A RELEASES entry resolves to the member beside it.
+    const hashed = new Map<FileEntry, { sha1: string; bytes: number }>();
     const hashMember = async (file: (typeof files)[number]) => {
-      const known = hashed.get(file.path);
+      const known = hashed.get(file.entry);
       if (known !== undefined) return { known, bytes: undefined };
       const bytes = await readMember(
         file.entry,
@@ -659,7 +667,7 @@ const parseSetup = async (
         context.signal,
       );
       const facts = { sha1: sha1Of(bytes), bytes: bytes.length };
-      hashed.set(file.path, facts);
+      hashed.set(file.entry, facts);
       return { known: facts, bytes };
     };
     const releasesMembers = files.filter(
@@ -672,6 +680,8 @@ const parseSetup = async (
         limitations.push(SQUIRREL_LIMITATIONS.encryptedMember(file.name));
         continue;
       }
+      // Packages are read in listing order before any RELEASES check, so
+      // every package member is read here exactly once.
       const { known, bytes } = await hashMember(file);
       if (bytes === undefined) continue;
       packages.push(
@@ -707,13 +717,19 @@ const parseSetup = async (
         0,
         releasesMember.path.lastIndexOf("/") + 1,
       );
+      // One index of full member paths, keeping every member that shares one.
+      const byPath = new Map<string, (typeof files)[number][]>();
+      for (const file of files) {
+        const key = file.path.toLowerCase();
+        const shared = byPath.get(key);
+        if (shared === undefined) byPath.set(key, [file]);
+        else shared.push(file);
+      }
       const observeMember = async (
         filename: string,
       ): Promise<SquirrelSiblingObservation> => {
         const target = `${directory}${filename}`;
-        const matches = files.filter(
-          (file) => file.path.toLowerCase() === target.toLowerCase(),
-        );
+        const matches = byPath.get(target.toLowerCase()) ?? [];
         const [only] = matches;
         if (only === undefined) {
           // An incomplete listing cannot establish that a member is absent.
