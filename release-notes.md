@@ -996,6 +996,7 @@
 * **wasm:** reuse inspect provider fixtures ([#16052](https://github.com/morluto/rea/issues/16052)) ([6f70686](https://github.com/morluto/rea/commit/6f7068642eb58beba4aabb169a2f4dbfd40cd648))
 * **wasm:** share comparison Evidence fixtures ([#15847](https://github.com/morluto/rea/issues/15847)) ([0e23515](https://github.com/morluto/rea/commit/0e2351593619653de1c4da7f8a296aa6b2a485a0))
 * **web-bundle:** reuse merged endpoint fixtures ([#16064](https://github.com/morluto/rea/issues/16064)) ([a702a34](https://github.com/morluto/rea/commit/a702a3478fa5f2da953c2f87f4c7e66e88fe58ca))
+* **website:** share worker asset request fixtures ([#16380](https://github.com/morluto/rea/issues/16380)) ([8b7d81e](https://github.com/morluto/rea/commit/8b7d81ecdb65d90ff6a3c55ead84491bffaf5765))
 * **workflow:** reuse limitation provider fixtures ([#16048](https://github.com/morluto/rea/issues/16048)) ([cc137e6](https://github.com/morluto/rea/commit/cc137e61aa273363db16118aaeea0588b15aadad))
 * **xml:** share element-depth refusal assertions ([#15759](https://github.com/morluto/rea/issues/15759)) ([f31076d](https://github.com/morluto/rea/commit/f31076d3ca11ab3a22bea43667f3c34451027d5e))
 * **zip:** share descriptor directory record setup ([#16223](https://github.com/morluto/rea/issues/16223)) ([49c4a91](https://github.com/morluto/rea/commit/49c4a91540f419fd844aa7288c34b3d6e9820cca))
