@@ -818,6 +818,7 @@
 * **javascript:** share graph comparison inputs ([#15763](https://github.com/morluto/rea/issues/15763)) ([55d86fa](https://github.com/morluto/rea/commit/55d86facac584f9884ee10f06b0ba6dd69883fd0))
 * **javascript:** share named call fixture traversal ([#15962](https://github.com/morluto/rea/issues/15962)) ([f02b3e3](https://github.com/morluto/rea/commit/f02b3e3ada232c66d0802c9bf7fdc5a65f61928b))
 * **javascript:** share package subpath fixtures ([#15908](https://github.com/morluto/rea/issues/15908)) ([d4c89cc](https://github.com/morluto/rea/commit/d4c89cc7cbb861298762ddf88fab5ea6aeaf02c3))
+* **javascript:** share semantic graph binding lookups ([#16321](https://github.com/morluto/rea/issues/16321)) ([1b6bc54](https://github.com/morluto/rea/commit/1b6bc54cea5deef9ab3ffe813cf6dc0719d2f171))
 * **javascript:** share single-source map fixtures ([#15874](https://github.com/morluto/rea/issues/15874)) ([8257ffe](https://github.com/morluto/rea/commit/8257ffe5fb8fd04a984ca93132a3d9ca1d101989))
 * **javascript:** share tag fact page requests ([#16012](https://github.com/morluto/rea/issues/16012)) ([9d1b1a0](https://github.com/morluto/rea/commit/9d1b1a0e720219bcafca6ccf2a995a8cb338792d))
 * **javascript:** share version comparison fixture nodes ([#15679](https://github.com/morluto/rea/issues/15679)) ([00b4f99](https://github.com/morluto/rea/commit/00b4f99a6624315057054cb438d992c0c310332f))
