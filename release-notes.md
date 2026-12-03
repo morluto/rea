@@ -912,6 +912,7 @@
 * **sqlite:** share exact schema-name parity assertions ([#15877](https://github.com/morluto/rea/issues/15877)) ([9df3dd2](https://github.com/morluto/rea/commit/9df3dd2fbab4d1ec568284c7e0d5ef05041d1a71))
 * **sqlite:** share inspection fixture requests ([#16119](https://github.com/morluto/rea/issues/16119)) ([58a2256](https://github.com/morluto/rea/commit/58a22567423d42e0d477e32547f89216d80ad250))
 * **swift:** reuse witness table fixture maps ([#16055](https://github.com/morluto/rea/issues/16055)) ([cadaa42](https://github.com/morluto/rea/commit/cadaa428b8ce6a882ef8f2ddd3969438cde27102))
+* **swift:** share relative pointer fixtures ([#16308](https://github.com/morluto/rea/issues/16308)) ([958864a](https://github.com/morluto/rea/commit/958864a2ac3c34348090bb12f36c759559f9b169))
 * **systemd:** share journal scan setup ([#16125](https://github.com/morluto/rea/issues/16125)) ([32cbb5e](https://github.com/morluto/rea/commit/32cbb5e5c05ddb55d3206c5162348fa060ae5384))
 * **ubi:** share volume table padding fixture ([#15529](https://github.com/morluto/rea/issues/15529)) ([a7000d5](https://github.com/morluto/rea/commit/a7000d50880362d84c32d7f317225046d3a37fd6))
 * **uefi:** reuse NVRAM GUID encoding fixture ([#15602](https://github.com/morluto/rea/issues/15602)) ([980e1dd](https://github.com/morluto/rea/commit/980e1ddfd82984ffc8964337b0a24176ee4c4216))
