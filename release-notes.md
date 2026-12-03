@@ -89,6 +89,7 @@
 * **artifacts:** classify member presence from the absent side coverage ([#15200](https://github.com/morluto/rea/issues/15200)) ([7f7d34a](https://github.com/morluto/rea/commit/7f7d34ad7c30a5fe015b642118dd40e8e9ac093d))
 * **artifacts:** derive the DDS payload size for every fixed-size DXGI format ([ea8b79b](https://github.com/morluto/rea/commit/ea8b79b3629558d8d23f2ec6be35c80c94020f85))
 * **artifacts:** distinguish content from containment changes ([#15165](https://github.com/morluto/rea/issues/15165)) ([784c3df](https://github.com/morluto/rea/commit/784c3df92566aa72579226720fcec1beaef8ec8e))
+* **artifacts:** honor expanded_bytes for FIT images and share repeated-range admission ([#16517](https://github.com/morluto/rea/issues/16517)) ([f33f0e1](https://github.com/morluto/rea/commit/f33f0e1c0c7bc9c6f9540c82fbb94ef5f9c03117))
 * **artifacts:** keep universal Mach-O coverage unknown when bytes lie outside every slice ([d4cefde](https://github.com/morluto/rea/commit/d4cefde290f8d517473b1d5ec79e9b4798deb6fc)), refs [#15534](https://github.com/morluto/rea/issues/15534)
 * **artifacts:** normalize Godot PCK member paths for extraction ([#8810](https://github.com/morluto/rea/issues/8810)) ([16a1fc1](https://github.com/morluto/rea/commit/16a1fc17c6f23f000de00a6f6b055cebfe2afa3a))
 * **artifacts:** preserve FAT table coverage for unsupported Mach-O slices ([#15802](https://github.com/morluto/rea/issues/15802)) ([624d2f1](https://github.com/morluto/rea/commit/624d2f1ec14b5fc89bc691c9b6ed9a2d0228fcc5))
