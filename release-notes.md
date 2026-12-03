@@ -528,6 +528,7 @@
 * **oci:** give each inventory its finding recorder ([#15826](https://github.com/morluto/rea/issues/15826)) ([b8c3210](https://github.com/morluto/rea/commit/b8c321097ccf271bc8686cb72ed55d470fd8dd30))
 * **oci:** share metadata string pair parsing ([#15899](https://github.com/morluto/rea/issues/15899)) ([8fa5cfd](https://github.com/morluto/rea/commit/8fa5cfd0db68b10f5257bbbf70f8fbe0318ffab5))
 * **oci:** share referenced blob classification ([#16222](https://github.com/morluto/rea/issues/16222)) ([caa0935](https://github.com/morluto/rea/commit/caa0935064ede5f5ed304f7e2af22de0b946565e))
+* **openapi:** share path operation context ([#16309](https://github.com/morluto/rea/issues/16309)) ([5dd322b](https://github.com/morluto/rea/commit/5dd322bc9c595c97dfe2159cb1c93e58040cabba))
 * **ota:** share partition metadata projection ([#15473](https://github.com/morluto/rea/issues/15473)) ([97364a1](https://github.com/morluto/rea/commit/97364a1bda8be89661b4268b7bbb3bc9650b2f9b))
 * **package:** reuse the archive membership index ([#16083](https://github.com/morluto/rea/issues/16083)) ([ac13b8f](https://github.com/morluto/rea/commit/ac13b8f3a64bde4c4a6d59f188411fd22c992d6d))
 * **package:** reuse the installed PTY capability probe ([#16080](https://github.com/morluto/rea/issues/16080)) ([f5e448a](https://github.com/morluto/rea/commit/f5e448aa73988a352c39890d0ab0106b6a52dfe7))
