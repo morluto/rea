@@ -1,4 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { zstdCompressSync } from "node:zlib";
+import { describe, expect, it, vi } from "vitest";
+import * as expansionBudget from "../domain/artifactExpansionBudget.js";
 import { inspectWebosPackageInputSchema } from "../domain/tvPackage/tvPackage.js";
 import { parseWebosPackage } from "./WebosPackageParser.js";
 
@@ -175,7 +177,7 @@ describe("webOS archive boundaries", () => {
     },
   );
   it.each(["control", "appinfo.json"])(
-    "ignores duplicate %s beyond max_entries",
+    "rejects duplicate %s beyond max_entries",
     async (name) => {
       const archiveName = name === "control" ? "control.tar" : "data.tar";
       const result = await parseWebosPackage(
@@ -190,11 +192,9 @@ describe("webOS archive boundaries", () => {
         ]),
         { ...input, max_entries: 1 },
       );
-      expect(
-        name === "control" ? result.control : result.appinfo,
-      ).not.toBeNull();
+      expect(name === "control" ? result.control : result.appinfo).toBeNull();
       expect(result.coverage.truncated).toBe(true);
-      expect(result.coverage.limitations.join(" ")).not.toMatch(/duplicate/i);
+      expect(result.coverage.limitations.join(" ")).toMatch(/duplicate/i);
     },
   );
   it.each([
@@ -213,6 +213,36 @@ describe("webOS archive boundaries", () => {
       expect(result.coverage.limitations.join(" ")).toMatch(message);
     },
   );
+  it("reports zstd output budget exhaustion", async () => {
+    const budget = vi
+      .spyOn(expansionBudget, "artifactExpansionBudgetBytes")
+      .mockReturnValue(32);
+    try {
+      await expect(
+        parseWebosPackage(
+          ar([
+            [
+              "data.tar.zst",
+              zstdCompressSync(tar([{ name: "file", body: "x" }])),
+            ],
+          ]),
+          input,
+        ),
+      ).rejects.toMatchObject({
+        failure: {
+          kind: "limit",
+          limit: { name: "max_expansion_bytes", maximum: 32 },
+        },
+      });
+    } finally {
+      budget.mockRestore();
+    }
+  });
+  it("reports malformed zstd streams", async () => {
+    await expect(
+      parseWebosPackage(ar([["data.tar.zst", Buffer.from("invalid")]]), input),
+    ).rejects.toMatchObject({ failure: { kind: "malformed" } });
+  });
   it("rejects truncated archive entry data", async () => {
     const complete = tar([{ name: "file", body: "x".repeat(1024) }]);
     const truncated = complete.subarray(0, 1024);

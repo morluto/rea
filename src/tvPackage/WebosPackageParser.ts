@@ -122,9 +122,36 @@ const decompressTarMember = async (
     lower.endsWith(".tar.zst") ||
     (raw.byteLength >= 4 && raw.subarray(0, 4).equals(ZSTD_MAGIC))
   ) {
-    const out = zstdDecompressSync(raw, {
-      maxOutputLength: Math.min(budget.remaining, ZSTD_WINDOW_MAX_BYTES),
-    });
+    let out: Buffer;
+    try {
+      out = zstdDecompressSync(raw, {
+        maxOutputLength: Math.max(
+          1,
+          Math.min(budget.remaining, ZSTD_WINDOW_MAX_BYTES),
+        ),
+      });
+    } catch (cause: unknown) {
+      if (
+        typeof cause === "object" &&
+        cause !== null &&
+        "code" in cause &&
+        cause.code === "ERR_BUFFER_TOO_LARGE"
+      )
+        throw decodeLimit(
+          WEBOS_PACKAGE_FORMAT,
+          "Expanded tar.zst exceeds archive budget.",
+          {
+            name: "max_expansion_bytes",
+            maximum: budget.maximum,
+          },
+          { cause },
+        );
+      throw malformedInput(
+        WEBOS_PACKAGE_FORMAT,
+        "Unreadable tar.zst archive.",
+        { cause },
+      );
+    }
     budget.charge(out.byteLength, () =>
       decodeLimit(
         WEBOS_PACKAGE_FORMAT,
@@ -254,6 +281,7 @@ const walkTarEntries = (
   readonly totalEntries: number;
   readonly truncated: boolean;
   readonly manifests: TarEntryRecord[];
+  readonly duplicateManifests: boolean;
 } => {
   if (tarBytes.byteLength % TAR_BLOCK_BYTES !== 0)
     throw malformedInput(
@@ -267,6 +295,7 @@ const walkTarEntries = (
   const globalPax: Partial<Record<"path" | "linkpath", string>> = {};
   let localPax: Partial<Record<"path" | "linkpath", string>> = {};
   const manifests: TarEntryRecord[] = [];
+  let manifestCount = 0;
   let ended = false;
 
   while (offset + TAR_BLOCK_BYTES <= tarBytes.byteLength) {
@@ -322,12 +351,13 @@ const walkTarEntries = (
     if (isTarDirectoryHeader(typeflag, combinedName)) continue;
     totalEntries += 1;
     if (
-      totalEntries <= maxEntries &&
-      (entry.path === manifestName ||
-        entry.path.endsWith(`/${manifestName}`)) &&
-      manifests.length < 2
-    )
-      manifests.push(entry);
+      entry.path === manifestName ||
+      entry.path.endsWith(`/${manifestName}`)
+    ) {
+      manifestCount += 1;
+      if (totalEntries <= maxEntries && manifests.length === 0)
+        manifests.push(entry);
+    }
     if (entries.length < maxEntries) entries.push(entry);
   }
   if (!ended)
@@ -339,6 +369,7 @@ const walkTarEntries = (
   return {
     entries,
     manifests,
+    duplicateManifests: manifestCount > 1,
     totalEntries,
     truncated: totalEntries > maxEntries,
   };
@@ -552,12 +583,12 @@ const readControlArchive = async (
           "Control archive listing was truncated by max_entries.",
         );
       const controlEntry = walked.manifests[0];
-      if (controlEntry === undefined) {
-        limitations.add(WEBOS_LIMITATIONS.noControl);
-      } else if (walked.manifests.length > 1) {
+      if (walked.duplicateManifests) {
         limitations.add(
           "Duplicate control manifest candidates were not parsed.",
         );
+      } else if (controlEntry === undefined) {
+        limitations.add(WEBOS_LIMITATIONS.noControl);
       } else if (
         controlEntry.typeflag !== 0 &&
         controlEntry.typeflag !== TAR_TYPEFLAGS.regular[0]
@@ -642,12 +673,12 @@ const readAppInfo = (
   let examinedManifestBytes = 0;
   let unreadableEntries = 0;
   const appInfoEntry = walked.manifests[0];
-  if (appInfoEntry === undefined) {
-    limitations.add(WEBOS_LIMITATIONS.noAppInfo);
-  } else if (walked.manifests.length > 1) {
+  if (walked.duplicateManifests) {
     limitations.add(
       "Duplicate appinfo.json manifest candidates were not parsed.",
     );
+  } else if (appInfoEntry === undefined) {
+    limitations.add(WEBOS_LIMITATIONS.noAppInfo);
   } else if (
     appInfoEntry.typeflag !== 0 &&
     appInfoEntry.typeflag !== TAR_TYPEFLAGS.regular[0]
