@@ -17,7 +17,7 @@ import {
   selectedViewPage,
 } from "./analysisViewCoverage.js";
 import {
-  assertOwnedView,
+  ownedView,
   type AdmittedView,
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
@@ -234,96 +234,82 @@ const scriptRow = ({
   return { ...metadata, source: { included: true, artifact } };
 };
 
-const sectionOf = (
-  report: WebPageInspection,
-  collection: Exclude<WebPageView["collection"], "script-source">,
-): z.output<typeof webPageSectionSchema> => {
-  switch (collection) {
-    case "dom": {
-      const { nodes: _nodes, ...dom } = report.dom;
-      return { dom };
-    }
-    case "accessibility": {
-      const { nodes: _nodes, ...accessibility } = report.accessibility;
-      return { accessibility };
-    }
-    case "console": {
-      const { events: _events, ...context } = report.console;
-      return { console: context };
-    }
-    case "network": {
-      const {
-        requests: _requests,
-        websocket_connections: _sockets,
-        ...network
-      } = report.network;
-      return { network };
-    }
-    case "scripts": {
-      const { items: _items, ...scripts } = report.scripts;
-      return { scripts };
-    }
-    default:
-      return {};
-  }
-};
-
 const selectRows = (
   report: WebPageInspection,
   view: Exclude<WebPageView, { collection: "script-source" }>,
 ) => {
+  const page = <Row, Item>(
+    rows: readonly Row[],
+    section: z.output<typeof webPageSectionSchema>,
+    matches: ((row: Row) => boolean) | undefined,
+    project: (row: Row) => Item,
+  ) => ({ section, ...selectViewRows(rows, view, matches, project) });
   switch (view.collection) {
-    case "dom":
-      return selectViewRows(
-        report.dom.nodes,
-        view,
+    case "dom": {
+      const { nodes, ...dom } = report.dom;
+      return page(
+        nodes,
+        { dom },
         matching(view.node_names, (row) => row.node_name),
         identity,
       );
-    case "accessibility":
-      return selectViewRows(
-        report.accessibility.nodes,
-        view,
+    }
+    case "accessibility": {
+      const { nodes, ...accessibility } = report.accessibility;
+      return page(
+        nodes,
+        { accessibility },
         matching(view.roles, (row) => row.role),
         identity,
       );
-    case "console":
-      return selectViewRows(
-        report.console.events,
-        view,
+    }
+    case "console": {
+      const { events, ...context } = report.console;
+      return page(
+        events,
+        { console: context },
         matching(view.types, (row) => row.type),
         identity,
       );
-    case "network":
-      return selectViewRows(
-        report.network.requests,
-        view,
+    }
+    case "network": {
+      const {
+        requests,
+        websocket_connections: _sockets,
+        ...network
+      } = report.network;
+      return page(
+        requests,
+        { network },
         matching(view.methods, (row) => row.method),
         identity,
       );
-    case "scripts":
-      return selectViewRows(report.scripts.items, view, undefined, scriptRow);
+    }
+    case "scripts": {
+      const { items, ...scripts } = report.scripts;
+      return page(items, { scripts }, undefined, scriptRow);
+    }
     case "resources":
-      return selectViewRows(report.resources, view, undefined, identity);
+      return page(report.resources, {}, undefined, identity);
     case "frames":
-      return selectViewRows(report.frames, view, undefined, identity);
+      return page(report.frames, {}, undefined, identity);
     case "workers":
-      return selectViewRows(report.workers, view, undefined, identity);
+      return page(report.workers, {}, undefined, identity);
   }
 };
 
 /** Project a retained page capture's summary or one page of a collection. */
 export const projectWebPageView = (
   parent: AnalysisViewParent,
-  selected: AdmittedView,
+  admitted: AdmittedView,
 ) => {
-  if (selected.kind !== "web-page" && selected.kind !== "summary")
-    return invalidAnalysisView("Select a web-page or summary view.", "kind");
-  assertOwnedView<SummaryAnalysisView | WebPageView>(
-    selected,
+  const selected = ownedView<SummaryAnalysisView | WebPageView>(
+    admitted,
     "summary",
     "web-page",
   );
+  if (selected === undefined)
+    return invalidAnalysisView("Select a web-page or summary view.", "kind");
   const parsed = readReport(parent);
   if (!parsed.ok) return parsed;
   const report = parsed.value;
@@ -375,12 +361,12 @@ export const projectWebPageView = (
       coverage: text.value.coverage,
     });
   }
-  const rows = selectRows(report, selected);
+  const { section, ...rows } = selectRows(report, selected);
   return ok({
     ...context,
     kind: "web-page" as const,
     view: selected,
-    section: sectionOf(report, selected.collection),
+    section,
     ...selectedViewPage(selected.offset, rows),
   });
 };

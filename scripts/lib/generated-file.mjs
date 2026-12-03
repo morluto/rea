@@ -1,6 +1,14 @@
 import { readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
+/** Read the shared generation or check mode, rejecting unknown arguments. */
+export function checkOnly(generator, args = process.argv.slice(2)) {
+  const unknown = args.find((argument) => argument !== "--check");
+  if (unknown !== undefined)
+    throw new Error(`Unknown ${generator} option: ${unknown}`);
+  return args.length > 0;
+}
+
 const isMissing = (cause) =>
   typeof cause === "object" &&
   cause !== null &&

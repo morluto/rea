@@ -1,5 +1,9 @@
 import { viewParentIdentity } from "./viewParentIdentity.js";
-import { filterSet } from "./selectViewRows.js";
+import {
+  filterSet,
+  pickSourceOrderedFields,
+  selectViewRows,
+} from "./selectViewRows.js";
 import { analysisViewPageFields } from "./analysisViewPageFields.js";
 import { z } from "zod";
 import {
@@ -196,30 +200,16 @@ const selectRows = (source: readonly (Row | string)[], view: PageRequest) => {
     return {
       source_index,
       record:
-        fields === undefined
-          ? record
-          : Object.fromEntries(
-              Object.entries(record).filter(([key]) => fields.has(key)),
-            ),
+        fields === undefined ? record : pickSourceOrderedFields(record, fields),
     };
   };
-  if (view.indices === undefined)
-    return {
-      total: source.length,
-      rows: source
-        .slice(view.offset, view.offset + view.limit)
-        .map((value, index) => project(value, view.offset + index)),
-    };
-  const indices = [...new Set(view.indices)]
-    .filter((index) => index < source.length)
-    .sort((left, right) => left - right);
-  return {
-    total: indices.length,
-    // The format owner validated a dense collection; these indices are in range.
-    rows: indices
-      .slice(view.offset, view.offset + view.limit)
-      .map((index) => project(source[index]!, index)),
-  };
+  return selectViewRows(
+    source,
+    view,
+    undefined,
+    project,
+    filterSet(view.indices),
+  );
 };
 
 /** Query the owner's parsed observations without reopening the target. */

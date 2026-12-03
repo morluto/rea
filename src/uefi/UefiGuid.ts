@@ -1,8 +1,9 @@
+import { BINARY_GUID_BYTES, formatBinaryGuid } from "../domain/binaryGuid.js";
 import { createBinaryReaderCache } from "../domain/binaryContainer.js";
 import { Buffer } from "node:buffer";
 
 /** UEFI GUIDs are 16 raw bytes rendered as 8-4-4-4-12 hex digits. */
-export const GUID_LENGTH = 16;
+export const GUID_LENGTH = BINARY_GUID_BYTES;
 
 const guidReader = createBinaryReaderCache(true, "UEFI GUID");
 
@@ -19,19 +20,7 @@ export function formatGuidLittleEndian(
   if (offset < 0 || offset + GUID_LENGTH > buffer.length) {
     return null;
   }
-  const reader = guidReader(buffer);
-  const data1 = reader.u32(offset).toString(16).padStart(8, "0");
-  const data2 = reader
-    .u16(offset + 4)
-    .toString(16)
-    .padStart(4, "0");
-  const data3 = reader
-    .u16(offset + 6)
-    .toString(16)
-    .padStart(4, "0");
-  const clockSeq = buffer.toString("hex", offset + 8, offset + 10);
-  const node = buffer.toString("hex", offset + 10, offset + GUID_LENGTH);
-  return `${data1}-${data2}-${data3}-${clockSeq}-${node}`;
+  return formatBinaryGuid(guidReader(buffer), offset);
 }
 
 const GUID_TEXT =

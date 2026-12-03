@@ -11,6 +11,10 @@ import {
   parsePowerPcReadelf,
 } from "./ppc-checks.mjs";
 
+/** The strict-assert failure for one observed value and its expectation. */
+const mismatch = (actual: unknown, expected: unknown) =>
+  expect.objectContaining({ actual, expected });
+
 // GNU readelf 2.47 output for the source-owned Clang 23 / LLD fixture.
 // This tests the reader boundary, not Ghidra; the real lane rebuilds it.
 const readelf = `ELF Header:
@@ -89,24 +93,43 @@ describe("PowerPC real-verifier independent expectations", () => {
   });
 
   it.each([
-    ["wrong class", "ELF32", "ELF64"],
-    ["wrong byte order", "big endian", "little endian"],
+    ["wrong class", "ELF32", "ELF64", mismatch("ELF64", "ELF32")],
+    [
+      "wrong byte order",
+      "big endian",
+      "little endian",
+      mismatch("little", "big"),
+    ],
     [
       "wrong machine",
       "Machine:                           PowerPC",
       "Machine: PowerPC64",
+      mismatch("PowerPC64", "PowerPC"),
     ],
-    ["wrong object type", "EXEC (Executable file)", "DYN (Shared object file)"],
+    [
+      "wrong object type",
+      "EXEC (Executable file)",
+      "DYN (Shared object file)",
+      expect.objectContaining({ actual: "DYN (Shared object file)" }),
+    ],
     [
       "wrong flags",
       "Flags:                             0x0",
       "Flags: 0x80000000",
+      mismatch(0x80000000, 0),
     ],
-    ["missing symbol", "rea_ppc_probe", "unrelated_probe"],
+    [
+      "missing symbol",
+      "rea_ppc_probe",
+      "unrelated_probe",
+      "Missing or ambiguous readelf symbol rea_ppc_probe",
+    ],
   ])(
     "rejects %s instead of returning a guessed fixture interpretation",
-    (_name, from, to) => {
-      expect(() => parsePowerPcReadelf(readelf.replace(from, to))).toThrow();
+    (_name, from, to, failure) => {
+      expect(() => parsePowerPcReadelf(readelf.replace(from, to))).toThrow(
+        failure,
+      );
     },
   );
 
@@ -123,13 +146,13 @@ describe("PowerPC real-verifier independent expectations", () => {
         { ...image, language_id: "PowerPC:BE:32:e500" },
         sha256,
       ),
-    ).toThrow();
+    ).toThrow(mismatch("PowerPC:BE:32:e500", "PowerPC:BE:32:default"));
     expect(() =>
       assertPowerPcLoadedImage(
         { ...image, compiler_spec_id: "macosx" },
         sha256,
       ),
-    ).toThrow();
+    ).toThrow(mismatch("macosx", "default"));
     expect(() =>
       assertPowerPcLoadedImage(
         {
@@ -140,7 +163,7 @@ describe("PowerPC real-verifier independent expectations", () => {
         },
         sha256,
       ),
-    ).toThrow();
+    ).toThrow("Ghidra loaded source identity changed");
   });
 
   it("checks exact probe bytes, immediate and conditional destination", () => {
@@ -150,10 +173,10 @@ describe("PowerPC real-verifier independent expectations", () => {
   it("rejects plausible nonempty but incorrect instruction observations", () => {
     expect(() =>
       assertPowerPcProbe({ ...move, bytes: "38641235" }, branch, "0x10010224"),
-    ).toThrow();
+    ).toThrow(mismatch("38641235", "38641234"));
     expect(() =>
       assertPowerPcProbe({ ...move, length: 2 }, branch, "0x10010224"),
-    ).toThrow();
+    ).toThrow(mismatch(2, 4));
     expect(() =>
       assertPowerPcProbe(
         {
@@ -165,7 +188,7 @@ describe("PowerPC real-verifier independent expectations", () => {
         branch,
         "0x10010224",
       ),
-    ).toThrow();
+    ).toThrow("ADDI immediate was not recovered");
     expect(() =>
       assertPowerPcProbe(
         move,
@@ -175,19 +198,21 @@ describe("PowerPC real-verifier independent expectations", () => {
         },
         "0x10010224",
       ),
-    ).toThrow();
+    ).toThrow(mismatch([0x10010230n], [0x10010234n]));
     expect(() =>
       assertPowerPcProbe(
         move,
         { ...branch, flow: { ...branch.flow, conditional: false } },
         "0x10010224",
       ),
-    ).toThrow();
+    ).toThrow(mismatch(false, true));
   });
 
   it("checks the big-endian global word", () => {
     assertPowerPcGlobal("00000007");
-    expect(() => assertPowerPcGlobal("07000000")).toThrow();
+    expect(() => assertPowerPcGlobal("07000000")).toThrow(
+      mismatch("07000000", "00000007"),
+    );
   });
 });
 
@@ -276,21 +301,37 @@ describe("PPC64 real-verifier independent expectations", () => {
   });
 
   it.each([
-    ["wrong byte order", "little endian", "big endian"],
-    ["wrong machine", "PowerPC64", "PowerPC"],
-    ["ELFv1 flags", "0x2, abiv2", "0x1, abiv1"],
-    ["shared object", "EXEC (Executable file)", "DYN (Shared object file)"],
+    [
+      "wrong byte order",
+      "little endian",
+      "big endian",
+      mismatch("big", "little"),
+    ],
+    ["wrong machine", "PowerPC64", "PowerPC", mismatch("PowerPC", "PowerPC64")],
+    [
+      "ELFv1 flags",
+      "0x2, abiv2",
+      "0x1, abiv1",
+      "Fixture ELF flags are not the ELFv2 ABI",
+    ],
+    [
+      "shared object",
+      "EXEC (Executable file)",
+      "DYN (Shared object file)",
+      expect.objectContaining({ actual: "DYN (Shared object file)" }),
+    ],
     [
       "missing local entry",
       "DEFAULT [<localentry>: 8]     4 rea_ppc64_entry",
       "DEFAULT    4 rea_ppc64_entry",
+      "rea_ppc64_entry local entry offset differs from the fixture's TOC use",
     ],
   ])(
     "rejects %s instead of returning a guessed fixture interpretation",
-    (_name, from, to) => {
+    (_name, from, to, failure) => {
       expect(() =>
         parsePowerPc64Readelf(readelf64.replace(from, to), "little"),
-      ).toThrow();
+      ).toThrow(failure);
     },
   );
 
@@ -303,8 +344,10 @@ describe("PPC64 real-verifier independent expectations", () => {
         sha256,
         "little",
       ),
-    ).toThrow();
-    expect(() => assertPowerPc64LoadedImage(image64, sha256, "big")).toThrow();
+    ).toThrow(mismatch("PowerPC:LE:64:default", LE64));
+    expect(() => assertPowerPc64LoadedImage(image64, sha256, "big")).toThrow(
+      mismatch(LE64, "PowerPC:BE:64:A2ALT"),
+    );
   });
 
   it("checks probe words in file byte order, including the VSX instruction", () => {
@@ -324,7 +367,7 @@ describe("PPC64 real-verifier independent expectations", () => {
         probe64,
         "little",
       ),
-    ).toThrow();
+    ).toThrow(mismatch("38641234", "34126438"));
   });
 
   it("rejects a VSX word the language did not decode", () => {
@@ -343,13 +386,15 @@ describe("PPC64 real-verifier independent expectations", () => {
         probe64,
         "little",
       ),
-    ).toThrow();
+    ).toThrow(mismatch("not-in-listing", "decoded"));
   });
 
   it("checks the global doubleword in each byte order", () => {
     assertPowerPc64Global("0807060504030201", "little");
     assertPowerPc64Global("0102030405060708", "big");
-    expect(() => assertPowerPc64Global("0102030405060708", "little")).toThrow();
+    expect(() => assertPowerPc64Global("0102030405060708", "little")).toThrow(
+      mismatch("0102030405060708", "0807060504030201"),
+    );
   });
 
   it("requires the global entry to be a thunk to the local-entry body", () => {
@@ -364,13 +409,13 @@ describe("PPC64 real-verifier independent expectations", () => {
         dossier(pair.local, false, null),
         pair,
       ),
-    ).toThrow();
+    ).toThrow(mismatch(false, true));
     expect(() =>
       assertPowerPc64EntryPair(
         dossier(pair.global, true, "0x100102d4"),
         dossier(pair.local, false, null),
         pair,
       ),
-    ).toThrow();
+    ).toThrow(mismatch(0x100102d4n, 0x100102d8n));
   });
 });

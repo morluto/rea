@@ -87,6 +87,36 @@ export interface UtmpFormatProfile {
   readonly reservedMemberName: string;
 }
 
+type UtmpLayout = Omit<
+  UtmpFormatProfile,
+  "name" | "byteOrder" | "sessionPadBefore"
+>;
+
+const endianProfiles = (
+  name: Exclude<UtmpFormatProfile["name"], `${string}-be`>,
+  {
+    recordBytes,
+    sessionBytes,
+    sessionPadBytes,
+    timeBytes,
+    addressSigned,
+    reservedMemberName,
+  }: UtmpLayout,
+): readonly UtmpFormatProfile[] =>
+  (["little", "big"] as const).map((byteOrder) =>
+    Object.freeze({
+      name: byteOrder === "big" ? `${name}-be` : name,
+      recordBytes,
+      byteOrder,
+      sessionBytes,
+      sessionPadBytes,
+      sessionPadBefore: byteOrder === "big" && sessionPadBytes !== 0,
+      timeBytes,
+      addressSigned,
+      reservedMemberName,
+    }),
+  );
+
 /**
  * Supported layouts.
  *
@@ -97,73 +127,31 @@ export interface UtmpFormatProfile {
  */
 export const UTMP_FORMAT_PROFILES: readonly UtmpFormatProfile[] = Object.freeze(
   [
-    {
-      name: "glibc-time32",
+    ...endianProfiles("glibc-time32", {
       recordBytes: 384,
-      byteOrder: "little",
       sessionBytes: 4,
       sessionPadBytes: 0,
-      sessionPadBefore: false,
       timeBytes: 4,
       addressSigned: true,
       reservedMemberName: "__glibc_reserved",
-    },
-    {
-      name: "glibc-time32-be",
-      recordBytes: 384,
-      byteOrder: "big",
-      sessionBytes: 4,
-      sessionPadBytes: 0,
-      sessionPadBefore: false,
-      timeBytes: 4,
-      addressSigned: true,
-      reservedMemberName: "__glibc_reserved",
-    },
-    {
-      name: "glibc-time64",
+    }),
+    ...endianProfiles("glibc-time64", {
       recordBytes: 400,
-      byteOrder: "little",
       sessionBytes: 8,
       sessionPadBytes: 0,
-      sessionPadBefore: false,
       timeBytes: 8,
       addressSigned: true,
       reservedMemberName: "__glibc_reserved",
-    },
-    {
-      name: "glibc-time64-be",
+    }),
+    ...endianProfiles("musl-time64", {
       recordBytes: 400,
-      byteOrder: "big",
-      sessionBytes: 8,
-      sessionPadBytes: 0,
-      sessionPadBefore: false,
-      timeBytes: 8,
-      addressSigned: true,
-      reservedMemberName: "__glibc_reserved",
-    },
-    {
-      name: "musl-time64",
-      recordBytes: 400,
-      byteOrder: "little",
       sessionBytes: 4,
       sessionPadBytes: 4,
-      sessionPadBefore: false,
       timeBytes: 8,
       addressSigned: false,
       reservedMemberName: "__unused",
-    },
-    {
-      name: "musl-time64-be",
-      recordBytes: 400,
-      byteOrder: "big",
-      sessionBytes: 4,
-      sessionPadBytes: 4,
-      sessionPadBefore: true,
-      timeBytes: 8,
-      addressSigned: false,
-      reservedMemberName: "__unused",
-    },
-  ].map((candidate) => Object.freeze(candidate) as UtmpFormatProfile),
+    }),
+  ],
 );
 
 export interface UtmpRecord {

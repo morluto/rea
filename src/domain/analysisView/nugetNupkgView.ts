@@ -1,3 +1,4 @@
+import { artifactSummaryViewFields } from "./analysisViewBase.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
 import { nugetNupkgSchema } from "../nuget/nupkg.js";
@@ -10,10 +11,7 @@ import {
 } from "./analysisViewShape.js";
 import { invalidAnalysisView } from "./analysisViewErrors.js";
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
-import {
-  boundedViewLimitations,
-  completeWithinViewCoverage,
-} from "./analysisViewCoverage.js";
+import { boundedViewLimitations } from "./analysisViewCoverage.js";
 
 /** Package identity and counts; member rows and dependencies stay in the complete parent. */
 export const nugetNupkgSummarySchema = nugetNupkgSchema
@@ -47,31 +45,31 @@ export const projectNugetNupkgView = (
   const parsed = readReport(parent);
   if (!parsed.ok) return parsed;
   const report = parsed.value;
+  const summary = {
+    artifact: report.artifact,
+    identity: report.identity,
+    license: report.license,
+    repository: report.repository,
+    nuspec: report.nuspec,
+    coverage: report.coverage,
+    dependency_group_count: report.dependency_groups.length,
+    dependency_count: report.dependency_groups.reduce(
+      (total, group) => total + group.dependencies.length,
+      0,
+    ),
+    content_count: report.contents.length,
+    limitation_count: report.limitations.length,
+  };
+  const { artifact, ...fields } = artifactSummaryViewFields(
+    view,
+    summary,
+    summary.content_count,
+  );
   return ok({
     ...viewParentIdentity(parent, "inspect_nuget_nupkg"),
-    artifact: {
-      path: report.artifact.path,
-      sha256: report.artifact.sha256,
-    },
+    artifact,
     limitations: boundedViewLimitations(parent, report.limitations),
     unknowns: [],
-    kind: "summary" as const,
-    view,
-    summary: {
-      artifact: report.artifact,
-      identity: report.identity,
-      license: report.license,
-      repository: report.repository,
-      nuspec: report.nuspec,
-      coverage: report.coverage,
-      dependency_group_count: report.dependency_groups.length,
-      dependency_count: report.dependency_groups.reduce(
-        (total, group) => total + group.dependencies.length,
-        0,
-      ),
-      content_count: report.contents.length,
-      limitation_count: report.limitations.length,
-    },
-    coverage: completeWithinViewCoverage(report.contents.length),
+    ...fields,
   });
 };

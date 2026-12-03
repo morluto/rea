@@ -95,6 +95,24 @@ const entriesOf = async (
   }
 };
 
+it("refuses cpio members past the member allowance without claiming a total", () => {
+  const archive = buildCpioOdc(
+    Array.from({ length: 5 }, (_, index) => ({
+      name: `f${String(index)}`,
+      mode: 0o100644,
+      data: Buffer.from("x"),
+    })),
+  );
+  const parsed = parseCpioOdcPrefix(archive, 2, 2);
+  expect(parsed.members).toHaveLength(2);
+  expect(parsed.failure).toMatchObject({
+    kind: "limit",
+    failure: { limit: { name: "macos_pkg_cpio_members", maximum: 2 } },
+  });
+  // cpio declares no member count, so the stop says nothing about the total.
+  expect(parsed.failure).not.toHaveProperty("failure.limit.required");
+});
+
 it("round-trips odc cpio members including a symlink", () => {
   const archive = buildCpioOdc([
     { name: "hello.txt", mode: 0o100644, data: Buffer.from("hi") },
@@ -1037,6 +1055,34 @@ it("refuses open() of an oversize gzip member without inflating", async () => {
   }
 });
 
+it.each(["scripts", "payload"] as const)(
+  "retains compression from the first %s archive with members",
+  async (role) => {
+    const name = role === "scripts" ? "Scripts" : "Payload";
+    const member = (name: string) => ({ name, mode: 0o100644 });
+    const archives = [
+      buildCpioOdc([]),
+      gzipCpio([member("preinstall")]),
+      buildCpioOdc([member("postinstall")]),
+    ];
+    const files = archives.map((bytes, i) => ({
+      path: String(i) + ".pkg/" + name,
+      bytes,
+    }));
+    const { reader } = await entriesOf(buildXar({ files }));
+    try {
+      const archive = reader.formatMetadata()?.[role];
+      expect(archive?.compression).toBe("gzip-cpio-odc");
+      const names = archive?.members.map(({ name }) => name);
+      expect(names).toEqual(["preinstall", "postinstall"]);
+      if (role === "scripts")
+        expect(archive).toMatchObject({ preinstall: true, postinstall: true });
+    } finally {
+      await reader.close();
+    }
+  },
+);
+
 it("expands Scripts and Payload for every product-archive component", async () => {
   const { reader, entries, coverage } = await entriesOf(
     buildMultiComponentProductArchive(),
@@ -1734,7 +1780,7 @@ it("reports a deep TOC as the XML element-depth allowance", async () => {
       translateArtifactFailure("inspect_artifact", path, failure),
     ),
   ).toMatchObject({
-    code: "partial",
+    code: "resource_constraint",
     details: {
       boundary: "capacity",
       reported_limits: {

@@ -9,9 +9,11 @@ the [limit inventory](rea-limit-inventory.md), and the
 
 `inspect_analysis_settings` lists the curated settings, their current and launch
 values, source, bounds, application point and relevant operation names. Filters
-by exact setting IDs, provider or operation intersect. Inspection marks active
-worker values as `not_observed` and distinguishes known server limits from
-unknown client deadlines and receive buffers.
+by exact setting IDs, provider or operation intersect. An operation must be an
+advertised tool name or an operation a setting lists; any other name is refused
+as `invalid_request`, while a tool with no editable settings returns an empty
+list. Inspection marks active worker values as `not_observed` and distinguishes
+known server limits from unknown client deadlines and receive buffers.
 
 `update_analysis_settings` accepts an atomic `changes` array. Each entry names
 an exact `setting` and either `action: "set"` with a schema-validated `value`, or
@@ -89,6 +91,11 @@ describes coverage and how to continue.
 Frida process discovery applies `limit` and `offset` after enumerating the
 selected device. It reports `total_processes` and `truncated`. Moving to another
 page runs a fresh discovery on that device.
+
+`inspect_evtx_archive` walks every record but lists at most `max_records`
+(default and maximum 20,000, which bounds retained Evidence) from the
+zero-based `offset`. `page.total` counts every record and `page.next_offset`
+continues; see the [event log guide](../guides/data/evtx-archives.md#page-through-the-records).
 
 `inspect_gpu_code_objects` accepts per-call budgets `max_object_bytes` (default
 and maximum 128 MiB), `max_work_bytes` (default and maximum 512 MiB, covering
@@ -438,7 +445,8 @@ and settings inspection reports it. The stdio frame limit,
 `REA_MCP_MAX_RESPONSE_BYTES`, stays a separate transport safety net.
 
 When complete Evidence fits, it is delivered inline as before. When it does
-not, the work is never refused or truncated:
+not, the work is never truncated, and it is refused only when even its summary
+does not fit:
 
 - MCP retains the complete Evidence in the session and returns
   `{"summary": …, "delivery": …}`, the shape the CLI prints. `summary` is the
@@ -451,14 +459,26 @@ not, the work is never refused or truncated:
   is its serialization, so the facts reach the model whether its client
   forwards only `structuredContent` (Codex, VS Code) or only text (Gemini
   CLI, LangChain). Each budgeted tool's output schema admits this result.
+- When the summary itself is over the budget, MCP returns a
+  `resource_constraint` error instead. The complete Evidence is still retained,
+  and `details.reported_limits.agent_budget` carries the same delivery facts,
+  including `next`, so the next call pages the record within the budget.
+  The CLI prints the delivery facts without the summary, and `--evidence_output`
+  or the retained-Evidence cache still holds the complete Evidence that
+  `delivery.next` pages.
 - `inspect_analysis_view` with view
   `{kind: "evidence-json", offset, limit}` pages the exact JSON text of the
   retained record in UTF-16 code units. It is the recovery every client can
   follow. Joining every page in offset order
   reproduces it exactly, and no page splits a surrogate pair. With `limit`
-  omitted a page holds at most 24,576 bytes of escaped UTF-8 text, so with
-  its view Evidence it fits the default budget for any characters; an explicit `limit` counts code units,
-  up to 1,048,576. The producer's own views (`managed-members`, `inventory`
+  omitted, each page is the largest whose view Evidence (the page text with
+  its identity, subject, source and coverage, measured as delivered) fits
+  the effective agent result budget, up to 1,048,576 code units, so `next`
+  and every page after it fit for any characters. When that Evidence alone
+  exceeds the budget, as a very long subject path can at the minimum, each
+  page holds one character and exceeds the budget rather than stopping.
+  An explicit `limit` counts code units, up to 1,048,576, and is not sized
+  to the budget. The producer's own views (`managed-members`, `inventory`
   and so on) select facts more cheaply.
 - For clients that read MCP resources, the summary also carries a
   `resource_link` to `rea://evidence/<evidence_id>`, named

@@ -619,7 +619,11 @@ it("cancels in-flight initialization when the server closes", async () => {
 it("retains failed cleanup for retry without loading a replacement runtime", async () => {
   let denied = true;
   const f = await fixture({ failClose: () => denied });
-  await f.client.callTool({ name: "fixture", arguments: {} });
+  const callResult = await f.client.callTool({
+    name: "fixture",
+    arguments: {},
+  });
+  expect(callResult.isError).not.toBe(true);
   await expect(f.server.close()).rejects.toThrow("cleanup");
   await expect(f.server.ensureRuntime()).rejects.toThrow("closed");
   denied = false;
@@ -683,7 +687,8 @@ it("keeps one accepted settings snapshot through a deferred handler while the ne
     await Promise.allSettled([pending]);
   }
   expect((await pending).isError).not.toBe(true);
-  await f.client.callTool({ name: "fixture", arguments: {} });
+  const second = await f.client.callTool({ name: "fixture", arguments: {} });
+  expect(second.isError).not.toBe(true);
   expect(seen).toEqual([undefined, 33554432]);
 });
 
@@ -692,6 +697,7 @@ it("suggests advertised deferred tools for an unknown tool call without loading 
   let message = "";
   try {
     await f.client.callTool({ name: "fixture-call", arguments: {} });
+    expect.unreachable("expected unknown tool call to fail");
   } catch (error) {
     expect(error).toMatchObject({ code: -32602 });
     message = error instanceof Error ? error.message : String(error);
