@@ -894,6 +894,7 @@
 * **uf2:** share standalone block setup ([#16214](https://github.com/morluto/rea/issues/16214)) ([4135b14](https://github.com/morluto/rea/commit/4135b14dc69a35e91580c41d1d2f78eb46f5f563))
 * **unblob:** share firmware stat fixture records ([#16007](https://github.com/morluto/rea/issues/16007)) ([47cf740](https://github.com/morluto/rea/commit/47cf740665b3e8fcead7c73146700e700df510f8))
 * **uninstall:** share filesystem operations across client suites ([#15197](https://github.com/morluto/rea/issues/15197)) ([68111c8](https://github.com/morluto/rea/commit/68111c83e2705af8003023eec322adf0529d1a61))
+* **vsix:** share main manifest fixtures ([#16285](https://github.com/morluto/rea/issues/16285)) ([8375d83](https://github.com/morluto/rea/commit/8375d83dc25bb93ebd787f96818ed85cee6736a3))
 * **vsix:** share the inspection report fixture ([#15729](https://github.com/morluto/rea/issues/15729)) ([b0a6081](https://github.com/morluto/rea/commit/b0a6081ef2e8e334bcb7f77e4916ba824a73eaee))
 * **wasm:** assert the structured refusal facts, not the reason sentence ([#15419](https://github.com/morluto/rea/issues/15419)) ([8ae69d7](https://github.com/morluto/rea/commit/8ae69d7f2e62c6da8e24aaeb0fa433ee44eedf31))
 * **wasm:** expect the shared Evidence identity refusal in compare_wasm_interfaces ([#15415](https://github.com/morluto/rea/issues/15415)) ([ff3c1d2](https://github.com/morluto/rea/commit/ff3c1d23b4e63f5fac48081bf13a667d0c835da8))
