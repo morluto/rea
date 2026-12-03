@@ -12,6 +12,7 @@ import { join, posix, win32 } from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
+import { parseConfig } from "../../src/config/parseConfig.js";
 import {
   applyUserConfigurationDefaults,
   parseUserConfig,
@@ -84,9 +85,21 @@ describe("parseUserConfig", () => {
     });
   });
 
-  it("rejects a relative REA_WABT_BIN_DIRECTORY the same way the environment schema does", () => {
-    const parsed = parseUserConfig({ REA_WABT_BIN_DIRECTORY: "wabt/bin" });
-    expect(parsed.ok).toBe(false);
+  it("refuses to save a relative REA_WABT_BIN_DIRECTORY that the WASM lane leaves to its own admission", () => {
+    expect(parseUserConfig({ REA_WABT_BIN_DIRECTORY: "wabt/bin" })).toEqual({
+      ok: false,
+      error: expect.objectContaining({
+        settings: [
+          {
+            setting: "REA_WABT_BIN_DIRECTORY",
+            constraint: "must be absolute",
+          },
+        ],
+      }),
+    });
+    // The environment value stays with the WASM provider, whose
+    // directory_not_absolute diagnostic does not disable unrelated tools.
+    expect(parseConfig({ REA_WABT_BIN_DIRECTORY: "wabt/bin" }).ok).toBe(true);
   });
 
   it("rejects non-string values", () => {
