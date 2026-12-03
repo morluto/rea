@@ -338,6 +338,7 @@
 * **cli:** share delimited metadata owner lookup ([#16323](https://github.com/morluto/rea/issues/16323)) ([4b2e58d](https://github.com/morluto/rea/commit/4b2e58d21913f40c85ed62c08d866b88b6ef0e0e))
 * **cli:** share destination write ownership ([#15815](https://github.com/morluto/rea/issues/15815)) ([02d8457](https://github.com/morluto/rea/commit/02d8457458871b9bfe8cb8398ee36b2139883ea6))
 * **cli:** share failure output presentation ([#16202](https://github.com/morluto/rea/issues/16202)) ([54c2b14](https://github.com/morluto/rea/commit/54c2b1456b5ecfe1fe3361cc8f87bb4438c7c491))
+* **cli:** share help row alignment ([#16336](https://github.com/morluto/rea/issues/16336)) ([ae19a87](https://github.com/morluto/rea/commit/ae19a87dd51e496b3aa44912137ee4b7b38f71e2))
 * **cli:** share JSON option text decoding ([#15842](https://github.com/morluto/rea/issues/15842)) ([6261699](https://github.com/morluto/rea/commit/62616992ebecc0b4c7700dab9ed94b7ec6dcae01))
 * **cli:** share managed inspection runner ([#16224](https://github.com/morluto/rea/issues/16224)) ([c9eaf85](https://github.com/morluto/rea/commit/c9eaf853bedc1aa71c67b9e32a046d6788de6dc5))
 * **cli:** share one-shot artifact inspection scopes ([#15836](https://github.com/morluto/rea/issues/15836)) ([a442621](https://github.com/morluto/rea/commit/a442621e8316f9a2a5627d371db3d2fe218653fc))
@@ -374,6 +375,7 @@
 * **doctor:** share provider check classification ([#15754](https://github.com/morluto/rea/issues/15754)) ([8412025](https://github.com/morluto/rea/commit/8412025724edbb4c153b22f98820a915c00bacbe))
 * **dol:** reuse validated header sections ([#15978](https://github.com/morluto/rea/issues/15978)) ([1085c14](https://github.com/morluto/rea/commit/1085c1449114172510c483942674cdc1080ee61d))
 * **domain:** reuse graph projection and validation helpers ([#15173](https://github.com/morluto/rea/issues/15173)) ([5a213e4](https://github.com/morluto/rea/commit/5a213e43cac104918ce22f322121d6af4de77627))
+* **domain:** share string and name comparison results ([#16334](https://github.com/morluto/rea/issues/16334)) ([7e1cb05](https://github.com/morluto/rea/commit/7e1cb05849f70ec0090d282f347682e602ea02b0))
 * **dotnet:** share assembly reference row identity ([#15702](https://github.com/morluto/rea/issues/15702)) ([7851c78](https://github.com/morluto/rea/commit/7851c78de1d0dd1beb5f0bc2768e7d6383c91034))
 * **dotnet:** share inline metadata string reads ([#15889](https://github.com/morluto/rea/issues/15889)) ([ccf6c6d](https://github.com/morluto/rea/commit/ccf6c6d1b82c3f86ea41c1f204ed3b29c52daaa2))
 * **dotnet:** share managed signature decode issue classification ([#15689](https://github.com/morluto/rea/issues/15689)) ([c7cb5b1](https://github.com/morluto/rea/commit/c7cb5b15058f903081aeff5338fc6765efbdde3b))
@@ -699,6 +701,7 @@
 
 * **adb:** link stub executables to one launched dispatcher ([#15698](https://github.com/morluto/rea/issues/15698)) ([6bcec12](https://github.com/morluto/rea/commit/6bcec126c7aa820ec2c3d813f040323d65fb4356))
 * **admission:** pin process-capture host, Mach-O target and timer-ceiling admission ([#15397](https://github.com/morluto/rea/issues/15397)) ([3df3253](https://github.com/morluto/rea/commit/3df325342860a429b461b5a33e8cafbc4dda18a7))
+* **analysis-view:** reuse graph binding for source fixtures ([#16338](https://github.com/morluto/rea/issues/16338)) ([1b3e3ee](https://github.com/morluto/rea/commit/1b3e3ee83ed0b9feb35d08c194caffa9d9d42dc3))
 * **analysis-view:** share module reference page fixtures ([#16227](https://github.com/morluto/rea/issues/16227)) ([48eaf6c](https://github.com/morluto/rea/commit/48eaf6ceb71c44bd56534ba8583505634301c081))
 * **android:** share package report fixtures ([#15785](https://github.com/morluto/rea/issues/15785)) ([4bee4d1](https://github.com/morluto/rea/commit/4bee4d199ccfda9159cf102cf32b1626607dfe50))
 * **api-contract:** report only the invalid field when format is omitted ([37000bb](https://github.com/morluto/rea/commit/37000bb7376f44f42d09bf95819c23ede79a8e30))
