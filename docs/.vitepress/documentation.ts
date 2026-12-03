@@ -344,6 +344,11 @@ export const documentationSections = [
         route: "/firmware-architecture-candidates",
       },
       {
+        text: "Firmware split-immediate MMIO disassembly",
+        source: "guides/firmware/firmware-mmio-synthesis.md",
+        route: "/firmware-mmio-synthesis",
+      },
+      {
         text: "Non-MMIO hardware instruction channels",
         source: "guides/firmware/hardware-instruction-channels.md",
         route: "/hardware-instruction-channels",
