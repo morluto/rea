@@ -284,18 +284,20 @@ it("maps a span crossing adjacent ranges with one consistent file translation", 
   expect(mappedFileOffset(mappings, 102n, 4)).toBe(2);
   expect(mappedFileOffset(mappings, 108n, 0)).toBe(8);
 });
-it.each(
-  [
-    [{ address: 105n, offset: 5, size: 3 }],
-    [{ address: 104n, offset: 7, size: 4 }],
-    [...mappings, { address: 103n, offset: 7, size: 2 }],
-  ].map((ranges) => [ranges] as const),
-)(
+it.each([
+  [[{ address: 105n, offset: 5, size: 3 }], "unmapped"],
+  [[{ address: 104n, offset: 7, size: 4 }], "ambiguous"],
+  [[...mappings, { address: 103n, offset: 7, size: 2 }], "ambiguous"],
+] as const)(
   "refuses gaps or inconsistent translations across the selected span",
-  (ranges) => {
-    expect(() =>
-      mappedFileOffset([mappings[0]!, ...ranges], 102n, 4),
-    ).toThrow();
+  (ranges, reason) => {
+    expect(() => mappedFileOffset([mappings[0]!, ...ranges], 102n, 4)).toThrow(
+      expect.objectContaining({
+        _tag: "ParseFailureError",
+        kind: "malformed",
+        reason,
+      }),
+    );
   },
 );
 it("refuses a zero-fill alias inside a span spanning multiple mappings", () => {
@@ -374,7 +376,7 @@ it("keeps a JVM-sized FAT count unconfirmed while rejecting malformed zero-count
   bytes.writeUInt32BE(0x0000003d, 4); // JVM major version 61; no FAT table follows.
   expect(() => readBinaryContainer(bytes, "elf-directory")).toThrow(
     new BinaryFormatFailure(
-      "unsupported",
+      "unrecognized",
       "Only ELF, PE, and thin Mach-O native images are supported",
     ),
   );
@@ -406,7 +408,7 @@ it("requires an observed thin slice before identifying a FAT image", () => {
   );
   expect(() => read(Buffer.alloc(thin.length))).toThrow(
     new BinaryFormatFailure(
-      "unsupported",
+      "unrecognized",
       "Only ELF, PE, and thin Mach-O native images are supported",
     ),
   );

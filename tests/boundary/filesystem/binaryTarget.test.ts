@@ -26,6 +26,7 @@ import { readMachoContainer } from "../../../src/domain/apple/machoLoadCommandRe
 import { resolveAppleBundleExecutable } from "../../../src/application/AppBundleExecutable.js";
 import {
   dosMz,
+  dosMzWithHeaderPadding,
   elf,
   fat,
   pe,
@@ -80,6 +81,12 @@ import {
   ktx2Fixture,
   ktxFixture,
 } from "../../../src/artifacts/gpuAsset/gpuAsset.fixture.js";
+import {
+  bink2Fixture,
+  oggOpusFixture,
+  riffXma2Fixture,
+  vulkanPipelineCacheFixture,
+} from "../../../src/artifacts/mediaAsset/mediaAsset.fixture.js";
 
 it.each([
   [4000, false],
@@ -1017,6 +1024,23 @@ it("classifies DDS, GLB, KTX and KTX2 files as archive targets by their headers"
   }
 });
 
+it("classifies Ogg Opus, RIFF XMA2, Bink 2 and Vulkan pipeline cache files as archive targets by their headers", async () => {
+  const directory = await createTestTempDirectory("rea-media-asset-target-");
+  for (const [format, bytes] of [
+    ["ogg-opus", oggOpusFixture()],
+    ["riff-xma2", riffXma2Fixture()],
+    ["bink2", bink2Fixture()],
+    ["vulkan-pipeline-cache", vulkanPipelineCacheFixture()],
+  ] as const) {
+    const path = join(directory, `${format}.bin`);
+    await writeFile(path, bytes);
+    expect(await parseBinaryTarget(path)).toMatchObject({
+      ok: true,
+      value: { kind: "archive", format },
+    });
+  }
+});
+
 const executablePlist = (encodedName: string) =>
   `<plist><dict><key>CFBundleExecutable</key><string>${encodedName}</string></dict></plist>`;
 
@@ -1819,14 +1843,7 @@ describe("DOS binary target I/O", () => {
   it("admits original DOS header padding after a relocation table", async () => {
     const directory = await createTestTempDirectory("rea-dos-header-padding-");
     const path = join(directory, "legacy.exe");
-    const bytes = Buffer.alloc(128);
-    bytes.write("MZ", 0, "ascii");
-    bytes.writeUInt16LE(128, 2);
-    bytes.writeUInt16LE(1, 4);
-    bytes.writeUInt16LE(2, 6);
-    bytes.writeUInt16LE(4, 8);
-    bytes.writeUInt16LE(28, 24);
-    bytes.write("ABCD", 60, "ascii");
+    const bytes = dosMzWithHeaderPadding();
     await writeFile(path, bytes);
 
     expect(await parseBinaryTarget(path)).toMatchObject({

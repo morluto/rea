@@ -49,6 +49,18 @@ it("does not move a closed allOf member's property scope onto another member", (
   );
 });
 
+it("does not join negated classes into a range neither member declared", () => {
+  // `[^a-]` and `[^z]` both admit `b`; joined raw they would form `[^a-z]`.
+  const properties = expectWidening(
+    {
+      type: "string",
+      allOf: [{ pattern: "^[^a-]*$" }, { pattern: "^[^z]*$" }],
+    },
+    ["b", "bb"],
+  );
+  expect(properties.value).not.toHaveProperty("pattern", "^[^a-z]*$");
+});
+
 it("does not move an allOf member's tuple tail beside other positions", () => {
   expectWidening(
     {
@@ -134,12 +146,21 @@ describe("portable advertised dialect projection", () => {
       { type: "number", minimum: 0.5 },
     ],
     [
-      "pattern-only allOf members",
+      "negated-class allOf patterns as one class",
       {
         type: "string",
-        allOf: [{ pattern: "^a[a-z]*$" }, { pattern: "^[a-z]*b$" }],
+        allOf: [{ pattern: "^[^\\x00]*$" }, { pattern: "^[^\\x0a]+$" }],
       },
-      { type: "string", pattern: "^a[a-z]*$" },
+      { type: "string", pattern: "^[^\\x00\\x0a]+$" },
+    ],
+    [
+      "allOf bounds as the tighter bound",
+      {
+        type: "integer",
+        maximum: 20,
+        allOf: [{ minimum: 1 }, { minimum: 3, maximum: 9 }],
+      },
+      { type: "integer", minimum: 3, maximum: 9 },
     ],
     [
       "pattern in its portable form",
@@ -270,6 +291,28 @@ it("moves the root description and dropped cross-field constraints to tool guida
       inputSchema: projection.schema,
     }),
   ).toEqual([]);
+});
+
+it("names constraints the dialect cannot carry in tool guidance", () => {
+  const projection = project({
+    name: {
+      type: "string",
+      allOf: [{ pattern: "^a[a-z]*$" }, { pattern: "^[a-z]*b$" }],
+    },
+    offset: { type: "integer", minimum: 0, multipleOf: 4096 },
+    query: { type: "string", maxLength: 8192 },
+    budget: { type: "number", exclusiveMinimum: 0 },
+  });
+  expect(projection.schema).toHaveProperty(
+    "properties.name.pattern",
+    "^a[a-z]*$",
+  );
+  expect(projection.guidance).toEqual([
+    "`name` must also match the pattern ^[a-z]*b$.",
+    "`offset` must be a multiple of 4096.",
+    "`query` must have at most 8192 characters.",
+    "`budget` must be greater than 0.",
+  ]);
 });
 
 it("bounds nested descriptions without splitting a surrogate pair", () => {

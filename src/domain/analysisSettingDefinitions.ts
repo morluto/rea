@@ -79,6 +79,7 @@ import {
   JAVASCRIPT_WORKER_HEAP_MIB_MAXIMUM,
 } from "./javascript/javascriptAnalysisResourceControls.js";
 import { DEFAULT_WASM_COMMAND_TIMEOUT_MS } from "./wasm/wasmArtifact.js";
+import { YARA_SETTING_BOUNDS } from "./yara/yaraMatches.js";
 import { BOUNDED_PRODUCER_LIMITS } from "./producerResourceLimits.js";
 import {
   DEFAULT_ARTIFACT_MEMBER_COUNT,
@@ -104,6 +105,22 @@ const timer = {
   unit: "ms",
   appliesAt: "next_operation",
 } as const;
+
+const asarRelatedProviders = [
+  "rea-javascript-application",
+  "rea-cdp-electron",
+  "rea-v8-inspector",
+] as const;
+
+const asarOperations = [
+  "open_binary",
+  "inspect_artifact",
+  "inventory_artifact",
+  "extract_artifact",
+  "analyze_javascript_application",
+  "inspect_electron_page",
+  "observe_javascript_runtime",
+] as const;
 
 /** Operations that invoke Ghidra's decompiler directly or through a workflow. */
 const ghidraDecompileOperations = [
@@ -208,7 +225,22 @@ export const ANALYSIS_SETTINGS = {
     unit: "count",
     appliesAt: "next_operation",
     provider: "rea-artifact-graph",
-    operations: ["inspect_artifact", "inventory_artifact", "extract_artifact"],
+    relatedProviders: [
+      "flutter",
+      "rea-playwright-trace",
+      "web-network-capture",
+      "jadx",
+    ],
+    operations: [
+      "inspect_artifact",
+      "inventory_artifact",
+      "extract_artifact",
+      "identify_flutter_build",
+      "inspect_dart_aot",
+      "inspect_playwright_trace",
+      "inspect_web_network_capture",
+      "inspect_android_jni_bindings",
+    ],
   },
   "asar.max_listing_bytes": {
     updateMode: "runtime",
@@ -219,20 +251,8 @@ export const ANALYSIS_SETTINGS = {
     unit: "bytes",
     appliesAt: "next_operation",
     provider: "rea-artifact-graph",
-    relatedProviders: [
-      "rea-javascript-application",
-      "rea-cdp-electron",
-      "rea-v8-inspector",
-    ],
-    operations: [
-      "open_binary",
-      "inspect_artifact",
-      "inventory_artifact",
-      "extract_artifact",
-      "analyze_javascript_application",
-      "inspect_electron_page",
-      "observe_javascript_runtime",
-    ],
+    relatedProviders: [...asarRelatedProviders],
+    operations: [...asarOperations],
   },
   "ghidra.value_flow_max_operations": {
     updateMode: "runtime",
@@ -288,20 +308,8 @@ export const ANALYSIS_SETTINGS = {
     unit: "bytes",
     appliesAt: "next_operation",
     provider: "rea-artifact-graph",
-    relatedProviders: [
-      "rea-javascript-application",
-      "rea-cdp-electron",
-      "rea-v8-inspector",
-    ],
-    operations: [
-      "open_binary",
-      "inspect_artifact",
-      "inventory_artifact",
-      "extract_artifact",
-      "analyze_javascript_application",
-      "inspect_electron_page",
-      "observe_javascript_runtime",
-    ],
+    relatedProviders: [...asarRelatedProviders],
+    operations: [...asarOperations],
   },
   "ghidra.startup_timeout_ms": {
     updateMode: "runtime",
@@ -455,6 +463,41 @@ export const ANALYSIS_SETTINGS = {
     provider: "wabt-artifact",
     operations: ["inspect_wasm_artifact"],
     parameter: "command_timeout_ms",
+  },
+  "yara.command_timeout_ms": {
+    updateMode: "runtime",
+    ...timer,
+    environment: "REA_YARA_COMMAND_TIMEOUT_MS",
+    defaultValue: YARA_SETTING_BOUNDS.command_timeout_ms.default_value,
+    minimum: YARA_SETTING_BOUNDS.command_timeout_ms.minimum,
+    maximum: YARA_SETTING_BOUNDS.command_timeout_ms.maximum,
+    provider: "yara.command",
+    operations: ["inspect_yara_matches"],
+    parameter: "command_timeout_ms",
+  },
+  "yara.max_output_bytes": {
+    updateMode: "runtime",
+    environment: "REA_YARA_MAX_OUTPUT_BYTES",
+    defaultValue: YARA_SETTING_BOUNDS.max_output_bytes.default_value,
+    minimum: YARA_SETTING_BOUNDS.max_output_bytes.minimum,
+    maximum: YARA_SETTING_BOUNDS.max_output_bytes.maximum,
+    unit: "bytes",
+    appliesAt: "next_operation",
+    provider: "yara.command",
+    operations: ["inspect_yara_matches"],
+    parameter: "max_output_bytes",
+  },
+  "yara.max_matches": {
+    updateMode: "runtime",
+    environment: "REA_YARA_MAX_MATCHES",
+    defaultValue: YARA_SETTING_BOUNDS.max_matches.default_value,
+    minimum: YARA_SETTING_BOUNDS.max_matches.minimum,
+    maximum: YARA_SETTING_BOUNDS.max_matches.maximum,
+    unit: "count",
+    appliesAt: "next_operation",
+    provider: "yara.command",
+    operations: ["inspect_yara_matches"],
+    parameter: "max_matches",
   },
   "browser.timeline_retained_bytes": {
     updateMode: "runtime",

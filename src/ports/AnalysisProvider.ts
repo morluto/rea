@@ -34,14 +34,27 @@ import {
 import type { ProgressReporter } from "./ProgressReporter.js";
 import type { ProviderRejectionCode } from "../domain/providerSelection.js";
 import type { ProcessLineageObservation } from "../process/ProcessOwnership.js";
-import type { ProviderOperationHealth } from "../domain/providerOperationHealth.js";
+import type {
+  ProviderOperationHealth,
+  ProviderRequestCallerState,
+} from "../domain/providerOperationHealth.js";
 import type { ProviderReleaseVerification } from "../domain/providerReleaseVerification.js";
 import {
   relationshipCoverageSchema,
   type RelationshipCoverage,
 } from "../domain/relationshipCoverage.js";
 
+/**
+ * How many functions one decompile request names in `upcomingDecompiles`,
+ * its own first. A provider that prepares them together retains that many
+ * results at most, so a larger window would only discard work. This is a
+ * batching size, not an analysis limit, and a provider is free to ignore it.
+ */
+export const UPCOMING_DECOMPILES_WINDOW = 32;
+
 export interface ExecutionOptions {
+  /** Request available export-body facts with the procedure inventory. */
+  readonly includeExportBodyMetadata?: true;
   /** Ephemeral state shared only by one composed workflow. */
   readonly workScope?: AnalysisWorkScope;
   /**
@@ -285,7 +298,7 @@ export interface ProviderRequestActivitySnapshot {
     readonly requestId: number;
     readonly operation: string;
     readonly elapsedMs: number;
-    readonly callerState: "waiting" | "cancelled";
+    readonly callerState: ProviderRequestCallerState;
   } | null;
   readonly queuedRequests: number;
 }

@@ -1,3 +1,4 @@
+import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
 import {
   webSourceLocationResultSchema,
@@ -20,10 +21,7 @@ import {
   type AdmittedView,
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
-import {
-  analysisViewInputError,
-  invalidAnalysisView,
-} from "./analysisViewErrors.js";
+import { invalidAnalysisView } from "./analysisViewErrors.js";
 import {
   boundedViewMessages,
   pageViewCoverage,
@@ -164,9 +162,7 @@ const viewContext = (parent: AnalysisViewParent, report: Report) => {
     diagnostic_count: diagnostics.length,
   };
   const shared = {
-    parent_evidence_id: parent.evidenceId,
-    parent_operation: "trace_web_source_location" as const,
-    parent_digest: parent.evidenceId.slice(3),
+    ...viewParentIdentity(parent, "trace_web_source_location"),
     artifact: { path: identity.source.path, sha256: identity.source.sha256 },
     limitations: boundedViewMessages(
       [
@@ -189,14 +185,9 @@ const projectSourceText = (
 ) => {
   const match = matches[view.match_index];
   if (match === undefined)
-    return err(
-      analysisViewInputError([
-        {
-          path: ["view", "match_index"],
-          reason: "invalid_value",
-          message: "No match exists at this original match index.",
-        },
-      ]),
+    return invalidAnalysisView(
+      "No match exists at this original match index.",
+      "match_index",
     );
   const selected = metadata(match, view.match_index);
   if (match.state === "generated-only" || match.content.state !== "embedded") {

@@ -265,9 +265,8 @@ const validateSelectedLayerFields = (
 const joinDnsPackets = (
   packets: readonly TsharkPacketLayers[],
   dnsPackets: readonly TsharkPacketLayers[],
-): number[] => {
+): Set<number> => {
   const seen = new Set<number>();
-  const joinedIndices: number[] = [];
   for (const layers of dnsPackets) {
     const frame = object(layers.frame)
       ? layers.frame["frame.number"]
@@ -275,13 +274,13 @@ const joinDnsPackets = (
     if (typeof frame !== "string" || !/^[1-9][0-9]*$/u.test(frame))
       return protocolFailure("DNS packet lacks a unique frame number");
     const number = Number(frame);
-    const base = packets[number - 1];
-    if (!Number.isSafeInteger(number) || seen.has(number) || base === undefined)
+    const index = number - 1;
+    const base = packets[index];
+    if (!Number.isSafeInteger(number) || base === undefined || seen.has(index))
       return protocolFailure(
         "DNS frame is duplicated or outside the capture inventory",
       );
-    seen.add(number);
-    joinedIndices.push(number - 1);
+    seen.add(index);
     for (let i = 0; i < DNS_FAMILIES.length; i += 1) {
       const family = DNS_FAMILIES[i]!;
       const rawFamily = DNS_RAW_FAMILIES[i]!;
@@ -289,7 +288,7 @@ const joinDnsPackets = (
       base[rawFamily] = layers[rawFamily];
     }
   }
-  return joinedIndices;
+  return seen;
 };
 
 const appendFieldArray = (
@@ -848,11 +847,11 @@ const processPacketDns = (
 
 const hasTargetFieldInDnsSubtrees = (
   packets: readonly TsharkPacketLayers[],
-  joinedIndices: readonly number[],
+  joinedIndices: ReadonlySet<number>,
 ): boolean => {
   const check = new Map<string, string[]>();
-  for (let i = 0; i < joinedIndices.length; i += 1) {
-    const layers = packets[joinedIndices[i]!]!;
+  for (const index of joinedIndices) {
+    const layers = packets[index]!;
     const roots: unknown[] = [];
     for (const family of DNS_FAMILIES) {
       if (layers[family] !== undefined) roots.push(layers[family]);
@@ -1005,10 +1004,8 @@ export const finalizeTsharkWithDns = async (
     assertOutputReadActive(signal);
     return projectTsharkFields(fullState, fullDns);
   }
-  const activeSet = new Set<number>(prepared.dnsFrameIndices);
-  for (let i = 0; i < joinedIndices.length; i += 1)
-    activeSet.add(joinedIndices[i]!);
-  const activeIndices = [...activeSet].sort((a, b) => a - b);
+  for (const index of prepared.dnsFrameIndices) joinedIndices.add(index);
+  const activeIndices = [...joinedIndices].sort((a, b) => a - b);
   prepared.state.retainedBytes = prepared.nonDnsRetainedBytes;
   const dnsState = createDnsAccumulator();
   for (let i = 0; i < activeIndices.length; i += 1) {

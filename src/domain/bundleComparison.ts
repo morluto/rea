@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import {
+  groupUnknownHistories,
   parseEvidenceBundle,
   referencedEvidenceIds,
   serializeValidatedEvidenceBundle,
@@ -219,8 +220,8 @@ const recordPairFailure = (
   ]);
 
 const compareUnknowns = (left: EvidenceBundle, right: EvidenceBundle) => {
-  const leftHistories = histories(left.unknowns);
-  const rightHistories = histories(right.unknowns);
+  const leftHistories = groupUnknownHistories(left.unknowns);
+  const rightHistories = groupUnknownHistories(right.unknowns);
   const ids = [...new Set([...leftHistories.keys(), ...rightHistories.keys()])];
   const changes: BundleChange[] = [];
   const summary = {
@@ -237,19 +238,19 @@ const compareUnknowns = (left: EvidenceBundle, right: EvidenceBundle) => {
       changes.push(unknownChange(id, "unknown", leftHistory, rightHistory));
       continue;
     }
-    const leftDigests = leftHistory.map(
-      ({ revision_digest: digest }) => digest,
-    );
-    const rightDigests = rightHistory.map(
-      ({ revision_digest: digest }) => digest,
-    );
-    if (same(leftDigests, rightDigests)) {
+    const sharedLength = Math.min(leftHistory.length, rightHistory.length);
+    let matching = 0;
+    while (
+      matching < sharedLength &&
+      leftHistory[matching]!.revision_digest ===
+        rightHistory[matching]!.revision_digest
+    )
+      matching += 1;
+    const advanced = matching === sharedLength;
+    if (advanced && leftHistory.length === rightHistory.length) {
       summary.unknowns_unchanged += 1;
       continue;
     }
-    const advanced =
-      isPrefix(leftDigests, rightDigests) ||
-      isPrefix(rightDigests, leftDigests);
     summary[advanced ? "unknowns_advanced" : "unknowns_diverged"] += 1;
     changes.push(
       unknownChange(
@@ -290,32 +291,11 @@ const unknownChange = (
       : [],
 });
 
-const histories = (unknowns: readonly ResidualUnknown[]) => {
-  const output = new Map<string, ResidualUnknown[]>();
-  for (const unknown of unknowns) {
-    const history = output.get(unknown.unknown_id) ?? [];
-    history.push(unknown);
-    output.set(unknown.unknown_id, history);
-  }
-  return output;
-};
-
 const historyEvidenceIds = (history: readonly ResidualUnknown[]): string[] =>
   [...new Set(history.flatMap(referencedEvidenceIds))].sort(ascii);
 
 const bundleDigest = (bundle: EvidenceBundle): string =>
   sha256Hex(serializeValidatedEvidenceBundle(bundle));
-
-const same = (left: readonly string[], right: readonly string[]): boolean =>
-  left.length === right.length &&
-  left.every((value, index) => value === right[index]);
-
-const isPrefix = (
-  shorter: readonly string[],
-  longer: readonly string[],
-): boolean =>
-  shorter.length < longer.length &&
-  shorter.every((value, index) => value === longer[index]);
 
 const ascii = (left: string, right: string): number =>
   left < right ? -1 : left > right ? 1 : 0;

@@ -1,3 +1,4 @@
+import { viewParentIdentity } from "./viewParentIdentity.js";
 import { appendToMapList } from "../appendToMapList.js";
 import {
   analysisViewInputError,
@@ -101,14 +102,10 @@ const selectNamed = <Row extends { readonly name: LayoutName }>(
     if (selected !== undefined) return ok(selected.row);
   }
   if (matches.length === 0)
-    return err(
-      analysisViewInputError([
-        {
-          path: ["view", "selector", "name"],
-          reason: "invalid_value",
-          message: `No ${collection} named ${JSON.stringify(name)}. Collection has ${String(rows.length)} entries; page it to inspect exact indexes and names.`,
-        },
-      ]),
+    return invalidAnalysisView(
+      `No ${collection} named ${JSON.stringify(name)}. Collection has ${String(rows.length)} entries; page it to inspect exact indexes and names.`,
+      "selector",
+      "name",
     );
   return err(
     analysisViewInputError([
@@ -130,14 +127,10 @@ const selectIndexed = <Row>(
   const row = rows[index];
   if (row !== undefined) return ok(row);
   if (rows.length === 0)
-    return err(
-      analysisViewInputError([
-        {
-          path: ["view", "selector", "index"],
-          reason: "invalid_value",
-          message: `No retained ${collection} entries can be selected by index.`,
-        },
-      ]),
+    return invalidAnalysisView(
+      `No retained ${collection} entries can be selected by index.`,
+      "selector",
+      "index",
     );
   return err(
     analysisViewInputError([
@@ -152,16 +145,8 @@ const selectIndexed = <Row>(
   );
 };
 
-const pageRows = <Row>(
-  rows: readonly Row[],
-  offset: number,
-  limit: number,
-): readonly Row[] => rows.slice(offset, offset + limit);
-
 const parentFields = (parent: AnalysisViewParent, layout: BinaryLayout) => ({
-  parent_evidence_id: parent.evidenceId,
-  parent_operation: "inspect_binary_layout" as const,
-  parent_digest: parent.evidenceId.slice(3),
+  ...viewParentIdentity(parent, "inspect_binary_layout"),
   artifact: {
     path: layout.artifact.path,
     sha256: layout.artifact.sha256,
@@ -267,16 +252,12 @@ export const projectBinaryLayoutView = (
     return invalidAnalysisView(
       "modules collection applies to analyze_javascript_application Evidence.",
     );
-  const rows =
-    view.collection === "sections" ? layout.sections : layout.symbols;
-  const items =
-    view.collection === "sections"
-      ? pageRows(layout.sections, view.offset, view.limit)
-      : pageRows(layout.symbols, view.offset, view.limit);
+  const rows = layout[view.collection];
+  const items = rows.slice(view.offset, view.offset + view.limit);
   return ok({
     kind: "page" as const,
     view,
-    items: [...items],
+    items,
     coverage: pageCoverage(view.offset, items.length, rows.length),
     ...shared,
   });
