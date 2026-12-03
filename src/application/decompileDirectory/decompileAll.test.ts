@@ -28,7 +28,7 @@ import {
   OUTPUT_IO_STREAK_LIMIT,
   FUNCTION_WAIT_REPORT_INTERVAL_MS,
 } from "./decompileAll.js";
-import { DecompileExport } from "./exportTree.js";
+import { DecompileExport, INDEX_CHUNK_CHARACTERS } from "./exportTree.js";
 import { ExportResources } from "./exportResources.js";
 import { selectProcedures, validateDecompileBounds } from "./selection.js";
 import { OwnedFileHandle } from "../../filesystem/OwnedFileHandle.js";
@@ -391,11 +391,27 @@ describe("decompile_all manifest", () => {
   });
 
   it("writes an index whose JSON is longer than one string can hold", async () => {
-    const procedures = Array.from({ length: 40 }, (_, index) => ({
+    const nameLength = 8192;
+    const count = Math.ceil((3 * INDEX_CHUNK_CHARACTERS) / nameLength);
+    const procedures = Array.from({ length: count }, (_, index) => ({
       address: `0x${(0x1000 + index * 0x10).toString(16)}`,
-      name: `Foo::fn${index.toString()}`,
+      name: `Foo::fn${index.toString()}_`.padEnd(nameLength, "x"),
     }));
     const { tools } = harness({ procedures });
+    const stage = ExportResources.prototype.stage;
+    const indexChunks: number[][] = [];
+    const staging = vi
+      .spyOn(ExportResources.prototype, "stage")
+      .mockImplementation(function (
+        this: ExportResources,
+        bytes: Parameters<typeof stage>[0],
+      ) {
+        if (typeof bytes === "string" || Buffer.isBuffer(bytes))
+          return stage.call(this, bytes);
+        const chunks = [...bytes];
+        indexChunks.push(chunks.map((chunk) => chunk.length));
+        return stage.call(this, chunks);
+      });
     const stringify = JSON.stringify.bind(JSON);
     const maxIndexStringLength = 8192;
     const limit = vi
@@ -417,15 +433,25 @@ describe("decompile_all manifest", () => {
       result = await run(tools, directory());
     } finally {
       limit.mockRestore();
+      staging.mockRestore();
     }
 
     if (!result.ok) throw result.error;
-    expect(result.value).toMatchObject({ counts: { written: 40, failed: 0 } });
+    expect(result.value).toMatchObject({
+      counts: { written: count, failed: 0 },
+    });
     const text = await readFile(
       join(directory(), DECOMPILE_DIRECTORY_INDEX_NAME),
       "utf8",
     );
-    expect(text.length).toBeGreaterThan(maxIndexStringLength);
+    expect(text.length).toBeGreaterThan(2 * INDEX_CHUNK_CHARACTERS);
+    expect(indexChunks).toHaveLength(1);
+    const [chunks = []] = indexChunks;
+    expect(chunks.length).toBeGreaterThan(2);
+    expect(Math.max(...chunks)).toBeLessThan(
+      INDEX_CHUNK_CHARACTERS + 2 * nameLength,
+    );
+    expect(chunks.reduce((sum, length) => sum + length, 0)).toBe(text.length);
     const index = decompileDirectoryIndexSchema.parse(JSON.parse(text));
     expect(text).toBe(`${JSON.stringify(index, null, 2)}\n`);
     expect(index.functions.map((record) => record.address)).toEqual(

@@ -1208,7 +1208,7 @@ const hasFileIdentity = (
   typeof value.dev === "bigint" &&
   typeof value.ino === "bigint";
 
-const INDEX_CHUNK_CHARACTERS = 1 << 20;
+export const INDEX_CHUNK_CHARACTERS = 1 << 20;
 
 /**
  * The text of `JSON.stringify(index, null, 2)` plus a newline, in chunks. A
