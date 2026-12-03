@@ -799,3 +799,87 @@ it("charges every image linked to one range against expanded_bytes", async () =>
     await refused.close();
   }
 });
+
+/**
+ * Bytes after the devicetree and its external image data are not exposed by
+ * any entry, so they leave coverage unknown. Only mkimage's zero padding of
+ * the last external image, at most 7 bytes, counts as accounted for.
+ */
+it.each([
+  {
+    name: "embedded with trailing bytes",
+    fit: FIT_EMBEDDED,
+    trailing: Buffer.alloc(16),
+    complete: false,
+  },
+  {
+    name: "embedded with short zero bytes",
+    fit: FIT_EMBEDDED,
+    trailing: Buffer.alloc(4),
+    complete: false,
+  },
+  {
+    name: "external with trailing bytes",
+    fit: FIT_EXTERNAL,
+    trailing: Buffer.from("# fake certificate\n"),
+    complete: false,
+  },
+  {
+    name: "external with short non-zero bytes",
+    fit: FIT_EXTERNAL,
+    trailing: Buffer.from([0, 0, 0, 0xff]),
+    complete: false,
+  },
+  {
+    name: "external with 8 zero bytes",
+    fit: FIT_EXTERNAL,
+    trailing: Buffer.alloc(8),
+    complete: false,
+  },
+  {
+    name: "external with mkimage padding",
+    fit: FIT_EXTERNAL,
+    trailing: Buffer.alloc(7),
+    complete: true,
+  },
+  {
+    name: "position with trailing bytes",
+    fit: fitFixture({
+      images: [{ name: "kernel", data: FIT_KERNEL }],
+      mode: "position",
+    }),
+    trailing: Buffer.alloc(64, 0xff),
+    complete: false,
+  },
+  {
+    name: "exact external",
+    fit: FIT_EXTERNAL,
+    trailing: Buffer.alloc(0),
+    complete: true,
+  },
+  {
+    name: "exact embedded",
+    fit: FIT_EMBEDDED,
+    trailing: Buffer.alloc(0),
+    complete: true,
+  },
+])(
+  "accounts for bytes after the FIT: $name",
+  async ({ fit, trailing, complete }) => {
+    const snapshot = await scanCanonicalArtifactInventory(
+      await writeFit("trailing.itb", Buffer.concat([fit, trailing])),
+    );
+    const message = `${String(trailing.length)} byte(s) after the FIT devicetree and its external image data, starting at offset ${String(fit.length)}, were not exposed as entries.`;
+    expect(snapshot.coverage).toMatchObject({
+      status: complete ? "complete" : "unknown",
+    });
+    if (complete) expect(snapshot.limitations).not.toContain(message);
+    else expect(snapshot.limitations).toContain(message);
+    // Image entries stay available either way.
+    expect(
+      snapshot.occurrences.some((row) =>
+        row.logical_path.startsWith("images/"),
+      ),
+    ).toBe(true);
+  },
+);

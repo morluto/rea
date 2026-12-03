@@ -121,8 +121,18 @@ configuration-level diagnostic while every original reference remains available.
 | Unsupported, algorithm-less or value-less hashes                                               | Unverified, reported as a limitation |
 | Malformed `description`, `type`, `arch`, `os`, `compression`, `load`, `entry` or `timestamp`   | `null`, reported as a limitation     |
 | Dangling configuration reference, missing default configuration                                | Reported as a limitation             |
+| Bytes after the devicetree and its external image data                                         | Coverage unknown, with a limitation  |
 
 Failures apply to the whole file and return no partial inventory.
+
+Coverage is complete only when the devicetree and the image entries account
+for every byte up to the end of the file. Bytes after the last of them, such
+as an appended signature, metadata, a filesystem marker or padding to a flash
+block, are not exposed as entries. Coverage is then `unknown`, and a limitation
+gives their size and starting offset; the image entries remain available. The
+one exception is `mkimage -E` alignment: up to 7 zero bytes after the last
+external image are accounted for. Padding to a larger `-B` block size is
+reported like any other trailing bytes.
 
 ## Limits
 
@@ -295,9 +305,12 @@ Their SHA-256 values are
 `083b174e81ed373f2d2f2ea5366f9291767d95375383528fd6b9955ad815b85a` and
 `41129cce68ad6269e5c8c48ef110f97682d6c4202ff2198bfd0d300c3dac132a`.
 An independent FDT byte-range/hash oracle found changed kernel and initrd bytes
-and an identical DTB; REA reported those two changed components, the changed
-outer `.` and one unchanged component. A controlled copy changing only the root
-timestamp reported only `.` changed and all three components unchanged. Public
+and an identical DTB. Both files end in zero padding to a 64 KiB boundary (4,840
+and 57,756 bytes after the devicetree, which embeds every image), so their
+coverage is `unknown`. REA reported the two changed components and the changed
+outer `.`, and the identical DTB as unknown rather than unchanged. A controlled
+copy changing only the root timestamp reported `.` changed and all three
+components unknown. Public
 CLI comparison of the exported source Evidence matched the MCP Evidence exactly;
 summary and selected inventory views matched the independent ranges and hashes.
 These checks did not decompress either initrd or execute the firmware.
