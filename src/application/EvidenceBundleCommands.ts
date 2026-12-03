@@ -1,3 +1,5 @@
+import { stat } from "node:fs/promises";
+
 import { resolveInvestigationEvidenceClosure } from "./investigation/InvestigationEvidence.js";
 import { dispatchQueuedInterrupts } from "../process/queuedInterrupts.js";
 
@@ -294,6 +296,14 @@ export const writeEvidenceReportCommand = async (input: {
   if (!loaded.ok) return loaded;
   const bundle = loaded.value;
   const bundlePath = absoluteCallerPath(sourcePath);
+  if (await namesSameFile(bundlePath, absoluteCallerPath(outputPath)))
+    return err(
+      new EvidenceFileError("write", "exists", {
+        path: absoluteCallerPath(outputPath),
+        userMessage:
+          "The report path is the source bundle. Choose another output path so the bundle is kept.",
+      }),
+    );
   const report = renderEvidenceReportMarkdown(bundle, {
     bundlePath,
     ...input.presentation(bundlePath),
@@ -327,6 +337,19 @@ export const writeEvidenceReportCommand = async (input: {
         unknowns: bundle.unknowns.length,
       })
     : written;
+};
+
+/** Whether both paths currently name one file; a missing path names none. */
+const namesSameFile = async (left: string, right: string): Promise<boolean> => {
+  try {
+    const [first, second] = await Promise.all([
+      stat(left, { bigint: true }),
+      stat(right, { bigint: true }),
+    ]);
+    return first.dev === second.dev && first.ino === second.ino;
+  } catch {
+    return false;
+  }
 };
 
 /** Standalone bundle discovery shares the same read owner as import and comparison. */

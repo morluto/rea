@@ -6,6 +6,7 @@ import {
   createResidualUnknown,
   updateResidualUnknown,
 } from "../domain/residualUnknown.js";
+import { rawLoadAtEntry } from "../domain/rawBinary.fixture.js";
 import { unknownTarget } from "../domain/targetIdentity.js";
 import {
   REPORT_RESULT_FIELD_LIMIT,
@@ -155,7 +156,11 @@ test("escapes bundle text so it cannot add headings, links or HTML", () => {
 
   // An escaped character is preceded by a backslash and renders as text.
   expect(report).not.toMatch(/(?<!\\)<(?:script|img)/u);
-  expect(report).not.toMatch(/(?<!\\)\]\((?:https|javascript)/u);
+  expect(report).not.toMatch(/(?<!\\)\]\(javascript/u);
+  // A word holding a URL is fenced as code, which renders no link.
+  expect(report).toContain(
+    "  - \\<script\\>alert\\(1\\)\\</script\\> `[link](https://example.test)`",
+  );
   expect(report).toContain(
     "### \\# heading \\[x\\]\\(javascript:alert\\(1\\)\\) \\<img src=x\\>",
   );
@@ -196,4 +201,79 @@ test("bounds result summaries and points to the bundle for the rest", () => {
   expect(report).toContain("  - 3 more fields in the bundle");
   expect(report).not.toContain(`field_${REPORT_RESULT_FIELD_LIMIT.toString()}`);
   expect(report).toContain(`\n${presentation.recordCommand}\n`);
+});
+
+test("fences bundle URLs and email addresses so viewers cannot autolink them", () => {
+  const record = createEvidence(unknownTarget("not-observed"), provider, {
+    operation: "open",
+    parameters: {},
+    result: null,
+    limitations: [
+      "Visit https://example.test/a, www.example.test or mail a@example.test now.",
+    ],
+  });
+  const report = renderEvidenceReportMarkdown(
+    createEvidenceBundle([record], []),
+    presentation,
+  );
+
+  expect(report).toContain(
+    "  - Visit `https://example.test/a,` `www.example.test` or mail `a@example.test` now.",
+  );
+});
+
+test("lists analyses of one file under different selections as separate targets", () => {
+  const raw = (entryPoint: string) =>
+    createEvidence(
+      {
+        path: "/work/firmware.bin",
+        sha256: "b".repeat(64),
+        kind: "executable",
+        format: "raw-binary",
+        architecture: "arm",
+        availableArchitectures: ["arm"],
+        rawLoad: rawLoadAtEntry(entryPoint),
+      },
+      provider,
+      { operation: "inspect", parameters: {}, result: null },
+    );
+  const report = renderEvidenceReportMarkdown(
+    createEvidenceBundle([raw("0x0"), raw("0x100")], []),
+    presentation,
+  );
+  const targets = report
+    .slice(
+      report.indexOf("## Targets"),
+      report.indexOf("## Analysis providers"),
+    )
+    .split("\n")
+    .filter((line) => line.startsWith("- "));
+
+  expect(targets).toHaveLength(2);
+  for (const entryPoint of ["0x0", "0x100"])
+    expect(targets.join("\n")).toContain(
+      `raw-binary, arm, selection \`{"kind":"entry-point","entry_point":"${entryPoint}"}\``,
+    );
+});
+
+test("renders bundles larger than the engine's argument limit", () => {
+  // 150,000 backtick runs in one fenced value and 150,000 report lines
+  // each exceed what spread arguments allow.
+  const version = "`a".repeat(150_000);
+  const limitations = Array.from(
+    { length: 150_000 },
+    (_, index) => `Limitation ${index.toString()}.`,
+  );
+  const record = createEvidence(
+    unknownTarget("not-observed"),
+    { ...provider, version },
+    { operation: "open", parameters: {}, result: null, limitations },
+  );
+  const report = renderEvidenceReportMarkdown(
+    createEvidenceBundle([record], []),
+    presentation,
+  );
+
+  expect(report).toContain(`${"`".repeat(2)} ${version} ${"`".repeat(2)}`);
+  expect(report).toContain("  - Limitation 149999.\n");
 });

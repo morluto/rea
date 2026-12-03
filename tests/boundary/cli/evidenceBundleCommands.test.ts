@@ -6,6 +6,7 @@ import {
   access,
   lstat,
   mkdir,
+  link,
   readFile,
   readdir,
   writeFile,
@@ -220,6 +221,38 @@ cliTest(
     expect(await readFile(outputPath, "utf8")).toBe(report);
     expect(await readFile(join(root, source), "utf8")).toBe(encoded);
     expect((await readdir(root)).sort()).toEqual([source, output].sort());
+  },
+);
+
+cliTest(
+  "refuses to write a report over its own source bundle",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-evidence-report-source-");
+    const encoded = JSON.stringify(revisionBundle());
+    await writeFile(join(root, "bundle.json"), encoded);
+    await link(join(root, "bundle.json"), join(root, "linked.json"));
+    for (const output of ["bundle.json", "./bundle.json", "linked.json"]) {
+      const result = await cli.run({
+        arguments: [
+          "evidence-report",
+          "bundle.json",
+          output,
+          "--overwrite",
+          "--json",
+        ],
+        cwd: root,
+      });
+      expect(result.exitCode).toBe(1);
+      expect(result.json).toMatchObject({
+        code: "invalid_request",
+        details: { operation: "write", reason: "exists" },
+      });
+    }
+    expect(await readFile(join(root, "bundle.json"), "utf8")).toBe(encoded);
+    expect((await readdir(root)).sort()).toEqual([
+      "bundle.json",
+      "linked.json",
+    ]);
   },
 );
 

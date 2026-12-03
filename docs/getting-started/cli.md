@@ -1346,9 +1346,10 @@ The report is a summary, not a replacement for the bundle. Each record shows
 at most 12 top-level result fields and the first 160 characters of a text
 value; read the complete record with `inspect-evidence-bundle` and the Evidence
 ID the report names. The command authenticates the bundle first and writes
-nothing if it is invalid. Text from the bundle is escaped, so it cannot add
-links, headings or HTML to the report. An existing report is kept unless you
-pass `--overwrite`.
+nothing if it is invalid. Text from the bundle is escaped, and web addresses
+and email addresses in it are shown as code, so it cannot add links, headings
+or HTML to the report. An existing report is kept unless you pass
+`--overwrite`, and the report is never written over its own source bundle.
 
 To discover records in a saved bundle without returning their payloads, page
 its metadata with `inspect-evidence-bundle`:
