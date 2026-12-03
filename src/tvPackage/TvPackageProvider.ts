@@ -281,7 +281,11 @@ export class TvPackageProvider {
         );
         if (options?.signal?.aborted)
           throw cancelledBy("inspect_webos_package", options.signal);
-        const parsed = await parseWebosPackage(snapshot.bytes, input);
+        const parsed = await parseWebosPackage(
+          snapshot.bytes,
+          input,
+          options?.signal,
+        );
         if (options?.signal?.aborted)
           throw cancelledBy("inspect_webos_package", options.signal);
         return ok({
