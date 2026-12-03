@@ -321,6 +321,7 @@
 * **ci:** share workflow identity validation ([#16204](https://github.com/morluto/rea/issues/16204)) ([b894741](https://github.com/morluto/rea/commit/b8947412f7a1617990fb71e9f60e452a4ea37549))
 * **ci:** simplify ordered failure predicates ([#16113](https://github.com/morluto/rea/issues/16113)) ([e6a4a20](https://github.com/morluto/rea/commit/e6a4a20ea8224298161a97cab6784e60f64806ed))
 * **cli:** collect projected command fields once ([#16206](https://github.com/morluto/rea/issues/16206)) ([f464877](https://github.com/morluto/rea/commit/f4648773cffb974540a4b8486142f94b2f5b1037))
+* **cli:** reuse parsed completion flags ([#16248](https://github.com/morluto/rea/issues/16248)) ([a6533ca](https://github.com/morluto/rea/commit/a6533ca1602cd085473aa43d317e484f4e0c9b9b))
 * **cli:** share application workflow registration ([#15872](https://github.com/morluto/rea/issues/15872)) ([76259e7](https://github.com/morluto/rea/commit/76259e71cd67d5db3f103c8ae0e7dce03a053364))
 * **cli:** share bare flag assignment ([#15845](https://github.com/morluto/rea/issues/15845)) ([7e5531e](https://github.com/morluto/rea/commit/7e5531ec3c24a7e12a19fc1a442be398d91f342f))
 * **cli:** share binary diagnostics path declarations ([#15810](https://github.com/morluto/rea/issues/15810)) ([3cb459d](https://github.com/morluto/rea/commit/3cb459d8ad6332b2552d34a5b8d0577fe5208262))
