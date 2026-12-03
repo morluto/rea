@@ -856,6 +856,7 @@
 * **web-bundle:** reuse merged endpoint fixtures ([#16064](https://github.com/morluto/rea/issues/16064)) ([a702a34](https://github.com/morluto/rea/commit/a702a3478fa5f2da953c2f87f4c7e66e88fe58ca))
 * **workflow:** reuse limitation provider fixtures ([#16048](https://github.com/morluto/rea/issues/16048)) ([cc137e6](https://github.com/morluto/rea/commit/cc137e61aa273363db16118aaeea0588b15aadad))
 * **xml:** share element-depth refusal assertions ([#15759](https://github.com/morluto/rea/issues/15759)) ([f31076d](https://github.com/morluto/rea/commit/f31076d3ca11ab3a22bea43667f3c34451027d5e))
+* **zip:** share descriptor directory record setup ([#16223](https://github.com/morluto/rea/issues/16223)) ([49c4a91](https://github.com/morluto/rea/commit/49c4a91540f419fd844aa7288c34b3d6e9820cca))
 * **zip:** share member name rewrite fixture ([#15552](https://github.com/morluto/rea/issues/15552)) ([787fa92](https://github.com/morluto/rea/commit/787fa92757804e31df6cb02ec8330a4817633f11))
 
 
