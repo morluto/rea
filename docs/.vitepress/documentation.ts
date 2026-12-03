@@ -344,9 +344,14 @@ export const documentationSections = [
         route: "/firmware-architecture-candidates",
       },
       {
-        text: "Firmware split-immediate MMIO disassembly",
-        source: "guides/firmware/firmware-mmio-synthesis.md",
-        route: "/firmware-mmio-synthesis",
+        text: "Bare-metal hardware footprint triage",
+        source: "guides/firmware/firmware-hardware-footprint.md",
+        route: "/firmware-hardware-footprint",
+      },
+      {
+        text: "Firmware MMIO access disassembly",
+        source: "guides/firmware/firmware-mmio.md",
+        route: "/firmware-mmio",
       },
       {
         text: "Non-MMIO hardware instruction channels",
@@ -374,16 +379,6 @@ export const documentationSections = [
         route: "/ubi-images",
       },
       guideAtRoute("Flattened devicetree inspection", "/devicetree"),
-      {
-        text: "Bare-metal hardware footprint triage",
-        source: "guides/firmware/firmware-hardware-footprint.md",
-        route: "/firmware-hardware-footprint",
-      },
-      {
-        text: "Firmware literal-pool MMIO disassembly",
-        source: "guides/firmware/firmware-literal-pools.md",
-        route: "/firmware-literal-pools",
-      },
       guideAtRoute("ESP flash images", "/esp-flash-image"),
       {
         text: "ESP-IDF NVS partitions",

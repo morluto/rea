@@ -14,7 +14,7 @@ import {
 import {
   DEFAULT_SVD_EXPANDED_CHARS,
   DEFAULT_SVD_XML_NODES,
-} from "./firmwareMmioSynthesis.js";
+} from "./firmwareMmio.js";
 
 export interface SvdRegisterDescriptor {
   readonly name: string | null;
@@ -555,41 +555,6 @@ export type SvdAddressMatch =
       readonly registerOffset: null;
       readonly registerName: null;
     };
-
-/** Allocation-free check whether `address` falls inside any declared CMSIS-SVD peripheral interval. */
-export const hasSvdAddressMatch = (
-  peripherals: readonly SvdPeripheralBlock[],
-  address: bigint,
-): boolean => {
-  if (peripherals.length === 0) return false;
-  const { intervals, lastAmbiguousSpan } = buildSvdIntervalIndex(peripherals);
-  if (intervals.length === 0) return false;
-  if (
-    lastAmbiguousSpan !== null &&
-    address >= lastAmbiguousSpan.start &&
-    address < lastAmbiguousSpan.end
-  ) {
-    return true;
-  }
-  let lo = 0;
-  let hi = intervals.length - 1;
-  let candidateIdx = -1;
-  while (lo <= hi) {
-    const mid = (lo + hi) >>> 1;
-    if (intervals[mid]!.start <= address) {
-      candidateIdx = mid;
-      lo = mid + 1;
-    } else {
-      hi = mid - 1;
-    }
-  }
-  for (let i = candidateIdx; i >= 0; i -= 1) {
-    const cur = intervals[i]!;
-    if (cur.prefixMaxEnd <= address) return false;
-    if (address < cur.end) return true;
-  }
-  return false;
-};
 
 /** Resolve `address` to a CMSIS-SVD peripheral `<addressBlock>` and exact register offset using an augmented interval index. */
 export const matchSvdAddress = (

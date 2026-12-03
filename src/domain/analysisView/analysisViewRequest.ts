@@ -11,8 +11,7 @@ import { nativeInstructionReferencesRequestSchema } from "./nativeInstructionRef
 import { devicetreeViewRequestSchema } from "./devicetreeView.js";
 import { espNvsViewRequestSchema } from "./espNvsView.js";
 import { firmwareHardwareFootprintViewRequestSchema } from "./firmwareHardwareFootprintView.js";
-import { firmwareLiteralPoolsViewRequestSchema } from "./firmwareLiteralPoolsView.js";
-import { firmwareMmioSynthesisViewRequestSchema } from "./firmwareMmioSynthesisView.js";
+import { firmwareMmioViewRequestSchema } from "./firmwareMmioView.js";
 import { firmwareVectorTableViewRequestSchema } from "./firmwareVectorTableView.js";
 import { labviewArtifactViewRequestSchema } from "./labviewArtifactView.js";
 import { uefiExtractionViewRequestSchema } from "./uefiExtractionView.js";
@@ -112,8 +111,7 @@ export const analysisViewRequestSchema = z.discriminatedUnion("kind", [
   devicetreeViewRequestSchema,
   espNvsViewRequestSchema,
   firmwareHardwareFootprintViewRequestSchema,
-  firmwareLiteralPoolsViewRequestSchema,
-  firmwareMmioSynthesisViewRequestSchema,
+  firmwareMmioViewRequestSchema,
   firmwareVectorTableViewRequestSchema,
   labviewArtifactViewRequestSchema,
   uefiFirmwareViewRequestSchema,
