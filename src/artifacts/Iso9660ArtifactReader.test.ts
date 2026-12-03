@@ -90,6 +90,15 @@ it("reports an in-record Rock Ridge alternate name only when System Use is enabl
   for (const [enabled, fields, expected] of [
     [true, nmField(name, 0), name],
     [true, joined, name],
+    [
+      true,
+      Buffer.concat([
+        nmField("installer-", 1),
+        continuation,
+        nmField("release-notes.txt", 0),
+      ]),
+      name,
+    ],
     [false, joined, undefined],
     [true, nmField("installer-", 1), undefined],
     [true, nmField(name, 2), undefined],

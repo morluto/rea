@@ -188,7 +188,6 @@ const inlineAlternateName = (
     const signature = area.toString("latin1", at, at + 2);
     const length = area[at + 2]!;
     if (length < 4 || at + length > area.length || signature === "ST") break;
-    if (signature === "CE" && parts.length > 0) return undefined;
     if (signature === "NM") {
       const flags = area[at + 4];
       if (area[at + 3] !== 1 || length < 5 || (flags !== 0 && flags !== 1))
