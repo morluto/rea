@@ -404,6 +404,7 @@
 * **firmware:** share admitted-file decoder buffering ([#15198](https://github.com/morluto/rea/issues/15198)) ([22511ed](https://github.com/morluto/rea/commit/22511ed8c4a81ac2bdee2545ec9d425e4bab715e))
 * **firmware:** share vector table report headers ([#15837](https://github.com/morluto/rea/issues/15837)) ([7d8c766](https://github.com/morluto/rea/commit/7d8c7666904d7bee786874a2e3f538ad412e77f3))
 * **fit:** share property string decoding ([#15876](https://github.com/morluto/rea/issues/15876)) ([0d4cddc](https://github.com/morluto/rea/commit/0d4cddc6984cef53007f3039e1d06aee5d32a88d))
+* **flutter:** reuse ABI library result fields ([#16268](https://github.com/morluto/rea/issues/16268)) ([184e3be](https://github.com/morluto/rea/commit/184e3befb3a01a62361d0b9970e57d4fec29ce43))
 * **flutter:** share snapshot hash scan loop ([#15500](https://github.com/morluto/rea/issues/15500)) ([77b97e0](https://github.com/morluto/rea/commit/77b97e009b950ecf60df7716e0c9be9bec7e3cbb))
 * **gguf:** retain parsed progress rows once ([#16207](https://github.com/morluto/rea/issues/16207)) ([b731fb0](https://github.com/morluto/rea/commit/b731fb00f107de147ab6589da38ae27427f6f307))
 * **ghidra:** compute the bridge read-only rule once ([#15442](https://github.com/morluto/rea/issues/15442)) ([806eb54](https://github.com/morluto/rea/commit/806eb54cba3d621c6db49b3455b3ba8539537fb3))
