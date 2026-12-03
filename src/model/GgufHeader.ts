@@ -5,7 +5,7 @@ import { setImmediate } from "node:timers/promises";
 import type { JsonValue } from "../domain/jsonValue.js";
 import type {
   ModelMetadata,
-  ModelTensor,
+  LocatedModelTensor,
   ModelArtifactPartialTensor,
 } from "../domain/model/modelArtifact.js";
 import { ModelHeaderReader } from "./ModelHeaderReader.js";
@@ -292,7 +292,7 @@ export class GgufHeader {
     alignment: number;
     tensor_data_offset: number;
     metadata: ModelMetadata[];
-    tensors: ModelTensor[];
+    tensors: LocatedModelTensor[];
     limitations: string[];
   }> {
     const versionBytes = await this.reader.take(4);
@@ -487,7 +487,7 @@ export class GgufHeader {
         rejectModel(`GGUF tensor ${tensor.name} range is outside the file`);
       tensor.file_offset = Number(offset);
     }
-    const completeTensors: ModelTensor[] = tensors.map((tensor) => ({
+    const completeTensors: LocatedModelTensor[] = tensors.map((tensor) => ({
       ...tensor,
       file_offset: tensor.file_offset!,
       storage_validation:

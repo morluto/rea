@@ -10,6 +10,8 @@ import {
   modelMetadataSchema,
   modelTensorSchema,
   modelSourceSchema,
+  pickleSchema,
+  pytorchSchema,
   type ModelArtifact,
 } from "../model/modelArtifact.js";
 import type { AnalysisError } from "../analysisErrorBase.js";
@@ -37,9 +39,25 @@ import { evidenceFileTarget } from "../evidence.js";
 
 const HEADLINE_TEXT_LIMIT = 512;
 
+/** Compact pickle facts: per-callable groups stay inline; every reference stays in complete Evidence. */
+const pickleSummarySchema = pickleSchema
+  .omit({ references: true, opcodes: true })
+  .extend({ reference_count: z.number().int().nonnegative() });
+const pytorchSummarySchema = pytorchSchema
+  .omit({ storages: true })
+  .extend({ storage_count: z.number().int().nonnegative() });
+
 export const modelArtifactSummarySchema = modelArtifactObjectSchema
-  .omit({ metadata: true, tensors: true, totals: true })
+  .omit({
+    metadata: true,
+    tensors: true,
+    totals: true,
+    pickle: true,
+    pytorch: true,
+  })
   .extend({
+    pickle: pickleSummarySchema.optional(),
+    pytorch: pytorchSummarySchema.optional(),
     totals: modelArtifactObjectSchema.shape.totals.omit({ by_type: true }),
     counts: z.strictObject({
       metadata: z.number().int().nonnegative(),
@@ -63,6 +81,8 @@ const summarizeModel = (
     tensors,
     metadata,
     totals: { by_type, ...totals },
+    pickle,
+    pytorch,
     ...identity
   } = report;
   const headlineKeys = new Set([
@@ -82,6 +102,25 @@ const summarizeModel = (
     headlineKeys.add(`${architecture}.context_length`);
   return {
     ...identity,
+    ...(pickle === undefined
+      ? {}
+      : {
+          pickle: {
+            streams: pickle.streams,
+            callables: pickle.callables,
+            reference_count: pickle.references.length,
+          },
+        }),
+    ...(pytorch === undefined
+      ? {}
+      : {
+          pytorch: {
+            layout: pytorch.layout,
+            archive_prefix: pytorch.archive_prefix,
+            records: pytorch.records,
+            storage_count: pytorch.storages.length,
+          },
+        }),
     totals,
     counts: {
       tensors: tensors.length,

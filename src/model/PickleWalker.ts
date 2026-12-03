@@ -1,0 +1,820 @@
+import {
+  decodeLimit,
+  malformedInput,
+  truncatedInput,
+  unsupportedInput,
+  type ParseFailureError,
+} from "../domain/parseFailure.js";
+import { Budget } from "../domain/budget.js";
+import { BinaryReader } from "../domain/binaryContainer.js";
+import { decodeStrictUtf8 } from "../domain/strictUtf8.js";
+import { byteToHex } from "../kernel/byteToHex.js";
+import { MODEL_FORMAT } from "./ModelFormat.js";
+
+/**
+ * A static model of the values a pickle stream would build. Nothing here is
+ * imported, called or constructed: a `call` records that loading the stream
+ * would call its callable with these arguments.
+ */
+export type PickleNode =
+  | { readonly kind: "none" | "float" | "buffer" }
+  | { readonly kind: "bool"; readonly value: boolean }
+  /** `null` when the encoded integer is too long to retain exactly. */
+  | { readonly kind: "int"; readonly value: bigint | null }
+  | { readonly kind: "str"; readonly value: string }
+  | { readonly kind: "bytes"; readonly length: number }
+  | { readonly kind: "tuple"; readonly items: PickleNode[] }
+  | { readonly kind: "list" | "set"; readonly items: PickleNode[] }
+  | { readonly kind: "dict"; readonly entries: [PickleNode, PickleNode][] }
+  | { readonly kind: "global"; readonly name: string }
+  | { readonly kind: "extension"; readonly code: number }
+  | { readonly kind: "persistent"; readonly pid: PickleNode }
+  | PickleCall;
+
+/** A REDUCE/NEWOBJ/OBJ/INST result; APPEND, SETITEM and BUILD record what loading would do to it. */
+export interface PickleCall {
+  readonly kind: "call";
+  readonly callable: PickleNode;
+  readonly args: PickleNode;
+  readonly offset: number;
+  readonly items: PickleNode[];
+  readonly entries: [PickleNode, PickleNode][];
+  readonly states: PickleNode[];
+}
+
+export interface PickleReference {
+  readonly offset: number;
+  readonly opcode: string;
+  readonly name: string | null;
+}
+
+export interface PickleBudgets {
+  readonly max_pickle_opcodes: number;
+  readonly max_pickle_memo_entries: number;
+}
+
+/** Where a stream lives: a file offset, or an offset inside a named archive record. */
+export interface PickleStreamSite {
+  readonly fileOffset: number | null;
+  readonly member: string | null;
+}
+
+/** Shared opcode and memo allowances across every stream of one inspection. */
+export class PickleWork {
+  readonly opcodes: Budget;
+  readonly memo: Budget;
+  constructor(readonly budgets: PickleBudgets) {
+    this.opcodes = new Budget(budgets.max_pickle_opcodes);
+    this.memo = new Budget(budgets.max_pickle_memo_entries);
+  }
+}
+
+const OPCODES: Readonly<Record<number, string>> = {
+  0x28: "MARK",
+  0x2e: "STOP",
+  0x30: "POP",
+  0x31: "POP_MARK",
+  0x32: "DUP",
+  0x46: "FLOAT",
+  0x49: "INT",
+  0x4a: "BININT",
+  0x4b: "BININT1",
+  0x4c: "LONG",
+  0x4d: "BININT2",
+  0x4e: "NONE",
+  0x50: "PERSID",
+  0x51: "BINPERSID",
+  0x52: "REDUCE",
+  0x53: "STRING",
+  0x54: "BINSTRING",
+  0x55: "SHORT_BINSTRING",
+  0x56: "UNICODE",
+  0x58: "BINUNICODE",
+  0x61: "APPEND",
+  0x62: "BUILD",
+  0x63: "GLOBAL",
+  0x64: "DICT",
+  0x7d: "EMPTY_DICT",
+  0x65: "APPENDS",
+  0x67: "GET",
+  0x68: "BINGET",
+  0x69: "INST",
+  0x6a: "LONG_BINGET",
+  0x6c: "LIST",
+  0x5d: "EMPTY_LIST",
+  0x6f: "OBJ",
+  0x70: "PUT",
+  0x71: "BINPUT",
+  0x72: "LONG_BINPUT",
+  0x73: "SETITEM",
+  0x74: "TUPLE",
+  0x29: "EMPTY_TUPLE",
+  0x75: "SETITEMS",
+  0x47: "BINFLOAT",
+  0x80: "PROTO",
+  0x81: "NEWOBJ",
+  0x82: "EXT1",
+  0x83: "EXT2",
+  0x84: "EXT4",
+  0x85: "TUPLE1",
+  0x86: "TUPLE2",
+  0x87: "TUPLE3",
+  0x88: "NEWTRUE",
+  0x89: "NEWFALSE",
+  0x8a: "LONG1",
+  0x8b: "LONG4",
+  0x42: "BINBYTES",
+  0x43: "SHORT_BINBYTES",
+  0x8c: "SHORT_BINUNICODE",
+  0x8d: "BINUNICODE8",
+  0x8e: "BINBYTES8",
+  0x8f: "EMPTY_SET",
+  0x90: "ADDITEMS",
+  0x91: "FROZENSET",
+  0x92: "NEWOBJ_EX",
+  0x93: "STACK_GLOBAL",
+  0x94: "MEMOIZE",
+  0x95: "FRAME",
+  0x96: "BYTEARRAY8",
+  0x97: "NEXT_BUFFER",
+  0x98: "READONLY_BUFFER",
+};
+
+/** Integers longer than this are retained as unknown values rather than decoded. */
+const EXACT_LONG_BYTES = 64;
+const NONE: PickleNode = { kind: "none" };
+const FLOAT: PickleNode = { kind: "float" };
+
+/** Signals that the opcode at the current position needs bytes not yet supplied. */
+const NEED_MORE = Symbol("need-more-pickle-bytes");
+
+/**
+ * Walks one pickle stream (protocols 0–5) opcode by opcode without importing
+ * or calling anything. Feed it the stream's bytes from its start; it resumes
+ * at the last complete opcode when more bytes arrive.
+ */
+export class PickleWalker {
+  position = 0;
+  protocol: number | null = null;
+  result: PickleNode | undefined;
+  persistentIds = 0;
+  trailingValues = 0;
+  /** Persistent-ID values in stream order; their meaning belongs to the reader. */
+  readonly persistent: PickleNode[] = [];
+  readonly opcodes = new Map<number, number>();
+  readonly references: PickleReference[] = [];
+  #opcodeCount = 0;
+  #stack: PickleNode[] = [];
+  readonly #marks: number[] = [];
+  readonly #memo = new Map<number, PickleNode>();
+  #buffer: Buffer = Buffer.alloc(0);
+  #reader = new BinaryReader(this.#buffer, true, MODEL_FORMAT);
+  #end = 0;
+  #final = false;
+  #opcodeStart = 0;
+
+  constructor(
+    readonly site: PickleStreamSite,
+    readonly work: PickleWork,
+  ) {}
+
+  get opcodeCount(): number {
+    return this.#opcodeCount;
+  }
+
+  get done(): boolean {
+    return this.result !== undefined;
+  }
+
+  /**
+   * Walk as far as `bytes` allow. `final` states that no later bytes exist,
+   * so an incomplete opcode is a truncated stream.
+   * Returns true once STOP completed the stream.
+   */
+  feed(bytes: Buffer, final: boolean): boolean {
+    this.#buffer = bytes;
+    this.#reader = new BinaryReader(bytes, true, MODEL_FORMAT);
+    this.#end = bytes.length;
+    this.#final = final;
+    while (this.result === undefined) {
+      this.#opcodeStart = this.position;
+      try {
+        this.#step();
+      } catch (cause) {
+        if (cause !== NEED_MORE) throw cause;
+        this.position = this.#opcodeStart;
+        if (!final) return false;
+        throw this.#truncated();
+      }
+    }
+    return true;
+  }
+
+  #at(offset: number): number {
+    return (this.site.fileOffset ?? 0) + offset;
+  }
+
+  #where(offset = this.#opcodeStart) {
+    return {
+      offset: this.#at(offset),
+      ...(this.site.member === null ? {} : { field: this.site.member }),
+    };
+  }
+
+  #describe(offset = this.#opcodeStart): string {
+    return this.site.member === null
+      ? `at file offset ${String(this.#at(offset))}`
+      : `at offset ${String(offset)} of ${this.site.member}`;
+  }
+
+  #truncated(): ParseFailureError<"truncated"> {
+    const name = OPCODES[this.#buffer[this.#opcodeStart] ?? -1];
+    return truncatedInput(
+      MODEL_FORMAT,
+      this.#opcodeStart >= this.#end
+        ? `Pickle stream ends before STOP ${this.#describe()}`
+        : `Pickle ${name ?? "opcode"} ${this.#describe()} is truncated`,
+      this.#where(),
+    );
+  }
+
+  malformed(
+    detail: string,
+    offset = this.#opcodeStart,
+  ): ParseFailureError<"malformed"> {
+    return malformedInput(
+      MODEL_FORMAT,
+      `${detail} ${this.#describe(offset)}`,
+      this.#where(offset),
+    );
+  }
+
+  #need(length: number): number {
+    if (this.position + length > this.#end) throw NEED_MORE;
+    const start = this.position;
+    this.position += length;
+    return start;
+  }
+
+  #bytes(length: number): Buffer {
+    const start = this.#need(length);
+    return this.#buffer.subarray(start, start + length);
+  }
+
+  #u8(): number {
+    return this.#buffer[this.#need(1)]!;
+  }
+
+  #u16(): number {
+    return this.#reader.u16(this.#need(2));
+  }
+
+  #u32(): number {
+    return this.#reader.u32(this.#need(4));
+  }
+
+  #length64(): number {
+    const value = this.#reader.word(this.#need(8), 64);
+    if (value > BigInt(Number.MAX_SAFE_INTEGER))
+      throw this.malformed("Pickle length exceeds exact host precision");
+    return Number(value);
+  }
+
+  /** A protocol 0 argument line, without its newline. */
+  #line(): Buffer {
+    const newline = this.#buffer.indexOf(0x0a, this.position);
+    if (newline < 0 || newline >= this.#end) throw NEED_MORE;
+    const line = this.#buffer.subarray(this.position, newline);
+    this.position = newline + 1;
+    return line;
+  }
+
+  #utf8(bytes: Buffer, what: string): string {
+    try {
+      return decodeStrictUtf8(bytes, "preserve");
+    } catch {
+      throw this.malformed(`Pickle ${what} is not valid UTF-8`);
+    }
+  }
+
+  #decimal(line: Buffer, what: string): bigint {
+    const text = line.toString("latin1").trim();
+    if (!/^[+-]?[0-9]+$/u.test(text))
+      throw this.malformed(`Pickle ${what} argument is not a decimal integer`);
+    return BigInt(text);
+  }
+
+  #push(node: PickleNode): void {
+    this.#stack.push(node);
+  }
+
+  #pop(): PickleNode {
+    if (this.#stack.length <= (this.#marks.at(-1) ?? 0))
+      throw this.malformed("Pickle opcode pops from an empty stack");
+    return this.#stack.pop()!;
+  }
+
+  #top(): PickleNode {
+    if (this.#stack.length <= (this.#marks.at(-1) ?? 0))
+      throw this.malformed("Pickle opcode reads an empty stack");
+    return this.#stack.at(-1)!;
+  }
+
+  #popMark(): PickleNode[] {
+    const mark = this.#marks.pop();
+    if (mark === undefined)
+      throw this.malformed("Pickle opcode requires a MARK that is not open");
+    return this.#stack.splice(mark);
+  }
+
+  #memoPut(key: number, node: PickleNode): void {
+    if (!this.#memo.has(key)) {
+      this.work.memo.charge(1, () =>
+        decodeLimit(
+          MODEL_FORMAT,
+          `Pickle memo entries exceed max_pickle_memo_entries (${String(this.work.budgets.max_pickle_memo_entries)}) ${this.#describe()}`,
+          {
+            name: "max_pickle_memo_entries",
+            maximum: this.work.budgets.max_pickle_memo_entries,
+          },
+          this.#where(),
+        ),
+      );
+    }
+    this.#memo.set(key, node);
+  }
+
+  #memoGet(key: bigint | number): PickleNode {
+    const node =
+      typeof key === "number" || (key >= 0n && key <= 0xffffffffn)
+        ? this.#memo.get(Number(key))
+        : undefined;
+    if (node === undefined)
+      throw this.malformed(
+        `Pickle memo misuse: GET of undefined memo key ${String(key)}`,
+      );
+    return node;
+  }
+
+  #putKey(key: bigint): number {
+    if (key < 0n || key > 0xffffffffn)
+      throw this.malformed(
+        `Pickle memo misuse: PUT key ${String(key)} is out of range`,
+      );
+    return Number(key);
+  }
+
+  #reference(opcode: string, name: string | null): void {
+    this.references.push({ offset: this.#at(this.#opcodeStart), opcode, name });
+  }
+
+  #global(opcode: string, module: string, name: string): PickleNode {
+    const qualified = `${module}.${name}`;
+    this.#reference(opcode, qualified);
+    return { kind: "global", name: qualified };
+  }
+
+  #call(opcode: string, callable: PickleNode, args: PickleNode): PickleCall {
+    this.#reference(opcode, calleeName(callable));
+    return {
+      kind: "call",
+      callable,
+      args,
+      offset: this.#at(this.#opcodeStart),
+      items: [],
+      entries: [],
+      states: [],
+    };
+  }
+
+  #items(target: PickleNode, items: PickleNode[], opcode: string): void {
+    if (target.kind === "list" || target.kind === "call")
+      target.items.push(...items);
+    else
+      throw this.malformed(`Pickle ${opcode} target is not a list or object`);
+  }
+
+  #entries(target: PickleNode, items: PickleNode[], opcode: string): void {
+    if (items.length % 2 !== 0)
+      throw this.malformed(`Pickle ${opcode} has an unpaired key`);
+    if (target.kind !== "dict" && target.kind !== "call")
+      throw this.malformed(`Pickle ${opcode} target is not a dict or object`);
+    for (let index = 0; index < items.length; index += 2)
+      target.entries.push([items[index]!, items[index + 1]!]);
+  }
+
+  #long(bytes: Buffer): PickleNode {
+    if (bytes.length === 0) return { kind: "int", value: 0n };
+    if (bytes.length > EXACT_LONG_BYTES) return { kind: "int", value: null };
+    let value = 0n;
+    for (let index = bytes.length - 1; index >= 0; index--)
+      value = (value << 8n) | BigInt(bytes[index]!);
+    if ((bytes.at(-1)! & 0x80) !== 0) value -= 1n << BigInt(bytes.length * 8);
+    return { kind: "int", value };
+  }
+
+  #step(): void {
+    const code = this.#u8();
+    const name = OPCODES[code];
+    if (name === undefined)
+      throw this.malformed(`Unknown pickle opcode 0x${byteToHex(code)}`);
+    // Operands are read before any state changes, so a resumed opcode replays cleanly.
+    switch (code) {
+      case 0x80: {
+        const protocol = this.#u8();
+        if (protocol > 5)
+          throw unsupportedInput(
+            MODEL_FORMAT,
+            `Pickle protocol ${String(protocol)} ${this.#describe()} is newer than protocol 5`,
+            this.#where(),
+          );
+        this.#count(code);
+        this.protocol ??= protocol;
+        return;
+      }
+      case 0x95:
+        this.#length64();
+        this.#count(code);
+        return;
+      case 0x2e:
+        this.#count(code);
+        this.#stop();
+        return;
+      default:
+        break;
+    }
+    const apply = this.#operation(code, name);
+    this.#count(code);
+    apply();
+  }
+
+  #count(code: number): void {
+    this.work.opcodes.charge(1, () =>
+      decodeLimit(
+        MODEL_FORMAT,
+        `Pickle opcodes exceed max_pickle_opcodes (${String(this.work.budgets.max_pickle_opcodes)}) ${this.#describe()}`,
+        {
+          name: "max_pickle_opcodes",
+          maximum: this.work.budgets.max_pickle_opcodes,
+        },
+        this.#where(),
+      ),
+    );
+    this.#opcodeCount++;
+    this.opcodes.set(code, (this.opcodes.get(code) ?? 0) + 1);
+  }
+
+  #stop(): void {
+    const value = this.#pop();
+    if (this.#marks.length > 0)
+      throw this.malformed("Pickle STOP leaves a MARK open");
+    this.trailingValues = this.#stack.length;
+    this.#stack = [];
+    this.result = value;
+  }
+
+  /** Read the operands of one opcode and return its effect on the stack and memo. */
+  #operation(code: number, name: string): () => void {
+    const push = (node: PickleNode) => () => this.#push(node);
+    switch (code) {
+      case 0x28:
+        return () => this.#marks.push(this.#stack.length);
+      case 0x30:
+        return () => {
+          if (this.#stack.length > (this.#marks.at(-1) ?? 0)) this.#pop();
+          else this.#popMark();
+        };
+      case 0x31:
+        return () => void this.#popMark();
+      case 0x32:
+        return () => this.#push(this.#top());
+      case 0x46:
+        this.#line();
+        return push(FLOAT);
+      case 0x47:
+        this.#bytes(8);
+        return push(FLOAT);
+      case 0x49: {
+        const line = this.#line();
+        const text = line.toString("latin1");
+        if (text === "00") return push({ kind: "bool", value: false });
+        if (text === "01") return push({ kind: "bool", value: true });
+        return push({ kind: "int", value: this.#decimal(line, "INT") });
+      }
+      case 0x4c: {
+        const line = this.#line();
+        const text = line.toString("latin1").replace(/L$/u, "");
+        return push({
+          kind: "int",
+          value: this.#decimal(Buffer.from(text, "latin1"), "LONG"),
+        });
+      }
+      case 0x4a:
+        return push({
+          kind: "int",
+          value: BigInt(this.#reader.i32(this.#need(4))),
+        });
+      case 0x4b:
+        return push({ kind: "int", value: BigInt(this.#u8()) });
+      case 0x4d:
+        return push({ kind: "int", value: BigInt(this.#u16()) });
+      case 0x8a:
+        return push(this.#long(this.#bytes(this.#u8())));
+      case 0x8b: {
+        const length = this.#reader.i32(this.#need(4));
+        if (length < 0) throw this.malformed("Pickle LONG4 length is negative");
+        return push(this.#long(this.#bytes(length)));
+      }
+      case 0x4e:
+        return push(NONE);
+      case 0x88:
+        return push({ kind: "bool", value: true });
+      case 0x89:
+        return push({ kind: "bool", value: false });
+      case 0x53:
+        return push({
+          kind: "str",
+          value: this.#quoted(this.#line()),
+        });
+      case 0x54: {
+        const length = this.#reader.i32(this.#need(4));
+        if (length < 0)
+          throw this.malformed("Pickle BINSTRING length is negative");
+        return push({
+          kind: "str",
+          value: this.#bytes(length).toString("latin1"),
+        });
+      }
+      case 0x55:
+        return push({
+          kind: "str",
+          value: this.#bytes(this.#u8()).toString("latin1"),
+        });
+      case 0x56:
+        return push({
+          kind: "str",
+          value: rawUnicodeEscape(this.#line()),
+        });
+      case 0x58:
+        return push({
+          kind: "str",
+          value: this.#utf8(this.#bytes(this.#u32()), "BINUNICODE"),
+        });
+      case 0x8c:
+        return push({
+          kind: "str",
+          value: this.#utf8(this.#bytes(this.#u8()), "SHORT_BINUNICODE"),
+        });
+      case 0x8d:
+        return push({
+          kind: "str",
+          value: this.#utf8(this.#bytes(this.#length64()), "BINUNICODE8"),
+        });
+      case 0x42:
+        return push({ kind: "bytes", length: this.#bytes(this.#u32()).length });
+      case 0x43:
+        return push({ kind: "bytes", length: this.#bytes(this.#u8()).length });
+      case 0x8e:
+      case 0x96:
+        return push({
+          kind: "bytes",
+          length: this.#bytes(this.#length64()).length,
+        });
+      case 0x97:
+        return push({ kind: "buffer" });
+      case 0x98:
+        return () => void this.#top();
+      case 0x29:
+        return push({ kind: "tuple", items: [] });
+      case 0x5d:
+        return push({ kind: "list", items: [] });
+      case 0x7d:
+        return push({ kind: "dict", entries: [] });
+      case 0x8f:
+        return push({ kind: "set", items: [] });
+      case 0x74:
+        return () => this.#push({ kind: "tuple", items: this.#popMark() });
+      case 0x6c:
+        return () => this.#push({ kind: "list", items: this.#popMark() });
+      case 0x91:
+        return () => this.#push({ kind: "set", items: this.#popMark() });
+      case 0x85:
+      case 0x86:
+      case 0x87:
+        return () => {
+          const items: PickleNode[] = [];
+          for (let count = code - 0x84; count > 0; count--)
+            items.unshift(this.#pop());
+          this.#push({ kind: "tuple", items });
+        };
+      case 0x64:
+        return () => {
+          const dict: PickleNode = { kind: "dict", entries: [] };
+          this.#entries(dict, this.#popMark(), name);
+          this.#push(dict);
+        };
+      case 0x61:
+        return () => {
+          const value = this.#pop();
+          this.#items(this.#top(), [value], name);
+        };
+      case 0x65:
+        return () => {
+          const items = this.#popMark();
+          this.#items(this.#top(), items, name);
+        };
+      case 0x90:
+        return () => {
+          const items = this.#popMark();
+          const target = this.#top();
+          if (target.kind !== "set" && target.kind !== "call")
+            throw this.malformed("Pickle ADDITEMS target is not a set");
+          target.items.push(...items);
+        };
+      case 0x73:
+        return () => {
+          const value = this.#pop();
+          const key = this.#pop();
+          this.#entries(this.#top(), [key, value], name);
+        };
+      case 0x75:
+        return () => {
+          const items = this.#popMark();
+          this.#entries(this.#top(), items, name);
+        };
+      case 0x67: {
+        const key = this.#decimal(this.#line(), "GET");
+        return () => this.#push(this.#memoGet(key));
+      }
+      case 0x68: {
+        const key = this.#u8();
+        return () => this.#push(this.#memoGet(key));
+      }
+      case 0x6a: {
+        const key = this.#u32();
+        return () => this.#push(this.#memoGet(key));
+      }
+      case 0x70: {
+        const key = this.#putKey(this.#decimal(this.#line(), "PUT"));
+        return () => this.#memoPut(key, this.#top());
+      }
+      case 0x71: {
+        const key = this.#u8();
+        return () => this.#memoPut(key, this.#top());
+      }
+      case 0x72: {
+        const key = this.#u32();
+        return () => this.#memoPut(key, this.#top());
+      }
+      case 0x94:
+        return () => this.#memoPut(this.#memo.size, this.#top());
+      case 0x63: {
+        const module = this.#utf8(this.#line(), "GLOBAL module");
+        const qualified = this.#utf8(this.#line(), "GLOBAL name");
+        return () => this.#push(this.#global(name, module, qualified));
+      }
+      case 0x93:
+        return () => {
+          const qualified = this.#pop();
+          const module = this.#pop();
+          if (module.kind !== "str" || qualified.kind !== "str")
+            throw this.malformed(
+              "Pickle STACK_GLOBAL module and name are not strings",
+            );
+          this.#push(this.#global(name, module.value, qualified.value));
+        };
+      case 0x82:
+      case 0x83:
+      case 0x84: {
+        const extension =
+          code === 0x82
+            ? this.#u8()
+            : code === 0x83
+              ? this.#u16()
+              : this.#u32();
+        return () => {
+          this.#reference(name, null);
+          this.#push({ kind: "extension", code: extension });
+        };
+      }
+      case 0x50: {
+        const pid = this.#line().toString("latin1");
+        return () => {
+          this.persistentIds++;
+          const node: PickleNode = {
+            kind: "persistent",
+            pid: { kind: "str", value: pid },
+          };
+          this.persistent.push(node);
+          this.#push(node);
+        };
+      }
+      case 0x51:
+        return () => {
+          const node: PickleNode = { kind: "persistent", pid: this.#pop() };
+          this.persistentIds++;
+          this.persistent.push(node);
+          this.#push(node);
+        };
+      case 0x52:
+        return () => {
+          const args = this.#pop();
+          const callable = this.#pop();
+          this.#push(this.#call(name, callable, args));
+        };
+      case 0x81:
+        return () => {
+          const args = this.#pop();
+          const cls = this.#pop();
+          this.#push(this.#call(name, cls, args));
+        };
+      case 0x92:
+        return () => {
+          const kwargs = this.#pop();
+          const args = this.#pop();
+          const cls = this.#pop();
+          this.#push(
+            this.#call(name, cls, { kind: "tuple", items: [args, kwargs] }),
+          );
+        };
+      case 0x6f:
+        return () => {
+          const items = this.#popMark();
+          const cls = items.shift();
+          if (cls === undefined)
+            throw this.malformed("Pickle OBJ has no class after its MARK");
+          this.#push(this.#call(name, cls, { kind: "tuple", items }));
+        };
+      case 0x69: {
+        const module = this.#utf8(this.#line(), "INST module");
+        const qualified = this.#utf8(this.#line(), "INST name");
+        return () => {
+          const items = this.#popMark();
+          const cls = this.#global(name, module, qualified);
+          // INST both imports and calls; the import is the reference above.
+          this.#push({
+            kind: "call",
+            callable: cls,
+            args: { kind: "tuple", items },
+            offset: this.#at(this.#opcodeStart),
+            items: [],
+            entries: [],
+            states: [],
+          });
+        };
+      }
+      case 0x62:
+        return () => {
+          const state = this.#pop();
+          const target = this.#top();
+          this.#reference(
+            name,
+            target.kind === "call" ? calleeName(target.callable) : null,
+          );
+          if (target.kind === "call") target.states.push(state);
+        };
+      default:
+        throw this.malformed(`Pickle opcode ${name} is not handled`);
+    }
+  }
+
+  /** Protocol 0 STRING: a quoted Python 2 repr. */
+  #quoted(line: Buffer): string {
+    const text = line.toString("latin1");
+    const quote = text[0];
+    if (
+      text.length < 2 ||
+      (quote !== "'" && quote !== '"') ||
+      text.at(-1) !== quote
+    )
+      throw this.malformed("Pickle STRING argument is not quoted");
+    return text
+      .slice(1, -1)
+      .replace(
+        /\\(x[0-9a-fA-F]{2}|[0-7]{1,3}|.)/gu,
+        (_match, escape: string) => {
+          if (escape.startsWith("x"))
+            return String.fromCharCode(parseInt(escape.slice(1), 16));
+          if (/^[0-7]/u.test(escape))
+            return String.fromCharCode(parseInt(escape, 8) & 0xff);
+          return { n: "\n", t: "\t", r: "\r", "0": "\0" }[escape] ?? escape;
+        },
+      );
+  }
+}
+
+/** Protocol 0 UNICODE: raw-unicode-escape over Latin-1 bytes. */
+const rawUnicodeEscape = (line: Buffer): string =>
+  line
+    .toString("latin1")
+    .replace(/\\u([0-9a-fA-F]{4})|\\U([0-9a-fA-F]{8})/gu, (_m, four, eight) =>
+      String.fromCodePoint(parseInt((four ?? eight) as string, 16)),
+    );
+
+/** The qualified name of a callable when the stream states it. */
+export const calleeName = (node: PickleNode): string | null =>
+  node.kind === "global" ? node.name : null;
+
+/** Stable opcode name for a byte that the walker counted. */
+export const pickleOpcodeName = (code: number): string =>
+  OPCODES[code] ?? `0x${code.toString(16)}`;
