@@ -1021,6 +1021,7 @@
 * **mcp:** share LabVIEW retained page fixtures ([#16362](https://github.com/morluto/rea/issues/16362)) ([6cf887e](https://github.com/morluto/rea/commit/6cf887e72dae692955742908d6d6e78463aad2a0))
 * **mcp:** share listed tool calls across view suites ([#15149](https://github.com/morluto/rea/issues/15149)) ([e72779b](https://github.com/morluto/rea/commit/e72779bb268a75445a3569717ef5a201d2082614))
 * **mcp:** share paged catalog server fixtures ([#16496](https://github.com/morluto/rea/issues/16496)) ([97d6db3](https://github.com/morluto/rea/commit/97d6db35c981af21c814a137e0094244f4af90d0))
+* **mcp:** share retained analysis view requests ([#16513](https://github.com/morluto/rea/issues/16513)) ([3c0edce](https://github.com/morluto/rea/commit/3c0edce2a9d6a4e266d8b9503b2e4595747abc70))
 * **mcp:** share retained comparison integrity setup ([#16183](https://github.com/morluto/rea/issues/16183)) ([407cedc](https://github.com/morluto/rea/commit/407cedca98a0ac6a468c36135bb2949dafe6aa2e))
 * **mcp:** share Rust report validation fixtures ([#16371](https://github.com/morluto/rea/issues/16371)) ([236655a](https://github.com/morluto/rea/commit/236655afe2ca3cf3b2c3758e81a854d5a4a9c845))
 * **mcp:** share server result readers ([#15174](https://github.com/morluto/rea/issues/15174)) ([0460fb7](https://github.com/morluto/rea/commit/0460fb757a990d30233524a6dbce4d9fb1b17fea))
