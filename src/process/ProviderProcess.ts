@@ -310,6 +310,17 @@ export type ProviderProcessStopResult =
         | "verified-cleanup"
         | "terminated"
         | "killed";
+      /**
+       * Present when stop fell back to direct group signaling after
+       * token-verified cleanup failed closed on run-token mismatches alone.
+       * The token loss is recorded, not silent: the group was proven owned by
+       * the live leader whose PID names it, so the stop is reported as a
+       * direct termination, never as verified cleanup.
+       */
+      readonly tokenMismatchFallback?: {
+        readonly processGroupId: number;
+        readonly mismatchedPids: readonly number[];
+      };
     }
   | {
       readonly status: "incomplete";
@@ -454,7 +465,10 @@ const signalUnreapedGroup = (
  *
  * Output retention is complete per stream; adapters own resource budgets. Stop
  * first honors token-verified group cleanup when supplied, otherwise it uses a
- * bounded TERM-to-KILL escalation for a directly owned child.
+ * bounded TERM-to-KILL escalation for a directly owned child. When token-verified
+ * cleanup fails closed on run-token mismatches alone and the leader is still
+ * this supervisor's live direct child, stop signals the group directly instead
+ * of leaving the tree alive; the token loss is recorded on the result.
  */
 export class ProviderProcessSupervisor {
   readonly #options: ProviderProcessSupervisorOptions &
@@ -993,6 +1007,11 @@ export class ProviderProcessSupervisor {
         const exitObservedBeforeCleanup = this.#exitObservation !== undefined;
         const cleanup = await this.#ownedCleanup(options.cleanupResult);
         if (!cleanup.cleaned) {
+          const fallback = await this.#stopTokenMismatchGroup(
+            cleanup,
+            options,
+          );
+          if (fallback !== undefined) return fallback;
           // Process tables can show the launcher mid-exit until verification
           // gives up. The supervisor's own exit observation is positive proof
           // that verification lacked, so verify again only after it arrives.
@@ -1040,6 +1059,62 @@ export class ProviderProcessSupervisor {
           : "owned provider process cleanup failed",
       );
     }
+  }
+
+  /**
+   * Token-verified cleanup failed closed because every member's token read as
+   * a mismatch — the expected case when the provider overwrote its own
+   * environ (Chromium's setproctitle reuses argv+environ memory, so the run
+   * token is gone, not foreign). Ownership is then proven without the token:
+   * the leader is this supervisor's live direct child and its PID still names
+   * the group this launch created, so no other process can hold that group.
+   * A foreign process cannot join a live group from another session, and a
+   * different token inside the group would require our own descendant to have
+   * adopted one — so a live leader proves the group is ours whatever the
+   * members' tokens read as. Signal the group directly (TERM, then KILL)
+   * instead of leaving the tree alive, and record the fallback on the result
+   * rather than reporting the stop as token-verified cleanup. Any other
+   * failure kind, a missing group-signal seam, or an already-exited leader
+   * keeps the fail-closed refusal.
+   */
+  async #stopTokenMismatchGroup(
+    cleanup: ProcessCleanupFailure,
+    options: ProviderProcessStopOptions,
+  ): Promise<ProviderProcessStopResult | undefined> {
+    if (!this.launch.ownsProcessLifetime) return undefined;
+    const failures = cleanup.failures;
+    if (
+      failures === undefined ||
+      failures.length === 0 ||
+      !failures.every(({ reason }) => reason === "run-token-mismatch")
+    )
+      return undefined;
+    const ownership = this.launch.ownership;
+    const signalGroup = this.launch.requestStop;
+    if (
+      ownership === undefined ||
+      signalGroup === undefined ||
+      this.#exitObservation !== undefined ||
+      this.launch.process.pid !== ownership.leaderPid
+    )
+      return undefined;
+    const tokenMismatchFallback = {
+      processGroupId: ownership.processGroupId,
+      mismatchedPids: [...new Set(failures.map(({ pid }) => pid))].sort(
+        (left, right) => left - right,
+      ),
+    };
+    signalGroup("SIGTERM");
+    if (
+      await this.waitForExit(
+        options.terminationGraceMs ?? DEFAULT_TERMINATION_GRACE_MS,
+      )
+    )
+      return { status: "terminated", tokenMismatchFallback };
+    signalGroup("SIGKILL");
+    if (await this.waitForExit(options.killGraceMs ?? DEFAULT_KILL_GRACE_MS))
+      return { status: "killed", tokenMismatchFallback };
+    return undefined;
   }
 
   #ownedCleanup(
