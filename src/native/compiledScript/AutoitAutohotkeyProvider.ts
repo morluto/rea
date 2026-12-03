@@ -21,7 +21,10 @@ import {
   isParseLimit,
   parseLimitConstraint,
 } from "../../domain/parseFailureAnalysisError.js";
-import { peResourceEntryLimit } from "../../domain/native/peResources.js";
+import {
+  MAX_INSPECT_PE_FILE_BYTES,
+  peResourceEntryLimit,
+} from "../../domain/native/peResources.js";
 import { peResourceLimitBoundary } from "../../domain/pe/peResourceInventory.js";
 import { err, ok } from "../../domain/result.js";
 import {
@@ -33,6 +36,7 @@ import { locatePeResourcePayloads } from "../../domain/pe/peResourceLayout.js";
 import { binaryMetadataArchitecture } from "../../domain/binaryMetadataArchitecture.js";
 import {
   AU3_CONTAINER_HEADER_BYTES,
+  AUTOHOTKEY_COMPILER_PROBE_BYTES,
   AUTOHOTKEY_SCRIPT_RESOURCE_ID,
   AUTOHOTKEY_SCRIPT_RESOURCE_NAME,
   AUTOIT_SCRIPT_RESOURCE_NAME,
@@ -40,6 +44,7 @@ import {
   classifyCompiledScript,
   PACKER_SECTION_NAMES,
   readAu3Subtype,
+  readAutohotkeyCompilerVersion,
   readAutohotkeyScript,
   RT_RCDATA,
   type AutohotkeyScript,
@@ -81,52 +86,58 @@ export class AutoitAutohotkeyProvider {
     input: InspectAutoitAutohotkeyInput,
     options?: ExecutionOptions,
   ) {
+    let completed: AutoitAutohotkeyReport | undefined;
     let observed:
       | { readonly sha256: string; readonly bytes: number }
       | undefined;
     try {
-      return await this.#resources.run(async () =>
-        withStableArtifactHandle(
-          input.path,
-          PE_FILE_CEILING_BYTES,
-          {
-            readBudget: maxFileBytesReadBudget(
-              input.max_file_bytes,
-              PE_FILE_CEILING_BYTES,
-            ),
-            retainBytes: (size) => Math.min(size, HEADER_PREFIX_BYTES),
-            signal: options?.signal,
-            resourceScope: this.#resources,
-            onIdentity: (identity) => {
-              observed = identity;
+      return ok(
+        await this.#resources.run(async () =>
+          withStableArtifactHandle<AutoitAutohotkeyReport>(
+            input.path,
+            PE_FILE_CEILING_BYTES,
+            {
+              readBudget: maxFileBytesReadBudget(
+                input.max_file_bytes,
+                MAX_INSPECT_PE_FILE_BYTES,
+              ),
+              retainBytes: (size) => Math.min(size, HEADER_PREFIX_BYTES),
+              signal: options?.signal,
+              resourceScope: this.#resources,
+              onIdentity: (identity) => {
+                observed = identity;
+              },
+              onVerifiedResult: (value) => {
+                completed = value;
+              },
             },
-          },
-          async (handle) => {
-            try {
-              const report = await inspectSource(
-                handle,
-                {
-                  path: input.path,
-                  sha256: handle.sha256,
-                  bytes: handle.size,
-                },
-                input,
-                options?.signal,
-              );
-              return ok(autoitAutohotkeySchema.parse(report));
-            } catch (cause) {
-              if (
-                isParseLimit(cause, "pe") &&
-                !Object.is(cause, options?.signal?.reason)
-              )
-                throw cause;
-              throw artifactParseFailure(cause, options?.signal);
-            }
-          },
+            async (handle) => {
+              try {
+                const report = await inspectSource(
+                  handle,
+                  {
+                    path: input.path,
+                    sha256: handle.sha256,
+                    bytes: handle.size,
+                  },
+                  input,
+                  options?.signal,
+                );
+                return autoitAutohotkeySchema.parse(report);
+              } catch (cause) {
+                if (
+                  isParseLimit(cause, "pe") &&
+                  !Object.is(cause, options?.signal?.reason)
+                )
+                  throw cause;
+                throw artifactParseFailure(cause, options?.signal);
+              }
+            },
+          ),
         ),
       );
     } catch (cause) {
-      return err(autoitAutohotkeyFailure(cause, input, observed));
+      return err(autoitAutohotkeyFailure(cause, input, observed, completed));
     }
   }
 }
@@ -172,10 +183,20 @@ const inspectSource = async (
   ] as const) {
     for (const range of await locate(key)) {
       signal?.throwIfAborted();
+      // ID 1 is a common resource ID; only Ahk2Exe's first line ties it to
+      // AutoHotkey, so an unrelated payload is ruled out before it is read.
+      if (
+        typeof key === "number" &&
+        readAutohotkeyCompilerVersion(
+          await source.readRange(
+            range.offset,
+            Math.min(range.bytes, AUTOHOTKEY_COMPILER_PROBE_BYTES),
+          ),
+        ) === null
+      )
+        continue;
       const bytes = await source.readRange(range.offset, range.bytes);
       const facts = readAutohotkeyScript(bytes);
-      // ID 1 is a common resource ID; only Ahk2Exe's first line ties it to AutoHotkey.
-      if (typeof key === "number" && facts.compiler_version === null) continue;
       scripts.push({
         resource:
           typeof key === "string"
@@ -259,6 +280,7 @@ const autoitAutohotkeyFailure = (
   cause: unknown,
   input: InspectAutoitAutohotkeyInput,
   observed?: { readonly sha256: string; readonly bytes: number },
+  completed?: AutoitAutohotkeyReport,
 ) => {
   const facts = artifactFilePrimaryFacts(cause);
   const reportedLimitContext = {
@@ -312,6 +334,9 @@ const autoitAutohotkeyFailure = (
       },
     }),
   );
+  // A report verified against the file identity survives finalization
+  // failures (close errors, cancellation during close) as partial Evidence.
+  if (completed !== undefined) primary.retainPartialObservation(completed);
   return projectStableArtifactFailure(
     cause,
     primary,

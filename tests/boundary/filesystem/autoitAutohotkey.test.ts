@@ -2,6 +2,7 @@ import { symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { createAutoitAutohotkeyService } from "../../../src/composition/binaryDiagnostics/autoitAutohotkey.js";
+import { MAX_INSPECT_PE_FILE_BYTES } from "../../../src/domain/native/peResources.js";
 import { peResourceFixture } from "../../../src/domain/pe/peResources.fixture.js";
 import { AnalysisTargetFailureError } from "../../../src/domain/analysisErrorCore.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
@@ -50,7 +51,10 @@ describe("AutoIt and AutoHotkey stable filesystem boundary", () => {
       if (tooSmall.ok) throw new Error("Expected resource budget failure");
       expect(tooSmall.error).toMatchObject({
         _tag: "AnalysisResourceConstraintError",
-        limit: { parameter: "max_file_bytes" },
+        limit: {
+          parameter: "max_file_bytes",
+          maximum: MAX_INSPECT_PE_FILE_BYTES,
+        },
       });
       const cancelled = await service.inspect(
         { path },
