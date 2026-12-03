@@ -102,8 +102,9 @@ established; an access's basis follows from its `region_kind` and whether
 - `detail: "summary"` (or automatic summary when inline output exceeds the
   agent result budget) retains complete Evidence for `inspect_analysis_view`
   with `kind: "firmware-mmio"` and `collection` set to `accesses`,
-  `peripheral_groups` or `anomalies`, filtered by exact `region_kind`,
-  `peripheral_name` or `access_kind`.
+  `peripheral_groups` or `anomalies`. Accesses filter by exact `region_kind`,
+  `peripheral_name` or `access_kind`, and groups by `region_kind` or
+  `peripheral_name`; a filter a collection cannot apply is refused.
 - Linear disassembly without control-flow recovery can traverse inline data
   tables; literal-pool slots referenced by a load are not decoded as
   instructions (`decoder.suppressed_pool_slot_overlaps`). Split-immediate
