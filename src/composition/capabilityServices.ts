@@ -93,6 +93,7 @@ import { createPeImportsService } from "./binaryDiagnostics/peImports.js";
 import { createNativeExportsService } from "./binaryDiagnostics/nativeExports.js";
 import { createPeResourcesService } from "./binaryDiagnostics/peResources.js";
 import { createWindowsShortcutService } from "./binaryDiagnostics/windowsShortcut.js";
+import { createFirmwareArchitectureCandidatesService } from "./binaryDiagnostics/firmwareArchitectureCandidates.js";
 import { createRecordedCrashService } from "./binaryDiagnostics/recordedCrash.js";
 import { createBinaryLayoutService } from "./binaryDiagnostics/binaryLayout.js";
 import { createDevicetreeService } from "./binaryDiagnostics/devicetree.js";
@@ -365,7 +366,8 @@ const modules = {
   ),
   webSourceLocation: service(
     ({ environment, options }) =>
-      options.webSourceLocation ?? createWebSourceLocationService(environment),
+      options.webSourceLocation ??
+      createWebSourceLocationService(environment, true),
   ),
   webModuleTrace: service(
     ({ environment, options }) =>
@@ -434,6 +436,9 @@ const modules = {
   peCertificates: service(() => createPeCertificatesService()),
   peImports: service(() => createPeImportsService()),
   windowsShortcut: service(() => createWindowsShortcutService()),
+  firmwareArchitectureCandidates: service(() =>
+    createFirmwareArchitectureCandidatesService(),
+  ),
   electronFuses: service(
     ({ options }) => options.electronFuses ?? createElectronFuseService(),
   ),
@@ -573,8 +578,9 @@ const modules = {
     }),
   ),
   flutter: service(
-    ({ options }) =>
-      options.flutterAnalysis ?? createFlutterBuildAnalysisProvider(),
+    ({ environment, options, settings }) =>
+      options.flutterAnalysis ??
+      createFlutterBuildAnalysisProvider(environment, settings),
   ),
   fridaInstrumentation: capability(
     ({ options }) =>
@@ -831,7 +837,8 @@ export const createCapabilityServices = (context: CapabilityHostContext) => {
       return createManagedBinarySession();
     },
     createArtifactPathInspection: async () => {
-      const { createArtifactPathInspection } = await import("./binary.js");
+      const { createArtifactPathInspection } =
+        await import("./artifactSession.js");
       return createArtifactPathInspection(
         context.providerEnvironment,
         context.platform,

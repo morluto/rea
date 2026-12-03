@@ -316,7 +316,7 @@ describe("Selected JavaScript source failure diagnostics", () => {
       );
     expect(projectAnalysisError(result.error)).toMatchObject({
       code: "artifact_changed",
-      retry: "backoff",
+      retry_class: "same_call",
       details: { reason: "integrity", failure_kind: "changed" },
     });
   });

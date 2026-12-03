@@ -42,18 +42,17 @@ const TENSOR_STORAGE_FIELDS_BYTES = 4 + 8;
 const MIN_TENSOR_DESCRIPTOR_BYTES =
   STRING_LENGTH_BYTES + 4 + TENSOR_STORAGE_FIELDS_BYTES;
 
-export interface GgufProgress {
+interface GgufProgress {
+  readonly metadata: ModelMetadata[];
+  readonly tensorDeclarations: ModelArtifactPartialTensor[];
   onHeader(info: {
     version: number;
     byte_order: "little" | "big";
     declared_metadata_count: number;
     declared_tensor_count: number;
   }): void;
-  onMetadata(row: ModelMetadata): void;
   onAlignment(alignment: number): void;
-  onMetadataComplete(): void;
-  onTensorsStarted(): void;
-  onTensorDeclaration(row: ModelArtifactPartialTensor): void;
+  onTensorDirectoryStart(): void;
   onLimitation(message: string): void;
 }
 
@@ -330,7 +329,7 @@ export class GgufHeader {
     });
     this.reader.guarantee(minimumDirectoryBytes);
     this.#budget.charge((tensorCount + metadataCount) * 512);
-    const metadata: ModelMetadata[] = [];
+    const metadata: ModelMetadata[] = progress?.metadata ?? [];
     const keys = new Set<string>();
     let alignment = 32;
     let remainingDirectoryBytes = Number(minimumDirectoryBytes);
@@ -382,12 +381,11 @@ export class GgufHeader {
         progress?.onAlignment(alignment);
       }
       metadata.push(row);
-      progress?.onMetadata(row);
     }
     if (!keys.has("general.alignment")) progress?.onAlignment(alignment);
-    progress?.onMetadataComplete();
-    progress?.onTensorsStarted();
-    const tensors: ModelArtifactPartialTensor[] = [];
+    progress?.onTensorDirectoryStart();
+    const tensors: ModelArtifactPartialTensor[] =
+      progress?.tensorDeclarations ?? [];
     const names = new Set<string>();
     const limitations = new Set<string>();
     const note = (message: string): void => {
@@ -471,7 +469,6 @@ export class GgufHeader {
         json_pointer: null,
       } satisfies ModelArtifactPartialTensor;
       tensors.push(tensor);
-      progress?.onTensorDeclaration(tensor);
     }
     const directoryEnd = this.reader.position;
     const alignedDataOffset = Math.ceil(directoryEnd / alignment) * alignment;

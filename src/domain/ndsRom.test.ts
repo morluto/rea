@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   NDS_FIXTURE,
+  ndsDirectoryChainFnt,
   ndsRomFixture,
   resealNdsHeader,
 } from "./ndsRom.fixture.js";
@@ -219,6 +220,7 @@ describe("DS ROM layout", () => {
       rom.length,
     );
     expect(layout.complete).toBe(false);
+    expect(layout.metadata.directory_count).toBe(1);
     expect(layout.limitations).toContain(
       "DS FNT main table is missing 1 of its 2 declared directory rows.",
     );
@@ -261,7 +263,7 @@ describe("DS ROM layout", () => {
     );
   });
 
-  it.each(["a:b", "a*b", "CON", "nul.txt", "end.", "end "])(
+  it.each(["a:b", "a*b", "CON", "nul.txt", "CONOUT$.x", "end.", "end "])(
     "lists a Windows-unsafe FNT file name %j by its FAT ID",
     (unsafeName) => {
       const rom = ndsRomFixture();
@@ -473,7 +475,101 @@ describe("DS ROM layout", () => {
     );
   });
 
-  it("stops walking when directories share one subtable", () => {
+  it.each([
+    { name: "a shared short subtable", start: 33, directories: 3 },
+    { name: "a start inside the main table", start: 16, directories: 3 },
+    { name: "a start past the FNT", start: 65, directories: 3 },
+    { name: "a start shared with the root", start: 24, directories: 1 },
+  ])(
+    "retains reached directories but withholds names for $name",
+    ({ start, directories }) => {
+      const rom = ndsRomFixture();
+      const tables = tablesOf(rom);
+      const fnt = Buffer.alloc(64);
+      // Root names two directories, each with a different FAT file ID.
+      Buffer.from([0x81, 0x61, 1, 0xf0, 0x81, 0x62, 2, 0xf0, 0]).copy(fnt, 24);
+      fnt.writeUInt32LE(24, 0);
+      fnt.writeUInt16LE(3, 6);
+      for (const [row, fileId] of [
+        [8, 1],
+        [16, 2],
+      ] as const) {
+        fnt.writeUInt32LE(start, row);
+        fnt.writeUInt16LE(fileId, row + 4);
+        fnt.writeUInt16LE(0xf000, row + 6);
+      }
+      Buffer.from([1, 0x78, 0]).copy(fnt, 33);
+      const layout = parseNdsLayout(
+        parseNdsHeader(rom),
+        { ...tables, fnt },
+        rom.length,
+      );
+      expect(layout.complete).toBe(false);
+      expect(layout.metadata.directory_count).toBe(directories);
+      expect(layout.regions.map(({ path }) => path)).toEqual([
+        "arm9.bin",
+        "arm7.bin",
+        "overlays/arm9/overlay_0000.bin",
+        "fat/00001.bin",
+        "fat/00002.bin",
+      ]);
+    },
+  );
+
+  it.each([
+    {
+      name: "entry crosses the next start",
+      first: [2, 0x78],
+      fileId: 1,
+      diagnostic: "FNT entry in directory",
+    },
+    {
+      name: "terminator is missing",
+      first: [1, 0x78],
+      fileId: 0,
+      diagnostic: "FNT subtable for directory",
+    },
+  ])(
+    "keeps the next FNT sibling when $name",
+    ({ first, fileId, diagnostic }) => {
+      const rom = ndsRomFixture();
+      const fnt = Buffer.alloc(38);
+      fnt.writeUInt32LE(24, 0);
+      fnt.writeUInt16LE(3, 6);
+      fnt.writeUInt32LE(33, 8);
+      fnt.writeUInt16LE(fileId, 12);
+      fnt.writeUInt16LE(0xf000, 14);
+      fnt.writeUInt32LE(35, 16);
+      fnt.writeUInt16LE(2, 20);
+      fnt.writeUInt16LE(0xf000, 22);
+      Buffer.from([0x81, 0x61, 1, 0xf0, 0x81, 0x62, 2, 0xf0, 0]).copy(fnt, 24);
+      Buffer.from(first).copy(fnt, 33);
+      Buffer.from([1, 0x79, 0]).copy(fnt, 35);
+
+      const layout = parseNdsLayout(
+        parseNdsHeader(rom),
+        { ...tablesOf(rom), fnt },
+        rom.length,
+      );
+      expect(layout.complete).toBe(false);
+      expect(layout.limitations).toEqual(
+        expect.arrayContaining([
+          expect.stringContaining(
+            `${diagnostic} 61441 runs past its subtable bounds`,
+          ),
+        ]),
+      );
+      expect(layout.regions.map(({ path }) => path)).toEqual([
+        "arm9.bin",
+        "arm7.bin",
+        "overlays/arm9/overlay_0000.bin",
+        "data/b/y",
+        "fat/00001.bin",
+      ]);
+    },
+  );
+
+  it("rejects a shared subtable while retaining reached directories", () => {
     const rom = ndsRomFixture();
     const directories = 64;
     // Root lists directories 0xF001.., all pointing at one subtable of files.
@@ -512,44 +608,23 @@ describe("DS ROM layout", () => {
     expect(layout.limitations).toContainEqual(
       expect.stringContaining("DS FNT subtables overlap"),
     );
-    // The scan stops after about one table's worth of bytes, not 63 rescans.
-    expect(layout.metadata.directory_count).toBeLessThan(directories / 2);
+    expect(layout.metadata.directory_count).toBe(directories);
+    expect(
+      layout.limitations.filter((line) => line.includes("subtables overlap")),
+    ).toHaveLength(NDS_LIMITATION_EXAMPLES);
+    expect(layout.limitations).toContain(
+      `DS FNT subtable: ${String(directories - 1 - NDS_LIMITATION_EXAMPLES)} more limitations of this kind are not itemized.`,
+    );
+    expect(layout.regions.some(({ path }) => path.startsWith("data/"))).toBe(
+      false,
+    );
   });
 
   it("refuses FNT directory chains deeper than the directory-depth allowance", () => {
     const rom = ndsRomFixture();
     // Root (0xF000) -> d0 -> d1 -> ... -> d64 (65 nested levels > 64).
     const depth = NDS_MAX_DIRECTORY_DEPTH + 1;
-    const directoryCount = depth + 1;
-    const mainBytes = directoryCount * 8;
-    const subtables: Buffer[] = [];
-    const subtableOffsets: number[] = [];
-    let cursor = mainBytes;
-    for (let level = 0; level < depth; level++) {
-      subtableOffsets.push(cursor);
-      const name = Buffer.from(`d${String(level).padStart(2, "0")}`, "latin1");
-      const sub = Buffer.alloc(1 + name.length + 2 + 1);
-      sub[0] = 0x80 | name.length;
-      name.copy(sub, 1);
-      sub.writeUInt16LE(0xf000 + level + 1, 1 + name.length);
-      sub[sub.length - 1] = 0;
-      subtables.push(sub);
-      cursor += sub.length;
-    }
-    subtableOffsets.push(cursor);
-    subtables.push(Buffer.from([0]));
-    cursor += 1;
-
-    const fnt = Buffer.alloc(cursor);
-    for (let index = 0; index < directoryCount; index++) {
-      fnt.writeUInt32LE(subtableOffsets[index]!, index * 8);
-      fnt.writeUInt16LE(0, index * 8 + 4);
-      fnt.writeUInt16LE(
-        index === 0 ? directoryCount : 0xf000 + index - 1,
-        index * 8 + 6,
-      );
-    }
-    Buffer.concat(subtables).copy(fnt, mainBytes);
+    const fnt = ndsDirectoryChainFnt(depth);
 
     expect(() =>
       parseNdsLayout(

@@ -7,12 +7,16 @@ import {
   esp8266Image,
   espImage,
 } from "../../tests/fixtures/espImage.js";
+import { androidSuperFixture } from "../../tests/fixtures/androidSuperImage.js";
 import { buildFv } from "../../tests/fixtures/uefiImage.js";
 import { DEB_AR_HEADER_BYTES, DEB_AR_MAGIC } from "./deb/debPackage.js";
 import {
   recognizeArtifactFormat,
   recognizesArtifactPrefix,
 } from "./artifactFormatRecognition.js";
+import { MAX_KUBERNETES_AUDIT_LINE_BYTES } from "./artifactReaderLimits.js";
+import { KubernetesAuditEventProbe } from "./linux/kubernetesAuditEventProbe.js";
+import { KUBERNETES_AUDIT_JSON_DEPTH } from "./linux/kubernetesAuditRecord.js";
 import {
   fullAndroidOtaPayload,
   v1AndroidOtaPayload,
@@ -28,6 +32,11 @@ import { dfuseFile } from "./firmware/dfuse.fixture.js";
 import { DFUSE_SUFFIX_BYTES } from "./firmware/dfuse.js";
 import { ESP8266_REFUSAL } from "./firmware/espImage.js";
 import { espIdfCrc32 } from "./firmware/espNvsItemDecoder.js";
+import {
+  MCUBOOT_LEGACY_V1_MAGIC,
+  MCUBOOT_V1_REFUSAL,
+} from "./firmware/mcuboot.js";
+import { buildMcubootImage } from "./firmware/mcuboot.fixture.js";
 import { twoVolumeUbiImage } from "./firmware/ubiImage.fixture.js";
 import { buildIso9660Image } from "./iso9660/iso9660.fixture.js";
 import { ISO9660_DESCRIPTOR_OFFSET } from "./iso9660/iso9660Structures.js";
@@ -95,6 +104,12 @@ it.each([
     bytes: twoVolumeUbiImage().subarray(0, 32),
     format: "ubi-image",
     reason: expect.stringContaining("erase-counter header is truncated"),
+  },
+  {
+    label: "a legacy MCUboot v1 image",
+    bytes: buildMcubootImage({ magic: MCUBOOT_LEGACY_V1_MAGIC }),
+    format: "mcuboot",
+    reason: MCUBOOT_V1_REFUSAL,
   },
 ])("refuses $label in one place", (row) => {
   expect(recognize(row.bytes)).toEqual({
@@ -270,6 +285,133 @@ it("decides an auditd claim on a multi-megabyte prefix without overflowing the s
   });
 });
 
+it("recognizes a Kubernetes audit log by its first event and leaves other JSON alone", () => {
+  const event = Buffer.from(
+    `${JSON.stringify({
+      kind: "Event",
+      apiVersion: "audit.k8s.io/v1",
+      auditID: "0f5e3b1c-0000-4000-8000-000000000001",
+      stage: "RequestReceived",
+      requestURI: "/api/v1/namespaces/default/pods",
+    })}\n`,
+  );
+  expect(recognize(event)).toMatchObject({
+    state: "recognized",
+    format: "kubernetes-audit-log",
+  });
+  // A JSON object without an auditID, or with a stage the API does not define,
+  // is not a claim this format makes.
+  expect(
+    recognize(
+      Buffer.from(
+        `${JSON.stringify({ kind: "Pod", stage: "RequestReceived" })}\n`,
+      ),
+    ),
+  ).toBeUndefined();
+  expect(
+    recognize(
+      Buffer.from(`${JSON.stringify({ auditID: "a", stage: "Started" })}\n`),
+    ),
+  ).toBeUndefined();
+});
+
+it("recognizes an audit record after a BOM or blank lines and ignores other padding", () => {
+  const record = JSON.stringify({
+    auditID: "a",
+    stage: "RequestReceived",
+  });
+  expect(recognize(Buffer.from(`\n\n${record}\n`))).toMatchObject({
+    state: "recognized",
+    format: "kubernetes-audit-log",
+  });
+  expect(
+    recognize(
+      Buffer.concat([
+        Buffer.from([0xef, 0xbb, 0xbf]),
+        Buffer.from(`${record}\n`),
+      ]),
+    ),
+  ).toMatchObject({
+    state: "recognized",
+    format: "kubernetes-audit-log",
+  });
+  expect(recognize(Buffer.from(`\u00A0${record}\n`))).toBeUndefined();
+  expect(recognize(Buffer.from(`\n{"payload":${record}}\n`))).toBeUndefined();
+  expect(
+    recognizeArtifactFormat({
+      prefix: Buffer.from("\n"),
+      fileSize: Buffer.byteLength(`\n${record}\n`),
+      espFlashLayout: false,
+    }),
+  ).toMatchObject({
+    state: "needs-input",
+    format: "kubernetes-audit-log",
+  });
+  const probe = new KubernetesAuditEventProbe();
+  const head = Buffer.from([0xef, 0xbb]);
+  const tail = Buffer.concat([
+    Buffer.from([0xbf]),
+    Buffer.from(`\n${record}\n`),
+  ]);
+  probe.write(head);
+  probe.write(tail);
+  expect(probe.finish(head.length + tail.length)).toBe(true);
+  const nest = `{"x":${"[".repeat(KUBERNETES_AUDIT_JSON_DEPTH + 8)}1${"]".repeat(KUBERNETES_AUDIT_JSON_DEPTH + 8)}}`;
+  expect(() => recognize(Buffer.from(nest))).not.toThrow();
+  expect(recognize(Buffer.from(nest))).toBeUndefined();
+  const claimed = `{"pad":"${"x".repeat(5000)}","auditID":"a","stage":"RequestReceived","requestObject":${"[".repeat(KUBERNETES_AUDIT_JSON_DEPTH + 8)}1${"]".repeat(KUBERNETES_AUDIT_JSON_DEPTH + 8)}}`;
+  const inline = `{"auditID":"a","stage":"RequestReceived","requestObject":${"[".repeat(KUBERNETES_AUDIT_JSON_DEPTH + 8)}1${"]".repeat(KUBERNETES_AUDIT_JSON_DEPTH + 8)}}`;
+  expect(recognize(Buffer.from(inline))).toMatchObject({
+    state: "recognized",
+    format: "kubernetes-audit-log",
+  });
+  const replaced = `{"auditID":"a","stage":"RequestReceived","pad":"${"y".repeat(5000)}","stage":"Unknown","requestObject":${"[".repeat(KUBERNETES_AUDIT_JSON_DEPTH + 8)}1${"]".repeat(KUBERNETES_AUDIT_JSON_DEPTH + 8)}}`;
+  expect(recognize(Buffer.from(replaced))).toBeUndefined();
+  expect(recognize(Buffer.from(claimed))).toMatchObject({
+    state: "recognized",
+    format: "kubernetes-audit-log",
+  });
+  const padding = Buffer.alloc(MAX_KUBERNETES_AUDIT_LINE_BYTES, 0x0a);
+  const padded = Buffer.concat([padding, Buffer.from(`${record}\n`)]);
+  const probeAfterPadding = new KubernetesAuditEventProbe();
+  probeAfterPadding.write(padding);
+  expect(probeAfterPadding.pending).toBe(true);
+  probeAfterPadding.write(Buffer.from(`${record}\n`));
+  expect(probeAfterPadding.finish(padded.length)).toBe(true);
+  expect(recognize(padded)).toMatchObject({
+    state: "recognized",
+    format: "kubernetes-audit-log",
+  });
+});
+
+it("does not claim JSON with nested or malformed Kubernetes audit fields", () => {
+  for (const line of [
+    '{"payload":{"auditID":"a","stage":"RequestReceived"}}',
+    '{"auditID":"a","payload":[{"stage":"RequestReceived"}]}',
+    '{"stage":"RequestReceived","payload":{"auditID":"a"}}',
+    '{"auditID":42,"stage":"RequestReceived"}',
+    '{"auditID":"a","stage":"RequestReceived","stage":"Unknown"}',
+    '{"auditID":"a","stage":"RequestReceived","invalid":',
+  ])
+    expect(recognize(Buffer.from(line))).toBeUndefined();
+});
+
+it("seeks the remainder after seeing audit fields in a clipped JSON prefix", () => {
+  const first = String.raw`{"auditID":"a","st\u0061ge":"RequestReceived","requestObject":{"message":"`;
+  const document = Buffer.from(`${first}€"}}\n`);
+  const clipped = document.subarray(0, Buffer.byteLength(first) + 1);
+  expect(
+    recognizeArtifactFormat({
+      prefix: clipped,
+      fileSize: document.length,
+      espFlashLayout: false,
+    }),
+  ).toMatchObject({
+    state: "needs-input",
+    format: "kubernetes-audit-log",
+  });
+});
+
 it("recognizes an Android sparse image by its 0xED26FF3A magic", () => {
   expect(recognize(mixedAndroidSparseImage())).toMatchObject({
     state: "recognized",
@@ -277,7 +419,42 @@ it("recognizes an Android sparse image by its 0xED26FF3A magic", () => {
   });
 });
 
-it.each([16, 17])(
+it("recognizes Android super geometry in raw images and templates", () => {
+  for (const bytes of [
+    androidSuperFixture("raw"),
+    androidSuperFixture("template"),
+  ])
+    expect(recognize(bytes)).toMatchObject({
+      state: "recognized",
+      format: "android-super-image",
+    });
+});
+
+it("requires more than an isolated Android super magic at a raw geometry offset", () => {
+  const bytes = Buffer.alloc(12288);
+  bytes.writeUInt32LE(0x616c4467, 4096);
+  expect(recognize(bytes)).toBeUndefined();
+});
+
+it("leaves an ISO 9660 image with super geometry bytes in its system area alone", () => {
+  const { bytes } = buildIso9660Image();
+  androidSuperFixture("raw").copy(bytes, 4096, 4096, 4148);
+  expect(recognize(bytes)).toMatchObject({
+    state: "recognized",
+    format: "iso9660",
+  });
+});
+
+it("leaves a native DOS MZ executable with interior super geometry alone", () => {
+  const bytes = Buffer.alloc(12288);
+  bytes.set([0x4d, 0x5a]);
+  bytes.writeUInt16LE(24, 4);
+  bytes.writeUInt16LE(4, 8);
+  androidSuperFixture("raw").copy(bytes, 4096, 4096, 4148);
+  expect(recognize(bytes)).toBeUndefined();
+});
+
+it.each([16, 17, 18])(
   "recognizes FIT from an FDT v%s structure in a bounded prefix",
   (version) => {
     const bytes = devicetreeFixture(
@@ -539,15 +716,22 @@ it("recognizes a Mega Drive image and an SMD dump, and yields to ELF", () => {
   expect(recognize(mz)?.format).not.toBe("mega-drive-rom");
 });
 
-it("does not recognize a plain ar archive that is not a Debian package", () => {
+it("recognizes ordinary and thin ar without mistaking late Debian markers for packages", () => {
   const plainAr = minimalAr([{ name: "hello.o", data: "object" }]);
-  expect(recognize(plainAr)).toBeUndefined();
   const lateDebianBinary = minimalAr([
     { name: "hello.o", data: "object" },
     { name: "debian-binary", data: "2.0\n" },
   ]);
-  expect(recognize(lateDebianBinary)).toBeUndefined();
-  expect(recognize(Buffer.from("!<arch>\n", "ascii"))).toBeUndefined();
+  for (const bytes of [
+    plainAr,
+    lateDebianBinary,
+    Buffer.from("!<arch>\n"),
+    Buffer.from("!<thin>\n"),
+  ])
+    expect(recognize(bytes)).toMatchObject({
+      state: "recognized",
+      format: "ar",
+    });
 });
 
 it("recognizes a standalone ESP-IDF NVS partition and ignores erased or unaligned files", () => {
@@ -568,4 +752,24 @@ it("recognizes a standalone ESP-IDF NVS partition and ignores erased or unaligne
       espFlashLayout: false,
     }),
   ).toBeUndefined();
+});
+
+it("recognizes EVTX by its complete signature, independently of structural validity", () => {
+  expect(recognize(Buffer.from("ElfFile\0"))).toMatchObject({
+    state: "recognized",
+    format: "evtx",
+  });
+  for (const bytes of [
+    Buffer.from("ElfFile"),
+    Buffer.from("ElfFileX"),
+    Buffer.from("ElfChnk\0"),
+  ])
+    expect(recognize(bytes)).toBeUndefined();
+});
+
+it("recognizes an MCUboot 0x96f3b83d image prefix", () => {
+  expect(recognize(buildMcubootImage())).toMatchObject({
+    state: "recognized",
+    format: "mcuboot",
+  });
 });

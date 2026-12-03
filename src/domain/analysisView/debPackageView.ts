@@ -1,3 +1,5 @@
+import { artifactSummaryViewFields } from "./analysisViewBase.js";
+import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
 import { debPackageSchema } from "../deb/debPackage.js";
 import { ok } from "../result.js";
@@ -9,10 +11,7 @@ import {
 } from "./analysisViewShape.js";
 import { invalidAnalysisView } from "./analysisViewErrors.js";
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
-import {
-  boundedViewLimitations,
-  completeWithinViewCoverage,
-} from "./analysisViewCoverage.js";
+import { boundedViewLimitations } from "./analysisViewCoverage.js";
 
 /** Package identity and counts; member rows and relationships stay in the complete parent. */
 export const debPackageSummarySchema = debPackageSchema
@@ -55,34 +54,32 @@ export const projectDebPackageView = (
   const parsed = readReport(parent);
   if (!parsed.ok) return parsed;
   const report = parsed.value;
+  const summary = {
+    artifact: report.artifact,
+    ar: report.ar,
+    coverage: report.coverage,
+    package: report.control?.package ?? null,
+    version: report.control?.version?.raw ?? null,
+    architecture: report.control?.architecture ?? null,
+    relationship_group_count:
+      report.control === null
+        ? 0
+        : relationshipGroupCount(report.control.relationships),
+    maintainer_script_count: report.control?.maintainer_scripts.length ?? 0,
+    data_entry_count: report.data_entries.length,
+    issue_count: report.issues.length,
+    limitation_count: report.limitations.length,
+  };
+  const { artifact, ...fields } = artifactSummaryViewFields(
+    view,
+    summary,
+    summary.data_entry_count,
+  );
   return ok({
-    parent_evidence_id: parent.evidenceId,
-    parent_operation: "inspect_deb_package" as const,
-    parent_digest: parent.evidenceId.slice(3),
-    artifact: {
-      path: report.artifact.path,
-      sha256: report.artifact.sha256,
-    },
+    ...viewParentIdentity(parent, "inspect_deb_package"),
+    artifact,
     limitations: boundedViewLimitations(parent, report.limitations),
     unknowns: [],
-    kind: "summary" as const,
-    view,
-    summary: {
-      artifact: report.artifact,
-      ar: report.ar,
-      coverage: report.coverage,
-      package: report.control?.package ?? null,
-      version: report.control?.version?.raw ?? null,
-      architecture: report.control?.architecture ?? null,
-      relationship_group_count:
-        report.control === null
-          ? 0
-          : relationshipGroupCount(report.control.relationships),
-      maintainer_script_count: report.control?.maintainer_scripts.length ?? 0,
-      data_entry_count: report.data_entries.length,
-      issue_count: report.issues.length,
-      limitation_count: report.limitations.length,
-    },
-    coverage: completeWithinViewCoverage(report.data_entries.length),
+    ...fields,
   });
 };

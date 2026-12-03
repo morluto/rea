@@ -1,3 +1,5 @@
+import { artifactSummaryViewFields } from "./analysisViewBase.js";
+import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
 import {
   graphqlContractSchema,
@@ -10,6 +12,7 @@ import {
   type GraphqlContract,
 } from "../apiContract/graphqlContract.js";
 import { graphqlContractViewRequestSchema } from "../apiContract/graphqlContractQuery.js";
+import type { JsonValue } from "../jsonValue.js";
 import { ok } from "../result.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
@@ -19,11 +22,15 @@ import {
 } from "./analysisViewShape.js";
 import {
   boundedViewLimitations,
-  completeWithinViewCoverage,
   selectedViewPage,
 } from "./analysisViewCoverage.js";
 import { invalidAnalysisView } from "./analysisViewErrors.js";
-import { pickFields, selectViewRows, filterSet } from "./selectViewRows.js";
+import {
+  PLACEHOLDER_COVERAGE,
+  selectByteBoundedViewRows,
+  type ByteBoundedPageOwner,
+} from "./byteBoundedViewRows.js";
+import { pickFields, filterSet } from "./selectViewRows.js";
 
 export const graphqlContractViewContextSchema = graphqlContractSchema.omit({
   types: true,
@@ -76,45 +83,47 @@ export const graphqlContractViewItemsSchema = z.union([
 ]);
 type View = z.output<typeof graphqlContractViewRequestSchema>;
 /** Scan retained facts once; allocate projections only for the selected page. */
-const select = <Row extends object, Key extends keyof Row>(
-  rows: readonly Row[],
-  view: View,
-  filters: Partial<Record<keyof Row, ReadonlySet<string> | undefined>>,
-  columns: {
-    readonly defaults: readonly string[];
-    readonly required: readonly Key[];
-  },
-) => {
-  const keys = [
-    ...new Set<string>([
-      ...(view.fields ?? columns.defaults),
-      ...(columns.required as readonly string[]),
-    ]),
-  ];
-  const activeFilters = Object.entries(filters).filter(
-    (entry): entry is [keyof Row & string, ReadonlySet<string>] =>
-      entry[1] !== undefined,
-  );
-  const matches =
-    activeFilters.length === 0
-      ? undefined
-      : (row: Row) => {
-          for (let i = 0; i < activeFilters.length; i += 1) {
-            const [key, selected] = activeFilters[i]!;
-            const value = row[key];
-            if (typeof value !== "string" || !selected.has(value)) return false;
-          }
-          return true;
-        };
-  return selectViewRows(
-    rows,
-    view,
-    matches,
-    (row) =>
-      pickFields(row as Record<string, unknown>, keys) as Partial<Row> &
-        Pick<Row, Key>,
-  );
-};
+const createRowSelector =
+  (view: View, owner: ByteBoundedPageOwner) =>
+  <Row extends object, Key extends keyof Row & string>(
+    rows: readonly Row[],
+    filters: Partial<Record<keyof Row, ReadonlySet<string> | undefined>>,
+    columns: {
+      readonly defaults: readonly string[];
+      readonly required: readonly Key[];
+    },
+  ) => {
+    const keys = new Set<string>(view.fields ?? columns.defaults);
+    for (const key of columns.required) keys.add(key);
+    const activeFilters = Object.entries(filters).filter(
+      (entry): entry is [keyof Row & string, ReadonlySet<string>] =>
+        entry[1] !== undefined,
+    );
+    const matches =
+      activeFilters.length === 0
+        ? undefined
+        : (row: Row) => {
+            for (let i = 0; i < activeFilters.length; i += 1) {
+              const [key, selected] = activeFilters[i]!;
+              const value = row[key];
+              if (typeof value !== "string" || !selected.has(value))
+                return false;
+            }
+            return true;
+          };
+    return selectByteBoundedViewRows(
+      rows,
+      view,
+      {
+        matches,
+        project: (row) =>
+          pickFields(row as Record<string, unknown>, keys) as Partial<Row> &
+            Pick<Row, Key>,
+      },
+      owner,
+    );
+  };
+
 const referenceColumns = {
   defaults: [
     "field_name",
@@ -127,12 +136,16 @@ const referenceColumns = {
   required: ["reference_id", "definition_id", "source", "state", "reason"],
 } as const;
 
-const selectRows = (report: GraphqlContract, view: View) => {
+const selectRows = (
+  report: GraphqlContract,
+  view: View,
+  owner: ByteBoundedPageOwner,
+) => {
+  const select = createRowSelector(view, owner);
   switch (view.collection) {
     case "types":
       return select(
         report.types,
-        view,
         {
           type_id: filterSet(view.type_ids),
           name: filterSet(view.names),
@@ -145,7 +158,6 @@ const selectRows = (report: GraphqlContract, view: View) => {
     case "fields":
       return select(
         report.fields,
-        view,
         {
           field_id: filterSet(view.field_ids),
           field_key: filterSet(view.field_keys),
@@ -159,7 +171,6 @@ const selectRows = (report: GraphqlContract, view: View) => {
     case "definitions":
       return select(
         report.definitions,
-        view,
         {
           definition_id: filterSet(view.definition_ids),
           name: filterSet(view.names),
@@ -173,7 +184,6 @@ const selectRows = (report: GraphqlContract, view: View) => {
     case "references":
       return select(
         report.references,
-        view,
         {
           reference_id: filterSet(view.reference_ids),
           definition_id: filterSet(view.definition_ids),
@@ -185,7 +195,6 @@ const selectRows = (report: GraphqlContract, view: View) => {
     case "fragment-spreads":
       return select(
         report.fragment_spreads,
-        view,
         {
           definition_id: filterSet(view.definition_ids),
           name: filterSet(view.names),
@@ -204,7 +213,6 @@ const selectRows = (report: GraphqlContract, view: View) => {
     case "diagnostics":
       return select(
         report.diagnostics,
-        view,
         {
           code: filterSet(view.codes),
         },
@@ -242,9 +250,7 @@ export const projectGraphqlContractView = (
     ...context
   } = report;
   const shared = {
-    parent_evidence_id: parent.evidenceId,
-    parent_operation: "inspect_api_contract" as const,
-    parent_digest: parent.evidenceId.slice(3),
+    ...viewParentIdentity(parent, "inspect_api_contract"),
     limitations: boundedViewLimitations(parent, limitations),
     unknowns:
       context.source_coverage.status === "partial"
@@ -254,22 +260,20 @@ export const projectGraphqlContractView = (
         : [],
   };
   if (view.kind === "summary")
-    return ok({
-      ...shared,
-      kind: "summary" as const,
-      view,
-      artifact: {
-        path: context.artifact.path,
-        sha256: context.artifact.sha256,
-      },
-      summary: context,
-      coverage: completeWithinViewCoverage(1),
-    });
-  const selected = selectRows(report, view);
+    return ok({ ...shared, ...artifactSummaryViewFields(view, context) });
+  const envelope = { ...shared, ...context, view };
+  const selected = selectRows(report, view, {
+    parentEvidenceId: parent.evidenceId,
+    envelope: {
+      ...envelope,
+      items: [],
+      coverage: PLACEHOLDER_COVERAGE,
+    } as JsonValue,
+    facet: `GraphQL ${view.collection}`,
+  });
+  if (!selected.ok) return selected;
   return ok({
-    ...shared,
-    ...context,
-    view,
-    ...selectedViewPage(view.offset, selected),
+    ...envelope,
+    ...selectedViewPage(view.offset, selected.value),
   });
 };

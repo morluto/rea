@@ -1,7 +1,7 @@
 REA third-party npm runtime copyright, license and NOTICE texts
 Collected from integrity-verified locked npm archives. Release-specific supplements and upstream notice gaps are identified in their entries.
 External engines are separately obtained; see THIRD_PARTY_NOTICES.md.
-Runtime dependency fingerprint (SHA-256): 32e4e7acc739a09dcd29005267267fa05c1ba9fb99e8d3f5a7e4de9c4cf45a42
+Runtime dependency fingerprint (SHA-256): dd781c3587c2d3c1d526ce143cb054351c72a37bb17a4035134d6db0c9e0a991
 
 ===== @babel/helper-string-parser@8.1.3 =====
 Declared license: MIT
@@ -3132,10 +3132,10 @@ Scope: npm runtime dependency, including optional platform packages.
    limitations under the License.
 
 
-===== cross-spawn@7.0.6 =====
+===== cross-spawn@7.1.2 =====
 Declared license: MIT
-Archive: https://registry.npmjs.org/cross-spawn/-/cross-spawn-7.0.6.tgz
-Integrity: sha512-uV2QOWP2nWzsy2aMp8aRibhi9dlzF5Hgh5SHaB9OiTGEyDTiJJyx0uy51QXdyWbtAHNua4XJzUKca3OzKUd3vA==
+Archive: https://registry.npmjs.org/cross-spawn/-/cross-spawn-7.1.2.tgz
+Integrity: sha512-8BPK2r+sKWC8sDinRwLwrFMq2lXTBBwzYYEB9LiCznfMurOi4FOvQflq3XOLGG+HPdMSVpe+k/s96+AtDEOgPg==
 Scope: npm runtime dependency, including optional platform packages.
 
 --- package/LICENSE ---

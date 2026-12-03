@@ -1,7 +1,17 @@
 import type { DoctorProviderInspection } from "../ports/DoctorProviderInspection.js";
 import { compareUnicodeCodePoints } from "../domain/unicodeCodePointOrder.js";
+import { absoluteCallerSelection } from "../filesystem/callerPath.js";
 
-const SELECTED_REGISTRATION_SETTINGS = [
+const KUNA_SPEC_REGISTRATION_SETTINGS = ["KUNA_SPECS", "SLEIGHHOME"] as const;
+
+/** A saved spec root must not depend on the client's later working directory. */
+const registeredSettingValue = (key: string, value: string): string =>
+  KUNA_SPEC_REGISTRATION_SETTINGS.some((spec) => spec === key)
+    ? absoluteCallerSelection(value)
+    : value;
+
+/** Explicit registration seeds setup may copy from the launch environment. */
+export const SELECTED_REGISTRATION_SETTINGS = [
   "GHIDRA_INSTALL_DIR",
   "GHIDRA_HEADLESS_MAXMEM",
   "GHIDRA_MAXMEM",
@@ -54,6 +64,8 @@ const SELECTED_REGISTRATION_SETTINGS = [
   "REA_KUNA_PROJECT_TIMEOUT_MS",
   "REA_KUNA_TIMEOUT_MS",
   "REA_KUNA_JOBS",
+  "KUNA_SPECS",
+  "SLEIGHHOME",
   "REA_ANALYSIS_PROVIDER",
   "REA_ASAR_MAX_HEADER_BYTES",
   "REA_ASAR_MAX_LISTING_BYTES",
@@ -123,7 +135,9 @@ export const explicitSetupRegistrationEnvironment = (
   Object.fromEntries(
     SELECTED_REGISTRATION_SETTINGS.flatMap((key) => {
       const value = environment[key];
-      return value === undefined ? [] : [[key, value]];
+      return value === undefined
+        ? []
+        : [[key, registeredSettingValue(key, value)]];
     }),
   );
 

@@ -7,6 +7,10 @@ import { hasImage4Prefix } from "./apple/image4.js";
 import { hasDfuSePrefix, isDfuSeFile } from "./firmware/dfuse.js";
 import { ESP8266_REFUSAL, recognizeEspImage } from "./firmware/espImage.js";
 import { hasFitImagesNode } from "./firmware/fitImage.js";
+import {
+  MCUBOOT_V1_REFUSAL,
+  recognizeMcubootPrefix,
+} from "./firmware/mcuboot.js";
 import { detectHexRecordEncoding } from "./firmware/hexRecords.js";
 import { hasUf2Block } from "./firmware/uf2.js";
 import { hasGodotPckHeader } from "./godotPckFormat.js";
@@ -21,6 +25,7 @@ import {
 } from "./iso9660/iso9660Structures.js";
 import { recognizeAndroidOtaPayload } from "./firmware/androidOtaPayload.js";
 import { hasAndroidVbmetaMagic } from "./firmware/androidVbmeta.js";
+import { hasAndroidSuperGeometry } from "./firmware/androidSuperImage.js";
 import { recognizeAndroidSparseImage } from "./firmware/androidSparseImage.js";
 import { recognizeUbiImage } from "./firmware/ubiImage.js";
 import { claimsExecutableHeader } from "./binaryTarget.js";
@@ -32,6 +37,10 @@ import { hasUnityFsHeader } from "./unityfsFormat.js";
 import { hasMftFileRecordHeader } from "./windows/ntfsMft.js";
 import { hasSystemdJournalHeader } from "./linux/systemdJournal.js";
 import { hasAuditdLogRecord } from "./linux/auditdLog.js";
+import {
+  hasKubernetesAuditEvent,
+  kubernetesAuditNeedsMore,
+} from "./linux/kubernetesAuditEventProbe.js";
 import { hasWindowsShortcutHeader } from "./windows/windowsShortcutHeader.js";
 import { BinaryFormatFailure } from "./binaryContainer.js";
 import {
@@ -39,8 +48,10 @@ import {
   readDevicetreeHeader,
 } from "./firmware/devicetreeHeader.js";
 import { hasEspNvsHeader } from "./firmware/espNvsParser.js";
+import { arArchiveKind } from "./arFormat.js";
 import { hasDebPackageHeader } from "./deb/debPackage.js";
 import { observePythonBytecodePrefix } from "./python/pythonBytecodeIdentity.js";
+import { hasEvtxHeader } from "./evtxArchive/evtxArchiveFormat.js";
 import { hasSqliteHeader } from "./sqliteFormat.js";
 import { recognizeTarPrefix, tarHeaderRefusal } from "./tarFormat.js";
 import {
@@ -56,6 +67,7 @@ import {
   hasVulkanPipelineCacheHeader,
 } from "./mediaAssetFormats.js";
 import { hasWxapkgEncryptedMagic, hasWxapkgHeader } from "./wxapkgFormat.js";
+import { swfSignature } from "./swfSignature.js";
 import { hasZipSignature } from "./zipPackageFormat.js";
 
 /** Formats recognized from leading bytes before native executable headers. */
@@ -70,6 +82,7 @@ export type RecognizedArtifactFormat = Extract<
   | "unityfs"
   | "wxapkg"
   | "tar"
+  | "ar"
   | "dds"
   | "glb"
   | "ktx"
@@ -86,6 +99,7 @@ export type RecognizedArtifactFormat = Extract<
   | "android-ota-payload"
   | "android-vbmeta"
   | "android-sparse-image"
+  | "android-super-image"
   | "ubi-image"
   | "iso9660"
   | "intel-hex"
@@ -96,11 +110,14 @@ export type RecognizedArtifactFormat = Extract<
   | "esp-flash-image"
   | "esp-image"
   | "fit"
+  | "swf"
+  | "mcuboot"
   | "qualcomm-mbn"
   | "apple-img4"
   | "ntfs-mft"
   | "systemd-journal"
   | "auditd-log"
+  | "kubernetes-audit-log"
   | "plist"
   | StandaloneArtifactFormat
 >;
@@ -110,6 +127,7 @@ export type RecognizedArtifactFormat = Extract<
  * records only the file itself; the inspection routes it to that tool.
  */
 export const STANDALONE_ARTIFACT_FORMATS = [
+  "evtx",
   "sqlite",
   "windows-shortcut",
   "python-pyc",
@@ -141,6 +159,8 @@ export interface ArtifactRecognitionInput {
    * route has read them and the prefix does not reach them.
    */
   readonly iso9660Descriptor?: Uint8Array | undefined;
+  /** Result of the bounded continuation when the fixed prefix was insufficient. */
+  readonly kubernetesAuditEvent?: boolean | undefined;
 }
 
 /**
@@ -179,6 +199,25 @@ const when =
   ({ prefix }: ArtifactRecognitionInput): Recognition | undefined =>
     claims(prefix) ? { state: "recognized", format } : undefined;
 
+const whenClaimed =
+  (
+    format: RecognizedArtifactFormat,
+    recognize: (
+      prefix: Buffer,
+      fileSize: number,
+    ) =>
+      | { state: "recognized" }
+      | { state: "refused"; reason: string }
+      | undefined,
+  ): ArtifactFormatRecognizer =>
+  ({ prefix, fileSize }) => {
+    const claim = recognize(prefix, fileSize);
+    if (claim === undefined) return undefined;
+    return claim.state === "recognized"
+      ? { state: "recognized", format }
+      : { state: "refused", format, reason: claim.reason };
+  };
+
 /**
  * The Mega Drive layout this prefix shows. It yields to ELF, Mach-O, DOS MZ
  * and FAT, so a native header is not claimed because its bytes also match.
@@ -210,13 +249,7 @@ export const ARTIFACT_FORMAT_RECOGNIZERS: readonly ArtifactFormatRecognizer[] =
         ? { state: "recognized", format: "ines" }
         : { state: "refused", format: "ines", reason: layout.error.detail };
     },
-    ({ prefix, fileSize }) => {
-      const claim = n64RomRecognition(prefix, fileSize);
-      if (claim === undefined) return undefined;
-      return claim.state === "recognized"
-        ? { state: "recognized", format: "n64-rom" }
-        : { state: "refused", format: "n64-rom", reason: claim.reason };
-    },
+    whenClaimed("n64-rom", n64RomRecognition),
     when("zip", hasZipSignature),
     when("godot-pck", hasGodotPckHeader),
     when("unityfs", hasUnityFsHeader),
@@ -243,40 +276,21 @@ export const ARTIFACT_FORMAT_RECOGNIZERS: readonly ArtifactFormatRecognizer[] =
     when("bink2", hasBink2Header),
     when("vulkan-pipeline-cache", hasVulkanPipelineCacheHeader),
     when("uimage", hasUImageMagic),
+    ({ prefix }) => {
+      const mcuboot = recognizeMcubootPrefix(prefix);
+      if (mcuboot === undefined) return undefined;
+      return mcuboot === "mcuboot"
+        ? { state: "recognized", format: "mcuboot" }
+        : { state: "refused", format: "mcuboot", reason: MCUBOOT_V1_REFUSAL };
+    },
     when("nso", hasNsoMagic),
     when("nro", hasNroMagic),
     when("android-boot-image", hasAndroidBootImageMagic),
     when("android-dtbo", hasAndroidDtboMagic),
     when("android-vbmeta", hasAndroidVbmetaMagic),
-    ({ prefix }) => {
-      const ota = recognizeAndroidOtaPayload(prefix);
-      if (ota === undefined) return undefined;
-      return ota.state === "recognized"
-        ? { state: "recognized", format: "android-ota-payload" }
-        : {
-            state: "refused",
-            format: "android-ota-payload",
-            reason: ota.reason,
-          };
-    },
-    ({ prefix, fileSize }) => {
-      const ubi = recognizeUbiImage(prefix, fileSize);
-      if (ubi === undefined) return undefined;
-      return ubi.state === "recognized"
-        ? { state: "recognized", format: "ubi-image" }
-        : { state: "refused", format: "ubi-image", reason: ubi.reason };
-    },
-    ({ prefix }) => {
-      const sparse = recognizeAndroidSparseImage(prefix);
-      if (sparse === undefined) return undefined;
-      return sparse.state === "recognized"
-        ? { state: "recognized", format: "android-sparse-image" }
-        : {
-            state: "refused",
-            format: "android-sparse-image",
-            reason: sparse.reason,
-          };
-    },
+    whenClaimed("android-ota-payload", recognizeAndroidOtaPayload),
+    whenClaimed("ubi-image", recognizeUbiImage),
+    whenClaimed("android-sparse-image", recognizeAndroidSparseImage),
     ({ prefix }) => {
       const format = detectHexRecordEncoding(prefix);
       return format === undefined ? undefined : { state: "recognized", format };
@@ -334,12 +348,25 @@ export const ARTIFACT_FORMAT_RECOGNIZERS: readonly ArtifactFormatRecognizer[] =
         : { state: "refused", format: "esp-image", reason: ESP8266_REFUSAL };
     },
     when("fit", hasFitImagesNode),
+    when("swf", (prefix) => swfSignature(prefix) !== undefined),
     when("ntfs-mft", hasMftFileRecordHeader),
     when("systemd-journal", hasSystemdJournalHeader),
     when("auditd-log", hasAuditdLogRecord),
+    ({ prefix, fileSize, kubernetesAuditEvent }) => {
+      if (
+        kubernetesAuditEvent === undefined &&
+        kubernetesAuditNeedsMore(prefix, fileSize)
+      )
+        return { state: "needs-input", format: "kubernetes-audit-log" };
+      return (kubernetesAuditEvent ?? hasKubernetesAuditEvent(prefix, fileSize))
+        ? { state: "recognized", format: "kubernetes-audit-log" }
+        : undefined;
+    },
+    when("evtx", hasEvtxHeader),
     when("sqlite", hasSqliteHeader),
     when("windows-shortcut", hasWindowsShortcutHeader),
     when("deb", hasDebPackageHeader),
+    when("ar", (prefix) => arArchiveKind(prefix) !== undefined),
     ({ prefix, fileSize }) =>
       hasEspNvsHeader(prefix, fileSize)
         ? { state: "recognized", format: "esp-nvs" }
@@ -374,6 +401,13 @@ export const ARTIFACT_FORMAT_RECOGNIZERS: readonly ArtifactFormatRecognizer[] =
     ({ prefix, fileSize }) =>
       megaDriveLayout(prefix, fileSize) === "plain"
         ? { state: "recognized", format: "mega-drive-rom" }
+        : undefined,
+    // The leading area of a raw super image is reserved, and interior
+    // geometry signatures are weaker than established native headers.
+    ({ prefix, fileSize }) =>
+      hasAndroidSuperGeometry(prefix) &&
+      !claimsExecutableHeader(prefix, fileSize)
+        ? { state: "recognized", format: "android-super-image" }
         : undefined,
     // No magic: the stored logo CRC and a matching checksum claim it, after
     // every format with a leading signature.
