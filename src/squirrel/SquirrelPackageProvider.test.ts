@@ -472,3 +472,47 @@ it("keeps cancellation during a bundled package read as cancellation", async () 
     }),
   ).rejects.toMatchObject({ reason: "cancelled" });
 });
+
+it("counts an appended package's entries once", async () => {
+  // Three members: the .nuspec and two app files.
+  const pkg = await squirrelFullPackage({
+    appRoot: "lib/app/",
+    electron: "none",
+  });
+  const report = reportOf(
+    await inspectFile("VeloSetup.exe", appendedPackageImage(pkg), {
+      max_entries: 3,
+    }),
+  );
+  expect(report.packages[0]?.entries).toBe(3);
+});
+
+it("keeps bundle packages whose names normalize alike and leaves their RELEASES line unchecked", async () => {
+  const pkg = await squirrelFullPackage();
+  const other = await squirrelFullPackage({ version: "9.9.9" });
+  const bundle = await zipOf([
+    {
+      name: "RELEASES",
+      data: releasesText([
+        {
+          sha1: sha1Hex(pkg),
+          filename: "DemoApp-1.2.3-full.nupkg",
+          size: pkg.length,
+        },
+      ]),
+    },
+    { name: "DemoApp-1.2.3-full.nupkg", data: pkg, stored: true },
+    { name: "./DemoApp-1.2.3-full.nupkg", data: other, stored: true },
+  ]);
+  const report = reportOf(
+    await inspectFile("Setup.exe", squirrelSetupImage(bundle)),
+  );
+  expect(report.packages.map(({ identity }) => identity?.version)).toEqual([
+    "1.2.3",
+    "9.9.9",
+  ]);
+  expect(report.releases?.entries[0]?.check).toMatchObject({
+    status: "not-checked",
+    reason: "2 bundle members share this name.",
+  });
+});
