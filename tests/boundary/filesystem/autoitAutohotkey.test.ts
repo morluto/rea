@@ -1,0 +1,65 @@
+import { symlink, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import { createAutoitAutohotkeyService } from "../../../src/composition/binaryDiagnostics/autoitAutohotkey.js";
+import { peResourceFixture } from "../../../src/domain/pe/peResources.fixture.js";
+import { AnalysisTargetFailureError } from "../../../src/domain/analysisErrorCore.js";
+import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { expectFileSelectionErrors } from "../../support/expectFileSelectionErrors.js";
+
+describe("AutoIt and AutoHotkey stable filesystem boundary", () => {
+  it("reports non-file and malformed selections as caller input errors", async () => {
+    const root = await createTestTempDirectory("rea-autoit-ahk-files-");
+    const path = join(root, "tool.exe");
+    const alias = join(root, "alias");
+    const malformed = join(root, "malformed");
+    const foreign = join(root, "foreign");
+    await writeFile(path, peResourceFixture().bytes);
+    await writeFile(malformed, Buffer.from("MZ"));
+    await writeFile(foreign, Buffer.from("not an executable"));
+    await symlink(path, alias);
+    const service = createAutoitAutohotkeyService();
+    try {
+      await expectFileSelectionErrors(service, "inspect_autoit_autohotkey", {
+        root,
+        alias,
+        path,
+      });
+      const malformedResult = await service.inspect({ path: malformed });
+      if (malformedResult.ok) throw new Error("Expected a malformed target");
+      expect(malformedResult.error).toMatchObject({
+        _tag: "AnalysisTargetFailureError",
+        operation: "inspect_autoit_autohotkey",
+        path: malformed,
+      });
+      const foreignResult = await service.inspect({ path: foreign });
+      if (foreignResult.ok) throw new Error("Expected an unsupported file");
+      expect(foreignResult.error).toBeInstanceOf(AnalysisTargetFailureError);
+    } finally {
+      await service.close();
+    }
+  });
+
+  it("returns typed resource and cancellation failures", async () => {
+    const root = await createTestTempDirectory("rea-autoit-ahk-budget-");
+    const path = join(root, "tool.exe");
+    await writeFile(path, peResourceFixture().bytes);
+    const service = createAutoitAutohotkeyService();
+    try {
+      const tooSmall = await service.inspect({ path, max_file_bytes: 64 });
+      if (tooSmall.ok) throw new Error("Expected resource budget failure");
+      expect(tooSmall.error).toMatchObject({
+        _tag: "AnalysisResourceConstraintError",
+        limit: { parameter: "max_file_bytes" },
+      });
+      const cancelled = await service.inspect(
+        { path },
+        { signal: AbortSignal.abort() },
+      );
+      if (cancelled.ok) throw new Error("Expected cancellation");
+      expect(cancelled.error._tag).toBe("AnalysisCancelledError");
+    } finally {
+      await service.close();
+    }
+  });
+});

@@ -61,6 +61,12 @@ export const PROVIDER_CAPABILITY_CONFORMANCE: Readonly<
       "tests/boundary/mcp/dwarfUnitsMcp.test.ts",
     ],
   },
+  autoitAutohotkey: {
+    cases: [
+      "tests/acceptance/autoitAutohotkeyCli.test.ts",
+      "tests/boundary/mcp/autoitAutohotkeyMcp.test.ts",
+    ],
+  },
   nativeToolchain: {
     cases: [
       "tests/acceptance/nativeToolchainCli.test.ts",
