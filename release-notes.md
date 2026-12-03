@@ -277,6 +277,7 @@
 * **analysis-view:** pick the firmware-mmio page context from the report schema ([78fed40](https://github.com/morluto/rea/commit/78fed40e50749be0f18a18f8178d5fb41dd4f45d))
 * **analysis-view:** project native observation rows directly ([#16351](https://github.com/morluto/rea/issues/16351)) ([f9e3634](https://github.com/morluto/rea/commit/f9e363435f2749c7158d9ffc79d8ffa7c5693639))
 * **analysis-view:** reuse Devicetree page selection ([#16096](https://github.com/morluto/rea/issues/16096)) ([9880145](https://github.com/morluto/rea/commit/9880145c572f156879fe0599d6be63f850ff041c))
+* **analysis-view:** reuse optional IL2CPP metadata filters ([#16488](https://github.com/morluto/rea/issues/16488)) ([289f6bc](https://github.com/morluto/rea/commit/289f6bcda6c7e8ea10f7c1cf4ffb03ae6e0dfc90))
 * **analysis-view:** reuse retained load-image collections ([#16197](https://github.com/morluto/rea/issues/16197)) ([b2ff7b0](https://github.com/morluto/rea/commit/b2ff7b01105f920eca21e2fa4af6894807177ff0))
 * **analysis-view:** share JavaScript fact selection ([#16164](https://github.com/morluto/rea/issues/16164)) ([69d68e2](https://github.com/morluto/rea/commit/69d68e2b504b64e1c1fce5a00e097558c9bbaa90))
 * **analysis-view:** share required Protobuf page fields ([#16087](https://github.com/morluto/rea/issues/16087)) ([f910b59](https://github.com/morluto/rea/commit/f910b59e58e8f8cf6257a3a191f89f91f10f6e03))
