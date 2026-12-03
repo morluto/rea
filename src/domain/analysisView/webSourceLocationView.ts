@@ -154,7 +154,13 @@ const withinBudget = (value: unknown, maxBytes: number) =>
 
 type Report = z.output<typeof webSourceLocationResultSchema>;
 type LocationView = z.output<typeof webSourceLocationViewRequestSchema>;
-const viewContext = (parent: AnalysisViewParent, report: Report) => {
+const PAGE_LIMITATION =
+  "Match pages preserve retained lookup alternatives; exhausting a page does not establish execution or deployment authenticity. Complete map text and diagnostics remain in parent Evidence.";
+const viewContext = (
+  parent: AnalysisViewParent,
+  report: Report,
+  statesParentFacts: boolean,
+) => {
   const { matches, diagnostics, limitations, ...identity } = report;
   const context = {
     ...identity,
@@ -164,15 +170,15 @@ const viewContext = (parent: AnalysisViewParent, report: Report) => {
   const shared = {
     ...viewParentIdentity(parent, "trace_web_source_location"),
     artifact: { path: identity.source.path, sha256: identity.source.sha256 },
-    limitations: boundedViewMessages(
-      [
-        ...parent.limitations,
-        ...limitations,
-        "Match pages preserve retained lookup alternatives; exhausting a page does not establish execution or deployment authenticity. Complete map text and diagnostics remain in parent Evidence.",
-      ],
-      parent.evidenceId,
-      "limitations",
-    ),
+    // A page references parent-stated facts by parent_evidence_id, so its
+    // view.max_bytes allowance measures only what the page delivers.
+    limitations: statesParentFacts
+      ? boundedViewMessages(
+          [...parent.limitations, ...limitations, PAGE_LIMITATION],
+          parent.evidenceId,
+          "limitations",
+        )
+      : [PAGE_LIMITATION],
     unknowns: [] as string[],
   };
   return { shared, context };
@@ -309,7 +315,7 @@ export const projectWebSourceLocationView = (
     );
   const parsed = readReport(parent);
   if (!parsed.ok) return parsed;
-  const context = viewContext(parent, parsed.value);
+  const context = viewContext(parent, parsed.value, view.kind === "summary");
   return view.kind !== "summary" && view.collection === "source-text"
     ? projectSourceText(context, parsed.value.matches, view)
     : projectMatches(context, parsed.value.matches, view);
