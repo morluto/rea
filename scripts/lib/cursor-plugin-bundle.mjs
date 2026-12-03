@@ -1,7 +1,7 @@
 import { mkdir, readFile, readdir, rm, stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
-import { ensureGeneratedFile } from "./generated-file.mjs";
+import { ensureGeneratedFile, readNormalizedText } from "./generated-file.mjs";
 
 // Identity fields follow the shared plugin manifest checked for local Cursor
 // publication (name, release version, repository, skill, and icon). The
@@ -57,12 +57,11 @@ const cursorPluginSkillPaths = async (directory, prefix = "") => {
 };
 
 const skillFrontmatter = (content) => {
-  const normalized = content.replaceAll("\r\n", "\n");
-  if (!normalized.startsWith("---\n")) return null;
-  const closing = normalized.indexOf("\n---\n", 4);
+  if (!content.startsWith("---\n")) return null;
+  const closing = content.indexOf("\n---\n", 4);
   if (closing === -1) return null;
   const fields = {};
-  for (const line of normalized.slice(4, closing).split("\n")) {
+  for (const line of content.slice(4, closing).split("\n")) {
     const separator = line.indexOf(":");
     if (separator === -1) continue;
     const key = line.slice(0, separator).trim();
@@ -135,9 +134,7 @@ export const syncCursorPluginSkill = async ({ root, check }) => {
     );
   if (!check) await rm(outputRoot, { recursive: true, force: true });
   for (const relativePath of sourcePaths) {
-    const source = (
-      await readFile(join(sourceRoot, relativePath), "utf8")
-    ).replaceAll("\r\n", "\n");
+    const source = await readNormalizedText(join(sourceRoot, relativePath));
     if (!check)
       await mkdir(dirname(join(outputRoot, relativePath)), { recursive: true });
     try {
@@ -182,9 +179,8 @@ export const inspectCursorPluginBundle = async (root) => {
     });
   const skillDirectory = join(root, CURSOR_PLUGIN_SKILLS);
   const skillNames = await readdir(skillDirectory);
-  const skillContent = await readFile(
+  const skillContent = await readNormalizedText(
     join(skillDirectory, CURSOR_PLUGIN_SKILL, "SKILL.md"),
-    "utf8",
   );
   return {
     manifest,
