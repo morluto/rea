@@ -352,6 +352,7 @@
 * **desktop:** retain generated JSON record selectors directly ([#16143](https://github.com/morluto/rea/issues/16143)) ([7439a26](https://github.com/morluto/rea/commit/7439a26be50ebd1aac726aa8db8228942fe990dc))
 * **desktop:** reuse withheld export refusal helper ([#15580](https://github.com/morluto/rea/issues/15580)) ([38de12c](https://github.com/morluto/rea/commit/38de12c9b9ff0c9f71a2df79bfd19dfc58e2551a))
 * **desktop:** reuse XML text candidate projection ([#16001](https://github.com/morluto/rea/issues/16001)) ([aad8b47](https://github.com/morluto/rea/commit/aad8b47f7eea3c2208eeac4baf8d0dff9d3374f4))
+* **desktop:** share checkpoint version traversal ([#16272](https://github.com/morluto/rea/issues/16272)) ([ad6f213](https://github.com/morluto/rea/commit/ad6f2130ed0871969eba7889cc53718debad50c9))
 * **desktop:** share completed command answer recovery ([#15156](https://github.com/morluto/rea/issues/15156)) ([e6a39f8](https://github.com/morluto/rea/commit/e6a39f815a0854b25b7cd99c2935ba29312f802c))
 * **desktop:** share xml member attribute lookup ([#15657](https://github.com/morluto/rea/issues/15657)) ([5bfd26f](https://github.com/morluto/rea/commit/5bfd26f719155b085da9982d5b3104ca3f0d3d94))
 * **desktop:** share XML member position analysis ([#15572](https://github.com/morluto/rea/issues/15572)) ([07a7135](https://github.com/morluto/rea/commit/07a7135762c789932ab24d591e090b4e534594a1))
