@@ -74,15 +74,28 @@ type Element = Extract<JsonValue, Record<string, JsonValue>> & {
   readonly children: JsonValue[];
 };
 
-const listOf = (pointer: string) => pointer.replace(/\/[^/]+$/u, "");
-
-/** How many elements with a tag the list a member sits in holds, in a view. */
-const likeCount = (view: JsonValue | null, pointer: string, tag: string) => {
-  const list = resolvePointer(view, listOf(pointer), "xml");
-  return Array.isArray(list)
-    ? list.filter((item) => isXmlElement(item) && item.name === tag).length
-    : 0;
+type XmlMember = Element & {
+  readonly attributes: Record<string, JsonValue>;
 };
+
+const memberList = (view: JsonValue | null, pointer: string): JsonValue[] => {
+  const list = resolvePointer(view, pointer.replace(/\/[^/]+$/u, ""), "xml");
+  return Array.isArray(list) ? list : [];
+};
+
+const sameTag = (item: JsonValue, tag: string): item is XmlMember =>
+  isXmlElement(item) && item.name === tag;
+
+/** Find same-tag members in document order, optionally excluding the current element. */
+export const likeMembers = (
+  view: JsonValue | null,
+  pointer: string,
+  tag: string,
+  omit?: Element,
+) =>
+  memberList(view, pointer).filter(
+    (item): item is XmlMember => item !== omit && sameTag(item, tag),
+  );
 
 /** Whether a like sibling at either end holds every one of the attributes as they are, so they are the app's defaults for a new member rather than what the user entered. */
 const copiesSibling = (
@@ -92,19 +105,14 @@ const copiesSibling = (
   attributes: readonly { readonly key: string; readonly value: string }[],
 ) =>
   attributes.length >= MIN_COPIED &&
-  [ends.baseline, ends.final].some((view) => {
-    const list = resolvePointer(view, listOf(pointer), "xml");
-    return (
-      Array.isArray(list) &&
-      list.some(
-        (item) =>
-          item !== element &&
-          isXmlElement(item) &&
-          item.name === element.name &&
-          attributes.every(({ key, value }) => item.attributes[key] === value),
-      )
-    );
-  });
+  [ends.baseline, ends.final].some((view) =>
+    memberList(view, pointer).some(
+      (item) =>
+        item !== element &&
+        sameTag(item, element.name) &&
+        attributes.every(({ key, value }) => item.attributes[key] === value),
+    ),
+  );
 
 /** The values of the `id`, `xmi:id` and `key` attributes of the elements in a view, outside a view the app keeps of it: what another element's attribute may refer to. */
 const idsIn = (roots: readonly JsonValue[]): ReadonlySet<string> => {
@@ -157,8 +165,8 @@ export const attributeChecks = (
 ): Suggestion[] => {
   const { ends, file } = context;
   if (
-    likeCount(ends.final, pointer, element.name) < 2 &&
-    likeCount(ends.baseline, pointer, element.name) === 0
+    likeMembers(ends.final, pointer, element.name).length < 2 &&
+    likeMembers(ends.baseline, pointer, element.name).length === 0
   )
     return [];
   const selected = selectorKeys(pointer);
@@ -182,13 +190,9 @@ export const attributeChecks = (
   }
   // A record's data is in its fields; an attribute every like record holds alike, as GnuCash's `version`, is its format's.
   const nested = element.children.some(isXmlElement);
-  const list = resolvePointer(ends.final, listOf(pointer), "xml");
-  const likes = (Array.isArray(list) ? list : []).filter(
-    (item) =>
-      item !== element && isXmlElement(item) && item.name === element.name,
-  );
+  const likes = likeMembers(ends.final, pointer, element.name, element);
   const everywhere = (key: string, value: string) =>
-    likes.every((item) => isXmlElement(item) && item.attributes[key] === value);
+    likes.every((item) => item.attributes[key] === value);
   // A value two or more like siblings all hold, as Grisbi's `Cu="1"`, is a default: it comes after what varies.
   const usual = (key: string, value: string) =>
     likes.length > 1 && everywhere(key, value) ? 1 : 0;
@@ -311,7 +315,7 @@ export const fieldChecks = (
   const { ends, file } = context;
   if (
     !isRecordAt(ends.final, pointer, element) ||
-    likeCount(ends.final, pointer, element.name) < 2
+    likeMembers(ends.final, pointer, element.name).length < 2
   )
     return [];
   const at = keptNamedAncestor(context, pointer);
@@ -391,15 +395,11 @@ const sharedFields = (
   pointer: string,
   element: Element,
 ) => {
-  const list = resolvePointer(ends.final, listOf(pointer), "xml");
-  const likes = (Array.isArray(list) ? list : []).filter(
-    (item) =>
-      item !== element && isXmlElement(item) && item.name === element.name,
-  );
+  const likes = likeMembers(ends.final, pointer, element.name, element);
   const fields = likes.map(
     (item) =>
       new Set(
-        (isXmlElement(item) ? item.children : []).flatMap((field) =>
+        item.children.flatMap((field) =>
           isXmlElement(field)
             ? [`${field.name}\u0000${elementText(field)}`]
             : [],
@@ -439,8 +439,8 @@ export const recordChecks = (
   const { ends } = context;
   if (
     !isRecordAt(ends.final, pointer, element) ||
-    (likeCount(ends.final, pointer, element.name) < 2 &&
-      likeCount(ends.baseline, pointer, element.name) === 0)
+    (likeMembers(ends.final, pointer, element.name).length < 2 &&
+      likeMembers(ends.baseline, pointer, element.name).length === 0)
   )
     return [];
   const fields = fieldsOf(context, pointer, element, { nested: true });
