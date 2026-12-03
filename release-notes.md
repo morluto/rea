@@ -409,6 +409,7 @@
 * **firmware:** derive the vector table summary schema ([#16070](https://github.com/morluto/rea/issues/16070)) ([c9b9376](https://github.com/morluto/rea/commit/c9b9376fc647b976a2878927eec70c22663be4d1))
 * **firmware:** reuse unsigned big-endian readers ([#15646](https://github.com/morluto/rea/issues/15646)) ([1bcf6ed](https://github.com/morluto/rea/commit/1bcf6eda476bb860607843da43937678a4250920))
 * **firmware:** share admitted-file decoder buffering ([#15198](https://github.com/morluto/rea/issues/15198)) ([22511ed](https://github.com/morluto/rea/commit/22511ed8c4a81ac2bdee2545ec9d425e4bab715e))
+* **firmware:** share missing dependency gap projection ([#16290](https://github.com/morluto/rea/issues/16290)) ([4630d8a](https://github.com/morluto/rea/commit/4630d8a7dca1d5d989c509c90e41ca771412d841))
 * **firmware:** share vector table report headers ([#15837](https://github.com/morluto/rea/issues/15837)) ([7d8c766](https://github.com/morluto/rea/commit/7d8c7666904d7bee786874a2e3f538ad412e77f3))
 * **fit:** share property string decoding ([#15876](https://github.com/morluto/rea/issues/15876)) ([0d4cddc](https://github.com/morluto/rea/commit/0d4cddc6984cef53007f3039e1d06aee5d32a88d))
 * **flutter:** reuse ABI library result fields ([#16268](https://github.com/morluto/rea/issues/16268)) ([184e3be](https://github.com/morluto/rea/commit/184e3befb3a01a62361d0b9970e57d4fec29ce43))
