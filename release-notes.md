@@ -345,6 +345,7 @@
 * **ci:** share direct member checks for Darwin gates ([#16136](https://github.com/morluto/rea/issues/16136)) ([7b247b4](https://github.com/morluto/rea/commit/7b247b4946d16d97123fa99ee8f73ad343731b2f))
 * **ci:** share duplication report clone-file schema ([#16384](https://github.com/morluto/rea/issues/16384)) ([bfe132c](https://github.com/morluto/rea/commit/bfe132cc01b62f17ac879eef29e2ee3af75133da))
 * **ci:** share job timing percentile summaries ([#16389](https://github.com/morluto/rea/issues/16389)) ([4233790](https://github.com/morluto/rea/commit/42337906b67218635d3e7d2c69311e04cc08a112))
+* **ci:** share PR detail identity normalization ([#16395](https://github.com/morluto/rea/issues/16395)) ([7094cd4](https://github.com/morluto/rea/commit/7094cd4b5eb886838e6a1537a9beaf06aa54de44))
 * **ci:** share PR health page scanning ([#15994](https://github.com/morluto/rea/issues/15994)) ([71340a7](https://github.com/morluto/rea/commit/71340a7ab977945b7ae62b2469bc63ddbf5cecc7))
 * **ci:** share workflow identity validation ([#16204](https://github.com/morluto/rea/issues/16204)) ([b894741](https://github.com/morluto/rea/commit/b8947412f7a1617990fb71e9f60e452a4ea37549))
 * **ci:** simplify ordered failure predicates ([#16113](https://github.com/morluto/rea/issues/16113)) ([e6a4a20](https://github.com/morluto/rea/commit/e6a4a20ea8224298161a97cab6784e60f64806ed))
