@@ -829,6 +829,7 @@
 * **macho:** reuse lipo output fixtures ([#15461](https://github.com/morluto/rea/issues/15461)) ([0e7bb9e](https://github.com/morluto/rea/commit/0e7bb9e18e70333c014971631f4a4b148385b853))
 * **macho:** share dylib platform fixtures ([#16254](https://github.com/morluto/rea/issues/16254)) ([8eabbd1](https://github.com/morluto/rea/commit/8eabbd1ca4b8489aa6c4a5a36b29d14ffa8ccf68))
 * **macos-pkg:** reuse gzip CPIO fixture ([#15489](https://github.com/morluto/rea/issues/15489)) ([a260cac](https://github.com/morluto/rea/commit/a260cac0205fb303a8e9d7897ad5b84168dbeb63))
+* **macos:** share package resource fork fixtures ([#16315](https://github.com/morluto/rea/issues/16315)) ([c41d023](https://github.com/morluto/rea/commit/c41d02309795eb895e1bdbfa546777092fdcecea))
 * **managed:** ask for one managed Evidence source when none is supplied ([ac9561d](https://github.com/morluto/rea/commit/ac9561d264e76fb3f0fc44310638790961407be4))
 * **managed:** reuse fixture metadata layout reader ([#15494](https://github.com/morluto/rea/issues/15494)) ([d6dc666](https://github.com/morluto/rea/commit/d6dc6669a8bba6ae1fd6914e39217356c2eb434c))
 * **managed:** reuse native metadata fixture layout ([#15940](https://github.com/morluto/rea/issues/15940)) ([f16d8ab](https://github.com/morluto/rea/commit/f16d8abbcbf6dd1b6ea98c83657580c006188702))
