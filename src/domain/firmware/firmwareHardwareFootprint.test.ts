@@ -173,6 +173,7 @@ describe("firmwareHardwareFootprint RISC-V stream and omission invariants", () =
       entry_address: null,
     });
     expect(res.value.active_subsystems.fpu_coprocessor_setup).toBe(false);
+    expect(res.value.active_subsystems.system_timers_or_irqs).toBe(true);
     expect(
       res.value.mmio_apertures.map((a) => a.page_base_address),
     ).not.toContain("0x40011000");
@@ -203,7 +204,9 @@ describe("firmwareHardwareFootprint RISC-V stream and omission invariants", () =
       expect(fpRes.value.active_subsystems.fpu_coprocessor_setup).toBe(true);
     }
   });
+});
 
+describe("firmwareHardwareFootprint limit and omission invariants", () => {
   it("keeps unknown A32/Xtensa base addresses null, matches RCC-only STM32 page, and exposes omitted_offset_count", () => {
     for (const rule of SOC_APERTURE_CATALOG) {
       for (const sigPage of rule.signaturePages) {
@@ -274,6 +277,32 @@ describe("firmwareHardwareFootprint RISC-V stream and omission invariants", () =
           l.includes("omitted_offset_count"),
         ),
       ).toBe(true);
+    }
+
+    // Small max_representation_bytes refuses before allocating unbounded aperture structures or JSON strings
+    const manyPages = Buffer.alloc(64 * 4, 0);
+    for (let i = 0; i < 64; i += 1) {
+      manyPages.writeUInt32LE((0x4000_0000 + i * 0x1000) >>> 0, i * 4);
+    }
+    const repRefused = inspectFirmwareHardwareFootprint({
+      artifactPath: "/fw/many_pages.bin",
+      artifactSha256: "7".repeat(64),
+      artifactSizeBytes: manyPages.length,
+      architectureHint: null,
+      baseAddressHint: null,
+      scanOffset: 0,
+      scanBytes: manyPages,
+      truncatedByScanBudget: false,
+      maxApertures: 128,
+      maxRepresentationBytes: 1_024,
+    });
+    expect(repRefused.ok).toBe(false);
+    if (!repRefused.ok) {
+      expect(repRefused.error.failure.limit).toMatchObject({
+        name: "max_representation_bytes",
+        maximum: 1_024,
+      });
+      expect(repRefused.error.failure.limit?.required).toBeGreaterThan(1_024);
     }
   });
 });

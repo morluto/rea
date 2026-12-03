@@ -344,6 +344,16 @@ export const documentationSections = [
         route: "/firmware-architecture-candidates",
       },
       {
+        text: "Firmware split-immediate MMIO disassembly",
+        source: "guides/firmware/firmware-mmio-synthesis.md",
+        route: "/firmware-mmio-synthesis",
+      },
+      {
+        text: "Non-MMIO hardware instruction channels",
+        source: "guides/firmware/hardware-instruction-channels.md",
+        route: "/hardware-instruction-channels",
+      },
+      {
         text: "Android OTA update payloads",
         source: "guides/firmware/android-ota-payload.md",
         route: "/android-ota-payload",
@@ -368,6 +378,11 @@ export const documentationSections = [
         text: "Bare-metal hardware footprint triage",
         source: "guides/firmware/firmware-hardware-footprint.md",
         route: "/firmware-hardware-footprint",
+      },
+      {
+        text: "Firmware literal-pool MMIO disassembly",
+        source: "guides/firmware/firmware-literal-pools.md",
+        route: "/firmware-literal-pools",
       },
       guideAtRoute("ESP flash images", "/esp-flash-image"),
       {

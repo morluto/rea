@@ -48,6 +48,9 @@ import {
 import { readManagedFixtureMetadataLayout } from "./ManagedPeMetadata.fixture.js";
 import { readManagedPeLayout } from "../domain/managed/managedPeReader.js";
 
+const inspectArtifactFixture = (bytes: Buffer) =>
+  inspectManagedArtifactBytes(bytes, managedPeFixtureTarget(bytes));
+
 const resizedOptionalHeader = (
   size: number,
   magic: number,
@@ -84,10 +87,7 @@ describe("managed PE optional-header directory count", () => {
           scope: "pe.optional-header",
         },
       });
-      const result = inspectManagedArtifactBytes(
-        bytes,
-        managedPeFixtureTarget(bytes),
-      );
+      const result = inspectArtifactFixture(bytes);
       expect(result.classification.status).toBe("malformed");
       expect(result.metadata.status).toBe("malformed");
       expect(result.coverage.issues).toContainEqual(
@@ -128,10 +128,7 @@ describe("managed CLI directory availability", () => {
       cliIssue: null,
       cli: expect.objectContaining({ headerSize: 72 }),
     });
-    const result = inspectManagedArtifactBytes(
-      bytes,
-      managedPeFixtureTarget(bytes),
-    );
+    const result = inspectArtifactFixture(bytes);
     expect(result.metadata.status).toBe("complete");
   });
 
@@ -194,10 +191,7 @@ describe("managed CLI directory availability", () => {
       cliDirectoryState: "absent",
       cliIssue: null,
     });
-    const result = inspectManagedArtifactBytes(
-      bytes,
-      managedPeFixtureTarget(bytes),
-    );
+    const result = inspectArtifactFixture(bytes);
     expect(result.classification.status).toBe("not-managed");
     expect(result.metadata.status).toBe("absent");
   });
@@ -212,10 +206,7 @@ describe("managed CLI directory availability", () => {
     expect(layout.cliDirectoryState).toBe("present");
     expect(layout.cliIssue).toBeNull();
     expect(layout.cli).not.toBeNull();
-    const result = inspectManagedArtifactBytes(
-      bytes,
-      managedPeFixtureTarget(bytes),
-    );
+    const result = inspectArtifactFixture(bytes);
     expect(result.classification.status).toBe("managed");
     expect(result.metadata.status).toBe("complete");
   });
@@ -231,9 +222,7 @@ it.each(["before the section table", "past the file"])(
       optional + 60,
     );
 
-    expect(
-      inspectManagedArtifactBytes(bytes, managedPeFixtureTarget(bytes)),
-    ).toMatchObject({
+    expect(inspectArtifactFixture(bytes)).toMatchObject({
       pe: {
         machine: 0x014c,
         optional_header: "pe32",
@@ -292,10 +281,7 @@ describe("managed artifact inventory", () => {
     { moduleRowCount: 1, assemblyRowCount: 1 },
   ])("keeps valid identity table cardinalities complete: %j", (options) => {
     const bytes = buildManagedPeFixture(options);
-    const result = inspectManagedArtifactBytes(
-      bytes,
-      managedPeFixtureTarget(bytes),
-    );
+    const result = inspectArtifactFixture(bytes);
 
     expect(result.metadata.status).toBe("complete");
     expect(result.coverage).toMatchObject({ state: "complete", issues: [] });
@@ -318,10 +304,7 @@ describe("managed artifact inventory", () => {
     bytes.writeUInt32LE(sectionDataOffset, coffOffset + 20 + 60);
     bytes.writeUInt32LE(sectionDataOffset, sectionOffset + 20);
 
-    const result = inspectManagedArtifactBytes(
-      bytes,
-      managedPeFixtureTarget(bytes),
-    );
+    const result = inspectArtifactFixture(bytes);
 
     expect(result.classification.status).toBe("managed");
     expect(result.pe.section_count).toBe(97);
@@ -331,10 +314,7 @@ describe("managed artifact inventory", () => {
   it("inventories module, assembly, framework, references, and resources without loading CLR code", () => {
     const resource = Buffer.from("source-owned resource");
     const bytes = buildManagedPeFixture({ resourceData: resource });
-    const result = inspectManagedArtifactBytes(
-      bytes,
-      managedPeFixtureTarget(bytes),
-    );
+    const result = inspectArtifactFixture(bytes);
 
     expect(result.classification).toMatchObject({
       status: "managed",
@@ -415,10 +395,7 @@ describe("managed attribute SerString encoding", () => {
         Buffer.from([0, 0]),
       ]);
       const bytes = buildManagedPeFixture({ targetFramework });
-      const result = inspectManagedArtifactBytes(
-        bytes,
-        managedPeFixtureTarget(bytes),
-      );
+      const result = inspectArtifactFixture(bytes);
 
       expect(result.target_frameworks).toEqual([targetFramework]);
       expect(result.attributes).toMatchObject([
@@ -463,10 +440,7 @@ describe("managed attribute SerString encoding", () => {
   ])("preserves attribute evidence for $name", ({ value, decoded }) => {
     const customAttributeValue = Buffer.from(value);
     const bytes = buildManagedPeFixture({ customAttributeValue });
-    const result = inspectManagedArtifactBytes(
-      bytes,
-      managedPeFixtureTarget(bytes),
-    );
+    const result = inspectArtifactFixture(bytes);
 
     expect(result.attributes).toMatchObject([
       {
@@ -539,10 +513,7 @@ describe("managed artifact coded indexes", () => {
     "preserves readable attribute facts for constructor index %s",
     (rawType, detail) => {
       const bytes = buildManagedPeFixture({ customAttributeTypeRaw: rawType });
-      const result = inspectManagedArtifactBytes(
-        bytes,
-        managedPeFixtureTarget(bytes),
-      );
+      const result = inspectArtifactFixture(bytes);
       const text = Buffer.from(".NETCoreApp,Version=v8.0", "utf8");
       const attributeValue = Buffer.concat([
         Buffer.from([1, 0, text.length]),
@@ -586,10 +557,7 @@ describe("managed artifact coded indexes", () => {
       customAttributeTypeRaw: 0,
     });
     const layout = readManagedFixtureMetadataLayout(bytes);
-    const artifact = inspectManagedArtifactBytes(
-      bytes,
-      managedPeFixtureTarget(bytes),
-    );
+    const artifact = inspectArtifactFixture(bytes);
     const members = inspectManagedMembersBytes(
       bytes,
       managedPeFixtureTarget(bytes),
@@ -631,7 +599,7 @@ describe("managed artifact coded indexes", () => {
       methodSignature: Buffer.from([0x20, 0x01, 0x01, 0x0e]),
     });
     const artifact = withMethodListLookupBudget(2, () =>
-      inspectManagedArtifactBytes(bytes, managedPeFixtureTarget(bytes)),
+      inspectArtifactFixture(bytes),
     );
     expect(methodListLookups.count).toBe(1);
     expect(artifact.coverage).toEqual({ state: "complete", issues: [] });
@@ -660,10 +628,7 @@ it.each([false, true])(
       bytes.writeUInt16LE(0xffff, signatureColumn);
     else bytes.writeUInt32LE(0xffffffff, signatureColumn);
 
-    const result = inspectManagedArtifactBytes(
-      bytes,
-      managedPeFixtureTarget(bytes),
-    );
+    const result = inspectArtifactFixture(bytes);
     expect(result.attributes[0]).toMatchObject({
       constructor_token: "0x0a000001",
       type_name: "System.Runtime.Versioning.TargetFrameworkAttribute",
@@ -683,10 +648,7 @@ describe("managed artifact reference inventory", () => {
         { namespace: "", name: "InnerAttribute", enclosingRow: 2 },
       ],
     });
-    const result = inspectManagedArtifactBytes(
-      bytes,
-      managedPeFixtureTarget(bytes),
-    );
+    const result = inspectArtifactFixture(bytes);
 
     expect(result.attributes[0]?.type_name).toBe(
       "Fixture.Outer+InnerAttribute",
@@ -721,10 +683,7 @@ describe("managed artifact reference inventory", () => {
       typeName: "InnerAttribute",
       typeNamespace: "",
     });
-    const result = inspectManagedArtifactBytes(
-      bytes,
-      managedPeFixtureTarget(bytes),
-    );
+    const result = inspectArtifactFixture(bytes);
 
     expect(result.attributes[0]?.type_name).toBeNull();
     expect(result.coverage.state).toBe(fixture.coverage);
@@ -742,10 +701,7 @@ describe("managed artifact reference inventory", () => {
       typeName: "InnerAttribute",
       typeNamespace: "",
     });
-    const result = inspectManagedArtifactBytes(
-      bytes,
-      managedPeFixtureTarget(bytes),
-    );
+    const result = inspectArtifactFixture(bytes);
 
     expect(result.attributes[0]?.type_name).toBeNull();
     expect(result.coverage).toEqual({ state: "complete", issues: [] });
@@ -755,10 +711,7 @@ describe("managed artifact reference inventory", () => {
     const bytes = buildManagedPeFixture({
       references: ["System.Runtime", "UnityEngine.CoreModule"],
     });
-    const result = inspectManagedArtifactBytes(
-      bytes,
-      managedPeFixtureTarget(bytes),
-    );
+    const result = inspectArtifactFixture(bytes);
 
     expect(result.classification.runtime_family).toBe("unity-mono");
     expect(result.references).toHaveLength(2);
@@ -774,10 +727,7 @@ describe("managed artifact reference inventory", () => {
         "System.Runtime",
       ],
     });
-    const result = inspectManagedArtifactBytes(
-      bytes,
-      managedPeFixtureTarget(bytes),
-    );
+    const result = inspectArtifactFixture(bytes);
 
     expect(result.references.map(({ name }) => name)).toEqual([
       "UnityEngine.CoreModule",
@@ -801,10 +751,7 @@ describe("managed fixture data layout", () => {
       readyToRun: true,
       resourceData: resource,
     });
-    const result = inspectManagedArtifactBytes(
-      bytes,
-      managedPeFixtureTarget(bytes),
-    );
+    const result = inspectArtifactFixture(bytes);
 
     expect(result.classification).toMatchObject({
       status: "managed",
@@ -835,10 +782,7 @@ describe("managed implementation classification", () => {
     "keeps ReadyToRun classification and evidence with a $hint",
     ({ options, evidence }) => {
       const bytes = buildManagedPeFixture({ readyToRun: true, ...options });
-      const result = inspectManagedArtifactBytes(
-        bytes,
-        managedPeFixtureTarget(bytes),
-      );
+      const result = inspectArtifactFixture(bytes);
 
       expect(result.classification).toMatchObject({
         runtime_family: "modern-dotnet",
@@ -856,10 +800,7 @@ describe("managed implementation classification", () => {
   it("classifies crossgen2 ReadyToRun output without ILONLY as modern .NET", () => {
     // crossgen2 writes IL_LIBRARY | STRONGNAMESIGNED and clears ILONLY.
     const bytes = buildManagedPeFixture({ readyToRun: true, cliFlags: 0xc });
-    const result = inspectManagedArtifactBytes(
-      bytes,
-      managedPeFixtureTarget(bytes),
-    );
+    const result = inspectArtifactFixture(bytes);
 
     expect(result.classification).toMatchObject({
       runtime_family: "modern-dotnet",
@@ -879,10 +820,7 @@ describe("managed implementation classification", () => {
       cliFlags: 0xc,
       references: ["x".repeat(12 * 1024 * 1024)],
     });
-    const result = inspectManagedArtifactBytes(
-      bytes,
-      managedPeFixtureTarget(bytes),
-    );
+    const result = inspectArtifactFixture(bytes);
     expect(result.classification).toMatchObject({
       status: "managed",
       runtime_family: "modern-dotnet",
@@ -894,10 +832,7 @@ describe("managed implementation classification", () => {
 
   it("keeps a clear ILONLY flag without ReadyToRun as mixed CLR/native", () => {
     const bytes = buildManagedPeFixture({ cliFlags: 0 });
-    const result = inspectManagedArtifactBytes(
-      bytes,
-      managedPeFixtureTarget(bytes),
-    );
+    const result = inspectArtifactFixture(bytes);
 
     expect(result.classification).toMatchObject({
       runtime_family: "mixed-clr-native",
@@ -914,10 +849,7 @@ describe("managed artifact metadata identity", () => {
     const bytes = buildManagedPeFixture({
       mvid: Buffer.from("3aebc60edc4a544b1f458b4ed40b33b1", "hex"),
     });
-    const result = inspectManagedArtifactBytes(
-      bytes,
-      managedPeFixtureTarget(bytes),
-    );
+    const result = inspectArtifactFixture(bytes);
     const members = inspectManagedMembersBytes(
       bytes,
       managedPeFixtureTarget(bytes),
@@ -963,10 +895,7 @@ it("derives the string heap width after expanded AssemblyRef names", () => {
     (_, index) => `Reference.${String(index).padStart(4, "0")}`,
   );
   const bytes = buildManagedPeFixture({ references });
-  const result = inspectManagedArtifactBytes(
-    bytes,
-    managedPeFixtureTarget(bytes),
-  );
+  const result = inspectArtifactFixture(bytes);
 
   expect(result.references).toHaveLength(references.length);
   expect(result.references.at(-1)?.name).toBe("Reference.4999");
@@ -976,10 +905,7 @@ it("derives the string heap width after expanded AssemblyRef names", () => {
     references,
     malformedAssemblyReferenceRows: [5_000],
   });
-  const malformedResult = inspectManagedArtifactBytes(
-    malformedBytes,
-    managedPeFixtureTarget(malformedBytes),
-  );
+  const malformedResult = inspectArtifactFixture(malformedBytes);
   expect(malformedResult.references).toHaveLength(4_999);
   expect(malformedResult.coverage).toMatchObject({
     state: "partial",
@@ -993,10 +919,7 @@ it("derives ResolutionScope and Implementation widths at 16,384 AssemblyRefs", (
     (_, index) => `Reference.${String(index).padStart(5, "0")}`,
   );
   const bytes = buildManagedPeFixture({ references });
-  const result = inspectManagedArtifactBytes(
-    bytes,
-    managedPeFixtureTarget(bytes),
-  );
+  const result = inspectArtifactFixture(bytes);
 
   expect(result.references).toHaveLength(references.length);
   expect(result.references.at(-1)?.name).toBe("Reference.16383");
@@ -1011,10 +934,7 @@ it("preserves U+FEFF in references and fixed attribute strings", () => {
     references: ["\uFEFFSystem.Runtime", "System.\uFEFFRuntime"],
     targetFramework: "\uFEFF.NETCoreApp,Version=v8.0",
   });
-  const result = inspectManagedArtifactBytes(
-    bytes,
-    managedPeFixtureTarget(bytes),
-  );
+  const result = inspectArtifactFixture(bytes);
   expect(result.references.map((reference) => reference.name)).toEqual([
     "\uFEFFSystem.Runtime",
     "System.\uFEFFRuntime",

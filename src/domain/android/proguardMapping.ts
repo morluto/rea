@@ -95,6 +95,18 @@ export interface ProguardMapping {
   }[];
 }
 
+interface AmbiguousMapping<Mapped> {
+  readonly status: "ambiguous";
+  readonly reason:
+    | "multiple-records"
+    | "descriptor-mismatch"
+    | "type-mismatch"
+    | "ambiguous-class"
+    | "residual-signature-conflict";
+  readonly candidate_count: number;
+  readonly candidates: readonly Mapped[];
+}
+
 /** Outcome of looking one observed raw DEX symbol up in a mapping. */
 export type ProguardResolution<Mapped, Verifier extends string> =
   | {
@@ -102,17 +114,7 @@ export type ProguardResolution<Mapped, Verifier extends string> =
       readonly mapped: Mapped;
       readonly verified_by: Verifier;
     }
-  | {
-      readonly status: "ambiguous";
-      readonly reason:
-        | "multiple-records"
-        | "descriptor-mismatch"
-        | "type-mismatch"
-        | "ambiguous-class"
-        | "residual-signature-conflict";
-      readonly candidate_count: number;
-      readonly candidates: readonly Mapped[];
-    }
+  | AmbiguousMapping<Mapped>
   | { readonly status: "unmapped" };
 
 const HEADER =
@@ -850,6 +852,17 @@ const matchesResidualDescriptor = (
   );
 };
 
+const ambiguous = <Mapped>(
+  reason: AmbiguousMapping<Mapped>["reason"],
+  candidate_count: number,
+  candidates: readonly Mapped[],
+): AmbiguousMapping<Mapped> => ({
+  status: "ambiguous",
+  reason,
+  candidate_count,
+  candidates,
+});
+
 /** Resolve an observed raw class name; several records are ambiguous. */
 export const resolveProguardClass = (
   mapping: ProguardMapping,
@@ -865,14 +878,13 @@ export const resolveProguardClass = (
       mapped: { name: only.name },
       verified_by: "class",
     };
-  return {
-    status: "ambiguous",
-    reason: "multiple-records",
-    candidate_count: records.length,
-    candidates: records
+  return ambiguous(
+    "multiple-records",
+    records.length,
+    records
       .slice(0, limits.candidates ?? PROGUARD_MAPPING_LIMITS.candidates)
       .map(({ name }) => ({ name })),
-  };
+  );
 };
 
 /** One observed member and the residual identity its candidates must match. */
@@ -913,34 +925,14 @@ const resolveMember = <Mapped, Verifier extends string>(
   }
   if (count === 0) return { status: "unmapped" };
   if (query.records.length > 1)
-    return {
-      status: "ambiguous",
-      reason: "ambiguous-class",
-      candidate_count: count,
-      candidates,
-    };
+    return ambiguous("ambiguous-class", count, candidates);
   if (conflict)
-    return {
-      status: "ambiguous",
-      reason: "residual-signature-conflict",
-      candidate_count: count,
-      candidates,
-    };
+    return ambiguous("residual-signature-conflict", count, candidates);
   if (only !== undefined && verifiedCount === 1)
     return { status: "mapped", mapped: only, verified_by: verifier };
   return verifiedCount > 1
-    ? {
-        status: "ambiguous",
-        reason: "multiple-records",
-        candidate_count: verifiedCount,
-        candidates: verified,
-      }
-    : {
-        status: "ambiguous",
-        reason: query.mismatch,
-        candidate_count: count,
-        candidates,
-      };
+    ? ambiguous("multiple-records", verifiedCount, verified)
+    : ambiguous(query.mismatch, count, candidates);
 };
 
 /** Resolve an observed raw method by its DEX prototype; names alone never map. */

@@ -5,15 +5,21 @@ const signExtend32 = (val: number, bits: number): bigint => {
   return BigInt((val << shift) >> shift);
 };
 
+export interface SubsystemFlags {
+  vectorTable: boolean;
+  timersOrIrqs: boolean;
+  mpuOrPmp: boolean;
+  watchdog: boolean;
+  fpuSetup: boolean;
+}
+
 export interface RiscvFootprintState {
   readonly rvLuiRegs: Map<number, bigint>;
   riscvSignals: number;
   riscvDerivedBase: bigint | null;
   riscvEntrySp: bigint | null;
-  vectorTable: boolean;
-  timersOrIrqs: boolean;
-  mpuOrPmp: boolean;
-  fpuSetup: boolean;
+  readonly flags: SubsystemFlags;
+  readonly shouldStop?: () => boolean;
   readonly onMmioAddress: (addr: bigint) => void;
 }
 
@@ -32,16 +38,16 @@ const inspectRiscvCsr = (state: RiscvFootprintState, word: number): void => {
   if (!CORE_CSRS.has(csr) && !isPmp && !isFpCsr) return;
 
   state.riscvSignals += isFpCsr ? 2 : 3;
-  if (isFpCsr) state.fpuSetup = true;
-  if (csr === 0x305) state.vectorTable = true;
-  if (csr === 0x304) state.timersOrIrqs = true;
-  if (isPmp) state.mpuOrPmp = true;
+  if (isFpCsr) state.flags.fpuSetup = true;
+  if (csr === 0x305) state.flags.vectorTable = true;
+  if (csr === 0x304) state.flags.timersOrIrqs = true;
+  if (isPmp) state.flags.mpuOrPmp = true;
 
   if (!isCsrWriteOrNonzeroSet(funct3, rs1)) return;
   const srcVal = rs1 === 0 ? 0n : state.rvLuiRegs.get(rs1);
   if (srcVal === undefined) return;
   if ((csr === 0x300 || csr === 0x100) && (srcVal & 0x6000n) !== 0n) {
-    state.fpuSetup = true;
+    state.flags.fpuSetup = true;
   }
   if (csr === 0x305 && rs1 !== 0 && state.riscvDerivedBase === null) {
     state.riscvDerivedBase = srcVal & 0xfff0_0000n;
@@ -279,6 +285,7 @@ export function* walkRiscvInstructionStream(
   );
   let nextYield = 0x4000;
   for (let pcOff = 0; pcOff + 2 <= scanBytes.length;) {
+    if (state.shouldStop?.() === true) break;
     if (pcOff >= nextYield) {
       yield "step";
       nextYield = pcOff + 0x4000;

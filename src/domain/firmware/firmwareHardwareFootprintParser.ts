@@ -1,6 +1,8 @@
 import { readUint32At } from "../binaryContainer.js";
 import { boundedList } from "../boundedList.js";
 import { CoverageAccumulator } from "../coverageAccumulator.js";
+import { jsonStringByteLength } from "../jsonStringByteLength.js";
+import { jsonValueByteLength } from "../jsonValueByteLength.js";
 import { decodeLimit, type ParseFailureError } from "../parseFailure.js";
 import { err, ok, type Result } from "../result.js";
 import {
@@ -21,9 +23,24 @@ import {
 import {
   walkRiscvInstructionStream,
   type RiscvFootprintState,
+  type SubsystemFlags,
 } from "./firmwareHardwareFootprintRiscv.js";
 
 const MAX_SAMPLED_APERTURE_OFFSETS = 16;
+const MIN_ENVELOPE_JSON_BYTES = 760;
+const MIN_CANDIDATE_JSON_BYTES = 180;
+const MIN_APERTURE_JSON_BYTES = 152;
+const MIN_OFFSET_ITEM_JSON_BYTES = 6;
+
+const makeRepBytesLimitError = (
+  maximum: number,
+  required: number,
+): ParseFailureError<"limit"> =>
+  decodeLimit(
+    FIRMWARE_HARDWARE_FOOTPRINT_FORMAT,
+    `Hardware footprint report requires ${String(required)} UTF-8 bytes, exceeding max_representation_bytes (${String(maximum)}).`,
+    { name: "max_representation_bytes", maximum, required },
+  );
 
 export interface ParseFirmwareHardwareFootprintOptions {
   readonly artifactPath: string;
@@ -36,14 +53,6 @@ export interface ParseFirmwareHardwareFootprintOptions {
   readonly truncatedByScanBudget: boolean;
   readonly maxApertures: number;
   readonly maxRepresentationBytes: number;
-}
-
-interface SubsystemFlags {
-  vectorTable: boolean;
-  timersOrIrqs: boolean;
-  mpuOrPmp: boolean;
-  watchdog: boolean;
-  fpuSetup: boolean;
 }
 
 interface ApertureBucket {
@@ -85,13 +94,39 @@ interface StreamScanState {
   overflowExceededMaxBudget: boolean;
   readonly flags: SubsystemFlags;
   readonly maxApertures: number;
+  readonly maxRepresentationBytes: number;
+  reservedRepBytes: number;
+  repBudgetExceeded: boolean;
   xtensaSignals: number;
   riscvSignals: number;
   riscvDerivedBase: bigint | null;
   riscvEntrySp: bigint | null;
 }
 
+const recordOverflowPage = (state: StreamScanState, page: bigint): void => {
+  if (state.overflowPages.has(page)) return;
+  if (
+    state.buckets.size + state.overflowPages.size <=
+    MAX_FOOTPRINT_APERTURES
+  ) {
+    state.overflowPages.add(page);
+  } else {
+    state.overflowExceededMaxBudget = true;
+  }
+};
+
+const chargeRepBytes = (state: StreamScanState, delta: number): boolean => {
+  const next = state.reservedRepBytes + delta;
+  state.reservedRepBytes = next;
+  if (next > state.maxRepresentationBytes) {
+    state.repBudgetExceeded = true;
+    return false;
+  }
+  return true;
+};
+
 const recordMmioAddress = (state: StreamScanState, addr: bigint): void => {
+  if (state.repBudgetExceeded) return;
   const u32 = addr & 0xffff_ffffn;
   const page = u32 & ~0xfffn;
   const role = classifyMmioPageRole(page);
@@ -101,23 +136,25 @@ const recordMmioAddress = (state: StreamScanState, addr: bigint): void => {
   let bucket = state.buckets.get(page);
   if (bucket === undefined) {
     if (state.buckets.size >= state.maxApertures) {
-      if (!state.overflowPages.has(page)) {
-        if (
-          state.buckets.size + state.overflowPages.size <=
-          MAX_FOOTPRINT_APERTURES
-        ) {
-          state.overflowPages.add(page);
-        } else {
-          state.overflowExceededMaxBudget = true;
-        }
-      }
+      recordOverflowPage(state, page);
       return;
     }
+    if (!chargeRepBytes(state, MIN_APERTURE_JSON_BYTES)) return;
     bucket = { role, count: 0, offsets: new Set() };
     state.buckets.set(page, bucket);
   }
   bucket.count += 1;
-  bucket.offsets.add(Number(u32 - page));
+  const pageOff = Number(u32 - page);
+  if (!bucket.offsets.has(pageOff)) {
+    if (
+      bucket.offsets.size >= 1 &&
+      bucket.offsets.size < MAX_SAMPLED_APERTURE_OFFSETS &&
+      !chargeRepBytes(state, MIN_OFFSET_ITEM_JSON_BYTES)
+    ) {
+      return;
+    }
+    bucket.offsets.add(pageOff);
+  }
 };
 
 const scanAlignedLiteralAndXtensaWord = (
@@ -336,18 +373,10 @@ const assembleFootprintReport = (
     limitations,
   };
 
-  const repBytes = Buffer.byteLength(JSON.stringify(report), "utf8");
+  const repBytes = jsonValueByteLength(report);
   if (repBytes > options.maxRepresentationBytes) {
     return err(
-      decodeLimit(
-        FIRMWARE_HARDWARE_FOOTPRINT_FORMAT,
-        `Hardware footprint report requires ${String(repBytes)} UTF-8 bytes, exceeding max_representation_bytes (${String(options.maxRepresentationBytes)}).`,
-        {
-          name: "max_representation_bytes",
-          maximum: options.maxRepresentationBytes,
-          required: repBytes,
-        },
-      ),
+      makeRepBytesLimitError(options.maxRepresentationBytes, repBytes),
     );
   }
   return ok(report);
@@ -358,16 +387,19 @@ const runOptionalRiscvStream = function* (
   state: StreamScanState,
 ): Generator<"step", void, void> {
   const hint = options.architectureHint;
-  if (hint !== null && hint !== "riscv32" && hint !== "riscv64") return;
+  if (
+    state.repBudgetExceeded ||
+    (hint !== null && hint !== "riscv32" && hint !== "riscv64")
+  ) {
+    return;
+  }
   const rvState: RiscvFootprintState = {
     rvLuiRegs: new Map(),
     riscvSignals: 0,
     riscvDerivedBase: null,
     riscvEntrySp: null,
-    vectorTable: state.flags.vectorTable,
-    timersOrIrqs: state.flags.timersOrIrqs,
-    mpuOrPmp: state.flags.mpuOrPmp,
-    fpuSetup: state.flags.fpuSetup,
+    flags: state.flags,
+    shouldStop: () => state.repBudgetExceeded,
     onMmioAddress: (addr) => recordMmioAddress(state, addr),
   };
   yield* walkRiscvInstructionStream(
@@ -378,10 +410,6 @@ const runOptionalRiscvStream = function* (
   state.riscvSignals = rvState.riscvSignals;
   state.riscvDerivedBase = rvState.riscvDerivedBase;
   state.riscvEntrySp = rvState.riscvEntrySp;
-  state.flags.vectorTable = rvState.vectorTable;
-  state.flags.timersOrIrqs = rvState.timersOrIrqs;
-  state.flags.mpuOrPmp = rvState.mpuOrPmp;
-  state.flags.fpuSetup = rvState.fpuSetup;
 };
 
 export function* inspectFirmwareHardwareFootprintSteps(
@@ -399,6 +427,15 @@ export function* inspectFirmwareHardwareFootprintSteps(
     fpuSetup: false,
   };
   const candidates = probeVectorHeaderCandidates(options, flags);
+  const initialReserved =
+    MIN_ENVELOPE_JSON_BYTES +
+    jsonStringByteLength(options.artifactPath) +
+    candidates.length * MIN_CANDIDATE_JSON_BYTES;
+  if (initialReserved > options.maxRepresentationBytes) {
+    return err(
+      makeRepBytesLimitError(options.maxRepresentationBytes, initialReserved),
+    );
+  }
   yield "step";
 
   const state: StreamScanState = {
@@ -407,13 +444,20 @@ export function* inspectFirmwareHardwareFootprintSteps(
     overflowExceededMaxBudget: false,
     flags,
     maxApertures: options.maxApertures,
+    maxRepresentationBytes: options.maxRepresentationBytes,
+    reservedRepBytes: initialReserved,
+    repBudgetExceeded: false,
     xtensaSignals: 0,
     riscvSignals: 0,
     riscvDerivedBase: null,
     riscvEntrySp: null,
   };
 
-  for (let off = 0; off + 4 <= options.scanBytes.length; off += 4) {
+  for (
+    let off = 0;
+    off + 4 <= options.scanBytes.length && !state.repBudgetExceeded;
+    off += 4
+  ) {
     if (off > 0 && (off & 0x3fff) === 0) yield "step";
     scanAlignedLiteralAndXtensaWord(
       state,
@@ -437,6 +481,14 @@ export function* inspectFirmwareHardwareFootprintSteps(
             ? MAX_FOOTPRINT_APERTURES + 1
             : totalDistinct,
         },
+      ),
+    );
+  }
+  if (state.repBudgetExceeded) {
+    return err(
+      makeRepBytesLimitError(
+        options.maxRepresentationBytes,
+        state.reservedRepBytes,
       ),
     );
   }
