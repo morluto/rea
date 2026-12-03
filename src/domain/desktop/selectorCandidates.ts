@@ -15,6 +15,12 @@ import { isRecord } from "../../kernel/isRecord.js";
 const own = (record: Record<string, JsonValue>, key: string) =>
   Object.hasOwn(record, key) ? record[key] : undefined;
 
+/** An element's attributes; none for any other value. */
+export const attributesOf = (member: JsonValue) => {
+  const attributes = isRecord(member) ? own(member, "attributes") : undefined;
+  return isRecord(attributes) ? attributes : {};
+};
+
 /**
  * A member's selectors as its name and the ids they are counted by, the
  * number its name is counted by and then the conditions after the name; how
@@ -321,10 +327,6 @@ export const holdingCondition = (
   older: JsonValue,
   nested = false,
 ): string | undefined => {
-  const attributesOf = (member: JsonValue) => {
-    const attributes = isRecord(member) ? own(member, "attributes") : undefined;
-    return isRecord(attributes) ? attributes : {};
-  };
   const [after, before] = [attributesOf(newer), attributesOf(older)];
   const identifiers = (nested ? holdsElements : isContainer)(newer)
     ? Object.keys(after).filter(isIdentifyingAttribute)

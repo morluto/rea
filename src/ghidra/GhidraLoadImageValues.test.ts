@@ -1,5 +1,6 @@
 import { parseMzHeaderEvidence } from "../domain/dosMz.js";
 import { describe, expect, it } from "vitest";
+import { dosMzWithHeaderPadding } from "../domain/binaryTarget.fixture.js";
 import { createHash } from "node:crypto";
 import {
   compareDosFixture,
@@ -49,14 +50,7 @@ it("preserves Ghidra relocation symbol values at the inventory boundary", () => 
 });
 
 it("accepts DOS header padding after a complete relocation table", () => {
-  const bytes = Buffer.alloc(128);
-  bytes.write("MZ", 0, "ascii");
-  bytes.writeUInt16LE(128, 2);
-  bytes.writeUInt16LE(1, 4);
-  bytes.writeUInt16LE(2, 6);
-  bytes.writeUInt16LE(4, 8);
-  bytes.writeUInt16LE(28, 24);
-  bytes.write("ABCD", 60, "ascii");
+  const bytes = dosMzWithHeaderPadding();
   expect(
     prepareGhidraDosLoadImage(bytes, parseMzHeaderEvidence(bytes)),
   ).toMatchObject({
@@ -78,14 +72,9 @@ it("accepts DOS header padding after a complete relocation table", () => {
 it.each([0, 1])(
   "prioritizes an unresolved Windows-header candidate over DOS page validity (pages=%s)",
   (pages) => {
-    const bytes = Buffer.alloc(128);
-    bytes.write("MZ", 0, "ascii");
-    bytes.writeUInt16LE(128, 2);
+    const bytes = dosMzWithHeaderPadding();
     bytes.writeUInt16LE(pages, 4);
     bytes.writeUInt16LE(0, 6);
-    bytes.writeUInt16LE(4, 8);
-    bytes.writeUInt16LE(28, 24);
-    bytes.write("ABCD", 60, "ascii");
     expect(
       prepareGhidraDosLoadImage(bytes, parseMzHeaderEvidence(bytes)),
     ).toEqual({

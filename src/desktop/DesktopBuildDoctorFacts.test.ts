@@ -602,9 +602,10 @@ it.skipIf(process.platform === "win32")(
       const stdout = path === runner ? "agent-env 0.9.1485" : root;
       return { stdout, stderr: "", stdoutBytes: stdout.length, stderrBytes: 0 };
     });
+    // Project registrations are read only for the platform REA runs on.
     const host = systemDoctorHost({
       environment: { HOME: home, USERPROFILE: home, PATH: "" },
-      platform: "linux",
+      platform: process.platform,
       architecture: "x64",
       execFileOutput: probe,
       desktopBuildFacts: readDesktopBuildFacts,

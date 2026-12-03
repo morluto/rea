@@ -1,7 +1,10 @@
+import {
+  androidPackageComponent as component,
+  androidPackageReport as report,
+} from "../../../tests/fixtures/androidPackageReport.js";
 import { expect, it } from "vitest";
 import { createEvidence } from "../evidence.js";
 import { projectAnalysisError } from "../analysisErrorProjection.js";
-import type { JsonValue } from "../jsonValue.js";
 import { projectAnalysisView } from "./analysisView.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
@@ -10,84 +13,6 @@ import {
 } from "./summarySchemas/androidSummarySchemas.js";
 import { analysisViewRequestSchema } from "./analysisViewRequest.js";
 
-const component = (name: string, extra: Record<string, JsonValue> = {}) => ({
-  kind: "activity",
-  declared_name: name,
-  name,
-  exported: null,
-  exported_default: null,
-  permission: null,
-  permission_source: "none",
-  intent_filter_count: 0,
-  actions: [] as string[],
-  categories: [],
-  foreground_service_type: null,
-  authorities: null,
-  target_activity: null,
-  declaration_coverage: "complete",
-  declaration_index: 0,
-  location: null,
-  enabled: null,
-  enabled_declaration: null,
-  process: null,
-  grant_uri_permissions: null,
-  grant_uri_permissions_declaration: null,
-  intent_filters: [],
-  meta_data: [],
-  ...extra,
-});
-const report = (
-  items = [
-    component("example.One", {
-      declared_name: ".One",
-      exported: true,
-      actions: ["VIEW"],
-      declaration_index: 10,
-      declaration_coverage: "complete",
-    }),
-    component("example.Boot", {
-      kind: "receiver",
-      exported_default: true,
-      actions: ["BOOT"],
-      declaration_index: 20,
-    }),
-    component("example.One", {
-      declared_name: ".One",
-      exported: false,
-      actions: ["VIEW"],
-      declaration_index: 30,
-      declaration_coverage: "partial",
-    }),
-  ],
-) => ({
-  engine: {
-    name: "jadx",
-    version: null,
-    artifact_sha256: "e".repeat(64),
-    source_revision: null,
-    worker_count: 1,
-    heap_limit_mib: null,
-  },
-  package_name: "example",
-  version_name: null,
-  version_code: null,
-  min_sdk: null,
-  target_sdk: "35",
-  permissions: [],
-  manifest: {
-    status: "complete",
-    text: "<manifest/>",
-    reported_total_bytes: 11,
-  },
-  components: {
-    status: "partial",
-    items,
-    limitations: ["Producer component limit"],
-  },
-  class_count: 3,
-  resource_count: 0,
-  signature_verification: "not_performed",
-});
 const parent = (value = report()): AnalysisViewParent => {
   const evidence = createEvidence(
     { path: "/retained.apk", sha256: "a".repeat(64), format: "apk" },

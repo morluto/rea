@@ -1,3 +1,4 @@
+import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
 import {
   sourceToBundleComparisonResultSchema,
@@ -123,9 +124,7 @@ export const projectSourceToBundleView = (
     unmapped_current_node_count: unmapped_current_node_ids.length,
   };
   const shared = {
-    parent_evidence_id: parent.evidenceId,
-    parent_operation: "compare_source_to_bundle" as const,
-    parent_digest: parent.evidenceId.slice(3),
+    ...viewParentIdentity(parent, "compare_source_to_bundle"),
     artifact: null,
     limitations: boundedViewLimitations(parent, report.limitations),
     unknowns: [
