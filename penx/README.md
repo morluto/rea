@@ -17,7 +17,7 @@ python -m penx view example.pen
 - `view FILE.pen --page 1`은 두 번째 페이지로 시작한다. 페이지 이름이나 ID도 가능하다. 페이지가 둘 이상이면 화면 위쪽 목록으로 바꿀 수 있다. `--node ID`는 해당 노드만 표시한다.
 - 갱신된 뒤에도 확대 비율과 스크롤 위치는 유지된다. 문서 폴더의 이미지와 문서가 지정한 폰트 파일은 화면에 포함해 보낸다.
 - `serve FILE.pen --preview`는 MCP 서버의 표준 오류에 주소를 출력한다. 그 서버에 연결된 클라이언트의 저장 전 편집도 반영한다. 별도 프로세스의 메모리에는 접근하지 않는다. 기존 서버 설정에는 자동으로 추가되지 않는다.
-- 미리보기는 기본적으로 저장된 좌표로 그리는 일반 `render`를 사용하므로 레이아웃을 계산한 `Export`와 결과가 다를 수 있다. `view FILE.pen --layout`(MCP 세션은 `serve --preview-layout`)은 `Export`와 같은 레이아웃 계산으로 그린다. 파일에는 `render --layout`, `shot --layout`을 쓴다. 이 옵션들은 Playwright와 Chromium이 필요하지만 Pen 앱은 필요 없다. 계산할 수 없으면 저장된 좌표로 그리고 하단에 "저장된 좌표 (레이아웃 계산 불가)"와 이유를 표시한다. 외부 URL의 이미지·폰트는 로드하지 않는다. 문서 내 스크립트는 실행하지 않는다. 하단에 미해결 노드, 생략, 근사 처리, 경고 건수를 표시한다.
+- 미리보기는 기본적으로 저장된 좌표로 그리는 일반 `render`를 사용하므로 레이아웃을 계산한 `Export`와 결과가 다를 수 있다. `view FILE.pen --layout`(MCP 세션은 `serve --preview-layout`)은 `Export`와 같은 레이아웃 계산으로 그린다. 파일에는 `render --layout`, `shot --layout`을 쓴다. 이 옵션들은 Playwright와 Chromium이 필요하지만 Pen 앱은 필요 없다. 계산할 수 없으면 저장된 좌표로 그리고 하단에 "저장된 좌표 (레이아웃 계산 불가)"와 이유를 표시한다. 레이아웃 계산은 이 PC에 설치된 폰트로 글자를 재므로 `--layout`은 `--font-dir`과 함께 쓸 수 없다. 외부 URL의 이미지·폰트는 로드하지 않는다. 네트워크 공유(`\\host\share`, 호스트가 있는 `file:` URL)에 있는 파일도 읽지 않는다. 문서 내 스크립트는 실행하지 않는다. 하단에 미해결 노드, 생략, 근사 처리, 경고 건수를 표시한다.
 
 로컬 HTTP 통신을 검사하는 프로그램(AdGuard 등)은 64KB를 넘는 응답이 한 번에 몰려오면 붙잡을 수 있다. 뷰어는 큰 상태 응답을 16KB씩 1ms 간격으로 보내 이를 피한다. 그래도 필터가 응답을 바꾸면 화면이 "연결 중"에서 멈출 수 있다. 뷰어는 받은 크기가 보낸 크기와 다르면 "오는 도중 바뀌었습니다"를, 15초 넘게 응답이 없거나 세 번 연속 실패하면 필터를 의심하라는 안내를 위쪽에 표시한다. 응답 헤더의 Content-Security-Policy에 그 프로그램의 주소가 보이면 해당 프로그램에서 Python 또는 127.0.0.1을 검사 대상에서 제외한다.
 
@@ -25,10 +25,9 @@ python -m penx view example.pen
 
 ```powershell
 python -m penx report ..\.cache\pen-compare-20261202\docs\pencil-welcome.pen --pen-exports ..\.cache\pen-compare-20261202\out --pen-app ..\.cache\pen-inspection-20261201-075018\results\extracted-snapshot.zip -o report-out
-esults\extracted-snapshot.zip -o report-out
 ```
 
-`-o`에는 새 폴더나 빈 폴더를 지정한다. 문서는 읽기만 한다. 문서마다 아래 검사가 통과(pass), 차이(differ), 실패(fail), 생략(skipped) 중 하나로 기록되며 생략에는 사유가 붙는다. 실패가 하나라도 있으면 종료 코드는 1이다.
+`-o`에는 새 폴더나 빈 폴더를 지정한다. 문서는 읽기만 한다. 문서마다 아래 검사가 통과(pass), 차이(differ), 실패(fail), 생략(skipped) 중 하나로 기록되며 생략에는 사유가 붙는다. 실패가 하나라도 있으면 종료 코드는 1이다. 어떤 단계에서 처리할 수 없는 문서는 그 단계를 이유와 함께 실패로 기록하고, 나머지 문서는 계속 검사한다.
 
 | 검사 | 내용 |
 |---|---|
