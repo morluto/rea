@@ -1,6 +1,7 @@
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import { analysisViewPageFields } from "./analysisViewPageFields.js";
 import { z } from "zod";
+import { hasUnpairedSurrogate } from "../../kernel/hasUnpairedSurrogate.js";
 import {
   nativeExportsSchema,
   peNativeExportsSchema as pe,
@@ -98,42 +99,37 @@ const exportNameMatcher = (
     names === undefined
       ? undefined
       : new Set(
-          [...names].flatMap((name) => {
-            const bytes = Buffer.from(name, "utf8");
-            return bytes.toString("utf8") === name
-              ? [bytes.toString("base64")]
-              : [];
-          }),
+          [...names].flatMap((name) =>
+            hasUnpairedSurrogate(name)
+              ? []
+              : [Buffer.from(name, "utf8").toString("base64")],
+          ),
         );
-  // As for exact names, text that does not round-trip through UTF-8 (an
-  // unpaired surrogate) has no bytes to compare and matches nothing.
-  const prefixBytes = prefixes?.flatMap((prefix) => {
-    const bytes = Buffer.from(prefix, "utf8");
-    return bytes.toString("utf8") === prefix ? [bytes] : [];
-  });
-  const exact = (row: ExportRow): boolean =>
-    names === undefined ||
-    ("name_utf8_decodable" in row
-      ? row.name_utf8_decodable &&
-        (row.name_bytes_base64 !== null
-          ? encodedNames!.has(row.name_bytes_base64)
-          : names.has(row.name))
-      : row.name !== null && names.has(row.name));
-  const prefixed = (row: ExportRow): boolean => {
-    if (prefixes === undefined) return true;
-    if (!("name_utf8_decodable" in row))
-      return row.name !== null && startsWithAny(row.name, prefixes);
-    if (!row.name_utf8_decodable) return false;
-    if (row.name_bytes_base64 === null)
-      return startsWithAny(row.name, prefixes);
-    const bytes = Buffer.from(row.name_bytes_base64, "base64");
-    return prefixBytes!.some(
-      (prefix) =>
-        bytes.length >= prefix.length &&
-        bytes.subarray(0, prefix.length).equals(prefix),
+  // An unpaired surrogate has no exact UTF-8 bytes to compare.
+  const prefixBytes = prefixes?.flatMap((prefix) =>
+    hasUnpairedSurrogate(prefix) ? [] : [Buffer.from(prefix, "utf8")],
+  );
+  return (row) => {
+    if ("name_utf8_decodable" in row) {
+      if (!row.name_utf8_decodable) return false;
+      const encoded = row.name_bytes_base64;
+      if (encoded !== null) {
+        if (encodedNames?.has(encoded) === false) return false;
+        if (prefixBytes === undefined) return true;
+        const bytes = Buffer.from(encoded, "base64");
+        return prefixBytes.some(
+          (prefix) =>
+            bytes.length >= prefix.length &&
+            bytes.subarray(0, prefix.length).equals(prefix),
+        );
+      }
+    }
+    return (
+      row.name !== null &&
+      (names === undefined || names.has(row.name)) &&
+      (prefixes === undefined || startsWithAny(row.name, prefixes))
     );
   };
-  return (row) => exact(row) && prefixed(row);
 };
 
 /** Read selected export facts without reopening the artifact or reinterpreting its tables. */

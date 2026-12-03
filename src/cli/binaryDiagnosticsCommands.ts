@@ -637,25 +637,116 @@ export const registerBinaryDiagnosticsCommands = (
   registerContractCommand(
     cli,
     logger,
+    contract("inspect_firmware_architecture_candidates"),
+    {
+      description:
+        "Propose CPU architecture, endianness, and Cortex-M load-base candidates for a firmware blob without opening a disassembler",
+      positionals: ["path"],
+      callerPaths: ["path"],
+      fields: {
+        path: {
+          description:
+            "Local firmware blob, flash dump, or container image path",
+        },
+        max_file_bytes: {
+          name: "max-file-bytes",
+          description: "Whole-file admission ceiling in bytes (default 64 MiB)",
+        },
+        max_scan_bytes: {
+          name: "max-scan-bytes",
+          description:
+            "Contiguous prefix bytes examined by header and opcode detectors (default 4 MiB)",
+        },
+      },
+    },
+    inspectWithService(
+      async () =>
+        (
+          await import("../composition/binaryDiagnostics/firmwareArchitectureCandidates.js")
+        ).createFirmwareArchitectureCandidatesService(),
+      "rea-firmware-architecture-candidates",
+    ),
+  );
+  registerContractCommand(
+    cli,
+    logger,
+    contract("inspect_firmware_literal_pools"),
+    {
+      description:
+        "Disassemble ARM Thumb/Thumb-2/A32 or Xtensa L32R PC-relative literal-pool loads and attribute MMIO pointers without executing firmware",
+      ...singleCallerPath,
+      evidenceDelivery: true,
+      fields: {
+        path: { description: "Local firmware binary or flash slice path" },
+        isa: {
+          description: "Instruction encoding (arm-thumb, arm-a32, or xtensa)",
+        },
+        base_address: {
+          description:
+            "Explicit 32-bit hex load base address for file offset 0",
+        },
+        scan_offset: {
+          description:
+            "Start byte offset inside path for linear instruction scan",
+        },
+        max_scan_bytes: {
+          description: "Maximum instruction byte span to scan from scan_offset",
+        },
+        max_references: {
+          description:
+            "Maximum resolved literal-pool load references accepted before refusing",
+        },
+        max_representation_bytes: {
+          description:
+            "Maximum cumulative UTF-8 representation bytes accepted before building Evidence",
+        },
+        svd_xml: {
+          description:
+            "Optional CMSIS-SVD XML document for <peripheral> address-block attribution",
+        },
+        max_svd_nodes: {
+          description: "Maximum XML nodes accepted when parsing svd_xml",
+        },
+        max_file_bytes: {
+          description: "Maximum firmware file size in bytes",
+        },
+      },
+    },
+    deliverWithService(
+      async () =>
+        (
+          await import("../composition/binaryDiagnostics/firmwareLiteralPools.js")
+        ).createFirmwareLiteralPoolsService(),
+      "rea-firmware-literal-pools",
+    ),
+  );
+  registerContractCommand(
+    cli,
+    logger,
     contract("inspect_firmware_vector_table"),
     {
       description:
-        "Decode an ARM M-profile or RISC-V mtvec interrupt/trap vector table without executing it",
+        "Decode an ARM M-profile, ARM A/R, RISC-V mtvec, AVR, or M68000 interrupt/exception vector table without executing it",
       ...singleCallerPath,
       evidenceDelivery: true,
       fields: {
         path: { description: "Local firmware binary or flash dump" },
         architecture: {
           description:
-            "Target profile: an ARM M-profile variant (armv6-m, armv7-m, armv7e-m, armv8-m.base, armv8-m.main, armv8.1-m.main) or riscv",
+            "Target profile: an ARM M-profile variant (armv6-m..armv8.1-m.main), arm-a-r, riscv, avr, or m68k",
         },
         base_address: {
           description: "32-bit load base address for file offset 0",
         },
         vector_table_offset: {
-          description: "4-byte aligned byte offset of the vector table",
+          description:
+            "Byte offset of the vector table (4-byte aligned for 32-bit profiles, 2-byte aligned for avr)",
         },
-        max_entries: { description: "Maximum 32-bit slots to decode" },
+        avr_slot_bytes: {
+          description:
+            "Explicit AVR vector slot width in bytes (2 or 4) when observed bytes do not disambiguate stride",
+        },
+        max_entries: { description: "Maximum vector or trap slots to decode" },
         svd_xml: {
           description: "Optional CMSIS-SVD XML text for external IRQ names",
         },
@@ -675,6 +766,66 @@ export const registerBinaryDiagnosticsCommands = (
           await import("../composition/binaryDiagnostics/firmwareVectorTable.js")
         ).createFirmwareVectorTableService(),
       "rea-firmware-vector-table",
+    ),
+  );
+  registerContractCommand(
+    cli,
+    logger,
+    contract("inspect_firmware_mmio_synthesis"),
+    {
+      description:
+        "Disassemble RISC-V, MIPS32, PowerPC, or ARM64 split-immediate MMIO peripheral accesses without executing code",
+      ...singleCallerPath,
+      evidenceDelivery: true,
+      fields: {
+        path: { description: "Local bare-metal firmware binary or flash dump" },
+        architecture: {
+          description:
+            "Instruction set: riscv32, riscv64, mips32le, mips32be, ppc32be, or arm64",
+        },
+        base_address: {
+          description: "Hex load base address for file offset 0",
+        },
+        scan_offset: {
+          description: "Instruction-aligned byte offset where scanning begins",
+        },
+        max_scan_bytes: {
+          description: "Maximum instruction stream bytes to scan",
+        },
+        max_syntheses: {
+          description: "Maximum split-immediate syntheses to return",
+        },
+        max_window_instructions: {
+          description: "Forward instruction tracking window after high-half op",
+        },
+        mmio_only: {
+          description:
+            "Filter out non-MMIO RAM/Flash syntheses unless matched by svd_xml",
+        },
+        svd_xml: {
+          description:
+            "Optional CMSIS-SVD XML text for peripheral and register names",
+        },
+        max_svd_xml_nodes: {
+          description: "Maximum XML nodes admitted when parsing svd_xml",
+        },
+        max_svd_expanded_chars: {
+          description:
+            "Maximum cumulative CMSIS-SVD peripheral/register characters",
+        },
+        max_representation_bytes: {
+          description:
+            "Maximum cumulative report representation bytes before serialization",
+        },
+        max_file_bytes: { description: "Maximum input file size in bytes" },
+      },
+    },
+    deliverWithService(
+      async () =>
+        (
+          await import("../composition/binaryDiagnostics/firmwareMmioSynthesis.js")
+        ).createFirmwareMmioSynthesisService(),
+      "rea-firmware-mmio-synthesis",
     ),
   );
 };
