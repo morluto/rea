@@ -179,16 +179,16 @@ const levenshteinDistance = (
     for (let i = 1; i <= aLen; i += 1) {
       const cost = a[i - 1] === b[j - 1] ? 0 : 1;
       current[i] = Math.min(
-        previous[i] + 1,
-        current[i - 1] + 1,
-        previous[i - 1] + cost,
+        previous[i]! + 1,
+        current[i - 1]! + 1,
+        previous[i - 1]! + cost,
       );
-      minInRow = Math.min(minInRow, current[i]);
+      minInRow = Math.min(minInRow, current[i]!);
     }
     if (minInRow > maxDistance) return maxDistance + 1;
     previous = current;
   }
-  return previous[aLen];
+  return previous[aLen]!;
 };
 
 /**
