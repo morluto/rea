@@ -27,6 +27,10 @@ import type {
   UImageCandidateObservation,
 } from "./firmwareArchitectureCandidates.js";
 
+import { ESP_ROM_BOOTLOADER_OFFSETS, espChipForId } from "./espChips.js";
+import { ESP_IMAGE_HEADER_BYTES, recognizeEspImage } from "./espImage.js";
+import { espImageHeaderChipId, u32 } from "./espImageStructures.js";
+
 const UIMAGE_MAGIC_BYTES = Buffer.from([0x27, 0x05, 0x19, 0x56]);
 const ELF_MAGIC_BYTES = Buffer.from([0x7f, 0x45, 0x4c, 0x46]);
 export const HEADER_SCAN_WINDOW_BYTES = 1024 * 1024;
@@ -554,4 +558,49 @@ export const scanCortexMVectorTableCandidates = (
     omitted: bounded.omitted,
     items: [...bounded.items],
   };
+};
+
+export interface EspImageHeaderMatch {
+  readonly file_offset: number;
+  readonly chip_id: number;
+  readonly target: string;
+  readonly isa: "xtensa" | "riscv";
+  readonly entry_point: string;
+}
+
+/**
+ * ESP-IDF image headers at the start of the file or where a ROM loads the
+ * second-stage bootloader from a flash dump. The chip table maps the
+ * declared `chip_id` to its ISA; an unlisted chip leaves the ISA unknown.
+ */
+const ESP_IMAGE_PROBE_OFFSETS = [
+  ...new Set([0, ...ESP_ROM_BOOTLOADER_OFFSETS]),
+];
+
+/** End of the furthest header the ESP detector reads. */
+export const ESP_IMAGE_PROBE_END =
+  Math.max(...ESP_IMAGE_PROBE_OFFSETS) + ESP_IMAGE_HEADER_BYTES;
+
+export const scanEspImageHeaders = (
+  bytes: Buffer,
+  totalBytes: number,
+): readonly EspImageHeaderMatch[] => {
+  const matches: EspImageHeaderMatch[] = [];
+  for (const offset of ESP_IMAGE_PROBE_OFFSETS) {
+    if (offset + ESP_IMAGE_HEADER_BYTES > bytes.length) continue;
+    const header = bytes.subarray(offset);
+    if (recognizeEspImage(header, totalBytes - offset) !== "esp-image")
+      continue;
+    const chipId = espImageHeaderChipId(header);
+    const chip = espChipForId(chipId);
+    if (chip === undefined) continue;
+    matches.push({
+      file_offset: offset,
+      chip_id: chipId,
+      target: chip.target,
+      isa: chip.isa,
+      entry_point: hex32(u32(header, 4)),
+    });
+  }
+  return matches;
 };

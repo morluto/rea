@@ -23,7 +23,7 @@ rea inspect-firmware-architecture-candidates /artifacts/flash.bin --max-scan-byt
 
 ## Detectors and confidence classes
 
-Every call runs four static byte detectors over the examined prefix
+Every call runs five static byte detectors over the examined prefix
 (`min(file_size, max_scan_bytes)`) and records each detector's coverage in
 `detectors`:
 
@@ -31,9 +31,13 @@ Every call runs four static byte detectors over the examined prefix
 | ------------------------------ | ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `embedded-elf-census`          | `observed` | Validates `0x7f 'E' 'L' 'F'` fixed headers (`EI_CLASS`, `EI_DATA`, `EI_VERSION`, `e_type`, `e_machine`) and tallies CPU families                                           |
 | `uimage-header`                | `derived`  | Validates U-Boot `0x27051956` headers and header CRC32 (`image_check_hcrc`), retaining raw `ih_arch` beside its U-Boot `include/image.h` name                              |
+| `esp-image-header`             | `derived`  | Recognizes an ESP-IDF image header at offset 0 or a ROM bootloader offset and maps its `chip_id` to Xtensa or RISC-V through the ESP-IDF chip table                        |
 | `cortex-m-vector-table`        | `inferred` | Checks 128-byte aligned M-profile vector tables (`initial_sp` in SRAM, odd Thumb Reset and exception handlers, reserved slots zero or a Thumb handler in the Reset region) |
 | `instruction-signature-census` | `inferred` | Counts aligned prologue and return encodings across `arm64`, `arm` (A32 and Thumb), `mips` (LE/BE), `powerpc` (BE), `riscv`, `x86_64`, and `x86`                           |
 
+- **ESP-IDF images**: the header names the chip and entry point. Segments
+  load at their own addresses, so the candidate proposes no single base;
+  `inspect_artifact` reports the segments, partition table and chip facts.
 - **U-Boot `uImage` addresses**: `load_address` and `entry_point` are declared
   header facts for the payload following the 64-byte header (possibly compressed
   per `ih_comp_name`), never a file-offset-0 mapping of the input file.

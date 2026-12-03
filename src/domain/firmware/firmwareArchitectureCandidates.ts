@@ -51,6 +51,7 @@ export const firmwareArchBudgetLimit = (
 
 export const FIRMWARE_DETECTOR_IDS = [
   "uimage-header",
+  "esp-image-header",
   "embedded-elf-census",
   "cortex-m-vector-table",
   "instruction-signature-census",

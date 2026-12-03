@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { buildUImage } from "../../../tests/fixtures/uimage.js";
 import {
+  FIRMWARE_DETECTOR_IDS,
   firmwareArchitectureCandidatesSchema,
   buildRawBinarySuggestion,
 } from "./firmwareArchitectureCandidates.js";
@@ -342,6 +343,76 @@ describe("scanFirmwareArchitectureCandidates Cortex-M vector tables", () => {
   });
 });
 
+/** An ESP-IDF image: header, one segment header and 16 bytes of data. */
+const buildEspImage = (chipId: number, entry: number): Buffer => {
+  const image = Buffer.alloc(24 + 8 + 16, 0);
+  image[0] = 0xe9; // magic
+  image[1] = 1; // segment count
+  image[2] = 2; // DIO
+  image[3] = 0x20; // 4 MiB, 40 MHz
+  image.writeUInt32LE(entry, 4);
+  image[8] = 0xee; // wp_pin
+  image.writeUInt16LE(chipId, 12);
+  image.writeUInt32LE(0x3fff0000, 24); // load address
+  image.writeUInt32LE(16, 28); // segment length
+  return image;
+};
+
+describe("scanFirmwareArchitectureCandidates ESP-IDF image headers", () => {
+  const scan = (bytes: Buffer) =>
+    scanFirmwareArchitectureCandidates({
+      artifact: {
+        path: "/tmp/esp.bin",
+        sha256: "a".repeat(64),
+        bytes: bytes.length,
+      },
+      prefixBytes: bytes,
+    });
+
+  it.each([
+    [0x0000, "esp32", "xtensa"],
+    [0x0005, "esp32c3", "riscv"],
+  ] as const)(
+    "maps chip_id 0x%s to its ISA from the ESP-IDF chip table",
+    async (chipId, target, isa) => {
+      const report = await scan(buildEspImage(chipId, 0x40080000));
+      expect(
+        firmwareArchitectureCandidatesSchema.safeParse(report).success,
+      ).toBe(true);
+      expect(report.candidates[0]).toMatchObject({
+        rank: 1,
+        cpu_family: isa,
+        byte_order: "little",
+        word_size: 32,
+        detector: "esp-image-header",
+        confidence: "derived",
+        locations: [{ start: 0, end: 24 }],
+      });
+      expect(report.candidates[0]?.rationale).toContain(`(${target}, ${isa}`);
+      expect(
+        report.detectors.find((d) => d.detector === "esp-image-header"),
+      ).toMatchObject({ status: "matched" });
+    },
+  );
+
+  it("finds the bootloader of an ESP32 flash dump at the ROM offset and ignores unknown chips", async () => {
+    const dump = Buffer.alloc(0x2000, 0xff);
+    buildEspImage(0x0000, 0x40080400).copy(dump, 0x1000);
+    expect((await scan(dump)).candidates[0]).toMatchObject({
+      cpu_family: "xtensa",
+      detector: "esp-image-header",
+      locations: [{ start: 0x1000, end: 0x1018 }],
+    });
+    const unknown = await scan(buildEspImage(0x7777, 0x40080000));
+    expect(
+      unknown.candidates.some((c) => c.detector === "esp-image-header"),
+    ).toBe(false);
+    expect(
+      unknown.detectors.find((d) => d.detector === "esp-image-header"),
+    ).toMatchObject({ status: "no_match" });
+  });
+});
+
 describe("scanFirmwareArchitectureCandidates instruction census and controls", () => {
   it("identifies AArch64 and big-endian PowerPC blobs from prologue/return censuses with runner-up margins", async () => {
     const aarch64 = Buffer.alloc(128, 0);
@@ -454,7 +525,7 @@ describe("scanFirmwareArchitectureCandidates instruction census and controls", (
       });
       expect(report.status).toBe("unknown");
       expect(report.candidates).toEqual([]);
-      expect(report.detectors).toHaveLength(4);
+      expect(report.detectors).toHaveLength(FIRMWARE_DETECTOR_IDS.length);
       expect(report.coverage).toEqual({
         status: "complete",
         examined_bytes: buf.length,

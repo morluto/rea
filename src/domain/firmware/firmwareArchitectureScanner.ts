@@ -11,9 +11,14 @@ import {
 import {
   scanCortexMVectorTableCandidates,
   scanEmbeddedElfHeaders,
+  scanEspImageHeaders,
   scanUImageHeaders,
   type CortexMVectorScanResult,
+  ESP_IMAGE_PROBE_END,
+  type EspImageHeaderMatch,
 } from "./firmwareArchitectureHeaderDetectors.js";
+import { ESP_CHIP_TABLE_SOURCE } from "./espChips.js";
+import { ESP_IMAGE_HEADER_BYTES } from "./espImage.js";
 import {
   runInstructionSignatureCensus,
   type InstructionCensusOutcome,
@@ -141,6 +146,34 @@ const appendElfAndUImageCandidates = (
   }
 };
 
+const appendEspImageCandidates = (
+  unranked: Omit<FirmwareArchitectureCandidate, "rank">[],
+  esp: readonly EspImageHeaderMatch[],
+): void => {
+  const first = esp[0];
+  if (first === undefined) return;
+  unranked.push({
+    cpu_family: first.isa,
+    isa_mode: "standard",
+    word_size: 32,
+    byte_order: "little",
+    detector: "esp-image-header",
+    confidence: "derived",
+    rationale: `ESP-IDF image header at file offset 0x${first.file_offset.toString(16)} declares chip_id 0x${first.chip_id.toString(16).padStart(4, "0")} (${first.target}, ${first.isa} in the ${ESP_CHIP_TABLE_SOURCE} chip table) and entry ${first.entry_point}. Segment load addresses, not one base, place the image; inspect_artifact reports them.`,
+    locations: esp.map((match) => ({
+      start: match.file_offset,
+      end: match.file_offset + ESP_IMAGE_HEADER_BYTES,
+    })),
+    omitted_locations: 0,
+    raw_binary_support: buildRawBinarySuggestion({
+      cpuFamily: first.isa,
+      byteOrder: "little",
+      wordSize: 32,
+      isaMode: "standard",
+    }),
+  });
+};
+
 const appendInferredCodeCandidates = (
   unranked: Omit<FirmwareArchitectureCandidate, "rank">[],
   vectorScan: CortexMVectorScanResult,
@@ -209,11 +242,12 @@ const CANCELLED_DETECTOR_DETAIL =
 const summarizeDetectors = (options: {
   readonly examined: number;
   readonly uimageTotal: number;
+  readonly esp: readonly EspImageHeaderMatch[];
   readonly elf?: Awaited<ReturnType<typeof scanEmbeddedElfHeaders>> | undefined;
   readonly vectorScan?: CortexMVectorScanResult | undefined;
   readonly census?: InstructionCensusOutcome | undefined;
 }): DetectorRunSummary[] => {
-  const { examined, uimageTotal, elf, vectorScan, census } = options;
+  const { examined, uimageTotal, esp, elf, vectorScan, census } = options;
   return [
     {
       detector: "uimage-header",
@@ -223,6 +257,15 @@ const summarizeDetectors = (options: {
         uimageTotal > 0
           ? `Found ${String(uimageTotal)} CRC-verified U-Boot uImage header(s).`
           : "No CRC-verified U-Boot uImage magic (0x27051956) found.",
+    },
+    {
+      detector: "esp-image-header",
+      examined_bytes: Math.min(examined, ESP_IMAGE_PROBE_END),
+      status: esp.length > 0 ? "matched" : "no_match",
+      detail:
+        esp.length > 0
+          ? `ESP-IDF image header declares ${esp.map((match) => `${match.target} at 0x${match.file_offset.toString(16)}`).join(", ")}.`
+          : "No ESP-IDF image header with a known chip_id at offset 0 or a ROM bootloader offset.",
     },
     elf === undefined
       ? {
@@ -308,6 +351,7 @@ const buildCandidateSnapshot = (options: {
   readonly examined: number;
   readonly baseLimitations: readonly string[];
   readonly uimage: Awaited<ReturnType<typeof scanUImageHeaders>>;
+  readonly esp: readonly EspImageHeaderMatch[];
   readonly elf?: Awaited<ReturnType<typeof scanEmbeddedElfHeaders>>;
   readonly vectorScan?: CortexMVectorScanResult;
   readonly census?: InstructionCensusOutcome;
@@ -317,6 +361,7 @@ const buildCandidateSnapshot = (options: {
     examined,
     baseLimitations,
     uimage,
+    esp,
     elf,
     vectorScan,
     census,
@@ -329,6 +374,7 @@ const buildCandidateSnapshot = (options: {
     uimage,
     limitations,
   );
+  appendEspImageCandidates(unranked, esp);
   appendInferredCodeCandidates(
     unranked,
     vectorScan ?? EMPTY_VECTOR_SCAN,
@@ -341,6 +387,7 @@ const buildCandidateSnapshot = (options: {
   const detectors = summarizeDetectors({
     examined,
     uimageTotal: uimage.report.total,
+    esp,
     elf,
     vectorScan,
     census,
@@ -354,7 +401,7 @@ const buildCandidateSnapshot = (options: {
     );
   } else if (candidates.length === 0) {
     limitations.push(
-      "No verified uImage header, majority ELF header, Cortex-M vector table, or qualifying instruction-signature cluster matched in the examined byte range; architecture remains unknown.",
+      "No verified uImage header, ESP-IDF image header, majority ELF header, Cortex-M vector table, or qualifying instruction-signature cluster matched in the examined byte range; architecture remains unknown.",
     );
   }
 
@@ -422,8 +469,15 @@ export const scanFirmwareArchitectureCandidates = async (
   }
 
   const uimage = await scanUImageHeaders(prefixBytes, examined, checkActive);
+  const esp = scanEspImageHeaders(prefixBytes, artifact.bytes);
   onPartialReport?.(
-    buildCandidateSnapshot({ artifact, examined, baseLimitations, uimage }),
+    buildCandidateSnapshot({
+      artifact,
+      examined,
+      baseLimitations,
+      uimage,
+      esp,
+    }),
   );
   const elf = await scanEmbeddedElfHeaders(
     prefixBytes,
@@ -437,6 +491,7 @@ export const scanFirmwareArchitectureCandidates = async (
       examined,
       baseLimitations,
       uimage,
+      esp,
       elf,
     }),
   );
@@ -452,6 +507,7 @@ export const scanFirmwareArchitectureCandidates = async (
       examined,
       baseLimitations,
       uimage,
+      esp,
       elf,
       vectorScan,
     }),
@@ -467,6 +523,7 @@ export const scanFirmwareArchitectureCandidates = async (
     examined,
     baseLimitations,
     uimage,
+    esp,
     elf,
     vectorScan,
     census,
