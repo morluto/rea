@@ -16,6 +16,7 @@ import {
   createVerifierRun,
 } from "./lib/verifier-run.mjs";
 import { createVerifierCommands } from "./lib/verify-commands.mjs";
+import { completeEvidenceCliArguments } from "./lib/complete-evidence.mjs";
 
 const args = process.argv.slice(2);
 if (args.includes("--help") || args.includes("-h")) {
@@ -77,7 +78,14 @@ await withVerifierCleanup(async () => {
     const started = performance.now();
     const { stdout } = await commands.exec(
       process.execPath,
-      [entrypoint, "inspect-unreal-pak", path, "--json"],
+      [
+        entrypoint,
+        ...(await completeEvidenceCliArguments([
+          "inspect-unreal-pak",
+          path,
+          "--json",
+        ])),
+      ],
       { timeout: 300_000, maxBuffer: 256 * 1024 * 1024 },
     );
     const cliMs = Math.round(performance.now() - started);
