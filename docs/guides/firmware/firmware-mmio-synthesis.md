@@ -38,7 +38,11 @@ virtual `synthesized_address` and translated `physical_address`.
 - Admission and scan controls: `max_file_bytes` (default 32 MiB, max 64 MiB),
   `max_scan_bytes` (default 256 KiB, max 4 MiB), `max_syntheses` (default 512,
   max 4096), `max_window_instructions` (default 16, max 64),
-  `max_svd_xml_nodes`, and `max_svd_expanded_chars`.
+  `max_representation_bytes` (default 4 MiB, max 16 MiB),
+  `max_svd_xml_nodes`, and `max_svd_expanded_chars`. Competing CMSIS-SVD
+  `<peripheral>` declarations covering the same address keep
+  `peripheral_name: null` and `register_name: null` with an anomaly rather than
+  guessing by XML order.
 - Delivery: `detail: "summary"` (or automatic summary when inline output
   exceeds the agent result budget) retains complete Evidence for
   `inspect_analysis_view` with `kind: "firmware-mmio-synthesis"` and

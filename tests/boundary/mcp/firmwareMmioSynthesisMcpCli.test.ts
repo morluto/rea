@@ -7,10 +7,7 @@ import { silentLogger } from "../../../src/logger.js";
 import { AGENT_RESULT_BUDGET_ENVIRONMENT } from "../../../src/domain/agentResultBudget.js";
 import { analysisRefusalRemediation } from "../../../src/domain/analysisRefusal.js";
 import type { AdjustableBudget } from "../../../src/domain/analysisRefusal.js";
-import {
-  DEFAULT_AGENT_RESULT_BUDGET_BYTES,
-  MINIMUM_AGENT_RESULT_BUDGET_BYTES,
-} from "../../../src/domain/analysisResourceLimits.js";
+import { DEFAULT_AGENT_RESULT_BUDGET_BYTES } from "../../../src/domain/analysisResourceLimits.js";
 import { createServer } from "../../../src/server/createServer.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { clientProjections } from "../../fixtures/mcpClientProjection.js";
@@ -255,10 +252,11 @@ describe("inspect_firmware_mmio_synthesis CLI and MCP parity", () => {
   });
 
   it("delivers a retained summary when the complete result exceeds the selected agent result budget", async () => {
+    const SELECTED_BUDGET_BYTES = 12_000;
     const dir = await createTestTempDirectory("rea-fw-mmio-budget-");
     const fwPath = join(dir, "mmio.bin");
-    const img = Buffer.alloc(25 * 8, 0);
-    for (let i = 0; i < 25; i += 1) {
+    const img = Buffer.alloc(36 * 8, 0);
+    for (let i = 0; i < 36; i += 1) {
       img.writeUInt32LE(0x400137b7, i * 8);
       img.writeUInt32LE((((i * 4) << 20) | 0x0007a703) >>> 0, i * 8 + 4);
     }
@@ -299,9 +297,7 @@ describe("inspect_firmware_mmio_synthesis CLI and MCP parity", () => {
       process.env;
     const summarized = await inspectWith({
       ...defaults,
-      [AGENT_RESULT_BUDGET_ENVIRONMENT]: String(
-        MINIMUM_AGENT_RESULT_BUDGET_BYTES,
-      ),
+      [AGENT_RESULT_BUDGET_ENVIRONMENT]: String(SELECTED_BUDGET_BYTES),
     });
     expect(summarized.isError).not.toBe(true);
     const { summary, delivery } = clientProjections(summarized) as {
@@ -311,10 +307,8 @@ describe("inspect_firmware_mmio_synthesis CLI and MCP parity", () => {
         readonly complete_bytes: number;
       };
     };
-    expect(delivery.budget_bytes).toBe(MINIMUM_AGENT_RESULT_BUDGET_BYTES);
-    expect(delivery.complete_bytes).toBeGreaterThan(
-      MINIMUM_AGENT_RESULT_BUDGET_BYTES,
-    );
+    expect(delivery.budget_bytes).toBe(SELECTED_BUDGET_BYTES);
+    expect(delivery.complete_bytes).toBeGreaterThan(SELECTED_BUDGET_BYTES);
     expect(delivery.complete_bytes).toBeLessThanOrEqual(
       DEFAULT_AGENT_RESULT_BUDGET_BYTES,
     );

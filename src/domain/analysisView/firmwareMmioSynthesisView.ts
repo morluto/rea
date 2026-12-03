@@ -3,7 +3,7 @@ import { firmwareMmioSynthesisSchema } from "../firmware/firmwareMmioSynthesis.j
 import { ok } from "../result.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
-  assertOwnedView,
+  ownedView,
   type AdmittedView,
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
@@ -14,7 +14,8 @@ import {
   completeWithinViewCoverage,
   selectedViewPage,
 } from "./analysisViewCoverage.js";
-import { selectViewRows } from "./selectViewRows.js";
+import { indexedRow, selectViewRows } from "./selectViewRows.js";
+import { viewParentIdentity } from "./viewParentIdentity.js";
 
 export const firmwareMmioSynthesisViewRequestSchema = z.strictObject({
   kind: z.literal("firmware-mmio-synthesis"),
@@ -82,16 +83,16 @@ const readReport = createAnalysisViewResultReader(firmwareMmioSynthesisSchema);
 
 export const projectFirmwareMmioSynthesisView = (
   parent: AnalysisViewParent,
-  view: AdmittedView,
+  admitted: AdmittedView,
 ) => {
-  if (view.kind !== "summary" && view.kind !== "firmware-mmio-synthesis")
+  const view = ownedView<
+    | SummaryAnalysisView
+    | z.output<typeof firmwareMmioSynthesisViewRequestSchema>
+  >(admitted, "summary", "firmware-mmio-synthesis");
+  if (view === undefined)
     return invalidAnalysisView(
       "Firmware MMIO synthesis Evidence supports summary and firmware-mmio-synthesis views.",
     );
-  assertOwnedView<
-    | SummaryAnalysisView
-    | z.output<typeof firmwareMmioSynthesisViewRequestSchema>
-  >(view, "summary", "firmware-mmio-synthesis");
   const parsed = readReport(parent);
   if (!parsed.ok) return parsed;
   const r = parsed.value;
@@ -114,9 +115,7 @@ export const projectFirmwareMmioSynthesisView = (
     anomaly_count: r.anomalies.length,
   };
   const shared = {
-    parent_evidence_id: parent.evidenceId,
-    parent_operation: "inspect_firmware_mmio_synthesis" as const,
-    parent_digest: parent.evidenceId.slice(3),
+    ...viewParentIdentity(parent, "inspect_firmware_mmio_synthesis"),
     artifact: { path: r.artifact.path, sha256: r.artifact.sha256 },
     limitations: boundedViewLimitations(parent, r.limitations),
     unknowns: [
@@ -134,20 +133,9 @@ export const projectFirmwareMmioSynthesisView = (
 
   const selected =
     view.collection === "syntheses"
-      ? selectViewRows(r.syntheses, view, undefined, (row, source_index) => ({
-          ...row,
-          source_index,
-        }))
+      ? selectViewRows(r.syntheses, view, undefined, indexedRow)
       : view.collection === "peripheral_groups"
-        ? selectViewRows(
-            r.peripheral_groups,
-            view,
-            undefined,
-            (row, source_index) => ({
-              ...row,
-              source_index,
-            }),
-          )
+        ? selectViewRows(r.peripheral_groups, view, undefined, indexedRow)
         : selectViewRows(
             r.anomalies,
             view,

@@ -32,6 +32,7 @@ import {
 } from "../../domain/firmware/firmwareMmioSynthesisParser.js";
 import { FIRMWARE_MMIO_SYNTHESIS_PROVIDER } from "../../domain/investigationProviders.js";
 import { err, ok } from "../../domain/result.js";
+import { xmlElementDepthConstraint } from "../../domain/xmlDocument.js";
 import { classifyProviderFailure } from "../../providers/classifyProviderFailure.js";
 import { offlineArtifactFailureDialect } from "../../providers/offlineArtifactFailure.js";
 
@@ -205,7 +206,7 @@ export class FirmwareMmioSynthesisProvider implements FirmwareMmioSynthesisPort 
                 maxExpandedChars: input.max_svd_expanded_chars,
               });
         if (!svdResult.ok) {
-          if (isParseLimit(svdResult.error, "cmsis-svd")) throw svdResult.error;
+          if (svdResult.error.kind === "limit") throw svdResult.error;
           throw svdXmlInputError(svdResult.error);
         }
         if (
@@ -276,6 +277,7 @@ export class FirmwareMmioSynthesisProvider implements FirmwareMmioSynthesisPort 
               maxScanBytes: input.max_scan_bytes,
               maxSyntheses: input.max_syntheses,
               maxWindowInstructions: input.max_window_instructions,
+              maxRepresentationBytes: input.max_representation_bytes,
               mmioOnly: input.mmio_only,
               scanBytes: scanSlice,
               svdSupplied: input.svd_xml !== undefined,
@@ -310,17 +312,41 @@ const mmioSynthesisFailure = (
       description: "firmware split-immediate MMIO stream",
       fallbackMessage: "Firmware split-immediate MMIO inspection failed.",
       recognise: (failure) => {
+        const depth = xmlElementDepthConstraint(OPERATION, undefined, failure);
+        if (depth !== undefined) return depth;
         if (isParseLimit(failure, "cmsis-svd")) {
-          const { name, maximum } = failure.failure.limit;
+          const { name, maximum, required } = failure.failure.limit;
           if (name === "max_svd_expanded_chars") {
             return parseLimitConstraint(OPERATION, "memory", failure, {
               retryable: false,
-              limit: firmwareMmioBudgetLimit("max_svd_expanded_chars", maximum),
+              limit: {
+                ...firmwareMmioBudgetLimit("max_svd_expanded_chars", maximum),
+                ...(typeof required === "number"
+                  ? { required_value: required }
+                  : {}),
+              },
             });
           }
           return parseLimitConstraint(OPERATION, "capacity", failure, {
             retryable: false,
-            limit: firmwareMmioBudgetLimit("max_svd_xml_nodes", maximum),
+            limit: {
+              ...firmwareMmioBudgetLimit("max_svd_xml_nodes", maximum),
+              ...(typeof required === "number"
+                ? { required_value: required }
+                : {}),
+            },
+          });
+        }
+        if (isParseLimit(failure, FORMAT)) {
+          const { maximum, required } = failure.failure.limit;
+          return parseLimitConstraint(OPERATION, "memory", failure, {
+            retryable: false,
+            limit: {
+              ...firmwareMmioBudgetLimit("max_representation_bytes", maximum),
+              ...(typeof required === "number"
+                ? { required_value: required }
+                : {}),
+            },
           });
         }
         return undefined;

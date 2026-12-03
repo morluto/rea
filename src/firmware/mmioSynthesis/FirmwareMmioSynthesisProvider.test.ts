@@ -11,7 +11,9 @@ import {
 } from "../../domain/analysisErrorCore.js";
 import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
 import { inspectFirmwareMmioSynthesisInputSchema } from "../../domain/firmware/firmwareMmioSynthesis.js";
+import { XML_ELEMENT_DEPTH_LIMIT } from "../../domain/xmlDocument.js";
 import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
+import { expectXmlElementDepthRefusal } from "../../../tests/support/expectXmlElementDepthRefusal.js";
 import { FirmwareMmioSynthesisProvider } from "./FirmwareMmioSynthesisProvider.js";
 import {
   analysisRefusalRemediation,
@@ -152,6 +154,18 @@ describe("FirmwareMmioSynthesisProvider", () => {
     expect(projectAnalysisError(expandedRefusal.error).remediation.action).toBe(
       formattedRecovery(projectAnalysisError(expandedRefusal.error)),
     );
+
+    const deepSvd = `${"<device>".repeat(XML_ELEMENT_DEPTH_LIMIT + 1)}${"</device>".repeat(XML_ELEMENT_DEPTH_LIMIT + 1)}`;
+    const depthRefusal = await provider.inspect(
+      inspectFirmwareMmioSynthesisInputSchema.parse({
+        path: fwPath,
+        architecture: "riscv32",
+        base_address: "0x08000000",
+        svd_xml: deepSvd,
+      }),
+    );
+    if (depthRefusal.ok) throw new Error("Expected xml-element-depth refusal");
+    expectXmlElementDepthRefusal(depthRefusal.error);
 
     const abortReason = { reason: "caller-aborted-mmio-read" };
     const cancelled = await provider.inspect(

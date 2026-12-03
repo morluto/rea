@@ -644,5 +644,95 @@ describe("parseFirmwareMmioSynthesis across hardware ISAs", () => {
         matchSvdAddress(rejParsed.value.peripherals, 0x3000_0020n),
       ).toBeNull();
     }
+
+    // 9. Competing SVD peripherals sharing an address remain unknown (order-independent) rather than guessing the first XML entry
+    const svdOrderA = `
+      <device><peripherals>
+        <peripheral><name>PERIPH_FIRST</name><baseAddress>0x40000000</baseAddress><registers><register><name>DR_A</name><addressOffset>0</addressOffset></register></registers></peripheral>
+        <peripheral><name>PERIPH_SECOND</name><baseAddress>0x40000000</baseAddress><registers><register><name>DR_B</name><addressOffset>0</addressOffset></register></registers></peripheral>
+      </peripherals></device>`;
+    const svdOrderB = `
+      <device><peripherals>
+        <peripheral><name>PERIPH_SECOND</name><baseAddress>0x40000000</baseAddress><registers><register><name>DR_B</name><addressOffset>0</addressOffset></register></registers></peripheral>
+        <peripheral><name>PERIPH_FIRST</name><baseAddress>0x40000000</baseAddress><registers><register><name>DR_A</name><addressOffset>0</addressOffset></register></registers></peripheral>
+      </peripherals></device>`;
+    const mapA = parseSvdPeripheralMap(svdOrderA);
+    const mapB = parseSvdPeripheralMap(svdOrderB);
+    if (!mapA.ok) throw mapA.error;
+    if (!mapB.ok) throw mapB.error;
+    const sharedBuf = Buffer.alloc(8, 0);
+    sharedBuf.writeUInt32LE(encodeRiscvU(0x37, 10, 0x40000), 0); // lui a0, 0x40000
+    sharedBuf.writeUInt32LE(encodeRiscvI(0x03, 11, 2, 10, 0), 4); // lw a1, 0(a0)
+    const runOrder = (peripherals: typeof mapA.value.peripherals) =>
+      parseFirmwareMmioSynthesis({
+        artifact: { path: "/tmp/shared.bin", sha256: "a".repeat(64), bytes: 8 },
+        architecture: "riscv32",
+        baseAddressHex: "0x00000000",
+        scanOffset: 0,
+        maxScanBytes: 64,
+        maxSyntheses: 16,
+        maxWindowInstructions: 8,
+        mmioOnly: true,
+        scanBytes: sharedBuf,
+        svdSupplied: true,
+        svdPeripherals: peripherals,
+        svdSkipped: [],
+      });
+    const outA = runOrder(mapA.value.peripherals);
+    const outB = runOrder(mapB.value.peripherals);
+    if (!outA.ok) throw outA.error;
+    if (!outB.ok) throw outB.error;
+    expect(outA.value).toEqual(outB.value);
+    expect(outA.value.syntheses[0]).toMatchObject({
+      region_class: "svd_peripheral",
+      peripheral_name: null,
+      peripheral_base: null,
+      register_offset: null,
+      register_name: null,
+    });
+    expect(
+      outA.value.anomalies.some((a) =>
+        a.includes("PERIPH_FIRST, PERIPH_SECOND"),
+      ),
+    ).toBe(true);
+
+    // 10. Repeated long SVD register names across 512 LUI/LW pairs hit maxRepresentationBytes before 500 MB allocation
+    const hugeRegName = "R".repeat(900_000);
+    const hugeNameSvd = parseSvdPeripheralMap(
+      `<device><peripherals><peripheral><name>UART0</name><baseAddress>0x40000000</baseAddress><registers><register><name>${hugeRegName}</name><addressOffset>0</addressOffset></register></registers></peripheral></peripherals></device>`,
+    );
+    if (!hugeNameSvd.ok) throw hugeNameSvd.error;
+    const manyPairs = Buffer.alloc(512 * 8, 0);
+    for (let i = 0; i < 512; i += 1) {
+      manyPairs.writeUInt32LE(encodeRiscvU(0x37, 10, 0x40000), i * 8);
+      manyPairs.writeUInt32LE(encodeRiscvI(0x03, 11, 2, 10, 0), i * 8 + 4);
+    }
+    const repRefused = parseFirmwareMmioSynthesis({
+      artifact: {
+        path: "/tmp/rep.bin",
+        sha256: "b".repeat(64),
+        bytes: manyPairs.length,
+      },
+      architecture: "riscv32",
+      baseAddressHex: "0x00000000",
+      scanOffset: 0,
+      maxScanBytes: manyPairs.length,
+      maxSyntheses: 512,
+      maxWindowInstructions: 8,
+      mmioOnly: true,
+      scanBytes: manyPairs,
+      svdSupplied: true,
+      svdPeripherals: hugeNameSvd.value.peripherals,
+      svdSkipped: [],
+    });
+    expect(repRefused.ok).toBe(false);
+    if (!repRefused.ok) {
+      expect(repRefused.error.failure.kind).toBe("limit");
+      if (repRefused.error.failure.kind === "limit") {
+        expect(repRefused.error.failure.limit.name).toBe(
+          "max_representation_bytes",
+        );
+      }
+    }
   });
 });

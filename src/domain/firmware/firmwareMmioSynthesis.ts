@@ -44,6 +44,8 @@ export const DEFAULT_SVD_XML_NODES = 200_000;
 export const MAX_SVD_XML_NODES = 1_000_000;
 export const DEFAULT_SVD_EXPANDED_CHARS = 1 * 1024 * 1024;
 export const MAX_SVD_EXPANDED_CHARS = 8 * 1024 * 1024;
+export const DEFAULT_MMIO_REPRESENTATION_BYTES = 4 * 1024 * 1024;
+export const MAX_MMIO_REPRESENTATION_BYTES = 16 * 1024 * 1024;
 
 export const FIRMWARE_MMIO_SYNTHESIS_BUDGETS = {
   max_scan_bytes: {
@@ -63,6 +65,12 @@ export const FIRMWARE_MMIO_SYNTHESIS_BUDGETS = {
     maximum: MAX_MMIO_SYNTHESIS_WINDOW_INSTRUCTIONS,
     default_value: DEFAULT_MMIO_SYNTHESIS_WINDOW_INSTRUCTIONS,
     unit: "count",
+  },
+  max_representation_bytes: {
+    minimum: 4096,
+    maximum: MAX_MMIO_REPRESENTATION_BYTES,
+    default_value: DEFAULT_MMIO_REPRESENTATION_BYTES,
+    unit: "bytes",
   },
   max_file_bytes: {
     minimum: 4,
@@ -154,6 +162,11 @@ export const inspectFirmwareMmioSynthesisInputSchema = z.strictObject({
     FIRMWARE_MMIO_SYNTHESIS_BUDGETS.max_svd_expanded_chars,
   ).describe(
     "Maximum cumulative CMSIS-SVD peripheral and register identifier characters expanded.",
+  ),
+  max_representation_bytes: parameterBudgetSchema(
+    FIRMWARE_MMIO_SYNTHESIS_BUDGETS.max_representation_bytes,
+  ).describe(
+    "Maximum cumulative report representation size in UTF-8 bytes admitted before Evidence serialization.",
   ),
   max_file_bytes: parameterBudgetSchema(
     FIRMWARE_MMIO_SYNTHESIS_BUDGETS.max_file_bytes,

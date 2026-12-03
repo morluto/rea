@@ -17,7 +17,7 @@ import {
 } from "./firmwareMmioSynthesis.js";
 
 export interface SvdRegisterDescriptor {
-  readonly name: string;
+  readonly name: string | null;
   readonly sizeBits: number | null;
 }
 
@@ -325,7 +325,12 @@ export const parseSvdPeripheralMap = (
         const limitErr = chargeExpandedChars(pName.length + rName.length + 1);
         if (limitErr !== null) return err(limitErr);
         if (rOff + byteWidth > ownMaxRegEnd) ownMaxRegEnd = rOff + byteWidth;
-        ownRegisters.set(rOff, { name: rName, sizeBits });
+        const prior = ownRegisters.get(rOff);
+        if (prior !== undefined && prior.name !== rName) {
+          ownRegisters.set(rOff, { name: null, sizeBits });
+        } else if (prior === undefined) {
+          ownRegisters.set(rOff, { name: rName, sizeBits });
+        }
       }
     }
 
@@ -423,7 +428,7 @@ export const parseSvdPeripheralMap = (
       let inheritedChars = 0;
       for (const [off, reg] of parent.registers) {
         if (!node.ownRegisters.has(off)) {
-          inheritedChars += node.name.length + reg.name.length + 1;
+          inheritedChars += node.name.length + (reg.name?.length ?? 0) + 1;
         }
       }
       if (inheritedChars > 0) {
@@ -487,16 +492,29 @@ export const parseSvdPeripheralMap = (
   return ok({ peripherals, skipped });
 };
 
+export type SvdAddressMatch =
+  | {
+      readonly ambiguous: false;
+      readonly candidatePeripherals: readonly [];
+      readonly peripheralName: string;
+      readonly peripheralBase: bigint;
+      readonly registerOffset: bigint;
+      readonly registerName: string | null;
+    }
+  | {
+      readonly ambiguous: true;
+      readonly candidatePeripherals: readonly string[];
+      readonly peripheralName: null;
+      readonly peripheralBase: null;
+      readonly registerOffset: null;
+      readonly registerName: null;
+    };
+
 /** Resolve `address` to a CMSIS-SVD peripheral `<addressBlock>` and exact register offset using an augmented interval index. */
 export const matchSvdAddress = (
   peripherals: readonly SvdPeripheralBlock[],
   address: bigint,
-): {
-  readonly peripheralName: string;
-  readonly peripheralBase: bigint;
-  readonly registerOffset: bigint;
-  readonly registerName: string | null;
-} | null => {
+): SvdAddressMatch | null => {
   if (peripherals.length === 0) return null;
   const intervals = buildSvdIntervalIndex(peripherals);
   if (intervals.length === 0) return null;
@@ -515,23 +533,34 @@ export const matchSvdAddress = (
   }
   if (candidateIdx < 0) return null;
 
-  let best: IndexedSvdInterval | null = null;
+  const matchedPeripherals = new Set<SvdPeripheralBlock>();
   for (let i = candidateIdx; i >= 0; i -= 1) {
     const cur = intervals[i]!;
     if (cur.prefixMaxEnd <= address) break;
     if (address < cur.end) {
-      if (best === null || cur.order < best.order) {
-        best = cur;
-      }
+      matchedPeripherals.add(cur.peripheral);
     }
   }
-  if (best === null) return null;
+  if (matchedPeripherals.size === 0) return null;
+  if (matchedPeripherals.size > 1) {
+    return {
+      ambiguous: true,
+      candidatePeripherals: [...matchedPeripherals].map((p) => p.name).sort(),
+      peripheralName: null,
+      peripheralBase: null,
+      registerOffset: null,
+      registerName: null,
+    };
+  }
 
-  const offset = address - best.peripheral.baseAddress;
-  const exact = best.peripheral.registers.get(offset);
+  const [only] = matchedPeripherals;
+  const offset = address - only!.baseAddress;
+  const exact = only!.registers.get(offset);
   return {
-    peripheralName: best.peripheral.name,
-    peripheralBase: best.peripheral.baseAddress,
+    ambiguous: false,
+    candidatePeripherals: [],
+    peripheralName: only!.name,
+    peripheralBase: only!.baseAddress,
     registerOffset: offset,
     registerName: exact?.name ?? null,
   };

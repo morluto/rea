@@ -684,8 +684,7 @@ export const registerBinaryDiagnosticsCommands = (
     {
       description:
         "Disassemble RISC-V, MIPS32, PowerPC, or ARM64 split-immediate MMIO peripheral accesses without executing code",
-      positionals: ["path"],
-      callerPaths: ["path"],
+      ...singleCallerPath,
       evidenceDelivery: true,
       fields: {
         path: { description: "Local bare-metal firmware binary or flash dump" },
@@ -722,6 +721,10 @@ export const registerBinaryDiagnosticsCommands = (
         max_svd_expanded_chars: {
           description:
             "Maximum cumulative CMSIS-SVD peripheral/register characters",
+        },
+        max_representation_bytes: {
+          description:
+            "Maximum cumulative report representation bytes before serialization",
         },
         max_file_bytes: { description: "Maximum input file size in bytes" },
       },
