@@ -26,7 +26,11 @@ import {
   currentDirectoryPrefixLimitation,
   withoutCurrentDirectoryPrefix,
 } from "../../resources/index.js";
-import { TarStreamEnded, type TarByteStream } from "./TarByteStream.js";
+import {
+  TarStreamEnded,
+  type TarByteStream,
+  type TrailingCarrierBytes,
+} from "./TarByteStream.js";
 
 /*
  * `artifact_limits.tar.extended_header_bytes` bounds one pax extended header
@@ -270,6 +274,13 @@ export const walkTar = async (
   let endState: TarEndState | undefined;
   let endOffset = 0;
   let trailingNonZeroBytes = 0;
+  const recordCarrierTail = (tail: TrailingCarrierBytes) => {
+    if (tail.nonZeroBytes <= 0) return;
+    trailingNonZeroBytes += tail.nonZeroBytes;
+    limitations.push(
+      `${String(tail.nonZeroBytes)} non-zero byte(s) follow the gzip stream at file offset ${String(tail.offset)}; they were not inventoried.`,
+    );
+  };
   const stop = (state: TarEndState, offset: number, detail?: string) => {
     endState = state;
     endOffset = offset;
@@ -287,13 +298,7 @@ export const walkTar = async (
           headerOffset,
           `Tar stream ended at offset ${String(headerOffset)} without its end-of-archive marker; members after the last header may be missing.`,
         );
-        const trailingCarrier = await stream.trailingCarrierNonZero(signal);
-        if (trailingCarrier.nonZeroBytes > 0) {
-          trailingNonZeroBytes += trailingCarrier.nonZeroBytes;
-          limitations.push(
-            `${String(trailingCarrier.nonZeroBytes)} non-zero byte(s) follow the gzip stream at file offset ${String(trailingCarrier.offset)}; they were not inventoried.`,
-          );
-        }
+        recordCarrierTail(await stream.trailingCarrierNonZero(signal));
         break;
       }
       if (block.length < TAR_BLOCK_BYTES) {
@@ -336,13 +341,7 @@ export const walkTar = async (
             `${String(tarTrailing)} non-zero byte(s) follow the tar end-of-archive marker at offset ${String(headerOffset)}; they were not inventoried.`,
           );
         }
-        const trailingCarrier = await stream.trailingCarrierNonZero(signal);
-        if (trailingCarrier.nonZeroBytes > 0) {
-          trailingNonZeroBytes += trailingCarrier.nonZeroBytes;
-          limitations.push(
-            `${String(trailingCarrier.nonZeroBytes)} non-zero byte(s) follow the gzip stream at file offset ${String(trailingCarrier.offset)}; they were not inventoried.`,
-          );
-        }
+        recordCarrierTail(await stream.trailingCarrierNonZero(signal));
         break;
       }
       if (parsed.state === "invalid") {

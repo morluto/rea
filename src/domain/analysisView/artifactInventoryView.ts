@@ -332,15 +332,12 @@ const parseSourceUncached = (
         evidenceIds: [],
         inspection: null,
       });
-    const parsed = parseArtifactInspectionInventoryResult(
-      parent.normalizedResult,
-      parent.subject,
+    return ok(
+      parseArtifactInspectionInventoryResult(
+        parent.normalizedResult,
+        parent.subject,
+      ),
     );
-    return ok({
-      inventory: parsed.inventory,
-      evidenceIds: parsed.evidenceIds,
-      inspection: parsed.inspection,
-    });
   } catch (cause: unknown) {
     return sourceFailure(parent.normalizedResult, cause);
   }
@@ -509,6 +506,24 @@ export const projectArtifactInventoryView = (
       ...shared,
     });
   }
+  const inventoryPage = <Items extends readonly unknown[]>({
+    items,
+    total,
+  }: {
+    items: Items;
+    total: number;
+  }) =>
+    ok({
+      kind: "inventory" as const,
+      view,
+      manifest: inventory.manifest,
+      inventory_evidence_ids: [...evidenceIds],
+      source_complete: inventory.complete,
+      ...sourceCoverage,
+      items,
+      coverage: pageViewCoverage(view.offset, items.length, total),
+      ...shared,
+    });
   if (view.collection === "format_record_headers") {
     // The application read this page from the unchanged root file; the domain
     // only refuses a request that arrived without one.
@@ -520,47 +535,18 @@ export const projectArtifactInventoryView = (
           "format_record_headers pages are read from the inventoried root file; this source cannot reopen it.",
         ),
       );
-    return ok({
-      kind: "inventory" as const,
-      view,
-      manifest: inventory.manifest,
-      inventory_evidence_ids: [...evidenceIds],
-      source_complete: inventory.complete,
-      ...sourceCoverage,
-      items: [...page.items],
-      coverage: pageViewCoverage(view.offset, page.items.length, page.total),
-      ...shared,
-    });
+    return inventoryPage({ items: [...page.items], total: page.total });
   }
-  const selected =
-    view.collection === "occurrences"
-      ? occurrencePage(source, view)
-      : view.collection === "nodes"
-        ? nodePage(source, view)
-        : {
-            items: (view.collection === "edges"
-              ? inventory.edges
-              : inventory.integrityContradictions
-            ).slice(view.offset, view.offset + view.limit),
-            total:
-              view.collection === "edges"
-                ? inventory.edges.length
-                : inventory.integrityContradictions.length,
-          };
-  return ok({
-    kind: "inventory" as const,
-    view,
-    manifest: inventory.manifest,
-    inventory_evidence_ids: [...evidenceIds],
-    source_complete: inventory.complete,
-    ...sourceCoverage,
-    items: selected.items,
-    coverage: pageViewCoverage(
-      view.offset,
-      selected.items.length,
-      selected.total,
-    ),
-    ...shared,
+  if (view.collection === "occurrences")
+    return inventoryPage(occurrencePage(source, view));
+  if (view.collection === "nodes") return inventoryPage(nodePage(source, view));
+  const rows =
+    view.collection === "edges"
+      ? inventory.edges
+      : inventory.integrityContradictions;
+  return inventoryPage({
+    items: rows.slice(view.offset, view.offset + view.limit),
+    total: rows.length,
   });
 };
 

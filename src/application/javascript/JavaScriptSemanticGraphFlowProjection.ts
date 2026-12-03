@@ -28,6 +28,7 @@ export interface SemanticFlowProjectionContext {
   readonly moduleNode: JavaScriptSemanticGraphNode;
   readonly bindingNodes: ReadonlyMap<string, JavaScriptSemanticGraphNode>;
   readonly callableNodes: ReadonlyMap<string, JavaScriptSemanticGraphNode>;
+  readonly callableNodeId: (id: string | null) => string | null;
   readonly callSiteNodes: ReadonlyMap<string, JavaScriptSemanticGraphNode>;
   readonly returnSiteNodes: ReadonlyMap<string, JavaScriptSemanticGraphNode>;
   readonly readNodes: JavaScriptSemanticGraphNode[];
@@ -73,16 +74,12 @@ export const projectSemanticPromises = (
 ): void => {
   const promiseNodes = new Map(
     context.ir.promiseOperations.flatMap((operation) => {
-      const owner =
-        operation.ownerCallableId === null
-          ? undefined
-          : context.callableNodes.get(operation.ownerCallableId);
       const node = retainSemanticGraphNode(context.state, context.file, {
         kind: operation.kind === "awaited-expression" ? "task" : "promise",
         roleKey: operation.promiseId,
         location: operation.location,
         label: promiseLabel(operation),
-        functionNodeId: owner?.node_id ?? null,
+        functionNodeId: context.callableNodeId(operation.ownerCallableId),
         properties: {
           method: operation.method,
           operation_kind: operation.kind,
@@ -359,10 +356,8 @@ export function* projectSemanticFrontiers(
           : (["reads-property", "writes-property"] as const);
     addSemanticGraphUnknown(context.state, {
       node_id:
-        frontier.callableId === null
-          ? context.moduleNode.node_id
-          : (context.callableNodes.get(frontier.callableId)?.node_id ??
-            context.moduleNode.node_id),
+        context.callableNodeId(frontier.callableId) ??
+        context.moduleNode.node_id,
       family,
       relation_kinds: [...relationKinds],
       reason: frontier.kind,

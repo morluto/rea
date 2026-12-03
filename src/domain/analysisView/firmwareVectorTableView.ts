@@ -66,57 +66,38 @@ export const firmwareVectorTableViewItemsSchema = z.union([
   ),
 ]);
 
-const {
-  artifact,
-  architecture,
-  base_address,
-  vector_table_offset,
-  vector_table_address,
-  vtor_aligned,
-  examined_entries,
-  table_file_range,
-  coverage,
-  initial_stack_pointer,
-  reset_code_address,
-  trap_entry_address,
-  riscv_table_shape,
-  avr_slot_bytes,
-  svd_interrupts,
-} = firmwareVectorTableSchema.shape;
-
-const counts = {
-  arm_entry_count: z.int().nonnegative(),
-  active_arm_entry_count: z.int().nonnegative(),
-  arm_ar_slot_count: z.int().nonnegative(),
-  recognized_arm_ar_slot_count: z.int().nonnegative(),
-  riscv_slot_count: z.int().nonnegative(),
-  recognized_riscv_slot_count: z.int().nonnegative(),
-  avr_slot_count: z.int().nonnegative(),
-  recognized_avr_slot_count: z.int().nonnegative(),
-  m68k_entry_count: z.int().nonnegative(),
-  active_m68k_entry_count: z.int().nonnegative(),
-  shared_handler_group_count: z.int().nonnegative(),
-  anomaly_count: z.int().nonnegative(),
-};
-
-export const firmwareVectorTableSummarySchema = z.strictObject({
-  artifact,
-  architecture,
-  base_address,
-  vector_table_offset,
-  vector_table_address,
-  vtor_aligned,
-  examined_entries,
-  table_file_range,
-  coverage,
-  initial_stack_pointer,
-  reset_code_address,
-  trap_entry_address,
-  riscv_table_shape,
-  avr_slot_bytes,
-  svd_interrupts,
-  ...counts,
-});
+export const firmwareVectorTableSummarySchema = firmwareVectorTableSchema
+  .pick({
+    artifact: true,
+    architecture: true,
+    base_address: true,
+    vector_table_offset: true,
+    vector_table_address: true,
+    vtor_aligned: true,
+    examined_entries: true,
+    table_file_range: true,
+    coverage: true,
+    initial_stack_pointer: true,
+    reset_code_address: true,
+    trap_entry_address: true,
+    riscv_table_shape: true,
+    avr_slot_bytes: true,
+    svd_interrupts: true,
+  })
+  .extend({
+    arm_entry_count: z.int().nonnegative(),
+    active_arm_entry_count: z.int().nonnegative(),
+    arm_ar_slot_count: z.int().nonnegative(),
+    recognized_arm_ar_slot_count: z.int().nonnegative(),
+    riscv_slot_count: z.int().nonnegative(),
+    recognized_riscv_slot_count: z.int().nonnegative(),
+    avr_slot_count: z.int().nonnegative(),
+    recognized_avr_slot_count: z.int().nonnegative(),
+    m68k_entry_count: z.int().nonnegative(),
+    active_m68k_entry_count: z.int().nonnegative(),
+    shared_handler_group_count: z.int().nonnegative(),
+    anomaly_count: z.int().nonnegative(),
+  });
 
 const readReport = createAnalysisViewResultReader(
   savedFirmwareVectorTableSchema,

@@ -27,7 +27,7 @@ it("reads only actual settings environment properties", () => {
   ).toThrow(/updateMode/);
   expect(() =>
     parseRuntimeSettingEnvironments(
-      'export const ANALYSIS_SETTINGS = { a: { updateMode: "parameter" } };',
+      'export const ANALYSIS_SETTINGS = { a: { updateMode: "parameter", environment: "REA_FIRST", environment: "REA_SECOND" } };',
     ),
   ).toThrow(/updateMode/);
   expect(() =>

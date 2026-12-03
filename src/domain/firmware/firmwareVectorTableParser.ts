@@ -322,17 +322,36 @@ interface ReportContext {
   readonly anomalies: string[];
 }
 
-const finalizeTableCoverage = (
-  options: ParseFirmwareVectorTableOptions,
-  entryCount: number,
-  addressableEntries: number,
-  consumedBytes: number,
-  limitations: string[],
-  slotWidthLabel = "32-bit",
-  customCapReason?: string,
-  decodedSlotBytes = consumedBytes,
-  architecturalTableBytes?: number,
-): FirmwareVectorTable["coverage"] => {
+interface TableHeaderInput {
+  readonly options: ParseFirmwareVectorTableOptions;
+  readonly baseAddress: number;
+  readonly vtorUnsigned: number;
+  readonly entryCount: number;
+  readonly addressableEntries: number;
+  readonly limitations: string[];
+  readonly consumedBytes: number;
+  readonly vtorAligned: boolean | null;
+  readonly slotWidthLabel?: string;
+  readonly customCapReason?: string;
+  readonly decodedSlotBytes?: number;
+  readonly architecturalTableBytes?: number;
+}
+
+const finalizeTableHeader = (input: TableHeaderInput) => {
+  const {
+    options,
+    baseAddress,
+    vtorUnsigned,
+    entryCount,
+    addressableEntries,
+    limitations,
+    consumedBytes,
+    vtorAligned,
+    slotWidthLabel = "32-bit",
+    customCapReason,
+    decodedSlotBytes = consumedBytes,
+    architecturalTableBytes,
+  } = input;
   const availableFromOffset =
     options.artifact.bytes - options.vectorTableOffset;
   const effectiveTableBytes =
@@ -367,14 +386,28 @@ const finalizeTableCoverage = (
     limitations.push(omission);
   }
   return {
-    status: coverageAcc.finalizeKnown(),
-    examined_bytes: consumedBytes,
-    available_from_offset_bytes: availableFromOffset,
+    ...emptySlotCollections(),
+    artifact: options.artifact,
+    architecture: options.architecture,
+    base_address: hex32(baseAddress),
+    vector_table_offset: options.vectorTableOffset,
+    vector_table_address: hex32(vtorUnsigned),
+    vtor_aligned: vtorAligned,
+    examined_entries: entryCount,
+    table_file_range: {
+      start: options.vectorTableOffset,
+      end: options.vectorTableOffset + consumedBytes,
+    },
+    coverage: {
+      status: coverageAcc.finalizeKnown(),
+      examined_bytes: consumedBytes,
+      available_from_offset_bytes: availableFromOffset,
+    },
   };
 };
 
 const buildRiscvVectorReport = (ctx: ReportContext): FirmwareVectorTable => {
-  const { options, baseAddress, vtorUnsigned, entryCount, limitations } = ctx;
+  const { options, vtorUnsigned, entryCount, limitations } = ctx;
   if ((vtorUnsigned & 0x3) !== 0) {
     ctx.anomalies.push(
       `Trap table address ${hex32(vtorUnsigned)} is not 4-byte aligned as required by RISC-V mtvec.BASE.`,
@@ -388,13 +421,11 @@ const buildRiscvVectorReport = (ctx: ReportContext): FirmwareVectorTable => {
       entryCount,
       svdMap: options.svdMap,
     });
-  const coverage = finalizeTableCoverage(
-    options,
-    entryCount,
-    ctx.addressableEntries,
+  const header = finalizeTableHeader({
+    ...ctx,
     consumedBytes,
-    limitations,
-  );
+    vtorAligned: null,
+  });
   limitations.push(
     "RISC-V mtvec Direct vs Vectored dispatch is controlled at runtime by mtvec.MODE; static slot decoding reports jump-stub structure without proving runtime CSR state. In vectored mode slot 0 also receives every synchronous exception.",
     "A CLIC table (mtvec.MODE 0b11 with mtvt) holds handler addresses, not jump instructions, so its slots decode as unrecognized.",
@@ -412,19 +443,7 @@ const buildRiscvVectorReport = (ctx: ReportContext): FirmwareVectorTable => {
         : "empty_or_unrecognized";
 
   return {
-    ...emptySlotCollections(),
-    artifact: options.artifact,
-    architecture: options.architecture,
-    base_address: hex32(baseAddress),
-    vector_table_offset: options.vectorTableOffset,
-    vector_table_address: hex32(vtorUnsigned),
-    vtor_aligned: null,
-    examined_entries: entryCount,
-    table_file_range: {
-      start: options.vectorTableOffset,
-      end: options.vectorTableOffset + consumedBytes,
-    },
-    coverage,
+    ...header,
     initial_stack_pointer: null,
     reset_code_address: null,
     trap_entry_address: slots[0]?.target_code_address ?? null,
@@ -468,17 +487,19 @@ const buildArmArVectorReport = (ctx: ReportContext): FirmwareVectorTable => {
     options.maxEntries > ARM_AR_VECTOR_SLOT_COUNT
       ? `Decoded the ${String(ARM_AR_VECTOR_SLOT_COUNT)} architectural ARM A/R exception slots (examining ${String(consumedBytes)} bytes including referenced literal-pool words); bytes past offset ${String(options.vectorTableOffset + consumedBytes)} are outside the 8-slot exception table.`
       : undefined;
-  const coverage = finalizeTableCoverage(
+  const header = finalizeTableHeader({
     options,
-    cappedEntries,
-    ctx.addressableEntries,
-    consumedBytes,
+    baseAddress,
+    vtorUnsigned,
+    entryCount: cappedEntries,
+    addressableEntries: ctx.addressableEntries,
     limitations,
-    "32-bit",
-    customCap,
+    consumedBytes,
+    vtorAligned: vbarAligned,
+    ...(customCap === undefined ? {} : { customCapReason: customCap }),
     decodedSlotBytes,
-    ARM_AR_VECTOR_SLOT_COUNT * WORD_BYTES,
-  );
+    architecturalTableBytes: ARM_AR_VECTOR_SLOT_COUNT * WORD_BYTES,
+  });
   limitations.push(
     "ARM A/R exception vectors decode A32 instructions at the 8 architectural slots (0x00..0x1c); external IRQ peripheral dispatch occurs inside the IRQ/FIQ handler through an interrupt controller (such as GIC or VIC), not in separate vector-table slots.",
     "vtor_aligned checks 32-byte ARMv7-A/R VBAR alignment; cores without Security/VBAR extensions fix vectors at 0x00000000 or HIVECS 0xffff0000.",
@@ -489,19 +510,7 @@ const buildArmArVectorReport = (ctx: ReportContext): FirmwareVectorTable => {
     );
   }
   return {
-    ...emptySlotCollections(),
-    artifact: options.artifact,
-    architecture: options.architecture,
-    base_address: hex32(baseAddress),
-    vector_table_offset: options.vectorTableOffset,
-    vector_table_address: hex32(vtorUnsigned),
-    vtor_aligned: vbarAligned,
-    examined_entries: cappedEntries,
-    table_file_range: {
-      start: options.vectorTableOffset,
-      end: options.vectorTableOffset + consumedBytes,
-    },
-    coverage,
+    ...header,
     initial_stack_pointer: null,
     reset_code_address: slots[0]?.target_code_address ?? null,
     trap_entry_address: null,
@@ -562,16 +571,24 @@ const buildAvrVectorReport = (
     : truncatedTrailingSlot && decoded.slotBytes !== null
       ? `Trailing ${String(trailingSlotBytes)} byte(s) at offset ${String(options.vectorTableOffset + decoded.decodedSlotBytes)} are shorter than one ${String(decoded.slotBytes)}-byte AVR vector slot and could not be decoded as a complete vector instruction.`
       : undefined;
-  const coverage = finalizeTableCoverage(
+  const header = finalizeTableHeader({
     options,
-    decoded.slots.length,
-    decoded.addressableEntries,
-    decoded.consumedBytes,
+    baseAddress,
+    vtorUnsigned,
+    entryCount: decoded.slots.length,
+    addressableEntries: decoded.addressableEntries,
     limitations,
-    decoded.slotBytes === null ? "AVR" : `${String(decoded.slotBytes * 8)}-bit`,
-    partialSlotReason,
-    decoded.decodedSlotBytes,
-  );
+    consumedBytes: decoded.consumedBytes,
+    vtorAligned: null,
+    slotWidthLabel:
+      decoded.slotBytes === null
+        ? "AVR"
+        : `${String(decoded.slotBytes * 8)}-bit`,
+    ...(partialSlotReason === undefined
+      ? {}
+      : { customCapReason: partialSlotReason }),
+    decodedSlotBytes: decoded.decodedSlotBytes,
+  });
   if (decoded.slotBytes !== null) {
     limitations.push(
       `AVR vector slot width (${String(decoded.slotBytes)} bytes) is ${options.avrSlotBytes !== undefined ? "selected by avr_slot_bytes" : "derived from observed vector instructions"}; devices lack an in-band vector-count header, so trailing startup code after the last interrupt vector may decode as unrecognized or jump slots unless max_entries bounds the table.`,
@@ -583,19 +600,7 @@ const buildAvrVectorReport = (
     );
   }
   return {
-    ...emptySlotCollections(),
-    artifact: options.artifact,
-    architecture: options.architecture,
-    base_address: hex32(baseAddress),
-    vector_table_offset: options.vectorTableOffset,
-    vector_table_address: hex32(vtorUnsigned),
-    vtor_aligned: null,
-    examined_entries: decoded.slots.length,
-    table_file_range: {
-      start: options.vectorTableOffset,
-      end: options.vectorTableOffset + decoded.consumedBytes,
-    },
-    coverage,
+    ...header,
     initial_stack_pointer: null,
     reset_code_address: decoded.slots[0]?.target_code_address ?? null,
     trap_entry_address: null,
@@ -642,17 +647,19 @@ const buildM68kVectorReport = (ctx: ReportContext): FirmwareVectorTable => {
     options.maxEntries > M68K_MAX_ARCHITECTURAL_VECTORS
       ? `Decoded all ${String(M68K_MAX_ARCHITECTURAL_VECTORS)} architectural M68000 exception vectors (1024 bytes); bytes past offset ${String(options.vectorTableOffset + consumedBytes)} lie outside the 1024-byte vector table.`
       : undefined;
-  const coverage = finalizeTableCoverage(
+  const header = finalizeTableHeader({
     options,
-    decoded.entries.length,
-    ctx.addressableEntries,
-    consumedBytes,
+    baseAddress,
+    vtorUnsigned,
+    entryCount: decoded.entries.length,
+    addressableEntries: ctx.addressableEntries,
     limitations,
-    "32-bit",
-    customCap,
     consumedBytes,
-    M68K_MAX_ARCHITECTURAL_VECTORS * WORD_BYTES,
-  );
+    vtorAligned: null,
+    ...(customCap === undefined ? {} : { customCapReason: customCap }),
+    decodedSlotBytes: consumedBytes,
+    architecturalTableBytes: M68K_MAX_ARCHITECTURAL_VECTORS * WORD_BYTES,
+  });
   limitations.push(
     "M68000 exception vectors are decoded as 32-bit big-endian addresses without masking to the 24-bit MC68000 external address bus; 68010+ VBR relocation and 68881/68851 coprocessor vectors (slots 48..63) are not distinguished from base M68000 reserved slots.",
   );
@@ -663,19 +670,7 @@ const buildM68kVectorReport = (ctx: ReportContext): FirmwareVectorTable => {
   }
   const resetEntry = decoded.entries[1];
   return {
-    ...emptySlotCollections(),
-    artifact: options.artifact,
-    architecture: options.architecture,
-    base_address: hex32(baseAddress),
-    vector_table_offset: options.vectorTableOffset,
-    vector_table_address: hex32(vtorUnsigned),
-    vtor_aligned: null,
-    examined_entries: decoded.entries.length,
-    table_file_range: {
-      start: options.vectorTableOffset,
-      end: options.vectorTableOffset + consumedBytes,
-    },
-    coverage,
+    ...header,
     initial_stack_pointer: decoded.initialStackPointer,
     reset_code_address:
       resetEntry?.status === "active" ? resetEntry.target_code_address : null,
@@ -698,18 +693,16 @@ const buildArmVectorReport = (
   ctx: ReportContext,
   architecture: ArchitectureVariant,
 ): FirmwareVectorTable => {
-  const { options, baseAddress, vtorUnsigned, entryCount, anomalies } = ctx;
+  const { options, vtorUnsigned, entryCount, anomalies } = ctx;
   const consumedBytes = entryCount * WORD_BYTES;
-  const coverage = finalizeTableCoverage(
-    options,
-    entryCount,
-    ctx.addressableEntries,
-    consumedBytes,
-    ctx.limitations,
-  );
   const minimumAlignment = ARM_MIN_VTOR_ALIGNMENT_BYTES[architecture];
   const vtorAligned =
     minimumAlignment === null ? null : vtorUnsigned % minimumAlignment === 0;
+  const header = finalizeTableHeader({
+    ...ctx,
+    consumedBytes,
+    vtorAligned,
+  });
   if (vtorAligned === false) {
     anomalies.push(
       `Vector table address ${hex32(vtorUnsigned)} is not ${String(minimumAlignment)}-byte aligned, the minimum ${architecture} VTOR alignment.`,
@@ -749,19 +742,7 @@ const buildArmVectorReport = (
     );
   }
   return {
-    ...emptySlotCollections(),
-    artifact: options.artifact,
-    architecture: options.architecture,
-    base_address: hex32(baseAddress),
-    vector_table_offset: options.vectorTableOffset,
-    vector_table_address: hex32(vtorUnsigned),
-    vtor_aligned: vtorAligned,
-    examined_entries: entryCount,
-    table_file_range: {
-      start: options.vectorTableOffset,
-      end: options.vectorTableOffset + consumedBytes,
-    },
-    coverage,
+    ...header,
     initial_stack_pointer: initialSpWord === null ? null : hex32(initialSpWord),
     reset_code_address:
       resetEntry?.status === "active" ? resetEntry.target_code_address : null,

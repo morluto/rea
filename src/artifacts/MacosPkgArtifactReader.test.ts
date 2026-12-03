@@ -1055,6 +1055,34 @@ it("refuses open() of an oversize gzip member without inflating", async () => {
   }
 });
 
+it.each(["scripts", "payload"] as const)(
+  "retains compression from the first %s archive with members",
+  async (role) => {
+    const name = role === "scripts" ? "Scripts" : "Payload";
+    const member = (name: string) => ({ name, mode: 0o100644 });
+    const archives = [
+      buildCpioOdc([]),
+      gzipCpio([member("preinstall")]),
+      buildCpioOdc([member("postinstall")]),
+    ];
+    const files = archives.map((bytes, i) => ({
+      path: String(i) + ".pkg/" + name,
+      bytes,
+    }));
+    const { reader } = await entriesOf(buildXar({ files }));
+    try {
+      const archive = reader.formatMetadata()?.[role];
+      expect(archive?.compression).toBe("gzip-cpio-odc");
+      const names = archive?.members.map(({ name }) => name);
+      expect(names).toEqual(["preinstall", "postinstall"]);
+      if (role === "scripts")
+        expect(archive).toMatchObject({ preinstall: true, postinstall: true });
+    } finally {
+      await reader.close();
+    }
+  },
+);
+
 it("expands Scripts and Payload for every product-archive component", async () => {
   const { reader, entries, coverage } = await entriesOf(
     buildMultiComponentProductArchive(),
