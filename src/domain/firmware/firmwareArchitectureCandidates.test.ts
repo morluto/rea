@@ -48,6 +48,8 @@ const buildMinimalElfHeader = (options: {
 const buildCortexMImage = (options?: {
   readonly baseAddress?: number;
   readonly headerPadBytes?: number;
+  /** Fill reserved slots 7-10 with a handler, as the Pico SDK does. */
+  readonly reservedHandler?: boolean;
 }): Buffer => {
   const base = options?.baseAddress ?? 0x08000000;
   const pad = options?.headerPadBytes ?? 0;
@@ -61,6 +63,9 @@ const buildCortexMImage = (options?: {
   image.writeUInt32LE((base + vt + 0x130) | 1, vt + 44); // SVCall
   image.writeUInt32LE((base + vt + 0x138) | 1, vt + 56); // PendSV
   image.writeUInt32LE((base + vt + 0x140) | 1, vt + 60); // SysTick
+  if (options?.reservedHandler === true)
+    for (const slot of [7, 8, 9, 10])
+      image.writeUInt32LE((base + vt + 0x144) | 1, vt + slot * 4);
   // Emit a few Thumb functions: push {r4, lr} (0xb510), nop (0xbf00), pop {r4, pc} (0xbd10), bx lr (0x4770)
   for (let i = 0; i < 6; i += 1) {
     const fnOff = vt + 0x100 + i * 8;
@@ -295,6 +300,7 @@ describe("scanFirmwareArchitectureCandidates Cortex-M vector tables", () => {
     const rp2040 = buildCortexMImage({
       baseAddress: 0x10000000,
       headerPadBytes: 0x100, // 256-byte boot2 stage
+      reservedHandler: true,
     });
     const rpReport = await scanFirmwareArchitectureCandidates({
       artifact: {
@@ -316,6 +322,23 @@ describe("scanFirmwareArchitectureCandidates Cortex-M vector tables", () => {
       base_address: "0x10000000",
       vector_table_address: "0x10000100",
     });
+
+    // A reserved slot outside the Reset region is not an M-profile table.
+    const foreign = buildCortexMImage({ baseAddress: 0x08000000 });
+    foreign.writeUInt32LE(0x20000001, 32);
+    const foreignReport = await scanFirmwareArchitectureCandidates({
+      artifact: {
+        path: "/tmp/foreign-reserved.bin",
+        sha256: "f".repeat(64),
+        bytes: foreign.length,
+      },
+      prefixBytes: foreign,
+    });
+    expect(
+      foreignReport.candidates.some(
+        (c) => c.detector === "cortex-m-vector-table",
+      ),
+    ).toBe(false);
   });
 });
 

@@ -27,12 +27,12 @@ Every call runs four static byte detectors over the examined prefix
 (`min(file_size, max_scan_bytes)`) and records each detector's coverage in
 `detectors`:
 
-| Detector                       | Confidence | What it establishes                                                                                                                              |
-| ------------------------------ | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `embedded-elf-census`          | `observed` | Validates `0x7f 'E' 'L' 'F'` fixed headers (`EI_CLASS`, `EI_DATA`, `EI_VERSION`, `e_type`, `e_machine`) and tallies CPU families                 |
-| `uimage-header`                | `derived`  | Validates U-Boot `0x27051956` headers and header CRC32 (`image_check_hcrc`), retaining raw `ih_arch` beside its U-Boot `include/image.h` name    |
-| `cortex-m-vector-table`        | `inferred` | Checks 128-byte aligned M-profile vector tables (`initial_sp` in SRAM, odd Thumb Reset and exception handlers, zeroed reserved slots)            |
-| `instruction-signature-census` | `inferred` | Counts aligned prologue and return encodings across `arm64`, `arm` (A32 and Thumb), `mips` (LE/BE), `powerpc` (BE), `riscv`, `x86_64`, and `x86` |
+| Detector                       | Confidence | What it establishes                                                                                                                                                        |
+| ------------------------------ | ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `embedded-elf-census`          | `observed` | Validates `0x7f 'E' 'L' 'F'` fixed headers (`EI_CLASS`, `EI_DATA`, `EI_VERSION`, `e_type`, `e_machine`) and tallies CPU families                                           |
+| `uimage-header`                | `derived`  | Validates U-Boot `0x27051956` headers and header CRC32 (`image_check_hcrc`), retaining raw `ih_arch` beside its U-Boot `include/image.h` name                              |
+| `cortex-m-vector-table`        | `inferred` | Checks 128-byte aligned M-profile vector tables (`initial_sp` in SRAM, odd Thumb Reset and exception handlers, reserved slots zero or a Thumb handler in the Reset region) |
+| `instruction-signature-census` | `inferred` | Counts aligned prologue and return encodings across `arm64`, `arm` (A32 and Thumb), `mips` (LE/BE), `powerpc` (BE), `riscv`, `x86_64`, and `x86`                           |
 
 - **U-Boot `uImage` addresses**: `load_address` and `entry_point` are declared
   header facts for the payload following the 64-byte header (possibly compressed

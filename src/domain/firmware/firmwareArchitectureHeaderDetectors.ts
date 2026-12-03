@@ -481,13 +481,22 @@ const probeVectorTableAt = (
   const resetCode = (reset & ~1) >>> 0;
   if (resetCode >= 0x40000000) return null;
 
+  const resetRegion = (resetCode >>> 24) & 0xff;
+  // Reserved slots are zero in most images, but the Raspberry Pi Pico SDK
+  // fills them with its default handler; anything else rejects the table.
   for (const reservedIdx of [8, 9, 10]) {
-    if (readUint32At(bytes, offset + reservedIdx * 4, true) !== 0) return null;
+    const word = readUint32At(bytes, offset + reservedIdx * 4, true);
+    if (
+      word !== 0 &&
+      ((word & 1) !== 1 ||
+        word === 0xffffffff ||
+        ((word >>> 24) & 0xff) !== resetRegion)
+    )
+      return null;
   }
 
   let validVectors = 1;
   let minHandler = resetCode;
-  const resetRegion = (resetCode >>> 24) & 0xff;
   for (const idx of [2, 3, 11, 14, 15]) {
     const word = readUint32At(bytes, offset + idx * 4, true);
     if (word === 0) continue;
