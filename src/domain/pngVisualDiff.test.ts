@@ -3,6 +3,7 @@ import { crc32, deflateSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
 
 import { readPngHeaderDimensions } from "./pngHeader.js";
+import { pngChunk } from "../../tests/fixtures/pngChunk.js";
 import { comparePngScreenshots, isOneColourPng } from "./pngVisualDiff.js";
 import {
   AnalysisResourceConstraintError,
@@ -300,9 +301,9 @@ describe("PNG chunk integrity", () => {
     const image = createWebScreenshotArtifact(
       Buffer.concat([
         Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
-        chunk("IHDR", header),
-        chunk("IDAT", Buffer.from("bad")),
-        chunk("IEND", Buffer.alloc(0)),
+        pngChunk("IHDR", header),
+        pngChunk("IDAT", Buffer.from("bad")),
+        pngChunk("IEND", Buffer.alloc(0)),
       ]),
     );
     expect(() =>
@@ -339,7 +340,7 @@ describe("PNG chunk integrity", () => {
     ]);
     const unknown = Buffer.concat([
       bytes.subarray(0, 33),
-      chunk("ABCD", Buffer.alloc(0)),
+      pngChunk("ABCD", Buffer.alloc(0)),
       bytes.subarray(33),
     ]);
     for (const malformed of [duplicate, unknown]) {
@@ -356,7 +357,7 @@ describe("PNG chunk integrity", () => {
     const ancillary = createWebScreenshotArtifact(
       Buffer.concat([
         bytes.subarray(0, 33),
-        chunk("tEXt", Buffer.from("Comment\0original capture")),
+        pngChunk("tEXt", Buffer.from("Comment\0original capture")),
         bytes.subarray(33),
       ]),
     );
@@ -388,9 +389,9 @@ describe("PNG chunk integrity", () => {
     grayscaleHeader[9] = 0;
     const grayscaleBytes = Buffer.concat([
       Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
-      chunk("IHDR", grayscaleHeader),
-      chunk("IDAT", deflateSync(Buffer.from([0, 30]))),
-      chunk("IEND", Buffer.alloc(0)),
+      pngChunk("IHDR", grayscaleHeader),
+      pngChunk("IDAT", deflateSync(Buffer.from([0, 30]))),
+      pngChunk("IEND", Buffer.alloc(0)),
     ]);
     expect(readPngHeaderDimensions(grayscaleBytes)).toEqual({
       width: 1,
@@ -412,13 +413,13 @@ describe("PNG chunk ordering", () => {
   it("rejects malformed palettes, interrupted data and misplaced transparency while retaining valid chunks", () => {
     const header = Buffer.from(png(1, 1, [10, 20, 30, 255]).subarray(16, 29));
     header[9] = 2;
-    const ihdr = chunk("IHDR", header);
+    const ihdr = pngChunk("IHDR", header);
     const compressed = deflateSync(Buffer.from([0, 10, 20, 30]));
-    const idat = chunk("IDAT", compressed);
-    const iend = chunk("IEND", Buffer.alloc(0));
-    const palette = chunk("PLTE", Buffer.from([10, 20, 30]));
-    const transparency = chunk("tRNS", Buffer.from([0, 10, 0, 20, 0, 30]));
-    const ancillary = chunk("tEXt", Buffer.from("Comment\0retained"));
+    const idat = pngChunk("IDAT", compressed);
+    const iend = pngChunk("IEND", Buffer.alloc(0));
+    const palette = pngChunk("PLTE", Buffer.from([10, 20, 30]));
+    const transparency = pngChunk("tRNS", Buffer.from([0, 10, 0, 20, 0, 30]));
+    const ancillary = pngChunk("tEXt", Buffer.from("Comment\0retained"));
     const image = (...chunks: readonly Buffer[]) =>
       createWebScreenshotArtifact(
         Buffer.concat([
@@ -428,7 +429,7 @@ describe("PNG chunk ordering", () => {
       );
     const original = image(ihdr, idat, iend);
     const cases = [
-      [ihdr, chunk("PLTE", Buffer.alloc(1)), idat, iend],
+      [ihdr, pngChunk("PLTE", Buffer.alloc(1)), idat, iend],
       [ihdr, palette, palette, idat, iend],
       [ihdr, idat, palette, iend],
       [ihdr, transparency, palette, idat, iend],
@@ -436,12 +437,12 @@ describe("PNG chunk ordering", () => {
       [ihdr, idat, transparency, iend],
       [
         ihdr,
-        chunk("IDAT", compressed.subarray(0, 6)),
+        pngChunk("IDAT", compressed.subarray(0, 6)),
         ancillary,
-        chunk("IDAT", compressed.subarray(6)),
+        pngChunk("IDAT", compressed.subarray(6)),
         iend,
       ],
-      [ihdr, idat, chunk("IEND", Buffer.from([1]))],
+      [ihdr, idat, pngChunk("IEND", Buffer.from([1]))],
     ];
     for (const chunks of cases) {
       const malformed = image(...chunks);
@@ -460,10 +461,10 @@ describe("PNG chunk ordering", () => {
     indexedHeader[8] = 1;
     indexedHeader[9] = 3;
     const emptyTransparency = image(
-      chunk("IHDR", indexedHeader),
-      chunk("PLTE", Buffer.from([10, 20, 30])),
-      chunk("tRNS", Buffer.alloc(0)),
-      chunk("IDAT", deflateSync(Buffer.from([0, 0]))),
+      pngChunk("IHDR", indexedHeader),
+      pngChunk("PLTE", Buffer.from([10, 20, 30])),
+      pngChunk("tRNS", Buffer.alloc(0)),
+      pngChunk("IDAT", deflateSync(Buffer.from([0, 0]))),
       iend,
     );
     expect(() =>
@@ -479,8 +480,8 @@ describe("PNG chunk ordering", () => {
       image(ihdr, ancillary, idat, iend),
       image(
         ihdr,
-        chunk("IDAT", compressed.subarray(0, 6)),
-        chunk("IDAT", compressed.subarray(6)),
+        pngChunk("IDAT", compressed.subarray(0, 6)),
+        pngChunk("IDAT", compressed.subarray(6)),
         iend,
       ),
     ]) {
@@ -526,23 +527,11 @@ const encodePng = (
   header[9] = format?.colorType ?? 6;
   return Buffer.concat([
     Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
-    chunk("IHDR", header),
-    ...(format === undefined ? [] : [chunk("tRNS", format.transparency)]),
-    chunk("IDAT", deflateSync(Buffer.from(scanlines))),
-    chunk("IEND", Buffer.alloc(0)),
+    pngChunk("IHDR", header),
+    ...(format === undefined ? [] : [pngChunk("tRNS", format.transparency)]),
+    pngChunk("IDAT", deflateSync(Buffer.from(scanlines))),
+    pngChunk("IEND", Buffer.alloc(0)),
   ]);
-};
-
-const chunk = (type: string, data: Buffer): Buffer => {
-  const result = Buffer.alloc(12 + data.byteLength);
-  result.writeUInt32BE(data.byteLength, 0);
-  result.write(type, 4, 4, "ascii");
-  data.copy(result, 8);
-  result.writeUInt32BE(
-    crc32(result.subarray(4, 8 + data.byteLength)),
-    8 + data.byteLength,
-  );
-  return result;
 };
 
 const transparencyArtifact = (
