@@ -40,6 +40,7 @@ import { retainAnalysisResultSources } from "../application/investigation/record
 import type { MavenGradleMetadataService } from "../application/java/MavenGradleMetadataService.js";
 import type { ModelArtifactService } from "../application/model/ModelArtifactService.js";
 import type { NugetNupkgService } from "../application/nuget/NugetNupkgService.js";
+import type { SquirrelPackageService } from "../application/squirrel/SquirrelPackageService.js";
 import type { OciImageLayoutService } from "../application/oci/OciImageLayoutService.js";
 import type { PythonPycService } from "../application/python/PythonPycService.js";
 import type { BamlService } from "../application/managed/BamlService.js";
@@ -247,6 +248,12 @@ export const OFFLINE_INSPECTION_TOOL_BINDINGS = {
   nugetNupkg: ((service) => ({
     inspect_nuget_nupkg: applicationSummary(service),
   })) satisfies Bind<NugetNupkgService>,
+  squirrelPackage: ((service) => ({
+    inspect_squirrel_package: {
+      admission: "application",
+      summary: (input, options) => service.inspect(input, options),
+    },
+  })) satisfies Bind<SquirrelPackageService>,
   debPackage: ((service) => ({
     inspect_deb_package: applicationSummary(service),
   })) satisfies Bind<DebPackageService>,

@@ -122,6 +122,10 @@ export const CLI_COMMAND_REGISTRATIONS = {
     () => import("./nugetNupkgCommands.js"),
     "registerNugetNupkgCommands",
   ),
+  squirrelPackage: cliRegistrar(
+    () => import("./squirrelPackageCommands.js"),
+    "registerSquirrelPackageCommands",
+  ),
   vsixPackage: cliRegistrar(
     () => import("./vsixPackageCommands.js"),
     "registerVsixPackageCommands",
@@ -366,6 +370,7 @@ const CLI_FAMILY_REGISTRATIONS: {
     "managedFeatureInventory",
     "debPackage",
     "nugetNupkg",
+    "squirrelPackage",
     "vsixPackage",
     "ociImageLayout",
     "yara",

@@ -66,6 +66,7 @@ const artifactKindSchema = z.enum([
 export const ARTIFACT_FORMAT_IDS = [
   "dotnet-bundle",
   "dotnet-assembly",
+  "squirrel-setup",
   "bun-standalone",
   "deno-standalone",
   "dmg",
