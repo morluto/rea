@@ -55,6 +55,68 @@ const pax = (key: string, value: string) => {
 };
 
 describe("webOS archive boundaries", () => {
+  it.each(["control", "data"])(
+    "refuses duplicate %s archives even beyond the listing limit",
+    async (role) => {
+      const control = tar([{ name: "control", body: "Package: example" }]);
+      const data = tar([{ name: "appinfo.json", body: '{"id":"example"}' }]);
+      const result = await parseWebosPackage(
+        ar([
+          ["control.tar", control],
+          ["data.tar", data],
+          [`${role}.tar`, role === "control" ? control : data],
+          [`${role}.tar`, role === "control" ? control : data],
+        ]),
+        { ...input, max_entries: 2 },
+      );
+      expect(role === "control" ? result.control : result.appinfo).toBeNull();
+      expect(
+        role === "control" ? result.appinfo : result.control,
+      ).not.toBeNull();
+      expect(result.coverage.unreadable_entries).toBe(1);
+      expect(result.coverage.status).toBe("partial");
+      expect(result.coverage.limitations.join(" ")).toMatch(
+        new RegExp(`duplicate.*${role}.*archive`, "i"),
+      );
+      if (role === "data") expect(result.contents).toEqual([]);
+    },
+  );
+  it("hashes only regular interesting tar entries", async () => {
+    const result = await parseWebosPackage(
+      ar([
+        [
+          "data.tar",
+          tar([
+            { name: "regular.js", body: "x" },
+            { name: "legacy.js", type: "\0", body: "x" },
+            { name: "symbolic.js", type: "2", link: "regular.js" },
+            { name: "hard.js", type: "1", link: "regular.js" },
+            { name: "device.js", type: "3" },
+          ]),
+        ],
+      ]),
+      input,
+    );
+    expect(
+      result.interesting_members.map(({ path, bytes, sha256 }) => ({
+        path,
+        bytes,
+        sha256,
+      })),
+    ).toEqual([
+      ...["regular.js", "legacy.js"].map((path) => ({
+        path,
+        bytes: 1,
+        sha256:
+          "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881",
+      })),
+      ...["symbolic.js", "hard.js", "device.js"].map((path) => ({
+        path,
+        bytes: null,
+        sha256: null,
+      })),
+    ]);
+  });
   it("applies local and global PAX path and linkpath overrides", async () => {
     const long = `apps/${"a".repeat(120)}/index.html`;
     const result = await parseWebosPackage(

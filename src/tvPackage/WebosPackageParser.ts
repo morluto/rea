@@ -446,6 +446,8 @@ const readArMembers = (
   const arMembers: WebosPackage["ar_members"] = [];
   let controlArchive: { name: string; data: Buffer } | null = null;
   let dataArchive: { name: string; data: Buffer } | null = null;
+  let controlCount = 0;
+  let dataCount = 0;
 
   while (offset < buf.byteLength) {
     if (signal?.aborted) throw cancelledBy("inspect_webos_package", signal);
@@ -494,14 +496,24 @@ const readArMembers = (
         role,
       });
     else arTruncated = true;
-    if (role === "control" && controlArchive === null) {
-      controlArchive = { name: resolvedName, data: payload };
-    } else if (role === "data" && dataArchive === null) {
-      dataArchive = { name: resolvedName, data: payload };
+    if (role === "control") {
+      controlCount += 1;
+      if (controlCount === 1)
+        controlArchive = { name: resolvedName, data: payload };
+    } else if (role === "data") {
+      dataCount += 1;
+      if (dataCount === 1) dataArchive = { name: resolvedName, data: payload };
     }
   }
 
-  return { arMembers, arTruncated, controlArchive, dataArchive };
+  return {
+    arMembers,
+    arTruncated,
+    controlArchive: controlCount === 1 ? controlArchive : null,
+    dataArchive: dataCount === 1 ? dataArchive : null,
+    duplicateControl: controlCount > 1,
+    duplicateData: dataCount > 1,
+  };
 };
 
 const readControlArchive = async (
@@ -768,7 +780,10 @@ const readDataArchive = async (
         });
 
         if (isTvInterestingMemberKind(effectiveKind)) {
-          const withinLimit = entry.data.byteLength <= input.max_member_bytes;
+          const withinLimit =
+            (entry.typeflag === 0 ||
+              entry.typeflag === TAR_TYPEFLAGS.regular[0]) &&
+            entry.data.byteLength <= input.max_member_bytes;
           interestingItems.push({
             path: entry.path,
             kind: effectiveKind,
@@ -822,14 +837,21 @@ export const parseWebosPackage = async (
     artifactExpansionBudgetBytes(buf.byteLength),
   );
 
-  const { arMembers, arTruncated, controlArchive, dataArchive } = readArMembers(
-    buf,
-    input,
-    signal,
-  );
+  const {
+    arMembers,
+    arTruncated,
+    controlArchive,
+    dataArchive,
+    duplicateControl,
+    duplicateData,
+  } = readArMembers(buf, input, signal);
 
   if (arTruncated)
     limitations.add("ar member listing was truncated by max_entries.");
+  if (duplicateControl)
+    limitations.add("Duplicate control archives were not parsed.");
+  if (duplicateData)
+    limitations.add("Duplicate data archives were not parsed.");
   const control = await readControlArchive(
     controlArchive,
     input,
@@ -839,6 +861,7 @@ export const parseWebosPackage = async (
   );
   const { controlTruncated, controlResult } = control;
   let { examinedManifestBytes, unreadableEntries } = control;
+  unreadableEntries += Number(duplicateControl) + Number(duplicateData);
 
   const data = await readDataArchive(
     dataArchive,
