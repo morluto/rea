@@ -101,6 +101,7 @@
 * **artifacts:** report a DDS with no payload bytes as truncated ([3474dd6](https://github.com/morluto/rea/commit/3474dd6716fb91ff3c5f6f9a0f90474379852479)), refs [#15674](https://github.com/morluto/rea/issues/15674)
 * **artifacts:** report macOS package bundle release versions ([#14860](https://github.com/morluto/rea/issues/14860)) ([e18ed55](https://github.com/morluto/rea/commit/e18ed55bac14191010efe91ba61489cab1d2ba55))
 * **artifacts:** report reader admission limits as resource_constraint ([#15588](https://github.com/morluto/rea/issues/15588)) ([a5bf175](https://github.com/morluto/rea/commit/a5bf175e0696d8bc6364353a92b23a281988b743))
+* **artifacts:** report unmapped bFLT loader image bytes ([#15981](https://github.com/morluto/rea/issues/15981)) ([50d3c11](https://github.com/morluto/rea/commit/50d3c11ba9851c56b70789992202684d5df631e9))
 * **artifacts:** retain deep comparison source chains ([#15191](https://github.com/morluto/rea/issues/15191)) ([ad7d590](https://github.com/morluto/rea/commit/ad7d590ecdb7f26df618f7d665ce9264ece76f7c))
 * **artifacts:** retain stored files in Godot PCK patches ([#15180](https://github.com/morluto/rea/issues/15180)) ([c86e86d](https://github.com/morluto/rea/commit/c86e86d697cc00dd00367ee2a4e726d4552e637e))
 * **artifacts:** treat GLB data URI images as embedded ([#15654](https://github.com/morluto/rea/issues/15654)) ([ebf4efa](https://github.com/morluto/rea/commit/ebf4efaabda219d00c59982e3738eb77c52c3583))
