@@ -818,3 +818,10 @@ it("writes a memoized 1 MiB key many times without rebuilding its identity", asy
     opcode_count: 7 + 3 * writes,
   });
 }, 20_000);
+
+it("scans a long backslash run in UNICODE text once", async () => {
+  const report = await inspected(
+    pickle(op.proto(2), Buffer.from(`V${"\\".repeat(200_000)}x\n`), op.stop),
+  );
+  expect(report.format).toBe("pickle");
+});

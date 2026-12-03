@@ -321,23 +321,55 @@ export class PickleWalker {
   /** Protocol 0 UNICODE: raw-unicode-escape, where only an odd backslash run before u or U escapes. */
   #rawUnicode(line: Buffer): PickleNode {
     const text = line.toString("latin1");
-    const value = new ChunkedText();
     let surrogates = false;
+    const value = this.#rawUnicodeText(
+      text,
+      (slice) => slice,
+      (point) => {
+        if (point >= 0xd800 && point <= 0xdfff) surrogates = true;
+        return String.fromCodePoint(point);
+      },
+      "",
+    );
+    // Surrogate code points stay distinct in the identity, so equal-looking keys are not merged.
+    return surrogates
+      ? {
+          kind: "str",
+          value,
+          identity: this.#rawUnicodeText(
+            text,
+            identityText,
+            identityPoint,
+            "p",
+          ),
+        }
+      : { kind: "str", value };
+  }
+
+  /**
+   * One pass over raw-unicode-escape text: each backslash run is measured once,
+   * only an odd run before u or U escapes, and output joins in bounded chunks.
+   */
+  #rawUnicodeText(
+    text: string,
+    literal: (slice: string) => string,
+    decoded: (point: number) => string,
+    prefix: string,
+  ): string {
+    const out = new ChunkedText();
+    out.push(prefix);
     let index = 0;
-    // Only an odd backslash run before u or U escapes; other text is copied in slices.
-    const escape = /(\\+)([uU])/gu;
-    for (
-      let match = escape.exec(text);
-      match !== null;
-      match = escape.exec(text)
-    ) {
-      const run = match[1]!.length;
-      if (run % 2 === 0) continue;
-      const marker = match[2]!;
+    for (let slash = text.indexOf("\\"); slash >= 0;) {
+      let end = slash;
+      while (text.charCodeAt(end) === 0x5c) end++;
+      const marker = text[end];
+      if ((end - slash) % 2 === 0 || (marker !== "u" && marker !== "U")) {
+        slash = text.indexOf("\\", end);
+        continue;
+      }
       const digits = marker === "u" ? 4 : 8;
-      const start = match.index + run + 1;
-      const hex = text.slice(start, start + digits);
-      if (!new RegExp(`^[0-9a-fA-F]{${String(digits)}}$`, "u").test(hex))
+      const hex = text.slice(end + 1, end + 1 + digits);
+      if (hex.length !== digits || !/^[0-9a-fA-F]*$/u.test(hex))
         throw this.malformed(
           `Pickle UNICODE has a truncated \\${marker} escape`,
         );
@@ -346,36 +378,14 @@ export class PickleWalker {
         throw this.malformed(
           `Pickle UNICODE escape \\U${hex} is beyond U+10FFFF`,
         );
-      if (point >= 0xd800 && point <= 0xdfff) surrogates = true;
-      value.push(text.slice(index, match.index + run - 1));
-      value.push(String.fromCodePoint(point));
-      index = start + digits;
-      escape.lastIndex = index;
+      // The escaping backslash is dropped; the even run before it stays literal.
+      out.push(literal(text.slice(index, end - 1)));
+      out.push(decoded(point));
+      index = end + 1 + digits;
+      slash = text.indexOf("\\", index);
     }
-    value.push(text.slice(index));
-    if (!surrogates) return { kind: "str", value: value.join() };
-    // Rebuild with every decoded escape, so surrogate code points stay distinct in the identity.
-    const identity = new ChunkedText();
-    identity.push("p");
-    index = 0;
-    escape.lastIndex = 0;
-    for (
-      let match = escape.exec(text);
-      match !== null;
-      match = escape.exec(text)
-    ) {
-      const run = match[1]!.length;
-      if (run % 2 === 0) continue;
-      const digits = match[2] === "u" ? 4 : 8;
-      const start = match.index + run + 1;
-      const point = parseInt(text.slice(start, start + digits), 16);
-      identity.push(identityText(text.slice(index, match.index + run - 1)));
-      identity.push(identityPoint(point));
-      index = start + digits;
-      escape.lastIndex = index;
-    }
-    identity.push(identityText(text.slice(index)));
-    return { kind: "str", value: value.join(), identity: identity.join() };
+    out.push(literal(text.slice(index)));
+    return out.join();
   }
 
   /**
