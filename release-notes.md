@@ -579,6 +579,7 @@
 * **plist:** share binary copy planning ([#15495](https://github.com/morluto/rea/issues/15495)) ([5becc3e](https://github.com/morluto/rea/commit/5becc3e7b227389c75f5106c38dd3ed59fd9b827))
 * **plist:** share extended length decoding ([#15719](https://github.com/morluto/rea/issues/15719)) ([5b44553](https://github.com/morluto/rea/commit/5b44553e4b12d4274b53cd03c53ee035db700de4))
 * **plist:** share OpenStep Unicode escape scans ([#16017](https://github.com/morluto/rea/issues/16017)) ([9f2e7a5](https://github.com/morluto/rea/commit/9f2e7a52608adf058e7ab77cafa2a13b807fbab5))
+* **plist:** share projected scalar limitations ([#16392](https://github.com/morluto/rea/issues/16392)) ([542c07a](https://github.com/morluto/rea/commit/542c07ab98e687b2fa4a484e3f36a5cc805eb4bc))
 * **plist:** share XML signature delimiter checks ([#15784](https://github.com/morluto/rea/issues/15784)) ([134af8f](https://github.com/morluto/rea/commit/134af8fa5aae587ca0a1a8d0ef728ddb68577324))
 * **protobuf:** share descriptor admission failures ([#15926](https://github.com/morluto/rea/issues/15926)) ([0fb0814](https://github.com/morluto/rea/commit/0fb08144643ce9a74b533edb259839f5de12df63))
 * **protobuf:** share trailer observation failures ([#16319](https://github.com/morluto/rea/issues/16319)) ([a290975](https://github.com/morluto/rea/commit/a290975e53f8e4e3b621d465b1d6756d73c0e377))
