@@ -20,6 +20,7 @@ import {
 } from "../../domain/ghidraValues.fixture.js";
 import { RT_SPARK_FLASH_IMAGE_SHA256 } from "../../domain/firmware/boardDriverLayer.js";
 import type { Devicetree } from "../../domain/firmware/devicetree.js";
+import { parseCmsisSvd } from "../../domain/firmware/hardwareCustomProfile.js";
 
 describe("Hardware peripheral reconstruction from offline instruction references", () => {
   it("reconstructs peripheral blocks and identifies standard architectural registers", () => {
@@ -1930,6 +1931,63 @@ describe("overlapping custom profile MMIO windows", () => {
         controllerId: "/bus1/spi@0",
         devices: ["/bus1/spi@0/sensor@0"],
       },
+    ]);
+  });
+
+  it("carries canonical bit-band alias matches through custom SVD grouping and block enrichment", () => {
+    const timSvd = parseCmsisSvd(`
+      <device>
+        <name>STM32F4Custom</name>
+        <peripherals>
+          <peripheral>
+            <name>TIM2</name>
+            <groupName>TIM_BUS</groupName>
+            <baseAddress>0x40000000</baseAddress>
+            <addressBlock><offset>0</offset><size>0x400</size><usage>registers</usage></addressBlock>
+            <registers>
+              <register><name>CR1</name><description>Control register 1</description><addressOffset>0x00</addressOffset></register>
+            </registers>
+          </peripheral>
+        </peripherals>
+      </device>
+    `);
+    expect(timSvd.ok).toBe(true);
+    if (!timSvd.ok) return;
+
+    const aliasOnly = reconstructHardwareFromReferences(
+      [{ target_address: "0x42000000", write: true }],
+      "cortex-m",
+      "tim2_enable",
+      "stm32f4",
+      null,
+      { customProfile: timSvd.value },
+    );
+    expect(aliasOnly.peripheralBlocks).toHaveLength(1);
+    expect(aliasOnly.peripheralBlocks[0]?.socPeripheralName).toBe("TIM2");
+    expect(aliasOnly.peripheralBlocks[0]?.socPeripheralNameBasis).toBe(
+      "explicit_profile",
+    );
+    expect(aliasOnly.peripheralBlocks[0]?.socPeripheralBus).toBe("TIM_BUS");
+    expect(aliasOnly.peripheralBlocks[0]?.knownRegisters).toEqual(["TIM2_CR1"]);
+
+    const combined = reconstructHardwareFromReferences(
+      [
+        { target_address: "0x40000000", read: true },
+        { target_address: "0x42000000", write: true },
+      ],
+      "cortex-m",
+      "tim2_rmw",
+      "stm32f4",
+      null,
+      { customProfile: timSvd.value },
+    );
+    expect(combined.peripheralBlocks).toHaveLength(1);
+    expect(combined.peripheralBlocks[0]?.socPeripheralNameBasis).toBe(
+      "explicit_profile",
+    );
+    expect(combined.peripheralBlocks[0]?.uniqueAddresses).toEqual([
+      "0x40000000",
+      "0x42000000",
     ]);
   });
 });

@@ -1016,4 +1016,82 @@ describe("CMSIS-SVD XML comments and iterative traversal", () => {
       expect(tailResult.value.peripherals[1]?.sizeBytes).toBe(1);
     }
   });
+
+  it("indexes large registerless SVD peripheral tables and wide sibling Devicetree buses without quadratic rescans", () => {
+    const manyPeripheralsXml = Array.from({ length: 4_000 }, (_, idx) =>
+      idx === 0
+        ? `<peripheral><name>P0</name><baseAddress>0x40000000</baseAddress><addressBlock><offset>0</offset><size>0x100</size><usage>registers</usage></addressBlock></peripheral>`
+        : `<peripheral derivedFrom="P${idx - 1}"><name>P${idx}</name><baseAddress>0x${(0x40000000 + idx * 0x100).toString(16)}</baseAddress></peripheral>`,
+    ).join("");
+    const svdRes = parseCmsisSvd(
+      `<device><name>WideSvd</name><peripherals>${manyPeripheralsXml}</peripherals></device>`,
+    );
+    expect(svdRes.ok).toBe(true);
+    if (svdRes.ok) {
+      expect(svdRes.value.peripherals).toHaveLength(4_000);
+      expect(svdRes.value.peripherals[3_999]?.name).toBe("P3999");
+      expect(svdRes.value.peripherals[3_999]?.sizeBytes).toBe(0x100);
+    }
+
+    const baseDt = sampleDevicetree();
+    const parentProps = [
+      buildProp("#address-cells", { cells: [1] }),
+      buildProp("#size-cells", { cells: [1] }),
+      buildProp("ranges", { bytes: 0, cells: [] }),
+      ...Array.from({ length: 2_000 }, (_, idx) =>
+        buildProp(`vendor,prop-${idx}`, { cells: [idx] }),
+      ),
+    ];
+    const siblingBuses = Array.from({ length: 2_000 }, (_, idx) => ({
+      path: `/soc/bus@${idx.toString(16)}`,
+      parent: "/soc",
+      offset: 256 + idx * 32,
+      properties: [
+        buildProp("#address-cells", { cells: [1] }),
+        buildProp("#size-cells", { cells: [1] }),
+        buildProp("ranges", {
+          bytes: 12,
+          cells: [0, 0x50000000 + idx * 0x1000, 0x1000],
+        }),
+      ],
+    }));
+    const leafNode = {
+      path: "/soc/bus@7cf/timer@0",
+      parent: "/soc/bus@7cf",
+      offset: 90_000,
+      properties: [
+        buildProp("compatible", { strings: ["vendor,timer"] }),
+        buildProp("reg", { reg: [{ address: "0x0", size: "0x100" }] }),
+      ],
+    };
+    const wideNodes = [
+      {
+        path: "/",
+        parent: null,
+        offset: 0,
+        properties: [
+          buildProp("#address-cells", { cells: [1] }),
+          buildProp("#size-cells", { cells: [1] }),
+        ],
+      },
+      { path: "/soc", parent: "/", offset: 64, properties: parentProps },
+      ...siblingBuses,
+      leafNode,
+    ];
+    const dtRes = hardwareProfileFromDevicetree({
+      ...baseDt,
+      nodes: wideNodes,
+      coverage: {
+        ...baseDt.coverage,
+        examined_nodes: wideNodes.length,
+      },
+    });
+    expect(dtRes.ok).toBe(true);
+    if (dtRes.ok) {
+      expect(dtRes.value.peripherals).toHaveLength(1);
+      expect(dtRes.value.peripherals[0]?.baseAddress).toBe(
+        `0x${(0x50000000 + 0x7cf * 0x1000).toString(16)}`,
+      );
+    }
+  });
 });

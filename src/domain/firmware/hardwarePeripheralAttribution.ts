@@ -18,6 +18,7 @@ import { lookupHardwareRegister } from "./hardwareRegisterCatalog.js";
 import {
   lookupSocPeripheral,
   resolveSocRegisterAlias,
+  resolveSocRegisterAliasTarget,
   type SocPlatform,
   type SocRegisterAliasKind,
 } from "./socPeripheralDatabase.js";
@@ -126,14 +127,35 @@ export const attributeHardwareAccess = (
   const { canonicalAddress, addressValue } = classification.value;
   let { regionKind, regionName, isMmio } = classification.value;
 
-  const customMatch =
+  const directCustomMatch =
     customProfile != null
       ? lookupCustomPeripheral(addressValue, customProfile)
       : null;
   const aliasMatch =
-    customMatch === null && platform != null
+    directCustomMatch === null && platform != null
       ? resolveSocRegisterAlias(addressValue, platform)
       : null;
+  const rawAliasTarget =
+    aliasMatch ??
+    (directCustomMatch === null && customProfile != null && platform != null
+      ? resolveSocRegisterAliasTarget(addressValue, platform)
+      : null);
+  const canonicalCustomMatch =
+    directCustomMatch === null &&
+    customProfile != null &&
+    rawAliasTarget !== null
+      ? lookupCustomPeripheral(
+          rawAliasTarget.canonicalAddressValue,
+          customProfile,
+        )
+      : null;
+  const customMatch = directCustomMatch ?? canonicalCustomMatch;
+  const effectiveLookupAddress =
+    directCustomMatch === null &&
+    canonicalCustomMatch !== null &&
+    rawAliasTarget !== null
+      ? rawAliasTarget.canonicalAddressValue
+      : addressValue;
   const directSocPeripheral =
     customMatch === null && platform != null
       ? lookupSocPeripheral(canonicalAddress, platform)
@@ -156,7 +178,7 @@ export const attributeHardwareAccess = (
     regionName = `${customMatch.peripheral.name}${busSuffix}`;
     isMmio = true;
     blockBaseValue = customMatch.peripheral.baseAddressValue;
-    blockOffsetValue = addressValue - blockBaseValue;
+    blockOffsetValue = effectiveLookupAddress - blockBaseValue;
     controllerId =
       customMatch.peripheral.controllerId ?? customMatch.peripheral.name;
     controllerName = customMatch.peripheral.name;
@@ -166,7 +188,7 @@ export const attributeHardwareAccess = (
     regionName = "Peripheral MMIO";
     isMmio = true;
     blockBaseValue = customMatch.baseAddressValue;
-    blockOffsetValue = addressValue - blockBaseValue;
+    blockOffsetValue = effectiveLookupAddress - blockBaseValue;
     controllerId = null;
     controllerName = null;
     cBasis = "observed_address";
@@ -222,14 +244,21 @@ export const attributeHardwareAccess = (
           : registerNameBasis(false);
 
   const registerAlias: HardwareRegisterAlias | null =
-    aliasMatch === null
-      ? null
-      : {
-          kind: aliasMatch.kind,
-          canonicalAddress: aliasMatch.canonicalAddress,
-          registerOffset: aliasMatch.registerOffset,
-          bit: aliasMatch.bit,
-        };
+    canonicalCustomMatch !== null && rawAliasTarget !== null
+      ? {
+          kind: rawAliasTarget.kind,
+          canonicalAddress: rawAliasTarget.canonicalAddress,
+          registerOffset: `0x${blockOffsetValue.toString(16)}`,
+          bit: rawAliasTarget.bit,
+        }
+      : aliasMatch === null
+        ? null
+        : {
+            kind: aliasMatch.kind,
+            canonicalAddress: aliasMatch.canonicalAddress,
+            registerOffset: aliasMatch.registerOffset,
+            bit: aliasMatch.bit,
+          };
 
   return ok({
     targetAddress: canonicalAddress,

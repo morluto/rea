@@ -46,6 +46,7 @@ import {
   detectSocPlatform,
   lookupSocPeripheral,
   resolveSocRegisterAlias,
+  resolveSocRegisterAliasTarget,
   socPlatformForEspChipId,
   socPlatformForUf2FamilyId,
   type SocPlatform,
@@ -204,10 +205,23 @@ const enrichBlock = (
       matchedSocNames.add(socDef.name);
     }
 
-    const customHit =
+    const rawAddr = BigInt(addr);
+    const directCustomHit =
       ctx.customProfile !== null
-        ? lookupCustomPeripheral(BigInt(addr), ctx.customProfile)
+        ? lookupCustomPeripheral(rawAddr, ctx.customProfile)
         : null;
+    const aliasTarget =
+      directCustomHit === null && ctx.activePlatform !== null
+        ? resolveSocRegisterAliasTarget(rawAddr, ctx.activePlatform)
+        : null;
+    const customHit =
+      directCustomHit ??
+      (ctx.customProfile !== null && aliasTarget !== null
+        ? lookupCustomPeripheral(
+            aliasTarget.canonicalAddressValue,
+            ctx.customProfile,
+          )
+        : null);
     if (customHit !== null && customHit.kind === "matched") {
       matchedNames.add(customHit.peripheral.name);
       matchedCustomControllerIds.add(

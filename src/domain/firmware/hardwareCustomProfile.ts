@@ -5,7 +5,7 @@ import type {
   BoardMemoryWindow,
 } from "./boardPeripheralProfile.js";
 import type { Devicetree } from "./devicetree.js";
-import { firstKeyed, keyedBy, uniqueKeyed } from "../keyedCollection.js";
+import { keyedBy } from "../keyedCollection.js";
 import { err, ok, type Result } from "../result.js";
 import { parseXmlDocumentWithinNodeLimit } from "../xmlDocument.js";
 
@@ -130,11 +130,6 @@ export const customHardwareProfileSchema = z.strictObject({
   limitations: z.array(z.string()),
 });
 
-const SVD_REGISTER_PRECEDENCE =
-  "CMSIS-SVD alternate registers may share an addressOffset; select primary declaration";
-const FDT_PROPERTY_PRECEDENCE =
-  "Devicetree specification v0.4 §2.2.4 requires unique property names per node; first declaration selected";
-
 export type CustomPeripheralLookupResult =
   | {
       readonly kind: "matched";
@@ -175,17 +170,20 @@ export const formatAmbiguousPeripheralCandidates = (
 
 const peripheralRegisterIndexCache = new WeakMap<
   CustomPeripheralWindow,
-  ReturnType<typeof keyedBy<CustomPeripheralRegister, string>>
+  ReadonlyMap<string, CustomPeripheralRegister>
 >();
 
-const keyedPeripheralRegisters = (
+const indexedPeripheralRegisters = (
   peripheral: CustomPeripheralWindow,
-): ReturnType<typeof keyedBy<CustomPeripheralRegister, string>> => {
+): ReadonlyMap<string, CustomPeripheralRegister> => {
   const cached = peripheralRegisterIndexCache.get(peripheral);
   if (cached !== undefined) return cached;
-  const built = keyedBy(peripheral.registers, (entry) =>
-    entry.offset.toString(16),
-  );
+  const built = new Map<string, CustomPeripheralRegister>();
+  for (const entry of peripheral.registers) {
+    const key = entry.offset.toString(16);
+    // CMSIS-SVD alternate registers may share an addressOffset; primary declaration wins.
+    if (!built.has(key)) built.set(key, entry);
+  }
   peripheralRegisterIndexCache.set(peripheral, built);
   return built;
 };
@@ -266,9 +264,9 @@ export const lookupCustomPeripheral = (
   }
 
   const offset = address - selected.peripheral.baseAddressValue;
-  const keyedRegs = keyedPeripheralRegisters(selected.peripheral);
   const register =
-    firstKeyed(keyedRegs, offset.toString(16), SVD_REGISTER_PRECEDENCE) ?? null;
+    indexedPeripheralRegisters(selected.peripheral).get(offset.toString(16)) ??
+    null;
   return {
     kind: "matched",
     peripheral: selected.peripheral,
@@ -340,15 +338,35 @@ const nodeShortName = (path: string): string => {
   return (base && base.length > 0 ? base : leaf).toUpperCase();
 };
 
+const fdtNodePropertyCache = new WeakMap<
+  Devicetree["nodes"][number],
+  ReadonlyMap<string, Devicetree["nodes"][number]["properties"][number]>
+>();
+
+const fdtCellWidthsCache = new WeakMap<
+  Devicetree["nodes"][number],
+  { readonly addressCells: number | null; readonly sizeCells: number | null }
+>();
+
 const nodeProperty = (
   node: Devicetree["nodes"][number],
   name: string,
-): Devicetree["nodes"][number]["properties"][number] | undefined =>
-  firstKeyed(
-    keyedBy(node.properties, (prop) => prop.name),
-    name,
-    FDT_PROPERTY_PRECEDENCE,
-  );
+): Devicetree["nodes"][number]["properties"][number] | undefined => {
+  let byName = fdtNodePropertyCache.get(node);
+  if (byName === undefined) {
+    const built = new Map<
+      string,
+      Devicetree["nodes"][number]["properties"][number]
+    >();
+    for (const prop of node.properties) {
+      // Devicetree specification v0.4 §2.2.4: unique property names per node; first declaration wins.
+      if (!built.has(prop.name)) built.set(prop.name, prop);
+    }
+    fdtNodePropertyCache.set(node, built);
+    byName = built;
+  }
+  return byName.get(name);
+};
 
 const validateAcyclicDevicetree = (
   nodes: Devicetree["nodes"],
@@ -408,12 +426,11 @@ const validateAcyclicDevicetree = (
   return ok(undefined);
 };
 
-const readFdtCellWidth = (
-  node: Devicetree["nodes"][number] | undefined,
+const parseFdtCellWidthProp = (
+  node: Devicetree["nodes"][number],
   name: string,
   fallback: number,
 ): number | null => {
-  if (node === undefined) return fallback;
   const prop = nodeProperty(node, name);
   if (prop === undefined) return fallback;
   if (
@@ -425,6 +442,23 @@ const readFdtCellWidth = (
   }
   const width = prop.derived.cells[0]!;
   return width >= 0 && width <= MAX_FDT_CELL_WIDTH ? width : null;
+};
+
+const getNodeFdtCellWidths = (
+  node: Devicetree["nodes"][number] | undefined,
+): {
+  readonly addressCells: number | null;
+  readonly sizeCells: number | null;
+} => {
+  if (node === undefined) return { addressCells: 2, sizeCells: 1 };
+  const cached = fdtCellWidthsCache.get(node);
+  if (cached !== undefined) return cached;
+  const parsed = {
+    addressCells: parseFdtCellWidthProp(node, "#address-cells", 2),
+    sizeCells: parseFdtCellWidthProp(node, "#size-cells", 1),
+  };
+  fdtCellWidthsCache.set(node, parsed);
+  return parsed;
 };
 
 const parseBusMapping = (
@@ -460,10 +494,11 @@ const parseBusMapping = (
       reason: `ranges at ${node.path} exceeds 256-byte preview; child reg addresses were not mapped to CPU space.`,
     };
   }
-  const childAddrCells = readFdtCellWidth(node, "#address-cells", 2);
-  const childSizeCells = readFdtCellWidth(node, "#size-cells", 1);
+  const ownWidths = getNodeFdtCellWidths(node);
+  const childAddrCells = ownWidths.addressCells;
+  const childSizeCells = ownWidths.sizeCells;
   const parentNode = node.parent === null ? undefined : byPath.get(node.parent);
-  const parentAddrCells = readFdtCellWidth(parentNode, "#address-cells", 2);
+  const parentAddrCells = getNodeFdtCellWidths(parentNode).addressCells;
   if (
     childAddrCells === null ||
     childSizeCells === null ||
@@ -1714,7 +1749,7 @@ const buildResolvedSvdEntry = (
 
 const resolveSvdPeripheral = (
   name: string,
-  keyedRaw: ReturnType<typeof keyedBy<RawSvdPeripheral, string>>,
+  rawByName: ReadonlyMap<string, RawSvdPeripheral>,
   ctx: {
     readonly memo: Map<string, ResolvedSvdEntry>;
     readonly templateAliases: ReadonlyMap<string, string>;
@@ -1738,13 +1773,7 @@ const resolveSvdPeripheral = (
         `CMSIS-SVD peripheral derivedFrom cycle involving '${currentCursor}'`,
       );
     }
-    const lookup = uniqueKeyed(keyedRaw, currentCursor);
-    if (!lookup.ok) {
-      return err(
-        `CMSIS-SVD contains duplicate peripheral name '${currentCursor}'`,
-      );
-    }
-    const item = lookup.value;
+    const item = rawByName.get(currentCursor);
     if (item === undefined) {
       return err(
         `CMSIS-SVD references unknown derivedFrom peripheral '${currentCursor}'`,
@@ -1997,16 +2026,18 @@ export const parseCmsisSvd = (
       `CMSIS-SVD contains duplicate peripheral name '${keyedRaw.duplicates[0]}'`,
     );
   }
+  const rawByName = new Map<string, RawSvdPeripheral>(
+    rawList.map((item) => [item.name, item]),
+  );
   for (const templateName of [...templateAliases.keys()]) {
-    const lookup = uniqueKeyed(keyedRaw, templateName);
-    if (!lookup.ok || lookup.value !== undefined) {
+    if (rawByName.has(templateName)) {
       templateAliases.delete(templateName);
     }
   }
   const memo = new Map<string, ResolvedSvdEntry>();
   const peripherals: CustomPeripheralWindow[] = [];
   for (const item of rawList) {
-    const resolved = resolveSvdPeripheral(item.name, keyedRaw, {
+    const resolved = resolveSvdPeripheral(item.name, rawByName, {
       memo,
       templateAliases,
       budget,

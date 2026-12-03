@@ -346,3 +346,65 @@ describe("SoC platform-specific peripheral attribution", () => {
     ]);
   });
 });
+
+describe("Canonical alias resolution against custom SVD profiles", () => {
+  it("resolves Cortex-M bit-band aliases against custom SVD peripherals and merges blocks", () => {
+    const timSvd = parseCmsisSvd(`
+      <device>
+        <name>STM32F4Custom</name>
+        <peripherals>
+          <peripheral>
+            <name>TIM2</name>
+            <groupName>APB1</groupName>
+            <baseAddress>0x40000000</baseAddress>
+            <addressBlock><offset>0</offset><size>0x400</size><usage>registers</usage></addressBlock>
+            <registers>
+              <register><name>CR1</name><description>Control register 1</description><addressOffset>0x00</addressOffset></register>
+            </registers>
+          </peripheral>
+        </peripherals>
+      </device>
+    `);
+    expect(timSvd.ok).toBe(true);
+    if (!timSvd.ok) return;
+
+    const timDirect = attributeHardwareAccess(
+      { target_address: "0x40000000", read: true },
+      "cortex-m",
+      "stm32f4",
+      timSvd.value,
+    );
+    const timBitband = attributeHardwareAccess(
+      { target_address: "0x42000000", write: true },
+      "cortex-m",
+      "stm32f4",
+      timSvd.value,
+    );
+    expect(timDirect.ok && timBitband.ok).toBe(true);
+    if (!timDirect.ok || !timBitband.ok) return;
+    expect(timBitband.value.controllerName).toBe("TIM2");
+    expect(timBitband.value.controllerBasis).toBe("explicit_profile");
+    expect(timBitband.value.peripheralBlockBase).toBe("0x40000000");
+    expect(timBitband.value.peripheralBlockOffset).toBe("0x0");
+    expect(timBitband.value.registerMnemonic).toBe("TIM2_CR1");
+    expect(timBitband.value.registerBasis).toBe("explicit_profile");
+    expect(timBitband.value.registerAlias).toEqual({
+      kind: "bitband",
+      canonicalAddress: "0x40000000",
+      registerOffset: "0x0",
+      bit: 0,
+    });
+
+    const timMerged = summarizeHardwarePeripheralInteractions(
+      [timDirect.value, timBitband.value],
+      "cortex-m",
+    );
+    expect(timMerged.peripheralBlocks).toHaveLength(1);
+    expect(timMerged.peripheralBlocks[0]?.knownRegisters).toEqual(["TIM2_CR1"]);
+    expect(timMerged.peripheralBlocks[0]?.observedOffsets).toEqual(["0x0"]);
+    expect(timMerged.peripheralBlocks[0]?.uniqueAddresses).toEqual([
+      "0x40000000",
+      "0x42000000",
+    ]);
+  });
+});

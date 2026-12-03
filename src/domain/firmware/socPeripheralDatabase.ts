@@ -86,13 +86,16 @@ export const SOC_REGISTER_ALIAS_KINDS = [
 ] as const;
 export type SocRegisterAliasKind = (typeof SOC_REGISTER_ALIAS_KINDS)[number];
 
-export interface SocRegisterAliasResolution {
+export interface SocRegisterAliasTarget {
   readonly kind: SocRegisterAliasKind;
   readonly canonicalAddress: string;
   readonly canonicalAddressValue: bigint;
+  readonly bit: number | null;
+}
+
+export interface SocRegisterAliasResolution extends SocRegisterAliasTarget {
   readonly registerOffset: string;
   readonly registerOffsetValue: bigint;
-  readonly bit: number | null;
   readonly peripheral: SocPeripheralDefinition;
 }
 
@@ -208,13 +211,15 @@ export const lookupSocPeripheral = (
 };
 
 /**
- * Resolve SoC-manual hardware register aliases (Cortex-M3/M4 peripheral bit-band
- * aliases at 0x42000000..0x43ffffff and RP2040 atomic XOR/SET/CLR pages).
+ * Resolve hardware-manual register alias arithmetic (Cortex-M3/M4 peripheral
+ * bit-band aliases at 0x42000000..0x43ffffff and RP2040 atomic XOR/SET/CLR pages)
+ * to its canonical register address, independent of whether the target peripheral
+ * comes from the built-in SoC catalog or a caller-supplied SVD/Devicetree profile.
  */
-export const resolveSocRegisterAlias = (
+export const resolveSocRegisterAliasTarget = (
   rawAddress: string | bigint,
   platform: SocPlatform,
-): SocRegisterAliasResolution | null => {
+): SocRegisterAliasTarget | null => {
   const address = parseHexOrBigInt(rawAddress);
   if (address === null) return null;
 
@@ -229,17 +234,11 @@ export const resolveSocRegisterAlias = (
     const canonicalValue = byteAddress & ~3n;
     const bitInByte = Number((bitWordOffset >> 2n) & 7n);
     const bit = Number((byteAddress & 3n) * 8n) + bitInByte;
-    const peripheral = lookupSocPeripheral(canonicalValue, platform);
-    if (peripheral === null) return null;
-    const regOffset = canonicalValue - peripheral.baseAddressValue;
     return {
       kind: "bitband",
       canonicalAddress: `0x${canonicalValue.toString(16)}`,
       canonicalAddressValue: canonicalValue,
-      registerOffset: `0x${regOffset.toString(16)}`,
-      registerOffsetValue: regOffset,
       bit,
-      peripheral,
     };
   }
 
@@ -262,22 +261,35 @@ export const resolveSocRegisterAlias = (
         kind,
         canonicalAddress: `0x${canonicalValue.toString(16)}`,
         canonicalAddressValue: canonicalValue,
-        registerOffset: `0x${regOffset.toString(16)}`,
-        registerOffsetValue: regOffset,
         bit: null,
-        peripheral: {
-          platform,
-          name: item.name,
-          baseAddress: `0x${item.base.toString(16)}`,
-          baseAddressValue: item.base,
-          sizeBytes: item.size,
-          bus: item.bus,
-          description: item.description,
-        },
       };
     }
   }
   return null;
+};
+
+/**
+ * Resolve SoC-manual hardware register aliases (Cortex-M3/M4 peripheral bit-band
+ * aliases at 0x42000000..0x43ffffff and RP2040 atomic XOR/SET/CLR pages).
+ */
+export const resolveSocRegisterAlias = (
+  rawAddress: string | bigint,
+  platform: SocPlatform,
+): SocRegisterAliasResolution | null => {
+  const target = resolveSocRegisterAliasTarget(rawAddress, platform);
+  if (target === null) return null;
+  const peripheral = lookupSocPeripheral(
+    target.canonicalAddressValue,
+    platform,
+  );
+  if (peripheral === null) return null;
+  const regOffset = target.canonicalAddressValue - peripheral.baseAddressValue;
+  return {
+    ...target,
+    registerOffset: `0x${regOffset.toString(16)}`,
+    registerOffsetValue: regOffset,
+    peripheral,
+  };
 };
 
 /** Candidate SoC platform matching evaluation. */
