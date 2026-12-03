@@ -928,6 +928,7 @@
 * **model:** share model Evidence view assertions ([#15866](https://github.com/morluto/rea/issues/15866)) ([190fe62](https://github.com/morluto/rea/commit/190fe6275d92ea7245983489379bce35bf6740c0))
 * **model:** share model header fixture reads ([#15929](https://github.com/morluto/rea/issues/15929)) ([911cbf9](https://github.com/morluto/rea/commit/911cbf9142e0a26f77c0561dad67fe519ea9bb81))
 * **n64:** reuse the artifact reader fixture ([#15471](https://github.com/morluto/rea/issues/15471)) ([14b006a](https://github.com/morluto/rea/commit/14b006a5175fd1f94e624edb6240da7fa74f9cfc))
+* **nativeaot:** share PE parser fixture setup ([#16396](https://github.com/morluto/rea/issues/16396)) ([7629b1a](https://github.com/morluto/rea/commit/7629b1aadabd932bb6ad05562edccc5bef535ce4))
 * **native:** change the Mach-O source size when simulating a mutation ([#15798](https://github.com/morluto/rea/issues/15798)) ([044f330](https://github.com/morluto/rea/commit/044f3309a8b89c703528488d65af41410baadaae))
 * **native:** give the unaligned FAT slice case its spare byte explicitly ([0bfff49](https://github.com/morluto/rea/commit/0bfff49176c0df91947f574c77f3dc6bb7bd19f0)), refs [#15534](https://github.com/morluto/rea/issues/15534)
 * **native:** share dispatch environment fixtures ([#16357](https://github.com/morluto/rea/issues/16357)) ([059f129](https://github.com/morluto/rea/commit/059f12937787933db2b63c4f56da0fd85479b2ab))
