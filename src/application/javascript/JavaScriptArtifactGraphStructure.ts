@@ -364,6 +364,13 @@ export const addJavaScriptArtifactFiles = (
   addUnavailableArtifactEntries(context);
 };
 
+const containerEntryIdentity = (sha256: string, path: string) => ({
+  strategy: "canonical-path" as const,
+  stability: "artifact-version" as const,
+  artifact_sha256: sha256,
+  path,
+});
+
 const addUnavailableArtifactEntries = (
   context: JavaScriptArtifactGraphContext,
 ): void => {
@@ -386,12 +393,7 @@ const addUnavailableArtifactEntries = (
       });
     const entry = context.accumulator.addNode({
       kind: asar ? "asar-entry" : "artifact",
-      identity: {
-        strategy: "canonical-path",
-        stability: "artifact-version",
-        artifact_sha256: file.container_sha256,
-        path: file.path,
-      },
+      identity: containerEntryIdentity(file.container_sha256, file.path),
       observations: [
         {
           label: file.path,
@@ -452,12 +454,7 @@ const addUnavailableArtifactEntries = (
     if (file.kind === "native-addon" || file.artifact_kind === "native-addon") {
       const addon = context.accumulator.addNode({
         kind: "native-addon",
-        identity: {
-          strategy: "canonical-path",
-          stability: "artifact-version",
-          artifact_sha256: file.container_sha256,
-          path: file.path,
-        },
+        identity: containerEntryIdentity(file.container_sha256, file.path),
         observations: [
           {
             label: file.path,
@@ -701,12 +698,7 @@ const createAsarEntry = (
   if (!isAsarContainer(context, file.container_sha256)) return undefined;
   return context.accumulator.addNode({
     kind: "asar-entry",
-    identity: {
-      strategy: "canonical-path",
-      stability: "artifact-version",
-      artifact_sha256: file.container_sha256,
-      path: file.path,
-    },
+    identity: containerEntryIdentity(file.container_sha256, file.path),
     observations: [
       {
         label: file.path,
