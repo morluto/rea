@@ -72,10 +72,16 @@ const fn = (address: string) => ({
   name: address === "0x1000" ? "main" : "helper",
   size: "0x20",
 });
+/**
+ * Decompiling can update the live database (IDA 9.5 merges stack slots), so
+ * `main`'s assembly text changes once it has been decompiled `shiftsAt` times.
+ */
+type AssemblyState = { decompiled: number; readonly shiftsAt: number | null };
 const observation = (
   name: string,
   args: Readonly<Record<string, JsonValue>>,
   scenario: { readonly empty: readonly string[]; readonly omitMore: boolean },
+  assembly: AssemblyState,
 ): JsonValue => {
   switch (name) {
     case "lookup_funcs":
@@ -113,6 +119,7 @@ const observation = (
       };
     case "decompile": {
       const addr = z.string().parse(args.addr);
+      if (addr === "0x1000") assembly.decompiled += 1;
       return {
         addr,
         ok: true,
@@ -128,7 +135,12 @@ const observation = (
         asm: {
           name: "main",
           start_ea: "0x1000",
-          lines: "main (.text @ 0x1000):\n1000  ret",
+          lines: `main (.text @ 0x1000):\n1000  ${
+            assembly.shiftsAt !== null &&
+            assembly.decompiled >= assembly.shiftsAt
+              ? "retn"
+              : "ret"
+          }`,
         },
         cursor: { done: true },
       };
@@ -155,9 +167,17 @@ const observation = (
   }
 };
 
-const fixture = async (empty: readonly string[], omitMore: boolean) => {
+const fixture = async (
+  empty: readonly string[],
+  omitMore: boolean,
+  assemblyShiftsAt: number | null,
+) => {
   const root = await mkdtemp(join(tmpdir(), "rea-ida-verifier-"));
   const target = sharedTarget;
+  const assembly: AssemblyState = {
+    decompiled: 0,
+    shiftsAt: assemblyShiftsAt,
+  };
   const server = createServer(async (request, response) => {
     try {
       let body = "";
@@ -205,6 +225,7 @@ const fixture = async (empty: readonly string[], omitMore: boolean) => {
                           z.string().parse(input.params?.name),
                           input.params?.arguments ?? {},
                           { empty, omitMore },
+                          assembly,
                         ),
                       ),
                     },
@@ -246,22 +267,30 @@ const fixture = async (empty: readonly string[], omitMore: boolean) => {
   };
 };
 
+const base = {
+  empty: [] as string[],
+  omitMore: false,
+  oracles: true,
+  shiftsAt: null as number | null,
+};
 it.each([
-  { empty: [], omitMore: false, oracles: true, passed: true },
-  { empty: ["list_funcs"], omitMore: false, oracles: true, passed: false },
-  { empty: ["find_regex"], omitMore: false, oracles: true, passed: false },
-  { empty: ["xrefs_to"], omitMore: false, oracles: true, passed: false },
-  { empty: [], omitMore: true, oracles: true, passed: false },
-  {
-    empty: ["find_regex", "xrefs_to"],
-    omitMore: false,
-    oracles: false,
-    passed: true,
-  },
+  { ...base, passed: true },
+  { ...base, empty: ["list_funcs"], passed: false },
+  { ...base, empty: ["find_regex"], passed: false },
+  { ...base, empty: ["xrefs_to"], passed: false },
+  { ...base, omitMore: true, passed: false },
+  { ...base, empty: ["find_regex", "xrefs_to"], oracles: false, passed: true },
+  // The CLI's decompilation is the first; the MCP dossier's is the second, so
+  // every later MCP read sees the changed assembly.
+  { ...base, shiftsAt: 2, passed: true },
+  // The assembly changes again after the post-decompilation dossier.
+  { ...base, shiftsAt: 3, passed: false },
+  // Only the instruction window, read after procedure_pseudo_code, changes.
+  { ...base, shiftsAt: 4, passed: false },
 ])(
-  "checks real-verifier values for $empty / omitted more=$omitMore / oracles=$oracles",
-  async ({ empty, omitMore, oracles, passed }) => {
-    const upstream = await fixture(empty, omitMore);
+  "checks real-verifier values for $empty / omitted more=$omitMore / oracles=$oracles / assembly shifts at $shiftsAt",
+  async ({ empty, omitMore, oracles, shiftsAt, passed }) => {
+    const upstream = await fixture(empty, omitMore, shiftsAt);
     let cleanupConfirmed = false;
     try {
       const reportPath = join(upstream.root, "report.json");
@@ -327,6 +356,12 @@ it.each([
           phase: "production MCP xrefs",
           message: "xrefs omitted the expected source address.",
         });
+      else if (shiftsAt === 3)
+        expect(report.failure?.phase).toBe("production MCP procedure_assembly");
+      else if (shiftsAt === 4)
+        expect(report.failure?.phase).toBe(
+          "production MCP read_function_instructions",
+        );
       else if (omitMore) {
         expect(report.failure?.phase).toBe("production CLI function analysis");
         expect(JSON.parse(report.failed_cli!.stdout)).toMatchObject({
