@@ -7,6 +7,7 @@ import { boundedList } from "../domain/boundedList.js";
 import { ellipsisExcerpt } from "../domain/excerpt.js";
 import type { JsonValue } from "../domain/jsonValue.js";
 import type { ResidualUnknown } from "../domain/residualUnknown.js";
+import { targetIdentityKey } from "../domain/targetIdentity.js";
 
 /** Result fields listed per record; the bundle keeps every field. */
 export const REPORT_RESULT_FIELD_LIMIT = 12;
@@ -74,10 +75,11 @@ export const renderEvidenceReportMarkdown = (
     `- Evidence format revision: ${code(String(bundle.evidence_format))}`,
     "",
   ];
-  lines.push(...targetSection(bundle), ...providerSection(bundle));
-  lines.push(...confidenceSummary(bundle.records));
-  lines.push(...questionSections(latest, retained));
-  lines.push(...recordSections(bundle.records, retained, source.recordCommand));
+  append(lines, targetSection(bundle));
+  append(lines, providerSection(bundle));
+  append(lines, confidenceSummary(bundle.records));
+  append(lines, questionSections(latest, retained));
+  append(lines, recordSections(bundle.records, retained, source.recordCommand));
   return `${lines.join("\n").trimEnd()}\n`;
 };
 
@@ -125,7 +127,8 @@ const confidenceSummary = (records: readonly Evidence[]): string[] => {
       `| ${heading.title} | ${count.toString()} | ${heading.meaning} |`,
     );
   }
-  return [...lines, ""];
+  lines.push("");
+  return lines;
 };
 
 const questionSections = (
@@ -143,12 +146,12 @@ const questionSections = (
       "These questions were recorded as not yet answered by the Evidence.",
       "",
     );
-    for (const unknown of open) lines.push(...questionEntry(unknown, retained));
+    for (const unknown of open) append(lines, questionEntry(unknown, retained));
   }
   if (resolved.length > 0) {
     lines.push("## Resolved questions", "");
     for (const unknown of resolved)
-      lines.push(...questionEntry(unknown, retained));
+      append(lines, questionEntry(unknown, retained));
   }
   return lines;
 };
@@ -185,7 +188,8 @@ const questionEntry = (
     for (const probe of unknown.recommended_probes)
       lines.push(`  - ${code(probe.operation)}: ${prose(probe.rationale)}`);
   }
-  return [...lines, ""];
+  lines.push("");
+  return lines;
 };
 
 const recordSections = (
@@ -211,7 +215,7 @@ const recordSections = (
     if (selected.length === 0) continue;
     const heading = CONFIDENCE_HEADINGS[confidence];
     lines.push(`### ${heading.title}`, "", heading.meaning, "");
-    for (const record of selected) lines.push(...recordEntry(record, retained));
+    for (const record of selected) append(lines, recordEntry(record, retained));
   }
   return lines;
 };
@@ -237,8 +241,9 @@ const recordEntry = (
     for (const limitation of record.limitations)
       lines.push(`  - ${prose(limitation)}`);
   }
-  lines.push(...resultSummary(record.normalized_result));
-  return [...lines, ""];
+  append(lines, resultSummary(record.normalized_result));
+  lines.push("");
+  return lines;
 };
 
 const resultSummary = (result: JsonValue): string[] => {
@@ -281,9 +286,23 @@ const subjectLabel = (
     case "directory": {
       const name = subject.name ?? identity.kind;
       const path = subject.local_path ?? "";
+      const facts =
+        identity.kind === "file"
+          ? [
+              identity.format,
+              ...(identity.architecture === null
+                ? []
+                : [identity.architecture]),
+              ...(identity.selection === null
+                ? []
+                : [`selection ${code(JSON.stringify(identity.selection))}`]),
+            ]
+          : ["directory"];
       return {
-        key: `${identity.kind}:${identity.sha256}:${path}`,
-        text: `${prose(name)} (${identity.kind === "file" ? identity.format : "directory"}, SHA-256 ${code(identity.sha256)}, path ${code(path)})`,
+        // The committed identity names the target; the path is display only
+        // but distinguishes copies of one file in the list.
+        key: `${targetIdentityKey(identity)}:${path}`,
+        text: `${prose(name)} (${facts.join(", ")}, SHA-256 ${code(identity.sha256)}, path ${code(path)})`,
       };
     }
     case "url":
@@ -352,20 +371,40 @@ const latestUnknownRevisions = (
 /** Fence text as one inline code span; line breaks become spaces. */
 const code = (text: string): string => {
   const flat = text.replace(/[\r\n]+/gu, " ");
-  const longestRun = Math.max(
-    0,
-    ...[...flat.matchAll(/`+/gu)].map(([run]) => run.length),
-  );
+  let longestRun = 0;
+  for (const [run] of flat.matchAll(/`+/gu))
+    longestRun = Math.max(longestRun, run.length);
   const fence = "`".repeat(longestRun + 1);
   const padded =
     flat.startsWith("`") || flat.endsWith("`") ? ` ${flat} ` : flat;
   return `${fence}${padded === "" ? " " : padded}${fence}`;
 };
 
+/**
+ * Words a GFM viewer would turn into links: URLs, `www.` hosts and email
+ * addresses. Escaping does not stop GitHub's email autolinks, so these words
+ * are fenced as code spans, which no viewer links.
+ */
+const AUTOLINK_WORD = /@|:\/\/|www\./iu;
+
 /** Escape untrusted prose so it renders as plain text on one line. */
 const prose = (text: string): string => {
   const escaped = text
     .replace(/[\r\n]+/gu, " ")
-    .replace(/[\\`*_{}[\]<>()#+!|~]/gu, (character) => `\\${character}`);
+    .split(/(\s+)/u)
+    .map((word) =>
+      AUTOLINK_WORD.test(word)
+        ? code(word)
+        : word.replace(
+            /[\\`*_{}[\]<>()#+!|~]/gu,
+            (character) => `\\${character}`,
+          ),
+    )
+    .join("");
   return /^(?:[-=]|\d+[.)])/u.test(escaped) ? `\\${escaped}` : escaped;
+};
+
+/** Append without spreading, so a large bundle cannot exceed argument limits. */
+const append = (lines: string[], items: readonly string[]): void => {
+  for (const item of items) lines.push(item);
 };
