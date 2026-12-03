@@ -2,7 +2,8 @@ import { createHash } from "node:crypto";
 import { createServer } from "node:http";
 import { readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { expect, onTestFinished } from "vitest";
+import { fileURLToPath } from "node:url";
+import { expect, it, onTestFinished } from "vitest";
 import { z } from "zod";
 import { cliTest, type TestCli } from "../../support/cli/cliFixture.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
@@ -456,3 +457,20 @@ cliTest(
     expect(await readFile(path, "utf8")).toBe(bytes);
   },
 );
+
+it("reports only the invalid field when format is omitted through MCP", async () => {
+  const { call } = await connectLocalToolsMcp({
+    REA_MCP_TOOL_FAMILIES: "application",
+  });
+  const response = await call("inspect_api_contract", {
+    path: fileURLToPath(fixture),
+    detail: "bogus",
+  });
+  expect(parseMcpToolError(response).error.details?.issues).toEqual([
+    {
+      path: ["detail"],
+      reason: "invalid_value",
+      expected: ["summary", "complete"],
+    },
+  ]);
+});

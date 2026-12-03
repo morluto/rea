@@ -15,6 +15,7 @@ import {
   BinaryResourceFailure,
 } from "../../domain/binaryContainer.js";
 import { elfObjectTypeName } from "../../domain/native/elfNotes.js";
+import type { NativeDirectoryBudgets } from "../../domain/native/nativeStructureBudget.js";
 import {
   zstandardFrameAllowanceCause,
   type ZstandardFrameAllowanceError,
@@ -43,12 +44,7 @@ import {
   readElfImageCooperative,
   readElfImageFromReader,
 } from "../../domain/native/elfImage.js";
-import {
-  readElfBuildIds,
-  readElfBuildIdsCooperative,
-  readElfBuildIdsFromHandle,
-} from "./ElfNoteParser.js";
-import type { ZstandardFramePause } from "../../domain/compression/zstandardExactFrame.js";
+import { readElfBuildIds, readElfBuildIdsFromHandle } from "./ElfNoteParser.js";
 import {
   sharedElfSectionNameDecoder,
   type CooperativeElfSectionNameDecoder,
@@ -56,9 +52,10 @@ import {
 } from "../../domain/native/elfSectionNameTable.js";
 
 import { err, ok, type Result } from "../../domain/result.js";
-import type {
-  ByteSource,
-  PrefixedByteSource,
+import {
+  bufferByteSource,
+  type ByteSource,
+  type PrefixedByteSource,
 } from "../../domain/byteSource.js";
 
 type PreparedCandidateImage = Result<ReturnType<typeof readElfImage>, unknown>;
@@ -101,10 +98,22 @@ const isRethrownBudget = (cause: unknown): boolean =>
   isParseLimit(cause, "elf-notes") ||
   cause instanceof BinaryResourceFailure;
 
+/** The caller's directory budgets: decoded section names count against max_file_bytes. */
+const directoryBudgets = (
+  input: InspectElfDebugLinkInput,
+): NativeDirectoryBudgets => ({
+  structureBytes: input.max_structure_bytes,
+  sourceAndDecodedNamesBytes: input.max_file_bytes,
+});
+
 interface LocatedSection {
   readonly status: SectionStatus;
   readonly location: { offset: number; bytes: number } | null;
-  readonly reason: "not_file_backed" | "compressed" | "duplicate" | null;
+  readonly reason:
+    | "not_file_backed"
+    | "section_compressed"
+    | "duplicate_section"
+    | null;
 }
 
 const locateSection = (
@@ -123,7 +132,7 @@ const locateSection = (
     return {
       status: "malformed",
       location: null,
-      reason: "duplicate",
+      reason: "duplicate_section",
     };
   const location = elfSectionLocation(section);
   if (
@@ -140,7 +149,7 @@ const locateSection = (
     return {
       status: "unsupported",
       location,
-      reason: "compressed",
+      reason: "section_compressed",
     };
   return {
     status: "present",
@@ -148,6 +157,14 @@ const locateSection = (
     reason: null,
   };
 };
+
+const sectionRefusalReason = <
+  Kind extends "debuglink" | "debugaltlink" | "debugdata",
+>(
+  kind: Kind,
+  reason: LocatedSection["reason"],
+): `${Kind}_${NonNullable<LocatedSection["reason"]>}` | null =>
+  reason === null ? null : `${kind}_${reason}`;
 
 const readSourceSlice = async (
   source: ByteSource,
@@ -221,19 +238,13 @@ const parseDebuglink = async (
   located: LocatedSection,
   little: boolean,
 ): Promise<Report["debuglink"]> => {
-  if (located.reason === "duplicate")
-    return closedDebuglink("malformed", "debuglink_duplicate_section");
-  if (located.reason === "not_file_backed")
-    return closedDebuglink("malformed", "debuglink_not_file_backed");
-  if (located.reason === "compressed")
-    return closedDebuglink(
-      "unsupported",
-      "debuglink_section_compressed",
-      located.location,
-    );
   const { location } = located;
   if (located.status !== "present" || location === null)
-    return closedDebuglink(located.status, null);
+    return closedDebuglink(
+      located.status,
+      sectionRefusalReason("debuglink", located.reason),
+      location,
+    );
   const { prefix, nul } = await readLinkName(
     source,
     location,
@@ -288,19 +299,13 @@ const parseDebugaltlink = async (
   source: ByteSource,
   located: LocatedSection,
 ): Promise<Report["debugaltlink"]> => {
-  if (located.reason === "duplicate")
-    return closedAlt("malformed", "debugaltlink_duplicate_section");
-  if (located.reason === "not_file_backed")
-    return closedAlt("malformed", "debugaltlink_not_file_backed");
-  if (located.reason === "compressed")
-    return closedAlt(
-      "unsupported",
-      "debugaltlink_section_compressed",
-      located.location,
-    );
   const { location } = located;
   if (located.status !== "present" || location === null)
-    return closedAlt(located.status, null);
+    return closedAlt(
+      located.status,
+      sectionRefusalReason("debugaltlink", located.reason),
+      location,
+    );
   const { prefix, nul } = await readLinkName(
     source,
     location,
@@ -345,34 +350,13 @@ const parseDebugdata = async (
   source: ByteSource,
   located: LocatedSection,
 ): Promise<Report["debugdata"]> => {
-  if (located.reason === "duplicate")
-    return {
-      status: "malformed",
-      location: null,
-      xz_magic: null,
-      reason: "debugdata_duplicate_section",
-    };
-  if (located.reason === "not_file_backed")
-    return {
-      status: "malformed",
-      location: null,
-      xz_magic: null,
-      reason: "debugdata_not_file_backed",
-    };
-  if (located.reason === "compressed")
-    return {
-      status: "unsupported",
-      location: located.location,
-      xz_magic: null,
-      reason: "debugdata_section_compressed",
-    };
   const { location } = located;
   if (located.status !== "present" || location === null)
     return {
       status: located.status,
-      location: null,
+      location,
       xz_magic: null,
-      reason: null,
+      reason: sectionRefusalReason("debugdata", located.reason),
     };
   const magicBytes = await readSourceSlice(
     source,
@@ -400,11 +384,16 @@ interface ObservedBuildId {
   readonly limitation: string | null;
 }
 
+const emptyBuildId = (
+  status: "unknown" | "absent",
+  reason: "note_tables_malformed" | "note_tables_unsupported" | null = null,
+): BuildId => ({ status, hex: null, ids: [], sources: [], reason });
+
 const unknownBuildId = (
   reason: "note_tables_malformed" | "note_tables_unsupported",
   limitation: string | null,
 ): ObservedBuildId => ({
-  buildId: { status: "unknown", hex: null, ids: [], sources: [], reason },
+  buildId: emptyBuildId("unknown", reason),
   limitation,
 });
 
@@ -456,13 +445,7 @@ const observeBuildId = (
     };
   if (ids.length === 0)
     return {
-      buildId: {
-        status: "absent",
-        hex: null,
-        ids: [],
-        sources: [],
-        reason: null,
-      },
+      buildId: emptyBuildId("absent"),
       limitation: null,
     };
   if (ids.length > 1)
@@ -613,13 +596,7 @@ const readCandidateIdentity = (
       identity: {
         notElf: false,
         elfMalformed: true,
-        buildId: {
-          status: "unknown",
-          hex: null,
-          ids: [],
-          sources: [],
-          reason: null,
-        },
+        buildId: emptyBuildId("unknown"),
         candidateHex: null,
       },
       budgetExceeded: false,
@@ -632,13 +609,7 @@ const readCandidateIdentity = (
       identity: {
         notElf: true,
         elfMalformed: false,
-        buildId: {
-          status: "absent",
-          hex: null,
-          ids: [],
-          sources: [],
-          reason: null,
-        },
+        buildId: emptyBuildId("absent"),
         candidateHex: null,
       },
       budgetExceeded: false,
@@ -652,13 +623,7 @@ const readCandidateIdentity = (
       identity: {
         notElf: false,
         elfMalformed: false,
-        buildId: {
-          status: "unknown",
-          hex: null,
-          ids: [],
-          sources: [],
-          reason: null,
-        },
+        buildId: emptyBuildId("unknown"),
         candidateHex: null,
       },
       budgetExceeded: false,
@@ -672,7 +637,7 @@ const readCandidateIdentity = (
       throw preparedImage.error;
     image =
       preparedImage?.value ??
-      readElfImage(content, ELF_DEBUG_LINK_OPERATION, input.max_file_bytes);
+      readElfImage(content, ELF_DEBUG_LINK_OPERATION, directoryBudgets(input));
   } catch (cause) {
     frameAllowance = zstandardFrameAllowanceCause(cause);
     if (frameAllowance === undefined) {
@@ -693,13 +658,7 @@ const readCandidateIdentity = (
       if (frameAllowance === undefined && !isRethrownBudget(cause)) throw cause;
     }
   }
-  const buildId: BuildId = observed?.buildId ?? {
-    status: "unknown",
-    hex: null,
-    ids: [],
-    sources: [],
-    reason: null,
-  };
+  const buildId: BuildId = observed?.buildId ?? emptyBuildId("unknown");
   return {
     format: header.value.elfClass === 64 ? "elf64" : "elf32",
     byte_order: header.value.byteOrder,
@@ -909,7 +868,7 @@ const debugLinkPause = (signal?: AbortSignal) => () =>
   yieldArtifactRead(signal);
 
 const prepareBuildIdNotes = async (
-  bytes: Buffer,
+  source: PrefixedByteSource,
   input: InspectElfDebugLinkInput,
   decode: CooperativeElfSectionNameDecoder,
   signal: AbortSignal | undefined,
@@ -917,8 +876,8 @@ const prepareBuildIdNotes = async (
   assertArtifactReadActive(signal);
   try {
     return ok(
-      await readElfBuildIdsCooperative(
-        bytes,
+      await readElfBuildIdsFromHandle(
+        source,
         input,
         MAX_ELF_DEBUG_ALT_BUILD_ID_BYTES,
         decode,
@@ -944,7 +903,7 @@ export const parseElfDebugLinkFromHandle = async (
     source,
     ELF_DEBUG_LINK_OPERATION,
     pause,
-    input.max_file_bytes,
+    directoryBudgets(input),
     (request) => {
       sectionNames = request;
       return decode(request);
@@ -960,21 +919,7 @@ export const parseElfDebugLinkFromHandle = async (
         ? Promise.resolve(sectionNames.raw)
         : source.readRange(offset, length),
   };
-  let notes: PreparedNotes;
-  assertArtifactReadActive(signal);
-  try {
-    notes = ok(
-      await readElfBuildIdsFromHandle(
-        noteSource,
-        input,
-        MAX_ELF_DEBUG_ALT_BUILD_ID_BYTES,
-        decode,
-      ),
-    );
-  } catch (cause) {
-    assertArtifactReadActive(signal);
-    notes = err(cause);
-  }
+  const notes = await prepareBuildIdNotes(noteSource, input, decode, signal);
   assertArtifactReadActive(signal);
   const sections = image.sections.filter(
     (section): section is ElfSection => section.format === "elf",
@@ -1043,7 +988,7 @@ export const verifyElfDebugCandidateCooperative = async (
         candidate.prefix,
         ELF_DEBUG_LINK_OPERATION,
         pause,
-        input.max_file_bytes,
+        directoryBudgets(input),
         decode,
       ),
     );
@@ -1059,7 +1004,7 @@ export const verifyElfDebugCandidateCooperative = async (
   )
     return verifyElfDebugCandidate(report, candidate, input, preparedImage);
   const notes = await prepareBuildIdNotes(
-    candidate.prefix,
+    bufferByteSource(candidate.prefix),
     input,
     decode,
     signal,

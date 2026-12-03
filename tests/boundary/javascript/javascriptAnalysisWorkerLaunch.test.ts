@@ -1,21 +1,10 @@
-import { createHash } from "node:crypto";
 import { expect, it, onTestFinished } from "vitest";
 import { JavaScriptAnalysisWorker } from "../../../src/javascript/analysis/JavaScriptAnalysisWorker.js";
-import type { JavaScriptArtifactFile } from "../../../src/domain/javascript/javascriptArtifactFiles.js";
+import { javaScriptWorkerSource } from "../../fixtures/javascriptWorkerSource.js";
 import { primaryAnalysisError } from "../../../src/domain/analysisErrorBase.js";
 import { spawnOwnedProviderProcess } from "../../../src/process/ProviderProcess.js";
 
-const text = "export const observed = 1;";
-const file: JavaScriptArtifactFile = {
-  path: "app.mjs",
-  sha256: createHash("sha256").update(text).digest("hex"),
-  container_sha256: "1".repeat(64),
-  bytes: Buffer.byteLength(text),
-  inventory_artifact_id: "fixture-source",
-  kind: "javascript",
-  unpacked: false,
-  text: { included: true, value: text },
-};
+const file = javaScriptWorkerSource("app.mjs", "export const observed = 1;");
 const budget = { nodes: 100, unknowns: 100 };
 
 // The relaunch runs the built worker entry, so this lives in a built project.

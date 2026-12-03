@@ -7,11 +7,12 @@ import type {
 import type { StableRegularFileDescriptor } from "../../filesystem/RegularFile.js";
 import { artifactParseFailure } from "../../resources/index.js";
 import { ParseFailureError } from "../../domain/parseFailure.js";
-import { readArtifactFileBytes } from "../ArtifactFileRange.js";
+import { createBoundedArtifactRead } from "../ArtifactFileRange.js";
+import { assetLayoutEntries, type AssetRead } from "../AssetLayout.js";
 import {
   PositionalArtifactReader,
+  positionalRegionEntry,
   type PositionalArtifactEntries,
-  type PositionalArtifactEntry,
 } from "../PositionalArtifactReader.js";
 import {
   ddsLayout,
@@ -19,7 +20,6 @@ import {
   ktx2Layout,
   ktxLayout,
   type GpuAssetLayout,
-  type GpuAssetRead,
 } from "./GpuAssetLayouts.js";
 
 /** Header bytes read before a layout asks for more. */
@@ -32,7 +32,7 @@ const LAYOUTS: {
   readonly [Format in GpuAssetFormat]: (
     header: Buffer,
     fileSize: number,
-    read: GpuAssetRead,
+    read: AssetRead,
   ) =>
     | GpuAssetLayout<Extract<GpuAssetMetadata, { kind: Format }>>
     | Promise<GpuAssetLayout<Extract<GpuAssetMetadata, { kind: Format }>>>;
@@ -75,17 +75,12 @@ export class GpuAssetArtifactReader extends PositionalArtifactReader<GpuAssetMet
     signal?: AbortSignal,
   ): Promise<PositionalArtifactEntries<GpuAssetMetadata>> {
     const { handle, initial } = await this.verifyCarrier(signal);
-    const read: GpuAssetRead = (offset, length) =>
-      offset >= initial.size
-        ? Promise.resolve(Buffer.alloc(0))
-        : readArtifactFileBytes(
-            this.format,
-            handle,
-            offset,
-            Math.min(length, initial.size - offset),
-            initial.size,
-            signal,
-          );
+    const read = createBoundedArtifactRead(
+      this.format,
+      handle,
+      initial.size,
+      signal,
+    );
     const header = await read(0, HEADER_BYTES);
     let layout: GpuAssetLayout<GpuAssetMetadata>;
     try {
@@ -95,35 +90,12 @@ export class GpuAssetArtifactReader extends PositionalArtifactReader<GpuAssetMet
         throw artifactParseFailure(cause, signal);
       throw cause;
     }
-    const entries = layout.regions.map((region): PositionalArtifactEntry => ({
-      path: region.path,
-      kind: "file",
-      declaredSize: region.length,
-      compressedSize: null,
-      executable: false,
-      encrypted: false,
-      byteOffset: region.offset,
-      declaredIntegrity: null,
-      unpacked: false,
-      limitations: [],
-      adapterKey: `${this.format}:${region.path}`,
-      formatMetadata: {
+    return assetLayoutEntries(layout, (region) =>
+      positionalRegionEntry(region, this.format, {
         kind: "gpu-asset-region",
         role: region.role,
         index: region.index,
-      },
-    }));
-    return {
-      entries,
-      coverage: {
-        status:
-          layout.metadata.extent_check === "consistent" &&
-          layout.regionsExamined === "complete"
-            ? "complete"
-            : "unknown",
-        limitations: [...layout.limitations],
-      },
-      formatMetadata: layout.metadata,
-    };
+      }),
+    );
   }
 }

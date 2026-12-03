@@ -1,4 +1,8 @@
-import { supportedFixtureTarget } from "../../fixtures/analysisExecution.js";
+import {
+  noProviderEffects,
+  createFixtureProviderIdentity,
+  supportedFixtureTarget,
+} from "../../fixtures/analysisExecution.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
@@ -39,11 +43,7 @@ afterEach(async () => {
   await Promise.all(resources.splice(0).map((resource) => resource.close()));
 });
 
-const identity = {
-  id: "fixture",
-  name: "Fixture analysis provider",
-  version: "1",
-};
+const identity = createFixtureProviderIdentity();
 const dispatchMetadata = inspectNativeDispatchMetadata(
   [
     {
@@ -382,15 +382,7 @@ const provider = (scenario: Scenario, calls: Operation[]): AnalysisProvider => {
       const common = {
         provider: identity,
         operation: capability.operation,
-        effects: {
-          mutatesArtifact: false,
-          launchesProcess: false,
-          mayShowUi: false,
-          mayAccessNetwork: false,
-          mayWriteFilesystem: false,
-          changesPermissions: false,
-          requiresRoot: false,
-        },
+        effects: noProviderEffects(),
         limitations: [],
       };
       return capability.available

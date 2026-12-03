@@ -54,3 +54,25 @@ export const zstandardZipFixture = (
   end.writeUInt32LE(local.length + name.length + compressed.length, 16);
   return Buffer.concat([local, name, compressed, central, name, end]);
 };
+
+/** One required package member that needs an unsupported Zstandard feature. */
+export const zstandardZipRefusalFixture = (
+  name: string,
+  kind: "window" | "dictionary",
+): Buffer => {
+  const { content, compressed } = zstandardWindowFrameFixture(
+    kind === "window" ? 0x90 : 0x50,
+  );
+  if (kind === "window")
+    return zstandardZipFixture(content, { name, compressed });
+  // The frame descriptor now announces a one-byte dictionary ID after the window byte.
+  compressed[4] = 1;
+  return zstandardZipFixture(content, {
+    name,
+    compressed: Buffer.concat([
+      compressed.subarray(0, 6),
+      Buffer.of(1),
+      compressed.subarray(6),
+    ]),
+  });
+};

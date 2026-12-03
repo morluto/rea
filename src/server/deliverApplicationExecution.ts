@@ -53,6 +53,7 @@ export const deliverApplicationExecution = async (
           },
           (id) =>
             id === parent.evidence_id ? parent : records.evidenceById?.(id),
+          delivery.agentBudgetSeed,
         );
   await setImmediate();
   if (signal.aborted)
@@ -72,7 +73,13 @@ export const deliverApplicationExecution = async (
       ? records.recordEvidence?.(parent)
       : records.recordEvidenceWithUnknown?.(parent, execution.unknown);
   if (view === undefined)
-    return delivery.toEvidenceToolResult(parent, contract, saved);
+    return delivery.toEvidenceToolResult(
+      parent,
+      contract,
+      saved,
+      undefined,
+      records.recordEvidence,
+    );
   if (saved !== undefined && !saved.ok)
     return delivery.toCallToolResult(saved, contract);
   return delivery.toSelectedViewToolResult(
