@@ -13,10 +13,35 @@ import {
 } from "./firmwareRegisterBitfieldsMicroIr.js";
 import type {
   ParsedSvdBitfieldCatalog,
+  SvdAddressBinding,
   SvdBitfieldSpec,
   SvdRegisterBitfieldSpec,
 } from "./firmwareSvdBitfields.js";
-import { maskRange64 } from "./firmwareSvdBitfieldsResolve.js";
+import { maskRange64 } from "./firmwareSvdValueParsers.js";
+
+export const lookupSvdAddressBinding = (
+  catalog: ParsedSvdBitfieldCatalog,
+  targetAddress: bigint,
+  accessBytes: number,
+): SvdAddressBinding | undefined => {
+  for (let back = 0; back < 8; back += 1) {
+    if (targetAddress < BigInt(back)) break;
+    const cand = targetAddress - BigInt(back);
+    const entry = catalog.byAddress.get(cand);
+    if (entry === undefined) continue;
+    const regBytes = entry.ambiguous ? entry.byteWidth : entry.spec.byteWidth;
+    if (back + accessBytes <= regBytes) {
+      return entry.ambiguous
+        ? {
+            ambiguous: true,
+            registerAddress: cand,
+            candidates: entry.candidates,
+          }
+        : { ambiguous: false, spec: entry.spec, byteLaneOffset: back };
+    }
+  }
+  return undefined;
+};
 
 export const escapedUtf8Bytes = (text: string): number =>
   Buffer.byteLength(JSON.stringify(text), "utf8");

@@ -3,13 +3,16 @@ import {
   applyAndTest,
   applyBitClear,
   applyBitOr,
+  enterInstructionOffset,
   getConstReg,
   killReg,
   readPoolWord,
   recordBackwardCondBranch,
+  recordControlJump,
   recordForwardCondExit,
   recordMmioLoad,
   recordMmioStore,
+  resetControlFlowState,
   setConstReg,
   signExtend32,
   stepCounterReg,
@@ -101,9 +104,31 @@ const decodeThumb32Branch = (
   hw2: number,
   loc: { readonly fileOff: number; readonly pc: bigint },
 ): boolean => {
-  if ((hw1 & 0xf800) !== 0xf000 || (hw2 & 0xd000) !== 0x8000) return false;
+  if ((hw1 & 0xf800) !== 0xf000 || (hw2 & 0x8000) === 0) return false;
+  if ((hw2 & 0xd000) === 0x9000) {
+    const s = (hw1 >>> 10) & 1;
+    const i1 = ~(s ^ ((hw2 >>> 13) & 1)) & 1;
+    const i2 = ~(s ^ ((hw2 >>> 11) & 1)) & 1;
+    const raw =
+      (s << 24) |
+      (i1 << 23) |
+      (i2 << 22) |
+      ((hw1 & 0x3ff) << 12) |
+      ((hw2 & 0x7ff) << 1);
+    const disp = Number(signExtend32(raw, 25));
+    recordControlJump(st, disp > 0 ? loc.fileOff + 4 + disp : undefined);
+    return true;
+  }
+  if ((hw2 & 0xc000) === 0xc000) {
+    recordControlJump(st);
+    return true;
+  }
+  if ((hw2 & 0xd000) !== 0x8000) return false;
   const cond = (hw1 >>> 6) & 0xf;
-  if (cond === 0xe || cond === 0xf) return true;
+  if (cond === 0xe || cond === 0xf) {
+    if ((hw1 & 0xfff0) === 0xf7f0) recordControlJump(st);
+    return true;
+  }
   const raw =
     (((hw1 >>> 10) & 1) << 20) |
     (((hw2 >>> 11) & 1) << 19) |
@@ -130,14 +155,42 @@ const decodeThumb32Branch = (
   return true;
 };
 
+const decodeThumb32MiscCtrl = (
+  st: MicroSolverState,
+  hw1: number,
+  hw2: number,
+): boolean => {
+  if ((hw1 & 0xfff0) === 0xe8d0 && (hw2 & 0xffe0) === 0xf000) {
+    recordControlJump(st);
+    return true;
+  }
+  if ((hw1 & 0xfe50) === 0xe810) {
+    if ((hw2 & 0x8000) !== 0) {
+      recordControlJump(st);
+    } else {
+      if ((hw1 & 0x0020) !== 0 && (hw1 & 0xf) < 0xf) killReg(st, hw1 & 0xf);
+      for (let r = 0; r < 15; r += 1) {
+        if ((hw2 & (1 << r)) !== 0) killReg(st, r);
+      }
+    }
+    return true;
+  }
+  return false;
+};
+
 const decodeThumb32ConstOrMem = (
   st: MicroSolverState,
   hw1: number,
   hw2: number,
   loc: { readonly fileOff: number; readonly pc: bigint },
 ): void => {
+  if (decodeThumb32MiscCtrl(st, hw1, hw2)) return;
   if ((hw1 & 0xff7f) === 0xf85f) {
     const rt = (hw2 >>> 12) & 0xf;
+    if (rt === 0xf) {
+      recordControlJump(st);
+      return;
+    }
     const imm12 = BigInt(hw2 & 0xfff);
     const w = readThumbPcLiteral(
       st.ctx,
@@ -174,6 +227,10 @@ const decodeThumb32ConstOrMem = (
   if (width !== null) {
     const rt = (hw2 >>> 12) & 0xf;
     const isLoad = (hw1 & 0x0010) !== 0;
+    if (isLoad && rt === 0xf) {
+      recordControlJump(st);
+      return;
+    }
     const base = getConstReg(st, hw1 & 0xf);
     if (base === undefined) {
       if (isLoad) killReg(st, rt);
@@ -260,11 +317,67 @@ const thumb16ImmMemSpec = (
   return null;
 };
 
+const decodeThumb16SpecialOrPop = (
+  st: MicroSolverState,
+  hw1: number,
+): boolean => {
+  if (
+    (hw1 & 0xff00) === 0x4700 ||
+    (hw1 & 0xfe00) === 0xde00 ||
+    (hw1 & 0xff00) === 0xbe00
+  ) {
+    recordControlJump(st);
+    return true;
+  }
+  if ((hw1 & 0xfc00) === 0x4400) {
+    if ((hw1 & 0xff00) === 0x4500) {
+      st.flags = null;
+      return true;
+    }
+    const rd = ((hw1 >>> 4) & 8) | (hw1 & 7);
+    if (rd === 0xf) {
+      recordControlJump(st);
+    } else if ((hw1 & 0xff00) === 0x4600) {
+      const rm = (hw1 >>> 3) & 0xf;
+      const c = rm < 0xf ? getConstReg(st, rm) : undefined;
+      if (c !== undefined) setConstReg(st, rd, c);
+      else killReg(st, rd);
+    } else {
+      killReg(st, rd);
+    }
+    return true;
+  }
+  if ((hw1 & 0xfe00) === 0xbc00) {
+    if ((hw1 & 0x0100) !== 0) recordControlJump(st);
+    else {
+      for (let r = 0; r < 8; r += 1) {
+        if ((hw1 & (1 << r)) !== 0) killReg(st, r);
+      }
+    }
+    return true;
+  }
+  if ((hw1 & 0xf800) === 0xc800) {
+    killReg(st, (hw1 >>> 8) & 7);
+    for (let r = 0; r < 8; r += 1) {
+      if ((hw1 & (1 << r)) !== 0) killReg(st, r);
+    }
+    return true;
+  }
+  return false;
+};
+
 const decodeThumb16BranchOrMisc = (
   st: MicroSolverState,
   hw1: number,
   loc: { readonly fileOff: number; readonly pc: bigint },
 ): void => {
+  if (decodeThumb16SpecialOrPop(st, hw1)) return;
+  if ((hw1 & 0xf800) === 0xe000) {
+    const disp = Number(signExtend32((hw1 & 0x7ff) << 1, 12));
+    const targetOff = loc.fileOff + 4 + disp;
+    recordControlJump(st, targetOff > loc.fileOff + 2 ? targetOff : undefined);
+    return;
+  }
   if ((hw1 & 0xf500) === 0xb100) {
     const imm = (((hw1 >>> 9) & 1) << 6) | (((hw1 >>> 3) & 0x1f) << 1);
     recordForwardCondExit(st, loc.fileOff + 4 + imm, hw1 & 7);
@@ -275,10 +388,10 @@ const decodeThumb16BranchOrMisc = (
     if (cond === 0xe || cond === 0xf) return;
     const disp = Number(signExtend32((hw1 & 0xff) << 1, 9));
     const targetOff = loc.fileOff + 4 + disp;
-    if (disp > 0) {
+    if (targetOff > loc.fileOff + 2) {
       recordForwardCondExit(st, targetOff, "flags");
     } else if (
-      disp < 0 &&
+      targetOff <= loc.fileOff &&
       targetOff >= st.ctx.scanOffset &&
       (cond === 0 || cond === 1)
     ) {
@@ -292,8 +405,8 @@ const decodeThumb16BranchOrMisc = (
     }
     return;
   }
-  if (hw1 === 0xbf00) return;
-  if ((hw1 & 0xf800) === 0xe000 || (hw1 & 0xf800) === 0x2800) {
+  if ((hw1 & 0xff00) === 0xbf00) return;
+  if ((hw1 & 0xf800) === 0x2800) {
     st.flags = null;
   } else if ((hw1 & 0xe000) === 0x0000) {
     st.flags = null;
@@ -354,6 +467,7 @@ export function* decodeArmThumbStream(
   );
   let off = 0;
   let nextYield = 0x2000;
+  let itRemaining = 0;
   while (off + 2 <= st.ctx.scanBytes.length) {
     if (off >= nextYield) {
       yield "step";
@@ -361,10 +475,26 @@ export function* decodeArmThumbStream(
     }
     const hw1 = reader.u16(off);
     const fileOff = st.ctx.scanOffset + off;
-    const loc = { fileOff, pc: st.ctx.baseAddress + BigInt(fileOff) };
+    if (st.joinOffsets.has(fileOff)) itRemaining = 0;
+    enterInstructionOffset(st, fileOff);
     const top5 = hw1 & 0xf800;
-    if (top5 === 0xe800 || top5 === 0xf000 || top5 === 0xf800) {
-      if (off + 4 > st.ctx.scanBytes.length) break;
+    const is32 = top5 === 0xe800 || top5 === 0xf000 || top5 === 0xf800;
+    if (is32 && off + 4 > st.ctx.scanBytes.length) break;
+    if (itRemaining > 0) {
+      itRemaining -= 1;
+      resetControlFlowState(st);
+      off += is32 ? 4 : 2;
+      continue;
+    }
+    if (!is32 && (hw1 & 0xff00) === 0xbf00 && (hw1 & 0x0f) !== 0) {
+      const m = hw1 & 0x0f;
+      itRemaining =
+        (m & 1) !== 0 ? 4 : (m & 2) !== 0 ? 3 : (m & 4) !== 0 ? 2 : 1;
+      off += 2;
+      continue;
+    }
+    const loc = { fileOff, pc: st.ctx.baseAddress + BigInt(fileOff) };
+    if (is32) {
       const hw2 = reader.u16(off + 2);
       if (!decodeThumb32Bitwise(st, hw1, hw2)) {
         decodeThumb32ConstOrMem(st, hw1, hw2, loc);

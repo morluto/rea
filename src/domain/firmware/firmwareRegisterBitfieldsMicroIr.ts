@@ -66,8 +66,10 @@ export interface MicroSolverState {
   readonly isTargetMmio: (addr: bigint) => boolean;
   readonly regs: Map<number, RegFact>;
   readonly lastCounterStepByReg: Map<number, number>;
+  readonly joinOffsets: Set<number>;
   readonly events: RawDecodedBitfieldEvent[];
   flags: FlagsFact | null;
+  mipsDelayBarrier: number | "unknown" | null;
   lastGuardedExit: {
     readonly stepOffset: number;
     readonly exitTargetOffset: number;
@@ -87,10 +89,34 @@ export const createMicroSolverState = (spec: {
   isTargetMmio: spec.isTargetMmio,
   regs: new Map(),
   lastCounterStepByReg: new Map(),
+  joinOffsets: new Set(),
   events: [],
   flags: null,
+  mipsDelayBarrier: null,
   lastGuardedExit: null,
 });
+
+export const resetControlFlowState = (st: MicroSolverState): void => {
+  st.regs.clear();
+  st.lastCounterStepByReg.clear();
+  st.flags = null;
+  st.lastGuardedExit = null;
+};
+
+export const enterInstructionOffset = (
+  st: MicroSolverState,
+  fileOff: number,
+): void => {
+  if (st.joinOffsets.delete(fileOff)) resetControlFlowState(st);
+};
+
+export const recordControlJump = (
+  st: MicroSolverState,
+  forwardTargetOff?: number,
+): void => {
+  resetControlFlowState(st);
+  if (forwardTargetOff !== undefined) st.joinOffsets.add(forwardTargetOff);
+};
 
 export const accessMaskForWidth = (width: AccessByteWidth): bigint => {
   if (width === 1) return 0xffn;
@@ -236,12 +262,14 @@ export const applyAndTest = (
   const keep = spec.keepMask & st.archMask;
   if (prev?.kind === "rmw" || prev?.kind === "tested") {
     const laneMask = accessMaskForWidth(prev.accessBytes);
+    const forcedNonzero =
+      prev.kind === "rmw" && (prev.setMask & keep & laneMask) !== 0n;
     const effMask =
       prev.kind === "tested"
         ? prev.mask & keep & laneMask
         : keep & ~prev.clearMask & laneMask;
     st.flags =
-      spec.setsFlags && effMask !== 0n
+      spec.setsFlags && !forcedNonzero && effMask !== 0n
         ? {
             kind: "mmio_bits",
             originAddr: prev.originAddr,
@@ -361,6 +389,7 @@ export const recordForwardCondExit = (
   targetOffset: number,
   condReg: number | "flags",
 ): void => {
+  st.joinOffsets.add(targetOffset);
   if (condReg === "flags") {
     if (st.flags?.kind === "counter") {
       st.lastGuardedExit = {

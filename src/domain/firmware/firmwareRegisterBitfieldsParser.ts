@@ -17,11 +17,11 @@ import {
   appendAnomalyCharged,
   chargeRepBytes,
   escapedUtf8Bytes,
+  lookupSvdAddressBinding,
   projectFieldEffects,
   type EventAccumulator,
 } from "./firmwareRegisterBitfieldsProjection.js";
 import type { ParsedSvdBitfieldCatalog } from "./firmwareSvdBitfields.js";
-import { lookupSvdAddressBinding } from "./firmwareSvdBitfieldsResolve.js";
 
 export interface InspectFirmwareRegisterBitfieldsOptions {
   readonly artifactPath: string;

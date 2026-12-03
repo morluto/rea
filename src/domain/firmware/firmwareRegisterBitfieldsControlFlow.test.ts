@@ -1,0 +1,262 @@
+import { describe, expect, it } from "vitest";
+import { inspectFirmwareRegisterBitfields } from "./firmwareRegisterBitfieldsParser.js";
+import { parseSvdBitfieldCatalog } from "./firmwareSvdBitfields.js";
+
+const packU32Le = (words: readonly number[]): Buffer => {
+  const buf = Buffer.alloc(words.length * 4);
+  for (let i = 0; i < words.length; i += 1) {
+    buf.writeUInt32LE(words[i]! >>> 0, i * 4);
+  }
+  return buf;
+};
+
+const packU16Le = (halfwords: readonly number[]): Buffer => {
+  const buf = Buffer.alloc(halfwords.length * 2);
+  for (let i = 0; i < halfwords.length; i += 1) {
+    buf.writeUInt16LE(halfwords[i]! & 0xffff, i * 2);
+  }
+  return buf;
+};
+
+describe("inspectFirmwareRegisterBitfields control-flow and predication", () => {
+  it("does not report a false status poll when setMask forces tested bits nonzero", () => {
+    const forcedImg = packU32Le([
+      0xe301_0000, // movw r0, #0x1000
+      0xe344_0002, // movt r0, #0x4002
+      0xe590_1000, // loop: ldr r1, [r0]
+      0xe381_1001, // orr r1, r1, #1
+      0xe311_0001, // tst r1, #1
+      0x0aff_fffb, // beq loop
+    ]);
+    const forcedRes = inspectFirmwareRegisterBitfields({
+      artifactPath: "/fw/a32_forced.bin",
+      artifactSha256: "1".repeat(64),
+      artifactSizeBytes: forcedImg.length,
+      architecture: "arm-a32",
+      baseAddress: 0x0800_0000n,
+      scanOffset: 0,
+      scanBytes: forcedImg,
+      literalBytes: Buffer.alloc(0),
+      maxScanBytes: 65_536,
+      svdCatalog: null,
+      maxOperations: 32,
+      maxRepresentationBytes: 262_144,
+    });
+    expect(forcedRes.ok).toBe(true);
+    if (!forcedRes.ok) return;
+    expect(forcedRes.value.operations).toEqual([]);
+
+    const unforcedImg = packU32Le([
+      0xe301_0000,
+      0xe344_0002,
+      0xe590_1000,
+      0xe381_1002, // orr r1, r1, #2
+      0xe311_0001, // tst r1, #1
+      0x0aff_fffb,
+    ]);
+    const unforcedRes = inspectFirmwareRegisterBitfields({
+      artifactPath: "/fw/a32_unforced.bin",
+      artifactSha256: "2".repeat(64),
+      artifactSizeBytes: unforcedImg.length,
+      architecture: "arm-a32",
+      baseAddress: 0x0800_0000n,
+      scanOffset: 0,
+      scanBytes: unforcedImg,
+      literalBytes: Buffer.alloc(0),
+      maxScanBytes: 65_536,
+      svdCatalog: null,
+      maxOperations: 32,
+      maxRepresentationBytes: 262_144,
+    });
+    expect(unforcedRes.ok).toBe(true);
+    if (!unforcedRes.ok) return;
+    expect(unforcedRes.value.operations).toHaveLength(1);
+    expect(unforcedRes.value.operations[0]?.polled_mask).toBe("0x1");
+  });
+
+  it("clears linear dataflow across RISC-V jumps, Thumb jumps, and MIPS32 delay-slot barriers", () => {
+    const riscvImg = packU32Le([
+      0x4002_1537, // 0x00: lui a0, 0x40021
+      0x0010_0593, // 0x04: addi a1, x0, 1
+      0x0080_006f, // 0x08: jal x0, +8 -> 0x10
+      0x0020_0593, // 0x0c: addi a1, x0, 2 (unreachable)
+      0x4002_1537, // 0x10: lui a0, 0x40021 (join target clears dead a1)
+      0x00b5_2023, // 0x14: sw a1, 0(a0)
+    ]);
+    const rvRes = inspectFirmwareRegisterBitfields({
+      artifactPath: "/fw/rv_jump.bin",
+      artifactSha256: "3".repeat(64),
+      artifactSizeBytes: riscvImg.length,
+      architecture: "riscv32",
+      baseAddress: 0x8000_0000n,
+      scanOffset: 0,
+      scanBytes: riscvImg,
+      literalBytes: Buffer.alloc(0),
+      maxScanBytes: 65_536,
+      svdCatalog: null,
+      maxOperations: 32,
+      maxRepresentationBytes: 262_144,
+    });
+    expect(rvRes.ok).toBe(true);
+    if (rvRes.ok) expect(rvRes.value.operations).toEqual([]);
+
+    const thumbJumpImg = packU16Le([
+      0xf241,
+      0x0000, // 0x00: movw r0, #0x1000
+      0xf2c4,
+      0x0002, // 0x04: movt r0, #0x4002
+      0x2101, // 0x08: movs r1, #1
+      0xe000, // 0x0a: b +0 -> 0x0e (skips 0x0c)
+      0x2102, // 0x0c: movs r1, #2 (unreachable)
+      0xf241,
+      0x0000, // 0x0e: movw r0, #0x1000 (join clears r1)
+      0xf2c4,
+      0x0002, // 0x12: movt r0, #0x4002
+      0x6001, // 0x16: str r1, [r0]
+    ]);
+    const thumbRes = inspectFirmwareRegisterBitfields({
+      artifactPath: "/fw/thumb_jump.bin",
+      artifactSha256: "4".repeat(64),
+      artifactSizeBytes: thumbJumpImg.length,
+      architecture: "arm-thumb",
+      baseAddress: 0x0800_0000n,
+      scanOffset: 0,
+      scanBytes: thumbJumpImg,
+      literalBytes: Buffer.alloc(0),
+      maxScanBytes: 65_536,
+      svdCatalog: null,
+      maxOperations: 32,
+      maxRepresentationBytes: 262_144,
+    });
+    expect(thumbRes.ok).toBe(true);
+    if (thumbRes.ok) expect(thumbRes.value.operations).toEqual([]);
+
+    const mipsImg = packU32Le([
+      0x3c08_b000, // 0x00: lui $t0, 0xb000
+      0x2409_0007, // 0x04: addiu $t1, $zero, 7
+      0x0bf0_0006, // 0x08: j 0xbfc00018
+      0xad09_0000, // 0x0c: sw $t1, 0($t0) (delay slot: executes)
+      0x240a_0009, // 0x10: addiu $t2, $zero, 9 (dead)
+      0xad0a_0004, // 0x14: sw $t2, 4($t0) (dead)
+      0x3c08_b000, // 0x18: lui $t0, 0xb000
+      0xad0a_0008, // 0x1c: sw $t2, 8($t0)
+    ]);
+    const mipsRes = inspectFirmwareRegisterBitfields({
+      artifactPath: "/fw/mips_jump.bin",
+      artifactSha256: "5".repeat(64),
+      artifactSizeBytes: mipsImg.length,
+      architecture: "mips32le",
+      baseAddress: 0xbfc0_0000n,
+      scanOffset: 0,
+      scanBytes: mipsImg,
+      literalBytes: Buffer.alloc(0),
+      maxScanBytes: 65_536,
+      svdCatalog: null,
+      maxOperations: 32,
+      maxRepresentationBytes: 262_144,
+    });
+    expect(mipsRes.ok).toBe(true);
+    if (!mipsRes.ok) return;
+    expect(mipsRes.value.operations).toHaveLength(1);
+    expect(mipsRes.value.operations[0]?.instruction_address).toBe("0xbfc0000c");
+  });
+});
+
+describe("inspectFirmwareRegisterBitfields predication and deep iterative SVD", () => {
+  it("does not synthesize unconditional MMIO writes from predicated ARM A32 or Thumb-2 IT instructions", () => {
+    const a32PredImg = packU32Le([
+      0xe301_0000, // movw r0, #0x1000
+      0xe344_0002, // movt r0, #0x4002
+      0x03a0_1001, // moveq r1, #1
+      0x1580_1000, // strne r1, [r0]
+      0xe3a0_2005, // mov r2, #5
+      0x03a0_2009, // moveq r2, #9
+      0xe580_2004, // str r2, [r0, #4]
+    ]);
+    const a32Res = inspectFirmwareRegisterBitfields({
+      artifactPath: "/fw/a32_pred.bin",
+      artifactSha256: "6".repeat(64),
+      artifactSizeBytes: a32PredImg.length,
+      architecture: "arm-a32",
+      baseAddress: 0x0800_0000n,
+      scanOffset: 0,
+      scanBytes: a32PredImg,
+      literalBytes: Buffer.alloc(0),
+      maxScanBytes: 65_536,
+      svdCatalog: null,
+      maxOperations: 32,
+      maxRepresentationBytes: 262_144,
+    });
+    expect(a32Res.ok).toBe(true);
+    if (a32Res.ok) expect(a32Res.value.operations).toEqual([]);
+
+    const thumbItImg = packU16Le([
+      0xf241,
+      0x0000,
+      0xf2c4,
+      0x0002,
+      0xbf0c, // ite eq
+      0x2101, // moveq r1, #1
+      0x6001, // strne r1, [r0]
+    ]);
+    const itRes = inspectFirmwareRegisterBitfields({
+      artifactPath: "/fw/thumb_it.bin",
+      artifactSha256: "7".repeat(64),
+      artifactSizeBytes: thumbItImg.length,
+      architecture: "arm-thumb",
+      baseAddress: 0x0800_0000n,
+      scanOffset: 0,
+      scanBytes: thumbItImg,
+      literalBytes: Buffer.alloc(0),
+      maxScanBytes: 65_536,
+      svdCatalog: null,
+      maxOperations: 32,
+      maxRepresentationBytes: 262_144,
+    });
+    expect(itRes.ok).toBe(true);
+    if (itRes.ok) expect(itRes.value.operations).toEqual([]);
+  });
+
+  it("resolves deep 3000-hop SVD derivedFrom register and peripheral chains iteratively without stack overflow", () => {
+    const regXml: string[] = [
+      `<register><name>R0</name><addressOffset>0x0</addressOffset><fields><field><name>EN</name><bitOffset>0</bitOffset><bitWidth>1</bitWidth></field></fields></register>`,
+    ];
+    for (let i = 1; i <= 3000; i += 1) {
+      regXml.push(
+        `<register derivedFrom="R${String(i - 1)}"><name>R${String(i)}</name><addressOffset>0x${(i * 4).toString(16)}</addressOffset></register>`,
+      );
+    }
+    const periphXml: string[] = [
+      `<peripheral><name>P0</name><baseAddress>0x40000000</baseAddress><registers>${regXml.join("")}</registers></peripheral>`,
+      `<peripheral><name>Q0</name><baseAddress>0x50000000</baseAddress><registers><register><name>CR</name><addressOffset>0x0</addressOffset><fields><field><name>RDY</name><bitOffset>1</bitOffset><bitWidth>1</bitWidth></field></fields></register></registers></peripheral>`,
+    ];
+    for (let p = 1; p <= 2500; p += 1) {
+      periphXml.push(
+        `<peripheral derivedFrom="Q${String(p - 1)}"><name>Q${String(p)}</name><baseAddress>0x${(0x5000_0000 + p * 0x1000).toString(16)}</baseAddress></peripheral>`,
+      );
+    }
+    const svdXml = `<device><name>DeepMcu</name><size>32</size><peripherals>${periphXml.join("")}</peripherals></device>`;
+    const parsed = parseSvdBitfieldCatalog({
+      svdXml,
+      maxXmlNodes: 100_000,
+      maxExpandedChars: 16_000_000,
+    });
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    expect(parsed.value.unresolvedDerivedFrom).toEqual([]);
+    const tailReg = parsed.value.byAddress.get(0x4000_0000n + 3000n * 4n);
+    expect(tailReg?.ambiguous).toBe(false);
+    if (tailReg !== undefined && !tailReg.ambiguous) {
+      expect(tailReg.spec.registerName).toBe("R3000");
+      expect(tailReg.spec.fields[0]?.name).toBe("EN");
+    }
+    const tailPeriphReg = parsed.value.byAddress.get(
+      0x5000_0000n + 2500n * 0x1000n,
+    );
+    expect(tailPeriphReg?.ambiguous).toBe(false);
+    if (tailPeriphReg !== undefined && !tailPeriphReg.ambiguous) {
+      expect(tailPeriphReg.spec.peripheralName).toBe("Q2500");
+      expect(tailPeriphReg.spec.fields[0]?.name).toBe("RDY");
+    }
+  });
+});

@@ -2,9 +2,11 @@ import { BinaryReader } from "../binaryContainer.js";
 import {
   applyAndTest,
   applyBitOr,
+  enterInstructionOffset,
   getConstReg,
   killReg,
   recordBackwardCondBranch,
+  recordControlJump,
   recordForwardCondExit,
   recordMmioLoad,
   recordMmioStore,
@@ -126,8 +128,6 @@ const decodeRiscvBranch = (
   const funct3 = (w >>> 12) & 7;
   const rs1 = (w >>> 15) & 0x1f;
   const rs2 = (w >>> 20) & 0x1f;
-  if ((funct3 !== 0 && funct3 !== 1) || (rs1 !== 0 && rs2 !== 0)) return;
-  const condReg = rs2 === 0 ? rs1 : rs2;
   const raw =
     (((w >>> 31) & 1) << 12) |
     (((w >>> 7) & 1) << 11) |
@@ -135,6 +135,15 @@ const decodeRiscvBranch = (
     (((w >>> 8) & 0xf) << 1);
   const disp = Number(signExtend32(raw, 13));
   const targetOff = loc.fileOff + disp;
+  if (rs1 === rs2) {
+    if (funct3 === 0 || funct3 === 5 || funct3 === 7) {
+      recordControlJump(st, disp > 0 ? targetOff : undefined);
+    }
+    return;
+  }
+  if (disp > 0) st.joinOffsets.add(targetOff);
+  if ((funct3 !== 0 && funct3 !== 1) || (rs1 !== 0 && rs2 !== 0)) return;
+  const condReg = rs2 === 0 ? rs1 : rs2;
   if (disp > 0) {
     recordForwardCondExit(st, targetOff, condReg);
   } else if (disp < 0 && targetOff >= st.ctx.scanOffset) {
@@ -148,11 +157,40 @@ const decodeRiscvBranch = (
   }
 };
 
+const decodeRiscvJalOrCtrl = (
+  st: MicroSolverState,
+  w: number,
+  fileOff: number,
+): boolean => {
+  const opcode = w & 0x7f;
+  if (opcode === 0x6f) {
+    const raw =
+      (((w >>> 31) & 1) << 20) |
+      (((w >>> 12) & 0xff) << 12) |
+      (((w >>> 20) & 1) << 11) |
+      (((w >>> 21) & 0x3ff) << 1);
+    const disp = Number(signExtend32(raw, 21));
+    recordControlJump(st, disp > 0 ? fileOff + disp : undefined);
+    return true;
+  }
+  if (opcode === 0x67) {
+    recordControlJump(st);
+    return true;
+  }
+  if (opcode === 0x73) {
+    if (((w >>> 12) & 7) === 0) recordControlJump(st);
+    else killReg(st, (w >>> 7) & 0x1f);
+    return true;
+  }
+  return false;
+};
+
 const decodeRiscvWord = (
   st: MicroSolverState,
   w: number,
   loc: { readonly fileOff: number; readonly pc: bigint },
 ): void => {
+  if (decodeRiscvJalOrCtrl(st, w, loc.fileOff)) return;
   const opcode = w & 0x7f;
   const rd = (w >>> 7) & 0x1f;
   const funct3 = (w >>> 12) & 7;
@@ -221,11 +259,62 @@ const decodeRiscvWord = (
   }
 };
 
+const decodeRvcJumpOffset = (hw: number): number => {
+  const raw =
+    (((hw >>> 12) & 1) << 11) |
+    (((hw >>> 8) & 1) << 10) |
+    (((hw >>> 9) & 3) << 8) |
+    (((hw >>> 6) & 1) << 7) |
+    (((hw >>> 7) & 1) << 6) |
+    (((hw >>> 2) & 1) << 5) |
+    (((hw >>> 11) & 1) << 4) |
+    (((hw >>> 3) & 7) << 1);
+  return Number(signExtend32(raw, 12));
+};
+
+const decodeRvcQuadrant1BranchOrJump = (
+  st: MicroSolverState,
+  hw: number,
+  loc: { readonly fileOff: number; readonly pc: bigint },
+): boolean => {
+  const f3 = (hw >>> 13) & 7;
+  if (f3 === 6 || f3 === 7) {
+    const rs1p = 8 + ((hw >>> 7) & 7);
+    const raw =
+      (((hw >>> 12) & 1) << 8) |
+      (((hw >>> 5) & 3) << 6) |
+      (((hw >>> 2) & 1) << 5) |
+      (((hw >>> 10) & 3) << 3) |
+      (((hw >>> 3) & 3) << 1);
+    const disp = Number(signExtend32(raw, 9));
+    const targetOff = loc.fileOff + disp;
+    if (disp > 0) {
+      recordForwardCondExit(st, targetOff, rs1p);
+    } else if (disp < 0 && targetOff >= st.ctx.scanOffset) {
+      recordBackwardCondBranch(st, {
+        fileOff: loc.fileOff,
+        pc: loc.pc,
+        targetOffset: targetOff,
+        branchWhenZero: f3 === 6,
+        condSource: rs1p,
+      });
+    }
+    return true;
+  }
+  if (f3 === 5 || (f3 === 1 && !st.is64Bit)) {
+    const disp = decodeRvcJumpOffset(hw);
+    recordControlJump(st, disp > 0 ? loc.fileOff + disp : undefined);
+    return true;
+  }
+  return false;
+};
+
 const decodeRvcQuadrant1 = (
   st: MicroSolverState,
   hw: number,
   loc: { readonly fileOff: number; readonly pc: bigint },
 ): void => {
+  if (decodeRvcQuadrant1BranchOrJump(st, hw, loc)) return;
   const f3 = (hw >>> 13) & 7;
   const rd = (hw >>> 7) & 0x1f;
   if (f3 === 0) {
@@ -283,33 +372,6 @@ const decodeRvcQuadrant1 = (
     }
     return;
   }
-  if (f3 === 6 || f3 === 7) {
-    const rs1p = 8 + ((hw >>> 7) & 7);
-    const raw =
-      (((hw >>> 12) & 1) << 8) |
-      (((hw >>> 5) & 3) << 6) |
-      (((hw >>> 2) & 1) << 5) |
-      (((hw >>> 10) & 3) << 3) |
-      (((hw >>> 3) & 3) << 1);
-    const disp = Number(signExtend32(raw, 9));
-    const targetOff = loc.fileOff + disp;
-    if (disp > 0) {
-      recordForwardCondExit(st, targetOff, rs1p);
-    } else if (disp < 0 && targetOff >= st.ctx.scanOffset) {
-      recordBackwardCondBranch(st, {
-        fileOff: loc.fileOff,
-        pc: loc.pc,
-        targetOffset: targetOff,
-        branchWhenZero: f3 === 6,
-        condSource: rs1p,
-      });
-    }
-    return;
-  }
-  if (f3 === 1 && !st.is64Bit) {
-    killReg(st, 1);
-    return;
-  }
   killReg(st, rd);
 };
 
@@ -353,9 +415,9 @@ const decodeRvcQuadrant2 = (st: MicroSolverState, hw: number): void => {
   const rd = (hw >>> 7) & 0x1f;
   const rs2 = (hw >>> 2) & 0x1f;
   if (f3 === 4) {
-    if (rs2 === 0 && ((hw >>> 12) & 1) === 1 && rd !== 0) {
-      killReg(st, 1);
-    } else if (rs2 !== 0 && rd !== 0) {
+    if (rs2 === 0) {
+      recordControlJump(st);
+    } else if (rd !== 0) {
       const c = ((hw >>> 12) & 1) === 0 ? getConstReg(st, rs2) : undefined;
       if (c !== undefined) setConstReg(st, rd, c);
       else killReg(st, rd);
@@ -395,11 +457,13 @@ export function* decodeRiscvStream(
     const fileOff = st.ctx.scanOffset + off;
     const loc = { fileOff, pc: st.ctx.baseAddress + BigInt(fileOff) };
     if ((hw & 3) !== 3) {
+      enterInstructionOffset(st, fileOff);
       decodeRvcHalfword(st, hw, loc);
       off += 2;
       continue;
     }
     if (off + 4 > st.ctx.scanBytes.length) break;
+    enterInstructionOffset(st, fileOff);
     decodeRiscvWord(st, reader.u32(off), loc);
     off += 4;
   }

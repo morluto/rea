@@ -17,13 +17,15 @@ import {
 import {
   buildResolvedSvdCatalog,
   chargeSvdChars,
-  expandBinaryDontCare,
-  parseSvdAccess,
-  parseSvdUint,
   type RawPeriph,
   type RawRegisterEntry,
   type SvdCharBudget,
 } from "./firmwareSvdBitfieldsResolve.js";
+import {
+  expandBinaryDontCare,
+  parseSvdAccess,
+  parseSvdUint,
+} from "./firmwareSvdValueParsers.js";
 
 export type SvdAccessMode = "read-only" | "write-only" | "read-write" | null;
 
