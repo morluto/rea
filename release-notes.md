@@ -485,6 +485,7 @@
 * **mcp:** share client configuration presence checks ([#15708](https://github.com/morluto/rea/issues/15708)) ([98c7ee5](https://github.com/morluto/rea/commit/98c7ee53a0d4f8dc8d6bed40dae3571f974aaf3a))
 * **media:** reuse Ogg Opus page facts ([#16242](https://github.com/morluto/rea/issues/16242)) ([b80a771](https://github.com/morluto/rea/commit/b80a7714497d80d1dbc1f9119e6c64f9769beb79))
 * **media:** simplify RIFF XMA2 framing state ([#15961](https://github.com/morluto/rea/issues/15961)) ([96beae7](https://github.com/morluto/rea/commit/96beae708e762769a6848e9966399ee44c4b6cec))
+* **mega-drive:** share ROM region projection ([#16255](https://github.com/morluto/rea/issues/16255)) ([167b880](https://github.com/morluto/rea/commit/167b880b6d4b9f516425cb1257c849d77f720d6b))
 * **metadata:** share Go and Rust artifact selection validation ([#16212](https://github.com/morluto/rea/issues/16212)) ([413181e](https://github.com/morluto/rea/commit/413181e06bb9c97d09a45d38a4c996ebc019393e))
 * **model:** share Safetensors digit consumption ([#15811](https://github.com/morluto/rea/issues/15811)) ([80eb15f](https://github.com/morluto/rea/commit/80eb15f70b5499ccd56d4abdd916c63df2472312))
 * **models:** select model view collections in one place ([#15996](https://github.com/morluto/rea/issues/15996)) ([7e06777](https://github.com/morluto/rea/commit/7e067771127a1a4e811c1ba0d6c408e8b781f934))
