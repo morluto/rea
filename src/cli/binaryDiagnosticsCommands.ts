@@ -637,25 +637,63 @@ export const registerBinaryDiagnosticsCommands = (
   registerContractCommand(
     cli,
     logger,
+    contract("inspect_firmware_architecture_candidates"),
+    {
+      description:
+        "Propose CPU architecture, endianness, and Cortex-M load-base candidates for a firmware blob without opening a disassembler",
+      positionals: ["path"],
+      callerPaths: ["path"],
+      fields: {
+        path: {
+          description:
+            "Local firmware blob, flash dump, or container image path",
+        },
+        max_file_bytes: {
+          name: "max-file-bytes",
+          description: "Whole-file admission ceiling in bytes (default 64 MiB)",
+        },
+        max_scan_bytes: {
+          name: "max-scan-bytes",
+          description:
+            "Contiguous prefix bytes examined by header and opcode detectors (default 4 MiB)",
+        },
+      },
+    },
+    inspectWithService(
+      async () =>
+        (
+          await import("../composition/binaryDiagnostics/firmwareArchitectureCandidates.js")
+        ).createFirmwareArchitectureCandidatesService(),
+      "rea-firmware-architecture-candidates",
+    ),
+  );
+  registerContractCommand(
+    cli,
+    logger,
     contract("inspect_firmware_vector_table"),
     {
       description:
-        "Decode an ARM M-profile or RISC-V mtvec interrupt/trap vector table without executing it",
+        "Decode an ARM M-profile, ARM A/R, RISC-V mtvec, AVR, or M68000 interrupt/exception vector table without executing it",
       ...singleCallerPath,
       evidenceDelivery: true,
       fields: {
         path: { description: "Local firmware binary or flash dump" },
         architecture: {
           description:
-            "Target profile: an ARM M-profile variant (armv6-m, armv7-m, armv7e-m, armv8-m.base, armv8-m.main, armv8.1-m.main) or riscv",
+            "Target profile: an ARM M-profile variant (armv6-m..armv8.1-m.main), arm-a-r, riscv, avr, or m68k",
         },
         base_address: {
           description: "32-bit load base address for file offset 0",
         },
         vector_table_offset: {
-          description: "4-byte aligned byte offset of the vector table",
+          description:
+            "Byte offset of the vector table (4-byte aligned for 32-bit profiles, 2-byte aligned for avr)",
         },
-        max_entries: { description: "Maximum 32-bit slots to decode" },
+        avr_slot_bytes: {
+          description:
+            "Explicit AVR vector slot width in bytes (2 or 4) when observed bytes do not disambiguate stride",
+        },
+        max_entries: { description: "Maximum vector or trap slots to decode" },
         svd_xml: {
           description: "Optional CMSIS-SVD XML text for external IRQ names",
         },

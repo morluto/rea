@@ -5,6 +5,7 @@ import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 
 import { validateRepository } from "./github-api.mjs";
+import { isGitHubId } from "./workflow-run.mjs";
 
 const execFileAsync = promisify(execFile);
 const MAX_BUFFER = 16 * 1024 * 1024;
@@ -108,10 +109,7 @@ function validateIdentity({ repository, runId, runAttempt }) {
 }
 
 function parsePositiveInteger(value, name) {
-  if (typeof value === "string" && /^[1-9]\d*$/u.test(value)) {
-    const parsed = Number(value);
-    if (Number.isSafeInteger(parsed)) return parsed;
-  }
+  if (typeof value === "string" && isGitHubId(value)) return Number(value);
   throw new Error(`${name} must be a positive safe integer`);
 }
 

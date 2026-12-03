@@ -51,6 +51,7 @@ import {
 } from "./inventoryPathGlob.js";
 import { androidOtaPayloadSummaryMetadataSchema } from "./androidOtaPayloadSummary.js";
 import { androidVbmetaSummaryMetadataSchema } from "./androidVbmetaSummary.js";
+import { mcubootSummaryMetadataSchema } from "./mcubootSummary.js";
 import { ubiImageSummaryMetadataSchema } from "./ubiImageSummary.js";
 import { systemdJournalObjectHeaderSchema } from "../formatMetadata/androidAndSystemMetadata.js";
 import {
@@ -224,6 +225,7 @@ export const artifactInventorySummarySchema = z.strictObject({
       espFlashImageSummaryMetadataSchema,
       androidOtaPayloadSummaryMetadataSchema,
       androidVbmetaSummaryMetadataSchema,
+      mcubootSummaryMetadataSchema,
       ubiImageSummaryMetadataSchema,
     ])
     .exactOptional(),
@@ -411,6 +413,7 @@ export const projectArtifactInventoryView = (
     inventory.manifest.root_format === "esp-flash-image" ||
     inventory.manifest.root_format === "fit" ||
     inventory.manifest.root_format === "swf" ||
+    inventory.manifest.root_format === "mcuboot" ||
     inventory.manifest.root_format === "nds" ||
     inventory.manifest.root_format === "mega-drive-rom" ||
     inventory.manifest.root_format === "n64-rom" ||
