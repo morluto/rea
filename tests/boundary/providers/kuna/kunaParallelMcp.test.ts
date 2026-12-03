@@ -75,9 +75,11 @@ for (const jobs of [1, 2]) {
         view: { kind: "native", facet: "pseudocode" },
       }),
     );
-    expect(view.limitations.some((item) => item.includes(caveat))).toBe(
+    // The dossier summary states the caveat once; its pages reference it.
+    expect(dossier.limitations.some((item) => item.includes(caveat))).toBe(
       jobs > 1,
     );
+    expect(view.limitations.some((item) => item.includes(caveat))).toBe(false);
     await call("close_binary", {});
   });
 }

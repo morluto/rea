@@ -160,9 +160,15 @@ test("keeps each Kuna no-pseudocode observation's limitations on its batch item"
         })
       ).structuredContent,
     );
-    expect(page.limitations).toContainEqual(
-      expect.stringContaining(verificationWarning),
-    );
+    // The page references the dossier, whose summary states the warning.
+    for (const [evidence, stated] of [
+      [summary, true],
+      [page, false],
+    ] as const)
+      expect(
+        evidence.limitations.some((item) => item.includes(verificationWarning)),
+      ).toBe(stated);
+    expect(page.normalized_result).toMatchObject(parent);
     if (batchDecompile === undefined || getEvidenceBundle === undefined)
       throw new Error(
         "Missing batch_decompile or get_evidence_bundle contract",
