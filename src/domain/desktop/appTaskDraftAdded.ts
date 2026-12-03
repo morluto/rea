@@ -12,7 +12,11 @@ import {
   isVolatileValue,
 } from "./appTaskDraftNoise.js";
 import { valueEqualsCheck } from "./appTaskDraftScalars.js";
-import { holdsFields, isRecordAt, wholeTextCheck } from "./appTaskDraftText.js";
+import {
+  isFieldRecordList,
+  isRecordAt,
+  wholeTextCheck,
+} from "./appTaskDraftText.js";
 import {
   isIdentifyingAttribute,
   isPlaceholder,
@@ -447,17 +451,6 @@ const holdsIds = (element: Element): boolean =>
       isXmlElement(child) && (ID_FIELD.test(child.name) || holdsIds(child)),
   );
 
-/** Whether a field is a list of records of one tag, as `<trn:splits>` of `<trn:split>`, whose records are checked field by field instead. */
-const recordList = (field: Element): boolean => {
-  const records = field.children.filter(isXmlElement);
-  return (
-    records.length > 0 &&
-    records.every(
-      (record) => record.name === records[0]?.name && holdsFields(record),
-    )
-  );
-};
-
 /** The checks of a record's fields, as `recordChecks` says; a field that lists records, with `nested`, gives its records' own instead, and with `selector` the field its selector names it by is checked too. */
 const fieldsOf = (
   context: AddedContext,
@@ -486,7 +479,7 @@ const fieldsOf = (
       !context.named(ends.final, at)
     )
       return [];
-    if (nested && recordList(field)) {
+    if (nested && isFieldRecordList(field.children)) {
       const records = pairMembers(field.children, [], undefined, "xml").newer
         .keys;
       return field.children.flatMap((record, place) =>

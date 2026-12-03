@@ -12,7 +12,7 @@ import type { DesktopStateDifference } from "./stateChanges.js";
 import { alternativePointers } from "./appTaskDraftAlternatives.js";
 import { isIdReference } from "./appTaskDraftMirrors.js";
 import { recordListsOf } from "./appTaskDraftNested.js";
-import { holdsFields, isRecordAt } from "./appTaskDraftText.js";
+import { isFieldRecordList, isRecordAt } from "./appTaskDraftText.js";
 import { attributesOf, compactValue, previewWriter } from "./compactValue.js";
 import { pairMembers, pairedAtSeed } from "./memberPairing.js";
 import { isXmlElement, locatePointer, resolvePointer } from "./viewPointer.js";
@@ -458,34 +458,18 @@ const fieldsOf = (view: JsonValue | null, pointer: string): string[] => {
     !value.children.some((child) => leafText(child) !== undefined)
   )
     return [pointer];
-  const members = (element: JsonValue) => {
-    const { keys } = pairMembers(
-      isXmlElement(element) ? element.children : [],
-      [],
-      undefined,
-      "xml",
-    ).newer;
-    return (isXmlElement(element) ? element.children : []).flatMap(
-      (child, index) =>
-        isXmlElement(child)
-          ? [
-              {
-                child,
-                key: escapeJsonPointerToken(keys[index] ?? String(index)),
-              },
-            ]
-          : [],
+  const members = (children: readonly JsonValue[]) => {
+    const { keys } = pairMembers(children, [], undefined, "xml").newer;
+    return children.flatMap((child, index) =>
+      isXmlElement(child)
+        ? [{ child, key: escapeJsonPointerToken(keys[index] ?? String(index)) }]
+        : [],
     );
   };
-  return members(value).flatMap(({ child, key }) => {
+  return members(value.children).flatMap(({ child, key }) => {
     const at = `${pointer}/children/${key}`;
-    const records = members(child);
-    return records.length > 0 &&
-      records.every(
-        ({ child: record }) =>
-          record.name === records[0]?.child.name && holdsFields(record),
-      )
-      ? records.map((record) => `${at}/children/${record.key}`)
+    return isFieldRecordList(child.children)
+      ? members(child.children).map((record) => `${at}/children/${record.key}`)
       : [at];
   });
 };
