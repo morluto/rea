@@ -116,11 +116,14 @@ const selectRows = (
   if (view.collection === "operations") return selectOperations(report, view);
   if (view.collection === "path-item-references") {
     const ids = filterSet(view.reference_ids);
+    const states = filterSet(view.states);
     const fields = view.fields ?? ["path", "reference", "target_pointer"];
     return selectViewRows(
       report.path_item_references,
       view,
-      ids === undefined ? undefined : (row) => ids.has(row.reference_id),
+      ids === undefined && states === undefined
+        ? undefined
+        : (row) => admits(ids, row.reference_id) && admits(states, row.state),
       (row) => ({
         ...pickFields(row, fields),
         reference_id: row.reference_id,
@@ -175,7 +178,7 @@ export const projectApiContractView = (
     unknowns:
       context.source_coverage.status === "partial"
         ? [
-            "This inventory is partial. Inspect limitations for coverage and query path-item-references and diagnostics for any retained source pointers.",
+            'This inventory is partial. Inspect limitations for coverage and query path-item-references with states ["unresolved","malformed"] and diagnostics for any retained source pointers.',
           ]
         : [],
   };

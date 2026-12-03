@@ -37,8 +37,9 @@ returns selected facts immediately, taking precedence over `detail`:
 `paths`, `declared_ids` and `states` filters. Filters combine by intersection;
 empty arrays select nothing. `fields` chooses columns; identity, source pointer,
 state and unknown reason remain. The other collections are
-`path-item-references` (optional `reference_ids`) and `diagnostics` (optional
-`codes`), also with fields and offset/limit. The default page contains 64 rows.
+`path-item-references` (optional `reference_ids` and `states`; select
+`["unresolved","malformed"]` to skip resolved references) and `diagnostics`
+(optional `codes`), also with fields and offset/limit. The default page contains 64 rows.
 
 Query a retained result with `inspect_analysis_view`, using the same view and
 `source: {"kind":"retained-evidence","evidence_id":"..."}`. Copy the complete

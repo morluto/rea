@@ -366,6 +366,19 @@ cliTest(
         },
       ],
     });
+    // Unresolved references stay findable without paging resolved ones.
+    expect(
+      asView(
+        await call("inspect_analysis_view", {
+          source: retained(parent),
+          view: {
+            kind: "api-contract",
+            collection: "path-item-references",
+            states: ["unresolved", "malformed"],
+          },
+        }),
+      ),
+    ).toMatchObject({ items: [], coverage: { total: 0, exhausted: true } });
     const cliResult = await cli.run({
       arguments: ["inspect-api-contract", path, "--json"],
     });
