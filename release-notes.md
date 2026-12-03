@@ -645,6 +645,7 @@
 * **readme:** add follow on X community card ([7537f37](https://github.com/morluto/rea/commit/7537f37c85261bb170a0e69530981100e798f7a6))
 * **readme:** add REA logo ([e13607b](https://github.com/morluto/rea/commit/e13607beb48909173661ec821862c9a5dfdf355b))
 * **readme:** replace the header link row with a website button ([#16250](https://github.com/morluto/rea/issues/16250)) ([7cd7f5b](https://github.com/morluto/rea/commit/7cd7f5bc85c0fc2c78d27d45ccf576a51e1e84ab))
+* **readme:** trim header badges and lead with quick start and showcases ([1279e52](https://github.com/morluto/rea/commit/1279e52ef9d0954909724692967a418cbbc0fdd1))
 * **settings:** describe the operation filter refusal ([37f2426](https://github.com/morluto/rea/commit/37f2426123e51fcc47396c2da04bdc5e1304734a))
 * **setup:** correct removed npx cache repair guidance ([#15254](https://github.com/morluto/rea/issues/15254)) ([a4d89b9](https://github.com/morluto/rea/commit/a4d89b9eb10212c17ed51c65b433538d281c4dd7))
 * **setup:** explain one-off CLI use without MCP registration ([#14973](https://github.com/morluto/rea/issues/14973)) ([5e51d46](https://github.com/morluto/rea/commit/5e51d46a31ae3b6612ca4570c5737b6977168a32))
