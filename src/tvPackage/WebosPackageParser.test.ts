@@ -174,6 +174,15 @@ describe("webOS archive boundaries", () => {
       expect(name === "control" ? result.control : result.appinfo).toBeNull();
       expect(result.coverage.truncated).toBe(true);
       expect(result.coverage.examined_manifest_bytes).toBe(0);
+      expect(result.coverage.limitations).toContain(
+        `${name} appears beyond the max_entries limit and was not parsed.`,
+      );
+      expect(result.coverage.limitations.join(" ")).not.toContain(
+        `No ${name} file was found`,
+      );
+      expect(result.coverage.limitations.join(" ")).not.toContain(
+        `No ${name} was found`,
+      );
     },
   );
   it.each(["control", "appinfo.json"])(

@@ -46,7 +46,6 @@ import {
 } from "../domain/tvPackage/tvPackage.js";
 
 const ZSTD_MAGIC = Buffer.from([0x28, 0xb5, 0x2f, 0xfd]);
-const ZSTD_WINDOW_MAX_BYTES = 2 ** 27;
 const MAX_AR_MEMBER_NAME_BYTES = 4096;
 
 export const WEBOS_LIMITATIONS = {
@@ -125,10 +124,7 @@ const decompressTarMember = async (
     let out: Buffer;
     try {
       out = zstdDecompressSync(raw, {
-        maxOutputLength: Math.max(
-          1,
-          Math.min(budget.remaining, ZSTD_WINDOW_MAX_BYTES),
-        ),
+        maxOutputLength: budget.remaining,
       });
     } catch (cause: unknown) {
       if (
@@ -282,6 +278,7 @@ const walkTarEntries = (
   readonly truncated: boolean;
   readonly manifests: TarEntryRecord[];
   readonly duplicateManifests: boolean;
+  readonly manifestBeyondLimit: boolean;
 } => {
   if (tarBytes.byteLength % TAR_BLOCK_BYTES !== 0)
     throw malformedInput(
@@ -370,6 +367,7 @@ const walkTarEntries = (
     entries,
     manifests,
     duplicateManifests: manifestCount > 1,
+    manifestBeyondLimit: manifestCount > 0 && manifests.length === 0,
     totalEntries,
     truncated: totalEntries > maxEntries,
   };
@@ -588,7 +586,11 @@ const readControlArchive = async (
           "Duplicate control manifest candidates were not parsed.",
         );
       } else if (controlEntry === undefined) {
-        limitations.add(WEBOS_LIMITATIONS.noControl);
+        limitations.add(
+          walked.manifestBeyondLimit
+            ? "control appears beyond the max_entries limit and was not parsed."
+            : WEBOS_LIMITATIONS.noControl,
+        );
       } else if (
         controlEntry.typeflag !== 0 &&
         controlEntry.typeflag !== TAR_TYPEFLAGS.regular[0]
@@ -678,7 +680,11 @@ const readAppInfo = (
       "Duplicate appinfo.json manifest candidates were not parsed.",
     );
   } else if (appInfoEntry === undefined) {
-    limitations.add(WEBOS_LIMITATIONS.noAppInfo);
+    limitations.add(
+      walked.manifestBeyondLimit
+        ? "appinfo.json appears beyond the max_entries limit and was not parsed."
+        : WEBOS_LIMITATIONS.noAppInfo,
+    );
   } else if (
     appInfoEntry.typeflag !== 0 &&
     appInfoEntry.typeflag !== TAR_TYPEFLAGS.regular[0]
