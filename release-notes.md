@@ -265,6 +265,7 @@
 * **analysis-view:** share retained capture facet paging ([#16189](https://github.com/morluto/rea/issues/16189)) ([ac37460](https://github.com/morluto/rea/commit/ac37460f8e964dc01aaa1c236eee50f7029c8529))
 * **android:** share boot component placement ([#16110](https://github.com/morluto/rea/issues/16110)) ([cccee45](https://github.com/morluto/rea/commit/cccee4500d1054355a1ca2e01f1332cdf61ef994))
 * **android:** share named member paging ([#15850](https://github.com/morluto/rea/issues/15850)) ([1f51cd9](https://github.com/morluto/rea/commit/1f51cd9adfe644ea9a174e85045b21c11c57517b))
+* **android:** share ProGuard ambiguity results ([#16297](https://github.com/morluto/rea/issues/16297)) ([827222b](https://github.com/morluto/rea/commit/827222b1fb0622ec75cb3cc876062337906b125e))
 * **android:** share reference page assembly ([#16114](https://github.com/morluto/rea/issues/16114)) ([0f464dd](https://github.com/morluto/rea/commit/0f464ddd7e09f6e994980e162ffbc1acd53d3417))
 * **android:** share super table record context ([#16010](https://github.com/morluto/rea/issues/16010)) ([a7c1206](https://github.com/morluto/rea/commit/a7c1206b5bfce9c78a37af9270f221b533aedf20))
 * **api-contract:** share parser heap admission ([#15725](https://github.com/morluto/rea/issues/15725)) ([cacaefe](https://github.com/morluto/rea/commit/cacaefe8f827b6bc01ea511df04380a2bd410805))
