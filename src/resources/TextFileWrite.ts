@@ -41,13 +41,13 @@ export interface TextWriteCancellation {
 }
 
 /**
- * Whether an existing destination may be replaced. `exceptOpenTarget` allows
- * replacement except of the open analysis target's files, compared by device
- * and inode so another spelling of the same file is still refused.
+ * Whether an existing destination may be replaced. `except` allows replacement
+ * except of the named files, compared by device and inode so another spelling
+ * of the same file is still refused; `role` names them in the refusal.
  */
 export type TextFileOverwrite =
   | boolean
-  | { readonly exceptOpenTarget: readonly string[] };
+  | { readonly except: readonly string[]; readonly role: string };
 
 type TextWriteResult<Failure = EvidenceFileError | AnalysisCancelledError> =
   Result<{ readonly path: string; readonly bytes: number }, Failure>;
@@ -140,12 +140,12 @@ const writeTextPartsOwned = async (
         );
       if (
         typeof overwrite === "object" &&
-        (await isAnyOf(existing, overwrite.exceptOpenTarget))
+        (await isAnyOf(existing, overwrite.except))
       )
         return err(
           new EvidenceFileError("write", "exists", {
             path: requestedPath,
-            userMessage: `${requestedPath} is the open analysis target; choose another destination.`,
+            userMessage: `${requestedPath} is ${overwrite.role}; choose another destination.`,
           }),
         );
     }
