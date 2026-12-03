@@ -8,7 +8,7 @@ import {
   contentDirectories,
   directoryOf,
   hasIosFamilyLayout,
-  isWithin,
+  isWithinAnyRoot,
   joinPath,
   namedDirectory,
   type AppleAnatomyEntry,
@@ -222,12 +222,13 @@ const placementScope = (
   inventoryComplete: boolean,
 ): PlacementScope => {
   const files = new Set(fileEntries(tree).map(({ path }) => path));
+  const rootSet = new Set(roots);
   // Complete inventories list every enclosing entry, so an unlisted path there
   // is an implied directory. Partial pages can omit an archive's own entry.
   const unlisted = (path: string): boolean =>
     !inventoryComplete && !tree.listedDirectories.has(path);
   const ancestors = (path: string): Placement => {
-    if (!roots.some((root) => isWithin(path, root))) return null;
+    if (!isWithinAnyRoot(path, rootSet)) return null;
     // A selected archive is the inventory itself, not an entry, so only a
     // file inside the inventory can make this path an archive member.
     const enclosing = ancestorsOf(path);
@@ -438,12 +439,10 @@ const resourceDirectories = (
 ): string[] =>
   bundle.layout === "shallow"
     ? []
-    : contentDirectories(bundle.path, bundle.layout, tree).flatMap(
-        (directory) => {
-          const resources = namedDirectory(tree, directory, "Resources");
-          return resources === null ? [] : [resources];
-        },
-      );
+    : contentDirectories(bundle.path, tree).flatMap((directory) => {
+        const resources = namedDirectory(tree, directory, "Resources");
+        return resources === null ? [] : [resources];
+      });
 
 /** Child names with one kind each; a file wins over directories implied by its members. */
 const childKinds = (
@@ -503,7 +502,7 @@ const codeLocationNames = (bundle: Bundle): readonly (readonly string[])[] => {
 };
 
 const codeLocations = (bundle: Bundle, tree: AppleBundleTree): string[] =>
-  contentDirectories(bundle.path, bundle.layout, tree).flatMap((directory) =>
+  contentDirectories(bundle.path, tree).flatMap((directory) =>
     codeLocationNames(bundle).flatMap((names) => {
       let location: string | null = directory;
       for (const name of names)

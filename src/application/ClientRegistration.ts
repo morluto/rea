@@ -4,23 +4,26 @@ import {
   gooseEnvironmentField,
 } from "./ClientRegistrationSource.js";
 import { PRODUCT_IDENTITY } from "../identity.js";
+import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import { jsonRecordSchema } from "../domain/jsonRecord.js";
 
 import { ConfigurationError } from "../domain/configurationErrors.js";
 import { err, ok, type Result } from "../domain/result.js";
+import type { McpToolTimeoutInputs } from "../config/mcpStartupPolicy.js";
 import {
-  MCP_STARTUP_POLICY,
-  recommendedMcpToolTimeoutMs,
-  recommendedMcpToolTimeoutSeconds,
-  type McpToolTimeoutInputs,
-} from "../config/mcpStartupPolicy.js";
-import {
-  clientConfigurationRecordSchema,
+  clientServerForcedEnabled,
+  clientServerListedDisabled,
   clientRegistrationEntry,
   clientRegistrationLauncherEntry,
+  clientConfigurationSyntaxName,
+  clientServerRowsReplace,
+  openCodeDisabled,
+  type ClientConfigurationDocument,
   type ClientRegistrationDialect,
 } from "./ClientConfigurationDocument.js";
-import type { SetupClient } from "./SupportedClients.js";
+import { clientConfigurationRecordSchema } from "./ClientConfigurationValues.js";
+import { clientDeadlines, type SetupClient } from "./SupportedClients.js";
+import { planClientDeadlines } from "./ClientDeadlines.js";
 import {
   stdioSelectingFields,
   type ClientRegistrationTarget,
@@ -31,7 +34,8 @@ import {
   type ClientRegistrationCommandIdentity,
 } from "./ClientRegistrationIdentity.js";
 import { CURRENT_ENTRYPOINT_PATH } from "../process/CurrentEntrypointPath.js";
-import { dshToolCallTimeout } from "./DshCordisPatch.js";
+import { dshDeadlineValue } from "./DshCordisPatch.js";
+import { clientRegistrationCommandLookup } from "./ClientRegistrationEnvironment.js";
 
 const tomlTimeoutSchema = z.union([
   z.number().positive(),
@@ -74,19 +78,64 @@ const registrationSchema = launcherSchema.extend({
 });
 
 export type ClientRegistration = z.output<typeof registrationSchema>;
+const registrationActivationSchema = registrationSchema
+  .pick({ disabled: true, enabled: true })
+  .passthrough();
+
+// Codex, Kimi Code and Pi use enabled. Devin uses disabled. Grok reads its
+// disable list. OpenCode's effective document already uses the selected dialect.
+const ignoresDisabledKey = new Set(["codex", "kimi", "pi"]);
+const ignoresEnabledKey = new Set(["devin"]);
+
+/** Interpret activation on the effective, validated registration. */
+export const clientRegistrationActivation = (
+  registration: z.output<typeof registrationActivationSchema>,
+  client: SetupClient,
+  parsed: ClientConfigurationDocument,
+): "enabled" | "disabled" => {
+  // Shared storage also serves ZCode. Its flag binds every reader of the row.
+  const sharedDisabled =
+    (parsed.dialect === "zcode" ||
+      parsed.dialect === "zcode_fallback" ||
+      client.sharedRegistration === true) &&
+    registration.enable === false;
+  return (client.format !== "grok" &&
+    !ignoresDisabledKey.has(client.name) &&
+    registration.disabled === true) ||
+    (registration.enabled === false &&
+      !ignoresEnabledKey.has(client.registrationProfile.nativeClient) &&
+      !clientServerForcedEnabled(parsed, PRODUCT_IDENTITY.mcpServerKey)) ||
+    sharedDisabled ||
+    clientServerListedDisabled(parsed, PRODUCT_IDENTITY.mcpServerKey)
+    ? "disabled"
+    : "enabled";
+};
 
 // https://developers.openai.com/codex/config-reference/#mcp_servers
 const codexApprovalModeSchema = z.enum(["auto", "prompt", "writes", "approve"]);
 const codexToolPolicySchema = z
   .object({
     approval_mode: codexApprovalModeSchema.optional(),
-    output_token_limit: z
-      .union([z.number().int().positive(), z.bigint().positive()])
-      .optional(),
+    output_token_limit: z.bigint().positive().optional(),
   })
   .passthrough();
 const codexPolicySchema = z
   .object({
+    startup_timeout_ms: z.bigint().nonnegative().optional(),
+    cwd: z.string().optional(),
+    required: z.boolean().optional(),
+    supports_parallel_tool_calls: z.boolean().optional(),
+    env_vars: z
+      .array(
+        z.union([
+          z.string(),
+          z.strictObject({
+            name: z.string(),
+            source: z.enum(["local", "remote"]).optional(),
+          }),
+        ]),
+      )
+      .optional(),
     default_tools_approval_mode: codexApprovalModeSchema.optional(),
     enabled_tools: z.array(z.string()).optional(),
     disabled_tools: z.array(z.string()).optional(),
@@ -110,6 +159,18 @@ const registrationError = (error: z.ZodError): ConfigurationError =>
       constraint: issue.message,
     })),
   });
+
+/** Read activation from an effective row regardless of its transport. */
+export const parseClientRegistrationActivation = (
+  value: unknown,
+  client: SetupClient,
+  document: ClientConfigurationDocument,
+): Result<"enabled" | "disabled", ConfigurationError> => {
+  const parsed = registrationActivationSchema.safeParse(value);
+  return parsed.success
+    ? ok(clientRegistrationActivation(parsed.data, client, document))
+    : err(registrationError(parsed.error));
+};
 
 /** Launcher identity remains usable when unrelated readiness settings are invalid. */
 export const parseClientRegistrationLauncher = (
@@ -154,12 +215,12 @@ export const clientRegistrationOwnership = (
     dialect: client.format ?? "json",
     profile: client.registrationProfile,
   });
-  return parsed.ok
-    ? classifyClientRegistrationCommand(
-        [parsed.value.command, ...parsed.value.args],
-        currentCommandPath,
-      )
-    : "unknown";
+  if (!parsed.ok) return "unknown";
+  return classifyClientRegistrationCommand(
+    [parsed.value.command, ...parsed.value.args],
+    currentCommandPath,
+    clientRegistrationCommandLookup(value, client),
+  );
 };
 
 /** Explain the same ownership admission decision in setup and doctor. */
@@ -167,7 +228,7 @@ export const clientRegistrationOwnershipRemediation = (
   ownership: Exclude<ClientRegistrationCommandIdentity, "owned">,
   paths: readonly string[],
 ): string =>
-  `The existing "${PRODUCT_IDENTITY.mcpServerKey}" registration read from ${paths.join(", ")} has ${ownership} ownership and was not changed. Review its launcher and manually rename or remove that registration before rerunning setup. A different installation path does not prove REA ownership.`;
+  `The existing "${PRODUCT_IDENTITY.mcpServerKey}" registration read from ${paths.join(", ")} has ${ownership} ownership and was not changed. Review its launcher and manually rename or remove that registration before rerunning setup. A different launcher path proves REA ownership only when it resolves to the CLI script of an installed ${PRODUCT_IDENTITY.packageName} package.`;
 
 /** Policy belongs to the client dialect, and is validated before refresh writes. */
 const validateClientPolicy = (
@@ -196,7 +257,7 @@ export const parseClientRegistrationPolicy = (
     const parsed = registrationSchema
       .pick({ command: true, args: true, serverName: true, transport: true })
       .extend({
-        toolCallTimeoutMs: z.unknown().transform(dshToolCallTimeout).optional(),
+        toolCallTimeoutMs: z.unknown().transform(dshDeadlineValue).optional(),
       })
       .strip()
       .safeParse(value);
@@ -376,7 +437,9 @@ export const replaceClientRegistrationLauncher = (
   const defaults = clientRegistrationEntry(dialect, command, {});
   // Layered native clients inherit policy without copying it into the edited
   // fragment. Defaults must not override an explicitly configured lower layer.
-  const inheritedPolicy = clientConfigurationRecordSchema.safeParse(inherited);
+  const inheritedPolicy = clientConfigurationRecordSchema.safeParse(
+    clientServerRowsReplace(dialect) ? undefined : inherited,
+  );
   if (inheritedPolicy.success)
     for (const key of Object.keys(defaults))
       if (
@@ -385,18 +448,14 @@ export const replaceClientRegistrationLauncher = (
           // Goose reads its `env` alias as `envs`.
           (dialect === "goose" &&
             key === "envs" &&
-            inheritsGooseEnvironmentAlias(inherited)) ||
-          (dialect === "opencode" &&
-            key === "enabled" &&
-            Object.hasOwn(inheritedPolicy.data, "disabled")))
+            inheritsGooseEnvironmentAlias(inherited)))
       )
         delete defaults[key];
-  // V1 already accepts a disabled policy. Adding enabled:true would override
-  // that existing activation dialect when OpenCode migrates the row.
   if (
     dialect === "opencode" &&
-    source !== undefined &&
-    Object.hasOwn(source, "disabled")
+    (openCodeDisabled(retained, dialect) !== undefined ||
+      (inheritedPolicy.success &&
+        openCodeDisabled(inheritedPolicy.data, dialect) !== undefined))
   )
     delete defaults.enabled;
   const launcher = clientRegistrationLauncherEntry(dialect, command);
@@ -452,6 +511,8 @@ export const refreshClientRegistration = (
   environment: Readonly<Record<string, string>>,
   previous: unknown,
   timeoutInputs: McpToolTimeoutInputs,
+  launcherEnvironment: Readonly<NodeJS.ProcessEnv> = process.env,
+  platform: NodeJS.Platform = HOST_PLATFORM.platform,
 ): Result<Record<string, unknown>, ConfigurationError> => {
   const target = { dialect, profile: client.registrationProfile };
   const facts = clientRegistrationSourceFacts(target, command, previous);
@@ -465,7 +526,12 @@ export const refreshClientRegistration = (
     : undefined;
   const launcher =
     priorCommand !== undefined &&
-    equivalentClientRegistrationCommands(priorCommand, command)
+    equivalentClientRegistrationCommands(
+      priorCommand,
+      command,
+      launcherEnvironment,
+      platform,
+    )
       ? priorCommand
       : command;
   const defaults = clientRegistrationEntry(dialect, launcher, environment);
@@ -499,29 +565,18 @@ export const refreshClientRegistration = (
     existing.enable === false
   )
     registration.enable = false;
-  if (client.name === "codex" || client.name === "grok_build")
-    registration.startup_timeout_sec =
-      positiveTimeout(existing.startup_timeout_sec) ??
-      MCP_STARTUP_POLICY.codexStartupTimeoutSeconds;
-  if (client.name === "codex")
-    registration.tool_timeout_sec =
-      positiveTimeout(existing.tool_timeout_sec) ??
-      recommendedMcpToolTimeoutSeconds(timeoutInputs);
-  if (client.name === "kimi") {
-    registration.startupTimeoutMs =
-      positiveTimeout(existing.startupTimeoutMs) ??
-      MCP_STARTUP_POLICY.kimiStartupTimeoutMs;
-    registration.toolTimeoutMs =
-      positiveTimeout(existing.toolTimeoutMs) ??
-      recommendedMcpToolTimeoutMs(timeoutInputs);
-  }
+  for (const { write } of planClientDeadlines(
+    clientDeadlines(client),
+    existing,
+    timeoutInputs,
+  ))
+    if (write !== undefined)
+      registration[write.setting.key] =
+        // TOML integers and floating-point values have distinct native types.
+        dialect !== "opencode_v2" &&
+        dialect !== "unsupported" &&
+        clientConfigurationSyntaxName(dialect) === "TOML"
+          ? BigInt(write.value)
+          : write.value;
   return ok(registration);
-};
-
-const positiveTimeout = (value: unknown): number | bigint | undefined => {
-  // TOML keeps integers beyond the safe Number range exact as bigint.
-  if (typeof value === "bigint") return value > 0n ? value : undefined;
-  return typeof value === "number" && Number.isFinite(value) && value > 0
-    ? value
-    : undefined;
 };

@@ -1,5 +1,6 @@
+import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
-import { AnalysisUnsupportedTargetError } from "../analysisErrorCore.js";
+import { unsupportedTarget } from "../analysisErrorCore.js";
 import { err, ok } from "../result.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
@@ -23,6 +24,8 @@ export const createApiSurfaceAccumulator = (
   return new WebNetworkApiSurfaceAccumulator(
     undefined,
     selected?.include_query_parameter_names === true,
+    undefined,
+    selected?.include_request_header_names === true,
   );
 };
 
@@ -34,9 +37,10 @@ export const projectWebNetworkApiSurfaceView = (
 ) => {
   if (view.kind !== "api-surface")
     return err(
-      new AnalysisUnsupportedTargetError(
+      unsupportedTarget(
         "inspect_analysis_view",
         parent.evidenceId,
+        "evidence",
         `View ${view.kind} is unsupported for parent operation ${parent.operation}; api-surface requires inspect_web_network_capture.`,
       ),
     );
@@ -51,6 +55,11 @@ export const projectWebNetworkApiSurfaceView = (
     ...(view.include_query_parameter_names === true
       ? [
           "Observed query parameter names do not establish required parameters, value types or a complete API schema.",
+        ]
+      : []),
+    ...(view.include_request_header_names === true
+      ? [
+          "Observed header, cookie and set-cookie names do not establish authentication, session semantics or a complete header schema; no values are copied.",
         ]
       : []),
     ...(capture.records.length < capture.total_records
@@ -68,9 +77,7 @@ export const projectWebNetworkApiSurfaceView = (
   return ok({
     kind: "api-surface" as const,
     view,
-    parent_evidence_id: parent.evidenceId,
-    parent_operation: "inspect_web_network_capture" as const,
-    parent_digest: parent.evidenceId.slice(3),
+    ...viewParentIdentity(parent, "inspect_web_network_capture"),
     artifact: { path: capture.artifact.path, sha256: capture.artifact.sha256 },
     records: {
       examined: capture.records.length,

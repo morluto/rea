@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, onTestFinished } from "vitest";
+import { readArtifactInspection } from "../support/cli/artifactInspection.js";
 import { cliTest } from "../support/cli/cliFixture.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import {
@@ -13,7 +14,9 @@ import {
 } from "../../src/artifacts/fit/FitImage.fixture.js";
 import {
   cells,
+  devicetreeFixture,
   dtString,
+  type FixtureNode,
 } from "../../src/domain/firmware/devicetree.fixture.js";
 import { parseEvidence } from "../../src/domain/evidence.js";
 import { artifactInspectionResultSchema } from "../../src/domain/artifactInspection.js";
@@ -36,13 +39,7 @@ cliTest.for(cases)(
     const inspected = await cli.run({
       arguments: ["inspect-artifact", source, "--json"],
     });
-    expect(inspected.exitCode, inspected.stdout + inspected.stderr).toBe(0);
-    const inspection = artifactInspectionResultSchema.parse(
-      parseEvidence(inspected.json).normalized_result,
-    );
-    const graph = artifactInventoryResultSchema.parse(
-      inspection.substeps[0]?.evidence.normalized_result,
-    );
+    const { inspection, graph } = readArtifactInspection(inspected);
     expect(graph.manifest.root_format).toBe("fit");
     expect(
       graph.occurrences.find((row) => row.logical_path === ".")
@@ -83,6 +80,46 @@ cliTest.for(cases)(
       ).toBe(0);
   },
 );
+
+cliTest("reports the fixed FIT devicetree depth limit", async ({ cli }) => {
+  const directory = await createTestTempDirectory("rea-fit-depth-cli-");
+  const source = join(directory, "boot.itb");
+  const inspect = async (depth: number) => {
+    let metadata: FixtureNode = { name: "leaf" };
+    for (let level = 2; level < depth; level++)
+      metadata = { name: "nested", children: [metadata] };
+    await writeFile(
+      source,
+      devicetreeFixture({
+        name: "",
+        children: [
+          {
+            name: "images",
+            children: [{ name: "kernel", properties: { data: FIT_KERNEL } }],
+          },
+          metadata,
+        ],
+      }),
+    );
+    return await cli.run({
+      arguments: ["inspect-artifact", source, "--json"],
+    });
+  };
+  const admitted = await inspect(64);
+  const { graph } = readArtifactInspection(admitted);
+  expect(graph.manifest.root_format).toBe("fit");
+
+  const refused = await inspect(65);
+  expect(refused.json).toMatchObject({
+    code: "partial",
+    retryable: false,
+    details: {
+      boundary: "capacity",
+      detail: expect.stringContaining("fixed max_depth"),
+      reported_limits: { boundary: "max_depth", maximum: 64 },
+    },
+  });
+});
 
 cliTest("rejects a FIT hash mismatch through the CLI", async ({ cli }) => {
   const directory = await createTestTempDirectory("rea-fit-invalid-cli-");
@@ -137,13 +174,7 @@ cliTest.for([
     const inspected = await cli.run({
       arguments: ["inspect-artifact", source, "--json"],
     });
-    expect(inspected.exitCode, inspected.stdout + inspected.stderr).toBe(0);
-    const inspection = artifactInspectionResultSchema.parse(
-      parseEvidence(inspected.json).normalized_result,
-    );
-    const graph = artifactInventoryResultSchema.parse(
-      inspection.substeps[0]?.evidence.normalized_result,
-    );
+    const { inspection, graph } = readArtifactInspection(inspected);
     expect(
       graph.occurrences.find((row) => row.logical_path === "images/kernel.bin")
         ?.format_metadata,
@@ -188,13 +219,7 @@ cliTest.for([true, false])(
       );
       return;
     }
-    expect(inspected.exitCode, inspected.stdout + inspected.stderr).toBe(0);
-    const inspection = artifactInspectionResultSchema.parse(
-      parseEvidence(inspected.json).normalized_result,
-    );
-    const graph = artifactInventoryResultSchema.parse(
-      inspection.substeps[0]?.evidence.normalized_result,
-    );
+    const { graph } = readArtifactInspection(inspected);
     const target = graph.occurrences.find(
       (row) => row.logical_path === "images/target.bin",
     );
@@ -240,13 +265,7 @@ cliTest(
     const response = await cli.run({
       arguments: ["inspect-artifact", source, "--json"],
     });
-    expect(response.exitCode, response.stdout + response.stderr).toBe(0);
-    const inspection = artifactInspectionResultSchema.parse(
-      parseEvidence(response.json).normalized_result,
-    );
-    const graph = artifactInventoryResultSchema.parse(
-      inspection.substeps[0]?.evidence.normalized_result,
-    );
+    const { graph } = readArtifactInspection(response);
     expect(
       graph.occurrences.find((row) => row.logical_path === "images/plain.bin")
         ?.format_metadata,
@@ -450,13 +469,7 @@ cliTest.for([
     const inspected = await cli.run({
       arguments: ["inspect-artifact", source, "--json"],
     });
-    expect(inspected.exitCode, inspected.stdout + inspected.stderr).toBe(0);
-    const inspection = artifactInspectionResultSchema.parse(
-      parseEvidence(inspected.json).normalized_result,
-    );
-    const graph = artifactInventoryResultSchema.parse(
-      inspection.substeps[0]?.evidence.normalized_result,
-    );
+    const { graph } = readArtifactInspection(inspected);
     expect(
       graph.occurrences.find((row) => row.logical_path === "images/kernel.bin")
         ?.format_metadata,

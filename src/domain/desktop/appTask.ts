@@ -1,7 +1,11 @@
-import { isPortableBundleName } from "../portableBundleName.js";
+import {
+  isPortableBundleName,
+  PORTABLE_BUNDLE_NAME_CONSTRAINT,
+} from "../portableBundleName.js";
 import { z } from "zod";
 
 import { jsonRecordSchema } from "../jsonRecord.js";
+import { jsonPointerSyntaxProblem } from "../jsonPointer.js";
 import { jsonValueSchema, type JsonValue } from "../jsonValue.js";
 import { err, ok, type Result } from "../result.js";
 import { describeValidationFailure } from "../validationFailure.js";
@@ -290,8 +294,11 @@ const pointerProblem = (check: PointerCheck): string | undefined => {
     return check.kind === "member_count"
       ? undefined
       : "the empty pointer names the whole file; point at the value that changed";
-  if (!check.pointer.startsWith("/"))
+  const syntax = jsonPointerSyntaxProblem(check.pointer);
+  if (syntax === "missing-slash")
     return `pointer ${JSON.stringify(check.pointer)} must start with /`;
+  if (syntax === "invalid-escape")
+    return `pointer ${JSON.stringify(check.pointer)} uses an invalid escape; use ~0 or ~1 for ~ or /`;
   return check.kind === "text_contains" &&
     check.normalize_whitespace === true &&
     collapseWhitespace(check.value) === ""
@@ -409,7 +416,7 @@ export const parseDesktopTask = (
   const { name, prompt, checks, readers } = parsed.data;
   if (!isPortableBundleName(name) || name === "smoke")
     return err(
-      `name ${JSON.stringify(name)} must be a portable bundle name other than smoke: lowercase letters, digits and hyphens.`,
+      `name ${JSON.stringify(name)} must be a portable bundle name other than smoke: ${PORTABLE_BUNDLE_NAME_CONSTRAINT}.`,
     );
   if (prompt.trim() === DRAFT_PROMPT)
     return err(

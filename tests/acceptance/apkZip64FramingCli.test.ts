@@ -82,7 +82,7 @@ const expectRefusal = async (
 };
 
 cliTest(
-  "classifies damaged Zip64 framing as input errors through CLI and stdio MCP",
+  "classifies damaged Zip64 framing as a malformed target through CLI and stdio MCP",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-apk-zip64-framing-");
     const path = join(root, "selected.apk");
@@ -132,26 +132,26 @@ cliTest(
         diagnosticOffset: locatorOffset + 4,
         detail: "Zip64 EOCD disk is outside the declared disk count",
       },
+      {
+        at: recordOffset + 24,
+        value: 0,
+        diagnosticOffset: recordOffset + 24,
+        detail: "single-disk Zip64 entry counts disagree",
+      },
     ];
     for (const scenario of cases) {
       const bytes = Uint8Array.from(fixture.bytes);
       new DataView(bytes.buffer).setUint32(scenario.at, scenario.value, true);
+      // Damaged framing is the selected target's bytes, not the request.
       await expectRefusal(cli, path, bytes, {
-        code: "invalid_request",
-        category: "invalid_input",
+        code: "unsupported_target",
+        category: "unsupported_target",
         retryable: false,
-        recovery: {
-          kind: "inspect_input_contract",
-          operation: "inspect_apk_signature",
-        },
         details: {
-          issues: [
-            {
-              path: ["path"],
-              reason: "invalid_value",
-              message: `Damaged ZIP/APK at byte ${String(scenario.diagnosticOffset)}: ${scenario.detail}.`,
-            },
-          ],
+          path,
+          failure_kind: "malformed",
+          offset: scenario.diagnosticOffset,
+          reason: `Damaged ZIP/APK at byte ${String(scenario.diagnosticOffset)}: ${scenario.detail}.`,
         },
       });
     }
@@ -189,16 +189,11 @@ cliTest(
       const bytes = Uint8Array.from(original);
       new DataView(bytes.buffer).setUint16(eocd + 8, entriesOnDisk, true);
       await expectRefusal(cli, path, bytes, {
-        code: "invalid_request",
-        category: "invalid_input",
+        code: "unsupported_target",
+        category: "unsupported_target",
         details: {
-          issues: [
-            {
-              path: ["path"],
-              reason: "invalid_value",
-              message: expect.stringContaining(`byte ${String(eocd + 8)}`),
-            },
-          ],
+          failure_kind: "malformed",
+          reason: expect.stringContaining(`byte ${String(eocd + 8)}`),
         },
       });
     }
@@ -219,11 +214,29 @@ cliTest(
       fixture.recordOffset + 48,
     ]) {
       const bytes = Uint8Array.from(fixture.bytes);
-      new DataView(bytes.buffer).setBigUint64(at, 1n << 53n, true);
+      const view = new DataView(bytes.buffer);
+      const tooWide = 1n << 53n;
+      view.setBigUint64(at, tooWide, true);
+      if (at === fixture.recordOffset + 32)
+        view.setBigUint64(fixture.recordOffset + 24, tooWide, true);
       await expectRefusal(cli, path, bytes, {
         code: "unsupported_target",
         category: "unsupported_target",
         message: expect.stringContaining("safe range"),
+        details: { path },
+      });
+    }
+    for (const at of [
+      fixture.eocdOffset + 6,
+      fixture.recordOffset + 16,
+      fixture.recordOffset + 20,
+    ]) {
+      const bytes = Uint8Array.from(fixture.bytes);
+      new DataView(bytes.buffer).setUint16(at, 1, true);
+      await expectRefusal(cli, path, bytes, {
+        code: "unsupported_target",
+        category: "unsupported_target",
+        message: expect.stringContaining("selected single disk"),
         details: { path },
       });
     }

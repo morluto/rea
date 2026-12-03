@@ -1,4 +1,6 @@
-import { decodeStrictUtf8 } from "../../domain/strictUtf8.js";
+import { constants as bufferConstants } from "node:buffer";
+import { readFileHandleRange } from "../../filesystem/readFileHandleRange.js";
+import { Utf8NdjsonLineBuffer } from "../../process/Utf8NdjsonLineBuffer.js";
 import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import {
@@ -45,10 +47,11 @@ import {
   type OwnedLease,
 } from "../../process/OwnedLease.js";
 import type { RetainedResourceScope } from "../../ports/AnalysisProvider.js";
-import { ExportResources } from "./exportResources.js";
+import { ExportResources, type StagedExportFile } from "./exportResources.js";
 import { decompileInputError } from "./inputError.js";
-import { compareProcedureAddresses } from "./selection.js";
+import { sortByProcedureAddress } from "./selection.js";
 import { sha256Hex } from "../../kernel/sha256Hex.js";
+import { reportedSystemCode } from "../../kernel/reportedSystemCode.js";
 
 export interface ExportIdentity {
   readonly targetSha256: string | null;
@@ -80,11 +83,12 @@ export const classifyOutputPath = async (
     (cause: unknown) => cause,
   );
   if (!isDirectoryStat(listed)) {
-    if (resume && nodeCode(listed) === "ENOENT")
+    if (resume && reportedSystemCode(listed) === "ENOENT")
       return err(
         decompileInputError(
           "output_directory",
           "Resume requires an existing export directory. Omit resume to start a new export.",
+          "Omit resume to start a new export, or name the existing export directory.",
         ),
       );
     return missingOrRejected(stripped, listed);
@@ -94,6 +98,7 @@ export const classifyOutputPath = async (
       decompileInputError(
         "output_directory",
         "Output directory already exists. Pass resume to continue an export that matches this target and analysis profile.",
+        "Pass resume to continue the export, or choose a new output_directory.",
       ),
     );
   const root = await realpath(stripped).catch((cause: unknown) => cause);
@@ -193,43 +198,63 @@ export class DecompileExport {
     return relativePath;
   }
 
+  /**
+   * Append records in order with one write and one sync. A caller publishes
+   * each record's file before appending, so no journal line, synced or not,
+   * names content that was not synced first.
+   */
   async append(
-    record: DecompileDirectoryFunctionRecord,
+    records: readonly DecompileDirectoryFunctionRecord[],
   ): Promise<Result<void, AnalysisError>> {
-    const line = decompileJournalLineSchema.safeParse({
-      kind: "function",
-      ...record,
-    });
-    if (!line.success || line.data.kind !== "function")
-      return err(
-        new AnalysisOutputError(
+    const lines: DecompileDirectoryFunctionRecord[] = [];
+    let text = "";
+    let invalid: AnalysisOutputError | undefined;
+    for (const record of records) {
+      const line = decompileJournalLineSchema.safeParse({
+        kind: "function",
+        ...record,
+      });
+      // Records before an invalid one are still appended, as they were when
+      // each record was appended on its own.
+      if (!line.success || line.data.kind !== "function") {
+        invalid = new AnalysisOutputError(
           "decompile_all",
           "decompile journal record is invalid",
-        ),
-      );
-    const written = await this.journal
-      .writeFile(`${JSON.stringify(line.data)}\n`)
-      .then(() => this.journal.sync())
-      .then(
-        () => true,
-        () => false,
-      );
-    if (!written)
-      return err(
-        new AnalysisOutputError(
+        );
+        break;
+      }
+      text += `${JSON.stringify(line.data)}\n`;
+      // The journal schema owns the parsed snapshot, including nested fields;
+      // the caller may change its input while the append is pending.
+      const { kind: _kind, ...committed } = line.data;
+      lines.push(committed);
+    }
+    if (lines.length > 0) {
+      const written = await this.journal
+        .writeFile(text)
+        .then(() => this.journal.sync())
+        .then(
+          () => true,
+          () => false,
+        );
+      if (!written) {
+        const failure = new AnalysisOutputError(
           "decompile_all",
           "decompile journal could not be updated",
-        ),
-      );
-    // The journal schema owns the parsed snapshot, including nested fields;
-    // the caller may have changed its input while the append was pending.
-    const { kind: _kind, ...committed } = line.data;
-    this.records.set(committed.address, committed);
-    if (committed.status === "written")
-      this.written.set(committed.address, committed);
-    if (committed.relative_path !== undefined)
-      reservePath(this.paths, committed.relative_path, committed.address);
-    return ok(undefined);
+        );
+        // The records before the invalid one failed first; it stays behind.
+        if (invalid !== undefined) failure.retainSecondaryFailure(invalid);
+        return err(failure);
+      }
+    }
+    for (const committed of lines) {
+      this.records.set(committed.address, committed);
+      if (committed.status === "written")
+        this.written.set(committed.address, committed);
+      if (committed.relative_path !== undefined)
+        reservePath(this.paths, committed.relative_path, committed.address);
+    }
+    return invalid === undefined ? ok(undefined) : err(invalid);
   }
 
   async writeIndex(input: {
@@ -266,9 +291,7 @@ export class DecompileExport {
         inventory_limitations: [...input.latestRun.inventoryLimitations],
       },
       limitations: [...input.limitations],
-      functions: [...this.records.values()].sort((left, right) =>
-        compareProcedureAddresses(left.address, right.address),
-      ),
+      functions: sortByProcedureAddress([...this.records.values()]),
     });
     if (!index.success)
       return err(
@@ -284,8 +307,31 @@ export class DecompileExport {
     );
   }
 
-  commitFunctionFile(relativePath: string, bytes: Buffer): Promise<FileCommit> {
-    return commitFunctionFile(this.root, relativePath, bytes, this.resources);
+  /**
+   * Write and sync a function file's bytes in staging. Nothing appears under
+   * a final name until `commitFunctionFile`. Never rejects.
+   */
+  stageFunctionFile(bytes: Buffer): Promise<StagedExportFile> {
+    return this.resources.stage(bytes);
+  }
+
+  commitFunctionFile(
+    relativePath: string,
+    bytes: Buffer,
+    staged: StagedExportFile,
+  ): Promise<FileCommit> {
+    return commitFunctionFile(
+      this.root,
+      relativePath,
+      bytes,
+      staged,
+      this.resources,
+    );
+  }
+
+  /** Drop staged bytes whose function this run will not record. */
+  discardStaged(staged: StagedExportFile): Promise<void> {
+    return this.resources.discardStaged(staged);
   }
 
   hashFile(relativePath: string, signal?: AbortSignal): Promise<string> {
@@ -401,6 +447,7 @@ const openResumedJournal = async (
       decompileInputError(
         "output_directory",
         "The decompile journal could not be repaired after an interrupted write.",
+        "Choose a new output_directory to start a fresh export.",
       ),
     );
   }
@@ -444,20 +491,26 @@ export type FileCommit =
   | { readonly status: "error"; readonly error: AnalysisError };
 
 /**
- * Publish bytes with `link`, which fails when the final name exists.
+ * Publish staged bytes with `link`, which fails when the final name exists.
  * A matching existing file is adopted. A different file is left unchanged.
  */
 const commitFunctionFile = async (
   root: string,
   relativePath: string,
   bytes: Buffer,
+  staged: StagedExportFile,
   resources: ExportResources,
 ): Promise<FileCommit> => {
-  if (!isDecompileFunctionRelativePath(relativePath)) return { status: "io" };
   const finalPath = join(root, relativePath);
-  if (!isPathWithinRoot(root, finalPath)) return { status: "io" };
+  if (
+    !isDecompileFunctionRelativePath(relativePath) ||
+    !isPathWithinRoot(root, finalPath)
+  ) {
+    await resources.discardStaged(staged);
+    return { status: "io" };
+  }
   const digest = sha256Hex(bytes);
-  const linked = await resources.publish(bytes, finalPath, "link").then(
+  const linked = await resources.publishStaged(staged, finalPath, "link").then(
     () => true,
     (cause: unknown) => cause,
   );
@@ -470,7 +523,7 @@ const commitFunctionFile = async (
         linked,
       ),
     };
-  if (nodeCode(linked) !== "EEXIST") return { status: "io" };
+  if (reportedSystemCode(linked) !== "EEXIST") return { status: "io" };
   const existing = await resources
     .hashFile(finalPath)
     .catch((cause: unknown) => cause);
@@ -500,6 +553,7 @@ const missingOrRejected = async (
       decompileInputError(
         "output_directory",
         "The output directory must be a real directory, not a symlink.",
+        "Select the real directory instead of the symlink, or choose a new output_directory.",
       ),
     );
   if (isStat(listed))
@@ -507,13 +561,15 @@ const missingOrRejected = async (
       decompileInputError(
         "output_directory",
         "The output path exists and is not a directory.",
+        "Choose an output_directory that does not exist or is an export directory.",
       ),
     );
-  if (nodeCode(listed) !== "ENOENT")
+  if (reportedSystemCode(listed) !== "ENOENT")
     return err(
       decompileInputError(
         "output_directory",
         "The output directory could not be inspected.",
+        "Check that this user can create, inspect and write the output directory on the host, then retry; or choose another output_directory.",
       ),
     );
   const parent = await realpath(dirname(stripped)).catch(
@@ -524,6 +580,7 @@ const missingOrRejected = async (
       decompileInputError(
         "output_directory",
         "The output directory's parent does not exist.",
+        "Create the parent directory, or choose an output_directory whose parent exists.",
       ),
     );
   return ok({ mode: "create", root: join(parent, basename(stripped)) });
@@ -537,14 +594,16 @@ const createPrivateDirectory = async (
   );
   if (created !== undefined)
     return err(
-      nodeCode(created) === "EEXIST"
+      reportedSystemCode(created) === "EEXIST"
         ? decompileInputError(
             "output_directory",
             "Output directory already exists. Pass resume to continue an export that matches this target and analysis profile.",
+            "Pass resume to continue the export, or choose a new output_directory.",
           )
         : decompileInputError(
             "output_directory",
             "The output directory could not be created.",
+            "Check that this user can create, inspect and write the output directory on the host, then retry; or choose another output_directory.",
           ),
     );
   // This call created the directory, so it owns removing it when the
@@ -564,7 +623,10 @@ const createPrivateDirectory = async (
       "output_directory",
       removed
         ? "The output directory could not be secured."
-        : "The output directory could not be secured, and the directory this call created could not be removed. Remove it before retrying.",
+        : "The output directory could not be secured, and the directory this call created could not be removed.",
+      removed
+        ? "Check that this user can make the output directory private on the host, then retry; or choose another output_directory."
+        : "Remove the directory this call created, then retry; or choose another output_directory.",
     ),
   );
 };
@@ -577,11 +639,12 @@ const prepareFunctionsDirectory = async (
   const created = await mkdir(directory, { mode: 0o700 }).catch(
     (cause: unknown) => cause,
   );
-  if (created !== undefined && nodeCode(created) !== "EEXIST")
+  if (created !== undefined && reportedSystemCode(created) !== "EEXIST")
     return err(
       decompileInputError(
         "output_directory",
         "The functions directory could not be created.",
+        "Check that this user can create, inspect and write the output directory on the host, then retry; or choose another output_directory.",
       ),
     );
   const stat = await lstat(directory, { bigint: true }).catch(
@@ -592,20 +655,45 @@ const prepareFunctionsDirectory = async (
       decompileInputError(
         "output_directory",
         "The functions directory is not a real directory.",
+        "Choose a new output_directory to start a fresh export.",
       ),
     );
   resources.ownFunctionsDirectory(stat);
+  // umask can clear bits, and a parent setgid bit is inherited, so mkdir's
+  // 0700 is not always the mode on disk. macOS virtiofs shares assign a new
+  // inode when chmod changes that mode. Cleanup compares the owned identity,
+  // so a repair records the post-chmod directory only when it is still a real
+  // directory on this device. A symlink or a different device keeps the
+  // pre-chmod identity and is not removed.
+  if (directoryPermissionMode(stat) === 0o700n) return ok(undefined);
   const secured = await chmod(directory, 0o700).catch(
     (cause: unknown) => cause,
   );
-  return secured === undefined
-    ? ok(undefined)
-    : err(
-        decompileInputError(
-          "output_directory",
-          "The functions directory could not be secured.",
-        ),
-      );
+  if (secured !== undefined)
+    return err(
+      decompileInputError(
+        "output_directory",
+        "The functions directory could not be secured.",
+        "Check that this user can create, inspect and write the output directory on the host, then retry; or choose another output_directory.",
+      ),
+    );
+  const repaired = await lstat(directory, { bigint: true }).catch(
+    (cause: unknown) => cause,
+  );
+  if (
+    !isDirectoryStat(repaired) ||
+    !hasFileIdentity(repaired) ||
+    repaired.dev !== stat.dev
+  )
+    return err(
+      decompileInputError(
+        "output_directory",
+        "The functions directory is not a real directory.",
+        "Choose a new output_directory to start a fresh export.",
+      ),
+    );
+  resources.ownFunctionsDirectory(repaired);
+  return ok(undefined);
 };
 
 const seedJournal = async (
@@ -648,6 +736,7 @@ const seedJournal = async (
     decompileInputError(
       "output_directory",
       "The decompile journal could not be created.",
+      "Check that this user can create, inspect and write the output directory on the host, then retry; or choose another output_directory.",
     ),
   );
 };
@@ -676,6 +765,7 @@ const openJournal = async (
         decompileInputError(
           "output_directory",
           "The decompile journal could not be opened.",
+          "Check that this user can create, inspect and write the output directory on the host, then retry; or choose another output_directory.",
         ),
       );
 };
@@ -690,82 +780,88 @@ interface OpenedJournal {
   readonly journalBytes: number;
 }
 
-/** Read the journal only when it is a regular file, not a symlink. */
-const readJournalBytes = async (
-  root: string,
-  resources: ExportResources,
-): Promise<unknown> => {
-  const path = join(root, DECOMPILE_DIRECTORY_JOURNAL_NAME);
-  const stat = await lstat(path).catch((cause: unknown) => cause);
-  if (!isStat(stat)) return stat;
-  if (!stat.isFile()) return new Error("journal is not a regular file");
-  const handle = await open(path, constants.O_RDONLY | NO_FOLLOW).catch(
-    (cause: unknown) => cause,
-  );
-  if (!isFileHandle(handle)) return handle;
-  const close = resources.ownFile(handle, path);
-  const bytes = await handle.readFile().catch((cause: unknown) => cause);
-  return (await close())
-    ? bytes
-    : new Error("decompile journal read handle could not be closed");
-};
+const JOURNAL_READ_CHUNK_BYTES = 64 * 1024;
+
+const journalReadError = (cause: unknown): AnalysisInputError =>
+  reportedSystemCode(cause) === "ENOENT"
+    ? decompileInputError(
+        "output_directory",
+        "Resume requires decompile-journal.jsonl in the output directory. An export stopped before its journal was written has no functions to keep; choose a new output directory, or remove this one if it is yours.",
+        "Choose a new output_directory, or remove this one if it is yours, then retry.",
+      )
+    : decompileInputError(
+        "output_directory",
+        "The decompile journal could not be read.",
+        "Check that this user can create, inspect and write the output directory on the host, then retry; or choose another output_directory.",
+      );
 
 const readJournal = async (
   root: string,
   identity: ExportIdentity,
   resources: ExportResources,
 ): Promise<Result<OpenedJournal, AnalysisError>> => {
-  const bytes = await readJournalBytes(root, resources);
-  if (!(bytes instanceof Buffer))
-    return err(
-      nodeCode(bytes) === "ENOENT"
-        ? decompileInputError(
-            "output_directory",
-            "Resume requires decompile-journal.jsonl in the output directory. An export stopped before its journal was written has no functions to keep; choose a new output directory, or remove this one if it is yours.",
-          )
-        : decompileInputError(
-            "output_directory",
-            "The decompile journal could not be read.",
-          ),
-    );
-  const parsed = parseJournal(bytes);
+  const path = join(root, DECOMPILE_DIRECTORY_JOURNAL_NAME);
+  const listed = await lstat(path).catch((cause: unknown) => cause);
+  if (!isStat(listed) || !listed.isFile()) return err(journalReadError(listed));
+  const handle = await open(path, constants.O_RDONLY | NO_FOLLOW).catch(
+    (cause: unknown) => cause,
+  );
+  if (!isFileHandle(handle)) return err(journalReadError(handle));
+  const close = resources.ownFile(handle, path);
+  const parsed = await readOpenedJournal(handle).catch((cause: unknown) =>
+    err(journalReadError(cause)),
+  );
+  if (!(await close())) return err(journalReadError(undefined));
   if (!parsed.ok) return parsed;
-  const unknown = unknownIdentity(parsed.value.header, identity);
+
+  const { header, ...journal } = parsed.value;
+  const unknown = unknownIdentity(header, identity);
   if (unknown !== undefined) return err(unknown);
-  const mismatches = identityMismatches(parsed.value.header, identity);
+  const mismatches = identityMismatches(header, identity);
   if (mismatches.length > 0)
-    return err(
-      journalIdentityMismatch(parsed.value.header, identity, mismatches),
-    );
-  return ok({
-    records: parsed.value.records,
-    written: parsed.value.written,
-    paths: parsed.value.paths,
-    committedBytes: parsed.value.committedBytes,
-    journalBytes: parsed.value.journalBytes,
-  });
+    return err(journalIdentityMismatch(header, identity, mismatches));
+  return ok(journal);
 };
 
-const parseJournal = (
-  bytes: Buffer,
-): Result<
-  OpenedJournal & { readonly header: DecompileJournalHeader },
-  AnalysisError
-> => {
-  // Every committed line ends with a newline. Bytes after the last newline are
-  // an interrupted append and are not part of the journal. Offsets are bytes,
-  // so damaged UTF-8 cannot move the truncation point.
-  const committedBytes = bytes.lastIndexOf(0x0a) + 1;
-  let committed: string;
-  try {
-    committed = decodeStrictUtf8(bytes.subarray(0, committedBytes), "preserve");
-  } catch {
-    return err(incompatibleJournal());
+const readJournalChunk = async (
+  handle: FileHandle,
+  position: number,
+  length: number,
+): Promise<Buffer> => {
+  const bytes = await readFileHandleRange(handle, position, length);
+  if (bytes.length !== length)
+    throw new Error("decompile journal shortened during read");
+  return bytes;
+};
+
+/** Bytes after the last newline belong to an interrupted append. */
+const findCommittedJournalBytes = async (
+  handle: FileHandle,
+  size: number,
+): Promise<number> => {
+  let end = size;
+  while (end > 0) {
+    const start = Math.max(0, end - JOURNAL_READ_CHUNK_BYTES);
+    const bytes = await readJournalChunk(handle, start, end - start);
+    const newline = bytes.lastIndexOf(0x0a);
+    if (newline >= 0) return start + newline + 1;
+    end = start;
   }
-  const lines = committed.split("\n");
-  lines.pop();
-  const header = decompileJournalHeaderSchema.safeParse(parseJson(lines[0]));
-  if (!header.success) return err(incompatibleJournal());
+  return 0;
+};
+
+const readOpenedJournal = async (
+  handle: FileHandle,
+): Promise<
+  Result<
+    OpenedJournal & { readonly header: DecompileJournalHeader },
+    AnalysisError
+  >
+> => {
+  const opened = await handle.stat();
+  if (!opened.isFile()) return err(journalReadError(undefined));
+  const journalBytes = opened.size;
+  const committedBytes = await findCommittedJournalBytes(handle, journalBytes);
   const records = new Map<string, DecompileDirectoryFunctionRecord>();
   const written = new Map<string, DecompileDirectoryFunctionRecord>();
   // A path stays reserved by the first address that used it, even when that
@@ -774,29 +870,46 @@ const parseJournal = (
     byPortablePath: new Map(),
     byAddress: new Map(),
   };
-  for (const line of lines.slice(1)) {
-    const parsed = decompileJournalLineSchema.safeParse(parseJson(line));
-    if (!parsed.success || parsed.data.kind !== "function")
-      return err(incompatibleJournal());
-    const { kind: _kind, ...record } = parsed.data;
-    const path = record.relative_path;
-    if (path !== undefined) {
-      const owner = paths.byPortablePath.get(portablePathKey(path));
-      if (owner !== undefined && owner !== record.address)
-        return err(incompatibleJournal());
-      reservePath(paths, path, record.address);
+  // Keep at most the committed record in progress and a read window. The
+  // writer has no journal-wide size bound; the framer uses Node's buffer limit.
+  const lines = new Utf8NdjsonLineBuffer(() => bufferConstants.MAX_LENGTH);
+  let header: DecompileJournalHeader | undefined;
+  for (
+    let start = 0;
+    start < committedBytes;
+    start += JOURNAL_READ_CHUNK_BYTES
+  ) {
+    const bytes = await readJournalChunk(
+      handle,
+      start,
+      Math.min(JOURNAL_READ_CHUNK_BYTES, committedBytes - start),
+    );
+    for (const line of lines.pushRaw(bytes)) {
+      if (!line.ok) return err(incompatibleJournal());
+      const parsed = decompileJournalLineSchema.safeParse(
+        parseJson(line.value),
+      );
+      if (!parsed.success) return err(incompatibleJournal());
+      if (header === undefined) {
+        if (parsed.data.kind !== "header") return err(incompatibleJournal());
+        header = parsed.data;
+        continue;
+      }
+      if (parsed.data.kind !== "function") return err(incompatibleJournal());
+      const { kind: _kind, ...record } = parsed.data;
+      const path = record.relative_path;
+      if (path !== undefined) {
+        const owner = paths.byPortablePath.get(portablePathKey(path));
+        if (owner !== undefined && owner !== record.address)
+          return err(incompatibleJournal());
+        reservePath(paths, path, record.address);
+      }
+      records.set(record.address, record);
+      if (record.status === "written") written.set(record.address, record);
     }
-    records.set(record.address, record);
-    if (record.status === "written") written.set(record.address, record);
   }
-  return ok({
-    header: header.data,
-    records,
-    written,
-    paths,
-    committedBytes,
-    journalBytes: bytes.length,
-  });
+  if (header === undefined) return err(incompatibleJournal());
+  return ok({ header, records, written, paths, committedBytes, journalBytes });
 };
 
 /** Resume needs both identities known. Two unknown digests are not a match. */
@@ -808,6 +921,7 @@ const unknownIdentity = (
     return decompileInputError(
       "output_directory",
       "Resume requires an observed target SHA-256 for both the journal and this target.",
+      "Choose a new output_directory to start a fresh export; the existing files were left unchanged.",
     );
   if (
     header.analysis_profile_digest === null ||
@@ -816,6 +930,7 @@ const unknownIdentity = (
     return decompileInputError(
       "output_directory",
       "Resume requires an analysis profile digest for both the journal and this provider.",
+      "Choose a new output_directory to start a fresh export; the existing files were left unchanged.",
     );
   return undefined;
 };
@@ -891,8 +1006,7 @@ const incompatibleJournal = (): AnalysisInputError => {
   );
 };
 
-const parseJson = (line: string | undefined): unknown => {
-  if (line === undefined) return undefined;
+const parseJson = (line: string): unknown => {
   try {
     return JSON.parse(line) as unknown;
   } catch {
@@ -977,6 +1091,7 @@ const acquireExportLease = async (
       decompileInputError(
         "output_directory",
         "The output directory could not be inspected.",
+        "Check that this user can create, inspect and write the output directory on the host, then retry; or choose another output_directory.",
       ),
     );
   const leaseResources = new ArtifactResourceScope();
@@ -1145,6 +1260,13 @@ const isFileHandle = (value: unknown): value is FileHandle =>
 const isDirectoryStat = (value: unknown): boolean =>
   isStat(value) && value.isDirectory() && !value.isSymbolicLink();
 
+/** Permission bits, including set-id and sticky, from a bigint lstat. */
+const directoryPermissionMode = (value: unknown): bigint | undefined => {
+  if (typeof value !== "object" || value === null || !("mode" in value))
+    return undefined;
+  return typeof value.mode === "bigint" ? value.mode & 0o7777n : undefined;
+};
+
 const isSymlinkStat = (value: unknown): boolean =>
   isStat(value) && value.isSymbolicLink();
 
@@ -1162,11 +1284,3 @@ const isStat = (
   "isSymbolicLink" in value &&
   typeof value.isDirectory === "function" &&
   typeof value.isSymbolicLink === "function";
-
-const nodeCode = (cause: unknown): string | undefined =>
-  typeof cause === "object" &&
-  cause !== null &&
-  "code" in cause &&
-  typeof cause.code === "string"
-    ? cause.code
-    : undefined;

@@ -6,6 +6,7 @@ import {
 import { projectAnalysisView } from "./analysisView.js";
 import { analysisViewRequestSchema } from "./analysisViewRequest.js";
 import { projectAnalysisError } from "../analysisErrorProjection.js";
+import { UNREADABLE_HEADER_NAMES } from "./WebNetworkApiSurfaceAccumulator.js";
 
 const project = (
   capture = analysisViewCaptureFixture(),
@@ -13,6 +14,7 @@ const project = (
   limit = 50,
   parameters: unknown = { sensitive_value_count: 0 },
   includeQueryParameterNames?: boolean,
+  includeRequestHeaderNames?: boolean,
 ) => {
   const parent = analysisViewCaptureEvidence(capture);
   return projectAnalysisView(
@@ -33,6 +35,9 @@ const project = (
         : {
             include_query_parameter_names: includeQueryParameterNames,
           }),
+      ...(includeRequestHeaderNames === undefined
+        ? {}
+        : { include_request_header_names: includeRequestHeaderNames }),
     },
   );
 };
@@ -82,6 +87,228 @@ it("selects query names without values, retains source ordinals and leaves defau
   );
 });
 
+it("selects header, cookie and set-cookie names without values and leaves default groups unchanged", () => {
+  const capture = analysisViewCaptureFixture();
+  capture.records = capture.records.slice(0, 3);
+  capture.total_records = 3;
+  const records = [
+    {
+      request: {
+        method: "GET",
+        url: "https://api.test/products",
+        headers: [
+          { name: "Authorization", value: null },
+          { name: "X-Signature", value: "secret-signature-value" },
+          { name: "Accept", value: "application/json" },
+        ],
+        cookies: [
+          { name: "session", value: "secret-cookie-value" },
+          { name: "theme", value: "dark" },
+        ],
+      },
+      response: {
+        status: 200,
+        content: { mimeType: "application/json" },
+        cookies: [{ name: "refresh", value: "secret-set-cookie-value" }],
+      },
+    },
+    {
+      request: {
+        method: "GET",
+        url: "https://api.test/products",
+        headers: [
+          { name: "x-signature", value: "other-secret" },
+          { name: "Accept", value: "text/html" },
+        ],
+        cookies: [{ name: "session", value: "another-secret" }],
+      },
+      response: { status: 200, content: { mimeType: "application/json" } },
+    },
+    {
+      request: {
+        method: "GET",
+        url: "https://api.test/health",
+        headers: [{ name: "Accept", value: "application/json" }],
+      },
+      response: { status: 200, content: { mimeType: "application/json" } },
+    },
+  ];
+  capture.records.forEach((record, index) => {
+    record.reported = records[index]!;
+  });
+  const selected = project(
+    capture,
+    0,
+    50,
+    { sensitive_value_count: 0 },
+    undefined,
+    true,
+  );
+  const omitted = project(capture);
+  const disabled = project(
+    capture,
+    0,
+    50,
+    { sensitive_value_count: 0 },
+    undefined,
+    false,
+  );
+  if (
+    !selected.ok ||
+    selected.value.kind !== "api-surface" ||
+    !omitted.ok ||
+    omitted.value.kind !== "api-surface" ||
+    !disabled.ok ||
+    disabled.value.kind !== "api-surface"
+  )
+    throw new Error("Expected surfaces");
+  expect(disabled.value.groups).toEqual(omitted.value.groups);
+  for (const group of omitted.value.groups)
+    expect(group).not.toHaveProperty("request_header_names");
+  expect(selected.value.groups[1]).toMatchObject({
+    path_template: "/products",
+    record_ordinals: [0, 1],
+    request_header_names: {
+      request_headers: [
+        { name: "Accept", record_ordinals: [0, 1] },
+        { name: "Authorization", record_ordinals: [0] },
+        { name: "X-Signature", record_ordinals: [0] },
+        { name: "x-signature", record_ordinals: [1] },
+      ],
+      cookie_names: [
+        { name: "session", record_ordinals: [0, 1] },
+        { name: "theme", record_ordinals: [0] },
+      ],
+      set_cookie_names: [{ name: "refresh", record_ordinals: [0] }],
+    },
+  });
+  expect(selected.value.groups[0]).toMatchObject({
+    path_template: "/health",
+    request_header_names: {
+      request_headers: [{ name: "Accept", record_ordinals: [2] }],
+      cookie_names: [],
+      set_cookie_names: [],
+    },
+  });
+  for (const literal of [
+    "secret-signature-value",
+    "other-secret",
+    "secret-cookie-value",
+    "another-secret",
+    "secret-set-cookie-value",
+    "dark",
+  ])
+    expect(JSON.stringify(selected.value)).not.toContain(literal);
+  expect(selected.value.limitations.join(" ")).toContain(
+    "no values are copied",
+  );
+});
+
+it("keeps header names typed when recorded members are malformed", () => {
+  const capture = analysisViewCaptureFixture();
+  capture.records = capture.records.slice(0, 1);
+  capture.total_records = 1;
+  capture.records[0]!.reported = {
+    request: {
+      method: "GET",
+      url: "https://api.test/typed",
+      headers: [
+        { name: "Accept", value: "text/plain" },
+        { name: null, value: "untyped" },
+        { value: "nameless" },
+        "not-an-object",
+      ],
+      cookies: null,
+    },
+    response: { status: 200, content: { mimeType: "text/plain" } },
+  };
+  const result = project(
+    capture,
+    0,
+    50,
+    { sensitive_value_count: 0 },
+    undefined,
+    true,
+  );
+  if (!result.ok || result.value.kind !== "api-surface")
+    throw new Error("Expected surface");
+  expect(result.value.groups[0]?.request_header_names).toEqual({
+    request_headers: [{ name: "Accept", record_ordinals: [0] }],
+    cookie_names: [],
+    set_cookie_names: [],
+  });
+  expect(JSON.stringify(result.value)).not.toContain("untyped");
+  expect(JSON.stringify(result.value)).not.toContain("nameless");
+  expect(result.value.unknowns).toContain(UNREADABLE_HEADER_NAMES);
+});
+
+it("treats a recorded non-array header collection as an unreadable member", () => {
+  const capture = analysisViewCaptureFixture();
+  capture.records = capture.records.slice(0, 1);
+  capture.total_records = 1;
+  capture.records[0]!.reported = {
+    request: {
+      method: "GET",
+      url: "https://api.test/malformed-collection",
+      headers: [{ name: "Accept", value: "text/plain" }],
+      cookies: { name: "crafted-cookie-name", value: "secret" },
+    },
+    response: { status: 200, content: { mimeType: "text/plain" } },
+  };
+  const result = project(
+    capture,
+    0,
+    50,
+    { sensitive_value_count: 0 },
+    undefined,
+    true,
+  );
+  if (!result.ok || result.value.kind !== "api-surface")
+    throw new Error("Expected surface");
+  expect(result.value.groups[0]?.request_header_names).toEqual({
+    request_headers: [{ name: "Accept", record_ordinals: [0] }],
+    cookie_names: [],
+    set_cookie_names: [],
+  });
+  expect(JSON.stringify(result.value)).not.toContain("crafted-cookie-name");
+  expect(result.value.unknowns).toContain(UNREADABLE_HEADER_NAMES);
+});
+
+it("keeps a recorded empty header or cookie name apart from an omitted member", () => {
+  const capture = analysisViewCaptureFixture();
+  capture.records = capture.records.slice(0, 1);
+  capture.total_records = 1;
+  capture.records[0]!.reported = {
+    request: {
+      method: "GET",
+      url: "https://api.test/empty",
+      headers: [{ name: "", value: "value" }, { value: "nameless" }],
+      cookies: [{ name: "", value: null }],
+    },
+    response: {
+      status: 200,
+      content: { mimeType: "text/plain" },
+      cookies: [{ name: "", value: "set" }],
+    },
+  };
+  const result = project(
+    capture,
+    0,
+    50,
+    { sensitive_value_count: 0 },
+    undefined,
+    true,
+  );
+  if (!result.ok || result.value.kind !== "api-surface")
+    throw new Error("Expected surface");
+  expect(result.value.groups[0]?.request_header_names).toEqual({
+    request_headers: [{ name: "", record_ordinals: [0] }],
+    cookie_names: [{ name: "", record_ordinals: [0] }],
+    set_cookie_names: [{ name: "", record_ordinals: [0] }],
+  });
+  expect(result.value.unknowns).toContain(UNREADABLE_HEADER_NAMES);
+});
+
 it("preserves decoded empty and Unicode query names, plus distinctions and caller ordinal order", () => {
   const capture = analysisViewCaptureFixture();
   capture.records = [capture.records[3]!, capture.records[1]!];
@@ -124,8 +351,10 @@ it("preserves sensitive-parent refusal when query names are selected", () => {
   ).toMatchObject({
     ok: false,
     error: {
-      _tag: "AnalysisUnsupportedTargetError",
-      reason: "sensitive_values_unretained",
+      _tag: "AnalysisTargetFailureError",
+      failure: {
+        detail: expect.stringContaining("sensitive_values_unretained"),
+      },
     },
   });
 });
@@ -195,7 +424,7 @@ it("rejects native captures and malformed parents with typed errors", () => {
     capture.format = format;
     expect(project(capture)).toMatchObject({
       ok: false,
-      error: { _tag: "AnalysisUnsupportedTargetError" },
+      error: { _tag: "AnalysisTargetFailureError" },
     });
   }
   expect(
@@ -326,11 +555,13 @@ it("refuses parents whose sensitive declarations it cannot check", () => {
     const result = project(analysisViewCaptureFixture(), 0, 50, parameters);
     expect(result).toMatchObject({
       ok: false,
-      error: { _tag: "AnalysisUnsupportedTargetError" },
+      error: { _tag: "AnalysisTargetFailureError" },
     });
     if (result.ok) continue;
     expect(result.error).toMatchObject({
-      reason: "sensitive_values_unretained",
+      failure: {
+        detail: expect.stringContaining("sensitive_values_unretained"),
+      },
     });
     expect(result.error.message).not.toContain("path templates");
   }
@@ -372,18 +603,29 @@ it("rejects cyclic captures and accessor members without invoking them", () => {
   expect(accessed).toBe(false);
 });
 
-it("treats HAR missing-response sentinels as unknown", () => {
+it.each([
+  [0, []],
+  [-1, []],
+  [99, []],
+  [200.5, []],
+  [1000, []],
+  ["200", []],
+  [100, [100]],
+  [200, [200]],
+  [600, [600]],
+  [999, [999]],
+] as const)("projects the observed HAR status %s", (status, statuses) => {
   const capture = analysisViewCaptureFixture();
   capture.records = capture.records.slice(0, 1);
   capture.records[0]!.reported = {
     request: { method: "GET", url: "https://api.example.test/a" },
-    response: { status: 0, content: { mimeType: " ; charset=utf-8" } },
+    response: { status, content: { mimeType: " ; charset=utf-8" } },
   };
   const result = project(capture);
   if (!result.ok || result.value.kind !== "api-surface")
     throw new Error("Expected surface");
   expect(result.value.groups[0]).toMatchObject({
-    statuses: [],
+    statuses,
     content_types: [],
   });
   expect(result.value.unknowns).not.toEqual([]);
@@ -404,72 +646,60 @@ it("refuses a path whose templated representation exceeds projection capacity", 
   });
 });
 
-it("scans highly segmented literal paths and keeps recorded dot segments", () => {
+const projectRecordedGetUrls = (urls: readonly string[]) => {
   const capture = analysisViewCaptureFixture();
-  capture.records = capture.records.slice(0, 3);
-  const urls = [
-    `https://api.example.test${"/a".repeat(90_000)}`,
-    "https://api.example.test/a/%2e%2e/admin",
-    "https://api.example.test/admin",
-  ];
+  capture.records = capture.records.slice(0, urls.length);
   capture.records.forEach((record, index) => {
     record.reported = { request: { method: "GET", url: urls[index] ?? null } };
   });
   const result = project(capture);
   if (!result.ok || result.value.kind !== "api-surface")
     throw new Error("Expected surface");
-  expect(result.value.groups.map((group) => group.path_template)).toEqual(
+  return result.value;
+};
+
+it("scans highly segmented literal paths and keeps recorded dot segments", () => {
+  const surface = projectRecordedGetUrls([
+    `https://api.example.test${"/a".repeat(90_000)}`,
+    "https://api.example.test/a/%2e%2e/admin",
+    "https://api.example.test/admin",
+  ]);
+  expect(surface.groups.map((group) => group.path_template)).toEqual(
     expect.arrayContaining(["/a/%2e%2e/admin", "/admin"]),
   );
-  expect(result.value.groups).toHaveLength(3);
+  expect(surface.groups).toHaveLength(3);
 });
 
 it("excludes slashless URL spellings instead of reading their paths", () => {
-  const capture = analysisViewCaptureFixture();
-  capture.records = capture.records.slice(0, 4);
-  const urls = [
+  const surface = projectRecordedGetUrls([
     "https:user:pass@example.test/path",
     "https:123/456",
     "https:///user:pass@example.test/path",
     "https://\\user:pass@example.test/path",
-  ];
-  capture.records.forEach((record, index) => {
-    record.reported = { request: { method: "GET", url: urls[index] ?? null } };
-  });
-  const result = project(capture);
-  if (!result.ok || result.value.kind !== "api-surface")
-    throw new Error("Expected surface");
-  expect(result.value.groups).toEqual([]);
-  expect(result.value.excluded_records).toEqual([
+  ]);
+  expect(surface.groups).toEqual([]);
+  expect(surface.excluded_records).toEqual([
     { ordinal: 0, reason: "url-unparseable" },
     { ordinal: 1, reason: "url-unparseable" },
     { ordinal: 2, reason: "url-unparseable" },
     { ordinal: 3, reason: "url-unparseable" },
   ]);
-  expect(JSON.stringify(result.value)).not.toContain("pass");
+  expect(JSON.stringify(surface)).not.toContain("pass");
 });
 
 it("excludes control-only authorities instead of publishing their userinfo", () => {
-  const capture = analysisViewCaptureFixture();
-  capture.records = capture.records.slice(0, 3);
-  const urls = [
+  const surface = projectRecordedGetUrls([
     "https://\t/user:pass@example.test/path",
     "https://\n/user:pass@example.test/path",
     "https://\r/user:pass@example.test/path",
-  ];
-  capture.records.forEach((record, index) => {
-    record.reported = { request: { method: "GET", url: urls[index] ?? null } };
-  });
-  const result = project(capture);
-  if (!result.ok || result.value.kind !== "api-surface")
-    throw new Error("Expected surface");
-  expect(result.value.groups).toEqual([]);
-  expect(result.value.excluded_records).toEqual([
+  ]);
+  expect(surface.groups).toEqual([]);
+  expect(surface.excluded_records).toEqual([
     { ordinal: 0, reason: "url-unparseable" },
     { ordinal: 1, reason: "url-unparseable" },
     { ordinal: 2, reason: "url-unparseable" },
   ]);
-  expect(JSON.stringify(result.value)).not.toContain("pass");
+  expect(JSON.stringify(surface)).not.toContain("pass");
 });
 
 it("keeps distinct content types without repeating a retained essence", () => {
@@ -514,21 +744,13 @@ it("charges repeated observed values once when merging", () => {
 });
 
 it("keeps a recorded literal placeholder apart from a templated segment", () => {
-  const capture = analysisViewCaptureFixture();
-  capture.records = capture.records.slice(0, 2);
-  const urls = [
+  const surface = projectRecordedGetUrls([
     "https://api.example.test/users/{numeric}",
     "https://api.example.test/users/123",
-  ];
-  capture.records.forEach((record, index) => {
-    record.reported = { request: { method: "GET", url: urls[index] ?? null } };
-  });
-  const result = project(capture);
-  if (!result.ok || result.value.kind !== "api-surface")
-    throw new Error("Expected surface");
-  expect(result.value.groups).toHaveLength(2);
+  ]);
+  expect(surface.groups).toHaveLength(2);
   expect(
-    result.value.groups.map((group) => group.templated_segments.length).sort(),
+    surface.groups.map((group) => group.templated_segments.length).sort(),
   ).toEqual([0, 1]);
 });
 

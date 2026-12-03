@@ -1,4 +1,4 @@
-import { canonicalInputSchema } from "../../fixtures/canonicalOutputSchema.js";
+import { Ajv2020 } from "ajv/dist/2020.js";
 import { afterEach, describe, expect, it } from "vitest";
 
 import type { AnalysisOperationPort } from "../../../src/ports/AnalysisProvider.js";
@@ -13,7 +13,10 @@ import { batchDecompileResultSchema } from "../../../src/domain/native/batchDeco
 import { ENHANCED_TOOL_CONTRACTS } from "../../../src/contracts/enhancedToolContracts.js";
 import type { RelationshipCoverage } from "../../../src/domain/relationshipCoverage.js";
 import { err, ok as resultOk } from "../../../src/domain/result.js";
-import { MAX_ENHANCED_RECORDS } from "../../../src/contracts/enhancedInputs.js";
+import {
+  enhancedInputSchemas,
+  MAX_ENHANCED_RECORDS,
+} from "../../../src/contracts/enhancedInputs.js";
 
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import {
@@ -21,7 +24,10 @@ import {
   connect,
   jsonResult,
 } from "./enhancedToolsHarness.js";
-import { observed as ok } from "../../fixtures/analysisExecution.js";
+import {
+  createFixtureProviderIdentity,
+  observed as ok,
+} from "../../fixtures/analysisExecution.js";
 
 afterEach(closeEnhancedToolResources);
 
@@ -31,18 +37,14 @@ const relationshipExecution = (
   relationshipCoverage?: RelationshipCoverage,
 ) =>
   resultOk(
-    createAnalysisExecution(
-      result,
-      { id: "fixture", name: "Fixture analysis provider", version: "1" },
-      {
-        limitations,
-        ...(relationshipCoverage === undefined ? {} : { relationshipCoverage }),
-      },
-    ),
+    createAnalysisExecution(result, createFixtureProviderIdentity(), {
+      limitations,
+      ...(relationshipCoverage === undefined ? {} : { relationshipCoverage }),
+    }),
   );
 
 describe("enhanced MCP relationship limitations", () => {
-  it("preserves per-node relationship limitations and keeps observed edges", async () => {
+  it("reports a node's relationship limitations once, in its coverage, and keeps observed edges", async () => {
     const limitation = "ARM64 call targets are only partially resolved.";
     const client = await connect({
       execute: async (name, arguments_) => {
@@ -54,7 +56,11 @@ describe("enhanced MCP relationship limitations", () => {
           arguments_.procedure === "0x1" ? ["0x2"] : [],
           arguments_.procedure === "0x1" ? [limitation] : [],
           arguments_.procedure === "0x1"
-            ? { status: "partial", limitations: [limitation] }
+            ? {
+                status: "partial",
+                limitations: [limitation],
+                limited_directions: ["callees"],
+              }
             : { status: "complete" },
         );
       },
@@ -72,7 +78,6 @@ describe("enhanced MCP relationship limitations", () => {
               address: "0x1",
               status: "ok",
               calls: ["0x2"],
-              limitations: [limitation],
               relationship_coverage: {
                 status: "partial",
                 limitations: [limitation],
@@ -83,6 +88,13 @@ describe("enhanced MCP relationship limitations", () => {
         limitations: [limitation],
       },
     });
+    // The node does not repeat what its coverage already states.
+    const root = (
+      graph.structuredContent as {
+        normalized_result: { graph: Record<string, object[]> };
+      }
+    ).normalized_result.graph["0"]?.[0];
+    expect(root).not.toHaveProperty("limitations");
     const trace = await client.callTool({
       name: "trace_call_path",
       arguments: { start: "0x1", goal: "0x2" },
@@ -204,10 +216,7 @@ describe("enhanced MCP graph caveats", () => {
             {
               status: "ok",
               relationship_coverage: { status: "unknown" },
-              limitations: [
-                "Provider did not report relationship coverage.",
-                caveat,
-              ],
+              limitations: [caveat],
             },
           ],
         },
@@ -280,6 +289,7 @@ describe("trace_call_path MCP outcome semantics", () => {
         return relationshipExecution([], [], {
           status: "partial",
           limitations: ["one or more callees may be missing"],
+          limited_directions: ["callees"],
         });
       },
     });
@@ -383,7 +393,10 @@ describe("trace_call_path MCP outcome semantics", () => {
         },
         { signal: controller.signal },
       ),
-    ).rejects.toThrow();
+    ).rejects.toMatchObject({
+      code: "REQUEST_TIMEOUT",
+      message: expect.stringContaining("AbortError"),
+    });
     expect(calls).toEqual([
       "procedure_address",
       "procedure_address",
@@ -457,7 +470,7 @@ describe("enhanced MCP batch cancellation", () => {
   );
 });
 
-it("advertises and enforces the batch input budget before provider calls", async () => {
+it("enforces the batch input budget before provider calls", async () => {
   let calls = 0;
   const client = await connect(
     {
@@ -472,18 +485,28 @@ it("advertises and enforces the batch input budget before provider calls", async
     },
   );
   const { tools } = await client.listTools();
-  expect(tools.some(({ name }) => name === "batch_decompile")).toBe(true);
-  // The budget is a canonical input constraint; the server enforces it
-  // whatever the compact advertisement retains.
-  expect(canonicalInputSchema("batch_decompile")).toMatchObject({
-    properties: { addresses: { maxItems: MAX_ENHANCED_RECORDS } },
-  });
+  const served = tools.find(({ name }) => name === "batch_decompile");
+  if (served === undefined) throw new Error("batch_decompile is not served");
+
+  const addresses = Array.from({ length: MAX_ENHANCED_RECORDS }, () => "0x0");
+  const overLimit = { addresses: [...addresses, "0x1"] };
+  expect(
+    enhancedInputSchemas.batch_decompile.safeParse({ addresses }).success,
+  ).toBe(true);
+  expect(
+    enhancedInputSchemas.batch_decompile.safeParse(overLimit).success,
+  ).toBe(false);
+  // A batch at the limit passes the served schema; the handler refuses
+  // the oversized one whether or not the served schema states the bound.
+  const validate = new Ajv2020({
+    strict: false,
+    validateFormats: false,
+  }).compile(served.inputSchema);
+  expect(validate({ addresses })).toBe(true);
 
   const result = await client.callTool({
     name: "batch_decompile",
-    arguments: {
-      addresses: Array.from({ length: MAX_ENHANCED_RECORDS + 1 }, () => "0x0"),
-    },
+    arguments: overLimit,
   });
 
   expect(result.isError).toBe(true);
@@ -615,6 +638,7 @@ describe("enhanced MCP batches", () => {
               /result REA could not read.*repeating the unchanged request.*not expected to succeed/i,
             ),
             retryable: false,
+            retry_class: "never",
             remediation: {
               action: expect.stringMatching(
                 /result REA could not read.*repeating the unchanged request.*not expected to succeed/i,
@@ -675,7 +699,7 @@ describe("enhanced MCP batch answers without pseudocode", () => {
         return resultOk(
           createAnalysisExecution(
             answer.result,
-            { id: "fixture", name: "Fixture analysis provider", version: "1" },
+            createFixtureProviderIdentity(),
             { limitations: answer.limitations },
           ),
         );

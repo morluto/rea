@@ -4,7 +4,6 @@ import {
   type BinaryTarget,
 } from "../../domain/binaryTargetTypes.js";
 import { AnalysisCapabilityUnavailableError } from "../../domain/analysisErrorCore.js";
-import { NoBinaryOpenError } from "../../domain/configurationErrors.js";
 import { ProviderAdapterError } from "../../domain/providerAdapterError.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
 import type { JsonValue } from "../../domain/jsonValue.js";
@@ -42,7 +41,8 @@ export interface PreparedSessionExecution {
 }
 
 interface PrepareSessionExecutionInput {
-  readonly active: ActiveExecutionBinding | undefined;
+  /** Session admission has already refused a call with no target open. */
+  readonly active: ActiveExecutionBinding;
   readonly operation: AnalysisOperation;
   readonly parameters: Readonly<Record<string, JsonValue>>;
   readonly snapshotContext?: ExecutionOptions["snapshotContext"];
@@ -91,7 +91,6 @@ export const prepareSessionExecution = (
     unboundOperationError,
     lookupSnapshot,
   } = input;
-  if (active === undefined) return err(new NoBinaryOpenError());
   const capability = active.route.capabilities.get(operation);
   if (capability?.available !== true) {
     const selectionError = unboundOperationError(operation, active.route);
@@ -234,7 +233,8 @@ export const bindExecutionTarget = (
   const provided = result.value.subject;
   if (provided === undefined) return ok({ ...result.value, subject });
   // A provider subject naming the target's own bytes and format is the
-  // target, so it makes the target's selection.
+  // target, so it makes the target's selection, unless the provider stated
+  // one; a null selection is an observation of the whole file.
   return provided !== null &&
     provided.selection === undefined &&
     selection !== null &&

@@ -2,7 +2,10 @@ import { createHash } from "node:crypto";
 
 import { describe, expect, it } from "vitest";
 
-import type { ArtifactOccurrence } from "../artifactGraph.js";
+import type {
+  ArtifactInventoryCoverage,
+  ArtifactOccurrence,
+} from "../artifactGraph.js";
 
 import { parseArtifactInventoryEvidence } from "../artifactInventoryEvidence.js";
 import {
@@ -59,6 +62,10 @@ const inventoryEvidence = (
   rootFormat: RootFormat,
   subjectName: string,
   entries: readonly FixtureEntry[],
+  source: { coverage: ArtifactInventoryCoverage; limitations: string[] } = {
+    coverage: { scope: "container-entries", status: "complete" },
+    limitations: [],
+  },
 ): Evidence => {
   const rootSha = sha(`${rootFormat}:${subjectName}`);
   const rootId = artifactId(rootSha);
@@ -187,14 +194,16 @@ const inventoryEvidence = (
         edges: [],
         provenance: [],
         integrity_contradictions: [],
-        coverage: { scope: "container-entries", status: "complete" },
-        limitations: [],
+        ...source,
       },
     },
   );
 };
 
-const project = (evidence: Evidence, includeBundlePlacement = false) => {
+const projectEvidence = (
+  evidence: Evidence,
+  includeBundlePlacement = false,
+) => {
   const result = projectAppleInventory(
     parseArtifactInventoryEvidence([evidence]),
     includeBundlePlacement,
@@ -203,34 +212,33 @@ const project = (evidence: Evidence, includeBundlePlacement = false) => {
   return result.value;
 };
 
+const project = (...fixture: Parameters<typeof inventoryEvidence>) =>
+  projectEvidence(inventoryEvidence(...fixture));
+
 const macho = (path: string): FixtureEntry => ({ path, format: "mach-o" });
 
 describe("macOS application roots and bundle roles", () => {
   it("treats an inventoried .app directory as its own application root", () => {
-    const result = project(
-      inventoryEvidence("directory", "Fixture.app", [
-        { path: "Contents/Info.plist" },
-        macho("Contents/MacOS/Fixture"),
-        { path: "Contents/_CodeSignature/CodeResources" },
-        { path: "Contents/embedded.provisionprofile" },
-        macho("Contents/Library/LaunchServices/com.example.helper"),
-        { path: "Contents/Library/LaunchDaemons/com.example.helper.plist" },
-        { path: "Contents/Library/LaunchAgents/com.example.agent.plist" },
-        macho("Contents/Helpers/tool"),
-        macho("Contents/Helpers/Assistant.app/Contents/MacOS/Assistant"),
-        macho(
-          "Contents/Library/SystemExtensions/com.example.filter.systemextension/Contents/MacOS/com.example.filter",
-        ),
-        macho(
-          "Contents/Library/SystemExtensions/com.example.driver.dext/driver",
-        ),
-        { path: "Contents/PlugIns/Preview.qlgenerator", kind: "directory" },
-        macho("Contents/PlugIns/Bridge.bundle/Contents/MacOS/Bridge"),
-        { path: "Contents/Resources/Strings.bundle/Info.plist" },
-        { path: "Contents/SharedSupport/Data.bundle", kind: "directory" },
-        macho("Contents/Resources/Embedded.app/Contents/MacOS/Embedded"),
-      ]),
-    );
+    const result = project("directory", "Fixture.app", [
+      { path: "Contents/Info.plist" },
+      macho("Contents/MacOS/Fixture"),
+      { path: "Contents/_CodeSignature/CodeResources" },
+      { path: "Contents/embedded.provisionprofile" },
+      macho("Contents/Library/LaunchServices/com.example.helper"),
+      { path: "Contents/Library/LaunchDaemons/com.example.helper.plist" },
+      { path: "Contents/Library/LaunchAgents/com.example.agent.plist" },
+      macho("Contents/Helpers/tool"),
+      macho("Contents/Helpers/Assistant.app/Contents/MacOS/Assistant"),
+      macho(
+        "Contents/Library/SystemExtensions/com.example.filter.systemextension/Contents/MacOS/com.example.filter",
+      ),
+      macho("Contents/Library/SystemExtensions/com.example.driver.dext/driver"),
+      { path: "Contents/PlugIns/Preview.qlgenerator", kind: "directory" },
+      macho("Contents/PlugIns/Bridge.bundle/Contents/MacOS/Bridge"),
+      { path: "Contents/Resources/Strings.bundle/Info.plist" },
+      { path: "Contents/SharedSupport/Data.bundle", kind: "directory" },
+      macho("Contents/Resources/Embedded.app/Contents/MacOS/Embedded"),
+    ]);
     expect(result).toMatchObject({
       root_format: "directory",
       platforms: ["macos"],
@@ -320,12 +328,10 @@ describe("macOS application roots and bundle roles", () => {
   });
 
   it("does not make a non-application bundle directory an application root", () => {
-    const result = project(
-      inventoryEvidence("directory", "Service.xpc", [
-        { path: "Contents/Info.plist" },
-        macho("Contents/MacOS/Service"),
-      ]),
-    );
+    const result = project("directory", "Service.xpc", [
+      { path: "Contents/Info.plist" },
+      macho("Contents/MacOS/Service"),
+    ]);
     expect(result.application_roots).toEqual([]);
     expect(result.bundles).toEqual([]);
     expect(result.limitations).toContainEqual(
@@ -338,7 +344,7 @@ describe("Apple bundle directory identity", () => {
   it("does not read an archive whose members imply bundle anatomy as a bundle", () => {
     // The inventory lists app.asar as a file; its members imply a directory
     // at the same path, holding Info.plist and Contents/.
-    const result = project(
+    const result = projectEvidence(
       inventoryEvidence("directory", "Fixture.app", [
         { path: "Contents/Info.plist", format: "plist" },
         macho("Contents/MacOS/Fixture"),
@@ -360,12 +366,10 @@ describe("Apple bundle directory identity", () => {
     ["Versions", "symlink"],
   ] as const)("does not derive a layout from a %s %s", (name, kind) => {
     const root = "Payload/Mobile.app";
-    const result = project(
-      inventoryEvidence("ipa", "Mobile.ipa", [
-        { path: `${root}/Info.plist`, format: "plist" },
-        { path: `${root}/${name}`, kind },
-      ]),
-    );
+    const result = project("ipa", "Mobile.ipa", [
+      { path: `${root}/Info.plist`, format: "plist" },
+      { path: `${root}/${name}`, kind },
+    ]);
     expect(result.platforms).toEqual(["ios"]);
     expect(result.bundles).toEqual([
       expect.objectContaining({
@@ -383,11 +387,9 @@ describe("Apple bundle directory identity", () => {
     "derives a layout from an explicit empty %s directory",
     (name, layout) => {
       const root = "Payload/Mobile.app";
-      const result = project(
-        inventoryEvidence("ipa", "Mobile.ipa", [
-          { path: `${root}/${name}`, kind: "directory" },
-        ]),
-      );
+      const result = project("ipa", "Mobile.ipa", [
+        { path: `${root}/${name}`, kind: "directory" },
+      ]);
       expect(result.bundles[0]).toMatchObject({ path: root, layout });
     },
   );
@@ -399,12 +401,10 @@ describe("Apple bundle directory identity", () => {
     "keeps a real %s directory distinct from a same-named file",
     (name, plist, layout) => {
       const root = "Payload/Mobile.app";
-      const result = project(
-        inventoryEvidence("ipa", "Mobile.ipa", [
-          { path: `${root}/${name}` },
-          { path: `${root}/${plist}`, format: "plist" },
-        ]),
-      );
+      const result = project("ipa", "Mobile.ipa", [
+        { path: `${root}/${name}` },
+        { path: `${root}/${plist}`, format: "plist" },
+      ]);
       expect(result.bundles[0]).toMatchObject({
         path: root,
         layout,
@@ -415,17 +415,15 @@ describe("Apple bundle directory identity", () => {
 
   it("keeps files from shadowing anatomy directories inside bundles", () => {
     const framework = "Contents/Frameworks/Core.framework";
-    const result = project(
-      inventoryEvidence("directory", "Fixture.app", [
-        { path: "Contents/Info.plist" },
-        { path: "Contents/MacOS" },
-        macho("Contents/macos/Fixture"),
-        { path: "Contents/_CodeSignature" },
-        { path: "Contents/_codesignature/CodeResources" },
-        { path: `${framework}/Versions/A/Resources` },
-        { path: `${framework}/Versions/A/resources/Info.plist` },
-      ]),
-    );
+    const result = project("directory", "Fixture.app", [
+      { path: "Contents/Info.plist" },
+      { path: "Contents/MacOS" },
+      macho("Contents/macos/Fixture"),
+      { path: "Contents/_CodeSignature" },
+      { path: "Contents/_codesignature/CodeResources" },
+      { path: `${framework}/Versions/A/Resources` },
+      { path: `${framework}/Versions/A/resources/Info.plist` },
+    ]);
     expect(result.bundles[0]).toMatchObject({
       executable_candidates: ["Contents/macos/Fixture"],
       signing_paths: ["Contents/_codesignature/CodeResources"],
@@ -437,22 +435,60 @@ describe("Apple bundle directory identity", () => {
   });
 });
 
+it.each([
+  [
+    "container-entries",
+    "complete",
+    "complete-within-inventory",
+    "hdiutil verify found no stored checksum in this disk image, so its integrity was not verified; the root SHA-256 identifies the inventoried bytes.",
+  ],
+  [
+    "container-entries",
+    "unknown",
+    "partial",
+    "DMG root hash is observed; child inventory requires a native macOS adapter.",
+  ],
+  [
+    "root",
+    "complete",
+    "partial",
+    "Inventory covers root bytes only; child container entries were not examined.",
+  ],
+] as const)(
+  "uses declared %s / %s DMG coverage even when only the root is present",
+  (scope, status, expected, sourceLimitation) => {
+    const result = project("dmg", "Fixture.dmg", [], {
+      coverage: { scope, status },
+      limitations: [sourceLimitation],
+    });
+    expect(result).toMatchObject({
+      coverage: { status: expected, inventory_complete: true },
+      application_roots: [],
+      bundles: [],
+    });
+    expect(result.limitations).toContain(sourceLimitation);
+    expect(
+      result.limitations.includes(
+        "Source inventory coverage is partial; absence is unknown.",
+      ),
+    ).toBe(expected === "partial");
+  },
+);
+
 describe("Apple bundle layouts and containers", () => {
   it("follows versioned frameworks without resolving Versions/Current", () => {
     const framework = "Fixture.app/Contents/Frameworks/Core.framework";
-    const result = project(
-      inventoryEvidence("zip", "Fixture.zip", [
-        macho("Fixture.app/Contents/MacOS/Fixture"),
-        { path: `${framework}/Core`, kind: "symlink" },
-        { path: `${framework}/Versions/Current`, kind: "symlink" },
-        macho(`${framework}/Versions/A/Core`),
-        { path: `${framework}/Versions/A/Resources/Info.plist` },
-        { path: `${framework}/Versions/A/_CodeSignature/CodeResources` },
-        macho(
-          `${framework}/Versions/A/XPCServices/Fetch.xpc/Contents/MacOS/Fetch`,
-        ),
-      ]),
-    );
+    const result = project("zip", "Fixture.zip", [
+      macho("Fixture.app/Contents/MacOS/Fixture"),
+      { path: `${framework}/Core`, kind: "symlink" },
+      { path: `${framework}/Versions/Current`, kind: "symlink" },
+      macho(`${framework}/Versions/A/Core`),
+      { path: `${framework}/Versions/A/Resources/Info.plist` },
+      { path: `${framework}/Versions/A/_CodeSignature/CodeResources` },
+      macho(
+        `${framework}/Versions/A/XPCServices/Fetch.xpc/Contents/MacOS/Fetch`,
+      ),
+    ]);
     const core = result.bundles.find(({ path }) => path === framework);
     expect(core).toEqual({
       path: framework,
@@ -475,36 +511,30 @@ describe("Apple bundle layouts and containers", () => {
 
   it("reports an unknown Info.plist when several framework versions exist", () => {
     const framework = "Fixture.app/Contents/Frameworks/Core.framework";
-    const result = project(
-      inventoryEvidence("zip", "Fixture.zip", [
-        macho("Fixture.app/Contents/MacOS/Fixture"),
-        { path: `${framework}/Versions/A/Resources/Info.plist` },
-        { path: `${framework}/Versions/B/Resources/Info.plist` },
-      ]),
-    );
+    const result = project("zip", "Fixture.zip", [
+      macho("Fixture.app/Contents/MacOS/Fixture"),
+      { path: `${framework}/Versions/A/Resources/Info.plist` },
+      { path: `${framework}/Versions/B/Resources/Info.plist` },
+    ]);
     expect(
       result.bundles.find(({ path }) => path === framework)?.info_plist_path,
     ).toBeNull();
     // Files beside the only real version are not versions.
-    const withFiles = project(
-      inventoryEvidence("zip", "Fixture.zip", [
-        macho("Fixture.app/Contents/MacOS/Fixture"),
-        { path: `${framework}/Versions/A/Resources/Info.plist` },
-        { path: `${framework}/Versions/.DS_Store` },
-        { path: `${framework}/Versions/Current`, kind: "symlink" },
-      ]),
-    );
+    const withFiles = project("zip", "Fixture.zip", [
+      macho("Fixture.app/Contents/MacOS/Fixture"),
+      { path: `${framework}/Versions/A/Resources/Info.plist` },
+      { path: `${framework}/Versions/.DS_Store` },
+      { path: `${framework}/Versions/Current`, kind: "symlink" },
+    ]);
     expect(
       withFiles.bundles.find(({ path }) => path === framework)?.info_plist_path,
     ).toBe(`${framework}/Versions/A/Resources/Info.plist`);
     // Only A has a plist, but Versions/Current may select B.
-    const onlyA = project(
-      inventoryEvidence("zip", "Fixture.zip", [
-        macho("Fixture.app/Contents/MacOS/Fixture"),
-        { path: `${framework}/Versions/A/Resources/Info.plist` },
-        macho(`${framework}/Versions/B/Core`),
-      ]),
-    );
+    const onlyA = project("zip", "Fixture.zip", [
+      macho("Fixture.app/Contents/MacOS/Fixture"),
+      { path: `${framework}/Versions/A/Resources/Info.plist` },
+      macho(`${framework}/Versions/B/Core`),
+    ]);
     expect(
       onlyA.bundles.find(({ path }) => path === framework)?.info_plist_path,
     ).toBeNull();
@@ -514,14 +544,12 @@ describe("Apple bundle layouts and containers", () => {
   });
 
   it("excludes AppleDouble sidecars from roots and roles", () => {
-    const result = project(
-      inventoryEvidence("zip", "Fixture.zip", [
-        macho("Fixture.app/Contents/MacOS/Fixture"),
-        { path: "Fixture.app/Contents/Library/LaunchDaemons/._helper.plist" },
-        { path: "Fixture.app/Contents/Library/LaunchDaemons/helper.plist" },
-        { path: "__MACOSX/Other.app/Contents/._Info.plist" },
-      ]),
-    );
+    const result = project("zip", "Fixture.zip", [
+      macho("Fixture.app/Contents/MacOS/Fixture"),
+      { path: "Fixture.app/Contents/Library/LaunchDaemons/._helper.plist" },
+      { path: "Fixture.app/Contents/Library/LaunchDaemons/helper.plist" },
+      { path: "__MACOSX/Other.app/Contents/._Info.plist" },
+    ]);
     expect(result.application_roots).toEqual(["Fixture.app"]);
     expect(result.components.launchd_plists.map(({ path }) => path)).toEqual([
       "Fixture.app/Contents/Library/LaunchDaemons/helper.plist",
@@ -531,27 +559,14 @@ describe("Apple bundle layouts and containers", () => {
     );
   });
 
-  it("reports a DMG without inventoried contents as partial", () => {
-    const result = project(inventoryEvidence("dmg", "Fixture.dmg", []));
-    expect(result.coverage).toEqual({
-      status: "partial",
-      inventory_complete: true,
-    });
-    expect(result.limitations).toContainEqual(
-      expect.stringMatching(/DMG.*not inventoried.*absence is unknown/i),
-    );
-  });
-
   it("keeps IPA applications shallow and iOS", () => {
-    const result = project(
-      inventoryEvidence("ipa", "Fixture.ipa", [
-        { path: "Payload/Fixture.app/Info.plist" },
-        macho("Payload/Fixture.app/Fixture"),
-        { path: "Payload/Fixture.app/embedded.mobileprovision" },
-        macho("Payload/Fixture.app/PlugIns/Share.appex/Share"),
-        macho("SwiftSupport/iphoneos/libswiftCore.dylib"),
-      ]),
-    );
+    const result = project("ipa", "Fixture.ipa", [
+      { path: "Payload/Fixture.app/Info.plist" },
+      macho("Payload/Fixture.app/Fixture"),
+      { path: "Payload/Fixture.app/embedded.mobileprovision" },
+      macho("Payload/Fixture.app/PlugIns/Share.appex/Share"),
+      macho("SwiftSupport/iphoneos/libswiftCore.dylib"),
+    ]);
     expect(result.platforms).toEqual(["ios"]);
     // IPA projection still lists archive components outside Payload/.
     expect(result.components.native_libraries.map(({ path }) => path)).toEqual([
@@ -570,7 +585,7 @@ describe("Apple bundle layouts and containers", () => {
 
   it("rejects inventories that cannot contain an Apple application", () => {
     try {
-      project(inventoryEvidence("asar", "app.asar", []));
+      project("asar", "app.asar", []);
       throw new Error("Expected an unsupported inventory format to fail");
     } catch (cause: unknown) {
       expect(cause).toBeInstanceOf(AnalysisInputError);
@@ -598,15 +613,13 @@ describe("Apple bundle layouts and containers", () => {
 describe("Shallow bundle Info.plist", () => {
   it("reads a flattened framework's Info.plist from Resources/", () => {
     const framework = "Contents/Frameworks/Core.framework";
-    const result = project(
-      inventoryEvidence("directory", "Fixture.app", [
-        { path: "Contents/Info.plist" },
-        macho("Contents/MacOS/Fixture"),
-        macho(`${framework}/Core`),
-        { path: `${framework}/Resources/Info.plist` },
-        { path: `${framework}/_CodeSignature/CodeResources` },
-      ]),
-    );
+    const result = project("directory", "Fixture.app", [
+      { path: "Contents/Info.plist" },
+      macho("Contents/MacOS/Fixture"),
+      macho(`${framework}/Core`),
+      { path: `${framework}/Resources/Info.plist` },
+      { path: `${framework}/_CodeSignature/CodeResources` },
+    ]);
     expect(result.bundles.find(({ path }) => path === framework)).toEqual({
       path: framework,
       parent_path: ".",
@@ -647,12 +660,10 @@ describe("Shallow bundle Info.plist", () => {
     },
   ])("selects $name in a shallow bundle", ({ entries, plist }) => {
     const root = "Payload/Fixture.app";
-    const result = project(
-      inventoryEvidence("ipa", "Fixture.ipa", [
-        { path: `${root}/Info.plist` },
-        ...entries.map(({ path }) => ({ path: `${root}/${path}` })),
-      ]),
-    );
+    const result = project("ipa", "Fixture.ipa", [
+      { path: `${root}/Info.plist` },
+      ...entries.map(({ path }) => ({ path: `${root}/${path}` })),
+    ]);
     expect(
       result.bundles.find(({ path }) => path === `${root}/Core.framework`)
         ?.info_plist_path,
@@ -662,11 +673,9 @@ describe("Shallow bundle Info.plist", () => {
 
   it("does not classify a Resources/-only application root as iOS", () => {
     const root = "Payload/Fixture.app";
-    const result = project(
-      inventoryEvidence("ipa", "Fixture.ipa", [
-        { path: `${root}/Resources/Info.plist` },
-      ]),
-    );
+    const result = project("ipa", "Fixture.ipa", [
+      { path: `${root}/Resources/Info.plist` },
+    ]);
     expect(result.bundles[0]).toMatchObject({
       path: root,
       layout: "shallow",
@@ -678,17 +687,15 @@ describe("Shallow bundle Info.plist", () => {
 
 describe("Apple IPA components", () => {
   it("excludes AppleDouble sidecars from IPA components", () => {
-    const result = project(
-      inventoryEvidence("ipa", "Fixture.ipa", [
-        { path: "Payload/Fixture.app/Info.plist" },
-        macho("Payload/Fixture.app/Fixture"),
-        { path: "Payload/Fixture.app/Contents/Resources/._libfoo.dylib" },
-        { path: "Payload/Fixture.app/Frameworks/Foo.framework/._Foo" },
-        { path: "__MACOSX/Payload/Fixture.app/libghost.dylib" },
-        macho("Payload/Fixture.app/Contents/Resources/libreal.dylib"),
-        macho("SwiftSupport/iphoneos/libswiftCore.dylib"),
-      ]),
-    );
+    const result = project("ipa", "Fixture.ipa", [
+      { path: "Payload/Fixture.app/Info.plist" },
+      macho("Payload/Fixture.app/Fixture"),
+      { path: "Payload/Fixture.app/Contents/Resources/._libfoo.dylib" },
+      { path: "Payload/Fixture.app/Frameworks/Foo.framework/._Foo" },
+      { path: "__MACOSX/Payload/Fixture.app/libghost.dylib" },
+      macho("Payload/Fixture.app/Contents/Resources/libreal.dylib"),
+      macho("SwiftSupport/iphoneos/libswiftCore.dylib"),
+    ]);
     expect(result.components.native_libraries.map(({ path }) => path)).toEqual([
       "Payload/Fixture.app/Contents/Resources/libreal.dylib",
       "SwiftSupport/iphoneos/libswiftCore.dylib",
@@ -706,43 +713,56 @@ describe("Apple IPA components", () => {
 
 describe("macOS application scope", () => {
   it("attributes only components inside the application roots", () => {
-    const result = project(
-      inventoryEvidence("zip", "Distribution.zip", [
-        macho("Fixture.app/Contents/MacOS/Fixture"),
-        macho("Fixture.app/Contents/Frameworks/Core.framework/Versions/A/Core"),
-        {
-          path: "Fixture.app/Contents/Resources/app.js",
-          format: "javascript-bundle",
-        },
-        macho("Extras/Plugin.framework/Versions/A/Plugin"),
-        macho("Extras/libextra.dylib"),
-        { path: "Extras/installer.js", format: "javascript-bundle" },
-        { path: "Extras/Info.plist" },
-      ]),
-    );
+    const nested = "Fixture.app/Extras/Helper.app";
+    const sibling = "Fixture.app-copy/Other.app";
+    const script = "Fixture.app/Contents/Resources/app.js";
+    const result = project("zip", "Distribution.zip", [
+      macho("Fixture.app/Contents/MacOS/Fixture"),
+      macho(`${nested}/Contents/MacOS/Helper`),
+      macho(`${sibling}/Contents/MacOS/Other`),
+      macho("Fixture.app/Contents/Frameworks/Core.framework/Versions/A/Core"),
+      {
+        path: script,
+        format: "javascript-bundle",
+      },
+      macho("Extras/Plugin.framework/Versions/A/Plugin"),
+      macho("Extras/libextra.dylib"),
+      { path: "Extras/installer.js", format: "javascript-bundle" },
+      { path: "Extras/Info.plist" },
+    ]);
     const paths = (components: readonly { readonly path: string }[]) =>
       components.map(({ path }) => path);
+    expect(result.application_roots).toEqual(["Fixture.app", sibling]);
+    expect(result.bundles.find(({ path }) => path === nested)).toMatchObject({
+      parent_path: "Fixture.app",
+      role: "nested-application",
+    });
     expect(paths(result.components.frameworks)).toEqual([
       "Fixture.app/Contents/Frameworks/Core.framework/Versions/A/Core",
     ]);
     expect(paths(result.components.native_libraries)).toEqual([]);
-    expect(paths(result.components.javascript)).toEqual([
-      "Fixture.app/Contents/Resources/app.js",
-    ]);
+    expect(paths(result.components.javascript)).toEqual([script]);
     expect(paths(result.components.bundle_metadata)).toEqual([]);
     expect(
-      result.bridge_candidates.every(
-        ({ source_path: source, native_path: target }) =>
-          [source, target].every((path) => path.startsWith("Fixture.app/")),
-      ),
-    ).toBe(true);
+      result.bridge_candidates.map(({ source_path, native_path }) => [
+        source_path,
+        native_path,
+      ]),
+    ).toEqual([
+      [
+        script,
+        "Fixture.app/Contents/Frameworks/Core.framework/Versions/A/Core",
+      ],
+      [script, "Fixture.app/Contents/MacOS/Fixture"],
+      [script, `${nested}/Contents/MacOS/Helper`],
+    ]);
     expect(result.limitations).toContainEqual(
       expect.stringMatching(/4 inventoried entries outside.*not attributed/i),
     );
   });
 
   it("keeps a selected .app directory as the root when its contents are missing", () => {
-    const empty = project(inventoryEvidence("directory", "Fixture.app", []));
+    const empty = project("directory", "Fixture.app", []);
     expect(empty).toMatchObject({
       application_roots: ["."],
       platforms: [],
@@ -755,11 +775,9 @@ describe("macOS application scope", () => {
         },
       ],
     });
-    const partial = project(
-      inventoryEvidence("directory", "Fixture.app", [
-        { path: "Contents/Resources/Localizable.strings" },
-      ]),
-    );
+    const partial = project("directory", "Fixture.app", [
+      { path: "Contents/Resources/Localizable.strings" },
+    ]);
     expect(partial).toMatchObject({
       application_roots: ["."],
       platforms: ["macos"],
@@ -769,20 +787,18 @@ describe("macOS application scope", () => {
 
 describe("Apple application bridge candidates", () => {
   it("pairs scripts and native code only within one application root", () => {
-    const result = project(
-      inventoryEvidence("zip", "Suite.zip", [
-        macho("First.app/Contents/MacOS/First"),
-        {
-          path: "First.app/Contents/Resources/first.js",
-          format: "javascript-bundle",
-        },
-        macho("Second.app/Contents/MacOS/Second"),
-        {
-          path: "Second.app/Contents/Resources/second.js",
-          format: "javascript-bundle",
-        },
-      ]),
-    );
+    const result = project("zip", "Suite.zip", [
+      macho("First.app/Contents/MacOS/First"),
+      {
+        path: "First.app/Contents/Resources/first.js",
+        format: "javascript-bundle",
+      },
+      macho("Second.app/Contents/MacOS/Second"),
+      {
+        path: "Second.app/Contents/Resources/second.js",
+        format: "javascript-bundle",
+      },
+    ]);
     expect(result.application_roots).toEqual(["First.app", "Second.app"]);
     expect(
       result.bridge_candidates.map(
@@ -811,9 +827,7 @@ describe("Apple application bridge candidates", () => {
         `Payload/Fixture.app/${escapedDirectory}/lib${String(index).padStart(3, "0")}.dylib`,
       ),
     );
-    const result = project(
-      inventoryEvidence("ipa", "Fixture.ipa", [...scripts, ...native]),
-    );
+    const result = project("ipa", "Fixture.ipa", [...scripts, ...native]);
 
     expect(result.components.javascript).toHaveLength(129);
     expect(result.components.native_libraries).toHaveLength(128);
@@ -838,17 +852,15 @@ describe("Apple application bridge candidates", () => {
   });
 
   it("preserves candidate pairing for components without an application root", () => {
-    const result = project(
-      inventoryEvidence("ipa", "Fixture.ipa", [
-        { path: "Payload/Fixture.app/Info.plist" },
-        {
-          path: "Payload/Fixture.app/Resources/app.js",
-          format: "javascript-bundle",
-        },
-        { path: "SwiftSupport/outside.js", format: "javascript-bundle" },
-        { path: "SwiftSupport/liboutside.dylib", format: "mach-o" },
-      ]),
-    );
+    const result = project("ipa", "Fixture.ipa", [
+      { path: "Payload/Fixture.app/Info.plist" },
+      {
+        path: "Payload/Fixture.app/Resources/app.js",
+        format: "javascript-bundle",
+      },
+      { path: "SwiftSupport/outside.js", format: "javascript-bundle" },
+      { path: "SwiftSupport/liboutside.dylib", format: "mach-o" },
+    ]);
 
     expect(result.bridge_candidates).toContainEqual({
       source_path: "SwiftSupport/outside.js",
@@ -861,15 +873,13 @@ describe("Apple application bridge candidates", () => {
   });
 
   it("keeps an extensionless Mach-O without an application root as a native component", () => {
-    const result = project(
-      inventoryEvidence("ipa", "Fixture.ipa", [
-        { path: "Payload/Fixture.app/Info.plist" },
-        macho("Payload/Fixture.app/Fixture"),
-        { path: "SwiftSupport/outside.js", format: "javascript-bundle" },
-        macho("SwiftSupport/HelperTool"),
-        macho("SwiftSupport/iphoneos/libswiftCore.dylib"),
-      ]),
-    );
+    const result = project("ipa", "Fixture.ipa", [
+      { path: "Payload/Fixture.app/Info.plist" },
+      macho("Payload/Fixture.app/Fixture"),
+      { path: "SwiftSupport/outside.js", format: "javascript-bundle" },
+      macho("SwiftSupport/HelperTool"),
+      macho("SwiftSupport/iphoneos/libswiftCore.dylib"),
+    ]);
 
     expect(result.components.executables.map(({ path }) => path)).toEqual([
       "Payload/Fixture.app/Fixture",
@@ -892,13 +902,11 @@ describe("Apple application bridge candidates", () => {
 
 describe("Apple path conventions", () => {
   it("recognizes anatomy names by English case and reports the archive spelling", () => {
-    const result = project(
-      inventoryEvidence("directory", "Fixture.app", [
-        { path: "contents/info.plist" },
-        macho("contents/macos/Fixture"),
-        { path: "contents/_codesignature/coderesources" },
-      ]),
-    );
+    const result = project("directory", "Fixture.app", [
+      { path: "contents/info.plist" },
+      macho("contents/macos/Fixture"),
+      { path: "contents/_codesignature/coderesources" },
+    ]);
     expect(result.bundles[0]).toMatchObject({
       layout: "macos-deep",
       info_plist_path: "contents/info.plist",
@@ -914,20 +922,18 @@ describe("Apple path conventions", () => {
   });
 
   it("limits runtime families and bridge bases to path segments", () => {
-    const result = project(
-      inventoryEvidence("ipa", "Fixture.ipa", [
-        { path: "Payload/Fixture.app/Info.plist" },
-        macho("Payload/Fixture.app/Fixture"),
-        macho("Payload/Fixture.app/Frameworks/libfoo.dylib"),
-        macho("SwiftSupport/libswiftCore.dylib"),
-        macho("Payload/Fixture.app/Frameworks/MyApp.framework/MyApp"),
-        macho("Payload/Fixture.app/community/libcommunity.so"),
-        {
-          path: "Payload/Fixture.app/main.js",
-          format: "javascript-bundle",
-        },
-      ]),
-    );
+    const result = project("ipa", "Fixture.ipa", [
+      { path: "Payload/Fixture.app/Info.plist" },
+      macho("Payload/Fixture.app/Fixture"),
+      macho("Payload/Fixture.app/Frameworks/libfoo.dylib"),
+      macho("SwiftSupport/libswiftCore.dylib"),
+      macho("Payload/Fixture.app/Frameworks/MyApp.framework/MyApp"),
+      macho("Payload/Fixture.app/community/libcommunity.so"),
+      {
+        path: "Payload/Fixture.app/main.js",
+        format: "javascript-bundle",
+      },
+    ]);
     expect(result.runtime_families).toEqual(
       expect.arrayContaining(["javascript", "native", "swift-objective-c"]),
     );
@@ -950,18 +956,16 @@ describe("Apple path conventions", () => {
   });
 
   it("recognizes framework segments and does not treat a bare dylib as Swift", () => {
-    const result = project(
-      inventoryEvidence("ipa", "Fixture.ipa", [
-        { path: "Payload/Fixture.app/Info.plist" },
-        macho("Payload/Fixture.app/Fixture"),
-        macho("Payload/Fixture.app/Frameworks/Flutter.framework/Flutter"),
-        macho(
-          "Payload/Fixture.app/Frameworks/UnityFramework.framework/UnityFramework",
-        ),
-        macho("Payload/Fixture.app/Frameworks/hermes.framework/hermes"),
-        macho("Payload/Fixture.app/Frameworks/libfoo.dylib"),
-      ]),
-    );
+    const result = project("ipa", "Fixture.ipa", [
+      { path: "Payload/Fixture.app/Info.plist" },
+      macho("Payload/Fixture.app/Fixture"),
+      macho("Payload/Fixture.app/Frameworks/Flutter.framework/Flutter"),
+      macho(
+        "Payload/Fixture.app/Frameworks/UnityFramework.framework/UnityFramework",
+      ),
+      macho("Payload/Fixture.app/Frameworks/hermes.framework/hermes"),
+      macho("Payload/Fixture.app/Frameworks/libfoo.dylib"),
+    ]);
     expect(result.runtime_families).toEqual(
       expect.arrayContaining(["flutter", "unity", "react-native", "native"]),
     );
@@ -976,14 +980,12 @@ describe("Apple path conventions", () => {
     "orders roots, bundles and symlinks by code point for %s",
     (_label, low, high) => {
       const result = project(
-        inventoryEvidence(
-          "zip",
-          "Fixture.zip",
-          [high, low].flatMap((name) => [
-            { path: `A${name}.app/Contents/Info.plist` },
-            { path: `A${name}.app/Contents/Resources/link`, kind: "symlink" },
-          ]),
-        ),
+        "zip",
+        "Fixture.zip",
+        [high, low].flatMap((name) => [
+          { path: `A${name}.app/Contents/Info.plist` },
+          { path: `A${name}.app/Contents/Resources/link`, kind: "symlink" },
+        ]),
       );
       const roots = [`A${low}.app`, `A${high}.app`];
       expect(result.application_roots).toEqual(roots);
@@ -998,17 +1000,15 @@ describe("Apple path conventions", () => {
 it.each(["file", "slice"] as const)(
   "retains non-encrypted unavailable %s facts without classifying content",
   (kind) => {
-    const projection = project(
-      inventoryEvidence("ipa", "Fixture.ipa", [
-        { path: "Payload/Fixture.app/Info.plist", format: "plist" },
-        {
-          path: "Payload/Fixture.app/libentry.dylib",
-          kind,
-          format: "file",
-          unavailable: true,
-        },
-      ]),
-    );
+    const projection = project("ipa", "Fixture.ipa", [
+      { path: "Payload/Fixture.app/Info.plist", format: "plist" },
+      {
+        path: "Payload/Fixture.app/libentry.dylib",
+        kind,
+        format: "file",
+        unavailable: true,
+      },
+    ]);
     expect(projection.unavailable_components).toEqual([
       {
         path: "Payload/Fixture.app/libentry.dylib",
@@ -1028,16 +1028,14 @@ it.each(["file", "slice"] as const)(
 );
 
 it("selects metadata and signature files before applying anatomy case preferences", () => {
-  const result = project(
-    inventoryEvidence("directory", "Fixture.app", [
-      { path: "Contents/Info.plist", kind: "directory" },
-      { path: "Contents/info.plist", format: "plist" },
-      { path: "Contents/_CodeSignature/CodeResources", kind: "directory" },
-      { path: "Contents/_CodeSignature/coderesources" },
-      { path: "Contents/embedded.mobileprovision", kind: "directory" },
-      { path: "Contents/Embedded.mobileprovision" },
-    ]),
-  );
+  const result = project("directory", "Fixture.app", [
+    { path: "Contents/Info.plist", kind: "directory" },
+    { path: "Contents/info.plist", format: "plist" },
+    { path: "Contents/_CodeSignature/CodeResources", kind: "directory" },
+    { path: "Contents/_CodeSignature/coderesources" },
+    { path: "Contents/embedded.mobileprovision", kind: "directory" },
+    { path: "Contents/Embedded.mobileprovision" },
+  ]);
   expect(result.bundles[0]).toMatchObject({
     layout: "macos-deep",
     info_plist_path: "Contents/info.plist",
@@ -1056,9 +1054,7 @@ it.each([
 ] as const)(
   "does not invent an application root from a %s %s",
   (path, kind) => {
-    const result = project(
-      inventoryEvidence("zip", "Fixture.zip", [{ path, kind }]),
-    );
+    const result = project("zip", "Fixture.zip", [{ path, kind }]);
     expect(result.application_roots).toEqual([]);
     expect(result.bundles).toEqual([]);
     expect(result.platforms).toEqual([]);
@@ -1069,12 +1065,10 @@ it.each(["Core.framework", "Core.FRAMEWORK"])(
   "uses the recognized %s role for framework components",
   (name) => {
     const framework = `Fixture.app/Contents/Frameworks/${name}`;
-    const result = project(
-      inventoryEvidence("directory", "Fixture.app", [
-        macho(`${framework}/Core`),
-        { path: `${framework}/Info.plist` },
-      ]),
-    );
+    const result = project("directory", "Fixture.app", [
+      macho(`${framework}/Core`),
+      { path: `${framework}/Info.plist` },
+    ]);
     expect(result.components.frameworks.map(({ path }) => path)).toEqual([
       `${framework}/Core`,
       `${framework}/Info.plist`,
@@ -1084,13 +1078,11 @@ it.each(["Core.framework", "Core.FRAMEWORK"])(
 
 it("preserves observed unavailable bundle metadata and signing paths without inventing executable content", () => {
   const root = "Payload/Mobile.app";
-  const result = project(
-    inventoryEvidence("ipa", "Mobile.ipa", [
-      { path: `${root}/Info.plist`, unavailable: true },
-      { path: `${root}/_CodeSignature/CodeResources`, unavailable: true },
-      { path: `${root}/Main`, unavailable: true },
-    ]),
-  );
+  const result = project("ipa", "Mobile.ipa", [
+    { path: `${root}/Info.plist`, unavailable: true },
+    { path: `${root}/_CodeSignature/CodeResources`, unavailable: true },
+    { path: `${root}/Main`, unavailable: true },
+  ]);
   expect(result.bundles[0]).toMatchObject({
     info_plist_path: `${root}/Info.plist`,
     signing_paths: [`${root}/_CodeSignature/CodeResources`],
@@ -1103,12 +1095,10 @@ it("preserves observed unavailable bundle metadata and signing paths without inv
 it.each(["zip", "directory", "dmg"] as const)(
   "does not apply IPA roots to a %s inventory",
   (format) => {
-    const result = project(
-      inventoryEvidence(format, `Sample.${format}`, [
-        { path: "Payload/App.app/Info.plist", format: "plist" },
-        { path: "Extras/Other.app/Info.plist", format: "plist" },
-      ]),
-    );
+    const result = project(format, `Sample.${format}`, [
+      { path: "Payload/App.app/Info.plist", format: "plist" },
+      { path: "Extras/Other.app/Info.plist", format: "plist" },
+    ]);
     expect(result.root_format).toBe(format);
     expect(result.application_roots).toEqual([]);
     expect(result.platforms).toEqual([]);
@@ -1119,7 +1109,7 @@ it.each(["zip", "directory", "dmg"] as const)(
 it.each(["ipa", "zip", "directory", "dmg"] as const)(
   "uses only the %s root convention in a mixed inventory",
   (format) => {
-    const source = inventoryEvidence(format, `Mixed.${format}`, [
+    const result = project(format, `Mixed.${format}`, [
       { path: "Payload/App.app/Info.plist", format: "plist" },
       { path: "Extras/Other.app/Contents/Info.plist", format: "plist" },
       macho("Extras/Other.app/Contents/MacOS/Other"),
@@ -1128,7 +1118,6 @@ it.each(["ipa", "zip", "directory", "dmg"] as const)(
         format: "javascript-bundle",
       },
     ]);
-    const result = project(source);
     expect(result.application_roots).toEqual([
       format === "ipa" ? "Payload/App.app" : "Extras/Other.app",
     ]);
@@ -1152,7 +1141,7 @@ const ruleCoverage = (result: ReturnType<typeof project>) =>
 describe("Apple bundle placement findings", () => {
   it("reports Mach-O code in macOS resource, framework-root, and code locations", () => {
     const framework = "Contents/Frameworks/Demo.framework";
-    const result = project(
+    const result = projectEvidence(
       inventoryEvidence("directory", "Fixture.app", [
         { path: "Contents/Info.plist", format: "plist" },
         macho("Contents/MacOS/Fixture"),
@@ -1280,7 +1269,7 @@ describe("Apple bundle placement image records", () => {
   it("lists an image once however many nested findings contain it", () => {
     const outer = "Contents/PlugIns/Group";
     const inner = `${outer}/Inner.bundle/Contents/PlugIns/Sub`;
-    const result = project(
+    const result = projectEvidence(
       inventoryEvidence("directory", "Fixture.app", [
         { path: "Contents/Info.plist", format: "plist" },
         macho("Contents/MacOS/Fixture"),
@@ -1317,7 +1306,7 @@ describe("Apple bundle placement image records", () => {
 describe("Apple framework placement", () => {
   it("reports non-version content in a framework's Versions directory", () => {
     const framework = "Fixture.app/Contents/Frameworks/Demo.framework";
-    const result = project(
+    const result = projectEvidence(
       inventoryEvidence("zip", "Fixture.zip", [
         macho("Fixture.app/Contents/MacOS/Fixture"),
         { path: `${framework}/Demo`, kind: "symlink" },
@@ -1377,7 +1366,7 @@ describe("Apple framework placement", () => {
 
 describe("Apple bundle placement coverage", () => {
   it("keeps rules partial when examined files have no byte-established format", () => {
-    const result = project(
+    const result = projectEvidence(
       inventoryEvidence("directory", "Fixture.app", [
         macho("Contents/MacOS/Fixture"),
         { path: "Contents/Resources/blob", format: "unknown" },
@@ -1471,7 +1460,7 @@ describe("Apple bundle placement coverage", () => {
 
   it("does not evaluate platform-specific rules from a shallow layout", () => {
     const app = "Payload/Shallow.app";
-    const result = project(
+    const result = projectEvidence(
       inventoryEvidence("ipa", "Shallow.ipa", [
         { path: `${app}/Info.plist`, format: "plist" },
         macho(`${app}/Shallow`),
@@ -1547,7 +1536,7 @@ it("keeps placement unknown for a dotted grouping name on partial pages", () => 
 describe("Apple bundle placement ownership", () => {
   it("evaluates a dotted directory with bundle anatomy as a bundle", () => {
     const action = "Contents/Library/Automator/Act.action";
-    const result = project(
+    const result = projectEvidence(
       inventoryEvidence("directory", "Fixture.app", [
         { path: "Contents/Info.plist", format: "plist" },
         macho("Contents/MacOS/Fixture"),
@@ -1575,7 +1564,7 @@ describe("Apple bundle placement ownership", () => {
 
   it("applies framework-only rules to frameworks, not to any Versions directory", () => {
     const root = "Payload/Mobile.app";
-    const result = project(
+    const result = projectEvidence(
       inventoryEvidence("ipa", "Mobile.ipa", [
         { path: `${root}/Info.plist`, format: "plist" },
         macho(`${root}/Mobile`),
@@ -1597,7 +1586,7 @@ describe("Apple bundle placement ownership", () => {
   });
 
   it("keeps a repeated inventory path unknown instead of trusting its last occurrence", () => {
-    const result = project(
+    const result = projectEvidence(
       inventoryEvidence("directory", "Fixture.app", [
         { path: "Contents/Info.plist", format: "plist" },
         macho("Contents/MacOS/Fixture"),
@@ -1618,7 +1607,7 @@ describe("Apple bundle placement ownership", () => {
 
   it("does not place an application found inside an inventoried archive", () => {
     const app = "Fixture.zip/Fixture.app";
-    const result = project(
+    const result = projectEvidence(
       inventoryEvidence("directory", "Downloads", [
         { path: "Fixture.zip" },
         { path: `${app}/Contents/Info.plist`, format: "plist" },

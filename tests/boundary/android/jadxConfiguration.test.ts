@@ -1,8 +1,10 @@
+import { createFakeJdk } from "../../fixtures/android/jadxJavaHome.js";
 import { HOST_PLATFORM } from "../../../src/platform/HostPlatform.js";
 import { AnalysisSettings } from "../../../src/application/AnalysisSettings.js";
 import { JadxProvider } from "../../../src/android/JadxProvider.js";
 import { ProviderCleanupError } from "../../../src/domain/providerCleanupError.js";
 import { createInspectionResources } from "../../fixtures/inspectionResources.js";
+import { processHasStopped } from "../../support/process/observePosixProcess.js";
 import {
   chmod,
   mkdir,
@@ -21,6 +23,8 @@ import {
   validateJadxConfiguration,
 } from "../../../src/android/JadxConfiguration.js";
 import { AnalysisCapabilityUnavailableError } from "../../../src/domain/analysisErrorCore.js";
+import type { AnalysisError } from "../../../src/domain/analysisErrorBase.js";
+import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
 import {
   LinuxOwnedProcessPrerequisiteError,
   systemProcessOwnershipHost,
@@ -66,7 +70,10 @@ it("uses the JDK selected through a symlink parent traversal", async () => {
   const intended = join(root, "selected");
   await mkdir(join(intended, "child"), { recursive: true });
   const javaHome = await createFakeJdk(intended);
-  await symlink(await createFakeJdk(root, false), join(root, "fake-jdk"));
+  await symlink(
+    await createFakeJdk(root, { compiler: false }),
+    join(root, "fake-jdk"),
+  );
   await symlink(join(intended, "child"), join(root, "alias"));
   const selectedHome = `${root}/alias/../fake-jdk`;
   expect(await realpath(selectedHome)).toBe(await realpath(javaHome));
@@ -225,7 +232,7 @@ it("distinguishes a runnable JRE from a missing Java executable", async () => {
   const root = await createTestTempDirectory("rea-jadx-runtime-");
   const jar = join(root, "jadx-headless-mcp.jar");
   await writeJadxJarInventory(jar);
-  const jreHome = await createFakeJdk(root, false);
+  const jreHome = await createFakeJdk(root, { compiler: false });
   await expect(
     resolveConfiguration(
       { REA_JADX_MCP_JAR: jar, JAVA_HOME: jreHome },
@@ -417,21 +424,21 @@ const createHangingJdk = async (root: string) => {
   return { javaHome, java, marker };
 };
 
-const createFakeJdk = async (
-  root: string,
-  compiler = true,
-): Promise<string> => {
-  const javaHome = join(root, compiler ? "fake-jdk" : "fake-jre");
-  const bin = join(javaHome, "bin");
-  const java = join(bin, "java");
-  await mkdir(bin, { recursive: true });
-  await writeFile(
-    java,
-    `#!/bin/sh\nprintf 'java.base@21${compiler ? "\\njdk.compiler@21" : ""}\\n'\n`,
+test("keeps the JAR repair on an unconfigured analysis error", async () => {
+  const failure = await resolveJadxConfigurationInputs(
+    {},
+    "inspect_android_package",
+    HOST_PLATFORM,
+  ).catch((cause: unknown) => cause);
+  expect(failure).toBeInstanceOf(AnalysisCapabilityUnavailableError);
+  const projected = projectAnalysisError(failure as AnalysisError);
+  // The observation and the repair stay separate fields.
+  expect(projected.message).toContain("REA_JADX_MCP_JAR is not set.");
+  expect(projected.remediation.action).toContain(
+    "set REA_JADX_MCP_JAR to its absolute path",
   );
-  await chmod(java, 0o700);
-  return javaHome;
-};
+  expect(projected.remediation.action).not.toBe("REA_JADX_MCP_JAR is not set.");
+});
 
 it("tags unavailable diagnostics with the boundary failure kind", async () => {
   const availability = await inspectJadxAvailability({});
@@ -531,26 +538,17 @@ fs.renameSync(ready + ".pending", ready);
       () => false,
     );
   let pid: number | undefined;
-  const absent = () => {
-    if (pid === undefined) return true;
-    try {
-      process.kill(pid, 0);
-      return false;
-    } catch (cause: unknown) {
-      if (cause instanceof Error && "code" in cause && cause.code === "ESRCH")
-        return true;
-      throw cause;
-    }
-  };
+  const absent = async () =>
+    pid === undefined ? true : processHasStopped(pid);
   try {
     await expect.poll(() => fileExists(ready)).toBe(true);
     pid = Number(await readFile(ready, "utf8"));
     caller.abort({ caller: "readiness cancellation" });
     const outcome = await pending;
     expect(outcome).toMatchObject({ error: { cause: caller.signal.reason } });
-    // A zero-signal observation is conservative under PID reuse and never
-    // grants cleanup authority; only the fixture's release file requests exit.
-    expect(absent()).toBe(true);
+    // Process observation never grants cleanup authority; only the fixture's
+    // release file requests exit.
+    expect(await absent()).toBe(true);
   } finally {
     caller.abort();
     await writeFile(release, "release");

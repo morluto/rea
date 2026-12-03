@@ -1,7 +1,6 @@
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import {
-  access,
   chmod,
   mkdir,
   readFile,
@@ -28,12 +27,14 @@ import {
 import { exportInstall } from "../domain/desktop/appExportInstall.js";
 import { elfImage } from "../domain/desktop/elfImage.fixture.js";
 import { OwnedFileHandle } from "../filesystem/OwnedFileHandle.js";
+import { mixedDpkgOwnershipStdout } from "./DpkgOwnershipQuery.fixture.js";
 import {
   runHostQuery,
   type QueryOutcome,
   type QueryRunner,
 } from "./HostQuery.js";
 import { inspectLinuxApplication } from "./LinuxApplicationInventory.js";
+import { expectRemoved } from "../../tests/support/expectRemoved.js";
 
 const NOBLE = "http://ports.ubuntu.com/ubuntu-ports noble/main arm64 Packages";
 const PPA =
@@ -382,6 +383,58 @@ it.skipIf(process.platform === "win32")(
   },
 );
 
+it.skipIf(process.platform === "win32")(
+  "does not join a lossy installed source to a different index with a literal replacement character",
+  async () => {
+    const uri = "https://vendor.invalid/a\ufffdb";
+    const source = `${uri} ./ Packages`;
+    const repository = {
+      ...TYPORA,
+      source,
+      line: () => "deb https://vendor.invalid/a%EF%BF%BDb ./\n",
+      indexTarget: TYPORA.indexTarget.replaceAll(
+        "https://downloads.typora.io/linux",
+        uri,
+      ),
+    };
+    const { inspect, runQuery } = await vendorFixture({ repository });
+    const result = await inspect(async (command, argv, signal, options) => {
+      if (
+        command !== "apt-cache" ||
+        argv.length !== 2 ||
+        argv[1] !== "typora:arm64"
+      )
+        return runQuery(command, argv, signal, options);
+      const outcome = await runQuery(command, argv, signal, options);
+      if (typeof outcome !== "object")
+        throw new Error("Fixture did not return APT policy");
+      const malformed = Buffer.from(
+        outcome.stdout.replace("\ufffd", "ÿ"),
+        "latin1",
+      );
+      return runHostQuery(
+        process.execPath,
+        [
+          "-e",
+          'process.stdout.write(Buffer.from(process.argv[1], "base64"))',
+          malformed.toString("base64"),
+        ],
+        signal,
+        options,
+      );
+    });
+    if (!result.ok) throw new Error(result.error.reason);
+    expect(result.value.inventory.package).toMatchObject({
+      name: "typora",
+      sources: [],
+    });
+    expect(result.value.inventory.package.apt_repositories).toEqual([]);
+    expect(result.value.limitations).toContain(
+      "apt-cache policy contained unreadable UTF-8, so the installed version's repository sources are unknown.",
+    );
+  },
+);
+
 describe.skipIf(process.platform === "win32")("vendor repositories", () => {
   it("records the repository apt names with the key gpgv verified, though another signature fails gpgv", async () => {
     const {
@@ -419,7 +472,7 @@ describe.skipIf(process.platform === "win32")("vendor repositories", () => {
     );
     // The candidate keyrings were private copies, removed afterwards.
     expect(keyrings.every((keyring) => !keyring.startsWith(root))).toBe(true);
-    await expect(access(keyrings[0] ?? "")).rejects.toThrow();
+    await expectRemoved(keyrings[0]);
   });
 
   it("retains only the verifying key of a keyring that holds several", async () => {
@@ -579,7 +632,7 @@ describe.skipIf(process.platform === "win32")(
       expect(signingKeys.get(sha256(armored))?.equals(armored)).toBe(true);
       expect(keyrings).toHaveLength(1);
       expect(keyrings[0]?.startsWith(root)).toBe(false);
-      await expect(access(keyrings[0] ?? "")).rejects.toThrow();
+      await expectRemoved(keyrings[0]);
       const install = exportInstall(installed, "typora", "arm64");
       expect(install.ok && install.value.sources).toEqual([
         {
@@ -1094,6 +1147,43 @@ describe.skipIf(process.platform === "win32")("desktop entry package", () => {
     });
   });
 });
+
+it.skipIf(process.platform === "win32")(
+  "keeps exact executable ownership and stops on an undecodable first spelling",
+  async () => {
+    const { root, runQuery, inspect } = await writerFixture();
+    const selected = join(root, "bin/libreoffice");
+    const aliasName = "damaged-�";
+    const alias = join(root, "bin", aliasName);
+    await symlink(selected, alias);
+    const raw = mixedDpkgOwnershipStdout(selected, alias);
+    const queried: string[] = [];
+    const run: QueryRunner = async (command, argv, signal, options) => {
+      if (command !== "dpkg-query" || argv[0] !== "-S")
+        return runQuery(command, argv, signal, options);
+      queried.push(...argv.slice(1));
+      return {
+        stdout: raw.toString("utf8"),
+        ...(options?.preserveStdoutBytes ? { stdoutBuffer: raw } : {}),
+        exitCode: 1,
+      };
+    };
+
+    const owned = await inspect({ executable: "libreoffice" }, { run });
+    expect(owned.installed).toMatchObject({
+      kind: "deb",
+      name: "actual-owner",
+    });
+    expect(queried.splice(0)).toEqual([selected]);
+
+    const unknown = await inspect({ executable: aliasName }, { run });
+    expect(unknown.installed).toMatchObject({ kind: "unknown", name: null });
+    expect(unknown.limitations).toContain(
+      `dpkg-query returned unreadable ownership records for ${alias}, so the package that owns the executable is unknown.`,
+    );
+    expect(queried).toEqual([alias]);
+  },
+);
 
 describe.skipIf(process.platform === "win32")(
   "desktop entry program ownership",

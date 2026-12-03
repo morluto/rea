@@ -3,10 +3,9 @@ import {
   jsonPointerTokens,
   unescapeJsonPointerToken,
 } from "../jsonPointer.js";
-import type { JsonValue } from "../jsonValue.js";
+import { equalJsonValues, type JsonValue } from "../jsonValue.js";
 import type { DesktopTaskCheckInput } from "./appTask.js";
 import type { FileNote } from "./appTaskDraftFileNotes.js";
-import { sameJson } from "./appTaskChecks.js";
 import {
   MAX_GUARDS,
   MAX_GUARDS_PER_CHECK,
@@ -45,7 +44,7 @@ export const generatedRecordId = (
 ) => {
   const lists = new Map<
     string,
-    | { readonly field: string; readonly generated: ReadonlySet<string> }
+    | { readonly field: string; readonly selectors: ReadonlySet<string> }
     | undefined
   >();
   return (pointer: string): boolean => {
@@ -61,24 +60,12 @@ export const generatedRecordId = (
       const paired = Array.isArray(after)
         ? pairRecordsById(after, Array.isArray(before) ? before : [])
         : undefined;
-      lists.set(
-        list,
-        paired === undefined
-          ? undefined
-          : {
-              field: paired.idField,
-              generated: new Set(
-                paired.newer.keys.filter(
-                  (_, index) => paired.generated[index] === true,
-                ),
-              ),
-            },
-      );
+      lists.set(list, paired?.generatedIds);
     }
     const paired = lists.get(list);
     if (paired === undefined || field !== paired.field || member === undefined)
       return false;
-    return paired.generated.has(member);
+    return paired.selectors.has(member);
   };
 };
 
@@ -388,7 +375,7 @@ export const isLikeDefault = (
     record.field !== "/" &&
     record.likes.final.length > 0 &&
     record.likes.final.every(({ item }) =>
-      sameJson(resolvePointer(item, record.field), value),
+      equalJsonValues(resolvePointer(item, record.field), value),
     )
   );
 };
@@ -417,7 +404,7 @@ const recordGuard = (
   return before !== undefined &&
     after !== undefined &&
     typeof before !== "object" &&
-    sameJson(after, before) &&
+    equalJsonValues(after, before) &&
     !isStamp(before)
     ? valueEqualsCheck(file, pointer, before)
     : undefined;
@@ -527,7 +514,10 @@ export const decisive = (
 ): Suggestion[] =>
   suggestions.filter((check) =>
     check.kind === "value_equals"
-      ? !sameJson(resolvePointer(ends.baseline, check.pointer), check.value)
+      ? !equalJsonValues(
+          resolvePointer(ends.baseline, check.pointer),
+          check.value,
+        )
       : check.kind !== "value_absent" ||
         locatePointer(ends.final, check.pointer).kind === "none",
   );

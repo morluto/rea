@@ -9,6 +9,7 @@ import { promisify } from "node:util";
 import { describe, expect, it } from "vitest";
 
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { expectProcessRunning } from "../../support/process/observePosixProcess.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 
 import { captureProcessScenarioFile } from "../../../src/application/process/ProcessCli.js";
@@ -156,9 +157,7 @@ describe("process CLI cleanup errors", () => {
         });
         const targetPid = Number(await readFile(marker, "utf8"));
         expect(Number.isSafeInteger(targetPid) && targetPid > 0).toBe(true);
-        expect(process.kill(targetPid, 0), "the target remains alive").toBe(
-          true,
-        );
+        await expectProcessRunning(targetPid);
         expect(result.exitCode, result.stdout || result.stderr).toBe(1);
         const retained = (await readdir(root)).filter((name) =>
           /^rea-process-(?!token-)/u.test(name),
@@ -197,11 +196,23 @@ describe("process CLI cleanup errors", () => {
         );
         if (targetPid !== undefined) {
           expect(Number.isSafeInteger(targetPid) && targetPid > 0).toBe(true);
+          let lastObservation: Awaited<
+            ReturnType<typeof observeProcessStartIdentity>
+          >;
           await expect
-            .poll(() => observeProcessStartIdentity(targetPid), {
-              interval: 25,
-            })
-            .toBeUndefined();
+            .poll(
+              async () => {
+                lastObservation = await observeProcessStartIdentity(targetPid);
+                return lastObservation?.state === "readable"
+                  ? "running"
+                  : "settled";
+              },
+              {
+                interval: 25,
+              },
+            )
+            .toBe("settled");
+          expect(lastObservation).toBeUndefined();
         }
       }
     },

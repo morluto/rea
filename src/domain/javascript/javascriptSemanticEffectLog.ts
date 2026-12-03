@@ -1,16 +1,18 @@
 /**
  * The effect log: one owner of the questions readers ask about recorded
- * effects (docs/adr/javascript/pushed-effect-invalidation.md). Readers ask
+ * effects. Readers ask
  * whether a read may observe an effect; the timing, capture and path proofs
  * stay here. Recorded opaque sites live in javascriptSemanticEffectRecord.ts.
  */
 import * as t from "@babel/types";
 import { javaScriptProgramStrictness } from "./javascriptSourceParser.js";
 import {
+  primitiveOwnKeys,
   semanticStaticPropertyKey,
   unwrapJavaScriptExpression,
 } from "./javascriptAstValues.js";
 import {
+  semanticArrayIndex,
   semanticPropertyPathKeyMatches,
   type JavaScriptSemanticPropertyPath,
 } from "./javascriptSemanticPropertyPaths.js";
@@ -27,6 +29,7 @@ import {
 } from "./javascriptSemanticEffectPathIndex.js";
 import {
   isUnshadowedGlobal,
+  isSemanticArrayPatternEffect,
   semanticBindingEffectFollowsCapture,
   semanticEscapeFollowsCapture,
   semanticDefiniteEffectPrecedesReference,
@@ -43,6 +46,7 @@ import {
   type JavaScriptSemanticMemberEffect,
   type JavaScriptSemanticReferenceEffectsAtSite,
 } from "./javascriptSemanticState.js";
+import { semanticConsumerMemo } from "./javascriptSemanticConsumer.js";
 
 export const indexSemanticOpaqueEffects = (
   candidates: readonly {
@@ -145,7 +149,7 @@ export const createSemanticOpaqueGlobalObserver = (
 };
 
 /** Global code can affect globals, but cannot rebind its caller's locals. */
-const semanticOpaqueGlobalMayHaveChanged = (
+export const semanticOpaqueGlobalMayHaveChanged = (
   read: t.Node,
   state: JavaScriptSemanticAnalysisState,
 ): boolean =>
@@ -312,6 +316,27 @@ export const ambientPathMayHaveChanged = (
   state.ambientWrites.covers(path) ||
   (observes === "contents" && state.ambientEscapes.covers(path));
 
+/**
+ * Whether a source-visible ambient write or escape recorded anywhere in the
+ * source reaches `path`, one of its prefixes or any member below it. A reader
+ * that depends on every member of an ambient object asks this. The answer
+ * ignores timing, so it holds at every read site.
+ */
+export const ambientPathOrMemberMayHaveChanged = (
+  state: JavaScriptSemanticAnalysisState,
+  path: JavaScriptSemanticPropertyPath,
+): boolean =>
+  state.ambientWrites.touches(path) || state.ambientEscapes.touches(path);
+
+/**
+ * Whether an assignment to the ambient binding `name` is recorded anywhere in
+ * the source. The answer ignores timing, so it holds at every read site.
+ */
+export const ambientBindingHasWrites = (
+  state: JavaScriptSemanticAnalysisState,
+  name: string,
+): boolean => state.ambientBindingWrites.has(name);
+
 /** Whether a recorded ambient effect's path is `target` or one of its prefixes. */
 export const ambientEffectCovers = (
   effect: JavaScriptSemanticAnalysisState["ambientWriteEffects"][number],
@@ -355,21 +380,50 @@ export const semanticEffectMayFollow = (
 type AmbientEffect =
   JavaScriptSemanticAnalysisState["ambientWriteEffects"][number];
 
+/** Which effects on the native prototype chain can alter array iteration. */
+export const semanticArrayPrototypeIterationMayChange = (
+  path: JavaScriptSemanticPropertyPath,
+): boolean => {
+  let offset = 0;
+  while (path[offset] === "constructor" && path[offset + 1] === "prototype")
+    offset += 2;
+  const key = path[offset];
+  return (
+    key === undefined ||
+    key === null ||
+    typeof key === "object" ||
+    semanticArrayIndex(key) !== null ||
+    key === "__proto__"
+  );
+};
+
+/** Seed the iteration guard from the earlier, alias-aware ambient effect index. */
+export const semanticAmbientArrayIterationUnknown = (
+  state: JavaScriptSemanticAnalysisState,
+): boolean => {
+  const changesIteration = ({ path }: AmbientEffect): boolean =>
+    path[0] === "global" &&
+    (path[1] === "Array" || path[1] === "Object" || path[1] === null) &&
+    (path[2] === "prototype" || path[2] === null) &&
+    semanticArrayPrototypeIterationMayChange(path.slice(3));
+  return (
+    state.ambientWriteEffects.some(changesIteration) ||
+    state.ambientEscapeEffects.some(changesIteration)
+  );
+};
+
 type MemberWrite = JavaScriptSemanticBindingState["memberWrites"][number];
 
 /** Matching effects per queried path; the effect lists only grow, so their
  * lengths tell when a retained selection is stale. */
-const ambientPathSelections = new WeakMap<
-  JavaScriptSemanticAnalysisState,
-  {
-    writes: number;
-    escapes: number;
-    readonly byPath: Map<
-      string,
-      { readonly writes: AmbientEffect[]; readonly escapes: AmbientEffect[] }
-    >;
-  }
->();
+const ambientPathSelections = semanticConsumerMemo<{
+  writes: number;
+  escapes: number;
+  readonly byPath: Map<
+    string,
+    { readonly writes: AmbientEffect[]; readonly escapes: AmbientEffect[] }
+  >;
+}>();
 
 const ambientPathEffects = (
   state: JavaScriptSemanticAnalysisState,
@@ -463,6 +517,14 @@ export const semanticBindingEffectGeneration = (
   binding: JavaScriptSemanticBindingState,
 ): number => binding.memberWrites.length + binding.escapedPaths.length;
 
+/** A read may need to distinguish a captured reference from its merged value. */
+export const hasRecordedReferenceEffects = (
+  binding: JavaScriptSemanticBindingState,
+  state: JavaScriptSemanticAnalysisState,
+): boolean =>
+  semanticBindingEffectGeneration(binding) > 0 ||
+  state.opaqueEffects.byScope.size > 0;
+
 /**
  * Recorded ambient writes to `global` paths, as intrinsic paths with
  * non-literal keys as null. A write recorded without a site is placed at the
@@ -551,6 +613,27 @@ export const bindingMemberEffectMayPrecedeReads = (
     }
   return false;
 };
+
+/** Whether a selected receiver's contents can change before use.
+ * Writes replacing the receiver are covered by the source-selection query.
+ */
+export const bindingProjectedContentsMayChangeAt = (
+  state: JavaScriptSemanticAnalysisState,
+  binding: JavaScriptSemanticBindingState,
+  path: JavaScriptSemanticPropertyPath,
+  read: t.Node,
+): boolean =>
+  opaqueCodeMayReachBindingReference(binding, state, read) ||
+  bindingMemberEffectMayPrecedeReads(
+    state,
+    binding,
+    (kind, effect) =>
+      (kind === "escape" || effect.path.length > path.length) &&
+      semanticEffectPathMatches(effect.path.slice(0, path.length), path)
+        ? [read]
+        : undefined,
+    "activation",
+  );
 
 /**
  * Whether an assignment to `binding` recorded as a reference initializer
@@ -697,6 +780,46 @@ export const bindingMethodMayHaveChanged = (
   );
 };
 
+/**
+ * Whether a member of the required module `specifier` was written anywhere in
+ * the source, or its exported object or selected mutable entry was handed to a
+ * call that may write one.
+ * The module is shared by every value built from it, so these effects are not
+ * ordered against a read.
+ */
+export const requiredModuleSurfaceTouched = (
+  state: JavaScriptSemanticAnalysisState,
+  specifier: string,
+  mutableEntries: readonly string[],
+): boolean =>
+  (state.requiredModuleEffects.get(specifier) ?? []).some(
+    ({ path, kind }) =>
+      kind === "write" ||
+      // A null or unresolved key may select the exported object; only a
+      // definite other member keeps the surface untouched.
+      path.every(
+        (key, index) =>
+          typeof key !== "string" ||
+          key === "prototype" ||
+          // The prototype's constructor is another reference to the class.
+          (key === "constructor" && path[index - 1] === "prototype") ||
+          mutableEntries.includes(key),
+      ),
+  );
+
+/**
+ * Whether `binding`'s object itself, rather than one of its members, was handed
+ * to code at a site other than `except`. A member handed out cannot gain or lose
+ * siblings, but the object handed out can replace its own members.
+ */
+export const bindingObjectEscapedOutside = (
+  binding: JavaScriptSemanticBindingState,
+  except: t.Node | undefined,
+): boolean =>
+  binding.escapedPaths.some(
+    (effect) => effect.path.length === 0 && effect.node !== except,
+  );
+
 /** Whether a member write to `binding`'s object is recorded. */
 export const bindingHasMemberWrites = (
   binding: JavaScriptSemanticBindingState,
@@ -712,6 +835,15 @@ export const bindingEffectsConfinedToReceiverCalls = (
     ({ node, path }) =>
       path.length === 0 && node !== undefined && matchesCall(node),
   );
+
+/**
+ * Whether an escape of `binding`'s object is recorded at a site other than
+ * `except`, the call a reader is already evaluating.
+ */
+export const bindingHasEscapesOutside = (
+  binding: JavaScriptSemanticBindingState,
+  except: t.Node | undefined,
+): boolean => binding.escapedPaths.some((effect) => effect.node !== except);
 
 /**
  * The nodes recorded member writes to `binding`'s object involve, in record
@@ -733,6 +865,89 @@ export function* semanticMemberWriteSources(
 ): Generator<NonNullable<AmbientEffect["assignedSources"]>[number]> {
   for (const effect of binding.memberWrites)
     yield* effect.assignedSources ?? [];
+}
+
+/** Whether a recorded member write may have stored an object reference. */
+const storesReference = (effect: MemberWrite): boolean =>
+  effect.assignedSources?.some(
+    (source) =>
+      primitiveOwnKeys(unwrapJavaScriptExpression(source.node).node) === null ||
+      source.iterationSources !== undefined ||
+      source.fallbackSources !== undefined ||
+      source.requiredSources !== undefined,
+  ) === true;
+
+// Member writes are only appended, so each one is classified once.
+const referenceStores = new WeakMap<
+  readonly MemberWrite[],
+  { readonly stores: MemberWrite[]; classified: number }
+>();
+
+/** The recorded member writes that may store a reference, in record order. */
+const bindingReferenceStores = (
+  binding: JavaScriptSemanticBindingState,
+): readonly MemberWrite[] => {
+  const writes = binding.memberWrites;
+  let index = referenceStores.get(writes);
+  if (index === undefined) {
+    index = { stores: [], classified: 0 };
+    referenceStores.set(writes, index);
+  }
+  for (; index.classified < writes.length; index.classified += 1) {
+    const effect = writes[index.classified]!;
+    if (storesReference(effect)) index.stores.push(effect);
+  }
+  return index.stores;
+};
+
+/**
+ * The receiver paths whose stored values an escape of `binding`'s object at
+ * `path` exposes: `path` itself when a reference store targets it or a
+ * prefix, and each longer path a reference store targets below it.
+ */
+export const semanticEscapedStorePaths = (
+  binding: JavaScriptSemanticBindingState,
+  path: JavaScriptSemanticPropertyPath,
+): readonly JavaScriptSemanticPropertyPath[] => {
+  const paths = new Map<string, JavaScriptSemanticPropertyPath>();
+  for (const effect of bindingReferenceStores(binding))
+    if (effect.path.length <= path.length) {
+      if (semanticEffectPathMatches(effect.path, path))
+        paths.set(JSON.stringify(path), path);
+    } else if (
+      path.length === 0 ||
+      semanticEffectPathMatches(path, effect.path)
+    )
+      paths.set(JSON.stringify(effect.path), effect.path);
+  return [...paths.values()];
+};
+
+/** Whether a reference store targets `path` of `binding`'s object or below it. */
+export const semanticBindingStoresAtOrBelow = (
+  binding: JavaScriptSemanticBindingState,
+  path: JavaScriptSemanticPropertyPath,
+): boolean =>
+  bindingReferenceStores(binding).some(
+    (effect) =>
+      effect.path.length >= path.length &&
+      (path.length === 0 || semanticEffectPathMatches(path, effect.path)),
+  );
+
+/**
+ * The sources reference stores assigned at `path` of `binding`'s object, at a
+ * prefix of it or below it, whenever they ran.
+ */
+export function* semanticStoredSourcesReaching(
+  binding: JavaScriptSemanticBindingState,
+  path: JavaScriptSemanticPropertyPath,
+): Generator<NonNullable<AmbientEffect["assignedSources"]>[number]> {
+  for (const effect of bindingReferenceStores(binding))
+    if (
+      path.length === 0 ||
+      semanticEffectPathMatches(effect.path, path) ||
+      semanticEffectPathMatches(path, effect.path)
+    )
+      yield* effect.assignedSources ?? [];
 }
 
 const sameLiteralPrefix = (
@@ -937,6 +1152,128 @@ const opaqueCodeMayReachBindingReference = (
 ): boolean =>
   semanticBindingMayHaveOpaqueEffect(binding, state, capturePoint, "reference");
 
+/** Whether a binding can acquire members outside its retained assignment sources. */
+export const bindingHasUnmodeledMemberValues = (
+  binding: JavaScriptSemanticBindingState,
+  write: t.Node,
+  state: JavaScriptSemanticAnalysisState,
+): boolean => {
+  if (opaqueCodeMayReachBindingReference(binding, state, undefined))
+    return true;
+  if (
+    binding.memberWrites.some((effect) => effect.assignedSources === undefined)
+  )
+    return true;
+  // The queried store itself can mark its selected slot escaped. Its retained
+  // RHS still participates in the source proof.
+  const storeIsModeled = binding.memberWrites.some(
+    (effect) => effect.node === write,
+  );
+  return binding.escapedPaths.some(
+    (effect) => effect.node !== write || !storeIsModeled,
+  );
+};
+
+const inactiveMemberWriteNodes = new WeakMap<
+  JavaScriptSemanticAnalysisState,
+  WeakSet<t.Node>
+>();
+
+export const retainSemanticInactiveMemberWrites = (
+  state: JavaScriptSemanticAnalysisState,
+  nodes: readonly t.Node[],
+): void => {
+  inactiveMemberWriteNodes.set(state, new WeakSet(nodes));
+};
+
+const observesCapturedWrite = (
+  binding: JavaScriptSemanticBindingState,
+  capture: t.Node | undefined,
+  node: t.Node | undefined,
+  state: JavaScriptSemanticAnalysisState,
+): boolean =>
+  node === undefined ||
+  (inactiveMemberWriteNodes.get(state)?.has(node) !== true &&
+    (capture === undefined ||
+      !semanticBindingEffectFollowsCapture(
+        binding,
+        capture,
+        node,
+        state.parentsByNode,
+      )));
+
+const observesCapturedEscape = (
+  binding: JavaScriptSemanticBindingState,
+  capture: t.Node | undefined,
+  node: t.Node | undefined,
+  parents: JavaScriptSemanticAnalysisState["parentsByNode"],
+): boolean =>
+  capture === undefined ||
+  !semanticEscapeFollowsCapture(binding, capture, node, parents);
+
+/** Whether a captured own slot or its receiver may have changed before the read. */
+export const capturedBindingPathMayHaveChanged = (
+  binding: JavaScriptSemanticBindingState,
+  path: readonly string[],
+  capture: t.Node,
+  state: JavaScriptSemanticAnalysisState,
+): boolean => {
+  return (
+    opaqueCodeMayReachBindingReference(binding, state, capture) ||
+    semanticOpaqueGlobalMayHaveChanged(capture, state) ||
+    semanticSomeEffectPathCandidate(
+      binding.memberWrites,
+      path,
+      (effect) =>
+        semanticEffectPathMatches(effect.path, path) &&
+        observesCapturedWrite(binding, capture, effect.node, state),
+    ) ||
+    semanticSomeEffectPathCandidate(
+      binding.escapedPaths,
+      path,
+      (effect) =>
+        semanticEffectPathMatches(effect.path, path) &&
+        observesCapturedEscape(
+          binding,
+          capture,
+          effect.node,
+          state.parentsByNode,
+        ),
+    )
+  );
+};
+
+/** Preserve an own-data read when the only possible changes follow it in an iterator phase. */
+export const bindingPathOnlyEscapesAtLaterIteratorEffects = (
+  binding: JavaScriptSemanticBindingState,
+  path: readonly string[],
+  read: t.Node,
+  state: JavaScriptSemanticAnalysisState,
+): boolean => {
+  let laterIterator = false;
+  const matches = (effect: JavaScriptSemanticMemberEffect): boolean =>
+    semanticEffectPathMatches(effect.path, path);
+  if (
+    semanticSomeEffectPathCandidate(binding.escapedPaths, path, (effect) => {
+      if (!matches(effect)) return false;
+      if (
+        !isSemanticArrayPatternEffect(effect.node) ||
+        semanticEffectTiming(read, effect.node, state) !== "after"
+      )
+        return true;
+      laterIterator = true;
+      return false;
+    }) ||
+    !laterIterator
+  )
+    return false;
+  return (
+    !opaqueCodeMayReachBindingReference(binding, state, read) &&
+    !semanticOpaqueGlobalMayHaveChanged(read, state) &&
+    !semanticSomeEffectPathCandidate(binding.memberWrites, path, matches)
+  );
+};
+
 /**
  * The value of `binding`'s reference as a read captured at `capturePoint`
  * observes it, after the recorded effects that may precede the capture:
@@ -953,16 +1290,8 @@ export const applySemanticBindingReferenceEffects = (
   let projected = invalidateSemanticMutationPaths(
     value,
     binding.memberWrites
-      .filter(
-        ({ node }) =>
-          capturePoint === undefined ||
-          node === undefined ||
-          !semanticBindingEffectFollowsCapture(
-            binding,
-            capturePoint,
-            node,
-            state.parentsByNode,
-          ),
+      .filter(({ node }) =>
+        observesCapturedWrite(binding, capturePoint, node, state),
       )
       .map(({ path }) => path),
   );
@@ -970,8 +1299,7 @@ export const applySemanticBindingReferenceEffects = (
     // Escapes only invalidate object references; other lattice values survive.
     if (projected.status !== "object" && projected.status !== "array") break;
     if (
-      capturePoint !== undefined &&
-      semanticEscapeFollowsCapture(
+      !observesCapturedEscape(
         binding,
         capturePoint,
         escape.node,

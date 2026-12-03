@@ -26,7 +26,10 @@ import {
 
 import { analyzeJavaScriptApplication } from "../../support/javascriptApplicationScope.js";
 import { exportWebScripts } from "../../../src/application/WebScriptExportService.js";
-import { AnalysisCancelledError } from "../../../src/domain/analysisErrorCore.js";
+import {
+  AnalysisCancelledError,
+  AnalysisCapabilityUnavailableError,
+} from "../../../src/domain/analysisErrorCore.js";
 import { ArtifactResourceScope } from "../../../src/resources/ArtifactResourceScope.js";
 import { publishWebScripts } from "../../../src/application/PublishWebScripts.js";
 import { DestinationCaseCollisionFailure } from "../../../src/resources/ArtifactPaths.js";
@@ -1034,6 +1037,7 @@ describe("capture read failure provenance", () => {
         new Error("physical capture read failed"),
         { code },
       );
+      const reason = sameReason ? physical : { request: "later cancellation" };
       const closeFailure = new Error("capture close failed");
       let handle: Awaited<ReturnType<typeof actualFs.open>> | undefined;
       let closeCalls = 0;
@@ -1042,9 +1046,7 @@ describe("capture read failure provenance", () => {
         if (String(args[0]) !== input.capture_path) return opened;
         handle = opened;
         vi.spyOn(opened, "read").mockImplementation(async () => {
-          controller.abort(
-            sameReason ? physical : { request: "later cancellation" },
-          );
+          controller.abort(reason);
           throw physical;
         });
         const close = opened.close.bind(opened);
@@ -1078,6 +1080,11 @@ describe("capture read failure provenance", () => {
           errors: [physical, closeFailure],
         });
       else expect(primary.cause).toBe(physical);
+      expect(primary.secondaryFailures).toHaveLength(1);
+      expect(primary.secondaryFailures[0]?.cause).toBe(reason);
+      expect(
+        projectAnalysisError(result.error).details?.secondary_failures,
+      ).toEqual([expect.objectContaining({ code: "cancelled" })]);
       await expect(access(input.output_directory)).rejects.toMatchObject({
         code: "ENOENT",
       });
@@ -1498,3 +1505,45 @@ it.each(["basename", "directory"])(
     ).toEqual(result.scripts);
   },
 );
+
+describe("captured script source retention", () => {
+  it("retains an inline capture before writing, and refuses without output when retention rejects it", async () => {
+    const root = await createTestTempDirectory("rea-script-source-retention-");
+    const capture = scriptCaptureEvidenceFixture();
+    const recorded: string[] = [];
+    const acceptedScope = new ArtifactResourceScope();
+    onTestFinished(() => acceptedScope.close());
+    const accepted = await exportWebScripts(
+      { capture, output_directory: join(root, "accepted") },
+      acceptedScope,
+      {},
+      {
+        recordEvidence: (evidence) => {
+          recorded.push(evidence.evidence_id);
+          return { ok: true, value: "added" };
+        },
+      },
+    );
+    expect(accepted.ok, JSON.stringify(accepted)).toBe(true);
+    expect(recorded).toEqual([capture.evidence_id]);
+
+    const full = new AnalysisCapabilityUnavailableError(
+      "rea",
+      "export_web_scripts",
+      "The session's Evidence retention allowance is full.",
+    );
+    const output = join(root, "refused");
+    const refusedScope = new ArtifactResourceScope();
+    onTestFinished(() => refusedScope.close());
+    const refused = await exportWebScripts(
+      { capture, output_directory: output },
+      refusedScope,
+      {},
+      { recordEvidence: () => ({ ok: false, error: full }) },
+    );
+    expect(refused.ok).toBe(false);
+    if (refused.ok) return;
+    expect(refused.error).toBe(full);
+    await expect(access(output)).rejects.toMatchObject({ code: "ENOENT" });
+  });
+});

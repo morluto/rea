@@ -1,4 +1,11 @@
-import { bindSessionEvidenceExecution } from "./SessionEvidenceReuse.js";
+import { finalizedResult, runOwned } from "../../providers/runOwned.js";
+import {
+  bindSessionEvidenceExecution,
+  bindFreshNativeExecution,
+  carrySessionExecutionProvenance,
+  withSessionExecutionProvenance,
+  sessionExecutionEvidenceMetadata,
+} from "./SessionEvidenceReuse.js";
 import { admitCompletedAnalysis } from "../investigation/admitCompletedAnalysis.js";
 import { randomUUID } from "node:crypto";
 import {
@@ -7,10 +14,7 @@ import {
 } from "../EvidenceBundleFiles.js";
 import type { ResetInvestigationReceipt } from "../../domain/investigationLifecycle.js";
 
-import {
-  retainSavedAnalysisSnapshot,
-  type SavedAnalysisSnapshot,
-} from "../../domain/savedAnalysisSnapshot.js";
+import type { SavedAnalysisSnapshot } from "../../domain/savedAnalysisSnapshot.js";
 
 import type { BinaryTarget } from "../../domain/binaryTargetTypes.js";
 import { AnalysisCleanupRelease } from "../../domain/analysisCleanupRelease.js";
@@ -21,7 +25,6 @@ import {
 import {
   AnalysisCancelledError,
   AnalysisCapabilityUnavailableError,
-  AnalysisOutputError,
   isAborted,
   cancelledBy,
   OwnerCancellation,
@@ -37,6 +40,7 @@ import { createAnalysisExecutionEvidence } from "../../domain/analysisObservatio
 import type {
   AnalysisClient,
   AnalysisExecution,
+  CapabilityDescriptor,
   ExecutionOptions,
   AnalysisOperationPort,
   ProviderIdentity,
@@ -65,7 +69,13 @@ import {
   currentRouteCapability,
 } from "./BinarySessionStatus.js";
 import { SessionRuntimeAvailability } from "./SessionRuntimeAvailability.js";
-import { isSourceEvidenceRetainable } from "./AnalysisSnapshotCache.js";
+import {
+  isSnapshotCacheable,
+  isSourceEvidenceRetainable,
+  oneShotSnapshotReplayRefusal,
+  requiresNativeSourceAdmissionBeforeReplay,
+  snapshotNotSavedLimitation,
+} from "./AnalysisSnapshotCache.js";
 import type { BinarySessionDetail } from "../../contracts/sessionStatusContract.js";
 import {
   resolveSessionOpen,
@@ -79,7 +89,13 @@ import {
   commitExecutionProfile,
   prepareSessionExecution,
 } from "./BinarySessionExecution.js";
+import {
+  retainCloseOutcome,
+  type ClosedWithSnapshot,
+  type EngineCloseReport,
+} from "../../domain/engineCloseReport.js";
 import { closeAnalysisClient } from "../../providers/AnalysisClientCleanup.js";
+import { bundleExecutableProvenance } from "../../domain/apple/bundleExecutableProvenance.js";
 import {
   analysisErrorWithCleanupDependencies,
   analysisErrorWithCloseRejection,
@@ -101,7 +117,18 @@ import type {
   ActiveBundleResourceSession,
   BundleResourceClientFactory,
 } from "./BundleResourceSession.js";
-import { BUNDLE_RESOURCE_OPERATIONS } from "../../ports/BundleResourceOperations.js";
+import { invariantViolation } from "../../domain/internalInvariant.js";
+import { overwriteExceptOpenTarget } from "./openTargetOverwrite.js";
+import {
+  admitActiveTargetOperation,
+  admitExternalMutation,
+  sessionRefusalError,
+  type SessionLane,
+} from "./sessionAdmission.js";
+import {
+  deliverSessionLimitations,
+  type SessionLimitationDelivery,
+} from "./SessionLimitationContext.js";
 
 interface SessionRun {
   readonly client: AnalysisClient;
@@ -204,6 +231,7 @@ export class BinarySession
   #shutdownStarted = false;
   readonly #calls = new Map<Promise<unknown>, number>();
   readonly #promptCompletionControllers = new Set<AbortController>();
+  readonly #sessionLimitations: SessionLimitationDelivery;
   readonly #providerRouter: SessionProviderRouter;
   readonly #bundleResourceFactory: BundleResourceClientFactory | undefined;
   #activeBundleResources: ActiveBundleResourceSession | undefined;
@@ -215,10 +243,13 @@ export class BinarySession
     providerRouter: SessionProviderRouter,
     records: InvestigationRecords = new InvestigationRecords(),
     bundleResourceFactory?: BundleResourceClientFactory,
+    /** How results deliver limitations their provider session shares. */
+    sessionLimitations: SessionLimitationDelivery = "inline",
   ) {
     super(records);
     this.#providerRouter = providerRouter;
     this.#bundleResourceFactory = bundleResourceFactory;
+    this.#sessionLimitations = sessionLimitations;
   }
 
   /** Create an isolated session over this session's auxiliary providers. */
@@ -254,6 +285,11 @@ export class BinarySession
       if (!resolved.ok) return resolved;
       if (isAborted(options.signal))
         return err(cancelledBy("open_bundle_resources", options.signal));
+      const unreported = this.#refuseUnreportedRelease(
+        "open_bundle_resources",
+        { active: true },
+      );
+      if (unreported !== undefined) return err(unreported);
       const pendingClosed = await this.#retryPendingCleanup();
       if (!pendingClosed.ok) return pendingClosed;
       const pendingResourcesClosed =
@@ -382,9 +418,8 @@ export class BinarySession
       const imported = this.importAnalysisSnapshot(options.snapshot);
       if (!imported.ok) return imported;
     }
-    // The same bytes can be selected through a different spelling without retiring the engine.
-    if (retained.target.callerInputPath !== target.callerInputPath)
-      this.#active = { ...retained, target };
+    // Refresh selection facts from this open while keeping the live engine.
+    this.#active = { ...retained, target };
     return ok(target);
   }
 
@@ -437,23 +472,30 @@ export class BinarySession
   }
 
   /** Resolve a target and provider profile without creating a provider client. */
-  previewTarget(
+  async previewTarget(
     target: BinaryTarget,
     options: BinarySessionOpenOptions = {},
   ): Promise<Result<ResolvedSessionOpen, AnalysisError>> {
     if (isAborted(options.signal))
-      return Promise.resolve(err(cancelledBy("open_binary", options.signal)));
-    return resolveSessionTarget({
-      router: this.#providerRouter,
-      current: this.#active,
-      target,
-      options,
-      stagedSnapshotMismatch: (target, profile) =>
-        this.snapshotMismatch(target, profile),
-    }).then((resolved) =>
-      resolved.ok && isAborted(options.signal)
-        ? err(cancelledBy("open_binary", options.signal))
-        : resolved,
+      return err(cancelledBy("open_binary", options.signal));
+    return finalizedResult(
+      await runOwned(
+        () =>
+          resolveSessionTarget({
+            router: this.#providerRouter,
+            current: this.#active,
+            target,
+            options,
+            stagedSnapshotMismatch: (target, profile) =>
+              this.snapshotMismatch(target, profile),
+          }),
+        {
+          providerId: "rea",
+          operation: "open_binary",
+          signal: options.signal,
+          diagnostics: () => undefined,
+        },
+      ),
     );
   }
 
@@ -594,6 +636,10 @@ export class BinarySession
     await this.#drainCalls(admittedThrough);
     if (isAborted(options.signal))
       return err(cancelledBy("open_binary", options.signal));
+    const unreported = this.#refuseUnreportedRelease("open_binary", {
+      active: false,
+    });
+    if (unreported !== undefined) return err(unreported);
     const pendingClosed = await this.#retryPendingCleanup();
     if (!pendingClosed.ok) return pendingClosed;
     const pendingResourcesClosed =
@@ -610,6 +656,11 @@ export class BinarySession
       );
       if (fastPath !== undefined) return fastPath;
     }
+    // A live retained engine stays bound above; replacing one releases it.
+    const replacing = this.#refuseUnreportedRelease("open_binary", {
+      active: true,
+    });
+    if (replacing !== undefined) return err(replacing);
     const previous = this.#active;
     this.#active = undefined;
     if (previous !== undefined) {
@@ -758,14 +809,10 @@ export class BinarySession
         ),
       );
     return this.#serialize(async (admittedThrough) => {
-      if (this.#activeBundleResources !== undefined)
-        return err(
-          new AnalysisCapabilityUnavailableError(
-            "bundle-resources",
-            operationName,
-            "External mutation requires an active executable analysis target.",
-          ),
-        );
+      // Transitions are serialized, so the lane cannot change before dispatch.
+      const refusal = admitExternalMutation(this.#lane());
+      if (refusal !== undefined)
+        return err(sessionRefusalError(operationName, refusal));
       if (isAborted(signal)) return err(cancelledBy(operationName, signal));
       await this.#drainCalls(admittedThrough);
       if (isAborted(signal)) return err(cancelledBy(operationName, signal));
@@ -797,6 +844,10 @@ export class BinarySession
         this.#externalMutationCleanupFailure = undefined;
       }
 
+      const unreported = this.#refuseUnreportedRelease(operationName, {
+        active: true,
+      });
+      if (unreported !== undefined) return err(unreported);
       const pendingCleanup = await this.#retryPendingCleanup();
       if (!pendingCleanup.ok)
         return err(
@@ -810,18 +861,13 @@ export class BinarySession
       if (isAborted(signal)) return err(cancelledBy(operationName, signal));
 
       const activeAtDispatch = this.#active;
-      if (activeAtDispatch?.route.binding?.identity.id === "ghidra")
-        return err(
-          new AnalysisOutputError(
-            operationName,
-            "Close the active Ghidra session explicitly before an external mutation; rebinding would discard its ephemeral analysis edits.",
-          ),
-        );
       // A protocol reply does not prove that background writers have stopped.
       // Retire the old analysis and require an explicit fresh open rather than
       // silently binding a snapshot while an unrestricted command can still write.
+      // Without a bound engine there is no analysis to retire; a staged
+      // snapshot stays bound to its target digest and profile instead.
       const retireTarget = activeAtDispatch !== undefined;
-      this.invalidateSnapshot();
+      if (retireTarget) this.invalidateSnapshot();
       const value = await operation();
       this.#externalMutationCleanupFailure =
         !value.ok && value.error.cleanupIncomplete ? value.error : undefined;
@@ -883,7 +929,7 @@ export class BinarySession
       readonly retainProviderDocuments?: boolean;
       readonly cleanupRetry?: AnalysisCleanupRetry;
     } = {},
-  ): Promise<Result<null, AnalysisError>> {
+  ): Promise<Result<EngineCloseReport | null, AnalysisError>> {
     return this.#serialize(async (admittedThrough) => {
       await this.#drainCalls(admittedThrough);
       return this.#offerCleanupRetry(
@@ -900,7 +946,7 @@ export class BinarySession
     options: Pick<ExecutionOptions, "progress"> & {
       readonly cleanupRetry?: AnalysisCleanupRetry;
     } = {},
-  ): Promise<Result<SavedAnalysisSnapshot, AnalysisError>> {
+  ): Promise<Result<ClosedWithSnapshot, AnalysisError>> {
     return this.#serialize(async (admittedThrough) => {
       await this.#drainCalls(admittedThrough);
       const snapshot = this.exportAnalysisSnapshot();
@@ -924,8 +970,8 @@ export class BinarySession
         options.cleanupRetry,
       );
       return closed.ok
-        ? ok(receipt)
-        : err(retainSavedAnalysisSnapshot(closed.error, receipt));
+        ? ok(closed.value === null ? receipt : { ...receipt, ...closed.value })
+        : err(retainCloseOutcome(closed.error, { saved_snapshot: receipt }));
     });
   }
 
@@ -938,9 +984,11 @@ export class BinarySession
     this.beginShutdown();
     return this.#serialize(async (admittedThrough) => {
       await this.#drainCalls(admittedThrough);
+      // Disposal ends the process; no caller remains to read a close report.
       const closed = await this.#closeActive(options);
-      if (closed.ok) this.disposeInvestigationRecords();
-      return closed;
+      if (!closed.ok) return closed;
+      this.disposeInvestigationRecords();
+      return ok(null);
     });
   }
 
@@ -973,6 +1021,10 @@ export class BinarySession
         return adapterResources;
       if (this.#externalMutationCleanupFailure?.cleanupIncomplete === true)
         return err(this.#externalMutationCleanupFailure);
+      const unreported = this.#refuseUnreportedRelease("reset_investigation", {
+        active: false,
+      });
+      if (unreported !== undefined) return err(unreported);
       const pending = await this.#retryPendingCleanup();
       if (!pending.ok) return pending;
       const bundles = await this.#retryPendingBundleResourceCleanup();
@@ -992,7 +1044,10 @@ export class BinarySession
         const written = await writeEvidenceBundle(
           bundle,
           options.savePath,
-          options.overwrite ?? false,
+          overwriteExceptOpenTarget(
+            options.overwrite ?? false,
+            this.activeTarget(),
+          ),
           this.fileResources,
           options.signal,
           "reset_investigation",
@@ -1024,10 +1079,10 @@ export class BinarySession
   }
 
   /** Offer the caller's retry only while this session retains the failed cleanup. */
-  #offerCleanupRetry(
-    closed: Result<null, AnalysisError>,
+  #offerCleanupRetry<Value>(
+    closed: Result<Value, AnalysisError>,
     retry: AnalysisCleanupRetry | undefined,
-  ): Result<null, AnalysisError> {
+  ): Result<Value, AnalysisError> {
     this.#lastCloseCleanupFailure = undefined;
     if (
       !closed.ok &&
@@ -1039,6 +1094,22 @@ export class BinarySession
       this.#lastCloseCleanupFailure = closed.error;
     }
     return closed;
+  }
+
+  /** What the session holds now, as session admission reads it. */
+  sessionLane(): SessionLane {
+    return this.#lane();
+  }
+
+  #lane(): SessionLane {
+    if (this.#activeBundleResources !== undefined)
+      return { kind: "bundle_resources" };
+    if (this.#active === undefined)
+      return { kind: "none", cleanupRetry: this.#statusCleanupRetry() };
+    return {
+      kind: "analysis",
+      bindingId: this.#active.route.binding?.identity.id,
+    };
   }
 
   /** Only a retired target's known close owner can offer this status retry. */
@@ -1063,12 +1134,39 @@ export class BinarySession
     );
   }
 
+  /**
+   * Only close_binary reports engine state released unsaved, so another
+   * transition that would release it refuses instead of dropping the report.
+   * `active` includes the bound engine for transitions that replace it.
+   */
+  #refuseUnreportedRelease(
+    operation: string,
+    { active }: { readonly active: boolean },
+  ): AnalysisError | undefined {
+    const report =
+      this.#pendingCleanup?.run.client.unsavedCloseReport?.() ??
+      (active ? (this.#active?.client.unsavedCloseReport?.() ?? null) : null);
+    if (report === null) return undefined;
+    return new AnalysisCapabilityUnavailableError(
+      this.#pendingCleanup?.run.route.identity.id ??
+        this.#active?.route.identity.id ??
+        "rea",
+      operation,
+      "this session holds Program edits whose checkpoint save was refused, and this call would release them without reporting it",
+      {
+        userMessage: `Another REA session saved this target's checkpoint at ${JSON.stringify(report.checkpoint.directory)} first, so this session's Program edits cannot be saved; ${operation} would discard them.`,
+        remediationAction:
+          "Call close_binary first: it discards those edits and reports it. Then repeat this call, and reapply the edits to the current checkpoint if you still need them.",
+      },
+    );
+  }
+
   async #closeActive(
     options: Pick<ExecutionOptions, "progress"> & {
       readonly retainProviderDocuments?: boolean;
     },
     onCleanupFailure?: (failure: AnalysisError) => void,
-  ): Promise<Result<null, AnalysisError>> {
+  ): Promise<Result<EngineCloseReport | null, AnalysisError>> {
     const previous = this.#active;
     const previousResources = this.#activeBundleResources;
     this.#active = undefined;
@@ -1118,17 +1216,20 @@ export class BinarySession
           "close_binary",
         );
       }
-    if (!closed.ok && resourceFailure !== undefined) {
-      return err(
-        analysisErrorWithCloseRejections(
-          closed.error,
-          resourceFailure,
-          "close_binary",
-        ),
-      );
-    }
-    if (!closed.ok) return closed;
-    return resourceFailure === undefined ? ok(null) : err(resourceFailure);
+    if (resourceFailure === undefined) return closed;
+    // A released engine's report stays with the close that released it.
+    return err(
+      retainCloseOutcome(
+        closed.ok
+          ? resourceFailure
+          : analysisErrorWithCloseRejections(
+              closed.error,
+              resourceFailure,
+              "close_binary",
+            ),
+        closed,
+      ),
+    );
   }
 
   async #retryPendingBundleResourceCleanup(
@@ -1170,7 +1271,7 @@ export class BinarySession
       readonly retainDocument?: boolean;
       readonly onCleanupFailure?: (failure: AnalysisError) => void;
     } = {},
-  ): Promise<Result<null, AnalysisError>> {
+  ): Promise<Result<EngineCloseReport | null, AnalysisError>> {
     this.#pendingCleanup = {
       run,
       retainDocument: options.retainDocument === true,
@@ -1187,7 +1288,7 @@ export class BinarySession
     progress?: ExecutionOptions["progress"],
     retainDocument?: boolean,
     onCleanupFailure?: (failure: AnalysisError) => void,
-  ): Promise<Result<null, AnalysisError>> {
+  ): Promise<Result<EngineCloseReport | null, AnalysisError>> {
     let pending = this.#pendingCleanup;
     if (pending === undefined) return ok(null);
     if (retainDocument !== undefined) {
@@ -1223,12 +1324,16 @@ export class BinarySession
       run,
       onCleanupFailure === undefined ? {} : { onCleanupFailure },
     );
-    if (!closed.ok)
+    if (!closed.ok) {
+      // A fresh session can hold an imported snapshot and no retired target.
+      // Clear only a binding left by a target this open already retired.
+      if (previous !== undefined) this.#clearUnrestoredSnapshot();
       return analysisErrorWithCloseRejection(
         primary,
         closed.error,
         "open_binary",
       );
+    }
     return this.#restoreAfterFailedOpen(previous, primary);
   }
 
@@ -1238,6 +1343,7 @@ export class BinarySession
   ): Promise<AnalysisError> {
     const restored = await this.#restore(previous);
     if (restored.ok) return primary;
+    this.#clearUnrestoredSnapshot();
     primary.retainSecondaryFailure(restored.error, {
       restoration_error: projectAnalysisError(
         primaryAnalysisError(restored.error),
@@ -1436,6 +1542,10 @@ export class BinarySession
           resourceScope: this.resourceScope,
           execute: (name, arguments_, options) =>
             this.#execute(name, arguments_, options, Promise.resolve()),
+          lookupCachedExecution: (name, arguments_, options) =>
+            this.lookupCachedExecution(name, arguments_, options),
+          retainResolvedExecution: (name, arguments_, execution, options) =>
+            this.retainResolvedExecution(name, arguments_, execution, options),
         }),
       );
     })();
@@ -1457,16 +1567,11 @@ export class BinarySession
       transition,
     );
     if (!transitioned.ok) return transitioned;
+    const admission = admitActiveTargetOperation(name, this.#lane());
+    if (admission !== undefined)
+      return err(sessionRefusalError(name, admission));
     const resources = this.#activeBundleResources;
     if (resources !== undefined) {
-      if (!BUNDLE_RESOURCE_OPERATIONS.has(name))
-        return err(
-          new AnalysisCapabilityUnavailableError(
-            "bundle-resources",
-            name,
-            "This operation requires an executable analysis target; the active session contains only app resource access.",
-          ),
-        );
       const result = unrecordedExecution(
         await resources.client.execute(name, arguments_, options),
       );
@@ -1475,6 +1580,10 @@ export class BinarySession
       return ok(execution);
     }
     const sessionBinding = this.#active;
+    if (sessionBinding === undefined)
+      throw invariantViolation(
+        `Session admission admitted ${name} without a target`,
+      );
     const prepared = prepareSessionExecution({
       active: sessionBinding,
       operation: name,
@@ -1486,7 +1595,13 @@ export class BinarySession
       unboundOperationError: (operation, route) =>
         this.#providerRouter.unboundOperationError(operation, route),
       lookupSnapshot: (target, profile, operation, parameters) =>
-        this.lookupSnapshot(target, profile, operation, parameters),
+        this.lookupSnapshot(
+          target,
+          profile,
+          operation,
+          parameters,
+          options?.snapshotContext,
+        ),
     });
     if (!prepared.ok) return prepared;
     const { active, capability, profile, cacheable, cached } = prepared.value;
@@ -1495,14 +1610,26 @@ export class BinarySession
     // Stop replay before dispatch, including reads overlapping the write.
     if (capability.effects.mutatesArtifact) this.invalidateSnapshot();
     const dispatch = this.#runtimeAvailability.dispatch();
-    const dispatched = await active.client.execute(name, arguments_, options);
+    const executionOptions =
+      name === "inspect_macho" || name === "inspect_signature"
+        ? {
+            ...options,
+            bundleExecutableProvenance:
+              bundleExecutableProvenance(active.target) ?? null,
+          }
+        : options;
+    const dispatched = await active.client.execute(
+      name,
+      arguments_,
+      executionOptions,
+    );
     const result = unrecordedExecution(dispatched);
     const profiled = bindExecutionTarget(
       commitExecutionProfile(name, result, profile),
       name,
       active.target,
     );
-    const execution =
+    const covered =
       profiled.ok &&
       (name === "procedure_callers" || name === "procedure_callees") &&
       profiled.value.relationshipCoverage === undefined
@@ -1512,9 +1639,80 @@ export class BinarySession
               status: "unknown" as const,
               reason:
                 "Provider did not report relationship coverage for this observation.",
+              limited_directions:
+                name === "procedure_callers"
+                  ? (["callers"] as ["callers"])
+                  : (["callees"] as ["callees"]),
             },
           })
         : profiled;
+    const captured = covered.ok
+      ? ok(bindFreshNativeExecution(covered.value, active.route))
+      : covered;
+    const observed = captured.ok
+      ? deliverSessionLimitations(
+          captured.value,
+          captured.value.subject ?? active.target,
+          this.#sessionLimitations,
+          (input, _contextOperation, additional) =>
+            this.admitRecoveryObservation(input, name, additional),
+        )
+      : captured;
+    if (captured.ok && !observed.ok) {
+      recoverProviderSourceFailure({
+        error: observed.error,
+        operation: name,
+        parameters: recoveryParameters ?? arguments_,
+        execution: carrySessionExecutionProvenance(captured.value, {
+          ...captured.value,
+          sourceEvidence: captured.value.sourceEvidence ?? [],
+          subject:
+            captured.value.subject === undefined
+              ? active.target
+              : captured.value.subject,
+        }),
+        admit: this.admitRecoveryObservation.bind(this),
+        evidenceForAnalysis: this.evidenceForAnalysis.bind(this),
+      });
+    }
+    // A caller who asked for a one-shot snapshot learns when it cannot replay.
+    const recordingRefusal = (
+      execution: AnalysisExecution,
+      selected: AnalysisProfileCommitment,
+    ): string | undefined => {
+      const reason = this.snapshotRecordingRefusal({
+        target: active.target,
+        profile: selected,
+        operation: name,
+        parameters: arguments_,
+        execution,
+      });
+      return reason === undefined
+        ? undefined
+        : snapshotNotSavedLimitation(reason);
+    };
+    const refusal =
+      observed.ok && options?.snapshotContext === "one-shot-target"
+        ? (oneShotSnapshotReplayRefusal({
+            operation: name,
+            descriptor: capability,
+            parameters: arguments_,
+            execution: observed.value,
+            profiled: profile !== undefined,
+          }) ??
+          (profile === undefined
+            ? undefined
+            : recordingRefusal(observed.value, profile)))
+        : undefined;
+    const execution =
+      refusal === undefined || !observed.ok
+        ? observed
+        : ok(
+            carrySessionExecutionProvenance(observed.value, {
+              ...observed.value,
+              limitations: [...observed.value.limitations, refusal],
+            }),
+          );
     // A successful Ghidra operation proves this client's native source snapshot
     // was admitted; a composite health response and parsed path do not.
     const currentBinding = this.#active;
@@ -1546,80 +1744,224 @@ export class BinarySession
           error: sourcesRecorded.error,
           operation: name,
           parameters: recoveryParameters ?? arguments_,
-          execution: {
+          execution: carrySessionExecutionProvenance(execution.value, {
             ...execution.value,
             sourceEvidence: execution.value.sourceEvidence,
             subject:
               execution.value.subject === undefined
                 ? active.target
                 : execution.value.subject,
-          },
+          }),
           admit: this.admitRecoveryObservation.bind(this),
           evidenceForAnalysis: this.evidenceForAnalysis.bind(this),
         });
         return sourcesRecorded;
       }
     }
+    if (execution.ok)
+      return this.#retainCompletedExecution({
+        active,
+        capability,
+        profile,
+        operation: name,
+        parameters: arguments_,
+        execution: execution.value,
+        cacheable,
+        ...(options?.snapshotContext === undefined
+          ? {}
+          : { snapshotContext: options.snapshotContext }),
+      });
+    return execution;
+  }
+
+  /** Look up an exact snapshot replay without starting or invoking the provider. */
+  lookupCachedExecution(
+    name: Parameters<AnalysisOperationPort["execute"]>[0],
+    arguments_: Readonly<Record<string, JsonValue>>,
+    options?: Pick<ExecutionOptions, "snapshotContext">,
+  ): AnalysisExecution | undefined {
+    if (this.#shutdownStarted || this.#activeBundleResources !== undefined)
+      return undefined;
+    const active = this.#active;
+    if (active === undefined) return undefined;
+    const capability = active.route.capabilities.get(name);
+    if (capability?.available !== true) return undefined;
+    const profile =
+      active.profile !== null &&
+      capability.provider.id === active.profile.provider.id
+        ? active.profile
+        : undefined;
     if (
-      execution.ok &&
-      isSourceEvidenceRetainable(name, capability, arguments_, {
-        snapshotContext: options?.snapshotContext,
-        requiresSourceEvidence: execution.value.requiresSourceEvidence === true,
-      }) &&
-      profile !== undefined
-    ) {
-      const evidenceExecution = {
-        ...execution.value,
-        analysisProfile: profile,
-        subject:
-          execution.value.subject === undefined
-            ? active.target
-            : execution.value.subject,
-      };
-      const admitted = admitCompletedAnalysis(
+      profile === undefined ||
+      !isSnapshotCacheable(
         name,
+        capability,
         arguments_,
-        evidenceExecution,
-        {
-          callerTarget: active.target,
-          admit: this.admitRecoveryObservation.bind(this),
-        },
+        options?.snapshotContext,
+      ) ||
+      (requiresNativeSourceAdmissionBeforeReplay(capability.provider.id) &&
+        !active.nativeSourceAdmitted)
+    )
+      return undefined;
+    return this.lookupSnapshot(
+      active.target,
+      profile,
+      name,
+      arguments_,
+      options?.snapshotContext,
+    );
+  }
+
+  /**
+   * Retain Evidence and snapshot replay for an execution answered under a
+   * resolved address while keeping the caller's original selector parameters.
+   */
+  retainResolvedExecution(
+    operation: Parameters<AnalysisOperationPort["execute"]>[0],
+    parameters: Readonly<Record<string, JsonValue>>,
+    execution: AnalysisExecution,
+    options?: Pick<ExecutionOptions, "snapshotContext">,
+  ): Result<AnalysisExecution, AnalysisError> {
+    if (this.#shutdownStarted || this.#activeBundleResources !== undefined)
+      return ok(execution);
+    const active = this.#active;
+    if (active === undefined) return ok(execution);
+    const capability = active.route.capabilities.get(operation);
+    if (capability?.available !== true) return ok(execution);
+    const profile =
+      active.profile !== null &&
+      capability.provider.id === active.profile.provider.id
+        ? active.profile
+        : undefined;
+    const cacheable =
+      profile !== undefined &&
+      isSnapshotCacheable(
+        operation,
+        capability,
+        parameters,
+        options?.snapshotContext,
       );
-      if (!admitted.ok) return admitted;
-      const evidence = createAnalysisExecutionEvidence(
-        name,
-        arguments_,
+    const refusal =
+      options?.snapshotContext === "one-shot-target" &&
+      cacheable &&
+      execution.cachePolicy !== "live" &&
+      profile !== undefined
+        ? this.snapshotRecordingRefusal({
+            target: active.target,
+            profile,
+            operation,
+            parameters,
+            execution,
+          })
+        : undefined;
+    const refusalLimitation =
+      refusal === undefined ? undefined : snapshotNotSavedLimitation(refusal);
+    const observed =
+      refusalLimitation === undefined ||
+      execution.limitations.includes(refusalLimitation)
+        ? execution
+        : {
+            ...execution,
+            limitations: [...execution.limitations, refusalLimitation],
+          };
+    return this.#retainCompletedExecution({
+      active,
+      capability,
+      profile,
+      operation,
+      parameters,
+      execution: carrySessionExecutionProvenance(execution, observed),
+      cacheable,
+      ...(options?.snapshotContext === undefined
+        ? {}
+        : { snapshotContext: options.snapshotContext }),
+    });
+  }
+
+  #retainCompletedExecution(input: {
+    readonly active: Pick<SessionBinding, "target">;
+    readonly capability: CapabilityDescriptor;
+    readonly profile: AnalysisProfileCommitment | undefined;
+    readonly operation: Parameters<AnalysisOperationPort["execute"]>[0];
+    readonly parameters: Readonly<Record<string, JsonValue>>;
+    readonly execution: AnalysisExecution;
+    readonly cacheable: boolean;
+    readonly snapshotContext?: ExecutionOptions["snapshotContext"];
+  }): Result<AnalysisExecution, AnalysisError> {
+    const {
+      active,
+      capability,
+      profile,
+      operation,
+      parameters,
+      execution,
+      cacheable,
+      snapshotContext,
+    } = input;
+    if (
+      !isSourceEvidenceRetainable(operation, capability, parameters, {
+        snapshotContext,
+        requiresSourceEvidence: execution.requiresSourceEvidence === true,
+      }) ||
+      profile === undefined
+    )
+      return ok(execution);
+    const evidenceExecution = {
+      ...execution,
+      analysisProfile: profile,
+      subject:
+        execution.subject === undefined ? active.target : execution.subject,
+    };
+    const admitted = admitCompletedAnalysis(
+      operation,
+      parameters,
+      evidenceExecution,
+      {
+        callerTarget: active.target,
+        metadata: sessionExecutionEvidenceMetadata(execution),
+        admit: this.admitRecoveryObservation.bind(this),
+      },
+    );
+    if (!admitted.ok) return admitted;
+    const evidence = withSessionExecutionProvenance(
+      execution,
+      createAnalysisExecutionEvidence(
+        operation,
+        parameters,
         evidenceExecution,
         "observed",
-        { callerTarget: active.target },
-      );
-      const recorded = this.recordEvidence(evidence);
-      if (!recorded.ok) {
-        // The provider finished. A full ledger must not discard that observation.
-        recorded.error.retainPartialObservation(evidence);
-        return recorded;
-      }
-      const authenticated = this.evidenceForAnalysis(evidence.evidence_id);
-      const retained =
-        authenticated === undefined
-          ? { ...execution.value, evidenceId: evidence.evidence_id }
-          : bindSessionEvidenceExecution(
-              { ...execution.value, evidenceId: evidence.evidence_id },
-              authenticated,
-              active.target.callerInputPath,
-            );
-      if (cacheable && execution.value.cachePolicy !== "live")
-        this.recordSnapshot({
-          target: active.target,
-          profile,
-          operation: name,
-          parameters: arguments_,
-          execution: retained,
-          evidence: this.evidenceForAnalysis(evidence.evidence_id) ?? evidence,
-        });
-      return ok(retained);
+        { callerTarget: active.target, immutable: true },
+      ),
+    );
+    const recorded = this.recordEvidence(evidence);
+    if (!recorded.ok) {
+      // The provider finished. A full ledger must not discard that observation.
+      recorded.error.retainPartialObservation(evidence);
+      return recorded;
     }
-    return execution;
+    const authenticated = this.evidenceForAnalysis(evidence.evidence_id);
+    const identified = carrySessionExecutionProvenance(execution, {
+      ...execution,
+      evidenceId: evidence.evidence_id,
+    });
+    const retained =
+      authenticated === undefined
+        ? identified
+        : bindSessionEvidenceExecution(
+            identified,
+            authenticated,
+            active.target.callerInputPath,
+          );
+    if (cacheable && execution.cachePolicy !== "live")
+      this.recordSnapshot({
+        target: active.target,
+        profile,
+        operation,
+        parameters,
+        execution: retained,
+        evidence: authenticated ?? evidence,
+      });
+    return ok(retained);
   }
 
   /** Whether the active route can run an operation now, as status reports it. */
@@ -1721,6 +2063,13 @@ export class BinarySession
     } catch {
       return false;
     }
+  }
+
+  /** The retired target did not return, so its snapshot binding must not block the next open. */
+  #clearUnrestoredSnapshot(): void {
+    if (this.#active !== undefined) return;
+    this.clearSnapshot();
+    this.#clearRuntimeAvailability();
   }
 
   async #restore(
