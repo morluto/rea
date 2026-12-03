@@ -1197,6 +1197,19 @@ offset 0. The MIPS lane admits ELF, and `raw-binary` does not admit
 big-endian MIPS, so REA does not open this image as MIPS. See
 [Nintendo 64 ROMs](https://github.com/morluto/rea/blob/main/docs/guides/firmware/n64-roms.md).
 
+PlayStation executables (`psx-exe`) are detected from the `PS-X EXE` magic,
+not the filename (`SLUS_000.01`, `PSX.EXE`), and use the same inspection and
+extraction workflows. `root_format_metadata` holds the initial PC and GP,
+the text, data and BSS ranges, the stack base and offset with the initial SP,
+the region marker string and its region, and whether the file length agrees
+with `0x800` plus the declared text size. Members are `header.bin` and
+`text.bin`; `text.bin` carries `load_address`, the RAM address of its first
+byte, and holds only the bytes the file has. A size disagreement leaves
+coverage `unknown`; a file that ends inside the 2048-byte header is refused as
+truncated with the offset where it ends. Nothing is executed. `raw-binary`
+does not admit MIPS, so REA does not disassemble `text.bin`. See
+[PlayStation executables](https://github.com/morluto/rea/blob/main/docs/guides/firmware/psx-exe.md).
+
 Legacy Qualcomm MBN boot images (`sbl1.mbn`, `aboot.mbn`, `tz.mbn`) use the
 same inspection and extraction workflows. The header has no magic; REA claims
 it only when version 3, 5 or 6 sizes and pointers are self-consistent.

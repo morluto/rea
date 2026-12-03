@@ -17,6 +17,7 @@ import { hasGodotPckHeader } from "./godotPckFormat.js";
 import { nesContainerFormat, parseInesLayout } from "./inesContainer.js";
 import { type MegaDriveLayout, recognizeMegaDriveRom } from "./megaDriveRom.js";
 import { n64RomRecognition } from "./n64Rom.js";
+import { psxExeRecognition } from "./psxExe.js";
 import { hasNdsHeader } from "./ndsRom.js";
 import {
   hasIso9660Signature,
@@ -78,6 +79,7 @@ export type RecognizedArtifactFormat = Extract<
   | "nds"
   | "mega-drive-rom"
   | "n64-rom"
+  | "psx-exe"
   | "zip"
   | "godot-pck"
   | "unityfs"
@@ -252,6 +254,7 @@ export const ARTIFACT_FORMAT_RECOGNIZERS: readonly ArtifactFormatRecognizer[] =
         : { state: "refused", format: "ines", reason: layout.error.detail };
     },
     whenClaimed("n64-rom", n64RomRecognition),
+    whenClaimed("psx-exe", psxExeRecognition),
     when("zip", hasZipSignature),
     // A valid ustar or GNU header, or a gzip member whose first block is one.
     // Its magic and checksum outrank the printable magics below, which a tar's

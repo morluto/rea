@@ -11,6 +11,7 @@ import { bfltFile } from "../../../../src/domain/bfltExecutable.fixture.js";
 import { megaDriveRom } from "../../../../src/domain/megaDriveRom.fixture.js";
 import { mqlProgram } from "../../../../src/domain/mqlProgram.fixture.js";
 import { n64RomImage } from "../../../../src/domain/n64Rom.fixture.js";
+import { psxExe } from "../../../../src/domain/psxExe.fixture.js";
 import { windowsShortcutBytes } from "../../../fixtures/binaryDiagnostics/windowsShortcut.js";
 import { createSqliteDatabaseFixture } from "../../../fixtures/sqlite/database.js";
 import { createTestTempDirectory } from "../../../fixtures/temporaryDirectory.js";
@@ -329,6 +330,36 @@ it("inventories a Nintendo 64 ROM in any byte order as n64-rom", async () => {
     source_order: "v64",
     decoded: true,
   });
+});
+
+it("inventories a PS-X EXE as psx-exe without executing it", async () => {
+  const directory = await createTestTempDirectory("rea-psx-exe-");
+  const path = await writeBytes("SLUS_000.01", () => psxExe())(directory);
+  const evidence = parseEvidence(
+    await runProviderAnalysis(path, "inspect_artifact", {}).then(
+      projectCliAnalysisResult,
+    ),
+  );
+  const inspection = artifactInspectionResultSchema.parse(
+    evidence.normalized_result,
+  );
+
+  expect(inspection.subject.root_format).toBe("psx-exe");
+  const inventory = inspection.substeps[0]?.evidence.normalized_result;
+  expect(
+    inventory?.occurrences.find((row) => row.logical_path === ".")
+      ?.format_metadata,
+  ).toMatchObject({
+    kind: "psx-exe",
+    initial_pc: 0x8001_0000,
+    text: { address: 0x8001_0000, size: 0x1000 },
+    region: "north-america",
+    size_agrees: true,
+  });
+  expect(
+    inventory?.occurrences.find((row) => row.logical_path === "text.bin")
+      ?.format_metadata,
+  ).toEqual({ kind: "psx-exe-entry", role: "text", load_address: 0x8001_0000 });
 });
 
 it("routes a bFLT executable's text segment to open_binary", async () => {

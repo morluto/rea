@@ -155,6 +155,7 @@ The [REA website](https://rea.tools/) has worked examples and product pages.
 - [Nintendo DS ROMs](guides/firmware/nds-roms.md)
 - [Sega Mega Drive ROMs](guides/firmware/mega-drive-roms.md)
 - [Nintendo 64 ROMs](guides/firmware/n64-roms.md)
+- [PlayStation executables](guides/firmware/psx-exe.md)
 - [WeChat mini-program wxapkg archives](wxapkg.md)
 - [macOS flat installer packages](macos-pkg.md)
 - [ISO 9660 disc images](guides/firmware/iso9660-images.md)

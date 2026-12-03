@@ -470,6 +470,11 @@ export const documentationSections = [
         route: "/n64-roms",
       },
       {
+        text: "PlayStation executables",
+        source: "guides/firmware/psx-exe.md",
+        route: "/psx-exe",
+      },
+      {
         text: "Flash SWF files",
         source: "guides/artifacts/swf-artifacts.md",
         route: "/swf-artifacts",

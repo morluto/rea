@@ -267,6 +267,7 @@ export interface ArtifactReader {
     | "nds"
     | "mega-drive-rom"
     | "n64-rom"
+    | "psx-exe"
     | "godot-pck"
     | "unityfs"
     | "wxapkg"
