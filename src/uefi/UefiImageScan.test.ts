@@ -4,6 +4,7 @@ import { expect, it } from "vitest";
 import {
   buildFv,
   buildFfsFile,
+  buildImage,
   buildSection,
   buildGuidedSection,
   buildLzmaGuidedSection,
@@ -606,8 +607,9 @@ it("reports one gap when a confirmed decoded FV exceeds the volume budget", asyn
   );
   expect(scan.omissions).toMatchObject([
     {
-      kind: "size-truncated",
+      kind: "volume-limit",
       range: { offset: 0, length: nested.buffer.length },
+      detail: expect.stringMatching(/^max_volumes 1 reached/u),
     },
   ]);
   expect(scan.coverage).toBe("partial");
@@ -634,5 +636,107 @@ it("reports only the non-erased alignment span after a standalone FV extension",
       logical_path: "flash/FV@0x0",
       range: { offset: 100, length: 4 },
     },
+  ]);
+});
+
+it("names a max_volumes gap volume-limit instead of size-truncated", async () => {
+  const first = buildFv({
+    files: [
+      driverFile(
+        "21111111-2222-3333-4444-555555555555",
+        buildSection(0x19, Buffer.from("one")),
+      ),
+    ],
+  });
+  const second = buildFv({
+    files: [
+      driverFile(
+        "22111111-2222-3333-4444-555555555555",
+        buildSection(0x19, Buffer.from("two")),
+      ),
+    ],
+  });
+  const summary = await scanUefiImage(
+    buildImage({ volumes: [first.buffer, second.buffer] }),
+    { maxDepth: 3, maxVolumes: 1, maxFiles: 64 },
+    noDecoder,
+  );
+  expect(summary.coverage).toBe("partial");
+  expect(summary.volumes).toHaveLength(1);
+  expect(summary.omissions).toEqual([
+    expect.objectContaining({
+      kind: "volume-limit",
+      detail: expect.stringMatching(/^max_volumes 1 reached/u),
+    }),
+  ]);
+});
+
+it("names a declared FFS length the image does not contain malformed-length", async () => {
+  const file = buildFfsFile({
+    guid: "21111111-2222-3333-4444-555555555555",
+    typeCode: 0x07,
+    payload: buildSection(0x19, Buffer.from("short")),
+  });
+  // Inflate the compact declared size past the bytes the volume contains.
+  file.writeUIntLE(file.readUIntLE(20, 3) + 8192, 20, 3);
+  const summary = await scanUefiImage(
+    buildFv({ files: [file] }).buffer,
+    { maxDepth: 3, maxVolumes: 64, maxFiles: 64 },
+    noDecoder,
+  );
+  expect(summary.coverage).toBe("partial");
+  expect(summary.omissions).toContainEqual(
+    expect.objectContaining({
+      kind: "malformed-length",
+      detail: expect.stringMatching(
+        /FFS declares \d+ bytes; observed \d+ bytes/u,
+      ),
+    }),
+  );
+});
+
+it("names a truncated section framing malformed-length", async () => {
+  const section = buildSection(0x19, Buffer.from("truncated"));
+  section.writeUIntLE(section.readUIntLE(0, 3) + 64, 0, 3);
+  const summary = await scanUefiImage(
+    buildFv({
+      files: [driverFile("21111111-2222-3333-4444-555555555555", section)],
+    }).buffer,
+    { maxDepth: 3, maxVolumes: 64, maxFiles: 64 },
+    noDecoder,
+  );
+  expect(summary.coverage).toBe("partial");
+  expect(summary.omissions).toContainEqual(
+    expect.objectContaining({
+      kind: "malformed-length",
+      detail: expect.stringMatching(
+        /framing is truncated; declared \d+ bytes, observed \d+/u,
+      ),
+    }),
+  );
+});
+
+it("names an LZMA output-limit failure decode-output-limit", async () => {
+  const file = driverFile(
+    "25111111-2222-3333-4444-555555555555",
+    buildLzmaGuidedSection(Buffer.from([0xde, 0xad, 0xbe, 0xef])),
+  );
+  const summary = await scanUefiImage(
+    buildFv({ files: [file] }).buffer,
+    { maxDepth: 3, maxVolumes: 64, maxFiles: 64 },
+    async () => ({
+      ok: false,
+      reason: "output-limit",
+      message: "output limit reached",
+    }),
+  );
+  expect(summary.coverage).toBe("partial");
+  expect(summary.omissions).toEqual([
+    expect.objectContaining({
+      kind: "decode-output-limit",
+      detail: expect.stringMatching(
+        /^lzma decode failed.+output limit reached$/u,
+      ),
+    }),
   ]);
 });
