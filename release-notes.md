@@ -818,6 +818,7 @@
 * **cli:** share timing flag fixture matrix ([#16327](https://github.com/morluto/rea/issues/16327)) ([b635ff7](https://github.com/morluto/rea/commit/b635ff751e53cb661016fe63d4ab32bd684f8c6d))
 * **cli:** share Unicode output capture setup ([#16307](https://github.com/morluto/rea/issues/16307)) ([246f63a](https://github.com/morluto/rea/commit/246f63a30469d5723e8b75916f6db48a9143efde))
 * **config:** reuse the Codex lifecycle client fixture ([#16038](https://github.com/morluto/rea/issues/16038)) ([4357caa](https://github.com/morluto/rea/commit/4357caa24431f0c2949bab2bc73a4143b65cdb38))
+* **config:** share Cursor JSON client fixtures ([#16417](https://github.com/morluto/rea/issues/16417)) ([fdaf644](https://github.com/morluto/rea/commit/fdaf644ed1e181e768fdbab190671c0a1af94a71))
 * **config:** share Goose REA extension edit fixtures ([#16373](https://github.com/morluto/rea/issues/16373)) ([8901add](https://github.com/morluto/rea/commit/8901add08a6898e07f6b339c6eddf28fec5a9be0))
 * **config:** share stale DeepSeek Harness registration fixtures ([#16411](https://github.com/morluto/rea/issues/16411)) ([a1e101d](https://github.com/morluto/rea/commit/a1e101db1d965b1a37f7553240491212d4393edd))
 * **config:** share successful Vibe serialization fixtures ([#16369](https://github.com/morluto/rea/issues/16369)) ([6c31247](https://github.com/morluto/rea/commit/6c31247aa7b2afe6cc74a6eefe41d7fd76b94f55))
