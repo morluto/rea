@@ -136,34 +136,104 @@ def _font_faces(families: set[str], font_dir: Path | None, doc_fonts: list | Non
 
 def render(doc: dict, base: Path | None = None, page=None, node: str | None = None, fit: str = "width",
            font_dir: Path | None = None, title: str | None = None, boxes: dict | None = None,
-           assets: str = "absolute") -> Result:
+           assets: str = "absolute", *, use_layout: bool = False,
+           viewport: tuple[float, float, float, float] | None = None) -> Result:
     """`assets`: how local image and font urls are written, "absolute" (file: URLs) or "embed" (data: URLs, for a
-    page that may not load files)."""
-    exp = expand(doc)
-    variables = H.Variables(doc)
-    pages = [H.build(p, None, variables.default_theme, variables) for p in exp.pages]
-    pg = _pick_page(pages, page)
-    w = H.Writer(base, boxes=boxes, asset_mode=assets)
-    canvas = H.El("div", {"class": "penx-canvas", "data-pencil-page": pg.r.id})
-    w.roots.append(canvas)
-    w.stack.append(canvas)
-    if node is not None:
-        target = None
-        for p in pages:
-            target = _find(p, node)
-            if target is not None:
-                break
-        if target is None:
-            raise RenderError(f"no node with id {node!r}")
-        roots = [target]
-        ox = oy = 0.0
-    else:
+    page that may not load files). When `use_layout` is True and `boxes` is None, runs PenX's shared Python
+    layout engine (with `font_dir` and document fonts) before drawing. When `viewport=(x, y, w, h)` is given,
+    off-screen top-level subtrees are culled for fast partial rendering of large documents."""
+    exp = expand(doc, base=base)
+    variables = H.Variables(doc, base=base)
+    # Fast viewport pre-culling: skip H.build on off-screen top-level roots when boxes & viewport are provided
+    culled = 0
+    if viewport is not None and node is None and boxes is not None and not use_layout:
+        vx, vy, vw, vh = viewport
+        # Pick target RNode page first
+        rpages = exp.pages
+        if not rpages:
+            raise RenderError("the document has no pages")
+        if page is None:
+            rpg = rpages[0]
+        elif isinstance(page, str) and page.isdigit() and int(page) < len(rpages):
+            rpg = rpages[int(page)]
+        else:
+            rpg = next((p for p in rpages if page in (p.id, p.data.get("name"))), None)
+            if rpg is None:
+                raise RenderError(f"no page {page!r}")
+        vis_children = []
+        ox = oy = float("inf")
+        for rc in rpg.children:
+            if rc.data.get("enabled") is False or rc.data.get("type") == "note":
+                continue
+            b = boxes.get(rc.id)
+            cx = float(b["x"]) if b else float(rc.data.get("x") or 0.0)
+            cy = float(b["y"]) if b else float(rc.data.get("y") or 0.0)
+            cw = float(b["width"]) if b else float(rc.data.get("width") if isinstance(rc.data.get("width"), (int, float)) else 0.0)
+            ch = float(b["height"]) if b else float(rc.data.get("height") if isinstance(rc.data.get("height"), (int, float)) else 0.0)
+            ox, oy = min(ox, cx), min(oy, cy)
+            if cx + max(1.0, cw) >= vx and cx <= vx + vw and cy + max(1.0, ch) >= vy and cy <= vy + vh:
+                vis_children.append(rc)
+            else:
+                culled += 1
+        if ox == float("inf"):
+            ox = oy = 0.0
+        from dataclasses import replace as _dc_replace  # noqa: PLC0415
+
+        shallow_pg = _dc_replace(rpg, children=vis_children)
+        pages = [
+            H.build(shallow_pg if p is rpg else _dc_replace(p, children=[]),
+                    None, variables.default_theme, variables)
+            for p in rpages
+        ]
+        pg = pages[rpages.index(rpg)]
+        w = H.Writer(base, boxes=boxes, asset_mode=assets)
+        canvas = H.El("div", {"class": "penx-canvas", "data-pencil-page": pg.r.id})
+        w.roots.append(canvas)
+        w.stack.append(canvas)
         roots = [c for c in pg.children if c.p["enabled"] and c.kind != "note"]
-        ox = min((c.p["x"] for c in roots), default=0.0)
-        oy = min((c.p["y"] for c in roots), default=0.0)
-        for c in pg.children:
-            if c.p["enabled"] and c.kind == "note":
-                w.note(w.dropped, c, "Pen's code export omits notes")
+    else:
+        pages = [H.build(p, None, variables.default_theme, variables) for p in exp.pages]
+        if use_layout and boxes is None:
+            from ..layout import compute_layout  # noqa: PLC0415
+
+            boxes = compute_layout(doc, base=base, font_dir=font_dir, pages=pages)
+        pg = _pick_page(pages, page)
+        w = H.Writer(base, boxes=boxes, asset_mode=assets)
+        canvas = H.El("div", {"class": "penx-canvas", "data-pencil-page": pg.r.id})
+        w.roots.append(canvas)
+        w.stack.append(canvas)
+        if node is not None:
+            target = None
+            for p in pages:
+                target = _find(p, node)
+                if target is not None:
+                    break
+            if target is None:
+                raise RenderError(f"no node with id {node!r}")
+            roots = [target]
+            ox = oy = 0.0
+        else:
+            all_roots = [c for c in pg.children if c.p["enabled"] and c.kind != "note"]
+            ox = min((c.p["x"] for c in all_roots), default=0.0)
+            oy = min((c.p["y"] for c in all_roots), default=0.0)
+            if viewport is not None:
+                vx, vy, vw, vh = viewport
+                roots = []
+                for c in all_roots:
+                    b = boxes.get(H.layout_key(c)) if boxes else None
+                    cx = float(b["x"]) if b else float(c.p["x"])
+                    cy = float(b["y"]) if b else float(c.p["y"])
+                    cw = float(b["width"]) if b else float(c.p["width"] or 0)
+                    ch = float(b["height"]) if b else float(c.p["height"] or 0)
+                    if cx + max(1.0, cw) >= vx and cx <= vx + vw and cy + max(1.0, ch) >= vy and cy <= vy + vh:
+                        roots.append(c)
+                    else:
+                        culled += 1
+            else:
+                roots = all_roots
+            for c in pg.children:
+                if c.p["enabled"] and c.kind == "note":
+                    w.note(w.dropped, c, "Pen's code export omits notes")
     for c in roots:
         dx, dy = (0.0, 0.0) if node is not None else (c.p["x"] - ox, c.p["y"] - oy)
         cell = w.element("div", {"marginLeft": H.px(dx), "marginTop": H.px(dy)}, {"class": "penx-root"})
@@ -203,6 +273,7 @@ def render(doc: dict, base: Path | None = None, page=None, node: str | None = No
         "page": {"id": pg.r.id, "name": pg.p.get("name"), "index": pages.index(pg), "count": len(pages)},
         "pages": [{"id": p.r.id, "name": p.p.get("name")} for p in pages],
         "node": node,
+        "culledRoots": culled,
         "elements": elements,
         "unresolved": w.unresolved_list,
         "unresolvedNodes": len(w.unresolved_nodes),

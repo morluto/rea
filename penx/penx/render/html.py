@@ -24,10 +24,13 @@ from pathlib import Path
 from urllib.parse import quote, unquote, urlparse
 
 from ..fonts import css_family as quote_family
+from ..imports import ImportRegistry
 from ..jsval import number_to_string
-from ..paths import local_file, network_file_url, network_path
+from ..paths import local_file, network_file_url, network_path, safe_href as _safe_href
 from . import props as P
 from . import svgpath
+from .mesh import mesh_gradient_data_uri
+from .stroke import stroke_to_outline
 from .tree import RNode, _yne
 
 ICONS = json.loads((Path(__file__).with_name("icons.json")).read_text(encoding="utf-8"))
@@ -87,19 +90,37 @@ def visible(fills) -> bool:
 # ---------- variables ----------
 
 class Variables:
-    """Theme-aware variable values: the last value whose theme entries all match the node's effective theme."""
+    """Theme-aware variable values (local and imported): the last value whose theme entries all match the
+    node's effective theme."""
 
-    def __init__(self, doc: dict):
+    def __init__(self, doc: dict, base: Path | None = None, *, _registry: ImportRegistry | None = None):
         v = doc.get("variables")
         self.vars = v if isinstance(v, dict) else {}
+        self.registry = _registry if _registry is not None else ImportRegistry(doc, base)
         th = doc.get("themes")
         self.default_theme = {k: vals[0] for k, vals in th.items() if isinstance(vals, list) and vals} \
             if isinstance(th, dict) else {}
 
-    def value(self, name: str, kind: str, theme: dict, seen=()):
+    def value(self, name: str, kind: str, theme: dict, seen=(), prefix: str = ""):
+        if prefix and ":" not in name:
+            qualified = prefix + name
+            res = self.value(qualified, kind, theme, seen, prefix="")
+            if res is not None:
+                return res
+        if name in seen:
+            return None
         var = self.vars.get(name)
-        if not isinstance(var, dict) or var.get("type") != kind or name in seen:
-            return None  # unverified: Pen's behaviour when the kinds differ
+        eff_theme = theme
+        owner_prefix = ""
+        if not isinstance(var, dict) and ":" in name:
+            ext = self.registry.resolve_variable(name)
+            if ext is not None:
+                var, ext_themes, _ = ext
+                ext_defaults = {k: vals[0] for k, vals in ext_themes.items() if isinstance(vals, list) and vals}
+                eff_theme = {**ext_defaults, **theme}
+                owner_prefix = name.rsplit(":", 1)[0] + ":"
+        if not isinstance(var, dict) or var.get("type") != kind:
+            return None
         val = var.get("value")
         if isinstance(val, list):
             chosen = None
@@ -107,13 +128,16 @@ class Variables:
                 if not isinstance(entry, dict):
                     continue
                 t = entry.get("theme")
-                if not isinstance(t, dict) or all(theme.get(k) == v for k, v in t.items()):
+                if not isinstance(t, dict) or all(eff_theme.get(k) == v for k, v in t.items()):
                     chosen = entry.get("value")
                     break
             val = chosen if chosen is not None else {"boolean": False, "number": 0, "color": "#000000",
                                                      "string": ""}.get(kind)
         if isinstance(val, str) and val.startswith("$"):
-            return self.value(val[1:], kind, theme, seen + (name,))
+            target = val[1:]
+            if owner_prefix and ":" not in target:
+                target = owner_prefix + target
+            return self.value(target, kind, eff_theme, seen + (name,))
         return val
 
 
@@ -156,7 +180,7 @@ def build(r: RNode, parent: PNode | None, theme: dict, variables: Variables) -> 
     """Effective theme = the parent's with this node's own entries on top (`computeEffectiveTheme`)."""
     own = r.data.get("theme")
     eff = {**theme, **{k: v for k, v in own.items() if isinstance(v, str)}} if isinstance(own, dict) and own else theme
-    p, unbound, problems = P.convert(r.data, lambda name, kind: variables.value(name, kind, eff))
+    p, unbound, problems = P.convert(r.data, lambda name, kind: variables.value(name, kind, eff, prefix=r.import_prefix))
     n = PNode(r, p, parent)
     n.reasons = list(r.problems) + problems + [f"variable.unbound: ${u}" for u in unbound]
     n.children = [build(c, n, eff, variables) for c in r.children]
@@ -250,6 +274,11 @@ class Writer:
         self.dropped: list[dict] = []
         self.unresolved_list: list[dict] = []
         self.unresolved_nodes: set[int] = set()  # drawn node occurrences with at least one reason
+        self._svg_def_seq: int = 0
+
+    def _next_def_id(self, prefix: str = "g") -> str:
+        self._svg_def_seq += 1
+        return f"penx-{prefix}-{self._svg_def_seq}"
 
     # -- writer plumbing (u4n) --
     def element(self, tag, style=None, attrs=None, text=None, children=None) -> El:
@@ -543,6 +572,11 @@ class Writer:
                     "size": "100% 100%"}
         if t == "angular":
             return {"image": conic_css(f), "repeat": "no-repeat", "size": "100% 100%"}
+        if t == "mesh_gradient":
+            uri = mesh_gradient_data_uri(f, w, h)
+            if uri is not None:
+                self.note(self.approximations, n, "mesh_gradient rendered as smooth bilinear mesh")
+                return {"image": f'url("{uri}")', "repeat": "no-repeat", "size": "100% 100%"}
         return None
 
     def image_url(self, n: PNode, url: str) -> str | None:
@@ -554,6 +588,8 @@ class Writer:
 
     def asset_url(self, url: str) -> str:
         """An image or font url in the writer's asset mode (Pen's `tV`)."""
+        if self.asset_mode == "none":
+            return url if url.startswith("data:") else ""
         scheme = re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*:", url)
         if self.asset_mode == "relative":
             return relative_asset(url, self.base) if self.base is not None else url
@@ -671,8 +707,6 @@ class Writer:
             if f.get("blendMode") not in (None, "normal"):
                 s["mixBlendMode"] = blend(f["blendMode"])
             if f["type"] == "image":
-                if f.get("transform") is not None:
-                    self.note(self.approximations, n, "image fill transform not applied")
                 if f["opacityPercent"] != 100:
                     s["opacity"] = oi(f["opacityPercent"] / 100)
                 url = self.image_url(n, f["url"])
@@ -680,6 +714,21 @@ class Writer:
                     continue
                 size, pos = {"stretch": ("100% 100%", None), "cover": ("cover", "center"),
                              "contain": ("contain", "center")}[f["mode"]]
+                tf = f.get("transform")
+                if isinstance(tf, list) and len(tf) == 6 and all(isinstance(v, (int, float)) for v in tf):
+                    # Pen image.transform maps normalized [0..1] image coords into crop box [0..1].
+                    a, b, c, d, tx, ty = (float(v) for v in tf)
+                    s["overflow"] = "hidden"
+                    inner_s = {
+                        "position": "absolute", "top": 0, "left": 0, "width": "100%", "height": "100%",
+                        "backgroundImage": f"url('{url}')", "backgroundRepeat": "no-repeat", "backgroundSize": size,
+                        "transformOrigin": "0 0",
+                        "transform": f"matrix({num(a)}, {num(b)}, {num(c)}, {num(d)}, {num(tx * w)}, {num(ty * h)})",
+                    }
+                    if pos:
+                        inner_s["backgroundPosition"] = pos
+                    self.element("div", s, children=lambda inner_s=inner_s: self.element("div", inner_s))
+                    continue
                 s.update(backgroundImage=f"url('{url}')", backgroundRepeat="no-repeat", backgroundSize=size)
                 if pos:
                     s["backgroundPosition"] = pos
@@ -738,6 +787,62 @@ class Writer:
         e = self.element_for(n, "svg", s, attrs)
         e.inner = inner
 
+    def _svg_gradient_def(self, f: dict, w: float, h: float) -> tuple[str, str] | None:
+        """Build an SVG `<linearGradient>` or `<radialGradient>` def and return `(def_xml, paint_ref)`."""
+        t = f["type"]
+        stops = sorted(f.get("stops") or [], key=lambda st: st["position"])
+        if not stops:
+            return None
+        gid = self._next_def_id(t[:3])
+        op_f = f.get("opacityPercent", 100.0) / 100.0
+        stop_xml = []
+        for st in stops:
+            col = st["color"]
+            v = rgba(col)
+            alpha = ((v[3] / 255.0) if v is not None else 1.0) * op_f
+            op_attr = f' stop-opacity="{_fi(alpha)}"' if alpha < 1.0 else ""
+            stop_xml.append(f'<stop offset="{_fi(st["position"])}" stop-color="{_hex6_lower(col)}"{op_attr}/>')
+        if t == "linear":
+            start, end, _ = gradient_points(f, max(1.0, w), max(1.0, h))
+            x1, y1 = start[0] - (end[0] - start[0]), start[1] - (end[1] - start[1])
+            x2, y2 = end[0], end[1]
+            xml = (f'<linearGradient id="{gid}" gradientUnits="userSpaceOnUse" '
+                   f'x1="{_fi(x1)}" y1="{_fi(y1)}" x2="{_fi(x2)}" y2="{_fi(y2)}">'
+                   f'{"".join(stop_xml)}</linearGradient>')
+            return xml, f"url(#{gid})"
+        if t == "radial":
+            start, end, ell = gradient_points(f, max(1.0, w), max(1.0, h))
+            a = _sg(end[0] - start[0])
+            b = _sg(end[1] - start[1])
+            c_raw = ell[0] - start[0]
+            d_raw = ell[1] - start[1]
+            c = _sg(c_raw if c_raw != 0 else 1e-6)
+            d = _sg(d_raw if d_raw != 0 else 1e-6)
+            tx, ty = _fi(start[0]), _fi(start[1])
+            xml = (f'<radialGradient id="{gid}" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" '
+                   f'gradientTransform="matrix({a} {b} {c} {d} {tx} {ty})">'
+                   f'{"".join(stop_xml)}</radialGradient>')
+            return xml, f"url(#{gid})"
+        return None
+
+    def _svg_paint_ref(self, n: PNode, f: dict, w: float, h: float, defs: list[str], role: str) -> str | None:
+        t = f["type"]
+        if t == "color":
+            v = rgba(f["color"])
+            if v is not None and v[3] == 255:
+                return f"#{v[0]:02x}{v[1]:02x}{v[2]:02x}"
+            return f["color"]
+        if t in ("linear", "radial"):
+            gd = self._svg_gradient_def(f, w, h)
+            if gd is not None:
+                defs.append(gd[0])
+                return gd[1]
+        if t == "angular" and f.get("stops"):
+            self.note(self.approximations, n, f"SVG angular gradient {role} approximated with first stop")
+            return with_alpha(f["stops"][0]["color"], f.get("opacityPercent", 100.0) / 100.0)
+        self.unresolved(n, f"{role}.svg-unsupported: {t}")
+        return None
+
     def svg_shape(self, n: PNode) -> None:
         p = n.p
         s: dict = {}
@@ -745,8 +850,10 @@ class Writer:
         self.fc(s, n)
         sw, sh = self.size_of(n)
         w, h = max(1, sw), max(1, sh)
+        sx, sy, tx, ty = 1.0, 1.0, 0.0, 0.0
+        tf = ""
         if n.kind == "line":
-            d, tf = f"M0 0L{num(sw)} {num(sh)}", ""
+            d = f"M0 0L{num(sw)} {num(sh)}"
         elif n.kind == "path":
             data = p.get("pathData")
             if not isinstance(data, str) or not data.strip():
@@ -760,54 +867,51 @@ class Writer:
                 self.unresolved(n, f"path.bad-geometry: {exc}")
                 return
             d = data
-            tf = ""
             if box is not None:
                 bw, bh = box[2] - box[0], box[3] - box[1]
                 sx = w / bw if bw > 1e-9 else 1.0
                 sy = h / bh if bh > 1e-9 else 1.0
-                tf = f' transform="matrix({num(sx)} 0 0 {num(sy)} {num(-box[0] * sx)} {num(-box[1] * sy)})"'
+                tx, ty = -box[0] * sx, -box[1] * sy
+                tf = f' transform="matrix({num(sx)} 0 0 {num(sy)} {num(tx)} {num(ty)})"'
         elif n.kind == "ellipse":
-            d, tf = ellipse_path(p, w, h), ""
+            d = ellipse_path(p, w, h)
         else:
-            d, tf = polygon_path(p, w, h), ""
-        paint = self.svg_paint(n)
-        rule = ' fill-rule="evenodd"' if p.get("fillRule") == "evenodd" else ""
-        inner = f'<path d="{html.escape(d)}"{tf}{rule}{paint}/>'
-        self.svg_element(n, s, inner)
+            d = polygon_path(p, w, h)
 
-    def svg_paint(self, n: PNode) -> str:
-        p = n.p
-        on = [f for f in p.get("fills") or [] if f.get("enabled")]
-        out = ""
-        if not on:
-            out += ' fill="none"'
-        else:
-            f = on[-1]
-            if f["type"] == "color":
-                out += f' fill="{attr(f["color"])}"'
-            elif f["type"] in ("linear", "radial", "angular") and f["stops"]:
-                self.note(self.approximations, n, "SVG gradient fill drawn with its first stop colour")
-                out += f' fill="{attr(with_alpha(f["stops"][0]["color"], f["opacityPercent"] / 100))}"'
-            else:
-                self.unresolved(n, f"fill.svg-unsupported: {f['type']}")
-                out += ' fill="none"'
+        defs: list[str] = []
+        parts: list[str] = []
+        on_fills = [f for f in p.get("fills") or [] if f.get("enabled")]
+        rule = ' fill-rule="evenodd"' if p.get("fillRule") == "evenodd" else ""
+        if on_fills:
+            fill_ref = self._svg_paint_ref(n, on_fills[-1], w, h, defs, "fill")
+            if fill_ref:
+                parts.append(f'<path d="{html.escape(d)}"{tf}{rule} fill="{attr(fill_ref)}"/>')
+
         st = next((f for f in p.get("strokeFills") or [] if f.get("enabled")), None)
-        sw = p.get("strokeWidth") or [0, 0, 0, 0]
-        if st and max(sw) > 0:
-            color = st["color"] if st["type"] == "color" else (st["stops"][0]["color"] if st.get("stops") else None)
-            if color is None:
-                self.unresolved(n, f"stroke.svg-unsupported: {st['type']}")
-            else:
-                if (p.get("strokeAlignment") or "center") != "center":
-                    self.note(self.approximations, n, "SVG stroke drawn centred (Pen aligns it inside/outside)")
-                out += f' stroke="{attr(color)}" stroke-width="{num(max(sw))}" vector-effect="non-scaling-stroke"'
-                if p.get("lineCap"):
-                    out += f' stroke-linecap="{attr(p["lineCap"])}"'
-                if p.get("lineJoin"):
-                    out += f' stroke-linejoin="{attr(p["lineJoin"])}"'
-                if p.get("lineDash"):
-                    out += f' stroke-dasharray="{" ".join(num(x) for x in p["lineDash"])}"'
-        return out
+        stw = p.get("strokeWidth") or [0, 0, 0, 0]
+        stroke_w = max(stw) if stw else 0.0
+        if st and stroke_w > 0:
+            stroke_ref = self._svg_paint_ref(n, st, w, h, defs, "stroke")
+            if stroke_ref is not None:
+                outline_d = stroke_to_outline(
+                    d, stroke_w,
+                    cap=p.get("lineCap") or "butt",
+                    join=p.get("lineJoin") or "miter",
+                    align=p.get("strokeAlignment") or "center",
+                    dash=p.get("lineDash"),
+                    sx=sx, sy=sy, tx=tx, ty=ty,
+                )
+                if outline_d:
+                    parts.append(f'<path d="{html.escape(outline_d)}" fill="{attr(stroke_ref)}"/>')
+                else:
+                    # Fallback for degenerate zero-length stroke
+                    parts.append(f'<path d="{html.escape(d)}"{tf} fill="none" stroke="{attr(stroke_ref)}" '
+                                 f'stroke-width="{num(stroke_w)}" vector-effect="non-scaling-stroke"/>')
+
+        if not parts:
+            parts.append(f'<path d="{html.escape(d)}"{tf}{rule} fill="none"/>')
+        defs_xml = f"<defs>{''.join(defs)}</defs>" if defs else ""
+        self.svg_element(n, s, defs_xml + "".join(parts))
 
     def icon(self, n: PNode) -> None:
         p = n.p
@@ -830,10 +934,14 @@ class Writer:
         color = on[-1]["color"] if on and on[-1]["type"] == "color" else "#000000"
         size = min(w, h) if min(w, h) > 0 else max(w, h, 1)
         weight = p.get("iconFontWeight") or 200
-        inner = (f'<text x="{num(max(1, w) / 2)}" y="{num(max(1, h) / 2)}" font-family="{html.escape(fam)}" '
-                 f'font-size="{num(size)}" font-weight="{num(weight)}" text-anchor="middle" '
-                 f'dominant-baseline="central" fill="{attr(color)}" style="font-variation-settings: &#39;wght&#39; '
-                 f'{num(weight)}">{html.escape(glyph)}</text>')
+        vec = _icon_glyph_outline(fam, cp, int(weight), max(1.0, w), max(1.0, h)) if cp is not None else None
+        if vec:
+            inner = f'<path d="{html.escape(vec)}" fill="{attr(color)}"/>'
+        else:
+            inner = (f'<text x="{num(max(1, w) / 2)}" y="{num(max(1, h) / 2)}" font-family="{html.escape(fam)}" '
+                     f'font-size="{num(size)}" font-weight="{num(weight)}" text-anchor="middle" '
+                     f'dominant-baseline="central" fill="{attr(color)}" style="font-variation-settings: &#39;wght&#39; '
+                     f'{num(weight)}">{html.escape(glyph)}</text>')
         self.svg_element(n, s, inner, extra)
 
     def emit_masked_with_shadow(self, s: dict, emit_fn) -> None:
@@ -846,8 +954,6 @@ class Writer:
 
     def text(self, n: PNode) -> None:
         p = n.p
-        if p.get("styledRuns"):
-            self.note(self.approximations, n, "styled text runs drawn in the text node's own style")
         s: dict = {}
         self.dc(s, n, SILHOUETTE)
         self.fc(s, n)
@@ -871,6 +977,9 @@ class Writer:
         s["fontStyle"] = p["fontStyle"]
         s["letterSpacing"] = px(p["letterSpacing"])
         s["textAlign"] = p["textAlign"]
+        deco = _text_decoration(p.get("underline"), p.get("strikethrough"))
+        if deco:
+            s["textDecoration"] = deco
         if p["textGrowth"] == "fixed-width-height" and not gradient and p["textAlignVertical"] != "top":
             s.update(display="flex", flexDirection="column",
                      justifyContent="center" if p["textAlignVertical"] == "middle" else "flex-end")
@@ -878,7 +987,56 @@ class Writer:
         s["lineHeight"] = "normal" if lh == 0 else px(js_round(lh * p["fontSize"]))
         if p["textGrowth"] in ("auto", None):
             s["whiteSpace"] = "nowrap"
+
+        runs = p.get("runs")
+        if isinstance(runs, list) and runs:
+            def emit_runs():
+                for run in runs:
+                    rs: dict = {}
+                    if run.get("fontFamily"):
+                        rf = run["fontFamily"]
+                        self.fonts.add(rf)
+                        self.font_usages.append((rf, run.get("fontWeight") or p["fontWeight"],
+                                                 run.get("fontStyle") or p["fontStyle"]))
+                        rs["fontFamily"] = f"{quote_family(rf)}, system-ui, sans-serif"
+                    if run.get("fontSize") is not None:
+                        rs["fontSize"] = px(run["fontSize"])
+                    if run.get("fontWeight") is not None:
+                        rs["fontWeight"] = font_weight(run["fontWeight"])
+                    if run.get("fontStyle") is not None:
+                        rs["fontStyle"] = run["fontStyle"]
+                    if run.get("letterSpacing") is not None:
+                        rs["letterSpacing"] = px(run["letterSpacing"])
+                    rdeco = _text_decoration(run.get("underline"), run.get("strikethrough"))
+                    if rdeco:
+                        rs["textDecoration"] = rdeco
+                    rfills = [f for f in run.get("fills") or [] if f.get("enabled")]
+                    if rfills and rfills[0]["type"] == "color":
+                        rs["color"] = rfills[0]["color"]
+                    rtext = run.get("content", "").replace("\r\n", "\n")
+                    safe_url = _safe_href(run.get("href"))
+                    if safe_url:
+                        self.element("a", rs, {"href": safe_url, "rel": "noopener noreferrer"}, text=rtext)
+                    else:
+                        self.element("span", rs, text=rtext)
+
+            if "backdropFilter" in s:
+                mask = "linear-gradient(#000 0 0)"
+                s.update(maskImage=mask, maskClip="text", WebkitMaskImage=mask, WebkitMaskClip="text")
+                self.emit_masked_with_shadow(s, lambda: self.element_for(n, "div", s, children=emit_runs))
+                return
+            self.element_for(n, "div", s, children=emit_runs)
+            return
+
         content = re.sub(r"\n+$", "", p["content"].replace("\r\n", "\n"))
+        safe_url = _safe_href(p.get("href"))
+        if safe_url:
+            def emit_link():
+                self.element("a", {"color": "inherit", "textDecoration": "inherit"},
+                             {"href": safe_url, "rel": "noopener noreferrer"}, text=content)
+
+            self.element_for(n, "div", s, children=emit_link)
+            return
         if "backdropFilter" in s:
             mask = "linear-gradient(#000 0 0)"
             s.update(maskImage=mask, maskClip="text", WebkitMaskImage=mask, WebkitMaskClip="text")
@@ -918,7 +1076,8 @@ class Writer:
         self.mark_stacking(e)
 
     def script(self, n: PNode) -> None:
-        self.unresolved(n, "script.unsupported: penx does not run script nodes")
+        # Security policy (M3): never execute untrusted document scripts automatically.
+        self.unresolved(n, "script.policy-no-auto-exec: penx never auto-executes document script nodes")
         s: dict = {}
         self.dc(s, n, BOX)
         self.fc(s, n)
@@ -1156,10 +1315,57 @@ def includes_children(n: PNode, size_of=local_size, pos_of=None, cache: dict | N
     return False
 
 
+def _text_decoration(underline, strikethrough) -> str | None:
+    parts = []
+    if underline:
+        parts.append("underline")
+    if strikethrough:
+        parts.append("line-through")
+    return " ".join(parts) or None
+
+
+def _icon_glyph_outline(family: str, codepoint: int, weight: int, w: float, h: float) -> str | None:
+    """Convert an installed icon font glyph to a scaled SVG vector `<path>` outline when available."""
+    try:
+        from fontTools.pens.svgPathPen import SVGPathPen  # noqa: PLC0415
+        from fontTools.pens.transformPen import TransformPen  # noqa: PLC0415
+        from fontTools.ttLib import TTFont  # noqa: PLC0415
+        from ..layout import _get_system_index  # noqa: PLC0415
+    except ImportError:
+        return None
+    entries = _get_system_index().get(family.lower())
+    if not entries:
+        return None
+    best = min(entries, key=lambda e: abs(e.weight - weight))
+    try:
+        tt = TTFont(str(best.path), fontNumber=best.ttc_index, lazy=True)
+        try:
+            cmap = tt.getBestCmap() or {}
+            gname = cmap.get(codepoint)
+            if not gname:
+                return None
+            gset = tt.getGlyphSet()
+            if gname not in gset:
+                return None
+            upm = float(tt["head"].unitsPerEm or 1000)
+            hhea = tt["hhea"]
+            scale = min(w, h) / upm
+            tx = (w - (gset[gname].width * scale)) * 0.5
+            ty = (h + (hhea.ascent + hhea.descent) * scale) * 0.5
+            svg_pen = SVGPathPen(gset)
+            tpen = TransformPen(svg_pen, (scale, 0, 0, -scale, tx, ty))
+            gset[gname].draw(tpen)
+            return svg_pen.getCommands() or None
+        finally:
+            tt.close()
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def raster_kind(f: dict) -> int:
     """`ict`."""
     t = f["type"]
-    if t in ("color", "linear", "radial", "angular"):
+    if t in ("color", "linear", "radial", "angular", "mesh_gradient"):
         return 0
     if t == "image":
         return 0 if f["opacityPercent"] == 100 and f.get("transform") is None else 1
@@ -1401,9 +1607,14 @@ def valid_dash(d) -> bool:
     return total > 0
 
 
-BLEND = {"linearBurn": "multiply", "colorBurn": "color-burn", "colorDodge": "color-dodge",
-         "linearDodge": "plus-lighter", "light": "lighten", "softLight": "soft-light",
-         "hardLight": "hard-light", "lighten": "lighten"}
+BLEND = {
+    "normal": "normal", "darken": "darken", "multiply": "multiply", "linearBurn": "multiply",
+    "colorBurn": "color-burn", "light": "lighten", "lighten": "lighten", "screen": "screen",
+    "linearDodge": "plus-lighter", "colorDodge": "color-dodge", "overlay": "overlay",
+    "softLight": "soft-light", "hardLight": "hard-light", "difference": "difference",
+    "exclusion": "exclusion", "hue": "hue", "saturation": "saturation", "color": "color",
+    "luminosity": "luminosity",
+}
 
 
 def blend(m: str) -> str:

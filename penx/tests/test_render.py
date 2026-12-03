@@ -276,9 +276,9 @@ class CssMapping(unittest.TestCase):
     def test_styled_runs_are_drawn_as_their_text(self):
         res = rendered(page({"type": "text", "id": "t", "content": [{"content": "Hello "},
                                                                      {"content": "world", "fontWeight": "700"}]}))
-        self.assertIn("Hello world", res.html)
-        self.assertIn({"reason": "styled text runs drawn in the text node's own style", "count": 1},
-                      res.report["approximations"])
+        self.assertIn("<span>Hello </span>", res.html)
+        self.assertIn('<span style="font-weight: 700">world</span>', res.html)
+        self.assertEqual(res.report["approximations"], [])
 
     def test_notes_and_disabled_nodes_are_not_drawn(self):
         res = rendered(page({"type": "note", "id": "n", "content": "hi"},
@@ -338,7 +338,8 @@ class CssMapping(unittest.TestCase):
             {"type": "text", "id": "tx", "content": "Hi", "fontFamily": "CustomSans"}]},
             fonts=[{"name": "CustomSans", "url": "fonts/custom.woff2", "weight": 500}])
         res = rendered(doc, base=Path("."), boxes={"ln": {"width": 120.0, "height": 2.0}})
-        self.assertIn("M0 0L120 2", res.html)
+        self.assertIn('viewBox="0 0 120 2"', res.html)
+        self.assertIn('fill="#111111"', res.html)
         self.assertIn("@font-face", res.html)
         self.assertIn("font-family: CustomSans;", res.html)
         self.assertIn("font-weight: 500;", res.html)
