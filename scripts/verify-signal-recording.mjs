@@ -10,12 +10,10 @@ import {
   requireMcpToolError,
 } from "./lib/mcp-verifier-results.mjs";
 import { estimateTokenCount } from "tokenx";
-import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFile, writeFile, readdir } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { promisify } from "node:util";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { Ajv2020 } from "ajv/dist/2020.js";
@@ -24,7 +22,12 @@ import {
   VerifierFixture,
   withVerifierFixture,
 } from "./lib/verifier-fixture.mjs";
-import { createVerifierRun, completeVerifierRun } from "./lib/verifier-run.mjs";
+import {
+  assertVerifierCleanupComplete,
+  createVerifierRun,
+  completeVerifierRun,
+} from "./lib/verifier-run.mjs";
+import { createVerifierCommands } from "./lib/verify-commands.mjs";
 import { completeEvidenceClient } from "./lib/complete-evidence.mjs";
 
 if (process.platform !== "linux")
@@ -51,12 +54,12 @@ const expectedAddressSpace = Math.min(
     .map((value) => (value === "unlimited" ? Infinity : Number(value))),
 );
 const run = createVerifierRun();
+const commands = await createVerifierCommands();
 const root = await VerifierFixture.open({
   prefix: "rea-signal-verifier-",
 });
 const path = join(root.path, "recording with spaces.vcd");
 const pagedPath = join(root.path, "paged.vcd");
-const execute = promisify(execFile);
 const environment = {
   ...process.env,
   TMPDIR: root.path,
@@ -92,6 +95,12 @@ const transport = new StdioClientTransport({
 // The MCP server child reads files under the root until it has exited.
 root.releaseAfter(() => client.close());
 root.releaseAfter(() => transport.close());
+root.releaseAfter(() => commands.close());
+let verifier;
+root.releaseAfter(async () => {
+  verifier = await completeVerifierRun(run);
+  assertVerifierCleanupComplete(verifier.process_lineage);
+});
 // Independently synthesize 9600-baud 8N1 samples at 1 MHz.
 const uartRecording = (bytes) => {
   const lines = [
@@ -126,7 +135,7 @@ const assertDecodeCliEvidence = async (input, evidence) => {
         ? ["--all_lines"]
         : [`--${key}`, String(value)],
     );
-  const { stdout } = await execute(
+  const { stdout } = await commands.exec(
     process.execPath,
     [
       entrypoint,
@@ -302,7 +311,7 @@ await withVerifierFixture(root, async () => {
   assert.ok(ajv.validateSchema(discoveryTool.inputSchema));
   assert.ok(ajv.validateSchema(canonicalOutputSchema(discoveryTool.name)));
   const nativeHelp = (
-    await execute(
+    await commands.exec(
       process.env.REA_SIGROK_COMMAND,
       ["--dont-scan", "--protocol-decoders=uart", "--show"],
       { env: environment, timeout: 30000, maxBuffer: 4 * 1024 * 1024 },
@@ -310,7 +319,7 @@ await withVerifierFixture(root, async () => {
   ).stdout.split(/\r?\n/);
   if (nativeHelp.at(-1) === "") nativeHelp.pop();
   const nativeCatalogText = (
-    await execute(
+    await commands.exec(
       process.env.REA_SIGROK_COMMAND,
       ["--dont-scan", "--list-supported"],
       { env: environment, timeout: 30000, maxBuffer: 4 * 1024 * 1024 },
@@ -395,7 +404,7 @@ await withVerifierFixture(root, async () => {
     );
     const cli = JSON.parse(
       (
-        await execute(
+        await commands.exec(
           process.execPath,
           [entrypoint, "inspect-signal-decoders", ...flags, "--format", "json"],
           { env: environment, timeout: 60000, maxBuffer: 8 * 1024 * 1024 },
@@ -428,7 +437,7 @@ console.log(
       host: `${process.platform}/${process.arch}`,
       scope:
         "real sigrok UART VCD through compiled CLI/MCP; no physical acquisition",
-      ...(await completeVerifierRun(run)),
+      ...verifier,
     },
     null,
     2,
