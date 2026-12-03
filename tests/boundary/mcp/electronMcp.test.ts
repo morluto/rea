@@ -856,7 +856,11 @@ it("reports no issue for an omitted include_script_sources", async () => {
       path: ["cdp_endpoint"],
       reason: "invalid_value",
     }),
-    { path: ["target_id"], reason: "missing_argument", expected: "string" },
+    expect.objectContaining({
+      path: ["target_id"],
+      reason: "missing_argument",
+      expected: "string",
+    }),
   ]);
 });
 
