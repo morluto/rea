@@ -39,6 +39,7 @@
 * **evidence:** page retained procedure aliases ([#9325](https://github.com/morluto/rea/issues/9325)) ([6a728ba](https://github.com/morluto/rea/commit/6a728ba419aa09867b4adff5477b9fcf99e631c2))
 * **evtx:** inventory Windows event log records offline ([aea385c](https://github.com/morluto/rea/commit/aea385cda1f940cc069ddabe469f94d49f03134b))
 * **evtx:** page event records with offset and report page facts ([#15636](https://github.com/morluto/rea/issues/15636)) ([44fbcfc](https://github.com/morluto/rea/commit/44fbcfc787e5daee1bb0956236742bc3279752b4))
+* **firmware:** classify privileged system-register, CSR, and port-I/O instructions ([#14422](https://github.com/morluto/rea/issues/14422)) ([bf7646b](https://github.com/morluto/rea/commit/bf7646b0c7ae641f5abbc3a04e353da5b36bd655))
 * **firmware:** disassemble ARM A/R, Atmel AVR, and Motorola 68000 vector tables ([#15404](https://github.com/morluto/rea/issues/15404)) ([60d8040](https://github.com/morluto/rea/commit/60d804050cfae961ae7cfd6e9640ea9dcb3b5a45))
 * **firmware:** propose CPU, endianness, and load-base candidates for firmware blobs ([#14419](https://github.com/morluto/rea/issues/14419)) ([c50b1ba](https://github.com/morluto/rea/commit/c50b1bae9d47b34954bdaa0ec22dba25ac471f4d))
 * **iso9660:** stream files across separated extents ([#15190](https://github.com/morluto/rea/issues/15190)) ([358e4e5](https://github.com/morluto/rea/commit/358e4e52ad25a8c61860fb7d6a2809e8d97cbb6d))
