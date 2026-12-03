@@ -359,6 +359,11 @@ export const documentationSections = [
         route: "/ubi-images",
       },
       guideAtRoute("Flattened devicetree inspection", "/devicetree"),
+      {
+        text: "Firmware register bitfields and RMW",
+        source: "guides/firmware/firmware-register-bitfields.md",
+        route: "/firmware-register-bitfields",
+      },
       guideAtRoute("ESP flash images", "/esp-flash-image"),
       {
         text: "ESP-IDF NVS partitions",

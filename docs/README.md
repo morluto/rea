@@ -109,6 +109,7 @@ The [REA website](https://rea.tools/) has worked examples and product pages.
 ## Firmware
 
 - [Firmware analysis](guides/firmware/firmware-analysis.md)
+- [Firmware register bitfields and RMW](guides/firmware/firmware-register-bitfields.md)
 - [Firmware interrupt and trap vector tables](guides/firmware/firmware-vector-tables.md)
 - [Android OTA update payloads](guides/firmware/android-ota-payload.md)
 - [Android Verified Boot vbmeta images](guides/firmware/android-vbmeta.md)

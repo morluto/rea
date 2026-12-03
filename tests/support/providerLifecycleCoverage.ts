@@ -1393,6 +1393,24 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
       ),
     ),
   ),
+  "rea-firmware-register-bitfields": inProcess(
+    covered(
+      test(
+        "tests/boundary/mcp/firmwareRegisterBitfieldsMcpCli.test.ts",
+        "decodes ARM Thumb, RISC-V, and MIPS32LE MMIO RMW bitfields and status polling with CLI and advertised MCP parity",
+      ),
+    ),
+    covered(
+      test(
+        "src/firmware/registerBitfields/FirmwareRegisterBitfieldsProvider.test.ts",
+        "returns typed resource, XML depth, integrity, and cancellation failures",
+      ),
+      test(
+        "src/application/binaryDiagnostics/FirmwareRegisterBitfieldsService.test.ts",
+        "hashes inline svd_xml and retains completed Evidence on late cancellation",
+      ),
+    ),
+  ),
   "rea-harmony-application": inProcess(
     covered(
       test(

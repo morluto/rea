@@ -1,0 +1,367 @@
+import { AnalysisInputError } from "../../domain/analysisErrorCore.js";
+import {
+  FIRMWARE_REGISTER_BITFIELDS_BUDGETS,
+  FIRMWARE_REGISTER_BITFIELDS_FORMAT,
+  firmwareRegisterBitfieldsBudgetLimit,
+  type BitfieldArchitecture,
+  type FirmwareRegisterBitfieldsBudget,
+  type FirmwareRegisterBitfieldsReport,
+  type InspectFirmwareRegisterBitfieldsInput,
+} from "../../domain/firmware/firmwareRegisterBitfields.js";
+import { inspectFirmwareRegisterBitfieldsSteps } from "../../domain/firmware/firmwareRegisterBitfieldsParser.js";
+import {
+  parseSvdBitfieldCatalog,
+  type ParsedSvdBitfieldCatalog,
+} from "../../domain/firmware/firmwareSvdBitfields.js";
+import { FIRMWARE_REGISTER_BITFIELDS_PROVIDER } from "../../domain/investigationProviders.js";
+import {
+  decodeLimit,
+  malformedInput,
+  type ParseFailureError,
+} from "../../domain/parseFailure.js";
+import {
+  isParseLimit,
+  parseLimitConstraint,
+} from "../../domain/parseFailureAnalysisError.js";
+import { err, ok } from "../../domain/result.js";
+import { xmlElementDepthConstraint } from "../../domain/xmlDocument.js";
+import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
+import type { FirmwareRegisterBitfieldsPort } from "../../ports/binaryDiagnostics/FirmwareRegisterBitfieldsPort.js";
+import { classifyProviderFailure } from "../../providers/classifyProviderFailure.js";
+import { offlineArtifactFailureDialect } from "../../providers/offlineArtifactFailure.js";
+import {
+  ArtifactResourceScope,
+  artifactFilePrimaryFacts,
+  assertArtifactReadActive,
+  closeArtifactResources,
+  projectStableArtifactFailure,
+  readAdmittedRange,
+  withStableArtifactHandle,
+  yieldArtifactRead,
+  type StableArtifactFileSystem,
+  type StableArtifactHandle,
+} from "../../resources/index.js";
+
+const OPERATION = "inspect_firmware_register_bitfields";
+const LITERAL_TAIL_ALLOWANCE = 4096;
+
+const minInstructionAlignment = (arch: BitfieldArchitecture): number =>
+  arch === "arm-a32" || arch === "mips32le" ? 4 : 2;
+
+const bitfieldInputError = (spec: {
+  readonly parameter: "base_address" | "scan_offset" | "svd_xml";
+  readonly reason: "invalid_format" | "out_of_range";
+  readonly message: string;
+  readonly remediationAction: string;
+  readonly maximum?: number;
+}): AnalysisInputError =>
+  new AnalysisInputError(
+    OPERATION,
+    {
+      conformsToInputContract: true,
+      userMessage: `Invalid ${spec.parameter} for ${OPERATION}: ${spec.message}`,
+      remediationAction: spec.remediationAction,
+      related: { parameters: [spec.parameter] },
+    },
+    [
+      {
+        path: [spec.parameter],
+        reason: spec.reason,
+        message: spec.message,
+        ...(spec.maximum === undefined ? {} : { maximum: spec.maximum }),
+      },
+    ],
+  );
+
+const svdInputError = (
+  failure: ParseFailureError<"malformed"> | ParseFailureError<"unsupported">,
+): AnalysisInputError =>
+  bitfieldInputError({
+    parameter: "svd_xml",
+    reason: "invalid_format",
+    message: failure.message,
+    remediationAction:
+      "Pass a well-formed CMSIS-SVD XML document rooted at <device>, or omit svd_xml.",
+  });
+
+const validatePreHandleInputs = (
+  input: InspectFirmwareRegisterBitfieldsInput,
+): {
+  readonly baseAddress: bigint;
+  readonly align: number;
+  readonly svdCatalog: ParsedSvdBitfieldCatalog | null;
+} => {
+  const align = minInstructionAlignment(input.architecture);
+  if (input.scan_offset % align !== 0) {
+    throw bitfieldInputError({
+      parameter: "scan_offset",
+      reason: "invalid_format",
+      message: `scan_offset (${String(input.scan_offset)}) must be ${String(align)}-byte aligned for ${input.architecture}.`,
+      remediationAction: `Pass a ${String(align)}-byte aligned scan_offset, then retry.`,
+    });
+  }
+  const baseAddress = BigInt(input.base_address);
+  const maxAddrSpace =
+    input.architecture === "riscv64"
+      ? 0x1_0000_0000_0000_0000n
+      : 0x1_0000_0000n;
+  if (baseAddress >= maxAddrSpace) {
+    throw bitfieldInputError({
+      parameter: "base_address",
+      reason: "out_of_range",
+      message: `base_address (${input.base_address}) exceeds the ${input.architecture} address space.`,
+      remediationAction: `Pass a hex base_address within the ${input.architecture} address space.`,
+    });
+  }
+  let svdCatalog: ParsedSvdBitfieldCatalog | null = null;
+  if (input.svd_xml !== undefined) {
+    const parsed = parseSvdBitfieldCatalog({
+      svdXml: input.svd_xml,
+      maxXmlNodes: input.max_svd_xml_nodes,
+      maxExpandedChars: input.max_svd_expanded_chars,
+    });
+    if (!parsed.ok) {
+      if (parsed.error.kind === "limit") throw parsed.error;
+      throw svdInputError(parsed.error);
+    }
+    svdCatalog = parsed.value;
+  }
+  return { baseAddress, align, svdCatalog };
+};
+
+const readAndDecodeBitfieldsHandle = async (
+  handle: StableArtifactHandle,
+  input: InspectFirmwareRegisterBitfieldsInput,
+  pre: ReturnType<typeof validatePreHandleInputs>,
+  signal: AbortSignal | undefined,
+): Promise<FirmwareRegisterBitfieldsReport> => {
+  assertArtifactReadActive(signal);
+  if (handle.size < pre.align) {
+    throw malformedInput(
+      FIRMWARE_REGISTER_BITFIELDS_FORMAT,
+      `Firmware file (${String(handle.size)} bytes) is shorter than one ${input.architecture} instruction (${String(pre.align)} bytes).`,
+    );
+  }
+  if (input.scan_offset > 0 && handle.size - input.scan_offset < pre.align) {
+    const maxOff =
+      Math.floor((handle.size - pre.align) / pre.align) * pre.align;
+    throw bitfieldInputError({
+      parameter: "scan_offset",
+      reason: "out_of_range",
+      message: `scan_offset (${String(input.scan_offset)}) leaves fewer than ${String(pre.align)} bytes in the ${String(handle.size)}-byte file.`,
+      remediationAction: `Pass an aligned scan_offset between 0 and ${String(maxOff)}.`,
+      maximum: maxOff,
+    });
+  }
+
+  const availableFromScan = Math.max(0, handle.size - input.scan_offset);
+  const alignedSpan =
+    Math.floor(Math.min(availableFromScan, input.max_scan_bytes) / pre.align) *
+    pre.align;
+  const tailEnd = Math.min(
+    handle.size,
+    input.scan_offset + alignedSpan + LITERAL_TAIL_ALLOWANCE,
+  );
+  const totalReadLen = tailEnd - input.scan_offset;
+  const combinedSlice =
+    input.scan_offset === 0
+      ? handle.prefix.subarray(0, totalReadLen)
+      : await readAdmittedRange(
+          FIRMWARE_REGISTER_BITFIELDS_FORMAT,
+          handle,
+          input.scan_offset,
+          totalReadLen,
+        );
+  const scanBytes = combinedSlice.subarray(0, alignedSpan);
+  const literalBytes = combinedSlice.subarray(alignedSpan);
+  const truncatedByScanBudget =
+    alignedSpan < Math.floor(availableFromScan / pre.align) * pre.align;
+
+  const steps = inspectFirmwareRegisterBitfieldsSteps({
+    artifactPath: input.path,
+    artifactSha256: handle.sha256,
+    artifactSizeBytes: handle.size,
+    architecture: input.architecture,
+    baseAddress: pre.baseAddress,
+    scanOffset: input.scan_offset,
+    scanBytes,
+    literalBytes,
+    truncatedByScanBudget,
+    svdCatalog: pre.svdCatalog,
+    maxOperations: input.max_operations,
+    maxRepresentationBytes: input.max_representation_bytes,
+  });
+
+  while (true) {
+    const next = steps.next();
+    if (next.done) {
+      if (!next.value.ok) throw next.value.error;
+      return next.value.value;
+    }
+    await yieldArtifactRead(signal);
+  }
+};
+
+/** Universal Micro-IR MMIO bitfield, RMW, and status-polling provider. */
+export class FirmwareRegisterBitfieldsProvider implements FirmwareRegisterBitfieldsPort {
+  readonly identity = FIRMWARE_REGISTER_BITFIELDS_PROVIDER;
+  readonly #resources = new ArtifactResourceScope();
+  readonly #fileSystem: StableArtifactFileSystem | undefined;
+
+  constructor(options?: { readonly fileSystem?: StableArtifactFileSystem }) {
+    this.#fileSystem = options?.fileSystem;
+  }
+
+  close(): Promise<void> {
+    return closeArtifactResources(
+      () => this.#resources.close(),
+      FIRMWARE_REGISTER_BITFIELDS_PROVIDER,
+      OPERATION,
+    );
+  }
+
+  async inspect(
+    input: InspectFirmwareRegisterBitfieldsInput,
+    options?: ExecutionOptions,
+  ) {
+    let completed: FirmwareRegisterBitfieldsReport | undefined;
+    let observed:
+      | { readonly sha256: string; readonly bytes: number }
+      | undefined;
+    const desiredPrefix =
+      input.scan_offset + input.max_scan_bytes + LITERAL_TAIL_ALLOWANCE;
+
+    try {
+      return await this.#resources.run(async () => {
+        assertArtifactReadActive(options?.signal);
+        const pre = validatePreHandleInputs(input);
+        const report =
+          await withStableArtifactHandle<FirmwareRegisterBitfieldsReport>(
+            input.path,
+            input.max_file_bytes,
+            {
+              signal: options?.signal,
+              ...(this.#fileSystem === undefined
+                ? {}
+                : { fileSystem: this.#fileSystem }),
+              resourceScope: this.#resources,
+              retainBytes: (size) =>
+                input.scan_offset === 0 ? Math.min(size, desiredPrefix) : 0,
+              onIdentity: (id) => {
+                observed = id;
+              },
+              onVerifiedResult: (val) => {
+                completed = val;
+              },
+            },
+            (handle) =>
+              readAndDecodeBitfieldsHandle(handle, input, pre, options?.signal),
+          );
+        return ok(report);
+      });
+    } catch (cause) {
+      return err(bitfieldsFailure(cause, input, observed, completed));
+    }
+  }
+}
+
+const withBudgetReq = (
+  parameter: FirmwareRegisterBitfieldsBudget,
+  effectiveValue: number,
+  required: number | bigint | undefined,
+) => ({
+  ...firmwareRegisterBitfieldsBudgetLimit(parameter, effectiveValue),
+  ...(typeof required === "number" &&
+  required <= FIRMWARE_REGISTER_BITFIELDS_BUDGETS[parameter].maximum
+    ? { required_value: required }
+    : {}),
+});
+
+const recogniseBitfieldLimit = (failure: unknown) => {
+  const depth = xmlElementDepthConstraint(OPERATION, undefined, failure);
+  if (depth !== undefined) return depth;
+  if (isParseLimit(failure, "cmsis-svd")) {
+    const { name, maximum, required } = failure.failure.limit;
+    if (name === "max_svd_expanded_chars") {
+      return parseLimitConstraint(OPERATION, "memory", failure, {
+        retryable: false,
+        limit: withBudgetReq("max_svd_expanded_chars", maximum, required),
+      });
+    }
+    return parseLimitConstraint(OPERATION, "capacity", failure, {
+      retryable: false,
+      limit: withBudgetReq("max_svd_xml_nodes", maximum, required),
+    });
+  }
+  if (isParseLimit(failure, FIRMWARE_REGISTER_BITFIELDS_FORMAT)) {
+    const { name, maximum, required } = failure.failure.limit;
+    if (name === "max_representation_bytes") {
+      return parseLimitConstraint(OPERATION, "memory", failure, {
+        retryable: false,
+        limit: withBudgetReq("max_representation_bytes", maximum, required),
+      });
+    }
+  }
+  return undefined;
+};
+
+const bitfieldsFailure = (
+  cause: unknown,
+  input: InspectFirmwareRegisterBitfieldsInput,
+  observed?: { readonly sha256: string; readonly bytes: number },
+  completed?: FirmwareRegisterBitfieldsReport,
+) => {
+  const facts = artifactFilePrimaryFacts(cause);
+  const primary = classifyProviderFailure(
+    facts.cause,
+    offlineArtifactFailureDialect(facts, {
+      providerId: FIRMWARE_REGISTER_BITFIELDS_PROVIDER.id,
+      operation: OPERATION,
+      path: input.path,
+      description: "firmware register bitfields",
+      fallbackMessage: "Firmware register bitfield decoding failed.",
+      recognise: recogniseBitfieldLimit,
+      fileSize: (failure) => {
+        const requiredBytes =
+          failure.observedBytes === undefined
+            ? undefined
+            : failure.observedBytes <= BigInt(Number.MAX_SAFE_INTEGER)
+              ? Number(failure.observedBytes)
+              : failure.observedBytes;
+        return parseLimitConstraint(
+          OPERATION,
+          "file-size",
+          decodeLimit(
+            FIRMWARE_REGISTER_BITFIELDS_FORMAT,
+            failure.message,
+            {
+              name: "max_file_bytes",
+              maximum: input.max_file_bytes,
+              ...(requiredBytes === undefined
+                ? {}
+                : { required: requiredBytes }),
+            },
+            { cause: failure },
+          ),
+          {
+            retryable: false,
+            limit: withBudgetReq(
+              "max_file_bytes",
+              input.max_file_bytes,
+              requiredBytes,
+            ),
+          },
+        );
+      },
+    }),
+  );
+  if (completed !== undefined) primary.retainPartialObservation(completed);
+  return projectStableArtifactFailure(
+    cause,
+    primary,
+    input.path,
+    FIRMWARE_REGISTER_BITFIELDS_PROVIDER.id,
+    OPERATION,
+    observed,
+  );
+};
