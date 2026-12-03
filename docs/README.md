@@ -152,6 +152,8 @@ The [REA website](https://rea.tools/) has worked examples and product pages.
 - [Godot PCK archives](godot-pck.md)
 - [UnityFS AssetBundle archives](unityfs.md)
 - [iNES containers](ines-containers.md)
+- [Game Boy ROMs](guides/firmware/game-boy-roms.md)
+- [Game Boy Advance ROMs](guides/firmware/gba-roms.md)
 - [Nintendo DS ROMs](guides/firmware/nds-roms.md)
 - [Sega Mega Drive ROMs](guides/firmware/mega-drive-roms.md)
 - [Nintendo 64 ROMs](guides/firmware/n64-roms.md)

@@ -1,0 +1,86 @@
+# Game Boy Advance ROMs
+
+`inspect-artifact` and `extract-artifact` read a Game Boy Advance cartridge
+ROM (`.gba`) offline. The file name does not matter. Recognition needs the
+192-byte header: an ARM `B` at `0x00`, the fixed value `0x96` at `0xB2`, and
+either the boot logo at `0x04..0xA0` or a matching complement check. REA
+compares the logo by SHA-256 digest and does not carry the logo bytes. A
+prefix shorter than the header does not claim the format; a file cut short
+inside the header is refused as truncated with the offset where it ends.
+
+Nothing is executed, decompressed or patched. A logo or complement mismatch
+is reported and left unchanged.
+
+## What the root reports
+
+Root `format_metadata` (`kind: "gba-rom"`) holds:
+
+- `rom_bytes`: the file length.
+- `entry`: the stored word at `0x00` and `target_offset`, the file offset its
+  ARM `B` reaches, or null when the word is not a branch. A cartridge maps
+  file offset 0 at `0x08000000`.
+- `nintendo_logo`: `match` or `mismatch`.
+- `title_raw_hex` and `title` (12 bytes at `0xA0`), `game_code` (4 bytes at
+  `0xAC`) and `maker_code` (2 bytes at `0xB0`). Non-printable bytes show as
+  `?`.
+- `fixed_value` (`0x96` in a valid header), `unit_code`, `device_type` and
+  `software_version`.
+- `complement_check`: the declared byte at `0xBD` and the value computed over
+  `0xA0..0xBD`, with `status` `match` or `mismatch`.
+- `multiboot_layout` and `multiboot`. A multiboot image is sent over the link
+  cable into 256 KiB of work RAM at `0x02000000` and repeats this header with
+  extra fields at `0xC0..0xE4`. The layout is `possible` when the file fits
+  in 256 KiB and the word at `0xC0` is an ARM `B`; `multiboot` then holds
+  `ram_entry`, `boot_mode`, `slave_id` and `joybus_entry`. Nothing in the
+  header states how an image is booted, so `possible` is not a claim that it
+  is a multiboot image.
+
+## Members
+
+| Path          | Holds                               |
+| ------------- | ----------------------------------- |
+| `header.bin`  | The 192-byte header at `0x00..0xC0` |
+| `program.bin` | The whole file, as stored           |
+
+Each member's `format_metadata` (`kind: "gba-rom-entry"`) records `role`
+(`header` or `program`). Both are stored ranges and are counted separately
+toward `artifact_limits.expanded_bytes`.
+
+## Limitations
+
+Coverage is `complete` only when nothing below applies. Otherwise coverage is
+`unknown` and a limitation names the cause:
+
+- The word at `0x00` is not an ARM branch, so the entry point is unknown.
+- The logo differs from the boot logo the BIOS compares.
+- The fixed value at `0xB2` is not `0x96`.
+- The declared complement check differs from the computed one.
+- Reserved bytes at `0xB5..0xBC` or `0xBE..0xC0` are not zero.
+- The file is longer than the 32 MiB cartridge window; the limitation names
+  the offset where the extra bytes begin.
+
+There is no fixed size ceiling. Only the header is read.
+
+## CLI
+
+```sh
+rea inspect-artifact ./game.gba --detail summary --json
+rea extract-artifact ./game.gba --json
+```
+
+## Opening the program image
+
+`program.bin` is ARM7TDMI code with the cartridge mapped at `0x08000000`, and
+REA's `raw-binary` lane admits `arm`. The `base_address` option is available
+only with an ARM M-profile `architecture_variant`, which the ARM7TDMI is not,
+so REA cannot map the image at `0x08000000` today. Routing a console image
+through an installed Ghidra language is the open design in
+[#5657](https://github.com/morluto/rea/issues/5657).
+
+## Verification scope
+
+Synthetic images cover header facts, a logo, complement and fixed-value
+mismatch, recognition by logo or by complement check, the multiboot fields,
+a file above 256 KiB, a backward and a non-branch entry word, and a truncated
+header. The fixtures carry a test logo pattern that tests register, not the
+boot logo. No commercial ROM was used.

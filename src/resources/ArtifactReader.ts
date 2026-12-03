@@ -264,6 +264,8 @@ export interface ArtifactReader {
     | ZipPackageFormat
     | "asar"
     | "ines"
+    | "game-boy-rom"
+    | "gba-rom"
     | "nds"
     | "mega-drive-rom"
     | "n64-rom"
