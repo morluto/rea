@@ -83,6 +83,14 @@ const expectDescriptorBytesLimit = async (root: string) => {
   await expect(result).rejects.not.toHaveProperty("failure.limit.required");
 };
 
+const readFixtureIndex = async (root: string) => {
+  const indexPath = join(root, "index.json");
+  const index = JSON.parse(await readFile(indexPath, "utf8")) as {
+    manifests: Record<string, unknown>[];
+  };
+  return { indexPath, index };
+};
+
 it("inventories a single-platform layout and keeps Env values by default", async () => {
   const root = await createTestTempDirectory("rea-oci-valid-");
   const written = await writeOciImageLayoutFixture(root);
@@ -296,10 +304,7 @@ it("recognizes a Docker foreign layer whose blob is absent", async () => {
   };
   const manifestJson = `${JSON.stringify(manifest)}\n`;
   const manifestDigest = await putOciBlob(root, manifestJson);
-  const indexPath = join(root, "index.json");
-  const index = JSON.parse(await readFile(indexPath, "utf8")) as {
-    manifests: Record<string, unknown>[];
-  };
+  const { indexPath, index } = await readFixtureIndex(root);
   index.manifests[0] = {
     ...index.manifests[0],
     digest: manifestDigest,
@@ -487,10 +492,7 @@ it.each([
   async (member, value, defect) => {
     const root = await createTestTempDirectory("rea-oci-descriptor-meta-");
     await writeOciImageLayoutFixture(root);
-    const indexPath = join(root, "index.json");
-    const index = JSON.parse(await readFile(indexPath, "utf8")) as {
-      manifests: Record<string, unknown>[];
-    };
+    const { indexPath, index } = await readFixtureIndex(root);
     const entry = index.manifests[0];
     if (entry === undefined) throw new Error("fixture has no manifest");
     entry[member] = value;
@@ -510,10 +512,7 @@ it.each([
 it("keeps readable index entry annotations and platform without findings", async () => {
   const root = await createTestTempDirectory("rea-oci-descriptor-meta-ok-");
   await writeOciImageLayoutFixture(root);
-  const indexPath = join(root, "index.json");
-  const index = JSON.parse(await readFile(indexPath, "utf8")) as {
-    manifests: Record<string, unknown>[];
-  };
+  const { indexPath, index } = await readFixtureIndex(root);
   const entry = index.manifests[0];
   if (entry === undefined) throw new Error("fixture has no manifest");
   entry.annotations = { "org.example": "kept" };
@@ -568,10 +567,7 @@ it("diagnoses a manifest whose schemaVersion is not the number 2 and keeps its f
   const body = `${JSON.stringify(manifest)}\n`;
   const digest = await putOciBlob(root, body);
   await unlink(join(root, "blobs", "sha256", hex));
-  const indexPath = join(root, "index.json");
-  const index = JSON.parse(await readFile(indexPath, "utf8")) as {
-    manifests: Record<string, unknown>[];
-  };
+  const { indexPath, index } = await readFixtureIndex(root);
   const entry = index.manifests[0];
   if (entry === undefined) throw new Error("fixture has no manifest");
   entry.digest = digest;
@@ -596,10 +592,7 @@ it("diagnoses a manifest whose schemaVersion is not the number 2 and keeps its f
 it("charges each retained annotation record against max_descriptor_bytes", async () => {
   const root = await createTestTempDirectory("rea-oci-annotation-records-");
   await writeOciImageLayoutFixture(root);
-  const indexPath = join(root, "index.json");
-  const index = JSON.parse(await readFile(indexPath, "utf8")) as {
-    manifests: Record<string, unknown>[];
-  };
+  const { indexPath, index } = await readFixtureIndex(root);
   const entry = index.manifests[0];
   if (entry === undefined) throw new Error("fixture has no manifest");
   // 400 two-character names with empty values are 800 bytes of text but
@@ -1181,10 +1174,7 @@ it("records unknown media types and unsupported digests", async () => {
   const root = await createTestTempDirectory("rea-oci-findings-");
   await writeOciImageLayoutFixture(root);
   const orphan = await putOciBlob(root, "orphan-blob");
-  const indexPath = join(root, "index.json");
-  const index = JSON.parse(await readFile(indexPath, "utf8")) as {
-    manifests: Record<string, unknown>[];
-  };
+  const { indexPath, index } = await readFixtureIndex(root);
   index.manifests.push(
     {
       mediaType: "application/vnd.example.unknown",
@@ -1212,10 +1202,7 @@ it("keeps reference status unknown when an index entry is opaque", async () => {
   await writeOciImageLayoutFixture(root);
   const opaque = await putOciBlob(root, "opaque-document");
   const child = await putOciBlob(root, "child-of-opaque");
-  const indexPath = join(root, "index.json");
-  const index = JSON.parse(await readFile(indexPath, "utf8")) as {
-    manifests: Record<string, unknown>[];
-  };
+  const { indexPath, index } = await readFixtureIndex(root);
   index.manifests.push({
     mediaType: "application/vnd.example.unknown",
     digest: opaque,
@@ -1384,10 +1371,7 @@ it("reports a subject whose digest is not a valid OCI digest", async () => {
     ],
     badSubject,
   );
-  const indexPath = join(root, "index.json");
-  const index = JSON.parse(await readFile(indexPath, "utf8")) as {
-    manifests: Record<string, unknown>[];
-  };
+  const { indexPath, index } = await readFixtureIndex(root);
   index.manifests.push({
     mediaType: "application/vnd.oci.image.index.v1+json",
     digest: nested.digest,
@@ -1418,10 +1402,7 @@ it("walks the blob stored under index.json's digest as its own index", async () 
   // A damaged nested index: its file is not named by its own digest, so it
   // can name index.json's digest without a hash cycle.
   const nestedDigest = `sha256:${"ab".repeat(32)}`;
-  const indexPath = join(root, "index.json");
-  const index = JSON.parse(await readFile(indexPath, "utf8")) as {
-    manifests: Record<string, unknown>[];
-  };
+  const { indexPath, index } = await readFixtureIndex(root);
   index.manifests.push({
     mediaType: "application/vnd.oci.image.index.v1+json",
     digest: nestedDigest,
@@ -1686,10 +1667,7 @@ it("treats a blob named by an uppercase-hex descriptor as referenced", async () 
   const blob = await putOciBlob(root, "uppercase-blob");
   const parsed = parseOciDigest(blob);
   if (parsed === undefined) throw new Error("expected sha256 blob digest");
-  const indexPath = join(root, "index.json");
-  const index = JSON.parse(await readFile(indexPath, "utf8")) as {
-    manifests: Record<string, unknown>[];
-  };
+  const { indexPath, index } = await readFixtureIndex(root);
   index.manifests.push({
     mediaType: "application/vnd.example.unknown",
     digest: `sha256:${parsed.hex.toUpperCase()}`,
@@ -1744,10 +1722,7 @@ it("hashes a blob named by several hex-casing spellings once", async () => {
     `sha256:${parsed.hex.toUpperCase()}`,
     `sha256:${parsed.hex.slice(0, 32).toUpperCase()}${parsed.hex.slice(32)}`,
   ];
-  const indexPath = join(root, "index.json");
-  const index = JSON.parse(await readFile(indexPath, "utf8")) as {
-    manifests: Record<string, unknown>[];
-  };
+  const { indexPath, index } = await readFixtureIndex(root);
   for (const digest of spellings)
     index.manifests.push({
       mediaType: "application/vnd.oci.image.layer.v1.tar",
@@ -3459,10 +3434,7 @@ const writeLayoutWithConfigPatch = async (
   const manifestJson = `${JSON.stringify(manifest)}\n`;
   await unlink(oldManifestPath);
   const manifestDigest = await putOciBlob(root, manifestJson);
-  const indexPath = join(root, "index.json");
-  const index = JSON.parse(await readFile(indexPath, "utf8")) as {
-    manifests: Record<string, unknown>[];
-  };
+  const { indexPath, index } = await readFixtureIndex(root);
   index.manifests[0] = {
     ...index.manifests[0],
     digest: manifestDigest,
@@ -3829,10 +3801,7 @@ it("reports a manifest without a config as damaged", async () => {
     layers: [],
   });
   const manifestDigest = await putOciBlob(root, manifest);
-  const indexPath = join(root, "index.json");
-  const index = JSON.parse(await readFile(indexPath, "utf8")) as {
-    manifests: Record<string, unknown>[];
-  };
+  const { indexPath, index } = await readFixtureIndex(root);
   index.manifests.push({
     mediaType: "application/vnd.oci.image.manifest.v1+json",
     digest: manifestDigest,
@@ -3863,10 +3832,7 @@ it("reports a manifest without a config as damaged", async () => {
 it("describes an unusable descriptor size without serializing it", async () => {
   const root = await createTestTempDirectory("rea-oci-size-value-");
   await writeOciImageLayoutFixture(root);
-  const indexPath = join(root, "index.json");
-  const index = JSON.parse(await readFile(indexPath, "utf8")) as {
-    manifests: Record<string, unknown>[];
-  };
+  const { indexPath, index } = await readFixtureIndex(root);
   const first = index.manifests[0];
   if (first === undefined) throw new Error("expected an index descriptor");
   const marker = "do-not-echo-".repeat(1000);
@@ -3908,10 +3874,7 @@ const rewriteManifestDocument = async (
   const manifestJson = `${JSON.stringify(manifest)}\n`;
   const digest = await putOciBlob(root, manifestJson);
   await unlink(join(root, "blobs", "sha256", hex ?? ""));
-  const indexPath = join(root, "index.json");
-  const index = JSON.parse(await readFile(indexPath, "utf8")) as {
-    manifests: Record<string, unknown>[];
-  };
+  const { indexPath, index } = await readFixtureIndex(root);
   index.manifests[0] = {
     ...index.manifests[0],
     digest,
@@ -4231,10 +4194,7 @@ it("checks every media type a repeated manifest reference admits, in either orde
   ]) {
     const root = await createTestTempDirectory("rea-oci-manifest-repeat-");
     const written = await writeOciImageLayoutFixture(root);
-    const indexPath = join(root, "index.json");
-    const index = JSON.parse(await readFile(indexPath, "utf8")) as {
-      manifests: Record<string, unknown>[];
-    };
+    const { indexPath, index } = await readFixtureIndex(root);
     const [entry] = index.manifests;
     index.manifests = order.map((mediaType) => ({ ...entry, mediaType }));
     await writeFile(indexPath, `${JSON.stringify(index)}\n`);
@@ -4253,10 +4213,7 @@ it("checks every media type a repeated manifest reference admits, in either orde
 it("checks every media type a repeated nested index reference admits", async () => {
   const root = await createTestTempDirectory("rea-oci-index-repeat-");
   const written = await writeOciImageLayoutFixture(root);
-  const indexPath = join(root, "index.json");
-  const rootIndex = JSON.parse(await readFile(indexPath, "utf8")) as {
-    manifests: Record<string, unknown>[];
-  };
+  const { indexPath, index: rootIndex } = await readFixtureIndex(root);
   const nestedJson = `${JSON.stringify({
     schemaVersion: 2,
     mediaType: "application/vnd.oci.image.index.v1+json",
@@ -4297,10 +4254,7 @@ it("does not keep rejected non-string manifest declarations alive during the wal
       "utf8",
     ),
   ) as Record<string, unknown>;
-  const indexPath = join(root, "index.json");
-  const index = JSON.parse(await readFile(indexPath, "utf8")) as {
-    manifests: Record<string, unknown>[];
-  };
+  const { indexPath, index } = await readFixtureIndex(root);
   const [entry] = index.manifests;
   const entries = [];
   for (let at = 0; at < MANIFESTS; at += 1) {
