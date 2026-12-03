@@ -28,6 +28,10 @@ it.each([
   [`http.request("http://h/", { method: "BAD METHOD" })`],
   [`http.request(new URL("http://h/"), { method: "BAD METHOD" })`],
   [`https.request({ method: "BAD METHOD" })`],
+  // A later getter cannot change the method already copied into Node's options.
+  [`http.request({ method: "BAD METHOD", get x() { this.method = "GET"; } })`],
+  // The inert spread does not replace the invalid method.
+  [`http.request({ ...{ host: "h" }, method: "BAD METHOD" })`],
 ] as const)(
   "emits no request for a method literal Node refuses: %s",
   (call) => {
@@ -58,9 +62,6 @@ it.each([
   [`https.request(null, { method: "BAD METHOD" })`],
   // `Object.assign` may not copy the syntactic value, so the answer stays undecided.
   [`http.request({ get x() { this.method = "GET"; }, method: "BAD METHOD" })`],
-  [`http.request({ method: "BAD METHOD", get x() { this.method = "GET"; } })`],
-  // A spread may replace the member.
-  [`http.request({ ...{ host: "h" }, method: "BAD METHOD" })`],
 ] as const)(
   "keeps the request when the copied value is undecided: %s",
   (call) => {

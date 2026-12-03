@@ -1,6 +1,5 @@
 import { fixedAllowanceOptions } from "../domain/fixedAllowanceRemediation.js";
 import { classifyProviderFailure } from "../providers/classifyProviderFailure.js";
-import type { GhidraExecutableHeaderProbe } from "./GhidraInstallation.js";
 import type { GhidraInstallationFileOptions } from "./GhidraInstallationProperties.js";
 import { err, ok, type Result } from "../domain/result.js";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
@@ -9,6 +8,14 @@ import { withArtifactRegularFile } from "../resources/index.js";
 import { readStableFilePrefix } from "../filesystem/readStableFileBytes.js";
 import { ghidraFileDialect } from "./GhidraFileArtifacts.js";
 import { sha256Hex } from "../kernel/sha256Hex.js";
+
+/** A bounded executable-header probe: a small prefix plus the whole file size. */
+export interface GhidraExecutableHeaderProbe {
+  /** A bounded prefix; a larger or unreadable header remains unknown. */
+  readonly bytes: Buffer;
+  /** Whole-file size, since header commitments are checked against it, not the prefix. */
+  readonly size: number;
+}
 
 /** Only this prefix is examined; the remainder is never retained or read. */
 const GHIDRA_EXECUTABLE_HEADER_BYTES = 4096;

@@ -5,10 +5,7 @@ import { createHash } from "node:crypto";
 import { TextReader, Uint8ArrayWriter, ZipWriter } from "@zip.js/zip.js";
 import { expect, it, vi } from "vitest";
 
-import {
-  ArtifactReaderFailure,
-  malformedArtifact,
-} from "../../resources/ArtifactReader.js";
+import { malformedArtifact } from "../../resources/ArtifactReader.js";
 import { ArtifactResourceScope } from "../../resources/ArtifactResourceScope.js";
 import { OwnedFileHandle } from "../../filesystem/OwnedFileHandle.js";
 import { openRegularFile } from "../../filesystem/RegularFile.js";
@@ -478,6 +475,27 @@ it("refuses a classified non-container before publishing extraction output", asy
       ),
     });
     await expect(stat(output)).rejects.toMatchObject({ code: "ENOENT" });
+  } finally {
+    await resourceScope.close();
+  }
+});
+
+it("refuses an existing output root before reading the source", async () => {
+  const root = await createTestTempDirectory("rea-extraction-destination-");
+  const output = join(root, "existing");
+  await mkdir(output);
+  const resourceScope = new ArtifactResourceScope();
+  try {
+    // The source does not exist: only a refusal made before any source read
+    // reports the destination.
+    await expect(
+      extractArtifact(
+        zipInput(join(root, "absent.zip"), output, resourceScope),
+      ),
+    ).rejects.toMatchObject({
+      reason: "path",
+      message: "Output root already exists",
+    });
   } finally {
     await resourceScope.close();
   }

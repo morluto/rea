@@ -36,6 +36,7 @@ import { readJsonFile } from "./JsonFiles.js";
 import {
   writeTextParts,
   type ArtifactResourceScope,
+  type TextFileOverwrite,
 } from "../resources/index.js";
 
 type EvidenceBundleFileFailure =
@@ -199,7 +200,7 @@ const validateBundlePayloads = (
 export const writeEvidenceBundle = async (
   bundle: EvidenceBundle,
   path: string,
-  overwrite: boolean,
+  overwrite: TextFileOverwrite,
   resources: ArtifactResourceScope,
   signal?: AbortSignal,
   operation = "export_evidence_bundle",

@@ -1,3 +1,4 @@
+import { xmlKeyedArchiveLeaf as archive } from "../fixtures/keyedArchiveXmlLeaf.js";
 import { mkdir, writeFile } from "node:fs/promises";
 
 import { build } from "plist";
@@ -5,13 +6,6 @@ import { expect } from "vitest";
 
 import { workspaceCliTest } from "../support/cli/workspaceCliFixture.js";
 import { parseMcpToolError } from "../fixtures/mcpToolError.js";
-
-const archive = build({
-  $archiver: "NSKeyedArchiver",
-  $version: 100000,
-  $objects: ["$null", "leaf"],
-  $top: { root: { CF$UID: 1 } },
-});
 
 workspaceCliTest(
   "names the archive argument when a bundle member is absent or noncanonical",

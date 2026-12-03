@@ -45,6 +45,13 @@ export type ProtobufSchemaAdmissionFailure =
       readonly message: string;
     };
 
+const malformedDescriptor = (message: string) =>
+  err<ProtobufSchemaAdmissionFailure>({
+    kind: "malformed-descriptor",
+    field: "descriptor_set_path",
+    message,
+  });
+
 const scalarWire = (scalar: ScalarType): ProtobufField["wire_type"] => {
   if (scalar === ScalarType.STRING || scalar === ScalarType.BYTES) return "len";
   if (
@@ -108,23 +115,17 @@ const admitMessageFields = (
       field.number > 0x1fffffff ||
       (field.number >= 19000 && field.number <= 19999)
     )
-      return err({
-        kind: "malformed-descriptor",
-        field: "descriptor_set_path",
-        message: `Invalid field number ${field.number} in descriptor message ${message.name}`,
-      });
+      return malformedDescriptor(
+        `Invalid field number ${field.number} in descriptor message ${message.name}`,
+      );
     if (fieldNames.has(field.name))
-      return err({
-        kind: "malformed-descriptor",
-        field: "descriptor_set_path",
-        message: `Duplicate field name ${field.name} in descriptor message ${message.name}`,
-      });
+      return malformedDescriptor(
+        `Duplicate field name ${field.name} in descriptor message ${message.name}`,
+      );
     if (fieldNumbers.has(field.number))
-      return err({
-        kind: "malformed-descriptor",
-        field: "descriptor_set_path",
-        message: `Duplicate field number ${field.number} in descriptor message ${message.name}`,
-      });
+      return malformedDescriptor(
+        `Duplicate field number ${field.number} in descriptor message ${message.name}`,
+      );
     fieldNumbers.add(field.number);
     fieldNames.add(field.name);
   }
@@ -138,11 +139,9 @@ const admitRegistryDescriptor = async (
 ): Promise<Result<FileDescriptorSet, ProtobufSchemaAdmissionFailure>> => {
   const files = new Map<string, FileDescriptorProto>();
   const registryNames = new Set<string>();
-  const duplicateType: ProtobufSchemaAdmissionFailure = {
-    kind: "malformed-descriptor",
-    field: "descriptor_set_path",
-    message: "Duplicate fully qualified type name in FileDescriptorSet",
-  };
+  const duplicateType = malformedDescriptor(
+    "Duplicate fully qualified type name in FileDescriptorSet",
+  );
   const admitTypeName = (name: string, prefix: string): string | null => {
     chargeQualifiedName(budget, name, prefix);
     budget.charge(32);
@@ -159,11 +158,9 @@ const admitRegistryDescriptor = async (
       if (
         !equals(FileDescriptorProtoSchema, previous, file, descriptorEquality)
       )
-        return err({
-          kind: "malformed-descriptor",
-          field: "descriptor_set_path",
-          message: "Conflicting file identity in FileDescriptorSet",
-        });
+        return malformedDescriptor(
+          "Conflicting file identity in FileDescriptorSet",
+        );
       continue;
     }
     files.set(file.name, file);
@@ -173,13 +170,13 @@ const admitRegistryDescriptor = async (
     }));
     for (const enumeration of file.enumType)
       if (admitTypeName(enumeration.name, file.package) === null)
-        return err(duplicateType);
+        return duplicateType;
     for (const extension of file.extension)
       if (admitTypeName(extension.name, file.package) === null)
-        return err(duplicateType);
+        return duplicateType;
     for (const service of file.service) {
       const qualified = admitTypeName(service.name, file.package);
-      if (qualified === null) return err(duplicateType);
+      if (qualified === null) return duplicateType;
       for (const method of service.method)
         chargeQualifiedName(budget, method.name, qualified);
     }
@@ -187,15 +184,15 @@ const admitRegistryDescriptor = async (
       await budget.checkpoint();
       const { message, prefix } = stack.pop()!;
       const qualified = admitTypeName(message.name, prefix);
-      if (qualified === null) return err(duplicateType);
+      if (qualified === null) return duplicateType;
       const fields = admitMessageFields(message, qualified, budget);
       if (!fields.ok) return fields;
       for (const extension of message.extension)
         if (admitTypeName(extension.name, qualified) === null)
-          return err(duplicateType);
+          return duplicateType;
       for (const enumeration of message.enumType)
         if (admitTypeName(enumeration.name, qualified) === null)
-          return err(duplicateType);
+          return duplicateType;
       for (const nested of message.nestedType)
         stack.push({ message: nested, prefix: qualified });
     }
@@ -278,20 +275,16 @@ export class ProtobufSchema implements WireSchema {
             reason: "Invalid descriptor message",
           }));
     if (wireError !== undefined)
-      return err({
-        kind: "malformed-descriptor",
-        field: "descriptor_set_path",
-        message: `Malformed FileDescriptorSet wire format at byte ${wireError.offset}: ${wireError.reason}`,
-      });
+      return malformedDescriptor(
+        `Malformed FileDescriptorSet wire format at byte ${wireError.offset}: ${wireError.reason}`,
+      );
     let descriptor: FileDescriptorSet;
     try {
       descriptor = readDescriptorSet(bytes);
     } catch (cause) {
-      return err({
-        kind: "malformed-descriptor",
-        field: "descriptor_set_path",
-        message: `Malformed FileDescriptorSet: ${errorMessage(cause)}`,
-      });
+      return malformedDescriptor(
+        `Malformed FileDescriptorSet: ${errorMessage(cause)}`,
+      );
     }
     const admitted = await admitRegistryDescriptor(descriptor, budget);
     if (!admitted.ok) return admitted;
@@ -301,11 +294,9 @@ export class ProtobufSchema implements WireSchema {
         typeName.replace(/^\./, ""),
       );
     } catch (cause) {
-      return err({
-        kind: "malformed-descriptor",
-        field: "descriptor_set_path",
-        message: `Invalid FileDescriptorSet declaration: ${errorMessage(cause)}`,
-      });
+      return malformedDescriptor(
+        `Invalid FileDescriptorSet declaration: ${errorMessage(cause)}`,
+      );
     }
     if (message === undefined)
       return err({
