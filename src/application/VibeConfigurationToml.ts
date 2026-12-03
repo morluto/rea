@@ -47,48 +47,33 @@ const isTomlTableArray = (
 const stripCarriageReturn = (line: string): string =>
   line.endsWith("\r") ? line.slice(0, -1) : line;
 
-const orderedEntryKeys = (
+function* orderedVibeEntries(
   entry: Record<string, unknown>,
-): readonly string[] => {
+): Iterable<readonly [string, unknown]> {
   const keys = Object.keys(entry);
   const leading = VIBE_ENTRY_FIELD_ORDER.filter((key) =>
     Object.hasOwn(entry, key),
   );
   const rest = keys.filter((key) => !VIBE_ENTRY_FIELD_ORDER.includes(key));
-  return [...leading, ...rest];
-};
+  for (const key of [...leading, ...rest]) yield [key, entry[key]];
+}
 
 const stringifyVibeTableArray = (
   items: readonly Record<string, unknown>[],
   path: string,
 ): string =>
   items
-    .map((item) => {
-      const fields: string[] = [`[[${path}]]`];
-      const sections: string[] = [];
-      for (const name of orderedEntryKeys(item)) {
-        const value = item[name];
-        const key = tomlInlineKey(name);
-        const childPath = `${path}.${key}`;
-        if (isPlainTomlObject(value))
-          sections.push(stringifyVibeToml(value, childPath));
-        else if (isTomlTableArray(value))
-          sections.push(stringifyVibeTableArray(value, childPath));
-        else fields.push(`${key} = ${tomlInlineValue(value)}`);
-      }
-      sections.unshift(`${fields.join("\n")}\n`);
-      return sections.join("\n");
-    })
+    .map((item) => stringifyVibeSection(orderedVibeEntries(item), path, true))
     .join("\n");
 
-/** Serialize a Vibe TOML document with `[[table]]` array-of-tables sections. */
-export const stringifyVibeToml = (
-  table: Record<string, unknown>,
-  path = "",
+const stringifyVibeSection = (
+  entries: Iterable<readonly [string, unknown]>,
+  path: string,
+  arrayEntry = false,
 ): string => {
   const fields: string[] = [];
   const sections: string[] = [];
-  for (const [name, value] of Object.entries(table)) {
+  for (const [name, value] of entries) {
     const key = tomlInlineKey(name);
     const childPath = path === "" ? key : `${path}.${key}`;
     if (isPlainTomlObject(value))
@@ -97,11 +82,18 @@ export const stringifyVibeToml = (
       sections.push(stringifyVibeTableArray(value, childPath));
     else fields.push(`${key} = ${tomlInlineValue(value)}`);
   }
-  if (path !== "" && (fields.length > 0 || sections.length === 0))
+  if (arrayEntry) fields.unshift(`[[${path}]]`);
+  else if (path !== "" && (fields.length > 0 || sections.length === 0))
     fields.unshift(`[${path}]`);
   if (fields.length > 0) sections.unshift(`${fields.join("\n")}\n`);
   return sections.join("\n");
 };
+
+/** Serialize a Vibe TOML document with `[[table]]` array-of-tables sections. */
+export const stringifyVibeToml = (
+  table: Record<string, unknown>,
+  path = "",
+): string => stringifyVibeSection(Object.entries(table), path);
 
 /** All `[[mcp_servers]]` table entries in `document` whose `name` matches `serverKey`. */
 export const vibeServerEntries = (
