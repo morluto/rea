@@ -877,6 +877,7 @@
 * **oci:** share descriptor budget refusal assertions ([#15159](https://github.com/morluto/rea/issues/15159)) ([39fa511](https://github.com/morluto/rea/commit/39fa51184d595336dd1e8dcd9e78fd1076dc6565))
 * **oci:** share image fixture serialization ([#16177](https://github.com/morluto/rea/issues/16177)) ([4fd6518](https://github.com/morluto/rea/commit/4fd6518d0b8bcf59f756035d763f012745bdc473))
 * **oci:** share image-layout service fixtures ([#16270](https://github.com/morluto/rea/issues/16270)) ([4f5a01e](https://github.com/morluto/rea/commit/4f5a01e7b4c11ee96d9184fda8b0a24a28e3f0de))
+* **oci:** share index fixture reads ([#16328](https://github.com/morluto/rea/issues/16328)) ([dd20f6d](https://github.com/morluto/rea/commit/dd20f6d42b490c119ec9aa476e7938bce8484e9c))
 * **ogg:** reuse Opus packet fixtures ([#15788](https://github.com/morluto/rea/issues/15788)) ([bdab4b8](https://github.com/morluto/rea/commit/bdab4b8565cbb207bf3f70566e3cfaf81a27b38c))
 * **package:** reuse XZ plugin lock entries ([#16086](https://github.com/morluto/rea/issues/16086)) ([2e49b46](https://github.com/morluto/rea/commit/2e49b469e95b88fa7d0e2e9f1bf54ad0d0f87dcf))
 * **packages:** reuse late cancellation evidence fixture ([#15720](https://github.com/morluto/rea/issues/15720)) ([449fef2](https://github.com/morluto/rea/commit/449fef2c03be551ce0e4a32f6ff5beb823f320e8))
