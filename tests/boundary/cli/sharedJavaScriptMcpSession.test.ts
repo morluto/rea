@@ -11,7 +11,6 @@ import {
   resolveJavaScriptApplicationMcpCall,
   writeSessionApp,
 } from "../../support/cli/javascriptApplication.js";
-import { writeFixtureFiles } from "../../support/workspace/writeFixtureFiles.js";
 
 const unusedCli = {
   run: async () => {
