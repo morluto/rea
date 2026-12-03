@@ -887,6 +887,7 @@
 * **native:** share Objective-C dispatch projection fixtures ([#15892](https://github.com/morluto/rea/issues/15892)) ([65b4706](https://github.com/morluto/rea/commit/65b4706819762a06d4d81c0f349b3ab7fbf1a8eb))
 * **native:** share successful export report fixtures ([#16196](https://github.com/morluto/rea/issues/16196)) ([f0e6a76](https://github.com/morluto/rea/commit/f0e6a766f6042160084712dd8f214c4334b515ff))
 * **nds:** share directory-chain fixture ([#15480](https://github.com/morluto/rea/issues/15480)) ([43e69a3](https://github.com/morluto/rea/commit/43e69a39845917381e0b1c36aa3ad12f4d0ad751))
+* **nib:** share registered object fixture tables ([#16350](https://github.com/morluto/rea/issues/16350)) ([655e939](https://github.com/morluto/rea/commit/655e939d6e73f65b43292fbaaaf36c4a0fe029a8))
 * **ntfs:** reuse resident attribute fixture ([#15556](https://github.com/morluto/rea/issues/15556)) ([fa1970f](https://github.com/morluto/rea/commit/fa1970fd7883f413cc14970f06443c8c6327e992))
 * **ntfs:** share empty journal MFT record fixture ([#16211](https://github.com/morluto/rea/issues/16211)) ([523bb18](https://github.com/morluto/rea/commit/523bb18d890694a5315e8969c5fc8a779116ab54))
 * **nuget:** share parser report fixture ([#15851](https://github.com/morluto/rea/issues/15851)) ([3f4e24b](https://github.com/morluto/rea/commit/3f4e24bced143e6bb261d4269f18dd39e23c128f))
