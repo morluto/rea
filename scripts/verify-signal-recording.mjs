@@ -118,6 +118,32 @@ const uartRecording = (bytes) => {
   lines.push(`#${tick + 1000}`, "1!");
   return lines.join("\n") + "\n";
 };
+const assertDecodeCliEvidence = async (input, evidence) => {
+  const flags = Object.entries(input)
+    .filter(([key]) => key !== "path")
+    .flatMap(([key, value]) =>
+      key === "line_limit" && value === null
+        ? ["--all_lines"]
+        : [`--${key}`, String(value)],
+    );
+  const { stdout } = await execute(
+    process.execPath,
+    [
+      entrypoint,
+      "decode-signal-recording",
+      input.path,
+      ...flags,
+      "--format",
+      "json",
+    ],
+    { env: environment, timeout: 60000, maxBuffer: 16 * 1024 * 1024 },
+  );
+  assert.equal(
+    parseEvidence(JSON.parse(stdout)).evidence_id,
+    evidence.evidence_id,
+  );
+};
+
 const source = uartRecording(Buffer.from("REA"));
 let cases = 0;
 const discoveryMeasurements = [];
@@ -168,26 +194,7 @@ await withVerifierFixture(root, async () => {
       ),
     );
     assert.equal(report.diagnostics, "");
-    const flags = Object.entries(input)
-      .filter(([key]) => key !== "path")
-      .flatMap(([key, value]) => [`--${key}`, value]);
-    const cli = JSON.parse(
-      (
-        await execute(
-          process.execPath,
-          [
-            entrypoint,
-            "decode-signal-recording",
-            path,
-            ...flags,
-            "--format",
-            "json",
-          ],
-          { env: environment, timeout: 60000, maxBuffer: 16 * 1024 * 1024 },
-        )
-      ).stdout,
-    );
-    assert.equal(parseEvidence(cli).evidence_id, evidence.evidence_id);
+    await assertDecodeCliEvidence(input, evidence);
     const bundle = requireMcpEvidenceBundle(
       await client.callTool({
         name: "get_evidence_bundle",
@@ -262,30 +269,7 @@ await withVerifierFixture(root, async () => {
       observed,
       Array.from({ length: count }, (_, i) => first + i),
     );
-    const flags = Object.entries(input)
-      .filter(([key]) => key !== "path")
-      .flatMap(([key, value]) =>
-        key === "line_limit" && value === null
-          ? ["--all_lines"]
-          : [`--${key}`, String(value)],
-      );
-    const cli = JSON.parse(
-      (
-        await execute(
-          process.execPath,
-          [
-            entrypoint,
-            "decode-signal-recording",
-            pagedPath,
-            ...flags,
-            "--format",
-            "json",
-          ],
-          { env: environment, timeout: 60000, maxBuffer: 16 * 1024 * 1024 },
-        )
-      ).stdout,
-    );
-    assert.equal(parseEvidence(cli).evidence_id, evidence.evidence_id);
+    await assertDecodeCliEvidence(input, evidence);
     assert.equal(await readFile(pagedPath, "utf8"), pagedSource);
     cases++;
   }
