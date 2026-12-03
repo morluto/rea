@@ -28,7 +28,6 @@ import {
 import {
   commitBrowserScenarioNormalization,
   digestNormalizedScenarioValue,
-  normalizeScenarioValue,
 } from "./browserScenarioNormalization.js";
 
 const scenarioEventsValueSchema = z.strictObject({
@@ -426,20 +425,12 @@ const compareScenarioEvents = (
     afterState === "captured" &&
     beforeValue !== undefined &&
     afterValue !== undefined;
-  const ordinaryBeforeDigest =
-    beforeValue === undefined
+  const ordinaryEventsDigest = (value: typeof beforeValue) =>
+    value === undefined
       ? null
-      : digestCanonicalValue(
-          normalizeScenarioValue(beforeValue.events, "events", input.rules),
-          "Browser scenario",
-        );
-  const ordinaryAfterDigest =
-    afterValue === undefined
-      ? null
-      : digestCanonicalValue(
-          normalizeScenarioValue(afterValue.events, "events", input.rules),
-          "Browser scenario",
-        );
+      : digestNormalizedScenarioValue(value.events, "events", input.rules);
+  const ordinaryBeforeDigest = ordinaryEventsDigest(beforeValue);
+  const ordinaryAfterDigest = ordinaryEventsDigest(afterValue);
   const beforeSha256 =
     beforeState === "captured" && beforeValue !== undefined
       ? digestScenarioEvents(beforeValue, ordinaryBeforeDigest)
