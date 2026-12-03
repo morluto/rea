@@ -652,6 +652,7 @@
 * **views:** share source-ordered field selection ([#15624](https://github.com/morluto/rea/issues/15624)) ([228b987](https://github.com/morluto/rea/commit/228b9871709713fbc05f07260fcebc7c883636b5))
 * **views:** share web bundle page selection ([#15596](https://github.com/morluto/rea/issues/15596)) ([a6c2ab8](https://github.com/morluto/rea/commit/a6c2ab8efc86393f2147d823b7692c03e3e424bf))
 * **vsix:** reuse manifest record narrowing ([#15829](https://github.com/morluto/rea/issues/15829)) ([6555557](https://github.com/morluto/rea/commit/6555557989498b7628e129a65a4820758ad4f1e4))
+* **vsix:** share identity disagreement comparisons ([#16370](https://github.com/morluto/rea/issues/16370)) ([e0d3622](https://github.com/morluto/rea/commit/e0d36223adbf8875413165b85e4a8e9128198a74))
 * **vsix:** share interesting-member projection ([#16280](https://github.com/morluto/rea/issues/16280)) ([6f8fe52](https://github.com/morluto/rea/commit/6f8fe529c29bf2eab64df28a2cf91f2aa930e9f3))
 * **vsix:** share top-level manifest reads ([#15487](https://github.com/morluto/rea/issues/15487)) ([5a33808](https://github.com/morluto/rea/commit/5a3380839a3d4810361c68a3155a599cd8b5dca4))
 * **vsix:** simplify bounded summary text ([#16067](https://github.com/morluto/rea/issues/16067)) ([7c39e57](https://github.com/morluto/rea/commit/7c39e5727f268c5d22463dc33c8aed16068829cc))
