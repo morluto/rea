@@ -403,3 +403,89 @@ describe("firmwareHardwareFootprint A32, RV64, and mtvec invariants", () => {
     }
   });
 });
+
+describe("firmwareHardwareFootprint ESP32 flash, Xtensa stream, and CSRRS mtvec", () => {
+  it("excludes ESP32-C3 mapped flash from RISC-V MMIO, walks 2/3-byte Xtensa L32R streams across all Espressif pages, and ignores mask-only CSRRS mtvec", () => {
+    // 1) ESP32-C3 mapped flash read at 0x42000000 must not count as MMIO peripheral
+    const espFlash = Buffer.alloc(12, 0);
+    espFlash.writeUInt32LE(0x4200_0537, 0); // lui a0, 0x42000
+    espFlash.writeUInt32LE(0x0005_2583, 4); // lw a1, 0(a0)
+    espFlash.writeUInt32LE(0x3000_2673, 8); // csrr a2, mstatus
+    const flashRes = inspectFirmwareHardwareFootprint({
+      artifactPath: "/fw/esp32c3_flash.bin",
+      artifactSha256: "c".repeat(64),
+      artifactSizeBytes: espFlash.length,
+      architectureHint: null,
+      baseAddressHint: null,
+      scanOffset: 0,
+      scanBytes: espFlash,
+      truncatedByScanBudget: false,
+      maxApertures: 64,
+      maxRepresentationBytes: 1_048_576,
+    });
+    expect(flashRes.ok).toBe(true);
+    if (flashRes.ok) {
+      expect(flashRes.value.mmio_apertures).toEqual([]);
+      expect(flashRes.value.active_subsystems.mmio_peripherals).toBe(false);
+    }
+
+    // 2) Xtensa literal 0x3ff44000 (0..3), 2-byte MOV.N (4..5), 3-byte L32R (6..8), 3-byte L32R (9..11)
+    const xtBuf = Buffer.from([
+      0x00,
+      0x40,
+      0xf4,
+      0x3f, // 0x3ff44000 literal
+      0x0d,
+      0xf0, // 2-byte narrow Xtensa instruction
+      0x21,
+      0xfe,
+      0xff, // L32R at offset 6
+      0x31,
+      0xfd,
+      0xff, // L32R at offset 9
+    ]);
+    const xtRes = inspectFirmwareHardwareFootprint({
+      artifactPath: "/fw/esp32_xtensa.bin",
+      artifactSha256: "d".repeat(64),
+      artifactSizeBytes: xtBuf.length,
+      architectureHint: null,
+      baseAddressHint: null,
+      scanOffset: 0,
+      scanBytes: xtBuf,
+      truncatedByScanBudget: false,
+      maxApertures: 64,
+      maxRepresentationBytes: 1_048_576,
+    });
+    expect(xtRes.ok).toBe(true);
+    if (xtRes.ok) {
+      expect(xtRes.value.architecture_candidates[0]?.architecture).toBe(
+        "xtensa",
+      );
+      expect(xtRes.value.soc_family_matches[0]?.family_id).toBe(
+        "espressif_esp32_family",
+      );
+    }
+
+    // 3) li t0, 1; csrs mtvec, t0 without prior CSRRW mtvec must not fabricate address 0
+    const csrsOnly = Buffer.alloc(12, 0);
+    csrsOnly.writeUInt32LE(0x0010_0293, 0); // addi t0, x0, 1
+    csrsOnly.writeUInt32LE(0x3052_a073, 4); // csrs mtvec, t0
+    csrsOnly.writeUInt32LE(0x3040_2573, 8); // csrr a0, mie
+    const csrsRes = inspectFirmwareHardwareFootprint({
+      artifactPath: "/fw/rv_csrs_mtvec.bin",
+      artifactSha256: "e".repeat(64),
+      artifactSizeBytes: 64,
+      architectureHint: "riscv32",
+      baseAddressHint: 0n,
+      scanOffset: 0,
+      scanBytes: csrsOnly,
+      truncatedByScanBudget: true,
+      maxApertures: 64,
+      maxRepresentationBytes: 1_048_576,
+    });
+    expect(csrsRes.ok).toBe(true);
+    if (csrsRes.ok) {
+      expect(csrsRes.value.recommended_probes).toEqual([]);
+    }
+  });
+});

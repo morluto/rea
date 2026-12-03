@@ -24,6 +24,7 @@ export interface RiscvFootprintState {
   riscvSignals: number;
   riscvDerivedBase: bigint | null;
   riscvMtvecAddress: bigint | null;
+  riscvCurrentMtvec?: bigint | null;
   riscvEntrySp: bigint | null;
   readonly flags: SubsystemFlags;
   readonly shouldStop?: () => boolean;
@@ -44,24 +45,68 @@ const signExtendWord32ToArch = (
 const CORE_CSRS = new Set([0x100, 0x300, 0x304, 0x305, 0x341, 0x342]);
 const FP_CSRS = new Set([0x001, 0x002, 0x003]);
 
-const isCsrWriteOrNonzeroSet = (funct3: number, rs1: number): boolean =>
-  funct3 === 1 || (funct3 === 2 && rs1 !== 0);
+const recordResolvedMtvec = (
+  state: RiscvFootprintState,
+  mtvecVal: bigint,
+): void => {
+  const trapBase = mtvecVal & ~0x3n & archMaskOf(state);
+  state.riscvMtvecAddress = trapBase;
+  if (trapBase > 0n) {
+    const pagePrefixMask = state.isRv64 ? 0xffff_ffff_fff0_0000n : 0xfff0_0000n;
+    state.riscvDerivedBase ??= trapBase & pagePrefixMask;
+  }
+};
+
+const applyRiscvMtvecEffect = (
+  state: RiscvFootprintState,
+  funct3: number,
+  rs1: number,
+): void => {
+  const isImmediate = funct3 >= 5;
+  const op = isImmediate ? funct3 - 4 : funct3;
+  const operand = isImmediate
+    ? BigInt(rs1)
+    : rs1 === 0
+      ? 0n
+      : state.rvLuiRegs.get(rs1);
+  if (op === 1) {
+    state.riscvCurrentMtvec = operand ?? null;
+    if (operand !== undefined) recordResolvedMtvec(state, operand);
+    return;
+  }
+  if (operand === 0n) return;
+  const prev = state.riscvCurrentMtvec ?? null;
+  if (prev === null || operand === undefined) {
+    state.riscvCurrentMtvec = null;
+    return;
+  }
+  const next =
+    op === 2 ? (prev | operand) & archMaskOf(state) : prev & ~operand;
+  state.riscvCurrentMtvec = next;
+  recordResolvedMtvec(state, next);
+};
 
 const applyRiscvCsrWriteEffect = (
   state: RiscvFootprintState,
   csr: number,
+  funct3: number,
   rs1: number,
 ): void => {
-  const srcVal = rs1 === 0 ? 0n : state.rvLuiRegs.get(rs1);
-  if (srcVal === undefined) return;
-  if ((csr === 0x300 || csr === 0x100) && (srcVal & 0x6000n) !== 0n) {
-    state.flags.fpuSetup = true;
+  if (csr === 0x305) {
+    applyRiscvMtvecEffect(state, funct3, rs1);
+    return;
   }
-  if (csr === 0x305 && rs1 !== 0) {
-    const trapBase = srcVal & ~0x3n & archMaskOf(state);
-    state.riscvMtvecAddress ??= trapBase;
-    const pagePrefixMask = state.isRv64 ? 0xffff_ffff_fff0_0000n : 0xfff0_0000n;
-    state.riscvDerivedBase ??= trapBase & pagePrefixMask;
+  if (csr !== 0x300 && csr !== 0x100) return;
+  const srcVal =
+    funct3 >= 5 ? BigInt(rs1) : rs1 === 0 ? 0n : state.rvLuiRegs.get(rs1);
+  if (
+    srcVal !== undefined &&
+    (funct3 === 1 ||
+      funct3 === 5 ||
+      ((funct3 === 2 || funct3 === 6) && rs1 !== 0)) &&
+    (srcVal & 0x6000n) !== 0n
+  ) {
+    state.flags.fpuSetup = true;
   }
 };
 
@@ -78,10 +123,7 @@ const inspectRiscvCsr = (state: RiscvFootprintState, word: number): void => {
   if (csr === 0x305) state.flags.vectorTable = true;
   if (csr === 0x304) state.flags.timersOrIrqs = true;
   if (isPmp) state.flags.mpuOrPmp = true;
-
-  if (isCsrWriteOrNonzeroSet(funct3, rs1)) {
-    applyRiscvCsrWriteEffect(state, csr, rs1);
-  }
+  applyRiscvCsrWriteEffect(state, csr, funct3, rs1);
 };
 
 const inspectRiscvOpImm = (

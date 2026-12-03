@@ -1,0 +1,205 @@
+import { readUint32At } from "../binaryContainer.js";
+import { boundedList } from "../boundedList.js";
+import {
+  formatFootprintHex,
+  type FootprintArchitecture,
+  type FootprintArchitectureCandidate,
+  type FootprintMmioAperture,
+} from "./firmwareHardwareFootprint.js";
+import type { SubsystemFlags } from "./firmwareHardwareFootprintRiscv.js";
+
+export const MAX_SAMPLED_APERTURE_OFFSETS = 16;
+
+export interface ApertureBucket {
+  role: FootprintMmioAperture["region_role"];
+  count: number;
+  readonly offsetCounts: Map<number, number>;
+}
+
+export const isEspPeripheralPage = (page: bigint): boolean =>
+  (page >= 0x3ff0_0000n && page <= 0x3ff7_f000n) ||
+  (page >= 0x6000_0000n && page <= 0x600f_f000n);
+
+const isRiscvVendorMmioPage = (page: bigint): boolean =>
+  (page >= 0x4000_0000n && page < 0x4008_0000n) ||
+  (page >= 0x5000_0000n && page < 0x5008_0000n);
+
+const classifyRiscvMmioPage = (
+  page: bigint,
+  isRv32: boolean,
+): FootprintMmioAperture["region_role"] | null => {
+  if (page >= 0x0200_0000n && page <= 0x0200_f000n) return "riscv_clint";
+  if (page >= 0x0c00_0000n && page <= 0x0fff_f000n) return "riscv_plic";
+  if (page >= 0x6000_0000n && page <= 0x600f_f000n) {
+    return "esp_dport_or_periph";
+  }
+  if (page === 0xd000_0000n && isRv32) return "rp2040_sio";
+  if (page >= 0xe000_0000n && page <= 0xe00f_f000n) return "cortex_m_scs_ppb";
+  return isRiscvVendorMmioPage(page) ? "vendor_mmio_peripheral" : null;
+};
+
+const classifyCortexMOrUnknownMmioPage = (
+  page: bigint,
+  includeNonArm: boolean,
+): FootprintMmioAperture["region_role"] | null => {
+  if (page >= 0xe000_0000n && page <= 0xe00f_f000n) return "cortex_m_scs_ppb";
+  if (page === 0xd000_0000n) return "rp2040_sio";
+  if (page === 0x1000_0000n || page === 0x1000_1000n) return "ficr_uicr_config";
+  if (includeNonArm) {
+    if (isEspPeripheralPage(page)) return "esp_dport_or_periph";
+    if (page >= 0x0200_0000n && page <= 0x0200_f000n) return "riscv_clint";
+    if (page >= 0x0c00_0000n && page <= 0x0fff_f000n) return "riscv_plic";
+  }
+  return page >= 0x4000_0000n && page <= 0x5fff_f000n
+    ? "vendor_mmio_peripheral"
+    : null;
+};
+
+export const classifyMmioPageRole = (
+  page: bigint,
+  architecture: FootprintArchitecture | null = null,
+): FootprintMmioAperture["region_role"] | null => {
+  if (architecture === "xtensa") {
+    return isEspPeripheralPage(page) ? "esp_dport_or_periph" : null;
+  }
+  if (architecture === "riscv32" || architecture === "riscv64") {
+    return classifyRiscvMmioPage(page, architecture === "riscv32");
+  }
+  if (architecture === "arm-a32") {
+    return page >= 0x4000_0000n && page <= 0x5fff_f000n
+      ? "vendor_mmio_peripheral"
+      : null;
+  }
+  return classifyCortexMOrUnknownMmioPage(
+    page,
+    architecture === null || architecture === "m68k",
+  );
+};
+
+export const applyRetainedMmioFlags = (
+  buckets: ReadonlyMap<bigint, ApertureBucket>,
+  flags: SubsystemFlags,
+): void => {
+  for (const [page, b] of buckets) {
+    if (b.role === "riscv_clint" || b.role === "riscv_plic") {
+      flags.timersOrIrqs = true;
+    }
+    if (page === 0x4000_3000n) flags.watchdog = true;
+    if (page === 0xe000_e000n) {
+      for (const off of b.offsetCounts.keys()) {
+        if (off >= 0xd90 && off <= 0xd9c) flags.mpuOrPmp = true;
+        if (off >= 0x010 && off <= 0x5ef) flags.timersOrIrqs = true;
+        if (off === 0xd88) flags.fpuSetup = true;
+      }
+    }
+  }
+};
+
+export const buildSortedApertures = (
+  buckets: ReadonlyMap<bigint, ApertureBucket>,
+): FootprintMmioAperture[] => {
+  const apertures: FootprintMmioAperture[] = [];
+  for (const [page, b] of buckets) {
+    const sortedOffsets = [...b.offsetCounts.keys()].sort((x, y) => x - y);
+    const sampled = boundedList(sortedOffsets, MAX_SAMPLED_APERTURE_OFFSETS);
+    apertures.push({
+      page_base_address: formatFootprintHex(page),
+      reference_count: b.count,
+      distinct_offset_count: sortedOffsets.length,
+      omitted_offset_count: sampled.omitted,
+      distinct_offsets: sampled.items.map((off) =>
+        formatFootprintHex(BigInt(off)),
+      ),
+      region_role: b.role,
+    });
+  }
+  apertures.sort((a, b) => {
+    if (b.reference_count !== a.reference_count) {
+      return b.reference_count - a.reference_count;
+    }
+    const pa = BigInt(a.page_base_address);
+    const pb = BigInt(b.page_base_address);
+    return pa < pb ? -1 : pa > pb ? 1 : 0;
+  });
+  return apertures;
+};
+
+export function* walkXtensaInstructionStream(
+  scanBytes: Buffer,
+  shouldStop?: () => boolean,
+): Generator<
+  "step",
+  { readonly xtensaSignals: number; readonly consumedBytes: number },
+  void
+> {
+  let xtensaSignals = 0;
+  let off = 0;
+  let nextYield = 0x4000;
+  while (off < scanBytes.length) {
+    if (shouldStop?.() === true) break;
+    if (off >= nextYield) {
+      yield "step";
+      nextYield = off + 0x4000;
+    }
+    if ((off & 3) === 0 && off + 4 <= scanBytes.length) {
+      const w = readUint32At(scanBytes, off, true);
+      if (
+        w === 0 ||
+        ((w & 3) === 0 && isEspPeripheralPage(BigInt(w >>> 0) & ~0xfffn))
+      ) {
+        off += 4;
+        continue;
+      }
+    }
+    const b0 = scanBytes[off]!;
+    const op0 = b0 & 0xf;
+    if (op0 >= 0x8 && op0 <= 0xd) {
+      if (off + 2 > scanBytes.length) break;
+      off += 2;
+      continue;
+    }
+    if (op0 <= 0x7) {
+      if (off + 3 > scanBytes.length) break;
+      if (b0 === 0x36 || op0 === 0x1) {
+        xtensaSignals += 1;
+      }
+      off += 3;
+      continue;
+    }
+    off += 1;
+  }
+  return { xtensaSignals, consumedBytes: off };
+}
+
+export const buildXtensaFootprintCandidate = (spec: {
+  readonly xtensaSignals: number;
+  readonly hasEspPeripheralEvidence: boolean;
+  readonly architectureHint: FootprintArchitecture | null;
+  readonly baseAddressHint: bigint | null;
+  readonly scanOffset: number;
+}): FootprintArchitectureCandidate | null => {
+  const hint = spec.architectureHint;
+  if (
+    !spec.hasEspPeripheralEvidence ||
+    spec.xtensaSignals < 2 ||
+    (hint !== null && hint !== "xtensa")
+  ) {
+    return null;
+  }
+  const entry = spec.scanOffset === 0 ? spec.baseAddressHint : null;
+  return {
+    architecture: "xtensa",
+    endianness: "little",
+    candidate_base_address:
+      spec.baseAddressHint === null
+        ? null
+        : formatFootprintHex(spec.baseAddressHint),
+    initial_stack_pointer: null,
+    entry_address: entry === null ? null : formatFootprintHex(entry),
+    score: Math.min(90, 60 + spec.xtensaSignals * 3),
+    basis: hint === "xtensa" ? "caller_hint" : "instruction_stream_heuristic",
+    supporting_observations: [
+      "Observed Xtensa ENTRY/L32R framing alongside Espressif peripheral bus literals",
+    ],
+  };
+};

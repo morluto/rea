@@ -4,7 +4,6 @@ import {
   formatFootprintHex,
   type FootprintArchitecture,
   type FootprintArchitectureCandidate,
-  type FootprintMmioAperture,
   type FootprintRecommendedProbe,
   type FootprintSocFamilyMatch,
 } from "./firmwareHardwareFootprint.js";
@@ -285,25 +284,6 @@ export const SOC_APERTURE_CATALOG: readonly SocApertureRule[] = [
     minMatchedPages: 1,
   },
 ];
-
-export const classifyMmioPageRole = (
-  page: bigint,
-): FootprintMmioAperture["region_role"] | null => {
-  if (page >= 0xe000_0000n && page <= 0xe00f_f000n) return "cortex_m_scs_ppb";
-  if (page === 0xd000_0000n) return "rp2040_sio";
-  if (page === 0x1000_0000n || page === 0x1000_1000n) return "ficr_uicr_config";
-  if (isEspPeripheralPage(page)) return "esp_dport_or_periph";
-  if (page >= 0x0200_0000n && page <= 0x0200_f000n) return "riscv_clint";
-  if (page >= 0x0c00_0000n && page <= 0x0fff_f000n) return "riscv_plic";
-  if (page >= 0x4000_0000n && page <= 0x5fff_f000n) {
-    return "vendor_mmio_peripheral";
-  }
-  return null;
-};
-
-const isEspPeripheralPage = (page: bigint): boolean =>
-  (page >= 0x3ff0_0000n && page <= 0x3ff7_f000n) ||
-  (page >= 0x6000_0000n && page <= 0x600f_f000n);
 
 const matchesRulePrefix = (
   rule: SocApertureRule,
