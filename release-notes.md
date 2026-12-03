@@ -324,6 +324,7 @@
 * **browser:** share scenario artifact difference formatting ([#15710](https://github.com/morluto/rea/issues/15710)) ([8441418](https://github.com/morluto/rea/commit/84414182c9ed6b0154cc903219388b1cee63b132))
 * **browser:** share scenario record page assembly ([#15797](https://github.com/morluto/rea/issues/15797)) ([f0173f7](https://github.com/morluto/rea/commit/f0173f7f308f0a2dbbbc18a2e90808ab0e65fadc))
 * **browser:** share storage fingerprint key selection ([#16364](https://github.com/morluto/rea/issues/16364)) ([ced5981](https://github.com/morluto/rea/commit/ced598117cddde49a9695b19fbed52a0266e80fd))
+* **build:** share generated skill text normalization ([#16375](https://github.com/morluto/rea/issues/16375)) ([791d3c6](https://github.com/morluto/rea/commit/791d3c665b16b2791c3d80693effe13a713aed7e))
 * **bun:** share graph suffix reads ([#15975](https://github.com/morluto/rea/issues/15975)) ([4e4b508](https://github.com/morluto/rea/commit/4e4b508509f3788f2faa927d4f7b9176bc6e7f57))
 * **capabilities:** reuse public mode fields ([#16256](https://github.com/morluto/rea/issues/16256)) ([b6ca131](https://github.com/morluto/rea/commit/b6ca1310ad403c968b9744fd7fd4364da6859c56))
 * **capabilities:** share configured provider availability ([#15555](https://github.com/morluto/rea/issues/15555)) ([11cbd62](https://github.com/morluto/rea/commit/11cbd62d11c95ee7285f3b5e26fef6eb34b3c157))
