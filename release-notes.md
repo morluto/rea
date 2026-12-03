@@ -871,6 +871,7 @@
 * **desktop:** share task draft text guard fixtures ([#15827](https://github.com/morluto/rea/issues/15827)) ([1f9136a](https://github.com/morluto/rea/commit/1f9136a01ec9408fc16d56723c6a44aa2ead44b1))
 * **desktop:** share XML archive diff fixtures ([#16440](https://github.com/morluto/rea/issues/16440)) ([1586825](https://github.com/morluto/rea/commit/1586825b624ee6c3d9a2f612ac45b60302fba699))
 * **desktop:** share XML pointer fixtures ([#16428](https://github.com/morluto/rea/issues/16428)) ([6df357f](https://github.com/morluto/rea/commit/6df357fcb479455e43b090c4196d0153e1c8879f))
+* **desktop:** share XML sibling guard fixtures ([#16464](https://github.com/morluto/rea/issues/16464)) ([473869a](https://github.com/morluto/rea/commit/473869a7e6923329d74e4642c789160073a99dc3))
 * **docs:** share README markdown parsing ([#16430](https://github.com/morluto/rea/issues/16430)) ([4824a91](https://github.com/morluto/rea/commit/4824a91fa1dbbeff1ad01ab7738019032ba512b0))
 * **dol:** share BSS fixture setup ([#16246](https://github.com/morluto/rea/issues/16246)) ([7ef78a6](https://github.com/morluto/rea/commit/7ef78a6ac02028ca112640ccf7f4d0f4b69afbf1))
 * **domain:** assert the specific refusal behind each bare toThrow ([#15521](https://github.com/morluto/rea/issues/15521)) ([1f47a2c](https://github.com/morluto/rea/commit/1f47a2ca1689d4e967c10d753cde78144b8acd8a))
