@@ -579,44 +579,26 @@ const undecodedOneSidedNames = (members: {
     readonly right: readonly Unpaired[];
   }[];
 }): UndecodedOneSidedNames => {
-  const sides = {
-    left: [
-      ...members.leftOnly,
-      ...members.ambiguous.flatMap(({ left }) => left),
-    ],
-    right: [
-      ...members.rightOnly,
-      ...members.ambiguous.flatMap(({ right }) => right),
-    ],
+  const collect = (side: "left" | "right", oneSided: readonly Unpaired[]) => {
+    const unknownOwners = new Set<string>();
+    const undecoded = new Set<string>();
+    const unresolvedNames = new Set<string>();
+    const add = ({ item, identity, identityUnavailable }: Unpaired) => {
+      if (identityUnavailable) unknownOwners.add(item.name);
+      if (item.signature.parse_status !== "decoded") undecoded.add(identity);
+      if (unresolved(item)) unresolvedNames.add(identity);
+    };
+    for (const member of oneSided) add(member);
+    for (const group of members.ambiguous)
+      for (const member of group[side]) add(member);
+    return { unknownOwners, undecoded, unresolved: unresolvedNames };
   };
-  const names = (
-    side: readonly Unpaired[],
-    keep: (item: Method | Field) => boolean,
-  ) =>
-    new Set(
-      side.filter(({ item }) => keep(item)).map(({ identity }) => identity),
-    );
-  const undecoded = (item: Method | Field) =>
-    item.signature.parse_status !== "decoded";
+  const left = collect("left", members.leftOnly);
+  const right = collect("right", members.rightOnly);
   return {
-    unknownOwners: {
-      left: new Set(
-        sides.left.filter((x) => x.identityUnavailable).map((x) => x.item.name),
-      ),
-      right: new Set(
-        sides.right
-          .filter((x) => x.identityUnavailable)
-          .map((x) => x.item.name),
-      ),
-    },
-    undecoded: {
-      left: names(sides.left, undecoded),
-      right: names(sides.right, undecoded),
-    },
-    unresolved: {
-      left: names(sides.left, unresolved),
-      right: names(sides.right, unresolved),
-    },
+    unknownOwners: { left: left.unknownOwners, right: right.unknownOwners },
+    undecoded: { left: left.undecoded, right: right.undecoded },
+    unresolved: { left: left.unresolved, right: right.unresolved },
   };
 };
 
