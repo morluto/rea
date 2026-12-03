@@ -14,6 +14,7 @@ import {
 import {
   EMPTY_SVD_PERIPHERAL_PROFILE,
   createConstantClassifier,
+  type ConstantClassification,
   type SvdPeripheralProfile,
 } from "./firmwareLiteralPoolRegions.js";
 import {
@@ -27,6 +28,7 @@ import {
 import {
   buildMmioPeripheralGroups,
   maxUnnamedGroupBytes,
+  MmioGroupIndex,
   mmioGroupIdentity,
 } from "./firmwareMmioGroups.js";
 
@@ -228,9 +230,23 @@ interface CandidateScanContext {
   readonly mmioOnly: boolean;
 }
 
+const classificationGroup = (
+  value: number,
+  classified: ConstantClassification,
+) =>
+  mmioGroupIdentity({
+    address: BigInt(value >>> 0),
+    peripheralName: classified.svdPeripheral,
+    peripheralBase:
+      classified.svdPeripheral === null || classified.mmioBaseAddress === null
+        ? null
+        : BigInt(classified.mmioBaseAddress),
+    architecturalBlock: classified.architecturalBlock,
+  });
+
 /**
- * Measure the UTF-8 bytes of the access rows a collection pass would emit,
- * plus an upper bound for each peripheral group they form.
+ * Measure the UTF-8 bytes of the access rows a collection pass would emit, plus an upper bound for each peripheral group they form. Name
+ * byte lengths are computed once per name, not once per access.
  */
 function* measureRepresentationBytesSteps(
   context: CandidateScanContext,
@@ -241,7 +257,17 @@ function* measureRepresentationBytesSteps(
     fileBytes: context.fileBytes.length,
     svdProfile: context.svdProfile,
   });
-  const groupKeys = new Set<string>();
+  const nameBytes = new Map<string, number>();
+  const utf8Length = (text: string | null): number => {
+    if (text === null) return 0;
+    let bytes = nameBytes.get(text);
+    if (bytes === undefined) {
+      bytes = Buffer.byteLength(text, "utf8");
+      nameBytes.set(text, bytes);
+    }
+    return bytes;
+  };
+  const groups = new MmioGroupIndex<true>();
   let totalBytes = BASE_REPORT_JSON_BYTES;
   // not-an-allowance: cooperative byte accumulator for yielding during representation measurement
   let bytesSinceYield = 0;
@@ -263,22 +289,15 @@ function* measureRepresentationBytesSteps(
     if (context.mmioOnly && !isMmio) continue;
     let rowBytes =
       BASE_ACCESS_JSON_BYTES +
-      Buffer.byteLength(classified.svdPeripheral ?? "", "utf8") +
-      Buffer.byteLength(classified.architecturalBlock ?? "", "utf8");
+      utf8Length(classified.svdPeripheral) +
+      utf8Length(classified.architecturalBlock);
     if (isMmio) {
-      const { key } = mmioGroupIdentity({
-        address: BigInt(loadedValue >>> 0),
-        peripheralName: classified.svdPeripheral,
-        peripheralBase:
-          classified.svdPeripheral === null ||
-          classified.mmioBaseAddress === null
-            ? null
-            : BigInt(classified.mmioBaseAddress),
-        architecturalBlock: classified.architecturalBlock,
-      });
-      if (!groupKeys.has(key)) {
-        groupKeys.add(key);
-        rowBytes += maxUnnamedGroupBytes(key);
+      const identity = classificationGroup(loadedValue, classified);
+      if (groups.get(identity) === undefined) {
+        groups.set(identity, true);
+        rowBytes += maxUnnamedGroupBytes(
+          identity.kind === "page" ? 0 : utf8Length(identity.name),
+        );
       }
     }
     totalBytes += rowBytes;

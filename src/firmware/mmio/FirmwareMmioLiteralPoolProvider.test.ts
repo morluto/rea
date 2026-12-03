@@ -355,4 +355,33 @@ describe("FirmwareMmioProvider literal-pool architectures", () => {
     expect(elapsedMs).toBeLessThan(1500);
     await provider.close();
   });
+
+  it("refuses 16384 loads of one 1 MiB SVD peripheral name without rescanning the name per access", async () => {
+    const dir = await createTestTempDirectory("rea-literal-pools-svd-refuse-");
+    const provider = new FirmwareMmioProvider();
+    const binPath = join(dir, "many_svd_loads.bin");
+    await writeFile(binPath, thumb2LiteralLoads(16_384));
+    const megaName = "S".repeat(1024 * 1024);
+    const svdXml = `<device><peripherals><peripheral><name>${megaName}</name><baseAddress>0x40000000</baseAddress><addressBlock><offset>0x0</offset><size>0x100</size><usage>registers</usage></addressBlock></peripheral></peripherals></device>`;
+
+    const started = performance.now();
+    const res = await provider.inspect({
+      ...DEFAULTS,
+      path: binPath,
+      architecture: "arm-thumb",
+      base_address: "0x08000000",
+      svd_xml: svdXml,
+    });
+    const elapsedMs = performance.now() - started;
+    await provider.close();
+
+    if (res.ok) throw new Error("expected representation refusal");
+    expect(res.error.limit).toMatchObject({
+      parameter: "max_representation_bytes",
+      effective_value: DEFAULTS.max_representation_bytes,
+    });
+    // Measuring the name once per peripheral keeps refusal well under the
+    // seconds that per-access byte counting and key copying of 16 GiB took.
+    expect(elapsedMs).toBeLessThan(3000);
+  });
 });
