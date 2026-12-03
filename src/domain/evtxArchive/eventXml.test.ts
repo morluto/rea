@@ -264,6 +264,37 @@ describe("readEvtxEventXml", () => {
     expect(problem.required).toBeGreaterThan(EVTX_EVENT_XML_MAX_NODES);
   });
 
+  it("keeps a node-limit refusal when the document opens after a comment", () => {
+    // The opening check skips a leading comment, so it cannot distinguish this
+    // document from a token stream that merely decodes as text. The ceiling the
+    // parse established is a fact about the document and must survive.
+    const entries = "<Data Name='v'>x</Data>".repeat(9_000);
+    const document = `<!-- log --><Event><System/><EventData>${entries}</EventData></Event>`;
+    const result = readEvtxEventXml(utf8(document));
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.problem).toEqual({
+      kind: "node-limit",
+      maximum: EVTX_EVENT_XML_MAX_NODES,
+      required: expect.any(Number),
+    });
+  });
+
+  it("keeps a node-limit refusal that also carries a DOCTYPE", () => {
+    // A DOCTYPE is refused when a parsed document has one; the ceiling reached
+    // first is the refusal that stopped the walk and must be the reported one.
+    const entries = "<Data Name='v'>x</Data>".repeat(9_000);
+    const document = `<!DOCTYPE Event><Event><System/><EventData>${entries}</EventData></Event>`;
+    const result = readEvtxEventXml(utf8(document));
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.problem).toEqual({
+      kind: "node-limit",
+      maximum: EVTX_EVENT_XML_MAX_NODES,
+      required: expect.any(Number),
+    });
+  });
+
   it("reports a BinXML token stream as unsupported, not as damaged UTF-8", () => {
     // An ordinary Windows record's payload starts with the fragment-header and
     // template-instance tokens, not a `<`. Random binary tokens need not be

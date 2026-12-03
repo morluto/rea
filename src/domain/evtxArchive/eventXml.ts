@@ -223,14 +223,10 @@ export const readEvtxEventXml = (bytes: Buffer): EvtxEventXmlResult => {
     if (declaredDocumentType(parsed.value) !== undefined)
       return { ok: false, problem: "doctype-refused" };
   } else {
-    // A payload that decodes to text but has no document to parse — it does
-    // not open like XML once the writer's padding is gone — is a BinXML token
-    // stream whose bytes happened to be valid text, not a damaged document.
-    // Unlike a syntax failure this is not reported as ill-formed, and the
-    // check cannot run before the parse: a document may open after a comment,
-    // which only the parser skips, and a character reference at the opening
-    // (`&#x3c;Event>`) makes `documentElement` its start tag.
-    if (!opensLikeXml(body)) return { ok: false, problem: "binary-xml" };
+    // A ceiling or DOCTYPE refusal is a fact the parse established about a
+    // document, not a syntax failure, so the opening check below must not
+    // replace it: a document that opens after a comment, or that carries a
+    // DOCTYPE, is still a document.
     const failure = parsed.error;
     if (failure.kind === "node-limit")
       return {
@@ -243,15 +239,20 @@ export const readEvtxEventXml = (bytes: Buffer): EvtxEventXmlResult => {
           required: failure.required,
         },
       };
-    return {
-      ok: false,
-      problem:
-        failure.kind === "unsupported"
-          ? "doctype-refused"
-          : failure.kind === "limit"
-            ? "element-depth-limit"
-            : "not-well-formed",
-    };
+    if (failure.kind === "unsupported")
+      return { ok: false, problem: "doctype-refused" };
+    if (failure.kind === "limit")
+      return { ok: false, problem: "element-depth-limit" };
+    // What remains is a payload that decodes to text but has no document to
+    // parse — it does not open like XML once the writer's padding is gone — so
+    // it is a BinXML token stream whose bytes happened to be valid text, not a
+    // damaged document. Unlike a syntax failure this is not reported as
+    // ill-formed, and the check cannot run before the parse: a document may
+    // open after a comment, which only the parser skips, and a character
+    // reference at the opening (`&#x3c;Event>`) makes `documentElement` its
+    // start tag.
+    if (!opensLikeXml(body)) return { ok: false, problem: "binary-xml" };
+    return { ok: false, problem: "not-well-formed" };
   }
   const document = parsed.value;
   const root = document.documentElement;
