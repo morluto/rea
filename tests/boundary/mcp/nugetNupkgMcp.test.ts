@@ -1,4 +1,5 @@
 import { nugetNupkgSchema } from "../../../src/domain/nuget/nupkg.js";
+import { budgetedSummaryOf } from "../../fixtures/mcpClientProjection.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { ZipReader } from "@zip.js/zip.js";
@@ -148,6 +149,33 @@ mcpTest(
 );
 
 mcpTest(
+  "does not advise a larger budget than the maximum a measured .nuspec needs",
+  async ({ mcp }) => {
+    const { client, session } = await connect(mcp);
+    try {
+      const root = await createTestTempDirectory("rea-nupkg-mcp-nuspec-");
+      const path = join(root, "Large.Nuspec.nupkg");
+      // A .nuspec one byte past the 16 MiB max_nuspec_bytes maximum.
+      const maximum = 16 * 1024 * 1024;
+      const nuspec = `<!--${"x".repeat(maximum - 6)}-->`;
+      await writeFile(path, await nugetNupkgFixture({ nuspec }));
+      const response = await client.callTool({
+        name: "inspect_nuget_nupkg",
+        arguments: { path, max_nuspec_bytes: 1024 },
+      });
+      const { error } = parseMcpToolError(response);
+      expect(error.code).toBe("resource_constraint");
+      expect(error.remediation.action).toContain(
+        `The request requires ${String(maximum + 1)} bytes, above the max_nuspec_bytes maximum`,
+      );
+      expect(error.remediation.action).not.toMatch(/Raise max_nuspec_bytes/u);
+    } finally {
+      await session.close();
+    }
+  },
+);
+
+mcpTest(
   "summarizes a package over the agent result budget and keeps complete Evidence retained",
   async ({ mcp }) => {
     const session = createTestBinarySession(() => {
@@ -192,7 +220,7 @@ mcpTest(
         true,
       );
       const summary = nupkgContract.outputSchema.parse(
-        summarized.structuredContent,
+        budgetedSummaryOf(summarized),
       );
       expect(summary).toMatchObject({
         operation: "inspect_analysis_view",

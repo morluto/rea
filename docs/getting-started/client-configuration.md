@@ -108,6 +108,35 @@ value does not undo a selection already saved by setup.
 
 ## Runtime settings and client deadlines
 
+Many clients stop waiting for a tool call after their own deadline. REA needs
+its known provider allowance plus 120 seconds of operation headroom: 450
+seconds by default, which covers a cold 330-second Ghidra start. For each client
+whose deadline REA knows, setup writes that recommendation into the `rea` entry
+when the client's current deadline is shorter, up to the client's maximum. Setup
+never lowers a longer deadline you chose. Doctor reports the registration as
+needing a refresh while the deadline is shorter, names both numbers, and says
+which setting setup writes. Run `npx rea-agents@latest setup`, or ask your agent
+to run it, then restart the client.
+
+| Client                       | Setting REA writes                                  | Client default      |
+| ---------------------------- | --------------------------------------------------- | ------------------- |
+| Codex                        | `tool_timeout_sec`; `startup_timeout_sec` of 30     | 300 s               |
+| Kimi Code                    | `toolTimeoutMs`; `startupTimeoutMs` of 30000        | not documented      |
+| Grok Build                   | `startup_timeout_sec` of 30                         | not documented      |
+| DeepSeek Harness             | `toolCallTimeoutMs`                                 | 60 s                |
+| Cline CLI and its extensions | `timeout` (seconds, 1 to 3600)                      | 60 s                |
+| Zed                          | `timeout` (seconds, at most 600)                    | 60 s                |
+| Antigravity                  | `timeoutSeconds` (covers tool calls and connection) | 180 s per tool call |
+| Hermes                       | `timeout` (seconds)                                 | 300 s               |
+| Goose                        | `timeout` (seconds, a fixed per-call timer)         | 300 s               |
+| Gemini CLI                   | `timeout` (milliseconds)                            | 600 s               |
+
+Gemini CLI's default already covers the default recommendation, so setup writes
+its `timeout` only for a longer selected provider deadline. When a client's
+maximum is shorter than REA's recommendation, doctor names the REA provider
+setting to lower instead. Other clients keep their own deadlines; REA does not
+know them.
+
 `update_analysis_settings` changes curated defaults inside the running REA
 server. It does not edit the client registration, extend the client's tool-call
 deadline, or recompute timeout values previously derived by `rea setup`. When
@@ -134,6 +163,35 @@ tool names and approval rules before selecting a permission scope. REA setup
 does not repair a client's naming behavior or infer permission drift from an
 unfamiliar prefix. The unavailable fork reported in
 [#5512](https://github.com/morluto/rea/issues/5512) has not been reverified.
+
+<a id="client-tool-limits"></a>
+
+## Clients with tool limits
+
+REA offers many tools by default (the
+[generated catalog](../reference/mcp-contracts.md#generated-catalog) has the
+count). Some apps limit how many tools a model can see at once:
+
+- **VS Code (Copilot):** a chat request can include at most 128. Above that,
+  VS Code groups tools into virtual tools that the model opens when it needs them
+  ([VS Code docs](https://code.visualstudio.com/docs/agents/run/tools)).
+- **Codex:** no tool-count limit. Codex can hide MCP tools behind its tool search
+  until the model asks for them, and `enabled_tools` or `disabled_tools` in its
+  config choose which REA tools it keeps
+  ([Codex MCP docs](https://developers.openai.com/codex/mcp)).
+- **Cline:** no tool-count limit; it offers every tool of each enabled server
+  ([Cline source](https://github.com/cline/cline)).
+- **Windsurf (Devin Desktop):** at most 100 in total across all servers. Turn
+  individual tools on or off on each server's settings page
+  ([Windsurf docs](https://docs.windsurf.com/windsurf/cascade/mcp)).
+
+If your app limits tools, or answers get worse with many tools, give REA fewer
+tools. Either rerun setup with only the tool families you need, for example
+`rea setup --client <id> --tool-families electron,javascript-runtime`
+(this sets `REA_MCP_TOOL_FAMILIES`; see
+[tool family scope](../reference/mcp-contracts.md#tool-family-advertising-scope)),
+or use a [hot/cold catalog](#hotcold-catalogs) if your app refreshes its tool
+list. You can also ask your agent to do this for you.
 
 <a id="hotcold-catalogs"></a>
 
@@ -448,14 +506,14 @@ before any additional listing or output work. Select the client tool deadline
 for the intended workload, split `batch_decompile`, use `decompile_all`
 limit/resume, or reduce `trace_native_values` `max_functions`. The trace can
 decompile several functions serially; its depth and graph budgets do not
-make the single-decompile allowance a whole-traversal deadline. Existing positive caller deadlines are preserved.
+make the single-decompile allowance a whole-traversal deadline. Setup raises a shorter existing deadline and keeps a longer one.
 Setup forwards these explicitly selected REA deadlines and the input schema
 profile into the registration; unrelated process values are omitted. An
 explicit `REA_JADX_OPERATION_TIMEOUT_MS` is forwarded with the JADX
 registration but does not contribute to the derived tool timeout; raise
 `toolTimeoutMs` to cover a longer selected JADX deadline.
 This headroom is a practical default, not a guarantee for every analysis
-duration. Setup preserves positive timeout values already in the `rea` entry.
+duration.
 
 Setup also forwards explicitly selected input/output schema profiles,
 `REA_MCP_MAX_RESPONSE_BYTES`, `REA_MCP_MAX_INPUT_ELEMENTS`, the Windows ChangeTime runtime settings `windows.change_time_drift_ms` (`REA_WINDOWS_CHANGE_TIME_DRIFT_MS`), `windows.change_time_settle_poll_ms` (`REA_WINDOWS_CHANGE_TIME_SETTLE_POLL_MS`), and `windows.change_time_settle_max_polls` (`REA_WINDOWS_CHANGE_TIME_SETTLE_MAX_POLLS`), provider paths and supported Ghidra, JADX and Kuna
@@ -471,9 +529,9 @@ environment variables, process ownership tokens and one-shot target paths are no
 copied. For an explicitly configured startup target, see the
 [initial-target settings](../reference/mcp-contracts.md#initial-target-at-startup). Existing
 client environment overrides remain intact unless setup supplies the same key.
-You can edit `startupTimeoutMs` and `toolTimeoutMs` there; doctor keeps positive
-caller-selected values aligned and reports a non-blocking advisory when a tool
-timeout is shorter than the known provider allowance.
+You can raise `startupTimeoutMs` and `toolTimeoutMs` there. Doctor reports a
+shorter value as needing a refresh, and setup raises it to REA's
+recommendation.
 The server advertises compact input schemas, which avoids a Moonshot Kimi Code
 2.2.0 failure observed with uncompacted schemas: its request was rejected
 because a single tool schema exceeded the provider's size limit. The limit is
@@ -679,13 +737,13 @@ REA was invoked through another symlink. Setup also retains that spelling when
 another field, such as an invalid timeout, needs repair. Unresolved identity
 does not prove equivalence.
 
-| Settings                                    | Setup ownership                                                                   |
-| ------------------------------------------- | --------------------------------------------------------------------------------- |
-| Launcher, transport and activation          | Refreshes the REA stdio connection and enables it.                                |
-| Explicit server environment                 | Preserves configured overrides and merges selected provider settings.             |
-| Codex timeouts                              | Keeps positive deadlines, defaults missing ones and flags malformed milliseconds. |
-| Codex approval policies and tool selections | Retains caller choices; refuses known malformed values.                           |
-| Unrelated or future server settings         | Retains their parsed values.                                                      |
+| Settings                                    | Setup ownership                                                                 |
+| ------------------------------------------- | ------------------------------------------------------------------------------- |
+| Launcher, transport and activation          | Refreshes the REA stdio connection and enables it.                              |
+| Explicit server environment                 | Preserves configured overrides and merges selected provider settings.           |
+| Codex timeouts                              | Keeps longer deadlines, raises shorter or missing ones, flags malformed values. |
+| Codex approval policies and tool selections | Retains caller choices; refuses known malformed values.                         |
+| Unrelated or future server settings         | Retains their parsed values.                                                    |
 
 Dry-run applies the same policy validation and writes no files. A successful
 refresh keeps an exact recovery snapshot of the original configuration;
@@ -698,8 +756,8 @@ successfully exposes every REA tool.
 Codex treats an unset or empty `CODEX_HOME` as `~/.codex`. Its MCP server
 registration accepts `startup_timeout_sec` or the integer `startup_timeout_ms`
 for connection initialization and `tool_timeout_sec` for each tool call.
-When both startup settings exist, Codex uses seconds. Setup preserves a
-positive milliseconds-only timeout in its original unit. New REA registrations use a 30-second
+When both startup settings exist, Codex uses seconds. Setup keeps a
+milliseconds-only timeout of at least 30 seconds in its original unit. REA registrations use at least a 30-second
 startup timeout and a tool timeout derived from the known provider
 allowance plus 120 seconds of operation headroom. This yields 450 seconds for
 the default Ghidra allowance; an explicit Ghidra startup timeout of 2700
@@ -715,9 +773,9 @@ environment that starts REA, so it needs a restart. Doctor and packaged
 startup probes name the effective milliseconds, whether they came from the
 default or the setting, the default, the floor, and the maximum. REA does
 not enforce Codex's 30 seconds as the doctor deadline. The 120000 ms
-tool-operation headroom and the 64 KiB doctor stderr cap stay fixed. Setup preserves positive caller-selected timeout
-values in the REA entry, and doctor reports a non-blocking advisory when a tool
-timeout is shorter than the known provider allowance. An explicitly selected
+tool-operation headroom and the 64 KiB doctor stderr cap stay fixed. Setup keeps
+longer caller-selected timeout values in the REA entry and raises shorter ones;
+doctor reports a shorter value as needing a refresh. An explicitly selected
 JEB request budget also contributes to the allowance, and an explicit
 `REA_GHIDRA_DECOMPILE_TIMEOUT_SECONDS` is added to the Ghidra startup
 allowance. A configured IDA
@@ -957,12 +1015,33 @@ The IDE extension keeps its own MCP settings, reached from the Cline panel's
 registration; `rea setup --client cline` configures the CLI only.
 
 Restart Cline after setup so the client reloads `mcpServers`. Cline's default
-MCP tool-call timeout is 120 seconds; native provider work that spends longer
-starting Hopper, Ghidra, or IDA can exceed it, so raise the timeout in Cline's
-MCP settings for long native investigations.
+MCP tool-call timeout is 60 seconds, and its per-server `timeout` is in seconds,
+clamped to 1 to 3600. Setup writes REA's recommended `timeout` (450 by default)
+so a cold Ghidra, Hopper, or IDA start is not cut off; see
+[client deadlines](#runtime-settings-and-client-deadlines).
 
 Setup, doctor's alignment report, foreign-registration refusal, and uninstall
 removal are covered by `tests/acceptance/setup/clineClientSetup.test.ts`.
+
+### If Cline or REA runs out of memory
+
+A `JavaScript heap out of memory` error in VS Code's logs, including
+`~/.vscode-server/data/logs/<time>/remoteagent.log` over Remote-SSH, usually
+comes from VS Code's extension host, where Cline keeps every tool result from
+the current task. It is not usually REA. Start a new Cline task to free that
+memory. To give the extension host more memory over Remote-SSH, add
+`export NODE_OPTIONS="--max-old-space-size=8192"` (8 GB, for example) to the
+remote user's shell profile, then run **Remote-SSH: Kill VS Code Server on
+Host** and reconnect.
+
+If REA itself runs out of memory, Cline shows the `rea` server as disconnected.
+Add `"NODE_OPTIONS": "--max-old-space-size=8192"` to the `env` of the `rea` entry
+in Cline's MCP settings, keeping the values already there; if the entry has a
+nested `transport`, its `env` is inside `transport`. Then restart the server;
+you can ask your agent to call
+`inspect_analysis_settings` and read `node.parent_heap` to confirm the new
+limit. This also raises the limit for REA's regex worker, which runs inside the
+same process.
 
 ## Cline VS Code extension, Kiro, Mastra Code, Zed and Amp
 
@@ -1228,11 +1307,11 @@ plus 120 seconds of operation headroom, with the same derivation as the Kimi
 Code tool timeout above. The default is 450000 ms, covering the default
 330-second Ghidra startup; without the field, DeepSeek Harness applies its own
 60000 ms tool-call default, which a native provider startup alone can exceed.
-Setup preserves positive caller-selected `toolCallTimeoutMs` values and Cordis
-expressions. It writes the recommended literal when the field is missing or
-malformed. Doctor reports those registrations as stale. Its non-blocking
-advisories identify a timeout whose effective value is unknown because it is an
-expression, or a positive literal shorter than the known provider allowance.
+Setup keeps a longer `toolCallTimeoutMs` and Cordis expressions. It writes the
+recommended literal when the field is missing, malformed or shorter, and doctor
+reports those registrations as stale with the reason. Doctor's advisory
+identifies a timeout whose effective value is unknown because it is an
+expression.
 
 Setup preserves caller-owned Cordis expressions and replaces launcher fields
 with literal values that doctor can verify. It refuses to edit an expression
@@ -1415,8 +1494,8 @@ ones. Project and OpenCode Console policies are not read.
 Grok Build loads `[mcp_servers.rea]` from `$GROK_HOME/config.toml`, or from
 `~/.grok/config.toml` when `GROK_HOME` is unset or empty. Setup edits that server
 table, `[mcp_servers.rea.env]`, and a root `disabled_mcp_servers` entry that
-names `rea`. It defaults `startup_timeout_sec` to 30 seconds, preserves an
-existing positive timeout, and leaves every other name in that list.
+names `rea`. It raises `startup_timeout_sec` to 30 seconds when it is missing or
+shorter, keeps a longer one, and leaves every other name in that list.
 [Grok supports longer startup timeouts](https://docs.x.ai/build/features/mcp-servers)
 for cold package-runner launches. The shared skill installed under `~/.agents/skills` is already
 on Grok Build's skill path.

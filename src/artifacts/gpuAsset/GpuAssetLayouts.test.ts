@@ -1,31 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { glbLayout } from "./GpuAssetLayouts.js";
-import { GLB_IMAGE } from "./gpuAsset.fixture.js";
-
-const u32s = (...values: number[]): Buffer => {
-  const bytes = Buffer.alloc(values.length * 4);
-  values.forEach((value, index) => bytes.writeUInt32LE(value, index * 4));
-  return bytes;
-};
-
-const glbWithJson = (jsonText: string, bin: Buffer = GLB_IMAGE): Buffer => {
-  let json = Buffer.from(jsonText, "utf8");
-  json = Buffer.concat([json, Buffer.alloc((4 - (json.length % 4)) % 4, 0x20)]);
-  const body = Buffer.concat([
-    u32s(json.length),
-    Buffer.from("JSON", "latin1"),
-    json,
-    ...(bin.length > 0
-      ? [u32s(bin.length), Buffer.from("BIN\u0000", "latin1"), bin]
-      : []),
-  ]);
-  return Buffer.concat([
-    Buffer.from("glTF", "latin1"),
-    u32s(2, 12 + body.length),
-    body,
-  ]);
-};
+import { GLB_IMAGE, glbWithJson } from "./gpuAsset.fixture.js";
 
 const readGlb = (bytes: Buffer) =>
   glbLayout(bytes.subarray(0, 4096), bytes.length, (offset, length) =>
@@ -172,6 +148,35 @@ describe("GLB image bufferView and buffer resolution", () => {
       { path: "chunks/1.bin", length: GLB_IMAGE.length },
       { path: "images/0.png", length: GLB_IMAGE.length },
     ]);
+  });
+
+  it("does not count data URI images or data URI buffers as external", async () => {
+    const layout = await readGlb(
+      glbWithJson(
+        JSON.stringify({
+          asset: { version: "2.0" },
+          buffers: [
+            {
+              uri: `data:application/octet-stream;base64,${GLB_IMAGE.toString("base64")}`,
+              byteLength: GLB_IMAGE.length,
+            },
+          ],
+          bufferViews: [{ buffer: 0, byteLength: GLB_IMAGE.length }],
+          images: [
+            {
+              uri: `data:image/png;base64,${GLB_IMAGE.toString("base64")}`,
+            },
+            { bufferView: 0, mimeType: "image/png" },
+            { uri: "cesium.png" },
+          ],
+        }),
+        Buffer.alloc(0),
+      ),
+    );
+    expect(layout.regionsExamined).toBe("complete");
+    expect(layout.limitations).toEqual([]);
+    expect(layout.metadata.external_images).toBe(1);
+    expect(layout.regions.map(({ path }) => path)).toEqual(["chunks/0.json"]);
   });
 
   it.each([

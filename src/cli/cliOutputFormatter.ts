@@ -1,3 +1,4 @@
+import { hasUnpairedSurrogate } from "../kernel/hasUnpairedSurrogate.js";
 /*
  * The TOON, JSON, YAML and JSON Lines encodings and the Markdown layout are
  * adapted from Incur's Formatter.
@@ -40,10 +41,6 @@ export interface CliDelimitedOutputOptions {
 }
 
 type DelimitedScalar = string | number | boolean | null | undefined;
-
-/** UTF-8 cannot encode a lone UTF-16 surrogate without replacing it. */
-export const hasUnpairedSurrogate = (value: string): boolean =>
-  /[\ud800-\udfff]/u.test(value);
 
 /** Check selected output, including keys, before using a non-JSON text format. */
 export const containsUnpairedSurrogate = (value: unknown): boolean => {

@@ -49,6 +49,20 @@ const parse = (bytes: Uint8Array, overrides: Record<string, number> = {}) =>
     }),
   );
 
+const parseDataTar = (dataTar: Buffer) =>
+  parse(
+    arArchive([
+      { name: "debian-binary", data: Buffer.from("2.0\n", "utf8") },
+      {
+        name: "control.tar.gz",
+        data: gzipSync(
+          tarArchive([{ name: "./control", content: DEFAULT_CONTROL_TEXT }]),
+        ),
+      },
+      { name: "data.tar.gz", data: gzipSync(dataTar) },
+    ]),
+  );
+
 afterEach(() => {
   replaceXzBindingForTests(undefined);
 });
@@ -155,13 +169,11 @@ it("reads identity, relationships, scripts, inventory, and md5sums cross-check",
     ],
   ]);
   expect(report.control?.maintainer_scripts).toEqual(
-    ["preinst", "postinst", "prerm", "postrm", "config", "triggers"].map(
-      (name) => ({
-        name,
-        interpreter: "/bin/sh",
-        bytes: 17,
-      }),
-    ),
+    ["preinst", "postinst", "prerm", "postrm", "config"].map((name) => ({
+      name,
+      interpreter: "/bin/sh",
+      bytes: 17,
+    })),
   );
   expect(report.data_entries.map((entry) => [entry.path, entry.type])).toEqual([
     [".", "directory"],
@@ -819,9 +831,39 @@ it("summarizes retained Debian package facts without reopening the archive", asy
     version: "1:2.03-1",
     architecture: "all",
     relationship_group_count: 6,
-    maintainer_script_count: 6,
+    maintainer_script_count: 5,
     data_entry_count: 7,
     issue_count: 0,
+  });
+});
+
+it("summarizes a saved report that lists the triggers file as a maintainer script", async () => {
+  const report = await parse(debPackageFixture());
+  if (report.control === null) throw new Error("Fixture has no control facts");
+  const saved = {
+    ...report,
+    control: {
+      ...report.control,
+      maintainer_scripts: [
+        ...report.control.maintainer_scripts,
+        { name: "triggers", interpreter: null, bytes: 26 },
+      ],
+    },
+  };
+  const projected = projectDebPackageView(
+    {
+      evidenceId: `ev_${"c".repeat(64)}`,
+      operation: "inspect_deb_package",
+      predicateType: "rea.deb-package",
+      normalizedResult: saved,
+      limitations: saved.limitations,
+    },
+    { kind: "summary" },
+  );
+  if (!projected.ok) throw projected.error;
+  expect(projected.value.summary).toMatchObject({
+    package: "hello",
+    maintainer_script_count: 6,
   });
 });
 
@@ -1341,18 +1383,7 @@ it("reads GNU base-256 uid magnitude and sign bits without dropping the first by
     safeUid,
     Buffer.alloc(1024),
   ]);
-  const report = await parse(
-    arArchive([
-      { name: "debian-binary", data: Buffer.from("2.0\n", "utf8") },
-      {
-        name: "control.tar.gz",
-        data: gzipSync(
-          tarArchive([{ name: "./control", content: DEFAULT_CONTROL_TEXT }]),
-        ),
-      },
-      { name: "data.tar.gz", data: gzipSync(dataTar) },
-    ]),
-  );
+  const report = await parseDataTar(dataTar);
   expect(report.data_entries.map(({ path, uid }) => [path, uid])).toEqual([
     ["usr/bin/unsafe-uid", null],
     ["usr/bin/negative-uid", null],
@@ -1443,18 +1474,7 @@ it("resolves inherited global PAX size before member framing while preserving lo
     Buffer.alloc(1024),
   ]);
 
-  const report = await parse(
-    arArchive([
-      { name: "debian-binary", data: Buffer.from("2.0\n", "utf8") },
-      {
-        name: "control.tar.gz",
-        data: gzipSync(
-          tarArchive([{ name: "./control", content: DEFAULT_CONTROL_TEXT }]),
-        ),
-      },
-      { name: "data.tar.gz", data: gzipSync(dataTar) },
-    ]),
-  );
+  const report = await parseDataTar(dataTar);
   expect(report.data_entries.map((entry) => [entry.path, entry.size])).toEqual([
     ["usr/share/inherited", globalPayload.length],
     ["usr/share/local-override", localPayload.length],
@@ -1562,18 +1582,7 @@ it("does not skip following files when a directory or header-only tar entry decl
     symlinkWithSize,
     Buffer.alloc(1024),
   ]);
-  const report = await parse(
-    arArchive([
-      { name: "debian-binary", data: Buffer.from("2.0\n", "utf8") },
-      {
-        name: "control.tar.gz",
-        data: gzipSync(
-          tarArchive([{ name: "./control", content: DEFAULT_CONTROL_TEXT }]),
-        ),
-      },
-      { name: "data.tar.gz", data: gzipSync(dataTar) },
-    ]),
-  );
+  const report = await parseDataTar(dataTar);
   expect(report.coverage.status).toBe("complete");
   expect(
     report.data_entries.map((entry) => [entry.path, entry.type, entry.size]),

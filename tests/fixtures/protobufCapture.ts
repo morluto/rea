@@ -103,3 +103,36 @@ export const protobufHar = (
       })),
     },
   });
+
+export const protobufHarRecordCliArguments = (
+  capturePath: string,
+  descriptorSetPath: string,
+  messageType: string,
+): string[] => [
+  "inspect-web-network-capture",
+  capturePath,
+  "har",
+  "--record",
+  "0",
+  "--protobuf-schema",
+  descriptorSetPath,
+  "--protobuf-message",
+  messageType,
+  "--json",
+];
+
+export const protobufHarRecordMcpArguments = (
+  capturePath: string,
+  descriptorSetPath: string,
+  messageType: string,
+) => ({
+  capture_path: capturePath,
+  format: "har" as const,
+  record_ordinals: [0],
+  protobuf: {
+    schema: {
+      descriptor_set_path: descriptorSetPath,
+      message_type: messageType,
+    },
+  },
+});

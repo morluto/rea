@@ -127,6 +127,76 @@ describe("artifact Mach-O slices", () => {
   });
 });
 
+describe("artifact Mach-O slice coverage", () => {
+  const x86 = machoImage({ cpu: CPU.x86_64 });
+  const arm = machoImage({ cpu: CPU.arm64 });
+  const coverageOf = async (bytes: Uint8Array, armOffset = 8192) => {
+    const root = await createTestTempDirectory("rea-slices-coverage-");
+    const binary = join(root, "fat");
+    await writeFile(binary, bytes);
+    const runner: NativeCommandRunner = {
+      run: () =>
+        Promise.resolve(
+          ok({
+            tool: "lipo",
+            executable: "/usr/bin/lipo",
+            executableSha256: "1".repeat(64),
+            toolVersion: null,
+            versionReason: "fixture",
+            arguments: ["-detailed_info", binary],
+            stdout: `architecture x86_64\n cputype 16777223\n cpusubtype 3\n offset 4096\n size ${String(x86.length)}\n align 2^12 (4096)\narchitecture arm64\n cputype 16777228\n cpusubtype 0\n offset ${String(armOffset)}\n size ${String(arm.length)}\n align 2^12 (4096)\n`,
+            stderr: "",
+            stdoutBytes: 1,
+            stderrBytes: 0,
+            exitCode: 0,
+            signal: null,
+          }),
+        ),
+    };
+    const reader = new MachOSliceArtifactReader(binary, {}, runner);
+    onTestFinished(() => reader.close());
+    const coverage: { status: string; limitations: readonly string[] }[] = [];
+    const paths: string[] = [];
+    for await (const entry of reader.entries(undefined, {
+      onCoverage: (observed) => coverage.push(observed),
+    }))
+      paths.push(entry.path);
+    expect(paths).toEqual(["slices/x86_64", "slices/arm64"]);
+    return coverage;
+  };
+  const unaccounted = (bytes: number, first: number): string =>
+    `${String(bytes)} byte(s) in 1 range(s), the first at offset ${String(first)}, lie outside the FAT table, every slice and its alignment padding and were not exposed as entries.`;
+  const image = fatImage([
+    { cpu: CPU.x86_64, bytes: x86 },
+    { cpu: CPU.arm64, bytes: arm },
+  ]);
+
+  it("is complete when only alignment padding separates the table and slices", async () => {
+    expect(await coverageOf(image)).toEqual([
+      { status: "complete", limitations: [] },
+    ]);
+  });
+
+  it("stays unknown when bytes follow the last slice", async () => {
+    expect(
+      await coverageOf(Buffer.concat([image, Buffer.from("appended")])),
+    ).toEqual([
+      { status: "unknown", limitations: [unaccounted(8, image.length)] },
+    ]);
+  });
+
+  it("stays unknown when a slice starts past the padding its alignment needs", async () => {
+    // The arm64 slice could start at 8192; a page of unexplained bytes precedes it.
+    const moved = Buffer.alloc(12288 + arm.length);
+    moved.set(image.subarray(0, 8192));
+    moved.set(arm, 12288);
+    moved.writeUInt32BE(12288, 8 + 20 + 8);
+    expect(await coverageOf(moved, 12288)).toEqual([
+      { status: "unknown", limitations: [unaccounted(4096, 8192)] },
+    ]);
+  });
+});
+
 describe("artifact Mach-O slice integrity", () => {
   it.each([
     ["CPU type", "cputype 16777223"],
@@ -361,6 +431,53 @@ describe("artifact Mach-O slices under record-and-continue", () => {
         "lipo CPU subtype is retained as unnormalized source text: CPU_SUBTYPE_MYSTERY",
       ],
     });
+  });
+
+  it.each([0, 23])(
+    "keeps the FAT table when a PowerPC slice needs lipo (trailer %i)",
+    async (trailerSize) => {
+      // FAT32 header and one row, followed immediately by a big-endian MH_OBJECT.
+      const words = [
+        0xcafebabe, 1, 18, 0, 28, 28, 2, 0xfeedface, 18, 0, 1, 0, 0, 0,
+      ];
+      const bytes = Buffer.alloc(56 + trailerSize);
+      words.forEach((word, index) => bytes.writeUInt32BE(word, index * 4));
+      const { entries, coverage } = await recordedEntries(
+        bytes,
+        "architecture ppc\n cputype 18\n cpusubtype 0\n offset 28\n size 28\n align 2^2 (4)\n",
+      );
+      expect(entries.map(({ path }) => path)).toEqual(["slices/ppc"]);
+      expect(coverage).toEqual([
+        trailerSize === 0
+          ? { status: "complete", limitations: [] }
+          : {
+              status: "unknown",
+              limitations: [
+                expect.stringContaining(
+                  "23 byte(s) in 1 range(s), the first at offset 56",
+                ),
+              ],
+            },
+      ]);
+    },
+  );
+
+  it("distinguishes an unverified prefix from a measured trailer when only lipo has ranges", async () => {
+    const { coverage } = await recordedEntries(
+      new Uint8Array(64),
+      "architecture ppc\n cputype 18\n cpusubtype 0\n offset 28\n size 28\n align 2^2 (4)\n",
+    );
+    expect(coverage).toEqual([
+      {
+        status: "unknown",
+        limitations: [
+          expect.stringContaining("FAT table extent is unknown"),
+          expect.stringContaining(
+            "8 byte(s) in 1 range(s), the first at offset 56",
+          ),
+        ],
+      },
+    ]);
   });
 
   it("reports unknown coverage when lipo's counts disagree and no FAT parse is available", async () => {

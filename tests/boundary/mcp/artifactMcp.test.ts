@@ -43,7 +43,7 @@ import { z } from "zod";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import {
   createSingleEntryZip,
-  rewriteSingleEntryZipName,
+  rewriteZipMemberName,
 } from "../../fixtures/zipNames.js";
 
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
@@ -56,6 +56,7 @@ import { createArtifactBinarySession } from "../../../src/composition/artifactSe
 import { observed } from "../../fixtures/analysisExecution.js";
 import { cArchiveExecutable } from "../../../src/artifacts/pyinstaller/CArchive.fixture.js";
 import { compareUnicodeCodePoints } from "../../../src/domain/unicodeCodePointOrder.js";
+import { callOk } from "../../support/mcp/toolResult.js";
 
 it("refuses an artifact parent and summary when its actual inventory source cannot be recorded", async ({
   mcp,
@@ -187,6 +188,7 @@ it.for([
             related_parameters: ["integrity_policy"],
           },
           retryable: false,
+          retry_class: "never",
           remediation: { action: projected.error.message },
         },
       });
@@ -258,11 +260,11 @@ it("preserves raw legacy ZIP name bytes and CP437 path interpretation through MC
   const rawName = Buffer.from([0xc7, 0xd1, 0xb1, 0xdb, 0x2e, 0x74, 0x78, 0x74]);
   await writeFile(
     archive,
-    rewriteSingleEntryZipName(
+    rewriteZipMemberName(
       await createSingleEntryZip("name.txt"),
       "name.txt",
       rawName,
-      false,
+      { utf8Flag: false },
     ),
   );
 
@@ -392,10 +394,7 @@ it("records an explicitly continued mismatch, preserves verified siblings, and n
     version: "1",
   });
   try {
-    await client.callTool({
-      name: "open_binary",
-      arguments: { path: archive },
-    });
+    await callOk(client, "open_binary", { path: archive });
     const result = await client.callTool({
       name: "inspect_artifact",
       arguments: {
@@ -1307,7 +1306,7 @@ it("discovers artifact target prerequisites and preserves typed MCP refusals", a
             error: { code: "unsupported_target" },
           });
       }
-      await client.callTool({ name: "close_binary", arguments: {} });
+      await callOk(client, "close_binary");
     }
     await writeFile(
       join(contents, "state.plist"),
@@ -1338,7 +1337,7 @@ it("discovers artifact target prerequisites and preserves typed MCP refusals", a
         arguments: { path: "Contents/state.plist" },
       });
       expect(inspected.isError, JSON.stringify(inspected)).not.toBe(true);
-      await client.callTool({ name: "close_binary", arguments: {} });
+      await callOk(client, "close_binary");
     }
   } finally {
     await mcp.close();
@@ -1557,7 +1556,7 @@ it("evaluates hypotheses for an unchanged artifact member the comparison omits f
       inventories.push(
         await inspectArtifactInventoryThroughMcp(client, archive),
       );
-      await client.callTool({ name: "close_binary", arguments: {} });
+      await callOk(client, "close_binary");
     }
     const [left, right] = inventories;
     if (left === undefined || right === undefined)

@@ -1,7 +1,8 @@
 import { browserUrlTargetIdentity } from "../../../src/domain/browserObservation.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterAll, expect, it } from "vitest";
+import { afterAll, expect, it, onTestFinished, vi } from "vitest";
+import * as byteBoundedRows from "../../../src/domain/analysisView/byteBoundedViewRows.js";
 import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
 import { createEvidence, parseEvidence } from "../../../src/domain/evidence.js";
 import {
@@ -17,14 +18,14 @@ import { advertisedMcpToolSchemas } from "../../fixtures/advertisedMcpTool.js";
 const schemaValidation = createMcpSchemaValidation();
 afterAll(() => schemaValidation.clear());
 
-const makeParent = () =>
+const makeParent = (result = sampleWebBundleAnalysis()) =>
   createEvidence(
     browserUrlTargetIdentity("https://example.test/app"),
     { id: "rea-browser", name: "REA Browser", version: "6.8.0" },
     {
       operation: "analyze_web_bundle",
       parameters: { target_url: "https://example.test/app" },
-      result: sampleWebBundleAnalysis(),
+      result,
     },
   );
 
@@ -237,3 +238,154 @@ it("pages web bundle endpoints and inferences over MCP using evidence-file sourc
     exhausted: true,
   });
 });
+
+it.each(["endpoints", "inferences"] as const)(
+  "visits only selected indices while continuing %s pages",
+  async (collection) => {
+    const reads: number[][] = [];
+    const select = byteBoundedRows.selectByteBoundedViewRows;
+    const observeSelection: typeof select = (rows, view, selection, owner) => {
+      const visited: number[] = [];
+      reads.push(visited);
+      const observed = new Proxy(rows, {
+        get(target, property, receiver) {
+          if (
+            typeof property === "string" &&
+            /^(?:0|[1-9]\d*)$/u.test(property)
+          )
+            visited.push(Number(property));
+          return Reflect.get(target, property, receiver);
+        },
+      });
+      return select(observed, view, selection, owner);
+    };
+    const spy = vi
+      .spyOn(byteBoundedRows, "selectByteBoundedViewRows")
+      .mockImplementation(observeSelection);
+    onTestFinished(() => spy.mockRestore());
+    const values = Array.from({ length: 100 }, (_, index) =>
+      index === 0 || index === 99
+        ? `/api/${index}/${"x".repeat(700_000)}`
+        : `/api/${index}`,
+    );
+    // An unselected row also matches the combined filter below.
+    values[2] = values[1]!;
+    const original = sampleWebBundleAnalysis();
+    const result =
+      collection === "endpoints"
+        ? {
+            ...original,
+            observations: {
+              ...original.observations,
+              endpoints: values.map((value) => ({
+                ...original.observations.endpoints[0]!,
+                value,
+              })),
+            },
+          }
+        : {
+            ...original,
+            inferences: values.map((value) => ({
+              ...original.inferences[0]!,
+              value,
+            })),
+          };
+    const parent = makeParent(result);
+    const { client, session, schemas } = await connect();
+    expect(session.recordEvidence(parent).ok).toBe(true);
+    for (const [offset, index] of [0, 99].entries()) {
+      const reply = await client.callTool(
+        {
+          name: schemas.toolDefinition.name,
+          arguments: {
+            source: {
+              kind: "retained-evidence",
+              evidence_id: parent.evidence_id,
+            },
+            view: {
+              kind: "web-bundle",
+              collection,
+              indices: [99, 0, 99],
+              fields: ["value"],
+              offset,
+              limit: 2,
+            },
+          },
+        },
+        { toolDefinition: schemas.toolDefinition },
+      );
+      expect(reply.isError).not.toBe(true);
+      const page = webBundlePageViewResultSchema.parse(
+        parseEvidence(reply.structuredContent).normalized_result,
+      );
+      expect(page.items).toEqual([
+        { source_index: index, value: values[index] },
+      ]);
+      expect(page.coverage).toMatchObject({
+        total: 2,
+        next_offset: offset === 0 ? 1 : null,
+      });
+      expect(page.byte_limited).toBe(offset === 0);
+    }
+    expect(reads).toEqual([[0, 99], [99]]);
+    for (const emptySelection of [
+      { indices: [] },
+      { indices: [0, 99], values: [] },
+    ]) {
+      const reply = await client.callTool(
+        {
+          name: schemas.toolDefinition.name,
+          arguments: {
+            source: {
+              kind: "retained-evidence",
+              evidence_id: parent.evidence_id,
+            },
+            view: {
+              kind: "web-bundle",
+              collection,
+              fields: ["value"],
+              ...emptySelection,
+            },
+          },
+        },
+        { toolDefinition: schemas.toolDefinition },
+      );
+      expect(reply.isError).not.toBe(true);
+      const page = webBundlePageViewResultSchema.parse(
+        parseEvidence(reply.structuredContent).normalized_result,
+      );
+      expect(page.items).toEqual([]);
+      expect(page.coverage).toMatchObject({ total: 0, next_offset: null });
+    }
+    expect(reads.slice(2)).toEqual([[], []]);
+    const filteredReply = await client.callTool(
+      {
+        name: schemas.toolDefinition.name,
+        arguments: {
+          source: {
+            kind: "retained-evidence",
+            evidence_id: parent.evidence_id,
+          },
+          view: {
+            kind: "web-bundle",
+            collection,
+            indices: [99, 1, 0],
+            values: ["/api/1"],
+            fields: ["value"],
+          },
+        },
+      },
+      { toolDefinition: schemas.toolDefinition },
+    );
+    expect(filteredReply.isError).not.toBe(true);
+    const filteredPage = webBundlePageViewResultSchema.parse(
+      parseEvidence(filteredReply.structuredContent).normalized_result,
+    );
+    expect(filteredPage.items).toEqual([{ source_index: 1, value: "/api/1" }]);
+    expect(filteredPage.coverage).toMatchObject({
+      total: 1,
+      next_offset: null,
+    });
+    expect(reads.at(-1)).toEqual([0, 1, 99]);
+  },
+);

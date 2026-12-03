@@ -1,3 +1,4 @@
+import { expectFileSelectionErrors } from "../../support/expectFileSelectionErrors.js";
 import { symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
@@ -30,26 +31,12 @@ it("reports unavailable or non-file Debian package paths as caller input errors"
   await writeFile(path, debPackageFixture());
   await symlink(path, alias);
   const service = createDebPackageService();
-  for (const [candidate, reason] of [
-    [root, "invalid_format"],
-    [alias, "invalid_format"],
-    [join(root, "missing.deb"), "invalid_value"],
-    [join(path, "child.deb"), "invalid_value"],
-  ] as const) {
-    const result = await service.inspect({ path: candidate });
-    if (result.ok) throw new Error("Expected file acquisition failure");
-    expect(result.error).toMatchObject({
-      _tag: "AnalysisInputError",
-      operation: "inspect_deb_package",
-      issues: [
-        {
-          path: ["path"],
-          reason,
-          message: expect.any(String),
-        },
-      ],
-    });
-  }
+  await expectFileSelectionErrors(
+    service,
+    "inspect_deb_package",
+    { root, alias, path },
+    ".deb",
+  );
 });
 
 it("reports malformed Debian package bytes as a target failure", async () => {

@@ -28,6 +28,11 @@ type BinaryDiagnosticsOperation =
 const contract = <Name extends BinaryDiagnosticsOperation>(name: Name) =>
   contractNamed(BINARY_DIAGNOSTICS_TOOL_CONTRACTS, name);
 
+const singleCallerPath = {
+  positionals: ["path"],
+  callerPaths: ["path"],
+} as const;
+
 /** Inspect operator-selected files through the same shared workflow as MCP. */
 export const registerBinaryDiagnosticsCommands = (
   cli: CliInstance,
@@ -41,8 +46,7 @@ export const registerBinaryDiagnosticsCommands = (
     {
       description:
         "Inspect ELF PT_NOTE and SHT_NOTE identities without executing the image",
-      positionals: ["path"],
-      callerPaths: ["path"],
+      ...singleCallerPath,
       fields: { path: { description: "Local ELF32/ELF64 image" } },
     },
     inspectWithService(
@@ -59,8 +63,7 @@ export const registerBinaryDiagnosticsCommands = (
     contract("inspect_dwarf_units"),
     {
       description: "Inspect DWARF compile units without executing the image",
-      positionals: ["path"],
-      callerPaths: ["path"],
+      ...singleCallerPath,
       fields: {
         path: {
           description:
@@ -110,8 +113,7 @@ export const registerBinaryDiagnosticsCommands = (
     {
       description:
         "List ELF and Mach-O initializer and finalizer functions without executing the image",
-      positionals: ["path"],
-      callerPaths: ["path"],
+      ...singleCallerPath,
       fields: {
         path: {
           description:
@@ -137,8 +139,7 @@ export const registerBinaryDiagnosticsCommands = (
     {
       description:
         "Inspect ELF unwind function ranges without executing the image",
-      positionals: ["path"],
-      callerPaths: ["path"],
+      ...singleCallerPath,
       fields: { path: { description: "Local ELF32/ELF64 image" } },
     },
     inspectWithService(
@@ -156,8 +157,7 @@ export const registerBinaryDiagnosticsCommands = (
     {
       description:
         "Inspect x64 PE exception-directory function ranges without executing the image",
-      positionals: ["path"],
-      callerPaths: ["path"],
+      ...singleCallerPath,
       fields: { path: { description: "Local PE32+ image" } },
     },
     inspectWithService(
@@ -175,8 +175,7 @@ export const registerBinaryDiagnosticsCommands = (
     {
       description:
         "List Mach-O function starts and data-in-code entries without executing the image",
-      positionals: ["path"],
-      callerPaths: ["path"],
+      ...singleCallerPath,
       fields: {
         path: {
           description: "Local thin Mach-O or universal Mach-O image",
@@ -226,8 +225,7 @@ export const registerBinaryDiagnosticsCommands = (
     {
       description:
         "Inspect Linux kernel module metadata without executing the module",
-      positionals: ["path"],
-      callerPaths: ["path"],
+      ...singleCallerPath,
       fields: {
         path: {
           description:
@@ -250,8 +248,7 @@ export const registerBinaryDiagnosticsCommands = (
     {
       description:
         "Inspect a Linux kernel image's version banner and embedded build config without executing it",
-      positionals: ["path"],
-      callerPaths: ["path"],
+      ...singleCallerPath,
       fields: {
         path: {
           description:
@@ -274,8 +271,7 @@ export const registerBinaryDiagnosticsCommands = (
     {
       description:
         "Inspect PE TLS callbacks and load configuration without executing the image",
-      positionals: ["path"],
-      callerPaths: ["path"],
+      ...singleCallerPath,
       fields: { path: { description: "Local PE32/PE32+ image" } },
     },
     inspectWithService(
@@ -293,8 +289,7 @@ export const registerBinaryDiagnosticsCommands = (
     {
       description:
         "Report bytes appended after a PE image, including a certificate-table split",
-      positionals: ["path"],
-      callerPaths: ["path"],
+      ...singleCallerPath,
       fields: { path: { description: "Local PE32/PE32+ image" } },
     },
     inspectWithService(
@@ -312,8 +307,7 @@ export const registerBinaryDiagnosticsCommands = (
     {
       description:
         "Inspect ELF, PE, and Mach-O hardening without executing the image",
-      positionals: ["path"],
-      callerPaths: ["path"],
+      ...singleCallerPath,
       fields: { path: { description: "Local ELF, PE, or Mach-O image" } },
     },
     inspectWithService(
@@ -331,8 +325,7 @@ export const registerBinaryDiagnosticsCommands = (
     {
       description:
         "Inspect file-wide and block byte entropy without executing the file",
-      positionals: ["path"],
-      callerPaths: ["path"],
+      ...singleCallerPath,
       evidenceDelivery: true,
       fields: {
         path: { description: "Local file" },
@@ -360,8 +353,7 @@ export const registerBinaryDiagnosticsCommands = (
     {
       description:
         "Inspect PE Authenticode certificate table identities without verifying signatures",
-      positionals: ["path"],
-      callerPaths: ["path"],
+      ...singleCallerPath,
       fields: { path: { description: "Local PE32/PE32+ image" } },
     },
     inspectWithService(
@@ -379,11 +371,11 @@ export const registerBinaryDiagnosticsCommands = (
     {
       description:
         "Inspect PE import and delay-load table identities without executing the image",
-      positionals: ["path"],
-      callerPaths: ["path"],
+      ...singleCallerPath,
+      evidenceDelivery: true,
       fields: { path: { description: "Local PE32/PE32+ image" } },
     },
-    inspectWithService(
+    deliverWithService(
       async () =>
         (
           await import("../composition/binaryDiagnostics/peImports.js")
@@ -398,8 +390,7 @@ export const registerBinaryDiagnosticsCommands = (
     {
       description:
         "Inspect a Windows Shell Link (.lnk) without resolving or executing the target",
-      positionals: ["path"],
-      callerPaths: ["path"],
+      ...singleCallerPath,
       fields: {
         path: { description: "Local Windows Shell Link (.lnk) file" },
       },
@@ -419,11 +410,11 @@ export const registerBinaryDiagnosticsCommands = (
     {
       description:
         "Inspect PE resource identities, payload ranges, hashes and icon-group relationships",
-      positionals: ["path"],
-      callerPaths: ["path"],
+      ...singleCallerPath,
+      evidenceDelivery: true,
       fields: { path: { description: "Local PE32/PE32+ image" } },
     },
-    inspectWithService(
+    deliverWithService(
       async () =>
         (
           await import("../composition/binaryDiagnostics/peResources.js")
@@ -437,8 +428,7 @@ export const registerBinaryDiagnosticsCommands = (
     contract("inspect_devicetree"),
     {
       description: "Inspect a flattened devicetree blob without executing it",
-      positionals: ["path"],
-      callerPaths: ["path"],
+      ...singleCallerPath,
       evidenceDelivery: true,
       fields: {
         path: { description: "Local flattened devicetree image" },
@@ -469,8 +459,7 @@ export const registerBinaryDiagnosticsCommands = (
     {
       description:
         "Inspect PE or ELF image's export table without executing it",
-      positionals: ["path"],
-      callerPaths: ["path"],
+      ...singleCallerPath,
       evidenceDelivery: true,
       fields: { path: { description: "Local PE or ELF image" } },
     },
@@ -489,8 +478,7 @@ export const registerBinaryDiagnosticsCommands = (
     {
       description:
         "Inspect ELF needed libraries and required symbol versions without executing the image",
-      positionals: ["path"],
-      callerPaths: ["path"],
+      ...singleCallerPath,
       evidenceDelivery: true,
       fields: {
         path: { description: "Local ELF32/ELF64 ET_EXEC or ET_DYN image" },
@@ -511,8 +499,7 @@ export const registerBinaryDiagnosticsCommands = (
     {
       description:
         "Inspect ELF file/linked layout without executing the selected object; Linux x64 with caller-supplied pwntools only",
-      positionals: ["path"],
-      callerPaths: ["path"],
+      ...singleCallerPath,
       jsonText: ["producer_limits"],
       fields: {
         path: { description: "Local ELF binary or relocatable object" },
@@ -543,8 +530,7 @@ export const registerBinaryDiagnosticsCommands = (
     {
       description:
         "Inspect supplied core registers/signals and optional debugger mapping evidence",
-      positionals: ["path"],
-      callerPaths: ["path"],
+      ...singleCallerPath,
       jsonText: ["producer_limits"],
       fields: {
         path: {
@@ -577,8 +563,7 @@ export const registerBinaryDiagnosticsCommands = (
     {
       description:
         "Decode an ESP-IDF v1/v2 Non-Volatile Storage (NVS) partition or flash slice without executing it",
-      positionals: ["path"],
-      callerPaths: ["path"],
+      ...singleCallerPath,
       evidenceDelivery: true,
       fields: {
         path: { description: "Local NVS partition image or ESP flash dump" },
@@ -656,8 +641,7 @@ export const registerBinaryDiagnosticsCommands = (
     {
       description:
         "Decode an ARM M-profile or RISC-V mtvec interrupt/trap vector table without executing it",
-      positionals: ["path"],
-      callerPaths: ["path"],
+      ...singleCallerPath,
       evidenceDelivery: true,
       fields: {
         path: { description: "Local firmware binary or flash dump" },

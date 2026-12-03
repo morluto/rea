@@ -122,7 +122,13 @@ const checkRetainedPages = async (call: McpCall, parent: Evidence) => {
   expect(paged).toEqual(report.fields);
 };
 
-const checkAdvertisedSchema = async (
+/**
+ * The served schema accepts the input, and the handler refuses each invalid
+ * variant. The served schema does not state these rules yet (#15311): the
+ * format const and the view structure are known gaps in
+ * servedSchemaParity.test.ts.
+ */
+const checkServedInput = async (
   client: Awaited<ReturnType<typeof connectLocalToolsMcp>>["client"],
   input: { path: string; format: string; operations_path: string },
 ) => {
@@ -130,7 +136,7 @@ const checkAdvertisedSchema = async (
     client,
     "inspect_api_contract",
   );
-  expect(schemas.ajv.validate(schemas.canonicalInputSchema, input)).toBe(true);
+  expect(schemas.ajv.validate(schemas.inputSchema, input)).toBe(true);
   for (const invalid of [
     { ...input, format: "openapi-json" },
     { ...input, view: { kind: "api-contract", collection: "operations" } },
@@ -143,9 +149,14 @@ const checkAdvertisedSchema = async (
       },
     },
   ])
-    expect(schemas.ajv.validate(schemas.canonicalInputSchema, invalid)).toBe(
-      false,
-    );
+    expect(
+      parseMcpToolError(
+        await client.callTool({
+          name: "inspect_api_contract",
+          arguments: invalid,
+        }),
+      ).error,
+    ).toMatchObject({ code: "invalid_request" });
 };
 
 /** One stdio MCP session for the file; each test passes its own schema path. */
@@ -232,7 +243,7 @@ cliTest(
       format: "graphql-sdl",
       operations_path: operationsPath,
     };
-    await checkAdvertisedSchema(client, input);
+    await checkServedInput(client, input);
     const summaryResponse = await call("inspect_api_contract", input);
     expect(summaryResponse.isError).not.toBe(true);
     const summary = asView(summaryResponse.structuredContent);

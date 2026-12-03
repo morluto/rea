@@ -29,6 +29,19 @@ can be passed directly to `compare_functions`, and `inspect_artifact` Evidence
 to `compare_artifacts`. Use `get_evidence_bundle` when the task needs broader
 retained session history or an explicit bundle for transfer.
 
+Every successful result an REA tool returns puts all of its facts in
+`structuredContent`, and its first text block is the serialization of that
+same value, so an agent receives them whether its client forwards structured
+content or only text. Failures omit `structuredContent` and carry their facts
+in text (see
+[error recovery and deadline ownership](#error-recovery-and-deadline-ownership)),
+and a forwarded provider tool can append upstream content after REA's value.
+When a tool
+whose `detail` was omitted produces Evidence over the agent result budget, that
+value is `{"summary": …, "delivery": …}`: the retained summary record and the
+facts that say it is a summary and how to page the complete record. See
+[agent result budget](limits-and-recovery.md#agent-result-budget).
+
 `compare_artifacts` does not need that Evidence sent back. Name each side once
 with a source that `inspect_analysis_view` also accepts:
 `{"kind": "retained-evidence", "evidence_id": "<id>"}` for a record retained in
@@ -40,7 +53,8 @@ the third form. For Evidence stored in a snapshot, follow the
 before selecting the exported file. The comparison cites the records that the
 sources resolve to, so all three forms give the same comparison Evidence. A
 retained reference that the session cannot resolve is refused with
-`evidence_integrity_mismatch` and `details.reason: "missing"`.
+`invalid_request` and `details.reason: "missing"`; import the bundle that
+holds it, then retry.
 
 `compare_artifacts` can also resolve an artifact summary to its exact retained
 parent in the session, or from the authenticated bundle containing a file-selected
@@ -239,7 +253,14 @@ metadata in the supported JSON payloads (`parameters`, `raw_result`,
 Tool execution failures return `isError: true` and the complete canonical
 `{ "error": ... }` diagnostic as JSON in text `content`. Read that diagnostic
 for the error code, target details, partial observations, remediation, and the
-optional bounded `recovery` next step. `recovery.kind=inspect_input_contract`
+optional bounded `recovery` next step. `retry_class` says what must happen
+before the request can succeed, as the failure's producer declared it:
+`same_call` (the unchanged request may succeed later), `change_first` (change
+the request or the state it reads first, as `remediation.action` says),
+`never` (no change to this request clears it) or `unknown_outcome` (the
+request may have taken effect; reconcile state before repeating it).
+`retryable` is true exactly when `retry_class` is `same_call`. Errors retained
+in Evidence by earlier releases may omit `retry_class`. `recovery.kind=inspect_input_contract`
 names the rejected operation: re-read that operation's advertised input schema
 (call `tools/list` if the catalog may be stale), correct the listed fields, and
 do not repeat the unchanged call. A well-formed request the selected target
@@ -259,8 +280,12 @@ complete catalog or caller arguments.
 [retained cleanup](#retained-cleanup-retry).
 Failures omit `structuredContent`, since each advertised `outputSchema`
 describes successful results. Successful replies retain their schema-validated
-structured data and matching text projection. Oversized errors are retained
-as Evidence before delivery of a bounded diagnostic with an export reference;
+structured data and matching text projection. An error larger than the
+agent result budget is retained as `mcp_tool_error` Evidence and delivered as
+a bounded summary whose `details.failure_delivery` names the call that pages
+it; see [agent result budget](limits-and-recovery.md#agent-result-budget). An error that still
+exceeds the response budget, because it was not budgeted, is retained as
+Evidence before delivery of a bounded diagnostic with an export reference;
 if retention is unavailable or fails, the diagnostic reports that reason.
 
 SDK-generated input validation failures are normalized into the same canonical
@@ -529,8 +554,9 @@ unproven verified resolutions with nonretryable `invalid_request` diagnostics.
 missing `evidence_id` or `related_unknown_id` where applicable. Correct the
 reported input or supply the required retained Evidence; unchanged retries do
 not repair these constraints. Rejected mutations leave retained state unchanged.
-Revision conflicts remain retryable `revision_conflict`; broken revision histories
-remain `evidence_integrity_mismatch`.
+A revision conflict is a nonretryable `revision_conflict`: `details.current_revision`
+names the stored revision to update from. Broken revision histories remain
+`evidence_integrity_mismatch`.
 
 `list_unknowns` returns every matching current head by default. For a smaller
 inline response, supply `offset` and `limit`, then follow `next_offset` until it
@@ -555,9 +581,11 @@ contributes to the stable unknown ID, so the same question can have different
 IDs under different scopes. Check the active target before recording a
 target-scoped unknown; creating one in a target-free session does not infer a
 target from its supporting Evidence.
-Duplicate creation is a nonretryable `invalid_request`; use the existing head
-or update it with its current `expected_revision`. A stale update remains a
-retryable `revision_conflict`. An `update_unknown` revision keeps the unknown’s
+Duplicate creation is a nonretryable `invalid_request` whose
+`details.existing_unknown_id` names the existing head; use it or update it with
+its current `expected_revision`. A stale update is a nonretryable
+`revision_conflict` that reports `details.current_revision`; review that state
+and retry with it as `expected_revision`. An `update_unknown` revision keeps the unknown’s
 original `scope_digest`. Its mutation Evidence subject is the active binary
 analysis target, or null without one, so it can differ from the unknown’s scope.
 
@@ -585,7 +613,10 @@ the same filters and offset and a smaller limit; export if one head still cannot
 fit. When the recovery starts with one MCP operation,
 `details.reported_limits.next_operation` names it: `export_evidence_bundle` for
 a committed unknown or a one-row page, `list_unknowns` for a page that a smaller
-limit can split. It is absent when the recovery is complete CLI JSON output.
+limit can split. Any other completed result that exceeds the response budget
+names `next_operation` when its producer declared a next call. Otherwise the
+recovery names the `rea` CLI command only when the tool has one and reads no
+session state, and a call that may have changed state says not to repeat it.
 
 To find missing sources before a downstream analysis refuses them, read
 `missing_direct_links` from the summary, or call `get_evidence_bundle` with
@@ -784,8 +815,11 @@ event XML is not decoded in this version, so channel, provider, event ID, level
 and `EventData` values are absent rather than inferred. Typed payload values and
 event templates are not resolved. Truncated records, undecodable chunks and
 disagreeing chunk numbers remain diagnostics instead of ending the inventory
-silently. See [offline Windows event logs](../guides/data/evtx-archives.md) for
-identities and resource bounds.
+silently. Each call lists up to `max_records` records from the zero-based
+`offset`; `page` reports `total` and `next_offset`, and coverage describes parse
+loss rather than the selected page. See
+[offline Windows event logs](../guides/data/evtx-archives.md) for identities,
+paging and resource bounds.
 
 ## Retained application Evidence inputs
 
@@ -1617,7 +1651,8 @@ actually bound: any `127.0.0.0/8` address, `::1`, or an IPv4-mapped loopback.
 Configured names, including `localhost` and its aliases, do not establish that
 the bound address is local; names are added only after classifying the actual IP.
 On such a bind, requests whose `Host` header is outside the SDK loopback allowlist plus
-the configured name and the bound address are refused with `403`, and a browser
+the configured name, the bound address and any declared `MCP_ALLOWED_HOSTS`
+names are refused with `403`, and a browser
 `Origin` outside that allowlist is refused the same way (a missing `Origin`
 passes). A non-loopback bind requires `MCP_ALLOWED_HOSTS`, or
 `--allowed-hosts` for `rea mcp --http`, listing every client host name or IP
@@ -1835,6 +1870,11 @@ the worker does not execute the captured application code.
 than live process memory. Check `returned_bytes` and `complete` before decoding:
 reads stop at unmapped or uninitialized bytes. Missing bytes are unknown; do not
 pad an incomplete read with zeros and treat the result as an observation.
+`length` is at most 2,605,056 bytes per call. MCP sends each byte as two hex
+characters in both `structuredContent` and the text block, so a full read fits
+the 10 MiB minimum MCP response with room for its Evidence envelope. Read a
+longer range as consecutive calls that start where the previous `returned_bytes`
+ended.
 
 `list_segments` reports memory-block initialization and address-space facts.
 `address_to_file_offset` maps one address through the provider's source-byte
@@ -2144,6 +2184,13 @@ row's retained field evidence stays on its slice. A slice lipo did not match is
 named from its own CPU identity, qualified by its FAT offset when that name
 repeats. When REA cannot parse the FAT table, lipo's rows are inventoried and a
 count disagreement makes coverage `unknown`. A malformed FAT table still fails.
+lipo places each slice at the first offset its declared alignment allows, so
+only that gap is padding. Bytes after the last slice, or before a slice beyond
+its padding, keep coverage `unknown`, and a limitation states how many there
+are and where the first one starts. If slice decoding is unsupported, the reader
+keeps the FAT table extent it already measured. If the table extent is unknown,
+the reader reports the prefix as unknown and counts gaps between or after the
+reported slices.
 
 If native DMG child traversal is unavailable after carrier identification,
 the typed failure retains a revalidated root-only inventory under
@@ -2281,7 +2328,9 @@ advertised. Every advertised example is a distinct valid canonical input.
 Root object unions are presented as
 one object without root `anyOf`, `oneOf`, or `allOf` for model API compatibility.
 The projection merges properties, retains shared required fields, and
-describes the accepted input groups. A property default is advertised only when
+describes the accepted input groups. When a required literal field such as
+`operation` selects between groups, each group names the values that open it,
+for example `operation=architectures`. A property default is advertised only when
 every input group accepts that property with the same default, so default-filling
 clients cannot inject a scenario-only property into a passive comparison. Which fields belong together is guidance
 in that description rather than a `dependentRequired` or `dependencies`
@@ -2320,10 +2369,16 @@ OpenCode client behavior.
 Some function-calling providers reject a request while any single tool's
 `parameters` schema exceeds a literal serialized size cap; Moonshot clients
 such as kimi-cli have reported failures with the full catalog attached
-([#1484](https://github.com/morluto/rea/issues/1484)). REA therefore renders
-every advertised input schema within a 13,312-byte budget, measured to sit below
-Moonshot's observed cap (community measurements: a 13.7 KB schema is accepted
-while a ~15 KB one is rejected). This compact presentation is the only input
+([#1484](https://github.com/morluto/rea/issues/1484)), and Codex compacts any
+input schema above 5,000 serialized bytes, dropping descriptions and nested
+structure first ([#15339](https://github.com/morluto/rea/issues/15339)). REA
+therefore renders every advertised input schema within 5,000 bytes, the smaller
+of those limits (Moonshot's observed cap lies between an accepted 13.7 KB
+schema and a rejected ~15 KB one). A schema that does not fit is advertised in
+reduced form: its root properties, their types and guidance, with the rest
+stated in the description. `update_analysis_settings` lists every setting ID in
+one `enum`; each setting's own bounds are enforced when the call is validated
+and are reported by `inspect_analysis_settings`. This compact presentation is the only input
 advertisement. `REA_MCP_INPUT_SCHEMA_PROFILE` accepts only `compact`; a registration that
 selects `full` fails at startup with a configuration error naming the setting. Remove the setting, or
 set it to `compact`. Compact presentation
@@ -2353,10 +2408,15 @@ never refused by the advertisement:
   literals become one `enum`; other literals keep only their type.
 - `oneOf` becomes `anyOf`, `allOf` members merge into their parent, tuples
   advertise the union of their positions with their length bounds, and
-  exclusive numeric bounds become inclusive (exact for integers).
+  exclusive numeric bounds become inclusive (exact for integers). Merged
+  bounds keep the tighter value and negated-class patterns conjoin into one
+  class; a second pattern that cannot be conjoined is named in guidance.
+  The portable pattern grammar is ASCII, so a pattern served in a wider form
+  (`\S` admits non-ASCII whitespace there) is also stated exactly in guidance.
 - `$schema`, `format`, `default`, `examples`, `title`, `propertyNames`,
   `additionalProperties` schemas, property-count bounds, conditionals and
-  length bounds of 1,999 or more are dropped.
+  length bounds of 1,999 or more are dropped. `multipleOf`, those length
+  bounds and exclusive bounds on non-integers are stated in guidance.
 - A nullable value is advertised in the dialect's one nullable form: `anyOf`
   a typed branch and `{"type": "null"}`, below the root. Type lists such as
   `["integer", "null"]` are outside the dialect (Gemini's legacy schema
@@ -2364,9 +2424,10 @@ never refused by the advertisement:
   the non-null type would refuse a valid call such as `limit: null`.
 
 Guidance never stays inside the compact schema. The root description (input
-groups, Evidence-source guidance, the reduced-form notice) and sentences for
-dropped cross-field constraints (`dependentRequired`, `uniqueItems`, excluded
-values) follow the tool description. Codex strips every description inside a
+groups, Evidence-source guidance, the reduced-form notice, cross-field rules a
+contract states on its root), sentences for dropped constraints
+(`dependentRequired`, `uniqueItems`, excluded values, steps and bounds) and one
+`Defaults:` sentence for root property defaults follow the tool description. Codex strips every description inside a
 schema above 5,000 bytes and Zed drops the root description; neither strips
 the tool description.
 
@@ -2385,9 +2446,14 @@ JSON Schema and appends input guidance to the tool description:
 - Schemas whose projected validation structure exceeds the budget or ten
   levels, or that need a construct the dialect cannot express (an any-value
   field), are advertised in a reduced form: property names,
-  reference-resolved types (including union alternatives), first-level
-  guidance, and the root's required-field constraints, with nested validation
-  detail elided. The registered canonical schema still rejects malformed calls
+  reference-resolved types (including union alternatives), the enum, pattern
+  and bounds of scalar root properties (a union of literals serves its
+  values as one enum), first-level guidance, and the root's required-field
+  constraints, with nested validation detail elided. When they would not fit,
+  generic descriptions derived from a property's name are left out first, then
+  the scalar rules, before any property name, type or required field. A reduced
+  schema, or one whose fields past ten levels were pruned, also states its
+  smallest canonical example of up to 1,024 bytes in guidance. The registered canonical schema still rejects malformed calls
   before invoking a handler. That rejection can use the MCP SDK's
   input-validation diagnostic; it does not guarantee the application's typed
   input error.

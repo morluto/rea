@@ -1,3 +1,4 @@
+import { uniqueSorted } from "./canonicalOrdering.js";
 import { CoverageAccumulator } from "./coverageAccumulator.js";
 import { digestCanonicalValue } from "./canonicalDigest.js";
 import { canonicalJson } from "./comparisonSemantics.js";
@@ -117,31 +118,31 @@ export const reconstructionObligationDependencyGraph = (
     )
     .sort(obligationEdgeOrder);
 
+/** Evidence IDs provided by a binding, including its verifier result. */
+export const reconstructionObligationBindingEvidenceIds = (
+  binding: ReconstructionObligation["binding"],
+): string[] =>
+  binding === null
+    ? []
+    : [
+        ...binding.original_cases.map(({ evidence_id }) => evidence_id),
+        ...binding.fixtures.flatMap(({ evidence_ids }) => evidence_ids),
+        ...(binding.verifier === null
+          ? []
+          : [binding.verifier.result_evidence_id]),
+      ];
+
 /** Evidence attached to facts serialized on an obligation. */
 export const reconstructionObligationEvidenceIds = (
   obligations: readonly ReconstructionObligation[],
 ): string[] =>
-  [
-    ...new Set(
-      obligations.flatMap((obligation) => [
-        ...obligation.authority_references.map(({ evidence_id: id }) => id),
-        ...obligation.observed_cases.map(({ evidence_id: id }) => id),
-        ...(obligation.binding === null
-          ? []
-          : [
-              ...obligation.binding.original_cases.map(
-                ({ evidence_id: id }) => id,
-              ),
-              ...obligation.binding.fixtures.flatMap(
-                ({ evidence_ids: ids }) => ids,
-              ),
-              ...(obligation.binding.verifier === null
-                ? []
-                : [obligation.binding.verifier.result_evidence_id]),
-            ]),
-      ]),
-    ),
-  ].sort(compareUnicodeCodePoints);
+  uniqueSorted(
+    obligations.flatMap(({ authority_references, observed_cases, binding }) => [
+      ...authority_references.map(({ evidence_id }) => evidence_id),
+      ...observed_cases.map(({ evidence_id }) => evidence_id),
+      ...reconstructionObligationBindingEvidenceIds(binding),
+    ]),
+  );
 
 const obligationEdgeOrder = (
   left: { readonly obligation_id: string },

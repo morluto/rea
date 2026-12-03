@@ -114,6 +114,7 @@ const parse = (bytes: Buffer, options = {}) =>
       sha256: createHash("sha256").update(bytes).digest("hex"),
     },
     {
+      offset: 0,
       maxRecords: 100,
       ...options,
     },
@@ -325,32 +326,69 @@ describe("parseEvtxArchive damaged input", () => {
 });
 
 describe("parseEvtxArchive chunk boundaries", () => {
-  it("stops at max_records and says so", () => {
-    const archive = parsed(
-      evtx([chunk(0, [record(1), record(2), record(3)])]),
-      { maxRecords: 2 },
-    );
-    expect(archive.events).toHaveLength(2);
-    expect(archive.diagnostics.map((entry) => entry.code)).toContain(
-      "record-limit-reached",
-    );
-    expect(archive.source_coverage.status).toBe("partial");
+  it("lists a page of records and names the next offset", () => {
+    const log = evtx([
+      chunk(0, [record(1), record(2)]),
+      chunk(1, [record(3), record(4)]),
+    ]);
+    const first = parsed(log, { maxRecords: 3 });
+    expect(first.events.map((event) => event.event_record_id)).toEqual([
+      "1",
+      "2",
+      "3",
+    ]);
+    expect(first.page).toEqual({
+      offset: 0,
+      limit: 3,
+      returned: 3,
+      total: 4,
+      next_offset: 3,
+    });
+    // The page note is not parse loss.
+    expect(
+      first.diagnostics.map(({ code, ordinal }) => [code, ordinal]),
+    ).toEqual([["record-limit-reached", 3]]);
+    expect(first.diagnostics[0]?.message).toContain("offset=3");
+    expect(first.source_coverage.status).toBe("complete-within-scope");
+    const next = parsed(log, { offset: 3, maxRecords: 3 });
+    expect(
+      next.events.map((event) => [event.ordinal, event.event_record_id]),
+    ).toEqual([[3, "4"]]);
+    expect(next.page).toEqual({
+      offset: 3,
+      limit: 3,
+      returned: 1,
+      total: 4,
+      next_offset: null,
+    });
+    expect(next.diagnostics).toEqual([]);
+    expect(parsed(log, { offset: 9 }).page).toEqual({
+      offset: 9,
+      limit: 100,
+      returned: 0,
+      total: 4,
+      next_offset: null,
+    });
   });
 
-  it("leaves a limit-stopped chunk's ending facts unknown", () => {
-    // The allowance stopped between records 1 and 2, so the chunk ends on
-    // record 2 or later — never on the last record that was listed.
+  it("reports chunk facts for records outside the listed page", () => {
     const archive = parsed(
       evtx([
-        chunk(0, [withTimestamp(record(1), 1_700_000_000_000), record(2)]),
+        chunk(0, [
+          withTimestamp(record(1), 1_700_000_000_000),
+          withTimestamp(record(2), 1_700_000_001_000),
+        ]),
       ]),
       { maxRecords: 1 },
     );
     expect(archive.events.map((event) => event.event_record_id)).toEqual(["1"]);
-    expect(archive.chunks[0]?.first_event_record_id).toBe("1");
-    expect(archive.chunks[0]?.first_timestamp_ms).toBe(1_700_000_000_000);
-    expect(archive.chunks[0]?.last_event_record_id).toBeNull();
-    expect(archive.chunks[0]?.last_timestamp_ms).toBeNull();
+    expect(archive.chunks[0]).toMatchObject({
+      events: 2,
+      first_event_record_id: "1",
+      first_timestamp_ms: 1_700_000_000_000,
+      last_event_record_id: "2",
+      last_timestamp_ms: 1_700_000_001_000,
+    });
   });
 
   it("leaves a damage-stopped chunk's ending facts unknown", () => {
@@ -507,7 +545,7 @@ describe("EVTX source fidelity", () => {
     const alternate = parseEvtxArchive(
       first,
       { ...source, path: "/artifacts/copy.evtx" },
-      { maxRecords: 100 },
+      { offset: 0, maxRecords: 100 },
     );
     if (!alternate.ok) throw alternate.error;
     expect(parsed(first).events[0]?.event_id).toBe(
@@ -546,17 +584,16 @@ describe("EVTX source fidelity", () => {
     },
   );
 
-  it("reports trailing empty storage without inventing records", () => {
-    const bytes = Buffer.concat([
-      evtx([chunk(0, [record(1)])]),
-      Buffer.alloc(CHUNK_BYTES),
-    ]);
-    const archive = parsed(bytes);
+  it("reports a zero-filled slot inside the declared chunk count as invalid", () => {
+    // Only slots after the declared count are unused space; a declared chunk
+    // that reads as zeros was lost.
+    const archive = parsed(
+      evtx([chunk(0, [record(1)]), Buffer.alloc(CHUNK_BYTES)]),
+    );
     expect(archive.events).toHaveLength(1);
-    expect(archive.file_version).toMatchObject({
-      chunk_count: 1,
-      physical_chunk_count: 2,
-    });
+    expect(
+      archive.diagnostics.map(({ code, chunk_number }) => [code, chunk_number]),
+    ).toEqual([["invalid-chunk", 1]]);
     expect(archive.source_coverage.status).toBe("partial");
   });
 
@@ -570,9 +607,10 @@ describe("EVTX source fidelity", () => {
     ]);
     expect(archive.events).toHaveLength(2);
     expect(archive.source_coverage.status).toBe("partial");
+    // The walk covers records past the listed page, so the check still runs.
     expect(
       parsed(evtx([bytes]), { maxRecords: 1 }).diagnostics.map((d) => d.code),
-    ).not.toContain("last-record-id-mismatch");
+    ).toContain("last-record-id-mismatch");
   });
 
   it("accepts a minimum record envelope and stops at a mismatched size trailer", () => {

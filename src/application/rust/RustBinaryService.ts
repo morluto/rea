@@ -1,7 +1,6 @@
-import { binaryMetadataArchitecture } from "../../domain/binaryMetadataArchitecture.js";
 import {
   machoSelectionAnswersArchitecture,
-  metadataReportSubjectFormat,
+  metadataReportSubjectFacts,
 } from "../../domain/apple/machoTargetSelection.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import type { RustBinaryPort } from "../../ports/rust/RustBinaryPort.js";
@@ -54,7 +53,6 @@ export class RustBinaryService {
             parameters.architecture,
           ),
         buildEvidence: (value, identity, parameters) => {
-          const architecture = binaryMetadataArchitecture(value.architecture);
           const section = value.auditable_metadata;
           return observedFileEvidence(
             value,
@@ -70,10 +68,7 @@ export class RustBinaryService {
                     end: section.file_offset + section.section_bytes,
                   },
                 ],
-            {
-              format: metadataReportSubjectFormat(value),
-              ...(architecture === undefined ? {} : { architecture }),
-            },
+            metadataReportSubjectFacts(value),
           );
         },
       },

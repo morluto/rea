@@ -464,7 +464,9 @@ describe("ZCode fallback admission", () => {
       status: "failed",
       reason: "readback",
     });
-    await expect(readFile(client.configPath, "utf8")).rejects.toThrow();
+    await expect(readFile(client.configPath, "utf8")).rejects.toMatchObject({
+      code: "ENOENT",
+    });
     expect(await inspectClientConfiguration(client, {}, command)).toMatchObject(
       { status: "invalid" },
     );
@@ -478,7 +480,9 @@ describe("ZCode fallback admission", () => {
       status: "failed",
       reason: "readback",
     });
-    await expect(readFile(client.configPath, "utf8")).rejects.toThrow();
+    await expect(readFile(client.configPath, "utf8")).rejects.toMatchObject({
+      code: "ENOENT",
+    });
     expect(await inspectClientConfiguration(client, {}, command)).toMatchObject(
       { status: "invalid" },
     );
@@ -495,7 +499,9 @@ describe("ZCode fallback admission", () => {
         status: "failed",
         reason: "readback",
       });
-      await expect(readFile(client.configPath, "utf8")).rejects.toThrow();
+      await expect(readFile(client.configPath, "utf8")).rejects.toMatchObject({
+        code: "ENOENT",
+      });
       expect(
         await inspectClientConfiguration(client, {}, command),
       ).toMatchObject({ status: "invalid" });
