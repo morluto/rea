@@ -1,3 +1,4 @@
+import { artifactExpansionBudgetBytes } from "../domain/artifactExpansionBudget.js";
 import type { MqlProgramMetadata } from "../domain/formatMetadata/mqlProgramMetadata.js";
 import {
   MQL_PROGRAM_HEADER_BYTES,
@@ -12,6 +13,7 @@ import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
 import {
   artifactFixedLimitFailure,
   artifactParseFailure,
+  artifactReaderLimitFailure,
   malformedArtifact,
   type ArtifactReaderFailure,
 } from "../resources/index.js";
@@ -34,8 +36,16 @@ const OPAQUE_ENTRY =
 export class MqlProgramArtifactReader extends PositionalArtifactReader<MqlProgramMetadata> {
   override readonly format = "mql-program" as const;
 
-  constructor(path: string, admitted?: StableRegularFileDescriptor) {
+  readonly #expandedBytes: number | undefined;
+
+  /** `expandedBytes` is `artifact_limits.expanded_bytes`. */
+  constructor(
+    path: string,
+    admitted?: StableRegularFileDescriptor,
+    expandedBytes?: number,
+  ) {
     super(path, "MQL program", admitted);
+    this.#expandedBytes = expandedBytes;
   }
 
   formatMetadata(): MqlProgramMetadata | undefined {
@@ -90,6 +100,22 @@ export class MqlProgramArtifactReader extends PositionalArtifactReader<MqlProgra
         );
       throw artifactParseFailure(cause, signal);
     }
+    // Resource records may share one payload range, but every entry is hashed
+    // and can be extracted separately, so charge each occurrence.
+    const expansionBudget =
+      this.#expandedBytes ?? artifactExpansionBudgetBytes(fileSize);
+    const declaredBytes = layout.regions.reduce(
+      (total, region) => total + region.length,
+      0,
+    );
+    if (declaredBytes > expansionBudget)
+      throw artifactReaderLimitFailure(
+        "artifact_limits.expanded_bytes",
+        expansionBudget,
+        "bytes",
+        declaredBytes,
+        "memory",
+      );
     return {
       entries: layout.regions.map((region): PositionalArtifactEntry => ({
         path: region.path,

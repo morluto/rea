@@ -545,6 +545,28 @@ it.each(["ex4", "ex5"] as const)(
   },
 );
 
+it.each(["EX-report.txt", "EX5notes.txt", "GDPC.txt", "UnityFS"])(
+  "recognizes a tar whose first member name %s spells another format's magic",
+  (name) => {
+    const block = Buffer.alloc(512);
+    block.write(name, 0, "latin1");
+    block.write("0000644\0", 100, "latin1");
+    block.write("0000000\0", 108, "latin1");
+    block.write("0000000\0", 116, "latin1");
+    block.write("00000000000\0", 124, "latin1");
+    block.write("00000000000\0", 136, "latin1");
+    block.write("0", 156, "latin1");
+    block.write("ustar\0" + "00", 257, "latin1");
+    block.fill(0x20, 148, 156);
+    let sum = 0;
+    for (const byte of block) sum += byte;
+    block.write(`${sum.toString(8).padStart(6, "0")}\0 `, 148, "latin1");
+    expect(recognize(Buffer.concat([block, Buffer.alloc(1024)]))).toMatchObject(
+      { state: "recognized", format: "tar" },
+    );
+  },
+);
+
 it("recognizes the descriptor signature at sector 16 or asks for it", () => {
   const { bytes } = buildIso9660Image();
   expect(

@@ -750,7 +750,11 @@ const NON_ZIP_FORMATS = {
     readerLimitation:
       "MetaTrader EX4 and EX5 inventory reports the container, program type, build value, the copyright, link and version properties, and the resource table. The code body and resource payloads are listed as stored byte ranges; REA does not decrypt, decompress, disassemble or decompile them. #property description and other source facts are not in the readable header.",
     createReader: (path, options) =>
-      new MqlProgramArtifactReader(path, sourceOf(options)),
+      new MqlProgramArtifactReader(
+        path,
+        sourceOf(options),
+        options.readerLimits?.expanded_bytes,
+      ),
   }),
   mcuboot: container("mcuboot", {
     roleContainer: true,

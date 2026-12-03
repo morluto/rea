@@ -253,15 +253,9 @@ export const ARTIFACT_FORMAT_RECOGNIZERS: readonly ArtifactFormatRecognizer[] =
     },
     whenClaimed("n64-rom", n64RomRecognition),
     when("zip", hasZipSignature),
-    when("godot-pck", hasGodotPckHeader),
-    when("unityfs", hasUnityFsHeader),
-    when(
-      "wxapkg",
-      (prefix) => hasWxapkgEncryptedMagic(prefix) || hasWxapkgHeader(prefix),
-    ),
-    when("apple-img4", hasImage4Prefix),
-    when("mql-program", hasMqlProgramMagic),
-    // A ustar or GNU header, or a gzip member whose first block is one.
+    // A ustar or GNU header, or a gzip member whose first block is one. Its
+    // magic and checksum at 257 outrank the printable magics below, which a
+    // tar's first member name can spell, such as `GDPC`, `UnityFS` or `EX-`.
     ({ prefix }) => {
       if (recognizeTarPrefix(prefix) !== undefined)
         return { state: "recognized", format: "tar" };
@@ -270,6 +264,14 @@ export const ARTIFACT_FORMAT_RECOGNIZERS: readonly ArtifactFormatRecognizer[] =
         ? undefined
         : { state: "refused", format: "tar", reason };
     },
+    when("godot-pck", hasGodotPckHeader),
+    when("unityfs", hasUnityFsHeader),
+    when(
+      "wxapkg",
+      (prefix) => hasWxapkgEncryptedMagic(prefix) || hasWxapkgHeader(prefix),
+    ),
+    when("apple-img4", hasImage4Prefix),
+    when("mql-program", hasMqlProgramMagic),
     when("dds", hasDdsHeader),
     when("glb", hasGlbHeader),
     when("ktx", hasKtx1Identifier),

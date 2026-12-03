@@ -11,6 +11,9 @@ import {
   createTestTempFile,
 } from "../../tests/fixtures/temporaryDirectory.js";
 import { scanCanonicalArtifactInventory } from "../../tests/fixtures/artifactInventory.js";
+import { collectEntries } from "../../tests/fixtures/artifactEntries.js";
+import { MqlProgramArtifactReader } from "./MqlProgramArtifactReader.js";
+import { MQL_PROGRAM_RESOURCE_RECORD_BYTES } from "../domain/mqlProgram.js";
 
 it("inventories an EX5 program and extracts its stored ranges unchanged", async () => {
   const body = Buffer.from("opaque-code-body");
@@ -92,4 +95,39 @@ it("refuses a truncated header with the format and extent", async () => {
   await expect(scanCanonicalArtifactInventory(path)).rejects.toMatchObject({
     reason: "truncated",
   });
+});
+
+it("charges every resource record that shares one payload against expanded_bytes", async () => {
+  // Three records name the first 16-byte payload; with the 17-byte body the
+  // entries declare 65 readable bytes although the file stores fewer.
+  const bytes = mqlProgram({
+    resources: ["a", "b", "c"].map((name) => ({
+      name,
+      payload: Buffer.alloc(16, name),
+    })),
+  });
+  const table = bytes.readUInt32LE(0x18);
+  for (const record of [1, 2])
+    bytes.writeUInt32LE(0, table + record * MQL_PROGRAM_RESOURCE_RECORD_BYTES);
+  const path = await createTestTempFile("rea-ex5-", "Shared.ex5", bytes);
+
+  const admitted = new MqlProgramArtifactReader(path, undefined, 65);
+  try {
+    expect(await collectEntries(admitted)).toHaveLength(4);
+  } finally {
+    await admitted.close();
+  }
+  const refused = new MqlProgramArtifactReader(path, undefined, 64);
+  try {
+    await expect(collectEntries(refused)).rejects.toMatchObject({
+      reason: "limit",
+      readerLimit: {
+        parameter: "artifact_limits.expanded_bytes",
+        effective_value: 64,
+        required_value: 65,
+      },
+    });
+  } finally {
+    await refused.close();
+  }
 });

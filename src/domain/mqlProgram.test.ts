@@ -107,6 +107,17 @@ describe("MetaTrader program header", () => {
     expect(metadata.body).toEqual({ offset: 0x2e8, length: 2 });
   });
 
+  it("keeps a leading U+FEFF in property text and resource names", () => {
+    const { metadata, regions } = layoutOf(
+      mqlProgram({
+        link: "\ufeffhttps://example.test",
+        resources: [{ name: "\ufeffres\\a.bmp", payload: Buffer.from("x") }],
+      }),
+    );
+    expect(metadata.properties.link.text).toBe("\ufeffhttps://example.test");
+    expect(regions[1]?.metadata.name).toBe("\ufeffres\\a.bmp");
+  });
+
   it("keeps an unknown program type code and empty or ill-formed slots", () => {
     const bytes = mqlProgram({ programType: 7, copyright: "" });
     // A lone high surrogate in the link slot.

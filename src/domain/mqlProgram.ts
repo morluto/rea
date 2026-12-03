@@ -107,7 +107,11 @@ const reader = (bytes: Uint8Array): BinaryReader =>
   );
 
 /** Refuses lone surrogates instead of substituting U+FFFD. */
-const STRICT_UTF16LE = new TextDecoder("utf-16le", { fatal: true });
+// Slot text is declared content, so a leading U+FEFF is kept, not stripped.
+const STRICT_UTF16LE = new TextDecoder("utf-16le", {
+  fatal: true,
+  ignoreBOM: true,
+});
 
 /** UTF-16LE text up to the first NUL unit; null when not well-formed. */
 const utf16Text = (
