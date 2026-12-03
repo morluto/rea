@@ -1007,6 +1007,7 @@
 * **native:** change the Mach-O source size when simulating a mutation ([#15798](https://github.com/morluto/rea/issues/15798)) ([044f330](https://github.com/morluto/rea/commit/044f3309a8b89c703528488d65af41410baadaae))
 * **native:** give the unaligned FAT slice case its spare byte explicitly ([0bfff49](https://github.com/morluto/rea/commit/0bfff49176c0df91947f574c77f3dc6bb7bd19f0)), refs [#15534](https://github.com/morluto/rea/issues/15534)
 * **native:** share dispatch environment fixtures ([#16357](https://github.com/morluto/rea/issues/16357)) ([059f129](https://github.com/morluto/rea/commit/059f12937787933db2b63c4f56da0fd85479b2ab))
+* **native:** share empty Swift dispatch coverage fixtures ([#16473](https://github.com/morluto/rea/issues/16473)) ([803ec4a](https://github.com/morluto/rea/commit/803ec4aca8a8168f6387b10b1f644ba2a5c6097a))
 * **native:** share Objective-C dispatch projection fixtures ([#15892](https://github.com/morluto/rea/issues/15892)) ([65b4706](https://github.com/morluto/rea/commit/65b4706819762a06d4d81c0f349b3ab7fbf1a8eb))
 * **native:** share successful export report fixtures ([#16196](https://github.com/morluto/rea/issues/16196)) ([f0e6a76](https://github.com/morluto/rea/commit/f0e6a766f6042160084712dd8f214c4334b515ff))
 * **nds:** share directory-chain fixture ([#15480](https://github.com/morluto/rea/issues/15480)) ([43e69a3](https://github.com/morluto/rea/commit/43e69a39845917381e0b1c36aa3ad12f4d0ad751))
