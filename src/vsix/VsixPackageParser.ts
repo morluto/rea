@@ -9,6 +9,7 @@ import { isRecord } from "../kernel/isRecord.js";
 import { accountZipMemberRegion } from "../domain/zip/zipMemberRegion.js";
 import {
   decodeLimit,
+  hostRangeErrorKind,
   malformedInput,
   unrecognizedInput,
   ParseFailureError,
@@ -635,7 +636,8 @@ const addDefaultCommandTitles = (
   let messages: unknown;
   try {
     messages = JSON.parse(text);
-  } catch {
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error;
     // JSONC allows comments and trailing commas in localization catalogs.
     const errors: ParseError[] = [];
     try {
@@ -643,8 +645,11 @@ const addDefaultCommandTitles = (
       if (root?.type === "object" && errors.length === 0)
         messages = getNodeValue(root);
     } catch (error) {
-      // The JSONC parser can exceed its call stack on deeply nested input.
-      if (!(error instanceof RangeError)) throw error;
+      if (hostRangeErrorKind(error) !== "stack-overflow") throw error;
+      limitations.push(
+        "Default command titles were not read: extension/package.nls.json exceeds the JSONC parser's nesting capacity.",
+      );
+      return;
     }
   }
   if (!isRecord(messages)) {
