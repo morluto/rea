@@ -31,9 +31,11 @@ services:
       resources:
         limits:
           memory: 12g
-    # The image's ENTRYPOINT is `rea`, so overriding only `command` would run
-    # `rea sleep infinity` and crash-loop. Override the entrypoint instead to
-    # keep the service alive for `docker compose exec rea rea <subcommand>`.
+    # The image's ENTRYPOINT is `rea` (a PATH wrapper that fills in
+    # REA_<tool> provider paths), so overriding only `command` would run
+    # `rea sleep infinity` and crash-loop. Override the entrypoint instead
+    # to keep the service alive for `docker compose exec rea rea <subcommand>`,
+    # which still goes through the wrapper because it lives at `rea` itself.
     entrypoint: ["sleep", "infinity"]
 
   adb:

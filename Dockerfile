@@ -170,16 +170,29 @@ RUN if [ "$WITH_PLAYWRIGHT" = "1" ]; then \
    && chmod -R a+rX /ms-playwright; \
     fi
 
-# Entrypoint wrapper: only expose provider paths that actually exist in this
-# image. Setting REA_JADX_MCP_JAR or GHIDRA_INSTALL_DIR unconditionally would
-# make `rea doctor` report "configured but broken" for tools that are simply
-# not installed.
-COPY --chmod=0755 <<'SCRIPT' /usr/local/bin/rea-entrypoint
+# Provider-path wrapper. Lives at `/usr/local/bin/rea` itself, not as a
+# separate ENTRYPOINT, because `docker compose exec rea rea <cmd>` and
+# `docker exec <ctr> rea <cmd>` BYPASS the image's ENTRYPOINT — a wrapper
+# at any other path would never run for them, and REA would not see the
+# bundled engines. Putting the wrapper at the `rea` name on PATH means
+# every invocation flows through it. The `[ -z ]` guards preserve
+# caller-supplied values (`-e REA_JADX_MCP_JAR=/mounted.jar` still wins
+# over the bundled jar), per AGENTS.md's rule that formatted inputs and
+# paths stay the caller's choice. The `-f`/`-d` checks keep `rea doctor`
+# in a minimal image reporting `not_configured` rather than "broken".
+RUN mv /usr/local/bin/rea /usr/local/bin/rea-npm
+COPY --chmod=0755 <<'SCRIPT' /usr/local/bin/rea
 #!/bin/sh
-[ -x /usr/local/bin/apktool ]      && export REA_APKTOOL_COMMAND=/usr/local/bin/apktool
-[ -f /opt/jadx-headless-mcp.jar ]  && export REA_JADX_MCP_JAR=/opt/jadx-headless-mcp.jar
-[ -d /opt/ghidra ]                 && export GHIDRA_INSTALL_DIR=/opt/ghidra
-exec rea "$@"
+if [ -z "${REA_APKTOOL_COMMAND-}" ] && [ -x /usr/local/bin/apktool ]; then
+  export REA_APKTOOL_COMMAND=/usr/local/bin/apktool
+fi
+if [ -z "${REA_JADX_MCP_JAR-}" ] && [ -f /opt/jadx-headless-mcp.jar ]; then
+  export REA_JADX_MCP_JAR=/opt/jadx-headless-mcp.jar
+fi
+if [ -z "${GHIDRA_INSTALL_DIR-}" ] && [ -d /opt/ghidra ]; then
+  export GHIDRA_INSTALL_DIR=/opt/ghidra
+fi
+exec /usr/local/bin/rea-npm "$@"
 SCRIPT
 
 ENV JAVA_HOME=/opt/jdk \
@@ -196,5 +209,5 @@ RUN mkdir -p /work && chown node:node /work
 USER node
 WORKDIR /work
 
-ENTRYPOINT ["/usr/local/bin/rea-entrypoint"]
+ENTRYPOINT ["rea"]
 CMD ["mcp"]
