@@ -44,7 +44,7 @@ export const generatedRecordId = (
 ) => {
   const lists = new Map<
     string,
-    | { readonly field: string; readonly generated: ReadonlySet<string> }
+    | { readonly field: string; readonly selectors: ReadonlySet<string> }
     | undefined
   >();
   return (pointer: string): boolean => {
@@ -60,24 +60,12 @@ export const generatedRecordId = (
       const paired = Array.isArray(after)
         ? pairRecordsById(after, Array.isArray(before) ? before : [])
         : undefined;
-      lists.set(
-        list,
-        paired === undefined
-          ? undefined
-          : {
-              field: paired.idField,
-              generated: new Set(
-                paired.newer.keys.filter(
-                  (_, index) => paired.generated[index] === true,
-                ),
-              ),
-            },
-      );
+      lists.set(list, paired?.generatedIds);
     }
     const paired = lists.get(list);
     if (paired === undefined || field !== paired.field || member === undefined)
       return false;
-    return paired.generated.has(member);
+    return paired.selectors.has(member);
   };
 };
 

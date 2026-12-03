@@ -345,119 +345,149 @@ function* parseRegisterTemplatesSteps(
 }
 
 interface PersistentRegNode {
+  readonly ownerId: number;
   readonly key: string;
-  readonly prio: number;
-  readonly item: SvdRegItemTemplate;
-  readonly left: PersistentRegNode | null;
-  readonly right: PersistentRegNode | null;
-  readonly totalFrames: bigint;
+  height: number;
+  item: SvdRegItemTemplate;
+  left: PersistentRegNode | null;
+  right: PersistentRegNode | null;
+  totalFrames: bigint;
 }
 
-const hashTreapKey = (key: string): number => {
-  let h = 0x811c_9dc5;
-  for (let i = 0; i < key.length; i += 1) {
-    h ^= key.charCodeAt(i);
-    h = Math.imul(h, 0x0100_0193);
+interface SvdTreeBudget {
+  readonly maxNodes: bigint;
+  allocatedNodes: bigint;
+  memoizedFrames: bigint;
+  nextOwnerId: number;
+}
+
+const avlHeight = (node: PersistentRegNode | null): number =>
+  node === null ? 0 : node.height;
+
+const syncAvlNode = (node: PersistentRegNode): PersistentRegNode => {
+  const hl = avlHeight(node.left);
+  const hr = avlHeight(node.right);
+  node.height = (hl > hr ? hl : hr) + 1;
+  node.totalFrames =
+    node.item.expandedFrames +
+    (node.left?.totalFrames ?? 0n) +
+    (node.right?.totalFrames ?? 0n);
+  return node;
+};
+
+const ownAvlNode = (
+  node: PersistentRegNode,
+  ownerId: number,
+  budget: SvdTreeBudget,
+): PersistentRegNode | null => {
+  if (node.ownerId === ownerId) return node;
+  if (budget.allocatedNodes + 1n > budget.maxNodes) return null;
+  budget.allocatedNodes += 1n;
+  return {
+    ownerId,
+    key: node.key,
+    height: node.height,
+    item: node.item,
+    left: node.left,
+    right: node.right,
+    totalFrames: node.totalFrames,
+  };
+};
+
+const rotateAvlRight = (
+  y: PersistentRegNode,
+  ownerId: number,
+  budget: SvdTreeBudget,
+): PersistentRegNode | null => {
+  const x = ownAvlNode(y.left!, ownerId, budget);
+  if (x === null) return null;
+  y.left = x.right;
+  syncAvlNode(y);
+  x.right = y;
+  return syncAvlNode(x);
+};
+
+const rotateAvlLeft = (
+  x: PersistentRegNode,
+  ownerId: number,
+  budget: SvdTreeBudget,
+): PersistentRegNode | null => {
+  const y = ownAvlNode(x.right!, ownerId, budget);
+  if (y === null) return null;
+  x.right = y.left;
+  syncAvlNode(x);
+  y.left = x;
+  return syncAvlNode(y);
+};
+
+const rebalanceAvlNode = (
+  node: PersistentRegNode,
+  ownerId: number,
+  budget: SvdTreeBudget,
+): PersistentRegNode | null => {
+  syncAvlNode(node);
+  const balance = avlHeight(node.left) - avlHeight(node.right);
+  if (balance > 1) {
+    const left = node.left!;
+    if (avlHeight(left.left) < avlHeight(left.right)) {
+      const ownedLeft = ownAvlNode(left, ownerId, budget);
+      if (ownedLeft === null) return null;
+      const rotated = rotateAvlLeft(ownedLeft, ownerId, budget);
+      if (rotated === null) return null;
+      node.left = rotated;
+    }
+    return rotateAvlRight(node, ownerId, budget);
   }
-  h ^= h >>> 16;
-  h = Math.imul(h, 0x85eb_ca6b);
-  h ^= h >>> 13;
-  return h >>> 0;
-};
-
-const makeRegNode = (
-  key: string,
-  prio: number,
-  item: SvdRegItemTemplate,
-  left: PersistentRegNode | null,
-  right: PersistentRegNode | null,
-): PersistentRegNode => ({
-  key,
-  prio,
-  item,
-  left,
-  right,
-  totalFrames:
-    item.expandedFrames +
-    (left?.totalFrames ?? 0n) +
-    (right?.totalFrames ?? 0n),
-});
-
-const rotateRight = (node: PersistentRegNode): PersistentRegNode => {
-  const l = node.left!;
-  const newNode = makeRegNode(
-    node.key,
-    node.prio,
-    node.item,
-    l.right,
-    node.right,
-  );
-  return makeRegNode(l.key, l.prio, l.item, l.left, newNode);
-};
-
-const rotateLeft = (node: PersistentRegNode): PersistentRegNode => {
-  const r = node.right!;
-  const newNode = makeRegNode(
-    node.key,
-    node.prio,
-    node.item,
-    node.left,
-    r.left,
-  );
-  return makeRegNode(r.key, r.prio, r.item, newNode, r.right);
+  if (balance < -1) {
+    const right = node.right!;
+    if (avlHeight(right.right) < avlHeight(right.left)) {
+      const ownedRight = ownAvlNode(right, ownerId, budget);
+      if (ownedRight === null) return null;
+      const rotated = rotateAvlRight(ownedRight, ownerId, budget);
+      if (rotated === null) return null;
+      node.right = rotated;
+    }
+    return rotateAvlLeft(node, ownerId, budget);
+  }
+  return node;
 };
 
 const upsertRegNode = (
-  root: PersistentRegNode | null,
+  node: PersistentRegNode | null,
   key: string,
   item: SvdRegItemTemplate,
-): PersistentRegNode => {
-  const prio = hashTreapKey(key);
-  const path: {
-    readonly node: PersistentRegNode;
-    readonly wentLeft: boolean;
-  }[] = [];
-  let cur = root;
-  while (cur !== null && cur.key !== key) {
-    const wentLeft = key < cur.key;
-    path.push({ node: cur, wentLeft });
-    cur = wentLeft ? cur.left : cur.right;
+  ownerId: number,
+  budget: SvdTreeBudget,
+): PersistentRegNode | null => {
+  if (node === null) {
+    if (budget.allocatedNodes + 1n > budget.maxNodes) return null;
+    budget.allocatedNodes += 1n;
+    return {
+      ownerId,
+      key,
+      height: 1,
+      item,
+      left: null,
+      right: null,
+      totalFrames: item.expandedFrames,
+    };
   }
-
-  let rebuilt: PersistentRegNode =
-    cur !== null
-      ? makeRegNode(key, cur.prio, item, cur.left, cur.right)
-      : makeRegNode(key, prio, item, null, null);
-
-  for (let i = path.length - 1; i >= 0; i -= 1) {
-    const step = path[i]!;
-    if (step.wentLeft) {
-      const updated = makeRegNode(
-        step.node.key,
-        step.node.prio,
-        step.node.item,
-        rebuilt,
-        step.node.right,
-      );
-      rebuilt =
-        updated.left !== null && updated.left.prio > updated.prio
-          ? rotateRight(updated)
-          : updated;
-    } else {
-      const updated = makeRegNode(
-        step.node.key,
-        step.node.prio,
-        step.node.item,
-        step.node.left,
-        rebuilt,
-      );
-      rebuilt =
-        updated.right !== null && updated.right.prio > updated.prio
-          ? rotateLeft(updated)
-          : updated;
-    }
+  const owned = ownAvlNode(node, ownerId, budget);
+  if (owned === null) return null;
+  if (key === owned.key) {
+    owned.item = item;
+    return syncAvlNode(owned);
   }
-  return rebuilt;
+  if (key < owned.key) {
+    const nextLeft = upsertRegNode(owned.left, key, item, ownerId, budget);
+    if (nextLeft === null) return null;
+    owned.left = nextLeft;
+  } else {
+    const nextRight = upsertRegNode(owned.right, key, item, ownerId, budget);
+    if (nextRight === null) return null;
+    owned.right = nextRight;
+  }
+  return rebalanceAvlNode(owned, ownerId, budget);
 };
 
 interface ResolvedPeripheralLayout {
@@ -481,14 +511,17 @@ interface UnnamedSlotCounter {
   nextId: number;
 }
 
+const MAX_MEASURABLE_SVD_WORK = BigInt(MAX_LITERAL_POOL_SVD_XML_NODES) + 1n;
+
 function* resolvePeripheralLayoutSteps(
   startName: string,
   byName: ReadonlyMap<string, RawSvdPeripheral>,
   deviceDefaultBits: number | null,
   memo: Map<string, ResolvedPeripheralLayout>,
   unnamedCounter: UnnamedSlotCounter,
+  treeBudget: SvdTreeBudget,
   cursor: SvdCooperativeCursor,
-): Generator<"step", ResolvedPeripheralLayout, void> {
+): Generator<"step", ResolvedPeripheralLayout | null, void> {
   const existing = memo.get(startName);
   if (existing !== undefined) return existing;
 
@@ -542,6 +575,7 @@ function* resolvePeripheralLayoutSteps(
       };
     } else if (node.ownRegTemplates !== null) {
       let regTree = running.kind === "registers" ? running.regTree : null;
+      const ownerId = (treeBudget.nextOwnerId += 1);
       for (let t = 0; t < node.ownRegTemplates.length; t += 1) {
         cursor.stepsSinceYield += 1;
         if (cursor.stepsSinceYield >= SVD_COOPERATIVE_STEP) {
@@ -553,7 +587,15 @@ function* resolvePeripheralLayoutSteps(
           tmpl.name !== null
             ? `N:${tmpl.name}`
             : `U:${String((unnamedCounter.nextId += 1))}`;
-        regTree = upsertRegNode(regTree, key, tmpl);
+        const updatedTree = upsertRegNode(
+          regTree,
+          key,
+          tmpl,
+          ownerId,
+          treeBudget,
+        );
+        if (updatedTree === null) return null;
+        regTree = updatedTree;
       }
       next = {
         kind: "registers",
@@ -577,6 +619,14 @@ function* resolvePeripheralLayoutSteps(
       };
     } else {
       next = makeEmptyLayout(effectiveDefaultBits);
+    }
+    if (next.kind === "blocks") {
+      treeBudget.memoizedFrames += BigInt(next.blocks.length);
+    } else if (next.kind === "registers" && next.regTree !== null) {
+      treeBudget.memoizedFrames += next.regTree.totalFrames;
+    }
+    if (treeBudget.memoizedFrames >= MAX_MEASURABLE_SVD_WORK) {
+      return null;
     }
     memo.set(node.name, next);
     running = next;
@@ -1118,23 +1168,14 @@ function* collectRawSvdPeripheralsSteps(
 
 function* expandSvdIntervalsSteps(
   rawEntries: readonly RawSvdPeripheral[],
-  byName: ReadonlyMap<string, RawSvdPeripheral>,
-  deviceDefaultBits: number | null,
-  memo: Map<string, ResolvedPeripheralLayout>,
-  unnamedCounter: { nextId: number },
+  memo: ReadonlyMap<string, ResolvedPeripheralLayout>,
   cursor: SvdCooperativeCursor,
 ): Generator<"step", SvdAddressInterval[], void> {
   const intervals: SvdAddressInterval[] = [];
 
   for (const entry of rawEntries) {
-    const resolved = yield* resolvePeripheralLayoutSteps(
-      entry.name,
-      byName,
-      deviceDefaultBits,
-      memo,
-      unnamedCounter,
-      cursor,
-    );
+    const resolved = memo.get(entry.name);
+    if (resolved === undefined) continue;
     let descriptors: readonly RelativeSpanDescriptor[] = [];
     if (resolved.kind === "blocks") {
       descriptors = resolved.blocks;
@@ -1173,14 +1214,13 @@ function* expandSvdIntervalsSteps(
   return intervals;
 }
 
-const MAX_MEASURABLE_SVD_WORK = BigInt(MAX_LITERAL_POOL_SVD_XML_NODES) + 1n;
-
 function* measurePeripheralWorkSteps(
   rawEntries: readonly RawSvdPeripheral[],
   byName: ReadonlyMap<string, RawSvdPeripheral>,
   deviceDefaultBits: number | null,
   memo: Map<string, ResolvedPeripheralLayout>,
   unnamedCounter: { nextId: number },
+  treeBudget: SvdTreeBudget,
   cursor: SvdCooperativeCursor,
 ): Generator<
   "step",
@@ -1210,8 +1250,19 @@ function* measurePeripheralWorkSteps(
       deviceDefaultBits,
       memo,
       unnamedCounter,
+      treeBudget,
       cursor,
     );
+    if (resolved === null) {
+      const lowerBound =
+        treeBudget.memoizedFrames > treeBudget.maxNodes
+          ? treeBudget.memoizedFrames
+          : treeBudget.maxNodes + 1n;
+      return {
+        totalRequired: lowerBound,
+        cappedAtCeiling: true,
+      };
+    }
     if (resolved.kind === "blocks") {
       totalIntervals += BigInt(resolved.blocks.length);
     } else if (resolved.kind === "registers" && resolved.regTree !== null) {
@@ -1289,6 +1340,13 @@ export function* parseSvdPeripheralSpansSteps(
   const { rawEntries, byName } = rawResult.value;
   const memo = new Map<string, ResolvedPeripheralLayout>();
   const unnamedCounter = { nextId: 0 };
+  const treeBudget: SvdTreeBudget = {
+    maxNodes: BigInt(maxSvdNodes),
+    allocatedNodes: 0n,
+    memoizedFrames: 0n,
+    // not-an-allowance: monotonic generation identifier for persistent AVL copy-on-write
+    nextOwnerId: 0,
+  };
 
   const { totalRequired, cappedAtCeiling } = yield* measurePeripheralWorkSteps(
     rawEntries,
@@ -1296,6 +1354,7 @@ export function* parseSvdPeripheralSpansSteps(
     deviceDefaultBits,
     memo,
     unnamedCounter,
+    treeBudget,
     cursor,
   );
   if (totalRequired > BigInt(maxSvdNodes)) {
@@ -1312,14 +1371,7 @@ export function* parseSvdPeripheralSpansSteps(
     );
   }
 
-  const intervals = yield* expandSvdIntervalsSteps(
-    rawEntries,
-    byName,
-    deviceDefaultBits,
-    memo,
-    unnamedCounter,
-    cursor,
-  );
+  const intervals = yield* expandSvdIntervalsSteps(rawEntries, memo, cursor);
   const segments = yield* buildDisjointSegmentsSteps(intervals);
   return ok({
     peripheralCount: rawEntries.length,

@@ -1091,5 +1091,65 @@ describe("firmwareLiteralPools domain scanner", () => {
       expect(ovChainRes.value.intervals).toHaveLength(12_000);
     }
     expect(performance.now() - ovStart).toBeLessThan(5000);
+
+    // 10. Adversarial register names chosen so legacy FNV-1a treap priorities decreased monotonically
+    // stay logarithmically balanced in the persistent AVL tree and enforce pre-allocation max_svd_nodes.
+    const legacyHash = (key: string): number => {
+      let h = 0x811c_9dc5;
+      for (let i = 0; i < key.length; i += 1) {
+        h ^= key.charCodeAt(i);
+        h = Math.imul(h, 0x0100_0193);
+      }
+      h ^= h >>> 16;
+      h = Math.imul(h, 0x85eb_ca6b);
+      h ^= h >>> 13;
+      return h >>> 0;
+    };
+    const adversarialNames: string[] = [];
+    let bestPrio = 0xffff_ffff;
+    for (let idx = 0; adversarialNames.length < 300; idx += 1) {
+      const prefix = `A${String(adversarialNames.length).padStart(4, "0")}_`;
+      let probe = 0;
+      let chosen = `${prefix}0`;
+      let chosenPrio = legacyHash(`N:${chosen}`);
+      while (chosenPrio >= bestPrio && probe < 2048) {
+        probe += 1;
+        const cand = `${prefix}${String(probe)}`;
+        const p = legacyHash(`N:${cand}`);
+        if (p < bestPrio) {
+          chosen = cand;
+          chosenPrio = p;
+          break;
+        }
+      }
+      if (chosenPrio < bestPrio) {
+        bestPrio = chosenPrio;
+      }
+      adversarialNames.push(chosen);
+      if (idx > 5_000) break;
+    }
+    const advPeriphs = adversarialNames
+      .map((regName, i) => {
+        const derived =
+          i < adversarialNames.length - 1
+            ? ` derivedFrom="ADV_${String(i + 1)}"`
+            : "";
+        return `<peripheral${derived}><name>ADV_${String(i)}</name><baseAddress>0x${(0x7000_0000 + i * 0x1000).toString(16)}</baseAddress><size>32</size><registers><register><name>${regName}</name><addressOffset>0x${(i * 4).toString(16)}</addressOffset></register></registers></peripheral>`;
+      })
+      .join("");
+    const advXml = `<device><peripherals>${advPeriphs}</peripherals></device>`;
+    const advPreAllocRefused = parseSvdPeripheralSpans(advXml, 2_500);
+    expect(advPreAllocRefused.ok).toBe(false);
+    if (
+      !advPreAllocRefused.ok &&
+      advPreAllocRefused.error.failure.kind === "limit"
+    ) {
+      expect(advPreAllocRefused.error.failure.limit.name).toBe("max_svd_nodes");
+    }
+    const advAccepted = parseSvdPeripheralSpans(advXml, 60_000);
+    expect(advAccepted.ok).toBe(true);
+    if (advAccepted.ok) {
+      expect(advAccepted.value.peripheralCount).toBe(300);
+    }
   });
 });

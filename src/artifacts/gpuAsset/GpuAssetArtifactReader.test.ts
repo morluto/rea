@@ -137,7 +137,70 @@ describe("DDS headers", () => {
     },
   );
 
-  it.each([66, 68, 69, 100, 114])(
+  it.each([
+    { dxgiFormat: 66, width: 9, pitch: 2, layers: 2, expected: 14 },
+    { dxgiFormat: 68, width: 6, pitch: 12, layers: 1, expected: 44 },
+    { dxgiFormat: 69, width: 6, pitch: 12, layers: 1, expected: 44 },
+  ])(
+    "rounds each mip row of packed DXGI format $dxgiFormat before sizing the payload",
+    async ({ dxgiFormat, width, pitch, layers, expected }) => {
+      for (const [delta, extent] of [
+        [0, "consistent"],
+        [-1, "truncated"],
+        [1, "trailing-bytes"],
+      ] as const) {
+        const bytes = ddsDx10Fixture(dxgiFormat, expected + delta, {
+          width,
+          height: 3,
+          pitch,
+          mips: 2,
+          layers,
+        });
+        const result = await read("dds", bytes);
+        expect(result.metadata).toMatchObject({
+          dx10: { dxgi_format: dxgiFormat, array_size: layers },
+          expected_payload_bytes: expected,
+          payload_bytes: expected + delta,
+          extent_check: extent,
+        });
+        expect(
+          result.contents.get("payload.bin")?.equals(bytes.subarray(148)),
+        ).toBe(true);
+      }
+    },
+  );
+
+  it.each(["RGBG", "GRGB"])("sizes legacy packed %s rows", async (fourCc) => {
+    // Four texels have two four-byte RGB pairs in each of three rows.
+    const bytes = ddsDx10Fixture(68, 23, { width: 4, height: 3, pitch: 8 });
+    const header = bytes.subarray(0, 128);
+    header.write(fourCc, 84, "latin1");
+    const payload = bytes.subarray(148);
+    const result = await read("dds", Buffer.concat([header, payload]));
+    expect(result.metadata).toMatchObject({
+      four_cc: fourCc,
+      dx10: null,
+      expected_payload_bytes: 24,
+      payload_bytes: 23,
+      extent_check: "truncated",
+    });
+    expect(result.contents.get("payload.bin")?.equals(payload)).toBe(true);
+  });
+
+  it("leaves a padded packed DDS pitch unresolved", async () => {
+    const bytes = ddsDx10Fixture(66, 12, { width: 9, height: 3, pitch: 4 });
+    const result = await read("dds", bytes);
+    expect(result.metadata).toMatchObject({
+      expected_payload_bytes: null,
+      payload_bytes: 12,
+      extent_check: "consistent",
+    });
+    expect(result.coverage[0]?.limitations).toContain(
+      "The DDS rows are padded to a declared pitch; the payload size was not derived.",
+    );
+  });
+
+  it.each([100, 114])(
     "does not derive a payload size for DXGI format %i",
     async (dxgiFormat) => {
       const result = await read("dds", ddsDx10Fixture(dxgiFormat, 17));

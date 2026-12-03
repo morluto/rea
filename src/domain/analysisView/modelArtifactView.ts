@@ -231,24 +231,12 @@ export const projectModelArtifactView = (
       },
       coverage: completeWithinViewCoverage(1),
     });
-  const rows =
+  const [rows, selectedNames, lookup] =
     view.collection === "tensors"
-      ? report.tensors
+      ? ([report.tensors, view.names, names] as const)
       : view.collection === "metadata"
-        ? report.metadata
-        : typeRows;
-  const selectedNames =
-    view.collection === "tensors"
-      ? view.names
-      : view.collection === "metadata"
-        ? view.keys
-        : view.types;
-  const lookup =
-    view.collection === "tensors"
-      ? names
-      : view.collection === "metadata"
-        ? keys
-        : typeIndices;
+        ? ([report.metadata, view.keys, keys] as const)
+        : ([typeRows, view.types, typeIndices] as const);
   const indices = filterSet(view.indices);
   const types =
     view.collection === "tensors" && view.types !== undefined

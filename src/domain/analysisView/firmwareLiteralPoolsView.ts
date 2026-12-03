@@ -17,11 +17,12 @@ import {
   type AnalysisViewParent,
 } from "./analysisViewParent.js";
 import {
-  assertOwnedView,
+  ownedView,
   type AdmittedView,
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
-import { selectViewRows } from "./selectViewRows.js";
+import { indexedRow, selectViewRows } from "./selectViewRows.js";
+import { viewParentIdentity } from "./viewParentIdentity.js";
 
 export const SUMMARY_TOP_MMIO_GROUP_LIMIT = 16;
 
@@ -100,16 +101,16 @@ const matchesFilter = (
 /** Project summary or paged MMIO groups and resolved references from retained literal-pool Evidence. */
 export const projectFirmwareLiteralPoolsView = (
   parent: AnalysisViewParent,
-  view: AdmittedView,
+  admitted: AdmittedView,
 ) => {
-  if (view.kind !== "summary" && view.kind !== "firmware-literal-pools") {
+  const view = ownedView<
+    SummaryAnalysisView | z.output<typeof firmwareLiteralPoolsViewRequestSchema>
+  >(admitted, "summary", "firmware-literal-pools");
+  if (view === undefined) {
     return invalidAnalysisView(
       'Firmware literal-pools Evidence supports summary and view {kind:"firmware-literal-pools",collection:"mmio_summary"|"references",offset,limit}.',
     );
   }
-  assertOwnedView<
-    SummaryAnalysisView | z.output<typeof firmwareLiteralPoolsViewRequestSchema>
-  >(view, "summary", "firmware-literal-pools");
   const parsed = readReport(parent);
   if (!parsed.ok) return parsed;
   const r = parsed.value;
@@ -125,9 +126,7 @@ export const projectFirmwareLiteralPoolsView = (
     limitation_count: r.limitations.length,
   };
   const shared = {
-    parent_evidence_id: parent.evidenceId,
-    parent_operation: "inspect_firmware_literal_pools" as const,
-    parent_digest: parent.evidenceId.slice(3),
+    ...viewParentIdentity(parent, "inspect_firmware_literal_pools"),
     artifact: { path: r.artifact.path, sha256: r.artifact.sha256 },
     limitations: boundedViewLimitations(parent, r.limitations),
     unknowns: [] as string[],
@@ -157,13 +156,13 @@ export const projectFirmwareLiteralPoolsView = (
           r.mmio_summary,
           view,
           hasFilter ? (row) => matchesFilter(row, view) : undefined,
-          (row, source_index) => ({ ...row, source_index }),
+          indexedRow,
         )
       : selectViewRows(
           r.references,
           view,
           hasFilter ? (row) => matchesFilter(row, view) : undefined,
-          (row, source_index) => ({ ...row, source_index }),
+          indexedRow,
         );
   return ok({
     ...shared,

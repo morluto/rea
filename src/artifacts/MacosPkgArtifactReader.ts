@@ -1091,20 +1091,7 @@ export class MacosPkgArtifactReader implements ArtifactReader {
     if (!parsed.ok) {
       const item = refusalFromParse(parsed.error, entry.path);
       metadata.refusals.push(item);
-      if (role === "scripts")
-        this.#mergeScripts(metadata, {
-          present: true,
-          compression,
-          preinstall: false,
-          postinstall: false,
-          members: [],
-        });
-      else
-        this.#mergePayload(metadata, {
-          present: true,
-          compression,
-          members: [],
-        });
+      this.#mergeArchiveMetadata(metadata, role, compression, []);
       return 0;
     }
     // An alias shares a retained buffer, but reading or materializing it
@@ -1142,22 +1129,13 @@ export class MacosPkgArtifactReader implements ArtifactReader {
       admittedMembers.push(member);
     }
     expansionState.retainedMembers += admittedMembers.length;
-    const names = admittedMembers.map((member) => basename(member.name));
     this.#keepStoredArchive(entry, parsed.value.compression);
-    if (role === "scripts")
-      this.#mergeScripts(metadata, {
-        present: true,
-        compression: parsed.value.compression,
-        preinstall: names.includes("preinstall"),
-        postinstall: names.includes("postinstall"),
-        members: cpioMetadataMembers(admittedMembers),
-      });
-    else
-      this.#mergePayload(metadata, {
-        present: true,
-        compression: parsed.value.compression,
-        members: cpioMetadataMembers(admittedMembers),
-      });
+    this.#mergeArchiveMetadata(
+      metadata,
+      role,
+      parsed.value.compression,
+      admittedMembers,
+    );
     for (const [index, member] of admittedMembers.entries()) {
       const stripped = cpioRelativePath(member.name);
       if (stripped === null) continue;
@@ -1241,40 +1219,32 @@ export class MacosPkgArtifactReader implements ArtifactReader {
     this.#entries.set(entry.adapterKey, { ...entry, path });
   }
 
-  #mergeScripts(
+  #mergeArchiveMetadata(
     metadata: MacosPkgMetadata,
-    next: MacosPkgMetadata["scripts"],
+    role: "scripts" | "payload",
+    compression: PayloadCompression,
+    admittedMembers: readonly CpioMember[],
   ): void {
-    const current = metadata.scripts;
-    if (!current.present) {
-      metadata.scripts = next;
-      return;
-    }
-    metadata.scripts = {
+    const current = metadata[role];
+    const archive = {
       present: true,
       compression:
-        current.members.length > 0 ? current.compression : next.compression,
-      preinstall: current.preinstall || next.preinstall,
-      postinstall: current.postinstall || next.postinstall,
-      members: [...current.members, ...next.members],
+        current.members.length > 0 ? current.compression : compression,
     };
-  }
-
-  #mergePayload(
-    metadata: MacosPkgMetadata,
-    next: MacosPkgMetadata["payload"],
-  ): void {
-    const current = metadata.payload;
-    if (!current.present) {
-      metadata.payload = next;
-      return;
-    }
-    metadata.payload = {
-      present: true,
-      compression:
-        current.members.length > 0 ? current.compression : next.compression,
-      members: [...current.members, ...next.members],
-    };
+    const members = [
+      ...current.members,
+      ...cpioMetadataMembers(admittedMembers),
+    ];
+    if (role === "scripts") {
+      const names = admittedMembers.map((member) => basename(member.name));
+      metadata.scripts = {
+        ...archive,
+        preinstall: metadata.scripts.preinstall || names.includes("preinstall"),
+        postinstall:
+          metadata.scripts.postinstall || names.includes("postinstall"),
+        members,
+      };
+    } else metadata.payload = { ...archive, members };
   }
 
   async #readXarEntry(

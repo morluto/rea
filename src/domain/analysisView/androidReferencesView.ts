@@ -5,11 +5,13 @@ import { androidResultSchemas } from "../android/androidAnalysis.js";
 import { androidReferencesViewSchema } from "../android/androidReferencesQuery.js";
 import { evidenceSubjectTarget } from "../evidence.js";
 import { boundedList } from "../boundedList.js";
-import { ok } from "../result.js";
+import { ok, type Result } from "../result.js";
+import type { AnalysisResourceConstraintError } from "../analysisErrorCore.js";
 import {
   byteBoundedItemsPageOwner,
   selectByteBoundedViewRows,
   type ByteBoundedPageOwner,
+  type ByteBoundedRows,
 } from "./byteBoundedViewRows.js";
 import { filterSet, pickFields } from "./selectViewRows.js";
 import {
@@ -199,7 +201,7 @@ const topClassesPage = (
   const { kinds, packages, tops } = filtersOf(view);
   const filtered =
     kinds !== undefined || packages !== undefined || tops !== undefined;
-  const page = selectByteBoundedViewRows(
+  return selectByteBoundedViewRows(
     topClassGroups(trace),
     view,
     {
@@ -217,15 +219,6 @@ const topClassesPage = (
     },
     owner,
   );
-  return page.ok
-    ? ok({
-        facet: "top-classes" as const,
-        view,
-        items: page.value.rows,
-        byte_limited: page.value.byte_limited,
-        total: page.value.total,
-      })
-    : page;
 };
 
 /** One page of using nodes with only the selected fields. */
@@ -235,7 +228,7 @@ const referencesPage = (
   owner: ByteBoundedPageOwner,
 ) => {
   const fields = filterSet(view.fields);
-  const page = selectByteBoundedViewRows(
+  return selectByteBoundedViewRows(
     references,
     view,
     {
@@ -247,15 +240,6 @@ const referencesPage = (
     },
     owner,
   );
-  return page.ok
-    ? ok({
-        facet: "references" as const,
-        view,
-        items: page.value.rows,
-        byte_limited: page.value.byte_limited,
-        total: page.value.total,
-      })
-    : page;
 };
 
 /** Project a retained reference trace's summary, using nodes or top classes. */
@@ -310,15 +294,30 @@ export const projectAndroidReferencesView = (
     ...context,
     facet: view.facet,
   });
-  const page =
-    view.facet === "top-classes"
-      ? topClassesPage(trace, view, owner)
-      : referencesPage(references, view, owner);
-  if (!page.ok) return page;
-  const { total, ...rows } = page.value;
-  return ok({
-    ...context,
-    ...rows,
-    coverage: pageViewCoverage(view.offset, rows.items.length, total),
-  });
+  const finish = <
+    const Header extends {
+      facet: ReferencesView["facet"];
+      view: ReferencesView;
+    },
+    Row,
+  >(
+    header: Header,
+    page: Result<ByteBoundedRows<Row>, AnalysisResourceConstraintError>,
+  ) => {
+    if (!page.ok) return page;
+    const { rows: items, byte_limited, total } = page.value;
+    return ok({
+      ...context,
+      ...header,
+      items,
+      byte_limited,
+      coverage: pageViewCoverage(view.offset, items.length, total),
+    });
+  };
+  return view.facet === "top-classes"
+    ? finish({ facet: view.facet, view }, topClassesPage(trace, view, owner))
+    : finish(
+        { facet: view.facet, view },
+        referencesPage(references, view, owner),
+      );
 };
