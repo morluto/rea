@@ -1,7 +1,7 @@
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import type { TvPackagePort } from "../../ports/tvPackage/TvPackagePort.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
-import type { Evidence } from "../../domain/evidence.js";
+import { createEvidence, type Evidence } from "../../domain/evidence.js";
 import {
   inspectTizenPackageInputSchema,
   inspectWebosPackageInputSchema,
@@ -14,7 +14,6 @@ import {
 } from "../../domain/tvPackage/tvPackage.js";
 import type { Result } from "../../domain/result.js";
 import { callerAnalysisParameters } from "../AnalysisInput.js";
-import { observedFileEvidence } from "../observedFileEvidence.js";
 import { executeArtifactInspection } from "../ArtifactInspectionExecution.js";
 
 /** Shared caller validation, output parsing and Evidence provenance for Tizen .wgt and webOS .ipk. */
@@ -53,11 +52,21 @@ export class TvPackageService {
           report.coverage.entries <= parameters.max_entries &&
           report.contents.length === report.coverage.entries,
         buildEvidence: (value, identity, parameters) =>
-          observedFileEvidence(
-            { ...value, limitations: value.coverage.limitations },
+          createEvidence(
+            {
+              format: "file",
+              path: value.artifact.path,
+              sha256: value.artifact.sha256,
+            },
             identity,
-            "inspect_tizen_package",
-            selectedParameters(parameters),
+            {
+              operation: "inspect_tizen_package",
+              parameters: selectedParameters(parameters),
+              result: value,
+              confidence: "observed",
+              limitations: value.coverage.limitations,
+              locations: [{ kind: "artifact-path", path: value.artifact.path }],
+            },
           ),
       },
       rawInput,
@@ -93,11 +102,21 @@ export class TvPackageService {
           report.coverage.entries <= parameters.max_entries &&
           report.contents.length === report.coverage.entries,
         buildEvidence: (value, identity, parameters) =>
-          observedFileEvidence(
-            { ...value, limitations: value.coverage.limitations },
+          createEvidence(
+            {
+              format: "file",
+              path: value.artifact.path,
+              sha256: value.artifact.sha256,
+            },
             identity,
-            "inspect_webos_package",
-            selectedParameters(parameters),
+            {
+              operation: "inspect_webos_package",
+              parameters: selectedParameters(parameters),
+              result: value,
+              confidence: "observed",
+              limitations: value.coverage.limitations,
+              locations: [{ kind: "artifact-path", path: value.artifact.path }],
+            },
           ),
       },
       rawInput,

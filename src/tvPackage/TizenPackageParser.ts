@@ -59,6 +59,8 @@ export const TIZEN_LIMITATIONS = {
   malformedSignatureXml: (path: string): string =>
     `Signature ${JSON.stringify(path)} is not well-formed XML.`,
   encryptedConfigXml: "config.xml is encrypted and could not be read.",
+  encryptedSignatureXml: (path: string): string =>
+    `Signature ${JSON.stringify(path)} is encrypted and could not be read.`,
   duplicatePath: (path: string): string =>
     `Duplicate ZIP member path ${JSON.stringify(path)}; manifest selection refuses ambiguous duplicates.`,
   oversizedManifest: (path: string, limit: number): string =>
@@ -391,6 +393,20 @@ const readSignatures = async (state: TizenArchiveState) => {
       state.duplicatePaths.has(logicalPath) ||
       entry.uncompressedSize > state.input.max_manifest_bytes
     ) {
+      state.unreadableEntries += 1;
+      if (entry.encrypted) {
+        state.limitations.add(
+          TIZEN_LIMITATIONS.encryptedSignatureXml(logicalPath),
+        );
+      }
+      if (entry.uncompressedSize > state.input.max_manifest_bytes) {
+        state.limitations.add(
+          TIZEN_LIMITATIONS.oversizedManifest(
+            logicalPath,
+            state.input.max_manifest_bytes,
+          ),
+        );
+      }
       continue;
     }
     const sigBytes = await state.readMember(
@@ -568,7 +584,11 @@ const finishArchive = async (
     package_kind: "wgt",
     config_xml: state.configXml,
     signatures: {
-      author_signature_present: authorSigPresent,
+      author_signature_present: authorSigPresent
+        ? true
+        : truncated || listingCoverage.status !== "complete"
+          ? null
+          : false,
       distributor_signatures: distributorSignatures.sort(),
       referenced_uris: [...referencedUris].sort(),
       verified: false,

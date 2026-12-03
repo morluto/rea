@@ -92,6 +92,85 @@ describe("TV package archive fixtures", () => {
     });
     expect(result.coverage.truncated).toBe(true);
     expect(result.config_xml?.content_src_present).toBeNull();
+    expect(result.signatures.author_signature_present).toBeNull();
+  });
+
+  it.each(["author-signature.xml", "signature1.xml"])(
+    "reports unreadable signature %s for each skipped reason",
+    async (name) => {
+      const writer = new ZipWriter(new Uint8ArrayWriter());
+      await writer.add("config.xml", new TextReader("<widget/>"));
+      await writer.add(name, new TextReader("<Signature/>"), {
+        password: "fixture",
+      });
+      const encrypted = await parseTizenPackage(
+        await writer.close(),
+        tizenInput,
+      );
+      expect(encrypted.coverage).toMatchObject({
+        status: "partial",
+        unreadable_entries: 1,
+      });
+      expect(encrypted.coverage.limitations.join(" ")).toContain(
+        `Signature "${name}" is encrypted`,
+      );
+
+      const oversized = await parseTizenPackage(
+        await zipFixture([
+          ["config.xml", "<widget/>"],
+          [name, "<Signature/>" + " ".repeat(100)],
+        ]),
+        { ...tizenInput, max_manifest_bytes: 32 },
+      );
+      expect(oversized.coverage).toMatchObject({
+        status: "partial",
+        unreadable_entries: 1,
+      });
+      expect(oversized.coverage.limitations.join(" ")).toContain(
+        `Manifest "${name}" exceeds`,
+      );
+
+      const alternate = name.replace(/\.xml$/, ".xm_");
+      const duplicate = Buffer.from(
+        await zipFixture([
+          ["config.xml", "<widget/>"],
+          [name, "<Signature/>"],
+          [alternate, "<Signature/>"],
+        ]),
+      );
+      const original = Buffer.from(alternate);
+      for (
+        let at = duplicate.indexOf(original);
+        at !== -1;
+        at = duplicate.indexOf(original, at + 1)
+      )
+        duplicate[at + original.length - 1] = 108;
+      const ambiguous = await parseTizenPackage(duplicate, tizenInput);
+      expect(ambiguous.coverage).toMatchObject({
+        status: "partial",
+        unreadable_entries: 1,
+      });
+      expect(ambiguous.coverage.limitations.join(" ")).toContain(
+        `Duplicate ZIP member path "${name}"`,
+      );
+    },
+  );
+
+  it("reports author signature presence with complete and truncated listings", async () => {
+    const absent = await parseTizenPackage(
+      await zipFixture([["config.xml", "<widget/>"]]),
+      tizenInput,
+    );
+    expect(absent.signatures.author_signature_present).toBe(false);
+    const present = await parseTizenPackage(
+      await zipFixture([
+        ["author-signature.xml", "<Signature/>"],
+        ["config.xml", "<widget/>"],
+      ]),
+      { ...tizenInput, max_entries: 1 },
+    );
+    expect(present.coverage.truncated).toBe(true);
+    expect(present.signatures.author_signature_present).toBe(true);
   });
 
   it("reports malformed signature XML as unreadable", async () => {
@@ -280,6 +359,7 @@ describe("TV package archive fixtures", () => {
 
       const result = await parseTizenPackage(bytes, tizenInput);
       expect(result.coverage.status).toBe("unknown");
+      expect(result.signatures.author_signature_present).toBeNull();
       expect(result.coverage.limitations.join(" ")).toContain(
         "ZIP central directory does not account for",
       );

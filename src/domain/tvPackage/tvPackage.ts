@@ -281,7 +281,7 @@ export const tizenPackageSchema = z.strictObject({
   package_kind: z.literal("wgt"),
   config_xml: tizenConfigXmlSchema.nullable(),
   signatures: z.strictObject({
-    author_signature_present: z.boolean(),
+    author_signature_present: z.boolean().nullable(),
     distributor_signatures: z.array(z.string()),
     referenced_uris: z.array(z.string()),
     verified: z.literal(false),
