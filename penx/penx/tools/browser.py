@@ -37,6 +37,7 @@ from pathlib import Path
 from urllib.parse import unquote, urljoin, urlparse
 
 from .. import fonts
+from ..paths import network_file_url
 from ..pen import PenApp, PenAppError, PenCode
 from ..render.png import fence
 from .execute import ToolError, ToolResult
@@ -140,7 +141,9 @@ ENCODE = """async ({pngs, max, quality}) => {
 
 def is_local(url: str) -> bool:
     u = urlparse(url)
-    if u.scheme in ("file", "data", "blob", "about"):
+    if u.scheme == "file":
+        return not network_file_url(url)  # a network share is another machine
+    if u.scheme in ("data", "blob", "about"):
         return True
     if u.scheme in ("http", "https", "ws", "wss"):
         host = (u.hostname or "").lower()

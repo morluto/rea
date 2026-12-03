@@ -25,6 +25,7 @@ from urllib.parse import quote, unquote, urlparse
 
 from ..fonts import css_family as quote_family
 from ..jsval import number_to_string
+from ..paths import local_file, network_file_url, network_path
 from . import props as P
 from . import svgpath
 from .tree import RNode, _yne
@@ -558,10 +559,10 @@ class Writer:
             return relative_asset(url, self.base) if self.base is not None else url
         if self.asset_mode == "embed":
             local = None
-            if url.startswith("file:"):
+            if url.startswith("file:") and not network_file_url(url):
                 local = file_url_path(url)
-            elif not scheme and self.base is not None:
-                local = self.base / url
+            elif not scheme and self.base is not None and not network_path(url):
+                local = local_file(self.base / url)  # `//host/x` is a network path, not a relative one
             return (data_uri(local) if local is not None else None) or url
         if scheme or self.base is None:
             return url

@@ -115,6 +115,25 @@ class Markup(unittest.TestCase):
         self.assertEqual(compare(self.STROKE, self.STROKE.replace("<path", "<path id='x'"))["markup"]["agreement"],
                          0.0)
 
+    def test_case_counts_except_in_hex_colours(self):
+        """`m` is a relative move, `M` an absolute one; ids and URLs are case-sensitive too."""
+        for a, b, same in [('d="M0 .5L1 .5"', 'd="m0 .5l1 .5"', False),
+                           ('stroke="#000"', 'stroke="url(#Grad)"', False),
+                           ('fill="none"', 'fill="url(#a)"', False),
+                           ('stroke="#000"', 'stroke="#000"', True)]:
+            with self.subTest(a=a, b=b):
+                ref = self.STROKE.replace('stroke="#000"', 'stroke="url(#grad)"') if "Grad" in b else self.STROKE
+                r = compare(ref, self.STROKE.replace(a, b))
+                self.assertEqual(r["markup"]["agreement"], 1.0 if same else 0.0)
+        upper = self.STROKE.replace('stroke="#000"', 'stroke="#AbC"')
+        self.assertEqual(compare(upper, upper.replace("#AbC", "#abc"))["markup"]["agreement"], 1.0)
+
+    def test_nesting_counts(self):
+        nested = '<div data-pencil-id="r"><svg viewBox="0 0 1 1"><g><path d="M0 0"/></g></svg></div>'
+        flat = '<div data-pencil-id="r"><svg viewBox="0 0 1 1"><g></g><path d="M0 0"/></svg></div>'
+        self.assertEqual(compare(nested, flat)["markup"]["agreement"], 0.0)
+        self.assertEqual(compare(nested, nested)["markup"]["agreement"], 1.0)
+
 
 class Urls(unittest.TestCase):
     """Pen's Export keeps a document's relative image URL; render writes an absolute file URL."""

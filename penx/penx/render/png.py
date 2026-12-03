@@ -12,6 +12,8 @@ import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from ..paths import network_file_url
+
 WIDTHS = (375, 768, 1280)
 
 
@@ -103,7 +105,8 @@ def _launch(pw, browser: str | None):
 
 
 def offline_only(url: str) -> bool:
-    return url.startswith(("file:", "data:", "blob:"))
+    """Local files and in-page data; never a network share (a file URL with a host or a UNC path)."""
+    return url.startswith(("data:", "blob:")) or (url.startswith("file:") and not network_file_url(url))
 
 
 def fence(ctx, allow=offline_only, blocked: list | None = None) -> None:

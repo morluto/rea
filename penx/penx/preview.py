@@ -81,7 +81,8 @@ class Preview:
         self._browser = browser
         self._layout = None
         self.unclosed: list[str] = []
-        self._lock = threading.Lock()
+        self._lock = threading.Lock()  # the published source; publish never waits for a render
+        self._render = threading.Lock()  # one render at a time, and the cached answer
         self._source = None
         self._revision = 0
         self._key = None
@@ -89,17 +90,21 @@ class Preview:
         self._body = b""
 
     def publish(self, session):
-        # Session.execute replaces doc atomically. Never run Playwright on HTTP threads.
+        """Called on the MCP thread after each tool call. A copy, as text: a browser tool adds nodes to the
+        session's document in place, so neither its identity nor `dirty` says whether it changed, and an HTTP
+        thread must never read a document the MCP thread is changing. Never run Playwright on HTTP threads."""
+        source = (session.path, json.dumps(session.doc, ensure_ascii=False), session.dirty) if session else None
         with self._lock:
-            if session and self._source and self._source[1] is session.doc and self._source[2] == session.dirty:
-                return
-            self._source = (session.path, session.doc, session.dirty) if session else None
-            self._revision += 1
+            if source != self._source:
+                self._source = source
+                self._revision += 1
 
     def snapshot(self, page=None):
         """The state as JSON for `page` (index, id or name; default: the one the viewer started with)."""
         page = self.page if page is None or self.node else page
-        with self._lock:
+        with self._render:
+            with self._lock:
+                source, revision = self._source, self._revision
             try:
                 if self.path:
                     stat = self.path.stat()
@@ -107,11 +112,12 @@ class Preview:
                     if key == self._key:
                         return self._version, self._body
                     path, doc, dirty = self.path, load(self.path).doc, False
-                elif self._source:
-                    path, doc, dirty = self._source
-                    key = (self._revision, page)
+                elif source:
+                    path, text, dirty = source
+                    key = (revision, page)
                     if key == self._key:
                         return self._version, self._body
+                    doc = json.loads(text)
                 else:
                     raise ValueError("MCP에서 문서를 열면 여기에 표시됩니다.")
                 # Embedded: the page's CSP admits data: images and fonts only, never file: or network URLs.

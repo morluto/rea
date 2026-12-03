@@ -316,10 +316,11 @@ def laid_out(rt: "Runtime", doc: dict, target: str) -> tuple[dict | None, str | 
     """`rt`'s layout pass over `doc` for the page or node `target`: the boxes Export and TakeScreenshot draw with,
     so render can draw the same layout. Returns (boxes, why there are none)."""
     r = rt.run(json.loads(serialize(doc)), f"TakeScreenshot([{json.dumps(target)}])")
+    if not r.get("ok"):
+        return None, "; ".join(r.get("errors") or ["the layout pass failed"])
     shots = r.get("shots") or []
-    if not r.get("ok") or not shots:
-        return None, "; ".join(r.get("errors") or r.get("warnings") or ["the layout pass drew nothing"])
-    return shots[0].get("layout"), None
+    # Pen skips an empty page with a warning and no screenshot: nothing to lay out, which is no failure.
+    return (shots[0].get("layout") if shots else {}), None
 
 
 def layout_boxes(doc: dict, target: str, browser: str | None = None,

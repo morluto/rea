@@ -196,35 +196,35 @@ def same_value(a: str, b: str) -> bool:
     return True
 
 
-# Attribute values (path data, viewBox, transform, points) as letters, numbers (within 0.01) and the rest.
-_ATTR_TOKEN = re.compile(r"-?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?|[A-Za-z_#%]+|[^\s,]")
+# Attribute values (path data, viewBox, transform, points) as hex colours, numbers (within 0.01) and the rest.
+# Only hex colours ignore case: path commands (`M` absolute, `m` relative), URLs and ids do not.
+_ATTR_TOKEN = re.compile(r"(?P<hex>#[0-9a-fA-F]+)(?![\w-])|(?P<num>-?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?)"
+                         r"|(?P<other>[A-Za-z_#%]+|[^\s,])")
 
 
 def same_attr(a: str, b: str) -> bool:
-    ta, tb = _ATTR_TOKEN.findall(a), _ATTR_TOKEN.findall(b)
+    ta = [(m.lastgroup, m.group()) for m in _ATTR_TOKEN.finditer(a)]
+    tb = [(m.lastgroup, m.group()) for m in _ATTR_TOKEN.finditer(b)]
     if len(ta) != len(tb):
         return False
-    for x, y in zip(ta, tb):
-        try:
+    for (kx, x), (ky, y) in zip(ta, tb):
+        if kx != ky:
+            return False
+        if kx == "num":
             if abs(float(x) - float(y)) > 0.01:
                 return False
-        except ValueError:
-            if x.lower() != y.lower():
-                return False
+        elif (x.lower() != y.lower()) if kx == "hex" else (x != y):
+            return False
     return True
 
 
 def markup(e: Element) -> list[Element]:
-    """The id-less descendants an element draws itself with, in document order, up to the next ids."""
-    out = []
-    for c in e.children:
-        if c.pid is None:
-            out.append(c)
-            out += markup(c)
-    return out
+    """The id-less children an element draws itself with (each with its own, up to the next ids)."""
+    return [c for c in e.children if c.pid is None]
 
 
 def same_markup(a: Element, b: Element) -> bool:
+    """The id-less markup under `a` and `b` as trees: the same elements, nested the same way."""
     ma, mb = markup(a), markup(b)
     if len(ma) != len(mb):
         return False
@@ -234,6 +234,8 @@ def same_markup(a: Element, b: Element) -> bool:
         if not all(same_attr(x.attrs[k], y.attrs[k]) for k in x.attrs):
             return False
         if not all(same_value(x.style[k], y.style[k]) for k in x.style):
+            return False
+        if not same_markup(x, y):
             return False
     return True
 

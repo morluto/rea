@@ -307,6 +307,12 @@ def _render(a, src: str):
     """Render FILE to HTML; returns the Result or an exit code."""
     from .render import RenderError, render  # noqa: PLC0415 - keep validate/inspect start-up light
 
+    if a.font_dir and getattr(a, "layout", False):
+        # The layout pass measures text with the fonts installed here, as Export does; drawing with other fonts
+        # than it measured would wrap text into boxes made for different glyphs.
+        sys.stderr.write("--font-dir cannot be used with --layout: the layout pass measures text with the fonts "
+                         "installed on this machine, not the folder's\n")
+        return EXIT_LOAD
     try:
         ld, notes = _open(src, a.use_backup)
     except PenLoadError as exc:

@@ -424,3 +424,36 @@ class Shots(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class NetworkShares(unittest.TestCase):
+    """A document's URL never makes penx open a network share: on Windows that is an SMB connection with
+    Windows authentication, before any browser rule applies."""
+    SHARES = ["file:////attacker.example/share/a.png", "file://attacker.example/share/a.png",
+              "//attacker.example/share/a.png", r"\\attacker.example\share\a.png"]
+
+    def test_the_rule(self):
+        from penx.paths import network_file_url, network_path
+        from penx.render.png import offline_only
+        from penx.tools.browser import is_local
+
+        for url in self.SHARES[:2]:
+            self.assertTrue(network_file_url(url), url)
+            self.assertFalse(offline_only(url), url)
+            self.assertFalse(is_local(url), url)
+        for url in ("file:///C:/docs/a.png", "file://localhost/C:/docs/a.png", "file:///home/me/a.png"):
+            self.assertFalse(network_file_url(url), url)
+            self.assertTrue(offline_only(url) and is_local(url), url)
+        self.assertTrue(all(network_path(p) for p in self.SHARES[2:]))
+        self.assertFalse(network_path("images/a.png"))
+
+    def test_embedded_preview_reads_no_share(self):
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(H, "data_uri", wraps=H.data_uri) as read:
+            w = H.Writer(Path(d), asset_mode="embed")
+            for url in self.SHARES:
+                self.assertEqual(w.asset_url(url), url)
+            read.assert_not_called()
+            Path(d, "a.png").write_bytes(b"png")
+            self.assertTrue(w.asset_url("a.png").startswith("data:image/png;base64,"))

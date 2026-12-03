@@ -258,41 +258,60 @@ def measure(pages: dict[str, Path], shots: Path, browser: str | None) -> dict[st
 
 
 def pixels_check(ref: dict, cand: dict, folder: Path, label: str) -> dict:
+    """Each top-level node of either side: one the other side lacks is `missing` (only the reference has it)
+    or `extra` (only the candidate has it), and either way the pictures differ."""
     roots = []
-    for key in ref["roots"]:
+    for key in ref["roots"] + [k for k in cand["roots"] if k not in ref["shots"]]:
         if key not in cand["shots"]:
             roots.append({"root": key, "missing": True})
+            continue
+        if key not in ref["shots"]:
+            roots.append({"root": key, "extra": True})
             continue
         d = pixel_diff(ref["shots"][key], cand["shots"][key], folder / f"diff-{label}-{key.strip('/').replace('#', '_')}.png")
         roots.append({"root": key, **d})
     differing = sum(r.get("differing", 0) for r in roots)
     total = sum(max(r["reference"][0], r["candidate"][0]) * max(r["reference"][1], r["candidate"][1])
                 for r in roots if "reference" in r)
-    same = not differing and all(not r.get("missing") for r in roots)
+    same = not differing and all(not r.get("missing") and not r.get("extra") for r in roots)
     return _check("pass" if same else "differ", differing=differing,
                   ratio=round(differing / total, 6) if total else 0.0, roots=roots)
 
 
 def document_report(src: Path, folder: Path, *, page=None, pen_export: Path | None = None, pen_app=None,
                     browser=None, timeout: float = 120.0) -> dict:
+    """One document's checks. A document the checks cannot handle (a schema error that breaks rendering, say)
+    fails at the stage it reached, with the reason; the checks before it stay, and the run goes on."""
     folder.mkdir(parents=True)
     rep: dict = {"file": str(src), "folder": folder.name, "checks": {}}
+    at = ["validate"]
+    try:
+        _document(rep, at, src, folder, page, pen_export, pen_app, browser, timeout)
+    except Exception as exc:  # noqa: BLE001 - one document's failure, not the run's
+        for name in at[0].split("+"):
+            rep["checks"][name] = _check("fail", f"{type(exc).__name__}: {exc}")
+    return rep
+
+
+def _document(rep: dict, at: list[str], src: Path, folder: Path, page, pen_export, pen_app, browser, timeout):
+    """`at[0]` names the stage being checked (`layout+pixels` for two that fail together)."""
     checks = rep["checks"]
     try:
         ld = load(src)
     except PenLoadError as exc:
         checks["validate"] = _check("fail", f"{exc.issue.code}: {exc.issue.message}")
-        return rep
+        return
     issues = check.run(ld)[0]
     summary = check.summarize(issues)["counts"]
     checks["validate"] = _check("fail" if summary["error"] else "pass", **summary)
 
     variants: dict[str, Path] = {}
+    at[0] = "render"
     try:
         res = render(ld.doc, base=src.resolve().parent, page=page, fit="none")
     except RenderError as exc:
         checks["render"] = _check("fail", str(exc))
-        return rep
+        return
     r = res.report
     rep["page"] = r["page"]
     (folder / "render.html").write_text(res.html, encoding="utf-8")
@@ -301,6 +320,7 @@ def document_report(src: Path, folder: Path, *, page=None, pen_export: Path | No
                               unresolved=r["unresolvedNodes"], dropped=len(r["dropped"]),
                               approximated=sum(x["count"] for x in r["approximations"]), warnings=len(r["warnings"]))
 
+    at[0] = "export"
     why = _export_unavailable(pen_app)
     if why:
         checks["export"] = _check("skipped", why)
@@ -311,6 +331,7 @@ def document_report(src: Path, folder: Path, *, page=None, pen_export: Path | No
             checks["export"] = _check("fail", f"{type(exc).__name__}: {exc}")
         if checks["export"]["status"] == "pass":
             variants["export"] = folder / "export.html"
+    at[0] = "render-layout"
     checks["render-layout"], boxes = laid_out(ld.doc, r["page"]["id"], browser, timeout)
     if boxes is not None:
         lay = render(ld.doc, base=src.resolve().parent, page=page, fit="none", boxes=boxes)
@@ -332,7 +353,7 @@ def document_report(src: Path, folder: Path, *, page=None, pen_export: Path | No
         why = "no reference: no Pen export and penx's Export did not run"
         for name in ("html", "layout", "pixels"):
             checks[name] = _check("skipped", why)
-        return rep
+        return
     candidates = {k: v for k, v in variants.items() if k != reference}
     ref_text = ref_path.read_text(encoding="utf-8")
 
@@ -341,23 +362,25 @@ def document_report(src: Path, folder: Path, *, page=None, pen_export: Path | No
     def base(name: str, path: Path) -> str:
         return (src.resolve().parent if name in exports else path.resolve().parent).as_uri() + "/"
 
+    at[0] = "html"
     checks["html"] = {k: html_check(ref_text, v.read_text(encoding="utf-8"), base(reference, ref_path), base(k, v))
                       for k, v in candidates.items()}
     if importlib.util.find_spec("playwright") is None:
         checks["layout"] = checks["pixels"] = _check("skipped", "Playwright is not installed")
-        return rep
+        return
     from .render.png import ShotError  # noqa: PLC0415
 
+    at[0] = "layout+pixels"
     try:
         measured = {k: against(v, src.parent, folder / "shots" / f"{k}-measured.html") if k in exports else v
                     for k, v in {reference: ref_path, **candidates}.items()}
         m = measure(measured, folder / "shots", browser)
     except ShotError as exc:
         checks["layout"] = checks["pixels"] = _check("skipped", f"no browser: {exc}")
-        return rep
+        return
     except Exception as exc:  # noqa: BLE001 - a browser failure is this document's failure, not the run's
         checks["layout"] = checks["pixels"] = _check("fail", f"{type(exc).__name__}: {exc}")
-        return rep
+        return
     rep["browser"] = m[reference]["browser"]
     rep["blocked"] = {k: v["blocked"] for k, v in m.items() if v["blocked"]}
     checks["layout"] = {k: layout_check(m[reference], m[k]) for k in candidates}
@@ -365,7 +388,7 @@ def document_report(src: Path, folder: Path, *, page=None, pen_export: Path | No
         checks["pixels"] = _check("skipped", "Pillow is not installed")
     else:
         checks["pixels"] = {k: pixels_check(m[reference], m[k], folder, f"{k}-vs-{reference}") for k in candidates}
-    return rep
+    return
 
 
 def statuses(rep: dict):
@@ -419,7 +442,11 @@ def _detail(name: str, c: dict) -> str:
         return (f"{c['within05']}/{c['matched']} within {LAYOUT_TOLERANCE}px, max {c['maxDeviation']}px, "
                 f"missing {c['referenceOnly']}, extra {c['candidateOnly']}")
     if name.startswith("pixels:"):
-        return f"{c['ratio']:.3%} of pixels differ ({c['differing']})"
+        missing = sum(1 for r in c["roots"] if r.get("missing"))
+        extra = sum(1 for r in c["roots"] if r.get("extra"))
+        return (f"{c['ratio']:.3%} of pixels differ ({c['differing']})"
+                + (f", missing {missing} top-level node(s)" if missing else "")
+                + (f", extra {extra} top-level node(s)" if extra else ""))
     return ""
 
 

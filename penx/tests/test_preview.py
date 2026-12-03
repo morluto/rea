@@ -5,11 +5,16 @@ import io
 import json
 import shutil
 import tempfile
+import threading
 import unittest
+import unittest.mock
+from types import SimpleNamespace
 from pathlib import Path
 from urllib.error import HTTPError
 from urllib.request import ProxyHandler, Request, build_opener
 
+from penx import preview as preview_module
+from penx.penio import load
 from penx.preview import Preview
 from penx.render.png import _launch, _playwright
 from penx.serve import serve
@@ -51,6 +56,49 @@ class LiveView(unittest.TestCase):
         self.assertGreater(version, first)
         self.assertIn("Costs $5", json.loads(raw)["html"])
         self.assertEqual(run_cli("view", self.path.with_suffix(".missing"))[0], 2)
+
+    def test_in_place_change_while_dirty_is_published(self):
+        """A browser tool appends to the open document in place: same object, already dirty."""
+        session = SimpleNamespace(path=self.path, doc=load(self.path).doc, dirty=True)
+        view = Preview()
+        view.publish(session)
+        first, raw = view.snapshot()
+        self.assertNotIn("Placed later", json.loads(raw)["html"])
+        page = session.doc["children"][0]
+        page["children"].append({"type": "text", "id": "later", "x": 0, "y": 900, "content": "Placed later"})
+        view.publish(session)
+        version, raw = view.snapshot()
+        self.assertGreater(version, first)
+        self.assertIn("Placed later", json.loads(raw)["html"])
+        view.publish(session)  # nothing changed: the cached answer stays
+        self.assertEqual(view.snapshot()[0], version)
+
+    def test_publish_does_not_wait_for_a_render(self):
+        session = SimpleNamespace(path=self.path, doc=load(self.path).doc, dirty=False)
+        view = Preview()
+        view.publish(session)
+        rendering, release = threading.Event(), threading.Event()
+        real = preview_module.render
+
+        def slow(*args, **kwargs):
+            rendering.set()
+            release.wait(10)
+            return real(*args, **kwargs)
+
+        with unittest.mock.patch.object(preview_module, "render", slow):
+            reader = threading.Thread(target=view.snapshot)
+            reader.start()
+            self.assertTrue(rendering.wait(10))
+            session.dirty = True
+            publisher = threading.Thread(target=view.publish, args=(session,))
+            publisher.start()
+            publisher.join(2)
+            alive = publisher.is_alive()
+            release.set()
+            reader.join(10)
+            publisher.join(10)
+        self.assertFalse(alive, "publish waited for the render")
+        self.assertTrue(json.loads(view.snapshot()[1])["dirty"])
 
     @unittest.skipUnless(importlib.util.find_spec("playwright"), "needs Playwright")
     def test_layout_pass_matches_render(self):

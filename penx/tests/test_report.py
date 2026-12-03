@@ -56,6 +56,21 @@ class WithoutExport(unittest.TestCase):
             self.assertEqual(docs[0]["checks"]["validate"]["status"], "fail")
             self.assertEqual(docs[1]["checks"]["render"]["status"], "pass")
 
+    def test_document_the_renderer_cannot_handle_fails_its_stage_only(self):
+        """Parses, but `colors` is no list: validate names the schema error and render fails with the reason."""
+        with tempfile.TemporaryDirectory() as d:
+            bad, out = Path(d) / "bad.pen", Path(d) / "report"
+            bad.write_text(json.dumps({"version": "2.26", "children": [{"type": "page", "id": "p", "children": [
+                {"type": "rectangle", "id": "r", "width": 10, "height": 10,
+                 "fill": {"type": "gradient", "gradientType": "linear", "colors": 5}}]}]}), encoding="utf-8")
+            code, _, err = run_cli("report", bad, VALID, "-o", out, "--pen-app", Path(d) / "missing.asar")
+            self.assertEqual(code, 1, err)
+            docs = json.loads((out / "report.json").read_text(encoding="utf-8"))["documents"]
+            self.assertEqual(docs[0]["checks"]["validate"]["status"], "fail")
+            self.assertEqual(docs[0]["checks"]["render"], {"status": "fail", "reason": "TypeError: 'int' object is not iterable"})
+            self.assertEqual(docs[1]["checks"]["render"]["status"], "pass")
+            self.assertIn("TypeError", (out / "report.md").read_text(encoding="utf-8"))
+
 
 class Measures(unittest.TestCase):
     def test_export_is_measured_against_the_document_folder(self):
@@ -97,6 +112,21 @@ class Measures(unittest.TestCase):
             with Image.open(out) as diff:
                 self.assertEqual(diff.size, (4, 5))
                 self.assertEqual(diff.getpixel((1, 1)), (230, 0, 0))
+
+    def test_a_top_level_node_only_one_side_has_differs(self):
+        from PIL import Image
+
+        with tempfile.TemporaryDirectory() as d:
+            shot = Path(d) / "a.png"
+            Image.new("RGB", (4, 4), "white").save(shot)
+            ref = {"roots": ["/a"], "shots": {"/a": shot}}
+            cand = {"roots": ["/a", "/b"], "shots": {"/a": shot, "/b": shot}}
+            c = report.pixels_check(ref, cand, Path(d), "x")
+            self.assertEqual((c["status"], c["roots"][1]), ("differ", {"root": "/b", "extra": True}))
+            self.assertIn("extra 1 top-level node(s)", report._detail("pixels:x", c))
+            c = report.pixels_check(cand, ref, Path(d), "y")
+            self.assertEqual((c["status"], c["roots"][1]), ("differ", {"root": "/b", "missing": True}))
+            self.assertEqual(report.pixels_check(ref, ref, Path(d), "z")["status"], "pass")
 
 
 @unittest.skipUnless(SNAPSHOT.is_file() and HAS_PLAYWRIGHT and importlib.util.find_spec("PIL"),
@@ -202,6 +232,32 @@ class RenderWithLayout(unittest.TestCase):
             self.assertEqual(doc.read_bytes(), before)
             self.assertEqual(run_cli("render", Path(d) / "none.pen", "--layout")[0], 2)
 
+
+class LayoutWithFontFolder(unittest.TestCase):
+    def test_refused_before_anything_runs(self):
+        """The layout pass measures with this machine's fonts; drawing with a folder's would not fit its boxes."""
+        with tempfile.TemporaryDirectory() as d:
+            out = Path(d) / "out.html"
+            for command in (("render", VALID, "-o", out), ("shot", VALID, "-o", d)):
+                code, _, err = run_cli(*command, "--layout", "--font-dir", d)
+                self.assertEqual(code, 2)
+                self.assertIn("--font-dir cannot be used with --layout", err)
+            self.assertEqual(sorted(p.name for p in Path(d).iterdir()), [])
+
+
+
+@unittest.skipUnless(HAS_PLAYWRIGHT, "needs Playwright")
+class EmptyPageLayout(unittest.TestCase):
+    def test_empty_page_is_laid_out_as_nothing(self):
+        """Pen skips an empty page's screenshot with a warning; the layout pass has nothing to place."""
+        with tempfile.TemporaryDirectory() as d:
+            doc, out = Path(d) / "empty.pen", Path(d) / "empty.html"
+            doc.write_text(json.dumps({"version": "2.26", "children": [
+                {"type": "page", "id": "p", "children": []}]}), encoding="utf-8")
+            code, text, err = run_cli("render", doc, "--layout", "--json", "-o", out)
+            self.assertEqual(code, 0, err)
+            self.assertEqual(json.loads(text)["layout"], "layout pass")
+            self.assertTrue(out.is_file())
 
 if __name__ == "__main__":
     unittest.main()
