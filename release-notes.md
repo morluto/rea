@@ -808,6 +808,7 @@
 * **managed:** ask for one managed Evidence source when none is supplied ([ac9561d](https://github.com/morluto/rea/commit/ac9561d264e76fb3f0fc44310638790961407be4))
 * **managed:** reuse fixture metadata layout reader ([#15494](https://github.com/morluto/rea/issues/15494)) ([d6dc666](https://github.com/morluto/rea/commit/d6dc6669a8bba6ae1fd6914e39217356c2eb434c))
 * **managed:** reuse native metadata fixture layout ([#15940](https://github.com/morluto/rea/issues/15940)) ([f16d8ab](https://github.com/morluto/rea/commit/f16d8abbcbf6dd1b6ea98c83657580c006188702))
+* **managed:** share available metadata heap fixtures ([#16289](https://github.com/morluto/rea/issues/16289)) ([2f69bbd](https://github.com/morluto/rea/commit/2f69bbd44205013c4a7ec58a7379f0998f2bfac6))
 * **maven:** share retained metadata Evidence assertions ([#16205](https://github.com/morluto/rea/issues/16205)) ([714f1a1](https://github.com/morluto/rea/commit/714f1a114495c39ad10eb1eeb2f462d764eae0eb))
 * **mcp:** exercise real ZIP Zstandard refusals ([#16200](https://github.com/morluto/rea/issues/16200)) ([5a1515c](https://github.com/morluto/rea/commit/5a1515caa2608bb4fd187267cf81b8bfbbed03e2))
 * **mcp:** follow the raw-binary recovery after an unrecognized header ([6e48fd5](https://github.com/morluto/rea/commit/6e48fd5ca291d9bd5b131f057678b3fe77aa437c))
