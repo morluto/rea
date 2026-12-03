@@ -649,8 +649,10 @@ it("deletes superseded caches only from the trusted follow-up workflow", async (
   assertRetentionPolicy(z.string().parse(job?.if));
   const steps = job?.steps ?? [];
   expect(steps.some((step) => step.run === "npm ci")).toBe(false);
-  const checkouts = steps.filter((step) =>
-    step.uses?.startsWith("actions/checkout@"),
+  const checkouts = steps.filter(
+    (step) =>
+      typeof step.uses === "string" &&
+      step.uses.startsWith("actions/checkout@"),
   );
   const trustedCheckout = checkouts[0];
   expect(trustedCheckout?.with).toMatchObject({
