@@ -104,8 +104,10 @@ Each entry's `check.status` compares the line against the package it names:
   it is larger than `max_file_bytes`.
 
 A `RELEASES` file is checked against package files in its own directory. A
-`RELEASES` inside a Setup bundle is checked against the packages in the same
-bundle.
+`RELEASES` inside a Setup bundle is checked against the bundle member in its own
+folder; an encrypted member or a name several members share is `not-checked`.
+Each named file is read once, however many lines name it. Malformed or unchecked
+lines make coverage `partial`.
 
 ## Electron hand-off
 
@@ -120,15 +122,16 @@ To analyze the packaged Electron app:
 
 ## Limits and failures
 
-| Budget               | Default | Maximum   | Scope                                          |
-| -------------------- | ------- | --------- | ---------------------------------------------- |
-| `max_file_bytes`     | 1 GiB   | 4 GiB - 1 | Selected file and each sibling package checked |
-| `max_entries`        | 16384   | 262144    | ZIP members in a bundle or package             |
-| `max_package_bytes`  | 512 MiB | 1 GiB     | One package expanded from a Setup bundle       |
-| `max_releases_bytes` | 4 MiB   | 64 MiB    | One RELEASES file or bundled RELEASES member   |
+| Budget               | Default | Maximum   | Scope                                              |
+| -------------------- | ------- | --------- | -------------------------------------------------- |
+| `max_file_bytes`     | 1 GiB   | 4 GiB - 1 | Selected file and each sibling package checked     |
+| `max_entries`        | 16384   | 262144    | ZIP members of a bundle and its packages, together |
+| `max_package_bytes`  | 512 MiB | 1 GiB     | One package expanded from a Setup bundle           |
+| `max_releases_bytes` | 4 MiB   | 64 MiB    | One RELEASES file or bundled RELEASES member       |
 
 Exceeding a budget fails with that budget's parameter and effective value so the
-call can be retried with a larger value. Invalid ZIP input fails without a
+call can be retried with a larger value. The PE resource walk and the `.nuspec` read
+use fixed allowances that no parameter raises. Invalid ZIP input fails without a
 partial inventory. Encrypted members are listed and not read.
 
 This workflow does not verify Authenticode signatures (see

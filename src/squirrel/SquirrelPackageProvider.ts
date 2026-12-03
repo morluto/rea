@@ -64,11 +64,28 @@ const squirrelFailure = (
       recognise: (failure, origin) => {
         const depth = xmlElementDepthConstraint(OPERATION, input.path, failure);
         if (depth !== undefined) return depth;
+        // Only this workflow's own limits name a caller budget. The PE
+        // resource walk and the NuGet .nuspec read run under fixed
+        // allowances that no parameter of this tool raises.
         if (
-          isParseLimit(failure, SQUIRREL_PACKAGE_FORMAT) ||
           isParseLimit(failure, NUGET_NUPKG_FORMAT) ||
           isParseLimit(failure, "pe")
         ) {
+          const { limit } = failure.failure;
+          return fixedCeilingConstraint(
+            OPERATION,
+            limit.name === "max_entries" ? "capacity" : "memory",
+            failure.message,
+            {
+              kind: "parser",
+              name: limit.name,
+              limit: limit.maximum,
+              unit: limit.name === "max_entries" ? "entries" : "bytes",
+            },
+            { cause: failure },
+          );
+        }
+        if (isParseLimit(failure, SQUIRREL_PACKAGE_FORMAT)) {
           const { limit } = failure.failure;
           const parameter = budgetParameter(limit.name);
           return parseLimitConstraint(

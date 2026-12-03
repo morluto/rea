@@ -7,9 +7,11 @@ import {
   type ByteSource,
   type PrefixedByteSource,
 } from "../domain/byteSource.js";
+import { Budget } from "../domain/budget.js";
 import { joinCoverageStatus, type CoverageStatus } from "../domain/coverage.js";
 import {
   NUGET_NUPKG_BUDGETS,
+  NUGET_NUPKG_FORMAT,
   nugetNupkgLogicalPath,
 } from "../domain/nuget/nupkg.js";
 import {
@@ -39,6 +41,7 @@ import {
 import { accountZipMemberRegion } from "../domain/zip/zipMemberRegion.js";
 import { parseNugetNupkg } from "../nuget/NugetNupkgParser.js";
 import {
+  ArtifactReaderFailure,
   assertArtifactReadActive,
   ByteSourceZipReader,
   isZipFileEntry,
@@ -93,6 +96,60 @@ export interface SquirrelPackageContext {
     filename: string,
   ) => Promise<SquirrelSiblingObservation>;
 }
+
+/**
+ * The caller's `max_entries`, charged once for every ZIP member the report
+ * retains: the bundle listing and each package's contents together.
+ */
+class EntryBudget {
+  readonly #budget: Budget;
+  constructor(readonly maximum: number) {
+    this.#budget = new Budget(maximum);
+  }
+
+  get remaining(): number {
+    return this.#budget.remaining;
+  }
+
+  get used(): number {
+    return this.#budget.used;
+  }
+
+  exceeded(required: number): ParseFailureError<"limit"> {
+    return decodeLimit(
+      SQUIRREL_PACKAGE_FORMAT,
+      `The Squirrel artifact needs at least ${String(required)} ZIP entries across its bundle and packages, above the ${String(this.maximum)}-entry budget.`,
+      { name: "max_entries", maximum: this.maximum, required },
+    );
+  }
+
+  charge(count: number): void {
+    this.#budget.charge(count, () => this.exceeded(this.used + count));
+  }
+}
+
+/**
+ * zip.js throws its signal's reason. Give it an owned cancellation record so
+ * the caller's abort stays cancellation rather than a ZIP read failure.
+ */
+const ownedZipSignal = (
+  signal: AbortSignal | undefined,
+): { readonly signal?: AbortSignal; readonly release: () => void } => {
+  if (signal === undefined) return { release: () => undefined };
+  const controller = new AbortController();
+  const onAbort = () =>
+    controller.abort(
+      new ArtifactReaderFailure("cancelled", "Artifact read cancelled", {
+        cause: signal.reason,
+      }),
+    );
+  if (signal.aborted) onAbort();
+  else signal.addEventListener("abort", onAbort, { once: true });
+  return {
+    signal: controller.signal,
+    release: () => signal.removeEventListener("abort", onAbort),
+  };
+};
 
 /** A contiguous range of an admitted source, served as its own source. */
 const windowSource = (
@@ -171,23 +228,45 @@ const readPackage = async (
   origin: SquirrelPackageEntry["source"],
   sha1: string,
   context: SquirrelPackageContext,
+  budget: EntryBudget,
   limitations: string[],
 ): Promise<SquirrelPackageEntry> => {
-  const nuget = await parseNugetNupkg(
-    source,
-    {
-      path: context.artifact.path,
-      sha256: "0".repeat(64),
-      bytes: source.size,
-    },
-    {
-      path: context.artifact.path,
-      max_file_bytes: source.size,
-      max_entries: context.input.max_entries,
-      max_nuspec_bytes: NUGET_NUPKG_BUDGETS.max_nuspec_bytes.default_value,
-    },
-    context.signal,
-  );
+  const allowance = budget.remaining;
+  if (allowance < 1) throw budget.exceeded(budget.used + 1);
+  let nuget;
+  try {
+    nuget = await parseNugetNupkg(
+      source,
+      {
+        path: context.artifact.path,
+        sha256: "0".repeat(64),
+        bytes: source.size,
+      },
+      {
+        path: context.artifact.path,
+        max_file_bytes: source.size,
+        max_entries: allowance,
+        max_nuspec_bytes: NUGET_NUPKG_BUDGETS.max_nuspec_bytes.default_value,
+      },
+      context.signal,
+    );
+  } catch (cause: unknown) {
+    // The package was given what is left of the shared budget; report the
+    // caller's control and the combined need, not the remainder.
+    if (
+      cause instanceof ParseFailureError &&
+      cause.failure.kind === "limit" &&
+      cause.failure.format === NUGET_NUPKG_FORMAT &&
+      cause.failure.limit.name === "max_entries"
+    ) {
+      const required = cause.failure.limit.required;
+      throw budget.exceeded(
+        budget.used + (typeof required === "number" ? required : allowance + 1),
+      );
+    }
+    throw cause;
+  }
+  budget.charge(nuget.contents.length);
   const kind = squirrelPackageKind(name);
   for (const limitation of nuget.limitations)
     if (!limitations.includes(limitation)) limitations.push(limitation);
@@ -268,6 +347,55 @@ const releasesTooLarge = (maximum: number, required: number) =>
 const isLocalReleaseName = (filename: string): boolean =>
   !/[/\\:]/u.test(filename) && filename !== "." && filename !== "..";
 
+const nonLocalRelease = (filename: string): SquirrelSiblingObservation => ({
+  status: "not-checked",
+  path: filename,
+  reason: "The entry names a URL or a path outside the RELEASES directory.",
+});
+
+const malformedReleasesLimitation = (count: number): string =>
+  `${String(count)} RELEASES line(s) are not \`SHA1 filename size\` entries; Squirrel refuses such a file.`;
+
+/**
+ * Check every RELEASES entry once per distinct file name: repeated lines reuse
+ * the first observation instead of reading the package again.
+ */
+const checkReleases = async (
+  entries: readonly ParsedReleaseEntry[],
+  observe: (filename: string) => Promise<SquirrelSiblingObservation>,
+  signal: AbortSignal | undefined,
+  limitations: string[],
+): Promise<SquirrelReleaseEntry[]> => {
+  const observed = new Map<string, SquirrelSiblingObservation>();
+  const checked: SquirrelReleaseEntry[] = [];
+  let skipped = false;
+  for (const entry of entries) {
+    assertArtifactReadActive(signal);
+    let observation = observed.get(entry.filename);
+    if (observation === undefined) {
+      if (isLocalReleaseName(entry.filename))
+        observation = await observe(entry.filename);
+      else {
+        skipped = true;
+        observation = nonLocalRelease(entry.filename);
+      }
+      observed.set(entry.filename, observation);
+    }
+    checked.push(checkRelease(entry, observation));
+  }
+  if (skipped) limitations.push(SQUIRREL_LIMITATIONS.releasesNotChecked);
+  return checked;
+};
+
+/** Malformed lines and unchecked entries leave the RELEASES reading partial. */
+const releasesCoverage = (
+  releases: NonNullable<SquirrelPackage["releases"]>,
+): CoverageStatus =>
+  releases.malformed_lines.length > 0 ||
+  releases.entries.some((entry) => entry.check.status === "not-checked")
+    ? "partial"
+    : "complete";
+
 const flavorOf = (
   packages: readonly SquirrelPackageEntry[],
   fallback: SquirrelFlavor = "unknown",
@@ -305,31 +433,19 @@ const parseReleasesFile = async (
       "Selected file is not a Squirrel Setup.exe, .nupkg or RELEASES file: it holds no `SHA1 filename size` entry.",
     );
   const limitations: string[] = [SQUIRREL_LIMITATIONS.base];
-  const entries: SquirrelReleaseEntry[] = [];
-  let skipped = false;
-  for (const entry of parsed.entries) {
-    assertArtifactReadActive(context.signal);
-    if (!isLocalReleaseName(entry.filename)) {
-      skipped = true;
-      entries.push(
-        checkRelease(entry, {
-          status: "not-checked",
-          path: entry.filename,
-          reason:
-            "The entry names a URL or a path outside the RELEASES directory.",
-        }),
-      );
-      continue;
-    }
-    entries.push(
-      checkRelease(entry, await context.observeSibling(entry.filename)),
-    );
-  }
-  if (skipped) limitations.push(SQUIRREL_LIMITATIONS.releasesNotChecked);
+  const entries = await checkReleases(
+    parsed.entries,
+    context.observeSibling,
+    context.signal,
+    limitations,
+  );
   if (parsed.malformedLines.length > 0)
-    limitations.push(
-      `${String(parsed.malformedLines.length)} RELEASES line(s) are not \`SHA1 filename size\` entries; Squirrel refuses such a file.`,
-    );
+    limitations.push(malformedReleasesLimitation(parsed.malformedLines.length));
+  const releases = {
+    source: context.artifact.path,
+    entries,
+    malformed_lines: [...parsed.malformedLines],
+  };
   const name = context.artifact.path.replaceAll("\\", "/");
   const base = name.slice(name.lastIndexOf("/") + 1);
   return {
@@ -338,20 +454,9 @@ const parseReleasesFile = async (
     // Velopack writes channel-suffixed RELEASES-<channel> files.
     flavor: /^releases-.+/iu.test(base) ? "velopack" : "unknown",
     setup: null,
-    releases: {
-      source: context.artifact.path,
-      entries,
-      malformed_lines: [...parsed.malformedLines],
-    },
+    releases,
     packages: [],
-    coverage: {
-      status:
-        parsed.malformedLines.length > 0 ||
-        entries.some((entry) => entry.check.status === "not-checked")
-          ? "partial"
-          : "complete",
-      entries: entries.length,
-    },
+    coverage: { status: releasesCoverage(releases), entries: entries.length },
     limitations,
   };
 };
@@ -367,6 +472,7 @@ const parsePackageFile = async (
     "selected-file",
     await sourceSha1(source, context.signal),
     context,
+    new EntryBudget(context.input.max_entries),
     limitations,
   );
   return {
@@ -385,7 +491,7 @@ const parsePackageFile = async (
 const listZip = async (
   reader: ZipReader<undefined>,
   source: ByteSource,
-  maximum: number,
+  budget: EntryBudget,
   signal: AbortSignal | undefined,
 ): Promise<{
   entries: Entry[];
@@ -397,17 +503,14 @@ const listZip = async (
       reader,
     )) {
       assertArtifactReadActive(signal);
-      if (entries.length >= maximum)
-        throw decodeLimit(
-          SQUIRREL_PACKAGE_FORMAT,
-          `Squirrel bundle ZIP declares ${String(declaredEntries)} entries, above the ${String(maximum)}-entry budget.`,
-          { name: "max_entries", maximum, required: declaredEntries },
-        );
+      if (entries.length >= budget.remaining)
+        throw budget.exceeded(budget.used + declaredEntries);
       entries.push(entry);
     }
   } catch (cause: unknown) {
     return wrapZipFailure(cause);
   }
+  budget.charge(entries.length);
   const directoryOffset = reader.directoryOffset;
   const coverage = zipListingCoverage(
     directoryOffset === undefined
@@ -433,11 +536,16 @@ const readMember = async (
       `Bundle member ${JSON.stringify(entry.filename)} expands past the ${String(maximum)}-byte budget.`,
       { name, maximum, ...(required === undefined ? {} : { required }) },
     );
+  const owned = ownedZipSignal(signal);
   try {
-    return await readBoundedZipMember(entry, signal, maximum, exceeded);
+    return await readBoundedZipMember(entry, owned.signal, maximum, exceeded);
   } catch (cause: unknown) {
     if (cause instanceof ParseFailureError) throw cause;
+    if (cause instanceof ArtifactReaderFailure && cause.reason === "cancelled")
+      throw cause;
     return wrapZipFailure(cause, entry.compressionMethod);
+  } finally {
+    owned.release();
   }
 };
 
@@ -474,12 +582,8 @@ const parseSetup = async (
     ZIP_READER_OPTIONS,
   );
   try {
-    const listing = await listZip(
-      reader,
-      bundle,
-      context.input.max_entries,
-      context.signal,
-    );
+    const budget = new EntryBudget(context.input.max_entries);
+    const listing = await listZip(reader, bundle, budget, context.signal);
     limitations.push(...listing.coverage.limitations);
     const files = listing.entries.flatMap((entry) =>
       isZipFileEntry(entry) && nugetNupkgLogicalPath(zipEntryPath(entry)) !== ""
@@ -512,6 +616,7 @@ const parseSetup = async (
         "setup-bundle",
         await sourceSha1(bundle, context.signal),
         context,
+        budget,
         limitations,
       );
       return {
@@ -541,41 +646,51 @@ const parseSetup = async (
       encrypted: entry.encrypted === true,
     }));
     const packages: SquirrelPackageEntry[] = [];
-    const observed = new Map<string, SquirrelSiblingObservation>();
-    let releasesMember: (typeof files)[number] | undefined;
-    for (const [index, file] of files.entries()) {
-      const role = members[index]?.role;
-      if (role === "releases") releasesMember ??= file;
-      if (role !== "full-package" && role !== "delta-package") continue;
-      if (file.entry.encrypted) {
-        limitations.push(SQUIRREL_LIMITATIONS.encryptedMember(file.name));
-        continue;
-      }
+    // Member hashes by full logical path; a RELEASES entry resolves to the
+    // member beside it, never to a same-named member elsewhere in the bundle.
+    const hashed = new Map<string, { sha1: string; bytes: number }>();
+    const hashMember = async (file: (typeof files)[number]) => {
+      const known = hashed.get(file.path);
+      if (known !== undefined) return { known, bytes: undefined };
       const bytes = await readMember(
         file.entry,
         context.input.max_package_bytes,
         "max_package_bytes",
         context.signal,
       );
-      const sha1 = sha1Of(bytes);
-      const base = file.path.slice(file.path.lastIndexOf("/") + 1);
-      observed.set(base.toLowerCase(), {
-        status: "found",
-        path: file.name,
-        sha1,
-        bytes: bytes.length,
-      });
+      const facts = { sha1: sha1Of(bytes), bytes: bytes.length };
+      hashed.set(file.path, facts);
+      return { known: facts, bytes };
+    };
+    const releasesMembers = files.filter(
+      (_file, index) => members[index]?.role === "releases",
+    );
+    for (const [index, file] of files.entries()) {
+      const role = members[index]?.role;
+      if (role !== "full-package" && role !== "delta-package") continue;
+      if (file.entry.encrypted) {
+        limitations.push(SQUIRREL_LIMITATIONS.encryptedMember(file.name));
+        continue;
+      }
+      const { known, bytes } = await hashMember(file);
+      if (bytes === undefined) continue;
       packages.push(
         await readPackage(
           bufferByteSource(bytes),
           file.name,
           "setup-bundle",
-          sha1,
+          known.sha1,
           context,
+          budget,
           limitations,
         ),
       );
     }
+    const releasesMember = releasesMembers[0];
+    if (releasesMembers.length > 1)
+      limitations.push(
+        `The bundle holds ${String(releasesMembers.length)} RELEASES members; only ${JSON.stringify(releasesMember?.name)} was read.`,
+      );
     let releases: SquirrelPackage["releases"] = null;
     if (releasesMember !== undefined && !releasesMember.entry.encrypted) {
       const text = decodeReleases(
@@ -588,22 +703,56 @@ const parseSetup = async (
         `Bundle member ${JSON.stringify(releasesMember.name)}`,
       );
       const parsed = parseSquirrelReleases(text);
+      const directory = releasesMember.path.slice(
+        0,
+        releasesMember.path.lastIndexOf("/") + 1,
+      );
+      const observeMember = async (
+        filename: string,
+      ): Promise<SquirrelSiblingObservation> => {
+        const target = `${directory}${filename}`;
+        const matches = files.filter(
+          (file) => file.path.toLowerCase() === target.toLowerCase(),
+        );
+        const [only] = matches;
+        if (only === undefined) {
+          // An incomplete listing cannot establish that a member is absent.
+          return listing.coverage.status === "complete"
+            ? { status: "missing", path: target }
+            : {
+                status: "not-checked",
+                path: target,
+                reason: "The bundle listing is incomplete.",
+              };
+        }
+        if (matches.length > 1)
+          return {
+            status: "not-checked",
+            path: target,
+            reason: `${String(matches.length)} bundle members share this name.`,
+          };
+        if (only.entry.encrypted)
+          return {
+            status: "not-checked",
+            path: only.name,
+            reason: "The bundle member is encrypted.",
+          };
+        const { known } = await hashMember(only);
+        return { status: "found", path: only.name, ...known };
+      };
       releases = {
         source: releasesMember.name,
-        entries: parsed.entries.map((entry) =>
-          checkRelease(
-            entry,
-            observed.get(entry.filename.toLowerCase()) ?? {
-              status: "missing",
-              path: entry.filename,
-            },
-          ),
+        entries: await checkReleases(
+          parsed.entries,
+          observeMember,
+          context.signal,
+          limitations,
         ),
         malformed_lines: [...parsed.malformedLines],
       };
       if (parsed.malformedLines.length > 0)
         limitations.push(
-          `${String(parsed.malformedLines.length)} RELEASES line(s) are not \`SHA1 filename size\` entries; Squirrel refuses such a file.`,
+          malformedReleasesLimitation(parsed.malformedLines.length),
         );
     } else if (releasesMember !== undefined)
       limitations.push(
@@ -624,6 +773,7 @@ const parseSetup = async (
         status: coverageOf(
           listing.coverage.status,
           ...packages.map((entry) => entry.coverage),
+          ...(releases === null ? [] : [releasesCoverage(releases)]),
           ...(packages.length === 0 ? (["unknown"] as const) : []),
         ),
         entries: members.length,
