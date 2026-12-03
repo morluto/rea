@@ -1,0 +1,84 @@
+import { viewParentIdentity } from "./viewParentIdentity.js";
+import { z } from "zod";
+import { nativeValueTraceSchema } from "../native/nativeValueTrace.js";
+import { ok } from "../result.js";
+import type { AnalysisViewParent } from "./analysisViewParent.js";
+import { createAnalysisViewResultReader } from "./analysisViewParent.js";
+import {
+  ownedView,
+  type AdmittedView,
+  type SummaryAnalysisView,
+} from "./analysisViewShape.js";
+import { invalidAnalysisView } from "./analysisViewErrors.js";
+import {
+  boundedViewLimitations,
+  boundedViewMessages,
+  completeWithinViewCoverage,
+} from "./analysisViewCoverage.js";
+
+/** Counts and pagination state for a bounded native value trace page. */
+export const nativeValueTraceSummarySchema = z.strictObject({
+  seed: z.string(),
+  target_sha256: z.string(),
+  node_count: z.int().nonnegative(),
+  total_nodes: z.int().nonnegative(),
+  edge_count: z.int().nonnegative(),
+  total_edges: z.int().nonnegative(),
+  procedure_count: z.int().nonnegative(),
+  unknown_count: z.int().nonnegative(),
+  decompilations: z.int().nonnegative(),
+  next_offset: z.int().nonnegative().nullable(),
+  page_truncated: nativeValueTraceSchema.shape.page_truncated,
+  traversal: nativeValueTraceSchema.shape.traversal,
+  truncated: z.boolean(),
+  limitation_count: z.int().nonnegative(),
+});
+
+const readTrace = createAnalysisViewResultReader(nativeValueTraceSchema);
+
+/** Keep the bounded graph page and its completeness state in source Evidence. */
+export const projectNativeValueTraceView = (
+  parent: AnalysisViewParent,
+  admitted: AdmittedView,
+) => {
+  const view = ownedView<SummaryAnalysisView>(admitted, "summary");
+  if (view === undefined)
+    return invalidAnalysisView(
+      "Native value trace Evidence supports the summary view; retrieve parent Evidence for graph nodes and edges.",
+    );
+  const parsed = readTrace(parent);
+  if (!parsed.ok) return parsed;
+  const trace = parsed.value;
+  return ok({
+    kind: "summary" as const,
+    view,
+    ...viewParentIdentity(parent, "trace_native_values"),
+    artifact: parent.artifact ?? null,
+    summary: {
+      seed: trace.seed,
+      target_sha256: trace.target_sha256,
+      node_count: trace.nodes.length,
+      total_nodes: trace.total_nodes,
+      edge_count: trace.edges.length,
+      total_edges: trace.total_edges,
+      procedure_count: trace.procedures.length,
+      unknown_count: trace.unknowns.length,
+      decompilations: trace.decompilations,
+      next_offset: trace.next_offset,
+      page_truncated: trace.page_truncated,
+      traversal: trace.traversal,
+      truncated: trace.truncated,
+      limitation_count: trace.limitations.length,
+    },
+    coverage: completeWithinViewCoverage(1),
+    limitations: boundedViewLimitations(parent, trace.limitations),
+    unknowns: boundedViewMessages(
+      trace.unknowns.map(
+        ({ procedure, address, reason }) =>
+          `${procedure}${address === null ? "" : ` at ${address}`}: ${reason}`,
+      ),
+      parent.evidenceId,
+      "unknowns",
+    ),
+  });
+};

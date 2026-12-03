@@ -1,4 +1,8 @@
 import type { AnalysisProfileCommitment } from "../../domain/analysisProfile.js";
+import type {
+  AnalysisProviderCandidateStatus,
+  AnalysisProviderSelection,
+} from "./AnalysisProviderRegistry.js";
 import type { AnalysisProviderCandidateEvaluation } from "./AnalysisProviderEvaluation.js";
 
 /**
@@ -63,3 +67,13 @@ const isEligible = (
   evaluation: AnalysisProviderCandidateEvaluation,
 ): evaluation is EligibleAnalysisProviderEvaluation =>
   evaluation.profile !== undefined;
+
+/** Retained candidates that can still be chosen for an admitted target. */
+export const pendingProviderCandidates = (
+  selection: AnalysisProviderSelection | undefined,
+): readonly AnalysisProviderCandidateStatus[] =>
+  selection?.selectionState === "selection_required"
+    ? selection.candidates.filter(
+        ({ eligibility }) => eligibility === "eligible",
+      )
+    : [];

@@ -1,14 +1,54 @@
 import { uniqueSorted } from "../canonicalOrdering.js";
-import type { AnalysisViewCoverage } from "./analysisView.js";
+import type { AnalysisViewParent } from "./analysisViewParent.js";
+import { z } from "zod";
 
-/** Coverage for a summary, facet, or single selected object. */
+export const analysisViewCoverageSchema = z.strictObject({
+  status: z.enum(["complete-within-view", "page", "empty"]),
+  examined: z.int().nonnegative(),
+  total: z.int().nonnegative(),
+  next_offset: z.int().nonnegative().nullable(),
+  exhausted: z.boolean(),
+});
+
+const unavailableViewCoverageSchema = z.strictObject({
+  status: z.literal("unavailable"),
+  examined: z.literal(0),
+  total: z.null(),
+  next_offset: z.null(),
+  exhausted: z.literal(false),
+});
+
+/** Only views with nullable collections can report unavailable page coverage. */
+export const nullableCollectionViewCoverageSchema = z.discriminatedUnion(
+  "status",
+  [analysisViewCoverageSchema, unavailableViewCoverageSchema],
+);
+
+export type AnalysisViewCoverage = z.output<typeof analysisViewCoverageSchema>;
+
+/** Unrecorded or inapplicable collections have no known total or continuation. */
+export const unavailableViewCoverage = (): z.output<
+  typeof unavailableViewCoverageSchema
+> => ({
+  status: "unavailable",
+  examined: 0,
+  total: null,
+  next_offset: null,
+  exhausted: false,
+});
+
+/**
+ * Coverage for a summary, facet, or single selected object that returns every
+ * record of its source collection. The view examined exactly the records it
+ * returns; whether the producer's collection is complete stays in the parent
+ * Evidence's own coverage and limitations.
+ */
 export const completeWithinViewCoverage = (
-  examined: number,
-  total: number,
+  returned: number,
 ): AnalysisViewCoverage => ({
   status: "complete-within-view",
-  examined,
-  total,
+  examined: returned,
+  total: returned,
   next_offset: null,
   exhausted: true,
 });
@@ -27,6 +67,33 @@ export const pageViewCoverage = (
     next_offset: exhausted ? null : offset + examined,
     exhausted,
   };
+};
+
+/** Pair a page's selected items with coverage over all matching rows. */
+export const selectedViewPage = <
+  Page extends { readonly rows: readonly unknown[]; readonly total: number },
+>(
+  offset: number,
+  { rows, total }: Page,
+): { items: Page["rows"]; coverage: AnalysisViewCoverage } => ({
+  items: rows,
+  coverage: pageViewCoverage(offset, rows.length, total),
+});
+
+/** Project a byte-limited items page while retaining its request context. */
+export const byteBoundedItemsPage = <
+  Context extends { readonly view: { readonly offset: number } },
+  Page extends {
+    readonly rows: readonly unknown[];
+    readonly total: number;
+    readonly byte_limited: boolean;
+  },
+>(
+  context: Context,
+  page: Page,
+) => {
+  const { items, coverage } = selectedViewPage(context.view.offset, page);
+  return { ...context, items, byte_limited: page.byte_limited, coverage };
 };
 
 /** Per-field repeated MCP message budget, independent of the selected page. */
@@ -70,3 +137,18 @@ export const boundedViewMessages = (
     ? unique
     : [...uniqueSorted([...retained]), notice(omitted)];
 };
+
+/** Bound parent and report limitations together and link omissions to the parent Evidence. */
+export const boundedViewLimitations = (
+  parent: Pick<AnalysisViewParent, "evidenceId" | "limitations">,
+  reportLimitations?: readonly string[],
+  required?: readonly string[],
+): string[] =>
+  boundedViewMessages(
+    reportLimitations === undefined
+      ? parent.limitations
+      : [...parent.limitations, ...reportLimitations],
+    parent.evidenceId,
+    "limitations",
+    required,
+  );

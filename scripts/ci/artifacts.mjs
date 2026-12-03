@@ -35,55 +35,36 @@ export function classifyFailure({
   ancestry,
   blobs,
 }) {
-  const failedGate = firstFailure([
-    () => [
+  const gates = {
+    run_or_job_not_a_completed_failure: () =>
       !isCompletedFailure(run) ||
-        job?.status !== "completed" ||
-        !isFailedConclusion(job?.conclusion),
-      "run_or_job_not_a_completed_failure",
-    ],
-    () => [
+      job?.status !== "completed" ||
+      !isFailedConclusion(job?.conclusion),
+    run_event_or_repository_identity_unverified: () =>
       !isEligiblePullRun(run, repository) ||
-        !isEligibleMainRun(mainRun, defaultBranch, repository),
-      "run_event_or_repository_identity_unverified",
-    ],
-    () => [
+      !isEligibleMainRun(mainRun, defaultBranch, repository),
+    failed_job_not_the_same_static_gate: () =>
       job?.name !== mainJob?.name ||
-        !Object.hasOwn(STATIC_EVIDENCE_ARTIFACTS, job?.name ?? ""),
-      "failed_job_not_the_same_static_gate",
-    ],
-    () => [
+      !Object.hasOwn(STATIC_EVIDENCE_ARTIFACTS, job?.name ?? ""),
+    structured_diagnostics_missing_or_invalid: () =>
       !Array.isArray(diagnostics) ||
-        diagnostics.length === 0 ||
-        !Array.isArray(mainDiagnostics),
-      "structured_diagnostics_missing_or_invalid",
-    ],
-    () => [
+      diagnostics.length === 0 ||
+      !Array.isArray(mainDiagnostics),
+    static_task_context_missing_or_invalid: () =>
       !validContext(context) || !validContext(mainContext),
-      "static_task_context_missing_or_invalid",
-    ],
-    () => [
+    checkout_sources_not_verified_against_api_commits: () =>
       executionSourcesVerified !== true,
-      "checkout_sources_not_verified_against_api_commits",
-    ],
-    () => [
+    task_or_toolchain_identity_differs: () =>
       !sameExecutionContext(context, mainContext),
-      "task_or_toolchain_identity_differs",
-    ],
-    () => [
+    main_head_not_proven_ancestor_of_tested_base: () =>
       ancestry?.status !== "ahead" && ancestry?.status !== "identical",
-      "main_head_not_proven_ancestor_of_tested_base",
-    ],
-    () => [
+    main_head_is_not_the_verified_merge_base: () =>
       ancestry?.mergeBaseSha !== mainRun?.head_sha,
-      "main_head_is_not_the_verified_merge_base",
-    ],
-    () => [
+    owning_task_hash_differs: () =>
       !sameTaskHashes(diagnostics, context, mainContext),
-      "owning_task_hash_differs",
-    ],
-  ]);
-  if (failedGate) return outcome("unknown", failedGate.reason);
+  };
+  for (const [reason, failed] of Object.entries(gates))
+    if (failed()) return outcome("unknown", reason);
   const keys = diagnostics.map(diagnosticKey);
   const mainKeys = new Set(mainDiagnostics.map(diagnosticKey).filter(Boolean));
   if (keys.some((key) => key === null))
@@ -108,7 +89,11 @@ export function classifyFailure({
 }
 
 export function diagnosticPaths(item) {
-  return item.kind === "jscpd" ? item.paths : [item.path];
+  return item.kind === "jscpd"
+    ? item.paths
+    : item.path === undefined
+      ? []
+      : [item.path];
 }
 export function isFailedConclusion(value) {
   return value === "failure" || value === "timed_out";
@@ -140,21 +125,34 @@ export function safeSha(value) {
     ? value.toLowerCase()
     : null;
 }
+export function staticCheckArtifactName(name, runAttempt) {
+  if (
+    typeof name !== "string" ||
+    !Number.isSafeInteger(runAttempt) ||
+    runAttempt < 1
+  )
+    return null;
+  return runAttempt === 1 ? name : `${name}-attempt-${runAttempt}`;
+}
+
 export function selectStaticCheckArtifact(
   page,
   run,
   runAttempt,
   name = STATIC_EVIDENCE_ARTIFACTS["Static checks"],
 ) {
-  if (runAttempt !== 1) return null;
+  const attemptName = staticCheckArtifactName(name, runAttempt);
   if (
+    attemptName === null ||
     !Array.isArray(page?.artifacts) ||
     !Number.isSafeInteger(page.total_count) ||
     page.total_count !== page.artifacts.length ||
     page.artifacts.length >= 100
   )
     return null;
-  const matches = page.artifacts.filter((artifact) => artifact.name === name);
+  const matches = page.artifacts.filter(
+    (artifact) => artifact.name === attemptName,
+  );
   if (matches.length !== 1) return null;
   const [artifact] = matches;
   if (
@@ -269,16 +267,15 @@ function normalizeLint(report) {
     .filter((item) => item.severity === "error")
     .map((item) => {
       if (
-        typeof item.filename !== "string" ||
-        !repoPath(item.filename) ||
-        typeof item.code !== "string" ||
+        (item.filename !== undefined && !validRepoPath(item.filename)) ||
+        (item.code !== undefined && typeof item.code !== "string") ||
         typeof item.message !== "string"
       )
         throw new Error("oxlint error diagnostic is malformed");
       return {
         kind: "lint",
-        path: item.filename,
-        code: item.code,
+        ...(item.filename === undefined ? {} : { path: item.filename }),
+        ...(item.code === undefined ? {} : { code: item.code }),
         message: item.message,
         severity: "error",
       };
@@ -301,7 +298,7 @@ function normalizeDuplicates(report) {
   if (exitCode !== 1) return [];
   return report.duplicates.map((item) => {
     const paths = [item.firstFile?.name, item.secondFile?.name].sort();
-    if (paths.some((path) => !repoPath(path)))
+    if (paths.some((path) => !validRepoPath(path)))
       throw new Error("jscpd duplicate paths are malformed");
     return { kind: "jscpd", paths };
   });
@@ -333,18 +330,6 @@ async function readLimitedBytes(response, limit) {
     offset += chunk.byteLength;
   }
   return result;
-}
-
-function repoPath(value) {
-  return (
-    typeof value === "string" &&
-    value.length > 0 &&
-    !value.startsWith("/") &&
-    !value.includes("\\") &&
-    value
-      .split("/")
-      .every((part) => part !== "" && part !== "." && part !== "..")
-  );
 }
 
 function positiveId(value) {
@@ -387,7 +372,7 @@ function blobIdentityStatus(diagnostics, blobs) {
 }
 function sameTaskHashes(diagnostics, left, right) {
   return diagnostics.every((diagnostic) => {
-    const task = diagnostic.kind === "jscpd" ? "jscpd" : "lint:built";
+    const task = diagnostic.kind === "jscpd" ? "jscpd" : "lint";
     return (
       TASK_HASH.test(left.taskHashes[task] ?? "") &&
       left.taskHashes[task] === right.taskHashes[task]
@@ -395,19 +380,11 @@ function sameTaskHashes(diagnostics, left, right) {
   });
 }
 function validContext(value) {
-  return (
-    value?.version === 1 &&
-    SHA.test(value.sourceSha ?? "") &&
-    value.sourceClean === true &&
-    typeof value.nodeVersion === "string" &&
-    typeof value.npmVersion === "string" &&
-    typeof value.turboVersion === "string" &&
-    typeof value.platform === "string" &&
-    typeof value.architecture === "string" &&
-    value.taskHashes &&
-    typeof value.taskHashes === "object" &&
-    !Array.isArray(value.taskHashes)
-  );
+  try {
+    return parseStaticTaskContext(value).sourceClean;
+  } catch {
+    return false;
+  }
 }
 function sameExecutionContext(left, right) {
   return [
@@ -438,13 +415,6 @@ function isCompletedFailure(run) {
 }
 function isRecord(value) {
   return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-function firstFailure(checks) {
-  for (const check of checks) {
-    const [failed, reason] = check();
-    if (failed) return { reason };
-  }
-  return null;
 }
 function outcome(classification, reason) {
   return { classification, reason };

@@ -1,9 +1,111 @@
-import { ArtifactReaderFailure } from "../artifacts/ArtifactReader.js";
+import {
+  AnalysisCleanupLease,
+  AnalysisCleanupLeaseGroup,
+  ArtifactReaderFailure,
+  ArtifactResourceScope,
+} from "../resources/index.js";
+import type { WebScriptArtifactPort } from "../ports/WebScriptArtifactPort.js";
+import { LocalWebScriptArtifacts } from "./assets/LocalWebScriptArtifacts.js";
 import { AnalysisError } from "../domain/analysisErrorBase.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
+import { errorMessage } from "../kernel/errorMessage.js";
 
-export const webArtifactCleanupFailures = (
+type WebArtifactOwner =
+  | "web-source-location-artifacts"
+  | "web-module-artifacts";
+
+const cleanupOwner = (resource: string, close: () => Promise<void>) => {
+  let retained: readonly string[] = [resource];
+  const lease = new AnalysisCleanupLease(
+    async () => {
+      try {
+        await close();
+      } catch (cause: unknown) {
+        if (cause instanceof AnalysisError) lease.bindCleanupError(cause);
+        retained =
+          cause instanceof AnalysisError && cause.cleanupResources.length > 0
+            ? cause.cleanupResources
+            : ArtifactReaderFailure.cleanupObservation(cause, resource)
+                .resources;
+        throw cause;
+      }
+    },
+    {
+      get cleanupResources() {
+        return retained;
+      },
+    },
+  );
+  return { resource, lease };
+};
+
+/** Compose script and map scopes and retain their owners across cleanup retries. */
+export class WebArtifactCleanup {
+  readonly resources: ArtifactResourceScope;
+  readonly scripts: WebScriptArtifactPort;
+  readonly #owners: readonly {
+    readonly resource: string;
+    readonly lease: AnalysisCleanupLease;
+  }[];
+  readonly #operation: string;
+
+  constructor(
+    private readonly owner: WebArtifactOwner,
+    resources?: ArtifactResourceScope,
+    scripts?: WebScriptArtifactPort,
+  ) {
+    const sourceLocation = owner === "web-source-location-artifacts";
+    const operation = sourceLocation
+      ? "trace_web_source_location"
+      : "trace_web_module_imports";
+    this.#operation = operation;
+    const resource = sourceLocation
+      ? "web source-location artifacts"
+      : "web module artifacts";
+    const scriptScope =
+      scripts instanceof LocalWebScriptArtifacts
+        ? scripts.resources
+        : undefined;
+    const scope = resources ?? scriptScope ?? new ArtifactResourceScope();
+    this.resources = scope;
+    this.scripts = scripts ?? new LocalWebScriptArtifacts(operation, scope);
+    const closeScript =
+      scriptScope === scope ? undefined : scripts?.close?.bind(scripts);
+    this.#owners = [
+      cleanupOwner(resource, () => scope.close()),
+      ...(closeScript === undefined
+        ? []
+        : [cleanupOwner("web scripts", closeScript)]),
+    ];
+  }
+
+  async close(): Promise<void> {
+    const pending = this.#owners.filter(({ lease }) => !lease.released);
+    const results = await Promise.allSettled(
+      pending.map(({ lease }) => lease.release()),
+    );
+    const failures = results.flatMap((result, index) =>
+      result.status === "rejected"
+        ? [{ cause: result.reason as unknown, ...pending[index]! }]
+        : [],
+    );
+    const error = webArtifactCleanupFailures(
+      this.owner,
+      this.#operation,
+      failures,
+    );
+    if (error !== undefined) {
+      new AnalysisCleanupLeaseGroup(
+        error,
+        failures.map(({ lease }) => lease),
+      );
+      throw error;
+    }
+  }
+}
+
+const webArtifactCleanupFailures = (
   owner: string,
   operation: string,
   failures: readonly { readonly resource: string; readonly cause: unknown }[],
@@ -53,7 +155,7 @@ export const webArtifactCleanupFailures = (
           ? projection
           : {
               name: cause instanceof Error ? cause.name : "UnknownError",
-              message: cause instanceof Error ? cause.message : String(cause),
+              message: errorMessage(cause),
               resource: [...observation.resources],
             },
       ),

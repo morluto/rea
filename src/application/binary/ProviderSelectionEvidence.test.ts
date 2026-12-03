@@ -41,6 +41,7 @@ const candidate = (
           status: "unavailable",
           code: "runtime_missing",
           reason: `${id} runtime is unavailable`,
+          remediation: "Repair the fixture runtime.",
           diagnostics: {},
         }
       : { status: "available", code: null, reason: null, diagnostics: {} },
@@ -51,6 +52,8 @@ const candidate = (
     diagnostics: {},
   },
   selected: false,
+  selectionSource: null,
+  rejections: [],
   eligibility,
   capabilities: [],
 });
@@ -180,9 +183,12 @@ describe("provider selection Evidence", () => {
     expect(evidence.subject).toMatchObject({
       name: "fixture.bin",
       local_path: TARGET.path,
-      digest: { sha256: TARGET.sha256 },
-      format: "elf",
-      architecture: "x86_64",
+      identity: {
+        kind: "file",
+        sha256: TARGET.sha256,
+        format: "elf",
+        architecture: "x86_64",
+      },
     });
   });
 

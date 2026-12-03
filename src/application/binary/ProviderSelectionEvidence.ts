@@ -4,7 +4,7 @@ import { EvidenceIntegrityError } from "../../domain/evidenceErrors.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
 import type { JsonValue } from "../../domain/jsonValue.js";
 import { err, ok, type Result } from "../../domain/result.js";
-import { PROVIDER_SELECTION_PROVIDER } from "../InvestigationProviders.js";
+import { PROVIDER_SELECTION_PROVIDER } from "../../domain/investigationProviders.js";
 import type {
   AnalysisProviderCandidateStatus,
   AnalysisProviderSelection,

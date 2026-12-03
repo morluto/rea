@@ -93,11 +93,77 @@ export const skillReferenceIssues = async (skillRoot) => {
   return issues;
 };
 
-/** Return every caller-visible documentation mismatch against canonical facts. */
-export const documentationFactIssues = async (root, catalog) => {
-  const issues = await skillReferenceIssues(
-    join(root, "skills/reverse-engineer-anything"),
+// Living prose that would restate the catalog size. Dated records keep the
+// count they measured in release notes and verification records.
+export const LIVING_PROSE_ROOTS = [
+  "README.md",
+  "CONTRIBUTING.md",
+  "AGENTS.md",
+  "docs",
+  ".agents/skills",
+  "website/public",
+];
+const SKIPPED_PROSE = /^docs\/(?:releases|verification|\.vitepress\/dist)\//u;
+const PROSE_FILE = /\.(?:md|html)$/u;
+// A count of ten or more tools, such as "240 tools" or "all 1,024 MCP tools".
+const LITERAL_TOOL_COUNT =
+  /\b[1-9]\d*(?:,\d{3})*\s+(?:(?:REA|public|MCP|canonical|registered|advertised|available)\s+)*tools\b/giu;
+
+/** Whether the literal tool count check scans this repository-relative path. */
+export const isLivingProsePath = (path) =>
+  PROSE_FILE.test(path) &&
+  !SKIPPED_PROSE.test(path) &&
+  LIVING_PROSE_ROOTS.some(
+    (start) => path === start || path.startsWith(`${start}/`),
   );
+
+const proseFiles = async (root) => {
+  const files = [];
+  const walk = async (path) => {
+    if (SKIPPED_PROSE.test(`${path}/`)) return;
+    for (const entry of await readdir(join(root, path), {
+      withFileTypes: true,
+    })) {
+      const child = `${path}/${entry.name}`;
+      if (entry.isDirectory()) await walk(child);
+      else if (entry.isFile() && isLivingProsePath(child)) files.push(child);
+    }
+  };
+  for (const start of LIVING_PROSE_ROOTS) {
+    try {
+      if ((await stat(join(root, start))).isDirectory()) await walk(start);
+      else if (isLivingProsePath(start)) files.push(start);
+    } catch (cause) {
+      if (cause?.code === "ENOENT") continue;
+      throw cause;
+    }
+  }
+  return files.sort();
+};
+
+/**
+ * Refuse a literal tool count in living prose. The catalog owns the count
+ * (docs/public/product-catalog.json), and every hand-written copy goes stale
+ * when a tool is added.
+ */
+export const literalToolCountIssues = async (root) => {
+  const issues = [];
+  for (const path of await proseFiles(root)) {
+    const content = await readFile(join(root, path), "utf8");
+    for (const match of content.matchAll(LITERAL_TOOL_COUNT)) {
+      if (Number(match[0].split(/\s/u)[0].replaceAll(",", "")) < 10) continue;
+      const line = content.slice(0, match.index).split("\n").length;
+      issues.push(
+        `${path}:${line}: literal tool count "${match[0]}"; link the generated catalog instead`,
+      );
+    }
+  }
+  return issues;
+};
+
+/** Check the canonical README links and their translated destinations. */
+export const readmeFactIssues = async (root) => {
+  const issues = [];
   const translatedFolder = join(root, "docs/readme");
   let translatedNames = [];
   try {
@@ -105,61 +171,69 @@ export const documentationFactIssues = async (root, catalog) => {
   } catch (cause) {
     if (cause?.code !== "ENOENT") throw cause;
   }
-  const readmePaths = [
-    "README.md",
-    ...translatedNames
-      .filter((name) => /^README_[A-Za-z0-9-]+\.md$/u.test(name))
-      .map((name) => `docs/readme/${name}`),
-  ].sort();
-  const readmes = new Map();
-  for (const path of readmePaths) {
-    const content = await readFile(join(root, path), "utf8");
-    readmes.set(path, content);
-    requireText(issues, path, content, "MCP-tool_catalog");
-    if (path === "README.md") {
-      requireText(
-        issues,
-        path,
-        content,
-        "(docs/installation.md#supported-agents)",
-      );
-      requireText(issues, path, content, "(docs/installation.md#mcp-registry)");
-      requireText(
-        issues,
-        path,
-        content,
-        "(docs/mcp-contracts.md#generated-catalog)",
-      );
-    }
+  const canonicalPath = "README.md";
+  const canonical = await readFile(join(root, canonicalPath), "utf8");
+  for (const link of [
+    "(docs/getting-started/installation.md#supported-agents)",
+    "(docs/getting-started/installation.md#mcp-registry)",
+    "(docs/reference/mcp-contracts.md#generated-catalog)",
+  ])
+    requireText(issues, canonicalPath, canonical, link);
+
+  const translations = [];
+  for (const name of translatedNames
+    .filter((name) => /^README_[A-Za-z0-9-]+\.md$/u.test(name))
+    .sort()) {
+    const path = `docs/readme/${name}`;
+    translations.push({
+      path,
+      content: await readFile(join(root, path), "utf8"),
+    });
   }
-  const canonicalLinks = readmeLinkTargets(
-    root,
-    "README.md",
-    readmes.get("README.md") ?? "",
-  );
+  const canonicalLinks = readmeLinkTargets(root, canonicalPath, canonical);
   const languageInventory = JSON.parse(
     await readFile(join(root, "website/locales/languages.json"), "utf8"),
   );
   const readmeLanguages = new Map(
     languageInventory.map(({ readme, code }) => [readme, code]),
   );
-  for (const path of readmePaths.filter((path) => path !== "README.md"))
+  for (const { path, content } of translations) {
+    const links = readmeLinkTargets(
+      root,
+      path,
+      content,
+      readmeLanguages.get(path),
+    );
     if (
-      JSON.stringify(
-        readmeLinkTargets(
-          root,
-          path,
-          readmes.get(path) ?? "",
-          readmeLanguages.get(path),
-        ),
-      ) !== JSON.stringify(canonicalLinks)
+      links.length !== canonicalLinks.length ||
+      links.some((link, index) => link !== canonicalLinks[index])
     )
       issues.push(`${path}: documentation links differ from README.md`);
+  }
+  return issues;
+};
 
-  const installationPath = "docs/installation.md";
+/** Return every caller-visible documentation mismatch against canonical facts. */
+export const documentationFactIssues = async (root, catalog) => {
+  const issues = [
+    ...(await skillReferenceIssues(
+      join(root, "skills/reverse-engineer-anything"),
+    )),
+    ...(await literalToolCountIssues(root)),
+    ...(await readmeFactIssues(root)),
+  ];
+  const installationPath = "docs/getting-started/installation.md";
   const installation = await readFile(join(root, installationPath), "utf8");
   for (const client of catalog.setup_clients)
     requireText(issues, installationPath, installation, client.display_name);
+
+  // Setup accepts every catalog client ID, so the skill's registration repair
+  // list must name each one for an agent choosing a `--client` value.
+  const repairPath =
+    ".agents/skills/reverse-engineer-anything/references/connection-and-recovery.md";
+  const repair = await readFile(join(root, repairPath), "utf8");
+  for (const client of catalog.setup_clients)
+    requireText(issues, repairPath, repair, `\`${client.id}\``);
 
   const agents = await readFile(join(root, "AGENTS.md"), "utf8");
   requireText(issues, "AGENTS.md", agents, "docs/public/product-catalog.json");

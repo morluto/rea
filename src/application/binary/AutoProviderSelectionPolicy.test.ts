@@ -5,7 +5,7 @@ import {
   type EligibleAnalysisProviderEvaluation,
 } from "./AutoProviderSelectionPolicy.js";
 import type { AnalysisProviderCandidateStatus } from "./AnalysisProviderRegistry.js";
-import type { AnalysisProviderCandidate } from "../AnalysisProvider.js";
+import type { AnalysisProviderCandidate } from "../../ports/AnalysisProvider.js";
 import { createAnalysisProfile } from "../../domain/analysisProfile.js";
 import { AnalysisCancelledError } from "../../domain/analysisErrorCore.js";
 import type { AnalysisProviderCandidateEvaluation } from "./AnalysisProviderEvaluation.js";
@@ -30,6 +30,8 @@ const evaluation = (
       diagnostics: {},
     },
     selected: false,
+    selectionSource: null,
+    rejections: [],
     eligibility,
     capabilities: [],
   },

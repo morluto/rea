@@ -55,18 +55,84 @@ it("recovers a failed post-publication run using its successful original qualifi
   });
 });
 
-it("recovers a byte-verified existing version when the npm write was skipped", () => {
+it("recovers after qualification precedes tagging and requires the tag job to pass", () => {
   const input = selection();
-  input.jobs[2]!.steps[0]!.conclusion = "skipped";
-  input.jobs[2]!.steps.push({
-    name: "Verify published npm bytes and dist-tag",
-    conclusion: "success",
-  });
-  expect(selectRecoveryRelease(input)).toMatchObject({
-    version: "6.5.0",
-    run_id: 123,
-  });
+  input.jobs[0] = job("Create qualified GitHub release");
+  expect(selectRecoveryRelease(input)).toMatchObject({ source_sha: sourceSha });
+  input.jobs[0] = job("Create qualified GitHub release", "failure");
+  expect(() => selectRecoveryRelease(input)).toThrow(
+    "did not pass Create qualified GitHub release",
+  );
 });
+
+it("recovers npm publication before GitHub tagging from the original qualified workflow revision", () => {
+  const existing = selection();
+  const input = {
+    repository: existing.repository,
+    version: existing.version,
+    run: {
+      ...existing.run,
+      run_attempt: 2,
+      referenced_workflows: [
+        {
+          path: `fixture/rea/.github/workflows/ci.yml@${sourceSha}`,
+          sha: sourceSha,
+        },
+      ],
+    },
+    jobs: [
+      { ...job("Authorize qualified npm publication"), run_attempt: 1 },
+      ...existing.jobs.slice(1).map((entry) => ({ ...entry, run_attempt: 1 })),
+      { ...job("Verify published npm package", "failure"), run_attempt: 2 },
+    ],
+  };
+  expect(selectRecoveryRelease(input)).toMatchObject({
+    source_sha: sourceSha,
+    run_attempt: 2,
+  });
+  expect(
+    selectRecoveryRelease({
+      ...input,
+      release: existing.release,
+      tagSha: sourceSha,
+    }),
+  ).toMatchObject({
+    source_sha: sourceSha,
+  });
+  expect(() =>
+    selectRecoveryRelease({
+      ...input,
+      release: existing.release,
+      tagSha: "b".repeat(40),
+    }),
+  ).toThrow("differs");
+  input.jobs[0]!.conclusion = "failure";
+  expect(() => selectRecoveryRelease(input)).toThrow(
+    "Authorize qualified npm publication",
+  );
+});
+
+it.each(["legacy publisher", "separate verification"])(
+  "recovers a byte-verified existing version from %s when the npm write was skipped",
+  (location) => {
+    const input = selection();
+    input.jobs[2]!.steps[0]!.conclusion = "skipped";
+    const verified = {
+      name: "Verify published npm bytes and dist-tag",
+      conclusion: "success",
+    };
+    if (location === "legacy publisher") input.jobs[2]!.steps.push(verified);
+    else
+      input.jobs.push({
+        ...job("Verify published npm package", "failure"),
+        steps: [verified],
+      });
+    expect(selectRecoveryRelease(input)).toMatchObject({
+      version: "6.5.0",
+      run_id: 123,
+    });
+  },
+);
 
 it.each(["failure", "skipped", "cancelled"])(
   "refuses recovery when original qualification was %s",
@@ -95,61 +161,111 @@ it("refuses absent or ambiguous qualification and unsuccessful npm publication",
   );
 });
 
-it("refuses foreign runs, unrelated workflows and unpublished releases", () => {
-  const foreign = selection();
-  foreign.run.head_repository.full_name = "outside/rea";
-  expect(() => selectRecoveryRelease(foreign)).toThrow();
-  const unrelated = selection();
-  unrelated.run.path = ".github/workflows/ci.yml";
-  expect(() => selectRecoveryRelease(unrelated)).toThrow();
-  const draft = selection();
-  draft.release.draft = true;
-  expect(() => selectRecoveryRelease(draft)).toThrow();
-  const wrongTag = selection();
-  wrongTag.release.tag_name = "rea-agents-6.6.0";
-  expect(() => selectRecoveryRelease(wrongTag)).toThrow();
+it.each(["duplicate", "running"])(
+  "refuses %s original npm verification jobs",
+  (condition) => {
+    const input = selection();
+    const verification = {
+      ...job("Verify published npm package"),
+      steps: [
+        {
+          name: "Verify published npm bytes and dist-tag",
+          conclusion: "success",
+        },
+      ],
+    };
+    input.jobs.push(verification);
+    if (condition === "duplicate") input.jobs.push(verification);
+    else verification.status = "in_progress";
+    expect(() => selectRecoveryRelease(input)).toThrow(
+      "Expected at most one completed",
+    );
+  },
+);
+
+it.each([
+  {
+    name: "a foreign run",
+    change: (input: ReturnType<typeof selection>) => {
+      input.run.head_repository.full_name = "outside/rea";
+    },
+    path: ["head_repository", "full_name"],
+  },
+  {
+    name: "an unrelated workflow",
+    change: (input: ReturnType<typeof selection>) => {
+      input.run.path = ".github/workflows/ci.yml";
+    },
+    path: ["path"],
+  },
+  {
+    name: "a draft release",
+    change: (input: ReturnType<typeof selection>) => {
+      input.release.draft = true;
+    },
+    path: ["draft"],
+  },
+  {
+    name: "another release tag",
+    change: (input: ReturnType<typeof selection>) => {
+      input.release.tag_name = "rea-agents-6.6.0";
+    },
+    path: ["tag_name"],
+  },
+])("refuses $name", ({ change, path }) => {
+  const input = selection();
+  change(input);
+  expect(() => selectRecoveryRelease(input)).toThrow(
+    expect.objectContaining({
+      issues: [expect.objectContaining({ code: "invalid_value", path })],
+    }),
+  );
 });
 
-it("requires npm bytes to match the retained archive and original source/run", async () => {
-  const directory = await createTestTempDirectory("rea-release-recovery-");
-  const archive = "original qualified archive";
-  await writeFile(join(directory, "package.tgz"), archive);
-  await writeFile(
-    join(directory, "manifest.json"),
-    JSON.stringify({
-      schemaVersion: 1,
+it.each([1, 2])(
+  "requires npm bytes to match the original v%d archive/source/run",
+  async (schemaVersion) => {
+    const directory = await createTestTempDirectory("rea-release-recovery-");
+    const archive = "original qualified archive";
+    await writeFile(join(directory, "package.tgz"), archive);
+    await writeFile(
+      join(directory, "manifest.json"),
+      JSON.stringify({
+        schemaVersion,
+        ...(schemaVersion === 2 ? { releaseTag: "latest" } : {}),
+        sourceSha,
+        runId: 123,
+        runAttempt: 1,
+        platform: "linux",
+        architecture: "x64",
+        packageVersion: "6.5.0",
+        nodeVersion: process.version,
+        sha256: createHash("sha256").update(archive).digest("hex"),
+      }),
+    );
+    const input = {
+      directory,
       sourceSha,
       runId: 123,
       runAttempt: 1,
-      platform: "linux",
-      architecture: "x64",
-      packageVersion: "6.5.0",
-      nodeVersion: process.version,
-      sha256: createHash("sha256").update(archive).digest("hex"),
-    }),
-  );
-  const input = {
-    directory,
-    sourceSha,
-    runId: 123,
-    runAttempt: 1,
-    version: "6.5.0",
-    integrity: `sha512-${createHash("sha512").update(archive).digest("base64")}`,
-  };
-  await expect(verifyRecoveryPackage(input)).resolves.toMatchObject({
-    version: "6.5.0",
-    sourceSha,
-  });
-  await expect(
-    verifyRecoveryPackage({ ...input, integrity: "sha512-wrong" }),
-  ).rejects.toThrow("npm integrity differs");
-  await expect(
-    verifyRecoveryPackage({ ...input, sourceSha: "b".repeat(40) }),
-  ).rejects.toThrow("source SHA mismatch");
-  await expect(verifyRecoveryPackage({ ...input, runId: 456 })).rejects.toThrow(
-    "workflow run ID mismatch",
-  );
-});
+      version: "6.5.0",
+      integrity: `sha512-${createHash("sha512").update(archive).digest("base64")}`,
+    };
+    await expect(verifyRecoveryPackage(input)).resolves.toMatchObject({
+      version: "6.5.0",
+      sourceSha,
+    });
+    await expect(
+      verifyRecoveryPackage({ ...input, integrity: "sha512-wrong" }),
+    ).rejects.toThrow("npm integrity differs");
+    await expect(
+      verifyRecoveryPackage({ ...input, sourceSha: "b".repeat(40) }),
+    ).rejects.toThrow("source SHA mismatch");
+    await expect(
+      verifyRecoveryPackage({ ...input, runId: 456 }),
+    ).rejects.toThrow("workflow run ID mismatch");
+  },
+);
 
 it("limits recovery to verification and dependent MCP publication from the released source", async () => {
   const step = z.object({
@@ -166,8 +282,14 @@ it("limits recovery to verification and dependent MCP publication from the relea
           permissions: z.record(z.string(), z.string()),
           steps: z.array(step),
         }),
-        "publish-mcp": z.object({
+        "tag-release": z.object({
           needs: z.string(),
+          if: z.string(),
+          steps: z.array(step),
+        }),
+        "publish-mcp": z.object({
+          needs: z.array(z.string()),
+          if: z.string(),
           permissions: z.record(z.string(), z.string()),
           steps: z.array(step),
         }),
@@ -181,6 +303,7 @@ it("limits recovery to verification and dependent MCP publication from the relea
   expect(workflow.jobs.verify.permissions).toEqual({
     contents: "read",
     actions: "read",
+    "pull-requests": "read",
   });
   const steps = workflow.jobs.verify.steps;
   for (const name of ["verified-release-package", "rea-test-runtime"])
@@ -203,8 +326,31 @@ it("limits recovery to verification and dependent MCP publication from the relea
   expect(digest).toBeGreaterThanOrEqual(0);
   expect(rehearsal).toBeGreaterThan(digest);
   expect(canary).toBeGreaterThan(rehearsal);
+  expect(steps[canary]?.run).toBe(
+    'node scripts/verify-published-package.mjs "$RECOVERY_VERSION" --recovery',
+  );
   const publisher = workflow.jobs["publish-mcp"];
-  expect(publisher.needs).toBe("verify");
+  const tag = workflow.jobs["tag-release"];
+  expect(tag.needs).toBe("verify");
+  expect(tag.if).toContain("github_published == 'false'");
+  const tagIndex = tag.steps.findIndex(({ uses }) =>
+    uses?.startsWith("googleapis/release-please-action@"),
+  );
+  const notesIndex = tag.steps.findIndex(({ run }) =>
+    run?.includes("release-notes.mjs publication"),
+  );
+  expect(notesIndex).toBeGreaterThanOrEqual(0);
+  expect(tagIndex).toBeGreaterThan(notesIndex);
+  expect(tag.steps[tagIndex]?.with?.["target-branch"]).toBe("main");
+  expect(tag.steps[notesIndex]?.run).toContain("--target-branch main");
+  expect(tag.steps[notesIndex]?.run).toContain(
+    '--source "$RELEASE_SOURCE" --pr "$RELEASE_PR"',
+  );
+  expect(tag.steps.at(-1)?.run).toBe(
+    "node scripts/ci/release-attempt.mjs verify-github",
+  );
+  expect(publisher.needs).toEqual(["verify", "tag-release"]);
+  expect(publisher.if).toContain("needs.tag-release.result == 'success'");
   expect(
     publisher.steps.find(
       (candidate) => candidate.with?.path === ".cache/release-source",

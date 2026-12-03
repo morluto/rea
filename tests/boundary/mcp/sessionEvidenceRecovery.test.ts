@@ -1,3 +1,4 @@
+import { successfulTool } from "../../support/mcp/mcpFixture.js";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import type { CallToolResult } from "@modelcontextprotocol/server";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
@@ -15,6 +16,7 @@ import {
 } from "../../fixtures/binarySession.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
+import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 
 const bundleResult = (reply: CallToolResult) =>
   z.object({ result: evidenceBundleSchema }).parse(reply.structuredContent)
@@ -41,12 +43,14 @@ const expectRetainedRecords = (bundle: Bundle, target: string): void => {
     authority: "analyst-inference",
     confidence: "derived",
     provider: { id: "rea-provider-selection" },
-    subject: { local_path: target, format: "analysis-database" },
+    subject: { local_path: target, identity: { format: "analysis-database" } },
   });
   const analysis = recordsWithPredicate(bundle, "rea.analysis");
   expect(analysis).toHaveLength(1);
   // The decision describes the same target identity as that target's analysis.
-  expect(selection[0]?.subject?.digest).toEqual(analysis[0]?.subject?.digest);
+  expect(selection[0]?.subject?.identity).toEqual(
+    analysis[0]?.subject?.identity,
+  );
   expect(
     recordsWithPredicate(bundle, "rea.javascript-application-analysis"),
   ).toHaveLength(1);
@@ -56,18 +60,6 @@ const expectRetainedRecords = (bundle: Bundle, target: string): void => {
   // One selection record plus the four investigation records above.
   expect(bundle.records).toHaveLength(5);
   expect(bundle.unknowns).toHaveLength(2);
-};
-
-const successfulTool = async (
-  client: Client,
-  name: string,
-  arguments_: Record<string, unknown> = {},
-): Promise<CallToolResult> => {
-  const reply = await client.callTool({ name, arguments: arguments_ });
-  expect(reply.isError, `${name}: ${JSON.stringify(reply.content)}`).not.toBe(
-    true,
-  );
-  return reply;
 };
 
 const recordUnknownHistory = async (client: Client): Promise<void> => {
@@ -146,10 +138,13 @@ it.each(["switch", "restart"] as const)(
       { kind: "session", session },
       { environment: {} },
     );
-    const client = new Client({
-      name: "switch-evidence-recovery",
-      version: "1",
-    });
+    const client = new Client(
+      {
+        name: "switch-evidence-recovery",
+        version: "1",
+      },
+      { jsonSchemaValidator: createMcpSchemaValidation() },
+    );
     const [clientTransport, serverTransport] =
       InMemoryTransport.createLinkedPair();
     const call = (name: string, arguments_: Record<string, unknown> = {}) =>
@@ -163,6 +158,7 @@ it.each(["switch", "restart"] as const)(
       // independently of the investigation's Evidence and Unknown history.
       await call("address_name", query);
       const analyzed = await call("analyze_javascript_application", {
+        detail: "complete",
         input_path: application,
         format: "directory",
         max_heap_mb: 128,
@@ -225,7 +221,10 @@ it.each(["switch", "restart"] as const)(
             authority: "analyst-inference",
             confidence: "derived",
             provider: { id: "rea-provider-selection" },
-            subject: { local_path: second, format: "analysis-database" },
+            subject: {
+              local_path: second,
+              identity: { format: "analysis-database" },
+            },
           },
         ]);
         expect(recovered.unknowns).toEqual(before.unknowns);
@@ -239,10 +238,10 @@ it.each(["switch", "restart"] as const)(
         source: { kind: "retained-evidence", evidence_id: applicationId },
         view: { kind: "page", collection: "modules", offset: 0, limit: 10 },
       });
+      const beforeClose = bundleResult(await call("get_evidence_bundle"));
       await call("close_binary");
       const closed = bundleResult(await call("get_evidence_bundle"));
-      expect(closed.records).toEqual([]);
-      expect(closed.unknowns).toEqual([]);
+      expect(closed).toEqual(beforeClose);
     } finally {
       cleanupAllowed = true;
       await client.close();

@@ -1,8 +1,11 @@
+import { viewParentIdentity } from "./viewParentIdentity.js";
+import { appendToMapList } from "../appendToMapList.js";
 import {
   artifactGraphManifestSchema,
   artifactInventoryCoverageSchema,
   artifactNodeSchema,
   artifactOccurrenceSchema,
+  artifactOccurrenceRelationshipCoverage,
   artifactEdgeSchema,
   integrityContradictionSchema,
 } from "../artifactGraph.js";
@@ -12,9 +15,11 @@ import {
   type ArtifactFormatMetadata,
 } from "../artifactFormatMetadata.js";
 import { prefixedDigestSchema } from "../digests.js";
+import { absoluteLocalPathStringSchema } from "../localPath.js";
 import type { ArtifactOccurrence } from "../artifactGraph.js";
 import { isImmutableJsonSnapshot } from "../immutableJson.js";
 import { z } from "zod";
+import { artifactReaderLimitsSchema } from "../artifactReaderLimits.js";
 import { AnalysisInputError } from "../analysisErrorCore.js";
 import type { AnalysisError } from "../analysisErrorBase.js";
 import { uniqueSorted } from "../canonicalOrdering.js";
@@ -23,18 +28,36 @@ import {
   validateArtifactInventorySubject,
   parseArtifactInspectionInventoryResult,
   parseArtifactInventoryResult,
+  ArtifactInventoryValidationError,
   type InventorySet,
 } from "../artifactInventoryEvidence.js";
 import type { ArtifactInspectionResult } from "../artifactInspection.js";
-import type {
-  AnalysisViewParent,
-  AnalysisViewRequest,
-  UnsignedAnalysisView,
-} from "./analysisView.js";
+import { filterSet } from "./selectViewRows.js";
+import type { AnalysisViewParent } from "./analysisViewParent.js";
+import {
+  assertOwnedView,
+  type AdmittedView,
+  type SummaryAnalysisView,
+} from "./analysisViewShape.js";
 import {
   completeWithinViewCoverage,
   pageViewCoverage,
 } from "./analysisViewCoverage.js";
+import { analysisViewResultInputError } from "./analysisViewParent.js";
+import { ARTIFACT_INVENTORY_VIEW_CAVEATS } from "./artifactInventoryViewCaveats.js";
+import {
+  compileInventoryPathGlob,
+  inventoryPathGlobSchema,
+} from "./inventoryPathGlob.js";
+import { androidOtaPayloadSummaryMetadataSchema } from "./androidOtaPayloadSummary.js";
+import { androidVbmetaSummaryMetadataSchema } from "./androidVbmetaSummary.js";
+import { mcubootSummaryMetadataSchema } from "./mcubootSummary.js";
+import { ubiImageSummaryMetadataSchema } from "./ubiImageSummary.js";
+import { systemdJournalObjectHeaderSchema } from "../formatMetadata/androidAndSystemMetadata.js";
+import {
+  espFlashImageSummaryMetadataSchema,
+  summaryRootMetadata,
+} from "./espFlashImageSummary.js";
 
 const page = {
   kind: z.literal("inventory"),
@@ -51,6 +74,30 @@ export const artifactInventoryViewRequestSchema = z.discriminatedUnion(
       collection: z.literal("occurrences"),
       occurrence_ids: z.array(prefixedDigestSchema("occ")).optional(),
       logical_paths: z.array(z.string()).optional(),
+      entry_kinds: z
+        .array(artifactOccurrenceSchema.shape.entry_kind)
+        .optional(),
+      artifact_kinds: z
+        .array(artifactOccurrenceSchema.shape.artifact_kind)
+        .optional()
+        .describe(
+          'Exact recognized artifact kinds, e.g. ["native-addon"]; [] matches none. Unrecognized bytes keep kind unknown.',
+        ),
+      path_globs: z
+        .array(inventoryPathGlobSchema)
+        .optional()
+        .describe(
+          'Whole-path globs over recorded logical paths, any of which may match: * and ? stay within one segment, a ** segment spans segments, e.g. ["lib/*/*.so"], ["META-INF/*"], ["*"] for root entries, ["assets/**"] for everything below; [] matches none. "." names the container itself and never matches.',
+        ),
+      order_by: z
+        .strictObject({
+          field: z.enum(["declared_size", "compressed_size"]),
+          direction: z.enum(["ascending", "descending"]),
+        })
+        .optional()
+        .describe(
+          'Order selected rows by size before paging; unknown sizes come last and ties keep inventory order. Omit for inventory order. The container itself (".") is a sized row; add path_globs ["**"] to rank only its entries.',
+        ),
       fields: z.array(artifactOccurrenceSchema.keyof()).optional(),
     }),
     z.strictObject({
@@ -62,6 +109,19 @@ export const artifactInventoryViewRequestSchema = z.discriminatedUnion(
     z.strictObject({
       ...page,
       collection: z.enum(["edges", "integrity_contradictions"]),
+    }),
+    z.strictObject({
+      ...page,
+      collection: z
+        .literal("format_record_headers")
+        .describe(
+          "Per-record headers of the root artifact past its inline window (systemd journal object headers).",
+        ),
+      // Its own name: other views' `path` is a semantic selector, such as a
+      // devicetree node, that a caller-path rewrite must never touch.
+      artifact_path: absoluteLocalPathStringSchema.describe(
+        "Absolute local path of the inventoried root file to re-read for this page; it must still match the inventory's root digest. Evidence never selects the file.",
+      ),
     }),
   ],
 );
@@ -78,10 +138,71 @@ export const artifactInventoryItemsSchema = z.array(
       .strict(),
     artifactEdgeSchema,
     integrityContradictionSchema,
+    systemdJournalObjectHeaderSchema,
   ]),
 );
 
+/**
+ * Formats whose root metadata retains a bounded window of per-record headers,
+ * with the exact record total. This is the single list of formats the
+ * `format_record_headers` collection pages.
+ */
+const FORMAT_RECORD_HEADER_TOTALS: Readonly<
+  Partial<Record<string, (metadata: ArtifactFormatMetadata) => number | null>>
+> = {
+  "systemd-journal": (metadata) =>
+    metadata.kind === "systemd-journal" ? metadata.object_count : null,
+};
+
+/** What a `format_record_headers` page must re-read, from the parent inventory. */
+export interface FormatRecordPageSource {
+  readonly format: string;
+  readonly sha256: string;
+  readonly total: number;
+}
+
+/**
+ * Resolve the root artifact a `format_record_headers` page re-reads. The
+ * inventory owner's parsed facts decide the format, digest and total; a format
+ * without a record window is refused rather than paged as empty.
+ */
+export const formatRecordPageSource = (
+  parent: AnalysisViewParent,
+): Result<FormatRecordPageSource, AnalysisError> => {
+  const operation = parent.operation;
+  if (operation !== "inventory_artifact" && operation !== "inspect_artifact")
+    return err(
+      inputError(
+        "source",
+        "Inventory views require inventory_artifact or inspect_artifact Evidence.",
+      ),
+    );
+  const parsed = parseSource(parent);
+  if (!parsed.ok) return parsed;
+  const { manifest, occurrences } = parsed.value.inventory;
+  const metadata = occurrences.find(
+    (row) => row.logical_path === ".",
+  )?.format_metadata;
+  const total =
+    metadata === undefined || metadata === null
+      ? null
+      : (FORMAT_RECORD_HEADER_TOTALS[manifest.root_format]?.(metadata) ?? null);
+  if (total === null)
+    return err(
+      inputError(
+        "view",
+        `format_record_headers pages per-record headers of a root artifact that retains them; ${manifest.root_format} inventory declares none.`,
+      ),
+    );
+  return ok({
+    format: manifest.root_format,
+    sha256: manifest.root_sha256,
+    total,
+  });
+};
+
 export const artifactInventorySummarySchema = z.strictObject({
+  effective_limits: artifactReaderLimitsSchema.exactOptional(),
   source_coverage: artifactInventoryCoverageSchema.exactOptional(),
   available_hash_status_counts: z
     .strictObject({
@@ -92,7 +213,22 @@ export const artifactInventorySummarySchema = z.strictObject({
     })
     .exactOptional(),
   manifest: artifactGraphManifestSchema,
-  root_format_metadata: artifactFormatMetadataSchema.exactOptional(),
+  /**
+   * An ESP flash layout's nested images appear as summaries here, an
+   * Android OTA payload's partition, group and APEX arrays as counts, a
+   * vbmeta image's descriptors as counts, and a UBI image's volume array as
+   * counts.
+   */
+  root_format_metadata: z
+    .union([
+      artifactFormatMetadataSchema,
+      espFlashImageSummaryMetadataSchema,
+      androidOtaPayloadSummaryMetadataSchema,
+      androidVbmetaSummaryMetadataSchema,
+      mcubootSummaryMetadataSchema,
+      ubiImageSummaryMetadataSchema,
+    ])
+    .exactOptional(),
   available_counts: z.strictObject({
     nodes: z.number().int().nonnegative(),
     occurrences: z.number().int().nonnegative(),
@@ -104,6 +240,7 @@ export const artifactInventorySummarySchema = z.strictObject({
     directory: z.number().int().nonnegative(),
     symlink: z.number().int().nonnegative(),
     slice: z.number().int().nonnegative(),
+    metadata: z.number().int().nonnegative().exactOptional(),
   }),
   source_complete: z.boolean(),
   inventory_evidence_ids: z.array(prefixedDigestSchema("ev")).min(1),
@@ -117,10 +254,13 @@ export const artifactInventorySummarySchema = z.strictObject({
   limitation_count: z.number().int().nonnegative(),
 });
 
-const inputError = (message: string): AnalysisInputError =>
+const inputError = (
+  field: "source" | "view",
+  message: string,
+): AnalysisInputError =>
   new AnalysisInputError("inspect_analysis_view", undefined, [
     {
-      path: ["source"],
+      path: [field],
       reason: "invalid_value",
       message,
     },
@@ -140,6 +280,7 @@ interface InventorySource {
   index?: {
     byId: ReadonlyMap<string, number>;
     byPath: ReadonlyMap<string, readonly number[]>;
+    byKind: ReadonlyMap<ArtifactOccurrence["entry_kind"], readonly number[]>;
   };
   counts?: InventoryCounts;
 }
@@ -162,12 +303,12 @@ const parseSource = (
   const cached = reusable ? checkedSources.get(key) : undefined;
   if (cached !== undefined && cached.operation === parent.operation) {
     try {
-      validateArtifactInventorySubject(
-        parent.subject ?? null,
-        cached.source.inventory.manifest,
-      );
+      validateArtifactInventorySubject(parent.subject, {
+        manifest: cached.source.inventory.manifest,
+        root_digest: cached.source.inventory.rootDigest,
+      });
     } catch (cause: unknown) {
-      return sourceFailure(cause);
+      return sourceFailure(parent.normalizedResult, cause);
     }
     return ok(cached.source);
   }
@@ -188,47 +329,55 @@ const parseSourceUncached = (
       return ok({
         inventory: parseArtifactInventoryResult(
           parent.normalizedResult,
-          parent.subject ?? null,
+          parent.subject,
         ),
         evidenceIds: [],
         inspection: null,
       });
-    const parsed = parseArtifactInspectionInventoryResult(
-      parent.normalizedResult,
-      parent.subject ?? null,
+    return ok(
+      parseArtifactInspectionInventoryResult(
+        parent.normalizedResult,
+        parent.subject,
+      ),
     );
-    return ok({
-      inventory: parsed.inventory,
-      evidenceIds: parsed.evidenceIds,
-      inspection: parsed.inspection,
-    });
   } catch (cause: unknown) {
-    return sourceFailure(cause);
+    return sourceFailure(parent.normalizedResult, cause);
   }
 };
 
-const sourceFailure = (cause: unknown): Result<never, AnalysisError> => {
-  if (!(cause instanceof TypeError) && !(cause instanceof z.ZodError))
-    throw cause;
-  return err(inputError(cause.message));
+const sourceFailure = (
+  input: unknown,
+  cause: unknown,
+): Result<never, AnalysisError> => {
+  if (cause instanceof z.ZodError)
+    return err(analysisViewResultInputError(input, cause));
+  if (!(cause instanceof ArtifactInventoryValidationError)) throw cause;
+  return err(inputError("source", cause.message));
 };
 
 /** Project exact source records; exhausted pages cover available records, not runtime behavior. */
 export const projectArtifactInventoryView = (
   parent: AnalysisViewParent,
-  view: AnalysisViewRequest,
-): Result<UnsignedAnalysisView, AnalysisError> => {
+  view: AdmittedView,
+) => {
   const operation = parent.operation;
   if (operation !== "inventory_artifact" && operation !== "inspect_artifact")
     return err(
       inputError(
+        "source",
         "Inventory views require inventory_artifact or inspect_artifact Evidence.",
       ),
     );
   if (view.kind !== "summary" && view.kind !== "inventory")
     return err(
-      inputError("Artifact Evidence supports summary and inventory views."),
+      inputError(
+        "view",
+        "Artifact Evidence supports summary and inventory views.",
+      ),
     );
+  assertOwnedView<
+    SummaryAnalysisView | z.output<typeof artifactInventoryViewRequestSchema>
+  >(view, "summary", "inventory");
   const parsed = parseSource(parent);
   if (!parsed.ok) return parsed;
   const source = parsed.value;
@@ -240,24 +389,49 @@ export const projectArtifactInventoryView = (
       inventory.occurrences.find((row) => row.logical_path === ".")
         ?.format_metadata ?? null;
   const rootMetadata = source.rootMetadata;
-  const includeCoverage =
-    view.kind === "inventory" || inventory.manifest.root_format === "godot-pck";
-  const sourceCoverage = includeCoverage
-    ? { source_coverage: inventory.coverage }
-    : {};
-  const counts =
-    includeCoverage || view.kind === "summary"
-      ? inventoryCounts(source)
-      : undefined;
+  // Producer traversal coverage is the owner's fact for every format; missing
+  // coverage would read as unknown, so every view carries it inline.
+  const sourceCoverage = { source_coverage: inventory.coverage };
+  const includeHashCounts =
+    view.kind === "inventory" ||
+    inventory.manifest.root_format === "godot-pck" ||
+    inventory.manifest.root_format === "unityfs" ||
+    inventory.manifest.root_format === "wxapkg" ||
+    inventory.manifest.root_format === "iso9660" ||
+    inventory.manifest.root_format === "tar" ||
+    inventory.manifest.root_format === "ar" ||
+    inventory.manifest.root_format === "nso" ||
+    inventory.manifest.root_format === "nro" ||
+    inventory.manifest.root_format === "pyinstaller" ||
+    inventory.manifest.root_format === "node-sea" ||
+    inventory.manifest.root_format === "intel-hex" ||
+    inventory.manifest.root_format === "srec" ||
+    inventory.manifest.root_format === "esp-image" ||
+    inventory.manifest.root_format === "uf2" ||
+    inventory.manifest.root_format === "dfuse" ||
+    inventory.manifest.root_format === "bflt" ||
+    inventory.manifest.root_format === "esp-flash-image" ||
+    inventory.manifest.root_format === "fit" ||
+    inventory.manifest.root_format === "swf" ||
+    inventory.manifest.root_format === "mcuboot" ||
+    inventory.manifest.root_format === "nds" ||
+    inventory.manifest.root_format === "mega-drive-rom" ||
+    inventory.manifest.root_format === "n64-rom" ||
+    inventory.manifest.root_format === "qualcomm-mbn" ||
+    inventory.manifest.root_format === "apple-img4" ||
+    inventory.manifest.root_format === "android-ota-payload" ||
+    inventory.manifest.root_format === "android-vbmeta" ||
+    inventory.manifest.root_format === "android-dtbo" ||
+    inventory.manifest.root_format === "android-sparse-image" ||
+    inventory.manifest.root_format === "ubi-image";
+  const counts = inventoryCounts(source);
   const limitations = uniqueSorted([
     ...parent.limitations,
     ...inventory.limitations,
     ...(inspection?.limitations ?? []),
   ]);
   const shared = {
-    parent_evidence_id: parent.evidenceId,
-    parent_operation: operation,
-    parent_digest: parent.evidenceId.slice(3),
+    ...viewParentIdentity(parent, operation),
     artifact: {
       path: parent.artifact?.path ?? "",
       sha256: inventory.manifest.root_sha256,
@@ -265,17 +439,11 @@ export const projectArtifactInventoryView = (
     limitations,
     unknowns: [
       "Inventory does not establish application runtime behavior or complete format-specific analysis.",
-      ...(includeCoverage && inventory.coverage.status === "unknown"
-        ? [
-            "Producer traversal coverage is unknown; missing matches do not prove source absence.",
-          ]
+      ...(inventory.coverage.status === "unknown"
+        ? [ARTIFACT_INVENTORY_VIEW_CAVEATS.unknownTraversal]
         : []),
-      ...(includeCoverage &&
-      counts !== undefined &&
-      (counts.hashes.unavailable > 0 || counts.hashes["not-hashed"] > 0)
-        ? [
-            "Content hashes are unknown for some recorded files; missing node IDs do not prove content absence.",
-          ]
+      ...(counts.hashes.unavailable > 0 || counts.hashes["not-hashed"] > 0
+        ? [ARTIFACT_INVENTORY_VIEW_CAVEATS.unknownContentHashes]
         : []),
       ...(inventory.complete
         ? []
@@ -283,25 +451,26 @@ export const projectArtifactInventoryView = (
             "Parent inventory is partial; counts and exhausted pages cover only available records. Missing matches do not establish absence.",
           ]),
     ],
-  } satisfies Pick<
-    UnsignedAnalysisView,
-    | "parent_evidence_id"
-    | "parent_operation"
-    | "parent_digest"
-    | "artifact"
-    | "limitations"
-    | "unknowns"
-  >;
+  } satisfies {
+    parent_evidence_id: string;
+    parent_operation: "inspect_artifact" | "inventory_artifact";
+    parent_digest: string;
+    artifact: { path: string; sha256: string };
+    limitations: readonly string[];
+    unknowns: readonly string[];
+  };
   if (view.kind === "summary") {
-    const counts = inventoryCounts(source);
     const examined =
       inventory.nodes.length +
       inventory.occurrences.length +
       inventory.edges.length;
     return ok({
-      kind: "summary",
+      kind: "summary" as const,
       view,
       summary: {
+        ...(inventory.effectiveLimits === undefined
+          ? {}
+          : { effective_limits: inventory.effectiveLimits }),
         manifest: inventory.manifest,
         available_counts: {
           nodes: inventory.nodes.length,
@@ -309,8 +478,16 @@ export const projectArtifactInventoryView = (
           edges: inventory.edges.length,
           integrity_contradictions: inventory.integrityContradictions.length,
         },
-        observed_entry_kind_counts: counts.kinds,
-        ...(includeCoverage
+        observed_entry_kind_counts: {
+          file: counts.kinds.file,
+          directory: counts.kinds.directory,
+          symlink: counts.kinds.symlink,
+          slice: counts.kinds.slice,
+          ...(counts.kinds.metadata === 0
+            ? {}
+            : { metadata: counts.kinds.metadata }),
+        },
+        ...(includeHashCounts
           ? { available_hash_status_counts: counts.hashes }
           : {}),
         source_complete: inventory.complete,
@@ -318,7 +495,7 @@ export const projectArtifactInventoryView = (
         inventory_evidence_ids: [...evidenceIds],
         ...(rootMetadata === null
           ? {}
-          : { root_format_metadata: rootMetadata }),
+          : { root_format_metadata: summaryRootMetadata(rootMetadata) }),
         inspection:
           inspection === null
             ? null
@@ -328,45 +505,61 @@ export const projectArtifactInventoryView = (
               },
         limitation_count: limitations.length,
       },
-      coverage: completeWithinViewCoverage(examined, examined),
+      coverage: completeWithinViewCoverage(examined),
       ...shared,
     });
   }
-  const selected =
-    view.collection === "occurrences"
-      ? occurrencePage(source, view)
-      : view.collection === "nodes"
-        ? nodePage(source, view)
-        : {
-            items: (view.collection === "edges"
-              ? inventory.edges
-              : inventory.integrityContradictions
-            ).slice(view.offset, view.offset + view.limit),
-            total:
-              view.collection === "edges"
-                ? inventory.edges.length
-                : inventory.integrityContradictions.length,
-          };
-  return ok({
-    kind: "inventory",
-    view,
-    manifest: inventory.manifest,
-    inventory_evidence_ids: [...evidenceIds],
-    source_complete: inventory.complete,
-    ...sourceCoverage,
-    items: selected.items,
-    coverage: pageViewCoverage(
-      view.offset,
-      selected.items.length,
-      selected.total,
-    ),
-    ...shared,
+  const inventoryPage = <Items extends readonly unknown[]>({
+    items,
+    total,
+  }: {
+    items: Items;
+    total: number;
+  }) =>
+    ok({
+      kind: "inventory" as const,
+      view,
+      manifest: inventory.manifest,
+      inventory_evidence_ids: [...evidenceIds],
+      source_complete: inventory.complete,
+      ...sourceCoverage,
+      items,
+      coverage: pageViewCoverage(view.offset, items.length, total),
+      ...shared,
+    });
+  if (view.collection === "format_record_headers") {
+    // The application read this page from the unchanged root file; the domain
+    // only refuses a request that arrived without one.
+    const page = parent.formatRecordPage;
+    if (page === undefined)
+      return err(
+        inputError(
+          "view",
+          "format_record_headers pages are read from the inventoried root file; this source cannot reopen it.",
+        ),
+      );
+    return inventoryPage({ items: [...page.items], total: page.total });
+  }
+  if (view.collection === "occurrences")
+    return inventoryPage(occurrencePage(source, view));
+  if (view.collection === "nodes") return inventoryPage(nodePage(source, view));
+  const rows =
+    view.collection === "edges"
+      ? inventory.edges
+      : inventory.integrityContradictions;
+  return inventoryPage({
+    items: rows.slice(view.offset, view.offset + view.limit),
+    total: rows.length,
   });
 };
 
 const occurrencePage = (source: InventorySource, view: OccurrenceView) => {
-  const indices = occurrenceIndices(source, view);
   const rows = source.inventory.occurrences;
+  const selected = occurrenceIndices(source, view);
+  const indices =
+    view.order_by === undefined
+      ? selected
+      : sizeOrder(rows, selected, view.order_by);
   const total = indices?.length ?? rows.length;
   const items = [];
   for (
@@ -378,10 +571,27 @@ const occurrencePage = (source: InventorySource, view: OccurrenceView) => {
   return { items, total };
 };
 
+/** Stable size order; unknown sizes follow known ones in either direction. */
+const sizeOrder = (
+  rows: readonly ArtifactOccurrence[],
+  selected: number[] | undefined,
+  order: NonNullable<OccurrenceView["order_by"]>,
+): number[] => {
+  const sign = order.direction === "ascending" ? 1 : -1;
+  return (selected ?? rows.map((_, index) => index)).sort((left, right) => {
+    const a = rows[left]![order.field];
+    const b = rows[right]![order.field];
+    if (a === b) return left - right;
+    if (a === null) return 1;
+    if (b === null) return -1;
+    return (a - b) * sign;
+  });
+};
+
 const nodePage = (
   source: InventorySource,
   view: Extract<
-    AnalysisViewRequest,
+    z.output<typeof artifactInventoryViewRequestSchema>,
     { kind: "inventory"; collection: "nodes" }
   >,
 ) => {
@@ -406,7 +616,7 @@ const nodePage = (
 
 const inventoryCounts = (source: InventorySource): InventoryCounts => {
   if (source.counts !== undefined) return source.counts;
-  const kinds = { file: 0, directory: 0, symlink: 0, slice: 0 };
+  const kinds = { file: 0, directory: 0, symlink: 0, slice: 0, metadata: 0 };
   const hashes = {
     verified: 0,
     mismatched: 0,
@@ -426,7 +636,7 @@ const inventoryCounts = (source: InventorySource): InventoryCounts => {
 };
 
 type OccurrenceView = Extract<
-  AnalysisViewRequest,
+  z.output<typeof artifactInventoryViewRequestSchema>,
   { kind: "inventory"; collection: "occurrences" }
 >;
 
@@ -435,36 +645,72 @@ const occurrenceIndices = (
   source: InventorySource,
   view: OccurrenceView,
 ): number[] | undefined => {
-  if (view.occurrence_ids === undefined && view.logical_paths === undefined)
-    return undefined;
-  if (view.occurrence_ids?.length === 0 || view.logical_paths?.length === 0)
-    return [];
+  const selectors = [
+    view.occurrence_ids,
+    view.logical_paths,
+    view.entry_kinds,
+    view.artifact_kinds,
+    view.path_globs,
+  ];
+  if (selectors.every((selector) => selector === undefined)) return undefined;
+  if (selectors.some((selector) => selector?.length === 0)) return [];
+  const rows = source.inventory.occurrences;
+  const paths = filterSet(view.logical_paths);
+  const kinds = filterSet(view.entry_kinds);
+  const artifactKinds = filterSet(view.artifact_kinds);
+  const globs = view.path_globs?.map(compileInventoryPathGlob);
+  const matches = (index: number) => {
+    const row = rows[index]!;
+    return (
+      (paths === undefined || paths.has(row.logical_path)) &&
+      (kinds === undefined || kinds.has(row.entry_kind)) &&
+      (artifactKinds === undefined || artifactKinds.has(row.artifact_kind)) &&
+      (globs === undefined ||
+        (row.logical_path !== "." &&
+          globs.some((glob) => glob(row.logical_path))))
+    );
+  };
+  return exactCandidates(source, view)
+    .filter(matches)
+    .sort((left, right) => left - right);
+};
+
+/** Narrow by the most selective exact index; remaining selectors filter. */
+const exactCandidates = (
+  source: InventorySource,
+  view: OccurrenceView,
+): number[] => {
+  const rows = source.inventory.occurrences;
+  if (
+    view.occurrence_ids === undefined &&
+    view.logical_paths === undefined &&
+    view.entry_kinds === undefined
+  )
+    return rows.map((_, index) => index);
   if (source.index === undefined) {
     const byId = new Map<string, number>();
     const byPath = new Map<string, number[]>();
-    for (const [index, row] of source.inventory.occurrences.entries()) {
+    const byKind = new Map<ArtifactOccurrence["entry_kind"], number[]>();
+    for (const [index, row] of rows.entries()) {
       byId.set(row.occurrence_id, index);
-      const existing = byPath.get(row.logical_path);
-      if (existing === undefined) byPath.set(row.logical_path, [index]);
-      else existing.push(index);
+      appendToMapList(byPath, row.logical_path, index);
+      appendToMapList(byKind, row.entry_kind, index);
     }
-    source.index = { byId, byPath };
+    source.index = { byId, byPath, byKind };
   }
   const lookup = source.index;
-  const paths =
-    view.logical_paths === undefined ? undefined : new Set(view.logical_paths);
-  const selected =
-    view.occurrence_ids === undefined
-      ? [...(paths ?? [])].flatMap((path) => lookup.byPath.get(path) ?? [])
-      : [...new Set(view.occurrence_ids)].flatMap((id) => {
-          const index = lookup.byId.get(id);
-          return index === undefined ||
-            (paths !== undefined &&
-              !paths.has(source.inventory.occurrences[index]!.logical_path))
-            ? []
-            : [index];
-        });
-  return selected.sort((left, right) => left - right);
+  if (view.occurrence_ids !== undefined)
+    return [...new Set(view.occurrence_ids)].flatMap((id) => {
+      const index = lookup.byId.get(id);
+      return index === undefined ? [] : [index];
+    });
+  if (view.logical_paths !== undefined)
+    return [...new Set(view.logical_paths)].flatMap(
+      (path) => lookup.byPath.get(path) ?? [],
+    );
+  return [...new Set(view.entry_kinds)].flatMap(
+    (kind) => lookup.byKind.get(kind) ?? [],
+  );
 };
 
 const nodeIndices = (
@@ -506,6 +752,12 @@ const selectOccurrenceFields = (
     ? row
     : {
         ...selectFields(row, fields),
+        ...(fields.includes("relationship_coverage")
+          ? {
+              relationship_coverage:
+                artifactOccurrenceRelationshipCoverage(row),
+            }
+          : {}),
         occurrence_id: row.occurrence_id,
         artifact_id: row.artifact_id,
         parent_occurrence_id: row.parent_occurrence_id,

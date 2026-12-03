@@ -1,11 +1,11 @@
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { readFile, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { expect } from "vitest";
 import { z } from "zod";
 
 import { interfaceBuilderAnalysisSchema } from "../../../src/domain/apple/interfaceBuilderGraph.js";
-import { thinMach } from "../../../src/domain/binaryTarget.fixture.js";
+import { writeInterfaceBuilderBundle } from "../../fixtures/interfaceBuilderBundle.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { mcpTest } from "../../support/mcp/mcpFixture.js";
@@ -41,16 +41,9 @@ const fixtureApp = async (): Promise<string> => {
     await createTestTempDirectory("rea-ib-summary-mcp-"),
     "Fixture.app",
   );
-  const contents = join(app, "Contents");
-  const resources = join(contents, "Resources");
-  await mkdir(resources, { recursive: true });
-  await mkdir(join(contents, "MacOS"));
-  await writeFile(
-    join(contents, "MacOS", "Fixture"),
-    thinMach(0xfeedfacf, 0x0100000c),
-  );
-  await writeFile(
-    join(contents, "Info.plist"),
+  const resources = await writeInterfaceBuilderBundle(
+    app,
+    "Fixture",
     "<plist><dict><key>CFBundleExecutable</key><string>Fixture</string></dict></plist>",
   );
   const nib = await readFile(
@@ -60,6 +53,50 @@ const fixtureApp = async (): Promise<string> => {
   await writeFile(join(resources, "Second.nib"), nib);
   return app;
 };
+
+mcpTest(
+  "retains omitted-archive coverage and source truncation on Interface Builder pages",
+  async ({ mcp, onTestFinished }) => {
+    const app = await fixtureApp();
+    await symlink(
+      "unexamined",
+      join(app, "Contents", "Resources", "Linked.nib"),
+    );
+    const client = await openArtifactTarget(mcp, onTestFinished, app);
+    const decoded = await client.callTool({
+      name: "decode_interface_builder",
+      arguments: { detail: "summary" },
+    });
+    expect(decoded.isError, JSON.stringify(decoded.content)).not.toBe(true);
+    const summary = evidenceOf(summarySchema).parse(
+      decoded.structuredContent,
+    ).normalized_result;
+    const paged = await client.callTool({
+      name: "inspect_analysis_view",
+      arguments: {
+        source: {
+          kind: "retained-evidence",
+          evidence_id: summary.parent_evidence_id,
+        },
+        view: { kind: "interface-builder", collection: "coverage" },
+      },
+    });
+    expect(paged.isError, JSON.stringify(paged.content)).not.toBe(true);
+    const page = evidenceOf(
+      pageSchema.extend({ source_truncated: z.boolean() }),
+    ).parse(paged.structuredContent).normalized_result;
+    expect(page.source_truncated).toBe(true);
+    expect(page.items).toContainEqual(
+      expect.objectContaining({
+        facet: "archive_decode",
+        status: "partial",
+        reason: "archive_symlink_not_followed",
+        examined: 2,
+        omitted: 1,
+      }),
+    );
+  },
+);
 
 mcpTest(
   "retains complete Interface Builder Evidence and pages one document's rows",
@@ -82,7 +119,10 @@ mcpTest(
       kind: "retained-evidence",
       evidence_id: summary.parent_evidence_id,
     };
-    const readAll = async (view: Record<string, unknown>) => {
+    const readAll = async (view: {
+      collection: "edges" | "nodes";
+      document?: string;
+    }) => {
       const rows: unknown[] = [];
       let offset: number | null = 0;
       while (offset !== null) {
@@ -98,7 +138,15 @@ mcpTest(
           paged.structuredContent,
         ).normalized_result;
         rows.push(...page.items);
-        offset = page.coverage.next_offset;
+        expect(rows.length).toBeLessThanOrEqual(
+          summary.summary.available_counts[view.collection],
+        );
+        const nextOffset: number | null = page.coverage.next_offset;
+        if (nextOffset !== null) {
+          expect(page.items).toHaveLength(2);
+          expect(nextOffset).toBe(offset + 2);
+        }
+        offset = nextOffset;
       }
       return rows;
     };

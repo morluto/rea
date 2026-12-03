@@ -81,9 +81,9 @@ in this branch, including what was verified and what was not.
 - [x] Update `.agents/skills/reverse-engineer-anything/SKILL.md` with the
       candidate inspection and selection workflow, including the instruction not
       to treat availability as proof of fidelity.
-- [x] Update `docs/mcp-contracts.md` selection and discovery semantics.
-- [x] Update `docs/cli.md` multi-provider guidance.
-- [x] Update `docs/installation.md`: its readiness guidance still described the
+- [x] Update `docs/reference/mcp-contracts.md` selection and discovery semantics.
+- [x] Update `docs/getting-started/cli.md` multi-provider guidance.
+- [x] Update `docs/getting-started/installation.md`: its readiness guidance still described the
       removed pre-admission `ambiguous` failure.
 
 ## Phase J — Pre-PR audit follow-up
@@ -108,7 +108,7 @@ were resolved in this commit.
 - [x] **Docs: Evidence record frequency.** "Every admitted target transition"
       contradicted the retained fast path, which records nothing. Reworded in
       `spec.md` and `mcp-contracts.md`.
-- [x] **Docs: CLI operation attribution.** `docs/cli.md` now states that
+- [x] **Docs: CLI operation attribution.** `docs/getting-started/cli.md` now states that
       `details.operation` names the internal provider primitive the workflow
       reached first, not the CLI command.
 - [x] **Docs: `parameters.provider_id` semantics.** Documented as the selector
