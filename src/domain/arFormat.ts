@@ -128,7 +128,13 @@ export class ArNameTable {
   readonly #separator: number;
 
   constructor(private readonly table: Buffer) {
-    this.#separator = table.at(-1) === 0 ? 0x00 : 0x0a;
+    // An MS/COFF table is NUL-terminated at its last entry, but LLVM pads an
+    // odd-length table with one extra newline inside the member's declared
+    // size (computeStringTable in ArchiveWriter.cpp), so the final byte is
+    // 0x0a with the NUL beneath it. GNU tables end "/\n" (or "/\n\n" for the
+    // MinGW form), where the byte under the last newline is never NUL, so
+    // treating "newline over a NUL" as the pad keeps GNU detection intact.
+    this.#separator = this.#lastByteAfterPad() === 0 ? 0x00 : 0x0a;
   }
 
   resolve(
@@ -164,6 +170,13 @@ export class ArNameTable {
     return end <= offset || this.table[end - 1] !== 0x2f
       ? err({ kind: "reference" })
       : ok(this.table.subarray(offset, end - 1));
+  }
+
+  /** The last byte that is not a newline pad LLVM adds to an odd-length table. */
+  #lastByteAfterPad(): number | undefined {
+    let index = this.table.length;
+    while (index > 0 && this.table[index - 1] === 0x0a) index -= 1;
+    return index > 0 ? this.table[index - 1] : undefined;
   }
 }
 

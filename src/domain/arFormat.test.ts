@@ -107,6 +107,48 @@ it("resolves NUL-terminated Microsoft names only at entry starts", () => {
   });
 });
 
+it("resolves Microsoft names when LLVM pads an odd-length table with a newline", () => {
+  // llvm-lib /def writes NUL-terminated names and appends one "\n" inside the
+  // declared member size when the table is odd length, so the final byte is a
+  // newline rather than the NUL the old last-byte check looked for.
+  const padded = new ArNameTable(
+    Buffer.from("tensorflow_framework.2.dll\x00\n"),
+  );
+  expect(padded.resolve(0, 64)).toEqual({
+    ok: true,
+    value: Buffer.from("tensorflow_framework.2.dll"),
+  });
+
+  // The same pad with several members: every name must still resolve, and an
+  // offset that is not an entry start must still be refused.
+  const many = new ArNameTable(
+    Buffer.from("alpha.dll\x00beta.obj\x00gamma.lib\x00\n"),
+  );
+  expect(many.resolve(0, 64)).toEqual({
+    ok: true,
+    value: Buffer.from("alpha.dll"),
+  });
+  expect(many.resolve(10, 64)).toEqual({
+    ok: true,
+    value: Buffer.from("beta.obj"),
+  });
+  expect(many.resolve(19, 64)).toEqual({
+    ok: true,
+    value: Buffer.from("gamma.lib"),
+  });
+  expect(many.resolve(4, 64)).toEqual({
+    ok: false,
+    error: { kind: "reference" },
+  });
+
+  // A GNU table unaffected by the pad rule: MinGW and llvm-dlltool write
+  // "/\n\n", whose byte under the last newline is not NUL.
+  expect(new ArNameTable(Buffer.from("x.o/\n\n")).resolve(0, 64)).toEqual({
+    ok: true,
+    value: Buffer.from("x.o"),
+  });
+});
+
 it("accepts nested-member offsets only in thin archive headers", () => {
   expect(readArHeader(header("/0:123"))).toEqual({ ok: false, error: "name" });
   expect(readArHeader(header("/0:123"), "thin")).toMatchObject({
