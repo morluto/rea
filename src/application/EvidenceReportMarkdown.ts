@@ -1,0 +1,371 @@
+import type { Evidence, EvidenceLocation } from "../domain/evidence.js";
+import {
+  groupUnknownHistories,
+  type EvidenceBundle,
+} from "../domain/evidenceBundle.js";
+import { boundedList } from "../domain/boundedList.js";
+import { ellipsisExcerpt } from "../domain/excerpt.js";
+import type { JsonValue } from "../domain/jsonValue.js";
+import type { ResidualUnknown } from "../domain/residualUnknown.js";
+
+/** Result fields listed per record; the bundle keeps every field. */
+export const REPORT_RESULT_FIELD_LIMIT = 12;
+/** Characters kept from one scalar result value. */
+export const REPORT_SCALAR_CHARACTER_LIMIT = 160;
+
+const CONFIDENCE_ORDER = ["observed", "derived", "inferred"] as const;
+const CONFIDENCE_HEADINGS: Readonly<
+  Record<Evidence["confidence"], { title: string; meaning: string }>
+> = {
+  observed: {
+    title: "Observed",
+    meaning: "REA read these facts directly from the target or its recording.",
+  },
+  derived: {
+    title: "Derived",
+    meaning: "REA computed these from observed facts.",
+  },
+  inferred: {
+    title: "Inferred",
+    meaning:
+      "These are interpretations. Check their linked Evidence before relying on them.",
+  },
+};
+const SEVERITY_ORDER: Readonly<Record<ResidualUnknown["severity"], number>> = {
+  critical: 0,
+  high: 1,
+  medium: 2,
+  low: 3,
+};
+
+/** Adapter-owned wording: the CLI names its own commands. */
+export interface EvidenceReportPresentation {
+  /** The validated bundle's absolute path. */
+  readonly bundlePath: string;
+  /** The command that produced the report. */
+  readonly generatedBy: string;
+  /** A command that reads one record in full, with an `<evidence ID>` placeholder. */
+  readonly recordCommand: string;
+}
+
+/**
+ * Render an authenticated Evidence bundle as a Markdown report for people.
+ * The report summarizes; the bundle stays the complete record, so every
+ * section names the Evidence IDs that hold the full facts. Every string read
+ * from the bundle is escaped or fenced, so bundle content cannot add links,
+ * HTML or headings to the report.
+ */
+export const renderEvidenceReportMarkdown = (
+  bundle: EvidenceBundle,
+  source: EvidenceReportPresentation,
+): string => {
+  const retained = new Set(
+    bundle.records.map(({ evidence_id }) => evidence_id),
+  );
+  const latest = latestUnknownRevisions(bundle.unknowns);
+  const lines: string[] = [
+    "# REA Evidence report",
+    "",
+    `Generated from ${code(source.bundlePath)} by ${code(source.generatedBy)}. ` +
+      "This report is a summary. The bundle is the complete record: use the Evidence IDs below to read any finding in full.",
+    "",
+    `- Evidence records: ${bundle.records.length.toString()}`,
+    `- Questions still open: ${latest.filter(({ status }) => status !== "resolved").length.toString()} of ${latest.length.toString()}`,
+    `- Evidence format revision: ${code(String(bundle.evidence_format))}`,
+    "",
+  ];
+  lines.push(...targetSection(bundle), ...providerSection(bundle));
+  lines.push(...confidenceSummary(bundle.records));
+  lines.push(...questionSections(latest, retained));
+  lines.push(...recordSections(bundle.records, retained, source.recordCommand));
+  return `${lines.join("\n").trimEnd()}\n`;
+};
+
+const targetSection = (bundle: EvidenceBundle): string[] => {
+  const targets = new Map<string, string>();
+  for (const record of bundle.records) {
+    const label = subjectLabel(record);
+    targets.set(label.key, label.text);
+  }
+  if (targets.size === 0) return [];
+  return [
+    "## Targets",
+    "",
+    ...[...targets.values()].map((text) => `- ${text}`),
+    "",
+  ];
+};
+
+const providerSection = (bundle: EvidenceBundle): string[] => {
+  if (bundle.providers.length === 0) return [];
+  return [
+    "## Analysis providers",
+    "",
+    ...bundle.providers.map(
+      (provider) =>
+        `- ${prose(provider.name)} (${code(provider.id)}), version ${provider.version === null ? "unknown" : code(provider.version)}`,
+    ),
+    "",
+  ];
+};
+
+const confidenceSummary = (records: readonly Evidence[]): string[] => {
+  const lines = [
+    "## Findings by confidence",
+    "",
+    "| Confidence | Records | Meaning |",
+    "| --- | ---: | --- |",
+  ];
+  for (const confidence of CONFIDENCE_ORDER) {
+    const heading = CONFIDENCE_HEADINGS[confidence];
+    const count = records.filter(
+      (record) => record.confidence === confidence,
+    ).length;
+    lines.push(
+      `| ${heading.title} | ${count.toString()} | ${heading.meaning} |`,
+    );
+  }
+  return [...lines, ""];
+};
+
+const questionSections = (
+  latest: readonly ResidualUnknown[],
+  retained: ReadonlySet<string>,
+): string[] => {
+  if (latest.length === 0) return [];
+  const open = latest.filter(({ status }) => status !== "resolved");
+  const resolved = latest.filter(({ status }) => status === "resolved");
+  const lines: string[] = [];
+  if (open.length > 0) {
+    lines.push(
+      "## Open questions",
+      "",
+      "These questions were recorded as not yet answered by the Evidence.",
+      "",
+    );
+    for (const unknown of open) lines.push(...questionEntry(unknown, retained));
+  }
+  if (resolved.length > 0) {
+    lines.push("## Resolved questions", "");
+    for (const unknown of resolved)
+      lines.push(...questionEntry(unknown, retained));
+  }
+  return lines;
+};
+
+const questionEntry = (
+  unknown: ResidualUnknown,
+  retained: ReadonlySet<string>,
+): string[] => {
+  const lines = [
+    `### ${prose(unknown.question)}`,
+    "",
+    `- Status: ${unknown.status}; severity: ${unknown.severity}; area: ${prose(unknown.domain)}`,
+    `- Question ID: ${code(unknown.unknown_id)} (revision ${unknown.revision.toString()})`,
+  ];
+  if (unknown.supporting_evidence_ids.length > 0)
+    lines.push(
+      `- Supporting Evidence: ${evidenceLinks(unknown.supporting_evidence_ids, retained)}`,
+    );
+  if (unknown.contradicting_evidence_ids.length > 0)
+    lines.push(
+      `- Contradicting Evidence: ${evidenceLinks(unknown.contradicting_evidence_ids, retained)}`,
+    );
+  if (unknown.resolution !== null) {
+    lines.push(
+      `- Resolution: ${unknown.resolution.disposition}. ${prose(unknown.resolution.rationale)}`,
+    );
+    if (unknown.resolution.evidence_ids.length > 0)
+      lines.push(
+        `- Resolution Evidence: ${evidenceLinks(unknown.resolution.evidence_ids, retained)}`,
+      );
+  }
+  if (unknown.recommended_probes.length > 0) {
+    lines.push("- Suggested next steps:");
+    for (const probe of unknown.recommended_probes)
+      lines.push(`  - ${code(probe.operation)}: ${prose(probe.rationale)}`);
+  }
+  return [...lines, ""];
+};
+
+const recordSections = (
+  records: readonly Evidence[],
+  retained: ReadonlySet<string>,
+  recordCommand: string,
+): string[] => {
+  if (records.length === 0) return [];
+  const lines: string[] = [
+    "## Evidence records",
+    "",
+    "To read a record in full, replace `<evidence ID>` in this command with its Evidence ID:",
+    "",
+    "```bash",
+    recordCommand,
+    "```",
+    "",
+  ];
+  for (const confidence of CONFIDENCE_ORDER) {
+    const selected = records.filter(
+      (record) => record.confidence === confidence,
+    );
+    if (selected.length === 0) continue;
+    const heading = CONFIDENCE_HEADINGS[confidence];
+    lines.push(`### ${heading.title}`, "", heading.meaning, "");
+    for (const record of selected) lines.push(...recordEntry(record, retained));
+  }
+  return lines;
+};
+
+const recordEntry = (
+  record: Evidence,
+  retained: ReadonlySet<string>,
+): string[] => {
+  const lines = [
+    `<a id="${record.evidence_id}"></a>`,
+    "",
+    `#### ${code(record.operation)} on ${subjectLabel(record).text}`,
+    "",
+    `- Evidence ID: ${code(record.evidence_id)}`,
+    `- Provider: ${prose(record.provider.name)}${record.provider.version === null ? "" : ` ${code(record.provider.version)}`}; authority: ${record.authority}`,
+  ];
+  if (record.locations.length > 0)
+    lines.push(`- Locations: ${record.locations.map(locationText).join(", ")}`);
+  if (record.evidence_links.length > 0)
+    lines.push(`- Based on: ${evidenceLinks(record.evidence_links, retained)}`);
+  if (record.limitations.length > 0) {
+    lines.push("- Limitations:");
+    for (const limitation of record.limitations)
+      lines.push(`  - ${prose(limitation)}`);
+  }
+  lines.push(...resultSummary(record.normalized_result));
+  return [...lines, ""];
+};
+
+const resultSummary = (result: JsonValue): string[] => {
+  if (result === null || typeof result !== "object")
+    return [`- Result: ${scalarText(result)}`];
+  if (Array.isArray(result))
+    return [`- Result: list of ${result.length.toString()} items`];
+  const fields = Object.entries(result);
+  if (fields.length === 0) return ["- Result: empty object"];
+  const shown = boundedList(fields, REPORT_RESULT_FIELD_LIMIT);
+  const lines = ["- Result fields:"];
+  for (const [name, value] of shown.items)
+    lines.push(`  - ${code(name)}: ${valueShape(value)}`);
+  if (shown.omitted > 0)
+    lines.push(`  - ${shown.omitted.toString()} more fields in the bundle`);
+  return lines;
+};
+
+const valueShape = (value: JsonValue): string => {
+  if (value === null || typeof value !== "object") return scalarText(value);
+  if (Array.isArray(value)) return `list of ${value.length.toString()} items`;
+  return `object with ${Object.keys(value).length.toString()} fields`;
+};
+
+const scalarText = (value: null | boolean | number | string): string => {
+  if (typeof value !== "string") return code(String(value));
+  const excerpt = ellipsisExcerpt(value, REPORT_SCALAR_CHARACTER_LIMIT);
+  return excerpt === value
+    ? code(value)
+    : `${code(excerpt)} (excerpt of ${value.length.toString()} characters)`;
+};
+
+const subjectLabel = (
+  record: Evidence,
+): { readonly key: string; readonly text: string } => {
+  const { subject } = record;
+  const identity = subject.identity;
+  switch (identity.kind) {
+    case "file":
+    case "directory": {
+      const name = subject.name ?? identity.kind;
+      const path = subject.local_path ?? "";
+      return {
+        key: `${identity.kind}:${identity.sha256}:${path}`,
+        text: `${prose(name)} (${identity.kind === "file" ? identity.format : "directory"}, SHA-256 ${code(identity.sha256)}, path ${code(path)})`,
+      };
+    }
+    case "url":
+      return { key: `url:${identity.url}`, text: `URL ${code(identity.url)}` };
+    case "process":
+      return {
+        key: `process:${identity.pid.toString()}:${identity.start_time}`,
+        text: `process ${identity.pid.toString()}`,
+      };
+    case "session":
+      return {
+        key: `session:${identity.session_kind}:${identity.id}`,
+        text: `${identity.session_kind} session ${code(identity.id)}`,
+      };
+    case "unknown":
+      return {
+        key: `unknown:${identity.reason}`,
+        text: `an unidentified target (${identity.reason})`,
+      };
+  }
+};
+
+const locationText = (location: EvidenceLocation): string => {
+  switch (location.kind) {
+    case "address":
+      return `address ${code(location.address)}`;
+    case "address-range":
+      return `addresses ${code(location.start)} to ${code(location.end)}`;
+    case "artifact-path":
+      return `path ${code(location.path)}`;
+    case "file-offset":
+      return `file offset ${location.offset.toString()}`;
+    case "file-offset-range":
+      return `file offsets ${location.start.toString()} to ${location.end.toString()}`;
+  }
+};
+
+const evidenceLinks = (
+  ids: readonly string[],
+  retained: ReadonlySet<string>,
+): string =>
+  ids
+    .map((id) =>
+      retained.has(id)
+        ? `[${code(id)}](#${id})`
+        : `${code(id)} (not in this bundle)`,
+    )
+    .join(", ");
+
+/** The latest revision of each question, most severe and still-open first. */
+const latestUnknownRevisions = (
+  unknowns: readonly ResidualUnknown[],
+): ResidualUnknown[] =>
+  [...groupUnknownHistories(unknowns).values()]
+    .map((history) =>
+      history.reduce((latest, revision) =>
+        revision.revision > latest.revision ? revision : latest,
+      ),
+    )
+    .sort(
+      (left, right) =>
+        SEVERITY_ORDER[left.severity] - SEVERITY_ORDER[right.severity] ||
+        (left.unknown_id < right.unknown_id ? -1 : 1),
+    );
+
+/** Fence text as one inline code span; line breaks become spaces. */
+const code = (text: string): string => {
+  const flat = text.replace(/[\r\n]+/gu, " ");
+  const longestRun = Math.max(
+    0,
+    ...[...flat.matchAll(/`+/gu)].map(([run]) => run.length),
+  );
+  const fence = "`".repeat(longestRun + 1);
+  const padded =
+    flat.startsWith("`") || flat.endsWith("`") ? ` ${flat} ` : flat;
+  return `${fence}${padded === "" ? " " : padded}${fence}`;
+};
+
+/** Escape untrusted prose so it renders as plain text on one line. */
+const prose = (text: string): string => {
+  const escaped = text
+    .replace(/[\r\n]+/gu, " ")
+    .replace(/[\\`*_{}[\]<>()#+!|~]/gu, (character) => `\\${character}`);
+  return /^(?:[-=]|\d+[.)])/u.test(escaped) ? `\\${escaped}` : escaped;
+};
