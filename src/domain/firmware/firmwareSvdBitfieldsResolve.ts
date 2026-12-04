@@ -8,7 +8,8 @@ import type {
 } from "./firmwareSvdBitfields.js";
 import {
   assembleCatalogAddressMapSteps,
-  copyFilteredFieldSliceSteps,
+  getOrBuildLocalRawMapSteps,
+  mergeRegisterFieldsSteps,
   resolveDerivedRegTarget,
   resolvePeriphDefaultsSteps,
 } from "./firmwareSvdAddressMap.js";
@@ -17,10 +18,7 @@ import {
   resolveCatalogDerivedFieldsSteps,
   type SvdFieldItem,
 } from "./firmwareSvdFieldResolve.js";
-import {
-  mergeFieldItemsMapSteps,
-  summarizeConcreteFields,
-} from "./firmwareSvdFieldXml.js";
+import { chargeBulkChars } from "./firmwareSvdValueParsers.js";
 
 export interface PeriphDefaults {
   readonly access: SvdAccessMode;
@@ -103,6 +101,10 @@ interface PeriphScopeState {
 
 interface ResolveContext {
   readonly rawByName: ReadonlyMap<string, RawPeriph>;
+  readonly rawKeyMapCache: WeakMap<
+    readonly RawRegisterEntry[],
+    ReadonlyMap<string, RawRegisterEntry>
+  >;
   readonly periphDefaults: Map<string, PeriphDefaults>;
   readonly periphMemo: Map<string, ReadonlyMap<string, ResolvedRegisterEntry>>;
   readonly scopeByPeriph: Map<string, PeriphScopeState>;
@@ -113,68 +115,6 @@ interface ResolveContext {
   readonly deviceBitWidth: number;
   readonly budget: SvdCharBudget;
   steps: number;
-}
-
-interface MergedFieldsSummary {
-  readonly fields: readonly SvdBitfieldSpec[];
-  readonly fieldItems?: readonly SvdFieldItem[];
-  readonly definedMask: bigint;
-  readonly maxFieldMsb: number;
-  readonly allFieldsHaveExplicitAccess: boolean;
-}
-
-function* mergeRegisterFieldsSteps(
-  ctx: ResolveContext,
-  baseResolved: ResolvedRegisterEntry | null,
-  raw: RawRegisterEntry,
-  spec: { readonly bitWidth: number; readonly regAccess: SvdAccessMode },
-): Generator<
-  "step",
-  Result<MergedFieldsSummary, ParseFailureError<"limit">>,
-  void
-> {
-  const maxBit = spec.bitWidth;
-  const ownFields = raw.hasOwnFields ? raw.ownFields : [];
-  const ownItems = raw.hasOwnFields ? raw.ownFieldItems : undefined;
-  const hasPendingDerived =
-    baseResolved?.fieldItems !== undefined || ownItems !== undefined;
-  if (
-    !hasPendingDerived &&
-    ownFields.length === 0 &&
-    baseResolved !== null &&
-    baseResolved.maxFieldMsb < maxBit &&
-    (baseResolved.regAccess === spec.regAccess ||
-      baseResolved.allFieldsHaveExplicitAccess)
-  ) {
-    return ok(baseResolved);
-  }
-  let mergedItems: readonly SvdFieldItem[] | undefined;
-  if (hasPendingDerived) {
-    const itemsRes = yield* mergeFieldItemsMapSteps(
-      ctx.budget,
-      { baseResolved, ownItems, ownFields },
-      { maxBit, regAccess: spec.regAccess },
-    );
-    if (!itemsRes.ok) return itemsRes;
-    mergedItems = itemsRes.value;
-  }
-  const dst = {
-    maxBit,
-    regAccess: spec.regAccess,
-    byName: new Map<string, SvdBitfieldSpec>(),
-  };
-  const baseLim = yield* copyFilteredFieldSliceSteps(
-    ctx.budget,
-    baseResolved?.fields ?? [],
-    dst,
-  );
-  if (baseLim !== null) return err(baseLim);
-  const ownLim = yield* copyFilteredFieldSliceSteps(ctx.budget, ownFields, dst);
-  if (ownLim !== null) return err(ownLim);
-  return ok({
-    ...summarizeConcreteFields(dst.byName, hasPendingDerived),
-    ...(mergedItems === undefined ? {} : { fieldItems: mergedItems }),
-  });
 }
 
 type ResolveTask =
@@ -190,22 +130,30 @@ type ResolveTask =
       readonly stage: "enter" | "finish";
     };
 
-const getOrCreateScope = (
+function* getOrCreateScopeSteps(
   ctx: ResolveContext,
   p: RawPeriph,
-): PeriphScopeState => {
+): Generator<
+  "step",
+  Result<PeriphScopeState, ParseFailureError<"limit">>,
+  void
+> {
   const existing = ctx.scopeByPeriph.get(p.name);
-  if (existing !== undefined) return existing;
-  const localRawByKey = new Map<string, RawRegisterEntry>();
-  for (const r of p.ownRegisters) localRawByKey.set(r.regKey, r);
+  if (existing !== undefined) return ok(existing);
+  const mapRes = yield* getOrBuildLocalRawMapSteps(
+    ctx.rawKeyMapCache,
+    p.ownRegisters,
+    ctx.budget,
+  );
+  if (!mapRes.ok) return mapRes;
   const created: PeriphScopeState = {
     periphName: p.name,
-    localRawByKey,
+    localRawByKey: mapRes.value,
     localResolved: new Map(),
   };
   ctx.scopeByPeriph.set(p.name, created);
-  return created;
-};
+  return ok(created);
+}
 
 function* finalizeResolvedRegisterSteps(
   ctx: ResolveContext,
@@ -213,6 +161,11 @@ function* finalizeResolvedRegisterSteps(
   raw: RawRegisterEntry,
   baseResolved: ResolvedRegisterEntry | null,
 ): Generator<"step", ParseFailureError<"limit"> | null, void> {
+  const entryLim = chargeSvdChars(
+    ctx.budget,
+    scope.periphName.length + raw.svdPath.length + 16,
+  );
+  if (entryLim !== null) return entryLim;
   const pDefRes = yield* resolvePeriphDefaultsSteps(ctx, scope.periphName);
   if (!pDefRes.ok) return pDefRes.error;
   const pDef = pDefRes.value;
@@ -227,10 +180,15 @@ function* finalizeResolvedRegisterSteps(
     raw.clusterBitWidth ??
     pDef.bitWidth;
   const byteWidth = (bitWidth + 7) >> 3;
-  const merged = yield* mergeRegisterFieldsSteps(ctx, baseResolved, raw, {
-    bitWidth,
-    regAccess,
-  });
+  const merged = yield* mergeRegisterFieldsSteps(
+    ctx.budget,
+    baseResolved,
+    raw,
+    {
+      bitWidth,
+      regAccess,
+    },
+  );
   if (!merged.ok) return merged.error;
   scope.localResolved.set(raw.regKey, {
     regKey: raw.regKey,
@@ -288,30 +246,32 @@ function* finishRegTaskSteps(
   return yield* finalizeResolvedRegisterSteps(ctx, scope, raw, baseResolved);
 }
 
-const pushDerivedRegDependency = (
+function* pushDerivedRegDependencySteps(
   ctx: ResolveContext,
   stack: ResolveTask[],
   scope: PeriphScopeState,
   raw: RawRegisterEntry,
-): boolean => {
+): Generator<"step", Result<boolean, ParseFailureError<"limit">>, void> {
   const { pName, rKey } = resolveDerivedRegTarget(ctx, scope, raw);
   const targetPeriph = ctx.rawByName.get(pName);
-  if (targetPeriph === undefined) return false;
+  if (targetPeriph === undefined) return ok(false);
   if (pName === scope.periphName) {
     const sibRaw = scope.localRawByKey.get(rKey);
     if (
       sibRaw === undefined &&
       lookupSamePeriphInheritedReg(ctx, pName, rKey) === null
     ) {
-      return false;
+      return ok(false);
     }
     stack.push({ kind: "reg", scope, raw, stage: "finish" });
     if (sibRaw !== undefined) {
       stack.push({ kind: "reg", scope, raw: sibRaw, stage: "enter" });
     }
-    return true;
+    return ok(true);
   }
-  const targetScope = getOrCreateScope(ctx, targetPeriph);
+  const scopeRes = yield* getOrCreateScopeSteps(ctx, targetPeriph);
+  if (!scopeRes.ok) return scopeRes;
+  const targetScope = scopeRes.value;
   const sibRaw = targetScope.localRawByKey.get(rKey);
   stack.push({ kind: "reg", scope, raw, stage: "finish" });
   if (!ctx.periphMemo.has(pName) && !ctx.periphVisiting.has(pName)) {
@@ -324,8 +284,8 @@ const pushDerivedRegDependency = (
       stage: "enter",
     });
   }
-  return true;
-};
+  return ok(true);
+}
 
 function* stepRegTaskSteps(
   ctx: ResolveContext,
@@ -348,7 +308,14 @@ function* stepRegTaskSteps(
   }
   const lim = chargeSvdChars(ctx.budget, raw.derivedFrom.length + 12);
   if (lim !== null) return lim;
-  if (!pushDerivedRegDependency(ctx, stack, scope, raw)) {
+  const pushedRes = yield* pushDerivedRegDependencySteps(
+    ctx,
+    stack,
+    scope,
+    raw,
+  );
+  if (!pushedRes.ok) return pushedRes.error;
+  if (!pushedRes.value) {
     ctx.unresolved.add(
       `${scope.periphName}.${raw.svdPath}->${raw.derivedFrom}`,
     );
@@ -370,8 +337,7 @@ function* stepPeriphBuildSteps(
     p.derivedFrom === null ? undefined : ctx.periphMemo.get(p.derivedFrom);
   if (parentMap !== undefined) {
     for (const [rKey, rEntry] of parentMap) {
-      ctx.steps += 1;
-      if ((ctx.steps & 0x3ff) === 0) yield "step";
+      if ((++ctx.steps & 0x3ff) === 0) yield "step";
       const copyLim = chargeSvdChars(
         ctx.budget,
         p.name.length + rEntry.displayName.length + 16,
@@ -380,8 +346,11 @@ function* stepPeriphBuildSteps(
       mergedByName.set(rKey, rEntry);
     }
   }
-  const scope = getOrCreateScope(ctx, p);
+  const scopeRes = yield* getOrCreateScopeSteps(ctx, p);
+  if (!scopeRes.ok) return scopeRes.error;
+  const scope = scopeRes.value;
   for (const r of p.ownRegisters) {
+    if ((++ctx.steps & 0x3ff) === 0) yield "step";
     const val = scope.localResolved.get(r.regKey);
     if (val !== null && val !== undefined) mergedByName.set(r.regKey, val);
   }
@@ -411,10 +380,19 @@ function* stepPeriphTaskSteps(
     return null;
   }
 
+  const taskLim = chargeBulkChars(
+    ctx.budget,
+    p.ownRegisters.length,
+    p.name.length + 12,
+  );
+  if (taskLim !== null) return taskLim;
+  const scopeRes = yield* getOrCreateScopeSteps(ctx, p);
+  if (!scopeRes.ok) return scopeRes.error;
+  const scope = scopeRes.value;
   ctx.periphVisiting.add(p.name);
   stack.push({ kind: "periph", p, stage: "build" });
-  const scope = getOrCreateScope(ctx, p);
   for (let i = p.ownRegisters.length - 1; i >= 0; i -= 1) {
+    if ((++ctx.steps & 0x3ff) === 0) yield "step";
     stack.push({
       kind: "reg",
       scope,
@@ -473,6 +451,7 @@ export function* buildResolvedSvdCatalogSteps(
 > {
   const ctx: ResolveContext = {
     rawByName,
+    rawKeyMapCache: new WeakMap(),
     periphDefaults: new Map(),
     periphMemo: new Map(),
     scopeByPeriph: new Map(),

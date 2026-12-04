@@ -18,7 +18,12 @@ import {
   type ResolvedRegisterEntry,
   type SvdCharBudget,
 } from "./firmwareSvdBitfieldsResolve.js";
-import { regLookupKey } from "./firmwareSvdFieldXml.js";
+import type { SvdFieldItem } from "./firmwareSvdFieldResolve.js";
+import {
+  mergeFieldItemsMapSteps,
+  regLookupKey,
+  summarizeConcreteFields,
+} from "./firmwareSvdFieldXml.js";
 import { chargeBulkChars } from "./firmwareSvdValueParsers.js";
 
 export const copyFilteredFieldSliceSteps = function* (
@@ -42,6 +47,94 @@ export const copyFilteredFieldSliceSteps = function* (
   }
   return null;
 };
+
+export function* getOrBuildLocalRawMapSteps(
+  cache: WeakMap<
+    readonly RawRegisterEntry[],
+    ReadonlyMap<string, RawRegisterEntry>
+  >,
+  ownRegisters: readonly RawRegisterEntry[],
+  budget: SvdCharBudget,
+): Generator<
+  "step",
+  Result<ReadonlyMap<string, RawRegisterEntry>, ParseFailureError<"limit">>,
+  void
+> {
+  const hit = cache.get(ownRegisters);
+  if (hit !== undefined) return ok(hit);
+  const localRawByKey = new Map<string, RawRegisterEntry>();
+  for (let i = 0; i < ownRegisters.length; i += 1) {
+    if (i > 0 && (i & 0x3ff) === 0) yield "step";
+    const r = ownRegisters[i]!;
+    const lim = chargeSvdChars(budget, r.regKey.length + 8);
+    if (lim !== null) return err(lim);
+    localRawByKey.set(r.regKey, r);
+  }
+  cache.set(ownRegisters, localRawByKey);
+  return ok(localRawByKey);
+}
+
+export interface MergedFieldsSummary {
+  readonly fields: readonly SvdBitfieldSpec[];
+  readonly fieldItems?: readonly SvdFieldItem[];
+  readonly definedMask: bigint;
+  readonly maxFieldMsb: number;
+  readonly allFieldsHaveExplicitAccess: boolean;
+}
+
+export function* mergeRegisterFieldsSteps(
+  budget: SvdCharBudget,
+  baseResolved: ResolvedRegisterEntry | null,
+  raw: RawRegisterEntry,
+  spec: { readonly bitWidth: number; readonly regAccess: SvdAccessMode },
+): Generator<
+  "step",
+  Result<MergedFieldsSummary, ParseFailureError<"limit">>,
+  void
+> {
+  const maxBit = spec.bitWidth;
+  const ownFields = raw.hasOwnFields ? raw.ownFields : [];
+  const ownItems = raw.hasOwnFields ? raw.ownFieldItems : undefined;
+  const hasPendingDerived =
+    baseResolved?.fieldItems !== undefined || ownItems !== undefined;
+  if (
+    !hasPendingDerived &&
+    ownFields.length === 0 &&
+    baseResolved !== null &&
+    baseResolved.maxFieldMsb < maxBit &&
+    (baseResolved.regAccess === spec.regAccess ||
+      baseResolved.allFieldsHaveExplicitAccess)
+  ) {
+    return ok(baseResolved);
+  }
+  let mergedItems: readonly SvdFieldItem[] | undefined;
+  if (hasPendingDerived) {
+    const itemsRes = yield* mergeFieldItemsMapSteps(
+      budget,
+      { baseResolved, ownItems, ownFields },
+      { maxBit, regAccess: spec.regAccess },
+    );
+    if (!itemsRes.ok) return itemsRes;
+    mergedItems = itemsRes.value;
+  }
+  const dst = {
+    maxBit,
+    regAccess: spec.regAccess,
+    byName: new Map<string, SvdBitfieldSpec>(),
+  };
+  const baseLim = yield* copyFilteredFieldSliceSteps(
+    budget,
+    baseResolved?.fields ?? [],
+    dst,
+  );
+  if (baseLim !== null) return err(baseLim);
+  const ownLim = yield* copyFilteredFieldSliceSteps(budget, ownFields, dst);
+  if (ownLim !== null) return err(ownLim);
+  return ok({
+    ...summarizeConcreteFields(dst.byName, hasPendingDerived),
+    ...(mergedItems === undefined ? {} : { fieldItems: mergedItems }),
+  });
+}
 
 const cacheCyclePeriphDefaults = (
   chain: readonly RawPeriph[],

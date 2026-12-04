@@ -761,5 +761,16 @@ describe("firmwareRegisterBitfields iterative cluster lookup stack and cached ch
       );
       expect("required" in deepPathLim.error.failure.limit).toBe(false);
     }
+
+    // 4) 10,000-element peripheral <dim> x 10,000-element register <dim> refuses on max_svd_expanded_chars before allocating 100M register objects
+    const crossDimRes = parseSvdBitfieldCatalog({
+      svdXml: `<device><peripherals><peripheral><name>P%s</name><dim>10000</dim><dimIncrement>0x10000</dimIncrement><baseAddress>0x40000000</baseAddress><registers><register><name>R%s</name><dim>10000</dim><dimIncrement>4</dimIncrement><addressOffset>0</addressOffset></register></registers></peripheral></peripherals></device>`,
+    });
+    expect(crossDimRes.ok).toBe(false);
+    if (!crossDimRes.ok && crossDimRes.error.kind === "limit") {
+      expect(crossDimRes.error.failure.limit.name).toBe(
+        "max_svd_expanded_chars",
+      );
+    }
   });
 });

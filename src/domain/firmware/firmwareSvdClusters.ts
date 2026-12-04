@@ -314,11 +314,19 @@ export function* instantiatePeripheralTemplatesSteps(
       const expandErr = yield* expandScopeTemplateSteps(scope, budget, ownRegs);
       if (expandErr !== null) return expandErr;
     }
+    const ownRegsChars = ownRegs.reduce((s, r) => s + r.svdPath.length + 16, 0);
     for (let i = 0; i < pt.pDim.count; i += 1) {
       if (i > 0 && (i & 0x3ff) === 0) yield "step";
       const instName = pt.pDim.nameAt(i);
       const pLim = chargeSvdChars(budget, instName.length + 16);
       if (pLim !== null) return pLim;
+      if (i > 0 && ownRegs.length > 0) {
+        const pairLim = chargeSvdChars(
+          budget,
+          ownRegsChars + ownRegs.length * instName.length,
+        );
+        if (pairLim !== null) return pairLim;
+      }
       const entry: RawPeriph = {
         name: instName,
         base: pt.baseVal + BigInt(i) * pt.pDim.increment,
