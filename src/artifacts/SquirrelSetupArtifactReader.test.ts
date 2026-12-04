@@ -1,4 +1,4 @@
-import { readFile, writeFile } from "node:fs/promises";
+import { access, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { buffer } from "node:stream/consumers";
 
@@ -15,6 +15,7 @@ import {
   squirrelBundle,
   squirrelFullPackage,
   squirrelSetupImage,
+  zipOf,
 } from "../squirrel/SquirrelPackage.fixture.js";
 import { SquirrelSetupArtifactReader } from "./SquirrelSetupArtifactReader.js";
 
@@ -96,6 +97,42 @@ it("relocates the bundle when constructed without a classification admission", a
   } finally {
     await reader.close();
   }
+});
+
+it("never writes a hostile bundle member outside the output root", async () => {
+  const bundle = await zipOf([
+    { name: "../../evil-full.nupkg", data: "evil" },
+    { name: "RELEASES", data: "" },
+  ]);
+  const path = await write("DemoSetup.exe", squirrelSetupImage(bundle));
+  const outputRoot = join(
+    await createTestTempDirectory("rea-squirrel-out-"),
+    "out",
+  );
+  let inventoryError: unknown;
+  try {
+    const snapshot = await scanCanonicalArtifactInventory(path);
+    await materializeArtifactInventory(
+      {
+        inputPath: path,
+        inputFormat: "squirrel-setup",
+        outputRoot,
+        occurrenceIds: snapshot.occurrences.map((row) => row.occurrence_id),
+        environment: process.env,
+        integrityPolicy: "fail",
+      },
+      path,
+      snapshot,
+    );
+  } catch (cause: unknown) {
+    inventoryError = cause;
+  }
+  // Rejection is the expected outcome; if extraction ran, the hostile
+  // member still must not have escaped the output root.
+  expect(inventoryError).toBeDefined();
+  await expect(
+    access(join(outputRoot, "..", "evil-full.nupkg")),
+  ).rejects.toThrow();
 });
 
 it("keeps a PE without a DATA/131 bundle an executable", async () => {

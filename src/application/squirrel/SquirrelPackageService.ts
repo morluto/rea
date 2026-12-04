@@ -60,6 +60,9 @@ const validReport = (
   input: InspectSquirrelPackageInput,
 ): boolean =>
   report.artifact.bytes <= input.max_file_bytes &&
+  (report.setup?.members.length ?? 0) +
+    report.packages.reduce((total, entry) => total + entry.entries, 0) <=
+    input.max_entries &&
   (report.setup?.members.length ?? 0) <= input.max_entries &&
   report.packages.every(
     (entry) =>

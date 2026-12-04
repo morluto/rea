@@ -46,8 +46,10 @@ export const peOverlayFileLimit = (
  * The value is 512 bytes, not the image's FileAlignment.
  */
 export const PE_OVERLAY_RAW_ALIGNMENT = 0x200 as const;
-const IMAGE_SCN_CNT_CODE = 0x00000020;
-const IMAGE_SCN_CNT_INITIALIZED_DATA = 0x00000040;
+/** IMAGE_SCN_CNT_CODE. */
+export const IMAGE_SCN_CNT_CODE = 0x00000020;
+/** IMAGE_SCN_CNT_INITIALIZED_DATA. */
+export const IMAGE_SCN_CNT_INITIALIZED_DATA = 0x00000040;
 /** IMAGE_SCN_CNT_UNINITIALIZED_DATA. */
 export const IMAGE_SCN_CNT_UNINITIALIZED_DATA = 0x00000080;
 /** Fixed entropy sample taken from the start of each non-certificate range. */
