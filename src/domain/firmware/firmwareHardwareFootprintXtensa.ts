@@ -1,5 +1,6 @@
 import { readUint32At } from "../binaryContainer.js";
 import { boundedList } from "../boundedList.js";
+import { collectXtensaCandidatesSteps } from "./firmwareLiteralPoolDecoders.js";
 import {
   formatFootprintHex,
   type FootprintArchitecture,
@@ -257,11 +258,24 @@ export const mergeSubsystemFlags = (
 
 export function* scanEspLiteralEvidence(
   scanBytes: Buffer,
+  baseAddress32: number,
   isInImageRange: (addr: bigint) => boolean,
 ): Generator<"step", boolean, void> {
-  for (let off = 0; off + 4 <= scanBytes.length; off += 4) {
-    if (off > 0 && (off & 0x3fff) === 0) yield "step";
-    const addr = BigInt(readUint32At(scanBytes, off, true));
+  const raw = yield* collectXtensaCandidatesSteps(
+    scanBytes,
+    baseAddress32,
+    0,
+    scanBytes.length,
+  );
+  for (let i = 0; i < raw.candidates.length; i += 1) {
+    if (i > 0 && (i & 0x3fff) === 0) yield "step";
+    const loaded = readUint32At(
+      scanBytes,
+      raw.candidates.poolOffsetAt(i),
+      true,
+    );
+    if (loaded === undefined) continue;
+    const addr = BigInt(loaded >>> 0);
     if (!isInImageRange(addr) && isEspPeripheralPage(addr & ~0xfffn)) {
       return true;
     }

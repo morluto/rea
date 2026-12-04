@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { writeThumbPoolLoads } from "./firmwareHardwareFootprint.fixture.js";
 import { inspectFirmwareHardwareFootprint } from "./firmwareHardwareFootprintParser.js";
 
 describe("firmwareHardwareFootprint RISC-V MMIO bounds and mtvec writes", () => {
@@ -123,7 +124,10 @@ describe("firmwareHardwareFootprint M68k endianness and header-derived flash ran
     for (let v = 2; v < 8; v += 1) {
       m68k.writeUInt32BE(0x0000_0480, v * 4);
     }
-    m68k.writeUInt32BE(0x4000_1008, 0x450); // ColdFire IPSBAR peripheral pointer (big-endian)
+    m68k.writeUInt16BE(0x4ab9, 0x440); // tst.l ($40001008).l
+    m68k.writeUInt32BE(0x4000_1008, 0x442); // ColdFire IPSBAR peripheral address (big-endian)
+    m68k.writeUInt16BE(0x4e75, 0x446); // rts (0x4e75_4e71 must NOT become 0x4e754000!)
+    m68k.writeUInt16BE(0x4e71, 0x448); // nop
     const m68kRes = inspectFirmwareHardwareFootprint({
       artifactPath: "/fw/m68k_boot.bin",
       artifactSha256: "7".repeat(64),
@@ -162,7 +166,7 @@ describe("firmwareHardwareFootprint M68k endianness and header-derived flash ran
     for (let i = 0; i < 12; i += 1) {
       imxrt.writeUInt16LE(0x2001, 0x100 + i * 2); // Thumb: movs r0, #1
     }
-    imxrt.writeUInt32LE(0x400d_8000, 0x140); // NXP peripheral pointer
+    writeThumbPoolLoads(imxrt, 0x120, 0x140, [0x400d_8000]);
 
     const imxRes = inspectFirmwareHardwareFootprint({
       artifactPath: "/fw/imxrt1060.bin",
@@ -192,7 +196,11 @@ describe("firmwareHardwareFootprint M68k endianness and header-derived flash ran
         "nxp_imxrt_kinetis",
       );
     }
+  });
+});
 
+describe("firmwareHardwareFootprint ISA instruction-vs-MMIO disambiguation and RVC sp offsets", () => {
+  it("keeps Cortex-M header priority over accidental RISC-V CSR patterns and separates nRF52 SPI from WDT", () => {
     // 3) Thumb `73 70 40 30` (`strb r3,[r6,#1]; adds r0,#64`) repeated in an NXP image with unused NMI
     // must NOT outscore the Cortex-M header or drop NXP peripheral `0x400d8000`.
     const thumbVsRv = Buffer.alloc(0x180, 0);
@@ -203,7 +211,7 @@ describe("firmwareHardwareFootprint M68k endianness and header-derived flash ran
     for (let i = 0; i < 6; i += 1) {
       thumbVsRv.writeUInt32LE(0x3040_7073, 0x100 + i * 4);
     }
-    thumbVsRv.writeUInt32LE(0x400d_8000, 0x140);
+    writeThumbPoolLoads(thumbVsRv, 0x120, 0x140, [0x400d_8000]);
     const thumbRes = inspectFirmwareHardwareFootprint({
       artifactPath: "/fw/nxp_thumb_73704030.bin",
       artifactSha256: "9".repeat(64),
@@ -229,10 +237,13 @@ describe("firmwareHardwareFootprint M68k endianness and header-derived flash ran
     // 4) Nordic nRF52 SPI0/TWI0 at 0x40003000 must NOT set hardware_watchdog; nRF52 WDT at 0x40010000 DOES.
     const nrfSpi = Buffer.alloc(0x80, 0);
     nrfSpi.writeUInt32LE(0x2001_0000, 0); // SP
-    nrfSpi.writeUInt32LE(0x0000_0101, 4); // Reset_Handler at 0x00000000 flash
-    nrfSpi.writeUInt32LE(0x1000_0060, 0x40); // FICR
-    nrfSpi.writeUInt32LE(0x4001_e504, 0x44); // NVMC
-    nrfSpi.writeUInt32LE(0x4000_3500, 0x48); // SPI0/TWI0 (NOT watchdog on Nordic!)
+    nrfSpi.writeUInt32LE(0x0000_0021, 4); // Reset_Handler at 0x00000000 flash
+    writeThumbPoolLoads(
+      nrfSpi,
+      0x20,
+      0x40,
+      [0x1000_0060, 0x4001_e504, 0x4000_3500],
+    );
     const nrfSpiRes = inspectFirmwareHardwareFootprint({
       artifactPath: "/fw/nrf52_spi.bin",
       artifactSha256: "a".repeat(64),
@@ -253,7 +264,12 @@ describe("firmwareHardwareFootprint M68k endianness and header-derived flash ran
       expect(nrfSpiRes.value.active_subsystems.hardware_watchdog).toBe(false);
     }
 
-    nrfSpi.writeUInt32LE(0x4001_0500, 0x4c); // Nordic WDT
+    writeThumbPoolLoads(
+      nrfSpi,
+      0x20,
+      0x40,
+      [0x1000_0060, 0x4001_e504, 0x4000_3500, 0x4001_0500],
+    );
     const nrfWdtRes = inspectFirmwareHardwareFootprint({
       artifactPath: "/fw/nrf52_wdt.bin",
       artifactSha256: "b".repeat(64),
@@ -269,6 +285,56 @@ describe("firmwareHardwareFootprint M68k endianness and header-derived flash ran
     expect(nrfWdtRes.ok).toBe(true);
     if (nrfWdtRes.ok) {
       expect(nrfWdtRes.value.active_subsystems.hardware_watchdog).toBe(true);
+    }
+  });
+
+  it("ignores RISC-V small li constants as MMIO and tracks compressed sp adjustments after lui sp", () => {
+    //    and compressed `lui sp, 0x80020; c.addi sp, -16` / `c.addi16sp sp, -16` must report 0x8001fff0.
+    const rvLiAndCAddi = Buffer.alloc(16, 0);
+    rvLiAndCAddi.writeUInt32LE(0x8002_0137, 0); // lui sp, 0x80020
+    rvLiAndCAddi.writeUInt16LE(0x1141, 4); // c.addi sp, -16 -> 0x8001fff0
+    rvLiAndCAddi.writeUInt16LE(0x0001, 6); // c.nop
+    rvLiAndCAddi.writeUInt32LE(0x4000_0513, 8); // li a0, 1024 (NOT 0x40000000 MMIO!)
+    rvLiAndCAddi.writeUInt32LE(0x3040_2573, 12); // csrr a0, mie
+    const rvLiRes = inspectFirmwareHardwareFootprint({
+      artifactPath: "/fw/rv_li_caddi.bin",
+      artifactSha256: "c".repeat(64),
+      artifactSizeBytes: rvLiAndCAddi.length,
+      architectureHint: "riscv32",
+      baseAddressHint: null,
+      scanOffset: 0,
+      scanBytes: rvLiAndCAddi,
+      truncatedByScanBudget: false,
+      maxApertures: 64,
+      maxRepresentationBytes: 1_048_576,
+    });
+    expect(rvLiRes.ok).toBe(true);
+    if (rvLiRes.ok) {
+      expect(rvLiRes.value.mmio_apertures).toEqual([]);
+      expect(rvLiRes.value.active_subsystems.mmio_peripherals).toBe(false);
+      expect(
+        rvLiRes.value.architecture_candidates[0]?.initial_stack_pointer,
+      ).toBe("0x8001fff0");
+    }
+
+    rvLiAndCAddi.writeUInt16LE(0x717d, 4); // c.addi16sp sp, -16 -> 0x8001fff0
+    const rvAddi16SpRes = inspectFirmwareHardwareFootprint({
+      artifactPath: "/fw/rv_caddi16sp.bin",
+      artifactSha256: "d".repeat(64),
+      artifactSizeBytes: rvLiAndCAddi.length,
+      architectureHint: "riscv32",
+      baseAddressHint: null,
+      scanOffset: 0,
+      scanBytes: rvLiAndCAddi,
+      truncatedByScanBudget: false,
+      maxApertures: 64,
+      maxRepresentationBytes: 1_048_576,
+    });
+    expect(rvAddi16SpRes.ok).toBe(true);
+    if (rvAddi16SpRes.ok) {
+      expect(
+        rvAddi16SpRes.value.architecture_candidates[0]?.initial_stack_pointer,
+      ).toBe("0x8001fff0");
     }
   });
 });

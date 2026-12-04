@@ -1,4 +1,3 @@
-import { readUint32At } from "../binaryContainer.js";
 import { CoverageAccumulator } from "../coverageAccumulator.js";
 import { jsonStringByteLength } from "../jsonStringByteLength.js";
 import { jsonValueByteLength } from "../jsonValueByteLength.js";
@@ -19,6 +18,10 @@ import {
 } from "./firmwareHardwareFootprintCatalog.js";
 import { probeLeadingVectorHeaders } from "./firmwareHardwareFootprintHeaders.js";
 import {
+  collectNonRiscvFootprintAddressesSteps,
+  resolveM68kCodeStartOffset,
+} from "./firmwareHardwareFootprintLiterals.js";
+import {
   walkRiscvInstructionStream,
   type RiscvFootprintState,
   type SubsystemFlags,
@@ -31,7 +34,6 @@ import {
   classifyMmioPageRole,
   createDiscoveryRangePredicate,
   emptySubsystemFlags,
-  isEspPeripheralPage,
   mergeSubsystemFlags,
   resolveStreamExaminedBytes,
   scanEspLiteralEvidence,
@@ -102,7 +104,8 @@ interface StreamScanState {
   overflowExceededMaxBudget: boolean;
   readonly flags: SubsystemFlags;
   readonly effectiveArch: FootprintArchitecture | null;
-  readonly littleEndian: boolean;
+  readonly baseAddress32: number;
+  readonly m68kStartOffset: number;
   readonly imageRange: AddressRange | null;
   readonly maxApertures: number;
   readonly maxRepresentationBytes: number;
@@ -292,6 +295,7 @@ const discoverOptionalStreams = function* (
     const rvState: RiscvFootprintState = {
       isRv64: hint === "riscv64",
       rvLuiRegs: new Map(),
+      rvUpperRegs: new Set(),
       seenCsrs: new Set(),
       riscvSignals: 0,
       riscvDerivedBase: null,
@@ -299,15 +303,8 @@ const discoverOptionalStreams = function* (
       riscvEntrySp: null,
       flags: discovery.rvFlags,
       shouldStop: () => false,
-      onMmioAddress: (addr) => {
+      onMmioAddress: () => {
         discovery.riscvMmioSeen = true;
-        if (
-          !discovery.espPeripheralSeen &&
-          !isInDiscoveryRange(addr) &&
-          isEspPeripheralPage(addr & ~0xfffn)
-        ) {
-          discovery.espPeripheralSeen = true;
-        }
       },
     };
     discovery.riscvConsumedBytes = yield* walkRiscvInstructionStream(
@@ -331,8 +328,13 @@ const discoverOptionalStreams = function* (
       !discovery.espPeripheralSeen &&
       (hint === "xtensa" || xt.xtensaSignals >= 2)
     ) {
+      const base32 = Number(
+        ((options.baseAddressHint ?? 0n) + BigInt(options.scanOffset)) &
+          0xffff_ffffn,
+      );
       discovery.espPeripheralSeen = yield* scanEspLiteralEvidence(
         options.scanBytes,
+        base32,
         isInDiscoveryRange,
       );
     }
@@ -345,18 +347,16 @@ const collectArchitectureApertures = function* (
   state: StreamScanState,
   discovery: StreamDiscovery,
 ): Generator<"step", void, void> {
-  for (
-    let off = 0;
-    off + 4 <= options.scanBytes.length && !state.repBudgetExceeded;
-    off += 4
-  ) {
-    if (off > 0 && (off & 0x3fff) === 0) yield "step";
-    recordMmioAddress(
-      state,
-      BigInt(readUint32At(options.scanBytes, off, state.littleEndian)),
-    );
-  }
   const arch = state.effectiveArch;
+  const shouldStop = () => state.repBudgetExceeded;
+  yield* collectNonRiscvFootprintAddressesSteps({
+    arch,
+    scanBytes: options.scanBytes,
+    baseAddress32: state.baseAddress32,
+    m68kStartOffset: state.m68kStartOffset,
+    shouldStop,
+    onAddress: (addr) => recordMmioAddress(state, addr),
+  });
   if (
     !state.repBudgetExceeded &&
     discovery.riscvMmioSeen &&
@@ -367,12 +367,13 @@ const collectArchitectureApertures = function* (
     yield* walkRiscvInstructionStream(options.scanBytes, {
       isRv64: arch === "riscv64",
       rvLuiRegs: new Map(),
+      rvUpperRegs: new Set(),
       riscvSignals: 0,
       riscvDerivedBase: null,
       riscvMtvecAddress: null,
       riscvEntrySp: null,
       flags: emptySubsystemFlags(),
-      shouldStop: () => state.repBudgetExceeded,
+      shouldStop,
       onMmioAddress: (addr) => recordMmioAddress(state, addr, rvArch),
     });
   }
@@ -390,9 +391,6 @@ const createScanState = (
 ): StreamScanState => {
   const finalArch =
     resolved.topCandidate?.architecture ?? options.architectureHint;
-  const finalEndianness =
-    resolved.topCandidate?.endianness ??
-    (finalArch === "m68k" ? "big" : "little");
   if (isRiscvCompatibleArch(finalArch)) {
     mergeSubsystemFlags(flags, discovery.rvFlags);
   }
@@ -400,13 +398,26 @@ const createScanState = (
   const topBase =
     options.baseAddressHint ??
     (topBaseHex === null ? null : BigInt(topBaseHex));
+  const baseAddress32 = Number(
+    ((topBase ?? 0n) + BigInt(options.scanOffset)) & 0xffff_ffffn,
+  );
+  const m68kStartOffset =
+    options.scanOffset === 0
+      ? resolveM68kCodeStartOffset(
+          resolved.topCandidate?.entry_address ?? null,
+          topBaseHex,
+          flags.vectorTable,
+          options.scanBytes.length,
+        )
+      : 0;
   return {
     buckets: new Map(),
     overflowPages: new Set(),
     overflowExceededMaxBudget: false,
     flags,
     effectiveArch: finalArch,
-    littleEndian: finalEndianness !== "big",
+    baseAddress32,
+    m68kStartOffset,
     imageRange: imageRangeFor(topBase, options.artifactSizeBytes),
     maxApertures: options.maxApertures,
     maxRepresentationBytes: options.maxRepresentationBytes,

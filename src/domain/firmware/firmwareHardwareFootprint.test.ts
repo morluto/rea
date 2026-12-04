@@ -3,6 +3,7 @@ import { admitRawBinary } from "../rawBinary.js";
 import {
   buildUnknownRiscvDump,
   buildUnknownStm32Dump,
+  writeThumbPoolLoads,
 } from "./firmwareHardwareFootprint.fixture.js";
 import { SOC_APERTURE_CATALOG } from "./firmwareHardwareFootprintCatalog.js";
 import { inspectFirmwareHardwareFootprint } from "./firmwareHardwareFootprintParser.js";
@@ -108,10 +109,13 @@ describe("firmwareHardwareFootprint domain triage", () => {
     ).toBe(false);
 
     // Repeated hits to an unretained overflow page must count distinct pages only (2 pages, not 3).
-    const dupPages = Buffer.alloc(16, 0);
-    dupPages.writeUInt32LE(0x4000_0000, 0);
-    dupPages.writeUInt32LE(0x4000_1000, 4);
-    dupPages.writeUInt32LE(0x4000_1004, 8);
+    const dupPages = Buffer.alloc(32, 0);
+    writeThumbPoolLoads(
+      dupPages,
+      0,
+      8,
+      [0x4000_0000, 0x4000_1000, 0x4000_1004],
+    );
     const apertureRefused = inspectFirmwareHardwareFootprint({
       artifactPath: "/fw/dup_pages.bin",
       artifactSha256: "2".repeat(64),
@@ -244,10 +248,13 @@ describe("firmwareHardwareFootprint limit and omission invariants", () => {
     // STM32 image touching ONLY RCC (0x40023800) with 18 distinct offsets in that 4 KiB page
     const rccOnly = Buffer.alloc(128, 0);
     rccOnly.writeUInt32LE(0x2001_0000, 0);
-    rccOnly.writeUInt32LE(0x0800_0101, 4);
-    for (let i = 0; i < 18; i += 1) {
-      rccOnly.writeUInt32LE((0x4002_3800 + i * 4) >>> 0, 16 + i * 4);
-    }
+    rccOnly.writeUInt32LE(0x0800_0011, 4);
+    writeThumbPoolLoads(
+      rccOnly,
+      0x10,
+      0x34,
+      Array.from({ length: 18 }, (_, i) => (0x4002_3800 + i * 4) >>> 0),
+    );
     const rccRes = inspectFirmwareHardwareFootprint({
       artifactPath: "/fw/stm32_rcc.bin",
       artifactSha256: "6".repeat(64),
@@ -280,10 +287,13 @@ describe("firmwareHardwareFootprint limit and omission invariants", () => {
     }
 
     // Early pre-allocation max_representation_bytes refusal omits exact required; full assembly reports exact required
-    const manyPages = Buffer.alloc(64 * 4, 0);
-    for (let i = 0; i < 64; i += 1) {
-      manyPages.writeUInt32LE((0x4000_0000 + i * 0x1000) >>> 0, i * 4);
-    }
+    const manyPages = Buffer.alloc(64 * 8, 0);
+    writeThumbPoolLoads(
+      manyPages,
+      0,
+      128,
+      Array.from({ length: 64 }, (_, i) => (0x4000_0000 + i * 0x1000) >>> 0),
+    );
     const repRefused = inspectFirmwareHardwareFootprint({
       artifactPath: "/fw/many_pages.bin",
       artifactSha256: "7".repeat(64),
@@ -410,8 +420,7 @@ describe("firmwareHardwareFootprint A32, RV64, and mtvec invariants", () => {
     for (let i = 2; i < 8; i += 1) {
       stm.writeUInt32LE(0x0800_0025, i * 4);
     }
-    stm.writeUInt32LE(0x1000_2000, 32); // RISC-V QEMU/SiFive MMIO word, not ARM MMIO
-    stm.writeUInt32LE(0x4002_3800, 36); // STM32 RCC peripheral pointer
+    writeThumbPoolLoads(stm, 0x20, 0x28, [0x1000_2000, 0x4002_3800]);
 
     const res = inspectFirmwareHardwareFootprint({
       artifactPath: "/fw/stm32_max1.bin",

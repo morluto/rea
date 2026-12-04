@@ -9,6 +9,7 @@ import { DEFAULT_AGENT_RESULT_BUDGET_BYTES } from "../../../src/domain/analysisR
 import {
   buildUnknownRiscvDump,
   buildUnknownStm32Dump,
+  writeThumbPoolLoads,
 } from "../../../src/domain/firmware/firmwareHardwareFootprint.fixture.js";
 import { silentLogger } from "../../../src/logger.js";
 import { createServer } from "../../../src/server/createServer.js";
@@ -152,9 +153,12 @@ describe("inspect_firmware_hardware_footprint delivery budget", () => {
     const fwPath = join(dir, "many_apertures.bin");
     const img = Buffer.alloc(512, 0);
     buildUnknownStm32Dump().copy(img, 0);
-    for (let i = 0; i < 48; i += 1) {
-      img.writeUInt32LE((0x4000_0000 + i * 0x1000) >>> 0, 0x40 + i * 4);
-    }
+    writeThumbPoolLoads(
+      img,
+      0x80,
+      0xe0,
+      Array.from({ length: 48 }, (_, i) => (0x4000_0000 + i * 0x1000) >>> 0),
+    );
     await writeFile(fwPath, img);
 
     const inspectWith = async (environment: NodeJS.ProcessEnv) => {
