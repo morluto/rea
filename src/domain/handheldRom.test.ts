@@ -204,24 +204,24 @@ describe("Game Boy cartridge header", () => {
   });
 
   it("reads the documented special ROM sizes, RAM code 0x01 and MBC4 types", () => {
-    expect(
-      parseGb(gameBoyRom({ romSizeCode: 0x52 })).metadata,
-    ).toMatchObject({ declared_rom_bytes: 72 * 16 * 1024 });
-    expect(
-      parseGb(gameBoyRom({ romSizeCode: 0x53 })).metadata,
-    ).toMatchObject({ declared_rom_bytes: 80 * 16 * 1024 });
-    expect(
-      parseGb(gameBoyRom({ romSizeCode: 0x54 })).metadata,
-    ).toMatchObject({ declared_rom_bytes: 96 * 16 * 1024 });
+    expect(parseGb(gameBoyRom({ romSizeCode: 0x52 })).metadata).toMatchObject({
+      declared_rom_bytes: 72 * 16 * 1024,
+    });
+    expect(parseGb(gameBoyRom({ romSizeCode: 0x53 })).metadata).toMatchObject({
+      declared_rom_bytes: 80 * 16 * 1024,
+    });
+    expect(parseGb(gameBoyRom({ romSizeCode: 0x54 })).metadata).toMatchObject({
+      declared_rom_bytes: 96 * 16 * 1024,
+    });
     expect(parseGb(gameBoyRom({ ramSizeCode: 0x01 })).metadata).toMatchObject({
       declared_ram_bytes: 2048,
     });
-    expect(
-      parseGb(gameBoyRom({ cartridgeType: 0x15 })).metadata,
-    ).toMatchObject({ mapper: "mbc4", features: [] });
-    expect(
-      parseGb(gameBoyRom({ cartridgeType: 0x17 })).metadata,
-    ).toMatchObject({ mapper: "mbc4", features: ["ram", "battery"] });
+    expect(parseGb(gameBoyRom({ cartridgeType: 0x15 })).metadata).toMatchObject(
+      { mapper: "mbc4", features: [] },
+    );
+    expect(parseGb(gameBoyRom({ cartridgeType: 0x17 })).metadata).toMatchObject(
+      { mapper: "mbc4", features: ["ram", "battery"] },
+    );
   });
 
   it("refuses a header cut short with the offset where the file ends", () => {
