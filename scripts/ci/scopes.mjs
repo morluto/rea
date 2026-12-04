@@ -765,14 +765,17 @@ const PATH_SCOPES = {
     "src/cli/reverseEngineeringCommands.ts",
     "src/contracts/reverseEngineeringToolContracts.ts",
     "src/contracts/rizinDebugToolContracts.ts",
+    "src/domain/evidence.ts",
     ...RIZIN_SHARED_INPUTS,
+    // The gates in real-rizin.yml and every file they import directly;
+    // ciChangeScope.test.ts reads those imports and fails on one not listed.
     "tests/boundary/providers/RizinDecoderInputs.test.ts",
     "tests/boundary/providers/RizinInferiorTty.test.ts",
     "tests/boundary/providers/RizinTestInferiorTty.ts",
     "tests/boundary/providers/RizinDebugSessionCoverage.fixtures.ts",
     "tests/support/requiredRizin.ts",
-    // Helpers the two gates import directly.
     "tests/support/reverseDebuggerMcpTestHelpers.ts",
+    "tests/support/process/observePosixProcess.ts",
     "tests/support/process/pidFile.ts",
     "tests/fixtures/mcpToolError.ts",
     "tests/fixtures/temporaryDirectory.ts",
