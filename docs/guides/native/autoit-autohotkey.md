@@ -38,8 +38,13 @@ Each script in `autohotkey_scripts` has:
 - `utf8_bom`, and `encoding`: `utf-8` when the data decodes as UTF-8,
   `not-utf-8` otherwise;
 - `text`: the complete script without its byte order mark, or null when the
-  data is not UTF-8. It is the script as Ahk2Exe stored it, with `#Include`
-  files merged in.
+  data is not UTF-8 or the text is omitted. It is the script as Ahk2Exe stored
+  it, with `#Include` files merged in.
+- `text_omitted`: null, or `exceeds-evidence-size` when the script is UTF-8
+  but its text, escaped as JSON together with the earlier scripts' text, would
+  not fit in one Evidence record. Control characters such as NUL take six
+  characters each when escaped. The `offset`, `bytes` and `sha256` still
+  identify the script, so it can be extracted from the file.
 
 ## AutoIt containers
 

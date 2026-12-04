@@ -41,6 +41,50 @@ describe("AutoIt and AutoHotkey stable filesystem boundary", () => {
     }
   });
 
+  it("omits script text whose JSON escaping would exceed one Evidence string", async () => {
+    // 90 MiB of NUL fits a 128 MiB max_file_bytes, but each NUL becomes a
+    // six-unit JSON escape, past Node's single-string ceiling.
+    const root = await createTestTempDirectory("rea-autoit-ahk-escape-");
+    const path = join(root, "nul.exe");
+    const payload = Buffer.alloc(90 * 1024 * 1024);
+    await writeFile(
+      path,
+      peResourceFixture(
+        false,
+        [
+          {
+            type: 10,
+            name: ">AUTOHOTKEY SCRIPT<",
+            language: 1033,
+            payload,
+          },
+        ],
+        payload.length + 65536,
+      ).bytes,
+    );
+    const service = createAutoitAutohotkeyService();
+    try {
+      const result = await service.inspect({
+        path,
+        max_file_bytes: 128 * 1024 * 1024,
+      });
+      if (!result.ok) throw new Error(result.error.message);
+      expect(result.value.normalized_result).toMatchObject({
+        verdict: { compiler: "autohotkey" },
+        autohotkey_scripts: [
+          {
+            bytes: payload.length,
+            encoding: "utf-8",
+            text: null,
+            text_omitted: "exceeds-evidence-size",
+          },
+        ],
+      });
+    } finally {
+      await service.close();
+    }
+  });
+
   it("returns typed resource and cancellation failures", async () => {
     const root = await createTestTempDirectory("rea-autoit-ahk-budget-");
     const path = join(root, "tool.exe");

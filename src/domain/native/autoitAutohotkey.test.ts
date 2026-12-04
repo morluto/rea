@@ -20,6 +20,7 @@ const script = (
   utf8_bom: false,
   encoding: "utf-8",
   text,
+  text_omitted: null,
 });
 
 const container: AutoitAutohotkeyReport["autoit_containers"][number] = {
@@ -101,6 +102,7 @@ describe("AutoHotkey script payload", () => {
       utf8_bom: true,
       encoding: "utf-8",
       text: body,
+      text_omitted: null,
     });
   });
 
@@ -124,7 +126,59 @@ describe("AutoHotkey script payload", () => {
       utf8_bom: false,
       encoding: "not-utf-8",
       text: null,
+      text_omitted: null,
     });
+  });
+
+  it("omits text whose escaped JSON exceeds the remaining Evidence allowance", () => {
+    // JSON.stringify("a\u0000") is 9 code units: quotes, "a" and a 6-unit escape.
+    const bytes = Buffer.from("a\u0000");
+    expect(readAutohotkeyScript(bytes, 9)).toMatchObject({
+      text: "a\u0000",
+      text_omitted: null,
+    });
+    expect(readAutohotkeyScript(bytes, 8)).toEqual({
+      compiler_version: null,
+      utf8_bom: false,
+      encoding: "utf-8",
+      text: null,
+      text_omitted: "exceeds-evidence-size",
+    });
+  });
+
+  it("rejects text that contradicts its encoding or omission", () => {
+    const report = (
+      patch: Partial<AutoitAutohotkeyReport["autohotkey_scripts"][number]>,
+    ) => {
+      const scripts = [{ ...script("MsgBox\n"), ...patch }];
+      return autoitAutohotkeySchema.safeParse({
+        artifact: { path: "/tmp/a.exe", sha256: "0".repeat(64), bytes: 1 },
+        format: "pe",
+        architecture: null,
+        verdict: classifyCompiledScript({
+          autohotkey_scripts: scripts,
+          autoit_containers: [],
+          packer_sections: [],
+        }),
+        autohotkey_scripts: scripts,
+        autoit_containers: [],
+        packer_sections: [],
+        limitations: ["x"],
+      }).success;
+    };
+    expect(report({})).toBe(true);
+    expect(report({ text: null, text_omitted: "exceeds-evidence-size" })).toBe(
+      true,
+    );
+    expect(report({ text_omitted: "exceeds-evidence-size" })).toBe(false);
+    expect(report({ text: null })).toBe(false);
+    expect(
+      report({
+        encoding: "not-utf-8",
+        text: null,
+        text_omitted: "exceeds-evidence-size",
+      }),
+    ).toBe(false);
   });
 });
 

@@ -46,7 +46,10 @@ export const autoitAutohotkeySummarySchema = autoitAutohotkeyFieldsSchema
         sha256: z.string(),
         compiler_version: z.string().nullable(),
         encoding: z.enum(["utf-8", "not-utf-8"]),
-        /** Text lines; null when the script is not UTF-8. */
+        text_omitted:
+          autoitAutohotkeyFieldsSchema.shape.autohotkey_scripts.element.shape
+            .text_omitted,
+        /** Text lines; null when the report has no text for the script. */
         lines: count.nullable(),
       }),
     ),
@@ -85,6 +88,7 @@ export const projectAutoitAutohotkeyView = (
       sha256: script.sha256,
       compiler_version: script.compiler_version,
       encoding: script.encoding,
+      text_omitted: script.text_omitted,
       lines: lineCount(script),
     })),
     limitation_count: report.limitations.length,
