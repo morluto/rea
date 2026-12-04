@@ -15,6 +15,7 @@ import {
 import {
   findEarlierBlockIndex,
   indexBlocksByName,
+  markNewGlobalRegFields,
   recordUniqueEnumItem,
   regLookupKey,
 } from "./firmwareSvdFieldXml.js";
@@ -138,16 +139,48 @@ interface EnumResolveState {
   >;
   readonly periphIndex: Map<string, PeriphEnumIndex>;
   readonly globalBy1Part: Map<string, UniqueLoc>;
+  readonly globalBy3Part: Map<string, UniqueLoc>;
   readonly blockMemo: Map<string, ReadonlyMap<bigint, string>>;
   readonly unresolved: Set<string>;
   readonly budget: SvdCharBudget;
   steps: number;
 }
 
+const recordRegNamedEnumBlock = (
+  state: EnumResolveState,
+  pIdx: PeriphEnumIndex,
+  loc: EnumBlockLoc,
+  flags: {
+    readonly isNewInPeriph: boolean;
+    readonly isNewGlobal1: boolean;
+    readonly isNewGlobal3: boolean;
+  },
+): void => {
+  const eName = loc.block.name!;
+  if (flags.isNewInPeriph) {
+    recordUniqueEnumItem(pIdx.by2Part, compositeKey([loc.fName, eName]), loc);
+    recordUniqueEnumItem(pIdx.by1Part, eName, loc);
+    if (flags.isNewGlobal1) {
+      recordUniqueEnumItem(state.globalBy1Part, eName, loc);
+    }
+  }
+  if (flags.isNewGlobal3) {
+    recordUniqueEnumItem(
+      state.globalBy3Part,
+      compositeKey([loc.reg.regKey, loc.fName, eName]),
+      loc,
+    );
+  }
+};
+
 function* populateEnumIndicesSteps(
   state: EnumResolveState,
 ): Generator<"step", ParseFailureError<"limit"> | null, void> {
   const seenGlobalArrays = new WeakSet<readonly SvdBitfieldSpec[]>();
+  const seenGlobalByRegKey = new Map<
+    string,
+    WeakSet<readonly SvdBitfieldSpec[]>
+  >();
   for (const p of state.rawList) {
     const regMap = state.periphMemo.get(p.name);
     if (regMap === undefined) continue;
@@ -159,32 +192,30 @@ function* populateEnumIndicesSteps(
       if ((++state.steps & 0x3ff) === 0) yield "step";
       const sumRes = yield* getFieldArraySummarySteps(r.fields, state);
       if (!sumRes.ok) return sumRes.error;
-      if (
-        seenPeriphArrays.has(r.fields) ||
-        sumRes.value.namedBlocks.length === 0
-      ) {
-        continue;
-      }
+      if (sumRes.value.namedBlocks.length === 0) continue;
+      const isNewInPeriph = !seenPeriphArrays.has(r.fields);
       seenPeriphArrays.add(r.fields);
-      const isNewGlobal = !seenGlobalArrays.has(r.fields);
+      const isNewGlobal3 = markNewGlobalRegFields(
+        seenGlobalByRegKey,
+        r.regKey,
+        r.fields,
+      );
+      if (!isNewInPeriph && !isNewGlobal3) continue;
+      const flags = {
+        isNewInPeriph,
+        isNewGlobal1: isNewInPeriph && !seenGlobalArrays.has(r.fields),
+        isNewGlobal3,
+      };
       seenGlobalArrays.add(r.fields);
 
       for (const found of sumRes.value.namedBlocks) {
         if ((++state.steps & 0x3ff) === 0) yield "step";
-        const eName = found.block.name!;
         const lim = chargeSvdChars(
           state.budget,
-          p.name.length + found.fName.length + eName.length + 8,
+          p.name.length + found.fName.length + found.block.name!.length + 8,
         );
         if (lim !== null) return lim;
-        const loc = toLoc(p.name, r, found);
-        recordUniqueEnumItem(
-          pIdx.by2Part,
-          compositeKey([found.fName, eName]),
-          loc,
-        );
-        recordUniqueEnumItem(pIdx.by1Part, eName, loc);
-        if (isNewGlobal) recordUniqueEnumItem(state.globalBy1Part, eName, loc);
+        recordRegNamedEnumBlock(state, pIdx, toLoc(p.name, r, found), flags);
       }
     }
   }
@@ -212,51 +243,24 @@ const findEarlierInSameField = (
 
 const findInRegister = (
   state: EnumResolveState,
-  target: {
-    readonly pName: string;
-    readonly rKey: string;
-    readonly fName: string;
-    readonly eName: string;
-  },
+  pName: string,
+  rKey: string,
+  feKey: string,
 ): EnumBlockLoc | null => {
-  const reg = state.periphMemo.get(target.pName)?.get(target.rKey);
+  const reg = state.periphMemo.get(pName)?.get(rKey);
   if (reg === undefined) return null;
-  const hit = state.summaryMap
-    .get(reg.fields)
-    ?.byFieldAndEnum.get(compositeKey([target.fName, target.eName]));
-  return hit === undefined ? null : toLoc(target.pName, reg, hit);
+  const hit = state.summaryMap.get(reg.fields)?.byFieldAndEnum.get(feKey);
+  return hit === undefined ? null : toLoc(pName, reg, hit);
 };
 
 const pickUniqueLoc = (slot: UniqueLoc | undefined): EnumBlockLoc | null =>
   slot === undefined || slot === "AMBIGUOUS" ? null : slot;
 
-function* lookup3PartFallbackSteps(
-  state: EnumResolveState,
-  rKey: string,
-  fName: string,
-  eName: string,
-): Generator<"step", EnumBlockLoc | null, void> {
-  let match: EnumBlockLoc | null = null;
-  for (const p of state.rawList) {
-    if ((++state.steps & 0x3ff) === 0) yield "step";
-    const cand = findInRegister(state, {
-      pName: p.name,
-      rKey,
-      fName,
-      eName,
-    });
-    if (cand === null) continue;
-    if (match === null) match = cand;
-    else if (match.block !== cand.block) return null;
-  }
-  return match;
-}
-
-function* lookupDerivedEnumTargetSteps(
+const lookupDerivedEnumTarget = (
   state: EnumResolveState,
   origin: EnumBlockLoc,
   ref: string,
-): Generator<"step", EnumBlockLoc | null, void> {
+): EnumBlockLoc | null => {
   const parts = ref.split(".");
   if (parts.length === 1) {
     const eName = parts[0]!;
@@ -271,67 +275,45 @@ function* lookupDerivedEnumTargetSteps(
         : toLoc(origin.pName, origin.reg, inReg);
     }
     const inPeriph = state.periphIndex.get(origin.pName)?.by1Part.get(eName);
-    if (inPeriph !== undefined) return pickUniqueLoc(inPeriph);
-    return pickUniqueLoc(state.globalBy1Part.get(eName));
-  }
-  if (parts.length === 2) {
-    const [fName, eName] = [parts[0]!, parts[1]!];
-    if (fName === origin.fName) {
-      const sameField = findEarlierInSameField(state, origin, eName);
-      if (sameField !== null) return sameField;
-    } else {
-      const inReg = findInRegister(state, {
-        pName: origin.pName,
-        rKey: origin.reg.regKey,
-        fName,
-        eName,
-      });
-      if (inReg !== null) return inReg;
-    }
-    return pickUniqueLoc(
-      state.periphIndex
-        .get(origin.pName)
-        ?.by2Part.get(compositeKey([fName, eName])),
-    );
-  }
-  if (parts.length === 3) {
-    const [rTarget, fName, eName] = [parts[0]!, parts[1]!, parts[2]!];
-    if (origin.reg.clusterPath.length > 0) {
-      const inClust = findInRegister(state, {
-        pName: origin.pName,
-        rKey: regLookupKey([...origin.reg.clusterPath, rTarget]),
-        fName,
-        eName,
-      });
-      if (inClust !== null) return inClust;
-    }
-    const rKey = regLookupKey([rTarget]);
-    const inPeriph = findInRegister(state, {
-      pName: origin.pName,
-      rKey,
-      fName,
-      eName,
-    });
-    if (inPeriph !== null) return inPeriph;
-    return yield* lookup3PartFallbackSteps(state, rKey, fName, eName);
+    return pickUniqueLoc(inPeriph ?? state.globalBy1Part.get(eName));
   }
   const fName = parts[parts.length - 2]!;
   const eName = parts[parts.length - 1]!;
+  const feKey = compositeKey([fName, eName]);
+  if (parts.length === 2) {
+    const local =
+      fName === origin.fName
+        ? findEarlierInSameField(state, origin, eName)
+        : findInRegister(state, origin.pName, origin.reg.regKey, feKey);
+    return (
+      local ??
+      pickUniqueLoc(state.periphIndex.get(origin.pName)?.by2Part.get(feKey))
+    );
+  }
+  if (parts.length === 3) {
+    const rTarget = parts[0]!;
+    const inClust =
+      origin.reg.clusterPath.length > 0
+        ? findInRegister(
+            state,
+            origin.pName,
+            regLookupKey([...origin.reg.clusterPath, rTarget]),
+            feKey,
+          )
+        : null;
+    const rKey = regLookupKey([rTarget]);
+    return (
+      inClust ??
+      findInRegister(state, origin.pName, rKey, feKey) ??
+      pickUniqueLoc(state.globalBy3Part.get(compositeKey([rKey, fName, eName])))
+    );
+  }
   const regParts = parts.slice(0, -2);
-  const inSamePeriph = findInRegister(state, {
-    pName: origin.pName,
-    rKey: regLookupKey(regParts),
-    fName,
-    eName,
-  });
-  if (inSamePeriph !== null) return inSamePeriph;
-  return findInRegister(state, {
-    pName: regParts[0]!,
-    rKey: regLookupKey(regParts.slice(1)),
-    fName,
-    eName,
-  });
-}
+  return (
+    findInRegister(state, origin.pName, regLookupKey(regParts), feKey) ??
+    findInRegister(state, regParts[0]!, regLookupKey(regParts.slice(1)), feKey)
+  );
+};
 
 function* resolveBlockEntriesSteps(
   state: EnumResolveState,
@@ -372,7 +354,7 @@ function* resolveBlockEntriesSteps(
     if (hopLim !== null) return err(hopLim);
     chain.push(curr);
     seen.add(curr.key);
-    const next: EnumBlockLoc | null = yield* lookupDerivedEnumTargetSteps(
+    const next: EnumBlockLoc | null = lookupDerivedEnumTarget(
       state,
       curr,
       curr.block.derivedFrom,
@@ -472,6 +454,7 @@ export function* resolveCatalogFieldEnumsSteps(
     blockIndexMap: new WeakMap(),
     periphIndex: new Map(),
     globalBy1Part: new Map(),
+    globalBy3Part: new Map(),
     blockMemo: new Map(),
     unresolved,
     budget,

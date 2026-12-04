@@ -33,6 +33,22 @@ import {
 export const regLookupKey = (segments: readonly string[]): string =>
   compositeKey(segments);
 
+export const markNewGlobalRegFields = (
+  seenByRegKey: Map<string, WeakSet<readonly SvdBitfieldSpec[]>>,
+  regKey: string,
+  fields: readonly SvdBitfieldSpec[],
+): boolean => {
+  let set = seenByRegKey.get(regKey);
+  if (set === undefined) {
+    set = new WeakSet();
+    seenByRegKey.set(regKey, set);
+  } else if (set.has(fields)) {
+    return false;
+  }
+  set.add(fields);
+  return true;
+};
+
 export interface RawFieldBitBounds {
   readonly explicitLsb: number | null;
   readonly explicitWidth: number | null;

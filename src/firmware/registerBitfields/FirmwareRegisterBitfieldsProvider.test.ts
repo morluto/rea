@@ -398,7 +398,17 @@ describe("FirmwareRegisterBitfieldsProvider field derivedFrom and indexed enum l
     fw.writeUInt32LE(0x02b5_2023, 16); // sw a1, 0x20(a0) -> 0x40000020
     await writeFile(fwPath, fw);
 
-    const svd = `<device><name>D</name><peripherals><peripheral><name>P</name><baseAddress>0x40000000</baseAddress><registers><register><name>C_R</name><addressOffset>0x0</addressOffset><size>32</size><access>read-only</access><fields><field><name>TOP_F</name><bitOffset>0</bitOffset><bitWidth>1</bitWidth></field></fields></register><cluster><name>C</name><addressOffset>0x10</addressOffset><register><name>R</name><addressOffset>0x0</addressOffset><size>32</size><access>read-only</access><fields><field><name>CLUST_F</name><bitOffset>1</bitOffset><bitWidth>1</bitWidth></field></fields></register></cluster><register><name>D_R</name><addressOffset>0x20</addressOffset><size>32</size></register><cluster><name>D</name><addressOffset>0x20</addressOffset><register><name>R</name><addressOffset>0x0</addressOffset><size>32</size></register></cluster></registers></peripheral></peripherals></device>`;
+    const missing3PartFields = Array.from(
+      { length: 500 },
+      (_, i) =>
+        `<field><name>MF${String(i)}</name><bitOffset>${String(i % 32)}</bitOffset><bitWidth>1</bitWidth><enumeratedValues derivedFrom="NO_SUCH_REG.F.E"/></field>`,
+    ).join("");
+    const manyPeriphs = Array.from(
+      { length: 500 },
+      (_, i) =>
+        `<peripheral><name>Q${String(i)}</name><baseAddress>0x${(0x5000_0000 + i * 0x100).toString(16)}</baseAddress><registers><register><name>DUMMY</name><addressOffset>0</addressOffset><size>32</size></register></registers></peripheral>`,
+    ).join("");
+    const svd = `<device><name>D</name><peripherals><peripheral><name>P</name><baseAddress>0x40000000</baseAddress><registers><register><name>C_R</name><addressOffset>0x0</addressOffset><size>32</size><access>read-only</access><fields><field><name>TOP_F</name><bitOffset>0</bitOffset><bitWidth>1</bitWidth></field></fields></register><cluster><name>C</name><addressOffset>0x10</addressOffset><register><name>R</name><addressOffset>0x0</addressOffset><size>32</size><access>read-only</access><fields><field><name>CLUST_F</name><bitOffset>1</bitOffset><bitWidth>1</bitWidth></field></fields></register></cluster><register><name>D_R</name><addressOffset>0x20</addressOffset><size>32</size></register><cluster><name>D</name><addressOffset>0x20</addressOffset><register><name>R</name><addressOffset>0x0</addressOffset><size>32</size></register></cluster><register><name>MISS3</name><addressOffset>0x30</addressOffset><size>32</size><fields>${missing3PartFields}</fields></register></registers></peripheral>${manyPeriphs}</peripherals></device>`;
 
     const res = await provider.inspect(
       inspectFirmwareRegisterBitfieldsInputSchema.parse({
