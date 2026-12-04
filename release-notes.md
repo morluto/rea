@@ -440,6 +440,7 @@
 * **cli:** share structured manifest construction ([#16220](https://github.com/morluto/rea/issues/16220)) ([66ab139](https://github.com/morluto/rea/commit/66ab13961ac161ef9da3719fd60686f12fcd33ad))
 * **cli:** share token window metadata ([#16533](https://github.com/morluto/rea/issues/16533)) ([1f0506e](https://github.com/morluto/rea/commit/1f0506e5bebfaa7533218703a1cf4568e6b071d6))
 * **comparison:** share semantic input refusals ([#15460](https://github.com/morluto/rea/issues/15460)) ([82bdf33](https://github.com/morluto/rea/commit/82bdf33eac7af5e48ff1f560da3639a74a9da0a9))
+* **config:** index YAML annotation targets once ([#16762](https://github.com/morluto/rea/issues/16762)) ([35b1cd7](https://github.com/morluto/rea/commit/35b1cd7e7a8c63565735cf214a2edf7b8eafa5ba))
 * **config:** share delimited TOML server edits ([#16034](https://github.com/morluto/rea/issues/16034)) ([6275181](https://github.com/morluto/rea/commit/62751819440179c782161dc4f441b197c0a08f9c))
 * **config:** share the final YAML member edit ([#15766](https://github.com/morluto/rea/issues/15766)) ([c19f474](https://github.com/morluto/rea/commit/c19f47445365035d72e141e4b1aa23b64302af60))
 * **config:** share Vibe TOML section writing ([#16239](https://github.com/morluto/rea/issues/16239)) ([45dc99a](https://github.com/morluto/rea/commit/45dc99a88f7e3f45836ded203046f19cc3132839))
