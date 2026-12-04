@@ -151,6 +151,11 @@ const mavenModelVersion = (root: Element): string | null => {
 const gradleText = (value: unknown): string | null =>
   typeof value === "string" && value.trim() !== "" ? value : null;
 
+const gradleModule = (record: Record<string, unknown> | null) => ({
+  group_id: gradleText(record?.group),
+  artifact_id: gradleText(record?.module),
+});
+
 const emptyGradleVersion = {
   requires: null,
   prefers: null,
@@ -461,33 +466,24 @@ const parseGradleDependency = <
     throw malformedMetadata(
       `Gradle ${origin === "variant-dependencies" ? "dependency" : "dependency constraint"} ${String(index)} is not a JSON object.`,
     );
-  const record = value;
-  const group_id = gradleText(record.group);
-  const artifact_id = gradleText(record.module);
-  const gradle_version = gradleVersionOf(record.version);
-  const version = requestedFromGradle(gradle_version);
-  unresolved.coordinates(
-    { group_id, artifact_id, version },
-    "variant",
-    index,
-    false,
-  );
-  const excludes = gradleObjects(record.excludes, "excludes");
+  const module = gradleModule(value);
+  const gradle_version = gradleVersionOf(value.version);
+  const coordinates = {
+    ...module,
+    version: requestedFromGradle(gradle_version),
+  };
+  unresolved.coordinates(coordinates, "variant", index, false);
+  const excludes = gradleObjects(value.excludes, "excludes");
   return {
-    group_id,
-    artifact_id,
-    version,
-    version_kind: requestedVersionKind(version, "gradle-module"),
+    ...coordinates,
+    version_kind: requestedVersionKind(coordinates.version, "gradle-module"),
     gradle_version,
     scope: null,
     type: null,
     optional: null,
     optional_spelling: null,
     classifier: null,
-    exclusions: excludes.map((entry) => ({
-      group_id: gradleText(entry.group),
-      artifact_id: gradleText(entry.module),
-    })),
+    exclusions: excludes.map(gradleModule),
     origin,
     variant,
     bom_import: false,
@@ -545,9 +541,8 @@ const parseGradle = (
     limits.unresolved_records,
   );
   const coordinates = {
-    group_id: component === null ? null : gradleText(component.group),
-    artifact_id: component === null ? null : gradleText(component.module),
-    version: component === null ? null : gradleText(component.version),
+    ...gradleModule(component),
+    version: gradleText(component?.version),
     packaging: null,
   };
   unresolved.coordinates(coordinates, "project", null, false);
@@ -645,8 +640,7 @@ const parseGradle = (
         available === null
           ? null
           : {
-              group_id: gradleText(available.group),
-              artifact_id: gradleText(available.module),
+              ...gradleModule(available),
               version: gradleText(available.version),
               ...redactRecordedTransportUrl(gradleText(available.url)),
             },
