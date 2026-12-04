@@ -15737,6 +15737,19 @@ msgstr ""
 "สคริปต์ในสาขาเริ่มต้นจะเปลี่ยนตาม main "
 "และไม่ได้ตรึงไว้กับรุ่นที่เผยแพร่รุ่นใดรุ่นหนึ่ง"
 
+#. Offer this page in your own language and name it, for example Ver esta
+#. página em português.
+#: scripts/website_i18n.py
+msgctxt "runtime"
+msgid "View this page in English"
+msgstr "ดูหน้านี้เป็นภาษาไทย"
+
+#. Accessible name of the button that hides the language offer.
+#: scripts/website_i18n.py
+msgctxt "runtime"
+msgid "Dismiss"
+msgstr "ปิด"
+
 #~ msgctxt "page:get-started/index.html"
 #~ msgid ""
 #~ "On macOS or Linux, you can also use the curl installer after preparing "

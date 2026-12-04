@@ -13,6 +13,12 @@ import {
   unwrapPureJavaScriptSequenceExpression,
 } from "./javascriptAstValues.js";
 
+const explicitProperty = (property: t.ObjectProperty) => ({
+  status: "explicit",
+  property,
+  value: property.value,
+});
+
 const emptyObjectMethod = (
   kind: "method" | "get",
   name: string,
@@ -31,11 +37,7 @@ it("keeps string spread indices separate from named descriptor fields", () => {
       t.spreadElement(t.stringLiteral(text)),
     ]);
     const read = staticObjectPropertyReader(object);
-    expect(read("value")).toEqual({
-      status: "explicit",
-      property: original,
-      value: original.value,
-    });
+    expect(read("value")).toEqual(explicitProperty(original));
     expect(read("get")).toEqual({ status: "missing" });
     expect(read("set")).toEqual({ status: "missing" });
     expect(read("0").status).toBe(text.length > 0 ? "dynamic" : "missing");
@@ -64,7 +66,7 @@ it("keeps numeric overwrite order and constant template string spread keys", () 
   ).toBe("dynamic");
   expect(
     staticObjectProperty(t.objectExpression([spread, property]), "0"),
-  ).toEqual({ status: "explicit", property, value: property.value });
+  ).toEqual(explicitProperty(property));
 });
 
 it("keeps literal array indices, holes and unknown iterable suffixes separate from names", () => {
@@ -81,11 +83,7 @@ it("keeps literal array indices, holes and unknown iterable suffixes separate fr
       t.spreadElement(t.arrayExpression(elements)),
     ]);
     const read = staticObjectPropertyReader(object);
-    expect(read("value")).toEqual({
-      status: "explicit",
-      property: value,
-      value: value.value,
-    });
+    expect(read("value")).toEqual(explicitProperty(value));
     expect(read("get")).toEqual({ status: "missing" });
     expect(read("set")).toEqual({ status: "missing" });
     expect(read("0").status).toBe(elements[0] == null ? "missing" : "dynamic");
@@ -157,11 +155,7 @@ it("leaves only the keys a conditional literal spread can copy unresolved", () =
       read,
       (name: string) => staticObjectProperty(object, name),
     ]) {
-      expect(lookup("preload")).toEqual({
-        status: "explicit",
-        property: preload,
-        value: preload.value,
-      });
+      expect(lookup("preload")).toEqual(explicitProperty(preload));
       expect(lookup("frame")).toEqual({ status: "dynamic" });
       expect(lookup("sandbox")).toEqual({ status: "missing" });
       expect(lookup("0").status).toBe(first);
@@ -188,11 +182,7 @@ it("leaves only the keys a conditional literal spread can copy unresolved", () =
   });
   expect(
     staticObjectProperty(t.objectExpression([override, preload]), "preload"),
-  ).toEqual({
-    status: "explicit",
-    property: preload,
-    value: preload.value,
-  });
+  ).toEqual(explicitProperty(preload));
   const method = emptyObjectMethod("method", "run");
   const branch = (name: string) =>
     t.spreadElement(
@@ -556,27 +546,19 @@ it("keeps primitive unary results propertyless and typeof results index-only", (
       index,
       t.spreadElement(t.unaryExpression(operator, t.numericLiteral(1))),
     ]);
-    expect(staticObjectProperty(object, "value")).toEqual({
-      status: "explicit",
-      property: value,
-      value: value.value,
-    });
-    expect(staticObjectProperty(object, "0")).toEqual({
-      status: "explicit",
-      property: index,
-      value: index.value,
-    });
+    expect(staticObjectProperty(object, "value")).toEqual(
+      explicitProperty(value),
+    );
+    expect(staticObjectProperty(object, "0")).toEqual(explicitProperty(index));
   }
   const object = t.objectExpression([
     value,
     index,
     t.spreadElement(t.unaryExpression("typeof", t.identifier("input"))),
   ]);
-  expect(staticObjectProperty(object, "value")).toEqual({
-    status: "explicit",
-    property: value,
-    value: value.value,
-  });
+  expect(staticObjectProperty(object, "value")).toEqual(
+    explicitProperty(value),
+  );
   expect(staticObjectProperty(object, "0")).toEqual({ status: "dynamic" });
 });
 
