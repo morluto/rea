@@ -79,12 +79,14 @@ the directory walk. Entries, omissions and superblock facts read before that
 point are still listed, coverage is `unknown`, and a limitation names the
 malformed pointer. A ceiling below, or `artifact_limits.expanded_bytes`, also
 keeps the entries listed before it and then fails the traversal with that
-limit. Traversal enforces four release-fixed representation ceilings:
+limit. Traversal enforces five release-fixed representation ceilings:
 
 - Directory nesting depth: 64 levels (`The romfs directory depth allowance`)
 - Visited headers: 65,536 entries (`The romfs entry count allowance`)
 - Single volume or entry name: 1,024 bytes (`The romfs filename byte allowance`)
 - Aggregate expanded logical and source path bytes, including each resolved
   `hardlink_target`: 16 MiB (`The romfs expanded path allowance`)
+- Aggregate raw bytes of retained symlink targets: 16 MiB
+  (`The romfs symlink target byte allowance`)
 
 Readable regular file bytes also share `artifact_limits.expanded_bytes`.

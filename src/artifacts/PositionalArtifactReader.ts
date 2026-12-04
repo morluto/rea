@@ -61,10 +61,13 @@ export const positionalRegionEntry = (
   formatMetadata,
 });
 
-/** The release-fixed allowance a parser limit name reports as. */
+/**
+ * The release-fixed allowance a parser limit name reports as. Each format
+ * reader declares `fixedAllowance` inline so its ceiling is registered, with
+ * its reason, under that reader in scripts/verify/fixed-ceiling-registry.json.
+ */
 export interface PositionalParserAllowance {
-  readonly name: string;
-  readonly unit: string;
+  readonly fixedAllowance: { readonly name: string; readonly unit: string };
   readonly boundary: ArtifactLimitBoundary;
 }
 
@@ -88,10 +91,10 @@ export const positionalParseFailure = (
     if (allowance !== undefined)
       return artifactFixedLimitFailure(
         {
-          name: allowance.name,
+          name: allowance.fixedAllowance.name,
           kind: "parser",
           limit: maximum,
-          unit: allowance.unit,
+          unit: allowance.fixedAllowance.unit,
         },
         failure.message,
         allowance.boundary,

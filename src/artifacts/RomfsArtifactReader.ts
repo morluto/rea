@@ -223,40 +223,50 @@ const ROMFS_ALLOWANCES: ReadonlyMap<string, PositionalParserAllowance> =
     [
       ROMFS_DIRECTORY_DEPTH_LIMIT,
       {
-        name: "The romfs directory depth allowance",
-        unit: "levels",
+        fixedAllowance: {
+          name: "The romfs directory depth allowance",
+          unit: "levels",
+        },
         boundary: "capacity",
       },
     ],
     [
       ROMFS_VISITED_ENTRIES_LIMIT,
       {
-        name: "The romfs entry count allowance",
-        unit: "entries",
+        fixedAllowance: {
+          name: "The romfs entry count allowance",
+          unit: "entries",
+        },
         boundary: "capacity",
       },
     ],
     [
       ROMFS_NAME_BYTES_LIMIT,
       {
-        name: "The romfs filename byte allowance",
-        unit: "bytes",
+        fixedAllowance: {
+          name: "The romfs filename byte allowance",
+          unit: "bytes",
+        },
         boundary: "memory",
       },
     ],
     [
       ROMFS_PATH_BYTES_LIMIT,
       {
-        name: "The romfs expanded path allowance",
-        unit: "bytes",
+        fixedAllowance: {
+          name: "The romfs expanded path allowance",
+          unit: "bytes",
+        },
         boundary: "memory",
       },
     ],
     [
       ROMFS_SYMLINK_TARGET_BYTES_LIMIT,
       {
-        name: "The romfs symlink target byte allowance",
-        unit: "bytes",
+        fixedAllowance: {
+          name: "The romfs symlink target byte allowance",
+          unit: "bytes",
+        },
         boundary: "memory",
       },
     ],
