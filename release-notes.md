@@ -589,6 +589,7 @@
 * **javascript:** share Evidence parameter projection ([#16604](https://github.com/morluto/rea/issues/16604)) ([b2cf8db](https://github.com/morluto/rea/commit/b2cf8db8769f8ccca4e5f795476f7e2852f40fbd))
 * **javascript:** share graph finding source projection ([#16243](https://github.com/morluto/rea/issues/16243)) ([103fbab](https://github.com/morluto/rea/commit/103fbabb6c2eb53307ccd0e4843f79a83fa855bd))
 * **javascript:** share Next package directory indexing ([#16592](https://github.com/morluto/rea/issues/16592)) ([7f944d3](https://github.com/morluto/rea/commit/7f944d35dc417a8f15428d90d711a9cc777946f8))
+* **javascript:** share Promise graph edge construction ([#16617](https://github.com/morluto/rea/issues/16617)) ([d44c398](https://github.com/morluto/rea/commit/d44c3983bffc50ee83e37c056d332a05c15ee5d0))
 * **javascript:** share reference resolution projection ([#16614](https://github.com/morluto/rea/issues/16614)) ([c33ca2b](https://github.com/morluto/rea/commit/c33ca2b4f08fc8e0987ff6ee085d8acc00ac34f4))
 * **javascript:** share semantic callable node lookup ([#16018](https://github.com/morluto/rea/issues/16018)) ([3abd5b2](https://github.com/morluto/rea/commit/3abd5b25cdf7d8ad9d34731c1f8cf6035c034a14))
 * **javascript:** share semantic discovery page projection ([#15474](https://github.com/morluto/rea/issues/15474)) ([9c6fd8a](https://github.com/morluto/rea/commit/9c6fd8a5bac089a98d2b0ccd92b36226de33cf0a))
