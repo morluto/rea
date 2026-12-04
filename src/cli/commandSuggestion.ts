@@ -56,11 +56,18 @@ export const suggestCommand = (
   let bestScore = Infinity;
   for (const candidate of candidates) {
     const name = candidate.toLowerCase();
-    const distance = editDistance(lower, name);
+    const containsInput = name.includes(lower);
+    const lengthDifference = name.length - lower.length;
+    // Every edit changes length by at most one. If the input is a substring,
+    // inserting just the surrounding characters attains that lower bound.
+    if (!containsInput && Math.abs(lengthDifference) > threshold) continue;
+    const distance = containsInput
+      ? lengthDifference
+      : editDistance(lower, name);
     const score =
       name.startsWith(lower) && name !== lower
         ? distance
-        : name.includes(lower)
+        : containsInput
           ? 100 + distance
           : distance <= threshold
             ? 200 + distance
