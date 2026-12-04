@@ -128,12 +128,10 @@ export class ModelHeaderReader {
 
   /** Advance `length` bytes and return their offset within the current `#buffer`. */
   async takeOffset(length: number): Promise<number> {
-    assertArtifactReadActive(this.signal);
+    const cached = this.takeOffsetSync(length);
+    if (cached !== undefined) return cached;
     const end = this.position + length;
-    this.#validateEnd(end);
-    if (!Number.isSafeInteger(length) || length < 0)
-      rejectModel("Invalid header field length");
-    if (end > this.#end) await this.#fill(end);
+    await this.#fill(end);
     const offset = this.position - this.#start;
     this.position = end;
     return offset;

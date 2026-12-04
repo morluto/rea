@@ -14689,6 +14689,19 @@ msgstr ""
 "在 macOS 或 Linux 上，请先准备好 Node.js。运行安装脚本前，请先审阅发布标签中的脚本。本示例使用 6.10.1。默认分支的脚本随 "
 "main 更新，并未固定到某个发布版本。"
 
+#. Offer this page in your own language and name it, for example Ver esta
+#. página em português.
+#: scripts/website_i18n.py
+msgctxt "runtime"
+msgid "View this page in English"
+msgstr "以简体中文查看此页面"
+
+#. Accessible name of the button that hides the language offer.
+#: scripts/website_i18n.py
+msgctxt "runtime"
+msgid "Dismiss"
+msgstr "关闭"
+
 #~ msgctxt "page:get-started/index.html"
 #~ msgid ""
 #~ "On macOS or Linux, you can also use the curl installer after preparing "

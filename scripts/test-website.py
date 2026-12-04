@@ -21,7 +21,7 @@ from urllib.request import build_opener, ProxyHandler, urlopen
 import xml.etree.ElementTree as ET
 
 import polib
-from website_i18n import FALLBACK_NOTICE, Document, build_translations, checked_catalog, extract_catalogs, languages, prose_units, reading_pages, read_runtime
+from website_i18n import FALLBACK_NOTICE, SUGGESTION_DISMISS, SUGGESTION_OFFER, Document, language_markup, required_messages, build_translations, checked_catalog, extract_catalogs, languages, prose_units, reading_pages, read_runtime
 
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -762,6 +762,22 @@ class WebsiteTranslationChecks(unittest.TestCase):
                 with self.subTest(prefix=prefix):
                     base = "https://example.com" + prefix
                     self.assertEqual(urljoin(base + encoded, picker.attrs["href"]), base + "zh-CN/" + encoded)
+
+    def test_language_offer_labels_decorate_only_complete_editions(self):
+        # A missing offer label must never turn a translated page into a fallback.
+        site = ROOT / "website/public"
+        template = extract_catalogs(ROOT, check=True)
+        offer_keys = {("runtime", SUGGESTION_OFFER), ("runtime", SUGGESTION_DISMISS)}
+        for path in reading_pages(site):
+            with self.subTest(page=path.relative_to(site).as_posix()):
+                self.assertFalse(offer_keys & required_messages(ROOT, path, template))
+        suggestions = {"en": (SUGGESTION_OFFER, SUGGESTION_DISMISS), "pt-BR": ('Ver "esta" página', "Fechar"), "bg": ("Вижте", "Затвори")}
+        selector, _ = language_markup(ROOT, "index.html", "en", {"en", "pt-BR"}, suggestions)
+        links = {node.attrs["data-language"]: node.attrs for node in Document(selector).nodes if "data-language" in node.attrs}
+        self.assertEqual(links["pt-BR"]["data-offer"], 'Ver "esta" página')
+        self.assertEqual(links["pt-BR"]["data-dismiss"], "Fechar")
+        self.assertNotIn("data-offer", links["bg"])  # English fallback edition
+        self.assertNotIn("data-offer", links["de"])  # no label supplied
 
     def test_language_inventory_preserves_script_identity(self):
         with tempfile.TemporaryDirectory() as directory:

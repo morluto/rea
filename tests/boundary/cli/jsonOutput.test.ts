@@ -88,6 +88,31 @@ it("waits for pending raw output before exit", async () => {
   expect(destination.writableEnded).toBe(false);
 });
 
+const serveLoggedFixture = async <Value>(
+  argv: string[],
+  value: Value,
+  expectedExitCode?: number,
+  isFailure?: (value: Value) => boolean,
+) => {
+  const { output, readText } = capturedResultOutput(
+    argv,
+    "Missing JSON output surface",
+  );
+  const cli = createCommandCli(output);
+  registerCliCommand(cli, "fixture", {
+    run: () =>
+      logCliCommand(silentLogger, "fixture", async () => value, isFailure),
+  });
+  const previousExitCode = process.exitCode;
+  try {
+    await cli.serve(argv, { stdout: () => undefined });
+    expect(process.exitCode).toBe(expectedExitCode ?? previousExitCode);
+  } finally {
+    process.exitCode = previousExitCode;
+  }
+  return readText();
+};
+
 describe("incremental CLI JSON", () => {
   it.each([
     1e-7,
@@ -333,29 +358,13 @@ describe("CLI result output surface", () => {
       isFailure: undefined,
     },
   ])("preserves $name as a full-output error payload", async (scenario) => {
-    const argv = ["fixture", "--json", "--full-output"];
-    const { output, readText } = capturedResultOutput(
-      argv,
-      "Missing JSON output surface",
+    const text = await serveLoggedFixture(
+      ["fixture", "--json", "--full-output"],
+      scenario.value,
+      1,
+      scenario.isFailure,
     );
-    const cli = createCommandCli(output);
-    registerCliCommand(cli, "fixture", {
-      run: () =>
-        logCliCommand(
-          silentLogger,
-          "fixture",
-          async () => scenario.value,
-          scenario.isFailure,
-        ),
-    });
-    const previousExitCode = process.exitCode;
-    try {
-      await cli.serve(argv, { stdout: () => undefined });
-      expect(process.exitCode).toBe(1);
-    } finally {
-      process.exitCode = previousExitCode;
-    }
-    expect(JSON.parse(readText())).toMatchObject({
+    expect(JSON.parse(text)).toMatchObject({
       ok: false,
       error: scenario.value,
     });
@@ -402,27 +411,16 @@ it.each([
 ])(
   "applies $flags to an unhealthy doctor report and keeps exit 1",
   async ({ flags, expected, selectsDetail }) => {
-    const argv = ["fixture", ...flags];
-    const { output, readText } = capturedResultOutput(
-      argv,
-      "Missing JSON output surface",
-    );
-    const cli = createCommandCli(output);
-    registerCliCommand(cli, "fixture", {
-      run: () =>
-        logCliCommand(silentLogger, "fixture", async () => ({
+    const text = (
+      await serveLoggedFixture(
+        ["fixture", ...flags],
+        {
           healthy: false,
           checks: [{ name: "provider", ok: false, detail: "x".repeat(400) }],
-        })),
-    });
-    const previousExitCode = process.exitCode;
-    try {
-      await cli.serve(argv, { stdout: () => undefined });
-      expect(process.exitCode).toBe(1);
-    } finally {
-      process.exitCode = previousExitCode;
-    }
-    const text = readText().trim();
+        },
+        1,
+      )
+    ).trim();
     // The selection replaces the report; its detail reaches output only when
     // the selection includes it.
     if (selectsDetail !== true) expect(text).not.toContain("x".repeat(400));
@@ -489,29 +487,13 @@ describe("logger classification handoff", () => {
       },
       source: "captured-metadata",
     };
-    const argv = ["fixture", "--json", "--full-output"];
-    const { output, readText } = capturedResultOutput(
-      argv,
-      "Missing JSON output surface",
+    const text = await serveLoggedFixture(
+      ["fixture", "--json", "--full-output"],
+      result,
+      undefined,
+      () => false,
     );
-    const cli = createCommandCli(output);
-    registerCliCommand(cli, "fixture", {
-      run: () =>
-        logCliCommand(
-          silentLogger,
-          "fixture",
-          async () => result,
-          () => false,
-        ),
-    });
-    const previousExitCode = process.exitCode;
-    try {
-      await cli.serve(argv, { stdout: () => undefined });
-      expect(process.exitCode).toBe(previousExitCode);
-    } finally {
-      process.exitCode = previousExitCode;
-    }
-    expect(JSON.parse(readText())).toMatchObject({
+    expect(JSON.parse(text)).toMatchObject({
       ok: true,
       data: result,
     });

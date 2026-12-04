@@ -62,6 +62,11 @@ lists, such as `--max-rows`. The camelCase spelling of an option, such as
 missing flag values and surplus positional arguments also fail with
 `PARSE_ERROR` before the command runs.
 
+An option shown as `<array>` in help takes one value per flag: repeat the
+flag for each value, as in `--allowed-origins https://example.com
+--allowed-origins https://example.org`. A JSON array string counts as one
+value, not several.
+
 For a numeric option whose `--schema` also accepts decimal strings, the string
 branch carries the same numeric range as the integer branch, so a client that
 validates raw argv text rejects out-of-range tokens. Leading zeros remain
@@ -573,6 +578,16 @@ rea extract-artifact ./kernelcache.im4p --json
 
 See [Image4 containers](../guides/apple/image4-containers.md) for IM4P, IM4M
 and IMG4 facts, keybag reporting, and what is not decrypted.
+
+Inventory a MetaTrader 4 or 5 compiled program and extract its stored ranges:
+
+```sh
+rea inspect-artifact ./Expert.ex5 --json
+rea extract-artifact ./Indicator.ex4 --json
+```
+
+See [MetaTrader compiled programs](../guides/artifacts/mql-programs.md) for
+header facts, properties, resources and what is not decoded.
 
 Inventory and extract an MCUboot (`0x96f3b83d`) firmware image:
 

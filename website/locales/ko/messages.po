@@ -15032,6 +15032,19 @@ msgstr ""
 "검토하세요. 이 예제에서는 6.10.1을 사용합니다. 기본 브랜치의 스크립트는 main의 변경 사항을 따라가며 특정 릴리스에 고정되어 "
 "있지 않습니다."
 
+#. Offer this page in your own language and name it, for example Ver esta
+#. página em português.
+#: scripts/website_i18n.py
+msgctxt "runtime"
+msgid "View this page in English"
+msgstr "이 페이지를 한국어로 보기"
+
+#. Accessible name of the button that hides the language offer.
+#: scripts/website_i18n.py
+msgctxt "runtime"
+msgid "Dismiss"
+msgstr "닫기"
+
 #~ msgctxt "page:get-started/index.html"
 #~ msgid ""
 #~ "On macOS or Linux, you can also use the curl installer after preparing "

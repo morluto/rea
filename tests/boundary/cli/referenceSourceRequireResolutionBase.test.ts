@@ -7,6 +7,19 @@ import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 import { importReferenceSourceGraph } from "../../support/cli/referenceSource.js";
 
+const expectedRequire = (
+  fromPath: string,
+  to: string,
+  resolution: "internal" | "unknown",
+  parseState: "parsed" | "partial",
+) => ({
+  from_path: fromPath,
+  to,
+  kind: "requires",
+  resolution,
+  parse_state: parseState,
+});
+
 cliTest(
   "resolves a proven createRequire URL base and preserves unsupported alternatives",
   async ({ cli }) => {
@@ -35,27 +48,14 @@ cliTest(
     const graph = await importReferenceSourceGraph(cli, root, config);
     expect(graph.relationships).toEqual(
       expect.arrayContaining([
-        {
-          from_path: "main.mjs",
-          to: "sub/dep.cjs",
-          kind: "requires",
-          resolution: "internal",
-          parse_state: "parsed",
-        },
-        {
-          from_path: "main.mjs",
-          to: "dep.cjs",
-          kind: "requires",
-          resolution: "internal",
-          parse_state: "parsed",
-        },
-        {
-          from_path: "main.mjs",
-          to: "./alias-options.cjs",
-          kind: "requires",
-          resolution: "unknown",
-          parse_state: "partial",
-        },
+        expectedRequire("main.mjs", "sub/dep.cjs", "internal", "parsed"),
+        expectedRequire("main.mjs", "dep.cjs", "internal", "parsed"),
+        expectedRequire(
+          "main.mjs",
+          "./alias-options.cjs",
+          "unknown",
+          "partial",
+        ),
       ]),
     );
   },
@@ -94,34 +94,10 @@ cliTest(
     );
     expect(relationships).toEqual(
       expect.arrayContaining([
-        {
-          from_path: "main.cjs",
-          to: "dep.cjs",
-          kind: "requires",
-          resolution: "internal",
-          parse_state: "parsed",
-        },
-        {
-          from_path: "main.cjs",
-          to: "./dep.cjs",
-          kind: "requires",
-          resolution: "unknown",
-          parse_state: "partial",
-        },
-        {
-          from_path: "main.cjs",
-          to: "same-path.cjs",
-          kind: "requires",
-          resolution: "internal",
-          parse_state: "parsed",
-        },
-        {
-          from_path: "main.cjs",
-          to: "./shadow.cjs",
-          kind: "requires",
-          resolution: "unknown",
-          parse_state: "partial",
-        },
+        expectedRequire("main.cjs", "dep.cjs", "internal", "parsed"),
+        expectedRequire("main.cjs", "./dep.cjs", "unknown", "partial"),
+        expectedRequire("main.cjs", "same-path.cjs", "internal", "parsed"),
+        expectedRequire("main.cjs", "./shadow.cjs", "unknown", "partial"),
       ]),
     );
     expect(relationships).toHaveLength(4);

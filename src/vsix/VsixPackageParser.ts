@@ -750,26 +750,20 @@ const identityDisagreements = (
       vsixmanifest: vsix.id,
       package_json: expectedId,
     });
-  if (
-    vsix.publisher !== null &&
-    pkg.publisher !== null &&
-    vsix.publisher !== pkg.publisher
-  )
-    disagreements.push({
-      field: "publisher",
-      vsixmanifest: vsix.publisher,
-      package_json: pkg.publisher,
-    });
-  if (
-    vsix.version !== null &&
-    pkg.version !== null &&
-    vsix.version !== pkg.version
-  )
-    disagreements.push({
-      field: "version",
-      vsixmanifest: vsix.version,
-      package_json: pkg.version,
-    });
+  for (const field of ["publisher", "version"] as const) {
+    const manifestValue = vsix[field];
+    const packageValue = pkg[field];
+    if (
+      manifestValue !== null &&
+      packageValue !== null &&
+      manifestValue !== packageValue
+    )
+      disagreements.push({
+        field,
+        vsixmanifest: manifestValue,
+        package_json: packageValue,
+      });
+  }
   return disagreements;
 };
 
@@ -1062,30 +1056,20 @@ export const parseVsixPackage = async (
         kind = resolved.kind;
         classification = resolved.classification;
         contents[index] = { ...contents[index]!, kind };
-        if (isVsixInterestingMemberKind(kind))
-          interestingMembers.push({
-            path: file.path,
-            kind,
-            bytes: hashed.length,
-            sha256: sha256Hex(hashed),
-            classification,
-          });
-      } else {
+      } else if (modeExecutable) {
         // Unread members keep the executable kind their Unix mode implies,
         // so oversize, encrypted, or traversing helpers stay inventoried.
-        if (modeExecutable) {
-          kind = "executable";
-          contents[index] = { ...contents[index]!, kind };
-        }
-        if (isVsixInterestingMemberKind(kind))
-          interestingMembers.push({
-            path: file.path,
-            kind,
-            bytes: zipMemberSize(file.entry.uncompressedSize),
-            sha256: null,
-            classification: "inferred",
-          });
+        kind = "executable";
+        contents[index] = { ...contents[index]!, kind };
       }
+      if (isVsixInterestingMemberKind(kind))
+        interestingMembers.push({
+          path: file.path,
+          kind,
+          bytes: hashed?.length ?? zipMemberSize(file.entry.uncompressedSize),
+          sha256: hashed === undefined ? null : sha256Hex(hashed),
+          classification,
+        });
       kindCounts[kind] += 1;
     }
     const vsixIdentity = vsixParsed?.identity ?? null;

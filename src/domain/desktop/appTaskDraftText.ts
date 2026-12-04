@@ -392,6 +392,16 @@ export const holdsFields = (value: JsonValue | undefined): boolean =>
     return /^[ \t]+\S|\S[ \t]+$/u.test(text);
   });
 
+/** Whether the children are records of one tag, ignoring text siblings. */
+export const isFieldRecordList = (children: readonly JsonValue[]): boolean => {
+  const records = children.filter(isXmlElement);
+  const first = records[0];
+  return (
+    first !== undefined &&
+    records.every((record) => record.name === first.name && holdsFields(record))
+  );
+};
+
 /** Whether an element at a pointer sits in a paragraph or other text, an ancestor's tag naming one (`TEXT_TAG`), as Word's `<w:r>` run in its `<w:p>`. */
 const inText = (view: JsonValue | null, pointer: string): boolean => {
   for (

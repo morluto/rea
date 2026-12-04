@@ -217,7 +217,7 @@ export const prepareDelimitedOutput = (
           operation,
         ),
       );
-    encodedHeaders.push(encodeDelimitedText(field, format));
+    encodedHeaders.push(encodeDelimitedScalar(field, format));
   }
 
   const preparedRows: DelimitedScalar[][] = [];
@@ -302,10 +302,6 @@ const encodeDelimitedScalar = (
 ): string => {
   if (value === null || value === undefined) return "";
   const text = String(value);
-  return encodeDelimitedText(text, format);
-};
-
-const encodeDelimitedText = (text: string, format: "csv" | "tsv"): string => {
   const needsQuotes =
     format === "csv" ? /[",\r\n]/u.test(text) : /["\t\r\n]/u.test(text);
   return needsQuotes ? `"${text.replace(/"/gu, '""')}"` : text;
@@ -424,10 +420,12 @@ const renderTable = (
   if (headers.length === 0) return "";
   const escapedHeaders = headers.map(encodeMarkdownTableCell);
   const widths = escapedHeaders.map((header) => header.length);
+  // Both callers give this renderer fresh rows to use as scratch space.
   for (const row of rows) {
     for (let index = 0; index < escapedHeaders.length; index += 1) {
-      const width = encodeMarkdownTableCell(row[index] ?? "").length;
-      if (width > widths[index]!) widths[index] = width;
+      const cell = encodeMarkdownTableCell(row[index] ?? "");
+      row[index] = cell;
+      if (cell.length > widths[index]!) widths[index] = cell.length;
     }
   }
 
@@ -437,15 +435,7 @@ const renderTable = (
     `| ${escapedHeaders.map(pad).join(" | ")} |`,
     `|${widths.map((width) => "-".repeat(width + 2)).join("|")}|`,
   ];
-  for (const row of rows) {
-    lines.push(
-      `| ${escapedHeaders
-        .map((_, index) =>
-          pad(encodeMarkdownTableCell(row[index] ?? ""), index),
-        )
-        .join(" | ")} |`,
-    );
-  }
+  for (const row of rows) lines.push(`| ${row.map(pad).join(" | ")} |`);
   return lines.join("\n");
 };
 
@@ -466,14 +456,9 @@ const formatKeyValueTable = (value: Record<string, unknown>): string =>
 const formatObjectTable = (
   items: readonly Record<string, unknown>[],
 ): string => {
-  const headers: string[] = [];
-  const seen = new Set<string>();
-  for (const item of items)
-    for (const key of Object.keys(item))
-      if (!seen.has(key)) {
-        seen.add(key);
-        headers.push(key);
-      }
+  const keys = new Set<string>();
+  for (const item of items) for (const key of Object.keys(item)) keys.add(key);
+  const headers = [...keys];
   if (headers.length === 0) return markdownCell(items);
   return renderTable(
     headers,
@@ -489,44 +474,20 @@ const formatMarkdown = (
   value: unknown,
   path: readonly string[] = [],
 ): string => {
-  if (value === undefined) return "";
-  if (isScalar(value)) {
-    if (path.length === 0) return escapeMarkdownText(String(value));
-    return `${markdownHeading(path)}${escapeMarkdownText(String(value))}`;
-  }
+  const section = (text: string): string =>
+    path.length === 0 ? text : `${markdownHeading(path)}${text}`;
+  if (value === undefined && path.length === 0) return "";
+  if (isScalar(value)) return section(escapeMarkdownText(String(value)));
   if (Array.isArray(value)) {
-    if (isObjectArray(value)) {
-      const table = formatObjectTable(value);
-      return path.length === 0 ? table : `${markdownHeading(path)}${table}`;
-    }
-    return formatMarkdown(markdownCell(value), path);
+    if (isObjectArray(value)) return section(formatObjectTable(value));
+    const cell = markdownCell(value);
+    return path.length === 0
+      ? formatMarkdown(cell)
+      : section(escapeMarkdownText(cell));
   }
-
   const object = value as Record<string, unknown>;
-  const entries = Object.entries(object);
-  if (path.length === 0 && isFlatObject(object))
-    return formatKeyValueTable(object);
-
-  const needsHeadings =
-    path.length > 0 ||
-    entries.length > 1 ||
-    entries.some(([, child]) => !isScalar(child));
-  if (!needsHeadings) return formatKeyValueTable(object);
-
-  return entries
-    .map(([key, child]) => {
-      const childPath = [...path, key];
-      const heading = markdownHeading(childPath);
-      if (isScalar(child))
-        return `${heading}${escapeMarkdownText(String(child))}`;
-      if (isObjectArray(child)) return `${heading}${formatObjectTable(child)}`;
-      if (isRecord(child)) {
-        const nested = child as Record<string, unknown>;
-        return isFlatObject(nested)
-          ? `${heading}${formatKeyValueTable(nested)}`
-          : formatMarkdown(nested, childPath);
-      }
-      return `${heading}${escapeMarkdownText(markdownCell(child))}`;
-    })
+  if (isFlatObject(object)) return section(formatKeyValueTable(object));
+  return Object.entries(object)
+    .map(([key, child]) => formatMarkdown(child, [...path, key]))
     .join("\n\n");
 };

@@ -136,22 +136,14 @@ const projectPromiseSources = (
 ): void => {
   for (const sourceId of operation.sourcePromiseIds) {
     const source = promiseNodes.get(sourceId);
-    if (operation.kind === "aggregate")
-      addSemanticGraphRelation(context.state, {
-        source: promise,
-        target: source,
-        relation: "aggregates",
-        resolution:
-          operation.sourceResolution === "complete" ? "resolved" : "candidate",
-      });
-    else
-      addSemanticGraphRelation(context.state, {
-        source,
-        target: promise,
-        relation: "chains",
-        resolution:
-          operation.sourceResolution === "complete" ? "resolved" : "candidate",
-      });
+    const aggregate = operation.kind === "aggregate";
+    addSemanticGraphRelation(context.state, {
+      source: aggregate ? promise : source,
+      target: aggregate ? source : promise,
+      relation: aggregate ? "aggregates" : "chains",
+      resolution:
+        operation.sourceResolution === "complete" ? "resolved" : "candidate",
+    });
   }
 };
 
@@ -164,40 +156,27 @@ const projectPromiseOwnership = (
     operation.ownerCallableId === null
       ? context.moduleNode
       : context.callableNodes.get(operation.ownerCallableId);
-  if (operation.ownership === "awaited")
+  const { ownership } = operation;
+  if (ownership === "awaited" || ownership === "detached")
     addSemanticGraphRelation(context.state, {
       source: owner,
       target: promise,
-      relation: "awaits",
+      relation: ownership === "awaited" ? "awaits" : "detaches-task",
       resolution: "resolved",
     });
-  else if (operation.ownership === "assigned")
+  else if (ownership === "assigned" || ownership === "returned") {
+    const assigned = ownership === "assigned";
+    const id = assigned ? operation.ownerBindingId : operation.returnSiteId;
     addSemanticGraphRelation(context.state, {
       source:
-        operation.ownerBindingId === null
+        id === null
           ? undefined
-          : context.bindingNodes.get(operation.ownerBindingId),
+          : (assigned ? context.bindingNodes : context.returnSiteNodes).get(id),
       target: promise,
-      relation: "owns",
+      relation: assigned ? "owns" : "returns-task",
       resolution: "resolved",
     });
-  else if (operation.ownership === "returned")
-    addSemanticGraphRelation(context.state, {
-      source:
-        operation.returnSiteId === null
-          ? undefined
-          : context.returnSiteNodes.get(operation.returnSiteId),
-      target: promise,
-      relation: "returns-task",
-      resolution: "resolved",
-    });
-  else if (operation.ownership === "detached")
-    addSemanticGraphRelation(context.state, {
-      source: owner,
-      target: promise,
-      relation: "detaches-task",
-      resolution: "resolved",
-    });
+  }
 };
 
 const addPromiseUnknown = (

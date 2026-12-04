@@ -21,12 +21,15 @@ const TARGET: BinaryTarget = {
 };
 const PROVIDER = { id: "fixture", name: "Fixture provider", version: "1" };
 
-it("updates caller spellings independently while preserving the semantic record", () => {
-  const evidence = createEvidence(TARGET, PROVIDER, {
+const healthEvidence = (target = TARGET) =>
+  createEvidence(target, PROVIDER, {
     operation: "health",
     parameters: {},
     result: true,
   });
+
+it("updates caller spellings independently while preserving the semantic record", () => {
+  const evidence = healthEvidence();
   const original = withEvidenceCallerInputPath(evidence, undefined, {
     operations_path: "./queries",
     other: "./unchanged",
@@ -94,18 +97,13 @@ it("updates caller spellings independently while preserving the semantic record"
 
 describe("evidence ledger recording", () => {
   it("deduplicates and atomically imports bundles", () => {
-    const evidence = createEvidence(TARGET, PROVIDER, {
-      operation: "health",
-      parameters: {},
-      result: true,
-    });
+    const evidence = healthEvidence();
     const ledger = new EvidenceLedger();
     expect(ledger.record(evidence)).toEqual({ ok: true, value: "added" });
-    const relocated = createEvidence(
-      { ...TARGET, path: "/relocated/different-name" },
-      PROVIDER,
-      { operation: "health", parameters: {}, result: true },
-    );
+    const relocated = healthEvidence({
+      ...TARGET,
+      path: "/relocated/different-name",
+    });
     expect(relocated.evidence_id).toBe(evidence.evidence_id);
     expect(ledger.record(relocated)).toEqual({
       ok: true,
@@ -123,11 +121,10 @@ describe("evidence ledger recording", () => {
     });
     expect(ledger.immutableBundle()).toBe(cached);
     expect(ledger.export().records).toEqual([evidence]);
-    const relocatedBundleRecord = createEvidence(
-      { ...TARGET, path: "/relocated/fixture-renamed" },
-      PROVIDER,
-      { operation: "health", parameters: {}, result: true },
-    );
+    const relocatedBundleRecord = healthEvidence({
+      ...TARGET,
+      path: "/relocated/fixture-renamed",
+    });
     expect(
       ledger.import(createEvidenceBundle([relocatedBundleRecord])),
     ).toEqual({
@@ -323,11 +320,7 @@ describe("evidence ledger metadata imports", () => {
 
 describe("evidence bundle imports", () => {
   it("classifies an authenticated Evidence record as the wrong import kind", () => {
-    const record = createEvidence(TARGET, PROVIDER, {
-      operation: "health",
-      parameters: {},
-      result: true,
-    });
+    const record = healthEvidence();
     const result = new EvidenceLedger().import(record);
     expect(result).toMatchObject({
       ok: false,
@@ -376,21 +369,13 @@ describe("evidence bundle imports", () => {
 
 it("reports actual duplicate metadata and preserves retained caller choices", () => {
   const original = withEvidenceCallerInputPath(
-    createEvidence(TARGET, PROVIDER, {
-      operation: "health",
-      parameters: {},
-      result: true,
-    }),
+    healthEvidence(),
     "./original-alias",
   );
   const ledger = new EvidenceLedger();
   expect(ledger.record(original).ok).toBe(true);
   const supplied = withEvidenceProviderSelection(
-    createEvidence({ ...TARGET, path: "/relocated/fixture" }, PROVIDER, {
-      operation: "health",
-      parameters: {},
-      result: true,
-    }),
+    healthEvidence({ ...TARGET, path: "/relocated/fixture" }),
     {
       selection_source: "request",
       candidates: [
@@ -428,11 +413,7 @@ it("reports actual duplicate metadata and preserves retained caller choices", ()
 });
 
 it("retains the original record when duplicate metadata exceeds capacity", () => {
-  const original = createEvidence(TARGET, PROVIDER, {
-    operation: "health",
-    parameters: {},
-    result: true,
-  });
+  const original = healthEvidence();
   const probe = new EvidenceLedger();
   expect(probe.record(original).ok).toBe(true);
   const ledger = new EvidenceLedger({

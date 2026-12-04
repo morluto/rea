@@ -56,6 +56,35 @@ export const playwrightTraceViewContextSchema = playwrightTraceSchema
       diagnostics: z.int().nonnegative(),
     }),
   });
+const requiredFields = {
+  members: {
+    member_id: true,
+    path: true,
+    logical_path: true,
+    kind: true,
+    encrypted: true,
+    decoded: true,
+    limitations: true,
+  },
+  streams: {
+    stream_id: true,
+    member_id: true,
+    role: true,
+    version: true,
+    state: true,
+  },
+  diagnostics: {
+    diagnostic_id: true,
+    member_id: true,
+    line: true,
+    code: true,
+  },
+} as const;
+const defaultFields = {
+  members: ["declared_bytes", "declared_compressed_bytes"],
+  streams: ["producer", "lines", "supported_events"],
+  diagnostics: ["message"],
+} as const;
 export const playwrightTraceViewItemsSchema = z.union([
   z.array(
     analysisTextPageItemSchema.extend({
@@ -81,34 +110,9 @@ export const playwrightTraceViewItemsSchema = z.union([
           .optional(),
       }),
   ),
-  z.array(
-    traceMemberSchema.partial().required({
-      member_id: true,
-      path: true,
-      logical_path: true,
-      kind: true,
-      encrypted: true,
-      decoded: true,
-      limitations: true,
-    }),
-  ),
-  z.array(
-    traceStreamSchema.partial().required({
-      stream_id: true,
-      member_id: true,
-      role: true,
-      version: true,
-      state: true,
-    }),
-  ),
-  z.array(
-    traceDiagnosticSchema.partial().required({
-      diagnostic_id: true,
-      member_id: true,
-      line: true,
-      code: true,
-    }),
-  ),
+  z.array(traceMemberSchema.partial().required(requiredFields.members)),
+  z.array(traceStreamSchema.partial().required(requiredFields.streams)),
+  z.array(traceDiagnosticSchema.partial().required(requiredFields.diagnostics)),
 ]);
 const readReport = createAnalysisViewResultReader(playwrightTraceSchema);
 type View = z.output<typeof playwrightTraceViewRequestSchema>;
@@ -181,25 +185,15 @@ const candidateIndices = <Row extends object>(
     index = built;
     indexes.set(key, index);
   }
-  return collectCandidateIndices(index, filter);
-};
-
-const collectCandidateIndices = (
-  indexMap: ReadonlyMap<string, readonly number[]>,
-  filter: ReadonlySet<string>,
-): readonly number[] => {
-  if (filter.size === 1) {
-    const only = filter.values().next().value;
-    const list = only === undefined ? undefined : indexMap.get(only);
-    return list ?? [];
+  if (filter.size === 1) return index.get(filter.values().next().value!) ?? [];
+  // A row belongs to one bucket for this field, and the filter keys are unique.
+  const indices: number[] = [];
+  for (const value of filter) {
+    const positions = index.get(value);
+    if (positions !== undefined)
+      for (const position of positions) indices.push(position);
   }
-  const seen = new Set<number>();
-  for (const key of filter) {
-    const list = indexMap.get(key);
-    if (list === undefined) continue;
-    for (let i = 0; i < list.length; i += 1) seen.add(list[i]!);
-  }
-  return [...seen].sort((left, right) => left - right);
+  return indices.sort((left, right) => left - right);
 };
 
 const selectIndexedRows = <
@@ -208,19 +202,13 @@ const selectIndexedRows = <
   Row,
 >(
   report: PlaywrightTrace,
-  selection: {
-    readonly rows: readonly Source[];
-    readonly filters: readonly (readonly [
-      Key,
-      readonly string[] | undefined,
-    ])[];
-  },
+  rows: readonly Source[],
+  filterPairs: readonly (readonly [Key, readonly string[] | undefined])[],
   view: { readonly offset: number; readonly limit: number },
   project: (row: Source) => Row,
 ) => {
-  const { rows } = selection;
   const filters: [Key, ReadonlySet<string>][] = [];
-  for (const [key, values] of selection.filters) {
+  for (const [key, values] of filterPairs) {
     const filter = filterSet(values);
     if (filter !== undefined) filters.push([key, filter]);
   }
@@ -245,6 +233,23 @@ const selectIndexedRows = <
   );
 };
 
+const createRowProjector = <Collection extends keyof typeof requiredFields>(
+  collection: Collection,
+  selection: readonly string[] | undefined,
+) => {
+  const fields = [
+    ...(selection ?? defaultFields[collection]),
+    ...Object.keys(requiredFields[collection]),
+  ];
+  type Row = PlaywrightTrace[Collection][number];
+  type RequiredKey = Extract<
+    keyof (typeof requiredFields)[Collection],
+    keyof Row
+  >;
+  // Validated trace rows contain every key in the collection's required mask.
+  return (row: Row) => pickFields(row, fields) as Pick<Row, RequiredKey>;
+};
+
 const selectRows = (
   report: PlaywrightTrace,
   view: Exclude<View, { collection: "event-text" }>,
@@ -252,80 +257,43 @@ const selectRows = (
   if (view.collection === "events")
     return selectIndexedRows(
       report,
-      {
-        rows: report.events,
-        filters: [
-          ["event_id", view.event_ids],
-          ["call_id", view.call_ids],
-          ["stream_id", view.stream_ids],
-          ["kind", view.kinds],
-        ],
-      },
+      report.events,
+      [
+        ["event_id", view.event_ids],
+        ["call_id", view.call_ids],
+        ["stream_id", view.stream_ids],
+        ["kind", view.kinds],
+      ],
       view,
       createEventProjector(view),
     );
   if (view.collection === "members") {
-    const memberFields = view.fields ?? [
-      "declared_bytes",
-      "declared_compressed_bytes",
-    ];
-    const projectMember = (row: PlaywrightTrace["members"][number]) => ({
-      ...pickFields(row, memberFields),
-      member_id: row.member_id,
-      path: row.path,
-      logical_path: row.logical_path,
-      kind: row.kind,
-      encrypted: row.encrypted,
-      decoded: row.decoded,
-      limitations: row.limitations,
-    });
     return selectIndexedRows(
       report,
-      {
-        rows: report.members,
-        filters: [
-          ["member_id", view.member_ids],
-          ["path", view.paths],
-        ],
-      },
+      report.members,
+      [
+        ["member_id", view.member_ids],
+        ["path", view.paths],
+      ],
       view,
-      projectMember,
+      createRowProjector(view.collection, view.fields),
     );
   }
   if (view.collection === "streams") {
-    const streamFields = view.fields ?? [
-      "producer",
-      "lines",
-      "supported_events",
-    ];
-    const projectStream = (row: PlaywrightTrace["streams"][number]) => ({
-      ...pickFields(row, streamFields),
-      stream_id: row.stream_id,
-      member_id: row.member_id,
-      role: row.role,
-      version: row.version,
-      state: row.state,
-    });
     return selectIndexedRows(
       report,
-      { rows: report.streams, filters: [["stream_id", view.stream_ids]] },
+      report.streams,
+      [["stream_id", view.stream_ids]],
       view,
-      projectStream,
+      createRowProjector(view.collection, view.fields),
     );
   }
-  const diagnosticFields = view.fields ?? ["message"];
-  const projectDiagnostic = (row: PlaywrightTrace["diagnostics"][number]) => ({
-    ...pickFields(row, diagnosticFields),
-    diagnostic_id: row.diagnostic_id,
-    member_id: row.member_id,
-    line: row.line,
-    code: row.code,
-  });
   return selectIndexedRows(
     report,
-    { rows: report.diagnostics, filters: [["code", view.codes]] },
+    report.diagnostics,
+    [["code", view.codes]],
     view,
-    projectDiagnostic,
+    createRowProjector(view.collection, view.fields),
   );
 };
 const selectEventText = (

@@ -108,21 +108,13 @@ export const projectVsixPackageView = (
     disagreement: report.engine.disagreement,
   };
   const summaryTargetPlatform = boundNullable(report.target_platform);
+  const boundEntryPoint = (entry: typeof report.entry_points.main) =>
+    entry === null
+      ? null
+      : { path: boundText(entry.path), present: entry.present };
   const summaryEntryPoints = {
-    main:
-      report.entry_points.main === null
-        ? null
-        : {
-            path: boundText(report.entry_points.main.path),
-            present: report.entry_points.main.present,
-          },
-    browser:
-      report.entry_points.browser === null
-        ? null
-        : {
-            path: boundText(report.entry_points.browser.path),
-            present: report.entry_points.browser.present,
-          },
+    main: boundEntryPoint(report.entry_points.main),
+    browser: boundEntryPoint(report.entry_points.browser),
   };
   let eagerActivationEventCount = 0;
   for (const event of report.activation_events) {
