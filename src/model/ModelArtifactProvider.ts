@@ -319,32 +319,44 @@ export class ModelArtifactProvider implements ModelArtifactPort {
         type: string;
         tensors: number;
         parameter_count: bigint;
-        bytes: number | null;
+        bytes: bigint | null;
       }
     >();
     let parameters = 0n;
-    let bytes: number | null = 0;
+    let bytes: bigint | null = 0n;
     for (const row of parsed.tensors) {
       const count = BigInt(row.parameter_count);
       parameters += count;
       bytes =
         bytes === null || row.byte_length === null
           ? null
-          : bytes + row.byte_length;
+          : bytes + BigInt(row.byte_length);
       const group = groups.get(row.type) ?? {
         type: row.type,
         tensors: 0,
         parameter_count: 0n,
-        bytes: 0,
+        bytes: 0n,
       };
       group.tensors++;
       group.parameter_count += count;
       group.bytes =
         group.bytes === null || row.byte_length === null
           ? null
-          : group.bytes + row.byte_length;
+          : group.bytes + BigInt(row.byte_length);
       groups.set(row.type, group);
     }
+    const maxSafe = BigInt(Number.MAX_SAFE_INTEGER);
+    if ((bytes !== null && bytes > maxSafe) || parameters > maxSafe)
+      throw modelCapacityFailure(
+        "exact-offset",
+        "Model tensor totals exceed exact host offset precision",
+      );
+    for (const group of groups.values())
+      if (group.bytes !== null && group.bytes > maxSafe)
+        throw modelCapacityFailure(
+          "exact-offset",
+          "Model tensor totals exceed exact host offset precision",
+        );
     const report = {
       artifact: {
         path: input.path,
@@ -358,9 +370,10 @@ export class ModelArtifactProvider implements ModelArtifactPort {
       totals: {
         confidence: "derived" as const,
         parameter_count: parameters.toString(),
-        tensor_bytes: bytes,
+        tensor_bytes: bytes === null ? null : Number(bytes),
         by_type: [...groups.values()].map((group) => ({
           ...group,
+          bytes: group.bytes === null ? null : Number(group.bytes),
           parameter_count: group.parameter_count.toString(),
         })),
       },

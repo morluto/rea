@@ -615,9 +615,17 @@ export class PickleWalker {
         return () => void this.#popMark();
       case 0x32:
         return () => this.#push(this.#top());
-      case 0x46:
-        this.#line();
+      case 0x46: {
+        const text = this.#line().toString("latin1").trim();
+        if (
+          !/^[+-]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?$/u.test(
+            text,
+          ) &&
+          !/^[+-]?(?:inf(?:inity)?|nan)$/iu.test(text)
+        )
+          throw this.malformed("Pickle FLOAT argument is not a decimal float");
         return push(FLOAT);
+      }
       case 0x47:
         this.#bytes(8);
         return push(FLOAT);

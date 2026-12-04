@@ -24,8 +24,11 @@ export const modelCapacityFailure = (
     maximum: modelCapacityLimits[limit].maximum,
   });
 
-export function rejectModel(message: string): never {
-  throw malformedInput(MODEL_FORMAT, message);
+export function rejectModel(
+  message: string,
+  site?: { readonly offset?: number; readonly field?: string },
+): never {
+  throw malformedInput(MODEL_FORMAT, message, site);
 }
 
 /** How the first bytes frame the file; each reader owns the rest of its format. */

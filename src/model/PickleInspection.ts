@@ -127,7 +127,7 @@ export const pickleFacts = (
     }
   });
   const foreign = [...callables.values()].filter(
-    (group) => !group.allow_listed,
+    (group) => group.name !== null && !group.allow_listed,
   );
   const limitations = [
     "Pickle values were modeled statically: no module was imported, no callable was run and no object was constructed. The allow-list marks callables PyTorch writes to rebuild tensors and state dicts; it is not a safety verdict.",
@@ -503,6 +503,23 @@ export const storageRows = (
 };
 
 /** Tensor rows with derived extents; extents past their declared storage are malformed. */
+/**
+ * Product of shape dimensions, stopping as soon as it exceeds `cap` so an
+ * adversarial shape cannot force an unbounded BigInt. Returns null on excess.
+ */
+const boundedProduct = (
+  values: readonly bigint[],
+  cap: bigint,
+): bigint | null => {
+  let product = 1n;
+  for (const value of values) {
+    if (value === 0n) return 0n;
+    if (product > cap / value) return null;
+    product *= value;
+  }
+  return product;
+};
+
 export const tensorRows = (
   tensors: readonly PlacedTensor[],
   storages: ReadonlyMap<string, PytorchStorage>,
@@ -511,16 +528,41 @@ export const tensorRows = (
   const rows: ModelTensor[] = tensors.map(({ tensor, path }, index) => {
     const storage = storages.get(tensor.storage.key)!;
     const known = storageType(storage.storage_type);
-    const numel = tensor.shape.reduce((product, size) => product * size, 1n);
-    const span =
-      numel === 0n
-        ? 0n
-        : tensor.shape.reduce(
-            (sum, size, axis) => sum + (size - 1n) * tensor.stride[axis]!,
-            1n,
-          );
     const elements =
       storage.element_count === null ? null : BigInt(storage.element_count);
+    const cap = elements ?? BigInt(Number.MAX_SAFE_INTEGER);
+    const numel = boundedProduct(tensor.shape, cap);
+    if (numel === null) {
+      if (elements !== null)
+        rejectModel(
+          `PyTorch tensor ${path?.join(".") ?? `#${String(index)}`} extends past its ${String(elements)}-element storage ${storage.key}`,
+          { offset: tensor.call.offset },
+        );
+      throw modelCapacityFailure(
+        "exact-offset",
+        "PyTorch tensor element count exceeds exact host offset precision",
+      );
+    }
+    let span = 0n;
+    if (numel !== 0n) {
+      // span = 1 + sum((size - 1) * stride); accumulate with the same cap.
+      span = 1n;
+      for (let axis = 0; axis < tensor.shape.length; axis++) {
+        const term = (tensor.shape[axis]! - 1n) * tensor.stride[axis]!;
+        if (term > cap - span) {
+          if (elements !== null)
+            rejectModel(
+              `PyTorch tensor ${path?.join(".") ?? `#${String(index)}`} extends past its ${String(elements)}-element storage ${storage.key}`,
+              { offset: tensor.call.offset },
+            );
+          throw modelCapacityFailure(
+            "exact-offset",
+            "PyTorch tensor span exceeds exact host offset precision",
+          );
+        }
+        span += term;
+      }
+    }
     if (
       elements !== null &&
       numel !== 0n &&
@@ -528,6 +570,19 @@ export const tensorRows = (
     )
       rejectModel(
         `PyTorch tensor ${path?.join(".") ?? `#${String(index)}`} extends past its ${String(elements)}-element storage ${storage.key}`,
+        { offset: tensor.call.offset },
+      );
+    if (
+      elements === null &&
+      numel !== 0n &&
+      known !== undefined &&
+      storage.record_bytes !== null &&
+      tensor.storageOffset + span >
+        BigInt(storage.record_bytes) / BigInt(known.itemsize)
+    )
+      rejectModel(
+        `PyTorch tensor ${path?.join(".") ?? `#${String(index)}`} extends past its ${String(storage.record_bytes)}-byte storage record ${storage.key}`,
+        { offset: tensor.call.offset },
       );
     const itemsize = known === undefined ? null : BigInt(known.itemsize);
     const dataOffset =

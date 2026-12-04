@@ -652,6 +652,7 @@ const readPytorchArchive = async (
       if (entry === undefined)
         rejectModel(
           `PyTorch storage ${key} has no ${prefix}/data/${key} record in the archive`,
+          { field: `${prefix}/data/${key}` },
         );
       return {
         record: entry.path,

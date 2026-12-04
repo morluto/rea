@@ -819,6 +819,76 @@ it("writes a memoized 1 MiB key many times without rebuilding its identity", asy
   });
 }, 20_000);
 
+it("refuses a tensor whose shape product exceeds its storage without building an unbounded count", async () => {
+  const huge = (1n << 511n) - 1n;
+  const shape = pickle(
+    op.mark,
+    ...Array.from({ length: 64 }, () => op.binget(1)),
+    op.tuple,
+  );
+  const stride = pickle(
+    op.mark,
+    ...Array.from({ length: 64 }, () => op.int(0)),
+    op.tuple,
+  );
+  const bytes = pickle(
+    op.proto(2),
+    op.long1(huge),
+    op.binput(1),
+    op.global("torch._utils", "_rebuild_tensor_v2"),
+    op.mark,
+    op.mark,
+    op.unicode("storage"),
+    op.global("torch", "FloatStorage"),
+    op.unicode("0"),
+    op.unicode("cpu"),
+    op.int(1),
+    op.tuple,
+    op.binpersid,
+    op.int(0),
+    shape,
+    stride,
+    op.newFalse,
+    op.global("collections", "OrderedDict"),
+    op.emptyTuple,
+    op.reduce,
+    op.tuple,
+    op.reduce,
+    op.stop,
+  );
+  const error = await refusal(bytes);
+  expect(error).toMatchObject({ details: { failure_kind: "malformed" } });
+});
+
+it("refuses a malformed FLOAT operand", async () => {
+  const error = await refusal(
+    pickle(op.proto(2), Buffer.from("Fnot-a-number\n"), op.stop),
+  );
+  expect(error).toMatchObject({ details: { failure_kind: "malformed" } });
+});
+
+it("does not report BUILD or EXT references as foreign callables", async () => {
+  const built = await inspected(
+    pickle(op.proto(2), op.emptyDict, op.none, op.build, op.stop),
+  );
+  expect(
+    built.limitations.some((text) => text.includes("would import or call")),
+  ).toBe(false);
+  const extended = await inspected(
+    pickle(op.proto(2), Buffer.of(0x82, 5), op.stop),
+  );
+  expect(
+    extended.limitations.some((text) => text.includes("would import or call")),
+  ).toBe(false);
+});
+
+it("refuses a referenced storage record the archive lacks, naming the record", async () => {
+  const error = await refusal(pytorchZipFixture({ omit: ["archive/data/1"] }));
+  expect(error).toMatchObject({
+    details: { failure_kind: "malformed", field: "archive/data/1" },
+  });
+});
+
 it("scans a long backslash run in UNICODE text once", async () => {
   const report = await inspected(
     pickle(op.proto(2), Buffer.from(`V${"\\".repeat(200_000)}x\n`), op.stop),
