@@ -47,7 +47,6 @@ export const chargeSvdChars = (
       {
         name: "max_svd_expanded_chars",
         maximum: budget.maxExpandedChars,
-        required: next,
       },
     );
   }

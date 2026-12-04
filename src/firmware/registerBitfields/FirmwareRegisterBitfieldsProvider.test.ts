@@ -93,8 +93,17 @@ describe("FirmwareRegisterBitfieldsProvider", () => {
       }),
     );
     expect(sizeRes.ok).toBe(false);
-    if (!sizeRes.ok) {
-      expect(sizeRes.error).toBeInstanceOf(AnalysisResourceConstraintError);
+    if (
+      !sizeRes.ok &&
+      sizeRes.error instanceof AnalysisResourceConstraintError
+    ) {
+      expect(sizeRes.error.limit).toMatchObject({
+        parameter: "max_file_bytes",
+        effective_value: 8,
+        required_value: img.length,
+      });
+    } else {
+      expect.unreachable("Expected AnalysisResourceConstraintError");
     }
 
     const badAlign = await provider.inspect(
@@ -456,6 +465,83 @@ describe("FirmwareRegisterBitfieldsProvider field derivedFrom and indexed enum l
       expect(
         details.some((d) => d.includes("P.D.R") && d.includes("P.D_R")),
       ).toBe(true);
+    }
+
+    await provider.close();
+  });
+});
+
+describe("FirmwareRegisterBitfieldsProvider budget required_value semantics", () => {
+  it("omits required_value on early-stop budgets while preserving exact required_value on complete measurements", async () => {
+    const dir = await createTestTempDirectory("rea-fw-bitfields-reqval-");
+    const fwPath = join(dir, "stm32.bin");
+    await writeFile(fwPath, buildThumbRmwAndPollImage());
+    const provider = new FirmwareRegisterBitfieldsProvider({
+      fileSystem: { lstat: handleBackedLstat, realpath, open },
+    });
+
+    const expRes = await provider.inspect(
+      inspectFirmwareRegisterBitfieldsInputSchema.parse({
+        path: fwPath,
+        architecture: "arm-thumb",
+        base_address: "0x08000000",
+        svd_xml: SAMPLE_RCC_SVD_XML,
+        max_svd_expanded_chars: 256,
+      }),
+    );
+    expect(expRes.ok).toBe(false);
+    if (!expRes.ok && expRes.error instanceof AnalysisResourceConstraintError) {
+      expect(expRes.error.limit).toMatchObject({
+        control_kind: "parameter",
+        parameter: "max_svd_expanded_chars",
+      });
+      expect("required_value" in (expRes.error.limit ?? {})).toBe(false);
+    }
+
+    const earlyRepRes = await provider.inspect(
+      inspectFirmwareRegisterBitfieldsInputSchema.parse({
+        path: fwPath,
+        architecture: "arm-thumb",
+        base_address: "0x08000000",
+        svd_xml: SAMPLE_RCC_SVD_XML,
+        max_representation_bytes: 1024,
+      }),
+    );
+    expect(earlyRepRes.ok).toBe(false);
+    if (
+      !earlyRepRes.ok &&
+      earlyRepRes.error instanceof AnalysisResourceConstraintError
+    ) {
+      expect(earlyRepRes.error.limit).toMatchObject({
+        control_kind: "parameter",
+        parameter: "max_representation_bytes",
+      });
+      expect("required_value" in (earlyRepRes.error.limit ?? {})).toBe(false);
+    }
+
+    const nopPath = join(dir, "nop.bin");
+    await writeFile(nopPath, Buffer.alloc(4, 0));
+    const longUnresSvd = `<device><peripherals><peripheral><name>${"P".repeat(120)}</name><baseAddress>0x40000000</baseAddress><registers>${Array.from({ length: 8 }, (_, i) => `<register derivedFrom="${"MISSING_".repeat(10)}${String(i)}"><name>R${String(i)}</name><addressOffset>${String(i * 4)}</addressOffset></register>`).join("")}</registers></peripheral></peripherals></device>`;
+    const fullRepRes = await provider.inspect(
+      inspectFirmwareRegisterBitfieldsInputSchema.parse({
+        path: nopPath,
+        architecture: "riscv32",
+        base_address: "0x80000000",
+        svd_xml: longUnresSvd,
+        max_representation_bytes: 1024,
+      }),
+    );
+    expect(fullRepRes.ok).toBe(false);
+    if (
+      !fullRepRes.ok &&
+      fullRepRes.error instanceof AnalysisResourceConstraintError
+    ) {
+      expect(fullRepRes.error.limit).toMatchObject({
+        parameter: "max_representation_bytes",
+        required_value: expect.any(Number),
+      });
+    } else {
+      expect.unreachable("Expected parameter AnalysisResourceConstraintError");
     }
 
     await provider.close();

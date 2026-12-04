@@ -355,12 +355,14 @@ const instantiateRegisterTemplate = (
   budget: SvdCharBudget,
 ): ParseFailureError<"limit"> | null => {
   const rawDerived = reg.derivedAttr.length === 0 ? null : reg.derivedAttr;
+  const prefixChars = frame.clusterPath.reduce((s, p) => s + p.length + 1, 0);
   for (let i = 0; i < reg.dim.count; i += 1) {
-    const pathSegments = [...frame.clusterPath, reg.dim.nameAt(i)];
+    const regName = reg.dim.nameAt(i);
+    const lim = chargeSvdChars(budget, (prefixChars + regName.length) * 3 + 16);
+    if (lim !== null) return lim;
+    const pathSegments = [...frame.clusterPath, regName];
     const displayName = pathSegments.join("_");
     const svdPath = pathSegments.join(".");
-    const lim = chargeSvdChars(budget, displayName.length + 12);
-    if (lim !== null) return lim;
     out.push({
       regKey: regLookupKey(pathSegments),
       displayName,

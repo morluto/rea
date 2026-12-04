@@ -278,7 +278,6 @@ const parseSvdDeviceRoot = (options: {
         {
           name: "max_svd_xml_bytes",
           maximum: maxXmlBytes,
-          required: options.svdXml.length,
         },
       ),
     );

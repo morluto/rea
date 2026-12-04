@@ -2,53 +2,75 @@ import type { ParseFailureError } from "../parseFailure.js";
 import { err, ok, type Result } from "../result.js";
 import { compositeKey } from "../unicodeCodePointOrder.js";
 import { findRootClusterInPeriphSteps } from "./firmwareSvdAddressMap.js";
-import type { SvdClusterTemplate } from "./firmwareSvdBitfields.js";
+import type {
+  SvdClusterTemplate,
+  SvdScopeTemplate,
+} from "./firmwareSvdBitfields.js";
 import {
   chargeSvdChars,
   type SvdCharBudget,
 } from "./firmwareSvdBitfieldsResolve.js";
 
 export interface ClusterNode {
+  readonly id: number;
   readonly pName: string;
-  readonly enclosingPath: readonly string[];
-  readonly svdPath: string;
-  readonly key: string;
+  readonly parent: ClusterNode | null;
+  readonly name0: string;
   readonly tpl: SvdClusterTemplate;
   readonly children: Map<string, ClusterNode>;
+  readonly childNodes: ClusterNode[];
 }
 
 export interface ClusterIndex {
   readonly byPeriph: Map<string, Map<string, ClusterNode>>;
+  readonly rootNodesByScope: Map<SvdScopeTemplate, readonly ClusterNode[]>;
   readonly firstOwner: Map<string, string | null>;
   readonly nextOwner: Map<string, string | null>;
   readonly rootCache: Map<string, ClusterNode | null>;
-  readonly baseTargetCache: Map<string, ClusterNode | null>;
+  readonly baseTargetCache: Map<number, ClusterNode | null>;
   readonly childCache: Map<string, ClusterNode | null>;
 }
 
 export const makeClusterNode = (
+  id: number,
   pName: string,
-  enclosingPath: readonly string[],
+  parent: ClusterNode | null,
   tpl: SvdClusterTemplate,
-): ClusterNode => {
-  const firstPath = [...enclosingPath, tpl.dim.nameAt(0)];
-  return {
-    pName,
-    enclosingPath,
-    svdPath: firstPath.join("."),
-    key: compositeKey([pName, ...firstPath]),
-    tpl,
-    children: new Map(),
-  };
+): ClusterNode => ({
+  id,
+  pName,
+  parent,
+  name0: tpl.dim.nameAt(0),
+  tpl,
+  children: new Map(),
+  childNodes: [],
+});
+
+export const formatClusterUnresolved = (
+  node: ClusterNode,
+  ref: string | null,
+  budget: SvdCharBudget,
+): Result<string, ParseFailureError<"limit">> => {
+  const revSegs: string[] = [];
+  for (let cur: ClusterNode | null = node; cur !== null; cur = cur.parent) {
+    const lim = chargeSvdChars(budget, cur.name0.length + 2);
+    if (lim !== null) return err(lim);
+    revSegs.push(cur.name0);
+  }
+  revSegs.reverse();
+  const svdPath = revSegs.join(".");
+  const targetRef = ref ?? svdPath;
+  const lim = chargeSvdChars(budget, node.pName.length + targetRef.length + 4);
+  if (lim !== null) return err(lim);
+  return ok(`${node.pName}.${svdPath}->${targetRef}`);
 };
 
 type LookupFrame =
   | {
       readonly kind: "base";
       readonly node: ClusterNode;
-      readonly candidates: ReadonlyArray<readonly [string, readonly string[]]>;
+      candidates: ReadonlyArray<readonly [string, readonly string[]]> | null;
       candIdx: number;
-      started: boolean;
     }
   | {
       readonly kind: "path";
@@ -73,17 +95,44 @@ interface LookupDriverState {
   lastResult: ClusterNode | null;
 }
 
-const makeBaseLookupFrame = (origin: ClusterNode): LookupFrame => {
-  const ref = origin.tpl.derivedFrom ?? "";
+const buildBaseLookupCandidates = (
+  origin: ClusterNode,
+  ref: string,
+  budget: SvdCharBudget,
+): Result<
+  ReadonlyArray<readonly [string, readonly string[]]>,
+  ParseFailureError<"limit">
+> => {
+  const refLim = chargeSvdChars(budget, ref.length + 8);
+  if (refLim !== null) return err(refLim);
   const parts = ref.split(".");
   const candidates: Array<readonly [string, readonly string[]]> = [];
-  if (origin.enclosingPath.length > 0) {
-    candidates.push([origin.pName, [...origin.enclosingPath, ...parts]]);
+  if (origin.parent !== null) {
+    const revAncestors: string[] = [];
+    for (
+      let cur: ClusterNode | null = origin.parent;
+      cur !== null;
+      cur = cur.parent
+    ) {
+      const lim = chargeSvdChars(budget, cur.name0.length + 2);
+      if (lim !== null) return err(lim);
+      revAncestors.push(cur.name0);
+    }
+    revAncestors.reverse();
+    revAncestors.push(...parts);
+    candidates.push([origin.pName, revAncestors]);
   }
   candidates.push([origin.pName, parts]);
   if (parts.length > 1) candidates.push([parts[0]!, parts.slice(1)]);
-  return { kind: "base", node: origin, candidates, candIdx: 0, started: false };
+  return ok(candidates);
 };
+
+const makeBaseLookupFrame = (origin: ClusterNode): LookupFrame => ({
+  kind: "base",
+  node: origin,
+  candidates: null,
+  candIdx: 0,
+});
 
 const makeChildLookupFrame = (
   parent: ClusterNode,
@@ -92,7 +141,7 @@ const makeChildLookupFrame = (
   kind: "child",
   parent,
   seg,
-  cKey: compositeKey(["__child__", parent.key, seg]),
+  cKey: compositeKey([String(parent.id), seg]),
   stage: "enter",
 });
 
@@ -101,43 +150,44 @@ const stepBaseLookupFrame = (
   top: Extract<LookupFrame, { readonly kind: "base" }>,
 ): ParseFailureError<"limit"> | null => {
   const { index, stack, active } = st;
-  const bKey = top.node.key;
-  if (!top.started) {
+  const bId = top.node.id;
+  const aKey = `b:${String(bId)}`;
+  if (top.candidates === null) {
     const ref = top.node.tpl.derivedFrom;
-    if (ref === null || top.candidates.length === 0) {
+    if (ref === null) {
       st.lastResult = null;
       stack.pop();
       return null;
     }
-    if (index.baseTargetCache.has(bKey)) {
-      st.lastResult = index.baseTargetCache.get(bKey) ?? null;
+    if (index.baseTargetCache.has(bId)) {
+      st.lastResult = index.baseTargetCache.get(bId) ?? null;
       stack.pop();
       return null;
     }
-    if (active.has(bKey)) {
+    if (active.has(aKey)) {
       st.hitCycle = true;
       st.lastResult = null;
       stack.pop();
       return null;
     }
-    const lim = chargeSvdChars(st.budget, ref.length + 8);
-    if (lim !== null) return lim;
-    active.add(bKey);
-    top.started = true;
+    const candRes = buildBaseLookupCandidates(top.node, ref, st.budget);
+    if (!candRes.ok) return candRes.error;
+    top.candidates = candRes.value;
+    active.add(aKey);
     const [pName, segs] = top.candidates[0]!;
     top.candIdx = 1;
     stack.push({ kind: "path", pName, segs, segIdx: 0 });
     return null;
   }
   if (st.lastResult !== null && st.lastResult.tpl !== top.node.tpl) {
-    active.delete(bKey);
-    if (!st.hitCycle) index.baseTargetCache.set(bKey, st.lastResult);
+    active.delete(aKey);
+    if (!st.hitCycle) index.baseTargetCache.set(bId, st.lastResult);
     stack.pop();
     return null;
   }
   if (top.candIdx >= top.candidates.length) {
-    active.delete(bKey);
-    if (!st.hitCycle) index.baseTargetCache.set(bKey, null);
+    active.delete(aKey);
+    if (!st.hitCycle) index.baseTargetCache.set(bId, null);
     st.lastResult = null;
     stack.pop();
     return null;
@@ -153,6 +203,7 @@ const stepChildLookupFrame = (
   top: Extract<LookupFrame, { readonly kind: "child" }>,
 ): ParseFailureError<"limit"> | null => {
   const { index, stack, active } = st;
+  const aKey = `c:${top.cKey}`;
   if (top.stage === "enter") {
     if (index.childCache.has(top.cKey)) {
       st.lastResult = index.childCache.get(top.cKey) ?? null;
@@ -161,33 +212,37 @@ const stepChildLookupFrame = (
     }
     const own = top.parent.children.get(top.seg);
     if (own !== undefined) {
+      const lim = chargeSvdChars(st.budget, top.cKey.length + 4);
+      if (lim !== null) return lim;
       index.childCache.set(top.cKey, own);
       st.lastResult = own;
       stack.pop();
       return null;
     }
     if (top.parent.tpl.derivedFrom === null) {
+      const lim = chargeSvdChars(st.budget, top.cKey.length + 4);
+      if (lim !== null) return lim;
       index.childCache.set(top.cKey, null);
       st.lastResult = null;
       stack.pop();
       return null;
     }
-    if (active.has(top.cKey)) {
+    if (active.has(aKey)) {
       st.hitCycle = true;
       st.lastResult = null;
       stack.pop();
       return null;
     }
-    const lim = chargeSvdChars(st.budget, top.seg.length + 8);
+    const lim = chargeSvdChars(st.budget, top.cKey.length + 8);
     if (lim !== null) return lim;
-    active.add(top.cKey);
+    active.add(aKey);
     top.stage = "afterBase";
     stack.push(makeBaseLookupFrame(top.parent));
     return null;
   }
   if (top.stage === "afterBase") {
     if (st.lastResult === null) {
-      active.delete(top.cKey);
+      active.delete(aKey);
       if (!st.hitCycle) index.childCache.set(top.cKey, null);
       stack.pop();
       return null;
@@ -196,7 +251,7 @@ const stepChildLookupFrame = (
     stack.push(makeChildLookupFrame(st.lastResult, top.seg));
     return null;
   }
-  active.delete(top.cKey);
+  active.delete(aKey);
   if (!st.hitCycle) index.childCache.set(top.cKey, st.lastResult);
   stack.pop();
   return null;
@@ -212,8 +267,8 @@ export function* lookupDerivedClusterTargetSteps(
   void
 > {
   if (origin.tpl.derivedFrom === null) return ok(null);
-  if (index.baseTargetCache.has(origin.key)) {
-    return ok(index.baseTargetCache.get(origin.key) ?? null);
+  if (index.baseTargetCache.has(origin.id)) {
+    return ok(index.baseTargetCache.get(origin.id) ?? null);
   }
   const st: LookupDriverState = {
     index,

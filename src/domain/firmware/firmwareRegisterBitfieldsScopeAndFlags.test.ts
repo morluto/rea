@@ -743,5 +743,23 @@ describe("firmwareRegisterBitfields iterative cluster lookup stack and cached ch
     if (missRes.ok) {
       expect(missRes.value.unresolvedDerivedFrom).toHaveLength(2_000);
     }
+
+    // 3) Deeply nested long-named clusters charge ancestor path expansion before allocating path strings
+    const segName = "C".repeat(500);
+    let nestedXml = `<cluster derivedFrom="MISSING"><name>LEAF</name><addressOffset>0</addressOffset></cluster>`;
+    for (let d = 500; d >= 1; d -= 1) {
+      nestedXml = `<cluster><name>${segName}_${String(d)}</name><addressOffset>0</addressOffset>${nestedXml}</cluster>`;
+    }
+    const deepPathLim = parseSvdBitfieldCatalog({
+      svdXml: `<device><peripherals><peripheral><name>P</name><baseAddress>0x40000000</baseAddress><registers>${nestedXml}</registers></peripheral></peripherals></device>`,
+      maxExpandedChars: 280_000,
+    });
+    expect(deepPathLim.ok).toBe(false);
+    if (!deepPathLim.ok && deepPathLim.error.kind === "limit") {
+      expect(deepPathLim.error.failure.limit.name).toBe(
+        "max_svd_expanded_chars",
+      );
+      expect("required" in deepPathLim.error.failure.limit).toBe(false);
+    }
   });
 });

@@ -1,6 +1,5 @@
 import type { ParseFailureError } from "../parseFailure.js";
 import { err, ok, type Result } from "../result.js";
-import { compositeKey } from "../unicodeCodePointOrder.js";
 import {
   buildClusterOwnerLinks,
   mergeClusterScopes,
@@ -19,6 +18,7 @@ import {
 import {
   type ClusterIndex,
   type ClusterNode,
+  formatClusterUnresolved,
   lookupDerivedClusterTargetSteps,
   makeClusterNode,
 } from "./firmwareSvdClusterLookup.js";
@@ -32,43 +32,71 @@ function* indexClusterInstancesSteps(
 ): Generator<"step", ParseFailureError<"limit"> | null, void> {
   for (let i = 0; i < cl.dim.count; i += 1) {
     if (i > 0 && (i & 0x3ff) === 0) yield "step";
-    const lim = chargeSvdChars(budget, cl.rawName.length + 8);
+    const instName = cl.dim.nameAt(i);
+    const lim = chargeSvdChars(budget, instName.length + 8);
     if (lim !== null) return lim;
-    targetMap.set(cl.dim.nameAt(i), node);
+    targetMap.set(instName, node);
   }
-  if (cl.dim.count > 1) targetMap.set(cl.rawName, node);
+  if (cl.dim.count > 1) {
+    const rawLim = chargeSvdChars(budget, cl.rawName.length + 8);
+    if (rawLim !== null) return rawLim;
+    targetMap.set(cl.rawName, node);
+  }
   return null;
 }
 
 function* indexPeripheralClustersSteps(
   pt: RawPeripheralTemplate,
   pMap: Map<string, ClusterNode>,
-  budget: SvdCharBudget,
+  state: {
+    readonly rootNodesByScope: Map<SvdScopeTemplate, readonly ClusterNode[]>;
+    readonly budget: SvdCharBudget;
+    nextId: number;
+  },
 ): Generator<"step", ParseFailureError<"limit"> | null, void> {
   if (pt.rootScope === null) return null;
   const primaryName = pt.pDim.nameAt(0);
+  const rootNodes: ClusterNode[] = [];
+  state.rootNodesByScope.set(pt.rootScope, rootNodes);
   const stack: Array<{
     readonly scope: SvdScopeTemplate;
-    readonly path: readonly string[];
+    readonly parentNode: ClusterNode | null;
     readonly targetMap: Map<string, ClusterNode>;
-  }> = [{ scope: pt.rootScope, path: [], targetMap: pMap }];
+    readonly outList: ClusterNode[];
+  }> = [
+    {
+      scope: pt.rootScope,
+      parentNode: null,
+      targetMap: pMap,
+      outList: rootNodes,
+    },
+  ];
   let steps = 0;
   while (stack.length > 0) {
     if ((++steps & 0x3ff) === 0) yield "step";
     const frame = stack.pop()!;
     for (const cl of frame.scope.clusters) {
-      const node = makeClusterNode(primaryName, frame.path, cl);
+      const nodeLim = chargeSvdChars(state.budget, cl.rawName.length + 16);
+      if (nodeLim !== null) return nodeLim;
+      const node = makeClusterNode(
+        state.nextId++,
+        primaryName,
+        frame.parentNode,
+        cl,
+      );
+      frame.outList.push(node);
       const lim = yield* indexClusterInstancesSteps(
         cl,
         node,
         frame.targetMap,
-        budget,
+        state.budget,
       );
       if (lim !== null) return lim;
       stack.push({
         scope: cl.scope,
-        path: [...frame.path, cl.dim.nameAt(0)],
+        parentNode: node,
         targetMap: node.children,
+        outList: node.childNodes,
       });
     }
   }
@@ -80,7 +108,9 @@ function* buildClusterIndexSteps(
   budget: SvdCharBudget,
 ): Generator<"step", Result<ClusterIndex, ParseFailureError<"limit">>, void> {
   const byPeriph = new Map<string, Map<string, ClusterNode>>();
+  const rootNodesByScope = new Map<SvdScopeTemplate, readonly ClusterNode[]>();
   const periphDerivedFrom = new Map<string, string | null>();
+  const idxState = { rootNodesByScope, budget, nextId: 0 };
   for (let p = 0; p < periphTpls.length; p += 1) {
     if ((p & 0x3ff) === 0 && p > 0) yield "step";
     const pt = periphTpls[p]!;
@@ -91,7 +121,7 @@ function* buildClusterIndexSteps(
       byPeriph.set(inst, pMap);
       periphDerivedFrom.set(inst, pt.derivedFrom);
     }
-    const lim = yield* indexPeripheralClustersSteps(pt, pMap, budget);
+    const lim = yield* indexPeripheralClustersSteps(pt, pMap, idxState);
     if (lim !== null) return err(lim);
   }
   const { firstOwner, nextOwner } = buildClusterOwnerLinks(
@@ -100,6 +130,7 @@ function* buildClusterIndexSteps(
   );
   return ok({
     byPeriph,
+    rootNodesByScope,
     firstOwner,
     nextOwner,
     rootCache: new Map(),
@@ -108,62 +139,66 @@ function* buildClusterIndexSteps(
   });
 }
 
-type ClusterResolveTask =
-  | {
-      readonly kind: "scope";
-      readonly pName: string;
-      readonly path: readonly string[];
-      readonly scope: SvdScopeTemplate;
-      readonly stage: "enter" | "finish";
-    }
-  | {
-      readonly kind: "cluster";
-      readonly node: ClusterNode;
-      readonly target: ClusterNode | null;
-      readonly stage: "enter" | "finish";
-    };
+interface ClusterNodeTask {
+  readonly node: ClusterNode;
+  readonly target: ClusterNode | null;
+  readonly stage: "enter" | "finish";
+}
 
 interface ClusterWorkState {
   readonly index: ClusterIndex;
-  readonly scopeMemo: Map<string, SvdScopeTemplate>;
-  readonly clusterMemo: Map<string, SvdClusterTemplate>;
-  readonly visiting: Set<string>;
+  readonly clusterMemo: Map<number, SvdClusterTemplate>;
+  readonly visiting: Set<number>;
   readonly unresolved: Set<string>;
   readonly budget: SvdCharBudget;
 }
 
-function* stepClusterTaskSteps(
+const finishClusterNodeTask = (
   ws: ClusterWorkState,
-  stack: ClusterResolveTask[],
-  task: Extract<ClusterResolveTask, { readonly kind: "cluster" }>,
-): Generator<"step", ParseFailureError<"limit"> | null, void> {
+  task: ClusterNodeTask,
+): ParseFailureError<"limit"> | null => {
   const { node } = task;
-  const childPath = [...node.enclosingPath, node.tpl.dim.nameAt(0)];
-  const scopeKey = compositeKey([node.pName, "__scope__", ...childPath]);
-  if (task.stage === "finish") {
-    ws.visiting.delete(node.key);
-    const ownScope = ws.scopeMemo.get(scopeKey) ?? node.tpl.scope;
-    const baseTpl =
-      task.target === null ? undefined : ws.clusterMemo.get(task.target.key);
-    if (baseTpl === undefined) {
-      ws.clusterMemo.set(node.key, { ...node.tpl, scope: ownScope });
-      return null;
-    }
-    const merged = mergeClusterScopes(baseTpl.scope, ownScope, ws.budget);
-    if (!merged.ok) return merged.error;
-    ws.clusterMemo.set(node.key, {
-      ...node.tpl,
-      ownAccess: node.tpl.ownAccess ?? baseTpl.ownAccess,
-      ownBitWidth: node.tpl.ownBitWidth ?? baseTpl.ownBitWidth,
-      scope: merged.value,
-    });
+  ws.visiting.delete(node.id);
+  const ownScope =
+    node.childNodes.length === 0
+      ? node.tpl.scope
+      : {
+          registers: node.tpl.scope.registers,
+          clusters: node.childNodes.map(
+            (cn) => ws.clusterMemo.get(cn.id) ?? cn.tpl,
+          ),
+        };
+  const baseTpl =
+    task.target === null ? undefined : ws.clusterMemo.get(task.target.id);
+  if (baseTpl === undefined) {
+    ws.clusterMemo.set(node.id, { ...node.tpl, scope: ownScope });
     return null;
   }
-  if (ws.clusterMemo.has(node.key)) return null;
+  const merged = mergeClusterScopes(baseTpl.scope, ownScope, ws.budget);
+  if (!merged.ok) return merged.error;
+  ws.clusterMemo.set(node.id, {
+    ...node.tpl,
+    ownAccess: node.tpl.ownAccess ?? baseTpl.ownAccess,
+    ownBitWidth: node.tpl.ownBitWidth ?? baseTpl.ownBitWidth,
+    scope: merged.value,
+  });
+  return null;
+};
+
+function* stepClusterNodeTaskSteps(
+  ws: ClusterWorkState,
+  stack: ClusterNodeTask[],
+  task: ClusterNodeTask,
+): Generator<"step", ParseFailureError<"limit"> | null, void> {
+  const { node } = task;
+  if (task.stage === "finish") return finishClusterNodeTask(ws, task);
+  if (ws.clusterMemo.has(node.id)) return null;
   const ref = node.tpl.derivedFrom;
-  if (ws.visiting.has(node.key)) {
-    ws.unresolved.add(`${node.pName}.${node.svdPath}->${ref ?? node.svdPath}`);
-    ws.clusterMemo.set(node.key, node.tpl);
+  if (ws.visiting.has(node.id)) {
+    const labelRes = formatClusterUnresolved(node, ref, ws.budget);
+    if (!labelRes.ok) return labelRes.error;
+    ws.unresolved.add(labelRes.value);
+    ws.clusterMemo.set(node.id, node.tpl);
     return null;
   }
   let target: ClusterNode | null = null;
@@ -176,25 +211,24 @@ function* stepClusterTaskSteps(
       ws.budget,
     );
     if (!foundRes.ok) return foundRes.error;
-    if (foundRes.value === null || ws.visiting.has(foundRes.value.key)) {
-      ws.unresolved.add(`${node.pName}.${node.svdPath}->${ref}`);
+    if (foundRes.value === null || ws.visiting.has(foundRes.value.id)) {
+      const labelRes = formatClusterUnresolved(node, ref, ws.budget);
+      if (!labelRes.ok) return labelRes.error;
+      ws.unresolved.add(labelRes.value);
     } else {
       target = foundRes.value;
     }
   }
-  ws.visiting.add(node.key);
-  stack.push(
-    { kind: "cluster", node, target, stage: "finish" },
-    {
-      kind: "scope",
-      pName: node.pName,
-      path: childPath,
-      scope: node.tpl.scope,
-      stage: "enter",
-    },
-  );
-  if (target !== null && !ws.clusterMemo.has(target.key)) {
-    stack.push({ kind: "cluster", node: target, target: null, stage: "enter" });
+  ws.visiting.add(node.id);
+  stack.push({ node, target, stage: "finish" });
+  for (let i = node.childNodes.length - 1; i >= 0; i -= 1) {
+    const child = node.childNodes[i]!;
+    if (!ws.clusterMemo.has(child.id)) {
+      stack.push({ node: child, target: null, stage: "enter" });
+    }
+  }
+  if (target !== null && !ws.clusterMemo.has(target.id)) {
+    stack.push({ node: target, target: null, stage: "enter" });
   }
   return null;
 }
@@ -213,60 +247,38 @@ function* resolvePeripheralRootScopesSteps(
 > {
   const ws: ClusterWorkState = {
     index,
-    scopeMemo: new Map(),
     clusterMemo: new Map(),
     visiting: new Set(),
     unresolved,
     budget,
   };
   const resolvedRootByRaw = new Map<SvdScopeTemplate, SvdScopeTemplate>();
-  const stack: ClusterResolveTask[] = [];
+  const stack: ClusterNodeTask[] = [];
   let steps = 0;
 
   for (const pt of periphTpls) {
     if (pt.rootScope === null) continue;
-    const pName = pt.pDim.nameAt(0);
-    stack.push({
-      kind: "scope",
-      pName,
-      path: [],
-      scope: pt.rootScope,
-      stage: "enter",
-    });
+    const rootNodes = index.rootNodesByScope.get(pt.rootScope);
+    if (rootNodes === undefined || rootNodes.length === 0) {
+      resolvedRootByRaw.set(pt.rootScope, pt.rootScope);
+      continue;
+    }
+    for (let i = rootNodes.length - 1; i >= 0; i -= 1) {
+      const rn = rootNodes[i]!;
+      if (!ws.clusterMemo.has(rn.id)) {
+        stack.push({ node: rn, target: null, stage: "enter" });
+      }
+    }
     while (stack.length > 0) {
       if ((++steps & 0x3ff) === 0) yield "step";
       const task = stack.pop()!;
-      if (task.kind === "cluster") {
-        const lim = yield* stepClusterTaskSteps(ws, stack, task);
-        if (lim !== null) return err(lim);
-        continue;
-      }
-      const sKey = compositeKey([task.pName, "__scope__", ...task.path]);
-      if (task.stage === "finish") {
-        const clusters = task.scope.clusters.map(
-          (cl) =>
-            ws.clusterMemo.get(
-              makeClusterNode(task.pName, task.path, cl).key,
-            ) ?? cl,
-        );
-        ws.scopeMemo.set(sKey, { registers: task.scope.registers, clusters });
-        continue;
-      }
-      if (ws.scopeMemo.has(sKey)) continue;
-      stack.push({ ...task, stage: "finish" });
-      for (let i = task.scope.clusters.length - 1; i >= 0; i -= 1) {
-        const node = makeClusterNode(
-          task.pName,
-          task.path,
-          task.scope.clusters[i]!,
-        );
-        stack.push({ kind: "cluster", node, target: null, stage: "enter" });
-      }
+      const lim = yield* stepClusterNodeTaskSteps(ws, stack, task);
+      if (lim !== null) return err(lim);
     }
-    resolvedRootByRaw.set(
-      pt.rootScope,
-      ws.scopeMemo.get(compositeKey([pName, "__scope__"])) ?? pt.rootScope,
-    );
+    resolvedRootByRaw.set(pt.rootScope, {
+      registers: pt.rootScope.registers,
+      clusters: rootNodes.map((rn) => ws.clusterMemo.get(rn.id) ?? rn.tpl),
+    });
   }
   return ok(resolvedRootByRaw);
 }

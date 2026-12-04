@@ -203,11 +203,10 @@ export const chargeRepBytes = (
   if (next > acc.maxRepresentationBytes) {
     return decodeLimit(
       FIRMWARE_REGISTER_BITFIELDS_FORMAT,
-      `Bitfield report requires at least ${String(next)} UTF-8 bytes, exceeding max_representation_bytes (${String(acc.maxRepresentationBytes)}).`,
+      `Bitfield report exceeded max_representation_bytes (${String(acc.maxRepresentationBytes)}).`,
       {
         name: "max_representation_bytes",
         maximum: acc.maxRepresentationBytes,
-        required: next,
       },
     );
   }
