@@ -929,18 +929,24 @@ const parseControl = (
   const fields = text === null ? undefined : deb822Paragraphs(text, 1)[0];
   const textField = (name: string): string | null =>
     nonempty(fields?.get(name));
+  const addControlIssue = (field: string, detail: string): void => {
+    issues.push({
+      kind: "malformed",
+      member: "control.tar",
+      field,
+      detail,
+      offset: null,
+    });
+  };
   const versionText = textField("version");
   let version: DebControl["version"] = null;
   if (versionText !== null) {
     const parsed = parseDebianVersion(versionText);
     if (parsed.upstream.length === 0 || parsed.revision === "")
-      issues.push({
-        kind: "malformed",
-        member: "control.tar",
-        field: "Version",
-        detail: "Version has an empty upstream version or Debian revision.",
-        offset: null,
-      });
+      addControlIssue(
+        "Version",
+        "Version has an empty upstream version or Debian revision.",
+      );
     else version = parsed;
   }
   const installedText = textField("installed-size");
@@ -948,13 +954,10 @@ const parseControl = (
   if (installedText !== null) {
     const parsed = parseDecimal(installedText);
     if (parsed === null)
-      issues.push({
-        kind: "malformed",
-        member: "control.tar",
-        field: "Installed-Size",
-        detail: "Installed-Size is not a non-negative integer.",
-        offset: null,
-      });
+      addControlIssue(
+        "Installed-Size",
+        "Installed-Size is not a non-negative integer.",
+      );
     else installed_size = parsed;
   }
   const essentialText = textField("essential");
@@ -963,14 +966,7 @@ const parseControl = (
     const lowered = essentialText.toLowerCase();
     if (lowered === "yes") essential = true;
     else if (lowered === "no") essential = false;
-    else
-      issues.push({
-        kind: "malformed",
-        member: "control.tar",
-        field: "Essential",
-        detail: "Essential is not yes or no.",
-        offset: null,
-      });
+    else addControlIssue("Essential", "Essential is not yes or no.");
   }
   const description = textField("description");
   const descriptionNewline =
@@ -1012,17 +1008,10 @@ const parseControl = (
       if (parsed.firstUnread !== null) {
         const name = DEB_CONTROL_RELATIONSHIP_NAMES[field];
         const first = ellipsisExcerpt(parsed.firstUnread, 120);
-        issues.push({
-          kind: "malformed",
-          member: "control.tar",
-          field: name,
-          detail: unreadableRelationshipsDetail(
-            name,
-            parsed.unreadCount,
-            first,
-          ),
-          offset: null,
-        });
+        addControlIssue(
+          name,
+          unreadableRelationshipsDetail(name, parsed.unreadCount, first),
+        );
       }
       return [field, parsed.groups];
     }),
@@ -1036,13 +1025,7 @@ const parseControl = (
       : [{ name, interpreter: interpreterLine(bytes), bytes: bytes.length }];
   });
   if (bytes !== undefined && text === null)
-    issues.push({
-      kind: "malformed",
-      member: "control.tar",
-      field: "control",
-      detail: "control is not valid UTF-8.",
-      offset: null,
-    });
+    addControlIssue("control", "control is not valid UTF-8.");
   const redactedHomepage = redactRecordedTransportUrl(textField("homepage"));
   if (redactedHomepage.url_credentials_redacted)
     limitations.push(
