@@ -6,6 +6,7 @@ import {
   isCountOption,
   optionFlagName,
 } from "./optionFields.js";
+import { isNumericCore } from "./options.js";
 
 /**
  * REA's argv parser for one command: binds tokens to the command's
@@ -117,9 +118,9 @@ const coerce = (value: unknown, schema: z.ZodObject, name: string): unknown => {
   return value;
 };
 
-/** Decimal options are a union of a number and a token pipe, not a bare number. */
+/** Decimal options are a union of a numeric core and a token pipe, not a bare number. */
 const isNumericOptionType = (type: z.ZodType): boolean => {
-  if (type instanceof z.ZodNumber) return true;
+  if (isNumericCore(type)) return true;
   if (!(type instanceof z.ZodUnion)) return false;
   return type.options.some(
     (option) => option instanceof z.ZodType && isNumericOptionType(option),
