@@ -125,14 +125,11 @@ configuration-level diagnostic while every original reference remains available.
 
 Failures apply to the whole file and return no partial inventory.
 
-Coverage is complete only when the devicetree and the image entries account
-for every byte up to the end of the file. Bytes after the last of them, such
-as an appended signature, metadata, a filesystem marker or padding to a flash
-block, are not exposed as entries. Coverage is then `unknown`, and a limitation
-gives their size and starting offset; the image entries remain available. The
-one exception is `mkimage -E` alignment: up to 7 zero bytes after the last
-external image are accounted for. Padding to a larger `-B` block size is
-reported like any other trailing bytes.
+Bytes after the devicetree and the last external image leave coverage
+`unknown`. A limitation gives their size and starting offset, and the image
+entries remain available. A zero-filled tail counts as `mkimage -E` padding
+when its length matches the final external image's default alignment. That
+alignment is eight bytes for `flat_dt` and four bytes for other images.
 
 ## Limits
 
