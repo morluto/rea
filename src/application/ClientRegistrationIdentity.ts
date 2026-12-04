@@ -10,7 +10,6 @@ import {
 } from "node:fs";
 import {
   basename,
-  delimiter,
   dirname,
   isAbsolute,
   join,
@@ -29,6 +28,7 @@ import {
   type JavaScriptRuntime,
 } from "../domain/runtimeVersion.js";
 import {
+  findExecutableOnPath,
   posixPathCandidates,
   windowsPathCandidates,
 } from "../process/executableSearch.js";
@@ -166,27 +166,7 @@ const resolveRuntimeExecutable = (
   if (runtime === javaScriptRuntime(process.versions).id) {
     return currentExecPath;
   }
-  const pathVariable =
-    platform === "win32"
-      ? (environment.PATH ?? environment.Path ?? "")
-      : (environment.PATH ?? "");
-  const candidateNames =
-    platform === "win32"
-      ? [`${runtime}.exe`, `${runtime}.cmd`, runtime]
-      : [runtime];
-  for (const directory of pathVariable.split(delimiter)) {
-    if (!directory) continue;
-    for (const candidate of candidateNames) {
-      const fullPath = absoluteCallerPath(`${directory}/${candidate}`);
-      try {
-        accessSync(fullPath, constants.X_OK);
-        return fullPath;
-      } catch {
-        // Continue searching PATH.
-      }
-    }
-  }
-  return runtime;
+  return findExecutableOnPath(runtime, environment, platform) ?? runtime;
 };
 
 /** Bind the selected REA entrypoint to the runtime already executing setup. */

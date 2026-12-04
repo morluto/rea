@@ -1,38 +1,25 @@
 import { execFileSync } from "node:child_process";
-import { accessSync, constants } from "node:fs";
-import { delimiter, isAbsolute } from "node:path";
+import { accessSync, constants, statSync } from "node:fs";
+import { isAbsolute } from "node:path";
 import { absoluteCallerPath } from "../filesystem/callerPath.js";
+import { HOST_PLATFORM } from "../platform/HostPlatform.js";
+import { findExecutableOnPath } from "../process/executableSearch.js";
 
-/** Locate an executable binary in PATH or common candidate directories. */
-const findExecutableInPath = (
-  binaryName: string,
-  environment: Readonly<Record<string, string | undefined>>,
+/** An executable `uv` in one of the installer's usual directories. */
+const findUvInDirectories = (
+  directories: readonly string[],
   platform: NodeJS.Platform,
-  fallbackDirectories: readonly string[] = [],
 ): string | undefined => {
-  const pathVariable =
-    platform === "win32"
-      ? (environment.PATH ?? environment.Path ?? "")
-      : (environment.PATH ?? "");
-  const directories = [
-    ...pathVariable.split(delimiter),
-    ...fallbackDirectories,
-  ].filter((directory): directory is string => directory.length > 0);
-
-  const candidateNames =
-    platform === "win32"
-      ? [`${binaryName}.exe`, `${binaryName}.cmd`, binaryName]
-      : [binaryName];
-
+  const name = platform === "win32" ? "uv.exe" : "uv";
   for (const directory of directories) {
-    for (const name of candidateNames) {
-      const fullPath = absoluteCallerPath(`${directory}/${name}`);
-      try {
-        accessSync(fullPath, constants.X_OK);
-        return fullPath;
-      } catch {
-        // Continue searching.
-      }
+    if (directory.length === 0 || !isAbsolute(directory)) continue;
+    const candidate = absoluteCallerPath(`${directory}/${name}`);
+    try {
+      if (platform !== "win32") accessSync(candidate, constants.X_OK);
+      if (statSync(candidate, { throwIfNoEntry: false })?.isFile() === true)
+        return candidate;
+    } catch {
+      // Not executable here; try the next directory.
     }
   }
   return undefined;
@@ -44,7 +31,7 @@ const findExecutableInPath = (
  */
 export const resolveUvPythonPath = (
   environment: Readonly<Record<string, string | undefined>> = process.env,
-  platform: NodeJS.Platform = process.platform,
+  platform: NodeJS.Platform = HOST_PLATFORM.platform,
 ): string | undefined => {
   if (
     typeof environment.REA_PWNTOOLS_PYTHON === "string" &&
@@ -63,7 +50,9 @@ export const resolveUvPythonPath = (
         ]
       : [`${userProfile}/.local/bin`, `${userProfile}/.cargo/bin`];
 
-  const uvBinary = findExecutableInPath("uv", environment, platform, fallbacks);
+  const uvBinary =
+    findExecutableOnPath("uv", environment, platform) ??
+    findUvInDirectories(fallbacks, platform);
   if (uvBinary === undefined) return undefined;
 
   try {

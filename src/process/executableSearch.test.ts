@@ -1,6 +1,10 @@
+import { chmod, mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
+import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 import {
+  findExecutableOnPath,
   posixPathCandidates,
   windowsPathCandidates,
 } from "./executableSearch.js";
@@ -265,5 +269,46 @@ describe("windowsPathCandidates", () => {
     expect(paths("java.exe", environment, { cwd: "C:\\" })).toEqual([
       "C:\\jdk\\bin\\java.exe",
     ]);
+  });
+});
+
+describe("findExecutableOnPath", () => {
+  it("returns the first executable file on PATH and skips directories and relative entries", async () => {
+    const root = await createTestTempDirectory("rea-find-executable-");
+    const windows = process.platform === "win32";
+    const name = windows ? "tool.exe" : "tool";
+    const shadow = join(root, "shadow");
+    const first = join(root, "first");
+    const second = join(root, "second");
+    await mkdir(join(shadow, name), { recursive: true });
+    await mkdir(first);
+    await mkdir(second);
+    for (const directory of [first, second]) {
+      await writeFile(join(directory, name), "");
+      await chmod(join(directory, name), 0o755);
+    }
+    const delimiter = windows ? ";" : ":";
+    const environment = {
+      PATH: ["relative", shadow, first, second].join(delimiter),
+      // Windows spells the candidate with the listed extension.
+      PATHEXT: ".exe",
+    };
+
+    expect(findExecutableOnPath("tool", environment, process.platform)).toBe(
+      join(first, name),
+    );
+    expect(
+      findExecutableOnPath("missing", environment, process.platform),
+    ).toBeUndefined();
+  });
+
+  it("finds nothing when Windows PATHEXT is invalid", () => {
+    expect(
+      findExecutableOnPath(
+        "tool",
+        { PATH: "C:\\tools", PATHEXT: "EXE" },
+        "win32",
+      ),
+    ).toBeUndefined();
   });
 });
