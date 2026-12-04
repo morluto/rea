@@ -802,6 +802,7 @@
 * **openapi:** share path operation context ([#16309](https://github.com/morluto/rea/issues/16309)) ([5dd322b](https://github.com/morluto/rea/commit/5dd322bc9c595c97dfe2159cb1c93e58040cabba))
 * **ota:** share partition metadata projection ([#15473](https://github.com/morluto/rea/issues/15473)) ([97364a1](https://github.com/morluto/rea/commit/97364a1bda8be89661b4268b7bbb3bc9650b2f9b))
 * **ota:** share readable major-version decoding ([#16792](https://github.com/morluto/rea/issues/16792)) ([0363798](https://github.com/morluto/rea/commit/03637981800f43502d888411579e98514b236176))
+* **ota:** share safe metadata integer conversion ([#16868](https://github.com/morluto/rea/issues/16868)) ([fc0b425](https://github.com/morluto/rea/commit/fc0b42544cb899355f7c0855343075542d4b3776))
 * **package:** reuse the archive membership index ([#16083](https://github.com/morluto/rea/issues/16083)) ([ac13b8f](https://github.com/morluto/rea/commit/ac13b8f3a64bde4c4a6d59f188411fd22c992d6d))
 * **package:** reuse the installed PTY capability probe ([#16080](https://github.com/morluto/rea/issues/16080)) ([f5e448a](https://github.com/morluto/rea/commit/f5e448aa73988a352c39890d0ab0106b6a52dfe7))
 * **package:** share the update CLI probe ([#16085](https://github.com/morluto/rea/issues/16085)) ([eeeb1f4](https://github.com/morluto/rea/commit/eeeb1f43d0fa25aa5ed65153af684fa158521259))
