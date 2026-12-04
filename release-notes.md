@@ -1035,6 +1035,7 @@
 * **mcp:** share Rust report validation fixtures ([#16371](https://github.com/morluto/rea/issues/16371)) ([236655a](https://github.com/morluto/rea/commit/236655afe2ca3cf3b2c3758e81a854d5a4a9c845))
 * **mcp:** share server result readers ([#15174](https://github.com/morluto/rea/issues/15174)) ([0460fb7](https://github.com/morluto/rea/commit/0460fb757a990d30233524a6dbce4d9fb1b17fea))
 * **mcp:** share source publication recovery setup ([#16203](https://github.com/morluto/rea/issues/16203)) ([b911b39](https://github.com/morluto/rea/commit/b911b391e8b4ec975ca3c8a545baaf0d831cb560))
+* **mcp:** share source publication router fixtures ([#16526](https://github.com/morluto/rea/issues/16526)) ([e8ca68f](https://github.com/morluto/rea/commit/e8ca68f6371e36677ed950488dd5c8274ae115d5))
 * **mcp:** share web bundle view fixture calls ([#16352](https://github.com/morluto/rea/issues/16352)) ([80108ae](https://github.com/morluto/rea/commit/80108ae89e6df3ee5a979ac22329f5c9c60ec287))
 * **mega-drive:** share refusal reader setup ([#16144](https://github.com/morluto/rea/issues/16144)) ([db25a43](https://github.com/morluto/rea/commit/db25a43c97545a22f73238dace4cb727c4eb8934))
 * **model:** share cancellation read spy ([#15782](https://github.com/morluto/rea/issues/15782)) ([34abfa1](https://github.com/morluto/rea/commit/34abfa167c366bd9cc0fe5dd952b32247220bbbe))
