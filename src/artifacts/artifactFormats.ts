@@ -635,6 +635,7 @@ const NON_ZIP_FORMATS = {
   "windows-shortcut": described("windows-shortcut", plain),
   "python-pyc": described("python-pyc", plain),
   devicetree: described("devicetree", plain),
+  "unreal-pak": described("unreal-pak", plain),
   "esp-nvs": described("esp-nvs", plain),
   deb: described("deb", plain),
   "labview-rsrc": described("labview-rsrc", plain),

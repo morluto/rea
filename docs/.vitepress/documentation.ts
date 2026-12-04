@@ -453,6 +453,7 @@ export const documentationSections = [
       guideAtRoute("Erlang BEAM files", "/erlang-beam"),
       guideAtRoute("Godot PCK archives", "/godot-pck"),
       guideAtRoute("UnityFS AssetBundle archives", "/unityfs"),
+      guideAtRoute("Unreal pak indexes", "/unreal-pak"),
       guideAtRoute("iNES containers", "/ines-containers"),
       {
         text: "Nintendo DS ROMs",

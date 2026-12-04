@@ -40,6 +40,7 @@ import * as vsixPackageModule from "./cli/vsixPackageCommands.js";
 import * as ociImageLayoutModule from "./cli/ociImageLayoutCommands.js";
 import * as yaraModule from "./cli/yaraCommands.js";
 import * as erlangModule from "./cli/erlangCommands.js";
+import * as unrealModule from "./cli/unrealCommands.js";
 import * as v8CodeCacheModule from "./cli/v8CodeCacheCommands.js";
 import * as mavenGradleMetadataModule from "./cli/mavenGradleMetadataCommands.js";
 import * as sqliteModule from "./cli/sqliteCommands.js";
@@ -108,6 +109,7 @@ const CLI_COMMAND_MODULES: CliCommandModules = {
   ociImageLayout: ociImageLayoutModule,
   yara: yaraModule,
   erlang: erlangModule,
+  unreal: unrealModule,
   v8CodeCache: v8CodeCacheModule,
   mavenGradleMetadata: mavenGradleMetadataModule,
   sqlite: sqliteModule,

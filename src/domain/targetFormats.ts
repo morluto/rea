@@ -73,6 +73,7 @@ export const BINARY_TARGET_FORMAT_KINDS = {
   "windows-shortcut": "artifact",
   "python-pyc": "artifact",
   devicetree: "artifact",
+  "unreal-pak": "artifact",
   "esp-nvs": "artifact",
   deb: "artifact",
   "labview-rsrc": "artifact",
