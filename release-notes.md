@@ -1170,6 +1170,7 @@
 * **release:** share checkpoint migration fixtures ([#16521](https://github.com/morluto/rea/issues/16521)) ([ce43425](https://github.com/morluto/rea/commit/ce43425191b987d54d017ce7dcb7af4b42f11f04))
 * **release:** share manifest check fixtures ([#16505](https://github.com/morluto/rea/issues/16505)) ([76cb7f3](https://github.com/morluto/rea/commit/76cb7f37e751c3ec9ccdb8c7201bb2f253059a62))
 * **release:** share publication verification fixture calls ([#15954](https://github.com/morluto/rea/issues/15954)) ([e59e558](https://github.com/morluto/rea/commit/e59e5589931a6901cbc477a48d77bfc3d49d2399))
+* **release:** share workflow step command fixtures ([#16618](https://github.com/morluto/rea/issues/16618)) ([98f5910](https://github.com/morluto/rea/commit/98f5910898909755574d8e4f0a25a174e581d3ad))
 * require a matcher for every toThrow assertion ([#15577](https://github.com/morluto/rea/issues/15577)) ([6991e73](https://github.com/morluto/rea/commit/6991e735a27e5c6bcf19483f9968ac2ecd4e308a))
 * **resources:** reuse artifact lease owner fixture ([#16022](https://github.com/morluto/rea/issues/16022)) ([616005e](https://github.com/morluto/rea/commit/616005e7c5cc58841f299f6dcaf363b512a3f2b0))
 * **resources:** reuse bundle cleanup promise fixtures ([#15715](https://github.com/morluto/rea/issues/15715)) ([35a4370](https://github.com/morluto/rea/commit/35a43708bfa33c97bdb9e9da2e1fa6a7942eb241))
