@@ -829,6 +829,7 @@
 * **test:** reuse sorted discovery inventory ([#16413](https://github.com/morluto/rea/issues/16413)) ([f58f8d8](https://github.com/morluto/rea/commit/f58f8d8afa0f54b3d35cdda5a16405f2e53e1342))
 * **test:** share allocation report discovery filter ([#16427](https://github.com/morluto/rea/issues/16427)) ([bf8a092](https://github.com/morluto/rea/commit/bf8a092ddee52875201921c7c4cda5ed52f02554))
 * **test:** share required readiness stage summary ([#16434](https://github.com/morluto/rea/issues/16434)) ([94c0ca8](https://github.com/morluto/rea/commit/94c0ca874b8ac9d755c9af971cc0c1a1ae9e727c))
+* **tests:** reuse the devicetree CLI evidence reader ([#16744](https://github.com/morluto/rea/issues/16744)) ([1dd7550](https://github.com/morluto/rea/commit/1dd7550819f9049dd4b442d813325b31795e001d))
 * **text:** share unpaired surrogate checks ([#15770](https://github.com/morluto/rea/issues/15770)) ([8f8a853](https://github.com/morluto/rea/commit/8f8a8539fc066a3d7f330ea2658171b455fa303b))
 * **tooling:** collect module boundary facts in one pass ([#16111](https://github.com/morluto/rea/issues/16111)) ([6877531](https://github.com/morluto/rea/commit/6877531eae47a350a6a8548c5ba2071608f6d3a1))
 * **tooling:** share generated artifact check mode ([#16063](https://github.com/morluto/rea/issues/16063)) ([fe64c85](https://github.com/morluto/rea/commit/fe64c8571b38e03c10a00063baed43e75b228a50))
