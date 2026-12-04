@@ -16,15 +16,14 @@ import {
   binaryDatePrecisionOverlapLimitation,
   negativeZeroReal,
   negativeZeroRealLimitation,
-  nonFiniteRealLimitation,
   projectPlistValue,
+  projectedScalarLimitations,
   MAX_NATIVE_PLIST_NESTING_DEPTH,
-  unknownDateLimitation,
-  unknownScalarLimitation,
   type ProjectedPlistValue,
   PlistNestingLimitError,
 } from "../../domain/apple/plistValue.js";
 import { parseXmlPropertyList } from "../../domain/propertyListKeys.js";
+import { xmlElementDepthConstraint } from "../../domain/xmlDocument.js";
 import {
   malformedInput,
   type ParseFailureError,
@@ -139,11 +138,16 @@ const plistDecodeBudgetError = (
  */
 const plistOutputError = (cause: unknown, reason?: string): PlistParseError => {
   if (cause instanceof InternalInvariantError) throw cause;
-  return cause instanceof PlistNestingLimitError
-    ? plistNestingError(cause)
-    : new AnalysisOutputError("inspect_plist", reason ?? errorMessage(cause), {
-        cause,
-      });
+  if (cause instanceof PlistNestingLimitError) return plistNestingError(cause);
+  const xmlDepth = xmlElementDepthConstraint("inspect_plist", undefined, cause);
+  if (xmlDepth !== undefined) return xmlDepth;
+  return new AnalysisOutputError(
+    "inspect_plist",
+    reason ?? errorMessage(cause),
+    {
+      cause,
+    },
+  );
 };
 
 /**
@@ -422,21 +426,6 @@ export const parsePlistBinary = (
     return err(plistOutputError(cause));
   }
 };
-
-const projectedScalarLimitations = (
-  projected: ProjectedPlistValue,
-): string[] => [
-  ...(projected.nonFiniteRealCount === 0
-    ? []
-    : [nonFiniteRealLimitation(projected.nonFiniteRealCount)]),
-  ...negativeZeroLimitations(projected.negativeZeroRealCount),
-  ...(projected.unknownDateCount === 0
-    ? []
-    : [unknownDateLimitation(projected.unknownDateCount)]),
-  ...(projected.unknownScalarCount === 0
-    ? []
-    : [unknownScalarLimitation(projected.unknownScalarCount)]),
-];
 
 const negativeZeroLimitations = (count: number): string[] =>
   count === 0 ? [] : [negativeZeroRealLimitation(count)];

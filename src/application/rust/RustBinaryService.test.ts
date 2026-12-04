@@ -7,6 +7,7 @@ import {
 import { parseEvidence, type Evidence } from "../../domain/evidence.js";
 import type { RustBinary } from "../../domain/rust/rustBinary.js";
 import { ok } from "../../domain/result.js";
+import type { RustBinaryPort } from "../../ports/rust/RustBinaryPort.js";
 import { RustBinaryService } from "./RustBinaryService.js";
 
 const identity = {
@@ -14,6 +15,9 @@ const identity = {
   name: "Source-owned Rust reader seam",
   version: "1",
 };
+const rustService = (inspect: RustBinaryPort["inspect"]): RustBinaryService =>
+  new RustBinaryService({ close: async () => {}, identity, inspect });
+
 const report: RustBinary = {
   artifact: { path: "/artifacts/program", sha256: "a".repeat(64), bytes: 128 },
   format: "elf",
@@ -50,13 +54,9 @@ const report: RustBinary = {
 
 it("rejects a relative path and extra arguments before reading", async () => {
   let calls = 0;
-  const service = new RustBinaryService({
-    close: async () => {},
-    identity,
-    inspect: () => {
-      calls += 1;
-      return Promise.resolve(ok(report));
-    },
+  const service = rustService(() => {
+    calls += 1;
+    return Promise.resolve(ok(report));
   });
   const relative = await service.inspect({ path: "program" });
   const extra = await service.inspect({
@@ -71,11 +71,9 @@ it("rejects a relative path and extra arguments before reading", async () => {
 });
 
 it("records the selected artifact and the dependency section range", async () => {
-  const result = await new RustBinaryService({
-    close: async () => {},
-    identity,
-    inspect: () => Promise.resolve(ok(report)),
-  }).inspect({ path: report.artifact.path });
+  const result = await rustService(() => Promise.resolve(ok(report))).inspect({
+    path: report.artifact.path,
+  });
   if (!result.ok) throw result.error;
   expect(result.value).toMatchObject({
     confidence: "observed",
@@ -90,11 +88,9 @@ it("records the selected artifact and the dependency section range", async () =>
     ...report,
     artifact: { ...report.artifact, path: "/artifacts/other" },
   };
-  const invalid = await new RustBinaryService({
-    close: async () => {},
-    identity,
-    inspect: () => Promise.resolve(ok(mismatched)),
-  }).inspect({ path: report.artifact.path });
+  const invalid = await rustService(() =>
+    Promise.resolve(ok(mismatched)),
+  ).inspect({ path: report.artifact.path });
   expect(invalid.ok).toBe(false);
   if (!invalid.ok) expect(invalid.error).toBeInstanceOf(AnalysisOutputError);
 });
@@ -108,11 +104,9 @@ it("rejects a cycle claim the package dependencies do not contain", async () => 
       cyclic_dependency_indices: [0],
     },
   };
-  const result = await new RustBinaryService({
-    close: async () => {},
-    identity,
-    inspect: () => Promise.resolve(ok(invalidReport)),
-  }).inspect({ path: report.artifact.path });
+  const result = await rustService(() =>
+    Promise.resolve(ok(invalidReport)),
+  ).inspect({ path: report.artifact.path });
   expect(result.ok).toBe(false);
   if (!result.ok) expect(result.error).toBeInstanceOf(AnalysisOutputError);
 });
@@ -120,13 +114,9 @@ it("rejects a cycle claim the package dependencies do not contain", async () => 
 it("retains completed Rust Evidence on late cancellation and keeps output failure precedence", async () => {
   const controller = new AbortController();
   const reason = { request: "late Rust cancellation" };
-  const service = new RustBinaryService({
-    close: async () => {},
-    identity,
-    inspect: () => {
-      controller.abort(reason);
-      return Promise.resolve(ok(report));
-    },
+  const service = rustService(() => {
+    controller.abort(reason);
+    return Promise.resolve(ok(report));
   });
   const cancelled = await service.inspect(
     { path: report.artifact.path },
@@ -145,13 +135,9 @@ it("retains completed Rust Evidence on late cancellation and keeps output failur
     ...report,
     artifact: { ...report.artifact, path: "/artifacts/other" },
   };
-  const invalid = await new RustBinaryService({
-    close: async () => {},
-    identity,
-    inspect: () => {
-      invalidController.abort();
-      return Promise.resolve(ok(mismatched));
-    },
+  const invalid = await rustService(() => {
+    invalidController.abort();
+    return Promise.resolve(ok(mismatched));
   }).inspect(
     { path: report.artifact.path },
     { signal: invalidController.signal },
@@ -183,11 +169,9 @@ it.each([
       dependency_edges: [edge],
     },
   };
-  const result = await new RustBinaryService({
-    close: async () => {},
-    identity,
-    inspect: () => Promise.resolve(ok(invalidReport)),
-  }).inspect({ path: report.artifact.path });
+  const result = await rustService(() =>
+    Promise.resolve(ok(invalidReport)),
+  ).inspect({ path: report.artifact.path });
   expect(result.ok).toBe(false);
   if (!result.ok) expect(result.error).toBeInstanceOf(AnalysisOutputError);
 });
@@ -209,13 +193,9 @@ it.each([
     const controller = new AbortController();
     controller.abort(reason);
     let calls = 0;
-    const service = new RustBinaryService({
-      close: async () => {},
-      identity,
-      inspect: async () => {
-        calls += 1;
-        throw new Error("cancelled admission must not invoke the reader");
-      },
+    const service = rustService(async () => {
+      calls += 1;
+      throw new Error("cancelled admission must not invoke the reader");
     });
     const result = await service.inspect(null, { signal: controller.signal });
     if (result.ok) throw new Error("expected cancelled admission");
@@ -231,13 +211,9 @@ it.each([
 
 it("requires retention and rejects contradictory detail before invoking the reader", async () => {
   let calls = 0;
-  const service = new RustBinaryService({
-    close: async () => {},
-    identity,
-    inspect: async () => {
-      calls++;
-      return ok(report);
-    },
+  const service = rustService(async () => {
+    calls++;
+    return ok(report);
   });
   const missing = await service.inspect({
     path: report.artifact.path,
@@ -256,13 +232,9 @@ it("requires retention and rejects contradictory detail before invoking the read
 
 it("retains the unchanged parent and keeps delivery selectors out of provider inputs", async () => {
   const inputs: unknown[] = [];
-  const service = new RustBinaryService({
-    close: async () => {},
-    identity,
-    inspect: async (input) => {
-      inputs.push(input);
-      return ok(report);
-    },
+  const service = rustService(async (input) => {
+    inputs.push(input);
+    return ok(report);
   });
   const first = await service.inspect({ path: report.artifact.path });
   const explicit = await service.inspect({

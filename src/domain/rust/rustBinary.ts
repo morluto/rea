@@ -1,4 +1,6 @@
+import { appendToMapList } from "../appendToMapList.js";
 import { z } from "zod";
+import { rustDependencyBudgetFields } from "./rustDependencyBudget.js";
 import {
   RUST_PRODUCER_DEFAULTS,
   rustProducerLimitsField,
@@ -17,6 +19,11 @@ import {
   machoSliceArchitectureSchema,
   machoTargetSelectionSchema,
 } from "../apple/machoTargetSelection.js";
+import { maxStructureBytesSchema } from "../native/nativeStructureBudget.js";
+import {
+  parameterBudgetLimit,
+  type ParameterBudget,
+} from "../parameterBudget.js";
 import {
   MAX_CARGO_GIT_SLUG_BYTES,
   MAX_CARGO_REGISTRY_INDEX_BYTES,
@@ -204,6 +211,22 @@ export const rustcVersionsSchema = z.strictObject({
   truncated: z.boolean(),
 });
 
+/** `max_wasm_sections`: WebAssembly sections walked in one module. */
+export const RUST_WASM_SECTION_BUDGET = {
+  minimum: 1,
+  maximum: 16_777_216,
+  default_value: 65_536,
+  unit: "count",
+} as const satisfies ParameterBudget;
+
+/** The `max_wasm_sections` control that stopped a section walk. */
+export const rustWasmSectionLimit = (effectiveValue: number) =>
+  parameterBudgetLimit(
+    "max_wasm_sections",
+    RUST_WASM_SECTION_BUDGET,
+    effectiveValue,
+  );
+
 /** Plain input shape reused by query and CLI request schemas before refinement. */
 export const inspectRustBinaryInputObjectSchema = z.strictObject({
   path: absoluteLocalPathStringSchema.describe(
@@ -222,6 +245,15 @@ export const inspectRustBinaryInputObjectSchema = z.strictObject({
     )
     .exactOptional(),
   producer_limits: rustProducerLimitsField,
+  max_structure_bytes: maxStructureBytesSchema,
+  max_wasm_sections: z
+    .int()
+    .min(RUST_WASM_SECTION_BUDGET.minimum)
+    .max(RUST_WASM_SECTION_BUDGET.maximum)
+    .exactOptional()
+    .describe(
+      "Maximum WebAssembly sections to walk (default 65536); each costs a frame read",
+    ),
   max_rustc_hashes: z
     .int()
     .positive()
@@ -229,6 +261,7 @@ export const inspectRustBinaryInputObjectSchema = z.strictObject({
     .describe(
       `Maximum distinct inferred compiler paths to retain (default ${String(DEFAULT_RUSTC_HASH_LIMIT)}). Omitted paths leave compiler coverage partial without discarding dependency facts. Raise this value on the next call to recover a larger prefix; complete-report byte admission still applies.`,
     ),
+  ...rustDependencyBudgetFields,
 });
 
 /** Shared option-dependency check for provider and delivery request schemas. */
@@ -406,9 +439,7 @@ const checkPackages = (
       );
       continue;
     }
-    const grouped = edgesByPackage.get(edge.from_index);
-    if (grouped === undefined) edgesByPackage.set(edge.from_index, [edge]);
-    else grouped.push(edge);
+    appendToMapList(edgesByPackage, edge.from_index, edge);
   }
   for (const [packageIndex, pkg] of metadata.packages.entries()) {
     if (pkg.root) roots.push(packageIndex);

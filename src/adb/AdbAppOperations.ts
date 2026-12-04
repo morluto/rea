@@ -1,8 +1,10 @@
-import type { AnalysisCapturedOutput } from "../domain/analysisErrorBase.js";
-import type { AnalysisError } from "../domain/analysisErrorBase.js";
+import type {
+  AnalysisCapturedOutput,
+  AnalysisError,
+} from "../domain/analysisErrorBase.js";
 import {
   AnalysisOutputError,
-  AnalysisUnsupportedTargetError,
+  unsupportedTarget,
 } from "../domain/analysisErrorCore.js";
 import {
   adbResultSchemas,
@@ -80,9 +82,10 @@ export const uninstallAdbPackageOperation = async (
     );
   if (verdict.status === "failure")
     return err(
-      new AnalysisUnsupportedTargetError(
+      unsupportedTarget(
         operation,
         input.serial,
+        "android-package",
         verdict.reason,
       ),
     );
@@ -133,15 +136,34 @@ export const startAdbAppOperation = async (
     signal,
   );
   if (!resolved.ok) return resolved;
-  const component = parseResolveActivityOutput(resolved.value.stdout);
-  if (component === null)
+  const launcher = parseResolveActivityOutput(
+    resolved.value.stdout,
+    input.package,
+  );
+  if (launcher.status === "not_found")
     return err(
-      new AnalysisUnsupportedTargetError(
+      unsupportedTarget(
         operation,
         input.serial,
+        "android-package",
         `No launcher activity is declared for ${input.package}`,
       ),
     );
+  if (launcher.status === "unknown")
+    return err(
+      new AnalysisOutputError(
+        operation,
+        `ADB returned no valid launcher component for ${input.package}`,
+        {
+          capturedOutput: {
+            stdout: resolved.value.stdout,
+            stderr: resolved.value.stderr,
+            truncated: false,
+          },
+        },
+      ),
+    );
+  const { component } = launcher;
   return runAmStart(
     operation,
     selection,
@@ -279,9 +301,10 @@ const runAmStart = async (
       if (verdict.status !== "refused" || verdict.startedActivity === null)
         return failure;
       const { partialObservation } = buildActivityObservation(verdict);
-      return new AnalysisUnsupportedTargetError(
+      return unsupportedTarget(
         operation,
         serial,
+        "android-package",
         verdict.reason ?? "am start refused the intent",
         { capturedOutput: run.capturedOutput, partialObservation },
       );
@@ -299,9 +322,10 @@ const runAmStart = async (
   const { result, partialObservation } = buildActivityObservation(verdict);
   if (verdict.status === "refused") {
     return err(
-      new AnalysisUnsupportedTargetError(
+      unsupportedTarget(
         operation,
         serial,
+        "android-package",
         verdict.reason ?? "am start refused the intent",
         { capturedOutput, partialObservation },
       ),

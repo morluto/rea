@@ -1286,13 +1286,25 @@ it("keeps default reader reports unchanged while inferring crates through native
       undefined,
       undefined,
       pause,
+      undefined,
+      undefined,
+      undefined,
       { includeInferredCrates: false },
     );
     expect(disabled).toEqual(baseline);
     const { inferred_crates, rustc_versions, ...observed } =
-      await readRustBinaryImageFromHandle(source, undefined, undefined, pause, {
-        includeInferredCrates: true,
-      });
+      await readRustBinaryImageFromHandle(
+        source,
+        undefined,
+        undefined,
+        pause,
+        undefined,
+        undefined,
+        undefined,
+        {
+          includeInferredCrates: true,
+        },
+      );
     expect(observed).toEqual(baseline);
     expect(inferred_crates?.items).toEqual([
       expect.objectContaining({

@@ -8,6 +8,7 @@ import {
 import { parseDwarfCompileUnits } from "./DwarfUnitParser.js";
 import {
   abbrevTable,
+  compileUnitAbbrev,
   compileUnit,
   frameUnit,
   namedUnit,
@@ -187,16 +188,9 @@ it.each([
     const contribution = (value: number): Buffer =>
       frameUnit(Buffer.concat([header, offset(value)]), little, dwarf64);
     const strOffsets = Buffer.concat([contribution(0), contribution(8)]);
-    const abbrev = abbrevTable([
-      {
-        code: 1,
-        tag: 0x11,
-        children: false,
-        attributes: [
-          { name: 0x03, form: 0x1a },
-          { name: 0x72, form: 0x17 },
-        ],
-      },
+    const abbrev = compileUnitAbbrev([
+      { name: 0x03, form: 0x1a },
+      { name: 0x72, form: 0x17 },
     ]);
     const parse = (index: number, origin = base, table: Buffer = strOffsets) =>
       walk(
@@ -230,16 +224,9 @@ it.each([
 );
 
 it("decodes chained indirect forms and the following DIE attributes", () => {
-  const abbrev = abbrevTable([
-    {
-      code: 1,
-      tag: 0x11,
-      children: false,
-      attributes: [
-        { name: 0x03, form: 0x16 },
-        { name: 0x25, form: 0x08 },
-      ],
-    },
+  const abbrev = compileUnitAbbrev([
+    { name: 0x03, form: 0x16 },
+    { name: 0x25, form: 0x08 },
   ]);
   const parsed = walk(
     compileUnit({
@@ -257,14 +244,7 @@ it("decodes chained indirect forms and the following DIE attributes", () => {
 });
 
 it("stops a truncated indirect chain without consuming the next unit", () => {
-  const abbrev = abbrevTable([
-    {
-      code: 1,
-      tag: 0x11,
-      children: false,
-      attributes: [{ name: 0x03, form: 0x16 }],
-    },
-  ]);
+  const abbrev = compileUnitAbbrev([{ name: 0x03, form: 0x16 }]);
   const parsed = walk(
     Buffer.concat([
       compileUnit({ attributes: [Buffer.alloc(4096, 0x16)] }),
@@ -278,14 +258,7 @@ it("stops a truncated indirect chain without consuming the next unit", () => {
 });
 
 it("charges indirect form chains against a shared decode allowance", () => {
-  const abbrev = abbrevTable([
-    {
-      code: 1,
-      tag: 0x11,
-      children: false,
-      attributes: [{ name: 0x03, form: 0x16 }],
-    },
-  ]);
+  const abbrev = compileUnitAbbrev([{ name: 0x03, form: 0x16 }]);
   const chain = (hops: number) =>
     compileUnit({
       attributes: [Buffer.alloc(hops, 0x16), uleb(0x08), Buffer.from("a.c\0")],
@@ -322,14 +295,7 @@ it("charges indirect form chains against a shared decode allowance", () => {
 });
 
 it("stays complete when a walk uses exactly the decode allowance", () => {
-  const abbrev = abbrevTable([
-    {
-      code: 1,
-      tag: 0x11,
-      children: false,
-      attributes: [{ name: 0x03, form: 0x16 }],
-    },
-  ]);
+  const abbrev = compileUnitAbbrev([{ name: 0x03, form: 0x16 }]);
   // One step for the read and one per DW_FORM_indirect hop: hops + 2 steps.
   const chain = (hops: number) =>
     compileUnit({
@@ -352,19 +318,12 @@ it("does not read strx, GNU str indexes, or str_offsets_base while ET_REL reloca
   const strOffsets = Buffer.alloc(8);
   strOffsets.writeUInt32LE(0, 0);
   strOffsets.writeUInt32LE(6, 4);
-  const abbrev = abbrevTable([
-    {
-      code: 1,
-      tag: 0x11,
-      children: false,
-      attributes: [
-        { name: 0x03, form: 0x1a },
-        { name: 0x1b, form: 0x25 },
-        { name: 0x25, form: 0x1f02 },
-        { name: 0x76, form: 0x1a },
-        { name: 0x72, form: 0x17 },
-      ],
-    },
+  const abbrev = compileUnitAbbrev([
+    { name: 0x03, form: 0x1a },
+    { name: 0x1b, form: 0x25 },
+    { name: 0x25, form: 0x1f02 },
+    { name: 0x76, form: 0x1a },
+    { name: 0x72, form: 0x17 },
   ]);
   const info = compileUnit({
     version: 5,
@@ -406,14 +365,7 @@ it("does not read strx, GNU str indexes, or str_offsets_base while ET_REL reloca
     "Relocatable ELF debug relocations were not applied",
     "Relocatable ELF debug relocations were not applied",
   ]);
-  const gnuAbbrev = abbrevTable([
-    {
-      code: 1,
-      tag: 0x11,
-      children: false,
-      attributes: [{ name: 0x03, form: 0x1f02 }],
-    },
-  ]);
+  const gnuAbbrev = compileUnitAbbrev([{ name: 0x03, form: 0x1f02 }]);
   const gnuInfo = compileUnit({ version: 4, attributes: [uleb(0)] });
   expect(walk(gnuInfo, gnuAbbrev, { str, strOffsets }).units[0]?.name).toEqual({
     state: "present",
@@ -435,16 +387,9 @@ it("does not read strx, GNU str indexes, or str_offsets_base while ET_REL reloca
       dwarf64: true,
       attributes: [uleb(0), Buffer.alloc(8, 0xff)],
     }),
-    abbrevTable([
-      {
-        code: 1,
-        tag: 0x11,
-        children: false,
-        attributes: [
-          { name: 0x03, form: 0x1a },
-          { name: 0x72, form: 0x17 },
-        ],
-      },
+    compileUnitAbbrev([
+      { name: 0x03, form: 0x1a },
+      { name: 0x72, form: 0x17 },
     ]),
     { str, strOffsets, debugRelocationsUnapplied: true },
   );
@@ -502,13 +447,8 @@ it("keeps an unsupported version unknown and names Rust from implicit_const", ()
     name: { state: "unknown", value: null },
   });
   expect(unsupported.units[0]?.issues[0]?.code).toBe("unsupported_version");
-  const abbrev = abbrevTable([
-    {
-      code: 1,
-      tag: 0x11,
-      children: false,
-      attributes: [{ name: 0x13, form: 0x21, implicit: 0x1c }],
-    },
+  const abbrev = compileUnitAbbrev([
+    { name: 0x13, form: 0x21, implicit: 0x1c },
   ]);
   const rust = walk(compileUnit({ attributes: [] }), abbrev);
   expect(rust.units[0]).toMatchObject({
@@ -534,16 +474,9 @@ it("reads DW_AT_GNU_dwo_name and does not take DW_AT_GNU_dwo_id for a name", () 
       version: 4,
       attributes: [Buffer.from("main.dwo\0", "latin1"), Buffer.alloc(8, 0xab)],
     }),
-    abbrevTable([
-      {
-        code: 1,
-        tag: 0x11,
-        children: false,
-        attributes: [
-          { name: 0x2130, form: 0x08 },
-          { name: 0x2131, form: 0x07 },
-        ],
-      },
+    compileUnitAbbrev([
+      { name: 0x2130, form: 0x08 },
+      { name: 0x2131, form: 0x07 },
     ]),
   );
   expect(skeleton.units[0]).toMatchObject({
@@ -552,14 +485,7 @@ it("reads DW_AT_GNU_dwo_name and does not take DW_AT_GNU_dwo_id for a name", () 
   });
   const idOnly = walk(
     compileUnit({ version: 4, attributes: [Buffer.alloc(8, 0xab)] }),
-    abbrevTable([
-      {
-        code: 1,
-        tag: 0x11,
-        children: false,
-        attributes: [{ name: 0x2131, form: 0x07 }],
-      },
-    ]),
+    compileUnitAbbrev([{ name: 0x2131, form: 0x07 }]),
   );
   expect(idOnly.units[0]).toMatchObject({
     dwo_name: { state: "absent", value: null },
@@ -568,14 +494,7 @@ it("reads DW_AT_GNU_dwo_name and does not take DW_AT_GNU_dwo_id for a name", () 
 });
 
 it("keeps stmt_list unresolved while ET_REL relocations are unapplied", () => {
-  const abbrev = abbrevTable([
-    {
-      code: 1,
-      tag: 0x11,
-      children: false,
-      attributes: [{ name: 0x10, form: 0x17 }],
-    },
-  ]);
+  const abbrev = compileUnitAbbrev([{ name: 0x10, form: 0x17 }]);
   const info = compileUnit({ attributes: [Buffer.alloc(4)] });
   expect(walk(info, abbrev).units[0]?.stmt_list).toEqual({
     state: "present",
@@ -592,23 +511,14 @@ it("keeps stmt_list unresolved while ET_REL relocations are unapplied", () => {
       detail: "Relocatable ELF debug relocations were not applied",
     },
   ]);
-  const absent = walk(
-    compileUnit({ attributes: [] }),
-    abbrevTable([{ code: 1, tag: 0x11, children: false, attributes: [] }]),
-    { debugRelocationsUnapplied: true },
-  );
+  const absent = walk(compileUnit({ attributes: [] }), compileUnitAbbrev([]), {
+    debugRelocationsUnapplied: true,
+  });
   expect(absent.units[0]?.stmt_list).toEqual({ state: "absent", value: null });
 });
 
 it("selects an abbreviation table through an unapplied ET_REL offset only when one table exists", () => {
-  const inline = abbrevTable([
-    {
-      code: 1,
-      tag: 0x11,
-      children: false,
-      attributes: [{ name: 0x03, form: 0x08 }],
-    },
-  ]);
+  const inline = compileUnitAbbrev([{ name: 0x03, form: 0x08 }]);
   const other = abbrevTable([
     {
       code: 1,
@@ -734,14 +644,7 @@ it("names an unavailable .debug_abbrev instead of a malformed table", () => {
 it("does not file a numeric form mismatch under a string issue", () => {
   const parsed = walk(
     compileUnit({ attributes: [Buffer.from("x\0", "latin1")] }),
-    abbrevTable([
-      {
-        code: 1,
-        tag: 0x11,
-        children: false,
-        attributes: [{ name: 0x13, form: 0x08 }],
-      },
-    ]),
+    compileUnitAbbrev([{ name: 0x13, form: 0x08 }]),
   );
   expect(parsed.units[0]?.language.state).toBe("unresolved");
   expect(parsed.units[0]?.issues[0]?.code).toBe("value_unresolved");
@@ -755,17 +658,10 @@ it("keeps an indexed string unknown when str_offsets_base was not decoded", () =
     readonly info: Buffer;
     readonly abbrev: Buffer;
   } => ({
-    abbrev: abbrevTable([
-      {
-        code: 1,
-        tag: 0x11,
-        children: false,
-        attributes: [
-          { name: 0x03, form },
-          { name: 0x25, form: 0x99 },
-          { name: 0x72, form: 0x17 },
-        ],
-      },
+    abbrev: compileUnitAbbrev([
+      { name: 0x03, form },
+      { name: 0x25, form: 0x99 },
+      { name: 0x72, form: 0x17 },
     ]),
     info: compileUnit({
       version,
@@ -795,14 +691,7 @@ it("keeps an indexed string unknown when str_offsets_base was not decoded", () =
   expect(
     legacy.units[0]?.issues.map((issue) => issue.detail).join("\n"),
   ).not.toContain("wrong");
-  const absentBase = abbrevTable([
-    {
-      code: 1,
-      tag: 0x11,
-      children: false,
-      attributes: [{ name: 0x03, form: 0x1f02 }],
-    },
-  ]);
+  const absentBase = compileUnitAbbrev([{ name: 0x03, form: 0x1f02 }]);
   const origin = walk(
     compileUnit({ version: 4, attributes: [uleb(0)] }),
     absentBase,
@@ -812,14 +701,7 @@ it("keeps an indexed string unknown when str_offsets_base was not decoded", () =
 });
 
 it("does not scan a string section past the retained cap", () => {
-  const abbrev = abbrevTable([
-    {
-      code: 1,
-      tag: 0x11,
-      children: false,
-      attributes: [{ name: 0x03, form: 0x0e }],
-    },
-  ]);
+  const abbrev = compileUnitAbbrev([{ name: 0x03, form: 0x0e }]);
   const info = compileUnit({ attributes: [Buffer.alloc(4)] });
   const capped = walk(info, abbrev, {
     str: Buffer.alloc(MAX_DWARF_STRING_BYTES + 32, 0x41),
@@ -841,9 +723,7 @@ it("does not scan a string section past the retained cap", () => {
 });
 
 it("does not count a zero abbrev code as an unknown form", () => {
-  const abbrev = abbrevTable([
-    { code: 1, tag: 0x11, children: false, attributes: [] },
-  ]);
+  const abbrev = compileUnitAbbrev([]);
   const parsed = walk(compileUnit({ code: 0, attributes: [] }), abbrev);
   expect(parsed.units[0]).toMatchObject({
     tag: null,
@@ -894,17 +774,10 @@ describe("DwarfCursor ulebSafe and duplicate attribute truncation", () => {
   });
 
   it("marks a duplicate attribute as unknown when its later occurrence is truncated", () => {
-    const abbrev = abbrevTable([
-      {
-        code: 1,
-        tag: 0x11,
-        children: false,
-        attributes: [
-          { name: 0x03, form: 0x08 },
-          { name: 0x25, form: 0x08 },
-          { name: 0x03, form: 0x08 },
-        ],
-      },
+    const abbrev = compileUnitAbbrev([
+      { name: 0x03, form: 0x08 },
+      { name: 0x25, form: 0x08 },
+      { name: 0x03, form: 0x08 },
     ]);
     const info = compileUnit({
       attributes: [Buffer.from("first.c\0clang\0unterminated", "latin1")],
