@@ -88,3 +88,6 @@ jobs:
           if-no-files-found: warn
           overwrite: true
           retention-days: 14
+      - name: Report CI telemetry coverage
+        if: ${{ !cancelled() }}
+        run: node scripts/ci/check-timing-coverage.mjs
