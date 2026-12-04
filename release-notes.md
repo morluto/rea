@@ -808,6 +808,7 @@
 * **pkg:** share partial XAR inventory publication ([#16194](https://github.com/morluto/rea/issues/16194)) ([d4c64e6](https://github.com/morluto/rea/commit/d4c64e63fb49992cc3524a8383f2ad4b4ae2bf7f))
 * **playwright-trace:** share indexed row selection ([#16060](https://github.com/morluto/rea/issues/16060)) ([54a73a3](https://github.com/morluto/rea/commit/54a73a3840cd17166f5dc7dd0579c69aead7396b))
 * **playwright:** share single-field trace selection ([#15787](https://github.com/morluto/rea/issues/15787)) ([fc30dd7](https://github.com/morluto/rea/commit/fc30dd702924b857b4af031731c4889930ae6efa))
+* **plist:** consume the OpenStep array delimiter once ([#16857](https://github.com/morluto/rea/issues/16857)) ([1f07a6a](https://github.com/morluto/rea/commit/1f07a6a3f89fc3fb7993e5f56a3ca825b6b07975))
 * **plist:** share binary copy planning ([#15495](https://github.com/morluto/rea/issues/15495)) ([5becc3e](https://github.com/morluto/rea/commit/5becc3e7b227389c75f5106c38dd3ed59fd9b827))
 * **plist:** share binary decode plan fields ([#16750](https://github.com/morluto/rea/issues/16750)) ([5dbfc09](https://github.com/morluto/rea/commit/5dbfc097e2277f3d030d369455d80b4c560b6357))
 * **plist:** share extended length decoding ([#15719](https://github.com/morluto/rea/issues/15719)) ([5b44553](https://github.com/morluto/rea/commit/5b44553e4b12d4274b53cd03c53ee035db700de4))
