@@ -11,6 +11,10 @@ import {
   gbaRomMetadataSchema,
 } from "./formatMetadata/handheldRomMetadata.js";
 import {
+  psxExeEntryMetadataSchema,
+  psxExeMetadataSchema,
+} from "./formatMetadata/psxExeMetadata.js";
+import {
   macosPkgEntryMetadataSchema,
   macosPkgMetadataSchema,
 } from "./formatMetadata/macosPkgMetadata.js";
@@ -197,6 +201,8 @@ export const artifactFormatMetadataSchema = z.discriminatedUnion("kind", [
   gbaRomEntryMetadataSchema,
   n64RomMetadataSchema,
   n64RomEntryMetadataSchema,
+  psxExeMetadataSchema,
+  psxExeEntryMetadataSchema,
 ]);
 export type ArtifactFormatMetadata = z.infer<
   typeof artifactFormatMetadataSchema
@@ -421,6 +427,10 @@ const declarationsByKind: {
     "Its header, CIC and CRC facts come from the ROM's own bytes, which content comparison covers. source_order names the dump, not a change in the served image.",
   "n64-rom-entry":
     "role repeats the member path. source_order and decoded name the dump order; the served bytes are compared by content.",
+  "psx-exe":
+    "Its header facts come from the executable's own bytes, which content comparison covers.",
+  "psx-exe-entry":
+    "role repeats the member path and load_address is in the header bytes; content comparison covers its bytes.",
   /**
    * CPU load and entry addresses and overlay RAM and initialization facts.
    * The role restates the path, and the file and overlay IDs describe layout.
