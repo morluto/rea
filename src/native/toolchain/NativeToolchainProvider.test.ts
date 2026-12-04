@@ -221,6 +221,126 @@ it("identifies D from druntime names and options", async () => {
   });
 });
 
+it("identifies a stripped gfortran Mach-O from imports and check messages", async () => {
+  // gfortran on macOS: imports in __LINKEDIT-style symbol strings, compile-time
+  // bounds-check text in __cstring, no DWARF.
+  const value = await report(
+    macho64({
+      cpuType: CPU_X86_64,
+      sections: [
+        {
+          name: "__cstring",
+          segment: "__TEXT",
+          body: strings(
+            "../src/hello.f90",
+            "In file '../src/hello.f90', around line 36",
+            "At line 38 of file ../src/hello.f90",
+          ),
+        },
+        {
+          name: "__const",
+          segment: "__DATA",
+          body: strings(
+            "__gfortran_st_write",
+            "__gfortran_set_args",
+            "___geometry_MOD_circle_area",
+            "_MAIN__",
+          ),
+        },
+      ],
+    }),
+  );
+  expect(value.verdict).toMatchObject({
+    status: "identified",
+    language: "fortran",
+    confidence: "high",
+    version: null,
+  });
+  expect(
+    value.markers.map((marker) => [marker.id, marker.occurrences]),
+  ).toEqual([
+    ["fortran.gfortran_runtime", 2],
+    ["fortran.gfortran_module", 1],
+    ["fortran.gfortran_check_message", 2],
+    ["fortran.main_program", 1],
+    ["fortran.source_path", 1],
+  ]);
+  expect(
+    value.markers.find((marker) => marker.id === "fortran.gfortran_module")
+      ?.locations[0]?.text,
+  ).toBe("___geometry_MOD_circle_area");
+});
+
+it("identifies Intel Fortran in a PE image with its compiler version", async () => {
+  const value = await report(
+    peImage([
+      {
+        name: ".rdata",
+        body: strings(
+          "libifcoremd.dll",
+          "for_write_seq_lis",
+          "GEOMETRY_mp_CIRCLE_AREA",
+          "Intel(R) Fortran Intel(R) 64 Compiler Classic for applications running on Intel(R) 64, Version 2021.10.0 Build 20230609_000000",
+        ),
+      },
+    ]),
+  );
+  expect(value.verdict).toMatchObject({
+    language: "fortran",
+    confidence: "high",
+    version: "2021.10.0",
+  });
+  expect(value.candidates).toEqual([
+    {
+      language: "fortran",
+      strong_markers: 3,
+      weak_markers: 1,
+      supported: true,
+      versions: ["2021.10.0"],
+    },
+  ]);
+});
+
+it("identifies an LLVM Flang ELF from its runtime API and main program", async () => {
+  const value = await report(
+    elfImage({
+      sections: [
+        {
+          name: ".dynstr",
+          body: strings(
+            "_FortranAioBeginExternalListOutput",
+            "_FortranAProgramStart",
+          ),
+        },
+        { name: ".strtab", type: 3, body: strings("_QQmain") },
+        { name: ".comment", body: strings("flang version 19.1.7") },
+      ],
+    }),
+  );
+  expect(value.verdict).toMatchObject({
+    language: "fortran",
+    confidence: "high",
+    version: "19.1.7",
+  });
+});
+
+it("keeps a C image with one Fortran-looking name unknown", async () => {
+  const value = await report(
+    elfImage({
+      sections: [
+        {
+          name: ".rodata",
+          body: strings("MAIN__", "hello, world", "data/table.f"),
+        },
+      ],
+    }),
+  );
+  expect(value.verdict).toMatchObject({
+    status: "unknown",
+    unknown_reason: "insufficient_markers",
+  });
+});
+
 it("reports conflicting markers as unknown while keeping every observation", async () => {
   const value = await report(
     elfImage({
