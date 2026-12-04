@@ -112,10 +112,10 @@ export default targetFailureReaders([
     operation,
     cases: [truncatedElfHeader, overlappingSlices, truncatedSlices],
   })),
-  {
-    operation: "inspect_dwarf_units",
+  ...["inspect_dwarf_units", "identify_native_toolchain"].map((operation) => ({
+    operation,
     cases: [overlappingSlices, truncatedSlices],
-  },
+  })),
   {
     operation: "inspect_apple_ips",
     cases: [
