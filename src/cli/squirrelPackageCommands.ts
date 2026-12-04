@@ -24,7 +24,8 @@ export const registerSquirrelPackageCommands = (
       evidenceDelivery: true,
       fields: {
         path: {
-          description: "Local Setup.exe, -full/-delta .nupkg, or RELEASES file",
+          description:
+            "Local Setup.exe, full or delta .nupkg, or RELEASES file",
         },
       },
     },
