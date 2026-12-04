@@ -657,24 +657,34 @@ const isDirectoryPath = (
   );
 };
 
-/** Whether the expression denotes the current module's URL. */
-export const isImportMetaUrl = (node: t.Node | undefined): boolean => {
+/** Whether the expression reads the named property of this module's import.meta. */
+export const isImportMetaProperty = (
+  node: t.Node | undefined,
+  property: string,
+): boolean => {
   if (node === undefined) return false;
   const expression = unwrapJavaScriptExpression(node).node;
-  if (!t.isMemberExpression(expression)) return false;
+  if (
+    !t.isMemberExpression(expression) &&
+    !t.isOptionalMemberExpression(expression)
+  )
+    return false;
   const object = unwrapJavaScriptExpression(expression.object).node;
   return (
     t.isMetaProperty(object) &&
     object.meta.name === "import" &&
     object.property.name === "meta" &&
     semanticStaticPropertyName(expression.property, expression.computed) ===
-      "url"
+      property
   );
 };
 
 const isFileIdentity = (node: t.Node | undefined): boolean => {
   if (node !== undefined) node = unwrapJavaScriptExpression(node).node;
-  if (t.isIdentifier(node, { name: "__filename" }) || isImportMetaUrl(node))
+  if (
+    t.isIdentifier(node, { name: "__filename" }) ||
+    isImportMetaProperty(node, "url")
+  )
     return true;
   if (!t.isCallExpression(node)) return false;
   const name = calleeName(node.callee);

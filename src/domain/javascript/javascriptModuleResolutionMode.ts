@@ -49,12 +49,20 @@ export type JavaScriptModuleResolutionMode =
 /** Derive source mode only when syntax or an explicit source format owns it. */
 export const moduleResolutionModeForJavaScriptReference = (
   sourcePath: string,
-  referenceKind: "static-import" | "dynamic-import" | "require",
+  referenceKind:
+    | "static-import"
+    | "dynamic-import"
+    | "import-meta-resolve"
+    | "require",
   explicitMode?: JavaScriptModuleResolutionMode,
 ): JavaScriptModuleResolutionMode => {
   if (explicitMode !== undefined) return explicitMode;
   if (referenceKind === "require") return "require";
-  if (referenceKind === "dynamic-import") return "import";
+  if (
+    referenceKind === "dynamic-import" ||
+    referenceKind === "import-meta-resolve"
+  )
+    return "import";
   const loaderMode = explicitJavaScriptLoaderMode(sourcePath);
   if (loaderMode !== undefined)
     return loaderMode === "commonjs" ? "require" : "import";

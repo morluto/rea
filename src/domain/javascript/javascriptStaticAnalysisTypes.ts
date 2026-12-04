@@ -36,6 +36,7 @@ interface JavaScriptStaticReferenceState {
   readonly kind:
     | "static-import"
     | "dynamic-import"
+    | "import-meta-resolve"
     | "require"
     | "worker"
     | "service-worker";
@@ -45,9 +46,9 @@ interface JavaScriptStaticReferenceState {
   /** Source-relative filename selected by a proven createRequire factory. */
   readonly resolution_base_path?: string;
   /**
-   * Which loader produced this reference. A `factory-loader` specifier is a
-   * recovered bundle module key, so it names a module inside the artifact even
-   * when it reads like a package name.
+   * Which loader produced this reference. Only `factory-loader` specifiers
+   * name recovered bundle module or chunk keys. A containing factory alone
+   * does not establish the loader's identity.
    */
   readonly loader?: "commonjs-loader" | "factory-loader" | "create-require";
   /** The literal is observed but the CommonJS loader is not established. */

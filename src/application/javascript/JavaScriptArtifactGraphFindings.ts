@@ -356,6 +356,7 @@ const addReference = (
       resolution_mode:
         input.value.kind === "static-import" ||
         input.value.kind === "dynamic-import" ||
+        input.value.kind === "import-meta-resolve" ||
         (input.value.kind === "require" &&
           input.value.loader_authority !== "candidate")
           ? moduleResolutionModeForJavaScriptReference(
@@ -724,23 +725,19 @@ const resolveReference = (
   const viteDependency = specifier.startsWith(VITE_OUTPUT_DEPENDENCY_PREFIX)
     ? specifier.slice(VITE_OUTPUT_DEPENDENCY_PREFIX.length)
     : undefined;
-  const chunk =
-    isWorker || viteDependency !== undefined
-      ? null
-      : resolveBundlerChunkReference(context, sourcePath, reference);
+  // A containing factory establishes provenance, not loader identity. Native
+  // imports and resolvers still name files/packages even inside a factory.
+  const isFactoryLoader = reference.loader === "factory-loader";
+  const chunk = isFactoryLoader
+    ? resolveBundlerChunkReference(context, sourcePath, reference)
+    : null;
   if (chunk !== null) return chunk;
-  // Only a recovered factory loader names a bundle module key. A real CommonJS
-  // `require("electron")` inside a factory body records `commonjs-loader`, so its
-  // specifier is an external package name even though the finding sits inside a
-  // module range and carries that range's runtime.
   const module =
-    isWorker ||
-    reference.module_runtime === undefined ||
-    reference.loader === "commonjs-loader"
-      ? undefined
-      : context.moduleNodes.get(
+    isFactoryLoader && reference.module_runtime !== undefined
+      ? context.moduleNodes.get(
           bundlerLookupKey(sourcePath, reference.module_runtime, specifier),
-        );
+        )
+      : undefined;
   if (module !== undefined) {
     const file = context.filesByPath.get(sourcePath);
     return file === undefined
@@ -776,7 +773,8 @@ const resolveReference = (
             unanalyzedFiles: context.unanalyzedFiles,
             ...("require" === reference.kind ||
             "static-import" === reference.kind ||
-            "dynamic-import" === reference.kind
+            "dynamic-import" === reference.kind ||
+            "import-meta-resolve" === reference.kind
               ? {
                   moduleKind: moduleResolutionModeForJavaScriptReference(
                     resolutionSourcePath,
