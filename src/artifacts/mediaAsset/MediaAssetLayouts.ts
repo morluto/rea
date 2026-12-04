@@ -609,14 +609,15 @@ export const riffXma2Layout = async (
       `${String(laterFmt.length)} further fmt chunk(s) follow the first; only the first was interpreted.`,
     );
   const fmtRead = Math.min(fmt.length, XMA2_FMT_READ_BYTES);
-  if (fmt.offset + fmtRead > fileSize)
-    throw truncatedInput("riff-xma2", "WAVE fmt chunk is cut off", {
+  const fmtCutOff = () =>
+    truncatedInput("riff-xma2", "WAVE fmt chunk is cut off", {
       offset: fmt.offset,
       extent: {
         availableBytes: Math.max(0, fileSize - fmt.offset),
         requiredBytes: fmtRead,
       },
     });
+  if (fmt.offset + fmtRead > fileSize) throw fmtCutOff();
   if (fmt.offset + fmtRead > declaredEnd)
     throw malformed(
       "riff-xma2",
@@ -624,14 +625,7 @@ export const riffXma2Layout = async (
       fmt.offset,
     );
   const fmtBytes = await readRange(fmt.offset, fmtRead);
-  if (fmtBytes === "truncated")
-    throw truncatedInput("riff-xma2", "WAVE fmt chunk is cut off", {
-      offset: fmt.offset,
-      extent: {
-        availableBytes: Math.max(0, fileSize - fmt.offset),
-        requiredBytes: fmtRead,
-      },
-    });
+  if (fmtBytes === "truncated") throw fmtCutOff();
   if (fmtBytes.length < 16)
     throw malformed(
       "riff-xma2",

@@ -39,8 +39,7 @@ export class Image4ArtifactReader extends PositionalArtifactReader<Image4Metadat
   }
 
   formatMetadata(): Image4Metadata | undefined {
-    const metadata = this.preparedFormatMetadata;
-    return metadata === undefined ? undefined : structuredClone(metadata);
+    return this.snapshotMetadata(structuredClone);
   }
 
   protected override entryEndedEarly(

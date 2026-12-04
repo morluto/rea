@@ -9,6 +9,7 @@ import {
 import { inspectSqliteDatabaseSnapshot } from "../../../src/sqlite/SqliteDatabaseInspection.js";
 import { SqliteInspectionFailure } from "../../../src/sqlite/SqliteDatabaseLimits.js";
 import { jsonByteLength } from "../../../src/domain/jsonSerialization.js";
+import type { SqliteValue } from "../../../src/domain/sqlite/sqliteDatabase.js";
 import {
   createTestWorkspace,
   removeTestWorkspace,
@@ -36,6 +37,9 @@ const inspectFixture = (
     "path"
   > = {},
 ) => inspectSqliteDatabaseSnapshot(path, { path, ...options });
+
+const rowValues = (row: readonly SqliteValue[]) =>
+  row.map((cell) => ("value" in cell ? cell.value : cell.type));
 
 it("preserves negative-zero REAL values through JSON separately from positive and integer zero", async () => {
   const path = await createDatabase(`
@@ -720,9 +724,7 @@ it("pages a rowid table in rowid order without repeating or dropping rows", asyn
   // counts and offsets would pass even if a page repeated the first rows.
   expect(
     [first, second, last].flatMap((page) =>
-      (page.rows?.values ?? []).map((row) =>
-        row.map((cell) => ("value" in cell ? cell.value : cell.type)),
-      ),
+      (page.rows?.values ?? []).map(rowValues),
     ),
   ).toEqual([["a"], ["b"], ["c"], ["d"], ["e"]]);
 });
@@ -735,11 +737,7 @@ it.each(["UTF-16le", "UTF-16be"] as const)(
     );
     const result = inspectFixture(path, { table: "keyed", row_limit: 20 });
     expect(result.rows).toMatchObject({ order: "primary_key" });
-    expect(
-      result.rows?.values.map((row) =>
-        row.map((cell) => ("value" in cell ? cell.value : cell.type)),
-      ),
-    ).toEqual([
+    expect(result.rows?.values.map(rowValues)).toEqual([
       ["1", "a"],
       ["2", "b"],
     ]);
@@ -757,11 +755,7 @@ it("orders by a free rowid spelling when a virtual generated column shadows one"
   });
   // Rowid order is insertion order, which the generated expression reverses.
   expect(result.rows).toMatchObject({ order: "rowid" });
-  expect(
-    result.rows?.values.map((row) =>
-      row.map((cell) => ("value" in cell ? cell.value : cell.type)),
-    ),
-  ).toEqual([["b"], ["a"]]);
+  expect(result.rows?.values.map(rowValues)).toEqual([["b"], ["a"]]);
 });
 
 it("does not decode an unselected malformed primary-key name on a rowid table", async () => {
@@ -786,11 +780,7 @@ it("does not decode an unselected malformed primary-key name on a rowid table", 
     row_limit: 20,
   });
   expect(result.rows).toMatchObject({ order: "rowid" });
-  expect(
-    result.rows?.values.map((row) =>
-      row.map((cell) => ("value" in cell ? cell.value : cell.type)),
-    ),
-  ).toEqual([["a"], ["b"]]);
+  expect(result.rows?.values.map(rowValues)).toEqual([["a"], ["b"]]);
 });
 
 it("orders a WITHOUT ROWID table by its primary key, including DESC direction and collation", async () => {
@@ -801,11 +791,7 @@ it("orders a WITHOUT ROWID table by its primary key, including DESC direction an
   const result = inspectFixture(path, { table: "ordered", row_limit: 20 });
   expect(result.rows).toMatchObject({ order: "primary_key", truncated: false });
   // k DESC, then label in its declared NOCASE order for equal keys.
-  expect(
-    result.rows?.values.map((row) =>
-      row.map((cell) => ("value" in cell ? cell.value : cell.type)),
-    ),
-  ).toEqual([
+  expect(result.rows?.values.map(rowValues)).toEqual([
     ["3", "a"],
     ["3", "d"],
     ["2", "c"],
@@ -824,11 +810,7 @@ it("keeps repeated primary-key terms in the order the index states them", async 
   expect(result.rows).toMatchObject({ order: "primary_key" });
   // BINARY order over the whole key: A (65), B (66), then a (97). Dropping the
   // first term would sort by NOCASE DESC instead and put B first.
-  expect(
-    result.rows?.values.map((row) =>
-      row.map((cell) => ("value" in cell ? cell.value : cell.type)),
-    ),
-  ).toEqual([["A"], ["B"], ["a"]]);
+  expect(result.rows?.values.map(rowValues)).toEqual([["A"], ["B"], ["a"]]);
 });
 
 it("orders by the first rowid spelling the table leaves unshadowed", async () => {
@@ -844,11 +826,7 @@ it("orders by the first rowid spelling the table leaves unshadowed", async () =>
     truncated: true,
     next_row_offset: 2,
   });
-  expect(
-    first.rows?.values.map((row) =>
-      row.map((cell) => ("value" in cell ? cell.value : cell.type)),
-    ),
-  ).toEqual([
+  expect(first.rows?.values.map(rowValues)).toEqual([
     ["z", "first"],
     ["a", "second"],
   ]);
@@ -859,11 +837,7 @@ it("orders by the first rowid spelling the table leaves unshadowed", async () =>
   });
   // The page continues in insertion order rather than re-sorting by the text
   // column that shadows `rowid`.
-  expect(
-    second.rows?.values.map((row) =>
-      row.map((cell) => ("value" in cell ? cell.value : cell.type)),
-    ),
-  ).toEqual([["z", "third"]]);
+  expect(second.rows?.values.map(rowValues)).toEqual([["z", "third"]]);
 });
 
 it("does not publish a next offset the row-offset rule would refuse", async () => {
@@ -929,11 +903,7 @@ it("discovers a WITHOUT ROWID primary key the inventory projection omits", async
     truncated: true,
     next_row_offset: 1,
   });
-  expect(
-    result.rows?.values.map((row) =>
-      row.map((cell) => ("value" in cell ? cell.value : cell.type)),
-    ),
-  ).toEqual([["a"]]);
+  expect(result.rows?.values.map(rowValues)).toEqual([["a"]]);
 });
 
 it.each(["", ", key INTEGER PRIMARY KEY DESC", ", key INT PRIMARY KEY"])(

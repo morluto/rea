@@ -34,8 +34,7 @@ export class NtfsMftArtifactReader extends PositionalArtifactReader<ArtifactForm
   }
 
   formatMetadata(): ArtifactFormatMetadata | undefined {
-    const metadata = this.preparedFormatMetadata;
-    return metadata === undefined ? undefined : structuredClone(metadata);
+    return this.snapshotMetadata(structuredClone);
   }
 
   override async open(

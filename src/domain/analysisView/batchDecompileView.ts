@@ -1,8 +1,4 @@
-import type { JsonValue } from "../jsonValue.js";
-import {
-  PLACEHOLDER_COVERAGE,
-  selectByteBoundedViewRows,
-} from "./byteBoundedViewRows.js";
+import { selectViewPageWithSingleRowFallback } from "./byteBoundedViewRows.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
 import {
@@ -25,7 +21,6 @@ import {
   boundedViewLimitations,
   boundedViewMessages,
   completeWithinViewCoverage,
-  pageViewCoverage,
 } from "./analysisViewCoverage.js";
 import { invalidAnalysisView } from "./analysisViewErrors.js";
 import {
@@ -41,7 +36,7 @@ import {
   analysisTextPage,
   analysisTextPageItemSchema,
 } from "./analysisViewText.js";
-import { selectViewRows, filterSet } from "./selectViewRows.js";
+import { filterSet } from "./selectViewRows.js";
 
 const OPERATION = "batch_decompile" as const;
 
@@ -372,39 +367,15 @@ export const projectBatchDecompileView = (
       ...shared,
       ...context,
     };
-    const page = selectByteBoundedViewRows(
-      batch.items,
-      view,
-      {
-        matches,
-        project: projectItem,
-        candidateIndices: indices,
-      },
-      {
-        parentEvidenceId: parent.evidenceId,
-        envelope: {
-          ...envelope,
-          items: [],
-          coverage: PLACEHOLDER_COVERAGE,
-        } as unknown as JsonValue,
-        facet: "batch decompile item",
-      },
-    );
-    // A body may exceed the view allowance yet fit the transport alone.
-    // Keep the transport's existing single-body recovery if it cannot fit.
-    const { rows, total } = page.ok
-      ? page.value
-      : selectViewRows(
-          batch.items,
-          { ...view, limit: 1 },
-          matches,
-          projectItem,
-          indices,
-        );
     return ok({
       ...envelope,
-      items: rows,
-      coverage: pageViewCoverage(view.offset, rows.length, total),
+      ...selectViewPageWithSingleRowFallback(
+        batch.items,
+        view,
+        { matches, project: projectItem, candidateIndices: indices },
+        envelope,
+        "batch decompile item",
+      ),
     });
   }
   const item = batch.items[view.index];

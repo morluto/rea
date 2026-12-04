@@ -72,9 +72,12 @@ export const peOverlaySectionBudgetLimitation = (declared: number): string =>
 export const PE_OVERLAY_LEADING_FORMATS = [
   "unrecognized",
   "ines",
+  "game-boy-rom",
+  "gba-rom",
   "nds",
   "mega-drive-rom",
   "n64-rom",
+  "psx-exe",
   "zip",
   "godot-pck",
   "unityfs",

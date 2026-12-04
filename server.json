@@ -3,7 +3,7 @@
   "name": "io.github.morluto/rea",
   "title": "REA",
   "description": "Reverse engineer anything from your terminal or agent with one CLI and MCP server.",
-  "websiteUrl": "https://github.com/morluto/rea",
+  "websiteUrl": "https://rea.tools",
   "repository": {
     "url": "https://github.com/morluto/rea",
     "source": "github"
