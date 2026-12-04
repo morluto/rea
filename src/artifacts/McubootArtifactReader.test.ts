@@ -140,6 +140,59 @@ it("inventories and extracts a signed MCUboot image with protected and unprotect
   }
 });
 
+it.each([
+  {
+    key: "an ECDSA P-384 key",
+    algorithm: "sha384",
+    digestType: 0x11,
+    signatureType: 0x22,
+    signature: "ecdsa-sig",
+  },
+  {
+    key: "an Ed25519 key and --sha 512",
+    algorithm: "sha512",
+    digestType: 0x12,
+    signatureType: 0x24,
+    signature: "ed25519",
+  },
+] as const)(
+  "reads the $algorithm key hash of an image signed with $key",
+  async ({ algorithm, digestType, signatureType, signature }) => {
+    // MCUboot hashes the header, payload and protected TLVs, which is the
+    // whole image when the unprotected TLV area is omitted.
+    const digest = createHash(algorithm)
+      .update(buildMcubootImage({ omitUnprotectedTlv: true }))
+      .digest();
+    const keyhash = createHash(algorithm).update("mcuboot-signer").digest();
+    const image = buildMcubootImage({
+      includeSha256: false,
+      unprotectedTlvs: [
+        { type: digestType, value: digest },
+        { type: 0x01, value: keyhash },
+        { type: signatureType, value: Buffer.alloc(64, 0x5a) },
+      ],
+    });
+
+    const path = await writeMcuboot(`${algorithm}.signed.bin`, image);
+    const snapshot = await scanCanonicalArtifactInventory(path);
+    expect(snapshot.coverage).toMatchObject({ status: "complete" });
+    expect(
+      snapshot.occurrences.find((row) => row.logical_path === "."),
+    ).toMatchObject({
+      format_metadata: {
+        digests: [{ algorithm, status: "valid" }],
+        signatures: [
+          {
+            algorithm: signature,
+            keyhash: keyhash.toString("hex"),
+            status: "unverified",
+          },
+        ],
+      },
+    });
+  },
+);
+
 it("enforces SHA-256 integrity under fail and records mismatch under record-and-continue", async () => {
   const corrupted = buildMcubootImage({ corruptSha256: true });
   const path = await writeMcuboot("corrupt.bin", corrupted);
