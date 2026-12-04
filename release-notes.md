@@ -1117,6 +1117,7 @@
 * **deb:** share XZ decoder call tracking ([#15890](https://github.com/morluto/rea/issues/15890)) ([93a81f0](https://github.com/morluto/rea/commit/93a81f06ff590f75150dc8bec74258b853346b32))
 * **debuggers:** pin cleanup retry, close admission and retained-owner facts ([#15395](https://github.com/morluto/rea/issues/15395)) ([5364625](https://github.com/morluto/rea/commit/536462559a81af3c9e08f632f40c53d327426941))
 * **decompile:** reuse the directory index fixture reader ([#16576](https://github.com/morluto/rea/issues/16576)) ([0ea33dd](https://github.com/morluto/rea/commit/0ea33dde6fa25f975c81055735efba3452a9803c))
+* **deno:** share extraction fixture arguments ([#16825](https://github.com/morluto/rea/issues/16825)) ([f413042](https://github.com/morluto/rea/commit/f4130429778f9d32e69c35884db6705a2af003ae))
 * **deno:** share Intel trailer fixture records ([#15607](https://github.com/morluto/rea/issues/15607)) ([39ec1f7](https://github.com/morluto/rea/commit/39ec1f7113604e1b0fe22dc72b98f93bc6f40ab2))
 * **desktop:** reuse archive draft checks ([#16061](https://github.com/morluto/rea/issues/16061)) ([330b111](https://github.com/morluto/rea/commit/330b1115860c0528496abacd2ffeb615dc5c0ab3))
 * **desktop:** share captured home path fixtures ([#16455](https://github.com/morluto/rea/issues/16455)) ([d11c864](https://github.com/morluto/rea/commit/d11c864a273f3d6b9f1995c4d35c2006818a9d4f))
