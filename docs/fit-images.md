@@ -128,8 +128,9 @@ Failures apply to the whole file and return no partial inventory.
 Bytes after the devicetree and the last external image leave coverage
 `unknown`. A limitation gives their size and starting offset, and the image
 entries remain available. A zero-filled tail counts as `mkimage -E` padding
-when its length matches the final external image's default alignment. That
-alignment is eight bytes for `flat_dt` and four bytes for other images.
+when its length matches the final external image's default alignment. Four
+bytes is the default for all image types in older versions. Newer versions
+use eight bytes for `flat_dt` images.
 
 ## Limits
 

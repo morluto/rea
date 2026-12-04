@@ -58,8 +58,8 @@ export interface FitStructure {
   readonly limitations: string[];
   /** The first byte after the devicetree and every external image range. */
   readonly extent: number;
-  /** Bytes mkimage's default alignment would add after the last external image. */
-  readonly trailingPaddingBytes: number;
+  /** Exact padding lengths supported by mkimage's default alignment rules. */
+  readonly trailingPaddingLengths: readonly number[];
 }
 
 interface FitLayout {
@@ -465,7 +465,7 @@ const assertImageDataLinks = (
 const checkedFitExtent = (
   images: readonly FitImageDeclaration[],
   totalsize: number,
-): Pick<FitStructure, "extent" | "trailingPaddingBytes"> => {
+): Pick<FitStructure, "extent" | "trailingPaddingLengths"> => {
   const owner = (image: FitImageDeclaration): string =>
     image.metadata.image_data ?? image.name;
   const ranges = images
@@ -494,12 +494,16 @@ const checkedFitExtent = (
     previous = image;
     end = image.start + image.size;
   }
-  // mkimage -E aligns the final image's size before writing the external data.
-  const alignment = previous?.metadata.type === "flat_dt" ? 8 : 4;
+  // Older mkimage versions align all external images to four bytes. Newer
+  // versions use eight for flat_dt. The FIT header records no writer version.
   const size = previous?.size ?? 0;
+  const padding4 = align4(size) - size;
   return {
     extent: end,
-    trailingPaddingBytes: (alignment - (size % alignment)) % alignment,
+    trailingPaddingLengths:
+      previous?.metadata.type === "flat_dt"
+        ? [padding4, Math.ceil(size / 8) * 8 - size]
+        : [padding4],
   };
 };
 
