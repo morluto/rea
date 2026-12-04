@@ -2,8 +2,11 @@ import { withCommandCancellation } from "./commandCancellation.js";
 import { parseCliJsonInput } from "./cliJsonInput.js";
 import { analysisInputErrorFromIssues } from "../domain/inputIssueProjection.js";
 import { bundleComparisonInputSchema } from "../domain/bundleComparison.js";
-import { cliCommandFor, CLI_COMMANDS } from "../contracts/cliCommandNames.js";
+import { CLI_COMMANDS } from "../contracts/cliCommandNames.js";
+import { SESSION_TOOL_CONTRACTS } from "../contracts/sessionToolContracts.js";
 import { registerCliCommand } from "./commandRegistry.js";
+import { contractNamed } from "./contractCliDescription.js";
+import { registerContractCommand } from "./contractCommand.js";
 import type { CliInstance } from "./types.js";
 import { z } from "zod";
 
@@ -126,26 +129,27 @@ export const registerEvidenceCommands = (
       ],
     },
   );
-  const evidenceAuditCommand = cliCommandFor("audit_evidence_bundle");
-  registerCliCommand(
+  registerContractCommand(
     cli,
-    evidenceAuditCommand,
+    logger,
+    contractNamed(SESSION_TOOL_CONTRACTS, "audit_evidence_bundle"),
     {
       description:
         "Audit one canonical Evidence bundle for leaked credentials, host identifiers, and local paths without printing matched values",
-      args: z.object({
-        path: localPathStringSchema.describe("Evidence bundle JSON path"),
-      }),
-      run: ({ args }) =>
-        withCommandCancellation((signal) =>
-          logCliCommand(logger, evidenceAuditCommand, async () => {
-            const audited = await auditEvidenceBundleCommand(args.path, signal);
-            return audited.ok ? audited.value : cliError(audited.error);
-          }),
-        ),
+      positionals: ["path"],
+      callerPaths: ["path"],
+      fields: {
+        path: {
+          // The CLI resolves the caller's path against the working
+          // directory, so help must not inherit the MCP description that
+          // requires an absolute one.
+          description: "Evidence bundle JSON path",
+        },
+      },
     },
-    {
-      operations: [{ name: "audit_evidence_bundle", flags: {} }],
+    async (input, { signal }) => {
+      const audited = await auditEvidenceBundleCommand(input.path, signal);
+      return audited.ok ? audited.value : cliError(audited.error);
     },
   );
 };
