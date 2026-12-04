@@ -1,5 +1,7 @@
 import type { Element } from "@xmldom/xmldom";
 
+import type { MacosPkgMetadata } from "../../domain/formatMetadata/macosPkgMetadata.js";
+
 import {
   MACOS_PKG_FORMAT,
   MACOS_PKG_MAX_METADATA_RECORDS,
@@ -15,26 +17,6 @@ import { err, ok, type Result } from "../../domain/result.js";
 import { decodeStrictUtf8 } from "../../domain/strictUtf8.js";
 import { parseXmlDocumentWithinNodeLimit } from "../../domain/xmlDocument.js";
 import { attributeOf, childElement, childElements } from "./xmlElements.js";
-
-export interface PkgRefRecord {
-  readonly id: string | null;
-  readonly version: string | null;
-  readonly installKBytes: number | null;
-}
-
-export interface OsVersionRange {
-  readonly min: string | null;
-  readonly max: string | null;
-}
-
-export interface DistributionFacts {
-  readonly title: string | null;
-  readonly pkgRefs: readonly PkgRefRecord[];
-  readonly choices: readonly string[];
-  readonly allowedOsVersions: readonly OsVersionRange[];
-  readonly installationCheckScriptBytes: number | null;
-  readonly volumeCheckScriptBytes: number | null;
-}
 
 export interface PackageBundleRecord {
   readonly id: string | null;
@@ -199,7 +181,10 @@ const scriptLength = (parent: Element | undefined): number | null => {
 export const parseDistributionXml = (
   bytes: Buffer,
   limits?: Partial<InstallerXmlLimits>,
-): Result<DistributionFacts, MacosPkgParseError> => {
+): Result<
+  NonNullable<MacosPkgMetadata["distribution"]>,
+  MacosPkgParseError
+> => {
   const { remainingRecords, maxRecords, maxXmlNodes } =
     resolveXmlLimits(limits);
   const root = parseUtf8Xml(
@@ -253,7 +238,7 @@ export const parseDistributionXml = (
   const pkgRefs = pkgRefElements.map((element) => ({
     id: attributeOf(element, "id"),
     version: attributeOf(element, "version"),
-    installKBytes: uint32Attribute(element, "installKBytes"),
+    install_kbytes: uint32Attribute(element, "installKBytes"),
   }));
   const allowedOsVersions = osVersionElements.map((element) => ({
     min: attributeOf(element, "min"),
@@ -261,13 +246,13 @@ export const parseDistributionXml = (
   }));
   return ok({
     title,
-    pkgRefs,
+    pkg_refs: pkgRefs,
     choices,
-    allowedOsVersions,
-    installationCheckScriptBytes: scriptLength(
+    allowed_os_versions: allowedOsVersions,
+    installation_check_script_bytes: scriptLength(
       childElement(installer, "installation-check"),
     ),
-    volumeCheckScriptBytes: scriptLength(
+    volume_check_script_bytes: scriptLength(
       childElement(installer, "volume-check"),
     ),
   });
