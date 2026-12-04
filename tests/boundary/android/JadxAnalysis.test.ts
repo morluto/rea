@@ -10,6 +10,9 @@ import {
   androidInputSchemas,
   androidResultSchemas,
 } from "../../../src/domain/android/androidAnalysis.js";
+import { AnalysisResourceConstraintError } from "../../../src/domain/analysisErrorCore.js";
+import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
+import { ANDROID_JNI_REPORT_BYTES } from "../../../src/domain/android/androidJniBindings.js";
 import type { JsonValue } from "../../../src/domain/jsonValue.js";
 import {
   ANDROID_MAPPING_LIMITS,
@@ -55,6 +58,109 @@ const engine = {
   worker_count: 1,
   heap_limit_mib: null,
 };
+
+it.each([undefined, "unrelated.Class"])(
+  "refuses global JNI relationship expansion with structured facts (class=%s)",
+  async (className) => {
+    const tools: JadxToolPort = {
+      listClasses: () => Promise.reject(new Error("unexpected class query")),
+      json: () => Promise.reject(new Error("unexpected JADX JSON call")),
+      text: () => Promise.reject(new Error("unexpected JADX text call")),
+    };
+    const failure = await analyzeJadxRequest(
+      tools,
+      {
+        operation: "inspect_android_jni_bindings",
+        input: {
+          path: "/fixture.apk",
+          ...(className === undefined ? {} : { class_name: className }),
+        },
+      },
+      {
+        loaded: undefined,
+        engine,
+        jni: {
+          apkSha256: "a".repeat(64),
+          inventory: () =>
+            Promise.resolve({
+              scope: "apk-root-dex-declarations",
+              methods: [
+                {
+                  source_index: 0,
+                  class_name: `fixture.${"$".repeat(1_500_000)}`,
+                  method_name: "nativeCall",
+                  descriptor: "()V",
+                  dex_entry: "classes.dex",
+                  dex_entry_index: 0,
+                  class_index: 0,
+                  method_index: 0,
+                },
+              ],
+              coverage: {
+                status: "complete",
+                dex_entries: 1,
+                examined_dex_entries: 1,
+                examined_classes: 1,
+                examined_methods: 1,
+              },
+              unknowns: [],
+              manifest_splits: {
+                status: "observed",
+                required_split_types: [],
+                split_required: false,
+              },
+            }),
+          libraries: () =>
+            Promise.resolve({
+              libraries: [],
+              inventory: {
+                status: "complete",
+                examined_entries: 0,
+                selected_libraries: 0,
+                unknowns: [],
+              },
+            }),
+        },
+      },
+    ).then(
+      () => undefined,
+      (cause: unknown) => cause,
+    );
+    expect(failure).toBeInstanceOf(AnalysisResourceConstraintError);
+    if (!(failure instanceof AnalysisResourceConstraintError))
+      throw new Error("JNI relationship expansion must be refused");
+    expect(failure).toMatchObject({
+      resource: "memory",
+      retryable: false,
+      reportedLimits: { limit_bytes: ANDROID_JNI_REPORT_BYTES },
+      fixedAllowance: {
+        name: "The Android JNI relationship report allowance",
+        kind: "report",
+        limit: ANDROID_JNI_REPORT_BYTES,
+        unit: "bytes",
+      },
+    });
+    expect(failure.fixedAllowance).not.toHaveProperty("narrowing");
+    const projected = projectAnalysisError(failure);
+    expect(projected).toMatchObject({
+      code: "resource_constraint",
+      retryable: false,
+      details: {
+        resource: "memory",
+        reported_limits: { limit_bytes: ANDROID_JNI_REPORT_BYTES },
+        refusal: {
+          kind: "fixed_ceiling",
+          operation: "inspect_android_jni_bindings",
+          allowance: "The Android JNI relationship report allowance",
+          allowance_kind: "report",
+          limit: ANDROID_JNI_REPORT_BYTES,
+          unit: "bytes",
+        },
+      },
+    });
+    expect(projected.details?.refusal).not.toHaveProperty("narrowing");
+  },
+);
 
 it.each([
   ["", "", true, true, null],
@@ -356,26 +462,63 @@ it("stops after the default page and names the next match offset", async () => {
 });
 
 it.each([
-  { name: "inventory total", query: "Target", page: { total_classes: 9 } },
-  { name: "out-of-range cursor", query: "Target", page: { next_offset: 11 } },
+  {
+    name: "inventory total",
+    query: "Target",
+    page: { total_classes: 9 },
+    reason: "JADX class pagination changed identity or counts",
+  },
+  {
+    name: "out-of-range cursor",
+    query: "Target",
+    page: { next_offset: 11 },
+    reason: "JADX class pagination changed identity or counts",
+  },
   {
     name: "impossible examined row count",
     query: "Target",
     page: { next_offset: 1, items: ["TargetA", "TargetB"] },
+    reason: "JADX class pagination changed identity or counts",
   },
-  { name: "offset identity", query: "Target", page: { offset: 1 } },
-  { name: "requested page size", query: "Target", page: { limit: 1 } },
-  { name: "nonmatching row", query: "Target", page: { items: ["Other"] } },
+  {
+    name: "offset identity",
+    query: "Target",
+    page: { offset: 1 },
+    reason: "JADX class pagination changed identity or counts",
+  },
+  {
+    name: "requested page size",
+    query: "Target",
+    page: { limit: 1 },
+    reason: "JADX class pagination changed identity or counts",
+  },
+  {
+    name: "nonmatching row",
+    query: "Target",
+    page: { items: ["Other"] },
+    reason: "JADX class pagination changed identity or counts",
+  },
   {
     name: "non-progressing page",
     query: "Target",
     page: { next_offset: 0, items: [] },
+    reason: "JADX class pagination is incomplete",
   },
-  { name: "premature page end", query: "Target", page: { next_offset: 9 } },
-  { name: "empty-query completeness", query: "", page: {} },
+  {
+    name: "premature page end",
+    query: "Target",
+    page: { next_offset: 9 },
+    reason: "JADX class pagination is incomplete",
+  },
+  {
+    name: "empty-query completeness",
+    query: "",
+    page: {},
+    reason: "JADX class pagination changed identity or counts",
+  },
 ])(
   "refuses changed $name instead of reporting complete search coverage",
-  async ({ query, page }) => {
+  async ({ query, page, reason }) => {
     const tools: JadxToolPort = {
       json: () => Promise.reject(new Error("unexpected JSON call")),
       listClasses: () =>
@@ -410,7 +553,11 @@ it.each([
           engine,
         },
       ),
-    ).rejects.toThrow();
+    ).rejects.toMatchObject({
+      _tag: "AnalysisOutputError",
+      operation: "search_android_classes",
+      reason,
+    });
   },
 );
 
@@ -577,6 +724,18 @@ const inspectClassWithFields = (fields: JsonValue[]) =>
     { loaded: {} as never, engine },
   );
 
+const inspectDexStaticValue = (dex_static_value: JsonValue) =>
+  inspectClassWithFields([
+    {
+      name: "VALUE",
+      raw_name: "VALUE",
+      type: "int",
+      dex_type: "I",
+      def_pos: 0,
+      dex_static_value,
+    },
+  ]);
+
 it("reports DEX static values of static final fields without a static initializer", async () => {
   const result = await inspectClassWithFields(constantFields);
   expect(result).toMatchObject({
@@ -614,24 +773,15 @@ it.each([
 ])(
   "refuses a lossy or unsupported DEX static value $type",
   async (dex_static_value) => {
-    await expect(
-      inspectClassWithFields([
-        {
-          name: "VALUE",
-          raw_name: "VALUE",
-          type: "int",
-          dex_type: "I",
-          def_pos: 0,
-          dex_static_value,
-        },
-      ]),
-    ).rejects.toMatchObject({
-      _tag: "AnalysisOutputError",
-      operation: "inspect_android_class",
-      message: expect.stringContaining(
-        "JADX class summary failed or was malformed",
-      ),
-    });
+    await expect(inspectDexStaticValue(dex_static_value)).rejects.toMatchObject(
+      {
+        _tag: "AnalysisOutputError",
+        operation: "inspect_android_class",
+        message: expect.stringContaining(
+          "JADX class summary failed or was malformed",
+        ),
+      },
+    );
   },
 );
 
@@ -658,16 +808,7 @@ it.each([
   "accepts the boundary DEX static value $type $value",
   async (dex_static_value) => {
     await expect(
-      inspectClassWithFields([
-        {
-          name: "VALUE",
-          raw_name: "VALUE",
-          type: "int",
-          dex_type: "I",
-          def_pos: 0,
-          dex_static_value,
-        },
-      ]),
+      inspectDexStaticValue(dex_static_value),
     ).resolves.toMatchObject({ fields: [{ dex_static_value }] });
   },
 );
@@ -688,18 +829,9 @@ it.each([
 ])(
   "refuses an out-of-range DEX static value $type $value",
   async (dex_static_value) => {
-    await expect(
-      inspectClassWithFields([
-        {
-          name: "VALUE",
-          raw_name: "VALUE",
-          type: "int",
-          dex_type: "I",
-          def_pos: 0,
-          dex_static_value,
-        },
-      ]),
-    ).rejects.toThrow("JADX class summary failed or was malformed");
+    await expect(inspectDexStaticValue(dex_static_value)).rejects.toThrow(
+      "JADX class summary failed or was malformed",
+    );
   },
 );
 
@@ -976,18 +1108,30 @@ it.each([
 );
 
 it.each([
-  { ...invokeSite, dex_code_unit_offset: -1 },
-  {
-    dex_entry: "classes.dex",
-    source_raw_method_id: "fixture.Other.caller()V",
-    dex_code_unit_offset: 0,
-    dex_method_index: 1,
+  [
+    { ...invokeSite, dex_code_unit_offset: -1 },
+    {
+      code: "too_small",
+      path: ["items", 0, "direct_invokes", 0, "dex_code_unit_offset"],
+    },
+  ],
+  [
+    {
+      dex_entry: "classes.dex",
+      source_raw_method_id: "fixture.Other.caller()V",
+      dex_code_unit_offset: 0,
+      dex_method_index: 1,
+    },
+    { code: "invalid_type", path: ["items", 0, "direct_invokes", 0, "opcode"] },
+  ],
+])(
+  "rejects malformed direct invoke producer evidence: %j",
+  async (site, issue) => {
+    await expect(
+      traceWithReference({ direct_invokes: [site] }),
+    ).rejects.toMatchObject({ issues: [expect.objectContaining(issue)] });
   },
-])("rejects malformed direct invoke producer evidence: %j", async (site) => {
-  await expect(
-    traceWithReference({ direct_invokes: [site] }),
-  ).rejects.toThrow();
-});
+);
 
 it.each([true, false])(
   "rejects invoke coverage %s without the direct invoke site list",

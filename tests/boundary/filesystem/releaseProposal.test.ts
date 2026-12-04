@@ -677,23 +677,46 @@ it.each(["workflow_dispatch", undefined])(
         async () => fixture.manifest,
       ),
     ).rejects.toThrow("no matching release or tag found");
+    expect(run).toHaveBeenCalled();
     expect(run.mock.calls.every(([command]) => command === "git")).toBe(true);
   },
 );
 
 it.each([
-  { name: "malformed API response", pages: { message: "unavailable" } },
+  {
+    name: "malformed API response",
+    pages: { message: "unavailable" },
+    refusal: expect.objectContaining({
+      issues: [
+        expect.objectContaining({
+          code: "invalid_type",
+          expected: "array",
+          path: [],
+        }),
+      ],
+    }),
+  },
   {
     name: "ambiguous release identity",
     pages: [[mergedRelease, { ...mergedRelease, number: 7105 }]],
+    refusal: expect.objectContaining({
+      message: "Multiple merged Release Please PRs match the source",
+    }),
   },
-])("fails closed on $name before preparing a proposal", async ({ pages }) => {
-  const loadManifest = vi.fn();
-  await expect(
-    createReleaseProposal(proposalReads(pages), proposalContext, loadManifest),
-  ).rejects.toThrow();
-  expect(loadManifest).not.toHaveBeenCalled();
-});
+])(
+  "fails closed on $name before preparing a proposal",
+  async ({ pages, refusal }) => {
+    const loadManifest = vi.fn();
+    await expect(
+      createReleaseProposal(
+        proposalReads(pages),
+        proposalContext,
+        loadManifest,
+      ),
+    ).rejects.toThrow(refusal);
+    expect(loadManifest).not.toHaveBeenCalled();
+  },
+);
 
 it("preserves an API failure instead of treating the push as ordinary", async () => {
   const failure = new Error("GitHub lookup unavailable");
@@ -879,6 +902,7 @@ it.each([
       request.pathname.includes("/commits/"),
     ),
   ).toHaveLength(2);
+  expect(fixture.pages.length).toBeGreaterThan(0);
   expect(fixture.pages.every((page) => page.includeFiles === true)).toBe(true);
   expect(candidates).toHaveLength(excluded ? 0 : 1);
 });

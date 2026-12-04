@@ -157,13 +157,7 @@ export const reconstructionObligationManifestSchema = z.strictObject({
   ),
 });
 
-export const reviewedReconstructionObligationSchema = z.strictObject({
-  obligation_id: stableIdSchema,
-  obligation_version: z.int().min(1),
-  title: textSchema,
-  application_layer: obligationLayerSchema,
-  family: textSchema,
-  target: obligationTargetSchema,
+const obligationRequirementShape = {
   required: z.boolean(),
   required_case_kinds: z.array(obligationCaseKindSchema).min(1),
   required_original_authority: obligationOriginalAuthoritySchema,
@@ -174,6 +168,16 @@ export const reviewedReconstructionObligationSchema = z.strictObject({
   residual_unknown_ids: z.array(stableIdSchema),
   unavailable_authority: z.array(textSchema),
   required_next_evidence: z.array(textSchema),
+};
+
+export const reviewedReconstructionObligationSchema = z.strictObject({
+  obligation_id: stableIdSchema,
+  obligation_version: z.int().min(1),
+  title: textSchema,
+  application_layer: obligationLayerSchema,
+  family: textSchema,
+  target: obligationTargetSchema,
+  ...obligationRequirementShape,
   disposition: z.enum(["active", "blocked", "out-of-scope"]),
   review_evidence_ids: z.array(evidenceIdSchema).min(1),
 });
@@ -221,16 +225,7 @@ export const reconstructionObligationSchema = z.strictObject({
   authority_references: z.array(authorityReferenceSchema).min(1),
   source_state: obligationEvidenceStateSchema,
   observed_cases: z.array(observedCaseSchema),
-  required: z.boolean(),
-  required_case_kinds: z.array(obligationCaseKindSchema).min(1),
-  required_original_authority: obligationOriginalAuthoritySchema,
-  required_fixture_authority: obligationProofAuthoritySchema,
-  required_verifier_authority: obligationProofAuthoritySchema,
-  requires_parser_type: z.boolean(),
-  dependency_obligation_ids: z.array(stableIdSchema),
-  residual_unknown_ids: z.array(stableIdSchema),
-  unavailable_authority: z.array(textSchema),
-  required_next_evidence: z.array(textSchema),
+  ...obligationRequirementShape,
   binding: reconstructionObligationManifestBindingSchema.nullable(),
   status: obligationStatusSchema,
   diagnostics: z.array(diagnosticSchema),

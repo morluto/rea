@@ -665,6 +665,45 @@ cliTest(
 
 for (const surface of ["CLI", "stdio MCP"] as const) {
   cliTest(
+    `does not invent deleted bridge members through ${surface}`,
+    async ({ cli }) => {
+      const root = await createTestTempDirectory(
+        "rea-electron-member-presence-",
+      );
+      await writeFixtureFiles(root, {
+        "preload.cjs": `const { contextBridge, ipcRenderer } = require("electron");
+          function expose(key, api) {
+            delete api.missing;
+            contextBridge.exposeInMainWorld(key, api);
+          }
+          expose("api", { keep() { ipcRenderer.send("keep"); } });`,
+      });
+      const application = await analyzeJavaScriptDirectory(surface, cli, root, {
+        mcpCall: surface === "stdio MCP" ? (await sharedMcp()).call : undefined,
+      });
+      const bridge = application.graph.nodes
+        .filter((node) => node.kind === "context-bridge-api")
+        .flatMap((node) => node.observations)
+        .find(
+          ({ properties }) =>
+            properties.api_key === "api" &&
+            properties.resolution_basis === "wrapper-substitution",
+        );
+      expect(bridge?.properties).toMatchObject({
+        members: ["keep"],
+        unknown_members: 0,
+      });
+      expect(application.summary.exposed_api_members).toBe(1);
+      const entries = application.graph.nodes
+        .flatMap((node) => node.observations)
+        .filter(({ properties }) => properties.step_kind === "exposure")
+        .map(({ properties }) => properties.entry);
+      expect(entries).toContain("api.keep");
+      expect(entries).not.toContain("api.missing");
+    },
+  );
+
+  cliTest(
     `retains explicit nested contextBridge members after an unknown spread through ${surface}`,
     async ({ cli }) => {
       const connection =

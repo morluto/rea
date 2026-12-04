@@ -57,7 +57,7 @@ it.each(["plist", "pe"] as const)(
         },
       },
     });
-    await expect(access(output)).rejects.toThrow();
+    await expect(access(output)).rejects.toMatchObject({ code: "ENOENT" });
   },
 );
 
@@ -93,7 +93,7 @@ describe("artifact extraction format support", () => {
           reason: "integrity",
         },
       });
-      await expect(access(output)).rejects.toThrow();
+      await expect(access(output)).rejects.toMatchObject({ code: "ENOENT" });
     },
   );
 
@@ -118,7 +118,7 @@ describe("artifact extraction format support", () => {
         reason: "integrity",
       },
     });
-    await expect(access(output)).rejects.toThrow();
+    await expect(access(output)).rejects.toMatchObject({ code: "ENOENT" });
   });
 
   it("refuses a currently unsupported format before child inventory or output", async () => {
@@ -153,7 +153,7 @@ describe("artifact extraction format support", () => {
       ok: false,
       error: { _tag: "ArtifactOperationError", reason: "cancelled" },
     });
-    await expect(access(output)).rejects.toThrow();
+    await expect(access(output)).rejects.toMatchObject({ code: "ENOENT" });
   });
 });
 
@@ -177,7 +177,7 @@ describe("artifact extraction executable formats", () => {
         failure: { detail: "Artifact format has no extraction reader: mach-o" },
       },
     });
-    await expect(access(output)).rejects.toThrow();
+    await expect(access(output)).rejects.toMatchObject({ code: "ENOENT" });
   });
 
   it("keeps a thin Mach-O PyInstaller onefile extractable", async () => {

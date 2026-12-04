@@ -95,12 +95,17 @@ export const resolveWakaruCommand = async (
   resources?: ArtifactResourceScope,
   signal?: AbortSignal,
 ) => {
+  // No setting makes another host supported, so the host is refused before
+  // the configuration is read.
+  if (!wakaruHostSupported(host.platform, host.architecture)) {
+    const reason = `Wakaru recovery runs only on Linux x64; this host is ${host.platform} ${host.architecture}`;
+    throw new AnalysisCapabilityUnavailableError("wakaru", OPERATION, reason, {
+      userMessage: `${reason}.`,
+      remediationAction: `Run ${OPERATION} on a Linux x64 host with REA_WAKARU_COMMAND set; no setting enables it on this host.`,
+    });
+  }
   const configured = environment.REA_WAKARU_COMMAND;
-  if (
-    !wakaruHostSupported(host.platform, host.architecture) ||
-    configured === undefined ||
-    !isAbsolute(configured)
-  )
+  if (configured === undefined || !isAbsolute(configured))
     throw new AnalysisCapabilityUnavailableError(
       "wakaru",
       OPERATION,

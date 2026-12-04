@@ -19,11 +19,15 @@ import {
   buildFv,
   buildImage,
   buildSection,
+  guidBytes,
 } from "../../tests/fixtures/uefiImage.js";
-import { connectLocalToolsMcp } from "../fixtures/localToolsMcp.js";
+import { lazyLocalToolsMcp } from "../fixtures/localToolsMcp.js";
 import { parseMcpToolError } from "../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { cliTest } from "../support/cli/cliFixture.js";
+
+/** One stdio MCP session for the file; each test passes its own target. */
+const fileMcp = lazyLocalToolsMcp();
 
 const execute = promisify(execFile);
 const cli = fileURLToPath(new URL("../../scripts/rea.mjs", import.meta.url));
@@ -117,7 +121,7 @@ it("maps a flash image end to end through CLI inspection and MCP session invento
   ]);
   expect(inspected.unknown_regions.length).toBeGreaterThan(0);
 
-  const { call } = await connectLocalToolsMcp();
+  const { call } = await fileMcp();
   const opened = await call("open_binary", { path: imagePath });
   expect(opened.isError, JSON.stringify(opened.content)).not.toBe(true);
 
@@ -311,7 +315,7 @@ it("keeps deep-provider analysis unavailable for the admitted uefi target", asyn
   const root = await createTestTempDirectory("rea-uefi-deep-rejection-");
   const imagePath = join(root, "image.FIb");
   await writeFile(imagePath, buildFlashImage());
-  const { call } = await connectLocalToolsMcp();
+  const { call } = await fileMcp();
   const opened = await call("open_binary", { path: imagePath });
   expect(opened.isError, JSON.stringify(opened.content)).not.toBe(true);
   const deep = await call("analyze_function", { procedure: "main" });
@@ -352,7 +356,7 @@ it("retains an opaque volume and reports only the unparsed ranges in the selecte
   const suffixOffset = opaqueOffset + opaque.buffer.length;
   await writeFile(path, Buffer.concat([valid.buffer, opaque.buffer, suffix]));
 
-  const { call } = await connectLocalToolsMcp();
+  const { call } = await fileMcp();
   const { normalized_result: inspection } = parseEvidence(
     (await call("inspect_uefi_firmware", { path, detail: "complete" }))
       .structuredContent,
@@ -451,7 +455,7 @@ it("publishes distinct AMI NVAR link, attributes, GUID index and data digest", a
       "hex",
     ),
   );
-  const { call } = await connectLocalToolsMcp();
+  const { call } = await fileMcp();
   const response = await call("inspect_uefi_nvram", { path });
   const result = uefiResultSchemas.inspect_uefi_nvram.parse(
     parseEvidence(response.structuredContent).normalized_result,
@@ -483,24 +487,9 @@ it("publishes distinct AMI NVAR link, attributes, GUID index and data digest", a
 
 it("publishes an EDK2 variable store and keeps an unusable store signature from reading as absence", async () => {
   const root = await createTestTempDirectory("rea-edk2-store-");
-  const guid = (text: string): Buffer => {
-    const [a, b, c, d, e] = text.split("-") as [
-      string,
-      string,
-      string,
-      string,
-      string,
-    ];
-    const out = Buffer.alloc(16);
-    out.writeUInt32LE(Number.parseInt(a, 16), 0);
-    out.writeUInt16LE(Number.parseInt(b, 16), 4);
-    out.writeUInt16LE(Number.parseInt(c, 16), 6);
-    Buffer.from(`${d}${e}`, "hex").copy(out, 8);
-    return out;
-  };
   // gEfiVariableGuid store holding one added variable, then erased space.
   const store = Buffer.alloc(0x100, 0xff);
-  guid("ddcf3616-3275-4164-98b6-fe85707ffe7d").copy(store, 0);
+  guidBytes("ddcf3616-3275-4164-98b6-fe85707ffe7d").copy(store, 0);
   store.writeUInt32LE(0x100, 16);
   store.writeUInt8(0x5a, 20);
   store.writeUInt8(0xfe, 21);
@@ -511,7 +500,7 @@ it("publishes an EDK2 variable store and keeps an unusable store signature from 
   store.writeUInt32LE(0x7, 32);
   store.writeUInt32LE(name.length, 36);
   store.writeUInt32LE(data.length, 40);
-  guid("8be4df61-93ca-11d2-aa0d-00e098032b8c").copy(store, 44);
+  guidBytes("8be4df61-93ca-11d2-aa0d-00e098032b8c").copy(store, 44);
   name.copy(store, 60);
   data.copy(store, 60 + name.length);
   const storePath = join(root, "vars.fd");
@@ -523,7 +512,7 @@ it("publishes an EDK2 variable store and keeps an unusable store signature from 
   const unusablePath = join(root, "unusable.fd");
   await writeFile(unusablePath, unusable);
 
-  const { call } = await connectLocalToolsMcp();
+  const { call } = await fileMcp();
   const parsed = async (path: string) =>
     uefiResultSchemas.inspect_uefi_nvram.parse(
       parseEvidence(
@@ -587,7 +576,7 @@ cliTest(
       Buffer.concat([...Array<Buffer>(512).fill(empty), last]),
     );
 
-    const { call } = await connectLocalToolsMcp();
+    const { call } = await fileMcp();
     const observed = await call("inspect_uefi_firmware", {
       path,
       max_volumes: 513,
@@ -631,6 +620,9 @@ cliTest(
       });
     const refused = {
       code: "invalid_request",
+      remediation: {
+        action: expect.stringMatching(/inspect[-_]uefi[-_]firmware/u),
+      },
       details: {
         issues: [
           {
@@ -672,7 +664,7 @@ it("attributes an existing output directory to output_directory", async () => {
   await writeFile(imagePath, buildFlashImage());
   const existing = join(root, "existing");
   await mkdir(existing);
-  const { call } = await connectLocalToolsMcp();
+  const { call } = await fileMcp();
 
   const refused = await call("extract_uefi_firmware", {
     path: imagePath,

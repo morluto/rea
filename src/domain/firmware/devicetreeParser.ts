@@ -4,6 +4,7 @@ import {
   type InspectDevicetreeInput,
 } from "./devicetree.js";
 import { BinaryFormatFailure, BinaryReader } from "../binaryContainer.js";
+import { knownCoverage } from "../coverageAccumulator.js";
 import { readDevicetreeHeader } from "./devicetreeHeader.js";
 import { decodeLimit, type ParseFailureError } from "../parseFailure.js";
 
@@ -18,7 +19,8 @@ export const devicetreeLimitFailure = (
 ): ParseFailureError<"limit"> =>
   decodeLimit(
     DEVICETREE_FORMAT,
-    `Devicetree exceeds ${limit} (${String(maximum)}); raise that caller-selected limit within its schema ceiling or select a smaller blob.`,
+    // The shared limit projection owns recovery, including whether this limit can still be raised.
+    `Devicetree exceeds ${limit} (${String(maximum)}).`,
     { name: limit, maximum },
   );
 
@@ -117,7 +119,6 @@ export const parseDevicetree = (
   >();
   const nodes: Devicetree["nodes"] = [];
   const stack: { node: Devicetree["nodes"][number]; children: boolean }[] = [];
-  const paths = new Set<string>();
   let properties = 0,
     finished = false;
   cursor = header.off_dt_struct;
@@ -161,8 +162,7 @@ export const parseDevicetree = (
       const path = parent
         ? `${parent.node.path === "/" ? "" : parent.node.path}/${name.value}`
         : "/";
-      if (paths.has(path)) malformed("Duplicate FDT node path");
-      paths.add(path);
+      if (propertiesByPath.has(path)) malformed("Duplicate FDT node path");
       const node = {
         path,
         parent: parent?.node.path ?? null,
@@ -259,7 +259,6 @@ export const parseDevicetree = (
     } else if (token !== 4) malformed(`Unknown FDT token ${token}`);
   }
   if (!finished) malformed("Missing FDT_END");
-  const byPath = new Map(nodes.map((n) => [n.path, n]));
   const prop = (path: string, name: string) =>
     propertiesByPath.get(path)?.get(name);
   const singleString = (path: string, name: string) => {
@@ -274,11 +273,19 @@ export const parseDevicetree = (
       : [
           `FDT structure padding contains ${String(nonzeroPaddingBytes)} nonzero ${nonzeroPaddingBytes === 1 ? "byte" : "bytes"}. The first is at file offset ${String(firstNonzeroPadding)}.`,
         ];
+  // Padding and the capability notes describe examined bytes, so they do not
+  // change coverage. An undecoded property records its limitation and the gap
+  // together.
   const limitations = [
     ...structureLimitations,
     `Raw property previews are limited to ${String(DEVICETREE_PROPERTY_PREVIEW_BYTES)} bytes; offsets and lengths identify complete values in the hashed artifact.`,
     "Phandle references cover only single-cell interrupt-parent, remote-endpoint and msi-parent; binding-specific arrays and overlays are not resolved.",
   ];
+  let coverageComplete = true;
+  const recordUndecoded = (limitation: string) => {
+    limitations.push(limitation);
+    coverageComplete = false;
+  };
   for (const node of nodes) {
     const phandleProperties = [
       prop(node.path, "phandle"),
@@ -294,7 +301,7 @@ export const parseDevicetree = (
     });
     for (const property of malformedPhandles) {
       admit(node.path.length * 2 + 256);
-      limitations.push(
+      recordUndecoded(
         `${property.name} at ${node.path} is not a single cell; this node's reference identity remains unresolved.`,
       );
     }
@@ -302,7 +309,7 @@ export const parseDevicetree = (
     const conflict = declared.length === 2 && declared[0] !== declared[1];
     if (conflict) {
       admit(node.path.length * 2 + 256);
-      limitations.push(
+      recordUndecoded(
         `phandle at ${node.path} conflicts with linux,phandle (0x${declared[0]?.toString(16)} vs 0x${declared[1]?.toString(16)}); references to either value are unresolved.`,
       );
     }
@@ -310,6 +317,20 @@ export const parseDevicetree = (
     for (const handle of declared)
       if (handle !== 0 && handle !== 0xffffffff) {
         const existing = handles.get(handle);
+        // A handle claimed by another node leaves both declarations unresolved, and the
+        // reader says which pair it refused rather than dropping the reference silently.
+        if (
+          unambiguous &&
+          existing !== undefined &&
+          existing !== null &&
+          existing !== node.path
+        ) {
+          // Both paths appear in the sentence, so both are charged.
+          admit((existing.length + node.path.length) * 2 + 256);
+          limitations.push(
+            `phandle 0x${handle.toString(16)} is declared by both ${existing} and ${node.path}; references to it are unresolved.`,
+          );
+        }
         handles.set(
           handle,
           unambiguous && (existing === undefined || existing === node.path)
@@ -334,7 +355,7 @@ export const parseDevicetree = (
       reg.bytes % ((addresses + sizes) * 4)
     ) {
       admit(node.path.length * 2 + 256);
-      limitations.push(
+      recordUndecoded(
         `reg at ${node.path} was not decoded: unsupported or malformed parent cell sizes or tuple length.`,
       );
       continue;
@@ -382,6 +403,7 @@ export const parseDevicetree = (
         });
       }
     }
+  const aliasNames = propertiesByPath.get("/aliases")?.keys() ?? [];
   const report: Devicetree = {
     artifact,
     header,
@@ -394,13 +416,16 @@ export const parseDevicetree = (
       model: singleString("/", "model"),
       bootargs: singleString("/chosen", "bootargs"),
       stdout_path: singleString("/chosen", "stdout-path"),
-      aliases: (byPath.get("/aliases")?.properties ?? []).map((p) => ({
-        name: p.name,
-        path: singleString("/aliases", p.name),
+      aliases: Array.from(aliasNames, (name) => ({
+        name,
+        path: singleString("/aliases", name),
       })),
     },
     coverage: {
-      status: "complete",
+      status: knownCoverage(
+        coverageComplete,
+        "a property was not decoded; see limitations",
+      ),
       examined_nodes: nodes.length,
       examined_properties: properties,
     },

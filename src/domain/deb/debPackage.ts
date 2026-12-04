@@ -1,8 +1,13 @@
 import { z } from "zod";
-
-import type { AnalysisParameterLimit } from "../analysisSettings.js";
 import {
-  parameterBudgetLimit,
+  AR_HEADER_BYTES,
+  AR_MAGIC,
+  readArHeader,
+  arInlineName,
+} from "../arFormat.js";
+
+import {
+  parameterBudgetLimitFor,
   parameterBudgetSchema,
   type ParameterBudget,
 } from "../parameterBudget.js";
@@ -85,15 +90,8 @@ export const DEB_PACKAGE_BUDGETS = {
   ParameterBudget
 >;
 
-export const debPackageBudgetLimit = (
-  parameter: keyof typeof DEB_PACKAGE_BUDGETS,
-  effectiveValue: number,
-): AnalysisParameterLimit =>
-  parameterBudgetLimit(
-    parameter,
-    DEB_PACKAGE_BUDGETS[parameter],
-    effectiveValue,
-  );
+export const debPackageBudgetLimit =
+  parameterBudgetLimitFor(DEB_PACKAGE_BUDGETS);
 
 /** Debian relationship operators recorded from control text. */
 export const DEB_VERSION_OPERATORS = ["<<", "<=", "=", ">=", ">>"] as const;
@@ -135,7 +133,6 @@ export const DEB_MAINTAINER_SCRIPTS = [
   "prerm",
   "postrm",
   "config",
-  "triggers",
 ] as const;
 
 export const DEB_RELATIONSHIP_FIELDS = [
@@ -166,56 +163,29 @@ export const DEB_CONTROL_RELATIONSHIP_NAMES: Readonly<
 };
 
 /** Global magic that begins every Unix ar archive, including Debian `.deb`. */
-export const DEB_AR_MAGIC = Buffer.from("!<arch>\n", "ascii");
+export const DEB_AR_MAGIC = AR_MAGIC;
 /** Fixed 60-byte header preceding each Unix ar member. */
-export const DEB_AR_HEADER_BYTES = 60;
+export const DEB_AR_HEADER_BYTES = AR_HEADER_BYTES;
 
-const trimArField = (value: string): string => {
-  const nul = value.indexOf("\0");
-  return (nul === -1 ? value : value.slice(0, nul)).trim();
-};
-
-/**
- * Whether leading bytes begin a Debian `.deb` package: Unix ar magic
- * (`!<arch>\n`) followed by a valid first member header whose name is
- * `debian-binary` (plain, SysV `debian-binary/`, or BSD `#1/N`).
- */
+/** A Debian package starts with the exact debian-binary ar member. */
 export const hasDebPackageHeader = (prefix: Uint8Array): boolean => {
-  const headerEnd = DEB_AR_MAGIC.length + DEB_AR_HEADER_BYTES;
-  if (prefix.length < headerEnd) return false;
-  for (let i = 0; i < DEB_AR_MAGIC.length; i++)
-    if (prefix[i] !== DEB_AR_MAGIC[i]) return false;
-  const header = prefix.subarray(DEB_AR_MAGIC.length, headerEnd);
-  if (header[58] !== 0x60 || header[59] !== 0x0a) return false;
-  const sizeText = trimArField(
-    Buffer.from(header.buffer, header.byteOffset + 48, 10).toString("ascii"),
+  const end = AR_MAGIC.length + AR_HEADER_BYTES;
+  if (prefix.length < end || !AR_MAGIC.every((byte, i) => prefix[i] === byte))
+    return false;
+  const parsed = readArHeader(prefix.subarray(AR_MAGIC.length, end));
+  if (!parsed.ok) return false;
+  const { name, size } = parsed.value;
+  if (name.kind === "short") return name.value === "debian-binary";
+  if (
+    name.kind !== "bsd-inline" ||
+    name.length > size ||
+    name.length > prefix.length - end
+  )
+    return false;
+  const value = arInlineName(
+    Buffer.from(prefix.subarray(end, end + name.length)),
   );
-  if (!/^\d+$/u.test(sizeText)) return false;
-  const size = Number(sizeText);
-  if (!Number.isSafeInteger(size)) return false;
-  const rawName = trimArField(
-    Buffer.from(header.buffer, header.byteOffset, 16).toString("ascii"),
-  );
-  if (rawName.startsWith("#1/")) {
-    const lengthText = rawName.slice(3);
-    if (!/^\d+$/u.test(lengthText)) return false;
-    const nameLength = Number(lengthText);
-    if (
-      !Number.isSafeInteger(nameLength) ||
-      nameLength > size ||
-      headerEnd + nameLength > prefix.length
-    )
-      return false;
-    const extended = trimArField(
-      Buffer.from(
-        prefix.buffer,
-        prefix.byteOffset + headerEnd,
-        nameLength,
-      ).toString("ascii"),
-    );
-    return extended === "debian-binary";
-  }
-  return rawName.replace(/\/$/u, "") === "debian-binary";
+  return value !== null && value.equals(Buffer.from("debian-binary"));
 };
 
 /** ar member role from its stored name; unknown members stay flagged, not guessed. */
@@ -318,29 +288,22 @@ export const countDebianRelationshipItems = (
   let inToken = false;
   for (let index = 0; index < value.length; index += 1) {
     const code = value.charCodeAt(index);
-    if (delimiter === 0x29) {
-      if (code === 0x29) {
-        delimiter = 0;
-      } else if (code === 0x2c || code === 0x7c) {
-        delimiter = 0;
-        items += 1;
-      }
+    if (code === 0x2c || code === 0x7c) {
+      delimiter = 0;
+      inToken = false;
+      items += 1;
+    } else if (delimiter === 0x29) {
+      if (code === 0x29) delimiter = 0;
     } else if (delimiter !== 0) {
       if (code === delimiter) {
         delimiter = 0;
         inToken = false;
-      } else if (code === 0x2c || code === 0x7c) {
-        delimiter = 0;
-        inToken = false;
-        items += 1;
       } else if (isWhitespaceCode(code, value, index)) {
         inToken = false;
       } else if (!inToken) {
         inToken = true;
         items += 1;
       }
-    } else if (code === 0x2c || code === 0x7c) {
-      items += 1;
     } else if (code === 0x28) {
       delimiter = 0x29;
     } else if (code === 0x5b) {
@@ -509,11 +472,14 @@ const dependencySchema = z.strictObject({
   arch_restriction: archRestrictionSchema,
 });
 
-const relationshipGroupSchema = z.array(z.array(dependencySchema).min(1));
-
 const optionalRelationships = z
-  .array(relationshipGroupSchema.element)
+  .array(z.array(dependencySchema).min(1))
   .nullable();
+const relationshipsSchema = z.strictObject(
+  Object.fromEntries(
+    DEB_RELATIONSHIP_FIELDS.map((field) => [field, optionalRelationships]),
+  ) as Record<DebRelationshipField, typeof optionalRelationships>,
+);
 
 const listedFileSchema = z.strictObject({
   present: z.boolean(),
@@ -549,7 +515,8 @@ const tarEntrySchema = z.strictObject({
 });
 
 const maintainerScriptSchema = z.strictObject({
-  name: z.enum(DEB_MAINTAINER_SCRIPTS),
+  // Reports saved by earlier releases may list the triggers directive file.
+  name: z.enum([...DEB_MAINTAINER_SCRIPTS, "triggers"]),
   interpreter: nullableText,
   bytes: uint,
 });
@@ -568,17 +535,7 @@ const controlSchema = z
     source: nullableText,
     multi_arch: nullableText,
     essential: z.boolean().nullable(),
-    relationships: z.strictObject({
-      depends: optionalRelationships,
-      pre_depends: optionalRelationships,
-      recommends: optionalRelationships,
-      suggests: optionalRelationships,
-      conflicts: optionalRelationships,
-      breaks: optionalRelationships,
-      replaces: optionalRelationships,
-      provides: optionalRelationships,
-      enhances: optionalRelationships,
-    }),
+    relationships: relationshipsSchema,
     conffiles: listedFileSchema,
     md5sums: listedFileSchema,
     maintainer_scripts: z.array(maintainerScriptSchema),

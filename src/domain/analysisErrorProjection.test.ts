@@ -9,6 +9,7 @@ import {
   AnalysisArtifactChangedError,
   type AnalysisInputIssue,
   unsupportedTarget,
+  parameterFileSizeConstraint,
 } from "./analysisErrorCore.js";
 import { ArtifactOperationError } from "./artifactOperationError.js";
 import {
@@ -29,6 +30,7 @@ import {
   analysisErrorUserMessage,
 } from "./analysisErrorPresentation.js";
 import { ProviderSelectionError } from "./providerSelectionError.js";
+import { unknownFridaSession } from "./fridaInputErrors.js";
 import { analysisErrorProjectionSchema } from "./analysisErrorProjectionSchema.js";
 import { nativeCallPartialObservationSchema } from "./native/nativeCallPartialObservation.js";
 import { analysisSettingLimit } from "./analysisSettingDefinitions.js";
@@ -96,19 +98,36 @@ it("projects nested workflow-publication recovery for the actual caller lifetime
 
 describe("agent recovery metadata", () => {
   it("distinguishes deterministic duplicate identities from stale update revisions", () => {
+    const unknownId = `unk_${"1".repeat(64)}`;
     const duplicate = projectAnalysisError(
-      new UnknownRegistryError("already-exists"),
+      new UnknownRegistryError("already-exists", {
+        existingUnknownId: unknownId,
+      }),
     );
     expect(duplicate).toMatchObject({
       code: "invalid_request",
       category: "invalid_input",
       retryable: false,
-      details: { reason: "already-exists" },
+      details: { reason: "already-exists", existing_unknown_id: unknownId },
     });
     expect(analysisErrorProjectionSchema.parse(duplicate)).toEqual(duplicate);
-    expect(
-      projectAnalysisError(new UnknownRegistryError("revision-conflict")),
-    ).toMatchObject({ code: "revision_conflict", retryable: true });
+    // A stale expected_revision cannot succeed unchanged: the caller re-reads
+    // the reported revision first.
+    const conflict = projectAnalysisError(
+      new UnknownRegistryError("revision-conflict", { currentRevision: 3 }),
+    );
+    expect(conflict).toMatchObject({
+      code: "revision_conflict",
+      retryable: false,
+      message:
+        "The unknown's stored revision is 3, which does not match expected_revision.",
+      remediation: {
+        action:
+          "Retry update_unknown with expected_revision 3 after reviewing the current state with list_unknowns.",
+      },
+      details: { reason: "revision-conflict", current_revision: 3 },
+    });
+    expect(analysisErrorProjectionSchema.parse(conflict)).toEqual(conflict);
   });
 
   it.each(["history_gap", "revision_chain"] as const)(
@@ -181,12 +200,29 @@ describe("agent recovery metadata", () => {
       category: "invalid_input",
       message: "No exact original-file offset exists.",
       retryable: false,
+      retry_class: "change_first",
       remediation: {
         action: "Select an address inside a file-backed mapping.",
       },
       details: { operation: "address_to_file_offset", issues: [issue] },
     });
     expect(analysisErrorProjectionSchema.parse(projected)).toEqual(projected);
+  });
+
+  it("keeps a conforming refusal's own recovery through redaction, never the schema's", () => {
+    const refusal = unknownFridaSession("load_frida_script", "fixture-session");
+    for (const error of [
+      refusal,
+      redactExplicitFailure(refusal, ["fixture-session"]),
+    ]) {
+      const projected = projectAnalysisError(error);
+      expect(projected).not.toHaveProperty("recovery");
+      expect(projected.remediation.action).toMatch(
+        /^Use a session_id that start_frida_session returned/u,
+      );
+      expect(projected.remediation.action).not.toMatch(/schema|tools\/list/u);
+      expect(projected.message).not.toContain("Analysis input is invalid");
+    }
   });
 
   it("separates timeout-state inspection from client deadline recovery", () => {
@@ -220,7 +256,6 @@ describe("capability failure retry disposition", () => {
     {
       name: "an explicit refusal keeps its producer guidance",
       options: {
-        retryable: false,
         remediationAction: "Use the documented host workflow.",
         userMessage: "Host capability unavailable.",
       },
@@ -231,22 +266,22 @@ describe("capability failure retry disposition", () => {
     },
     {
       name: "a transient failure can retry without switching targets",
-      options: { retryable: true },
+      options: { retry: "same_call" },
       category: "unavailable",
       retryable: true,
       action: expect.stringContaining("retry the same analysis"),
       message: "Required runtime controls are unavailable for this attempt.",
     },
     {
-      name: "a transient refusal keeps its producer's recovery steps",
+      name: "a refusal the caller must act on first is not retryable unchanged",
       options: {
-        retryable: true,
+        retry: "change_first",
         remediationAction:
           "Choose an explicit disposition, then retry closing.",
         userMessage: "Close requires an explicit disposition.",
       },
       category: "unavailable",
-      retryable: true,
+      retryable: false,
       action: "Choose an explicit disposition, then retry closing.",
       message: "Close requires an explicit disposition.",
     },
@@ -280,7 +315,7 @@ describe("capability failure retry disposition", () => {
           "inspect",
           "temporary failure",
           {
-            retryable: true,
+            retry: "same_call",
             cleanup: {
               reason: "owned handle is still live",
               resources: ["native-owner"],
@@ -607,7 +642,63 @@ it("retains native partial observations and cleanup uncertainty on provider fail
   expect(analysisErrorProjectionSchema.safeParse(projected).success).toBe(true);
 });
 
+describe("analysis error projection: artifact reader limits", () => {
+  const limited = (canIncrease: boolean) =>
+    new ArtifactOperationError("inventory_artifact", "limit", undefined, "", {
+      readerLimit: {
+        parameter: "max_entries",
+        effective_value: 10,
+        unit: "count",
+        minimum: 1,
+        maximum: canIncrease ? 100 : 10,
+        applies_at: "next_operation",
+        agent_editable: true,
+        can_increase: canIncrease,
+        update_mode: "parameter",
+        pending_restart: false,
+      },
+    });
+
+  it("asks for a raised limit first, and never a same-call retry", () => {
+    expect(projectAnalysisError(limited(true))).toMatchObject({
+      retryable: false,
+      retry_class: "change_first",
+    });
+    expect(projectAnalysisError(limited(false))).toMatchObject({
+      retryable: false,
+      retry_class: "never",
+    });
+    const composed = analysisErrorWithCleanupFailure(
+      limited(true),
+      new ProviderCleanupError(
+        "artifact",
+        ["/tmp/reader"],
+        { reason: "close failed" },
+        { operation: "inventory_artifact" },
+      ),
+      "inventory_artifact",
+    );
+    expect(projectAnalysisError(composed)).toMatchObject({
+      code: "cleanup_incomplete",
+      retryable: false,
+    });
+    releaseOwnedCleanup(composed);
+  });
+});
+
 describe("analysis error projection: browser provider failures", () => {
+  it("reports a protocol failure the caller's cancellation caused as cancelled", () => {
+    expect(
+      projectAnalysisError(
+        new BrowserObservationError(
+          "capture_browser_scenario",
+          "protocol_error",
+          { cause: new AnalysisCancelledError("capture_browser_scenario") },
+        ),
+      ),
+    ).toMatchObject({ code: "cancelled", category: "cancelled" });
+  });
+
   it("explains the service-worker policy refusal and names its recovery", () => {
     const projected = projectAnalysisError(
       new BrowserObservationError(
@@ -931,11 +1022,27 @@ describe("analysis error projection: caller contract", () => {
     });
   });
 
+  it("describes a debugging-protocol failure instead of an unclassified one", () => {
+    const projected = projectAnalysisError(
+      new BrowserObservationError("inspect_web_page", "protocol_error"),
+    );
+    expect(projected).toMatchObject({
+      code: "unreadable_output",
+      details: { reason: "protocol_error" },
+    });
+    expect(projected.message).toMatch(/debugging-protocol exchange/u);
+    // The reason also covers REA's own protocol handling.
+    expect(projected.message).not.toMatch(/endpoint/u);
+    expect(projected.message).not.toContain("did not classify");
+  });
+
   it("gives missing residual unknowns lookup-specific remediation", () => {
     expect(
       projectAnalysisError(new UnknownRegistryError("not-found")),
     ).toMatchObject({
-      code: "execution_failure",
+      // An unknown_id the session does not hold is the caller's selection.
+      code: "invalid_request",
+      category: "invalid_input",
       message: expect.stringMatching(
         /residual unknown.*does not exist.*unknown_id/iu,
       ),
@@ -1355,6 +1462,7 @@ describe("analysis error projection: provider-owned errors", () => {
       return {
         code: "provider_unavailable",
         category: "unavailable",
+        retry: "same_call",
         message: "The example provider stopped.",
         remediation: "Restart the example provider, then retry.",
         details: { stage: "launch" },
@@ -1438,4 +1546,40 @@ describe("analysis error projection: composite argument observations", () => {
       projectAnalysisError(composed).details?.argument_observations,
     ).toEqual(expected);
   });
+});
+
+it("distinguishes file budgets from a size beyond the parameter maximum", () => {
+  const limit = {
+    control_kind: "parameter",
+    parameter: "max_file_bytes",
+    effective_value: 4,
+    minimum: 1,
+    maximum: 8,
+    default_value: 8,
+    unit: "bytes",
+    applies_at: "next_call",
+  } as const;
+  const bounded = parameterFileSizeConstraint(
+    "inspect_evtx_archive",
+    "File is too large",
+    limit,
+    8n,
+  );
+  expect(bounded.limit).toMatchObject({ required_value: 8 });
+  expect(bounded.fixedAllowance).toBeUndefined();
+  const tooLarge = parameterFileSizeConstraint(
+    "inspect_evtx_archive",
+    "File is too large",
+    limit,
+    9n,
+  );
+  expect(tooLarge.limit).toBeUndefined();
+  expect(tooLarge.fixedAllowance).toMatchObject({
+    kind: "input",
+    limit: 8,
+    unit: "bytes",
+  });
+  expect(projectAnalysisError(tooLarge).remediation.action).toContain(
+    "complete artifact",
+  );
 });

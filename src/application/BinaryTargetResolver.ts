@@ -1,3 +1,4 @@
+import { ANDROID_SUPER_RECOGNITION_BYTES } from "../domain/firmware/androidSuperImage.js";
 import { probeUefiFlashImage } from "../uefi/UefiFormatProbe.js";
 import { BINARY_TARGET_FORMAT_KINDS } from "../domain/targetFormats.js";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
@@ -82,9 +83,10 @@ import {
   MAX_XML_PLIST_PROBE_BYTES,
 } from "../domain/apple/appleArchiveFormat.js";
 import { hasDiskImageSignature } from "../domain/apple/diskImageFormat.js";
+import { KubernetesAuditEventProbe } from "../domain/linux/kubernetesAuditEventProbe.js";
 import { recognizeArtifactFormat } from "../domain/artifactFormatRecognition.js";
 import { amigaHunkPrefixGrowth } from "../domain/amigaHunk.js";
-import { gzipTarExtraFieldProbeBytes } from "../domain/tarFormat.js";
+import { gzipTarProbePrefixBytes } from "../domain/tarFormat.js";
 import {
   ISO9660_DESCRIPTOR_OFFSET,
   ISO9660_SIGNATURE_BYTES,
@@ -107,6 +109,10 @@ import { localPathStringSchema } from "../domain/localPath.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 
 const XML_PLIST_PROBE_CHUNK_BYTES = 64 * 1024;
+/** Leading bytes reported with a format refusal: enough for common magics. */
+const UNRECOGNIZED_LEADING_BYTES = 16;
+const UNRECOGNIZED_FORMAT_REMEDIATION =
+  'No supported format recognizes this file; details.leading_bytes holds its first bytes in hex. inspect_byte_entropy accepts any file and reports its SHA-256 and entropy, and inspect_yara_matches scans it with caller-supplied rules. Open it with format "raw-binary", architecture and entry_point only when it is headerless machine code, such as a firmware or memory image.';
 
 /** Options for resolving a local binary target and its stable identity. */
 export interface BinaryTargetResolverOptions {
@@ -566,6 +572,18 @@ const readOpenedBinaryTarget = async (
       new BinaryTargetError(path, reason, {
         constraint: "file_format_rejected",
         ...(diagnostics === undefined ? {} : { diagnostics }),
+        observedContent: {
+          fileBytes: metadata.size,
+          leadingBytes: await readLeadingBytes(
+            handle,
+            Math.min(metadata.size, UNRECOGNIZED_LEADING_BYTES),
+            path,
+            signal,
+          ),
+        },
+        // open_binary, inspect_artifact and extract_artifact share this
+        // detection, so the recovery must hold for each of them.
+        remediationAction: UNRECOGNIZED_FORMAT_REMEDIATION,
       }),
     );
   }
@@ -749,7 +767,9 @@ const detectArtifactFormat = async (
   throwIfTargetResolutionCancelled(signal);
   const lower = path.toLowerCase();
   // Fill the prefix so a short host read cannot hide a signature.
-  const magic = Buffer.from(await readHandleRange(handle, 0, 4096, signal));
+  const magic = Buffer.from(
+    await readHandleRange(handle, 0, ANDROID_SUPER_RECOGNITION_BYTES, signal),
+  );
   try {
     await assertStableRegularFileIdentity(handle, sourcePath, initial, {
       symlinks: "reject",
@@ -782,10 +802,7 @@ const detectArtifactFormat = async (
     initial.size,
     () => throwIfTargetResolutionCancelled(signal),
   );
-  const gzipProbeBytes = Math.min(
-    initial.size,
-    gzipTarExtraFieldProbeBytes(magic),
-  );
+  const gzipProbeBytes = Math.min(initial.size, gzipTarProbePrefixBytes(magic));
   let recognitionPrefix =
     gzipProbeBytes > magic.length
       ? Buffer.concat([
@@ -799,12 +816,14 @@ const detectArtifactFormat = async (
   let suffix: Uint8Array | undefined;
   let espFlashLayout: boolean | undefined;
   let iso9660Descriptor: Uint8Array | undefined;
+  let kubernetesAuditEvent: boolean | undefined;
   const recognitionInput = () => ({
     prefix: recognitionPrefix,
     fileSize: initial.size,
     suffix,
     espFlashLayout,
     iso9660Descriptor,
+    kubernetesAuditEvent,
   });
   let recognition = recognizeArtifactFormat(recognitionInput());
   while (recognition !== undefined) {
@@ -855,6 +874,24 @@ const detectArtifactFormat = async (
         );
         continue;
       }
+    } else if (recognition.format === "kubernetes-audit-log") {
+      const probe = new KubernetesAuditEventProbe();
+      probe.write(recognitionPrefix);
+      let offset = recognitionPrefix.length;
+      while (offset < Math.min(initial.size, probe.limit)) {
+        const chunk = await readCachedRange(
+          offset,
+          Math.min(64 * 1024, initial.size - offset, probe.limit - offset),
+        );
+        if (chunk.length === 0) break;
+        probe.write(chunk);
+        offset += chunk.length;
+      }
+      await assertStableRegularFileIdentity(handle, sourcePath, initial, {
+        symlinks: "reject",
+        ...(signal === undefined ? {} : { signal }),
+      });
+      kubernetesAuditEvent = probe.finish(initial.size) ?? false;
     } else
       espFlashLayout = (
         await locateEspFlashLayout(

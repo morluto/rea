@@ -21,12 +21,14 @@ import {
   MAX_PE_OPTIONAL_HEADER_BYTES,
   PE_RECORD_HEADER_BYTES,
 } from "../domain/binaryTarget.js";
+import { ANDROID_SUPER_RECOGNITION_BYTES } from "../domain/firmware/androidSuperImage.js";
 import { DFUSE_SUFFIX_BYTES } from "../domain/firmware/dfuse.js";
 import {
   ISO9660_DESCRIPTOR_OFFSET,
   ISO9660_SIGNATURE_BYTES,
 } from "../domain/iso9660/iso9660Structures.js";
-import { gzipTarExtraFieldProbeBytes } from "../domain/tarFormat.js";
+import { KubernetesAuditEventProbe } from "../domain/linux/kubernetesAuditEventProbe.js";
+import { gzipTarProbePrefixBytes } from "../domain/tarFormat.js";
 import {
   amigaHunkPrefixDecision,
   amigaHunkPrefixGrowth,
@@ -37,7 +39,8 @@ import {
 } from "../resources/index.js";
 
 /** Initial bytes required by the other bounded format classifiers. */
-export const ARTIFACT_CLASSIFICATION_PREFIX_BYTES = 8_192;
+export const ARTIFACT_CLASSIFICATION_PREFIX_BYTES =
+  ANDROID_SUPER_RECOGNITION_BYTES;
 /** Final bytes kept for formats identified by a trailer: the DFU suffix. */
 const ARTIFACT_CLASSIFICATION_SUFFIX_BYTES = DFUSE_SUFFIX_BYTES;
 
@@ -48,6 +51,8 @@ export interface ArtifactClassificationEvidence {
   readonly suffix?: Buffer;
   /** The first ISO 9660 descriptor signature, when the stream reached it. */
   readonly iso9660Descriptor?: Buffer;
+  /** Whether the candidate first JSON line is a Kubernetes audit event. */
+  readonly kubernetesAuditEvent?: boolean;
   /** The probe matched an XML plist prolog in the retained prefix. */
   readonly xmlPlistSignature: boolean;
   readonly asarHeader: FinalAsarHeaderProbeObservation;
@@ -115,6 +120,7 @@ const finishClassificationEvidence = (
   sliceHeadersByOffset: Map<number, MachoHeaderPrefixFacts>,
   mzWindowsHeaderSignature: MzWindowsHeaderSignatureEvidence | undefined,
   mzWindowsHeaderRecord: MzWindowsHeaderRecordEvidence | undefined,
+  kubernetesAuditEvent: boolean | undefined,
 ): ArtifactClassificationEvidence => {
   const finalHeader = readFatContainerHeader(prefix, archiveBytes);
   if (finalHeader.state === "parsed") {
@@ -140,6 +146,7 @@ const finishClassificationEvidence = (
     ...(suffix === undefined ? {} : { suffix }),
     ...(iso9660Descriptor === undefined ? {} : { iso9660Descriptor }),
     xmlPlistSignature,
+    ...(kubernetesAuditEvent === undefined ? {} : { kubernetesAuditEvent }),
     asarHeader: finishAsar(archiveBytes),
     fatHeader: finalHeader,
     fatSliceHeadersByOffset:
@@ -159,6 +166,7 @@ export const createArtifactClassificationProbe = (
 ) => {
   const xml = createXmlPlistSignatureProbe();
   const asar = createAsarHeaderSignatureProbe(asarHeaderAdmission);
+  const kubernetesAudit = new KubernetesAuditEventProbe();
   const blocks: Buffer[] = [];
   let retainedBytes = 0;
   let observedBytes = 0;
@@ -298,7 +306,10 @@ export const createArtifactClassificationProbe = (
     }
     return prefix;
   };
+  let signatureLimit: number | undefined;
   const signaturePrefixLimit = (): number => {
+    if (retainedBytes < ARTIFACT_CLASSIFICATION_PREFIX_BYTES)
+      return ARTIFACT_CLASSIFICATION_PREFIX_BYTES;
     // Recheck a pending header only after its requested prefix is retained.
     // Zero ends probing after recognition or rejection.
     if (amigaPrefixLimit !== 0 && retainedBytes >= amigaPrefixLimit) {
@@ -310,8 +321,10 @@ export const createArtifactClassificationProbe = (
           : 0;
     }
     return Math.max(
-      ARTIFACT_CLASSIFICATION_PREFIX_BYTES,
-      retainedBytes < 12 ? 0 : gzipTarExtraFieldProbeBytes(blocks[0]!),
+      (signatureLimit ??= Math.max(
+        ARTIFACT_CLASSIFICATION_PREFIX_BYTES,
+        gzipTarProbePrefixBytes(blocks[0]!),
+      )),
       amigaPrefixLimit,
     );
   };
@@ -327,11 +340,13 @@ export const createArtifactClassificationProbe = (
         signaturePrefixLimit(),
         xml.state === "pending" ? MAX_XML_PLIST_PROBE_BYTES : 0,
         asar.observation.state === "pending" ? asar.limit : 0,
+        kubernetesAudit.limit,
       );
     },
     write(bytes: Uint8Array): void {
       const streamOffset = observedBytes;
       asar.write(bytes);
+      kubernetesAudit.write(bytes);
       let offset = 0;
       while (offset < bytes.length) {
         const limit = Math.max(
@@ -413,6 +428,7 @@ export const createArtifactClassificationProbe = (
         fatSliceHeadersByOffset,
         mzWindowsHeaderSignature,
         mzWindowsHeaderRecord,
+        kubernetesAudit.finish(archiveBytes),
       );
     },
   };

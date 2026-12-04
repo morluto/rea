@@ -41,19 +41,27 @@ const containsSortedOffset = (
 };
 
 export interface BinaryPlistScalarDecodePlan {
+  /** Unique reachable date records in the selected value graph. */
   readonly reachableDateOffsets: readonly number[];
+  /** Precision-unknown date offsets requiring decoder-copy isolation. */
   readonly overlappingDateOffsets: readonly number[];
+  /** Unique reachable 16-byte integer records in the selected value graph. */
   readonly reachableWideIntegerOffsets: readonly number[];
+  /** Source offsets requiring isolated decoder-compatible scalar records. */
   readonly overlappingWideIntegerOffsets: readonly number[];
+  /** Reachable integer and real source records for exact number association. */
   readonly reachableNumericOffsets: readonly number[];
-  /** Reachable UID records whose encoded width plist@5 cannot read. */
+  /** Reachable UID records cloned to one of plist@5's supported widths. */
   readonly uidOffsetsToNormalize: readonly { offset: number; width: number }[];
+  /** Validated container headers and references needed for decoder-copy normalization. */
   readonly containersToNormalize?: readonly {
     readonly offset: number;
     readonly headerLength: number;
     readonly references: readonly number[];
   }[];
+  /** Decoder-supported width selected for the source offset table. */
   readonly normalizedOffsetSize?: number;
+  /** Decoder-supported width selected for array and dictionary references. */
   readonly normalizedReferenceSize?: number;
 }
 

@@ -9,6 +9,7 @@ import {
   type CliCommandModules,
 } from "./cli/cliCommandRegistrations.js";
 import type { CliResultOutput } from "./cli/cliResultOutput.js";
+import type { CliJavaScriptAnalysisHost } from "./cli/javascriptApplicationAnalysis.js";
 import { createCliShell } from "./cli/cliShell.js";
 import type { CliInstance } from "./cli/types.js";
 import { createDirectAnalysis } from "./composition/directAnalysis.js";
@@ -59,6 +60,7 @@ import * as webNetworkCaptureModule from "./cli/webNetworkCaptureCommands.js";
 import * as advancedBrowserModule from "./cli/browserAdvancedCommands.js";
 import * as browserScenarioModule from "./cli/browserScenarioCommands.js";
 import * as electronModule from "./cli/electronCommands.js";
+import * as javaScriptApplicationModule from "./cli/javascriptApplicationAnalysis.js";
 import * as javaScriptRuntimeObservationModule from "./cli/javascriptRuntimeCommands.js";
 import * as guidanceModule from "./cli/guidanceCommands.js";
 import * as guidedWorkflowModule from "./cli/guidedWorkflowCommands.js";
@@ -126,6 +128,8 @@ const CLI_COMMAND_MODULES: CliCommandModules = {
   advancedBrowser: advancedBrowserModule,
   browserScenario: browserScenarioModule,
   electron: electronModule,
+  javaScriptApplication: javaScriptApplicationModule,
+  javaScriptRuntimeReconciliation: electronModule,
   javaScriptRuntimeObservation: javaScriptRuntimeObservationModule,
   guidance: guidanceModule,
   guidedWorkflow: guidedWorkflowModule,
@@ -157,12 +161,14 @@ export const createCli = (
   resultOutput?: CliResultOutput,
   fridaInstrumentation?: FridaInstrumentationPort,
   savedDefaults?: ReadonlySet<string>,
+  javascriptAnalysis?: CliJavaScriptAnalysisHost,
 ): CliInstance =>
   createCliShell({
     selectedEnvironment,
     resultOutput,
     fridaInstrumentation,
     savedDefaults,
+    javascriptAnalysis,
     createAnalysis: createDirectAnalysis,
     registrations: CLI_REGISTRATION_ORDER.map((id) => ({
       registration: CLI_COMMAND_REGISTRATIONS[id],

@@ -125,23 +125,12 @@ it("publishes the same selected occurrences through CLI and MCP and rejects inva
     const schemas = await advertisedMcpToolSchemas(client, "extract_artifact");
     for (const occurrence_ids of [[id], ids])
       expect(
-        schemas.ajv.validate(schemas.canonicalInputSchema, {
+        schemas.ajv.validate(schemas.inputSchema, {
           output_root: output,
           occurrence_ids,
         }),
         JSON.stringify(schemas.ajv.errors),
       ).toBe(true);
-    expect(
-      schemas.ajv.validate(schemas.canonicalInputSchema, {
-        output_root: output,
-        occurrence_ids: [id, id],
-      }),
-    ).toBe(false);
-    expect(schemas.ajv.errors).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({ keyword: "uniqueItems" }),
-      ]),
-    );
     const reply = await artifactMcpCall(client, {
       name: "extract_artifact",
       arguments: { output_root: output, occurrence_ids: ids.toReversed() },

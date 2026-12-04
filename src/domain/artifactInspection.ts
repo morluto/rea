@@ -185,18 +185,6 @@ export const createArtifactInspection = (
     inventoryEvidence.evidence_id,
     nextProbes,
   );
-  const retained = {
-    observations,
-    hypotheses,
-    branches,
-    probes: nextProbes,
-  };
-  const omissions = {
-    observations: 0,
-    hypotheses: 0,
-    branches: 0,
-    probes: 0,
-  };
   const semantic = {
     subject: {
       manifest_id: inventory.manifest.manifest_id,
@@ -219,22 +207,25 @@ export const createArtifactInspection = (
         evidence: inventoryEvidence,
       },
     ],
-    observations: retained.observations,
-    hypotheses: retained.hypotheses,
+    observations,
+    hypotheses,
     contradictions: contradictions(inventory, inventoryEvidence.evidence_id),
-    unexplored_branches: retained.branches,
-    next_probes: retained.probes,
+    unexplored_branches: branches,
+    next_probes: nextProbes,
     coverage: {
-      status: inspectionCoverage(inventory, omissions),
+      status:
+        inventory.coverage.status === "complete"
+          ? "complete-within-substeps"
+          : "partial",
       substeps_completed: 1 as const,
-      observations_retained: retained.observations.length,
-      observations_omitted: omissions.observations,
-      hypotheses_retained: retained.hypotheses.length,
-      hypotheses_omitted: omissions.hypotheses,
-      unexplored_branches_retained: retained.branches.length,
-      unexplored_branches_omitted: omissions.branches,
-      next_probes_retained: retained.probes.length,
-      next_probes_omitted: omissions.probes,
+      observations_retained: observations.length,
+      observations_omitted: 0,
+      hypotheses_retained: hypotheses.length,
+      hypotheses_omitted: 0,
+      unexplored_branches_retained: branches.length,
+      unexplored_branches_omitted: 0,
+      next_probes_retained: nextProbes.length,
+      next_probes_omitted: 0,
     },
     evidence_links: [inventoryEvidence.evidence_id],
     limitations: uniqueSorted([
@@ -422,6 +413,10 @@ const uniqueOperations = (
       index,
   );
 
+const rootFormatMetadata = (inventory: ArtifactInventoryResult) =>
+  inventory.occurrences.find(({ logical_path }) => logical_path === ".")
+    ?.format_metadata;
+
 const formatProbes = (
   inventory: ArtifactInventoryResult,
   rootImage: ArtifactInspectionRootImage | undefined,
@@ -471,6 +466,42 @@ const formatProbes = (
   if (format === "esp-flash-image") return espFlashImageProbes(inventory);
   if (format === "zip") return zipPackageProbes(inventory);
   if (format === "fit") return fitProbes(inventory);
+  if (
+    format === "swf" &&
+    inventory.occurrences.some(
+      (row) =>
+        row.format_metadata?.kind === "swf-binary-data" &&
+        row.format_metadata.nested_swf_signature !== null,
+    )
+  )
+    return [
+      {
+        operation: "extract_artifact",
+        rationale:
+          "Extract a selected binary-data member, then inspect it separately to validate its embedded SWF signature.",
+        authority: "artifact-bytes",
+      },
+    ];
+  if (format === "mcuboot") {
+    const rootMeta = rootFormatMetadata(inventory);
+    const uncompressed = rootMeta?.kind === "mcuboot" && !rootMeta.compressed;
+    return uncompressed &&
+      inventory.occurrences.some(
+        (row) =>
+          row.format_metadata?.kind === "mcuboot-entry" &&
+          row.format_metadata.role === "payload" &&
+          !row.encrypted,
+      )
+      ? [
+          {
+            operation: "open_binary",
+            rationale:
+              'Extract payload.bin with extract_artifact, then open it as raw-binary (for ARM Cortex-M firmware, supply architecture: "arm", architecture_variant, and base_address set to ih_load_addr when ram-load is set or slot_base + header_size for XIP).',
+            authority: "native-analysis-provider",
+          },
+        ]
+      : [];
+  }
   if (format === "android-dtbo") return androidDtboProbes(inventory);
   if (format === "directory") return directoryProbes(inventory);
   if (format === "pe")
@@ -485,9 +516,7 @@ const formatProbes = (
 const bfltProbes = (
   inventory: ArtifactInventoryResult,
 ): ArtifactInspectionResult["next_probes"] => {
-  const root = inventory.occurrences.find(
-    ({ logical_path }) => logical_path === ".",
-  )?.format_metadata;
+  const root = rootFormatMetadata(inventory);
   const text = inventory.occurrences.some(
     (row) =>
       row.format_metadata?.kind === "bflt-segment" &&
@@ -528,9 +557,7 @@ const zipPackageProbes = (
 const espFlashDumpProbes = (
   inventory: ArtifactInventoryResult,
 ): ArtifactInspectionResult["next_probes"] => {
-  const root = inventory.occurrences.find(
-    ({ logical_path }) => logical_path === ".",
-  )?.format_metadata;
+  const root = rootFormatMetadata(inventory);
   if (root?.kind !== "esp-image") return [];
   const dump = root.flash_dump;
   if (dump === null) return [];
@@ -750,6 +777,11 @@ const probesForFormat = (
 
 /** The dedicated execution-free reader for each single-file format. */
 const STANDALONE_FORMAT_READERS = {
+  evtx: {
+    operation: "inspect_evtx_archive",
+    rationale:
+      "Inventory EVTX file, chunk and record headers without decoding event XML or contacting the source system.",
+  },
   uefi: {
     operation: "inspect_uefi_firmware",
     rationale:
@@ -937,17 +969,6 @@ const branch = (
     branch_id: `aib_${digestCanonicalValue(semantic, "Artifact inspection")}`,
     ...semantic,
   };
-};
-
-// A completed substep establishes only the coverage its producer examined, so
-// unknown inventory traversal keeps the inspection partial, never complete.
-const inspectionCoverage = (
-  inventory: ArtifactInventoryResult,
-  omissions: Readonly<Record<string, number>>,
-): ArtifactInspectionResult["coverage"]["status"] => {
-  if (Object.values(omissions).some((count) => count > 0)) return "truncated";
-  if (inventory.coverage.status !== "complete") return "partial";
-  return "complete-within-substeps";
 };
 
 /** Select source records from a typed inspection, preserving sealed child ownership. */
