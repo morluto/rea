@@ -39,6 +39,7 @@ import {
   AUTOHOTKEY_COMPILER_PROBE_BYTES,
   AUTOHOTKEY_SCRIPT_RESOURCE_ID,
   AUTOHOTKEY_SCRIPT_RESOURCE_NAME,
+  AUTOHOTKEY_TEXT_JSON_CODE_UNITS,
   AUTOIT_SCRIPT_RESOURCE_NAME,
   autoitAutohotkeySchema,
   classifyCompiledScript,
@@ -52,6 +53,7 @@ import {
   type AutoitContainer,
   type InspectAutoitAutohotkeyInput,
 } from "../../domain/native/autoitAutohotkey.js";
+import { jsonStringCodeUnits } from "../../domain/jsonSerialization.js";
 import { sha256Hex } from "../../kernel/sha256Hex.js";
 
 const OPERATION = "inspect_autoit_autohotkey";
@@ -178,6 +180,8 @@ const inspectSource = async (
     );
 
   const scripts: AutohotkeyScript[] = [];
+  // All kept text shares one Evidence record, so later scripts get what is left.
+  let remainingTextCodeUnits = AUTOHOTKEY_TEXT_JSON_CODE_UNITS;
   for (const key of [
     AUTOHOTKEY_SCRIPT_RESOURCE_NAME,
     AUTOHOTKEY_SCRIPT_RESOURCE_ID,
@@ -197,7 +201,9 @@ const inspectSource = async (
       )
         continue;
       const bytes = await source.readRange(range.offset, range.bytes);
-      const facts = readAutohotkeyScript(bytes);
+      const facts = readAutohotkeyScript(bytes, remainingTextCodeUnits);
+      if (facts.text !== null)
+        remainingTextCodeUnits -= jsonStringCodeUnits(facts.text);
       scripts.push({
         resource:
           typeof key === "string"

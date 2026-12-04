@@ -252,7 +252,7 @@ export const DEFAULT_DEBUGGER_MAX_COMMAND_OUTPUT_BYTES = 16 * 1024 * 1024;
  * Node's single-string ceiling, in UTF-16 code units. This is the same V8
  * bound `MAXIMUM_BRIDGE_MAX_REQUEST_BYTES` leaves room under.
  */
-const NODE_MAX_STRING_LENGTH = 536_870_888;
+export const NODE_MAX_STRING_LENGTH = 536_870_888;
 
 /**
  * `JSON.stringify` encodes U+0000–U+001F as `\uXXXX` (6 code units). Evidence
