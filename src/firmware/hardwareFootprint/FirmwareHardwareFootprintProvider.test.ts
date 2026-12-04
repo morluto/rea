@@ -303,3 +303,101 @@ describe("FirmwareHardwareFootprintProvider ISA & session setting regressions", 
     await provider.close();
   });
 });
+
+describe("FirmwareHardwareFootprintProvider unhinted RV64 detection", () => {
+  it("detects unhinted RV64 width-specific instructions and preserves both RV32/RV64 when width is ambiguous", async () => {
+    const dir = await createTestTempDirectory("rea-fw-footprint-v6-rv64-");
+    const provider = new FirmwareHardwareFootprintProvider({
+      fileSystem: { lstat: handleBackedLstat, realpath, open },
+    });
+
+    // 1) RV64-only `addiw sp, sp, 0` without architecture_hint -> riscv64 with 0xffffffff80020000
+    const rv64AddiwPath = join(dir, "rv64_addiw.bin");
+    const rv64Addiw = Buffer.alloc(12, 0);
+    rv64Addiw.writeUInt32LE(0x8002_0137, 0); // lui sp, 0x80020
+    rv64Addiw.writeUInt32LE(0x0001_011b, 4); // addiw sp, sp, 0 (RV64-only OP-IMM-32)
+    rv64Addiw.writeUInt32LE(0x3040_2573, 8); // csrr a0, mie
+    await writeFile(rv64AddiwPath, rv64Addiw);
+
+    const rv64Res = await provider.inspect(
+      inspectFirmwareHardwareFootprintInputSchema.parse({
+        path: rv64AddiwPath,
+      }),
+    );
+    expect(rv64Res.ok).toBe(true);
+    if (rv64Res.ok) {
+      expect(rv64Res.value.architecture_candidates).toEqual([
+        expect.objectContaining({
+          architecture: "riscv64",
+          initial_stack_pointer: "0xffffffff80020000",
+        }),
+      ]);
+    }
+
+    // 2) RV64 stack prologue `lui sp, 0x80020; addiw sp, sp, -16; sd ra, 8(sp)` without CSR
+    const rv64SdPath = join(dir, "rv64_sd.bin");
+    const rv64Sd = Buffer.alloc(12, 0);
+    rv64Sd.writeUInt32LE(0x8002_0137, 0); // lui sp, 0x80020
+    rv64Sd.writeUInt32LE(0xff01_011b, 4); // addiw sp, sp, -16
+    rv64Sd.writeUInt32LE(0x0011_3423, 8); // sd ra, 8(sp)
+    await writeFile(rv64SdPath, rv64Sd);
+
+    const rv64SdRes = await provider.inspect(
+      inspectFirmwareHardwareFootprintInputSchema.parse({ path: rv64SdPath }),
+    );
+    expect(rv64SdRes.ok).toBe(true);
+    if (rv64SdRes.ok) {
+      expect(rv64SdRes.value.architecture_candidates[0]).toMatchObject({
+        architecture: "riscv64",
+        initial_stack_pointer: "0xffffffff8001fff0",
+      });
+    }
+
+    // 3) Width-neutral `lui sp, 0x80020; addi sp, sp, 0; csrr a0, mie` preserves both riscv32 and riscv64
+    const rvBothPath = join(dir, "rv_ambig.bin");
+    const rvBoth = Buffer.alloc(12, 0);
+    rvBoth.writeUInt32LE(0x8002_0137, 0); // lui sp, 0x80020
+    rvBoth.writeUInt32LE(0x0001_0113, 4); // addi sp, sp, 0
+    rvBoth.writeUInt32LE(0x3040_2573, 8); // csrr a0, mie
+    await writeFile(rvBothPath, rvBoth);
+
+    const rvBothRes = await provider.inspect(
+      inspectFirmwareHardwareFootprintInputSchema.parse({ path: rvBothPath }),
+    );
+    expect(rvBothRes.ok).toBe(true);
+    if (rvBothRes.ok) {
+      expect(rvBothRes.value.architecture_candidates).toEqual([
+        expect.objectContaining({
+          architecture: "riscv32",
+          initial_stack_pointer: "0x80020000",
+        }),
+        expect.objectContaining({
+          architecture: "riscv64",
+          initial_stack_pointer: "0xffffffff80020000",
+        }),
+      ]);
+    }
+
+    // 4) RV32-only `mstatush` (0x310) selects riscv32 only
+    const rv32OnlyPath = join(dir, "rv32_mstatush.bin");
+    const rv32Only = Buffer.alloc(8, 0);
+    rv32Only.writeUInt32LE(0x8002_0137, 0); // lui sp, 0x80020
+    rv32Only.writeUInt32LE(0x3100_2573, 4); // csrr a0, mstatush
+    await writeFile(rv32OnlyPath, rv32Only);
+
+    const rv32OnlyRes = await provider.inspect(
+      inspectFirmwareHardwareFootprintInputSchema.parse({ path: rv32OnlyPath }),
+    );
+    expect(rv32OnlyRes.ok).toBe(true);
+    if (rv32OnlyRes.ok) {
+      expect(rv32OnlyRes.value.architecture_candidates).toEqual([
+        expect.objectContaining({
+          architecture: "riscv32",
+          initial_stack_pointer: "0x80020000",
+        }),
+      ]);
+    }
+
+    await provider.close();
+  });
+});

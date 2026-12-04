@@ -21,11 +21,12 @@ import {
   collectNonRiscvFootprintAddressesSteps,
   resolveM68kCodeStartOffset,
 } from "./firmwareHardwareFootprintLiterals.js";
+import type { SubsystemFlags } from "./firmwareHardwareFootprintRiscv.js";
 import {
+  discoverRiscvStreamsSteps,
+  selectActiveRiscvSummary,
   walkRiscvInstructionStream,
-  type RiscvFootprintState,
-  type SubsystemFlags,
-} from "./firmwareHardwareFootprintRiscv.js";
+} from "./firmwareHardwareFootprintRiscvCandidates.js";
 import {
   MAX_SAMPLED_APERTURE_OFFSETS,
   appendStreamCandidates,
@@ -279,44 +280,15 @@ const discoverOptionalStreams = function* (
   options: ParseFirmwareHardwareFootprintOptions,
   isInDiscoveryRange: (addr: bigint) => boolean,
 ): Generator<"step", StreamDiscovery, void> {
+  const hint = options.architectureHint;
+  const riscv = yield* discoverRiscvStreamsSteps(options.scanBytes, hint);
   const discovery: StreamDiscovery = {
     xtensaSignals: 0,
     xtensaConsumedBytes: 0,
     espPeripheralSeen: false,
-    riscvSignals: 0,
-    riscvConsumedBytes: 0,
-    riscvMmioSeen: false,
-    riscvDerivedBase: null,
-    riscvMtvecAddress: null,
-    riscvEntrySp: null,
-    rvFlags: emptySubsystemFlags(),
+    riscv,
+    riscvConsumedBytesOverride: null,
   };
-  const hint = options.architectureHint;
-  if (isRiscvCompatibleArch(hint)) {
-    const rvState: RiscvFootprintState = {
-      isRv64: hint === "riscv64",
-      rvLuiRegs: new Map(),
-      rvUpperRegs: new Set(),
-      seenCsrs: new Set(),
-      riscvSignals: 0,
-      riscvDerivedBase: null,
-      riscvMtvecAddress: null,
-      riscvEntrySp: null,
-      flags: discovery.rvFlags,
-      shouldStop: () => false,
-      onMmioAddress: () => {
-        discovery.riscvMmioSeen = true;
-      },
-    };
-    discovery.riscvConsumedBytes = yield* walkRiscvInstructionStream(
-      options.scanBytes,
-      rvState,
-    );
-    discovery.riscvSignals = rvState.riscvSignals;
-    discovery.riscvDerivedBase = rvState.riscvDerivedBase;
-    discovery.riscvMtvecAddress = rvState.riscvMtvecAddress;
-    discovery.riscvEntrySp = rvState.riscvEntrySp;
-  }
   if (hint === null || hint === "xtensa") {
     const xt = yield* walkXtensaInstructionStream(
       options.scanBytes,
@@ -358,14 +330,15 @@ const collectArchitectureApertures = function* (
     shouldStop,
     onAddress: (addr) => recordMmioAddress(state, addr),
   });
+  const activeRv = selectActiveRiscvSummary(discovery.riscv, arch);
   if (
     !state.repBudgetExceeded &&
-    discovery.riscvMmioSeen &&
+    activeRv?.mmioSeen === true &&
     isRiscvCompatibleArch(arch)
   ) {
     const rvArch: FootprintArchitecture =
       arch === "riscv64" ? "riscv64" : "riscv32";
-    discovery.riscvConsumedBytes = yield* walkRiscvInstructionStream(
+    discovery.riscvConsumedBytesOverride = yield* walkRiscvInstructionStream(
       options.scanBytes,
       {
         isRv64: arch === "riscv64",
@@ -401,8 +374,9 @@ const createScanState = (
 ): StreamScanState => {
   const finalArch =
     resolved.topCandidate?.architecture ?? options.architectureHint;
-  if (isRiscvCompatibleArch(finalArch)) {
-    mergeSubsystemFlags(flags, discovery.rvFlags);
+  const activeRv = selectActiveRiscvSummary(discovery.riscv, finalArch);
+  if (activeRv !== null && isRiscvCompatibleArch(finalArch)) {
+    mergeSubsystemFlags(flags, activeRv.flags);
   }
   const topBaseHex = resolved.topCandidate?.candidate_base_address ?? null;
   const topBase =
@@ -434,9 +408,10 @@ const createScanState = (
     reservedRepBytes: resolved.initialReserved,
     repBudgetExceeded: false,
     examinedBytes: 0,
-    riscvMtvecAddress: isRiscvCompatibleArch(finalArch)
-      ? discovery.riscvMtvecAddress
-      : null,
+    riscvMtvecAddress:
+      activeRv !== null && isRiscvCompatibleArch(finalArch)
+        ? activeRv.mtvecAddress
+        : null,
   };
 };
 

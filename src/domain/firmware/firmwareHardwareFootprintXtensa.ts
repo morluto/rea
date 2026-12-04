@@ -8,22 +8,23 @@ import {
   type FootprintArchitectureCandidate,
   type FootprintMmioAperture,
 } from "./firmwareHardwareFootprint.js";
+import type { SubsystemFlags } from "./firmwareHardwareFootprintRiscv.js";
 import {
-  buildRiscvFootprintCandidate,
-  type SubsystemFlags,
-} from "./firmwareHardwareFootprintRiscv.js";
+  buildRiscvFootprintCandidates,
+  emptySubsystemFlags,
+  mergeSubsystemFlags,
+  selectActiveRiscvSummary,
+  type RiscvDiscoveryBundle,
+} from "./firmwareHardwareFootprintRiscvCandidates.js";
+
+export { emptySubsystemFlags, mergeSubsystemFlags };
 
 export interface StreamDiscovery {
   xtensaSignals: number;
   xtensaConsumedBytes: number;
   espPeripheralSeen: boolean;
-  riscvSignals: number;
-  riscvConsumedBytes: number;
-  riscvMmioSeen: boolean;
-  riscvDerivedBase: bigint | null;
-  riscvMtvecAddress: bigint | null;
-  riscvEntrySp: bigint | null;
-  readonly rvFlags: SubsystemFlags;
+  riscv: RiscvDiscoveryBundle;
+  riscvConsumedBytesOverride: number | null;
 }
 
 export const MAX_SAMPLED_APERTURE_OFFSETS = 16;
@@ -238,25 +239,6 @@ export const createDiscoveryRangePredicate = (
     bases.some((start) => addr >= start && addr < start + size);
 };
 
-export const emptySubsystemFlags = (): SubsystemFlags => ({
-  vectorTable: false,
-  timersOrIrqs: false,
-  mpuOrPmp: false,
-  watchdog: false,
-  fpuSetup: false,
-});
-
-export const mergeSubsystemFlags = (
-  target: SubsystemFlags,
-  source: SubsystemFlags,
-): void => {
-  if (source.vectorTable) target.vectorTable = true;
-  if (source.timersOrIrqs) target.timersOrIrqs = true;
-  if (source.mpuOrPmp) target.mpuOrPmp = true;
-  if (source.watchdog) target.watchdog = true;
-  if (source.fpuSetup) target.fpuSetup = true;
-};
-
 export function* scanEspLiteralEvidence(
   scanBytes: Buffer,
   baseAddress32: number,
@@ -354,18 +336,20 @@ export const appendStreamCandidates = (
       topHeaderScore = c.score;
     }
   }
-  const rv = buildRiscvFootprintCandidate({
-    riscvSignals: discovery.riscvSignals,
-    riscvDerivedBase: discovery.riscvDerivedBase,
-    riscvEntrySp: discovery.riscvEntrySp,
-    architectureHint: options.architectureHint,
-    baseAddressHint: options.baseAddressHint,
-    scanOffset: options.scanOffset,
-  });
-  if (rv !== null) {
-    candidates.push(
-      capStreamBelowLeadingHeader(rv, topHeaderScore, options.architectureHint),
-    );
+  const rvList = buildRiscvFootprintCandidates(discovery.riscv, options);
+  let maxRvScore =
+    topHeaderScore !== null && options.architectureHint === null
+      ? Math.max(50, topHeaderScore - 5)
+      : null;
+  for (const rv of rvList) {
+    const capped =
+      maxRvScore !== null &&
+      rv.basis === "instruction_stream_heuristic" &&
+      rv.score > maxRvScore
+        ? { ...rv, score: maxRvScore }
+        : rv;
+    candidates.push(capped);
+    if (maxRvScore !== null) maxRvScore = Math.max(50, capped.score - 4);
   }
   const xt = buildXtensaFootprintCandidate({
     xtensaSignals: discovery.xtensaSignals,
@@ -405,8 +389,12 @@ export const resolveStreamExaminedBytes = (
   discovery: StreamDiscovery,
   finalArch: FootprintArchitecture | null,
 ): number => {
+  const rvConsumed =
+    discovery.riscvConsumedBytesOverride ??
+    selectActiveRiscvSummary(discovery.riscv, finalArch)?.consumedBytes ??
+    0;
   if (finalArch === "riscv32" || finalArch === "riscv64") {
-    return discovery.riscvConsumedBytes;
+    return rvConsumed;
   }
   if (finalArch === "xtensa") {
     return discovery.xtensaConsumedBytes;
@@ -414,10 +402,7 @@ export const resolveStreamExaminedBytes = (
   if (finalArch !== null) {
     return nonRiscvConsumedBytes ?? 0;
   }
-  let examined = Math.max(
-    nonRiscvConsumedBytes ?? 0,
-    discovery.riscvConsumedBytes,
-  );
+  let examined = Math.max(nonRiscvConsumedBytes ?? 0, rvConsumed);
   if (
     (architectureHint === "xtensa" ||
       (discovery.xtensaSignals >= 2 && discovery.espPeripheralSeen)) &&

@@ -1,10 +1,3 @@
-import { BinaryReader } from "../binaryContainer.js";
-import {
-  formatFootprintHex,
-  type FootprintArchitecture,
-  type FootprintArchitectureCandidate,
-} from "./firmwareHardwareFootprint.js";
-
 const signExtend32 = (val: number, bits: number): bigint => {
   const shift = 32 - bits;
   return BigInt((val << shift) >> shift);
@@ -24,6 +17,7 @@ export interface RiscvFootprintState {
   readonly rvUpperRegs?: Set<number>;
   readonly seenCsrs?: Set<number>;
   riscvSignals: number;
+  widthSpecificSignals?: number;
   riscvDerivedBase: bigint | null;
   riscvMtvecAddress: bigint | null;
   riscvCurrentMtvec?: bigint | null;
@@ -82,6 +76,7 @@ const signExtendWord32ToArch = (
 };
 
 const CORE_CSRS = new Set([0x100, 0x300, 0x304, 0x305, 0x341, 0x342]);
+const RV32_ONLY_CSRS = new Set([0x310, 0x3a1, 0x3a3]);
 const FP_CSRS = new Set([0x001, 0x002, 0x003]);
 
 const recordResolvedMtvec = (
@@ -149,6 +144,13 @@ const applyRiscvCsrWriteEffect = (
   }
 };
 
+const isNoOpMaskCsr = (funct3: number, rd: number, rs1: number): boolean =>
+  rd === 0 && rs1 === 0 && (funct3 === 2 || funct3 === 3 || funct3 >= 6);
+
+const isRiscvPmpCsr = (csr: number, isRv64: boolean): boolean =>
+  (csr >= 0x3b0 && csr <= 0x3ef) ||
+  (csr >= 0x3a0 && csr <= 0x3a3 && (!isRv64 || (csr & 1) === 0));
+
 const inspectRiscvCsr = (
   state: RiscvFootprintState,
   word: number,
@@ -157,15 +159,14 @@ const inspectRiscvCsr = (
   const csr = (word >>> 20) & 0xfff;
   const funct3 = (word >>> 12) & 0x7;
   const rs1 = (word >>> 15) & 0x1f;
-  const isNoOpMaskCsr =
-    (funct3 === 2 || funct3 === 3 || funct3 === 6 || funct3 === 7) &&
-    rd === 0 &&
-    rs1 === 0;
-  if (isNoOpMaskCsr) return;
+  if (isNoOpMaskCsr(funct3, rd, rs1)) return;
   const isFpCsr = FP_CSRS.has(csr);
-  const isPmp = csr >= 0x3a0 && csr <= 0x3ef;
-  if (!CORE_CSRS.has(csr) && !isPmp && !isFpCsr) return;
+  const isRv32Csr = !state.isRv64 && RV32_ONLY_CSRS.has(csr);
+  const isPmp = isRiscvPmpCsr(csr, state.isRv64);
+  if (!CORE_CSRS.has(csr) && !isRv32Csr && !isPmp && !isFpCsr) return;
 
+  if (isRv32Csr)
+    state.widthSpecificSignals = (state.widthSpecificSignals ?? 0) + 1;
   if (state.seenCsrs === undefined || !state.seenCsrs.has(csr)) {
     state.seenCsrs?.add(csr);
     state.riscvSignals += isFpCsr ? 2 : 3;
@@ -224,6 +225,16 @@ const inspectRiscvOpImm = (
   if (rd !== 0) deleteRvReg(state, rd);
 };
 
+const isValidRiscvMemFunct3 = (
+  funct3: number,
+  isStore: boolean,
+  isRv64: boolean,
+): boolean => {
+  if (isStore) return funct3 <= (isRv64 ? 3 : 2);
+  if (funct3 <= 2 || funct3 === 4 || funct3 === 5) return true;
+  return isRv64 && (funct3 === 3 || funct3 === 6);
+};
+
 const inspectRiscvMemory = (
   state: RiscvFootprintState,
   word: number,
@@ -234,8 +245,10 @@ const inspectRiscvMemory = (
   const rs1 = (word >>> 15) & 0x1f;
   const baseVal =
     rs1 !== 0 && isFromUpper(state, rs1) ? state.rvLuiRegs.get(rs1) : undefined;
-  const maxWidth = isStore ? 3 : 6;
-  if (funct3 <= maxWidth && baseVal !== undefined) {
+  if (
+    isValidRiscvMemFunct3(funct3, isStore, state.isRv64) &&
+    baseVal !== undefined
+  ) {
     const delta = isStore
       ? signExtend32(((word >>> 25) << 5) | rd, 12)
       : signExtend32(word >>> 20, 12);
@@ -287,12 +300,60 @@ const writesRiscvIntegerRd = (opcode: number, word: number): boolean => {
   return funct5 === 0x14 || funct5 === 0x18 || funct5 === 0x1c;
 };
 
+const isPrintableAsciiByte = (b: number): boolean => b >= 0x20 && b <= 0x7e;
+
+const isPrintableAsciiWord = (w: number): boolean =>
+  isPrintableAsciiByte(w & 0xff) &&
+  isPrintableAsciiByte((w >>> 8) & 0xff) &&
+  isPrintableAsciiByte((w >>> 16) & 0xff) &&
+  isPrintableAsciiByte((w >>> 24) & 0xff);
+
+const isRv64ShiftOrAddSubFunct = (funct3: number, funct7: number): boolean =>
+  (funct3 === 1 && funct7 === 0x00) ||
+  (funct3 === 5 && (funct7 === 0x00 || funct7 === 0x20));
+
+const isRv64Op32Word = (
+  word: number,
+  funct3: number,
+  funct7: number,
+): boolean => {
+  if (funct7 === 0x01) return funct3 === 0 || funct3 >= 4;
+  if (funct7 === 0x20 && isPrintableAsciiWord(word)) return false;
+  if (funct3 === 0) return funct7 === 0x00 || funct7 === 0x20;
+  return isRv64ShiftOrAddSubFunct(funct3, funct7);
+};
+
+const isRv64ExclusiveWord = (
+  state: RiscvFootprintState,
+  word: number,
+  opcode: number,
+  rd: number,
+): boolean => {
+  const funct3 = (word >>> 12) & 0x7;
+  const funct7 = word >>> 25;
+  if (opcode === 0x1b) {
+    return funct3 === 0 || isRv64ShiftOrAddSubFunct(funct3, funct7);
+  }
+  if (opcode === 0x3b) {
+    return rd !== 0 && isRv64Op32Word(word, funct3, funct7);
+  }
+  if (opcode === 0x03) return rd !== 0 && (funct3 === 3 || funct3 === 6);
+  if (opcode === 0x23 && funct3 === 3) {
+    const rs1 = (word >>> 15) & 0x1f;
+    return rs1 === 2 || state.rvLuiRegs.has(rs1);
+  }
+  return false;
+};
+
 export const inspectRiscvWord = (
   state: RiscvFootprintState,
   word: number,
 ): void => {
   const opcode = word & 0x7f;
   const rd = (word >>> 7) & 0x1f;
+  if (state.isRv64 && isRv64ExclusiveWord(state, word, opcode, rd)) {
+    state.widthSpecificSignals = (state.widthSpecificSignals ?? 0) + 1;
+  }
   if (opcode === 0x37) return inspectRiscvLui(state, word, rd);
   if (opcode === 0x13 || (opcode === 0x1b && state.isRv64)) {
     return inspectRiscvOpImm(state, word, opcode === 0x1b);
@@ -441,79 +502,4 @@ export const inspectRiscvCompressed = (
     return;
   }
   inspectRvcQuadrant2(state, hw);
-};
-
-export function* walkRiscvInstructionStream(
-  scanBytes: Buffer,
-  state: RiscvFootprintState,
-): Generator<"step", number, void> {
-  const reader = new BinaryReader(
-    scanBytes,
-    true,
-    "firmware-hardware-footprint",
-  );
-  let nextYield = 0x4000;
-  let pcOff = 0;
-  for (; pcOff + 2 <= scanBytes.length;) {
-    if (state.shouldStop?.() === true) break;
-    if (pcOff >= nextYield) {
-      yield "step";
-      nextYield = pcOff + 0x4000;
-    }
-    const hw = reader.u16(pcOff);
-    if ((hw & 0x3) !== 0x3) {
-      inspectRiscvCompressed(state, hw);
-      pcOff += 2;
-    } else {
-      if (pcOff + 4 > scanBytes.length) break;
-      inspectRiscvWord(state, reader.u32(pcOff));
-      pcOff += 4;
-    }
-  }
-  return pcOff;
-}
-
-export const resolveRiscvTrapTableOffset = (
-  mtvec: bigint | null,
-  baseVal: bigint,
-  artifactSizeBytes: number,
-): number | null => {
-  if (mtvec === null || mtvec < baseVal || mtvec > 0xffff_ffffn) return null;
-  const off = mtvec - baseVal;
-  if ((off & 0x3n) !== 0n || off + 4n > BigInt(artifactSizeBytes)) return null;
-  return Number(off);
-};
-
-export const buildRiscvFootprintCandidate = (spec: {
-  readonly riscvSignals: number;
-  readonly riscvDerivedBase: bigint | null;
-  readonly riscvEntrySp: bigint | null;
-  readonly architectureHint: FootprintArchitecture | null;
-  readonly baseAddressHint: bigint | null;
-  readonly scanOffset: number;
-}): FootprintArchitectureCandidate | null => {
-  const hint = spec.architectureHint;
-  if (
-    spec.riscvSignals < 3 ||
-    (hint !== null && hint !== "riscv32" && hint !== "riscv64")
-  ) {
-    return null;
-  }
-  const arch: FootprintArchitecture =
-    hint === "riscv64" ? "riscv64" : "riscv32";
-  const base = spec.baseAddressHint ?? spec.riscvDerivedBase;
-  const entry = spec.scanOffset === 0 ? spec.baseAddressHint : null;
-  return {
-    architecture: arch,
-    endianness: "little",
-    candidate_base_address: base === null ? null : formatFootprintHex(base),
-    initial_stack_pointer:
-      spec.riscvEntrySp === null ? null : formatFootprintHex(spec.riscvEntrySp),
-    entry_address: entry === null ? null : formatFootprintHex(entry),
-    score: Math.min(95, 65 + spec.riscvSignals * 4),
-    basis: hint === arch ? "caller_hint" : "instruction_stream_heuristic",
-    supporting_observations: [
-      `Observed ${String(spec.riscvSignals)} RISC-V LUI+load/store and machine-mode CSR (mtvec/mstatus/mie/pmp) idioms`,
-    ],
-  };
 };

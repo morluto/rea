@@ -5,7 +5,7 @@ import {
   type FootprintRecommendedProbe,
   type FootprintSocFamilyMatch,
 } from "./firmwareHardwareFootprint.js";
-import { resolveRiscvTrapTableOffset } from "./firmwareHardwareFootprintRiscv.js";
+import { resolveRiscvTrapTableOffset } from "./firmwareHardwareFootprintRiscvCandidates.js";
 import { MAX_MMIO_FILE_BYTES } from "./firmwareMmio.js";
 
 export interface SocApertureRule {

@@ -1,0 +1,264 @@
+import { BinaryReader } from "../binaryContainer.js";
+import {
+  formatFootprintHex,
+  type FootprintArchitecture,
+  type FootprintArchitectureCandidate,
+} from "./firmwareHardwareFootprint.js";
+import {
+  inspectRiscvCompressed,
+  inspectRiscvWord,
+  type RiscvFootprintState,
+  type SubsystemFlags,
+} from "./firmwareHardwareFootprintRiscv.js";
+
+export const emptySubsystemFlags = (): SubsystemFlags => ({
+  vectorTable: false,
+  timersOrIrqs: false,
+  mpuOrPmp: false,
+  watchdog: false,
+  fpuSetup: false,
+});
+
+export const mergeSubsystemFlags = (
+  target: SubsystemFlags,
+  source: SubsystemFlags,
+): void => {
+  if (source.vectorTable) target.vectorTable = true;
+  if (source.timersOrIrqs) target.timersOrIrqs = true;
+  if (source.mpuOrPmp) target.mpuOrPmp = true;
+  if (source.watchdog) target.watchdog = true;
+  if (source.fpuSetup) target.fpuSetup = true;
+};
+
+export function* walkRiscvInstructionStream(
+  scanBytes: Buffer,
+  state: RiscvFootprintState,
+): Generator<"step", number, void> {
+  const reader = new BinaryReader(
+    scanBytes,
+    true,
+    "firmware-hardware-footprint",
+  );
+  let nextYield = 0x4000;
+  let pcOff = 0;
+  for (; pcOff + 2 <= scanBytes.length;) {
+    if (state.shouldStop?.() === true) break;
+    if (pcOff >= nextYield) {
+      yield "step";
+      nextYield = pcOff + 0x4000;
+    }
+    const hw = reader.u16(pcOff);
+    if ((hw & 0x3) !== 0x3) {
+      inspectRiscvCompressed(state, hw);
+      pcOff += 2;
+    } else {
+      if (pcOff + 4 > scanBytes.length) break;
+      inspectRiscvWord(state, reader.u32(pcOff));
+      pcOff += 4;
+    }
+  }
+  return pcOff;
+}
+
+export interface RiscvStreamSummary {
+  readonly riscvSignals: number;
+  readonly widthSpecificSignals: number;
+  readonly consumedBytes: number;
+  readonly mmioSeen: boolean;
+  readonly derivedBase: bigint | null;
+  readonly mtvecAddress: bigint | null;
+  readonly entrySp: bigint | null;
+  readonly flags: SubsystemFlags;
+}
+
+export interface RiscvDiscoveryBundle {
+  readonly rv32: RiscvStreamSummary | null;
+  readonly rv64: RiscvStreamSummary | null;
+}
+
+const runSingleRiscvDiscoverySteps = function* (
+  scanBytes: Buffer,
+  isRv64: boolean,
+): Generator<"step", RiscvStreamSummary, void> {
+  let mmioSeen = false;
+  const flags = emptySubsystemFlags();
+  const state: RiscvFootprintState = {
+    isRv64,
+    rvLuiRegs: new Map(),
+    rvUpperRegs: new Set(),
+    seenCsrs: new Set(),
+    riscvSignals: 0,
+    widthSpecificSignals: 0,
+    riscvDerivedBase: null,
+    riscvMtvecAddress: null,
+    riscvEntrySp: null,
+    flags,
+    shouldStop: () => false,
+    onMmioAddress: () => {
+      mmioSeen = true;
+    },
+  };
+  const consumedBytes = yield* walkRiscvInstructionStream(scanBytes, state);
+  return {
+    riscvSignals: state.riscvSignals,
+    widthSpecificSignals: state.widthSpecificSignals ?? 0,
+    consumedBytes,
+    mmioSeen,
+    derivedBase: state.riscvDerivedBase,
+    mtvecAddress: state.riscvMtvecAddress,
+    entrySp: state.riscvEntrySp,
+    flags,
+  };
+};
+
+export function* discoverRiscvStreamsSteps(
+  scanBytes: Buffer,
+  architectureHint: FootprintArchitecture | null,
+): Generator<"step", RiscvDiscoveryBundle, void> {
+  if (architectureHint === "riscv32") {
+    return {
+      rv32: yield* runSingleRiscvDiscoverySteps(scanBytes, false),
+      rv64: null,
+    };
+  }
+  if (architectureHint === "riscv64") {
+    return {
+      rv32: null,
+      rv64: yield* runSingleRiscvDiscoverySteps(scanBytes, true),
+    };
+  }
+  if (architectureHint !== null) {
+    return { rv32: null, rv64: null };
+  }
+  const rv32 = yield* runSingleRiscvDiscoverySteps(scanBytes, false);
+  const rv64 = yield* runSingleRiscvDiscoverySteps(scanBytes, true);
+  return { rv32, rv64 };
+}
+
+export const selectActiveRiscvSummary = (
+  bundle: RiscvDiscoveryBundle,
+  arch: FootprintArchitecture | null,
+): RiscvStreamSummary | null => {
+  if (arch === "riscv64") return bundle.rv64;
+  if (arch === "riscv32") return bundle.rv32;
+  if (arch === null) return bundle.rv32 ?? bundle.rv64;
+  return null;
+};
+
+export const resolveRiscvTrapTableOffset = (
+  mtvec: bigint | null,
+  baseVal: bigint,
+  artifactSizeBytes: number,
+): number | null => {
+  if (mtvec === null || mtvec < baseVal || mtvec > 0xffff_ffffn) return null;
+  const off = mtvec - baseVal;
+  if ((off & 0x3n) !== 0n || off + 4n > BigInt(artifactSizeBytes)) return null;
+  return Number(off);
+};
+
+const makeSingleRiscvCandidate = (
+  arch: "riscv32" | "riscv64",
+  summary: RiscvStreamSummary,
+  options: {
+    readonly architectureHint: FootprintArchitecture | null;
+    readonly baseAddressHint: bigint | null;
+    readonly scanOffset: number;
+    readonly scoreOverride?: number;
+    readonly noteDetail?: string;
+  },
+): FootprintArchitectureCandidate => {
+  const base = options.baseAddressHint ?? summary.derivedBase;
+  const entry = options.scanOffset === 0 ? options.baseAddressHint : null;
+  const defaultScore = Math.min(
+    95,
+    65 +
+      summary.riscvSignals * 4 +
+      Math.min(2, summary.widthSpecificSignals) * 2,
+  );
+  const baseNote = `Observed ${String(summary.riscvSignals)} RISC-V LUI+load/store and machine-mode CSR (mtvec/mstatus/mie/pmp) idioms`;
+  return {
+    architecture: arch,
+    endianness: "little",
+    candidate_base_address: base === null ? null : formatFootprintHex(base),
+    initial_stack_pointer:
+      summary.entrySp === null ? null : formatFootprintHex(summary.entrySp),
+    entry_address: entry === null ? null : formatFootprintHex(entry),
+    score: options.scoreOverride ?? defaultScore,
+    basis:
+      options.architectureHint === arch
+        ? "caller_hint"
+        : "instruction_stream_heuristic",
+    supporting_observations: [
+      options.noteDetail === undefined
+        ? baseNote
+        : `${baseNote}; ${options.noteDetail}`,
+    ],
+  };
+};
+
+const buildUnhintedRiscvCandidates = (
+  bundle: RiscvDiscoveryBundle,
+  options: {
+    readonly architectureHint: FootprintArchitecture | null;
+    readonly baseAddressHint: bigint | null;
+    readonly scanOffset: number;
+  },
+): FootprintArchitectureCandidate[] => {
+  const { rv32, rv64 } = bundle;
+  const has32 = rv32 !== null && rv32.riscvSignals >= 3;
+  const has64 = rv64 !== null && rv64.riscvSignals >= 3;
+  const w32 = rv32?.widthSpecificSignals ?? 0;
+  const w64 = rv64?.widthSpecificSignals ?? 0;
+  if (has64 && w64 > 0 && w32 === 0) {
+    return [
+      makeSingleRiscvCandidate("riscv64", rv64, {
+        ...options,
+        noteDetail: `detected ${String(w64)} RV64 width-specific instruction(s)`,
+      }),
+    ];
+  }
+  if (has32 && w32 > 0 && w64 === 0) {
+    return [
+      makeSingleRiscvCandidate("riscv32", rv32, {
+        ...options,
+        noteDetail: `detected ${String(w32)} RV32-specific CSR reference(s)`,
+      }),
+    ];
+  }
+  if (!has32) {
+    return has64 ? [makeSingleRiscvCandidate("riscv64", rv64, options)] : [];
+  }
+  const primary = makeSingleRiscvCandidate("riscv32", rv32, options);
+  if (!has64) return [primary];
+  return [
+    primary,
+    makeSingleRiscvCandidate("riscv64", rv64, {
+      ...options,
+      scoreOverride: Math.max(50, primary.score - 4),
+      noteDetail:
+        "preserved alongside riscv32 because observed instructions are valid in both XLEN=32 and XLEN=64",
+    }),
+  ];
+};
+
+export const buildRiscvFootprintCandidates = (
+  bundle: RiscvDiscoveryBundle,
+  options: {
+    readonly architectureHint: FootprintArchitecture | null;
+    readonly baseAddressHint: bigint | null;
+    readonly scanOffset: number;
+  },
+): FootprintArchitectureCandidate[] => {
+  const { architectureHint: hint } = options;
+  if (hint === "riscv32") {
+    return bundle.rv32 !== null && bundle.rv32.riscvSignals >= 3
+      ? [makeSingleRiscvCandidate("riscv32", bundle.rv32, options)]
+      : [];
+  }
+  if (hint === "riscv64") {
+    return bundle.rv64 !== null && bundle.rv64.riscvSignals >= 3
+      ? [makeSingleRiscvCandidate("riscv64", bundle.rv64, options)]
+      : [];
+  }
+  return hint === null ? buildUnhintedRiscvCandidates(bundle, options) : [];
+};
