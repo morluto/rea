@@ -169,7 +169,7 @@ const questionSections = (
     lines.push(
       "## Contradicted questions",
       "",
-      "These questions were answered negatively by the Evidence.",
+      "These questions have contradicting Evidence, which does not establish an answer.",
       "",
     );
     for (const unknown of contradicted)
