@@ -140,19 +140,19 @@ the Microsoft Visual C++ runtime (`vcruntime140.dll`, `msvcp140.dll`;
 
 Third-party services the release ships are named the same way:
 
-| Category          | Service              | Files                                                                                |
-| ----------------- | -------------------- | ------------------------------------------------------------------------------------ |
-| `crash-reporting` | Sentry               | `sentry.dll`, `libsentry.so`, `libsentry.dylib`, `Sentry.framework`                  |
-| `crash-reporting` | BugSplat             | `BugSplat.dll`, `BugSplat64.dll`, `BugSplatRc.dll`, `BsSndRpt.exe`, `BsSndRpt64.exe` |
-| `crash-reporting` | Firebase Crashlytics | `FirebaseCrashlytics.framework`, `Crashlytics.framework`                             |
-| `crash-reporting` | Bugsnag              | `Bugsnag.dll`, `Bugsnag.framework`                                                   |
-| `crash-reporting` | App Center Crashes   | `Microsoft.AppCenter.Crashes.dll`, `AppCenterCrashes.framework`                      |
-| `analytics`       | App Center Analytics | `Microsoft.AppCenter.Analytics.dll`, `AppCenterAnalytics.framework`                  |
-| `analytics`       | Firebase Analytics   | `FirebaseAnalytics.framework`                                                        |
-| `analytics`       | Mixpanel             | `Mixpanel.framework`                                                                 |
-| `auto-update`     | Sparkle              | `Sparkle.framework`                                                                  |
-| `auto-update`     | WinSparkle           | `WinSparkle.dll`                                                                     |
-| `auto-update`     | electron-updater     | `resources/app-update.yml`, which electron-builder writes when it publishes          |
+| Category          | Service              | Files                                                                                                    |
+| ----------------- | -------------------- | -------------------------------------------------------------------------------------------------------- |
+| `crash-reporting` | Sentry               | `sentry.dll`, `libsentry.so`, `libsentry.dylib`, `Sentry.framework`                                      |
+| `crash-reporting` | BugSplat             | `BugSplat.dll`, `BugSplat64.dll`, `BugSplatRc.dll`, `BugSplatRc64.dll`, `BsSndRpt.exe`, `BsSndRpt64.exe` |
+| `crash-reporting` | Firebase Crashlytics | `FirebaseCrashlytics.framework`, `Crashlytics.framework`                                                 |
+| `crash-reporting` | Bugsnag              | `Bugsnag.dll`, `Bugsnag.framework`                                                                       |
+| `crash-reporting` | App Center Crashes   | `Microsoft.AppCenter.Crashes.dll`, `AppCenterCrashes.framework`                                          |
+| `analytics`       | App Center Analytics | `Microsoft.AppCenter.Analytics.dll`, `AppCenterAnalytics.framework`                                      |
+| `analytics`       | Firebase Analytics   | `FirebaseAnalytics.framework`                                                                            |
+| `analytics`       | Mixpanel             | `Mixpanel.framework`                                                                                     |
+| `auto-update`     | Sparkle              | `Sparkle.framework`                                                                                      |
+| `auto-update`     | WinSparkle           | `WinSparkle.dll`                                                                                         |
+| `auto-update`     | electron-updater     | `resources/app-update.yml`, which electron-builder writes when it publishes                              |
 
 A shipped library does not show that the service is initialized, configured or
 sending data, and a missing marker does not show that a service is absent:
