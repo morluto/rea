@@ -20,6 +20,7 @@ import {
   unrecognizedInput,
 } from "../domain/parseFailure.js";
 import {
+  SQUIRREL_PACKAGE_BUDGETS,
   SQUIRREL_PACKAGE_FORMAT,
   parseSquirrelReleases,
   squirrelBundleMemberRole,
@@ -504,13 +505,18 @@ const listZip = async (
 }> => {
   const entries: Entry[] = [];
   // Only members the report retains are charged: file entries with a
-  // logical path. Directory records and dropped names cost no budget.
+  // logical path. Directory records and dropped names cost no budget, but
+  // every record is stored for coverage accounting, so the total record
+  // count is bounded separately at the budget's schema maximum: no caller
+  // may raise max_entries past it, so more records can never be used.
   let retained = 0;
   try {
     for await (const { entry, declaredEntries } of zipDirectoryRecords(
       reader,
     )) {
       assertArtifactReadActive(signal);
+      if (entries.length >= SQUIRREL_PACKAGE_BUDGETS.max_entries.maximum)
+        throw budget.exceeded(declaredEntries);
       if (
         isZipFileEntry(entry) &&
         nugetNupkgLogicalPath(zipEntryPath(entry)) !== ""

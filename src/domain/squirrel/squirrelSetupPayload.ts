@@ -2,10 +2,8 @@ import type { PrefixedByteSource } from "../byteSource.js";
 import { readPeImageFromReader } from "../native/peImage.js";
 import {
   computePeOverlay,
-  IMAGE_SCN_CNT_CODE,
-  IMAGE_SCN_CNT_INITIALIZED_DATA,
-  IMAGE_SCN_CNT_UNINITIALIZED_DATA,
   peOverlayHeaderFacts,
+  peSectionExtendsImage,
 } from "../native/peOverlay.js";
 import { MAX_INSPECT_PE_DIRECTORY_ENTRIES } from "../native/peResources.js";
 import { ParseFailureError, truncatedInput } from "../parseFailure.js";
@@ -62,15 +60,9 @@ export const locateSquirrelSetupPayload = async (
   const headerFacts = peOverlayHeaderFacts(image);
   for (const section of headerFacts.sections)
     if (
-      // A section marked only as uninitialized data does not extend the
-      // on-disk image, as the overlay owner decides; it is not truncation.
-      !(
-        section.sizeOfRawData > 0 &&
-        (section.characteristics & IMAGE_SCN_CNT_UNINITIALIZED_DATA) !== 0 &&
-        (section.characteristics &
-          (IMAGE_SCN_CNT_CODE | IMAGE_SCN_CNT_INITIALIZED_DATA)) ===
-          0
-      ) &&
+      // Whether a section extends the on-disk image is the overlay owner's
+      // decision; a section it leaves out is not truncation here either.
+      peSectionExtendsImage(section.sizeOfRawData, section.characteristics) &&
       section.pointerToRawData + section.sizeOfRawData > source.size
     )
       throw truncatedInput(
