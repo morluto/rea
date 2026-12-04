@@ -23,6 +23,7 @@ import { startBrowserVerifierSite } from "./fixtures/browser-verifier-site.mjs";
 import { startPageCdpProxy } from "./fixtures/page-cdp-proxy.mjs";
 import {
   assertBundleAnalysis,
+  assertCacheStorageInventory,
   assertObservation,
   assertSensitiveShapes,
 } from "./lib/browser-verifier-assertions.mjs";
@@ -52,6 +53,8 @@ import { verifyScenarioStorageFingerprints } from "./lib/browser-scenario-storag
 import { verifyScenarioServiceWorkers } from "./lib/browser-scenario-service-workers-e2e.mjs";
 import { verifyBrowserUrlUserInfo } from "./lib/browser-url-userinfo-e2e.mjs";
 import { completeEvidenceClient } from "./lib/complete-evidence.mjs";
+import { createOwnedMcpStdioTransport } from "./lib/owned-mcp-stdio.mjs";
+import { createVerifierCommands } from "./lib/verify-commands.mjs";
 
 const SCENARIO_SECRET_VALUE = "rea-browser-verifier-secret";
 const SCENARIO_URL_SECRET_VALUE = "rea-browser-url-verifier-secret";
@@ -63,6 +66,7 @@ await requireOrdinaryWindowsVerifierCaller();
 const executable = await browserExecutable();
 let site;
 let browser;
+let provider;
 let pageProxy;
 let report;
 await withVerifierCleanup(async () => {
@@ -72,8 +76,9 @@ await withVerifierCleanup(async () => {
     `${site.origin}/app?startup=browser-secret-value`,
   );
   const endpoint = `http://127.0.0.1:${String(browser.port)}`;
-  const provider = new CdpBrowserProvider();
+  provider = new CdpBrowserProvider();
   const target = await pageTarget(provider, endpoint);
+  await site.waitForCacheStorageReady();
   const observed = await provider.inspectPage(
     inspectWebPageInputSchema.parse({
       cdp_endpoint: endpoint,
@@ -82,10 +87,31 @@ await withVerifierCleanup(async () => {
       observation_ms: 1_000,
       include_storage_keys: true,
       include_storage_fingerprints: true,
+      include_cache_storage_entries: true,
     }),
   );
   if (!observed.ok) throw observed.error;
   assertObservation(observed.value, site.origin);
+  assertCacheStorageInventory(observed.value, site.origin, {
+    fingerprints: true,
+  });
+  const cacheMetadata = await provider.inspectPage(
+    inspectWebPageInputSchema.parse({
+      cdp_endpoint: endpoint,
+      allowed_origins: [site.origin],
+      target_id: target,
+      observation_ms: 100,
+      include_storage_keys: true,
+      include_cache_storage_entries: true,
+    }),
+  );
+  if (!cacheMetadata.ok) throw cacheMetadata.error;
+  assertCacheStorageInventory(cacheMetadata.value, site.origin);
+  const publicCacheStorage = await verifyPublicCacheStorage(
+    endpoint,
+    target,
+    site.origin,
+  );
   const domDestinations = await verifyBrowserDomDestinations({
     cdp_endpoint: endpoint,
     target_id: target,
@@ -385,6 +411,16 @@ await withVerifierCleanup(async () => {
     bundleScripts: bundle.capture.scripts_analyzed,
     sourceMaps: bundle.observations.source_maps.processed,
     bundle_cli_and_stdio_mcp: true,
+    cacheStorageVerification: {
+      provider_entries_and_fingerprints: true,
+      provider_entries_only: true,
+      entry_count: cacheMetadata.value.storage.cache_entries.length,
+      shared_url_distinct_caches: 2,
+      absent_content_type_is_null: true,
+      metadata_coverage_complete: true,
+      body_and_header_canaries_absent: true,
+      ...publicCacheStorage,
+    },
     sessionEvents: session.value.timeline.length,
     pageScopedTransport: true,
     browserSocketTransport,
@@ -413,6 +449,12 @@ await withVerifierCleanup(async () => {
     if (pageProxy !== undefined) {
       process.stderr.write("Browser verifier cleanup: closing page proxy\n");
       await pageProxy.close();
+    }
+  },
+  async () => {
+    if (provider !== undefined) {
+      process.stderr.write("Browser verifier cleanup: closing main provider\n");
+      await provider.close();
     }
   },
   async () => {
@@ -475,6 +517,68 @@ async function verifyPublicBundle(endpoint, target, origin) {
     }
   }
   return evidence.normalized_result;
+}
+
+async function verifyPublicCacheStorage(endpoint, target, origin) {
+  // Fingerprints alone must not populate entry metadata.
+  for (const entries of [true, false]) {
+    const evidence = await artifactCliEvidence("inspect-web-page", endpoint, [
+      target,
+      "--allowed-origins",
+      origin,
+      "--observation-ms",
+      "100",
+      "--include-storage-keys",
+      ...(entries
+        ? ["--include-cache-storage-entries"]
+        : ["--include-storage-fingerprints"]),
+    ]);
+    assertCacheStorageInventory(evidence.normalized_result, origin, {
+      entries,
+      fingerprints: !entries,
+    });
+  }
+  const commands = await createVerifierCommands();
+  const transport = await createOwnedMcpStdioTransport({
+    command: process.execPath,
+    arguments: [fileURLToPath(new URL("./rea.mjs", import.meta.url)), "mcp"],
+    hostEnvironment: {
+      PATH: process.env.PATH ?? "",
+      REA_LOG_LEVEL: "silent",
+    },
+    cwd: process.cwd(),
+    expectedCommand: null,
+    sweepTokenOwnedProcesses: true,
+  });
+  commands.adopt(transport, "Cache Storage MCP process");
+  const client = completeEvidenceClient(
+    new Client({ name: "browser-cache-storage-e2e", version: "1" }),
+  );
+  await withVerifierCleanup(async () => {
+    await client.connect(transport);
+    for (const entries of [true, false]) {
+      const result = await artifactMcpResult(client, "inspect_web_page", {
+        cdp_endpoint: endpoint,
+        target_id: target,
+        allowed_origins: [origin],
+        observation_ms: 100,
+        include_storage_keys: true,
+        ...(entries
+          ? { include_cache_storage_entries: true }
+          : { include_storage_fingerprints: true }),
+      });
+      assertCacheStorageInventory(result, origin, {
+        entries,
+        fingerprints: !entries,
+      });
+    }
+  }, [() => client.close(), () => transport.close(), () => commands.close()]);
+  return {
+    cli_entries_only: true,
+    cli_fingerprints_only_entries_empty: true,
+    stdio_mcp_entries_only: true,
+    stdio_mcp_fingerprints_only_entries_empty: true,
+  };
 }
 
 async function verifyPageScopedTransport(provider, proxy, origin) {
