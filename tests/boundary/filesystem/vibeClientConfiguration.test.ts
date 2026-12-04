@@ -38,6 +38,19 @@ const currentLauncher = (): readonly [string, string, ...string[]] => {
   return [command, entrypoint, ...rest];
 };
 
+const readVibeStatus = async (
+  home: string,
+  environment: Readonly<NodeJS.ProcessEnv>,
+) =>
+  (
+    await readClientRegistrationStatuses(home, CURRENT_ENTRYPOINT_PATH, {
+      platform: process.platform,
+      environment,
+      selectedClientIds: ["vibe"],
+      scope: "user",
+    })
+  ).find(({ client: id }) => id === "vibe");
+
 describe("Mistral Vibe CLI configuration boundary", () => {
   it("resolves ~/.vibe/config.toml by default, honors VIBE_HOME, and refuses relative overrides", async () => {
     const home = await createTestTempDirectory("rea-vibe-paths-");
@@ -160,17 +173,8 @@ describe("Mistral Vibe CLI configuration boundary", () => {
     ]);
 
     // Doctor recognizes the registration as aligned and owned
-    const statuses = await readClientRegistrationStatuses(
-      home,
-      CURRENT_ENTRYPOINT_PATH,
-      {
-        platform: process.platform,
-        environment: env,
-        selectedClientIds: ["vibe"],
-        scope: "user",
-      },
-    );
-    expect(statuses.find(({ client: id }) => id === "vibe")).toMatchObject({
+    const doctorStatus = await readVibeStatus(home, env);
+    expect(doctorStatus).toMatchObject({
       client: "vibe",
       config_path: configPath,
       command: [...launcher],
@@ -253,14 +257,7 @@ describe("Mistral Vibe CLI configuration boundary", () => {
       code: "ENOENT",
     });
 
-    const doctorForeign = (
-      await readClientRegistrationStatuses(home, CURRENT_ENTRYPOINT_PATH, {
-        platform: process.platform,
-        environment: {},
-        selectedClientIds: ["vibe"],
-        scope: "user",
-      })
-    ).find(({ client: id }) => id === "vibe");
+    const doctorForeign = await readVibeStatus(home, {});
     expect(doctorForeign).toMatchObject({
       state: "stale",
       command_identity: "foreign",
@@ -305,14 +302,7 @@ describe("Mistral Vibe CLI configuration boundary", () => {
       "",
     ].join("\n");
     await writeFile(configPath, shadowedForeign, "utf8");
-    const doctorShadowedForeign = (
-      await readClientRegistrationStatuses(home, CURRENT_ENTRYPOINT_PATH, {
-        platform: process.platform,
-        environment: {},
-        selectedClientIds: ["vibe"],
-        scope: "user",
-      })
-    ).find(({ client: id }) => id === "vibe");
+    const doctorShadowedForeign = await readVibeStatus(home, {});
     expect(doctorShadowedForeign).toMatchObject({
       state: "stale",
       command_identity: "foreign",
@@ -348,14 +338,7 @@ describe("Mistral Vibe CLI configuration boundary", () => {
       "",
     ].join("\n");
     await writeFile(configPath, shadowedUnknown, "utf8");
-    const doctorShadowedUnknown = (
-      await readClientRegistrationStatuses(home, CURRENT_ENTRYPOINT_PATH, {
-        platform: process.platform,
-        environment: {},
-        selectedClientIds: ["vibe"],
-        scope: "user",
-      })
-    ).find(({ client: id }) => id === "vibe");
+    const doctorShadowedUnknown = await readVibeStatus(home, {});
     expect(doctorShadowedUnknown).toMatchObject({
       state: "unknown",
       command_identity: "unknown",
@@ -378,14 +361,7 @@ describe("Mistral Vibe CLI configuration boundary", () => {
       "",
     ].join("\n");
     await writeFile(configPath, duplicateOwned, "utf8");
-    const doctorDuplicateOwned = (
-      await readClientRegistrationStatuses(home, CURRENT_ENTRYPOINT_PATH, {
-        platform: process.platform,
-        environment: {},
-        selectedClientIds: ["vibe"],
-        scope: "user",
-      })
-    ).find(({ client: id }) => id === "vibe");
+    const doctorDuplicateOwned = await readVibeStatus(home, {});
     expect(doctorDuplicateOwned).toMatchObject({
       state: "stale",
       command_identity: "owned",
@@ -394,14 +370,7 @@ describe("Mistral Vibe CLI configuration boundary", () => {
     expect(
       await configureClientConfiguration(client, {}, launcher),
     ).toMatchObject({ status: "configured" });
-    const doctorDeduplicated = (
-      await readClientRegistrationStatuses(home, CURRENT_ENTRYPOINT_PATH, {
-        platform: process.platform,
-        environment: {},
-        selectedClientIds: ["vibe"],
-        scope: "user",
-      })
-    ).find(({ client: id }) => id === "vibe");
+    const doctorDeduplicated = await readVibeStatus(home, {});
     expect(doctorDeduplicated).toMatchObject({
       state: "aligned",
       command_identity: "owned",
@@ -451,14 +420,7 @@ describe("Mistral Vibe CLI configuration boundary", () => {
     ).toMatchObject({ status: "failed", reason: "readback" });
     expect(await readFile(configPath, "utf8")).toBe(disabledWithoutRea);
 
-    const doctorWithoutRea = (
-      await readClientRegistrationStatuses(home, CURRENT_ENTRYPOINT_PATH, {
-        platform: process.platform,
-        environment: env,
-        selectedClientIds: ["vibe"],
-        scope: "user",
-      })
-    ).find(({ client: id }) => id === "vibe");
+    const doctorWithoutRea = await readVibeStatus(home, env);
     expect(doctorWithoutRea).toMatchObject({
       state: "manual",
       config_path: configPath,
@@ -493,14 +455,7 @@ describe("Mistral Vibe CLI configuration boundary", () => {
       remediation: expect.stringContaining("enable_mcp = false"),
     });
 
-    const doctorWithRea = (
-      await readClientRegistrationStatuses(home, CURRENT_ENTRYPOINT_PATH, {
-        platform: process.platform,
-        environment: env,
-        selectedClientIds: ["vibe"],
-        scope: "user",
-      })
-    ).find(({ client: id }) => id === "vibe");
+    const doctorWithRea = await readVibeStatus(home, env);
     expect(doctorWithRea).toMatchObject({
       state: "stale",
       command_identity: "owned",
@@ -536,16 +491,7 @@ describe("Mistral Vibe CLI configuration boundary", () => {
       status: "invalid",
       remediation: expect.stringContaining("VIBE_ENABLE_MCP"),
     });
-    expect(
-      (
-        await readClientRegistrationStatuses(home, CURRENT_ENTRYPOINT_PATH, {
-          platform: process.platform,
-          environment: envDisabled,
-          selectedClientIds: ["vibe"],
-          scope: "user",
-        })
-      ).find(({ client: id }) => id === "vibe"),
-    ).toMatchObject({
+    expect(await readVibeStatus(home, envDisabled)).toMatchObject({
       state: "manual",
       remediation: expect.stringContaining("VIBE_ENABLE_MCP"),
     });
@@ -599,16 +545,7 @@ describe("Mistral Vibe CLI configuration boundary", () => {
       status: "invalid",
       remediation: expect.stringContaining("enable_mcp"),
     });
-    expect(
-      (
-        await readClientRegistrationStatuses(home, CURRENT_ENTRYPOINT_PATH, {
-          platform: process.platform,
-          environment: env,
-          selectedClientIds: ["vibe"],
-          scope: "user",
-        })
-      ).find(({ client: id }) => id === "vibe"),
-    ).toMatchObject({
+    expect(await readVibeStatus(home, env)).toMatchObject({
       state: "invalid",
       remediation: expect.stringContaining("boolean"),
     });
@@ -642,14 +579,7 @@ describe("Mistral Vibe CLI configuration boundary", () => {
     ).toMatchObject({ status: "failed", reason: "readback" });
     expect(await readFile(configPath, "utf8")).toBe(malformed);
 
-    const doctor = (
-      await readClientRegistrationStatuses(home, CURRENT_ENTRYPOINT_PATH, {
-        platform: process.platform,
-        environment: {},
-        selectedClientIds: ["vibe"],
-        scope: "user",
-      })
-    ).find(({ client: id }) => id === "vibe");
+    const doctor = await readVibeStatus(home, {});
     expect(doctor).toMatchObject({
       state: "invalid",
       config_path: configPath,
