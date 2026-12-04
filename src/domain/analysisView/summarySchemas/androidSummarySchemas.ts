@@ -9,7 +9,7 @@ import {
   androidManifestViewRequestSchema,
 } from "../../android/androidPackageQuery.js";
 import {
-  summaryViewResultBase,
+  producerSummarySchema,
   viewResultBaseFields,
 } from "../analysisViewBase.js";
 import { androidJniSummarySchema } from "../androidJniView.js";
@@ -45,17 +45,15 @@ import {
 } from "../androidReferencesView.js";
 
 /** Exact package declarations with retained decoded manifest text. */
-export const androidPackageSummaryViewResultSchema = z.strictObject({
-  ...summaryViewResultBase,
-  parent_operation: z.literal("inspect_android_package"),
-  summary: androidPackageSummarySchema,
-});
+export const androidPackageSummaryViewResultSchema = producerSummarySchema(
+  "inspect_android_package",
+  androidPackageSummarySchema,
+);
 
-export const androidJniSummaryViewResultSchema = z.strictObject({
-  ...summaryViewResultBase,
-  parent_operation: z.literal("inspect_android_jni_bindings"),
-  summary: androidJniSummarySchema,
-});
+export const androidJniSummaryViewResultSchema = producerSummarySchema(
+  "inspect_android_jni_bindings",
+  androidJniSummarySchema,
+);
 
 export const androidJniPageViewResultSchema = z.strictObject({
   ...viewResultBaseFields,
@@ -71,18 +69,16 @@ export const androidJniPageViewResultSchema = z.strictObject({
 });
 
 /** Class identity and counts; members page through the android-class view. */
-export const androidClassSummaryViewResultSchema = z.strictObject({
-  ...summaryViewResultBase,
-  parent_operation: z.literal("inspect_android_class"),
-  summary: androidClassSummarySchema,
-});
+export const androidClassSummaryViewResultSchema = producerSummarySchema(
+  "inspect_android_class",
+  androidClassSummarySchema,
+);
 
 /** Exact selected method body, source coverage and optional mapping facts. */
-export const androidMethodSummaryViewResultSchema = z.strictObject({
-  ...summaryViewResultBase,
-  parent_operation: z.literal("inspect_android_method"),
-  summary: androidMethodSummarySchema,
-});
+export const androidMethodSummaryViewResultSchema = producerSummarySchema(
+  "inspect_android_method",
+  androidMethodSummarySchema,
+);
 
 /** One page of the retained manifest text. */
 export const androidManifestViewResultSchema = z.strictObject({
@@ -116,11 +112,10 @@ export const androidComponentSummaryViewResultSchema = z.strictObject({
 });
 
 /** Counts of one retained trace_android_references result. */
-export const androidReferencesSummaryViewResultSchema = z.strictObject({
-  ...summaryViewResultBase,
-  parent_operation: z.literal("trace_android_references"),
-  summary: androidReferencesSummarySchema,
-});
+export const androidReferencesSummaryViewResultSchema = producerSummarySchema(
+  "trace_android_references",
+  androidReferencesSummarySchema,
+);
 
 const referencesPageBase = {
   ...viewResultBaseFields,
