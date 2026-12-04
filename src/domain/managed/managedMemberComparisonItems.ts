@@ -51,16 +51,11 @@ interface ComparisonItemContext {
   readonly rightFieldAccessesByCaller: FieldAccessesByCaller;
 }
 
-/**
- * Declared type and name of each unpaired member, per side, whose signature
- * was not decoded, or was decoded but not resolved.
- */
-interface UndecodedOneSidedNames {
-  readonly undecoded: Readonly<Record<"left" | "right", ReadonlySet<string>>>;
-  readonly unresolved: Readonly<Record<"left" | "right", ReadonlySet<string>>>;
-  readonly unknownOwners: Readonly<
-    Record<"left" | "right", ReadonlySet<string>>
-  >;
+/** Unpaired member names in one inventory. */
+interface UnpairedNames {
+  readonly undecoded: ReadonlySet<string>;
+  readonly unresolved: ReadonlySet<string>;
+  readonly unknownOwners: ReadonlySet<string>;
 }
 
 const methodDimensions = (
@@ -399,7 +394,7 @@ const oneSidedItem = <
   identify: (member: Member) => Identity,
   columns: Columns,
   context: ComparisonItemContext,
-  undecoded: UndecodedOneSidedNames,
+  undecoded: Readonly<Record<"left" | "right", UnpairedNames>>,
 ) => {
   const opposite = side === "left" ? "right" : "left";
   const observes =
@@ -407,7 +402,7 @@ const oneSidedItem = <
   const limitations = absenceLimitations(item, identity, {
     oppositeComplete:
       context.scope[opposite].inventoryComplete[inventory] && observes(item),
-    unpaired: undecoded,
+    unpaired: undecoded[opposite],
     ownIdentityUnavailable: identityUnavailable,
     ownNameUnavailable: context.scope[side].emptyMemberNames.has(item),
     opposite,
@@ -453,7 +448,7 @@ const absenceLimitations = (
     readonly oppositeComplete: boolean;
     readonly ownIdentityUnavailable: boolean;
     readonly ownNameUnavailable: boolean;
-    readonly unpaired: UndecodedOneSidedNames;
+    readonly unpaired: UnpairedNames;
     readonly opposite: "left" | "right";
     readonly inventory: "method" | "field";
   },
@@ -474,7 +469,7 @@ const absenceLimitations = (
         ]
       : []),
   ...(!opposite.ownNameUnavailable &&
-  opposite.unpaired.unknownOwners[opposite.opposite].has(member.name)
+  opposite.unpaired.unknownOwners.has(member.name)
     ? [
         limitation(
           "counterpart-declaring-type-name-not-resolved",
@@ -501,7 +496,7 @@ const absenceLimitations = (
         ),
       ]),
   ...(member.signature.parse_status === "decoded" &&
-  opposite.unpaired.undecoded[opposite.opposite].has(identity)
+  opposite.unpaired.undecoded.has(identity)
     ? [
         limitation(
           "counterpart-signature-not-decoded",
@@ -520,7 +515,7 @@ const absenceLimitations = (
     : []),
   ...(member.signature.parse_status === "decoded" &&
   !unresolved(member) &&
-  opposite.unpaired.unresolved[opposite.opposite].has(identity)
+  opposite.unpaired.unresolved.has(identity)
     ? [
         limitation(
           "counterpart-signature-not-resolved",
@@ -578,7 +573,7 @@ const undecodedOneSidedNames = (members: {
     readonly left: readonly Unpaired[];
     readonly right: readonly Unpaired[];
   }[];
-}): UndecodedOneSidedNames => {
+}) => {
   const collect = (side: "left" | "right", oneSided: readonly Unpaired[]) => {
     const unknownOwners = new Set<string>();
     const undecoded = new Set<string>();
@@ -593,12 +588,9 @@ const undecodedOneSidedNames = (members: {
       for (const member of group[side]) add(member);
     return { unknownOwners, undecoded, unresolved: unresolvedNames };
   };
-  const left = collect("left", members.leftOnly);
-  const right = collect("right", members.rightOnly);
   return {
-    unknownOwners: { left: left.unknownOwners, right: right.unknownOwners },
-    undecoded: { left: left.undecoded, right: right.undecoded },
-    unresolved: { left: left.unresolved, right: right.unresolved },
+    left: collect("left", members.leftOnly),
+    right: collect("right", members.rightOnly),
   };
 };
 
