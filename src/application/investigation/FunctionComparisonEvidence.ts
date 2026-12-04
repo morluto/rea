@@ -1,12 +1,9 @@
-import { unknownTarget } from "../../domain/targetIdentity.js";
-import { functionComparisonInputSchema } from "../../domain/functionComparisonSchemas.js";
 import {
-  FUNCTION_COMPARISON_PROFILE,
-  FUNCTION_COMPARISON_PROVIDER,
-} from "../../domain/comparisonEvidenceIdentity.js";
-import { compareFunctions } from "../../domain/functionComparison.js";
+  functionComparisonInputSchema,
+  type FunctionComparisonResult,
+} from "../../domain/functionComparisonSchemas.js";
+import { compareFunctionSnapshotsWithEvidence } from "../../domain/functionComparison.js";
 import { parseFunctionEvidence } from "../../domain/functionDossierEvidence.js";
-import { createEvidence } from "../../domain/evidence.js";
 import { uniqueSorted } from "../../domain/canonicalOrdering.js";
 import type { RecordUnknownInput } from "../../domain/residualUnknown.js";
 import { AnalysisError } from "../../domain/analysisErrorBase.js";
@@ -46,29 +43,14 @@ export const compareFunctionEvidence = (
   });
   if (!right.ok) return right;
   try {
-    const comparison = compareFunctions(left.value, right.value);
+    const { comparison, evidence } = compareFunctionSnapshotsWithEvidence(
+      left.value,
+      right.value,
+    );
     const leftEvidence = left.value.evidence;
     const rightEvidence = right.value.evidence;
     const leftIds = [leftEvidence.evidence_id];
     const rightIds = [rightEvidence.evidence_id];
-    const evidence = createEvidence(
-      unknownTarget("derived-from-linked-evidence"),
-      FUNCTION_COMPARISON_PROVIDER,
-      {
-        predicateType: "rea.function-comparison",
-        operation: "compare_functions",
-        analysisProfile: FUNCTION_COMPARISON_PROFILE,
-        parameters: {
-          left_evidence_id: leftEvidence.evidence_id,
-          right_evidence_id: rightEvidence.evidence_id,
-        },
-        result: comparison,
-        confidence: "derived",
-        authority: "analyst-inference",
-        limitations: comparison.limitations,
-        evidenceLinks: [...leftIds, ...rightIds],
-      },
-    );
     return ok({
       evidence,
       sources: [leftEvidence, rightEvidence],
@@ -86,7 +68,7 @@ export const compareFunctionEvidence = (
 };
 
 const comparisonUnknownInput = (
-  comparison: ReturnType<typeof compareFunctions>,
+  comparison: FunctionComparisonResult,
   leftIds: readonly string[],
   rightIds: readonly string[],
   comparisonEvidenceId: string,

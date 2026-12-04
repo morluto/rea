@@ -1,6 +1,6 @@
 import { z } from "zod";
 import {
-  summaryViewResultBase,
+  producerSummarySchema,
   viewResultBaseFields,
 } from "../analysisViewBase.js";
 import {
@@ -10,11 +10,10 @@ import {
   firmwareMmioViewRequestSchema,
 } from "../firmwareMmioView.js";
 
-export const firmwareMmioSummaryViewResultSchema = z.strictObject({
-  ...summaryViewResultBase,
-  parent_operation: z.literal("inspect_firmware_mmio"),
-  summary: firmwareMmioSummarySchema,
-});
+export const firmwareMmioSummaryViewResultSchema = producerSummarySchema(
+  "inspect_firmware_mmio",
+  firmwareMmioSummarySchema,
+);
 
 export const firmwareMmioPageViewResultSchema = z.strictObject({
   ...viewResultBaseFields,

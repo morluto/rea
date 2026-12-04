@@ -20,6 +20,7 @@ import type {
   SwfReaderLimits,
 } from "./artifactReaderLimits.js";
 import { err, ok, type Result } from "./result.js";
+import { appendToMapList } from "./appendToMapList.js";
 import { swfSignature } from "./swfSignature.js";
 
 const HEADER_BYTES = 8;
@@ -235,12 +236,7 @@ class SwfTags {
         return malformed("SWF SymbolClass name has no terminator.");
       const name = decodeUtf8PreservingBomOrNull(bytes.subarray(offset, end));
       if (name === null) return malformed("SWF SymbolClass name is not UTF-8.");
-      let names = this.#symbols.get(id);
-      if (names === undefined) {
-        names = [];
-        this.#symbols.set(id, names);
-      }
-      names.push(name);
+      appendToMapList(this.#symbols, id, name);
       offset = end + 1;
     }
     return offset === bytes.length

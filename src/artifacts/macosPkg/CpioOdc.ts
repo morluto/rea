@@ -1,6 +1,7 @@
 import { gunzipSync } from "node:zlib";
 
 import { BinaryReader } from "../../domain/binaryContainer.js";
+import type { CPIO_COMPRESSIONS } from "../../domain/formatMetadata/macosPkgMetadata.js";
 import { withoutCurrentDirectoryPrefix } from "../../resources/index.js";
 
 import {
@@ -46,11 +47,7 @@ export interface CpioMember {
   readonly contents: Buffer | null;
 }
 
-export type PayloadCompression =
-  | "gzip-cpio-odc"
-  | "cpio-odc"
-  | "pbzx"
-  | "unsupported";
+export type PayloadCompression = (typeof CPIO_COMPRESSIONS)[number];
 
 export const detectPayloadCompression = (bytes: Buffer): PayloadCompression => {
   if (bytes.length >= 4 && bytes.subarray(0, 4).equals(PBZX_MAGIC))

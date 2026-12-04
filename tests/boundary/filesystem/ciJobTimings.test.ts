@@ -18,6 +18,11 @@ const reporter = fileURLToPath(
 
 const attempt = { run_id: 42, run_attempt: 2 };
 
+const completedJobFixture = (name: string, details: Record<string, unknown>) =>
+  createFixture([
+    { jobs: [{ ...attempt, name, status: "completed", ...details }] },
+  ]);
+
 it("merges paginated jobs, reports elapsed metrics, and preserves raw responses", async () => {
   const fixture = await createFixture([
     {
@@ -190,26 +195,15 @@ it.each(["ci.yml", "release.yml"])(
     const uploads = namesFor("upload");
     const downloads = namesFor("download");
     expect(uploads.length + downloads.length).toBeGreaterThan(0);
-    const fixture = await createFixture([
-      {
-        jobs: [
-          {
-            ...attempt,
-            name: filename,
-            status: "completed",
-            steps: [
-              ...uploads,
-              ...downloads,
-              "Cache npm package downloads",
-            ].map((name) => ({
-              name,
-              started_at: "2026-10-13T00:00:00Z",
-              completed_at: "2026-10-13T00:00:01Z",
-            })),
-          },
-        ],
-      },
-    ]);
+    const fixture = await completedJobFixture(filename, {
+      steps: [...uploads, ...downloads, "Cache npm package downloads"].map(
+        (name) => ({
+          name,
+          started_at: "2026-10-13T00:00:00Z",
+          completed_at: "2026-10-13T00:00:01Z",
+        }),
+      ),
+    });
     await runReporter(fixture);
     const report = JSON.parse(
       await readFile(join(fixture.outputDirectory, "report.json"), "utf8"),
@@ -229,32 +223,23 @@ it.each(["ci.yml", "release.yml"])(
 
 it("excludes skipped artifact steps even when GitHub supplies timestamps", async () => {
   const at = "2026-10-13T00:00:10Z";
-  const fixture = await createFixture([
-    {
-      jobs: [
-        {
-          ...attempt,
-          name: "Portable tests",
-          status: "completed",
-          conclusion: "failure",
-          steps: [
-            {
-              name: "Publish successful timing history",
-              conclusion: "skipped",
-              started_at: at,
-              completed_at: at,
-            },
-            {
-              name: "Upload reports artifact",
-              conclusion: "success",
-              started_at: at,
-              completed_at: "2026-10-13T00:00:11Z",
-            },
-          ],
-        },
-      ],
-    },
-  ]);
+  const fixture = await completedJobFixture("Portable tests", {
+    conclusion: "failure",
+    steps: [
+      {
+        name: "Publish successful timing history",
+        conclusion: "skipped",
+        started_at: at,
+        completed_at: at,
+      },
+      {
+        name: "Upload reports artifact",
+        conclusion: "success",
+        started_at: at,
+        completed_at: "2026-10-13T00:00:11Z",
+      },
+    ],
+  });
   await runReporter(fixture);
   const report = JSON.parse(
     await readFile(join(fixture.outputDirectory, "report.json"), "utf8"),
@@ -272,21 +257,12 @@ it("excludes skipped artifact steps even when GitHub supplies timestamps", async
 });
 
 it("marks invalid and out-of-order timestamps unknown instead of emitting negative durations", async () => {
-  const fixture = await createFixture([
-    {
-      jobs: [
-        {
-          ...attempt,
-          name: "Invalid dates",
-          status: "completed",
-          created_at: "not-a-date",
-          started_at: "2026-10-13T00:00:10Z",
-          completed_at: "2026-10-13T00:00:05Z",
-          steps: [],
-        },
-      ],
-    },
-  ]);
+  const fixture = await completedJobFixture("Invalid dates", {
+    created_at: "not-a-date",
+    started_at: "2026-10-13T00:00:10Z",
+    completed_at: "2026-10-13T00:00:05Z",
+    steps: [],
+  });
   await runReporter(fixture);
   const report = JSON.parse(
     await readFile(join(fixture.outputDirectory, "report.json"), "utf8"),

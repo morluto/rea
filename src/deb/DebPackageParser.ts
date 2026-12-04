@@ -1219,22 +1219,19 @@ export const parseDebPackage = async (
   );
   // Only the first debian-binary, control, and data member is read; a later
   // member with the same role is left unread and flagged as extra.
-  const seenRoles = new Set<DebArMember["role"]>();
-  const repeated_member_names: string[] = [];
+  const firstMembers = new Map<ParsedArMember["role"], ParsedArMember>();
   const extra_member_names: string[] = [];
-  for (const member of members) {
-    if (member.role === "unknown") {
+  const limitations: string[] = [...BASE_LIMITATIONS];
+  for (const member of arMembers) {
+    if (member.role === "unknown") extra_member_names.push(member.name);
+    else if (firstMembers.has(member.role)) {
       extra_member_names.push(member.name);
-    } else if (!seenRoles.has(member.role)) {
-      seenRoles.add(member.role);
-    } else {
-      repeated_member_names.push(member.name);
-      extra_member_names.push(member.name);
-    }
+      limitations.push(
+        `ar member ${member.name} repeats an earlier member's role and was not read.`,
+      );
+    } else firstMembers.set(member.role, member);
   }
-  const debianBinary = arMembers.find(
-    (member) => member.role === "debian-binary",
-  );
+  const debianBinary = firstMembers.get("debian-binary");
   const format_version =
     debianBinary === undefined
       ? null
@@ -1252,13 +1249,8 @@ export const parseDebPackage = async (
   let dataTar: TarParse | null = null;
   let examined_control_bytes = 0;
   let examined_data_bytes = 0;
-  const controlMember = arMembers.find((member) => member.role === "control");
-  const dataMember = arMembers.find((member) => member.role === "data");
-  const limitations: string[] = [...BASE_LIMITATIONS];
-  for (const name of repeated_member_names)
-    limitations.push(
-      `ar member ${name} repeats an earlier member's role and was not read.`,
-    );
+  const controlMember = firstMembers.get("control");
+  const dataMember = firstMembers.get("data");
   const snapshot = (): DebPackage =>
     draftReport({
       artifact,
