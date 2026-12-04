@@ -932,6 +932,7 @@
 * **views:** share Python pyc code-object selection ([#16849](https://github.com/morluto/rea/issues/16849)) ([5c8e144](https://github.com/morluto/rea/commit/5c8e144ddfc6bede1749799bd67154a5ee41499c))
 * **views:** share qlog trace aggregation ([#16820](https://github.com/morluto/rea/issues/16820)) ([24f5071](https://github.com/morluto/rea/commit/24f507157aef7a8f168b849fd219f4cc39c4fb33))
 * **views:** share remaining passive report schema construction ([#16725](https://github.com/morluto/rea/issues/16725)) ([86801c8](https://github.com/morluto/rea/commit/86801c8e7001be6bd650abb7f901574cfb362963))
+* **views:** share retained anomaly row projection ([#16858](https://github.com/morluto/rea/issues/16858)) ([dd4ce1b](https://github.com/morluto/rea/commit/dd4ce1b2ad8e43439edaee687f8031ebd0db4297))
 * **views:** share retained name and prefix filters ([#16827](https://github.com/morluto/rea/issues/16827)) ([909dcf3](https://github.com/morluto/rea/commit/909dcf311aaf66d65bdb7a90df2ab8edd0660e47))
 * **views:** share retained view kind admission ([#15693](https://github.com/morluto/rea/issues/15693)) ([5453b7b](https://github.com/morluto/rea/commit/5453b7bc6d22bf3bf7852fa03c659d0b2c9cc19b))
 * **views:** share Rust dependency page assembly ([#16854](https://github.com/morluto/rea/issues/16854)) ([2d8e47e](https://github.com/morluto/rea/commit/2d8e47eb0f133c92c1721c77acf13234635ded51))
