@@ -10,11 +10,7 @@ import {
 } from "../recordedTransportUrl.js";
 import type { OffsetDateTimeInstant } from "../offsetDateTime.js";
 import type { StateRecordChronology } from "./StateRecordChronology.js";
-import type {
-  documentViewSchema,
-  recordedViewSchema,
-  stateReportRows,
-} from "./environmentStateReportRows.js";
+import type * as reportRows from "./environmentStateReportRows.js";
 import type { ListQuery } from "./environmentStateListQuery.js";
 import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
 import { equalJsonValues as same, type JsonValue } from "../jsonValue.js";
@@ -26,9 +22,9 @@ import {
 import { ENTRY_BYTES, textBytes } from "./webNetworkRouteTemplates.js";
 import { counterAt, withCounter } from "./environmentStateCounters.js";
 
-type StateFields = typeof stateReportRows;
-type RecordedView = Readonly<z.output<typeof recordedViewSchema>>;
-type DocumentView = Readonly<z.output<typeof documentViewSchema>>;
+type StateFields = typeof reportRows.stateReportRows;
+type RecordedView = Readonly<z.output<typeof reportRows.recordedViewSchema>>;
+type DocumentView = Readonly<z.output<typeof reportRows.documentViewSchema>>;
 
 /** How records are ordered: by recorded start time, or by record order when any start time is missing. */
 export type StateTimeline = z.output<StateFields["timeline"]>;
