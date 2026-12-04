@@ -62,6 +62,28 @@ describe("FirmwareRegisterBitfieldsProvider", () => {
       expect(depthRes.error).toBeInstanceOf(AnalysisResourceConstraintError);
     }
 
+    const hugeDescXml = `<device><name>D</name><description>${"x".repeat(512)}</description><peripherals></peripherals></device>`;
+    const xmlBytesRes = await provider.inspect(
+      inspectFirmwareRegisterBitfieldsInputSchema.parse({
+        path: fwPath,
+        architecture: "arm-thumb",
+        base_address: "0x08000000",
+        svd_xml: hugeDescXml,
+        max_svd_xml_bytes: 128,
+      }),
+    );
+    expect(xmlBytesRes.ok).toBe(false);
+    if (!xmlBytesRes.ok) {
+      expect(xmlBytesRes.error).toBeInstanceOf(AnalysisResourceConstraintError);
+      if (xmlBytesRes.error instanceof AnalysisResourceConstraintError) {
+        expect(xmlBytesRes.error.limit).toMatchObject({
+          parameter: "max_svd_xml_bytes",
+          effective_value: 128,
+          required_value: Buffer.byteLength(hugeDescXml, "utf8"),
+        });
+      }
+    }
+
     const sizeRes = await provider.inspect(
       inspectFirmwareRegisterBitfieldsInputSchema.parse({
         path: fwPath,

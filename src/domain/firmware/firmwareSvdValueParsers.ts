@@ -10,6 +10,7 @@ import type {
   SvdAccessMode,
   SvdBitfieldParseError,
   SvdBitfieldSpec,
+  SvdFieldEnums,
 } from "./firmwareSvdBitfields.js";
 import {
   chargeSvdChars,
@@ -225,13 +226,35 @@ export const parseDimSpec = (
   });
 };
 
-export const parseFieldEnums = (
-  fEl: Element,
+const EMPTY_ENUM_MAP: ReadonlyMap<bigint, string> = new Map();
+const EMPTY_FIELD_ENUMS: SvdFieldEnums = {
+  read: EMPTY_ENUM_MAP,
+  write: EMPTY_ENUM_MAP,
+};
+
+type SvdEnumUsage = "read" | "write" | "read-write";
+
+const parseEnumUsage = (raw: string | null): SvdEnumUsage | null => {
+  if (raw === null) return "read-write";
+  const folded = raw.toLowerCase();
+  if (folded === "read" || folded === "write" || folded === "read-write") {
+    return folded;
+  }
+  return null;
+};
+
+interface ParsedEnumBlock {
+  readonly name: string | null;
+  readonly derivedFrom: string | null;
+  readonly usage: SvdEnumUsage;
+  readonly entries: ReadonlyMap<bigint, string>;
+}
+
+const parseEnumBlockEntries = (
+  enumContainer: Element,
   budget: SvdCharBudget,
 ): Result<ReadonlyMap<bigint, string>, ParseFailureError<"limit">> => {
-  const enums = new Map<bigint, string>();
-  const enumContainer = xmlFirstChildNamed(fEl, "enumeratedValues");
-  if (enumContainer === undefined) return ok(enums);
+  const entries = new Map<bigint, string>();
   for (const evEl of xmlChildrenNamed(enumContainer, "enumeratedValue")) {
     const evName = textOf(xmlFirstChildNamed(evEl, "name"));
     if (evName === null) continue;
@@ -241,10 +264,75 @@ export const parseFieldEnums = (
     for (const evVal of vals) {
       const lim = chargeSvdChars(budget, evName.length + 8);
       if (lim !== null) return err(lim);
-      enums.set(evVal, evName);
+      entries.set(evVal, evName);
     }
   }
-  return ok(enums);
+  return ok(entries);
+};
+
+const applyEnumBlock = (
+  block: ParsedEnumBlock,
+  byName: ReadonlyMap<string, ReadonlyMap<bigint, string>>,
+  targets: readonly Map<bigint, string>[],
+): void => {
+  const base =
+    block.derivedFrom === null ? undefined : byName.get(block.derivedFrom);
+  if (base !== undefined) {
+    for (const [k, v] of base) {
+      for (const dst of targets) dst.set(k, v);
+    }
+  }
+  for (const [k, v] of block.entries) {
+    for (const dst of targets) dst.set(k, v);
+  }
+};
+
+export const parseFieldEnums = (
+  fEl: Element,
+  budget: SvdCharBudget,
+): Result<SvdFieldEnums, ParseFailureError<"limit">> => {
+  const containers = xmlChildrenNamed(fEl, "enumeratedValues");
+  if (containers.length === 0) return ok(EMPTY_FIELD_ENUMS);
+
+  const blocks: ParsedEnumBlock[] = [];
+  const byName = new Map<string, ReadonlyMap<bigint, string>>();
+  for (const enumContainer of containers) {
+    const usage = parseEnumUsage(
+      textOf(xmlFirstChildNamed(enumContainer, "usage")),
+    );
+    if (usage === null) continue;
+    const entriesRes = parseEnumBlockEntries(enumContainer, budget);
+    if (!entriesRes.ok) return entriesRes;
+    const name = textOf(xmlFirstChildNamed(enumContainer, "name"));
+    const derivedAttr = (
+      enumContainer.getAttribute("derivedFrom") ?? ""
+    ).trim();
+    const derivedFrom = derivedAttr.length > 0 ? derivedAttr : null;
+    if (name !== null) byName.set(name, entriesRes.value);
+    blocks.push({ name, derivedFrom, usage, entries: entriesRes.value });
+  }
+  if (blocks.length === 0) return ok(EMPTY_FIELD_ENUMS);
+  const sole = blocks.length === 1 ? blocks[0]! : undefined;
+  if (
+    sole !== undefined &&
+    sole.usage === "read-write" &&
+    sole.derivedFrom === null
+  ) {
+    return ok({ read: sole.entries, write: sole.entries });
+  }
+
+  const read = new Map<bigint, string>();
+  const write = new Map<bigint, string>();
+  for (const block of blocks) {
+    if (block.usage === "read-write") {
+      applyEnumBlock(block, byName, [read, write]);
+    }
+  }
+  for (const block of blocks) {
+    if (block.usage === "read") applyEnumBlock(block, byName, [read]);
+    else if (block.usage === "write") applyEnumBlock(block, byName, [write]);
+  }
+  return ok({ read, write });
 };
 
 export const parseRegisterOwnFields = (

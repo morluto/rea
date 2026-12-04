@@ -746,6 +746,10 @@ export const registerBinaryDiagnosticsCommands = (
         max_operations: {
           description: "Maximum decoded bitfield operations retained",
         },
+        max_svd_xml_bytes: {
+          description:
+            "Maximum UTF-8 bytes admitted in svd_xml before XML parsing",
+        },
         max_svd_xml_nodes: {
           description: "Maximum XML nodes admitted when parsing svd_xml",
         },

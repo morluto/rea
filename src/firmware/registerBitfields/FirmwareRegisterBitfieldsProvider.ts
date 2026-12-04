@@ -101,6 +101,7 @@ const loadSvdCatalogCooperative = async (
   if (input.svd_xml === undefined) return null;
   const steps = parseSvdBitfieldCatalogSteps({
     svdXml: input.svd_xml,
+    maxXmlBytes: input.max_svd_xml_bytes,
     maxXmlNodes: input.max_svd_xml_nodes,
     maxExpandedChars: input.max_svd_expanded_chars,
   });
@@ -310,6 +311,12 @@ const recogniseBitfieldLimit = (failure: unknown) => {
   if (depth !== undefined) return depth;
   if (isParseLimit(failure, "cmsis-svd")) {
     const { name, maximum, required } = failure.failure.limit;
+    if (name === "max_svd_xml_bytes") {
+      return parseLimitConstraint(OPERATION, "memory", failure, {
+        retryable: false,
+        limit: withBudgetReq("max_svd_xml_bytes", maximum, required),
+      });
+    }
     if (name === "max_svd_expanded_chars") {
       return parseLimitConstraint(OPERATION, "memory", failure, {
         retryable: false,

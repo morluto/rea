@@ -12,7 +12,9 @@ import {
 } from "../xmlDocument.js";
 import {
   DEFAULT_BITFIELD_SVD_EXPANDED_CHARS,
+  DEFAULT_BITFIELD_SVD_XML_BYTES,
   DEFAULT_BITFIELD_SVD_XML_NODES,
+  MAX_BITFIELD_SVD_XML_BYTES,
 } from "./firmwareRegisterBitfields.js";
 import {
   buildResolvedSvdCatalogSteps,
@@ -34,13 +36,18 @@ import {
 
 export type SvdAccessMode = "read-only" | "write-only" | "read-write" | null;
 
+export interface SvdFieldEnums {
+  readonly read: ReadonlyMap<bigint, string>;
+  readonly write: ReadonlyMap<bigint, string>;
+}
+
 export interface SvdBitfieldSpec {
   readonly name: string;
   readonly lsb: number;
   readonly msb: number;
   readonly ownAccess: SvdAccessMode;
   readonly access: SvdAccessMode;
-  readonly enums: ReadonlyMap<bigint, string>;
+  readonly enums: SvdFieldEnums;
 }
 
 export interface SvdRegisterBitfieldSpec {
@@ -358,6 +365,7 @@ function* collectPeripheralSteps(
 
 export function* parseSvdBitfieldCatalogSteps(options: {
   readonly svdXml: string;
+  readonly maxXmlBytes?: number;
   readonly maxXmlNodes?: number;
   readonly maxExpandedChars?: number;
 }): Generator<
@@ -365,6 +373,35 @@ export function* parseSvdBitfieldCatalogSteps(options: {
   Result<ParsedSvdBitfieldCatalog, SvdBitfieldParseError>,
   void
 > {
+  const maxXmlBytes = options.maxXmlBytes ?? DEFAULT_BITFIELD_SVD_XML_BYTES;
+  const scanCap = Math.max(maxXmlBytes, MAX_BITFIELD_SVD_XML_BYTES);
+  if (options.svdXml.length > scanCap) {
+    return err(
+      decodeLimit(
+        "cmsis-svd",
+        `svd_xml (at least ${String(options.svdXml.length)} UTF-8 bytes) exceeded max_svd_xml_bytes (${String(maxXmlBytes)}).`,
+        {
+          name: "max_svd_xml_bytes",
+          maximum: maxXmlBytes,
+          required: options.svdXml.length,
+        },
+      ),
+    );
+  }
+  const xmlBytes = Buffer.byteLength(options.svdXml, "utf8");
+  if (xmlBytes > maxXmlBytes) {
+    return err(
+      decodeLimit(
+        "cmsis-svd",
+        `svd_xml (${String(xmlBytes)} UTF-8 bytes) exceeded max_svd_xml_bytes (${String(maxXmlBytes)}).`,
+        {
+          name: "max_svd_xml_bytes",
+          maximum: maxXmlBytes,
+          required: xmlBytes,
+        },
+      ),
+    );
+  }
   const docRes = parseXmlDocumentWithinNodeLimit(options.svdXml, {
     maximumNodes: options.maxXmlNodes ?? DEFAULT_BITFIELD_SVD_XML_NODES,
     lineEndings: "normalize",
@@ -423,6 +460,7 @@ export function* parseSvdBitfieldCatalogSteps(options: {
 
 export const parseSvdBitfieldCatalog = (options: {
   readonly svdXml: string;
+  readonly maxXmlBytes?: number;
   readonly maxXmlNodes?: number;
   readonly maxExpandedChars?: number;
 }): Result<ParsedSvdBitfieldCatalog, SvdBitfieldParseError> => {

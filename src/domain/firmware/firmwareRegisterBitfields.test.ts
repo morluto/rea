@@ -493,5 +493,49 @@ describe("inspectFirmwareRegisterBitfields follow-up invariants", () => {
         "0x40021004",
       ]);
     }
+
+    // 4) Split <enumeratedValues><usage>read</usage> vs <usage>write</usage> selects START for writes and READY for polls
+    const splitEnumSvd = parseSvdBitfieldCatalog({
+      svdXml: `<device><name>D</name><peripherals><peripheral><name>CMD</name><baseAddress>0x40021000</baseAddress><registers><register><name>CSR</name><addressOffset>0</addressOffset><size>32</size><fields><field><name>OP</name><bitOffset>0</bitOffset><bitWidth>1</bitWidth><enumeratedValues><usage>read</usage><enumeratedValue><name>IDLE</name><value>0</value></enumeratedValue><enumeratedValue><name>READY</name><value>1</value></enumeratedValue></enumeratedValues><enumeratedValues><usage>write</usage><enumeratedValue><name>NOP</name><value>0</value></enumeratedValue><enumeratedValue><name>START</name><value>1</value></enumeratedValue></enumeratedValues></field></fields></register></registers></peripheral></peripherals></device>`,
+    });
+    expect(splitEnumSvd.ok).toBe(true);
+    if (splitEnumSvd.ok) {
+      // ARM A32: ldr r0, [pc, #20] (0x40021000); mov r1, #1; str r1, [r0]; poll: ldr r2, [r0]; tst r2, #1; beq poll
+      const splitImg = Buffer.alloc(28, 0);
+      splitImg.writeUInt32LE(0xe59f_0010, 0x00); // ldr r0, [pc, #16] -> [0x18] = 0x40021000
+      splitImg.writeUInt32LE(0xe3a0_1001, 0x04); // mov r1, #1
+      splitImg.writeUInt32LE(0xe580_1000, 0x08); // str r1, [r0, #0]
+      splitImg.writeUInt32LE(0xe590_2000, 0x0c); // ldr r2, [r0, #0]
+      splitImg.writeUInt32LE(0xe312_0001, 0x10); // tst r2, #1
+      splitImg.writeUInt32LE(0x0aff_fffc, 0x14); // beq 0x0c
+      splitImg.writeUInt32LE(0x4002_1000, 0x18);
+      const splitRes = inspectFirmwareRegisterBitfields({
+        artifactPath: "/fw/split_enum.bin",
+        artifactSha256: "7".repeat(64),
+        artifactSizeBytes: splitImg.length,
+        architecture: "arm-a32",
+        baseAddress: 0n,
+        scanOffset: 0,
+        scanBytes: splitImg,
+        literalBytes: Buffer.alloc(0),
+        maxScanBytes: 64,
+        svdCatalog: splitEnumSvd.value,
+        maxOperations: 16,
+        maxRepresentationBytes: 65_536,
+      });
+      expect(splitRes.ok).toBe(true);
+      if (splitRes.ok) {
+        expect(splitRes.value.operations[0]?.decoded_fields[0]).toMatchObject({
+          field_name: "OP",
+          action: "write_value",
+          enumerated_name: "START",
+        });
+        expect(splitRes.value.operations[1]?.decoded_fields[0]).toMatchObject({
+          field_name: "OP",
+          action: "poll_mask",
+          enumerated_name: "READY",
+        });
+      }
+    }
   });
 });

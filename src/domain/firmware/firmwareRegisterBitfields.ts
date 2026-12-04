@@ -28,6 +28,8 @@ export const DEFAULT_BITFIELD_MAX_SCAN_BYTES = 256 * 1024;
 export const MAX_BITFIELD_SCAN_BYTES = 4 * 1024 * 1024;
 export const DEFAULT_BITFIELD_MAX_OPERATIONS = 1_024;
 export const MAX_BITFIELD_OPERATIONS = 16_384;
+export const DEFAULT_BITFIELD_SVD_XML_BYTES = 8 * 1024 * 1024;
+export const MAX_BITFIELD_SVD_XML_BYTES = 16 * 1024 * 1024;
 export const DEFAULT_BITFIELD_SVD_XML_NODES = 100_000;
 export const MAX_BITFIELD_SVD_XML_NODES = 500_000;
 export const DEFAULT_BITFIELD_SVD_EXPANDED_CHARS = 2 * 1024 * 1024;
@@ -53,6 +55,12 @@ export const FIRMWARE_REGISTER_BITFIELDS_BUDGETS = {
     maximum: MAX_BITFIELD_OPERATIONS,
     default_value: DEFAULT_BITFIELD_MAX_OPERATIONS,
     unit: "count",
+  },
+  max_svd_xml_bytes: {
+    minimum: 64,
+    maximum: MAX_BITFIELD_SVD_XML_BYTES,
+    default_value: DEFAULT_BITFIELD_SVD_XML_BYTES,
+    unit: "bytes",
   },
   max_svd_xml_nodes: {
     minimum: 16,
@@ -111,6 +119,7 @@ export const inspectFirmwareRegisterBitfieldsInputSchema = z.strictObject({
   svd_xml: z
     .string()
     .min(1)
+    .max(MAX_BITFIELD_SVD_XML_BYTES)
     .optional()
     .describe(
       "Optional CMSIS-SVD XML document; only registers and bitfields actually touched in the scanned instruction stream are projected into the output.",
@@ -123,6 +132,9 @@ export const inspectFirmwareRegisterBitfieldsInputSchema = z.strictObject({
   ).describe(
     "Maximum decoded MMIO bitfield operations and polling loops retained before truncating.",
   ),
+  max_svd_xml_bytes: parameterBudgetSchema(
+    FIRMWARE_REGISTER_BITFIELDS_BUDGETS.max_svd_xml_bytes,
+  ).describe("Maximum UTF-8 bytes admitted in svd_xml before XML parsing."),
   max_svd_xml_nodes: parameterBudgetSchema(
     FIRMWARE_REGISTER_BITFIELDS_BUDGETS.max_svd_xml_nodes,
   ).describe("Maximum XML nodes admitted when parsing svd_xml."),

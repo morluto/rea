@@ -311,7 +311,7 @@ const emitRmwFieldEffects = (
       action: "set_bits",
       numeric_value: formatBitfieldHex(masks.fSet),
       enumerated_name: determinesFullField
-        ? (f.enums.get(masks.fSet) ?? null)
+        ? (f.enums.write.get(masks.fSet) ?? null)
         : null,
     });
     if (lim !== null) return lim;
@@ -319,7 +319,7 @@ const emitRmwFieldEffects = (
   if (masks.fClr !== 0n) {
     const enumForZero =
       masks.fSet === 0n && determinesFullField
-        ? (f.enums.get(0n) ?? null)
+        ? (f.enums.write.get(0n) ?? null)
         : null;
     const lim = appendFieldEffectCharged(acc, effects, {
       field_name: f.name,
@@ -358,7 +358,7 @@ const emitSingleDirectWriteField = (
       bit_range: `[${String(f.msb)}:${String(f.lsb)}]`,
       action: "write_value",
       numeric_value: formatBitfieldHex(fieldVal),
-      enumerated_name: f.enums.get(fieldVal) ?? null,
+      enumerated_name: f.enums.write.get(fieldVal) ?? null,
     });
   }
   const fullMask = (1n << BigInt(f.msb - f.lsb + 1)) - 1n;
@@ -478,7 +478,8 @@ const projectPollEffects = (
       bit_range: `[${String(f.msb)}:${String(f.lsb)}]`,
       action: "poll_mask",
       numeric_value: formatBitfieldHex(hit),
-      enumerated_name: hit === fullMask ? (f.enums.get(hit) ?? null) : null,
+      enumerated_name:
+        hit === fullMask ? (f.enums.read.get(hit) ?? null) : null,
     });
     if (effLim !== null) return err(effLim);
   }
