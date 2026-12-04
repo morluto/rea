@@ -703,6 +703,7 @@
 * **nativeaot:** share inline fixup hydration ([#16039](https://github.com/morluto/rea/issues/16039)) ([af01fb6](https://github.com/morluto/rea/commit/af01fb6abe7c1191e672c51a44771a5877df0e35))
 * **native:** reuse prefix-backed hardening reads ([#15882](https://github.com/morluto/rea/issues/15882)) ([0ca5e57](https://github.com/morluto/rea/commit/0ca5e5733e5c4861e4abd75a169fc7cd7a20bdb3))
 * **native:** share NativeAOT summary fields ([#16332](https://github.com/morluto/rea/issues/16332)) ([20230a1](https://github.com/morluto/rea/commit/20230a138dd9d3854ffcf9bc3bc5c4968f5c00cd))
+* **native:** share segment schema fields ([#16680](https://github.com/morluto/rea/issues/16680)) ([8fe0e78](https://github.com/morluto/rea/commit/8fe0e785ec4293cb3e753096053b331220dea2f1))
 * **nib:** share hierarchy collection lookup ([#16247](https://github.com/morluto/rea/issues/16247)) ([7f72b78](https://github.com/morluto/rea/commit/7f72b78d4773568bb147390cf367482ee9bfd771))
 * **nib:** share length-prefixed name parsing ([#15758](https://github.com/morluto/rea/issues/15758)) ([fcac9c0](https://github.com/morluto/rea/commit/fcac9c09d73a51a37127f6afb06a746e6f8f2ad8))
 * **node-sea:** share budgeted table text reading ([#15776](https://github.com/morluto/rea/issues/15776)) ([3f8d97f](https://github.com/morluto/rea/commit/3f8d97f4bb6774adba739e4c50fb87af5c0c8b63))
