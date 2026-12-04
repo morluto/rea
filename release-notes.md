@@ -539,6 +539,7 @@
 * **evidence:** share PE summary DLL row projection ([#16551](https://github.com/morluto/rea/issues/16551)) ([8c780e6](https://github.com/morluto/rea/commit/8c780e60d5c60156fb096e7bc40f24d57257a3c6))
 * **evidence:** share request input type projection ([#16451](https://github.com/morluto/rea/issues/16451)) ([524c763](https://github.com/morluto/rea/commit/524c76396a1acc51b80538d1834ab8dea49d11c4))
 * **evidence:** share semantic event relation projection ([#16528](https://github.com/morluto/rea/issues/16528)) ([5e94333](https://github.com/morluto/rea/commit/5e94333dcbb88aafd935f4d0bb9b8313a90b2fa6))
+* **evidence:** share the function comparison record builder ([#16679](https://github.com/morluto/rea/issues/16679)) ([f7f3d61](https://github.com/morluto/rea/commit/f7f3d61d0b41fb87af223f70b4e8fef63ced8854))
 * **evidence:** share unknown history grouping ([#15599](https://github.com/morluto/rea/issues/15599)) ([86a56f2](https://github.com/morluto/rea/commit/86a56f23c22ab92b707350bf10455609e0abf3d2))
 * **evidence:** share unresolved text comparison output ([#16493](https://github.com/morluto/rea/issues/16493)) ([47906c1](https://github.com/morluto/rea/commit/47906c1c1da2361ca199f877a6f5651144187ba2))
 * **evidence:** share UTF-16 page boundary checks ([#16539](https://github.com/morluto/rea/issues/16539)) ([9cf7aeb](https://github.com/morluto/rea/commit/9cf7aeb770dee7b04d76ffd346ab4af1d003aac2))
