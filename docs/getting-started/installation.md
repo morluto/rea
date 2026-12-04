@@ -2156,8 +2156,9 @@ matching the pinned runtime and includes local connection recovery commands
 for that version.
 
 The launcher uses npm's configured registry and separates ready installs by
-registry origin and path, host, native target, and release. Cache names contain
-a digest of the registry origin and path. Failed installs leave staging data
+registry URL, host, native target, and release. Cache names contain only a
+digest of the registry URL, including any routing parameters or credentials
+embedded in it. Failed installs leave staging data
 for a later launch to clean up. Completed installs stay available across
 upgrades because an open client can still use an older runtime. To reclaim that
 space, exit every REA plugin client that shares the cache before removing the

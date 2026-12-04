@@ -467,7 +467,7 @@ it("selects the ready prefix by npm's configured registry and honors an environm
   const version = "6.8.0-published-registry";
   const temp = await createLauncherTemp();
   const first = "https://mirror.example.test/npm/";
-  const second = "https://mirror.example.test/other/";
+  const second = "https://fixture:placeholder@mirror.example.test/other/";
   const npmrc = join(temp.temporaryRoot, "npmrc");
   await writeFile(npmrc, `registry=${first}\n`);
   await seedPublishedRuntime(
@@ -496,8 +496,7 @@ it("selects the ready prefix by npm's configured registry and honors an environm
   const overridden = await start([version], {
     ...environment,
     npm_config_userconfig: npmrc,
-    npm_config_registry:
-      "https://fixture:placeholder@mirror.example.test/other/",
+    npm_config_registry: second,
   }).closed;
   expect(overridden.code, overridden.stderr).toBe(0);
   expect(overridden.stdout).toBe("from-override");
@@ -507,11 +506,9 @@ it("selects the ready prefix by npm's configured registry and honors an environm
       installKeyFor(version, second),
     ]),
   );
-  expect(
-    registryCacheIdentity(
-      "https://fixture:placeholder@mirror.example.test/other/",
-    ),
-  ).toBe(registryCacheIdentity(second));
+  expect(registryCacheIdentity(second)).not.toBe(
+    registryCacheIdentity("https://mirror.example.test/other/"),
+  );
 });
 
 it("keeps query-routed registries distinct without leaking credentials", () => {

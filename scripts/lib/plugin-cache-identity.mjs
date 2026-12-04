@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { npmInvocation } from "./npm-invocation.mjs";
 
 // Bump when install inputs or cache publication rules change.
-export const INSTALL_CACHE_FORMAT = "2";
+export const INSTALL_CACHE_FORMAT = "3";
 
 /** @param {string} value */
 const identityDigest = (value) =>
@@ -19,44 +19,14 @@ export const hostCacheIdentity = (hostname) => {
     : `~${identityDigest(name)}`;
 };
 
-/** Query names that may carry registry credentials rather than routing. */
-const REGISTRY_CREDENTIAL_QUERY = new Set([
-  "token",
-  "auth",
-  "password",
-  "_auth",
-  "_authtoken",
-  "access_token",
-  "api_key",
-  "apikey",
-  "secret",
-]);
-
 /** @param {string} registry */
 export const registryCacheIdentity = (registry) => {
   const url = URL.parse(registry);
   if (url === null || !["https:", "http:"].includes(url.protocol))
     throw new Error("npm registry must be an HTTP or HTTPS URL");
-  // Origin excludes userinfo. Only the digest reaches disk, even when the URL
-  // path contains private information. Keep non-credential query routing, and
-  // fold credential query values in through a one-way digest so private
-  // registry views selected by token/auth do not share a ready-cache identity
-  // while raw credential bytes never appear in the on-disk key.
-  const kept = new URLSearchParams();
-  /** @type {string[]} */
-  const credentialPairs = [];
-  for (const [name, value] of url.searchParams) {
-    if (REGISTRY_CREDENTIAL_QUERY.has(name.toLowerCase()))
-      credentialPairs.push(`${name.toLowerCase()}=${value}`);
-    else kept.append(name, value);
-  }
-  const search = kept.toString();
-  const query = search === "" ? "" : `?${search}`;
-  const credentials =
-    credentialPairs.length === 0
-      ? ""
-      : `|cred:${identityDigest(credentialPairs.join("&"))}`;
-  return `reg${identityDigest(`${url.origin}${url.pathname}${query}${credentials}`)}`;
+  // npm gets this exact string. Preserve routing and credential distinctions
+  // without exposing their original spellings in the cache path.
+  return `reg${identityDigest(registry)}`;
 };
 
 const REGISTRY_LOOKUP_TIMEOUT_MS = 5_000;
