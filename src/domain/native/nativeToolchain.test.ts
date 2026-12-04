@@ -89,6 +89,15 @@ describe("toolchain marker matching", () => {
         ).map((hit) => hit.marker.id),
         String(terminated),
       ).toEqual(["fortran.gfortran_check_message"]);
+    // A source path may itself contain an apostrophe.
+    for (const terminated of [true, false])
+      expect(
+        matchToolchainMarkers(
+          "In file '../O'Brien/hello.f90', around line 36",
+          terminated,
+        ).map((hit) => hit.marker.id),
+        String(terminated),
+      ).toEqual(["fortran.gfortran_check_message"]);
     expect(ids("In file '../src/hello.f90', around line 36 (x)")).toEqual([
       "fortran.gfortran_check_message",
     ]);
@@ -222,6 +231,7 @@ describe("Fortran marker matching", () => {
       nearMiss("/a.f"),
       nearMiss("a."),
       nearMiss("Version 1 ", "Intel(R) Fortran "),
+      nearMiss("a'", "In file '"),
     ];
     const started = performance.now();
     for (let round = 0; round < 64; round += 1)
