@@ -269,7 +269,9 @@ This is an expert override. REA checks that the language exists and that the
 image fits it, but REA does not verify that the language decodes the image
 correctly. Results say so: the target summary reports `architecture: null` and
 `provider_language` with `verification: "unverified"`, and every result
-carries a limitation.
+carries a limitation that says so. In an MCP session, results link the
+retained session-context Evidence that states it, as for other session-wide
+Ghidra limitations.
 
 - `provider_language` replaces `architecture` and `architecture_variant`. REA
   refuses either input beside it.

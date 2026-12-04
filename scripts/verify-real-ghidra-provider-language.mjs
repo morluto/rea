@@ -165,8 +165,21 @@ await withServer(ghidra, async ({ call, refuse, fail }) => {
       sha256(await readFile(join(ghidra, languages, name))),
     );
   }
+  // An MCP session states its shared limitations once, in a retained record
+  // that each result links.
+  const linked = [];
+  for (const evidence_id of image.evidence_links)
+    linked.push(
+      ...(
+        await call("get_evidence_bundle", {
+          detail: "records",
+          filters: { evidence_id },
+        })
+      ).result.records.map(parseEvidence),
+    );
   assert.ok(
-    image.limitations.some((text) => text.includes("verification: unverified")),
+    linked.some((record) => record.limitations.some(unverifiedLanguage)),
+    JSON.stringify(image.limitations),
   );
   const memory = evidence(
     await call("read_bytes", { address: "0x8c000000", length: sh4.length }),
@@ -245,6 +258,8 @@ await withServer(ghidra, async ({ call, refuse, fail }) => {
   const cli = evidence(JSON.parse(stdout), sh4);
   assert.deepEqual(cli.normalized_result, loaded);
   assert.equal(cli.analysis_profile.digest, image.analysis_profile.digest);
+  // A one-shot CLI call keeps the session's limitations inline.
+  assert.ok(cli.limitations.some(unverifiedLanguage));
   report.cli_mcp_load_image_parity = true;
 
   const opened6809 = await call("open_binary", {
@@ -570,6 +585,10 @@ async function withServer(installDir, body) {
       await transport.close();
     }
   }
+}
+
+function unverifiedLanguage(limitation) {
+  return limitation.includes("verification: unverified");
 }
 
 function evidence(value, bytes) {
