@@ -15,6 +15,7 @@ import {
   DEFAULT_SVD_XML_NODES,
   formatHexAddress,
   MAX_SVD_XML_NODES,
+  stripSvdLeadingZeros,
   type FirmwareLiteralPoolArchitecture,
   type FirmwareMmioRegionKind,
 } from "./firmwareMmio.js";
@@ -112,23 +113,15 @@ interface RawSvdPeripheral {
 const CLASSIFICATION_CACHE_CAPACITY = 65_536;
 const SVD_COOPERATIVE_STEP = 16_384;
 
-const stripLeadingZeros = (digits: string): string => {
-  let idx = 0;
-  while (idx < digits.length - 1 && digits.charCodeAt(idx) === 0x30) {
-    idx += 1;
-  }
-  return digits.slice(idx);
-};
-
 const parseUnsigned32 = (raw: string): number | null => {
   const normalized = raw.trim();
   let parsed = Number.NaN;
   if (/^0x[0-9a-fA-F]+$/u.test(normalized)) {
-    const sig = stripLeadingZeros(normalized.slice(2));
+    const sig = stripSvdLeadingZeros(normalized.slice(2));
     if (sig.length > 8) return null;
     parsed = Number.parseInt(sig, 16);
   } else if (/^[0-9]+$/u.test(normalized)) {
-    const sig = stripLeadingZeros(normalized);
+    const sig = stripSvdLeadingZeros(normalized);
     if (sig.length > 10) return null;
     parsed = Number.parseInt(sig, 10);
   }
