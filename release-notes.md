@@ -1218,6 +1218,7 @@
 * **javascript:** reuse package specifier fixture writer ([#16296](https://github.com/morluto/rea/issues/16296)) ([30a70b1](https://github.com/morluto/rea/commit/30a70b138bc153cec734ac85701431e1d5910e35))
 * **javascript:** reuse source-to-bundle graph fixtures ([#16312](https://github.com/morluto/rea/issues/16312)) ([e414ae0](https://github.com/morluto/rea/commit/e414ae0fd20e36fd2321a22b9e71b5d9a9d5382f))
 * **javascript:** reuse the export shape parser fixture ([#16590](https://github.com/morluto/rea/issues/16590)) ([defa25e](https://github.com/morluto/rea/commit/defa25eb7e91c2916c4ca83272727d859c08be81))
+* **javascript:** share application graph module Evidence ([#16833](https://github.com/morluto/rea/issues/16833)) ([623a4f5](https://github.com/morluto/rea/commit/623a4f57872ab7ccecb4681f712cdbbf75a782f7))
 * **javascript:** share application version comparison CLI setup ([#15986](https://github.com/morluto/rea/issues/15986)) ([567441f](https://github.com/morluto/rea/commit/567441f50cc4e34706b25cf030f2d22ac543d70d))
 * **javascript:** share CLI and MCP Evidence checks ([#15741](https://github.com/morluto/rea/issues/15741)) ([ca0ab10](https://github.com/morluto/rea/commit/ca0ab102ababadccaec0275341ba909d84f0dac3))
 * **javascript:** share CLI and MCP session app fixtures ([#16368](https://github.com/morluto/rea/issues/16368)) ([b352b30](https://github.com/morluto/rea/commit/b352b301c72c837787c1fb6b6ea50215c59da552))
