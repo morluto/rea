@@ -668,6 +668,7 @@
 * **media:** simplify RIFF XMA2 framing state ([#15961](https://github.com/morluto/rea/issues/15961)) ([96beae7](https://github.com/morluto/rea/commit/96beae708e762769a6848e9966399ee44c4b6cec))
 * **mega-drive:** share ROM region projection ([#16255](https://github.com/morluto/rea/issues/16255)) ([167b880](https://github.com/morluto/rea/commit/167b880b6d4b9f516425cb1257c849d77f720d6b))
 * **metadata:** share Go and Rust artifact selection validation ([#16212](https://github.com/morluto/rea/issues/16212)) ([413181e](https://github.com/morluto/rea/commit/413181e06bb9c97d09a45d38a4c996ebc019393e))
+* **model:** derive partial tensor schema from shared fields ([#16649](https://github.com/morluto/rea/issues/16649)) ([2db225c](https://github.com/morluto/rea/commit/2db225c2fa3ebecf22ffcbcbeeaebaec0a0e75ca))
 * **model:** reuse header offset validation ([#16534](https://github.com/morluto/rea/issues/16534)) ([b63d363](https://github.com/morluto/rea/commit/b63d363664235a2c2dd7a858759c14656854793c))
 * **model:** share complete and partial Evidence projection ([#16322](https://github.com/morluto/rea/issues/16322)) ([1ef2caa](https://github.com/morluto/rea/commit/1ef2caafde38668c15b69ab8240ecf44e1840214))
 * **model:** share Safetensors digit consumption ([#15811](https://github.com/morluto/rea/issues/15811)) ([80eb15f](https://github.com/morluto/rea/commit/80eb15f70b5499ccd56d4abdd916c63df2472312))
