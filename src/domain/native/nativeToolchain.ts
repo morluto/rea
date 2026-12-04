@@ -555,8 +555,11 @@ export const TOOLCHAIN_MARKERS: readonly ToolchainMarkerDefinition[] = [
     "fortran.intel_module",
     "fortran",
     "weak",
+    // The lowercase form checks the character set and the trailing underscore
+    // in one anchored pass, then finds the first _mp_: trying every _mp_ as the
+    // module end backtracks quadratically on a long near miss.
     pattern(
-      /^(?:[a-z][a-z0-9_$]*_mp_[a-z][a-z0-9_$]*_|[A-Z][A-Z0-9_$]*_mp_[A-Z][A-Z0-9_$]*)$/,
+      /^(?:(?=[a-z][a-z0-9_$]*_$)[a-z][a-z0-9_$]*?_mp_[a-z]|[A-Z][A-Z0-9_$]*_mp_[A-Z][A-Z0-9_$]*$)/,
     ),
     "Intel Fortran module procedure symbol (<module>_mp_<name>)",
     "mangled_symbol",
