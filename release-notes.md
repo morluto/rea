@@ -2,7 +2,7 @@
 ---
 
 
-## [7.1.0](https://github.com/morluto/rea/compare/rea-agents-7.0.0...rea-agents-7.1.0) (2026-12-03)
+## [7.1.0](https://github.com/morluto/rea/compare/rea-agents-7.0.0...rea-agents-7.1.0) (2026-12-04)
 
 
 ### ⚠ BREAKING CHANGES
@@ -100,6 +100,7 @@
 * **artifacts:** refuse an unrepresentable Windows name as such ([#15246](https://github.com/morluto/rea/issues/15246)) ([7741d92](https://github.com/morluto/rea/commit/7741d92531a17d67782291f144df4b1bec89cb28))
 * **artifacts:** refuse an unusable extract_artifact output_root first, as caller input ([#15387](https://github.com/morluto/rea/issues/15387)) ([080635e](https://github.com/morluto/rea/commit/080635e7eba3245c8541eccd53391e0462c38319))
 * **artifacts:** report a DDS with no payload bytes as truncated ([3474dd6](https://github.com/morluto/rea/commit/3474dd6716fb91ff3c5f6f9a0f90474379852479)), refs [#15674](https://github.com/morluto/rea/issues/15674)
+* **artifacts:** report an unrecognized file's leading bytes and working fallbacks ([#16508](https://github.com/morluto/rea/issues/16508)) ([35d0d01](https://github.com/morluto/rea/commit/35d0d013c1f742d4dcfbfea7c8cf419df45f9d89))
 * **artifacts:** report macOS package bundle release versions ([#14860](https://github.com/morluto/rea/issues/14860)) ([e18ed55](https://github.com/morluto/rea/commit/e18ed55bac14191010efe91ba61489cab1d2ba55))
 * **artifacts:** report reader admission limits as resource_constraint ([#15588](https://github.com/morluto/rea/issues/15588)) ([a5bf175](https://github.com/morluto/rea/commit/a5bf175e0696d8bc6364353a92b23a281988b743))
 * **artifacts:** report unmapped bFLT loader image bytes ([#15981](https://github.com/morluto/rea/issues/15981)) ([50d3c11](https://github.com/morluto/rea/commit/50d3c11ba9851c56b70789992202684d5df631e9))
