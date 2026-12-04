@@ -37,7 +37,7 @@ it("renders type placeholders, shown defaults and aliases", () => {
       "  --limit <number>    Rows (default: 10)",
       "  --mode <fast|full>  Mode",
       "  --level <low|high>  Level",
-      "  --names <array>     Names",
+      "  --names <array>     Names (repeat the flag for each value)",
       "  --dry-run           Dry run",
       "  --yes, -y           Assume yes",
       "  --raw <value>       Raw",
