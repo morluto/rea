@@ -7,7 +7,7 @@ import {
 import type { Result } from "../result.js";
 import type { AnalysisError } from "../analysisErrorBase.js";
 import { invalidAnalysisView } from "./analysisViewErrors.js";
-import { selectByteBoundedFacetPage } from "./byteBoundedViewRows.js";
+import { createByteBoundedFacetSelector } from "./byteBoundedViewRows.js";
 import { pageViewCoverage } from "./analysisViewCoverage.js";
 
 const traceSchema = qlogCaptureFactsSchema.shape.traces.element;
@@ -145,16 +145,7 @@ export const projectQlogCapturePage = <
 > => {
   const { traces, ...context } = qlog;
   const envelope = { ...shared, kind: "qlog" as const, view, context };
-  const select = <Facet extends string, Source, Row>(
-    facet: Facet,
-    rows: readonly Source[],
-    project: (row: Source) => Row,
-  ) =>
-    selectByteBoundedFacetPage(rows, view, envelope, {
-      facet,
-      label: `qlog ${facet}`,
-      project,
-    });
+  const select = createByteBoundedFacetSelector(view, envelope, "qlog");
 
   if (view.facet === "traces")
     return select(view.facet, traces, summarizeTrace);
