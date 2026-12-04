@@ -271,12 +271,7 @@ function* finishRegTaskSteps(
   visitKey: string,
 ): Generator<"step", ParseFailureError<"limit"> | null, void> {
   ctx.regVisiting.delete(visitKey);
-  const { pName, rKey } = resolveDerivedRegTarget(
-    ctx.rawByName,
-    scope.periphName,
-    scope.localRawByKey,
-    raw,
-  );
+  const { pName, rKey } = resolveDerivedRegTarget(ctx, scope, raw);
   const baseResolved =
     pName === scope.periphName
       ? (scope.localResolved.get(rKey) ??
@@ -300,12 +295,7 @@ const pushDerivedRegDependency = (
   scope: PeriphScopeState,
   raw: RawRegisterEntry,
 ): boolean => {
-  const { pName, rKey } = resolveDerivedRegTarget(
-    ctx.rawByName,
-    scope.periphName,
-    scope.localRawByKey,
-    raw,
-  );
+  const { pName, rKey } = resolveDerivedRegTarget(ctx, scope, raw);
   const targetPeriph = ctx.rawByName.get(pName);
   if (targetPeriph === undefined) return false;
   if (pName === scope.periphName) {

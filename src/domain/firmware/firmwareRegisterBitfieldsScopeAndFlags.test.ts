@@ -616,5 +616,56 @@ describe("firmwareRegisterBitfields shared enum block traits, C1.SUB cluster pat
       expect(subCopyCfg.spec.registerName).toBe("SUB_COPY_CFG");
       expect(subCopyCfg.spec.fields.map((f) => f.name)).toEqual(["MODE"]);
     }
+
+    // Inherited cluster child path (`B` derivesFrom `A`, `C` derivesFrom `B.SUB`) and
+    // inherited cluster sibling register (`Q` derivesFrom `P`, `Q.C.DST` derivesFrom `SRC` matching `P.C.SRC`)
+    const inhSvd = `<device><peripherals>
+      <peripheral>
+        <name>P</name><baseAddress>0x40010000</baseAddress>
+        <registers>
+          <cluster>
+            <name>A</name><addressOffset>0x100</addressOffset>
+            <cluster>
+              <name>SUB</name><addressOffset>0x10</addressOffset>
+              <register><name>R</name><addressOffset>0x0</addressOffset><access>read-only</access><fields><field><name>FLG</name><bitOffset>0</bitOffset><bitWidth>1</bitWidth></field></fields></register>
+            </cluster>
+          </cluster>
+          <cluster derivedFrom="A">
+            <name>B</name><addressOffset>0x200</addressOffset>
+          </cluster>
+          <cluster derivedFrom="B.SUB">
+            <name>C_FROM_BSUB</name><addressOffset>0x300</addressOffset>
+          </cluster>
+          <cluster>
+            <name>C</name><addressOffset>0x400</addressOffset>
+            <register><name>SRC</name><addressOffset>0x0</addressOffset><fields><field><name>EN</name><bitOffset>0</bitOffset><bitWidth>1</bitWidth></field></fields></register>
+          </cluster>
+        </registers>
+      </peripheral>
+      <peripheral derivedFrom="P">
+        <name>Q</name><baseAddress>0x40020000</baseAddress>
+        <registers>
+          <cluster>
+            <name>C</name><addressOffset>0x400</addressOffset>
+            <register derivedFrom="SRC"><name>DST</name><addressOffset>0x4</addressOffset></register>
+          </cluster>
+        </registers>
+      </peripheral>
+    </peripherals></device>`;
+    const inhCat = parseSvdBitfieldCatalog({ svdXml: inhSvd });
+    expect(inhCat.ok).toBe(true);
+    if (inhCat.ok) {
+      expect(inhCat.value.unresolvedDerivedFrom).toEqual([]);
+      const cFromBSub = inhCat.value.byAddress.get(0x4001_0300n);
+      expect(
+        cFromBSub?.ambiguous === false
+          ? cFromBSub.spec.fields.map((f) => f.name)
+          : null,
+      ).toEqual(["FLG"]);
+      const qDst = inhCat.value.byAddress.get(0x4002_0404n);
+      expect(
+        qDst?.ambiguous === false ? qDst.spec.fields.map((f) => f.name) : null,
+      ).toEqual(["EN"]);
+    }
   });
 });

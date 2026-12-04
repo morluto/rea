@@ -1,10 +1,14 @@
 import type { ParseFailureError } from "../parseFailure.js";
 import { err, ok, type Result } from "../result.js";
 import { compositeKey } from "../unicodeCodePointOrder.js";
+import {
+  buildClusterOwnerLinks,
+  findRootClusterInPeriphSteps,
+  mergeClusterScopes,
+} from "./firmwareSvdAddressMap.js";
 import type {
   RawPeripheralTemplate,
   SvdClusterTemplate,
-  SvdRegisterTemplate,
   SvdScopeTemplate,
 } from "./firmwareSvdBitfields.js";
 import {
@@ -13,10 +17,7 @@ import {
   type RawRegisterEntry,
   type SvdCharBudget,
 } from "./firmwareSvdBitfieldsResolve.js";
-import {
-  chargeBulkChars,
-  expandScopeTemplateSteps,
-} from "./firmwareSvdValueParsers.js";
+import { expandScopeTemplateSteps } from "./firmwareSvdValueParsers.js";
 
 interface ClusterNode {
   readonly pName: string;
@@ -31,107 +32,110 @@ interface ClusterIndex {
   readonly byPeriph: Map<string, Map<string, ClusterNode>>;
   readonly firstOwner: Map<string, string | null>;
   readonly nextOwner: Map<string, string | null>;
-  readonly lookupCache: Map<string, ClusterNode | null>;
+  readonly rootCache: Map<string, ClusterNode | null>;
+  readonly baseTargetCache: Map<string, ClusterNode | null>;
 }
 
-const matchClusterSegments = (
-  rootMap: ReadonlyMap<string, ClusterNode> | undefined,
-  segs: readonly string[],
-): ClusterNode | undefined => {
-  if (rootMap === undefined || segs.length === 0) return undefined;
-  let cur = rootMap.get(segs[0]!);
-  for (let i = 1; i < segs.length && cur !== undefined; i += 1) {
-    cur = cur.children.get(segs[i]!);
-  }
-  return cur;
-};
+interface TargetLookupState {
+  readonly index: ClusterIndex;
+  readonly budget: SvdCharBudget;
+  readonly active: Set<string>;
+  hitCycle: boolean;
+}
 
-const buildClusterOwnerLinks = (
-  byPeriph: ReadonlyMap<string, ReadonlyMap<string, ClusterNode>>,
-  periphDerivedFrom: ReadonlyMap<string, string | null>,
-): {
-  readonly firstOwner: Map<string, string | null>;
-  readonly nextOwner: Map<string, string | null>;
-} => {
-  const firstOwner = new Map<string, string | null>();
-  for (const start of byPeriph.keys()) {
-    if (firstOwner.has(start)) continue;
-    const chain: string[] = [];
-    const seen = new Set<string>();
-    let cur: string | null | undefined = start;
-    let owner: string | null = null;
-    while (cur != null && !seen.has(cur)) {
-      if (firstOwner.has(cur)) {
-        owner = firstOwner.get(cur) ?? null;
-        break;
-      }
-      seen.add(cur);
-      chain.push(cur);
-      if ((byPeriph.get(cur)?.size ?? 0) > 0) {
-        owner = cur;
-        break;
-      }
-      cur = periphDerivedFrom.get(cur);
-    }
-    for (const p of chain) firstOwner.set(p, owner);
-  }
-  const nextOwner = new Map<string, string | null>();
-  for (const [p, map] of byPeriph) {
-    if (map.size === 0) continue;
-    const parent = periphDerivedFrom.get(p);
-    nextOwner.set(p, parent == null ? null : (firstOwner.get(parent) ?? null));
-  }
-  return { firstOwner, nextOwner };
-};
+type ClusterLookupRes = Result<ClusterNode | null, ParseFailureError<"limit">>;
 
-function* findClusterInPeriphSteps(
-  index: ClusterIndex,
+function* resolveClusterBaseNodeSteps(
+  st: TargetLookupState,
+  node: ClusterNode,
+): Generator<"step", ClusterLookupRes, void> {
+  const ref = node.tpl.derivedFrom;
+  if (ref === null) return ok(null);
+  if (st.active.has(node.key)) {
+    st.hitCycle = true;
+    return ok(null);
+  }
+  if (st.index.baseTargetCache.has(node.key)) {
+    return ok(st.index.baseTargetCache.get(node.key) ?? null);
+  }
+  const lim = chargeSvdChars(st.budget, ref.length + 8);
+  if (lim !== null) return err(lim);
+  st.active.add(node.key);
+  const sub: TargetLookupState = {
+    index: st.index,
+    budget: st.budget,
+    active: st.active,
+    hitCycle: false,
+  };
+  const res: ClusterLookupRes = yield* lookupDerivedClusterTargetInnerSteps(
+    sub,
+    node,
+    ref,
+  );
+  st.active.delete(node.key);
+  if (sub.hitCycle) st.hitCycle = true;
+  if (!res.ok) return res;
+  if (!sub.hitCycle) st.index.baseTargetCache.set(node.key, res.value);
+  return res;
+}
+
+function* resolveChildSegmentSteps(
+  st: TargetLookupState,
+  parent: ClusterNode,
+  seg: string,
+): Generator<"step", ClusterLookupRes, void> {
+  const own = parent.children.get(seg);
+  if (own !== undefined) return ok(own);
+  const seen = new Set<string>([parent.key]);
+  let anc: ClusterNode | null = parent;
+  let hops = 0;
+  while (anc !== null && anc.tpl.derivedFrom !== null) {
+    if ((++hops & 0x1ff) === 0) yield "step";
+    const baseRes: ClusterLookupRes = yield* resolveClusterBaseNodeSteps(
+      st,
+      anc,
+    );
+    if (!baseRes.ok) return baseRes;
+    const base: ClusterNode | null = baseRes.value;
+    if (base === null || seen.has(base.key)) return ok(null);
+    seen.add(base.key);
+    const inherited = base.children.get(seg);
+    if (inherited !== undefined) return ok(inherited);
+    anc = base;
+  }
+  return ok(null);
+}
+
+function* findClusterPathInPeriphSteps(
+  st: TargetLookupState,
   startPeriph: string,
   segs: readonly string[],
-  budget: SvdCharBudget,
-): Generator<
-  "step",
-  Result<ClusterNode | null, ParseFailureError<"limit">>,
-  void
-> {
-  const pathKey = compositeKey(segs);
-  let cur: string | null | undefined = index.firstOwner.get(startPeriph);
-  if (cur == null) return ok(null);
-  const startCacheKey = compositeKey([cur, pathKey]);
-  if (index.lookupCache.has(startCacheKey)) {
-    return ok(index.lookupCache.get(startCacheKey) ?? null);
+): Generator<"step", ClusterLookupRes, void> {
+  if (segs.length === 0) return ok(null);
+  const rootRes = yield* findRootClusterInPeriphSteps(
+    st.index,
+    startPeriph,
+    segs[0]!,
+    st.budget,
+  );
+  if (!rootRes.ok || rootRes.value === null) return rootRes;
+  let cur: ClusterNode | null = rootRes.value;
+  for (let i = 1; i < segs.length && cur !== null; i += 1) {
+    const childRes: ClusterLookupRes = yield* resolveChildSegmentSteps(
+      st,
+      cur,
+      segs[i]!,
+    );
+    if (!childRes.ok) return childRes;
+    cur = childRes.value;
   }
-  const chain: string[] = [];
-  const seen = new Set<string>();
-  let found: ClusterNode | null = null;
-  let hops = 0;
-  while (cur != null && !seen.has(cur)) {
-    if ((++hops & 0x1ff) === 0) yield "step";
-    const curKey = compositeKey([cur, pathKey]);
-    if (index.lookupCache.has(curKey)) {
-      found = index.lookupCache.get(curKey) ?? null;
-      break;
-    }
-    const lim = chargeSvdChars(budget, cur.length + pathKey.length + 4);
-    if (lim !== null) return err(lim);
-    seen.add(cur);
-    chain.push(curKey);
-    const hit = matchClusterSegments(index.byPeriph.get(cur), segs);
-    if (hit !== undefined) {
-      found = hit;
-      break;
-    }
-    cur = index.nextOwner.get(cur);
-  }
-  for (const k of chain) index.lookupCache.set(k, found);
-  return ok(found);
+  return ok(cur);
 }
 
-function* lookupDerivedClusterTargetSteps(
-  index: ClusterIndex,
+function* lookupDerivedClusterTargetInnerSteps(
+  st: TargetLookupState,
   origin: ClusterNode,
   ref: string,
-  budget: SvdCharBudget,
 ): Generator<
   "step",
   Result<ClusterNode | null, ParseFailureError<"limit">>,
@@ -145,11 +149,41 @@ function* lookupDerivedClusterTargetSteps(
   candidates.push([origin.pName, parts]);
   if (parts.length > 1) candidates.push([parts[0]!, parts.slice(1)]);
   for (const [pName, segs] of candidates) {
-    const res = yield* findClusterInPeriphSteps(index, pName, segs, budget);
+    const res: ClusterLookupRes = yield* findClusterPathInPeriphSteps(
+      st,
+      pName,
+      segs,
+    );
     if (!res.ok) return res;
     if (res.value !== null && res.value.tpl !== origin.tpl) return res;
   }
   return ok(null);
+}
+
+function* lookupDerivedClusterTargetSteps(
+  index: ClusterIndex,
+  origin: ClusterNode,
+  ref: string,
+  budget: SvdCharBudget,
+): Generator<
+  "step",
+  Result<ClusterNode | null, ParseFailureError<"limit">>,
+  void
+> {
+  if (index.baseTargetCache.has(origin.key)) {
+    return ok(index.baseTargetCache.get(origin.key) ?? null);
+  }
+  const st: TargetLookupState = {
+    index,
+    budget,
+    active: new Set([origin.key]),
+    hitCycle: false,
+  };
+  const res = yield* lookupDerivedClusterTargetInnerSteps(st, origin, ref);
+  if (res.ok && !st.hitCycle) {
+    index.baseTargetCache.set(origin.key, res.value);
+  }
+  return res;
 }
 
 const makeClusterNode = (
@@ -246,35 +280,10 @@ function* buildClusterIndexSteps(
     byPeriph,
     firstOwner,
     nextOwner,
-    lookupCache: new Map(),
+    rootCache: new Map(),
+    baseTargetCache: new Map(),
   });
 }
-
-const mergeClusterScopes = (
-  base: SvdScopeTemplate,
-  own: SvdScopeTemplate,
-  budget: SvdCharBudget,
-): Result<SvdScopeTemplate, ParseFailureError<"limit">> => {
-  const lim = chargeBulkChars(
-    budget,
-    base.registers.length +
-      own.registers.length +
-      base.clusters.length +
-      own.clusters.length,
-    12,
-  );
-  if (lim !== null) return err(lim);
-  const regsByName = new Map<string, SvdRegisterTemplate>();
-  for (const r of base.registers) regsByName.set(r.dim.nameAt(0), r);
-  for (const r of own.registers) regsByName.set(r.dim.nameAt(0), r);
-  const clustersByName = new Map<string, SvdClusterTemplate>();
-  for (const c of base.clusters) clustersByName.set(c.dim.nameAt(0), c);
-  for (const c of own.clusters) clustersByName.set(c.dim.nameAt(0), c);
-  return ok({
-    registers: [...regsByName.values()],
-    clusters: [...clustersByName.values()],
-  });
-};
 
 type ClusterResolveTask =
   | {

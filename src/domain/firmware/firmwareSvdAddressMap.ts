@@ -5,7 +5,10 @@ import type {
   ParsedSvdBitfieldCatalog,
   SvdAccessMode,
   SvdBitfieldSpec,
+  SvdClusterTemplate,
   SvdRegisterBitfieldSpec,
+  SvdRegisterTemplate,
+  SvdScopeTemplate,
 } from "./firmwareSvdBitfields.js";
 import {
   chargeSvdChars,
@@ -16,6 +19,7 @@ import {
   type SvdCharBudget,
 } from "./firmwareSvdBitfieldsResolve.js";
 import { regLookupKey } from "./firmwareSvdFieldXml.js";
+import { chargeBulkChars } from "./firmwareSvdValueParsers.js";
 
 export const copyFilteredFieldSliceSteps = function* (
   budget: SvdCharBudget,
@@ -138,27 +142,157 @@ export function* resolvePeriphDefaultsSteps(
   return ok(resolved);
 }
 
-export const resolveDerivedRegTarget = (
-  rawByName: ReadonlyMap<string, RawPeriph>,
-  periphName: string,
+const hasRegInPeriph = (
   localRawByKey: ReadonlyMap<string, RawRegisterEntry>,
+  inheritedRegs: ReadonlyMap<string, ResolvedRegisterEntry> | undefined,
+  rKey: string,
+): boolean => localRawByKey.has(rKey) || inheritedRegs?.has(rKey) === true;
+
+export const resolveDerivedRegTarget = (
+  ctx: {
+    readonly rawByName: ReadonlyMap<string, RawPeriph>;
+    readonly periphMemo: ReadonlyMap<
+      string,
+      ReadonlyMap<string, ResolvedRegisterEntry>
+    >;
+  },
+  scope: {
+    readonly periphName: string;
+    readonly localRawByKey: ReadonlyMap<string, RawRegisterEntry>;
+  },
   raw: RawRegisterEntry,
 ): { readonly pName: string; readonly rKey: string } => {
+  const parentName = ctx.rawByName.get(scope.periphName)?.derivedFrom ?? null;
+  const inheritedRegs =
+    parentName === null ? undefined : ctx.periphMemo.get(parentName);
   const parts = raw.derivedFrom!.split(".");
-  if (parts.length === 1) {
-    if (raw.clusterPath.length > 0) {
-      const sibKey = regLookupKey([...raw.clusterPath, parts[0]!]);
-      if (localRawByKey.has(sibKey)) {
-        return { pName: periphName, rKey: sibKey };
-      }
+  if (raw.clusterPath.length > 0) {
+    const relKey = regLookupKey([...raw.clusterPath, ...parts]);
+    if (
+      relKey !== raw.regKey &&
+      hasRegInPeriph(scope.localRawByKey, inheritedRegs, relKey)
+    ) {
+      return { pName: scope.periphName, rKey: relKey };
     }
-    return { pName: periphName, rKey: regLookupKey(parts) };
+  }
+  if (parts.length === 1) {
+    return { pName: scope.periphName, rKey: regLookupKey(parts) };
   }
   const samePeriphKey = regLookupKey(parts);
-  if (localRawByKey.has(samePeriphKey) || !rawByName.has(parts[0]!)) {
-    return { pName: periphName, rKey: samePeriphKey };
+  if (
+    hasRegInPeriph(scope.localRawByKey, inheritedRegs, samePeriphKey) ||
+    !ctx.rawByName.has(parts[0]!)
+  ) {
+    return { pName: scope.periphName, rKey: samePeriphKey };
   }
   return { pName: parts[0]!, rKey: regLookupKey(parts.slice(1)) };
+};
+
+export const buildClusterOwnerLinks = <T>(
+  byPeriph: ReadonlyMap<string, ReadonlyMap<string, T>>,
+  periphDerivedFrom: ReadonlyMap<string, string | null>,
+): {
+  readonly firstOwner: Map<string, string | null>;
+  readonly nextOwner: Map<string, string | null>;
+} => {
+  const firstOwner = new Map<string, string | null>();
+  for (const start of byPeriph.keys()) {
+    if (firstOwner.has(start)) continue;
+    const chain: string[] = [];
+    const seen = new Set<string>();
+    let cur: string | null | undefined = start;
+    let owner: string | null = null;
+    while (cur != null && !seen.has(cur)) {
+      if (firstOwner.has(cur)) {
+        owner = firstOwner.get(cur) ?? null;
+        break;
+      }
+      seen.add(cur);
+      chain.push(cur);
+      if ((byPeriph.get(cur)?.size ?? 0) > 0) {
+        owner = cur;
+        break;
+      }
+      cur = periphDerivedFrom.get(cur);
+    }
+    for (const p of chain) firstOwner.set(p, owner);
+  }
+  const nextOwner = new Map<string, string | null>();
+  for (const [p, map] of byPeriph) {
+    if (map.size === 0) continue;
+    const parent = periphDerivedFrom.get(p);
+    nextOwner.set(p, parent == null ? null : (firstOwner.get(parent) ?? null));
+  }
+  return { firstOwner, nextOwner };
+};
+
+export function* findRootClusterInPeriphSteps<T>(
+  index: {
+    readonly byPeriph: ReadonlyMap<string, ReadonlyMap<string, T>>;
+    readonly firstOwner: ReadonlyMap<string, string | null>;
+    readonly nextOwner: ReadonlyMap<string, string | null>;
+    readonly rootCache: Map<string, T | null>;
+  },
+  startPeriph: string,
+  seg0: string,
+  budget: SvdCharBudget,
+): Generator<"step", Result<T | null, ParseFailureError<"limit">>, void> {
+  let cur: string | null | undefined = index.firstOwner.get(startPeriph);
+  if (cur == null) return ok(null);
+  const startKey = compositeKey([cur, seg0]);
+  if (index.rootCache.has(startKey)) {
+    return ok(index.rootCache.get(startKey) ?? null);
+  }
+  const chain: string[] = [];
+  const seen = new Set<string>();
+  let found: T | null = null;
+  let hops = 0;
+  while (cur != null && !seen.has(cur)) {
+    if ((++hops & 0x1ff) === 0) yield "step";
+    const curKey = compositeKey([cur, seg0]);
+    if (index.rootCache.has(curKey)) {
+      found = index.rootCache.get(curKey) ?? null;
+      break;
+    }
+    const lim = chargeSvdChars(budget, cur.length + seg0.length + 4);
+    if (lim !== null) return err(lim);
+    seen.add(cur);
+    chain.push(curKey);
+    const hit = index.byPeriph.get(cur)?.get(seg0);
+    if (hit !== undefined) {
+      found = hit;
+      break;
+    }
+    cur = index.nextOwner.get(cur);
+  }
+  for (const k of chain) index.rootCache.set(k, found);
+  return ok(found);
+}
+
+export const mergeClusterScopes = (
+  base: SvdScopeTemplate,
+  own: SvdScopeTemplate,
+  budget: SvdCharBudget,
+): Result<SvdScopeTemplate, ParseFailureError<"limit">> => {
+  const lim = chargeBulkChars(
+    budget,
+    base.registers.length +
+      own.registers.length +
+      base.clusters.length +
+      own.clusters.length,
+    12,
+  );
+  if (lim !== null) return err(lim);
+  const regsByName = new Map<string, SvdRegisterTemplate>();
+  for (const r of base.registers) regsByName.set(r.dim.nameAt(0), r);
+  for (const r of own.registers) regsByName.set(r.dim.nameAt(0), r);
+  const clustersByName = new Map<string, SvdClusterTemplate>();
+  for (const c of base.clusters) clustersByName.set(c.dim.nameAt(0), c);
+  for (const c of own.clusters) clustersByName.set(c.dim.nameAt(0), c);
+  return ok({
+    registers: [...regsByName.values()],
+    clusters: [...clustersByName.values()],
+  });
 };
 
 type RawAddrEntry =
