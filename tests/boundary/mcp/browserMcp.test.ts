@@ -100,6 +100,38 @@ const linkMetadataEvents: NonNullable<FakeOptions["commandEvents"]> = (
   ];
 };
 
+it.each(["inspect_web_page", "analyze_web_bundle"])(
+  "advertises the storage opt-in prerequisites for %s",
+  async (name) => {
+    const { client } = await connectBrowser("compact");
+    const advertised = (await client.listTools()).tools.find(
+      (tool) => tool.name === name,
+    );
+    expect(advertised).toBeDefined();
+    const properties = advertised!.inputSchema.properties as Record<
+      string,
+      { description?: string }
+    >;
+    for (const field of [
+      "include_storage_fingerprints",
+      "include_cache_storage_entries",
+    ]) {
+      const guidance = [
+        advertised!.description,
+        properties[field]?.description,
+      ].join("\n");
+      expect(guidance, field).toMatch(/require/iu);
+      expect(guidance, field).toContain("include_storage_keys=true");
+    }
+    const entryGuidance = [
+      advertised!.description,
+      properties.include_cache_storage_entries?.description,
+    ].join("\n");
+    expect(entryGuidance).toContain("metadata");
+    expect(entryGuidance).toContain("response bodies");
+  },
+);
+
 it("preserves response header facts and Link context through the advertised MCP contract", async () => {
   const browser = await startFakeCdpBrowser({
     eventsBeforeReply: ["Network.enable"],

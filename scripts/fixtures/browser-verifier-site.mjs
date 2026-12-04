@@ -6,12 +6,27 @@ import { WebSocketServer } from "ws";
 export async function startBrowserVerifierSite() {
   let port = 0;
   let sessionGeneration = 0;
+  let cacheStorageReady = false;
+  let closed = false;
+  const cacheStorageWaiters = new Set();
   const server = createServer((request, response) => {
     if (request.url === "/failed-navigation") {
       response.destroy();
       return;
     }
     const requestUrl = new URL(request.url ?? "/", "http://127.0.0.1");
+    if (
+      requestUrl.pathname === "/cache-storage-ready" &&
+      request.method === "POST"
+    ) {
+      if (!closed) {
+        cacheStorageReady = true;
+        for (const waiter of cacheStorageWaiters) waiter.resolve();
+      }
+      response.writeHead(closed ? 503 : 204, { "cache-control": "no-store" });
+      response.end();
+      return;
+    }
     if (requestUrl.pathname === "/scenario-request-language") {
       response.setHeader("content-type", "application/json");
       response.setHeader("cache-control", "no-store");
@@ -201,7 +216,41 @@ export async function startBrowserVerifierSite() {
     triggerSessionNavigation() {
       sessionGeneration += 1;
     },
+    waitForCacheStorageReady() {
+      if (closed)
+        return Promise.reject(new Error("Browser verifier site is closed"));
+      if (cacheStorageReady) return Promise.resolve();
+      return new Promise((resolve, reject) => {
+        const waiter = {
+          resolve() {
+            clearTimeout(timer);
+            cacheStorageWaiters.delete(waiter);
+            resolve();
+          },
+          reject(error) {
+            clearTimeout(timer);
+            cacheStorageWaiters.delete(waiter);
+            reject(error);
+          },
+        };
+        const timer = setTimeout(
+          () =>
+            waiter.reject(
+              new Error(
+                "Cache Storage fixture was not ready within 10 seconds",
+              ),
+            ),
+          10_000,
+        );
+        cacheStorageWaiters.add(waiter);
+      });
+    },
     async close() {
+      closed = true;
+      for (const waiter of cacheStorageWaiters)
+        waiter.reject(
+          new Error("Browser verifier site closed before cache readiness"),
+        );
       for (const client of webSockets.clients) client.terminate();
       await new Promise((resolve) => webSockets.close(resolve));
       const serverClosed = new Promise((resolve, reject) =>
@@ -219,8 +268,45 @@ const browserScript = (port) => `
   export const reaSourceMarker = "approved-source-marker";
   export const verifiedRoute = { path: "/verified-route" };
   localStorage.setItem("rea-storage-key", "storage-secret-value");
-  indexedDB.open("rea-browser-db", 1);
-  caches.open("rea-browser-cache");
+  await new Promise((resolve, reject) => {
+    const request = indexedDB.open("rea-browser-db", 1);
+    request.onsuccess = () => { request.result.close(); resolve(); };
+    request.onerror = () => reject(request.error);
+  });
+  const cacheRequest = (path) => new Request(new URL(path, location.origin), {
+    method: "GET",
+    headers: {
+      Accept: "application/rea-cache-request-header-canary",
+      "X-Rea-Cache-Request": "rea-cache-request-header-canary"
+    }
+  });
+  const primaryCache = await caches.open("rea-browser-cache");
+  await primaryCache.put(cacheRequest("/cache-shared-entry"), new Response(
+    "rea-cache-body-canary-primary", {
+      status: 200, statusText: "REA cache OK",
+      headers: {
+        "Content-Type": "Application/JSON; charset=utf-8; fixture=rea-cache-content-type-canary",
+        "X-Rea-Cache-Response": "rea-cache-response-header-canary"
+      }
+    }
+  ));
+  const peerCache = await caches.open("rea-browser-cache-peer");
+  await peerCache.put(cacheRequest("/cache-shared-entry"), new Response(
+    "rea-cache-body-canary-peer", {
+      status: 201, statusText: "REA cache Created",
+      headers: {
+        "Content-Type": "Text/Plain; charset=utf-8; fixture=rea-cache-content-type-canary",
+        "X-Rea-Cache-Response": "rea-cache-response-header-canary"
+      }
+    }
+  ));
+  // Bytes avoid the implicit text/plain Content-Type of a string body.
+  await peerCache.put(cacheRequest("/cache-no-content-type"), new Response(
+    new TextEncoder().encode("rea-cache-body-canary-no-type"), {
+      status: 202, statusText: "REA cache No Type",
+      headers: { "X-Rea-Cache-Response": "rea-cache-response-header-canary" }
+    }
+  ));
   const observe = () => {
     console.log("rea-browser-observation", "authorization=Bearer console-secret-value");
     fetch("/api?token=network-secret-value", {
@@ -255,6 +341,8 @@ const browserScript = (port) => `
     sessionUrl.pathname = "/app/session-" + String(generation);
     history.pushState({}, "", sessionUrl);
   }, 100);
+  const readyResponse = await fetch("/cache-storage-ready", { method: "POST" });
+  if (!readyResponse.ok) throw new Error("Cache Storage readiness was not acknowledged");
   //# sourceMappingURL=/app.js.map
 `;
 

@@ -242,7 +242,18 @@ const inspectWebPageInputFacts = {
   include_json_body_shapes: z.boolean().default(false),
   include_websocket_shapes: z.boolean().default(false),
   include_storage_keys: z.boolean().default(false),
-  include_storage_fingerprints: z.boolean().default(false),
+  include_storage_fingerprints: z
+    .boolean()
+    .default(false)
+    .describe(
+      "Include content-derived storage fingerprints, including reads of cached response bodies; requires include_storage_keys=true.",
+    ),
+  include_cache_storage_entries: z
+    .boolean()
+    .default(false)
+    .describe(
+      "Include Cache Storage entry metadata; requires include_storage_keys=true. Does not read cached response bodies unless include_storage_fingerprints=true is independently selected.",
+    ),
 } as const;
 
 export const inspectWebPageShapeSchema = z.strictObject({
@@ -266,6 +277,12 @@ export const refineInspectWebPageInput = (
       code: "custom",
       path: ["include_storage_fingerprints"],
       message: "Storage fingerprints require storage key capture",
+    });
+  if (input.include_cache_storage_entries && !input.include_storage_keys)
+    context.addIssue({
+      code: "custom",
+      path: ["include_cache_storage_entries"],
+      message: "Cache Storage entries require storage key capture",
     });
 };
 
