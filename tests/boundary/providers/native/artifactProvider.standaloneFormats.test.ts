@@ -9,6 +9,7 @@ import { expect, it } from "vitest";
 import { im4p } from "../../../../src/domain/apple/image4.fixture.js";
 import { bfltFile } from "../../../../src/domain/bfltExecutable.fixture.js";
 import { megaDriveRom } from "../../../../src/domain/megaDriveRom.fixture.js";
+import { mqlProgram } from "../../../../src/domain/mqlProgram.fixture.js";
 import { n64RomImage } from "../../../../src/domain/n64Rom.fixture.js";
 import { windowsShortcutBytes } from "../../../fixtures/binaryDiagnostics/windowsShortcut.js";
 import { createSqliteDatabaseFixture } from "../../../fixtures/sqlite/database.js";
@@ -27,6 +28,7 @@ import {
 } from "../../../fixtures/espImage.js";
 import { espFlashDump } from "../../../../src/domain/firmware/espFlash.fixture.js";
 import { espIdfCrc32 } from "../../../../src/domain/firmware/espNvsItemDecoder.js";
+import { buildMcubootImage } from "../../../../src/domain/firmware/mcuboot.fixture.js";
 
 const { runProviderAnalysis } = createDirectAnalysis({});
 
@@ -238,6 +240,43 @@ it("inventories an Image4 IM4P payload", async () => {
   ).toBe(true);
 });
 
+it.each(["ex4", "ex5"] as const)(
+  "inventories a MetaTrader %s program's header and stored ranges",
+  async (container) => {
+    const directory = await createTestTempDirectory("rea-standalone-format-");
+    const path = await writeBytes(`Expert.${container}`, () =>
+      mqlProgram({
+        container,
+        resources: [{ name: "res\\Close.bmp", payload: Buffer.from("bitmap") }],
+      }),
+    )(directory);
+    const evidence = parseEvidence(
+      await runProviderAnalysis(path, "inspect_artifact", {}).then(
+        projectCliAnalysisResult,
+      ),
+    );
+    const inspection = artifactInspectionResultSchema.parse(
+      evidence.normalized_result,
+    );
+    expect(inspection.subject.root_format).toBe("mql-program");
+    const inventory = artifactInventoryResultSchema.parse(
+      inspection.substeps[0]?.evidence.normalized_result,
+    );
+    expect(
+      inventory.occurrences.find((row) => row.logical_path === ".")
+        ?.format_metadata,
+    ).toMatchObject({
+      kind: "mql-program",
+      container,
+      program_type: "expert",
+      properties: { link: { state: "declared", text: "https://example.test" } },
+    });
+    expect(inventory.occurrences.map((row) => row.logical_path).sort()).toEqual(
+      [".", "body.stored", "resources/0000.stored"],
+    );
+  },
+);
+
 it("classifies a synthetic Mega Drive ROM", async () => {
   const directory = await createTestTempDirectory("rea-standalone-format-");
   const path = await writeBytes("game.bin", () => megaDriveRom())(directory);
@@ -421,4 +460,57 @@ it("retains the ar prefix and exact reader-limit recovery through public inspect
         row.logical_path === "second.o" && row.hash_status === "verified",
     ),
   ).toBe(true);
+});
+
+it("routes an unencrypted MCUboot image payload to open_binary and omits the probe when encrypted", async () => {
+  const directory = await createTestTempDirectory("rea-standalone-format-");
+  const plainPath = await writeBytes("zephyr.signed.bin", () =>
+    buildMcubootImage({ loadAddress: 0x0802_0000 }),
+  )(directory);
+  const plainEvidence = parseEvidence(
+    await runProviderAnalysis(plainPath, "inspect_artifact", {}).then(
+      projectCliAnalysisResult,
+    ),
+  );
+  const plainInspection = artifactInspectionResultSchema.parse(
+    plainEvidence.normalized_result,
+  );
+  expect(plainInspection.subject.root_format).toBe("mcuboot");
+  expect(plainInspection.next_probes).toEqual([
+    expect.objectContaining({
+      operation: "open_binary",
+      authority: "native-analysis-provider",
+      rationale: expect.stringMatching(
+        /payload\.bin[\s\S]*raw-binary[\s\S]*ih_load_addr/u,
+      ),
+    }),
+  ]);
+
+  const encryptedPath = await writeBytes("zephyr.enc.bin", () =>
+    buildMcubootImage({ flags: 0x04 }),
+  )(directory);
+  const encryptedEvidence = parseEvidence(
+    await runProviderAnalysis(encryptedPath, "inspect_artifact", {}).then(
+      projectCliAnalysisResult,
+    ),
+  );
+  const encryptedInspection = artifactInspectionResultSchema.parse(
+    encryptedEvidence.normalized_result,
+  );
+  expect(encryptedInspection.subject.root_format).toBe("mcuboot");
+  expect(encryptedInspection.next_probes).toEqual([]);
+
+  const compressedPath = await writeBytes("zephyr.lzma.bin", () =>
+    buildMcubootImage({ flags: 0x0200 }),
+  )(directory);
+  const compressedEvidence = parseEvidence(
+    await runProviderAnalysis(compressedPath, "inspect_artifact", {}).then(
+      projectCliAnalysisResult,
+    ),
+  );
+  const compressedInspection = artifactInspectionResultSchema.parse(
+    compressedEvidence.normalized_result,
+  );
+  expect(compressedInspection.subject.root_format).toBe("mcuboot");
+  expect(compressedInspection.next_probes).toEqual([]);
 });

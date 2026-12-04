@@ -33,6 +33,12 @@ const promptStreams = {
   withGuide: true,
 } as const;
 
+/** One setup invocation's terminal rail: it opens exactly once. */
+export interface SetupJourney {
+  introduced: boolean;
+}
+
+export const createSetupJourney = (): SetupJourney => ({ introduced: false });
 export interface SetupPreferences {
   readonly mode: "standard" | "custom";
   readonly runtime: "node" | "bun";
@@ -181,12 +187,6 @@ export const promptSetupPreferences = async (
     pythonRunner: pythonRunner as "standard" | "uv" | "none",
   };
 };
-/** One setup invocation's terminal rail: it opens exactly once. */
-export interface SetupJourney {
-  introduced: boolean;
-}
-
-export const createSetupJourney = (): SetupJourney => ({ introduced: false });
 
 /** Select agent targets, then review the resolved plan before consent. */
 export const confirmInteractiveSetup = async (

@@ -167,6 +167,9 @@ const PATH_SCOPES = {
     "src/artifacts/Image4ArtifactReader*.ts",
     "src/domain/apple/image4*.ts",
     "docs/guides/apple/image4-containers.md",
+    "src/artifacts/MqlProgramArtifactReader*.ts",
+    "src/domain/mqlProgram*.ts",
+    "docs/guides/artifacts/mql-programs.md",
     "src/artifacts/MegaDriveRomArtifactReader*.ts",
     "src/domain/megaDriveRom*.ts",
     "src/artifacts/N64RomArtifactReader*.ts",
@@ -230,7 +233,7 @@ const PATH_SCOPES = {
     // Both host compilers must be exercised when their installation, options,
     // or entrypoints change; Linux's accelerated checker cannot stand in for Go.
     "scripts/run-typescript.*",
-    "scripts/run-turbo.mjs",
+    "scripts/run-turbo.*",
     "turbo.json",
     "tsconfig.json",
     "tsconfig.build.json",

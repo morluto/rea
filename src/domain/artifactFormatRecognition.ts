@@ -7,6 +7,10 @@ import { hasImage4Prefix } from "./apple/image4.js";
 import { hasDfuSePrefix, isDfuSeFile } from "./firmware/dfuse.js";
 import { ESP8266_REFUSAL, recognizeEspImage } from "./firmware/espImage.js";
 import { hasFitImagesNode } from "./firmware/fitImage.js";
+import {
+  MCUBOOT_V1_REFUSAL,
+  recognizeMcubootPrefix,
+} from "./firmware/mcuboot.js";
 import { detectHexRecordEncoding } from "./firmware/hexRecords.js";
 import { hasUf2Block } from "./firmware/uf2.js";
 import { hasGodotPckHeader } from "./godotPckFormat.js";
@@ -28,6 +32,7 @@ import { claimsExecutableHeader } from "./binaryTarget.js";
 import { hasQualcommMbnHeader } from "./qualcommMbnImage.js";
 import { hasUImageMagic } from "./uimageFormat.js";
 import { hasBfltMagic } from "./bfltExecutable.js";
+import { hasMqlProgramMagic } from "./mqlProgram.js";
 import { hasNroMagic, hasNsoMagic } from "./switchExecutable.js";
 import { hasUnityFsHeader } from "./unityfsFormat.js";
 import { hasMftFileRecordHeader } from "./windows/ntfsMft.js";
@@ -107,8 +112,10 @@ export type RecognizedArtifactFormat = Extract<
   | "esp-image"
   | "fit"
   | "swf"
+  | "mcuboot"
   | "qualcomm-mbn"
   | "apple-img4"
+  | "mql-program"
   | "ntfs-mft"
   | "systemd-journal"
   | "auditd-log"
@@ -246,6 +253,13 @@ export const ARTIFACT_FORMAT_RECOGNIZERS: readonly ArtifactFormatRecognizer[] =
     },
     whenClaimed("n64-rom", n64RomRecognition),
     when("zip", hasZipSignature),
+    // A valid ustar or GNU header, or a gzip member whose first block is one.
+    // Its magic and checksum outrank the printable magics below, which a tar's
+    // first member name can spell, such as `GDPC`, `UnityFS` or `EX-`.
+    ({ prefix }) =>
+      recognizeTarPrefix(prefix) === undefined
+        ? undefined
+        : { state: "recognized", format: "tar" },
     when("godot-pck", hasGodotPckHeader),
     when("unityfs", hasUnityFsHeader),
     when(
@@ -253,10 +267,10 @@ export const ARTIFACT_FORMAT_RECOGNIZERS: readonly ArtifactFormatRecognizer[] =
       (prefix) => hasWxapkgEncryptedMagic(prefix) || hasWxapkgHeader(prefix),
     ),
     when("apple-img4", hasImage4Prefix),
-    // A ustar or GNU header, or a gzip member whose first block is one.
+    when("mql-program", hasMqlProgramMagic),
+    // An invalid tar header is refused only after those magics: their own
+    // content can hold `ustar` at 257 without a valid tar checksum.
     ({ prefix }) => {
-      if (recognizeTarPrefix(prefix) !== undefined)
-        return { state: "recognized", format: "tar" };
       const reason = tarHeaderRefusal(prefix);
       return reason === undefined
         ? undefined
@@ -271,6 +285,13 @@ export const ARTIFACT_FORMAT_RECOGNIZERS: readonly ArtifactFormatRecognizer[] =
     when("bink2", hasBink2Header),
     when("vulkan-pipeline-cache", hasVulkanPipelineCacheHeader),
     when("uimage", hasUImageMagic),
+    ({ prefix }) => {
+      const mcuboot = recognizeMcubootPrefix(prefix);
+      if (mcuboot === undefined) return undefined;
+      return mcuboot === "mcuboot"
+        ? { state: "recognized", format: "mcuboot" }
+        : { state: "refused", format: "mcuboot", reason: MCUBOOT_V1_REFUSAL };
+    },
     when("nso", hasNsoMagic),
     when("nro", hasNroMagic),
     when("android-boot-image", hasAndroidBootImageMagic),

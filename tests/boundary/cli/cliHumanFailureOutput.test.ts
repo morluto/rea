@@ -75,17 +75,22 @@ const ordinaryInputProjection = (): AnalysisErrorProjection =>
     "invocation",
   );
 
+const captureFailureOutput = (argv: readonly string[], terminal: boolean) => {
+  const { destination, text } = captureOutput(terminal);
+  const output = createCliResultOutput(
+    parseCliOutputArguments(argv),
+    destination,
+  );
+  if (output === undefined) throw new Error("Missing CLI result output");
+  return { output, text };
+};
+
 describe("CLI human-TTY failure rendering", () => {
   it("renders concise human text with CLI-only issue hint for unsupported_target on a TTY", async () => {
     const projection = unsupportedTargetProjection();
     expect(projection.code).toBe("unsupported_target");
 
-    const { destination, text } = captureOutput(true);
-    const output = createCliResultOutput(
-      parseCliOutputArguments(["inspect-target"]),
-      destination,
-    );
-    if (output === undefined) throw new Error("Missing CLI result output");
+    const { output, text } = captureFailureOutput(["inspect-target"], true);
 
     const cli = createCommandCli(output);
     registerCliCommand(cli, "inspect-target", {
@@ -127,12 +132,7 @@ describe("CLI human-TTY failure rendering", () => {
     "appends the CLI-only issue hint in TTY human mode for $name",
     async ({ projection: build }) => {
       const projection = build();
-      const { destination, text } = captureOutput(true);
-      const output = createCliResultOutput(
-        parseCliOutputArguments(["inspect-target"]),
-        destination,
-      );
-      if (output === undefined) throw new Error("Missing CLI result output");
+      const { output, text } = captureFailureOutput(["inspect-target"], true);
 
       expect(
         await output.write(projection, {
@@ -155,12 +155,7 @@ describe("CLI human-TTY failure rendering", () => {
     const projection = ordinaryInputProjection();
     expect(projection.code).toBe("invalid_request");
 
-    const { destination, text } = captureOutput(true);
-    const output = createCliResultOutput(
-      parseCliOutputArguments(["inspect-target"]),
-      destination,
-    );
-    if (output === undefined) throw new Error("Missing CLI result output");
+    const { output, text } = captureFailureOutput(["inspect-target"], true);
 
     expect(
       await output.write(projection, {
@@ -179,12 +174,7 @@ describe("CLI human-TTY failure rendering", () => {
 
   it("keeps piped (non-TTY) stdout as machine-readable TOON without human prose or issue URL", async () => {
     const projection = unsupportedTargetProjection();
-    const { destination, text } = captureOutput(false);
-    const output = createCliResultOutput(
-      parseCliOutputArguments(["inspect-target"]),
-      destination,
-    );
-    if (output === undefined) throw new Error("Missing CLI result output");
+    const { output, text } = captureFailureOutput(["inspect-target"], false);
 
     expect(
       await output.write(projection, {
@@ -280,12 +270,7 @@ describe("CLI human-TTY failure rendering", () => {
   });
 
   it("does not misclassify an unhealthy completed report as an AnalysisErrorProjection on a TTY", async () => {
-    const { destination, text } = captureOutput(true);
-    const output = createCliResultOutput(
-      parseCliOutputArguments(["doctor"]),
-      destination,
-    );
-    if (output === undefined) throw new Error("Missing CLI result output");
+    const { output, text } = captureFailureOutput(["doctor"], true);
 
     expect(
       await output.write(
@@ -301,12 +286,10 @@ describe("CLI human-TTY failure rendering", () => {
 
   it("re-evaluates the human presentation gate across begin() invocations", async () => {
     const projection = unsupportedTargetProjection();
-    const { destination, text } = captureOutput(true);
-    const output = createCliResultOutput(
-      parseCliOutputArguments(["inspect-target", "--json"]),
-      destination,
+    const { output, text } = captureFailureOutput(
+      ["inspect-target", "--json"],
+      true,
     );
-    if (output === undefined) throw new Error("Missing CLI result output");
 
     output.begin(parseCliOutputArguments(["inspect-target"]));
     expect(
@@ -470,12 +453,10 @@ describe("CLI human-TTY failure rendering", () => {
     "preserves complete structured output on a TTY for $name",
     async ({ projection: build, expectedToken, expectedValue }) => {
       const projection = build();
-      const { destination, text } = captureOutput(true);
-      const output = createCliResultOutput(
-        parseCliOutputArguments(["analyze-javascript-application"]),
-        destination,
+      const { output, text } = captureFailureOutput(
+        ["analyze-javascript-application"],
+        true,
       );
-      if (output === undefined) throw new Error("Missing CLI result output");
 
       expect(
         await output.write(projection, {

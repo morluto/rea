@@ -144,8 +144,8 @@ export const hostRemediation = (host: SetupHost): string | undefined => {
 export const systemSetupHost = (
   selectedDoctorHost: DoctorHost | undefined = undefined,
   environment: Readonly<NodeJS.ProcessEnv> = process.env,
-  options?: { readonly runtime?: "node" | "bun" | undefined },
   savedDefaults?: ReadonlySet<string>,
+  options?: { readonly runtime?: "node" | "bun" | undefined },
 ): SetupHost => {
   const doctorHost =
     selectedDoctorHost ??

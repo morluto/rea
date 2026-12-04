@@ -272,16 +272,16 @@ export interface SetupOptions {
   readonly readinessScope?: DoctorScope;
   readonly dryRun?: boolean;
   readonly allDetectedClients?: boolean;
+  /** Pack the build-computer runtime and record the build settings in the selected registrations. */
+  readonly desktopBuild?: boolean;
+  /** With desktopBuild, install the pinned agentenv-framework with uv. */
+  readonly installAgentenv?: boolean;
   /** JavaScript runtime to register for clients (node or bun). */
   readonly runtime?: "node" | "bun";
   /** Python environment runner for analysis tools (standard, uv, or none). */
   readonly pythonRunner?: "standard" | "uv" | "none";
   /** Caller or uv-discovered Python executable path. */
   readonly uvPythonPath?: string;
-  /** Pack the build-computer runtime and record the build settings in the selected registrations. */
-  readonly desktopBuild?: boolean;
-  /** With desktopBuild, install the pinned agentenv-framework with uv. */
-  readonly installAgentenv?: boolean;
   readonly onProgress?: (event: SetupProgressEvent) => void;
 }
 

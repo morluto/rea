@@ -27,9 +27,8 @@ import {
 } from "../config/mcpToolCatalogProfile.js";
 import {
   confirmInteractiveSetup,
-  promptSetupPreferences,
-  renderSetupDryRun,
   createSetupJourney,
+  promptSetupPreferences,
   renderSetupPlan,
   renderInteractiveSetupResult,
   renderSetupProgress,
@@ -367,9 +366,8 @@ const runSetupCommand = async (
 
   let uvPythonPath: string | undefined;
   if (selectedPythonRunner === "uv") {
-    const { resolveUvPythonPath } = await import(
-      "../application/SetupPythonEnvironment.js"
-    );
+    const { resolveUvPythonPath } =
+      await import("../application/SetupPythonEnvironment.js");
     uvPythonPath = resolveUvPythonPath(environment);
   }
 
@@ -380,19 +378,17 @@ const runSetupCommand = async (
       import("../doctorRuntime.js"),
     ]);
   const result = await runSetup(
-    setupRunOptions(
-      input,
-      interactive,
-      hasExplicitScope,
-      selectedRuntime,
-      selectedPythonRunner,
-      uvPythonPath,
-    ),
-    systemSetupHost(
-      createSystemDoctorHost(environment),
-      environment,
-      selectedRuntime !== undefined ? { runtime: selectedRuntime } : undefined,
-    { ...setupRunOptions(input, interactive, hasExplicitScope), signal },
+    {
+      ...setupRunOptions(
+        input,
+        interactive,
+        hasExplicitScope,
+        selectedRuntime,
+        selectedPythonRunner,
+        uvPythonPath,
+      ),
+      signal,
+    },
     systemSetupHost(
       createSystemDoctorHost(
         environment,
@@ -403,6 +399,7 @@ const runSetupCommand = async (
       ),
       environment,
       savedDefaults,
+      selectedRuntime !== undefined ? { runtime: selectedRuntime } : undefined,
     ),
     interactive
       ? (actions, context) =>
@@ -466,10 +463,10 @@ const setupRunOptions = (
     dryRun: options.dryRun,
     allDetectedClients: options.allDetected,
     proposeHopper: interactive || options.installHopper,
+    ...desktopBuildOptions(options),
     ...(runtime !== undefined ? { runtime } : {}),
     ...(pythonRunner !== undefined ? { pythonRunner } : {}),
     ...(uvPythonPath !== undefined ? { uvPythonPath } : {}),
-    ...desktopBuildOptions(options),
     ...(hasSelectedClients ? { clientIds: options.client } : {}),
     ...(options.skillClient.length > 0
       ? { skillClientIds: options.skillClient }

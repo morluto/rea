@@ -137,14 +137,12 @@ const parseAtoms = (
   payload: Buffer,
   maxAtoms: number,
   format: "Atom" | "AtU8",
-): {
-  readonly atoms: NonNullable<ErlangBeam["atoms"]>;
-  readonly trailingBytes: number;
-} => {
+) => {
   if (payload.length < 4) failTruncated("BEAM atom table is truncated.");
   // Only AtU8 supports OTP 28+'s negated count and compact name lengths.
   // Historical Atom uses an unsigned count and single-byte lengths.
-  const encoding = format === "AtU8" ? "utf8" : "latin1";
+  const encoding: NonNullable<ErlangBeam["atom_encoding"]> =
+    format === "AtU8" ? "utf8" : "latin1";
   const rawCount = new BinaryReader(payload, false, "beam").u32(0);
   const declared = format === "AtU8" ? rawCount | 0 : rawCount;
   const compact = format === "AtU8" && declared < 0;
@@ -176,7 +174,7 @@ const parseAtoms = (
       `BEAM atom table exceeds the ${String(maxAtoms)}-atom budget.`,
       { name: "max_atoms", maximum: maxAtoms, required: count },
     );
-  return { atoms, trailingBytes: payload.length - at };
+  return { atoms, format, encoding, trailingBytes: payload.length - at };
 };
 
 const frameRows = (
@@ -251,18 +249,13 @@ const buildErlangBeamReport = (
   const legacyAtomChunk = payloads.get("Atom");
   // Historical OTP selects Atom when AtU8 has no payload. Without a legacy
   // table, a present empty AtU8 still fails its required count header.
-  const useUtf8Atoms =
-    utf8AtomChunk !== undefined &&
-    (utf8AtomChunk.payload.length > 0 || legacyAtomChunk === undefined);
-  const atomChunk = useUtf8Atoms ? utf8AtomChunk : legacyAtomChunk;
-  const atomFormat =
-    atomChunk === undefined ? null : useUtf8Atoms ? "AtU8" : "Atom";
-  const atomEncoding =
-    atomFormat === null ? null : atomFormat === "AtU8" ? "utf8" : "latin1";
   const atomTable =
-    atomChunk === undefined || atomFormat === null
-      ? null
-      : parseAtoms(atomChunk.payload, input.max_atoms, atomFormat);
+    utf8AtomChunk !== undefined &&
+    (utf8AtomChunk.payload.length > 0 || legacyAtomChunk === undefined)
+      ? parseAtoms(utf8AtomChunk.payload, input.max_atoms, "AtU8")
+      : legacyAtomChunk === undefined
+        ? null
+        : parseAtoms(legacyAtomChunk.payload, input.max_atoms, "Atom");
   const atoms = atomTable?.atoms ?? null;
   const exportTable = frameRows(payloads.get("ExpT")?.payload, 3, "export");
   const importTable = frameRows(payloads.get("ImpT")?.payload, 3, "import");
@@ -287,7 +280,7 @@ const buildErlangBeamReport = (
         required: tableRows,
       },
     );
-  const exports = mapRows(exportTable, (reader, start) => {
+  const readFunctionRow = (reader: BinaryReader, start: number) => {
     const functionIndex = reader.u32(start);
     return {
       function_index: functionIndex,
@@ -295,7 +288,8 @@ const buildErlangBeamReport = (
       arity: reader.u32(start + 4),
       label: reader.u32(start + 8),
     };
-  });
+  };
+  const exports = mapRows(exportTable, readFunctionRow);
   const imports = mapRows(importTable, (reader, start) => {
     const moduleIndex = reader.u32(start);
     const functionIndex = reader.u32(start + 4);
@@ -308,18 +302,12 @@ const buildErlangBeamReport = (
     };
   });
   // A four-byte zero count remains a decoded, explicitly empty table.
-  const lambdas = mapRows(lambdaTable, (reader, start) => {
-    const functionIndex = reader.u32(start);
-    return {
-      function_index: functionIndex,
-      function: atomAt(atoms, functionIndex),
-      arity: reader.u32(start + 4),
-      label: reader.u32(start + 8),
-      index: reader.u32(start + 12),
-      free_vars: reader.u32(start + 16),
-      old_unique: reader.u32(start + 20),
-    };
-  });
+  const lambdas = mapRows(lambdaTable, (reader, start) => ({
+    ...readFunctionRow(reader, start),
+    index: reader.u32(start + 12),
+    free_vars: reader.u32(start + 16),
+    old_unique: reader.u32(start + 20),
+  }));
   const codeChunk = payloads.get("Code");
   const code =
     codeChunk === undefined
@@ -334,7 +322,7 @@ const buildErlangBeamReport = (
       `The declared FOR1 form ends at offset ${String(formEnd)}; ${String(trailingBytes)} trailing ${trailingBytes === 1 ? "byte was" : "bytes were"} not examined.`,
     );
   const tableTails = [
-    [atomFormat, atomTable?.trailingBytes ?? 0],
+    [atomTable?.format ?? null, atomTable?.trailingBytes ?? 0],
     ["ExpT", exportTable?.trailingBytes ?? 0],
     ["ImpT", importTable?.trailingBytes ?? 0],
     ["FunT", lambdaTable?.trailingBytes ?? 0],
@@ -350,7 +338,7 @@ const buildErlangBeamReport = (
     form: { location: { offset: 0, bytes: formEnd }, size: formSize },
     chunks,
     atoms,
-    atom_encoding: atomEncoding,
+    atom_encoding: atomTable?.encoding ?? null,
     exports,
     imports,
     lambdas,

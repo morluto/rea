@@ -236,6 +236,11 @@ const runSetupWorkflow = async (
       ...providerEnvironment,
       REA_MCP_TOOL_FAMILIES: options.toolFamilies,
     };
+  if (options.toolCatalogProfile !== undefined)
+    providerEnvironment = {
+      ...providerEnvironment,
+      REA_MCP_TOOL_CATALOG_PROFILE: options.toolCatalogProfile,
+    };
   if (options.pythonRunner === "uv")
     providerEnvironment = {
       ...providerEnvironment,
@@ -253,11 +258,6 @@ const runSetupWorkflow = async (
       REA_PYTHON_RUNNER: "none",
     };
   }
-  if (options.toolCatalogProfile !== undefined)
-    providerEnvironment = {
-      ...providerEnvironment,
-      REA_MCP_TOOL_CATALOG_PROFILE: options.toolCatalogProfile,
-    };
   clientStates = discovery.clientStates;
   progress.clientStates = clientStates;
   // Only an explicit request selects an installation this host cannot run;

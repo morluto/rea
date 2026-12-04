@@ -338,23 +338,17 @@ const parseNuspecDocument = (
   // NuGet's typed getters select children in the default namespace in scope.
   // Authors and description come from its local-name metadata index.
   const metadataNamespace = metadata.lookupNamespaceURI("") ?? "";
+  const metadataElement = (local: string) =>
+    xmlFirstChildNamed(metadata, local, metadataNamespace);
   const metadataText = (local: string): string | null => {
-    const element = xmlFirstChildNamed(metadata, local, metadataNamespace);
+    const element = metadataElement(local);
     return element === undefined ? null : xmlTrimmedDirectText(element);
   };
-  const licenseElement = xmlFirstChildNamed(
-    metadata,
-    "license",
-    metadataNamespace,
-  );
+  const licenseElement = metadataElement("license");
   const licenseType = licenseElement
     ? xmlTrimmedAttribute(licenseElement, "type")?.toLowerCase()
     : undefined;
-  const repositoryElement = xmlFirstChildNamed(
-    metadata,
-    "repository",
-    metadataNamespace,
-  );
+  const repositoryElement = metadataElement("repository");
   return {
     identity: {
       id: metadataText("id"),
@@ -399,12 +393,7 @@ const findNuspec = (
   files: readonly { readonly entry: FileEntry; readonly name: string }[],
   targets: readonly OpcManifestTarget[] | undefined,
   limitations: string[],
-): {
-  readonly member:
-    | { readonly entry: FileEntry; readonly name: string }
-    | undefined;
-  readonly source: "opc-relationship" | "root-nuspec" | undefined;
-} => {
+) => {
   if (targets?.length) {
     const targetKeys = new Set(
       targets.map(({ lookup }) => opcPartNameKey(lookup)),
@@ -418,7 +407,7 @@ const findNuspec = (
         limitations.push(
           "OPC manifest relationships resolve to more than one .nuspec ZIP member; identity was not decoded.",
         );
-        return { member: undefined, source: undefined };
+        return undefined;
       }
       member = file;
     }
@@ -428,7 +417,7 @@ const findNuspec = (
         limitations.push(
           "The OPC manifest relationship matched a .nuspec member by case-insensitive ZIP name.",
         );
-      return { member, source: "opc-relationship" };
+      return { member, source: "opc-relationship" } as const;
     }
     if (targets.length === 1)
       limitations.push(
@@ -441,12 +430,12 @@ const findNuspec = (
   );
   if (rootNuspecs.length > 1) {
     limitations.push(NUPKG_LIMITATIONS.ambiguousRootNuspec);
-    return { member: undefined, source: undefined };
+    return undefined;
   }
-  if (rootNuspecs.length === 1)
-    return { member: rootNuspecs[0], source: "root-nuspec" };
+  const member = rootNuspecs[0];
+  if (member !== undefined) return { member, source: "root-nuspec" } as const;
   limitations.push(NUPKG_LIMITATIONS.noNuspec);
-  return { member: undefined, source: undefined };
+  return undefined;
 };
 
 class RandomAccessZipReader extends Reader<undefined> {
@@ -624,8 +613,7 @@ export const parseNugetNupkg = async (
       limitations,
     });
     const selected = findNuspec(files, relsTargets, limitations);
-    if (selected.member === undefined || selected.source === undefined)
-      return report(null);
+    if (selected === undefined) return report(null);
     if (selected.member.entry.encrypted) {
       limitations.push(
         `Selected .nuspec ${JSON.stringify(selected.member.name)} is encrypted and was not extracted.`,

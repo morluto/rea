@@ -236,9 +236,9 @@ const readTypeDefinition = (
       namespace === undefined || name === undefined
         ? null
         : fullName(namespace, name),
-    fieldStart: current.field.start.value,
+    fieldStart: current.field.start,
     fieldEnd: current.field.end,
-    methodStart: current.method.start.value,
+    methodStart: current.method.start,
     methodEnd: current.method.end,
   };
 };

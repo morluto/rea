@@ -10,6 +10,7 @@ import {
   viewPageBytesWithDigest,
   WIDEST_VIEW_PAGE_COVERAGE,
 } from "./analysisViewPageBudget.js";
+import { pageViewCoverage } from "./analysisViewCoverage.js";
 import { orderedViewRowIndices } from "./selectViewRows.js";
 
 /** These row pages reserve only the page status and full-width counters. */
@@ -124,3 +125,38 @@ export const selectByteBoundedViewRows = <Source, Row>(
   }
   return ok({ rows: selected, total, byte_limited: byteLimited });
 };
+
+/** Page one named facet with the enclosing result included in its byte budget. */
+export const createByteBoundedFacetSelector =
+  <Envelope extends { readonly parent_evidence_id: string }>(
+    view: { readonly offset: number; readonly limit: number },
+    envelope: Envelope,
+    label: string,
+  ) =>
+  <Facet extends string, Source, Row>(
+    facet: Facet,
+    rows: readonly Source[],
+    project: (row: Source) => Row,
+  ) => {
+    const selected = selectByteBoundedViewRows(
+      rows,
+      view,
+      { matches: undefined, project },
+      {
+        parentEvidenceId: envelope.parent_evidence_id,
+        envelope: {
+          ...envelope,
+          page: { facet, items: [] },
+          coverage: PLACEHOLDER_COVERAGE,
+        } as unknown as JsonValue,
+        facet: `${label} ${facet}`,
+      },
+    );
+    if (!selected.ok) return selected;
+    const { rows: items, total } = selected.value;
+    return ok({
+      ...envelope,
+      page: { facet, items },
+      coverage: pageViewCoverage(view.offset, items.length, total),
+    });
+  };

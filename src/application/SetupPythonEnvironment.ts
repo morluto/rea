@@ -12,8 +12,8 @@ const findExecutableInPath = (
 ): string | undefined => {
   const pathVariable =
     platform === "win32"
-      ? environment.PATH ?? environment.Path ?? ""
-      : environment.PATH ?? "";
+      ? (environment.PATH ?? environment.Path ?? "")
+      : (environment.PATH ?? "");
   const directories = [
     ...pathVariable.split(delimiter),
     ...fallbackDirectories,

@@ -1,5 +1,3 @@
-import { accessSync, constants, realpathSync } from "node:fs";
-import { basename, delimiter, isAbsolute } from "node:path";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import {
   accessSync,
@@ -10,7 +8,16 @@ import {
   realpathSync,
   statSync,
 } from "node:fs";
-import { dirname, isAbsolute, join, posix, resolve, win32 } from "node:path";
+import {
+  basename,
+  delimiter,
+  dirname,
+  isAbsolute,
+  join,
+  posix,
+  resolve,
+  win32,
+} from "node:path";
 import {
   CURRENT_ENTRYPOINT_PATH,
   normalizeEntrypointPath,
@@ -95,36 +102,6 @@ export const withoutPackageRunnerIdentity = (
     ),
   );
 
-const resolveRuntimeExecutable = (
-  runtime: JavaScriptRuntime["id"],
-  currentExecPath: string,
-  environment: Readonly<NodeJS.ProcessEnv>,
-  platform: NodeJS.Platform,
-): string => {
-  if (runtime === javaScriptRuntime(process.versions).id) {
-    return currentExecPath;
-  }
-  const pathVariable =
-    platform === "win32"
-      ? environment.PATH ?? environment.Path ?? ""
-      : environment.PATH ?? "";
-  const candidateNames =
-    platform === "win32"
-      ? [`${runtime}.exe`, `${runtime}.cmd`, runtime]
-      : [runtime];
-  for (const directory of pathVariable.split(delimiter)) {
-    if (!directory) continue;
-    for (const candidate of candidateNames) {
-      const fullPath = absoluteCallerPath(`${directory}/${candidate}`);
-      try {
-        accessSync(fullPath, constants.X_OK);
-        return fullPath;
-      } catch {
-        // Continue searching PATH.
-      }
-    }
-  }
-  return runtime;
 /** A supported managed shim owns both the script and interpreter. */
 export const managedClientLauncher = (
   entrypoint: string | undefined,
@@ -180,6 +157,38 @@ export const defaultClientRegistrationBlocker = (
   return undefined;
 };
 
+const resolveRuntimeExecutable = (
+  runtime: JavaScriptRuntime["id"],
+  currentExecPath: string,
+  environment: Readonly<NodeJS.ProcessEnv>,
+  platform: NodeJS.Platform,
+): string => {
+  if (runtime === javaScriptRuntime(process.versions).id) {
+    return currentExecPath;
+  }
+  const pathVariable =
+    platform === "win32"
+      ? (environment.PATH ?? environment.Path ?? "")
+      : (environment.PATH ?? "");
+  const candidateNames =
+    platform === "win32"
+      ? [`${runtime}.exe`, `${runtime}.cmd`, runtime]
+      : [runtime];
+  for (const directory of pathVariable.split(delimiter)) {
+    if (!directory) continue;
+    for (const candidate of candidateNames) {
+      const fullPath = absoluteCallerPath(`${directory}/${candidate}`);
+      try {
+        accessSync(fullPath, constants.X_OK);
+        return fullPath;
+      } catch {
+        // Continue searching PATH.
+      }
+    }
+  }
+  return runtime;
+};
+
 /** Bind the selected REA entrypoint to the runtime already executing setup. */
 export const currentClientRegistrationCommand = (
   selection: {
@@ -198,27 +207,23 @@ export const currentClientRegistrationCommand = (
   if (entrypointPath === undefined || entrypointPath.length === 0) return [];
   const currentRuntime = javaScriptRuntime(process.versions).id;
   const targetRuntime = selection.runtime ?? currentRuntime;
-  const executable = resolveRuntimeExecutable(
-    targetRuntime,
-    process.execPath,
-    environment,
-    platform,
-  );
-  return [
-    registrationRuntimePath(
-      executable,
+  // A managed shim binds this process's runtime, so it applies only when no other runtime was chosen.
+  if (targetRuntime === currentRuntime) {
+    const managed = managedClientLauncher(
+      entrypointPath,
+      environment,
+      platform,
+    );
+    if (managed !== undefined) return aubeShimRegistration(managed);
+  }
+  const runtime = registrationRuntimePath(
+    resolveRuntimeExecutable(
       targetRuntime,
+      process.execPath,
       environment,
       platform,
     ),
-    registrationEntrypointPath(entrypointPath, environment, platform),
-    "mcp",
-  ];
-  const managed = managedClientLauncher(entrypointPath, environment, platform);
-  if (managed !== undefined) return aubeShimRegistration(managed);
-  const runtime = registrationRuntimePath(
-    process.execPath,
-    javaScriptRuntime(process.versions).id,
+    targetRuntime,
     environment,
     platform,
   );
@@ -854,14 +859,6 @@ export const classifyClientRegistrationCommand = (
   inspectClientRegistrationCommand(command, currentCommandPath, lookup)
     .identity;
 
-const isJavaScriptRuntimeExecutable = (interpreter: string): boolean => {
-  const binary = basename(interpreter).toLowerCase();
-  return (
-    binary === "node" ||
-    binary === "node.exe" ||
-    binary === "bun" ||
-    binary === "bun.exe"
-  );
 /** A saved wrapper around an Aube shim, with its fallback runtime. */
 const inspectManagedShimCommand = (
   managed: NonNullable<ReturnType<typeof registeredAubeShim>>,
@@ -888,6 +885,16 @@ const inspectManagedShimCommand = (
   };
 };
 
+const isJavaScriptRuntimeExecutable = (interpreter: string): boolean => {
+  const binary = basename(interpreter).toLowerCase();
+  return (
+    binary === "node" ||
+    binary === "node.exe" ||
+    binary === "bun" ||
+    binary === "bun.exe"
+  );
+};
+
 const inspectDirectRegistrationCommand = (
   command: readonly string[],
   currentCommandPath: string | undefined,
@@ -895,14 +902,13 @@ const inspectDirectRegistrationCommand = (
 ): ClientRegistrationCommandFacts => {
   const currentPathAvailable =
     currentCommandPath !== undefined && currentCommandPath.length > 0;
+  const managed = registeredAubeShim(command);
+  if (managed !== undefined)
+    return inspectManagedShimCommand(managed, currentCommandPath);
   if (
     command.length === 3 &&
     (command[2] === "mcp" || command[2] === "--mcp")
   ) {
-  const managed = registeredAubeShim(command);
-  if (managed !== undefined)
-    return inspectManagedShimCommand(managed, currentCommandPath);
-  if (command.length === 3 && command[2] === "mcp") {
     const interpreter = command[0] ?? "";
     const entrypoint = command[1] ?? "";
     if (!isAbsolute(interpreter) || !isAbsolute(entrypoint))
@@ -927,11 +933,15 @@ const inspectDirectRegistrationCommand = (
       interpreter,
       process.execPath,
     );
+    // Another JavaScript runtime (for example Bun chosen during setup) may own
+    // the script; its entrypoint decides ownership below.
     if (
       interpreterIdentity !== "owned" &&
-      !isJavaScriptRuntimeExecutable(interpreter)
-    )
-    if (interpreterIdentity !== "owned") {
+      !(
+        interpreterIdentity === "foreign" &&
+        isJavaScriptRuntimeExecutable(interpreter)
+      )
+    ) {
       if (!currentPathAvailable)
         return {
           identity: "unknown",
