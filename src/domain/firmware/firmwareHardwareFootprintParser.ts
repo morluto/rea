@@ -24,6 +24,8 @@ import {
 import type { SubsystemFlags } from "./firmwareHardwareFootprintRiscv.js";
 import {
   discoverRiscvStreamsSteps,
+  emptySubsystemFlags,
+  mergeSubsystemFlags,
   selectActiveRiscvSummary,
   walkRiscvInstructionStream,
 } from "./firmwareHardwareFootprintRiscvCandidates.js";
@@ -34,11 +36,8 @@ import {
   buildSortedApertures,
   classifyMmioPageRole,
   createDiscoveryRangePredicate,
-  emptySubsystemFlags,
-  mergeSubsystemFlags,
+  discoverXtensaStreamSteps,
   resolveStreamExaminedBytes,
-  scanEspLiteralEvidence,
-  walkXtensaInstructionStream,
   type ApertureBucket,
   type StreamDiscovery,
 } from "./firmwareHardwareFootprintXtensa.js";
@@ -290,27 +289,18 @@ const discoverOptionalStreams = function* (
     riscvConsumedBytesOverride: null,
   };
   if (hint === null || hint === "xtensa") {
-    const xt = yield* walkXtensaInstructionStream(
+    const base32 = Number(
+      ((options.baseAddressHint ?? 0n) + BigInt(options.scanOffset)) &
+        0xffff_ffffn,
+    );
+    const xt = yield* discoverXtensaStreamSteps(
       options.scanBytes,
-      () => false,
+      base32,
       isInDiscoveryRange,
     );
     discovery.xtensaSignals = xt.xtensaSignals;
     discovery.xtensaConsumedBytes = xt.consumedBytes;
-    if (
-      !discovery.espPeripheralSeen &&
-      (hint === "xtensa" || xt.xtensaSignals >= 2)
-    ) {
-      const base32 = Number(
-        ((options.baseAddressHint ?? 0n) + BigInt(options.scanOffset)) &
-          0xffff_ffffn,
-      );
-      discovery.espPeripheralSeen = yield* scanEspLiteralEvidence(
-        options.scanBytes,
-        base32,
-        isInDiscoveryRange,
-      );
-    }
+    discovery.espPeripheralSeen = xt.espPeripheralSeen;
   }
   return discovery;
 };

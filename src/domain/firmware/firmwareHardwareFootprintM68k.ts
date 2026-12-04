@@ -190,21 +190,23 @@ const stepM68kGroup5 = (
     : emitCompleteEa(scanBytes, off + 2, ext, { ea, onAddress });
 };
 
+const isM68kAluRegOnlyOp = (opword: number, opmode: number): boolean => {
+  if (opmode < 4 || opmode > 6) return false;
+  if ((opword & 0xf130) === 0x9100 || (opword & 0xf130) === 0xd100) return true;
+  if ((opword & 0xf138) === 0xb108) return true;
+  if ((opword & 0xf1f0) === 0x8100 || (opword & 0xf1f0) === 0xc100) return true;
+  return (opword & 0xf1f0) === 0xc140 || (opword & 0xf1f8) === 0xc188;
+};
+
 const stepM68kAluEa = (
   scanBytes: Buffer,
   off: number,
   opword: number,
   onAddress: (addr: bigint) => void,
 ): number => {
+  if ((opword & 0xf1b0) === 0x8140) return off + 4;
   const opmode = (opword >>> 6) & 7;
-  const isRegRegSpecial =
-    (((opword & 0xf130) === 0x9100 || (opword & 0xf130) === 0xd100) &&
-      opmode >= 4 &&
-      opmode <= 6) ||
-    ((opword & 0xf138) === 0xb108 && opmode >= 4 && opmode <= 6) ||
-    (opword & 0xf1f0) === 0x8100 ||
-    ((opword & 0xf100) === 0xc100 && opmode >= 4 && opmode <= 6);
-  if (isRegRegSpecial) return off + 2;
+  if (isM68kAluRegOnlyOp(opword, opmode)) return off + 2;
   const sz: M68kSize =
     opmode === 2 || opmode === 6 || opmode === 7
       ? "long"

@@ -449,3 +449,64 @@ describe("firmwareHardwareFootprint A32, RV64, and mtvec invariants", () => {
     }
   });
 });
+
+describe("firmwareHardwareFootprint M68k AND.L and shared Xtensa L32R", () => {
+  it("decodes M68k AND.L absolute-long writes and aligns unhinted Xtensa discovery with shared L32R boundaries", () => {
+    const m68kAnd = Buffer.from([
+      0xc1,
+      0xb9,
+      0x40,
+      0x00,
+      0x10,
+      0x08, // and.l d0, ($40001008).l
+      0xc1,
+      0x41, // exg d0, d1 (2 bytes)
+    ]);
+    const m68kRes = inspectFirmwareHardwareFootprint({
+      artifactPath: "/fw/m68k_and.bin",
+      artifactSha256: "d".repeat(64),
+      artifactSizeBytes: m68kAnd.length,
+      architectureHint: "m68k",
+      baseAddressHint: null,
+      scanOffset: 0,
+      scanBytes: m68kAnd,
+      truncatedByScanBudget: false,
+      maxApertures: 64,
+      maxRepresentationBytes: 1_048_576,
+    });
+    expect(m68kRes.ok).toBe(true);
+    if (m68kRes.ok) {
+      expect(m68kRes.value.coverage.examined_bytes).toBe(8);
+      expect(m68kRes.value.mmio_apertures[0]).toMatchObject({
+        page_base_address: "0x40001000",
+        distinct_offsets: ["0x8"],
+      });
+    }
+
+    const xtShared = Buffer.from([
+      0x0f, 0x0d, 0x00, 0x00, 0x00, 0x40, 0xf4, 0x3f, 0x21, 0xff, 0xff, 0x31,
+      0xfe, 0xff,
+    ]);
+    const xtRes = inspectFirmwareHardwareFootprint({
+      artifactPath: "/fw/xt_shared_l32r.bin",
+      artifactSha256: "e".repeat(64),
+      artifactSizeBytes: xtShared.length,
+      architectureHint: null,
+      baseAddressHint: null,
+      scanOffset: 0,
+      scanBytes: xtShared,
+      truncatedByScanBudget: false,
+      maxApertures: 64,
+      maxRepresentationBytes: 1_048_576,
+    });
+    expect(xtRes.ok).toBe(true);
+    if (xtRes.ok) {
+      expect(xtRes.value.architecture_candidates[0]?.architecture).toBe(
+        "xtensa",
+      );
+      expect(xtRes.value.mmio_apertures[0]?.page_base_address).toBe(
+        "0x3ff44000",
+      );
+    }
+  });
+});

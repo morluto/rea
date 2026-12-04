@@ -1,6 +1,9 @@
 import { readUint32At } from "../binaryContainer.js";
 import { boundedList } from "../boundedList.js";
-import { collectXtensaCandidatesSteps } from "./firmwareLiteralPoolDecoders.js";
+import {
+  type PoolByteBitset,
+  collectXtensaCandidatesSteps,
+} from "./firmwareLiteralPoolDecoders.js";
 import { filterPoolSlotOverlapsSteps } from "./firmwareLiteralPoolOverlaps.js";
 import {
   formatFootprintHex,
@@ -11,13 +14,9 @@ import {
 import type { SubsystemFlags } from "./firmwareHardwareFootprintRiscv.js";
 import {
   buildRiscvFootprintCandidates,
-  emptySubsystemFlags,
-  mergeSubsystemFlags,
   selectActiveRiscvSummary,
   type RiscvDiscoveryBundle,
 } from "./firmwareHardwareFootprintRiscvCandidates.js";
-
-export { emptySubsystemFlags, mergeSubsystemFlags };
 
 export interface StreamDiscovery {
   xtensaSignals: number;
@@ -156,65 +155,63 @@ export const buildSortedApertures = (
   return apertures;
 };
 
-const isSkippableXtensaLiteralWord = (
-  scanBytes: Buffer,
-  off: number,
-  isInImageRange?: (addr: bigint) => boolean,
-): boolean => {
-  if ((off & 3) !== 0 || off + 4 > scanBytes.length) return false;
-  const w = readUint32At(scanBytes, off, true);
-  if (w === 0) return true;
-  if ((w & 3) !== 0) return false;
-  const addr = BigInt(w >>> 0);
-  return isInImageRange?.(addr) !== true && isEspPeripheralPage(addr & ~0xfffn);
+const nextMappedAlign4Offset = (baseAddress: number, off: number): number => {
+  const rem = ((baseAddress >>> 0) + off) & 3;
+  return off + (4 - rem);
 };
 
-const isXtensa24BitSignal = (
+function* scanXtensaEntriesAndConsumedSteps(
   scanBytes: Buffer,
-  off: number,
-  b0: number,
-  op0: number,
-): boolean =>
-  (b0 === 0x36 && (scanBytes[off + 1]! & 0xf) === 0x1) || op0 === 0x1;
-
-export function* walkXtensaInstructionStream(
-  scanBytes: Buffer,
-  shouldStop?: () => boolean,
-  isInImageRange?: (addr: bigint) => boolean,
+  baseAddress32: number,
+  confirmedPoolBytes: PoolByteBitset,
 ): Generator<
   "step",
-  { readonly xtensaSignals: number; readonly consumedBytes: number },
+  { readonly entryCount: number; readonly consumedBytes: number },
   void
 > {
-  let xtensaSignals = 0;
+  let entryCount = 0;
   let off = 0;
   let nextYield = 0x4000;
-  while (off < scanBytes.length) {
-    if (shouldStop?.() === true) break;
+  const scanEnd = scanBytes.length;
+  while (off + 2 <= scanEnd) {
     if (off >= nextYield) {
       yield "step";
       nextYield = off + 0x4000;
     }
-    if (isSkippableXtensaLiteralWord(scanBytes, off, isInImageRange)) {
-      off += 4;
+    if (confirmedPoolBytes.hasByte(off)) {
+      const poolEnd = Math.min(
+        scanEnd,
+        nextMappedAlign4Offset(baseAddress32, off),
+      );
+      off = poolEnd > off ? poolEnd : off + 1;
       continue;
     }
     const b0 = scanBytes[off]!;
-    const op0 = b0 & 0xf;
-    if (op0 >= 0x8 && op0 <= 0xd) {
-      if (off + 2 > scanBytes.length) break;
+    const op0 = b0 & 0x0f;
+    const width = op0 >= 0x0e ? 1 : op0 >= 0x08 ? 2 : 3;
+    if (width > 1 && confirmedPoolBytes.overlaps(off, width)) {
+      off += 1;
+      continue;
+    }
+    if (op0 >= 0x0e) {
+      off = Math.min(scanEnd, nextMappedAlign4Offset(baseAddress32, off));
+      continue;
+    }
+    if (op0 >= 0x08) {
       off += 2;
       continue;
     }
-    if (op0 <= 0x7) {
-      if (off + 3 > scanBytes.length) break;
-      if (isXtensa24BitSignal(scanBytes, off, b0, op0)) xtensaSignals += 1;
-      off += 3;
+    if (off + 3 > scanEnd) break;
+    const b1 = scanBytes[off + 1]!;
+    const b2 = scanBytes[off + 2]!;
+    if (b0 === 0 && b1 === 0 && b2 === 0) {
+      off = Math.min(scanEnd, nextMappedAlign4Offset(baseAddress32, off));
       continue;
     }
-    off += 1;
+    if (b0 === 0x36 && (b1 & 0x0f) === 0x01) entryCount += 1;
+    off += 3;
   }
-  return { xtensaSignals, consumedBytes: off };
+  return { entryCount, consumedBytes: off };
 }
 
 export const createDiscoveryRangePredicate = (
@@ -239,11 +236,19 @@ export const createDiscoveryRangePredicate = (
     bases.some((start) => addr >= start && addr < start + size);
 };
 
-export function* scanEspLiteralEvidence(
+export function* discoverXtensaStreamSteps(
   scanBytes: Buffer,
   baseAddress32: number,
   isInImageRange: (addr: bigint) => boolean,
-): Generator<"step", boolean, void> {
+): Generator<
+  "step",
+  {
+    readonly xtensaSignals: number;
+    readonly consumedBytes: number;
+    readonly espPeripheralSeen: boolean;
+  },
+  void
+> {
   const raw = yield* collectXtensaCandidatesSteps(
     scanBytes,
     baseAddress32,
@@ -254,11 +259,15 @@ export function* scanEspLiteralEvidence(
     raw.candidates,
     scanBytes.length,
   );
+  let confirmedLoads = 0;
+  let espPeripheralSeen = false;
   for (let i = 0; i < raw.candidates.length; i += 1) {
     if (i > 0 && (i & 0x3fff) === 0) yield "step";
     const insnOff = raw.candidates.insnOffsetAt(i);
     const insnSize = raw.candidates.insnSizeAt(i);
     if (confirmedPoolBytes.overlaps(insnOff, insnSize)) continue;
+    confirmedLoads += 1;
+    if (espPeripheralSeen) continue;
     const loaded = readUint32At(
       scanBytes,
       raw.candidates.poolOffsetAt(i),
@@ -267,10 +276,20 @@ export function* scanEspLiteralEvidence(
     if (loaded === undefined) continue;
     const addr = BigInt(loaded >>> 0);
     if (!isInImageRange(addr) && isEspPeripheralPage(addr & ~0xfffn)) {
-      return true;
+      espPeripheralSeen = true;
     }
   }
-  return false;
+  const { entryCount, consumedBytes } =
+    yield* scanXtensaEntriesAndConsumedSteps(
+      scanBytes,
+      baseAddress32,
+      confirmedPoolBytes,
+    );
+  return {
+    xtensaSignals: confirmedLoads + raw.outOfImageTargets + entryCount,
+    consumedBytes,
+    espPeripheralSeen,
+  };
 }
 
 export const buildXtensaFootprintCandidate = (spec: {
