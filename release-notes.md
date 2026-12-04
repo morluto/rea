@@ -473,6 +473,7 @@
 * **esp-nvs:** track claims by selected chunk ([#15765](https://github.com/morluto/rea/issues/15765)) ([79855af](https://github.com/morluto/rea/commit/79855af75597d25157a23fb51dd2570036c82d55))
 * **evaluation:** summarize scenario totals in one pass ([#16481](https://github.com/morluto/rea/issues/16481)) ([5cfc8ed](https://github.com/morluto/rea/commit/5cfc8edb98caf86224d4e5a67af501dde52948c1))
 * **evidence:** compare bundle history prefixes directly ([#16173](https://github.com/morluto/rea/issues/16173)) ([c455a85](https://github.com/morluto/rea/commit/c455a85916b6a64abc15753a5724bbdfe53f1696))
+* **evidence:** derive managed method status from diagnostics ([#16525](https://github.com/morluto/rea/issues/16525)) ([d955fa2](https://github.com/morluto/rea/commit/d955fa2b02fb314b220ea4a6d0023acc014399a8))
 * **evidence:** reuse canonical manifest ordering ([#15574](https://github.com/morluto/rea/issues/15574)) ([cb9e54a](https://github.com/morluto/rea/commit/cb9e54afbb43dbde9ee633e9912646e3f4399a2b))
 * **evidence:** reuse observed file reports for binary metadata ([#15161](https://github.com/morluto/rea/issues/15161)) ([546f94f](https://github.com/morluto/rea/commit/546f94f76678879c088e1779784a3c389ff2bcd1))
 * **evidence:** share artifact inventory index lookup ([#16498](https://github.com/morluto/rea/issues/16498)) ([19c113a](https://github.com/morluto/rea/commit/19c113a89351bdd8fd1062639b6fb1025eaaeded))
