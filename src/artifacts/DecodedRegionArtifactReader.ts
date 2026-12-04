@@ -11,6 +11,7 @@ import type {
 } from "../domain/firmware/regionDecoder.js";
 import {
   ArtifactReaderFailure,
+  malformedFormatFailure,
   malformedArtifact,
   copyArtifactEntry,
   assertProducedEntry,
@@ -292,10 +293,10 @@ export class DecodedRegionArtifactReader<Image> implements ArtifactReader {
 
   #failure(failure: RegionDecodeFailure): ArtifactReaderFailure {
     return failure.kind === "malformed"
-      ? malformedArtifact(
+      ? malformedFormatFailure(
           this.format,
-          `${this.#decoding.label} is malformed: ${failure.message}`,
-        )
+          this.#decoding.label,
+        )(failure.message)
       : new ArtifactReaderFailure(
           "limit",
           `${this.#decoding.label} exceeds a fixed limit: ${failure.message}`,

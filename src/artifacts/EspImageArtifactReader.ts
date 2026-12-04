@@ -18,6 +18,7 @@ import {
 } from "../domain/firmware/espImageStructures.js";
 import {
   ArtifactReaderFailure,
+  malformedFormatFailure,
   malformedArtifact,
 } from "../resources/index.js";
 import { readEspFlashRange } from "./EspFlashRegionReads.js";
@@ -180,7 +181,4 @@ const flashDumpLimitation = (
 const decodeFailure = (failure: EspImageFailure): ArtifactReaderFailure =>
   failure.kind === "unsupported"
     ? new ArtifactReaderFailure("unavailable", failure.message)
-    : malformedArtifact(
-        "esp-image",
-        `${LABEL} is malformed: ${failure.message}`,
-      );
+    : malformedFormatFailure("esp-image", LABEL)(failure.message);
