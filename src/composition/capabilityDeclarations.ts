@@ -1,3 +1,4 @@
+import { CDP_BROWSER_PROVIDER_IDENTITY } from "../domain/comparisonEvidenceIdentity.js";
 // oxlint-disable max-lines -- Keep the exhaustive static provenance bindings together; this table has no execution or host-availability logic.
 import { UEFI_PROVIDER_IDENTITY } from "../uefi/UefiProviderIdentity.js";
 import type { ProviderIdentity } from "../ports/AnalysisProvider.js";
@@ -17,7 +18,6 @@ import {
   SAZ_CAPTURE_PROVIDER_IDENTITY,
 } from "../browser/history/CaptureProviderIdentities.js";
 import {
-  CDP_BROWSER_PROVIDER_IDENTITY,
   CDP_ELECTRON_PROVIDER_IDENTITY,
   PLAYWRIGHT_BROWSER_SCENARIO_PROVIDER_IDENTITY,
   PLAYWRIGHT_ELECTRON_ACTIVE_PROVIDER_IDENTITY,

@@ -1,3 +1,11 @@
+import {
+  classifyProviderFailure,
+  type ProviderFailureDialect,
+} from "../providers/classifyProviderFailure.js";
+import { CDP_BROWSER_PROVIDER_IDENTITY } from "../domain/comparisonEvidenceIdentity.js";
+import { comparePngScreenshots } from "../domain/pngVisualDiff.js";
+import { ProviderAdapterError } from "../domain/providerAdapterError.js";
+import { BrowserObservationError } from "../domain/browserObservationError.js";
 import type { Evidence } from "../domain/evidence.js";
 import type {
   InspectWebPageInput,
@@ -18,6 +26,7 @@ import {
 } from "../domain/webMcpDiscovery.js";
 import {
   browserCaptureComparisonSchema,
+  compareBrowserCaptures,
   type BrowserCaptureComparisonRequest,
 } from "../domain/browserCaptureComparison.js";
 import {
@@ -28,10 +37,11 @@ import {
 } from "../domain/webScreenshot.js";
 import {
   AnalysisCapabilityUnavailableError,
+  AnalysisInputError,
   AnalysisOutputError,
   cancelledBy,
 } from "../domain/analysisErrorCore.js";
-import type { AnalysisError } from "../domain/analysisErrorBase.js";
+import { AnalysisError } from "../domain/analysisErrorBase.js";
 import { err, ok, type Result } from "../domain/result.js";
 import type { ExecutionOptions } from "../ports/AnalysisProvider.js";
 import type { BrowserObservationPort } from "../ports/BrowserObservationPort.js";
@@ -192,44 +202,45 @@ export const discoverWebMcpTools = async (
  * comparison links the retained records it read.
  */
 export const compareWebCaptureEvidence = (
-  browser: BrowserObservationPort | undefined,
   request: unknown,
   lookup?: EvidenceLookup,
 ): Promise<Result<Evidence, AnalysisError>> =>
-  compareResolvedWebCaptures(browser, () =>
+  compareResolvedWebCaptures(() =>
     admitBrowserCaptureComparison(request, lookup),
   );
 
 /** Compare a request its adapter already parsed, reusing its inline captures. */
 export const compareParsedWebCaptureEvidence = (
-  browser: BrowserObservationPort | undefined,
   request: BrowserCaptureComparisonRequest,
   lookup?: EvidenceLookup,
 ): Promise<Result<Evidence, AnalysisError>> =>
-  compareResolvedWebCaptures(browser, () =>
+  compareResolvedWebCaptures(() =>
     resolveBrowserCaptureComparison(request, lookup),
   );
 
 const compareResolvedWebCaptures = async (
-  browser: BrowserObservationPort | undefined,
   resolve: () => Result<ResolvedBrowserCaptureComparison, AnalysisError>,
 ): Promise<Result<Evidence, AnalysisError>> => {
-  const ready = requireBrowser(browser, "compare_web_captures");
-  if (!ready.ok) return ready;
   const resolved = resolve();
   if (!resolved.ok) return resolved;
   const { input, sources } = resolved.value;
-  const compared = await ready.value.compareCaptures(input);
-  return compared.ok
-    ? browserEvidence(
-        "compare_web_captures",
-        input,
-        compared.value,
-        ready.value.identity(),
-        {},
-        sources,
-      )
-    : compared;
+  try {
+    return browserEvidence(
+      "compare_web_captures",
+      input,
+      compareBrowserCaptures(input),
+      CDP_BROWSER_PROVIDER_IDENTITY,
+      {},
+      sources,
+    );
+  } catch (cause) {
+    return err(
+      classifyProviderFailure(
+        cause,
+        comparisonFailureDialect("compare_web_captures"),
+      ),
+    );
+  }
 };
 
 /** Capture one visible-viewport screenshot for the requested target. */
@@ -256,22 +267,47 @@ export const captureWebScreenshot = async (
 
 /** Compare two self-verifying PNG artifacts without external access. */
 export const compareWebScreenshotEvidence = async (
-  browser: BrowserObservationPort | undefined,
   input: CompareWebScreenshotsInput,
 ): Promise<Result<Evidence, AnalysisError>> => {
-  const ready = requireBrowser(browser, "compare_web_screenshots");
-  if (!ready.ok) return ready;
-  const compared = await ready.value.compareScreenshots(input);
-  return compared.ok
-    ? browserEvidence(
-        "compare_web_screenshots",
-        input,
-        compared.value,
-        ready.value.identity(),
-        {},
-      )
-    : compared;
+  try {
+    return browserEvidence(
+      "compare_web_screenshots",
+      input,
+      comparePngScreenshots(input),
+      CDP_BROWSER_PROVIDER_IDENTITY,
+      {},
+    );
+  } catch (cause) {
+    if (cause instanceof TypeError)
+      return err(
+        new AnalysisInputError("compare_web_screenshots", { cause }, [
+          { path: [], reason: "invalid_format", message: cause.message },
+        ]),
+      );
+    return err(
+      classifyProviderFailure(
+        cause,
+        comparisonFailureDialect("compare_web_screenshots"),
+      ),
+    );
+  }
 };
+
+const comparisonFailureDialect = (
+  operation: "compare_web_captures" | "compare_web_screenshots",
+): ProviderFailureDialect => ({
+  operation,
+  providerId: CDP_BROWSER_PROVIDER_IDENTITY.id,
+  attribute: (error) =>
+    error instanceof BrowserObservationError
+      ? error.forOperation(operation)
+      : error,
+  unclassified: (cause, details) =>
+    new ProviderAdapterError(CDP_BROWSER_PROVIDER_IDENTITY.id, operation, {
+      ...details,
+      cause,
+    }),
+});
 
 const requireBrowser = (
   browser: BrowserObservationPort | undefined,
