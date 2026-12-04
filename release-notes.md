@@ -298,6 +298,7 @@
 * **analysis:** share mapping limitation representation ([#16394](https://github.com/morluto/rea/issues/16394)) ([0f3e495](https://github.com/morluto/rea/commit/0f3e4955ac26038d852049b25577f92f2b8fa1e0))
 * **analysis:** share unknown relationship endpoint construction ([#16377](https://github.com/morluto/rea/issues/16377)) ([8bb23fb](https://github.com/morluto/rea/commit/8bb23fb25170b471068c70432615c50999fc8b4f))
 * **analysis:** share unknown return-field projection ([#16409](https://github.com/morluto/rea/issues/16409)) ([f7de74a](https://github.com/morluto/rea/commit/f7de74a2ac5791ac233f243fd3b6daffa98e8742))
+* **android:** classify runtime families with components ([#16630](https://github.com/morluto/rea/issues/16630)) ([dbd1495](https://github.com/morluto/rea/commit/dbd14959ca887d8ce7d2fd59f51dff0ab9373203))
 * **android:** share boot component placement ([#16110](https://github.com/morluto/rea/issues/16110)) ([cccee45](https://github.com/morluto/rea/commit/cccee4500d1054355a1ca2e01f1332cdf61ef994))
 * **android:** share class member page selection ([#16620](https://github.com/morluto/rea/issues/16620)) ([2bcd26a](https://github.com/morluto/rea/commit/2bcd26a90330af2188c35b965815bf083ccbb27d))
 * **android:** share named member paging ([#15850](https://github.com/morluto/rea/issues/15850)) ([1f51cd9](https://github.com/morluto/rea/commit/1f51cd9adfe644ea9a174e85045b21c11c57517b))
