@@ -6,6 +6,7 @@ import type { Evidence } from "../../domain/evidence.js";
 import { err, type Result } from "../../domain/result.js";
 import {
   CAPA_FILE_BYTES,
+  CAPA_RULE_BYTES,
   CAPA_RULE_FILES,
   capaMatchesSchema,
   INSPECT_CAPA_MATCHES_OPERATION,
@@ -131,6 +132,7 @@ const validReport = (
         ...settings,
         max_file_bytes: input.max_file_bytes ?? CAPA_FILE_BYTES.default_value,
         max_rule_files: input.max_rule_files ?? CAPA_RULE_FILES.default_value,
+        max_rule_bytes: input.max_rule_bytes ?? CAPA_RULE_BYTES.default_value,
       }) &&
     report.coverage.matched_rules === report.rules.length &&
     report.coverage.listed_match_addresses === listed &&

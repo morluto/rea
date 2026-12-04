@@ -70,8 +70,10 @@ import { analysisSettingLimit } from "../domain/analysisSettingDefinitions.js";
 import { err, ok, type Result } from "../domain/result.js";
 import {
   CAPA_FILE_BYTES,
+  CAPA_RULE_BYTES,
   CAPA_RULE_FILES,
   capaFileBytesLimit,
+  capaRuleBytesLimit,
   capaRuleFilesLimit,
   INSPECT_CAPA_MATCHES_OPERATION,
   type CapaMatches,
@@ -122,6 +124,8 @@ interface ReadPhase {
 interface CompletedAdmittedFiles {
   rule: CompletedFileIdentity | undefined;
   target: CompletedFileIdentity | undefined;
+  /** Rule bytes staged before the rule file being staged. */
+  ruleBytesStaged: number;
 }
 
 /** The caller's rules as staged into the snapshot, and the digest that binds them. */
@@ -469,6 +473,7 @@ const buildCapaMatchesReport = (
   settings: CapaScanSettings,
   maxFileBytes: number,
   maxRuleFiles: number,
+  maxRuleBytes: number,
   parsed: CapaParsedResult,
 ): CapaMatches => ({
   artifact: {
@@ -504,6 +509,7 @@ const buildCapaMatchesReport = (
     ...settings,
     max_file_bytes: maxFileBytes,
     max_rule_files: maxRuleFiles,
+    max_rule_bytes: maxRuleBytes,
   },
   limitations: limitations(input, parsed, settings),
 });
@@ -554,6 +560,7 @@ export class CapaMatchesProvider implements CapaMatchesPort {
     const platform = this.options.platform ?? HOST_PLATFORM.platform;
     const maxFileBytes = input.max_file_bytes ?? CAPA_FILE_BYTES.default_value;
     const maxRuleFiles = input.max_rule_files ?? CAPA_RULE_FILES.default_value;
+    const maxRuleBytes = input.max_rule_bytes ?? CAPA_RULE_BYTES.default_value;
     const refusal = pathInputRefusal(input, platform);
     if (refusal !== undefined) return err(refusal);
     const command = this.options.selectCommand();
@@ -562,6 +569,7 @@ export class CapaMatchesProvider implements CapaMatchesPort {
     const completedFiles: CompletedAdmittedFiles = {
       rule: undefined,
       target: undefined,
+      ruleBytesStaged: 0,
     };
     try {
       return ok(
@@ -577,6 +585,7 @@ export class CapaMatchesProvider implements CapaMatchesPort {
               settings,
               maxFileBytes,
               maxRuleFiles,
+              maxRuleBytes,
               signal,
               (next) => {
                 phase = next;
@@ -591,6 +600,7 @@ export class CapaMatchesProvider implements CapaMatchesPort {
         input,
         phase,
         maxFileBytes,
+        maxRuleBytes,
         completedFiles,
       );
       return err(
@@ -629,8 +639,8 @@ export class CapaMatchesProvider implements CapaMatchesPort {
   async #stageRules(
     snapshot: PrivateScanSnapshot,
     rulesPath: string,
-    maxFileBytes: number,
     maxRuleFiles: number,
+    maxRuleBytes: number,
     signal: AbortSignal | undefined,
     setPhase: (phase: ReadPhase) => void,
     completedFiles: CompletedAdmittedFiles,
@@ -676,13 +686,17 @@ export class CapaMatchesProvider implements CapaMatchesPort {
         description: "rule file",
       });
       completedFiles.rule = undefined;
+      completedFiles.ruleBytesStaged = bytes;
+      // Every rule file draws on one shared allowance, enforced before and
+      // while each file is copied, so the snapshot never holds more than
+      // max_rule_bytes of rules.
       const staged = await stageSnapshotFile(
         this.#scanOwner(),
         snapshot,
         {
           sourcePath,
           destinationPath: pathApi.join(stagedRoot, ...parts),
-          maxFileBytes,
+          maxFileBytes: maxRuleBytes - bytes,
         },
         signal,
         {
@@ -713,6 +727,7 @@ export class CapaMatchesProvider implements CapaMatchesPort {
     settings: CapaScanSettings,
     maxFileBytes: number,
     maxRuleFiles: number,
+    maxRuleBytes: number,
     signal: AbortSignal | undefined,
     setPhase: (phase: ReadPhase) => void,
     completedFiles: CompletedAdmittedFiles,
@@ -723,8 +738,8 @@ export class CapaMatchesProvider implements CapaMatchesPort {
         : await this.#stageRules(
             snapshot,
             input.rules_path,
-            maxFileBytes,
             maxRuleFiles,
+            maxRuleBytes,
             signal,
             setPhase,
             completedFiles,
@@ -800,6 +815,7 @@ export class CapaMatchesProvider implements CapaMatchesPort {
             settings,
             maxFileBytes,
             maxRuleFiles,
+            maxRuleBytes,
             completed,
           ),
         );
@@ -830,6 +846,7 @@ export class CapaMatchesProvider implements CapaMatchesPort {
         settings,
         maxFileBytes,
         maxRuleFiles,
+        maxRuleBytes,
         parsed,
       );
     } catch (cause: unknown) {
@@ -955,6 +972,7 @@ export class CapaMatchesProvider implements CapaMatchesPort {
     input: InspectCapaMatchesInput,
     phase: ReadPhase | undefined,
     maxFileBytes: number,
+    maxRuleBytes: number,
     completedFiles: CompletedAdmittedFiles,
   ) {
     const read = phase ?? {
@@ -971,28 +989,45 @@ export class CapaMatchesProvider implements CapaMatchesPort {
         path: read.path,
         description: read.description,
         field: read.field,
-        fileSize: (failure) =>
-          parseLimitConstraint(
+        fileSize: (failure) => {
+          const observed =
+            failure.observedBytes !== undefined &&
+            failure.observedBytes <= BigInt(Number.MAX_SAFE_INTEGER)
+              ? Number(failure.observedBytes)
+              : undefined;
+          // A rule file is refused by the shared rule allowance, which
+          // already holds the rule files staged before it.
+          const ruleRequired =
+            observed === undefined
+              ? undefined
+              : completedFiles.ruleBytesStaged + observed;
+          const isRule = read.field === "rules_path";
+          return parseLimitConstraint(
             OPERATION,
             "file-size",
             decodeLimit(
               CAPA_SCAN_FORMAT,
               failure.message,
-              { name: "max_file_bytes", maximum: maxFileBytes },
+              isRule
+                ? { name: "max_rule_bytes", maximum: maxRuleBytes }
+                : { name: "max_file_bytes", maximum: maxFileBytes },
               { cause: failure },
             ),
             {
               path: read.path,
               retryable: false,
-              limit: capaFileBytesLimit(
-                maxFileBytes,
-                failure.observedBytes !== undefined &&
-                  failure.observedBytes <= BigInt(Number.MAX_SAFE_INTEGER)
-                  ? Number(failure.observedBytes)
-                  : undefined,
-              ),
+              limit: isRule
+                ? capaRuleBytesLimit(
+                    maxRuleBytes,
+                    ruleRequired !== undefined &&
+                      Number.isSafeInteger(ruleRequired)
+                      ? ruleRequired
+                      : undefined,
+                  )
+                : capaFileBytesLimit(maxFileBytes, observed),
             },
-          ),
+          );
+        },
       }),
     );
     if (

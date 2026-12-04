@@ -10,6 +10,7 @@ import {
   type CapaLauncher,
 } from "../../../src/capa/CapaMatchesProvider.js";
 import {
+  CAPA_RULE_BYTES,
   CAPA_RULE_FILES,
   capaMatchesSchema,
 } from "../../../src/domain/capa/capaMatches.js";
@@ -157,6 +158,7 @@ describe("inspect_capa_matches with a capa stand-in", () => {
       command_timeout_ms: { value: 600_000, source: "default" },
       max_file_bytes: 512 * 1024 * 1024,
       max_rule_files: 20_000,
+      max_rule_bytes: 64 * 1024 * 1024,
     });
     expect(result.value.subject).toMatchObject({
       local_path: sample,
@@ -371,6 +373,50 @@ describe("inspect_capa_matches with a capa stand-in", () => {
     const report = capaMatchesSchema.parse(admitted.value.normalized_result);
     expect(report.rule_set).toMatchObject({ files: 3 });
     expect(report.limits.max_rule_files).toBe(3);
+  });
+
+  it("bounds staged rules by one shared max_rule_bytes allowance, not max_file_bytes", async () => {
+    const { root, sample, service } = await fixture("match");
+    const rules = join(root, "rules");
+    await mkdir(rules, { recursive: true });
+    await writeFile(join(rules, "one.yml"), RULE);
+    await writeFile(join(rules, "two.yml"), RULE);
+    const ruleBytes = Buffer.byteLength(RULE);
+    const refused = await service.inspect({
+      path: sample,
+      rules_path: rules,
+      // Each rule fits alone; the two together do not.
+      max_rule_bytes: ruleBytes * 2 - 1,
+    });
+    expect(refused.ok, JSON.stringify(refused)).toBe(false);
+    if (refused.ok) return;
+    const projected = projectAnalysisError(refused.error);
+    expect(projected.details).toMatchObject({
+      limit: {
+        control_kind: "parameter",
+        parameter: "max_rule_bytes",
+        effective_value: ruleBytes * 2 - 1,
+        unit: "bytes",
+        minimum: CAPA_RULE_BYTES.minimum,
+        maximum: CAPA_RULE_BYTES.maximum,
+        default_value: CAPA_RULE_BYTES.default_value,
+        applies_at: "next_call",
+        required_value: ruleBytes * 2,
+      },
+    });
+
+    const admitted = await service.inspect({
+      path: sample,
+      rules_path: rules,
+      max_rule_bytes: ruleBytes * 2,
+      // The analyzed-file allowance no longer applies to rule files.
+      max_file_bytes: Math.max(1, ruleBytes - 1),
+    });
+    expect(admitted.ok, JSON.stringify(admitted)).toBe(true);
+    if (!admitted.ok) return;
+    const report = capaMatchesSchema.parse(admitted.value.normalized_result);
+    expect(report.rule_set).toMatchObject({ files: 2, bytes: ruleBytes * 2 });
+    expect(report.limits.max_rule_bytes).toBe(ruleBytes * 2);
   });
 
   it("binds a single rule file by its name and contents", async () => {

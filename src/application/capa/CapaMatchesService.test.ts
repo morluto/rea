@@ -45,6 +45,7 @@ const report = (path: string): CapaMatches => ({
     command_timeout_ms: { value: 600_000, source: "default" },
     max_file_bytes: 512 * 1024 * 1024,
     max_rule_files: 20_000,
+    max_rule_bytes: 64 * 1024 * 1024,
   },
   limitations: ["observed"],
 });

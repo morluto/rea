@@ -88,6 +88,33 @@ export const capaRuleFilesLimit = (
   applies_at: "next_call",
 });
 
+/**
+ * Per-call `max_rule_bytes` allowance: the total bytes copied from rules_path
+ * into the snapshot, shared by every staged rule file.
+ */
+export const CAPA_RULE_BYTES = {
+  minimum: 1,
+  // Every staged rule is copied to the private temporary snapshot and parsed
+  // by capa, so the total stays well under the analyzed-file ceiling.
+  maximum: 4 * 1024 * 1024 * 1024,
+  // capa-rules totals a few MiB; the default leaves room for local rules.
+  default_value: 64 * 1024 * 1024,
+} as const;
+
+/** The per-call `max_rule_bytes` limit that refused the selected rules. */
+export const capaRuleBytesLimit = (
+  effectiveValue: number,
+  requiredValue?: number,
+): AnalysisParameterLimit => ({
+  control_kind: "parameter",
+  parameter: "max_rule_bytes",
+  effective_value: effectiveValue,
+  unit: "bytes",
+  ...CAPA_RULE_BYTES,
+  applies_at: "next_call",
+  ...(requiredValue === undefined ? {} : { required_value: requiredValue }),
+});
+
 /** Input formats capa accepts with `-f`; omitted, capa detects the format. */
 export const CAPA_INPUT_FORMATS = [
   "pe",
@@ -146,7 +173,7 @@ export const inspectCapaMatchesInputSchema = z.strictObject({
     .max(CAPA_FILE_BYTES.maximum)
     .exactOptional()
     .describe(
-      `Largest analyzed file admitted (default ${String(CAPA_FILE_BYTES.default_value)} bytes)`,
+      `Largest analyzed file admitted; rule files use max_rule_bytes (default ${String(CAPA_FILE_BYTES.default_value)} bytes)`,
     ),
   max_rule_files: z
     .number()
@@ -156,6 +183,15 @@ export const inspectCapaMatchesInputSchema = z.strictObject({
     .exactOptional()
     .describe(
       `Most rule files staged from one rules directory (default ${String(CAPA_RULE_FILES.default_value)}, range ${String(CAPA_RULE_FILES.minimum)}..${String(CAPA_RULE_FILES.maximum)}); applies only when rules_path is a directory`,
+    ),
+  max_rule_bytes: z
+    .number()
+    .int()
+    .min(CAPA_RULE_BYTES.minimum)
+    .max(CAPA_RULE_BYTES.maximum)
+    .exactOptional()
+    .describe(
+      `Total bytes of rule files staged from rules_path, shared by all of them (default ${String(CAPA_RULE_BYTES.default_value)}, range ${String(CAPA_RULE_BYTES.minimum)}..${String(CAPA_RULE_BYTES.maximum)})`,
     ),
 });
 export type InspectCapaMatchesInput = z.output<
@@ -279,6 +315,7 @@ export const capaMatchesSchema = z.strictObject({
     command_timeout_ms: effectiveLimit,
     max_file_bytes: nonnegativeSafeInteger,
     max_rule_files: nonnegativeSafeInteger,
+    max_rule_bytes: nonnegativeSafeInteger,
   }),
   limitations: z.array(z.string().min(1)).min(1),
 });

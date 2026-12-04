@@ -52,7 +52,9 @@ capa would load from it, at the same relative path. Like capa, it walks the
 directory without following directory links, skips any directory whose name
 contains `.git`, and takes only files ending in `.yml`. A directory with more
 rule files than `max_rule_files` (default 20000) is refused on `rules_path`
-before any file is copied. It then runs:
+before any file is copied. All staged rule files share one `max_rule_bytes`
+allowance (default 64 MiB), checked before and while each file is copied. It
+then runs:
 
 ```text
 capa -j -q [-r <snapshot_rules_path>] [-f <format>] <snapshot_path>
@@ -123,6 +125,7 @@ program and analyze that file.
 | `max_matches_per_rule` | `capa.max_matches_per_rule` | `REA_CAPA_MAX_MATCHES_PER_RULE` | 16       | 1 to 100000       |
 | `max_file_bytes`       | none (per call only)        | none                            | 512 MiB  | 1 byte to 16 GiB  |
 | `max_rule_files`       | none (per call only)        | none                            | 20000    | 1 to 1000000      |
+| `max_rule_bytes`       | none (per call only)        | none                            | 64 MiB   | 1 byte to 4 GiB   |
 
 A call argument wins over a runtime override from `update_analysis_settings`,
 which wins over the launch seed, which wins over the default. `limits` in the
@@ -139,11 +142,16 @@ rather than replaced by the default.
   addresses are still counted in `match_count` and `coverage`, so
   `coverage.status` is `partial` and a limitation states how many are unlisted.
 - `max_file_bytes` bounds the analyzed file. capa loads the whole file into
-  memory.
+  memory. It does not apply to rule files.
 - `max_rule_files` bounds the rule files staged from one `rules_path`
   directory, so it bounds the copy-and-hash staging work; a directory beyond
   it is refused on `rules_path` with `details.limit` naming `max_rule_files`.
   Raise it for one large rules checkout, or select a smaller directory.
+- `max_rule_bytes` bounds the total bytes copied from `rules_path` into the
+  private snapshot, shared by every rule file, so a large rules directory
+  cannot fill the temporary filesystem before capa runs. A rule file that would
+  take the total past it is refused on `rules_path` with `details.limit` naming
+  `max_rule_bytes` and its `required_value`.
 
 ## Errors
 

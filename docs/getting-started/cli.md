@@ -950,7 +950,8 @@ mappings and match addresses, bound to the SHA-256 of the file and the capa
 version capa reports. Set `REA_CAPA_COMMAND` when `capa` is not on `PATH`, and
 pass `--rules_path` when the installed capa has no bundled rules; a rules
 directory is refused beyond `--max-rule-files` staged rule files (default
-20000). See [capa capability matches](../guides/native/capa-matches.md).
+20000), and rules are refused beyond `--max-rule-bytes` staged bytes in total
+(default 64 MiB). See [capa capability matches](../guides/native/capa-matches.md).
 
 Complete `rea decompile --json` Evidence can be saved and inspected through
 `inspect-analysis-view` with an inline source and
