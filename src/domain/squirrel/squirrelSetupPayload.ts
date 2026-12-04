@@ -1,10 +1,16 @@
 import type { PrefixedByteSource } from "../byteSource.js";
 import { readPeImageFromReader } from "../native/peImage.js";
-import { computePeOverlay, peOverlayHeaderFacts } from "../native/peOverlay.js";
+import {
+  computePeOverlay,
+  IMAGE_SCN_CNT_CODE,
+  IMAGE_SCN_CNT_INITIALIZED_DATA,
+  IMAGE_SCN_CNT_UNINITIALIZED_DATA,
+  peOverlayHeaderFacts,
+} from "../native/peOverlay.js";
 import { MAX_INSPECT_PE_DIRECTORY_ENTRIES } from "../native/peResources.js";
 import { ParseFailureError, truncatedInput } from "../parseFailure.js";
 import { locatePeResourcePayloads } from "../pe/peResourceLayout.js";
-import { hasZipLocalHeader } from "../zipPackageFormat.js";
+import { hasZipSignature } from "../zipPackageFormat.js";
 import { SQUIRREL_SETUP_RESOURCE } from "./squirrelPackage.js";
 
 /** Limitation wording owned by the payload locator. */
@@ -12,7 +18,7 @@ export const SQUIRREL_SETUP_LIMITATIONS = {
   noPayload:
     "No Squirrel payload was located: the image has no ZIP in its DATA/131 resource or at the start of its overlay. The installer layout is unknown.",
   resourceNotZip: (offset: number) =>
-    `The DATA/131 resource at file offset ${String(offset)} does not start with a ZIP local header; it was not read as a Squirrel bundle.`,
+    `The DATA/131 resource at file offset ${String(offset)} does not start with a ZIP signature; it was not read as a Squirrel bundle.`,
   overlayBesideResource:
     "The image also carries a ZIP at the start of its overlay; only the DATA/131 resource bundle was read.",
   overlayUnknown: (detail: string) =>
@@ -55,7 +61,18 @@ export const locateSquirrelSetupPayload = async (
   // short; its resources and overlay are unreadable, not absent.
   const headerFacts = peOverlayHeaderFacts(image);
   for (const section of headerFacts.sections)
-    if (section.pointerToRawData + section.sizeOfRawData > source.size)
+    if (
+      // A section marked only as uninitialized data does not extend the
+      // on-disk image, as the overlay owner decides; it is not truncation.
+      !(
+        section.sizeOfRawData > 0 &&
+        (section.characteristics & IMAGE_SCN_CNT_UNINITIALIZED_DATA) !== 0 &&
+        (section.characteristics &
+          (IMAGE_SCN_CNT_CODE | IMAGE_SCN_CNT_INITIALIZED_DATA)) ===
+          0
+      ) &&
+      section.pointerToRawData + section.sizeOfRawData > source.size
+    )
       throw truncatedInput(
         "pe",
         `PE section ${JSON.stringify(section.name)} raw data ends at ${String(section.pointerToRawData + section.sizeOfRawData)}, past the ${String(source.size)}-byte file; the Setup.exe is truncated.`,
@@ -82,7 +99,7 @@ export const locateSquirrelSetupPayload = async (
       );
     if (first !== undefined) {
       const head = await read(first.offset, Math.min(4, first.bytes));
-      if (head !== undefined && hasZipLocalHeader(head))
+      if (head !== undefined && hasZipSignature(head))
         resource = {
           location: "resource",
           foundBy: `PE resource type "${SQUIRREL_SETUP_RESOURCE.type}" ID ${String(SQUIRREL_SETUP_RESOURCE.id)}, where the Squirrel.Windows Setup stub stores its bundle`,
@@ -111,7 +128,7 @@ export const locateSquirrelSetupPayload = async (
     const range = layout.ranges.find((candidate) => candidate.role === "other");
     if (range !== undefined && range.size >= 4) {
       const head = await read(range.offset, 4);
-      if (head !== undefined && hasZipLocalHeader(head))
+      if (head !== undefined && hasZipSignature(head))
         overlay = {
           location: "overlay",
           foundBy:

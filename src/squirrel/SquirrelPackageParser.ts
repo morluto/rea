@@ -503,19 +503,28 @@ const listZip = async (
   coverage: ReturnType<typeof zipListingCoverage>;
 }> => {
   const entries: Entry[] = [];
+  // Only members the report retains are charged: file entries with a
+  // logical path. Directory records and dropped names cost no budget.
+  let retained = 0;
   try {
     for await (const { entry, declaredEntries } of zipDirectoryRecords(
       reader,
     )) {
       assertArtifactReadActive(signal);
-      if (entries.length >= budget.remaining)
-        throw budget.exceeded(budget.used + declaredEntries);
+      if (
+        isZipFileEntry(entry) &&
+        nugetNupkgLogicalPath(zipEntryPath(entry)) !== ""
+      ) {
+        retained++;
+        if (retained > budget.remaining)
+          throw budget.exceeded(budget.used + declaredEntries);
+      }
       entries.push(entry);
     }
   } catch (cause: unknown) {
     return wrapZipFailure(cause);
   }
-  budget.charge(entries.length);
+  budget.charge(retained);
   const directoryOffset = reader.directoryOffset;
   const coverage = zipListingCoverage(
     directoryOffset === undefined
@@ -617,7 +626,7 @@ const parseSetup = async (
     if (isPackage) {
       // The payload is the package: its listing rows are not retained beside
       // the package's own contents, so they are charged once, by readPackage.
-      budget.refund(listing.entries.length);
+      budget.refund(files.length);
       const entry = await readPackage(
         bundle,
         `${context.artifact.path}#${payload.location}`,
@@ -752,6 +761,16 @@ const parseSetup = async (
             status: "not-checked",
             path: only.name,
             reason: "The bundle member is encrypted.",
+          };
+        if (
+          (zipMemberSize(only.entry.uncompressedSize) ?? Infinity) >
+          context.input.max_package_bytes
+        )
+          return {
+            status: "not-checked",
+            path: only.name,
+            reason:
+              "The bundle member is larger than max_package_bytes, so its SHA-1 was not checked.",
           };
         const { known } = await hashMember(only);
         return { status: "found", path: only.name, ...known };
