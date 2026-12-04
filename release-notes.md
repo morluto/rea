@@ -698,6 +698,7 @@
 * **nib:** share length-prefixed name parsing ([#15758](https://github.com/morluto/rea/issues/15758)) ([fcac9c0](https://github.com/morluto/rea/commit/fcac9c09d73a51a37127f6afb06a746e6f8f2ad8))
 * **node-sea:** share budgeted table text reading ([#15776](https://github.com/morluto/rea/issues/15776)) ([3f8d97f](https://github.com/morluto/rea/commit/3f8d97f4bb6774adba739e4c50fb87af5c0c8b63))
 * **node-sea:** share ELF note table scanning ([#15644](https://github.com/morluto/rea/issues/15644)) ([374f392](https://github.com/morluto/rea/commit/374f392e1556098cc239b793a7dfbc1cbbe3cb1f))
+* **ntfs:** derive journal timeline rows from the report schema ([#16672](https://github.com/morluto/rea/issues/16672)) ([da5019b](https://github.com/morluto/rea/commit/da5019b8b2b739f2eed0a402a28dcca0a55213ee))
 * **ntfs:** share buffered record slices ([#15645](https://github.com/morluto/rea/issues/15645)) ([b892fa3](https://github.com/morluto/rea/commit/b892fa37fd2bf6d242ccc0a609d23c8f2c940dfc))
 * **ntfs:** share MFT inventory accounting ([#16182](https://github.com/morluto/rea/issues/16182)) ([0bd7b96](https://github.com/morluto/rea/commit/0bd7b9625cc69ef48ed196e9743c67c3169d9c1b))
 * **nuget:** share manifest report construction ([#15483](https://github.com/morluto/rea/issues/15483)) ([be4cdec](https://github.com/morluto/rea/commit/be4cdec7ca8913928a7986433ee70bbaabb6c07a))
