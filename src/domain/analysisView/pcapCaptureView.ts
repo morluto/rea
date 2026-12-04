@@ -18,7 +18,7 @@ import {
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
 import { completeWithinViewCoverage } from "./analysisViewCoverage.js";
-import { selectByteBoundedFacetPage } from "./byteBoundedViewRows.js";
+import { createByteBoundedFacetSelector } from "./byteBoundedViewRows.js";
 import { analysisTextPage } from "./analysisViewText.js";
 import { evidenceFileTarget } from "../evidence.js";
 
@@ -217,16 +217,7 @@ const selectRows = <Envelope extends { readonly parent_evidence_id: string }>(
   view: Exclude<PcapView, { facet: "diagnostics" }>,
   envelope: Envelope,
 ) => {
-  const select = <Facet extends string, Source, Row>(
-    facet: Facet,
-    rows: readonly Source[],
-    project: (row: Source) => Row,
-  ) =>
-    selectByteBoundedFacetPage(rows, view, envelope, {
-      facet,
-      label: `PCAP ${facet}`,
-      project,
-    });
+  const select = createByteBoundedFacetSelector(view, envelope, "PCAP");
   const identity = <Row>(row: Row): Row => row;
   switch (view.facet) {
     case "endpoints":
