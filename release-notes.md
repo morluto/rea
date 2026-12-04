@@ -1145,6 +1145,7 @@
 * **gpu:** reuse object location fixtures ([#16082](https://github.com/morluto/rea/issues/16082)) ([dfb9329](https://github.com/morluto/rea/commit/dfb9329c9518e145b47db7c12a6cd66f32709991))
 * **gpu:** share kernel inventory fixture setup ([#16345](https://github.com/morluto/rea/issues/16345)) ([e20f706](https://github.com/morluto/rea/commit/e20f7065588241ef7ff5c69d3629d2a43d75079d))
 * **gpu:** share kernel report CLI fixture ([#15844](https://github.com/morluto/rea/issues/15844)) ([11e0599](https://github.com/morluto/rea/commit/11e0599256aad3d841f5962733abdb2872bfa16a))
+* **guards:** share optional-fact default assertions ([#16757](https://github.com/morluto/rea/issues/16757)) ([6d3b582](https://github.com/morluto/rea/commit/6d3b582215e25c480a1fa36072fe3dc9ce336b9a))
 * **guidance:** share fixture search reader ([#16461](https://github.com/morluto/rea/issues/16461)) ([428c279](https://github.com/morluto/rea/commit/428c27910209501283e9bf54a77b0dc3cdfb8477))
 * **harmony:** share deterministic inventory projection fixture ([#16671](https://github.com/morluto/rea/issues/16671)) ([c4a076c](https://github.com/morluto/rea/commit/c4a076c07c958423d6a22b45b018dde21f03dd97))
 * **hermes:** share REA registration fixture edits ([#15998](https://github.com/morluto/rea/issues/15998)) ([3ed9129](https://github.com/morluto/rea/commit/3ed912944c2a883f5d39a4bf8314aa0c57fa6a13))
