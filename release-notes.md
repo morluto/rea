@@ -1250,6 +1250,7 @@
 * **javascript:** share named call fixture traversal ([#15962](https://github.com/morluto/rea/issues/15962)) ([f02b3e3](https://github.com/morluto/rea/commit/f02b3e3ada232c66d0802c9bf7fdc5a65f61928b))
 * **javascript:** share package subpath fixtures ([#15908](https://github.com/morluto/rea/issues/15908)) ([d4c89cc](https://github.com/morluto/rea/commit/d4c89cc7cbb861298762ddf88fab5ea6aeaf02c3))
 * **javascript:** share partial stream operation assertions ([#16608](https://github.com/morluto/rea/issues/16608)) ([652aff5](https://github.com/morluto/rea/commit/652aff5c46762562a3bded4417e17977524046e4))
+* **javascript:** share receiver index fixture setup ([#16861](https://github.com/morluto/rea/issues/16861)) ([d6a66ab](https://github.com/morluto/rea/commit/d6a66ab055f4414020fdc7ecf62552903f02257d))
 * **javascript:** share response consumer fixtures ([#16445](https://github.com/morluto/rea/issues/16445)) ([5c23e89](https://github.com/morluto/rea/commit/5c23e89e369e08a413bcba9deba4451a5d764a97))
 * **javascript:** share semantic graph binding lookups ([#16321](https://github.com/morluto/rea/issues/16321)) ([1b6bc54](https://github.com/morluto/rea/commit/1b6bc54cea5deef9ab3ffe813cf6dc0719d2f171))
 * **javascript:** share semantic unknown projection fixtures ([#16647](https://github.com/morluto/rea/issues/16647)) ([bc14d29](https://github.com/morluto/rea/commit/bc14d29a0e785b5770e6656a6e5c5ecd044e7a70))
