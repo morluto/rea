@@ -242,8 +242,14 @@ const inspectSource = async (
     source.size,
     image.pe_data_directories[4],
   );
-  const overlayStart = overlay.image_end;
-  if (source.size - overlayStart >= AU3_CONTAINER_HEADER_BYTES) {
+  // Probe the image end and every other overlay range: an AU3 container
+  // appended after an Authenticode certificate table starts at that
+  // range, not at the image end.
+  const overlayStarts = new Set<number>([overlay.image_end]);
+  for (const range of overlay.ranges)
+    if (range.role === "other") overlayStarts.add(range.offset);
+  for (const overlayStart of overlayStarts) {
+    if (source.size - overlayStart < AU3_CONTAINER_HEADER_BYTES) continue;
     const subtype = readAu3Subtype(
       await source.readRange(overlayStart, AU3_CONTAINER_HEADER_BYTES),
     );
