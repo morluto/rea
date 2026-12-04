@@ -1039,6 +1039,7 @@
 * **filesystem:** share file snapshot finalization checks ([#15691](https://github.com/morluto/rea/issues/15691)) ([ecd7e69](https://github.com/morluto/rea/commit/ecd7e692cfd56eb39825bb1a26a24973d1a662a8))
 * **firmware:** check access counts with a schema-valid report ([823c2df](https://github.com/morluto/rea/commit/823c2df0688ef775adbceb0e9a704c45416c66c9))
 * **firmware:** share absent SVD fixture inputs ([#16446](https://github.com/morluto/rea/issues/16446)) ([aa62b05](https://github.com/morluto/rea/commit/aa62b054c9b77e8ab074dec91b81ebf33253dcc2))
+* **firmware:** share architecture scan fixtures ([#16653](https://github.com/morluto/rea/issues/16653)) ([237b0d9](https://github.com/morluto/rea/commit/237b0d93295f0088d40d8da1d46e0c7488204257))
 * **firmware:** share synthetic extraction fixture requests ([#16572](https://github.com/morluto/rea/issues/16572)) ([d4114d7](https://github.com/morluto/rea/commit/d4114d703038e32d4bf540365578174f65f445d3))
 * fix false-pass assertions, consolidate suites, and close coverage gaps ([#15519](https://github.com/morluto/rea/issues/15519)) ([a698376](https://github.com/morluto/rea/commit/a69837647b8757b4b7db00b44fa3285265063ba3))
 * **fixtures:** share unsigned LEB128 encoding ([#15630](https://github.com/morluto/rea/issues/15630)) ([c3dbd0f](https://github.com/morluto/rea/commit/c3dbd0f1e4fab21334a955a8574beeb22799d30e))
