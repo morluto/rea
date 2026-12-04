@@ -1,18 +1,20 @@
-import { writeFile } from "node:fs/promises";
+import { lstat, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { buffer } from "node:stream/consumers";
 import { describe, expect, it } from "vitest";
 
 import { buildRomfsImage } from "../domain/firmware/romfs.fixture.js";
-import type {
-  ArtifactEntry,
-  ArtifactReader,
-  ArtifactReaderTraversal,
-  ArtifactTraversalOmission,
-  ArtifactTraversalOptions,
+import {
+  ArtifactResourceScope,
+  type ArtifactEntry,
+  type ArtifactReader,
+  type ArtifactReaderTraversal,
+  type ArtifactTraversalOmission,
+  type ArtifactTraversalOptions,
 } from "../resources/index.js";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 import { RomfsArtifactReader } from "./RomfsArtifactReader.js";
+import { extractArtifact } from "./extraction/ArtifactExtraction.js";
 
 const collectWithOptions = async (
   reader: ArtifactReader,
@@ -199,6 +201,87 @@ describe("RomfsArtifactReader", () => {
       });
     } finally {
       await truncReader.close();
+    }
+  });
+});
+
+describe("romfs extraction", () => {
+  it("extracts regular files through extractArtifact and leaves symlinks and special nodes off disk", async () => {
+    const initContent = Buffer.concat([
+      Buffer.from("ELF-like-extraction-init"),
+      Buffer.from([0x7f, 0x45, 0x4c, 0x46, 0xde, 0xad, 0xbe, 0xef]),
+    ]);
+    const versionContent = Buffer.from("romfs-extraction-fixture\n");
+    const bytes = buildRomfsImage({
+      volumeName: "extraction-rootfs",
+      entries: [
+        {
+          kind: "directory",
+          name: "sbin",
+          children: [
+            {
+              kind: "file",
+              name: "init",
+              content: initContent,
+              executable: true,
+            },
+            { kind: "symlink", name: "reboot", target: "/sbin/init" },
+          ],
+        },
+        {
+          kind: "file",
+          name: "version.txt",
+          content: versionContent,
+          executable: false,
+        },
+        { kind: "character-device", name: "null", major: 1, minor: 3 },
+        { kind: "block-device", name: "mtd0", major: 31, minor: 0 },
+        { kind: "socket", name: "ctrl.sock" },
+        { kind: "fifo", name: "events.fifo" },
+      ],
+    }).bytes;
+
+    const path = await writeFixture("extract.romfs", bytes);
+    const resourceScope = new ArtifactResourceScope();
+    try {
+      const extracted = await extractArtifact({
+        inputPath: path,
+        inputFormat: "romfs",
+        outputRoot: join(path, "..", "out"),
+        environment: process.env,
+        integrityPolicy: "fail",
+        resourceScope,
+      });
+
+      expect(extracted.containment_verified).toBe(true);
+      expect(extracted.artifacts.map((file) => file.relative_path)).toEqual([
+        "sbin/init",
+        "version.txt",
+      ]);
+      expect(
+        (await readFile(join(extracted.output_root, "sbin/init"))).equals(
+          initContent,
+        ),
+      ).toBe(true);
+      expect(
+        (await readFile(join(extracted.output_root, "version.txt"))).equals(
+          versionContent,
+        ),
+      ).toBe(true);
+
+      for (const omitted of [
+        "sbin/reboot",
+        "null",
+        "mtd0",
+        "ctrl.sock",
+        "events.fifo",
+      ]) {
+        await expect(
+          lstat(join(extracted.output_root, omitted)),
+        ).rejects.toMatchObject({ code: "ENOENT" });
+      }
+    } finally {
+      await resourceScope.close();
     }
   });
 });
