@@ -6,7 +6,11 @@ import {
   type FootprintSocFamilyMatch,
 } from "./firmwareHardwareFootprint.js";
 import { resolveRiscvTrapTableOffset } from "./firmwareHardwareFootprintRiscvCandidates.js";
-import { MAX_MMIO_FILE_BYTES } from "./firmwareMmio.js";
+import { FIRMWARE_MMIO_BUDGETS, MAX_MMIO_FILE_BYTES } from "./firmwareMmio.js";
+import {
+  DEFAULT_VECTOR_TABLE_MAX_FILE_BYTES,
+  MAX_VECTOR_TABLE_FILE_BYTES,
+} from "./firmwareVectorTable.js";
 
 export interface SocApertureRule {
   readonly familyId: FootprintSocFamilyMatch["family_id"];
@@ -322,7 +326,11 @@ const buildMmioFollowupProbe = (spec: {
   readonly baseVal: bigint;
 }): FootprintRecommendedProbe | null => {
   const { architecture } = spec.topCandidate;
-  if (architecture === "m68k" || spec.scanOffset > MAX_MMIO_FILE_BYTES) {
+  if (
+    architecture === "m68k" ||
+    spec.artifactSizeBytes > MAX_MMIO_FILE_BYTES ||
+    spec.scanOffset > MAX_MMIO_FILE_BYTES
+  ) {
     return null;
   }
   const isSplitImm = architecture === "riscv32" || architecture === "riscv64";
@@ -346,6 +354,8 @@ const buildMmioFollowupProbe = (spec: {
       return null;
     }
   }
+  const defaultMmioMaxBytes =
+    FIRMWARE_MMIO_BUDGETS.max_file_bytes.default_value;
   return {
     operation: "inspect_firmware_mmio",
     reason:
@@ -355,6 +365,9 @@ const buildMmioFollowupProbe = (spec: {
       architecture,
       base_address: spec.baseHex,
       ...(spec.scanOffset > 0 ? { scan_offset: spec.scanOffset } : {}),
+      ...(spec.artifactSizeBytes > defaultMmioMaxBytes
+        ? { max_file_bytes: spec.artifactSizeBytes }
+        : {}),
     },
   };
 };
@@ -378,7 +391,9 @@ export const buildRecommendedProbes = (spec: {
   const probes: FootprintRecommendedProbe[] = [];
 
   const vecArch =
-    spec.hasVectorTable && baseVal <= 0xffff_ffffn
+    spec.hasVectorTable &&
+    baseVal <= 0xffff_ffffn &&
+    spec.artifactSizeBytes <= MAX_VECTOR_TABLE_FILE_BYTES
       ? vectorProbeArch(topCandidate.architecture, spec.fpuSetup)
       : null;
   const vecOffset =
@@ -401,6 +416,9 @@ export const buildRecommendedProbes = (spec: {
         architecture: vecArch,
         base_address: baseHex,
         ...(vecOffset > 0 ? { vector_table_offset: vecOffset } : {}),
+        ...(spec.artifactSizeBytes > DEFAULT_VECTOR_TABLE_MAX_FILE_BYTES
+          ? { max_file_bytes: spec.artifactSizeBytes }
+          : {}),
         detail: "summary",
       },
     });

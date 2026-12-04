@@ -177,17 +177,17 @@ const stepM68kGroup5 = (
   if ((opword & 0xf0f8) === 0x50c8) return off + 4;
   if ((opword & 0xf0f8) === 0x50f8) {
     const reg = opword & 7;
-    return off + (reg === 2 ? 4 : reg === 3 ? 6 : 2);
+    if (reg >= 2 && reg <= 4) {
+      return off + (reg === 2 ? 4 : reg === 3 ? 6 : 2);
+    }
   }
   const szBits = (opword >>> 6) & 3;
   const sz: M68kSize = szBits === 2 ? "long" : szBits === 1 ? "word" : "byte";
   const ea = opword & 0x3f;
-  const ext = m68kEaExtBytes(scanBytes, off + 2, ea, sz) ?? 0;
-  const nextOff = off + 2 + ext;
-  if (nextOff <= scanBytes.length) {
-    emitM68kAbsLong(scanBytes, off + 2, ea, onAddress);
-  }
-  return nextOff;
+  const ext = m68kEaExtBytes(scanBytes, off + 2, ea, sz);
+  return ext === null
+    ? off + 2
+    : emitCompleteEa(scanBytes, off + 2, ext, { ea, onAddress });
 };
 
 const stepM68kAluEa = (

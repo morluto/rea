@@ -17,6 +17,9 @@ import {
 } from "../../domain/analysisRefusal.js";
 import { inspectFirmwareHardwareFootprintInputSchema } from "../../domain/firmware/firmwareHardwareFootprint.js";
 import { buildUnknownStm32Dump } from "../../domain/firmware/firmwareHardwareFootprint.fixture.js";
+import { inspectFirmwareHardwareFootprint } from "../../domain/firmware/firmwareHardwareFootprintParser.js";
+import { inspectFirmwareMmioInputSchema } from "../../domain/firmware/firmwareMmio.js";
+import { inspectFirmwareVectorTableInputSchema } from "../../domain/firmware/firmwareVectorTable.js";
 import { FirmwareHardwareFootprintProvider } from "./FirmwareHardwareFootprintProvider.js";
 
 const formattedRecovery = (projected: { readonly details?: unknown }): string =>
@@ -396,6 +399,81 @@ describe("FirmwareHardwareFootprintProvider unhinted RV64 detection", () => {
           initial_stack_pointer: "0x80020000",
         }),
       ]);
+    }
+
+    await provider.close();
+  });
+});
+
+describe("FirmwareHardwareFootprintProvider M68k Scc and >32 MiB probes", () => {
+  it("decodes M68k Scc absolute-long writes without TRAPcc confusion and includes max_file_bytes on >32 MiB probes", async () => {
+    const dir = await createTestTempDirectory("rea-fw-footprint-v7-m68k-");
+    const provider = new FirmwareHardwareFootprintProvider({
+      fileSystem: { lstat: handleBackedLstat, realpath, open },
+    });
+
+    // 1) M68k `st ($40001008).l` (0x50f9 0x40001008) + `trapf.l #$4ab94000` (0x51fb 0x4ab94000)
+    const m68kSccPath = join(dir, "m68k_scc.bin");
+    await writeFile(
+      m68kSccPath,
+      Buffer.from([
+        0x50, 0xf9, 0x40, 0x00, 0x10, 0x08, 0x51, 0xfb, 0x4a, 0xb9, 0x40, 0x00,
+      ]),
+    );
+    const sccRes = await provider.inspect(
+      inspectFirmwareHardwareFootprintInputSchema.parse({
+        path: m68kSccPath,
+        architecture_hint: "m68k",
+      }),
+    );
+    expect(sccRes.ok).toBe(true);
+    if (sccRes.ok) {
+      expect(sccRes.value.coverage).toEqual({
+        status: "complete",
+        examined_bytes: 12,
+        available_from_offset_bytes: 12,
+      });
+      expect(sccRes.value.mmio_apertures).toEqual([
+        expect.objectContaining({
+          page_base_address: "0x40001000",
+          distinct_offsets: ["0x8"],
+        }),
+      ]);
+    }
+
+    // 2) 40 MiB firmware image emits max_file_bytes on inspect_firmware_vector_table and inspect_firmware_mmio
+    const fortyMiB = 40 * 1024 * 1024;
+    const largeRes = inspectFirmwareHardwareFootprint({
+      artifactPath: "/fw/large_stm32_40m.bin",
+      artifactSha256: "f".repeat(64),
+      artifactSizeBytes: fortyMiB,
+      architectureHint: null,
+      baseAddressHint: null,
+      scanOffset: 0,
+      scanBytes: buildUnknownStm32Dump(),
+      truncatedByScanBudget: true,
+      maxApertures: 64,
+      maxRepresentationBytes: 1_048_576,
+    });
+    expect(largeRes.ok).toBe(true);
+    if (largeRes.ok) {
+      const vecProbe = largeRes.value.recommended_probes.find(
+        (p) => p.operation === "inspect_firmware_vector_table",
+      );
+      const mmioProbe = largeRes.value.recommended_probes.find(
+        (p) => p.operation === "inspect_firmware_mmio",
+      );
+      expect(vecProbe?.suggested_arguments.max_file_bytes).toBe(fortyMiB);
+      expect(mmioProbe?.suggested_arguments.max_file_bytes).toBe(fortyMiB);
+      const { detail: _detail, ...vecDomainArgs } =
+        vecProbe?.suggested_arguments ?? {};
+      expect(
+        inspectFirmwareVectorTableInputSchema.safeParse(vecDomainArgs).success,
+      ).toBe(true);
+      expect(
+        inspectFirmwareMmioInputSchema.safeParse(mmioProbe?.suggested_arguments)
+          .success,
+      ).toBe(true);
     }
 
     await provider.close();
