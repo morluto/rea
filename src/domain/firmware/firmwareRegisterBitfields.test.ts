@@ -417,12 +417,27 @@ describe("inspectFirmwareRegisterBitfields SVD inheritance, RMW combined effects
 
 describe("inspectFirmwareRegisterBitfields follow-up invariants", () => {
   it("handles derived 64-bit size & RO overrides, SVD dim budget, A32 post-index, RV64 ADDIW, and split literals", () => {
-    // 1) Huge <dim> fails max_svd_expanded_chars without allocating millions of labels
+    // 1) Huge <dim> and repeated derivedFrom <enumeratedValues> fail max_svd_expanded_chars before bulk copies
     const hugeDim = parseSvdBitfieldCatalog({
       svdXml: `<device><name>D</name><peripherals><peripheral><name>P</name><baseAddress>0x40000000</baseAddress><registers><register><name>R%s</name><dim>500</dim><dimIncrement>4</dimIncrement><addressOffset>0</addressOffset></register></registers></peripheral></peripherals></device>`,
       maxExpandedChars: 200,
     });
     expect(hugeDim.ok).toBe(false);
+
+    const baseEvItems = Array.from(
+      { length: 64 },
+      (_, i) =>
+        `<enumeratedValue><name>V${String(i)}</name><value>${String(i)}</value></enumeratedValue>`,
+    ).join("");
+    const derivedBlocks =
+      `<enumeratedValues derivedFrom="E"><usage>read</usage></enumeratedValues>`.repeat(
+        64,
+      );
+    const fanoutEnum = parseSvdBitfieldCatalog({
+      svdXml: `<device><name>D</name><peripherals><peripheral><name>P</name><baseAddress>0x40000000</baseAddress><registers><register><name>R</name><addressOffset>0</addressOffset><size>32</size><fields><field><name>F</name><bitOffset>0</bitOffset><bitWidth>8</bitWidth><enumeratedValues><name>E</name>${baseEvItems}</enumeratedValues>${derivedBlocks}</field></fields></register></registers></peripheral></peripherals></device>`,
+      maxExpandedChars: 4_096,
+    });
+    expect(fanoutEnum.ok).toBe(false);
 
     // 2) Derived register inherits 64-bit <size> over 32-bit device default, and RO override updates inherited fields
     const svd64 = parseSvdBitfieldCatalog({

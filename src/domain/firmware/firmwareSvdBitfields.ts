@@ -27,7 +27,7 @@ import {
   chargeBulkChars,
   parseDimSpec,
   parseExplicitByteWidth,
-  parseRegisterOwnFields,
+  parseRegisterOwnFieldsSteps,
   parseSvdAccess,
   parseSvdUint,
   textOf,
@@ -115,7 +115,7 @@ interface SvdScopeTemplate {
   readonly clusters: readonly SvdClusterTemplate[];
 }
 
-const parseScopeTemplate = (
+function* parseScopeTemplateSteps(
   containerEl: Element,
   defaults: {
     readonly pName: string;
@@ -123,9 +123,12 @@ const parseScopeTemplate = (
     readonly inheritedByteWidth: number;
     readonly budget: SvdCharBudget;
   },
-): Result<SvdScopeTemplate, SvdBitfieldParseError> => {
+): Generator<"step", Result<SvdScopeTemplate, SvdBitfieldParseError>, void> {
   const registers: SvdRegisterTemplate[] = [];
+  let steps = 0;
   for (const rEl of xmlChildrenNamed(containerEl, "register")) {
+    steps += 1;
+    if ((steps & 0x1ff) === 0) yield "step";
     const rNameRaw = textOf(xmlFirstChildNamed(rEl, "name"));
     const relOff = parseSvdUint(
       textOf(xmlFirstChildNamed(rEl, "addressOffset")),
@@ -136,7 +139,7 @@ const parseScopeTemplate = (
     const ownAcc = parseSvdAccess(textOf(xmlFirstChildNamed(rEl, "access")));
     const ownByteWidth = parseExplicitByteWidth(rEl);
     const derivedAttr = (rEl.getAttribute("derivedFrom") ?? "").trim();
-    const parsedFields = parseRegisterOwnFields(
+    const parsedFields = yield* parseRegisterOwnFieldsSteps(
       rEl,
       {
         pName: defaults.pName,
@@ -161,6 +164,8 @@ const parseScopeTemplate = (
   }
   const clusters: SvdClusterTemplate[] = [];
   for (const cEl of xmlChildrenNamed(containerEl, "cluster")) {
+    steps += 1;
+    if ((steps & 0x1ff) === 0) yield "step";
     const cNameRaw = textOf(xmlFirstChildNamed(cEl, "name"));
     const cOff = parseSvdUint(textOf(xmlFirstChildNamed(cEl, "addressOffset")));
     if (cNameRaw === null || cOff === null) continue;
@@ -168,7 +173,7 @@ const parseScopeTemplate = (
     if (!dimRes.ok) return dimRes;
     const ownAccess = parseSvdAccess(textOf(xmlFirstChildNamed(cEl, "access")));
     const ownByteWidth = parseExplicitByteWidth(cEl);
-    const childScope = parseScopeTemplate(cEl, {
+    const childScope = yield* parseScopeTemplateSteps(cEl, {
       pName: defaults.pName,
       inheritedAccess: ownAccess ?? defaults.inheritedAccess,
       inheritedByteWidth: ownByteWidth ?? defaults.inheritedByteWidth,
@@ -185,7 +190,7 @@ const parseScopeTemplate = (
     });
   }
   return ok({ registers, clusters });
-};
+}
 
 interface ScopeFrame {
   readonly scope: SvdScopeTemplate;
@@ -326,7 +331,7 @@ function* collectPeripheralSteps(
   const regsEl = xmlFirstChildNamed(pEl, "registers");
   const ownRegs: RawRegisterEntry[] = [];
   if (regsEl !== undefined) {
-    const tplRes = parseScopeTemplate(regsEl, {
+    const tplRes = yield* parseScopeTemplateSteps(regsEl, {
       pName: pNameRaw,
       inheritedAccess: pAccess,
       inheritedByteWidth: pWidth,

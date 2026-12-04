@@ -243,19 +243,24 @@ const parseEnumUsage = (raw: string | null): SvdEnumUsage | null => {
   return null;
 };
 
-interface ParsedEnumBlock {
-  readonly name: string | null;
-  readonly derivedFrom: string | null;
+interface ResolvedEnumBlock {
   readonly usage: SvdEnumUsage;
-  readonly entries: ReadonlyMap<bigint, string>;
+  readonly resolved: ReadonlyMap<bigint, string>;
 }
 
-const parseEnumBlockEntries = (
+function* parseEnumBlockEntriesSteps(
   enumContainer: Element,
   budget: SvdCharBudget,
-): Result<ReadonlyMap<bigint, string>, ParseFailureError<"limit">> => {
+): Generator<
+  "step",
+  Result<ReadonlyMap<bigint, string>, ParseFailureError<"limit">>,
+  void
+> {
   const entries = new Map<bigint, string>();
+  let steps = 0;
   for (const evEl of xmlChildrenNamed(enumContainer, "enumeratedValue")) {
+    steps += 1;
+    if ((steps & 0x1ff) === 0) yield "step";
     const evName = textOf(xmlFirstChildNamed(evEl, "name"));
     if (evName === null) continue;
     const vals = expandBinaryDontCare(
@@ -268,74 +273,113 @@ const parseEnumBlockEntries = (
     }
   }
   return ok(entries);
-};
+}
 
-const applyEnumBlock = (
-  block: ParsedEnumBlock,
-  byName: ReadonlyMap<string, ReadonlyMap<bigint, string>>,
-  targets: readonly Map<bigint, string>[],
-): void => {
-  const base =
-    block.derivedFrom === null ? undefined : byName.get(block.derivedFrom);
-  if (base !== undefined) {
-    for (const [k, v] of base) {
-      for (const dst of targets) dst.set(k, v);
+function* mergeEnumMapsChargedSteps(
+  maps: readonly ReadonlyMap<bigint, string>[],
+  budget: SvdCharBudget,
+): Generator<
+  "step",
+  Result<ReadonlyMap<bigint, string>, ParseFailureError<"limit">>,
+  void
+> {
+  if (maps.length === 0) return ok(EMPTY_ENUM_MAP);
+  if (maps.length === 1) return ok(maps[0]!);
+  let totalEntries = 0;
+  for (const m of maps) totalEntries += m.size;
+  const lim = chargeBulkChars(budget, totalEntries, 12);
+  if (lim !== null) return err(lim);
+  const merged = new Map<bigint, string>();
+  let steps = 0;
+  for (const m of maps) {
+    for (const [k, v] of m) {
+      steps += 1;
+      if ((steps & 0x3ff) === 0) yield "step";
+      merged.set(k, v);
     }
   }
-  for (const [k, v] of block.entries) {
-    for (const dst of targets) dst.set(k, v);
-  }
-};
+  return ok(merged);
+}
 
-export const parseFieldEnums = (
+function* resolveSingleEnumBlockSteps(
+  enumContainer: Element,
+  byName: Map<string, ReadonlyMap<bigint, string>>,
+  budget: SvdCharBudget,
+): Generator<
+  "step",
+  Result<ResolvedEnumBlock | null, ParseFailureError<"limit">>,
+  void
+> {
+  const blockLim = chargeSvdChars(budget, 8);
+  if (blockLim !== null) return err(blockLim);
+  const usage = parseEnumUsage(
+    textOf(xmlFirstChildNamed(enumContainer, "usage")),
+  );
+  if (usage === null) return ok(null);
+  const entriesRes = yield* parseEnumBlockEntriesSteps(enumContainer, budget);
+  if (!entriesRes.ok) return entriesRes;
+  const name = textOf(xmlFirstChildNamed(enumContainer, "name"));
+  const derivedAttr = (enumContainer.getAttribute("derivedFrom") ?? "").trim();
+  const base = derivedAttr.length > 0 ? byName.get(derivedAttr) : undefined;
+  const parts: ReadonlyMap<bigint, string>[] = [];
+  if (base !== undefined && base.size > 0) parts.push(base);
+  if (entriesRes.value.size > 0) parts.push(entriesRes.value);
+  const resolvedRes = yield* mergeEnumMapsChargedSteps(parts, budget);
+  if (!resolvedRes.ok) return resolvedRes;
+  if (name !== null) byName.set(name, resolvedRes.value);
+  return ok({ usage, resolved: resolvedRes.value });
+}
+
+export function* parseFieldEnumsSteps(
   fEl: Element,
   budget: SvdCharBudget,
-): Result<SvdFieldEnums, ParseFailureError<"limit">> => {
+): Generator<"step", Result<SvdFieldEnums, ParseFailureError<"limit">>, void> {
   const containers = xmlChildrenNamed(fEl, "enumeratedValues");
   if (containers.length === 0) return ok(EMPTY_FIELD_ENUMS);
 
-  const blocks: ParsedEnumBlock[] = [];
+  const readParts: ReadonlyMap<bigint, string>[] = [];
+  const writeParts: ReadonlyMap<bigint, string>[] = [];
+  const dirReadParts: ReadonlyMap<bigint, string>[] = [];
+  const dirWriteParts: ReadonlyMap<bigint, string>[] = [];
   const byName = new Map<string, ReadonlyMap<bigint, string>>();
+  let steps = 0;
   for (const enumContainer of containers) {
-    const usage = parseEnumUsage(
-      textOf(xmlFirstChildNamed(enumContainer, "usage")),
+    steps += 1;
+    if ((steps & 0x1ff) === 0) yield "step";
+    const blockRes = yield* resolveSingleEnumBlockSteps(
+      enumContainer,
+      byName,
+      budget,
     );
-    if (usage === null) continue;
-    const entriesRes = parseEnumBlockEntries(enumContainer, budget);
-    if (!entriesRes.ok) return entriesRes;
-    const name = textOf(xmlFirstChildNamed(enumContainer, "name"));
-    const derivedAttr = (
-      enumContainer.getAttribute("derivedFrom") ?? ""
-    ).trim();
-    const derivedFrom = derivedAttr.length > 0 ? derivedAttr : null;
-    if (name !== null) byName.set(name, entriesRes.value);
-    blocks.push({ name, derivedFrom, usage, entries: entriesRes.value });
-  }
-  if (blocks.length === 0) return ok(EMPTY_FIELD_ENUMS);
-  const sole = blocks.length === 1 ? blocks[0]! : undefined;
-  if (
-    sole !== undefined &&
-    sole.usage === "read-write" &&
-    sole.derivedFrom === null
-  ) {
-    return ok({ read: sole.entries, write: sole.entries });
-  }
-
-  const read = new Map<bigint, string>();
-  const write = new Map<bigint, string>();
-  for (const block of blocks) {
+    if (!blockRes.ok) return blockRes;
+    const block = blockRes.value;
+    if (block === null || block.resolved.size === 0) continue;
     if (block.usage === "read-write") {
-      applyEnumBlock(block, byName, [read, write]);
+      readParts.push(block.resolved);
+      writeParts.push(block.resolved);
+    } else if (block.usage === "read") {
+      dirReadParts.push(block.resolved);
+    } else {
+      dirWriteParts.push(block.resolved);
     }
   }
-  for (const block of blocks) {
-    if (block.usage === "read") applyEnumBlock(block, byName, [read]);
-    else if (block.usage === "write") applyEnumBlock(block, byName, [write]);
+  readParts.push(...dirReadParts);
+  writeParts.push(...dirWriteParts);
+  if (
+    readParts.length === 1 &&
+    writeParts.length === 1 &&
+    readParts[0] === writeParts[0]
+  ) {
+    return ok({ read: readParts[0]!, write: writeParts[0]! });
   }
-  return ok({ read, write });
-};
+  const readRes = yield* mergeEnumMapsChargedSteps(readParts, budget);
+  if (!readRes.ok) return readRes;
+  const writeRes = yield* mergeEnumMapsChargedSteps(writeParts, budget);
+  if (!writeRes.ok) return writeRes;
+  return ok({ read: readRes.value, write: writeRes.value });
+}
 
-export const parseRegisterOwnFields = (
+export function* parseRegisterOwnFieldsSteps(
   rEl: Element,
   ctx: {
     readonly pName: string;
@@ -344,13 +388,17 @@ export const parseRegisterOwnFields = (
     readonly inheritedAccess: SvdAccessMode;
   },
   budget: SvdCharBudget,
-): Result<
-  {
-    readonly hasOwnFields: boolean;
-    readonly fields: readonly SvdBitfieldSpec[];
-  },
-  SvdBitfieldParseError
-> => {
+): Generator<
+  "step",
+  Result<
+    {
+      readonly hasOwnFields: boolean;
+      readonly fields: readonly SvdBitfieldSpec[];
+    },
+    SvdBitfieldParseError
+  >,
+  void
+> {
   const fieldsEl = xmlFirstChildNamed(rEl, "fields");
   if (fieldsEl === undefined) {
     const lim = chargeSvdChars(
@@ -361,17 +409,21 @@ export const parseRegisterOwnFields = (
   }
   const fields: SvdBitfieldSpec[] = [];
   const maxBit = ctx.byteWidth * 8;
+  let steps = 0;
   for (const fEl of xmlChildrenNamed(fieldsEl, "field")) {
+    steps += 1;
+    if ((steps & 0x1ff) === 0) yield "step";
     const fNameRaw = textOf(xmlFirstChildNamed(fEl, "name"));
     const bounds = parseFieldBitBounds(fEl, maxBit);
     if (fNameRaw === null || bounds === null) continue;
     const dimRes = parseDimSpec(fEl, fNameRaw, budget);
     if (!dimRes.ok) return dimRes;
-    const enumsRes = parseFieldEnums(fEl, budget);
+    const enumsRes = yield* parseFieldEnumsSteps(fEl, budget);
     if (!enumsRes.ok) return enumsRes;
     const ownAcc = parseSvdAccess(textOf(xmlFirstChildNamed(fEl, "access")));
     const width = bounds.msb - bounds.lsb + 1;
     for (let i = 0; i < dimRes.value.count; i += 1) {
+      if (i > 0 && (i & 0x3ff) === 0) yield "step";
       const lsb = bounds.lsb + Number(BigInt(i) * dimRes.value.increment);
       const msb = lsb + width - 1;
       if (lsb < 0 || msb >= maxBit) continue;
@@ -392,4 +444,4 @@ export const parseRegisterOwnFields = (
     }
   }
   return ok({ hasOwnFields: true, fields });
-};
+}
