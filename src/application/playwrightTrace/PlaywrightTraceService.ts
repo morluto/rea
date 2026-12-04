@@ -1,7 +1,3 @@
-import {
-  primaryAnalysisError,
-  type AnalysisError,
-} from "../../domain/analysisErrorBase.js";
 import { createEvidence } from "../../domain/evidence.js";
 import { inspectPlaywrightTraceInputSchema } from "../../domain/playwrightTrace/playwrightTraceQuery.js";
 import {
@@ -13,7 +9,11 @@ import {
   type PlaywrightTraceLimitsInput,
 } from "../../domain/playwrightTrace/playwrightTrace.js";
 import { parseAnalysisInput } from "../AnalysisInput.js";
-import { completeProviderEvidence } from "../ProviderOperationExecution.js";
+import {
+  artifactFailureObservation,
+  completeProviderEvidence,
+  retainProjectedArtifactObservation,
+} from "../ProviderOperationExecution.js";
 import type { PlaywrightTracePort } from "../../ports/playwrightTrace/PlaywrightTracePort.js";
 
 /** The caller's selection is recorded as given; omitted fields stay omitted. */
@@ -59,21 +59,11 @@ export class PlaywrightTraceService {
       signal,
     );
     if (!loaded.ok) {
-      const source =
-        loaded.error.partialObservation ??
-        primaryAnalysisError(loaded.error).partialObservation;
+      const source = artifactFailureObservation(loaded.error);
       const partial = playwrightTraceSchema.safeParse(source);
       if (partial.success) {
         const projected = evidence(partial.data, parsed.value.trace_limits);
-        let current: AnalysisError | undefined = loaded.error;
-        while (current !== undefined) {
-          if (
-            current.partialObservation === source ||
-            current.partialObservation === undefined
-          )
-            current.partialObservation = projected;
-          current = current.cleanupPrimary;
-        }
+        retainProjectedArtifactObservation(loaded.error, source, projected);
       }
       return loaded;
     }

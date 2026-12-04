@@ -53,7 +53,7 @@ it("waits for an admitted late handshake before closing its process and root", a
     expect(stop).toHaveBeenCalledTimes(1);
     expect(runtime.supervisor).toBeUndefined();
     expect(runtime.rootPath).toBeUndefined();
-    await expect(access(rootPath)).rejects.toThrow();
+    await expect(access(rootPath)).rejects.toMatchObject({ code: "ENOENT" });
   }, [
     initialization.release,
     async () => {
@@ -105,7 +105,9 @@ it("resolves a bound cleanup error after shared pending-owner retry succeeds", a
     expect(error.cleanupIncomplete).toBe(false);
     expect(error.cleanupResources).toEqual([]);
     expect(runtime.rootPath).toBeUndefined();
-    await expect(access(rootPath as string)).rejects.toThrow();
+    await expect(access(rootPath as string)).rejects.toMatchObject({
+      code: "ENOENT",
+    });
   }, [
     () => {
       failCleanup = false;
@@ -179,7 +181,9 @@ it("retains pending ownership when best-effort stdin.end throws after an incompl
 
     expect(runtime.hasPendingCleanup).toBe(false);
     expect(runtime.rootPath).toBeUndefined();
-    await expect(access(rootPath as string)).rejects.toThrow();
+    await expect(access(rootPath as string)).rejects.toMatchObject({
+      code: "ENOENT",
+    });
   } finally {
     Object.defineProperty(stdin, "end", {
       configurable: true,
@@ -229,7 +233,9 @@ it("binds a late cleanup projection to its released root epoch after runtime reu
     failCleanup = false;
     await OwnedWorkerRuntime.retryPending();
     expect(runtime.rootPath).toBeUndefined();
-    await expect(access(oldRoot as string)).rejects.toThrow();
+    await expect(access(oldRoot as string)).rejects.toMatchObject({
+      code: "ENOENT",
+    });
 
     await runtime.start(startOptions());
     const newRoot = runtime.rootPath;
@@ -305,7 +311,9 @@ it("routes shared cleanup retry through the registered higher-level owner", asyn
 
     expect(delegateCalls).toBe(3);
     expect(runtime.rootPath).toBeUndefined();
-    await expect(access(rootPath as string)).rejects.toThrow();
+    await expect(access(rootPath as string)).rejects.toMatchObject({
+      code: "ENOENT",
+    });
   } finally {
     allowOwnerClose = true;
     failCleanup = false;

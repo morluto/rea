@@ -35,7 +35,11 @@ describe("artifact extraction", () => {
         });
         expect(refused).toMatchObject({
           ok: false,
-          error: { _tag: "ArtifactOperationError", reason: "path" },
+          // A refused destination is the caller's output_root.
+          error: {
+            _tag: "AnalysisInputError",
+            issues: [expect.objectContaining({ path: ["output_root"] })],
+          },
         });
         if (!refused.ok) expect(refused.error.cleanupIncomplete).toBe(false);
         await expect(access(output)).rejects.toMatchObject({ code: "ENOENT" });
@@ -75,7 +79,9 @@ describe("artifact extraction", () => {
       ok: false,
       error: { _tag: "ArtifactOperationError", reason: "cancelled" },
     });
-    await expect(access(cancelledOutput)).rejects.toThrow();
+    await expect(access(cancelledOutput)).rejects.toMatchObject({
+      code: "ENOENT",
+    });
     const output = join(root, "output");
     const result = await withArtifactClient(targetValue, (client) =>
       client.execute(
@@ -127,7 +133,10 @@ describe("artifact extraction", () => {
     );
     expect(second).toMatchObject({
       ok: false,
-      error: { _tag: "ArtifactOperationError", reason: "path" },
+      error: {
+        _tag: "AnalysisInputError",
+        issues: [expect.objectContaining({ path: ["output_root"] })],
+      },
     });
     expect((await readdir(root)).sort()).toEqual([
       "output",

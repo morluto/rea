@@ -569,6 +569,51 @@ export const fatSliceOverlapReason = (
 ): string =>
   `Mach-O slices ${overlap[0].index} and ${overlap[1].index} overlap.`;
 
+/** Bytes of a universal container that neither its FAT table nor any slice explains. */
+export interface FatUnaccountedBytes {
+  readonly bytes: number;
+  readonly ranges: number;
+  /** Start of the first unaccounted range; null when every byte is accounted. */
+  readonly firstOffset: number | null;
+}
+
+/**
+ * Measure the bytes of a universal container outside its FAT table and every
+ * slice. lipo places each slice at the first offset its declared alignment
+ * admits after the bytes before it, so only that gap is padding. A slice
+ * placed further out, or bytes after the last slice, leave bytes no structure
+ * describes. A slice whose alignment is unknown admits no padding.
+ */
+export const fatUnaccountedBytes = (
+  tableEnd: number | undefined,
+  fileSize: number,
+  slices: readonly {
+    readonly offset: number;
+    readonly size: number;
+    readonly alignmentExponent: number | null;
+  }[],
+): FatUnaccountedBytes => {
+  const ordered = [...slices].sort((a, b) => a.offset - b.offset);
+  // Without the table extent only gaps between or after slices are measurable.
+  let reach = tableEnd ?? ordered[0]?.offset ?? fileSize;
+  let bytes = 0;
+  let ranges = 0;
+  let firstOffset: number | null = null;
+  const gapUntil = (start: number, end: number): void => {
+    if (end <= start) return;
+    bytes += end - start;
+    ranges += 1;
+    firstOffset ??= start;
+  };
+  for (const slice of ordered) {
+    const alignment = 2 ** (slice.alignmentExponent ?? 0);
+    gapUntil(Math.ceil(reach / alignment) * alignment, slice.offset);
+    reach = Math.max(reach, slice.offset + slice.size);
+  }
+  gapUntil(reach, fileSize);
+  return { bytes, ranges, firstOffset };
+};
+
 /** Validate byte-range and table/header identity facts shared by Mach-O readers. */
 export const validateFatSlice = (
   declaration: FatSliceDeclaration,

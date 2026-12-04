@@ -108,6 +108,7 @@ describe("inspect_esp_nvs CLI and MCP parity", () => {
           namespace: string | null;
           key: string;
           value_integer: string | null;
+          file_offset: number;
         }[];
       };
     };
@@ -117,7 +118,12 @@ describe("inspect_esp_nvs CLI and MCP parity", () => {
       partition_bytes: 4096,
     });
     expect(mcpStructured.normalized_result.entries).toMatchObject([
-      { namespace: "cfg", key: "baud", value_integer: "115200" },
+      {
+        namespace: "cfg",
+        key: "baud",
+        value_integer: "115200",
+        file_offset: prefix.length + 64 + 32,
+      },
     ]);
 
     let cliStdout = "";
@@ -185,6 +191,23 @@ describe("inspect_esp_nvs CLI and MCP parity", () => {
       InMemoryTransport.createLinkedPair();
     await server.connect(serverTransport);
     await client.connect(clientTransport);
+
+    const exact = await client.callTool({
+      name: "inspect_esp_nvs",
+      arguments: { path: nvsPath, max_entries: 5 },
+    });
+    expect(exact.isError).not.toBe(true);
+    expect(exact.structuredContent).toMatchObject({
+      parameters: { path: nvsPath, max_entries: 5 },
+      evidence_links: [],
+      normalized_result: {
+        coverage: {
+          status: "complete",
+          retained_entries: 5,
+          omitted_entries: 0,
+        },
+      },
+    });
 
     // 1. Inline max_entries=2 bounds inline delivery while retaining all 5 entries in parent Evidence.
     const boundedRes = await client.callTool({

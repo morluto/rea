@@ -1,3 +1,4 @@
+import { copyOwnRecord } from "../../kernel/isRecord.js";
 import {
   ArtifactReaderFailure,
   malformedArtifact,
@@ -305,44 +306,33 @@ const walkEntries = (
   }
 };
 
+const VFS_CHILD_FIELDS = [
+  ["m", "vfs-transpiled", "transpiled"],
+  ["c", "vfs-cjs-export-analysis", "cjsExportAnalysis"],
+  ["s", "vfs-source-map", "sourceMap"],
+] as const;
+
 const fileRegions = (
   body: Record<string, unknown>,
   fileDataLength: number,
 ): FileRegions => {
   const original = readRange(body.o, fileDataLength, "original");
   if (original === undefined) throw new UnsupportedVfsShape();
-  const transpiled = optionalRange(body, "m", fileDataLength);
-  const cjs = optionalRange(body, "c", fileDataLength);
-  const sourceMap = optionalRange(body, "s", fileDataLength);
-  if (
-    transpiled === "unsupported" ||
-    cjs === "unsupported" ||
-    sourceMap === "unsupported"
-  )
+  const ranges = VFS_CHILD_FIELDS.map(([field]) =>
+    optionalRange(body, field, fileDataLength),
+  );
+  if (!ranges.every((range) => range !== "unsupported"))
     throw new UnsupportedVfsShape();
   const utf8 = booleanField(body, "u");
   const executable = booleanField(body, "x");
   if (utf8 === "unsupported" || executable === "unsupported")
     throw new UnsupportedVfsShape();
   const children: FileRegions["children"][number][] = [];
-  if (transpiled !== undefined)
-    children.push({
-      role: "vfs-transpiled",
-      range: transpiled,
-      suffix: DENO_CHILD_SUFFIXES.transpiled,
-    });
-  if (cjs !== undefined)
-    children.push({
-      role: "vfs-cjs-export-analysis",
-      range: cjs,
-      suffix: DENO_CHILD_SUFFIXES.cjsExportAnalysis,
-    });
-  if (sourceMap !== undefined)
-    children.push({
-      role: "vfs-source-map",
-      range: sourceMap,
-      suffix: DENO_CHILD_SUFFIXES.sourceMap,
-    });
+  for (const [index, [, role, suffix]] of VFS_CHILD_FIELDS.entries()) {
+    const range = ranges[index];
+    if (range !== undefined)
+      children.push({ role, range, suffix: DENO_CHILD_SUFFIXES[suffix] });
+  }
   return { original, children, utf8, executable };
 };
 
@@ -362,13 +352,13 @@ const taggedEntry = (
       readonly body: Record<string, unknown>;
     }
   | undefined => {
-  const record = asRecord(value);
+  const record = copyOwnRecord(value);
   if (record === undefined) return undefined;
   const keys = Object.keys(record);
   const key = keys[0];
   if (keys.length !== 1 || key === undefined) return undefined;
   if (key !== "Dir" && key !== "File" && key !== "Symlink") return undefined;
-  const body = asRecord(record[key]);
+  const body = copyOwnRecord(record[key]);
   if (body === undefined) return undefined;
   return { kind: key, body };
 };
@@ -507,12 +497,6 @@ const booleanField = (
 
 const isSafeInteger = (value: unknown): value is number =>
   typeof value === "number" && Number.isSafeInteger(value);
-
-const asRecord = (value: unknown): Record<string, unknown> | undefined => {
-  if (typeof value !== "object" || value === null || Array.isArray(value))
-    return undefined;
-  return Object.fromEntries(Object.entries(value));
-};
 
 /** The walk stops at the first entry past the allowance; the total is unknown. */
 const denoVfsEntryLimit = (limits: DenoReaderLimits): ArtifactReaderFailure =>

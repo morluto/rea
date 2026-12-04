@@ -78,6 +78,13 @@ export const xmlFirstChildNamed = (
 ): Element | undefined =>
   iterateXmlChildElements(element, local, namespace).next().value;
 
+/** Trim the first matching child's subtree text, treating blank text as absent. */
+export const xmlFirstChildTrimmedText = (
+  element: Element,
+  local: string,
+): string | null =>
+  xmlFirstChildNamed(element, local)?.textContent?.trim() || null;
+
 /** Read a qualified attribute, trimming its value and treating blank text as absent. */
 export const xmlTrimmedAttribute = (
   element: Element,
@@ -362,22 +369,18 @@ export const xmlElementRanges = (
   XmlParseFailure
 > => {
   const ranges: { start: number; end: number }[] = [];
-  // Each open element's start, and whether it was picked.
-  const open: { start: number; picked: boolean }[] = [];
-  let selectedAncestor = false;
+  let start = 0;
+  let selectedDepth = 0;
   try {
     checkXmlSyntax(source, policy.doctype, (syntax) => {
-      // Saxes reports the opening after reading the name and one character past it, none of which is `<`.
+      // Saxes reports the opening after reading the name and one character past it.
       syntax.on("opentagstart", () => {
-        open.push({
-          start: source.lastIndexOf("<", syntax.position - 1),
-          picked: false,
-        });
+        if (selectedDepth > 0) selectedDepth += 1;
+        else start = source.lastIndexOf("<", syntax.position - 1);
       });
       syntax.on("opentag", (tag: SaxesTagNS) => {
-        const element = open.at(-1);
-        if (element === undefined || selectedAncestor) return;
-        element.picked = select({
+        if (selectedDepth > 0) return;
+        const picked = select({
           uri: tag.uri,
           local: tag.local,
           attribute: (uri, local) =>
@@ -385,17 +388,16 @@ export const xmlElementRanges = (
               (attribute) => attribute.uri === uri && attribute.local === local,
             )?.value,
         });
-        selectedAncestor = element.picked;
+        if (picked) selectedDepth = 1;
       });
       syntax.on("closetag", () => {
-        const element = open.pop();
-        if (element?.picked === true) {
-          ranges.push({ start: element.start, end: syntax.position });
-          selectedAncestor = false;
-        }
+        if (selectedDepth === 0) return;
+        selectedDepth -= 1;
+        if (selectedDepth === 0) ranges.push({ start, end: syntax.position });
       });
     });
-    return ok(ranges.sort((left, right) => left.start - right.start));
+    // Outermost matches close in source order.
+    return ok(ranges);
   } catch (cause: unknown) {
     return err(xmlFailure(cause));
   }

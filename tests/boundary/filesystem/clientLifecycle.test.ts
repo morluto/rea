@@ -1,8 +1,6 @@
 import { HOST_PLATFORM } from "../../../src/platform/HostPlatform.js";
-import { constants as fsConstants } from "node:fs";
 import {
   chmod,
-  copyFile,
   lstat,
   mkdir,
   readFile,
@@ -16,9 +14,9 @@ import { parse as parseToml } from "smol-toml";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { parse as parseJsonc } from "jsonc-parser";
 
+import { uninstallFileSystem } from "../../support/uninstallFileSystem.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { npmCmdShim } from "../../fixtures/npmCmdShim.js";
-import { ClientConfigurationPublication } from "../../../src/application/ClientConfigurationPublication.js";
 import { clearClientLocationEnvironment } from "../../fixtures/clientEnvironment.js";
 import { supportedClients } from "../../../src/application/SupportedClients.js";
 import { supportedClientRegistrationProfile } from "../../fixtures/clientRegistrationProfile.js";
@@ -36,6 +34,14 @@ import {
   systemUninstallHost,
 } from "../../../src/application/Uninstall.js";
 import type { UninstallFileSystem } from "../../../src/application/UninstallShared.js";
+
+const codexConfigAt = (configPath: string) =>
+  ({
+    name: "codex",
+    registrationProfile: supportedClientRegistrationProfile("codex"),
+    configPath,
+    format: "toml",
+  }) as const;
 
 const ownedSkillManifest = `---\nname: ${PRODUCT_IDENTITY.skillName}\n---\n# REA\n`;
 
@@ -118,6 +124,7 @@ const DETECTED_CLIENT_ORDER = [
   "junie",
   "goose",
   "kilo",
+  "vibe",
   "grok_bot",
 ];
 
@@ -211,12 +218,7 @@ describe("client configuration filesystem lifecycle", () => {
     );
     expect(
       await configureClientConfiguration(
-        {
-          name: "codex",
-          registrationProfile: supportedClientRegistrationProfile("codex"),
-          configPath,
-          format: "toml",
-        },
+        codexConfigAt(configPath),
         {
           HOPPER_LAUNCHER_PATH: "/Hopper Path",
           GHIDRA_INSTALL_DIR: "/opt/ghidra",
@@ -225,22 +227,26 @@ describe("client configuration filesystem lifecycle", () => {
         ["rea", "mcp"],
       ),
     ).toMatchObject({ status: "configured" });
-    const configured = await readFile(configPath, "utf8");
-    expect(configured).toContain('model = "gpt-5"');
-    expect(configured).toContain("[mcp_servers.rea]");
-    expect(configured).toContain('command = "rea"');
-    expect(configured).toContain("startup_timeout_sec = 30");
-    expect(configured).toContain("tool_timeout_sec = 450");
-    expect(configured).toContain('GHIDRA_INSTALL_DIR = "/opt/ghidra"');
-    expect(configured).toContain('JAVA_HOME = "/opt/jdk-21"');
+    expect(parseToml(await readFile(configPath, "utf8"))).toEqual({
+      model: "gpt-5",
+      mcp_servers: {
+        other: { command: "other" },
+        rea: {
+          command: "rea",
+          args: ["mcp"],
+          startup_timeout_sec: 30,
+          tool_timeout_sec: 450,
+          env: {
+            HOPPER_LAUNCHER_PATH: "/Hopper Path",
+            GHIDRA_INSTALL_DIR: "/opt/ghidra",
+            JAVA_HOME: "/opt/jdk-21",
+          },
+        },
+      },
+    });
     expect(
       await configureClientConfiguration(
-        {
-          name: "codex",
-          registrationProfile: supportedClientRegistrationProfile("codex"),
-          configPath,
-          format: "toml",
-        },
+        codexConfigAt(configPath),
         {
           HOPPER_LAUNCHER_PATH: "/Hopper Path",
           GHIDRA_INSTALL_DIR: "/opt/ghidra",
@@ -263,12 +269,7 @@ describe("client configuration filesystem lifecycle", () => {
     const original = await readFile(configPath, "utf8");
     expect(
       await configureClientConfiguration(
-        {
-          name: "codex",
-          registrationProfile: supportedClientRegistrationProfile("codex"),
-          configPath,
-          format: "toml",
-        },
+        codexConfigAt(configPath),
         {
           HOPPER_LAUNCHER_PATH: "/Hopper Path",
           GHIDRA_INSTALL_DIR: "/opt/ghidra",
@@ -280,7 +281,7 @@ describe("client configuration filesystem lifecycle", () => {
     expect(await readFile(configPath, "utf8")).toBe(original);
     await expect(
       readFile(`${configPath}.rea.backup`, "utf8"),
-    ).rejects.toThrow();
+    ).rejects.toMatchObject({ code: "ENOENT" });
   });
 });
 
@@ -291,47 +292,51 @@ describe("Codex MCP tool deadlines", () => {
     await mkdir(dirname(configPath), { recursive: true });
     expect(
       await configureClientConfiguration(
-        {
-          name: "codex",
-          registrationProfile: supportedClientRegistrationProfile("codex"),
-          configPath,
-          format: "toml",
-        },
+        codexConfigAt(configPath),
         { REA_GHIDRA_STARTUP_TIMEOUT_MS: "2700001" },
         ["rea", "mcp"],
       ),
     ).toMatchObject({ status: "configured" });
-    expect(await readFile(configPath, "utf8")).toContain(
-      "tool_timeout_sec = 2821",
-    );
-    expect(await readFile(configPath, "utf8")).toContain(
-      'REA_GHIDRA_STARTUP_TIMEOUT_MS = "2700001"',
-    );
+    expect(parseToml(await readFile(configPath, "utf8"))).toEqual({
+      mcp_servers: {
+        rea: {
+          command: "rea",
+          args: ["mcp"],
+          startup_timeout_sec: 30,
+          tool_timeout_sec: 2821,
+          env: { REA_GHIDRA_STARTUP_TIMEOUT_MS: "2700001" },
+        },
+      },
+    });
   });
 
-  it("preserves positive caller-selected Codex startup and tool deadlines", async () => {
+  it("raises shorter caller-selected Codex deadlines and keeps longer ones", async () => {
     const home = await createTestTempDirectory("rea-codex-custom-timeout-");
     const configPath = join(home, ".codex/config.toml");
     await mkdir(dirname(configPath), { recursive: true });
     await writeFile(
       configPath,
-      '[mcp_servers.rea]\ncommand = "npx"\nargs = ["-y", "rea-agents@6.1.0", "mcp"]\nstartup_timeout_sec = 5\ntool_timeout_sec = 10\n',
+      '[mcp_servers.rea]\ncommand = "npx"\nargs = ["-y", "rea-agents@6.1.0", "mcp"]\nstartup_timeout_sec = 5\ntool_timeout_sec = 4500\n',
     );
+    const codex = codexConfigAt(configPath);
     expect(
-      await configureClientConfiguration(
-        {
-          name: "codex",
-          registrationProfile: supportedClientRegistrationProfile("codex"),
-          configPath,
-          format: "toml",
-        },
-        {},
-        ["rea", "mcp"],
-      ),
+      await configureClientConfiguration(codex, {}, ["rea", "mcp"]),
     ).toMatchObject({ status: "configured" });
-    const configured = await readFile(configPath, "utf8");
-    expect(configured).toContain("startup_timeout_sec = 5");
-    expect(configured).toContain("tool_timeout_sec = 10");
+    // The 5-second startup deadline is raised to REA's 30 seconds; the
+    // caller's 4500-second tool deadline already covers 450 and is kept.
+    expect(parseToml(await readFile(configPath, "utf8"))).toEqual({
+      mcp_servers: {
+        rea: {
+          command: "rea",
+          args: ["mcp"],
+          startup_timeout_sec: 30,
+          tool_timeout_sec: 4500,
+        },
+      },
+    });
+    expect(
+      await configureClientConfiguration(codex, {}, ["rea", "mcp"]),
+    ).toEqual({ status: "unchanged" });
   });
 });
 
@@ -346,16 +351,10 @@ describe("client configuration filesystem lifecycle", () => {
     await symlink(targetPath, configPath);
 
     expect(
-      await configureClientConfiguration(
-        {
-          name: "codex",
-          registrationProfile: supportedClientRegistrationProfile("codex"),
-          configPath,
-          format: "toml",
-        },
-        undefined,
-        ["rea", "mcp"],
-      ),
+      await configureClientConfiguration(codexConfigAt(configPath), undefined, [
+        "rea",
+        "mcp",
+      ]),
     ).toMatchObject({ status: "configured" });
     expect((await lstat(configPath)).isSymbolicLink()).toBe(true);
     expect(await readFile(`${configPath}.rea.backup`, "utf8")).toBe(original);
@@ -369,17 +368,12 @@ describe("client configuration filesystem lifecycle", () => {
     await symlink(join(home, "missing-config.toml"), configPath);
 
     expect(
-      await configureClientConfiguration({
-        name: "codex",
-        registrationProfile: supportedClientRegistrationProfile("codex"),
-        configPath,
-        format: "toml",
-      }),
+      await configureClientConfiguration(codexConfigAt(configPath)),
     ).toEqual({ status: "failed", reason: "path" });
     expect((await lstat(configPath)).isSymbolicLink()).toBe(true);
     await expect(
       readFile(`${configPath}.rea.backup`, "utf8"),
-    ).rejects.toThrow();
+    ).rejects.toMatchObject({ code: "ENOENT" });
   });
 });
 
@@ -1168,7 +1162,7 @@ describe("Grok Build scalar and nested values", () => {
     await mkdir(dirname(configPath), { recursive: true });
     await writeFile(
       configPath,
-      'mcp_servers = { rea.command = "npx", rea.args = ["-y", "rea-agents@6.1.0", "mcp"], rea.startup_timeout_sec = 10 }\n',
+      'mcp_servers = { rea.command = "npx", rea.args = ["-y", "rea-agents@6.1.0", "mcp"], rea.startup_timeout_sec = 45 }\n',
     );
     expect(
       await configureClientConfiguration(
@@ -1186,7 +1180,7 @@ describe("Grok Build scalar and nested values", () => {
     expect(configured).not.toMatch(/^\[mcp_servers\.rea\]$/mu);
     expect(parseToml(configured)).toMatchObject({
       mcp_servers: {
-        rea: { command: "rea", args: ["mcp"], startup_timeout_sec: 10 },
+        rea: { command: "rea", args: ["mcp"], startup_timeout_sec: 45 },
       },
     });
   });
@@ -1698,7 +1692,9 @@ describe("client configuration filesystem removal", () => {
     expect(JSON.parse(await readFile(cursor, "utf8"))).toEqual({
       mcpServers: { other: { command: "other" } },
     });
-    await expect(readFile(skill, "utf8")).rejects.toThrow();
+    await expect(readFile(skill, "utf8")).rejects.toMatchObject({
+      code: "ENOENT",
+    });
     expect(first.items).toContainEqual(
       expect.objectContaining({
         name: "cache",
@@ -1824,7 +1820,7 @@ describe("uninstall configuration symlink ownership", () => {
     expect((await lstat(configPath)).isSymbolicLink()).toBe(true);
     await expect(
       readFile(`${configPath}.rea.backup`, "utf8"),
-    ).rejects.toThrow();
+    ).rejects.toMatchObject({ code: "ENOENT" });
   });
 });
 
@@ -2069,7 +2065,9 @@ describe("uninstall configuration preflight", () => {
       code: "ENOENT",
     });
     for (const path of managed.slice(1))
-      await expect(readFile(path, "utf8")).rejects.toThrow();
+      await expect(readFile(path, "utf8")).rejects.toMatchObject({
+        code: "ENOENT",
+      });
   });
 });
 
@@ -2313,14 +2311,8 @@ describe("skill root client identifier labels", () => {
 });
 
 const testFileSystem: UninstallFileSystem = {
-  readText: (path) => readFile(path, "utf8"),
-  copy: (source, destination) =>
-    copyFile(source, destination, fsConstants.COPYFILE_EXCL),
-  publishConfiguration: (path, contents, original) =>
-    ClientConfigurationPublication.write(path, contents, original),
-  stat: (path) => lstat(path),
-  realpath: (path) => realpath(path),
-  remove: (path) => rm(path, { recursive: true }),
+  ...uninstallFileSystem,
+  realpath,
 };
 
 const uninstallFixture = async (): Promise<{
