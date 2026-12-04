@@ -1020,6 +1020,7 @@
 * **desktop:** share export deadline test fixtures ([#15862](https://github.com/morluto/rea/issues/15862)) ([eec2009](https://github.com/morluto/rea/commit/eec2009d915bcfc92da96d15a63d396025300716))
 * **desktop:** share fresh bundle destinations ([#16363](https://github.com/morluto/rea/issues/16363)) ([bec6394](https://github.com/morluto/rea/commit/bec6394874bc8dc7518db88600eea94687d8a576))
 * **desktop:** share library ownership query fixtures ([#15839](https://github.com/morluto/rea/issues/15839)) ([a82a42b](https://github.com/morluto/rea/commit/a82a42b3b56e1e997dba094f9564ed4d6a845b43))
+* **desktop:** share library path expectations ([#16678](https://github.com/morluto/rea/issues/16678)) ([b85c128](https://github.com/morluto/rea/commit/b85c128f81080570cb1219c3f459943503a56690))
 * **desktop:** share package owner fixture replies ([#16586](https://github.com/morluto/rea/issues/16586)) ([275ad75](https://github.com/morluto/rea/commit/275ad756061270e49e25d43fbbd9f930b2a66a8a))
 * **desktop:** share state role facts setup ([#16149](https://github.com/morluto/rea/issues/16149)) ([ca71ef2](https://github.com/morluto/rea/commit/ca71ef2d5c93af009a0f1938c12570650d2489e5))
 * **desktop:** share task draft text guard fixtures ([#15827](https://github.com/morluto/rea/issues/15827)) ([1f9136a](https://github.com/morluto/rea/commit/1f9136a01ec9408fc16d56723c6a44aa2ead44b1))
