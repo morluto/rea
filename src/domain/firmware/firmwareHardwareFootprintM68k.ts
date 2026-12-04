@@ -231,6 +231,11 @@ const M68K_IMM_OP_HIGH_BYTES = new Set([
   0x0000, 0x0200, 0x0400, 0x0600, 0x0a00, 0x0c00,
 ]);
 
+const allowsM68kImmToStatus = (opword: number, sz: number): boolean => {
+  const hi = opword & 0xff00;
+  return sz <= 1 && (hi === 0x0000 || hi === 0x0200 || hi === 0x0a00);
+};
+
 const stepM68kGroup0 = (
   scanBytes: Buffer,
   off: number,
@@ -240,36 +245,28 @@ const stepM68kGroup0 = (
   if ((opword & 0xf138) === 0x0108) return off + 4;
   const ea = opword & 0x3f;
   if ((opword & 0x0100) !== 0) {
+    if (ea === 0x3c && (opword & 0x00c0) !== 0) return off + 2;
     const ext = m68kEaExtBytes(scanBytes, off + 2, ea, "byte") ?? 0;
-    const nextOff = off + 2 + ext;
-    if (nextOff <= scanBytes.length) {
-      emitM68kAbsLong(scanBytes, off + 2, ea, onAddress);
-    }
-    return nextOff;
+    return emitCompleteEa(scanBytes, off + 2, ext, { ea, onAddress });
   }
   if ((opword & 0xff00) === 0x0800) {
     if (ea === 0x3c) return off + 2;
     const ext = m68kEaExtBytes(scanBytes, off + 4, ea, "byte");
-    if (ext === null) return off + 2;
-    const nextOff = off + 4 + ext;
-    if (nextOff <= scanBytes.length) {
-      emitM68kAbsLong(scanBytes, off + 4, ea, onAddress);
-    }
-    return nextOff;
+    return ext === null
+      ? off + 2
+      : emitCompleteEa(scanBytes, off + 4, ext, { ea, onAddress });
   }
-  if (!M68K_IMM_OP_HIGH_BYTES.has(opword & 0xff00)) return off + 2;
   const sz = (opword >>> 6) & 3;
-  if (sz > 2) return off + 2;
+  if (!M68K_IMM_OP_HIGH_BYTES.has(opword & 0xff00) || sz > 2) return off + 2;
   const immBytes = sz === 2 ? 4 : 2;
-  if (ea === 0x3c) return off + 2 + immBytes;
+  if (ea === 0x3c) {
+    return allowsM68kImmToStatus(opword, sz) ? off + 2 + immBytes : off + 2;
+  }
   const sizeCode: M68kSize = sz === 2 ? "long" : sz === 1 ? "word" : "byte";
   const ext = m68kEaExtBytes(scanBytes, off + 2 + immBytes, ea, sizeCode);
-  if (ext === null) return off + 2;
-  const nextOff = off + 2 + immBytes + ext;
-  if (nextOff <= scanBytes.length) {
-    emitM68kAbsLong(scanBytes, off + 2 + immBytes, ea, onAddress);
-  }
-  return nextOff;
+  return ext === null
+    ? off + 2
+    : emitCompleteEa(scanBytes, off + 2 + immBytes, ext, { ea, onAddress });
 };
 
 const emitCompleteEa = (
@@ -289,6 +286,23 @@ const allowsM68kGroup4Immediate = (opword: number, szBits: number): boolean =>
   opword === 0x44fc ||
   opword === 0x46fc ||
   ((opword & 0xff00) === 0x4a00 && szBits <= 2);
+
+const stepM68kGroup4ChkOrLea = (
+  scanBytes: Buffer,
+  off: number,
+  opword: number,
+  onAddress: (addr: bigint) => void,
+): number => {
+  const kind = opword & 0xf1c0;
+  const ea = opword & 0x3f;
+  if (kind !== 0x4100 && kind !== 0x4180 && kind !== 0x41c0) return off + 2;
+  if (kind === 0x41c0 && ea === 0x3c) return off + 2;
+  const sz: M68kSize = kind === 0x4180 ? "word" : "long";
+  const ext = m68kEaExtBytes(scanBytes, off + 2, ea, sz);
+  return ext === null
+    ? off + 2
+    : emitCompleteEa(scanBytes, off + 2, ext, { ea, onAddress });
+};
 
 const stepM68kGroup4LongForm = (
   scanBytes: Buffer,
@@ -334,6 +348,9 @@ const stepM68kGroup4 = (
 ): number => {
   const fixed = m68kGroup4FixedBytes(opword);
   if (fixed !== null) return off + fixed;
+  if ((opword & 0x0100) !== 0) {
+    return stepM68kGroup4ChkOrLea(scanBytes, off, opword, onAddress);
+  }
   if ((opword & 0xff80) === 0x4c00 || (opword & 0xfb80) === 0x4880) {
     return stepM68kGroup4LongForm(scanBytes, off, opword, onAddress);
   }
@@ -345,12 +362,7 @@ const stepM68kGroup4 = (
   }
   const szBits = (opword >>> 6) & 3;
   if (ea === 0x3c && !allowsM68kGroup4Immediate(opword, szBits)) return off + 2;
-  const sz: M68kSize =
-    (opword & 0xf1c0) === 0x41c0 || szBits === 2
-      ? "long"
-      : szBits === 0
-        ? "byte"
-        : "word";
+  const sz: M68kSize = szBits === 2 ? "long" : szBits === 0 ? "byte" : "word";
   const ext = m68kEaExtBytes(scanBytes, off + 2, ea, sz);
   return ext === null
     ? off + 2
@@ -388,29 +400,30 @@ const isM68kAluRegOnlyOp = (opword: number, opmode: number): boolean => {
   return (opword & 0xf1f0) === 0xc140 || (opword & 0xf1f8) === 0xc188;
 };
 
+const m68kAluOperandSize = (top: number, opmode: number): M68kSize => {
+  if (opmode === 0 || opmode === 4) return "byte";
+  if (opmode === 2 || opmode === 6) return "long";
+  return opmode === 7 && top !== 8 && top !== 0xc ? "long" : "word";
+};
+
 const stepM68kAluEa = (
   scanBytes: Buffer,
   off: number,
   opword: number,
   onAddress: (addr: bigint) => void,
 ): number => {
-  if ((opword & 0xf1b0) === 0x8140) return off + 4;
+  if ((opword & 0xf1f0) === 0x8140 || (opword & 0xf1f0) === 0x8180) {
+    return off + 4;
+  }
   const opmode = (opword >>> 6) & 7;
   if (isM68kAluRegOnlyOp(opword, opmode)) return off + 2;
-  const sz: M68kSize =
-    opmode === 2 || opmode === 6 || opmode === 7
-      ? "long"
-      : opmode === 0 || opmode === 4
-        ? "byte"
-        : "word";
   const ea = opword & 0x3f;
+  if (opmode >= 4 && opmode <= 6 && ea === 0x3c) return off + 2;
+  const sz = m68kAluOperandSize((opword >>> 12) & 0xf, opmode);
   const ext = m68kEaExtBytes(scanBytes, off + 2, ea, sz);
-  if (ext === null) return off + 2;
-  const nextOff = off + 2 + ext;
-  if (nextOff <= scanBytes.length) {
-    emitM68kAbsLong(scanBytes, off + 2, ea, onAddress);
-  }
-  return nextOff;
+  return ext === null
+    ? off + 2
+    : emitCompleteEa(scanBytes, off + 2, ext, { ea, onAddress });
 };
 
 const stepM68kInstruction = (
@@ -430,15 +443,11 @@ const stepM68kInstruction = (
   }
   if (top === 7 || top === 0xa || top === 0xf) return off + 2;
   if (top === 0xe) {
-    if ((opword & 0xc0) !== 0xc0) return off + 2;
     const ea = opword & 0x3f;
+    if ((opword & 0xc0) !== 0xc0 || ea === 0x3c) return off + 2;
     const prefix = (opword & 0xf8c0) >= 0xe8c0 ? 4 : 2;
     const ext = m68kEaExtBytes(scanBytes, off + prefix, ea, "word") ?? 0;
-    const nextOff = off + prefix + ext;
-    if (nextOff <= scanBytes.length) {
-      emitM68kAbsLong(scanBytes, off + prefix, ea, onAddress);
-    }
-    return nextOff;
+    return emitCompleteEa(scanBytes, off + prefix, ext, { ea, onAddress });
   }
   return stepM68kAluEa(scanBytes, off, opword, onAddress);
 };

@@ -184,5 +184,56 @@ describe("firmwareHardwareFootprint M68k ILLEGAL and ARM MOVW follow-ups", () =>
         ),
       ).toBe(false);
     }
+
+    // 3) MULS.W / DIVS.W / CHK.W (2-byte immediate) and ADDA.L (4-byte immediate) keep subsequent TST.L aligned
+    const mulsSeq = Buffer.from([
+      0xc1,
+      0xfc,
+      0x00,
+      0x07, // muls.w #7, d0 (4 bytes)
+      0x83,
+      0xfc,
+      0x00,
+      0x03, // divs.w #3, d1 (4 bytes)
+      0x41,
+      0xbc,
+      0x00,
+      0x05, // chk.w #5, d0 (4 bytes)
+      0xd1,
+      0xfc,
+      0x00,
+      0x00,
+      0x10,
+      0x00, // adda.l #0x1000, a0 (6 bytes)
+      0x4a,
+      0xb9,
+      0x40,
+      0x00,
+      0x10,
+      0x08, // tst.l ($40001008).l (6 bytes)
+      0x4e,
+      0x75, // rts (2 bytes)
+    ]);
+    const mulsRes = inspectFirmwareHardwareFootprint({
+      artifactPath: "/fw/m68k_muls_divs.bin",
+      artifactSha256: "f".repeat(64),
+      artifactSizeBytes: mulsSeq.length,
+      architectureHint: "m68k",
+      baseAddressHint: null,
+      scanOffset: 0,
+      scanBytes: mulsSeq,
+      truncatedByScanBudget: false,
+      maxApertures: 64,
+      maxRepresentationBytes: 1_048_576,
+    });
+    expect(mulsRes.ok).toBe(true);
+    if (mulsRes.ok) {
+      expect(mulsRes.value.mmio_apertures).toEqual([
+        expect.objectContaining({
+          page_base_address: "0x40001000",
+          distinct_offsets: ["0x8"],
+        }),
+      ]);
+    }
   });
 });
