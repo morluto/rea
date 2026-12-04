@@ -1270,14 +1270,7 @@ describe("application workflow CLI copy boundaries", () => {
     const inputPath = join(root, "comparison.json");
     await writeFile(
       inputPath,
-      JSON.stringify({
-        left,
-        right,
-        left_module_path: "parser.mjs",
-        left_export_name: "default",
-        right_module_path: "parser.mjs",
-        right_export_name: "default",
-      }),
+      JSON.stringify(defaultParserExportComparison(left, right)),
     );
     const compared = await runCli([
       "compare-javascript-export-shapes",
@@ -1381,14 +1374,7 @@ describe("application workflow CLI and MCP capture lifetimes", () => {
         ...Object.fromEntries(fields.map((field) => [field, value])),
       });
     }
-    const input = {
-      left,
-      right,
-      left_module_path: "parser.mjs",
-      left_export_name: "default",
-      right_module_path: "parser.mjs",
-      right_export_name: "default",
-    };
+    const input = defaultParserExportComparison(left, right);
     const inputPath = join(root, "comparison.json");
     await writeFile(inputPath, JSON.stringify(input));
     const expected = {
@@ -1427,14 +1413,7 @@ describe("application workflow CLI export Evidence", () => {
         return { type: "x", a: box.a, b: box.b };
       };`,
     ]);
-    const input = {
-      left,
-      right,
-      left_module_path: "parser.mjs",
-      left_export_name: "default",
-      right_module_path: "parser.mjs",
-      right_export_name: "default",
-    };
+    const input = defaultParserExportComparison(left, right);
     const expected = {
       operation: "compare_javascript_export_shapes",
       normalized_result: {
@@ -1475,14 +1454,7 @@ describe("application workflow CLI export Evidence", () => {
     const compared = await runCliWithRequestFile(
       root,
       "compare-javascript-export-shapes",
-      {
-        left,
-        right,
-        left_module_path: "parser.mjs",
-        left_export_name: "default",
-        right_module_path: "parser.mjs",
-        right_export_name: "default",
-      },
+      defaultParserExportComparison(left, right),
     );
     expect(compared).toMatchObject({
       operation: "compare_javascript_export_shapes",
@@ -1524,14 +1496,7 @@ describe("application workflow CLI export Evidence", () => {
     const inputPath = join(root, "comparison.json");
     await writeFile(
       inputPath,
-      JSON.stringify({
-        left: left.value,
-        right: right.value,
-        left_module_path: "parser.mjs",
-        left_export_name: "default",
-        right_module_path: "parser.mjs",
-        right_export_name: "default",
-      }),
+      JSON.stringify(defaultParserExportComparison(left.value, right.value)),
     );
     const compared = await runCli([
       "compare-javascript-export-shapes",
@@ -1714,6 +1679,15 @@ const writeComparisonSources = (
 
 // Produce comparison inputs through the shared stateless stdio workflow;
 // each consumer still executes the real CLI with its own authored sources.
+const defaultParserExportComparison = (left: unknown, right: unknown) => ({
+  left,
+  right,
+  left_module_path: "parser.mjs",
+  left_export_name: "default",
+  right_module_path: "parser.mjs",
+  right_export_name: "default",
+});
+
 const analyzeComparisonSources = async (
   root: string,
   sources: readonly string[],
