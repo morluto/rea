@@ -760,18 +760,13 @@ export const createCliResultOutput = (
         return refuseUnrepresentableText();
       const outputDocument = options.fullOutput
         ? formatCliOutput(
-            window.truncated
-              ? {
-                  ok: true,
-                  data: window.text,
-                  meta: {
-                    ...resultMeta(metadata),
-                    ...(window.nextOffset === undefined
-                      ? {}
-                      : { nextOffset: window.nextOffset }),
-                  },
-                }
-              : { ok: true, data: filtered, meta },
+            {
+              ok: true,
+              data: window.truncated ? window.text : filtered,
+              meta: window.truncated
+                ? tokenWindowMeta(resultMeta(metadata), window.nextOffset)
+                : meta,
+            },
             format,
           )
         : window.text;
@@ -830,6 +825,11 @@ export const createCliResultOutput = (
   }
 };
 
+const tokenWindowMeta = (
+  meta: Readonly<Record<string, unknown>>,
+  nextOffset: number | undefined,
+) => ({ ...meta, ...(nextOffset === undefined ? {} : { nextOffset }) });
+
 const fullFailureEnvelope = (
   failure: unknown,
   meta: Readonly<Record<string, unknown>>,
@@ -845,12 +845,7 @@ const fullFailureEnvelope = (
   return {
     ok: false,
     error: window.text,
-    meta: {
-      ...meta,
-      ...(window.nextOffset === undefined
-        ? {}
-        : { nextOffset: window.nextOffset }),
-    },
+    meta: tokenWindowMeta(meta, window.nextOffset),
   };
 };
 
