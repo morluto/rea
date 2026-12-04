@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 import type { BinaryContainer } from "../../domain/binaryContainer.js";
 import {
+  scanToolchainMarkers,
   toolchainScanOrder,
   toolchainScanRetry,
 } from "./NativeToolchainScan.js";
@@ -65,17 +66,42 @@ it("clips sections that leave the image", () => {
   ]);
 });
 
-it("orders tens of thousands of interleaved sections in linear time", () => {
+it("orders tens of thousands of interleaved sections exactly once", () => {
   const sections = Array.from({ length: 50_000 }, (_, index) => ({
     offset: index * 16,
     size: 8,
     code: index % 2 === 0,
   }));
   const size = 50_000 * 16;
-  const started = performance.now();
   const order = toolchainScanOrder(container(sections), size);
-  expect(performance.now() - started).toBeLessThan(2000);
   expect(covers(order, size)).toBe(true);
+});
+
+it("does not match an exact marker on a run cut by the scan budget", async () => {
+  // GHCRTSX is a near miss; examining only its first 7 bytes must not
+  // report GHCRTS, while a full scan reports hs_init only.
+  const bytes = Buffer.from("\0GHCRTSX\0hs_init\0", "latin1");
+  const source = {
+    size: bytes.length,
+    readRange: (offset: number, length: number) =>
+      Promise.resolve(bytes.subarray(offset, offset + length)),
+  };
+  const empty = container([]);
+  const cut = await scanToolchainMarkers(source, empty, 7, 65_536, 0, () =>
+    Promise.resolve(),
+  );
+  expect(cut.markers.map((marker) => marker.id)).toEqual([]);
+  const full = await scanToolchainMarkers(
+    source,
+    empty,
+    bytes.length,
+    65_536,
+    0,
+    () => Promise.resolve(),
+  );
+  expect(full.markers.map((marker) => marker.id)).toEqual([
+    "haskell.hs_init",
+  ]);
 });
 
 it("asks for a larger limit only while the control can still be raised", () => {

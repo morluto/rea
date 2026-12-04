@@ -213,9 +213,12 @@ export const scanToolchainMarkers = async (
       : carried + chunk.toString("latin1", from, Math.min(to, from + room));
   };
 
-  const emit = (text: string) => {
+  const emit = (text: string, terminated = true) => {
     if (runLength >= MIN_TOOLCHAIN_STRING_BYTES) {
-      const hits = matchToolchainMarkers(text);
+      const hits = matchToolchainMarkers(
+        text,
+        terminated && runLength <= MAX_TOOLCHAIN_STRING_BYTES,
+      );
       // Account for new versions before keeping any fact from this string.
       let added = 0;
       for (const hit of hits)
@@ -296,7 +299,7 @@ export const scanToolchainMarkers = async (
       if (runStart >= 0) carried = textOf(chunk, segmentStart, chunk.length);
     }
     // A run ends with its range; one cut by max_scan_bytes is matched on the bytes examined.
-    if (runStart >= 0) emit(carried);
+    if (runStart >= 0) emit(carried, false);
     if (stoppedAt !== undefined) {
       examined += stoppedAt - range.start;
       break;

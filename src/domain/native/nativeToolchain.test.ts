@@ -69,6 +69,19 @@ describe("toolchain marker matching", () => {
     expect(ids("zig 0.13")).toEqual([]);
   });
 
+  it("does not match exact or end-anchored markers on an unterminated run", () => {
+    // A run cut by the scan budget is only a prefix: GHCRTSX begins GHCRTS.
+    expect(
+      matchToolchainMarkers("GHCRTS", false).map((hit) => hit.marker.id),
+    ).toEqual([]);
+    expect(
+      matchToolchainMarkers(`caml_${"a".repeat(64)}`, false).map(
+        (hit) => hit.marker.id,
+      ),
+    ).toEqual([]);
+    expect(ids("GHCRTS")).toEqual(["haskell.GHCRTS"]);
+  });
+
   it("does not match near misses", () => {
     for (const value of [
       "NimMainX",

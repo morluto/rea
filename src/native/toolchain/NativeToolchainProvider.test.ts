@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { expect, it } from "vitest";
 import {
   identifyNativeToolchainInputSchema,
+  nativeToolchainSchema,
   NATIVE_TOOLCHAIN_VERSION_BYTES,
   toolchainVersionBytes,
 } from "../../domain/native/nativeToolchain.js";
@@ -46,6 +47,24 @@ const report = async (bytes: Buffer, extra?: Parameters<typeof inspect>[1]) => {
   if (!result.ok) throw result.error;
   return result.value;
 };
+
+it("rejects a report whose verdict basis contradicts its markers", async () => {
+  const image = elfImage({
+    type: 2,
+    sections: [
+      {
+        name: ".rodata",
+        body: strings("SIGSEGV: Illegal storage access. (Attempt to read from nil?)", "/x/lib/system/fatal.nim"),
+      },
+    ],
+  });
+  const value = await report(image);
+  const forged = {
+    ...value,
+    verdict: { ...value.verdict, basis: "WRONG BASIS INVENTED" },
+  };
+  expect(nativeToolchainSchema.safeParse(forged).success).toBe(false);
+});
 
 it("identifies a stripped Nim ELF from runtime text alone", async () => {
   const rodata = strings(

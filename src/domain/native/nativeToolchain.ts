@@ -529,6 +529,7 @@ const matchOne = (
  */
 export const matchToolchainMarkers = (
   value: string,
+  terminated = true,
 ): readonly ToolchainMarkerHit[] => {
   const hits: ToolchainMarkerHit[] = [];
   const unprefixed = value.startsWith("_") ? value.slice(1) : null;
@@ -538,11 +539,19 @@ export const matchToolchainMarkers = (
     seen.add(marker.id);
     hits.push({ marker, version });
   };
-  for (const marker of MARKERS_BY_EXACT.get(value) ?? []) add(marker, null);
-  if (unprefixed !== null)
-    for (const marker of MARKERS_BY_EXACT.get(unprefixed) ?? [])
-      if (isSymbolKind(marker.kind)) add(marker, null);
+  // A run cut by the scan budget or the string cap is only a prefix of the
+  // stored string: exact and end-anchored matches need end-of-string proof.
+  const endAnchored = (marker: ToolchainMarkerDefinition): boolean =>
+    marker.match.kind === "exact" ||
+    (marker.match.kind === "pattern" && marker.match.pattern.source.endsWith("$"));
+  if (terminated) {
+    for (const marker of MARKERS_BY_EXACT.get(value) ?? []) add(marker, null);
+    if (unprefixed !== null)
+      for (const marker of MARKERS_BY_EXACT.get(unprefixed) ?? [])
+        if (isSymbolKind(marker.kind)) add(marker, null);
+  }
   for (const marker of OTHER_MARKERS) {
+    if (!terminated && endAnchored(marker)) continue;
     const candidates =
       unprefixed !== null && isSymbolKind(marker.kind)
         ? [value, unprefixed]
@@ -601,7 +610,7 @@ export type IdentifyNativeToolchainInput = z.infer<
 const locationSchema = z.strictObject({
   /** Artifact file offset of the matched string. */
   offset: safeInt,
-  /** Containing section, or null outside every section. */
+  /** Containing section name, or null outside every named section (including sections whose name table is unavailable). */
   section: z.string().nullable(),
   /** Containing Mach-O segment when no section holds the string, such as __LINKEDIT symbol strings. */
   segment: z.string().nullable(),
@@ -763,6 +772,7 @@ export const nativeToolchainSchema = z
       expected.verdict.language !== report.verdict.language ||
       expected.verdict.confidence !== report.verdict.confidence ||
       expected.verdict.unknown_reason !== report.verdict.unknown_reason ||
+      expected.verdict.basis !== report.verdict.basis ||
       expected.verdict.version !== report.verdict.version
     )
       context.addIssue({
