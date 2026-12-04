@@ -625,7 +625,7 @@ lane checks:
 - LLVM's mnemonics for each checked function, decoded in Thumb state, with
   `primask` and, for v8-M and v8.1-M Mainline, `msplim`;
 - for the ARMv8.1-M loop, that the results report the low-overhead-loop
-  limitation and that Ghidra 12.1.4 gives `le` no fall-through. The lane
+  limitation and that Ghidra 12.2 gives `le` no fall-through. The lane
   records both branches' flow with LLVM's targets, and accepts the code after
   the loop decoded as LLVM decodes it or left undisassembled;
 - the storage of `float` and `double` arguments and results in DWARF

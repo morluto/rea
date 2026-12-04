@@ -5,7 +5,7 @@ and other Cortex-M firmware. It does not execute target code, emulate a reset
 sequence, or rehost firmware. Headerless dumps use the
 [raw-binary M-profile inputs](raw-binary.md#arm-m-profile-images) instead.
 
-Ghidra 12.1.4 chooses the language of an ELF from its header. Its `ARM.opinion`
+Ghidra 12.2 chooses the language of an ELF from its header. Its `ARM.opinion`
 selects `ARM:LE:32:v8` for every little-endian `EM_ARM` image. That language's
 default instruction state is ARM, it has no v8-M system registers such as
 `MSPLIM`, and its processor specification names the A-profile exception vectors

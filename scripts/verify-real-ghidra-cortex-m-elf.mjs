@@ -471,7 +471,7 @@ async function verifyDecoding(fixture, path, expected, stripped) {
 }
 
 /**
- * Ghidra 12.1.4 gives LE no fall-through, and the targets of WLS and LE can
+ * Ghidra 12.2 gives LE no fall-through, and the targets of WLS and LE can
  * differ from LLVM's, which the results state. LE without a fall-through is
  * required, so that a change revisits that limitation; each branch's flow is
  * recorded with LLVM's target.
