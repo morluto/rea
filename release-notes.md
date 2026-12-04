@@ -891,6 +891,7 @@
 * **views:** reuse native reference page selection ([#15604](https://github.com/morluto/rea/issues/15604)) ([4e07d98](https://github.com/morluto/rea/commit/4e07d9863650bdbb30e8f33fb0e62dbc26dc9268))
 * **views:** reuse the producer schema for eight more summaries ([#16720](https://github.com/morluto/rea/issues/16720)) ([eaa57d2](https://github.com/morluto/rea/commit/eaa57d20a825297793a111b4e275fc542609020a))
 * **views:** reuse the shared field picker for route reports ([#16734](https://github.com/morluto/rea/issues/16734)) ([06f2527](https://github.com/morluto/rea/commit/06f2527a0b1b90d1bb04dbbf66bd7b23433e4a3c))
+* **views:** reuse web-page string filters ([#16808](https://github.com/morluto/rea/issues/16808)) ([7b73cdb](https://github.com/morluto/rea/commit/7b73cdb8cec243503275e2e01a08f0e27f4d94c1))
 * **views:** select web page section and rows together ([#16050](https://github.com/morluto/rea/issues/16050)) ([867dd60](https://github.com/morluto/rea/commit/867dd60c2d1fe0dc30954cb40eaf11d3e89a9499))
 * **views:** share Android component page selection ([#15601](https://github.com/morluto/rea/issues/15601)) ([122d23a](https://github.com/morluto/rea/commit/122d23a2247ac96a90d563d976729d6e5e59f20f))
 * **views:** share API contract string filters ([#16804](https://github.com/morluto/rea/issues/16804)) ([4a02b07](https://github.com/morluto/rea/commit/4a02b07720192a1a1fb109e59cca2cf850f2a8af))
