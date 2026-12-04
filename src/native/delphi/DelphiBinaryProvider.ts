@@ -45,6 +45,7 @@ import {
 import {
   decodeDfm,
   dfmEventHandlers,
+  DFM_INSPECTION_FAILED,
   DFM_SIGNATURE,
   type DfmBudget,
   type DfmForm,
@@ -52,6 +53,7 @@ import {
 import {
   scanDelphiVmts,
   type DelphiClass,
+  type DelphiVmtScan,
   type DelphiImageSegment,
 } from "../../domain/native/delphiVmt.js";
 import { sha256Hex } from "../../kernel/sha256Hex.js";
@@ -66,6 +68,17 @@ const LIMITATIONS = [
   "Forms are binary TPF0 streams in RT_RCDATA resources. Text DFM resources are not decoded, and ANSI strings outside ASCII are returned as bytes because the stream does not record their code page.",
   "Event handlers are ident values that name a published method of the form class or a resolved ancestor; handlers of a class that was not found are not reported. The executable is not run.",
 ] as const;
+
+/** Finished stages of an inspection, for a failure's partial observation. */
+interface InspectionProgress {
+  assemble?: () => DelphiBinaryReport;
+}
+
+/** A verified report, and the failure that ended the inspection early if any. */
+interface StagedReport {
+  readonly report: DelphiBinaryReport;
+  readonly failure?: unknown;
+}
 
 type Source = {
   readonly size: number;
@@ -92,51 +105,64 @@ export class DelphiBinaryProvider {
       | { readonly sha256: string; readonly bytes: number }
       | undefined;
     try {
-      return ok(
-        await this.#resources.run(async () =>
-          withStableArtifactHandle<DelphiBinaryReport>(
-            input.path,
-            PE_FILE_CEILING_BYTES,
-            {
-              readBudget: maxFileBytesReadBudget(
-                input.max_file_bytes,
-                MAX_INSPECT_PE_FILE_BYTES,
-              ),
-              retainBytes: (size) => Math.min(size, HEADER_PREFIX_BYTES),
-              signal: options?.signal,
-              resourceScope: this.#resources,
-              onIdentity: (identity) => {
-                observed = identity;
-              },
-              onVerifiedResult: (value) => {
-                completed = value;
-              },
+      const staged = await this.#resources.run(async () =>
+        withStableArtifactHandle<StagedReport>(
+          input.path,
+          PE_FILE_CEILING_BYTES,
+          {
+            readBudget: maxFileBytesReadBudget(
+              input.max_file_bytes,
+              MAX_INSPECT_PE_FILE_BYTES,
+            ),
+            retainBytes: (size) => Math.min(size, HEADER_PREFIX_BYTES),
+            signal: options?.signal,
+            resourceScope: this.#resources,
+            onIdentity: (identity) => {
+              observed = identity;
             },
-            async (handle) => {
-              try {
-                const report = await inspectSource(
-                  handle,
-                  {
-                    path: input.path,
-                    sha256: handle.sha256,
-                    bytes: handle.size,
-                  },
-                  input,
-                  options?.signal,
-                );
-                return delphiBinarySchema.parse(report);
-              } catch (cause) {
-                if (
-                  isParseLimit(cause, "pe") &&
-                  !Object.is(cause, options?.signal?.reason)
-                )
-                  throw cause;
-                throw artifactParseFailure(cause, options?.signal);
-              }
+            onVerifiedResult: (value) => {
+              completed = value.report;
             },
-          ),
+          },
+          async (handle): Promise<StagedReport> => {
+            const progress: InspectionProgress = {};
+            try {
+              const report = await inspectSource(
+                handle,
+                {
+                  path: input.path,
+                  sha256: handle.sha256,
+                  bytes: handle.size,
+                },
+                input,
+                progress,
+                options?.signal,
+              );
+              return { report: delphiBinarySchema.parse(report) };
+            } catch (cause) {
+              const failure =
+                isParseLimit(cause, "pe") &&
+                !Object.is(cause, options?.signal?.reason)
+                  ? cause
+                  : artifactParseFailure(cause, options?.signal);
+              // Return the finished stages so the handle verifies the file
+              // identity before they are kept as the failure's partial
+              // observation. Cancellation keeps nothing.
+              if (
+                progress.assemble === undefined ||
+                options?.signal?.aborted === true
+              )
+                throw failure;
+              return {
+                report: delphiBinarySchema.parse(progress.assemble()),
+                failure,
+              };
+            }
+          },
         ),
       );
+      if (staged.failure !== undefined) throw staged.failure;
+      return ok(staged.report);
     } catch (cause) {
       return err(delphiBinaryFailure(cause, input, observed, completed));
     }
@@ -147,6 +173,7 @@ const inspectSource = async (
   source: Source,
   artifact: DelphiBinaryReport["artifact"],
   input: InspectDelphiBinaryInput,
+  progress: InspectionProgress,
   signal: AbortSignal | undefined,
 ): Promise<DelphiBinaryReport> => {
   signal?.throwIfAborted();
@@ -196,6 +223,82 @@ const inspectSource = async (
         });
     }
 
+  let scan: (DelphiVmtScan & { readonly sections: string[] }) | undefined;
+  const budget: DfmBudget = {
+    objects: input.max_form_objects,
+    properties: input.max_form_properties,
+  };
+  const forms: DfmForm[] = [];
+  /**
+   * The report for the stages finished so far. A scan or form the
+   * inspection has not reached is reported as unfinished with
+   * `inspection_failed`, so a later read failure keeps these facts.
+   */
+  const assemble = (): DelphiBinaryReport => {
+    const unread = formRanges.slice(forms.length).map((range): DfmForm => ({
+      ...range,
+      status: "not_decoded",
+      error: null,
+      stop_reason: DFM_INSPECTION_FAILED,
+      root_class: null,
+      root_name: null,
+      root_class_vmt_rva: null,
+      objects: [],
+      collection_items: [],
+      event_handlers: [],
+      trailing_bytes: 0,
+    }));
+    const items = [...forms, ...unread];
+    const stopReason: DelphiBinaryReport["vmt"]["coverage"]["stop_reason"] =
+      scan === undefined ? "inspection_failed" : scan.stopReason;
+    const report = {
+      package_info: packageInfo,
+      dvclal,
+      vmt: {
+        layouts: scan?.layouts ?? [],
+        classes: scan?.classes ?? [],
+        coverage: {
+          status:
+            stopReason === null ? ("complete" as const) : ("partial" as const),
+          stop_reason: stopReason,
+          sections: scan?.sections ?? [],
+          candidates: scan?.candidates ?? 0,
+          rejected: scan?.rejected ?? 0,
+        },
+      },
+      forms: {
+        items,
+        coverage: {
+          status: items.some((form) => form.stop_reason !== null)
+            ? ("partial" as const)
+            : ("complete" as const),
+          located: items.length,
+          decoded: items.filter((form) => form.status === "decoded").length,
+          objects: items.reduce(
+            (total, form) => total + form.objects.length,
+            0,
+          ),
+          properties: input.max_form_properties - budget.properties,
+        },
+      },
+      packer_sections: image.sections
+        .map((section) => section.name)
+        .filter(
+          (name): name is string => name !== null && PACKER_SECTIONS.has(name),
+        ),
+    };
+    return {
+      artifact,
+      format: image.bits === 64 ? "pe32-plus" : "pe32",
+      architecture: binaryMetadataArchitecture(image.architecture) ?? null,
+      image_base: peImageBaseHex(image.image_base),
+      verdict: classifyDelphiBinary(report),
+      ...report,
+      limitations: [...LIMITATIONS],
+    };
+  };
+  progress.assemble = assemble;
+
   // VMTs live in code and data sections; the resource section is not read
   // whole, only the resources decoded above.
   const resourceRva = image.pe_data_directories[2]?.address ?? 0;
@@ -217,19 +320,16 @@ const inspectSource = async (
       bytes: await source.readRange(section.offset, section.size),
     });
   }
-  const scan = await scanDelphiVmts(
+  const classes = await scanDelphiVmts(
     segments,
     image.image_base,
     image.bits === 64 ? 8 : 4,
     input.max_classes,
+    input.max_published_members,
     signal,
   );
+  scan = { ...classes, sections: segments.map((segment) => segment.name) };
 
-  const budget: DfmBudget = {
-    objects: input.max_form_objects,
-    properties: input.max_form_properties,
-  };
-  const forms: DfmForm[] = [];
   let spent: DfmForm["stop_reason"] = null;
   for (const range of formRanges) {
     signal?.throwIfAborted();
@@ -259,7 +359,7 @@ const inspectSource = async (
       decoded.stop_reason === "max_form_properties"
     )
       spent = decoded.stop_reason;
-    const root = formClass(scan.classes, decoded.root_class);
+    const root = formClass(classes.classes, decoded.root_class);
     forms.push({
       ...range,
       ...decoded,
@@ -267,51 +367,11 @@ const inspectSource = async (
       event_handlers:
         root === undefined
           ? []
-          : dfmEventHandlers(decoded, inheritedMethods(scan.classes, root)),
+          : dfmEventHandlers(decoded, inheritedMethods(classes.classes, root)),
     });
   }
 
-  const report = {
-    package_info: packageInfo,
-    dvclal,
-    vmt: {
-      layouts: scan.layouts,
-      classes: scan.classes,
-      coverage: {
-        status: scan.stopped ? ("partial" as const) : ("complete" as const),
-        stop_reason: scan.stopped ? ("max_classes" as const) : null,
-        sections: segments.map((segment) => segment.name),
-        candidates: scan.candidates,
-        rejected: scan.rejected,
-      },
-    },
-    forms: {
-      items: forms,
-      coverage: {
-        status: forms.some((form) => form.stop_reason !== null)
-          ? ("partial" as const)
-          : ("complete" as const),
-        located: forms.length,
-        decoded: forms.filter((form) => form.status === "decoded").length,
-        objects: forms.reduce((total, form) => total + form.objects.length, 0),
-        properties: input.max_form_properties - budget.properties,
-      },
-    },
-    packer_sections: image.sections
-      .map((section) => section.name)
-      .filter(
-        (name): name is string => name !== null && PACKER_SECTIONS.has(name),
-      ),
-  };
-  return {
-    artifact,
-    format: image.bits === 64 ? "pe32-plus" : "pe32",
-    architecture: binaryMetadataArchitecture(image.architecture) ?? null,
-    image_base: peImageBaseHex(image.image_base),
-    verdict: classifyDelphiBinary(report),
-    ...report,
-    limitations: [...LIMITATIONS],
-  };
+  return assemble();
 };
 
 /** The one validated class a form's root object names; ambiguous names bind nothing. */
@@ -408,7 +468,9 @@ const delphiBinaryFailure = (
     }),
   );
   // A report verified against the file identity survives finalization
-  // failures (close errors, cancellation during close) as partial Evidence.
+  // failures (close errors, cancellation during close) and later read
+  // failures (its unfinished stages marked inspection_failed) as partial
+  // Evidence.
   if (completed !== undefined) primary.retainPartialObservation(completed);
   return projectStableArtifactFailure(
     cause,

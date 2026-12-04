@@ -5,7 +5,6 @@ import {
   PE_RESOURCE_ENTRY_BUDGET,
 } from "./peResources.js";
 import {
-  parameterBudgetLimit,
   parameterBudgetSchema,
   type ParameterBudget,
 } from "../parameterBudget.js";
@@ -56,9 +55,17 @@ export const DELPHI_FORM_PROPERTY_BUDGET = {
   unit: "count",
 } as const satisfies ParameterBudget;
 
-/** The `max_classes` control that stopped the VMT scan. */
-export const delphiClassLimit = (effectiveValue: number) =>
-  parameterBudgetLimit("max_classes", DELPHI_CLASS_BUDGET, effectiveValue);
+/**
+ * `max_published_members`: published method and field entries decoded across
+ * all classes. Classes may share one table, so the rows a report holds are
+ * bounded here rather than by `max_classes` or the table bytes.
+ */
+export const DELPHI_PUBLISHED_MEMBER_BUDGET = {
+  minimum: 1,
+  maximum: 4_194_304,
+  default_value: 262_144,
+  unit: "count",
+} as const satisfies ParameterBudget;
 
 export const inspectDelphiBinaryInputSchema = z.strictObject({
   path: absoluteLocalPathStringSchema.describe(
@@ -79,13 +86,18 @@ export const inspectDelphiBinaryInputSchema = z.strictObject({
   max_classes: parameterBudgetSchema(DELPHI_CLASS_BUDGET).describe(
     "Maximum validated classes to report; the VMT scan stops at the budget and reports coverage as stopped",
   ),
+  max_published_members: parameterBudgetSchema(
+    DELPHI_PUBLISHED_MEMBER_BUDGET,
+  ).describe(
+    "Maximum published method and field entries to decode across all classes; decoding stops at the budget, marks the class tables it did not finish as stopped and reports coverage as partial",
+  ),
   max_form_objects: parameterBudgetSchema(DELPHI_FORM_OBJECT_BUDGET).describe(
     "Maximum DFM objects to decode across all forms; decoding stops at the budget and reports the form as stopped",
   ),
   max_form_properties: parameterBudgetSchema(
     DELPHI_FORM_PROPERTY_BUDGET,
   ).describe(
-    "Maximum DFM properties to decode across all forms, collection items included; decoding stops at the budget and reports the form as stopped",
+    "Maximum DFM properties to decode across all forms, each list element, set element and collection item included; decoding stops at the budget and reports the form as stopped",
   ),
 });
 export type InspectDelphiBinaryInput = z.infer<
@@ -156,7 +168,13 @@ export const DELPHI_UNKNOWN_REASONS = [
   "insufficient_markers",
 ] as const;
 
-const coverageStop = z.enum(["max_classes"]).nullable();
+/**
+ * `inspection_failed`: the report is the partial observation of a failed
+ * inspection, and the VMT scan had not finished when it failed.
+ */
+const coverageStop = z
+  .enum(["max_classes", "max_published_members", "inspection_failed"])
+  .nullable();
 
 /** Report fields without the cross-field checks, for projections that pick them. */
 export const delphiBinaryFieldsSchema = z.strictObject({
@@ -186,7 +204,7 @@ export const delphiBinaryFieldsSchema = z.strictObject({
     layouts: z.array(z.enum(DELPHI_VMT_LAYOUT_IDS)),
     classes: z.array(delphiClassSchema),
     coverage: z.strictObject({
-      /** `partial` when max_classes stopped the scan. */
+      /** `partial` when `stop_reason` names what stopped the scan. */
       status: knownCoverageStatusSchema,
       stop_reason: coverageStop,
       /** Sections whose bytes were scanned for self-pointers. */
@@ -200,7 +218,7 @@ export const delphiBinaryFieldsSchema = z.strictObject({
   forms: z.strictObject({
     items: z.array(dfmFormSchema),
     coverage: z.strictObject({
-      /** `partial` when a form budget stopped decoding. */
+      /** `partial` when a form budget stopped decoding or a failed inspection left forms unread. */
       status: knownCoverageStatusSchema,
       /** RT_RCDATA resources that start with `TPF0`. */
       located: z.int().nonnegative(),
@@ -385,7 +403,9 @@ export const decodePackageInfo = (
   // pfPackageModule is zero: a package's DCP name follows its units.
   if ((flags & PF_MODULE_TYPE_MASK) === 0 && at < bytes.length) {
     at += 1; // HashCode
-    dcpName = name("DCP") ?? null;
+    const value = name("DCP");
+    if (value === undefined) return fail("DCP name is unreadable.");
+    dcpName = value;
   }
   return {
     status: "decoded",

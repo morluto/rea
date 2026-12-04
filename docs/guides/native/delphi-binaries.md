@@ -77,12 +77,15 @@ Each class reports `vmt_rva` and `vmt_offset` (the class reference),
 `TObject`), `unit_name` from the class's RTTI when it names the same class,
 `published_methods` (name and RVA) and `published_fields` (name, instance
 offset and the field's class when it is a validated class). `tables` says
-whether each table was absent, decoded or malformed; a malformed table keeps
-the entries read before it.
+whether each table was absent, decoded, malformed or stopped; a malformed or
+stopped table keeps the entries read before it.
 
 The scan reads every file-backed section except the resource section.
-`max_classes` (default 16384) stops it; coverage is then `partial` with
-`stop_reason` `max_classes`.
+`max_classes` (default 16384) stops it. Classes can share a method or field
+table, so `max_published_members` (default 262144) bounds the published
+entries decoded across all classes; the tables it stops are marked
+`stopped`. Either way coverage is `partial`, and `stop_reason` names the
+control.
 
 ## Forms
 
@@ -95,6 +98,15 @@ form reports its resource, file range and `status`:
 - `stopped`: `max_form_objects` or `max_form_properties` ran out
   (`stop_reason`), or values nested deeper than 32 levels;
 - `not_decoded`: an earlier form spent the budget.
+
+`max_form_properties` counts each property and each list element, set
+element and collection item, so a long list cannot outgrow it.
+
+When a later read fails, for example because `max_file_bytes` runs out on a
+large form, the failure keeps the stages already read as its partial
+observation: PACKAGEINFO, DVCLAL, the classes and the forms decoded so far.
+A scan or form the inspection had not reached reports `stop_reason`
+`inspection_failed`.
 
 `objects` is the component tree, flattened: each object has `index`,
 `parent`, `class_name`, `name`, the `inherited` and `inline` flags,

@@ -169,6 +169,75 @@ describe("Delphi binary provider", () => {
     });
   });
 
+  it("keeps PACKAGEINFO, classes and earlier forms when a later form read fails", async () => {
+    const large = dfmStream({
+      className: "TForm2",
+      name: "Form2",
+      properties: [["Glyph.Data", { binary: Buffer.alloc(64 * 1024) }]],
+    });
+    const image = delphiPeFixture({
+      classes: [
+        { name: "TObject", unit: "System" },
+        { name: "TForm1", parent: "TObject", methods: ["FormCreate"] },
+      ],
+      resources: [
+        {
+          name: "PACKAGEINFO",
+          payload: packageInfoPayload(PF_DELPHI_EXE, [], ["System"]),
+        },
+        { name: "TFORM1", payload: form("Form1", "FormCreate") },
+        { name: "TFORM2", payload: large },
+      ],
+    });
+    // Everything but the large form fits the read allowance.
+    const result = await inspect(image.bytes, {
+      max_file_bytes: image.bytes.length - 32 * 1024,
+    });
+    if (result.ok)
+      throw new Error("Expected the form read to exceed max_file_bytes");
+    const partial = delphiBinarySchema.parse(result.error.partialObservation);
+    expect(partial.package_info).toMatchObject({ status: "decoded" });
+    expect(partial.verdict.status).toBe("identified");
+    expect(partial.vmt.coverage).toMatchObject({
+      status: "complete",
+      stop_reason: null,
+    });
+    expect(partial.vmt.classes.map((entry) => entry.name)).toEqual([
+      "TObject",
+      "TForm1",
+    ]);
+    expect(
+      partial.forms.items.map((item) => [item.status, item.stop_reason]),
+    ).toEqual([
+      ["decoded", null],
+      ["not_decoded", "inspection_failed"],
+    ]);
+    expect(partial.forms.coverage).toMatchObject({
+      status: "partial",
+      located: 2,
+      decoded: 1,
+    });
+  });
+
+  it("keeps nothing but the file identity when cancelled", async () => {
+    const controller = new AbortController();
+    controller.abort();
+    const root = await createTestTempDirectory("rea-delphi-provider-");
+    const path = join(root, "app.exe");
+    await writeFile(path, application().bytes);
+    const provider = new DelphiBinaryProvider();
+    try {
+      const result = await provider.inspect(
+        inspectDelphiBinaryInputSchema.parse({ path }),
+        { signal: controller.signal },
+      );
+      if (result.ok) throw new Error("Expected cancellation");
+      expect(result.error.partialObservation).toBeUndefined();
+    } finally {
+      await provider.close();
+    }
+  });
+
   it("reads no classes from a plain PE and reports no markers", async () => {
     const result = await inspect(delphiPeFixture({}).bytes);
     if (!result.ok) throw new Error(JSON.stringify(result.error));

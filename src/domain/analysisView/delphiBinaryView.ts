@@ -27,15 +27,20 @@ import { viewParentIdentity } from "./viewParentIdentity.js";
  * half the default 32 KiB agent result budget.
  */
 const LIST_BYTES = 6 * 1024;
+const REQUIRES_BYTES = 2 * 1024;
 
 const count = z.int().nonnegative();
 const formFields = delphiBinaryFieldsSchema.shape.forms.shape.items.element;
 
-const boundedList = <Row extends z.ZodType>(row: Row, description: string) =>
+const boundedList = <Row extends z.ZodType>(
+  row: Row,
+  description: string,
+  bytes = LIST_BYTES,
+) =>
   z
     .strictObject({ items: z.array(row), omitted: count })
     .describe(
-      `${description}, within ${String(LIST_BYTES)} serialized bytes; omitted counts the rest, which inspect_analysis_view evidence-json pages with the complete Evidence`,
+      `${description}, within ${String(bytes)} serialized bytes; omitted counts the rest, which inspect_analysis_view evidence-json pages with the complete Evidence`,
     );
 
 /**
@@ -61,7 +66,11 @@ export const delphiBinarySummarySchema = delphiBinaryFieldsSchema
         bytes: count,
         module_type: z.enum(PACKAGE_MODULE_TYPES).nullable(),
         producer: z.enum(PACKAGE_PRODUCERS).nullable(),
-        requires: z.array(z.string()),
+        requires: boundedList(
+          z.string(),
+          "Required runtime packages in PACKAGEINFO order",
+          REQUIRES_BYTES,
+        ),
         unit_count: count,
         reason: z.string().nullable(),
       })
@@ -112,7 +121,7 @@ const packageSummary = (
           bytes: info.bytes,
           module_type: info.module_type,
           producer: info.producer,
-          requires: info.requires,
+          requires: byteBoundedList(info.requires, REQUIRES_BYTES),
           unit_count: info.units.length,
           reason: null,
         }
@@ -122,7 +131,7 @@ const packageSummary = (
           bytes: info.bytes,
           module_type: null,
           producer: null,
-          requires: [],
+          requires: { items: [], omitted: 0 },
           unit_count: 0,
           reason: info.reason,
         };
