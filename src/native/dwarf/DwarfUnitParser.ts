@@ -3,7 +3,6 @@ import {
   MAX_DWARF_FORM_DECODE_STEPS,
   MAX_DWARF_STRING_BYTES,
   MAX_DWARF_UNIT_ISSUES,
-  MAX_DWARF_UNITS,
   type DwarfCompileUnit,
   type DwarfNumberFact,
   type DwarfStringFact,
@@ -135,11 +134,9 @@ export const parseDwarfCompileUnits = (
   const units: DwarfCompileUnit[] = [];
   let total = 0;
   let reason: string | null = null;
+  // Only the requested page is retained, and each framed unit advances by at
+  // least its initial length, so the walk is bounded by the decoded section.
   while (cursor.remaining() > 0) {
-    if (total >= MAX_DWARF_UNITS) {
-      reason = `The walk stopped at ${String(MAX_DWARF_UNITS)} framed units. total_units is not a complete census.`;
-      break;
-    }
     const start = cursor.offset;
     const framed = readInitialLength(cursor);
     if (!framed.ok || cursor.remaining() < framed.payloadLength) {
