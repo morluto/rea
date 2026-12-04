@@ -19,11 +19,7 @@ import {
 } from "../contracts/enhancedInputs.js";
 import type { NativeToolName } from "../contracts/native/nativeToolContracts.js";
 import type { JsonValue } from "../domain/jsonValue.js";
-import {
-  callerAnalysisParameters,
-  parseAnalysisInput,
-} from "./AnalysisInput.js";
-import { ok } from "../domain/result.js";
+import { admitSelectedAnalysisInput } from "./AnalysisInput.js";
 
 /** Operations the direct workflow can perform without a persistent session. */
 export type DirectAnalysisTool =
@@ -41,6 +37,7 @@ export type DirectAnalysisTool =
   | "resolve_native_call_targets"
   | "analyze_function"
   | "inspect_native_api"
+  | "inspect_procedure_hardware_instructions"
   | "inspect_native_dispatch_metadata"
   | "search_strings"
   | "search_procedures"
@@ -104,20 +101,10 @@ export const admitOneShotOperation = <Name extends OneShotOperation>(
   input: Readonly<Record<string, JsonValue>>,
   signal?: AbortSignal,
 ) => {
-  type SelectedInput = Partial<z.output<(typeof schemas)[Name]>> &
-    Readonly<Record<string, JsonValue>>;
-  const parsed = parseAnalysisInput(
+  return admitSelectedAnalysisInput(
     name,
     input,
-    schemas[name] as Schema,
+    schemas[name] as unknown as z.ZodType<z.output<(typeof schemas)[Name]>>,
     signal,
   );
-  if (!parsed.ok) return parsed;
-  // Admission owns the selected request: preserve top-level omissions for
-  // Evidence and snapshot identity while carrying each selected parsed value.
-  // Nested defaults remain in the owning field's parsed value.
-  const selected = callerAnalysisParameters(input)(
-    parsed.value,
-  ) as SelectedInput;
-  return ok({ name, input: selected });
 };

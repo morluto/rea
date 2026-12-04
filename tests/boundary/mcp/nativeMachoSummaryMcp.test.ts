@@ -270,7 +270,7 @@ mcpTest(
 );
 
 mcpTest(
-  "pages ambiguous imports and exact exports under the advertised MCP schema",
+  "pages ambiguous imports and exact exports through the served MCP schema",
   async ({ mcp, onTestFinished }) => {
     const empty = { items: [], total: 0, exhaustive: true, limitations: [] };
     const imported = {
@@ -351,10 +351,11 @@ mcpTest(
         source: { kind: "inline", evidence: source },
         view: { kind: "macho", facet },
       };
-      expect(
-        schemas.ajv.validate(schemas.canonicalInputSchema, request),
-        JSON.stringify(schemas.ajv.errors),
-      ).toBe(true);
+      for (const schema of [schemas.inputSchema, schemas.canonicalInputSchema])
+        expect(
+          schemas.ajv.validate(schema, request),
+          JSON.stringify(schemas.ajv.errors),
+        ).toBe(true);
       const reply = await client.callTool(
         { name: "inspect_analysis_view", arguments: request },
         { toolDefinition: schemas.toolDefinition },

@@ -45,10 +45,7 @@ export const MANAGED_WORKFLOW_TOOL_CONTRACTS = [
     examples: [
       {
         title: "Compare two managed member observations",
-        input: {
-          left: MANAGED_MEMBER_COMPARISON_EXAMPLE.left,
-          right: MANAGED_MEMBER_COMPARISON_EXAMPLE.right,
-        },
+        input: { ...MANAGED_MEMBER_COMPARISON_EXAMPLE },
       },
     ],
   },
@@ -67,12 +64,7 @@ export const MANAGED_WORKFLOW_TOOL_CONTRACTS = [
     examples: [
       {
         title: "Verify a managed P/Invoke declaration against native Evidence",
-        input: {
-          managed_boundaries:
-            MANAGED_NATIVE_VERIFICATION_EXAMPLE.managed_boundaries,
-          native_observations:
-            MANAGED_NATIVE_VERIFICATION_EXAMPLE.native_observations,
-        },
+        input: { ...MANAGED_NATIVE_VERIFICATION_EXAMPLE },
       },
     ],
   },
@@ -88,12 +80,7 @@ export const MANAGED_WORKFLOW_TOOL_CONTRACTS = [
     examples: [
       {
         title: "Import a decompiler reconstruction for one managed method",
-        input: {
-          static_members: MANAGED_RECONSTRUCTION_IMPORT_EXAMPLE.static_members,
-          decompiler: MANAGED_RECONSTRUCTION_IMPORT_EXAMPLE.decompiler,
-          methods: MANAGED_RECONSTRUCTION_IMPORT_EXAMPLE.methods,
-          notes: MANAGED_RECONSTRUCTION_IMPORT_EXAMPLE.notes,
-        },
+        input: { ...MANAGED_RECONSTRUCTION_IMPORT_EXAMPLE },
       },
     ],
   },
@@ -112,9 +99,7 @@ export const MANAGED_WORKFLOW_TOOL_CONTRACTS = [
     examples: [
       {
         title: "Project static managed observations into an application graph",
-        input: {
-          managed_members: MANAGED_APPLICATION_GRAPH_EXAMPLE.managed_members,
-        },
+        input: { ...MANAGED_APPLICATION_GRAPH_EXAMPLE },
       },
     ],
   },

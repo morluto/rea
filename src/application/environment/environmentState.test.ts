@@ -873,6 +873,7 @@ describe("saved pre-RPC manifest state compatibility", () => {
         },
       },
       (id) => (id === capture.evidence_id ? capture : undefined),
+      undefined,
       {
         manifest: new EnvironmentManifestAccumulator(
           undefined,
@@ -987,6 +988,7 @@ const legacySourceFromEntries = (entries: readonly JsonValue[]) => {
       },
     },
     (id) => (id === capture.evidence_id ? capture : undefined),
+    undefined,
     {
       manifest: new EnvironmentManifestAccumulator(
         undefined,

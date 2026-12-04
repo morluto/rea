@@ -1,6 +1,10 @@
 import { expect, it } from "vitest";
 
-import { AnalysisInputError } from "../../../src/domain/analysisErrorCore.js";
+import {
+  AnalysisInputError,
+  AnalysisResourceConstraintError,
+  AnalysisTargetFailureError,
+} from "../../../src/domain/analysisErrorCore.js";
 import { analysisErrorWithCleanupFailure } from "../../../src/domain/analysisErrorCleanup.js";
 import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
 import { freezeJsonSnapshot } from "../../../src/domain/immutableJson.js";
@@ -9,9 +13,22 @@ import { createCli } from "../../../src/cli.js";
 import { cliCommand, cliCommands } from "../../../src/cli/commandRegistry.js";
 import { ArtifactOperationError } from "../../../src/domain/artifactOperationError.js";
 import {
+  MCP_TARGET_FAILURE_SPELLING,
+  renderTargetFailureRecovery,
+} from "../../../src/domain/targetFailure.js";
+import { runWithAnalysisRefusalSpelling } from "../../../src/domain/analysisRefusalSpelling.js";
+import {
+  cliRefusalSpelling,
   projectCliCommandOutput,
   projectCliInputFields,
 } from "../../../src/cli/projectCliAnalysisResult.js";
+
+const commandProjectionContext = (name: string) => {
+  const cli = createCli();
+  const entry = cliCommand(cli, name);
+  if (entry === undefined) throw new Error(`Expected ${name}`);
+  return { operations: entry.operations, commands: cliCommands(cli) };
+};
 
 const binding = {
   operation: "inspect_keyed_archive",
@@ -121,6 +138,64 @@ it("passes through successful data, unbound operations and unknown error values"
     },
   };
   expect(projectCliInputFields(unknown, binding)).toEqual(unknown);
+});
+
+it("renders a generated per-call budget recovery in the command's spelling and keeps authored recovery", () => {
+  const context = commandProjectionContext("inspect-pe-resources");
+  const spelling = cliRefusalSpelling(context);
+  const refusal = (remediationAction?: string) =>
+    new AnalysisResourceConstraintError(
+      "inspect_pe_resources",
+      "capacity",
+      "Reads exceed max_file_bytes.",
+      null,
+      {
+        retryable: false,
+        limit: {
+          control_kind: "parameter",
+          parameter: "max_file_bytes",
+          effective_value: 4096,
+          unit: "bytes",
+          minimum: 64,
+          maximum: 8192,
+          default_value: 4096,
+          applies_at: "next_call",
+          required_value: 5000,
+        },
+        ...(remediationAction === undefined ? {} : { remediationAction }),
+      },
+    );
+  const action = (error: AnalysisResourceConstraintError) =>
+    runWithAnalysisRefusalSpelling(
+      spelling,
+      () => projectAnalysisError(error).remediation.action,
+    );
+
+  expect(action(refusal())).toBe(
+    "inspect_pe_resources reached its max_file_bytes budget of 4096 bytes. Pass a larger --max-file-bytes on the next rea inspect-pe-resources run (at least 5000 bytes; range 64..8192 bytes), then retry.",
+  );
+  // MCP keeps the contract field and tool.
+  expect(projectAnalysisError(refusal()).remediation.action).toContain(
+    "Pass a larger max_file_bytes on the next inspect_pe_resources call",
+  );
+  const authored =
+    "Producer note. Pass a larger max_file_bytes on the next inspect_pe_resources call.";
+  expect(action(refusal(authored))).toBe(authored);
+});
+
+it("spells an input refusal with the CLI command and drops the MCP catalog clause", () => {
+  const context = commandProjectionContext("inspect-pe-resources");
+  const projected = projectAnalysisError(
+    new AnalysisInputError("inspect_pe_resources", undefined, [
+      { path: ["path"], reason: "invalid_value" },
+    ]),
+  );
+  const cliProjected = projectCliCommandOutput(projected, context) as {
+    remediation: { action: string };
+  };
+  expect(cliProjected.remediation.action).toContain("rea inspect-pe-resources");
+  expect(cliProjected.remediation.action).not.toContain("inspect_pe_resources");
+  expect(cliProjected.remediation.action).not.toContain("tools/list");
 });
 
 it("renders related_cli_flags and related_cli_commands from the CLI command registry across command shapes", () => {
@@ -272,4 +347,186 @@ it("names a flattened member flag or the JSON flag for its containing group", ()
       commands,
     }),
   ).toEqual(data);
+});
+
+it("names a target failure's alternative operations and providers in each adapter's spelling", () => {
+  const context = commandProjectionContext("inspect-artifact");
+  const projected = projectAnalysisError(
+    new AnalysisTargetFailureError(
+      "inspect_artifact",
+      "/selected/app",
+      {
+        kind: "unsupported",
+        format: "directory",
+        detail: "No container format claims the directory",
+        undecodedContent: false,
+      },
+      {
+        related: {
+          operations: ["inspect_desktop_application"],
+          providers: ["ghidra"],
+        },
+      },
+    ),
+  );
+  const facts = {
+    operation: "inspect_artifact",
+    kind: "unsupported" as const,
+    format: "directory",
+    alternatives: {
+      operations: ["inspect_desktop_application"],
+      providers: ["ghidra"],
+    },
+  };
+  // MCP, and Evidence, name the tool and the open_binary argument.
+  expect(projected).toMatchObject({
+    remediation: {
+      action: renderTargetFailureRecovery(facts, MCP_TARGET_FAILURE_SPELLING),
+    },
+    details: {
+      related_operations: ["inspect_desktop_application"],
+      related_providers: ["ghidra"],
+    },
+  });
+  expect(projected.remediation.action).toContain("inspect_artifact");
+  expect(projected.remediation.action).toContain("inspect_desktop_application");
+  expect(projected.remediation.action).toContain(
+    'open_binary with provider_id "ghidra"',
+  );
+  // The CLI renders the same table entry with its commands and option.
+  const cliProjected = projectCliCommandOutput(projected, context) as {
+    remediation: { action: string };
+  };
+  expect(cliProjected).toMatchObject({
+    remediation: {
+      action: renderTargetFailureRecovery(facts, {
+        operation: (op) =>
+          op === "inspect_artifact"
+            ? "rea inspect-artifact"
+            : "rea inspect-desktop-application",
+        provider: (providerId) => `--provider ${providerId}`,
+      }),
+    },
+  });
+  expect(cliProjected.remediation.action).toContain("rea inspect-artifact");
+  expect(cliProjected.remediation.action).toContain(
+    "rea inspect-desktop-application",
+  );
+  expect(cliProjected.remediation.action).toContain("--provider ghidra");
+});
+
+it("rewrites target recovery when cleanup drops the retry hint", () => {
+  const context = commandProjectionContext("inspect-artifact");
+  const projected = projectAnalysisError(
+    new AnalysisTargetFailureError(
+      "inspect_artifact",
+      "/selected/app",
+      {
+        kind: "malformed",
+        format: "zip",
+        detail: "ZIP archive is malformed: bad crc",
+      },
+      { cleanup: { reason: "close failed", resources: ["/selected/app"] } },
+    ),
+  );
+  expect(projected).toMatchObject({
+    code: "cleanup_incomplete",
+    details: { failure_kind: "malformed", format: "zip" },
+  });
+  expect(projected.retry_class).not.toBe("same_call");
+  expect(projected.remediation.action).toContain("inspect_artifact");
+  const cliProjected = projectCliCommandOutput(projected, context) as {
+    remediation: { action: string };
+  };
+  expect(cliProjected.remediation.action).toContain("rea inspect-artifact");
+  expect(cliProjected.remediation.action).not.toContain("inspect_artifact");
+});
+
+it("omits MCP-only alternative operations from CLI target failure recovery", () => {
+  const context = commandProjectionContext("inspect-analysis-view");
+  const projected = projectAnalysisError(
+    new AnalysisTargetFailureError(
+      "inspect_analysis_view",
+      "/selected/evidence.json",
+      {
+        kind: "unsupported",
+        format: "evidence",
+        detail:
+          "inspect_recorded_crash Evidence does not expose analysis views",
+        undecodedContent: false,
+      },
+      {
+        related: {
+          operations: ["get_evidence_bundle", "export_evidence_bundle"],
+        },
+      },
+    ),
+  );
+  const cliProjected = projectCliCommandOutput(projected, context) as {
+    remediation: { action: string };
+  };
+  expect(cliProjected.remediation.action).toBe(
+    renderTargetFailureRecovery(
+      {
+        operation: "inspect_analysis_view",
+        kind: "unsupported",
+        format: "evidence",
+      },
+      {
+        operation: () => "rea inspect-analysis-view",
+        provider: (providerId) => `--provider ${providerId}`,
+      },
+    ),
+  );
+  expect(cliProjected.remediation.action).toContain(
+    "rea inspect-analysis-view",
+  );
+  expect(cliProjected.remediation.action).not.toContain("get_evidence_bundle");
+  expect(cliProjected.remediation.action).not.toContain(
+    "export_evidence_bundle",
+  );
+});
+
+it("rewrites conflict recovery input names to CLI flags even after renaming details.inputs", () => {
+  const context = commandProjectionContext("inspect-il2cpp-metadata");
+  const projected = projectAnalysisError(
+    new AnalysisTargetFailureError(
+      "inspect_il2cpp_metadata",
+      "/selected/global-metadata.dat",
+      {
+        kind: "conflict",
+        format: "il2cpp-metadata",
+        detail: "code-registration-not-found: no registration matched",
+        inputs: [
+          { field: "path", path: "/selected/global-metadata.dat" },
+          { field: "binary_path", path: "/selected/GameAssembly.dylib" },
+        ],
+      },
+    ),
+  );
+  expect(projected.remediation.action).toContain("(path, binary_path)");
+
+  // Contract commands run projectCliInputFields before projectCliCommandOutput.
+  const fieldProjected = projectCliInputFields(projected, {
+    operation: "inspect_il2cpp_metadata",
+    fields: { binary_path: "binary" },
+    flags: { binary_path: "--binary" },
+    operations: context.operations,
+  });
+  const cliProjected = projectCliCommandOutput(fieldProjected, context);
+  expect(cliProjected).toMatchObject({
+    details: {
+      inputs: [
+        { field: "path", path: "/selected/global-metadata.dat" },
+        { field: "binary", path: "/selected/GameAssembly.dylib" },
+      ],
+    },
+  });
+  expect(cliProjected.remediation.action).toContain("(path, --binary)");
+  expect(cliProjected.remediation.action).not.toContain("binary_path");
+
+  // Direct command-output projection without prior field renaming also maps flags.
+  const directProjected = projectCliCommandOutput(projected, context);
+  expect(directProjected.remediation.action).toContain("(path, --binary)");
+  expect(directProjected.remediation.action).not.toContain("binary_path");
 });

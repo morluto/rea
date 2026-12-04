@@ -259,9 +259,14 @@ export const deriveEnvironmentState = (
   )
     return loaded;
   // Saved bundles built before RPC and XSSI discrimination carry no `rpc_operation` fields and omit newly admitted RPC or XSSI tools.
-  const legacyProjected = inspectAnalysisViewValidated(request, lookup, {
-    state: new EnvironmentStateAccumulator(undefined, rules, false),
-  });
+  const legacyProjected = inspectAnalysisViewValidated(
+    request,
+    lookup,
+    undefined,
+    {
+      state: new EnvironmentStateAccumulator(undefined, rules, false),
+    },
+  );
   if (!legacyProjected.ok) return loaded;
   const legacyLoaded = loadEnvironmentState(
     legacyProjected.value,

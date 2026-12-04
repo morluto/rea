@@ -101,42 +101,35 @@ const endpoint = (
   coordinateContext: "common" | "cross-artifact" | "unknown",
   ambiguousNames: ReadonlySet<string>,
 ): Endpoint => {
+  let reason: Extract<Endpoint, { kind: "unknown" }>["reason"];
   if (coordinateContext === "common") {
     const parsed = nativeAddressInputSchema.safeParse(address);
     if (parsed.success) return { kind: "address", address: parsed.data };
+    reason = "unparsed_address";
+  } else if (coordinateContext === "unknown") {
+    reason = "coordinate_context";
+  } else if (
+    procedure !== null &&
+    hasStableNativeSymbol(procedure.name, procedure.symbol)
+  ) {
     return {
-      kind: "unknown",
-      reason: "unparsed_address",
-      reported_address: address,
-      reported_name: procedure?.name ?? null,
+      kind: "name",
+      name: procedure.name,
+      ambiguous: ambiguousNames.has(procedure.name),
     };
+  } else {
+    reason =
+      procedure === null || procedure.name.length === 0
+        ? "missing_name"
+        : nativeSymbolOrigin(procedure.symbol) === "generated"
+          ? "generated_name"
+          : "symbol_origin";
   }
-  if (coordinateContext === "unknown")
-    return {
-      kind: "unknown",
-      reason: "coordinate_context",
-      reported_address: address,
-      reported_name: procedure?.name ?? null,
-    };
-  if (
-    procedure === null ||
-    !hasStableNativeSymbol(procedure.name, procedure.symbol)
-  )
-    return {
-      kind: "unknown",
-      reason:
-        procedure === null || procedure.name.length === 0
-          ? "missing_name"
-          : nativeSymbolOrigin(procedure.symbol) === "generated"
-            ? "generated_name"
-            : "symbol_origin",
-      reported_address: address,
-      reported_name: procedure?.name ?? null,
-    };
   return {
-    kind: "name",
-    name: procedure.name,
-    ambiguous: ambiguousNames.has(procedure.name),
+    kind: "unknown",
+    reason,
+    reported_address: address,
+    reported_name: procedure?.name ?? null,
   };
 };
 
