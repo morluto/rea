@@ -3,11 +3,9 @@ import { expect, it } from "vitest";
 import { AnalysisInputError } from "../analysisErrorCore.js";
 import { createEvidence } from "../evidence.js";
 import type { Devicetree } from "../firmware/devicetree.js";
-import {
-  projectAnalysisView,
-  type AnalysisViewParent,
-  type AnalysisViewRequest,
-} from "./analysisView.js";
+import { projectAnalysisView } from "./analysisView.js";
+import type { AnalysisViewParent } from "./analysisViewParent.js";
+import type { AnalysisViewRequest } from "./analysisViewRequest.js";
 
 const report: Devicetree = {
   artifact: {
@@ -121,6 +119,7 @@ const parent = (value = structuredClone(report)): AnalysisViewParent => {
     },
   );
   return {
+    predicateType: evidence.predicate_type,
     evidenceId: evidence.evidence_id,
     operation: evidence.operation,
     subject: evidence.subject,
