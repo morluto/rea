@@ -587,13 +587,19 @@ async function verifyIdentityAndSnapshots() {
     JSON.parse(await readFile(snapshotPath, "utf8")),
   );
   assert.equal(snapshot.target.identity.selection?.raw_load?.version, 1);
-  // A base spelling is not identity; the snapshot replays.
+  // A base spelling is not identity; the snapshot replays. A replay is its own
+  // observation and links the one it replays.
   await call("open_binary", {
     ...mProfile,
     base_address: "0x8000000",
     snapshot_path: snapshotPath,
   });
-  assert.deepEqual(await call("list_procedures", {}, digest), procedures);
+  const replayed = await call("list_procedures", {}, digest);
+  assert.deepEqual(replayed.normalized_result, procedures.normalized_result);
+  assert.ok(
+    replayed.evidence_links.includes(procedures.evidence_id),
+    JSON.stringify(replayed.evidence_links),
+  );
   await call("close_binary");
   // Another variant is another load; the snapshot is refused.
   const refused = await client.callTool({
