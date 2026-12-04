@@ -83,6 +83,31 @@ def prepare_notes_example(site):
     print(f"Prepared examples/notes-example.zip ({len(EXAMPLE_FILES)} files).")
 
 
+def site_identity(description):
+    """Name the site and the product for search engines on the English homepage only."""
+    root = f"{SITE_ORIGIN}/"
+    return [
+        {
+            "@type": "WebSite", "url": root,
+            "name": "REA", "alternateName": ["Reverse Engineer Anything", "rea.tools"],
+        },
+        {
+            "@type": "SoftwareApplication", "url": root,
+            "name": "REA", "alternateName": "Reverse Engineer Anything",
+            "description": description,
+            "applicationCategory": "DeveloperApplication",
+            "operatingSystem": "macOS, Linux, Windows",
+            "license": "https://opensource.org/license/mit",
+            "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"},
+            "sameAs": [
+                "https://github.com/morluto/rea",
+                "https://www.npmjs.com/package/rea-agents",
+                "https://x.com/reatools",
+            ],
+        },
+    ]
+
+
 def prepare_search_images(site):
     from bs4 import BeautifulSoup
     for path in site.rglob("*.html"):
@@ -93,7 +118,7 @@ def prepare_search_images(site):
             continue
         url = fields["og:url"]
         data = {
-            "@context": "https://schema.org", "@type": "WebPage", "url": url,
+            "@type": "WebPage", "url": url,
             "name": fields["og:title"], "inLanguage": head.html["lang"],
             "primaryImageOfPage": fields["og:image"],
         }
@@ -103,6 +128,9 @@ def prepare_search_images(site):
                 "description": fields["og:description"], "image": fields["og:image"],
                 "mainEntityOfPage": url,
             }
+        if url == f"{SITE_ORIGIN}/":
+            data = {"@graph": [data, *site_identity(fields["og:description"])]}
+        data = {"@context": "https://schema.org", **data}
         payload = json.dumps(data, ensure_ascii=False).replace("<", "\\u003c")
         path.write_text(source.replace("</head>", f'<script type="application/ld+json">{payload}</script>\n  </head>', 1), encoding="utf-8")
 
