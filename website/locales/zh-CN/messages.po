@@ -96,7 +96,7 @@ msgctxt "page:blog/index.html"
 msgid ""
 "Thoughts on reverse engineering, drawing on practical experience with REA "
 "and AI agents."
-msgstr "对逆向工程的思考，借鉴与 REA 和AI编程助手。"
+msgstr "关于逆向工程的思考，来自使用 REA 和 AI 智能体的实践经验。"
 
 #: website/public/blog/index.html:132
 #: website/public/blog/reverse-engineering-models/index.html:132
@@ -14686,9 +14686,15 @@ msgstr "REA：逆向一切，重塑一切"
 #: website/public/index.html:7
 msgctxt "page:index.html"
 msgid ""
-"Reverse engineer anything, reimagine everything. REA lets your AI take apart"
-" any app, game or website to see how it works, no source code needed. Free."
-msgstr "逆向一切，重塑一切。REA 让你的 AI 拆解任何应用、游戏或网站，看清它的工作原理，无需源代码。免费。"
+"Reverse engineer anything, reimagine everything. REA lets your AI agent "
+"understand how any app, game or website works, no source code needed. Free."
+msgstr "逆向一切，重塑一切。REA 让你的 AI 智能体看懂任何应用、游戏或网站的工作原理，无需源代码。免费。"
+
+#~ msgctxt "page:index.html"
+#~ msgid ""
+#~ "Reverse engineer anything, reimagine everything. REA lets your AI take apart"
+#~ " any app, game or website to see how it works, no source code needed. Free."
+#~ msgstr "逆向一切，重塑一切。REA 让你的 AI 拆解任何应用、游戏或网站，看清它的工作原理，无需源代码。免费。"
 
 #~ msgctxt "page:first-investigation/index.html"
 #~ msgid "Your First Reverse Engineering Investigation — REA"

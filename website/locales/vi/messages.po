@@ -99,8 +99,8 @@ msgid ""
 "Thoughts on reverse engineering, drawing on practical experience with REA "
 "and AI agents."
 msgstr ""
-"Suy nghĩ về kỹ thuật đảo ngược, dựa trên kinh nghiệm thực tế VỚI CÁC agent "
-"REA và AI."
+"Suy nghĩ về kỹ thuật đảo ngược, dựa trên kinh nghiệm thực tế với REA và các "
+"AI agent."
 
 #: website/public/blog/index.html:132
 #: website/public/blog/reverse-engineering-models/index.html:132
@@ -16091,12 +16091,21 @@ msgstr "REA: Kỹ thuật đảo ngược mọi thứ, tái hình dung tất c�
 #: website/public/index.html:7
 msgctxt "page:index.html"
 msgid ""
-"Reverse engineer anything, reimagine everything. REA lets your AI take apart"
-" any app, game or website to see how it works, no source code needed. Free."
+"Reverse engineer anything, reimagine everything. REA lets your AI agent "
+"understand how any app, game or website works, no source code needed. Free."
 msgstr ""
-"Kỹ thuật đảo ngược mọi thứ, tái hình dung tất cả. REA giúp AI của bạn mổ xẻ "
-"bất kỳ ứng dụng, trò chơi hay trang web nào để xem nó hoạt động ra sao, "
-"không cần mã nguồn. Miễn phí."
+"Kỹ thuật đảo ngược mọi thứ, tái hình dung tất cả. REA giúp AI agent của bạn "
+"hiểu bất kỳ ứng dụng, trò chơi hay trang web nào hoạt động ra sao, không cần"
+" mã nguồn. Miễn phí."
+
+#~ msgctxt "page:index.html"
+#~ msgid ""
+#~ "Reverse engineer anything, reimagine everything. REA lets your AI take apart"
+#~ " any app, game or website to see how it works, no source code needed. Free."
+#~ msgstr ""
+#~ "Kỹ thuật đảo ngược mọi thứ, tái hình dung tất cả. REA giúp AI của bạn mổ xẻ "
+#~ "bất kỳ ứng dụng, trò chơi hay trang web nào để xem nó hoạt động ra sao, "
+#~ "không cần mã nguồn. Miễn phí."
 
 #~ msgctxt "page:first-investigation/index.html"
 #~ msgid "Your First Reverse Engineering Investigation — REA"

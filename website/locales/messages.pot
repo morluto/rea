@@ -9380,8 +9380,8 @@ msgstr ""
 #: website/public/index.html:7
 msgctxt "page:index.html"
 msgid ""
-"Reverse engineer anything, reimagine everything. REA lets your AI take apart any app, "
-"game or website to see how it works, no source code needed. Free."
+"Reverse engineer anything, reimagine everything. REA lets your AI agent understand how"
+" any app, game or website works, no source code needed. Free."
 msgstr ""
 
 #: website/public/index.html:245

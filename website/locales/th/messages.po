@@ -99,8 +99,8 @@ msgid ""
 "Thoughts on reverse engineering, drawing on practical experience with REA "
 "and AI agents."
 msgstr ""
-"ความคิดเกี่ยวกับวิศวกรรมย้อนกลับ,การวาดภาพบนประสบการณ์ในทางปฏิบัติกับ REA "
-"และเจ้าหน้าที่ปัญญาประดิษฐ์"
+"ความคิดเกี่ยวกับวิศวกรรมย้อนกลับ จากประสบการณ์จริงในการใช้ REA และ AI "
+"เอเจนต์"
 
 #: website/public/blog/index.html:132
 #: website/public/blog/reverse-engineering-models/index.html:132
@@ -15732,12 +15732,21 @@ msgstr "REA: วิศวกรรมย้อนกลับได้ทุก�
 #: website/public/index.html:7
 msgctxt "page:index.html"
 msgid ""
-"Reverse engineer anything, reimagine everything. REA lets your AI take apart"
-" any app, game or website to see how it works, no source code needed. Free."
+"Reverse engineer anything, reimagine everything. REA lets your AI agent "
+"understand how any app, game or website works, no source code needed. Free."
 msgstr ""
 "วิศวกรรมย้อนกลับได้ทุกอย่าง จินตนาการใหม่ได้ทุกสิ่ง REA ช่วยให้ AI "
-"ของคุณแยกส่วนแอป เกม หรือเว็บไซต์ใดก็ได้ เพื่อดูว่าทำงานอย่างไร "
+"เอเจนต์ของคุณเข้าใจว่าแอป เกม หรือเว็บไซต์ใดก็ได้ทำงานอย่างไร "
 "โดยไม่ต้องมีซอร์สโค้ด ใช้ฟรี"
+
+#~ msgctxt "page:index.html"
+#~ msgid ""
+#~ "Reverse engineer anything, reimagine everything. REA lets your AI take apart"
+#~ " any app, game or website to see how it works, no source code needed. Free."
+#~ msgstr ""
+#~ "วิศวกรรมย้อนกลับได้ทุกอย่าง จินตนาการใหม่ได้ทุกสิ่ง REA ช่วยให้ AI "
+#~ "ของคุณแยกส่วนแอป เกม หรือเว็บไซต์ใดก็ได้ เพื่อดูว่าทำงานอย่างไร "
+#~ "โดยไม่ต้องมีซอร์สโค้ด ใช้ฟรี"
 
 #~ msgctxt "page:first-investigation/index.html"
 #~ msgid "Your First Reverse Engineering Investigation — REA"

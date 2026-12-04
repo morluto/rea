@@ -99,8 +99,8 @@ msgid ""
 "Thoughts on reverse engineering, drawing on practical experience with REA "
 "and AI agents."
 msgstr ""
-"أفكار حول الهندسة العكسية ، بالاعتماد على الخبرة العملية مع REA وكلاء منظمة "
-"العفو الدولية."
+"أفكار حول الهندسة العكسية، مستمدة من تجربة عملية مع REA ووكلاء الذكاء "
+"الاصطناعي."
 
 #: website/public/blog/index.html:132
 #: website/public/blog/reverse-engineering-models/index.html:132
@@ -15678,12 +15678,21 @@ msgstr "REA: هندسة عكسية لأي شيء، وإعادة تخيّل كل 
 #: website/public/index.html:7
 msgctxt "page:index.html"
 msgid ""
-"Reverse engineer anything, reimagine everything. REA lets your AI take apart"
-" any app, game or website to see how it works, no source code needed. Free."
+"Reverse engineer anything, reimagine everything. REA lets your AI agent "
+"understand how any app, game or website works, no source code needed. Free."
 msgstr ""
-"هندسة عكسية لأي شيء، وإعادة تخيّل كل شيء. يتيح REA للذكاء الاصطناعي لديك "
-"تفكيك أي تطبيق أو لعبة أو موقع ويب لمعرفة كيف يعمل، دون الحاجة إلى الشيفرة "
+"هندسة عكسية لأي شيء، وإعادة تخيّل كل شيء. يتيح REA لوكيل الذكاء الاصطناعي "
+"لديك فهم كيفية عمل أي تطبيق أو لعبة أو موقع ويب، دون الحاجة إلى الشيفرة "
 "المصدرية. مجانًا."
+
+#~ msgctxt "page:index.html"
+#~ msgid ""
+#~ "Reverse engineer anything, reimagine everything. REA lets your AI take apart"
+#~ " any app, game or website to see how it works, no source code needed. Free."
+#~ msgstr ""
+#~ "هندسة عكسية لأي شيء، وإعادة تخيّل كل شيء. يتيح REA للذكاء الاصطناعي لديك "
+#~ "تفكيك أي تطبيق أو لعبة أو موقع ويب لمعرفة كيف يعمل، دون الحاجة إلى الشيفرة "
+#~ "المصدرية. مجانًا."
 
 #~ msgctxt "page:first-investigation/index.html"
 #~ msgid "Your First Reverse Engineering Investigation — REA"
