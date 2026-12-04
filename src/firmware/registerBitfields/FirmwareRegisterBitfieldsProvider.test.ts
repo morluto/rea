@@ -110,6 +110,30 @@ describe("FirmwareRegisterBitfieldsProvider", () => {
       expect(badAlign.error).toBeInstanceOf(AnalysisInputError);
     }
 
+    const badThumbBase = await provider.inspect(
+      inspectFirmwareRegisterBitfieldsInputSchema.parse({
+        path: fwPath,
+        architecture: "arm-thumb",
+        base_address: "0x08000001",
+      }),
+    );
+    expect(badThumbBase.ok).toBe(false);
+    if (!badThumbBase.ok && badThumbBase.error instanceof AnalysisInputError) {
+      expect(badThumbBase.error.issues[0]?.path).toEqual(["base_address"]);
+    }
+
+    const badA32Base = await provider.inspect(
+      inspectFirmwareRegisterBitfieldsInputSchema.parse({
+        path: fwPath,
+        architecture: "arm-a32",
+        base_address: "0x08000002",
+      }),
+    );
+    expect(badA32Base.ok).toBe(false);
+    if (!badA32Base.ok && badA32Base.error instanceof AnalysisInputError) {
+      expect(badA32Base.error.issues[0]?.path).toEqual(["base_address"]);
+    }
+
     // Overflowing 32-bit address space (0xfffffff0 + 32 > 0x100000000) must fail closed with AnalysisInputError
     const overflowAddr = await provider.inspect(
       inspectFirmwareRegisterBitfieldsInputSchema.parse({

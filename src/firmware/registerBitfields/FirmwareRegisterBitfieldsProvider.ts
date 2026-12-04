@@ -130,6 +130,14 @@ const prepareBitfieldsInputs = async (
     });
   }
   const baseAddress = BigInt(input.base_address);
+  if (baseAddress % BigInt(align) !== 0n) {
+    throw bitfieldInputError({
+      parameter: "base_address",
+      reason: "invalid_format",
+      message: `base_address (${input.base_address}) must be ${String(align)}-byte aligned for ${input.architecture}.`,
+      remediationAction: `Pass a ${String(align)}-byte aligned hex base_address, then retry.`,
+    });
+  }
   const maxAddrSpace = maxArchAddressExclusive(input.architecture);
   if (baseAddress >= maxAddrSpace) {
     throw bitfieldInputError({

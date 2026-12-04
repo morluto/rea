@@ -30,6 +30,7 @@ export interface PeriphDefaults {
 export interface SvdCharBudget {
   readonly maxExpandedChars: number;
   usedChars: number;
+  hasDerivedCluster?: boolean;
   hasDerivedEnum?: boolean;
   hasDerivedField?: boolean;
 }
@@ -474,6 +475,7 @@ export function* buildResolvedSvdCatalogSteps(
     readonly deviceAccess: SvdAccessMode;
     readonly deviceBitWidth: number;
     readonly budget: SvdCharBudget;
+    readonly initialUnresolved?: ReadonlySet<string>;
   },
 ): Generator<
   "step",
@@ -487,7 +489,7 @@ export function* buildResolvedSvdCatalogSteps(
     scopeByPeriph: new Map(),
     periphVisiting: new Set(),
     regVisiting: new Set(),
-    unresolved: new Set(),
+    unresolved: new Set(defaults.initialUnresolved),
     deviceAccess: defaults.deviceAccess,
     deviceBitWidth: defaults.deviceBitWidth,
     budget: defaults.budget,

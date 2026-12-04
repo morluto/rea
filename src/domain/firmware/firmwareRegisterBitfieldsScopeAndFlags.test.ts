@@ -375,4 +375,53 @@ describe("firmwareRegisterBitfields explicit SVD <size> and inherited enum <usag
     expect(malformedRes.ok).toBe(false);
     if (!malformedRes.ok) expect(malformedRes.error.kind).toBe("malformed");
   });
+
+  it("inherits registers, fields, and access across <cluster derivedFrom> and reports missing cluster targets", () => {
+    const clusterSvd = `<device>
+      <peripherals>
+        <peripheral>
+          <name>DMA</name>
+          <baseAddress>0x40020000</baseAddress>
+          <registers>
+            <cluster>
+              <name>CH0</name>
+              <addressOffset>0x10</addressOffset>
+              <access>read-only</access>
+              <size>32</size>
+              <register>
+                <name>CCR</name>
+                <addressOffset>0x0</addressOffset>
+                <fields>
+                  <field><name>EN</name><bitOffset>0</bitOffset><bitWidth>1</bitWidth></field>
+                </fields>
+              </register>
+            </cluster>
+            <cluster derivedFrom="CH0">
+              <name>CH1</name>
+              <addressOffset>0x20</addressOffset>
+            </cluster>
+            <cluster derivedFrom="NO_SUCH_CLUSTER">
+              <name>CH_BAD</name>
+              <addressOffset>0x30</addressOffset>
+            </cluster>
+          </registers>
+        </peripheral>
+      </peripherals>
+    </device>`;
+
+    const cat = parseSvdBitfieldCatalog({ svdXml: clusterSvd });
+    expect(cat.ok).toBe(true);
+    if (!cat.ok) return;
+
+    const ch1Ccr = cat.value.byAddress.get(0x4002_0020n);
+    expect(ch1Ccr?.ambiguous).toBe(false);
+    if (ch1Ccr?.ambiguous === false) {
+      expect(ch1Ccr.spec.registerName).toBe("CH1_CCR");
+      expect(ch1Ccr.spec.registerAccess).toBe("read-only");
+      expect(ch1Ccr.spec.fields.map((f) => f.name)).toEqual(["EN"]);
+    }
+    expect(cat.value.unresolvedDerivedFrom).toContain(
+      "DMA.CH_BAD->NO_SUCH_CLUSTER",
+    );
+  });
 });
