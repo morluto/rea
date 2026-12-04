@@ -12,6 +12,7 @@ import type {
 import {
   ArtifactReaderFailure,
   artifactReaderLimitFailure,
+  malformedFormatFailure,
   malformedArtifact,
   truncatedArtifact,
   unsupportedArtifact,
@@ -316,10 +317,7 @@ export class DecodedRegionArtifactReader<Image> implements ArtifactReader {
     const label = this.#decoding.label;
     switch (failure.kind) {
       case "malformed":
-        return malformedArtifact(
-          this.format,
-          `${label} is malformed: ${failure.message}`,
-        );
+        return malformedFormatFailure(this.format, label)(failure.message);
       case "truncated":
         return truncatedArtifact(
           this.format,
