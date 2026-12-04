@@ -1012,6 +1012,40 @@ describe("web bundle endpoint candidate classification", () => {
     expect(webBundleAnalysisSchema.parse(result)).toEqual(result);
   });
 
+  it("names minified receiverless import calls by their final callee in both analyzers", () => {
+    // Webpack and Next.js emit `(0, module.export)(...)` for imported calls.
+    const source =
+      `(self.webpackChunk_N_E=self.webpackChunk_N_E||[]).push([[7],{4821:(e,t,n)=>{"use strict";var r=n(9113),o=n(2201);` +
+      `(0,r.fetch)("/api/a");(0,o.get)("/api/b");(0,0,(0,o.post))("/api/c");(0,navigator.sendBeacon)("/api/beacon");` +
+      `(track(),r.fetch)("/api/effect");(r.fetch=other,r.fetch)("/api/rebound");(0,r.client())("/api/factory");(0,e?r.fetch:o.fetch)("/api/branch")}}]);`;
+    const result = analyzeWebBundleFixture(inspection(source));
+    expect(result.observations.endpoints).toEqual([]);
+    expect(
+      result.inferences
+        .filter(({ kind }) => kind === "endpoint_candidate")
+        .map(({ value, basis }) => [value, basis[0]?.detector]),
+    ).toEqual([
+      ["/api/a", "call:r.fetch:unverified-network-receiver"],
+      ["/api/b", "call:o.get:unverified-network-receiver"],
+      ["/api/c", "call:o.post:unverified-network-receiver"],
+      // The comma drops the Navigator receiver, so the spelling proves nothing.
+      ["/api/beacon", "call:navigator.sendBeacon:unverified-network-receiver"],
+    ]);
+    expect(
+      analyzeJavaScriptStaticSource(source).endpoints.map(
+        ({ value, mechanism, interpretation }) => [
+          value,
+          mechanism,
+          interpretation,
+        ],
+      ),
+    ).toEqual([
+      ["/api/a", "call:r.fetch", "candidate"],
+      ["/api/b", "call:o.get", "candidate"],
+      ["/api/c", "call:o.post", "candidate"],
+    ]);
+  });
+
   it("deduplicates repeated candidate sites while keeping script, value and detector identity", () => {
     const source = `${'form.get("name");\n'.repeat(5_000)}translate.get("name");\nform.get("other");`;
     const captured = inspection(source);
@@ -1067,14 +1101,11 @@ describe("web bundle endpoint candidate classification", () => {
 });
 
 describe("web bundle cross-script finding deduplication", () => {
-  it("merges the same endpoint across scripts and keeps first occurrence order", () => {
-    const firstCapture = inspection("fetch('/shared'); fetch('/only-first');");
-    const secondScript = inspection("fetch('/shared'); fetch('/only-second');")
-      .scripts.items[0];
+  const pairedInspection = (firstSource: string, secondSource: string) => {
+    const firstCapture = inspection(firstSource);
+    const secondScript = inspection(secondSource).scripts.items[0];
     if (secondScript === undefined)
       throw new Error("Missing second script fixture");
-    const firstKey = firstCapture.scripts.items[0]?.script_key;
-    if (firstKey === undefined) throw new Error("Missing first script fixture");
     const secondKey = `scr_${"2".repeat(64)}`;
     firstCapture.scripts.items.push({
       ...secondScript,
@@ -1082,6 +1113,16 @@ describe("web bundle cross-script finding deduplication", () => {
       url: `${origin}/assets/second.js`,
     });
     firstCapture.scripts.total += 1;
+    return { firstCapture, secondKey };
+  };
+
+  it("merges the same endpoint across scripts and keeps first occurrence order", () => {
+    const { firstCapture, secondKey } = pairedInspection(
+      "fetch('/shared'); fetch('/only-first');",
+      "fetch('/shared'); fetch('/only-second');",
+    );
+    const firstKey = firstCapture.scripts.items[0]?.script_key;
+    if (firstKey === undefined) throw new Error("Missing first script fixture");
 
     const result = analyzeWebBundleFixture(firstCapture);
     const endpoints = result.observations.endpoints;
@@ -1106,23 +1147,12 @@ describe("web bundle cross-script finding deduplication", () => {
   });
 
   it("merges the same route across scripts", () => {
-    const firstCapture = inspection(
+    const { firstCapture, secondKey } = pairedInspection(
       'const routes = [{ path: "/users" }, { path: "/only-first" }];',
-    );
-    const secondScript = inspection(
       'const routes = [{ path: "/users" }, { path: "/only-second" }];',
-    ).scripts.items[0];
-    if (secondScript === undefined)
-      throw new Error("Missing second script fixture");
+    );
     const firstKey = firstCapture.scripts.items[0]?.script_key;
     if (firstKey === undefined) throw new Error("Missing first script fixture");
-    const secondKey = `scr_${"2".repeat(64)}`;
-    firstCapture.scripts.items.push({
-      ...secondScript,
-      script_key: secondKey,
-      url: `${origin}/assets/second.js`,
-    });
-    firstCapture.scripts.total += 1;
 
     const result = analyzeWebBundleFixture(firstCapture);
     const routes = result.observations.routes;
@@ -1141,19 +1171,10 @@ describe("web bundle cross-script finding deduplication", () => {
   });
 
   it("keeps the same endpoint value under different mechanisms separate", () => {
-    const firstCapture = inspection("fetch('/shared');");
-    const secondScript = inspection(
+    const { firstCapture } = pairedInspection(
+      "fetch('/shared');",
       'const xhr = new XMLHttpRequest(); xhr.open("GET", "/shared");',
-    ).scripts.items[0];
-    if (secondScript === undefined)
-      throw new Error("Missing second script fixture");
-    const secondKey = `scr_${"2".repeat(64)}`;
-    firstCapture.scripts.items.push({
-      ...secondScript,
-      script_key: secondKey,
-      url: `${origin}/assets/second.js`,
-    });
-    firstCapture.scripts.total += 1;
+    );
 
     const result = analyzeWebBundleFixture(firstCapture);
     const endpoints = result.observations.endpoints;

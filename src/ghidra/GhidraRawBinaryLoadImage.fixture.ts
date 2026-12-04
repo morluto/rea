@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { sha256 as hash } from "../../tests/support/sha256.js";
 
 import type { NativeLoadImageObservation } from "../domain/native/nativeLoadImage.js";
 import type { ArchitectureVariant } from "../domain/architectureVariant.js";
@@ -9,9 +9,6 @@ import type {
 } from "../domain/binaryTargetTypes.js";
 import { rawLoadAtEntry } from "../domain/rawBinary.fixture.js";
 import { ghidraRawBinaryLanguage } from "./GhidraRawBinaryLanguage.js";
-
-const hash = (bytes: Buffer): string =>
-  createHash("sha256").update(bytes).digest("hex");
 
 /** An ARM image of one `bx lr`, the default raw-binary file. */
 export const armBxLrImage = (): Buffer => Buffer.from("1eff2fe1", "hex");

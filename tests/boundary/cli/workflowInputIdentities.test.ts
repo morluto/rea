@@ -326,7 +326,7 @@ const checkMalformedEvidenceBeforeIdentities = async ({
       });
       expect(rejected.exitCode).toBe(1);
       expect(rejected.json).toMatchObject({
-        code: "evidence_integrity_mismatch",
+        code: "invalid_request",
         details: { evidence_id: evidenceId, reason: "missing" },
       });
     }
@@ -353,10 +353,12 @@ cliTest(
     );
     const { client, tools, call } = await connectMcp(root);
     const first = await call("analyze_javascript_application", {
+      detail: "complete",
       input_path: left,
       format: "directory",
     });
     const second = await call("analyze_javascript_application", {
+      detail: "complete",
       input_path: right,
       format: "directory",
     });

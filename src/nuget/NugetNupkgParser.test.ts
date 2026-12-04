@@ -1,8 +1,12 @@
+import { expectXmlElementDepthRefusal } from "../../tests/support/expectXmlElementDepthRefusal.js";
 import { ParseFailureError } from "../domain/parseFailure.js";
 import { expect, it, vi } from "vitest";
 import { createHash } from "node:crypto";
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import {
   TextReader,
+  Uint8ArrayReader,
   Uint8ArrayWriter,
   ZipReader,
   ZipWriter,
@@ -22,6 +26,9 @@ import {
 import { ArtifactReaderFailure } from "../resources/index.js";
 import { NUPKG_LIMITATIONS, parseNugetNupkg } from "./NugetNupkgParser.js";
 import { bufferByteSource } from "../domain/byteSource.js";
+import { XML_ELEMENT_DEPTH_LIMIT } from "../domain/xmlDocument.js";
+import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
+import { NugetNupkgProvider } from "./NugetNupkgProvider.js";
 
 const defaults = inspectNugetNupkgInputSchema.parse({
   path: "/artifacts/Demo.Package.nupkg",
@@ -32,6 +39,11 @@ const artifactOf = (bytes: Uint8Array) => ({
   sha256: createHash("sha256").update(bytes).digest("hex"),
   bytes: bytes.length,
 });
+
+const parseFixtureReport = async (bytes: Uint8Array) =>
+  nugetNupkgSchema.parse(
+    await parseNugetNupkg(bufferByteSource(bytes), artifactOf(bytes), defaults),
+  );
 
 it("redacts an unfollowed authority manifest target before package-path normalization", async () => {
   const bytes = await nugetNupkgFixture({
@@ -83,9 +95,7 @@ it("preserves a non-Error ZIP failure without classifying the package as malform
 
 it("reads identity, license, repository, dependency groups and folder roles", async () => {
   const bytes = await nugetNupkgFixture();
-  const report = nugetNupkgSchema.parse(
-    await parseNugetNupkg(bufferByteSource(bytes), artifactOf(bytes), defaults),
-  );
+  const report = await parseFixtureReport(bytes);
   expect(report.identity).toEqual({
     id: "Demo.Package",
     version: "1.2.3",
@@ -150,9 +160,7 @@ it("keeps the stored ZIP member name beside its logical path", async () => {
   const bytes = await nugetNupkgFixture({
     extraMembers: { "./lib/net8.0/Extra.txt": "x" },
   });
-  const report = nugetNupkgSchema.parse(
-    await parseNugetNupkg(bufferByteSource(bytes), artifactOf(bytes), defaults),
-  );
+  const report = await parseFixtureReport(bytes);
   expect(
     report.contents.find((entry) => entry.path === "lib/net8.0/Extra.txt"),
   ).toMatchObject({
@@ -170,9 +178,7 @@ it("records ungrouped dependencies as a group with a null target framework", asy
     nuspec: ungroupedNuspec,
     includeRels: false,
   });
-  const report = nugetNupkgSchema.parse(
-    await parseNugetNupkg(bufferByteSource(bytes), artifactOf(bytes), defaults),
-  );
+  const report = await parseFixtureReport(bytes);
   expect(report.nuspec?.source).toBe("root-nuspec");
   expect(report.dependency_groups).toEqual([
     {
@@ -209,13 +215,7 @@ it.for([
       nuspec: ungroupedNuspec.replace("<dependencies>", opening!),
       includeRels: false,
     });
-    const report = nugetNupkgSchema.parse(
-      await parseNugetNupkg(
-        bufferByteSource(bytes),
-        artifactOf(bytes),
-        defaults,
-      ),
-    );
+    const report = await parseFixtureReport(bytes);
     expect(report.dependency_groups).toEqual([
       {
         target_framework: "net8.0",
@@ -238,9 +238,7 @@ it.for([
 
 it("inventories a package with no .nuspec and leaves identity unknown", async () => {
   const bytes = await nugetNupkgMissingNuspecFixture();
-  const report = nugetNupkgSchema.parse(
-    await parseNugetNupkg(bufferByteSource(bytes), artifactOf(bytes), defaults),
-  );
+  const report = await parseFixtureReport(bytes);
   expect(report.identity).toBeNull();
   expect(report.nuspec).toBeNull();
   expect(report.contents.some((entry) => entry.role === "lib")).toBe(true);
@@ -249,9 +247,7 @@ it("inventories a package with no .nuspec and leaves identity unknown", async ()
 
 it("inventories a package with an ambiguous pair of root .nuspec members", async () => {
   const bytes = await nugetNupkgAmbiguousNuspecFixture();
-  const report = nugetNupkgSchema.parse(
-    await parseNugetNupkg(bufferByteSource(bytes), artifactOf(bytes), defaults),
-  );
+  const report = await parseFixtureReport(bytes);
   expect(report.identity).toBeNull();
   expect(report.nuspec).toBeNull();
   expect(
@@ -262,15 +258,69 @@ it("inventories a package with an ambiguous pair of root .nuspec members", async
 
 it("inventories a package whose .nuspec is not well-formed XML", async () => {
   const bytes = await nugetNupkgMalformedNuspecFixture();
-  const report = nugetNupkgSchema.parse(
-    await parseNugetNupkg(bufferByteSource(bytes), artifactOf(bytes), defaults),
-  );
+  const report = await parseFixtureReport(bytes);
   expect(report.identity).toBeNull();
   expect(report.nuspec?.path).toBe("Demo.Package.nuspec");
   expect(report.limitations).toContain(NUPKG_LIMITATIONS.malformedNuspec);
 });
 
-it("stops ZIP enumeration as soon as the entry budget is exceeded", async () => {
+it("counts an unreadable manifest's bytes and keeps its selected path", async () => {
+  const manifest = Uint8Array.of(0xff, 0x41, 0x42);
+  const writer = new ZipWriter(new Uint8ArrayWriter());
+  await writer.add("Demo.Package.nuspec", new Uint8ArrayReader(manifest));
+  const bytes = await writer.close();
+  const report = await parseFixtureReport(bytes);
+  expect(report).toMatchObject({
+    identity: null,
+    license: null,
+    repository: null,
+    nuspec: {
+      path: "Demo.Package.nuspec",
+      bytes: manifest.length,
+      source: "root-nuspec",
+    },
+    coverage: { entries: 1, examined_nuspec_bytes: manifest.length },
+  });
+  expect(report.dependency_groups).toEqual([]);
+  expect(report.limitations).toContain(
+    "The selected .nuspec is not valid UTF-8 or BOM-marked UTF-16 XML text.",
+  );
+});
+
+it.each([
+  [
+    "nuspec",
+    {
+      nuspec: `<package>${"<a>".repeat(XML_ELEMENT_DEPTH_LIMIT)}x${"</a>".repeat(XML_ELEMENT_DEPTH_LIMIT)}</package>`,
+      includeRels: false,
+    },
+  ],
+  [
+    "OPC relationships",
+    {
+      relationships: `<Relationships>${"<a>".repeat(XML_ELEMENT_DEPTH_LIMIT)}x${"</a>".repeat(XML_ELEMENT_DEPTH_LIMIT)}</Relationships>`,
+    },
+  ],
+] as const)(
+  "reports XML element depth from the provider for a deep %s",
+  async (_label, fixture) => {
+    const root = await createTestTempDirectory("rea-nupkg-depth-");
+    const path = join(root, "Demo.Package.nupkg");
+    await writeFile(path, await nugetNupkgFixture(fixture));
+    const provider = new NugetNupkgProvider();
+    try {
+      const result = await provider.inspect(
+        inspectNugetNupkgInputSchema.parse({ path }),
+      );
+      if (result.ok) throw new Error("expected the XML depth ceiling");
+      expectXmlElementDepthRefusal(result.error);
+    } finally {
+      await provider.close();
+    }
+  },
+);
+
+it("stops ZIP enumeration at the entry budget and reports the declared total", async () => {
   const bytes = await nugetNupkgFixture({
     extraMembers: Object.fromEntries(
       Array.from({ length: 20 }, (_, index) => [
@@ -279,6 +329,12 @@ it("stops ZIP enumeration as soon as the entry budget is exceeded", async () => 
       ]),
     ),
   });
+  // The end-of-central-directory record declares the archive's entry total.
+  const packed = Buffer.from(bytes);
+  const declared = packed.readUInt16LE(
+    packed.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06])) + 10,
+  );
+  expect(declared).toBeGreaterThan(20);
   const original = ZipReader.prototype.getEntriesGenerator;
   let yielded = 0;
   const enumeration = vi
@@ -300,7 +356,7 @@ it("stops ZIP enumeration as soon as the entry budget is exceeded", async () => 
       constructor: ParseFailureError,
       failure: {
         kind: "limit",
-        limit: { name: "max_entries", maximum: 2, required: 3 },
+        limit: { name: "max_entries", maximum: 2, required: declared },
       },
     });
     expect(yielded).toBe(3);
@@ -445,7 +501,13 @@ const largeRelsFixture = () =>
 it.each([
   { phase: "declared size", required: 4096, reads: 0, appended: [] },
   { phase: "decoder initialization", required: 4096, reads: 1, appended: [] },
-  { phase: "each decoder chunk", required: 1280, reads: 1, appended: [768] },
+  // The chunk path stops at the first excess; the member total is unknown.
+  {
+    phase: "each decoder chunk",
+    required: undefined,
+    reads: 1,
+    appended: [768],
+  },
 ])(
   "enforces the relationships metadata budget at $phase",
   async ({ phase, required, reads, appended }) => {
@@ -485,18 +547,24 @@ it.each([
         return true;
       });
     try {
-      await expect(
-        parseNugetNupkg(bufferByteSource(bytes), artifactOf(bytes), {
-          ...defaults,
-          max_nuspec_bytes: 1024,
-        }),
-      ).rejects.toMatchObject({
-        constructor: ParseFailureError,
+      const refused = await parseNugetNupkg(
+        bufferByteSource(bytes),
+        artifactOf(bytes),
+        { ...defaults, max_nuspec_bytes: 1024 },
+      ).then(
+        () => undefined,
+        (cause: unknown) => cause,
+      );
+      expect(refused).toBeInstanceOf(ParseFailureError);
+      expect(refused).toMatchObject({
         failure: {
           kind: "limit",
-          limit: { name: "max_nuspec_bytes", maximum: 1024, required },
+          limit: { name: "max_nuspec_bytes", maximum: 1024 },
         },
       });
+      if (required === undefined)
+        expect(refused).not.toHaveProperty("failure.limit.required");
+      else expect(refused).toHaveProperty("failure.limit.required", required);
       expect(memberReads).toBe(reads);
       expect(initialize.mock.calls.map(([size]) => size)).toEqual(appended);
       expect(sink.mock.calls.map(([chunk]) => chunk.byteLength)).toEqual(
@@ -534,13 +602,7 @@ it.each([
         "content/Other.nuspec": ungroupedNuspec,
       },
     });
-    const report = nugetNupkgSchema.parse(
-      await parseNugetNupkg(
-        bufferByteSource(bytes),
-        artifactOf(bytes),
-        defaults,
-      ),
-    );
+    const report = await parseFixtureReport(bytes);
     expect(report.nuspec).toMatchObject({
       path: selected ? "content/Other.nuspec" : "Demo.Package.nuspec",
       source: selected ? "opc-relationship" : "root-nuspec",
@@ -667,13 +729,7 @@ it.for(["manifests/./Actual.nuspec", "/manifests/extra/../Actual.nuspec"])(
         "manifests/Actual.nuspec": ungroupedNuspec,
       },
     });
-    const report = nugetNupkgSchema.parse(
-      await parseNugetNupkg(
-        bufferByteSource(bytes),
-        artifactOf(bytes),
-        defaults,
-      ),
-    );
+    const report = await parseFixtureReport(bytes);
     expect(report.nuspec).toMatchObject({
       path: "manifests/Actual.nuspec",
       source: "opc-relationship",
@@ -687,9 +743,7 @@ it("does not follow a manifest relationship Target that resolves above the packa
     includeRels: false,
     extraMembers: { "_rels/.rels": manifestRels("../Actual.nuspec") },
   });
-  const report = nugetNupkgSchema.parse(
-    await parseNugetNupkg(bufferByteSource(bytes), artifactOf(bytes), defaults),
-  );
+  const report = await parseFixtureReport(bytes);
   expect(report.limitations).toContain(
     'OPC manifest relationship Target "../Actual.nuspec" leaves the package and was not followed.',
   );
@@ -711,13 +765,7 @@ it.for([true, false])(
     const bytes = await nugetNupkgFixture({
       nuspecBytes: utf16Nuspec(littleEndian),
     });
-    const report = nugetNupkgSchema.parse(
-      await parseNugetNupkg(
-        bufferByteSource(bytes),
-        artifactOf(bytes),
-        defaults,
-      ),
-    );
+    const report = await parseFixtureReport(bytes);
     expect(report.identity?.id).toBe("Ungrouped.Package");
     expect(report.dependency_groups).not.toEqual([]);
   },
@@ -789,9 +837,7 @@ it("reads manifest text written as CDATA and as mixed text and CDATA", async () 
         "<description>A <![CDATA[& B]]> C</description>",
       ),
   });
-  const report = nugetNupkgSchema.parse(
-    await parseNugetNupkg(bufferByteSource(bytes), artifactOf(bytes), defaults),
-  );
+  const report = await parseFixtureReport(bytes);
   expect(report.identity).toMatchObject({
     id: "Ungrouped.Package",
     description: "A & B C",
@@ -807,9 +853,7 @@ it("applies XML end-of-line handling to manifest text", async () => {
         "<description>First line.\r\nSecond line.\rThird line.</description>",
       ),
   });
-  const report = nugetNupkgSchema.parse(
-    await parseNugetNupkg(bufferByteSource(bytes), artifactOf(bytes), defaults),
-  );
+  const report = await parseFixtureReport(bytes);
   expect(report.identity?.description).toBe(
     "First line.\nSecond line.\nThird line.",
   );
@@ -819,13 +863,7 @@ it.for(["constructor/file.txt", "__proto__/file.txt", "toString/file.txt"])(
   "keeps payload folder %s at the unknown role",
   async (name) => {
     const bytes = await nugetNupkgFixture({ extraMembers: { [name]: "x" } });
-    const report = nugetNupkgSchema.parse(
-      await parseNugetNupkg(
-        bufferByteSource(bytes),
-        artifactOf(bytes),
-        defaults,
-      ),
-    );
+    const report = await parseFixtureReport(bytes);
     expect(report.contents.find((entry) => entry.path === name)?.role).toBe(
       "unknown",
     );
@@ -843,13 +881,7 @@ it.each(["/FIRST.nuspec", "/First.nuspec", "/first.nuspec"])(
         "first.nuspec": ungroupedNuspec,
       },
     });
-    const report = nugetNupkgSchema.parse(
-      await parseNugetNupkg(
-        bufferByteSource(bytes),
-        artifactOf(bytes),
-        defaults,
-      ),
-    );
+    const report = await parseFixtureReport(bytes);
     expect(report.identity).toBeNull();
     expect(report.nuspec).toBeNull();
     expect(report.coverage).toMatchObject({
@@ -932,9 +964,7 @@ it("follows no relationships when two members normalize to _rels/.rels", async (
       "content/Other.nuspec": ungroupedNuspec,
     },
   });
-  const report = nugetNupkgSchema.parse(
-    await parseNugetNupkg(bufferByteSource(bytes), artifactOf(bytes), defaults),
-  );
+  const report = await parseFixtureReport(bytes);
   expect(report.nuspec).toMatchObject({
     path: "Demo.Package.nuspec",
     source: "root-nuspec",
@@ -957,9 +987,7 @@ it("reports unknown coverage when the central directory leaves bytes unaccounted
     packed.subarray(directory),
   ]);
   bytes.writeUInt32LE(directory + hidden.length, eocd + hidden.length + 16);
-  const report = nugetNupkgSchema.parse(
-    await parseNugetNupkg(bufferByteSource(bytes), artifactOf(bytes), defaults),
-  );
+  const report = await parseFixtureReport(bytes);
   expect(report.coverage.status).toBe("unknown");
   expect(report.identity?.id).toBe("Demo.Package");
   expect(
@@ -1049,6 +1077,7 @@ it.each([
   ["<authors> </authors>", "Later"],
   ["<authors><![CDATA[ ]]></authors>", null],
   ['<authors xml:space="preserve"> </authors>', null],
+  ['<authors xml:space="preserve">  Casey  </authors>', "  Casey  "],
 ])("keeps NuGet's first eligible publisher for %s", async (first, expected) => {
   const bytes = await nugetNupkgFixture({
     nuspec: ungroupedNuspec.replace(
@@ -1062,4 +1091,22 @@ it.each([
     defaults,
   );
   expect(report.identity?.authors).toBe(expected);
+});
+
+it("inherits xml:space for publisher text until the field resets it", async () => {
+  const bytes = await nugetNupkgFixture({
+    nuspec: ungroupedNuspec
+      .replace("<package ", '<package xml:space="preserve" ')
+      .replace("<authors>Casey", '<authors xml:space="default">  Casey  ')
+      .replace("Ungrouped dependencies.", "    first\r\n    second\r\n"),
+  });
+  const report = await parseNugetNupkg(
+    bufferByteSource(bytes),
+    artifactOf(bytes),
+    defaults,
+  );
+  expect(report.identity).toMatchObject({
+    authors: "Casey",
+    description: "    first\n    second\n",
+  });
 });

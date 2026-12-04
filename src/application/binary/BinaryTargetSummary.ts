@@ -5,7 +5,10 @@ import type {
 
 import { liveBinaryTargetSummarySchema } from "../../domain/liveBinaryTargetSummary.js";
 import { providerLanguageIdentity } from "../../domain/providerLanguage.js";
-import { isLegacyRawLoad } from "../../domain/rawBinary.js";
+import {
+  isLegacyRawLoad,
+  rawLoadAddressFields,
+} from "../../domain/rawBinary.js";
 
 /** A legacy-equivalent load reports only its entry, exactly as before. */
 const rawLoadSummary = (load: RawBinaryLoad) => ({
@@ -13,10 +16,7 @@ const rawLoadSummary = (load: RawBinaryLoad) => ({
   ...(isLegacyRawLoad(load)
     ? {}
     : {
-        base_address: load.baseAddress,
-        ...(load.architectureVariant === undefined
-          ? {}
-          : { architecture_variant: load.architectureVariant }),
+        ...rawLoadAddressFields(load),
         // REA checks a provider language against its catalog, not its decoding.
         ...(load.providerLanguage === undefined
           ? {}
@@ -26,9 +26,6 @@ const rawLoadSummary = (load: RawBinaryLoad) => ({
                 verification: "unverified",
               },
             }),
-        ...(load.entrySource.kind === "vector-table"
-          ? { vector_table_address: load.entrySource.address }
-          : {}),
       }),
 });
 

@@ -1,3 +1,4 @@
+import { CoverageAccumulator } from "../coverageAccumulator.js";
 import type {
   EspImageMetadata,
   EspImageSegmentMetadata,
@@ -18,6 +19,7 @@ import {
   ESP_SIGNATURE_BLOCK_BYTES,
   decodeEspDescriptor,
   decodeEspSignatureBlock,
+  espImageHeaderChipId,
   espSignatureSlot,
   firstUnerased,
   hex,
@@ -163,7 +165,7 @@ export const ESP_IMAGE_LIMITATIONS = {
 /** Derive chip, classification, integrity, descriptor and coverage facts. */
 export const deriveEspImage = (observed: EspImageObservations): EspImage => {
   const limitations: string[] = [];
-  const chipId = u16(observed.header, 12);
+  const chipId = espImageHeaderChipId(observed.header);
   const chip = espChipForId(chipId);
   const first = observed.segments[0];
   const descriptor =
@@ -195,6 +197,20 @@ export const deriveEspImage = (observed: EspImageObservations): EspImage => {
         firstUndescribed.offset,
       ),
     );
+  // Signature blocks follow the image end, so a file cut before it may
+  // hide them even when every declared segment is present.
+  const coverageAccumulator = new CoverageAccumulator().recordComplete();
+  if (truncated) coverageAccumulator.recordUnknown("ESP image is truncated");
+  if (!imageComplete(observed))
+    coverageAccumulator.recordUnknown("ESP image metadata is incomplete");
+  if (trailing.undescribed.length > 0)
+    coverageAccumulator.recordUnknown(
+      "ESP image has undescribed trailing bytes",
+    );
+  if (trailing.truncated)
+    coverageAccumulator.recordUnknown(
+      "ESP image trailing signature blocks are truncated",
+    );
   return {
     metadata: {
       kind: "esp-image",
@@ -219,15 +235,7 @@ export const deriveEspImage = (observed: EspImageObservations): EspImage => {
     },
     segments,
     signatureBlocks: trailing.blocks,
-    // Signature blocks follow the image end, so a file cut before it may
-    // hide them even when every declared segment is present.
-    coverage:
-      truncated ||
-      !imageComplete(observed) ||
-      trailing.undescribed.length > 0 ||
-      trailing.truncated
-        ? "unknown"
-        : "complete",
+    coverage: coverageAccumulator.finalizeCompleteOrUnknown(),
     limitations,
   };
 };
@@ -245,7 +253,7 @@ const headerFacts = (header: Uint8Array): EspImageMetadata["header"] => ({
   entry_addr: u32(header, 4),
   wp_pin: header[8] ?? 0,
   spi_pin_drv: hex(header.subarray(9, 12)),
-  chip_id: u16(header, 12),
+  chip_id: espImageHeaderChipId(header),
   min_chip_rev: header[14] ?? 0,
   min_chip_rev_full: u16(header, 15),
   max_chip_rev_full: u16(header, 17),
