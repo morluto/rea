@@ -1,9 +1,13 @@
-import {
-  admitOneShotOperation,
-  type DirectAnalysisTool,
-  type DirectEnhancedToolName,
+import type {
+  DirectAnalysisTool,
+  DirectEnhancedToolName,
 } from "./oneShotOperationInput.js";
+import { admitSelectedAnalysisInput } from "./AnalysisInput.js";
 import { completedOperationEvidence } from "./binary/SessionEvidenceReuse.js";
+import {
+  runInRetainedArtifactScope,
+  selectedArtifactDirectory,
+} from "./artifacts/ArtifactPathInspection.js";
 import type { EspFlashSelection } from "../domain/firmware/espFlashLocation.js";
 import { dispatchQueuedInterrupts } from "../process/queuedInterrupts.js";
 import type { BinaryTarget } from "../domain/binaryTargetTypes.js";
@@ -34,6 +38,7 @@ import type { Evidence } from "../domain/evidence.js";
 import type { NativeToolName } from "../contracts/native/nativeToolContracts.js";
 import {
   ARTIFACT_ANALYSIS_OPERATIONS,
+  artifactInspectionInputSchema,
   type ArtifactAnalysisOperation,
 } from "../contracts/artifactToolContracts.js";
 import {
@@ -65,21 +70,9 @@ import type { AnalysisExecution } from "../ports/AnalysisProvider.js";
 import { createAnalysisExecutionEvidence } from "../domain/analysisObservation.js";
 import { REA_WORKFLOW_PROVIDER } from "../domain/investigationProviders.js";
 import { workflowAnalysisProfile } from "./WorkflowAnalysisProfile.js";
-import {
-  composedLimitationBudget,
-  executeComposedWorkflow,
-  createWorkflowEvidence,
-  retainPartialWorkflowEvidence,
-  workflowSnapshotRecord,
-  recordWorkflowUnknowns,
-} from "./WorkflowEvidence.js";
 import type { AnalysisProviderSelector } from "../domain/providerSelection.js";
-import { resolveXrefsAddress } from "./XrefsAddressResolution.js";
-import {
-  AnalysisInputError,
-  cancelledBy,
-  CallerAbort,
-} from "../domain/analysisErrorCore.js";
+import { executeWithNativeSymbolSelection } from "./NativeSymbolSelection.js";
+import { cancelledBy, CallerAbort } from "../domain/analysisErrorCore.js";
 import type { BinaryTargetError } from "../domain/configurationErrors.js";
 import {
   directAnalysisCleanupFailure,
@@ -89,6 +82,7 @@ import {
   withSessionCleanup,
 } from "./DirectAnalysisCleanup.js";
 import { completeProviderEvidence } from "./ProviderOperationExecution.js";
+import type { ProgressReporter } from "../ports/ProgressReporter.js";
 import { BUNDLE_RESOURCE_OPERATIONS } from "../ports/BundleResourceOperations.js";
 import { classifyBinaryTargetFilesystemFailure } from "../domain/binaryTargetFilesystemFailure.js";
 
@@ -126,12 +120,15 @@ export const runDirectAnalysis = async (
     readonly loadSelection?: NativeLoadSelection;
     readonly espFlash?: EspFlashSelection;
     readonly includeEvidenceSources?: boolean;
+    /** Receives a long workflow's own waiting reports; provider reads stay silent. */
+    readonly progress?: ProgressReporter;
   } = {},
 ): Promise<AnalysisResultWithSources<Evidence, JsonValue>> =>
-  withProcessCancellation(options.signal, (signal) => {
+  withProcessCancellation(options.signal, async (signal) => {
+    const { admitOneShotOperation } =
+      await import("./oneShotOperationInput.js");
     const admitted = admitOneShotOperation(tool, arguments_, signal);
-    if (!admitted.ok)
-      return Promise.resolve(err(cliError(admitted.error, path)));
+    if (!admitted.ok) return err(cliError(admitted.error, path));
     return runAnalysis(
       dependencies,
       path,
@@ -145,6 +142,9 @@ export const runDirectAnalysis = async (
         ...(options.includeEvidenceSources === true
           ? { includeEvidenceSources: true }
           : {}),
+        ...(options.progress === undefined
+          ? {}
+          : { progress: options.progress }),
         ...targetSelection(options),
         ...(options.providerId === undefined
           ? {}
@@ -204,7 +204,21 @@ export const runProviderAnalysis = async (
       // Completed Evidence already carries the caller's path.
       return evidence.ok ? evidence : err(cliError(evidence.error, path));
     }
-    const admitted = admitOneShotOperation(tool, arguments_, operationSignal);
+    // Inspection already has its canonical contract here. Loading the global
+    // admission table would also evaluate the native and composed contracts.
+    const admitted =
+      tool === "inspect_artifact"
+        ? admitSelectedAnalysisInput(
+            tool,
+            arguments_,
+            artifactInspectionInputSchema,
+            operationSignal,
+          )
+        : (await import("./oneShotOperationInput.js")).admitOneShotOperation(
+            tool,
+            arguments_,
+            operationSignal,
+          );
     if (!admitted.ok) return err(cliError(admitted.error, path));
     return runAnalysis(
       dependencies,
@@ -287,6 +301,8 @@ export const runManagedProviderExecution = async (
   recoveryParameters?: Readonly<Record<string, JsonValue>>,
 ): Promise<Result<AnalysisExecution, AnalysisError>> =>
   withProcessCancellation(signal, async (operationSignal) => {
+    const { admitOneShotOperation } =
+      await import("./oneShotOperationInput.js");
     const admitted = admitOneShotOperation(tool, parameters, operationSignal);
     if (!admitted.ok) return admitted;
     const session = await dependencies.createManagedBinarySession();
@@ -357,6 +373,7 @@ const runAnalysis = async (
     readonly evidenceParameters?: Readonly<Record<string, JsonValue>>;
     readonly createSession?: () => BinarySession | Promise<BinarySession>;
     readonly includeEvidenceSources?: boolean;
+    readonly progress?: ProgressReporter;
     readonly providerId?: AnalysisProviderSelector;
     readonly loadSelection?: NativeLoadSelection;
     readonly espFlash?: EspFlashSelection;
@@ -397,6 +414,40 @@ const runAnalysis = async (
     return collected.result;
   };
   const execute = async (): Promise<Result<Evidence, AnalysisError>> => {
+    // A directory is inventoried as a tree, not opened as a session target.
+    const directory =
+      tool === "inspect_artifact" &&
+      dependencies.inspectArtifactDirectory !== undefined
+        ? await selectedArtifactDirectory(path)
+        : undefined;
+    if (directory !== undefined && dependencies.inspectArtifactDirectory) {
+      const inspectDirectory = dependencies.inspectArtifactDirectory;
+      const execution = await runInRetainedArtifactScope(
+        session.resourceScope,
+        path,
+        () =>
+          inspectDirectory(
+            directory,
+            arguments_,
+            { signal },
+            session.resourceScope,
+          ),
+      );
+      if (!execution.ok) return execution;
+      const evidence = withEvidenceCallerInputPath(
+        createAnalysisExecutionEvidence(
+          tool,
+          evidenceParameters,
+          execution.value,
+          "observed",
+        ),
+        path,
+      );
+      const captured = captureSources(evidence, execution.value.sourceEvidence);
+      if (!captured.ok)
+        return err(captured.error.retainPartialObservation(evidence));
+      return ok(evidence);
+    }
     let isDirectory = false;
     if (BUNDLE_RESOURCE_OPERATIONS.has(tool)) {
       const inspected = await inspectBundleResourceInput(path);
@@ -514,6 +565,7 @@ const runAnalysis = async (
       signal,
       evidenceProfile,
       saveSnapshot: snapshotPath !== undefined,
+      ...(options.progress === undefined ? {} : { progress: options.progress }),
     });
     if (!executed.ok) {
       if (options.includeEvidenceSources) {
@@ -541,6 +593,7 @@ const runAnalysis = async (
     if (!recorded.ok)
       return err(recorded.error.retainPartialObservation(evidence));
     if (isWorkflowEvidenceTool(tool)) {
+      const { recordWorkflowUnknowns } = await import("./WorkflowEvidence.js");
       const unknowns = recordWorkflowUnknowns({
         name: tool,
         result: evidence.normalized_result,
@@ -557,6 +610,7 @@ const runAnalysis = async (
       snapshotPath !== undefined &&
       session.allowsSnapshotReplay(tool)
     ) {
+      const { workflowSnapshotRecord } = await import("./WorkflowEvidence.js");
       const workflowRecord = workflowSnapshotRecord(
         evidence,
         tool,
@@ -685,6 +739,7 @@ const executeAnalysisTool = async (input: {
   readonly signal: AbortSignal;
   readonly evidenceProfile: AnalysisProfileCommitment | undefined;
   readonly saveSnapshot: boolean;
+  readonly progress?: ProgressReporter;
 }): Promise<
   Result<
     {
@@ -709,6 +764,10 @@ const executeAnalysisTool = async (input: {
           ? { snapshotContext: "one-shot-target" as const }
           : {}),
       },
+      {
+        admitRecovery: session.admitRecoveryObservation.bind(session),
+        evidenceById: (id) => session.evidenceForAnalysis(id),
+      },
     );
     result = retainAnalysisResultSources(
       tool,
@@ -718,11 +777,27 @@ const executeAnalysisTool = async (input: {
     return result.ok ? ok({ evidence: result.value }) : result;
   }
   if (isWorkflowEvidenceTool(tool)) {
-    const { EnhancedTools } = await import("./EnhancedTools.js");
+    const [
+      { EnhancedTools },
+      {
+        composedLimitationBudget,
+        executeComposedWorkflow,
+        createWorkflowEvidence,
+        retainPartialWorkflowEvidence,
+      },
+    ] = await Promise.all([
+      import("./EnhancedTools.js"),
+      import("./WorkflowEvidence.js"),
+    ]);
     let result = await executeComposedWorkflow(
       session,
       (observed) =>
-        new EnhancedTools(observed).execute(tool, input.arguments, signal),
+        new EnhancedTools(observed).execute(
+          tool,
+          input.arguments,
+          signal,
+          input.progress,
+        ),
       composedLimitationBudget(tool),
     );
     retainPartialWorkflowEvidence(result, {
@@ -779,40 +854,19 @@ const executeAnalysisTool = async (input: {
       ? { snapshotContext: "one-shot-target" as const }
       : {}),
   };
-  let result = await session.executeForDirectObservation(
+  const result = await executeWithNativeSymbolSelection(
+    session,
     tool,
     input.arguments,
-    input.evidenceParameters,
-    executionOptions,
-  );
-  if (
-    tool === "xrefs" &&
-    typeof input.arguments.address === "string" &&
-    !result.ok &&
-    result.error instanceof AnalysisInputError &&
-    !result.error.cleanupIncomplete &&
-    result.error.issues.length > 0 &&
-    result.error.issues.every(
-      ({ path, reason }) =>
-        path.length === 1 &&
-        path[0] === "address" &&
-        reason === "invalid_format",
-    )
-  ) {
-    const address = await resolveXrefsAddress(
-      session,
-      input.arguments.address,
-      signal,
-    );
-    if (!address.ok) return address;
-    if (address.value !== input.arguments.address)
-      result = await session.executeForDirectObservation(
+    (arguments_) =>
+      session.executeForDirectObservation(
         tool,
-        { ...input.arguments, address: address.value },
+        arguments_,
         input.evidenceParameters,
         executionOptions,
-      );
-  }
+      ),
+    executionOptions,
+  );
   if (!result.ok) return result;
   const evidence = completedOperationEvidence(
     tool,
@@ -960,6 +1014,7 @@ const isWorkflowEvidenceTool = (
 ): tool is DirectEnhancedToolName =>
   tool === "binary_overview" ||
   tool === "inspect_native_api" ||
+  tool === "inspect_procedure_hardware_instructions" ||
   tool === "inspect_native_dispatch_metadata" ||
   tool === "trace_feature" ||
   tool === "trace_native_values" ||

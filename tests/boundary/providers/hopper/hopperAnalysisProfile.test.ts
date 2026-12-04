@@ -9,7 +9,6 @@ import { createInspectionResources } from "../../../fixtures/inspectionResources
 import { parseBinaryTarget } from "../../../../src/application/BinaryTargetResolver.js";
 import {
   ARM_ELF_HEADER,
-  elf,
   fat,
   thinMach,
 } from "../../../../src/domain/binaryTarget.fixture.js";

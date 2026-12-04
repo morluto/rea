@@ -11,22 +11,19 @@ function prefersMarkdown(accept) {
       const q = quality === undefined ? 1 : Number(quality.slice(2));
       return {
         type: type.trim(),
-        q: Number.isFinite(q) && q >= 0 && q <= 1 ? q : 0,
+        q: q >= 0 && q <= 1 ? q : 0,
       };
     });
-  const quality = (type) => {
-    for (const match of [type, "text/*", "*/*"]) {
+  const quality = (types) => {
+    for (const match of types) {
       const matches = ranges.filter((range) => range.type === match);
       if (matches.length) return Math.max(...matches.map((range) => range.q));
     }
     return 0;
   };
   // Wildcards alone never opt a browser into Markdown; HTML wins ties.
-  return (
-    ranges.some((range) => range.type === "text/markdown") &&
-    quality("text/markdown") > 0 &&
-    quality("text/markdown") > quality("text/html")
-  );
+  const markdown = quality(["text/markdown"]);
+  return markdown > 0 && markdown > quality(["text/html", "text/*", "*/*"]);
 }
 
 function advertiseMarkdown(response, path) {
@@ -47,7 +44,8 @@ function advertiseMarkdown(response, path) {
 }
 
 /**
- * Answer with HTML when the Markdown route is absent.
+ * Answer without Markdown: the route is absent or the response is not
+ * negotiable HTML.
  *
  * Reevaluate HTML only when probing removed conditional or range headers.
  * Otherwise the existing response already answers the caller's request.
@@ -60,6 +58,11 @@ const htmlFallback = async (original, request, probeChanged, env) => {
 
 export default {
   async fetch(request, env) {
+    // Markdown exists only as a GET/HEAD representation. A probe request takes
+    // ownership of a body, so any other method must reach the asset service
+    // on the caller's own request, validators included.
+    if (!["GET", "HEAD"].includes(request.method))
+      return env.ASSETS.fetch(request);
     const useMarkdown = prefersMarkdown(request.headers.get("Accept"));
     // HTML validators describe a different representation. Probe the route first,
     // then let the asset service evaluate validators/ranges against the Markdown.
@@ -79,16 +82,15 @@ export default {
       }
     }
     const original = await env.ASSETS.fetch(probe);
+    // Every answer that does not negotiate Markdown must honor the caller's
+    // own validators and ranges, which the probe may have removed.
+    const url = new URL(request.url);
     if (
       ![200, 206, 304].includes(original.status) ||
-      !["GET", "HEAD"].includes(request.method) ||
-      !original.headers.get("Content-Type")?.startsWith("text/html")
+      !original.headers.get("Content-Type")?.startsWith("text/html") ||
+      (!url.pathname.endsWith("/") && !url.pathname.endsWith(".html"))
     )
-      return original;
-
-    const url = new URL(request.url);
-    if (!url.pathname.endsWith("/") && !url.pathname.endsWith(".html"))
-      return original;
+      return htmlFallback(original, request, probeChanged, env);
     const markdown = new URL(url);
     markdown.pathname = url.pathname.endsWith("/")
       ? `${url.pathname}index.md`

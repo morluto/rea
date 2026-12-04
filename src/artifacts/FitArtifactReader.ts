@@ -9,7 +9,11 @@ import {
   readDevicetreeHeader,
 } from "../domain/firmware/devicetreeHeader.js";
 import { MAX_DEVICETREE_FILE_BYTES } from "../domain/firmware/devicetree.js";
-import { ArtifactReaderFailure } from "../resources/index.js";
+import {
+  ArtifactReaderFailure,
+  malformedArtifact,
+  truncatedArtifact,
+} from "../resources/index.js";
 import {
   PositionalArtifactReader,
   type PositionalArtifactEntries,
@@ -20,6 +24,7 @@ import {
   readFitStructure,
   type FitImageDeclaration,
 } from "./fit/FitStructure.js";
+import { admitRepeatedStoredRanges } from "./artifactExpansionAdmission.js";
 import { readFileHandleChunks } from "../filesystem/readFileHandleChunks.js";
 import { readFileHandleRange } from "../filesystem/readFileHandleRange.js";
 import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
@@ -29,15 +34,19 @@ export class FitArtifactReader extends PositionalArtifactReader<FitMetadata> {
   override readonly format = "fit" as const;
   readonly #path: string;
   readonly #integrity: ArtifactIntegrityPolicyName;
+  readonly #expandedBytes: number | undefined;
 
+  /** `expandedBytes` is `artifact_limits.expanded_bytes`. */
   constructor(
     path: string,
     admitted?: StableRegularFileDescriptor,
     integrity: ArtifactIntegrityPolicyName = "fail",
+    expandedBytes?: number,
   ) {
     super(path, "FIT", admitted);
     this.#path = path;
     this.#integrity = integrity;
+    this.#expandedBytes = expandedBytes;
   }
 
   formatMetadata(): FitMetadata | undefined {
@@ -48,10 +57,7 @@ export class FitArtifactReader extends PositionalArtifactReader<FitMetadata> {
   protected override entryEndedEarly(
     entry: PositionalArtifactEntry,
   ): ArtifactReaderFailure {
-    return new ArtifactReaderFailure(
-      "format",
-      `FIT image ended early: ${entry.path}`,
-    );
+    return malformedArtifact("fit", `FIT image ended early: ${entry.path}`);
   }
 
   protected override async prepareEntries(
@@ -70,16 +76,27 @@ export class FitArtifactReader extends PositionalArtifactReader<FitMetadata> {
       ({ totalsize } = readDevicetreeHeader(prefix).header);
     } catch (cause) {
       if (cause instanceof BinaryFormatFailure)
-        throw new ArtifactReaderFailure(
-          "format",
+        throw malformedArtifact(
+          "fit",
           `FIT devicetree header: ${cause.message}`,
+          {
+            cause,
+            offset: 0,
+            field: "devicetree-header",
+          },
         );
       throw cause;
     }
     if (totalsize > initial.size)
-      throw new ArtifactReaderFailure(
-        "format",
+      throw truncatedArtifact(
+        "fit",
         `FIT devicetree is truncated: totalsize ${String(totalsize)} exceeds the ${String(initial.size)}-byte file`,
+        {
+          offset: 0,
+          field: "totalsize",
+          availableBytes: initial.size,
+          requiredBytes: totalsize,
+        },
       );
     if (totalsize > MAX_DEVICETREE_FILE_BYTES)
       throw new ArtifactReaderFailure(
@@ -93,6 +110,10 @@ export class FitArtifactReader extends PositionalArtifactReader<FitMetadata> {
       this.#path,
       initial.size,
     );
+    // image-data links repeat one range; every image is hashed and extracted,
+    // so charge each one against the expansion budget before hashing.
+    const sizes = structure.images.map(({ size }) => size);
+    admitRepeatedStoredRanges(sizes, initial.size, this.#expandedBytes);
     const entries: PositionalArtifactEntry[] = [];
     const limitations = [...structure.limitations];
     let index = 0;
@@ -127,10 +148,20 @@ export class FitArtifactReader extends PositionalArtifactReader<FitMetadata> {
               },
       });
     }
+    // A field the structure reader could not decode leaves the image description
+    // incomplete, and the reason travels with the status so a coverage consumer
+    // can name the field instead of only reporting that something is missing.
+    const undecodable = structure.images.filter(
+      (image) => image.metadata.unreadable_fields.length > 0,
+    );
+    for (const image of undecodable)
+      for (const limitation of image.limitations)
+        if (!limitations.includes(limitation)) limitations.push(limitation);
+
     return {
       entries,
       coverage: {
-        status: "complete",
+        status: undecodable.length === 0 ? "complete" : "unknown",
         limitations,
       },
       formatMetadata: structure.metadata,

@@ -528,7 +528,8 @@ describe("HopperClient operational diagnostics", () => {
       const projected = projectAnalysisError(result.error);
       expect(projected).toMatchObject({
         code: "provider_unavailable",
-        retryable: true,
+        // The same call does not relaunch the bridge; restart it first.
+        retryable: false,
         details: {
           stage: "analysis",
           provider_state: result.error.providerState,

@@ -26,6 +26,8 @@ const VIEW: JsonValue = {
 };
 
 describe("locatePointer", () => {
+  const locateInView = (pointer: string) => locatePointer(VIEW, pointer, "xml");
+
   it("decodes an escaped tilde once rather than treating the result as another escape", () => {
     expect(
       locatePointer({ "~1": "literal", "/": "slash" }, "/~01", "json"),
@@ -34,25 +36,17 @@ describe("locatePointer", () => {
 
   it("selects the one member a selector names, by field, by attribute, or both", () => {
     expect(
-      locatePointer(
-        VIEW,
-        "/root/children/[name=Object][@name=Hole]/attributes/type",
-        "xml",
-      ),
+      locateInView("/root/children/[name=Object][@name=Hole]/attributes/type"),
     ).toMatchObject({ kind: "value", value: "Part::Cylinder" });
-    expect(
-      locatePointer(VIEW, "/root/children/[@name=Pad]/name", "xml"),
-    ).toMatchObject({
+    expect(locateInView("/root/children/[@name=Pad]/name")).toMatchObject({
       kind: "value",
       value: "Object",
     });
-    expect(
-      locatePointer(VIEW, "/entries/[name=a~1b.xml]/size", "xml"),
-    ).toMatchObject({
+    expect(locateInView("/entries/[name=a~1b.xml]/size")).toMatchObject({
       kind: "value",
       value: 1,
     });
-    expect(locatePointer(VIEW, "/root/children/0", "xml")).toMatchObject({
+    expect(locateInView("/root/children/0")).toMatchObject({
       kind: "value",
       value: "text between",
     });
@@ -60,60 +54,49 @@ describe("locatePointer", () => {
 
   it("reports the arrays a selector searched, and those it entered by position at an object", () => {
     expect(
-      locatePointer(
-        VIEW,
-        "/root/children/[name=Object][@name=Hole]/attributes/type",
-        "xml",
-      ),
+      locateInView("/root/children/[name=Object][@name=Hole]/attributes/type"),
     ).toMatchObject({ searched: ["/root/children"], byPosition: [] });
-    expect(locatePointer(VIEW, "/root/children/1/name", "xml")).toMatchObject({
+    expect(locateInView("/root/children/1/name")).toMatchObject({
       searched: [],
       byPosition: ["/root/children"],
     });
-    expect(locatePointer(VIEW, "/root/children/0", "xml")).toMatchObject({
+    expect(locateInView("/root/children/0")).toMatchObject({
       byPosition: [],
     });
-    expect(
-      locatePointer(VIEW, "/root/children/[@type=Part::Box]", "xml"),
-    ).toMatchObject({ kind: "unresolved", searched: ["/root/children"] });
+    expect(locateInView("/root/children/[@type=Part::Box]")).toMatchObject({
+      kind: "unresolved",
+      searched: ["/root/children"],
+    });
   });
 
   it("names no value when the last selector matches nothing, and is unresolved otherwise", () => {
     expect(
-      locatePointer(VIEW, "/root/children/[name=Object][@name=Gone]", "xml"),
+      locateInView("/root/children/[name=Object][@name=Gone]"),
     ).toMatchObject({
       kind: "none",
       reason: "[name=Object][@name=Gone] matches no member",
     });
     expect(
-      locatePointer(
-        VIEW,
-        "/root/children/[name=Object][@name=Gone]/name",
-        "xml",
-      ),
+      locateInView("/root/children/[name=Object][@name=Gone]/name"),
     ).toMatchObject({
       kind: "unresolved",
       problem: "[name=Object][@name=Gone] matches no member",
     });
-    expect(
-      locatePointer(VIEW, "/root/children/[@type=Part::Box]", "xml"),
-    ).toMatchObject({
+    expect(locateInView("/root/children/[@type=Part::Box]")).toMatchObject({
       kind: "unresolved",
       problem: "[@type=Part::Box] matches 2 members, not one",
     });
-    expect(locatePointer(VIEW, "/root/children/[Object]", "xml")).toMatchObject(
-      {
-        kind: "unresolved",
-        problem: "[Object] is not a selector of the form [KEY=VALUE]",
-      },
-    );
-    expect(locatePointer(VIEW, "/root/children/[=x]", "xml")).toMatchObject({
+    expect(locateInView("/root/children/[Object]")).toMatchObject({
+      kind: "unresolved",
+      problem: "[Object] is not a selector of the form [KEY=VALUE]",
+    });
+    expect(locateInView("/root/children/[=x]")).toMatchObject({
       kind: "unresolved",
     });
   });
 
   it("compares strings only and keeps an ordinary key on an object", () => {
-    expect(locatePointer(VIEW, "/entries/[name=3]", "xml")).toMatchObject({
+    expect(locateInView("/entries/[name=3]")).toMatchObject({
       kind: "none",
       reason: "[name=3] matches no member",
     });
@@ -121,7 +104,7 @@ describe("locatePointer", () => {
       kind: "value",
       value: 1,
     });
-    expect(locatePointer(VIEW, "/root/children/01", "xml")).toMatchObject({
+    expect(locateInView("/root/children/01")).toMatchObject({
       kind: "none",
     });
     expect(locatePointer(null, "/x", "xml")).toMatchObject({ kind: "none" });

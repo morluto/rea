@@ -2,9 +2,9 @@
 // Real-Ghidra lane for M-profile ARM ELF executables: each variant's pinned
 // decoder, float passing, header-selected images, and the language override.
 import { VerifierFixture } from "./lib/verifier-fixture.mjs";
+import { sha256File } from "./lib/verifier-file-sha256.mjs";
 import { canonicalOutputSchema } from "./lib/canonical-output-schema.mjs";
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
 import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -30,7 +30,7 @@ import {
   llvmFunctionInstructions,
 } from "../tests/conformance/ghidra/cortex-m-elf-fixture.mjs";
 import { SUPPORTED_GHIDRA_VERSION } from "../dist/ghidra/GhidraReleasePolicy.js";
-import { inspectVerifierGhidraInstallation } from "./lib/ghidra-installation-inspection.mjs";
+import { requireVerifierGhidraInstallation } from "./lib/ghidra-installation-inspection.mjs";
 import { sameThumbMnemonic } from "./lib/llvm-thumb-oracle.mjs";
 import {
   mcpTextValue,
@@ -38,27 +38,22 @@ import {
   requireMcpOutput,
 } from "./lib/mcp-verifier-results.mjs";
 import { createVerifierRun, completeVerifierRun } from "./lib/verifier-run.mjs";
+import {
+  completeEvidenceCliArguments,
+  completeEvidenceClient,
+} from "./lib/complete-evidence.mjs";
 import { createVerifierCommands } from "./lib/verify-commands.mjs";
 
 if (process.argv.length !== 2)
   throw new Error("Usage: node scripts/verify-real-ghidra-cortex-m-elf.mjs");
 if (!["linux", "darwin"].includes(process.platform))
   throw new Error("This optional lane requires a Linux/macOS Ghidra host.");
-if (process.env.GHIDRA_INSTALL_DIR === undefined)
-  throw new Error("Missing prerequisite: caller-supplied GHIDRA_INSTALL_DIR");
 for (const key of ["REA_GHIDRA_LANGUAGE_ID", "REA_GHIDRA_COMPILER_SPEC_ID"])
   if (process.env[key] !== undefined)
     throw new Error(
       `Unset ${key}: this lane verifies provider-pinned selection.`,
     );
-const installation = await inspectVerifierGhidraInstallation({
-  environment: process.env,
-  installDir: process.env.GHIDRA_INSTALL_DIR,
-  ...(process.env.JAVA_HOME === undefined
-    ? {}
-    : { javaHome: process.env.JAVA_HOME }),
-});
-assert.equal(installation.status, "available", JSON.stringify(installation));
+const installation = await requireVerifierGhidraInstallation(process.env);
 assert.equal(installation.providerVersion, SUPPORTED_GHIDRA_VERSION);
 
 const tools = {
@@ -99,10 +94,9 @@ const transport = new StdioClientTransport({
   env,
   stderr: "pipe",
 });
-const client = new Client({
-  name: "rea-real-cortex-m-elf-proof",
-  version: "1",
-});
+const client = completeEvidenceClient(
+  new Client({ name: "rea-real-cortex-m-elf-proof", version: "1" }),
+);
 let stderr = "";
 transport.stderr?.on("data", (chunk) => {
   stderr = (stderr + chunk.toString()).slice(-65536);
@@ -122,6 +116,34 @@ const MSPLIM_VARIANTS = ["armv8-m.main", "armv8.1-m.main"];
 const LOOP_FUNCTION = "rea_cm_sum";
 
 let validators;
+// A persistent MCP session states the limitations its results share once, in
+// linked session-limitations Evidence; one-call CLI sessions keep them inline.
+const sessionContexts = new Map();
+const limitationsOf = async (evidence) => {
+  const linked = [];
+  for (const id of evidence.evidence_links) {
+    if (!sessionContexts.has(id)) {
+      const reply = await client.callTool(
+        {
+          name: "get_evidence_bundle",
+          arguments: { detail: "records", filters: { evidence_id: id } },
+        },
+        { timeout: 240000 },
+      );
+      const record = requireMcpOutput(reply, "get_evidence_bundle")
+        .result.records.map((entry) => parseEvidence(entry))
+        .find((entry) => entry.evidence_id === id);
+      sessionContexts.set(
+        id,
+        record?.parameters?.facet === "session-limitations"
+          ? record.limitations
+          : [],
+      );
+    }
+    linked.push(...sessionContexts.get(id));
+  }
+  return [...evidence.limitations, ...linked];
+};
 const call = async (name, args, expected) => {
   const reply = await client.callTool(
     { name, arguments: args },
@@ -292,7 +314,8 @@ async function verifyImage(fixture, stripped) {
     : "ARM:LE:32:v8";
   // The session's own readback of the imported language.
   assert.equal(image.normalized_result.observations.language_id, language);
-  const lanes = procedures.limitations.filter((line) => LANE_NOTE.test(line));
+  const limitations = await limitationsOf(procedures);
+  const lanes = limitations.filter((line) => LANE_NOTE.test(line));
   if (pinned) {
     assert.deepEqual(
       {
@@ -323,15 +346,15 @@ async function verifyImage(fixture, stripped) {
     assert.match(lanes[0], PINNED);
     // What the variant's decoder gets wrong, as raw images of it state.
     for (const line of GHIDRA_VARIANT_LIMITATIONS[fixture.variant])
-      assert.ok(procedures.limitations.includes(line), line);
+      assert.ok(limitations.includes(line), line);
     // soft and softfp both declare the base standard.
     assert.equal(
-      procedures.limitations.some((line) => BASE_STANDARD.test(line)),
+      limitations.some((line) => BASE_STANDARD.test(line)),
       fixture.floatAbi !== "hard",
     );
     // Only a stripped base-standard image leaves the DWARF prototype unused.
     assert.equal(
-      procedures.limitations.some((line) => NO_DWARF.test(line)),
+      limitations.some((line) => NO_DWARF.test(line)),
       fixture.floatAbi !== "hard" && stripped,
     );
   } else {
@@ -352,12 +375,7 @@ async function verifyImage(fixture, stripped) {
     ? await verifyFloatPassing(fixture, expected, listed, stripped)
     : undefined;
   await call("close_binary", {});
-  assert.equal(
-    createHash("sha256")
-      .update(await readFile(path))
-      .digest("hex"),
-    sha256,
-  );
+  assert.equal(await sha256File(path), sha256);
   return {
     sha256,
     language_id: language,
@@ -467,8 +485,9 @@ async function verifyLoopBranches(fixture, expected, listed) {
       { address },
       expected,
     );
+    const limitations = await limitationsOf(evidence);
     for (const line of GHIDRA_VARIANT_LIMITATIONS[fixture.variant])
-      assert.ok(evidence.limitations.includes(line), line);
+      assert.ok(limitations.includes(line), line);
     const { raw_disassembly: disassembly, flow } = evidence.normalized_result;
     if (mnemonic === "le")
       assert.equal(flow.conditional, false, `${fixture.name}: LE flow`);
@@ -553,13 +572,15 @@ async function verifySeededHandler(fixture) {
           process.execPath,
           [
             entrypoint,
-            "decompile",
-            fixture.stripped,
-            "--procedure",
-            address,
-            "--provider",
-            "ghidra",
-            "--json",
+            ...(await completeEvidenceCliArguments([
+              "decompile",
+              fixture.stripped,
+              "--procedure",
+              address,
+              "--provider",
+              "ghidra",
+              "--json",
+            ])),
           ],
           {
             env: { ...env, REA_GHIDRA_SEED_FILE: seeds },
@@ -654,12 +675,14 @@ async function primaskThroughCli(fixture, environment) {
           process.execPath,
           [
             entrypoint,
-            "inspect-native-instruction",
-            fixture.path,
-            fixture.symbols.rea_cm_primask,
-            "--provider",
-            "ghidra",
-            "--json",
+            ...(await completeEvidenceCliArguments([
+              "inspect-native-instruction",
+              fixture.path,
+              fixture.symbols.rea_cm_primask,
+              "--provider",
+              "ghidra",
+              "--json",
+            ])),
           ],
           {
             env: { ...env, ...environment },
