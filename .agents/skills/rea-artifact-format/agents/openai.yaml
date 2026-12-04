@@ -1,0 +1,4 @@
+interface:
+  display_name: "REA artifact format"
+  short_description: "Add a file format to artifact inspection and extraction"
+  default_prompt: "Use $rea-artifact-format to establish this format's layout from samples, add its parser and reader with every registration point, and document what is and is not read."

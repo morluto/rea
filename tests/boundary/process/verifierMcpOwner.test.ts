@@ -35,7 +35,9 @@ it.each(["initialize", "discovery"])(
     });
     const owner = createVerifierMcpOwner();
     try {
-      await expect(owner.open(client, transport)).rejects.toThrow();
+      await expect(owner.open(client, transport)).rejects.toThrow(
+        `intentional ${mode} failure`,
+      );
       expect(await readFile(marker, "utf8")).toBe("exited");
     } finally {
       await owner.close();

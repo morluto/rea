@@ -20,6 +20,7 @@ import {
 import {
   twoVolumeUbiImage,
   ubiImageWithEmbeddedPebHeaders,
+  ubiImageWithLayoutPadding,
   ubiImageWithStaticGeometryEvidence,
   ubiImage,
   ubiLayoutPebs,
@@ -1037,41 +1038,9 @@ it("refuses an image whose next erase-counter header disagrees with the first", 
 });
 
 it("accepts an eraseblock size whose volume table padding rules out the smaller one", async () => {
-  // 128 KiB eraseblocks with data_offset 4096 leave a 126976-byte LEB, so
-  // alignment 6144 pads 4096 bytes. A 64 KiB eraseblock would leave a
-  // 61440-byte LEB that alignment 6144 divides, so its table would need
-  // data_pad 0 and cannot describe this image, though every header position
-  // on that grid is erased.
-  const geometry = {
-    pebSize: 128 * 1024,
-    vidHeaderOffset: 2048,
-    dataOffset: 4096,
-  };
-  const records: UbiFixtureVolumeRecord[] = [
-    {
-      id: 0,
-      name: "rootfs",
-      type: "dynamic",
-      reservedPebs: 1,
-      alignment: 10_240,
-      dataPad: 4096,
-    },
-  ];
-  const bytes = ubiImage(
-    [
-      ...ubiLayoutPebs(records, geometry),
-      {
-        kind: "leb",
-        volId: 0,
-        lnum: 0,
-        data: Buffer.from("ROOTFS"),
-        sqnum: 2n,
-        dataPad: 4096,
-      },
-    ],
-    geometry,
-  );
-  const parsed = await image(bytes);
+  // The 126976-byte LEB leaves 4096 bytes at alignment 10240. The
+  // 61440-byte LEB of a 64 KiB eraseblock divides evenly at that alignment.
+  const parsed = await image(ubiImageWithLayoutPadding(10_240, 4096));
   expect(parsed.geometry).toMatchObject({ pebSize: 131072, pebCount: 3 });
   expect(parsed.volumes[0]).toMatchObject({
     name: "rootfs",
@@ -1080,22 +1049,7 @@ it("accepts an eraseblock size whose volume table padding rules out the smaller 
   });
 
   // With alignment 1 both sizes pad nothing, so the ambiguity stands.
-  const unaligned = ubiImage(
-    [
-      ...ubiLayoutPebs(
-        [{ ...records[0]!, alignment: 1, dataPad: 0 }],
-        geometry,
-      ),
-      {
-        kind: "leb",
-        volId: 0,
-        lnum: 0,
-        data: Buffer.from("ROOTFS"),
-        sqnum: 2n,
-      },
-    ],
-    geometry,
-  );
+  const unaligned = ubiImageWithLayoutPadding(1, 0);
   expect(await parse(unaligned)).toMatchObject({
     ok: false,
     error: {

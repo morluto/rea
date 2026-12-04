@@ -295,6 +295,18 @@ rea inspect-pe-resources ./selected.exe --json
 }
 ```
 
+With `detail` omitted, complete Evidence is returned when it fits the
+[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget).
+A larger resource tree, such as a stock `explorer.exe`, returns the retained
+summary instead: artifact identity, format, machine, the resource directory,
+coverage, directory, resource and icon-group counts, and resource counts by
+type and by language in first-seen order. Each count list keeps at most 8,192
+serialized bytes of rows and counts the rest in `omitted`.
+`detail: "complete"` always returns everything. The CLI accepts
+`--detail summary --evidence_output /absolute/path/resources.json` to save the
+complete Evidence and print the summary. `inspect_analysis_view` kind
+`evidence-json` pages the complete record without reopening the image.
+
 The complete Evidence identifies the stable artifact snapshot by path, byte
 count and SHA-256. Resources retain separate type, name and language identities:
 numeric IDs are distinct from UTF-16 names, whose original bytes are also

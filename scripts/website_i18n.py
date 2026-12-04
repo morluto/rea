@@ -82,16 +82,8 @@ def languages(root):
 
 def reading_pages(site):
     """Discover authored reading pages, leaving target applications untouched."""
-    from website import NOTES_FIXTURES, PageMetadata
-    pages = []
-    for path in sorted(site.rglob("*.html")):
-        if path.relative_to(site).as_posix() in NOTES_FIXTURES:
-            continue
-        metadata = PageMetadata()
-        metadata.feed(path.read_text(encoding="utf-8"))
-        if not metadata.noindex:
-            pages.append(path)
-    return pages
+    from website import NOTES_FIXTURES, indexable_pages
+    return [path for path, _, _ in indexable_pages(site, NOTES_FIXTURES)]
 
 
 def localized_path(relative, code):
@@ -232,12 +224,17 @@ def prose_units(source, path):
     """Extract paragraph-sized units, or individual orphan text when structure requires it."""
     document = Document(source)
     units = []
+    shared_bounds = [
+        (
+            source.find(f"<!-- website:{name}:start -->"),
+            source.find(f"<!-- website:{name}:end -->"),
+        )
+        for name in ("sharing", "header", "footer")
+    ]
 
     def context(start):
-        for name in ("sharing", "header", "footer"):
-            begin, end = source.find(f"<!-- website:{name}:start -->"), source.find(f"<!-- website:{name}:end -->")
-            if begin >= 0 and begin < start < end:
-                return "shared"
+        if any(0 <= begin < start < end for begin, end in shared_bounds):
+            return "shared"
         return "page:" + path
 
     def visit(node):
@@ -509,13 +506,56 @@ def replace_language_markup(source, root, relative, code, available):
     return re.sub(pattern, lambda match: match[1] + "\n" + alternates + "\n" + match[2], source, flags=re.DOTALL)
 
 
-def render_page(root, source_path, language, messages, available, figures, page_languages):
-    """Create one complete translation, preserving routes, code, IDs and reference data."""
-    from website import SITE_ORIGIN, PageMetadata, page_url
+def rewrite_edition_tags(root, source_path, source, language, *, metadata=None, available=(), figures=()):
+    """Rewrite start tags against the output route without changing adjacent markup."""
+    from website import page_url
     site = root / "website/public"
     relative = source_path.relative_to(site).as_posix()
     code = language["code"]
     output_path = site / localized_path(relative, code)
+    canonical = page_url(site, output_path)
+    replacements = []
+    for node in Document(source).nodes:
+        if "data-language" in node.attrs:
+            continue  # The shared language markup is rebuilt for the output route.
+        raw = source[node.start:node.open_end]
+        if metadata is not None:
+            if node.tag == "html":
+                raw = replace_attribute(raw, "lang", code)
+                raw = raw[:-1] + f' dir="{language["dir"]}">'
+            if node.tag == "meta":
+                key = node.attrs.get("property") or node.attrs.get("name")
+                if key in {"og:title", "twitter:title"}:
+                    raw = replace_attribute(raw, "content", metadata.titles[0])
+                elif key in {"og:description", "twitter:description"}:
+                    raw = replace_attribute(raw, "content", metadata.descriptions[0])
+                elif key == "og:url":
+                    raw = replace_attribute(raw, "content", canonical)
+        for attribute in ("href", "src"):
+            if attribute not in node.attrs:
+                continue
+            reference = node.attrs[attribute]
+            if node.tag == "link" and node.attrs.get("rel") == "canonical":
+                value = canonical
+            else:
+                value = relative_reference(reference, source_path, output_path, site, available, code, figures)
+            raw = replace_attribute(raw, attribute, value)
+        if metadata is None:
+            if node.tag == "meta" and node.attrs.get("property") == "og:url":
+                raw = replace_attribute(raw, "content", canonical)
+            if node.tag == "html":
+                raw = raw[:-1] + ' data-translation-fallback="true">'
+        if raw != source[node.start:node.open_end]:
+            replacements.append((node.start, node.open_end, raw))
+    return apply_edits(source, replacements)
+
+
+def render_page(root, source_path, language, messages, available, figures, page_languages):
+    """Create one complete translation, preserving routes, code, IDs and reference data."""
+    from website import PageMetadata
+    site = root / "website/public"
+    relative = source_path.relative_to(site).as_posix()
+    code = language["code"]
     source = source_path.read_text(encoding="utf-8")
     source = render_prose(source, relative, messages)
     metadata = PageMetadata()
@@ -526,35 +566,7 @@ def render_page(root, source_path, language, messages, available, figures, page_
         replacements[node.start] = replace_attribute(raw, attribute, messages[(context, text)])
     source = apply_edits(source, [(node.start, node.open_end, replacements[node.start]) for node in Document(source).nodes if node.start in replacements])
     metadata.feed(source)
-    canonical = page_url(site, output_path)
-    replacements = []
-    for node in Document(source).nodes:
-        if "data-language" in node.attrs:
-            continue  # The shared language markup is rebuilt for the output route.
-        raw = source[node.start:node.open_end]
-        if node.tag == "html":
-            raw = replace_attribute(raw, "lang", code)
-            raw = raw[:-1] + f' dir="{language["dir"]}">'
-        if node.tag == "meta":
-            key = node.attrs.get("property") or node.attrs.get("name")
-            if key in {"og:title", "twitter:title"}:
-                raw = replace_attribute(raw, "content", metadata.titles[0])
-            elif key in {"og:description", "twitter:description"}:
-                raw = replace_attribute(raw, "content", metadata.descriptions[0])
-            elif key == "og:url":
-                raw = replace_attribute(raw, "content", canonical)
-        for attribute in ("href", "src"):
-            if attribute not in node.attrs:
-                continue
-            reference = node.attrs[attribute]
-            if node.tag == "link" and node.attrs.get("rel") == "canonical":
-                value = canonical
-            else:
-                value = relative_reference(reference, source_path, output_path, site, available, code, figures)
-            raw = replace_attribute(raw, attribute, value)
-        if raw != source[node.start:node.open_end]:
-            replacements.append((node.start, node.open_end, raw))
-    source = apply_edits(source, replacements)
+    source = rewrite_edition_tags(root, source_path, source, language, metadata=metadata, available=available, figures=figures)
     source = replace_language_markup(source, root, relative, code, page_languages)
     runtime = {text: messages[("runtime", text)] for text in read_runtime(root, source_path)}
     payload = json.dumps(runtime, ensure_ascii=False).replace("<", "\\u003c").replace("&", "\\u0026")
@@ -590,29 +602,10 @@ def required_messages(root, path, template):
 
 def render_fallback(root, path, language, page_languages, messages):
     """Expose a clear English fallback instead of a stale or partially translated article."""
-    from website import page_url
-    site = root / "website/public"
-    relative = path.relative_to(site).as_posix()
+    relative = path.relative_to(root / "website/public").as_posix()
     code = language["code"]
-    output_path = site / localized_path(relative, code)
     source = path.read_text(encoding="utf-8")
-    edits = []
-    canonical = page_url(site, output_path)
-    for node in Document(source).nodes:
-        if "data-language" in node.attrs:
-            continue  # The shared language markup is rebuilt for the output route.
-        raw = source[node.start:node.open_end]
-        for attribute in ("href", "src"):
-            if attribute in node.attrs:
-                value = canonical if node.tag == "link" and node.attrs.get("rel") == "canonical" else relative_reference(node.attrs[attribute], path, output_path, site, set(), code, set())
-                raw = replace_attribute(raw, attribute, value)
-        if node.tag == "meta" and node.attrs.get("property") == "og:url":
-            raw = replace_attribute(raw, "content", canonical)
-        if node.tag == "html":
-            raw = raw[:-1] + ' data-translation-fallback="true">'
-        if raw != source[node.start:node.open_end]:
-            edits.append((node.start, node.open_end, raw))
-    source = apply_edits(source, edits)
+    source = rewrite_edition_tags(root, path, source, language)
     source = source.replace("</head>", '<meta name="robots" content="noindex, follow" />\n  </head>')
     source = replace_language_markup(source, root, relative, code, page_languages)
     notice = messages.get(("runtime", FALLBACK_NOTICE), FALLBACK_NOTICE)

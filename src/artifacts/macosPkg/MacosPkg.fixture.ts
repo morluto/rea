@@ -47,8 +47,32 @@ export interface CpioFixtureMember {
   readonly mode: number;
   readonly uid?: number;
   readonly gid?: number;
+  readonly device?: number;
+  readonly inode?: number;
+  readonly links?: number;
   readonly data?: Buffer;
 }
+
+// AppleDouble v2, one resource-fork descriptor and one byte of metadata.
+export const appleDoubleResourceFork = (): Buffer =>
+  Buffer.from(
+    "0005160700020000" + "00".repeat(16) + "00010000000200000026000000017a",
+    "hex",
+  );
+
+export const appleDoubleHardLinkMembers = (
+  metadata: Buffer,
+): readonly CpioFixtureMember[] => {
+  const linked = { mode: 0o100644, device: 7, inode: 12, links: 2 };
+  return [
+    { ...linked, uid: 1, name: "ordinary", data: Buffer.from("A") },
+    { ...linked, uid: 1, name: "._ordinary" },
+    { ...linked, name: "._base", data: metadata },
+    { ...linked, name: "./base" },
+    { ...linked, name: "alias", data: Buffer.from("C") },
+    { ...linked, name: "._alias" },
+  ];
+};
 
 /** Build an uncompressed odc cpio archive, including the TRAILER!!! record. */
 export const buildCpioOdc = (members: readonly CpioFixtureMember[]): Buffer => {
@@ -65,12 +89,12 @@ export const buildCpioOdc = (members: readonly CpioFixtureMember[]): Buffer => {
         : Buffer.from(`${member.name}\0`, "utf8");
     const header = Buffer.from(
       CPIO_ODC_MAGIC +
-        octal(0, 6) +
-        octal(0, 6) +
+        octal(member.device ?? 0, 6) +
+        octal(member.inode ?? 0, 6) +
         octal(member.mode, 6) +
         octal(member.uid ?? 0, 6) +
         octal(member.gid ?? 0, 6) +
-        octal(1, 6) +
+        octal(member.links ?? 1, 6) +
         octal(0, 6) +
         octal(0, 11) +
         octal(name.length, 6) +
@@ -447,68 +471,43 @@ export const buildOversizeTocPackage = (): Buffer =>
     })),
   });
 
-export const buildGzipPackageInfo = (): Buffer =>
+const buildPackageInfo = (
+  options: Pick<
+    XarFixtureFile,
+    "encoding" | "extractedSize" | "archivedPadding"
+  > = {},
+): Buffer =>
   buildXar({
     files: [
       {
         path: "PackageInfo",
         bytes: Buffer.from(PACKAGE_INFO),
         encoding: "application/x-gzip",
+        ...options,
       },
     ],
   });
+
+export const buildGzipPackageInfo = (): Buffer => buildPackageInfo();
 
 /** TOC extracted-size is above the metadata XML allowance; the zlib member is tiny. */
 export const buildOversizeDeclaredGzipPackage = (): Buffer =>
-  buildXar({
-    files: [
-      {
-        path: "PackageInfo",
-        bytes: Buffer.from(PACKAGE_INFO),
-        encoding: "application/x-gzip",
-        extractedSize: MACOS_PKG_MAX_METADATA_XML_BYTES + 1,
-      },
-    ],
-  });
+  buildPackageInfo({ extractedSize: MACOS_PKG_MAX_METADATA_XML_BYTES + 1 });
 
 /** Tiny declared gzip member whose archived heap range exceeds the metadata allowance. */
 export const buildOversizeArchivedGzipPackage = (): Buffer =>
-  buildXar({
-    files: [
-      {
-        path: "PackageInfo",
-        bytes: Buffer.from(PACKAGE_INFO),
-        encoding: "application/x-gzip",
-        archivedPadding: 2 * MACOS_PKG_MAX_METADATA_XML_BYTES,
-      },
-    ],
-  });
+  buildPackageInfo({ archivedPadding: 2 * MACOS_PKG_MAX_METADATA_XML_BYTES });
 
 /** Unsupported-encoding member whose archived heap range exceeds the metadata allowance. */
 export const buildOversizeArchivedUnsupportedPackage = (): Buffer =>
-  buildXar({
-    files: [
-      {
-        path: "PackageInfo",
-        bytes: Buffer.from(PACKAGE_INFO),
-        encoding: "application/x-bzip2",
-        archivedPadding: 2 * MACOS_PKG_MAX_METADATA_XML_BYTES,
-      },
-    ],
+  buildPackageInfo({
+    encoding: "application/x-bzip2",
+    archivedPadding: 2 * MACOS_PKG_MAX_METADATA_XML_BYTES,
   });
 
 /** TOC extracted-size disagrees with the zlib-decoded member length. */
 export const buildExtractedSizeMismatchGzipPackage = (): Buffer =>
-  buildXar({
-    files: [
-      {
-        path: "PackageInfo",
-        bytes: Buffer.from(PACKAGE_INFO),
-        encoding: "application/x-gzip",
-        extractedSize: 1,
-      },
-    ],
-  });
+  buildPackageInfo({ extractedSize: 1 });
 
 export const buildMultiComponentProductArchive = (): Buffer =>
   buildXar({

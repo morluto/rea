@@ -2,6 +2,7 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect } from "vitest";
 import { toolContract } from "../../../src/contracts/toolContracts.js";
+import { peImportsSchema } from "../../../src/domain/native/peImports.js";
 import {
   peImportImage,
   peImportDirectoryAtRva,
@@ -10,6 +11,11 @@ import {
 import { advertisedMcpToolSchemas } from "../../fixtures/advertisedMcpTool.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { fileInspectionTest } from "../../support/mcp/fileInspection.js";
+
+// Complete delivery is the harness default for these calls.
+const completeImportsEvidence = toolContract(
+  "inspect_pe_imports",
+).outputSchema.safeExtend({ normalized_result: peImportsSchema });
 
 fileInspectionTest(
   "advertises inspect_pe_imports and reads named imports",
@@ -30,9 +36,7 @@ fileInspectionTest(
       { toolDefinition: advertised },
     );
     expect(response.isError, JSON.stringify(response.content)).not.toBe(true);
-    const evidence = toolContract("inspect_pe_imports").outputSchema.parse(
-      response.structuredContent,
-    );
+    const evidence = completeImportsEvidence.parse(response.structuredContent);
     expect(evidence.normalized_result.format).toBe("pe32-plus");
     expect(evidence.normalized_result.imports[0]?.name).toBe("KERNEL32.dll");
     expect(
@@ -49,9 +53,9 @@ fileInspectionTest(
         { toolDefinition: advertised },
       );
       expect(partial.isError, JSON.stringify(partial.content)).not.toBe(true);
-      const partialReport = toolContract(
-        "inspect_pe_imports",
-      ).outputSchema.parse(partial.structuredContent).normalized_result;
+      const partialReport = completeImportsEvidence.parse(
+        partial.structuredContent,
+      ).normalized_result;
       expect(partialReport.import_directory).toMatchObject({
         rva,
         locations: [],

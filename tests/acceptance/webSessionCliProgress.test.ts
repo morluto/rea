@@ -156,8 +156,11 @@ processTest(
       result.updates.map(({ message: _message, ...facts }) => facts),
     ).toEqual([]);
     expect(JSON.parse(result.stdout)).toMatchObject({
-      code: expect.any(String),
-      category: expect.any(String),
+      code: "unreadable_output",
+      category: "execution_failure",
+      message:
+        "CDP Performance.enable failed (-32000): authored preparation failure",
+      details: { operation: "observe_web_session", reason: "protocol_error" },
     });
     expect(browser.commands).toContainEqual(
       expect.objectContaining({ method: "Target.detachFromTarget" }),
@@ -178,9 +181,11 @@ processTest(
     expect(result.updates.every(({ terminal }) => terminal !== true)).toBe(
       true,
     );
+    // A malformed CDP frame after arming is a protocol failure, not an end.
     expect(JSON.parse(result.stdout)).toMatchObject({
-      code: expect.any(String),
-      category: expect.any(String),
+      code: "unreadable_output",
+      category: "execution_failure",
+      details: { operation: "observe_web_session", reason: "protocol_error" },
     });
   },
 );

@@ -172,6 +172,7 @@ export const describeContractCommand = <
       (entry): entry is [string, string] => typeof entry[1] === "string",
     ),
   );
+  const projectedFields = new Set(unprojectedFields);
   for (const field of [
     ...positionals,
     ...callerPaths,
@@ -190,21 +191,11 @@ export const describeContractCommand = <
       throw new Error(`${contract.name}.${field} is filled by the handler`);
     if (fixedFields.has(field))
       throw new Error(`${contract.name}.${field} is fixed by its input branch`);
+    projectedFields.add(field);
   }
   const fieldGroups: Readonly<Record<string, CliFieldGroup | undefined>> =
     projection.fieldGroups ?? {};
   const groupedFields = new Set<string>();
-  const projectedFields = new Set([
-    ...positionals,
-    ...callerPaths,
-    ...jsonTextFields,
-    ...Object.keys(runtimeJsonFields),
-    ...Object.keys(nullFlags),
-    ...Object.keys(projection.flatten ?? {}),
-    ...Object.keys(fieldProjections),
-    ...Object.keys(omitted),
-    ...unprojectedFields,
-  ]);
   for (const group of Object.values(fieldGroups))
     for (const field of group?.fields ?? []) {
       if (!Object.hasOwn(shape, field))
