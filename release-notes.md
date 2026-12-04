@@ -889,6 +889,7 @@
 * **wasm:** reuse interface inventory coverage ([#15977](https://github.com/morluto/rea/issues/15977)) ([f4b0fa3](https://github.com/morluto/rea/commit/f4b0fa3c60ef498215c0457df7be9d13cd9b3b54))
 * **wasm:** reuse MCP artifact inspection in verifier ([#16157](https://github.com/morluto/rea/issues/16157)) ([4579de3](https://github.com/morluto/rea/commit/4579de3ddf15c912ff95306d9a17a0c107ab4f2f))
 * **wasm:** share facet view result construction ([#16306](https://github.com/morluto/rea/issues/16306)) ([42799e8](https://github.com/morluto/rea/commit/42799e832129fccdbd3c5f1a000cb43c5501777e))
+* **wasm:** share section-name range reads ([#16752](https://github.com/morluto/rea/issues/16752)) ([944cbd5](https://github.com/morluto/rea/commit/944cbd5c130b043a8e0735b0549f79f6527e37db))
 * **wasm:** share WABT name integer decoding ([#16209](https://github.com/morluto/rea/issues/16209)) ([e3fcd07](https://github.com/morluto/rea/commit/e3fcd07d705d4664fe2c59be8071423e53fb4b48))
 * **wasm:** share WAT whitespace and comment scanning ([#16118](https://github.com/morluto/rea/issues/16118)) ([7a4f094](https://github.com/morluto/rea/commit/7a4f09441f5c030011995afea6f8480584ca7a6a))
 * **web:** share network API surface name accounting ([#16155](https://github.com/morluto/rea/issues/16155)) ([abf09e1](https://github.com/morluto/rea/commit/abf09e1f1d36a3a61c916cea85c728af848cb098))
