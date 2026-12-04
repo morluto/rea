@@ -115,7 +115,7 @@ describe("MCP tool deadline allowance for a Ghidra decompile limit", () => {
     if (timeoutInputs === undefined)
       throw new Error("Expected resolved timeout inputs");
     // 120 s headroom over the 2700 s startup allowance the child enforces.
-    expect(recommendedMcpToolTimeoutSeconds(timeoutInputs)).toBe(2_820);
+    expect(recommendedMcpToolTimeoutMs(timeoutInputs) / 1000).toBe(2_820);
 
     // The other three forwarded facts fold the same way.
     expect(
