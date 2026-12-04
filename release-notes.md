@@ -662,6 +662,7 @@
 * **js:** share final with-scope property scan ([#16192](https://github.com/morluto/rea/issues/16192)) ([c9affa1](https://github.com/morluto/rea/commit/c9affa1316d7524103d7c00116caf5c4b36e3be4))
 * **js:** share returned-reference child enqueueing ([#16186](https://github.com/morluto/rea/issues/16186)) ([bfde1a4](https://github.com/morluto/rea/commit/bfde1a4b9d75ca0d9178437df01bfc740921fb05))
 * **jvm:** centralize constant-pool tag reference checks ([#16150](https://github.com/morluto/rea/issues/16150)) ([3ccf253](https://github.com/morluto/rea/commit/3ccf2532f9dad8bda1db1eb54fcdb6d51c7492d9))
+* **jvm:** share constant-pool pair decoding ([#16747](https://github.com/morluto/rea/issues/16747)) ([98d8840](https://github.com/morluto/rea/commit/98d8840f00fe60bd2a038562bfc188a1b8cb222f))
 * **kernel-module:** share section admission ([#15511](https://github.com/morluto/rea/issues/15511)) ([c72115f](https://github.com/morluto/rea/commit/c72115f803665ee224ec8966b36565788d4a921f))
 * **labview:** derive report facts during block traversal ([#15905](https://github.com/morluto/rea/issues/15905)) ([127b5a5](https://github.com/morluto/rea/commit/127b5a53cbc88f14d386cd711c5bb6596bded309))
 * **layout:** slice the selected page once ([#16077](https://github.com/morluto/rea/issues/16077)) ([38abed5](https://github.com/morluto/rea/commit/38abed5337e8793cc9c0be81d04b679383a22120))
