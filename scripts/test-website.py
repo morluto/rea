@@ -373,7 +373,7 @@ class WebsiteSearchChecks(unittest.TestCase):
                 source = path.read_text()
                 self.assertIn(old, source)
                 path.write_text(source.replace(old, new, 1))
-            (site / "assets/social-card.png").unlink()
+            (site / "assets/rea-social-card.png").unlink()
             diagnostics = "\n".join(VERIFY.check_site(site)[3])
             for name, _, _, message in cases:
                 with self.subTest(name=name, message=message):
@@ -526,7 +526,7 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                 shutil.copytree(ROOT / "website" / name, root / "website" / name)
             site = root / "website/public"
             WEBSITE.sync_pages(root)
-            shutil.copyfile(ROOT / "website/_site/assets/social-card.png", site / "assets/social-card.png")
+            shutil.copyfile(ROOT / "website/_site/assets/rea-social-card.png", site / "assets/rea-social-card.png")
             shutil.copytree(ROOT / "website/_site/assets/share", site / "assets/share")
             PREPARE.prepare_notes_example(site)
             page = WEBSITE.new_page(root, "blog/new-example", 'A <test> & "result"', 'Check "quotes" & <markup>.')
@@ -678,7 +678,7 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             alias = Path(directory) / "site-alias"
             alias.symlink_to(site, target_is_directory=True)
             # The tiny link fixture intentionally omits the social preview.
-            expected = ["Social preview PNG is missing: assets/social-card.png; run scripts/prepare-website.py"]
+            expected = ["Social preview PNG is missing: assets/rea-social-card.png; run scripts/prepare-website.py"]
             self.assertEqual(VERIFY.check_site(site)[3], expected)
             self.assertEqual(VERIFY.check_site(alias)[3], expected)
             (site.parent / "outside.html").write_text("<p>Outside</p>")
@@ -821,7 +821,7 @@ class WebsiteTranslationChecks(unittest.TestCase):
             # check_site canonicalizes its root before collecting page keys.
             site = Path(directory).resolve()
             (site / "assets").mkdir()
-            shutil.copyfile(ROOT / "website/_site/assets/social-card.png", site / "assets/social-card.png")
+            shutil.copyfile(ROOT / "website/_site/assets/rea-social-card.png", site / "assets/rea-social-card.png")
             shutil.copyfile(ROOT / "website/public/robots.txt", site / "robots.txt")
             pages = {}
             for code in ("ur-Latn", "ur-Latn-PK"):
@@ -841,7 +841,7 @@ class WebsiteTranslationChecks(unittest.TestCase):
                       <meta property="og:title" content="REA ka ta'aruf" />
                       <meta property="og:description" content="REA ko samjhein." />
                       <meta property="og:url" content="{url}" />
-                      <meta property="og:image" content="https://rea.tools/assets/social-card.png" />
+                      <meta property="og:image" content="https://rea.tools/assets/rea-social-card.png" />
                       <meta property="og:image:type" content="image/png" />
                       <meta property="og:image:width" content="1200" />
                       <meta property="og:image:height" content="630" />
@@ -849,7 +849,7 @@ class WebsiteTranslationChecks(unittest.TestCase):
                       <meta name="twitter:card" content="summary_large_image" />
                       <meta name="twitter:title" content="REA ka ta'aruf" />
                       <meta name="twitter:description" content="REA ko samjhein." />
-                      <meta name="twitter:image" content="https://rea.tools/assets/social-card.png" />
+                      <meta name="twitter:image" content="https://rea.tools/assets/rea-social-card.png" />
                       <meta name="twitter:image:alt" content="REA" />
                     </head>
                     <body><h1>REA ka ta'aruf</h1></body>
