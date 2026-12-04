@@ -122,6 +122,7 @@
 * **bflt:** reject relocation tables overlapping image segments ([#15188](https://github.com/morluto/rea/issues/15188)) ([6ea03cd](https://github.com/morluto/rea/commit/6ea03cd5c3411e14ec99c7baa66e39c0a519830a))
 * **bflt:** retain complete text when data is truncated ([#15160](https://github.com/morluto/rea/issues/15160)) ([309712c](https://github.com/morluto/rea/commit/309712cd0fe07ca0208974bd87a36d19d8b574a2))
 * **binary:** carry the runtime refusal's repair instruction in remediation ([#14123](https://github.com/morluto/rea/issues/14123)) ([a4f584f](https://github.com/morluto/rea/commit/a4f584f4a8ebecb66e883927e4df15a0e911c148))
+* **browser:** compare saved captures without a CDP provider ([#16756](https://github.com/morluto/rea/issues/16756)) ([ee76d1a](https://github.com/morluto/rea/commit/ee76d1a05a3da619e30dbabee6d54538aa29c7a5))
 * **browser:** redact literal credentials in browser scenarios unless retained ([#15347](https://github.com/morluto/rea/issues/15347)) ([2d17481](https://github.com/morluto/rea/commit/2d1748117e42d9d724cebcf74f9b1d534e76c410))
 * **call-graph:** report each node's coverage limits once, in relationship_coverage ([#15582](https://github.com/morluto/rea/issues/15582)) ([65499cd](https://github.com/morluto/rea/commit/65499cd329586468bc4ef8e9698dcd896551c2bc))
 * **ci:** retry transient release-host failures when fetching pinned fixtures ([#15426](https://github.com/morluto/rea/issues/15426)) ([53e892d](https://github.com/morluto/rea/commit/53e892d43e63dc2866aca55364efcbeb7f559a1b))
