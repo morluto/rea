@@ -261,7 +261,9 @@ it("announces the bound URL and serves one session at a time on one live instanc
   const second = await connect(served.url);
   expect(second.transport.sessionId).toEqual(expect.any(String));
   expect(second.transport.sessionId).not.toBe(sessionId);
-  await expect(echo(first.client, "stale")).rejects.toThrow();
+  await expect(echo(first.client, "stale")).rejects.toThrow(
+    "Session not found",
+  );
   await expect(echo(second.client, "live")).resolves.toEqual([
     { type: "text", text: "live" },
   ]);
@@ -551,6 +553,33 @@ it("serves every declared repeated host while refusing undeclared hosts and orig
       })
     ).status,
   ).toBe(403);
+});
+
+it("admits declared hosts on a loopback bind alongside the loopback names", async () => {
+  const { served } = await start({
+    host: "127.0.0.1",
+    allowedHosts: mcpAllowedHostsTextSchema.parse("rea.lan"),
+    routes: [
+      {
+        method: "GET",
+        path: "/probe",
+        handle: () => Response.json({ allowed: true }),
+      },
+    ],
+  });
+  const url = new URL(served.url);
+  expect(url.hostname).toBe("127.0.0.1");
+  url.pathname = "/probe";
+  for (const host of ["rea.lan", "127.0.0.1", "localhost"]) {
+    const response = await rawHttpRequest(url, {
+      headers: {
+        host: `${host}:${url.port}`,
+        origin: `http://${host}:${url.port}`,
+      },
+    });
+    expect(response.status, host).toBe(200);
+  }
+  await expectForeignHostRefused(url);
 });
 
 it("announces an admitted non-loopback URL and gates it on the operator allowlist", async () => {

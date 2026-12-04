@@ -1,22 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { parseExecutableHeader } from "./binaryTarget.js";
+import { elf } from "./binaryTarget.fixture.js";
 
-const header = (little: boolean, bits: 32 | 64 = 32, machine = 20): Buffer => {
-  const bytes = Buffer.alloc(bits === 32 ? 52 : 64);
-  bytes.set([0x7f, 0x45, 0x4c, 0x46, bits === 32 ? 1 : 2, little ? 1 : 2, 1]);
-  if (little) {
-    bytes.writeUInt16LE(2, 16);
-    bytes.writeUInt16LE(machine, 18);
-    bytes.writeUInt32LE(1, 20);
-    bytes.writeUInt16LE(bytes.length, bits === 32 ? 40 : 52);
-  } else {
-    bytes.writeUInt16BE(2, 16);
-    bytes.writeUInt16BE(machine, 18);
-    bytes.writeUInt32BE(1, 20);
-    bytes.writeUInt16BE(bytes.length, bits === 32 ? 40 : 52);
-  }
-  return bytes;
-};
+const header = (little: boolean, bits: 32 | 64 = 32, machine = 20): Buffer =>
+  elf(bits === 32 ? 1 : 2, little ? 1 : 2, machine, { type: 2 });
 
 describe("PowerPC ELF header boundaries", () => {
   it.each([false, true])(

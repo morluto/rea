@@ -3,7 +3,7 @@ import type { ValidatedEnhancedCall } from "./EnhancedToolTypes.js";
 import { retainAnalysisResultSources } from "./investigation/recordEvidenceSources.js";
 import {
   composedLimitationBudget,
-  createWorkflowEvidence,
+  createObservedWorkflowEvidence,
   executeComposedWorkflow,
   recordWorkflowUnknowns,
   retainComposedWorkflowSources,
@@ -112,14 +112,7 @@ export const executeSessionWorkflowEvidence = async (
           session.admitRecoveryObservation(input, operation, additional),
   );
   if (!result.ok) return result;
-  const evidence = createWorkflowEvidence({
-    ...evidenceInput,
-    result: result.value.result,
-    upstreamLimitations: result.value.limitations,
-    ...(result.value.evidenceLinks === undefined
-      ? {}
-      : { upstreamEvidenceLinks: result.value.evidenceLinks }),
-  });
+  const evidence = createObservedWorkflowEvidence(evidenceInput, result.value);
   if (session === undefined) return ok({ evidence });
   const recorded = session.recordEvidence(evidence);
   if (!recorded.ok) return recorded;

@@ -819,7 +819,17 @@ describe("call path evidence admission", () => {
     });
     expect(() =>
       run([observe("0x1000", [])], { start: { address: "1000" } }),
-    ).toThrow();
+    ).toThrow(
+      expect.objectContaining({
+        _tag: "AnalysisInputError",
+        issues: [
+          expect.objectContaining({
+            path: ["start", "address"],
+            reason: "invalid_format",
+          }),
+        ],
+      }),
+    );
     const one = observe("0x1000", []);
     expect(() => run([one, one])).toThrow(AnalysisInputError);
     expect(() => run([one, observe("0x2000", [], "other")])).toThrow(
@@ -844,7 +854,17 @@ describe("call path evidence admission", () => {
       run([observe("0x1000", [])], {
         goal: { address: "overlay%ZZ:0x4000" },
       }),
-    ).toThrow();
+    ).toThrow(
+      expect.objectContaining({
+        _tag: "AnalysisInputError",
+        issues: [
+          expect.objectContaining({
+            path: ["goal", "address"],
+            reason: "invalid_format",
+          }),
+        ],
+      }),
+    );
   });
 
   it("refuses functions from the same bytes opened at different entry points", () => {
@@ -964,16 +984,23 @@ const lattice = (
       );
   return { functions, start: address(0, 0), goal: address(layers, 0) };
 };
+const latticePath = (
+  { functions, start, goal }: ReturnType<typeof lattice>,
+  options: Pick<CallPathInput, "max_paths"> = {},
+) =>
+  buildCallPath({
+    functions,
+    start: { address: start },
+    goal: { address: goal },
+    ...options,
+  });
+
 const shortestPathTotal = (layers: number) => 2 ** (layers - 1);
 
 describe("call path enumeration capacity", () => {
   it("reports the exact total and bounds the inline paths", () => {
-    const { functions, start, goal } = lattice(8);
-    const result = buildCallPath({
-      functions,
-      start: { address: start },
-      goal: { address: goal },
-    });
+    const graph = lattice(8);
+    const result = latticePath(graph);
     expect(result).toMatchObject({ status: "found", shortest_hops: 8 });
     expect(result.total_shortest_paths).toBe(shortestPathTotal(8));
     expect(result.paths).toHaveLength(64);
@@ -981,12 +1008,8 @@ describe("call path enumeration capacity", () => {
   });
 
   it("reports a complete inline path set when it fits the capacity", () => {
-    const { functions, start, goal } = lattice(4);
-    const result = buildCallPath({
-      functions,
-      start: { address: start },
-      goal: { address: goal },
-    });
+    const graph = lattice(4);
+    const result = latticePath(graph);
     expect(result.paths).toHaveLength(shortestPathTotal(4));
     expect(result.total_shortest_paths).toBe(shortestPathTotal(4));
     expect(result.paths_truncated).toBe(false);
@@ -994,19 +1017,9 @@ describe("call path enumeration capacity", () => {
   });
 
   it("honors a caller-selected capacity and keeps the canonical first paths", () => {
-    const { functions, start, goal } = lattice(8);
-    const bounded = buildCallPath({
-      functions,
-      start: { address: start },
-      goal: { address: goal },
-      max_paths: 32,
-    });
-    const wider = buildCallPath({
-      functions,
-      start: { address: start },
-      goal: { address: goal },
-      max_paths: 128,
-    });
+    const graph = lattice(8);
+    const bounded = latticePath(graph, { max_paths: 32 });
+    const wider = latticePath(graph, { max_paths: 128 });
     expect(bounded.paths).toHaveLength(32);
     expect(bounded.paths_truncated).toBe(true);
     expect(wider.paths).toHaveLength(shortestPathTotal(8));
@@ -1018,31 +1031,34 @@ describe("call path enumeration capacity", () => {
   });
 
   it("treats max_paths as a count preference rather than a resource ceiling", () => {
-    const { functions, start, goal } = lattice(4);
+    const graph = lattice(4);
     expect(
-      buildCallPath({
-        functions,
-        start: { address: start },
-        goal: { address: goal },
-        max_paths: Number.MAX_SAFE_INTEGER,
-      }).paths,
+      latticePath(graph, { max_paths: Number.MAX_SAFE_INTEGER }).paths,
     ).toHaveLength(shortestPathTotal(4));
     expect(() =>
-      buildCallPath({
-        functions,
-        start: { address: start },
-        goal: { address: goal },
-        max_paths: Number.MAX_SAFE_INTEGER + 1,
+      latticePath(graph, { max_paths: Number.MAX_SAFE_INTEGER + 1 }),
+    ).toThrow(
+      expect.objectContaining({
+        _tag: "AnalysisInputError",
+        issues: expect.arrayContaining([
+          expect.objectContaining({
+            path: ["max_paths"],
+            reason: "out_of_range",
+          }),
+        ]),
       }),
-    ).toThrow();
-    expect(() =>
-      buildCallPath({
-        functions,
-        start: { address: start },
-        goal: { address: goal },
-        max_paths: 0,
+    );
+    expect(() => latticePath(graph, { max_paths: 0 })).toThrow(
+      expect.objectContaining({
+        _tag: "AnalysisInputError",
+        issues: [
+          expect.objectContaining({
+            path: ["max_paths"],
+            reason: "out_of_range",
+          }),
+        ],
       }),
-    ).toThrow();
+    );
   });
 
   it("reports no paths and no truncation when no shortest path exists", () => {
@@ -1065,21 +1081,13 @@ describe("call path enumeration capacity", () => {
     // 2^52 paths is still exact; one more layer doubles it past 2^53 - 1, where
     // a plain number can no longer distinguish the total from its own bound.
     const withinRange = lattice(53);
-    const exact = buildCallPath({
-      functions: withinRange.functions,
-      start: { address: withinRange.start },
-      goal: { address: withinRange.goal },
-    });
+    const exact = latticePath(withinRange);
     expect(exact.total_shortest_paths).toBe(2 ** 52);
     expect(exact.total_shortest_paths_capped).toBe(false);
     expect(exact.paths_truncated).toBe(true);
 
     const beyondRange = lattice(54);
-    const capped = buildCallPath({
-      functions: beyondRange.functions,
-      start: { address: beyondRange.start },
-      goal: { address: beyondRange.goal },
-    });
+    const capped = latticePath(beyondRange);
     expect(capped.total_shortest_paths_capped).toBe(true);
     expect(capped.total_shortest_paths).toBe(Number.MAX_SAFE_INTEGER);
     expect(capped.paths.length).toBeLessThanOrEqual(64);
@@ -1093,13 +1101,8 @@ describe("call path enumeration capacity", () => {
 
 describe("call path representation budget", () => {
   it("stops before the cited shortest-path representation exceeds its byte budget", () => {
-    const { functions, start, goal } = lattice(18);
-    const result = buildCallPath({
-      functions,
-      start: { address: start },
-      goal: { address: goal },
-      max_paths: 1_000_000,
-    });
+    const graph = lattice(18);
+    const result = latticePath(graph, { max_paths: 1_000_000 });
     expect(result.total_shortest_paths).toBe(shortestPathTotal(18));
     expect(result.paths_limited_by_bytes).toBe(true);
     expect(result.paths_truncated).toBe(true);

@@ -68,44 +68,39 @@ describe("inspect_labview_artifact delivery", () => {
     const parentId = summary.evidence_links[0];
     expect(parentId).toMatch(/^ev_[0-9a-f]{64}$/u);
 
-    const blocksRes = await client.callTool({
-      name: "inspect_analysis_view",
-      arguments: {
-        source: { kind: "retained-evidence", evidence_id: parentId },
-        view: {
-          kind: "labview-artifact",
-          collection: "blocks",
-          offset: 1,
-          limit: 1,
+    const readPage = async (view: Record<string, unknown>) => {
+      const response = await client.callTool({
+        name: "inspect_analysis_view",
+        arguments: {
+          source: { kind: "retained-evidence", evidence_id: parentId },
+          view,
         },
-      },
-    });
-    expect(blocksRes.isError).not.toBe(true);
+      });
+      expect(response.isError).not.toBe(true);
+      return (response.structuredContent as { normalized_result: unknown })
+        .normalized_result;
+    };
+
     expect(
-      (blocksRes.structuredContent as { normalized_result: unknown })
-        .normalized_result,
+      await readPage({
+        kind: "labview-artifact",
+        collection: "blocks",
+        offset: 1,
+        limit: 1,
+      }),
     ).toMatchObject({
       items: [{ identifier: "DFDS", section_count: 3, source_index: 1 }],
       coverage: { total: 3 },
     });
 
-    const sectionsRes = await client.callTool({
-      name: "inspect_analysis_view",
-      arguments: {
-        source: { kind: "retained-evidence", evidence_id: parentId },
-        view: {
-          kind: "labview-artifact",
-          collection: "sections",
-          block: "DFDS",
-          offset: 1,
-          limit: 10,
-        },
-      },
-    });
-    expect(sectionsRes.isError).not.toBe(true);
     expect(
-      (sectionsRes.structuredContent as { normalized_result: unknown })
-        .normalized_result,
+      await readPage({
+        kind: "labview-artifact",
+        collection: "sections",
+        block: "DFDS",
+        offset: 1,
+        limit: 10,
+      }),
     ).toMatchObject({
       items: [
         { block: "DFDS", block_index: 1, stored_bytes: 2 },
@@ -114,22 +109,13 @@ describe("inspect_labview_artifact delivery", () => {
     });
 
     // An unfiltered page that crosses a block boundary keeps flat source order.
-    const crossRes = await client.callTool({
-      name: "inspect_analysis_view",
-      arguments: {
-        source: { kind: "retained-evidence", evidence_id: parentId },
-        view: {
-          kind: "labview-artifact",
-          collection: "sections",
-          offset: 3,
-          limit: 5,
-        },
-      },
-    });
-    expect(crossRes.isError).not.toBe(true);
     expect(
-      (crossRes.structuredContent as { normalized_result: unknown })
-        .normalized_result,
+      await readPage({
+        kind: "labview-artifact",
+        collection: "sections",
+        offset: 3,
+        limit: 5,
+      }),
     ).toMatchObject({
       items: [
         { block: "DFDS", block_index: 1, stored_bytes: 3, source_index: 3 },
