@@ -8,6 +8,10 @@ import { expect, it } from "vitest";
 
 import { im4p } from "../../../../src/domain/apple/image4.fixture.js";
 import { bfltFile } from "../../../../src/domain/bfltExecutable.fixture.js";
+import {
+  gameBoyRom,
+  gbaRom,
+} from "../../../../src/domain/handheldRom.fixture.js";
 import { megaDriveRom } from "../../../../src/domain/megaDriveRom.fixture.js";
 import { mqlProgram } from "../../../../src/domain/mqlProgram.fixture.js";
 import { n64RomImage } from "../../../../src/domain/n64Rom.fixture.js";
@@ -329,6 +333,50 @@ it("inventories a Nintendo 64 ROM in any byte order as n64-rom", async () => {
     source_order: "v64",
     decoded: true,
   });
+});
+
+it.each([
+  {
+    name: "game.gbc",
+    bytes: () => gameBoyRom({ cgbFlag: 0x80, badGlobalChecksum: true }),
+    format: "game-boy-rom",
+    root: {
+      kind: "game-boy-rom",
+      cgb: "compatible",
+      global_checksum: { status: "mismatch" },
+    },
+    entry: { kind: "game-boy-rom-entry", role: "program" },
+  },
+  {
+    name: "game.gba",
+    bytes: () => gbaRom(),
+    format: "gba-rom",
+    root: { kind: "gba-rom", complement_check: { status: "match" } },
+    entry: { kind: "gba-rom-entry", role: "program" },
+  },
+])("inventories $name as $format without executing it", async (row) => {
+  const directory = await createTestTempDirectory("rea-handheld-rom-");
+  const path = await writeBytes(row.name, row.bytes)(directory);
+  const evidence = parseEvidence(
+    await runProviderAnalysis(path, "inspect_artifact", {}).then(
+      projectCliAnalysisResult,
+    ),
+  );
+  const inspection = artifactInspectionResultSchema.parse(
+    evidence.normalized_result,
+  );
+
+  expect(inspection.subject.root_format).toBe(row.format);
+  const inventory = inspection.substeps[0]?.evidence.normalized_result;
+  expect(
+    inventory?.occurrences.find((occurrence) => occurrence.logical_path === ".")
+      ?.format_metadata,
+  ).toMatchObject(row.root);
+  expect(
+    inventory?.occurrences.find(
+      (occurrence) => occurrence.logical_path === "program.bin",
+    )?.format_metadata,
+  ).toMatchObject(row.entry);
 });
 
 it("routes a bFLT executable's text segment to open_binary", async () => {
