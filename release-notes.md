@@ -227,6 +227,7 @@
 * **target:** name the raw-binary load when no route recognizes a header ([630ce39](https://github.com/morluto/rea/commit/630ce39c220228209b9feb48afaf2bcd0da731ce)), refs [#15319](https://github.com/morluto/rea/issues/15319)
 * **tar:** read archives with binary extended attributes ([#15431](https://github.com/morluto/rea/issues/15431)) ([4d183de](https://github.com/morluto/rea/commit/4d183de844e88353f846d71f97ad4560498de267))
 * **ubi:** bound smaller-grid probe memoization ([#15168](https://github.com/morluto/rea/issues/15168)) ([9ab90fd](https://github.com/morluto/rea/commit/9ab90fd7f0bea8090f0e35ce0518abdfca00d9be))
+* **ubi:** report unknown coverage for conflicting volume tables ([#16233](https://github.com/morluto/rea/issues/16233)) ([a143031](https://github.com/morluto/rea/commit/a143031b8f5c22472e737bf05c35a6d0bc0167e0))
 * **uefi:** name the output budget and depth limit that stopped extraction ([#15434](https://github.com/morluto/rea/issues/15434)) ([9b471ab](https://github.com/morluto/rea/commit/9b471ab6cad24dc192bdf8c02e4a190e267cf99e)), refs [#15343](https://github.com/morluto/rea/issues/15343)
 * **update:** drain output after progress destination closes ([#4894](https://github.com/morluto/rea/issues/4894)) ([4904619](https://github.com/morluto/rea/commit/490461938bd92cea88a8e17c48c7dde2a76f67cb))
 * **update:** report Frida native module readiness ([#7216](https://github.com/morluto/rea/issues/7216)) ([b0a910b](https://github.com/morluto/rea/commit/b0a910b8f4d2483528e382d54f9742af7c7ec28d))
