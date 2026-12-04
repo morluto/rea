@@ -98,7 +98,9 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
     expect(resolve("./dep.cjs", { paths: [join(root, "sub")] })).toBe(
       join(root, "sub", "dep.cjs"),
     );
-    expect(() => resolve("./dep.cjs", { paths: [] })).toThrow();
+    expect(() => resolve("./dep.cjs", { paths: [] })).toThrow(
+      "Cannot find module './dep.cjs'",
+    );
 
     const { graph } = await analyzeJavaScriptDirectory(surface, cli, root);
     const lookups = graph.edges.flatMap(({ properties, evidence }) => {
@@ -225,9 +227,11 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
     } else if (process.platform === "linux") {
       expect(() =>
         resolve("./dep.cjs", { paths: [`${root}/missing/..`] }),
-      ).toThrow();
+      ).toThrow("Cannot find module './dep.cjs'");
     }
-    expect(() => resolve("./dep.cjs", { paths: [] })).toThrow();
+    expect(() => resolve("./dep.cjs", { paths: [] })).toThrow(
+      "Cannot find module './dep.cjs'",
+    );
     const nested = createRequire(join(root, "sub/anchor.cjs")).resolve;
     expect(nested("./dep.cjs", { paths: undefined })).toBe(
       join(root, "sub/dep.cjs"),
