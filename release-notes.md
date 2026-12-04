@@ -1052,6 +1052,7 @@
 * **mcp:** share complete browser capture assertions ([#16520](https://github.com/morluto/rea/issues/16520)) ([56d2fc1](https://github.com/morluto/rea/commit/56d2fc1138699a2cd4d78c40b24437449b2d7fba))
 * **mcp:** share evidence server handshake setup ([#16237](https://github.com/morluto/rea/issues/16237)) ([b3ad7ec](https://github.com/morluto/rea/commit/b3ad7ec381ec793381f9bb736513dad7d31ec03b))
 * **mcp:** share global registration client fixtures ([#15690](https://github.com/morluto/rea/issues/15690)) ([89fbd96](https://github.com/morluto/rea/commit/89fbd96bb90fa15a9129aaba31696796c1512fc0))
+* **mcp:** share held-prompt completion fixtures ([#16563](https://github.com/morluto/rea/issues/16563)) ([d7431cd](https://github.com/morluto/rea/commit/d7431cd005f36ed2378bf55f321d7103727759a6))
 * **mcp:** share LabVIEW retained page fixtures ([#16362](https://github.com/morluto/rea/issues/16362)) ([6cf887e](https://github.com/morluto/rea/commit/6cf887e72dae692955742908d6d6e78463aad2a0))
 * **mcp:** share listed tool calls across view suites ([#15149](https://github.com/morluto/rea/issues/15149)) ([e72779b](https://github.com/morluto/rea/commit/e72779bb268a75445a3569717ef5a201d2082614))
 * **mcp:** share paged catalog server fixtures ([#16496](https://github.com/morluto/rea/issues/16496)) ([97d6db3](https://github.com/morluto/rea/commit/97d6db35c981af21c814a137e0094244f4af90d0))
