@@ -590,6 +590,7 @@
 * **gpu:** share code-object Evidence assembly ([#16195](https://github.com/morluto/rea/issues/16195)) ([9c1aa59](https://github.com/morluto/rea/commit/9c1aa598d3910aa8991ec4d8576c7d68eb53aa58))
 * **gpu:** share PTX kernel location construction ([#16325](https://github.com/morluto/rea/issues/16325)) ([10dda65](https://github.com/morluto/rea/commit/10dda6557dff6f4dde18a990172a9a35530f8e72))
 * **gpu:** share required projection fields ([#16400](https://github.com/morluto/rea/issues/16400)) ([b7215b3](https://github.com/morluto/rea/commit/b7215b3864dd68d6c4998ad1d7d264786f97dcd2))
+* **gradle:** retain validated variant rows for projection ([#16727](https://github.com/morluto/rea/issues/16727)) ([1acbf9b](https://github.com/morluto/rea/commit/1acbf9b4d3612f053efbc4825c36faa1c12365a7))
 * **gradle:** share variant row projection ([#16277](https://github.com/morluto/rea/issues/16277)) ([400d282](https://github.com/morluto/rea/commit/400d282848b43cbbdd54a2e5f341be3133efd713))
 * **graphql:** retain facts when charging their budget ([#15960](https://github.com/morluto/rea/issues/15960)) ([646e41d](https://github.com/morluto/rea/commit/646e41d3400b29f060ed8fd05d745cbdc8e04970))
 * **graphql:** share collection page selector context ([#15904](https://github.com/morluto/rea/issues/15904)) ([8e5031b](https://github.com/morluto/rea/commit/8e5031b2e51fc5ab15051691aeb8174cbb974921))
