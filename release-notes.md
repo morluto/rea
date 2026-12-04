@@ -275,6 +275,7 @@
 * **ci:** summarize coverage on qualification shards ([#15145](https://github.com/morluto/rea/issues/15145)) ([4446a71](https://github.com/morluto/rea/commit/4446a71d705d840c4d4cf2a1a864e200d02ff520))
 * **cli:** isolate JavaScript application command startup ([#15209](https://github.com/morluto/rea/issues/15209)) ([bb3bf13](https://github.com/morluto/rea/commit/bb3bf139ea211b074550b7fa0f37346990541102))
 * **cli:** reuse encoded Markdown table cells ([#16326](https://github.com/morluto/rea/issues/16326)) ([3132c9a](https://github.com/morluto/rea/commit/3132c9a88b648a1d3246552142ea3e94dfcfffdd))
+* **contracts:** shorten the shared detail parameter description ([#16823](https://github.com/morluto/rea/issues/16823)) ([4e93e5a](https://github.com/morluto/rea/commit/4e93e5a8d6c2819e63ed9da278370aff802ad7cc))
 * **evidence:** bound investigation closure worklist by depth ([#15193](https://github.com/morluto/rea/issues/15193)) ([62a4ac4](https://github.com/morluto/rea/commit/62a4ac4a1ce54fc7ff6a32c74322a7fc93bf824c))
 * **evidence:** bound link inspection frontier by records ([#15189](https://github.com/morluto/rea/issues/15189)) ([ba90eb2](https://github.com/morluto/rea/commit/ba90eb225510c1342c7513754e62d1139d73f472))
 * **evidence:** bound temporary storage for filtered unknown pages ([#15747](https://github.com/morluto/rea/issues/15747)) ([8dc37bf](https://github.com/morluto/rea/commit/8dc37bfceae255e465f627c91431a72c33dee7cd))
