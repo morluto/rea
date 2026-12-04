@@ -376,6 +376,7 @@
 * **ci:** simplify portable test failure details ([#16415](https://github.com/morluto/rea/issues/16415)) ([c2b3ca2](https://github.com/morluto/rea/commit/c2b3ca2b112f7742da702a33e9b4710ff46d2e4d))
 * **cli:** collect projected command fields once ([#16206](https://github.com/morluto/rea/issues/16206)) ([f464877](https://github.com/morluto/rea/commit/f4648773cffb974540a4b8486142f94b2f5b1037))
 * **cli:** let Markdown children render their own sections ([#16475](https://github.com/morluto/rea/issues/16475)) ([224e76b](https://github.com/morluto/rea/commit/224e76b6ab9417000bc4d5016f842d19c510ceab))
+* **cli:** reuse canonical application command names ([#16598](https://github.com/morluto/rea/issues/16598)) ([095ffd7](https://github.com/morluto/rea/commit/095ffd7530b5e72a84b0e14556c740a2f1501149))
 * **cli:** reuse filter path grouping ([#16552](https://github.com/morluto/rea/issues/16552)) ([874fb46](https://github.com/morluto/rea/commit/874fb46f58b1fb15264d4f65150cdf75afcf63f2))
 * **cli:** reuse owned result writes ([#16573](https://github.com/morluto/rea/issues/16573)) ([24ca2cb](https://github.com/morluto/rea/commit/24ca2cbbe5e5ce8a0832c9447d2626078b88eeb7))
 * **cli:** reuse parsed completion flags ([#16248](https://github.com/morluto/rea/issues/16248)) ([a6533ca](https://github.com/morluto/rea/commit/a6533ca1602cd085473aa43d317e484f4e0c9b9b))
