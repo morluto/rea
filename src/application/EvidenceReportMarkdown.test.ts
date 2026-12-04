@@ -133,6 +133,67 @@ test("reports only the latest revision of each question, open questions first", 
   expect(report).toContain("  - `analyze_function`: Read the tokenizer.");
 });
 
+test("lists processes with different executable digests as distinct targets", () => {
+  const processRecord = (executable_sha256: string) =>
+    createEvidence(
+      {
+        kind: "process",
+        pid: 42,
+        start_time: "t0",
+        executable_sha256,
+      } as never,
+      provider,
+      { operation: "inspect", parameters: {}, result: null },
+    );
+  const report = renderEvidenceReportMarkdown(
+    createEvidenceBundle(
+      [processRecord("0".repeat(64)), processRecord("1".repeat(64))],
+      [],
+    ),
+    presentation,
+  );
+  const targets = report.split("## Targets")[1]!.split("##")[0]!;
+  expect(targets.match(/process 42/gu)).toHaveLength(2);
+  expect(report).toContain(`executable SHA-256 \`${"0".repeat(64)}\``);
+  expect(report).toContain(`executable SHA-256 \`${"1".repeat(64)}\``);
+});
+
+test("reports a contradicted question as answered, not still open", () => {
+  const record = createEvidence(unknownTarget("not-observed"), provider, {
+    operation: "open",
+    parameters: {},
+    result: null,
+  });
+  const initial = createResidualUnknown(
+    {
+      question: "Is the cache on disk?",
+      domain: "storage",
+      ...unknownDetails,
+    },
+    record.evidence_id,
+    null,
+  );
+  const contradicted = updateResidualUnknown(
+    initial,
+    {
+      unknown_id: initial.unknown_id,
+      expected_revision: initial.revision,
+      status: "contradicted",
+      ...unknownDetails,
+      contradicting_evidence_ids: [record.evidence_id],
+      resolution: null,
+    },
+    record.evidence_id,
+  );
+  const report = renderEvidenceReportMarkdown(
+    createEvidenceBundle([record], [contradicted]),
+    presentation,
+  );
+  expect(report).toContain("- Questions still open: 0 of 1");
+  expect(report).toContain("## Contradicted questions");
+  expect(report).not.toContain("## Open questions");
+});
+
 test("escapes bundle text so it cannot add headings, links or HTML", () => {
   const record = createEvidence(unknownTarget("not-observed"), provider, {
     operation: "op`with`ticks",
@@ -252,7 +313,7 @@ test("lists analyses of one file under different selections as separate targets"
   expect(targets).toHaveLength(2);
   for (const entryPoint of ["0x0", "0x100"])
     expect(targets.join("\n")).toContain(
-      `raw-binary, arm, selection \`{"kind":"entry-point","entry_point":"${entryPoint}"}\``,
+      `\`raw-binary\`, \`arm\`, selection \`{"kind":"entry-point","entry_point":"${entryPoint}"}\``,
     );
 });
 

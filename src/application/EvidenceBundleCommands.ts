@@ -30,6 +30,7 @@ import {
 } from "./EvidenceBundleFiles.js";
 import { inspectEvidenceBundle } from "./investigation/InspectEvidenceBundle.js";
 import {
+  latestUnknownRevisions,
   renderEvidenceReportMarkdown,
   type EvidenceReportPresentation,
 } from "./EvidenceReportMarkdown.js";
@@ -327,7 +328,8 @@ export const writeEvidenceReportCommand = async (input: {
         path: written.value.path,
         bytes: written.value.bytes,
         records: bundle.records.length,
-        unknowns: bundle.unknowns.length,
+        // Questions in the report: the latest revision of each question.
+        unknowns: latestUnknownRevisions(bundle.unknowns).length,
       })
     : written;
 };
