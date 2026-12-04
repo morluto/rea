@@ -1010,6 +1010,7 @@
 * **ci:** share missing timing history assertions ([#16359](https://github.com/morluto/rea/issues/16359)) ([a095642](https://github.com/morluto/rea/commit/a095642e2c7c6b6a62d9d101e769d7dbe8c5c4ed))
 * **ci:** share PR health fixture inputs ([#16292](https://github.com/morluto/rea/issues/16292)) ([5532889](https://github.com/morluto/rea/commit/553288963f12112edcba13292517f2196bf15e49))
 * **ci:** share repository reads in required-lane fixtures ([#16707](https://github.com/morluto/rea/issues/16707)) ([fb131b6](https://github.com/morluto/rea/commit/fb131b6cc9787913e9328276f39cc048183ebb2e))
+* **ci:** share static artifact listing fixtures ([#16746](https://github.com/morluto/rea/issues/16746)) ([7e77b39](https://github.com/morluto/rea/commit/7e77b39e0f6054e9922256cb6941f8cd448285ca))
 * **ci:** share static task context fixtures ([#16433](https://github.com/morluto/rea/issues/16433)) ([9873058](https://github.com/morluto/rea/commit/9873058a8dd259a88be4aa4bdc8f98cd867c90e7))
 * **ci:** share timing report fixture writes ([#15903](https://github.com/morluto/rea/issues/15903)) ([8df3a46](https://github.com/morluto/rea/commit/8df3a468d5d78a48a7cc0ea8d43f240c5cd3009e))
 * **clients:** assert the scoped catalog refusal ([#15791](https://github.com/morluto/rea/issues/15791)) ([d0b4ba6](https://github.com/morluto/rea/commit/d0b4ba608c6a7fbc8a1895c4b131d658d25b2c12))
