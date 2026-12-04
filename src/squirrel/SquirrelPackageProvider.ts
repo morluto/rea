@@ -277,7 +277,13 @@ export class SquirrelPackageProvider {
         bytes: streamed.size,
       };
     } catch (cause: unknown) {
-      if (signal?.aborted === true) throw cause;
+      // A failed close keeps its descriptor owned: report it as cleanup
+      // through the inspection failure, not as an unchecked line.
+      if (
+        signal?.aborted === true ||
+        (cause instanceof ArtifactReaderFailure && cause.cleanup !== undefined)
+      )
+        throw cause;
       return { status: "not-checked", path, reason: errorMessage(cause) };
     }
   }
