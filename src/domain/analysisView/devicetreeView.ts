@@ -1,10 +1,6 @@
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import { indexedRow, selectViewRows } from "./selectViewRows.js";
-import type { JsonValue } from "../jsonValue.js";
-import {
-  PLACEHOLDER_COVERAGE,
-  selectByteBoundedViewRows,
-} from "./byteBoundedViewRows.js";
+import { selectViewPageWithSingleRowFallback } from "./byteBoundedViewRows.js";
 import { z } from "zod";
 import { devicetreeSchema } from "../firmware/devicetree.js";
 import { ok } from "../result.js";
@@ -19,7 +15,6 @@ import { createAnalysisViewResultReader } from "./analysisViewParent.js";
 import {
   boundedViewLimitations,
   completeWithinViewCoverage,
-  pageViewCoverage,
   selectedViewPage,
 } from "./analysisViewCoverage.js";
 
@@ -137,39 +132,17 @@ export const projectDevicetreeView = (
     view,
     devicetree: { ...context, alias_count: r.summary.aliases.length },
   };
-  if (view.collection === "properties" && node !== undefined) {
-    const page = selectByteBoundedViewRows(
-      node.properties,
-      view,
-      { matches: undefined, project: indexedRow },
-      {
-        parentEvidenceId: parent.evidenceId,
-        envelope: {
-          ...base,
-          items: [],
-          coverage: PLACEHOLDER_COVERAGE,
-        } as unknown as JsonValue,
-        facet: "devicetree property",
-      },
-    );
-    // Keep individually deliverable properties available even when they exceed
-    // the view allowance. The adapter applies its own limit to this singleton.
-    const first = node.properties[view.offset];
-    const items = page.ok
-      ? page.value.rows
-      : first === undefined
-        ? []
-        : [indexedRow(first, view.offset)];
+  if (view.collection === "properties" && node !== undefined)
     return ok({
       ...base,
-      items,
-      coverage: pageViewCoverage(
-        view.offset,
-        items.length,
-        node.properties.length,
+      ...selectViewPageWithSingleRowFallback(
+        node.properties,
+        view,
+        { matches: undefined, project: indexedRow },
+        base,
+        "devicetree property",
       ),
     });
-  }
   const selected =
     view.collection === "nodes"
       ? selectViewRows(
