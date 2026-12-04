@@ -286,6 +286,7 @@
 * **analysis-view:** reuse optional IL2CPP metadata filters ([#16488](https://github.com/morluto/rea/issues/16488)) ([289f6bc](https://github.com/morluto/rea/commit/289f6bcda6c7e8ea10f7c1cf4ffb03ae6e0dfc90))
 * **analysis-view:** reuse retained load-image collections ([#16197](https://github.com/morluto/rea/issues/16197)) ([b2ff7b0](https://github.com/morluto/rea/commit/b2ff7b01105f920eca21e2fa4af6894807177ff0))
 * **analysis-view:** share capture facet page schemas ([#16607](https://github.com/morluto/rea/issues/16607)) ([13e1ad9](https://github.com/morluto/rea/commit/13e1ad95686a248c8c4fb775ee026db872079029))
+* **analysis-view:** share endpoint comparison filters ([#16637](https://github.com/morluto/rea/issues/16637)) ([a6d1b6c](https://github.com/morluto/rea/commit/a6d1b6c5eddfe1651094d9f6fb21d2b3cd9adc6c))
 * **analysis-view:** share JavaScript fact selection ([#16164](https://github.com/morluto/rea/issues/16164)) ([69d68e2](https://github.com/morluto/rea/commit/69d68e2b504b64e1c1fce5a00e097558c9bbaa90))
 * **analysis-view:** share optional metadata filter sets ([#16489](https://github.com/morluto/rea/issues/16489)) ([dcfa720](https://github.com/morluto/rea/commit/dcfa7201e5b2ba52815c878acf3260600c60291a))
 * **analysis-view:** share required Protobuf page fields ([#16087](https://github.com/morluto/rea/issues/16087)) ([f910b59](https://github.com/morluto/rea/commit/f910b59e58e8f8cf6257a3a191f89f91f10f6e03))
