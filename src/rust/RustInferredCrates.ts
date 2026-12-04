@@ -1,4 +1,3 @@
-import { setImmediate } from "node:timers/promises";
 import { readByteSourceSlice, type ByteSource } from "../domain/byteSource.js";
 import { invariantViolation } from "../domain/internalInvariant.js";
 import { decodeStrictUtf8 } from "../domain/strictUtf8.js";
@@ -76,7 +75,7 @@ interface MutableRustcVersion {
 }
 
 /** Merge overlapping or adjacent file ranges and clamp to `fileBytes`. */
-export const mergedReadOnlyFileRanges = (
+const mergedReadOnlyFileRanges = (
   ranges: readonly { readonly offset: number; readonly size: number }[],
   fileBytes?: number,
 ): FileByteRange[] => {
@@ -586,37 +585,6 @@ export const recoverRustSourceFingerprints = (
             next.value.offset,
             next.value.offset + next.value.length,
           );
-  }
-};
-
-/**
- * Asynchronous fingerprint scan yielding between bounded chunks so queued
- * `AbortSignal` timers, CLI interrupts, and MCP cancellations fire promptly.
- */
-export const recoverRustSourceFingerprintsAsync = async (
-  bytes: Buffer,
-  container: BinaryContainer,
-  maxInferredCrates: number = DEFAULT_MAX_RUST_INFERRED_CRATES,
-  checkActive?: () => void,
-): Promise<RecoveredRustSourceFingerprints> => {
-  const steps = recoverRustSourceFingerprintsSteps(
-    rustSourceFingerprintRanges(bytes.length, container),
-    maxInferredCrates,
-  );
-  let region: Buffer | undefined;
-  for (;;) {
-    checkActive?.();
-    const next = steps.next(region);
-    if (next.done) return next.value;
-    region =
-      next.value === undefined
-        ? undefined
-        : bytes.subarray(
-            next.value.offset,
-            next.value.offset + next.value.length,
-          );
-    checkActive?.();
-    await setImmediate();
   }
 };
 

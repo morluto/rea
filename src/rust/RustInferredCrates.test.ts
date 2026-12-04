@@ -15,11 +15,14 @@ import {
   createUniversalRustMachoImage,
 } from "../../tests/fixtures/rust/image.js";
 import { bufferByteSource } from "../domain/byteSource.js";
+import {
+  ArtifactReaderFailure,
+  yieldArtifactRead,
+} from "../resources/index.js";
 import { readRustBinaryImageFromHandle } from "./RustBinaryImage.js";
 import { RustBinaryProvider } from "./RustBinaryProvider.js";
 import {
   recoverRustSourceFingerprints,
-  recoverRustSourceFingerprintsAsync,
   recoverRustSourceFingerprintsFromReader,
   rustSourceFingerprintRanges,
 } from "./RustInferredCrates.js";
@@ -899,25 +902,45 @@ it("omits incomplete rustc banners truncated at the 64 MiB scan budget boundary"
 it("yields between scan windows so queued event-loop AbortSignal callbacks cancel mid-scan", async () => {
   const bytes = Buffer.alloc(8 * 1024 * 1024);
   const container = createPeReadOnlyContainer(bytes.length);
+  const ranges = rustSourceFingerprintRanges(bytes.length, container);
   const controller = new AbortController();
-  let activeChecks = 0;
-  const pending = recoverRustSourceFingerprintsAsync(
-    bytes,
-    container,
+  const abortReason = new Error("queued event-loop cancellation");
+  let pauseCalls = 0;
+  let reads = 0;
+  const pending = recoverRustSourceFingerprintsFromReader(
+    {
+      size: bytes.length,
+      readRange: async (offset, length) => {
+        reads += 1;
+        if (reads === 2) {
+          setImmediate(() => {
+            controller.abort(abortReason);
+          });
+        }
+        return bytes.subarray(offset, offset + length);
+      },
+    },
+    ranges,
     1000,
-    () => {
-      activeChecks += 1;
-      if (controller.signal.aborted) {
-        throw new Error(String(controller.signal.reason));
-      }
+    async () => {
+      pauseCalls += 1;
+      await yieldArtifactRead(controller.signal);
     },
   );
-  setImmediate(() => {
-    controller.abort("queued event-loop cancellation");
+  const rejection = await pending.then(
+    () => {
+      throw new Error("Expected scan to cancel");
+    },
+    (error: unknown) => error,
+  );
+  expect(rejection).toBeInstanceOf(ArtifactReaderFailure);
+  expect(rejection).toMatchObject({
+    reason: "cancelled",
+    cancellation: { reason: abortReason },
   });
-  await expect(pending).rejects.toThrow("queued event-loop cancellation");
-  expect(activeChecks).toBeGreaterThanOrEqual(3);
-  expect(activeChecks).toBeLessThan(12);
+  expect(reads).toBeGreaterThanOrEqual(2);
+  expect(reads).toBeLessThan(8);
+  expect(pauseCalls).toBeGreaterThanOrEqual(3);
 });
 
 it("recovers Cargo Git checkout slugs longer than 128 bytes and marks over-cap checkouts truncated", () => {
