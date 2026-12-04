@@ -44,50 +44,33 @@ const fieldsOf = <S extends z.ZodEnum>(schema: S) =>
       "Project columns; source_index, row tokens and source offsets always remain. Omit for original full rows.",
     );
 
+const requestFor = <
+  Collection extends string,
+  Shape extends z.ZodRawShape,
+  Fields extends z.ZodEnum,
+>(
+  collection: Collection,
+  base: Shape,
+  fields: Fields,
+) =>
+  z.strictObject({
+    ...base,
+    collection: z.literal(collection),
+    fields: fieldsOf(fields),
+  });
+
 /** Filters precede paging; omitted fields preserve the existing full rows. */
 export const managedMembersViewRequestSchema = z.discriminatedUnion(
   "collection",
   [
-    z.strictObject({
-      ...namedRequest,
-      collection: z.literal("types"),
-      fields: fieldsOf(rows.types.keyof()),
-    }),
-    z.strictObject({
-      ...namedRequest,
-      collection: z.literal("exported_types"),
-      fields: fieldsOf(rows.exported_types.keyof()),
-    }),
-    z.strictObject({
-      ...declaredRequest,
-      collection: z.literal("fields"),
-      fields: fieldsOf(rows.fields.keyof()),
-    }),
-    z.strictObject({
-      ...declaredRequest,
-      collection: z.literal("methods"),
-      fields: fieldsOf(rows.methods.keyof()),
-    }),
-    z.strictObject({
-      ...declaredRequest,
-      collection: z.literal("member_refs"),
-      fields: fieldsOf(rows.member_refs.keyof()),
-    }),
-    z.strictObject({
-      ...declaredRequest,
-      collection: z.literal("call_edges"),
-      fields: fieldsOf(rows.call_edges.keyof()),
-    }),
-    z.strictObject({
-      ...declaredRequest,
-      collection: z.literal("field_accesses"),
-      fields: fieldsOf(rows.field_accesses.keyof()),
-    }),
-    z.strictObject({
-      ...pageRequest,
-      collection: z.literal("user_strings"),
-      fields: fieldsOf(rows.user_strings.keyof()),
-    }),
+    requestFor("types", namedRequest, rows.types.keyof()),
+    requestFor("exported_types", namedRequest, rows.exported_types.keyof()),
+    requestFor("fields", declaredRequest, rows.fields.keyof()),
+    requestFor("methods", declaredRequest, rows.methods.keyof()),
+    requestFor("member_refs", declaredRequest, rows.member_refs.keyof()),
+    requestFor("call_edges", declaredRequest, rows.call_edges.keyof()),
+    requestFor("field_accesses", declaredRequest, rows.field_accesses.keyof()),
+    requestFor("user_strings", pageRequest, rows.user_strings.keyof()),
     z.strictObject({
       ...pageRequest,
       collection: z.literal("unresolved_definitions"),
