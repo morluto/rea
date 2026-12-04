@@ -436,6 +436,7 @@
 * **desktop:** derive key-file draft pointers ([#16452](https://github.com/morluto/rea/issues/16452)) ([610217e](https://github.com/morluto/rea/commit/610217ed87a49e8824c82dcc8e5486bde2a62d81))
 * **desktop:** index mirrored text sources once ([#16511](https://github.com/morluto/rea/issues/16511)) ([0c80c2f](https://github.com/morluto/rea/commit/0c80c2fb0d8a1237b91fd62e8e13cf958e955957))
 * **desktop:** index SQLite draft rows once ([#16486](https://github.com/morluto/rea/issues/16486)) ([f9d1f46](https://github.com/morluto/rea/commit/f9d1f4658c4030a7be67ccf12b9c48c201bcd840))
+* **desktop:** own classification collections once ([#16652](https://github.com/morluto/rea/issues/16652)) ([65a98e0](https://github.com/morluto/rea/commit/65a98e09b59784f096423252d79021e93bf08064))
 * **desktop:** prepare each member pairing side once ([#16468](https://github.com/morluto/rea/issues/16468)) ([85308d9](https://github.com/morluto/rea/commit/85308d9873e0ee5507283a097f97939bb1ae4775))
 * **desktop:** retain generated JSON record selectors directly ([#16143](https://github.com/morluto/rea/issues/16143)) ([7439a26](https://github.com/morluto/rea/commit/7439a26be50ebd1aac726aa8db8228942fe990dc))
 * **desktop:** reuse added XML field text and ancestor resolution ([#16471](https://github.com/morluto/rea/issues/16471)) ([ee683fe](https://github.com/morluto/rea/commit/ee683fe8270465e51837d48a3f252d5669eee417))
