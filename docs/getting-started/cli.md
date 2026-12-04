@@ -1348,7 +1348,9 @@ value; read the complete record with `inspect-evidence-bundle` and the Evidence
 ID the report names. The command authenticates the bundle first and writes
 nothing if it is invalid. Text from the bundle is escaped, and web addresses
 and email addresses in it are shown as code, so it cannot add links, headings
-or HTML to the report. An existing report is kept unless you pass
+or HTML to the report. A result field name or text value that would display
+like another one (empty, with spaces at either end, spanning lines, or
+spelling a number, `true`, `false` or `null`) is shown in JSON quotes. An existing report is kept unless you pass
 `--overwrite`, and the report is never written over its own source bundle.
 
 To discover records in a saved bundle without returning their payloads, page

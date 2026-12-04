@@ -284,7 +284,7 @@ const resultSummary = (result: JsonValue): string[] => {
   const shown = boundedList(fields, REPORT_RESULT_FIELD_LIMIT);
   const lines = ["- Result fields:"];
   for (const [name, value] of shown.items)
-    lines.push(`  - ${code(name)}: ${valueShape(value)}`);
+    lines.push(`  - ${literal(name)}: ${valueShape(value)}`);
   if (shown.omitted > 0)
     lines.push(`  - ${shown.omitted.toString()} more fields in the bundle`);
   return lines;
@@ -300,8 +300,8 @@ const scalarText = (value: null | boolean | number | string): string => {
   if (typeof value !== "string") return code(String(value));
   const excerpt = ellipsisExcerpt(value, REPORT_SCALAR_CHARACTER_LIMIT);
   return excerpt === value
-    ? code(value)
-    : `${code(excerpt)} (excerpt of ${value.length.toString()} characters)`;
+    ? stringScalar(value)
+    : `${stringScalar(excerpt)} (excerpt of ${value.length.toString()} characters)`;
 };
 
 const subjectLabel = (
@@ -416,6 +416,25 @@ const code = (text: string): string => {
     flat.startsWith("`") || flat.endsWith("`") ? ` ${flat} ` : flat;
   return `${fence}${padded === "" ? " " : padded}${fence}`;
 };
+
+/**
+ * A code span drops one space from each end and shows line breaks as spaces,
+ * so these strings would render like other strings. Quote them as JSON; a
+ * leading quote is quoted too, so a quoted rendering is never ambiguous.
+ */
+const LOSSY_IN_CODE_SPAN = /^$|^\s|\s$|[\r\n]|^"/u;
+
+/** Words that a non-string scalar renders as. */
+const NON_STRING_SCALAR =
+  /^(?:null|true|false|-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?)$/u;
+
+/** A bundle string, such as a result field name, that renders as itself. */
+const literal = (text: string): string =>
+  code(LOSSY_IN_CODE_SPAN.test(text) ? JSON.stringify(text) : text);
+
+/** A string scalar, kept distinct from the number, boolean or null it spells. */
+const stringScalar = (text: string): string =>
+  NON_STRING_SCALAR.test(text) ? code(JSON.stringify(text)) : literal(text);
 
 /**
  * Words a GFM viewer would turn into links: URLs, `www.` hosts and email

@@ -1,3 +1,4 @@
+import MarkdownIt from "markdown-it";
 import { expect, test } from "vitest";
 
 import { createEvidence } from "../domain/evidence.js";
@@ -337,4 +338,40 @@ test("renders bundles larger than the engine's argument limit", () => {
 
   expect(report).toContain(`${"`".repeat(2)} ${version} ${"`".repeat(2)}`);
   expect(report).toContain("  - Limitation 149999.\n");
+});
+
+test("renders result names and values that a viewer would show alike as distinct text", () => {
+  const record = createEvidence(unknownTarget("not-observed"), provider, {
+    operation: "inspect",
+    parameters: {},
+    result: {
+      " label ": " first ",
+      label: "first",
+      "": "",
+      " ": "two\nlines",
+      '"label"': "two lines",
+      count: "1",
+      "count ": 1,
+    },
+  });
+  const report = renderEvidenceReportMarkdown(
+    createEvidenceBundle([record], []),
+    presentation,
+  );
+  // What a CommonMark viewer shows for each result field row.
+  const shown = [
+    ...new MarkdownIt()
+      .render(report)
+      .matchAll(/<li><code>(.*?)<\/code>: <code>(.*?)<\/code><\/li>/gu),
+  ].map(([, name, value]) => `${name ?? ""}: ${value ?? ""}`);
+
+  expect(shown).toEqual([
+    "&quot; label &quot;: &quot; first &quot;",
+    "label: first",
+    "&quot;&quot;: &quot;&quot;",
+    "&quot; &quot;: &quot;two\\nlines&quot;",
+    "&quot;\\&quot;label\\&quot;&quot;: two lines",
+    "count: &quot;1&quot;",
+    "&quot;count &quot;: 1",
+  ]);
 });
