@@ -9,7 +9,6 @@ import type {
 import {
   assembleCatalogAddressMapSteps,
   getOrBuildLocalRawMapSteps,
-  mergeRegisterFieldsSteps,
   resolveDerivedRegTarget,
   resolvePeriphDefaultsSteps,
 } from "./firmwareSvdAddressMap.js";
@@ -18,6 +17,11 @@ import {
   resolveCatalogDerivedFieldsSteps,
   type SvdFieldItem,
 } from "./firmwareSvdFieldResolve.js";
+import {
+  type ReboundFieldsMemo,
+  copyInheritedParentMapSteps,
+  mergeRegisterFieldsSteps,
+} from "./firmwareSvdScopeMerge.js";
 import { chargeBulkChars } from "./firmwareSvdValueParsers.js";
 
 export interface PeriphDefaults {
@@ -74,14 +78,18 @@ export interface ResolvedRegisterEntry {
   readonly svdPath: string;
   readonly clusterPath: readonly string[];
   readonly relOffset: bigint;
+  readonly explicitBitWidth: number | null;
   readonly bitWidth: number;
   readonly byteWidth: number;
+  readonly explicitAccess: SvdAccessMode;
   readonly regAccess: SvdAccessMode;
   readonly definedMask: bigint;
   readonly maxFieldMsb: number;
   readonly allFieldsHaveExplicitAccess: boolean;
   readonly fields: readonly SvdBitfieldSpec[];
   readonly fieldItems?: readonly SvdFieldItem[];
+  readonly rawFields64: readonly SvdBitfieldSpec[];
+  readonly rawFieldItems64?: readonly SvdFieldItem[];
 }
 
 export interface RawPeriph {
@@ -105,6 +113,7 @@ interface ResolveContext {
     readonly RawRegisterEntry[],
     ReadonlyMap<string, RawRegisterEntry>
   >;
+  readonly rebindMemo: ReboundFieldsMemo;
   readonly periphDefaults: Map<string, PeriphDefaults>;
   readonly periphMemo: Map<string, ReadonlyMap<string, ResolvedRegisterEntry>>;
   readonly scopeByPeriph: Map<string, PeriphScopeState>;
@@ -159,7 +168,10 @@ function* finalizeResolvedRegisterSteps(
   ctx: ResolveContext,
   scope: PeriphScopeState,
   raw: RawRegisterEntry,
-  baseResolved: ResolvedRegisterEntry | null,
+  base: {
+    readonly resolved: ResolvedRegisterEntry | null;
+    readonly samePeriph: boolean;
+  },
 ): Generator<"step", ParseFailureError<"limit"> | null, void> {
   const entryLim = chargeSvdChars(
     ctx.budget,
@@ -169,16 +181,19 @@ function* finalizeResolvedRegisterSteps(
   const pDefRes = yield* resolvePeriphDefaultsSteps(ctx, scope.periphName);
   if (!pDefRes.ok) return pDefRes.error;
   const pDef = pDefRes.value;
+  const baseResolved = base.resolved;
+  const explicitAccess =
+    raw.ownAccess ?? baseResolved?.explicitAccess ?? raw.clusterAccess;
   const regAccess =
-    raw.ownAccess ??
-    baseResolved?.regAccess ??
-    raw.clusterAccess ??
-    pDef.access;
+    explicitAccess ??
+    (base.samePeriph ? pDef.access : (baseResolved?.regAccess ?? pDef.access));
+  const explicitBitWidth =
+    raw.ownBitWidth ?? baseResolved?.explicitBitWidth ?? raw.clusterBitWidth;
   const bitWidth =
-    raw.ownBitWidth ??
-    baseResolved?.bitWidth ??
-    raw.clusterBitWidth ??
-    pDef.bitWidth;
+    explicitBitWidth ??
+    (base.samePeriph
+      ? pDef.bitWidth
+      : (baseResolved?.bitWidth ?? pDef.bitWidth));
   const byteWidth = (bitWidth + 7) >> 3;
   const merged = yield* mergeRegisterFieldsSteps(
     ctx.budget,
@@ -186,6 +201,7 @@ function* finalizeResolvedRegisterSteps(
     raw,
     {
       bitWidth,
+      explicitBitWidth,
       regAccess,
     },
   );
@@ -196,16 +212,22 @@ function* finalizeResolvedRegisterSteps(
     svdPath: raw.svdPath,
     clusterPath: raw.clusterPath,
     relOffset: raw.relOffset,
+    explicitBitWidth,
     bitWidth,
     byteWidth,
+    explicitAccess,
     regAccess,
     definedMask: merged.value.definedMask,
     maxFieldMsb: merged.value.maxFieldMsb,
     allFieldsHaveExplicitAccess: merged.value.allFieldsHaveExplicitAccess,
     fields: merged.value.fields,
+    rawFields64: merged.value.rawFields64,
     ...(merged.value.fieldItems === undefined
       ? {}
       : { fieldItems: merged.value.fieldItems }),
+    ...(merged.value.rawFieldItems64 === undefined
+      ? {}
+      : { rawFieldItems64: merged.value.rawFieldItems64 }),
   });
   return null;
 }
@@ -229,13 +251,13 @@ function* finishRegTaskSteps(
 ): Generator<"step", ParseFailureError<"limit"> | null, void> {
   ctx.regVisiting.delete(visitKey);
   const { pName, rKey } = resolveDerivedRegTarget(ctx, scope, raw);
-  const baseResolved =
-    pName === scope.periphName
-      ? (scope.localResolved.get(rKey) ??
-        lookupSamePeriphInheritedReg(ctx, scope.periphName, rKey))
-      : (ctx.periphMemo.get(pName)?.get(rKey) ??
-        ctx.scopeByPeriph.get(pName)?.localResolved.get(rKey) ??
-        null);
+  const samePeriph = pName === scope.periphName;
+  const baseResolved = samePeriph
+    ? (scope.localResolved.get(rKey) ??
+      lookupSamePeriphInheritedReg(ctx, scope.periphName, rKey))
+    : (ctx.periphMemo.get(pName)?.get(rKey) ??
+      ctx.scopeByPeriph.get(pName)?.localResolved.get(rKey) ??
+      null);
   if (baseResolved === null) {
     ctx.unresolved.add(
       `${scope.periphName}.${raw.svdPath}->${raw.derivedFrom!}`,
@@ -243,7 +265,10 @@ function* finishRegTaskSteps(
     scope.localResolved.set(raw.regKey, null);
     return null;
   }
-  return yield* finalizeResolvedRegisterSteps(ctx, scope, raw, baseResolved);
+  return yield* finalizeResolvedRegisterSteps(ctx, scope, raw, {
+    resolved: baseResolved,
+    samePeriph,
+  });
 }
 
 function* pushDerivedRegDependencySteps(
@@ -304,7 +329,10 @@ function* stepRegTaskSteps(
     return null;
   }
   if (raw.derivedFrom === null) {
-    return yield* finalizeResolvedRegisterSteps(ctx, scope, raw, null);
+    return yield* finalizeResolvedRegisterSteps(ctx, scope, raw, {
+      resolved: null,
+      samePeriph: true,
+    });
   }
   const lim = chargeSvdChars(ctx.budget, raw.derivedFrom.length + 12);
   if (lim !== null) return lim;
@@ -336,15 +364,16 @@ function* stepPeriphBuildSteps(
   const parentMap =
     p.derivedFrom === null ? undefined : ctx.periphMemo.get(p.derivedFrom);
   if (parentMap !== undefined) {
-    for (const [rKey, rEntry] of parentMap) {
-      if ((++ctx.steps & 0x3ff) === 0) yield "step";
-      const copyLim = chargeSvdChars(
-        ctx.budget,
-        p.name.length + rEntry.displayName.length + 16,
-      );
-      if (copyLim !== null) return copyLim;
-      mergedByName.set(rKey, rEntry);
-    }
+    const pDefRes = yield* resolvePeriphDefaultsSteps(ctx, p.name);
+    if (!pDefRes.ok) return pDefRes.error;
+    const inhLim = yield* copyInheritedParentMapSteps(parentMap, mergedByName, {
+      periphName: p.name,
+      bitWidth: pDefRes.value.bitWidth,
+      access: pDefRes.value.access,
+      budget: ctx.budget,
+      rebindMemo: ctx.rebindMemo,
+    });
+    if (inhLim !== null) return inhLim;
   }
   const scopeRes = yield* getOrCreateScopeSteps(ctx, p);
   if (!scopeRes.ok) return scopeRes.error;
@@ -452,6 +481,7 @@ export function* buildResolvedSvdCatalogSteps(
   const ctx: ResolveContext = {
     rawByName,
     rawKeyMapCache: new WeakMap(),
+    rebindMemo: new WeakMap(),
     periphDefaults: new Map(),
     periphMemo: new Map(),
     scopeByPeriph: new Map(),

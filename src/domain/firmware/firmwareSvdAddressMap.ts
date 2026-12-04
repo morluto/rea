@@ -5,10 +5,7 @@ import type {
   ParsedSvdBitfieldCatalog,
   SvdAccessMode,
   SvdBitfieldSpec,
-  SvdClusterTemplate,
   SvdRegisterBitfieldSpec,
-  SvdRegisterTemplate,
-  SvdScopeTemplate,
 } from "./firmwareSvdBitfields.js";
 import {
   chargeSvdChars,
@@ -18,13 +15,7 @@ import {
   type ResolvedRegisterEntry,
   type SvdCharBudget,
 } from "./firmwareSvdBitfieldsResolve.js";
-import type { SvdFieldItem } from "./firmwareSvdFieldResolve.js";
-import {
-  mergeFieldItemsMapSteps,
-  regLookupKey,
-  summarizeConcreteFields,
-} from "./firmwareSvdFieldXml.js";
-import { chargeBulkChars } from "./firmwareSvdValueParsers.js";
+import { regLookupKey } from "./firmwareSvdFieldXml.js";
 
 export const copyFilteredFieldSliceSteps = function* (
   budget: SvdCharBudget,
@@ -72,68 +63,6 @@ export function* getOrBuildLocalRawMapSteps(
   }
   cache.set(ownRegisters, localRawByKey);
   return ok(localRawByKey);
-}
-
-export interface MergedFieldsSummary {
-  readonly fields: readonly SvdBitfieldSpec[];
-  readonly fieldItems?: readonly SvdFieldItem[];
-  readonly definedMask: bigint;
-  readonly maxFieldMsb: number;
-  readonly allFieldsHaveExplicitAccess: boolean;
-}
-
-export function* mergeRegisterFieldsSteps(
-  budget: SvdCharBudget,
-  baseResolved: ResolvedRegisterEntry | null,
-  raw: RawRegisterEntry,
-  spec: { readonly bitWidth: number; readonly regAccess: SvdAccessMode },
-): Generator<
-  "step",
-  Result<MergedFieldsSummary, ParseFailureError<"limit">>,
-  void
-> {
-  const maxBit = spec.bitWidth;
-  const ownFields = raw.hasOwnFields ? raw.ownFields : [];
-  const ownItems = raw.hasOwnFields ? raw.ownFieldItems : undefined;
-  const hasPendingDerived =
-    baseResolved?.fieldItems !== undefined || ownItems !== undefined;
-  if (
-    !hasPendingDerived &&
-    ownFields.length === 0 &&
-    baseResolved !== null &&
-    baseResolved.maxFieldMsb < maxBit &&
-    (baseResolved.regAccess === spec.regAccess ||
-      baseResolved.allFieldsHaveExplicitAccess)
-  ) {
-    return ok(baseResolved);
-  }
-  let mergedItems: readonly SvdFieldItem[] | undefined;
-  if (hasPendingDerived) {
-    const itemsRes = yield* mergeFieldItemsMapSteps(
-      budget,
-      { baseResolved, ownItems, ownFields },
-      { maxBit, regAccess: spec.regAccess },
-    );
-    if (!itemsRes.ok) return itemsRes;
-    mergedItems = itemsRes.value;
-  }
-  const dst = {
-    maxBit,
-    regAccess: spec.regAccess,
-    byName: new Map<string, SvdBitfieldSpec>(),
-  };
-  const baseLim = yield* copyFilteredFieldSliceSteps(
-    budget,
-    baseResolved?.fields ?? [],
-    dst,
-  );
-  if (baseLim !== null) return err(baseLim);
-  const ownLim = yield* copyFilteredFieldSliceSteps(budget, ownFields, dst);
-  if (ownLim !== null) return err(ownLim);
-  return ok({
-    ...summarizeConcreteFields(dst.byName, hasPendingDerived),
-    ...(mergedItems === undefined ? {} : { fieldItems: mergedItems }),
-  });
 }
 
 const cacheCyclePeriphDefaults = (
@@ -361,32 +290,6 @@ export function* findRootClusterInPeriphSteps<T>(
   for (const k of chain) index.rootCache.set(k, found);
   return ok(found);
 }
-
-export const mergeClusterScopes = (
-  base: SvdScopeTemplate,
-  own: SvdScopeTemplate,
-  budget: SvdCharBudget,
-): Result<SvdScopeTemplate, ParseFailureError<"limit">> => {
-  const lim = chargeBulkChars(
-    budget,
-    base.registers.length +
-      own.registers.length +
-      base.clusters.length +
-      own.clusters.length,
-    12,
-  );
-  if (lim !== null) return err(lim);
-  const regsByName = new Map<string, SvdRegisterTemplate>();
-  for (const r of base.registers) regsByName.set(r.dim.nameAt(0), r);
-  for (const r of own.registers) regsByName.set(r.dim.nameAt(0), r);
-  const clustersByName = new Map<string, SvdClusterTemplate>();
-  for (const c of base.clusters) clustersByName.set(c.dim.nameAt(0), c);
-  for (const c of own.clusters) clustersByName.set(c.dim.nameAt(0), c);
-  return ok({
-    registers: [...regsByName.values()],
-    clusters: [...clustersByName.values()],
-  });
-};
 
 type RawAddrEntry =
   | {

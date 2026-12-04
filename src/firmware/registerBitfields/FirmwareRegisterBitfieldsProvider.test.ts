@@ -547,3 +547,38 @@ describe("FirmwareRegisterBitfieldsProvider budget required_value semantics", ()
     await provider.close();
   });
 });
+
+describe("FirmwareRegisterBitfieldsProvider derived peripheral read-only override", () => {
+  it("flags write_to_read_only_bitfield when a derived peripheral overrides <access> to read-only without restating registers", async () => {
+    const dir = await createTestTempDirectory("rea-fw-bitfields-periph-ro-");
+    const fwPath = join(dir, "ro_periph.bin");
+    const fw = Buffer.alloc(12, 0);
+    fw.writeUInt32LE(0x4001_0537, 0); // lui a0, 0x40010
+    fw.writeUInt32LE(0x0010_0593, 4); // addi a1, x0, 1
+    fw.writeUInt32LE(0x00b5_2023, 8); // sw a1, 0(a0) -> Q.R (0x40010000)
+    await writeFile(fwPath, fw);
+
+    const svd = `<device><size>32</size><access>read-write</access><peripherals><peripheral><name>P</name><baseAddress>0x40000000</baseAddress><registers><register><name>R</name><addressOffset>0</addressOffset><fields><field><name>EN</name><bitOffset>0</bitOffset><bitWidth>1</bitWidth></field></fields></register></registers></peripheral><peripheral derivedFrom="P"><name>Q</name><baseAddress>0x40010000</baseAddress><access>read-only</access></peripheral></peripherals></device>`;
+    const provider = new FirmwareRegisterBitfieldsProvider({
+      fileSystem: { lstat: handleBackedLstat, realpath, open },
+    });
+    const res = await provider.inspect(
+      inspectFirmwareRegisterBitfieldsInputSchema.parse({
+        path: fwPath,
+        architecture: "riscv32",
+        base_address: "0x80000000",
+        svd_xml: svd,
+      }),
+    );
+    expect(res.ok).toBe(true);
+    if (res.ok) {
+      expect(res.value.anomalies).toEqual([
+        expect.objectContaining({
+          code: "write_to_read_only_bitfield",
+          detail: expect.stringContaining("Q.R.EN"),
+        }),
+      ]);
+    }
+    await provider.close();
+  });
+});

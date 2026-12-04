@@ -1,9 +1,6 @@
 import type { ParseFailureError } from "../parseFailure.js";
 import { err, ok, type Result } from "../result.js";
-import {
-  buildClusterOwnerLinks,
-  mergeClusterScopes,
-} from "./firmwareSvdAddressMap.js";
+import { buildClusterOwnerLinks } from "./firmwareSvdAddressMap.js";
 import type {
   RawPeripheralTemplate,
   SvdClusterTemplate,
@@ -22,6 +19,7 @@ import {
   lookupDerivedClusterTargetSteps,
   makeClusterNode,
 } from "./firmwareSvdClusterLookup.js";
+import { mergeClusterScopesSteps } from "./firmwareSvdScopeMerge.js";
 import { expandScopeTemplateSteps } from "./firmwareSvdValueParsers.js";
 
 function* indexClusterInstancesSteps(
@@ -153,10 +151,10 @@ interface ClusterWorkState {
   readonly budget: SvdCharBudget;
 }
 
-const finishClusterNodeTask = (
+function* finishClusterNodeTaskSteps(
   ws: ClusterWorkState,
   task: ClusterNodeTask,
-): ParseFailureError<"limit"> | null => {
+): Generator<"step", ParseFailureError<"limit"> | null, void> {
   const { node } = task;
   ws.visiting.delete(node.id);
   const ownScope =
@@ -174,7 +172,11 @@ const finishClusterNodeTask = (
     ws.clusterMemo.set(node.id, { ...node.tpl, scope: ownScope });
     return null;
   }
-  const merged = mergeClusterScopes(baseTpl.scope, ownScope, ws.budget);
+  const merged = yield* mergeClusterScopesSteps(
+    baseTpl.scope,
+    ownScope,
+    ws.budget,
+  );
   if (!merged.ok) return merged.error;
   ws.clusterMemo.set(node.id, {
     ...node.tpl,
@@ -183,7 +185,7 @@ const finishClusterNodeTask = (
     scope: merged.value,
   });
   return null;
-};
+}
 
 function* stepClusterNodeTaskSteps(
   ws: ClusterWorkState,
@@ -191,7 +193,8 @@ function* stepClusterNodeTaskSteps(
   task: ClusterNodeTask,
 ): Generator<"step", ParseFailureError<"limit"> | null, void> {
   const { node } = task;
-  if (task.stage === "finish") return finishClusterNodeTask(ws, task);
+  if (task.stage === "finish")
+    return yield* finishClusterNodeTaskSteps(ws, task);
   if (ws.clusterMemo.has(node.id)) return null;
   const ref = node.tpl.derivedFrom;
   if (ws.visiting.has(node.id)) {

@@ -774,3 +774,86 @@ describe("firmwareRegisterBitfields iterative cluster lookup stack and cached ch
     }
   });
 });
+
+describe("firmwareRegisterBitfields peripheral default rebinding and partial cluster array overrides", () => {
+  it("rebinds inherited registers to derived peripheral <access>/<size> defaults and preserves non-overridden cluster <dim> members", () => {
+    const svd = `<device>
+      <size>32</size><access>read-write</access>
+      <peripherals>
+        <peripheral>
+          <name>P</name><baseAddress>0x40000000</baseAddress><size>8</size><access>read-write</access>
+          <registers>
+            <register>
+              <name>R_DEF</name><addressOffset>0x0</addressOffset>
+              <fields>
+                <field><name>LO</name><bitOffset>0</bitOffset><bitWidth>1</bitWidth></field>
+                <field><name>HI12</name><bitOffset>12</bitOffset><bitWidth>1</bitWidth></field>
+                <field><name>HI24</name><bitOffset>24</bitOffset><bitWidth>1</bitWidth></field>
+              </fields>
+            </register>
+            <register>
+              <name>R_EXP</name><addressOffset>0x4</addressOffset><size>32</size><access>read-write</access>
+              <fields><field><name>W0</name><bitOffset>0</bitOffset><bitWidth>1</bitWidth></field></fields>
+            </register>
+            <cluster>
+              <name>BASE_CL</name><addressOffset>0x100</addressOffset>
+              <register>
+                <name>R%s</name><dim>2</dim><dimIncrement>4</dimIncrement><addressOffset>0x0</addressOffset><size>32</size>
+                <fields><field><name>ORIG</name><bitOffset>0</bitOffset><bitWidth>1</bitWidth></field></fields>
+              </register>
+              <cluster>
+                <name>C%s</name><dim>2</dim><dimIncrement>0x10</dimIncrement><addressOffset>0x20</addressOffset>
+                <register><name>SUB</name><addressOffset>0x0</addressOffset><size>32</size><fields><field><name>CSUB</name><bitOffset>0</bitOffset><bitWidth>1</bitWidth></field></fields></register>
+              </cluster>
+            </cluster>
+            <cluster derivedFrom="BASE_CL">
+              <name>OVR_CL</name><addressOffset>0x200</addressOffset>
+              <register>
+                <name>R0</name><addressOffset>0x8</addressOffset><size>32</size>
+                <fields><field><name>OVR_R0</name><bitOffset>0</bitOffset><bitWidth>1</bitWidth></field></fields>
+              </register>
+              <cluster>
+                <name>C0</name><addressOffset>0x40</addressOffset>
+                <register><name>SUB</name><addressOffset>0x0</addressOffset><size>32</size><fields><field><name>OVR_C0</name><bitOffset>0</bitOffset><bitWidth>1</bitWidth></field></fields></register>
+              </cluster>
+            </cluster>
+          </registers>
+        </peripheral>
+        <peripheral derivedFrom="P">
+          <name>Q</name><baseAddress>0x40010000</baseAddress><size>16</size><access>read-only</access>
+        </peripheral>
+      </peripherals>
+    </device>`;
+
+    const catRes = parseSvdBitfieldCatalog({ svdXml: svd });
+    expect(catRes.ok).toBe(true);
+    if (!catRes.ok) return;
+    const specAt = (addr: bigint) => {
+      const e = catRes.value.byAddress.get(addr);
+      return e?.ambiguous === false ? e.spec : undefined;
+    };
+
+    const pDef = specAt(0x4000_0000n);
+    expect(pDef?.byteWidth).toBe(1);
+    expect(pDef?.fields.map((f) => f.name)).toEqual(["LO"]);
+    expect(pDef?.fields[0]?.access).toBe("read-write");
+
+    const qDef = specAt(0x4001_0000n);
+    expect(qDef?.byteWidth).toBe(2);
+    expect(qDef?.registerAccess).toBe("read-only");
+    expect(qDef?.fields.map((f) => f.name)).toEqual(["LO", "HI12"]);
+    expect(qDef?.fields.map((f) => f.access)).toEqual([
+      "read-only",
+      "read-only",
+    ]);
+
+    const qExp = specAt(0x4001_0004n);
+    expect(qExp?.byteWidth).toBe(4);
+    expect(qExp?.fields[0]?.access).toBe("read-write");
+
+    expect(specAt(0x4000_0204n)?.fields.map((f) => f.name)).toEqual(["ORIG"]);
+    expect(specAt(0x4000_0208n)?.fields.map((f) => f.name)).toEqual(["OVR_R0"]);
+    expect(specAt(0x4000_0230n)?.fields.map((f) => f.name)).toEqual(["CSUB"]);
+    expect(specAt(0x4000_0240n)?.fields.map((f) => f.name)).toEqual(["OVR_C0"]);
+  });
+});
