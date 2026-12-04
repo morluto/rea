@@ -562,6 +562,7 @@
 * **harmony:** collect runtime families during classification ([#15958](https://github.com/morluto/rea/issues/15958)) ([109c7c5](https://github.com/morluto/rea/commit/109c7c5ae3190d7e9fab7e5b8a34f708273bd01f))
 * **il2cpp:** pair member table widths with their sections ([#16432](https://github.com/morluto/rea/issues/16432)) ([4f4ff76](https://github.com/morluto/rea/commit/4f4ff767e8da2a62578cfbe7ea16e44f8d05e8fd))
 * **il2cpp:** select retained metadata rows directly ([#16081](https://github.com/morluto/rea/issues/16081)) ([a71a4b5](https://github.com/morluto/rea/commit/a71a4b55e9e97762928d08ec5117c8123c7f373c))
+* **il2cpp:** share indexed row projection schemas ([#16616](https://github.com/morluto/rea/issues/16616)) ([6193977](https://github.com/morluto/rea/commit/61939775ca0645ed57168cf490fa718364ea5070))
 * **il2cpp:** share metadata view state counts ([#15650](https://github.com/morluto/rea/issues/15650)) ([be205c9](https://github.com/morluto/rea/commit/be205c981c0aa24f9f454992c6e283f5d21360b3))
 * **image4:** share DER entry projection ([#16185](https://github.com/morluto/rea/issues/16185)) ([1018091](https://github.com/morluto/rea/commit/101809195508b9a98ac5bf4cd0871512f652cd10))
 * **image4:** share fixed-limit failure projection ([#15484](https://github.com/morluto/rea/issues/15484)) ([16b91f3](https://github.com/morluto/rea/commit/16b91f3e67ac0a1b98e53dea20592d926f40cfb5))
