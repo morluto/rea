@@ -348,12 +348,27 @@ describe("utmp diagnostics and bounds", () => {
 });
 
 describe("utmp field widths and byte order", () => {
-  it("keeps a negative timestamp negative", () => {
-    const bytes = recordBytes(glibc32, { seconds: -1 });
-    const result = parseUtmpFile(bytes, { source: "wtmp", profile: glibc32 });
-    if (!result.ok) throw new Error("expected a parsed record");
-    expect(result.value.records[0]?.timestampSeconds).toBe(-1);
-  });
+  it.each([glibc32, glibc32be])(
+    "reads $name's 32-bit tv_sec unsigned, past 2038",
+    (target) => {
+      // 2038-01-19T03:14:08Z, the first second past int32; glibc 2.40 declares
+      // this tv_sec `__uint32_t`.
+      const bytes = recordBytes(target, { seconds: 2_147_483_648 });
+      const result = parseUtmpFile(bytes, { source: "wtmp", profile: target });
+      if (!result.ok) throw new Error("expected a parsed record");
+      expect(result.value.records[0]?.timestampSeconds).toBe(2_147_483_648);
+    },
+  );
+
+  it.each([glibc64, musl64, musl64be])(
+    "keeps $name's negative 64-bit timestamp negative",
+    (target) => {
+      const bytes = recordBytes(target, { seconds: -1 });
+      const result = parseUtmpFile(bytes, { source: "wtmp", profile: target });
+      if (!result.ok) throw new Error("expected a parsed record");
+      expect(result.value.records[0]?.timestampSeconds).toBe(-1);
+    },
+  );
 
   it("sign-extends a 16-bit field at its declared width", () => {
     const result = parseUtmpFile(recordBytes(glibc32, { type: 0xffff }), {

@@ -464,10 +464,11 @@ const decodeRecords = (
     };
     // `ut_session` and `ut_tv` take the ABI's width; a 64-bit value Number cannot
     // hold exactly is reported beside the rounded one.
-    const wide = (name: string): number | null => {
+    const wide = (name: string, isSigned = true): number | null => {
       const member = present(name);
       if (member === undefined) return null;
       const bits = member.bytes === 4 ? 32 : 64;
+      if (!isSigned && bits === 32) return reader.u32(base + member.offset);
       return exactSigned(
         reader.word(base + member.offset, bits),
         bits,
@@ -498,9 +499,9 @@ const decodeRecords = (
       exitTermination: integer("ut_exit.e_termination", 16),
       exitCode: integer("ut_exit.e_exit", 16),
       session: wide("ut_session"),
-      // `tv_sec` is a signed `time_t`, so a pre-epoch or clock-change value stays
-      // negative instead of becoming a large positive one.
-      timestampSeconds: wide("ut_tv.tv_sec"),
+      // glibc 2.40 declares the 32-bit `tv_sec` `__uint32_t`, so it reaches 2106
+      // instead of wrapping in 2038; the 64-bit layouts keep a signed `time_t`.
+      timestampSeconds: wide("ut_tv.tv_sec", profile.timeBytes === 8),
       timestampMicroseconds: wide("ut_tv.tv_usec"),
       addressV6: members
         .filter(
