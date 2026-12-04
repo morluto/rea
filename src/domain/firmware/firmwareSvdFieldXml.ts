@@ -139,11 +139,15 @@ function* parseRawFieldEnumBlocksSteps(
     const derivedAttr = (
       enumContainer.getAttribute("derivedFrom") ?? ""
     ).trim();
-    if (derivedAttr.length > 0) budget.hasDerivedEnum = true;
+    const derivedFrom = derivedAttr.length > 0 ? derivedAttr : null;
+    if (derivedFrom !== null) budget.hasDerivedEnum = true;
+    if (name === null && derivedFrom === null && entriesRes.value.size === 0) {
+      continue;
+    }
     blocks.push({
       name,
       usage,
-      derivedFrom: derivedAttr.length > 0 ? derivedAttr : null,
+      derivedFrom,
       ownEntries: entriesRes.value,
     });
   }

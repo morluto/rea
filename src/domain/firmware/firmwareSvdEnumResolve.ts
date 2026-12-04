@@ -42,7 +42,6 @@ type UniqueFound = FoundEnumBlock | "AMBIGUOUS";
 
 interface FieldArrayEnumSummary {
   readonly hasDerived: boolean;
-  readonly hasRegisterLocalDerived: boolean;
   readonly byFieldAndEnum: ReadonlyMap<string, FoundEnumBlock>;
   readonly byEnumInReg: ReadonlyMap<string, UniqueFound>;
   readonly concreteNamedBlocks: readonly FoundEnumBlock[];
@@ -83,7 +82,6 @@ function* getFieldArraySummarySteps(
   const concreteNamedBlocks: FoundEnumBlock[] = [];
   const derivedNamedBlocks: FoundEnumBlock[] = [];
   let hasDerived = false;
-  let hasRegisterLocalDerived = false;
   let steps = 0;
 
   for (const field of fields) {
@@ -94,12 +92,7 @@ function* getFieldArraySummarySteps(
     for (let i = 0; i < blocks.length; i += 1) {
       if ((++steps & 0x1ff) === 0) yield "step";
       const b = blocks[i]!;
-      if (b.derivedFrom !== null) {
-        hasDerived = true;
-        if (b.derivedFrom.split(".").length - 1 < 2) {
-          hasRegisterLocalDerived = true;
-        }
-      }
+      if (b.derivedFrom !== null) hasDerived = true;
       if (b.name === null) continue;
       const lim = chargeSvdChars(
         state.budget,
@@ -121,7 +114,6 @@ function* getFieldArraySummarySteps(
 
   const summary: FieldArrayEnumSummary = {
     hasDerived,
-    hasRegisterLocalDerived,
     byFieldAndEnum,
     byEnumInReg,
     concreteNamedBlocks,
@@ -146,6 +138,7 @@ interface EnumResolveState {
   readonly globalBy1Part: Map<string, IndexSlot>;
   readonly globalBy3Part: Map<string, IndexSlot>;
   readonly pendingSharedSlots: PendingSharedSlot[];
+  readonly concreteMemo: WeakMap<SvdRawEnumBlock, ResolvedEnumBlock>;
   readonly blockMemo: Map<string, ResolvedEnumBlock>;
   readonly unresolved: Set<string>;
   readonly budget: SvdCharBudget;
@@ -300,6 +293,18 @@ const DEFAULT_EMPTY_BLOCK: ResolvedEnumBlock = {
   resolved: new Map(),
 };
 
+const resolveConcreteEnumBlock = (
+  state: EnumResolveState,
+  block: SvdRawEnumBlock,
+): ResolvedEnumBlock => {
+  let hit = state.concreteMemo.get(block);
+  if (hit === undefined) {
+    hit = { usage: block.usage ?? "read-write", resolved: block.ownEntries };
+    state.concreteMemo.set(block, hit);
+  }
+  return hit;
+};
+
 function* resolveEnumBlockSteps(
   state: EnumResolveState,
   startLoc: EnumBlockLoc,
@@ -308,16 +313,11 @@ function* resolveEnumBlockSteps(
   Result<ResolvedEnumBlock, ParseFailureError<"limit">>,
   void
 > {
+  if (startLoc.block.derivedFrom === null) {
+    return ok(resolveConcreteEnumBlock(state, startLoc.block));
+  }
   const cached = state.blockMemo.get(startLoc.key);
   if (cached !== undefined) return ok(cached);
-  if (startLoc.block.derivedFrom === null) {
-    const concrete: ResolvedEnumBlock = {
-      usage: startLoc.block.usage ?? "read-write",
-      resolved: startLoc.block.ownEntries,
-    };
-    state.blockMemo.set(startLoc.key, concrete);
-    return ok(concrete);
-  }
 
   const chain: EnumBlockLoc[] = [];
   const seen = new Set<string>();
@@ -326,17 +326,13 @@ function* resolveEnumBlockSteps(
 
   while (curr !== null) {
     if ((++state.steps & 0x3ff) === 0) yield "step";
+    if (curr.block.derivedFrom === null) {
+      base = resolveConcreteEnumBlock(state, curr.block);
+      break;
+    }
     const memoHit = state.blockMemo.get(curr.key);
     if (memoHit !== undefined) {
       base = memoHit;
-      break;
-    }
-    if (curr.block.derivedFrom === null) {
-      base = {
-        usage: curr.block.usage ?? "read-write",
-        resolved: curr.block.ownEntries,
-      };
-      state.blockMemo.set(curr.key, base);
       break;
     }
     const hopLim = chargeSvdChars(
@@ -363,6 +359,8 @@ function* resolveEnumBlockSteps(
 
   for (let i = chain.length - 1; i >= 0; i -= 1) {
     const node = chain[i]!;
+    const memoLim = chargeSvdChars(state.budget, node.key.length + 8);
+    if (memoLim !== null) return err(memoLim);
     const parts: ReadonlyMap<bigint, string>[] = [];
     if (base.resolved.size > 0) parts.push(base.resolved);
     if (node.block.ownEntries.size > 0) parts.push(node.block.ownEntries);
@@ -380,10 +378,18 @@ function* resolveFieldDerivedEnumsSteps(
   field: SvdBitfieldSpec,
 ): Generator<"step", Result<SvdFieldEnums, ParseFailureError<"limit">>, void> {
   const blocks = field.rawEnumBlocks ?? [];
+  const visitLim = chargeBulkChars(state.budget, blocks.length, 4);
+  if (visitLim !== null) return err(visitLim);
   const resolvedBlocks: ResolvedEnumBlock[] = [];
   for (let i = 0; i < blocks.length; i += 1) {
     if ((++state.steps & 0x3ff) === 0) yield "step";
     const block = blocks[i]!;
+    if (block.derivedFrom === null) {
+      if (block.ownEntries.size > 0) {
+        resolvedBlocks.push(resolveConcreteEnumBlock(state, block));
+      }
+      continue;
+    }
     const loc = toEnumBlockLoc(scope.pName, scope.reg, {
       fName: field.name,
       fBlocks: blocks,
@@ -445,6 +451,7 @@ export function* resolveCatalogFieldEnumsSteps(
     globalBy1Part: new Map(),
     globalBy3Part: new Map(),
     pendingSharedSlots: [],
+    concreteMemo: new WeakMap(),
     blockMemo: new Map(),
     unresolved,
     budget,
@@ -473,10 +480,10 @@ export function* resolveCatalogFieldEnumsSteps(
       if ((++state.steps & 0x3ff) === 0) yield "step";
       const summary = state.summaryMap.get(r.fields);
       if (summary === undefined || !summary.hasDerived) continue;
-      const canShare =
-        !summary.hasRegisterLocalDerived && r.clusterPath.length === 0;
+      const canShare = r.clusterPath.length === 0;
       let nextFields = canShare ? sharedRewritten.get(r.fields) : undefined;
       if (nextFields === undefined) {
+        const prevUnresolved = state.unresolved.size;
         const rwRes = yield* rewriteRegisterDerivedFieldsSteps(
           state,
           { pName: p.name, reg: r },
@@ -485,7 +492,7 @@ export function* resolveCatalogFieldEnumsSteps(
         if (!rwRes.ok) return rwRes.error;
         nextFields = rwRes.value;
         state.summaryMap.set(nextFields, summary);
-        if (canShare) {
+        if (canShare && state.unresolved.size === prevUnresolved) {
           sharedRewritten.set(r.fields, nextFields);
         }
       }

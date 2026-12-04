@@ -456,3 +456,70 @@ describe("firmwareRegisterBitfields SVD <cluster derivedFrom> inheritance and ca
     }
   });
 });
+
+describe("firmwareRegisterBitfields SVD concrete enum reuse and memo accounting", () => {
+  it("reuses concrete enum blocks across inherited registers without per-register memo blowup and charges derived memo growth", () => {
+    const emptyUnnamed = "<enumeratedValues/>".repeat(2_000);
+    const svd = `<device><peripherals><peripheral>
+      <name>P</name><baseAddress>0x40000000</baseAddress>
+      <registers>
+        <register>
+          <dim>2000</dim><dimIncrement>4</dimIncrement>
+          <name>R[%s]</name><addressOffset>0x0</addressOffset>
+          <fields>
+            <field>
+              <name>S</name><bitOffset>0</bitOffset><bitWidth>1</bitWidth>
+              <enumeratedValues><name>E</name><enumeratedValue><name>ON</name><value>1</value></enumeratedValue></enumeratedValues>
+            </field>
+            <field>
+              <name>T</name><bitOffset>1</bitOffset><bitWidth>1</bitWidth>
+              ${emptyUnnamed}
+              <enumeratedValues derivedFrom="S.E"/>
+            </field>
+          </fields>
+        </register>
+      </registers>
+    </peripheral></peripherals></device>`;
+
+    const res = parseSvdBitfieldCatalog({ svdXml: svd });
+    expect(res.ok).toBe(true);
+    if (res.ok) {
+      const rLast = res.value.byAddress.get(0x4000_0000n + 1999n * 4n);
+      expect(rLast?.ambiguous).toBe(false);
+      if (rLast?.ambiguous === false) {
+        expect(rLast.spec.fields[1]?.enums.read.get(1n)).toBe("ON");
+      }
+    }
+
+    // Unresolved local enum across many named blocks + inherited registers stops on max_svd_expanded_chars
+    const namedEmpty = Array.from(
+      { length: 400 },
+      (_, i) =>
+        `<enumeratedValues><name>N${String(i)}</name></enumeratedValues>`,
+    ).join("");
+    const badSvd = `<device><peripherals><peripheral>
+      <name>P</name><baseAddress>0x40000000</baseAddress>
+      <registers>
+        <register>
+          <dim>400</dim><dimIncrement>4</dimIncrement>
+          <name>R[%s]</name><addressOffset>0x0</addressOffset>
+          <fields>
+            <field>
+              <name>T</name><bitOffset>0</bitOffset><bitWidth>1</bitWidth>
+              ${namedEmpty}
+              <enumeratedValues derivedFrom="S.MISSING"/>
+            </field>
+          </fields>
+        </register>
+      </registers>
+    </peripheral></peripherals></device>`;
+    const limRes = parseSvdBitfieldCatalog({
+      svdXml: badSvd,
+      maxExpandedChars: 65_536,
+    });
+    expect(limRes.ok).toBe(false);
+    if (!limRes.ok && limRes.error.kind === "limit") {
+      expect(limRes.error.failure.limit.name).toBe("max_svd_expanded_chars");
+    }
+  });
+});
