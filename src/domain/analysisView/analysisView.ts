@@ -185,12 +185,6 @@ const unsupportedParent = (
     [{ path: ["view", "kind"], reason: "invalid_value" }],
   );
 
-/** Check a projector result against the result union before sealing it. */
-const sealProjected = (
-  projected: Result<UnsignedAnalysisView, AnalysisError>,
-): Result<AnalysisViewResult, AnalysisError> =>
-  projected.ok ? ok(sealAnalysisView(projected.value)) : projected;
-
 /** Named source owners for views that need no extra decoder or accumulator. */
 type RetainedViewProjector = (
   parent: AnalysisViewParent,
@@ -405,67 +399,56 @@ export const projectAnalysisView = (
         },
       ]),
     );
-  if (view.kind === "cyclonedx")
-    return sealProjected(projectCycloneDxView(parent, view));
-  if (view.kind === "recorded-array") {
-    return sealProjected(projectRecordedArrayView(parent, view));
-  }
+  const projected = projectSelectedAnalysisView(
+    parent,
+    view,
+    accumulators,
+    evidenceJsonPageBytes,
+  );
+  return projected.ok ? ok(sealAnalysisView(projected.value)) : projected;
+};
+
+const projectSelectedAnalysisView = (
+  parent: AnalysisViewParent,
+  view: AnalysisViewRequest,
+  accumulators: AnalysisViewAccumulators,
+  evidenceJsonPageBytes: number,
+): Result<UnsignedAnalysisView, AnalysisError> => {
+  if (view.kind === "cyclonedx") return projectCycloneDxView(parent, view);
+  if (view.kind === "recorded-array")
+    return projectRecordedArrayView(parent, view);
   if (view.kind === "evidence-json")
-    return sealProjected(
-      projectEvidenceJsonView(parent, view, evidenceJsonPageBytes),
-    );
-  if (view.kind === "javascript-routes") {
-    const projected = projectJavaScriptRoutesView(parent, view);
-    return sealProjected(projected);
-  }
-  if (view.kind === "web-bundle") {
-    const projected = projectWebBundleView(parent, view);
-    return sealProjected(projected);
-  }
-  if (isGroupingView(view)) {
-    const grouped = projectGroupingView(parent, view, accumulators);
-    return sealProjected(grouped);
-  }
-  if (parent.operation === "inspect_web_network_capture") {
-    const projected = projectWebNetworkCaptureView(parent, view);
-    return sealProjected(projected);
-  }
-  if (parent.operation === "inspect_pcap_capture") {
-    const projected = projectPcapCaptureView(parent, view);
-    return sealProjected(projected);
-  }
+    return projectEvidenceJsonView(parent, view, evidenceJsonPageBytes);
+  if (view.kind === "javascript-routes")
+    return projectJavaScriptRoutesView(parent, view);
+  if (view.kind === "web-bundle") return projectWebBundleView(parent, view);
+  if (isGroupingView(view))
+    return projectGroupingView(parent, view, accumulators);
+  if (parent.operation === "inspect_web_network_capture")
+    return projectWebNetworkCaptureView(parent, view);
+  if (parent.operation === "inspect_pcap_capture")
+    return projectPcapCaptureView(parent, view);
   if (parent.operation === "inspect_byte_entropy") {
     const report = readByteEntropyParent(parent);
     if (!report.ok) return report;
-    const projected = projectByteEntropyView(parent, report.value, view);
-    return sealProjected(projected);
+    return projectByteEntropyView(parent, report.value, view);
   }
   if (parent.operation === "inspect_binary_layout") {
     const layout = readBinaryLayoutParent(parent);
     if (!layout.ok) return layout;
-    const projected = projectBinaryLayoutView(parent, layout.value, view);
-    return sealProjected(projected);
+    return projectBinaryLayoutView(parent, layout.value, view);
   }
   if (parent.operation === "analyze_javascript_application") {
     const analysis = readJavaScriptParent(parent);
     if (!analysis.ok) return analysis;
-    const projected = projectJavaScriptApplicationView(
-      parent,
-      analysis.value,
-      view,
-    );
-    return sealProjected(projected);
+    return projectJavaScriptApplicationView(parent, analysis.value, view);
   }
   if (parent.operation === "analyze_function") {
     const native = readFunctionDossierParent(parent);
     if (!native.ok) return native;
-    const projected = projectNativeFunctionView(parent, native.value, view);
-    return sealProjected(projected);
+    return projectNativeFunctionView(parent, native.value, view);
   }
   const project = retainedViewProjectors.get(parent.operation);
-  if (project !== undefined) {
-    const projected = project(parent, view);
-    return sealProjected(projected);
-  }
+  if (project !== undefined) return project(parent, view);
   return err(unsupportedParent(parent, view));
 };
