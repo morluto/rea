@@ -808,6 +808,20 @@ const unalignedExternalKernel = fitFixture({
   images: [{ name: "kernel", data: FIT_KERNEL.subarray(0, 997) }],
   mode: "position",
 });
+const legacyExternalDevicetree = fitFixture({
+  images: [
+    {
+      name: "fdt",
+      // A 113-byte blob needs three bytes in mkimage 2023.01.
+      data: devicetreeFixture({
+        name: "",
+        properties: { abcdefgh: cells(0) },
+      }),
+      properties: { type: dtString("flat_dt") },
+    },
+  ],
+  mode: "offset",
+});
 // A 108-byte blob distinguishes four- from eight-byte alignment.
 const devicetreeForAlignment = devicetreeFixture({
   name: "",
@@ -871,6 +885,18 @@ it.each([
     fit: linkedExternalDevicetree,
     trailing: Buffer.alloc(4),
     complete: true,
+  },
+  {
+    name: "external devicetree with legacy mkimage padding",
+    fit: legacyExternalDevicetree,
+    trailing: Buffer.alloc(3),
+    complete: true,
+  },
+  {
+    name: "external devicetree between two valid padding lengths",
+    fit: legacyExternalDevicetree,
+    trailing: Buffer.alloc(4),
+    complete: false,
   },
   {
     name: "external devicetree with too many zero bytes",

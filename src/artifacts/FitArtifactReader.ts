@@ -46,13 +46,13 @@ const unexposedTrailingBytes = async (
   { handle, assertActive }: FitCarrierRead,
   {
     extent,
-    trailingPaddingBytes,
-  }: Pick<FitStructure, "extent" | "trailingPaddingBytes">,
+    trailingPaddingLengths,
+  }: Pick<FitStructure, "extent" | "trailingPaddingLengths">,
   fileSize: number,
 ): Promise<string | undefined> => {
   const trailing = fileSize - extent;
   if (trailing <= 0) return undefined;
-  if (trailing === trailingPaddingBytes) {
+  if (trailingPaddingLengths.includes(trailing)) {
     const padding = await readFileHandleRange(
       handle,
       extent,
