@@ -615,6 +615,7 @@
 * **iso9660:** reuse unpaired surrogate matcher ([#15902](https://github.com/morluto/rea/issues/15902)) ([8333d1c](https://github.com/morluto/rea/commit/8333d1c655a07176f9c1f03826409eb576381abc))
 * **iso9660:** share timestamp formatting ([#16226](https://github.com/morluto/rea/issues/16226)) ([dc6f34c](https://github.com/morluto/rea/commit/dc6f34cad7ad3afc508a4f334c092540a8f6386e))
 * **javascript:** count version comparison outcomes together ([#16057](https://github.com/morluto/rea/issues/16057)) ([345caad](https://github.com/morluto/rea/commit/345caadc6c69ebfb85362efc87e6d790d0564dea))
+* **javascript:** derive the reconstruction result from its canonical schema ([#16705](https://github.com/morluto/rea/issues/16705)) ([b8492da](https://github.com/morluto/rea/commit/b8492dac721686b2bf7a3526e1e546a72ec607ed))
 * **javascript:** pass unmatched application nodes directly ([#16694](https://github.com/morluto/rea/issues/16694)) ([e32651e](https://github.com/morluto/rea/commit/e32651e413c6dbec84315d969a649341b4264804))
 * **javascript:** reuse authenticated comparison source projection ([#16024](https://github.com/morluto/rea/issues/16024)) ([880d032](https://github.com/morluto/rea/commit/880d0325597297e50caf63bebdc76e0fe9e71747))
 * **javascript:** reuse invalid source-map projection ([#16265](https://github.com/morluto/rea/issues/16265)) ([100dcab](https://github.com/morluto/rea/commit/100dcabeb615dda73d0034e473bd89fcfc9a3938))
