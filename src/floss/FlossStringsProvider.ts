@@ -54,7 +54,10 @@ import {
   AnalysisError,
   primaryAnalysisError,
 } from "../domain/analysisErrorBase.js";
-import type { AnalysisErrorOptions } from "../domain/analysisErrorBase.js";
+import type {
+  AnalysisCapturedOutput,
+  AnalysisErrorOptions,
+} from "../domain/analysisErrorBase.js";
 import { analysisErrorWithCancellation } from "../domain/analysisErrorCancellation.js";
 import {
   AnalysisCapabilityUnavailableError,
@@ -337,6 +340,23 @@ const limitations = (
     : []),
 ];
 
+/**
+ * The supervisor does not capture stdout when a sink consumes it, so a run
+ * whose document is refused reports the bytes the sink received, which
+ * `max_output_bytes` already bounds.
+ */
+const sinkCapturedOutput = (
+  snapshot: ProviderProcessSnapshot,
+  stdout: OwnedCommandStdoutBytes,
+): AnalysisCapturedOutput => {
+  const bytes = stdout.bytes;
+  return {
+    ...capturedProviderOutput(snapshot),
+    stdout: bytes.toString("utf8"),
+    stdout_bytes: bytes.byteLength,
+  };
+};
+
 /** Runs the caller-selected floss command against one stable local file. */
 export class FlossStringsProvider implements FlossStringsPort {
   readonly identity = FLOSS_PROVIDER_IDENTITY;
@@ -526,7 +546,7 @@ export class FlossStringsProvider implements FlossStringsPort {
           new AnalysisOutputError(
             OPERATION,
             restoreCallerPath(parsed.error, target),
-            { capturedOutput: capturedProviderOutput(observedSnapshot) },
+            { capturedOutput: sinkCapturedOutput(observedSnapshot, stdout) },
           ),
         );
       return ok(parsed.value);

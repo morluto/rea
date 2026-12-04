@@ -253,6 +253,12 @@ describe("inspect_floss_strings with a FLOSS stand-in", () => {
     const { sample, service } = await fixture("garbage");
     const result = await service.inspect({ path: sample });
     expect(!result.ok && result.error._tag).toBe("AnalysisOutputError");
+    if (result.ok) return;
+    // The refused document stays in the failure's captured stdout.
+    expect(result.error.capturedOutput).toMatchObject({
+      stdout: "this is not json\n",
+      stdout_bytes: Buffer.byteLength("this is not json\n"),
+    });
   });
 
   it("refuses a snapshot that changed during the run", async () => {
