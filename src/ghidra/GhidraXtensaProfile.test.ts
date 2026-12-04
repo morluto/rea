@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { parseConfig } from "../config/parseConfig.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
+import { ok } from "../domain/result.js";
 import type {
   BinaryTarget,
   XtensaElfMetadata,
@@ -11,15 +12,31 @@ import { IdaProvider } from "../ida/IdaProvider.js";
 import { KunaProvider } from "../kuna/KunaProvider.js";
 import { silentLogger } from "../logger.js";
 import { ghidraProfileInstallationHost as host } from "./GhidraInstallation.fixture.js";
+import type { GhidraClientOptions } from "./GhidraClientTypes.js";
 import { GhidraProvider } from "./GhidraProvider.js";
-import { ghidraXtensaLimitations } from "./GhidraXtensaProfile.js";
+import type { GhidraProviderClientFactory } from "./GhidraProviderClient.js";
+import { GHIDRA_SESSION_CAPABILITIES } from "./GhidraSessionValues.js";
+import {
+  ghidraXtensaCall0Limitations,
+  type GhidraXtensaCall0Report,
+} from "./GhidraXtensaProfile.js";
 
-const configFor = () => {
-  const parsed = parseConfig({ GHIDRA_INSTALL_DIR: "/ghidra" });
+const configFor = (environment: NodeJS.ProcessEnv = {}) => {
+  const parsed = parseConfig({ GHIDRA_INSTALL_DIR: "/ghidra", ...environment });
   if (!parsed.ok) throw parsed.error;
   return parsed.value;
 };
-const ghidra = () => new GhidraProvider(configFor(), silentLogger, {}, host);
+const ghidra = (
+  environment: NodeJS.ProcessEnv = {},
+  clientFactory?: GhidraProviderClientFactory,
+) =>
+  new GhidraProvider(
+    configFor(environment),
+    silentLogger,
+    {},
+    host,
+    clientFactory,
+  );
 
 /** ESP-IDF ESP32/S2/S3 application headers: ELF32 LE ET_EXEC, e_flags 0x300. */
 const HEADER = {
@@ -68,15 +85,6 @@ describe("Ghidra Xtensa .xtensa.info admission", () => {
       });
     },
   );
-
-  it("limits call0 data flow across calls and leaves windowed code unlimited", () => {
-    expect(ghidraXtensaLimitations(target())).toEqual([]);
-    const [limitation, ...rest] = ghidraXtensaLimitations(target(CALL0));
-    expect(rest).toEqual([]);
-    expect(limitation).toMatch(/^Call0 ABI \(ABI=1 in \.xtensa\.info\):/u);
-    expect(limitation).toContain("a8-a11");
-    expect(limitation).toContain("a12-a15");
-  });
 
   // Each case changes one declaration of an admitted target. The second column
   // is what the refusal must name: the offending value or the reader's reason.
@@ -193,5 +201,176 @@ describe("Ghidra Xtensa .xtensa.info admission", () => {
       status: "unsupported",
       code: "architecture_unsupported",
     });
+  });
+});
+
+const CALL0_REPORT: GhidraXtensaCall0Report = {
+  policy: "call0-prototype-v1",
+  functions: 4,
+  definitions: 1,
+};
+
+/** The handshake of a header-selected import; `reported` is the call0 report. */
+const session = (reported: GhidraXtensaCall0Report | undefined) => ({
+  name: "REA Ghidra bridge" as const,
+  run_id: "11111111-1111-4111-8111-111111111111",
+  profile_digest: "b".repeat(64),
+  provider: { id: "ghidra" as const, version: "12.2" },
+  read_only: false as const,
+  analysis_complete: true,
+  analysis_timed_out: false,
+  capabilities: [...GHIDRA_SESSION_CAPABILITIES],
+  target: {
+    name: "firmware.elf",
+    language_id: "Xtensa:LE:32:default",
+    compiler_spec_id: "default",
+    image_base: "0x0",
+    default_address_space: "ram",
+    sha256: "a".repeat(64),
+  },
+  ...(reported === undefined ? {} : { xtensa_call0_prototype: reported }),
+});
+
+/** A client whose stub handshake reports `reported`; counts each lifecycle step. */
+const call0Session = async (
+  value: BinaryTarget,
+  reported: GhidraXtensaCall0Report | undefined,
+  profileFor: BinaryTarget = value,
+) => {
+  const counts = { starts: 0, calls: 0, closes: 0 };
+  const launches: GhidraClientOptions[] = [];
+  const provider = ghidra({}, (options) => {
+    launches.push(options);
+    return {
+      start: () => {
+        counts.starts++;
+        return Promise.resolve(ok(session(reported)));
+      },
+      callTool: () => {
+        counts.calls++;
+        return Promise.resolve(ok(null));
+      },
+      close: () => {
+        counts.closes++;
+        return Promise.resolve(ok(null));
+      },
+    };
+  });
+  const resolved = await provider.resolveAnalysisProfile(profileFor);
+  if (!resolved.ok || resolved.value.profile === null)
+    throw new Error("expected an Xtensa profile");
+  return {
+    counts,
+    launches,
+    profile: resolved.value.profile,
+    client: provider.createClient(value, resolved.value.profile),
+  };
+};
+
+const delivered = async (
+  client: Awaited<ReturnType<typeof call0Session>>["client"],
+) => {
+  try {
+    const health = await client.execute("health", {});
+    if (!health.ok) throw health.error;
+    return health.value.limitations;
+  } finally {
+    await client.close();
+  }
+};
+
+describe("Ghidra Xtensa call0 prototype", () => {
+  it("commits the call0 prototype only for call0 and keeps the header-selected language", async () => {
+    const call0 = await call0Session(target(CALL0), CALL0_REPORT);
+    expect(call0.profile.parameters).toMatchObject({
+      language_id: "auto-from-header",
+      compiler_spec_id: "auto-default",
+      xtensa_call0_prototype: "call0-prototype-v1",
+    });
+    const windowed = await call0Session(target(), undefined);
+    expect(windowed.profile.parameters).not.toHaveProperty(
+      "xtensa_call0_prototype",
+    );
+    expect(windowed.profile.digest).not.toBe(call0.profile.digest);
+  });
+
+  it("launches the call0 prototype and delivers its reported outcome", async () => {
+    const { client, launches } = await call0Session(
+      target(CALL0),
+      CALL0_REPORT,
+    );
+    const limitations = await delivered(client);
+    expect(launches).toEqual([
+      expect.objectContaining({
+        launcher: expect.objectContaining({
+          options: expect.objectContaining({ xtensaCall0: true }),
+        }),
+      }),
+    ]);
+    expect(limitations).toEqual(
+      expect.arrayContaining([
+        ...ghidraXtensaCall0Limitations(true, CALL0_REPORT),
+      ]),
+    );
+    expect(limitations).toContain(
+      "Call0 prototype outcome: 4 functions and 1 function definitions use __call0.",
+    );
+  });
+
+  it("launches windowed targets without the prototype or its limitations", async () => {
+    const { client, launches } = await call0Session(target(), undefined);
+    const limitations = await delivered(client);
+    expect(launches[0]?.launcher).not.toHaveProperty("options.xtensaCall0");
+    expect(limitations.join("\n")).not.toContain("Call0");
+  });
+
+  it.each([
+    {
+      reason: "a call0 session without a prototype report",
+      value: target(CALL0),
+      reported: undefined,
+    },
+    {
+      reason: "a call0 prototype reported by a windowed session",
+      value: target(),
+      reported: CALL0_REPORT,
+    },
+  ] as const)("rejects $reason", async ({ value, reported }) => {
+    const { counts, client } = await call0Session(value, reported);
+    const failed = await client.execute("list_procedures", {});
+    expect(failed.ok).toBe(false);
+    if (!failed.ok) expect(failed.error._tag).toBe("ProviderAdapterError");
+    expect(counts).toEqual({ starts: 1, calls: 0, closes: 1 });
+  });
+
+  it("refuses a profile whose call0 policy disagrees with the target", async () => {
+    for (const [value, profileFor] of [
+      [target(CALL0), target()],
+      [target(), target(CALL0)],
+    ] as const) {
+      const { counts, client } = await call0Session(
+        value,
+        CALL0_REPORT,
+        profileFor,
+      );
+      const failed = await client.execute("health", {});
+      expect(failed.ok).toBe(false);
+      expect(counts.starts).toBe(0);
+    }
+  });
+
+  it("refuses call0 in existing-project mode, which runs no post-analysis script", async () => {
+    const resolved = await ghidra({
+      REA_GHIDRA_PROJECT_PATH: "/projects/target.gpr",
+    }).resolveAnalysisProfile(target(CALL0));
+    expect(resolved.ok).toBe(false);
+    if (!resolved.ok)
+      expect(projectAnalysisError(resolved.error)).toMatchObject({
+        details: {
+          settings: [
+            expect.objectContaining({ setting: "REA_GHIDRA_PROJECT_PATH" }),
+          ],
+        },
+      });
   });
 });

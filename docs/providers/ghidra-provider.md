@@ -44,8 +44,12 @@ linked file. REA refuses a file that declares absolute literals, because
 Ghidra's Xtensa language computes every L32R address from the instruction's
 address and never reads `LITBASE`. It also refuses a file whose section is
 missing or unreadable or declares other values. No setting changes this check.
-A call0 file opens with a limitation: Ghidra's default calling convention
-assumes that a8-a11, not a12-a15, keep their values across a call. A `0`
+For a call0 file, REA assigns Ghidra's `__call0` prototype to every function,
+external function and function definition after analysis. Calls then preserve
+a12-a15, as call0 does; Ghidra's default prototype preserves a8-a11 instead. A
+call to an address with no function, such as an ESP8266 mask-ROM routine,
+keeps the default prototype. Existing-project mode refuses call0 files, because
+it runs no post-analysis script. A `0`
 declaration states the toolchain's literal mode; it does not prove that
 hand-written code never sets `LITBASE`. Processor extensions and
 calling-convention compatibility remain specific to the selected Ghidra

@@ -111,7 +111,12 @@ import {
   ghidraRiscvLoadPreparationLimitations,
   ghidraRiscvLoadPreparationParameters,
 } from "./GhidraRiscvProfile.js";
-import { ghidraXtensaLimitations } from "./GhidraXtensaProfile.js";
+import {
+  GHIDRA_XTENSA_CALL0_PROTOTYPE,
+  ghidraXtensaCall0Failure,
+  ghidraXtensaCall0Limitations,
+  isGhidraXtensaCall0Target,
+} from "./GhidraXtensaProfile.js";
 import { ghidraPePdbLimitations } from "./GhidraPeProfile.js";
 import {
   ghidraKnownProviderDefectLimitations,
@@ -434,6 +439,21 @@ export const createGhidraProviderClient = (input: {
         },
       }),
     );
+  const call0 = isGhidraXtensaCall0Target(target);
+  // The call0 report binds in both directions.
+  if (
+    call0 !==
+    (committedProfile.parameters.xtensa_call0_prototype ===
+      GHIDRA_XTENSA_CALL0_PROTOTYPE)
+  )
+    return err(
+      new ProviderAdapterError("ghidra", "open_binary", {
+        diagnostics: {
+          reason:
+            "Resolve the Xtensa call0 prototype policy into the analysis profile before opening the session.",
+        },
+      }),
+    );
   const riscvCallingConvention = ghidraRiscvCallingConvention(target);
   if (
     riscvCallingConvention !==
@@ -605,6 +625,8 @@ export const createGhidraProviderClient = (input: {
   const softFloatLimitations: string[] = [
     ...ghidraMipsSoftFloatLimitations(softFloat),
   ];
+  // Replaced by the reported prototype outcome once the handshake is checked.
+  const call0Limitations: string[] = [...ghidraXtensaCall0Limitations(call0)];
   // Replaced by the reported preparation and prototype outcomes once the
   // handshake is checked.
   const riscvPolicyLimitations: string[] = [
@@ -661,7 +683,6 @@ export const createGhidraProviderClient = (input: {
     ...ghidraMipsRelocatableLimitations(target),
     ...ghidraMipsSharedLimitations(target),
     ...ghidraRiscvLimitations(target),
-    ...ghidraXtensaLimitations(target),
   ];
   const providerLimitations =
     installation.platform === "win32"
@@ -748,6 +769,7 @@ export const createGhidraProviderClient = (input: {
         ? { pspExtension: pspExtension.data }
         : {}),
       ...(softFloat ? { mipsSoftFloat: true as const } : {}),
+      ...(call0 ? { xtensaCall0: true as const } : {}),
       ...(elfImageBase === undefined ? {} : { elfImageBase }),
       ...(riscvCallingConvention === undefined
         ? {}
@@ -945,7 +967,8 @@ export const createGhidraProviderClient = (input: {
         ghidraRiscvCallingConventionFailure(
           riscvCallingConvention,
           info.riscv_calling_convention,
-        );
+        ) ??
+        ghidraXtensaCall0Failure(call0, info.xtensa_call0_prototype);
       extensionFailure =
         ghidraExtensionFailure(
           extensions,
@@ -978,6 +1001,12 @@ export const createGhidraProviderClient = (input: {
             softFloat,
             info.mips_soft_float_storage,
           ),
+        );
+      if (extensionFailure === undefined)
+        call0Limitations.splice(
+          0,
+          call0Limitations.length,
+          ...ghidraXtensaCall0Limitations(call0, info.xtensa_call0_prototype),
         );
       if (extensionFailure === undefined)
         riscvPolicyLimitations.splice(
@@ -1056,6 +1085,7 @@ export const createGhidraProviderClient = (input: {
       ...(psp ? GHIDRA_PSP_LIMITATIONS : []),
       ...softFloatLimitations,
       ...riscvPolicyLimitations,
+      ...call0Limitations,
       ...ghidraExtensionLimitations(extensions),
       ...seedLimitations,
       ...disabledAnalyzerLimitations,

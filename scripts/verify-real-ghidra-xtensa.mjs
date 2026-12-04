@@ -17,17 +17,28 @@ import { canonicalOutputSchema } from "./lib/canonical-output-schema.mjs";
 import { inspectVerifierGhidraInstallation } from "./lib/ghidra-installation-inspection.mjs";
 import {
   assertXtensaCFixturePseudocode,
+  assertXtensaCall0CFixturePseudocode,
+  assertXtensaCall0FixtureInstructions,
+  assertXtensaCall0FixturePseudocode,
   assertXtensaFixtureInstructions,
   assertXtensaFixturePseudocode,
   inspectXtensaReadelf,
+  xtensaCall0KeptValue,
+  xtensaCall0RomKeptValue,
   XTENSA_COMPILER_SPEC,
   XTENSA_LANGUAGE,
 } from "../tests/conformance/ghidra/xtensa-checks.mjs";
 import {
   buildXtensaCFixture,
+  buildXtensaCall0CFixture,
   mutateXtensaFixture,
+  writeXtensaCall0Fixture,
   writeXtensaFixture,
   XTENSA_C_FIXTURE_VALUES,
+  XTENSA_CALL0_C_FIXTURE_VALUES,
+  XTENSA_CALL0_FIXTURE_INSTRUCTIONS,
+  XTENSA_CALL0_FIXTURE_SYMBOLS,
+  XTENSA_CALL0_FIXTURE_VALUES,
   XTENSA_FIXTURE_ADDEND,
   XTENSA_FIXTURE_INSTRUCTIONS,
   XTENSA_FIXTURE_LITERAL,
@@ -160,21 +171,22 @@ try {
     "REA ELF interpretation disagrees with readelf",
   );
   const symbol = (name) => hex(XTENSA_FIXTURE_SYMBOLS[name].address);
-  const assertProfile = (profile) => {
+  const assertProfile = (profile, abi = "windowed") => {
     assert.equal(profile.provider.id, "ghidra");
     assert.equal(profile.provider.version, installation.providerVersion);
-    // Admission leaves the profile as #11178 resolves it: Ghidra's ELF loader
-    // selects the language from the header.
+    // Ghidra's ELF loader selects the language from the header, as #11178
+    // resolves it; only the call0 prototype policy adds a parameter.
     assert.deepEqual(
       Object.fromEntries(
-        Object.entries(profile.parameters).filter(([key]) =>
-          [
-            "target_format",
-            "architecture",
-            "loader",
-            "language_id",
-            "compiler_spec_id",
-          ].includes(key),
+        Object.entries(profile.parameters).filter(
+          ([key]) =>
+            [
+              "target_format",
+              "architecture",
+              "loader",
+              "language_id",
+              "compiler_spec_id",
+            ].includes(key) || key.startsWith("xtensa"),
         ),
       ),
       {
@@ -183,25 +195,21 @@ try {
         loader: "auto-from-header",
         language_id: "auto-from-header",
         compiler_spec_id: "auto-default",
+        ...(abi === "call0"
+          ? { xtensa_call0_prototype: "call0-prototype-v1" }
+          : {}),
       },
     );
-    assert.ok(
-      Object.keys(profile.parameters).every((key) => !key.startsWith("xtensa")),
-      "Xtensa admission must not add profile parameters",
-    );
   };
-  const assertEvidence = (evidence, sha256) => {
+  const assertEvidence = (evidence, sha256, abi) => {
     assert.equal(evidence.provider.id, "ghidra");
     assert.equal(evidence.subject.identity.architecture, "xtensa");
     assert.equal(evidence.subject.identity.sha256, sha256);
-    assertProfile(evidence.analysis_profile);
+    assertProfile(evidence.analysis_profile, abi);
   };
-  const call = async (
-    name,
-    args = {},
-    sha256 = fixture.sha256,
-    { evidence = false } = {},
-  ) => {
+  // Results of the open target: its Evidence is checked against its ABI lane.
+  let opened = { sha256: fixture.sha256, abi: "windowed" };
+  const evidenceOf = async (name, args = {}) => {
     const reply = await client.callTool(
       { name, arguments: args },
       { timeout: 240000, signal: commandInterruption.signal },
@@ -219,16 +227,25 @@ try {
     const validate = validators.get(name);
     assert.ok(validate, `${name} missing from advertised catalog`);
     assert.ok(validate(textual), `${name}: ${JSON.stringify(validate.errors)}`);
-    if (!lifecycle) assertEvidence(admitted, sha256);
-    return lifecycle || evidence ? admitted : admitted.normalized_result;
+    if (!lifecycle) assertEvidence(admitted, opened.sha256, opened.abi);
+    return admitted;
   };
-  const CALL0_LIMITATION = "Call0 ABI (ABI=1 in .xtensa.info):";
+  const call = async (name, args = {}) => {
+    const admitted = await evidenceOf(name, args);
+    return ["open_binary", "close_binary", "binary_session"].includes(name)
+      ? admitted
+      : admitted.normalized_result;
+  };
+  const open = (path, sha256, abi = "windowed", extra = {}) => {
+    opened = { sha256, abi };
+    return call("open_binary", { path, provider_id: "ghidra", ...extra });
+  };
   // An MCP session states its shared limitations once in a retained record
   // that each result links; follow the link as an agent would. The CLI keeps
   // them inline.
   const SESSION_REFERENCE =
     /^\d+ session limitations also apply; they are stated once in linked Evidence (ev_[a-f0-9]{64})\./u;
-  const call0Limitations = async (evidence) => {
+  const deliveredLimitations = async (evidence) => {
     const limitations = [];
     for (const item of evidence.limitations) {
       const reference = SESSION_REFERENCE.exec(item);
@@ -253,15 +270,16 @@ try {
       assert.equal(selection.records.length, 1);
       limitations.push(...parseEvidence(selection.records[0]).limitations);
     }
-    return limitations.filter((item) => item.startsWith(CALL0_LIMITATION));
+    return limitations;
   };
+  const call0Limitations = async (evidence) =>
+    (await deliveredLimitations(evidence)).filter((item) =>
+      /call0/iu.test(item),
+    );
 
-  const opened = await call("open_binary", {
-    path: fixture.path,
-    provider_id: "ghidra",
-  });
-  assert.equal(opened.architecture, "xtensa");
-  assert.equal(opened.sha256, fixture.sha256);
+  const openedTarget = await open(fixture.path, fixture.sha256);
+  assert.equal(openedTarget.architecture, "xtensa");
+  assert.equal(openedTarget.sha256, fixture.sha256);
   const image = await call("inspect_native_load_image");
   assert.equal(image.observations.language_id, XTENSA_LANGUAGE);
   assert.equal(image.observations.compiler_spec_id, XTENSA_COMPILER_SPEC);
@@ -318,12 +336,10 @@ try {
     literal: XTENSA_FIXTURE_LITERAL,
     addend: XTENSA_FIXTURE_ADDEND,
   });
-  const dossierEvidence = await call(
-    "analyze_function",
-    { procedure: symbol("rea_xtensa_entry"), detail: "complete" },
-    fixture.sha256,
-    { evidence: true },
-  );
+  const dossierEvidence = await evidenceOf("analyze_function", {
+    procedure: symbol("rea_xtensa_entry"),
+    detail: "complete",
+  });
   assert.deepEqual(await call0Limitations(dossierEvidence), []);
   const dossier = functionDossierSchema.parse(
     dossierEvidence.normalized_result,
@@ -384,56 +400,11 @@ try {
   assertProfile(snapshot.binding.analysis_profile);
   for (const record of snapshot.evidence_bundle.records)
     assertEvidence(parseEvidence(record), fixture.sha256);
-  await call("open_binary", {
-    path: fixture.path,
-    provider_id: "ghidra",
+  await open(fixture.path, fixture.sha256, "windowed", {
     snapshot_path: snapshotPath,
   });
   assert.deepEqual(await call("list_procedures"), procedures);
   await call("close_binary");
-
-  // A call0 declaration opens with its limitation; the instructions are the
-  // windowed fixture's, so this checks admission, not call0 code generation.
-  const call0Bytes = mutateXtensaFixture(sourceBytes, { abi: "1" });
-  const call0Path = join(workspace, "call0.elf");
-  await writeFile(call0Path, call0Bytes);
-  const call0Sha256 = createHash("sha256").update(call0Bytes).digest("hex");
-  await call("open_binary", { path: call0Path, provider_id: "ghidra" });
-  const call0Evidence = await call(
-    "analyze_function",
-    { procedure: symbol("rea_xtensa_entry"), detail: "complete" },
-    call0Sha256,
-    { evidence: true },
-  );
-  const call0Mcp = await call0Limitations(call0Evidence);
-  assert.equal(call0Mcp.length, 1);
-  assert.equal(
-    functionDossierSchema.parse(call0Evidence.normalized_result).procedure
-      .address,
-    dossier.procedure.address,
-  );
-  await call("close_binary");
-  const call0Cli = parseEvidence(
-    JSON.parse(
-      (
-        await owned.exec(
-          process.execPath,
-          [
-            entrypoint,
-            "function",
-            call0Path,
-            "rea_xtensa_entry",
-            "--provider",
-            "ghidra",
-            "--json",
-          ],
-          { env, timeout: 240000, maxBuffer: 16 * 1024 * 1024 },
-        )
-      ).stdout,
-    ),
-  );
-  assertEvidence(call0Cli, call0Sha256);
-  assert.deepEqual(await call0Limitations(call0Cli), call0Mcp);
 
   for (const { command, operands } of [
     { command: "search", operands: ["rea_xtensa_", "--kind", "procedures"] },
@@ -492,27 +463,243 @@ try {
       "CLI/MCP parity with output-schema validation",
       "snapshot save and reopen",
       "declaration-mutated refusals through CLI and MCP",
-      "call0 declaration admitted with its limitation through CLI and MCP; windowed has none",
+      "windowed Evidence carries no call0 prototype or limitation",
     ],
     entry_pseudocode: entryCode,
     refusals,
-    call0: {
-      sha256: call0Sha256,
-      limitation: call0Mcp[0],
-    },
     original_unchanged: true,
   });
 
-  const compiler = process.env.REA_XTENSA_CC;
-  if (compiler !== undefined) {
-    const built = await buildXtensaCFixture(workspace, compiler, owned);
-    const cNames = ["rea_xtensa_c_entry", "rea_xtensa_c_scale"];
+  // call0: Ghidra's `__call0` prototype on every function. The same bytes
+  // declared windowed are the control that shows what it changes.
+  const call0Fixture = await writeXtensaCall0Fixture(workspace);
+  const call0Names = Object.keys(XTENSA_CALL0_FIXTURE_SYMBOLS);
+  const call0Readelf = await inspectXtensaReadelf(
+    call0Fixture.path,
+    call0Names,
+    owned,
+  );
+  for (const name of call0Names)
+    assert.equal(
+      BigInt(call0Readelf.symbols[name]),
+      BigInt(XTENSA_CALL0_FIXTURE_SYMBOLS[name].address),
+      `${name}: readelf disagrees with the call0 fixture annotation`,
+    );
+  const call0Target = await parseBinaryTarget(call0Fixture.path);
+  if (!call0Target.ok) throw call0Target.error;
+  assert.deepEqual(call0Target.value.xtensa, call0Readelf.xtensa);
+  assert.equal(call0Readelf.xtensa.abi.abi, "call0");
+  const call0Symbol = (name) => hex(XTENSA_CALL0_FIXTURE_SYMBOLS[name].address);
+  await open(call0Fixture.path, call0Fixture.sha256, "call0");
+  const call0Inventory = await evidenceOf("list_procedures");
+  for (const name of [
+    "rea_xtensa_call0_entry",
+    "rea_xtensa_call0_leaf",
+    "rea_xtensa_call0_rom_caller",
+  ])
+    assert.ok(
+      call0Inventory.normalized_result.some(
+        (procedure) =>
+          procedure.value === name &&
+          BigInt(procedure.address) === BigInt(call0Symbol(name)),
+      ),
+      `${name} missing from Ghidra inventory`,
+    );
+  // The mask-ROM address lies outside the image, so no function is there.
+  assert.ok(
+    call0Inventory.normalized_result.every(
+      (procedure) =>
+        BigInt(procedure.address) !== BigInt(XTENSA_CALL0_FIXTURE_VALUES.rom),
+    ),
+    "Ghidra reported a function at the mask-ROM address",
+  );
+  // The bridge reports the prototype outcome; the session delivers it.
+  const outcome =
+    /^Call0 prototype outcome: (\d+) functions and (\d+) function definitions use __call0\.$/u;
+  const call0Delivered = await call0Limitations(call0Inventory);
+  const reported = call0Delivered
+    .map((limitation) => outcome.exec(limitation))
+    .filter((match) => match !== null);
+  assert.equal(reported.length, 1, JSON.stringify(call0Delivered));
+  assert.ok(Number(reported[0][1]) >= 2, reported[0][0]);
+  const call0Instructions = {};
+  for (const [name, address] of Object.entries(
+    XTENSA_CALL0_FIXTURE_INSTRUCTIONS,
+  ))
+    call0Instructions[name] = await call("inspect_native_instruction", {
+      address: hex(address),
+    });
+  assertXtensaCall0FixtureInstructions(call0Instructions, {
+    leaf: call0Symbol("rea_xtensa_call0_leaf"),
+    literal: call0Symbol("rea_xtensa_call0_literal"),
+  });
+  assert.ok(
+    (
+      await call("procedure_callees", {
+        procedure: call0Symbol("rea_xtensa_call0_entry"),
+      })
+    ).some(
+      (address) =>
+        BigInt(address) === BigInt(call0Symbol("rea_xtensa_call0_leaf")),
+    ),
+    "call0 target missing from the entry callees",
+  );
+  const call0Code = {};
+  for (const name of ["rea_xtensa_call0_entry", "rea_xtensa_call0_leaf"])
+    call0Code[name] = await call("procedure_pseudo_code", {
+      procedure: call0Symbol(name),
+    });
+  assertXtensaCall0FixturePseudocode(
+    call0Code.rea_xtensa_call0_entry,
+    call0Code.rea_xtensa_call0_leaf,
+    XTENSA_CALL0_FIXTURE_VALUES,
+  );
+  const call0DossierEvidence = await evidenceOf("analyze_function", {
+    procedure: call0Symbol("rea_xtensa_call0_entry"),
+    detail: "complete",
+  });
+  const call0Dossier = functionDossierSchema.parse(
+    call0DossierEvidence.normalized_result,
+  );
+  const call0DossierLimitations = await call0Limitations(call0DossierEvidence);
+  assert.equal(call0Dossier.pseudocode, call0Code.rea_xtensa_call0_entry);
+  assert.equal(call0Dossier.native_api?.calling_convention, "__call0");
+  // A call to an address with no function keeps Ghidra's default prototype.
+  const romCode = await call("procedure_pseudo_code", {
+    procedure: call0Symbol("rea_xtensa_call0_rom_caller"),
+  });
+  assert.equal(
+    xtensaCall0RomKeptValue(romCode, XTENSA_CALL0_FIXTURE_VALUES),
+    "before-call",
+    `the call with no function now keeps a12 under __call0: ${romCode}`,
+  );
+  const call0SnapshotPath = join(workspace, "xtensa-call0.snapshot.json");
+  const call0Saved = await call("close_binary", {
+    snapshot_path: call0SnapshotPath,
+  });
+  assert.ok(call0Saved.evidence_records > 0);
+  const call0Snapshot = parseAnalysisSnapshot(
+    JSON.parse(await readFile(call0SnapshotPath, "utf8")),
+  );
+  assert.equal(call0Snapshot.target.identity.sha256, call0Fixture.sha256);
+  assertProfile(call0Snapshot.binding.analysis_profile, "call0");
+  for (const record of call0Snapshot.evidence_bundle.records)
+    assertEvidence(parseEvidence(record), call0Fixture.sha256, "call0");
+  await open(call0Fixture.path, call0Fixture.sha256, "call0", {
+    snapshot_path: call0SnapshotPath,
+  });
+  assert.deepEqual(
+    await call("list_procedures"),
+    call0Inventory.normalized_result,
+  );
+  await call("close_binary");
+  const call0Cli = parseEvidence(
+    JSON.parse(
+      (
+        await owned.exec(
+          process.execPath,
+          [
+            entrypoint,
+            "function",
+            call0Fixture.path,
+            "rea_xtensa_call0_entry",
+            "--provider",
+            "ghidra",
+            "--json",
+          ],
+          { env, timeout: 240000, maxBuffer: 16 * 1024 * 1024 },
+        )
+      ).stdout,
+    ),
+  );
+  assertEvidence(call0Cli, call0Fixture.sha256, "call0");
+  assert.deepEqual(await call0Limitations(call0Cli), call0DossierLimitations);
+  assert.equal(
+    functionDossierSchema.parse(call0Cli.normalized_result).pseudocode,
+    call0Dossier.pseudocode,
+  );
+  const declaredWindowed = join(workspace, "call0-declared-windowed.elf");
+  const controlBytes = mutateXtensaFixture(call0Fixture.bytes, { abi: "0" });
+  await writeFile(declaredWindowed, controlBytes);
+  await open(
+    declaredWindowed,
+    createHash("sha256").update(controlBytes).digest("hex"),
+  );
+  const controlCode = await call("procedure_pseudo_code", {
+    procedure: call0Symbol("rea_xtensa_call0_entry"),
+  });
+  assert.equal(
+    xtensaCall0KeptValue(controlCode, XTENSA_CALL0_FIXTURE_VALUES),
+    "before-call",
+    `the windowed default prototype no longer differs: ${controlCode}`,
+  );
+  const controlRomCode = await call("procedure_pseudo_code", {
+    procedure: call0Symbol("rea_xtensa_call0_rom_caller"),
+  });
+  assert.equal(
+    xtensaCall0RomKeptValue(controlRomCode, XTENSA_CALL0_FIXTURE_VALUES),
+    "before-call",
+  );
+  await call("close_binary");
+  assert.equal(
+    createHash("sha256")
+      .update(await readFile(call0Fixture.path))
+      .digest("hex"),
+    call0Fixture.sha256,
+  );
+  reports.push({
+    fixture: "annotated-call0-bytes",
+    sha256: call0Fixture.sha256,
+    language: XTENSA_LANGUAGE,
+    prototype_outcome: reported[0][0],
+    checks: [
+      "readelf header, symbols and Xtensa_Info ABI=1",
+      "call0 lane and committed call0 prototype in every result",
+      "l32r, call0, callx0 and ret.n decoding and the call0 target",
+      "decompiled caller keeps its a12 value across call0 and adds it to the callee result",
+      "analyze_function reports the __call0 calling convention",
+      "a callx0 to the mask-ROM address, where no function exists, still computes the a12 value before the call",
+      "snapshot save and reopen with the call0 profile",
+      "CLI/MCP parity",
+      "the same bytes declared windowed compute the a12 value before the call",
+    ],
+    entry_pseudocode: call0Code.rea_xtensa_call0_entry,
+    rom_caller_pseudocode: romCode,
+    declared_windowed_pseudocode: controlCode,
+    original_unchanged: true,
+  });
+
+  // A compiled call0 fixture: from an ESP8266 compiler, or an ESP32 compiler
+  // with -mabi=call0. Both declare ABI=1; only the first targets the LX106.
+  const call0Builds = [];
+  if (process.env.REA_XTENSA_LX106_CC !== undefined)
+    call0Builds.push({
+      fixture: "c-compiled-call0-lx106",
+      compiler: process.env.REA_XTENSA_LX106_CC,
+      flags: [],
+    });
+  if (process.env.REA_XTENSA_CC !== undefined)
+    call0Builds.push({
+      fixture: "c-compiled-call0-mabi",
+      compiler: process.env.REA_XTENSA_CC,
+      flags: ["-mabi=call0"],
+    });
+  for (const { fixture: label, compiler: command, flags } of call0Builds) {
+    const built = await buildXtensaCall0CFixture(
+      workspace,
+      command,
+      owned,
+      flags,
+      `${label}.elf`,
+    );
+    const cNames = ["rea_xtensa_call0_c_entry", "rea_xtensa_call0_c_scale"];
     const readelf = await inspectXtensaReadelf(built.path, cNames, owned);
+    assert.equal(readelf.xtensa.abi.abi, "call0", `${label} declares call0`);
     const cTarget = await parseBinaryTarget(built.path);
     if (!cTarget.ok) throw cTarget.error;
     assert.deepEqual(cTarget.value.xtensa, readelf.xtensa);
-    await call("open_binary", { path: built.path, provider_id: "ghidra" });
-    const cProcedures = await call("list_procedures", {}, built.sha256);
+    await open(built.path, built.sha256, "call0");
+    const cProcedures = await call("list_procedures");
     for (const name of cNames)
       assert.ok(
         cProcedures.some(
@@ -522,11 +709,62 @@ try {
         ),
         `${name} missing from Ghidra inventory`,
       );
-    const cCallees = await call(
-      "procedure_callees",
-      { procedure: readelf.symbols.rea_xtensa_c_entry },
-      built.sha256,
+    const decompiled = {};
+    for (const name of cNames)
+      decompiled[name] = await call("procedure_pseudo_code", {
+        procedure: readelf.symbols[name],
+      });
+    assertXtensaCall0CFixturePseudocode(
+      decompiled.rea_xtensa_call0_c_entry,
+      decompiled.rea_xtensa_call0_c_scale,
+      XTENSA_CALL0_C_FIXTURE_VALUES,
     );
+    const cDossier = functionDossierSchema.parse(
+      await call("analyze_function", {
+        procedure: readelf.symbols.rea_xtensa_call0_c_entry,
+        detail: "complete",
+      }),
+    );
+    assert.equal(cDossier.native_api?.calling_convention, "__call0");
+    await call("close_binary");
+    reports.push({
+      fixture: label,
+      sha256: built.sha256,
+      toolchain: built.toolchain,
+      flags: readelf.xtensa.flags,
+      checks: [
+        "readelf symbols and Xtensa_Info ABI=1",
+        "call0 lane and committed call0 prototype",
+        "decompiled caller passes value ^ 0x5a and 5, and adds value ^ 0x5a to the result without a pre-call copy",
+        "analyze_function reports the __call0 calling convention",
+      ],
+      entry_pseudocode: decompiled.rea_xtensa_call0_c_entry,
+      scale_pseudocode: decompiled.rea_xtensa_call0_c_scale,
+    });
+  }
+
+  const compiler = process.env.REA_XTENSA_CC;
+  if (compiler !== undefined) {
+    const built = await buildXtensaCFixture(workspace, compiler, owned);
+    const cNames = ["rea_xtensa_c_entry", "rea_xtensa_c_scale"];
+    const readelf = await inspectXtensaReadelf(built.path, cNames, owned);
+    const cTarget = await parseBinaryTarget(built.path);
+    if (!cTarget.ok) throw cTarget.error;
+    assert.deepEqual(cTarget.value.xtensa, readelf.xtensa);
+    await open(built.path, built.sha256);
+    const cProcedures = await call("list_procedures");
+    for (const name of cNames)
+      assert.ok(
+        cProcedures.some(
+          (procedure) =>
+            procedure.value === name &&
+            BigInt(procedure.address) === BigInt(readelf.symbols[name]),
+        ),
+        `${name} missing from Ghidra inventory`,
+      );
+    const cCallees = await call("procedure_callees", {
+      procedure: readelf.symbols.rea_xtensa_c_entry,
+    });
     assert.ok(
       cCallees.some(
         (address) =>
@@ -598,11 +836,9 @@ try {
     );
     const decompiled = {};
     for (const name of cNames)
-      decompiled[name] = await call(
-        "procedure_pseudo_code",
-        { procedure: readelf.symbols[name] },
-        built.sha256,
-      );
+      decompiled[name] = await call("procedure_pseudo_code", {
+        procedure: readelf.symbols[name],
+      });
     assertXtensaCFixturePseudocode(
       decompiled.rea_xtensa_c_entry,
       decompiled.rea_xtensa_c_scale,
@@ -709,6 +945,8 @@ console.log(
       host: { platform: process.platform, architecture: process.arch },
       provider: { id: "ghidra", version: installation.providerVersion },
       c_fixture: process.env.REA_XTENSA_CC === undefined ? "skipped" : "built",
+      lx106_fixture:
+        process.env.REA_XTENSA_LX106_CC === undefined ? "skipped" : "built",
       fixtures: reports,
       cleanup: "complete",
     },
