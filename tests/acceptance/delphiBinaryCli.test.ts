@@ -17,7 +17,7 @@ const completeEvidence = toolContract(
   "inspect_delphi_binary",
 ).outputSchema.safeExtend({ normalized_result: delphiBinarySchema });
 
-const application = (buttons = 1) =>
+const application = (buttons = 1, requires: readonly string[] = []) =>
   delphiPeFixture({
     classes: [
       { name: "TObject", unit: "System" },
@@ -32,7 +32,10 @@ const application = (buttons = 1) =>
     resources: [
       {
         name: "PACKAGEINFO",
-        payload: packageInfoPayload(PF_DELPHI_EXE, [], ["System", "Unit1"]),
+        payload: packageInfoPayload(PF_DELPHI_EXE, requires, [
+          "System",
+          "Unit1",
+        ]),
       },
       {
         name: "TFORM1",
@@ -89,7 +92,12 @@ cliTest(
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-delphi-cli-budget-");
     const path = join(root, "large.exe");
-    await writeFile(path, application(600));
+    // Enough required packages to fill the summary on their own.
+    const requires = Array.from(
+      { length: 400 },
+      (_, index) => `RuntimePackage${String(index).padStart(4, "0")}`,
+    );
+    await writeFile(path, application(600, requires));
     const reply = await cli.run({
       delivery: "budgeted",
       arguments: ["inspect-delphi-binary", path, "--json"],
@@ -111,7 +119,19 @@ cliTest(
         }),
       })
       .parse(reply.json);
-    expect(budgeted.summary.normalized_result.summary).toMatchObject({
+    const { summary } = budgeted.summary.normalized_result;
+    const packages = z
+      .object({
+        package_info: z.object({
+          requires: z.object({ items: z.array(z.string()), omitted: z.int() }),
+        }),
+      })
+      .parse(summary).package_info.requires;
+    expect(packages.items[0]).toBe("RuntimePackage0000");
+    expect(packages.omitted).toBeGreaterThan(0);
+    expect(packages.items.length + packages.omitted).toBe(400);
+    expect(reply.stdout).not.toContain("RuntimePackage0399");
+    expect(summary).toMatchObject({
       verdict: { status: "identified" },
       vmt: {
         class_count: 2,

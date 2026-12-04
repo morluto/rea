@@ -90,6 +90,7 @@ const TK_CLASS = 7;
 /** Larger instance sizes are not plausible for a validated class. */
 const MAX_INSTANCE_SIZE = 0x40000000;
 const SCAN_YIELD_BYTES = 4 * 1024 * 1024;
+const CLASS_YIELD_INTERVAL = 1024;
 /** Identifier characters, plus those of nested, generic, closure and compiler-generated class names. */
 const NAME_PUNCTUATION: ReadonlySet<number> = new Set(
   [..."_.<>,@$:&`[]"].map((character) => character.charCodeAt(0)),
@@ -99,7 +100,8 @@ const NAME_START_PUNCTUATION: ReadonlySet<number> = new Set(
 );
 
 const uint = z.number().int().min(0).max(0xffffffff);
-const tableStatus = z.enum(["absent", "decoded", "malformed"]);
+/** `stopped`: max_published_members ran out; the entries before it are kept. */
+const tableStatus = z.enum(["absent", "decoded", "malformed", "stopped"]);
 
 export const delphiClassSchema = z.strictObject({
   name: z.string().min(1),
@@ -156,7 +158,7 @@ export interface DelphiVmtScan {
   readonly classes: DelphiClass[];
   readonly candidates: number;
   readonly rejected: number;
-  readonly stopped: boolean;
+  readonly stopReason: "max_classes" | "max_published_members" | null;
 }
 
 /** Reads from the scanned sections by RVA. */
@@ -347,6 +349,7 @@ export const scanDelphiVmts = async (
   imageBase: bigint,
   pointerBytes: 4 | 8,
   maxClasses: number,
+  maxMembers: number,
   signal?: AbortSignal,
 ): Promise<DelphiVmtScan> => {
   const layouts = DELPHI_VMT_LAYOUTS.filter(
@@ -357,7 +360,7 @@ export const scanDelphiVmts = async (
     classes: [],
     candidates: 0,
     rejected: 0,
-    stopped: false,
+    stopReason: null,
   };
   if (imageBase > BigInt(Number.MAX_SAFE_INTEGER - 0xffffffff)) return empty;
   const view = new ImageView(segments, Number(imageBase), pointerBytes);
@@ -392,31 +395,43 @@ export const scanDelphiVmts = async (
     const va = view.pointer(cellRva);
     return va === undefined ? undefined : byVa.get(va);
   };
-  const classes = found
+  // Classes may share one table, so every decoded row is charged to one
+  // allowance before it is allocated.
+  const members = { remaining: maxMembers };
+  const classes: DelphiClass[] = [];
+  for (const [index, vmt] of found
     .sort((left, right) => left.rva - right.rva)
-    .map((vmt): DelphiClass => {
-      const parent =
-        vmt.parentCell === null ? undefined : classOf(vmt.parentCell);
-      const methods = publishedMethods(view, vmt.methodTable);
-      const fields = publishedFields(view, vmt.fieldTable, classOf);
-      return {
-        name: vmt.name,
-        layout: vmt.layout.id,
-        vmt_rva: vmt.rva,
-        vmt_offset: vmt.fileOffset,
-        instance_size: vmt.instanceSize,
-        parent:
-          vmt.parentCell === null
-            ? { status: "none" }
-            : parent === undefined
-              ? { status: "unresolved", cell_rva: vmt.parentCell }
-              : { status: "resolved", name: parent.name, vmt_rva: parent.rva },
-        unit_name: unitName(view, vmt),
-        published_methods: methods.entries,
-        published_fields: fields.entries,
-        tables: { methods: methods.status, fields: fields.status },
-      };
+    .entries()) {
+    if (index % CLASS_YIELD_INTERVAL === 0) {
+      await setImmediate();
+      signal?.throwIfAborted();
+    }
+    const parent =
+      vmt.parentCell === null ? undefined : classOf(vmt.parentCell);
+    const methods = publishedMethods(view, vmt.methodTable, members);
+    const fields = publishedFields(view, vmt.fieldTable, classOf, members);
+    classes.push({
+      name: vmt.name,
+      layout: vmt.layout.id,
+      vmt_rva: vmt.rva,
+      vmt_offset: vmt.fileOffset,
+      instance_size: vmt.instanceSize,
+      parent:
+        vmt.parentCell === null
+          ? { status: "none" }
+          : parent === undefined
+            ? { status: "unresolved", cell_rva: vmt.parentCell }
+            : { status: "resolved", name: parent.name, vmt_rva: parent.rva },
+      unit_name: unitName(view, vmt),
+      published_methods: methods.entries,
+      published_fields: fields.entries,
+      tables: { methods: methods.status, fields: fields.status },
     });
+  }
+  const membersStopped = classes.some(
+    (entry) =>
+      entry.tables.methods === "stopped" || entry.tables.fields === "stopped",
+  );
   return {
     layouts: DELPHI_VMT_LAYOUT_IDS.filter((id) =>
       found.some((vmt) => vmt.layout.id === id),
@@ -424,11 +439,19 @@ export const scanDelphiVmts = async (
     classes,
     candidates,
     rejected: candidates - found.length - (stopped ? 1 : 0),
-    stopped,
+    stopReason: stopped
+      ? "max_classes"
+      : membersStopped
+        ? "max_published_members"
+        : null,
   };
 };
 
 type TableStatus = DelphiClass["tables"]["methods"];
+/** Published entries the inspection may still decode, shared by every class. */
+interface MemberAllowance {
+  remaining: number;
+}
 
 /**
  * vmtMethodTable: `Count: Word`, then entries of `Size: Word`, `Address:
@@ -438,6 +461,7 @@ type TableStatus = DelphiClass["tables"]["methods"];
 const publishedMethods = (
   view: ImageView,
   table: number,
+  members: MemberAllowance,
 ): { entries: DelphiClass["published_methods"]; status: TableStatus } => {
   if (table === 0) return { entries: [], status: "absent" };
   const pointer = view.pointerBytes;
@@ -446,6 +470,7 @@ const publishedMethods = (
   const entries: DelphiClass["published_methods"] = [];
   let at = table + 2;
   for (let index = 0; index < count; index += 1) {
+    if (members.remaining === 0) return { entries, status: "stopped" };
     const size = view.u16(at);
     const va = view.pointer(at + 2);
     const name = view.shortString(at + 2 + pointer);
@@ -454,11 +479,14 @@ const publishedMethods = (
       va === undefined ||
       name === undefined ||
       !isDelphiName(name) ||
-      size < 2 + pointer + 1 + Buffer.byteLength(name)
+      size < 2 + pointer + 1 + Buffer.byteLength(name) ||
+      // The declared size, extra data included, must stay in the section.
+      view.bytes(at, size) === undefined
     )
       return { entries, status: "malformed" };
     const rva = view.target(va);
     if (rva === undefined) return { entries, status: "malformed" };
+    members.remaining -= 1;
     entries.push({ name, rva });
     at += size;
   }
@@ -474,6 +502,7 @@ const publishedFields = (
   view: ImageView,
   table: number,
   classOf: (cellRva: number) => ValidatedVmt | undefined,
+  members: MemberAllowance,
 ): { entries: DelphiClass["published_fields"]; status: TableStatus } => {
   if (table === 0) return { entries: [], status: "absent" };
   const pointer = view.pointerBytes;
@@ -495,10 +524,12 @@ const publishedFields = (
   const entries: DelphiClass["published_fields"] = [];
   let at = table + 2 + pointer;
   for (let index = 0; index < count; index += 1) {
+    if (members.remaining === 0) return { entries, status: "stopped" };
     const header = view.bytes(at, 6);
     const name = view.shortString(at + 6);
     if (header === undefined || name === undefined || !isDelphiName(name))
       return { entries, status: "malformed" };
+    members.remaining -= 1;
     entries.push({
       name,
       offset: le(header).u32(0),

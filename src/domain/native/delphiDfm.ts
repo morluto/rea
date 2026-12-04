@@ -151,6 +151,8 @@ export const DFM_STOP_REASONS = [
   "nesting_depth",
 ] as const;
 export type DfmStopReason = (typeof DFM_STOP_REASONS)[number];
+/** Forms left unread when a later read of the inspection failed. */
+export const DFM_INSPECTION_FAILED = "inspection_failed";
 
 export const dfmFormSchema = z.strictObject({
   /** The RT_RCDATA entry, conventionally the form class name in capitals. */
@@ -167,14 +169,16 @@ export const dfmFormSchema = z.strictObject({
   /**
    * `decoded`: the whole stream; `malformed`: decoding failed at `error`;
    * `stopped`: a budget in `stop_reason` ended decoding; `not_decoded`: a
-   * budget was spent by earlier forms. Objects read before a stop or failure
-   * are kept.
+   * budget was spent by earlier forms, or (`inspection_failed`) the
+   * inspection failed before this form was read and the report is the
+   * failure's partial observation. Objects read before a stop or failure are
+   * kept.
    */
   status: z.enum(["decoded", "malformed", "stopped", "not_decoded"]),
   error: z
     .strictObject({ offset: uint, message: z.string().min(1) })
     .nullable(),
-  stop_reason: z.enum(DFM_STOP_REASONS).nullable(),
+  stop_reason: z.enum([...DFM_STOP_REASONS, DFM_INSPECTION_FAILED]).nullable(),
   root_class: z.string().nullable(),
   root_name: z.string().nullable(),
   /** The root class's validated VMT; null when none or several share its name. */
@@ -241,10 +245,12 @@ const extendedValue = (bytes: Buffer): number | null => {
   if (exponent === 0x7fff) return null;
   const sign = (top & 0x8000) === 0 ? 1 : -1;
   if (mantissa === 0n) return sign * 0;
+  // Scale the mantissa to [0, 2) first: applying 2^-63 together with a small
+  // exponent would underflow to zero before the mantissa could lift it.
   return finiteOrNull(
     sign *
-      Number(mantissa) *
-      2 ** ((exponent === 0 ? 1 : exponent) - 16383 - 63),
+      (Number(mantissa) / 2 ** 63) *
+      2 ** ((exponent === 0 ? 1 : exponent) - 16383),
   );
 };
 
@@ -322,6 +328,15 @@ export const decodeDfm = (
     return { type: "float", encoding, value, hex: raw.toString("hex") };
   };
 
+  /**
+   * Charge one property, list or set element, or collection item before it
+   * is allocated, so a stream of one-byte values cannot outgrow the budget.
+   */
+  const spendProperty = (): void => {
+    if (budget.properties === 0) throw new DfmStop("max_form_properties");
+    budget.properties -= 1;
+  };
+
   const scalar = (type: number, start: number): DfmScalarValue => {
     switch (type) {
       case VA.int8:
@@ -386,6 +401,7 @@ export const decodeDfm = (
         for (;;) {
           const element = shortString("Set element");
           if (element.length === 0) return { type: "set", values };
+          spendProperty();
           values.push(element);
         }
       }
@@ -411,9 +427,8 @@ export const decodeDfm = (
         at += 1;
         return;
       }
-      if (budget.properties === 0) throw new DfmStop("max_form_properties");
+      spendProperty();
       const name = shortString("Property name");
-      budget.properties -= 1;
       target.push({ name, value: value(owner, name, depth) });
     }
   };
@@ -436,6 +451,7 @@ export const decodeDfm = (
             itemAt,
             "A list nested in a list is not supported.",
           );
+        spendProperty();
         listItems.push(scalar(itemType, itemAt));
       }
     }
@@ -449,6 +465,7 @@ export const decodeDfm = (
         at += 1;
         return { type: "collection", items: indices };
       }
+      spendProperty();
       let order: number | null = null;
       if (INTEGER_VALUE_TYPES.has(next)) {
         at += 1;
