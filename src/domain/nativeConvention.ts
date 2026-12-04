@@ -47,6 +47,12 @@ export const nativeRuntimeConvention = (
   return null;
 };
 
+/** Bridge candidate evidence follows the same inferred runtime family. */
+export const nativeRuntimeBridgeBasis = (path: string) => {
+  const convention = nativeRuntimeConvention(path);
+  return convention === null ? null : (`${convention}-convention` as const);
+};
+
 /** Swift runtime libraries are `libswift*.dylib` segments, not every dynamic library. */
 export const isSwiftRuntimeLibrary = (path: string): boolean =>
   path
