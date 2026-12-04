@@ -89,12 +89,15 @@ it("summarizes a large page capture and pages its console through the web-page v
     section: { console: { prior_activity_available: false } },
   });
 
-  const complete = await call("inspect_web_page", {
-    ...page,
-    detail: "complete",
+  const emptyPage = await call("inspect_analysis_view", {
+    source: { kind: "retained-evidence", evidence_id: parent },
+    view: { kind: "web-page", collection: "console", types: [] },
   });
-  expect(complete).toMatchObject({ operation: "inspect_web_page" });
-  expect(complete.parameters).not.toHaveProperty("detail");
+  expect(emptyPage.normalized_result).toMatchObject({
+    items: [],
+    coverage: { total: 0, exhausted: true },
+    section: { console: { prior_activity_available: false } },
+  });
 });
 
 it("returns a small page capture inline when detail is omitted", async () => {

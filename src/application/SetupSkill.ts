@@ -17,6 +17,7 @@ import {
 } from "../filesystem/RegularFile.js";
 import { RegularFileCleanupFailure } from "../filesystem/OwnedRegularFile.js";
 import { withRegularFile } from "../process/RegularFileRead.js";
+import { isEnoentError } from "./ClientConfigPath.js";
 import { clientSkillDirectories } from "./SupportedClients.js";
 import { preserveCurrentRecoveryBackup } from "./SetupRecoveryBackup.js";
 import {
@@ -304,8 +305,7 @@ export const existingSkillDestinations = async (
       const content = await readSkillFile(manifest, resources);
       if (isManagedSkillManifest(content)) existing.push(destination);
     } catch (cause: unknown) {
-      if (cause instanceof Error && "code" in cause && cause.code === "ENOENT")
-        continue;
+      if (isEnoentError(cause)) continue;
       if (
         cause instanceof RegularFileCleanupFailure ||
         cause instanceof ArtifactReaderFailure
@@ -330,8 +330,7 @@ const readOptionalSkillState = async (
   try {
     return await readSkillFileSnapshot(path, resources);
   } catch (cause: unknown) {
-    if (cause instanceof Error && "code" in cause && cause.code === "ENOENT")
-      return undefined;
+    if (isEnoentError(cause)) return undefined;
     throw cause;
   }
 };
@@ -355,8 +354,7 @@ const inspectSkillDirectory = async (
       });
     return ok(undefined);
   } catch (cause: unknown) {
-    if (cause instanceof Error && "code" in cause && cause.code === "ENOENT")
-      return ok(undefined);
+    if (isEnoentError(cause)) return ok(undefined);
     if (cause instanceof Error && "code" in cause && cause.code === "ENOTDIR")
       return err({
         path,

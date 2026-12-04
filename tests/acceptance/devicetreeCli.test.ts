@@ -13,7 +13,15 @@ import {
 } from "../../src/domain/firmware/devicetree.fixture.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { parseMcpToolError } from "../fixtures/mcpToolError.js";
-import { cliTest } from "../support/cli/cliFixture.js";
+import { cliTest, type TestCli } from "../support/cli/cliFixture.js";
+
+const readDevicetreeCli = async (cli: TestCli, path: string) => {
+  const result = await cli.run({
+    arguments: ["inspect-devicetree", path, "--json"],
+  });
+  expect(result.exitCode, result.stderr).toBe(0);
+  return toolContract("inspect_devicetree").outputSchema.parse(result.json);
+};
 
 const paddingDiagnostic = /FDT structure padding contains/iu;
 
@@ -26,13 +34,7 @@ for (const lastCompatibleVersion of [16, 17]) {
       const bytes = devicetreeFixture(undefined, 18, lastCompatibleVersion);
       await writeFile(path, bytes);
 
-      const result = await cli.run({
-        arguments: ["inspect-devicetree", path, "--json"],
-      });
-      expect(result.exitCode, result.stderr).toBe(0);
-      const observed = toolContract("inspect_devicetree").outputSchema.parse(
-        result.json,
-      );
+      const observed = await readDevicetreeCli(cli, path);
       expect(observed.normalized_result).toMatchObject({
         header: {
           version: 18,
@@ -76,11 +78,7 @@ cliTest(
 
     const inspect = async (bytes: Buffer) => {
       await writeFile(path, bytes);
-      const result = await cli.run({
-        arguments: ["inspect-devicetree", path, "--json"],
-      });
-      expect(result.exitCode, result.stderr).toBe(0);
-      return toolContract("inspect_devicetree").outputSchema.parse(result.json);
+      return await readDevicetreeCli(cli, path);
     };
     const control = await inspect(zeroPadded);
     expect(control.limitations).not.toEqual(
@@ -213,13 +211,7 @@ cliTest(
     const path = join(root, "board.dtb");
     const bytes = devicetreeFixture();
     await writeFile(path, bytes);
-    const original = await cli.run({
-      arguments: ["inspect-devicetree", path, "--json"],
-    });
-    expect(original.exitCode, original.stderr).toBe(0);
-    const evidence = toolContract("inspect_devicetree").outputSchema.parse(
-      original.json,
-    );
+    const evidence = await readDevicetreeCli(cli, path);
     const report = evidence.normalized_result;
     if (!("nodes" in report)) throw new Error("Expected complete DTB report");
     const nodePath = "/serial@1000";
@@ -335,13 +327,7 @@ for (const version of [16, 17] as const) {
       const path = join(root, "board.dtb");
       const bytes = emptyStringsAtReservationBoundaryFixture(version);
       await writeFile(path, bytes);
-      const result = await cli.run({
-        arguments: ["inspect-devicetree", path, "--json"],
-      });
-      expect(result.exitCode, result.stderr).toBe(0);
-      const report = toolContract("inspect_devicetree").outputSchema.parse(
-        result.json,
-      ).normalized_result;
+      const report = (await readDevicetreeCli(cli, path)).normalized_result;
       expect(report).toMatchObject({
         header: {
           version,
@@ -390,13 +376,7 @@ cliTest(
         ],
       }),
     );
-    const result = await cli.run({
-      arguments: ["inspect-devicetree", path, "--json"],
-    });
-    expect(result.exitCode, result.stderr).toBe(0);
-    const report = toolContract("inspect_devicetree").outputSchema.parse(
-      result.json,
-    ).normalized_result;
+    const report = (await readDevicetreeCli(cli, path)).normalized_result;
     if (!("references" in report)) throw new Error("Expected complete report");
     expect(report.references).toMatchObject([
       { source: "/canonical_consumer", phandle: 3, target: null },

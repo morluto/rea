@@ -107,6 +107,28 @@ it("resolves NUL-terminated Microsoft names only at entry starts", () => {
   });
 });
 
+it("reads NUL-terminated names before llvm-lib's newline pad", () => {
+  const names = new ArNameTable(
+    Buffer.from("first.dll\0tensorflow_framework.2.dll\0\n"),
+  );
+  expect(names.resolve(0, 64)).toEqual({
+    ok: true,
+    value: Buffer.from("first.dll"),
+  });
+  expect(names.resolve(10, 64)).toEqual({
+    ok: true,
+    value: Buffer.from("tensorflow_framework.2.dll"),
+  });
+  expect(names.resolve(37, 64)).toEqual({
+    ok: false,
+    error: { kind: "reference" },
+  });
+  // GNU tables that MinGW and llvm-dlltool pad with a second "\n" stay GNU.
+  expect(
+    new ArNameTable(Buffer.from("x.o/\nlonger-name.o/\n\n")).resolve(5, 64),
+  ).toEqual({ ok: true, value: Buffer.from("longer-name.o") });
+});
+
 it("accepts nested-member offsets only in thin archive headers", () => {
   expect(readArHeader(header("/0:123"))).toEqual({ ok: false, error: "name" });
   expect(readArHeader(header("/0:123"), "thin")).toMatchObject({
@@ -130,5 +152,22 @@ it("keeps per-call name admission independent of cached table facts", () => {
   expect(names.resolve(1, 11)).toEqual({
     ok: false,
     error: { kind: "reference" },
+  });
+});
+
+it("uses the whole GNU terminator to locate entry starts and lengths", () => {
+  const first = "dir/a-long-file-name\nline-two.txt";
+  const table = new ArNameTable(Buffer.from(`${first}/\nsecond.o/\n`));
+  expect(table.resolve(0, 64)).toEqual({
+    ok: true,
+    value: Buffer.from(first),
+  });
+  expect(table.resolve(first.indexOf("\n") + 1, 64)).toEqual({
+    ok: false,
+    error: { kind: "reference" },
+  });
+  expect(table.resolve(0, 8)).toEqual({
+    ok: false,
+    error: { kind: "limit", required: Buffer.byteLength(first) },
   });
 });

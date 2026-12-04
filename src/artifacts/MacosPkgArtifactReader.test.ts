@@ -62,6 +62,8 @@ import {
   buildTocPastEofPackage,
   truncatedPkgHeader,
   buildCpioOdc,
+  appleDoubleHardLinkMembers,
+  appleDoubleResourceFork,
   gzipCpio,
   buildXar,
 } from "./macosPkg/MacosPkg.fixture.js";
@@ -171,11 +173,7 @@ it("resolves single-body cpio hard-link aliases and retires completed groups", (
 
 it("keeps AppleDouble bytes out of cpio data bodies when an inode is reused", () => {
   const linked = { mode: 0o100644, device: 7, inode: 12, links: 2 };
-  // AppleDouble v2, one resource-fork descriptor and one byte of metadata.
-  const metadata = Buffer.from(
-    "0005160700020000" + "00".repeat(16) + "00010000000200000026000000017a",
-    "hex",
-  );
+  const metadata = appleDoubleResourceFork();
   const contentsOf = (members: Parameters<typeof buildCpioOdc>[0]) => {
     const parsed = parseCpioOdc(buildCpioOdc(members));
     if (!parsed.ok) throw parsed.error;
@@ -184,14 +182,7 @@ it("keeps AppleDouble bytes out of cpio data bodies when an inode is reused", ()
     );
   };
 
-  const combined = contentsOf([
-    { ...linked, uid: 1, name: "ordinary", data: Buffer.from("A") },
-    { ...linked, uid: 1, name: "._ordinary" },
-    { ...linked, name: "._base", data: metadata },
-    { ...linked, name: "./base" },
-    { ...linked, name: "alias", data: Buffer.from("C") },
-    { ...linked, name: "._alias" },
-  ]);
+  const combined = contentsOf(appleDoubleHardLinkMembers(metadata));
   expect(combined.get("._ordinary")?.toString()).toBe("A");
   expect(combined.get("./base")?.toString()).toBe("C");
   expect(combined.get("._alias")?.length).toBe(0);
@@ -220,10 +211,7 @@ it("keeps AppleDouble bytes out of cpio data bodies when an inode is reused", ()
 
 it("preserves an unresolved AppleDouble sidecar at a partial cpio boundary", () => {
   const linked = { mode: 0o100644, device: 7, inode: 12, links: 2 };
-  const metadata = Buffer.from(
-    "0005160700020000" + "00".repeat(16) + "00010000000200000026000000017a",
-    "hex",
-  );
+  const metadata = appleDoubleResourceFork();
   const archive = buildCpioOdc([
     { ...linked, name: "._original", data: metadata },
     { ...linked, name: "original", data: Buffer.from("hello") },
@@ -255,10 +243,7 @@ it("resolves a maximum-size cpio hard-link group in one bounded pass", () => {
 });
 
 it("resolves a large hard-link group with many trailing AppleDouble sidecars", () => {
-  const metadata = Buffer.from(
-    "0005160700020000" + "00".repeat(16) + "00010000000200000026000000017a",
-    "hex",
-  );
+  const metadata = appleDoubleResourceFork();
   const linked = { mode: 0o100644, device: 7, inode: 12, links: 2048 };
   const members = [
     ...Array.from({ length: 2048 }, (_, index) => ({
@@ -281,10 +266,7 @@ it("resolves a large hard-link group with many trailing AppleDouble sidecars", (
 
 it("consumes a trailing AppleDouble sidecar so the next hard-link group resolves", () => {
   const linked = { mode: 0o100644, device: 7, inode: 12, links: 2 };
-  const metadata = Buffer.from(
-    "0005160700020000" + "00".repeat(16) + "00010000000200000026000000017a",
-    "hex",
-  );
+  const metadata = appleDoubleResourceFork();
   const parsed = parseCpioOdc(
     buildCpioOdc([
       { ...linked, name: "a1", data: Buffer.from("A") },
@@ -307,10 +289,7 @@ it("consumes a trailing AppleDouble sidecar so the next hard-link group resolves
 
 it("preserves a completed group before an ambiguous empty ._ file on a reused inode", () => {
   const linked = { mode: 0o100644, device: 7, inode: 12, links: 2 };
-  const metadata = Buffer.from(
-    "0005160700020000" + "00".repeat(16) + "00010000000200000026000000017a",
-    "hex",
-  );
+  const metadata = appleDoubleResourceFork();
   const parsed = parseCpioOdc(
     buildCpioOdc([
       { ...linked, name: "a1", data: Buffer.from("A") },
@@ -358,10 +337,7 @@ it("refuses cpio files with malformed hard-link identity fields", () => {
 
 it("retains known files and reports ambiguous reused-inode aliases as unavailable", async () => {
   const linked = { mode: 0o100644, device: 7, inode: 12, links: 2 };
-  const metadata = Buffer.from(
-    "0005160700020000" + "00".repeat(16) + "00010000000200000026000000017a",
-    "hex",
-  );
+  const metadata = appleDoubleResourceFork();
   const { reader, entries, coverage } = await entriesOf(
     buildXar({
       files: [
@@ -1054,6 +1030,34 @@ it("refuses open() of an oversize gzip member without inflating", async () => {
     await reader.close();
   }
 });
+
+it.each(["scripts", "payload"] as const)(
+  "retains compression from the first %s archive with members",
+  async (role) => {
+    const name = role === "scripts" ? "Scripts" : "Payload";
+    const member = (name: string) => ({ name, mode: 0o100644 });
+    const archives = [
+      buildCpioOdc([]),
+      gzipCpio([member("preinstall")]),
+      buildCpioOdc([member("postinstall")]),
+    ];
+    const files = archives.map((bytes, i) => ({
+      path: String(i) + ".pkg/" + name,
+      bytes,
+    }));
+    const { reader } = await entriesOf(buildXar({ files }));
+    try {
+      const archive = reader.formatMetadata()?.[role];
+      expect(archive?.compression).toBe("gzip-cpio-odc");
+      const names = archive?.members.map(({ name }) => name);
+      expect(names).toEqual(["preinstall", "postinstall"]);
+      if (role === "scripts")
+        expect(archive).toMatchObject({ preinstall: true, postinstall: true });
+    } finally {
+      await reader.close();
+    }
+  },
+);
 
 it("expands Scripts and Payload for every product-archive component", async () => {
   const { reader, entries, coverage } = await entriesOf(

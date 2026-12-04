@@ -1193,6 +1193,48 @@ the [CLI guide](cli.md). Kilo also reads its legacy extension MCP files
 `kilo.json` layer. REA neither inspects nor removes them, so a `rea` entry added
 there by hand stays in effect after uninstall.
 
+## Mistral Vibe CLI
+
+For [Mistral Vibe CLI](https://docs.mistral.ai/vibe/code/cli/mcp-servers),
+`rea setup --client vibe` writes a named `[[mcp_servers]]` stdio entry (`name = "rea"`,
+`transport = "stdio"`, `command`, `args`, and `[mcp_servers.env]` when provider
+overrides are set) into `~/.vibe/config.toml`, or `$VIBE_HOME/config.toml` when
+`VIBE_HOME` is set. Leading `~` in `VIBE_HOME` expands to the user's home; a
+relative or Windows drive-less `VIBE_HOME` depends on Vibe's working directory
+and is refused until made absolute.
+
+Setup and `rea uninstall` preserve sibling `[[mcp_servers]]` entries (including
+nested tables such as `[mcp_servers.env]` and `[mcp_servers.auth]`), unrelated
+TOML settings, and comments. Re-running setup keeps a single REA entry. A
+user-owned `name = "rea"` entry (or duplicate `rea` rows where any entry is not
+REA-owned) is reported as a collision and left unchanged. Malformed TOML or a
+non-array `mcp_servers` value blocks setup and uninstall before any write.
+
+If `rea` is on `PATH`, Vibe's manual registration command is:
+
+```bash
+vibe mcp add rea --transport stdio --command rea --arg mcp
+```
+
+Mistral Vibe CLI's `enable_mcp = false` setting blocks MCP tools and native
+registration commands. When `enable_mcp = false` appears in `config.toml` or
+`VIBE_ENABLE_MCP` is set to a falsy value (`0`, `false`, `f`, `n`, `no`, `off`),
+setup refuses to report a usable registration and `rea doctor --client vibe`
+reports why MCP is unavailable. A non-boolean `enable_mcp` value is reported as
+malformed. Setup edits only the user-level `config.toml`; project-level
+`.vibe/config.toml` overrides and remote organization/workspace admin
+configurations (cached by Vibe in `managed_config_cache.json`) are outside
+setup's scope and are not verified offline unless reflected in `config.toml`.
+
+Vibe discovers user skills from `~/.agents/skills` (as well as `~/.vibe/skills`),
+so setup uses the shared `~/.agents/skills` destination instead of writing a
+second copy. Disposable-profile TOML round trips, collisions, malformed files,
+and `enable_mcp = false` checks are covered by REA's tests. With Mistral Vibe
+3.2.0 on Linux, Vibe's configuration schema loaded this registration and its
+MCP integration discovered REA's tools over stdio; after `vibe mcp add`
+rewrote the file, setup left it unchanged and `rea uninstall` removed only the
+REA entry. Other Vibe releases and platforms are unverified.
+
 ## WorkBuddy
 
 For [WorkBuddy](https://www.workbuddy.cn/docs/workbuddy/From-Beginner-to-Expert-Guide/Function-Description/MCP-Guide), setup writes `mcpServers.rea` into the

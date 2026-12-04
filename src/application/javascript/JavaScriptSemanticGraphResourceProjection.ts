@@ -31,11 +31,7 @@ export const projectSemanticResources = (
         source: callSite,
         target: resource,
         relation: "acquires",
-        ...builtinSemanticRelation(
-          context.file,
-          operation,
-          operation.resolution === "complete" ? "resolved" : "candidate",
-        ),
+        ...builtinSemanticRelation(context.file, operation),
       });
       if (operation.resolution === "partial")
         addSemanticGraphUnknown(context.state, {
@@ -59,11 +55,7 @@ const addResourceNode = (
     roleKey: operation.resourceId,
     location: operation.location,
     label: operation.method,
-    functionNodeId:
-      operation.ownerCallableId === null
-        ? null
-        : (context.callableNodes.get(operation.ownerCallableId)?.node_id ??
-          null),
+    functionNodeId: context.callableNodeId(operation.ownerCallableId),
     ...builtinSemanticNode(context.file, operation, {
       method: operation.method,
     }),
@@ -84,11 +76,7 @@ const projectRelease = (
       source: callSite,
       target: resource,
       relation: "releases",
-      ...builtinSemanticRelation(
-        context.file,
-        operation,
-        operation.resolution === "complete" ? "resolved" : "candidate",
-      ),
+      ...builtinSemanticRelation(context.file, operation),
     });
   if (operation.resolution === "complete") return;
   addSemanticGraphUnknown(context.state, {
