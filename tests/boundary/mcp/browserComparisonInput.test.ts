@@ -5,6 +5,7 @@ import {
 } from "@modelcontextprotocol/server";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { describe, expect, it } from "vitest";
+import { createHash } from "node:crypto";
 
 import { compareWebCaptureEvidence } from "../../../src/application/BrowserObservationService.js";
 import { CdpBrowserProvider } from "../../../src/browser/CdpBrowserProvider.js";
@@ -26,6 +27,58 @@ import { servedToolCatalog } from "../../fixtures/servedToolCatalog.js";
 const delivery = createToolResultDelivery(STDIO_DEFAULT_MAX_BUFFER_SIZE);
 
 const contract = toolContract("compare_web_captures");
+
+async function verifyInlineSemanticPair(
+  client: Client,
+  scenario: (typeof contract.examples)[number]["input"],
+) {
+  const pair = {
+    accessibility_diff: {},
+    before_scenario: browserScenarioCaptureSchema.parse(
+      scenario.before_scenario,
+    ),
+    after_scenario: browserScenarioCaptureSchema.parse(scenario.after_scenario),
+  };
+  for (const [capture, text] of [
+    [pair.before_scenario, '- button "Send" [disabled]\n'],
+    [pair.after_scenario, '- button "Send"\n'],
+  ] as const)
+    for (const step of capture.steps)
+      step.artifacts.accessibility = {
+        state: "captured",
+        value: {
+          text,
+          bytes: Buffer.byteLength(text),
+          sha256: createHash("sha256").update(text).digest("hex"),
+        },
+      };
+  const result = await client.callTool({
+    name: contract.name,
+    arguments: pair,
+  });
+  expect(result.isError).not.toBe(true);
+  expect(result.structuredContent).toMatchObject({
+    normalized_result: compareBrowserCaptures(
+      browserCaptureComparisonInputSchema.parse(pair),
+    ),
+  });
+  expect(result.structuredContent).toMatchObject({
+    normalized_result: {
+      steps: expect.arrayContaining([
+        expect.objectContaining({
+          artifact_diffs: expect.arrayContaining([
+            expect.objectContaining({
+              artifact: "accessibility",
+              accessibility_text_delta: expect.objectContaining({
+                status: "available",
+              }),
+            }),
+          ]),
+        }),
+      ]),
+    },
+  });
+}
 
 async function capturePassivePair(
   provider: CdpBrowserProvider,
@@ -153,6 +206,7 @@ describe("browser comparison input boundary", () => {
       expect(defaultFilledPassive).not.toHaveProperty("normalization");
       const scenario = contract.examples[0]?.input;
       if (scenario === undefined) throw new Error("Missing scenario example");
+      await verifyInlineSemanticPair(client, scenario);
       const withoutNormalization = Object.fromEntries(
         Object.entries(scenario).filter(([key]) => key !== "normalization"),
       );

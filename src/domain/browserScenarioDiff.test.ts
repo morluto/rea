@@ -41,6 +41,129 @@ const noEventOmissions = {
   network_transaction_range: null,
 } as const;
 
+it("locates native accessibility role, name and value changes without inventing element identity", () => {
+  const before = scenarioCapture({});
+  const after = scenarioCapture({});
+  for (const step of before.steps)
+    step.artifacts.accessibility = {
+      state: "captured",
+      value: textArtifact(
+        '- textbox "Message": old\n- button "Send" [disabled]\n',
+      ),
+    };
+  for (const step of after.steps)
+    step.artifacts.accessibility = {
+      state: "captured",
+      value: textArtifact('- textbox "Message": new\n- button "Send"\n'),
+    };
+  const compared = compareBrowserScenarios(
+    compareBrowserScenariosInputSchema.parse({
+      before_scenario: before,
+      after_scenario: after,
+      accessibility_diff: {},
+    }),
+  );
+  const delta = compared.steps[0]?.artifact_diffs.find(
+    ({ artifact }) => artifact === "accessibility",
+  );
+  expect(delta).toMatchObject({
+    status: "changed",
+    accessibility_text_delta: {
+      status: "available",
+      reason: null,
+      changes: [
+        {
+          kind: "removed",
+          before_line: 1,
+          after_line: 1,
+          text: '- textbox "Message": old\n- button "Send" [disabled]\n',
+        },
+        {
+          kind: "added",
+          before_line: 3,
+          after_line: 1,
+          text: '- textbox "Message": new\n- button "Send"\n',
+        },
+      ],
+    },
+  });
+  const legacy = compareBrowserScenarios(
+    compareBrowserScenariosInputSchema.parse({
+      before_scenario: before,
+      after_scenario: after,
+    }),
+  );
+  expect(
+    legacy.steps[0]?.artifact_diffs.find(
+      ({ artifact }) => artifact === "accessibility",
+    ),
+  ).not.toHaveProperty("accessibility_text_delta");
+  expect(legacy.overall_status).toBe(compared.overall_status);
+  const bounded = compareBrowserScenarios(
+    compareBrowserScenariosInputSchema.parse({
+      before_scenario: before,
+      after_scenario: after,
+      accessibility_diff: { timeout_ms: 100, max_edit_length: 1 },
+    }),
+  );
+  expect(
+    bounded.steps[0]?.artifact_diffs.find(
+      ({ artifact }) => artifact === "accessibility",
+    ),
+  ).toMatchObject({
+    status: "changed",
+    accessibility_text_delta: {
+      status: "unavailable",
+      budget: { timeout_ms: 100, max_edit_length: 1 },
+      changes: [],
+      reason: expect.stringContaining("Raise those per-call budgets"),
+    },
+  });
+  const normalized = compareBrowserScenarios(
+    compareBrowserScenariosInputSchema.parse({
+      before_scenario: before,
+      after_scenario: after,
+      normalization: {
+        rules: [
+          {
+            rule_id: "value",
+            artifacts: ["accessibility"],
+            match: "old",
+            replacement: "new",
+          },
+          {
+            rule_id: "state",
+            artifacts: ["accessibility"],
+            match: " [disabled]",
+            replacement: "",
+          },
+        ],
+      },
+    }),
+  );
+  expect(
+    normalized.steps
+      .flatMap(({ artifact_diffs }) => artifact_diffs)
+      .filter(({ artifact }) => artifact === "accessibility"),
+  ).toEqual([]);
+  for (const step of after.steps)
+    step.artifacts.accessibility = {
+      state: "missing",
+      reason: "capture failed",
+    };
+  const missing = compareBrowserScenarios(
+    compareBrowserScenariosInputSchema.parse({
+      before_scenario: before,
+      after_scenario: after,
+    }),
+  );
+  const missingDelta = missing.steps[0]?.artifact_diffs.find(
+    ({ artifact }) => artifact === "accessibility",
+  );
+  expect(missingDelta?.status).toBe("unknown");
+  expect(missingDelta).not.toHaveProperty("accessibility_text_delta");
+});
+
 it("admits legacy event-family omission only for retained capture consumers", () => {
   const current = scenarioCapture({});
   const { event_families: _selection, ...scenario } = current.scenario;
