@@ -1180,6 +1180,7 @@
 * **setup:** share Cursor client descriptors ([#16566](https://github.com/morluto/rea/issues/16566)) ([042f330](https://github.com/morluto/rea/commit/042f3308f63b2f07b561cc9a3c0db65c551954bd))
 * **setup:** share Hermes setup argument fixtures ([#16523](https://github.com/morluto/rea/issues/16523)) ([6195b3d](https://github.com/morluto/rea/commit/6195b3d66bc45e1656813508b640dc52ff397eb0))
 * **setup:** share the test-owned home runner ([#15468](https://github.com/morluto/rea/issues/15468)) ([123f357](https://github.com/morluto/rea/commit/123f35749af127b6220fc7d3216df94d497c310f))
+* **setup:** share Vibe registration status fixtures ([#16605](https://github.com/morluto/rea/issues/16605)) ([941f9d3](https://github.com/morluto/rea/commit/941f9d30740ac5145a9d7874f72411fbe8afe234))
 * **setup:** use owned launchers in uninstall fixtures ([#15296](https://github.com/morluto/rea/issues/15296)) ([fcdb137](https://github.com/morluto/rea/commit/fcdb1371205c576b1c0300066a7f44aeb20f7110))
 * **snapshot:** reuse cached execution fixtures ([#16031](https://github.com/morluto/rea/issues/16031)) ([372be8c](https://github.com/morluto/rea/commit/372be8c5d0840c5ad1388c4b66679ba6d12d232a))
 * **sqlite:** share exact schema-name parity assertions ([#15877](https://github.com/morluto/rea/issues/15877)) ([9df3dd2](https://github.com/morluto/rea/commit/9df3dd2fbab4d1ec568284c7e0d5ef05041d1a71))
