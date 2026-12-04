@@ -41,18 +41,18 @@ describe("Windows private runtime access proof", () => {
 
   it("rejects missing files, an inaccessible control and evidence from another root or authority", () => {
     const peer = readback(other, 5);
-    for (const changed of [
-      { files: {} },
-      { root: `${root}-other` },
-      { control: 5 },
-      { localUser: false },
-      { administrator: true },
-      { sid: owner },
-      { sid: system },
-    ]) {
+    for (const [changed, message] of [
+      [{ files: {} }, /descriptor\.json/u],
+      [{ root: `${root}-other` }, /different runtime/u],
+      [{ control: 5 }, /could not read the adjacent control file/iu],
+      [{ localUser: false }, /ordinary local user/u],
+      [{ administrator: true }, /ordinary local user/u],
+      [{ sid: owner }, /owner: descriptor\.json/u],
+      [{ sid: system }, /SYSTEM: descriptor\.json/u],
+    ] as const) {
       expect(() =>
         verifyRuntimeAccess(root, owner, { ...peer, ...changed }),
-      ).toThrow();
+      ).toThrow(message);
     }
   });
 });
