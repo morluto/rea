@@ -574,6 +574,16 @@ rea extract-artifact ./kernelcache.im4p --json
 See [Image4 containers](../guides/apple/image4-containers.md) for IM4P, IM4M
 and IMG4 facts, keybag reporting, and what is not decrypted.
 
+Inventory a MetaTrader 4 or 5 compiled program and extract its stored ranges:
+
+```sh
+rea inspect-artifact ./Expert.ex5 --json
+rea extract-artifact ./Indicator.ex4 --json
+```
+
+See [MetaTrader compiled programs](../guides/artifacts/mql-programs.md) for
+header facts, properties, resources and what is not decoded.
+
 Inventory and extract an MCUboot (`0x96f3b83d`) firmware image:
 
 ```sh
