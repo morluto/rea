@@ -115,7 +115,7 @@ const decompressTarMember = async (
         },
       ),
     );
-    return Buffer.from(out);
+    return out;
   }
   if (
     lower.endsWith(".tar.zst") ||
@@ -158,7 +158,7 @@ const decompressTarMember = async (
         },
       ),
     );
-    return Buffer.from(out);
+    return out;
   }
   return null;
 };
