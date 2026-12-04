@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { inspectFirmwareRegisterBitfields } from "./firmwareRegisterBitfieldsParser.js";
-import { parseSvdBitfieldCatalog } from "./firmwareSvdBitfields.js";
+import {
+  parseSvdBitfieldCatalog,
+  parseSvdBitfieldCatalogSteps,
+} from "./firmwareSvdBitfields.js";
 
 const packU32Le = (words: readonly number[]): Buffer => {
   const buf = Buffer.alloc(words.length * 4);
@@ -219,5 +222,62 @@ describe("firmwareRegisterBitfields SVD shared derived enum scope", () => {
     expect(
       p3U?.ambiguous === false ? p3U.spec.fields[2]?.enums.write.get(1n) : null,
     ).toBe("SHARED_OK");
+  });
+});
+
+describe("firmwareRegisterBitfields SVD peripheral defaults ancestor caching", () => {
+  it("reuses cached peripheral defaults across deep empty ancestor chains and yields cooperatively", () => {
+    const ancestorCount = 2_000;
+    const siblingCount = 1_500;
+    const parts: string[] = [
+      "<device><peripherals>",
+      "<peripheral><name>A0</name><baseAddress>0x40000000</baseAddress><size>16</size><access>read-only</access></peripheral>",
+    ];
+    for (let i = 1; i < ancestorCount; i += 1) {
+      parts.push(
+        `<peripheral derivedFrom="A${String(i - 1)}"><name>A${String(i)}</name><baseAddress>0x${(0x4000_0000 + i * 0x10).toString(16)}</baseAddress></peripheral>`,
+      );
+    }
+    const tailAncestor = `A${String(ancestorCount - 1)}`;
+    for (let s = 0; s < siblingCount; s += 1) {
+      const addr = 0x5000_0000 + s * 0x10;
+      parts.push(
+        `<peripheral derivedFrom="${tailAncestor}"><name>S${String(s)}</name><baseAddress>0x${addr.toString(16)}</baseAddress><registers><register><name>R</name><addressOffset>0x0</addressOffset></register></registers></peripheral>`,
+      );
+    }
+    parts.push("</peripherals></device>");
+    const svdXml = parts.join("");
+
+    let yieldedSteps = 0;
+    const gen = parseSvdBitfieldCatalogSteps({ svdXml });
+    let step = gen.next();
+    while (!step.done) {
+      yieldedSteps += 1;
+      step = gen.next();
+    }
+    expect(yieldedSteps).toBeGreaterThan(1);
+    expect(step.value.ok).toBe(true);
+    if (!step.value.ok) return;
+
+    const first = step.value.value.byAddress.get(0x5000_0000n);
+    const lastAddr = BigInt(0x5000_0000 + (siblingCount - 1) * 0x10);
+    const last = step.value.value.byAddress.get(lastAddr);
+    expect(first?.ambiguous).toBe(false);
+    expect(last?.ambiguous).toBe(false);
+    if (first?.ambiguous === false && last?.ambiguous === false) {
+      expect(first.spec.byteWidth).toBe(2);
+      expect(first.spec.registerAccess).toBe("read-only");
+      expect(last.spec.byteWidth).toBe(2);
+      expect(last.spec.registerAccess).toBe("read-only");
+    }
+
+    const tight = parseSvdBitfieldCatalog({
+      svdXml,
+      maxExpandedChars: 120_000,
+    });
+    expect(tight.ok).toBe(false);
+    if (!tight.ok) {
+      expect(tight.error.kind).toBe("limit");
+    }
   });
 });

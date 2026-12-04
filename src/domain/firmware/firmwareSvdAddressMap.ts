@@ -39,38 +39,104 @@ export const copyFilteredFieldSliceSteps = function* (
   return null;
 };
 
-export const resolvePeriphDefaults = (
+const cacheCyclePeriphDefaults = (
+  chain: readonly RawPeriph[],
+  cycleStart: number,
+  ctx: {
+    readonly periphDefaults: Map<string, PeriphDefaults>;
+    readonly deviceAccess: SvdAccessMode;
+    readonly deviceByteWidth: number;
+  },
+): PeriphDefaults => {
+  const cycleLen = chain.length - cycleStart;
+  let access: SvdAccessMode = ctx.deviceAccess;
+  let byteWidth = ctx.deviceByteWidth;
+  for (let k = 2 * cycleLen - 1; k >= 0; k -= 1) {
+    const node = chain[cycleStart + (k % cycleLen)]!;
+    if (node.ownAccess !== null) access = node.ownAccess;
+    if (node.ownByteWidth !== null) byteWidth = node.ownByteWidth;
+    if (k < cycleLen) {
+      ctx.periphDefaults.set(node.name, { access, byteWidth });
+    }
+  }
+  return ctx.periphDefaults.get(chain[cycleStart]!.name)!;
+};
+
+const propagatePeriphChainDefaults = (
+  chain: readonly RawPeriph[],
+  prefixEnd: number,
+  initialTail: PeriphDefaults,
+  periphDefaults: Map<string, PeriphDefaults>,
+): PeriphDefaults => {
+  let tail = initialTail;
+  for (let i = prefixEnd - 1; i >= 0; i -= 1) {
+    const node = chain[i]!;
+    tail = {
+      access: node.ownAccess ?? tail.access,
+      byteWidth: node.ownByteWidth ?? tail.byteWidth,
+    };
+    periphDefaults.set(node.name, tail);
+  }
+  return tail;
+};
+
+export function* resolvePeriphDefaultsSteps(
   ctx: {
     readonly rawByName: ReadonlyMap<string, RawPeriph>;
     readonly periphDefaults: Map<string, PeriphDefaults>;
     readonly deviceAccess: SvdAccessMode;
     readonly deviceByteWidth: number;
+    readonly budget: SvdCharBudget;
+    steps: number;
   },
   periphName: string,
-): PeriphDefaults => {
+): Generator<"step", Result<PeriphDefaults, ParseFailureError<"limit">>, void> {
   const cached = ctx.periphDefaults.get(periphName);
-  if (cached !== undefined) return cached;
-  let access: SvdAccessMode = null;
-  let width: number | null = null;
-  const seen = new Set<string>();
+  if (cached !== undefined) return ok(cached);
+
+  const chain: RawPeriph[] = [];
+  const indexByName = new Map<string, number>();
   let curr = ctx.rawByName.get(periphName);
-  while (curr !== undefined && !seen.has(curr.name)) {
-    seen.add(curr.name);
-    if (access === null && curr.ownAccess !== null) access = curr.ownAccess;
-    if (width === null && curr.ownByteWidth !== null) width = curr.ownByteWidth;
-    if (access !== null && width !== null) break;
+  let tail: PeriphDefaults = {
+    access: ctx.deviceAccess,
+    byteWidth: ctx.deviceByteWidth,
+  };
+  let prefixEnd = 0;
+
+  while (curr !== undefined) {
+    if ((++ctx.steps & 0x3ff) === 0) yield "step";
+    const memoHit = ctx.periphDefaults.get(curr.name);
+    if (memoHit !== undefined) {
+      tail = memoHit;
+      prefixEnd = chain.length;
+      break;
+    }
+    const cycleStart = indexByName.get(curr.name);
+    if (cycleStart !== undefined) {
+      tail = cacheCyclePeriphDefaults(chain, cycleStart, ctx);
+      prefixEnd = cycleStart;
+      break;
+    }
+    const lim = chargeSvdChars(ctx.budget, curr.name.length + 8);
+    if (lim !== null) return err(lim);
+    indexByName.set(curr.name, chain.length);
+    chain.push(curr);
     curr =
       curr.derivedFrom === null
         ? undefined
         : ctx.rawByName.get(curr.derivedFrom);
+    prefixEnd = chain.length;
   }
-  const res: PeriphDefaults = {
-    access: access ?? ctx.deviceAccess,
-    byteWidth: width ?? ctx.deviceByteWidth,
-  };
-  ctx.periphDefaults.set(periphName, res);
-  return res;
-};
+
+  const resolved = propagatePeriphChainDefaults(
+    chain,
+    prefixEnd,
+    tail,
+    ctx.periphDefaults,
+  );
+  ctx.periphDefaults.set(periphName, resolved);
+  return ok(resolved);
+}
 
 export const resolveDerivedRegTarget = (
   rawByName: ReadonlyMap<string, RawPeriph>,

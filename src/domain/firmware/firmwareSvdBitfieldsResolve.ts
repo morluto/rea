@@ -10,7 +10,7 @@ import {
   assembleCatalogAddressMapSteps,
   copyFilteredFieldSliceSteps,
   resolveDerivedRegTarget,
-  resolvePeriphDefaults,
+  resolvePeriphDefaultsSteps,
 } from "./firmwareSvdAddressMap.js";
 import { resolveCatalogFieldEnumsSteps } from "./firmwareSvdEnumResolve.js";
 import {
@@ -212,7 +212,9 @@ function* finalizeResolvedRegisterSteps(
   raw: RawRegisterEntry,
   baseResolved: ResolvedRegisterEntry | null,
 ): Generator<"step", ParseFailureError<"limit"> | null, void> {
-  const pDef = resolvePeriphDefaults(ctx, scope.periphName);
+  const pDefRes = yield* resolvePeriphDefaultsSteps(ctx, scope.periphName);
+  if (!pDefRes.ok) return pDefRes.error;
+  const pDef = pDefRes.value;
   const regAccess =
     raw.ownAccess ??
     baseResolved?.regAccess ??
