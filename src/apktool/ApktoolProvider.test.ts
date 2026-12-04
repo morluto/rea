@@ -811,7 +811,15 @@ it("rejects a target that is not a readable file", async () => {
     operation: "decode_android_resources",
     input: { path: join(root, "absent.apk"), include_strings: true },
   });
-  expect(projected).toMatchObject({ code: "invalid_request" });
+  // A missing APK is the shared selected-file refusal, which names its own
+  // next step rather than pointing at the input schema.
+  expect(projected).toMatchObject({
+    code: "invalid_request",
+    remediation: {
+      action: "Select an existing, readable regular file as path, then retry.",
+    },
+  });
+  expect(projected).not.toHaveProperty("recovery");
 });
 
 it("cancels before spawning anything", async () => {

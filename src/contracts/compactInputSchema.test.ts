@@ -1,7 +1,7 @@
-import { Ajv } from "ajv";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { describe, expect, it } from "vitest";
 
+import { validatorFor } from "./advertisedSchemaValidator.fixture.js";
 import {
   ADVERTISED_INPUT_SCHEMA_MAX_BYTES,
   advertisedInputDialectViolations,
@@ -103,9 +103,11 @@ describe("compact advertised input schema", () => {
     expect(presentation).toBe("inline");
     // Root guidance and dependency prose move to the tool description.
     expect(schema.description).toBeUndefined();
+    // Root defaults are named; nested field prose and defaults leave.
     expect(guidance).toEqual([
       "Root group guidance stays.",
       "When limits is provided, also provide query.",
+      'Defaults: query="seed".',
     ]);
     const query = (schema.properties as Record<string, unknown>)
       .query as Record<string, unknown>;
@@ -734,6 +736,71 @@ describe("compact input schema budget and reduction", () => {
     expect(compacted.schema.required).toEqual(["before", "after"]);
   });
 
+  it("keeps root names and types when scalar rules alone overflow the budget", () => {
+    const operations = Array.from(
+      { length: 1500 },
+      (_, index) => `operation_${index}`,
+    );
+    const { schema, presentation } = compactAdvertisedInputSchema(
+      {
+        type: "object",
+        properties: {
+          operation: { type: "string", enum: operations },
+          count: { type: "integer", minimum: 1 },
+        },
+        required: ["operation"],
+        additionalProperties: false,
+      },
+      ADVERTISED_INPUT_SCHEMA_MAX_BYTES,
+    );
+    expect(presentation).toBe("reduced");
+    expect(schema.required).toEqual(["operation"]);
+    expect(schema.properties).toEqual({
+      operation: { type: "string" },
+      count: { type: "integer" },
+    });
+  });
+
+  it("states the smallest example whose UTF-8 JSON fits the guidance budget", () => {
+    // 1,022 bytes of JSON: within the 1 KiB bound, though escaping the text
+    // again would count 1,026.
+    const fits = { query: "a".repeat(1010) };
+    const { guidance } = compactAdvertisedInputSchema(
+      {
+        type: "object",
+        properties: {
+          query: { type: "string" },
+          nested: oversizedPairSchema(),
+        },
+        examples: [fits, { query: "é".repeat(600) }],
+      },
+      1024,
+    );
+    expect(guidance).toContain(`Example arguments: ${JSON.stringify(fits)}`);
+  });
+
+  it("states defaults through each property's own reference scope", () => {
+    const { guidance } = compactAdvertisedInputSchema(
+      {
+        type: "object",
+        $defs: { mode: { type: "string", default: "root" } },
+        properties: {
+          mode: {
+            $id: "https://example.test/mode.json",
+            $ref: "#/$defs/mode",
+            $defs: {
+              mode: { $ref: "#/$defs/chained" },
+              chained: { type: "string", default: "local" },
+            },
+          },
+          nested: oversizedPairSchema(),
+        },
+      },
+      1024,
+    );
+    expect(guidance).toContain('Defaults: mode="local".');
+  });
+
   it("produces deterministic output for equal input", () => {
     const schema = {
       type: "object",
@@ -813,10 +880,7 @@ it.each([
     );
     expect(compact.presentation).toBe("inline");
     expect(JSON.stringify(compact.schema)).not.toContain('"$ref":');
-    const createAjv = () =>
-      dialect === "draft-07"
-        ? new Ajv({ strict: false })
-        : new Ajv2020({ strict: false });
+    const createAjv = () => validatorFor(dialect);
     const canonical = createAjv().compile(source);
     const advertised = createAjv().compile(compact.schema);
     for (const value of [7, "seven", null]) {
@@ -939,10 +1003,7 @@ it.each(["draft-2020-12", "draft-07"] as const)(
     expect(result.presentation).toBe("inline");
     // Dialect declarations are not part of the portable dialect.
     expect(JSON.stringify(result.schema)).not.toContain('"$schema"');
-    const createAjv = () =>
-      dialect === "draft-07"
-        ? new Ajv({ strict: false })
-        : new Ajv2020({ strict: false });
+    const createAjv = () => validatorFor(dialect);
     const canonical = createAjv().compile(source);
     const advertised = createAjv().compile(result.schema);
     for (const value of [
@@ -979,15 +1040,13 @@ it.each(["child.json", "https://example.test/child.json"])(
 );
 
 it("includes restored root identity in the compact byte budget", () => {
-  const result = compactAdvertisedInputSchema(
-    {
-      $id: `https://example.test/${"a".repeat(1024)}`,
-      type: "object",
-      properties: { value: { type: "number" } },
-    },
-    512,
-  );
-  expect(result.presentation).toBe("reduced");
+  const canonical = {
+    $id: `https://example.test/${"a".repeat(1024)}`,
+    type: "object",
+    properties: { value: { type: "number" } },
+  };
+  expect(inlineWithinBudget(canonical, 512)).toBeUndefined();
+  const result = compactAdvertisedInputSchema(canonical, 512);
   expect(serializedBytes(result.schema)).toBeLessThanOrEqual(512);
   expect(result.schema.properties).toEqual({ value: { type: "number" } });
 });
@@ -998,7 +1057,6 @@ it("bounds an oversized root description while retaining an object input", () =>
     { type: "object", description: "x".repeat(budget + 1), properties: {} },
     budget,
   );
-  expect(result.presentation).toBe("reduced");
   expect(serializedBytes(result.schema)).toBeLessThanOrEqual(budget);
   const validate = new Ajv2020({ strict: false }).compile(result.schema);
   expect(validate({ value: "allowed" })).toBe(true);

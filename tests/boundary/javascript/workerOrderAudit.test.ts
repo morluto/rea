@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { createInterface } from "node:readline";
 import { PassThrough, type Readable } from "node:stream";
@@ -17,7 +16,7 @@ import {
   type JavaScriptWorkerMessage,
 } from "../../../src/javascript/analysis/JavaScriptAnalysisWorkerProtocol.js";
 import { spawnOwnedProviderProcess } from "../../../src/process/ProviderProcess.js";
-import type { JavaScriptArtifactFile } from "../../../src/domain/javascript/javascriptArtifactFiles.js";
+import { javaScriptWorkerSource } from "../../fixtures/javascriptWorkerSource.js";
 import { staticCheckpointFacts } from "../../fixtures/javascriptWorkerCheckpoint.js";
 
 // The observer is attached before the protocol reader. A queued microtask
@@ -64,17 +63,7 @@ it("preserves buffered startup bytes until the runtime owns stdout", async () =>
   }
 });
 
-const sourceText = "export const observed = 1;";
-const file: JavaScriptArtifactFile = {
-  path: "app.mjs",
-  sha256: createHash("sha256").update(sourceText).digest("hex"),
-  container_sha256: "1".repeat(64),
-  bytes: Buffer.byteLength(sourceText),
-  inventory_artifact_id: "fixture-source",
-  kind: "javascript",
-  unpacked: false,
-  text: { included: true, value: sourceText },
-};
+const file = javaScriptWorkerSource("app.mjs", "export const observed = 1;");
 const ready =
   'process.stdout.write(JSON.stringify({kind:"ready",heap_limit_bytes:require("node:v8").getHeapStatistics().heap_size_limit})+"\\n");';
 const phaseAfterRequest =

@@ -444,8 +444,12 @@ it("retains an entry whose close failed and observes cancellation after final cl
       return "observed";
     }),
   ).rejects.toBeInstanceOf(ArtifactReaderFailure);
+  const entryPath = join(root, "entry");
   await expect(reader.close()).rejects.toMatchObject({
-    cleanup: expect.any(Object),
+    cleanup: {
+      reason: `Could not close opened entry at ${entryPath}: close denied`,
+      resources: [entryPath],
+    },
   });
   restore?.();
   await reader.close();
@@ -1380,8 +1384,12 @@ it.each([false, true])(
       expect(report.candidates.map((candidate) => candidate.family)).toEqual([
         "godot",
       ]);
+      const pckPath = join(root, "game.pck");
       await expect(service.close()).rejects.toMatchObject({
-        cleanup: expect.any(Object),
+        cleanup: {
+          reason: `Could not close opened entry at ${pckPath}: descriptor close denied`,
+          resources: [pckPath],
+        },
       });
       expect(result.error.cleanupIncomplete).toBe(true);
       restore?.();
@@ -1417,7 +1425,14 @@ it.each([
     if (layout.blobIndexSize === 2)
       image.writeUInt16LE(0xffff, reference.offset + 12);
     else image.writeUInt32LE(0xffff_ffff, reference.offset + 12);
-    expect(() => readAssemblyReference(image, layout, 1)).toThrow();
+    expect(() => readAssemblyReference(image, layout, 1)).toThrow(
+      expect.objectContaining({
+        issue: expect.objectContaining({
+          code: "invalid-heap-index",
+          scope: "metadata.#Blob",
+        }),
+      }),
+    );
     await put(root, `${managedDirectory}/Assembly-CSharp.dll`, image);
     const { report } = await inspect(root);
     expect(report.candidates.map((candidate) => candidate.family)).toEqual([

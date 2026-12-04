@@ -871,7 +871,11 @@ describe("DMG attach fallback recovery", () => {
 
     await expect(
       createAttachedReader("/tmp/image.dmg", process.env, undefined, host),
-    ).rejects.toThrow();
+    ).rejects.toMatchObject({
+      name: "ArtifactReaderFailure",
+      reason: "io",
+      message: "hdiutil returned a malformed attachment plist",
+    });
     expect(calls.map(([operation]) => operation)).toEqual([
       "verify",
       "info",

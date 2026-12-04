@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 import { TextReader, Uint8ArrayWriter, ZipWriter } from "@zip.js/zip.js";
 
 import { fragmentInventoryEvidence } from "../../fixtures/artifactEvidence.js";
+import { rewriteZipMemberName } from "../../fixtures/zipNames.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
 import { inventoryArtifact } from "../../fixtures/artifactInventory.js";
@@ -16,6 +17,7 @@ import {
   compareArtifacts,
 } from "../../../src/domain/artifactComparison.js";
 import {
+  ArtifactInventoryValidationError,
   artifactInventorySubject,
   parseArtifactInventoryEvidence,
 } from "../../../src/domain/artifactInventoryEvidence.js";
@@ -150,7 +152,13 @@ describe("leaf artifact comparison", () => {
         authority: "shipped-artifact",
       },
     );
-    expect(() => parseArtifactInventoryEvidence(malformed)).toThrow();
+    expect(() => parseArtifactInventoryEvidence(malformed)).toThrow(
+      expect.objectContaining({
+        _tag: "EvidenceIntegrityError",
+        cause: expect.any(ArtifactInventoryValidationError),
+        message: expect.stringContaining('"coverage"'),
+      }),
+    );
   });
 
   it("keeps content and executable changes visible for complete plist roots", async () => {
@@ -649,20 +657,10 @@ describe("artifact source-map relationship coverage", () => {
     };
     const bytes = await zip("before();");
     await writeFile(uniquePath, await zip("after();"));
-    for (const [signature, headerSize] of [
-      [Buffer.from([0x50, 0x4b, 0x03, 0x04]), 30],
-      [Buffer.from([0x50, 0x4b, 0x01, 0x02]), 46],
-    ] as const) {
-      const first = bytes.indexOf(signature);
-      const second = bytes.indexOf(signature, first + 4);
-      if (first < 0 || second <= first)
-        throw new Error("Expected both source ZIP member headers");
-      expect(
-        bytes.subarray(second + headerSize, second + headerSize + 7).toString(),
-      ).toBe("your.js");
-      bytes.write("main.js", second + headerSize);
-    }
-    await writeFile(path, bytes);
+    await writeFile(
+      path,
+      rewriteZipMemberName(bytes, "your.js", "main.js", { entryIndex: 1 }),
+    );
 
     const evidence = await observe(path);
     const parsed = parseArtifactInventoryEvidence(evidence);
@@ -728,20 +726,10 @@ describe("duplicate archive occurrence ownership", () => {
     await writer.add("standalone.js.map", new TextReader("{}"));
     const bytes = Buffer.from(await writer.close());
     await writeFile(uniquePath, bytes);
-    for (const [signature, headerSize] of [
-      [Buffer.from([0x50, 0x4b, 0x03, 0x04]), 30],
-      [Buffer.from([0x50, 0x4b, 0x01, 0x02]), 46],
-    ] as const) {
-      const first = bytes.indexOf(signature);
-      const second = bytes.indexOf(signature, first + 4);
-      if (first < 0 || second <= first)
-        throw new Error("Expected both ZIP directory headers");
-      expect(
-        bytes.subarray(second + headerSize, second + headerSize + 2).toString(),
-      ).toBe("y/");
-      bytes.write("x/", second + headerSize);
-    }
-    await writeFile(path, bytes);
+    await writeFile(
+      path,
+      rewriteZipMemberName(bytes, "y/", "x/", { entryIndex: 1 }),
+    );
 
     const evidence = await observe(path);
     const inventory = parseArtifactInventoryEvidence(evidence).inventory;
@@ -797,22 +785,10 @@ describe("duplicate archive occurrence ownership", () => {
       const bytes = Buffer.from(await writer.close());
       // Produce a duplicate path the same way as real malformed/ambiguous ZIP
       // inputs: retain each member record and rewrite only the equal-length name.
-      for (const [signature, headerSize] of [
-        [Buffer.from([0x50, 0x4b, 0x03, 0x04]), 30],
-        [Buffer.from([0x50, 0x4b, 0x01, 0x02]), 46],
-      ] as const) {
-        const first = bytes.indexOf(signature);
-        const second = bytes.indexOf(signature, first + 4);
-        if (first < 0 || second <= first)
-          throw new Error("Expected both ZIP member headers");
-        expect(
-          bytes
-            .subarray(second + headerSize, second + headerSize + 5)
-            .toString(),
-        ).toBe("y.txt");
-        bytes.write("x.txt", second + headerSize);
-      }
-      await writeFile(path, bytes);
+      await writeFile(
+        path,
+        rewriteZipMemberName(bytes, "y.txt", "x.txt", { entryIndex: 1 }),
+      );
     }
 
     const [left, right] = await Promise.all([

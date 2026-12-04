@@ -1,4 +1,4 @@
-import { artifactRangeLocation } from "./artifactRange.js";
+import { artifactRangeLocation, insideArtifact } from "./artifactRange.js";
 import { isAbsolute } from "node:path";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import type { ElfDependenciesPort } from "../../ports/binaryDiagnostics/ElfDependenciesPort.js";
@@ -127,9 +127,5 @@ const validReport = (
     report.coverage.examined_versions > input.max_versions
   )
     return false;
-  const fileBytes = report.artifact.bytes;
-  return rangesOf(report).every(
-    (range) =>
-      range.bytes <= fileBytes && range.offset <= fileBytes - range.bytes,
-  );
+  return rangesOf(report).every(insideArtifact(report.artifact.bytes));
 };

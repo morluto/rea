@@ -19,7 +19,8 @@ export const devicetreeLimitFailure = (
 ): ParseFailureError<"limit"> =>
   decodeLimit(
     DEVICETREE_FORMAT,
-    `Devicetree exceeds ${limit} (${String(maximum)}); raise that caller-selected limit within its schema ceiling or select a smaller blob.`,
+    // The shared limit projection owns recovery, including whether this limit can still be raised.
+    `Devicetree exceeds ${limit} (${String(maximum)}).`,
     { name: limit, maximum },
   );
 
@@ -118,7 +119,6 @@ export const parseDevicetree = (
   >();
   const nodes: Devicetree["nodes"] = [];
   const stack: { node: Devicetree["nodes"][number]; children: boolean }[] = [];
-  const paths = new Set<string>();
   let properties = 0,
     finished = false;
   cursor = header.off_dt_struct;
@@ -162,8 +162,7 @@ export const parseDevicetree = (
       const path = parent
         ? `${parent.node.path === "/" ? "" : parent.node.path}/${name.value}`
         : "/";
-      if (paths.has(path)) malformed("Duplicate FDT node path");
-      paths.add(path);
+      if (propertiesByPath.has(path)) malformed("Duplicate FDT node path");
       const node = {
         path,
         parent: parent?.node.path ?? null,
@@ -260,7 +259,6 @@ export const parseDevicetree = (
     } else if (token !== 4) malformed(`Unknown FDT token ${token}`);
   }
   if (!finished) malformed("Missing FDT_END");
-  const byPath = new Map(nodes.map((n) => [n.path, n]));
   const prop = (path: string, name: string) =>
     propertiesByPath.get(path)?.get(name);
   const singleString = (path: string, name: string) => {
@@ -405,6 +403,7 @@ export const parseDevicetree = (
         });
       }
     }
+  const aliasNames = propertiesByPath.get("/aliases")?.keys() ?? [];
   const report: Devicetree = {
     artifact,
     header,
@@ -417,9 +416,9 @@ export const parseDevicetree = (
       model: singleString("/", "model"),
       bootargs: singleString("/chosen", "bootargs"),
       stdout_path: singleString("/chosen", "stdout-path"),
-      aliases: (byPath.get("/aliases")?.properties ?? []).map((p) => ({
-        name: p.name,
-        path: singleString("/aliases", p.name),
+      aliases: Array.from(aliasNames, (name) => ({
+        name,
+        path: singleString("/aliases", name),
       })),
     },
     coverage: {

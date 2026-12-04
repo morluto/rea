@@ -864,15 +864,44 @@ const inspectDirectRegistrationCommand = (
       interpreter,
       process.execPath,
     );
-    if (interpreterIdentity !== "owned")
+    if (interpreterIdentity !== "owned") {
+      if (!currentPathAvailable)
+        return {
+          identity: "unknown",
+          launch: "runtime_script",
+          entrypoint: undefined,
+          package: undefined,
+        };
+      if (interpreterIdentity === "foreign")
+        return {
+          ...otherRuntimeScriptOwnership(entrypoint, currentCommandPath),
+          launch: "runtime_script",
+          entrypoint: undefined,
+          package: undefined,
+        };
+      // A vanished node/bun path still owns a verified installed rea-agents script.
+      const runtimeName = commandFileName(interpreter);
+      if (
+        (runtimeName === "node" ||
+          runtimeName === "node.exe" ||
+          runtimeName === "bun" ||
+          runtimeName === "bun.exe") &&
+        installedReaPackageEvidence(entrypoint) === "verified"
+      )
+        return {
+          identity: "owned",
+          installation: "other",
+          launch: "runtime_script",
+          entrypoint: undefined,
+          package: undefined,
+        };
       return {
-        ...(currentPathAvailable && interpreterIdentity === "foreign"
-          ? otherRuntimeScriptOwnership(entrypoint, currentCommandPath)
-          : { identity: "unknown" }),
+        identity: "unknown",
         launch: "runtime_script",
         entrypoint: undefined,
         package: undefined,
       };
+    }
     // The proven current runtime owns script selection: Node normalizes argv,
     // while Bun follows native traversal through symlink/.. on POSIX.
     const selectedEntrypoint = normalizeEntrypointPath(entrypoint);

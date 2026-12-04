@@ -357,7 +357,7 @@ describe("plugin release pins", () => {
     expect(await readJson(pluginServerConfig)).toMatchObject({
       mcpServers: {
         rea: {
-          startup_timeout_sec: MCP_STARTUP_POLICY.codexStartupTimeoutSeconds,
+          startup_timeout_sec: MCP_STARTUP_POLICY.clientStartupTimeoutMs / 1000,
         },
       },
     });

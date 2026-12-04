@@ -1,7 +1,10 @@
 import { expect, it } from "vitest";
 import { z } from "zod";
 
-import { formatCommandHelp } from "../../../src/cli/help.js";
+import {
+  formatCommandHelp,
+  formatCommandListHelp,
+} from "../../../src/cli/help.js";
 
 it("renders type placeholders, shown defaults and aliases", () => {
   const options = z.object({
@@ -56,4 +59,32 @@ it("renders type placeholders, shown defaults and aliases", () => {
       "  --token-offset <n>        Skip first n tokens of output",
     ].join("\n"),
   );
+});
+
+it("preserves blank description spacing by row type", () => {
+  const list = formatCommandListHelp("rea", {
+    commands: [
+      { name: "one" },
+      { name: "longer", description: "Longer" },
+      { name: "two", description: "" },
+    ],
+  });
+  expect(list.split("\n").slice(-3)).toEqual([
+    "  one",
+    "  longer  Longer",
+    "  two",
+  ]);
+  const details = formatCommandHelp("rea sample", {
+    args: z.object({ x: z.string(), long: z.string().describe("Long") }),
+    options: z.object({ x: z.boolean(), long: z.boolean().describe("Long") }),
+  });
+  expect(details.split("\n").slice(-7)).toEqual([
+    "Arguments:",
+    "  x" + " ".repeat(5),
+    "  long  Long",
+    "",
+    "Options:",
+    "  --x" + " ".repeat(5),
+    "  --long  Long",
+  ]);
 });

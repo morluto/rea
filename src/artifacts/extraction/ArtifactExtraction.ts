@@ -93,6 +93,10 @@ const extractArtifactInScope = async (
 ): Promise<ArtifactExtractionResult> => {
   // Cancellation wins over every later refusal, including unsupported formats.
   abortIfNeeded(signal);
+  // An unusable destination is refused before the archive is read, so the
+  // refusal carries no inventory of work that never needed doing.
+  // SafeOutputTree.create still rechecks and acquires it exclusively.
+  await SafeOutputTree.checkDestination(input.outputRoot);
   const sourcePath = await resolveArtifactSourcePath(input.inputPath);
   if (input.expectedRootSha256 !== undefined)
     await assertArtifactSelectedSource(sourcePath, input.selectedPath);
