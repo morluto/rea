@@ -124,6 +124,19 @@ class EntryBudget {
     );
   }
 
+  /** The fixed directory-record ceiling, which no caller control raises. */
+  exceededRecords(required: number): ParseFailureError<"limit"> {
+    return decodeLimit(
+      SQUIRREL_PACKAGE_FORMAT,
+      `The Squirrel artifact declares ${String(required)} ZIP directory records, above the fixed ${String(SQUIRREL_PACKAGE_BUDGETS.max_entries.maximum)}-record allowance for stored records; raising max_entries does not raise this ceiling.`,
+      {
+        name: "max_entries",
+        maximum: SQUIRREL_PACKAGE_BUDGETS.max_entries.maximum,
+        required,
+      },
+    );
+  }
+
   charge(count: number): void {
     this.#budget.charge(count, () => this.exceeded(this.used + count));
   }
@@ -516,7 +529,7 @@ const listZip = async (
     )) {
       assertArtifactReadActive(signal);
       if (entries.length >= SQUIRREL_PACKAGE_BUDGETS.max_entries.maximum)
-        throw budget.exceeded(declaredEntries);
+        throw budget.exceededRecords(declaredEntries);
       if (
         isZipFileEntry(entry) &&
         nugetNupkgLogicalPath(zipEntryPath(entry)) !== ""
