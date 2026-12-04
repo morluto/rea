@@ -1,4 +1,4 @@
-import { BinaryReader } from "../binaryContainer.js";
+import { BinaryReader, readUint16At } from "../binaryContainer.js";
 import {
   formatFootprintHex,
   type FootprintArchitecture,
@@ -11,6 +11,7 @@ import {
   type SubsystemFlags,
 } from "./firmwareHardwareFootprintRiscv.js";
 import { FIRMWARE_MMIO_BUDGETS } from "./firmwareMmio.js";
+import { disassembleSplitImmediateStream } from "./firmwareMmioSynthesisDecoders.js";
 
 const isPrintableAsciiByte = (b: number): boolean => b >= 0x20 && b <= 0x7e;
 
@@ -93,12 +94,10 @@ export function* walkRiscvInstructionStream(
     }
     const hw = reader.u16(pcOff);
     if ((hw & 0x3) !== 0x3) {
-      state.insnCount = (state.insnCount ?? 0) + 1;
       inspectRiscvCompressed(state, hw);
       pcOff += 2;
     } else {
       if (pcOff + 4 > scanBytes.length) break;
-      state.insnCount = (state.insnCount ?? 0) + 1;
       const word = reader.u32(pcOff);
       if (state.isRv64 && isRv64ExclusiveWord(state, word)) {
         state.widthSpecificSignals = (state.widthSpecificSignals ?? 0) + 1;
@@ -110,39 +109,136 @@ export function* walkRiscvInstructionStream(
   return pcOff;
 }
 
+const isRiscvMmioSynthAddress = (
+  addr: bigint,
+  imageStart: bigint,
+  imageEnd: bigint,
+): boolean => {
+  if (addr >= imageStart && addr < imageEnd) return false;
+  return (
+    (addr >= 0x0200_0000n && addr < 0x0300_0000n) ||
+    (addr >= 0x0c00_0000n && addr < 0x1800_0000n) ||
+    (addr >= 0x4000_0000n && addr < 0x4008_0000n) ||
+    (addr >= 0x5000_0000n && addr < 0x5008_0000n) ||
+    (addr >= 0x6000_0000n && addr < 0x6010_0000n) ||
+    (addr >= 0xe000_0000n && addr < 0xe010_0000n)
+  );
+};
+
+const countRiscvInstructionsInSpan = (
+  scanBytes: Buffer,
+  highRel: number,
+  lowRel: number,
+): number => {
+  let insns = 0;
+  for (let pos = highRel; pos < lowRel;) {
+    pos += (readUint16At(scanBytes, pos, true) & 0x3) === 0x3 ? 4 : 2;
+    insns += 1;
+  }
+  return insns;
+};
+
+export const probeRiscvMmioFollowupWindow = (options: {
+  readonly isRv64: boolean;
+  readonly scanBytes: Buffer;
+  readonly scanOffset: number;
+  readonly baseAddress: bigint;
+  readonly artifactSizeBytes: number;
+}): {
+  readonly compatible: boolean;
+  readonly maxWindowInstructions: number;
+} => {
+  const maxSpace = options.isRv64 ? 0x1_0000_0000_0000_0000n : 0x1_0000_0000n;
+  if (
+    options.scanBytes.length < 2 ||
+    options.baseAddress + BigInt(options.scanOffset) + 2n > maxSpace
+  ) {
+    return { compatible: false, maxWindowInstructions: 0 };
+  }
+  const maxWin = FIRMWARE_MMIO_BUDGETS.max_window_instructions.maximum;
+  const defaultWin =
+    FIRMWARE_MMIO_BUDGETS.max_window_instructions.default_value;
+  const imageStart = options.baseAddress;
+  const imageEnd = options.baseAddress + BigInt(options.artifactSizeBytes);
+  let compatible = false;
+  let maxWindowInstructions = 0;
+  disassembleSplitImmediateStream({
+    architecture: options.isRv64 ? "riscv64" : "riscv32",
+    bytes: options.scanBytes,
+    scanOffset: options.scanOffset,
+    scanStartAddress: options.baseAddress + BigInt(options.scanOffset),
+    maxWindowInstructions: maxWin,
+    onCandidate: (cand) => {
+      if (
+        !isRiscvMmioSynthAddress(cand.synthesizedAddress, imageStart, imageEnd)
+      ) {
+        return;
+      }
+      compatible = true;
+      const highRel = cand.highFileOffset - options.scanOffset;
+      const lowRel = cand.lowFileOffset - options.scanOffset;
+      if (lowRel - highRel <= defaultWin * 2) return;
+      const win = countRiscvInstructionsInSpan(
+        options.scanBytes,
+        highRel,
+        lowRel,
+      );
+      if (win > maxWindowInstructions) maxWindowInstructions = win;
+    },
+  });
+  return { compatible, maxWindowInstructions };
+};
+
 export function* collectRiscvFootprintAperturesSteps(options: {
   readonly scanBytes: Buffer;
+  readonly scanOffset: number;
+  readonly artifactSizeBytes: number;
+  readonly candidateBaseAddress: bigint | null;
   readonly isRv64: boolean;
   readonly shouldStop: () => boolean;
-  readonly onRecord: (
-    addr: bigint,
-    supported: boolean,
-    rvArch: FootprintArchitecture,
-    mmioWin: number | null,
-  ) => void;
-}): Generator<"step", number, void> {
+  readonly onRecord: (addr: bigint, rvArch: FootprintArchitecture) => void;
+}): Generator<
+  "step",
+  {
+    readonly consumedBytes: number;
+    readonly mmioProbeCompatible: boolean;
+    readonly maxMmioWindowInstructions: number;
+  },
+  void
+> {
   const rvArch: FootprintArchitecture = options.isRv64 ? "riscv64" : "riscv32";
-  const maxWin = FIRMWARE_MMIO_BUDGETS.max_window_instructions.maximum;
-  return yield* walkRiscvInstructionStream(options.scanBytes, {
+  const consumedBytes = yield* walkRiscvInstructionStream(options.scanBytes, {
     isRv64: options.isRv64,
     rvLuiRegs: new Map(),
     rvUpperRegs: new Set(),
-    rvMmioOrigins: new Map(),
     riscvSignals: 0,
     riscvDerivedBase: null,
     riscvMtvecAddress: null,
     riscvEntrySp: null,
     flags: emptySubsystemFlags(),
     shouldStop: options.shouldStop,
-    onMmioAddress: (addr, win) => {
-      const supported =
-        win != null &&
-        win >= 1 &&
-        win <= maxWin &&
-        (addr & ~0xfffn) !== 0xd000_0000n;
-      options.onRecord(addr, supported, rvArch, supported ? win : null);
-    },
+    onMmioAddress: (addr) => options.onRecord(addr, rvArch),
   });
+  if (options.shouldStop() || options.candidateBaseAddress === null) {
+    return {
+      consumedBytes,
+      mmioProbeCompatible: false,
+      maxMmioWindowInstructions: 0,
+    };
+  }
+  yield "step";
+  const follow = probeRiscvMmioFollowupWindow({
+    isRv64: options.isRv64,
+    scanBytes: options.scanBytes,
+    scanOffset: options.scanOffset,
+    baseAddress: options.candidateBaseAddress,
+    artifactSizeBytes: options.artifactSizeBytes,
+  });
+  return {
+    consumedBytes,
+    mmioProbeCompatible: follow.compatible,
+    maxMmioWindowInstructions: follow.maxWindowInstructions,
+  };
 }
 
 export interface RiscvStreamSummary {

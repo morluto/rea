@@ -477,5 +477,35 @@ describe("firmwareHardwareFootprint RISC-V MMIO follow-up window sizing", () => 
         ),
       ).toBe(false);
     }
+
+    // 3) `lui a0, 0x10000; fadd.s fa0, fa0, fa1; sw zero, 0(a0)` retains the footprint aperture,
+    //    while withholding inspect_firmware_mmio because the destination decoder clears integer a0 on fadd.s
+    const fpClobber = Buffer.alloc(12, 0);
+    fpClobber.writeUInt32LE(0x1000_0537, 0); // lui a0, 0x10000
+    fpClobber.writeUInt32LE(0x00b5_0553, 4); // fadd.s fa0, fa0, fa1
+    fpClobber.writeUInt32LE(0x0005_2023, 8); // sw zero, 0(a0)
+    const fpClobberRes = inspectFirmwareHardwareFootprint({
+      artifactPath: "/fw/rv_fadd_between.bin",
+      artifactSha256: "8".repeat(64),
+      artifactSizeBytes: fpClobber.length,
+      architectureHint: "riscv32",
+      baseAddressHint: 0x8000_0000n,
+      scanOffset: 0,
+      scanBytes: fpClobber,
+      truncatedByScanBudget: false,
+      maxApertures: 64,
+      maxRepresentationBytes: 1_048_576,
+    });
+    expect(fpClobberRes.ok).toBe(true);
+    if (fpClobberRes.ok) {
+      expect(fpClobberRes.value.mmio_apertures).toMatchObject([
+        { page_base_address: "0x10000000" },
+      ]);
+      expect(
+        fpClobberRes.value.recommended_probes.some(
+          (p) => p.operation === "inspect_firmware_mmio",
+        ),
+      ).toBe(false);
+    }
   });
 });

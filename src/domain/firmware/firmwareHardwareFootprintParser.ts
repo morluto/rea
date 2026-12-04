@@ -153,18 +153,12 @@ const recordMmioAddress = (
   state: StreamScanState,
   addr: bigint,
   mmioProbeSupported: boolean,
-  options?: {
-    readonly sourceArch?: FootprintArchitecture;
-    readonly mmioWindowInstructions?: number | null;
-  },
+  sourceArch?: FootprintArchitecture,
 ): void => {
   if (state.repBudgetExceeded || addr < 0n || addr > 0xffff_ffffn) return;
   if (inAddressRange(state.imageRange, addr)) return;
   const page = addr & ~0xfffn;
-  const role = classifyMmioPageRole(
-    page,
-    options?.sourceArch ?? state.effectiveArch,
-  );
+  const role = classifyMmioPageRole(page, sourceArch ?? state.effectiveArch);
   if (role === null) return;
 
   let bucket = state.buckets.get(page);
@@ -177,13 +171,7 @@ const recordMmioAddress = (
     bucket = { role, count: 0, offsetCounts: new Map() };
     state.buckets.set(page, bucket);
   }
-  if (mmioProbeSupported) {
-    state.mmioProbeCompatible = true;
-    const win = options?.mmioWindowInstructions ?? null;
-    if (win !== null && win > state.maxMmioWindowInstructions) {
-      state.maxMmioWindowInstructions = win;
-    }
-  }
+  if (mmioProbeSupported) state.mmioProbeCompatible = true;
   bucket.count += 1;
   const pageOff = Number(addr - page);
   const prevCnt = bucket.offsetCounts.get(pageOff);
@@ -358,17 +346,21 @@ const collectArchitectureApertures = function* (
     activeRv?.mmioSeen === true &&
     isRiscvCompatibleArch(arch)
   ) {
-    discovery.riscvConsumedBytesOverride =
-      yield* collectRiscvFootprintAperturesSteps({
-        scanBytes: options.scanBytes,
-        isRv64: arch === "riscv64",
-        shouldStop,
-        onRecord: (addr, supported, sourceArch, mmioWindowInstructions) =>
-          recordMmioAddress(state, addr, supported, {
-            sourceArch,
-            mmioWindowInstructions,
-          }),
-      });
+    const rvRes = yield* collectRiscvFootprintAperturesSteps({
+      scanBytes: options.scanBytes,
+      scanOffset: options.scanOffset,
+      artifactSizeBytes: options.artifactSizeBytes,
+      candidateBaseAddress: state.imageRange?.start ?? null,
+      isRv64: arch === "riscv64",
+      shouldStop,
+      onRecord: (addr, sourceArch) =>
+        recordMmioAddress(state, addr, false, sourceArch),
+    });
+    discovery.riscvConsumedBytesOverride = rvRes.consumedBytes;
+    if (state.buckets.size > 0 && rvRes.mmioProbeCompatible) {
+      state.mmioProbeCompatible = true;
+      state.maxMmioWindowInstructions = rvRes.maxMmioWindowInstructions;
+    }
   }
   const progress = resolveStreamExaminedBytes(
     nonRiscvResult,

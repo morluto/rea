@@ -13,8 +13,6 @@ export interface RiscvFootprintState {
   readonly isRv64: boolean;
   readonly rvLuiRegs: Map<number, bigint>;
   readonly rvUpperRegs?: Set<number>;
-  readonly rvMmioOrigins?: Map<number, number>;
-  insnCount?: number;
   readonly seenCsrs?: Set<number>;
   riscvSignals: number;
   widthSpecificSignals?: number;
@@ -25,25 +23,11 @@ export interface RiscvFootprintState {
   riscvSpPendingLow?: boolean;
   readonly flags: SubsystemFlags;
   readonly shouldStop?: () => boolean;
-  readonly onMmioAddress: (addr: bigint, mmioWin?: number | null) => void;
+  readonly onMmioAddress: (addr: bigint) => void;
 }
 
 const isFromUpper = (s: RiscvFootprintState, reg: number): boolean =>
   s.rvUpperRegs === undefined || s.rvUpperRegs.has(reg);
-
-const mmioWindowFor = (s: RiscvFootprintState, reg: number): number | null => {
-  const o = s.rvMmioOrigins?.get(reg);
-  return o === undefined ? null : (s.insnCount ?? 1) - o;
-};
-
-const copyMmioOrigin = (
-  s: RiscvFootprintState,
-  dst: number,
-  o: number | undefined,
-): void => {
-  if (o !== undefined) s.rvMmioOrigins?.set(dst, o);
-  else s.rvMmioOrigins?.delete(dst);
-};
 
 const setRvReg = (
   state: RiscvFootprintState,
@@ -53,23 +37,18 @@ const setRvReg = (
 ): void => {
   state.rvLuiRegs.set(reg, val);
   if (fromUpper) state.rvUpperRegs?.add(reg);
-  else {
-    state.rvUpperRegs?.delete(reg);
-    state.rvMmioOrigins?.delete(reg);
-  }
+  else state.rvUpperRegs?.delete(reg);
 };
 
 const deleteRvReg = (state: RiscvFootprintState, reg: number): void => {
   state.rvLuiRegs.delete(reg);
   state.rvUpperRegs?.delete(reg);
-  state.rvMmioOrigins?.delete(reg);
   if (reg === 2) state.riscvSpPendingLow = false;
 };
 
 const clearRvRegs = (state: RiscvFootprintState): void => {
   state.rvLuiRegs.clear();
   state.rvUpperRegs?.clear();
-  state.rvMmioOrigins?.clear();
   state.riscvSpPendingLow = false;
 };
 
@@ -200,27 +179,15 @@ const inspectRiscvCsr = (
 
 const applyRiscvUpperOffset = (
   state: RiscvFootprintState,
-  op: {
-    readonly rd: number;
-    readonly rs1: number;
-    readonly eff: bigint;
-    readonly mmioSynthSupported: boolean;
-    readonly emitsSynthesis: boolean;
-  },
+  rd: number,
+  rs1: number,
+  eff: bigint,
 ): void => {
-  const fromUpper = isFromUpper(state, op.rs1);
-  const origin = state.rvMmioOrigins?.get(op.rs1);
-  const win =
-    op.mmioSynthSupported && op.emitsSynthesis
-      ? mmioWindowFor(state, op.rs1)
-      : null;
-  const isSpSelfUpdate = op.rd === 2 && op.rs1 === 2;
-  if (fromUpper && !isSpSelfUpdate) state.onMmioAddress(op.eff, win);
-  if (op.rd !== 0) {
-    setRvReg(state, op.rd, op.eff, fromUpper);
-    copyMmioOrigin(state, op.rd, op.mmioSynthSupported ? origin : undefined);
-  }
-  if (isSpSelfUpdate && fromUpper) applySpLowOffset(state, op.eff);
+  const fromUpper = isFromUpper(state, rs1);
+  const isSpSelfUpdate = rd === 2 && rs1 === 2;
+  if (fromUpper && !isSpSelfUpdate) state.onMmioAddress(eff);
+  if (rd !== 0) setRvReg(state, rd, eff, fromUpper);
+  if (isSpSelfUpdate && fromUpper) applySpLowOffset(state, eff);
 };
 
 const inspectRiscvOpImm = (
@@ -240,23 +207,11 @@ const inspectRiscvOpImm = (
     const eff = isWordOp
       ? signExtendWord32ToArch(state, rawSum)
       : rawSum & mask;
-    applyRiscvUpperOffset(state, {
-      rd,
-      rs1,
-      eff,
-      mmioSynthSupported: !isWordOp,
-      emitsSynthesis: rd !== 0 && imm12 !== 0n,
-    });
+    applyRiscvUpperOffset(state, rd, rs1, eff);
     return;
   }
   if (funct3 === 6 && !isWordOp && baseVal !== undefined && imm12 >= 0n) {
-    applyRiscvUpperOffset(state, {
-      rd,
-      rs1,
-      eff: (baseVal | imm12) & mask,
-      mmioSynthSupported: false,
-      emitsSynthesis: false,
-    });
+    applyRiscvUpperOffset(state, rd, rs1, (baseVal | imm12) & mask);
     return;
   }
   if (funct3 === 0 && rs1 === 0 && rd !== 0) {
@@ -296,10 +251,7 @@ const inspectRiscvMemory = (
     const delta = isStore
       ? signExtend32(((word >>> 25) << 5) | rd, 12)
       : signExtend32(word >>> 20, 12);
-    state.onMmioAddress(
-      (baseVal + delta) & archMaskOf(state),
-      mmioWindowFor(state, rs1),
-    );
+    state.onMmioAddress((baseVal + delta) & archMaskOf(state));
     state.riscvSignals += 1;
   }
   if (!isStore && rd !== 0) deleteRvReg(state, rd);
@@ -314,10 +266,7 @@ const inspectRiscvLui = (
   const upper = state.isRv64
     ? BigInt(rawUpper32 | 0) & 0xffff_ffff_ffff_ffffn
     : BigInt(rawUpper32);
-  if (rd !== 0) {
-    setRvReg(state, rd, upper, true);
-    state.rvMmioOrigins?.set(rd, state.insnCount ?? 1);
-  }
+  if (rd !== 0) setRvReg(state, rd, upper, true);
   if (rd === 2 && rawUpper32 >= 0x2000_0000 && rawUpper32 <= 0x9000_0000) {
     state.riscvSignals += 2;
     if (state.riscvEntrySp === null) {
@@ -411,10 +360,8 @@ const inspectRvcAddi = (
   const eff = isWord
     ? signExtendWord32ToArch(state, prev + imm6)
     : (prev + imm6) & archMaskOf(state);
-  const win = !isWord && imm6 !== 0n ? mmioWindowFor(state, rd) : null;
-  if (fromUpper && rd !== 2) state.onMmioAddress(eff, win);
+  if (fromUpper && rd !== 2) state.onMmioAddress(eff);
   setRvReg(state, rd, eff, fromUpper);
-  if (isWord) state.rvMmioOrigins?.delete(rd);
   if (rd === 2 && fromUpper) applySpLowOffset(state, eff);
 };
 
@@ -443,10 +390,8 @@ const inspectRvcAddiOrLui = (
     (((hw >>> 12) & 1) << 17) | (((hw >>> 2) & 0x1f) << 12),
     18,
   );
-  if (nzimm !== 0n) {
-    setRvReg(state, rd, nzimm & mask, true);
-    state.rvMmioOrigins?.set(rd, state.insnCount ?? 1);
-  } else deleteRvReg(state, rd);
+  if (nzimm !== 0n) setRvReg(state, rd, nzimm & mask, true);
+  else deleteRvReg(state, rd);
 };
 
 const inspectRvcQuadrant1 = (state: RiscvFootprintState, hw: number): void => {
@@ -472,10 +417,8 @@ const inspectRvcQuadrant2 = (state: RiscvFootprintState, hw: number): void => {
     } else if (rd !== 0) {
       const src =
         ((hw >>> 12) & 1) === 0 ? state.rvLuiRegs.get(rs2) : undefined;
-      if (src !== undefined) {
-        setRvReg(state, rd, src, isFromUpper(state, rs2));
-        copyMmioOrigin(state, rd, state.rvMmioOrigins?.get(rs2));
-      } else deleteRvReg(state, rd);
+      if (src !== undefined) setRvReg(state, rd, src, isFromUpper(state, rs2));
+      else deleteRvReg(state, rd);
     }
     return;
   }
@@ -509,16 +452,11 @@ export const inspectRiscvCompressed = (
           (((hw >>> 10) & 7) << 3) |
           (((hw >>> 6) & 1) << 2)
         : (((hw >>> 5) & 3) << 6) | (((hw >>> 10) & 7) << 3);
-      state.onMmioAddress(
-        (baseVal + BigInt(uimm)) & archMaskOf(state),
-        mmioWindowFor(state, rs1p),
-      );
+      state.onMmioAddress((baseVal + BigInt(uimm)) & archMaskOf(state));
       state.riscvSignals += 1;
     }
     if (f3 === 0 || f3 === 2 || (f3 === 3 && state.isRv64)) {
       deleteRvReg(state, rdp);
-    } else if (f3 === 4) {
-      state.rvMmioOrigins?.delete(rdp);
     }
     return;
   }
