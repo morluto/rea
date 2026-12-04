@@ -1332,6 +1332,7 @@
 * **plist:** reuse the number projection plan fixture ([#16779](https://github.com/morluto/rea/issues/16779)) ([86a77f2](https://github.com/morluto/rea/commit/86a77f2c0f36fb13d413bed0d7e43166f369b522))
 * **plist:** share native CLI fixture invocations ([#16310](https://github.com/morluto/rea/issues/16310)) ([d5ed402](https://github.com/morluto/rea/commit/d5ed402722b95af0dd9e9d30bf27a6f8b5459134))
 * **png:** share chunk encoding across image fixtures ([#16347](https://github.com/morluto/rea/issues/16347)) ([a0d9275](https://github.com/morluto/rea/commit/a0d9275951514da19c85b89f6dcbac2ea3ff3e8e))
+* **png:** share screenshot comparison fixture setup ([#16836](https://github.com/morluto/rea/issues/16836)) ([9c898c8](https://github.com/morluto/rea/commit/9c898c8fdf14bc764cf9fc7e2e8c97f9025f417c))
 * **png:** share visual diff fixture assembly ([#15906](https://github.com/morluto/rea/issues/15906)) ([b769284](https://github.com/morluto/rea/commit/b769284c8c261fe7c03a7c0d9be3d74606bcf3b5))
 * **process:** share directory close failure fixture ([#16497](https://github.com/morluto/rea/issues/16497)) ([5849d41](https://github.com/morluto/rea/commit/5849d4182e967e0715d578feadfc4b2d8c7896aa))
 * **process:** share recorded finalization fixtures ([#16599](https://github.com/morluto/rea/issues/16599)) ([de21915](https://github.com/morluto/rea/commit/de219154c6a3e11f47271b59cc96ba93879717b8))
