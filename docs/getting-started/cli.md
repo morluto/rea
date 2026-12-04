@@ -62,6 +62,11 @@ lists, such as `--max-rows`. The camelCase spelling of an option, such as
 missing flag values and surplus positional arguments also fail with
 `PARSE_ERROR` before the command runs.
 
+An option shown as `<array>` in help takes one value per flag: repeat the
+flag for each value, as in `--allowed-origins https://example.com
+--allowed-origins https://example.org`. A JSON array string counts as one
+value, not several.
+
 For a numeric option whose `--schema` also accepts decimal strings, the string
 branch carries the same numeric range as the integer branch, so a client that
 validates raw argv text rejects out-of-range tokens. Leading zeros remain
