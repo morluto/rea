@@ -290,6 +290,7 @@
 * **analysis-view:** share optional metadata filter sets ([#16489](https://github.com/morluto/rea/issues/16489)) ([dcfa720](https://github.com/morluto/rea/commit/dcfa7201e5b2ba52815c878acf3260600c60291a))
 * **analysis-view:** share required Protobuf page fields ([#16087](https://github.com/morluto/rea/issues/16087)) ([f910b59](https://github.com/morluto/rea/commit/f910b59e58e8f8cf6257a3a191f89f91f10f6e03))
 * **analysis-view:** share retained capture facet paging ([#16189](https://github.com/morluto/rea/issues/16189)) ([ac37460](https://github.com/morluto/rea/commit/ac37460f8e964dc01aaa1c236eee50f7029c8529))
+* **analysis-view:** share retained evidence examples ([#16628](https://github.com/morluto/rea/issues/16628)) ([59c4723](https://github.com/morluto/rea/commit/59c4723e28c4efc78f1249f3f570abf6362b0f1b))
 * **analysis-view:** share source-text result assembly ([#16343](https://github.com/morluto/rea/issues/16343)) ([663e48f](https://github.com/morluto/rea/commit/663e48fd73578f077c0f56e84805f27b1acbf500))
 * **analysis:** reuse managed graph coverage ([#16419](https://github.com/morluto/rea/issues/16419)) ([63acffa](https://github.com/morluto/rea/commit/63acffaca4a46405236be4cd527aa0a138e49491))
 * **analysis:** share feature trace collection paging ([#16412](https://github.com/morluto/rea/issues/16412)) ([fd4c5aa](https://github.com/morluto/rea/commit/fd4c5aa1497d6bb7d30cb5a691e40d38cc9153f2))
@@ -1228,6 +1229,7 @@
 * **website:** share worker asset request fixtures ([#16380](https://github.com/morluto/rea/issues/16380)) ([8b7d81e](https://github.com/morluto/rea/commit/8b7d81ecdb65d90ff6a3c55ead84491bffaf5765))
 * **workflow:** reuse limitation provider fixtures ([#16048](https://github.com/morluto/rea/issues/16048)) ([cc137e6](https://github.com/morluto/rea/commit/cc137e61aa273363db16118aaeea0588b15aadad))
 * **xml:** share element-depth refusal assertions ([#15759](https://github.com/morluto/rea/issues/15759)) ([f31076d](https://github.com/morluto/rea/commit/f31076d3ca11ab3a22bea43667f3c34451027d5e))
+* **zcode:** share registration status fixture reads ([#16629](https://github.com/morluto/rea/issues/16629)) ([2cb23ab](https://github.com/morluto/rea/commit/2cb23ab6fc204f9d991e7cc6e4dcabfd9c17448e))
 * **zip:** share descriptor directory record setup ([#16223](https://github.com/morluto/rea/issues/16223)) ([49c4a91](https://github.com/morluto/rea/commit/49c4a91540f419fd844aa7288c34b3d6e9820cca))
 * **zip:** share member name rewrite fixture ([#15552](https://github.com/morluto/rea/issues/15552)) ([787fa92](https://github.com/morluto/rea/commit/787fa92757804e31df6cb02ec8330a4817633f11))
 
