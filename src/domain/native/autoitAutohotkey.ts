@@ -6,7 +6,9 @@ import {
 import { parameterBudgetSchema } from "../parameterBudget.js";
 import { BINARY_ARCHITECTURES } from "../binaryTargetTypes.js";
 import { digestSchema } from "../digests.js";
-import { decodeUtf8PreservingBomOrNull } from "../strictUtf8.js";
+import { NODE_MAX_STRING_LENGTH } from "../analysisResourceLimits.js";
+import { jsonStringCodeUnits } from "../jsonSerialization.js";
+import { decodeStrictUtf8, isStrictUtf8 } from "../strictUtf8.js";
 import {
   absoluteLocalPathStringSchema,
   localPathStringSchema,
@@ -25,6 +27,14 @@ export const AUTOHOTKEY_COMPILER_LINE =
   /^; <COMPILER: v([0-9][0-9A-Za-z.+-]{0,31})>(?:\r\n|\r|\n|$)/;
 /** Bytes that hold a UTF-8 signature and the longest compiler line. */
 export const AUTOHOTKEY_COMPILER_PROBE_BYTES = 64;
+/**
+ * JSON code units of all script text one report keeps. Evidence hashing
+ * serializes each text as one JSON string, where a control character takes six
+ * code units, so the text must fit Node's single-string ceiling after
+ * escaping. One mebibyte is reserved for the rest of the Evidence document.
+ */
+export const AUTOHOTKEY_TEXT_JSON_CODE_UNITS =
+  NODE_MAX_STRING_LENGTH - 1024 * 1024;
 /** AU3 container magic: 16 fixed bytes then `AU3!`; a 4-byte subtype follows. */
 export const AU3_CONTAINER_MAGIC = Buffer.concat([
   Buffer.from("a3484bbe986c4aa9994c530a86d6487d", "hex"),
@@ -82,8 +92,16 @@ const autohotkeyScriptSchema = z.strictObject({
   utf8_bom: z.boolean(),
   /** `utf-8` when the data decodes as UTF-8; `not-utf-8` otherwise. */
   encoding: z.enum(["utf-8", "not-utf-8"]),
-  /** The complete script text, without a byte order mark; null when not UTF-8. */
+  /**
+   * The complete script text, without a byte order mark; null when not UTF-8
+   * or when `text_omitted` says why it was left out.
+   */
   text: z.string().nullable(),
+  /**
+   * `exceeds-evidence-size` when UTF-8 text is left out because its JSON form,
+   * with the report's earlier scripts, would not fit one Evidence record.
+   */
+  text_omitted: z.enum(["exceeds-evidence-size"]).nullable(),
 });
 
 const autoitContainerSchema = z.strictObject({
@@ -148,11 +166,16 @@ export const autoitAutohotkeySchema = autoitAutohotkeyFieldsSchema.superRefine(
         message: "An .a3x file carries no PE resources",
       });
     for (const [index, script] of report.autohotkey_scripts.entries())
-      if ((script.encoding === "utf-8") !== (script.text !== null))
+      if (
+        (script.encoding === "utf-8" && script.text_omitted === null) !==
+          (script.text !== null) ||
+        (script.encoding === "not-utf-8" && script.text_omitted !== null)
+      )
         context.addIssue({
           code: "custom",
           path: ["autohotkey_scripts", index, "text"],
-          message: "Text is present exactly when the script decodes as UTF-8",
+          message:
+            "Text is present exactly when the script decodes as UTF-8 and is not omitted",
         });
   },
 );
@@ -232,24 +255,41 @@ export const readAutohotkeyCompilerVersion = (bytes: Buffer): string | null => {
   return AUTOHOTKEY_COMPILER_LINE.exec(line)?.[1] ?? null;
 };
 
-/** Script facts from one Ahk2Exe RT_RCDATA payload. */
+/**
+ * Script facts from one Ahk2Exe RT_RCDATA payload. UTF-8 text is kept only
+ * when its JSON string fits `remainingTextCodeUnits`; otherwise `text` is null
+ * and `text_omitted` says so. A UTF-8 sequence of up to three bytes decodes to
+ * at least one code unit, so text that cannot fit is never decoded.
+ */
 export const readAutohotkeyScript = (
   bytes: Buffer,
+  remainingTextCodeUnits = AUTOHOTKEY_TEXT_JSON_CODE_UNITS,
 ): Pick<
   AutohotkeyScript,
-  "compiler_version" | "utf8_bom" | "encoding" | "text"
+  "compiler_version" | "utf8_bom" | "encoding" | "text" | "text_omitted"
 > => {
   const utf8Bom = hasUtf8Signature(bytes);
   // The signature is stripped here and reported as utf8_bom.
-  const text = decodeUtf8PreservingBomOrNull(
-    utf8Bom ? bytes.subarray(3) : bytes,
-  );
-  return {
+  const body = utf8Bom ? bytes.subarray(3) : bytes;
+  const facts = {
     compiler_version: readAutohotkeyCompilerVersion(bytes),
     utf8_bom: utf8Bom,
-    encoding: text === null ? "not-utf-8" : "utf-8",
-    text,
   };
+  if (!isStrictUtf8(body))
+    return { ...facts, encoding: "not-utf-8", text: null, text_omitted: null };
+  const text =
+    body.length <= NODE_MAX_STRING_LENGTH &&
+    Math.ceil(body.length / 3) + 2 <= remainingTextCodeUnits
+      ? decodeStrictUtf8(body, "preserve")
+      : null;
+  return text !== null && jsonStringCodeUnits(text) <= remainingTextCodeUnits
+    ? { ...facts, encoding: "utf-8", text, text_omitted: null }
+    : {
+        ...facts,
+        encoding: "utf-8",
+        text: null,
+        text_omitted: "exceeds-evidence-size",
+      };
 };
 
 /**
