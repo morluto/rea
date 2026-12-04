@@ -271,7 +271,6 @@ export type LocatedModelTensor = ModelTensor & {
 };
 export type ModelMetadata = z.infer<typeof modelMetadataSchema>;
 export type ModelArtifactPartial = z.infer<typeof modelArtifactPartialSchema>;
-export type ModelFormat = z.infer<typeof modelFormatSchema>;
 export type PickleFacts = z.infer<typeof pickleSchema>;
 export type PytorchFacts = z.infer<typeof pytorchSchema>;
 export type ModelArtifactPartialTensor = z.infer<

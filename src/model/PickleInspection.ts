@@ -543,10 +543,7 @@ export const tensorRows = (
     // The logical element count is bounded on its own: a view may address
     // fewer elements than it declares (stride 0, or a zero dimension), so
     // only the addressed span is compared with the storage below.
-    const numel = boundedProduct(
-      tensor.shape,
-      BigInt(Number.MAX_SAFE_INTEGER),
-    );
+    const numel = boundedProduct(tensor.shape, BigInt(Number.MAX_SAFE_INTEGER));
     if (numel === null)
       throw modelCapacityFailure(
         "exact-offset",
