@@ -1,19 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { MAX_DWARF_ABBREV_ENTRIES } from "../../domain/native/dwarfUnits.js";
 import { DwarfAbbrevCache } from "./DwarfAbbrev.js";
-import { abbrevTable, uleb } from "./DwarfUnits.fixture.js";
+import { abbrevTable, compileUnitAbbrev, uleb } from "./DwarfUnits.fixture.js";
 
 const cache = (bytes: Buffer) => new DwarfAbbrevCache(bytes, true);
 
 describe("DWARF abbreviation tables", () => {
   it("parses implicit_const and caches the table", () => {
-    const bytes = abbrevTable([
-      {
-        code: 1,
-        tag: 0x11,
-        children: false,
-        attributes: [{ name: 0x13, form: 0x21, implicit: 0x1c }],
-      },
+    const bytes = compileUnitAbbrev([
+      { name: 0x13, form: 0x21, implicit: 0x1c },
     ]);
     const table = cache(bytes);
     const first = table.get(0);
@@ -81,9 +76,7 @@ describe("DWARF abbreviation tables", () => {
         attributes: [],
       })),
     );
-    const next = abbrevTable([
-      { code: 1, tag: 0x11, children: false, attributes: [] },
-    ]);
+    const next = compileUnitAbbrev([]);
     const tables = cache(Buffer.concat([full, next]));
     const first = tables.get(0);
     expect(first.kind).toBe("ok");
@@ -128,9 +121,7 @@ describe("DWARF abbreviation tables", () => {
   });
 
   it("recognizes a section that holds exactly one table", () => {
-    const table = abbrevTable([
-      { code: 1, tag: 0x11, children: false, attributes: [] },
-    ]);
+    const table = compileUnitAbbrev([]);
     expect(cache(table).holdsOneTable()).toBe(true);
     expect(cache(Buffer.concat([table, table])).holdsOneTable()).toBe(false);
     expect(cache(Buffer.from([1])).holdsOneTable()).toBe(false);

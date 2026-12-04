@@ -8,7 +8,7 @@ import type { StableRegularFileDescriptor } from "../../filesystem/RegularFile.j
 import { artifactParseFailure } from "../../resources/index.js";
 import { ParseFailureError } from "../../domain/parseFailure.js";
 import { createBoundedArtifactRead } from "../ArtifactFileRange.js";
-import type { AssetRead } from "../AssetLayout.js";
+import { assetLayoutEntries, type AssetRead } from "../AssetLayout.js";
 import {
   PositionalArtifactReader,
   positionalRegionEntry,
@@ -90,24 +90,12 @@ export class GpuAssetArtifactReader extends PositionalArtifactReader<GpuAssetMet
         throw artifactParseFailure(cause, signal);
       throw cause;
     }
-    const entries = layout.regions.map((region) =>
+    return assetLayoutEntries(layout, (region) =>
       positionalRegionEntry(region, this.format, {
         kind: "gpu-asset-region",
         role: region.role,
         index: region.index,
       }),
     );
-    return {
-      entries,
-      coverage: {
-        status:
-          layout.metadata.extent_check === "consistent" &&
-          layout.regionsExamined === "complete"
-            ? "complete"
-            : "unknown",
-        limitations: [...layout.limitations],
-      },
-      formatMetadata: layout.metadata,
-    };
   }
 }

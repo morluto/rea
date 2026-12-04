@@ -20,6 +20,7 @@ import type {
   SwfReaderLimits,
 } from "./artifactReaderLimits.js";
 import { err, ok, type Result } from "./result.js";
+import { appendToMapList } from "./appendToMapList.js";
 import { swfSignature } from "./swfSignature.js";
 
 const HEADER_BYTES = 8;
@@ -56,7 +57,7 @@ const truncated = (
 
 const limit = (
   parameter: ArtifactReaderLimitParameter,
-  size: { readonly effective: number; readonly required: number },
+  size: { readonly effective: number; readonly required?: number },
   boundary: NonNullable<RegionDecodeFailure["boundary"]>,
   unit: "bytes" | "count" = "bytes",
 ) =>
@@ -196,10 +197,7 @@ class SwfTags {
         if (this.binary.size === this.limits.binary_data_count)
           return limit(
             "artifact_limits.swf.binary_data_count",
-            {
-              effective: this.limits.binary_data_count,
-              required: this.binary.size + 1,
-            },
+            { effective: this.limits.binary_data_count },
             "capacity",
             "count",
           );
@@ -222,10 +220,7 @@ class SwfTags {
     if (!this.#symbolBytes.tryCharge(bytes.length))
       return limit(
         "artifact_limits.swf.symbol_bytes",
-        {
-          effective: this.#symbolBytes.maximum,
-          required: this.#symbolBytes.used + bytes.length,
-        },
+        { effective: this.#symbolBytes.maximum },
         "memory",
       );
     const reader = new BinaryReader(bytes, true, "swf");
@@ -241,12 +236,7 @@ class SwfTags {
         return malformed("SWF SymbolClass name has no terminator.");
       const name = decodeUtf8PreservingBomOrNull(bytes.subarray(offset, end));
       if (name === null) return malformed("SWF SymbolClass name is not UTF-8.");
-      let names = this.#symbols.get(id);
-      if (names === undefined) {
-        names = [];
-        this.#symbols.set(id, names);
-      }
-      names.push(name);
+      appendToMapList(this.#symbols, id, name);
       offset = end + 1;
     }
     return offset === bytes.length
@@ -284,10 +274,7 @@ const readTags = (
     if (index === limits.tag_count)
       return limit(
         "artifact_limits.swf.tag_count",
-        {
-          effective: limits.tag_count,
-          required: index + 1,
-        },
+        { effective: limits.tag_count },
         "capacity",
         "count",
       );

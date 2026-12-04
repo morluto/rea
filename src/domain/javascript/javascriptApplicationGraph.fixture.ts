@@ -134,6 +134,25 @@ export const fixtureNode = (
     observations: [{ label, properties, evidence }],
   });
 
+export const canonicalModuleNode = (
+  artifactSha: string,
+  path: string,
+  properties: NodeProperties,
+  label = path,
+): FixtureNode =>
+  fixtureNode(
+    "javascript-module",
+    {
+      strategy: "canonical-path",
+      stability: "artifact-version",
+      artifact_sha256: artifactSha,
+      path,
+    },
+    label,
+    properties,
+    artifactEvidence(artifactSha, path),
+  );
+
 const buildArtifactNodes = (): FixtureNode[] => [
   fixtureNode(
     "package",
@@ -505,3 +524,21 @@ export const contentNode = (
     },
     observations: [{ label: "module", properties, evidence }],
   });
+
+export const graphComparisonInput = (
+  left: JavaScriptApplicationGraph,
+  right: JavaScriptApplicationGraph,
+) => ({
+  left: {
+    evidenceId: "ev_" + "1".repeat(64),
+    rootArtifactSha256: "a".repeat(64),
+    graph: left,
+  },
+  right: {
+    evidenceId: "ev_" + "2".repeat(64),
+    rootArtifactSha256: "b".repeat(64),
+    graph: right,
+  },
+  leftNativeEvidence: [],
+  rightNativeEvidence: [],
+});

@@ -229,30 +229,16 @@ export function parseAndroidDtboHeader(
     );
   }
 
-  if (fileSize < headerSize) {
-    return err(
-      truncatedInput(
-        ANDROID_DTBO_FORMAT,
-        `Android DTBO image (${fileSize} bytes) is shorter than declared header_size (${headerSize}).`,
-        {
-          offset: 8,
-          field: "header_size",
-          extent: { availableBytes: fileSize, requiredBytes: headerSize },
-        },
-      ),
-    );
-  }
-
   if (fileSize < totalSize) {
+    const [field, offset, requiredBytes] =
+      fileSize < headerSize
+        ? (["header_size", 8, headerSize] as const)
+        : (["total_size", 4, totalSize] as const);
     return err(
       truncatedInput(
         ANDROID_DTBO_FORMAT,
-        `Android DTBO image (${fileSize} bytes) is shorter than declared total_size (${totalSize}).`,
-        {
-          offset: 4,
-          field: "total_size",
-          extent: { availableBytes: fileSize, requiredBytes: totalSize },
-        },
+        `Android DTBO image (${fileSize} bytes) is shorter than declared ${field} (${requiredBytes}).`,
+        { offset, field, extent: { availableBytes: fileSize, requiredBytes } },
       ),
     );
   }
@@ -277,17 +263,10 @@ export function parseAndroidDtboHeader(
     );
   }
 
-  if (dtEntryCount > 0 && dtEntrySize < ANDROID_DTBO_ENTRY_MIN_SIZE) {
-    return err(
-      malformedInput(
-        ANDROID_DTBO_FORMAT,
-        `Android DTBO dt_entry_size ${dtEntrySize} is smaller than ${ANDROID_DTBO_ENTRY_MIN_SIZE} bytes.`,
-        { offset: 12, field: "dt_entry_size" },
-      ),
-    );
-  }
-
-  if (dtEntrySize !== 0 && dtEntrySize < ANDROID_DTBO_ENTRY_MIN_SIZE) {
+  if (
+    dtEntrySize < ANDROID_DTBO_ENTRY_MIN_SIZE &&
+    (dtEntryCount > 0 || dtEntrySize !== 0)
+  ) {
     return err(
       malformedInput(
         ANDROID_DTBO_FORMAT,
