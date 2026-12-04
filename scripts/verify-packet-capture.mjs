@@ -35,7 +35,7 @@ if (process.platform !== "linux")
     "Real packet capture verification requires Linux with util-linux prlimit.",
   );
 if (!isAbsolute(process.env.REA_TSHARK_COMMAND ?? ""))
-  throw new Error("Supply absolute REA_TSHARK_COMMAND for TShark 4.x.");
+  throw new Error("Supply absolute REA_TSHARK_COMMAND for TShark 4.x or 5.x.");
 const entrypoint =
   process.argv[2] ?? fileURLToPath(new URL("./rea.mjs", import.meta.url));
 const run = createVerifierRun();

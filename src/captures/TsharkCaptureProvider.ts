@@ -185,13 +185,13 @@ export class TsharkCaptureProvider implements PacketCapturePort {
       if (output?.ok === false) throw output.error;
       if (!tsharkHostSupported(this.platform))
         throw new Error(
-          "Packet inspection requires Linux with util-linux prlimit and TShark 4.x (on PATH or through absolute REA_TSHARK_COMMAND) so expanded captures are processed under an enforced address-space limit.",
+          "Packet inspection requires Linux with util-linux prlimit and TShark 4.x or 5.x (on PATH or through absolute REA_TSHARK_COMMAND) so expanded captures are processed under an enforced address-space limit.",
         );
       const selection = selectWiresharkTool(this.environment, "tshark");
       const configured = locateWiresharkTool(selection, this.environment);
       if (configured === undefined)
         throw new Error(
-          `TShark 4.x was not found on PATH; add it to PATH or set absolute ${TSHARK_COMMAND_ENV}.`,
+          `TShark 4.x or 5.x was not found on PATH; add it to PATH or set absolute ${TSHARK_COMMAND_ENV}.`,
         );
       const selectedCommand = await selectArtifactCommandPath(
         configured,
@@ -318,7 +318,7 @@ export class TsharkCaptureProvider implements PacketCapturePort {
       const version = await execute(["--version"]);
       if (parseWiresharkVersion(version.stdout.text, "tshark") === null)
         throw new Error(
-          "Expected TShark 4.x; inspect the selected installation.",
+          "Expected TShark 4.x or 5.x; inspect the selected installation.",
         );
       const metadata = (args: readonly string[], diagnostics: string) => ({
         diagnostics,
@@ -498,7 +498,7 @@ export class TsharkCaptureProvider implements PacketCapturePort {
         observedOutput: capturedOutput,
         configurationHelp: toolSetupRemediation(
           "tshark",
-          "On Linux, supply TShark 4.x on PATH or through absolute REA_TSHARK_COMMAND, and util-linux prlimit through REA_TSHARK_PRLIMIT_COMMAND (default /usr/bin/prlimit).",
+          "On Linux, supply TShark 4.x or 5.x on PATH or through absolute REA_TSHARK_COMMAND, and util-linux prlimit through REA_TSHARK_PRLIMIT_COMMAND (default /usr/bin/prlimit).",
         ),
         readerIntegrity: (failure) =>
           readerIntegrityFailure(operation, resourcePath, failure),
