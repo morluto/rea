@@ -23,9 +23,20 @@ export const PERSISTED_SETTINGS = [
   "REA_GHIDRA_NATIVEAOT_JAR",
   "REA_ILSPY_CMD_PATH",
   "HOPPER_LAUNCHER_PATH",
+  "REA_WABT_BIN_DIRECTORY",
 ] as const;
 
 export type PersistedSetting = (typeof PERSISTED_SETTINGS)[number];
+
+/**
+ * Absolute paths whose environment value the owning provider admits, so a
+ * relative value there fails only that provider's lane. A saved value is
+ * still refused before it is written.
+ */
+const PROVIDER_OWNED_ABSOLUTE_SETTINGS = [
+  "REA_JADX_MCP_JAR",
+  "REA_WABT_BIN_DIRECTORY",
+] as const satisfies readonly PersistedSetting[];
 export type UserSettings = Partial<Record<PersistedSetting, string>>;
 
 type RawUserConfig = Partial<Record<PersistedSetting, unknown>>;
@@ -78,13 +89,17 @@ export const parseUserConfig = (
   }
   const native = parseEnvironmentValues(parsed);
   if (!native.ok) return native;
-  const jadx = parsed.REA_JADX_MCP_JAR;
-  if (jadx !== undefined && !isAbsolute(jadx))
+  const relative = PROVIDER_OWNED_ABSOLUTE_SETTINGS.filter((setting) => {
+    const value = parsed[setting];
+    return value !== undefined && !isAbsolute(value);
+  });
+  if (relative.length > 0)
     return err(
       new ConfigurationError("Invalid REA user configuration", {
-        settings: [
-          { setting: "REA_JADX_MCP_JAR", constraint: "must be absolute" },
-        ],
+        settings: relative.map((setting) => ({
+          setting,
+          constraint: "must be absolute",
+        })),
       }),
     );
   return ok(parsed);

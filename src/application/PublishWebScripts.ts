@@ -52,7 +52,7 @@ interface PublishWebScriptsOptions {
 export const publishWebScripts = async (
   input: ExportWebScriptsInput,
   capture: SelectedScriptCapture & { readonly sourceEvidenceId: string | null },
-  captureSha256: string,
+  captureSha256: string | null,
   options: PublishWebScriptsOptions,
 ): Promise<WebScriptExportResult> =>
   options.resources.run(async () => {
@@ -89,7 +89,7 @@ export const publishWebScripts = async (
         );
       }
       const manifest = webScriptExportManifestSchema.parse({
-        capture_path: input.capture_path,
+        capture_path: input.capture_path ?? null,
         capture_sha256: captureSha256,
         capture_kind: capture.kind,
         source_evidence_id: capture.sourceEvidenceId,

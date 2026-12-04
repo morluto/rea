@@ -1,3 +1,4 @@
+import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
 
 import { analysisInputErrorFromIssues } from "../inputIssueProjection.js";
@@ -65,9 +66,7 @@ export const projectProcedurePseudocodeView = (
     );
   const text = parsed.value;
   const common = {
-    parent_evidence_id: parent.evidenceId,
-    parent_operation: "procedure_pseudo_code" as const,
-    parent_digest: parent.evidenceId.slice(3),
+    ...viewParentIdentity(parent, "procedure_pseudo_code"),
     artifact: parent.artifact,
     limitations: [...parent.limitations],
     unknowns:

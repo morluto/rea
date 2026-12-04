@@ -1,4 +1,5 @@
 import { structured } from "../../support/mcp/toolResult.js";
+import { describeToolPrerequisite } from "../../../src/contracts/toolAvailability.js";
 import { connectFixtureClient } from "../../support/mcp/mcpFixture.js";
 import {
   canonicalOutputSchema,
@@ -162,7 +163,10 @@ it("advertises the complete currently available inventory with a session", async
     expect(tool.description, tool.name).toBe(
       advertiseTool(
         {
-          description: contract.description,
+          description: describeToolPrerequisite(
+            contract.description,
+            "availability" in contract ? contract.availability : undefined,
+          ),
           inputSchema: advertisedInputJsonSchema(contract),
         },
         advertisedToolPresentation("off"),

@@ -14,6 +14,7 @@ import {
   recordStaticTaskContext,
 } from "../../../scripts/ci/static-task-context.mjs";
 import { testShards } from "../../../scripts/ci/test-selection.mjs";
+import { npmInvocation } from "../../../scripts/lib/npm-invocation.mjs";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
 const execute = promisify(execFile);
@@ -396,7 +397,17 @@ it("starts source feedback before build and requires both groups without waiving
 
 it("records the actual static task graph with explicit source identity and no ambient environment", async () => {
   const directory = await createTestTempDirectory("rea-ci-context-");
-  const context = await recordStaticTaskContext({ outputDirectory: directory });
+  const npm = npmInvocation(
+    ["exec", "--offline", "--call", "node -p process.env.npm_execpath"],
+    process.env,
+  );
+  const { stdout } = await execute(npm.command, npm.arguments);
+  const npmCli = stdout.trim();
+  const context = await recordStaticTaskContext({
+    npmCli,
+    outputDirectory: directory,
+    script: "check:ci:fast:tasks",
+  });
   const head = await execute("git", ["rev-parse", "HEAD"]);
   expect(context.sourceSha).toBe(head.stdout.trim());
   expect(context.taskHashes.lint).toMatch(/^[a-f0-9]{16}$/u);
@@ -405,6 +416,7 @@ it("records the actual static task graph with explicit source identity and no am
   expect(context.taskHashes).not.toHaveProperty("jscpd");
   expect(context.taskHashes).not.toHaveProperty("knip");
   const deep = await recordStaticTaskContext({
+    npmCli,
     outputDirectory: `${directory}/deep`,
     script: "check:ci:deep:tasks",
   });
@@ -431,14 +443,18 @@ it("records the actual static task graph with explicit source identity and no am
   expect(
     JSON.parse(await readFile(`${directory}/static-task-context.json`, "utf8")),
   ).toEqual(context);
-  for (const invalid of [
-    undefined,
-    {},
-    { ...context, sourceSha: "bad" },
-    { ...context, prHeadSha: "bad" },
-    { ...context, taskHashes: { jscpd: "stale" } },
-  ])
-    expect(() => parseStaticTaskContext(invalid)).toThrow();
+  for (const [invalid, path] of [
+    [undefined, []],
+    [{}, ["version"]],
+    [{ ...context, sourceSha: "bad" }, ["sourceSha"]],
+    [{ ...context, prHeadSha: "bad" }, ["prHeadSha"]],
+    [{ ...context, taskHashes: { jscpd: "stale" } }, ["taskHashes", "jscpd"]],
+  ] as const)
+    expect(() => parseStaticTaskContext(invalid)).toThrow(
+      expect.objectContaining({
+        issues: expect.arrayContaining([expect.objectContaining({ path })]),
+      }),
+    );
 });
 
 it("removes old static task context when recording the new graph fails", async () => {

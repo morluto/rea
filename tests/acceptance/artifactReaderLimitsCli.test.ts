@@ -246,8 +246,8 @@ for (const reader of readers)
     });
     expect(refused.exitCode).toBe(1);
     expect(refused.json).toMatchObject({
-      code: "partial",
-      retryable: true,
+      code: "resource_constraint",
+      retryable: false,
       details: {
         reader_limit: {
           parameter: reader.parameter,
@@ -297,7 +297,7 @@ test("admits the same SEA carrier above the legacy 4096-argument ceiling", async
   const refused = await cli.run({ arguments: command });
   expect(refused.exitCode).toBe(1);
   expect(refused.json).toMatchObject({
-    code: "partial",
+    code: "resource_constraint",
     details: {
       reader_limit: {
         parameter: "artifact_limits.node_sea.argument_count",
@@ -331,8 +331,8 @@ test("admits the same vbmeta image above the default 4096-descriptor admission",
   const refused = await cli.run({ arguments: command });
   expect(refused.exitCode).toBe(1);
   expect(refused.json).toMatchObject({
-    code: "partial",
-    retryable: true,
+    code: "resource_constraint",
+    retryable: false,
     details: {
       reader_limit: {
         parameter: "artifact_limits.android_vbmeta.descriptor_count",
@@ -381,7 +381,7 @@ test("applies the selected reader budget before extraction and preserves its out
   });
   expect(refused.exitCode).toBe(1);
   expect(refused.json).toMatchObject({
-    code: "partial",
+    code: "resource_constraint",
     details: {
       reader_limit: { parameter: "artifact_limits.dotnet_bundle.entry_count" },
     },

@@ -1,3 +1,4 @@
+import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
 import { nativeInstructionSchema } from "../native/nativeInstruction.js";
 import { jsonValueByteLength } from "../jsonValueByteLength.js";
@@ -20,7 +21,8 @@ import {
   boundedViewLimitations,
   pageViewCoverage,
 } from "./analysisViewCoverage.js";
-import { assertOwnedView, type AdmittedView } from "./analysisViewShape.js";
+import { ownedView, type AdmittedView } from "./analysisViewShape.js";
+import { selectByteBoundedViewRows } from "./byteBoundedViewRows.js";
 
 export const nativeInstructionReferencesRequestSchema = z.strictObject({
   kind: z.literal("native-instruction-references"),
@@ -49,16 +51,15 @@ const read = createAnalysisViewResultReader(nativeInstructionSchema);
 
 export const projectNativeInstructionReferencesView = (
   parent: AnalysisViewParent,
-  view: AdmittedView,
+  admitted: AdmittedView,
 ) => {
-  if (view.kind !== "native-instruction-references")
+  const view = ownedView<
+    z.output<typeof nativeInstructionReferencesRequestSchema>
+  >(admitted, "native-instruction-references");
+  if (view === undefined)
     return invalidAnalysisView(
       "Use native-instruction-references with this source.",
     );
-  assertOwnedView<z.output<typeof nativeInstructionReferencesRequestSchema>>(
-    view,
-    "native-instruction-references",
-  );
   const parsed = read(parent);
   if (!parsed.ok) return parsed;
   const source = parsed.value;
@@ -85,9 +86,7 @@ export const projectNativeInstructionReferencesView = (
   const common = {
     kind: "native-instruction-references" as const,
     view,
-    parent_evidence_id: parent.evidenceId,
-    parent_operation: "inspect_native_instruction" as const,
-    parent_digest: parent.evidenceId.slice(3),
+    ...viewParentIdentity(parent, "inspect_native_instruction"),
     artifact: parent.artifact ?? null,
     source_provider: parent.provider ?? null,
     source_analysis_profile_digest: parent.analysisProfile?.digest ?? null,
@@ -125,31 +124,26 @@ export const projectNativeInstructionReferencesView = (
     coverage: WIDEST_VIEW_PAGE_COVERAGE,
     byte_limited: false,
   };
-  let bytes = viewPageBytesWithDigest(header as JsonValue);
-  if (bytes > PAGE_BYTES) return tooLarge();
-  const rows: z.infer<typeof rowSchema>[] = [];
-  let byteLimited = false;
-  for (
-    let index = view.offset;
-    index < values.length && rows.length < view.limit;
-    index++
-  ) {
-    const row = { source_index: index, value: values[index]! };
-    const size =
-      jsonValueByteLength(row as JsonValue, PAGE_BYTES - bytes) +
-      (rows.length === 0 ? 0 : 1);
-    if (bytes + size > PAGE_BYTES) {
-      byteLimited = true;
-      break;
-    }
-    bytes += size;
-    rows.push(row);
-  }
-  if (byteLimited && rows.length === 0) return tooLarge();
+  const selectedRows = selectByteBoundedViewRows(
+    values,
+    view,
+    {
+      matches: undefined,
+      project: (value, source_index) => ({ source_index, value }),
+    },
+    {
+      parentEvidenceId: parent.evidenceId,
+      envelope: header as JsonValue,
+      facet: view.collection,
+    },
+  );
+  if (!selectedRows.ok) return tooLarge();
+
+  const { rows, total, byte_limited } = selectedRows.value;
   return ok({
     ...common,
     items: { state: "available" as const, rows },
-    coverage: pageViewCoverage(view.offset, rows.length, values.length),
-    byte_limited: byteLimited,
+    coverage: pageViewCoverage(view.offset, rows.length, total),
+    byte_limited,
   });
 };

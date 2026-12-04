@@ -1,3 +1,4 @@
+import { BinaryReader } from "../domain/binaryContainer.js";
 import { Budget } from "../domain/budget.js";
 import {
   decodeLimit,
@@ -10,7 +11,7 @@ import {
   parseLimitConstraint,
 } from "../domain/parseFailureAnalysisError.js";
 
-/** The ParseFailure format of GGUF and Safetensors model headers. */
+/** The ParseFailure format of GGUF, Safetensors, PyTorch and pickle model headers. */
 export const MODEL_FORMAT = "model";
 
 /** A fixed model allowance refused the input; the limit name is its {@link ModelCapacityLimit}. */
@@ -23,16 +24,54 @@ export const modelCapacityFailure = (
     maximum: modelCapacityLimits[limit].maximum,
   });
 
-export function rejectModel(message: string): never {
-  throw malformedInput(MODEL_FORMAT, message);
+export function rejectModel(
+  message: string,
+  site?: { readonly offset?: number; readonly field?: string },
+): never {
+  throw malformedInput(MODEL_FORMAT, message, site);
 }
 
-export function rejectPickle(): never {
+/** How the first bytes frame the file; each reader owns the rest of its format. */
+export type ModelContainer = "gguf" | "safetensors" | "pickle" | "zip";
+
+const GGUF_MAGIC = Buffer.from("GGUF");
+const ZIP_LOCAL_HEADER = Buffer.from([0x50, 0x4b, 3, 4]);
+
+/**
+ * Classify a model file from up to its first nine bytes. A safetensors length
+ * prefix can begin like a pickle PROTO opcode (640 is 80 02 ...) or a ZIP
+ * local header; a brace after an admissible length is safetensors, even if
+ * the header is later truncated.
+ */
+export const classifyModelPrefix = (
+  prefix: Buffer,
+  size: number,
+): ModelContainer => {
+  const head = prefix.subarray(0, 4);
+  if (head.equals(GGUF_MAGIC)) return "gguf";
+  const protocol = prefix[1] ?? 0;
+  const pickle = prefix[0] === 0x80 && protocol >= 2 && protocol <= 5;
+  const zip = head.equals(ZIP_LOCAL_HEADER);
+  if (!pickle && !zip) return "safetensors";
+  if (size >= 9 && prefix.length >= 9) {
+    const length = new BinaryReader(prefix, true, MODEL_FORMAT).word(0, 64);
+    if (
+      length !== 0n &&
+      prefix[8] === 0x7b &&
+      length <= BigInt(MODEL_HEADER_BYTES)
+    )
+      return "safetensors";
+  }
+  return pickle ? "pickle" : "zip";
+};
+
+/** A ZIP archive without PyTorch's record layout is another package format. */
+export const rejectForeignZip = (detail: string): never => {
   throw unsupportedInput(
     MODEL_FORMAT,
-    "PyTorch pickle/ZIP model deserialization is unsupported; supply GGUF or safetensors instead",
+    `${detail}; inspect_model_artifact reads GGUF, safetensors, PyTorch checkpoints and pickle streams`,
   );
-}
+};
 
 // Shared header ceiling for GGUF and Safetensors. Safetensors counts declared
 // JSON bytes after the eight-byte length prefix; GGUF counts the complete

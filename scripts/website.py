@@ -16,6 +16,7 @@ import sys
 import tempfile
 from textwrap import indent
 from urllib.parse import quote, urlsplit
+from zipfile import ZIP_DEFLATED, ZipInfo
 
 
 SITE_ORIGIN = "https://rea.tools"
@@ -48,9 +49,17 @@ SOCIAL_FIGURES = {
 }
 
 
+def write_download_member(archive, name, contents, *, compresslevel=None):
+    """Write a regular download member with reproducible ZIP metadata."""
+    entry = ZipInfo(name, (1980, 1, 1, 0, 0, 0))
+    entry.create_system = 3
+    entry.external_attr = 0o100644 << 16
+    archive.writestr(entry, contents, compress_type=ZIP_DEFLATED, compresslevel=compresslevel)
+
+
 def social_image_path(route):
     source = SOCIAL_FIGURES.get(route)
-    return f"assets/share/{Path(source).stem}.png" if source else "assets/social-card.png"
+    return f"assets/share/{Path(source).stem}.png" if source else "assets/rea-social-card.png"
 
 
 def checked_contributors(data):
@@ -210,35 +219,21 @@ def authored_markdown(root):
     ]
 
 
-class PageMetadata(HTMLParser):
-    """Read the authored title, description and indexing policy from the head."""
+class HeadTitleParser(HTMLParser):
+    """Track head scope and collect title text for authored pages."""
 
     def __init__(self):
         super().__init__()
         self.in_head = False
         self.in_title = False
         self.titles = []
-        self.descriptions = []
-        self.noindex = False
 
     def handle_starttag(self, tag, attrs):
         if tag == "head":
             self.in_head = True
-        if not self.in_head:
-            return
-        if tag == "title":
+        if self.in_head and tag == "title":
             self.in_title = True
             self.titles.append("")
-        if tag == "meta":
-            attributes = dict(attrs)
-            name = (attributes.get("name") or "").lower()
-            content = attributes.get("content") or ""
-            if name == "description":
-                self.descriptions.append(content)
-            if name in ("robots", "googlebot"):
-                self.noindex |= bool(
-                    set(content.lower().replace(",", " ").split()) & {"noindex", "none"}
-                )
 
     def handle_endtag(self, tag):
         if tag == "head":
@@ -249,6 +244,43 @@ class PageMetadata(HTMLParser):
     def handle_data(self, data):
         if self.in_title:
             self.titles[-1] += data
+
+
+def indexable_pages(site, excluded=()):
+    """Yield indexable HTML and its parsed head in path order."""
+    for path in sorted(site.rglob("*.html")):
+        if path.relative_to(site).as_posix() in excluded:
+            continue
+        source = path.read_text(encoding="utf-8")
+        metadata = PageMetadata()
+        metadata.feed(source)
+        # Drafts and English fallbacks keep their HTML indexing policy intact.
+        if not metadata.noindex:
+            yield path, source, metadata
+
+
+class PageMetadata(HeadTitleParser):
+    """Read the authored title, description and indexing policy from the head."""
+
+    def __init__(self):
+        super().__init__()
+        self.descriptions = []
+        self.noindex = False
+
+    def handle_starttag(self, tag, attrs):
+        super().handle_starttag(tag, attrs)
+        if not self.in_head:
+            return
+        if tag == "meta":
+            attributes = dict(attrs)
+            name = (attributes.get("name") or "").lower()
+            content = attributes.get("content") or ""
+            if name == "description":
+                self.descriptions.append(content)
+            if name in ("robots", "googlebot"):
+                self.noindex |= bool(
+                    set(content.lower().replace(",", " ").split()) & {"noindex", "none"}
+                )
 
 
 def page_route(site, path):

@@ -1,4 +1,4 @@
-import { joinCoverageStatus, type CoverageStatus } from "../coverage.js";
+import { joinCoverageStatus } from "../coverage.js";
 import type { ApplicationGraphEvidence } from "../javascript/javascriptApplicationEvidenceSchemas.js";
 import {
   managedInspectionCoverage,
@@ -58,28 +58,6 @@ export interface ManagedGraphProjectionOmissions {
   readonly relations: ManagedRelationOmissions | null;
 }
 
-/**
- * Coverage the supplied sources allow: an unavailable source examined nothing,
- * so the graph cannot tell what it omits, even beside a known gap.
- */
-const inputCoverage = (
-  omissions: ManagedGraphProjectionOmissions,
-): CoverageStatus =>
-  joinCoverageStatus([
-    "complete",
-    ...omissions.inputStates.map(managedInspectionCoverage),
-  ]);
-
-/** Omissions whose size is unknown, unlike counted relation sites. */
-const omitsUncounted = (omissions: ManagedGraphProjectionOmissions): boolean =>
-  inputCoverage(omissions) !== "complete" ||
-  omissions.unscopedTokenRelationships ||
-  omissions.selectedTypes !== null ||
-  omissions.methodRows !== undefined;
-
-const omitsAny = (omissions: ManagedGraphProjectionOmissions): boolean =>
-  omitsUncounted(omissions) || omittedRelationSites(omissions.relations) > 0;
-
 const completeCoverage = (): ApplicationGraphEvidence["coverage"] => ({
   status: "complete",
   truncated: false,
@@ -133,28 +111,37 @@ export const assessManagedGraphOmissions = (
 /** Derive graph coverage solely from the coverage of supplied source evidence. */
 export const managedGraphEvidenceCoverage = (
   omissions: ManagedGraphProjectionOmissions,
-): ApplicationGraphEvidence["coverage"] =>
-  inputCoverage(omissions) === "unknown"
-    ? { status: "unknown", truncated: false, omitted_count: null, limits: [] }
-    : omitsAny(omissions)
-      ? {
-          status: "partial",
-          truncated: false,
-          omitted_count: omitsUncounted(omissions)
-            ? null
-            : omittedRelationSites(omissions.relations),
-          limits: [],
-        }
-      : completeCoverage();
-
-/** Report whether all supplied source evidence was complete. */
-export const managedGraphResultCoverage = (
-  omissions: ManagedGraphProjectionOmissions,
-) => ({
-  status:
-    inputCoverage(omissions) === "unknown"
-      ? ("unknown" as const)
-      : omitsAny(omissions)
-        ? ("partial" as const)
-        : ("complete-within-inputs" as const),
-});
+): ApplicationGraphEvidence["coverage"] => {
+  const input = joinCoverageStatus([
+    "complete",
+    ...omissions.inputStates.map(managedInspectionCoverage),
+  ]);
+  if (input === "unknown")
+    return {
+      status: "unknown",
+      truncated: false,
+      omitted_count: null,
+      limits: [],
+    };
+  if (
+    input === "partial" ||
+    omissions.unscopedTokenRelationships ||
+    omissions.selectedTypes !== null ||
+    omissions.methodRows !== undefined
+  )
+    return {
+      status: "partial",
+      truncated: false,
+      omitted_count: null,
+      limits: [],
+    };
+  const counted = omittedRelationSites(omissions.relations);
+  return counted > 0
+    ? {
+        status: "partial",
+        truncated: false,
+        omitted_count: counted,
+        limits: [],
+      }
+    : completeCoverage();
+};

@@ -1,7 +1,6 @@
 const processor = String.raw`gfx[0-9a-z]+(?:-[0-9a-z]+)*`;
 const targetFeaturesSource = String.raw`(?:(?::[a-z0-9_-]+[+-])|(?:\+[a-z0-9_-]+))*`;
-const targetIdSource = `${processor}${targetFeaturesSource}`;
-const targetId = new RegExp(`^(${processor})${targetFeaturesSource}$`, "iu");
+const targetIdSource = `(${processor})${targetFeaturesSource}`;
 const targetTripleSource = String.raw`(?:amdgcn|amdgpu(?:[0-9]+(?:\.[0-9a-f]+)?)?)-amd-amdhsa`;
 const bundleTriple = new RegExp(`^(?:hip|hipv4)-${targetTripleSource}-`, "iu");
 const bundleTarget = new RegExp(`(?:--|-)(${targetIdSource})$`, "iu");
@@ -84,12 +83,12 @@ export interface AmdGpuTargetIdentity {
 }
 
 /** Retain exact target spelling separately from its canonical processor identity. */
-const parseAmdGpuTargetId = (value: string): AmdGpuTargetIdentity | null => {
-  const match = targetId.exec(value);
-  return match?.[1] === undefined
+const readTargetMatch = (
+  match: RegExpExecArray | null,
+): AmdGpuTargetIdentity | null =>
+  match?.[1] === undefined || match[2] === undefined
     ? null
-    : { key: value, processor: match[1].toLowerCase() };
-};
+    : { key: match[1], processor: match[2].toLowerCase() };
 
 /** Clang HIP bundle IDs carry an AMD triple followed by an optional target ID. */
 export const isAmdGpuBundleId = (name: string): boolean =>
@@ -99,17 +98,13 @@ export const readAmdGpuBundleTarget = (
   name: string,
 ): AmdGpuTargetIdentity | null => {
   if (!isAmdGpuBundleId(name)) return null;
-  const target = bundleTarget.exec(name)?.[1];
-  return target === undefined ? null : parseAmdGpuTargetId(target);
+  return readTargetMatch(bundleTarget.exec(name));
 };
 
 /** Preserve the full target ID separately from its processor identity. */
 export const readAmdGpuNoteTarget = (
   target: string,
-): AmdGpuTargetIdentity | null => {
-  const value = noteTarget.exec(target)?.[1];
-  return value === undefined ? null : parseAmdGpuTargetId(value);
-};
+): AmdGpuTargetIdentity | null => readTargetMatch(noteTarget.exec(target));
 
 /** Decode the processor field from AMDGPU ELF e_flags (EF_AMDGPU_MACH). */
 export const readAmdGpuElfProcessor = (flags: number): string | null =>
