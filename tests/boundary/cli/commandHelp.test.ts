@@ -61,6 +61,19 @@ it("renders type placeholders, shown defaults and aliases", () => {
   );
 });
 
+it("shows the array repeat hint when only the default mentions repeat", () => {
+  const help = formatCommandHelp("rea sample", {
+    options: z.object({
+      names: z.array(z.string()).default(["repeat"]).describe("Names"),
+      tags: z.array(z.string()).default([]).describe("Repeat for each tag"),
+    }),
+  });
+  expect(help).toContain(
+    "Names (default: repeat) (repeat the flag for each value)",
+  );
+  expect(help.match(/\(repeat the flag for each value\)/g)).toHaveLength(1);
+});
+
 it("preserves blank description spacing by row type", () => {
   const list = formatCommandListHelp("rea", {
     commands: [

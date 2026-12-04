@@ -116,7 +116,7 @@ const optionRows = (
     return {
       name: label,
       description:
-        type === "array" && !/repeat/i.test(description)
+        type === "array" && !/repeat/i.test(field.description ?? "")
           ? `${description}${description === "" ? "" : " "}(repeat the flag for each value)`
           : description,
     };
