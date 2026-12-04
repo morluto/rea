@@ -557,30 +557,28 @@ const readPytorchArchive = async (
 ): Promise<PickleArtifact> => {
   const budget = new ModelReportBudget();
   const files: ArtifactEntry[] = [];
+  const dataEntries: ArtifactEntry[] = [];
   // Each listed name may become a record row; charge it as it is enumerated.
   for await (const entry of reader.entries(signal))
     if (entry.kind === "file") {
       budget.charge(128 + 2 * entry.path.length);
       files.push(entry);
+      if (/^[^/]+\/data\.pkl$/u.test(entry.path)) dataEntries.push(entry);
     }
-  const prefixes = files.flatMap((entry) => {
-    const match = /^([^/]+)\/data\.pkl$/u.exec(entry.path);
-    return match?.[1] === undefined ? [] : [match[1]];
-  });
-  if (prefixes.length === 0)
-    rejectForeignZip(
+  const [dataEntry] = dataEntries;
+  if (dataEntry === undefined)
+    return rejectForeignZip(
       "ZIP archive has no <name>/data.pkl record, so it is not a PyTorch checkpoint",
     );
-  if (prefixes.length > 1)
+  if (dataEntries.length > 1)
     rejectForeignZip(
-      `ZIP archive has ${String(prefixes.length)} <name>/data.pkl records, so its PyTorch archive name is ambiguous`,
+      `ZIP archive has ${String(dataEntries.length)} <name>/data.pkl records, so its PyTorch archive name is ambiguous`,
     );
-  const prefix = prefixes[0]!;
+  const prefix = dataEntry.path.slice(0, dataEntry.path.indexOf("/"));
   const limitations: string[] = [];
   const records: PytorchFacts["records"] = [];
   const storageEntries = new Map<string, ArtifactEntry>();
   const values = new Map<RecordRole, string | null>();
-  let dataEntry: ArtifactEntry | undefined;
   let bytesRead = 0;
   for (const entry of files) {
     const relative = entry.path.startsWith(`${prefix}/`)
@@ -591,7 +589,6 @@ const readPytorchArchive = async (
       storageEntries.set(relative!.slice("data/".length), entry);
       continue;
     }
-    if (role === "data-pickle") dataEntry = entry;
     let value: string | null = null;
     if (role !== "data-pickle" && role !== "other") {
       if ((entry.declaredSize ?? Infinity) <= RECORD_TEXT_BYTES) {
@@ -624,14 +621,14 @@ const readPytorchArchive = async (
   }
   const pickleBytes = await readMember(
     reader,
-    dataEntry!,
+    dataEntry,
     MODEL_HEADER_BYTES,
     signal,
   );
-  bytesRead += dataEntry!.compressedSize ?? pickleBytes.length;
+  bytesRead += dataEntry.compressedSize ?? pickleBytes.length;
   const work = new PickleWork(budgets);
   const data = new PickleWalker(
-    { fileOffset: null, member: dataEntry!.path },
+    { fileOffset: null, member: dataEntry.path },
     work,
   );
   await feedSlices(data, pickleBytes, true, signal);
@@ -694,7 +691,7 @@ const readPytorchArchive = async (
   );
   if (data.position < pickleBytes.length)
     limitations.push(
-      `${String(pickleBytes.length - data.position)} byte(s) follow STOP in ${dataEntry!.path} and were not interpreted.`,
+      `${String(pickleBytes.length - data.position)} byte(s) follow STOP in ${dataEntry.path} and were not interpreted.`,
     );
   const artifact: PickleArtifact = {
     format: "pytorch-zip",
