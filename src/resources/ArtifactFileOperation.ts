@@ -1,4 +1,4 @@
-import type { FileHandle } from "node:fs/promises";
+import type { FileHandle, open } from "node:fs/promises";
 import { scheduler } from "node:timers/promises";
 import {
   RegularFileOperationCancelled,
@@ -355,6 +355,7 @@ export const withArtifactRegularFile = async <Value>(
   signal: AbortSignal | undefined,
   operation: (source: StableRegularFileDescriptor) => Promise<Value>,
   symlinks: "follow" | "reject" = "reject",
+  openFile?: typeof open,
 ): Promise<Value> => {
   let cleanupLease: AnalysisCleanupLease | undefined;
   assertArtifactReadActive(signal);
@@ -363,6 +364,7 @@ export const withArtifactRegularFile = async <Value>(
       path,
       {
         symlinks,
+        openFile,
         ...(signal === undefined ? {} : { signal }),
         retainFailedClose: (owner) => {
           cleanupLease = new AnalysisCleanupLease(() => owner.close(), [path]);

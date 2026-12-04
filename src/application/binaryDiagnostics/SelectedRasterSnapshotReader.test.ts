@@ -391,3 +391,47 @@ it("reports the exact whole-file budget needed even for a smaller selection", as
     await reader.close();
   }
 });
+
+
+it("uses settled Windows change time as the snapshot baseline", async () => {
+  const root = await createTestTempDirectory("rea-raster-change-time-");
+  const path = join(root, "source");
+  const bytes = Buffer.from([1, 2, 3, 4, 5]);
+  await writeFile(path, bytes);
+  let beforeOpen = true;
+  const reader = new SelectedRasterSnapshotReader(
+    {
+      open: async (...args: Parameters<typeof open>) => {
+        beforeOpen = false;
+        return open(...args);
+      },
+      stat: (async (...args: Parameters<typeof stat>) => {
+        const observed = await stat(...args);
+        if (beforeOpen && observed !== undefined) {
+          observed.ctimeMs =
+            typeof observed.ctimeMs === "bigint"
+              ? observed.ctimeMs - 1000n
+              : observed.ctimeMs - 1000;
+          if ("ctimeNs" in observed) observed.ctimeNs -= 1000000000n;
+        }
+        return observed;
+      }) as typeof stat,
+    },
+    undefined,
+    "win32",
+  );
+  try {
+    const result = await reader.read(
+      { path, offset: 1, length: 3 },
+      "inspect_structured_raster_candidates",
+      (snapshot) => snapshot,
+    );
+    if (!result.ok) throw result.error;
+    expect([...result.value.bytes]).toEqual([2, 3, 4]);
+    expect(result.value.artifact.sha256).toBe(
+      createHash("sha256").update(bytes).digest("hex"),
+    );
+  } finally {
+    await reader.close();
+  }
+});

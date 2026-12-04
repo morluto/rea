@@ -1,7 +1,6 @@
 import { setImmediate } from "node:timers/promises";
 import { absoluteCallerPath } from "../../filesystem/callerPath.js";
 import { createHash } from "node:crypto";
-import { constants } from "node:fs";
 import { open, realpath, stat } from "node:fs/promises";
 import { REA_WORKFLOW_PROVIDER } from "../../domain/investigationProviders.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
@@ -25,7 +24,7 @@ import { err, ok, type Result } from "../../domain/result.js";
 import {
   ArtifactResourceScope,
   ArtifactReaderFailure,
-  withArtifactFileHandle,
+  withArtifactRegularFile,
   bindArtifactFileCleanup,
   ArtifactFileCleanupFailure,
   artifactFileCompletion,
@@ -34,7 +33,7 @@ import {
   artifactSelectedPathErrno,
 } from "../../resources/index.js";
 import { analysisErrorWithCleanupDependencies } from "../../domain/analysisErrorCleanup.js";
-import { sameRegularFileState } from "../../filesystem/RegularFile.js";
+import { regularFileState, sameRegularFileState } from "../../filesystem/RegularFile.js";
 import { DEFAULT_RASTER_FILE_BYTES } from "../../domain/native/rasterFileReadBudget.js";
 import { HOST_PLATFORM } from "../../platform/HostPlatform.js";
 
@@ -153,7 +152,7 @@ export class SelectedRasterSnapshotReader {
         ),
     };
     try {
-      const before = await this.files.stat(input.path, { bigint: true });
+      const before = await this.files.stat(input.path);
       if (!before.isFile()) throw invalid("path", "Expected a regular file.");
       admitted = true;
       // Only an admitted selected file may consult filesystem spelling. Do not
@@ -164,25 +163,25 @@ export class SelectedRasterSnapshotReader {
         if (canonical?.toLowerCase() === input.path.toLowerCase())
           input = { ...input, path: canonical };
       }
-      const file = await this.files.open(
+      const report = await withArtifactRegularFile(
         input.path,
-        constants.O_RDONLY | constants.O_NONBLOCK,
-      );
-      const report = await withArtifactFileHandle(
-        input.path,
-        file,
         this.resources,
         options.signal,
-        async (file) => {
-          const initial = await file.stat({ bigint: true });
+        async ({ handle: file, initial }) => {
           const changed = () =>
             new AnalysisArtifactChangedError(
               operation,
               input.path,
               "File identity, size or timestamps changed during raster candidate inspection.",
             );
-          if (!initial.isFile() || !sameRegularFileState(initial, before))
-            throw changed();
+          const preflight = regularFileState(before);
+          // A pending Windows ChangeTime may settle during admission. Check
+          // it from the admitted baseline onwards, not against preflight.
+          const expected =
+            this.platform === "win32"
+              ? { ...preflight, ctimeMs: initial.ctimeMs }
+              : preflight;
+          if (!sameRegularFileState(expected, initial)) throw changed();
           const size = Number(initial.size);
           if (!Number.isSafeInteger(size))
             throw invalid(
@@ -263,10 +262,10 @@ export class SelectedRasterSnapshotReader {
             position += filled;
           }
           if (
-            !sameRegularFileState(initial, await file.stat({ bigint: true })) ||
+            !sameRegularFileState(initial, await file.stat()) ||
             !sameRegularFileState(
               initial,
-              await this.files.stat(input.path, { bigint: true }),
+              await this.files.stat(input.path),
             )
           )
             throw changed();
@@ -288,6 +287,8 @@ export class SelectedRasterSnapshotReader {
             window: { offset: input.offset, length },
           });
         },
+        "follow",
+        this.files.open,
       );
       return ok(report);
     } catch (cause) {
