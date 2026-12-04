@@ -1107,6 +1107,7 @@
 * **setup:** reuse project registration fixtures ([#15476](https://github.com/morluto/rea/issues/15476)) ([93cc3d3](https://github.com/morluto/rea/commit/93cc3d357a07773ab905bdf25145ce2abed04b04))
 * **setup:** reuse Windows npm shim fixtures ([#15587](https://github.com/morluto/rea/issues/15587)) ([5d7a342](https://github.com/morluto/rea/commit/5d7a3422ae6f0b105311fed4eb0b36a3e20fd341))
 * **setup:** share client descriptor fixtures ([#16103](https://github.com/morluto/rea/issues/16103)) ([48cb818](https://github.com/morluto/rea/commit/48cb8187c8ca5bff264cf2edd162a1bb19398a88))
+* **setup:** share Hermes setup argument fixtures ([#16523](https://github.com/morluto/rea/issues/16523)) ([6195b3d](https://github.com/morluto/rea/commit/6195b3d66bc45e1656813508b640dc52ff397eb0))
 * **setup:** share the test-owned home runner ([#15468](https://github.com/morluto/rea/issues/15468)) ([123f357](https://github.com/morluto/rea/commit/123f35749af127b6220fc7d3216df94d497c310f))
 * **setup:** use owned launchers in uninstall fixtures ([#15296](https://github.com/morluto/rea/issues/15296)) ([fcdb137](https://github.com/morluto/rea/commit/fcdb1371205c576b1c0300066a7f44aeb20f7110))
 * **snapshot:** reuse cached execution fixtures ([#16031](https://github.com/morluto/rea/issues/16031)) ([372be8c](https://github.com/morluto/rea/commit/372be8c5d0840c5ad1388c4b66679ba6d12d232a))
