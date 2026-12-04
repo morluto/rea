@@ -7,13 +7,20 @@ import { hasImage4Prefix } from "./apple/image4.js";
 import { hasDfuSePrefix, isDfuSeFile } from "./firmware/dfuse.js";
 import { ESP8266_REFUSAL, recognizeEspImage } from "./firmware/espImage.js";
 import { hasFitImagesNode } from "./firmware/fitImage.js";
+import {
+  MCUBOOT_V1_REFUSAL,
+  recognizeMcubootPrefix,
+} from "./firmware/mcuboot.js";
 import { detectHexRecordEncoding } from "./firmware/hexRecords.js";
 import { hasUf2Block } from "./firmware/uf2.js";
 import { hasGodotPckHeader } from "./godotPckFormat.js";
 import { nesContainerFormat, parseInesLayout } from "./inesContainer.js";
 import { type MegaDriveLayout, recognizeMegaDriveRom } from "./megaDriveRom.js";
+import { gameBoyRomRecognition } from "./gameBoyRomHeader.js";
+import { gbaRomRecognition } from "./gbaRomHeader.js";
 import { n64RomRecognition } from "./n64Rom.js";
 import { pspPbpRecognition } from "./pspPbp.js";
+import { psxExeRecognition } from "./psxExe.js";
 import { hasNdsHeader } from "./ndsRom.js";
 import {
   hasIso9660Signature,
@@ -29,6 +36,7 @@ import { claimsExecutableHeader } from "./binaryTarget.js";
 import { hasQualcommMbnHeader } from "./qualcommMbnImage.js";
 import { hasUImageMagic } from "./uimageFormat.js";
 import { hasBfltMagic } from "./bfltExecutable.js";
+import { hasMqlProgramMagic } from "./mqlProgram.js";
 import { hasNroMagic, hasNsoMagic } from "./switchExecutable.js";
 import { hasUnityFsHeader } from "./unityfsFormat.js";
 import { hasMftFileRecordHeader } from "./windows/ntfsMft.js";
@@ -71,10 +79,13 @@ import { hasZipSignature } from "./zipPackageFormat.js";
 export type RecognizedArtifactFormat = Extract<
   ArtifactFormatId,
   | "ines"
+  | "game-boy-rom"
+  | "gba-rom"
   | "nds"
   | "mega-drive-rom"
   | "n64-rom"
   | "psp-pbp"
+  | "psx-exe"
   | "zip"
   | "godot-pck"
   | "unityfs"
@@ -109,8 +120,10 @@ export type RecognizedArtifactFormat = Extract<
   | "esp-image"
   | "fit"
   | "swf"
+  | "mcuboot"
   | "qualcomm-mbn"
   | "apple-img4"
+  | "mql-program"
   | "ntfs-mft"
   | "systemd-journal"
   | "auditd-log"
@@ -196,6 +209,25 @@ const when =
   ({ prefix }: ArtifactRecognitionInput): Recognition | undefined =>
     claims(prefix) ? { state: "recognized", format } : undefined;
 
+const whenClaimed =
+  (
+    format: RecognizedArtifactFormat,
+    recognize: (
+      prefix: Buffer,
+      fileSize: number,
+    ) =>
+      | { state: "recognized" }
+      | { state: "refused"; reason: string }
+      | undefined,
+  ): ArtifactFormatRecognizer =>
+  ({ prefix, fileSize }) => {
+    const claim = recognize(prefix, fileSize);
+    if (claim === undefined) return undefined;
+    return claim.state === "recognized"
+      ? { state: "recognized", format }
+      : { state: "refused", format, reason: claim.reason };
+  };
+
 /**
  * The Mega Drive layout this prefix shows. It yields to ELF, Mach-O, DOS MZ
  * and FAT, so a native header is not claimed because its bytes also match.
@@ -227,21 +259,17 @@ export const ARTIFACT_FORMAT_RECOGNIZERS: readonly ArtifactFormatRecognizer[] =
         ? { state: "recognized", format: "ines" }
         : { state: "refused", format: "ines", reason: layout.error.detail };
     },
-    ({ prefix, fileSize }) => {
-      const claim = n64RomRecognition(prefix, fileSize);
-      if (claim === undefined) return undefined;
-      return claim.state === "recognized"
-        ? { state: "recognized", format: "n64-rom" }
-        : { state: "refused", format: "n64-rom", reason: claim.reason };
-    },
-    ({ prefix, fileSize }) => {
-      const claim = pspPbpRecognition(prefix, fileSize);
-      if (claim === undefined) return undefined;
-      return claim.state === "recognized"
-        ? { state: "recognized", format: "psp-pbp" }
-        : { state: "refused", format: "psp-pbp", reason: claim.reason };
-    },
+    whenClaimed("n64-rom", n64RomRecognition),
+    whenClaimed("psp-pbp", pspPbpRecognition),
+    whenClaimed("psx-exe", psxExeRecognition),
     when("zip", hasZipSignature),
+    // A valid ustar or GNU header, or a gzip member whose first block is one.
+    // Its magic and checksum outrank the printable magics below, which a tar's
+    // first member name can spell, such as `GDPC`, `UnityFS` or `EX-`.
+    ({ prefix }) =>
+      recognizeTarPrefix(prefix) === undefined
+        ? undefined
+        : { state: "recognized", format: "tar" },
     when("godot-pck", hasGodotPckHeader),
     when("unityfs", hasUnityFsHeader),
     when(
@@ -249,10 +277,10 @@ export const ARTIFACT_FORMAT_RECOGNIZERS: readonly ArtifactFormatRecognizer[] =
       (prefix) => hasWxapkgEncryptedMagic(prefix) || hasWxapkgHeader(prefix),
     ),
     when("apple-img4", hasImage4Prefix),
-    // A ustar or GNU header, or a gzip member whose first block is one.
+    when("mql-program", hasMqlProgramMagic),
+    // An invalid tar header is refused only after those magics: their own
+    // content can hold `ustar` at 257 without a valid tar checksum.
     ({ prefix }) => {
-      if (recognizeTarPrefix(prefix) !== undefined)
-        return { state: "recognized", format: "tar" };
       const reason = tarHeaderRefusal(prefix);
       return reason === undefined
         ? undefined
@@ -267,40 +295,21 @@ export const ARTIFACT_FORMAT_RECOGNIZERS: readonly ArtifactFormatRecognizer[] =
     when("bink2", hasBink2Header),
     when("vulkan-pipeline-cache", hasVulkanPipelineCacheHeader),
     when("uimage", hasUImageMagic),
+    ({ prefix }) => {
+      const mcuboot = recognizeMcubootPrefix(prefix);
+      if (mcuboot === undefined) return undefined;
+      return mcuboot === "mcuboot"
+        ? { state: "recognized", format: "mcuboot" }
+        : { state: "refused", format: "mcuboot", reason: MCUBOOT_V1_REFUSAL };
+    },
     when("nso", hasNsoMagic),
     when("nro", hasNroMagic),
     when("android-boot-image", hasAndroidBootImageMagic),
     when("android-dtbo", hasAndroidDtboMagic),
     when("android-vbmeta", hasAndroidVbmetaMagic),
-    ({ prefix }) => {
-      const ota = recognizeAndroidOtaPayload(prefix);
-      if (ota === undefined) return undefined;
-      return ota.state === "recognized"
-        ? { state: "recognized", format: "android-ota-payload" }
-        : {
-            state: "refused",
-            format: "android-ota-payload",
-            reason: ota.reason,
-          };
-    },
-    ({ prefix, fileSize }) => {
-      const ubi = recognizeUbiImage(prefix, fileSize);
-      if (ubi === undefined) return undefined;
-      return ubi.state === "recognized"
-        ? { state: "recognized", format: "ubi-image" }
-        : { state: "refused", format: "ubi-image", reason: ubi.reason };
-    },
-    ({ prefix }) => {
-      const sparse = recognizeAndroidSparseImage(prefix);
-      if (sparse === undefined) return undefined;
-      return sparse.state === "recognized"
-        ? { state: "recognized", format: "android-sparse-image" }
-        : {
-            state: "refused",
-            format: "android-sparse-image",
-            reason: sparse.reason,
-          };
-    },
+    whenClaimed("android-ota-payload", recognizeAndroidOtaPayload),
+    whenClaimed("ubi-image", recognizeUbiImage),
+    whenClaimed("android-sparse-image", recognizeAndroidSparseImage),
     ({ prefix }) => {
       const format = detectHexRecordEncoding(prefix);
       return format === undefined ? undefined : { state: "recognized", format };
@@ -419,6 +428,12 @@ export const ARTIFACT_FORMAT_RECOGNIZERS: readonly ArtifactFormatRecognizer[] =
       !claimsExecutableHeader(prefix, fileSize)
         ? { state: "recognized", format: "android-super-image" }
         : undefined,
+    // No magic: the boot logo at 0x104 claims a Game Boy image. Its first 24
+    // bytes, the half every boot ROM compares, must match.
+    whenClaimed("game-boy-rom", gameBoyRomRecognition),
+    // No magic: an ARM branch at 0, the fixed 0x96 at 0xB2, and the boot logo
+    // or a matching complement check claim a GBA image.
+    whenClaimed("gba-rom", gbaRomRecognition),
     // No magic: the stored logo CRC and a matching checksum claim it, after
     // every format with a leading signature.
     when("nds", hasNdsHeader),

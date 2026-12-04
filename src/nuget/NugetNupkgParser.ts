@@ -1,5 +1,9 @@
 import { accountZipMemberRegion } from "../domain/zip/zipMemberRegion.js";
-import { decodeLimit, malformedInput } from "../domain/parseFailure.js";
+import {
+  decodeLimit,
+  malformedInput,
+  unrecognizedInput,
+} from "../domain/parseFailure.js";
 import { Reader, ZipReader, type Entry, type FileEntry } from "@zip.js/zip.js";
 import type { Element, Node } from "@xmldom/xmldom";
 
@@ -7,12 +11,13 @@ import {
   assertArtifactReadActive,
   ArtifactReaderFailure,
   malformedArtifact,
-  decodeZipEntryText,
+  zipDirectoryRecords,
   zipEntryNameLimitations,
   throwZipPackageFailure,
   ZIP_READER_OPTIONS,
   zipEntryPath,
   zipListingCoverage,
+  zipLocalRecord,
   isZipFileEntry,
   readBoundedZipMember,
   zipMemberSize,
@@ -108,11 +113,15 @@ const readMemberBytes = async (
   maximum: number,
   label: string,
 ): Promise<Uint8Array> => {
-  const exceeded = (required: number) =>
+  const exceeded = (required?: number) =>
     decodeLimit(
       NUGET_NUPKG_FORMAT,
       `${label} exceeds the ${String(maximum)}-byte budget.`,
-      { name: "max_nuspec_bytes", maximum, required },
+      {
+        name: "max_nuspec_bytes",
+        maximum,
+        ...(required === undefined ? {} : { required }),
+      },
     );
   try {
     return await readBoundedZipMember(entry, signal, maximum, exceeded);
@@ -152,24 +161,48 @@ const OPC_RELATIONSHIP_NAMESPACE =
 const NUGET_MANIFEST_RELATIONSHIP =
   "http://schemas.microsoft.com/packaging/2010/07/manifest";
 
-const opcManifestTargets = (
-  xml: string,
+const readPackageXmlRoot = (
+  bytes: Uint8Array,
   limitations: string[],
-): OpcManifestTarget[] => {
+  messages: {
+    readonly encoding: string;
+    readonly doctype: string;
+    readonly malformed: string;
+  },
+) => {
+  let xml: string;
+  try {
+    xml = decodeXmlPlistText(bytes);
+  } catch {
+    limitations.push(messages.encoding);
+    return undefined;
+  }
+  // Match the XML 1.0 end-of-line handling NuGet uses for metadata.
   const parsed = parseXmlDocument(xml, {
     doctype: "reject",
     lineEndings: "normalize",
   });
-  if (!parsed.ok) {
-    if (isXmlElementDepthLimit(parsed.error)) throw parsed.error;
-    limitations.push(
-      parsed.error.kind === "unsupported"
-        ? "OPC relationships declare a document type, which is unsupported; the .nuspec was selected by ZIP name when possible."
-        : "OPC relationships are not well-formed XML; the .nuspec was selected by ZIP name when possible.",
-    );
-    return [];
-  }
-  const root = parsed.value.documentElement;
+  if (parsed.ok) return parsed.value.documentElement;
+  if (isXmlElementDepthLimit(parsed.error)) throw parsed.error;
+  limitations.push(
+    parsed.error.kind === "unsupported" ? messages.doctype : messages.malformed,
+  );
+  return undefined;
+};
+
+const opcManifestTargets = (
+  bytes: Uint8Array,
+  limitations: string[],
+): OpcManifestTarget[] => {
+  const root = readPackageXmlRoot(bytes, limitations, {
+    encoding:
+      "OPC relationships member is not valid UTF-8 or BOM-marked UTF-16 XML text; the .nuspec was selected by ZIP name when possible.",
+    doctype:
+      "OPC relationships declare a document type, which is unsupported; the .nuspec was selected by ZIP name when possible.",
+    malformed:
+      "OPC relationships are not well-formed XML; the .nuspec was selected by ZIP name when possible.",
+  });
+  if (root === undefined) return [];
   if (
     !isXmlElement(root) ||
     root.localName !== "Relationships" ||
@@ -269,67 +302,53 @@ const parseDependencies = (
   ];
 };
 
-const parseNuspecDocument = (
-  xml: string,
-  limitations: string[],
-): Pick<
+type NuspecMetadata = Pick<
   NugetNupkg,
   "identity" | "license" | "repository" | "dependency_groups"
-> => {
-  const empty: Pick<
-    NugetNupkg,
-    "identity" | "license" | "repository" | "dependency_groups"
-  > = {
-    identity: null,
-    license: null,
-    repository: null,
-    dependency_groups: [],
-  };
-  // NuGet reads the .nuspec with XDocument, which applies XML 1.0 end-of-line
-  // handling, so a description packed with CRLF reads with LF line breaks.
-  const parsed = parseXmlDocument(xml, {
-    doctype: "reject",
-    lineEndings: "normalize",
+>;
+
+const emptyNuspecMetadata = (): NuspecMetadata => ({
+  identity: null,
+  license: null,
+  repository: null,
+  dependency_groups: [],
+});
+
+const parseNuspecDocument = (
+  bytes: Uint8Array,
+  limitations: string[],
+): NuspecMetadata => {
+  const root = readPackageXmlRoot(bytes, limitations, {
+    encoding:
+      "The selected .nuspec is not valid UTF-8 or BOM-marked UTF-16 XML text.",
+    doctype:
+      "The selected .nuspec declares a document type, which is unsupported.",
+    malformed: NUPKG_LIMITATIONS.malformedNuspec,
   });
-  if (!parsed.ok) {
-    if (isXmlElementDepthLimit(parsed.error)) throw parsed.error;
-    limitations.push(
-      parsed.error.kind === "unsupported"
-        ? "The selected .nuspec declares a document type, which is unsupported."
-        : NUPKG_LIMITATIONS.malformedNuspec,
-    );
-    return empty;
-  }
-  const root = parsed.value.documentElement;
+  if (root === undefined) return emptyNuspecMetadata();
   if (!isXmlElement(root) || root.localName !== "package") {
     limitations.push("The selected .nuspec root element is not package.");
-    return empty;
+    return emptyNuspecMetadata();
   }
   const metadata = xmlFirstChildNamed(root, "metadata");
   if (metadata === undefined) {
     limitations.push("The selected .nuspec has no metadata element.");
-    return empty;
+    return emptyNuspecMetadata();
   }
   // NuGet's typed getters select children in the default namespace in scope.
   // Authors and description come from its local-name metadata index.
   const metadataNamespace = metadata.lookupNamespaceURI("") ?? "";
+  const metadataElement = (local: string) =>
+    xmlFirstChildNamed(metadata, local, metadataNamespace);
   const metadataText = (local: string): string | null => {
-    const element = xmlFirstChildNamed(metadata, local, metadataNamespace);
+    const element = metadataElement(local);
     return element === undefined ? null : xmlTrimmedDirectText(element);
   };
-  const licenseElement = xmlFirstChildNamed(
-    metadata,
-    "license",
-    metadataNamespace,
-  );
+  const licenseElement = metadataElement("license");
   const licenseType = licenseElement
     ? xmlTrimmedAttribute(licenseElement, "type")?.toLowerCase()
     : undefined;
-  const repositoryElement = xmlFirstChildNamed(
-    metadata,
-    "repository",
-    metadataNamespace,
-  );
+  const repositoryElement = metadataElement("repository");
   return {
     identity: {
       id: metadataText("id"),
@@ -372,33 +391,25 @@ const opcPartNameKey = (name: string): string =>
 
 const findNuspec = (
   files: readonly { readonly entry: FileEntry; readonly name: string }[],
-  relsXml: string | undefined,
+  targets: readonly OpcManifestTarget[] | undefined,
   limitations: string[],
-): {
-  readonly member:
-    | { readonly entry: FileEntry; readonly name: string }
-    | undefined;
-  readonly source: "opc-relationship" | "root-nuspec" | undefined;
-} => {
-  if (relsXml !== undefined) {
-    const targets = opcManifestTargets(relsXml, limitations);
+) => {
+  if (targets?.length) {
     const targetKeys = new Set(
       targets.map(({ lookup }) => opcPartNameKey(lookup)),
     );
     let member: (typeof files)[number] | undefined;
-    if (targetKeys.size > 0) {
-      // Visit each physical occurrence once. Aliases of one part agree, but
-      // even an exact target cannot choose between two equivalent members.
-      for (const file of files) {
-        if (!targetKeys.has(opcPartNameKey(file.name))) continue;
-        if (member !== undefined) {
-          limitations.push(
-            "OPC manifest relationships resolve to more than one .nuspec ZIP member; identity was not decoded.",
-          );
-          return { member: undefined, source: undefined };
-        }
-        member = file;
+    // Visit each physical occurrence once. Aliases of one part agree, but
+    // even an exact target cannot choose between two equivalent members.
+    for (const file of files) {
+      if (!targetKeys.has(opcPartNameKey(file.name))) continue;
+      if (member !== undefined) {
+        limitations.push(
+          "OPC manifest relationships resolve to more than one .nuspec ZIP member; identity was not decoded.",
+        );
+        return undefined;
       }
+      member = file;
     }
     if (member !== undefined) {
       const name = member.name;
@@ -406,7 +417,7 @@ const findNuspec = (
         limitations.push(
           "The OPC manifest relationship matched a .nuspec member by case-insensitive ZIP name.",
         );
-      return { member, source: "opc-relationship" };
+      return { member, source: "opc-relationship" } as const;
     }
     if (targets.length === 1)
       limitations.push(
@@ -419,12 +430,12 @@ const findNuspec = (
   );
   if (rootNuspecs.length > 1) {
     limitations.push(NUPKG_LIMITATIONS.ambiguousRootNuspec);
-    return { member: undefined, source: undefined };
+    return undefined;
   }
-  if (rootNuspecs.length === 1)
-    return { member: rootNuspecs[0], source: "root-nuspec" };
+  const member = rootNuspecs[0];
+  if (member !== undefined) return { member, source: "root-nuspec" } as const;
   limitations.push(NUPKG_LIMITATIONS.noNuspec);
-  return { member: undefined, source: undefined };
+  return undefined;
 };
 
 class RandomAccessZipReader extends Reader<undefined> {
@@ -471,8 +482,9 @@ export const parseNugetNupkg = async (
       NUGET_NUPKG_FORMAT,
       "Selected artifact length disagrees with the retained bytes.",
     );
+  // Bytes without a ZIP signature are another format, not a damaged package.
   if (!hasZipSignature(source.prefix))
-    throw malformedInput(
+    throw unrecognizedInput(
       NUGET_NUPKG_FORMAT,
       "Selected file is not a ZIP archive (NuGet .nupkg).",
     );
@@ -501,19 +513,19 @@ export const parseNugetNupkg = async (
     // instead of materializing and decoding every member first.
     const entries: Entry[] = [];
     try {
-      for await (const entry of reader.getEntriesGenerator({
-        decodeText: decodeZipEntryText,
-      })) {
+      for await (const { entry, declaredEntries } of zipDirectoryRecords(
+        reader,
+      )) {
         // zip.js observes cancellation for member reads, but not for directory enumeration.
         assertArtifactReadActive(signal);
         if (entries.length >= input.max_entries)
           throw decodeLimit(
             NUGET_NUPKG_FORMAT,
-            `NuGet package ZIP exceeds the ${String(input.max_entries)}-entry budget.`,
+            `NuGet package ZIP declares ${String(declaredEntries)} entries, above the ${String(input.max_entries)}-entry budget.`,
             {
               name: "max_entries",
               maximum: input.max_entries,
-              required: entries.length + 1,
+              required: declaredEntries,
             },
           );
         entries.push(entry);
@@ -529,14 +541,7 @@ export const parseNugetNupkg = async (
       directoryOffset === undefined
         ? undefined
         : await accountZipMemberRegion(
-            entries.map((entry) => ({
-              offset: entry.offset,
-              compressedSize: entry.compressedSize,
-              uncompressedSize: entry.uncompressedSize,
-              crc32: entry.crc32,
-              zip64: entry.zip64,
-              dataDescriptor: entry.bitFlag?.dataDescriptor ?? false,
-            })),
+            entries.map(zipLocalRecord),
             directoryOffset,
             readLocalRange,
           ),
@@ -573,77 +578,52 @@ export const parseNugetNupkg = async (
         "More than one ZIP member is the OPC relationships part; relationships were not followed and the .nuspec was selected by ZIP name when possible.",
       );
     const rels = relsMembers.length === 1 ? relsMembers[0] : undefined;
-    let relsXml: string | undefined;
-    if (rels !== undefined) {
-      if (rels.entry.encrypted)
-        limitations.push(
-          "OPC relationships member is encrypted and was not extracted.",
-        );
-      else {
-        const relsBytes = await readMemberBytes(
+    let relsTargets: OpcManifestTarget[] | undefined;
+    if (rels?.entry.encrypted)
+      limitations.push(
+        "OPC relationships member is encrypted and was not extracted.",
+      );
+    else if (rels !== undefined)
+      relsTargets = opcManifestTargets(
+        await readMemberBytes(
           rels.entry,
           zipSignal,
           input.max_nuspec_bytes,
           "OPC relationships member",
-        );
-        try {
-          relsXml = decodeXmlPlistText(relsBytes);
-        } catch {
-          limitations.push(
-            "OPC relationships member is not valid UTF-8 or BOM-marked UTF-16 XML text; the .nuspec was selected by ZIP name when possible.",
-          );
-        }
-      }
-    }
-    const selected = findNuspec(files, relsXml, limitations);
-    if (selected.member === undefined || selected.source === undefined)
-      return {
-        artifact: {
-          path: artifact.path,
-          sha256: artifact.sha256,
-          bytes: artifact.bytes,
-        },
-        identity: null,
-        license: null,
-        repository: null,
-        dependency_groups: [],
-        contents,
-        nuspec: null,
-        coverage: {
-          status: listing.status,
-          entries: contents.length,
-          examined_nuspec_bytes: 0,
-        },
+        ),
         limitations,
-      };
+      );
+    const report = (
+      nuspec: NugetNupkg["nuspec"],
+      metadata = emptyNuspecMetadata(),
+    ): NugetNupkg => ({
+      artifact: {
+        path: artifact.path,
+        sha256: artifact.sha256,
+        bytes: artifact.bytes,
+      },
+      ...metadata,
+      contents,
+      nuspec,
+      coverage: {
+        status: listing.status,
+        entries: contents.length,
+        examined_nuspec_bytes: nuspec?.bytes ?? 0,
+      },
+      limitations,
+    });
+    const selected = findNuspec(files, relsTargets, limitations);
+    if (selected === undefined) return report(null);
     if (selected.member.entry.encrypted) {
       limitations.push(
         `Selected .nuspec ${JSON.stringify(selected.member.name)} is encrypted and was not extracted.`,
       );
-      return {
-        artifact: {
-          path: artifact.path,
-          sha256: artifact.sha256,
-          bytes: artifact.bytes,
-        },
-        identity: null,
-        license: null,
-        repository: null,
-        dependency_groups: [],
-        contents,
-        nuspec: {
-          path: selected.member.name,
-          // Nothing was decoded; the declared size remains in contents.
-          bytes: null,
-          source: selected.source,
-        },
-        coverage: {
-          status: listing.status,
-          entries: contents.length,
-          examined_nuspec_bytes: 0,
-        },
-        limitations,
-      };
+      return report({
+        path: selected.member.name,
+        // Nothing was decoded; the declared size remains in contents.
+        bytes: null,
+        source: selected.source,
+      });
     }
     const nuspecBytes = await readMemberBytes(
       selected.member.entry,
@@ -651,38 +631,12 @@ export const parseNugetNupkg = async (
       input.max_nuspec_bytes,
       "Selected .nuspec",
     );
-    let xml: string;
-    try {
-      xml = decodeXmlPlistText(nuspecBytes);
-    } catch {
-      limitations.push(
-        "The selected .nuspec is not valid UTF-8 or BOM-marked UTF-16 XML text.",
-      );
-      return {
-        artifact: {
-          path: artifact.path,
-          sha256: artifact.sha256,
-          bytes: artifact.bytes,
-        },
-        identity: null,
-        license: null,
-        repository: null,
-        dependency_groups: [],
-        contents,
-        nuspec: {
-          path: selected.member.name,
-          bytes: nuspecBytes.length,
-          source: selected.source,
-        },
-        coverage: {
-          status: listing.status,
-          entries: contents.length,
-          examined_nuspec_bytes: nuspecBytes.length,
-        },
-        limitations,
-      };
-    }
-    const decoded = parseNuspecDocument(xml, limitations);
+    const nuspec = {
+      path: selected.member.name,
+      bytes: nuspecBytes.length,
+      source: selected.source,
+    };
+    const decoded = parseNuspecDocument(nuspecBytes, limitations);
     if (
       decoded.identity !== null &&
       decoded.identity.id === null &&
@@ -693,26 +647,7 @@ export const parseNugetNupkg = async (
       limitations.push(
         "The selected .nuspec metadata did not include id, version, authors, or description.",
       );
-    return {
-      artifact: {
-        path: artifact.path,
-        sha256: artifact.sha256,
-        bytes: artifact.bytes,
-      },
-      ...decoded,
-      contents,
-      nuspec: {
-        path: selected.member.name,
-        bytes: nuspecBytes.length,
-        source: selected.source,
-      },
-      coverage: {
-        status: listing.status,
-        entries: contents.length,
-        examined_nuspec_bytes: nuspecBytes.length,
-      },
-      limitations,
-    };
+    return report(nuspec, decoded);
   } finally {
     signal?.removeEventListener("abort", onAbort);
     await reader.close().catch(() => undefined);

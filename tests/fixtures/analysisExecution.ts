@@ -17,6 +17,17 @@ export const createFixtureProviderIdentity = () =>
 
 const FIXTURE_PROVIDER = createFixtureProviderIdentity();
 
+export const noProviderEffects = () =>
+  ({
+    mutatesArtifact: false,
+    launchesProcess: false,
+    mayShowUi: false,
+    mayAccessNetwork: false,
+    mayWriteFilesystem: false,
+    changesPermissions: false,
+    requiresRoot: false,
+  }) as const satisfies CapabilityDescriptor["effects"];
+
 /** Wrap fixture output in the same atomic provider envelope as production. */
 export const observed = (value: unknown) =>
   ok(createAnalysisExecution(value, FIXTURE_PROVIDER));

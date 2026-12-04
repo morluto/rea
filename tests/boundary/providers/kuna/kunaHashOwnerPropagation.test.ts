@@ -1102,6 +1102,7 @@ it.skipIf(process.platform === "win32").each(
       await resources.close();
       if (client !== undefined) expect((await client.close()).ok).toBe(true);
       expect(failure?.cleanupIncomplete ?? false).toBe(false);
+      expect(injected.handles.length).toBeGreaterThan(0);
       expect(injected.handles.every((handle) => handle.fd < 0)).toBe(true);
     }
   },

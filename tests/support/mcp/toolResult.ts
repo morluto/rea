@@ -1,3 +1,4 @@
+import type { Client } from "@modelcontextprotocol/client";
 import type { CallToolResult } from "@modelcontextprotocol/server";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 
@@ -16,4 +17,33 @@ export const structured = (result: CallToolResult): Record<string, unknown> => {
   )
     throw new Error("missing structured result");
   return Object.fromEntries(Object.entries(result.structuredContent));
+};
+
+/**
+ * Call a tool whose success the rest of the test depends on, such as
+ * `open_binary` or a `start_*` tool used as fixture setup, and fail at that
+ * step when it refuses. Refusals such as "nothing is open" otherwise satisfy
+ * later assertions that expect an error, an empty list or a null result.
+ */
+export const callOk = async (
+  client:
+    | Pick<Client, "callTool">
+    | ((
+        name: string,
+        args: Record<string, unknown>,
+      ) => Promise<CallToolResult>),
+  name: string,
+  args: Record<string, unknown> = {},
+): Promise<CallToolResult> => {
+  // A fixture's own call function keeps the checks it applies to replies,
+  // such as output-schema validation.
+  const result =
+    typeof client === "function"
+      ? await client(name, args)
+      : ((await client.callTool({ name, arguments: args })) as CallToolResult);
+  if (result.isError === true)
+    throw new Error(
+      `Setup step ${name} failed: ${JSON.stringify(result.content)}`,
+    );
+  return result;
 };

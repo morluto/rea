@@ -3,9 +3,9 @@ import { join } from "node:path";
 import { expect } from "vitest";
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import { javascriptApplicationAnalysisResultSchema } from "../../../src/domain/javascript/javascriptApplicationAnalysis.js";
-import { applicationVersionComparisonResultSchema } from "../../../src/domain/javascript/javascriptApplicationVersionComparisonSchemas.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
+import { compareJavaScriptApplicationVersions } from "../../support/cli/javascriptApplication.js";
 
 cliTest(
   "keeps unexamined identical sources unknown in both comparison directions",
@@ -52,11 +52,10 @@ cliTest(
       [selected, complete],
     ] as const) {
       const input = join(root, "comparison.json");
-      await writeFile(input, JSON.stringify({ left, right }));
-      const result = applicationVersionComparisonResultSchema.parse(
-        (await run(["compare-application-versions", input, "--json"]))
-          .normalized_result,
-      );
+      const result = await compareJavaScriptApplicationVersions(cli, input, {
+        left,
+        right,
+      });
       const item = result.items.find(
         (entry) =>
           entry.left_node_id === asset?.node_id ||

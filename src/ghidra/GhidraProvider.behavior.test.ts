@@ -2393,12 +2393,35 @@ describe("Ghidra file-offset outcome projection", () => {
 });
 
 describe("Ghidra ordinary input refusals", () => {
+  it("names the open program, not the schema, for a document the bridge does not hold", async () => {
+    const message =
+      "Unknown Ghidra Program identity: other; active program: fixture";
+    const client = await createElfClient(remoteFailure("not_found", message));
+    onTestFinished(async () => {
+      await client.close();
+    });
+    const result = await client.execute("procedure_pseudo_code", {
+      procedure: "main",
+    });
+    if (result.ok) throw new Error("Expected an input refusal");
+    const projected = projectAnalysisError(result.error);
+    expect(projected).toMatchObject({
+      code: "invalid_request",
+      message,
+      remediation: {
+        action:
+          "Call list_documents for the open program's name, or omit document to use the current program, then retry.",
+      },
+      details: { diagnostics: { remote_code: "not_found" } },
+    });
+    expect(projected).not.toHaveProperty("recovery");
+  });
+
   it.each([
     ["address_to_file_offset", { address: "0x403010" }, "invalid_request"],
-    ["procedure_pseudo_code", { procedure: "missing" }, "not_found"],
     ["search_bytes", { pattern: "00" }, "invalid_request"],
   ] as const)(
-    "keeps schema recovery for an ordinary %s refusal",
+    "keeps schema recovery for a request the bridge rejected as malformed (%s)",
     async (operation, parameters, remoteCode) => {
       const message = "Fixture bridge rejected the request";
       const client = await createElfClient(remoteFailure(remoteCode, message));
@@ -6358,13 +6381,94 @@ describe("Ghidra handshake checks across restart and cleanup", () => {
       client.execute("health", {}),
     ];
     startup.resolve({ ...sessionInfo(), ...uncommittedSeeds });
-    for (const result of await Promise.all(callers))
+    const results = await Promise.all(callers);
+    // Every waiter receives the handshake rejection.
+    for (const result of results)
       expect(result).toMatchObject({
         ok: false,
-        error: { _tag: "ProviderAdapterError" },
+        error: {
+          _tag: "ProviderAdapterError",
+          diagnostics: {
+            reason:
+              "The Ghidra session reported analysis seeds that the profile did not commit.",
+          },
+        },
       });
     expect(counts.calls).toBe(0);
-    expect(counts.closes).toBeGreaterThanOrEqual(1);
+    expect(counts.closes).toBe(1);
+  });
+
+  it("shares one failed rejection cleanup across waiting callers", async () => {
+    const startup = createDeferred<GhidraSessionInfo>();
+    const closeAttempt = createDeferred<Result<null, AnalysisError>>();
+    const cleanup = new ProviderCleanupError("ghidra", ["owned session"], {
+      reason: "fixture cleanup is not yet confirmed",
+    });
+    const lease = new AnalysisCleanupLease(async () => {}, ["owned session"]);
+    lease.bindCleanupError(cleanup);
+    onTestFinished(() => lease.release());
+    const counts = { calls: 0, closes: 0 };
+    const client = await createElfClient(
+      provider(installationHost(), () => ({
+        start: async () => ok(await startup.promise),
+        callTool: async () => {
+          counts.calls++;
+          return ok([]);
+        },
+        close: async () => {
+          counts.closes++;
+          if (counts.closes > 1) {
+            await lease.release();
+            return ok(null);
+          }
+          return closeAttempt.promise;
+        },
+      })),
+    );
+    const operations = ["list_procedures", "list_documents", "health"] as const;
+    const callers = operations.map(async (operation) => ({
+      operation,
+      result: await client.execute(operation, {}),
+    }));
+    startup.resolve({ ...sessionInfo(), ...uncommittedSeeds });
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(counts).toEqual({ calls: 0, closes: 1 });
+    closeAttempt.resolve(err(cleanup));
+    const results = await Promise.all(callers);
+    for (const { operation, result } of results) {
+      expect(result.ok).toBe(false);
+      if (result.ok) continue;
+      expect(result.error).toMatchObject({
+        _tag: "ProviderAdapterError",
+        operation,
+      });
+      expect(result.error.cleanupIncomplete).toBe(true);
+      expect(result.error.cleanupResources).toEqual(["owned session"]);
+      expect(result.error.cleanupPrimary).toMatchObject({
+        _tag: "ProviderAdapterError",
+        operation,
+        diagnostics: {
+          reason:
+            "The Ghidra session reported analysis seeds that the profile did not commit.",
+        },
+      });
+      const cause = result.error.cause;
+      if (!(cause instanceof AggregateError))
+        throw new Error("Expected cleanup dependency aggregate");
+      expect(cause.errors[0]).toBe(result.error.cleanupPrimary);
+      expect(cause.errors[1]).toBe(cleanup);
+    }
+    expect(counts).toEqual({ calls: 0, closes: 1 });
+    expect((await client.close()).ok).toBe(true);
+    expect(counts.closes).toBe(2);
+    for (const { result } of results) {
+      if (result.ok) continue;
+      expect(result.error.cleanupIncomplete).toBe(false);
+      expect(result.error.cleanupResources).toEqual([]);
+      expect(resolvedAnalysisError(result.error)).toBe(
+        result.error.cleanupPrimary,
+      );
+    }
   });
 
   it("reports rejection cleanup that failed and retries it on close", async () => {

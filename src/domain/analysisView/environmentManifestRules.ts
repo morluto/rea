@@ -278,18 +278,29 @@ const mergeSiblings = (
 const mergeSiblingPositions = (
   groups: readonly ToolGroup[],
   width: 1 | 2,
-  keyFor: (group: ToolGroup, position: number) => string | undefined,
   mergeBucket: (bucket: readonly ToolGroup[], position: number) => ToolGroup[],
+  eligible?: (group: ToolGroup, position: number) => boolean,
 ): ToolGroup[] => {
   let current = [...groups];
   const longest = Math.max(0, ...current.map((group) => group.parts.length));
   for (let position = 2; position + width <= longest; position += 1) {
     const buckets = new Map<string, ToolGroup[]>();
     const output: ToolGroup[] = [];
+    const end = position + width;
     for (const group of current) {
-      const key = keyFor(group, position);
-      if (key === undefined) output.push(group);
-      else appendToMapList(buckets, key, group);
+      if (end > group.parts.length || eligible?.(group, position) === false) {
+        output.push(group);
+        continue;
+      }
+      const key = compositeKey([
+        group.method,
+        group.origin,
+        group.parts.length,
+        ...group.parts.map((part, index) =>
+          index >= position && index < end ? null : partKey(part),
+        ),
+      ]);
+      appendToMapList(buckets, key, group);
     }
     for (const bucket of buckets.values())
       appendAll(output, mergeBucket(bucket, position));
@@ -300,22 +311,7 @@ const mergeSiblingPositions = (
 
 /** Merge groups that differ in exactly one identifier-like segment at index two or later. */
 const mergeSiblingVariance = (groups: readonly ToolGroup[]): ToolGroup[] =>
-  mergeSiblingPositions(
-    groups,
-    1,
-    (group, position) => {
-      if (position >= group.parts.length) return undefined;
-      return compositeKey([
-        group.method,
-        group.origin,
-        group.parts.length,
-        ...group.parts.map((part, index) =>
-          index === position ? null : partKey(part),
-        ),
-      ]);
-    },
-    mergeSiblings,
-  );
+  mergeSiblingPositions(groups, 1, mergeSiblings);
 
 /** Fewest distinct literal pairs that make two adjacent positions one templated pair. */
 export const SIBLING_PAIR_MINIMUM = 3;
@@ -382,22 +378,7 @@ const mergePairBucket = (
 
 /** Merge groups that differ in two adjacent literals after a plural literal, such as `/repos/{owner}/{repo}/…`. */
 const mergeSiblingPairs = (groups: readonly ToolGroup[]): ToolGroup[] =>
-  mergeSiblingPositions(
-    groups,
-    2,
-    (group, position) => {
-      if (!pairCandidate(group, position)) return undefined;
-      return compositeKey([
-        group.method,
-        group.origin,
-        group.parts.length,
-        ...group.parts.map((part, index) =>
-          index === position || index === position + 1 ? null : partKey(part),
-        ),
-      ]);
-    },
-    mergePairBucket,
-  );
+  mergeSiblingPositions(groups, 2, mergePairBucket, pairCandidate);
 
 /** A part by the rule that names it: a prefix-variance parameter keys as the parameter it shares. */
 const nameKey = (part: RoutePart): unknown =>

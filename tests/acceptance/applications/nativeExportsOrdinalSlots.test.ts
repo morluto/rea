@@ -7,6 +7,7 @@ import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
 import { peExportImage } from "../../fixtures/binaryDiagnostics/nativeExports.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
+import { readNativeExports } from "../../support/cli/nativeExports.js";
 
 cliTest(
   "reports the last PE ordinal when an unused EAT slot follows it",
@@ -22,29 +23,20 @@ cliTest(
       }),
     );
 
-    const result = await cli.run({
-      arguments: ["inspect-native-exports", path, "--json"],
+    const report = await readNativeExports(cli, path);
+    expect(report).toMatchObject({
+      format: "pe",
+      coverage: { status: "complete", examined_entries: 2, exports: 1 },
+      issues: [],
+      exports: [
+        {
+          name: "Kept",
+          ordinal: 0xffff,
+          address: "0x180001300",
+          forwarder: null,
+        },
+      ],
     });
-
-    expect(result.exitCode, result.stderr).toBe(0);
-    const evidence = toolContract("inspect_native_exports").outputSchema.parse(
-      result.json,
-    );
-    expect(nativeExportsSchema.parse(evidence.normalized_result)).toMatchObject(
-      {
-        format: "pe",
-        coverage: { status: "complete", examined_entries: 2, exports: 1 },
-        issues: [],
-        exports: [
-          {
-            name: "Kept",
-            ordinal: 0xffff,
-            address: "0x180001300",
-            forwarder: null,
-          },
-        ],
-      },
-    );
   },
 );
 
@@ -84,27 +76,8 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
         }),
       );
 
-      let document: unknown;
-      if (surface === "CLI") {
-        const response = await cli.run({
-          arguments: ["inspect-native-exports", path, "--json"],
-        });
-        expect(response.exitCode, response.stderr).toBe(0);
-        document = toolContract("inspect_native_exports").outputSchema.parse(
-          response.json,
-        );
-      } else {
-        const response = await mcp!.call("inspect_native_exports", { path });
-        expect(response.isError, JSON.stringify(response)).not.toBe(true);
-        document = response.structuredContent;
-      }
-
-      const evidence = toolContract(
-        "inspect_native_exports",
-      ).outputSchema.parse(document);
-      expect(
-        nativeExportsSchema.parse(evidence.normalized_result),
-      ).toMatchObject({
+      const report = await readNativeExports(mcp ?? cli, path);
+      expect(report).toMatchObject({
         format: "pe",
         coverage: {
           status: "complete",

@@ -15,6 +15,7 @@ import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import { cancelledBy } from "../domain/analysisErrorCore.js";
 import { EvidenceReferenceError } from "../domain/evidenceErrors.js";
 import { err, ok, type Result } from "../domain/result.js";
+import { isRecord } from "../kernel/isRecord.js";
 import { analysisInputErrorFromIssues } from "../domain/inputIssueProjection.js";
 import { parseAnalysisInput } from "./AnalysisInput.js";
 import {
@@ -28,6 +29,12 @@ export type EvidenceLookup = (evidenceId: string) => Evidence | undefined;
 export interface EvidenceRequestResolutionOptions {
   readonly signal?: AbortSignal;
   readonly referenceScope?: "retained-closure";
+  /**
+   * Producers whose complete records this consumer reads. A selected
+   * inspect_analysis_view summary of one of them stands for its retained
+   * parent, which replaces it before admission.
+   */
+  readonly completeProducers?: readonly string[];
   /** Optional format-owner admission, after lookup and before source use. */
   readonly readEvidence?: (
     input: unknown,
@@ -129,6 +136,19 @@ export function resolveEvidenceRequest(
           );
         selected = found.value;
       }
+      if (options.completeProducers !== undefined) {
+        const parent = summaryParent(
+          selected,
+          options.completeProducers,
+          read,
+          options.referenceScope,
+        );
+        if (!parent.ok) {
+          parent.error.retainDiagnostics({ input_path: [...path] });
+          return parent;
+        }
+        selected = parent.value;
+      }
       if (options.readEvidence !== undefined) {
         const admitted = options.readEvidence(selected, path);
         if (!admitted.ok) {
@@ -152,6 +172,48 @@ export function resolveEvidenceRequest(
       })
     : result;
 }
+
+/**
+ * The retained parent a summary of one of `producers` names, or `selected`
+ * itself. Only the parent's identity is read from the summary; the parent
+ * comes from the ledger and is admitted by its format owner like any record.
+ */
+const summaryParent = (
+  selected: unknown,
+  producers: readonly string[],
+  lookup: EvidenceLookup,
+  referenceScope: EvidenceReferenceError["referenceScope"],
+): Result<unknown, EvidenceReferenceError> => {
+  if (!isRecord(selected) || selected.operation !== "inspect_analysis_view")
+    return ok(selected);
+  const summary = selected.normalized_result;
+  if (
+    !isRecord(summary) ||
+    summary.kind !== "summary" ||
+    typeof summary.parent_operation !== "string" ||
+    !producers.includes(summary.parent_operation) ||
+    typeof summary.parent_evidence_id !== "string"
+  )
+    return ok(selected);
+  const parent = resolveEvidenceInput(
+    { kind: "retained-evidence", evidence_id: summary.parent_evidence_id },
+    lookup,
+    referenceScope,
+  );
+  if (!parent.ok) return parent;
+  return parent.value.operation === summary.parent_operation
+    ? parent
+    : err(
+        new EvidenceReferenceError(
+          summary.parent_evidence_id,
+          "wrong_operation",
+          {
+            expected: summary.parent_operation,
+            actual: parent.value.operation,
+          },
+        ),
+      );
+};
 
 /** Normalize each selected record using its file context and the current ledger. */
 export interface EvidenceSourceResolutionOptions extends EvidenceFileReadOptions {

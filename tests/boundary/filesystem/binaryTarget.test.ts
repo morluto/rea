@@ -26,6 +26,7 @@ import { readMachoContainer } from "../../../src/domain/apple/machoLoadCommandRe
 import { resolveAppleBundleExecutable } from "../../../src/application/AppBundleExecutable.js";
 import {
   dosMz,
+  dosMzWithHeaderPadding,
   elf,
   fat,
   pe,
@@ -1842,14 +1843,7 @@ describe("DOS binary target I/O", () => {
   it("admits original DOS header padding after a relocation table", async () => {
     const directory = await createTestTempDirectory("rea-dos-header-padding-");
     const path = join(directory, "legacy.exe");
-    const bytes = Buffer.alloc(128);
-    bytes.write("MZ", 0, "ascii");
-    bytes.writeUInt16LE(128, 2);
-    bytes.writeUInt16LE(1, 4);
-    bytes.writeUInt16LE(2, 6);
-    bytes.writeUInt16LE(4, 8);
-    bytes.writeUInt16LE(28, 24);
-    bytes.write("ABCD", 60, "ascii");
+    const bytes = dosMzWithHeaderPadding();
     await writeFile(path, bytes);
 
     expect(await parseBinaryTarget(path)).toMatchObject({

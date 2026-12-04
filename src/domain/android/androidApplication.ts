@@ -5,7 +5,10 @@ import type { AnalysisInputError } from "../analysisErrorCore.js";
 import type { ParsedInventorySet } from "../artifactInventoryEvidence.js";
 import { digestSchema, prefixedDigestSchema } from "../digests.js";
 import { digestCanonicalValue } from "../canonicalDigest.js";
-import { nativeRuntimeConvention } from "../nativeConvention.js";
+import {
+  nativeRuntimeBridgeBasis,
+  nativeRuntimeConvention,
+} from "../nativeConvention.js";
 import {
   projectedBridgeCandidateSchema,
   invalidInventoryRootFormat,
@@ -84,7 +87,7 @@ export const projectAndroidInventory = (
   const unavailable = entries.flatMap(({ unavailable }) =>
     unavailable === undefined ? [] : [unavailable],
   );
-  const components = classify(all);
+  const { components, runtimeFamilies } = classify(all);
   const bridgeProjection = projectManagedNativeCandidates(
     [...components.dex, ...components.jvm_classes],
     components.native_libraries,
@@ -127,7 +130,7 @@ export const projectAndroidInventory = (
       .sort(compareUnicodeCodePoints),
     components,
     unavailable_components: unavailable,
-    runtime_families: runtimeFamilies(components),
+    runtime_families: runtimeFamilies,
     bridge_candidates: bridgeProjection.candidates,
     bridge_candidate_coverage: bridgeProjection.coverage,
     coverage,
@@ -155,52 +158,46 @@ const classify = (all: readonly Component[]) => {
   const native_libraries: Component[] = [];
   const javascript: Component[] = [];
   const signing: Component[] = [];
+  const families = new Set<
+    AndroidApplicationProjectionResult["runtime_families"][number]
+  >();
   for (const component of all) {
     const { path, format } = component;
     if (ANDROID_MANIFEST_RE.test(path)) manifests.push(component);
     if (ANDROID_RESOURCES_RE.test(path)) resources.push(component);
     if (ANDROID_DEX_RE.test(path)) dex.push(component);
     if (ANDROID_JVM_CLASS_RE.test(path)) jvm_classes.push(component);
-    if (format === "elf" || ANDROID_NATIVE_LIB_RE.test(path))
+    if (format === "elf" || ANDROID_NATIVE_LIB_RE.test(path)) {
       native_libraries.push(component);
+      if (format === "elf") families.add("native");
+      const convention = nativeRuntimeConvention(path);
+      if (convention !== null) families.add(convention);
+    }
     if (format === "javascript-bundle") javascript.push(component);
     if (isV1SignatureMetadataName(path)) signing.push(component);
   }
+  if (dex.length > 0) families.add("dalvik-art");
+  if (jvm_classes.length > 0) families.add("java-kotlin");
+  if (javascript.length > 0) families.add("javascript");
   return {
-    manifests,
-    resources,
-    dex,
-    jvm_classes,
-    native_libraries,
-    javascript,
-    signing,
+    components: {
+      manifests,
+      resources,
+      dex,
+      jvm_classes,
+      native_libraries,
+      javascript,
+      signing,
+    },
+    runtimeFamilies: [...families].sort(compareUnicodeCodePoints),
   };
-};
-
-const runtimeFamilies = (
-  components: AndroidApplicationProjectionResult["components"],
-) => {
-  const families = new Set<
-    AndroidApplicationProjectionResult["runtime_families"][number]
-  >();
-  if (components.dex.length > 0) families.add("dalvik-art");
-  if (components.jvm_classes.length > 0) families.add("java-kotlin");
-  if (components.javascript.length > 0) families.add("javascript");
-  for (const { path, format } of components.native_libraries) {
-    if (format === "elf") families.add("native");
-    const convention = nativeRuntimeConvention(path);
-    if (convention !== null) families.add(convention);
-  }
-  return [...families].sort(compareUnicodeCodePoints);
 };
 
 const bridgeBasis = (
   path: string,
 ): AndroidApplicationProjectionResult["bridge_candidates"][number]["basis"] => {
-  const convention = nativeRuntimeConvention(path);
-  if (convention === "react-native") return "react-native-convention";
-  if (convention === "flutter") return "flutter-convention";
-  if (convention === "unity") return "unity-convention";
+  const convention = nativeRuntimeBridgeBasis(path);
+  if (convention !== null) return convention;
   if (/(?:^|\/)lib\/[^/]+\/lib[^/]+\.so$/iu.test(path))
     return "jni-library-convention";
   return "managed-and-native-content";
