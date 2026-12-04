@@ -10,7 +10,6 @@ import {
   type PefEntryFact,
 } from "../domain/apple/pef.js";
 import { ParseFailureError } from "../domain/parseFailure.js";
-import { readFileHandleRange } from "../filesystem/readFileHandleRange.js";
 import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
 import {
   ArtifactEntryContentUnavailable,
@@ -19,6 +18,7 @@ import {
   malformedArtifact,
   type ArtifactReaderFailure,
 } from "../resources/index.js";
+import { createExactArtifactRead } from "./ArtifactFileRange.js";
 import {
   PositionalArtifactReader,
   positionalRegionEntry,
@@ -70,13 +70,16 @@ export class ApplePefArtifactReader extends PositionalArtifactReader<ApplePefMet
   ): Promise<PositionalArtifactEntries<ApplePefMetadata>> {
     this.#outOfRange.clear();
     const { handle, initial } = await this.verifyCarrier(signal);
-    const assertActive = (): void => this.assertOpen(signal);
     let inspection;
     try {
       inspection = await inspectApplePef({
         length: initial.size,
-        read: (offset, length) =>
-          readFileHandleRange(handle, offset, length, assertActive),
+        read: createExactArtifactRead(
+          this.format,
+          handle,
+          initial.size,
+          signal,
+        ),
       });
     } catch (cause: unknown) {
       if (cause instanceof ParseFailureError) {
