@@ -12,6 +12,8 @@ import {
 export const MCP_STARTUP_POLICY = {
   /** The client startup deadline setup writes where a client exposes one. */
   clientStartupTimeoutMs: 30_000,
+  /** Plugin launchers may download the pinned package before answering the handshake. */
+  pluginColdStartTimeoutSeconds: 300,
   toolOperationHeadroomMs: 120_000,
   doctorStderrBytes: 64 * 1024,
 } as const;

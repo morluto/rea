@@ -41,10 +41,9 @@ const codexServerConfigSchema = z.object({
     rea: z.object({
       command: z.literal("node"),
       args: z.tuple([
-        z.literal("./scripts/plugin-mcp-launcher.mjs"),
+        z.literal("${PLUGIN_ROOT}/scripts/plugin-published-mcp-launcher.mjs"),
         z.string(),
       ]),
-      cwd: z.literal("."),
       startup_timeout_sec: z.number().int().positive(),
     }),
   }),
@@ -280,7 +279,8 @@ async function validateCandidate(
   );
   // A stale manifest keeps the previous plugin cache key or launches the
   // previous server, so both are version authority like server.json.
-  const launches = [];
+  const launcherPins = [];
+  const packagePins = [];
   for (const path of PLUGIN_MANIFEST_PATHS) {
     const codex = path === ".codex-plugin/plugin.json";
     const manifest = await read(
@@ -288,15 +288,23 @@ async function validateCandidate(
       codex ? codexPluginManifestSchema : inlinePluginManifestSchema,
     );
     versions.push([path, manifest.version]);
-    const server = codex
-      ? await read(".codex-plugin/mcp.json", codexServerConfigSchema)
-      : manifest;
-    launches.push([path, server.mcpServers.rea.args[1]]);
+    if (codex) {
+      const server = await read(
+        ".codex-plugin/mcp.json",
+        codexServerConfigSchema,
+      );
+      launcherPins.push([
+        ".codex-plugin/mcp.json",
+        server.mcpServers.rea.args[1],
+      ]);
+    } else {
+      launcherPins.push([path, manifest.mcpServers.rea.args[1]]);
+    }
   }
   const cursorManifest = await read(cursorPluginManifest, versionSchema);
   versions.push([cursorPluginManifest, cursorManifest.version]);
   const cursorServer = await read(cursorPluginServer, cursorServerConfigSchema);
-  const cursorPin = cursorServer.mcpServers.rea.args[1];
+  packagePins.push([cursorPluginServer, cursorServer.mcpServers.rea.args[1]]);
   // Catalogs are generated and checked from this candidate by the release job;
   // they are not version authority stored in the immutable source tree.
   const generated = await git([
@@ -318,18 +326,22 @@ async function validateCandidate(
       );
     }
   }
-  // The launcher checks the scalar pin against the runtime in its own package.
+  // Claude's npm plugin launcher checks a scalar pin against its own package.
+  // Codex marketplace checkouts launch through the published-package launcher
+  // pin; Cursor Marketplace still uses the rea-agents@VERSION npx pin.
   // Compare manifest versions first so a wholly stale candidate reports the
-  // shared version authority before this Marketplace package specifier.
-  if (cursorPin !== `rea-agents@${version}`) {
-    throw new Error(
-      `${cursorPluginServer}@${sha} launches ${cursorPin}; release branch requires rea-agents@${version}.`,
-    );
-  }
-  for (const [location, launched] of launches) {
+  // shared version authority before these package specifiers.
+  for (const [location, launched] of launcherPins) {
     if (launched !== version) {
       throw new Error(
         `${location}@${sha} launches version ${launched ?? "no version"}; release branch requires ${version}.`,
+      );
+    }
+  }
+  for (const [location, pin] of packagePins) {
+    if (pin !== `rea-agents@${version}`) {
+      throw new Error(
+        `${location}@${sha} launches ${pin}; release branch requires rea-agents@${version}.`,
       );
     }
   }

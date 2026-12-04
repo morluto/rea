@@ -119,6 +119,10 @@
     ".cursor-plugin/skills",
     "mcp.json",
     "scripts/plugin-mcp-launcher.mjs",
+    "scripts/plugin-published-mcp-launcher.mjs",
+    "scripts/plugin-installer-supervisor.mjs",
+    "scripts/lib/npm-invocation.mjs",
+    "scripts/lib/plugin-cache-identity.mjs",
     "npm-shrinkwrap.json"
   ],
   "scripts": {

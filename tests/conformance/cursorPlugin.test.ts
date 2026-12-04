@@ -6,23 +6,13 @@ import { describe, expect, it } from "vitest";
 import {
   cursorMarketplaceInstallLinkIssues,
   cursorPluginBundleIssues,
+  hasPinnedCursorSkillFallback,
   inspectCursorPluginBundle,
   syncCursorPluginSkill,
 } from "../../scripts/lib/cursor-plugin-bundle.mjs";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 
 const repositoryRoot = process.cwd();
-
-const authoredSkill = async (
-  root: string,
-  files: Readonly<Record<string, string>>,
-) => {
-  for (const [path, content] of Object.entries(files)) {
-    const target = join(root, ".agents/skills/reverse-engineer-anything", path);
-    await mkdir(join(target, ".."), { recursive: true });
-    await writeFile(target, content);
-  }
-};
 
 describe("Cursor Marketplace plugin", () => {
   it("ships the skill and the pinned npm server from the package version", async () => {
@@ -35,10 +25,23 @@ describe("Cursor Marketplace plugin", () => {
     });
   });
 
-  it("keeps the committed skill identical to the authored skill", async () => {
+  it("pins the committed skill's CLI fallback to the package version", async () => {
     await expect(
       syncCursorPluginSkill({ root: repositoryRoot, check: true }),
     ).resolves.toBeUndefined();
+    const skill = await readFile(
+      join(
+        repositoryRoot,
+        ".cursor-plugin/skills/reverse-engineer-anything/SKILL.md",
+      ),
+      "utf8",
+    );
+    const { version } = JSON.parse(
+      await readFile(join(repositoryRoot, "package.json"), "utf8"),
+    );
+    expect(hasPinnedCursorSkillFallback(skill, "rea-agents", version)).toBe(
+      true,
+    );
   });
 
   it("does not publish an MCP-only Cursor install link", async () => {
@@ -107,21 +110,28 @@ describe("Cursor Marketplace plugin", () => {
     ]);
   });
 
-  it("fails closed when the synced skill is missing, edited, or extended", async () => {
+  it("keeps the checkout skill tied to the runtime as the authored skill changes", async () => {
     const root = await createTestTempDirectory("rea-cursor-plugin-skill-");
-    await authoredSkill(root, {
-      "SKILL.md":
-        "---\nname: reverse-engineer-anything\ndescription: Use REA\n---\n\n# REA\n",
-      "references/guide.md": "# Guide\n",
-    });
+    await writeFile(
+      join(root, "package.json"),
+      JSON.stringify({ version: "6.8.0" }),
+    );
     await syncCursorPluginSkill({ root, check: false });
     const skill = join(
       root,
       ".cursor-plugin/skills/reverse-engineer-anything/SKILL.md",
     );
-    expect(await readFile(skill, "utf8")).toBe(
-      "---\nname: reverse-engineer-anything\ndescription: Use REA\n---\n\n# REA\n",
+    const authored = join(root, ".agents/skills/reverse-engineer-anything");
+    await mkdir(authored, { recursive: true });
+    await writeFile(
+      join(authored, "SKILL.md"),
+      "Use the new local-only tool.\n",
     );
+    const generated = await readFile(skill, "utf8");
+    expect(generated).toContain(
+      "/blob/rea-agents-6.8.0/.agents/skills/reverse-engineer-anything/SKILL.md",
+    );
+    expect(generated).not.toContain("new local-only tool");
     await expect(
       syncCursorPluginSkill({ root, check: true }),
     ).resolves.toBeUndefined();
@@ -131,14 +141,41 @@ describe("Cursor Marketplace plugin", () => {
     ).rejects.toMatchObject({ code: "cursor_plugin_skill_stale" });
     await syncCursorPluginSkill({ root, check: false });
     await writeFile(
-      join(
-        root,
-        ".cursor-plugin/skills/reverse-engineer-anything/references/extra.md",
-      ),
+      join(root, ".cursor-plugin/skills/reverse-engineer-anything/extra.md"),
       "extra\n",
     );
     await expect(
       syncCursorPluginSkill({ root, check: true }),
     ).rejects.toMatchObject({ code: "cursor_plugin_skill_inventory" });
+  });
+
+  it("requires every automatic fallback to be pinned and allows interactive upgrades", () => {
+    const pinned = "`npx -y rea-agents@6.8.0`";
+    const upgrade = "`npx rea-agents@latest setup`";
+    expect(hasPinnedCursorSkillFallback(upgrade, "rea-agents", "6.8.0")).toBe(
+      false,
+    );
+    expect(
+      hasPinnedCursorSkillFallback(
+        `${pinned}\n${upgrade}`,
+        "rea-agents",
+        "6.8.0",
+      ),
+    ).toBe(true);
+    for (const fallback of [
+      "npx -y rea-agents@latest",
+      "npx --yes rea-agents@6.8.1",
+      "npx -y rea-agents@6.8",
+      "npx -y rea-agents",
+      "npx -y rea-agents@",
+    ]) {
+      expect(
+        hasPinnedCursorSkillFallback(
+          `${pinned}\n${fallback}`,
+          "rea-agents",
+          "6.8.0",
+        ),
+      ).toBe(false);
+    }
   });
 });
