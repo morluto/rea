@@ -762,6 +762,7 @@
 * **model:** retain the PyTorch data record during enumeration ([#16834](https://github.com/morluto/rea/issues/16834)) ([ab066ca](https://github.com/morluto/rea/commit/ab066cac082a8e9b8c015ccc141353175f1a1a5a))
 * **model:** reuse header offset validation ([#16534](https://github.com/morluto/rea/issues/16534)) ([b63d363](https://github.com/morluto/rea/commit/b63d363664235a2c2dd7a858759c14656854793c))
 * **model:** share complete and partial Evidence projection ([#16322](https://github.com/morluto/rea/issues/16322)) ([1ef2caa](https://github.com/morluto/rea/commit/1ef2caafde38668c15b69ab8240ecf44e1840214))
+* **model:** share exact pickle integer projection ([#16837](https://github.com/morluto/rea/issues/16837)) ([5cd3af6](https://github.com/morluto/rea/commit/5cd3af623770042f92bcc045d339f2aa4b561f3c))
 * **model:** share Safetensors digit consumption ([#15811](https://github.com/morluto/rea/issues/15811)) ([80eb15f](https://github.com/morluto/rea/commit/80eb15f70b5499ccd56d4abdd916c63df2472312))
 * **models:** select model view collections in one place ([#15996](https://github.com/morluto/rea/issues/15996)) ([7e06777](https://github.com/morluto/rea/commit/7e067771127a1a4e811c1ba0d6c408e8b781f934))
 * **n64:** reuse cartridge CRC report fields ([#16271](https://github.com/morluto/rea/issues/16271)) ([9192daa](https://github.com/morluto/rea/commit/9192daaf3673285ba346c71addd7f7bb6546c037))
