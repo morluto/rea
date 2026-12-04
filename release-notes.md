@@ -1055,6 +1055,7 @@
 * **artifacts:** share reader contents fixture ([#15466](https://github.com/morluto/rea/issues/15466)) ([48f7362](https://github.com/morluto/rea/commit/48f7362628cf0c1c46b330add538b030a87172ac))
 * **artifacts:** share recognized format assertions ([#16625](https://github.com/morluto/rea/issues/16625)) ([fd66386](https://github.com/morluto/rea/commit/fd6638617fbfa16877547ad022ed8949a99d6733))
 * **artifacts:** share UnityFS decoder cancellation setup ([#15812](https://github.com/morluto/rea/issues/15812)) ([da6199e](https://github.com/morluto/rea/commit/da6199ed903506961441e44acefd5612ec36ea71))
+* **artifacts:** share unknown availability expectations ([#16856](https://github.com/morluto/rea/issues/16856)) ([2816928](https://github.com/morluto/rea/commit/2816928e9d733240d6bba8037df6fd479bb9fe64))
 * **asar:** cover unreadable packed members in coverage ([ba5b0ae](https://github.com/morluto/rea/commit/ba5b0ae225c680a3d2127f9ce302296b5593ab1f))
 * **asar:** verify cleanup on the original file handle ([#15155](https://github.com/morluto/rea/issues/15155)) ([4ccc685](https://github.com/morluto/rea/commit/4ccc685dd5ed028bc625fdd8760539ce5a492d8d))
 * assert exact refusal, path and classification facts in six audit sites ([#15406](https://github.com/morluto/rea/issues/15406)) ([aa09b21](https://github.com/morluto/rea/commit/aa09b21a6e6380ec5209be7eef1692026ee9dc01))
