@@ -136,8 +136,6 @@ export type JournalMetadata = ReadonlyJournalFacts<
 >;
 export type JournalHeaderFacts = JournalMetadata["header"];
 export type JournalObjectHeader = JournalMetadata["object_headers"][number];
-export type JournalObjectTypeCount =
-  JournalMetadata["object_type_counts"][number];
 
 export interface JournalInventory {
   readonly metadata: JournalMetadata;
