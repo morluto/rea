@@ -26,7 +26,11 @@ import {
   boundedViewLimitations,
   selectedViewPage,
 } from "./analysisViewCoverage.js";
-import { pickFields, selectViewRows, filterSet } from "./selectViewRows.js";
+import {
+  matchingViewFields,
+  pickFields,
+  selectViewRows,
+} from "./selectViewRows.js";
 import { invalidAnalysisView } from "./analysisViewErrors.js";
 
 export const apiContractViewContextSchema = apiContractSchema.omit({
@@ -62,8 +66,6 @@ export const apiContractViewItemsSchema = z.union([
 const readReport = createAnalysisViewResultReader(
   z.union([apiContractSchema, graphqlContractSchema]),
 );
-const admits = (selection: ReadonlySet<string> | undefined, value: string) =>
-  selection === undefined || selection.has(value);
 const selectOperations = (
   report: ApiContract,
   view: Extract<
@@ -71,33 +73,18 @@ const selectOperations = (
     { collection: "operations" }
   >,
 ) => {
-  const ids = filterSet(view.operation_ids),
-    keys = filterSet(view.operation_keys),
-    methods = filterSet(view.methods),
-    paths = filterSet(view.paths),
-    declared = filterSet(view.declared_ids),
-    states = filterSet(view.states);
-  const filtered =
-    ids !== undefined ||
-    keys !== undefined ||
-    methods !== undefined ||
-    paths !== undefined ||
-    declared !== undefined ||
-    states !== undefined;
   const fields = view.fields ?? ["method", "path", "declared_id"];
   return selectViewRows(
     report.operations,
     view,
-    filtered
-      ? (row) =>
-          admits(ids, row.operation_id) &&
-          admits(keys, row.operation_key) &&
-          admits(methods, row.method) &&
-          admits(paths, row.path) &&
-          admits(states, row.state) &&
-          (declared === undefined ||
-            (row.declared_id !== null && declared.has(row.declared_id)))
-      : undefined,
+    matchingViewFields<ApiContract["operations"][number]>([
+      ["operation_id", view.operation_ids],
+      ["operation_key", view.operation_keys],
+      ["method", view.methods],
+      ["path", view.paths],
+      ["state", view.states],
+      ["declared_id", view.declared_ids],
+    ]),
     (row) => ({
       ...pickFields(row, fields),
       operation_id: row.operation_id,
@@ -115,15 +102,14 @@ const selectRows = (
 ) => {
   if (view.collection === "operations") return selectOperations(report, view);
   if (view.collection === "path-item-references") {
-    const ids = filterSet(view.reference_ids);
-    const states = filterSet(view.states);
     const fields = view.fields ?? ["path", "reference", "target_pointer"];
     return selectViewRows(
       report.path_item_references,
       view,
-      ids === undefined && states === undefined
-        ? undefined
-        : (row) => admits(ids, row.reference_id) && admits(states, row.state),
+      matchingViewFields<ApiContract["path_item_references"][number]>([
+        ["reference_id", view.reference_ids],
+        ["state", view.states],
+      ]),
       (row) => ({
         ...pickFields(row, fields),
         reference_id: row.reference_id,
@@ -134,12 +120,13 @@ const selectRows = (
       }),
     );
   }
-  const codes = filterSet(view.codes);
   const fields = view.fields ?? ["message"];
   return selectViewRows(
     report.diagnostics,
     view,
-    codes === undefined ? undefined : (row) => codes.has(row.code),
+    matchingViewFields<ApiContract["diagnostics"][number]>([
+      ["code", view.codes],
+    ]),
     (row) => ({
       ...pickFields(row, fields),
       diagnostic_id: row.diagnostic_id,
