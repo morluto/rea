@@ -350,7 +350,7 @@ const collectArchitectureApertures = function* (
 ): Generator<"step", void, void> {
   const arch = state.effectiveArch;
   const shouldStop = () => state.repBudgetExceeded;
-  yield* collectNonRiscvFootprintAddressesSteps({
+  const nonRiscvConsumed = yield* collectNonRiscvFootprintAddressesSteps({
     arch,
     scanBytes: options.scanBytes,
     baseAddress32: state.baseAddress32,
@@ -365,19 +365,28 @@ const collectArchitectureApertures = function* (
   ) {
     const rvArch: FootprintArchitecture =
       arch === "riscv64" ? "riscv64" : "riscv32";
-    yield* walkRiscvInstructionStream(options.scanBytes, {
-      isRv64: arch === "riscv64",
-      rvLuiRegs: new Map(),
-      rvUpperRegs: new Set(),
-      riscvSignals: 0,
-      riscvDerivedBase: null,
-      riscvMtvecAddress: null,
-      riscvEntrySp: null,
-      flags: emptySubsystemFlags(),
-      shouldStop,
-      onMmioAddress: (addr) => recordMmioAddress(state, addr, rvArch),
-    });
+    discovery.riscvConsumedBytes = yield* walkRiscvInstructionStream(
+      options.scanBytes,
+      {
+        isRv64: arch === "riscv64",
+        rvLuiRegs: new Map(),
+        rvUpperRegs: new Set(),
+        riscvSignals: 0,
+        riscvDerivedBase: null,
+        riscvMtvecAddress: null,
+        riscvEntrySp: null,
+        flags: emptySubsystemFlags(),
+        shouldStop,
+        onMmioAddress: (addr) => recordMmioAddress(state, addr, rvArch),
+      },
+    );
   }
+  state.examinedBytes = resolveStreamExaminedBytes(
+    nonRiscvConsumed,
+    options.architectureHint,
+    discovery,
+    arch,
+  );
   applyRetainedMmioFlags(state.buckets, state.flags, state.effectiveArch);
 };
 
@@ -424,12 +433,7 @@ const createScanState = (
     maxRepresentationBytes: options.maxRepresentationBytes,
     reservedRepBytes: resolved.initialReserved,
     repBudgetExceeded: false,
-    examinedBytes: resolveStreamExaminedBytes(
-      options.scanBytes.length,
-      options.architectureHint,
-      discovery,
-      finalArch,
-    ),
+    examinedBytes: 0,
     riscvMtvecAddress: isRiscvCompatibleArch(finalArch)
       ? discovery.riscvMtvecAddress
       : null,

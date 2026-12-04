@@ -1,6 +1,10 @@
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
+import { currentAnalysisSettingOverride } from "../../domain/analysisOperationSnapshot.js";
+import { selectedAnalysisSetting } from "../../domain/analysisSettingDefinitions.js";
 import { createEvidence, type Evidence } from "../../domain/evidence.js";
 import {
+  DEFAULT_FOOTPRINT_MAX_APERTURES,
+  FIRMWARE_MAX_ENTRIES_SETTING,
   firmwareHardwareFootprintReportSchema,
   inspectFirmwareHardwareFootprintInputSchema,
   type FirmwareHardwareFootprintReport,
@@ -18,12 +22,17 @@ const validFootprintReport = (
   report: FirmwareHardwareFootprintReport,
   input: InspectFirmwareHardwareFootprintInput,
 ): boolean => {
+  const maxApertures = selectedAnalysisSetting(
+    input.max_apertures,
+    currentAnalysisSettingOverride(FIRMWARE_MAX_ENTRIES_SETTING),
+    DEFAULT_FOOTPRINT_MAX_APERTURES,
+  ).value;
   if (report.artifact.path !== input.path) return false;
   if (report.artifact.size_bytes > input.max_file_bytes) return false;
   if (report.scan_range.start !== input.scan_offset) return false;
   if (report.scan_range.end > report.artifact.size_bytes) return false;
   if (report.coverage.examined_bytes > input.max_scan_bytes) return false;
-  if (report.mmio_apertures.length > input.max_apertures) return false;
+  if (report.mmio_apertures.length > maxApertures) return false;
   return (
     report.counts.architecture_candidate_count ===
       report.architecture_candidates.length &&

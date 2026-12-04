@@ -2,33 +2,12 @@ import { readUint16At, readUint32At } from "../binaryContainer.js";
 import type { FootprintArchitecture } from "./firmwareHardwareFootprint.js";
 import { scanM68kAbsoluteLongSteps } from "./firmwareHardwareFootprintM68k.js";
 import {
-  type CompactCandidateBuffer,
-  PoolByteBitset,
+  type PoolByteBitset,
   collectA32CandidatesSteps,
   collectThumbCandidatesSteps,
   collectXtensaCandidatesSteps,
 } from "./firmwareLiteralPoolDecoders.js";
-
-const buildConfirmedPoolLoads = function* (
-  candidates: CompactCandidateBuffer,
-  byteLength: number,
-): Generator<"step", PoolByteBitset, void> {
-  const allTargets = new PoolByteBitset(byteLength);
-  for (let i = 0; i < candidates.length; i += 1) {
-    if (i > 0 && (i & 0x3fff) === 0) yield "step";
-    allTargets.markWord(candidates.poolOffsetAt(i));
-  }
-  const confirmed = new PoolByteBitset(byteLength);
-  for (let i = 0; i < candidates.length; i += 1) {
-    if (i > 0 && (i & 0x3fff) === 0) yield "step";
-    if (
-      !allTargets.overlaps(candidates.insnOffsetAt(i), candidates.insnSizeAt(i))
-    ) {
-      confirmed.markWord(candidates.poolOffsetAt(i));
-    }
-  }
-  return confirmed;
-};
+import { filterPoolSlotOverlapsSteps } from "./firmwareLiteralPoolOverlaps.js";
 
 const isThumbWideNonClobbering = (hw1: number, hw2: number): boolean => {
   if (hw1 === 0xf3af && (hw2 & 0xff00) === 0x8000) return true;
@@ -131,7 +110,7 @@ const scanThumbMovwMovtSteps = function* (
   confirmedPools: PoolByteBitset,
   shouldStop: () => boolean,
   onAddress: (addr: bigint) => void,
-): Generator<"step", void, void> {
+): Generator<"step", number, void> {
   const lowHalf = new Map<number, number>();
   let off = 0;
   let nextYield = 0x4000;
@@ -165,6 +144,7 @@ const scanThumbMovwMovtSteps = function* (
     applyThumbNarrowWord(hw1, lowHalf);
     off += 2;
   }
+  return off;
 };
 
 const applyA32Word = (
@@ -218,9 +198,10 @@ const scanA32MovwMovtSteps = function* (
   confirmedPools: PoolByteBitset,
   shouldStop: () => boolean,
   onAddress: (addr: bigint) => void,
-): Generator<"step", void, void> {
+): Generator<"step", number, void> {
   const lowHalf = new Map<number, number>();
-  for (let off = 0; off + 4 <= scanBytes.length && !shouldStop(); off += 4) {
+  let off = 0;
+  for (; off + 4 <= scanBytes.length && !shouldStop(); off += 4) {
     if (off > 0 && (off & 0x3fff) === 0) yield "step";
     if (confirmedPools.overlaps(off, 4)) {
       lowHalf.clear();
@@ -228,6 +209,7 @@ const scanA32MovwMovtSteps = function* (
     }
     applyA32Word(readUint32At(scanBytes, off, true) ?? 0, lowHalf, onAddress);
   }
+  return off;
 };
 
 export function* collectIsaPoolAddressesSteps(options: {
@@ -236,7 +218,7 @@ export function* collectIsaPoolAddressesSteps(options: {
   readonly baseAddress32: number;
   readonly shouldStop: () => boolean;
   readonly onAddress: (addr: bigint) => void;
-}): Generator<"step", void, void> {
+}): Generator<"step", number | null, void> {
   const { isa, scanBytes, baseAddress32, shouldStop, onAddress } = options;
   const raw =
     isa === "arm-thumb"
@@ -259,7 +241,7 @@ export function* collectIsaPoolAddressesSteps(options: {
             0,
             scanBytes.length,
           );
-  const confirmedPools = yield* buildConfirmedPoolLoads(
+  const { confirmedPoolBytes } = yield* filterPoolSlotOverlapsSteps(
     raw.candidates,
     scanBytes.length,
   );
@@ -267,7 +249,7 @@ export function* collectIsaPoolAddressesSteps(options: {
     if (i > 0 && (i & 0x3fff) === 0) yield "step";
     const insnOff = raw.candidates.insnOffsetAt(i);
     const insnSize = raw.candidates.insnSizeAt(i);
-    if (confirmedPools.overlaps(insnOff, insnSize)) continue;
+    if (confirmedPoolBytes.overlaps(insnOff, insnSize)) continue;
     const loaded = readUint32At(
       scanBytes,
       raw.candidates.poolOffsetAt(i),
@@ -276,20 +258,22 @@ export function* collectIsaPoolAddressesSteps(options: {
     if (loaded !== undefined) onAddress(BigInt(loaded >>> 0));
   }
   if (isa === "arm-thumb" && !shouldStop()) {
-    yield* scanThumbMovwMovtSteps(
+    return yield* scanThumbMovwMovtSteps(
       scanBytes,
-      confirmedPools,
-      shouldStop,
-      onAddress,
-    );
-  } else if (isa === "arm-a32" && !shouldStop()) {
-    yield* scanA32MovwMovtSteps(
-      scanBytes,
-      confirmedPools,
+      confirmedPoolBytes,
       shouldStop,
       onAddress,
     );
   }
+  if (isa === "arm-a32" && !shouldStop()) {
+    return yield* scanA32MovwMovtSteps(
+      scanBytes,
+      confirmedPoolBytes,
+      shouldStop,
+      onAddress,
+    );
+  }
+  return null;
 }
 
 export const resolveM68kCodeStartOffset = (
@@ -300,7 +284,7 @@ export const resolveM68kCodeStartOffset = (
 ): number => {
   if (entryHex !== null && baseHex !== null) {
     const rel = BigInt(entryHex) - BigInt(baseHex);
-    if (rel >= 0n && rel + 2n <= BigInt(scanLength) && (rel & 1n) === 0n) {
+    if (rel >= 0n && rel <= BigInt(scanLength) && (rel & 1n) === 0n) {
       return Number(rel);
     }
   }
@@ -319,7 +303,7 @@ export function* collectNonRiscvFootprintAddressesSteps(options: {
   readonly m68kStartOffset: number;
   readonly shouldStop: () => boolean;
   readonly onAddress: (addr: bigint) => void;
-}): Generator<"step", void, void> {
+}): Generator<"step", number | null, void> {
   const {
     arch,
     scanBytes,
@@ -329,40 +313,41 @@ export function* collectNonRiscvFootprintAddressesSteps(options: {
     onAddress,
   } = options;
   if (isLiteralPoolFootprintArch(arch)) {
-    yield* collectIsaPoolAddressesSteps({
+    return yield* collectIsaPoolAddressesSteps({
       isa: arch,
       scanBytes,
       baseAddress32,
       shouldStop,
       onAddress,
     });
-    return;
   }
   if (arch === "m68k") {
-    yield* scanM68kAbsoluteLongSteps({
+    return yield* scanM68kAbsoluteLongSteps({
       scanBytes,
       startOffset: m68kStartOffset,
       shouldStop,
       onAddress,
     });
-    return;
   }
   if (arch === null) {
-    yield* collectIsaPoolAddressesSteps({
-      isa: "arm-thumb",
-      scanBytes,
-      baseAddress32,
-      shouldStop,
-      onAddress,
-    });
-    if (!shouldStop()) {
-      yield* collectIsaPoolAddressesSteps({
-        isa: "arm-a32",
+    const thumbExamined =
+      (yield* collectIsaPoolAddressesSteps({
+        isa: "arm-thumb",
         scanBytes,
         baseAddress32,
         shouldStop,
         onAddress,
-      });
-    }
+      })) ?? 0;
+    const a32Examined = !shouldStop()
+      ? ((yield* collectIsaPoolAddressesSteps({
+          isa: "arm-a32",
+          scanBytes,
+          baseAddress32,
+          shouldStop,
+          onAddress,
+        })) ?? 0)
+      : 0;
+    return Math.max(thumbExamined, a32Examined);
   }
+  return null;
 }

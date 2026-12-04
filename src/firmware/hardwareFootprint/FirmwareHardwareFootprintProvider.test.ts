@@ -10,6 +10,7 @@ import {
   AnalysisTargetFailureError,
 } from "../../domain/analysisErrorCore.js";
 import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
+import { runWithAnalysisOperationSnapshot } from "../../domain/analysisOperationSnapshot.js";
 import {
   analysisRefusalRemediation,
   type AdjustableBudget,
@@ -171,5 +172,134 @@ describe("FirmwareHardwareFootprintProvider", () => {
 
     await provider.close();
     await mutatingProvider.close();
+  });
+});
+
+describe("FirmwareHardwareFootprintProvider ISA & session setting regressions", () => {
+  it("preserves RISC-V integer bases across FP instructions and reports exact 6-byte M68k coverage", async () => {
+    const dir = await createTestTempDirectory("rea-fw-footprint-v5-isa-");
+    const provider = new FirmwareHardwareFootprintProvider({
+      fileSystem: { lstat: handleBackedLstat, realpath, open },
+    });
+
+    // 1) RISC-V FP instructions (flw, c.flwsp, c.flw, fadd.s) do not clear integer a0 (x10), whereas fmv.x.w does
+    const rvFpPath = join(dir, "rv_fp.bin");
+    const rvFp = Buffer.alloc(24, 0);
+    rvFp.writeUInt32LE(0x1000_0537, 0); // lui a0(x10), 0x10000
+    rvFp.writeUInt32LE(0x0001_2507, 4); // flw fa0(f10), 0(sp)
+    rvFp.writeUInt16LE(0x6502, 8); // c.flwsp fa0(f10), 0(sp) [RV32FC]
+    rvFp.writeUInt16LE(0x6188, 10); // c.flw fa0(f10), 0(a1) [RV32FC]
+    rvFp.writeUInt32LE(0x00b5_0553, 12); // fadd.s fa0(f10), fa0, fa1
+    rvFp.writeUInt32LE(0x0005_2023, 16); // sw zero, 0(a0) -> hits 0x10000000!
+    rvFp.writeUInt32LE(0xe005_0553, 20); // fmv.x.w a0(x10), fa0 -> writes integer a0!
+    const rvFpFull = Buffer.concat([
+      rvFp,
+      Buffer.from([0x23, 0x22, 0x05, 0x00]),
+    ]);
+    await writeFile(rvFpPath, rvFpFull);
+    const rvFpRes = await provider.inspect(
+      inspectFirmwareHardwareFootprintInputSchema.parse({
+        path: rvFpPath,
+        architecture_hint: "riscv32",
+      }),
+    );
+    expect(rvFpRes.ok).toBe(true);
+    if (rvFpRes.ok) {
+      expect(rvFpRes.value.mmio_apertures).toMatchObject([
+        {
+          page_base_address: "0x10000000",
+          distinct_offsets: ["0x0"],
+        },
+      ]);
+    }
+
+    // 2) Complete 6-byte M68k `tst.l ($40001008).l` reports examined_bytes = 6 and status = "complete"
+    const m68k6Path = join(dir, "m68k6.bin");
+    await writeFile(
+      m68k6Path,
+      Buffer.from([0x4a, 0xb9, 0x40, 0x00, 0x10, 0x08]),
+    );
+    const m68k6Res = await provider.inspect(
+      inspectFirmwareHardwareFootprintInputSchema.parse({
+        path: m68k6Path,
+        architecture_hint: "m68k",
+      }),
+    );
+    expect(m68k6Res.ok).toBe(true);
+    if (m68k6Res.ok) {
+      expect(m68k6Res.value.coverage).toEqual({
+        status: "complete",
+        examined_bytes: 6,
+        available_from_offset_bytes: 6,
+      });
+      expect(m68k6Res.value.mmio_apertures[0]?.page_base_address).toBe(
+        "0x40001000",
+      );
+    }
+    await provider.close();
+  });
+
+  it("honors firmware.max_entries and firmware.max_representation_bytes session settings with per-call precedence", async () => {
+    const dir = await createTestTempDirectory("rea-fw-footprint-v5-settings-");
+    const provider = new FirmwareHardwareFootprintProvider({
+      fileSystem: { lstat: handleBackedLstat, realpath, open },
+    });
+    const stmPath = join(dir, "stm32.bin");
+    await writeFile(stmPath, buildUnknownStm32Dump());
+
+    const sessionApertureRefusal = await runWithAnalysisOperationSnapshot(
+      { revision: 1, overrides: { "firmware.max_entries": 1 } },
+      () =>
+        provider.inspect(
+          inspectFirmwareHardwareFootprintInputSchema.parse({ path: stmPath }),
+        ),
+    );
+    expect(sessionApertureRefusal.ok).toBe(false);
+    if (!sessionApertureRefusal.ok) {
+      expect(sessionApertureRefusal.error).toBeInstanceOf(
+        AnalysisResourceConstraintError,
+      );
+      expect(
+        (sessionApertureRefusal.error as AnalysisResourceConstraintError).limit,
+      ).toMatchObject({
+        setting: "firmware.max_entries",
+        parameter: "max_apertures",
+        effective_value: 1,
+        source: "runtime",
+      });
+    }
+
+    const explicitOverrideOk = await runWithAnalysisOperationSnapshot(
+      { revision: 1, overrides: { "firmware.max_entries": 1 } },
+      () =>
+        provider.inspect(
+          inspectFirmwareHardwareFootprintInputSchema.parse({
+            path: stmPath,
+            max_apertures: 32,
+          }),
+        ),
+    );
+    expect(explicitOverrideOk.ok).toBe(true);
+
+    const sessionRepRefusal = await runWithAnalysisOperationSnapshot(
+      { revision: 2, overrides: { "firmware.max_representation_bytes": 1024 } },
+      () =>
+        provider.inspect(
+          inspectFirmwareHardwareFootprintInputSchema.parse({ path: stmPath }),
+        ),
+    );
+    expect(sessionRepRefusal.ok).toBe(false);
+    if (!sessionRepRefusal.ok) {
+      expect(
+        (sessionRepRefusal.error as AnalysisResourceConstraintError).limit,
+      ).toMatchObject({
+        setting: "firmware.max_representation_bytes",
+        parameter: "max_representation_bytes",
+        effective_value: 1024,
+        source: "runtime",
+      });
+    }
+
+    await provider.close();
   });
 });

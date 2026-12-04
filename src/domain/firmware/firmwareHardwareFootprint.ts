@@ -11,6 +11,10 @@ import {
 export const FIRMWARE_HARDWARE_FOOTPRINT_FORMAT =
   "firmware-hardware-footprint" as const;
 
+export const FIRMWARE_MAX_ENTRIES_SETTING = "firmware.max_entries" as const;
+export const FIRMWARE_MAX_REPRESENTATION_BYTES_SETTING =
+  "firmware.max_representation_bytes" as const;
+
 export const FOOTPRINT_ARCHITECTURES = [
   "arm-thumb",
   "arm-a32",
@@ -102,16 +106,24 @@ export const inspectFirmwareHardwareFootprintInputSchema = z.strictObject({
   max_scan_bytes: parameterBudgetSchema(
     FIRMWARE_HARDWARE_FOOTPRINT_BUDGETS.max_scan_bytes,
   ).describe("Maximum firmware bytes examined from scan_offset."),
-  max_apertures: parameterBudgetSchema(
-    FIRMWARE_HARDWARE_FOOTPRINT_BUDGETS.max_apertures,
-  ).describe(
-    "Maximum distinct 4 KiB MMIO aperture pages retained before refusing.",
-  ),
-  max_representation_bytes: parameterBudgetSchema(
-    FIRMWARE_HARDWARE_FOOTPRINT_BUDGETS.max_representation_bytes,
-  ).describe(
-    "Maximum UTF-8 report representation bytes admitted before Evidence construction.",
-  ),
+  max_apertures: z
+    .number()
+    .int()
+    .min(FIRMWARE_HARDWARE_FOOTPRINT_BUDGETS.max_apertures.minimum)
+    .max(FIRMWARE_HARDWARE_FOOTPRINT_BUDGETS.max_apertures.maximum)
+    .exactOptional()
+    .describe(
+      `Maximum distinct 4 KiB MMIO aperture pages retained before refusing (default ${String(DEFAULT_FOOTPRINT_MAX_APERTURES)}, range 1..${String(MAX_FOOTPRINT_APERTURES)}). Overrides ${FIRMWARE_MAX_ENTRIES_SETTING} for this call.`,
+    ),
+  max_representation_bytes: z
+    .number()
+    .int()
+    .min(FIRMWARE_HARDWARE_FOOTPRINT_BUDGETS.max_representation_bytes.minimum)
+    .max(FIRMWARE_HARDWARE_FOOTPRINT_BUDGETS.max_representation_bytes.maximum)
+    .exactOptional()
+    .describe(
+      `Maximum UTF-8 report representation bytes admitted before Evidence construction (default ${String(DEFAULT_FOOTPRINT_MAX_REPRESENTATION_BYTES)}, range 1024..${String(MAX_FOOTPRINT_REPRESENTATION_BYTES)}). Overrides ${FIRMWARE_MAX_REPRESENTATION_BYTES_SETTING} for this call.`,
+    ),
   max_file_bytes: parameterBudgetSchema(
     FIRMWARE_HARDWARE_FOOTPRINT_BUDGETS.max_file_bytes,
   ).describe("Maximum firmware file size in bytes."),

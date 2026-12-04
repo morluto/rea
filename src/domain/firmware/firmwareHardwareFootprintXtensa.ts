@@ -1,6 +1,7 @@
 import { readUint32At } from "../binaryContainer.js";
 import { boundedList } from "../boundedList.js";
 import { collectXtensaCandidatesSteps } from "./firmwareLiteralPoolDecoders.js";
+import { filterPoolSlotOverlapsSteps } from "./firmwareLiteralPoolOverlaps.js";
 import {
   formatFootprintHex,
   type FootprintArchitecture,
@@ -267,8 +268,15 @@ export function* scanEspLiteralEvidence(
     0,
     scanBytes.length,
   );
+  const { confirmedPoolBytes } = yield* filterPoolSlotOverlapsSteps(
+    raw.candidates,
+    scanBytes.length,
+  );
   for (let i = 0; i < raw.candidates.length; i += 1) {
     if (i > 0 && (i & 0x3fff) === 0) yield "step";
+    const insnOff = raw.candidates.insnOffsetAt(i);
+    const insnSize = raw.candidates.insnSizeAt(i);
+    if (confirmedPoolBytes.overlaps(insnOff, insnSize)) continue;
     const loaded = readUint32At(
       scanBytes,
       raw.candidates.poolOffsetAt(i),
@@ -392,25 +400,27 @@ export const appendStreamCandidates = (
 };
 
 export const resolveStreamExaminedBytes = (
-  scanByteLength: number,
+  nonRiscvConsumedBytes: number | null,
   architectureHint: FootprintArchitecture | null,
   discovery: StreamDiscovery,
   finalArch: FootprintArchitecture | null,
 ): number => {
-  let examined = Math.floor(scanByteLength / 4) * 4;
-  if (
-    (finalArch === null ||
-      finalArch === "riscv32" ||
-      finalArch === "riscv64") &&
-    discovery.riscvConsumedBytes > examined
-  ) {
-    examined = discovery.riscvConsumedBytes;
+  if (finalArch === "riscv32" || finalArch === "riscv64") {
+    return discovery.riscvConsumedBytes;
   }
+  if (finalArch === "xtensa") {
+    return discovery.xtensaConsumedBytes;
+  }
+  if (finalArch !== null) {
+    return nonRiscvConsumedBytes ?? 0;
+  }
+  let examined = Math.max(
+    nonRiscvConsumedBytes ?? 0,
+    discovery.riscvConsumedBytes,
+  );
   if (
     (architectureHint === "xtensa" ||
-      ((finalArch === null || finalArch === "xtensa") &&
-        discovery.xtensaSignals >= 2 &&
-        discovery.espPeripheralSeen)) &&
+      (discovery.xtensaSignals >= 2 && discovery.espPeripheralSeen)) &&
     discovery.xtensaConsumedBytes > examined
   ) {
     examined = discovery.xtensaConsumedBytes;

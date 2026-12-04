@@ -80,6 +80,7 @@ import {
 } from "./javascript/javascriptAnalysisResourceControls.js";
 import { DEFAULT_WASM_COMMAND_TIMEOUT_MS } from "./wasm/wasmArtifact.js";
 import { YARA_SETTING_BOUNDS } from "./yara/yaraMatches.js";
+import { FIRMWARE_HARDWARE_FOOTPRINT_BUDGETS } from "./firmware/firmwareHardwareFootprint.js";
 import { BOUNDED_PRODUCER_LIMITS } from "./producerResourceLimits.js";
 import {
   DEFAULT_ARTIFACT_MEMBER_COUNT,
@@ -509,6 +510,33 @@ export const ANALYSIS_SETTINGS = {
     provider: "rea-cdp-browser",
     operations: ["observe_web_session"],
     parameter: "timeline_retained_bytes",
+  },
+  "firmware.max_entries": {
+    updateMode: "runtime",
+    defaultValue:
+      FIRMWARE_HARDWARE_FOOTPRINT_BUDGETS.max_apertures.default_value,
+    minimum: FIRMWARE_HARDWARE_FOOTPRINT_BUDGETS.max_apertures.minimum,
+    maximum: FIRMWARE_HARDWARE_FOOTPRINT_BUDGETS.max_apertures.maximum,
+    unit: "count",
+    appliesAt: "next_operation",
+    provider: "rea-firmware-hardware-footprint",
+    operations: ["inspect_firmware_hardware_footprint"],
+    parameter: "max_apertures",
+  },
+  "firmware.max_representation_bytes": {
+    updateMode: "runtime",
+    defaultValue:
+      FIRMWARE_HARDWARE_FOOTPRINT_BUDGETS.max_representation_bytes
+        .default_value,
+    minimum:
+      FIRMWARE_HARDWARE_FOOTPRINT_BUDGETS.max_representation_bytes.minimum,
+    maximum:
+      FIRMWARE_HARDWARE_FOOTPRINT_BUDGETS.max_representation_bytes.maximum,
+    unit: "bytes",
+    appliesAt: "next_operation",
+    provider: "rea-firmware-hardware-footprint",
+    operations: ["inspect_firmware_hardware_footprint"],
+    parameter: "max_representation_bytes",
   },
   "native.matching_representation_bytes": {
     updateMode: "runtime",

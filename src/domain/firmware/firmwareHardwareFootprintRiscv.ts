@@ -278,35 +278,35 @@ const inspectRiscvSystem = (
   clearRvRegs(state);
 };
 
+const RV_NON_INT_OPCODES = new Set([0x07, 0x0f, 0x27, 0x43, 0x47, 0x4b, 0x4f]);
+
+const writesRiscvIntegerRd = (opcode: number, word: number): boolean => {
+  if (RV_NON_INT_OPCODES.has(opcode)) return false;
+  if (opcode !== 0x53) return true;
+  const funct5 = word >>> 27;
+  return funct5 === 0x14 || funct5 === 0x18 || funct5 === 0x1c;
+};
+
 export const inspectRiscvWord = (
   state: RiscvFootprintState,
   word: number,
 ): void => {
   const opcode = word & 0x7f;
   const rd = (word >>> 7) & 0x1f;
-  if (opcode === 0x37) {
-    inspectRiscvLui(state, word, rd);
-    return;
-  }
+  if (opcode === 0x37) return inspectRiscvLui(state, word, rd);
   if (opcode === 0x13 || (opcode === 0x1b && state.isRv64)) {
-    inspectRiscvOpImm(state, word, opcode === 0x1b);
-    return;
+    return inspectRiscvOpImm(state, word, opcode === 0x1b);
   }
   if (opcode === 0x03 || opcode === 0x23) {
-    inspectRiscvMemory(state, word, opcode === 0x23);
-    return;
+    return inspectRiscvMemory(state, word, opcode === 0x23);
   }
   if (opcode === 0x63 || opcode === 0x6f || opcode === 0x67) {
-    clearRvRegs(state);
-    return;
+    return clearRvRegs(state);
   }
   if (opcode === 0x73) {
-    inspectRiscvSystem(state, word, rd, (word >>> 12) & 0x7);
-    return;
+    return inspectRiscvSystem(state, word, rd, (word >>> 12) & 0x7);
   }
-  if (opcode !== 0x27 && opcode !== 0x0f && rd !== 0) {
-    deleteRvReg(state, rd);
-  }
+  if (rd !== 0 && writesRiscvIntegerRd(opcode, word)) deleteRvReg(state, rd);
 };
 
 const inspectRvcAddi16Sp = (
@@ -402,7 +402,7 @@ const inspectRvcQuadrant2 = (state: RiscvFootprintState, hw: number): void => {
     }
     return;
   }
-  if ((f3 === 0 || f3 === 2 || f3 === 3) && rd !== 0) {
+  if ((f3 === 0 || f3 === 2 || (f3 === 3 && state.isRv64)) && rd !== 0) {
     deleteRvReg(state, rd);
   }
 };
@@ -431,7 +431,9 @@ export const inspectRiscvCompressed = (
       state.onMmioAddress((baseVal + BigInt(uimm)) & archMaskOf(state));
       state.riscvSignals += 1;
     }
-    if (f3 === 0 || f3 === 2 || f3 === 3) deleteRvReg(state, rdp);
+    if (f3 === 0 || f3 === 2 || (f3 === 3 && state.isRv64)) {
+      deleteRvReg(state, rdp);
+    }
     return;
   }
   if (q === 1) {

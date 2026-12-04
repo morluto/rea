@@ -1,7 +1,16 @@
 import { AnalysisInputError } from "../../domain/analysisErrorCore.js";
+import { currentAnalysisSettingOverride } from "../../domain/analysisOperationSnapshot.js";
 import {
+  analysisSettingLimit,
+  selectedAnalysisSetting,
+} from "../../domain/analysisSettingDefinitions.js";
+import {
+  DEFAULT_FOOTPRINT_MAX_APERTURES,
+  DEFAULT_FOOTPRINT_MAX_REPRESENTATION_BYTES,
   FIRMWARE_HARDWARE_FOOTPRINT_BUDGETS,
   FIRMWARE_HARDWARE_FOOTPRINT_FORMAT,
+  FIRMWARE_MAX_ENTRIES_SETTING,
+  FIRMWARE_MAX_REPRESENTATION_BYTES_SETTING,
   firmwareHardwareFootprintBudgetLimit,
   type FirmwareHardwareFootprintBudget,
   type FirmwareHardwareFootprintReport,
@@ -84,10 +93,35 @@ const parseValidatedFootprintInput = (
   return baseHint;
 };
 
+type ResolvedSettingBudget = ReturnType<typeof selectedAnalysisSetting>;
+
+export const resolveFootprintBudgets = (input: {
+  readonly max_apertures?: number | undefined;
+  readonly max_representation_bytes?: number | undefined;
+}): {
+  readonly maxApertures: ResolvedSettingBudget;
+  readonly maxRepresentationBytes: ResolvedSettingBudget;
+} => ({
+  maxApertures: selectedAnalysisSetting(
+    input.max_apertures,
+    currentAnalysisSettingOverride(FIRMWARE_MAX_ENTRIES_SETTING),
+    DEFAULT_FOOTPRINT_MAX_APERTURES,
+  ),
+  maxRepresentationBytes: selectedAnalysisSetting(
+    input.max_representation_bytes,
+    currentAnalysisSettingOverride(FIRMWARE_MAX_REPRESENTATION_BYTES_SETTING),
+    DEFAULT_FOOTPRINT_MAX_REPRESENTATION_BYTES,
+  ),
+});
+
 const readAndTriageFootprintHandle = async (
   handle: StableArtifactHandle,
   input: InspectFirmwareHardwareFootprintInput,
-  baseHint: bigint | null,
+  resolved: {
+    readonly baseHint: bigint | null;
+    readonly maxApertures: ResolvedSettingBudget;
+    readonly maxRepresentationBytes: ResolvedSettingBudget;
+  },
   signal: AbortSignal | undefined,
 ): Promise<FirmwareHardwareFootprintReport> => {
   assertArtifactReadActive(signal);
@@ -126,12 +160,12 @@ const readAndTriageFootprintHandle = async (
     artifactSha256: handle.sha256,
     artifactSizeBytes: handle.size,
     architectureHint: input.architecture_hint,
-    baseAddressHint: baseHint,
+    baseAddressHint: resolved.baseHint,
     scanOffset: input.scan_offset,
     scanBytes: slice,
     truncatedByScanBudget,
-    maxApertures: input.max_apertures,
-    maxRepresentationBytes: input.max_representation_bytes,
+    maxApertures: resolved.maxApertures.value,
+    maxRepresentationBytes: resolved.maxRepresentationBytes.value,
   });
 
   while (true) {
@@ -171,6 +205,7 @@ export class FirmwareHardwareFootprintProvider implements FirmwareHardwareFootpr
       | { readonly sha256: string; readonly bytes: number }
       | undefined;
     const desiredEnd = input.scan_offset + input.max_scan_bytes;
+    const budgets = resolveFootprintBudgets(input);
 
     try {
       return await this.#resources.run(async () => {
@@ -199,19 +234,21 @@ export class FirmwareHardwareFootprintProvider implements FirmwareHardwareFootpr
               readAndTriageFootprintHandle(
                 handle,
                 input,
-                baseHint,
+                { baseHint, ...budgets },
                 options?.signal,
               ),
           );
         return ok(report);
       });
     } catch (cause) {
-      return err(footprintFailure(cause, input, observed, completed));
+      return err(
+        footprintFailure(cause, { input, budgets, observed, completed }),
+      );
     }
   }
 }
 
-const withBudgetReq = (
+const withParameterBudgetReq = (
   parameter: FirmwareHardwareFootprintBudget,
   effectiveValue: number,
   required: number | bigint | undefined,
@@ -223,12 +260,32 @@ const withBudgetReq = (
     : {}),
 });
 
+const withSettingBudgetReq = (
+  setting:
+    | typeof FIRMWARE_MAX_ENTRIES_SETTING
+    | typeof FIRMWARE_MAX_REPRESENTATION_BYTES_SETTING,
+  resolved: ResolvedSettingBudget,
+  maxCap: number,
+  required: number | bigint | undefined,
+) => ({
+  ...analysisSettingLimit(setting, resolved.value, resolved.source),
+  ...(typeof required === "number" && required <= maxCap
+    ? { required_value: required }
+    : {}),
+});
+
 const footprintFailure = (
   cause: unknown,
-  input: InspectFirmwareHardwareFootprintInput,
-  observed?: { readonly sha256: string; readonly bytes: number },
-  completed?: FirmwareHardwareFootprintReport,
+  ctx: {
+    readonly input: InspectFirmwareHardwareFootprintInput;
+    readonly budgets: ReturnType<typeof resolveFootprintBudgets>;
+    readonly observed?:
+      | { readonly sha256: string; readonly bytes: number }
+      | undefined;
+    readonly completed?: FirmwareHardwareFootprintReport | undefined;
+  },
 ) => {
+  const { input, budgets, observed, completed } = ctx;
   const facts = artifactFilePrimaryFacts(cause);
   const primary = classifyProviderFailure(
     facts.cause,
@@ -240,19 +297,26 @@ const footprintFailure = (
       fallbackMessage: "Firmware hardware footprint triage failed.",
       recognise: (failure) => {
         if (isParseLimit(failure, FIRMWARE_HARDWARE_FOOTPRINT_FORMAT)) {
-          const { name, maximum, required } = failure.failure.limit;
+          const { name, required } = failure.failure.limit;
           if (name === "max_apertures") {
             return parseLimitConstraint(OPERATION, "capacity", failure, {
               retryable: false,
-              limit: withBudgetReq("max_apertures", maximum, required),
+              limit: withSettingBudgetReq(
+                FIRMWARE_MAX_ENTRIES_SETTING,
+                budgets.maxApertures,
+                FIRMWARE_HARDWARE_FOOTPRINT_BUDGETS.max_apertures.maximum,
+                required,
+              ),
             });
           }
           if (name === "max_representation_bytes") {
             return parseLimitConstraint(OPERATION, "memory", failure, {
               retryable: false,
-              limit: withBudgetReq(
-                "max_representation_bytes",
-                maximum,
+              limit: withSettingBudgetReq(
+                FIRMWARE_MAX_REPRESENTATION_BYTES_SETTING,
+                budgets.maxRepresentationBytes,
+                FIRMWARE_HARDWARE_FOOTPRINT_BUDGETS.max_representation_bytes
+                  .maximum,
                 required,
               ),
             });
@@ -284,7 +348,7 @@ const footprintFailure = (
           ),
           {
             retryable: false,
-            limit: withBudgetReq(
+            limit: withParameterBudgetReq(
               "max_file_bytes",
               input.max_file_bytes,
               requiredBytes,
