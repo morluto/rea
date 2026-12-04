@@ -2,9 +2,17 @@ import { createHash } from "node:crypto";
 
 import { describe, expect, it } from "vitest";
 
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+
 import { classifyArtifactBytesAtPath } from "../../tests/fixtures/artifactClassification.js";
 import { readArtifactEntries } from "../../tests/fixtures/artifactEntries.js";
-import { inventoryArtifact } from "../../tests/fixtures/artifactInventory.js";
+import {
+  inventoryArtifact,
+  materializeArtifactInventory,
+  scanCanonicalArtifactInventory,
+} from "../../tests/fixtures/artifactInventory.js";
+import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 import { createTestTempFile } from "../../tests/fixtures/temporaryDirectory.js";
 import { parseBinaryTarget } from "../application/BinaryTargetResolver.js";
 import { psxExe } from "../domain/psxExe.fixture.js";
@@ -32,6 +40,41 @@ describe("PS-X EXE reader", () => {
     expect(result.contents.get("text.bin")?.equals(exe.subarray(0x800))).toBe(
       true,
     );
+  });
+
+  it("extracts the header and text image with their exact bytes", async () => {
+    const exe = psxExe();
+    const path = await write(exe);
+    const snapshot = await scanCanonicalArtifactInventory(path);
+    const output = join(
+      await createTestTempDirectory("rea-psx-out-"),
+      "out",
+    );
+    const extracted = await materializeArtifactInventory(
+      {
+        inputPath: path,
+        inputFormat: "psx-exe",
+        outputRoot: output,
+        occurrenceIds: snapshot.occurrences
+          .filter((row) => row.logical_path !== ".")
+          .map((row) => row.occurrence_id),
+        environment: process.env,
+        integrityPolicy: "fail",
+      },
+      path,
+      snapshot,
+    );
+    expect(
+      extracted.artifacts.map((row) => row.relative_path).sort(),
+    ).toEqual(["header.bin", "text.bin"]);
+    expect(
+      (await readFile(join(output, "header.bin"))).equals(
+        exe.subarray(0, 0x800),
+      ),
+    ).toBe(true);
+    expect(
+      (await readFile(join(output, "text.bin"))).equals(exe.subarray(0x800)),
+    ).toBe(true);
   });
 
   it("classifies by magic, ignoring the name", async () => {
