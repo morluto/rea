@@ -102,7 +102,8 @@ const SIGNATURE_TYPES: Readonly<Record<number, string>> = {
   0x22: "ecdsa-sig",
   0x23: "rsa3072-pss",
   0x24: "ed25519",
-  0x25: "sig-pure",
+  // sig-pure (0x25) is a one-byte flag saying the signature covers the image
+  // instead of its digest, not a signature of its own.
 };
 
 const ENCRYPTION_TLV_TYPES: Readonly<Record<number, string>> = {
