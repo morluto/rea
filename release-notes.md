@@ -567,6 +567,7 @@
 * **firmware:** share admitted-file decoder buffering ([#15198](https://github.com/morluto/rea/issues/15198)) ([22511ed](https://github.com/morluto/rea/commit/22511ed8c4a81ac2bdee2545ec9d425e4bab715e))
 * **firmware:** share missing dependency gap projection ([#16290](https://github.com/morluto/rea/issues/16290)) ([4630d8a](https://github.com/morluto/rea/commit/4630d8a7dca1d5d989c509c90e41ca771412d841))
 * **firmware:** share SVD child text projection ([#16634](https://github.com/morluto/rea/issues/16634)) ([ced3d78](https://github.com/morluto/rea/commit/ced3d7837c4fefca9152cdba3deadadcd80f85a6))
+* **firmware:** share the AVR RESET slot projection ([#16692](https://github.com/morluto/rea/issues/16692)) ([700167c](https://github.com/morluto/rea/commit/700167cf82dad34197fedf25fc511ee9d106c798))
 * **firmware:** share vector table report headers ([#15837](https://github.com/morluto/rea/issues/15837)) ([7d8c766](https://github.com/morluto/rea/commit/7d8c7666904d7bee786874a2e3f538ad412e77f3))
 * **firmware:** share vector view indexed rows ([#16670](https://github.com/morluto/rea/issues/16670)) ([fa9860b](https://github.com/morluto/rea/commit/fa9860ba787f230c925d40298a21edcc67ae0f6e))
 * **fit:** share property string decoding ([#15876](https://github.com/morluto/rea/issues/15876)) ([0d4cddc](https://github.com/morluto/rea/commit/0d4cddc6984cef53007f3039e1d06aee5d32a88d))
