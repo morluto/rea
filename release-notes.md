@@ -263,6 +263,7 @@
 
 * **analysis-view:** bound JavaScript fact group sorting for small pages ([#15265](https://github.com/morluto/rea/issues/15265)) ([72d2b74](https://github.com/morluto/rea/commit/72d2b749459819adf7fd20b4cf3db70f717f7c53))
 * **analysis-view:** count JavaScript fact group nodes without retaining ID sets ([#15261](https://github.com/morluto/rea/issues/15261)) ([88eaed6](https://github.com/morluto/rea/commit/88eaed6fa7401fbdbadcfab8d06cb8a13156c948))
+* **analysis-view:** reuse the owner's sealed JavaScript result without a graph walk ([#16864](https://github.com/morluto/rea/issues/16864)) ([7b1d174](https://github.com/morluto/rea/commit/7b1d1749e6d76a700e2ed0df8c65c5e06f113d50))
 * **analysis-view:** stream indexed JavaScript fact matches in graph order ([#15267](https://github.com/morluto/rea/issues/15267)) ([f7bfa77](https://github.com/morluto/rea/commit/f7bfa770f35c539bce0f5d4a4fe896c19738ba80))
 * **apple:** build only the requested asset catalog page ([#14032](https://github.com/morluto/rea/issues/14032)) ([525b766](https://github.com/morluto/rea/commit/525b766213a4a44c0a9a0a8924e9a8189b166d8b))
 * **artifacts:** defer unrelated modules during CLI inspection ([#15268](https://github.com/morluto/rea/issues/15268)) ([f9053a2](https://github.com/morluto/rea/commit/f9053a26ec6f84f24fc26248469497cc28eb05cc))
@@ -277,6 +278,7 @@
 * **cli:** isolate JavaScript application command startup ([#15209](https://github.com/morluto/rea/issues/15209)) ([bb3bf13](https://github.com/morluto/rea/commit/bb3bf139ea211b074550b7fa0f37346990541102))
 * **cli:** reuse encoded Markdown table cells ([#16326](https://github.com/morluto/rea/issues/16326)) ([3132c9a](https://github.com/morluto/rea/commit/3132c9a88b648a1d3246552142ea3e94dfcfffdd))
 * **contracts:** shorten the shared detail parameter description ([#16823](https://github.com/morluto/rea/issues/16823)) ([4e93e5a](https://github.com/morluto/rea/commit/4e93e5a8d6c2819e63ed9da278370aff802ad7cc))
+* **delivery:** skip retaining failures that embed Evidence the ledger just refused ([#16844](https://github.com/morluto/rea/issues/16844)) ([486eab8](https://github.com/morluto/rea/commit/486eab84775537a1d7fcff88f26af9decd6ba050))
 * **evidence:** bound investigation closure worklist by depth ([#15193](https://github.com/morluto/rea/issues/15193)) ([62a4ac4](https://github.com/morluto/rea/commit/62a4ac4a1ce54fc7ff6a32c74322a7fc93bf824c))
 * **evidence:** bound link inspection frontier by records ([#15189](https://github.com/morluto/rea/issues/15189)) ([ba90eb2](https://github.com/morluto/rea/commit/ba90eb225510c1342c7513754e62d1139d73f472))
 * **evidence:** bound temporary storage for filtered unknown pages ([#15747](https://github.com/morluto/rea/issues/15747)) ([8dc37bf](https://github.com/morluto/rea/commit/8dc37bfceae255e465f627c91431a72c33dee7cd))
