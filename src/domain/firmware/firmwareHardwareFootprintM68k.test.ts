@@ -305,3 +305,81 @@ describe("firmwareHardwareFootprint M68k MULL/DIVL and literal-pool window omiss
     }
   });
 });
+
+describe("firmwareHardwareFootprint RV64 pmpcfg4..14 and SRAM load SoC matching", () => {
+  it("recognizes higher PMP configuration CSRs with RV64 even-CSR filtering and matches STM32 RAM payloads", () => {
+    // 1) RV64 `csrw pmpcfg4, a0` (0x3a45_1073) sets mpuOrPmp=true, while odd `csrw pmpcfg5, a0` (0x3a55_1073) is ignored on RV64
+    const rv64Even = Buffer.alloc(8, 0);
+    rv64Even.writeUInt32LE(0x3a45_1073, 0); // csrw pmpcfg4, a0
+    rv64Even.writeUInt32LE(0x0000_8067, 4); // ret
+    const evenRes = inspectFirmwareHardwareFootprint({
+      artifactPath: "/fw/rv64_pmpcfg4.bin",
+      artifactSha256: "3".repeat(64),
+      artifactSizeBytes: rv64Even.length,
+      architectureHint: "riscv64",
+      baseAddressHint: 0x8000_0000n,
+      scanOffset: 0,
+      scanBytes: rv64Even,
+      truncatedByScanBudget: false,
+      maxApertures: 64,
+      maxRepresentationBytes: 1_048_576,
+    });
+    expect(evenRes.ok).toBe(true);
+    if (evenRes.ok) {
+      expect(evenRes.value.active_subsystems.memory_protection_mpu_pmp).toBe(
+        true,
+      );
+    }
+
+    const rv64Odd = Buffer.alloc(8, 0);
+    rv64Odd.writeUInt32LE(0x3a55_1073, 0); // csrw pmpcfg5, a0 (illegal on RV64)
+    rv64Odd.writeUInt32LE(0x0000_8067, 4); // ret
+    const oddRes = inspectFirmwareHardwareFootprint({
+      artifactPath: "/fw/rv64_pmpcfg5.bin",
+      artifactSha256: "4".repeat(64),
+      artifactSizeBytes: rv64Odd.length,
+      architectureHint: "riscv64",
+      baseAddressHint: 0x8000_0000n,
+      scanOffset: 0,
+      scanBytes: rv64Odd,
+      truncatedByScanBudget: false,
+      maxApertures: 64,
+      maxRepresentationBytes: 1_048_576,
+    });
+    expect(oddRes.ok).toBe(true);
+    if (oddRes.ok) {
+      expect(oddRes.value.active_subsystems.memory_protection_mpu_pmp).toBe(
+        false,
+      );
+    }
+
+    // 2) STM32 Thumb snippet loaded at SRAM 0x20000000 referencing RCC, USART1, and IWDG matches stm32_gd32_cortex_m + watchdog
+    const stm32Ram = Buffer.alloc(24, 0);
+    stm32Ram.writeUInt16LE(0x4802, 0); // ldr r0, [pc, #8] -> off 12
+    stm32Ram.writeUInt16LE(0x4903, 2); // ldr r1, [pc, #12] -> off 16
+    stm32Ram.writeUInt16LE(0x4a03, 4); // ldr r2, [pc, #12] -> off 20
+    stm32Ram.writeUInt16LE(0x4770, 6); // bx lr
+    stm32Ram.writeUInt32LE(0x4002_3800, 12); // STM32 RCC
+    stm32Ram.writeUInt32LE(0x4001_1000, 16); // STM32 USART1
+    stm32Ram.writeUInt32LE(0x4000_3000, 20); // STM32 IWDG
+    const ramRes = inspectFirmwareHardwareFootprint({
+      artifactPath: "/fw/stm32_sram.bin",
+      artifactSha256: "5".repeat(64),
+      artifactSizeBytes: stm32Ram.length,
+      architectureHint: "arm-thumb",
+      baseAddressHint: 0x2000_0000n,
+      scanOffset: 0,
+      scanBytes: stm32Ram,
+      truncatedByScanBudget: false,
+      maxApertures: 64,
+      maxRepresentationBytes: 1_048_576,
+    });
+    expect(ramRes.ok).toBe(true);
+    if (ramRes.ok) {
+      expect(ramRes.value.soc_family_matches[0]?.family_id).toBe(
+        "stm32_gd32_cortex_m",
+      );
+      expect(ramRes.value.active_subsystems.hardware_watchdog).toBe(true);
+    }
+  });
+});

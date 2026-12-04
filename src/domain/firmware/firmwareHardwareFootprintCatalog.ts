@@ -139,10 +139,28 @@ export const SOC_APERTURE_CATALOG: readonly SocApertureRule[] =
     }),
   );
 
+const isInconclusiveRamLoadBase = (
+  arch: FootprintArchitecture | undefined,
+  base: bigint,
+): boolean => {
+  if (
+    arch !== "arm-thumb" &&
+    arch !== "arm-a32" &&
+    arch !== "riscv32" &&
+    arch !== "riscv64"
+  ) {
+    return false;
+  }
+  return (
+    (base >= 0x2000_0000n && base < 0x4000_0000n) ||
+    (base >= 0x8000_0000n && base < 0xa000_0000n)
+  );
+};
+
 const matchesRulePrefix = (
   rule: SocApertureRule,
   topCandidate: FootprintArchitectureCandidate | null,
-  topBase: bigint | null,
+  effectiveFlashBase: bigint | null,
 ): boolean => {
   if (
     topCandidate !== null &&
@@ -150,22 +168,29 @@ const matchesRulePrefix = (
   ) {
     return false;
   }
-  if (rule.flashPrefix === null || topBase === null) return true;
-  return (topBase & 0xf800_0000n) === (rule.flashPrefix & 0xf800_0000n);
+  if (rule.flashPrefix === null || effectiveFlashBase === null) return true;
+  return (
+    (effectiveFlashBase & 0xf800_0000n) === (rule.flashPrefix & 0xf800_0000n)
+  );
 };
 
 export const matchSocApertureRules = (
   topCandidate: FootprintArchitectureCandidate | null,
   observedPages: ReadonlySet<bigint>,
 ): FootprintSocFamilyMatch[] => {
-  const topBase =
+  const rawBase =
     topCandidate?.candidate_base_address !== null &&
     topCandidate?.candidate_base_address !== undefined
       ? BigInt(topCandidate.candidate_base_address)
       : null;
+  const effectiveFlashBase =
+    rawBase !== null &&
+    !isInconclusiveRamLoadBase(topCandidate?.architecture, rawBase)
+      ? rawBase
+      : null;
   const matches: FootprintSocFamilyMatch[] = [];
   for (const rule of SOC_APERTURE_CATALOG) {
-    if (!matchesRulePrefix(rule, topCandidate, topBase)) continue;
+    if (!matchesRulePrefix(rule, topCandidate, effectiveFlashBase)) continue;
     const matched: string[] = [];
     for (const sigPage of rule.signaturePages) {
       if (observedPages.has(sigPage)) {
@@ -173,7 +198,7 @@ export const matchSocApertureRules = (
       }
     }
     const requiredMatches =
-      rule.flashPrefix !== null && topBase === null
+      rule.flashPrefix !== null && effectiveFlashBase === null
         ? Math.max(rule.minMatchedPages, 2)
         : rule.minMatchedPages;
     if (matched.length >= requiredMatches) {

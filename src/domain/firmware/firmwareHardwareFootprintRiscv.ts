@@ -76,8 +76,9 @@ const signExtendWord32ToArch = (
 };
 
 const CORE_CSRS = new Set([0x100, 0x300, 0x304, 0x305, 0x341, 0x342]);
-const RV32_ONLY_CSRS = new Set([0x310, 0x3a1, 0x3a3]);
 const FP_CSRS = new Set([0x001, 0x002, 0x003]);
+const isRv32OnlyCsr = (csr: number): boolean =>
+  csr === 0x310 || (csr >= 0x3a0 && csr <= 0x3af && (csr & 1) === 1);
 
 const recordResolvedMtvec = (
   state: RiscvFootprintState,
@@ -149,7 +150,7 @@ const isNoOpMaskCsr = (funct3: number, rd: number, rs1: number): boolean =>
 
 const isRiscvPmpCsr = (csr: number, isRv64: boolean): boolean =>
   (csr >= 0x3b0 && csr <= 0x3ef) ||
-  (csr >= 0x3a0 && csr <= 0x3a3 && (!isRv64 || (csr & 1) === 0));
+  (csr >= 0x3a0 && csr <= 0x3af && (!isRv64 || (csr & 1) === 0));
 
 const inspectRiscvCsr = (
   state: RiscvFootprintState,
@@ -161,7 +162,7 @@ const inspectRiscvCsr = (
   const rs1 = (word >>> 15) & 0x1f;
   if (isNoOpMaskCsr(funct3, rd, rs1)) return;
   const isFpCsr = FP_CSRS.has(csr);
-  const isRv32Csr = !state.isRv64 && RV32_ONLY_CSRS.has(csr);
+  const isRv32Csr = !state.isRv64 && isRv32OnlyCsr(csr);
   const isPmp = isRiscvPmpCsr(csr, state.isRv64);
   if (!CORE_CSRS.has(csr) && !isRv32Csr && !isPmp && !isFpCsr) return;
 
