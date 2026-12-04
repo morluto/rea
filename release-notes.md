@@ -952,6 +952,7 @@
 * **desktop:** share library ownership query fixtures ([#15839](https://github.com/morluto/rea/issues/15839)) ([a82a42b](https://github.com/morluto/rea/commit/a82a42b3b56e1e997dba094f9564ed4d6a845b43))
 * **desktop:** share state role facts setup ([#16149](https://github.com/morluto/rea/issues/16149)) ([ca71ef2](https://github.com/morluto/rea/commit/ca71ef2d5c93af009a0f1938c12570650d2489e5))
 * **desktop:** share task draft text guard fixtures ([#15827](https://github.com/morluto/rea/issues/15827)) ([1f9136a](https://github.com/morluto/rea/commit/1f9136a01ec9408fc16d56723c6a44aa2ead44b1))
+* **desktop:** share the Notes desktop entry fixture path ([#16582](https://github.com/morluto/rea/issues/16582)) ([6a2fe9a](https://github.com/morluto/rea/commit/6a2fe9aa532286474915b9c5e96cbb4cba8fcc82))
 * **desktop:** share XML archive diff fixtures ([#16440](https://github.com/morluto/rea/issues/16440)) ([1586825](https://github.com/morluto/rea/commit/1586825b624ee6c3d9a2f612ac45b60302fba699))
 * **desktop:** share XML pointer fixtures ([#16428](https://github.com/morluto/rea/issues/16428)) ([6df357f](https://github.com/morluto/rea/commit/6df357fcb479455e43b090c4196d0153e1c8879f))
 * **desktop:** share XML sibling guard fixtures ([#16464](https://github.com/morluto/rea/issues/16464)) ([473869a](https://github.com/morluto/rea/commit/473869a7e6923329d74e4642c789160073a99dc3))
