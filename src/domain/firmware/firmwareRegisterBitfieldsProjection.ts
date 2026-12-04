@@ -9,6 +9,14 @@ import {
   type RegisterBitfieldOperation,
 } from "./firmwareRegisterBitfields.js";
 import {
+  bindingCandidates,
+  collectOverlappingFieldsSteps,
+  getIndexedFieldBucketsSteps,
+  mergeHitCandidates,
+  sortStringsByCodePoint,
+  type IndexedBitfield,
+} from "./firmwareRegisterBitfieldsIndex.js";
+import {
   accessMaskForWidth,
   type RawDecodedBitfieldEvent,
 } from "./firmwareRegisterBitfieldsMicroIr.js";
@@ -18,38 +26,10 @@ import type {
   SvdBitfieldSpec,
   SvdRegisterBitfieldSpec,
 } from "./firmwareSvdBitfields.js";
-import { maskRange64 } from "./firmwareSvdValueParsers.js";
-
-const sortStringsByCodePoint = (values: Iterable<string>): string[] =>
-  [...values].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
-
-const bindingCandidates = (binding: SvdAddressBinding): readonly string[] =>
-  binding.ambiguous
-    ? binding.candidates
-    : [`${binding.spec.peripheralName}.${binding.spec.registerName}`];
 
 type CatalogEntry = NonNullable<
   ReturnType<ParsedSvdBitfieldCatalog["byAddress"]["get"]>
 >;
-
-const mergeHitCandidates = (
-  hits: readonly { readonly entry: CatalogEntry }[],
-): readonly string[] => {
-  if (hits.length === 1 && hits[0]!.entry.ambiguous) {
-    return hits[0]!.entry.candidates;
-  }
-  const candidateSet = new Set<string>();
-  for (const h of hits) {
-    if (h.entry.ambiguous) {
-      for (const c of h.entry.candidates) candidateSet.add(c);
-    } else {
-      candidateSet.add(
-        `${h.entry.spec.peripheralName}.${h.entry.spec.registerName}`,
-      );
-    }
-  }
-  return sortStringsByCodePoint(candidateSet);
-};
 
 export const lookupSvdAddressBinding = (
   catalog: ParsedSvdBitfieldCatalog,
@@ -212,6 +192,7 @@ export interface EventAccumulator {
   estimatedRepBytes: number;
   rmwCount: number;
   pollCount: number;
+  steps: number;
 }
 
 export const chargeRepBytes = (
@@ -279,19 +260,6 @@ interface ProjectionContext {
   readonly targetHex: string;
 }
 
-const isWhollyReadOnlyLane = (
-  fields: readonly SvdBitfieldSpec[],
-  laneMask: bigint,
-): boolean => {
-  let seen = false;
-  for (const f of fields) {
-    if ((maskRange64(f.lsb, f.msb) & laneMask) === 0n) continue;
-    seen = true;
-    if (f.access !== "read-only") return false;
-  }
-  return seen;
-};
-
 const emitRmwFieldEffects = (
   acc: EventAccumulator,
   effects: DecodedFieldEffect[],
@@ -336,10 +304,10 @@ const emitRmwFieldEffects = (
 const emitSingleDirectWriteField = (
   ctx: ProjectionContext,
   effects: DecodedFieldEffect[],
-  f: SvdBitfieldSpec,
+  entry: IndexedBitfield,
   state: { readonly shiftedVal: bigint; readonly allLaneRo: boolean },
 ): ParseFailureError<"limit"> | null => {
-  const fMask = maskRange64(f.lsb, f.msb);
+  const { spec: f, mask: fMask, fullMask } = entry;
   const overlap = fMask & ctx.laneMask;
   const fieldVal = (state.shiftedVal & overlap) >> BigInt(f.lsb);
   if (f.access === "read-only" && (fieldVal !== 0n || state.allLaneRo)) {
@@ -361,7 +329,6 @@ const emitSingleDirectWriteField = (
       enumerated_name: f.enums.write.get(fieldVal) ?? null,
     });
   }
-  const fullMask = (1n << BigInt(f.msb - f.lsb + 1)) - 1n;
   const fClr = (~state.shiftedVal & overlap) >> BigInt(f.lsb);
   return emitRmwFieldEffects(ctx.acc, effects, f, {
     fSet: fieldVal,
@@ -370,15 +337,15 @@ const emitSingleDirectWriteField = (
   });
 };
 
-const projectDirectWriteEffects = (
-  ctx: ProjectionContext,
-  writtenValue: bigint,
-): Result<
+type ProjectedFieldResult = Result<
   { readonly effects: DecodedFieldEffect[]; readonly touchedNames: string[] },
   ParseFailureError<"limit">
-> => {
-  const effects: DecodedFieldEffect[] = [];
-  const touchedNames: string[] = [];
+>;
+
+function* projectDirectWriteEffectsSteps(
+  ctx: ProjectionContext,
+  writtenValue: bigint,
+): Generator<"step", ProjectedFieldResult, void> {
   const shiftedVal = (writtenValue << ctx.shiftBits) & ctx.laneMask;
   const stray = shiftedVal & ~ctx.spec.definedMask & ctx.laneMask;
   if (ctx.spec.fields.length > 0 && stray !== 0n) {
@@ -391,31 +358,37 @@ const projectDirectWriteEffects = (
     });
     if (lim !== null) return err(lim);
   }
+  const activeMask = ctx.laneMask & ctx.spec.definedMask;
+  if (activeMask === 0n) return ok({ effects: [], touchedNames: [] });
+
+  const buckets = yield* getIndexedFieldBucketsSteps(ctx.spec.fields, ctx.acc);
   const allLaneRo =
     ctx.spec.registerAccess === "read-only" ||
-    isWhollyReadOnlyLane(ctx.spec.fields, ctx.laneMask);
-  for (const f of ctx.spec.fields) {
-    if ((maskRange64(f.lsb, f.msb) & ctx.laneMask) === 0n) continue;
-    touchedNames.push(f.name);
-    const effLim = emitSingleDirectWriteField(ctx, effects, f, {
+    (ctx.laneMask & buckets.nonReadOnlyMask) === 0n;
+  const overlapping = yield* collectOverlappingFieldsSteps(
+    buckets,
+    activeMask,
+    ctx.acc,
+  );
+  const effects: DecodedFieldEffect[] = [];
+  const touchedNames: string[] = [];
+  for (const entry of overlapping) {
+    if ((++ctx.acc.steps & 0x3ff) === 0) yield "step";
+    touchedNames.push(entry.spec.name);
+    const effLim = emitSingleDirectWriteField(ctx, effects, entry, {
       shiftedVal,
       allLaneRo,
     });
     if (effLim !== null) return err(effLim);
   }
   return ok({ effects, touchedNames });
-};
+}
 
-const projectRmwEffects = (
+function* projectRmwEffectsSteps(
   ctx: ProjectionContext,
   setMask: bigint,
   clearedMask: bigint,
-): Result<
-  { readonly effects: DecodedFieldEffect[]; readonly touchedNames: string[] },
-  ParseFailureError<"limit">
-> => {
-  const effects: DecodedFieldEffect[] = [];
-  const touchedNames: string[] = [];
+): Generator<"step", ProjectedFieldResult, void> {
   const shiftedSet = (setMask << ctx.shiftBits) & ctx.laneMask;
   const shiftedClr = (clearedMask << ctx.shiftBits) & ctx.laneMask;
   const stray =
@@ -430,11 +403,22 @@ const projectRmwEffects = (
     });
     if (lim !== null) return err(lim);
   }
-  for (const f of ctx.spec.fields) {
-    const m = maskRange64(f.lsb, f.msb);
+  const activeMask = (shiftedSet | shiftedClr) & ctx.spec.definedMask;
+  if (activeMask === 0n) return ok({ effects: [], touchedNames: [] });
+
+  const buckets = yield* getIndexedFieldBucketsSteps(ctx.spec.fields, ctx.acc);
+  const overlapping = yield* collectOverlappingFieldsSteps(
+    buckets,
+    activeMask,
+    ctx.acc,
+  );
+  const effects: DecodedFieldEffect[] = [];
+  const touchedNames: string[] = [];
+  for (const entry of overlapping) {
+    if ((++ctx.acc.steps & 0x3ff) === 0) yield "step";
+    const { spec: f, mask: m, fullMask } = entry;
     const fSet = (shiftedSet & m) >> BigInt(f.lsb);
     const fClr = (shiftedClr & m) >> BigInt(f.lsb);
-    if (fSet === 0n && fClr === 0n) continue;
     touchedNames.push(f.name);
     if (f.access === "read-only") {
       const lim = appendAnomalyCharged(ctx.acc, {
@@ -446,7 +430,6 @@ const projectRmwEffects = (
       });
       if (lim !== null) return err(lim);
     }
-    const fullMask = (1n << BigInt(f.msb - f.lsb + 1)) - 1n;
     const effLim = emitRmwFieldEffects(ctx.acc, effects, f, {
       fSet,
       fClr,
@@ -455,24 +438,29 @@ const projectRmwEffects = (
     if (effLim !== null) return err(effLim);
   }
   return ok({ effects, touchedNames });
-};
+}
 
-const projectPollEffects = (
+function* projectPollEffectsSteps(
   ctx: ProjectionContext,
   polledMask: bigint,
-): Result<
-  { readonly effects: DecodedFieldEffect[]; readonly touchedNames: string[] },
-  ParseFailureError<"limit">
-> => {
+): Generator<"step", ProjectedFieldResult, void> {
+  const shiftedPoll = (polledMask << ctx.shiftBits) & ctx.laneMask;
+  const activeMask = shiftedPoll & ctx.spec.definedMask;
+  if (activeMask === 0n) return ok({ effects: [], touchedNames: [] });
+
+  const buckets = yield* getIndexedFieldBucketsSteps(ctx.spec.fields, ctx.acc);
+  const overlapping = yield* collectOverlappingFieldsSteps(
+    buckets,
+    activeMask,
+    ctx.acc,
+  );
   const effects: DecodedFieldEffect[] = [];
   const touchedNames: string[] = [];
-  const shiftedPoll = (polledMask << ctx.shiftBits) & ctx.laneMask;
-  for (const f of ctx.spec.fields) {
-    const m = maskRange64(f.lsb, f.msb);
+  for (const entry of overlapping) {
+    if ((++ctx.acc.steps & 0x3ff) === 0) yield "step";
+    const { spec: f, mask: m, fullMask } = entry;
     const hit = (shiftedPoll & m) >> BigInt(f.lsb);
-    if (hit === 0n) continue;
     touchedNames.push(f.name);
-    const fullMask = (1n << BigInt(f.msb - f.lsb + 1)) - 1n;
     const effLim = appendFieldEffectCharged(ctx.acc, effects, {
       field_name: f.name,
       bit_range: `[${String(f.msb)}:${String(f.lsb)}]`,
@@ -484,9 +472,9 @@ const projectPollEffects = (
     if (effLim !== null) return err(effLim);
   }
   return ok({ effects, touchedNames });
-};
+}
 
-export const projectFieldEffects = (
+export function* projectFieldEffectsSteps(
   acc: EventAccumulator,
   binding: {
     readonly spec: SvdRegisterBitfieldSpec;
@@ -494,10 +482,7 @@ export const projectFieldEffects = (
   },
   ev: RawDecodedBitfieldEvent,
   coords: { readonly insnHex: string; readonly targetHex: string },
-): Result<
-  { readonly effects: DecodedFieldEffect[]; readonly touchedNames: string[] },
-  ParseFailureError<"limit">
-> => {
+): Generator<"step", ProjectedFieldResult, void> {
   const shiftBits = BigInt(binding.byteLaneOffset * 8);
   const laneMask = accessMaskForWidth(ev.accessBytes) << shiftBits;
   const ctx: ProjectionContext = {
@@ -509,13 +494,17 @@ export const projectFieldEffects = (
     targetHex: coords.targetHex,
   };
   if (ev.kind === "direct_constant_write" && ev.writtenValue !== null) {
-    return projectDirectWriteEffects(ctx, ev.writtenValue);
+    return yield* projectDirectWriteEffectsSteps(ctx, ev.writtenValue);
   }
   if (ev.kind === "read_modify_write") {
-    return projectRmwEffects(ctx, ev.setMask ?? 0n, ev.clearedMask ?? 0n);
+    return yield* projectRmwEffectsSteps(
+      ctx,
+      ev.setMask ?? 0n,
+      ev.clearedMask ?? 0n,
+    );
   }
   if (ev.kind === "status_poll_loop" && ev.polledMask !== null) {
-    return projectPollEffects(ctx, ev.polledMask);
+    return yield* projectPollEffectsSteps(ctx, ev.polledMask);
   }
   return ok({ effects: [], touchedNames: [] });
-};
+}

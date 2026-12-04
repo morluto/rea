@@ -18,7 +18,7 @@ import {
   chargeRepBytes,
   escapedUtf8Bytes,
   hasArchitectureSvdCoverage,
-  projectFieldEffects,
+  projectFieldEffectsSteps,
   resolveArchitectureSvdBinding,
   type EventAccumulator,
 } from "./firmwareRegisterBitfieldsProjection.js";
@@ -39,18 +39,22 @@ export interface InspectFirmwareRegisterBitfieldsOptions {
   readonly maxRepresentationBytes: number;
 }
 
-const attributeSvdEvent = (
+function* attributeSvdEventSteps(
   acc: EventAccumulator,
   ev: RawDecodedBitfieldEvent,
   coords: { readonly insnHex: string; readonly targetHex: string },
-): Result<
-  {
-    readonly peripheralName: string | null;
-    readonly registerName: string | null;
-    readonly decodedFields: DecodedFieldEffect[];
-  },
-  ParseFailureError<"limit">
-> => {
+): Generator<
+  "step",
+  Result<
+    {
+      readonly peripheralName: string | null;
+      readonly registerName: string | null;
+      readonly decodedFields: DecodedFieldEffect[];
+    },
+    ParseFailureError<"limit">
+  >,
+  void
+> {
   if (acc.svdCatalog === null) {
     return ok({ peripheralName: null, registerName: null, decodedFields: [] });
   }
@@ -66,12 +70,17 @@ const attributeSvdEvent = (
   if (binding.ambiguous) {
     if (!acc.seenAmbiguous.has(binding.registerAddress)) {
       acc.seenAmbiguous.add(binding.registerAddress);
+      const shown = binding.candidates.slice(0, 8).join(", ");
+      const more =
+        binding.candidates.length > 8
+          ? `, +${String(binding.candidates.length - 8)} more`
+          : "";
       const lim = appendAnomalyCharged(acc, {
         code: "ambiguous_svd_register_address",
         severity: "warning",
         instruction_address: coords.insnHex,
         target_address: coords.targetHex,
-        detail: `Address ${coords.targetHex} matches multiple CMSIS-SVD register definitions (${binding.candidates.join(", ")}); bitfield attribution remains null.`,
+        detail: `Address ${coords.targetHex} matches multiple CMSIS-SVD register definitions (${shown}${more}); bitfield attribution remains null.`,
       });
       if (lim !== null) return err(lim);
     }
@@ -85,7 +94,7 @@ const attributeSvdEvent = (
   );
   if (nameLim !== null) return err(nameLim);
 
-  const projected = projectFieldEffects(acc, binding, ev, coords);
+  const projected = yield* projectFieldEffectsSteps(acc, binding, ev, coords);
   if (!projected.ok) return projected;
 
   let touched = acc.touchedMap.get(binding.spec.address);
@@ -106,6 +115,7 @@ const attributeSvdEvent = (
   }
   touched.count += 1;
   for (const fn of projected.value.touchedNames) {
+    if ((++acc.steps & 0x3ff) === 0) yield "step";
     if (!touched.fields.has(fn)) {
       const fnLim = chargeRepBytes(acc, escapedUtf8Bytes(fn) + 4);
       if (fnLim !== null) return err(fnLim);
@@ -117,12 +127,12 @@ const attributeSvdEvent = (
     registerName,
     decodedFields: projected.value.effects,
   });
-};
+}
 
-const recordDecodedOperation = (
+function* recordDecodedOperationSteps(
   acc: EventAccumulator,
   ev: RawDecodedBitfieldEvent,
-): ParseFailureError<"limit"> | null => {
+): Generator<"step", ParseFailureError<"limit"> | null, void> {
   const targetHex = formatBitfieldHex(ev.targetAddress);
   const insnHex = formatBitfieldHex(ev.instructionAddress);
   if (ev.kind === "status_poll_loop" && ev.hasTimeoutGuard === false) {
@@ -136,7 +146,7 @@ const recordDecodedOperation = (
     if (lim !== null) return lim;
   }
 
-  const svdRes = attributeSvdEvent(acc, ev, { insnHex, targetHex });
+  const svdRes = yield* attributeSvdEventSteps(acc, ev, { insnHex, targetHex });
   if (!svdRes.ok) return svdRes.error;
   const opLim = chargeRepBytes(acc, 240);
   if (opLim !== null) return opLim;
@@ -163,7 +173,7 @@ const recordDecodedOperation = (
     decoded_fields: svdRes.value.decodedFields,
   });
   return null;
-};
+}
 
 const buildTouchedSlices = (
   touchedMap: EventAccumulator["touchedMap"],
@@ -336,11 +346,12 @@ export function* inspectFirmwareRegisterBitfieldsSteps(
     estimatedRepBytes: 640 + escapedUtf8Bytes(options.artifactPath) * 2,
     rmwCount: 0,
     pollCount: 0,
+    steps: 0,
   };
   const truncatedOps = decoded.omittedEvents;
   for (let i = 0; i < decoded.events.length; i += 1) {
-    if (i > 0 && (i & 0x3ff) === 0) yield "step";
-    const lim = recordDecodedOperation(acc, decoded.events[i]!);
+    if ((++acc.steps & 0x3ff) === 0) yield "step";
+    const lim = yield* recordDecodedOperationSteps(acc, decoded.events[i]!);
     if (lim !== null) return err(lim);
   }
   yield "step";

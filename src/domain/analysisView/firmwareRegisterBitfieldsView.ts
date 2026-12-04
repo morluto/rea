@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { ellipsisExcerpt } from "../excerpt.js";
 import { firmwareRegisterBitfieldsReportSchema } from "../firmware/firmwareRegisterBitfields.js";
 import { ok } from "../result.js";
 import {
@@ -46,6 +47,15 @@ export const firmwareRegisterBitfieldsViewItemsSchema = z.union([
   ),
 ]);
 
+const summaryTouchedRegisterPreviewSchema = z.strictObject({
+  target_address: z.string(),
+  peripheral_name: z.string(),
+  register_name: z.string(),
+  access_count: z.int().nonnegative(),
+  touched_field_count: z.int().nonnegative(),
+  sample_touched_field_names: z.array(z.string()),
+});
+
 export const firmwareRegisterBitfieldsSummarySchema =
   firmwareRegisterBitfieldsReportSchema
     .pick({
@@ -58,10 +68,7 @@ export const firmwareRegisterBitfieldsSummarySchema =
       counts: true,
     })
     .extend({
-      top_touched_registers: z.array(
-        firmwareRegisterBitfieldsReportSchema.shape.touched_svd_registers
-          .element,
-      ),
+      top_touched_registers: z.array(summaryTouchedRegisterPreviewSchema),
       top_anomalies: z.array(
         firmwareRegisterBitfieldsReportSchema.shape.anomalies.element,
       ),
@@ -95,8 +102,20 @@ export const projectFirmwareRegisterBitfieldsView = (
     coverage: r.coverage,
     svd_slicing: r.svd_slicing,
     counts: r.counts,
-    top_touched_registers: r.touched_svd_registers.slice(0, 8),
-    top_anomalies: r.anomalies.slice(0, 8),
+    top_touched_registers: r.touched_svd_registers.slice(0, 8).map((reg) => ({
+      target_address: reg.target_address,
+      peripheral_name: ellipsisExcerpt(reg.peripheral_name, 64),
+      register_name: ellipsisExcerpt(reg.register_name, 64),
+      access_count: reg.access_count,
+      touched_field_count: reg.touched_field_names.length,
+      sample_touched_field_names: reg.touched_field_names
+        .slice(0, 8)
+        .map((n) => ellipsisExcerpt(n, 64)),
+    })),
+    top_anomalies: r.anomalies.slice(0, 8).map((anom) => ({
+      ...anom,
+      detail: ellipsisExcerpt(anom.detail, 160),
+    })),
   };
   const shared = {
     ...viewParentIdentity(parent, "inspect_firmware_register_bitfields"),

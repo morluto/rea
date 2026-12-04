@@ -622,4 +622,46 @@ describe("inspectFirmwareRegisterBitfields derived-field reuse and streaming ope
       );
     }
   });
+
+  it("skips untouched SVD fields in O(1) via 64-bit lane indexing across dense byte writes", () => {
+    const manyBit0Xml = Array.from(
+      { length: 2000 },
+      (_, i) =>
+        `<field><name>B${String(i)}</name><bitOffset>0</bitOffset><bitWidth>1</bitWidth></field>`,
+    ).join("");
+    const bit0Svd = parseSvdBitfieldCatalog({
+      svdXml: `<device><name>D</name><peripherals><peripheral><name>P</name><baseAddress>0x40021000</baseAddress><registers><register><name>R</name><addressOffset>0</addressOffset><size>32</size><fields>${manyBit0Xml}</fields></register></registers></peripheral></peripherals></device>`,
+    });
+    expect(bit0Svd.ok).toBe(true);
+    if (bit0Svd.ok) {
+      const byteWrites = Buffer.alloc(10 + 256 * 2, 0);
+      byteWrites.writeUInt16LE(0xf241, 0); // movw r0, #0x1003
+      byteWrites.writeUInt16LE(0x0003, 2);
+      byteWrites.writeUInt16LE(0xf2c4, 4); // movt r0, #0x4002
+      byteWrites.writeUInt16LE(0x0002, 6);
+      byteWrites.writeUInt16LE(0x2100, 8); // movs r1, #0
+      for (let i = 0; i < 256; i += 1) {
+        byteWrites.writeUInt16LE(0x7001, 10 + i * 2); // strb r1, [r0, #0]
+      }
+      const laneRes = inspectFirmwareRegisterBitfields({
+        artifactPath: "/fw/lane3.bin",
+        artifactSha256: "9".repeat(64),
+        artifactSizeBytes: byteWrites.length,
+        architecture: "arm-thumb",
+        baseAddress: 0x0800_0000n,
+        scanOffset: 0,
+        scanBytes: byteWrites,
+        literalBytes: Buffer.alloc(0),
+        maxScanBytes: byteWrites.length,
+        svdCatalog: bit0Svd.value,
+        maxOperations: 512,
+        maxRepresentationBytes: 512_000,
+      });
+      expect(laneRes.ok).toBe(true);
+      if (laneRes.ok) {
+        expect(laneRes.value.operations).toHaveLength(256);
+        expect(laneRes.value.operations[0]?.decoded_fields).toEqual([]);
+      }
+    }
+  });
 });
