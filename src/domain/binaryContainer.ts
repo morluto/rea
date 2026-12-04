@@ -380,11 +380,7 @@ export const readInt64At = (
   bytes: Uint8Array,
   offset: number,
   little: boolean,
-): bigint => {
-  const lo = readUint32At(bytes, little ? offset : offset + 4, little);
-  const hi = readInt32At(bytes, little ? offset + 4 : offset, little);
-  return (BigInt(hi) << 32n) | BigInt(lo);
-};
+): bigint => BigInt.asIntN(64, readUint64At(bytes, offset, little));
 
 /** Reader that checks every structural range before decoding numeric fields. */
 export class BinaryReader {
