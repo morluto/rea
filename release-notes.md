@@ -53,6 +53,7 @@
 * **website:** add a footer with product and community links ([0a9eb0a](https://github.com/morluto/rea/commit/0a9eb0af6b17a89a03a2ee4bec4582edf173c456))
 * **website:** improve search reach and complete 27 language editions ([#16783](https://github.com/morluto/rea/issues/16783)) ([ca66ab6](https://github.com/morluto/rea/commit/ca66ab63baceffdc9f22bea9490c07aed179ca54))
 * **website:** offer the reader's language when the browser prefers another edition ([#16765](https://github.com/morluto/rea/issues/16765)) ([78ac4ae](https://github.com/morluto/rea/commit/78ac4ae5f678fbfb9e03e0cb73044ae91d6ddc39))
+* **website:** use the v2 social preview under a new image URL ([#16796](https://github.com/morluto/rea/issues/16796)) ([785883b](https://github.com/morluto/rea/commit/785883b01d586b0b1f6fe4f3b75c9298d849824d))
 
 
 ### Bug Fixes
@@ -769,6 +770,7 @@
 * **oci:** share referenced blob classification ([#16222](https://github.com/morluto/rea/issues/16222)) ([caa0935](https://github.com/morluto/rea/commit/caa0935064ede5f5ed304f7e2af22de0b946565e))
 * **openapi:** share path operation context ([#16309](https://github.com/morluto/rea/issues/16309)) ([5dd322b](https://github.com/morluto/rea/commit/5dd322bc9c595c97dfe2159cb1c93e58040cabba))
 * **ota:** share partition metadata projection ([#15473](https://github.com/morluto/rea/issues/15473)) ([97364a1](https://github.com/morluto/rea/commit/97364a1bda8be89661b4268b7bbb3bc9650b2f9b))
+* **ota:** share readable major-version decoding ([#16792](https://github.com/morluto/rea/issues/16792)) ([0363798](https://github.com/morluto/rea/commit/03637981800f43502d888411579e98514b236176))
 * **package:** reuse the archive membership index ([#16083](https://github.com/morluto/rea/issues/16083)) ([ac13b8f](https://github.com/morluto/rea/commit/ac13b8f3a64bde4c4a6d59f188411fd22c992d6d))
 * **package:** reuse the installed PTY capability probe ([#16080](https://github.com/morluto/rea/issues/16080)) ([f5e448a](https://github.com/morluto/rea/commit/f5e448aa73988a352c39890d0ab0106b6a52dfe7))
 * **package:** share the update CLI probe ([#16085](https://github.com/morluto/rea/issues/16085)) ([eeeb1f4](https://github.com/morluto/rea/commit/eeeb1f43d0fa25aa5ed65153af684fa158521259))
