@@ -64,10 +64,12 @@ export interface MicroSolverState {
   readonly is64Bit: boolean;
   readonly archMask: bigint;
   readonly isTargetMmio: (addr: bigint) => boolean;
+  readonly maxEvents: number;
   readonly regs: Map<number, RegFact>;
   readonly lastCounterStepByReg: Map<number, number>;
   readonly joinOffsets: Set<number>;
   readonly events: RawDecodedBitfieldEvent[];
+  omittedEvents: number;
   flags: FlagsFact | null;
   mipsDelayBarrier: number | "unknown" | null;
   lastGuardedExit: {
@@ -81,20 +83,37 @@ export const createMicroSolverState = (spec: {
   readonly hasZeroReg: boolean;
   readonly is64Bit: boolean;
   readonly isTargetMmio: (addr: bigint) => boolean;
+  readonly maxEvents?: number;
 }): MicroSolverState => ({
   ctx: spec.ctx,
   hasZeroReg: spec.hasZeroReg,
   is64Bit: spec.is64Bit,
   archMask: spec.is64Bit ? 0xffff_ffff_ffff_ffffn : 0xffff_ffffn,
   isTargetMmio: spec.isTargetMmio,
+  maxEvents: spec.maxEvents ?? Number.MAX_SAFE_INTEGER,
   regs: new Map(),
   lastCounterStepByReg: new Map(),
   joinOffsets: new Set(),
   events: [],
+  omittedEvents: 0,
   flags: null,
   mipsDelayBarrier: null,
   lastGuardedExit: null,
 });
+
+const trackJoinOffset = (st: MicroSolverState, targetOffset: number): void => {
+  if (targetOffset < st.ctx.scanOffset + st.ctx.scanBytes.length) {
+    st.joinOffsets.add(targetOffset);
+  }
+};
+
+const canRetainEvent = (st: MicroSolverState): boolean => {
+  if (st.events.length >= st.maxEvents) {
+    st.omittedEvents += 1;
+    return false;
+  }
+  return true;
+};
 
 export const resetControlFlowState = (st: MicroSolverState): void => {
   st.regs.clear();
@@ -115,7 +134,7 @@ export const recordControlJump = (
   forwardTargetOff?: number,
 ): void => {
   resetControlFlowState(st);
-  if (forwardTargetOff !== undefined) st.joinOffsets.add(forwardTargetOff);
+  if (forwardTargetOff !== undefined) trackJoinOffset(st, forwardTargetOff);
 };
 
 export const accessMaskForWidth = (width: AccessByteWidth): bigint => {
@@ -329,6 +348,15 @@ export const recordMmioLoad = (
   }
 };
 
+const baseNullEvent = {
+  writtenValue: null,
+  setMask: null,
+  clearedMask: null,
+  polledMask: null,
+  pollCondition: null,
+  hasTimeoutGuard: null,
+} as const;
+
 export const recordMmioStore = (
   st: MicroSolverState,
   spec: {
@@ -350,36 +378,29 @@ export const recordMmioStore = (
   ) {
     const sMask = valFlow.setMask & laneMask;
     const cMask = valFlow.clearMask & laneMask;
-    if (sMask !== 0n || cMask !== 0n) {
+    if ((sMask !== 0n || cMask !== 0n) && canRetainEvent(st)) {
       st.events.push({
+        ...baseNullEvent,
         kind: "read_modify_write",
         instructionOffset: spec.fileOff,
         instructionAddress: spec.pc,
         targetAddress: maskedAddr,
         accessBytes: spec.accessBytes,
-        writtenValue: null,
         setMask: sMask,
         clearedMask: cMask,
-        polledMask: null,
-        pollCondition: null,
-        hasTimeoutGuard: null,
       });
     }
     return;
   }
-  if (valFlow?.kind === "const") {
+  if (valFlow?.kind === "const" && canRetainEvent(st)) {
     st.events.push({
+      ...baseNullEvent,
       kind: "direct_constant_write",
       instructionOffset: spec.fileOff,
       instructionAddress: spec.pc,
       targetAddress: maskedAddr,
       accessBytes: spec.accessBytes,
       writtenValue: valFlow.value & laneMask,
-      setMask: null,
-      clearedMask: null,
-      polledMask: null,
-      pollCondition: null,
-      hasTimeoutGuard: null,
     });
   }
 };
@@ -389,17 +410,13 @@ export const recordForwardCondExit = (
   targetOffset: number,
   condReg: number | "flags",
 ): void => {
-  st.joinOffsets.add(targetOffset);
-  if (condReg === "flags") {
-    if (st.flags?.kind === "counter") {
-      st.lastGuardedExit = {
-        stepOffset: st.flags.stepOffset,
-        exitTargetOffset: targetOffset,
-      };
-    }
-    return;
-  }
-  const stepOff = st.lastCounterStepByReg.get(condReg);
+  trackJoinOffset(st, targetOffset);
+  const stepOff =
+    condReg === "flags"
+      ? st.flags?.kind === "counter"
+        ? st.flags.stepOffset
+        : undefined
+      : st.lastCounterStepByReg.get(condReg);
   if (stepOff !== undefined) {
     st.lastGuardedExit = {
       stepOffset: stepOff,
@@ -441,25 +458,25 @@ export const recordBackwardCondBranch = (
         : null
       : extractRegPollSource(getRegFact(st, spec.condSource));
   if (pollSrc === null || spec.targetOffset > pollSrc.loadOffset) return;
-  const guarded =
-    st.lastGuardedExit !== null &&
-    st.lastGuardedExit.stepOffset >= spec.targetOffset &&
-    st.lastGuardedExit.exitTargetOffset > spec.fileOff;
-  st.events.push({
-    kind: "status_poll_loop",
-    instructionOffset: spec.fileOff,
-    instructionAddress: spec.pc,
-    targetAddress: pollSrc.originAddr,
-    accessBytes: pollSrc.accessBytes,
-    writtenValue: null,
-    setMask: null,
-    clearedMask: null,
-    polledMask: pollSrc.mask,
-    pollCondition: spec.branchWhenZero
-      ? "wait_until_any_set"
-      : "wait_until_all_clear",
-    hasTimeoutGuard: guarded,
-  });
+  if (canRetainEvent(st)) {
+    const guarded =
+      st.lastGuardedExit !== null &&
+      st.lastGuardedExit.stepOffset >= spec.targetOffset &&
+      st.lastGuardedExit.exitTargetOffset > spec.fileOff;
+    st.events.push({
+      ...baseNullEvent,
+      kind: "status_poll_loop",
+      instructionOffset: spec.fileOff,
+      instructionAddress: spec.pc,
+      targetAddress: pollSrc.originAddr,
+      accessBytes: pollSrc.accessBytes,
+      polledMask: pollSrc.mask,
+      pollCondition: spec.branchWhenZero
+        ? "wait_until_any_set"
+        : "wait_until_all_clear",
+      hasTimeoutGuard: guarded,
+    });
+  }
   if (spec.condSource === "flags") st.flags = null;
 };
 

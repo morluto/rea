@@ -314,6 +314,7 @@ export function* inspectFirmwareRegisterBitfieldsSteps(
     literalBytes: options.literalBytes,
     scanOffset: options.scanOffset,
     baseAddress: options.baseAddress,
+    maxOperations: options.maxOperations,
     hasExplicitSvdAddress: (addr) =>
       options.svdCatalog !== null &&
       hasArchitectureSvdCoverage(
@@ -336,15 +337,10 @@ export function* inspectFirmwareRegisterBitfieldsSteps(
     rmwCount: 0,
     pollCount: 0,
   };
-  let truncatedOps = 0;
+  const truncatedOps = decoded.omittedEvents;
   for (let i = 0; i < decoded.events.length; i += 1) {
     if (i > 0 && (i & 0x3ff) === 0) yield "step";
-    const ev = decoded.events[i]!;
-    if (acc.operations.length >= options.maxOperations) {
-      truncatedOps += 1;
-      continue;
-    }
-    const lim = recordDecodedOperation(acc, ev);
+    const lim = recordDecodedOperation(acc, decoded.events[i]!);
     if (lim !== null) return err(lim);
   }
   yield "step";

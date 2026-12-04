@@ -51,6 +51,8 @@ export interface ResolvedRegisterEntry {
   readonly byteWidth: number;
   readonly regAccess: SvdAccessMode;
   readonly definedMask: bigint;
+  readonly maxFieldMsb: number;
+  readonly allFieldsHaveExplicitAccess: boolean;
   readonly fields: readonly SvdBitfieldSpec[];
 }
 
@@ -75,52 +77,82 @@ interface ResolveContext {
   readonly regVisiting: Set<string>;
   readonly unresolved: Set<string>;
   readonly budget: SvdCharBudget;
+  steps: number;
 }
 
-const mergeRegisterFields = (
+interface MergedFieldsSummary {
+  readonly fields: readonly SvdBitfieldSpec[];
+  readonly definedMask: bigint;
+  readonly maxFieldMsb: number;
+  readonly allFieldsHaveExplicitAccess: boolean;
+}
+
+const copyFilteredFieldSliceSteps = function* (
+  ctx: ResolveContext,
+  source: readonly SvdBitfieldSpec[],
+  dst: {
+    readonly maxBit: number;
+    readonly regAccess: SvdAccessMode;
+    readonly byName: Map<string, SvdBitfieldSpec>;
+  },
+): Generator<"step", ParseFailureError<"limit"> | null, void> {
+  for (const f of source) {
+    if ((++ctx.steps & 0x3ff) === 0) yield "step";
+    const cost = f.msb >= dst.maxBit ? 4 : f.name.length + 16;
+    const lim = chargeSvdChars(ctx.budget, cost);
+    if (lim !== null) return lim;
+    if (f.msb < dst.maxBit) {
+      dst.byName.set(f.name, { ...f, access: f.ownAccess ?? dst.regAccess });
+    }
+  }
+  return null;
+};
+
+function* mergeRegisterFieldsSteps(
+  ctx: ResolveContext,
   baseResolved: ResolvedRegisterEntry | null,
   ownFields: readonly SvdBitfieldSpec[],
-  spec: {
-    readonly byteWidth: number;
-    readonly regAccess: SvdAccessMode;
-    readonly budget: SvdCharBudget;
-  },
-): Result<
-  {
-    readonly fields: readonly SvdBitfieldSpec[];
-    readonly definedMask: bigint;
-  },
-  ParseFailureError<"limit">
-> => {
+  spec: { readonly byteWidth: number; readonly regAccess: SvdAccessMode },
+): Generator<
+  "step",
+  Result<MergedFieldsSummary, ParseFailureError<"limit">>,
+  void
+> {
   const maxBit = spec.byteWidth * 8;
-  const baseFields = baseResolved?.fields ?? [];
   if (
     ownFields.length === 0 &&
     baseResolved !== null &&
-    baseFields.every(
-      (f) => f.msb < maxBit && f.access === (f.ownAccess ?? spec.regAccess),
-    )
+    baseResolved.maxFieldMsb < maxBit &&
+    (baseResolved.regAccess === spec.regAccess ||
+      baseResolved.allFieldsHaveExplicitAccess)
   ) {
-    return ok({ fields: baseFields, definedMask: baseResolved.definedMask });
+    return ok(baseResolved);
   }
-  const byName = new Map<string, SvdBitfieldSpec>();
-  for (const f of baseFields) {
-    if (f.msb >= maxBit) continue;
-    const lim = chargeSvdChars(spec.budget, f.name.length + 16);
-    if (lim !== null) return err(lim);
-    byName.set(f.name, { ...f, access: f.ownAccess ?? spec.regAccess });
-  }
-  for (const f of ownFields) {
-    if (f.msb >= maxBit) continue;
-    const lim = chargeSvdChars(spec.budget, f.name.length + 16);
-    if (lim !== null) return err(lim);
-    byName.set(f.name, { ...f, access: f.ownAccess ?? spec.regAccess });
-  }
-  const fields = [...byName.values()].sort((a, b) => a.lsb - b.lsb);
+  const dst = {
+    maxBit,
+    regAccess: spec.regAccess,
+    byName: new Map<string, SvdBitfieldSpec>(),
+  };
+  const baseLim = yield* copyFilteredFieldSliceSteps(
+    ctx,
+    baseResolved?.fields ?? [],
+    dst,
+  );
+  if (baseLim !== null) return err(baseLim);
+  const ownLim = yield* copyFilteredFieldSliceSteps(ctx, ownFields, dst);
+  if (ownLim !== null) return err(ownLim);
+
+  const fields = [...dst.byName.values()].sort((a, b) => a.lsb - b.lsb);
   let definedMask = 0n;
-  for (const f of fields) definedMask |= maskRange64(f.lsb, f.msb);
-  return ok({ fields, definedMask });
-};
+  let maxFieldMsb = -1;
+  let allFieldsHaveExplicitAccess = true;
+  for (const f of fields) {
+    definedMask |= maskRange64(f.lsb, f.msb);
+    if (f.msb > maxFieldMsb) maxFieldMsb = f.msb;
+    if (f.ownAccess === null) allFieldsHaveExplicitAccess = false;
+  }
+  return ok({ fields, definedMask, maxFieldMsb, allFieldsHaveExplicitAccess });
+}
 
 type ResolveTask =
   | {
@@ -152,20 +184,21 @@ const getOrCreateScope = (
   return created;
 };
 
-const finalizeResolvedRegister = (
+function* finalizeResolvedRegisterSteps(
   ctx: ResolveContext,
   scope: PeriphScopeState,
   raw: RawRegisterEntry,
   baseResolved: ResolvedRegisterEntry | null,
-): ParseFailureError<"limit"> | null => {
+): Generator<"step", ParseFailureError<"limit"> | null, void> {
   const regAccess =
     raw.ownAccess ?? baseResolved?.regAccess ?? raw.inheritedAccess;
   const byteWidth =
     raw.ownByteWidth ?? baseResolved?.byteWidth ?? raw.inheritedByteWidth;
-  const merged = mergeRegisterFields(
+  const merged = yield* mergeRegisterFieldsSteps(
+    ctx,
     baseResolved,
     raw.hasOwnFields ? raw.ownFields : [],
-    { byteWidth, regAccess, budget: ctx.budget },
+    { byteWidth, regAccess },
   );
   if (!merged.ok) return merged.error;
   scope.localResolved.set(raw.regName, {
@@ -174,10 +207,12 @@ const finalizeResolvedRegister = (
     byteWidth,
     regAccess,
     definedMask: merged.value.definedMask,
+    maxFieldMsb: merged.value.maxFieldMsb,
+    allFieldsHaveExplicitAccess: merged.value.allFieldsHaveExplicitAccess,
     fields: merged.value.fields,
   });
   return null;
-};
+}
 
 const parseDerivedRegRef = (scopeName: string, targetRef: string) => {
   const dotIdx = targetRef.indexOf(".");
@@ -186,12 +221,12 @@ const parseDerivedRegRef = (scopeName: string, targetRef: string) => {
     : { pName: scopeName, rName: targetRef };
 };
 
-const finishRegTask = (
+function* finishRegTaskSteps(
   ctx: ResolveContext,
   scope: PeriphScopeState,
   raw: RawRegisterEntry,
   visitKey: string,
-): ParseFailureError<"limit"> | null => {
+): Generator<"step", ParseFailureError<"limit"> | null, void> {
   ctx.regVisiting.delete(visitKey);
   const { pName, rName } = parseDerivedRegRef(
     scope.periphName,
@@ -208,18 +243,18 @@ const finishRegTask = (
     scope.localResolved.set(raw.regName, null);
     return null;
   }
-  return finalizeResolvedRegister(ctx, scope, raw, baseResolved);
-};
+  return yield* finalizeResolvedRegisterSteps(ctx, scope, raw, baseResolved);
+}
 
-const stepRegTask = (
+function* stepRegTaskSteps(
   ctx: ResolveContext,
   stack: ResolveTask[],
   task: Extract<ResolveTask, { readonly kind: "reg" }>,
-): ParseFailureError<"limit"> | null => {
+): Generator<"step", ParseFailureError<"limit"> | null, void> {
   const { scope, raw } = task;
   const visitKey = `${scope.periphName}.${raw.regName}`;
   if (task.stage === "finish") {
-    return finishRegTask(ctx, scope, raw, visitKey);
+    return yield* finishRegTaskSteps(ctx, scope, raw, visitKey);
   }
   if (scope.localResolved.has(raw.regName)) return null;
   if (ctx.regVisiting.has(visitKey)) {
@@ -228,7 +263,7 @@ const stepRegTask = (
     return null;
   }
   if (raw.derivedFrom === null) {
-    return finalizeResolvedRegister(ctx, scope, raw, null);
+    return yield* finalizeResolvedRegisterSteps(ctx, scope, raw, null);
   }
   const lim = chargeSvdChars(ctx.budget, raw.derivedFrom.length + 12);
   if (lim !== null) return lim;
@@ -237,10 +272,7 @@ const stepRegTask = (
     scope.periphName,
     raw.derivedFrom,
   );
-  const targetPeriph =
-    pName === scope.periphName
-      ? ctx.rawByName.get(scope.periphName)
-      : ctx.rawByName.get(pName);
+  const targetPeriph = ctx.rawByName.get(pName);
   const targetScope =
     pName === scope.periphName
       ? scope
@@ -271,26 +303,27 @@ const stepRegTask = (
     });
   }
   return null;
-};
+}
 
-const stepPeriphBuild = (
+function* stepPeriphBuildSteps(
   ctx: ResolveContext,
   p: RawPeriph,
-): ParseFailureError<"limit"> | null => {
+): Generator<"step", ParseFailureError<"limit"> | null, void> {
   if (!ctx.periphVisiting.has(p.name)) return null;
   ctx.periphVisiting.delete(p.name);
   const mergedByName = new Map<string, ResolvedRegisterEntry>();
-  if (p.derivedFrom !== null) {
-    const parentMap = ctx.periphMemo.get(p.derivedFrom);
-    if (parentMap !== undefined) {
-      for (const [rName, rEntry] of parentMap) {
-        const copyLim = chargeSvdChars(
-          ctx.budget,
-          p.name.length + rName.length + 16,
-        );
-        if (copyLim !== null) return copyLim;
-        mergedByName.set(rName, rEntry);
-      }
+  const parentMap =
+    p.derivedFrom === null ? undefined : ctx.periphMemo.get(p.derivedFrom);
+  if (parentMap !== undefined) {
+    for (const [rName, rEntry] of parentMap) {
+      ctx.steps += 1;
+      if ((ctx.steps & 0x3ff) === 0) yield "step";
+      const copyLim = chargeSvdChars(
+        ctx.budget,
+        p.name.length + rName.length + 16,
+      );
+      if (copyLim !== null) return copyLim;
+      mergedByName.set(rName, rEntry);
     }
   }
   const scope = getOrCreateScope(ctx, p);
@@ -300,15 +333,15 @@ const stepPeriphBuild = (
   }
   ctx.periphMemo.set(p.name, mergedByName);
   return null;
-};
+}
 
-const stepPeriphTask = (
+function* stepPeriphTaskSteps(
   ctx: ResolveContext,
   stack: ResolveTask[],
   task: Extract<ResolveTask, { readonly kind: "periph" }>,
-): ParseFailureError<"limit"> | null => {
+): Generator<"step", ParseFailureError<"limit"> | null, void> {
   const { p } = task;
-  if (task.stage === "build") return stepPeriphBuild(ctx, p);
+  if (task.stage === "build") return yield* stepPeriphBuildSteps(ctx, p);
   if (ctx.periphMemo.has(p.name)) return null;
 
   const hopLim = chargeSvdChars(ctx.budget, p.name.length + 16);
@@ -343,7 +376,7 @@ const stepPeriphTask = (
     });
   }
   return null;
-};
+}
 
 function* resolvePeripheralMapSteps(
   ctx: ResolveContext,
@@ -357,15 +390,14 @@ function* resolvePeripheralMapSteps(
   void
 > {
   const stack: ResolveTask[] = [{ kind: "periph", p: startP, stage: "enter" }];
-  let steps = 0;
   while (stack.length > 0) {
-    steps += 1;
-    if ((steps & 0x3ff) === 0) yield "step";
+    ctx.steps += 1;
+    if ((ctx.steps & 0x3ff) === 0) yield "step";
     const task = stack.pop()!;
     const lim =
       task.kind === "periph"
-        ? stepPeriphTask(ctx, stack, task)
-        : stepRegTask(ctx, stack, task);
+        ? yield* stepPeriphTaskSteps(ctx, stack, task)
+        : yield* stepRegTaskSteps(ctx, stack, task);
     if (lim !== null) return err(lim);
   }
   return ok(ctx.periphMemo.get(startP.name) ?? new Map());
@@ -442,41 +474,39 @@ export function* buildResolvedSvdCatalogSteps(
     regVisiting: new Set(),
     unresolved: new Set(),
     budget,
+    steps: 0,
   };
   const rawByAddress = new Map<bigint, RawAddrEntry>();
   // not-an-allowance: count of parsed SVD register descriptors
   let totalRegistersParsed = 0;
-  let steps = 0;
   for (const p of rawList) {
     const merged = yield* resolvePeripheralMapSteps(ctx, p);
     if (!merged.ok) return merged;
     for (const r of merged.value.values()) {
       totalRegistersParsed += 1;
-      steps += 1;
-      if ((steps & 0x3ff) === 0) yield "step";
+      ctx.steps += 1;
+      if ((ctx.steps & 0x3ff) === 0) yield "step";
       const lim = insertRegisterIntoAddressMap(rawByAddress, p, r, budget);
       if (lim !== null) return err(lim);
     }
   }
+  const lexSort = (s: ReadonlySet<string>): string[] =>
+    [...s].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
   const byAddress = new Map<
     bigint,
-    | { readonly ambiguous: false; readonly spec: SvdRegisterBitfieldSpec }
-    | {
-        readonly ambiguous: true;
-        readonly byteWidth: number;
-        readonly candidates: readonly string[];
-      }
+    ParsedSvdBitfieldCatalog["byAddress"] extends ReadonlyMap<bigint, infer V>
+      ? V
+      : never
   >();
   for (const [addr, entry] of rawByAddress) {
+    if ((++ctx.steps & 0x3ff) === 0) yield "step";
     byAddress.set(
       addr,
       entry.ambiguous
         ? {
             ambiguous: true,
             byteWidth: entry.byteWidth,
-            candidates: [...entry.candidateSet].sort((a, b) =>
-              a < b ? -1 : a > b ? 1 : 0,
-            ),
+            candidates: lexSort(entry.candidateSet),
           }
         : entry,
     );
@@ -484,8 +514,6 @@ export function* buildResolvedSvdCatalogSteps(
   return ok({
     totalRegistersParsed,
     byAddress,
-    unresolvedDerivedFrom: [...ctx.unresolved].sort((a, b) =>
-      a < b ? -1 : a > b ? 1 : 0,
-    ),
+    unresolvedDerivedFrom: lexSort(ctx.unresolved),
   });
 }

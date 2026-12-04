@@ -24,9 +24,11 @@ describe("inspect_firmware_register_bitfields CLI and MCP parity", () => {
     const stmPath = join(dir, "stm32.bin");
     const rvPath = join(dir, "rv32.bin");
     const mipsPath = join(dir, "mips.bin");
+    const svdJsonPath = join(dir, "rcc.svd.json");
     await writeFile(stmPath, buildThumbRmwAndPollImage());
     await writeFile(rvPath, buildRiscvRmwAndGuardedPollImage());
     await writeFile(mipsPath, buildMips32RmwImage());
+    await writeFile(svdJsonPath, JSON.stringify(SAMPLE_RCC_SVD_XML), "utf8");
 
     const session = createTestBinarySession(() => {
       throw new Error("No deep provider should start");
@@ -96,6 +98,8 @@ describe("inspect_firmware_register_bitfields CLI and MCP parity", () => {
         "riscv32",
         "--base-address",
         "0x80000000",
+        "--svd-xml",
+        svdJsonPath,
         "--format",
         "json",
       ],
@@ -111,9 +115,13 @@ describe("inspect_firmware_register_bitfields CLI and MCP parity", () => {
     );
     expect(cliExit).toBe(0);
     const cliParsed = JSON.parse(cliStdout) as {
-      normalized_result: { counts: { rmw_operation_count: number } };
+      normalized_result: {
+        counts: { rmw_operation_count: number };
+        svd_slicing: { supplied: boolean };
+      };
     };
     expect(cliParsed.normalized_result.counts.rmw_operation_count).toBe(1);
+    expect(cliParsed.normalized_result.svd_slicing.supplied).toBe(true);
 
     const bundlePath = join(dir, "bitfields-bundle.json");
     let mipsExit = 0;

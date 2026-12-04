@@ -386,6 +386,7 @@ function* decodeArmA32Stream(
 
 export interface DecodedBitfieldStream {
   readonly events: readonly RawDecodedBitfieldEvent[];
+  readonly omittedEvents: number;
   readonly consumedBytes: number;
 }
 
@@ -396,6 +397,7 @@ export function* decodeHardwareBitfieldEventsSteps(options: {
   readonly literalBytes: Buffer;
   readonly scanOffset: number;
   readonly baseAddress: bigint;
+  readonly maxOperations?: number;
   readonly hasExplicitSvdAddress: (addr: bigint) => boolean;
 }): Generator<"step", DecodedBitfieldStream, void> {
   const ctx: FrontendScanContext = {
@@ -411,6 +413,9 @@ export function* decodeHardwareBitfieldEventsSteps(options: {
       options.architecture === "riscv64" ||
       options.architecture === "mips32le",
     is64Bit: options.architecture === "riscv64",
+    ...(options.maxOperations === undefined
+      ? {}
+      : { maxEvents: options.maxOperations }),
     isTargetMmio: (addr) =>
       options.hasExplicitSvdAddress(addr) ||
       isPlausibleMmioAddr(options.architecture, addr),
@@ -425,5 +430,5 @@ export function* decodeHardwareBitfieldEventsSteps(options: {
           ? yield* decodeMips32Stream(st)
           : yield* decodeArmA32Stream(st);
 
-  return { events: st.events, consumedBytes };
+  return { events: st.events, omittedEvents: st.omittedEvents, consumedBytes };
 }

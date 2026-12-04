@@ -723,6 +723,13 @@ export const registerBinaryDiagnosticsCommands = (
       description:
         "Decode bare-metal MMIO bitfield writes, read-modify-write bitmasks, status-poll loops, and touch-only CMSIS-SVD slices across ARM, RISC-V, and MIPS32",
       ...singleCallerPath,
+      // Vendor CMSIS-SVD files often span multi-megabyte XML documents that
+      // exceed host command-line limits, so accept an inline JSON string, a
+      // JSON file path, or '-' (stdin).
+      jsonInputs: {
+        svd_xml:
+          "svdXml must be an inline JSON string, a JSON file path, or '-' for stdin",
+      },
       evidenceDelivery: true,
       fields: {
         path: { description: "Local bare-metal firmware binary" },
@@ -738,7 +745,7 @@ export const registerBinaryDiagnosticsCommands = (
         },
         svd_xml: {
           description:
-            "Optional CMSIS-SVD XML text for touch-only register and bitfield slicing",
+            "Optional CMSIS-SVD XML as an inline JSON string, a JSON file path, or '-' for stdin",
         },
         max_scan_bytes: {
           description: "Maximum instruction bytes examined from scan_offset",

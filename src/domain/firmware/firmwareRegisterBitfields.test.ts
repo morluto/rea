@@ -554,3 +554,72 @@ describe("inspectFirmwareRegisterBitfields follow-up invariants", () => {
     }
   });
 });
+
+describe("inspectFirmwareRegisterBitfields derived-field reuse and streaming operation cap", () => {
+  it("reuses compatible derived register field arrays in O(1), charges narrowed field filters, and bounds raw decoded events by max_operations", () => {
+    const baseFieldsXml = Array.from(
+      { length: 64 },
+      (_, i) =>
+        `<field><name>F${String(i)}</name><bitOffset>${String(i % 32)}</bitOffset><bitWidth>1</bitWidth></field>`,
+    ).join("");
+    const sharedSvd = parseSvdBitfieldCatalog({
+      svdXml: `<device><name>D</name><peripherals><peripheral><name>P</name><baseAddress>0x40000000</baseAddress><registers><register><name>BASE</name><addressOffset>0</addressOffset><size>32</size><fields>${baseFieldsXml}</fields></register><register derivedFrom="BASE"><name>ARR%s</name><dim>128</dim><dimIncrement>4</dimIncrement><addressOffset>0x10</addressOffset></register></registers></peripheral></peripherals></device>`,
+    });
+    expect(sharedSvd.ok).toBe(true);
+    if (sharedSvd.ok) {
+      const b = sharedSvd.value.byAddress.get(0x4000_0000n);
+      const a0 = sharedSvd.value.byAddress.get(0x4000_0010n);
+      const a1 = sharedSvd.value.byAddress.get(0x4000_0014n);
+      expect(b?.ambiguous === false && a0?.ambiguous === false).toBe(true);
+      if (
+        b?.ambiguous === false &&
+        a0?.ambiguous === false &&
+        a1?.ambiguous === false
+      ) {
+        expect(a0.spec.fields).toBe(b.spec.fields);
+        expect(a1.spec.fields).toBe(b.spec.fields);
+      }
+    }
+
+    // Narrowing <size>8</size> forces filtering of inherited fields with msb >= 8, which must charge max_svd_expanded_chars
+    const narrowedSvd = parseSvdBitfieldCatalog({
+      svdXml: `<device><name>D</name><peripherals><peripheral><name>P</name><baseAddress>0x40000000</baseAddress><registers><register><name>BASE</name><addressOffset>0</addressOffset><size>32</size><fields>${Array.from({ length: 80 }, (_, i) => `<field><name>H${String(i)}</name><bitOffset>16</bitOffset><bitWidth>1</bitWidth></field>`).join("")}</fields></register><register derivedFrom="BASE"><name>N%s</name><dim>64</dim><dimIncrement>4</dimIncrement><addressOffset>0x10</addressOffset><size>8</size></register></registers></peripheral></peripherals></device>`,
+      maxExpandedChars: 8_000,
+    });
+    expect(narrowedSvd.ok).toBe(false);
+
+    // Thumb stream: MOVW r0, #0x1000; MOVT r0, #0x4002; MOVS r1, #1; followed by 4,000 `STR r1, [r0]` (0x6001)
+    // With maxOperations: 1, decoder retains only 1 event and counts the remaining 3,999 omitted operations.
+    const repeatStores = Buffer.alloc(10 + 4000 * 2, 0);
+    repeatStores.writeUInt16LE(0xf241, 0); // movw r0, #0x1000
+    repeatStores.writeUInt16LE(0x0000, 2);
+    repeatStores.writeUInt16LE(0xf2c4, 4); // movt r0, #0x4002
+    repeatStores.writeUInt16LE(0x0002, 6);
+    repeatStores.writeUInt16LE(0x2101, 8); // movs r1, #1
+    for (let i = 0; i < 4000; i += 1) {
+      repeatStores.writeUInt16LE(0x6001, 10 + i * 2); // str r1, [r0, #0]
+    }
+    const cappedRes = inspectFirmwareRegisterBitfields({
+      artifactPath: "/fw/repeat_str.bin",
+      artifactSha256: "8".repeat(64),
+      artifactSizeBytes: repeatStores.length,
+      architecture: "arm-thumb",
+      baseAddress: 0x0800_0000n,
+      scanOffset: 0,
+      scanBytes: repeatStores,
+      literalBytes: Buffer.alloc(0),
+      maxScanBytes: repeatStores.length,
+      svdCatalog: null,
+      maxOperations: 1,
+      maxRepresentationBytes: 65_536,
+    });
+    expect(cappedRes.ok).toBe(true);
+    if (cappedRes.ok) {
+      expect(cappedRes.value.operations).toHaveLength(1);
+      expect(cappedRes.value.counts.operation_count).toBe(1);
+      expect(cappedRes.value.limitations.some((l) => l.includes("3999"))).toBe(
+        true,
+      );
+    }
+  });
+});
