@@ -623,6 +623,7 @@
 * **gradle:** retain validated variant rows for projection ([#16727](https://github.com/morluto/rea/issues/16727)) ([1acbf9b](https://github.com/morluto/rea/commit/1acbf9b4d3612f053efbc4825c36faa1c12365a7))
 * **gradle:** share variant row projection ([#16277](https://github.com/morluto/rea/issues/16277)) ([400d282](https://github.com/morluto/rea/commit/400d282848b43cbbdd54a2e5f341be3133efd713))
 * **graphql:** retain facts when charging their budget ([#15960](https://github.com/morluto/rea/issues/15960)) ([646e41d](https://github.com/morluto/rea/commit/646e41d3400b29f060ed8fd05d745cbdc8e04970))
+* **graphql:** reuse recorded operation definitions ([#16826](https://github.com/morluto/rea/issues/16826)) ([754b2c3](https://github.com/morluto/rea/commit/754b2c3c5ea326d51c3d964af55da807dcd3d617))
 * **graphql:** share collection page selector context ([#15904](https://github.com/morluto/rea/issues/15904)) ([8e5031b](https://github.com/morluto/rea/commit/8e5031b2e51fc5ab15051691aeb8174cbb974921))
 * **graphql:** share required view fields ([#16406](https://github.com/morluto/rea/issues/16406)) ([6fff8e5](https://github.com/morluto/rea/commit/6fff8e57835576d168ea87a31b2acf27ba6b3e89))
 * **graph:** share version relationship pair indexing ([#16810](https://github.com/morluto/rea/issues/16810)) ([42c9047](https://github.com/morluto/rea/commit/42c90474cb0b560d6a5bcade6f4ec57d625353d7))
