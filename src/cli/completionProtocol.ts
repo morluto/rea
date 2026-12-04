@@ -195,6 +195,7 @@ const enumValues = (field: z.ZodType): readonly string[] | undefined => {
   const type = declaredOptionType(field);
   if (type instanceof z.ZodArray) {
     // Each occurrence appends one raw string to the array.
+    if (!(type.element instanceof z.ZodType)) return undefined;
     const element = declaredOptionType(type.element);
     return element instanceof z.ZodEnum
       ? element.options.filter((value) => typeof value === "string")
