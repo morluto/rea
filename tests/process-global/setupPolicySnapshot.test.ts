@@ -34,6 +34,10 @@ import {
 } from "../../src/application/SetupClientConfiguration.js";
 import type { SetupClient } from "../../src/application/SupportedClients.js";
 import { supportedClientRegistrationProfile } from "../fixtures/clientRegistrationProfile.js";
+import {
+  ownedPackageCommand,
+  ownedPackageRegistration,
+} from "../fixtures/ownedPackageRegistration.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 
 afterEach(() => {
@@ -64,16 +68,16 @@ it.each(["inspect", "configure"] as const)(
     refresh.afterDiscovery = () => writeFile(configPath, repaired);
     if (operation === "inspect") {
       expect(
-        await inspectClientConfiguration(client, {}, ["rea", "mcp"]),
+        await inspectClientConfiguration(client, {}, ownedPackageCommand),
       ).toMatchObject({ status: "update" });
       expect(await readFile(configPath, "utf8")).toBe(repaired);
     } else {
       expect(
-        await configureClientConfiguration(client, {}, ["rea", "mcp"]),
+        await configureClientConfiguration(client, {}, ownedPackageCommand),
       ).toMatchObject({ status: "configured" });
       expect(JSON.parse(await readFile(configPath, "utf8"))).toMatchObject({
         caller_setting: true,
-        mcpServers: { rea: { command: "rea", args: ["mcp"] } },
+        mcpServers: { rea: ownedPackageRegistration },
       });
       expect(await readFile(`${configPath}.rea.backup`, "utf8")).toBe(repaired);
     }
@@ -93,6 +97,7 @@ it("rechecks registration ownership after preflight before creating any backup",
   await writeFile(
     configPath,
     '{"mcpServers":{"rea":{"command":"npx","args":["-y","rea-agents@6.8.0","mcp"]}}}',
+    `{"mcpServers":{"rea":${JSON.stringify(ownedPackageRegistration)}}}`,
   );
   expect(
     await inspectClientConfiguration(client, {}, ["rea", "mcp"]),
@@ -102,7 +107,7 @@ it("rechecks registration ownership after preflight before creating any backup",
   // Change after layered discovery, so only the transaction's physical snapshot sees it.
   refresh.afterDiscovery = () => writeFile(configPath, replacement);
   expect(
-    await configureClientConfiguration(client, {}, ["rea", "mcp"]),
+    await configureClientConfiguration(client, {}, ownedPackageCommand),
   ).toMatchObject({
     status: "failed",
     reason: "registration_ownership",
@@ -130,7 +135,7 @@ it("blocks an inherited foreign row before planning creation of a missing write 
     configPaths: [lower, configPath],
   };
   expect(
-    await inspectClientConfiguration(client, {}, ["rea", "mcp"]),
+    await inspectClientConfiguration(client, {}, ownedPackageCommand),
   ).toMatchObject({
     status: "invalid",
     remediation: expect.stringContaining("foreign ownership"),
@@ -144,6 +149,12 @@ it("blocks an inherited foreign row before planning creation of a missing write 
 it.each(["foreign", "owned"])(
   "rechecks an inherited %s launcher after preflight for a policy fragment",
   async (command) => {
+it.each([
+  { identity: "foreign", command: ["other", "mcp"] },
+  { identity: "owned", command: ownedPackageCommand },
+] as const)(
+  "rechecks an inherited $identity launcher after preflight for a policy fragment",
+  async ({ identity, command }) => {
     const home = await createTestTempDirectory("rea-setup-layer-recheck-");
     const lower = join(home, "config.json");
     const configPath = join(home, "opencode.json");
@@ -157,11 +168,14 @@ it.each(["foreign", "owned"])(
     await writeFile(
       lower,
       '{"mcp":{"rea":{"type":"local","command":["npx","-y","rea-agents@6.8.0","mcp"]}}}',
+      JSON.stringify({
+        mcp: { rea: { type: "local", command: ownedPackageCommand } },
+      }),
     );
     const original = '{"mcp":{"rea":{"environment":{"CUSTOM":"keep"}}}}';
     await writeFile(configPath, original);
     expect(
-      await inspectClientConfiguration(client, {}, ["rea", "mcp"]),
+      await inspectClientConfiguration(client, {}, ownedPackageCommand),
     ).toMatchObject({ status: "update" });
     // The write transaction must use a fresh source discovery after preflight.
     await writeFile(
@@ -183,6 +197,15 @@ it.each(["foreign", "owned"])(
       "mcp",
     ]);
     if (command === "foreign") {
+        mcp: { rea: { type: "local", command } },
+      }),
+    );
+    const result = await configureClientConfiguration(
+      client,
+      {},
+      ownedPackageCommand,
+    );
+    if (identity === "foreign") {
       expect(result).toMatchObject({
         status: "failed",
         reason: "registration_ownership",
@@ -217,13 +240,13 @@ it("reports an OpenCode layer conflict introduced before the transaction snapsho
   await writeFile(nativePath, native);
   await writeFile(configPath, "{}");
   expect(
-    await inspectClientConfiguration(client, {}, ["rea", "mcp"]),
+    await inspectClientConfiguration(client, {}, ownedPackageCommand),
   ).toMatchObject({
     status: "update",
   });
   refresh.afterDiscovery = () => writeFile(configPath, conflict);
   expect(
-    await configureClientConfiguration(client, {}, ["rea", "mcp"]),
+    await configureClientConfiguration(client, {}, ownedPackageCommand),
   ).toEqual({
     status: "failed",
     reason: "invalid_configuration",

@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { parse } from "jsonc-parser";
 import { expect } from "vitest";
 
+import { ownedPackageCommand } from "../../fixtures/ownedPackageRegistration.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest, type TestCli } from "../../support/cli/cliFixture.js";
 
@@ -33,6 +34,7 @@ const layeredOpenCode = async (
         rea: {
           type: "local",
           command: ["npx", "-y", "rea-agents@6.6.0", "mcp"],
+          command: ownedPackageCommand,
           disabled,
           environment: { REA_MCP_OUTPUT_SCHEMA_PROFILE: "off" },
         },

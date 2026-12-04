@@ -37,6 +37,28 @@ describe("reconstruction obligation ledger", () => {
     expect(first.status).toBe("open");
   });
 
+  it("reports unknown manifest IDs once in order", () => {
+    const input = readyReviewedLedgerRequest();
+    const [binding] = input.manifest.bindings;
+    if (binding === undefined) throw new Error("Expected a manifest binding");
+    const evidence_ids = input.evidence_bundle.records.map(
+      ({ evidence_id }) => evidence_id,
+    );
+    const ledger = build({
+      ...input,
+      manifest: {
+        bindings: [binding, { ...binding, obligation_id: "review.z" }],
+        contradictions: [
+          { obligation_id: "review.z", evidence_ids },
+          { obligation_id: "review.a", evidence_ids },
+        ],
+      },
+    });
+    expect(ledger.limitations).toContain(
+      "Manifest entries reference unknown obligations: review.a, review.z.",
+    );
+  });
+
   it("merges repeated captures of one process scenario into one definition", () => {
     const first = processEvidence();
     const second = processEvidence({

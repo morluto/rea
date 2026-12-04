@@ -122,73 +122,58 @@ const createXmlPlistPrologScanner = (): ((chunk: string) => {
         text = "";
         return result("pending");
       }
-      if (doctypeName) {
-        const token = tokenAt(text, cursor, "plist");
+      if (!doctypeName) {
+        for (const [token, terminator] of [
+          ["<!--", "-->"],
+          ["<?", "?>"],
+        ] as const) {
+          const match = tokenAt(text, cursor, token);
+          if (match === "partial") {
+            text = text.slice(cursor);
+            return result("pending");
+          }
+          if (match === "match") {
+            pending = terminator;
+            cursor += token.length;
+            break;
+          }
+        }
+        if (pending !== undefined) continue;
+        const doctype = tokenAt(text, cursor, "<!DOCTYPE");
         if (
-          token === "partial" ||
-          (token === "match" && cursor + 5 === text.length)
+          doctype === "partial" ||
+          (doctype === "match" && cursor + 9 === text.length)
         ) {
           text = text.slice(cursor);
           return result("pending");
         }
-        const delimiter = text[cursor + 5];
-        return result(
-          token === "match" &&
-            (delimiter === ">" ||
-              delimiter === "[" ||
-              (delimiter !== undefined && isXmlWhitespace(delimiter)))
-            ? "matched"
-            : "rejected",
-          cursor + 6,
-        );
-      }
-      for (const [token, terminator] of [
-        ["<!--", "-->"],
-        ["<?", "?>"],
-      ] as const) {
-        const match = tokenAt(text, cursor, token);
-        if (match === "partial") {
-          text = text.slice(cursor);
-          return result("pending");
-        }
-        if (match === "match") {
-          pending = terminator;
-          cursor += token.length;
-          break;
+        if (doctype === "match") {
+          if (!isXmlWhitespace(text[cursor + 9]!)) return result("rejected");
+          cursor += 10;
+          doctypeName = true;
+          continue;
         }
       }
-      if (pending !== undefined) continue;
-      const doctype = tokenAt(text, cursor, "<!DOCTYPE");
+      const name = doctypeName ? "plist" : "<plist";
+      const afterName = cursor + name.length;
+      const token = tokenAt(text, cursor, name);
       if (
-        doctype === "partial" ||
-        (doctype === "match" && cursor + 9 === text.length)
+        token === "partial" ||
+        (token === "match" && afterName === text.length)
       ) {
         text = text.slice(cursor);
         return result("pending");
       }
-      if (doctype === "match") {
-        if (!isXmlWhitespace(text[cursor + 9]!)) return result("rejected");
-        cursor += 10;
-        doctypeName = true;
-        continue;
-      }
-      const root = tokenAt(text, cursor, "<plist");
-      if (
-        root === "partial" ||
-        (root === "match" && cursor + 6 === text.length)
-      ) {
-        text = text.slice(cursor);
-        return result("pending");
-      }
-      const delimiter = text[cursor + 6];
+      const delimiter = text[afterName];
       return result(
-        root === "match" &&
-          (delimiter === "/" ||
-            delimiter === ">" ||
-            (delimiter !== undefined && isXmlWhitespace(delimiter)))
+        token === "match" &&
+          delimiter !== undefined &&
+          (delimiter === ">" ||
+            delimiter === (doctypeName ? "[" : "/") ||
+            isXmlWhitespace(delimiter))
           ? "matched"
           : "rejected",
-        cursor + 7,
+        afterName + 1,
       );
     }
   };

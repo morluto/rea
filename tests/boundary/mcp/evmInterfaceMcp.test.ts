@@ -76,8 +76,10 @@ mcpTest(
       name: "evm-detail",
       version: "1",
     });
-    const { canonicalInputSchema: inputSchema } =
-      await advertisedMcpToolSchemas(client, "inspect_evm_interface");
+    const { inputSchema } = await advertisedMcpToolSchemas(
+      client,
+      "inspect_evm_interface",
+    );
     expect(inputSchema).toHaveProperty(["properties", "detail"], {
       type: "string",
       enum: ["complete", "summary"],
