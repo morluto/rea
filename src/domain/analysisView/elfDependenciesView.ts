@@ -13,7 +13,7 @@ import {
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
 import { invalidAnalysisView } from "./analysisViewErrors.js";
-import { namePrefixesSchema, startsWithAny } from "./namePrefixFilter.js";
+import { nameFilter, namePrefixesSchema } from "./namePrefixFilter.js";
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
 import {
   boundedViewLimitations,
@@ -214,8 +214,7 @@ export const projectElfDependenciesView = (
       selectViewRows(report.issues, view, undefined, indexedRow, indices),
     );
   const fieldsOf = view.fields;
-  const names = filterSet(view.names);
-  const prefixes = view.name_prefixes;
+  const name = nameFilter(view.names, view.name_prefixes);
   const pageRows = <Row extends Record<string, unknown>>(
     rows: readonly Row[],
     allowed: readonly string[],
@@ -233,16 +232,7 @@ export const projectElfDependenciesView = (
       source_index,
     });
     const matchesName =
-      names === undefined && prefixes === undefined
-        ? undefined
-        : (row: Row) => {
-            const name = nameOf(row);
-            return (
-              name !== null &&
-              (names === undefined || names.has(name)) &&
-              (prefixes === undefined || startsWithAny(name, prefixes))
-            );
-          };
+      name === undefined ? undefined : (row: Row) => name(nameOf(row));
     return finishPage(
       selectViewRows(rows, view, matchesName, projectRow, indices),
     );
