@@ -177,7 +177,7 @@ it("does not read a DATA/131 resource that is not a ZIP as a bundle", async () =
   );
   expect(report.setup?.payload).toBeNull();
   expect(report.limitations.join(" ")).toContain(
-    "does not start with a ZIP local header",
+    "does not start with a ZIP signature",
   );
 });
 
