@@ -1,7 +1,7 @@
-import { writeFile } from "node:fs/promises";
+import { stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 import {
@@ -10,6 +10,7 @@ import {
   type SquirrelPackage,
 } from "../domain/squirrel/squirrelPackage.js";
 import { SQUIRREL_SETUP_LIMITATIONS } from "../domain/squirrel/squirrelSetupPayload.js";
+import { OwnedFileHandle } from "../filesystem/OwnedFileHandle.js";
 import { peOverlayImage } from "../native/pe/PeOverlay.fixture.js";
 import {
   appendedPackageImage,
@@ -306,6 +307,47 @@ it("checks RELEASES entries against the package files beside it", async () => {
     observed_sha1: sha1Hex(delta),
     observed_bytes: delta.length,
   });
+});
+
+it("keeps a package file whose close failed as cleanup, not as an unchecked line", async () => {
+  const root = await createTestTempDirectory("rea-squirrel-sibling-close-");
+  const full = await squirrelFullPackage();
+  const sibling = join(root, "DemoApp-1.2.3-full.nupkg");
+  await writeFile(sibling, full);
+  const siblingInode = (await stat(sibling)).ino;
+  const path = join(root, "RELEASES");
+  await writeFile(
+    path,
+    releasesText([
+      {
+        sha1: sha1Hex(full),
+        filename: "DemoApp-1.2.3-full.nupkg",
+        size: full.length,
+      },
+    ]),
+  );
+  const originalClose = OwnedFileHandle.prototype.close;
+  let failClose = true;
+  const close = vi
+    .spyOn(OwnedFileHandle.prototype, "close")
+    .mockImplementation(async function (this: OwnedFileHandle) {
+      if (failClose && (await this.handle.stat()).ino === siblingInode)
+        throw new Error("Fixture descriptor close unavailable");
+      return originalClose.call(this);
+    });
+  const provider = new SquirrelPackageProvider();
+  try {
+    const result = await provider.inspect(
+      inspectSquirrelPackageInputSchema.parse({ path }),
+    );
+    if (result.ok) throw new Error("Expected the failed close to be reported");
+    expect(result.error.cleanupIncomplete).toBe(true);
+    expect(result.error.cleanupResources).toEqual([sibling]);
+  } finally {
+    failClose = false;
+    await provider.close();
+    close.mockRestore();
+  }
 });
 
 it("refuses a file that is neither a Setup.exe, a package nor RELEASES", async () => {
