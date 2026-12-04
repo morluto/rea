@@ -180,8 +180,19 @@ for package runner options and troubleshooting.
 <a href="https://github.com/N0zoM1z0/th04">Reconstruction repository</a>
 </td>
 </tr>
+<tr>
+<td>
+<h3>ReaCut: inspect CapCut Desktop project drafts</h3>
+<p>Trace how CapCut Desktop 9.8.0 structures <code>draft_info.json</code> and <code>draft_content.json</code> to build an open-source video editor with local speech transcription and timed subtitle translation.</p>
+<a href="https://discord.com/channels/1556595354999332884/1577243312958472212">Discord showcase</a> ·
+<a href="https://reacut.app/#agent">Demo and practice project</a> ·
+<a href="https://github.com/Xiangyu-CAS/ReaCut">ReaCut on GitHub</a>
+</td>
+</tr>
 </tbody>
 </table>
+
+
 
 If you've used REA on something interesting, we'd love to see it. Share your
 case in an [issue](https://github.com/morluto/rea/issues) or a
