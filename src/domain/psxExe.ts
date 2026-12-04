@@ -78,6 +78,7 @@ export const psxExeRecognition = (
   prefix: Uint8Array,
   fileSize: number,
 ): PsxExeClaim | undefined => {
+  if (!Number.isSafeInteger(fileSize) || fileSize < 0) return undefined;
   if (!hasPsxExeMagic(prefix)) return undefined;
   if (fileSize < PSX_EXE_HEADER_BYTES)
     return {
@@ -119,6 +120,12 @@ export const parsePsxExe = (
   header: Uint8Array,
   fileSize: number,
 ): PsxExeImage => {
+  if (!Number.isSafeInteger(fileSize) || fileSize < 0)
+    throw malformedInput(
+      PSX_EXE_FORMAT,
+      `The file size ${String(fileSize)} is not a non-negative integer.`,
+      { offset: 0, field: "header" },
+    );
   if (!hasPsxExeMagic(header))
     throw malformedInput(
       PSX_EXE_FORMAT,
@@ -149,7 +156,9 @@ export const parsePsxExe = (
   const available = fileSize - PSX_EXE_HEADER_BYTES;
   if (fileSize < declaredFileBytes)
     limitations.push(
-      `The header declares ${String(text.size)} text bytes ending at offset ${hex(declaredFileBytes)}; the file ends at offset ${hex(fileSize)}, ${String(declaredFileBytes - fileSize)} bytes short, so text.bin holds ${String(available)} bytes.`,
+      available === 0
+        ? `The header declares ${String(text.size)} text bytes ending at offset ${hex(declaredFileBytes)}; the file ends at offset ${hex(fileSize)}, ${String(declaredFileBytes - fileSize)} bytes short, so no text.bin is served.`
+        : `The header declares ${String(text.size)} text bytes ending at offset ${hex(declaredFileBytes)}; the file ends at offset ${hex(fileSize)}, ${String(declaredFileBytes - fileSize)} bytes short, so text.bin holds ${String(available)} bytes.`,
     );
   else if (fileSize > declaredFileBytes)
     limitations.push(
@@ -166,7 +175,7 @@ export const parsePsxExe = (
   };
   const marker = regionMarker(header);
   const region = REGIONS.get(marker) ?? null;
-  const textLength = Math.min(text.size, Math.max(available, 0));
+  const textLength = Math.min(text.size, available);
 
   const metadata = {
     kind: "psx-exe",

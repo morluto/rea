@@ -96,6 +96,16 @@ describe("PS-X EXE header", () => {
   it("omits text.bin when the file is only a header", () => {
     const image = parse(psxExe({ textSize: 0x800, textBytes: 0 }));
     expect(image.entries.map((entry) => entry.path)).toEqual(["header.bin"]);
+    expect(image.limitations.join(" ")).toContain("no text.bin is served");
+  });
+
+  it("refuses a non-integer file size", () => {
+    for (const fileSize of [Number.NaN, -1, 1.5])
+      expect(() => parsePsxExe(psxExe(), fileSize)).toThrow(
+        expect.objectContaining({
+          failure: expect.objectContaining({ kind: "malformed" }),
+        }),
+      );
   });
 
   it("refuses a header cut short with the offset where the file ends", () => {
