@@ -74,7 +74,7 @@ msgstr "Autor: N0zoM1z0 · 10 października 2026"
 #: website/public/first-investigation/index.html:585
 #: website/public/get-started/index.html:1908
 #: website/public/guides/browser/index.html:558
-#: website/public/guides/ghidra-ida-ai-agent/index.html:461
+#: website/public/guides/ghidra-ida-ai-agent/index.html:471
 #: website/public/guides/index.html:377
 #: website/public/guides/javascript/index.html:562
 #: website/public/guides/native/index.html:563
@@ -15719,7 +15719,7 @@ msgstr ""
 #: website/public/first-investigation/index.html:559
 #: website/public/get-started/index.html:1882
 #: website/public/guides/browser/index.html:532
-#: website/public/guides/ghidra-ida-ai-agent/index.html:435
+#: website/public/guides/ghidra-ida-ai-agent/index.html:445
 #: website/public/guides/index.html:351
 #: website/public/guides/javascript/index.html:536
 #: website/public/guides/native/index.html:537
@@ -15749,7 +15749,7 @@ msgstr ""
 #: website/public/first-investigation/index.html:562
 #: website/public/get-started/index.html:1885
 #: website/public/guides/browser/index.html:535
-#: website/public/guides/ghidra-ida-ai-agent/index.html:438
+#: website/public/guides/ghidra-ida-ai-agent/index.html:448
 #: website/public/guides/index.html:354
 #: website/public/guides/javascript/index.html:539
 #: website/public/guides/native/index.html:540
@@ -15777,7 +15777,7 @@ msgstr "Produkt"
 #: website/public/first-investigation/index.html:564
 #: website/public/get-started/index.html:1887
 #: website/public/guides/browser/index.html:537
-#: website/public/guides/ghidra-ida-ai-agent/index.html:440
+#: website/public/guides/ghidra-ida-ai-agent/index.html:450
 #: website/public/guides/index.html:356
 #: website/public/guides/javascript/index.html:541
 #: website/public/guides/native/index.html:542
@@ -15806,7 +15806,7 @@ msgstr "{ph0}Pierwsze kroki{ph1}"
 #: website/public/first-investigation/index.html:565
 #: website/public/get-started/index.html:1888
 #: website/public/guides/browser/index.html:538
-#: website/public/guides/ghidra-ida-ai-agent/index.html:441
+#: website/public/guides/ghidra-ida-ai-agent/index.html:451
 #: website/public/guides/index.html:357
 #: website/public/guides/javascript/index.html:542
 #: website/public/guides/native/index.html:543
@@ -15835,7 +15835,7 @@ msgstr "{ph0}Przewodniki{ph1}"
 #: website/public/first-investigation/index.html:566
 #: website/public/get-started/index.html:1889
 #: website/public/guides/browser/index.html:539
-#: website/public/guides/ghidra-ida-ai-agent/index.html:442
+#: website/public/guides/ghidra-ida-ai-agent/index.html:452
 #: website/public/guides/index.html:358
 #: website/public/guides/javascript/index.html:543
 #: website/public/guides/native/index.html:544
@@ -15864,7 +15864,7 @@ msgstr "{ph0}Przykłady{ph1}"
 #: website/public/first-investigation/index.html:568
 #: website/public/get-started/index.html:1891
 #: website/public/guides/browser/index.html:541
-#: website/public/guides/ghidra-ida-ai-agent/index.html:444
+#: website/public/guides/ghidra-ida-ai-agent/index.html:454
 #: website/public/guides/index.html:360
 #: website/public/guides/javascript/index.html:545
 #: website/public/guides/native/index.html:546
@@ -15891,7 +15891,7 @@ msgstr "{ph0}Dokumentacja{ph1}"
 #: website/public/first-investigation/index.html:572
 #: website/public/get-started/index.html:1895
 #: website/public/guides/browser/index.html:545
-#: website/public/guides/ghidra-ida-ai-agent/index.html:448
+#: website/public/guides/ghidra-ida-ai-agent/index.html:458
 #: website/public/guides/index.html:364
 #: website/public/guides/javascript/index.html:549
 #: website/public/guides/native/index.html:550
@@ -15919,7 +15919,7 @@ msgstr "Społeczność"
 #: website/public/first-investigation/index.html:576
 #: website/public/get-started/index.html:1899
 #: website/public/guides/browser/index.html:549
-#: website/public/guides/ghidra-ida-ai-agent/index.html:452
+#: website/public/guides/ghidra-ida-ai-agent/index.html:462
 #: website/public/guides/index.html:368
 #: website/public/guides/javascript/index.html:553
 #: website/public/guides/native/index.html:554
@@ -15948,7 +15948,7 @@ msgstr "{ph0}X{ph1}"
 #: website/public/first-investigation/index.html:577
 #: website/public/get-started/index.html:1900
 #: website/public/guides/browser/index.html:550
-#: website/public/guides/ghidra-ida-ai-agent/index.html:453
+#: website/public/guides/ghidra-ida-ai-agent/index.html:463
 #: website/public/guides/index.html:369
 #: website/public/guides/javascript/index.html:554
 #: website/public/guides/native/index.html:555
@@ -15977,7 +15977,7 @@ msgstr "{ph0}Współtwórcy{ph1}"
 #: website/public/first-investigation/index.html:581
 #: website/public/get-started/index.html:1904
 #: website/public/guides/browser/index.html:554
-#: website/public/guides/ghidra-ida-ai-agent/index.html:457
+#: website/public/guides/ghidra-ida-ai-agent/index.html:467
 #: website/public/guides/index.html:373
 #: website/public/guides/javascript/index.html:558
 #: website/public/guides/native/index.html:559
@@ -16252,17 +16252,6 @@ msgctxt "page:guides/ghidra-ida-ai-agent/index.html"
 msgid "Use Ghidra or IDA with an AI agent."
 msgstr "Używaj Ghidry lub IDA z agentem AI."
 
-#: website/public/guides/ghidra-ida-ai-agent/index.html:228
-msgctxt "page:guides/ghidra-ida-ai-agent/index.html"
-msgid ""
-"REA connects your coding agent to the disassembler you already use. Ask "
-"about a function in plain words; the agent decompiles it, follows its "
-"callers and reads the data it uses."
-msgstr ""
-"REA łączy twojego agenta programistycznego z deasemblerem, którego już "
-"używasz. Zapytaj o funkcję zwykłymi słowami; agent ją zdekompiluje, "
-"prześledzi funkcje wywołujące i odczyta używane przez nią dane."
-
 #: website/public/guides/ghidra-ida-ai-agent/index.html:236
 #: website/public/guides/ghidra-ida-ai-agent/index.html:235
 msgctxt "page:guides/ghidra-ida-ai-agent/index.html"
@@ -16323,49 +16312,19 @@ msgstr ""
 "Dzięki REA agent, taki jak Claude Code, Codex czy Cursor, może za pomocą "
 "Ghidry lub IDA:"
 
-#: website/public/guides/ghidra-ida-ai-agent/index.html:253
-msgctxt "page:guides/ghidra-ida-ai-agent/index.html"
-msgid "list functions, strings and names in an executable or library;"
-msgstr ""
-"wyświetlać funkcje, ciągi znaków i nazwy w pliku wykonywalnym lub "
-"bibliotece;"
-
-#: website/public/guides/ghidra-ida-ai-agent/index.html:256
+#: website/public/guides/ghidra-ida-ai-agent/index.html:254
 msgctxt "page:guides/ghidra-ida-ai-agent/index.html"
 msgid "decompile a function and read its assembly;"
 msgstr "dekompilować funkcję i czytać jej kod asemblera;"
 
-#: website/public/guides/ghidra-ida-ai-agent/index.html:257
-msgctxt "page:guides/ghidra-ida-ai-agent/index.html"
-msgid "follow callers, callees and cross-references;"
-msgstr "śledzić funkcje wywołujące, wywoływane i odwołania krzyżowe;"
-
-#: website/public/guides/ghidra-ida-ai-agent/index.html:258
-msgctxt "page:guides/ghidra-ida-ai-agent/index.html"
-msgid "read the bytes behind an address, such as a numeric constant."
-msgstr "odczytywać bajty spod adresu, na przykład stałą liczbową."
-
-#: website/public/guides/ghidra-ida-ai-agent/index.html:262
-msgctxt "page:guides/ghidra-ida-ai-agent/index.html"
-msgid ""
-"The same tools work with Ghidra, IDA and Hopper, so a question and its "
-"answer look the same whichever engine you choose. Results keep the target's "
-"identity and state what is still unknown, which makes the agent's "
-"explanation easier to check."
-msgstr ""
-"Te same narzędzia działają z Ghidrą, IDA i Hopperem, więc pytanie i "
-"odpowiedź wyglądają tak samo niezależnie od wybranego silnika. Wyniki "
-"zachowują tożsamość celu i podają, czego wciąż nie wiadomo, dzięki czemu "
-"wyjaśnienie agenta łatwiej sprawdzić."
-
-#: website/public/guides/ghidra-ida-ai-agent/index.html:270
+#: website/public/guides/ghidra-ida-ai-agent/index.html:274
 msgctxt "page:guides/ghidra-ida-ai-agent/index.html"
 msgid "What stays untouched"
 msgstr "Co pozostaje nietknięte"
 
 #. {ph0}: <strong>
 #. {ph1}: </strong>
-#: website/public/guides/ghidra-ida-ai-agent/index.html:272
+#: website/public/guides/ghidra-ida-ai-agent/index.html:276
 #, python-brace-format
 msgctxt "page:guides/ghidra-ida-ai-agent/index.html"
 msgid ""
@@ -16378,7 +16337,7 @@ msgstr ""
 
 #. {ph0}: <strong>
 #. {ph1}: </strong>
-#: website/public/guides/ghidra-ida-ai-agent/index.html:277
+#: website/public/guides/ghidra-ida-ai-agent/index.html:281
 #, python-brace-format
 msgctxt "page:guides/ghidra-ida-ai-agent/index.html"
 msgid ""
@@ -16388,7 +16347,7 @@ msgstr ""
 "{ph0}IDA:{ph1} analiza odbywa się tylko do odczytu. Gdy REA pracuje z bazą "
 "danych już otwartą w IDA, nigdy jej nie zapisuje ani nie zamyka."
 
-#: website/public/guides/ghidra-ida-ai-agent/index.html:282
+#: website/public/guides/ghidra-ida-ai-agent/index.html:286
 msgctxt "page:guides/ghidra-ida-ai-agent/index.html"
 msgid ""
 "REA works with your existing installations. It does not install, upgrade or "
@@ -16397,12 +16356,12 @@ msgstr ""
 "REA korzysta z twoich istniejących instalacji. Nie instaluje, nie "
 "aktualizuje ani nie licencjonuje Ghidry ani IDA."
 
-#: website/public/guides/ghidra-ida-ai-agent/index.html:288
+#: website/public/guides/ghidra-ida-ai-agent/index.html:292
 msgctxt "page:guides/ghidra-ida-ai-agent/index.html"
 msgid "Set up Ghidra"
 msgstr "Konfiguracja Ghidry"
 
-#: website/public/guides/ghidra-ida-ai-agent/index.html:289
+#: website/public/guides/ghidra-ida-ai-agent/index.html:293
 msgctxt "page:guides/ghidra-ida-ai-agent/index.html"
 msgid ""
 "Ghidra is free. REA supports Ghidra 12.2 or newer with a 64-bit JDK 25 or "
@@ -16413,14 +16372,14 @@ msgstr ""
 "25 lub nowszym na Linuksie i macOS, z eksperymentalną obsługą Windows x64. "
 "Wskaż REA swoją instalację, a potem uruchom konfigurację:"
 
-#: website/public/guides/ghidra-ida-ai-agent/index.html:296
+#: website/public/guides/ghidra-ida-ai-agent/index.html:300
 msgctxt "page:guides/ghidra-ida-ai-agent/index.html"
 msgid "Terminal · macOS or Linux"
 msgstr "Terminal · macOS lub Linux"
 
-#: website/public/guides/ghidra-ida-ai-agent/index.html:297
-#: website/public/guides/ghidra-ida-ai-agent/index.html:357
-#: website/public/guides/ghidra-ida-ai-agent/index.html:392
+#: website/public/guides/ghidra-ida-ai-agent/index.html:301
+#: website/public/guides/ghidra-ida-ai-agent/index.html:364
+#: website/public/guides/ghidra-ida-ai-agent/index.html:398
 msgctxt "page:guides/ghidra-ida-ai-agent/index.html"
 msgid "Copy"
 msgstr "Kopiuj"
@@ -16428,7 +16387,7 @@ msgstr "Kopiuj"
 #. {ph0}: <a href="https://github.com/morluto/rea/blob/main/docs/getting-
 #. started/installation.md#ghidra" >
 #. {ph1}: </a >
-#: website/public/guides/ghidra-ida-ai-agent/index.html:310
+#: website/public/guides/ghidra-ida-ai-agent/index.html:314
 #, python-brace-format
 msgctxt "page:guides/ghidra-ida-ai-agent/index.html"
 msgid ""
@@ -16440,12 +16399,12 @@ msgstr ""
 "{ph0}Dokumentacja konfiguracji Ghidry{ph1} opisuje Windows, wymagania "
 "natywnego dekompilatora i limity zasobów."
 
-#: website/public/guides/ghidra-ida-ai-agent/index.html:321
+#: website/public/guides/ghidra-ida-ai-agent/index.html:325
 msgctxt "page:guides/ghidra-ida-ai-agent/index.html"
 msgid "Set up IDA"
 msgstr "Konfiguracja IDA"
 
-#: website/public/guides/ghidra-ida-ai-agent/index.html:322
+#: website/public/guides/ghidra-ida-ai-agent/index.html:326
 msgctxt "page:guides/ghidra-ida-ai-agent/index.html"
 msgid ""
 "REA works through an IDA MCP server you install yourself. Choose one way to "
@@ -16456,25 +16415,11 @@ msgstr ""
 
 #. {ph0}: <strong>
 #. {ph1}: </strong>
-#. {ph2}: <a href="https://github.com/0xshlomil/ida-free-mcp" >
-#. {ph3}: </a >
-#: website/public/guides/ghidra-ida-ai-agent/index.html:327
-#, python-brace-format
-msgctxt "page:guides/ghidra-ida-ai-agent/index.html"
-msgid ""
-"{ph0}A database already open in IDA:{ph1} the {ph2}ida-free-mcp{ph3} plugin,"
-" for IDA Pro and IDA Free."
-msgstr ""
-"{ph0}Baza danych już otwarta w IDA:{ph1} wtyczka {ph2}ida-free-mcp{ph3} dla "
-"IDA Pro i IDA Free."
-
-#. {ph0}: <strong>
-#. {ph1}: </strong>
 #. {ph2}: <a href="https://github.com/mrexodia/ida-pro-mcp" >
 #. {ph3}: </a >
 #. {ph4}: <a href="https://github.com/HexRaysSA/ida-mcp" >
 #. {ph5}: </a >
-#: website/public/guides/ghidra-ida-ai-agent/index.html:334
+#: website/public/guides/ghidra-ida-ai-agent/index.html:341
 #, python-brace-format
 msgctxt "page:guides/ghidra-ida-ai-agent/index.html"
 msgid ""
@@ -16488,7 +16433,7 @@ msgstr ""
 #. href="https://github.com/morluto/rea/blob/main/docs/providers/ida-
 #. provider.md" >
 #. {ph1}: </a >
-#: website/public/guides/ghidra-ida-ai-agent/index.html:345
+#: website/public/guides/ghidra-ida-ai-agent/index.html:352
 #, python-brace-format
 msgctxt "page:guides/ghidra-ida-ai-agent/index.html"
 msgid ""
@@ -16498,17 +16443,17 @@ msgstr ""
 "Opisz ten serwer w małym pliku JSON, a potem każ REA go używać. "
 "{ph0}Przewodnik po narzędziu IDA{ph1} pokazuje plik dla każdej opcji."
 
-#: website/public/guides/ghidra-ida-ai-agent/index.html:356
+#: website/public/guides/ghidra-ida-ai-agent/index.html:363
 msgctxt "page:guides/ghidra-ida-ai-agent/index.html"
 msgid "Terminal · select IDA"
 msgstr "Terminal · wybór IDA"
 
-#: website/public/guides/ghidra-ida-ai-agent/index.html:372
+#: website/public/guides/ghidra-ida-ai-agent/index.html:379
 msgctxt "page:guides/ghidra-ida-ai-agent/index.html"
 msgid "Ask a question"
 msgstr "Zadaj pytanie"
 
-#: website/public/guides/ghidra-ida-ai-agent/index.html:373
+#: website/public/guides/ghidra-ida-ai-agent/index.html:380
 msgctxt "page:guides/ghidra-ida-ai-agent/index.html"
 msgid ""
 "Restart your agent after setup, then give it the full path to the program "
@@ -16517,16 +16462,7 @@ msgstr ""
 "Po konfiguracji uruchom agenta ponownie, a potem podaj mu pełną ścieżkę do "
 "programu i jedno pytanie o wybraną funkcję:"
 
-#: website/public/guides/ghidra-ida-ai-agent/index.html:378
-msgctxt "page:guides/ghidra-ida-ai-agent/index.html"
-msgid ""
-"Use REA with Ghidra to find how this program reads its settings file. Show "
-"the functions involved and explain what each one does."
-msgstr ""
-"Użyj REA z Ghidrą, żeby znaleźć, jak ten program odczytuje swój plik "
-"ustawień. Pokaż zaangażowane funkcje i wyjaśnij, co robi każda z nich."
-
-#: website/public/guides/ghidra-ida-ai-agent/index.html:384
+#: website/public/guides/ghidra-ida-ai-agent/index.html:390
 msgctxt "page:guides/ghidra-ida-ai-agent/index.html"
 msgid ""
 "Ask for addresses and decompiled code with each answer, and follow up on "
@@ -16537,7 +16473,7 @@ msgstr ""
 "wszystko, co agent oznaczy jako nieznane. Możesz też odpytać pojedynczą "
 "funkcję z terminala:"
 
-#: website/public/guides/ghidra-ida-ai-agent/index.html:391
+#: website/public/guides/ghidra-ida-ai-agent/index.html:397
 msgctxt "page:guides/ghidra-ida-ai-agent/index.html"
 msgid "Terminal · one function"
 msgstr "Terminal · jedna funkcja"
@@ -16546,7 +16482,7 @@ msgstr "Terminal · jedna funkcja"
 #. {ph1}: </a >
 #. {ph2}: <span >
 #. {ph3}: </span >
-#: website/public/guides/ghidra-ida-ai-agent/index.html:405
+#: website/public/guides/ghidra-ida-ai-agent/index.html:415
 #, python-brace-format
 msgctxt "page:guides/ghidra-ida-ai-agent/index.html"
 msgid ""
@@ -16560,7 +16496,7 @@ msgstr ""
 #. {ph1}: </a >
 #. {ph2}: <span>
 #. {ph3}: </span>
-#: website/public/guides/ghidra-ida-ai-agent/index.html:411
+#: website/public/guides/ghidra-ida-ai-agent/index.html:421
 #, python-brace-format
 msgctxt "page:guides/ghidra-ida-ai-agent/index.html"
 msgid ""
@@ -16574,7 +16510,7 @@ msgstr ""
 #. {ph1}: </a >
 #. {ph2}: <span>
 #. {ph3}: </span>
-#: website/public/guides/ghidra-ida-ai-agent/index.html:415
+#: website/public/guides/ghidra-ida-ai-agent/index.html:425
 #, python-brace-format
 msgctxt "page:guides/ghidra-ida-ai-agent/index.html"
 msgid ""
@@ -16589,31 +16525,22 @@ msgctxt "page:guides/ghidra-ida-ai-agent/index.html"
 msgid "Use Ghidra or IDA with an AI Agent — REA"
 msgstr "Ghidra i IDA z agentem AI — REA"
 
-#: website/public/guides/ghidra-ida-ai-agent/index.html:7
-msgctxt "page:guides/ghidra-ida-ai-agent/index.html"
-msgid ""
-"Connect Claude Code, Codex or Cursor to Ghidra or IDA with REA. Your agent "
-"decompiles functions, follows callers and reads data, read-only."
-msgstr ""
-"Połącz Claude Code, Codex lub Cursor z Ghidrą albo IDA dzięki REA. Agent "
-"dekompiluje funkcje, śledzi wywołania i czyta dane — tylko do odczytu."
-
-#: website/public/guides/ghidra-ida-ai-agent/index.html:297
+#: website/public/guides/ghidra-ida-ai-agent/index.html:301
 msgctxt "page:guides/ghidra-ida-ai-agent/index.html"
 msgid "Copy Ghidra setup commands"
 msgstr "Skopiuj polecenia konfiguracji Ghidry"
 
-#: website/public/guides/ghidra-ida-ai-agent/index.html:357
+#: website/public/guides/ghidra-ida-ai-agent/index.html:364
 msgctxt "page:guides/ghidra-ida-ai-agent/index.html"
 msgid "Copy IDA setup commands"
 msgstr "Skopiuj polecenia konfiguracji IDA"
 
-#: website/public/guides/ghidra-ida-ai-agent/index.html:392
+#: website/public/guides/ghidra-ida-ai-agent/index.html:398
 msgctxt "page:guides/ghidra-ida-ai-agent/index.html"
 msgid "Copy function analysis command"
 msgstr "Skopiuj polecenie analizy funkcji"
 
-#: website/public/guides/ghidra-ida-ai-agent/index.html:461
+#: website/public/guides/ghidra-ida-ai-agent/index.html:471
 msgctxt "page:guides/ghidra-ida-ai-agent/index.html"
 msgid "Back to top"
 msgstr "Do góry"
@@ -17605,6 +17532,157 @@ msgstr "Zobacz tę stronę po polsku"
 msgctxt "runtime"
 msgid "Dismiss"
 msgstr "Zamknij"
+
+#: website/public/guides/ghidra-ida-ai-agent/index.html:228
+msgctxt "page:guides/ghidra-ida-ai-agent/index.html"
+msgid ""
+"REA connects your coding agent to the disassembler you already use. Ask "
+"about a function in plain words; the agent decompiles it and follows the "
+"calls and references around it."
+msgstr ""
+"REA łączy twojego agenta programistycznego z deasemblerem, którego już "
+"używasz. Zapytaj o funkcję zwykłymi słowami; agent ją zdekompiluje i "
+"prześledzi wywołania oraz odwołania wokół niej."
+
+#: website/public/guides/ghidra-ida-ai-agent/index.html:253
+msgctxt "page:guides/ghidra-ida-ai-agent/index.html"
+msgid "list functions and strings in an executable or library;"
+msgstr ""
+"wyświetlać funkcje i ciągi znaków w pliku wykonywalnym lub bibliotece;"
+
+#: website/public/guides/ghidra-ida-ai-agent/index.html:255
+msgctxt "page:guides/ghidra-ida-ai-agent/index.html"
+msgid "follow the functions it calls and the cross-references to an address."
+msgstr "śledzić funkcje, które wywołuje, oraz odwołania krzyżowe do adresu."
+
+#: website/public/guides/ghidra-ida-ai-agent/index.html:260
+msgctxt "page:guides/ghidra-ida-ai-agent/index.html"
+msgid ""
+"Ghidra can also find a function's callers and read the bytes behind an "
+"address, such as a numeric constant. IDA can't list a function's direct "
+"callers; ask for cross-references to the function instead."
+msgstr ""
+"Ghidra potrafi też znaleźć funkcje wywołujące daną funkcję i odczytać bajty "
+"spod adresu, na przykład stałą liczbową. IDA nie potrafi wypisać "
+"bezpośrednich funkcji wywołujących; zamiast tego poproś o odwołania krzyżowe"
+" do funkcji."
+
+#: website/public/guides/ghidra-ida-ai-agent/index.html:266
+msgctxt "page:guides/ghidra-ida-ai-agent/index.html"
+msgid ""
+"The same tools work with Ghidra, IDA and Hopper. Results keep the target's "
+"identity and state what is still unknown, including anything the chosen "
+"engine can't answer, which makes the agent's explanation easier to check."
+msgstr ""
+"Te same narzędzia działają z Ghidrą, IDA i Hopperem. Wyniki zachowują "
+"tożsamość celu i podają, czego wciąż nie wiadomo, w tym tego, na co wybrany "
+"silnik nie potrafi odpowiedzieć, dzięki czemu wyjaśnienie agenta łatwiej "
+"sprawdzić."
+
+#. {ph0}: <strong>
+#. {ph1}: </strong>
+#. {ph2}: <a href="https://github.com/0xshlomil/ida-free-mcp" >
+#. {ph3}: </a >
+#: website/public/guides/ghidra-ida-ai-agent/index.html:331
+#, python-brace-format
+msgctxt "page:guides/ghidra-ida-ai-agent/index.html"
+msgid ""
+"{ph0}A database already open in IDA:{ph1} the {ph2}ida-free-mcp{ph3} plugin,"
+" for IDA Pro and IDA Free. Its 1.1.2 release accepts connections from other "
+"computers on your network. Before you start it, block those with your "
+"firewall or use a build that only listens on your own computer."
+msgstr ""
+"{ph0}Baza danych już otwarta w IDA:{ph1} wtyczka {ph2}ida-free-mcp{ph3} dla "
+"IDA Pro i IDA Free. Jej wersja 1.1.2 przyjmuje połączenia z innych "
+"komputerów w twojej sieci. Zanim ją uruchomisz, zablokuj je zaporą sieciową "
+"albo użyj wersji, która nasłuchuje tylko na twoim komputerze."
+
+#: website/public/guides/ghidra-ida-ai-agent/index.html:385
+msgctxt "page:guides/ghidra-ida-ai-agent/index.html"
+msgid ""
+"Use REA to find how this program reads its settings file. Show the functions"
+" involved and explain what each one does."
+msgstr ""
+"Użyj REA, żeby znaleźć, jak ten program odczytuje swój plik ustawień. Pokaż "
+"zaangażowane funkcje i wyjaśnij, co robi każda z nich."
+
+#. {ph0}: <code>--provider ghidra</code>
+#. {ph1}: <code>--provider ida</code>
+#: website/public/guides/ghidra-ida-ai-agent/index.html:410
+#, python-brace-format
+msgctxt "page:guides/ghidra-ida-ai-agent/index.html"
+msgid "If you set up IDA, replace {ph0} with {ph1}."
+msgstr "Jeśli używasz IDA, zamień {ph0} na {ph1}."
+
+#: website/public/guides/ghidra-ida-ai-agent/index.html:7
+msgctxt "page:guides/ghidra-ida-ai-agent/index.html"
+msgid ""
+"Connect Claude Code, Codex or Cursor to Ghidra or IDA with REA. Your agent "
+"decompiles functions and follows calls and references, read-only."
+msgstr ""
+"Połącz Claude Code, Codex lub Cursor z Ghidrą albo IDA dzięki REA. Agent "
+"dekompiluje funkcje i śledzi wywołania oraz odwołania — tylko do odczytu."
+
+#~ msgctxt "page:guides/ghidra-ida-ai-agent/index.html"
+#~ msgid ""
+#~ "REA connects your coding agent to the disassembler you already use. Ask "
+#~ "about a function in plain words; the agent decompiles it, follows its "
+#~ "callers and reads the data it uses."
+#~ msgstr ""
+#~ "REA łączy twojego agenta programistycznego z deasemblerem, którego już "
+#~ "używasz. Zapytaj o funkcję zwykłymi słowami; agent ją zdekompiluje, "
+#~ "prześledzi funkcje wywołujące i odczyta używane przez nią dane."
+
+#~ msgctxt "page:guides/ghidra-ida-ai-agent/index.html"
+#~ msgid "list functions, strings and names in an executable or library;"
+#~ msgstr ""
+#~ "wyświetlać funkcje, ciągi znaków i nazwy w pliku wykonywalnym lub "
+#~ "bibliotece;"
+
+#~ msgctxt "page:guides/ghidra-ida-ai-agent/index.html"
+#~ msgid "follow callers, callees and cross-references;"
+#~ msgstr "śledzić funkcje wywołujące, wywoływane i odwołania krzyżowe;"
+
+#~ msgctxt "page:guides/ghidra-ida-ai-agent/index.html"
+#~ msgid "read the bytes behind an address, such as a numeric constant."
+#~ msgstr "odczytywać bajty spod adresu, na przykład stałą liczbową."
+
+#~ msgctxt "page:guides/ghidra-ida-ai-agent/index.html"
+#~ msgid ""
+#~ "The same tools work with Ghidra, IDA and Hopper, so a question and its "
+#~ "answer look the same whichever engine you choose. Results keep the target's "
+#~ "identity and state what is still unknown, which makes the agent's "
+#~ "explanation easier to check."
+#~ msgstr ""
+#~ "Te same narzędzia działają z Ghidrą, IDA i Hopperem, więc pytanie i "
+#~ "odpowiedź wyglądają tak samo niezależnie od wybranego silnika. Wyniki "
+#~ "zachowują tożsamość celu i podają, czego wciąż nie wiadomo, dzięki czemu "
+#~ "wyjaśnienie agenta łatwiej sprawdzić."
+
+#, python-brace-format
+#~ msgctxt "page:guides/ghidra-ida-ai-agent/index.html"
+#~ msgid ""
+#~ "{ph0}A database already open in IDA:{ph1} the {ph2}ida-free-mcp{ph3} plugin,"
+#~ " for IDA Pro and IDA Free."
+#~ msgstr ""
+#~ "{ph0}Baza danych już otwarta w IDA:{ph1} wtyczka {ph2}ida-free-mcp{ph3} dla "
+#~ "IDA Pro i IDA Free."
+
+#~ msgctxt "page:guides/ghidra-ida-ai-agent/index.html"
+#~ msgid ""
+#~ "Use REA with Ghidra to find how this program reads its settings file. Show "
+#~ "the functions involved and explain what each one does."
+#~ msgstr ""
+#~ "Użyj REA z Ghidrą, żeby znaleźć, jak ten program odczytuje swój plik "
+#~ "ustawień. Pokaż zaangażowane funkcje i wyjaśnij, co robi każda z nich."
+
+#~ msgctxt "page:guides/ghidra-ida-ai-agent/index.html"
+#~ msgid ""
+#~ "Connect Claude Code, Codex or Cursor to Ghidra or IDA with REA. Your agent "
+#~ "decompiles functions, follows callers and reads data, read-only."
+#~ msgstr ""
+#~ "Połącz Claude Code, Codex lub Cursor z Ghidrą albo IDA dzięki REA. Agent "
+#~ "dekompiluje funkcje, śledzi wywołania i czyta dane — tylko do odczytu."
 
 #, python-brace-format
 #~ msgctxt "page:faq/index.html"

@@ -3,7 +3,6 @@
 from io import BytesIO
 from pathlib import Path
 import json
-import re
 import sys
 from urllib.parse import urljoin
 import xml.etree.ElementTree as ET
@@ -112,17 +111,18 @@ def site_identity(description):
 
 def breadcrumb_list(source, url):
     """Describe the page's visible breadcrumb trail, in its own language, for search results."""
-    from bs4 import BeautifulSoup
-    match = re.search(r'<p class="breadcrumb">.*?</p>', source, re.S)
-    if not match:
+    from bs4 import BeautifulSoup, SoupStrainer
+    trail = BeautifulSoup(source, "html.parser", parse_only=SoupStrainer("p", class_=lambda value: value is not None and "breadcrumb" in str(value).split())).p
+    links = trail.find_all("a", href=True) if trail else []
+    if not links:
         return None
-    trail = BeautifulSoup(match.group(0), "html.parser").p
-    links = trail.find_all("a")
-    current = " ".join(trail.get_text().split("/")[-1].split())
-    if not links or not current:
+    following = "".join(
+        node.get_text() if hasattr(node, "get_text") else str(node) for node in links[-1].next_siblings
+    )
+    current = " ".join(following.split()).lstrip("/ ").strip()
+    if not current:
         return None
-    names = [" ".join(link.get_text().split()) for link in links]
-    items = [{"name": name, "item": urljoin(url, link["href"])} for name, link in zip(names, links)]
+    items = [{"name": " ".join(link.get_text().split()), "item": urljoin(url, link["href"])} for link in links]
     items.append({"name": current})
     return {
         "@type": "BreadcrumbList",

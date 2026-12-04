@@ -6,7 +6,7 @@
     <title>Use Ghidra or IDA with an AI Agent — REA</title>
     <meta
       name="description"
-      content="Connect Claude Code, Codex or Cursor to Ghidra or IDA with REA. Your agent decompiles functions, follows callers and reads data, read-only."
+      content="Connect Claude Code, Codex or Cursor to Ghidra or IDA with REA. Your agent decompiles functions and follows calls and references, read-only."
     />
     <!-- website:theme:start -->
     <meta name="theme-color" content="#ffffff" />
@@ -96,7 +96,7 @@
     <!-- prettier-ignore -->
     <meta property="og:title" content="Use Ghidra or IDA with an AI Agent — REA" />
     <!-- prettier-ignore -->
-    <meta property="og:description" content="Connect Claude Code, Codex or Cursor to Ghidra or IDA with REA. Your agent decompiles functions, follows callers and reads data, read-only." />
+    <meta property="og:description" content="Connect Claude Code, Codex or Cursor to Ghidra or IDA with REA. Your agent decompiles functions and follows calls and references, read-only." />
     <!-- prettier-ignore -->
     <meta property="og:url" content="https://rea.tools/guides/ghidra-ida-ai-agent/" />
     <!-- prettier-ignore -->
@@ -117,7 +117,7 @@
     <!-- prettier-ignore -->
     <meta name="twitter:title" content="Use Ghidra or IDA with an AI Agent — REA" />
     <!-- prettier-ignore -->
-    <meta name="twitter:description" content="Connect Claude Code, Codex or Cursor to Ghidra or IDA with REA. Your agent decompiles functions, follows callers and reads data, read-only." />
+    <meta name="twitter:description" content="Connect Claude Code, Codex or Cursor to Ghidra or IDA with REA. Your agent decompiles functions and follows calls and references, read-only." />
     <!-- prettier-ignore -->
     <meta name="twitter:image" content="https://rea.tools/assets/social-card.png" />
     <!-- prettier-ignore -->
@@ -227,8 +227,8 @@
         <h1>Use Ghidra or IDA with an AI agent.</h1>
         <p class="lede">
           REA connects your coding agent to the disassembler you already use.
-          Ask about a function in plain words; the agent decompiles it, follows
-          its callers and reads the data it uses.
+          Ask about a function in plain words; the agent decompiles it and
+          follows the calls and references around it.
         </p>
       </div>
       <div class="article-layout">
@@ -250,20 +250,24 @@
               Ghidra or IDA to:
             </p>
             <ul>
-              <li>
-                list functions, strings and names in an executable or library;
-              </li>
+              <li>list functions and strings in an executable or library;</li>
               <li>decompile a function and read its assembly;</li>
-              <li>follow callers, callees and cross-references;</li>
               <li>
-                read the bytes behind an address, such as a numeric constant.
+                follow the functions it calls and the cross-references to an
+                address.
               </li>
             </ul>
             <p>
-              The same tools work with Ghidra, IDA and Hopper, so a question and
-              its answer look the same whichever engine you choose. Results keep
-              the target's identity and state what is still unknown, which makes
-              the agent's explanation easier to check.
+              Ghidra can also find a function's callers and read the bytes
+              behind an address, such as a numeric constant. IDA can't list a
+              function's direct callers; ask for cross-references to the
+              function instead.
+            </p>
+            <p>
+              The same tools work with Ghidra, IDA and Hopper. Results keep the
+              target's identity and state what is still unknown, including
+              anything the chosen engine can't answer, which makes the agent's
+              explanation easier to check.
             </p>
           </section>
           <section class="article-section" id="safe">
@@ -329,7 +333,10 @@ npx rea-agents@latest setup</code></pre>
                 <a href="https://github.com/0xshlomil/ida-free-mcp"
                   >ida-free-mcp</a
                 >
-                plugin, for IDA Pro and IDA Free.
+                plugin, for IDA Pro and IDA Free. Its 1.1.2 release accepts
+                connections from other computers on your network. Before you
+                start it, block those with your firewall or use a build that
+                only listens on your own computer.
               </li>
               <li>
                 <strong>Headless IDA Pro:</strong>
@@ -376,9 +383,8 @@ npx rea-agents@latest setup</code></pre>
             </p>
             <blockquote class="prompt">
               <p>
-                Use REA with Ghidra to find how this program reads its settings
-                file. Show the functions involved and explain what each one
-                does.
+                Use REA to find how this program reads its settings file. Show
+                the functions involved and explain what each one does.
               </p>
             </blockquote>
             <p>
@@ -401,6 +407,10 @@ npx rea-agents@latest setup</code></pre>
               <pre><code id="ghidra-function">npx -y rea-agents@latest function /absolute/path/to/program main \
   --provider ghidra --json</code></pre>
             </div>
+            <p>
+              If you set up IDA, replace <code>--provider ghidra</code> with
+              <code>--provider ida</code>.
+            </p>
             <ul class="reading-list">
               <li>
                 <a href="../native/">Follow a full native investigation</a

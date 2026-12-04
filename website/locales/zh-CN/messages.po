@@ -71,7 +71,7 @@ msgstr "作者 N0zoM1z0 · 2026 年 10 月 10 日"
 #: website/public/first-investigation/index.html:585
 #: website/public/get-started/index.html:1908
 #: website/public/guides/browser/index.html:558
-#: website/public/guides/ghidra-ida-ai-agent/index.html:461
+#: website/public/guides/ghidra-ida-ai-agent/index.html:471
 #: website/public/guides/index.html:377
 #: website/public/guides/javascript/index.html:562
 #: website/public/guides/native/index.html:563
@@ -14300,7 +14300,7 @@ msgstr "要更新编程助手的连接，重新运行最新版 setup，查看并
 #: website/public/first-investigation/index.html:559
 #: website/public/get-started/index.html:1882
 #: website/public/guides/browser/index.html:532
-#: website/public/guides/ghidra-ida-ai-agent/index.html:435
+#: website/public/guides/ghidra-ida-ai-agent/index.html:445
 #: website/public/guides/index.html:351
 #: website/public/guides/javascript/index.html:536
 #: website/public/guides/native/index.html:537
@@ -14328,7 +14328,7 @@ msgstr "借助你的编程助手，弄懂任何应用的工作原理。免费开
 #: website/public/first-investigation/index.html:562
 #: website/public/get-started/index.html:1885
 #: website/public/guides/browser/index.html:535
-#: website/public/guides/ghidra-ida-ai-agent/index.html:438
+#: website/public/guides/ghidra-ida-ai-agent/index.html:448
 #: website/public/guides/index.html:354
 #: website/public/guides/javascript/index.html:539
 #: website/public/guides/native/index.html:540
@@ -14356,7 +14356,7 @@ msgstr "产品"
 #: website/public/first-investigation/index.html:564
 #: website/public/get-started/index.html:1887
 #: website/public/guides/browser/index.html:537
-#: website/public/guides/ghidra-ida-ai-agent/index.html:440
+#: website/public/guides/ghidra-ida-ai-agent/index.html:450
 #: website/public/guides/index.html:356
 #: website/public/guides/javascript/index.html:541
 #: website/public/guides/native/index.html:542
@@ -14385,7 +14385,7 @@ msgstr "{ph0}开始使用{ph1}"
 #: website/public/first-investigation/index.html:565
 #: website/public/get-started/index.html:1888
 #: website/public/guides/browser/index.html:538
-#: website/public/guides/ghidra-ida-ai-agent/index.html:441
+#: website/public/guides/ghidra-ida-ai-agent/index.html:451
 #: website/public/guides/index.html:357
 #: website/public/guides/javascript/index.html:542
 #: website/public/guides/native/index.html:543
@@ -14414,7 +14414,7 @@ msgstr "{ph0}指南{ph1}"
 #: website/public/first-investigation/index.html:566
 #: website/public/get-started/index.html:1889
 #: website/public/guides/browser/index.html:539
-#: website/public/guides/ghidra-ida-ai-agent/index.html:442
+#: website/public/guides/ghidra-ida-ai-agent/index.html:452
 #: website/public/guides/index.html:358
 #: website/public/guides/javascript/index.html:543
 #: website/public/guides/native/index.html:544
@@ -14443,7 +14443,7 @@ msgstr "{ph0}案例展示{ph1}"
 #: website/public/first-investigation/index.html:568
 #: website/public/get-started/index.html:1891
 #: website/public/guides/browser/index.html:541
-#: website/public/guides/ghidra-ida-ai-agent/index.html:444
+#: website/public/guides/ghidra-ida-ai-agent/index.html:454
 #: website/public/guides/index.html:360
 #: website/public/guides/javascript/index.html:545
 #: website/public/guides/native/index.html:546
@@ -14470,7 +14470,7 @@ msgstr "{ph0}文档{ph1}"
 #: website/public/first-investigation/index.html:572
 #: website/public/get-started/index.html:1895
 #: website/public/guides/browser/index.html:545
-#: website/public/guides/ghidra-ida-ai-agent/index.html:448
+#: website/public/guides/ghidra-ida-ai-agent/index.html:458
 #: website/public/guides/index.html:364
 #: website/public/guides/javascript/index.html:549
 #: website/public/guides/native/index.html:550
@@ -14498,7 +14498,7 @@ msgstr "社区"
 #: website/public/first-investigation/index.html:576
 #: website/public/get-started/index.html:1899
 #: website/public/guides/browser/index.html:549
-#: website/public/guides/ghidra-ida-ai-agent/index.html:452
+#: website/public/guides/ghidra-ida-ai-agent/index.html:462
 #: website/public/guides/index.html:368
 #: website/public/guides/javascript/index.html:553
 #: website/public/guides/native/index.html:554
@@ -14527,7 +14527,7 @@ msgstr "{ph0}X{ph1}"
 #: website/public/first-investigation/index.html:577
 #: website/public/get-started/index.html:1900
 #: website/public/guides/browser/index.html:550
-#: website/public/guides/ghidra-ida-ai-agent/index.html:453
+#: website/public/guides/ghidra-ida-ai-agent/index.html:463
 #: website/public/guides/index.html:369
 #: website/public/guides/javascript/index.html:554
 #: website/public/guides/native/index.html:555
@@ -14556,7 +14556,7 @@ msgstr "{ph0}贡献者{ph1}"
 #: website/public/first-investigation/index.html:581
 #: website/public/get-started/index.html:1904
 #: website/public/guides/browser/index.html:554
-#: website/public/guides/ghidra-ida-ai-agent/index.html:457
+#: website/public/guides/ghidra-ida-ai-agent/index.html:467
 #: website/public/guides/index.html:373
 #: website/public/guides/javascript/index.html:558
 #: website/public/guides/native/index.html:559
@@ -14795,14 +14795,6 @@ msgctxt "page:guides/ghidra-ida-ai-agent/index.html"
 msgid "Use Ghidra or IDA with an AI agent."
 msgstr "让 AI 编程助手使用 Ghidra 或 IDA。"
 
-#: website/public/guides/ghidra-ida-ai-agent/index.html:228
-msgctxt "page:guides/ghidra-ida-ai-agent/index.html"
-msgid ""
-"REA connects your coding agent to the disassembler you already use. Ask "
-"about a function in plain words; the agent decompiles it, follows its "
-"callers and reads the data it uses."
-msgstr "REA 把你的编程助手连接到你已经在用的反汇编工具。用自然语言询问某个函数，助手就会反编译它、追踪调用方，并读取它使用的数据。"
-
 #: website/public/guides/ghidra-ida-ai-agent/index.html:236
 #: website/public/guides/ghidra-ida-ai-agent/index.html:235
 msgctxt "page:guides/ghidra-ida-ai-agent/index.html"
@@ -14861,45 +14853,19 @@ msgid ""
 " IDA to:"
 msgstr "通过 REA，Claude Code、Codex 或 Cursor 等编程助手可以借助 Ghidra 或 IDA："
 
-#: website/public/guides/ghidra-ida-ai-agent/index.html:253
-msgctxt "page:guides/ghidra-ida-ai-agent/index.html"
-msgid "list functions, strings and names in an executable or library;"
-msgstr "列出可执行文件或库中的函数、字符串和名称；"
-
-#: website/public/guides/ghidra-ida-ai-agent/index.html:256
+#: website/public/guides/ghidra-ida-ai-agent/index.html:254
 msgctxt "page:guides/ghidra-ida-ai-agent/index.html"
 msgid "decompile a function and read its assembly;"
 msgstr "反编译函数并阅读其汇编；"
 
-#: website/public/guides/ghidra-ida-ai-agent/index.html:257
-msgctxt "page:guides/ghidra-ida-ai-agent/index.html"
-msgid "follow callers, callees and cross-references;"
-msgstr "追踪调用方、被调用函数和交叉引用；"
-
-#: website/public/guides/ghidra-ida-ai-agent/index.html:258
-msgctxt "page:guides/ghidra-ida-ai-agent/index.html"
-msgid "read the bytes behind an address, such as a numeric constant."
-msgstr "读取某个地址处的字节，例如一个数值常量。"
-
-#: website/public/guides/ghidra-ida-ai-agent/index.html:262
-msgctxt "page:guides/ghidra-ida-ai-agent/index.html"
-msgid ""
-"The same tools work with Ghidra, IDA and Hopper, so a question and its "
-"answer look the same whichever engine you choose. Results keep the target's "
-"identity and state what is still unknown, which makes the agent's "
-"explanation easier to check."
-msgstr ""
-"同一套工具适用于 Ghidra、IDA 和 "
-"Hopper，所以无论选择哪个引擎，提问和回答的形式都一样。结果会保留目标的身份信息，并注明仍未确定的内容，让助手的解释更容易核实。"
-
-#: website/public/guides/ghidra-ida-ai-agent/index.html:270
+#: website/public/guides/ghidra-ida-ai-agent/index.html:274
 msgctxt "page:guides/ghidra-ida-ai-agent/index.html"
 msgid "What stays untouched"
 msgstr "哪些内容不会被修改"
 
 #. {ph0}: <strong>
 #. {ph1}: </strong>
-#: website/public/guides/ghidra-ida-ai-agent/index.html:272
+#: website/public/guides/ghidra-ida-ai-agent/index.html:276
 #, python-brace-format
 msgctxt "page:guides/ghidra-ida-ai-agent/index.html"
 msgid ""
@@ -14911,7 +14877,7 @@ msgstr ""
 
 #. {ph0}: <strong>
 #. {ph1}: </strong>
-#: website/public/guides/ghidra-ida-ai-agent/index.html:277
+#: website/public/guides/ghidra-ida-ai-agent/index.html:281
 #, python-brace-format
 msgctxt "page:guides/ghidra-ida-ai-agent/index.html"
 msgid ""
@@ -14919,19 +14885,19 @@ msgid ""
 " open in IDA, it never saves or closes it."
 msgstr "{ph0}IDA：{ph1}分析是只读的。REA 处理 IDA 中已打开的数据库时，绝不会保存或关闭它。"
 
-#: website/public/guides/ghidra-ida-ai-agent/index.html:282
+#: website/public/guides/ghidra-ida-ai-agent/index.html:286
 msgctxt "page:guides/ghidra-ida-ai-agent/index.html"
 msgid ""
 "REA works with your existing installations. It does not install, upgrade or "
 "license Ghidra or IDA."
 msgstr "REA 使用你已有的安装，不会安装、升级 Ghidra 或 IDA，也不负责它们的许可证。"
 
-#: website/public/guides/ghidra-ida-ai-agent/index.html:288
+#: website/public/guides/ghidra-ida-ai-agent/index.html:292
 msgctxt "page:guides/ghidra-ida-ai-agent/index.html"
 msgid "Set up Ghidra"
 msgstr "配置 Ghidra"
 
-#: website/public/guides/ghidra-ida-ai-agent/index.html:289
+#: website/public/guides/ghidra-ida-ai-agent/index.html:293
 msgctxt "page:guides/ghidra-ida-ai-agent/index.html"
 msgid ""
 "Ghidra is free. REA supports Ghidra 12.2 or newer with a 64-bit JDK 25 or "
@@ -14941,14 +14907,14 @@ msgstr ""
 "Ghidra 是免费的。REA 在 Linux 和 macOS 上支持 Ghidra 12.2 或更高版本，需要 64 位 JDK 25 "
 "或更高版本；Windows x64 为实验性支持。先把 REA 指向你的安装位置，再运行 setup："
 
-#: website/public/guides/ghidra-ida-ai-agent/index.html:296
+#: website/public/guides/ghidra-ida-ai-agent/index.html:300
 msgctxt "page:guides/ghidra-ida-ai-agent/index.html"
 msgid "Terminal · macOS or Linux"
 msgstr "终端 · macOS 或 Linux"
 
-#: website/public/guides/ghidra-ida-ai-agent/index.html:297
-#: website/public/guides/ghidra-ida-ai-agent/index.html:357
-#: website/public/guides/ghidra-ida-ai-agent/index.html:392
+#: website/public/guides/ghidra-ida-ai-agent/index.html:301
+#: website/public/guides/ghidra-ida-ai-agent/index.html:364
+#: website/public/guides/ghidra-ida-ai-agent/index.html:398
 msgctxt "page:guides/ghidra-ida-ai-agent/index.html"
 msgid "Copy"
 msgstr "复制"
@@ -14956,7 +14922,7 @@ msgstr "复制"
 #. {ph0}: <a href="https://github.com/morluto/rea/blob/main/docs/getting-
 #. started/installation.md#ghidra" >
 #. {ph1}: </a >
-#: website/public/guides/ghidra-ida-ai-agent/index.html:310
+#: website/public/guides/ghidra-ida-ai-agent/index.html:314
 #, python-brace-format
 msgctxt "page:guides/ghidra-ida-ai-agent/index.html"
 msgid ""
@@ -14966,12 +14932,12 @@ msgid ""
 msgstr ""
 "setup 会在写入任何内容之前展示计划的更改。{ph0}Ghidra 配置参考{ph1}介绍了 Windows、原生反编译器要求和资源限制。"
 
-#: website/public/guides/ghidra-ida-ai-agent/index.html:321
+#: website/public/guides/ghidra-ida-ai-agent/index.html:325
 msgctxt "page:guides/ghidra-ida-ai-agent/index.html"
 msgid "Set up IDA"
 msgstr "配置 IDA"
 
-#: website/public/guides/ghidra-ida-ai-agent/index.html:322
+#: website/public/guides/ghidra-ida-ai-agent/index.html:326
 msgctxt "page:guides/ghidra-ida-ai-agent/index.html"
 msgid ""
 "REA works through an IDA MCP server you install yourself. Choose one way to "
@@ -14980,24 +14946,11 @@ msgstr "REA 通过你自行安装的 IDA MCP 服务器工作。选择一种连�
 
 #. {ph0}: <strong>
 #. {ph1}: </strong>
-#. {ph2}: <a href="https://github.com/0xshlomil/ida-free-mcp" >
-#. {ph3}: </a >
-#: website/public/guides/ghidra-ida-ai-agent/index.html:327
-#, python-brace-format
-msgctxt "page:guides/ghidra-ida-ai-agent/index.html"
-msgid ""
-"{ph0}A database already open in IDA:{ph1} the {ph2}ida-free-mcp{ph3} plugin,"
-" for IDA Pro and IDA Free."
-msgstr ""
-"{ph0}IDA 中已打开的数据库：{ph1}使用 {ph2}ida-free-mcp{ph3} 插件，适用于 IDA Pro 和 IDA Free。"
-
-#. {ph0}: <strong>
-#. {ph1}: </strong>
 #. {ph2}: <a href="https://github.com/mrexodia/ida-pro-mcp" >
 #. {ph3}: </a >
 #. {ph4}: <a href="https://github.com/HexRaysSA/ida-mcp" >
 #. {ph5}: </a >
-#: website/public/guides/ghidra-ida-ai-agent/index.html:334
+#: website/public/guides/ghidra-ida-ai-agent/index.html:341
 #, python-brace-format
 msgctxt "page:guides/ghidra-ida-ai-agent/index.html"
 msgid ""
@@ -15011,7 +14964,7 @@ msgstr ""
 #. href="https://github.com/morluto/rea/blob/main/docs/providers/ida-
 #. provider.md" >
 #. {ph1}: </a >
-#: website/public/guides/ghidra-ida-ai-agent/index.html:345
+#: website/public/guides/ghidra-ida-ai-agent/index.html:352
 #, python-brace-format
 msgctxt "page:guides/ghidra-ida-ai-agent/index.html"
 msgid ""
@@ -15019,31 +14972,24 @@ msgid ""
 "{ph0}IDA provider guide{ph1} shows the file for each option."
 msgstr "在一个小的 JSON 文件中描述该服务器，再让 REA 使用它。{ph0}IDA 分析工具指南{ph1}给出了每种方式对应的文件。"
 
-#: website/public/guides/ghidra-ida-ai-agent/index.html:356
+#: website/public/guides/ghidra-ida-ai-agent/index.html:363
 msgctxt "page:guides/ghidra-ida-ai-agent/index.html"
 msgid "Terminal · select IDA"
 msgstr "终端 · 选择 IDA"
 
-#: website/public/guides/ghidra-ida-ai-agent/index.html:372
+#: website/public/guides/ghidra-ida-ai-agent/index.html:379
 msgctxt "page:guides/ghidra-ida-ai-agent/index.html"
 msgid "Ask a question"
 msgstr "提出问题"
 
-#: website/public/guides/ghidra-ida-ai-agent/index.html:373
+#: website/public/guides/ghidra-ida-ai-agent/index.html:380
 msgctxt "page:guides/ghidra-ida-ai-agent/index.html"
 msgid ""
 "Restart your agent after setup, then give it the full path to the program "
 "and one question about a feature:"
 msgstr "setup 完成后重启助手，再告诉它程序的完整路径，以及一个关于某项功能的问题："
 
-#: website/public/guides/ghidra-ida-ai-agent/index.html:378
-msgctxt "page:guides/ghidra-ida-ai-agent/index.html"
-msgid ""
-"Use REA with Ghidra to find how this program reads its settings file. Show "
-"the functions involved and explain what each one does."
-msgstr "使用 REA 和 Ghidra，找出这个程序如何读取它的设置文件。列出相关函数，并解释每个函数的作用。"
-
-#: website/public/guides/ghidra-ida-ai-agent/index.html:384
+#: website/public/guides/ghidra-ida-ai-agent/index.html:390
 msgctxt "page:guides/ghidra-ida-ai-agent/index.html"
 msgid ""
 "Ask for addresses and decompiled code with each answer, and follow up on "
@@ -15051,7 +14997,7 @@ msgid ""
 "terminal:"
 msgstr "让助手在每个回答中附上地址和反编译代码，并追问它标记为未知的内容。你也可以在终端中查询单个函数："
 
-#: website/public/guides/ghidra-ida-ai-agent/index.html:391
+#: website/public/guides/ghidra-ida-ai-agent/index.html:397
 msgctxt "page:guides/ghidra-ida-ai-agent/index.html"
 msgid "Terminal · one function"
 msgstr "终端 · 单个函数"
@@ -15060,7 +15006,7 @@ msgstr "终端 · 单个函数"
 #. {ph1}: </a >
 #. {ph2}: <span >
 #. {ph3}: </span >
-#: website/public/guides/ghidra-ida-ai-agent/index.html:405
+#: website/public/guides/ghidra-ida-ai-agent/index.html:415
 #, python-brace-format
 msgctxt "page:guides/ghidra-ida-ai-agent/index.html"
 msgid ""
@@ -15072,7 +15018,7 @@ msgstr "{ph0}跟随一次完整的原生分析{ph1}{ph2}从一款 1996 年的 Wi
 #. {ph1}: </a >
 #. {ph2}: <span>
 #. {ph3}: </span>
-#: website/public/guides/ghidra-ida-ai-agent/index.html:411
+#: website/public/guides/ghidra-ida-ai-agent/index.html:421
 #, python-brace-format
 msgctxt "page:guides/ghidra-ida-ai-agent/index.html"
 msgid ""
@@ -15084,7 +15030,7 @@ msgstr "{ph0}破解 CTF flag 检查器{ph1}{ph2}把二进制程序中的检查�
 #. {ph1}: </a >
 #. {ph2}: <span>
 #. {ph3}: </span>
-#: website/public/guides/ghidra-ida-ai-agent/index.html:415
+#: website/public/guides/ghidra-ida-ai-agent/index.html:425
 #, python-brace-format
 msgctxt "page:guides/ghidra-ida-ai-agent/index.html"
 msgid ""
@@ -15097,30 +15043,22 @@ msgctxt "page:guides/ghidra-ida-ai-agent/index.html"
 msgid "Use Ghidra or IDA with an AI Agent — REA"
 msgstr "用 AI 助手驱动 Ghidra 和 IDA 逆向分析 — REA"
 
-#: website/public/guides/ghidra-ida-ai-agent/index.html:7
-msgctxt "page:guides/ghidra-ida-ai-agent/index.html"
-msgid ""
-"Connect Claude Code, Codex or Cursor to Ghidra or IDA with REA. Your agent "
-"decompiles functions, follows callers and reads data, read-only."
-msgstr ""
-"用 REA 把 Claude Code、Codex 或 Cursor 连接到 Ghidra 或 IDA。助手以只读方式反编译函数、追踪调用方并读取数据。"
-
-#: website/public/guides/ghidra-ida-ai-agent/index.html:297
+#: website/public/guides/ghidra-ida-ai-agent/index.html:301
 msgctxt "page:guides/ghidra-ida-ai-agent/index.html"
 msgid "Copy Ghidra setup commands"
 msgstr "复制 Ghidra 配置命令"
 
-#: website/public/guides/ghidra-ida-ai-agent/index.html:357
+#: website/public/guides/ghidra-ida-ai-agent/index.html:364
 msgctxt "page:guides/ghidra-ida-ai-agent/index.html"
 msgid "Copy IDA setup commands"
 msgstr "复制 IDA 配置命令"
 
-#: website/public/guides/ghidra-ida-ai-agent/index.html:392
+#: website/public/guides/ghidra-ida-ai-agent/index.html:398
 msgctxt "page:guides/ghidra-ida-ai-agent/index.html"
 msgid "Copy function analysis command"
 msgstr "复制函数分析命令"
 
-#: website/public/guides/ghidra-ida-ai-agent/index.html:461
+#: website/public/guides/ghidra-ida-ai-agent/index.html:471
 msgctxt "page:guides/ghidra-ida-ai-agent/index.html"
 msgid "Back to top"
 msgstr "返回顶部"
@@ -15987,6 +15925,132 @@ msgstr "以简体中文查看此页面"
 msgctxt "runtime"
 msgid "Dismiss"
 msgstr "关闭"
+
+#: website/public/guides/ghidra-ida-ai-agent/index.html:228
+msgctxt "page:guides/ghidra-ida-ai-agent/index.html"
+msgid ""
+"REA connects your coding agent to the disassembler you already use. Ask "
+"about a function in plain words; the agent decompiles it and follows the "
+"calls and references around it."
+msgstr "REA 把你的编程助手连接到你已经在用的反汇编工具。用自然语言询问某个函数，助手就会反编译它，并追踪它周围的调用和引用。"
+
+#: website/public/guides/ghidra-ida-ai-agent/index.html:253
+msgctxt "page:guides/ghidra-ida-ai-agent/index.html"
+msgid "list functions and strings in an executable or library;"
+msgstr "列出可执行文件或库中的函数和字符串；"
+
+#: website/public/guides/ghidra-ida-ai-agent/index.html:255
+msgctxt "page:guides/ghidra-ida-ai-agent/index.html"
+msgid "follow the functions it calls and the cross-references to an address."
+msgstr "追踪函数调用的其他函数，以及指向某个地址的交叉引用。"
+
+#: website/public/guides/ghidra-ida-ai-agent/index.html:260
+msgctxt "page:guides/ghidra-ida-ai-agent/index.html"
+msgid ""
+"Ghidra can also find a function's callers and read the bytes behind an "
+"address, such as a numeric constant. IDA can't list a function's direct "
+"callers; ask for cross-references to the function instead."
+msgstr ""
+"Ghidra 还可以找出函数的调用方，并读取某个地址处的字节，例如一个数值常量。IDA 无法列出函数的直接调用方；可以改为查询指向该函数的交叉引用。"
+
+#: website/public/guides/ghidra-ida-ai-agent/index.html:266
+msgctxt "page:guides/ghidra-ida-ai-agent/index.html"
+msgid ""
+"The same tools work with Ghidra, IDA and Hopper. Results keep the target's "
+"identity and state what is still unknown, including anything the chosen "
+"engine can't answer, which makes the agent's explanation easier to check."
+msgstr ""
+"同一套工具适用于 Ghidra、IDA 和 "
+"Hopper。结果会保留目标的身份信息，并注明仍未确定的内容，包括所选引擎无法回答的问题，让助手的解释更容易核实。"
+
+#. {ph0}: <strong>
+#. {ph1}: </strong>
+#. {ph2}: <a href="https://github.com/0xshlomil/ida-free-mcp" >
+#. {ph3}: </a >
+#: website/public/guides/ghidra-ida-ai-agent/index.html:331
+#, python-brace-format
+msgctxt "page:guides/ghidra-ida-ai-agent/index.html"
+msgid ""
+"{ph0}A database already open in IDA:{ph1} the {ph2}ida-free-mcp{ph3} plugin,"
+" for IDA Pro and IDA Free. Its 1.1.2 release accepts connections from other "
+"computers on your network. Before you start it, block those with your "
+"firewall or use a build that only listens on your own computer."
+msgstr ""
+"{ph0}IDA 中已打开的数据库：{ph1}使用 {ph2}ida-free-mcp{ph3} 插件，适用于 IDA Pro 和 IDA "
+"Free。它的 1.1.2 版本会接受来自同一网络中其他电脑的连接。启动之前，请用防火墙阻止这些连接，或者使用只在本机监听的版本。"
+
+#: website/public/guides/ghidra-ida-ai-agent/index.html:385
+msgctxt "page:guides/ghidra-ida-ai-agent/index.html"
+msgid ""
+"Use REA to find how this program reads its settings file. Show the functions"
+" involved and explain what each one does."
+msgstr "使用 REA 找出这个程序如何读取它的设置文件。列出相关函数，并解释每个函数的作用。"
+
+#. {ph0}: <code>--provider ghidra</code>
+#. {ph1}: <code>--provider ida</code>
+#: website/public/guides/ghidra-ida-ai-agent/index.html:410
+#, python-brace-format
+msgctxt "page:guides/ghidra-ida-ai-agent/index.html"
+msgid "If you set up IDA, replace {ph0} with {ph1}."
+msgstr "如果你配置的是 IDA，请把 {ph0} 替换为 {ph1}。"
+
+#: website/public/guides/ghidra-ida-ai-agent/index.html:7
+msgctxt "page:guides/ghidra-ida-ai-agent/index.html"
+msgid ""
+"Connect Claude Code, Codex or Cursor to Ghidra or IDA with REA. Your agent "
+"decompiles functions and follows calls and references, read-only."
+msgstr ""
+"用 REA 把 Claude Code、Codex 或 Cursor 连接到 Ghidra 或 IDA。助手以只读方式反编译函数，并追踪调用和引用。"
+
+#~ msgctxt "page:guides/ghidra-ida-ai-agent/index.html"
+#~ msgid ""
+#~ "REA connects your coding agent to the disassembler you already use. Ask "
+#~ "about a function in plain words; the agent decompiles it, follows its "
+#~ "callers and reads the data it uses."
+#~ msgstr "REA 把你的编程助手连接到你已经在用的反汇编工具。用自然语言询问某个函数，助手就会反编译它、追踪调用方，并读取它使用的数据。"
+
+#~ msgctxt "page:guides/ghidra-ida-ai-agent/index.html"
+#~ msgid "list functions, strings and names in an executable or library;"
+#~ msgstr "列出可执行文件或库中的函数、字符串和名称；"
+
+#~ msgctxt "page:guides/ghidra-ida-ai-agent/index.html"
+#~ msgid "follow callers, callees and cross-references;"
+#~ msgstr "追踪调用方、被调用函数和交叉引用；"
+
+#~ msgctxt "page:guides/ghidra-ida-ai-agent/index.html"
+#~ msgid "read the bytes behind an address, such as a numeric constant."
+#~ msgstr "读取某个地址处的字节，例如一个数值常量。"
+
+#~ msgctxt "page:guides/ghidra-ida-ai-agent/index.html"
+#~ msgid ""
+#~ "The same tools work with Ghidra, IDA and Hopper, so a question and its "
+#~ "answer look the same whichever engine you choose. Results keep the target's "
+#~ "identity and state what is still unknown, which makes the agent's "
+#~ "explanation easier to check."
+#~ msgstr ""
+#~ "同一套工具适用于 Ghidra、IDA 和 "
+#~ "Hopper，所以无论选择哪个引擎，提问和回答的形式都一样。结果会保留目标的身份信息，并注明仍未确定的内容，让助手的解释更容易核实。"
+
+#, python-brace-format
+#~ msgctxt "page:guides/ghidra-ida-ai-agent/index.html"
+#~ msgid ""
+#~ "{ph0}A database already open in IDA:{ph1} the {ph2}ida-free-mcp{ph3} plugin,"
+#~ " for IDA Pro and IDA Free."
+#~ msgstr ""
+#~ "{ph0}IDA 中已打开的数据库：{ph1}使用 {ph2}ida-free-mcp{ph3} 插件，适用于 IDA Pro 和 IDA Free。"
+
+#~ msgctxt "page:guides/ghidra-ida-ai-agent/index.html"
+#~ msgid ""
+#~ "Use REA with Ghidra to find how this program reads its settings file. Show "
+#~ "the functions involved and explain what each one does."
+#~ msgstr "使用 REA 和 Ghidra，找出这个程序如何读取它的设置文件。列出相关函数，并解释每个函数的作用。"
+
+#~ msgctxt "page:guides/ghidra-ida-ai-agent/index.html"
+#~ msgid ""
+#~ "Connect Claude Code, Codex or Cursor to Ghidra or IDA with REA. Your agent "
+#~ "decompiles functions, follows callers and reads data, read-only."
+#~ msgstr ""
+#~ "用 REA 把 Claude Code、Codex 或 Cursor 连接到 Ghidra 或 IDA。助手以只读方式反编译函数、追踪调用方并读取数据。"
 
 #, python-brace-format
 #~ msgctxt "page:faq/index.html"

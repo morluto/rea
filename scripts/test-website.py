@@ -546,6 +546,24 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
             self.assertIn("https://rea.tools/blog/new-example/", (site / "sitemap.xml").read_text())
             self.assertEqual(VERIFY.check_site(site)[3], [])
 
+    def test_breadcrumb_data_follows_the_visible_trail_in_any_html_form(self):
+        url = "https://rea.tools/vi/showcase/ctf/"
+        expected = [
+            {"@type": "ListItem", "position": 1, "name": "Trang chủ", "item": "https://rea.tools/vi/"},
+            {"@type": "ListItem", "position": 2, "name": "Nghiên cứu", "item": "https://rea.tools/vi/showcase/"},
+            {"@type": "ListItem", "position": 3, "name": "CTF flag checker"},
+        ]
+        for trail in (
+            '<p class="breadcrumb"><a href="../../">Trang chủ</a> / <a href="../">Nghiên cứu</a> / CTF flag checker</p>',
+            '<p id="trail" class="page breadcrumb">\n  <a href="../../">Trang\n chủ</a>\n  /\n  <a class="x" href="../">Nghiên cứu</a>\n  / CTF <em>flag</em>\n  checker\n</p>',
+        ):
+            with self.subTest(trail=trail):
+                data = PREPARE.breadcrumb_list(f"<html><body><main>{trail}</main></body></html>", url)
+                self.assertEqual(data["itemListElement"], expected)
+        for page in ("<p>No trail</p>", '<p class="breadcrumb">Draft</p>', '<p class="breadcrumb"><a href="../">Home</a></p>'):
+            with self.subTest(page=page):
+                self.assertIsNone(PREPARE.breadcrumb_list(page, url))
+
     def test_links_in_prompts_fragments_and_copy_controls_are_verified(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory) / "public"
