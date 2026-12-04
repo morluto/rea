@@ -1045,6 +1045,7 @@
 * **contracts:** share advertised schema validator fixtures ([#16303](https://github.com/morluto/rea/issues/16303)) ([ae36c98](https://github.com/morluto/rea/commit/ae36c980ff1e66658b1d74e0e19d2bea45bac71a))
 * **contracts:** share output schema metadata fixtures ([#16016](https://github.com/morluto/rea/issues/16016)) ([e1afb0b](https://github.com/morluto/rea/commit/e1afb0bb15c0cfb67d95de6d7037a66a27c1c844))
 * **contracts:** share recursive observation schema fixtures ([#16383](https://github.com/morluto/rea/issues/16383)) ([62c2715](https://github.com/morluto/rea/commit/62c27158c3126de36ae59fff0a028d3ad61c907c))
+* **coverage:** share verifier-result fixtures ([#16729](https://github.com/morluto/rea/issues/16729)) ([8de9de1](https://github.com/morluto/rea/commit/8de9de1dee557ca4f034c7efcede7532c2235d0e))
 * **cyclonedx:** share complete Go report fixtures ([#15976](https://github.com/morluto/rea/issues/15976)) ([adc8321](https://github.com/morluto/rea/commit/adc83212af83df6afba0a937feb9ac75fbb46f5a))
 * **datetime:** share explicit spelling fixtures ([#15933](https://github.com/morluto/rea/issues/15933)) ([e8cc27f](https://github.com/morluto/rea/commit/e8cc27f1e814b6437ae7851a98c08a3c173b8316))
 * **deb:** share data TAR fixture wrapper ([#15830](https://github.com/morluto/rea/issues/15830)) ([1c464a5](https://github.com/morluto/rea/commit/1c464a504f01d43cb1655e6bf3aa497d9166967f))
