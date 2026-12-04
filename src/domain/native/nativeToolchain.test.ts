@@ -80,6 +80,18 @@ describe("toolchain marker matching", () => {
       ),
     ).toEqual([]);
     expect(ids("GHCRTS")).toEqual(["haskell.GHCRTS"]);
+    // gfortran check messages are prefixes: a cut run and its stored string agree.
+    for (const terminated of [true, false])
+      expect(
+        matchToolchainMarkers(
+          "In file '../src/hello.f90', around line 36",
+          terminated,
+        ).map((hit) => hit.marker.id),
+        String(terminated),
+      ).toEqual(["fortran.gfortran_check_message"]);
+    expect(ids("In file '../src/hello.f90', around line 36 (x)")).toEqual([
+      "fortran.gfortran_check_message",
+    ]);
     // Both Intel module forms need the whole name: the scan can stop inside
     // geometry_mp_circle_area_x at a trailing underscore.
     for (const value of ["geometry_mp_circle_area_", "GEOMETRY_mp_CIRCLE_AREA"])
