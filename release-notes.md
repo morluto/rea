@@ -1298,6 +1298,7 @@
 * **mcp:** share source publication router fixtures ([#16526](https://github.com/morluto/rea/issues/16526)) ([e8ca68f](https://github.com/morluto/rea/commit/e8ca68f6371e36677ed950488dd5c8274ae115d5))
 * **mcp:** share the analysis settings ASAR fixture ([#16545](https://github.com/morluto/rea/issues/16545)) ([1fb434f](https://github.com/morluto/rea/commit/1fb434f637709543110f9f9417dbcbc779b7041e))
 * **mcp:** share web bundle view fixture calls ([#16352](https://github.com/morluto/rea/issues/16352)) ([80108ae](https://github.com/morluto/rea/commit/80108ae89e6df3ee5a979ac22329f5c9c60ec287))
+* **mcp:** verify canonical EVM detail guidance ([#16843](https://github.com/morluto/rea/issues/16843)) ([7885379](https://github.com/morluto/rea/commit/78853792fbf8a5ed036127802105f923302c80ac))
 * **mega-drive:** share refusal reader setup ([#16144](https://github.com/morluto/rea/issues/16144)) ([db25a43](https://github.com/morluto/rea/commit/db25a43c97545a22f73238dace4cb727c4eb8934))
 * **mips:** share an in-memory ELF metadata reader ([#16787](https://github.com/morluto/rea/issues/16787)) ([0d8d45a](https://github.com/morluto/rea/commit/0d8d45a16c6a5840ac679d9e8b7ed67167763667))
 * **model:** share cancellation read spy ([#15782](https://github.com/morluto/rea/issues/15782)) ([34abfa1](https://github.com/morluto/rea/commit/34abfa167c366bd9cc0fe5dd952b32247220bbbe))
