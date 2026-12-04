@@ -372,8 +372,22 @@ it.skipIf(process.platform === "win32")(
     expect(view.artifact.sha256).not.toBe(report.engine.artifact_sha256);
     expect(receipt.evidence_id).not.toBe(parent.evidence_id);
     expect(receipt.evidence_links).toEqual([parent.evidence_id]);
-    const { manifest, components, ...declarations } = report;
+    const { manifest, components, app_functions, ...declarations } = report;
     expect(view.summary).toMatchObject(declarations);
+    expect(view.summary).not.toHaveProperty("app_functions");
+    expect(view.summary.app_functions_summary).toEqual({
+      status: app_functions.status,
+      limitations: app_functions.limitations,
+      service_count: app_functions.services.length,
+      system_bound_service_count: app_functions.services.filter(
+        (service) => service.binds_system_permission,
+      ).length,
+      schema_count: app_functions.schemas.length,
+      function_count: app_functions.schemas.reduce(
+        (sum, schema) => sum + schema.functions.length,
+        0,
+      ),
+    });
     // Component rows page through the components view; the summary counts them.
     const { items, ...componentFacts } = components;
     expect(view.summary.components).toMatchObject({

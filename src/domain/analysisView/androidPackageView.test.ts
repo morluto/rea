@@ -240,8 +240,12 @@ it("projects AppFunctions summary counts and facet views while preserving histor
   const legacySummary = androidPackageSummaryViewResultSchema.parse(
     project(legacySource, { kind: "summary" }),
   );
-  expect(legacySummary.summary.app_functions.status).toBe("unavailable");
+  expect(legacySummary.summary).not.toHaveProperty("app_functions");
   expect(legacySummary.summary.app_functions_summary).toEqual({
+    status: "unavailable",
+    limitations: [
+      "This Evidence predates the AppFunctions inventory; run inspect_android_package again to obtain it.",
+    ],
     service_count: 0,
     system_bound_service_count: 0,
     schema_count: 0,
@@ -313,7 +317,12 @@ it("projects AppFunctions summary counts and facet views while preserving histor
   const populatedSummary = androidPackageSummaryViewResultSchema.parse(
     project(populatedSource, { kind: "summary" }),
   );
+  expect(populatedSummary.summary).not.toHaveProperty("app_functions");
   expect(populatedSummary.summary.app_functions_summary).toEqual({
+    status: "complete",
+    limitations: [
+      "Static AppFunction declarations and XML schema assets do not establish runtime registration, caller authorization, or execution.",
+    ],
     service_count: 1,
     system_bound_service_count: 1,
     schema_count: 1,

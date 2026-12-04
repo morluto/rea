@@ -3,6 +3,7 @@ import { z } from "zod";
 import type { AnalysisError } from "../analysisErrorBase.js";
 import { androidResultSchemas } from "../android/androidAnalysis.js";
 import {
+  androidAppFunctionsSchema,
   androidAppFunctionsSummarySchema,
   summarizeAndroidAppFunctions,
 } from "../android/androidAppFunctions.js";
@@ -89,20 +90,27 @@ export const androidComponentSummarySchema = z.strictObject({
   }),
 });
 
-/** Package declarations with component counts; components and manifest text page separately. */
-export const androidPackageSummarySchema = packageSchema.extend({
-  manifest: packageSchema.shape.manifest.omit({ text: true }).extend({
-    text_code_units: z.int().nonnegative(),
-    text_included: z.literal(false),
-  }),
-  components: androidManifestComponentsSchema
-    .omit({ items: true })
-    .extend(androidComponentSummarySchema.shape)
-    .describe(
-      "Component counts; page declarations with view facet components, or count a filtered set with component-summary",
-    ),
-  app_functions_summary: androidAppFunctionsSummarySchema,
-});
+/** Package declarations with component and AppFunctions summaries; detailed rows and manifest text view separately. */
+export const androidPackageSummarySchema = packageSchema
+  .omit({ app_functions: true })
+  .extend({
+    manifest: packageSchema.shape.manifest.omit({ text: true }).extend({
+      text_code_units: z.int().nonnegative(),
+      text_included: z.literal(false),
+    }),
+    components: androidManifestComponentsSchema
+      .omit({ items: true })
+      .extend(androidComponentSummarySchema.shape)
+      .describe(
+        "Component counts; page declarations with view facet components, or count a filtered set with component-summary",
+      ),
+    app_functions_summary: androidAppFunctionsSchema
+      .omit({ services: true, schemas: true })
+      .extend(androidAppFunctionsSummarySchema.shape)
+      .describe(
+        "AppFunctions status, limitations and counts; inspect service bindings and XML schema rows with view facet app-functions",
+      ),
+  });
 
 /** Count components that satisfy `matches`, by kind, export and coverage. */
 const countComponents = (
@@ -181,14 +189,25 @@ export const projectAndroidPackageView = (
     ],
   };
   if (view.kind === "summary") {
-    const { text, ...manifest } = report.manifest;
-    const { items, ...components } = report.components;
+    const {
+      manifest: rawManifest,
+      components: rawComponents,
+      app_functions: rawAppFunctions,
+      ...packageDeclarations
+    } = report;
+    const { text, ...manifest } = rawManifest;
+    const { items, ...components } = rawComponents;
+    const {
+      services: _services,
+      schemas: _schemas,
+      ...appFunctionsMeta
+    } = rawAppFunctions;
     return ok({
       kind: "summary" as const,
       view,
       ...shared,
       summary: {
-        ...report,
+        ...packageDeclarations,
         manifest: {
           ...manifest,
           text_code_units: text.length,
@@ -198,9 +217,10 @@ export const projectAndroidPackageView = (
           ...components,
           ...countComponents(items, () => true),
         },
-        app_functions_summary: summarizeAndroidAppFunctions(
-          report.app_functions,
-        ),
+        app_functions_summary: {
+          ...appFunctionsMeta,
+          ...summarizeAndroidAppFunctions(rawAppFunctions),
+        },
       },
       coverage: completeWithinViewCoverage(1),
     });

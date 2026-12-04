@@ -168,7 +168,8 @@ resources or missing assets mark `app_functions.status` as `"partial"` with a
 bounded limitation (identifying repeated or oversized service names by
 `declaration_index`), and interrupted or cleanup-failed scans retain completed
 manifest bindings and XML schema checkpoints on `partial_observation.app_functions`.
-Summary views include `app_functions_summary` counts, and
+Summary views omit full `app_functions` service and schema rows in favor of
+`app_functions_summary` (status, limitations and counts), and
 `view: {kind: "android", facet: "app-functions"}` projects the retained inventory
 and counts without reopening the APK. Static declarations and XML assets do not
 establish runtime registration, caller authorization or execution.
