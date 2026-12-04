@@ -1,4 +1,4 @@
-import { writeFile } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect } from "vitest";
 
@@ -78,6 +78,8 @@ posixTest(
   "reports unloadable caller rules as invalid input on rules_path",
   async ({ mcp }) => {
     const { client, session, root, sample } = await connect(mcp, "rules");
+    await mkdir(join(root, "rules"));
+    await writeFile(join(root, "rules", "bad.yml"), "rule:\n");
     try {
       const response = await client.callTool({
         name: "inspect_capa_matches",

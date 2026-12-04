@@ -62,6 +62,12 @@ export const capaFileBytesLimit = (
   ...(requiredValue === undefined ? {} : { required_value: requiredValue }),
 });
 
+/**
+ * Most rule files staged from one rules directory. capa-rules holds about a
+ * thousand; a directory beyond this is refused before any rule is copied.
+ */
+export const CAPA_MAX_RULE_FILES = 20_000;
+
 /** Input formats capa accepts with `-f`; omitted, capa detects the format. */
 export const CAPA_INPUT_FORMATS = [
   "pe",
@@ -93,7 +99,7 @@ export const inspectCapaMatchesInputSchema = z.strictObject({
   rules_path: absoluteLocalPathStringSchema
     .exactOptional()
     .describe(
-      "Absolute path to a capa rule file or rules directory, passed as capa -r; omitted, capa uses the rules it ships with",
+      "Absolute path to a capa rule file or rules directory; its rules are copied into a hashed snapshot that capa reads with -r. Omitted, capa uses the rules it ships with",
     ),
   format: z
     .enum(CAPA_INPUT_FORMATS)
@@ -205,6 +211,20 @@ export const capaMatchesSchema = z.strictObject({
     .string()
     .nullable()
     .describe("The caller's rules_path, or null when capa used its own rules"),
+  rule_set: z
+    .strictObject({
+      sha256: digestSchema.describe(
+        "SHA-256 of the staged rules manifest: one line per staged rule file, its SHA-256, two spaces and its path relative to rules_path with / separators, each line ending in a newline, sorted by path in code unit order. A single rule file is listed by its file name",
+      ),
+      files: nonnegativeSafeInteger.describe(
+        "Rule files staged: rules_path itself when it is a file, or every .yml file under the directory that capa loads, outside directories whose name contains .git",
+      ),
+      bytes: nonnegativeSafeInteger,
+    })
+    .nullable()
+    .describe(
+      "The rules capa read, copied into the hashed snapshot; null when capa used its own rules",
+    ),
   format: z.enum(CAPA_INPUT_FORMATS).nullable(),
   capa: capaRunSchema,
   rules: z.array(capaRuleMatchSchema),

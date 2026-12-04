@@ -32,30 +32,36 @@ import {
   type RequestField,
 } from "../resources/index.js";
 import {
+  OwnedCommandFailure,
   prepareOwnedCommand,
   runOwnedCommand,
 } from "../process/OwnedCommand.js";
+import type { PrivateRuntimeRoot } from "../process/PrivateRuntimeRoot.js";
 import type {
   OwnedProviderProcessSpawnOptions,
   ProviderProcessSnapshot,
   SpawnedOwnedProviderProcess,
 } from "../process/ProviderProcess.js";
+import { providerOutcomeOf } from "../process/ProviderOutcome.js";
 import { capturedProviderOutput } from "../process/capturedProviderOutput.js";
 import { describeLaunchFailure } from "../process/launchFailure.js";
-import type { ProviderOutcomeContext } from "../process/classifyProviderOutcome.js";
-import { snapshotEnvironment } from "../process/snapshotEnvironment.js";
-import { classifyProviderFailure } from "../providers/classifyProviderFailure.js";
-import { offlineArtifactFailureDialect } from "../providers/offlineArtifactFailure.js";
 import {
-  createScanSnapshot,
-  runInScanSnapshot,
-  scanCommandFailure,
+  classifyProviderOutcome,
+  type ProviderOutcomeContext,
+} from "../process/classifyProviderOutcome.js";
+import { snapshotEnvironment } from "../process/snapshotEnvironment.js";
+import { retainProcessInspectionCleanup } from "../providers/OwnedCommandCleanup.js";
+import {
+  PrivateScanSnapshot,
+  scanInPrivateSnapshot,
   stageSnapshotFile,
   type CompletedFileIdentity,
-  type ScanSnapshot,
-  type ScanSnapshotRoot,
+  type PrivateScanOwner,
   type StagedSnapshotFile,
-} from "../providers/ScanSnapshot.js";
+} from "../providers/PrivateScanSnapshot.js";
+import { classifyProviderFailure } from "../providers/classifyProviderFailure.js";
+import { privateScanCommandFailure } from "../providers/privateScanCommandFailure.js";
+import { offlineArtifactFailureDialect } from "../providers/offlineArtifactFailure.js";
 import {
   AnalysisError,
   primaryAnalysisError,
@@ -67,6 +73,7 @@ import {
   AnalysisInputError,
   AnalysisOutputError,
   cancelledBy,
+  carriedReason,
 } from "../domain/analysisErrorCore.js";
 import { decodeLimit } from "../domain/parseFailure.js";
 import { parseLimitConstraint } from "../domain/parseFailureAnalysisError.js";
@@ -91,7 +98,6 @@ const OPERATION = INSPECT_YARA_MATCHES_OPERATION;
 const PROVIDER_ID = YARA_PROVIDER_IDENTITY.id;
 /** Names the admission whose byte limit refused a selected file. */
 const YARA_SCAN_FORMAT = "yara-scan";
-const SNAPSHOT_OWNER = { providerId: PROVIDER_ID, operation: OPERATION };
 
 /**
  * yara options: print matching strings with their lengths, metadata and
@@ -112,7 +118,9 @@ export interface YaraMatchesProviderOptions {
   readonly selectCommand: YaraCommandSelection;
   readonly platform?: NodeJS.Platform;
   readonly launcher?: YaraLauncher;
-  readonly createRuntime?: () => Promise<ScanSnapshotRoot>;
+  readonly createRuntime?: () => Promise<
+    Pick<PrivateRuntimeRoot, "path" | "close">
+  >;
   readonly openSnapshotFile?: (path: string) => Promise<FileHandle>;
 }
 
@@ -560,35 +568,26 @@ export class YaraMatchesProvider implements YaraMatchesPort {
       target: undefined,
     };
     try {
-      return await this.#resources.run(async () => {
-        const snapshot = await createScanSnapshot(
-          SNAPSHOT_OWNER,
-          "rea-yara-",
-          platform,
-          this.options.createRuntime,
-        );
-        return ok(
-          await runInScanSnapshot(
-            SNAPSHOT_OWNER,
-            this.#resources,
-            snapshot,
-            signal,
-            () =>
-              this.#inspectInSnapshot(
-                snapshot,
-                command.value,
-                input,
-                settings,
-                maxFileBytes,
-                signal,
-                (next) => {
-                  phase = next;
-                },
-                completedFiles,
-              ),
-          ),
-        );
-      });
+      return ok(
+        await scanInPrivateSnapshot(
+          this.#resources,
+          this.#scanOwner(),
+          signal,
+          (snapshot) =>
+            this.#inspectInSnapshot(
+              snapshot,
+              command.value,
+              input,
+              settings,
+              maxFileBytes,
+              signal,
+              (next) => {
+                phase = next;
+              },
+              completedFiles,
+            ),
+        ),
+      );
     } catch (cause: unknown) {
       const failure = this.#failure(
         cause,
@@ -608,8 +607,19 @@ export class YaraMatchesProvider implements YaraMatchesPort {
     }
   }
 
+  #scanOwner(): PrivateScanOwner {
+    return {
+      providerId: PROVIDER_ID,
+      operation: OPERATION,
+      prefix: "rea-yara-",
+      platform: this.options.platform ?? HOST_PLATFORM.platform,
+      createRuntime: this.options.createRuntime,
+      openSnapshotFile: this.options.openSnapshotFile,
+    };
+  }
+
   async #inspectInSnapshot(
-    snapshot: ScanSnapshot,
+    snapshot: PrivateScanSnapshot,
     command: string,
     input: InspectYaraMatchesInput,
     settings: YaraScanSettings,
@@ -635,14 +645,15 @@ export class YaraMatchesProvider implements YaraMatchesPort {
       const includes = createYaraIncludeScanner();
       stagedRules.push(
         await stageSnapshotFile(
-          SNAPSHOT_OWNER,
+          this.#scanOwner(),
           snapshot,
-          path,
-          join(snapshot.path, `rule-${String(index)}.yar`),
-          maxFileBytes,
+          {
+            sourcePath: path,
+            destinationPath: join(snapshot.path, `rule-${String(index)}.yar`),
+            maxFileBytes,
+          },
           signal,
           {
-            openSnapshotFile: this.options.openSnapshotFile,
             observe: (chunk) => {
               includes.push(chunk);
             },
@@ -658,14 +669,15 @@ export class YaraMatchesProvider implements YaraMatchesPort {
     if (includeRefusal !== undefined) throw includeRefusal;
     setPhase(targetPhase);
     const stagedTarget = await stageSnapshotFile(
-      SNAPSHOT_OWNER,
+      this.#scanOwner(),
       snapshot,
-      input.path,
-      join(snapshot.path, "target.bin"),
-      maxFileBytes,
+      {
+        sourcePath: input.path,
+        destinationPath: join(snapshot.path, "target.bin"),
+        maxFileBytes,
+      },
       signal,
       {
-        openSnapshotFile: this.options.openSnapshotFile,
         onIdentity: (identity) => {
           completedFiles.target = identity;
         },
@@ -831,13 +843,39 @@ export class YaraMatchesProvider implements YaraMatchesPort {
         },
       );
     } catch (cause: unknown) {
-      throw scanCommandFailure(
-        SNAPSHOT_OWNER,
+      if (completed !== undefined && !completed.ok) {
+        let failure = retainProcessInspectionCleanup(
+          cause,
+          completed.error,
+          scanResources,
+          OPERATION,
+        );
+        const cancellation =
+          cause instanceof OwnedCommandFailure &&
+          cause.cancellation !== undefined
+            ? cancelledBy(OPERATION, carriedReason(cause.cancellation.reason))
+            : signal?.aborted
+              ? cancelledBy(OPERATION, signal)
+              : undefined;
+        if (cancellation !== undefined)
+          failure = analysisErrorWithCancellation(failure, cancellation);
+        if (
+          cause instanceof OwnedCommandFailure &&
+          cause.reason === "timeout"
+        ) {
+          const outcome = providerOutcomeOf(cause);
+          if (outcome !== undefined)
+            primaryAnalysisError(failure).retainSecondaryFailure(
+              classifyProviderOutcome(outcome, context),
+            );
+        }
+        throw failure;
+      }
+      throw privateScanCommandFailure(
+        { providerId: PROVIDER_ID, operation: OPERATION },
         cause,
-        completed,
         context,
         scanResources,
-        signal,
       );
     }
     const result = completed ?? finalize(snapshot);

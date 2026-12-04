@@ -10,14 +10,14 @@ import {
 import { CapaMatchesProvider } from "../capa/CapaMatchesProvider.js";
 import {
   selectProviderCommand,
-  type ProviderCommandSpec,
+  type ProviderCommandIdentity,
 } from "./selectProviderCommand.js";
 
-const CAPA_COMMAND: ProviderCommandSpec = {
+const CAPA_COMMAND: ProviderCommandIdentity = {
   providerId: CAPA_PROVIDER_IDENTITY.id,
   operation: INSPECT_CAPA_MATCHES_OPERATION,
-  name: "capa",
   setting: CAPA_COMMAND_SETTING,
+  defaultCommand: "capa",
   remediation: CAPA_COMMAND_REMEDIATION,
 };
 

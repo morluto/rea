@@ -7,29 +7,29 @@ import { isExecutableFileSync } from "../filesystem/regularFileProbe.js";
 import { posixPathCandidates } from "../process/executableSearch.js";
 import { resolveWindowsProviderExecutable } from "./resolveWindowsProviderExecutable.js";
 
-/** One caller-configured provider command and how its absence is reported. */
-export interface ProviderCommandSpec {
+/** The provider a configured command runs for, and how it is configured. */
+export interface ProviderCommandIdentity {
   readonly providerId: string;
   readonly operation: string;
-  /** The tool's name in messages, and the command used when none is set. */
-  readonly name: string;
-  /** The environment variable that selects the command. */
+  /** The environment variable that overrides the command. */
   readonly setting: string;
+  /** The command used when the setting is absent; it also names the command in messages. */
+  readonly defaultCommand: string;
   readonly remediation: string;
 }
 
 /** The configured command cannot be launched; every cause has the same recovery. */
 const commandUnavailable = (
-  spec: ProviderCommandSpec,
+  identity: ProviderCommandIdentity,
   reason: string,
 ): AnalysisCapabilityUnavailableError =>
   new AnalysisCapabilityUnavailableError(
-    spec.providerId,
-    spec.operation,
+    identity.providerId,
+    identity.operation,
     reason,
     {
-      userMessage: `${reason} ${spec.remediation}`,
-      remediationAction: spec.remediation,
+      userMessage: `${reason} ${identity.remediation}`,
+      remediationAction: identity.remediation,
     },
   );
 
@@ -39,8 +39,8 @@ const commandUnavailable = (
  * on the captured PATH as `execvp` searches it from the child's working
  * directory, the filesystem root. A bare name is never returned unresolved.
  */
-const resolvePosixCommand = (
-  spec: ProviderCommandSpec,
+const resolvePosixProviderCommand = (
+  identity: ProviderCommandIdentity,
   command: string,
   environment: Readonly<NodeJS.ProcessEnv>,
   platform: NodeJS.Platform,
@@ -53,8 +53,8 @@ const resolvePosixCommand = (
       ? ok(path)
       : err(
           commandUnavailable(
-            spec,
-            `The ${spec.name} command ${path} was not found or is not an executable file.`,
+            identity,
+            `The ${identity.defaultCommand} command ${path} was not found or is not an executable file.`,
           ),
         );
   }
@@ -68,37 +68,45 @@ const resolvePosixCommand = (
     if (isExecutableFileSync(path)) return ok(path);
   return err(
     commandUnavailable(
-      spec,
-      `The ${spec.name} command ${command} was not found on PATH.`,
+      identity,
+      `The ${identity.defaultCommand} command ${command} was not found on PATH.`,
     ),
   );
 };
 
 /**
- * Bind the configured executable before any selected file is read, so a
- * missing command never costs a private copy of the target. Relative paths
- * are resolved against the caller's working directory before the provider
- * switches the child to the filesystem root; bare names are resolved on PATH.
+ * Bind a provider's configured executable before any selected file is read,
+ * so a missing command never costs a private copy of the target. Relative
+ * paths are resolved against the caller's working directory before the
+ * provider switches the child to the filesystem root; bare names are resolved
+ * on PATH.
  */
 export const selectProviderCommand =
   (
-    spec: ProviderCommandSpec,
+    identity: ProviderCommandIdentity,
     environment: Readonly<NodeJS.ProcessEnv>,
     platform: NodeJS.Platform,
-  ): (() => Result<string, AnalysisCapabilityUnavailableError>) =>
-  () => {
-    const command = environment[spec.setting] ?? spec.name;
+  ) =>
+  (): Result<string, AnalysisCapabilityUnavailableError> => {
+    const command = environment[identity.setting] ?? identity.defaultCommand;
     if (command.trim() === "")
-      return err(commandUnavailable(spec, `${spec.setting} is set but empty.`));
+      return err(
+        commandUnavailable(identity, `${identity.setting} is set but empty.`),
+      );
     if (platform !== "win32")
-      return resolvePosixCommand(spec, command, environment, platform);
+      return resolvePosixProviderCommand(
+        identity,
+        command,
+        environment,
+        platform,
+      );
     const resolved = resolveWindowsProviderExecutable(command, environment);
     if (resolved.ok) return resolved;
     return err(
       commandUnavailable(
-        spec,
+        identity,
         resolved.error.kind === "not_found"
-          ? `The ${spec.name} command ${command} was not found on PATH.`
+          ? `The ${identity.defaultCommand} command ${command} was not found on PATH.`
           : `PATHEXT contains an invalid extension (${resolved.error.extension}).`,
       ),
     );

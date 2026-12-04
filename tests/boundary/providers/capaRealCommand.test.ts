@@ -91,6 +91,16 @@ realCapaTest(
         sha256: createHash("sha256").update(AES_SHELLCODE).digest("hex"),
         bytes: AES_SHELLCODE.length,
       });
+      // capa read the staged copy of the rule, bound by its manifest digest.
+      expect(report.rule_set).toEqual({
+        sha256: createHash("sha256")
+          .update(
+            `${createHash("sha256").update(AES_RULE).digest("hex")}  aes-x86-extensions.yml\n`,
+          )
+          .digest("hex"),
+        files: 1,
+        bytes: Buffer.byteLength(AES_RULE),
+      });
       expect(report.capa.version).toMatch(/^\d+\.\d+/u);
       expect(report.rules).toHaveLength(1);
       const [rule] = report.rules;

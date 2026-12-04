@@ -10,14 +10,14 @@ import {
 import { YaraMatchesProvider } from "../yara/YaraMatchesProvider.js";
 import {
   selectProviderCommand,
-  type ProviderCommandSpec,
+  type ProviderCommandIdentity,
 } from "./selectProviderCommand.js";
 
-const YARA_COMMAND: ProviderCommandSpec = {
+const YARA_COMMAND: ProviderCommandIdentity = {
   providerId: YARA_PROVIDER_IDENTITY.id,
   operation: INSPECT_YARA_MATCHES_OPERATION,
-  name: "yara",
   setting: YARA_COMMAND_SETTING,
+  defaultCommand: "yara",
   remediation: YARA_COMMAND_REMEDIATION,
 };
 

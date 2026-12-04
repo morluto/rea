@@ -10,6 +10,7 @@ const SHA = "a".repeat(64);
 const report = (path: string): CapaMatches => ({
   artifact: { path, sha256: SHA, bytes: 4 },
   rules_path: null,
+  rule_set: null,
   format: null,
   capa: {
     version: "7.4.0",

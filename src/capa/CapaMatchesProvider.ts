@@ -1,6 +1,6 @@
-import { randomUUID } from "node:crypto";
-import type { FileHandle } from "node:fs/promises";
-import { join, posix, win32 } from "node:path";
+import { createHash, randomUUID } from "node:crypto";
+import { mkdir, readdir, stat, type FileHandle } from "node:fs/promises";
+import { posix, win32 } from "node:path";
 
 import { isQualifiedCallerPath } from "../filesystem/callerPath.js";
 
@@ -19,32 +19,42 @@ import {
   projectStableArtifactFailure,
 } from "../resources/index.js";
 import {
+  OwnedCommandFailure,
   OwnedCommandStdoutBytes,
   prepareOwnedCommand,
   runOwnedCommand,
 } from "../process/OwnedCommand.js";
+import type { PrivateRuntimeRoot } from "../process/PrivateRuntimeRoot.js";
+import { privateWorkspaceFailure } from "../process/privateWorkspaceFailure.js";
 import type {
   OwnedProviderProcessSpawnOptions,
   ProviderProcessSnapshot,
   SpawnedOwnedProviderProcess,
 } from "../process/ProviderProcess.js";
+import { providerOutcomeOf } from "../process/ProviderOutcome.js";
 import { capturedProviderOutput } from "../process/capturedProviderOutput.js";
 import { describeLaunchFailure } from "../process/launchFailure.js";
-import type { ProviderOutcomeContext } from "../process/classifyProviderOutcome.js";
-import { snapshotEnvironment } from "../process/snapshotEnvironment.js";
-import { classifyProviderFailure } from "../providers/classifyProviderFailure.js";
-import { offlineArtifactFailureDialect } from "../providers/offlineArtifactFailure.js";
 import {
-  createScanSnapshot,
-  runInScanSnapshot,
-  scanCommandFailure,
+  classifyProviderOutcome,
+  type ProviderOutcomeContext,
+} from "../process/classifyProviderOutcome.js";
+import { snapshotEnvironment } from "../process/snapshotEnvironment.js";
+import { retainProcessInspectionCleanup } from "../providers/OwnedCommandCleanup.js";
+import {
+  PrivateScanSnapshot,
+  scanInPrivateSnapshot,
   stageSnapshotFile,
   type CompletedFileIdentity,
-  type ScanSnapshot,
-  type ScanSnapshotRoot,
+  type PrivateScanOwner,
   type StagedSnapshotFile,
-} from "../providers/ScanSnapshot.js";
-import { AnalysisError } from "../domain/analysisErrorBase.js";
+} from "../providers/PrivateScanSnapshot.js";
+import { classifyProviderFailure } from "../providers/classifyProviderFailure.js";
+import { privateScanCommandFailure } from "../providers/privateScanCommandFailure.js";
+import { offlineArtifactFailureDialect } from "../providers/offlineArtifactFailure.js";
+import {
+  AnalysisError,
+  primaryAnalysisError,
+} from "../domain/analysisErrorBase.js";
 import type { AnalysisErrorOptions } from "../domain/analysisErrorBase.js";
 import { analysisErrorWithCancellation } from "../domain/analysisErrorCancellation.js";
 import {
@@ -52,6 +62,7 @@ import {
   AnalysisInputError,
   AnalysisOutputError,
   cancelledBy,
+  carriedReason,
 } from "../domain/analysisErrorCore.js";
 import { decodeLimit } from "../domain/parseFailure.js";
 import { parseLimitConstraint } from "../domain/parseFailureAnalysisError.js";
@@ -59,6 +70,7 @@ import { analysisSettingLimit } from "../domain/analysisSettingDefinitions.js";
 import { err, ok, type Result } from "../domain/result.js";
 import {
   CAPA_FILE_BYTES,
+  CAPA_MAX_RULE_FILES,
   capaFileBytesLimit,
   INSPECT_CAPA_MATCHES_OPERATION,
   type CapaMatches,
@@ -76,7 +88,8 @@ const OPERATION = INSPECT_CAPA_MATCHES_OPERATION;
 const PROVIDER_ID = CAPA_PROVIDER_IDENTITY.id;
 /** Names the admission whose byte limit refused the selected file. */
 const CAPA_SCAN_FORMAT = "capa-scan";
-const SNAPSHOT_OWNER = { providerId: PROVIDER_ID, operation: OPERATION };
+/** The only rule file extension capa loads from a rules directory. */
+const CAPA_RULE_EXTENSION = ".yml";
 
 /** Starts the capa process under owned supervision; tests substitute one. */
 export type CapaLauncher = (
@@ -91,29 +104,136 @@ export interface CapaMatchesProviderOptions {
   readonly selectCommand: CapaCommandSelection;
   readonly platform?: NodeJS.Platform;
   readonly launcher?: CapaLauncher;
-  readonly createRuntime?: () => Promise<ScanSnapshotRoot>;
+  readonly createRuntime?: () => Promise<
+    Pick<PrivateRuntimeRoot, "path" | "close">
+  >;
   readonly openSnapshotFile?: (path: string) => Promise<FileHandle>;
 }
 
-/** The analyzed file's identity once its staging pass completes. */
+/** The selected file a failed phase was reading. */
+interface ReadPhase {
+  readonly path: string;
+  readonly field: "path" | "rules_path";
+  readonly description: string;
+}
+
+/** Completed file identities of the file being staged when a scan failed. */
 interface CompletedAdmittedFiles {
+  rule: CompletedFileIdentity | undefined;
   target: CompletedFileIdentity | undefined;
 }
 
+/** The caller's rules as staged into the snapshot, and the digest that binds them. */
+interface StagedCapaRules {
+  readonly callerPath: string;
+  /** What capa receives with -r: the staged file, or the staged directory. */
+  readonly snapshotPath: string;
+  readonly files: readonly StagedSnapshotFile[];
+  /** SHA-256 of the manifest of staged rule files; see `ruleManifestDigest`. */
+  readonly sha256: string;
+  readonly bytes: number;
+}
+
+/** Owned snapshot inputs passed to capa and mapped back to caller paths. */
+interface StagedCapaInputs {
+  readonly target: StagedSnapshotFile;
+  readonly rules: StagedCapaRules | undefined;
+}
+
 /**
- * The argv capa receives: JSON output, quiet logging, then the caller's rules
+ * The argv capa receives: JSON output, quiet logging, then the staged rules
  * and format. Every path is absolute, so none parses as an option.
  */
 const capaArguments = (
   input: InspectCapaMatchesInput,
-  target: StagedSnapshotFile,
+  staged: StagedCapaInputs,
 ): readonly string[] => [
   "-j",
   "-q",
-  ...(input.rules_path === undefined ? [] : ["-r", input.rules_path]),
+  ...(staged.rules === undefined ? [] : ["-r", staged.rules.snapshotPath]),
   ...(input.format === undefined ? [] : ["-f", input.format]),
-  target.snapshotPath,
+  staged.target.snapshotPath,
 ];
+
+/**
+ * One line per staged rule file, `<sha256>  <relative path>`, sorted by path,
+ * so the digest is reproducible with sha256sum over the same files.
+ */
+const ruleManifestDigest = (
+  entries: readonly { readonly path: string; readonly sha256: string }[],
+): string => {
+  const hash = createHash("sha256");
+  for (const { path, sha256 } of [...entries].sort((left, right) =>
+    left.path < right.path ? -1 : left.path > right.path ? 1 : 0,
+  ))
+    hash.update(`${sha256}  ${path}\n`);
+  return hash.digest("hex");
+};
+
+/** A rules directory holds more rule files than this tool stages. */
+const ruleCountRefusal = (rulesPath: string): AnalysisInputError =>
+  new AnalysisInputError(
+    OPERATION,
+    {
+      conformsToInputContract: true,
+      userMessage: `The rules directory ${rulesPath} holds more than ${String(CAPA_MAX_RULE_FILES)} rule files, which this tool does not copy into its snapshot.`,
+      remediationAction: `Select a rules directory with at most ${String(CAPA_MAX_RULE_FILES)} .yml rule files. Then retry.`,
+    },
+    [
+      {
+        path: ["rules_path"],
+        reason: "invalid_value",
+        message: `More than ${String(CAPA_MAX_RULE_FILES)} rule files.`,
+      },
+    ],
+  );
+
+/**
+ * The rule files capa loads from a rules directory, as path segments relative
+ * to it, or undefined when rules_path is not a directory. capa walks the
+ * directory without following directory links, skips any directory whose path
+ * contains `.git`, and loads files ending in `.yml`; the same files are
+ * selected here so the snapshot holds exactly the rules capa would read.
+ */
+const listRuleDirectory = async (
+  rulesPath: string,
+  pathApi: typeof posix,
+  signal: AbortSignal | undefined,
+): Promise<readonly (readonly string[])[] | undefined> => {
+  try {
+    if (!(await stat(rulesPath)).isDirectory()) return undefined;
+  } catch {
+    // Staging rules_path as a file reports why it cannot be read.
+    return undefined;
+  }
+  const found: (readonly string[])[] = [];
+  const pending: (readonly string[])[] = [[]];
+  for (let parts = pending.pop(); parts !== undefined; parts = pending.pop()) {
+    assertArtifactReadActive(signal);
+    const entries = await readdir(pathApi.join(rulesPath, ...parts), {
+      withFileTypes: true,
+    });
+    for (const entry of entries) {
+      const relative = [...parts, entry.name];
+      if (entry.isDirectory()) {
+        if (!entry.name.includes(".git")) pending.push(relative);
+        continue;
+      }
+      if (!entry.name.endsWith(CAPA_RULE_EXTENSION)) continue;
+      if (entry.isSymbolicLink()) {
+        // capa reads a linked file but does not descend into a linked
+        // directory; a link that cannot be resolved is staged and reported.
+        const linked = await stat(pathApi.join(rulesPath, ...relative)).catch(
+          () => undefined,
+        );
+        if (linked?.isDirectory() === true) continue;
+      } else if (!entry.isFile()) continue;
+      found.push(relative);
+      if (found.length > CAPA_MAX_RULE_FILES) throw ruleCountRefusal(rulesPath);
+    }
+  }
+  return found;
+};
 
 /**
  * capa's exit codes (`capa/main.py`, unchanged from 9.0 through 10.x) for
@@ -142,17 +262,25 @@ const CAPA_RULE_REFUSALS: ReadonlyMap<number, string> = new Map([
   [E_INVALID_RULE, "invalid rule"],
 ]);
 
-/** Replace the internal snapshot path with the caller's selected path in capa text. */
-const restoreCallerPath = (text: string, target: StagedSnapshotFile): string =>
-  text.replaceAll(target.snapshotPath, target.callerPath);
+/** Replace internal snapshot paths with the caller's selected paths in capa text. */
+const restoreCallerPaths = (text: string, staged: StagedCapaInputs): string => {
+  const restored =
+    staged.rules === undefined
+      ? text
+      : text.replaceAll(staged.rules.snapshotPath, staged.rules.callerPath);
+  return restored.replaceAll(
+    staged.target.snapshotPath,
+    staged.target.callerPath,
+  );
+};
 
 /** The last lines capa wrote to stderr, which state why it stopped. */
-const stderrReason = (stderr: string, target: StagedSnapshotFile): string => {
+const stderrReason = (stderr: string, staged: StagedCapaInputs): string => {
   const lines = stderr
     .split(/\r?\n/u)
     .map((line) => line.trim())
     .filter((line) => line.length > 0);
-  return restoreCallerPath(lines.slice(-5).join(" "), target);
+  return restoreCallerPaths(lines.slice(-5).join(" "), staged);
 };
 
 /**
@@ -263,7 +391,7 @@ const ruleRefusal = (
 /** What one capa outcome means; owner-observed facts are shared. */
 const capaOutcomeContext = (
   input: InspectCapaMatchesInput,
-  target: StagedSnapshotFile,
+  staged: StagedCapaInputs,
   settings: CapaScanSettings,
   command: string,
 ): ProviderOutcomeContext => ({
@@ -313,7 +441,7 @@ const capaOutcomeContext = (
       outcome.output?.truncated === false;
     const detail = stderrReason(
       outcome.output?.snapshot.stderr.text ?? "",
-      target,
+      staged,
     );
     if (reported && outcome.kind === "exited") {
       const file = CAPA_FILE_REFUSALS.get(outcome.exitCode ?? -1);
@@ -330,13 +458,25 @@ const capaOutcomeContext = (
 
 const buildCapaMatchesReport = (
   input: InspectCapaMatchesInput,
-  target: StagedSnapshotFile,
+  staged: StagedCapaInputs,
   settings: CapaScanSettings,
   maxFileBytes: number,
   parsed: CapaParsedResult,
 ): CapaMatches => ({
-  artifact: { path: input.path, sha256: target.sha256, bytes: target.bytes },
+  artifact: {
+    path: input.path,
+    sha256: staged.target.sha256,
+    bytes: staged.target.bytes,
+  },
   rules_path: input.rules_path ?? null,
+  rule_set:
+    staged.rules === undefined
+      ? null
+      : {
+          sha256: staged.rules.sha256,
+          files: staged.rules.files.length,
+          bytes: staged.rules.bytes,
+        },
   format: input.format ?? null,
   capa: parsed.run,
   rules: [...parsed.rules],
@@ -362,10 +502,10 @@ const limitations = (
   settings: CapaScanSettings,
 ): string[] => [
   `REA ran the caller-selected capa command, which reported version ${parsed.run.version}; REA does not verify that report.`,
-  "The analyzed file is copied into an owned snapshot while computing its SHA-256 digest, and capa reads only that snapshot.",
   input.rules_path === undefined
-    ? "capa used the rules it ships with; they are not hashed into this Evidence."
-    : "capa read the rules at rules_path directly; they are not hashed into this Evidence.",
+    ? "The analyzed file is copied into an owned snapshot while computing its SHA-256 digest, and capa reads only that snapshot. capa used the rules it ships with; they are not hashed into this Evidence."
+    : "The analyzed file and the rule files capa loads from rules_path are copied into an owned snapshot while computing their SHA-256 digests, and capa reads only that snapshot; rule_set.sha256 binds the staged rules.",
+  "capa's bundled function signatures and any rule cache it keeps are not bound to this Evidence.",
   "Only matched rules are reported; a capability that is absent was not matched by these rules, which does not show the file lacks it.",
   ...parsed.fileLimitations.map(
     ({ rule, reason }) =>
@@ -405,36 +545,40 @@ export class CapaMatchesProvider implements CapaMatchesPort {
     if (refusal !== undefined) return err(refusal);
     const command = this.options.selectCommand();
     if (!command.ok) return err(command.error);
-    const completedFiles: CompletedAdmittedFiles = { target: undefined };
+    let phase: ReadPhase | undefined;
+    const completedFiles: CompletedAdmittedFiles = {
+      rule: undefined,
+      target: undefined,
+    };
     try {
-      return await this.#resources.run(async () => {
-        const snapshot = await createScanSnapshot(
-          SNAPSHOT_OWNER,
-          "rea-capa-",
-          platform,
-          this.options.createRuntime,
-        );
-        return ok(
-          await runInScanSnapshot(
-            SNAPSHOT_OWNER,
-            this.#resources,
-            snapshot,
-            signal,
-            () =>
-              this.#inspectInSnapshot(
-                snapshot,
-                command.value,
-                input,
-                settings,
-                maxFileBytes,
-                signal,
-                completedFiles,
-              ),
-          ),
-        );
-      });
+      return ok(
+        await scanInPrivateSnapshot(
+          this.#resources,
+          this.#scanOwner(),
+          signal,
+          (snapshot) =>
+            this.#inspectInSnapshot(
+              snapshot,
+              command.value,
+              input,
+              settings,
+              maxFileBytes,
+              signal,
+              (next) => {
+                phase = next;
+              },
+              completedFiles,
+            ),
+        ),
+      );
     } catch (cause: unknown) {
-      const failure = this.#failure(cause, input, maxFileBytes, completedFiles);
+      const failure = this.#failure(
+        cause,
+        input,
+        phase,
+        maxFileBytes,
+        completedFiles,
+      );
       return err(
         signal?.aborted
           ? analysisErrorWithCancellation(
@@ -446,29 +590,171 @@ export class CapaMatchesProvider implements CapaMatchesPort {
     }
   }
 
+  #scanOwner(): PrivateScanOwner {
+    return {
+      providerId: PROVIDER_ID,
+      operation: OPERATION,
+      prefix: "rea-capa-",
+      platform: this.options.platform ?? HOST_PLATFORM.platform,
+      createRuntime: this.options.createRuntime,
+      openSnapshotFile: this.options.openSnapshotFile,
+    };
+  }
+
+  #pathApi(): typeof posix {
+    return (this.options.platform ?? HOST_PLATFORM.platform) === "win32"
+      ? win32
+      : posix;
+  }
+
+  /**
+   * Copy the caller's rules into the snapshot while hashing each file: the
+   * rule file itself, or every rule file capa loads from the directory, kept
+   * at the same relative paths so capa sees the same rule set.
+   */
+  async #stageRules(
+    snapshot: PrivateScanSnapshot,
+    rulesPath: string,
+    maxFileBytes: number,
+    signal: AbortSignal | undefined,
+    setPhase: (phase: ReadPhase) => void,
+    completedFiles: CompletedAdmittedFiles,
+  ): Promise<StagedCapaRules> {
+    const pathApi = this.#pathApi();
+    const stagedRoot = pathApi.join(snapshot.path, "rules");
+    setPhase({ path: rulesPath, field: "rules_path", description: "rules" });
+    const listed = await listRuleDirectory(rulesPath, pathApi, signal);
+    const isDirectory = listed !== undefined;
+    const relativeFiles = listed ?? [[pathApi.basename(rulesPath)]];
+    const directories = new Set(
+      relativeFiles.map((parts) =>
+        pathApi.join(stagedRoot, ...parts.slice(0, -1)),
+      ),
+    );
+    try {
+      await mkdir(stagedRoot, { mode: 0o700 });
+      for (const directory of [...directories].sort())
+        await mkdir(directory, { recursive: true, mode: 0o700 });
+    } catch (cause: unknown) {
+      throw privateWorkspaceFailure(
+        PROVIDER_ID,
+        OPERATION,
+        cause,
+        snapshot.path,
+      );
+    }
+    const files: StagedSnapshotFile[] = [];
+    const manifest: { path: string; sha256: string }[] = [];
+    let bytes = 0;
+    for (const parts of relativeFiles) {
+      const sourcePath = isDirectory
+        ? pathApi.join(rulesPath, ...parts)
+        : rulesPath;
+      setPhase({
+        path: sourcePath,
+        field: "rules_path",
+        description: "rule file",
+      });
+      completedFiles.rule = undefined;
+      const staged = await stageSnapshotFile(
+        this.#scanOwner(),
+        snapshot,
+        {
+          sourcePath,
+          destinationPath: pathApi.join(stagedRoot, ...parts),
+          maxFileBytes,
+        },
+        signal,
+        {
+          onIdentity: (identity) => {
+            completedFiles.rule = identity;
+          },
+        },
+      );
+      files.push(staged);
+      manifest.push({ path: parts.join("/"), sha256: staged.sha256 });
+      bytes += staged.bytes;
+    }
+    return {
+      callerPath: rulesPath,
+      snapshotPath: isDirectory
+        ? stagedRoot
+        : pathApi.join(stagedRoot, ...relativeFiles[0]!),
+      files,
+      sha256: ruleManifestDigest(manifest),
+      bytes,
+    };
+  }
+
   async #inspectInSnapshot(
-    snapshot: ScanSnapshot,
+    snapshot: PrivateScanSnapshot,
     command: string,
     input: InspectCapaMatchesInput,
     settings: CapaScanSettings,
     maxFileBytes: number,
     signal: AbortSignal | undefined,
+    setPhase: (phase: ReadPhase) => void,
     completedFiles: CompletedAdmittedFiles,
   ): Promise<CapaMatches> {
+    const rules =
+      input.rules_path === undefined
+        ? undefined
+        : await this.#stageRules(
+            snapshot,
+            input.rules_path,
+            maxFileBytes,
+            signal,
+            setPhase,
+            completedFiles,
+          );
+    const targetPhase: ReadPhase = {
+      path: input.path,
+      field: "path",
+      description: "file",
+    };
+    setPhase(targetPhase);
     const target = await stageSnapshotFile(
-      SNAPSHOT_OWNER,
+      this.#scanOwner(),
       snapshot,
-      input.path,
-      join(snapshot.path, "target.bin"),
-      maxFileBytes,
+      {
+        sourcePath: input.path,
+        destinationPath: this.#pathApi().join(snapshot.path, "target.bin"),
+        maxFileBytes,
+      },
       signal,
       {
-        openSnapshotFile: this.options.openSnapshotFile,
         onIdentity: (identity) => {
           completedFiles.target = identity;
         },
       },
     );
+    const staged: StagedCapaInputs = { target, rules };
+    const verifySnapshots = async (
+      checkSignal: AbortSignal | undefined,
+      trackPhase: boolean,
+    ): Promise<void> => {
+      // Neither the analyzed file nor any rule file may change while capa
+      // runs before its matches are bound to their digests.
+      if (trackPhase) setPhase(targetPhase);
+      await assertStableArtifactState(
+        target.snapshotPath,
+        target.state,
+        checkSignal,
+      );
+      for (const rule of rules?.files ?? []) {
+        if (trackPhase)
+          setPhase({
+            path: rule.callerPath,
+            field: "rules_path",
+            description: "rule file",
+          });
+        await assertStableArtifactState(
+          rule.snapshotPath,
+          rule.state,
+          checkSignal,
+        );
+      }
+    };
     const retainVerifiedRun = async (
       cause: unknown,
       completed: CapaParsedResult | undefined,
@@ -483,15 +769,11 @@ export class CapaMatchesProvider implements CapaMatchesPort {
       )
         return;
       try {
-        await assertStableArtifactState(
-          target.snapshotPath,
-          target.state,
-          undefined,
-        );
+        await verifySnapshots(undefined, false);
         cause.retainPartialObservation(
           buildCapaMatchesReport(
             input,
-            target,
+            staged,
             settings,
             maxFileBytes,
             completed,
@@ -507,7 +789,7 @@ export class CapaMatchesProvider implements CapaMatchesPort {
       const parsed = await this.#run(
         command,
         input,
-        target,
+        staged,
         settings,
         snapshot.files,
         signal,
@@ -516,16 +798,11 @@ export class CapaMatchesProvider implements CapaMatchesPort {
         },
       );
       observed = parsed;
-      // The snapshot must be unchanged before matches are bound to its digest.
-      await assertStableArtifactState(
-        target.snapshotPath,
-        target.state,
-        signal,
-      );
+      await verifySnapshots(signal, true);
       assertArtifactReadActive(signal);
       return buildCapaMatchesReport(
         input,
-        target,
+        staged,
         settings,
         maxFileBytes,
         parsed,
@@ -539,17 +816,16 @@ export class CapaMatchesProvider implements CapaMatchesPort {
   async #run(
     command: string,
     input: InspectCapaMatchesInput,
-    target: StagedSnapshotFile,
+    staged: StagedCapaInputs,
     settings: CapaScanSettings,
     runResources: ArtifactResourceScope,
     signal: AbortSignal | undefined,
     onCompleted?: (parsed: CapaParsedResult) => void,
   ): Promise<CapaParsedResult> {
     const stdout = new OwnedCommandStdoutBytes();
-    const context = capaOutcomeContext(input, target, settings, command);
+    const context = capaOutcomeContext(input, staged, settings, command);
     const maxOutputBytes = settings.max_output_bytes.value;
     const platform = this.options.platform ?? HOST_PLATFORM.platform;
-    const pathApi = platform === "win32" ? win32 : posix;
     let completed: Result<CapaParsedResult, AnalysisOutputError> | undefined;
     const finalize = (
       observedSnapshot: ProviderProcessSnapshot,
@@ -562,7 +838,7 @@ export class CapaMatchesProvider implements CapaMatchesPort {
         return err(
           new AnalysisOutputError(
             OPERATION,
-            restoreCallerPath(parsed.error, target),
+            restoreCallerPaths(parsed.error, staged),
             { capturedOutput: capturedProviderOutput(observedSnapshot) },
           ),
         );
@@ -575,8 +851,8 @@ export class CapaMatchesProvider implements CapaMatchesPort {
       snapshot = await runOwnedCommand(
         {
           command,
-          arguments: capaArguments(input, target),
-          cwd: pathApi.parse(target.snapshotPath).root,
+          arguments: capaArguments(input, staged),
+          cwd: this.#pathApi().parse(staged.target.snapshotPath).root,
           runId: `rea-capa-${randomUUID()}`,
           // pip installs capa as a Python entry script, so the process table
           // shows the interpreter rather than the selected path. Match by
@@ -607,13 +883,41 @@ export class CapaMatchesProvider implements CapaMatchesPort {
         },
       );
     } catch (cause: unknown) {
-      throw scanCommandFailure(
-        SNAPSHOT_OWNER,
+      // Output that completed but could not be parsed stays the primary
+      // failure, with the run's cancellation and timeout kept beside it.
+      if (completed !== undefined && !completed.ok) {
+        let failure = retainProcessInspectionCleanup(
+          cause,
+          completed.error,
+          runResources,
+          OPERATION,
+        );
+        const cancellation =
+          cause instanceof OwnedCommandFailure &&
+          cause.cancellation !== undefined
+            ? cancelledBy(OPERATION, carriedReason(cause.cancellation.reason))
+            : signal?.aborted
+              ? cancelledBy(OPERATION, signal)
+              : undefined;
+        if (cancellation !== undefined)
+          failure = analysisErrorWithCancellation(failure, cancellation);
+        if (
+          cause instanceof OwnedCommandFailure &&
+          cause.reason === "timeout"
+        ) {
+          const outcome = providerOutcomeOf(cause);
+          if (outcome !== undefined)
+            primaryAnalysisError(failure).retainSecondaryFailure(
+              classifyProviderOutcome(outcome, context),
+            );
+        }
+        throw failure;
+      }
+      throw privateScanCommandFailure(
+        { providerId: PROVIDER_ID, operation: OPERATION },
         cause,
-        completed,
         context,
         runResources,
-        signal,
       );
     }
     const result = completed ?? finalize(snapshot);
@@ -624,18 +928,24 @@ export class CapaMatchesProvider implements CapaMatchesPort {
   #failure(
     cause: unknown,
     input: InspectCapaMatchesInput,
+    phase: ReadPhase | undefined,
     maxFileBytes: number,
     completedFiles: CompletedAdmittedFiles,
   ) {
+    const read = phase ?? {
+      path: input.path,
+      field: "path",
+      description: "file",
+    };
     const facts = artifactFilePrimaryFacts(cause);
     const primary = classifyProviderFailure(
       facts.cause,
       offlineArtifactFailureDialect(facts, {
         providerId: PROVIDER_ID,
         operation: OPERATION,
-        path: input.path,
-        description: "file",
-        field: "path",
+        path: read.path,
+        description: read.description,
+        field: read.field,
         fileSize: (failure) =>
           parseLimitConstraint(
             OPERATION,
@@ -647,7 +957,7 @@ export class CapaMatchesProvider implements CapaMatchesPort {
               { cause: failure },
             ),
             {
-              path: input.path,
+              path: read.path,
               retryable: false,
               limit: capaFileBytesLimit(
                 maxFileBytes,
@@ -665,13 +975,18 @@ export class CapaMatchesProvider implements CapaMatchesPort {
       cause.partialObservation !== undefined
     )
       primary.retainPartialObservation(cause.partialObservation);
+    // Once the analyzed file is hashed, the partial observation is its
+    // identity; a failure while staging a rule file names that rule file.
+    const identity =
+      completedFiles.target ??
+      (read.field === "rules_path" ? completedFiles.rule : undefined);
     return projectStableArtifactFailure(
       cause,
       primary,
-      input.path,
+      identity?.path ?? read.path,
       PROVIDER_ID,
       OPERATION,
-      completedFiles.target,
+      identity,
     );
   }
 }

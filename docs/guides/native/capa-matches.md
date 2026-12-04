@@ -45,10 +45,16 @@ tools are unaffected.
 
 REA streams the selected file into an owned private temporary snapshot
 directory while computing its SHA-256 digest and verifying that the source file
-did not change during acquisition. It then runs:
+did not change during acquisition. When the caller passes `rules_path`, REA
+first copies the rules into the same snapshot the same way, hashing each file:
+a rule file is copied as is, and for a rules directory REA copies every file
+capa would load from it, at the same relative path. Like capa, it walks the
+directory without following directory links, skips any directory whose name
+contains `.git`, and takes only files ending in `.yml`. A directory with more
+than 20000 such files is refused on `rules_path`. It then runs:
 
 ```text
-capa -j -q [-r <rules_path>] [-f <format>] <snapshot_path>
+capa -j -q [-r <snapshot_rules_path>] [-f <format>] <snapshot_path>
 ```
 
 The command is started directly with an argument list, never through a shell,
@@ -56,8 +62,8 @@ with its working directory at the root of the snapshot's filesystem and with
 `LC_ALL=C` and `LANG=C`. `rules_path` and `format` are passed only when the
 caller selects them; without `format`, capa detects the file format, and
 `sc32`/`sc64` select raw 32- or 64-bit shellcode. capa reads only the snapshot
-bound to the reported digest. Before reporting, REA verifies that the snapshot
-did not change during the run and removes it. Cleanup that cannot be proven is
+files bound to the reported digests. Before reporting, REA verifies that no
+snapshot file changed during the run and removes the snapshot. Cleanup that cannot be proven is
 retained and retried before the next run and on close.
 
 capa's stdout is parsed as one JSON result document once the command exits.
@@ -69,6 +75,13 @@ provider output error instead of a partial result.
 - `artifact`: the analyzed path, SHA-256, and byte length.
 - `rules_path`: the caller's `rules_path`, or `null` when capa used its own
   rules. `format` is the caller's `format`, or `null`.
+- `rule_set`: the staged rules capa read, or `null` when capa used its own
+  rules. `files` and `bytes` count the staged rule files. `sha256` is the
+  SHA-256 of a manifest with one line per staged file: the file's SHA-256, two
+  spaces, and its path relative to `rules_path` with `/` separators, each line
+  ending in a newline, sorted by path. A single rule file is listed by its file
+  name. This is the `sha256sum` line format, so the digest can be recomputed
+  from a copy of the same rules.
 - `capa`: `version`, `flavor` (`static` or `dynamic`), and the `format`,
   `arch`, `os`, and `base_address` capa detected.
 - `rules`: each matched rule with `name`, `namespace`, `scopes` (`static` and
@@ -141,6 +154,8 @@ rather than replaced by the default.
 ## What the Evidence does not establish
 
 - Which capa implementation ran, beyond the version capa reported.
-- Which rules were loaded: neither capa's bundled rules nor `rules_path` is
-  hashed into the Evidence.
+- Which bundled rules were loaded when `rules_path` is omitted: capa's own rules
+  are not hashed into the Evidence.
+- capa's bundled library-function signatures, and any compiled-rule cache capa
+  keeps, are not bound to the Evidence.
 - That the file lacks a capability capa did not match.

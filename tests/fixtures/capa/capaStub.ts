@@ -87,13 +87,23 @@ export const CAPA_STUB_PACKED_DOCUMENT = {
 
 /**
  * A capa stand-in. CAPA_STUB_MODE selects the behavior; the last argument is
- * the analyzed path. CAPA_STUB_ARGS, when set, records argv and cwd.
+ * the analyzed path. CAPA_STUB_ARGS, when set, records argv, cwd, and each
+ * file under the -r rules path (relative to it) with its contents.
  */
 export const CAPA_STUB = String.raw`
 const fs = require("node:fs");
+const path = require("node:path");
 const args = process.argv.slice(2);
 const target = args.at(-1);
-if (process.env.CAPA_STUB_ARGS) fs.writeFileSync(process.env.CAPA_STUB_ARGS, JSON.stringify({ args, cwd: process.cwd() }));
+const rulesIndex = args.indexOf("-r");
+const rulesPath = rulesIndex === -1 ? undefined : args[rulesIndex + 1];
+const listRules = (at, relative) =>
+  fs.statSync(at).isDirectory()
+    ? fs.readdirSync(at).sort().flatMap((name) =>
+        listRules(path.join(at, name), relative === "" ? name : relative + "/" + name))
+    : [[relative, fs.readFileSync(at, "utf8")]];
+const rules = rulesPath === undefined ? null : Object.fromEntries(listRules(rulesPath, ""));
+if (process.env.CAPA_STUB_ARGS) fs.writeFileSync(process.env.CAPA_STUB_ARGS, JSON.stringify({ args, cwd: process.cwd(), rules }));
 const document = ${JSON.stringify(JSON.stringify(CAPA_STUB_DOCUMENT))};
 const packedDocument = ${JSON.stringify(JSON.stringify(CAPA_STUB_PACKED_DOCUMENT))};
 switch (process.env.CAPA_STUB_MODE) {
@@ -122,7 +132,7 @@ switch (process.env.CAPA_STUB_MODE) {
     process.stdout.write(packedDocument);
     break;
   case "rules":
-    process.stderr.write("ERROR: invalid rule: bad.yml: missing scopes\n");
+    process.stderr.write("ERROR: invalid rule: " + (rulesPath === undefined ? "bad.yml" : path.join(rulesPath, "bad.yml")) + ": missing scopes\n");
     process.exit(12);
   case "garbage":
     process.stdout.write("this is not json\n");

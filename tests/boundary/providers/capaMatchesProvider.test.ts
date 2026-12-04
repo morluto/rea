@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { readFile, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, stat, symlink, writeFile } from "node:fs/promises";
 import { dirname, join, parse } from "node:path";
 import { describe, expect, test, vi } from "vitest";
 
@@ -45,6 +45,23 @@ const stubPid = (args: string, running?: Promise<unknown>): Promise<number> => {
   return Promise.race([published, settledFirst]);
 };
 
+/** A minimal capa rule body; the stand-in never parses it. */
+const RULE = "rule:\n  meta:\n    name: encrypt data using RC4 PRGA\n";
+
+/** The rule_set digest: `<sha256>  <relative path>` lines sorted by path. */
+const manifestDigest = (files: readonly (readonly [string, string])[]) =>
+  createHash("sha256")
+    .update(
+      [...files]
+        .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
+        .map(
+          ([path, text]) =>
+            `${createHash("sha256").update(text).digest("hex")}  ${path}\n`,
+        )
+        .join(""),
+    )
+    .digest("hex");
+
 const fixture = async (mode: string) => {
   const root = await createTestTempDirectory("rea-capa-provider-");
   const command = await writeCapaStub(root);
@@ -84,6 +101,7 @@ describe("inspect_capa_matches with a capa stand-in", () => {
       bytes: SAMPLE.length,
     });
     expect(report.rules_path).toBeNull();
+    expect(report.rule_set).toBeNull();
     expect(report.capa).toEqual({
       version: "7.4.0",
       flavor: "static",
@@ -142,9 +160,11 @@ describe("inspect_capa_matches with a capa stand-in", () => {
     await expect(service.close()).resolves.toBeUndefined();
   });
 
-  it("passes rules_path and format and reports unlisted addresses as partial", async () => {
+  it("passes staged rules and format and reports unlisted addresses as partial", async () => {
     const { root, sample, args, service } = await fixture("match");
     const rules = join(root, "rules");
+    await mkdir(rules);
+    await writeFile(join(rules, "rc4.yml"), RULE);
     const result = await service.inspect({
       path: sample,
       rules_path: rules,
@@ -156,16 +176,20 @@ describe("inspect_capa_matches with a capa stand-in", () => {
     const report = capaMatchesSchema.parse(result.value.normalized_result);
     const recorded = JSON.parse(await readFile(args, "utf8")) as {
       args: string[];
+      rules: Record<string, string>;
     };
-    expect(recorded.args.slice(0, 6)).toEqual([
-      "-j",
-      "-q",
-      "-r",
-      rules,
-      "-f",
-      "pe",
-    ]);
+    expect(recorded.args).toHaveLength(7);
+    expect(recorded.args.slice(0, 3)).toEqual(["-j", "-q", "-r"]);
+    expect(recorded.args.slice(4, 6)).toEqual(["-f", "pe"]);
+    expect(recorded.args[3]).not.toBe(rules);
+    expect(dirname(recorded.args[3]!)).toBe(dirname(recorded.args[6]!));
+    expect(recorded.rules).toEqual({ "rc4.yml": RULE });
     expect(report.rules_path).toBe(rules);
+    expect(report.rule_set).toEqual({
+      sha256: manifestDigest([["rc4.yml", RULE]]),
+      files: 1,
+      bytes: Buffer.byteLength(RULE),
+    });
     expect(report.format).toBe("pe");
     expect(report.rules[0]?.match_addresses).toHaveLength(1);
     expect(report.coverage).toMatchObject({
@@ -236,16 +260,101 @@ describe("inspect_capa_matches with a capa stand-in", () => {
     "reports unloadable rules (rules_path given: $rules) as $tag",
     async ({ rules, tag }) => {
       const { root, sample, service } = await fixture("rules");
+      const rulesPath = join(root, "rules");
+      await mkdir(rulesPath);
+      await writeFile(join(rulesPath, "bad.yml"), "rule:\n");
       const result = await service.inspect({
         path: sample,
-        ...(rules ? { rules_path: join(root, "rules") } : {}),
+        ...(rules ? { rules_path: rulesPath } : {}),
       });
       expect(result.ok).toBe(false);
       if (result.ok) return;
       expect(result.error._tag).toBe(tag);
       expect(result.error.userMessage).toContain("invalid rule");
+      if (rules)
+        expect(result.error.userMessage).toContain(join(rulesPath, "bad.yml"));
     },
   );
+
+  it("stages exactly the rule files capa loads from a rules directory and binds them", async () => {
+    const { root, sample, args, service } = await fixture("match");
+    const rules = join(root, "rules");
+    await mkdir(join(rules, "nested", "deeper"), { recursive: true });
+    await mkdir(join(rules, ".github", "workflows"), { recursive: true });
+    await writeFile(join(rules, "rc4.yml"), RULE);
+    await writeFile(
+      join(rules, "nested", "deeper", "aes.yml"),
+      `${RULE}# aes\n`,
+    );
+    await writeFile(join(rules, "README.md"), "not a rule\n");
+    await writeFile(join(rules, "nested", "notes.yaml"), "not loaded\n");
+    await writeFile(
+      join(rules, ".github", "workflows", "ci.yml"),
+      "on: push\n",
+    );
+    await symlink(join(rules, "nested"), join(rules, "linked.yml"));
+    const result = await service.inspect({ path: sample, rules_path: rules });
+    expect(result.ok, JSON.stringify(result)).toBe(true);
+    if (!result.ok) return;
+    const report = capaMatchesSchema.parse(result.value.normalized_result);
+    const recorded = JSON.parse(await readFile(args, "utf8")) as {
+      args: string[];
+      rules: Record<string, string>;
+    };
+    const staged: [string, string][] = [
+      ["nested/deeper/aes.yml", `${RULE}# aes\n`],
+      ["rc4.yml", RULE],
+    ];
+    expect(recorded.rules).toEqual(Object.fromEntries(staged));
+    expect(report.rule_set).toEqual({
+      sha256: manifestDigest(staged),
+      files: 2,
+      bytes: staged.reduce((sum, [, text]) => sum + Buffer.byteLength(text), 0),
+    });
+    await expect(stat(recorded.args[3]!)).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+  });
+
+  it("binds a single rule file by its name and contents", async () => {
+    const { root, sample, args, service } = await fixture("match");
+    const rules = join(root, "only-rule.yml");
+    await writeFile(rules, RULE);
+    const result = await service.inspect({ path: sample, rules_path: rules });
+    expect(result.ok, JSON.stringify(result)).toBe(true);
+    if (!result.ok) return;
+    const report = capaMatchesSchema.parse(result.value.normalized_result);
+    const recorded = JSON.parse(await readFile(args, "utf8")) as {
+      args: string[];
+      rules: Record<string, string>;
+    };
+    expect(recorded.args[3]).not.toBe(rules);
+    expect(parse(recorded.args[3]!).base).toBe("only-rule.yml");
+    expect(report.rule_set).toEqual({
+      sha256: manifestDigest([["only-rule.yml", RULE]]),
+      files: 1,
+      bytes: Buffer.byteLength(RULE),
+    });
+    expect(report.limitations).toContain(
+      "The analyzed file and the rule files capa loads from rules_path are copied into an owned snapshot while computing their SHA-256 digests, and capa reads only that snapshot; rule_set.sha256 binds the staged rules.",
+    );
+  });
+
+  it("refuses a missing rules_path on rules_path before capa starts", async () => {
+    const { root, sample, args, service } = await fixture("match");
+    const result = await service.inspect({
+      path: sample,
+      rules_path: join(root, "missing-rules"),
+    });
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.error._tag).toBe("AnalysisInputError");
+    if (!(result.error instanceof AnalysisInputError)) return;
+    expect(result.error.issues.map(({ path }) => path)).toEqual([
+      ["rules_path"],
+    ]);
+    await expect(stat(args)).rejects.toMatchObject({ code: "ENOENT" });
+  });
 
   it("refuses stdout that is not a capa result document", async () => {
     const { sample, service } = await fixture("garbage");
