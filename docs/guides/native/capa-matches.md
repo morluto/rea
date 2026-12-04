@@ -51,7 +51,8 @@ a rule file is copied as is, and for a rules directory REA copies every file
 capa would load from it, at the same relative path. Like capa, it walks the
 directory without following directory links, skips any directory whose name
 contains `.git`, and takes only files ending in `.yml`. A directory with more
-than 20000 such files is refused on `rules_path`. It then runs:
+rule files than `max_rule_files` (default 20000) is refused on `rules_path`
+before any file is copied. It then runs:
 
 ```text
 capa -j -q [-r <snapshot_rules_path>] [-f <format>] <snapshot_path>
@@ -121,6 +122,7 @@ program and analyze that file.
 | `max_output_bytes`     | `capa.max_output_bytes`     | `REA_CAPA_MAX_OUTPUT_BYTES`     | 67108864 | 4096 to 536870888 |
 | `max_matches_per_rule` | `capa.max_matches_per_rule` | `REA_CAPA_MAX_MATCHES_PER_RULE` | 16       | 1 to 100000       |
 | `max_file_bytes`       | none (per call only)        | none                            | 512 MiB  | 1 byte to 16 GiB  |
+| `max_rule_files`       | none (per call only)        | none                            | 20000    | 1 to 1000000      |
 
 A call argument wins over a runtime override from `update_analysis_settings`,
 which wins over the launch seed, which wins over the default. `limits` in the
@@ -138,6 +140,10 @@ rather than replaced by the default.
   `coverage.status` is `partial` and a limitation states how many are unlisted.
 - `max_file_bytes` bounds the analyzed file. capa loads the whole file into
   memory.
+- `max_rule_files` bounds the rule files staged from one `rules_path`
+  directory, so it bounds the copy-and-hash staging work; a directory beyond
+  it is refused on `rules_path` with `details.limit` naming `max_rule_files`.
+  Raise it for one large rules checkout, or select a smaller directory.
 
 ## Errors
 

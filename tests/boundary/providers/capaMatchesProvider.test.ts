@@ -9,9 +9,13 @@ import {
   CapaMatchesProvider,
   type CapaLauncher,
 } from "../../../src/capa/CapaMatchesProvider.js";
-import { capaMatchesSchema } from "../../../src/domain/capa/capaMatches.js";
+import {
+  CAPA_RULE_FILES,
+  capaMatchesSchema,
+} from "../../../src/domain/capa/capaMatches.js";
 import { AnalysisInputError } from "../../../src/domain/analysisErrorCore.js";
 import { primaryAnalysisError } from "../../../src/domain/analysisErrorBase.js";
+import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
 import { ok } from "../../../src/domain/result.js";
 import { PrivateRuntimeRoot } from "../../../src/process/PrivateRuntimeRoot.js";
 import { cleanupOwnedProcessGroup } from "../../../src/process/ProcessOwnership.js";
@@ -152,6 +156,7 @@ describe("inspect_capa_matches with a capa stand-in", () => {
       max_output_bytes: { value: 64 * 1024 * 1024, source: "default" },
       command_timeout_ms: { value: 600_000, source: "default" },
       max_file_bytes: 512 * 1024 * 1024,
+      max_rule_files: 20_000,
     });
     expect(result.value.subject).toMatchObject({
       local_path: sample,
@@ -314,6 +319,58 @@ describe("inspect_capa_matches with a capa stand-in", () => {
     await expect(stat(recorded.args[3]!)).rejects.toMatchObject({
       code: "ENOENT",
     });
+  });
+
+  it("refuses a rules directory above max_rule_files and admits it when raised", async () => {
+    const { root, sample, service } = await fixture("match");
+    const rules = join(root, "rules");
+    await mkdir(join(rules, "nested"), { recursive: true });
+    await writeFile(join(rules, "one.yml"), RULE);
+    await writeFile(join(rules, "two.yml"), RULE);
+    await writeFile(join(rules, "nested", "three.yml"), RULE);
+    const refused = await service.inspect({
+      path: sample,
+      rules_path: rules,
+      max_rule_files: 2,
+    });
+    expect(refused.ok, JSON.stringify(refused)).toBe(false);
+    if (refused.ok) return;
+    expect(refused.error._tag).toBe("AnalysisInputError");
+    if (!(refused.error instanceof AnalysisInputError)) return;
+    expect(refused.error.userMessage).toContain("more than 2 rule files");
+    expect(refused.error.issues.map(({ path }) => path)).toEqual([
+      ["rules_path"],
+    ]);
+    expect(refused.error.limit).toEqual({
+      control_kind: "parameter",
+      parameter: "max_rule_files",
+      effective_value: 2,
+      unit: "count",
+      minimum: CAPA_RULE_FILES.minimum,
+      maximum: CAPA_RULE_FILES.maximum,
+      default_value: CAPA_RULE_FILES.default_value,
+      applies_at: "next_call",
+    });
+    const projected = projectAnalysisError(refused.error);
+    expect(projected).toMatchObject({
+      code: "invalid_request",
+      details: { limit: refused.error.limit },
+    });
+    expect(projected.remediation?.action).toContain("Raise max_rule_files");
+    expect(projected.remediation?.action).toContain(
+      `up to ${String(CAPA_RULE_FILES.maximum)}`,
+    );
+
+    const admitted = await service.inspect({
+      path: sample,
+      rules_path: rules,
+      max_rule_files: 3,
+    });
+    expect(admitted.ok, JSON.stringify(admitted)).toBe(true);
+    if (!admitted.ok) return;
+    const report = capaMatchesSchema.parse(admitted.value.normalized_result);
+    expect(report.rule_set).toMatchObject({ files: 3 });
+    expect(report.limits.max_rule_files).toBe(3);
   });
 
   it("binds a single rule file by its name and contents", async () => {

@@ -70,8 +70,9 @@ import { analysisSettingLimit } from "../domain/analysisSettingDefinitions.js";
 import { err, ok, type Result } from "../domain/result.js";
 import {
   CAPA_FILE_BYTES,
-  CAPA_MAX_RULE_FILES,
+  CAPA_RULE_FILES,
   capaFileBytesLimit,
+  capaRuleFilesLimit,
   INSPECT_CAPA_MATCHES_OPERATION,
   type CapaMatches,
   type CapaScanSettings,
@@ -170,20 +171,24 @@ const ruleManifestDigest = (
   return hash.digest("hex");
 };
 
-/** A rules directory holds more rule files than this tool stages. */
-const ruleCountRefusal = (rulesPath: string): AnalysisInputError =>
+/** A rules directory holds more rule files than this call's max_rule_files. */
+const ruleCountRefusal = (
+  rulesPath: string,
+  maxRuleFiles: number,
+): AnalysisInputError =>
   new AnalysisInputError(
     OPERATION,
     {
       conformsToInputContract: true,
-      userMessage: `The rules directory ${rulesPath} holds more than ${String(CAPA_MAX_RULE_FILES)} rule files, which this tool does not copy into its snapshot.`,
-      remediationAction: `Select a rules directory with at most ${String(CAPA_MAX_RULE_FILES)} .yml rule files. Then retry.`,
+      limit: capaRuleFilesLimit(maxRuleFiles),
+      userMessage: `The rules directory ${rulesPath} holds more than ${String(maxRuleFiles)} rule files, which this tool does not copy into its snapshot.`,
+      remediationAction: `Raise max_rule_files (up to ${String(CAPA_RULE_FILES.maximum)}), or select a rules directory with at most ${String(maxRuleFiles)} .yml rule files. Then retry.`,
     },
     [
       {
         path: ["rules_path"],
         reason: "invalid_value",
-        message: `More than ${String(CAPA_MAX_RULE_FILES)} rule files.`,
+        message: `More than ${String(maxRuleFiles)} rule files.`,
       },
     ],
   );
@@ -198,6 +203,7 @@ const ruleCountRefusal = (rulesPath: string): AnalysisInputError =>
 const listRuleDirectory = async (
   rulesPath: string,
   pathApi: typeof posix,
+  maxRuleFiles: number,
   signal: AbortSignal | undefined,
 ): Promise<readonly (readonly string[])[] | undefined> => {
   try {
@@ -229,7 +235,8 @@ const listRuleDirectory = async (
         if (linked?.isDirectory() === true) continue;
       } else if (!entry.isFile()) continue;
       found.push(relative);
-      if (found.length > CAPA_MAX_RULE_FILES) throw ruleCountRefusal(rulesPath);
+      if (found.length > maxRuleFiles)
+        throw ruleCountRefusal(rulesPath, maxRuleFiles);
     }
   }
   return found;
@@ -461,6 +468,7 @@ const buildCapaMatchesReport = (
   staged: StagedCapaInputs,
   settings: CapaScanSettings,
   maxFileBytes: number,
+  maxRuleFiles: number,
   parsed: CapaParsedResult,
 ): CapaMatches => ({
   artifact: {
@@ -492,7 +500,11 @@ const buildCapaMatchesReport = (
     listed_match_addresses: parsed.listedMatchAddresses,
     file_limitation_rules: parsed.fileLimitations.map(({ rule }) => rule),
   },
-  limits: { ...settings, max_file_bytes: maxFileBytes },
+  limits: {
+    ...settings,
+    max_file_bytes: maxFileBytes,
+    max_rule_files: maxRuleFiles,
+  },
   limitations: limitations(input, parsed, settings),
 });
 
@@ -541,6 +553,7 @@ export class CapaMatchesProvider implements CapaMatchesPort {
     const signal = options?.signal;
     const platform = this.options.platform ?? HOST_PLATFORM.platform;
     const maxFileBytes = input.max_file_bytes ?? CAPA_FILE_BYTES.default_value;
+    const maxRuleFiles = input.max_rule_files ?? CAPA_RULE_FILES.default_value;
     const refusal = pathInputRefusal(input, platform);
     if (refusal !== undefined) return err(refusal);
     const command = this.options.selectCommand();
@@ -563,6 +576,7 @@ export class CapaMatchesProvider implements CapaMatchesPort {
               input,
               settings,
               maxFileBytes,
+              maxRuleFiles,
               signal,
               (next) => {
                 phase = next;
@@ -616,6 +630,7 @@ export class CapaMatchesProvider implements CapaMatchesPort {
     snapshot: PrivateScanSnapshot,
     rulesPath: string,
     maxFileBytes: number,
+    maxRuleFiles: number,
     signal: AbortSignal | undefined,
     setPhase: (phase: ReadPhase) => void,
     completedFiles: CompletedAdmittedFiles,
@@ -623,7 +638,12 @@ export class CapaMatchesProvider implements CapaMatchesPort {
     const pathApi = this.#pathApi();
     const stagedRoot = pathApi.join(snapshot.path, "rules");
     setPhase({ path: rulesPath, field: "rules_path", description: "rules" });
-    const listed = await listRuleDirectory(rulesPath, pathApi, signal);
+    const listed = await listRuleDirectory(
+      rulesPath,
+      pathApi,
+      maxRuleFiles,
+      signal,
+    );
     const isDirectory = listed !== undefined;
     const relativeFiles = listed ?? [[pathApi.basename(rulesPath)]];
     const directories = new Set(
@@ -692,6 +712,7 @@ export class CapaMatchesProvider implements CapaMatchesPort {
     input: InspectCapaMatchesInput,
     settings: CapaScanSettings,
     maxFileBytes: number,
+    maxRuleFiles: number,
     signal: AbortSignal | undefined,
     setPhase: (phase: ReadPhase) => void,
     completedFiles: CompletedAdmittedFiles,
@@ -703,6 +724,7 @@ export class CapaMatchesProvider implements CapaMatchesPort {
             snapshot,
             input.rules_path,
             maxFileBytes,
+            maxRuleFiles,
             signal,
             setPhase,
             completedFiles,
@@ -741,6 +763,7 @@ export class CapaMatchesProvider implements CapaMatchesPort {
         target.state,
         checkSignal,
       );
+      // optional-fact-default: an omitted rules_path stages no rule files to re-verify.
       for (const rule of rules?.files ?? []) {
         if (trackPhase)
           setPhase({
@@ -776,6 +799,7 @@ export class CapaMatchesProvider implements CapaMatchesPort {
             staged,
             settings,
             maxFileBytes,
+            maxRuleFiles,
             completed,
           ),
         );
@@ -805,6 +829,7 @@ export class CapaMatchesProvider implements CapaMatchesPort {
         staged,
         settings,
         maxFileBytes,
+        maxRuleFiles,
         parsed,
       );
     } catch (cause: unknown) {

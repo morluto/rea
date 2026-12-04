@@ -515,7 +515,9 @@ installed `capa` command (`REA_CAPA_COMMAND` or `capa` on `PATH`) with an
 argument list, never a shell, and needs no `open_binary`. REA downloads no
 rules; pass `rules_path` only when the caller supplies rules or capa has none
 bundled; those rules are copied into the hashed snapshot and bound by
-`rule_set.sha256`. The CLI equivalent is `inspect-capa-matches PATH`. Cite the
+`rule_set.sha256`. A rules directory is refused beyond `max_rule_files`
+(default 20000); raise `max_rule_files` for one larger checkout or select a
+smaller directory. The CLI equivalent is `inspect-capa-matches PATH`. Cite the
 file SHA-256, the `rule_set` digest when present, and the reported capa version
 with each matched rule, its ATT&CK and MBC ids, and match addresses. `coverage.status: "partial"` means addresses
 beyond `max_matches_per_rule` are counted but unlisted, or that capa matched a

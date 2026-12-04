@@ -63,10 +63,30 @@ export const capaFileBytesLimit = (
 });
 
 /**
- * Most rule files staged from one rules directory. capa-rules holds about a
- * thousand; a directory beyond this is refused before any rule is copied.
+ * Per-call `max_rule_files` allowance: the most rule files staged from one
+ * rules directory.
  */
-export const CAPA_MAX_RULE_FILES = 20_000;
+export const CAPA_RULE_FILES = {
+  minimum: 1,
+  // The staging pass copies and hashes every rule file and holds the whole
+  // manifest in memory while it runs; a million files bound that work.
+  maximum: 1_000_000,
+  // capa-rules holds about a thousand; a directory beyond this is refused
+  // before any rule is copied.
+  default_value: 20_000,
+} as const;
+
+/** The per-call `max_rule_files` limit that refused the selected rules directory. */
+export const capaRuleFilesLimit = (
+  effectiveValue: number,
+): AnalysisParameterLimit => ({
+  control_kind: "parameter",
+  parameter: "max_rule_files",
+  effective_value: effectiveValue,
+  unit: "count",
+  ...CAPA_RULE_FILES,
+  applies_at: "next_call",
+});
 
 /** Input formats capa accepts with `-f`; omitted, capa detects the format. */
 export const CAPA_INPUT_FORMATS = [
@@ -127,6 +147,15 @@ export const inspectCapaMatchesInputSchema = z.strictObject({
     .exactOptional()
     .describe(
       `Largest analyzed file admitted (default ${String(CAPA_FILE_BYTES.default_value)} bytes)`,
+    ),
+  max_rule_files: z
+    .number()
+    .int()
+    .min(CAPA_RULE_FILES.minimum)
+    .max(CAPA_RULE_FILES.maximum)
+    .exactOptional()
+    .describe(
+      `Most rule files staged from one rules directory (default ${String(CAPA_RULE_FILES.default_value)}, range ${String(CAPA_RULE_FILES.minimum)}..${String(CAPA_RULE_FILES.maximum)}); applies only when rules_path is a directory`,
     ),
 });
 export type InspectCapaMatchesInput = z.output<
@@ -249,6 +278,7 @@ export const capaMatchesSchema = z.strictObject({
     max_output_bytes: effectiveLimit,
     command_timeout_ms: effectiveLimit,
     max_file_bytes: nonnegativeSafeInteger,
+    max_rule_files: nonnegativeSafeInteger,
   }),
   limitations: z.array(z.string().min(1)).min(1),
 });
