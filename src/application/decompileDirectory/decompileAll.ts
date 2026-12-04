@@ -1,3 +1,4 @@
+import { reportedSystemCode } from "../../kernel/reportedSystemCode.js";
 import type { WorkflowAnalysisPort } from "../WorkflowEvidence.js";
 import type { ProgressReporter } from "../../ports/ProgressReporter.js";
 import {
@@ -1354,7 +1355,7 @@ const existingFile = async (
     };
   if (typeof digest === "string")
     return digest === record.sha256 ? "skip" : "conflict";
-  return nodeAbsent(digest) ? "write" : "io";
+  return reportedSystemCode(digest) === "ENOENT" ? "write" : "io";
 };
 
 const PROFILE_CHANGED: FailureReason = {
@@ -1649,9 +1650,3 @@ const executionOptions = (signal: AbortSignal | undefined) => ({
   ...(signal === undefined ? {} : { signal }),
   selectorOrigin: "provider" as const,
 });
-
-const nodeAbsent = (cause: unknown): boolean =>
-  typeof cause === "object" &&
-  cause !== null &&
-  "code" in cause &&
-  cause.code === "ENOENT";
