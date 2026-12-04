@@ -105,6 +105,8 @@ const TARGETS: TargetFixtures = {
   "app-pack": { ...archive, format: "app-pack" },
   asar: { ...archive, format: "asar" },
   ines: { ...archive, format: "ines" },
+  "game-boy-rom": { ...archive, format: "game-boy-rom" },
+  "gba-rom": { ...archive, format: "gba-rom" },
   nds: { ...archive, format: "nds" },
   "mega-drive-rom": { ...archive, format: "mega-drive-rom" },
   "n64-rom": { ...archive, format: "n64-rom" },

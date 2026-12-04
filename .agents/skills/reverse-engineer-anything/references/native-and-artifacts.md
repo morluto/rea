@@ -1153,6 +1153,24 @@ under `artifact_limits.expanded_bytes`; revision 2 bodies are read as stored.
 Open `text.bin` as a raw binary with a chosen architecture. See
 [uClinux bFLT flat executables](https://github.com/morluto/rea/blob/main/docs/bflt-executables.md).
 
+Game Boy and Game Boy Color ROMs (`game-boy-rom`) are detected from the boot
+logo at `0x104` (at least its first 24 bytes), not the filename. Game Boy
+Advance ROMs (`gba-rom`) are detected from an ARM branch at `0x00`, the fixed
+value `0x96` at `0xB2`, and the boot logo or a matching complement check.
+Both use the same inspection and extraction workflows. `root_format_metadata`
+holds the header facts: for Game Boy the entry code, logo match, title, CGB
+and SGB flags, mapper and features, declared ROM and RAM sizes, licensee
+codes, version, and declared and computed header and global checksums; for
+GBA the entry branch target, logo match, title, game and maker codes, fixed
+value, unit and device type, version, complement check, and whether the
+multiboot fields could apply. Members are `header.bin` and `program.bin`,
+both stored ranges. A checksum, logo or size disagreement leaves coverage
+`unknown`; nothing is executed or patched. A header cut short is refused as
+truncated with the offset where the file ends. See
+[Game Boy ROMs](https://github.com/morluto/rea/blob/main/docs/guides/firmware/game-boy-roms.md)
+and
+[Game Boy Advance ROMs](https://github.com/morluto/rea/blob/main/docs/guides/firmware/gba-roms.md).
+
 Nintendo DS ROMs (`nds`) are detected from the header (logo CRC `0xCF56`,
 unit code, ARM9 offset, and a matching logo or header CRC), not the filename,
 and use the same inspection and extraction workflows. `root_format_metadata`

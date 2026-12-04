@@ -59,7 +59,7 @@ def write_download_member(archive, name, contents, *, compresslevel=None):
 
 def social_image_path(route):
     source = SOCIAL_FIGURES.get(route)
-    return f"assets/share/{Path(source).stem}.png" if source else "assets/social-card.png"
+    return f"assets/share/{Path(source).stem}.png" if source else "assets/rea-social-card.png"
 
 
 def checked_contributors(data):

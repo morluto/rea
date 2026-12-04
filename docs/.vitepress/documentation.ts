@@ -455,6 +455,16 @@ export const documentationSections = [
       guideAtRoute("UnityFS AssetBundle archives", "/unityfs"),
       guideAtRoute("iNES containers", "/ines-containers"),
       {
+        text: "Game Boy ROMs",
+        source: "guides/firmware/game-boy-roms.md",
+        route: "/game-boy-roms",
+      },
+      {
+        text: "Game Boy Advance ROMs",
+        source: "guides/firmware/gba-roms.md",
+        route: "/gba-roms",
+      },
+      {
         text: "Nintendo DS ROMs",
         source: "guides/firmware/nds-roms.md",
         route: "/nds-roms",

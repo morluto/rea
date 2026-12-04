@@ -46,6 +46,10 @@ import { McubootArtifactReader } from "./McubootArtifactReader.js";
 import type { GodotPckAdmission } from "./GodotPckLocation.js";
 import { GodotPckArtifactReader } from "./GodotPckArtifactReader.js";
 import { InesArtifactReader } from "./InesArtifactReader.js";
+import {
+  GameBoyRomArtifactReader,
+  GbaRomArtifactReader,
+} from "./HandheldRomArtifactReader.js";
 import { MegaDriveRomArtifactReader } from "./MegaDriveRomArtifactReader.js";
 import { N64RomArtifactReader } from "./N64RomArtifactReader.js";
 import { PsxExeArtifactReader } from "./PsxExeArtifactReader.js";
@@ -472,6 +476,28 @@ const NON_ZIP_FORMATS = {
         sourceOf(options),
         options.readerLimits?.expanded_bytes,
         options.readerLimits?.tar,
+      ),
+  }),
+  "game-boy-rom": container("game-boy-rom", {
+    ...EXTRACTABLE_ROLE_CONTAINER,
+    readerLimitation:
+      "Game Boy ROM inventory reports the cartridge header at 0x100..0x150: entry code, boot logo match, title, CGB and SGB flags, cartridge type, declared ROM and RAM sizes, licensee codes, version, and the declared and computed header and global checksums. header.bin and program.bin are stored ranges. Nothing is executed or patched; a checksum, logo or size disagreement is a limitation.",
+    createReader: (path, options) =>
+      new GameBoyRomArtifactReader(
+        path,
+        sourceOf(options),
+        options.readerLimits?.expanded_bytes,
+      ),
+  }),
+  "gba-rom": container("gba-rom", {
+    ...EXTRACTABLE_ROLE_CONTAINER,
+    readerLimitation:
+      "Game Boy Advance ROM inventory reports the cartridge header at 0x00..0xC0: entry branch, boot logo match, title, game and maker codes, fixed value, unit and device type, version, the declared and computed complement check, and whether the multiboot fields could apply. header.bin and program.bin are stored ranges. Nothing is executed or patched; a logo or complement disagreement is a limitation.",
+    createReader: (path, options) =>
+      new GbaRomArtifactReader(
+        path,
+        sourceOf(options),
+        options.readerLimits?.expanded_bytes,
       ),
   }),
   nds: container("nds", {

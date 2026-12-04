@@ -16,7 +16,11 @@ import {
   selectedViewPage,
   unavailableViewCoverage,
 } from "./analysisViewCoverage.js";
-import { filterSet, selectViewRows } from "./selectViewRows.js";
+import {
+  filterSet,
+  pickSourceOrderedFields,
+  selectViewRows,
+} from "./selectViewRows.js";
 
 const atom = erlangBeamSchema.shape.atoms.unwrap().element;
 const exported = erlangBeamSchema.shape.exports.unwrap().element;
@@ -110,14 +114,8 @@ const selectRows = (source: readonly Row[], view: BeamView) => {
     view.collection === "imports" ? view.modules : undefined,
   );
   const fields = filterSet<string>(view.fields);
-  const project = (row: Row, source_index: number) => ({
-    ...Object.fromEntries(
-      Object.entries(row).filter(
-        ([key]) => fields === undefined || fields.has(key),
-      ),
-    ),
-    source_index,
-  });
+  const project = (row: Row, source_index: number): { source_index: number } =>
+    Object.assign(pickSourceOrderedFields(row, fields), { source_index });
   const matches =
     names === undefined && modules === undefined
       ? undefined

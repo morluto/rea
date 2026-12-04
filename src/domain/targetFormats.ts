@@ -19,6 +19,8 @@ export const BINARY_TARGET_FORMAT_KINDS = {
   ) as Record<ZipPackageFormat, "archive">),
   asar: "archive",
   ines: "archive",
+  "game-boy-rom": "archive",
+  "gba-rom": "archive",
   nds: "archive",
   "mega-drive-rom": "archive",
   "n64-rom": "archive",

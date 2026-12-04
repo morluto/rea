@@ -4,7 +4,6 @@ import { z } from "zod";
 import {
   elfDependenciesReportSchema,
   elfDependenciesSchema,
-  type ElfDependencies,
 } from "../native/elfDependencies.js";
 import { ok } from "../result.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
@@ -140,17 +139,6 @@ export const elfDependenciesSummarySchema = elfDependenciesReportSchema
 
 const readReport = createAnalysisViewResultReader(elfDependenciesSchema);
 
-const flattenVersions = (report: ElfDependencies) =>
-  report.version_requirements.files.flatMap((file) =>
-    file.versions.map((version) => ({
-      file: file.file,
-      name: version.name,
-      hash: version.hash,
-      flags: version.flags,
-      index: version.index,
-    })),
-  );
-
 /** Read selected dynamic-dependency facts without reopening the artifact. */
 export const projectElfDependenciesView = (
   parent: AnalysisViewParent,
@@ -269,7 +257,9 @@ export const projectElfDependenciesView = (
       );
     case "versions":
       return pageRows(
-        flattenVersions(report),
+        report.version_requirements.files.flatMap(({ file, versions }) =>
+          versions.map((version) => ({ file, ...version })),
+        ),
         versionRowSchema.keyof().options,
         "version",
         (row) => row.name,
