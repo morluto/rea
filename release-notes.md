@@ -367,6 +367,7 @@
 * **artifacts:** share media and GPU signature matching ([#16838](https://github.com/morluto/rea/issues/16838)) ([874ed92](https://github.com/morluto/rea/commit/874ed929d20e8b0003924258951cea097491900a))
 * **artifacts:** share occurrence fact comparison states ([#16603](https://github.com/morluto/rea/issues/16603)) ([dceb206](https://github.com/morluto/rea/commit/dceb206a3f45a3b827ca55e28fd738b6a832a823))
 * **artifacts:** share ordered metadata declaration projections ([#16691](https://github.com/morluto/rea/issues/16691)) ([776ddca](https://github.com/morluto/rea/commit/776ddcaf00d3d6ba626705bf764e9f09a4403198))
+* **artifacts:** share prepared metadata snapshots ([#16852](https://github.com/morluto/rea/issues/16852)) ([769753f](https://github.com/morluto/rea/commit/769753f140d59ec08b199553fc14cb6fa96d7a70))
 * **artifacts:** share recognizer claim mapping ([#15807](https://github.com/morluto/rea/issues/15807)) ([d071d24](https://github.com/morluto/rea/commit/d071d240febdda356d1f8b3f28fdaa28b8970067))
 * **artifacts:** share stored record comparison ([#15493](https://github.com/morluto/rea/issues/15493)) ([e62fb2c](https://github.com/morluto/rea/commit/e62fb2cf494800f9ce716f2cdb450e96cec1b90b))
 * **artifacts:** share unavailable JavaScript evidence construction ([#15821](https://github.com/morluto/rea/issues/15821)) ([26756f3](https://github.com/morluto/rea/commit/26756f3c28f4252da03549440eb0c487e6cbd6e6))
