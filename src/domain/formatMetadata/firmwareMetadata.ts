@@ -907,7 +907,7 @@ export const mcubootMetadataSchema = z.strictObject({
       type: uint16,
       algorithm: z.string(),
       length: uint16,
-      keyhash_sha256: sha256Hex.nullable(),
+      keyhash: mcubootDigestHex.nullable(),
       status: z.literal("unverified"),
     }),
   ),

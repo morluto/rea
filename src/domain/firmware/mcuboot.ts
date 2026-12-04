@@ -91,6 +91,11 @@ const DIGEST_SPECS: Readonly<
   0x12: { algorithm: "sha512", bytes: 64 },
 };
 
+/** `imgtool` hashes the public key with the image digest algorithm. */
+const KEYHASH_BYTES: ReadonlySet<number> = new Set(
+  Object.values(DIGEST_SPECS).map(({ bytes }) => bytes),
+);
+
 const SIGNATURE_TYPES: Readonly<Record<number, string>> = {
   0x20: "rsa2048-pss",
   0x21: "ecdsa224",
@@ -150,7 +155,7 @@ export interface McubootSignatureRecord {
   readonly type: number;
   readonly algorithm: string;
   readonly length: number;
-  readonly keyhash_sha256: string | null;
+  readonly keyhash: string | null;
 }
 
 export interface McubootDependencyRecord {
@@ -419,11 +424,11 @@ export const parseMcubootTlvArea = (
         declared: Buffer.from(value),
       });
     } else if (type === 0x01) {
-      if (length !== 32)
+      if (!KEYHASH_BYTES.has(length))
         return err(
           malformedInput(
             "mcuboot",
-            `byte offset ${String(entryOffset)}: keyhash TLV declares ${String(length)} bytes, expected 32`,
+            `byte offset ${String(entryOffset)}: keyhash TLV declares ${String(length)} bytes, expected 32, 48 or 64`,
             { offset: entryOffset, field: "keyhash" },
           ),
         );
@@ -434,7 +439,7 @@ export const parseMcubootTlvArea = (
         type,
         algorithm: SIGNATURE_TYPES[type],
         length,
-        keyhash_sha256: pendingKeyhash,
+        keyhash: pendingKeyhash,
       });
       pendingKeyhash = null;
     } else {
