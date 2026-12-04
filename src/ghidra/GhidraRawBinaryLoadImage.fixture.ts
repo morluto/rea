@@ -35,20 +35,15 @@ export const fixtureRawBinaryLoadImage = (
     kind: "executable",
     format: "raw-binary",
   } as const;
-  const { providerLanguage, lastAddress } = rawLoad;
   const target: RawBinaryTarget =
-    providerLanguage === undefined || lastAddress === undefined
+    rawLoad.providerLanguage === undefined
       ? {
           ...identity,
           architecture: "arm",
           availableArchitectures: ["arm"],
           rawLoad,
         }
-      : {
-          ...identity,
-          availableArchitectures: [],
-          rawLoad: { ...rawLoad, providerLanguage, lastAddress },
-        };
+      : { ...identity, availableArchitectures: [], rawLoad };
   const language = ghidraRawBinaryLanguage(target);
   // A family pins its default space; a caller-selected language does not.
   const space = language.defaultAddressSpace ?? "ram";

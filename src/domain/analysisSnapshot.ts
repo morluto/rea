@@ -9,6 +9,7 @@ import {
   binaryTargetIdentity,
   fileTargetIdentitySchema,
   sameTargetIdentity,
+  selectionProviderLanguage,
   type FileTargetSelection,
 } from "./targetIdentity.js";
 
@@ -86,8 +87,7 @@ const snapshotArchitectureAllowed = (
 ): boolean =>
   format === "raw-binary"
     ? (architecture === null) ===
-      (selection?.kind === "entry-point" &&
-        selection.raw_load?.provider_language !== undefined)
+      (selectionProviderLanguage(selection) !== undefined)
     : format === "gamecube-dol"
       ? architecture === "powerpc"
       : format === "esp-flash-image"

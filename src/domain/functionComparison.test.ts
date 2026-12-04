@@ -1237,6 +1237,52 @@ describe("function comparison raw-load coordinates", () => {
   });
 });
 
+describe("function comparison provider-language coordinates", () => {
+  it("matches provider-language loads only in the same language", () => {
+    // A caller-selected language stands in for the family: the same bytes at
+    // the same base share coordinates only when that language decodes them.
+    const load = (languageId: string): EvidenceSubjectTarget => ({
+      path: "/tmp/firmware.bin",
+      sha256: "9".repeat(64),
+      // No family: the subject records a null architecture.
+      format: "raw-binary",
+      selection: {
+        kind: "entry-point",
+        entry_point: "0x8c000010",
+        raw_load: {
+          version: 2,
+          base_address: "0x8c000000",
+          provider_language: {
+            provider: "ghidra",
+            language_id: languageId,
+            compiler_spec_id: "default",
+          },
+          entries: [{ address: "0x8c000010", role: "entry", basis: "caller" }],
+        },
+      },
+    });
+    const at = (target: EvidenceSubjectTarget, body: string) =>
+      functionSnapshotFixture(
+        observe(
+          "9",
+          dossier(body, "0x1000"),
+          "rea-workflow",
+          undefined,
+          target,
+        ),
+      );
+    const left = at(load("SuperH4:LE:32:default"), "return 0;\n");
+    expect(
+      compareFunctions(left, at(load("SuperH4:LE:32:default"), "return 1;\n"))
+        .function_match,
+    ).toMatchObject({ status: "matched", method: "same-entry" });
+    expect(
+      compareFunctions(left, at(load("SuperH:BE:32:SH-2A"), "return 1;\n"))
+        .function_match.method,
+    ).not.toBe("same-entry");
+  });
+});
+
 describe("function comparison identity and malformed CFG", () => {
   it("does not promote address-derived names through equal signatures", () => {
     const autoDossier = (base: "0x1000" | "0x2000") =>

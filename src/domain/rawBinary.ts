@@ -2,7 +2,9 @@ import { z } from "zod";
 
 import type {
   BinaryArchitecture,
+  FamilyRawBinaryLoad,
   HeaderArchitecture,
+  ProviderLanguageRawBinaryLoad,
   RawBinaryLoad,
   RawOnlyArchitecture,
 } from "./binaryTargetTypes.js";
@@ -20,6 +22,7 @@ import {
 import {
   providerLanguageIdentity,
   providerLanguageIdentitySchema,
+  type ProviderLanguageIdentity,
   type ProviderLanguageSelection,
 } from "./providerLanguage.js";
 import { BinaryReader } from "./binaryContainer.js";
@@ -118,14 +121,11 @@ export interface NativeLoadSelection {
 export type RawBinaryAdmission =
   | {
       readonly architecture: HeaderArchitecture | RawOnlyArchitecture;
-      readonly load: RawBinaryLoad;
+      readonly load: FamilyRawBinaryLoad;
     }
   | {
       readonly architecture: null;
-      readonly load: RawBinaryLoad & {
-        readonly providerLanguage: ProviderLanguageSelection;
-        readonly lastAddress: string;
-      };
+      readonly load: ProviderLanguageRawBinaryLoad;
     };
 
 /** Why a headerless load was refused, with its owning classification. */
@@ -166,6 +166,9 @@ export const isLegacyRawLoad = (load: RawBinaryLoad): boolean =>
   load.entrySource.kind === "caller" &&
   load.baseAddress === load.entryPoint;
 
+/** A caller-named entry: its role and the basis on which admission chose it. */
+export const RAW_CALLER_ENTRY = { role: "entry", basis: "caller" } as const;
+
 /** The entry's role and the basis on which admission chose it. */
 export const rawEntryRoleAndBasis = (
   load: RawBinaryLoad,
@@ -175,8 +178,43 @@ export const rawEntryRoleAndBasis = (
 } =>
   load.entrySource.kind === "vector-table"
     ? { role: "reset", basis: "vector-table" }
-    : { role: "entry", basis: "caller" };
+    : RAW_CALLER_ENTRY;
 
+/** Version 1, as released: a family decoder or one of its profile variants. */
+export const rawLoadIdentityV1Schema = z.strictObject({
+  version: z.literal(1),
+  base_address: rawBinaryBaseAddressSchema,
+  architecture_variant: architectureVariantSchema.exactOptional(),
+  vector_table_address: rawBinaryVectorTableAddressSchema.exactOptional(),
+  entries: z
+    .array(
+      z.strictObject({
+        address: rawBinaryEntryPointSchema,
+        isa_mode: z.enum(RAW_ENTRY_ISA_MODES).exactOptional(),
+        role: z.enum(RAW_ENTRY_ROLES),
+        basis: z.enum(RAW_ENTRY_BASES),
+      }),
+    )
+    .min(1),
+});
+/**
+ * Version 2: a provider language in place of the family. Admission refuses a
+ * variant or vector table beside one, so the caller names the entry.
+ */
+const rawLoadIdentityV2Schema = z.strictObject({
+  version: z.literal(2),
+  base_address: rawBinaryBaseAddressSchema,
+  provider_language: providerLanguageIdentitySchema,
+  entries: z
+    .array(
+      z.strictObject({
+        address: rawBinaryEntryPointSchema,
+        role: z.literal(RAW_CALLER_ENTRY.role),
+        basis: z.literal(RAW_CALLER_ENTRY.basis),
+      }),
+    )
+    .min(1),
+});
 /**
  * Session and snapshot identity of a load that is not legacy-equivalent, from
  * canonical resolved values: the base, the variant or provider language, the
@@ -189,39 +227,27 @@ export const rawEntryRoleAndBasis = (
  * session never reports what the current request did not choose.
  * Spellings are excluded, and no result retains them yet: summaries, Evidence
  * and snapshots report canonical values only. Coordinate identity is narrower
- * and leaves provenance out. Change `version` whenever the meaning of these
- * values changes. Version 1 shipped without `provider_language`, so a load
- * with one is version 2, which earlier readers refuse; every other load keeps
- * version 1 and the identity it had.
+ * and leaves provenance out. Each `version` is one closed shape, and a change
+ * of meaning is a new version; readers that know only version 1 refuse 2.
  */
-export const rawLoadIdentitySchema = z
-  .strictObject({
-    version: z.literal([1, 2]),
-    base_address: rawBinaryBaseAddressSchema,
-    architecture_variant: architectureVariantSchema.exactOptional(),
-    provider_language: providerLanguageIdentitySchema.exactOptional(),
-    vector_table_address: rawBinaryVectorTableAddressSchema.exactOptional(),
-    entries: z
-      .array(
-        z.strictObject({
-          address: rawBinaryEntryPointSchema,
-          isa_mode: z.enum(RAW_ENTRY_ISA_MODES).exactOptional(),
-          role: z.enum(RAW_ENTRY_ROLES),
-          basis: z.enum(RAW_ENTRY_BASES),
-        }),
-      )
-      .min(1),
-  })
-  .refine(
-    (identity) =>
-      (identity.version === 2) === (identity.provider_language !== undefined),
-    {
-      message:
-        "raw_load version 2 carries provider_language, and version 1 does not",
-      path: ["version"],
-    },
-  );
+export const rawLoadIdentitySchema = z.discriminatedUnion("version", [
+  rawLoadIdentityV1Schema,
+  rawLoadIdentityV2Schema,
+]);
 export type RawLoadIdentity = z.infer<typeof rawLoadIdentitySchema>;
+
+/** The provider language a raw load identity records, if any. */
+export const rawLoadProviderLanguage = (
+  identity: RawLoadIdentity | undefined,
+): ProviderLanguageIdentity | undefined => {
+  if (identity === undefined) return undefined;
+  switch (identity.version) {
+    case 1:
+      return undefined;
+    case 2:
+      return identity.provider_language;
+  }
+};
 
 export const rawLoadAddressFields = (load: RawBinaryLoad) => ({
   base_address: load.baseAddress,
@@ -239,26 +265,26 @@ export const rawLoadIdentity = (
 ): RawLoadIdentity | undefined =>
   isLegacyRawLoad(load)
     ? undefined
-    : {
-        version: load.providerLanguage === undefined ? 1 : 2,
-        ...rawLoadAddressFields(load),
-        ...(load.providerLanguage === undefined
-          ? {}
-          : {
-              provider_language: providerLanguageIdentity(
-                load.providerLanguage,
-              ),
-            }),
-        entries: [
-          {
-            address: load.entryPoint,
-            ...(load.entryIsaMode === undefined
-              ? {}
-              : { isa_mode: load.entryIsaMode }),
-            ...rawEntryRoleAndBasis(load),
-          },
-        ],
-      };
+    : load.providerLanguage === undefined
+      ? {
+          version: 1,
+          ...rawLoadAddressFields(load),
+          entries: [
+            {
+              address: load.entryPoint,
+              ...(load.entryIsaMode === undefined
+                ? {}
+                : { isa_mode: load.entryIsaMode }),
+              ...rawEntryRoleAndBasis(load),
+            },
+          ],
+        }
+      : {
+          version: 2,
+          base_address: load.baseAddress,
+          provider_language: providerLanguageIdentity(load.providerLanguage),
+          entries: [{ address: load.entryPoint, ...RAW_CALLER_ENTRY }],
+        };
 
 const addressWidth = (architecture: BinaryArchitecture): bigint =>
   architecture === "6502" || architecture === "8051"

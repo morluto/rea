@@ -2,7 +2,10 @@ import { describe, expect, it } from "vitest";
 
 import { analysisSnapshotSchema } from "./analysisSnapshot.js";
 import { liveBinaryTargetSummarySchema } from "./liveBinaryTargetSummary.js";
-import { nativeSegmentsLoadImageSchema } from "./native/nativeLoadImage.js";
+import {
+  nativeSegmentsLoadImageSchema,
+  nativeSegmentsLoadImageV2Schema,
+} from "./native/nativeLoadImage.js";
 import {
   providerLanguageIdentity,
   providerLanguageProviderIssue,
@@ -197,9 +200,21 @@ describe("provider language persisted shapes", () => {
 
   it("versions raw load identity by its provider language", () => {
     // Version 1 shipped without provider_language and keeps that shape.
+    // Version 2 is closed to a provider-language load: no family facts.
     for (const load of [
       { ...rawLoad, version: 1 },
       { ...rawLoad, version: 2, provider_language: undefined },
+      { ...rawLoad, architecture_variant: "armv7-m" },
+      { ...rawLoad, vector_table_address: "0x8c000000" },
+      {
+        ...rawLoad,
+        entries: [{ ...rawLoad.entries[0], isa_mode: "thumb" }],
+      },
+      {
+        ...rawLoad,
+        entries: [{ ...rawLoad.entries[0], basis: "vector-table" }],
+      },
+      { ...rawLoad, version: 3 },
     ])
       expect(
         analysisSnapshotTargetSchema.safeParse(snapshotTarget(null, load))
@@ -218,9 +233,12 @@ describe("provider language persisted shapes", () => {
     ).toBe(false);
   });
 
-  it("lets a segments load image name no architecture", () => {
-    const parsed = nativeSegmentsLoadImageSchema.shape.architecture;
-    expect(parsed.safeParse(null).success).toBe(true);
-    expect(parsed.safeParse("arm").success).toBe(true);
+  it("keeps a family in segments version 1 and none in version 2", () => {
+    const v1 = nativeSegmentsLoadImageSchema.shape.architecture;
+    const v2 = nativeSegmentsLoadImageV2Schema.shape.architecture;
+    expect(v1.safeParse(null).success).toBe(false);
+    expect(v1.safeParse("arm").success).toBe(true);
+    expect(v2.safeParse(null).success).toBe(true);
+    expect(v2.safeParse("arm").success).toBe(false);
   });
 });

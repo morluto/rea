@@ -132,7 +132,17 @@ await withServer(ghidra, async ({ call, refuse, fail }) => {
   const loaded = image.normalized_result;
   assert.equal(loaded.status, "verified", JSON.stringify(loaded));
   assert.equal(loaded.layout, "segments");
+  // Version 2 is the provider-language shape: no family, variant or table.
+  assert.equal(loaded.version, 2);
   assert.equal(loaded.architecture, null);
+  for (const key of ["architecture_variant", "vector_table"])
+    assert.equal(Object.hasOwn(loaded, key), false, key);
+  assert.ok(
+    loaded.limitations.includes(
+      "The caller selected the Ghidra language. REA did not check that it decodes this image.",
+    ),
+    JSON.stringify(loaded.limitations),
+  );
   assert.equal(loaded.language_id, SH4.language_id);
   assert.equal(loaded.compiler_spec_id, "default");
   assert.deepEqual(loaded.entries, [

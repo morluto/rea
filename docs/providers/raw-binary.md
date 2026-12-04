@@ -185,7 +185,8 @@ with source-owned fixtures and LLVM as the decoding oracle; see
 A load whose base is its caller-selected entry and that names no variant is the
 same load as before these inputs existed, decided on these resolved values. Its
 analysis profile, snapshot target, session reuse and `raw-binary` load image are
-unchanged. Any other raw load:
+unchanged. Any other load decoded by a family (for a provider language, see
+[Identity of a provider language](#identity-of-a-provider-language)):
 
 - reports `base_address`, `architecture_variant` and, when Reset was read from
   the vector table, `vector_table_address` in `open_binary` and
@@ -354,23 +355,31 @@ and the SHA-256 digests of the four definition files:
 | `pspec` | the processor spec that processorspec names        |
 | `cspec` | the compiler spec that the selected compiler names |
 
-- Session and snapshot identity: `raw_load` `version: 2` adds
-  `provider_language`, with `provider`, `language_id` and `compiler_spec_id`.
-  Every other load keeps `version: 1`, which has no `provider_language`, so REA
-  versions that read only `version: 1` refuse these snapshots.
+- Session and snapshot identity: `raw_load` `version: 2` holds the base,
+  `provider_language` (`provider`, `language_id` and `compiler_spec_id`) and
+  the caller's entry. It has no variant, vector table or instruction set. Family
+  loads keep `version: 1`, and a load equivalent to one from before
+  `base_address` keeps no `raw_load`. REA versions that read only `version: 1`
+  refuse these snapshots.
 - The analysis profile commits `language_selection:
   "caller-provider-language"` and `language_definition` (`version: 1`): the
   declared address size and, for each file, its path in the installation and
   its SHA-256.
-- Coordinate identity (`function_coordinate_context`) is keyed by the base, as
-  for a variant load, so every entry of one image compares, and adds the four
+- Function coordinates are keyed by the base and the provider language, as a
+  variant load's are by its base and variant, so `compare_functions` matches
+  every entry of one image. `function_coordinate_context` adds the four
   digests, because a changed decoder can move function boundaries under the
   same ID.
 
 A change to any of the four files changes the analysis profile. Sessions,
 snapshots and function coordinates from the old definition then do not match
-the new one. The load image is the `segments` shape (`version: 1`) with
-`architecture: null`.
+the new one.
+
+The load image is the `segments` shape at `version: 2`: `architecture: null`,
+the selected `language_id` and `compiler_spec_id`, one segment, and the
+caller's entry, with no variant, vector table or instruction set. REA versions
+that read only `version: 1` refuse it. Its `status: "verified"` covers the
+import of the selected language, not that the language decodes the image.
 
 ## NMOS 6502
 

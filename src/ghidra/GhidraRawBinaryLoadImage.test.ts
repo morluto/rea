@@ -635,16 +635,27 @@ describe("raw-binary provider-language load image", () => {
       value: {
         status: "verified",
         layout: "segments",
+        version: 2,
         architecture: null,
         language_id: "6809:BE:16:default",
         compiler_spec_id: "default",
         segments: [{ address: "0xe000", size: 4 }],
-        entries: [{ address: "0xe002", role: "entry", basis: "caller" }],
       },
     });
     if (!result.ok || !("checks" in result.value))
       throw new Error("expected a verified load image");
+    // Version 2 names no family, so no variant, vector table or entry ISA.
     expect(result.value).not.toHaveProperty("architecture_variant");
+    expect(result.value).not.toHaveProperty("vector_table");
+    expect("entries" in result.value && result.value.entries).toEqual([
+      { address: "0xe002", role: "entry", basis: "caller" },
+    ]);
+    expect(result.value.limitations).toContain(
+      "The caller selected the Ghidra language. REA did not check that it decodes this image.",
+    );
+    expect(result.value.limitations.join(" ")).not.toMatch(
+      /fixed byte order|entry context/u,
+    );
     expect(result.value.checks.map((check) => check.name)).not.toContain(
       "default_address_space",
     );

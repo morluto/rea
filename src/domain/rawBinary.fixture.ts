@@ -1,4 +1,6 @@
 import type {
+  FamilyRawBinaryLoad,
+  ProviderLanguageRawBinaryLoad,
   ProviderLanguageRawBinaryTarget,
   RawBinaryLoad,
 } from "./binaryTargetTypes.js";
@@ -6,7 +8,7 @@ import type { ProviderLanguageSelection } from "./providerLanguage.js";
 import { admitRawBinary, parseRawBinaryEntryPoint } from "./rawBinary.js";
 
 /** The load raw-binary admission yields for a caller entry: file offset 0 maps at the entry. */
-export const rawLoadAtEntry = (entryPoint: string): RawBinaryLoad => {
+export const rawLoadAtEntry = (entryPoint: string): FamilyRawBinaryLoad => {
   const parsed = parseRawBinaryEntryPoint(entryPoint);
   if (!parsed.ok) throw new Error(parsed.error);
   return {
@@ -28,11 +30,22 @@ export const vectorTableWords = (
   return words;
 };
 
+type RawLoadSelection = Parameters<typeof admitRawBinary>[0];
+
 /** The load admission yields for a selection, reading `words` when Reset comes from the vector table. */
-export const admittedRawLoad = (
-  selection: Parameters<typeof admitRawBinary>[0],
+export function admittedRawLoad(
+  selection: RawLoadSelection & {
+    readonly providerLanguage: ProviderLanguageSelection;
+  },
+): ProviderLanguageRawBinaryLoad;
+export function admittedRawLoad(
+  selection: RawLoadSelection,
   words?: Uint8Array,
-): RawBinaryLoad => {
+): FamilyRawBinaryLoad;
+export function admittedRawLoad(
+  selection: RawLoadSelection,
+  words?: Uint8Array,
+): RawBinaryLoad {
   const admitted = admitRawBinary(selection);
   if (!admitted.ok) throw new Error(admitted.error.reason);
   if (!("admit" in admitted.value)) return admitted.value.load;
@@ -41,7 +54,7 @@ export const admittedRawLoad = (
   const finished = admitted.value.admit(words);
   if (!finished.ok) throw new Error(finished.error.reason);
   return finished.value.load;
-};
+}
 
 /** A provider-language target as admission yields it for a 32-byte file by default. */
 export const providerLanguageRawTarget = (

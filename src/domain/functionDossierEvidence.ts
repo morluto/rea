@@ -5,6 +5,7 @@ import {
 } from "./evidence.js";
 import {
   sameTargetCoordinates,
+  selectionProviderLanguage,
   type FileTargetIdentity,
 } from "./targetIdentity.js";
 import { AnalysisInputError } from "./analysisErrorCore.js";
@@ -49,10 +50,12 @@ export const functionSnapshotCoordinateContext = (
   right: FunctionSnapshot,
 ): FunctionSnapshotCoordinateContext => {
   if (left.target.sha256 !== right.target.sha256) return "cross-artifact";
-  // The same bytes share coordinates only when opened at the same addresses:
-  // format, architecture and the selection that places them (a raw entry
-  // point or base, or a flash offset), however a raw load chose its entry.
-  return left.target.architecture !== null &&
+  // The same bytes share coordinates only when opened at the same addresses
+  // by a known decoder: format, architecture or the provider language in its
+  // place, and the selection that places them (a raw entry point or base, or a
+  // flash offset), however a raw load chose its entry.
+  return (left.target.architecture !== null ||
+    selectionProviderLanguage(left.target.selection) !== undefined) &&
     sameTargetCoordinates(left.target, right.target) &&
     functionCoordinateContextsEqual(
       left.evidence.analysis_profile,
