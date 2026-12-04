@@ -15,7 +15,7 @@ import { invalidAnalysisView } from "./analysisViewErrors.js";
 import {
   boundedViewLimitations,
   completeWithinViewCoverage,
-  pageViewCoverage,
+  selectedViewPage,
 } from "./analysisViewCoverage.js";
 import {
   createAnalysisViewResultReader,
@@ -288,13 +288,11 @@ export const projectUefiExtractionView = (
       summary: extractionSummary(r, index),
       coverage: completeWithinViewCoverage(r.files.length),
     });
-  const { rows, total } = selectedRows(view, r, index);
   return ok({
     ...shared,
     kind: "uefi-extraction" as const,
     view,
     uefi_extraction: index.context,
-    items: rows,
-    coverage: pageViewCoverage(view.offset, rows.length, total),
+    ...selectedViewPage(view.offset, selectedRows(view, r, index)),
   });
 };

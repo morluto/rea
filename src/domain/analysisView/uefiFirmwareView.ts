@@ -19,7 +19,7 @@ import { indexedRow, selectViewRows } from "./selectViewRows.js";
 import {
   boundedViewLimitations,
   completeWithinViewCoverage,
-  pageViewCoverage,
+  selectedViewPage,
 } from "./analysisViewCoverage.js";
 import {
   createAnalysisViewResultReader,
@@ -350,13 +350,11 @@ export const projectUefiFirmwareView = (
       summary: firmwareSummary(r, index),
       coverage: completeWithinViewCoverage(r.firmware_volumes.length),
     });
-  const { rows, total } = selectedRows(view, r, index);
   return ok({
     ...shared,
     kind: "uefi-firmware" as const,
     view,
     uefi_firmware: index.context,
-    items: rows,
-    coverage: pageViewCoverage(view.offset, rows.length, total),
+    ...selectedViewPage(view.offset, selectedRows(view, r, index)),
   });
 };
