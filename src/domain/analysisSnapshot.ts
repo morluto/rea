@@ -1,4 +1,4 @@
-import { serializeCanonicalValue } from "./canonicalDigest.js";
+import { canonicalJsonSerializer } from "./canonicalDigest.js";
 import { z } from "zod";
 
 import {
@@ -47,7 +47,7 @@ import {
   ownedJsonObjectSchema,
   type JsonValue,
 } from "./jsonValue.js";
-import { digestSchema, prefixedDigestSchema } from "./../domain/digests.js";
+import { prefixedDigestSchema } from "./../domain/digests.js";
 import { canonicalJsonDigestSteps } from "./canonicalJsonDigestSteps.js";
 import { freezeJsonSnapshot } from "./immutableJson.js";
 import {
@@ -377,13 +377,12 @@ const subjectContent = (subject: Evidence["subject"]) => ({
   local_path: subject.local_path,
 });
 
-const evidenceContentDigest = (evidence: Evidence): string => {
-  return contentDigest({
-    ...ownedJsonObjectSchema.parse(evidenceContentMetadata(evidence)),
-    normalized_result: evidence.normalized_result,
-    raw_result: evidence.raw_result,
-  });
-};
+const evidenceContentDigest = (evidence: Evidence): string =>
+  snapshotContentDigest(
+    evidence.normalized_result,
+    evidence.raw_result,
+    evidence,
+  );
 
 interface SnapshotExecution {
   readonly result: JsonValue;
@@ -429,12 +428,9 @@ const snapshotExecutionProjection = (
     subject: execution.subject,
   });
 
-const canonicalJsonValidated = (value: unknown): string => {
-  const encoded = serializeCanonicalValue(value);
-  if (encoded === undefined)
-    throw new TypeError("RFC 8785 canonicalization rejected snapshot data");
-  return encoded;
-};
+const canonicalJsonValidated = canonicalJsonSerializer(
+  "RFC 8785 canonicalization rejected snapshot data",
+);
 
 const canonicalJson = (value: unknown): string =>
   canonicalJsonValidated(jsonValueSchema.parse(value));
@@ -606,7 +602,11 @@ export const snapshotEvidenceForQuery = (
         snapshot,
         workflowEntry,
         getRecordKey,
-        () => (expectedWorkflowKey ??= workflowEntryEvidenceKey(workflowEntry)),
+        () =>
+          (expectedWorkflowKey ??= entryEvidenceKey(
+            workflowEntry,
+            workflowEntry.execution,
+          )),
       );
     if (!matchesEntry && !matchesWorkflow) continue;
     // Entries bind the result, not every part of the Evidence commitment
@@ -874,7 +874,7 @@ const restoreSnapshot = (
       );
     checkId(entry, true);
     const evidence = find(
-      compositeKey(["derived", workflowEntryQueryKey(entry)]),
+      compositeKey(["derived", entryQueryKey(entry, entry.execution)]),
       digest,
       "workflow entry",
       entry.operation,
@@ -975,33 +975,6 @@ const entryEvidenceKey = (
     ),
   ]);
 
-const workflowEntryQueryKey = (
-  entry: Pick<AnalysisSnapshotWorkflowEntry, "operation" | "parameters"> & {
-    readonly execution: Pick<
-      AnalysisSnapshotWorkflowEntry["execution"],
-      "provider" | "analysis_profile"
-    >;
-  },
-): string =>
-  contentDigest({
-    operation: entry.operation,
-    parameters: entry.parameters,
-    provider: entry.execution.provider,
-    analysis_profile: entry.execution.analysis_profile,
-  });
-
-const workflowEntryEvidenceKey = (
-  entry: AnalysisSnapshotWorkflowEntry,
-): string =>
-  compositeKey([
-    workflowEntryQueryKey(entry),
-    snapshotContentDigest(
-      entry.execution.result,
-      entry.execution.raw_result,
-      entry.execution,
-    ),
-  ]);
-
 const isWorkflowEvidence = (
   evidence: Evidence,
   snapshot: Pick<AnalysisSnapshot, "target">,
@@ -1029,7 +1002,7 @@ export const evidenceMatchesWorkflowEntry = (
     snapshot,
     entry,
     () => evidenceMatchKey(evidence),
-    () => workflowEntryEvidenceKey(entry),
+    () => entryEvidenceKey(entry, entry.execution),
   );
 
 const evidenceMatchKey = (evidence: Evidence): string =>
@@ -1052,15 +1025,6 @@ const matchesWorkflowEvidence = (
 ): boolean =>
   isWorkflowEvidence(evidence, snapshot, entry) &&
   recordKey() === expectedKey();
-
-const evidenceContentMetadata = (evidence: Evidence) => {
-  return {
-    limitations: evidence.limitations,
-    relationship_coverage: evidence.relationship_coverage,
-    locations: evidence.locations,
-    subject: subjectContent(evidence.subject),
-  };
-};
 
 /** Serialize a validated snapshot with byte-stable canonical entry ordering. */
 export const serializeAnalysisSnapshot = (snapshot: AnalysisSnapshot): string =>

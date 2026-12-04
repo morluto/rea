@@ -34,8 +34,12 @@ export interface CliCommandRunContext<
 > {
   readonly args: Inputs<Args>;
   readonly options: Inputs<Options>;
-  /** The caller chose an output format (`--format` or `--json`). */
-  readonly formatExplicit: boolean;
+  /**
+   * The caller asked for the result document (`--format`, `--json`,
+   * `--full-output`, or `--token-count`), so it is written even on a terminal
+   * and the command must not also render its own terminal presentation.
+   */
+  readonly structuredOutput: boolean;
 }
 
 /** A command as its registrar defines it. */
@@ -234,25 +238,18 @@ const getOperationCommandIndex = (
   for (const entry of entries) {
     const own = commandOwnOperations(entry);
     const primaryName = own[0]?.name;
-    for (let index = 0; index < own.length; index += 1) {
-      const matched = own[index]!;
-      const opName = matched.name;
+    for (const { name: opName, selector } of own) {
       const command =
-        matched.selector === undefined
-          ? entry.name
-          : `${entry.name} ${matched.selector}`;
+        selector === undefined ? entry.name : `${entry.name} ${selector}`;
       if (entry.name === cliCommandFor(opName) && !canonical.has(opName))
         canonical.set(opName, command);
-      if (entry.source.kind === "contract") {
-        if (primaryName === opName) {
-          if (!contractPrimary.has(opName))
-            contractPrimary.set(opName, command);
-        } else if (!contractSecondary.has(opName)) {
-          contractSecondary.set(opName, command);
-        }
-      } else if (!otherMatch.has(opName)) {
-        otherMatch.set(opName, command);
-      }
+      const tier =
+        entry.source.kind !== "contract"
+          ? otherMatch
+          : primaryName === opName
+            ? contractPrimary
+            : contractSecondary;
+      if (!tier.has(opName)) tier.set(opName, command);
     }
   }
   cached = { canonical, contractPrimary, contractSecondary, otherMatch };

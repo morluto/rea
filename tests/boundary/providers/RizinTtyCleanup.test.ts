@@ -161,7 +161,7 @@ it.skipIf(process.platform === "win32")(
         stopProcess: async () => {
           stops++;
           injected.control.exit();
-          return { status: "stopped" };
+          return { status: "stopped", inferior: { state: "none_observed" } };
         },
       },
     );
@@ -176,7 +176,9 @@ it.skipIf(process.platform === "win32")(
       inferior_tty: tty,
     });
     if (second.ok) throw new Error("expected failed TTY close");
-    await expect(manager.closeAll()).rejects.toThrow();
+    await expect(manager.closeAll()).rejects.toMatchObject({
+      cleanup: { reason: "TTY close denied", resources: [tty] },
+    });
     expect(stops).toBe(1);
     expect(closeCalls).toBe(2);
     allowClose = true;

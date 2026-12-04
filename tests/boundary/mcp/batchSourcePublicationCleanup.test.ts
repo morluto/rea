@@ -34,6 +34,7 @@ const expectRecoveredBatch = (response: CallToolResult, owned: string) => {
           category: "resource_constraint",
           message: expect.any(String),
           retryable: true,
+          retry_class: "same_call",
           remediation: expect.any(Object),
           details: expect.objectContaining({ operation: "record_evidence" }),
         },
@@ -153,7 +154,10 @@ it("keeps a batch cleanup owner and its completed prefix after source retention 
     try {
       await finalCleanup.reached(cancelledClose, "final cleanup");
       controller.abort();
-      await expect(cancelledClose).rejects.toThrow();
+      await expect(cancelledClose).rejects.toMatchObject({
+        code: "REQUEST_TIMEOUT",
+        message: expect.stringContaining("AbortError"),
+      });
     } finally {
       controller.abort();
       finalCleanup.release();
@@ -165,7 +169,7 @@ it("keeps a batch cleanup owner and its completed prefix after source retention 
     expect(pending).toBe(false);
     expect(failure.cleanupIncomplete).toBe(false);
     expect(closes).toBe(3);
-    await expect(access(owned)).rejects.toThrow();
+    await expect(access(owned)).rejects.toMatchObject({ code: "ENOENT" });
   } finally {
     allow = true;
     finalCleanup.release();

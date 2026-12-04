@@ -1,8 +1,9 @@
-import { insideArtifact } from "./artifactRange.js";
+import { artifactRangeLocation, insideArtifact } from "./artifactRange.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import type { KernelModulePort } from "../../ports/binaryDiagnostics/KernelModulePort.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
-import { createEvidence, type Evidence } from "../../domain/evidence.js";
+import type { Evidence } from "../../domain/evidence.js";
+import { observedFileEvidence } from "../observedFileEvidence.js";
 import { elfObjectTypeName } from "../../domain/native/elfNotes.js";
 import {
   inspectKernelModuleInputSchema,
@@ -52,29 +53,15 @@ export class KernelModuleService {
         buildEvidence: (value, identity, parameters) => {
           const architecture =
             value.machine === null ? undefined : elfArchitecture(value.machine);
-          const locations = [
-            { kind: "artifact-path" as const, path: value.artifact.path },
-            ...rangesOf(value).map((range) => ({
-              kind: "file-offset-range" as const,
-              start: range.offset,
-              end: range.offset + range.bytes,
-            })),
-          ];
-          return createEvidence(
-            {
-              path: value.artifact.path,
-              format: value.applicability === "unsupported" ? "file" : "elf",
-              sha256: value.artifact.sha256,
-              ...(architecture === undefined ? {} : { architecture }),
-            },
+          return observedFileEvidence(
+            value,
             identity,
+            OPERATION,
+            parameters,
+            rangesOf(value).map(artifactRangeLocation),
             {
-              operation: OPERATION,
-              parameters,
-              result: value,
-              confidence: "observed",
-              limitations: value.limitations,
-              locations,
+              format: value.applicability === "unsupported" ? "file" : "elf",
+              ...(architecture === undefined ? {} : { architecture }),
             },
           );
         },
@@ -119,28 +106,42 @@ const rangesOf = (report: KernelModule): Range[] => {
   return found;
 };
 
+interface EntrySectionReport {
+  readonly status: NonNullable<KernelModule["modinfo"]>["status"];
+  readonly reason: string | null;
+  readonly location: Range | null;
+  readonly sha256: string | null;
+  readonly entries: readonly unknown[];
+}
+
+const sectionStatusConsistent = (
+  status: EntrySectionReport["status"],
+  reason: string | null,
+  entries: readonly unknown[],
+): boolean =>
+  status === "malformed" || status === "unsupported"
+    ? reason !== null && entries.length === 0
+    : reason === null && (status === "present" || entries.length === 0);
+
+const entrySectionConsistent = ({
+  status,
+  reason,
+  location,
+  sha256,
+  entries,
+}: EntrySectionReport): boolean => {
+  if (!sectionStatusConsistent(status, reason, entries)) return false;
+  if (status === "malformed" || status === "unsupported") return true;
+  return status === "present"
+    ? location !== null && sha256 !== null
+    : location === null && sha256 === null;
+};
+
 const modinfoConsistent = (
   modinfo: NonNullable<KernelModule["modinfo"]>,
   input: InspectKernelModuleInput,
 ): boolean => {
-  const closed =
-    modinfo.status === "malformed" || modinfo.status === "unsupported";
-  if (closed) {
-    if (modinfo.reason === null || modinfo.entries.length !== 0) return false;
-  } else if (modinfo.reason !== null) return false;
-  if (modinfo.status === "absent" || modinfo.status === "unknown") {
-    if (
-      modinfo.location !== null ||
-      modinfo.sha256 !== null ||
-      modinfo.entries.length !== 0
-    )
-      return false;
-  }
-  if (
-    modinfo.status === "present" &&
-    (modinfo.location === null || modinfo.sha256 === null)
-  )
-    return false;
+  if (!entrySectionConsistent(modinfo)) return false;
   return modinfo.entries.every((entry, index) => {
     if (entry.index !== index) return false;
     if (new Set(entry.omitted_fields).size !== entry.omitted_fields.length)
@@ -154,14 +155,7 @@ const modinfoConsistent = (
           : input.max_modinfo_value_bytes;
       if (text !== null && text.length > maximum) return false;
     }
-    const rawFits = entry.location.bytes <= MAX_KERNEL_MODULE_RAW_BYTES;
-    if (rawFits) {
-      if (
-        entry.raw_hex === null ||
-        entry.raw_hex.length !== entry.location.bytes * 2
-      )
-        return false;
-    } else if (entry.raw_hex !== null) return false;
+    if (!rawHexMatches(entry.location, entry.raw_hex)) return false;
     if (entry.status === "observed")
       return (
         entry.reason === null &&
@@ -180,24 +174,7 @@ const versionsConsistent = (
     versions.entry_bytes !== KERNEL_MODULE_VERSION_ENTRY_BYTES
   )
     return false;
-  const closed =
-    versions.status === "malformed" || versions.status === "unsupported";
-  if (closed) {
-    if (versions.reason === null || versions.entries.length !== 0) return false;
-  } else if (versions.reason !== null) return false;
-  if (versions.status === "absent" || versions.status === "unknown") {
-    if (
-      versions.location !== null ||
-      versions.sha256 !== null ||
-      versions.entries.length !== 0
-    )
-      return false;
-  }
-  if (
-    versions.status === "present" &&
-    (versions.location === null || versions.sha256 === null)
-  )
-    return false;
+  if (!entrySectionConsistent(versions)) return false;
   const width = versions.layout === "elf64_unsigned_long_name56" ? 16 : 8;
   return versions.entries.every((entry, index) => {
     if (entry.index !== index || entry.crc_hex.length !== width) return false;
@@ -289,71 +266,60 @@ const rawHexMatches = (location: Range, rawHex: string | null): boolean => {
   return rawHex === null;
 };
 
+const boundedTextEntryConsistent = (
+  location: Range,
+  text: string | null,
+  rawHex: string | null,
+  status: "observed" | "malformed",
+  reason: string | null,
+  omitted: boolean,
+): boolean => {
+  if (!rawHexMatches(location, rawHex)) return false;
+  if (status === "observed")
+    return (
+      reason === null &&
+      (omitted
+        ? text === null && location.bytes > MAX_KERNEL_MODULE_RAW_BYTES
+        : text !== null &&
+          text.length > 0 &&
+          text.length <= MAX_KERNEL_MODULE_RAW_BYTES)
+    );
+  return reason !== null && text === null && !omitted;
+};
+
 const ksymtabStringsConsistent = (
   strings: NonNullable<NonNullable<KernelModule["ksymtab"]>["strings"]>,
 ): boolean => {
-  const closed =
-    strings.status === "malformed" || strings.status === "unsupported";
-  if (closed) {
-    if (strings.reason === null || strings.entries.length !== 0) return false;
-  } else if (strings.reason !== null) return false;
-  if (strings.status === "absent" || strings.status === "unknown") {
-    if (
-      strings.location !== null ||
-      strings.sha256 !== null ||
-      strings.entries.length !== 0
-    )
-      return false;
-  }
+  if (!entrySectionConsistent(strings)) return false;
   const sectionLocation = strings.location;
-  if (
-    strings.status === "present" &&
-    (sectionLocation === null || strings.sha256 === null)
-  )
-    return false;
-  return strings.entries.every((entry, index) => {
-    if (entry.index !== index) return false;
-    if (
-      sectionLocation === null ||
-      !insideRange(sectionLocation)(entry.location)
-    )
-      return false;
-    if (!rawHexMatches(entry.location, entry.raw_hex)) return false;
-    if (entry.status === "observed")
-      return (
-        entry.reason === null &&
-        (entry.omitted
-          ? entry.value === null &&
-            entry.location.bytes > MAX_KERNEL_MODULE_RAW_BYTES
-          : entry.value !== null &&
-            entry.value.length > 0 &&
-            entry.value.length <= MAX_KERNEL_MODULE_RAW_BYTES)
-      );
-    return entry.reason !== null && entry.value === null && !entry.omitted;
-  });
+  return strings.entries.every(
+    (entry, index) =>
+      entry.index === index &&
+      sectionLocation !== null &&
+      insideRange(sectionLocation)(entry.location) &&
+      boundedTextEntryConsistent(
+        entry.location,
+        entry.value,
+        entry.raw_hex,
+        entry.status,
+        entry.reason,
+        entry.omitted,
+      ),
+  );
 };
 
 const kcrctabConsistent = (
   table: NonNullable<NonNullable<KernelModule["ksymtab"]>["kcrctab"]>,
 ): boolean => {
-  if (table.entry_bytes !== KERNEL_MODULE_CRC32_ENTRY_BYTES) return false;
-  const closed = table.status === "malformed" || table.status === "unsupported";
-  if (closed) {
-    if (table.reason === null || table.entries.length !== 0) return false;
-  } else if (table.reason !== null) return false;
-  if (table.status === "absent" || table.status === "unknown") {
-    if (
-      table.location !== null ||
-      table.sha256 !== null ||
-      table.entries.length !== 0
-    )
-      return false;
-  }
+  if (
+    table.entry_bytes !== KERNEL_MODULE_CRC32_ENTRY_BYTES ||
+    !entrySectionConsistent(table)
+  )
+    return false;
   const tableLocation = table.location;
   if (
     table.status === "present" &&
     (tableLocation === null ||
-      table.sha256 === null ||
       tableLocation.bytes !==
         table.entries.length * KERNEL_MODULE_CRC32_ENTRY_BYTES)
   )
@@ -421,21 +387,17 @@ const extendedVersionsConsistent = (
     !extendedSectionMetaConsistent(ext.crcs_section, true)
   )
     return false;
-  const closed = ext.status === "malformed" || ext.status === "unsupported";
-  if (closed) {
-    if (ext.reason === null || ext.entries.length !== 0) return false;
-  } else if (ext.reason !== null) return false;
+  if (!sectionStatusConsistent(ext.status, ext.reason, ext.entries))
+    return false;
   if (ext.status === "absent")
     return (
       ext.names_section.status === "absent" &&
-      ext.crcs_section.status === "absent" &&
-      ext.entries.length === 0
+      ext.crcs_section.status === "absent"
     );
   if (ext.status === "unknown")
     return (
-      (ext.names_section.status === "unknown" ||
-        ext.crcs_section.status === "unknown") &&
-      ext.entries.length === 0
+      ext.names_section.status === "unknown" ||
+      ext.crcs_section.status === "unknown"
     );
   if (ext.status === "malformed" && ext.reason === "version_ext_names_missing")
     return (
@@ -468,29 +430,23 @@ const extendedVersionsConsistent = (
     crcsLocation.bytes !== ext.entries.length * KERNEL_MODULE_CRC32_ENTRY_BYTES
   )
     return false;
-  return ext.entries.every((entry, index) => {
-    if (
-      entry.index !== index ||
-      !insideRange(crcsLocation)(entry.crc_location) ||
-      !insideRange(namesLocation)(entry.name_location) ||
-      entry.crc_location.bytes !== KERNEL_MODULE_CRC32_ENTRY_BYTES ||
-      entry.crc_location.offset !==
-        crcsLocation.offset + index * KERNEL_MODULE_CRC32_ENTRY_BYTES
-    )
-      return false;
-    if (!rawHexMatches(entry.name_location, entry.name_raw_hex)) return false;
-    if (entry.status === "observed")
-      return (
-        entry.reason === null &&
-        (entry.omitted
-          ? entry.name === null &&
-            entry.name_location.bytes > MAX_KERNEL_MODULE_RAW_BYTES
-          : entry.name !== null &&
-            entry.name.length > 0 &&
-            entry.name.length <= MAX_KERNEL_MODULE_RAW_BYTES)
-      );
-    return entry.reason !== null && entry.name === null && !entry.omitted;
-  });
+  return ext.entries.every(
+    (entry, index) =>
+      entry.index === index &&
+      insideRange(crcsLocation)(entry.crc_location) &&
+      insideRange(namesLocation)(entry.name_location) &&
+      entry.crc_location.bytes === KERNEL_MODULE_CRC32_ENTRY_BYTES &&
+      entry.crc_location.offset ===
+        crcsLocation.offset + index * KERNEL_MODULE_CRC32_ENTRY_BYTES &&
+      boundedTextEntryConsistent(
+        entry.name_location,
+        entry.name,
+        entry.name_raw_hex,
+        entry.status,
+        entry.reason,
+        entry.omitted,
+      ),
+  );
 };
 
 const metadataAbsent = (report: KernelModule): boolean =>

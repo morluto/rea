@@ -1,8 +1,9 @@
 import { expect, it, onTestFinished } from "vitest";
+import { receivedEvidence } from "../../fixtures/mcpClientProjection.js";
 import { CdpBrowserProvider } from "../../../src/browser/CdpBrowserProvider.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
-import { withCanonicalOutputSchema } from "../../fixtures/canonicalOutputSchema.js";
+import { listedEvidenceCaller } from "../../support/mcp/listedEvidenceCaller.js";
 import { startFakeCdpBrowser } from "../../fixtures/fakeCdpBrowser.js";
 
 /** A page whose console emits `count` events, one error among them. */
@@ -34,18 +35,10 @@ const connect = async (count: number) => {
   onTestFinished(() => browser.close());
   const { client } = await createApplicationMcpHarness({
     serverOptions: { browserObservation: new CdpBrowserProvider() },
+    // These cases cover the budget's choice for an omitted detail.
+    testDelivery: "budgeted",
   });
-  const definitions = (await client.listTools()).tools;
-  const call = async (name: string, args: Record<string, unknown>) => {
-    const definition = definitions.find((tool) => tool.name === name);
-    if (definition === undefined) throw new Error(`Missing tool ${name}`);
-    const reply = await client.callTool(
-      { name, arguments: args },
-      { toolDefinition: withCanonicalOutputSchema(definition) },
-    );
-    expect(reply.isError, JSON.stringify(reply.content)).not.toBe(true);
-    return parseEvidence(reply.structuredContent);
-  };
+  const { call } = await listedEvidenceCaller(client);
   const page = {
     cdp_endpoint: browser.endpoint,
     allowed_origins: [browser.allowedOrigin],
@@ -96,12 +89,15 @@ it("summarizes a large page capture and pages its console through the web-page v
     section: { console: { prior_activity_available: false } },
   });
 
-  const complete = await call("inspect_web_page", {
-    ...page,
-    detail: "complete",
+  const emptyPage = await call("inspect_analysis_view", {
+    source: { kind: "retained-evidence", evidence_id: parent },
+    view: { kind: "web-page", collection: "console", types: [] },
   });
-  expect(complete).toMatchObject({ operation: "inspect_web_page" });
-  expect(complete.parameters).not.toHaveProperty("detail");
+  expect(emptyPage.normalized_result).toMatchObject({
+    items: [],
+    coverage: { total: 0, exhausted: true },
+    section: { console: { prior_activity_available: false } },
+  });
 });
 
 it("returns a small page capture inline when detail is omitted", async () => {
@@ -114,7 +110,7 @@ it("returns a small page capture inline when detail is omitted", async () => {
 });
 
 it("pages a captured script's metadata without its text, and the text separately", async () => {
-  const body = "x".repeat(40_000);
+  const body = "x".repeat(60_000);
   const browser = await startFakeCdpBrowser({
     commandEvents: ({ method }, origin) =>
       method === "Debugger.enable"
@@ -140,11 +136,12 @@ it("pages a captured script's metadata without its text, and the text separately
   onTestFinished(() => browser.close());
   const { client } = await createApplicationMcpHarness({
     serverOptions: { browserObservation: new CdpBrowserProvider() },
+    testDelivery: "budgeted",
   });
   const call = async (name: string, args: Record<string, unknown>) => {
     const reply = await client.callTool({ name, arguments: args });
     expect(reply.isError, JSON.stringify(reply.content)).not.toBe(true);
-    return parseEvidence(reply.structuredContent);
+    return parseEvidence(receivedEvidence(reply));
   };
   const summary = await call("inspect_web_page", {
     cdp_endpoint: browser.endpoint,

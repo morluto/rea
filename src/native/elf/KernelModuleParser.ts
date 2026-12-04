@@ -24,7 +24,11 @@ import {
   type ImageSection,
   type BinaryContainer,
 } from "../../domain/binaryContainer.js";
-import { readElfImageFromReader } from "../../domain/native/elfImage.js";
+import {
+  elfSectionFitsFile,
+  elfSectionLocation,
+  readElfImageFromReader,
+} from "../../domain/native/elfImage.js";
 import { kernelCompressionCodecAt } from "./KernelCompressionCodec.js";
 import { sha256Hex } from "../../kernel/sha256Hex.js";
 import type { ByteSource } from "../../domain/byteSource.js";
@@ -35,6 +39,13 @@ type Limitations = string[];
 
 const MAGIC = Buffer.from(MODULE_SIGNATURE_MAGIC, "latin1");
 const SIGNATURE_HASH_CHUNK_BYTES = 1 << 20;
+/**
+ * Cooperative cancellation/event-loop yield interval during in-memory string
+ * scans and per-entry SHA-256 hashing (64 KiB, matching the 65536-byte
+ * streaming read window used by ElfUnwindTables, ElfHardening,
+ * ElfDependencyParser, and ElfNoteParser). Bounds synchronous work between
+ * AbortSignal checks without yielding on every short symbol name.
+ */
 const STRING_SCAN_CHECKPOINT_BYTES = 1 << 16;
 const MODULE_CODECS = ["gzip", "xz", "zstd"] as const;
 
@@ -51,32 +62,6 @@ const exceeds = (examined: number, maxEntries: number): void => {
       { boundary: "capacity" },
     );
 };
-
-const fits = (offset: bigint, size: bigint, fileLength: number): boolean =>
-  offset >= 0n &&
-  size >= 0n &&
-  offset <= BigInt(fileLength) &&
-  size <= BigInt(fileLength) - offset;
-
-const locationOf = (
-  section: ElfSection,
-): { offset: number; bytes: number } | null => {
-  if (
-    !fits(
-      section.declared_range.offset,
-      section.declared_range.size,
-      Number.MAX_SAFE_INTEGER,
-    )
-  )
-    return null;
-  return {
-    offset: Number(section.declared_range.offset),
-    bytes: Number(section.declared_range.size),
-  };
-};
-
-const inFile = (section: ElfSection, fileLength: number): boolean =>
-  fits(section.declared_range.offset, section.declared_range.size, fileLength);
 
 const rawHex = (bytes: Buffer): string | null =>
   bytes.length > MAX_KERNEL_MODULE_RAW_BYTES ? null : bytes.toString("hex");
@@ -269,6 +254,13 @@ const parseModinfoStored = (
   };
 };
 
+const versionsRecordLayout = (bits: 32 | 64) =>
+  ({
+    layout:
+      bits === 64 ? "elf64_unsigned_long_name56" : "elf32_unsigned_long_name60",
+    entry_bytes: KERNEL_MODULE_VERSION_ENTRY_BYTES,
+  }) as const;
+
 const parseVersionsStored = (
   stored: Buffer,
   location: { offset: number; bytes: number },
@@ -278,35 +270,30 @@ const parseVersionsStored = (
   examined: EntryBudget,
   maxEntries: number,
 ): NonNullable<Report["versions"]> => {
-  const layout =
-    bits === 64 ? "elf64_unsigned_long_name56" : "elf32_unsigned_long_name60";
-  const entryBytes = KERNEL_MODULE_VERSION_ENTRY_BYTES;
-  if (compressed)
-    return {
-      status: "unsupported",
-      layout,
-      entry_bytes: entryBytes,
-      location,
-      sha256: sha256Hex(stored),
-      entries: [],
-      reason: "versions_section_compressed",
-    };
+  const { layout, entry_bytes: entryBytes } = versionsRecordLayout(bits);
+  type Versions = NonNullable<Report["versions"]>;
+  const finish = (
+    status: Versions["status"],
+    reason: Versions["reason"],
+    entries: Versions["entries"] = [],
+  ): Versions => ({
+    status,
+    layout,
+    entry_bytes: entryBytes,
+    location,
+    sha256: sha256Hex(stored),
+    entries,
+    reason,
+  });
+  if (compressed) return finish("unsupported", "versions_section_compressed");
   if (stored.length % entryBytes !== 0)
-    return {
-      status: "malformed",
-      layout,
-      entry_bytes: entryBytes,
-      location,
-      sha256: sha256Hex(stored),
-      entries: [],
-      reason: "versions_size_not_multiple",
-    };
+    return finish("malformed", "versions_size_not_multiple");
   const nameBytes = bits === 64 ? 56 : 60;
   const crcBytes = bits === 64 ? 8 : 4;
   const reader = new BinaryReader(stored, little, "elf");
   const count = stored.length / entryBytes;
   exceeds(examined.scanned + count, maxEntries);
-  const entries: NonNullable<Report["versions"]>["entries"] = [];
+  const entries: Versions["entries"] = [];
   for (let index = 0; index < count; index += 1) {
     const start = index * entryBytes;
     const record = stored.subarray(start, start + entryBytes);
@@ -324,15 +311,7 @@ const parseVersionsStored = (
   }
   examined.scanned += count;
   examined.returned += count;
-  return {
-    status: "present",
-    layout,
-    entry_bytes: entryBytes,
-    location,
-    sha256: sha256Hex(stored),
-    entries,
-    reason: null,
-  };
+  return finish("present", null, entries);
 };
 
 const presence = (
@@ -345,9 +324,9 @@ const presence = (
 } => {
   if (section === undefined)
     return { status: namesComplete ? "absent" : "unknown", location: null };
-  if (section.type === 8 || !inFile(section, fileLength))
+  if (section.type === 8 || !elfSectionFitsFile(section, fileLength))
     return { status: "present", location: null };
-  const location = locationOf(section);
+  const location = elfSectionLocation(section);
   if (section.compressed) return { status: "unsupported", location };
   return { status: "present", location };
 };
@@ -366,7 +345,7 @@ const sized = (
       bytes: null,
       compressed: null,
     };
-  if (!inFile(section, fileLength) || section.type === 8) {
+  if (!elfSectionFitsFile(section, fileLength) || section.type === 8) {
     limitations.push(
       `${label} is declared but not file-backed, so its size is unknown.`,
     );
@@ -377,7 +356,7 @@ const sized = (
       compressed: null,
     };
   }
-  const location = locationOf(section);
+  const location = elfSectionLocation(section);
   if (section.compressed)
     limitations.push(
       `${label} is stored compressed. The reported size is the file-backed storage size; the decoded size is unknown.`,
@@ -557,27 +536,41 @@ const signatureLimitation = (signature: Report["signature"]): string => {
 
 type Range = { offset: number; bytes: number };
 
-type SectionDescriptor =
-  | { readonly state: "missing"; readonly status: "absent" | "unknown" }
-  | { readonly state: "not_file_backed" }
-  | {
-      readonly state: "ready";
-      readonly location: Range;
-      readonly compressed: boolean;
-    };
-
-const describeSection = (
+const locateStoredSection = <Reason extends string>(
   section: ElfSection | undefined,
   fileLength: number,
-  namesComplete: boolean,
-): SectionDescriptor => {
-  if (section === undefined)
-    return { state: "missing", status: namesComplete ? "absent" : "unknown" };
-  const location = locationOf(section);
-  if (section.type === 8 || location === null || !inFile(section, fileLength))
-    return { state: "not_file_backed" };
-  return { state: "ready", location, compressed: section.compressed };
+  use: SectionUse,
+  malformedReason: Reason,
+) => {
+  const location = section === undefined ? null : elfSectionLocation(section);
+  if (
+    section !== undefined &&
+    section.type !== 8 &&
+    location !== null &&
+    elfSectionFitsFile(section, fileLength)
+  )
+    return { ready: true as const, location, compressed: section.compressed };
+  const status: "absent" | "unknown" | "malformed" =
+    section !== undefined
+      ? "malformed"
+      : use.namesComplete
+        ? "absent"
+        : "unknown";
+  return {
+    ready: false as const,
+    status,
+    report: {
+      location: null,
+      sha256: null,
+      entries: [],
+      reason: section === undefined ? null : malformedReason,
+    },
+  };
 };
+
+type LocatedStoredSection<Reason extends string> = ReturnType<
+  typeof locateStoredSection<Reason>
+>;
 
 const omittedTextLimitation = (
   limitations: Limitations,
@@ -590,88 +583,7 @@ const omittedTextLimitation = (
     );
 };
 
-const modinfoSectionLocation = (
-  section: ElfSection | undefined,
-  fileLength: number,
-  use: SectionUse,
-):
-  | { readonly ready: false; readonly result: NonNullable<Report["modinfo"]> }
-  | {
-      readonly ready: true;
-      readonly location: Range;
-      readonly compressed: boolean;
-    } => {
-  const desc = describeSection(section, fileLength, use.namesComplete);
-  if (desc.state === "missing")
-    return {
-      ready: false,
-      result: {
-        status: desc.status,
-        location: null,
-        sha256: null,
-        entries: [],
-        reason: null,
-      },
-    };
-  if (desc.state === "not_file_backed")
-    return {
-      ready: false,
-      result: {
-        status: "malformed",
-        location: null,
-        sha256: null,
-        entries: [],
-        reason: "modinfo_section_not_file_backed",
-      },
-    };
-  return { ready: true, location: desc.location, compressed: desc.compressed };
-};
-
-const versionsSectionLocation = (
-  section: ElfSection | undefined,
-  fileLength: number,
-  bits: 32 | 64,
-  use: SectionUse,
-):
-  | { readonly ready: false; readonly result: NonNullable<Report["versions"]> }
-  | {
-      readonly ready: true;
-      readonly location: Range;
-      readonly compressed: boolean;
-    } => {
-  const layout =
-    bits === 64 ? "elf64_unsigned_long_name56" : "elf32_unsigned_long_name60";
-  const entryBytes = KERNEL_MODULE_VERSION_ENTRY_BYTES;
-  const desc = describeSection(section, fileLength, use.namesComplete);
-  if (desc.state === "missing")
-    return {
-      ready: false,
-      result: {
-        status: desc.status,
-        layout,
-        entry_bytes: entryBytes,
-        location: null,
-        sha256: null,
-        entries: [],
-        reason: null,
-      },
-    };
-  if (desc.state === "not_file_backed")
-    return {
-      ready: false,
-      result: {
-        status: "malformed",
-        layout,
-        entry_bytes: entryBytes,
-        location: null,
-        sha256: null,
-        entries: [],
-        reason: "versions_section_not_file_backed",
-      },
-    };
-  return { ready: true, location: desc.location, compressed: desc.compressed };
-};
-
+/** Single u32-CRC array decoder shared by __kcrctab* and __version_ext_crcs. */
 const decodeU32CrcEntries = (
   stored: Buffer,
   baseOffset: number,
@@ -729,47 +641,43 @@ const parseKsymtabStrings = async (
   maxEntries: number,
   pause: () => Promise<void>,
 ): Promise<NonNullable<NonNullable<Report["ksymtab"]>["strings"]>> => {
-  const desc = describeSection(section, fileLength, use.namesComplete);
-  if (desc.state === "missing")
-    return {
-      status: desc.status,
-      location: null,
-      sha256: null,
-      entries: [],
-      reason: null,
-    };
-  if (desc.state === "not_file_backed") {
-    use.limitations.push(
-      "__ksymtab_strings is declared but not file-backed, so exported symbol strings could not be read.",
-    );
-    return {
-      status: "malformed",
-      location: null,
-      sha256: null,
-      entries: [],
-      reason: "ksymtab_strings_section_not_file_backed",
-    };
+  type KsymtabStrings = NonNullable<NonNullable<Report["ksymtab"]>["strings"]>;
+  const loc = locateStoredSection(
+    section,
+    fileLength,
+    use,
+    "ksymtab_strings_section_not_file_backed",
+  );
+  if (!loc.ready) {
+    if (loc.status === "malformed")
+      use.limitations.push(
+        "__ksymtab_strings is declared but not file-backed, so exported symbol strings could not be read.",
+      );
+    return { status: loc.status, ...loc.report };
   }
   const stored = await readSourceRange(
     source,
-    desc.location.offset,
-    desc.location.bytes,
+    loc.location.offset,
+    loc.location.bytes,
   );
-  if (desc.compressed) {
+  const finish = (
+    status: KsymtabStrings["status"],
+    reason: KsymtabStrings["reason"],
+    entries: KsymtabStrings["entries"] = [],
+  ): KsymtabStrings => ({
+    status,
+    location: loc.location,
+    sha256: sha256Hex(stored),
+    entries,
+    reason,
+  });
+  if (loc.compressed) {
     use.limitations.push(
       "__ksymtab_strings is stored compressed and is not inflated.",
     );
-    return {
-      status: "unsupported",
-      location: desc.location,
-      sha256: sha256Hex(stored),
-      entries: [],
-      reason: "ksymtab_strings_section_compressed",
-    };
+    return finish("unsupported", "ksymtab_strings_section_compressed");
   }
-  const entries: NonNullable<
-    NonNullable<Report["ksymtab"]>["strings"]
-  >["entries"] = [];
+  const entries: KsymtabStrings["entries"] = [];
   const checkpoint = { next: STRING_SCAN_CHECKPOINT_BYTES };
   let omittedCount = 0;
   let unterminated = false;
@@ -797,7 +705,7 @@ const parseKsymtabStrings = async (
     if (!terminated) unterminated = true;
     entries.push({
       index: entries.length,
-      location: { offset: desc.location.offset + at, bytes: raw.length },
+      location: { offset: loc.location.offset + at, bytes: raw.length },
       value: terminated && !omitted ? textBytes.toString("latin1") : null,
       raw_sha256: sha256Hex(raw),
       raw_hex: rawHex(raw),
@@ -813,13 +721,7 @@ const parseKsymtabStrings = async (
     use.limitations.push(
       "__ksymtab_strings ended without a terminating NUL byte.",
     );
-  return {
-    status: "present",
-    location: desc.location,
-    sha256: sha256Hex(stored),
-    entries,
-    reason: null,
-  };
+  return finish("present", null, entries);
 };
 
 const parseKcrctabSection = async (
@@ -832,73 +734,69 @@ const parseKcrctabSection = async (
   examined: EntryBudget,
   maxEntries: number,
 ): Promise<NonNullable<NonNullable<Report["ksymtab"]>["kcrctab"]>> => {
+  type Kcrctab = NonNullable<NonNullable<Report["ksymtab"]>["kcrctab"]>;
   const entryBytes = KERNEL_MODULE_CRC32_ENTRY_BYTES;
-  const desc = describeSection(section, fileLength, use.namesComplete);
-  if (desc.state === "missing")
-    return {
-      status: desc.status,
-      entry_bytes: entryBytes,
-      location: null,
-      sha256: null,
-      entries: [],
-      reason: null,
-    };
-  if (desc.state === "not_file_backed") {
-    use.limitations.push(
-      `${label} is declared but not file-backed, so exported symbol CRCs could not be read.`,
-    );
-    return {
-      status: "malformed",
-      entry_bytes: entryBytes,
-      location: null,
-      sha256: null,
-      entries: [],
-      reason: "kcrctab_section_not_file_backed",
-    };
+  const loc = locateStoredSection(
+    section,
+    fileLength,
+    use,
+    "kcrctab_section_not_file_backed",
+  );
+  if (!loc.ready) {
+    if (loc.status === "malformed")
+      use.limitations.push(
+        `${label} is declared but not file-backed, so exported symbol CRCs could not be read.`,
+      );
+    return { status: loc.status, entry_bytes: entryBytes, ...loc.report };
   }
-  if (!desc.compressed && desc.location.bytes % entryBytes === 0)
-    exceeds(examined.scanned + desc.location.bytes / entryBytes, maxEntries);
+  if (!loc.compressed && loc.location.bytes % entryBytes === 0)
+    exceeds(examined.scanned + loc.location.bytes / entryBytes, maxEntries);
   const stored = await readSourceRange(
     source,
-    desc.location.offset,
-    desc.location.bytes,
+    loc.location.offset,
+    loc.location.bytes,
   );
-  if (desc.compressed) {
+  const finish = (
+    status: Kcrctab["status"],
+    reason: Kcrctab["reason"],
+    entries: Kcrctab["entries"] = [],
+  ): Kcrctab => ({
+    status,
+    entry_bytes: entryBytes,
+    location: loc.location,
+    sha256: sha256Hex(stored),
+    entries,
+    reason,
+  });
+  if (loc.compressed) {
     use.limitations.push(`${label} is stored compressed and is not inflated.`);
-    return {
-      status: "unsupported",
-      entry_bytes: entryBytes,
-      location: desc.location,
-      sha256: sha256Hex(stored),
-      entries: [],
-      reason: "kcrctab_section_compressed",
-    };
+    return finish("unsupported", "kcrctab_section_compressed");
   }
   if (stored.length % entryBytes !== 0) {
     use.limitations.push(
       `${label} byte size (${String(stored.length)}) is not a multiple of ${String(entryBytes)}; CRC entries were withheld.`,
     );
-    return {
-      status: "malformed",
-      entry_bytes: entryBytes,
-      location: desc.location,
-      sha256: sha256Hex(stored),
-      entries: [],
-      reason: "kcrctab_size_not_multiple",
-    };
+    return finish("malformed", "kcrctab_size_not_multiple");
   }
-  const entries = decodeU32CrcEntries(stored, desc.location.offset, little);
+  const entries = decodeU32CrcEntries(stored, loc.location.offset, little);
   examined.scanned += entries.length;
   examined.returned += entries.length;
-  return {
-    status: "present",
-    entry_bytes: entryBytes,
-    location: desc.location,
-    sha256: sha256Hex(stored),
-    entries,
-    reason: null,
-  };
+  return finish("present", null, entries);
 };
+
+type ExtendedVersions = NonNullable<Report["extended_versions"]>;
+type ExtendedSectionMeta = ExtendedVersions["names_section"];
+
+interface ReadyExtendedSection {
+  readonly ready: true;
+  readonly stored: Buffer;
+  readonly location: Range;
+  readonly meta: ExtendedSectionMeta;
+}
+
+type ExtendedSectionOutcome =
+  | ReadyExtendedSection
+  | { readonly ready: false; readonly meta: ExtendedSectionMeta };
 
 interface ScannedExtNameSpan {
   readonly start: number;
@@ -907,219 +805,221 @@ interface ScannedExtNameSpan {
   readonly terminated: boolean;
 }
 
-const parseExtendedVersions = async (
+const extendedVersionsReport = (
+  status: ExtendedVersions["status"],
+  namesSection: ExtendedSectionMeta,
+  crcsSection: ExtendedSectionMeta,
+  reason: ExtendedVersions["reason"],
+  entries: ExtendedVersions["entries"] = [],
+): ExtendedVersions => ({
+  status,
+  entry_crc_bytes: KERNEL_MODULE_CRC32_ENTRY_BYTES,
+  names_section: namesSection,
+  crcs_section: crcsSection,
+  entries,
+  reason,
+});
+
+const readExtendedVersionNames = async (
   source: ByteSource,
-  namesSection: ElfSection | undefined,
-  crcsSection: ElfSection | undefined,
-  fileLength: number,
-  little: boolean,
+  loc: LocatedStoredSection<"version_ext_names_not_file_backed">,
   use: SectionUse,
+): Promise<ExtendedSectionOutcome> => {
+  if (!loc.ready) {
+    if (loc.status === "malformed")
+      use.limitations.push(
+        "__version_ext_names is declared but not file-backed, so extended modversions names could not be read.",
+      );
+    return {
+      ready: false,
+      meta: {
+        status: loc.status,
+        location: loc.report.location,
+        sha256: loc.report.sha256,
+        count: null,
+        reason: loc.report.reason,
+      },
+    };
+  }
+  const stored = await readSourceRange(
+    source,
+    loc.location.offset,
+    loc.location.bytes,
+  );
+  const sha256 = sha256Hex(stored);
+  if (loc.compressed) {
+    use.limitations.push(
+      "__version_ext_names is stored compressed and is not inflated.",
+    );
+    return {
+      ready: false,
+      meta: {
+        status: "unsupported",
+        location: loc.location,
+        sha256,
+        count: null,
+        reason: "version_ext_names_compressed",
+      },
+    };
+  }
+  return {
+    ready: true,
+    stored,
+    location: loc.location,
+    meta: {
+      status: "present",
+      location: loc.location,
+      sha256,
+      count: null,
+      reason: null,
+    },
+  };
+};
+
+const readExtendedVersionCrcs = async (
+  source: ByteSource,
+  loc: LocatedStoredSection<"version_ext_crcs_not_file_backed">,
+  use: SectionUse,
+): Promise<ExtendedSectionOutcome> => {
+  const entryCrcBytes = KERNEL_MODULE_CRC32_ENTRY_BYTES;
+  if (!loc.ready) {
+    if (loc.status === "malformed")
+      use.limitations.push(
+        "__version_ext_crcs is declared but not file-backed, so extended modversions CRCs could not be read.",
+      );
+    return {
+      ready: false,
+      meta: {
+        status: loc.status,
+        location: loc.report.location,
+        sha256: loc.report.sha256,
+        count: null,
+        reason: loc.report.reason,
+      },
+    };
+  }
+  const stored = await readSourceRange(
+    source,
+    loc.location.offset,
+    loc.location.bytes,
+  );
+  const sha256 = sha256Hex(stored);
+  if (loc.compressed) {
+    use.limitations.push(
+      "__version_ext_crcs is stored compressed and is not inflated.",
+    );
+    return {
+      ready: false,
+      meta: {
+        status: "unsupported",
+        location: loc.location,
+        sha256,
+        count: null,
+        reason: "version_ext_crcs_compressed",
+      },
+    };
+  }
+  if (stored.length % entryCrcBytes !== 0) {
+    use.limitations.push(
+      `__version_ext_crcs byte size (${String(stored.length)}) is not a multiple of ${String(entryCrcBytes)}; extended modversions were withheld.`,
+    );
+    return {
+      ready: false,
+      meta: {
+        status: "malformed",
+        location: loc.location,
+        sha256,
+        count: null,
+        reason: "version_ext_crcs_size_not_multiple",
+      },
+    };
+  }
+  return {
+    ready: true,
+    stored,
+    location: loc.location,
+    meta: {
+      status: "present",
+      location: loc.location,
+      sha256,
+      count: stored.length / entryCrcBytes,
+      reason: null,
+    },
+  };
+};
+
+const closeIncompleteExtendedVersions = (
+  namesMeta: ExtendedSectionMeta,
+  crcsMeta: ExtendedSectionMeta,
+  use: SectionUse,
+): ExtendedVersions => {
+  if (namesMeta.status === "absent")
+    use.limitations.push(
+      "__version_ext_crcs is declared without __version_ext_names; CONFIG_EXTENDED_MODVERSIONS requires both sections.",
+    );
+  else if (crcsMeta.status === "absent")
+    use.limitations.push(
+      "__version_ext_names is declared without __version_ext_crcs; CONFIG_EXTENDED_MODVERSIONS requires both sections.",
+    );
+  else if (namesMeta.status === "unknown" || crcsMeta.status === "unknown")
+    use.limitations.push(
+      "Section names are incomplete, so the missing CONFIG_EXTENDED_MODVERSIONS section is unknown rather than absent.",
+    );
+  if (namesMeta.status === "malformed")
+    return extendedVersionsReport(
+      "malformed",
+      namesMeta,
+      crcsMeta,
+      namesMeta.reason,
+    );
+  if (crcsMeta.status === "malformed")
+    return extendedVersionsReport(
+      "malformed",
+      namesMeta,
+      crcsMeta,
+      crcsMeta.reason,
+    );
+  if (namesMeta.status === "unsupported")
+    return extendedVersionsReport(
+      "unsupported",
+      namesMeta,
+      crcsMeta,
+      namesMeta.reason,
+    );
+  if (crcsMeta.status === "unsupported")
+    return extendedVersionsReport(
+      "unsupported",
+      namesMeta,
+      crcsMeta,
+      crcsMeta.reason,
+    );
+  if (namesMeta.status === "absent")
+    return extendedVersionsReport(
+      "malformed",
+      namesMeta,
+      crcsMeta,
+      "version_ext_names_missing",
+    );
+  if (crcsMeta.status === "absent")
+    return extendedVersionsReport(
+      "malformed",
+      namesMeta,
+      crcsMeta,
+      "version_ext_crcs_missing",
+    );
+  return extendedVersionsReport("unknown", namesMeta, crcsMeta, null);
+};
+
+const scanExtendedVersionNames = async (
+  namesStored: Buffer,
+  crcCount: number,
   examined: EntryBudget,
   maxEntries: number,
   pause: () => Promise<void>,
-): Promise<NonNullable<Report["extended_versions"]>> => {
-  const entryCrcBytes = KERNEL_MODULE_CRC32_ENTRY_BYTES;
-  const namesDesc = describeSection(
-    namesSection,
-    fileLength,
-    use.namesComplete,
-  );
-  const crcsDesc = describeSection(crcsSection, fileLength, use.namesComplete);
-  if (namesDesc.state === "missing" && crcsDesc.state === "missing") {
-    const emptyMeta = {
-      status: namesDesc.status,
-      location: null,
-      sha256: null,
-      count: null,
-      reason: null,
-    };
-    return {
-      status: namesDesc.status,
-      entry_crc_bytes: entryCrcBytes,
-      names_section: emptyMeta,
-      crcs_section: emptyMeta,
-      entries: [],
-      reason: null,
-    };
-  }
-  if (
-    namesDesc.state === "ready" &&
-    !namesDesc.compressed &&
-    crcsDesc.state === "ready" &&
-    !crcsDesc.compressed &&
-    crcsDesc.location.bytes % entryCrcBytes === 0
-  ) {
-    exceeds(
-      examined.scanned + crcsDesc.location.bytes / entryCrcBytes,
-      maxEntries,
-    );
-  }
-  type ExtMeta = NonNullable<Report["extended_versions"]>["names_section"];
-  let namesStored: Buffer | undefined;
-  let namesLoc: Range | null = null;
-  let namesMeta: ExtMeta;
-  if (namesDesc.state === "missing") {
-    namesMeta = {
-      status: namesDesc.status,
-      location: null,
-      sha256: null,
-      count: null,
-      reason: null,
-    };
-  } else if (namesDesc.state === "not_file_backed") {
-    use.limitations.push(
-      "__version_ext_names is declared but not file-backed, so extended modversions names could not be read.",
-    );
-    namesMeta = {
-      status: "malformed",
-      location: null,
-      sha256: null,
-      count: null,
-      reason: "version_ext_names_not_file_backed",
-    };
-  } else {
-    const stored = await readSourceRange(
-      source,
-      namesDesc.location.offset,
-      namesDesc.location.bytes,
-    );
-    if (namesDesc.compressed) {
-      use.limitations.push(
-        "__version_ext_names is stored compressed and is not inflated.",
-      );
-      namesMeta = {
-        status: "unsupported",
-        location: namesDesc.location,
-        sha256: sha256Hex(stored),
-        count: null,
-        reason: "version_ext_names_compressed",
-      };
-    } else {
-      namesStored = stored;
-      namesLoc = namesDesc.location;
-      namesMeta = {
-        status: "present",
-        location: namesDesc.location,
-        sha256: sha256Hex(stored),
-        count: null,
-        reason: null,
-      };
-    }
-  }
-  let crcsStored: Buffer | undefined;
-  let crcsLoc: Range | null = null;
-  let crcsMeta: ExtMeta;
-  if (crcsDesc.state === "missing") {
-    crcsMeta = {
-      status: crcsDesc.status,
-      location: null,
-      sha256: null,
-      count: null,
-      reason: null,
-    };
-  } else if (crcsDesc.state === "not_file_backed") {
-    use.limitations.push(
-      "__version_ext_crcs is declared but not file-backed, so extended modversions CRCs could not be read.",
-    );
-    crcsMeta = {
-      status: "malformed",
-      location: null,
-      sha256: null,
-      count: null,
-      reason: "version_ext_crcs_not_file_backed",
-    };
-  } else {
-    const stored = await readSourceRange(
-      source,
-      crcsDesc.location.offset,
-      crcsDesc.location.bytes,
-    );
-    if (crcsDesc.compressed) {
-      use.limitations.push(
-        "__version_ext_crcs is stored compressed and is not inflated.",
-      );
-      crcsMeta = {
-        status: "unsupported",
-        location: crcsDesc.location,
-        sha256: sha256Hex(stored),
-        count: null,
-        reason: "version_ext_crcs_compressed",
-      };
-    } else if (stored.length % entryCrcBytes !== 0) {
-      use.limitations.push(
-        `__version_ext_crcs byte size (${String(stored.length)}) is not a multiple of ${String(entryCrcBytes)}; extended modversions were withheld.`,
-      );
-      crcsMeta = {
-        status: "malformed",
-        location: crcsDesc.location,
-        sha256: sha256Hex(stored),
-        count: null,
-        reason: "version_ext_crcs_size_not_multiple",
-      };
-    } else {
-      crcsStored = stored;
-      crcsLoc = crcsDesc.location;
-      crcsMeta = {
-        status: "present",
-        location: crcsDesc.location,
-        sha256: sha256Hex(stored),
-        count: stored.length / entryCrcBytes,
-        reason: null,
-      };
-    }
-  }
-  if (
-    namesStored === undefined ||
-    namesLoc === null ||
-    crcsStored === undefined ||
-    crcsLoc === null
-  ) {
-    if (namesMeta.status === "absent")
-      use.limitations.push(
-        "__version_ext_crcs is declared without __version_ext_names; CONFIG_EXTENDED_MODVERSIONS requires both sections.",
-      );
-    else if (crcsMeta.status === "absent")
-      use.limitations.push(
-        "__version_ext_names is declared without __version_ext_crcs; CONFIG_EXTENDED_MODVERSIONS requires both sections.",
-      );
-    else if (namesMeta.status === "unknown" || crcsMeta.status === "unknown")
-      use.limitations.push(
-        "Section names are incomplete, so the missing CONFIG_EXTENDED_MODVERSIONS section is unknown rather than absent.",
-      );
-    const closedStatus =
-      namesMeta.status === "malformed" || crcsMeta.status === "malformed"
-        ? ("malformed" as const)
-        : namesMeta.status === "unsupported" ||
-            crcsMeta.status === "unsupported"
-          ? ("unsupported" as const)
-          : namesMeta.status === "absent" || crcsMeta.status === "absent"
-            ? ("malformed" as const)
-            : ("unknown" as const);
-    const closedReason =
-      namesMeta.status === "malformed"
-        ? namesMeta.reason
-        : crcsMeta.status === "malformed"
-          ? crcsMeta.reason
-          : namesMeta.status === "unsupported"
-            ? namesMeta.reason
-            : crcsMeta.status === "unsupported"
-              ? crcsMeta.reason
-              : namesMeta.status === "absent"
-                ? ("version_ext_names_missing" as const)
-                : crcsMeta.status === "absent"
-                  ? ("version_ext_crcs_missing" as const)
-                  : null;
-    return {
-      status: closedStatus,
-      entry_crc_bytes: entryCrcBytes,
-      names_section: namesMeta,
-      crcs_section: crcsMeta,
-      entries: [],
-      reason: closedReason,
-    };
-  }
-  const crcCount = crcsStored.length / entryCrcBytes;
-  exceeds(examined.scanned + crcCount, maxEntries);
+): Promise<{
+  readonly spans: ScannedExtNameSpan[];
+  readonly nameCount: number;
+}> => {
   const checkpoint = { next: STRING_SCAN_CHECKPOINT_BYTES };
   const spans: ScannedExtNameSpan[] = [];
   let at = 0;
@@ -1155,61 +1055,56 @@ const parseExtendedVersions = async (
     if (end < 0) break;
     at = end + 1;
   }
-  const nameCount = spans.length + extraNames;
-  if (nameCount !== crcCount) {
-    examined.scanned += Math.max(crcCount, nameCount);
-    exceeds(examined.scanned, maxEntries);
-    use.limitations.push(
-      `CONFIG_EXTENDED_MODVERSIONS count mismatch: __version_ext_names has ${String(nameCount)} entry/entries while __version_ext_crcs has ${String(crcCount)} u32 CRC(s); paired entries were withheld.`,
-    );
-    return {
-      status: "malformed",
-      entry_crc_bytes: entryCrcBytes,
-      names_section: { ...namesMeta, count: nameCount },
-      crcs_section: { ...crcsMeta, count: crcCount },
-      entries: [],
-      reason: "version_ext_count_mismatch",
-    };
-  }
-  const crcReader = new BinaryReader(crcsStored, little, "elf");
-  const entries: NonNullable<Report["extended_versions"]>["entries"] = [];
+  return { spans, nameCount: spans.length + extraNames };
+};
+
+const pairExtendedVersions = async (
+  names: ReadyExtendedSection,
+  crcs: ReadyExtendedSection,
+  spans: readonly ScannedExtNameSpan[],
+  little: boolean,
+  use: SectionUse,
+  examined: EntryBudget,
+  pause: () => Promise<void>,
+): Promise<ExtendedVersions> => {
+  const crcEntries = decodeU32CrcEntries(
+    crcs.stored,
+    crcs.location.offset,
+    little,
+  );
+  const entries: ExtendedVersions["entries"] = [];
   let omittedCount = 0;
   let malformedCount = 0;
   let hashedBytes = 0;
   let nextHashedCheckpoint = STRING_SCAN_CHECKPOINT_BYTES;
-  for (let index = 0; index < crcCount; index += 1) {
+  for (let index = 0; index < crcEntries.length; index += 1) {
+    const crcEntry = crcEntries[index]!;
     const span = spans[index]!;
     hashedBytes += span.raw.length;
     if (hashedBytes >= nextHashedCheckpoint) {
       await pause();
       nextHashedCheckpoint = hashedBytes + STRING_SCAN_CHECKPOINT_BYTES;
     }
-    const crcOffset = crcsLoc.offset + index * entryCrcBytes;
-    const crcHex = crcReader
-      .u32(index * entryCrcBytes)
-      .toString(16)
-      .padStart(8, "0");
     const omitted =
       span.terminated &&
       span.content.length > 0 &&
       span.content.length > MAX_KERNEL_MODULE_RAW_BYTES;
-    const reason: NonNullable<
-      Report["extended_versions"]
-    >["entries"][number]["reason"] = !span.terminated
-      ? "version_ext_name_unterminated"
-      : span.content.length === 0
-        ? "version_ext_empty_name"
-        : null;
+    const reason: ExtendedVersions["entries"][number]["reason"] =
+      !span.terminated
+        ? "version_ext_name_unterminated"
+        : span.content.length === 0
+          ? "version_ext_empty_name"
+          : null;
     if (reason !== null) malformedCount += 1;
     if (omitted) omittedCount += 1;
     entries.push({
       index,
-      crc_hex: crcHex,
-      crc_location: { offset: crcOffset, bytes: entryCrcBytes },
+      crc_hex: crcEntry.crc_hex,
+      crc_location: crcEntry.location,
       name:
         reason === null && !omitted ? span.content.toString("latin1") : null,
       name_location: {
-        offset: namesLoc.offset + span.start,
+        offset: names.location.offset + span.start,
         bytes: span.raw.length,
       },
       name_sha256: sha256Hex(span.raw),
@@ -1226,14 +1121,93 @@ const parseExtendedVersions = async (
     use.limitations.push(
       `${String(malformedCount)} CONFIG_EXTENDED_MODVERSIONS entry/entries had empty or unterminated symbol names.`,
     );
-  return {
-    status: "present",
-    entry_crc_bytes: entryCrcBytes,
-    names_section: { ...namesMeta, count: crcCount },
-    crcs_section: { ...crcsMeta, count: crcCount },
+  return extendedVersionsReport(
+    "present",
+    { ...names.meta, count: crcEntries.length },
+    { ...crcs.meta, count: crcEntries.length },
+    null,
     entries,
-    reason: null,
-  };
+  );
+};
+
+const parseExtendedVersions = async (
+  source: ByteSource,
+  namesSection: ElfSection | undefined,
+  crcsSection: ElfSection | undefined,
+  fileLength: number,
+  little: boolean,
+  use: SectionUse,
+  examined: EntryBudget,
+  maxEntries: number,
+  pause: () => Promise<void>,
+): Promise<ExtendedVersions> => {
+  const entryCrcBytes = KERNEL_MODULE_CRC32_ENTRY_BYTES;
+  const namesLoc = locateStoredSection(
+    namesSection,
+    fileLength,
+    use,
+    "version_ext_names_not_file_backed",
+  );
+  const crcsLoc = locateStoredSection(
+    crcsSection,
+    fileLength,
+    use,
+    "version_ext_crcs_not_file_backed",
+  );
+  if (
+    !namesLoc.ready &&
+    namesLoc.status !== "malformed" &&
+    !crcsLoc.ready &&
+    crcsLoc.status !== "malformed"
+  ) {
+    const emptyMeta: ExtendedSectionMeta = {
+      status: namesLoc.status,
+      location: null,
+      sha256: null,
+      count: null,
+      reason: null,
+    };
+    return extendedVersionsReport(namesLoc.status, emptyMeta, emptyMeta, null);
+  }
+  if (
+    namesLoc.ready &&
+    !namesLoc.compressed &&
+    crcsLoc.ready &&
+    !crcsLoc.compressed &&
+    crcsLoc.location.bytes % entryCrcBytes === 0
+  ) {
+    exceeds(
+      examined.scanned + crcsLoc.location.bytes / entryCrcBytes,
+      maxEntries,
+    );
+  }
+  const names = await readExtendedVersionNames(source, namesLoc, use);
+  const crcs = await readExtendedVersionCrcs(source, crcsLoc, use);
+  if (!names.ready || !crcs.ready)
+    return closeIncompleteExtendedVersions(names.meta, crcs.meta, use);
+  const crcCount = crcs.stored.length / entryCrcBytes;
+  exceeds(examined.scanned + crcCount, maxEntries);
+  const { spans, nameCount } = await scanExtendedVersionNames(
+    names.stored,
+    crcCount,
+    examined,
+    maxEntries,
+    pause,
+  );
+  if (nameCount !== crcCount) {
+    examined.scanned += Math.max(crcCount, nameCount);
+    exceeds(examined.scanned, maxEntries);
+    use.limitations.push(
+      `CONFIG_EXTENDED_MODVERSIONS count mismatch: __version_ext_names has ${String(nameCount)} entry/entries while __version_ext_crcs has ${String(crcCount)} u32 CRC(s); paired entries were withheld.`,
+    );
+    return extendedVersionsReport(
+      "malformed",
+      { ...names.meta, count: nameCount },
+      { ...crcs.meta, count: crcCount },
+      "version_ext_count_mismatch",
+    );
+  }
+  return pairExtendedVersions(names, crcs, spans, little, use, examined, pause);
 };
 
 interface KernelModulePrepared {
@@ -1340,7 +1314,7 @@ const finalizeKernelModule = (
     (section) => section.name?.startsWith("__ksymtab") === true,
   );
   const ksymtabSections = ksymtabNamed.filter(
-    (section) => section.type !== 8 && inFile(section, fileLength),
+    (section) => section.type !== 8 && elfSectionFitsFile(section, fileLength),
   );
   const unbacked = ksymtabNamed.length - ksymtabSections.length;
   if (unbacked > 0)
@@ -1348,7 +1322,7 @@ const finalizeKernelModule = (
       `${String(unbacked)} __ksymtab* section(s) are declared but not file-backed, so their ranges are unknown.`,
     );
   const ksymtab = ksymtabSections.flatMap((section) => {
-    const location = locationOf(section);
+    const location = elfSectionLocation(section);
     if (section.name === null || location === null) return [];
     const fitsName =
       section.name.length <= MAX_KERNEL_MODULE_SECTION_NAME_BYTES;
@@ -1474,15 +1448,17 @@ export const parseKernelModuleFromHandle = async (
     source,
     "inspect_kernel_module",
     pause,
+    { structureBytes: input.max_structure_bytes },
   );
   const facts = headerFacts(image);
   if (facts.type !== 1) return notApplicable(artifact, facts);
   const prepared = prepareKernelModule(image);
   const little = image.byte_order === "little";
-  const modinfoLoc = modinfoSectionLocation(
+  const modinfoLoc = locateStoredSection(
     prepared.modinfoSection,
     source.size,
     prepared.use,
+    "modinfo_section_not_file_backed",
   );
   const modinfo = modinfoLoc.ready
     ? parseModinfoStored(
@@ -1497,12 +1473,12 @@ export const parseKernelModuleFromHandle = async (
         prepared.examined,
         input,
       )
-    : modinfoLoc.result;
-  const versionsLoc = versionsSectionLocation(
+    : { status: modinfoLoc.status, ...modinfoLoc.report };
+  const versionsLoc = locateStoredSection(
     prepared.versionsSection,
     source.size,
-    image.bits,
     prepared.use,
+    "versions_section_not_file_backed",
   );
   const versions = versionsLoc.ready
     ? parseVersionsStored(
@@ -1518,7 +1494,11 @@ export const parseKernelModuleFromHandle = async (
         prepared.examined,
         input.max_entries,
       )
-    : versionsLoc.result;
+    : {
+        status: versionsLoc.status,
+        ...versionsRecordLayout(image.bits),
+        ...versionsLoc.report,
+      };
   const extendedVersions = await parseExtendedVersions(
     source,
     prepared.extVersionNamesSection,
