@@ -184,6 +184,7 @@
 * **json:** classify JSON input heap headroom and string-ceiling refusals ([#14949](https://github.com/morluto/rea/issues/14949)) ([6c7dffc](https://github.com/morluto/rea/commit/6c7dffc59b970fcfae023af3171d92ee0ac50f94))
 * **limits:** report a limit requirement only when the reader knows it ([#15685](https://github.com/morluto/rea/issues/15685)) ([4c31595](https://github.com/morluto/rea/commit/4c3159568c79b616a0295359921f39a774fd0adf))
 * **limits:** report details.limit for pyc budget refusals ([#14386](https://github.com/morluto/rea/issues/14386)) ([52b3358](https://github.com/morluto/rea/commit/52b3358f7e9abb8d2655b0bc66ed35c5fc539842))
+* **linux:** decode unsigned glibc utmp seconds explicitly ([b56f5d3](https://github.com/morluto/rea/commit/b56f5d32e631f5093f337ce14279c10493ba378f))
 * **macos-pkg:** retain cpio hard-link contents ([#15157](https://github.com/morluto/rea/issues/15157)) ([76cb664](https://github.com/morluto/rea/commit/76cb6645be39cf3844f7a8bb4568b02d8a713595))
 * **managed:** read an omitted path from the open target, not a remembered selection ([#15345](https://github.com/morluto/rea/issues/15345)) ([87dcb53](https://github.com/morluto/rea/commit/87dcb534ba4f684c98a93333a4388e849a66025e))
 * **managed:** refuse contradictory reconstruction imports at admission ([#15438](https://github.com/morluto/rea/issues/15438)) ([5a0ab31](https://github.com/morluto/rea/commit/5a0ab318128dc61ab67dd6384450a68c7d0d6546))
