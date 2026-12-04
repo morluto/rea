@@ -35,7 +35,10 @@ import {
   InesArtifactReader,
   type InesRegionScan,
 } from "../InesArtifactReader.js";
-import type { ArtifactNode } from "../../domain/artifactGraph.js";
+import type {
+  ArtifactNode,
+  ArtifactOccurrence,
+} from "../../domain/artifactGraph.js";
 import {
   classifyArtifactContent,
   classifyArtifactHeader,
@@ -45,7 +48,6 @@ import {
   indexDestinationOccurrencesByPath,
   resolveOccurrenceParents,
   type ArtifactParentResolution,
-  type MutableOccurrence,
 } from "./ArtifactGraphConstruction.js";
 import { invariantViolation } from "../../domain/internalInvariant.js";
 import type { ArtifactIntegrityPolicyName } from "../../domain/artifactIntegrityPolicy.js";
@@ -61,7 +63,7 @@ import {
 } from "../../native/pe/PeUnsignedDigest.js";
 
 export interface PendingIntegrityContradiction {
-  readonly occurrence: MutableOccurrence;
+  readonly occurrence: ArtifactOccurrence;
   readonly integrity: ArtifactIntegrityPair;
   readonly entryKind: "file" | "slice";
   readonly unpacked: boolean;
@@ -70,7 +72,7 @@ export interface PendingIntegrityContradiction {
 
 const emptyScan = (): {
   readonly nodes: Map<string, ArtifactNode>;
-  readonly occurrences: MutableOccurrence[];
+  readonly occurrences: ArtifactOccurrence[];
   readonly pendingContradictions: PendingIntegrityContradiction[];
 } => ({ nodes: new Map(), occurrences: [], pendingContradictions: [] });
 
@@ -491,7 +493,7 @@ const digestArtifactEntry = async (
   currentReader: ArtifactReader,
   entry: ArtifactEntry,
   logicalPath: string,
-  occurrence: MutableOccurrence,
+  occurrence: ArtifactOccurrence,
 ): Promise<
   | {
       readonly node: ArtifactNode;
