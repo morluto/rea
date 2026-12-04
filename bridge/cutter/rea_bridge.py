@@ -888,23 +888,40 @@ class _BridgeServer(threading.Thread):
         """
         if len(self._connections) < MAX_CONNECTION_WORKERS:
             return True
-        victim = next(iter(self._unauthenticated), None)
-        if victim is not None:
-            del self._unauthenticated[victim]
-            self._evicted.add(victim)
-            # Shut down rather than close: the worker still owns the socket
-            # and closes it on exit. Its blocked read returns and it releases
-            # its slot.
-            try:
-                victim.shutdown(socket.SHUT_RDWR)
-            except OSError:
-                pass
-        elif not self._evicted:
-            return False
-        return self._slot_released.wait_for(
-            lambda: len(self._connections) < MAX_CONNECTION_WORKERS,
-            EVICTED_WORKER_EXIT_SECONDS,
+        deadline = (
+            time.monotonic()
+            + EVICTED_WORKER_EXIT_SECONDS * MAX_CONNECTION_WORKERS
         )
+        while True:
+            victim = next(iter(self._unauthenticated), None)
+            if victim is not None:
+                del self._unauthenticated[victim]
+                self._evicted.add(victim)
+                # Shut down rather than close: the worker still owns the socket
+                # and closes it on exit. Its blocked read returns and it releases
+                # its slot.
+                try:
+                    victim.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
+            elif not self._evicted:
+                return False
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return False
+            admitted = self._slot_released.wait_for(
+                lambda: len(self._connections) < MAX_CONNECTION_WORKERS
+                or getattr(self, "stopping", False),
+                min(remaining, EVICTED_WORKER_EXIT_SECONDS),
+            )
+            if getattr(self, "stopping", False):
+                return False
+            if admitted:
+                return True
+            # The evicted worker did not exit in time; try the next-oldest
+            # unauthenticated peer before refusing the new connection.
+            if not self._unauthenticated:
+                return False
 
     def _release_connection_locked(self, connection: socket.socket) -> None:
         self._connections.discard(connection)
@@ -1167,6 +1184,9 @@ class _BridgeServer(threading.Thread):
         except OSError:
             pass
         with self._connections_lock:
+            # Wake an accept thread waiting for an evicted slot so it
+            # closes its pending connection instead of spawning a worker.
+            self._slot_released.notify_all()
             connections = list(self._connections)
         for connection in connections:
             try:

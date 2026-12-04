@@ -656,10 +656,12 @@ class ProtocolProducerTest(unittest.TestCase):
         finally:
             gate.set()
             victim.close()
-            self._wait_for_idle_workers()
-            del self.server._receive_frame
-            bridge.MAX_CONNECTION_WORKERS = previous_workers
-            bridge.EVICTED_WORKER_EXIT_SECONDS = previous_wait
+            try:
+                self._wait_for_idle_workers()
+            finally:
+                del self.server._receive_frame
+                bridge.MAX_CONNECTION_WORKERS = previous_workers
+                bridge.EVICTED_WORKER_EXIT_SECONDS = previous_wait
         with self.server._connections_lock:
             self.assertEqual(self.server._connections, set())
             self.assertEqual(self.server._evicted, set())
@@ -668,6 +670,56 @@ class ProtocolProducerTest(unittest.TestCase):
             "session_id": self.server.session_id,
         })
         self.assertTrue(response["ok"])
+
+    def test_stop_during_admit_wait_serves_no_pending_connection(self):
+        previous_workers = bridge.MAX_CONNECTION_WORKERS
+        previous_wait = bridge.EVICTED_WORKER_EXIT_SECONDS
+        bridge.MAX_CONNECTION_WORKERS = 1
+        bridge.EVICTED_WORKER_EXIT_SECONDS = 5
+        original_receive = self.server._receive_frame
+        gate = threading.Event()
+        busy = threading.Event()
+        frames = {}
+
+        def receive_frame(connection, *args, **kwargs):
+            count = frames.get(connection, 0) + 1
+            frames[connection] = count
+            if count == 2 and len(frames) == 1:
+                busy.set()
+                gate.wait(5)
+            return original_receive(connection, *args, **kwargs)
+
+        self.server._receive_frame = receive_frame
+        victim = socket.create_connection(("127.0.0.1", self.server.port), timeout=2)
+        pending = None
+        try:
+            _send(victim, {"kind": "rea-auth-v2", "nonce": "a" * 64})
+            self.assertEqual(_frame(victim)["session_id"], self.server.session_id)
+            self.assertTrue(busy.wait(2))
+            pending = socket.create_connection(("127.0.0.1", self.server.port), timeout=2)
+            _send(pending, {"kind": "rea-auth-v2", "nonce": "b" * 64})
+            deadline = time.monotonic() + 2
+            while time.monotonic() < deadline:
+                with self.server._connections_lock:
+                    if len(self.server._evicted) == 1:
+                        break
+                time.sleep(0.005)
+            # The accept thread is now waiting for the evicted slot; stopping
+            # must wake it and close the pending connection unserved.
+            self.server.stop()
+            self._assert_closed_by_bridge(pending)
+        finally:
+            gate.set()
+            victim.close()
+            if pending is not None:
+                pending.close()
+            try:
+                self._wait_for_idle_workers()
+            finally:
+                if hasattr(self.server, "_receive_frame"):
+                    del self.server._receive_frame
+                bridge.MAX_CONNECTION_WORKERS = previous_workers
+                bridge.EVICTED_WORKER_EXIT_SECONDS = previous_wait
 
     def test_evicted_peer_that_proves_the_token_runs_nothing(self):
         token = self.server.token.encode()
