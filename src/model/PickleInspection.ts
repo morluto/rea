@@ -185,13 +185,23 @@ const text = (node: PickleNode | undefined): string | undefined =>
 const tupleItems = (node: PickleNode | undefined): PickleNode[] | undefined =>
   node?.kind === "tuple" ? node.items : undefined;
 
+// Checked shape/stride tuples are shared: a memoized tuple reached by many
+// rebuild calls is converted once, not copied per call.
+const countsCache = new WeakMap<PickleNode, bigint[] | undefined>();
+
 const counts = (node: PickleNode | undefined): bigint[] | undefined => {
+  if (node === undefined) return undefined;
+  const cached = countsCache.get(node);
+  if (cached !== undefined || countsCache.has(node)) return cached;
   const items = tupleItems(node);
-  if (items === undefined) return undefined;
-  const values = items.map(exactInt);
-  return values.every((value) => value !== undefined && value >= 0n)
-    ? (values as bigint[])
-    : undefined;
+  const values = items?.map(exactInt);
+  const result =
+    values !== undefined &&
+    values.every((value) => value !== undefined && value >= 0n)
+      ? (values as bigint[])
+      : undefined;
+  countsCache.set(node, result);
+  return result;
 };
 
 /** A persistent ID PyTorch writes for a storage: ('storage', type, key, location, numel, ...). */
@@ -530,26 +540,26 @@ export const tensorRows = (
     const known = storageType(storage.storage_type);
     const elements =
       storage.element_count === null ? null : BigInt(storage.element_count);
-    const cap = elements ?? BigInt(Number.MAX_SAFE_INTEGER);
-    const numel = boundedProduct(tensor.shape, cap);
-    if (numel === null) {
-      if (elements !== null)
-        rejectModel(
-          `PyTorch tensor ${path?.join(".") ?? `#${String(index)}`} extends past its ${String(elements)}-element storage ${storage.key}`,
-          { offset: tensor.call.offset },
-        );
+    // The logical element count is bounded on its own: a view may address
+    // fewer elements than it declares (stride 0, or a zero dimension), so
+    // only the addressed span is compared with the storage below.
+    const numel = boundedProduct(
+      tensor.shape,
+      BigInt(Number.MAX_SAFE_INTEGER),
+    );
+    if (numel === null)
       throw modelCapacityFailure(
         "exact-offset",
         "PyTorch tensor element count exceeds exact host offset precision",
       );
-    }
     let span = 0n;
     if (numel !== 0n) {
       // span = 1 + sum((size - 1) * stride); accumulate with the same cap.
       span = 1n;
+      const spanCap = elements ?? BigInt(Number.MAX_SAFE_INTEGER);
       for (let axis = 0; axis < tensor.shape.length; axis++) {
         const term = (tensor.shape[axis]! - 1n) * tensor.stride[axis]!;
-        if (term > cap - span) {
+        if (term > spanCap - span) {
           if (elements !== null)
             rejectModel(
               `PyTorch tensor ${path?.join(".") ?? `#${String(index)}`} extends past its ${String(elements)}-element storage ${storage.key}`,
@@ -616,20 +626,27 @@ export const tensorRows = (
           : `/${path.map(escapeJsonPointerToken).join("/")}`,
     };
   });
-  // Names identify rows; a key path that collides with another row is not unambiguous.
+  // Names identify rows; a key path that collides with another row is not
+  // unambiguous. One pass: names used once are kept, colliding rows take
+  // their `#index` fallback unless that name is already kept or assigned.
   let unnamed = rows.filter((row) => row.json_pointer === null).length;
-  for (;;) {
-    const seen = new Map<string, number>();
-    for (const row of rows) seen.set(row.name, (seen.get(row.name) ?? 0) + 1);
-    const colliding = rows.filter(
-      (row) => (seen.get(row.name) ?? 0) > 1 && row.json_pointer !== null,
-    );
-    if (colliding.length === 0) break;
-    for (const row of colliding) {
-      row.name = `#${String(row.index)}`;
-      row.json_pointer = null;
-      unnamed++;
-    }
+  const countsByName = new Map<string, number>();
+  for (const row of rows)
+    countsByName.set(row.name, (countsByName.get(row.name) ?? 0) + 1);
+  const used = new Set(
+    rows
+      .filter((row) => (countsByName.get(row.name) ?? 0) === 1)
+      .map((row) => row.name),
+  );
+  for (const row of rows) {
+    if (row.json_pointer === null || (countsByName.get(row.name) ?? 0) === 1)
+      continue;
+    let candidate = `#${String(row.index)}`;
+    while (used.has(candidate)) candidate = `#${candidate}`;
+    used.add(candidate);
+    row.name = candidate;
+    row.json_pointer = null;
+    unnamed++;
   }
   return { rows, unnamed };
 };

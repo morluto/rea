@@ -857,7 +857,37 @@ it("refuses a tensor whose shape product exceeds its storage without building an
     op.stop,
   );
   const error = await refusal(bytes);
-  expect(error).toMatchObject({ details: { failure_kind: "malformed" } });
+  expect(error).toMatchObject({
+    code: "resource_constraint",
+    details: {
+      reason: "PyTorch tensor element count exceeds exact host offset precision",
+    },
+  });
+});
+
+it("reads an expanded tensor view and an empty tensor", async () => {
+  const expanded = await inspected(
+    stateDictPickle([
+      {
+        name: "expanded",
+        storage: "0",
+        elements: 1,
+        shape: [8],
+        stride: [0],
+      },
+    ]),
+  );
+  expect(expanded.tensors).toMatchObject([
+    { name: "expanded", parameter_count: "8", byte_length: 4 },
+  ]);
+  const empty = await inspected(
+    stateDictPickle([
+      { name: "empty", storage: "0", elements: 0, shape: [2, 0], stride: [0, 1] },
+    ]),
+  );
+  expect(empty.tensors).toMatchObject([
+    { name: "empty", parameter_count: "0", byte_length: 0 },
+  ]);
 });
 
 it("refuses a malformed FLOAT operand", async () => {

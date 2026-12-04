@@ -154,6 +154,46 @@ const EXACT_DECIMAL_DIGITS =
 const NONE: PickleNode = { kind: "none" };
 const FLOAT: PickleNode = { kind: "float" };
 
+/**
+ * A protocol 0 FLOAT operand, checked in one pass: an optional sign, digits
+ * with at most one dot (or a leading dot with digits), an optional exponent,
+ * or the inf/nan spellings CPython emits. No backtracking, so a long digit
+ * run is rejected in linear time.
+ */
+const isDecimalFloat = (text: string): boolean => {
+  const lower = text.toLowerCase();
+  const unsigned =
+    lower.startsWith("+") || lower.startsWith("-") ? lower.slice(1) : lower;
+  if (unsigned === "inf" || unsigned === "infinity" || unsigned === "nan")
+    return true;
+  let index = 0;
+  let digits = 0;
+  let dot = false;
+  while (index < unsigned.length) {
+    const char = unsigned[index]!;
+    if (char >= "0" && char <= "9") {
+      digits++;
+      index++;
+    } else if (char === "." && !dot) {
+      dot = true;
+      index++;
+    } else break;
+  }
+  if (digits === 0) return false;
+  if (index === unsigned.length) return true;
+  if (unsigned[index] !== "e" && unsigned[index] !== "E") return false;
+  index++;
+  if (unsigned[index] === "+" || unsigned[index] === "-") index++;
+  let exponentDigits = 0;
+  while (index < unsigned.length) {
+    const char = unsigned[index]!;
+    if (char < "0" || char > "9") return false;
+    exponentDigits++;
+    index++;
+  }
+  return exponentDigits > 0;
+};
+
 /** Signals that the opcode at the current position needs bytes not yet supplied. */
 const NEED_MORE = Symbol("need-more-pickle-bytes");
 
@@ -617,12 +657,7 @@ export class PickleWalker {
         return () => this.#push(this.#top());
       case 0x46: {
         const text = this.#line().toString("latin1").trim();
-        if (
-          !/^[+-]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?$/u.test(
-            text,
-          ) &&
-          !/^[+-]?(?:inf(?:inity)?|nan)$/iu.test(text)
-        )
+        if (!isDecimalFloat(text))
           throw this.malformed("Pickle FLOAT argument is not a decimal float");
         return push(FLOAT);
       }

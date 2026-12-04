@@ -319,6 +319,16 @@ export const readPickleFile = async (
         { offset: keysStart },
       );
     const references = storageReferences(data);
+    const declaredKeys = new Set(
+      keyList.items.map((item) => (item.kind === "str" ? item.value : "")),
+    );
+    for (const key of references.keys())
+      if (!declaredKeys.has(key))
+        throw malformedInput(
+          MODEL_FORMAT,
+          `Legacy torch.save storage ${key} is referenced by the data pickle but has no entry in the storage key list`,
+          { offset: keysStart },
+        );
     let position = headerEnd;
     for (const [index, item] of keyList.items.entries()) {
       const key = item.kind === "str" ? item.value : "";

@@ -346,7 +346,9 @@ export class ModelArtifactProvider implements ModelArtifactPort {
       groups.set(row.type, group);
     }
     const maxSafe = BigInt(Number.MAX_SAFE_INTEGER);
-    if ((bytes !== null && bytes > maxSafe) || parameters > maxSafe)
+    // Byte totals become JSON numbers, so they must stay exact; parameter
+    // counts stay decimal strings and may exceed the safe range exactly.
+    if (bytes !== null && bytes > maxSafe)
       throw modelCapacityFailure(
         "exact-offset",
         "Model tensor totals exceed exact host offset precision",
