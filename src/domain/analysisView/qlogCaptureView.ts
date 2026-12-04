@@ -33,32 +33,19 @@ const streamRequestShape = {
   stream_id: streamSchema.shape.stream_id,
   direction: streamSchema.shape.direction,
 };
+const requestFacet = <Shape extends z.ZodRawShape, Facet extends string>(
+  shape: Shape,
+  facet: Facet,
+) => z.strictObject({ ...shape, facet: z.literal(facet) });
+
 export const qlogViewRequestSchema = z.discriminatedUnion("facet", [
-  z.strictObject({ ...pageRequestShape, facet: z.literal("traces") }),
-  z.strictObject({
-    ...traceRequestShape,
-    facet: z.literal("streams"),
-  }),
-  z.strictObject({
-    ...traceRequestShape,
-    facet: z.literal("loss-declarations"),
-  }),
-  z.strictObject({
-    ...traceRequestShape,
-    facet: z.literal("incomplete-records"),
-  }),
-  z.strictObject({
-    ...streamRequestShape,
-    facet: z.literal("contributions"),
-  }),
-  z.strictObject({
-    ...streamRequestShape,
-    facet: z.literal("ranges"),
-  }),
-  z.strictObject({
-    ...streamRequestShape,
-    facet: z.literal("final-sizes"),
-  }),
+  requestFacet(pageRequestShape, "traces"),
+  requestFacet(traceRequestShape, "streams"),
+  requestFacet(traceRequestShape, "loss-declarations"),
+  requestFacet(traceRequestShape, "incomplete-records"),
+  requestFacet(streamRequestShape, "contributions"),
+  requestFacet(streamRequestShape, "ranges"),
+  requestFacet(streamRequestShape, "final-sizes"),
 ]);
 export type QlogViewRequest = z.output<typeof qlogViewRequestSchema>;
 
