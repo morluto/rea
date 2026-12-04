@@ -626,6 +626,7 @@
 * **graphql:** reuse recorded operation definitions ([#16826](https://github.com/morluto/rea/issues/16826)) ([754b2c3](https://github.com/morluto/rea/commit/754b2c3c5ea326d51c3d964af55da807dcd3d617))
 * **graphql:** share collection page selector context ([#15904](https://github.com/morluto/rea/issues/15904)) ([8e5031b](https://github.com/morluto/rea/commit/8e5031b2e51fc5ab15051691aeb8174cbb974921))
 * **graphql:** share required view fields ([#16406](https://github.com/morluto/rea/issues/16406)) ([6fff8e5](https://github.com/morluto/rea/commit/6fff8e57835576d168ea87a31b2acf27ba6b3e89))
+* **graph:** reuse source-to-bundle candidate identities ([#16824](https://github.com/morluto/rea/issues/16824)) ([e5f4068](https://github.com/morluto/rea/commit/e5f4068a089cf9e054087f79454322a3fd2a6239))
 * **graph:** share version relationship pair indexing ([#16810](https://github.com/morluto/rea/issues/16810)) ([42c9047](https://github.com/morluto/rea/commit/42c90474cb0b560d6a5bcade6f4ec57d625353d7))
 * **guidance:** keep cache selection with bundle reads ([#16030](https://github.com/morluto/rea/issues/16030)) ([cc33989](https://github.com/morluto/rea/commit/cc339895c72f4bb914025c9a795a46e86a42794e))
 * **guidance:** share documentation result formatting ([#15700](https://github.com/morluto/rea/issues/15700)) ([8c9516a](https://github.com/morluto/rea/commit/8c9516ae3e45294f842b8ff8ca4510f1c83c1d35))
