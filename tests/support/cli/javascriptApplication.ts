@@ -11,10 +11,23 @@ import { parseEvidence, type Evidence } from "../../../src/domain/evidence.js";
 import { applicationVersionComparisonResultSchema } from "../../../src/domain/javascript/javascriptApplicationVersionComparisonSchemas.js";
 import { javascriptApplicationAnalysisResultSchema } from "../../../src/domain/javascript/javascriptApplicationAnalysis.js";
 import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
+import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { writeFixtureFiles } from "../workspace/writeFixtureFiles.js";
 import { INLINE_EVIDENCE_MCP_ENVIRONMENT } from "../../../scripts/lib/mcp-verification-environment.mjs";
 import type { SharedMcpCall, TestCli } from "./cliFixture.js";
 
 const execute = promisify(execFile);
+
+export const writeSessionApp = async (prefix: string): Promise<string> => {
+  const root = await createTestTempDirectory(prefix);
+  await writeFixtureFiles(root, {
+    "package.json": JSON.stringify({ main: "main.cjs" }),
+    "main.cjs":
+      'const { BrowserWindow } = require("electron"); new BrowserWindow().loadFile("index.html");',
+    "index.html": "page",
+  });
+  return root;
+};
 
 export const runNodeJsonControl = async (
   root: string,

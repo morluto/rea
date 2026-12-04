@@ -178,11 +178,11 @@ async function resolveMergeability({ candidates, requestGet, identity }) {
       continue;
     }
     const identityChanged =
-      detail.headSha !== pull.head.sha ||
-      detail.headRef !== pull.head.ref ||
-      detail.headRepositoryId !== pull.head.repositoryId ||
-      detail.baseRef !== pull.base.ref ||
-      detail.baseRepositoryId !== pull.base.repositoryId;
+      detail.head.sha !== pull.head.sha ||
+      detail.head.ref !== pull.head.ref ||
+      detail.head.repositoryId !== pull.head.repositoryId ||
+      detail.base.ref !== pull.base.ref ||
+      detail.base.repositoryId !== pull.base.repositoryId;
     if (identityChanged) {
       pull.identityValid = false;
       pull.identityChangedDuringScan = true;
@@ -399,10 +399,7 @@ function normalizeHead(raw) {
     repository:
       typeof raw?.repo?.full_name === "string" ? raw.repo.full_name : null,
     ref: typeof raw?.ref === "string" ? raw.ref : null,
-    sha:
-      typeof raw?.sha === "string" && isSha(raw.sha)
-        ? raw.sha.toLowerCase()
-        : null,
+    sha: isSha(raw?.sha) ? raw.sha.toLowerCase() : null,
   };
 }
 
@@ -573,15 +570,8 @@ async function getPullRequestDetails({ requestGet, identity, pull }) {
           typeof response.mergeable === "boolean"
             ? response.mergeable
             : undefined,
-        headSha: isSha(response.head?.sha)
-          ? response.head.sha.toLowerCase()
-          : null,
-        headRef:
-          typeof response.head?.ref === "string" ? response.head.ref : null,
-        headRepositoryId: positiveInteger(response.head?.repo?.id),
-        baseRef:
-          typeof response.base?.ref === "string" ? response.base.ref : null,
-        baseRepositoryId: positiveInteger(response.base?.repo?.id),
+        head: normalizeHead(response.head),
+        base: normalizeBase(response.base),
       },
       error: null,
     };

@@ -11,6 +11,7 @@ import { setImmediate } from "node:timers/promises";
 import { expect, it, vi } from "vitest";
 
 import { FitArtifactReader } from "./FitArtifactReader.js";
+import { collectEntries } from "../../tests/fixtures/artifactEntries.js";
 import { ArtifactResourceScope } from "../resources/ArtifactResourceScope.js";
 import { ArtifactReaderFailure } from "../resources/ArtifactReader.js";
 import { extractArtifact } from "./extraction/ArtifactExtraction.js";
@@ -752,4 +753,49 @@ it("reports unknown coverage when an image field could not be decoded", async ()
       (line) => line.includes("kernel") && line.includes("load"),
     ),
   ).toBe(true);
+});
+
+it("charges every image linked to one range against expanded_bytes", async () => {
+  // A kernel and two image-data links declare three copies of its bytes.
+  const linked = (name: string) => ({
+    name,
+    data: Buffer.alloc(0),
+    properties: {
+      "image-data": dtString("kernel"),
+      "data-offset": cells(0),
+      "data-size": cells(FIT_KERNEL.length),
+    },
+  });
+  const path = await writeFit(
+    "linked.itb",
+    fitFixture({
+      images: [
+        { name: "kernel", data: FIT_KERNEL },
+        linked("first"),
+        linked("second"),
+      ],
+      mode: "offset",
+    }),
+  );
+  const declared = FIT_KERNEL.length * 3;
+
+  const admitted = new FitArtifactReader(path, undefined, "fail", declared);
+  try {
+    expect(await collectEntries(admitted)).toHaveLength(3);
+  } finally {
+    await admitted.close();
+  }
+  const refused = new FitArtifactReader(path, undefined, "fail", declared - 1);
+  try {
+    await expect(collectEntries(refused)).rejects.toMatchObject({
+      reason: "limit",
+      readerLimit: {
+        parameter: "artifact_limits.expanded_bytes",
+        effective_value: declared - 1,
+        required_value: declared,
+      },
+    });
+  } finally {
+    await refused.close();
+  }
 });

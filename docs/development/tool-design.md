@@ -181,6 +181,15 @@ target or operation. A selector that resolves to the wrong kind of object, such
 as an import slot passed where a procedure is expected, reports what it
 resolved to and names the operations that answer it on that provider.
 
+A fallback named in recovery must fit what the refusal observed and must
+accept the refused input. Name operations that accept any input of that kind,
+and qualify one that only suits some cases. For example, a raw machine-code
+load fits headerless firmware, not an unrecognized data container. Report the
+facts the refusal already read, such as size and leading bytes, so the
+fallback starts from them. Test that each named fallback accepts the refused
+input. When no tool can take the next step, say so rather than naming the
+closest one.
+
 For prerequisite failures, identify what the requested operation actually needs.
 A missing executable, a wrong path, an incompatible host or version, denied
 permission, and a download timeout need different repairs. Preserve the observed

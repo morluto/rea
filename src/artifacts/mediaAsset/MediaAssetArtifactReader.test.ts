@@ -1,4 +1,5 @@
 import { readArtifactEntries } from "../../../tests/fixtures/artifactEntries.js";
+import { recognitionInput } from "../../../tests/fixtures/artifactFormatRecognition.js";
 
 import { describe, expect, it } from "vitest";
 
@@ -53,38 +54,64 @@ describe("media asset recognition", () => {
     ["bink2", bink2Fixture()],
     ["vulkan-pipeline-cache", vulkanPipelineCacheFixture()],
   ] as const)("recognizes %s from its leading bytes", (format, bytes) => {
-    expect(
-      recognizeArtifactFormat({
-        prefix: bytes.subarray(0, 4096),
-        fileSize: bytes.length,
-      }),
-    ).toMatchObject({ state: "recognized", format });
+    expect(recognizeArtifactFormat(recognitionInput(bytes))).toMatchObject({
+      state: "recognized",
+      format,
+    });
   });
 
   it("does not claim a plain PCM WAVE as XMA2", () => {
     const bytes = riffXma2Fixture();
     bytes.writeUInt16LE(1, 20);
-    expect(
-      recognizeArtifactFormat({
-        prefix: bytes.subarray(0, 4096),
-        fileSize: bytes.length,
-      })?.format,
-    ).not.toBe("riff-xma2");
+    expect(recognizeArtifactFormat(recognitionInput(bytes))?.format).not.toBe(
+      "riff-xma2",
+    );
   });
 
   it("does not claim Ogg without OpusHead", () => {
     const bytes = oggOpusFixture();
     bytes.write("Vorbis\0\0", 28, "latin1");
-    expect(
-      recognizeArtifactFormat({
-        prefix: bytes.subarray(0, 4096),
-        fileSize: bytes.length,
-      })?.format,
-    ).not.toBe("ogg-opus");
+    expect(recognizeArtifactFormat(recognitionInput(bytes))?.format).not.toBe(
+      "ogg-opus",
+    );
   });
 });
 
 describe("Ogg Opus headers", () => {
+  it.each([0, 1, 2, 15])(
+    "reads compatible OpusHead version %i",
+    async (version) => {
+      const result = await read("ogg-opus", oggOpusFixture(version));
+      expect(result.metadata).toMatchObject({
+        channel_count: 2,
+        pre_skip: 312,
+        input_sample_rate: 48_000,
+        mapping_family: 0,
+        vendor: "test",
+        extent_check: "consistent",
+      });
+      expect(result.entries.map(({ path }) => path)).toEqual([
+        "pages/0.bin",
+        "pages/1.bin",
+        "audio.bin",
+      ]);
+      expect(result.coverage).toEqual([
+        { status: "complete", limitations: [] },
+      ]);
+    },
+  );
+
+  it.each([16, 32, 64, 128, 255])(
+    "refuses incompatible OpusHead version %i",
+    async (version) => {
+      await expect(
+        read("ogg-opus", oggOpusFixture(version)),
+      ).rejects.toMatchObject({
+        parseFailure: { kind: "malformed", format: "ogg-opus" },
+      });
+    },
+  );
+
   it("reports OpusHead facts, vendor and page regions", async () => {
     const bytes = oggOpusFixture();
     const result = await read("ogg-opus", bytes);

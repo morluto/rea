@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { byteBoundedList } from "../boundedList.js";
-import { peImportsSchema, type PeImports } from "../native/peImports.js";
+import { peImportsSchema } from "../native/peImports.js";
 import { ok } from "../result.js";
 import { artifactSummaryViewFields } from "./analysisViewBase.js";
 import { boundedViewLimitations } from "./analysisViewCoverage.js";
@@ -54,19 +54,6 @@ export const peImportsSummarySchema = peImportsSchema
 
 const readReport = createAnalysisViewResultReader(peImportsSchema);
 
-const dllRows = (report: PeImports) => [
-  ...report.imports.map(({ name, functions }) => ({
-    name,
-    delay_load: false,
-    function_count: functions.length,
-  })),
-  ...report.delay_imports.map(({ name, functions }) => ({
-    name,
-    delay_load: true,
-    function_count: functions.length,
-  })),
-];
-
 /** Summarize retained PE import facts without reopening the image. */
 export const projectPeImportsView = (
   parent: AnalysisViewParent,
@@ -78,7 +65,13 @@ export const projectPeImportsView = (
   const parsed = readReport(parent);
   if (!parsed.ok) return parsed;
   const report = parsed.value;
-  const rows = dllRows(report);
+  const rows = (["imports", "delay_imports"] as const).flatMap((table) =>
+    report[table].map(({ name, functions }) => ({
+      name,
+      delay_load: table === "delay_imports",
+      function_count: functions.length,
+    })),
+  );
   const summary: z.output<typeof peImportsSummarySchema> = {
     artifact: report.artifact,
     format: report.format,

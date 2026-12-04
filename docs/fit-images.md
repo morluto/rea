@@ -132,10 +132,15 @@ larger `totalsize` fails as a memory limit. Store large images externally
 32-bit sizes and the resource bounds below, without loading the whole image
 into memory. A FIT may declare at most 1,024 images and 1,024
 configurations, and an image at most 8 hash nodes; the devicetree parser's
-node, property and depth bounds also apply. The sum of declared image sizes
-is bounded by the shared archive expansion budget. These are fixed resource
-bounds with no runtime override. Configurable ceilings are tracked in
+node, property and depth bounds also apply. These are fixed resource bounds
+with no runtime override; configurable ceilings are tracked in
 [#6176](https://github.com/morluto/rea/issues/6176).
+
+Every image is charged against `artifact_limits.expanded_bytes` before any is
+hashed, including images that share one range through `image-data`, because
+each is hashed and extracted separately. Omitted, the budget derives from the
+file size; see
+[analysis settings, limits, and recovery](reference/limits-and-recovery.md).
 
 ## Analyzing an image
 
