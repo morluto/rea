@@ -25,7 +25,7 @@ import {
   DEFAULT_WXAPKG_READER_LIMITS,
   type WxapkgReaderLimits,
 } from "../domain/artifactReaderLimits.js";
-import { wxapkgUnaccountedBytes } from "../domain/wxapkgFormat.js";
+import { unaccountedBytes } from "../domain/unaccountedBytes.js";
 import {
   readWxapkgFileTable,
   readWxapkgHeader,
@@ -240,7 +240,9 @@ export class WxapkgArtifactReader implements ArtifactReader {
         1024,
         members.length + Math.ceil(Number(declaredBytes) / CHUNK_BYTES),
       );
-    const unaccounted = wxapkgUnaccountedBytes(rowsEnd, initial.size, members);
+    // Unused index bytes, gaps between members and bytes after the last
+    // member are all unaccounted.
+    const unaccounted = unaccountedBytes(rowsEnd, initial.size, members);
     await this.#source.read(signal);
     this.#assertOpen(signal);
     this.#header = metadata;
