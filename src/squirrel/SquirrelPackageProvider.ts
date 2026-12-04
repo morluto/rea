@@ -5,6 +5,7 @@ import { dirname, join } from "node:path";
 import { SQUIRREL_PACKAGE_PROVIDER_IDENTITY } from "./SquirrelPackageProviderIdentity.js";
 import {
   parseSquirrelPackage,
+  SQUIRREL_BUNDLE_EXPANDED_BYTES,
   type SquirrelSiblingObservation,
 } from "./SquirrelPackageParser.js";
 import {
@@ -69,7 +70,9 @@ const squirrelFailure = (
         // allowances that no parameter of this tool raises.
         if (
           isParseLimit(failure, NUGET_NUPKG_FORMAT) ||
-          isParseLimit(failure, "pe")
+          isParseLimit(failure, "pe") ||
+          (isParseLimit(failure, SQUIRREL_PACKAGE_FORMAT) &&
+            failure.failure.limit.name === SQUIRREL_BUNDLE_EXPANDED_BYTES)
         ) {
           const { limit } = failure.failure;
           return fixedCeilingConstraint(
