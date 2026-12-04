@@ -13,7 +13,11 @@ import {
   type FixtureClass,
 } from "./delphiBinary.fixture.js";
 import { decodeDfm, dfmEventHandlers, type DfmBudget } from "./delphiDfm.js";
-import { scanDelphiVmts, type DelphiImageSegment } from "./delphiVmt.js";
+import {
+  DELPHI_VMT_LAYOUTS,
+  scanDelphiVmts,
+  type DelphiImageSegment,
+} from "./delphiVmt.js";
 
 const budget = (objects = 1000, properties = 1000): DfmBudget => ({
   objects,
@@ -195,6 +199,44 @@ describe("binary DFM forms", () => {
     expect(shared.properties).toBe(0);
   });
 
+  it.each([
+    ["list elements", { list: Array.from({ length: 500 }, () => true) }],
+    ["set elements", { set: Array.from({ length: 500 }, () => "x") }],
+    ["collection items", { collection: Array.from({ length: 500 }, () => []) }],
+  ] as const)(
+    "charges %s to the property budget before allocating them",
+    (_, value) => {
+      const stream = dfmStream({
+        className: "TForm1",
+        name: "Form1",
+        properties: [["Values", value]],
+      });
+      const shared = budget(1000, 10);
+      expect(decodeDfm(stream, 0, shared)).toMatchObject({
+        status: "stopped",
+        stop_reason: "max_form_properties",
+      });
+      expect(shared.properties).toBe(0);
+    },
+  );
+
+  it("keeps the smallest normal extended value", () => {
+    const extended = Buffer.alloc(10);
+    extended.writeBigUInt64LE(1n << 63n, 0);
+    extended.writeUInt16LE(16383 - 1022, 8);
+    const stream = Buffer.concat([
+      Buffer.from("TPF0\u0006TForm1\u0005Form1\u0004Tiny", "latin1"),
+      Buffer.from([5]),
+      extended,
+      Buffer.from([0, 0]),
+    ]);
+    const [root] = decodeDfm(stream, 0, budget()).objects;
+    expect(root?.properties[0]?.value).toMatchObject({
+      type: "float",
+      value: 2 ** -1022,
+    });
+  });
+
   it("refuses a stream without the TPF0 signature and unknown value types", () => {
     expect(
       decodeDfm(Buffer.from("object Form1: TForm1"), 0, budget()),
@@ -243,6 +285,17 @@ describe("PACKAGEINFO", () => {
       module_type: "package",
       producer: "c++builder",
       dcp_name: "pkg.bpi",
+    });
+  });
+
+  it("reports an unreadable DCP name as malformed", () => {
+    const payload = Buffer.concat([
+      packageInfoPayload(0x08000000, [], ["Unit1"]),
+      Buffer.from("\0pkg.bpi"),
+    ]);
+    expect(decodePackageInfo(payload, { offset: 0, bytes: 1 })).toMatchObject({
+      status: "malformed",
+      reason: "DCP name is unreadable.",
     });
   });
 
@@ -303,12 +356,13 @@ describe("Delphi VMT scan", () => {
         BigInt(FIXTURE_IMAGE_BASE),
         plus ? 8 : 4,
         100,
+        1000,
       );
       expect(scan).toMatchObject({
         layouts: [layout],
         candidates: 4,
         rejected: 0,
-        stopped: false,
+        stopReason: null,
       });
       const form = scan.classes.find((entry) => entry.name === "TForm1");
       expect(form).toEqual({
@@ -351,6 +405,7 @@ describe("Delphi VMT scan", () => {
       BigInt(FIXTURE_IMAGE_BASE),
       4,
       100,
+      1000,
     );
     expect(scan).toMatchObject({ candidates: 1, rejected: 1, classes: [] });
   });
@@ -362,9 +417,64 @@ describe("Delphi VMT scan", () => {
       BigInt(FIXTURE_IMAGE_BASE),
       4,
       2,
+      1000,
     );
-    expect(scan).toMatchObject({ stopped: true, rejected: 0 });
+    expect(scan).toMatchObject({ stopReason: "max_classes", rejected: 0 });
     expect(scan.classes).toHaveLength(2);
+  });
+
+  it("charges published rows to one allowance when classes share a table", async () => {
+    const image = delphiPeFixture({ classes });
+    const bytes = Buffer.from(image.bytes);
+    const { methodTable } = DELPHI_VMT_LAYOUTS.find(
+      (layout) => layout.id === "win32-22-slot",
+    )!;
+    const slot = (name: string) =>
+      image.codeOffset + image.vmtRva(name) - image.codeRva + methodTable;
+    // TObject and TComponent point at TForm1's two-entry method table.
+    const shared = bytes.readUInt32LE(slot("TForm1"));
+    bytes.writeUInt32LE(shared, slot("TObject"));
+    bytes.writeUInt32LE(shared, slot("TComponent"));
+    const scan = await scanDelphiVmts(
+      segmentsOf({ ...image, bytes }),
+      BigInt(FIXTURE_IMAGE_BASE),
+      4,
+      100,
+      3,
+    );
+    expect(scan.stopReason).toBe("max_published_members");
+    expect(
+      scan.classes.map((entry) => [
+        entry.name,
+        entry.published_methods.length + entry.published_fields.length,
+        entry.tables.methods,
+      ]),
+    ).toEqual([
+      ["TObject", 2, "decoded"],
+      ["TComponent", 1, "stopped"],
+      ["TForm1", 0, "stopped"],
+      ["TPluginForm", 0, "absent"],
+    ]);
+  });
+
+  it("rejects a method entry whose declared size runs past the section", async () => {
+    const image = delphiPeFixture({ classes });
+    const bytes = Buffer.from(image.bytes);
+    const last = bytes.indexOf("\u000cButton1Click", 0, "latin1");
+    bytes.writeUInt16LE(0xffff, last - 4 - 2);
+    const scan = await scanDelphiVmts(
+      segmentsOf({ ...image, bytes }),
+      BigInt(FIXTURE_IMAGE_BASE),
+      4,
+      100,
+      1000,
+    );
+    expect(scan.classes.find((entry) => entry.name === "TForm1")).toMatchObject(
+      {
+        published_methods: [{ name: "FormCreate" }],
+        tables: { methods: "malformed" },
+      },
+    );
   });
 });
 
