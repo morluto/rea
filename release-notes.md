@@ -382,6 +382,7 @@
 * **cli:** share formatting failure documents ([#16479](https://github.com/morluto/rea/issues/16479)) ([daa6a88](https://github.com/morluto/rea/commit/daa6a8842f134d055c4ad6493b46dc65568a32c1))
 * **cli:** share help row alignment ([#16336](https://github.com/morluto/rea/issues/16336)) ([ae19a87](https://github.com/morluto/rea/commit/ae19a87dd51e496b3aa44912137ee4b7b38f71e2))
 * **cli:** share help schema field projection ([#16470](https://github.com/morluto/rea/issues/16470)) ([515d9b6](https://github.com/morluto/rea/commit/515d9b6580edff6e6c4a399c0b6eca33db4fa4b4))
+* **cli:** share JSON Lines failure output ([#16529](https://github.com/morluto/rea/issues/16529)) ([fdac54f](https://github.com/morluto/rea/commit/fdac54f9bc86b97aa1342032d8fc6030c25af9ef))
 * **cli:** share JSON option text decoding ([#15842](https://github.com/morluto/rea/issues/15842)) ([6261699](https://github.com/morluto/rea/commit/62616992ebecc0b4c7700dab9ed94b7ec6dcae01))
 * **cli:** share managed inspection runner ([#16224](https://github.com/morluto/rea/issues/16224)) ([c9eaf85](https://github.com/morluto/rea/commit/c9eaf853bedc1aa71c67b9e32a046d6788de6dc5))
 * **cli:** share Markdown table key inventory ([#16381](https://github.com/morluto/rea/issues/16381)) ([33bffa3](https://github.com/morluto/rea/commit/33bffa3fe712f64b327a945c71acdf77d19dd1fb))
