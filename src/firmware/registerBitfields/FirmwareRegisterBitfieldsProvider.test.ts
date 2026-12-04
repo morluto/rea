@@ -298,3 +298,87 @@ describe("FirmwareRegisterBitfieldsProvider signed loads, wide aliases, and shar
     await provider.close();
   });
 });
+
+describe("FirmwareRegisterBitfieldsProvider field derivedFrom and indexed enum lookup", () => {
+  it("inherits field width, access, and enums on <field derivedFrom> and resolves thousands of same-field enum refs in O(1)", async () => {
+    const dir = await createTestTempDirectory("rea-fw-bitfields-v6-field-");
+    const provider = new FirmwareRegisterBitfieldsProvider({
+      fileSystem: { lstat: handleBackedLstat, realpath, open },
+    });
+
+    // Write 0x30 (bits [5:4] = 3) to 0x40000000 and 0x300 (bits [9:8] = 3) to 0x40000004
+    const fwPath = join(dir, "field_inherit.bin");
+    const fw = Buffer.alloc(20, 0);
+    fw.writeUInt32LE(0x4000_0537, 0); // lui a0, 0x40000
+    fw.writeUInt32LE(0x0300_0593, 4); // addi a1, x0, 0x30
+    fw.writeUInt32LE(0x00b5_2023, 8); // sw a1, 0(a0) -> SR (0x40000000)
+    fw.writeUInt32LE(0x3000_0613, 12); // addi a2, x0, 0x300
+    fw.writeUInt32LE(0x00c5_2223, 16); // sw a2, 4(a0) -> CR (0x40000004)
+    await writeFile(fwPath, fw);
+
+    const repeatedRefs = Array.from(
+      { length: 5000 },
+      () => `<enumeratedValues derivedFrom="E"/>`,
+    ).join("");
+    const svd = `<device><name>D</name><peripherals><peripheral><name>P</name><baseAddress>0x40000000</baseAddress><registers><register><name>SR</name><addressOffset>0</addressOffset><size>32</size><access>read-write</access><fields><field><name>SRC</name><bitOffset>0</bitOffset><bitWidth>2</bitWidth><access>read-only</access><enumeratedValues><name>E</name><enumeratedValue><name>IDLE</name><value>0</value></enumeratedValue><enumeratedValue><name>BUSY</name><value>3</value></enumeratedValue></enumeratedValues>${repeatedRefs}</field><field derivedFrom="SRC"><name>DST</name><bitOffset>4</bitOffset></field><field derivedFrom="NO_SUCH"><name>BAD</name><bitOffset>16</bitOffset></field></fields></register><register><name>CR</name><addressOffset>4</addressOffset><size>32</size><access>read-write</access><fields><field derivedFrom="SR.SRC"><name>MIRROR</name><bitOffset>8</bitOffset></field></fields></register></registers></peripheral></peripherals></device>`;
+
+    const res = await provider.inspect(
+      inspectFirmwareRegisterBitfieldsInputSchema.parse({
+        path: fwPath,
+        architecture: "riscv32",
+        base_address: "0x80000000",
+        svd_xml: svd,
+      }),
+    );
+    expect(res.ok).toBe(true);
+    if (res.ok) {
+      expect(res.value.operations[0]).toMatchObject({
+        register_name: "SR",
+        decoded_fields: [
+          {
+            field_name: "SRC",
+            bit_range: "[1:0]",
+            numeric_value: "0x0",
+            enumerated_name: "IDLE",
+          },
+          {
+            field_name: "DST",
+            bit_range: "[5:4]",
+            numeric_value: "0x3",
+            enumerated_name: "BUSY",
+          },
+        ],
+      });
+      expect(res.value.operations[1]).toMatchObject({
+        register_name: "CR",
+        decoded_fields: [
+          {
+            field_name: "MIRROR",
+            bit_range: "[9:8]",
+            numeric_value: "0x3",
+            enumerated_name: "BUSY",
+          },
+        ],
+      });
+      expect(res.value.anomalies).toEqual([
+        expect.objectContaining({
+          code: "write_to_read_only_bitfield",
+          detail: expect.stringContaining("P.SR.SRC"),
+        }),
+        expect.objectContaining({
+          code: "write_to_read_only_bitfield",
+          detail: expect.stringContaining("P.SR.DST"),
+        }),
+        expect.objectContaining({
+          code: "write_to_read_only_bitfield",
+          detail: expect.stringContaining("P.CR.MIRROR"),
+        }),
+      ]);
+      expect(res.value.limitations).toContain(
+        "Skipped 1 unresolved or cyclic CMSIS-SVD derivedFrom reference(s): P.SR.BAD->NO_SUCH.",
+      );
+    }
+
+    await provider.close();
+  });
+});

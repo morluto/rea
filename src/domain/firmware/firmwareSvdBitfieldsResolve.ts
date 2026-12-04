@@ -7,7 +7,14 @@ import type {
 } from "./firmwareSvdBitfields.js";
 import { assembleCatalogAddressMapSteps } from "./firmwareSvdAddressMap.js";
 import { resolveCatalogFieldEnumsSteps } from "./firmwareSvdEnumResolve.js";
-import { maskRange64 } from "./firmwareSvdValueParsers.js";
+import {
+  resolveCatalogDerivedFieldsSteps,
+  type SvdFieldItem,
+} from "./firmwareSvdFieldResolve.js";
+import {
+  mergeFieldItemsMapSteps,
+  summarizeConcreteFields,
+} from "./firmwareSvdFieldXml.js";
 
 interface PeriphDefaults {
   readonly access: SvdAccessMode;
@@ -18,6 +25,7 @@ export interface SvdCharBudget {
   readonly maxExpandedChars: number;
   usedChars: number;
   hasDerivedEnum?: boolean;
+  hasDerivedField?: boolean;
 }
 
 export const chargeSvdChars = (
@@ -50,6 +58,7 @@ export interface RawRegisterEntry {
   readonly derivedFrom: string | null;
   readonly hasOwnFields: boolean;
   readonly ownFields: readonly SvdBitfieldSpec[];
+  readonly ownFieldItems?: readonly SvdFieldItem[];
 }
 
 export interface ResolvedRegisterEntry {
@@ -61,6 +70,7 @@ export interface ResolvedRegisterEntry {
   readonly maxFieldMsb: number;
   readonly allFieldsHaveExplicitAccess: boolean;
   readonly fields: readonly SvdBitfieldSpec[];
+  readonly fieldItems?: readonly SvdFieldItem[];
 }
 
 export interface RawPeriph {
@@ -94,6 +104,7 @@ interface ResolveContext {
 
 interface MergedFieldsSummary {
   readonly fields: readonly SvdBitfieldSpec[];
+  readonly fieldItems?: readonly SvdFieldItem[];
   readonly definedMask: bigint;
   readonly maxFieldMsb: number;
   readonly allFieldsHaveExplicitAccess: boolean;
@@ -123,7 +134,7 @@ const copyFilteredFieldSliceSteps = function* (
 function* mergeRegisterFieldsSteps(
   ctx: ResolveContext,
   baseResolved: ResolvedRegisterEntry | null,
-  ownFields: readonly SvdBitfieldSpec[],
+  raw: RawRegisterEntry,
   spec: { readonly byteWidth: number; readonly regAccess: SvdAccessMode },
 ): Generator<
   "step",
@@ -131,7 +142,12 @@ function* mergeRegisterFieldsSteps(
   void
 > {
   const maxBit = spec.byteWidth * 8;
+  const ownFields = raw.hasOwnFields ? raw.ownFields : [];
+  const ownItems = raw.hasOwnFields ? raw.ownFieldItems : undefined;
+  const hasPendingDerived =
+    baseResolved?.fieldItems !== undefined || ownItems !== undefined;
   if (
+    !hasPendingDerived &&
     ownFields.length === 0 &&
     baseResolved !== null &&
     baseResolved.maxFieldMsb < maxBit &&
@@ -139,6 +155,16 @@ function* mergeRegisterFieldsSteps(
       baseResolved.allFieldsHaveExplicitAccess)
   ) {
     return ok(baseResolved);
+  }
+  let mergedItems: readonly SvdFieldItem[] | undefined;
+  if (hasPendingDerived) {
+    const itemsRes = yield* mergeFieldItemsMapSteps(
+      ctx.budget,
+      { baseResolved, ownItems, ownFields },
+      { maxBit, regAccess: spec.regAccess },
+    );
+    if (!itemsRes.ok) return itemsRes;
+    mergedItems = itemsRes.value;
   }
   const dst = {
     maxBit,
@@ -153,17 +179,10 @@ function* mergeRegisterFieldsSteps(
   if (baseLim !== null) return err(baseLim);
   const ownLim = yield* copyFilteredFieldSliceSteps(ctx, ownFields, dst);
   if (ownLim !== null) return err(ownLim);
-
-  const fields = [...dst.byName.values()].sort((a, b) => a.lsb - b.lsb);
-  let definedMask = 0n;
-  let maxFieldMsb = -1;
-  let allFieldsHaveExplicitAccess = true;
-  for (const f of fields) {
-    definedMask |= maskRange64(f.lsb, f.msb);
-    if (f.msb > maxFieldMsb) maxFieldMsb = f.msb;
-    if (f.ownAccess === null) allFieldsHaveExplicitAccess = false;
-  }
-  return ok({ fields, definedMask, maxFieldMsb, allFieldsHaveExplicitAccess });
+  return ok({
+    ...summarizeConcreteFields(dst.byName, hasPendingDerived),
+    ...(mergedItems === undefined ? {} : { fieldItems: mergedItems }),
+  });
 }
 
 type ResolveTask =
@@ -241,12 +260,10 @@ function* finalizeResolvedRegisterSteps(
     baseResolved?.byteWidth ??
     raw.clusterByteWidth ??
     pDef.byteWidth;
-  const merged = yield* mergeRegisterFieldsSteps(
-    ctx,
-    baseResolved,
-    raw.hasOwnFields ? raw.ownFields : [],
-    { byteWidth, regAccess },
-  );
+  const merged = yield* mergeRegisterFieldsSteps(ctx, baseResolved, raw, {
+    byteWidth,
+    regAccess,
+  });
   if (!merged.ok) return merged.error;
   scope.localResolved.set(raw.regName, {
     regName: raw.regName,
@@ -257,6 +274,9 @@ function* finalizeResolvedRegisterSteps(
     maxFieldMsb: merged.value.maxFieldMsb,
     allFieldsHaveExplicitAccess: merged.value.allFieldsHaveExplicitAccess,
     fields: merged.value.fields,
+    ...(merged.value.fieldItems === undefined
+      ? {}
+      : { fieldItems: merged.value.fieldItems }),
   });
   return null;
 }
@@ -480,6 +500,13 @@ export function* buildResolvedSvdCatalogSteps(
     const merged = yield* resolvePeripheralMapSteps(ctx, p);
     if (!merged.ok) return merged;
   }
+  const fieldLim = yield* resolveCatalogDerivedFieldsSteps(
+    rawList,
+    ctx.periphMemo,
+    ctx.unresolved,
+    ctx.budget,
+  );
+  if (fieldLim !== null) return err(fieldLim);
   const enumLim = yield* resolveCatalogFieldEnumsSteps(
     rawList,
     ctx.periphMemo,

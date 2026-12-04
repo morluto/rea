@@ -13,6 +13,11 @@ import {
   type SvdCharBudget,
 } from "./firmwareSvdBitfieldsResolve.js";
 import {
+  findEarlierBlockIndex,
+  indexBlocksByName,
+  recordUniqueEnumItem,
+} from "./firmwareSvdFieldXml.js";
+import {
   EMPTY_ENUM_MAP,
   assembleFieldEnumsFromResolvedBlocksSteps,
   chargeBulkChars,
@@ -48,18 +53,6 @@ interface PeriphEnumIndex {
   readonly by1Part: Map<string, UniqueLoc>;
 }
 
-const recordUniqueItem = <T extends { readonly block: SvdRawEnumBlock }>(
-  map: Map<string, T | "AMBIGUOUS">,
-  key: string,
-  item: T,
-): void => {
-  const prev = map.get(key);
-  if (prev === undefined) map.set(key, item);
-  else if (prev !== "AMBIGUOUS" && prev.block !== item.block) {
-    map.set(key, "AMBIGUOUS");
-  }
-};
-
 const toLoc = (
   pName: string,
   rName: string,
@@ -73,14 +66,13 @@ const toLoc = (
 
 function* getFieldArraySummarySteps(
   fields: readonly SvdBitfieldSpec[],
-  summaryMap: WeakMap<readonly SvdBitfieldSpec[], FieldArrayEnumSummary>,
-  budget: SvdCharBudget,
+  state: Pick<EnumResolveState, "summaryMap" | "blockIndexMap" | "budget">,
 ): Generator<
   "step",
   Result<FieldArrayEnumSummary, ParseFailureError<"limit">>,
   void
 > {
-  const cached = summaryMap.get(fields);
+  const cached = state.summaryMap.get(fields);
   if (cached !== undefined) return ok(cached);
 
   const byFieldAndEnum = new Map<string, FoundEnumBlock>();
@@ -94,7 +86,9 @@ function* getFieldArraySummarySteps(
     if ((++steps & 0x1ff) === 0) yield "step";
     const blocks = field.rawEnumBlocks;
     if (blocks === undefined || blocks.length === 0) continue;
+    indexBlocksByName(blocks, state.blockIndexMap);
     for (let i = 0; i < blocks.length; i += 1) {
+      if ((++steps & 0x1ff) === 0) yield "step";
       const b = blocks[i]!;
       if (b.derivedFrom !== null) {
         hasDerived = true;
@@ -102,7 +96,10 @@ function* getFieldArraySummarySteps(
         if (dotCount < 2) hasRegisterLocalDerived = true;
       }
       if (b.name === null) continue;
-      const lim = chargeSvdChars(budget, field.name.length + b.name.length + 8);
+      const lim = chargeSvdChars(
+        state.budget,
+        field.name.length + b.name.length + 8,
+      );
       if (lim !== null) return err(lim);
       const found: FoundEnumBlock = {
         fName: field.name,
@@ -111,7 +108,7 @@ function* getFieldArraySummarySteps(
         block: b,
       };
       byFieldAndEnum.set(compositeKey([field.name, b.name]), found);
-      recordUniqueItem(byEnumInReg, b.name, found);
+      recordUniqueEnumItem(byEnumInReg, b.name, found);
       namedBlocks.push(found);
     }
   }
@@ -123,7 +120,7 @@ function* getFieldArraySummarySteps(
     byEnumInReg,
     namedBlocks,
   };
-  summaryMap.set(fields, summary);
+  state.summaryMap.set(fields, summary);
   return ok(summary);
 }
 
@@ -133,6 +130,10 @@ interface EnumResolveState {
   readonly summaryMap: WeakMap<
     readonly SvdBitfieldSpec[],
     FieldArrayEnumSummary
+  >;
+  readonly blockIndexMap: WeakMap<
+    readonly SvdRawEnumBlock[],
+    ReadonlyMap<string, readonly number[]>
   >;
   readonly periphIndex: Map<string, PeriphEnumIndex>;
   readonly globalBy1Part: Map<string, UniqueLoc>;
@@ -155,11 +156,7 @@ function* populateEnumIndicesSteps(
 
     for (const r of regMap.values()) {
       if ((++state.steps & 0x3ff) === 0) yield "step";
-      const sumRes = yield* getFieldArraySummarySteps(
-        r.fields,
-        state.summaryMap,
-        state.budget,
-      );
+      const sumRes = yield* getFieldArraySummarySteps(r.fields, state);
       if (!sumRes.ok) return sumRes.error;
       if (
         seenPeriphArrays.has(r.fields) ||
@@ -180,9 +177,13 @@ function* populateEnumIndicesSteps(
         );
         if (lim !== null) return lim;
         const loc = toLoc(p.name, r.regName, found);
-        recordUniqueItem(pIdx.by2Part, compositeKey([found.fName, eName]), loc);
-        recordUniqueItem(pIdx.by1Part, eName, loc);
-        if (isNewGlobal) recordUniqueItem(state.globalBy1Part, eName, loc);
+        recordUniqueEnumItem(
+          pIdx.by2Part,
+          compositeKey([found.fName, eName]),
+          loc,
+        );
+        recordUniqueEnumItem(pIdx.by1Part, eName, loc);
+        if (isNewGlobal) recordUniqueEnumItem(state.globalBy1Part, eName, loc);
       }
     }
   }
@@ -190,21 +191,22 @@ function* populateEnumIndicesSteps(
 }
 
 const findEarlierInSameField = (
+  state: EnumResolveState,
   origin: EnumBlockLoc,
   eName: string,
 ): EnumBlockLoc | null => {
-  for (let j = origin.blockIndex - 1; j >= 0; j -= 1) {
-    const cand = origin.fBlocks[j]!;
-    if (cand.name === eName) {
-      return toLoc(origin.pName, origin.rName, {
+  const j = findEarlierBlockIndex(
+    state.blockIndexMap.get(origin.fBlocks)?.get(eName),
+    origin.blockIndex,
+  );
+  return j === null
+    ? null
+    : toLoc(origin.pName, origin.rName, {
         fName: origin.fName,
         fBlocks: origin.fBlocks,
         blockIndex: j,
-        block: cand,
+        block: origin.fBlocks[j]!,
       });
-    }
-  }
-  return null;
 };
 
 const findInRegister = (
@@ -257,7 +259,7 @@ function* lookupDerivedEnumTargetSteps(
   const parts = ref.split(".");
   if (parts.length === 1) {
     const eName = parts[0]!;
-    const sameField = findEarlierInSameField(origin, eName);
+    const sameField = findEarlierInSameField(state, origin, eName);
     if (sameField !== null) return sameField;
     const originReg = state.periphMemo.get(origin.pName)?.get(origin.rName);
     const inReg =
@@ -276,7 +278,7 @@ function* lookupDerivedEnumTargetSteps(
   if (parts.length === 2) {
     const [fName, eName] = [parts[0]!, parts[1]!];
     if (fName === origin.fName) {
-      const sameField = findEarlierInSameField(origin, eName);
+      const sameField = findEarlierInSameField(state, origin, eName);
       if (sameField !== null) return sameField;
     } else {
       const inReg = findInRegister(state, {
@@ -411,6 +413,7 @@ function* resolveFieldDerivedEnumsSteps(
     readonly resolved: ReadonlyMap<bigint, string>;
   }[] = [];
   for (let i = 0; i < blocks.length; i += 1) {
+    if ((++state.steps & 0x3ff) === 0) yield "step";
     const block = blocks[i]!;
     const loc = toLoc(scope.pName, scope.rName, {
       fName: field.name,
@@ -468,6 +471,7 @@ export function* resolveCatalogFieldEnumsSteps(
     rawList,
     periphMemo,
     summaryMap: new WeakMap(),
+    blockIndexMap: new WeakMap(),
     periphIndex: new Map(),
     globalBy1Part: new Map(),
     blockMemo: new Map(),

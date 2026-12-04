@@ -23,11 +23,12 @@ import {
   type RawRegisterEntry,
   type SvdCharBudget,
 } from "./firmwareSvdBitfieldsResolve.js";
+import type { SvdFieldItem } from "./firmwareSvdFieldResolve.js";
+import { parseRegisterOwnFieldsSteps } from "./firmwareSvdFieldXml.js";
 import {
   chargeBulkChars,
   parseDimSpec,
   parseExplicitByteWidth,
-  parseRegisterOwnFieldsSteps,
   parseSvdAccess,
   parseSvdUint,
   textOf,
@@ -109,6 +110,7 @@ interface SvdRegisterTemplate {
   readonly derivedAttr: string;
   readonly hasOwnFields: boolean;
   readonly ownFields: readonly SvdBitfieldSpec[];
+  readonly ownFieldItems?: readonly SvdFieldItem[];
 }
 
 interface SvdClusterTemplate {
@@ -165,6 +167,9 @@ function* parseScopeTemplateSteps(
       derivedAttr,
       hasOwnFields: parsedFields.value.hasOwnFields,
       ownFields: parsedFields.value.fields,
+      ...(parsedFields.value.fieldItems === undefined
+        ? {}
+        : { ownFieldItems: parsedFields.value.fieldItems }),
     });
   }
   const clusters: SvdClusterTemplate[] = [];
@@ -226,6 +231,9 @@ const instantiateRegisterTemplate = (
       derivedFrom: resolvedDerived,
       hasOwnFields: reg.hasOwnFields,
       ownFields: reg.ownFields,
+      ...(reg.ownFieldItems === undefined
+        ? {}
+        : { ownFieldItems: reg.ownFieldItems }),
     });
   }
   return null;
