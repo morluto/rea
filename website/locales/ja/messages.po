@@ -16008,6 +16008,19 @@ msgstr ""
 " Freeも、IDAでアプリを開いた状態で、別途の無料プラグインを通じて使えます。その逆コンパイラーはHex-Raysのクラウドで動作します。IDA "
 "ProとHopperのライセンスは有料です。{ph0}ネイティブ解析をセットアップする{ph1}。"
 
+#. Offer this page in your own language and name it, for example Ver esta
+#. página em português.
+#: scripts/website_i18n.py
+msgctxt "runtime"
+msgid "View this page in English"
+msgstr "このページを日本語で表示"
+
+#. Accessible name of the button that hides the language offer.
+#: scripts/website_i18n.py
+msgctxt "runtime"
+msgid "Dismiss"
+msgstr "閉じる"
+
 #, python-brace-format
 #~ msgctxt "page:faq/index.html"
 #~ msgid ""

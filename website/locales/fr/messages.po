@@ -17822,6 +17822,19 @@ msgstr ""
 "cloud de Hex-Rays. IDA Pro et une licence Hopper sont des options payantes. "
 "{ph0}Configurer l'analyse native{ph1}."
 
+#. Offer this page in your own language and name it, for example Ver esta
+#. página em português.
+#: scripts/website_i18n.py
+msgctxt "runtime"
+msgid "View this page in English"
+msgstr "Voir cette page en français"
+
+#. Accessible name of the button that hides the language offer.
+#: scripts/website_i18n.py
+msgctxt "runtime"
+msgid "Dismiss"
+msgstr "Fermer"
+
 #, python-brace-format
 #~ msgctxt "page:faq/index.html"
 #~ msgid ""

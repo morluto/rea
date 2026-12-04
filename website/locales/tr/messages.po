@@ -17549,6 +17549,19 @@ msgstr ""
 "çalışır; decompiler’ı Hex-Rays’in bulutunda çalışır. IDA Pro ve Hopper "
 "lisansı ücretli seçeneklerdir. {ph0}Yerel analizi kurun{ph1}."
 
+#. Offer this page in your own language and name it, for example Ver esta
+#. página em português.
+#: scripts/website_i18n.py
+msgctxt "runtime"
+msgid "View this page in English"
+msgstr "Bu sayfayı Türkçe görüntüleyin"
+
+#. Accessible name of the button that hides the language offer.
+#: scripts/website_i18n.py
+msgctxt "runtime"
+msgid "Dismiss"
+msgstr "Kapat"
+
 #, python-brace-format
 #~ msgctxt "page:faq/index.html"
 #~ msgid ""

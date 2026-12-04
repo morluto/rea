@@ -17454,6 +17454,19 @@ msgstr ""
 "giấy phép Hopper là các lựa chọn trả phí. {ph0}Thiết lập phân tích mã "
 "native{ph1}."
 
+#. Offer this page in your own language and name it, for example Ver esta
+#. página em português.
+#: scripts/website_i18n.py
+msgctxt "runtime"
+msgid "View this page in English"
+msgstr "Xem trang này bằng tiếng Việt"
+
+#. Accessible name of the button that hides the language offer.
+#: scripts/website_i18n.py
+msgctxt "runtime"
+msgid "Dismiss"
+msgstr "Đóng"
+
 #, python-brace-format
 #~ msgctxt "page:faq/index.html"
 #~ msgid ""

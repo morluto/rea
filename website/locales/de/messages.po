@@ -17851,6 +17851,19 @@ msgstr ""
 "Rays. IDA Pro und eine Hopper-Lizenz sind kostenpflichtig. {ph0}Native "
 "Analyse einrichten{ph1}."
 
+#. Offer this page in your own language and name it, for example Ver esta
+#. página em português.
+#: scripts/website_i18n.py
+msgctxt "runtime"
+msgid "View this page in English"
+msgstr "Diese Seite auf Deutsch ansehen"
+
+#. Accessible name of the button that hides the language offer.
+#: scripts/website_i18n.py
+msgctxt "runtime"
+msgid "Dismiss"
+msgstr "Schließen"
+
 #, python-brace-format
 #~ msgctxt "page:faq/index.html"
 #~ msgid ""

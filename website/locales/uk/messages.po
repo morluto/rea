@@ -17573,6 +17573,19 @@ msgstr ""
 "відкрито в IDA; її декомпілятор працює в хмарі Hex-Rays. IDA Pro та ліцензія"
 " Hopper — платні варіанти. {ph0}Налаштування аналізу машинного коду{ph1}."
 
+#. Offer this page in your own language and name it, for example Ver esta
+#. página em português.
+#: scripts/website_i18n.py
+msgctxt "runtime"
+msgid "View this page in English"
+msgstr "Відкрити цю сторінку українською"
+
+#. Accessible name of the button that hides the language offer.
+#: scripts/website_i18n.py
+msgctxt "runtime"
+msgid "Dismiss"
+msgstr "Закрити"
+
 #, python-brace-format
 #~ msgctxt "page:faq/index.html"
 #~ msgid ""

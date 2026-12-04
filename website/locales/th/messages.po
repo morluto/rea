@@ -17326,6 +17326,19 @@ msgstr ""
 "ของมันทำงานบนคลาวด์ของ Hex-Rays ส่วน IDA Pro และสัญญาอนุญาต Hopper "
 "เป็นตัวเลือกแบบเสียเงิน {ph0}ตั้งค่าการวิเคราะห์เนทีฟ{ph1}"
 
+#. Offer this page in your own language and name it, for example Ver esta
+#. página em português.
+#: scripts/website_i18n.py
+msgctxt "runtime"
+msgid "View this page in English"
+msgstr "ดูหน้านี้เป็นภาษาไทย"
+
+#. Accessible name of the button that hides the language offer.
+#: scripts/website_i18n.py
+msgctxt "runtime"
+msgid "Dismiss"
+msgstr "ปิด"
+
 #, python-brace-format
 #~ msgctxt "page:faq/index.html"
 #~ msgid ""

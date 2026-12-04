@@ -16449,6 +16449,19 @@ msgstr ""
 "정합니다). IDA Free도 앱을 IDA에 연 상태에서 별도의 무료 플러그인을 통해 사용할 수 있으며, 이때 디컴파일러는 Hex-"
 "Rays의 클라우드에서 실행됩니다. IDA Pro와 Hopper 라이선스는 유료입니다. {ph0}네이티브 분석 설정하기{ph1}."
 
+#. Offer this page in your own language and name it, for example Ver esta
+#. página em português.
+#: scripts/website_i18n.py
+msgctxt "runtime"
+msgid "View this page in English"
+msgstr "이 페이지를 한국어로 보기"
+
+#. Accessible name of the button that hides the language offer.
+#: scripts/website_i18n.py
+msgctxt "runtime"
+msgid "Dismiss"
+msgstr "닫기"
+
 #, python-brace-format
 #~ msgctxt "page:faq/index.html"
 #~ msgid ""

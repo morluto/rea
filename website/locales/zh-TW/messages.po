@@ -15993,6 +15993,19 @@ msgstr ""
 " 也可以透過一個單獨的免費外掛使用，需要在 IDA 中開啟你的應用程式；它的反編譯器在 Hex-Rays 的雲端執行。IDA Pro 和 Hopper "
 "授權屬於付費選項。{ph0}設定原生分析{ph1}。"
 
+#. Offer this page in your own language and name it, for example Ver esta
+#. página em português.
+#: scripts/website_i18n.py
+msgctxt "runtime"
+msgid "View this page in English"
+msgstr "以繁體中文檢視此頁面"
+
+#. Accessible name of the button that hides the language offer.
+#: scripts/website_i18n.py
+msgctxt "runtime"
+msgid "Dismiss"
+msgstr "關閉"
+
 #, python-brace-format
 #~ msgctxt "page:faq/index.html"
 #~ msgid ""

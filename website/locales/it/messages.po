@@ -17744,6 +17744,19 @@ msgstr ""
 "licenza di Hopper sono opzioni a pagamento. {ph0}Configura l'analisi "
 "nativa{ph1}."
 
+#. Offer this page in your own language and name it, for example Ver esta
+#. página em português.
+#: scripts/website_i18n.py
+msgctxt "runtime"
+msgid "View this page in English"
+msgstr "Visualizza questa pagina in italiano"
+
+#. Accessible name of the button that hides the language offer.
+#: scripts/website_i18n.py
+msgctxt "runtime"
+msgid "Dismiss"
+msgstr "Chiudi"
+
 #, python-brace-format
 #~ msgctxt "page:faq/index.html"
 #~ msgid ""

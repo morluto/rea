@@ -17623,6 +17623,19 @@ msgstr ""
 "IDA; decompiler-nya berjalan di cloud Hex-Rays. IDA Pro dan lisensi Hopper "
 "adalah pilihan berbayar. {ph0}Siapkan analisis native{ph1}."
 
+#. Offer this page in your own language and name it, for example Ver esta
+#. página em português.
+#: scripts/website_i18n.py
+msgctxt "runtime"
+msgid "View this page in English"
+msgstr "Lihat halaman ini dalam Bahasa Indonesia"
+
+#. Accessible name of the button that hides the language offer.
+#: scripts/website_i18n.py
+msgctxt "runtime"
+msgid "Dismiss"
+msgstr "Tutup"
+
 #, python-brace-format
 #~ msgctxt "page:faq/index.html"
 #~ msgid ""

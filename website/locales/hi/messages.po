@@ -17389,6 +17389,19 @@ msgstr ""
 "डीकंपाइलर Hex-Rays के क्लाउड में चलता है। IDA Pro और Hopper लाइसेंस पैसे "
 "वाले विकल्प हैं। {ph0}नेटिव एनालिसिस सेट अप करें{ph1}।"
 
+#. Offer this page in your own language and name it, for example Ver esta
+#. página em português.
+#: scripts/website_i18n.py
+msgctxt "runtime"
+msgid "View this page in English"
+msgstr "यह पेज हिन्दी में देखें"
+
+#. Accessible name of the button that hides the language offer.
+#: scripts/website_i18n.py
+msgctxt "runtime"
+msgid "Dismiss"
+msgstr "बंद करें"
+
 #, python-brace-format
 #~ msgctxt "page:faq/index.html"
 #~ msgid ""
