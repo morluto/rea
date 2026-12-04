@@ -4,7 +4,7 @@ import { byteToHex } from "../../kernel/byteToHex.js";
 import type {
   Esp8266ImageMetadata,
   EspImageMetadata,
-} from "../artifactFormatMetadata.js";
+} from "../formatMetadata/firmwareMetadata.js";
 import { err, ok, type Result } from "../result.js";
 import {
   deriveEsp8266Image,
@@ -59,7 +59,7 @@ export type EspImageRecognition = "esp-image" | "esp8266";
 
 /** A whole-image refusal; no partial facts accompany it. */
 export interface EspImageFailure {
-  readonly kind: "format" | "unsupported";
+  readonly kind: "malformed" | "unsupported";
   readonly message: string;
 }
 
@@ -148,7 +148,7 @@ export const admitEsp8266ImageHeader = (
   const held = Math.min(header.length, fileSize);
   if (held < ESP8266_IMAGE_HEADER_BYTES)
     return err({
-      kind: "format",
+      kind: "malformed",
       message: `ESP8266 image header needs ${String(ESP8266_IMAGE_HEADER_BYTES)} bytes; the file holds ${String(held)}`,
     });
   if (header[0] === ESP8266_V2_MAGIC)
@@ -159,13 +159,13 @@ export const admitEsp8266ImageHeader = (
     });
   if (header[0] !== ESP_IMAGE_MAGIC)
     return err({
-      kind: "format",
+      kind: "malformed",
       message: `ESP8266 image header needs magic 0xe9; the file begins with 0x${byteToHex(header[0] ?? 0)}`,
     });
   const count = header[1] ?? 0;
   if (count > ESP_IMAGE_MAX_SEGMENTS)
     return err({
-      kind: "format",
+      kind: "malformed",
       message: `ESP8266 image header declares ${String(count)} segments; esptool accepts at most ${String(ESP_IMAGE_MAX_SEGMENTS)}`,
     });
   return ok(null);
@@ -200,7 +200,7 @@ const ESP32_LAYOUT: EspImageLayout<EspImageMetadata> = {
     return recognized === "esp8266"
       ? { kind: "unsupported", message: ESP8266_REFUSAL }
       : {
-          kind: "format",
+          kind: "malformed",
           message:
             "ESP image header is not recognized: it needs magic 0xe9, at most 16 segments, ESP-IDF flash mode and speed codes, and a hash_appended byte of 0 or 1",
         };
@@ -319,12 +319,12 @@ class StreamingEspImageDecoder<
     const { label } = this.#layout;
     if (!this.satisfied && this.#position !== this.#fileSize)
       return err({
-        kind: "format",
+        kind: "malformed",
         message: `${label} input ended at offset ${offsetText(this.#position)}, before the admitted size ${offsetText(this.#fileSize)}`,
       });
     if (this.#stage === "header")
       return err({
-        kind: "format",
+        kind: "malformed",
         message: `${label} header needs ${String(this.#layout.headerBytes)} bytes; the file holds ${String(this.#position)}`,
       });
     return ok(

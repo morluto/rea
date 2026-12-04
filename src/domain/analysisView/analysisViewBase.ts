@@ -1,6 +1,9 @@
 import { z } from "zod";
 import { digestSchema, prefixedDigestSchema } from "../digests.js";
-import { analysisViewCoverageSchema } from "./analysisViewCoverage.js";
+import {
+  analysisViewCoverageSchema,
+  completeWithinViewCoverage,
+} from "./analysisViewCoverage.js";
 import { summaryViewSchema } from "./analysisViewShape.js";
 
 export const artifactSchema = z.strictObject({
@@ -28,3 +31,18 @@ export const summaryViewResultBase = {
   view: summaryViewSchema,
   ...viewResultBaseFields,
 } as const;
+
+/** Project artifact identity, summary context, and coverage of retained members. */
+export const artifactSummaryViewFields = <
+  Context extends { readonly artifact: z.output<typeof artifactSchema> },
+>(
+  view: z.output<typeof summaryViewSchema>,
+  context: Context,
+  examined = 1,
+) => ({
+  kind: "summary" as const,
+  view,
+  artifact: { path: context.artifact.path, sha256: context.artifact.sha256 },
+  summary: context,
+  coverage: completeWithinViewCoverage(examined),
+});

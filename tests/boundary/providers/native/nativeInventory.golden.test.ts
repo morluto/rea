@@ -1,4 +1,7 @@
-import { inspectSignatureSchema } from "../../../../src/domain/native/nativeInspection.js";
+import {
+  inspectMachoSchema,
+  inspectSignatureSchema,
+} from "../../../../src/domain/native/nativeInspection.js";
 import { readFile, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it } from "vitest";
@@ -944,12 +947,117 @@ it("keeps a chained row unknown when its ordinal is outside the import table", (
   ]);
 });
 
+it("separates a printed chained bind addend from the import-table name", () => {
+  // Installed dyld_info rows from macOS 27.2 /usr/bin/certtool (arm64e).
+  const output = [
+    "      0x0000  __ZTVN10__cxxabiv117__class_type_infoE+0x10  (from libc++)",
+    "      0x0001  __ZTISt9exception  (from libc++)",
+    "      0x0002  _fixture_weak+0x8 [weak-import] (from libFixture)",
+    "      0x0003  _fixture_data+0x1F881F67  (from libFixture)",
+    "      0x0004  _fixture_data  (from libFixture)",
+  ].join("\n");
+  const table = [
+    "__ZTVN10__cxxabiv117__class_type_infoE",
+    "__ZTISt9exception",
+    "_fixture_weak",
+    "_fixture_data",
+    "_fixture_data",
+  ];
+  expect(parseDyldImports(output, true)).toMatchObject({
+    needsNameInventory: true,
+    needsImportTable: true,
+  });
+  const exact = (
+    name: string,
+    addend: string | null,
+    source: string,
+    weak: boolean | null = null,
+  ) => ({
+    name,
+    raw_name: null,
+    name_status: "exact",
+    addend,
+    address: null,
+    weak,
+    reexport: null,
+    source,
+  });
+  expect(parseDyldImports(output, true, undefined, table)).toEqual({
+    needsNameInventory: false,
+    needsImportTable: false,
+    items: [
+      exact("__ZTVN10__cxxabiv117__class_type_infoE", "0x10", "libc++"),
+      exact("__ZTISt9exception", null, "libc++"),
+      exact("_fixture_weak", "0x8", "libFixture", true),
+      exact("_fixture_data", "0x1F881F67", "libFixture"),
+      exact("_fixture_data", null, "libFixture"),
+    ],
+  });
+});
+
+it("asks for the import table when only a one-space chained row has a suffix", () => {
+  const output = "      0x0000 _fixture_data+0x4  (from libFixture)";
+  expect(parseDyldImports(output, true)).toMatchObject({
+    needsNameInventory: false,
+    needsImportTable: true,
+    items: [{ name: null, raw_name: "_fixture_data+0x4" }],
+  });
+  expect(
+    parseDyldImports(output, true, undefined, ["_fixture_data"]).items,
+  ).toMatchObject([
+    { name: "_fixture_data", name_status: "exact", addend: "0x4" },
+  ]);
+  // Unchained rows print no ordinal, so a suffix there is part of the name.
+  expect(
+    parseDyldImports("      _literal+0x4  (from libFixture)", false),
+  ).toMatchObject({ needsImportTable: false });
+});
+
+it("keeps a literal suffix and an unmatched table name apart from an addend", () => {
+  const output = [
+    "      0x0000  _literal+0x4  (from libFixture)",
+    "      0x0001  _other+0x4  (from libFixture)",
+    "      0x0002  _fixture_data+0x  (from libFixture)",
+    "      0x0003  _fixture_data+0x4-  (from libFixture)",
+    "      0x0004  _fixture_data+0X4  (from libFixture)",
+  ].join("\n");
+  expect(
+    parseDyldImports(output, true, undefined, [
+      "_literal+0x4",
+      "_fixture_data",
+      "_fixture_data",
+      "_fixture_data",
+      "_fixture_data",
+    ]).items,
+  ).toMatchObject([
+    // The table proves the suffix belongs to the name.
+    { name: "_literal+0x4", name_status: "exact", addend: null },
+    // A different table name leaves the row unknown rather than renamed.
+    {
+      name: null,
+      raw_name: "0x0001  _other+0x4  (from libFixture)",
+      name_status: "ambiguous",
+      addend: null,
+    },
+    { name: null, name_status: "ambiguous", addend: null },
+    { name: null, name_status: "ambiguous", addend: null },
+    // dyld_info prints a lowercase 0x prefix; another spelling is not its addend.
+    {
+      name: null,
+      raw_name: "0x0004  _fixture_data+0X4  (from libFixture)",
+      name_status: "ambiguous",
+      addend: null,
+    },
+  ]);
+});
+
 it("keeps missing and competing undefined-name matches unknown", () => {
   const output = "      0x0000  _literal  (from library)";
   expect(parseDyldImports(output, true).needsNameInventory).toBe(true);
   for (const names of [new Set<string>(), new Set(["_literal", " _literal"])])
     expect(parseDyldImports(output, true, names)).toEqual({
       needsNameInventory: false,
+      needsImportTable: false,
       items: [
         {
           name: null,
@@ -969,6 +1077,56 @@ it("reports a chained bind addend separately in native inspection", async () => 
   const outputs: Record<string, string> = {};
   for (const tool of ["lipo", "nm", "dwarfdump", "vtool"])
     outputs[tool] = await fixture(`dyld-inventory/${tool}.txt`);
+  outputs["nm:-gju"] = "_fixture_data\n";
+  outputs["dyld_info:-imports"] =
+    "-imports:\n      0x0000 _fixture_data  (from libFixture)\n      0x0001 _fixture_data+0x4  (from libFixture)\n";
+  outputs["dyld_info:-exports"] = await fixture("dyld-inventory/exports.txt");
+  const client = new NativeMacOSProvider(
+    {},
+    inventoryRunner(outputs),
+    "darwin",
+  ).createClient(
+    await inventoryTarget(
+      true,
+      chainedImportPayload(["_fixture_data", "_fixture_data"]),
+    ),
+  );
+  const execution = await client.execute("inspect_macho", {});
+  if (!execution.ok) throw execution.error;
+  expect(execution.value.result).toMatchObject({
+    imports: {
+      exhaustive: false,
+      limitations: expect.not.arrayContaining([
+        "Import text contains name, flags, library, or addend boundaries whose split is ambiguous.",
+      ]),
+      items: [
+        {
+          name: "_fixture_data",
+          runtime_name: "fixture_data",
+          raw_name: null,
+          name_status: "exact",
+          addend: null,
+          source: "libFixture",
+        },
+        {
+          name: "_fixture_data",
+          runtime_name: "fixture_data",
+          raw_name: null,
+          name_status: "exact",
+          addend: "0x4",
+          source: "libFixture",
+        },
+      ],
+    },
+  });
+  // The import table alone separates the addend; nm cannot.
+  expect(JSON.stringify(execution.value.result)).not.toContain('"-gju"');
+});
+
+it("keeps a chained bind addend ambiguous when the import table is unusable", async () => {
+  const outputs: Record<string, string> = {};
+  for (const tool of ["lipo", "nm", "dwarfdump", "vtool"])
+    outputs[tool] = await fixture(`dyld-inventory/${tool}.txt`);
   outputs["dyld_info:-imports"] =
     "-imports:\n      0x0000 _fixture_data  (from libFixture)\n      0x0001 _fixture_data+0x4  (from libFixture)\n";
   outputs["dyld_info:-exports"] = await fixture("dyld-inventory/exports.txt");
@@ -980,6 +1138,11 @@ it("reports a chained bind addend separately in native inspection", async () => 
   const execution = await client.execute("inspect_macho", {});
   if (!execution.ok) throw execution.error;
   expect(execution.value.result).toMatchObject({
+    limitations: expect.arrayContaining([
+      expect.stringMatching(
+        /^The chained-fixup import table is unusable \(.+\); chained import names ending in a \+0x suffix stay ambiguous\.$/u,
+      ),
+    ]),
     imports: {
       exhaustive: false,
       limitations: expect.arrayContaining([
@@ -1372,10 +1535,10 @@ it("reads exports from the symbol table without llvm-nm's dyld-info pass", async
   expect(nmCommands(execution.value.result)).toEqual(nmArguments);
 });
 
-it("binds leading-space exports to their exact nm identities", async () => {
-  // Real clang dylib: .globl "  _spaced"; "  _spaced": ret; .globl _spaced; _spaced: ret.
-  // dyld_info separates the address from the literal symbol with two spaces.
-  const names = "  _spaced\n_spaced\n";
+it("merges exact export identities with the first available dyld facts", async () => {
+  // Apple clang captures distinguish both leading spaces and a literal CR.
+  const names =
+    "  _spaced\n_spaced\ntrailing\ntrailing\r\n_nmOnly\n_spaced\n_ambiguous\n_ambiguous [weak-def]\n";
   const { runner, nmArguments } = symbolTableRunner(
     {
       "dyld_info:-exports": [
@@ -1384,40 +1547,10 @@ it("binds leading-space exports to their exact nm identities", async () => {
         "        offset      symbol",
         "        0x000002A0    _spaced",
         "        0x000002A4  _spaced",
-        "",
-      ].join("\n"),
-    },
-    { symbolTable: names, withDyldInfo: names },
-  );
-  const execution = await new NativeMacOSProvider({}, runner, "darwin")
-    .createClient(await inventoryTarget())
-    .execute("inspect_macho", {});
-  if (!execution.ok) throw execution.error;
-  expect(nmArguments).toHaveLength(1);
-  const exported = (
-    execution.value.result as {
-      exports: { items: { name: string; address: string | null }[] };
-    }
-  ).exports.items;
-  expect(exported).toEqual([
-    expect.objectContaining({ name: "  _spaced", address: "0x1000002a0" }),
-    expect.objectContaining({ name: "_spaced", address: "0x1000002a4" }),
-  ]);
-});
-
-it("keeps an export name ending in a carriage return distinct", async () => {
-  // Captured from a clang executable exporting "trailing\r" and "trailing".
-  const names = "__mh_execute_header\n_main\ntrailing\ntrailing\r\n";
-  const { runner, nmArguments } = symbolTableRunner(
-    {
-      "dyld_info:-exports": [
-        "fixture [arm64]:",
-        "    -exports:",
-        "        offset      symbol",
-        "        0x00000000  __mh_execute_header",
-        "        0x00000338  _main",
         "        0x00000330  trailing",
         "        0x00000328  trailing\r",
+        "        0x000002A8  _spaced",
+        "        0x00000400  _ambiguous [weak-def]",
         "",
       ].join("\n"),
     },
@@ -1428,12 +1561,21 @@ it("keeps an export name ending in a carriage return distinct", async () => {
     .execute("inspect_macho", {});
   if (!execution.ok) throw execution.error;
   expect(nmArguments).toHaveLength(1);
-  const exported = (
-    execution.value.result as {
-      exports: { items: { name: string; address: string | null }[] };
-    }
-  ).exports.items.filter(({ name }) => name.startsWith("trailing"));
-  expect(exported).toEqual([
+  const { exports } = inspectMachoSchema.parse(execution.value.result);
+  expect(exports.items).toEqual([
+    expect.objectContaining({ name: "  _spaced", address: "0x1000002a0" }),
+    expect.objectContaining({
+      name: "_ambiguous",
+      address: null,
+      source: "nm",
+    }),
+    expect.objectContaining({
+      name: "_ambiguous [weak-def]",
+      address: null,
+      source: "nm",
+    }),
+    expect.objectContaining({ name: "_nmOnly", address: null, source: "nm" }),
+    expect.objectContaining({ name: "_spaced", address: "0x1000002a4" }),
     expect.objectContaining({ name: "trailing", address: "0x100000330" }),
     expect.objectContaining({ name: "trailing\r", address: "0x100000328" }),
   ]);

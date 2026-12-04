@@ -276,7 +276,9 @@ it("reports target mutation after a throwing binary reader and retains the produ
     "darwin",
   ).createClient(await nativeMachoTargetForFile(path));
   control.read = async () => {
-    await writeFile(path, "changed source bytes!");
+    // A different size: a same-size rewrite within one file-system timestamp
+    // tick keeps the stat identity, so detection would depend on timing.
+    await writeFile(path, "changed selected source bytes");
     throw commandBudgetFailure();
   };
   try {
@@ -370,7 +372,9 @@ it("retains mutation and reader failure while descriptor cleanup is retried", as
       return Reflect.apply(original, this, args);
     });
   control.read = async () => {
-    await writeFile(path, "changed source bytes!");
+    // A different size: a same-size rewrite within one file-system timestamp
+    // tick keeps the stat identity, so detection would depend on timing.
+    await writeFile(path, "changed selected source bytes");
     throw commandBudgetFailure();
   };
   onTestFinished(async () => {
@@ -515,7 +519,7 @@ it.each([
   ["truncated fixed fields", "Mach-O fixed command fields are truncated", 1],
   ["invalid string offset", "Mach-O command string offset is invalid", 2],
 ] as const)(
-  "reports malformed binary %s as invalid input with its reason",
+  "reports malformed binary %s as a malformed target with its reason",
   async (_case, reason, mode) => {
     const { machoImage, dylibCommand, LC } =
       await import("../artifacts/apple/MachoImage.fixture.js");
@@ -537,17 +541,12 @@ it.each([
     ).createClient(await nativeMachoTargetForFile(path));
     try {
       const result = await client.execute("inspect_macho", {});
-      if (result.ok) throw new Error("Expected malformed input refusal");
+      if (result.ok) throw new Error("Expected malformed target refusal");
       expect(result.error).toMatchObject({
-        _tag: "AnalysisInputError",
+        _tag: "AnalysisTargetFailureError",
         operation: "inspect_macho",
-        issues: [
-          {
-            path: ["path"],
-            reason: "invalid_format",
-            message: `Selected artifact ${path}: ${reason}`,
-          },
-        ],
+        path,
+        failure: { kind: "malformed", detail: reason },
       });
     } finally {
       await client.close();

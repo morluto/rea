@@ -4,6 +4,7 @@ import { expect, it } from "vitest";
 
 import { z } from "zod";
 
+import { validatorFor } from "./advertisedSchemaValidator.fixture.js";
 import { BROWSER_TOOL_CONTRACTS } from "./browserToolContracts.js";
 import { presentOutputJsonSchema } from "./outputSchemaPresentation.js";
 import {
@@ -11,8 +12,7 @@ import {
   COMPLETE_OBSERVATION_GUIDANCE,
   toolOutputSchemaWithMetadata,
 } from "./toolSchemaMetadata.js";
-import { compareBrowserScenariosInputSchema } from "../domain/browserScenarioDiffValues.js";
-import { captureSnapshotSchema } from "../domain/webCaptureDiffSchemas.js";
+import { browserCaptureComparisonRequestSchema } from "../domain/browserCaptureComparison.js";
 
 const browserContract = (name: string) => {
   const found = BROWSER_TOOL_CONTRACTS.find(
@@ -33,19 +33,27 @@ it("advertises complete observations as opaque objects only on the wire", () => 
       .filter((text) => text !== undefined)
       .join(" "),
   });
+  // Each capture is the opaque observation or its exact retained reference.
+  const orRetained = (description: string | undefined) => ({
+    anyOf: [
+      expect.objectContaining({ required: ["kind", "evidence_id"] }),
+      declared(undefined),
+    ],
+    description,
+  });
+  const passive = browserCaptureComparisonRequestSchema.options[0].shape;
+  const scenario = browserCaptureComparisonRequestSchema.options[1].shape;
   expect(advertised).toHaveProperty(
     "properties.before.properties.inspection",
-    declared(captureSnapshotSchema.shape.inspection.description),
+    orRetained(passive.before.shape.inspection.description),
   );
   expect(advertised).toHaveProperty(
     "properties.before.properties.webmcp.anyOf.0",
-    declared(undefined),
+    orRetained(passive.before.shape.webmcp.unwrap().unwrap().description),
   );
   expect(advertised).toHaveProperty(
     "properties.before_scenario",
-    declared(
-      compareBrowserScenariosInputSchema.shape.before_scenario.description,
-    ),
+    orRetained(scenario.before_scenario.description),
   );
   // Analyst-authored controls stay explicit.
   expect(advertised).toHaveProperty(
@@ -72,6 +80,17 @@ it("advertises complete observations as opaque objects only on the wire", () => 
       ].jsonSchema.output({ target: "draft-2020-12" }),
     ),
   ).not.toContain(COMPLETE_OBSERVATION_GUIDANCE);
+});
+
+const recursiveFlagSchema = (flag: Record<string, unknown>) => ({
+  definitions: {
+    node: {
+      type: "object",
+      properties: { flag, next: { $ref: "#/definitions/node" } },
+      required: ["flag"],
+    },
+  },
+  properties: { value: { not: { $ref: "#/definitions/node" } } },
 });
 
 const referenceWideningCases: readonly {
@@ -119,19 +138,7 @@ const referenceWideningCases: readonly {
   },
   {
     name: "recursive affected",
-    schema: {
-      definitions: {
-        node: {
-          type: "object",
-          properties: {
-            flag: { type: "string", pattern: "^😀$" },
-            next: { $ref: "#/definitions/node" },
-          },
-          required: ["flag"],
-        },
-      },
-      properties: { value: { not: { $ref: "#/definitions/node" } } },
-    },
+    schema: recursiveFlagSchema({ type: "string", pattern: "^😀$" }),
     input: { value: { flag: "x" } },
   },
   {
@@ -161,19 +168,7 @@ const referenceWideningCases: readonly {
   },
   {
     name: "recursive unaffected",
-    schema: {
-      definitions: {
-        node: {
-          type: "object",
-          properties: {
-            flag: { const: 7 },
-            next: { $ref: "#/definitions/node" },
-          },
-          required: ["flag"],
-        },
-      },
-      properties: { value: { not: { $ref: "#/definitions/node" } } },
-    },
+    schema: recursiveFlagSchema({ const: 7 }),
     input: { value: { flag: 8 } },
     unchanged: true,
   },
@@ -198,10 +193,7 @@ it.each(
       ...schema,
     };
     const advertised = presentOutputJsonSchema(canonical);
-    const create = () =>
-      dialect === "draft-07"
-        ? new Ajv({ strict: false })
-        : new Ajv2020({ strict: false });
+    const create = () => validatorFor(dialect);
     expect(create().compile(canonical)(input), `${name} canonical`).toBe(true);
     expect(create().compile(advertised)(input), `${name} advertised`).toBe(
       true,
@@ -362,10 +354,7 @@ it.each(["draft-07", "draft-2020-12"] as const)(
       unevaluatedProperties: false,
     };
     const advertised = presentOutputJsonSchema(canonical);
-    const create = () =>
-      dialect === "draft-07"
-        ? new Ajv({ strict: false })
-        : new Ajv2020({ strict: false });
+    const create = () => validatorFor(dialect);
     const input = { value: true, stable: "kept" };
     expect(create().compile(canonical)(input)).toBe(true);
     const validate = create().compile(advertised);

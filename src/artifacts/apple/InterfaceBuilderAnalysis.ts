@@ -40,6 +40,9 @@ import { parseXmlPropertyList } from "../../domain/propertyListKeys.js";
 import {
   decodeNibArchive,
   nibCollectionMembers,
+  nibDataBase64,
+  nibObjectReference,
+  trimTrailingNul,
   type NibArchiveDocument,
 } from "./NibArchive.js";
 import {
@@ -523,7 +526,13 @@ const finalizeHierarchyCoverage = (
     )
       ? "serialized_archive_content_unexamined"
       : null);
-  const archiveDecodePartial = archiveDecodeReason !== null;
+  const decodeCoverage = (facet: string, reason: string | null) => ({
+    facet,
+    status: reason === null ? ("complete" as const) : ("partial" as const),
+    reason,
+    examined: counts.attempted,
+    omitted: counts.omitted,
+  });
   return {
     ...result,
     documents: result.documents.map((document) => ({
@@ -565,31 +574,13 @@ const finalizeHierarchyCoverage = (
                 : facet.omitted + (omittedConnections ?? 0),
           };
         }),
-        {
-          facet: "archive_decode",
-          status:
-            archiveDecodeReason === null
-              ? ("complete" as const)
-              : ("partial" as const),
-          reason: archiveDecodeReason,
-          examined: counts.attempted,
-          omitted: counts.omitted,
-        },
-        {
-          facet: "archive_object_decode",
-          status:
-            archiveObjectDecodeReason === null
-              ? ("complete" as const)
-              : ("partial" as const),
-          reason: archiveObjectDecodeReason,
-          examined: counts.attempted,
-          omitted: counts.omitted,
-        },
+        decodeCoverage("archive_decode", archiveDecodeReason),
+        decodeCoverage("archive_object_decode", archiveObjectDecodeReason),
       ],
       truncated:
         result.graph.truncated ||
         counts.omitted > 0 ||
-        archiveDecodePartial ||
+        archiveDecodeReason !== null ||
         unresolvedConnections.size > 0,
     },
     limitations: [
@@ -677,7 +668,7 @@ const projectNibArchive = (
 ) => {
   const unexaminedSources: NibUnexaminedSource[] = [];
   for (const object of archive.objects) {
-    const name = object.class_name.replace(/\0+$/u, "");
+    const name = trimTrailingNul(object.class_name);
     if (
       name === "UINib" &&
       ["UINib.archiveData", "archiveData"].some((key) =>
@@ -701,7 +692,7 @@ const projectNibArchive = (
   const normalizeClassName = (value: string): string => {
     const known = normalizedClassNames.get(value);
     if (known !== undefined) return known;
-    const normalized = value.replace(/\0+$/u, "");
+    const normalized = trimTrailingNul(value);
     normalizedClassNames.set(value, normalized);
     return normalized;
   };
@@ -713,13 +704,8 @@ const projectNibArchive = (
   ): string | null => {
     if (decodedStrings.has(objectId))
       return decodedStrings.get(objectId) ?? null;
-    const data = object.values["NS.bytes"];
-    if (typeof data !== "object" || data === null || Array.isArray(data)) {
-      decodedStrings.set(objectId, null);
-      return null;
-    }
-    const encoded = data.$nib_data_base64;
-    if (typeof encoded !== "string") {
+    const encoded = nibDataBase64(object.values["NS.bytes"]);
+    if (encoded === null) {
       decodedStrings.set(objectId, null);
       return null;
     }
@@ -781,15 +767,13 @@ const projectNibArchive = (
     }
   }
   const dereference = (value: JsonValue | undefined): JsonValue | undefined => {
-    if (typeof value !== "object" || value === null || Array.isArray(value))
-      return value;
-    const encodedData = value.$nib_data_base64;
-    if (typeof encodedData === "string") {
+    const encodedData = nibDataBase64(value);
+    if (encodedData !== null) {
       budget.reserveBase64JsonStringOccurrence(encodedData);
       return value;
     }
-    const ref = value.$nib_object_ref;
-    if (typeof ref !== "number") return value;
+    const ref = nibObjectReference(value);
+    if (ref === null) return value;
     const target = byId.get(ref);
     if (target === undefined) return undefined;
     if (normalizeClassName(target.class_name) === "NSString") {
@@ -802,10 +786,8 @@ const projectNibArchive = (
     return { objectID: String(ref) };
   };
   const referencedString = (value: JsonValue | undefined): string | null => {
-    if (typeof value !== "object" || value === null || Array.isArray(value))
-      return null;
-    const ref = value.$nib_object_ref;
-    if (typeof ref !== "number") return null;
+    const ref = nibObjectReference(value);
+    if (ref === null) return null;
     const target = byId.get(ref);
     if (
       target === undefined ||
@@ -903,13 +885,6 @@ const projectNibArchive = (
   // connection entry, so the omission has to be counted here: the projected
   // dictionary carries no trace of it for a downstream consumer to find.
   let unresolvedConnections = 0;
-  const reference = (value: JsonValue | undefined): number | null => {
-    if (typeof value !== "object" || value === null || Array.isArray(value))
-      return null;
-    return typeof value.$nib_object_ref === "number"
-      ? value.$nib_object_ref
-      : null;
-  };
   for (const object of archive.objects) {
     const className = normalizeClassName(object.class_name);
     // AppKit connectors use NS-prefixed keys; UIKit's runtime outlet and
@@ -920,12 +895,14 @@ const projectNibArchive = (
     // A source-less known AppKit annotation names one object, not a connection.
     // Unknown connectors and annotations with an encoded source remain evidence.
     if (isSourceLessAppKitAnnotationConnector(className, values)) continue;
-    const source = reference(values[connectionFields.source]);
+    const source = nibObjectReference(values[connectionFields.source]);
     if (source === null) {
       unresolvedConnections += 1;
       continue;
     }
-    const destination = reference(values[connectionFields.destination]);
+    const destination = nibObjectReference(
+      values[connectionFields.destination],
+    );
     const label = referencedString(values[connectionFields.label]);
     const type = className.includes("Outlet")
       ? "outlet"
@@ -959,7 +936,7 @@ const projectNibArchive = (
       continue;
     }
     const destinations =
-      members === undefined ? [destination] : members.map(reference);
+      members === undefined ? [destination] : members.map(nibObjectReference);
     for (const [memberIndex, member] of destinations.entries()) {
       if (members !== undefined && member === null) {
         unresolvedConnections += 1;

@@ -45,7 +45,7 @@ export type AdvertisedDialectRule =
   // Each keyword outside the allowlist is rejected by at least one target.
   | "keyword"
   // Gemini, Moonshot and Ark reject type lists and untyped nodes (#7103,
-  // #3800); a value is nullable only as `anyOf` a typed branch and null.
+  // #3800); nested unions express alternatives through typed `anyOf` branches.
   | "type"
   // VS Code and OpenAI reject arrays without `items`; Gemini rejects `items`
   // beside a non-array type (#3576, #7103).
@@ -97,12 +97,13 @@ const TOOL_DESCRIPTION_LIMIT = 4096;
 export const ADVERTISED_DESCRIPTION_MAX_CHARACTERS = 1024;
 /** llama.cpp grammars fail at length and item bounds of this value or more. */
 export const ADVERTISED_BOUND_LIMIT = 1999;
-// Moonshot's function-calling API rejects requests while any single tool
-// parameters schema exceeds its literal serialized size cap. Community
-// measurements bound the cap between ~13.7 KB (accepted) and ~15 KB
-// (rejected); 13 KiB leaves margin under the lower bound. See
-// https://github.com/morluto/rea/issues/1484 for the measured evidence.
-export const ADVERTISED_INPUT_SCHEMA_MAX_BYTES = 13 * 1024;
+// The smallest per-tool input schema size a client acts on. Codex compacts
+// any MCP input schema above 5,000 serialized bytes
+// (DEFAULT_COMPACT_TOOL_SCHEMA_BYTES in codex-rs/tools/src/json_schema/
+// compaction.rs), dropping descriptions and nested structure first. Moonshot
+// rejects a request above a larger cap, measured between ~13.7 KB and ~15 KB
+// (https://github.com/morluto/rea/issues/1484), so this budget satisfies both.
+export const ADVERTISED_INPUT_SCHEMA_MAX_BYTES = 5_000;
 
 // ---- Portable regex grammar -------------------------------------------------
 //
@@ -367,7 +368,10 @@ const visitSchemas = (
           )
         )
           return true;
-    } else if (schemaArrays.has(key) && Array.isArray(value)) {
+    } else if (
+      Array.isArray(value) &&
+      (schemaArrays.has(key) || schemaChildren.has(key))
+    ) {
       for (let index = 0; index < value.length; index++)
         if (
           visitSchemas(
@@ -379,31 +383,17 @@ const visitSchemas = (
           )
         )
           return true;
-    } else if (schemaChildren.has(key)) {
-      if (Array.isArray(value)) {
-        for (let index = 0; index < value.length; index++)
-          if (
-            visitSchemas(
-              value[index],
-              trackPaths ? `${path}.${key}[${String(index)}]` : "",
-              visit,
-              key,
-              trackPaths,
-            )
-          )
-            return true;
-      } else if (
-        visitSchemas(
-          value,
-          trackPaths ? `${path}.${key}` : "",
-          visit,
-          key,
-          trackPaths,
-        )
-      ) {
-        return true;
-      }
-    }
+    } else if (
+      schemaChildren.has(key) &&
+      visitSchemas(
+        value,
+        trackPaths ? `${path}.${key}` : "",
+        visit,
+        key,
+        trackPaths,
+      )
+    )
+      return true;
   }
   return false;
 };
@@ -464,24 +454,16 @@ const isNullBranch = (branch: unknown): boolean =>
   branch.type === "null" &&
   Object.keys(branch).length === 1;
 
-/**
- * The dialect's one nullable form: `anyOf` a single typed branch and
- * `{"type": "null"}`, below the root. Every surveyed target accepts a nested
- * `anyOf` with typed branches, while type lists such as `[T, "null"]` are
- * rejected by Gemini's legacy schema (#7103) and rewritten differently by
- * Codex, Goose, VS Code and Gemini CLI. Dropping the null branch would refuse
- * a valid call such as `limit: null`. The union carries its type in its
- * branches, so it is not an untyped node.
- */
-const isNullableUnion = (node: Readonly<Record<string, unknown>>): boolean =>
+/** A nested union can state its types entirely in its branches. */
+const isTypedUnion = (node: Readonly<Record<string, unknown>>): boolean =>
   Array.isArray(node.anyOf) &&
-  node.anyOf.length === 2 &&
-  node.anyOf.some(isNullBranch) &&
-  node.anyOf.some(
+  node.anyOf.length >= 2 &&
+  node.anyOf.every(
     (branch) =>
-      isRecord(branch) &&
-      typeof branch.type === "string" &&
-      PRIMITIVE_TYPES.has(branch.type),
+      isNullBranch(branch) ||
+      (isRecord(branch) &&
+        typeof branch.type === "string" &&
+        PRIMITIVE_TYPES.has(branch.type)),
   );
 
 const hasDisallowedRootShape = (input: unknown): boolean =>
@@ -511,9 +493,9 @@ const scanNodeInputViolations = (
   if (Array.isArray(type)) {
     if (report("type", "type-list")) return true;
   } else if (type === undefined) {
-    if (!isNullableUnion(node) && report("type", "untyped")) return true;
+    if (!isTypedUnion(node) && report("type", "untyped")) return true;
   } else if (
-    // The null branch of a nullable union is typed by its own `type`.
+    // A bare null branch is typed by its own `type`.
     type === "null" &&
     keyword === "anyOf" &&
     Object.keys(node).length === 1

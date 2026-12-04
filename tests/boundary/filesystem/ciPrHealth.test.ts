@@ -21,6 +21,19 @@ const reporter = fileURLToPath(
   new URL("../../../scripts/ci/pr-ci-health.mjs", import.meta.url),
 );
 const observedAt = Date.parse("2026-10-14T00:00:00Z");
+const collectFixtureHealth = (
+  apiRequest: NonNullable<
+    Parameters<typeof collectPrCiHealth>[0]["apiRequest"]
+  >,
+  now = observedAt,
+) =>
+  collectPrCiHealth({
+    repository: "owner/rea",
+    repositoryId: 11,
+    defaultBranch: "main",
+    now,
+    apiRequest,
+  });
 const headSha = "a".repeat(40);
 const mergeSha = "b".repeat(40);
 
@@ -244,13 +257,7 @@ it("scans target-branch PRs through public gh GET requests and writes JSON and M
       };
     throw new Error(`unexpected GET endpoint: ${endpoint}`);
   };
-  const report = await collectPrCiHealth({
-    repository: "owner/rea",
-    repositoryId: 11,
-    defaultBranch: "main",
-    now: observedAt,
-    apiRequest,
-  });
+  const report = await collectFixtureHealth(apiRequest);
   expect(calls).toHaveLength(2);
   expect(calls.every((call) => call.startsWith("GET "))).toBe(true);
   expect(calls[0]).toContain("state=open");
@@ -303,13 +310,7 @@ it("counts older open PRs when deciding whether a branch/ref fallback is unique"
       };
     throw new Error(`unexpected GET endpoint: ${endpoint}`);
   };
-  const report = await collectPrCiHealth({
-    repository: "owner/rea",
-    repositoryId: 11,
-    defaultBranch: "main",
-    now: observedAt,
-    apiRequest,
-  });
+  const report = await collectFixtureHealth(apiRequest);
   expect(report.scan.pullRequestInventoryComplete).toBe(true);
   expect(report.pullRequests.map(({ number }) => number)).toEqual([64]);
   expect(report.pullRequests[0]?.ci).toMatchObject({
@@ -347,13 +348,7 @@ it.each([false, true])(
         ),
       };
     };
-    const report = await collectPrCiHealth({
-      repository: "owner/rea",
-      repositoryId: 11,
-      defaultBranch: "main",
-      now: observedAt,
-      apiRequest,
-    });
+    const report = await collectFixtureHealth(apiRequest);
     expect(report.scan.workflowRunPages).toBe(10);
     expect(report.scan.workflowRunInventoryComplete).toBe(false);
     expect(report.lookbackHours).toBe(12);
@@ -384,13 +379,7 @@ it("keeps the result unknown when the head changes between API snapshots", async
       },
     };
   };
-  const report = await collectPrCiHealth({
-    repository: "owner/rea",
-    repositoryId: 11,
-    defaultBranch: "main",
-    now: observedAt,
-    apiRequest,
-  });
+  const report = await collectFixtureHealth(apiRequest);
   expect(report.pullRequests[0]).toMatchObject({
     identityChangedDuringScan: true,
     ci: { category: "unknown", reason: "pull_request_head_identity_invalid" },
@@ -400,6 +389,40 @@ it("keeps the result unknown when the head changes between API snapshots", async
     errors: ["pull_request_identity_changed_during_scan"],
   });
 });
+
+it.each([
+  { change: { state: "closed" }, hasRun: false },
+  { change: { draft: true }, hasRun: false },
+  { change: { state: "closed" }, hasRun: true },
+  { change: { draft: true }, hasRun: true },
+])(
+  "does not diagnose missing CI after a pull request becomes ineligible: %j",
+  async ({ change, hasRun }) => {
+    const report = await collectFixtureHealth(async (_method, endpoint) => {
+      if (endpoint.includes("/pulls?")) return [rawPull(63)];
+      if (endpoint.includes("/actions/workflows/ci.yml/runs?"))
+        return {
+          workflow_runs: hasRun ? [run({ head_branch: "feature-63" })] : [],
+        };
+      return rawPull(63, { mergeable: true, ...change });
+    });
+    expect(report.pullRequests[0]).toMatchObject({
+      eligibilityChangedDuringScan: true,
+      ci: {
+        category: "unknown",
+        reason: "pull_request_eligibility_changed_during_scan",
+        runs: hasRun
+          ? [expect.objectContaining({ id: 77, conclusion: "success" })]
+          : [],
+      },
+    });
+    expect(report.counts.missing).toBe(0);
+    expect(report.scan).toMatchObject({
+      status: "partial",
+      errors: ["pull_request_eligibility_changed_during_scan"],
+    });
+  },
+);
 
 it("public CLI uses only GET and produces a report from fixture GitHub responses", async () => {
   const fixture = await createFixture();
@@ -545,6 +568,48 @@ it.each([
   },
 );
 
+it.each([
+  ["2026-10-13T01:00:00Z", "completed_failure"],
+  ["2026-10-12T23:30:00Z", "completed_success"],
+  ["2026-10-13T00:00:00Z", "unknown"],
+  ["2026-10-12T23:00:00Z", "unknown"],
+  ["invalid", "unknown"],
+  ["2026-10-13T01:00:00Z", "queued_pending_executing", "in_progress"],
+  ["2026-10-13T01:00:00Z", "unknown", "queued"],
+])(
+  "uses the attempt start %s to order a retry and a separate run",
+  (startedAt, category, status = "completed") => {
+    const retried = run({
+      id: 78,
+      run_attempt: 2,
+      created_at: "2026-10-12T23:00:00Z",
+      run_started_at: startedAt,
+      status,
+      conclusion: "failure",
+    });
+    const fresh = run({ run_attempt: 1 });
+    for (const candidates of [
+      [fresh, retried],
+      [retried, fresh],
+    ]) {
+      const report = classifyPrCi({
+        pull: validPull(),
+        runs: candidates.map((run) => ({
+          run,
+          basis: "event_pr_number_and_head_sha",
+        })),
+        ambiguousRuns: [],
+        runsComplete: true,
+        pullRequestInventoryComplete: true,
+      });
+      expect(report.category).toBe(category);
+      expect(report.runs.find(({ id }) => id === 78)?.startedAt).toBe(
+        startedAt,
+      );
+    }
+  },
+);
+
 it("does not let an older proven run hide a newer run with an unverified repository ID", async () => {
   const pull = rawPull(42);
   const older = run({
@@ -559,16 +624,10 @@ it("does not let an older proven run hide a newer run with an unverified reposit
     conclusion: null,
     pull_requests: [{ number: 42, head: { sha: headSha } }],
   });
-  const report = await collectPrCiHealth({
-    repository: "owner/rea",
-    repositoryId: 11,
-    defaultBranch: "main",
-    now: observedAt,
-    apiRequest: async (_method, endpoint) => {
-      if (endpoint.includes("/pulls?")) return [pull];
-      if (endpoint.endsWith("/pulls/42")) return { ...pull, mergeable: true };
-      return { workflow_runs: [newer, older] };
-    },
+  const report = await collectFixtureHealth(async (_method, endpoint) => {
+    if (endpoint.includes("/pulls?")) return [pull];
+    if (endpoint.endsWith("/pulls/42")) return { ...pull, mergeable: true };
+    return { workflow_runs: [newer, older] };
   });
   expect(report.pullRequests[0]?.ci).toMatchObject({
     category: "unknown",
@@ -602,21 +661,15 @@ it("keeps a proven newest run even when two older matched runs have equal timest
 it("queries workflow runs with full ISO timestamp precision across the configured hour window", async () => {
   const endpoints: string[] = [];
   const midDay = Date.parse("2026-10-14T18:17:00Z");
-  const report = await collectPrCiHealth({
-    repository: "owner/rea",
-    repositoryId: 11,
-    defaultBranch: "main",
-    now: midDay,
-    apiRequest: async (_method, endpoint) => {
-      endpoints.push(endpoint);
-      if (endpoint.includes("/pulls?"))
-        return [
-          rawPull(91, { mergeable: true, created_at: "2026-10-14T12:00:00Z" }),
-          rawPull(92, { mergeable: true, created_at: "2026-10-14T05:00:00Z" }),
-        ];
-      return { workflow_runs: [] };
-    },
-  });
+  const report = await collectFixtureHealth(async (_method, endpoint) => {
+    endpoints.push(endpoint);
+    if (endpoint.includes("/pulls?"))
+      return [
+        rawPull(91, { mergeable: true, created_at: "2026-10-14T12:00:00Z" }),
+        rawPull(92, { mergeable: true, created_at: "2026-10-14T05:00:00Z" }),
+      ];
+    return { workflow_runs: [] };
+  }, midDay);
   expect(report.lookbackHours).toBe(12);
   expect(report.scan.cutoff).toBe("2026-10-14T06:17:00.000Z");
   expect(report.pullRequests.map((pull) => pull.number)).toEqual([91]);

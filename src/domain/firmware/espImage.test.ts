@@ -836,7 +836,7 @@ describe("ESP image refusals", () => {
   it("refuses bytes that are not an ESP image header", () => {
     expect(decode(pattern(64, 0x5a))).toMatchObject({
       ok: false,
-      error: { kind: "format" },
+      error: { kind: "malformed" },
     });
   });
 
@@ -847,7 +847,7 @@ describe("ESP image refusals", () => {
     expect(decoder.finish()).toMatchObject({
       ok: false,
       error: {
-        kind: "format",
+        kind: "malformed",
       },
     });
   });
@@ -1056,13 +1056,13 @@ describe("ESP8266 image integrity and refusals", () => {
       Buffer.from([0xea, ...ESP8266.subarray(1)]),
       "unsupported",
     ],
-    ["another magic", pattern(64, 0x5a), "format"],
+    ["another magic", pattern(64, 0x5a), "malformed"],
     [
       "17 segments",
       esp8266ImageOf({ segments: [], segmentCount: 17 }),
-      "format",
+      "malformed",
     ],
-    ["fewer than 8 bytes", ESP8266.subarray(0, 7), "format"],
+    ["fewer than 8 bytes", ESP8266.subarray(0, 7), "malformed"],
   ] as const)("refuses %s", (_name, bytes, kind) => {
     expect(decodeEsp8266(bytes)).toMatchObject({ ok: false, error: { kind } });
   });
@@ -1075,7 +1075,7 @@ describe("ESP8266 image integrity and refusals", () => {
     expect(admitEsp8266ImageHeader(ESP8266, 7)).toMatchObject({
       ok: false,
       error: {
-        kind: "format",
+        kind: "malformed",
         message: "ESP8266 image header needs 8 bytes; the file holds 7",
       },
     });

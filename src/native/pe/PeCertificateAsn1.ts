@@ -1,3 +1,4 @@
+import { isGregorianCalendarDay } from "../../domain/gregorianCalendar.js";
 import { decodeAsn1Oid } from "../../domain/asn1Oid.js";
 import {
   Asn1BerFailure,
@@ -45,6 +46,8 @@ export class PeCertificateAsn1Failure extends Error {
     message: string,
     /** Set when a fixed decoder allowance, not malformed DER, refused the payload. */
     readonly exhausted: PeCertificateDecodeAllowance | null = null,
+    /** Set when valid DER uses a form this decoder does not implement. */
+    readonly unsupportedForm = false,
   ) {
     super(message);
     this.name = "PeCertificateAsn1Failure";
@@ -103,7 +106,7 @@ const MAX_OID_ARC_BYTES = 32;
 
 // One PKCS#7 payload shares this ceiling. Real issuer and subject names are
 // far smaller; the cap stops one wide string from occupying the file budget.
-const MAX_DECODED_NAME_BYTES = 65_536;
+export const MAX_DECODED_NAME_BYTES = 65_536;
 
 interface DecodedNameBudget {
   remaining: number;
@@ -228,8 +231,10 @@ const decodeDirectoryString = (
       // OpenSSL also assumes ISO-8859-1 when converting legacy T61String.
       return node.content.toString("latin1");
     default:
-      return fail(
+      throw new PeCertificateAsn1Failure(
         `Unsupported certificate name encoding (DER tag 0x${byteToHex(node.tag)}).`,
+        null,
+        true,
       );
   }
 };
@@ -313,6 +318,8 @@ const decodeName = (
 ): {
   readonly text: string;
   readonly attributes: readonly Attribute[];
+  readonly start: number;
+  readonly end: number;
 } => {
   const attributes: Attribute[] = [];
   for (const [rdnIndex, rdn] of sequence(node, "Name").entries()) {
@@ -357,7 +364,12 @@ const decodeName = (
     openAttributes.push(`${key}=${attribute.value}`);
   }
   finishRdn();
-  return { text: renderedRdns.join(", "), attributes };
+  return {
+    text: renderedRdns.join(", "),
+    attributes,
+    start: node.start,
+    end: node.end,
+  };
 };
 
 // RFC 5280 4.1.2.5 and X.690 11.7-11.8: UTC with seconds, a final "Z", and
@@ -378,17 +390,11 @@ const VALIDITY_TIMES = {
 const isCalendarInstant = (
   year: number,
   [month = 0, day = 0, hour = 24, minute = 60, second = 60]: number[],
-): boolean => {
-  const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
-  const days = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
-  return (
-    day >= 1 &&
-    day <= (days[month - 1] ?? 0) &&
-    hour <= 23 &&
-    minute <= 59 &&
-    second <= 59
-  );
-};
+): boolean =>
+  isGregorianCalendarDay(year, month, day) &&
+  hour <= 23 &&
+  minute <= 59 &&
+  second <= 59;
 
 const validityTime = (node: Asn1BerNode, budget: DecodedNameBudget): string => {
   if (node.tag !== 0x17 && node.tag !== 0x18)

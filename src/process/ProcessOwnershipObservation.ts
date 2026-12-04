@@ -62,6 +62,7 @@ import type {
   ProcessOwnershipBaseline,
   ProcessRunTokenObservation,
   ProcessTableEntry,
+  ProcessInspectionDiagnostic,
 } from "./ProcessOwnership.js";
 import type { ProcessOwnershipEvidenceOwner } from "./ProcessOwnershipEvidence.js";
 import { errorMessage } from "../kernel/errorMessage.js";
@@ -75,6 +76,35 @@ const rethrowInspectionFailure = (cause: unknown): void => {
     throw cause;
   rethrowProcessOwnershipInspectionFailure(cause);
 };
+
+/** The native inspector owns command identity and error classification. */
+export class ProcessTableInspectionError extends Error {
+  readonly _tag = "ProcessTableInspectionError";
+  readonly inspection: ProcessInspectionDiagnostic;
+
+  constructor(command: string, arguments_: readonly string[], cause: unknown) {
+    const reason = errorMessage(cause);
+    super(`${command} process-table inspection failed: ${reason}`, { cause });
+    this.name = "ProcessTableInspectionError";
+    const code =
+      cause instanceof Error && "code" in cause ? cause.code : undefined;
+    const syscall =
+      cause instanceof Error && "syscall" in cause ? cause.syscall : undefined;
+    this.inspection = {
+      capability: "process_table",
+      command,
+      arguments: [...arguments_],
+      system_code:
+        typeof code === "string" ||
+        (typeof code === "number" && Number.isSafeInteger(code))
+          ? code
+          : null,
+      syscall: typeof syscall === "string" ? syscall : null,
+      reason,
+      remediation_action: `Ensure ${command} is available and the host context permits it to execute and read the process table. Review the reported retained resources; cleanup remains unverified until the owning runtime confirms release.`,
+    };
+  }
+}
 
 /** Observe multiple groups from one process snapshot and one token batch. */
 export const observeOwnedProcessGroups = async (
@@ -1188,6 +1218,15 @@ export const reobserveUnavailableTokenFacts = async (
   return current;
 };
 
+/**
+ * Whether a procfs read failed because the process entry is gone. The caller
+ * corroborates exit with a signal-zero probe before reporting absence.
+ */
+const procfsEntryVanished = (cause: unknown): boolean =>
+  cause instanceof Error &&
+  "code" in cause &&
+  (cause.code === "ENOENT" || cause.code === "ESRCH");
+
 /** Create the operating-system process inspector for an explicit host context. */
 export const createSystemProcessOwnershipHost = (
   platform: NodeJS.Platform,
@@ -1293,13 +1332,42 @@ export const createSystemProcessOwnershipHost = (
           return undefined;
         }
       };
+      const LINUX_PROC_INSPECTION_CONCURRENCY = 48;
+
+      const allSettledBounded = async <T, U>(
+        items: readonly T[],
+        concurrency: number,
+        fn: (item: T, index: number) => Promise<U>,
+      ): Promise<PromiseSettledResult<U>[]> => {
+        const results = new Array<PromiseSettledResult<U>>(items.length);
+        if (items.length === 0) return results;
+        let next = 0;
+        const worker = async (): Promise<void> => {
+          while (next < items.length) {
+            const index = next++;
+            try {
+              const value = await fn(items[index]!, index);
+              results[index] = { status: "fulfilled", value };
+            } catch (reason: unknown) {
+              results[index] = { status: "rejected", reason };
+            }
+          }
+        };
+        await Promise.all(
+          Array.from({ length: Math.min(concurrency, items.length) }, worker),
+        );
+        return results;
+      };
+
       const physicalReadFailures: {
         pid: number;
         requestIndex: number;
         cause: unknown;
       }[] = [];
-      const results = await Promise.allSettled(
-        processes.map(async ({ pid }, requestIndex) => {
+      const results = await allSettledBounded(
+        processes,
+        LINUX_PROC_INSPECTION_CONCURRENCY,
+        async ({ pid }, requestIndex) => {
           if (!Number.isSafeInteger(pid) || pid <= 0)
             return [
               pid,
@@ -1369,6 +1437,8 @@ export const createSystemProcessOwnershipHost = (
               );
             } catch (cause: unknown) {
               rethrowInspectionFailure(cause);
+              // Without credentials, an exited process would look like a live one.
+              if (procfsEntryVanished(cause)) throw cause;
               return [pid, readableIdentity(parsed)] as const;
             }
             assertProcessOwnershipInspectionActive(signal);
@@ -1438,6 +1508,8 @@ export const createSystemProcessOwnershipHost = (
               );
             } catch (cause: unknown) {
               rethrowInspectionFailure(cause);
+              // The credentials cannot be bound to a generation that exited.
+              if (procfsEntryVanished(cause)) throw cause;
               return [pid, readableIdentity(parsed)] as const;
             }
             assertProcessOwnershipInspectionActive(signal);
@@ -1462,11 +1534,7 @@ export const createSystemProcessOwnershipHost = (
             ] as const;
           } catch (cause: unknown) {
             rethrowInspectionFailure(cause);
-            if (
-              cause instanceof Error &&
-              "code" in cause &&
-              (cause.code === "ENOENT" || cause.code === "ESRCH")
-            ) {
+            if (procfsEntryVanished(cause)) {
               assertProcessOwnershipInspectionActive(signal);
               let presenceProbeFailure: unknown;
               let presenceProbeSucceeded = false;
@@ -1508,7 +1576,7 @@ export const createSystemProcessOwnershipHost = (
               { state: "unavailable", reason: errorMessage(cause) } as const,
             ] as const;
           }
-        }),
+        },
       );
       const observations = new Map<number, ProcessIdentityObservation>();
       const failures: { pid: number; requestIndex: number; cause: unknown }[] =
@@ -1549,10 +1617,20 @@ export const createSystemProcessOwnershipHost = (
    * Execution failures keep their identity; the message names the `ps` that
    * ran (`spawn /usr/bin/ps ENOENT`, or bare `ps` for the PATH fallback).
    */
-  const listProcesses = async (signal?: AbortSignal) =>
-    platform === "win32"
-      ? []
-      : await listProcessesWith(await selectPs(), signal);
+  const listProcesses = async (signal?: AbortSignal) => {
+    if (platform === "win32") return [];
+    const ps = await selectPs();
+    try {
+      return await listProcessesWith(ps, signal);
+    } catch (cause: unknown) {
+      rethrowInspectionFailure(cause);
+      throw new ProcessTableInspectionError(
+        ps.command,
+        PROCESS_INVENTORY_PS_ARGUMENTS,
+        cause,
+      );
+    }
+  };
   const safeListProcesses = async (signal?: AbortSignal) => {
     const ps = await selectPs();
     try {
@@ -1609,16 +1687,18 @@ export const createSystemProcessOwnershipHost = (
       const unresolved = stillLive.filter(
         ({ pid }) => identities.get(pid)?.state !== "readable",
       );
-      const liveAfterRetryPids = new Set(
-        liveProcesses(await safeListProcesses(signal)).map(({ pid }) => pid),
-      );
-      const stillUnresolved = unresolved.filter(({ pid }) =>
-        liveAfterRetryPids.has(pid),
-      );
-      if (stillUnresolved.length > 0)
-        throw new ProcessAdmissionError("identity_snapshot_unavailable", {
-          live_processes: stillUnresolved.length,
-        });
+      if (unresolved.length > 0) {
+        const liveAfterRetryPids = new Set(
+          liveProcesses(await safeListProcesses(signal)).map(({ pid }) => pid),
+        );
+        const stillUnresolved = unresolved.filter(({ pid }) =>
+          liveAfterRetryPids.has(pid),
+        );
+        if (stillUnresolved.length > 0)
+          throw new ProcessAdmissionError("identity_snapshot_unavailable", {
+            live_processes: stillUnresolved.length,
+          });
+      }
     }
     return processes.map(({ pid }) => {
       const observation = identities.get(pid);
