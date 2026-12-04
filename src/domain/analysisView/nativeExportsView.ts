@@ -174,6 +174,14 @@ export const projectNativeExportsView = (
       summary,
       coverage: completeWithinViewCoverage(exports.length),
     });
+  const deliverPage = <Row>(selected: { rows: Row[]; total: number }) =>
+    ok({
+      ...shared,
+      kind: "native-exports" as const,
+      view,
+      exports: summary,
+      ...selectedViewPage(view.offset, selected),
+    });
   const indices = filterSet(view.indices);
   if (view.collection === "issues") {
     const selected = selectViewRows(
@@ -183,13 +191,7 @@ export const projectNativeExportsView = (
       indexedRow,
       indices,
     );
-    return ok({
-      ...shared,
-      kind: "native-exports" as const,
-      view,
-      exports: summary,
-      ...selectedViewPage(view.offset, selected),
-    });
+    return deliverPage(selected);
   }
   const allowed =
     report.format === "pe" ? peRow.keyof().options : elfRow.keyof().options;
@@ -216,11 +218,5 @@ export const projectNativeExportsView = (
   });
   const matchesName = exportNameMatcher(view.names, view.name_prefixes);
   const selected = selectViewRows(rows, view, matchesName, projectRow, indices);
-  return ok({
-    ...shared,
-    kind: "native-exports" as const,
-    view,
-    exports: summary,
-    ...selectedViewPage(view.offset, selected),
-  });
+  return deliverPage(selected);
 };

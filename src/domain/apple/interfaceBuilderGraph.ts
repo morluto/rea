@@ -219,31 +219,19 @@ export const buildInterfaceBuilderAnalysis = (input: {
         if (isHierarchy) hierarchyTruncated = true;
         else connectionObjectLimit = true;
       }
-      const edgeTo = unresolvedEndpoint ? null : to;
-      const edgeReason = unresolvedEndpoint
-        ? "endpoint_omitted_by_object_limit"
-        : (reason ?? "destination_unresolved");
-      addEdge(
-        edgeTo === null
+      const endpoint =
+        unresolvedEndpoint || to === null
           ? {
-              id,
-              from,
               to: null,
               relation,
-              resolution: "unresolved",
-              reason: edgeReason,
-              evidence,
-              limitations: [],
+              resolution: "unresolved" as const,
+              reason: unresolvedEndpoint
+                ? "endpoint_omitted_by_object_limit"
+                : (reason ?? "destination_unresolved"),
             }
-          : {
-              id,
-              from,
-              to: edgeTo,
-              relation,
-              resolution: "observed",
-              evidence,
-              limitations: [],
-            },
+          : { to, relation, resolution: "observed" as const };
+      addEdge(
+        { id, from, ...endpoint, evidence, limitations: [] },
         isHierarchy,
       );
     };
