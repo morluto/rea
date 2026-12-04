@@ -35,6 +35,7 @@ import {
   DEVICETREE_PROVIDER,
   DWARF_UNITS_PROVIDER,
   NATIVE_TOOLCHAIN_PROVIDER,
+  DELPHI_BINARY_PROVIDER,
   ELF_DEBUG_LINK_PROVIDER,
   ELF_DEPENDENCIES_PROVIDER,
   ELF_NOTES_PROVIDER,
@@ -260,6 +261,11 @@ export const CAPABILITY_DECLARATIONS = {
   },
   dwarfUnits: {
     providers: [providerBinding(DWARF_UNITS_PROVIDER, ["inspect_dwarf_units"])],
+  },
+  delphiBinary: {
+    providers: [
+      providerBinding(DELPHI_BINARY_PROVIDER, ["inspect_delphi_binary"]),
+    ],
   },
   nativeToolchain: {
     providers: [

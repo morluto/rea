@@ -10,6 +10,7 @@ import type { FirmwareMmioService } from "../application/binaryDiagnostics/Firmw
 import type { FirmwareVectorTableService } from "../application/binaryDiagnostics/FirmwareVectorTableService.js";
 import type { DwarfUnitsService } from "../application/binaryDiagnostics/DwarfUnitsService.js";
 import type { NativeToolchainService } from "../application/binaryDiagnostics/NativeToolchainService.js";
+import type { DelphiBinaryService } from "../application/binaryDiagnostics/DelphiBinaryService.js";
 import type { ElfDebugLinkService } from "../application/binaryDiagnostics/ElfDebugLinkService.js";
 import type { ElfDependenciesService } from "../application/binaryDiagnostics/ElfDependenciesService.js";
 import type { ElfNotesService } from "../application/binaryDiagnostics/ElfNotesService.js";
@@ -316,6 +317,9 @@ export const OFFLINE_INSPECTION_TOOL_BINDINGS = {
       run: (input, options) => service.inspect(input, options),
     },
   })) satisfies Bind<NativeToolchainService>,
+  delphiBinary: ((service) => ({
+    inspect_delphi_binary: applicationSummary(service),
+  })) satisfies Bind<DelphiBinaryService>,
   elfDependencies: ((service) => ({
     inspect_elf_dependencies: applicationSummary(service),
   })) satisfies Bind<ElfDependenciesService>,

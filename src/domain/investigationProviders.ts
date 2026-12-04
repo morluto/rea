@@ -67,6 +67,13 @@ export const DWARF_UNITS_PROVIDER = Object.freeze({
   version: "1",
 } as const);
 
+/** Provider identity for portable, execution-free Delphi and C++Builder RTTI and form reading. */
+export const DELPHI_BINARY_PROVIDER = Object.freeze({
+  id: "rea-delphi-binary",
+  name: "REA Delphi and C++Builder RTTI and form reader",
+  version: "1",
+} as const);
+
 /** Provider identity for portable, execution-free native toolchain marker search. */
 export const NATIVE_TOOLCHAIN_PROVIDER = Object.freeze({
   id: "rea-native-toolchain",

@@ -450,6 +450,27 @@ export const registerBinaryDiagnosticsCommands = (
   registerContractCommand(
     cli,
     logger,
+    contract("inspect_delphi_binary"),
+    {
+      description:
+        "Identify a Delphi or C++Builder executable and read its classes, RTTI and forms",
+      ...singleCallerPath,
+      evidenceDelivery: true,
+      fields: {
+        path: { description: "Local PE executable or DLL" },
+      },
+    },
+    deliverWithService(
+      async () =>
+        (
+          await import("../composition/binaryDiagnostics/delphiBinary.js")
+        ).createDelphiBinaryService(),
+      "rea-delphi-binary",
+    ),
+  );
+  registerContractCommand(
+    cli,
+    logger,
     contract("inspect_devicetree"),
     {
       description: "Inspect a flattened devicetree blob without executing it",

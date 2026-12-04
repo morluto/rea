@@ -21,6 +21,7 @@ export const AGENT_BUDGET_OPERATIONS = [
   "inspect_binary_layout",
   "inspect_byte_entropy",
   "inspect_dart_aot",
+  "inspect_delphi_binary",
   "inspect_deb_package",
   "inspect_devicetree",
   "inspect_elf_dependencies",

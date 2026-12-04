@@ -80,6 +80,11 @@ export const documentationSections = [
         route: "/dwarf-units",
       },
       {
+        text: "Delphi and C++Builder executables",
+        source: "guides/native/delphi-binaries.md",
+        route: "/delphi-binaries",
+      },
+      {
         text: "Native toolchain identification",
         source: "guides/native/native-toolchain.md",
         route: "/native-toolchain",

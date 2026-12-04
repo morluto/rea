@@ -1307,6 +1307,19 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
     ),
     typedFailures("tests/boundary/filesystem/dwarfUnits.test.ts"),
   ),
+  "rea-delphi-binary": inProcess(
+    covered(
+      test(
+        "tests/acceptance/delphiBinaryCli.test.ts",
+        "reads Delphi classes and forms through the public CLI",
+      ),
+      test(
+        "tests/boundary/mcp/delphiBinaryMcp.test.ts",
+        "advertises inspect_delphi_binary and reads a 64-bit Delphi image",
+      ),
+    ),
+    typedFailures("tests/boundary/filesystem/delphiBinary.test.ts"),
+  ),
   "rea-native-toolchain": inProcess(
     covered(
       test(
