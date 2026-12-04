@@ -5,7 +5,7 @@ const limitationPattern = /Borland\/Delphi-style SEH frame registration/u;
 /** Verify Ghidra reports, and does not absorb, the fixture's handler region. */
 export async function verifyGhidraBorlandSeh(functionObservation, x86) {
   assert.equal(x86, true, "The SEH control exists only in the x86 PE fixture");
-  const caller = "0x401015";
+  const caller = "0x401010";
   const procedure = "0x401080";
   const handler = "0x4010c0";
 

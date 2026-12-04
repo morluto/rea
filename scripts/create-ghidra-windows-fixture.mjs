@@ -120,7 +120,7 @@ for (const architecture of WINDOWS_GHIDRA_FIXTURE_ARCHITECTURES) {
       );
       bytes.set(
         x86 && !dll
-          ? [0xb8, 0x2a, 0, 0, 0, 0xe8, 0x66, 0, 0, 0, 0xc3]
+          ? [0xe8, 0x6b, 0, 0, 0, 0xb8, 0x2a, 0, 0, 0, 0xc3]
           : [0xb8, 0x2a, 0, 0, 0, 0xc3],
         0x210,
       );
