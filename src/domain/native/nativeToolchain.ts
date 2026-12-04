@@ -543,7 +543,8 @@ export const matchToolchainMarkers = (
   // stored string: exact and end-anchored matches need end-of-string proof.
   const endAnchored = (marker: ToolchainMarkerDefinition): boolean =>
     marker.match.kind === "exact" ||
-    (marker.match.kind === "pattern" && marker.match.pattern.source.endsWith("$"));
+    (marker.match.kind === "pattern" &&
+      marker.match.pattern.source.endsWith("$"));
   if (terminated) {
     for (const marker of MARKERS_BY_EXACT.get(value) ?? []) add(marker, null);
     if (unprefixed !== null)

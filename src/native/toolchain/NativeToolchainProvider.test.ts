@@ -54,7 +54,10 @@ it("rejects a report whose verdict basis contradicts its markers", async () => {
     sections: [
       {
         name: ".rodata",
-        body: strings("SIGSEGV: Illegal storage access. (Attempt to read from nil?)", "/x/lib/system/fatal.nim"),
+        body: strings(
+          "SIGSEGV: Illegal storage access. (Attempt to read from nil?)",
+          "/x/lib/system/fatal.nim",
+        ),
       },
     ],
   });

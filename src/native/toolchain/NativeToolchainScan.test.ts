@@ -84,12 +84,15 @@ it("matches an exact marker on a final run that reaches the end of the image", a
     readRange: (offset: number, length: number) =>
       Promise.resolve(bytes.subarray(offset, offset + length)),
   };
-  const full = await scanToolchainMarkers(source, container([]), bytes.length, 65_536, 0, () =>
-    Promise.resolve(),
+  const full = await scanToolchainMarkers(
+    source,
+    container([]),
+    bytes.length,
+    65_536,
+    0,
+    () => Promise.resolve(),
   );
-  expect(full.markers.map((marker) => marker.id)).toEqual([
-    "haskell.hs_init",
-  ]);
+  expect(full.markers.map((marker) => marker.id)).toEqual(["haskell.hs_init"]);
   expect(full.coverage.status).toBe("complete");
 });
 
@@ -115,9 +118,7 @@ it("does not match an exact marker on a run cut by the scan budget", async () =>
     0,
     () => Promise.resolve(),
   );
-  expect(full.markers.map((marker) => marker.id)).toEqual([
-    "haskell.hs_init",
-  ]);
+  expect(full.markers.map((marker) => marker.id)).toEqual(["haskell.hs_init"]);
 });
 
 it("asks for a larger limit only while the control can still be raised", () => {
