@@ -634,6 +634,7 @@
 * **mcp:** share client configuration presence checks ([#15708](https://github.com/morluto/rea/issues/15708)) ([98c7ee5](https://github.com/morluto/rea/commit/98c7ee53a0d4f8dc8d6bed40dae3571f974aaf3a))
 * **mcp:** share error compaction encoding ([#16543](https://github.com/morluto/rea/issues/16543)) ([103c3bc](https://github.com/morluto/rea/commit/103c3bceeb87f9f20cea15bde1434e3efa6f86db))
 * **mcp:** share first collection page defaults ([#16538](https://github.com/morluto/rea/issues/16538)) ([103acfb](https://github.com/morluto/rea/commit/103acfbbbbb174f988ace51567805153d25f17eb))
+* **mcp:** share offline application summary bindings ([#16594](https://github.com/morluto/rea/issues/16594)) ([d143363](https://github.com/morluto/rea/commit/d1433635737cea82d038a72212ae6cfde9fb902c))
 * **mcp:** share unknown tool diagnostic framing ([#16587](https://github.com/morluto/rea/issues/16587)) ([a0a27be](https://github.com/morluto/rea/commit/a0a27befe46b8e57d53f446d44cbf48d8af98eaa))
 * **media:** reuse Ogg Opus page facts ([#16242](https://github.com/morluto/rea/issues/16242)) ([b80a771](https://github.com/morluto/rea/commit/b80a7714497d80d1dbc1f9119e6c64f9769beb79))
 * **media:** simplify RIFF XMA2 framing state ([#15961](https://github.com/morluto/rea/issues/15961)) ([96beae7](https://github.com/morluto/rea/commit/96beae708e762769a6848e9966399ee44c4b6cec))
