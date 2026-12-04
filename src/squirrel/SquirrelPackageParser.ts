@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 
 import { ZipReader, type Entry, type FileEntry } from "@zip.js/zip.js";
 
+import { artifactExpansionBudgetBytes } from "../domain/artifactExpansionBudget.js";
 import {
   bufferByteSource,
   type ByteSource,
@@ -144,6 +145,45 @@ class EntryBudget {
   /** Return a charge whose rows are not retained. */
   refund(count: number): void {
     this.#budget.refund(count);
+  }
+}
+
+/** Limit name for the shared bundle allowance; no parameter of this tool raises it. */
+export const SQUIRREL_BUNDLE_EXPANDED_BYTES = "bundle_expanded_bytes";
+
+/**
+ * One expanded-byte allowance shared by every bundle member read from a
+ * Setup.exe, sized from the bundle by the repo's archive expansion policy.
+ * `max_package_bytes` still bounds each package; this bounds their total.
+ */
+class ExpansionBudget {
+  readonly #budget: Budget;
+  constructor(bundleBytes: number) {
+    this.#budget = new Budget(artifactExpansionBudgetBytes(bundleBytes));
+  }
+
+  get maximum(): number {
+    return this.#budget.maximum;
+  }
+
+  get used(): number {
+    return this.#budget.used;
+  }
+
+  get remaining(): number {
+    return this.#budget.remaining;
+  }
+
+  exceeded(required: number): ParseFailureError<"limit"> {
+    return decodeLimit(
+      SQUIRREL_PACKAGE_FORMAT,
+      `The bundle members read need at least ${String(required)} expanded bytes, above the ${String(this.maximum)}-byte allowance shared by every member of this bundle (500 times the bundle's size, at least 256 MiB); no parameter of this tool raises it.`,
+      { name: SQUIRREL_BUNDLE_EXPANDED_BYTES, maximum: this.maximum, required },
+    );
+  }
+
+  charge(bytes: number): void {
+    this.#budget.charge(bytes, () => this.exceeded(this.used + bytes));
   }
 }
 
@@ -561,17 +601,35 @@ const readMember = async (
   entry: FileEntry,
   maximum: number,
   name: "max_package_bytes" | "max_releases_bytes",
+  shared: ExpansionBudget,
   signal: AbortSignal | undefined,
 ): Promise<Uint8Array> => {
-  const exceeded = (required?: number) =>
+  // The member's own budget names it unless the shared allowance is smaller.
+  const ownExceeded = (required?: number) =>
     decodeLimit(
       SQUIRREL_PACKAGE_FORMAT,
       `Bundle member ${JSON.stringify(entry.filename)} expands past the ${String(maximum)}-byte budget.`,
       { name, maximum, ...(required === undefined ? {} : { required }) },
     );
+  const remaining = shared.remaining;
+  const declared = zipMemberSize(entry.uncompressedSize);
+  if (declared !== null && declared > maximum) throw ownExceeded(declared);
+  const cap = Math.min(maximum, remaining);
+  const exceeded =
+    cap < maximum
+      ? (required?: number) =>
+          shared.exceeded(shared.used + (required ?? remaining + 1))
+      : ownExceeded;
   const owned = ownedZipSignal(signal);
   try {
-    return await readBoundedZipMember(entry, owned.signal, maximum, exceeded);
+    const bytes = await readBoundedZipMember(
+      entry,
+      owned.signal,
+      cap,
+      exceeded,
+    );
+    shared.charge(bytes.length);
+    return bytes;
   } catch (cause: unknown) {
     if (cause instanceof ParseFailureError) throw cause;
     if (cause instanceof ArtifactReaderFailure && cause.reason === "cancelled")
@@ -616,6 +674,7 @@ const parseSetup = async (
   );
   try {
     const budget = new EntryBudget(context.input.max_entries);
+    const expansion = new ExpansionBudget(payload.bytes);
     const listing = await listZip(reader, bundle, budget, context.signal);
     limitations.push(...listing.coverage.limitations);
     const files = listing.entries.flatMap((entry) =>
@@ -692,6 +751,7 @@ const parseSetup = async (
         file.entry,
         context.input.max_package_bytes,
         "max_package_bytes",
+        expansion,
         context.signal,
       );
       const facts = { sha1: sha1Of(bytes), bytes: bytes.length };
@@ -736,6 +796,7 @@ const parseSetup = async (
           releasesMember.entry,
           context.input.max_releases_bytes,
           "max_releases_bytes",
+          expansion,
           context.signal,
         ),
         `Bundle member ${JSON.stringify(releasesMember.name)}`,
@@ -790,6 +851,17 @@ const parseSetup = async (
             path: only.name,
             reason:
               "The bundle member is larger than max_package_bytes, so its SHA-1 was not checked.",
+          };
+        if (
+          !hashed.has(only.entry) &&
+          (zipMemberSize(only.entry.uncompressedSize) ?? Infinity) >
+            expansion.remaining
+        )
+          return {
+            status: "not-checked",
+            path: only.name,
+            reason:
+              "The bundle member is larger than what remains of the bundle's shared expanded-byte allowance, so its SHA-1 was not checked.",
           };
         const { known } = await hashMember(only);
         return { status: "found", path: only.name, ...known };
