@@ -77,24 +77,26 @@ const countsSchema = z.strictObject({
   generic_method_issues: z.number().int().nonnegative().nullable(),
 });
 
+const summaryRowFields = {
+  sections: true,
+  images: true,
+  types: true,
+  methods: true,
+  fields: true,
+  properties: true,
+  events: true,
+  parameters: true,
+  string_literals: true,
+  method_addresses: true,
+  return_types: true,
+  field_types: true,
+  parameter_types: true,
+  generic_method_instances: true,
+} as const;
+const summaryRowFieldNames = Object.keys(summaryRowFields);
+
 export const il2cppMetadataSummarySchema = il2cppMetadataObjectSchema
-  .omit({
-    sections: true,
-    images: true,
-    types: true,
-    methods: true,
-    fields: true,
-    properties: true,
-    events: true,
-    parameters: true,
-    string_literals: true,
-    method_addresses: true,
-    return_types: true,
-    field_types: true,
-    parameter_types: true,
-    generic_method_instances: true,
-    binary: true,
-  })
+  .omit({ ...summaryRowFields, binary: true })
   .extend({
     // Links retained before generic instances existed omit generic_methods.
     // Issues page through generic_method_issues; the summary keeps a count.
@@ -564,23 +566,11 @@ export const projectIl2cppMetadataView = (
     ],
   };
   if (view.kind === "summary") {
-    const {
-      sections: _sections,
-      images: _images,
-      types: _types,
-      methods: _methods,
-      fields: _fields,
-      properties: _properties,
-      events: _events,
-      parameters: _parameters,
-      string_literals: _stringLiterals,
-      method_addresses: _methodAddresses,
-      return_types: _returnTypes,
-      field_types: _fieldTypes,
-      parameter_types: _parameterTypes,
-      generic_method_instances: _genericMethods,
-      ...identity
-    } = report;
+    const identity: Omit<typeof report, keyof typeof summaryRowFields> = {
+      ...report,
+    };
+    for (const key of summaryRowFieldNames)
+      Reflect.deleteProperty(identity, key);
     const binary =
       report.binary == null
         ? report.binary
