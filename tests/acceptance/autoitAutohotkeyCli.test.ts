@@ -49,7 +49,11 @@ cliTest(
       { compiler_version: "2.0.18", text },
     ]);
     expect(evidence.parameters).toEqual({ path });
-    expect(evidence.subject?.identity).toMatchObject({ format: "pe" });
+    expect(evidence.normalized_result.architecture).toBe("x86");
+    expect(evidence.subject?.identity).toMatchObject({
+      format: "pe",
+      architecture: "x86",
+    });
   },
 );
 
