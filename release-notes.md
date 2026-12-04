@@ -625,6 +625,7 @@
 * **managed:** reuse the BOM-preserving UTF-8 decoder ([#16228](https://github.com/morluto/rea/issues/16228)) ([7a2fa44](https://github.com/morluto/rea/commit/7a2fa449a9df2d2b192cef74760c0741a01ed3ba))
 * **managed:** share ambiguous member projection ([#15728](https://github.com/morluto/rea/issues/15728)) ([15e539b](https://github.com/morluto/rea/commit/15e539b939615a076f9ed899b5ad16284eabf4da))
 * **managed:** share artifact-local graph node projection ([#16043](https://github.com/morluto/rea/issues/16043)) ([f79a5ae](https://github.com/morluto/rea/commit/f79a5aeb42e245fa9db5acc0e3d31489e3cdf3c1))
+* **managed:** share member projection request construction ([#16601](https://github.com/morluto/rea/issues/16601)) ([88058d2](https://github.com/morluto/rea/commit/88058d2dd63731de1d50a8cf789c95c1130c0a1e))
 * **managed:** share member reference shape and target alignment ([#16361](https://github.com/morluto/rea/issues/16361)) ([b9716e5](https://github.com/morluto/rea/commit/b9716e531a9c55cb1d6aa43c69460fb499d0bba1))
 * **managed:** share projected member page construction ([#15786](https://github.com/morluto/rea/issues/15786)) ([71eeaf5](https://github.com/morluto/rea/commit/71eeaf584f2c8b2df04b32f6d55248b4ab7e7de6))
 * **managed:** tally graph node kinds once ([#15932](https://github.com/morluto/rea/issues/15932)) ([5a4b8c4](https://github.com/morluto/rea/commit/5a4b8c40b881cc40090df7ad216d0999a156939a))
