@@ -886,6 +886,7 @@
 * **views:** build GraphQL filters in the row selector ([#16760](https://github.com/morluto/rea/issues/16760)) ([18715b4](https://github.com/morluto/rea/commit/18715b45acc6b2386538b81e2c5de307ddb6964d))
 * **views:** join disjoint Playwright row index buckets directly ([#16740](https://github.com/morluto/rea/issues/16740)) ([ce324d8](https://github.com/morluto/rea/commit/ce324d8e8e0e69b64b12965ed2400698dbe09504))
 * **views:** keep named layout matches as indices ([#16728](https://github.com/morluto/rea/issues/16728)) ([d54bf13](https://github.com/morluto/rea/commit/d54bf139534b32d58f6fab46f5150f4f3a15751a))
+* **views:** reuse Android JNI collection filters ([#16812](https://github.com/morluto/rea/issues/16812)) ([8e5ca24](https://github.com/morluto/rea/commit/8e5ca2490b70e85ca5cb2da6cafe2fef7edb6916))
 * **views:** reuse Android reference page assembly ([#16749](https://github.com/morluto/rea/issues/16749)) ([533e503](https://github.com/morluto/rea/commit/533e503827ceed7b3531827853a44536b58c3642))
 * **views:** reuse BEAM source-ordered field selection ([#16745](https://github.com/morluto/rea/issues/16745)) ([d2d8ff7](https://github.com/morluto/rea/commit/d2d8ff7c89be26dd193386e946f3e7da0c0000c4))
 * **views:** reuse decoded ELF version fields ([#16754](https://github.com/morluto/rea/issues/16754)) ([ed1f07b](https://github.com/morluto/rea/commit/ed1f07be1cc3d1b3bea9106971d4b34103744c2f))
