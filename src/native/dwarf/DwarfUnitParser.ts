@@ -110,27 +110,14 @@ const chargeFormWork = (budget: FormWorkBudget): boolean => {
   return true;
 };
 
-interface UnitDraft {
-  readonly offset: number;
-  readonly file_offset: number | null;
-  readonly length: number;
-  readonly offset_size: 4 | 8;
-  version: number | null;
-  unit_type: number | null;
-  address_size: number | null;
-  abbrev_offset: number | null;
-  tag: number | null;
-  die_complete: boolean;
-  name: DwarfStringFact;
-  comp_dir: DwarfStringFact;
-  producer: DwarfStringFact;
-  dwo_name: DwarfStringFact;
-  language: DwarfNumberFact;
-  language_name: string | null;
-  stmt_list: DwarfNumberFact;
-  low_pc_present: boolean | null;
-  readonly issues: { code: DwarfUnitIssueCode; detail: string }[];
-}
+type FixedUnitFields =
+  | "offset"
+  | "file_offset"
+  | "length"
+  | "offset_size"
+  | "issues";
+type UnitDraft = Omit<DwarfCompileUnit, FixedUnitFields> &
+  Readonly<Pick<DwarfCompileUnit, FixedUnitFields>>;
 
 /** Walk `.debug_info` unit headers and the first DIE of each framed unit. */
 export const parseDwarfCompileUnits = (

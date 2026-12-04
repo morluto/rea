@@ -332,45 +332,38 @@ const resolveModuleTarget = (
   origin: JavaScriptModuleOrigin,
 ): ResolvedModuleTarget => {
   const specifier = origin.specifier;
+  let resolution: ArtifactPathResolution;
   if (
     input.link.loaderAuthority === "candidate" ||
     origin.loaderAuthority === "candidate"
   ) {
     // The syntax retains a possible dependency, but an unproven wrapper
     // cannot establish the loader or its lookup base.
-    const resolution: ArtifactPathResolution = {
+    resolution = {
       declared_path: specifier,
       resolution_context: "module-specifier",
       resolution_status: "unavailable",
       resolved_path: null,
       limitations: [UNKNOWN_MODULE_LOADER_LIMITATION],
     };
-    return {
-      node: unresolvedModuleNode(input, specifier, resolution),
-      path: null,
-      file: null,
-      jsonStatus: null,
-      status: resolution.resolution_status,
-      limitations: resolution.limitations,
-      resolution,
-    };
+  } else {
+    resolution = resolveArtifactPathByContext({
+      declaredPath: specifier,
+      sourcePath: input.file.path,
+      context: "module-specifier",
+      files: input.context.filesByPath,
+      jsonDocuments: input.context.analysis.jsonDocuments,
+      directoryPaths: input.context.directoryPaths,
+      unanalyzedFiles: input.context.unanalyzedFiles,
+      moduleKind: moduleResolutionModeForJavaScriptReference(
+        input.file.path,
+        input.link.kind === "require" || input.link.kind === "commonjs-export"
+          ? "require"
+          : "static-import",
+        input.link.resolutionMode,
+      ),
+    });
   }
-  const resolution = resolveArtifactPathByContext({
-    declaredPath: specifier,
-    sourcePath: input.file.path,
-    context: "module-specifier",
-    files: input.context.filesByPath,
-    jsonDocuments: input.context.analysis.jsonDocuments,
-    directoryPaths: input.context.directoryPaths,
-    unanalyzedFiles: input.context.unanalyzedFiles,
-    moduleKind: moduleResolutionModeForJavaScriptReference(
-      input.file.path,
-      input.link.kind === "require" || input.link.kind === "commonjs-export"
-        ? "require"
-        : "static-import",
-      input.link.resolutionMode,
-    ),
-  });
   if (resolution.resolution_status !== "resolved")
     return {
       node: unresolvedModuleNode(input, specifier, resolution),

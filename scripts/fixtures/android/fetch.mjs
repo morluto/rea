@@ -1,6 +1,5 @@
-import { sha256File } from "../../lib/verifier-file-sha256.mjs";
-import { createHash, randomUUID } from "node:crypto";
-import { link, mkdir, open, rm } from "node:fs/promises";
+import { downloadFixture } from "../../lib/fixture-download.mjs";
+import { mkdir } from "node:fs/promises";
 import { resolve, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { JADX_RELEASE } from "../../../src/android/JadxRelease.ts";
@@ -23,45 +22,10 @@ for (const item of [
     filename: `jadx-headless-mcp-${JADX_RELEASE.version}-all.jar`,
   },
   fixture,
-]) {
-  const path = join(directory, item.filename);
-  try {
-    const digest = await sha256File(path);
-    if (digest !== item.sha256)
-      throw new Error(
-        `Existing ${path} has a different SHA-256; it was not overwritten`,
-      );
-    console.log(`Verified existing ${path}: ${digest}`);
-    continue;
-  } catch (cause) {
-    if (!(cause instanceof Error && "code" in cause && cause.code === "ENOENT"))
-      throw cause;
-  }
-  const temporary = `${path}.${randomUUID()}.partial`;
-  try {
-    const response = await fetch(item.url, {
-      signal: AbortSignal.timeout(120_000),
-    });
-    if (!response.ok || response.body === null)
-      throw new Error(`Download failed: ${item.url}: HTTP ${response.status}`);
-    const handle = await open(temporary, "wx", 0o600);
-    const hash = createHash("sha256");
-    try {
-      for await (const chunk of response.body) {
-        hash.update(chunk);
-        await handle.writeFile(chunk);
-      }
-    } finally {
-      await handle.close();
-    }
-    const digest = hash.digest("hex");
-    if (digest !== item.sha256)
-      throw new Error(
-        `SHA-256 mismatch for ${item.filename}: expected ${item.sha256}, received ${digest}`,
-      );
-    await link(temporary, path);
-    console.log(`Downloaded and verified ${path}: ${digest}`);
-  } finally {
-    await rm(temporary, { force: true });
-  }
-}
+])
+  await downloadFixture({
+    url: item.url,
+    path: join(directory, item.filename),
+    sha256: item.sha256,
+    timeoutMs: 120_000,
+  });
