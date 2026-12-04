@@ -40,6 +40,7 @@ import {
   completeEvidenceClient,
   completeEvidenceCliArguments,
 } from "./lib/complete-evidence.mjs";
+import { linkedSessionLimitationReader } from "./lib/linked-session-limitations.mjs";
 import { createVerifierCommands } from "./lib/verify-commands.mjs";
 import { VerifierFixture } from "./lib/verifier-fixture.mjs";
 
@@ -457,6 +458,9 @@ async function verifyDecoding(fixture, address, digest) {
   // Ghidra's flow for the low-overhead-loop branches, recorded as evidence for
   // the limitation that armv8.1-m.main results carry.
   const loopBranches = [];
+  const delivered = linkedSessionLimitationReader((name, args) =>
+    client.callTool({ name, arguments: args }, { timeout: 240000 }),
+  );
   for (const offset of fixture.loopBranches ?? []) {
     const evidence = await call(
       "inspect_native_instruction",
@@ -464,7 +468,9 @@ async function verifyDecoding(fixture, address, digest) {
       digest,
     );
     assert.ok(
-      evidence.limitations.some((text) => text.includes("low-overhead-loop")),
+      (await delivered(evidence)).some((text) =>
+        text.includes("low-overhead-loop"),
+      ),
       `${fixture.name}: results omit the low-overhead-loop limitation`,
     );
     const { raw_disassembly: disassembly, flow } = evidence.normalized_result;

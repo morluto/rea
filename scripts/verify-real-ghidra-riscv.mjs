@@ -11,7 +11,6 @@ import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import Ajv from "ajv/dist/2020.js";
 import addFormats from "ajv-formats";
 import { parseBinaryTarget } from "../dist/application/BinaryTargetResolver.js";
-import { inlineLinkedSessionLimitations } from "../dist/application/binary/SessionLimitationContext.js";
 import { parseAnalysisSnapshot } from "../dist/domain/analysisSnapshot.js";
 import { parseEvidence } from "../dist/domain/evidence.js";
 import { functionDossierSchema } from "../dist/domain/native/functionDossier.js";
@@ -35,6 +34,7 @@ import {
   requireMcpOutput,
   requireMcpToolError,
 } from "./lib/mcp-verifier-results.mjs";
+import { linkedSessionLimitationReader } from "./lib/linked-session-limitations.mjs";
 import { createVerifierCommands } from "./lib/verify-commands.mjs";
 import { bindVerifierCommandInterruption } from "./lib/verifier-command-interruption.mjs";
 import {
@@ -876,45 +876,27 @@ try {
    * preparation outcome among them, once in a record that each result links.
    */
   const layoutCaller = (fixture, limitations) => {
-    const callTool = async (name, args, admit) => {
-      const reply = await client.callTool(
+    const reply = async (name, args) => {
+      const result = await client.callTool(
         { name, arguments: args },
         { timeout: 240000, signal: commandInterruption.signal },
       );
-      const admitted = admit(reply, name);
-      const validate = validators.get(name);
-      assert.ok(
-        validate(JSON.parse(mcpTextValue(reply))),
-        `${name}: ${JSON.stringify(validate.errors)}`,
-      );
-      return admitted;
-    };
-    const linked = new Map();
-    /** A record that a result links, read from the session as an agent reads it. */
-    const linkedRecord = async (id) => {
-      if (!linked.has(id)) {
-        const [record] = (
-          await callTool(
-            "get_evidence_bundle",
-            { detail: "records", filters: { evidence_id: id } },
-            requireMcpLifecycleResult,
-          )
-        ).records;
-        assert.equal(record?.evidence_id, id, `Linked Evidence ${id} missing`);
-        linked.set(id, parseEvidence(record));
+      // A tool error fails at admission, with its message.
+      if (result.isError !== true) {
+        const validate = validators.get(name);
+        assert.ok(
+          validate(JSON.parse(mcpTextValue(result))),
+          `${name}: ${JSON.stringify(validate.errors)}`,
+        );
       }
-      return linked.get(id);
+      return result;
     };
+    const delivered = linkedSessionLimitationReader(reply);
     return async (name, args = {}) => {
-      const lifecycle = ["open_binary", "close_binary"].includes(name);
-      const admitted = await callTool(
-        name,
-        args,
-        lifecycle
-          ? requireMcpLifecycleResult
-          : (reply) => parseEvidence(requireMcpOutput(reply, name)),
-      );
-      if (lifecycle) return admitted;
+      const result = await reply(name, args);
+      if (["open_binary", "close_binary"].includes(name))
+        return requireMcpLifecycleResult(result, name);
+      const admitted = parseEvidence(requireMcpOutput(result, name));
       assert.equal(admitted.subject.identity.sha256, fixture.sha256);
       if (admitted.provider.id === "ghidra") {
         assert.deepEqual(
@@ -925,15 +907,7 @@ try {
             reservation: fixture.riscv.sectionOverlap.reservation,
           },
         );
-        // A result's links name the sources its execution carried; the
-        // session owner restores the limitations it references from them.
-        const sourceEvidence = [];
-        for (const id of admitted.evidence_links)
-          sourceEvidence.push(await linkedRecord(id));
-        for (const limitation of inlineLinkedSessionLimitations({
-          limitations: admitted.limitations,
-          sourceEvidence,
-        }).limitations)
+        for (const limitation of await delivered(admitted))
           limitations.add(limitation);
       }
       return admitted.normalized_result;
