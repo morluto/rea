@@ -51,6 +51,7 @@
 * **mcp:** advertise each tool's family in tools/list _meta ([#7154](https://github.com/morluto/rea/issues/7154)) ([d840860](https://github.com/morluto/rea/commit/d840860bd79472e167fb74c7a0219c8823a2ebf3))
 * **setup:** register Mistral Vibe CLI client ([#15278](https://github.com/morluto/rea/issues/15278)) ([07de725](https://github.com/morluto/rea/commit/07de725f17f2d6a1cf76a9c348cdc9a45bb41f0f))
 * **website:** add a footer with product and community links ([0a9eb0a](https://github.com/morluto/rea/commit/0a9eb0af6b17a89a03a2ee4bec4582edf173c456))
+* **website:** improve search reach and complete 27 language editions ([#16783](https://github.com/morluto/rea/issues/16783)) ([ca66ab6](https://github.com/morluto/rea/commit/ca66ab63baceffdc9f22bea9490c07aed179ca54))
 * **website:** offer the reader's language when the browser prefers another edition ([#16765](https://github.com/morluto/rea/issues/16765)) ([78ac4ae](https://github.com/morluto/rea/commit/78ac4ae5f678fbfb9e03e0cb73044ae91d6ddc39))
 
 
