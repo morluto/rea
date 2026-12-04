@@ -57,11 +57,15 @@ const codexClient = (): SetupClient => ({
   configPath: "/codex.toml",
 });
 
-const cursorClient = (): SetupClient => ({
+const cursorClient = (
+  descriptor: Pick<SetupClient, "configPath" | "displayName"> = {
+    displayName: "Cursor",
+    configPath: "/cursor.json",
+  },
+): SetupClient => ({
   name: "cursor",
   registrationProfile: supportedClientRegistrationProfile("cursor"),
-  displayName: "Cursor",
-  configPath: "/cursor.json",
+  ...descriptor,
 });
 
 describe("setup workflow", () => {
@@ -254,13 +258,7 @@ describe("optional Hopper installation failures", () => {
     // registrations and skill (#5113).
     const host = new FakeSetupHost();
     host.hopperInstallSucceeds = false;
-    host.clients = [
-      {
-        name: "cursor",
-        registrationProfile: supportedClientRegistrationProfile("cursor"),
-        configPath: "/cursor.json",
-      },
-    ];
+    host.clients = [cursorClient({ configPath: "/cursor.json" })];
     const result = await runSetup(
       {
         ...options(true, true),
@@ -281,13 +279,7 @@ describe("optional Hopper installation failures", () => {
   it("keeps the Hopper failure when a client write also fails", async () => {
     const host = new FakeSetupHost();
     host.hopperInstallSucceeds = false;
-    host.clients = [
-      {
-        name: "cursor",
-        registrationProfile: supportedClientRegistrationProfile("cursor"),
-        configPath: "/cursor.json",
-      },
-    ];
+    host.clients = [cursorClient({ configPath: "/cursor.json" })];
     host.clientResults.set("cursor", { status: "failed", reason: "write" });
     const result = await runSetup(
       { ...options(true, true), clientIds: ["cursor"] },
@@ -307,13 +299,7 @@ describe("optional Hopper installation failures", () => {
     const host = new FakeSetupHost();
     host.hopperInstallSucceeds = false;
     host.skill = "failed";
-    host.clients = [
-      {
-        name: "cursor",
-        registrationProfile: supportedClientRegistrationProfile("cursor"),
-        configPath: "/cursor.json",
-      },
-    ];
+    host.clients = [cursorClient({ configPath: "/cursor.json" })];
     const result = await runSetup(
       {
         ...options(true, true),
@@ -354,13 +340,7 @@ describe("optional Hopper installation failures", () => {
     skillFailure.hopperInstallSucceeds = false;
     skillFailure.hopperInstallFailure = ready.hopperInstallFailure;
     skillFailure.skill = "failed";
-    skillFailure.clients = [
-      {
-        name: "cursor",
-        registrationProfile: supportedClientRegistrationProfile("cursor"),
-        configPath: "/cursor.json",
-      },
-    ];
+    skillFailure.clients = [cursorClient({ configPath: "/cursor.json" })];
     expect(
       await runSetup(
         {
@@ -652,13 +632,7 @@ describe("setup configuration failure recovery", () => {
   it("names the recovery backup that holds the restored original after a readback failure", async () => {
     const host = new FakeSetupHost();
     host.hopper = "/Applications/Hopper";
-    host.clients = [
-      {
-        name: "cursor",
-        registrationProfile: supportedClientRegistrationProfile("cursor"),
-        configPath: "/agent.json",
-      },
-    ];
+    host.clients = [cursorClient({ configPath: "/agent.json" })];
     const backupPath = `/agent.json.rea.backup.${"a".repeat(64)}.recovery`;
     host.clientResults.set("cursor", {
       status: "failed",
@@ -820,13 +794,7 @@ describe("setup tool family scope", () => {
     const host = new FakeSetupHost();
     host.doctorHealthy = true;
     host.skill = "unchanged";
-    host.clients = [
-      {
-        name: "cursor",
-        registrationProfile: supportedClientRegistrationProfile("cursor"),
-        configPath: "/cursor.json",
-      },
-    ];
+    host.clients = [cursorClient({ configPath: "/cursor.json" })];
 
     const plan = await runSetup(
       {
@@ -858,13 +826,7 @@ describe("setup tool family scope", () => {
     const host = new FakeSetupHost("darwin");
     host.version = "14.5";
     host.skill = "unchanged";
-    host.clients = [
-      {
-        name: "cursor",
-        registrationProfile: supportedClientRegistrationProfile("cursor"),
-        configPath: "/cursor.json",
-      },
-    ];
+    host.clients = [cursorClient({ configPath: "/cursor.json" })];
 
     const result = await runSetup(
       {
@@ -888,13 +850,7 @@ it("discloses the selected catalog profile before applying it with the family sc
   const host = new FakeSetupHost();
   host.doctorHealthy = true;
   host.skill = "unchanged";
-  host.clients = [
-    {
-      name: "cursor",
-      registrationProfile: supportedClientRegistrationProfile("cursor"),
-      configPath: "/cursor.json",
-    },
-  ];
+  host.clients = [cursorClient({ configPath: "/cursor.json" })];
   const selection = {
     clientIds: ["cursor"],
     toolCatalogProfile: "hot-cold" as const,

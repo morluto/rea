@@ -72,7 +72,10 @@ export const readArHeader = (
   const rawName = header.toString("latin1", 0, 16).replace(/ +$/u, "");
   let name: ArName;
   if (rawName === "//") name = { kind: "gnu-table" };
-  else if (AR_SYMBOL_NAMES.has(rawName))
+  else if (
+    AR_SYMBOL_NAMES.has(rawName) ||
+    (archiveKind === "regular" && rawName === "/<ECSYMBOLS>/")
+  )
     name = { kind: "symbol-table", value: rawName };
   else if (rawName.startsWith("#1/")) {
     const length = numberField(rawName.slice(3), 10);
@@ -120,15 +123,17 @@ type ArNameLookup = Result<Buffer, { readonly kind: "reference" }>;
 /**
  * Each admitted table owns its parsed entries, including malformed ones.
  * GNU entries end with "/\n". The Microsoft PE/COFF archive format stores
- * NUL-terminated names instead, so a table whose final byte is NUL uses that
- * convention for every entry.
+ * NUL-terminated names instead, so a table whose final name ends with NUL uses
+ * that convention for every entry. llvm-lib and lld-link pad an odd-length
+ * table with one newline inside its declared size, after that final NUL.
  */
 export class ArNameTable {
   readonly #entries = new Map<number, ArNameLookup>();
   readonly #separator: number;
 
   constructor(private readonly table: Buffer) {
-    this.#separator = table.at(-1) === 0 ? 0x00 : 0x0a;
+    const final = table.at(-1) === 0x0a ? table.at(-2) : table.at(-1);
+    this.#separator = final === 0 ? 0x00 : 0x0a;
   }
 
   resolve(

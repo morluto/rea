@@ -51,6 +51,7 @@ import { N64RomArtifactReader } from "./N64RomArtifactReader.js";
 import { NdsRomArtifactReader } from "./NdsRomArtifactReader.js";
 import { Iso9660ArtifactReader } from "./Iso9660ArtifactReader.js";
 import { Image4ArtifactReader } from "./Image4ArtifactReader.js";
+import { MqlProgramArtifactReader } from "./MqlProgramArtifactReader.js";
 import { QualcommMbnArtifactReader } from "./QualcommMbnArtifactReader.js";
 import { HexRecordArtifactReader } from "./HexRecordArtifactReader.js";
 import { MachOSliceArtifactReader } from "./MachOSliceArtifactReader.js";
@@ -735,7 +736,12 @@ const NON_ZIP_FORMATS = {
     readerLimitation:
       "FIT inventory reports each /images node's stored bytes and its declared type, architecture, OS, compression, load and entry. Image data is not decompressed or decrypted, signatures are not verified, nothing is executed, and load and entry addresses are declarations.",
     createReader: (path, options) =>
-      new FitArtifactReader(path, sourceOf(options), options.integrity),
+      new FitArtifactReader(
+        path,
+        sourceOf(options),
+        options.integrity,
+        options.readerLimits?.expanded_bytes,
+      ),
   }),
   "apple-img4": container("apple-img4", {
     ...EXTRACTABLE_ROLE_CONTAINER,
@@ -743,6 +749,17 @@ const NON_ZIP_FORMATS = {
       "Image4 inventory reports IM4P, IM4M and IMG4 structure. Payload bytes are ranged as stored. Keybags are reported and not decrypted. Signatures and certificates are not checked. Compressed payloads are not expanded.",
     createReader: (path, options) =>
       new Image4ArtifactReader(path, sourceOf(options)),
+  }),
+  "mql-program": container("mql-program", {
+    ...EXTRACTABLE_ROLE_CONTAINER,
+    readerLimitation:
+      "MetaTrader EX4 and EX5 inventory reports the container, program type, build value, the copyright, link and version properties, and the resource table. The code body and resource payloads are listed as stored byte ranges; REA does not decrypt, decompress, disassemble or decompile them. #property description and other source facts are not in the readable header.",
+    createReader: (path, options) =>
+      new MqlProgramArtifactReader(
+        path,
+        sourceOf(options),
+        options.readerLimits?.expanded_bytes,
+      ),
   }),
   mcuboot: container("mcuboot", {
     roleContainer: true,

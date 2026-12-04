@@ -338,23 +338,17 @@ const parseNuspecDocument = (
   // NuGet's typed getters select children in the default namespace in scope.
   // Authors and description come from its local-name metadata index.
   const metadataNamespace = metadata.lookupNamespaceURI("") ?? "";
+  const metadataElement = (local: string) =>
+    xmlFirstChildNamed(metadata, local, metadataNamespace);
   const metadataText = (local: string): string | null => {
-    const element = xmlFirstChildNamed(metadata, local, metadataNamespace);
+    const element = metadataElement(local);
     return element === undefined ? null : xmlTrimmedDirectText(element);
   };
-  const licenseElement = xmlFirstChildNamed(
-    metadata,
-    "license",
-    metadataNamespace,
-  );
+  const licenseElement = metadataElement("license");
   const licenseType = licenseElement
     ? xmlTrimmedAttribute(licenseElement, "type")?.toLowerCase()
     : undefined;
-  const repositoryElement = xmlFirstChildNamed(
-    metadata,
-    "repository",
-    metadataNamespace,
-  );
+  const repositoryElement = metadataElement("repository");
   return {
     identity: {
       id: metadataText("id"),

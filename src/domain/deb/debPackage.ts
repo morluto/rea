@@ -472,11 +472,14 @@ const dependencySchema = z.strictObject({
   arch_restriction: archRestrictionSchema,
 });
 
-const relationshipGroupSchema = z.array(z.array(dependencySchema).min(1));
-
 const optionalRelationships = z
-  .array(relationshipGroupSchema.element)
+  .array(z.array(dependencySchema).min(1))
   .nullable();
+const relationshipsSchema = z.strictObject(
+  Object.fromEntries(
+    DEB_RELATIONSHIP_FIELDS.map((field) => [field, optionalRelationships]),
+  ) as Record<DebRelationshipField, typeof optionalRelationships>,
+);
 
 const listedFileSchema = z.strictObject({
   present: z.boolean(),
@@ -532,17 +535,7 @@ const controlSchema = z
     source: nullableText,
     multi_arch: nullableText,
     essential: z.boolean().nullable(),
-    relationships: z.strictObject({
-      depends: optionalRelationships,
-      pre_depends: optionalRelationships,
-      recommends: optionalRelationships,
-      suggests: optionalRelationships,
-      conflicts: optionalRelationships,
-      breaks: optionalRelationships,
-      replaces: optionalRelationships,
-      provides: optionalRelationships,
-      enhances: optionalRelationships,
-    }),
+    relationships: relationshipsSchema,
     conffiles: listedFileSchema,
     md5sums: listedFileSchema,
     maintainer_scripts: z.array(maintainerScriptSchema),

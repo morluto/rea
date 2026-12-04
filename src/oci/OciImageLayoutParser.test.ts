@@ -51,6 +51,15 @@ import {
 } from "./OciImageLayoutParser.js";
 import { OciImageLayoutProvider } from "./OciImageLayoutProvider.js";
 
+const fixtureManifestDescriptor = (written: {
+  readonly manifestDigest: string;
+  readonly manifestSize: number;
+}) => ({
+  mediaType: "application/vnd.oci.image.manifest.v1+json",
+  digest: written.manifestDigest,
+  size: written.manifestSize,
+});
+
 const inspectLayout = async (
   root: string,
   extra: Record<string, unknown> = {},
@@ -938,15 +947,7 @@ it("leaves blobs past a truncated index walk unknown instead of unreferenced", a
     size: Buffer.byteLength(body),
   });
   // Root -> A -> B -> manifest; depth 1 stops before B.
-  const b = await descriptor(
-    index([
-      {
-        mediaType: "application/vnd.oci.image.manifest.v1+json",
-        digest: written.manifestDigest,
-        size: written.manifestSize,
-      },
-    ]),
-  );
+  const b = await descriptor(index([fixtureManifestDescriptor(written)]));
   const a = await descriptor(index([b]));
   await writeFile(join(root, "index.json"), index([a]));
   const report = await inspectLayout(root, { max_index_depth: 1 });
@@ -988,15 +989,7 @@ it("inventories an index a deeper path reaches first at its shallowest depth", a
     size: Buffer.byteLength(body),
   });
   // Root lists A then X; A also lists X, and X lists Y, which holds the image.
-  const y = await descriptor(
-    index([
-      {
-        mediaType: "application/vnd.oci.image.manifest.v1+json",
-        digest: written.manifestDigest,
-        size: written.manifestSize,
-      },
-    ]),
-  );
+  const y = await descriptor(index([fixtureManifestDescriptor(written)]));
   const x = await descriptor(index([y]));
   const a = await descriptor(index([x]));
   await writeFile(join(root, "index.json"), index([a, x]));
@@ -1689,11 +1682,7 @@ it("walks a manifest listed after a path-shaped spelling of its digest", async (
   const written = await writeOciImageLayoutFixture(root);
   const parsed = parseOciDigest(written.manifestDigest);
   if (parsed === undefined) throw new Error("expected sha256 digest");
-  const manifest = {
-    mediaType: "application/vnd.oci.image.manifest.v1+json",
-    digest: written.manifestDigest,
-    size: written.manifestSize,
-  };
+  const manifest = fixtureManifestDescriptor(written);
   await writeFile(
     join(root, "index.json"),
     `${JSON.stringify({
@@ -1746,11 +1735,7 @@ it("walks an index and manifest named by hex-casing aliases once", async () => {
   const root = await createTestTempDirectory("rea-oci-alias-walk-");
   const written = await writeOciImageLayoutFixture(root);
   const OCI_INDEX = "application/vnd.oci.image.index.v1+json";
-  const manifest = {
-    mediaType: "application/vnd.oci.image.manifest.v1+json",
-    digest: written.manifestDigest,
-    size: written.manifestSize,
-  };
+  const manifest = fixtureManifestDescriptor(written);
   const upper = (digest: string) => {
     const parsed = parseOciDigest(digest);
     if (parsed === undefined) throw new Error("expected sha256 digest");
@@ -3084,11 +3069,7 @@ it("refuses rejected descriptor text that accumulates past max_descriptor_bytes"
       schemaVersion: 2,
       mediaType: OCI_INDEX,
       manifests: [
-        {
-          mediaType: OCI_MANIFEST,
-          digest: written.manifestDigest,
-          size: written.manifestSize,
-        },
+        fixtureManifestDescriptor(written),
         { digest: "sha256:small", size: 1 },
       ],
     })}\n`,
@@ -4011,13 +3992,7 @@ it("diagnoses a nested index whose own mediaType conflicts with its descriptor",
   const nestedJson = `${JSON.stringify({
     schemaVersion: 2,
     mediaType: "application/vnd.oci.image.manifest.v1+json",
-    manifests: [
-      {
-        mediaType: "application/vnd.oci.image.manifest.v1+json",
-        digest: written.manifestDigest,
-        size: written.manifestSize,
-      },
-    ],
+    manifests: [fixtureManifestDescriptor(written)],
   })}\n`;
   const nested = await putOciBlob(root, nestedJson);
   await writeFile(
@@ -4119,13 +4094,7 @@ it("leaves blobs a nested index declared as a manifest may reference with an unk
       digest: stray,
       size: 6,
     },
-    manifests: [
-      {
-        mediaType: "application/vnd.oci.image.manifest.v1+json",
-        digest: written.manifestDigest,
-        size: written.manifestSize,
-      },
-    ],
+    manifests: [fixtureManifestDescriptor(written)],
   })}\n`;
   const nested = await putOciBlob(root, nestedJson);
   await writeFile(

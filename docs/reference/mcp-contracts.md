@@ -191,6 +191,12 @@ encrypted entries whose content is not opened; the listing remains available.
 Local Zip64 extra-field walks share a budget derived from the member region's
 byte length. Repeated references to one physical header reuse its parsed size;
 overlapping metadata that exhausts this proof budget stays unknown.
+ASAR members are listed from the header. Coverage is `complete` only when
+packed members account for every byte after the header; bytes after the last
+member, gaps between members, and the declared range of a member that cannot
+be read leave coverage `unknown`, and a limitation gives the unaccounted bytes.
+Unpacked members are stored in the `.unpacked` companion and need no packed
+bytes.
 PyInstaller inventory also preserves distinct table rows that share a logical
 path, including decoded children beneath a colliding file/directory path.
 Inventory coverage describes observed archive facts; extraction still refuses
@@ -1456,6 +1462,13 @@ constraint, and `details.path` names that file. A `.dext`, `.kext`,
 resource root reports its `layout` as `contents`, `root`,
 `versioned-framework` or `flattened-framework`.
 
+When no format route recognizes a file's content, `open_binary` and
+`inspect_artifact` report `target_unavailable` with `details.constraint`
+`file_format_rejected`, `details.file_bytes`, and `details.leading_bytes`, the
+first 16 bytes or fewer in hex. The remediation names `inspect_byte_entropy` and
+`inspect_yara_matches`, which accept any file, and the explicit `raw-binary`
+load for headerless machine code.
+
 When the caller opens a directory, `inspect_macho` and `inspect_signature`
 include `normalized_result.bundle_provenance`. It records the canonical bundle
 directory, selected layout, lookup path and SHA-256 of the Info.plist bytes
@@ -2216,8 +2229,8 @@ when both are omitted, storage is not compared.
 (`pyinstaller-entry`), Node SEA members (`node-sea-entry`),
 UBI volumes (`ubi-volume`), ESP image segments (`esp-image-segment`), DfuSe elements (`dfuse-element`),
 ESP flash partitions (`esp-flash-partition`), Nintendo DS ROM members
-(`nds-entry`), FIT images (`fit-image`), SWF binary data (`swf-binary-data`), Unix ar members (`ar-entry`)
-and tar members (`tar-entry`)<!-- END:compare-artifacts:compared-format-metadata-kinds -->;
+(`nds-entry`), FIT images (`fit-image`), SWF binary data (`swf-binary-data`), Unix ar members (`ar-entry`),
+MetaTrader program resources (`mql-program-entry`) and tar members (`tar-entry`)<!-- END:compare-artifacts:compared-format-metadata-kinds -->;
 each format's guide names the compared fields. A changed declaration is a
 metadata change, including when content is unavailable. A declaration that
 only one side records, or that the other side records as another kind, is

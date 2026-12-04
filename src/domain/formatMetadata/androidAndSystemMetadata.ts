@@ -373,6 +373,7 @@ export const systemdJournalHeaderSchema = z.strictObject({
 });
 
 export const systemdJournalObjectHeaderSchema = z.strictObject({
+  // File offset of the object's 16-byte header.
   offset: offset,
   type: z.string(),
   raw_type: uint32,
@@ -388,8 +389,11 @@ export const systemdJournalMetadataSchema = z.strictObject({
   kind: z.literal("systemd-journal"),
   header: systemdJournalHeaderSchema,
   object_count: offset,
+  // Objects whose declared extent lies wholly inside the file.
   valid_object_count: offset,
+  // Objects cut short by the file's end.
   truncated_object_count: offset,
+  // Objects whose declared type is outside the known range.
   unknown_type_object_count: offset,
   object_type_counts: z.array(
     z.strictObject({ type: z.string(), count: offset }),
@@ -397,7 +401,11 @@ export const systemdJournalMetadataSchema = z.strictObject({
   object_headers: z
     .array(systemdJournalObjectHeaderSchema)
     .max(JOURNAL_INLINE_OBJECT_LIMIT),
+  // Walked objects outside this window. The format_record_headers view can
+  // re-read the file starting at a later index.
   omitted_object_headers: offset,
+  // Bytes after the last walked object. A declared tail makes them
+  // preallocated arena capacity.
   trailing_bytes: offset,
 });
 
@@ -516,7 +524,10 @@ const kubernetesAuditCount = z.strictObject({
 /** One stage line: the stage, its source line and the request's own instant. */
 const kubernetesAuditStageRecordSchema = z.strictObject({
   stage: kubernetesAuditStageSchema,
+  // 1-based source line, as counted by the reader.
   line: offset,
+  // The requestReceivedTimestamp instant in epoch milliseconds, or null
+  // when the event omitted it or the value could not be parsed.
   request_received_timestamp: z.number().int().nullable(),
   response_code: z.number().int().nullable(),
 });
@@ -531,23 +542,29 @@ export const kubernetesAuditLogMetadataSchema = z.strictObject({
   malformed_lines: z
     .array(
       z.strictObject({
+        // 1-based source line, as counted by the reader.
         line: offset,
         reason: z.string(),
+        // Bounded excerpt of the offending text.
         excerpt: z.string(),
       }),
     )
     .max(KUBERNETES_AUDIT_INLINE_DIAGNOSTIC_LIMIT),
   omitted_malformed_lines: offset,
+  // Sampled requests with no recorded ResponseComplete or Panic.
   sample_missing_terminal_stage_count: offset,
+  // Extra lines that repeat a stage for a sampled auditID.
   sample_duplicate_stage_line_count: offset,
   stage_counts: z.array(kubernetesAuditCount),
   verb_counts: z
     .array(kubernetesAuditCount)
     .max(KUBERNETES_AUDIT_INLINE_VERB_LIMIT),
+  // Lines whose understood verbs were outside the retained labels.
   unlisted_verb_line_count: offset,
   events: z
     .array(
       z.strictObject({
+        // The auditID shared across stages of one request.
         audit_id: z.string(),
         request_uri: z.string().nullable(),
         verb: z.string().nullable(),
@@ -555,24 +572,33 @@ export const kubernetesAuditLogMetadataSchema = z.strictObject({
         user_groups: z.array(z.string()).nullable(),
         source_ips: z.array(z.string()).nullable(),
         user_agent: z.string().nullable(),
+        // objectRef resource, namespace, and name are null when unstated.
         resource: z.string().nullable(),
         namespace: z.string().nullable(),
         object_name: z.string().nullable(),
         // As the event recorded it; a status code is an integer, not a byte offset.
         response_code: z.number().int().nullable(),
+        // Source line of the first understood code, even if its stage was omitted.
         response_code_line: offset.nullable(),
         stages: z
           .array(kubernetesAuditStageRecordSchema)
           .max(KUBERNETES_AUDIT_INLINE_STAGE_LIMIT),
         omitted_stage_lines: offset,
+        // One or more optional request fields did not fit the sample budget.
         request_fields_omitted: z.boolean(),
+        // The tokenizer stopped inside the request before reading later fields.
         depth_limited: z.boolean(),
+        // The reader joins auditID and stage for an unsupported version
+        // without interpreting its other fields.
         unsupported_version: z.boolean(),
       }),
     )
     .max(KUBERNETES_AUDIT_INLINE_EVENT_LIMIT),
+  // Valid event lines whose auditID was outside the request sample.
   unsampled_event_line_count: offset,
+  // Lines whose ignored body exceeded the tokenizer depth limit.
   depth_limited_line_count: offset,
+  // Bytes after the last newline, whose line is not yet complete.
   trailing_bytes: offset,
 });
 

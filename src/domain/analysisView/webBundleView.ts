@@ -197,58 +197,54 @@ export const projectWebBundleView = (
       { collection },
     );
 
-  const buildSummary = (): z.output<typeof webBundleSummarySchema> => ({
-    target_url: report.capture.target_url,
-    target_origin: report.capture.target_origin,
-    scripts_observed: report.capture.scripts_observed,
-    scripts_analyzed: report.capture.scripts_analyzed,
-    counts: {
-      endpoints: report.observations.endpoints.length,
-      inferences: report.inferences.length,
-      endpoint_candidates: report.inferences.reduce(
-        (count, inference) =>
-          count + Number(inference.kind === "endpoint_candidate"),
-        0,
-      ),
-      chunks: report.observations.chunks.nodes.length,
-      routes: report.observations.routes.length,
-    },
-    completeness: report.completeness,
-    limitation_count: sourceLimitations.length,
-  });
-
-  if (selected.kind === "summary") {
-    const summary = buildSummary();
-    const result = {
-      kind: "summary" as const,
-      view: selected,
-      ...shared,
-      summary,
-      coverage: completeWithinViewCoverage(1),
-    };
-    return viewPageBytesWithDigest(result as unknown as JsonValue) > PAGE_BYTES
-      ? tooLarge("summary")
+  const finishPage = <Page>(collection: string, result: Page) =>
+    viewPageBytesWithDigest(result as unknown as JsonValue) > PAGE_BYTES
+      ? tooLarge(collection)
       : ok(result);
-  }
 
-  const view = selected;
-  if (view.collection === "summary") {
-    const summary = buildSummary();
-    const result = {
+  if (selected.kind === "summary" || selected.collection === "summary") {
+    const summary: z.output<typeof webBundleSummarySchema> = {
+      target_url: report.capture.target_url,
+      target_origin: report.capture.target_origin,
+      scripts_observed: report.capture.scripts_observed,
+      scripts_analyzed: report.capture.scripts_analyzed,
+      counts: {
+        endpoints: report.observations.endpoints.length,
+        inferences: report.inferences.length,
+        endpoint_candidates: report.inferences.reduce(
+          (count, inference) =>
+            count + Number(inference.kind === "endpoint_candidate"),
+          0,
+        ),
+        chunks: report.observations.chunks.nodes.length,
+        routes: report.observations.routes.length,
+      },
+      completeness: report.completeness,
+      limitation_count: sourceLimitations.length,
+    };
+
+    const coverage = completeWithinViewCoverage(1);
+    if (selected.kind === "summary")
+      return finishPage("summary", {
+        kind: "summary" as const,
+        view: selected,
+        ...shared,
+        summary,
+        coverage,
+      });
+    return finishPage("summary", {
       kind: "web-bundle" as const,
-      view,
+      view: selected,
       ...shared,
       completeness: report.completeness,
       items: [],
       summary,
       byte_limited: false,
-      coverage: completeWithinViewCoverage(1),
-    };
-    return viewPageBytesWithDigest(result as unknown as JsonValue) > PAGE_BYTES
-      ? tooLarge("summary")
-      : ok(result);
+      coverage,
+    });
   }
 
+  const view = selected;
   type Item =
     | z.output<typeof webBundleEndpointRowSchema>
     | z.output<typeof webBundleInferenceRowSchema>;
@@ -290,9 +286,7 @@ export const projectWebBundleView = (
       coverage: pageViewCoverage(view.offset, items.length, total),
     };
 
-    return viewPageBytesWithDigest(result as unknown as JsonValue) > PAGE_BYTES
-      ? tooLarge(view.collection)
-      : ok(result);
+    return finishPage(view.collection, result);
   };
 
   if (view.collection === "endpoints") {

@@ -152,32 +152,26 @@ const compareText = (
         ]
       : []),
   ];
-  if (context.providersDiffer)
-    return unresolvedDimension({
+  const unresolvedText = (reason: string) =>
+    unresolvedDimension({
       dimension,
       links: context.links,
       leftCount: [...left].length,
       rightCount: [...right].length,
-      limitations: [
-        ...limitations,
-        "Exact text comparison requires one provider identity.",
-      ],
+      limitations: [...limitations, reason],
     });
+  if (context.providersDiffer)
+    return unresolvedText(
+      "Exact text comparison requires one provider identity.",
+    );
   const identical = left === right;
   const changes = identical
     ? []
     : diffLines(left, right, { timeout: 100, maxEditLength: 10_000 });
   if (changes === undefined)
-    return unresolvedDimension({
-      dimension,
-      links: context.links,
-      leftCount: [...left].length,
-      rightCount: [...right].length,
-      limitations: [
-        ...limitations,
-        "Bounded line diff exceeded its time or edit-distance limit.",
-      ],
-    });
+    return unresolvedText(
+      "Bounded line diff exceeded its time or edit-distance limit.",
+    );
   const delta = changes.reduce(
     (summary, change) => ({
       added_lines: summary.added_lines + (change.added ? change.count : 0),
@@ -569,38 +563,28 @@ const compareCalls = (
           right.callDiscoveryStatus === "complete"
         ? "complete"
         : "unknown";
-  if (coverageLimitations.length > 0)
-    return {
-      ...unresolvedDimension({
-        dimension: "calls",
-        links: context.links,
-        leftCount: comparison.leftCount,
-        rightCount: comparison.rightCount,
-        limitations: [...coverageLimitations, ...coverageDiagnostics],
-      }),
-      discovery_status,
-    };
-  if (comparison.status === "unknown")
-    return {
-      ...unresolvedDimension({
-        dimension: "calls",
-        links: context.links,
-        leftCount: comparison.leftCount,
-        rightCount: comparison.rightCount,
-        limitations: [...comparison.limitations, ...coverageDiagnostics],
-      }),
-      discovery_status,
-    };
-  return {
-    ...dimensionResult({
-      dimension: "calls",
-      ...comparison,
-      ...context,
-      textDelta: null,
-      limitations: [...comparison.limitations, ...coverageDiagnostics],
-    }),
-    discovery_status,
-  };
+  const limited = coverageLimitations.length > 0;
+  const limitations = [
+    ...(limited ? coverageLimitations : comparison.limitations),
+    ...coverageDiagnostics,
+  ];
+  const result =
+    limited || comparison.status === "unknown"
+      ? unresolvedDimension({
+          dimension: "calls",
+          links: context.links,
+          leftCount: comparison.leftCount,
+          rightCount: comparison.rightCount,
+          limitations,
+        })
+      : dimensionResult({
+          dimension: "calls",
+          ...comparison,
+          ...context,
+          textDelta: null,
+          limitations,
+        });
+  return { ...result, discovery_status };
 };
 
 const compareCfg = (

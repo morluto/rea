@@ -358,10 +358,11 @@ export const oggOpusLayout = async (
       "the first Ogg packet is not OpusHead",
       headPage.offset,
     );
-  if (headPacket[8] !== 1)
+  // RFC 7845 section 5.1 reserves the upper four version bits for incompatible changes.
+  if ((headPacket[8]! & 0xf0) !== 0)
     throw malformed(
       "ogg-opus",
-      "OpusHead version is not 1",
+      "OpusHead version is not supported",
       headPage.offset + 8,
     );
 
@@ -437,6 +438,8 @@ export const oggOpusLayout = async (
     limitations.push(
       `OpusTags still continues at offset ${String(pageEnd)}; later bytes were not classified as audio.`,
     );
+  } else if (!tagsComplete) {
+    regionsExamined = "unknown";
   } else if (pageEnd < fileSize) {
     // Bytes after the identification/comment pages are the opaque audio stream.
     regions.push({

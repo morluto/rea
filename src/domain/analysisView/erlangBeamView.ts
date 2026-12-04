@@ -106,10 +106,9 @@ type BeamView = z.infer<typeof erlangBeamViewRequestSchema>;
 const selectRows = (source: readonly Row[], view: BeamView) => {
   const names = filterSet(view.names);
   const indices = filterSet(view.indices);
-  const modules =
-    view.collection === "imports" && view.modules !== undefined
-      ? new Set(view.modules)
-      : undefined;
+  const modules = filterSet(
+    view.collection === "imports" ? view.modules : undefined,
+  );
   const fields = filterSet<string>(view.fields);
   const project = (row: Row, source_index: number) => ({
     ...Object.fromEntries(

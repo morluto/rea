@@ -645,6 +645,13 @@ Image4 property allowance is 256 properties. The Image4 string allowance is
 string counts as one element and is not loaded to measure it. See
 [Image4 containers](../guides/apple/image4-containers.md).
 
+MetaTrader EX4 and EX5 inventory refuses a program declaring more than 65,536
+resources at the MQL program resource record allowance, before the resource
+table is read.
+Each record becomes an inventory row, and real programs embed tens. This
+release has no runtime override. See
+[MetaTrader compiled programs](../guides/artifacts/mql-programs.md).
+
 ## Typed refusals
 
 A producer that refuses a request types the refusal instead of leaving
@@ -872,7 +879,10 @@ SEA, PCK, ISO 9660, Deno, wxapkg, tar, macOS flat `.pkg` (including
 `Scripts`/`Payload` cpio archive decoding and scaled cpio member and path-byte
 allowances, plus `Distribution`/`PackageInfo` metadata decoding and scaled
 metadata record and XML-node allowances), Android sparse image and Android DTBO
-readers (every DTBO row is charged, including rows that share one payload), NSO
+readers (every DTBO row is charged, including rows that share one payload),
+MetaTrader EX4 and EX5 readers (every resource record is charged, including
+records that share one payload), FIT readers (every image is charged, including
+images linked to one range by `image-data`), NSO
 segment decompression, bFLT gzip decompression (which is also capped at a
 fixed 128 MiB in-memory inflation ceiling), and the zlib body of
 [Flash SWF files](../guides/artifacts/swf-artifacts.md), including repeated

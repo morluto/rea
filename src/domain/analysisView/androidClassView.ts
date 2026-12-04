@@ -5,7 +5,7 @@ import { androidResultSchemas } from "../android/androidAnalysis.js";
 import { androidClassViewRequestSchema } from "../android/androidClassQuery.js";
 import { evidenceSubjectTarget } from "../evidence.js";
 import { boundedList } from "../boundedList.js";
-import { ok, type Result } from "../result.js";
+import { ok } from "../result.js";
 import { filterSet } from "./selectViewRows.js";
 import {
   invalidAnalysisViewSubject,
@@ -29,7 +29,6 @@ import {
   byteBoundedItemsPageOwner,
   selectByteBoundedViewRows,
   type ByteBoundedPageOwner,
-  type ByteBoundedRows,
 } from "./byteBoundedViewRows.js";
 
 export const INSPECT_ANDROID_CLASS_OPERATION = "inspect_android_class" as const;
@@ -144,13 +143,26 @@ const nameFilter = (
       prefixes.some((prefix) => name.startsWith(prefix)));
 };
 
-const memberPage = <View extends ClassView, Row, E>(
+const selectMemberPage = <View extends ClassView, Source, Row>(
+  rows: readonly Source[],
   view: View,
-  selected: Result<ByteBoundedRows<Row>, E>,
+  owner: ByteBoundedPageOwner,
+  selection: Parameters<typeof selectByteBoundedViewRows<Source, Row>>[2],
 ) => {
+  const selected = selectByteBoundedViewRows(rows, view, selection, owner);
   if (!selected.ok) return selected;
   return ok(byteBoundedItemsPage({ view }, selected.value));
 };
+
+const selectPlainMemberPage = <View extends ClassView, Row>(
+  rows: readonly Row[],
+  view: View,
+  owner: ByteBoundedPageOwner,
+) =>
+  selectMemberPage(rows, view, owner, {
+    matches: undefined,
+    project: (row: Row) => row,
+  });
 
 const selectNamedMemberPage = <
   View extends Extract<ClassView, { facet: "methods" | "fields" }>,
@@ -169,15 +181,10 @@ const selectNamedMemberPage = <
       : (row: Row) =>
           (name === undefined || name(row.name)) &&
           (flag === undefined || readFlag(row) === flag);
-  return memberPage(
-    view,
-    selectByteBoundedViewRows(
-      rows,
-      view,
-      { matches, project: (row, index) => ({ ...row, index }) },
-      owner,
-    ),
-  );
+  return selectMemberPage(rows, view, owner, {
+    matches,
+    project: (row, index) => ({ ...row, index }),
+  });
 };
 
 /** One page of the selected member facet, with the total that match. */
@@ -203,29 +210,15 @@ const selectMembers = (
         view.static_values,
         (row) => row.dex_static_value !== null,
       );
-    case "inner-classes": {
-      const rows = selectByteBoundedViewRows(
-        value.inner_classes,
-        view,
-        { matches: undefined, project: (row) => row },
-        owner,
-      );
-      return memberPage(view, rows);
-    }
-    case "mapping-symbols": {
+    case "inner-classes":
+      return selectPlainMemberPage(value.inner_classes, view, owner);
+    case "mapping-symbols":
       if (value.mapping === undefined)
         return invalidAnalysisView(
           "This inspection selected no mapping; pass mapping_path to inspect_android_class first.",
           "facet",
         );
-      const rows = selectByteBoundedViewRows(
-        value.mapping.symbols,
-        view,
-        { matches: undefined, project: (row) => row },
-        owner,
-      );
-      return memberPage(view, rows);
-    }
+      return selectPlainMemberPage(value.mapping.symbols, view, owner);
   }
 };
 

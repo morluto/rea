@@ -77,6 +77,9 @@ extraction never writes outside its fresh output root.
 
 ## Resource bounds
 
+- Recognition looks past gzip extra fields, names and comments within the
+  same prefix bound used for a maximal RFC 1952 extra field and the compressed
+  tar header probe. The inflated probe remains bounded.
 - Gzip decompression, including the preparation pass, is charged to the archive plaintext-work allowance `artifact_limits.expanded_bytes`. Its default is the larger of 256 MiB and 500 times the file size.
 - Members opened in archive order share one forward decompression. A member opened out of order starts a new decompression, which is charged again.
 - `artifact_limits.tar.extended_header_bytes` (default 1 MiB) bounds one pax or GNU long-name record.

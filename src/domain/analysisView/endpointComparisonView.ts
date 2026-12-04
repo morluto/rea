@@ -83,13 +83,33 @@ const selectComparisonRows = (
   view: z.output<typeof endpointComparisonViewRequestSchema>,
 ) => {
   const { static_endpoints, observed_groups, matches } = report;
-  let selected: {
-    rows: z.output<typeof endpointComparisonViewItemsSchema>;
-    total: number;
-  };
+  const endpointIds = filterSet<string | undefined>(
+    "endpoint_ids" in view ? view.endpoint_ids : undefined,
+  );
+  const groupIds = filterSet<string | undefined>(
+    "group_ids" in view ? view.group_ids : undefined,
+  );
+  const statuses = filterSet<string | undefined>(
+    "statuses" in view ? view.statuses : undefined,
+  );
+  const filter =
+    endpointIds === undefined &&
+    groupIds === undefined &&
+    statuses === undefined
+      ? undefined
+      : ({
+          endpoint_id,
+          group_id,
+          status,
+        }: {
+          endpoint_id?: string;
+          group_id?: string;
+          status?: string;
+        }) =>
+          (endpointIds === undefined || endpointIds.has(endpoint_id)) &&
+          (groupIds === undefined || groupIds.has(group_id)) &&
+          (statuses === undefined || statuses.has(status));
   if (view.collection === "static-endpoints") {
-    const ids = filterSet(view.endpoint_ids),
-      statuses = filterSet(view.statuses);
     const fields = view.fields ?? [
       "method",
       "method_basis",
@@ -99,24 +119,14 @@ const selectComparisonRows = (
       "status",
       "reason",
     ];
-    selected = selectViewRows(
-      static_endpoints,
-      view,
-      ids === undefined && statuses === undefined
-        ? undefined
-        : (row) =>
-            (ids === undefined || ids.has(row.endpoint_id)) &&
-            (statuses === undefined || statuses.has(row.status)),
-      (row) => ({
-        ...pickFields(row, fields),
-        endpoint_id: row.endpoint_id,
-        node_id: row.node_id,
-        observation_id: row.observation_id,
-      }),
-    );
-  } else if (view.collection === "observed-groups") {
-    const ids = filterSet(view.group_ids),
-      statuses = filterSet(view.statuses);
+    return selectViewRows(static_endpoints, view, filter, (row) => ({
+      ...pickFields(row, fields),
+      endpoint_id: row.endpoint_id,
+      node_id: row.node_id,
+      observation_id: row.observation_id,
+    }));
+  }
+  if (view.collection === "observed-groups") {
     const fields = view.fields ?? [
       "method",
       "origin",
@@ -124,40 +134,18 @@ const selectComparisonRows = (
       "status",
       "reason",
     ];
-    selected = selectViewRows(
-      observed_groups,
-      view,
-      ids === undefined && statuses === undefined
-        ? undefined
-        : (row) =>
-            (ids === undefined || ids.has(row.group_id)) &&
-            (statuses === undefined || statuses.has(row.status)),
-      (row) => ({
-        ...pickFields(row, fields),
-        group_id: row.group_id,
-      }),
-    );
-  } else {
-    const endpoints = filterSet(view.endpoint_ids),
-      groups = filterSet(view.group_ids);
-    const fields = view.fields ?? ["basis", "supporting_record_ordinal"];
-    selected = selectViewRows(
-      matches,
-      view,
-      endpoints === undefined && groups === undefined
-        ? undefined
-        : (row) =>
-            (endpoints === undefined || endpoints.has(row.endpoint_id)) &&
-            (groups === undefined || groups.has(row.group_id)),
-      (row) => ({
-        ...pickFields(row, fields),
-        match_id: row.match_id,
-        endpoint_id: row.endpoint_id,
-        group_id: row.group_id,
-      }),
-    );
+    return selectViewRows(observed_groups, view, filter, (row) => ({
+      ...pickFields(row, fields),
+      group_id: row.group_id,
+    }));
   }
-  return selected;
+  const fields = view.fields ?? ["basis", "supporting_record_ordinal"];
+  return selectViewRows(matches, view, filter, (row) => ({
+    ...pickFields(row, fields),
+    match_id: row.match_id,
+    endpoint_id: row.endpoint_id,
+    group_id: row.group_id,
+  }));
 };
 
 /** Page completed classifications; filters never reclassify a subset or upgrade source coverage. */

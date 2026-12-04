@@ -44,6 +44,18 @@ const modelMcp = createSharedMcpSession(async (registerCleanup) => {
 });
 afterAll(() => modelMcp.close());
 
+const completeModelArguments = (
+  path: string,
+  ...options: [] | [flag: "--hash", value: "full"]
+) => [
+  "inspect-model-artifact",
+  path,
+  "--detail",
+  "complete",
+  ...options,
+  "--json",
+];
+
 const parseModelView = (
   response: {
     readonly isError?: boolean | undefined;
@@ -112,13 +124,7 @@ cliTest(
       }).bytes;
       await writeFile(path, bytes);
       const response = await cli.run({
-        arguments: [
-          "inspect-model-artifact",
-          path,
-          "--detail",
-          "complete",
-          "--json",
-        ],
+        arguments: completeModelArguments(path),
       });
       expect(response.exitCode, response.stderr).toBe(0);
       const report = modelArtifactSchema.parse(
@@ -164,15 +170,7 @@ cliTest(
       const bytes = Buffer.concat([fixture.bytes, Buffer.alloc(16)]);
       await writeFile(path, bytes);
       const cliResult = await cli.run({
-        arguments: [
-          "inspect-model-artifact",
-          path,
-          "--detail",
-          "complete",
-          "--hash",
-          "full",
-          "--json",
-        ],
+        arguments: completeModelArguments(path, "--hash", "full"),
       });
       expect(cliResult.exitCode, cliResult.stderr).toBe(0);
       const report = modelArtifactSchema.parse(
@@ -398,13 +396,7 @@ cliTest(
       });
       await writeFile(path, fixture.bytes);
       const response = await cli.run({
-        arguments: [
-          "inspect-model-artifact",
-          path,
-          "--detail",
-          "complete",
-          "--json",
-        ],
+        arguments: completeModelArguments(path),
       });
       expect(response.exitCode, response.stderr).toBe(0);
       const report = modelArtifactSchema.parse(
@@ -487,15 +479,7 @@ cliTest(
     );
     await writeFile(path, fixture.bytes);
     const result = await cli.run({
-      arguments: [
-        "inspect-model-artifact",
-        path,
-        "--detail",
-        "complete",
-        "--hash",
-        "full",
-        "--json",
-      ],
+      arguments: completeModelArguments(path, "--hash", "full"),
     });
     expect(result.exitCode, result.stderr).toBe(0);
     const report = modelArtifactSchema.parse(
@@ -927,13 +911,7 @@ cliTest(
       const path = join(root, `${format}.arbitrary`);
       await writeFile(path, fixture.bytes);
       const result = await cli.run({
-        arguments: [
-          "inspect-model-artifact",
-          path,
-          "--detail",
-          "complete",
-          "--json",
-        ],
+        arguments: completeModelArguments(path),
       });
       expect(result.exitCode, result.stderr).toBe(0);
       const evidence = INSPECT_MODEL_ARTIFACT_CONTRACT.outputSchema.parse(
@@ -1022,13 +1000,7 @@ cliTest(
       const path = join(root, name);
       await writeFile(path, bytes);
       const result = await cli.run({
-        arguments: [
-          "inspect-model-artifact",
-          path,
-          "--detail",
-          "complete",
-          "--json",
-        ],
+        arguments: completeModelArguments(path),
       });
       expect(result.exitCode, result.stderr).toBe(0);
       const report = modelArtifactSchema.parse(
@@ -1071,13 +1043,7 @@ cliTest(
       ).bytes,
     );
     const mapCli = await cli.run({
-      arguments: [
-        "inspect-model-artifact",
-        mapPath,
-        "--detail",
-        "complete",
-        "--json",
-      ],
+      arguments: completeModelArguments(mapPath),
     });
     expect(mapCli.exitCode, mapCli.stderr).toBe(0);
     const mapReport = modelArtifactSchema.parse(
@@ -1156,15 +1122,7 @@ cliTest(
       const path = join(root, name);
       await writeFile(path, bytes);
       const cliResult = await cli.run({
-        arguments: [
-          "inspect-model-artifact",
-          path,
-          "--detail",
-          "complete",
-          "--hash",
-          "full",
-          "--json",
-        ],
+        arguments: completeModelArguments(path, "--hash", "full"),
       });
       expect(cliResult.exitCode, cliResult.stderr).toBe(0);
       const report = modelArtifactSchema.parse(

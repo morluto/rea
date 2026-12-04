@@ -77,38 +77,24 @@ export interface AndroidSparseHeader {
   readonly imageChecksum: number;
 }
 
-export type AndroidSparseChunk =
-  | {
-      readonly kind: "raw";
-      readonly index: number;
-      readonly fileOffset: number;
-      readonly totalSize: number;
-      readonly outputBytes: number;
-      readonly dataOffset: number;
-    }
-  | {
-      readonly kind: "fill";
-      readonly index: number;
-      readonly fileOffset: number;
-      readonly totalSize: number;
-      readonly outputBytes: number;
-      readonly pattern: Uint8Array;
-    }
-  | {
-      readonly kind: "dont-care";
-      readonly index: number;
-      readonly fileOffset: number;
-      readonly totalSize: number;
-      readonly outputBytes: number;
-    }
-  | {
-      readonly kind: "crc32";
-      readonly index: number;
-      readonly fileOffset: number;
-      readonly totalSize: number;
-      readonly outputBytes: 0;
-      readonly value: number;
-    };
+interface AndroidSparseChunkRange {
+  readonly index: number;
+  readonly fileOffset: number;
+  readonly totalSize: number;
+  readonly outputBytes: number;
+}
+
+export type AndroidSparseChunk = AndroidSparseChunkRange &
+  (
+    | { readonly kind: "raw"; readonly dataOffset: number }
+    | { readonly kind: "fill"; readonly pattern: Uint8Array }
+    | { readonly kind: "dont-care" }
+    | {
+        readonly kind: "crc32";
+        readonly outputBytes: 0;
+        readonly value: number;
+      }
+  );
 
 /** One ordered expansion step. Zero-length chunks are omitted. */
 export type AndroidSparseRun =

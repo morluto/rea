@@ -419,8 +419,11 @@ at the same upstream commit, using `tests/conformance/ida/inventory.c` built
 with `clang -O0 -arch arm64` and the procedure `_rea_fixture_add` (Mach-O C
 symbols carry a leading underscore). Before the headless session waited out
 the transient `busy` health a worker can report right after opening, that lane
-failed intermittently on that host. Linux headless, modern attached GUI tools,
-other engine versions and architectures remain unverified; see the
+failed intermittently on that host. The headless profile has also passed on
+Windows x64 with IDA Pro 9.5 at the same commit, using the fixture built as an
+x86-64 PE with llvm-mingw `clang -O0` and Windows `whoami.exe`. Linux
+headless, modern attached GUI tools, other engine versions and architectures
+remain unverified; see the
 [provider guide](providers/ida-provider.md).
 
 Native IDA MCP verification uses `"protocol": "native"` with an already-running native plugin and requires `--second-procedure other_function --second-marker unique_second_body_text` to exercise GUI function switching and a return to the first function. These options remain optional for other profiles. The literal marker must appear in the second function's pseudocode and be absent from the first. Native cloud/widget failures are reported without hidden retries.

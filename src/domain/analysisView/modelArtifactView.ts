@@ -238,14 +238,12 @@ export const projectModelArtifactView = (
         ? ([report.metadata, view.keys, keys] as const)
         : ([typeRows, view.types, typeIndices] as const);
   const indices = filterSet(view.indices);
-  const types =
-    view.collection === "tensors" && view.types !== undefined
-      ? new Set(view.types)
-      : undefined;
-  const storageStates =
-    view.collection === "tensors" && view.storage_validation !== undefined
-      ? new Set(view.storage_validation)
-      : undefined;
+  const types = filterSet(
+    view.collection === "tensors" ? view.types : undefined,
+  );
+  const storageStates = filterSet(
+    view.collection === "tensors" ? view.storage_validation : undefined,
+  );
   const fields = filterSet<string>(view.fields);
   const projectRow = (row: (typeof rows)[number], index: number) =>
     fields === undefined
