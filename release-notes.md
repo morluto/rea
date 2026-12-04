@@ -498,6 +498,7 @@
 * **electron:** share ESM native binding projection ([#16397](https://github.com/morluto/rea/issues/16397)) ([8eb8ea6](https://github.com/morluto/rea/commit/8eb8ea6873efce8e82e5ccdd93381fa336c84811))
 * **electron:** share finding Evidence classification ([#16610](https://github.com/morluto/rea/issues/16610)) ([37881b8](https://github.com/morluto/rea/commit/37881b864fd7805c2b3db917e65100df07d46856))
 * **elf:** centralize empty table range handling ([#15893](https://github.com/morluto/rea/issues/15893)) ([ecb62d0](https://github.com/morluto/rea/commit/ecb62d06169ff055d4b51227d41cf7c3fb6b05e1))
+* **elf:** derive unwind records from the retained schema ([#16693](https://github.com/morluto/rea/issues/16693)) ([3f130ac](https://github.com/morluto/rea/commit/3f130ac90b68c4c0b968ba55f69ed5c880a436d7))
 * **elf:** reuse debug section location outcomes ([#15655](https://github.com/morluto/rea/issues/15655)) ([86239c7](https://github.com/morluto/rea/commit/86239c716b2b17d1163c53bc8687c6b6112c6954))
 * **elf:** share dependency page assembly ([#16154](https://github.com/morluto/rea/issues/16154)) ([a8973af](https://github.com/morluto/rea/commit/a8973af87480d25295b14a716429f354d06e63bf))
 * **elf:** share dependency view collection schemas ([#15780](https://github.com/morluto/rea/issues/15780)) ([6caa141](https://github.com/morluto/rea/commit/6caa141b3605869e886c1766302084851aee0abc))
