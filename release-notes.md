@@ -849,6 +849,7 @@
 * **verification:** scan arrow return types in one pass ([#16040](https://github.com/morluto/rea/issues/16040)) ([07bbaee](https://github.com/morluto/rea/commit/07bbaee8940135b2ed6309635d8858ec1ec36cca))
 * **views:** join disjoint Playwright row index buckets directly ([#16740](https://github.com/morluto/rea/issues/16740)) ([ce324d8](https://github.com/morluto/rea/commit/ce324d8e8e0e69b64b12965ed2400698dbe09504))
 * **views:** keep named layout matches as indices ([#16728](https://github.com/morluto/rea/issues/16728)) ([d54bf13](https://github.com/morluto/rea/commit/d54bf139534b32d58f6fab46f5150f4f3a15751a))
+* **views:** reuse BEAM source-ordered field selection ([#16745](https://github.com/morluto/rea/issues/16745)) ([d2d8ff7](https://github.com/morluto/rea/commit/d2d8ff7c89be26dd193386e946f3e7da0c0000c4))
 * **views:** reuse indexed load-image paging ([#15628](https://github.com/morluto/rea/issues/15628)) ([e6edca0](https://github.com/morluto/rea/commit/e6edca0403d44d0167fa59e16c5bec7f43c7d741))
 * **views:** reuse indexed row projection ([#15721](https://github.com/morluto/rea/issues/15721)) ([0cd6f5e](https://github.com/morluto/rea/commit/0cd6f5e0d43fa9a18ac8b0cab532d31025610c20))
 * **views:** reuse native reference page selection ([#15604](https://github.com/morluto/rea/issues/15604)) ([4e07d98](https://github.com/morluto/rea/commit/4e07d9863650bdbb30e8f33fb0e62dbc26dc9268))
