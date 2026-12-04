@@ -1219,6 +1219,17 @@ checked. LZFSE (`bvx2`, `bvx1`, `bvxn`, `bvx-`) and `complzss` payloads stay com
 such as `BNCN` are listed and their values stay redacted. See
 [Image4 containers](https://github.com/morluto/rea/blob/main/docs/guides/apple/image4-containers.md).
 
+MetaTrader compiled programs (`.ex4` magic `EX-`, `.ex5` magic `EX5`) use
+`inspect_artifact` and `extract_artifact` (`mql-program`). Root metadata
+reports `container`, `program_type`, `build`, the `copyright`, `link` and
+`version` property slots, the opaque `body` range and the resource section;
+unknown header values stay raw. `body.stored` and `resources/NNNN.stored` are
+stored bytes: nothing is decrypted, decompressed or decompiled, and
+`#property description` and other source facts are not readable. When asked to
+recover MQL source, report these header facts and say the body is not decoded.
+See
+[MetaTrader compiled programs](https://github.com/morluto/rea/blob/main/docs/guides/artifacts/mql-programs.md).
+
 MCUboot firmware images (`0x96f3b83d` at offset 0; legacy `0x96f3b83c` v1 is
 refused) use `inspect_artifact` and `extract_artifact` (`mcuboot`). Root
 metadata records `load_address`, `header_size`, `protected_tlv_size`,
