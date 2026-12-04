@@ -231,6 +231,8 @@ const retainYamlSequenceSource = (
   retainedSources: ReadonlySet<Node>,
   document: Document,
 ): void => {
+  const retain = (source: unknown, target: Node) =>
+    retainYamlConfigurationSource(source, target, retainedSources, document);
   const stringItems = (items: readonly unknown[]) =>
     items.every((item) => isScalar(item) && typeof item.value === "string");
   if (stringItems(previous.items) && stringItems(next.items)) {
@@ -238,26 +240,13 @@ const retainYamlSequenceSource = (
       previous,
       next,
       (item) => (isScalar(item) ? item.value : undefined),
-      (source, target) =>
-        retainYamlConfigurationSource(
-          source,
-          target,
-          retainedSources,
-          document,
-        ),
+      retain,
       (source) => !retainedSources.has(source),
     );
     return;
   }
   next.items = next.items.map((item, index) =>
-    isNode(item)
-      ? retainYamlConfigurationSource(
-          previous.items[index],
-          item,
-          retainedSources,
-          document,
-        )
-      : item,
+    isNode(item) ? retain(previous.items[index], item) : item,
   );
 };
 
