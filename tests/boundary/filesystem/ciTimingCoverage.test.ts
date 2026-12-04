@@ -56,6 +56,46 @@ it("warns but does not fail when one report is absent and the other is partially
   });
 });
 
+it.each([
+  ["a workflow was not queried", { workflowsQueried: ["CI"] }, []],
+  [
+    "selected runs were not collected",
+    { selectedRuns: 2, collectedRuns: 1 },
+    [],
+  ],
+  ["a run reported an error", {}, [{ scope: "run", message: "jobs missing" }]],
+])(
+  "warns that job timings are partial when %s",
+  async (_, coverage, errors) => {
+    const cwd = await writeReports(
+      JSON.stringify(healthyEmptyReport),
+      JSON.stringify({
+        ...emptyTimingManifest,
+        coverage: { ...emptyTimingManifest.coverage, ...coverage },
+        errors,
+      }),
+    );
+    await expect(runCoverage(cwd)).resolves.toMatchObject({
+      stdout:
+        "::warning::CI telemetry coverage: PR health is available; job timings are partial.\n",
+    });
+  },
+);
+
+it("warns that PR health is partial when a partial scan read some pages", async () => {
+  const cwd = await writeReports(
+    JSON.stringify({
+      ...healthyEmptyReport,
+      scan: { status: "partial", pullRequestPages: 1, workflowRunPages: 0 },
+    }),
+    JSON.stringify(emptyTimingManifest),
+  );
+  await expect(runCoverage(cwd)).resolves.toMatchObject({
+    stdout:
+      "::warning::CI telemetry coverage: PR health is partial; job timings are available.\n",
+  });
+});
+
 it("fails if both collectors wrote reports but neither read data", async () => {
   const cwd = await writeReports(
     JSON.stringify({
