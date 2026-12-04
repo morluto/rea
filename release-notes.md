@@ -622,6 +622,7 @@
 * **javascript:** count version comparison outcomes together ([#16057](https://github.com/morluto/rea/issues/16057)) ([345caad](https://github.com/morluto/rea/commit/345caadc6c69ebfb85362efc87e6d790d0564dea))
 * **javascript:** derive the reconstruction result from its canonical schema ([#16705](https://github.com/morluto/rea/issues/16705)) ([b8492da](https://github.com/morluto/rea/commit/b8492dac721686b2bf7a3526e1e546a72ec607ed))
 * **javascript:** pass unmatched application nodes directly ([#16694](https://github.com/morluto/rea/issues/16694)) ([e32651e](https://github.com/morluto/rea/commit/e32651e413c6dbec84315d969a649341b4264804))
+* **javascript:** remove constant return-shape projection counters ([#16735](https://github.com/morluto/rea/issues/16735)) ([a682c9c](https://github.com/morluto/rea/commit/a682c9c12bf7e3b26bad1976b770b9c2ee0ded18))
 * **javascript:** reuse authenticated comparison source projection ([#16024](https://github.com/morluto/rea/issues/16024)) ([880d032](https://github.com/morluto/rea/commit/880d0325597297e50caf63bebdc76e0fe9e71747))
 * **javascript:** reuse invalid source-map projection ([#16265](https://github.com/morluto/rea/issues/16265)) ([100dcab](https://github.com/morluto/rea/commit/100dcabeb615dda73d0034e473bd89fcfc9a3938))
 * **javascript:** reuse projected runtime entities for edges ([#16658](https://github.com/morluto/rea/issues/16658)) ([944a998](https://github.com/morluto/rea/commit/944a998caf1a5e9d841297b0d560ff028cd2ab80))
