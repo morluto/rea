@@ -54,8 +54,10 @@ inspection and extraction with `reason: "integrity"`. Under
 recorded in `limitations`, and inventory coverage becomes `unknown`.
 
 Signature TLVs (`rsa2048-pss`, `ecdsa224`, `ecdsa-sig`, `rsa3072-pss`,
-`ed25519`, `sig-pure`) pair with an immediately preceding `keyhash` (`0x01`)
-record when present and always report `status: "unverified"`.
+`ed25519`) pair with an immediately preceding `keyhash` (`0x01`) record when
+present and always report `status: "unverified"`. A `sig-pure` (`0x25`) record
+is a one-byte flag marking a signature computed over the image instead of its
+digest; it is listed in `tlv_records`, not in `signatures`.
 
 When `ih_flags` sets `encrypted-aes128` or `encrypted-aes256`, or when either
 TLV area carries an `enc-rsa2048`, `enc-kw`, `enc-ec256`, or `enc-x25519`
