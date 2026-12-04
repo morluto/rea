@@ -19,6 +19,7 @@ const fileCommands = [
   "inspect-elf-notes",
   "inspect-dwarf-units",
   "identify-native-toolchain",
+  "inspect-delphi-binary",
   "inspect-elf-debug-link",
   "inspect-native-initializers",
   "inspect-elf-unwind-ranges",

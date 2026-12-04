@@ -61,6 +61,12 @@ export const PROVIDER_CAPABILITY_CONFORMANCE: Readonly<
       "tests/boundary/mcp/dwarfUnitsMcp.test.ts",
     ],
   },
+  delphiBinary: {
+    cases: [
+      "tests/acceptance/delphiBinaryCli.test.ts",
+      "tests/boundary/mcp/delphiBinaryMcp.test.ts",
+    ],
+  },
   nativeToolchain: {
     cases: [
       "tests/acceptance/nativeToolchainCli.test.ts",
