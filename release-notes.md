@@ -405,6 +405,7 @@
 * **deno:** share extracted text assertions in verifier ([#16151](https://github.com/morluto/rea/issues/16151)) ([b29d9d0](https://github.com/morluto/rea/commit/b29d9d0a4357df5b1fa33aa591b9a09ff1e3c52f))
 * **deno:** share record copying in the reader ([#15641](https://github.com/morluto/rea/issues/15641)) ([ecc6ba0](https://github.com/morluto/rea/commit/ecc6ba0f96825e86a6277ce3da4b2fcfaf1c6b9a))
 * **desktop:** derive key-file draft pointers ([#16452](https://github.com/morluto/rea/issues/16452)) ([610217e](https://github.com/morluto/rea/commit/610217ed87a49e8824c82dcc8e5486bde2a62d81))
+* **desktop:** index mirrored text sources once ([#16511](https://github.com/morluto/rea/issues/16511)) ([0c80c2f](https://github.com/morluto/rea/commit/0c80c2fb0d8a1237b91fd62e8e13cf958e955957))
 * **desktop:** index SQLite draft rows once ([#16486](https://github.com/morluto/rea/issues/16486)) ([f9d1f46](https://github.com/morluto/rea/commit/f9d1f4658c4030a7be67ccf12b9c48c201bcd840))
 * **desktop:** prepare each member pairing side once ([#16468](https://github.com/morluto/rea/issues/16468)) ([85308d9](https://github.com/morluto/rea/commit/85308d9873e0ee5507283a097f97939bb1ae4775))
 * **desktop:** retain generated JSON record selectors directly ([#16143](https://github.com/morluto/rea/issues/16143)) ([7439a26](https://github.com/morluto/rea/commit/7439a26be50ebd1aac726aa8db8228942fe990dc))
