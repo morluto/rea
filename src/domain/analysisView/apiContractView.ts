@@ -1,3 +1,5 @@
+import { artifactSummaryViewFields } from "./analysisViewBase.js";
+import { viewParentIdentity } from "./viewParentIdentity.js";
 import { graphqlContractSchema } from "../apiContract/graphqlContract.js";
 import { projectGraphqlContractView } from "./graphqlContractView.js";
 import { z } from "zod";
@@ -21,11 +23,14 @@ import {
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
 import {
-  boundedViewMessages,
-  completeWithinViewCoverage,
-  pageViewCoverage,
+  boundedViewLimitations,
+  selectedViewPage,
 } from "./analysisViewCoverage.js";
-import { pickFields, selectViewRows } from "./selectViewRows.js";
+import {
+  matchingViewFields,
+  pickFields,
+  selectViewRows,
+} from "./selectViewRows.js";
 import { invalidAnalysisView } from "./analysisViewErrors.js";
 
 export const apiContractViewContextSchema = apiContractSchema.omit({
@@ -61,10 +66,6 @@ export const apiContractViewItemsSchema = z.union([
 const readReport = createAnalysisViewResultReader(
   z.union([apiContractSchema, graphqlContractSchema]),
 );
-const values = (selected: readonly string[] | undefined) =>
-  selected === undefined ? undefined : new Set(selected);
-const admits = (selection: ReadonlySet<string> | undefined, value: string) =>
-  selection === undefined || selection.has(value);
 const selectOperations = (
   report: ApiContract,
   view: Extract<
@@ -72,33 +73,18 @@ const selectOperations = (
     { collection: "operations" }
   >,
 ) => {
-  const ids = values(view.operation_ids),
-    keys = values(view.operation_keys),
-    methods = values(view.methods),
-    paths = values(view.paths),
-    declared = values(view.declared_ids),
-    states = values(view.states);
-  const filtered =
-    ids !== undefined ||
-    keys !== undefined ||
-    methods !== undefined ||
-    paths !== undefined ||
-    declared !== undefined ||
-    states !== undefined;
   const fields = view.fields ?? ["method", "path", "declared_id"];
   return selectViewRows(
     report.operations,
     view,
-    filtered
-      ? (row) =>
-          admits(ids, row.operation_id) &&
-          admits(keys, row.operation_key) &&
-          admits(methods, row.method) &&
-          admits(paths, row.path) &&
-          admits(states, row.state) &&
-          (declared === undefined ||
-            (row.declared_id !== null && declared.has(row.declared_id)))
-      : undefined,
+    matchingViewFields<ApiContract["operations"][number]>([
+      ["operation_id", view.operation_ids],
+      ["operation_key", view.operation_keys],
+      ["method", view.methods],
+      ["path", view.paths],
+      ["state", view.states],
+      ["declared_id", view.declared_ids],
+    ]),
     (row) => ({
       ...pickFields(row, fields),
       operation_id: row.operation_id,
@@ -116,27 +102,31 @@ const selectRows = (
 ) => {
   if (view.collection === "operations") return selectOperations(report, view);
   if (view.collection === "path-item-references") {
-    const ids = values(view.reference_ids);
-    const fields = view.fields ?? ["path", "reference"];
+    const fields = view.fields ?? ["path", "reference", "target_pointer"];
     return selectViewRows(
       report.path_item_references,
       view,
-      ids === undefined ? undefined : (row) => ids.has(row.reference_id),
+      matchingViewFields<ApiContract["path_item_references"][number]>([
+        ["reference_id", view.reference_ids],
+        ["state", view.states],
+      ]),
       (row) => ({
         ...pickFields(row, fields),
         reference_id: row.reference_id,
         source_pointer: row.source_pointer,
         state: row.state,
         credential_redacted: row.credential_redacted,
+        ...(row.reason === undefined ? {} : { reason: row.reason }),
       }),
     );
   }
-  const codes = values(view.codes);
   const fields = view.fields ?? ["message"];
   return selectViewRows(
     report.diagnostics,
     view,
-    codes === undefined ? undefined : (row) => codes.has(row.code),
+    matchingViewFields<ApiContract["diagnostics"][number]>([
+      ["code", view.codes],
+    ]),
     (row) => ({
       ...pickFields(row, fields),
       diagnostic_id: row.diagnostic_id,
@@ -170,44 +160,23 @@ export const projectApiContractView = (
     ...context
   } = parsed.value;
   const shared = {
-    parent_evidence_id: parent.evidenceId,
-    parent_operation: API_CONTRACT_OPERATION,
-    parent_digest: parent.evidenceId.slice(3),
-    limitations: boundedViewMessages(
-      [...parent.limitations, ...limitations],
-      parent.evidenceId,
-      "limitations",
-    ),
+    ...viewParentIdentity(parent, API_CONTRACT_OPERATION),
+    limitations: boundedViewLimitations(parent, limitations),
     unknowns:
       context.source_coverage.status === "partial"
         ? [
-            "This inventory is partial. Inspect limitations for coverage and query path-item-references and diagnostics for any retained source pointers.",
+            'This inventory is partial. Inspect limitations for coverage and query path-item-references with states ["unresolved","malformed"] and diagnostics for any retained source pointers.',
           ]
         : [],
   };
   if (view.kind === "summary")
-    return ok({
-      ...shared,
-      kind: "summary" as const,
-      view,
-      artifact: {
-        path: context.artifact.path,
-        sha256: context.artifact.sha256,
-      },
-      summary: context,
-      coverage: completeWithinViewCoverage(1),
-    });
+    return ok({ ...shared, ...artifactSummaryViewFields(view, context) });
   const selected = selectRows(parsed.value, view);
   return ok({
     ...shared,
     ...context,
     kind: "api-contract" as const,
     view,
-    items: selected.rows,
-    coverage: pageViewCoverage(
-      view.offset,
-      selected.rows.length,
-      selected.total,
-    ),
+    ...selectedViewPage(view.offset, selected),
   });
 };

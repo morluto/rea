@@ -7,7 +7,7 @@ import {
   AnalysisResourceConstraintError,
   AnalysisTimeoutError,
 } from "../../domain/analysisErrorCore.js";
-import { translateArtifactFailure } from "../../resources/index.js";
+import { translateArtifactOperationFailure } from "../../resources/index.js";
 import type { JavaScriptTimeoutPolicyName } from "../../domain/javascript/javascriptApplicationAnalysis.js";
 import type { JavaScriptArtifactFileSet } from "../../domain/javascript/javascriptArtifactFiles.js";
 import type { JavaScriptSourceAnalysisLimits } from "../../domain/javascript/javascriptSourceAnalysis.js";
@@ -134,7 +134,7 @@ export const discoverJavaScriptPreloadPaths = async (
       if (outcome.kind === "failed" && outcome.cause instanceof AnalysisError)
         throw analysisErrorWithCleanupFailure(
           outcome.cause,
-          translateArtifactFailure(
+          translateArtifactOperationFailure(
             "analyze_javascript_application",
             scope.cleanupFailure({ kind: "completed" }, [cleanup]),
           ),

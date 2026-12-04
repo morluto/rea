@@ -5,6 +5,35 @@ import {
   modelMetadataSchema,
   modelTensorSchema,
 } from "./modelArtifact.js";
+import {
+  parameterBudgetLimitFor,
+  type ParameterBudget,
+} from "../parameterBudget.js";
+
+/** Per-call admission limits of the static pickle walker. */
+export const MODEL_PICKLE_BUDGETS = {
+  /** Opcodes across every pickle stream of one file; each may allocate one value. */
+  max_pickle_opcodes: {
+    minimum: 1,
+    maximum: 16_000_000,
+    default_value: 4_000_000,
+    unit: "count",
+  },
+  /** Distinct memo keys across every pickle stream of one file. */
+  max_pickle_memo_entries: {
+    minimum: 1,
+    maximum: 16_000_000,
+    default_value: 1_000_000,
+    unit: "count",
+  },
+} as const satisfies Record<string, ParameterBudget>;
+export type ModelPickleBudget = keyof typeof MODEL_PICKLE_BUDGETS;
+export const modelPickleBudgetLimit =
+  parameterBudgetLimitFor<ModelPickleBudget>(MODEL_PICKLE_BUDGETS);
+
+/** Omission stays visible in Evidence; the reader applies the default. */
+const optionalBudget = (budget: ParameterBudget) =>
+  z.number().int().min(budget.minimum).max(budget.maximum).optional();
 
 export const modelTypeRowSchema =
   modelArtifactObjectSchema.shape.totals.shape.by_type.element.extend({
@@ -64,6 +93,16 @@ export const inspectModelArtifactInputSchema = z
       .describe(
         "header reads declarations only; full streams all bytes for SHA-256",
       ),
+    max_pickle_opcodes: optionalBudget(
+      MODEL_PICKLE_BUDGETS.max_pickle_opcodes,
+    ).describe(
+      "Maximum pickle opcodes walked in a PyTorch checkpoint or pickle (default 4000000); exceeding it fails without partial success",
+    ),
+    max_pickle_memo_entries: optionalBudget(
+      MODEL_PICKLE_BUDGETS.max_pickle_memo_entries,
+    ).describe(
+      "Maximum distinct pickle memo entries (default 1000000); exceeding it fails without partial success",
+    ),
     detail: z.enum(["summary", "complete"]).default("summary"),
     view: modelArtifactSelectionSchema
       .optional()

@@ -125,12 +125,12 @@ describe("JavaScript application input selection", () => {
       expect(await analyzeFailure({ input_path: binary })).toMatchObject({
         code: "unsupported_target",
         category: "unsupported_target",
-        remediation: {
-          action: expect.stringMatching(/\.asar.*JavaScript/u),
-        },
         details: {
           operation: "analyze_javascript_application",
           path: binary,
+          failure_kind: "unsupported",
+          // The owner names the accepted inputs; the projection owns recovery.
+          reason: expect.stringMatching(/\.asar.*JavaScript/u),
         },
       });
     },
@@ -148,8 +148,15 @@ describe("JavaScript application input selection", () => {
     await writeFile(disguised, machoHeader);
 
     expect(await analyzeFailure({ input_path: disguised })).toMatchObject({
-      code: "artifact_operation_failed",
-      details: { reason: "format" },
+      code: "unsupported_target",
+      category: "unsupported_target",
+      details: {
+        operation: "analyze_javascript_application",
+        path: disguised,
+        failure_kind: "unsupported",
+        format: "javascript-bundle",
+        reason: expect.stringContaining("mach-o"),
+      },
     });
   });
 
@@ -181,7 +188,15 @@ describe("JavaScript application input selection", () => {
         },
       },
     });
-    expect(projected.remediation.action).toContain("entries_by_format");
+    expect(projected).toMatchObject({
+      details: {
+        failure_kind: "unrecognized",
+        reason: expect.stringContaining("entries_by_format"),
+      },
+    });
+    expect(projected.remediation.action).toContain(
+      "inspect_desktop_application",
+    );
     expect(JSON.stringify(projected)).not.toContain("tool.exe");
   });
 
