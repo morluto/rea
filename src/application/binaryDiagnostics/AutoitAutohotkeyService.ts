@@ -48,7 +48,12 @@ export class AutoitAutohotkeyService {
             [...value.autohotkey_scripts, ...value.autoit_containers].map(
               artifactRangeLocation,
             ),
-            { format: value.format === "pe" ? "pe" : "file" },
+            {
+              format: value.format === "pe" ? "pe" : "file",
+              ...(value.architecture === null
+                ? {}
+                : { architecture: value.architecture }),
+            },
           ),
       },
       rawInput,
