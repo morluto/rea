@@ -1251,6 +1251,7 @@
 * **javascript:** share application version comparison CLI setup ([#15986](https://github.com/morluto/rea/issues/15986)) ([567441f](https://github.com/morluto/rea/commit/567441f50cc4e34706b25cf030f2d22ac543d70d))
 * **javascript:** share CLI and MCP Evidence checks ([#15741](https://github.com/morluto/rea/issues/15741)) ([ca0ab10](https://github.com/morluto/rea/commit/ca0ab102ababadccaec0275341ba909d84f0dac3))
 * **javascript:** share CLI and MCP session app fixtures ([#16368](https://github.com/morluto/rea/issues/16368)) ([b352b30](https://github.com/morluto/rea/commit/b352b301c72c837787c1fb6b6ea50215c59da552))
+* **javascript:** share CLI application result parsing ([#16867](https://github.com/morluto/rea/issues/16867)) ([e7d9d17](https://github.com/morluto/rea/commit/e7d9d17ef563e5a6b0e7a1327c03cea3fc0cb861))
 * **javascript:** share empty object method fixtures ([#16621](https://github.com/morluto/rea/issues/16621)) ([47a778e](https://github.com/morluto/rea/commit/47a778e96aaec0d862bca3be8b9fcb394f75064d))
 * **javascript:** share explicit AST property expectations ([#16767](https://github.com/morluto/rea/issues/16767)) ([2374426](https://github.com/morluto/rea/commit/2374426450cc0a240fd068487c7b1a2edab42846))
 * **javascript:** share graph comparison inputs ([#15763](https://github.com/morluto/rea/issues/15763)) ([55d86fa](https://github.com/morluto/rea/commit/55d86facac584f9884ee10f06b0ba6dd69883fd0))
