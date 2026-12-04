@@ -212,19 +212,13 @@ const selectIndexedRows = <
   Row,
 >(
   report: PlaywrightTrace,
-  selection: {
-    readonly rows: readonly Source[];
-    readonly filters: readonly (readonly [
-      Key,
-      readonly string[] | undefined,
-    ])[];
-  },
+  rows: readonly Source[],
+  filterPairs: readonly (readonly [Key, readonly string[] | undefined])[],
   view: { readonly offset: number; readonly limit: number },
   project: (row: Source) => Row,
 ) => {
-  const { rows } = selection;
   const filters: [Key, ReadonlySet<string>][] = [];
-  for (const [key, values] of selection.filters) {
+  for (const [key, values] of filterPairs) {
     const filter = filterSet(values);
     if (filter !== undefined) filters.push([key, filter]);
   }
@@ -273,28 +267,24 @@ const selectRows = (
   if (view.collection === "events")
     return selectIndexedRows(
       report,
-      {
-        rows: report.events,
-        filters: [
-          ["event_id", view.event_ids],
-          ["call_id", view.call_ids],
-          ["stream_id", view.stream_ids],
-          ["kind", view.kinds],
-        ],
-      },
+      report.events,
+      [
+        ["event_id", view.event_ids],
+        ["call_id", view.call_ids],
+        ["stream_id", view.stream_ids],
+        ["kind", view.kinds],
+      ],
       view,
       createEventProjector(view),
     );
   if (view.collection === "members") {
     return selectIndexedRows(
       report,
-      {
-        rows: report.members,
-        filters: [
-          ["member_id", view.member_ids],
-          ["path", view.paths],
-        ],
-      },
+      report.members,
+      [
+        ["member_id", view.member_ids],
+        ["path", view.paths],
+      ],
       view,
       createRowProjector(view.collection, view.fields),
     );
@@ -302,14 +292,16 @@ const selectRows = (
   if (view.collection === "streams") {
     return selectIndexedRows(
       report,
-      { rows: report.streams, filters: [["stream_id", view.stream_ids]] },
+      report.streams,
+      [["stream_id", view.stream_ids]],
       view,
       createRowProjector(view.collection, view.fields),
     );
   }
   return selectIndexedRows(
     report,
-    { rows: report.diagnostics, filters: [["code", view.codes]] },
+    report.diagnostics,
+    [["code", view.codes]],
     view,
     createRowProjector(view.collection, view.fields),
   );
