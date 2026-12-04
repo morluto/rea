@@ -874,6 +874,7 @@
 * **unityfs:** share compression codec selection ([#15957](https://github.com/morluto/rea/issues/15957)) ([13feb8c](https://github.com/morluto/rea/commit/13feb8c1be1d2f23718dd8fe808a4ebc2d8f01c2))
 * **utmp:** share endian profile layouts ([#15713](https://github.com/morluto/rea/issues/15713)) ([31ccc8b](https://github.com/morluto/rea/commit/31ccc8ba515b55c79a07555d27b99c8d2a1d4828))
 * **validation:** share input projection byte charges ([#16191](https://github.com/morluto/rea/issues/16191)) ([b27083b](https://github.com/morluto/rea/commit/b27083b252c3ed1c773f4aa058fc15b6d81c2cfe))
+* **validation:** share type and value issue projection ([#16805](https://github.com/morluto/rea/issues/16805)) ([9214ebf](https://github.com/morluto/rea/commit/9214ebf89a9264c79f8270e7cebf895c168e645a))
 * **vbmeta:** share hash descriptor field decoding ([#15470](https://github.com/morluto/rea/issues/15470)) ([976f865](https://github.com/morluto/rea/commit/976f8652903440042668459f2c448a0737a1bc7a))
 * **verification:** collect numeric limit assignments once ([#16037](https://github.com/morluto/rea/issues/16037)) ([a05c260](https://github.com/morluto/rea/commit/a05c2605590ff49e45bbf23639b4403e89060716))
 * **verification:** reuse validated CycloneDX document bytes ([#16054](https://github.com/morluto/rea/issues/16054)) ([995f124](https://github.com/morluto/rea/commit/995f1243e33ab74ede4b94b6d361a3b6f73e1925))
