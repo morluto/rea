@@ -9,21 +9,32 @@ export type RiscvAbiParameter = readonly [
   words?: Readonly<Record<string, RiscvWord>>,
   literal?: string,
 ];
-export const RISCV_ILP32_ABI: Readonly<
-  Record<
-    string,
-    {
-      readonly return: readonly [string, string];
-      readonly parameters: readonly RiscvAbiParameter[];
-      readonly variadic?: Readonly<Record<string, RiscvWord>>;
-    }
-  >
->;
-export const RISCV_ILP32_CALLBACK: {
+export interface RiscvAbiFunction {
+  readonly caller?: string;
+  readonly return: readonly [string, string];
+  readonly parameters: readonly RiscvAbiParameter[];
+  readonly variadic?: Readonly<Record<string, RiscvWord>>;
+  readonly stripped?: {
+    readonly return?: string;
+    readonly parameters?: readonly string[];
+  };
+}
+export interface RiscvAbiCallback {
+  readonly caller: string;
+  readonly pointer: string;
   readonly words: Readonly<Record<string, number>>;
   readonly literals: readonly string[];
-};
+}
+export interface RiscvAbi {
+  readonly prototype: string;
+  readonly functions: Readonly<Record<string, RiscvAbiFunction>>;
+  readonly callers: readonly string[];
+  readonly callbacks: readonly RiscvAbiCallback[];
+}
+export type RiscvAbiName = "ilp32" | "ilp32f";
+export const RISCV_ABIS: Readonly<Record<RiscvAbiName, RiscvAbi>>;
 export interface RiscvCallSite {
+  readonly caller: string | undefined;
   readonly target: string | undefined;
   readonly words: Readonly<
     Record<string, { word?: number; stack?: number } | undefined>
@@ -38,7 +49,7 @@ export interface RiscvFarCall {
   readonly target: string;
 }
 export function riscvStorageLocations(storage: string): readonly string[];
-export function assertRiscvIlp32TableConsistent(): void;
+export function assertRiscvAbiTableConsistent(name: RiscvAbiName): void;
 export function parseRiscvCallSites(listing: string): readonly RiscvCallSite[];
 export function parseRiscvFarCalls(listing: string): readonly RiscvFarCall[];
 /** Runs a host command; the verifier passes its supervised owner. */
@@ -49,6 +60,7 @@ export type RiscvCommandRunner = (
 ) => Promise<{ stdout: string; stderr: string }>;
 export function inspectRiscvCallSites(
   path: string,
+  callers: readonly string[],
   run?: RiscvCommandRunner,
 ): Promise<{
   command: string;
@@ -94,14 +106,18 @@ export function assertRiscvTerminalCall(observation: {
     readonly limitations: readonly string[];
   };
 }): void;
-export function assertRiscvIlp32CallSites(
+export function assertRiscvCallSites(
+  name: RiscvAbiName,
   calls: readonly RiscvCallSite[],
 ): void;
-export function assertRiscvIlp32Storage(
+export function assertRiscvStorage(
+  name: RiscvAbiName,
   boundaries: Record<string, unknown>,
   options?: { readonly stripped?: boolean },
 ): void;
-export function assertRiscvIlp32Caller(
+export function assertRiscvCaller(
+  name: RiscvAbiName,
+  caller: string,
   pseudocode: string,
   addresses: Readonly<Record<string, string>>,
   options?: { readonly stripped?: boolean },

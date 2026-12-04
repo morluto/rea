@@ -5,7 +5,6 @@ import {
   completeReconstructionCoverageData,
   completeReconstructionCoverageFixture,
   assertReconstructionCoverageEvaluation,
-  RECONSTRUCTION_COVERAGE_NOW,
   reconstructionCoverageEvidenceId,
   reconstructionCoverageDataFixture,
   reconstructionVerifierContractFixture,
@@ -22,14 +21,10 @@ it("preserves duplicate coverage owners instead of overwriting them in shared in
   const workspace = completeReconstructionCoverageData();
   const owner = workspace.owners[0];
   if (owner === undefined) throw new Error("Expected fixture owner");
-  const result = assertReconstructionCoverageEvaluation(
-    {
-      ...workspace,
-      owners: [owner, owner],
-    },
-    "replacement.cli",
-    RECONSTRUCTION_COVERAGE_NOW,
-  );
+  const result = assertReconstructionCoverageEvaluation({
+    ...workspace,
+    owners: [owner, owner],
+  });
   expect(result).toMatchObject({
     status: "partial",
     reasons: expect.arrayContaining([
@@ -45,13 +40,7 @@ describe("reconstruction coverage closure", () => {
   it("returns ready only when ownership, verification, package, and authority closure pass", () => {
     const workspace = completeReconstructionCoverageData();
 
-    expect(
-      assertReconstructionCoverageEvaluation(
-        workspace,
-        "replacement.cli",
-        RECONSTRUCTION_COVERAGE_NOW,
-      ),
-    ).toMatchObject({
+    expect(assertReconstructionCoverageEvaluation(workspace)).toMatchObject({
       status: "ready",
       summary: { required_surfaces: 1, required_claims: 1, reasons: 0 },
       evidence_ids: [
@@ -78,13 +67,7 @@ describe("reconstruction coverage closure", () => {
       ],
     });
 
-    expect(
-      assertReconstructionCoverageEvaluation(
-        incomplete,
-        "replacement.cli",
-        RECONSTRUCTION_COVERAGE_NOW,
-      ),
-    ).toMatchObject({
+    expect(assertReconstructionCoverageEvaluation(incomplete)).toMatchObject({
       status: "partial",
       reasons: [
         expect.objectContaining({
@@ -119,7 +102,6 @@ describe("reconstruction coverage closure", () => {
     const result = assertReconstructionCoverageEvaluation(
       incomplete,
       boundary.boundary_id,
-      RECONSTRUCTION_COVERAGE_NOW,
     );
 
     expect(result.reasons).toHaveLength(missingSurfaces.length);
@@ -148,11 +130,7 @@ describe("reconstruction coverage closure", () => {
       ],
     });
 
-    const result = assertReconstructionCoverageEvaluation(
-      changed,
-      "replacement.cli",
-      RECONSTRUCTION_COVERAGE_NOW,
-    );
+    const result = assertReconstructionCoverageEvaluation(changed);
     expect(result.status).toBe("failed");
     expect(result.reasons).toEqual(
       expect.arrayContaining([
@@ -173,13 +151,7 @@ describe("reconstruction coverage closure", () => {
       })),
     });
 
-    expect(
-      assertReconstructionCoverageEvaluation(
-        stale,
-        "replacement.cli",
-        RECONSTRUCTION_COVERAGE_NOW,
-      ),
-    ).toMatchObject({
+    expect(assertReconstructionCoverageEvaluation(stale)).toMatchObject({
       status: "unknown",
       reasons: [expect.objectContaining({ code: "verifier-result-stale" })],
     });
@@ -234,11 +206,7 @@ describe("reconstruction coverage verifier observations", () => {
     });
 
     expect(
-      assertReconstructionCoverageEvaluation(
-        shared,
-        boundary.boundary_id,
-        RECONSTRUCTION_COVERAGE_NOW,
-      ),
+      assertReconstructionCoverageEvaluation(shared, boundary.boundary_id),
     ).toMatchObject({
       status: "ready",
       summary: { required_claims: 2, reasons: 0 },
@@ -282,11 +250,8 @@ describe("reconstruction coverage verifier selection", () => {
       ],
     });
     expect(
-      assertReconstructionCoverageEvaluation(
-        ambiguous,
-        boundary.boundary_id,
-        RECONSTRUCTION_COVERAGE_NOW,
-      ).reasons,
+      assertReconstructionCoverageEvaluation(ambiguous, boundary.boundary_id)
+        .reasons,
     ).toEqual([
       expect.objectContaining({
         code: "verifier-duplicate",
@@ -299,11 +264,8 @@ describe("reconstruction coverage verifier selection", () => {
       verifier_results: [],
     });
     expect(
-      assertReconstructionCoverageEvaluation(
-        missing,
-        boundary.boundary_id,
-        RECONSTRUCTION_COVERAGE_NOW,
-      ).reasons,
+      assertReconstructionCoverageEvaluation(missing, boundary.boundary_id)
+        .reasons,
     ).toEqual([
       expect.objectContaining({
         code: "verifier-result-missing",
@@ -334,12 +296,10 @@ describe("reconstruction coverage conflicting latest verifier observations", () 
     const firstPassResult = assertReconstructionCoverageEvaluation(
       firstPass,
       boundary.boundary_id,
-      RECONSTRUCTION_COVERAGE_NOW,
     );
     const firstFailResult = assertReconstructionCoverageEvaluation(
       firstFail,
       boundary.boundary_id,
-      RECONSTRUCTION_COVERAGE_NOW,
     );
     expect(firstPassResult).toEqual(firstFailResult);
     expect(firstPassResult).toMatchObject({
@@ -388,12 +348,10 @@ describe("reconstruction coverage equivalent latest verifier observations", () =
     const forwardResult = assertReconstructionCoverageEvaluation(
       forward,
       boundary.boundary_id,
-      RECONSTRUCTION_COVERAGE_NOW,
     );
     const reversedResult = assertReconstructionCoverageEvaluation(
       reversed,
       boundary.boundary_id,
-      RECONSTRUCTION_COVERAGE_NOW,
     );
 
     expect(forwardResult).toEqual(reversedResult);
@@ -422,11 +380,7 @@ describe("reconstruction coverage verifier timestamp selection", () => {
     });
 
     expect(
-      assertReconstructionCoverageEvaluation(
-        changed,
-        boundary.boundary_id,
-        RECONSTRUCTION_COVERAGE_NOW,
-      ),
+      assertReconstructionCoverageEvaluation(changed, boundary.boundary_id),
     ).toMatchObject({ status: "ready", reasons: [] });
   });
 
@@ -441,13 +395,7 @@ describe("reconstruction coverage verifier timestamp selection", () => {
       ],
     });
 
-    expect(
-      assertReconstructionCoverageEvaluation(
-        changed,
-        "replacement.cli",
-        RECONSTRUCTION_COVERAGE_NOW,
-      ),
-    ).toMatchObject({
+    expect(assertReconstructionCoverageEvaluation(changed)).toMatchObject({
       status: "failed",
       reasons: [expect.objectContaining({ code: "verifier-failed" })],
     });
@@ -513,13 +461,7 @@ describe("reconstruction coverage verifier future timestamps", () => {
       ],
     });
 
-    expect(
-      assertReconstructionCoverageEvaluation(
-        changed,
-        "replacement.cli",
-        RECONSTRUCTION_COVERAGE_NOW,
-      ),
-    ).toMatchObject({
+    expect(assertReconstructionCoverageEvaluation(changed)).toMatchObject({
       status: "unknown",
       reasons: [expect.objectContaining({ code: "verifier-result-stale" })],
     });
@@ -540,11 +482,7 @@ describe("reconstruction coverage verifier future timestamps", () => {
       })),
     });
 
-    const result = assertReconstructionCoverageEvaluation(
-      incomplete,
-      "replacement.cli",
-      RECONSTRUCTION_COVERAGE_NOW,
-    );
+    const result = assertReconstructionCoverageEvaluation(incomplete);
     expect(result.status).toBe("unknown");
     expect(result.reasons).toEqual(
       expect.arrayContaining([
@@ -618,11 +556,7 @@ describe("effective reconstruction boundary", () => {
     evidenceIds,
   } of reconstructionCoverageScopeCases())
     it(label, () => {
-      const result = assertReconstructionCoverageEvaluation(
-        coverage,
-        "replacement.cli",
-        RECONSTRUCTION_COVERAGE_NOW,
-      );
+      const result = assertReconstructionCoverageEvaluation(coverage);
       expect(result.status).toBe(status);
       expect(result.summary.required_surfaces).toBe(surfaces);
       expect(result.reasons.map(({ code }) => code).sort()).toEqual(

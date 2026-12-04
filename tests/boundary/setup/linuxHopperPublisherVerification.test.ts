@@ -254,6 +254,41 @@ it.each([false, true])(
   },
 );
 
+it("reports the current release and selected-path recovery for an unmatched launcher", async () => {
+  const root = await createTestTempDirectory("rea-linux-launcher-mismatch-");
+  const launcher = join(root, "inert-launcher");
+  await writeFile(launcher, "unmatched launcher bytes");
+  const publisher = new LinuxHopperPublisher(
+    { XDG_CACHE_HOME: root },
+    async () => "deb",
+  );
+  const release = feedRelease();
+  const network = vi.fn(
+    async () => new Response(JSON.stringify({ "Ubuntu / Mint": release })),
+  );
+  vi.stubGlobal("fetch", network);
+  try {
+    const result = await publisher.inspectLauncher(launcher);
+    expect(result).toMatchObject({
+      ok: false,
+      error: { reason: "unsupported_hopper_build" },
+    });
+    if (result.ok) throw new Error("Expected a launcher mismatch");
+    expect(result.error.message).toContain(`(${release.version})`);
+    expect(result.error.message).toContain(
+      "Unset or update HOPPER_LAUNCHER_PATH",
+    );
+    expect(result.error.message).toContain("rea setup --install-hopper");
+    expect(network).toHaveBeenCalledOnce();
+    expect(network).toHaveBeenCalledWith(
+      HOPPER_RELEASES_URL,
+      expect.any(Object),
+    );
+  } finally {
+    await publisher.close();
+  }
+});
+
 it("rejects malformed UTF-8 fetched release metadata without repairing a vendor value", async () => {
   const root = await createTestTempDirectory("rea-linux-feed-bytes-");
   const publisher = new LinuxHopperPublisher(
@@ -283,6 +318,47 @@ it("rejects malformed UTF-8 fetched release metadata without repairing a vendor 
 });
 
 describe("Linux signed package retention boundary", () => {
+  linux(
+    "reports a package download failure after the current release matches the launcher",
+    async () => {
+      const f = await fixture();
+      const response = vi.fn(async (input: string | URL | Request) => {
+        const url =
+          typeof input === "string"
+            ? input
+            : input instanceof URL
+              ? input.href
+              : input.url;
+        if (url === HOPPER_RELEASES_URL)
+          return new Response(
+            JSON.stringify({
+              "Ubuntu / Mint": f.release,
+              Fedora: {
+                ...f.release,
+                filename: f.release.filename.replace(".deb", ".rpm"),
+              },
+              Arch: {
+                ...f.release,
+                filename: f.release.filename.replace(".deb", ".pkg.tar.xz"),
+              },
+            }),
+          );
+        expect(url).toBe(f.release.filename);
+        return new Response("unavailable", { status: 503 });
+      });
+      vi.stubGlobal("fetch", response);
+      try {
+        expect(await f.publisher.inspectLauncher(f.launcher)).toMatchObject({
+          ok: false,
+          error: { reason: "download" },
+        });
+        expect(response).toHaveBeenCalledTimes(2);
+      } finally {
+        await f.publisher.close();
+      }
+    },
+  );
+
   linux(
     "rejects a cryptographically valid package signed by another publisher",
     async () => {
@@ -869,7 +945,10 @@ portableTar(
       expect(targetCloseAttempts).toBeGreaterThanOrEqual(2);
       expect(events).not.toContain("temporary-root-close");
       const attemptsBeforeClose = targetCloseAttempts;
-      await expect(f.publisher.close()).rejects.toThrow();
+      await expect(f.publisher.close()).rejects.toMatchObject({
+        reason: "unavailable",
+        cleanup: { reason: "Fixture extracted launcher close unavailable" },
+      });
       expect(targetCloseAttempts).toBeGreaterThan(attemptsBeforeClose);
       expect(events).not.toContain("temporary-root-close");
       expect(temporaryRoot).toBeDefined();

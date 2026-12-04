@@ -155,6 +155,16 @@ export const semanticPrototypeOwners = [
 ] as const;
 export type SemanticPrototypeOwner = (typeof semanticPrototypeOwners)[number];
 
+/** Uncertainty one derivation encountered; it qualifies that derivation's results. */
+export interface JavaScriptSemanticObservations {
+  /** Bounds encountered during this analysis, independent of later projections. */
+  readonly valueResourceLimits: Set<JavaScriptSemanticResourceLimit>;
+  /** Getter query bounds encountered while resolving object and class properties. */
+  readonly getterResourceLimits: Set<JavaScriptSemanticResourceLimit>;
+  /** Callee sites whose possible local returns needed a broader projection. */
+  readonly returnedReferenceWidenings: Set<t.Node>;
+}
+
 /** Shared state for semantic collection and evaluation. */
 export interface JavaScriptSemanticAnalysisState {
   readonly precision: JavaScriptSemanticPrecision;
@@ -167,12 +177,14 @@ export interface JavaScriptSemanticAnalysisState {
   readonly opaqueEffects: JavaScriptOpaqueScopeEffects;
   /** Effective loader for static imports in this source artifact. */
   readonly staticImportResolutionMode: JavaScriptModuleResolutionMode;
-  /** Bounds encountered during this analysis, independent of later projections. */
-  readonly valueResourceLimits: Set<JavaScriptSemanticResourceLimit>;
-  /** Getter query bounds encountered while resolving object and class properties. */
-  readonly getterResourceLimits: Set<JavaScriptSemanticResourceLimit>;
-  /** Callee sites whose possible local returns needed a broader projection. */
-  readonly returnedReferenceWidenings: Set<t.Node>;
+  /**
+   * The log the current derivation records into: an index step's own log
+   * while it runs, otherwise the active consumer's. See
+   * `javascriptSemanticConsumer.ts`.
+   */
+  observations: JavaScriptSemanticObservations;
+  /** What the index steps themselves encountered; every consumer starts from it. */
+  readonly indexObservations: JavaScriptSemanticObservations;
   readonly parentsByNode: WeakMap<t.Node, t.Node>;
   /** TypeScript syntax omitted from JavaScript value evaluation. */
   readonly erasedSyntaxNodes: WeakSet<t.Node>;
@@ -252,7 +264,7 @@ export const recordSemanticValueLimit = (
   value: JavaScriptSemanticValue,
 ): void => {
   if (value.status === "unknown" && value.resourceLimit !== undefined)
-    state.valueResourceLimits.add(value.resourceLimit);
+    state.observations.valueResourceLimits.add(value.resourceLimit);
 };
 
 /** One parsed source owns its optional indexes and their per-source lifetime. */
@@ -484,7 +496,11 @@ const semanticWithRequireLookup = (
     }
   }
   if (ownRequire) {
-    const unscopablesValue = finalSemanticWithSymbolProperty(object, state);
+    const unscopablesValue = finalSemanticWithProperty(
+      object,
+      semanticUnscopablesKey,
+      (key, computed) => semanticWithPropertyName(key, computed, state),
+    );
     if (unscopablesValue === "unknown") return "unknown";
     if (unscopablesValue === undefined)
       return prototypeIsNull ||
@@ -494,7 +510,7 @@ const semanticWithRequireLookup = (
     const unscopables = unwrapJavaScriptExpression(unscopablesValue).node;
     if (!t.isObjectExpression(unscopables))
       return isSemanticWithPrimitive(unscopables) ? "captures" : "unknown";
-    const entry = finalSemanticWithStringProperty(unscopables, "require");
+    const entry = finalSemanticWithProperty(unscopables, "require");
     if (entry === "unknown") return "unknown";
     if (entry === undefined) {
       const prototype = semanticWithPrototypeKind(unscopables);
@@ -534,25 +550,6 @@ const semanticWithPropertyName = (
   return semanticStaticPropertyKey(key, computed);
 };
 
-const finalSemanticWithSymbolProperty = (
-  object: t.ObjectExpression,
-  state: JavaScriptSemanticAnalysisState,
-): t.Node | undefined | "unknown" => {
-  for (let index = object.properties.length - 1; index >= 0; index -= 1) {
-    const property = object.properties[index];
-    if (property === undefined || t.isSpreadElement(property)) return "unknown";
-    const name = semanticWithPropertyName(
-      property.key,
-      property.computed,
-      state,
-    );
-    if (name === semanticUnscopablesKey)
-      return t.isObjectProperty(property) ? property.value : "unknown";
-    if (name === null && property.computed) return "unknown";
-  }
-  return undefined;
-};
-
 const semanticWithPrototypeKind = (
   object: t.ObjectExpression,
 ): "null" | "ordinary" | "other" => {
@@ -570,14 +567,21 @@ const semanticWithPrototypeKind = (
   return "ordinary";
 };
 
-const finalSemanticWithStringProperty = (
+const finalSemanticWithProperty = (
   object: t.ObjectExpression,
-  sought: string,
+  sought: string | typeof semanticUnscopablesKey,
+  keyOf: (
+    key: t.Node,
+    computed: boolean,
+  ) =>
+    | string
+    | typeof semanticUnscopablesKey
+    | null = semanticStaticPropertyKey,
 ): t.Node | undefined | "unknown" => {
   for (let index = object.properties.length - 1; index >= 0; index -= 1) {
     const property = object.properties[index];
     if (property === undefined || t.isSpreadElement(property)) return "unknown";
-    const name = semanticStaticPropertyKey(property.key, property.computed);
+    const name = keyOf(property.key, property.computed);
     if (name === sought)
       return t.isObjectProperty(property) ? property.value : "unknown";
     if (name === null && property.computed) return "unknown";

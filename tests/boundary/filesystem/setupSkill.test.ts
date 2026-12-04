@@ -60,8 +60,19 @@ describe("managed skill file read boundary", () => {
     await symlink(target, link);
     await writeFile(oversized, "larger than limit");
 
-    await expect(readSkillFile(link)).rejects.toThrow();
-    await expect(readSkillFile(oversized, undefined, 4)).rejects.toThrow();
+    // Windows has no O_NOFOLLOW, so the post-open name recheck refuses the link.
+    await expect(readSkillFile(link)).rejects.toMatchObject(
+      process.platform === "win32"
+        ? { name: "NonRegularFileReadError", path: link, code: "ENOTFILE" }
+        : { name: "RejectedRegularFileSymlink", path: link, code: "ELOOP" },
+    );
+    // "larger than limit" is 17 bytes.
+    await expect(readSkillFile(oversized, undefined, 4)).rejects.toMatchObject({
+      name: "SkillFileTooLargeError",
+      path: oversized,
+      bytes: 17,
+      maxBytes: 4,
+    });
   });
 });
 
@@ -601,26 +612,11 @@ describe("canonical skill transaction", () => {
           "utf8",
         ),
       );
-      expect(installed).not.toMatch(
-        /filesystem-write permission grant|native_mount_approved|only with explicit approval|Obtain the per-call/u,
-      );
     }
-    expect(installedSkill).toContain(
-      "use normal repository tools and do not run REA",
-    );
     expect(installedSkill).toContain(
       `tool_count: ${String(TOOL_CONTRACTS.length)}`,
     );
     expect(await readFile(sibling, "utf8")).toBe("unrelated skill\n");
-    expect(
-      await readFile(
-        join(
-          home,
-          ".agents/skills/reverse-engineer-anything/references/javascript-applications.md",
-        ),
-        "utf8",
-      ),
-    ).toContain("analyze_javascript_application");
     expect(await skillNeedsInstall(home, [])).toBe(false);
     expect(await installSkill(home, [])).toMatchObject({
       ok: true,

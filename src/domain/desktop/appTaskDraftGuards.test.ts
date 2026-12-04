@@ -13,65 +13,41 @@ import { lineGuards } from "./appTaskDraftLineGuards.js";
 
 const FILE = "Documents/doc.xml";
 
-it("does not guard whole sibling text that contains an unchanged timestamp", () => {
-  const document = (title: string) =>
-    `<doc><item id="a"><title>${title}</title></item><item id="b"><title>Keep</title><modified>2026-11-01T10:12:00Z</modified></item><item id="c"><title>Stable</title></item></doc>`;
-  const baseline = xml(document("Old"));
-  const final = xml(document("New"));
-  const guards = draftGuards(
-    {
-      file: FILE,
-      ends: { baseline, final },
-      named: () => true,
-      noisy: () => false,
-      chars: 2000,
-    },
-    [
+it.each([
+  ["timestamp", "<modified>2026-11-01T10:12:00Z</modified>"],
+  ["generated UUID", "<session>123e4567-e89b-12d3-a456-426614174000</session>"],
+])(
+  "does not guard whole sibling text that contains an unchanged %s",
+  (_label, unchanged) => {
+    const document = (title: string) =>
+      `<doc><item id="a"><title>${title}</title></item><item id="b"><title>Keep</title>${unchanged}</item><item id="c"><title>Stable</title></item></doc>`;
+    const baseline = xml(document("Old"));
+    const final = xml(document("New"));
+    const guards = draftGuards(
       {
-        kind: "text_equals",
         file: FILE,
-        pointer: "/root/children/[name=item][@id=a]",
-        value: "New",
+        ends: { baseline, final },
+        named: () => true,
+        noisy: () => false,
+        chars: 2000,
       },
-    ],
-  );
-  expect(guards).toEqual([
-    expect.objectContaining({
-      pointer: "/root/children/[name=item][@id=c]",
-      value: "Stable",
-    }),
-  ]);
-});
-
-it("does not guard whole sibling text that contains an unchanged generated UUID", () => {
-  const document = (title: string) =>
-    `<doc><item id="a"><title>${title}</title></item><item id="b"><title>Keep</title><session>123e4567-e89b-12d3-a456-426614174000</session></item><item id="c"><title>Stable</title></item></doc>`;
-  const baseline = xml(document("Old"));
-  const final = xml(document("New"));
-  const guards = draftGuards(
-    {
-      file: FILE,
-      ends: { baseline, final },
-      named: () => true,
-      noisy: () => false,
-      chars: 2000,
-    },
-    [
-      {
-        kind: "text_equals",
-        file: FILE,
-        pointer: "/root/children/[name=item][@id=a]",
-        value: "New",
-      },
-    ],
-  );
-  expect(guards).toEqual([
-    expect.objectContaining({
-      pointer: "/root/children/[name=item][@id=c]",
-      value: "Stable",
-    }),
-  ]);
-});
+      [
+        {
+          kind: "text_equals",
+          file: FILE,
+          pointer: "/root/children/[name=item][@id=a]",
+          value: "New",
+        },
+      ],
+    );
+    expect(guards).toEqual([
+      expect.objectContaining({
+        pointer: "/root/children/[name=item][@id=c]",
+        value: "Stable",
+      }),
+    ]);
+  },
+);
 
 describe("draftTaskFiles guards", () => {
   /** A flyer's frames, each named, its text in an attribute, as Scribus saves them. */
@@ -175,8 +151,9 @@ describe("draftTaskFiles guards of a spreadsheet's cells", () => {
 
 describe("draftTaskFiles guards beyond a sibling's same field", () => {
   it("guards a field a user sets on the siblings, not a default they all share", () => {
+    const requirements = "Requirements[@work=old";
     const plan = (designType: string) =>
-      `<project><tasks><task name="Requirements" work="28800" type="normal"/><task name="Design" work="86400" type="${designType}"/><task name="Launch" work="14400" type="normal"/></tasks></project>`;
+      `<project><tasks><task name="${requirements}" work="28800" type="normal"/><task name="Design" work="86400" type="${designType}"/><task name="Launch" work="14400" type="normal"/></tasks></project>`;
     const task = (name: string) =>
       `/root/children/[name=tasks]/children/[name=task][@name=${name}]/attributes`;
 
@@ -187,7 +164,7 @@ describe("draftTaskFiles guards beyond a sibling's same field", () => {
       {
         kind: "value_equals",
         file: FILE,
-        pointer: `${task("Requirements")}/work`,
+        pointer: `${task(requirements)}/work`,
         value: "28800",
       },
       {

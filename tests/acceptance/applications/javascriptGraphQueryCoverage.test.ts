@@ -232,3 +232,67 @@ cliTest(
     }
   },
 );
+
+cliTest(
+  "explains missing relation endpoints when callable nodes fill the file ceiling",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-graph-endpoint-ceiling-");
+    await writeFile(
+      join(root, "main.js"),
+      "function helper() { return 1; }\n" +
+        Array.from(
+          { length: 5 },
+          (_, index) => `function f${index}() { return helper() + ${index}; }`,
+        ).join("\n"),
+    );
+    const analyze = async (ceiling: string) => {
+      const response = await cli.run({
+        arguments: [
+          "analyze-javascript-application",
+          root,
+          "--source-path",
+          "main.js",
+          "--max-semantic-nodes-per-file",
+          ceiling,
+          "--json",
+        ],
+      });
+      expect(response.exitCode, response.stderr).toBe(0);
+      return javascriptApplicationAnalysisResultSchema.parse(
+        parseEvidence(response.json).normalized_result,
+      ).semantic_graph;
+    };
+
+    const truncated = await analyze("4");
+    expect(truncated.nodes.map(({ kind }) => kind).sort()).toEqual([
+      "function",
+      "function",
+      "function",
+      "module",
+    ]);
+    expect(truncated.relations).toEqual([]);
+    expect(truncated.coverage).toMatchObject({
+      status: "partial",
+      truncated: true,
+      omitted_nodes: null,
+      omitted_relations: null,
+    });
+    expect(truncated.limitations).toEqual(
+      expect.arrayContaining([
+        expect.stringContaining("The node ceiling can omit endpoints"),
+      ]),
+    );
+
+    const complete = await analyze("100");
+    expect(complete.relations.length).toBeGreaterThan(0);
+    expect(complete.coverage).toMatchObject({
+      truncated: false,
+      omitted_relations: 0,
+    });
+    expect(complete.limitations).not.toEqual(
+      expect.arrayContaining([
+        expect.stringContaining("The node ceiling can omit endpoints"),
+      ]),
+    );
+  },
+);

@@ -42,18 +42,17 @@ const TENSOR_STORAGE_FIELDS_BYTES = 4 + 8;
 const MIN_TENSOR_DESCRIPTOR_BYTES =
   STRING_LENGTH_BYTES + 4 + TENSOR_STORAGE_FIELDS_BYTES;
 
-export interface GgufProgress {
+interface GgufProgress {
+  readonly metadata: ModelMetadata[];
+  readonly tensorDeclarations: ModelArtifactPartialTensor[];
   onHeader(info: {
     version: number;
     byte_order: "little" | "big";
     declared_metadata_count: number;
     declared_tensor_count: number;
   }): void;
-  onMetadata(row: ModelMetadata): void;
   onAlignment(alignment: number): void;
-  onMetadataComplete(): void;
-  onTensorsStarted(): void;
-  onTensorDeclaration(row: ModelArtifactPartialTensor): void;
+  onTensorDirectoryStart(): void;
   onLimitation(message: string): void;
 }
 
@@ -63,35 +62,22 @@ export class GgufHeader {
   readonly #budget = new ModelReportBudget();
   constructor(readonly reader: ModelHeaderReader) {}
 
-  // take() returns exactly `width` bytes, so field reads at 0 stay in range.
-  async #field(width: number): Promise<BinaryReader> {
-    return new BinaryReader(
-      await this.reader.take(width),
-      this.#little,
-      "gguf",
-    );
-  }
-
   async #unsigned(width: 4 | 8): Promise<bigint> {
-    return (await this.#field(width)).word(0, width === 4 ? 32 : 64);
+    const offset =
+      this.reader.takeOffsetSync(width) ??
+      (await this.reader.takeOffset(width));
+    return this.reader
+      .binaryReader(this.#little)
+      .word(offset, width === 4 ? 32 : 64);
   }
 
-  async #text(
-    retain: boolean,
-    requiredAfter: number,
-    maximum?: number,
-  ): Promise<string> {
-    const rawLength = await this.#unsigned(STRING_LENGTH_BYTES);
-    if (maximum !== undefined && rawLength > BigInt(maximum))
-      rejectModel("GGUF name exceeds its format byte limit");
-    this.reader.guarantee(rawLength + BigInt(requiredAfter));
-    const length = Number(rawLength);
-    if (retain) this.#budget.charge(6 * length + 2);
+  async #decodeTextBytes(length: number, retain: boolean): Promise<string> {
     // Omitted preview entries still need validation, but not decoded strings.
     // Keep the streaming decoder for values spanning multiple read chunks.
     if (!retain && length <= 65536) {
-      if (!isUtf8(await this.reader.take(length)))
-        rejectModel("GGUF string is not valid UTF-8");
+      const slice =
+        this.reader.takeSync(length) ?? (await this.reader.take(length));
+      if (!isUtf8(slice)) rejectModel("GGUF string is not valid UTF-8");
       return "";
     }
     const decoder = strictUtf8Decoder("preserve");
@@ -99,7 +85,8 @@ export class GgufHeader {
     try {
       for (let left = length; left > 0;) {
         const n = Math.min(left, 65536);
-        const text = decoder.decode(await this.reader.take(n), {
+        const slice = this.reader.takeSync(n) ?? (await this.reader.take(n));
+        const text = decoder.decode(slice, {
           stream: true,
         });
         if (retain) result += text;
@@ -113,6 +100,20 @@ export class GgufHeader {
       throw cause;
     }
     return result;
+  }
+
+  async #text(
+    retain: boolean,
+    requiredAfter: number,
+    maximum?: number,
+  ): Promise<string> {
+    const rawLength = await this.#unsigned(STRING_LENGTH_BYTES);
+    if (maximum !== undefined && rawLength > BigInt(maximum))
+      rejectModel("GGUF name exceeds its format byte limit");
+    this.reader.guarantee(rawLength + BigInt(requiredAfter));
+    const length = Number(rawLength);
+    if (retain) this.#budget.charge(6 * length + 2);
+    return this.#decodeTextBytes(length, retain);
   }
 
   async #value(
@@ -175,12 +176,34 @@ export class GgufHeader {
           break;
         }
         const keep = retain && index < MODEL_ARRAY_PREVIEW;
-        const value = await this.#value(
-          element,
-          keep,
-          (count - index - 1) * minimum + requiredAfter,
-          frames,
-        );
+        const remaining = (count - index - 1) * minimum + requiredAfter;
+        if (element === 8) {
+          this.reader.guarantee(minimum + remaining);
+          if (!keep) {
+            const lenOffset = this.reader.takeOffsetSync(STRING_LENGTH_BYTES);
+            if (lenOffset !== undefined) {
+              const rawLength = this.reader
+                .binaryReader(this.#little)
+                .word(lenOffset, 64);
+              this.reader.guarantee(rawLength + BigInt(remaining));
+              const length = Number(rawLength);
+              if (length <= 65536) {
+                const slice =
+                  this.reader.takeSync(length) ??
+                  (await this.reader.take(length));
+                if (!isUtf8(slice))
+                  rejectModel("GGUF string is not valid UTF-8");
+                continue;
+              }
+              await this.#decodeTextBytes(length, false);
+              continue;
+            }
+          }
+          const text = await this.#text(keep, remaining);
+          if (keep) preview.push(text);
+          continue;
+        }
+        const value = await this.#value(element, keep, remaining, frames);
         if (keep)
           preview.push(
             element === 9
@@ -202,45 +225,48 @@ export class GgufHeader {
         complete,
       };
     }
-    const b = await this.#field(width);
+    const offset =
+      this.reader.takeOffsetSync(width) ??
+      (await this.reader.takeOffset(width));
+    const b = this.reader.binaryReader(this.#little);
     let value: JsonValue;
     switch (type) {
       case 0:
-        value = b.u8(0);
+        value = b.u8(offset);
         break;
       case 1:
-        value = b.i8(0);
+        value = b.i8(offset);
         break;
       case 2:
-        value = b.u16(0);
+        value = b.u16(offset);
         break;
       case 3:
-        value = b.i16(0);
+        value = b.i16(offset);
         break;
       case 4:
-        value = b.u32(0);
+        value = b.u32(offset);
         break;
       case 5:
-        value = b.i32(0);
+        value = b.i32(offset);
         break;
       case 6:
-        value = b.f32(0);
+        value = b.f32(offset);
         break;
       case 7: {
-        const byte = b.u8(0);
+        const byte = b.u8(offset);
         if (byte !== 0 && byte !== 1)
           rejectModel("GGUF boolean must be 0 or 1");
         value = byte === 1;
         break;
       }
       case 10:
-        value = b.word(0, 64).toString();
+        value = b.word(offset, 64).toString();
         break;
       case 11:
-        value = b.i64(0).toString();
+        value = b.i64(offset).toString();
         break;
       case 12:
-        value = b.f64(0);
+        value = b.f64(offset);
         break;
       default:
         return rejectModel("Unsupported GGUF scalar");
@@ -303,7 +329,7 @@ export class GgufHeader {
     });
     this.reader.guarantee(minimumDirectoryBytes);
     this.#budget.charge((tensorCount + metadataCount) * 512);
-    const metadata: ModelMetadata[] = [];
+    const metadata: ModelMetadata[] = progress?.metadata ?? [];
     const keys = new Set<string>();
     let alignment = 32;
     let remainingDirectoryBytes = Number(minimumDirectoryBytes);
@@ -355,12 +381,11 @@ export class GgufHeader {
         progress?.onAlignment(alignment);
       }
       metadata.push(row);
-      progress?.onMetadata(row);
     }
     if (!keys.has("general.alignment")) progress?.onAlignment(alignment);
-    progress?.onMetadataComplete();
-    progress?.onTensorsStarted();
-    const tensors: ModelArtifactPartialTensor[] = [];
+    progress?.onTensorDirectoryStart();
+    const tensors: ModelArtifactPartialTensor[] =
+      progress?.tensorDeclarations ?? [];
     const names = new Set<string>();
     const limitations = new Set<string>();
     const note = (message: string): void => {
@@ -444,7 +469,6 @@ export class GgufHeader {
         json_pointer: null,
       } satisfies ModelArtifactPartialTensor;
       tensors.push(tensor);
-      progress?.onTensorDeclaration(tensor);
     }
     const directoryEnd = this.reader.position;
     const alignedDataOffset = Math.ceil(directoryEnd / alignment) * alignment;

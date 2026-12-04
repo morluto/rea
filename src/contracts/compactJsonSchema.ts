@@ -80,67 +80,6 @@ export const schemaDepth = (value: unknown, depth = 0): number => {
 /** Strict clients commonly reject advertised schemas deeper than ten nodes. */
 export const COMPACT_SCHEMA_MAX_DEPTH = 10;
 
-/** Rewrite every schema-valued position; literal data stays opaque. */
-const rebuildSchemaPositions = (
-  node: unknown,
-  rebuild: (child: unknown) => unknown,
-): unknown => {
-  if (Array.isArray(node)) {
-    let out: unknown[] | undefined;
-    for (let i = 0; i < node.length; i++) {
-      const child = node[i];
-      const mapped = rebuild(child);
-      if (mapped !== child) {
-        if (out === undefined) out = node.slice();
-        out[i] = mapped;
-      }
-    }
-    return out ?? node;
-  }
-  if (!isSchemaObject(node)) return node;
-  return mapSchemaChildren(node, rebuild);
-};
-
-/**
- * Drop annotation prose from every subschema while preserving all validation
- * keywords. The root keeps its own description because the root-union
- * projection encodes accepted input groups there; the root's echoed literal
- * examples leave with the rest of the annotation prose.
- */
-export const stripAnnotations = (
-  schema: Record<string, unknown>,
-): Record<string, unknown> => {
-  const rebuilt = rebuildSchemaPositions(
-    schema,
-    stripChildAnnotations,
-  ) as Record<string, unknown>;
-  const out: Record<string, unknown> = {};
-  for (const key in rebuilt) {
-    if (!Object.hasOwn(rebuilt, key)) continue;
-    if (annotationKeys.has(key) && key !== "description") continue;
-    out[key] = rebuilt[key];
-  }
-  return out;
-};
-
-const stripChildAnnotations = (child: unknown): unknown => {
-  const rebuilt = rebuildSchemaPositions(child, stripChildAnnotations);
-  if (!isSchemaObject(rebuilt)) return rebuilt;
-  let kept: Record<string, unknown> | undefined;
-  for (const key in rebuilt) {
-    if (!Object.hasOwn(rebuilt, key) || !annotationKeys.has(key)) continue;
-    if (kept === undefined) {
-      kept = {};
-      for (const copyKey in rebuilt) {
-        if (Object.hasOwn(rebuilt, copyKey) && !annotationKeys.has(copyKey))
-          kept[copyKey] = rebuilt[copyKey];
-      }
-    }
-    break;
-  }
-  return kept ?? rebuilt;
-};
-
 type SchemaPosition = "schema" | "map" | "data";
 type ObjectEmitMode = "normal" | "root" | "siblings" | "root-siblings";
 
@@ -398,6 +337,90 @@ class BudgetedSchemaSerializer {
   }
 }
 
+const depthPlaceholder = (
+  node: Record<string, unknown>,
+  depth: number,
+): Record<string, unknown> | undefined => {
+  const rawType = node.type;
+  const types =
+    typeof rawType === "string"
+      ? [rawType]
+      : Array.isArray(rawType)
+        ? rawType.filter((type): type is string => typeof type === "string")
+        : [];
+  // Declared types are preserved verbatim (integer included); widening an
+  // integer to number would also be sound, dropping it would not.
+  const deep = depth > COMPACT_SCHEMA_MAX_DEPTH - 3;
+  const arrayBranch = deep
+    ? { type: "array", items: {} }
+    : { type: "array", items: jsonValueSchema() };
+  let placeholder: Record<string, unknown> | undefined;
+  if (types.length === 1)
+    placeholder = types[0] === "array" ? arrayBranch : { type: types[0] };
+  else if (types.length > 1 && !deep)
+    placeholder = {
+      anyOf: types.map((type) => (type === "array" ? arrayBranch : { type })),
+    };
+  else if (types.length === 0) {
+    // Untyped schemas accept every JSON value (properties/items alone do not
+    // imply object/array), so the only sound placeholder is unconstrained.
+    placeholder = {};
+  }
+  return placeholder !== undefined &&
+    depth + schemaDepth(placeholder) <= COMPACT_SCHEMA_MAX_DEPTH
+    ? placeholder
+    : undefined;
+};
+
+/**
+ * Replace only the sub-schemas that push past the advertised depth limit with
+ * type-preserving placeholders, instead of reducing the whole schema. The walk
+ * follows schema positions only (literal data such as `enum`, `const` and
+ * `required` stays opaque), keeps branches that already fit, and returns
+ * `undefined` when an over-depth branch sits under `not` or `oneOf`, where
+ * widening a child can make its parent reject valid values — the caller then
+ * keeps the whole-schema reduction. Every replacement widens acceptance, so
+ * canonical validation is unaffected.
+ */
+export const pruneSchemaBeyondDepth = (
+  schema: Record<string, unknown>,
+): Record<string, unknown> | undefined => {
+  let unsafe = false;
+  const prune = (
+    node: unknown,
+    depth: number,
+    unsafeContext: boolean,
+  ): unknown => {
+    if (!isSchemaObject(node)) return node;
+    if (depth + schemaDepth(node) <= COMPACT_SCHEMA_MAX_DEPTH) return node;
+    if (unsafeContext) {
+      unsafe = true;
+      return node;
+    }
+    // Only deep nodes are replaced. Shallow nodes recurse first so fitting
+    // branches and unsafe combinators below them are observed.
+    if (depth >= COMPACT_SCHEMA_MAX_DEPTH - 3) {
+      const placeholder = depthPlaceholder(node, depth);
+      if (placeholder !== undefined) return placeholder;
+    }
+    const mapped = mapSchemaChildren(node, (child, keyword) =>
+      prune(
+        child,
+        depth + (schemaChildren.has(keyword) ? 1 : 2),
+        unsafeContext || keyword === "not" || keyword === "oneOf",
+      ),
+    );
+    if (unsafe) return node;
+    if (depth + schemaDepth(mapped) <= COMPACT_SCHEMA_MAX_DEPTH) return mapped;
+    const placeholder = depthPlaceholder(node, depth);
+    if (placeholder !== undefined) return placeholder;
+    unsafe = true;
+    return node;
+  };
+  const pruned = prune(schema, 0, false);
+  return unsafe ? undefined : (pruned as Record<string, unknown>);
+};
+
 /** Stop serialization at the budget before allocating an expanded schema. */
 export const inlineWithinBudget = (
   root: Record<string, unknown>,
@@ -560,9 +583,7 @@ const REDUCED_ITEM_MAX_DEPTH = 3;
  * nullable union, and other unions keep the typed branches every surveyed
  * target accepts below the root.
  */
-const typedAlternatives = (
-  types: readonly string[],
-): Record<string, unknown> =>
+const typedAlternatives = (types: readonly string[]): Record<string, unknown> =>
   types.length === 1
     ? { type: types[0] }
     : { anyOf: types.map((type) => ({ type })) };
@@ -627,14 +648,119 @@ const reducedPropertyTypes = (
 };
 
 /**
+ * A root property's schema at the end of its reference chain, each reference
+ * resolved in the scope of the schema that holds it, or undefined when one
+ * does not resolve. The hop bound also ends a reference cycle.
+ */
+export const resolveRootProperty = (
+  value: unknown,
+  references: JsonSchemaReferences,
+): unknown => {
+  let resolved = value;
+  let scope: JsonSchemaScope | undefined = references.rootScope;
+  for (let hops = 0; isSchemaObject(resolved) && hops < 8; hops++) {
+    scope = references.enter(resolved, scope);
+    if (scope === undefined || typeof resolved.$ref !== "string") break;
+    const target = references.resolve(scope, resolved.$ref);
+    if (target.kind !== "target") return undefined;
+    resolved = target.value;
+  }
+  return resolved;
+};
+
+/** Value rules a reduced scalar property keeps; each is a few bytes. */
+const SCALAR_RULE_KEYS = [
+  "enum",
+  "const",
+  "pattern",
+  "minLength",
+  "maxLength",
+  "minimum",
+  "maximum",
+  "exclusiveMinimum",
+  "exclusiveMaximum",
+  "multipleOf",
+] as const;
+const SCALAR_TYPES: ReadonlySet<string> = new Set([
+  "string",
+  "integer",
+  "number",
+  "boolean",
+]);
+
+const onlyScalarRules = (schema: unknown): schema is Record<string, unknown> =>
+  isSchemaObject(schema) &&
+  Object.keys(schema).every((key) =>
+    (SCALAR_RULE_KEYS as readonly string[]).includes(key),
+  );
+
+/**
+ * The values of a union whose every member is a literal of one scalar type,
+ * such as `anyOf: [{const: "complete"}, {const: "summary"}]`, or undefined.
+ */
+const literalUnionValues = (
+  schema: Record<string, unknown>,
+  references: JsonSchemaReferences,
+): readonly unknown[] | undefined => {
+  if (!Array.isArray(schema.anyOf) || schema.anyOf.length === 0)
+    return undefined;
+  const values: unknown[] = [];
+  const types = new Set<unknown>();
+  for (const member of schema.anyOf) {
+    const resolved = resolveRootProperty(member, references);
+    if (!isSchemaObject(resolved)) return undefined;
+    types.add(resolved.type);
+    if (Object.hasOwn(resolved, "const")) values.push(resolved.const);
+    else if (Array.isArray(resolved.enum)) values.push(...resolved.enum);
+    else return undefined;
+  }
+  const [type] = types;
+  return types.size === 1 && typeof type === "string" && SCALAR_TYPES.has(type)
+    ? values
+    : undefined;
+};
+
+/**
+ * The value rules of a scalar root property: its enum, pattern and bounds,
+ * including `allOf` members that hold only such rules, or the values of a
+ * union of literals. A reduced schema keeps
+ * them because an agent cannot discover them from the type alone; object and
+ * array structure is what the reduction omits.
+ */
+const scalarRules = (
+  value: unknown,
+  references: JsonSchemaReferences,
+): Record<string, unknown> => {
+  const resolved = resolveRootProperty(value, references);
+  if (!isSchemaObject(resolved)) return {};
+  const literals = literalUnionValues(resolved, references);
+  if (literals !== undefined) return { enum: literals };
+  if (typeof resolved.type !== "string" || !SCALAR_TYPES.has(resolved.type))
+    return {};
+  const rules: Record<string, unknown> = {};
+  for (const key of SCALAR_RULE_KEYS)
+    if (Object.hasOwn(resolved, key)) rules[key] = resolved[key];
+  if (Array.isArray(resolved.allOf)) {
+    const members = resolved.allOf.filter(onlyScalarRules);
+    if (members.length > 0) rules.allOf = members;
+  }
+  return rules;
+};
+
+/**
  * Present only the root property shape with per-property guidance. Used for
  * schemas whose validation structure alone exceeds the compact budget; the
- * canonical schema still rejects malformed calls server-side.
+ * canonical schema still rejects malformed calls server-side. Without
+ * `keepScalarRules`, properties keep only their types, for a schema whose
+ * scalar rules alone would not fit. `keepDescription` selects the property
+ * descriptions that are kept.
  */
 export const reduceToShallowProperties = (
   schema: Record<string, unknown>,
   reducedAnnotation: string,
   references: JsonSchemaReferences = new JsonSchemaReferences(schema),
+  keepScalarRules = true,
+  keepDescription: (name: string, property: unknown) => boolean = () => true,
 ): Record<string, unknown> => {
   const properties = isSchemaObject(schema.properties) ? schema.properties : {};
   const description = [
@@ -646,12 +772,18 @@ export const reduceToShallowProperties = (
   const shallow = Object.fromEntries(
     Object.entries(properties).map(([name, value]) => {
       const description =
-        isSchemaObject(value) && typeof value.description === "string"
+        isSchemaObject(value) &&
+        typeof value.description === "string" &&
+        keepDescription(name, value)
           ? { description: value.description }
           : {};
       return [
         name,
-        { ...reducedPropertyTypes(value, references), ...description },
+        {
+          ...reducedPropertyTypes(value, references),
+          ...(keepScalarRules ? scalarRules(value, references) : {}),
+          ...description,
+        },
       ];
     }),
   );

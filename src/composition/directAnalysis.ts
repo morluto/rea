@@ -44,8 +44,19 @@ export const createDirectAnalysis = (
       return createNativeBinarySession(environment);
     },
     createArtifactBinarySession: async () => {
-      const { createArtifactBinarySession } = await import("./binary.js");
+      const { createArtifactBinarySession } =
+        await import("./artifactSession.js");
       return createArtifactBinarySession(environment);
+    },
+    inspectArtifactDirectory: async (path, parameters, options, retained) => {
+      const { createArtifactPathInspection } =
+        await import("./artifactSession.js");
+      return createArtifactPathInspection(environment).inspectArtifactDirectory(
+        path,
+        parameters,
+        options,
+        retained,
+      );
     },
   };
   return bindDirectAnalysis(dependencies);

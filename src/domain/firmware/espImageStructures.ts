@@ -3,7 +3,7 @@ import { crc32 } from "node:zlib";
 import type {
   EspImageMetadata,
   EspImageSignatureBlockMetadata,
-} from "../artifactFormatMetadata.js";
+} from "../formatMetadata/firmwareMetadata.js";
 import { strictUtf8Decoder } from "../strictUtf8.js";
 import { sha256Hex } from "../../kernel/sha256Hex.js";
 
@@ -37,6 +37,10 @@ export const u32 = (bytes: Uint8Array, at: number): number =>
 
 export const u16 = (bytes: Uint8Array, at: number): number =>
   (bytes[at] ?? 0) | ((bytes[at + 1] ?? 0) << 8);
+
+/** `esp_image_header_t.chip_id`, in the extended header after `spi_pin_drv`. */
+export const espImageHeaderChipId = (header: Uint8Array): number =>
+  u16(header, 12);
 
 export const hex = (bytes: Uint8Array): string =>
   Buffer.from(bytes).toString("hex");

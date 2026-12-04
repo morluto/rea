@@ -178,6 +178,15 @@ class Differ {
     this.differences.push(difference);
   }
 
+  addValues(
+    pointer: string,
+    live: JsonValue | undefined,
+    env: JsonValue | undefined,
+    category: "value" | "clock-format" = "value",
+  ): void {
+    this.add({ category, pointer, live: shown(live), env: shown(env) });
+  }
+
   /** One answer's generated identities must rename consistently in both directions. */
   #pairGenerated(
     live: string | number,
@@ -258,12 +267,7 @@ class Differ {
         : undefined;
     if (live === env) {
       if (generatedMatch === false || this.#reassigned(live, pointer, at))
-        this.add({
-          category: "value",
-          pointer,
-          live: shown(live),
-          env: shown(env),
-        });
+        this.addValues(pointer, live, env);
       return;
     }
     const field = at.key;
@@ -299,13 +303,7 @@ class Differ {
               matchesClockFormat(format, envClock)
             : formatKey(liveClock.format) === formatKey(envClock.format);
         if (matches) this.normalised.clocks += 1;
-        else
-          this.add({
-            category: "clock-format",
-            pointer,
-            live: shown(live),
-            env: shown(env),
-          });
+        else this.addValues(pointer, live, env, "clock-format");
         return;
       }
       if (generatedMatch === true) {
@@ -313,12 +311,7 @@ class Differ {
         return;
       }
     }
-    this.add({
-      category: "value",
-      pointer,
-      live: shown(live),
-      env: shown(env),
-    });
+    this.addValues(pointer, live, env);
   }
 
   array(
@@ -385,12 +378,7 @@ class Differ {
         continue;
       }
       if (ids?.replacements.has(left) && ids.hasMapping.has(left)) {
-        this.add({
-          category: "value",
-          pointer: atItem,
-          live: shown(liveValue),
-          env: shown(envValue),
-        });
+        this.addValues(atItem, liveValue, envValue);
         continue;
       }
       this.value(
@@ -410,15 +398,31 @@ class Differ {
 
   /** Arrays of scalars holding the same items in another order differ only in order, as sets an application returns unordered do. */
   sameItems(live: JsonValue[], env: JsonValue[], pointer: string): boolean {
-    const scalar = (item: JsonValue): boolean =>
-      item === null || typeof item !== "object";
-    if (live.length !== env.length || !live.every(scalar) || !env.every(scalar))
-      return false;
-    const key = (items: JsonValue[]): string =>
-      JSON.stringify(items.map((item) => JSON.stringify(item)).sort());
-    if (key(live) !== key(env)) return false;
-    if (JSON.stringify(live) !== JSON.stringify(env))
-      this.add({ category: "order", pointer });
+    if (live.length !== env.length) return false;
+    let sameOrder = true;
+    for (let i = 0; i < live.length; i += 1) {
+      const a = live[i]!;
+      const b = env[i]!;
+      if (
+        (a !== null && typeof a === "object") ||
+        (b !== null && typeof b === "object")
+      )
+        return false;
+      if (a !== b) sameOrder = false;
+    }
+    if (sameOrder) return true;
+    const counts = new Map<JsonValue, number>();
+    for (let i = 0; i < live.length; i += 1) {
+      const item = live[i]!;
+      counts.set(item, (counts.get(item) ?? 0) + 1);
+    }
+    for (let i = 0; i < env.length; i += 1) {
+      const item = env[i]!;
+      const remaining = counts.get(item);
+      if (remaining === undefined || remaining === 0) return false;
+      counts.set(item, remaining - 1);
+    }
+    this.add({ category: "order", pointer });
     return true;
   }
 
@@ -506,12 +510,11 @@ class Differ {
           composed.agreed.add(rule.field);
           if (live[rule.field] !== env[other]) this.normalised.generated += 1;
         } else
-          this.add({
-            category: "value",
-            pointer: `${pointer}/${escapeJsonPointerToken(rule.field)}`,
-            live: shown(live[rule.field]),
-            env: shown(env[other]),
-          });
+          this.addValues(
+            `${pointer}/${escapeJsonPointerToken(rule.field)}`,
+            live[rule.field],
+            env[other],
+          );
       }
     }
     for (const [key, value] of Object.entries(env))
@@ -552,12 +555,7 @@ class Differ {
       isRecord(live) ||
       isRecord(env)
     )
-      this.add({
-        category: "value",
-        pointer,
-        live: shown(live),
-        env: shown(env),
-      });
+      this.addValues(pointer, live, env);
     else this.scalar(live, env, pointer, at, generation);
   }
 }
@@ -624,19 +622,9 @@ export const compareAnswers = (
       envBytes === undefined ||
       !liveBytes.equals(envBytes)
     )
-      differ.add({
-        category: "value",
-        pointer: "",
-        live: shown(live.body),
-        env: shown(env.body),
-      });
+      differ.addValues("", live.body, env.body);
   } else if (live.body.kind !== env.body.kind)
-    differ.add({
-      category: "value",
-      pointer: "",
-      live: shown(live.body),
-      env: shown(env.body),
-    });
+    differ.addValues("", live.body, env.body);
   else if (live.body.kind === "json" && env.body.kind === "json")
     differ.value(live.body.value, env.body.value, "");
   else if (live.body.kind === "text" && env.body.kind === "text")

@@ -26,21 +26,29 @@ const unsupported = (detail: string, at: FailureSite = {}): ParseFailure => ({
   ...at,
 });
 
-const readNesContainerFormat = (
-  reader: BinaryReader,
+/** Byte signatures select a container family, never an executable architecture. */
+export const nesContainerFormat = (
+  prefix: Buffer,
 ): "ines" | "nes-2.0" | "unif" | undefined => {
-  const prefix = reader.bytes;
-  if (prefix.subarray(0, 4).equals(Buffer.from("UNIF"))) return "unif";
-  if (!prefix.subarray(0, 4).equals(Buffer.from([0x4e, 0x45, 0x53, 0x1a])))
+  if (prefix.length < 4) return undefined;
+  if (
+    prefix[0] === 0x55 &&
+    prefix[1] === 0x4e &&
+    prefix[2] === 0x49 &&
+    prefix[3] === 0x46
+  )
+    return "unif";
+  if (
+    prefix[0] !== 0x4e ||
+    prefix[1] !== 0x45 ||
+    prefix[2] !== 0x53 ||
+    prefix[3] !== 0x1a
+  )
     return undefined;
-  return prefix.length >= 8 && (reader.u8(7) & 0x0c) === 0x08
+  return prefix.length >= 8 && (prefix[7]! & 0x0c) === 0x08
     ? "nes-2.0"
     : "ines";
 };
-
-/** Byte signatures select a container family, never an executable architecture. */
-export const nesContainerFormat = (prefix: Buffer) =>
-  readNesContainerFormat(new BinaryReader(prefix, true, "ines"));
 
 const headerHexSchema = z.string().regex(/^[a-f0-9]{32}$/u);
 const byteSchema = z.number().int().min(0).max(255);
@@ -307,8 +315,7 @@ export const parseInesLayout = (
   prefix: Buffer,
   fileSize: number,
 ): Result<InesLayout, ParseFailure> => {
-  const reader = new BinaryReader(prefix, true, "ines");
-  const format = readNesContainerFormat(reader);
+  const format = nesContainerFormat(prefix);
   if (format === undefined)
     return err(
       malformed("missing iNES byte signature", {
@@ -323,6 +330,7 @@ export const parseInesLayout = (
         field: "signature",
       }),
     );
+  const reader = new BinaryReader(prefix, true, "ines");
   if (!Number.isSafeInteger(fileSize) || fileSize < 0)
     return err(
       malformed(
@@ -354,45 +362,40 @@ export const parseInesLayout = (
         { field: "payload" },
       ),
     );
-  const regions: InesRegion[] = [{ path: "header.bin", offset: 0, length: 16 }];
-  let offset = 16;
-  if (trainer) {
-    regions.push({ path: "trainer.bin", offset, length: 512 });
-    offset += 512;
-  }
+  const regions: InesRegion[] = [];
+  let offset = 0;
+  const appendRegion = (path: string, length: number) => {
+    regions.push({ path, offset, length });
+    offset += length;
+  };
+  appendRegion("header.bin", 16);
+  if (trainer) appendRegion("trainer.bin", 512);
   for (const [kind, area] of [
     ["prg", prg],
     ["chr", chr],
   ] as const) {
     if (area.unitBytes === undefined) {
-      regions.push({ path: `${kind}.bin`, offset, length: area.bytes });
-      offset += area.bytes;
+      appendRegion(`${kind}.bin`, area.bytes);
       continue;
     }
-    for (let index = 0; index < area.bytes / area.unitBytes; index += 1) {
-      regions.push({
-        path: `${kind}/${String(index).padStart(3, "0")}.bin`,
-        offset,
-        length: area.unitBytes,
-      });
-      offset += area.unitBytes;
-    }
-  }
-  if (miscRomCount > 0) {
-    // Miscellaneous ROM boundaries are mapper-specific; keep the area whole.
-    if (offset === fileSize)
-      return err(
-        truncated(
-          `${label} declares ${miscRomCount} miscellaneous ROM${miscRomCount === 1 ? "" : "s"} but no bytes follow CHR-ROM`,
-          { offset, field: "miscellaneous ROM" },
-        ),
+    for (let index = 0; index < area.bytes / area.unitBytes; index += 1)
+      appendRegion(
+        `${kind}/${String(index).padStart(3, "0")}.bin`,
+        area.unitBytes,
       );
-    regions.push({
-      path: "misc-rom.bin",
-      offset,
-      length: fileSize - offset,
-    });
-  } else if (offset < fileSize)
-    regions.push({ path: "trailing.bin", offset, length: fileSize - offset });
+  }
+  // Miscellaneous ROM boundaries are mapper-specific; keep the area whole.
+  if (offset < fileSize)
+    appendRegion(
+      miscRomCount > 0 ? "misc-rom.bin" : "trailing.bin",
+      fileSize - offset,
+    );
+  else if (miscRomCount > 0)
+    return err(
+      truncated(
+        `${label} declares ${miscRomCount} miscellaneous ROM${miscRomCount === 1 ? "" : "s"} but no bytes follow CHR-ROM`,
+        { offset, field: "miscellaneous ROM" },
+      ),
+    );
   return ok({ header, regions });
 };

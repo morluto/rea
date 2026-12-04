@@ -3,6 +3,7 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect } from "vitest";
 import { BINARY_DIAGNOSTICS_TOOL_CONTRACTS } from "../../src/contracts/native/binaryDiagnosticsToolContracts.js";
+import { peImportsSchema } from "../../src/domain/native/peImports.js";
 import { peImportHintBoundaryImage } from "../fixtures/binaryDiagnostics/peImports.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { cliTest } from "../support/cli/cliFixture.js";
@@ -12,6 +13,10 @@ const contract = BINARY_DIAGNOSTICS_TOOL_CONTRACTS.find(
 );
 if (contract === undefined)
   throw new Error("Missing inspect_pe_imports contract");
+// Complete delivery is the harness default for these calls.
+const completeImportsEvidence = contract.outputSchema.safeExtend({
+  normalized_result: peImportsSchema,
+});
 
 const cases = ([32, 64] as const).flatMap((bits) =>
   (["standard", "delay"] as const).flatMap((kind) =>
@@ -30,7 +35,9 @@ cliTest.for(cases)(
       arguments: ["inspect-pe-imports", path, "--json"],
     });
     expect(response.exitCode, response.stderr).toBe(0);
-    const report = contract.outputSchema.parse(response.json).normalized_result;
+    const report = completeImportsEvidence.parse(
+      response.json,
+    ).normalized_result;
     expect(report.artifact.sha256).toBe(
       createHash("sha256").update(bytes).digest("hex"),
     );

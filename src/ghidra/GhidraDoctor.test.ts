@@ -14,7 +14,10 @@ import {
 } from "vitest";
 
 import { runDoctor, type DoctorHost } from "../application/Doctor.js";
-import { createDoctorHostFixture } from "../application/Doctor.fixture.js";
+import {
+  createDoctorHostFixture,
+  ubuntu2404Distribution,
+} from "../application/Doctor.fixture.js";
 import { providerRegistrationEnvironment } from "../application/SetupRegistrationEnvironment.js";
 import * as nativeLoader from "../windows/WindowsNativeLoader.js";
 import {
@@ -90,13 +93,7 @@ const doctorHost = (
     platform: "linux",
     architecture: "x64",
     macosVersion: () => Promise.resolve(undefined),
-    linuxDistribution: () =>
-      Promise.resolve({
-        id: "ubuntu",
-        versionId: "24.04",
-        packageFamily: "deb",
-        hopperSetupSupported: true,
-      }),
+    linuxDistribution: ubuntu2404Distribution,
     executable: (path) =>
       Promise.resolve(hopperAvailable && path.includes("Hopper")),
     linuxDemoRuntimeCheck: () =>
@@ -131,6 +128,38 @@ describe("Ghidra doctor integration", async () => {
     ).toMatchObject({
       ok: true,
     });
+  });
+
+  it("classifies every passing provider check healthy and keeps failure classes for failures", async () => {
+    const passing = await runDoctor(undefined, doctorHost(await inspection()));
+    const checks = passing.providerInspections?.[0]?.checks ?? [];
+    expect(checks.map(({ name }) => name)).toEqual(
+      expect.arrayContaining(["configuration", "platform", "architecture"]),
+    );
+    expect(
+      checks.map(({ ok, classification, code }) => ({
+        ok,
+        classification,
+        code,
+      })),
+    ).toEqual(
+      checks.map(() => ({ ok: true, classification: "healthy", code: null })),
+    );
+
+    const unsupported = await runDoctor(
+      undefined,
+      doctorHost(
+        await inspection({ installDir: INSTALL, architecture: "arm" }),
+      ),
+    );
+    expect(
+      unsupported.providerInspections?.[0]?.checks.find(
+        ({ name }) => name === "architecture",
+      ),
+    ).toMatchObject({ ok: false, classification: "unsupported_host" });
+    expect(
+      unsupported.checks.find(({ name }) => name === "ghidra-architecture"),
+    ).toMatchObject({ ok: false, classification: "unsupported_host" });
   });
 
   it.each([
@@ -526,6 +555,7 @@ describe("Windows Ghidra temporary directory check", () => {
       expect.objectContaining({
         name: "temp_directory",
         ok: true,
+        classification: "healthy",
         detail: expect.stringContaining(
           "does not test writes by Ghidra's child JVM",
         ),
@@ -681,3 +711,49 @@ it.each([
     }
   },
 );
+
+describe("projectGhidraDoctorInspection Java remediation candidates", () => {
+  it("appends compatible installed JDKs to the failed Java remediation", async () => {
+    const failedJava = await inspection(
+      { installDir: INSTALL, platform: "darwin", architecture: "arm64" },
+      {
+        probeJava: () =>
+          javaProbeOk<GhidraJavaObservation>({
+            osArch: "aarch64",
+            osName: "Mac OS X",
+            version: "21.0.5",
+            major: 21,
+            home: "/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home",
+            bits: 64,
+            runtime: "jdk",
+          }),
+      },
+    );
+    const projected = projectGhidraDoctorInspection(
+      failedJava,
+      undefined,
+      { existingProject: false },
+      [
+        {
+          home: "/opt/homebrew/Cellar/openjdk/27.0.1/libexec/openjdk.jdk/Contents/Home",
+          version: "27.0.1",
+          major: 27,
+        },
+      ],
+    );
+    const javaCheck = projected.checks.find((check) => check.name === "java");
+    expect(javaCheck?.ok).toBe(false);
+    expect(javaCheck?.remediation).toBe(
+      "Set JAVA_HOME to a compatible installed JDK before starting REA: /opt/homebrew/Cellar/openjdk/27.0.1/libexec/openjdk.jdk/Contents/Home (JDK 27.0.1).",
+    );
+    expect(javaCheck?.details).toMatchObject({
+      compatible_jdks: [
+        {
+          home: "/opt/homebrew/Cellar/openjdk/27.0.1/libexec/openjdk.jdk/Contents/Home",
+          version: "27.0.1",
+          major: 27,
+        },
+      ],
+    });
+  });
+});
