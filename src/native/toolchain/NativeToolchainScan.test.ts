@@ -77,6 +77,22 @@ it("orders tens of thousands of interleaved sections exactly once", () => {
   expect(covers(order, size)).toBe(true);
 });
 
+it("matches an exact marker on a final run that reaches the end of the image", async () => {
+  const bytes = Buffer.from("\0hs_init", "latin1");
+  const source = {
+    size: bytes.length,
+    readRange: (offset: number, length: number) =>
+      Promise.resolve(bytes.subarray(offset, offset + length)),
+  };
+  const full = await scanToolchainMarkers(source, container([]), bytes.length, 65_536, 0, () =>
+    Promise.resolve(),
+  );
+  expect(full.markers.map((marker) => marker.id)).toEqual([
+    "haskell.hs_init",
+  ]);
+  expect(full.coverage.status).toBe("complete");
+});
+
 it("does not match an exact marker on a run cut by the scan budget", async () => {
   // GHCRTSX is a near miss; examining only its first 7 bytes must not
   // report GHCRTS, while a full scan reports hs_init only.

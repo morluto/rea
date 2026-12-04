@@ -298,8 +298,10 @@ export const scanToolchainMarkers = async (
       // A run still open continues into the next chunk from its first byte.
       if (runStart >= 0) carried = textOf(chunk, segmentStart, chunk.length);
     }
-    // A run ends with its range; one cut by max_scan_bytes is matched on the bytes examined.
-    if (runStart >= 0) emit(carried, false);
+    // A run ends with its range; one cut by max_scan_bytes is matched on
+    // the bytes examined. A run reaching the end of the image is known
+    // terminated, so its exact markers still count.
+    if (runStart >= 0) emit(carried, end >= source.size);
     if (stoppedAt !== undefined) {
       examined += stoppedAt - range.start;
       break;
