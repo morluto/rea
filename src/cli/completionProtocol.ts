@@ -193,6 +193,13 @@ const isFlagOption = (field: z.ZodType): boolean =>
 
 const enumValues = (field: z.ZodType): readonly string[] | undefined => {
   const type = declaredOptionType(field);
+  if (type instanceof z.ZodArray) {
+    // Each occurrence appends one raw string to the array.
+    const element = declaredOptionType(type.element);
+    return element instanceof z.ZodEnum
+      ? element.options.filter((value) => typeof value === "string")
+      : undefined;
+  }
   return type instanceof z.ZodEnum
     ? type.options.map((value) => String(value))
     : undefined;
