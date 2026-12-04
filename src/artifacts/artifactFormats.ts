@@ -631,7 +631,11 @@ const NON_ZIP_FORMATS = {
     absentInventory: "unavailable",
     readerLimitation: SQUASHFS_IMAGE_LIMITATIONS.inventoryScope,
     createReader: (path, options) =>
-      new SquashfsImageArtifactReader(path, sourceOf(options)),
+      new SquashfsImageArtifactReader(
+        path,
+        sourceOf(options),
+        options.readerLimits?.expanded_bytes,
+      ),
   }),
   iso9660: container("iso9660", {
     ...EXTRACTABLE_ROLE_CONTAINER,

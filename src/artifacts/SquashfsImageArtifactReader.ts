@@ -5,6 +5,7 @@ import type {
   SquashfsEntryMetadata,
   SquashfsImageMetadata,
 } from "../domain/formatMetadata/firmwareMetadata.js";
+import { artifactExpansionBudgetBytes } from "../domain/artifactExpansionBudget.js";
 import { ParseFailureError } from "../domain/parseFailure.js";
 import { observedSymlinkTarget } from "../domain/symlinkTarget.js";
 import {
@@ -21,6 +22,7 @@ import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
 import type { ArtifactTraversalOmissionKind } from "../domain/artifactGraph.js";
 import {
   artifactReadCancelledBy,
+  artifactReaderLimitFailure,
   assertArtifactReadActive,
   ArtifactReaderFailure,
   copyArtifactEntry,
@@ -69,10 +71,16 @@ export class SquashfsImageArtifactReader implements ArtifactReader {
   readonly #lifecycle = new ArtifactStreamLifecycle(LABEL);
   readonly #source: ArtifactFileSource;
   readonly #preparation = new ArtifactPreparation();
+  readonly #expandedBytes: number | undefined;
   #image: SquashfsImage | undefined;
 
-  constructor(path: string, admitted?: StableRegularFileDescriptor) {
+  constructor(
+    path: string,
+    admitted?: StableRegularFileDescriptor,
+    expandedBytes?: number,
+  ) {
     this.#source = new ArtifactFileSource(path, LABEL, admitted);
+    this.#expandedBytes = expandedBytes;
   }
 
   formatMetadata(): SquashfsImageMetadata | undefined {
@@ -242,6 +250,28 @@ export class SquashfsImageArtifactReader implements ArtifactReader {
     await this.#source.read(signal);
     this.#assertOpen(signal);
     const image = parsed.value;
+    // Admit the plaintext every regular-file name declares before the
+    // inventory publishes an entry. Each name is charged, so one inode
+    // reached by several hard links counts once per name.
+    const budget = this.#expandedBytes ?? artifactExpansionBudgetBytes(size);
+    let declaredBytes = 0;
+    for (const inode of image.entries) {
+      const { size: declared } = inode;
+      if (inode.kind !== "file" || declared === null) continue;
+      // The sum saturates at the exact-integer ceiling instead of overflowing.
+      declaredBytes = Math.min(
+        Number.MAX_SAFE_INTEGER,
+        declaredBytes + declared,
+      );
+    }
+    if (declaredBytes > budget)
+      throw artifactReaderLimitFailure(
+        "artifact_limits.expanded_bytes",
+        budget,
+        "bytes",
+        declaredBytes,
+        "capacity",
+      );
     this.#image = image;
     this.#entries.clear();
     this.#omissions.length = 0;

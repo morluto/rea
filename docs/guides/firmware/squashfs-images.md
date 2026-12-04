@@ -87,7 +87,10 @@ metadata block also costs 64 bytes), 8,388,608
 data-block entries across all regular files, 64 MiB of full entry paths
 (UTF-8, plus the stored-byte hex of paths that are not UTF-8), and 64 MiB of
 symlink targets (each target as read, and four bytes per target byte for the
-text and hex spellings of each name that reaches it). Directory listings are
+text and hex spellings of each name that reaches it). The declared size of
+every regular-file name, hard links counted once per name and sparse zeros
+included, is admitted against `artifact_limits.expanded_bytes` before the
+first entry is published. Directory listings are
 read one entry at a time as the walk reaches them. A Zstandard
 block may request at most a 128 MiB decoder window. Each refusal reports the
 named allowance. File bytes are streamed one block at a time when a member is
@@ -104,7 +107,9 @@ fragments, extended file inodes, hard links, symlinks with non-UTF-8 targets,
 device nodes and fifos, an xz superblock, big-endian, older and vendor
 variants, unsafe and duplicate names, a corrupt data block, an invalid block
 size, a truncated image, names that are not UTF-8, a fragment table that
-spans two metadata blocks, cancelling or closing a paused file read, and
+spans two metadata blocks, cancelling or closing a paused file read, regular
+files that together declare more than the expanded-bytes budget (a hard link
+charged once per name), and
 inode count, data-block, path-byte and symlink-target totals above their
 allowances.
 

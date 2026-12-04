@@ -14,6 +14,7 @@ import {
   sampleSquashfsTree,
   SQUASHFS_ENTRY_FIELDS,
   squashfsPlainLayout,
+  type SquashfsFixtureFile,
   type SquashfsFixtureNode,
 } from "../domain/firmware/squashfsImage.fixture.js";
 import {
@@ -22,9 +23,11 @@ import {
 } from "../domain/firmware/squashfsImage.js";
 import { SquashfsImageArtifactReader } from "./SquashfsImageArtifactReader.js";
 
-const read = async (bytes: Buffer) => {
+const read = async (bytes: Buffer, expandedBytes?: number) => {
   const reader = new SquashfsImageArtifactReader(
     await createTestTempFile("rea-squashfs-boundary-", "rootfs.sqfs", bytes),
+    undefined,
+    expandedBytes,
   );
   const entries: ArtifactEntry[] = [];
   try {
@@ -227,6 +230,71 @@ describe("SquashFS image boundaries", () => {
       ]),
     );
     expect(contents.size).toBe(1);
+  });
+});
+
+describe("SquashFS image expansion budget", () => {
+  it("refuses declared file sizes beyond the budget before any entry", async () => {
+    // Three all-zero blocks are stored sparse: no data bytes, 12 KiB declared.
+    const entries: ArtifactEntry[] = [];
+    const reader = new SquashfsImageArtifactReader(
+      await createTestTempFile(
+        "rea-squashfs-boundary-",
+        "rootfs.sqfs",
+        buildSquashfsImage([
+          {
+            kind: "file",
+            name: "sparse",
+            data: Buffer.alloc(3 * 4096),
+            fragment: false,
+          },
+        ]),
+      ),
+      undefined,
+      4096,
+    );
+    try {
+      await expect(
+        (async () => {
+          for await (const entry of reader.entries()) entries.push(entry);
+        })(),
+      ).rejects.toMatchObject({
+        reason: "limit",
+        boundary: "capacity",
+        readerLimit: {
+          parameter: "artifact_limits.expanded_bytes",
+          effective_value: 4096,
+          unit: "bytes",
+          required_value: 12288,
+        },
+      });
+      expect(entries).toEqual([]);
+    } finally {
+      await reader.close();
+    }
+  });
+
+  it("counts a hard-linked file once per name against the budget", async () => {
+    const shared: SquashfsFixtureFile = {
+      kind: "file",
+      name: "a",
+      data: Buffer.alloc(2 * 4096),
+      fragment: false,
+    };
+    const bytes = buildSquashfsImage([
+      shared,
+      { kind: "hardlink", name: "b", file: shared },
+    ]);
+    // The two names declare 16 KiB together; 8 KiB admits only one of them.
+    await expect(read(bytes, 8192)).rejects.toMatchObject({
+      reason: "limit",
+      readerLimit: {
+        parameter: "artifact_limits.expanded_bytes",
+        required_value: 16384,
+      },
+    });
+    const { entries } = await read(bytes, 16384);
+    expect(entries.map((entry) => entry.path)).toEqual(["a", "b"]);
   });
 });
 
