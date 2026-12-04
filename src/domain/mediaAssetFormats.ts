@@ -1,8 +1,4 @@
-import { readUint16At, readUint32At } from "./binaryContainer.js";
-
-const startsWith = (prefix: Uint8Array, magic: Uint8Array): boolean =>
-  prefix.length >= magic.length &&
-  magic.every((byte, index) => prefix[index] === byte);
+import { matchesMagic, readUint16At, readUint32At } from "./binaryContainer.js";
 
 /**
  * Leading signatures of media and GPU-cache containers with public headers:
@@ -28,7 +24,7 @@ export const VK_PIPELINE_CACHE_HEADER_SIZE = 32;
  * The segment table must fit the prefix so the packet start is visible.
  */
 export const hasOggOpusHeader = (prefix: Uint8Array): boolean => {
-  if (!startsWith(prefix, OGG_CAPTURE) || prefix.length < 28) return false;
+  if (!matchesMagic(prefix, OGG_CAPTURE) || prefix.length < 28) return false;
   if (prefix[4] !== 0) return false;
   const segments = prefix[26];
   if (segments === undefined || prefix.length < 27 + segments) return false;
@@ -42,7 +38,7 @@ export const hasOggOpusHeader = (prefix: Uint8Array): boolean => {
   const dataAt = 27 + segments;
   return (
     prefix.length >= dataAt + OPUS_HEAD.length &&
-    startsWith(prefix.subarray(dataAt), OPUS_HEAD) &&
+    matchesMagic(prefix.subarray(dataAt), OPUS_HEAD) &&
     packet >= OPUS_HEAD.length
   );
 };
@@ -56,9 +52,9 @@ export const hasOggOpusHeader = (prefix: Uint8Array): boolean => {
  */
 const RIFF_XMA2_SIGNATURE_BYTES = 22;
 export const hasRiffXma2Header = (prefix: Uint8Array): boolean => {
-  if (!startsWith(prefix, RIFF_MAGIC)) return false;
+  if (!matchesMagic(prefix, RIFF_MAGIC)) return false;
   if (prefix.length < RIFF_XMA2_SIGNATURE_BYTES) return false;
-  if (!startsWith(prefix.subarray(8), WAVE_MAGIC)) return false;
+  if (!matchesMagic(prefix.subarray(8), WAVE_MAGIC)) return false;
   if (
     prefix[12] !== 0x66 ||
     prefix[13] !== 0x6d ||
@@ -78,7 +74,7 @@ export const hasRiffXma2Header = (prefix: Uint8Array): boolean => {
 export const hasBink2Header = (prefix: Uint8Array): boolean => {
   const revision = prefix[3];
   return (
-    startsWith(prefix, BINK2_MAGIC) &&
+    matchesMagic(prefix, BINK2_MAGIC) &&
     revision !== undefined &&
     revision >= 0x61 &&
     revision <= 0x7a

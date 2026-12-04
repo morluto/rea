@@ -13,6 +13,10 @@ import type {
   TruncatedExtent,
 } from "./targetFailure.js";
 
+export const matchesMagic = (prefix: Uint8Array, magic: Uint8Array): boolean =>
+  prefix.length >= magic.length &&
+  magic.every((byte, index) => prefix[index] === byte);
+
 /** Return whether the leading bytes begin with the 4-byte ELF magic (`\x7fELF`). */
 export const hasElfMagic = (bytes: Uint8Array): boolean =>
   bytes.length >= 4 &&
