@@ -36,6 +36,15 @@ import {
 
 export type SvdAccessMode = "read-only" | "write-only" | "read-write" | null;
 
+export type SvdEnumUsage = "read" | "write" | "read-write";
+
+export interface SvdRawEnumBlock {
+  readonly name: string | null;
+  readonly usage: SvdEnumUsage;
+  readonly derivedFrom: string | null;
+  readonly ownEntries: ReadonlyMap<bigint, string>;
+}
+
 export interface SvdFieldEnums {
   readonly read: ReadonlyMap<bigint, string>;
   readonly write: ReadonlyMap<bigint, string>;
@@ -48,6 +57,7 @@ export interface SvdBitfieldSpec {
   readonly ownAccess: SvdAccessMode;
   readonly access: SvdAccessMode;
   readonly enums: SvdFieldEnums;
+  readonly rawEnumBlocks?: readonly SvdRawEnumBlock[];
 }
 
 export interface SvdRegisterBitfieldSpec {
@@ -119,8 +129,6 @@ function* parseScopeTemplateSteps(
   containerEl: Element,
   defaults: {
     readonly pName: string;
-    readonly inheritedAccess: SvdAccessMode;
-    readonly inheritedByteWidth: number;
     readonly budget: SvdCharBudget;
   },
 ): Generator<"step", Result<SvdScopeTemplate, SvdBitfieldParseError>, void> {
@@ -144,10 +152,7 @@ function* parseScopeTemplateSteps(
       {
         pName: defaults.pName,
         rName: rNameRaw,
-        byteWidth:
-          ownByteWidth ??
-          (derivedAttr.length > 0 ? 8 : defaults.inheritedByteWidth),
-        inheritedAccess: ownAcc ?? defaults.inheritedAccess,
+        maxByteWidth: ownByteWidth ?? 8,
       },
       defaults.budget,
     );
@@ -173,12 +178,7 @@ function* parseScopeTemplateSteps(
     if (!dimRes.ok) return dimRes;
     const ownAccess = parseSvdAccess(textOf(xmlFirstChildNamed(cEl, "access")));
     const ownByteWidth = parseExplicitByteWidth(cEl);
-    const childScope = yield* parseScopeTemplateSteps(cEl, {
-      pName: defaults.pName,
-      inheritedAccess: ownAccess ?? defaults.inheritedAccess,
-      inheritedByteWidth: ownByteWidth ?? defaults.inheritedByteWidth,
-      budget: defaults.budget,
-    });
+    const childScope = yield* parseScopeTemplateSteps(cEl, defaults);
     if (!childScope.ok) return childScope;
     clusters.push({
       rawName: cNameRaw,
@@ -196,8 +196,8 @@ interface ScopeFrame {
   readonly scope: SvdScopeTemplate;
   readonly namePrefix: string;
   readonly baseOffset: bigint;
-  readonly inheritedAccess: SvdAccessMode;
-  readonly inheritedByteWidth: number;
+  readonly clusterAccess: SvdAccessMode;
+  readonly clusterByteWidth: number | null;
 }
 
 const instantiateRegisterTemplate = (
@@ -220,9 +220,9 @@ const instantiateRegisterTemplate = (
       regName: fullName,
       relOffset: frame.baseOffset + reg.relOff + BigInt(i) * reg.dim.increment,
       ownByteWidth: reg.ownByteWidth,
-      inheritedByteWidth: frame.inheritedByteWidth,
+      clusterByteWidth: frame.clusterByteWidth,
       ownAccess: reg.ownAccess,
-      inheritedAccess: frame.inheritedAccess,
+      clusterAccess: frame.clusterAccess,
       derivedFrom: resolvedDerived,
       hasOwnFields: reg.hasOwnFields,
       ownFields: reg.ownFields,
@@ -244,8 +244,8 @@ const pushClusterInstances = (
       frame.namePrefix.length + cl.rawName.length + 17,
     );
   }
-  const cAcc = cl.ownAccess ?? frame.inheritedAccess;
-  const cWidth = cl.ownByteWidth ?? frame.inheritedByteWidth;
+  const cAcc = cl.ownAccess ?? frame.clusterAccess;
+  const cWidth = cl.ownByteWidth ?? frame.clusterByteWidth;
   for (let i = cl.dim.count - 1; i >= 0; i -= 1) {
     const nextPrefix = `${frame.namePrefix}${cl.dim.nameAt(i)}_`;
     const visitLim = chargeSvdChars(budget, nextPrefix.length + 16);
@@ -254,8 +254,8 @@ const pushClusterInstances = (
       scope: cl.scope,
       namePrefix: nextPrefix,
       baseOffset: frame.baseOffset + cl.cOff + BigInt(i) * cl.dim.increment,
-      inheritedAccess: cAcc,
-      inheritedByteWidth: cWidth,
+      clusterAccess: cAcc,
+      clusterByteWidth: cWidth,
     });
   }
   return null;
@@ -263,11 +263,7 @@ const pushClusterInstances = (
 
 function* expandScopeTemplateSteps(
   rootScope: SvdScopeTemplate,
-  defaults: {
-    readonly inheritedAccess: SvdAccessMode;
-    readonly inheritedByteWidth: number;
-    readonly budget: SvdCharBudget;
-  },
+  budget: SvdCharBudget,
   out: RawRegisterEntry[],
 ): Generator<"step", ParseFailureError<"limit"> | null, void> {
   const stack: ScopeFrame[] = [
@@ -275,8 +271,8 @@ function* expandScopeTemplateSteps(
       scope: rootScope,
       namePrefix: "",
       baseOffset: 0n,
-      inheritedAccess: defaults.inheritedAccess,
-      inheritedByteWidth: defaults.inheritedByteWidth,
+      clusterAccess: null,
+      clusterByteWidth: null,
     },
   ];
   let steps = 0;
@@ -290,7 +286,7 @@ function* expandScopeTemplateSteps(
         steps &= 0x3ff;
         yield "step";
       }
-      const lim = instantiateRegisterTemplate(reg, frame, out, defaults.budget);
+      const lim = instantiateRegisterTemplate(reg, frame, out, budget);
       if (lim !== null) return lim;
     }
     for (let c = frame.scope.clusters.length - 1; c >= 0; c -= 1) {
@@ -300,7 +296,7 @@ function* expandScopeTemplateSteps(
         steps &= 0x3ff;
         yield "step";
       }
-      const clLim = pushClusterInstances(cl, frame, stack, defaults.budget);
+      const clLim = pushClusterInstances(cl, frame, stack, budget);
       if (clLim !== null) return clLim;
     }
   }
@@ -309,11 +305,7 @@ function* expandScopeTemplateSteps(
 
 function* collectPeripheralSteps(
   pEl: Element,
-  defaults: {
-    readonly deviceAccess: SvdAccessMode;
-    readonly deviceByteWidth: number;
-    readonly budget: SvdCharBudget;
-  },
+  budget: SvdCharBudget,
   out: {
     readonly rawByName: Map<string, RawPeriph>;
     readonly rawList: RawPeriph[];
@@ -322,29 +314,21 @@ function* collectPeripheralSteps(
   const pNameRaw = textOf(xmlFirstChildNamed(pEl, "name"));
   const baseVal = parseSvdUint(textOf(xmlFirstChildNamed(pEl, "baseAddress")));
   if (pNameRaw === null || baseVal === null) return null;
-  const pDim = parseDimSpec(pEl, pNameRaw, defaults.budget);
+  const pDim = parseDimSpec(pEl, pNameRaw, budget);
   if (!pDim.ok) return pDim.error;
-  const pAccess =
-    parseSvdAccess(textOf(xmlFirstChildNamed(pEl, "access"))) ??
-    defaults.deviceAccess;
-  const pWidth = parseExplicitByteWidth(pEl) ?? defaults.deviceByteWidth;
+  const ownAccess = parseSvdAccess(textOf(xmlFirstChildNamed(pEl, "access")));
+  const ownByteWidth = parseExplicitByteWidth(pEl);
   const regsEl = xmlFirstChildNamed(pEl, "registers");
   const ownRegs: RawRegisterEntry[] = [];
   if (regsEl !== undefined) {
     const tplRes = yield* parseScopeTemplateSteps(regsEl, {
       pName: pNameRaw,
-      inheritedAccess: pAccess,
-      inheritedByteWidth: pWidth,
-      budget: defaults.budget,
+      budget,
     });
     if (!tplRes.ok) return tplRes.error;
     const expandErr = yield* expandScopeTemplateSteps(
       tplRes.value,
-      {
-        inheritedAccess: pAccess,
-        inheritedByteWidth: pWidth,
-        budget: defaults.budget,
-      },
+      budget,
       ownRegs,
     );
     if (expandErr !== null) return expandErr;
@@ -354,11 +338,13 @@ function* collectPeripheralSteps(
   for (let i = 0; i < pDim.value.count; i += 1) {
     if (i > 0 && (i & 0x3ff) === 0) yield "step";
     const instName = pDim.value.nameAt(i);
-    const pLim = chargeSvdChars(defaults.budget, instName.length + 16);
+    const pLim = chargeSvdChars(budget, instName.length + 16);
     if (pLim !== null) return pLim;
     const entry: RawPeriph = {
       name: instName,
       base: baseVal + BigInt(i) * pDim.value.increment,
+      ownAccess,
+      ownByteWidth,
       derivedFrom,
       ownRegisters: ownRegs,
     };
@@ -450,17 +436,13 @@ export function* parseSvdBitfieldCatalogSteps(options: {
   const rawByName = new Map<string, RawPeriph>();
   const rawList: RawPeriph[] = [];
   for (const pEl of xmlChildrenNamed(peripheralsEl, "peripheral")) {
-    const pErr = yield* collectPeripheralSteps(pEl, defaults, {
+    const pErr = yield* collectPeripheralSteps(pEl, defaults.budget, {
       rawByName,
       rawList,
     });
     if (pErr !== null) return err(pErr);
   }
-  return yield* buildResolvedSvdCatalogSteps(
-    rawList,
-    rawByName,
-    defaults.budget,
-  );
+  return yield* buildResolvedSvdCatalogSteps(rawList, rawByName, defaults);
 }
 
 export const parseSvdBitfieldCatalog = (options: {

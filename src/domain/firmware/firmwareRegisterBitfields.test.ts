@@ -665,3 +665,108 @@ describe("inspectFirmwareRegisterBitfields derived-field reuse and streaming ope
     }
   });
 });
+
+describe("inspectFirmwareRegisterBitfields CMSIS-SVD inheritance, uint64 decimal, and shared enums", () => {
+  it("inherits peripheral access/size defaults across derivedFrom, parses 20-digit RV64 decimal baseAddress, and resolves qualified shared enums", () => {
+    // 1) Derived peripheral inherits BASE_P <access>read-only</access> and <size>64</size> over <device> read-write / 32-bit
+    const derivedPeriphSvd = parseSvdBitfieldCatalog({
+      svdXml: `<device><name>D</name><size>32</size><access>read-write</access><peripherals><peripheral><name>BASE_P</name><baseAddress>0x40010000</baseAddress><size>64</size><access>read-only</access><registers><register><name>ID</name><addressOffset>0x0</addressOffset><fields><field><name>REV</name><bitOffset>0</bitOffset><bitWidth>8</bitWidth></field></fields></register></registers></peripheral><peripheral derivedFrom="BASE_P"><name>DERIVED_P</name><baseAddress>0x40020000</baseAddress><registers><register><name>NEW_RO64</name><addressOffset>0x8</addressOffset><fields><field><name>HI</name><bitRange>[35:32]</bitRange></field></fields></register></registers></peripheral></peripherals></device>`,
+    });
+    expect(derivedPeriphSvd.ok).toBe(true);
+    if (!derivedPeriphSvd.ok) return;
+    const newRoSpec = derivedPeriphSvd.value.byAddress.get(0x4002_0008n);
+    expect(newRoSpec?.ambiguous === false).toBe(true);
+    if (newRoSpec?.ambiguous === false) {
+      expect(newRoSpec.spec.registerAccess).toBe("read-only");
+      expect(newRoSpec.spec.byteWidth).toBe(8);
+      expect(newRoSpec.spec.fields[0]?.access).toBe("read-only");
+    }
+
+    // Thumb write to 0x4002000c (high word of 64-bit NEW_RO64, touching HI [35:32]) emits write_to_read_only_bitfield
+    const roWrite = Buffer.alloc(12, 0);
+    roWrite.writeUInt16LE(0xf240, 0); // movw r0, #0x000c
+    roWrite.writeUInt16LE(0x000c, 2);
+    roWrite.writeUInt16LE(0xf2c4, 4); // movt r0, #0x4002
+    roWrite.writeUInt16LE(0x0002, 6);
+    roWrite.writeUInt16LE(0x2105, 8); // movs r1, #5
+    roWrite.writeUInt16LE(0x6001, 10); // str r1, [r0, #0]
+    const roRes = inspectFirmwareRegisterBitfields({
+      artifactPath: "/fw/derived_periph_ro.bin",
+      artifactSha256: "a".repeat(64),
+      artifactSizeBytes: roWrite.length,
+      architecture: "arm-thumb",
+      baseAddress: 0x0800_0000n,
+      scanOffset: 0,
+      scanBytes: roWrite,
+      literalBytes: Buffer.alloc(0),
+      maxScanBytes: 64,
+      svdCatalog: derivedPeriphSvd.value,
+      maxOperations: 16,
+      maxRepresentationBytes: 65_536,
+    });
+    expect(roRes.ok).toBe(true);
+    if (roRes.ok) {
+      expect(roRes.value.operations[0]?.decoded_fields[0]).toMatchObject({
+        field_name: "HI",
+        numeric_value: "0x5",
+      });
+      expect(roRes.value.anomalies.map((a) => a.code)).toContain(
+        "write_to_read_only_bitfield",
+      );
+    }
+
+    // 2) 20-digit unsigned 64-bit decimal RV64 <baseAddress>18446744073709547520</baseAddress> (= 0xfffffffffffff000)
+    //    plus qualified cross-field / cross-register / cross-peripheral <enumeratedValues derivedFrom="P.R.SRC.E"/>
+    //    and explicit reporting of unresolved enum derivedFrom references.
+    const rv64DecSvd = parseSvdBitfieldCatalog({
+      svdXml: `<device><name>RV64D</name><peripherals><peripheral><name>P</name><baseAddress>18446744073709547520</baseAddress><registers><register><name>R</name><addressOffset>0</addressOffset><size>32</size><fields><field><name>SRC</name><bitOffset>0</bitOffset><bitWidth>2</bitWidth><enumeratedValues><name>E</name><enumeratedValue><name>DIV1</name><value>1</value></enumeratedValue><enumeratedValue><name>DIV2</name><value>2</value></enumeratedValue></enumeratedValues></field><field><name>SIB</name><bitOffset>2</bitOffset><bitWidth>2</bitWidth><enumeratedValues derivedFrom="SRC.E"/></field></fields></register></registers></peripheral><peripheral><name>Q</name><baseAddress>18446744073709547524</baseAddress><registers><register><name>CTL</name><addressOffset>0</addressOffset><size>32</size><fields><field><name>MODE</name><bitOffset>0</bitOffset><bitWidth>2</bitWidth><enumeratedValues derivedFrom="P.R.SRC.E"/></field><field><name>BROKEN</name><bitOffset>4</bitOffset><bitWidth>1</bitWidth><enumeratedValues derivedFrom="NOPE.E"/></field></fields></register></registers></peripheral><peripheral><name>OVERFLOW64</name><baseAddress>18446744073709551616</baseAddress><registers><register><name>BAD</name><addressOffset>0</addressOffset></register></registers></peripheral></peripherals></device>`,
+    });
+    expect(rv64DecSvd.ok).toBe(true);
+    if (!rv64DecSvd.ok) return;
+    expect(rv64DecSvd.value.totalRegistersParsed).toBe(2);
+    expect(rv64DecSvd.value.unresolvedDerivedFrom).toEqual([
+      "Q.CTL.BROKEN->NOPE.E",
+    ]);
+
+    // RV64: LUI a0(x10), 0xfffff (0xfffff537 -> 0xfffffffffffff000);
+    // ADDI a1(x11), x0, 9 (0x00900593 -> SRC=1 (DIV1), SIB=2 (DIV2)); SW a1, 0(a0) (0x00b52023 -> P.R);
+    // ADDI a2(x12), x0, 2 (0x00200613 -> MODE=2 (DIV2)); SW a2, 4(a0) (0x00c52223 -> Q.CTL @ 0xfffffffffffff004)
+    const rv64Buf = Buffer.alloc(20, 0);
+    rv64Buf.writeUInt32LE(0xffff_f537, 0);
+    rv64Buf.writeUInt32LE(0x0090_0593, 4);
+    rv64Buf.writeUInt32LE(0x00b5_2023, 8);
+    rv64Buf.writeUInt32LE(0x0020_0613, 12);
+    rv64Buf.writeUInt32LE(0x00c5_2223, 16);
+    const decRes = inspectFirmwareRegisterBitfields({
+      artifactPath: "/fw/rv64_dec_enum.bin",
+      artifactSha256: "b".repeat(64),
+      artifactSizeBytes: rv64Buf.length,
+      architecture: "riscv64",
+      baseAddress: 0x8000_0000n,
+      scanOffset: 0,
+      scanBytes: rv64Buf,
+      literalBytes: Buffer.alloc(0),
+      maxScanBytes: 64,
+      svdCatalog: rv64DecSvd.value,
+      maxOperations: 16,
+      maxRepresentationBytes: 65_536,
+    });
+    expect(decRes.ok).toBe(true);
+    if (decRes.ok) {
+      expect(decRes.value.operations).toHaveLength(2);
+      expect(decRes.value.operations[0]?.decoded_fields).toMatchObject([
+        { field_name: "SRC", enumerated_name: "DIV1" },
+        { field_name: "SIB", enumerated_name: "DIV2" },
+      ]);
+      expect(decRes.value.operations[1]?.decoded_fields).toMatchObject([
+        { field_name: "MODE", enumerated_name: "DIV2" },
+        { field_name: "BROKEN", enumerated_name: null },
+      ]);
+      expect(
+        decRes.value.limitations.some((l) =>
+          l.includes("Q.CTL.BROKEN->NOPE.E"),
+        ),
+      ).toBe(true);
+    }
+  });
+});

@@ -4,9 +4,17 @@ import type {
   ParsedSvdBitfieldCatalog,
   SvdAccessMode,
   SvdBitfieldSpec,
-  SvdRegisterBitfieldSpec,
 } from "./firmwareSvdBitfields.js";
+import {
+  assembleCatalogAddressMapSteps,
+  resolveCatalogFieldEnumsSteps,
+} from "./firmwareSvdEnumResolve.js";
 import { maskRange64 } from "./firmwareSvdValueParsers.js";
+
+interface PeriphDefaults {
+  readonly access: SvdAccessMode;
+  readonly byteWidth: number;
+}
 
 export interface SvdCharBudget {
   readonly maxExpandedChars: number;
@@ -37,9 +45,9 @@ export interface RawRegisterEntry {
   readonly regName: string;
   readonly relOffset: bigint;
   readonly ownByteWidth: number | null;
-  readonly inheritedByteWidth: number;
+  readonly clusterByteWidth: number | null;
   readonly ownAccess: SvdAccessMode;
-  readonly inheritedAccess: SvdAccessMode;
+  readonly clusterAccess: SvdAccessMode;
   readonly derivedFrom: string | null;
   readonly hasOwnFields: boolean;
   readonly ownFields: readonly SvdBitfieldSpec[];
@@ -59,6 +67,8 @@ export interface ResolvedRegisterEntry {
 export interface RawPeriph {
   readonly name: string;
   readonly base: bigint;
+  readonly ownAccess: SvdAccessMode;
+  readonly ownByteWidth: number | null;
   readonly derivedFrom: string | null;
   readonly ownRegisters: readonly RawRegisterEntry[];
 }
@@ -71,11 +81,14 @@ interface PeriphScopeState {
 
 interface ResolveContext {
   readonly rawByName: ReadonlyMap<string, RawPeriph>;
+  readonly periphDefaults: Map<string, PeriphDefaults>;
   readonly periphMemo: Map<string, ReadonlyMap<string, ResolvedRegisterEntry>>;
   readonly scopeByPeriph: Map<string, PeriphScopeState>;
   readonly periphVisiting: Set<string>;
   readonly regVisiting: Set<string>;
   readonly unresolved: Set<string>;
+  readonly deviceAccess: SvdAccessMode;
+  readonly deviceByteWidth: number;
   readonly budget: SvdCharBudget;
   steps: number;
 }
@@ -184,16 +197,51 @@ const getOrCreateScope = (
   return created;
 };
 
+const resolvePeriphDefaults = (
+  ctx: ResolveContext,
+  periphName: string,
+): PeriphDefaults => {
+  const cached = ctx.periphDefaults.get(periphName);
+  if (cached !== undefined) return cached;
+  let access: SvdAccessMode = null;
+  let width: number | null = null;
+  const seen = new Set<string>();
+  let curr = ctx.rawByName.get(periphName);
+  while (curr !== undefined && !seen.has(curr.name)) {
+    seen.add(curr.name);
+    if (access === null && curr.ownAccess !== null) access = curr.ownAccess;
+    if (width === null && curr.ownByteWidth !== null) width = curr.ownByteWidth;
+    if (access !== null && width !== null) break;
+    curr =
+      curr.derivedFrom === null
+        ? undefined
+        : ctx.rawByName.get(curr.derivedFrom);
+  }
+  const res: PeriphDefaults = {
+    access: access ?? ctx.deviceAccess,
+    byteWidth: width ?? ctx.deviceByteWidth,
+  };
+  ctx.periphDefaults.set(periphName, res);
+  return res;
+};
+
 function* finalizeResolvedRegisterSteps(
   ctx: ResolveContext,
   scope: PeriphScopeState,
   raw: RawRegisterEntry,
   baseResolved: ResolvedRegisterEntry | null,
 ): Generator<"step", ParseFailureError<"limit"> | null, void> {
+  const pDef = resolvePeriphDefaults(ctx, scope.periphName);
   const regAccess =
-    raw.ownAccess ?? baseResolved?.regAccess ?? raw.inheritedAccess;
+    raw.ownAccess ??
+    baseResolved?.regAccess ??
+    raw.clusterAccess ??
+    pDef.access;
   const byteWidth =
-    raw.ownByteWidth ?? baseResolved?.byteWidth ?? raw.inheritedByteWidth;
+    raw.ownByteWidth ??
+    baseResolved?.byteWidth ??
+    raw.clusterByteWidth ??
+    pDef.byteWidth;
   const merged = yield* mergeRegisterFieldsSteps(
     ctx,
     baseResolved,
@@ -403,64 +451,14 @@ function* resolvePeripheralMapSteps(
   return ok(ctx.periphMemo.get(startP.name) ?? new Map());
 }
 
-type RawAddrEntry =
-  | { readonly ambiguous: false; readonly spec: SvdRegisterBitfieldSpec }
-  | {
-      readonly ambiguous: true;
-      readonly byteWidth: number;
-      readonly candidateSet: Set<string>;
-    };
-
-const insertRegisterIntoAddressMap = (
-  rawByAddress: Map<bigint, RawAddrEntry>,
-  p: RawPeriph,
-  r: ResolvedRegisterEntry,
-  budget: SvdCharBudget,
-): ParseFailureError<"limit"> | null => {
-  const addr = p.base + r.relOffset;
-  const label = `${p.name}.${r.regName}`;
-  const prev = rawByAddress.get(addr);
-  if (prev === undefined) {
-    const lim = chargeSvdChars(budget, label.length + 8);
-    if (lim !== null) return lim;
-    rawByAddress.set(addr, {
-      ambiguous: false,
-      spec: {
-        peripheralName: p.name,
-        registerName: r.regName,
-        address: addr,
-        byteWidth: r.byteWidth,
-        registerAccess: r.regAccess,
-        definedMask: r.definedMask,
-        fields: r.fields,
-      },
-    });
-    return null;
-  }
-  if (!prev.ambiguous) {
-    const prevLabel = `${prev.spec.peripheralName}.${prev.spec.registerName}`;
-    if (prevLabel === label) return null;
-    const lim = chargeSvdChars(budget, prevLabel.length + label.length + 4);
-    if (lim !== null) return lim;
-    rawByAddress.set(addr, {
-      ambiguous: true,
-      byteWidth: Math.max(prev.spec.byteWidth, r.byteWidth),
-      candidateSet: new Set([prevLabel, label]),
-    });
-    return null;
-  }
-  if (!prev.candidateSet.has(label)) {
-    const lim = chargeSvdChars(budget, label.length + 2);
-    if (lim !== null) return lim;
-    prev.candidateSet.add(label);
-  }
-  return null;
-};
-
 export function* buildResolvedSvdCatalogSteps(
   rawList: readonly RawPeriph[],
   rawByName: ReadonlyMap<string, RawPeriph>,
-  budget: SvdCharBudget,
+  defaults: {
+    readonly deviceAccess: SvdAccessMode;
+    readonly deviceByteWidth: number;
+    readonly budget: SvdCharBudget;
+  },
 ): Generator<
   "step",
   Result<ParsedSvdBitfieldCatalog, ParseFailureError<"limit">>,
@@ -468,52 +466,32 @@ export function* buildResolvedSvdCatalogSteps(
 > {
   const ctx: ResolveContext = {
     rawByName,
+    periphDefaults: new Map(),
     periphMemo: new Map(),
     scopeByPeriph: new Map(),
     periphVisiting: new Set(),
     regVisiting: new Set(),
     unresolved: new Set(),
-    budget,
+    deviceAccess: defaults.deviceAccess,
+    deviceByteWidth: defaults.deviceByteWidth,
+    budget: defaults.budget,
     steps: 0,
   };
-  const rawByAddress = new Map<bigint, RawAddrEntry>();
-  // not-an-allowance: count of parsed SVD register descriptors
-  let totalRegistersParsed = 0;
   for (const p of rawList) {
     const merged = yield* resolvePeripheralMapSteps(ctx, p);
     if (!merged.ok) return merged;
-    for (const r of merged.value.values()) {
-      totalRegistersParsed += 1;
-      ctx.steps += 1;
-      if ((ctx.steps & 0x3ff) === 0) yield "step";
-      const lim = insertRegisterIntoAddressMap(rawByAddress, p, r, budget);
-      if (lim !== null) return err(lim);
-    }
   }
-  const lexSort = (s: ReadonlySet<string>): string[] =>
-    [...s].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
-  const byAddress = new Map<
-    bigint,
-    ParsedSvdBitfieldCatalog["byAddress"] extends ReadonlyMap<bigint, infer V>
-      ? V
-      : never
-  >();
-  for (const [addr, entry] of rawByAddress) {
-    if ((++ctx.steps & 0x3ff) === 0) yield "step";
-    byAddress.set(
-      addr,
-      entry.ambiguous
-        ? {
-            ambiguous: true,
-            byteWidth: entry.byteWidth,
-            candidates: lexSort(entry.candidateSet),
-          }
-        : entry,
-    );
-  }
-  return ok({
-    totalRegistersParsed,
-    byAddress,
-    unresolvedDerivedFrom: lexSort(ctx.unresolved),
-  });
+  const enumLim = yield* resolveCatalogFieldEnumsSteps(
+    rawList,
+    ctx.periphMemo,
+    ctx.unresolved,
+    ctx.budget,
+  );
+  if (enumLim !== null) return err(enumLim);
+  return yield* assembleCatalogAddressMapSteps(
+    rawList,
+    ctx.periphMemo,
+    ctx.unresolved,
+    ctx.budget,
+  );
 }
