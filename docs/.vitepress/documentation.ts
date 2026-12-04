@@ -479,6 +479,11 @@ export const documentationSections = [
         source: "guides/artifacts/ar-archives.md",
         route: "/ar-archives",
       },
+      {
+        text: "MetaTrader compiled programs (EX4 and EX5)",
+        source: "guides/artifacts/mql-programs.md",
+        route: "/mql-programs",
+      },
       guideAtRoute("WeChat mini-program wxapkg archives", "/wxapkg"),
       guideAtRoute("macOS flat installer packages", "/macos-pkg"),
       {
@@ -659,6 +664,11 @@ export const documentationSections = [
         text: "MCP tool design",
         source: "development/tool-design.md",
         route: "/tool-design",
+      },
+      {
+        text: "Adding an artifact format",
+        source: "development/artifact-formats.md",
+        route: "/artifact-formats",
       },
       {
         text: "Testing REA",

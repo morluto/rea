@@ -134,6 +134,31 @@ it("reads an llvm-lib import library whose name table ends with a newline pad", 
   expect(result.coverage).toEqual([{ status: "complete", limitations: [] }]);
 });
 
+it.each([
+  { table: null, objectName: "first.obj" },
+  { table: "long-object-name.obj\0", objectName: "long-object-name.obj" },
+  {
+    table: "tensorflow_framework.2.dll\0\n",
+    objectName: "tensorflow_framework.2.dll",
+  },
+])(
+  "reads COFF member $objectName after the EC symbol table",
+  async ({ table, objectName }) => {
+    const result = await inspect(
+      arFile(
+        arMember("/", "first-linker"),
+        arMember("/", "second-linker"),
+        ...(table === null ? [] : [arMember("//", table)]),
+        arMember("/<ECSYMBOLS>/", "ec-symbols"),
+        arMember(table === null ? "first.obj/" : "/0", "object"),
+      ),
+    );
+    expect([...result.contents]).toEqual([[objectName, "object"]]);
+    expect(result.metadata).toMatchObject({ symbol_tables: 3 });
+    expect(result.coverage).toEqual([{ status: "complete", limitations: [] }]);
+  },
+);
+
 it("lists absolute member names under their last component", async () => {
   // lib.exe records the absolute object path it was given; `llvm-ar t`
   // lists the recorded name and `llvm-ar x` writes its last component.
