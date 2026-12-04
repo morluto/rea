@@ -1,5 +1,5 @@
-import type { z } from "zod";
 import type { systemdJournalMetadataSchema } from "../formatMetadata/androidAndSystemMetadata.js";
+import type { ReadonlySchemaOutput } from "../formatMetadata/primitives.js";
 import { BinaryReader } from "../binaryContainer.js";
 import { ok, err, type Result } from "../result.js";
 import type {
@@ -127,12 +127,8 @@ const UNREAD_HEADER_FIELDS: readonly string[] = [
   "tail_entry_monotonic",
 ];
 
-type ReadonlyJournalFacts<Facts> = {
-  readonly [Key in keyof Facts]: ReadonlyJournalFacts<Facts[Key]>;
-};
-
-export type JournalMetadata = ReadonlyJournalFacts<
-  z.output<typeof systemdJournalMetadataSchema>
+export type JournalMetadata = ReadonlySchemaOutput<
+  typeof systemdJournalMetadataSchema
 >;
 export type JournalHeaderFacts = JournalMetadata["header"];
 export type JournalObjectHeader = JournalMetadata["object_headers"][number];
