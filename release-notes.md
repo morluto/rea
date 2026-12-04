@@ -579,6 +579,7 @@
 * **javascript:** share container entry graph identities ([#16293](https://github.com/morluto/rea/issues/16293)) ([4af8651](https://github.com/morluto/rea/commit/4af8651f6d6864974f0792b54743b52acda1931d))
 * **javascript:** share Electron graph edge projection ([#15479](https://github.com/morluto/rea/issues/15479)) ([3e565f4](https://github.com/morluto/rea/commit/3e565f4bf638bee3eb19e822ed52758118a3dbf6))
 * **javascript:** share graph finding source projection ([#16243](https://github.com/morluto/rea/issues/16243)) ([103fbab](https://github.com/morluto/rea/commit/103fbabb6c2eb53307ccd0e4843f79a83fa855bd))
+* **javascript:** share Next package directory indexing ([#16592](https://github.com/morluto/rea/issues/16592)) ([7f944d3](https://github.com/morluto/rea/commit/7f944d35dc417a8f15428d90d711a9cc777946f8))
 * **javascript:** share semantic callable node lookup ([#16018](https://github.com/morluto/rea/issues/16018)) ([3abd5b2](https://github.com/morluto/rea/commit/3abd5b25cdf7d8ad9d34731c1f8cf6035c034a14))
 * **javascript:** share semantic discovery page projection ([#15474](https://github.com/morluto/rea/issues/15474)) ([9c6fd8a](https://github.com/morluto/rea/commit/9c6fd8a5bac089a98d2b0ccd92b36226de33cf0a))
 * **javascript:** share semantic fingerprint commitments ([#15481](https://github.com/morluto/rea/issues/15481)) ([d9b9836](https://github.com/morluto/rea/commit/d9b98366d82c2d51c206f4fc4b9cb8fe7d542e8d))
