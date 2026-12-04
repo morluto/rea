@@ -37,6 +37,9 @@ export type PickleNode =
   | { readonly kind: "persistent"; readonly pid: PickleNode }
   | PickleCall;
 
+export const exactInt = (node: PickleNode | undefined): bigint | undefined =>
+  node?.kind === "int" && node.value !== null ? node.value : undefined;
+
 /** A REDUCE/NEWOBJ/OBJ/INST result; APPEND, SETITEM and BUILD record what loading would do to it. */
 export interface PickleCall {
   readonly kind: "call";
