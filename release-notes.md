@@ -714,6 +714,7 @@
 * **macos:** share package archive metadata merging ([#16014](https://github.com/morluto/rea/issues/16014)) ([31082ca](https://github.com/morluto/rea/commit/31082cacc9c51bb9337983426680016301b86f09))
 * **managed:** classify unpaired member omissions once per side ([#16472](https://github.com/morluto/rea/issues/16472)) ([371682a](https://github.com/morluto/rea/commit/371682a108b785a7409c9007be48b5e07673eba4))
 * **managed:** derive completion claim IDs from scenario IDs ([#16131](https://github.com/morluto/rea/issues/16131)) ([d8e2593](https://github.com/morluto/rea/commit/d8e25935291338630b04f06941b22f0e40a29415))
+* **managed:** derive graph links from source Evidence ([#16816](https://github.com/morluto/rea/issues/16816)) ([432e731](https://github.com/morluto/rea/commit/432e731aeb3ebb4121b72d7af6c0898b65e1b3f4))
 * **managed:** keep unpaired counterpart names grouped by side ([#16703](https://github.com/morluto/rea/issues/16703)) ([d1dbdb4](https://github.com/morluto/rea/commit/d1dbdb4e91a877c325ae4056e000c73ad013c7eb))
 * **managed:** retain validated TypeDef member ranges ([#16140](https://github.com/morluto/rea/issues/16140)) ([6970af8](https://github.com/morluto/rea/commit/6970af8213a2ed269e59452765f669a052f35f7f))
 * **managed:** retain verified manifest method tokens ([#16147](https://github.com/morluto/rea/issues/16147)) ([369de39](https://github.com/morluto/rea/commit/369de39fbdb8ae3f4cd76730629913dbc6e5bba3))
