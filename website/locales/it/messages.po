@@ -16143,6 +16143,19 @@ msgstr ""
 "esempio usa 6.10.1. Lo script del ramo predefinito segue main e non è "
 "vincolato a un rilascio specifico."
 
+#. Offer this page in your own language and name it, for example Ver esta
+#. página em português.
+#: scripts/website_i18n.py
+msgctxt "runtime"
+msgid "View this page in English"
+msgstr "Visualizza questa pagina in italiano"
+
+#. Accessible name of the button that hides the language offer.
+#: scripts/website_i18n.py
+msgctxt "runtime"
+msgid "Dismiss"
+msgstr "Chiudi"
+
 #~ msgctxt "page:get-started/index.html"
 #~ msgid ""
 #~ "On macOS or Linux, you can also use the curl installer after preparing "

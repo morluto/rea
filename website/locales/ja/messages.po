@@ -14964,6 +14964,19 @@ msgstr ""
 "を準備してください。実行する前に、リリースタグから取得したインストーラーの内容を確認してください。この例では 6.10.1 "
 "を使用します。デフォルトブランチのスクリプトは main の更新に追従し、特定のリリースに固定されていません。"
 
+#. Offer this page in your own language and name it, for example Ver esta
+#. página em português.
+#: scripts/website_i18n.py
+msgctxt "runtime"
+msgid "View this page in English"
+msgstr "このページを日本語で表示"
+
+#. Accessible name of the button that hides the language offer.
+#: scripts/website_i18n.py
+msgctxt "runtime"
+msgid "Dismiss"
+msgstr "閉じる"
+
 #~ msgctxt "page:get-started/index.html"
 #~ msgid ""
 #~ "On macOS or Linux, you can also use the curl installer after preparing "

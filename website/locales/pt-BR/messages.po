@@ -16108,6 +16108,19 @@ msgstr ""
 "tag de versão antes de executá-lo. Este exemplo usa 6.10.1. O script da "
 "branch padrão acompanha main e não está fixado em uma versão específica."
 
+#. Offer this page in your own language and name it, for example Ver esta
+#. página em português.
+#: scripts/website_i18n.py
+msgctxt "runtime"
+msgid "View this page in English"
+msgstr "Ver esta página em português"
+
+#. Accessible name of the button that hides the language offer.
+#: scripts/website_i18n.py
+msgctxt "runtime"
+msgid "Dismiss"
+msgstr "Fechar"
+
 #~ msgctxt "page:get-started/index.html"
 #~ msgid ""
 #~ "On macOS or Linux, you can also use the curl installer after preparing "
