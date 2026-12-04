@@ -607,6 +607,7 @@
 * **lint:** share positional contract import resolution ([#16153](https://github.com/morluto/rea/issues/16153)) ([8cacd27](https://github.com/morluto/rea/commit/8cacd2757dfe6da3f92055783b1bbe2024f4ab3a))
 * **lint:** track ternary constraint state once per depth ([#16159](https://github.com/morluto/rea/issues/16159)) ([4155d6d](https://github.com/morluto/rea/commit/4155d6d936b50f44c6530a24840e6a78689e0cd6))
 * **lnk:** share LinkInfo block validation ([#16219](https://github.com/morluto/rea/issues/16219)) ([3ad95af](https://github.com/morluto/rea/commit/3ad95af7fa47429cbd1bddc45d0e348e6fa1114c))
+* **macho:** count summary collections in one pass ([#16595](https://github.com/morluto/rea/issues/16595)) ([0da1f02](https://github.com/morluto/rea/commit/0da1f029d2740cc5bd1c66d75282a6fa59176169))
 * **macho:** share fixed-width name projection ([#16443](https://github.com/morluto/rea/issues/16443)) ([1e6d476](https://github.com/morluto/rea/commit/1e6d47667e33e82d9c55fbc342c28b2bceb104b0))
 * **macho:** share image table declaration checks ([#15551](https://github.com/morluto/rea/issues/15551)) ([78bd463](https://github.com/morluto/rea/commit/78bd463b3e40613fe7c1099e867b4a0447ad6661))
 * **macho:** share legacy pointer resolution ([#16036](https://github.com/morluto/rea/issues/16036)) ([617ef1a](https://github.com/morluto/rea/commit/617ef1a3366aa61470eaccda899cc3f3624502c1))
