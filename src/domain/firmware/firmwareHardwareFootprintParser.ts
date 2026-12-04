@@ -14,9 +14,10 @@ import {
 } from "./firmwareHardwareFootprint.js";
 import {
   buildRecommendedProbes,
+  hasMatchedSocWatchdog,
   matchSocApertureRules,
-  probeLeadingVectorHeaders,
 } from "./firmwareHardwareFootprintCatalog.js";
+import { probeLeadingVectorHeaders } from "./firmwareHardwareFootprintHeaders.js";
 import {
   walkRiscvInstructionStream,
   type RiscvFootprintState,
@@ -181,10 +182,10 @@ const assembleFootprintReport = (
   state: StreamScanState,
 ): Result<FirmwareHardwareFootprintReport, ParseFailureError<"limit">> => {
   const topCandidate = candidates[0] ?? null;
-  const socMatches = matchSocApertureRules(
-    topCandidate,
-    new Set(state.buckets.keys()),
-  );
+  const observedPages = new Set(state.buckets.keys());
+  const socMatches = matchSocApertureRules(topCandidate, observedPages);
+  const watchdogPresent =
+    state.flags.watchdog || hasMatchedSocWatchdog(socMatches, observedPages);
   const probes = buildRecommendedProbes({
     artifactPath: options.artifactPath,
     artifactSizeBytes: options.artifactSizeBytes,
@@ -245,7 +246,7 @@ const assembleFootprintReport = (
       mmio_peripherals: apertures.length > 0,
       system_timers_or_irqs: state.flags.timersOrIrqs,
       memory_protection_mpu_pmp: state.flags.mpuOrPmp,
-      hardware_watchdog: state.flags.watchdog,
+      hardware_watchdog: watchdogPresent,
       fpu_coprocessor_setup: state.flags.fpuSetup,
     },
     recommended_probes: probes,
@@ -291,6 +292,7 @@ const discoverOptionalStreams = function* (
     const rvState: RiscvFootprintState = {
       isRv64: hint === "riscv64",
       rvLuiRegs: new Map(),
+      seenCsrs: new Set(),
       riscvSignals: 0,
       riscvDerivedBase: null,
       riscvMtvecAddress: null,
@@ -374,7 +376,7 @@ const collectArchitectureApertures = function* (
       onMmioAddress: (addr) => recordMmioAddress(state, addr, rvArch),
     });
   }
-  applyRetainedMmioFlags(state.buckets, state.flags);
+  applyRetainedMmioFlags(state.buckets, state.flags, state.effectiveArch);
 };
 
 const createScanState = (

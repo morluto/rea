@@ -188,6 +188,87 @@ describe("firmwareHardwareFootprint M68k endianness and header-derived flash ran
           region_role: "vendor_mmio_peripheral",
         },
       ]);
+      expect(imxRes.value.soc_family_matches[0]?.family_id).toBe(
+        "nxp_imxrt_kinetis",
+      );
+    }
+
+    // 3) Thumb `73 70 40 30` (`strb r3,[r6,#1]; adds r0,#64`) repeated in an NXP image with unused NMI
+    // must NOT outscore the Cortex-M header or drop NXP peripheral `0x400d8000`.
+    const thumbVsRv = Buffer.alloc(0x180, 0);
+    thumbVsRv.writeUInt32LE(0x2020_8000, 0); // SP
+    thumbVsRv.writeUInt32LE(0x6000_0101, 4); // Reset_Handler
+    thumbVsRv.writeUInt32LE(0x0000_0000, 8); // Unused NMI (header score 86)
+    thumbVsRv.writeUInt32LE(0x6000_0121, 12); // HardFault_Handler
+    for (let i = 0; i < 6; i += 1) {
+      thumbVsRv.writeUInt32LE(0x3040_7073, 0x100 + i * 4);
+    }
+    thumbVsRv.writeUInt32LE(0x400d_8000, 0x140);
+    const thumbRes = inspectFirmwareHardwareFootprint({
+      artifactPath: "/fw/nxp_thumb_73704030.bin",
+      artifactSha256: "9".repeat(64),
+      artifactSizeBytes: thumbVsRv.length,
+      architectureHint: null,
+      baseAddressHint: null,
+      scanOffset: 0,
+      scanBytes: thumbVsRv,
+      truncatedByScanBudget: false,
+      maxApertures: 64,
+      maxRepresentationBytes: 1_048_576,
+    });
+    expect(thumbRes.ok).toBe(true);
+    if (thumbRes.ok) {
+      expect(thumbRes.value.architecture_candidates[0]?.architecture).toBe(
+        "arm-thumb",
+      );
+      expect(thumbRes.value.soc_family_matches[0]?.family_id).toBe(
+        "nxp_imxrt_kinetis",
+      );
+    }
+
+    // 4) Nordic nRF52 SPI0/TWI0 at 0x40003000 must NOT set hardware_watchdog; nRF52 WDT at 0x40010000 DOES.
+    const nrfSpi = Buffer.alloc(0x80, 0);
+    nrfSpi.writeUInt32LE(0x2001_0000, 0); // SP
+    nrfSpi.writeUInt32LE(0x0000_0101, 4); // Reset_Handler at 0x00000000 flash
+    nrfSpi.writeUInt32LE(0x1000_0060, 0x40); // FICR
+    nrfSpi.writeUInt32LE(0x4001_e504, 0x44); // NVMC
+    nrfSpi.writeUInt32LE(0x4000_3500, 0x48); // SPI0/TWI0 (NOT watchdog on Nordic!)
+    const nrfSpiRes = inspectFirmwareHardwareFootprint({
+      artifactPath: "/fw/nrf52_spi.bin",
+      artifactSha256: "a".repeat(64),
+      artifactSizeBytes: nrfSpi.length,
+      architectureHint: null,
+      baseAddressHint: null,
+      scanOffset: 0,
+      scanBytes: nrfSpi,
+      truncatedByScanBudget: false,
+      maxApertures: 64,
+      maxRepresentationBytes: 1_048_576,
+    });
+    expect(nrfSpiRes.ok).toBe(true);
+    if (nrfSpiRes.ok) {
+      expect(nrfSpiRes.value.soc_family_matches[0]?.family_id).toBe(
+        "nordic_nrf5x",
+      );
+      expect(nrfSpiRes.value.active_subsystems.hardware_watchdog).toBe(false);
+    }
+
+    nrfSpi.writeUInt32LE(0x4001_0500, 0x4c); // Nordic WDT
+    const nrfWdtRes = inspectFirmwareHardwareFootprint({
+      artifactPath: "/fw/nrf52_wdt.bin",
+      artifactSha256: "b".repeat(64),
+      artifactSizeBytes: nrfSpi.length,
+      architectureHint: null,
+      baseAddressHint: null,
+      scanOffset: 0,
+      scanBytes: nrfSpi,
+      truncatedByScanBudget: false,
+      maxApertures: 64,
+      maxRepresentationBytes: 1_048_576,
+    });
+    expect(nrfWdtRes.ok).toBe(true);
+    if (nrfWdtRes.ok) {
+      expect(nrfWdtRes.value.active_subsystems.hardware_watchdog).toBe(true);
     }
   });
 });

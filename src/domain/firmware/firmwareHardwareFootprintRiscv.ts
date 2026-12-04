@@ -21,6 +21,7 @@ export interface SubsystemFlags {
 export interface RiscvFootprintState {
   readonly isRv64: boolean;
   readonly rvLuiRegs: Map<number, bigint>;
+  readonly seenCsrs?: Set<number>;
   riscvSignals: number;
   riscvDerivedBase: bigint | null;
   riscvMtvecAddress: bigint | null;
@@ -110,15 +111,27 @@ const applyRiscvCsrWriteEffect = (
   }
 };
 
-const inspectRiscvCsr = (state: RiscvFootprintState, word: number): void => {
+const inspectRiscvCsr = (
+  state: RiscvFootprintState,
+  word: number,
+  rd: number,
+): void => {
   const csr = (word >>> 20) & 0xfff;
   const funct3 = (word >>> 12) & 0x7;
   const rs1 = (word >>> 15) & 0x1f;
+  const isNoOpMaskCsr =
+    (funct3 === 2 || funct3 === 3 || funct3 === 6 || funct3 === 7) &&
+    rd === 0 &&
+    rs1 === 0;
+  if (isNoOpMaskCsr) return;
   const isFpCsr = FP_CSRS.has(csr);
   const isPmp = csr >= 0x3a0 && csr <= 0x3ef;
   if (!CORE_CSRS.has(csr) && !isPmp && !isFpCsr) return;
 
-  state.riscvSignals += isFpCsr ? 2 : 3;
+  if (state.seenCsrs === undefined || !state.seenCsrs.has(csr)) {
+    state.seenCsrs?.add(csr);
+    state.riscvSignals += isFpCsr ? 2 : 3;
+  }
   if (isFpCsr) state.flags.fpuSetup = true;
   if (csr === 0x305) state.flags.vectorTable = true;
   if (csr === 0x304) state.flags.timersOrIrqs = true;
@@ -209,7 +222,7 @@ const inspectRiscvSystem = (
   funct3: number,
 ): void => {
   if ((funct3 >= 1 && funct3 <= 3) || (funct3 >= 5 && funct3 <= 7)) {
-    inspectRiscvCsr(state, word);
+    inspectRiscvCsr(state, word, rd);
     if (rd !== 0) state.rvLuiRegs.delete(rd);
     return;
   }

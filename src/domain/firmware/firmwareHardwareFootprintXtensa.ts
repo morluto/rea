@@ -99,22 +99,22 @@ export const classifyMmioPageRole = (
       ? "vendor_mmio_peripheral"
       : null;
   }
-  return classifyCortexMOrUnknownMmioPage(
-    page,
-    architecture === null || architecture === "m68k",
-  );
+  return classifyCortexMOrUnknownMmioPage(page, architecture === null);
 };
 
 export const applyRetainedMmioFlags = (
   buckets: ReadonlyMap<bigint, ApertureBucket>,
   flags: SubsystemFlags,
+  effectiveArch: FootprintArchitecture | null = null,
 ): void => {
   for (const [page, b] of buckets) {
     if (b.role === "riscv_clint" || b.role === "riscv_plic") {
       flags.timersOrIrqs = true;
     }
-    if (page === 0x4000_3000n) flags.watchdog = true;
-    if (page === 0xe000_e000n) {
+    if (
+      page === 0xe000_e000n &&
+      (effectiveArch === "arm-thumb" || effectiveArch === null)
+    ) {
       for (const off of b.offsetCounts.keys()) {
         if (off >= 0xd90 && off <= 0xd9c) flags.mpuOrPmp = true;
         if (off >= 0x010 && off <= 0x5ef) flags.timersOrIrqs = true;
@@ -302,6 +302,18 @@ export const buildXtensaFootprintCandidate = (spec: {
   };
 };
 
+const capStreamBelowLeadingHeader = (
+  cand: FootprintArchitectureCandidate,
+  topHeaderScore: number | null,
+  architectureHint: FootprintArchitecture | null,
+): FootprintArchitectureCandidate =>
+  topHeaderScore !== null &&
+  architectureHint === null &&
+  cand.basis === "instruction_stream_heuristic" &&
+  cand.score >= topHeaderScore
+    ? { ...cand, score: Math.max(50, topHeaderScore - 5) }
+    : cand;
+
 export const appendStreamCandidates = (
   candidates: FootprintArchitectureCandidate[],
   discovery: StreamDiscovery,
@@ -311,6 +323,15 @@ export const appendStreamCandidates = (
     readonly scanOffset: number;
   },
 ): void => {
+  let topHeaderScore: number | null = null;
+  for (const c of candidates) {
+    if (
+      c.basis === "vector_header_and_instructions" &&
+      (topHeaderScore === null || c.score > topHeaderScore)
+    ) {
+      topHeaderScore = c.score;
+    }
+  }
   const rv = buildRiscvFootprintCandidate({
     riscvSignals: discovery.riscvSignals,
     riscvDerivedBase: discovery.riscvDerivedBase,
@@ -319,7 +340,11 @@ export const appendStreamCandidates = (
     baseAddressHint: options.baseAddressHint,
     scanOffset: options.scanOffset,
   });
-  if (rv !== null) candidates.push(rv);
+  if (rv !== null) {
+    candidates.push(
+      capStreamBelowLeadingHeader(rv, topHeaderScore, options.architectureHint),
+    );
+  }
   const xt = buildXtensaFootprintCandidate({
     xtensaSignals: discovery.xtensaSignals,
     hasEspPeripheralEvidence: discovery.espPeripheralSeen,
@@ -327,7 +352,11 @@ export const appendStreamCandidates = (
     baseAddressHint: options.baseAddressHint,
     scanOffset: options.scanOffset,
   });
-  if (xt !== null) candidates.push(xt);
+  if (xt !== null) {
+    candidates.push(
+      capStreamBelowLeadingHeader(xt, topHeaderScore, options.architectureHint),
+    );
+  }
   if (candidates.length === 0 && options.architectureHint !== null) {
     candidates.push({
       architecture: options.architectureHint,
@@ -365,7 +394,9 @@ export const resolveStreamExaminedBytes = (
   }
   if (
     (architectureHint === "xtensa" ||
-      (discovery.xtensaSignals >= 2 && discovery.espPeripheralSeen)) &&
+      ((finalArch === null || finalArch === "xtensa") &&
+        discovery.xtensaSignals >= 2 &&
+        discovery.espPeripheralSeen)) &&
     discovery.xtensaConsumedBytes > examined
   ) {
     examined = discovery.xtensaConsumedBytes;
