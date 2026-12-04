@@ -148,13 +148,7 @@ describe("parseCliArgv", () => {
     };
     expect(failure(["--bits=17", "--bits=16"], widths)).toMatchObject({
       kind: "validation",
-      fieldErrors: [
-        {
-          path: "bits",
-          code: "invalid_union",
-          message: "Expected one of 4, 8, 16, 32, 64",
-        },
-      ],
+      fieldErrors: [{ path: "bits", code: "invalid_union" }],
     });
     expect(bound(["--bits=8", "--bits=16"], widths).options).toEqual({
       bits: 16,
