@@ -325,6 +325,7 @@
 * **artifacts:** share extractable role container capabilities ([#16032](https://github.com/morluto/rea/issues/16032)) ([f2506d0](https://github.com/morluto/rea/commit/f2506d0378a523b44961f17265456b1d3c5e28ee))
 * **artifacts:** share GPU and media asset layout rules ([#15150](https://github.com/morluto/rea/issues/15150)) ([c83031b](https://github.com/morluto/rea/commit/c83031bac5f0a25306d702ee4219d697e226c240))
 * **artifacts:** share macOS package budget returns ([#15816](https://github.com/morluto/rea/issues/15816)) ([1fc6226](https://github.com/morluto/rea/commit/1fc62269e71cd5037b9f5cfb1528db31236b6a9b))
+* **artifacts:** share occurrence fact comparison states ([#16603](https://github.com/morluto/rea/issues/16603)) ([dceb206](https://github.com/morluto/rea/commit/dceb206a3f45a3b827ca55e28fd738b6a832a823))
 * **artifacts:** share recognizer claim mapping ([#15807](https://github.com/morluto/rea/issues/15807)) ([d071d24](https://github.com/morluto/rea/commit/d071d240febdda356d1f8b3f28fdaa28b8970067))
 * **artifacts:** share stored record comparison ([#15493](https://github.com/morluto/rea/issues/15493)) ([e62fb2c](https://github.com/morluto/rea/commit/e62fb2cf494800f9ce716f2cdb450e96cec1b90b))
 * **artifacts:** share unavailable JavaScript evidence construction ([#15821](https://github.com/morluto/rea/issues/15821)) ([26756f3](https://github.com/morluto/rea/commit/26756f3c28f4252da03549440eb0c487e6cbd6e6))
