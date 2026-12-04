@@ -844,6 +844,7 @@
 * **artifacts:** assert exact refusal reasons, limits and cleanup reports ([#15379](https://github.com/morluto/rea/issues/15379)) ([db9a030](https://github.com/morluto/rea/commit/db9a0300208ff52cbb981a0213ff3b60fb1cd6c8))
 * **artifacts:** expect resource_constraint for the ZIP zstd window ceiling ([#15696](https://github.com/morluto/rea/issues/15696)) ([51b91c8](https://github.com/morluto/rea/commit/51b91c873d392f288aa4f98d2db4f19628c2a8bb))
 * **artifacts:** reuse occurrence inventory evidence ([#16108](https://github.com/morluto/rea/issues/16108)) ([4186af1](https://github.com/morluto/rea/commit/4186af1a5e5dadd1c00f790fcbc2a13af82333e0))
+* **artifacts:** share extraction bundle fixture ([#16540](https://github.com/morluto/rea/issues/16540)) ([0ce0bcf](https://github.com/morluto/rea/commit/0ce0bcf0faad60ac67553ce4ab994a1b4f463ac6))
 * **artifacts:** share PackageInfo XAR fixture setup ([#15808](https://github.com/morluto/rea/issues/15808)) ([68d26d5](https://github.com/morluto/rea/commit/68d26d5f4f7b054f61af67078835bdb4efa9b857))
 * **artifacts:** share pre-admission cancellation checks ([#15817](https://github.com/morluto/rea/issues/15817)) ([3fdef14](https://github.com/morluto/rea/commit/3fdef14c431178ec1f22c0059b0463931db1f759))
 * **artifacts:** share prefix recognition fixtures ([#16453](https://github.com/morluto/rea/issues/16453)) ([35230f2](https://github.com/morluto/rea/commit/35230f25871af88b557cd7079a591b1556205dba))
