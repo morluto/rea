@@ -855,6 +855,7 @@
 * **capabilities:** reuse open executable status fixture ([#16025](https://github.com/morluto/rea/issues/16025)) ([7c53f21](https://github.com/morluto/rea/commit/7c53f21da2782ac1885ecc1b613ff4e818ea0f33))
 * **catalog:** share generated catalog fixtures ([#15894](https://github.com/morluto/rea/issues/15894)) ([206ba46](https://github.com/morluto/rea/commit/206ba46e7d9f4787ae72c536b8a95446c94f239a))
 * **ci:** reuse package lane fixture expectations ([#16027](https://github.com/morluto/rea/issues/16027)) ([21fde2f](https://github.com/morluto/rea/commit/21fde2fbfcfa75558dccec9f58241c24f108b1e6))
+* **ci:** select npm for the static context fixture ([#16524](https://github.com/morluto/rea/issues/16524)) ([149378b](https://github.com/morluto/rea/commit/149378bddb71c16b45f60e556ab393205f773e0d))
 * **ci:** share missing timing history assertions ([#16359](https://github.com/morluto/rea/issues/16359)) ([a095642](https://github.com/morluto/rea/commit/a095642e2c7c6b6a62d9d101e769d7dbe8c5c4ed))
 * **ci:** share PR health fixture inputs ([#16292](https://github.com/morluto/rea/issues/16292)) ([5532889](https://github.com/morluto/rea/commit/553288963f12112edcba13292517f2196bf15e49))
 * **ci:** share static task context fixtures ([#16433](https://github.com/morluto/rea/issues/16433)) ([9873058](https://github.com/morluto/rea/commit/9873058a8dd259a88be4aa4bdc8f98cd867c90e7))
