@@ -34,6 +34,7 @@ import {
   BYTE_ENTROPY_PROVIDER,
   DEVICETREE_PROVIDER,
   DWARF_UNITS_PROVIDER,
+  VISUAL_BASIC_PROVIDER,
   NATIVE_TOOLCHAIN_PROVIDER,
   ELF_DEBUG_LINK_PROVIDER,
   ELF_DEPENDENCIES_PROVIDER,
@@ -255,6 +256,7 @@ export const CAPABILITY_DECLARATIONS = {
   desktopBuildComputers: { providers: [] },
   devicetree: singleOperation(DEVICETREE_PROVIDER, "inspect_devicetree"),
   dwarfUnits: singleOperation(DWARF_UNITS_PROVIDER, "inspect_dwarf_units"),
+  visualBasic: singleOperation(VISUAL_BASIC_PROVIDER, "inspect_visual_basic"),
   nativeToolchain: singleOperation(
     NATIVE_TOOLCHAIN_PROVIDER,
     "identify_native_toolchain",
