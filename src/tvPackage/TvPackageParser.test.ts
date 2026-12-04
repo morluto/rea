@@ -81,6 +81,16 @@ const tizenInput = inspectTizenPackageInputSchema.parse({ path: "/app.wgt" });
 const webosInput = inspectWebosPackageInputSchema.parse({ path: "/app.ipk" });
 
 describe("TV package archive fixtures", () => {
+  it("ignores foreign Tizen metadata", async () => {
+    const xml = `<widget xmlns="http://www.w3.org/ns/widgets" xmlns:tizen="http://tizen.org/ns/widgets" xmlns:ext="urn:foreign"><ext:application id="spoof"/><ext:privilege name="spoof"/><tizen:application id="real"/><tizen:privilege name="real"/></widget>`;
+    const result = await parseTizenPackage(
+      await zipFixture([["config.xml", xml]]),
+      tizenInput,
+    );
+    expect(result.config_xml?.tizen_application?.id).toBe("real");
+    expect(result.config_xml?.privileges).toEqual(["real"]);
+  });
+
   it("reports config.xml beyond the entry limit without claiming it is absent", async () => {
     const result = await parseTizenPackage(
       await zipFixture([
@@ -91,6 +101,7 @@ describe("TV package archive fixtures", () => {
     );
     expect(result.config_xml).toBeNull();
     expect(result.coverage.truncated).toBe(true);
+    expect(result.coverage.total_entries).toBe(2);
     expect(result.coverage.limitations).toContain(
       "config.xml appears beyond the max_entries limit and was not parsed.",
     );
@@ -282,7 +293,7 @@ describe("TV package archive fixtures", () => {
 
   it("bounds summary manifest arrays while retaining complete evidence", async () => {
     const many = Array.from({ length: 20 }, (_, i) => `item${i}`);
-    const manifest = `<widget>${many.map((v) => `<privilege name="${v}"/><feature name="${v}"/><access origin="${v}"/><metadata key="${v}" value="v"/><app-control/>`).join("")}</widget>`;
+    const manifest = `<widget xmlns:tizen="http://tizen.org/ns/widgets">${many.map((v) => `<tizen:privilege name="${v}"/><feature name="${v}"/><access origin="${v}"/><tizen:metadata key="${v}" value="v"/><tizen:app-control/>`).join("")}</widget>`;
     const tizen = await parseTizenPackage(
       await zipFixture([["config.xml", manifest]]),
       tizenInput,

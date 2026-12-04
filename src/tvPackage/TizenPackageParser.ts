@@ -6,7 +6,6 @@ import {
   ZIP_READER_OPTIONS,
   isZipFileEntry,
   readBoundedZipMember,
-  throwZipPackageFailure,
   zipEntryNameLimitations,
   zipEntryPath,
   zipListingCoverage,
@@ -19,7 +18,6 @@ import {
   isXmlElement,
   xmlChildElements,
   parseXmlDocumentWithinNodeLimit,
-  xmlFirstChildNamed,
   xmlTrimmedAttribute,
   xmlTrimmedDirectText,
 } from "../domain/xmlDocument.js";
@@ -95,25 +93,46 @@ const xmlDescendantsNamed = (
   return matches;
 };
 
-const xmlChildLocal = (
-  parent: XmlElement,
+const WIDGET_NS = "http://www.w3.org/ns/widgets";
+const TIZEN_NS = "http://tizen.org/ns/widgets";
+
+const matchesConfigElement = (
+  root: XmlElement,
+  element: XmlElement,
   localName: string,
-): XmlElement | null => {
-  const direct = xmlFirstChildNamed(parent, localName);
-  if (direct !== undefined) return direct;
-  for (const child of xmlChildElements(parent)) {
-    if (child.localName === localName) {
-      return child;
-    }
+  namespace: string,
+): boolean => {
+  if (element.localName !== localName) return false;
+  const prefix = element.prefix;
+  if (!prefix) {
+    return (
+      namespace === WIDGET_NS &&
+      (element.namespaceURI === WIDGET_NS || !element.namespaceURI) &&
+      (!root.getAttribute("xmlns") || root.getAttribute("xmlns") === WIDGET_NS)
+    );
   }
-  return null;
+  return (
+    root.getAttribute(`xmlns:${prefix}`) === namespace &&
+    element.namespaceURI === namespace
+  );
 };
 
-const xmlChildrenLocal = (
+const xmlChildrenConfig = (
+  root: XmlElement,
   parent: XmlElement,
   localName: string,
+  namespace: string,
 ): XmlElement[] =>
-  xmlChildElements(parent).filter((child) => child.localName === localName);
+  xmlChildElements(parent).filter((child) =>
+    matchesConfigElement(root, child, localName, namespace),
+  );
+const xmlChildConfig = (
+  root: XmlElement,
+  parent: XmlElement,
+  localName: string,
+  namespace: string,
+): XmlElement | null =>
+  xmlChildrenConfig(root, parent, localName, namespace)[0] ?? null;
 
 const parseSubdomainsAttr = (value: string | null): boolean | null => {
   if (value === null) return null;
@@ -129,9 +148,9 @@ const parseConfigXmlFields = (
 ) => {
   const widgetId = xmlTrimmedAttribute(root, "id");
   const widgetVersion = xmlTrimmedAttribute(root, "version");
-  const nameEl = xmlChildLocal(root, "name");
+  const nameEl = xmlChildConfig(root, root, "name", WIDGET_NS);
   const name = nameEl === null ? null : xmlTrimmedDirectText(nameEl);
-  const contentEl = xmlChildLocal(root, "content");
+  const contentEl = xmlChildConfig(root, root, "content", WIDGET_NS);
   const contentSrc =
     contentEl === null ? null : xmlTrimmedAttribute(contentEl, "src");
   let normalizedContentSrc: string | null = null;
@@ -159,7 +178,7 @@ const parseConfigXmlFields = (
           ? null
           : false;
 
-  const appEl = xmlChildLocal(root, "application");
+  const appEl = xmlChildConfig(root, root, "application", TIZEN_NS);
   const tizenApplication =
     appEl === null
       ? null
@@ -169,13 +188,13 @@ const parseConfigXmlFields = (
           required_version: xmlTrimmedAttribute(appEl, "required_version"),
         };
 
-  const privileges = xmlChildrenLocal(root, "privilege")
+  const privileges = xmlChildrenConfig(root, root, "privilege", TIZEN_NS)
     .map((el) => xmlTrimmedAttribute(el, "name"))
     .filter((v): v is string => v !== null);
-  const features = xmlChildrenLocal(root, "feature")
+  const features = xmlChildrenConfig(root, root, "feature", WIDGET_NS)
     .map((el) => xmlTrimmedAttribute(el, "name"))
     .filter((v): v is string => v !== null);
-  const accessOrigins = xmlChildrenLocal(root, "access")
+  const accessOrigins = xmlChildrenConfig(root, root, "access", WIDGET_NS)
     .map((el) => {
       const origin = xmlTrimmedAttribute(el, "origin");
       if (origin === null) return null;
@@ -185,7 +204,7 @@ const parseConfigXmlFields = (
       };
     })
     .filter((v): v is NonNullable<typeof v> => v !== null);
-  const metadata = xmlChildrenLocal(root, "metadata")
+  const metadata = xmlChildrenConfig(root, root, "metadata", TIZEN_NS)
     .map((el) => {
       const key = xmlTrimmedAttribute(el, "key");
       const value = xmlTrimmedAttribute(el, "value");
@@ -193,14 +212,28 @@ const parseConfigXmlFields = (
       return { key, value };
     })
     .filter((v): v is NonNullable<typeof v> => v !== null);
-  const appControls = xmlChildrenLocal(root, "app-control").map((el) => ({
+  const appControls = xmlChildrenConfig(
+    root,
+    root,
+    "app-control",
+    TIZEN_NS,
+  ).map((el) => ({
     operation: xmlTrimmedAttribute(
-      xmlChildLocal(el, "operation") ?? el,
+      xmlChildConfig(root, el, "operation", TIZEN_NS) ?? el,
       "name",
     ),
-    uri: xmlTrimmedAttribute(xmlChildLocal(el, "uri") ?? el, "name"),
-    mime: xmlTrimmedAttribute(xmlChildLocal(el, "mime") ?? el, "name"),
-    src: xmlTrimmedAttribute(xmlChildLocal(el, "src") ?? el, "name"),
+    uri: xmlTrimmedAttribute(
+      xmlChildConfig(root, el, "uri", TIZEN_NS) ?? el,
+      "name",
+    ),
+    mime: xmlTrimmedAttribute(
+      xmlChildConfig(root, el, "mime", TIZEN_NS) ?? el,
+      "name",
+    ),
+    src: xmlTrimmedAttribute(
+      xmlChildConfig(root, el, "src", TIZEN_NS) ?? el,
+      "name",
+    ),
   }));
 
   return {
@@ -342,7 +375,16 @@ const readConfig = async (state: TizenArchiveState) => {
           lineEndings: "normalize",
         });
         const widgetRoot =
-          doc.ok && doc.value.documentElement?.localName === "widget"
+          doc.ok &&
+          doc.value.documentElement?.localName === "widget" &&
+          ((!doc.value.documentElement.prefix &&
+            (!doc.value.documentElement.namespaceURI ||
+              doc.value.documentElement.namespaceURI === WIDGET_NS)) ||
+            (!!doc.value.documentElement.prefix &&
+              doc.value.documentElement.namespaceURI === WIDGET_NS &&
+              doc.value.documentElement.getAttribute(
+                `xmlns:${doc.value.documentElement.prefix}`,
+              ) === WIDGET_NS))
             ? doc.value.documentElement
             : null;
         if (widgetRoot === null) {
@@ -549,12 +591,12 @@ const finishArchive = async (
   state: TizenArchiveState,
   reader: ZipReader<Uint8Array>,
   archive: {
-    rawEntries: Parameters<typeof zipLocalRecord>[0][];
+    records: ReturnType<typeof zipLocalRecord>[];
     bytes: Uint8Array;
     totalEntries: number;
   },
 ): Promise<ParsedTizenArchive> => {
-  const { rawEntries, bytes, totalEntries } = archive;
+  const { records, bytes, totalEntries } = archive;
   const {
     interestingItems,
     input,
@@ -579,7 +621,7 @@ const finishArchive = async (
     reader.directoryOffset === undefined
       ? undefined
       : await accountZipMemberRegion(
-          rawEntries.map(zipLocalRecord),
+          records,
           reader.directoryOffset,
           (at, length) => Promise.resolve(bytes.subarray(at, at + length)),
         ),
@@ -627,13 +669,14 @@ const finishArchive = async (
 };
 
 const createArchiveState = (
-  rawEntries: Parameters<typeof zipLocalRecord>[0][],
+  fileEntries: FileEntry[],
+  totalEntries: number,
+  seenPaths: Set<string>,
+  duplicatePaths: Set<string>,
   bytes: Uint8Array,
   input: InspectTizenPackageInput,
   signal?: AbortSignal,
 ): { state: TizenArchiveState; totalEntries: number } => {
-  const fileEntries = rawEntries.filter(isZipFileEntry);
-  const totalEntries = fileEntries.length;
   const truncated = totalEntries > input.max_entries;
   const selectedEntries = fileEntries.slice(0, input.max_entries);
 
@@ -648,16 +691,8 @@ const createArchiveState = (
   }
 
   const readMember = createMemberReader(bytes, signal);
-  const seenPaths = new Set<string>();
-  const duplicatePaths = new Set<string>();
-  for (const entry of fileEntries) {
-    const path = tvPackageLogicalPath(zipEntryPath(entry));
-    if (seenPaths.has(path)) {
-      duplicatePaths.add(path);
-      limitations.add(TIZEN_LIMITATIONS.duplicatePath(path));
-    }
-    seenPaths.add(path);
-  }
+  for (const path of duplicatePaths)
+    limitations.add(TIZEN_LIMITATIONS.duplicatePath(path));
   const memberPaths = new Set<string>();
   const contents: TizenPackage["contents"] = [];
   const entryByLogicalPath = new Map<string, FileEntry>();
@@ -712,13 +747,26 @@ export const parseTizenPackage = async (
 
   const reader = new ZipReader(new Uint8ArrayReader(bytes), ZIP_READER_OPTIONS);
   try {
-    const rawEntries = await reader
-      .getEntries()
-      .catch((cause: unknown) =>
-        throwZipPackageFailure(cause, TIZEN_PACKAGE_FORMAT, "Tizen package"),
-      );
-    const { state, totalEntries } = createArchiveState(
-      rawEntries,
+    const records: ReturnType<typeof zipLocalRecord>[] = [];
+    const fileEntries: FileEntry[] = [];
+    const seenPaths = new Set<string>();
+    const duplicatePaths = new Set<string>();
+    let totalEntries = 0;
+    for await (const entry of reader.getEntriesGenerator()) {
+      signal?.throwIfAborted();
+      records.push(zipLocalRecord(entry));
+      if (!isZipFileEntry(entry)) continue;
+      totalEntries += 1;
+      if (fileEntries.length < input.max_entries) fileEntries.push(entry);
+      const path = tvPackageLogicalPath(zipEntryPath(entry));
+      if (seenPaths.has(path)) duplicatePaths.add(path);
+      seenPaths.add(path);
+    }
+    const { state } = createArchiveState(
+      fileEntries,
+      totalEntries,
+      seenPaths,
+      duplicatePaths,
       bytes,
       input,
       signal,
@@ -732,7 +780,7 @@ export const parseTizenPackage = async (
     await collectInterestingMembers(state);
 
     return await finishArchive(state, reader, {
-      rawEntries,
+      records,
       bytes,
       totalEntries,
     });
