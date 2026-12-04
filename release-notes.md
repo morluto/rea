@@ -491,6 +491,7 @@
 * **evidence:** share call comparison coverage projection ([#16522](https://github.com/morluto/rea/issues/16522)) ([47c6be0](https://github.com/morluto/rea/commit/47c6be04ee814f1dfeb3392f1e9f0de880d20965))
 * **evidence:** share cleanup observation promotion ([#15825](https://github.com/morluto/rea/issues/15825)) ([ac02fee](https://github.com/morluto/rea/commit/ac02fee207dcabec3e69c5e901a6a3b61e75a544))
 * **evidence:** share composed observation mapping ([#16512](https://github.com/morluto/rea/issues/16512)) ([a0fa9a2](https://github.com/morluto/rea/commit/a0fa9a2618786e090ea96f075192086e78e9169a))
+* **evidence:** share JavaScript fact bucket selection ([#16565](https://github.com/morluto/rea/issues/16565)) ([b8f19d0](https://github.com/morluto/rea/commit/b8f19d07a6ef31e30a9a3078f7b62ea96e1fd1f6))
 * **evidence:** share metadata report subject facts ([#15678](https://github.com/morluto/rea/issues/15678)) ([f147d79](https://github.com/morluto/rea/commit/f147d79efd237e27b3ff49ac38d6694a30a21a9b))
 * **evidence:** share mobile inventory projection setup ([#16503](https://github.com/morluto/rea/issues/16503)) ([e6caca1](https://github.com/morluto/rea/commit/e6caca151f40293612ab766d9ead8c8de96a2e37))
 * **evidence:** share normalized result validation ([#16029](https://github.com/morluto/rea/issues/16029)) ([4a431f9](https://github.com/morluto/rea/commit/4a431f9302624f700bb65d4510c7402d328cfefb))
