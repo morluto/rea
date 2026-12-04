@@ -847,6 +847,7 @@
 * **shortcuts:** share LinkInfo string reading ([#15492](https://github.com/morluto/rea/issues/15492)) ([5716798](https://github.com/morluto/rea/commit/57167985fa4cbd8f990bfc0564cca9191539363f))
 * **signals:** share CLI Evidence verification ([#16170](https://github.com/morluto/rea/issues/16170)) ([1f72e69](https://github.com/morluto/rea/commit/1f72e699e430be477cc787b9bb0c4804dda96782))
 * **signals:** share UART verifier waveform generation ([#16051](https://github.com/morluto/rea/issues/16051)) ([22c7535](https://github.com/morluto/rea/commit/22c7535b7e2742e3aabdf707cba334d513980489))
+* **skill:** share manifest metadata errors ([#16811](https://github.com/morluto/rea/issues/16811)) ([5412f4b](https://github.com/morluto/rea/commit/5412f4baffb12c2e740c3c74f324fec350c0f18b))
 * **snapshot:** share content digest projection ([#15478](https://github.com/morluto/rea/issues/15478)) ([5d00450](https://github.com/morluto/rea/commit/5d004504f37aa9e42c011bcb0147ef53811e48f4))
 * **snapshot:** share provider and workflow entry key assembly ([#16193](https://github.com/morluto/rea/issues/16193)) ([6131c04](https://github.com/morluto/rea/commit/6131c040f0771e3c3b9f6d4c566e2d819a08b203))
 * **source-map:** share segment lower bound ([#15925](https://github.com/morluto/rea/issues/15925)) ([fb084e2](https://github.com/morluto/rea/commit/fb084e21b2e93aead2b5315950287f1ec2af4cea))
