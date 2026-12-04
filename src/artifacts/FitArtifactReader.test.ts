@@ -800,11 +800,41 @@ it("charges every image linked to one range against expanded_bytes", async () =>
   }
 });
 
-/**
- * Bytes after the devicetree and its external image data are not exposed by
- * any entry, so they leave coverage unknown. Only mkimage's zero padding of
- * the last external image, at most 7 bytes, counts as accounted for.
- */
+const alignedExternalKernel = fitFixture({
+  images: [{ name: "kernel", data: FIT_KERNEL }],
+  mode: "offset",
+});
+const unalignedExternalKernel = fitFixture({
+  images: [{ name: "kernel", data: FIT_KERNEL.subarray(0, 997) }],
+  mode: "position",
+});
+// A 108-byte blob distinguishes four- from eight-byte alignment.
+const devicetreeForAlignment = devicetreeFixture({
+  name: "",
+  properties: { xyz: cells(0) },
+});
+const linkedExternalDevicetree = fitFixture({
+  images: [
+    {
+      name: "link",
+      data: Buffer.alloc(0),
+      properties: {
+        "image-data": dtString("fdt"),
+        "data-offset": cells(0),
+        "data-size": cells(devicetreeForAlignment.length),
+        type: dtString("firmware"),
+      },
+    },
+    {
+      name: "fdt",
+      data: devicetreeForAlignment,
+      properties: { type: dtString("flat_dt") },
+    },
+  ],
+  mode: "offset",
+});
+
+/** Only exact mkimage padding of the last external image accounts for trailing bytes. */
 it.each([
   {
     name: "embedded with trailing bytes",
@@ -837,10 +867,34 @@ it.each([
     complete: false,
   },
   {
-    name: "external with mkimage padding",
+    name: "linked external devicetree with mkimage padding",
+    fit: linkedExternalDevicetree,
+    trailing: Buffer.alloc(4),
+    complete: true,
+  },
+  {
+    name: "external devicetree with too many zero bytes",
     fit: FIT_EXTERNAL,
     trailing: Buffer.alloc(7),
+    complete: false,
+  },
+  {
+    name: "aligned external image with an extra zero byte",
+    fit: alignedExternalKernel,
+    trailing: Buffer.alloc(1),
+    complete: false,
+  },
+  {
+    name: "positioned external image with exact mkimage padding",
+    fit: unalignedExternalKernel,
+    trailing: Buffer.alloc(3),
     complete: true,
+  },
+  {
+    name: "positioned external image with short padding",
+    fit: unalignedExternalKernel,
+    trailing: Buffer.alloc(2),
+    complete: false,
   },
   {
     name: "position with trailing bytes",

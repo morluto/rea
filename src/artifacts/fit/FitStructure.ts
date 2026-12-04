@@ -58,8 +58,8 @@ export interface FitStructure {
   readonly limitations: string[];
   /** The first byte after the devicetree and every external image range. */
   readonly extent: number;
-  /** Whether any image stores its data outside the devicetree. */
-  readonly externalData: boolean;
+  /** Bytes mkimage's default alignment would add after the last external image. */
+  readonly trailingPaddingBytes: number;
 }
 
 interface FitLayout {
@@ -461,11 +461,11 @@ const assertImageDataLinks = (
   }
 };
 
-/** External ranges may not overlap the devicetree or each other, except linked shares. */
-const assertDisjoint = (
+/** Establish the external extent while rejecting overlaps outside linked shares. */
+const checkedFitExtent = (
   images: readonly FitImageDeclaration[],
   totalsize: number,
-): void => {
+): Pick<FitStructure, "extent" | "trailingPaddingBytes"> => {
   const owner = (image: FitImageDeclaration): string =>
     image.metadata.image_data ?? image.name;
   const ranges = images
@@ -482,8 +482,11 @@ const assertDisjoint = (
         previous.start === image.start &&
         previous.size === image.size &&
         owner(previous) === owner(image)
-      )
+      ) {
+        // Alignment belongs to the image that owns the stored bytes.
+        if (image.metadata.image_data === null) previous = image;
         continue;
+      }
       throw formatFailure(
         `image data overlaps: /images/${image.name} and ${previous === undefined ? "the FIT devicetree" : `/images/${previous.name}`}`,
       );
@@ -491,6 +494,13 @@ const assertDisjoint = (
     previous = image;
     end = image.start + image.size;
   }
+  // mkimage -E aligns the final image's size before writing the external data.
+  const alignment = previous?.metadata.type === "flat_dt" ? 8 : 4;
+  const size = previous?.size ?? 0;
+  return {
+    extent: end,
+    trailingPaddingBytes: (alignment - (size % alignment)) % alignment,
+  };
 };
 
 const fitConfiguration = (
@@ -630,14 +640,7 @@ export const readFitStructure = (
     imageDeclaration(layout, node, index),
   );
   assertImageDataLinks(images, fdt);
-  assertDisjoint(images, totalsize);
-  const external = images.filter(
-    (image) => image.metadata.data_source !== "embedded",
-  );
-  const extent = external.reduce(
-    (end, image) => Math.max(end, image.start + image.size),
-    totalsize,
-  );
+  const extent = checkedFitExtent(images, totalsize);
   const facts: FitFacts = {
     fdt,
     reader,
@@ -646,8 +649,7 @@ export const readFitStructure = (
   return {
     images,
     limitations: facts.limitations,
-    extent,
-    externalData: external.length > 0,
+    ...extent,
     metadata: {
       kind: "fit",
       fdt_version: tree.header.version,

@@ -32,13 +32,6 @@ import { readFileHandleChunks } from "../filesystem/readFileHandleChunks.js";
 import { readFileHandleRange } from "../filesystem/readFileHandleRange.js";
 import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
 
-/**
- * mkimage -E pads the last external image with zeros to its alignment: 4
- * bytes, or 8 for a flat_dt image. A larger `-B` block size pads further, and
- * those bytes are reported like any other byte after the FIT.
- */
-const MKIMAGE_MAX_TRAILING_PADDING = 7;
-
 /** An open carrier and the check that keeps a read bound to an active reader. */
 interface FitCarrierRead {
   readonly handle: Pick<FileHandle, "read">;
@@ -51,27 +44,30 @@ interface FitCarrierRead {
  */
 const unexposedTrailingBytes = async (
   { handle, assertActive }: FitCarrierRead,
-  { extent, externalData }: Pick<FitStructure, "extent" | "externalData">,
+  {
+    extent,
+    trailingPaddingBytes,
+  }: Pick<FitStructure, "extent" | "trailingPaddingBytes">,
   fileSize: number,
 ): Promise<string | undefined> => {
   const trailing = fileSize - extent;
   if (trailing <= 0) return undefined;
-  if (externalData && trailing <= MKIMAGE_MAX_TRAILING_PADDING) {
+  if (trailing === trailingPaddingBytes) {
     const padding = await readFileHandleRange(
       handle,
       extent,
       trailing,
       assertActive,
     );
-    if (padding.every((byte) => byte === 0)) return undefined;
+    if (padding.length === trailing && padding.every((byte) => byte === 0))
+      return undefined;
   }
   return `${String(trailing)} byte(s) after the FIT devicetree and its external image data, starting at offset ${String(extent)}, were not exposed as entries.`;
 };
 
 /**
- * Coverage is complete when every image field decoded and every byte of the
- * file belongs to the devicetree or an image. Each reason travels with the
- * status, so a coverage consumer can name the field or the unexposed range.
+ * Unreadable image fields and unexplained bytes after the FIT both leave
+ * coverage unknown. Keep each reason beside the status.
  */
 const fitCoverage = async (
   carrier: FitCarrierRead,
