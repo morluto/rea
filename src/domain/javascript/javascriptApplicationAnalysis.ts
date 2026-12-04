@@ -1,6 +1,9 @@
 import { z } from "zod";
 import { javaScriptRouteInventorySchema } from "./javascriptRouteInventory.js";
-import { canBorrowParsedJsonSnapshot } from "../immutableJson.js";
+import {
+  canBorrowParsedJsonSnapshot,
+  isImmutableJsonSnapshot,
+} from "../immutableJson.js";
 
 import {
   javascriptApplicationGraphSchema,
@@ -218,6 +221,10 @@ const isValidatedImmutableResult = (
   input !== null &&
   validatedImmutableResults.has(input);
 
+// Fast-path results this parser returned. Only one its owner has since sealed
+// may be admitted below; a sealed copy or other sealed JSON never is.
+const ownedFastPathResults = new WeakSet<object>();
+
 /** Reuse exact owned graphs while validating metadata and cross-graph bindings. */
 export function* parseOwnedJavaScriptApplicationAnalysisSteps(
   input: unknown,
@@ -234,6 +241,7 @@ export function* parseOwnedJavaScriptApplicationAnalysisSteps(
     if (issues.length > 0) throw new z.ZodError(issues);
     // Keep this existing fast path and its metadata normalization. Rewalking
     // already owned graphs just to borrow the wrapper would add full-graph work.
+    ownedFastPathResults.add(prepared.data);
     return prepared.data;
   }
   const result = javascriptApplicationAnalysisResultSchema.parse(input);
@@ -246,6 +254,19 @@ export function* parseOwnedJavaScriptApplicationAnalysisSteps(
   }
   return result;
 }
+
+/**
+ * Admit this parser's own fast-path result once its owner has sealed it, so a
+ * later parse of that exact snapshot returns it without comparing whole graphs.
+ */
+export const admitSealedOwnedJavaScriptApplicationResult = (
+  result: JavaScriptApplicationAnalysisResult,
+): boolean => {
+  if (!ownedFastPathResults.has(result) || !isImmutableJsonSnapshot(result))
+    return false;
+  validatedImmutableResults.add(result);
+  return true;
+};
 
 /** Parsed public JavaScript application analysis request. */
 export type AnalyzeJavaScriptApplicationInput = z.infer<

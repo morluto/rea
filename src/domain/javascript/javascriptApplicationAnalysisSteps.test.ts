@@ -2,8 +2,12 @@ import { describe, expect, it } from "vitest";
 import { z } from "zod";
 
 import { JAVASCRIPT_APPLICATION_EVIDENCE_EXAMPLE } from "../../contracts/javascript/javascriptRuntimeReconciliationExample.js";
-import { freezeJsonSnapshot } from "../immutableJson.js";
 import {
+  freezeJsonSnapshot,
+  freezeOwnedJsonSnapshotSteps,
+} from "../immutableJson.js";
+import {
+  admitSealedOwnedJavaScriptApplicationResult,
   javascriptApplicationAnalysisResultSchema,
   parseOwnedJavaScriptApplicationAnalysisSteps,
 } from "./javascriptApplicationAnalysis.js";
@@ -72,6 +76,40 @@ describe("immutable JavaScript result reuse", () => {
       expect(parsed.limitations).not.toBe(parsed.graph.limitations);
     }
   });
+
+  it("returns its own fast-path result as is once the owner admits it sealed", () => {
+    const owned = complete(
+      parseOwnedJavaScriptApplicationAnalysisSteps(ownedExample()),
+    );
+    expect(admitSealedOwnedJavaScriptApplicationResult(owned)).toBe(false);
+    expect(
+      complete(parseOwnedJavaScriptApplicationAnalysisSteps(owned)),
+    ).not.toBe(owned);
+    complete(freezeOwnedJsonSnapshotSteps(owned));
+    expect(admitSealedOwnedJavaScriptApplicationResult(owned)).toBe(true);
+    for (let repeat = 0; repeat < 2; repeat += 1)
+      expect(
+        complete(parseOwnedJavaScriptApplicationAnalysisSteps(owned)),
+      ).toBe(owned);
+  });
+
+  it.each(["a sealed copy", "an imported result"])(
+    "never admits %s the parser did not return",
+    (kind) => {
+      const owned = complete(
+        parseOwnedJavaScriptApplicationAnalysisSteps(ownedExample()),
+      );
+      const input =
+        kind === "a sealed copy"
+          ? freezeJsonSnapshot({ ...owned })
+          : freezeJsonSnapshot(example());
+      expect(admitSealedOwnedJavaScriptApplicationResult(input)).toBe(false);
+      if (kind === "a sealed copy")
+        expect(
+          complete(parseOwnedJavaScriptApplicationAnalysisSteps(input)),
+        ).not.toBe(input);
+    },
+  );
 
   it.each(["hidden-extra", "changed-enumerability"])(
     "preserves parsed results when the source has %s normalization",
