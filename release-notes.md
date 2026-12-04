@@ -354,6 +354,7 @@
 * **binary:** share guid text formatting ([#15670](https://github.com/morluto/rea/issues/15670)) ([83785b0](https://github.com/morluto/rea/commit/83785b0b97cbb90f7d72f50455d86e766bc235b0))
 * **binary:** share raw load address projection ([#15901](https://github.com/morluto/rea/issues/15901)) ([c6aa2a0](https://github.com/morluto/rea/commit/c6aa2a0f858553f4442864180161cac72d8e4999))
 * **bink:** share table layout results ([#15736](https://github.com/morluto/rea/issues/15736)) ([67a4531](https://github.com/morluto/rea/commit/67a4531be25d7bf393178c08007e3857eb47c1ad))
+* **browser:** pass retained trace rows and filters directly ([#16673](https://github.com/morluto/rea/issues/16673)) ([0171965](https://github.com/morluto/rea/commit/01719650d3f698b9c122147e10fcf7e9e418add3))
 * **browser:** reuse aligned step comparison context ([#16666](https://github.com/morluto/rea/issues/16666)) ([4cf68e6](https://github.com/morluto/rea/commit/4cf68e60346daba3a927960a82e61776ce5294e8))
 * **browser:** share accessibility focus summary construction ([#16542](https://github.com/morluto/rea/issues/16542)) ([f3fb125](https://github.com/morluto/rea/commit/f3fb125428181ec77f010c87191592d3085cd05f))
 * **browser:** share capture dimension result assembly ([#15988](https://github.com/morluto/rea/issues/15988)) ([f8eea84](https://github.com/morluto/rea/commit/f8eea8407662515c637de11010a9cfe69cd94e29))
