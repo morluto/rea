@@ -184,6 +184,8 @@ export const modelArtifactObjectSchema = z.strictObject({
 
 /** Facts proven before an interrupted model read reached final file identity checks. */
 export const modelArtifactPartialTensorSchema = modelTensorSchema.extend({
+  // Partial tensors are GGUF directory rows, which always declare a data offset.
+  data_offset: modelTensorSchema.shape.data_offset.unwrap(),
   file_offset: modelTensorSchema.shape.file_offset.nullable(),
   storage_validation: z.enum([
     ...modelTensorSchema.shape.storage_validation.options,
