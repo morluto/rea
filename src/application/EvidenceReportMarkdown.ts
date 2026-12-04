@@ -63,6 +63,9 @@ export const renderEvidenceReportMarkdown = (
   const retained = new Set(
     bundle.records.map(({ evidence_id }) => evidence_id),
   );
+  const labels = new Map(
+    bundle.records.map((record) => [record.evidence_id, subjectLabel(record)]),
+  );
   const latest = latestUnknownRevisions(bundle.unknowns);
   const lines: string[] = [
     "# REA Evidence report",
@@ -71,22 +74,30 @@ export const renderEvidenceReportMarkdown = (
       "This report is a summary. The bundle is the complete record: use the Evidence IDs below to read any finding in full.",
     "",
     `- Evidence records: ${bundle.records.length.toString()}`,
-    `- Questions still open: ${latest.filter(({ status }) => status !== "resolved").length.toString()} of ${latest.length.toString()}`,
+    `- Questions still open: ${latest.filter(({ status }) => status === "open" || status === "investigating" || status === "blocked").length.toString()} of ${latest.length.toString()}`,
     `- Evidence format revision: ${code(String(bundle.evidence_format))}`,
     "",
   ];
-  append(lines, targetSection(bundle));
+  append(lines, targetSection(bundle, labels));
   append(lines, providerSection(bundle));
   append(lines, confidenceSummary(bundle.records));
   append(lines, questionSections(latest, retained));
-  append(lines, recordSections(bundle.records, retained, source.recordCommand));
+  append(
+    lines,
+    recordSections(bundle.records, retained, source.recordCommand, labels),
+  );
   return `${lines.join("\n").trimEnd()}\n`;
 };
 
-const targetSection = (bundle: EvidenceBundle): string[] => {
+type SubjectLabel = ReturnType<typeof subjectLabel>;
+
+const targetSection = (
+  bundle: EvidenceBundle,
+  labels: ReadonlyMap<string, SubjectLabel>,
+): string[] => {
   const targets = new Map<string, string>();
   for (const record of bundle.records) {
-    const label = subjectLabel(record);
+    const label = labels.get(record.evidence_id)!;
     targets.set(label.key, label.text);
   }
   if (targets.size === 0) return [];
@@ -136,7 +147,13 @@ const questionSections = (
   retained: ReadonlySet<string>,
 ): string[] => {
   if (latest.length === 0) return [];
-  const open = latest.filter(({ status }) => status !== "resolved");
+  const open = latest.filter(
+    ({ status }) =>
+      status === "open" || status === "investigating" || status === "blocked",
+  );
+  const contradicted = latest.filter(
+    ({ status }) => status === "contradicted",
+  );
   const resolved = latest.filter(({ status }) => status === "resolved");
   const lines: string[] = [];
   if (open.length > 0) {
@@ -147,6 +164,16 @@ const questionSections = (
       "",
     );
     for (const unknown of open) append(lines, questionEntry(unknown, retained));
+  }
+  if (contradicted.length > 0) {
+    lines.push(
+      "## Contradicted questions",
+      "",
+      "These questions were answered negatively by the Evidence.",
+      "",
+    );
+    for (const unknown of contradicted)
+      append(lines, questionEntry(unknown, retained));
   }
   if (resolved.length > 0) {
     lines.push("## Resolved questions", "");
@@ -163,7 +190,7 @@ const questionEntry = (
   const lines = [
     `### ${prose(unknown.question)}`,
     "",
-    `- Status: ${unknown.status}; severity: ${unknown.severity}; area: ${prose(unknown.domain)}`,
+    `- Status: ${prose(unknown.status)}; severity: ${prose(unknown.severity)}; area: ${prose(unknown.domain)}`,
     `- Question ID: ${code(unknown.unknown_id)} (revision ${unknown.revision.toString()})`,
   ];
   if (unknown.supporting_evidence_ids.length > 0)
@@ -176,7 +203,7 @@ const questionEntry = (
     );
   if (unknown.resolution !== null) {
     lines.push(
-      `- Resolution: ${unknown.resolution.disposition}. ${prose(unknown.resolution.rationale)}`,
+      `- Resolution: ${prose(unknown.resolution.disposition)}. ${prose(unknown.resolution.rationale)}`,
     );
     if (unknown.resolution.evidence_ids.length > 0)
       lines.push(
@@ -196,12 +223,13 @@ const recordSections = (
   records: readonly Evidence[],
   retained: ReadonlySet<string>,
   recordCommand: string,
+  labels: ReadonlyMap<string, SubjectLabel>,
 ): string[] => {
   if (records.length === 0) return [];
   const lines: string[] = [
     "## Evidence records",
     "",
-    "To read a record in full, replace `<evidence ID>` in this command with its Evidence ID:",
+    "To read a record in full, replace `<evidence ID>` in this POSIX-shell command with its Evidence ID:",
     "",
     "```bash",
     recordCommand,
@@ -215,7 +243,8 @@ const recordSections = (
     if (selected.length === 0) continue;
     const heading = CONFIDENCE_HEADINGS[confidence];
     lines.push(`### ${heading.title}`, "", heading.meaning, "");
-    for (const record of selected) append(lines, recordEntry(record, retained));
+    for (const record of selected)
++      append(lines, recordEntry(record, retained, labels));
   }
   return lines;
 };
@@ -223,14 +252,15 @@ const recordSections = (
 const recordEntry = (
   record: Evidence,
   retained: ReadonlySet<string>,
+  labels: ReadonlyMap<string, SubjectLabel>,
 ): string[] => {
   const lines = [
     `<a id="${record.evidence_id}"></a>`,
     "",
-    `#### ${code(record.operation)} on ${subjectLabel(record).text}`,
+    `#### ${code(record.operation)} on ${labels.get(record.evidence_id)!.text}`,
     "",
     `- Evidence ID: ${code(record.evidence_id)}`,
-    `- Provider: ${prose(record.provider.name)}${record.provider.version === null ? "" : ` ${code(record.provider.version)}`}; authority: ${record.authority}`,
+    `- Provider: ${prose(record.provider.name)}${record.provider.version === null ? "" : ` ${code(record.provider.version)}`}; authority: ${prose(record.authority)}`,
   ];
   if (record.locations.length > 0)
     lines.push(`- Locations: ${record.locations.map(locationText).join(", ")}`);
@@ -289,10 +319,10 @@ const subjectLabel = (
       const facts =
         identity.kind === "file"
           ? [
-              identity.format,
+              code(identity.format),
               ...(identity.architecture === null
                 ? []
-                : [identity.architecture]),
+                : [code(identity.architecture)]),
               ...(identity.selection === null
                 ? []
                 : [`selection ${code(JSON.stringify(identity.selection))}`]),
@@ -306,21 +336,26 @@ const subjectLabel = (
       };
     }
     case "url":
-      return { key: `url:${identity.url}`, text: `URL ${code(identity.url)}` };
+      return {
+        key: targetIdentityKey(identity),
+        text: `URL ${code(identity.url)}`,
+      };
     case "process":
       return {
-        key: `process:${identity.pid.toString()}:${identity.start_time}`,
-        text: `process ${identity.pid.toString()}`,
+        key: targetIdentityKey(identity),
+        text:
+          `process ${identity.pid.toString()} (started ${code(identity.start_time)}` +
+          `${identity.executable_sha256 === null ? "" : `, executable SHA-256 ${code(identity.executable_sha256)}`})`,
       };
     case "session":
       return {
-        key: `session:${identity.session_kind}:${identity.id}`,
-        text: `${identity.session_kind} session ${code(identity.id)}`,
+        key: targetIdentityKey(identity),
+        text: `${prose(identity.session_kind)} session ${code(identity.id)}`,
       };
     case "unknown":
       return {
-        key: `unknown:${identity.reason}`,
-        text: `an unidentified target (${identity.reason})`,
+        key: targetIdentityKey(identity),
+        text: `an unidentified target (${prose(identity.reason)})`,
       };
   }
 };
@@ -352,8 +387,8 @@ const evidenceLinks = (
     )
     .join(", ");
 
-/** The latest revision of each question, most severe and still-open first. */
-const latestUnknownRevisions = (
+/** The latest revision of each question, most severe first. */
+export const latestUnknownRevisions = (
   unknowns: readonly ResidualUnknown[],
 ): ResidualUnknown[] =>
   [...groupUnknownHistories(unknowns).values()]
@@ -365,7 +400,11 @@ const latestUnknownRevisions = (
     .sort(
       (left, right) =>
         SEVERITY_ORDER[left.severity] - SEVERITY_ORDER[right.severity] ||
-        (left.unknown_id < right.unknown_id ? -1 : 1),
+        (left.unknown_id < right.unknown_id
+          ? -1
+          : left.unknown_id > right.unknown_id
+            ? 1
+            : 0),
     );
 
 /** Fence text as one inline code span; line breaks become spaces. */
