@@ -5,6 +5,7 @@ import {
   apktoolResultSchemas,
   stringTableSchema,
   type ApktoolDecodeResult,
+  type StringTable,
 } from "../apktool/apktoolResourceAnalysis.js";
 import { apktoolResourcesViewRequestSchema } from "../apktool/apktoolResourcesQuery.js";
 import { isRecord } from "../../kernel/isRecord.js";
@@ -74,6 +75,14 @@ const readReport = createAnalysisViewResultReader(decodeSchema);
 
 type StringRow = z.output<typeof apktoolStringRowSchema>;
 
+const decodedTables = (report: ApktoolDecodeResult) =>
+  report.string_tables ?? [report];
+
+const summarizeTable = ({ strings, ...table }: StringTable) => ({
+  ...table,
+  returned_count: strings.length,
+});
+
 /**
  * Every decoded string with the table it came from, built once per retained
  * decode. A decode that reported string_tables owns its rows there; otherwise
@@ -83,10 +92,7 @@ const decodedRows = new WeakMap<ApktoolDecodeResult, readonly StringRow[]>();
 const stringRows = (report: ApktoolDecodeResult): readonly StringRow[] => {
   const known = decodedRows.get(report);
   if (known !== undefined) return known;
-  const tables = report.string_tables ?? [
-    { locale: report.locale, strings: report.strings },
-  ];
-  const rows = tables.flatMap((table) =>
+  const rows = decodedTables(report).flatMap((table) =>
     table.strings.map((row) => ({ locale: table.locale, ...row })),
   );
   decodedRows.set(report, rows);
@@ -108,10 +114,7 @@ const summarize = (
     ...(string_tables === undefined
       ? {}
       : {
-          string_tables: string_tables.map(({ strings: rows, ...table }) => ({
-            ...table,
-            returned_count: rows.length,
-          })),
+          string_tables: string_tables.map(summarizeTable),
         }),
   };
 };
@@ -131,11 +134,7 @@ const stringsPage = <Shared extends object>(
   const rows = stringRows(report);
   const locales = filterSet(view.locales);
   if (locales !== undefined) {
-    const decoded = new Set(
-      (report.string_tables ?? [{ locale: report.locale }]).map(
-        (table) => table.locale,
-      ),
-    );
+    const decoded = new Set(decodedTables(report).map((table) => table.locale));
     const missing = [...locales].filter((locale) => !decoded.has(locale));
     if (missing.length > 0)
       return invalidAnalysisView(
@@ -159,11 +158,10 @@ const stringsPage = <Shared extends object>(
     facet: "strings" as const,
     view,
     // Each selected table's own completeness travels with every page.
-    tables: (report.string_tables ?? []).flatMap(
-      ({ strings: tableRows, ...table }) =>
-        locales === undefined || locales.has(table.locale)
-          ? [{ ...table, returned_count: tableRows.length }]
-          : [],
+    tables: (report.string_tables ?? []).flatMap((table) =>
+      locales === undefined || locales.has(table.locale)
+        ? [summarizeTable(table)]
+        : [],
     ),
     decode_coverage: report.coverage,
   };
