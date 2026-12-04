@@ -32,6 +32,7 @@
 * **api-contract:** resolve same-document OpenAPI path item references ([#15966](https://github.com/morluto/rea/issues/15966)) ([d318d75](https://github.com/morluto/rea/commit/d318d752a598a3389b9ddfeb9c414e04d878f732))
 * **artifacts:** extract stored Unix ar members ([#15248](https://github.com/morluto/rea/issues/15248)) ([dd52af8](https://github.com/morluto/rea/commit/dd52af8c92d614a02f13270bb6ac64aa2262406a))
 * **artifacts:** inspect and extract MCUboot firmware images ([#15414](https://github.com/morluto/rea/issues/15414)) ([6c62768](https://github.com/morluto/rea/commit/6c627682ba89e7c6319818f6458ac0ace9927f92))
+* **artifacts:** inspect MetaTrader EX4 and EX5 program headers and resources ([#16501](https://github.com/morluto/rea/issues/16501)) ([a37994b](https://github.com/morluto/rea/commit/a37994b3e83a392620e4b2ef98c4790de15cba09))
 * **artifacts:** inspect SWF and extract embedded payloads ([#15264](https://github.com/morluto/rea/issues/15264)) ([3e3c2ba](https://github.com/morluto/rea/commit/3e3c2ba1cca0b65e53f3e194c70d24cffb75a55a)), refs [#3614](https://github.com/morluto/rea/issues/3614)
 * **artifacts:** inventory Android super image metadata ([#14928](https://github.com/morluto/rea/issues/14928)) ([a5aee4f](https://github.com/morluto/rea/commit/a5aee4f9e954e68496b0e50d377dab79baae29cf))
 * **artifacts:** inventory standalone Unix ar archives offline ([#15224](https://github.com/morluto/rea/issues/15224)) ([bd6ff67](https://github.com/morluto/rea/commit/bd6ff678c4e73aedf2a096e3e8bc35bc5554e6df))
