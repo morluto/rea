@@ -1,4 +1,4 @@
-import { analysisViewPageFields } from "./analysisViewPageFields.js";
+import { analysisViewPageFields, facetPage } from "./analysisViewPageFields.js";
 import { z } from "zod";
 import {
   qlogCaptureFactsSchema,
@@ -84,11 +84,6 @@ const streamSummarySchema = streamSchema
     covered_range_count: z.int().nonnegative(),
     reported_final_size_count: z.int().nonnegative(),
   });
-const facetPage = <Facet extends string, Items extends z.ZodType>(
-  facet: Facet,
-  items: Items,
-) => z.strictObject({ facet: z.literal(facet), items });
-
 /** Each page advertises exactly the retained item contract for its facet. */
 export const qlogViewPageSchema = z.discriminatedUnion("facet", [
   facetPage("traces", z.array(traceSummarySchema)),
