@@ -308,6 +308,7 @@ For exact options, prerequisites and result contracts:
 - [Installation and setup](docs/getting-started/installation.md): agent registration, provider configuration, updates and uninstall.
 - [Readiness and troubleshooting](docs/getting-started/installation.md#check-readiness-for-your-task): diagnose one agent or analysis engine.
 - [CLI and Evidence](docs/getting-started/cli.md): commands, provider selection, snapshots, import/export and exit statuses.
+- [Open-source decompilers and analyzers](docs/open-source-decompilers.md): compare tools by artifact format and understand their limits.
 - [MCP contracts](docs/reference/mcp-contracts.md) and [agent prompts](docs/getting-started/mcp-prompts.md): tool results, sessions and guided investigations.
 - [Tool catalog](docs/reference/mcp-contracts.md#generated-catalog): generated inventory of tools, providers and CLI commands.
 

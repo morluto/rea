@@ -266,6 +266,7 @@ npx rea-agents@latest setup
 - [安装与设置](../getting-started/installation.md)：智能体注册、提供方配置、更新和卸载。
 - [就绪检查与故障排查](../getting-started/installation.md#check-readiness-for-your-task)：诊断特定智能体或分析引擎。
 - [CLI 与 Evidence](../getting-started/cli.md)：命令、提供方选择、快照、导入/导出和退出状态。
+- [开源反编译器与分析工具](../open-source-decompilers.md)
 - [MCP 契约](../reference/mcp-contracts.md)和[智能体提示词](../getting-started/mcp-prompts.md)：工具结果、会话和引导式调查。
 - [工具目录](../reference/mcp-contracts.md#generated-catalog)：构建时生成的工具、提供方和 CLI 命令清单。
 
