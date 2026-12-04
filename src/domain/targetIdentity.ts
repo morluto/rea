@@ -1,4 +1,4 @@
-import canonicalize from "canonicalize";
+import { serializeCanonicalValue } from "./canonicalDigest.js";
 import { z } from "zod";
 
 import type {
@@ -285,7 +285,7 @@ export const binaryTargetIdentity = (
 
 /** The only comparison of two target identities: an RFC 8785 canonical digest. */
 export const targetIdentityKey = (identity: TargetIdentity): string => {
-  const encoded = canonicalize(identity);
+  const encoded = serializeCanonicalValue(identity);
   if (encoded === undefined)
     throw new TypeError("RFC 8785 canonicalization rejected a target identity");
   return `target_${sha256Hex(encoded)}`;
@@ -314,7 +314,7 @@ const coordinateKey = (identity: TargetIdentity): string => {
       : undefined;
   if (identity.kind !== "file" || load === undefined)
     return targetIdentityKey(identity);
-  const encoded = canonicalize({
+  const encoded = serializeCanonicalValue({
     kind: "raw-load-coordinates",
     sha256: identity.sha256,
     format: identity.format,
