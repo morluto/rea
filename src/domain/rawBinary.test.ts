@@ -1054,7 +1054,7 @@ describe("provider language admission", () => {
     });
     expect(isLegacyRawLoad(load)).toBe(false);
     expect(rawLoadIdentity(load)).toEqual({
-      version: 1,
+      version: 2,
       base_address: "0x0",
       provider_language: {
         provider: "ghidra",

@@ -334,7 +334,7 @@ describe("analysis snapshot provider-language raw identity", () => {
       kind: "entry-point",
       entry_point: "0x8c000010",
       raw_load: {
-        version: 1,
+        version: 2,
         base_address: "0x8c000000",
         provider_language: {
           provider: "ghidra",

@@ -125,7 +125,7 @@ describe("provider language pairing", () => {
 describe("provider language persisted shapes", () => {
   const providerLanguage = providerLanguageIdentity(sh4);
   const rawLoad = {
-    version: 1,
+    version: 2,
     base_address: "0x8c000000",
     provider_language: providerLanguage,
     entries: [{ address: "0x8c000010", role: "entry", basis: "caller" }],
@@ -193,6 +193,18 @@ describe("provider language persisted shapes", () => {
       analysisSnapshotTargetSchema.safeParse(snapshotTarget("arm", rawLoad))
         .success,
     ).toBe(false);
+  });
+
+  it("versions raw load identity by its provider language", () => {
+    // Version 1 shipped without provider_language and keeps that shape.
+    for (const load of [
+      { ...rawLoad, version: 1 },
+      { ...rawLoad, version: 2, provider_language: undefined },
+    ])
+      expect(
+        analysisSnapshotTargetSchema.safeParse(snapshotTarget(null, load))
+          .success,
+      ).toBe(false);
   });
 
   it("keeps the provider language opaque in raw load identity", () => {

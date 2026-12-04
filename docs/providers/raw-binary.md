@@ -330,7 +330,8 @@ So REA's claims for a provider language are limited to byte-addressed,
 single-space targets. Of the 177 languages that Ghidra 12.2 lists, deprecated ones excluded, 128 meet
 these conditions. The count was taken on Ghidra 12.1.4; 12.2 lists the same
 languages, and the only definitions it changes (AARCH64, PowerPC and x86)
-declare the same address spaces. The others include Harvard processors such as AVR8, 8051 and PIC;
+declare the same address spaces. The others include Harvard processors such as
+AVR8, 8051 (open 8051 code with `architecture: "8051"` instead) and PIC;
 processors with a second loaded space, such as Z80 and 8085 (`io`), RISC-V
 (`csreg`) and V850 (`sysreg`); and languages whose default space differs from
 their declared size, such as x86 real mode and M16C.
@@ -351,8 +352,10 @@ and the SHA-256 digests of the four definition files:
 | `pspec` | the processor spec that processorspec names        |
 | `cspec` | the compiler spec that the selected compiler names |
 
-- Session and snapshot identity: `raw_load` (`version: 1`) adds
+- Session and snapshot identity: `raw_load` `version: 2` adds
   `provider_language`, with `provider`, `language_id` and `compiler_spec_id`.
+  Every other load keeps `version: 1`, which has no `provider_language`, so REA
+  versions that read only `version: 1` refuse these snapshots.
 - The analysis profile commits `language_selection:
   "caller-provider-language"` and `language_definition` (`version: 1`): the
   declared address size and, for each file, its path in the installation and

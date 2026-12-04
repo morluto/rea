@@ -266,8 +266,8 @@ const providerLanguageImage = () => {
 describe("provider-language shapes beside earlier readers", () => {
   it("are refused by the segments and raw_load readers that predate them", () => {
     // Readers before provider_language required a family in segments images
-    // and admitted no other raw_load key; they refuse these instead of
-    // misreading them.
+    // and read raw_load version 1 only, which admits no other key; they
+    // refuse these instead of misreading them.
     const { target, image } = providerLanguageImage();
     expect(nativeLoadImageSchema.safeParse(image).success).toBe(true);
     expect(
@@ -278,9 +278,11 @@ describe("provider-language shapes beside earlier readers", () => {
     const selection = snapshotTarget(target).identity.selection;
     if (selection?.kind !== "entry-point" || selection.raw_load === undefined)
       throw new Error("expected a raw load identity");
+    expect(selection.raw_load.version).toBe(2);
+    const { provider_language: _, ...released } = rawLoadIdentitySchema.shape;
     expect(
-      rawLoadIdentitySchema
-        .omit({ provider_language: true })
+      z
+        .strictObject({ ...released, version: z.literal(1) })
         .safeParse(selection.raw_load).success,
     ).toBe(false);
   });

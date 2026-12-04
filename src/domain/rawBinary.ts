@@ -190,25 +190,37 @@ export const rawEntryRoleAndBasis = (
  * Spellings are excluded, and no result retains them yet: summaries, Evidence
  * and snapshots report canonical values only. Coordinate identity is narrower
  * and leaves provenance out. Change `version` whenever the meaning of these
- * values changes.
+ * values changes. Version 1 shipped without `provider_language`, so a load
+ * with one is version 2, which earlier readers refuse; every other load keeps
+ * version 1 and the identity it had.
  */
-export const rawLoadIdentitySchema = z.strictObject({
-  version: z.literal(1),
-  base_address: rawBinaryBaseAddressSchema,
-  architecture_variant: architectureVariantSchema.exactOptional(),
-  provider_language: providerLanguageIdentitySchema.exactOptional(),
-  vector_table_address: rawBinaryVectorTableAddressSchema.exactOptional(),
-  entries: z
-    .array(
-      z.strictObject({
-        address: rawBinaryEntryPointSchema,
-        isa_mode: z.enum(RAW_ENTRY_ISA_MODES).exactOptional(),
-        role: z.enum(RAW_ENTRY_ROLES),
-        basis: z.enum(RAW_ENTRY_BASES),
-      }),
-    )
-    .min(1),
-});
+export const rawLoadIdentitySchema = z
+  .strictObject({
+    version: z.literal([1, 2]),
+    base_address: rawBinaryBaseAddressSchema,
+    architecture_variant: architectureVariantSchema.exactOptional(),
+    provider_language: providerLanguageIdentitySchema.exactOptional(),
+    vector_table_address: rawBinaryVectorTableAddressSchema.exactOptional(),
+    entries: z
+      .array(
+        z.strictObject({
+          address: rawBinaryEntryPointSchema,
+          isa_mode: z.enum(RAW_ENTRY_ISA_MODES).exactOptional(),
+          role: z.enum(RAW_ENTRY_ROLES),
+          basis: z.enum(RAW_ENTRY_BASES),
+        }),
+      )
+      .min(1),
+  })
+  .refine(
+    (identity) =>
+      (identity.version === 2) === (identity.provider_language !== undefined),
+    {
+      message:
+        "raw_load version 2 carries provider_language, and version 1 does not",
+      path: ["version"],
+    },
+  );
 export type RawLoadIdentity = z.infer<typeof rawLoadIdentitySchema>;
 
 export const rawLoadAddressFields = (load: RawBinaryLoad) => ({
@@ -228,7 +240,7 @@ export const rawLoadIdentity = (
   isLegacyRawLoad(load)
     ? undefined
     : {
-        version: 1,
+        version: load.providerLanguage === undefined ? 1 : 2,
         ...rawLoadAddressFields(load),
         ...(load.providerLanguage === undefined
           ? {}

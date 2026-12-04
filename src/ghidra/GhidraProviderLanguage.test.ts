@@ -251,7 +251,7 @@ describe("Ghidra provider language profile", () => {
         files: { sla: { sha256: sha256(FILES["f5.sla"]) } },
       },
       raw_load: {
-        version: 1,
+        version: 2,
         base_address: "0x8c000000",
         provider_language: {
           provider: "ghidra",
