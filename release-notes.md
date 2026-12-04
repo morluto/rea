@@ -1031,6 +1031,7 @@
 * **electron:** report no issue for an omitted include_script_sources ([8be56fc](https://github.com/morluto/rea/commit/8be56fc60980bc181059074ac275b2f91e4d1f60))
 * **elf:** reuse architecture header fixtures ([#15598](https://github.com/morluto/rea/issues/15598)) ([6e8265a](https://github.com/morluto/rea/commit/6e8265ab573ce33f917f575f90e50f279960de07))
 * **elf:** share binary record fixtures ([#15486](https://github.com/morluto/rea/issues/15486)) ([f2e7bb4](https://github.com/morluto/rea/commit/f2e7bb43d7f9ac023dbec10484c5cd3702e473fa))
+* **elf:** share ordered import name expectations ([#16675](https://github.com/morluto/rea/issues/16675)) ([fdbcb29](https://github.com/morluto/rea/commit/fdbcb29c0c4a3f363984d90df825a2ba03fabf8e))
 * **entropy:** share zero-filled file fixtures ([#16366](https://github.com/morluto/rea/issues/16366)) ([16516cd](https://github.com/morluto/rea/commit/16516cd5b321301b1a83c19314eb9f93b5964b2a))
 * **environment-state:** share timestamp-order fixtures ([#15498](https://github.com/morluto/rea/issues/15498)) ([569c4fb](https://github.com/morluto/rea/commit/569c4fbe9614cf2806333344ef9b6d322fe62e3e))
 * **environment:** share bundle export inputs ([#16115](https://github.com/morluto/rea/issues/16115)) ([bbb4a94](https://github.com/morluto/rea/commit/bbb4a949d1b587c57781a7ea04fb4949e7a0bee1))
