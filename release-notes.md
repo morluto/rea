@@ -913,6 +913,7 @@
 * **views:** share page byte reservations ([#15152](https://github.com/morluto/rea/issues/15152)) ([f54b140](https://github.com/morluto/rea/commit/f54b1406c08fede0bca3fa13a5fe39285aaff806))
 * **views:** share parent Evidence identity fields ([#15465](https://github.com/morluto/rea/issues/15465)) ([eac728f](https://github.com/morluto/rea/commit/eac728f39d5daa45654ba29363b13fe45a383973))
 * **views:** share producer summary result construction ([#16714](https://github.com/morluto/rea/issues/16714)) ([5962379](https://github.com/morluto/rea/commit/596237939303e70d81bf5718594d1079524fb5ff))
+* **views:** share qlog trace aggregation ([#16820](https://github.com/morluto/rea/issues/16820)) ([24f5071](https://github.com/morluto/rea/commit/24f507157aef7a8f168b849fd219f4cc39c4fb33))
 * **views:** share remaining passive report schema construction ([#16725](https://github.com/morluto/rea/issues/16725)) ([86801c8](https://github.com/morluto/rea/commit/86801c8e7001be6bd650abb7f901574cfb362963))
 * **views:** share retained view kind admission ([#15693](https://github.com/morluto/rea/issues/15693)) ([5453b7b](https://github.com/morluto/rea/commit/5453b7bc6d22bf3bf7852fa03c659d0b2c9cc19b))
 * **views:** share source-ordered field selection ([#15624](https://github.com/morluto/rea/issues/15624)) ([228b987](https://github.com/morluto/rea/commit/228b9871709713fbc05f07260fcebc7c883636b5))
