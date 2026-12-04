@@ -84,16 +84,25 @@ const STRING_FIELDS = new Map<number, string>([
   [LC.TARGET_TRIPLE, "triple"],
 ]);
 
+const INVALID_NAME =
+  "A Mach-O name is not valid UTF-8; its exact bytes are retained as hexadecimal and its text is unknown.";
+
 const bytesText = (input: Uint8Array, fixed: boolean) => {
   const end = fixed ? input.indexOf(0) : -1;
   const bytes = end < 0 ? input : input.subarray(0, end);
+  const storageHex = fixed ? Buffer.from(input).toString("hex") : null;
   try {
     return {
       text: decodeStrictUtf8(bytes, "preserve"),
       bytesHex: null,
+      storageHex,
     };
   } catch {
-    return { text: null, bytesHex: Buffer.from(bytes).toString("hex") };
+    return {
+      text: null,
+      bytesHex: Buffer.from(bytes).toString("hex"),
+      storageHex,
+    };
   }
 };
 const numberOrNull = (value: bigint): number | null =>
@@ -199,10 +208,7 @@ export const projectMachoBinary = (
     limitations: Set<string>,
   ) => {
     const fact = bytesText(bytes, fixed);
-    if (fact.text === null)
-      limitations.add(
-        "A Mach-O name is not valid UTF-8; its exact bytes are retained as hexadecimal and its text is unknown.",
-      );
+    if (fact.text === null) limitations.add(INVALID_NAME);
     return fact;
   };
   for (const row of binary.commands) {
@@ -222,26 +228,23 @@ export const projectMachoBinary = (
     ) {
       decoded = true;
       const name = textFact(row.segmentName, true, segmentLimitations);
-      if (name.text === null)
-        commandLimitations.add(
-          "A Mach-O name is not valid UTF-8; its exact bytes are retained as hexadecimal and its text is unknown.",
-        );
+      if (name.text === null) commandLimitations.add(INVALID_NAME);
       const repeated = (key: string, index: number, count: number) =>
         count > 1 ? `${key} #${index + 1}` : key;
-      fields[repeated("segname", 0, row.sections.length + 1)] = name.text;
-      fields[`${repeated("segname", 0, row.sections.length + 1)}_storage_hex`] =
-        Buffer.from(row.segmentName).toString("hex");
+      const sectionCount = row.sections.length;
+      const segname = repeated("segname", 0, sectionCount + 1);
+      fields[segname] = name.text;
+      fields[`${segname}_storage_hex`] = name.storageHex;
       if (name.bytesHex !== null)
-        fields[`${repeated("segname", 0, row.sections.length + 1)}_bytes_hex`] =
-          name.bytesHex;
+        fields[`${segname}_bytes_hex`] = name.bytesHex;
       fields.vmaddr = rawNumber(row.segment.address, wordWidth);
       fields.vmsize = rawNumber(row.segment.memorySize, wordWidth);
       fields.fileoff = rawNumber(row.segment.fileOffset, wordWidth);
       fields.filesize = rawNumber(row.segment.fileSize, wordWidth);
       fields.maxprot = row.segment.maxProtection;
       fields.initprot = row.segment.protection;
-      fields.nsects = row.sections.length;
-      fields[repeated("flags", 0, row.sections.length + 1)] = row.segment.flags;
+      fields.nsects = sectionCount;
+      fields[repeated("flags", 0, sectionCount + 1)] = row.segment.flags;
       const vmSize = numberOrNull(row.segment.memorySize);
       const fileOffset = numberOrNull(row.segment.fileOffset);
       const fileSize = numberOrNull(row.segment.fileSize);
@@ -257,50 +260,39 @@ export const projectMachoBinary = (
           segmentLimitations,
         );
         const size = numberOrNull(section.size);
-        const sectionNameKey = repeated(
-          "sectname",
-          index,
-          row.sections!.length,
-        );
-        const segmentNameKey = repeated(
-          "segname",
-          index + 1,
-          row.sections!.length + 1,
-        );
+        const sectionNameKey = repeated("sectname", index, sectionCount);
+        const segmentNameKey = repeated("segname", index + 1, sectionCount + 1);
         fields[sectionNameKey] = sectionName.text;
         fields[segmentNameKey] = sectionOwner.text;
-        fields[`${sectionNameKey}_storage_hex`] = Buffer.from(
-          section.name,
-        ).toString("hex");
-        fields[`${segmentNameKey}_storage_hex`] = Buffer.from(
-          section.segmentName,
-        ).toString("hex");
+        fields[`${sectionNameKey}_storage_hex`] = sectionName.storageHex;
+        fields[`${segmentNameKey}_storage_hex`] = sectionOwner.storageHex;
         if (sectionName.bytesHex !== null)
           fields[`${sectionNameKey}_bytes_hex`] = sectionName.bytesHex;
         if (sectionOwner.bytesHex !== null)
           fields[`${segmentNameKey}_bytes_hex`] = sectionOwner.bytesHex;
         if (sectionName.text === null || sectionOwner.text === null)
-          commandLimitations.add(
-            "A Mach-O name is not valid UTF-8; its exact bytes are retained as hexadecimal and its text is unknown.",
-          );
-        const count = row.sections!.length;
-        fields[repeated("addr", index, count)] = rawNumber(
+          commandLimitations.add(INVALID_NAME);
+        fields[repeated("addr", index, sectionCount)] = rawNumber(
           section.address,
           wordWidth,
         );
-        fields[repeated("size", index, count)] = rawNumber(
+        fields[repeated("size", index, sectionCount)] = rawNumber(
           section.size,
           wordWidth,
         );
-        fields[repeated("offset", index, count)] = section.fileOffset;
-        fields[repeated("align", index, count)] = section.alignmentExponent;
-        fields[repeated("reloff", index, count)] = section.relocationOffset;
-        fields[repeated("nreloc", index, count)] = section.relocationCount;
-        fields[repeated("flags", index + 1, count + 1)] = section.flags;
-        fields[repeated("reserved1", index, count)] = section.reserved1;
-        fields[repeated("reserved2", index, count)] = section.reserved2;
+        fields[repeated("offset", index, sectionCount)] = section.fileOffset;
+        fields[repeated("align", index, sectionCount)] =
+          section.alignmentExponent;
+        fields[repeated("reloff", index, sectionCount)] =
+          section.relocationOffset;
+        fields[repeated("nreloc", index, sectionCount)] =
+          section.relocationCount;
+        fields[repeated("flags", index + 1, sectionCount + 1)] = section.flags;
+        fields[repeated("reserved1", index, sectionCount)] = section.reserved1;
+        fields[repeated("reserved2", index, sectionCount)] = section.reserved2;
         if (section.reserved3 !== undefined)
-          fields[repeated("reserved3", index, count)] = section.reserved3;
+          fields[repeated("reserved3", index, sectionCount)] =
+            section.reserved3;
         const alignment =
           section.alignmentExponent > 52
             ? null
@@ -475,9 +467,7 @@ export const projectMachoBinary = (
       decoded = true;
       const owner = textFact(row.note.owner, true, commandLimitations);
       fields.data_owner = owner.text;
-      fields.data_owner_storage_hex = Buffer.from(row.note.owner).toString(
-        "hex",
-      );
+      fields.data_owner_storage_hex = owner.storageHex;
       if (owner.bytesHex !== null) fields.data_owner_bytes_hex = owner.bytesHex;
       fields.offset = rawNumber(row.note.offset, 16);
       fields.size = rawNumber(row.note.size, 16);

@@ -362,45 +362,40 @@ export const parseInesLayout = (
         { field: "payload" },
       ),
     );
-  const regions: InesRegion[] = [{ path: "header.bin", offset: 0, length: 16 }];
-  let offset = 16;
-  if (trainer) {
-    regions.push({ path: "trainer.bin", offset, length: 512 });
-    offset += 512;
-  }
+  const regions: InesRegion[] = [];
+  let offset = 0;
+  const appendRegion = (path: string, length: number) => {
+    regions.push({ path, offset, length });
+    offset += length;
+  };
+  appendRegion("header.bin", 16);
+  if (trainer) appendRegion("trainer.bin", 512);
   for (const [kind, area] of [
     ["prg", prg],
     ["chr", chr],
   ] as const) {
     if (area.unitBytes === undefined) {
-      regions.push({ path: `${kind}.bin`, offset, length: area.bytes });
-      offset += area.bytes;
+      appendRegion(`${kind}.bin`, area.bytes);
       continue;
     }
-    for (let index = 0; index < area.bytes / area.unitBytes; index += 1) {
-      regions.push({
-        path: `${kind}/${String(index).padStart(3, "0")}.bin`,
-        offset,
-        length: area.unitBytes,
-      });
-      offset += area.unitBytes;
-    }
-  }
-  if (miscRomCount > 0) {
-    // Miscellaneous ROM boundaries are mapper-specific; keep the area whole.
-    if (offset === fileSize)
-      return err(
-        truncated(
-          `${label} declares ${miscRomCount} miscellaneous ROM${miscRomCount === 1 ? "" : "s"} but no bytes follow CHR-ROM`,
-          { offset, field: "miscellaneous ROM" },
-        ),
+    for (let index = 0; index < area.bytes / area.unitBytes; index += 1)
+      appendRegion(
+        `${kind}/${String(index).padStart(3, "0")}.bin`,
+        area.unitBytes,
       );
-    regions.push({
-      path: "misc-rom.bin",
-      offset,
-      length: fileSize - offset,
-    });
-  } else if (offset < fileSize)
-    regions.push({ path: "trailing.bin", offset, length: fileSize - offset });
+  }
+  // Miscellaneous ROM boundaries are mapper-specific; keep the area whole.
+  if (offset < fileSize)
+    appendRegion(
+      miscRomCount > 0 ? "misc-rom.bin" : "trailing.bin",
+      fileSize - offset,
+    );
+  else if (miscRomCount > 0)
+    return err(
+      truncated(
+        `${label} declares ${miscRomCount} miscellaneous ROM${miscRomCount === 1 ? "" : "s"} but no bytes follow CHR-ROM`,
+        { offset, field: "miscellaneous ROM" },
+      ),
+    );
   return ok({ header, regions });
 };

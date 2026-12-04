@@ -4,6 +4,7 @@ import {
   immutableJsonSnapshotMember,
   isImmutableJsonSnapshot,
 } from "./immutableJson.js";
+import { proxySnapshotFixture } from "./immutableJson.fixture.js";
 import { jsonValueValidationIssue, type JsonValue } from "./jsonValue.js";
 
 const complete = <Value>(steps: Iterator<void, Value>): Value => {
@@ -42,7 +43,9 @@ describe("cooperative owned snapshot sealing", () => {
     const steps = freezeOwnedJsonSnapshotSteps(value);
     expect(steps.next().done).toBe(false);
     deferred.value = Number.NaN;
-    expect(() => complete(steps)).toThrow();
+    expect(() => complete(steps)).toThrow(
+      "Immutable JSON snapshots require JSON values",
+    );
     expect(isImmutableJsonSnapshot(value)).toBe(false);
     const cancelled = {
       values: Array.from({ length: 10_000 }, () => ({ value: 1 })),
@@ -70,8 +73,14 @@ describe("cooperative owned snapshot sealing", () => {
         return 1;
       },
     };
-    for (const malformed of [sparse, cycle, accessor]) {
-      expect(() => complete(freezeOwnedJsonSnapshotSteps(malformed))).toThrow();
+    for (const [malformed, refusal] of [
+      [sparse, "Immutable JSON snapshots cannot contain sparse arrays"],
+      [cycle, "Immutable JSON snapshots cannot contain circular references"],
+      [accessor, "Immutable JSON snapshots cannot contain accessors"],
+    ] as const) {
+      expect(() => complete(freezeOwnedJsonSnapshotSteps(malformed))).toThrow(
+        refusal,
+      );
       expect(isImmutableJsonSnapshot(malformed)).toBe(false);
     }
     expect(accessed).toBe(false);
@@ -85,16 +94,7 @@ describe("cooperative owned snapshot sealing", () => {
   });
 
   it("never authenticates roots containing proxies or invokes their traps", () => {
-    let reflected = false;
-    const proxy = new Proxy(
-      { value: 1 },
-      {
-        getPrototypeOf() {
-          reflected = true;
-          throw new Error("must not reflect on a proxy");
-        },
-      },
-    );
+    const { proxy, reflected } = proxySnapshotFixture();
     const root = { child: proxy };
     for (const input of [proxy, root]) {
       expect(() => complete(freezeOwnedJsonSnapshotSteps(input))).toThrow(
@@ -103,6 +103,6 @@ describe("cooperative owned snapshot sealing", () => {
       expect(isImmutableJsonSnapshot(input)).toBe(false);
       expect(immutableJsonSnapshotMember(input, "child")).toBeUndefined();
     }
-    expect(reflected).toBe(false);
+    expect(reflected()).toBe(false);
   });
 });

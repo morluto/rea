@@ -1,3 +1,4 @@
+import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
 import {
   webSourceLocationResultSchema,
@@ -20,10 +21,7 @@ import {
   type AdmittedView,
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
-import {
-  analysisViewInputError,
-  invalidAnalysisView,
-} from "./analysisViewErrors.js";
+import { invalidAnalysisView } from "./analysisViewErrors.js";
 import {
   boundedViewMessages,
   pageViewCoverage,
@@ -164,9 +162,7 @@ const viewContext = (parent: AnalysisViewParent, report: Report) => {
     diagnostic_count: diagnostics.length,
   };
   const shared = {
-    parent_evidence_id: parent.evidenceId,
-    parent_operation: "trace_web_source_location" as const,
-    parent_digest: parent.evidenceId.slice(3),
+    ...viewParentIdentity(parent, "trace_web_source_location"),
     artifact: { path: identity.source.path, sha256: identity.source.sha256 },
     limitations: boundedViewMessages(
       [
@@ -189,52 +185,39 @@ const projectSourceText = (
 ) => {
   const match = matches[view.match_index];
   if (match === undefined)
-    return err(
-      analysisViewInputError([
-        {
-          path: ["view", "match_index"],
-          reason: "invalid_value",
-          message: "No match exists at this original match index.",
-        },
-      ]),
+    return invalidAnalysisView(
+      "No match exists at this original match index.",
+      "match_index",
     );
   const selected = metadata(match, view.match_index);
+  let page;
   if (match.state === "generated-only" || match.content.state !== "embedded") {
-    const result = {
-      ...shared,
-      kind: "source-location-text" as const,
-      view,
-      source_location: context,
-      match: selected,
-      item: null,
-      coverage: unavailableViewCoverage(),
-    };
-    return withinBudget(result, view.max_bytes)
-      ? ok(result)
-      : tooLarge(view.max_bytes, shared.parent_evidence_id);
+    page = { item: null, coverage: unavailableViewCoverage() };
+  } else {
+    const selectedUnits = Math.min(
+      view.limit,
+      Math.max(0, match.content.text.length - view.offset),
+    );
+    // Each retained UTF-16 unit needs at least one JSON byte. Refuse before copying a huge selected range; exact escaping is checked below.
+    if (selectedUnits + 2 > view.max_bytes)
+      return tooLarge(view.max_bytes, shared.parent_evidence_id);
+    // Text is already bounded and retained by the parent admission. Check serialized expansion before Evidence cloning/encoding.
+    const text = analysisTextPage(
+      match.content.text,
+      view.offset,
+      view.limit,
+      "Source text",
+    );
+    if (!text.ok) return text;
+    page = text.value;
   }
-  const selectedUnits = Math.min(
-    view.limit,
-    Math.max(0, match.content.text.length - view.offset),
-  );
-  // Each retained UTF-16 unit needs at least one JSON byte. Refuse before copying a huge selected range; exact escaping is checked below.
-  if (selectedUnits + 2 > view.max_bytes)
-    return tooLarge(view.max_bytes, shared.parent_evidence_id);
-  // Text is already bounded and retained by the parent admission. Check serialized expansion before Evidence cloning/encoding.
-  const text = analysisTextPage(
-    match.content.text,
-    view.offset,
-    view.limit,
-    "Source text",
-  );
-  if (!text.ok) return text;
   const result = {
     ...shared,
     kind: "source-location-text" as const,
     view,
     source_location: context,
     match: selected,
-    ...text.value,
+    ...page,
   };
   return withinBudget(result, view.max_bytes)
     ? ok(result)

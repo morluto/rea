@@ -10,6 +10,10 @@ import {
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeAll, expect, it, onTestFinished, vi } from "vitest";
+import {
+  processHasStopped,
+  expectProcessRunning,
+} from "../support/process/observePosixProcess.js";
 import { z } from "zod";
 import { projectAnalysisError } from "../../src/domain/analysisErrorProjection.js";
 import { primaryAnalysisError } from "../../src/domain/analysisErrorBase.js";
@@ -123,7 +127,7 @@ const changingWorker = async (
           reason: "fixture inspection unavailable",
         };
       const descendant = Number(await readFile(ready, "utf8"));
-      expect(() => process.kill(descendant, 0)).not.toThrow();
+      await expectProcessRunning(descendant);
       await writeFile(trigger, "change now");
       await expect
         .poll(() =>
@@ -298,7 +302,7 @@ it.runIf(supportedHost).each([
     const descendant = Number(
       await readFile(join(stagePath, "descendant.ready"), "utf8"),
     );
-    expect(() => process.kill(descendant, 0)).not.toThrow();
+    await expectProcessRunning(descendant);
     await expect(access(root.path)).resolves.toBeUndefined();
   },
 );
@@ -360,10 +364,10 @@ it.runIf(supportedHost)(
     });
     if (pid === undefined) throw new Error("Expected a live owned debugger");
     const debuggerPid = pid;
-    expect(() => process.kill(debuggerPid, 0)).not.toThrow();
+    await expectProcessRunning(debuggerPid);
     cleanupAllowed = true;
     await provider.close();
-    expect(() => process.kill(debuggerPid, 0)).toThrow();
+    expect(await processHasStopped(debuggerPid)).toBe(true);
     await expect(access(root.path)).rejects.toMatchObject({ code: "ENOENT" });
   },
 );
