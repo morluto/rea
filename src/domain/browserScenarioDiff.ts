@@ -206,17 +206,7 @@ const compareAlignedSteps = (
         step_id: stepId,
         reason: `Aligned step action changed from ${beforeStep.action} to ${afterStep.action}.`,
       });
-    const artifacts = compareStepArtifacts({
-      beforeCapture: input.beforeCapture,
-      beforeStep,
-      afterCapture: input.afterCapture,
-      afterStep,
-      rules: input.rules,
-      beforeEvents: input.beforeEvents,
-      afterEvents: input.afterEvents,
-      incomparableReason: input.incomparableReason,
-      familyIncomparableReason: input.familyIncomparableReason,
-    });
+    const artifacts = compareStepArtifacts(input, beforeStep, afterStep);
     const reportable = artifacts.flatMap(({ diff }) =>
       diff === null ? [] : [diff],
     );
@@ -292,24 +282,14 @@ const captureContextsMatch = (
   before.browser.version === after.browser.version &&
   before.scenario.start_origin === after.scenario.start_origin;
 
-interface CompareStepArtifactsInput {
-  readonly beforeCapture: RetainedBrowserScenarioCapture;
-  readonly beforeStep: BrowserScenarioStep;
-  readonly afterCapture: RetainedBrowserScenarioCapture;
-  readonly afterStep: BrowserScenarioStep;
-  readonly rules: readonly BrowserScenarioNormalizationRule[];
-  readonly beforeEvents: ReturnType<typeof prepareScenarioEvents>;
-  readonly afterEvents: ReturnType<typeof prepareScenarioEvents>;
-  readonly incomparableReason: string | undefined;
-  readonly familyIncomparableReason: string | undefined;
-}
-
 const compareStepArtifacts = (
-  input: CompareStepArtifactsInput,
+  input: Omit<CompareAlignedStepsInput, "alignment">,
+  beforeStep: BrowserScenarioStep,
+  afterStep: BrowserScenarioStep,
 ): ComparableArtifact[] => {
   const common = {
-    beforeStep: input.beforeStep,
-    afterStep: input.afterStep,
+    beforeStep,
+    afterStep,
     rules: input.rules,
   };
   const capturedPair = <Kind extends keyof BrowserScenarioStep["artifacts"]>(
@@ -317,15 +297,15 @@ const compareStepArtifacts = (
   ) => ({
     ...common,
     artifact,
-    before: input.beforeStep.artifacts[artifact],
-    after: input.afterStep.artifacts[artifact],
+    before: beforeStep.artifacts[artifact],
+    after: afterStep.artifacts[artifact],
   });
   return [
     compareCapturedValues({
       ...common,
       artifact: "action_state",
-      before: captured(actionState(input.beforeStep)),
-      after: captured(actionState(input.afterStep)),
+      before: captured(actionState(beforeStep)),
+      after: captured(actionState(afterStep)),
     }),
     compareCapturedValues({
       ...capturedPair("screenshot"),
@@ -345,17 +325,17 @@ const compareStepArtifacts = (
       ...capturedPair("storage"),
       project: storageProjection,
       incomparableReason: storageFingerprintCoverageReason(
-        input.beforeStep.artifacts.storage,
-        input.afterStep.artifacts.storage,
+        beforeStep.artifacts.storage,
+        afterStep.artifacts.storage,
       ),
     }),
     compareScenarioEvents({
       ...common,
       artifact: "events",
-      before: captured(input.beforeEvents.forStep(input.beforeStep.step_index)),
-      after: captured(input.afterEvents.forStep(input.afterStep.step_index)),
-      beforeState: eventEvidenceState(input.beforeCapture, input.beforeStep),
-      afterState: eventEvidenceState(input.afterCapture, input.afterStep),
+      before: captured(input.beforeEvents.forStep(beforeStep.step_index)),
+      after: captured(input.afterEvents.forStep(afterStep.step_index)),
+      beforeState: eventEvidenceState(input.beforeCapture, beforeStep),
+      afterState: eventEvidenceState(input.afterCapture, afterStep),
       incomparableReason: input.incomparableReason,
       familyIncomparableReason: input.familyIncomparableReason,
     }),
