@@ -661,6 +661,11 @@ export const documentationSections = [
         route: "/tool-design",
       },
       {
+        text: "Adding an artifact format",
+        source: "development/artifact-formats.md",
+        route: "/artifact-formats",
+      },
+      {
         text: "Testing REA",
         source: "development/testing.md",
         route: "/testing",

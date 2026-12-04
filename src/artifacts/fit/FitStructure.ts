@@ -7,7 +7,6 @@ import {
   type Keyed,
 } from "../../domain/keyedCollection.js";
 
-import { artifactExpansionBudgetBytes } from "../../domain/artifactExpansionBudget.js";
 import type {
   FitImageMetadata,
   FitMetadata,
@@ -628,14 +627,6 @@ export const readFitStructure = (
   );
   assertImageDataLinks(images, fdt);
   assertDisjoint(images, totalsize);
-  const declared = images.reduce((sum, image) => sum + image.size, 0);
-  const budget = artifactExpansionBudgetBytes(fileSize);
-  if (declared > budget)
-    throw new ArtifactReaderFailure(
-      "limit",
-      `FIT images declare ${String(declared)} bytes, exceeding this file's ${String(budget)}-byte expansion budget`,
-      { boundary: "memory" },
-    );
   const facts: FitFacts = {
     fdt,
     reader,
