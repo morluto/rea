@@ -26,7 +26,7 @@ import {
 import { VerifierFixture } from "./lib/verifier-fixture.mjs";
 import {
   completeEvidenceClient,
-  completeEvidenceToolArguments,
+  completeEvidenceToolInput,
 } from "./lib/complete-evidence.mjs";
 
 if (process.platform !== "win32" || process.arch !== "x64")
@@ -330,8 +330,9 @@ try {
         await writeFile(reportArgument, `${JSON.stringify(report)}\n`);
       const contract = TOOL_CONTRACTS.find((value) => value.name === name);
       assert.ok(contract !== undefined, `Missing canonical contract: ${name}`);
-      const argumentsParsed = contract.inputSchema.parse(
-        await completeEvidenceToolArguments(name, arguments_),
+      const argumentsParsed = await completeEvidenceToolInput(
+        contract,
+        arguments_,
       );
       const result = await client.callTool(
         { name, arguments: argumentsParsed },

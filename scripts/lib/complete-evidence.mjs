@@ -123,6 +123,12 @@ export const completeEvidenceToolArguments = async (name, arguments_) => {
     : { ...selected, detail: "complete" };
 };
 
+/** Request complete Evidence before the public contract applies its defaults. */
+export const completeEvidenceToolInput = async (contract, arguments_) =>
+  contract.inputSchema.parse(
+    await completeEvidenceToolArguments(contract.name, arguments_),
+  );
+
 const wrapped = new WeakSet();
 
 /**

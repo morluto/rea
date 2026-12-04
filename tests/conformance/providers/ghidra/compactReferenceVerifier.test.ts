@@ -7,7 +7,7 @@ import {
   parseGhidraFunctionInput,
   type GhidraFunctionOperation,
 } from "../../../../src/ghidra/GhidraFunctionValues.js";
-import { completeEvidenceToolArguments } from "../../../../scripts/lib/complete-evidence.mjs";
+import { completeEvidenceToolInput } from "../../../../scripts/lib/complete-evidence.mjs";
 import { verifyGhidraCompactReferences } from "../../../../scripts/lib/real-ghidra-compact-references.mjs";
 
 // The encoded Windows fixtures have data, read, write, indexed and call references.
@@ -117,11 +117,10 @@ it.each([
         (item) => item.name === name,
       );
       assert.ok(contract);
-      const parsed = contract.inputSchema.parse(
-        await completeEvidenceToolArguments(name, input),
-      );
+      const parsed = await completeEvidenceToolInput(contract, input);
       if (name === "procedure_references") {
         expect(parsed.detail).toBe("complete");
+        expect(parsed.direction).toBe("outgoing");
         completeReferences.push(String(parsed.procedure));
       }
       return observe(name, parsed);
@@ -136,3 +135,28 @@ it.each([
       );
   },
 );
+
+it("preserves an explicit detail choice while applying canonical defaults", async () => {
+  const contract = OFFICIAL_TOOL_CONTRACTS.find(
+    (item) => item.name === "procedure_references",
+  );
+  assert.ok(contract);
+  await expect(
+    completeEvidenceToolInput(contract, {
+      procedure: "main",
+      detail: "summary",
+    }),
+  ).resolves.toMatchObject({ detail: "summary", direction: "outgoing" });
+});
+
+it("rejects malformed public inputs through the canonical contract", async () => {
+  const contract = OFFICIAL_TOOL_CONTRACTS.find(
+    (item) => item.name === "procedure_references",
+  );
+  assert.ok(contract);
+  await expect(
+    completeEvidenceToolInput(contract, { procedure: 42 }),
+  ).rejects.toMatchObject({
+    issues: [{ code: "invalid_type", path: ["procedure"], expected: "string" }],
+  });
+});
