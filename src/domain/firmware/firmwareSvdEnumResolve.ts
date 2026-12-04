@@ -41,7 +41,7 @@ import {
 type UniqueFound = FoundEnumBlock | "AMBIGUOUS";
 
 interface FieldArrayEnumSummary {
-  readonly hasDerived: boolean;
+  readonly derivedFieldIndices: readonly number[];
   readonly byFieldAndEnum: ReadonlyMap<string, FoundEnumBlock>;
   readonly byEnumInReg: ReadonlyMap<string, UniqueFound>;
   readonly concreteNamedBlocks: readonly FoundEnumBlock[];
@@ -81,18 +81,20 @@ function* getFieldArraySummarySteps(
   const byEnumInReg = new Map<string, UniqueFound>();
   const concreteNamedBlocks: FoundEnumBlock[] = [];
   const derivedNamedBlocks: FoundEnumBlock[] = [];
-  let hasDerived = false;
+  const derivedFieldIndices: number[] = [];
   let steps = 0;
 
-  for (const field of fields) {
+  for (let fIdx = 0; fIdx < fields.length; fIdx += 1) {
     if ((++steps & 0x1ff) === 0) yield "step";
+    const field = fields[fIdx]!;
     const blocks = field.rawEnumBlocks;
     if (blocks === undefined || blocks.length === 0) continue;
     indexBlocksByName(blocks, state.blockIndexMap);
+    let fieldHasDerived = false;
     for (let i = 0; i < blocks.length; i += 1) {
       if ((++steps & 0x1ff) === 0) yield "step";
       const b = blocks[i]!;
-      if (b.derivedFrom !== null) hasDerived = true;
+      if (b.derivedFrom !== null) fieldHasDerived = true;
       if (b.name === null) continue;
       const lim = chargeSvdChars(
         state.budget,
@@ -110,10 +112,11 @@ function* getFieldArraySummarySteps(
       if (b.derivedFrom === null) concreteNamedBlocks.push(found);
       else derivedNamedBlocks.push(found);
     }
+    if (fieldHasDerived) derivedFieldIndices.push(fIdx);
   }
 
   const summary: FieldArrayEnumSummary = {
-    hasDerived,
+    derivedFieldIndices,
     byFieldAndEnum,
     byEnumInReg,
     concreteNamedBlocks,
@@ -410,6 +413,7 @@ function* rewriteRegisterDerivedFieldsSteps(
   state: EnumResolveState,
   scope: { readonly pName: string; readonly reg: ResolvedRegisterEntry },
   fields: readonly SvdBitfieldSpec[],
+  derivedFieldIndices: readonly number[],
 ): Generator<
   "step",
   Result<readonly SvdBitfieldSpec[], ParseFailureError<"limit">>,
@@ -418,15 +422,9 @@ function* rewriteRegisterDerivedFieldsSteps(
   const cloneLim = chargeBulkChars(state.budget, fields.length, 16);
   if (cloneLim !== null) return err(cloneLim);
   const updated = [...fields];
-  for (let fIdx = 0; fIdx < fields.length; fIdx += 1) {
+  for (const fIdx of derivedFieldIndices) {
     if ((++state.steps & 0x3ff) === 0) yield "step";
     const f = fields[fIdx]!;
-    if (
-      f.rawEnumBlocks === undefined ||
-      !f.rawEnumBlocks.some((b) => b.derivedFrom !== null)
-    ) {
-      continue;
-    }
     const enumsRes = yield* resolveFieldDerivedEnumsSteps(state, scope, f);
     if (!enumsRes.ok) return enumsRes;
     updated[fIdx] = { ...f, enums: enumsRes.value };
@@ -479,7 +477,9 @@ export function* resolveCatalogFieldEnumsSteps(
     for (const [rKey, r] of regMap) {
       if ((++state.steps & 0x3ff) === 0) yield "step";
       const summary = state.summaryMap.get(r.fields);
-      if (summary === undefined || !summary.hasDerived) continue;
+      if (summary === undefined || summary.derivedFieldIndices.length === 0) {
+        continue;
+      }
       const canShare = r.clusterPath.length === 0;
       let nextFields = canShare ? sharedRewritten.get(r.fields) : undefined;
       if (nextFields === undefined) {
@@ -488,6 +488,7 @@ export function* resolveCatalogFieldEnumsSteps(
           state,
           { pName: p.name, reg: r },
           r.fields,
+          summary.derivedFieldIndices,
         );
         if (!rwRes.ok) return rwRes.error;
         nextFields = rwRes.value;

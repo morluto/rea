@@ -383,6 +383,24 @@ const saveSharedLocalReg = (
   byShape.set(shapeKey, reg);
 };
 
+const getFieldItemsTraits = (
+  cache: WeakMap<
+    readonly SvdFieldItem[],
+    { readonly hasDerived: boolean; readonly pureLocal: boolean }
+  >,
+  items: readonly SvdFieldItem[],
+) => {
+  const hit = cache.get(items);
+  if (hit !== undefined) return hit;
+  const hasDerived = items.some((it) => it.kind === "derived");
+  const traits = {
+    hasDerived,
+    pureLocal: hasDerived && isPureRegisterLocalItems(items),
+  };
+  cache.set(items, traits);
+  return traits;
+};
+
 export function* resolveCatalogDerivedFieldsSteps(
   rawList: readonly RawPeriph[],
   periphMemo: Map<string, ReadonlyMap<string, ResolvedRegisterEntry>>,
@@ -410,6 +428,10 @@ export function* resolveCatalogDerivedFieldsSteps(
     readonly SvdFieldItem[],
     Map<string, ResolvedRegisterEntry>
   >();
+  const traitsCache = new WeakMap<
+    readonly SvdFieldItem[],
+    { readonly hasDerived: boolean; readonly pureLocal: boolean }
+  >();
 
   for (const p of rawList) {
     const regMap = periphMemo.get(p.name);
@@ -417,13 +439,12 @@ export function* resolveCatalogDerivedFieldsSteps(
     let updatedRegMap: Map<string, ResolvedRegisterEntry> | null = null;
     for (const [rName, r] of regMap) {
       if ((++state.steps & 0x3ff) === 0) yield "step";
-      if (
-        r.fieldItems === undefined ||
-        !r.fieldItems.some((it) => it.kind === "derived")
-      ) {
-        continue;
-      }
-      const pureLocal = isPureRegisterLocalItems(r.fieldItems);
+      if (r.fieldItems === undefined) continue;
+      const { hasDerived, pureLocal } = getFieldItemsTraits(
+        traitsCache,
+        r.fieldItems,
+      );
+      if (!hasDerived) continue;
       const shapeKey = compositeKey([r.bitWidth, r.regAccess ?? ""]);
       const sharedHit = pureLocal
         ? sharedLocalCache.get(r.fieldItems)?.get(shapeKey)

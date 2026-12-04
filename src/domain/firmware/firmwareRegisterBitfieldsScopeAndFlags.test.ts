@@ -521,5 +521,29 @@ describe("firmwareRegisterBitfields SVD concrete enum reuse and memo accounting"
     if (!limRes.ok && limRes.error.kind === "limit") {
       expect(limRes.error.failure.limit.name).toBe("max_svd_expanded_chars");
     }
+
+    // Sibling field with 2,000 nonempty unnamed concrete enum blocks + second field with unresolved derivedFrom across 2,000 registers skips rescanning non-derived fields
+    const nonEmptyConcrete =
+      "<enumeratedValues><enumeratedValue><name>X</name><value>0</value></enumeratedValue></enumeratedValues>".repeat(
+        2_000,
+      );
+    const siblingSvd = `<device><peripherals><peripheral>
+      <name>P</name><baseAddress>0x40000000</baseAddress>
+      <registers>
+        <register>
+          <dim>2000</dim><dimIncrement>4</dimIncrement>
+          <name>R[%s]</name><addressOffset>0x0</addressOffset>
+          <fields>
+            <field><name>CONCRETE</name><bitOffset>0</bitOffset><bitWidth>1</bitWidth>${nonEmptyConcrete}</field>
+            <field><name>DERIVED</name><bitOffset>1</bitOffset><bitWidth>1</bitWidth><enumeratedValues derivedFrom="S.MISSING"/></field>
+          </fields>
+        </register>
+      </registers>
+    </peripheral></peripherals></device>`;
+    const sibRes = parseSvdBitfieldCatalog({ svdXml: siblingSvd });
+    expect(sibRes.ok).toBe(true);
+    if (sibRes.ok) {
+      expect(sibRes.value.unresolvedDerivedFrom).toHaveLength(2_000);
+    }
   });
 });
