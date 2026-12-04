@@ -50,7 +50,9 @@ first copies the rules into the same snapshot the same way, hashing each file:
 a rule file is copied as is, and for a rules directory REA copies every file
 capa would load from it, at the same relative path. Like capa, it walks the
 directory without following directory links, skips any directory whose name
-contains `.git`, and takes only files ending in `.yml`. A directory with more
+contains `.git`, and takes only files ending in `.yml`. A linked `.yml` file
+is copied from its resolved target under the link's own relative name, so the
+rule set names it as capa does. A directory with more
 rule files than `max_rule_files` (default 20000) is refused on `rules_path`
 before any file is copied. All staged rule files share one `max_rule_bytes`
 allowance (default 64 MiB), checked before and while each file is copied. It

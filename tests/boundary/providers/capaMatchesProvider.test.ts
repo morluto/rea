@@ -283,7 +283,7 @@ describe("inspect_capa_matches with a capa stand-in", () => {
     },
   );
 
-  it("stages exactly the rule files capa loads from a rules directory and binds them", async () => {
+  it("stages exactly the rule files capa loads from a rules directory, linked files included, and binds them", async () => {
     const { root, sample, args, service } = await fixture("match");
     const rules = join(root, "rules");
     await mkdir(join(rules, "nested", "deeper"), { recursive: true });
@@ -300,6 +300,9 @@ describe("inspect_capa_matches with a capa stand-in", () => {
       "on: push\n",
     );
     await symlink(join(rules, "nested"), join(rules, "linked.yml"));
+    const shared = join(root, "shared-rule.txt");
+    await writeFile(shared, `${RULE}# shared\n`);
+    await symlink(shared, join(rules, "nested", "shared.yml"));
     const result = await service.inspect({ path: sample, rules_path: rules });
     expect(result.ok, JSON.stringify(result)).toBe(true);
     if (!result.ok) return;
@@ -310,12 +313,13 @@ describe("inspect_capa_matches with a capa stand-in", () => {
     };
     const staged: [string, string][] = [
       ["nested/deeper/aes.yml", `${RULE}# aes\n`],
+      ["nested/shared.yml", `${RULE}# shared\n`],
       ["rc4.yml", RULE],
     ];
     expect(recorded.rules).toEqual(Object.fromEntries(staged));
     expect(report.rule_set).toEqual({
       sha256: manifestDigest(staged),
-      files: 2,
+      files: staged.length,
       bytes: staged.reduce((sum, [, text]) => sum + Buffer.byteLength(text), 0),
     });
     await expect(stat(recorded.args[3]!)).rejects.toMatchObject({

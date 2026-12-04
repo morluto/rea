@@ -1,5 +1,11 @@
 import { createHash, randomUUID } from "node:crypto";
-import { mkdir, readdir, stat, type FileHandle } from "node:fs/promises";
+import {
+  mkdir,
+  readdir,
+  realpath,
+  stat,
+  type FileHandle,
+} from "node:fs/promises";
 import { posix, win32 } from "node:path";
 
 import { isQualifiedCallerPath } from "../filesystem/callerPath.js";
@@ -198,25 +204,36 @@ const ruleCountRefusal = (
   );
 
 /**
- * The rule files capa loads from a rules directory, as path segments relative
- * to it, or undefined when rules_path is not a directory. capa walks the
- * directory without following directory links, skips any directory whose path
- * contains `.git`, and loads files ending in `.yml`; the same files are
- * selected here so the snapshot holds exactly the rules capa would read.
+ * One rule file capa loads from a rules directory: its path segments relative
+ * to the directory, which name it in the snapshot and the rule set, and the
+ * regular file its bytes are read from. For a linked rule file that is the
+ * link's resolved target, since stable reads refuse symbolic links.
+ */
+interface ListedRuleFile {
+  readonly parts: readonly string[];
+  readonly sourcePath: string;
+}
+
+/**
+ * The rule files capa loads from a rules directory, or undefined when
+ * rules_path is not a directory. capa walks the directory without following
+ * directory links, skips any directory whose path contains `.git`, and loads
+ * files ending in `.yml`, including linked files; the same files are selected
+ * here so the snapshot holds exactly the rules capa would read.
  */
 const listRuleDirectory = async (
   rulesPath: string,
   pathApi: typeof posix,
   maxRuleFiles: number,
   signal: AbortSignal | undefined,
-): Promise<readonly (readonly string[])[] | undefined> => {
+): Promise<readonly ListedRuleFile[] | undefined> => {
   try {
     if (!(await stat(rulesPath)).isDirectory()) return undefined;
   } catch {
     // Staging rules_path as a file reports why it cannot be read.
     return undefined;
   }
-  const found: (readonly string[])[] = [];
+  const found: ListedRuleFile[] = [];
   const pending: (readonly string[])[] = [[]];
   for (let parts = pending.pop(); parts !== undefined; parts = pending.pop()) {
     assertArtifactReadActive(signal);
@@ -230,15 +247,24 @@ const listRuleDirectory = async (
         continue;
       }
       if (!entry.name.endsWith(CAPA_RULE_EXTENSION)) continue;
+      const entryPath = pathApi.join(rulesPath, ...relative);
+      let sourcePath = entryPath;
       if (entry.isSymbolicLink()) {
         // capa reads a linked file but does not descend into a linked
-        // directory; a link that cannot be resolved is staged and reported.
-        const linked = await stat(pathApi.join(rulesPath, ...relative)).catch(
-          () => undefined,
-        );
+        // directory. A linked file is read from its resolved regular target
+        // and staged under the link's own name; a link that cannot be
+        // resolved to a regular file is staged as is, so its read is refused
+        // and reported on rules_path.
+        const target = await realpath(entryPath).catch(() => undefined);
+        const linked =
+          target === undefined
+            ? undefined
+            : await stat(target).catch(() => undefined);
         if (linked?.isDirectory() === true) continue;
+        if (target !== undefined && linked?.isFile() === true)
+          sourcePath = target;
       } else if (!entry.isFile()) continue;
-      found.push(relative);
+      found.push({ parts: relative, sourcePath });
       if (found.length > maxRuleFiles)
         throw ruleCountRefusal(rulesPath, maxRuleFiles);
     }
@@ -655,9 +681,11 @@ export class CapaMatchesProvider implements CapaMatchesPort {
       signal,
     );
     const isDirectory = listed !== undefined;
-    const relativeFiles = listed ?? [[pathApi.basename(rulesPath)]];
+    const relativeFiles: readonly ListedRuleFile[] = listed ?? [
+      { parts: [pathApi.basename(rulesPath)], sourcePath: rulesPath },
+    ];
     const directories = new Set(
-      relativeFiles.map((parts) =>
+      relativeFiles.map(({ parts }) =>
         pathApi.join(stagedRoot, ...parts.slice(0, -1)),
       ),
     );
@@ -676,10 +704,7 @@ export class CapaMatchesProvider implements CapaMatchesPort {
     const files: StagedSnapshotFile[] = [];
     const manifest: { path: string; sha256: string }[] = [];
     let bytes = 0;
-    for (const parts of relativeFiles) {
-      const sourcePath = isDirectory
-        ? pathApi.join(rulesPath, ...parts)
-        : rulesPath;
+    for (const { parts, sourcePath } of relativeFiles) {
       setPhase({
         path: sourcePath,
         field: "rules_path",
@@ -713,7 +738,7 @@ export class CapaMatchesProvider implements CapaMatchesPort {
       callerPath: rulesPath,
       snapshotPath: isDirectory
         ? stagedRoot
-        : pathApi.join(stagedRoot, ...relativeFiles[0]!),
+        : pathApi.join(stagedRoot, ...relativeFiles[0]!.parts),
       files,
       sha256: ruleManifestDigest(manifest),
       bytes,
