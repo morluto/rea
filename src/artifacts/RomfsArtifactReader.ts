@@ -21,8 +21,6 @@ import type {
 import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
 import {
   ArtifactEntryContentUnavailable,
-  artifactFixedLimitFailure,
-  artifactParseFailure,
   ArtifactReaderFailure,
   artifactReaderLimitFailure,
   malformedArtifact,
@@ -31,7 +29,9 @@ import {
 import { readArtifactFileBytes } from "./ArtifactFileRange.js";
 import {
   PositionalArtifactReader,
+  positionalParseFailure,
   type PositionalArtifactEntries,
+  type PositionalParserAllowance,
 } from "./PositionalArtifactReader.js";
 
 type RomfsReaderEntry = ArtifactEntry & {
@@ -218,73 +218,54 @@ const asReaderFailure = (failure: Error): ArtifactReaderFailure =>
     ? failure
     : new ArtifactReaderFailure("limit", failure.message, { cause: failure });
 
+const ROMFS_ALLOWANCES: ReadonlyMap<string, PositionalParserAllowance> =
+  new Map([
+    [
+      ROMFS_DIRECTORY_DEPTH_LIMIT,
+      {
+        name: "The romfs directory depth allowance",
+        unit: "levels",
+        boundary: "capacity",
+      },
+    ],
+    [
+      ROMFS_VISITED_ENTRIES_LIMIT,
+      {
+        name: "The romfs entry count allowance",
+        unit: "entries",
+        boundary: "capacity",
+      },
+    ],
+    [
+      ROMFS_NAME_BYTES_LIMIT,
+      {
+        name: "The romfs filename byte allowance",
+        unit: "bytes",
+        boundary: "memory",
+      },
+    ],
+    [
+      ROMFS_PATH_BYTES_LIMIT,
+      {
+        name: "The romfs expanded path allowance",
+        unit: "bytes",
+        boundary: "memory",
+      },
+    ],
+    [
+      ROMFS_SYMLINK_TARGET_BYTES_LIMIT,
+      {
+        name: "The romfs symlink target byte allowance",
+        unit: "bytes",
+        boundary: "memory",
+      },
+    ],
+  ]);
+
 const mapRomfsFailure = (
   failure: RomfsParseFailure,
   signal?: AbortSignal,
 ): Error => {
-  if (failure.failure.kind === "limit") {
-    const { name, maximum } = failure.failure.limit;
-    if (name === ROMFS_DIRECTORY_DEPTH_LIMIT)
-      return artifactFixedLimitFailure(
-        {
-          name: "The romfs directory depth allowance",
-          kind: "parser",
-          limit: maximum,
-          unit: "levels",
-        },
-        failure.message,
-        "capacity",
-        { cause: failure },
-      );
-    if (name === ROMFS_VISITED_ENTRIES_LIMIT)
-      return artifactFixedLimitFailure(
-        {
-          name: "The romfs entry count allowance",
-          kind: "parser",
-          limit: maximum,
-          unit: "entries",
-        },
-        failure.message,
-        "capacity",
-        { cause: failure },
-      );
-    if (name === ROMFS_NAME_BYTES_LIMIT)
-      return artifactFixedLimitFailure(
-        {
-          name: "The romfs filename byte allowance",
-          kind: "parser",
-          limit: maximum,
-          unit: "bytes",
-        },
-        failure.message,
-        "memory",
-        { cause: failure },
-      );
-    if (name === ROMFS_PATH_BYTES_LIMIT)
-      return artifactFixedLimitFailure(
-        {
-          name: "The romfs expanded path allowance",
-          kind: "parser",
-          limit: maximum,
-          unit: "bytes",
-        },
-        failure.message,
-        "memory",
-        { cause: failure },
-      );
-    if (name === ROMFS_SYMLINK_TARGET_BYTES_LIMIT)
-      return artifactFixedLimitFailure(
-        {
-          name: "The romfs symlink target byte allowance",
-          kind: "parser",
-          limit: maximum,
-          unit: "bytes",
-        },
-        failure.message,
-        "memory",
-        { cause: failure },
-      );
-  }
-  const mapped = artifactParseFailure(failure, signal);
+  const mapped = positionalParseFailure(failure, ROMFS_ALLOWANCES, signal);
   return mapped instanceof Error ? mapped : failure;
 };

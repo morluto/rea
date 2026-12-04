@@ -5,6 +5,8 @@ import { setImmediate } from "node:timers/promises";
 
 import {
   ArtifactReaderFailure,
+  artifactFixedLimitFailure,
+  artifactParseFailure,
   copyArtifactEntry,
   assertProducedEntry,
   type ArtifactEntry,
@@ -25,6 +27,8 @@ import { readFileHandleChunks } from "../filesystem/readFileHandleChunks.js";
 import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
 import type { ArtifactFormatMetadata } from "../domain/artifactFormatMetadata.js";
 import type { ArtifactContainerIntegrityPair } from "../domain/artifactIntegrity.js";
+import type { ArtifactLimitBoundary } from "../domain/artifactOperationError.js";
+import { ParseFailureError } from "../domain/parseFailure.js";
 import { invariantViolation } from "../domain/internalInvariant.js";
 
 /** An entry whose bytes are one range of the carrier. */
@@ -56,6 +60,46 @@ export const positionalRegionEntry = (
   adapterKey: `${keyPrefix}:${region.path}`,
   formatMetadata,
 });
+
+/** The release-fixed allowance a parser limit name reports as. */
+export interface PositionalParserAllowance {
+  readonly name: string;
+  readonly unit: string;
+  readonly boundary: ArtifactLimitBoundary;
+}
+
+/**
+ * Map a parser failure to a reader failure. A limit named in `allowances`
+ * becomes its release-fixed allowance at the parser's maximum; any other
+ * failure takes the shared parse mapping, so a format reader states only
+ * its table of allowances.
+ */
+export const positionalParseFailure = (
+  failure: unknown,
+  allowances: ReadonlyMap<string, PositionalParserAllowance>,
+  signal?: AbortSignal,
+): unknown => {
+  if (
+    failure instanceof ParseFailureError &&
+    failure.failure.kind === "limit"
+  ) {
+    const { name, maximum } = failure.failure.limit;
+    const allowance = allowances.get(name);
+    if (allowance !== undefined)
+      return artifactFixedLimitFailure(
+        {
+          name: allowance.name,
+          kind: "parser",
+          limit: maximum,
+          unit: allowance.unit,
+        },
+        failure.message,
+        allowance.boundary,
+        { cause: failure },
+      );
+  }
+  return artifactParseFailure(failure, signal);
+};
 
 /** The entries one preparation established and the coverage to report. */
 export interface PositionalArtifactEntries<
