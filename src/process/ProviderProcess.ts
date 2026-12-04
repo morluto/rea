@@ -1007,10 +1007,7 @@ export class ProviderProcessSupervisor {
         const exitObservedBeforeCleanup = this.#exitObservation !== undefined;
         const cleanup = await this.#ownedCleanup(options.cleanupResult);
         if (!cleanup.cleaned) {
-          const fallback = await this.#stopTokenMismatchGroup(
-            cleanup,
-            options,
-          );
+          const fallback = await this.#stopTokenMismatchGroup(cleanup, options);
           if (fallback !== undefined) return fallback;
           // Process tables can show the launcher mid-exit until verification
           // gives up. The supervisor's own exit observation is positive proof
@@ -1073,9 +1070,13 @@ export class ProviderProcessSupervisor {
    * adopted one — so a live leader proves the group is ours whatever the
    * members' tokens read as. Signal the group directly (TERM, then KILL)
    * instead of leaving the tree alive, and record the fallback on the result
-   * rather than reporting the stop as token-verified cleanup. Any other
-   * failure kind, a missing group-signal seam, or an already-exited leader
-   * keeps the fail-closed refusal.
+   * rather than reporting the stop as token-verified cleanup. Leader exit
+   * alone does not prove the tree is gone — helpers or detached descendants
+   * may survive — so the fallback re-runs the token-verified cleanup before
+   * reporting success; survivors keep the stop incomplete so it can be
+   * retried instead of caching a success that leaves the tree alive. Any
+   * other failure kind, a missing group-signal seam, or an already-exited
+   * leader keeps the fail-closed refusal.
    */
   async #stopTokenMismatchGroup(
     cleanup: ProcessCleanupFailure,
@@ -1110,11 +1111,36 @@ export class ProviderProcessSupervisor {
         options.terminationGraceMs ?? DEFAULT_TERMINATION_GRACE_MS,
       )
     )
-      return { status: "terminated", tokenMismatchFallback };
+      return this.#confirmTokenMismatchGroupStopped(
+        tokenMismatchFallback,
+        "terminated",
+      );
     signalGroup("SIGKILL");
     if (await this.waitForExit(options.killGraceMs ?? DEFAULT_KILL_GRACE_MS))
-      return { status: "killed", tokenMismatchFallback };
+      return this.#confirmTokenMismatchGroupStopped(
+        tokenMismatchFallback,
+        "killed",
+      );
     return undefined;
+  }
+
+  /**
+   * The leader's exit only proves the leader died; the group may still hold
+   * helpers or detached descendants. Re-run the token-verified cleanup for a
+   * fresh observation: a clean re-check proves the tree is gone, while
+   * survivors return an incomplete stop so the caller can retry instead of
+   * caching a success that leaves the tree alive.
+   */
+  async #confirmTokenMismatchGroupStopped(
+    tokenMismatchFallback: {
+      readonly processGroupId: number;
+      readonly mismatchedPids: readonly number[];
+    },
+    status: "terminated" | "killed",
+  ): Promise<ProviderProcessStopResult> {
+    const recheck = await this.#ownedCleanup(undefined);
+    if (recheck.cleaned) return { status, tokenMismatchFallback };
+    return incompleteCleanup(recheck);
   }
 
   #ownedCleanup(
