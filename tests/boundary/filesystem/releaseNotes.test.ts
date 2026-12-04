@@ -153,7 +153,7 @@ beforeAll(async () => {
   await git(directory, ["add", "."]);
   await git(directory, ["commit", "-m", "chore: baseline"]);
   const base = await git(directory, ["rev-parse", "HEAD"]);
-  await git(directory, ["tag", "--no-sign", "rea-agents-6.3.0"]);
+  await git(directory, ["tag", "rea-agents-6.3.0"]);
   await git(directory, ["switch", "-c", "feature"]);
   await writeFile(join(directory, "feature.txt"), "capability");
   await git(directory, ["add", "."]);
