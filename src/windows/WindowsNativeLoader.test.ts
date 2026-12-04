@@ -193,6 +193,48 @@ describe("packaged Windows native compatibility", () => {
     expect(value.loads()).toBe(0);
   });
 
+  it("carries the replacement recovery when the manifest cannot be parsed or read", () => {
+    const value = fixture();
+    for (const cause of [
+      new SyntaxError("Unexpected token } in JSON at position 12"),
+      Object.assign(new Error("permission denied"), { code: "EACCES" }),
+    ]) {
+      expect(
+        loadWindowsNativeAuthority({
+          ...value.host,
+          readManifest: () => {
+            throw cause;
+          },
+        }),
+      ).toMatchObject({
+        available: false,
+        failureStage: "artifact",
+        reason: expect.stringMatching(
+          /\. Use the matching published Windows x64 REA package\./u,
+        ),
+      });
+    }
+    expect(value.loads()).toBe(0);
+  });
+
+  it("refuses an oversized manifest packageVersion without echoing it", () => {
+    const value = fixture();
+    const result = loadWindowsNativeAuthority({
+      ...value.host,
+      readManifest: () => ({
+        ...value.manifest,
+        packageVersion: "9".repeat(100_000),
+      }),
+    });
+    expect(result).toMatchObject({
+      available: false,
+      failureStage: "artifact",
+      reason: expect.stringContaining("invalid packageVersion"),
+    });
+    if (!result.available) expect(result.reason.length).toBeLessThan(2_000);
+    expect(value.loads()).toBe(0);
+  });
+
   it("carries the replacement recovery for an artifact digest mismatch", () => {
     const value = fixture();
     expect(

@@ -67,7 +67,11 @@ export const parseWindowsNativeManifest = (
           `Windows native artifact manifest has an invalid ${key}`,
         ),
       );
-  if (typeof manifest.packageVersion !== "string")
+  if (
+    typeof manifest.packageVersion !== "string" ||
+    manifest.packageVersion.length > 128 ||
+    !/^[0-9A-Za-z][0-9A-Za-z.+-]*$/u.test(manifest.packageVersion)
+  )
     return err(
       new WindowsNativeArtifactError(
         "Windows native artifact manifest has an invalid packageVersion",
