@@ -797,6 +797,7 @@ const image4ObjectSchema = z.strictObject({
 
 const image4PayloadSchema = z.strictObject({
   type: z.string().min(1).max(IMAGE4_MAX_STRING_BYTES),
+  // Null when the field is absent or its text could not be decoded.
   description: z.string().max(IMAGE4_MAX_STRING_BYTES).nullable(),
   offset,
   length: offset,
@@ -804,11 +805,14 @@ const image4PayloadSchema = z.strictObject({
   uncompressed_size: offset.nullable(),
   payload_magic: z.enum(IMAGE4_PAYLOAD_MAGICS).nullable(),
   encrypted: z.boolean(),
+  // Keybag entries, or null when a present keybag could not be decoded.
   keybag_count: z.number().int().min(0).max(IMAGE4_MAX_ELEMENTS).nullable(),
+  // Types that fit in 32 bits, or null when the keybag was not decoded.
   keybag_types: z.array(uint32).max(IMAGE4_MAX_ELEMENTS).nullable(),
 });
 
 const image4ManifestSchema = z.strictObject({
+  // Unsigned decimal, or null when the version element was not one.
   version: image4UnsignedDecimal.nullable(),
   properties: z.array(image4PropertySchema).max(IMAGE4_MAX_PROPERTIES),
   objects: z.array(image4ObjectSchema).max(IMAGE4_MAX_ELEMENTS),
