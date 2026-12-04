@@ -81,9 +81,9 @@ const retainedEvidenceContinuation = (
       );
 };
 
-const firstCollectionPage = (kind: string, collection: string): JsonValue => ({
+const firstPage = (kind: string, collection?: string): JsonValue => ({
   kind,
-  collection,
+  ...(collection === undefined ? {} : { collection }),
   offset: 0,
   limit: 64,
 });
@@ -97,31 +97,39 @@ const ownerFirstPage = (evidence: Evidence): JsonValue | undefined => {
     case "procedure_pseudo_code":
       return { kind: "native", facet: "pseudocode", offset: 0 };
     case "inspect_native_instruction":
-      return firstCollectionPage(
-        "native-instruction-references",
-        "incoming_references",
-      );
+      return firstPage("native-instruction-references", "incoming_references");
     case "trace_application_feature":
-      return firstCollectionPage("feature-trace", "paths");
+      return firstPage("feature-trace", "paths");
     case "batch_decompile":
-      return firstCollectionPage("batch-decompile", "items");
+      return firstPage("batch-decompile", "items");
     case "inspect_esp_nvs":
-      return firstCollectionPage("esp-nvs", "entries");
-    case "inspect_firmware_vector_table":
-      return firstCollectionPage(
-        "firmware-vector-table",
-        (evidence.normalized_result as { architecture?: unknown } | null)
-          ?.architecture === "riscv"
-          ? "riscv_slots"
-          : "arm_entries",
-      );
+      return firstPage("esp-nvs", "entries");
+    case "inspect_firmware_mmio":
+      return firstPage("firmware-mmio", "accesses");
+    case "inspect_firmware_vector_table": {
+      const { architecture } =
+        (evidence.normalized_result as { architecture?: unknown } | null) ?? {};
+      const kind = "firmware-vector-table";
+      switch (architecture) {
+        case "riscv":
+          return firstPage(kind, "riscv_slots");
+        case "arm-a-r":
+          return firstPage(kind, "arm_ar_slots");
+        case "avr":
+          return firstPage(kind, "avr_slots");
+        case "m68k":
+          return firstPage(kind, "m68k_entries");
+        default:
+          return firstPage(kind, "arm_entries");
+      }
+    }
     case "inspect_labview_artifact":
-      return firstCollectionPage("labview-artifact", "blocks");
+      return firstPage("labview-artifact", "blocks");
     default:
       if (isNativeInventoryOperation(evidence.operation))
-        return { kind: "native-inventory", offset: 0, limit: 64 };
+        return firstPage("native-inventory");
       if (isNativeObservationOperation(evidence.operation))
-        return { kind: "native-observation", offset: 0, limit: 64 };
+        return firstPage("native-observation");
       return undefined;
   }
 };
