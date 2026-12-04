@@ -24,7 +24,10 @@ import {
   type SvdCharBudget,
 } from "./firmwareSvdBitfieldsResolve.js";
 import type { SvdFieldItem } from "./firmwareSvdFieldResolve.js";
-import { parseRegisterOwnFieldsSteps } from "./firmwareSvdFieldXml.js";
+import {
+  parseRegisterOwnFieldsSteps,
+  regLookupKey,
+} from "./firmwareSvdFieldXml.js";
 import {
   chargeBulkChars,
   parseDimSpec,
@@ -199,7 +202,7 @@ function* parseScopeTemplateSteps(
 
 interface ScopeFrame {
   readonly scope: SvdScopeTemplate;
-  readonly namePrefix: string;
+  readonly clusterPath: readonly string[];
   readonly baseOffset: bigint;
   readonly clusterAccess: SvdAccessMode;
   readonly clusterByteWidth: number | null;
@@ -211,24 +214,24 @@ const instantiateRegisterTemplate = (
   out: RawRegisterEntry[],
   budget: SvdCharBudget,
 ): ParseFailureError<"limit"> | null => {
-  const resolvedDerived =
-    reg.derivedAttr.length === 0
-      ? null
-      : reg.derivedAttr.includes(".")
-        ? reg.derivedAttr
-        : `${frame.namePrefix}${reg.derivedAttr}`;
+  const rawDerived = reg.derivedAttr.length === 0 ? null : reg.derivedAttr;
   for (let i = 0; i < reg.dim.count; i += 1) {
-    const fullName = `${frame.namePrefix}${reg.dim.nameAt(i)}`;
-    const lim = chargeSvdChars(budget, fullName.length + 8);
+    const pathSegments = [...frame.clusterPath, reg.dim.nameAt(i)];
+    const displayName = pathSegments.join("_");
+    const svdPath = pathSegments.join(".");
+    const lim = chargeSvdChars(budget, displayName.length + 12);
     if (lim !== null) return lim;
     out.push({
-      regName: fullName,
+      regKey: regLookupKey(pathSegments),
+      displayName,
+      svdPath,
+      clusterPath: frame.clusterPath,
       relOffset: frame.baseOffset + reg.relOff + BigInt(i) * reg.dim.increment,
       ownByteWidth: reg.ownByteWidth,
       clusterByteWidth: frame.clusterByteWidth,
       ownAccess: reg.ownAccess,
       clusterAccess: frame.clusterAccess,
-      derivedFrom: resolvedDerived,
+      derivedFrom: rawDerived,
       hasOwnFields: reg.hasOwnFields,
       ownFields: reg.ownFields,
       ...(reg.ownFieldItems === undefined
@@ -245,22 +248,23 @@ const pushClusterInstances = (
   stack: ScopeFrame[],
   budget: SvdCharBudget,
 ): ParseFailureError<"limit"> | null => {
+  const prefixChars = frame.clusterPath.reduce((s, p) => s + p.length + 1, 0);
   if (cl.scope.registers.length === 0 && cl.scope.clusters.length === 0) {
     return chargeBulkChars(
       budget,
       cl.dim.count,
-      frame.namePrefix.length + cl.rawName.length + 17,
+      prefixChars + cl.rawName.length + 17,
     );
   }
   const cAcc = cl.ownAccess ?? frame.clusterAccess;
   const cWidth = cl.ownByteWidth ?? frame.clusterByteWidth;
   for (let i = cl.dim.count - 1; i >= 0; i -= 1) {
-    const nextPrefix = `${frame.namePrefix}${cl.dim.nameAt(i)}_`;
-    const visitLim = chargeSvdChars(budget, nextPrefix.length + 16);
+    const instName = cl.dim.nameAt(i);
+    const visitLim = chargeSvdChars(budget, prefixChars + instName.length + 17);
     if (visitLim !== null) return visitLim;
     stack.push({
       scope: cl.scope,
-      namePrefix: nextPrefix,
+      clusterPath: [...frame.clusterPath, instName],
       baseOffset: frame.baseOffset + cl.cOff + BigInt(i) * cl.dim.increment,
       clusterAccess: cAcc,
       clusterByteWidth: cWidth,
@@ -277,7 +281,7 @@ function* expandScopeTemplateSteps(
   const stack: ScopeFrame[] = [
     {
       scope: rootScope,
-      namePrefix: "",
+      clusterPath: [],
       baseOffset: 0n,
       clusterAccess: null,
       clusterByteWidth: null,

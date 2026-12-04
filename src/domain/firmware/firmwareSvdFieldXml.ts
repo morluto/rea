@@ -1,6 +1,7 @@
 import type { Element } from "@xmldom/xmldom";
 import type { ParseFailureError } from "../parseFailure.js";
 import { err, ok, type Result } from "../result.js";
+import { compositeKey } from "../unicodeCodePointOrder.js";
 import { xmlChildrenNamed, xmlFirstChildNamed } from "../xmlDocument.js";
 import type {
   SvdAccessMode,
@@ -28,6 +29,9 @@ import {
   textOf,
   type SvdDimSpec,
 } from "./firmwareSvdValueParsers.js";
+
+export const regLookupKey = (segments: readonly string[]): string =>
+  compositeKey(segments);
 
 export interface RawFieldBitBounds {
   readonly explicitLsb: number | null;

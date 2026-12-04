@@ -16,6 +16,7 @@ import {
   findEarlierBlockIndex,
   indexBlocksByName,
   recordUniqueEnumItem,
+  regLookupKey,
 } from "./firmwareSvdFieldXml.js";
 import {
   EMPTY_ENUM_MAP,
@@ -33,7 +34,7 @@ interface FoundEnumBlock {
 
 interface EnumBlockLoc extends FoundEnumBlock {
   readonly pName: string;
-  readonly rName: string;
+  readonly reg: ResolvedRegisterEntry;
   readonly key: string;
 }
 
@@ -55,13 +56,13 @@ interface PeriphEnumIndex {
 
 const toLoc = (
   pName: string,
-  rName: string,
+  reg: ResolvedRegisterEntry,
   found: FoundEnumBlock,
 ): EnumBlockLoc => ({
   ...found,
   pName,
-  rName,
-  key: compositeKey([pName, rName, found.fName, found.blockIndex]),
+  reg,
+  key: compositeKey([pName, reg.regKey, found.fName, found.blockIndex]),
 });
 
 function* getFieldArraySummarySteps(
@@ -176,7 +177,7 @@ function* populateEnumIndicesSteps(
           p.name.length + found.fName.length + eName.length + 8,
         );
         if (lim !== null) return lim;
-        const loc = toLoc(p.name, r.regName, found);
+        const loc = toLoc(p.name, r, found);
         recordUniqueEnumItem(
           pIdx.by2Part,
           compositeKey([found.fName, eName]),
@@ -201,7 +202,7 @@ const findEarlierInSameField = (
   );
   return j === null
     ? null
-    : toLoc(origin.pName, origin.rName, {
+    : toLoc(origin.pName, origin.reg, {
         fName: origin.fName,
         fBlocks: origin.fBlocks,
         blockIndex: j,
@@ -213,17 +214,17 @@ const findInRegister = (
   state: EnumResolveState,
   target: {
     readonly pName: string;
-    readonly rName: string;
+    readonly rKey: string;
     readonly fName: string;
     readonly eName: string;
   },
 ): EnumBlockLoc | null => {
-  const reg = state.periphMemo.get(target.pName)?.get(target.rName);
+  const reg = state.periphMemo.get(target.pName)?.get(target.rKey);
   if (reg === undefined) return null;
   const hit = state.summaryMap
     .get(reg.fields)
     ?.byFieldAndEnum.get(compositeKey([target.fName, target.eName]));
-  return hit === undefined ? null : toLoc(target.pName, target.rName, hit);
+  return hit === undefined ? null : toLoc(target.pName, reg, hit);
 };
 
 const pickUniqueLoc = (slot: UniqueLoc | undefined): EnumBlockLoc | null =>
@@ -231,7 +232,7 @@ const pickUniqueLoc = (slot: UniqueLoc | undefined): EnumBlockLoc | null =>
 
 function* lookup3PartFallbackSteps(
   state: EnumResolveState,
-  rTarget: string,
+  rKey: string,
   fName: string,
   eName: string,
 ): Generator<"step", EnumBlockLoc | null, void> {
@@ -240,7 +241,7 @@ function* lookup3PartFallbackSteps(
     if ((++state.steps & 0x3ff) === 0) yield "step";
     const cand = findInRegister(state, {
       pName: p.name,
-      rName: rTarget,
+      rKey,
       fName,
       eName,
     });
@@ -261,15 +262,13 @@ function* lookupDerivedEnumTargetSteps(
     const eName = parts[0]!;
     const sameField = findEarlierInSameField(state, origin, eName);
     if (sameField !== null) return sameField;
-    const originReg = state.periphMemo.get(origin.pName)?.get(origin.rName);
-    const inReg =
-      originReg === undefined
-        ? undefined
-        : state.summaryMap.get(originReg.fields)?.byEnumInReg.get(eName);
+    const inReg = state.summaryMap
+      .get(origin.reg.fields)
+      ?.byEnumInReg.get(eName);
     if (inReg !== undefined) {
       return inReg === "AMBIGUOUS"
         ? null
-        : toLoc(origin.pName, origin.rName, inReg);
+        : toLoc(origin.pName, origin.reg, inReg);
     }
     const inPeriph = state.periphIndex.get(origin.pName)?.by1Part.get(eName);
     if (inPeriph !== undefined) return pickUniqueLoc(inPeriph);
@@ -283,7 +282,7 @@ function* lookupDerivedEnumTargetSteps(
     } else {
       const inReg = findInRegister(state, {
         pName: origin.pName,
-        rName: origin.rName,
+        rKey: origin.reg.regKey,
         fName,
         eName,
       });
@@ -297,42 +296,41 @@ function* lookupDerivedEnumTargetSteps(
   }
   if (parts.length === 3) {
     const [rTarget, fName, eName] = [parts[0]!, parts[1]!, parts[2]!];
+    if (origin.reg.clusterPath.length > 0) {
+      const inClust = findInRegister(state, {
+        pName: origin.pName,
+        rKey: regLookupKey([...origin.reg.clusterPath, rTarget]),
+        fName,
+        eName,
+      });
+      if (inClust !== null) return inClust;
+    }
+    const rKey = regLookupKey([rTarget]);
     const inPeriph = findInRegister(state, {
       pName: origin.pName,
-      rName: rTarget,
+      rKey,
       fName,
       eName,
     });
     if (inPeriph !== null) return inPeriph;
-    return yield* lookup3PartFallbackSteps(state, rTarget, fName, eName);
+    return yield* lookup3PartFallbackSteps(state, rKey, fName, eName);
   }
-  const first = parts[0]!;
-  const mid = parts.slice(1, -2);
   const fName = parts[parts.length - 2]!;
   const eName = parts[parts.length - 1]!;
-  const hitU = findInRegister(state, {
-    pName: first,
-    rName: mid.join("_"),
+  const regParts = parts.slice(0, -2);
+  const inSamePeriph = findInRegister(state, {
+    pName: origin.pName,
+    rKey: regLookupKey(regParts),
     fName,
     eName,
   });
-  if (hitU !== null) return hitU;
-  const hitD = findInRegister(state, {
-    pName: first,
-    rName: mid.join("."),
+  if (inSamePeriph !== null) return inSamePeriph;
+  return findInRegister(state, {
+    pName: regParts[0]!,
+    rKey: regLookupKey(regParts.slice(1)),
     fName,
     eName,
   });
-  if (hitD !== null) return hitD;
-  if (!state.periphMemo.has(first)) {
-    return findInRegister(state, {
-      pName: origin.pName,
-      rName: [first, ...mid].join("_"),
-      fName,
-      eName,
-    });
-  }
-  return null;
 }
 
 function* resolveBlockEntriesSteps(
@@ -381,7 +379,7 @@ function* resolveBlockEntriesSteps(
     );
     if (next === null || seen.has(next.key)) {
       state.unresolved.add(
-        `${curr.pName}.${curr.rName}.${curr.fName}->${curr.block.derivedFrom}`,
+        `${curr.pName}.${curr.reg.svdPath}.${curr.fName}->${curr.block.derivedFrom}`,
       );
       baseMap = EMPTY_ENUM_MAP;
       break;
@@ -404,7 +402,7 @@ function* resolveBlockEntriesSteps(
 
 function* resolveFieldDerivedEnumsSteps(
   state: EnumResolveState,
-  scope: { readonly pName: string; readonly rName: string },
+  scope: { readonly pName: string; readonly reg: ResolvedRegisterEntry },
   field: SvdBitfieldSpec,
 ): Generator<"step", Result<SvdFieldEnums, ParseFailureError<"limit">>, void> {
   const blocks = field.rawEnumBlocks ?? [];
@@ -415,7 +413,7 @@ function* resolveFieldDerivedEnumsSteps(
   for (let i = 0; i < blocks.length; i += 1) {
     if ((++state.steps & 0x3ff) === 0) yield "step";
     const block = blocks[i]!;
-    const loc = toLoc(scope.pName, scope.rName, {
+    const loc = toLoc(scope.pName, scope.reg, {
       fName: field.name,
       fBlocks: blocks,
       blockIndex: i,
@@ -433,7 +431,7 @@ function* resolveFieldDerivedEnumsSteps(
 
 function* rewriteRegisterDerivedFieldsSteps(
   state: EnumResolveState,
-  scope: { readonly pName: string; readonly rName: string },
+  scope: { readonly pName: string; readonly reg: ResolvedRegisterEntry },
   fields: readonly SvdBitfieldSpec[],
 ): Generator<
   "step",
@@ -492,23 +490,23 @@ export function* resolveCatalogFieldEnumsSteps(
       readonly SvdBitfieldSpec[]
     >();
 
-    for (const [rName, r] of regMap) {
+    for (const [rKey, r] of regMap) {
       if ((++state.steps & 0x3ff) === 0) yield "step";
       const summary = state.summaryMap.get(r.fields);
       if (summary === undefined || !summary.hasDerived) continue;
-      let nextFields = !summary.hasRegisterLocalDerived
-        ? sharedRewritten.get(r.fields)
-        : undefined;
+      const canShare =
+        !summary.hasRegisterLocalDerived && r.clusterPath.length === 0;
+      let nextFields = canShare ? sharedRewritten.get(r.fields) : undefined;
       if (nextFields === undefined) {
         const rwRes = yield* rewriteRegisterDerivedFieldsSteps(
           state,
-          { pName: p.name, rName },
+          { pName: p.name, reg: r },
           r.fields,
         );
         if (!rwRes.ok) return rwRes.error;
         nextFields = rwRes.value;
         state.summaryMap.set(nextFields, summary);
-        if (!summary.hasRegisterLocalDerived) {
+        if (canShare) {
           sharedRewritten.set(r.fields, nextFields);
         }
       }
@@ -517,7 +515,7 @@ export function* resolveCatalogFieldEnumsSteps(
         if (mapLim !== null) return mapLim;
         updatedRegMap = new Map(regMap);
       }
-      updatedRegMap.set(rName, { ...r, fields: nextFields });
+      updatedRegMap.set(rKey, { ...r, fields: nextFields });
     }
     if (updatedRegMap !== null) periphMemo.set(p.name, updatedRegMap);
   }

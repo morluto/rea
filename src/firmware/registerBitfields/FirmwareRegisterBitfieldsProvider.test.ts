@@ -381,4 +381,49 @@ describe("FirmwareRegisterBitfieldsProvider field derivedFrom and indexed enum l
 
     await provider.close();
   });
+
+  it("keeps cluster path lookup identity separate from underscore display names", async () => {
+    const dir = await createTestTempDirectory("rea-fw-bitfields-v7-cluster-");
+    const provider = new FirmwareRegisterBitfieldsProvider({
+      fileSystem: { lstat: handleBackedLstat, realpath, open },
+    });
+
+    // Write 0x3 to 0x40000000 (top-level C_R), 0x40000010 (cluster C -> R), and 0x40000020 (co-located D_R & cluster D -> R)
+    const fwPath = join(dir, "cluster_id.bin");
+    const fw = Buffer.alloc(20, 0);
+    fw.writeUInt32LE(0x4000_0537, 0); // lui a0, 0x40000
+    fw.writeUInt32LE(0x0030_0593, 4); // addi a1, x0, 3
+    fw.writeUInt32LE(0x00b5_2023, 8); // sw a1, 0(a0) -> 0x40000000
+    fw.writeUInt32LE(0x00b5_2823, 12); // sw a1, 0x10(a0) -> 0x40000010
+    fw.writeUInt32LE(0x02b5_2023, 16); // sw a1, 0x20(a0) -> 0x40000020
+    await writeFile(fwPath, fw);
+
+    const svd = `<device><name>D</name><peripherals><peripheral><name>P</name><baseAddress>0x40000000</baseAddress><registers><register><name>C_R</name><addressOffset>0x0</addressOffset><size>32</size><access>read-only</access><fields><field><name>TOP_F</name><bitOffset>0</bitOffset><bitWidth>1</bitWidth></field></fields></register><cluster><name>C</name><addressOffset>0x10</addressOffset><register><name>R</name><addressOffset>0x0</addressOffset><size>32</size><access>read-only</access><fields><field><name>CLUST_F</name><bitOffset>1</bitOffset><bitWidth>1</bitWidth></field></fields></register></cluster><register><name>D_R</name><addressOffset>0x20</addressOffset><size>32</size></register><cluster><name>D</name><addressOffset>0x20</addressOffset><register><name>R</name><addressOffset>0x0</addressOffset><size>32</size></register></cluster></registers></peripheral></peripherals></device>`;
+
+    const res = await provider.inspect(
+      inspectFirmwareRegisterBitfieldsInputSchema.parse({
+        path: fwPath,
+        architecture: "riscv32",
+        base_address: "0x80000000",
+        svd_xml: svd,
+      }),
+    );
+    expect(res.ok).toBe(true);
+    if (res.ok) {
+      expect(res.value.operations[0]?.decoded_fields).toEqual([
+        expect.objectContaining({ field_name: "TOP_F", bit_range: "[0:0]" }),
+      ]);
+      expect(res.value.operations[1]?.decoded_fields).toEqual([
+        expect.objectContaining({ field_name: "CLUST_F", bit_range: "[1:1]" }),
+      ]);
+      const details = res.value.anomalies.map((a) => a.detail);
+      expect(details.some((d) => d.includes("TOP_F"))).toBe(true);
+      expect(details.some((d) => d.includes("CLUST_F"))).toBe(true);
+      expect(
+        details.some((d) => d.includes("P.D.R") && d.includes("P.D_R")),
+      ).toBe(true);
+    }
+
+    await provider.close();
+  });
 });

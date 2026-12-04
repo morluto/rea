@@ -13,6 +13,7 @@ import {
   type ResolvedRegisterEntry,
   type SvdCharBudget,
 } from "./firmwareSvdBitfieldsResolve.js";
+import { regLookupKey } from "./firmwareSvdFieldXml.js";
 import { chargeBulkChars, maskRange64 } from "./firmwareSvdValueParsers.js";
 
 export interface SvdPendingDerivedField {
@@ -33,7 +34,6 @@ export type SvdFieldItem =
 
 interface FieldItemLoc {
   readonly pName: string;
-  readonly rName: string;
   readonly reg: ResolvedRegisterEntry;
   readonly item: SvdFieldItem;
   readonly key: string;
@@ -91,19 +91,20 @@ const getItemMap = (
 
 const toFieldLoc = (
   pName: string,
-  rName: string,
   reg: ResolvedRegisterEntry,
   item: SvdFieldItem,
 ): FieldItemLoc => {
-  const fName = item.kind === "concrete" ? item.spec.name : item.name;
+  const fName = item.kind === "concrete" ? itName(item) : item.name;
   return {
     pName,
-    rName,
     reg,
     item,
-    key: compositeKey([pName, rName, fName]),
+    key: compositeKey([pName, reg.regKey, fName]),
   };
 };
+
+const itName = (item: SvdFieldItem): string =>
+  item.kind === "concrete" ? item.spec.name : item.name;
 
 function* buildPeriphFieldIndicesSteps(
   state: FieldResolveState,
@@ -121,13 +122,13 @@ function* buildPeriphFieldIndicesSteps(
       seenArrays.add(items);
       for (const it of items) {
         if ((++state.steps & 0x3ff) === 0) yield "step";
-        const fName = it.kind === "concrete" ? it.spec.name : it.name;
+        const fName = itName(it);
         const lim = chargeSvdChars(
           state.budget,
           p.name.length + fName.length + 8,
         );
         if (lim !== null) return lim;
-        const loc = toFieldLoc(p.name, r.regName, r, it);
+        const loc = toFieldLoc(p.name, r, it);
         const prev = pFields.get(fName);
         if (prev === undefined) pFields.set(fName, loc);
         else if (prev !== "AMBIGUOUS" && prev.item !== it) {
@@ -142,68 +143,69 @@ function* buildPeriphFieldIndicesSteps(
 const findFieldInReg = (
   state: FieldResolveState,
   pName: string,
-  rName: string,
+  rKey: string,
   fName: string,
 ): FieldItemLoc | null => {
-  const reg = state.periphMemo.get(pName)?.get(rName);
+  const reg = state.periphMemo.get(pName)?.get(rKey);
   if (reg === undefined) return null;
   const hit = getItemMap(state, getRegFieldItems(state, reg)).get(fName);
-  return hit === undefined ? null : toFieldLoc(pName, rName, reg, hit);
+  return hit === undefined ? null : toFieldLoc(pName, reg, hit);
 };
 
 const lookupDerivedFieldTarget = (
   state: FieldResolveState,
-  origin: {
-    readonly pName: string;
-    readonly rName: string;
-    readonly fName: string;
-  },
+  origin: FieldItemLoc,
   ref: string,
 ): FieldItemLoc | null => {
+  const originFName = itName(origin.item);
   const parts = ref.split(".");
   if (parts.length === 1) {
     const fName = parts[0]!;
-    if (fName !== origin.fName) {
-      const inReg = findFieldInReg(state, origin.pName, origin.rName, fName);
+    if (fName !== originFName) {
+      const inReg = findFieldInReg(
+        state,
+        origin.pName,
+        origin.reg.regKey,
+        fName,
+      );
       if (inReg !== null) return inReg;
     }
     const inPeriph = state.periphUniqueField.get(origin.pName)?.get(fName);
     if (inPeriph === undefined || inPeriph === "AMBIGUOUS") return null;
     return inPeriph.pName === origin.pName &&
-      inPeriph.rName === origin.rName &&
-      fName === origin.fName
+      inPeriph.reg.regKey === origin.reg.regKey &&
+      fName === originFName
       ? null
       : inPeriph;
   }
   if (parts.length === 2) {
-    const direct = findFieldInReg(state, origin.pName, parts[0]!, parts[1]!);
-    if (direct !== null) return direct;
-    const us = origin.rName.lastIndexOf("_");
-    return us > 0
-      ? findFieldInReg(
-          state,
-          origin.pName,
-          `${origin.rName.slice(0, us + 1)}${parts[0]!}`,
-          parts[1]!,
-        )
-      : null;
+    const [rTarget, fName] = [parts[0]!, parts[1]!];
+    if (origin.reg.clusterPath.length > 0) {
+      const inClust = findFieldInReg(
+        state,
+        origin.pName,
+        regLookupKey([...origin.reg.clusterPath, rTarget]),
+        fName,
+      );
+      if (inClust !== null) return inClust;
+    }
+    return findFieldInReg(state, origin.pName, regLookupKey([rTarget]), fName);
   }
-  const first = parts[0]!;
-  const mid = parts.slice(1, -1);
   const fName = parts[parts.length - 1]!;
-  const hitU = findFieldInReg(state, first, mid.join("_"), fName);
-  if (hitU !== null) return hitU;
-  const hitD = findFieldInReg(state, first, mid.join("."), fName);
-  if (hitD !== null) return hitD;
-  if (!state.periphMemo.has(first)) {
-    return findFieldInReg(
-      state,
-      origin.pName,
-      [first, ...mid].join("_"),
-      fName,
-    );
-  }
-  return null;
+  const regParts = parts.slice(0, -1);
+  const inSamePeriph = findFieldInReg(
+    state,
+    origin.pName,
+    regLookupKey(regParts),
+    fName,
+  );
+  if (inSamePeriph !== null) return inSamePeriph;
+  return findFieldInReg(
+    state,
+    regParts[0]!,
+    regLookupKey(regParts.slice(1)),
+    fName,
+  );
 };
 
 const applyBaseToDerivedField = (
@@ -268,21 +270,17 @@ function* resolveSingleFieldLocSteps(
     if (hopLim !== null) return err(hopLim);
     if (state.visiting.has(curr.key)) {
       state.unresolved.add(
-        `${curr.pName}.${curr.rName}.${curr.item.name}->${curr.item.derivedFrom}`,
+        `${curr.pName}.${curr.reg.svdPath}.${curr.item.name}->${curr.item.derivedFrom}`,
       );
       baseSpec = null;
       break;
     }
     state.visiting.add(curr.key);
     chain.push(curr);
-    const next = lookupDerivedFieldTarget(
-      state,
-      { pName: curr.pName, rName: curr.rName, fName: curr.item.name },
-      curr.item.derivedFrom,
-    );
+    const next = lookupDerivedFieldTarget(state, curr, curr.item.derivedFrom);
     if (next === null) {
       state.unresolved.add(
-        `${curr.pName}.${curr.rName}.${curr.item.name}->${curr.item.derivedFrom}`,
+        `${curr.pName}.${curr.reg.svdPath}.${curr.item.name}->${curr.item.derivedFrom}`,
       );
       baseSpec = null;
       break;
@@ -346,7 +344,7 @@ function* materializeRegFieldsSteps(
     }
     const res = yield* resolveSingleFieldLocSteps(
       state,
-      toFieldLoc(pName, reg.regName, reg, it),
+      toFieldLoc(pName, reg, it),
     );
     if (!res.ok) return res;
     if (res.value !== null) fields.push(res.value);
