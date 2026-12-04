@@ -591,6 +591,7 @@
 * **go:** reuse parsed module replacement identity ([#15939](https://github.com/morluto/rea/issues/15939)) ([1d8be98](https://github.com/morluto/rea/commit/1d8be981a9fc5de7ad010c04d9511af10913e249))
 * **go:** share binary image result construction ([#16283](https://github.com/morluto/rea/issues/16283)) ([f046970](https://github.com/morluto/rea/commit/f0469700a063102c31322878fc2ad6c98e3b015e))
 * **go:** share metadata page projection ([#15496](https://github.com/morluto/rea/issues/15496)) ([5a1dddb](https://github.com/morluto/rea/commit/5a1dddb701f6e4c9380e8c7b53796607b6236f75))
+* **go:** share named build-info section ranges ([#16763](https://github.com/morluto/rea/issues/16763)) ([9308567](https://github.com/morluto/rea/commit/9308567767a3d50dce95c4a12c2ecf93c8f32742))
 * **go:** share retained page field projection ([#16078](https://github.com/morluto/rea/issues/16078)) ([66fb81d](https://github.com/morluto/rea/commit/66fb81d21fdf7dd64a1010d1fc80b9c6203bffc6))
 * **gpu:** decode admitted AMD metadata strings directly ([#15931](https://github.com/morluto/rea/issues/15931)) ([8acbabf](https://github.com/morluto/rea/commit/8acbabf4686b72b967717b841ba3d382ab8f48bf))
 * **gpu:** derive evidence budget fields from the schema ([#16116](https://github.com/morluto/rea/issues/16116)) ([726175e](https://github.com/morluto/rea/commit/726175e2f4c3e81ae8aa960cf89c4af48fb765d2))
