@@ -350,6 +350,7 @@
 * **artifacts:** share exact preparation reads ([#15579](https://github.com/morluto/rea/issues/15579)) ([ab426d5](https://github.com/morluto/rea/commit/ab426d590b2b7c18cdb8b3950fcec612643a705e))
 * **artifacts:** share extractable role container capabilities ([#16032](https://github.com/morluto/rea/issues/16032)) ([f2506d0](https://github.com/morluto/rea/commit/f2506d0378a523b44961f17265456b1d3c5e28ee))
 * **artifacts:** share GPU and media asset layout rules ([#15150](https://github.com/morluto/rea/issues/15150)) ([c83031b](https://github.com/morluto/rea/commit/c83031bac5f0a25306d702ee4219d697e226c240))
+* **artifacts:** share inspection root metadata lookup ([#16758](https://github.com/morluto/rea/issues/16758)) ([5e2489e](https://github.com/morluto/rea/commit/5e2489e1284ea790472d087fd0fa27273d95ace3))
 * **artifacts:** share macOS package budget returns ([#15816](https://github.com/morluto/rea/issues/15816)) ([1fc6226](https://github.com/morluto/rea/commit/1fc62269e71cd5037b9f5cfb1528db31236b6a9b))
 * **artifacts:** share occurrence fact comparison states ([#16603](https://github.com/morluto/rea/issues/16603)) ([dceb206](https://github.com/morluto/rea/commit/dceb206a3f45a3b827ca55e28fd738b6a832a823))
 * **artifacts:** share ordered metadata declaration projections ([#16691](https://github.com/morluto/rea/issues/16691)) ([776ddca](https://github.com/morluto/rea/commit/776ddcaf00d3d6ba626705bf764e9f09a4403198))
