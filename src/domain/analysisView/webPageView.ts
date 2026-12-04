@@ -21,7 +21,7 @@ import {
   type AdmittedView,
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
-import { selectViewRows } from "./selectViewRows.js";
+import { matchingViewFields, selectViewRows } from "./selectViewRows.js";
 import {
   analysisTextPage,
   analysisTextPageItemSchema,
@@ -210,18 +210,6 @@ const summarize = (report: WebPageInspection): WebPageSummary => {
   };
 };
 
-const matching = <Row>(
-  selected: readonly string[] | undefined,
-  value: (row: Row) => string | null,
-): ((row: Row) => boolean) | undefined => {
-  if (selected === undefined) return undefined;
-  const wanted = new Set(selected);
-  return (row) => {
-    const recorded = value(row);
-    return recorded !== null && wanted.has(recorded);
-  };
-};
-
 const identity = <Row>(row: Row): Row => row;
 
 type Script = WebPageInspection["scripts"]["items"][number];
@@ -250,7 +238,7 @@ const selectRows = (
       return page(
         nodes,
         { dom },
-        matching(view.node_names, (row) => row.node_name),
+        matchingViewFields([["node_name", view.node_names]]),
         identity,
       );
     }
@@ -259,7 +247,7 @@ const selectRows = (
       return page(
         nodes,
         { accessibility },
-        matching(view.roles, (row) => row.role),
+        matchingViewFields([["role", view.roles]]),
         identity,
       );
     }
@@ -268,7 +256,7 @@ const selectRows = (
       return page(
         events,
         { console: context },
-        matching(view.types, (row) => row.type),
+        matchingViewFields([["type", view.types]]),
         identity,
       );
     }
@@ -281,7 +269,7 @@ const selectRows = (
       return page(
         requests,
         { network },
-        matching(view.methods, (row) => row.method),
+        matchingViewFields([["method", view.methods]]),
         identity,
       );
     }
