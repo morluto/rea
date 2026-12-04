@@ -16197,7 +16197,7 @@ msgstr ""
 msgctxt "page:first-investigation/index.html"
 msgid "How to Reverse Engineer an App with AI: Your First Try — REA"
 msgstr ""
-"Comment faire l'ingénierie inverse d'une app avec l'IA : premier essai — REA"
+"Comment faire la rétro-ingénierie d'une app avec l'IA : premier essai — REA"
 
 #: website/public/first-investigation/index.html:7
 msgctxt "page:first-investigation/index.html"
@@ -16205,7 +16205,7 @@ msgid ""
 "Try reverse engineering with AI on a small notes app. Set up REA, ask your "
 "AI where exported notes go, then check its answer yourself."
 msgstr ""
-"Essayez l'ingénierie inverse avec l'IA sur une petite app de notes. "
+"Essayez la rétro-ingénierie avec l'IA sur une petite app de notes. "
 "Configurez REA, demandez à votre IA où vont les notes exportées, puis "
 "vérifiez vous-même sa réponse."
 
@@ -16214,7 +16214,7 @@ msgstr ""
 msgctxt "page:guides/index.html"
 msgid "How to Reverse Engineer Apps and Websites with AI — REA"
 msgstr ""
-"Comment faire l'ingénierie inverse d'apps et de sites web avec l'IA — REA"
+"Comment faire la rétro-ingénierie d'apps et de sites web avec l'IA — REA"
 
 #: website/public/guides/index.html:7
 msgctxt "page:guides/index.html"
@@ -16223,19 +16223,19 @@ msgid ""
 "works out a number, how a desktop app exports notes and what a website "
 "sends."
 msgstr ""
-"Des exemples pas à pas d'ingénierie inverse avec l'IA : comment un programme"
-" calcule un nombre, comment une app de bureau exporte des notes et ce "
+"Des exemples pas à pas de rétro-ingénierie avec l'IA : comment un programme "
+"calcule un nombre, comment une app de bureau exporte des notes et ce "
 "qu'envoie un site web."
 
 #: website/public/index.html:221
 msgctxt "page:index.html"
 msgid "Reverse engineer anything, reimagine everything."
-msgstr "L'ingénierie inverse de tout, pour tout réinventer."
+msgstr "La rétro-ingénierie de tout, pour tout réinventer."
 
 #: website/public/index.html:6
 msgctxt "page:index.html"
 msgid "REA: Reverse Engineer Anything, Reimagine Everything"
-msgstr "REA : l'ingénierie inverse de tout, pour tout réinventer"
+msgstr "REA : la rétro-ingénierie de tout, pour tout réinventer"
 
 #: website/public/index.html:7
 msgctxt "page:index.html"
@@ -16243,8 +16243,8 @@ msgid ""
 "Reverse engineer anything, reimagine everything. REA lets your AI take apart"
 " any app, game or website to see how it works, no source code needed. Free."
 msgstr ""
-"L'ingénierie inverse de tout, pour tout réinventer. REA permet à votre IA de"
-" démonter n'importe quelle app, jeu ou site web pour voir comment il "
+"La rétro-ingénierie de tout, pour tout réinventer. REA permet à votre IA de "
+"démonter n'importe quelle app, jeu ou site web pour voir comment il "
 "fonctionne, sans code source. Gratuit."
 
 #~ msgctxt "page:first-investigation/index.html"

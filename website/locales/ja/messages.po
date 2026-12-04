@@ -14951,12 +14951,12 @@ msgstr ""
 #: website/public/index.html:221
 msgctxt "page:index.html"
 msgid "Reverse engineer anything, reimagine everything."
-msgstr "何でもリバースエンジニアリング。すべてを再発明。"
+msgstr "なんでもリバースエンジニアリング。すべてを再発明。"
 
 #: website/public/index.html:6
 msgctxt "page:index.html"
 msgid "REA: Reverse Engineer Anything, Reimagine Everything"
-msgstr "REA：何でもリバースエンジニアリング。すべてを再発明。"
+msgstr "REA：なんでもリバースエンジニアリング。すべてを再発明。"
 
 #: website/public/index.html:7
 msgctxt "page:index.html"
@@ -14964,7 +14964,7 @@ msgid ""
 "Reverse engineer anything, reimagine everything. REA lets your AI take apart"
 " any app, game or website to see how it works, no source code needed. Free."
 msgstr ""
-"何でもリバースエンジニアリング。すべてを再発明。REA を使えば、AI "
+"なんでもリバースエンジニアリング。すべてを再発明。REA を使えば、AI "
 "がどんなアプリ、ゲーム、ウェブサイトでも分解して仕組みを調べられます。ソースコード不要、無料です。"
 
 #~ msgctxt "page:first-investigation/index.html"
