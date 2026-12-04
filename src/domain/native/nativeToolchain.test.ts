@@ -189,6 +189,28 @@ describe("Fortran marker matching", () => {
       ]);
   });
 
+  it("rejects long repeated-separator near misses in linear time", () => {
+    // Each string fills the 4096-byte match cap and fails only at its last
+    // character, so a pattern that retries every separator does quadratic work.
+    const nearMiss = (unit: string, lead = "") =>
+      `${lead}${unit.repeat(Math.ceil(4096 / unit.length))}`.slice(0, 4095) +
+      "!";
+    const values = [
+      nearMiss("a_mp_"),
+      nearMiss("A_mp_"),
+      nearMiss("a_MOD_", "__"),
+      nearMiss("aPa", "_QM"),
+      nearMiss("/a.f"),
+      nearMiss("a."),
+      nearMiss("Version 1 ", "Intel(R) Fortran "),
+    ];
+    const started = performance.now();
+    for (let round = 0; round < 64; round += 1)
+      for (const value of values) expect(ids(value)).toEqual([]);
+    // About 2 ms when linear; the quadratic intel_module pattern took over 200 ms.
+    expect(performance.now() - started).toBeLessThan(100);
+  });
+
   it("does not match near misses or names other toolchains use", () => {
     for (const value of [
       "gfortran_st_write",
