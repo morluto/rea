@@ -221,6 +221,77 @@ describe("Sony PSP PBP domain parser", () => {
     );
   });
 
+  it("leaves title unknown when PARAM.SFO repeats TITLE with conflicting values", () => {
+    const sfo = buildParamSfoFixture([
+      { key: "TITLE", format: "utf8", value: "First Title" },
+      { key: "TITLE", format: "utf8", value: "Second Title" },
+      { key: "DISC_ID", format: "utf8", value: "ULUS00000" },
+    ]);
+    const decoded = parseParamSfo(sfo);
+    expect(decoded.paramSfo?.title).toBeNull();
+    expect(decoded.paramSfo?.disc_id).toBe("ULUS00000");
+    expect(
+      decoded.paramSfo?.entries.filter((entry) => entry.key === "TITLE"),
+    ).toEqual([
+      expect.objectContaining({ string_value: "First Title" }),
+      expect.objectContaining({ string_value: "Second Title" }),
+    ]);
+    expect(decoded.limitations).toEqual([
+      expect.stringContaining(
+        'repeats key "TITLE" in 2 entries with conflicting values',
+      ),
+    ]);
+  });
+
+  it("leaves bootable unknown when PARAM.SFO repeats BOOTABLE with conflicting uint32 values", () => {
+    const sfo = buildParamSfoFixture([
+      { key: "BOOTABLE", format: "uint32", value: 1 },
+      { key: "BOOTABLE", format: "uint32", value: 0 },
+    ]);
+    const decoded = parseParamSfo(sfo);
+    expect(decoded.paramSfo?.bootable).toBeNull();
+    expect(decoded.paramSfo?.entries).toHaveLength(2);
+    expect(decoded.limitations).toEqual([
+      expect.stringContaining(
+        'repeats key "BOOTABLE" in 2 entries with conflicting values',
+      ),
+    ]);
+  });
+
+  it("keeps the value when PARAM.SFO repeats a summary key with identical values", () => {
+    const sfo = buildParamSfoFixture([
+      { key: "DISC_ID", format: "utf8", value: "ULUS00000" },
+      { key: "DISC_ID", format: "utf8", value: "ULUS00000" },
+    ]);
+    const decoded = parseParamSfo(sfo);
+    expect(decoded.paramSfo?.disc_id).toBe("ULUS00000");
+    expect(decoded.paramSfo?.entries).toHaveLength(2);
+    expect(decoded.limitations).toEqual([]);
+  });
+
+  it("counts a decodable summary entry repeated next to an undecodable hex entry as conflicting", () => {
+    const sfo = buildParamSfoFixture([
+      { key: "TITLE", format: "utf8", value: "Decoded Title" },
+      {
+        key: "TITLE",
+        format: "raw",
+        dataFormat: 0x0204,
+        bytes: Buffer.from([0xff, 0xfe, 0x00]),
+        maxLen: 4,
+      },
+      { key: "DISC_ID", format: "utf8", value: "ULUS00000" },
+    ]);
+    const decoded = parseParamSfo(sfo);
+    expect(decoded.paramSfo?.title).toBeNull();
+    expect(decoded.paramSfo?.disc_id).toBe("ULUS00000");
+    expect(decoded.limitations).toEqual([
+      expect.stringContaining("invalid UTF-8"),
+      expect.stringContaining(
+        'repeats key "TITLE" in 2 entries with conflicting values',
+      ),
+    ]);
+  });
+
   it("leaves param_sfo null with a limitation on malformed PARAM.SFO without dropping other sections", () => {
     const pbp = buildPspPbpFixture({
       sections: {

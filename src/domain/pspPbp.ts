@@ -270,6 +270,8 @@ export interface DecodedParamSfo {
  * Decode an embedded `PARAM.SFO` (`\x00PSF`) table. Exceeding the fixed byte,
  * entry, or decoded-byte ceiling throws a named `decodeLimit`. Any malformed structure leaves
  * `paramSfo: null` with a limitation so the rest of the PBP remains readable.
+ * A summary key repeated with conflicting values leaves that summary field
+ * `null` with one limitation while every entry stays listed in `entries`.
  */
 export const parseParamSfo = (bytes: Uint8Array): DecodedParamSfo => {
   if (bytes.length > PSP_PBP_MAX_PARAM_SFO_BYTES)
@@ -521,12 +523,39 @@ export const parseParamSfo = (bytes: Uint8Array): DecodedParamSfo => {
     }
   }
 
+  // Summary keys must agree across every entry carrying that exact key.
+  // Repeats with conflicting values — a decodable entry repeated next to an
+  // undecodable hex entry included — leave the summary field unknown instead
+  // of silently picking one entry; identical repeats keep the shared value.
+  const sameValue = (a: PspPbpParamSfoEntry, b: PspPbpParamSfoEntry): boolean =>
+    a.format_kind === b.format_kind &&
+    a.string_value === b.string_value &&
+    a.uint32_value === b.uint32_value &&
+    a.raw_hex === b.raw_hex;
+
+  const summaryField = <T>(
+    name: string,
+    pick: (entry: PspPbpParamSfoEntry) => T | null,
+  ): T | null => {
+    const matches = entries.filter((entry) => entry.key === name);
+    const first = matches[0];
+    if (first === undefined) return null;
+    if (
+      matches.length > 1 &&
+      !matches.every((entry) => sameValue(entry, first))
+    ) {
+      limitations.push(
+        `PARAM.SFO repeats key "${name}" in ${String(matches.length)} entries with conflicting values; the summary field was left unknown and every entry is listed.`,
+      );
+      return null;
+    }
+    return pick(first);
+  };
+
   const stringField = (name: string): string | null =>
-    entries.find((entry) => entry.key === name && entry.string_value !== null)
-      ?.string_value ?? null;
+    summaryField(name, (entry) => entry.string_value);
   const uint32Field = (name: string): number | null =>
-    entries.find((entry) => entry.key === name && entry.uint32_value !== null)
-      ?.uint32_value ?? null;
+    summaryField(name, (entry) => entry.uint32_value);
 
   return {
     paramSfo: {
