@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { inspectFirmwareHardwareFootprint } from "./firmwareHardwareFootprintParser.js";
+import { inspectFirmwareMmioInputSchema } from "./firmwareMmio.js";
+import { parseFirmwareMmioSynthesis } from "./firmwareMmioSynthesisParser.js";
 
 describe("firmwareHardwareFootprint M68k vector table extent and handler coverage", () => {
   it("scans M68k exception handlers placed before ResetPC without treating vector pointers as opcodes", () => {
@@ -380,6 +382,100 @@ describe("firmwareHardwareFootprint RV64 pmpcfg4..14 and SRAM load SoC matching"
         "stm32_gd32_cortex_m",
       );
       expect(ramRes.value.active_subsystems.hardware_watchdog).toBe(true);
+    }
+  });
+});
+
+describe("firmwareHardwareFootprint RISC-V MMIO follow-up window sizing", () => {
+  it("sizes max_window_instructions for wide LUI-to-store spans and omits follow-up beyond the 64-instruction cap", () => {
+    // 1) lui a0, 0x10000 + 17 x `addi a1, x0, 1` + `sw zero, 0(a0)` requires max_window_instructions=18
+    const wideRv = Buffer.alloc((1 + 17 + 1) * 4, 0);
+    wideRv.writeUInt32LE(0x1000_0537, 0); // lui a0, 0x10000
+    for (let i = 0; i < 17; i += 1) {
+      wideRv.writeUInt32LE(0x0010_0593, (i + 1) * 4); // addi a1, x0, 1
+    }
+    wideRv.writeUInt32LE(0x0005_2023, 18 * 4); // sw zero, 0(a0)
+
+    const fpRes = inspectFirmwareHardwareFootprint({
+      artifactPath: "/fw/rv_wide_window.bin",
+      artifactSha256: "6".repeat(64),
+      artifactSizeBytes: wideRv.length,
+      architectureHint: "riscv32",
+      baseAddressHint: 0x8000_0000n,
+      scanOffset: 0,
+      scanBytes: wideRv,
+      truncatedByScanBudget: false,
+      maxApertures: 64,
+      maxRepresentationBytes: 1_048_576,
+    });
+    expect(fpRes.ok).toBe(true);
+    if (fpRes.ok) {
+      const mmioProbe = fpRes.value.recommended_probes.find(
+        (p) => p.operation === "inspect_firmware_mmio",
+      );
+      expect(mmioProbe?.suggested_arguments).toEqual({
+        path: "/fw/rv_wide_window.bin",
+        architecture: "riscv32",
+        base_address: "0x80000000",
+        max_window_instructions: 18,
+      });
+      const parsedArgs = inspectFirmwareMmioInputSchema.parse(
+        mmioProbe?.suggested_arguments,
+      );
+      const mmioSuggested = parseFirmwareMmioSynthesis({
+        artifact: {
+          path: parsedArgs.path,
+          sha256: "6".repeat(64),
+          bytes: wideRv.length,
+        },
+        architecture: "riscv32",
+        baseAddressHex: parsedArgs.base_address,
+        scanOffset: parsedArgs.scan_offset,
+        maxScanBytes: parsedArgs.max_scan_bytes,
+        maxWindowInstructions: parsedArgs.max_window_instructions,
+        mmioOnly: parsedArgs.mmio_only,
+        scanBytes: wideRv,
+        svdSupplied: false,
+        svdPeripherals: [],
+        svdSkipped: [],
+      });
+      expect(mmioSuggested.ok).toBe(true);
+      if (mmioSuggested.ok) {
+        expect(mmioSuggested.value.accesses).toMatchObject([
+          { address: "0x10000000", access_kind: "store" },
+        ]);
+      }
+    }
+
+    // 2) >64 intervening instructions still records the MMIO aperture, while omitting inspect_firmware_mmio
+    const beyondCap = Buffer.alloc((1 + 65 + 1) * 4, 0);
+    beyondCap.writeUInt32LE(0x1000_0537, 0); // lui a0, 0x10000
+    for (let i = 0; i < 65; i += 1) {
+      beyondCap.writeUInt32LE(0x0010_0593, (i + 1) * 4);
+    }
+    beyondCap.writeUInt32LE(0x0005_2023, 66 * 4); // sw zero, 0(a0)
+    const beyondRes = inspectFirmwareHardwareFootprint({
+      artifactPath: "/fw/rv_beyond_64.bin",
+      artifactSha256: "7".repeat(64),
+      artifactSizeBytes: beyondCap.length,
+      architectureHint: "riscv32",
+      baseAddressHint: 0x8000_0000n,
+      scanOffset: 0,
+      scanBytes: beyondCap,
+      truncatedByScanBudget: false,
+      maxApertures: 64,
+      maxRepresentationBytes: 1_048_576,
+    });
+    expect(beyondRes.ok).toBe(true);
+    if (beyondRes.ok) {
+      expect(beyondRes.value.mmio_apertures).toMatchObject([
+        { page_base_address: "0x10000000" },
+      ]);
+      expect(
+        beyondRes.value.recommended_probes.some(
+          (p) => p.operation === "inspect_firmware_mmio",
+        ),
+      ).toBe(false);
     }
   });
 });

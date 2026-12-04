@@ -349,6 +349,7 @@ const buildMmioFollowupProbe = (spec: {
   readonly topCandidate: FootprintArchitectureCandidate;
   readonly baseHex: string;
   readonly baseVal: bigint;
+  readonly mmioWindowInstructions?: number | undefined;
 }): FootprintRecommendedProbe | null => {
   const { architecture } = spec.topCandidate;
   if (
@@ -381,6 +382,9 @@ const buildMmioFollowupProbe = (spec: {
   }
   const defaultMmioMaxBytes =
     FIRMWARE_MMIO_BUDGETS.max_file_bytes.default_value;
+  const defaultMmioWindow =
+    FIRMWARE_MMIO_BUDGETS.max_window_instructions.default_value;
+  const maxMmioWindow = FIRMWARE_MMIO_BUDGETS.max_window_instructions.maximum;
   return {
     operation: "inspect_firmware_mmio",
     reason:
@@ -390,6 +394,16 @@ const buildMmioFollowupProbe = (spec: {
       architecture,
       base_address: spec.baseHex,
       ...(spec.scanOffset > 0 ? { scan_offset: spec.scanOffset } : {}),
+      ...(isSplitImm &&
+      spec.mmioWindowInstructions !== undefined &&
+      spec.mmioWindowInstructions > defaultMmioWindow
+        ? {
+            max_window_instructions: Math.min(
+              spec.mmioWindowInstructions,
+              maxMmioWindow,
+            ),
+          }
+        : {}),
       ...(spec.artifactSizeBytes > defaultMmioMaxBytes
         ? { max_file_bytes: spec.artifactSizeBytes }
         : {}),
@@ -404,6 +418,7 @@ export const buildRecommendedProbes = (spec: {
   readonly topCandidate: FootprintArchitectureCandidate | null;
   readonly hasVectorTable: boolean;
   readonly hasMmioProbeTargets?: boolean;
+  readonly mmioWindowInstructions?: number | undefined;
   readonly fpuSetup: boolean;
   readonly riscvMtvecAddress: bigint | null;
 }): FootprintRecommendedProbe[] => {
@@ -457,6 +472,7 @@ export const buildRecommendedProbes = (spec: {
       topCandidate,
       baseHex,
       baseVal,
+      mmioWindowInstructions: spec.mmioWindowInstructions,
     });
     if (mmioProbe !== null) probes.push(mmioProbe);
   }

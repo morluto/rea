@@ -10,6 +10,50 @@ import {
   type RiscvFootprintState,
   type SubsystemFlags,
 } from "./firmwareHardwareFootprintRiscv.js";
+import { FIRMWARE_MMIO_BUDGETS } from "./firmwareMmio.js";
+
+const isPrintableAsciiByte = (b: number): boolean => b >= 0x20 && b <= 0x7e;
+
+const isPrintableAsciiWord = (w: number): boolean =>
+  isPrintableAsciiByte(w & 0xff) &&
+  isPrintableAsciiByte((w >>> 8) & 0xff) &&
+  isPrintableAsciiByte((w >>> 16) & 0xff) &&
+  isPrintableAsciiByte((w >>> 24) & 0xff);
+
+const isRv64ShiftOrAddSubFunct = (funct3: number, funct7: number): boolean =>
+  (funct3 === 1 && funct7 === 0x00) ||
+  (funct3 === 5 && (funct7 === 0x00 || funct7 === 0x20));
+
+const isRv64Op32Word = (
+  word: number,
+  funct3: number,
+  funct7: number,
+): boolean => {
+  if (funct7 === 0x01) return funct3 === 0 || funct3 >= 4;
+  if (funct7 === 0x20 && isPrintableAsciiWord(word)) return false;
+  if (funct3 === 0) return funct7 === 0x00 || funct7 === 0x20;
+  return isRv64ShiftOrAddSubFunct(funct3, funct7);
+};
+
+const isRv64ExclusiveWord = (
+  state: RiscvFootprintState,
+  word: number,
+): boolean => {
+  const opcode = word & 0x7f;
+  const rd = (word >>> 7) & 0x1f;
+  const funct3 = (word >>> 12) & 0x7;
+  const funct7 = word >>> 25;
+  if (opcode === 0x1b) {
+    return funct3 === 0 || isRv64ShiftOrAddSubFunct(funct3, funct7);
+  }
+  if (opcode === 0x3b) return rd !== 0 && isRv64Op32Word(word, funct3, funct7);
+  if (opcode === 0x03) return rd !== 0 && (funct3 === 3 || funct3 === 6);
+  if (opcode === 0x23 && funct3 === 3) {
+    const rs1 = (word >>> 15) & 0x1f;
+    return rs1 === 2 || state.rvLuiRegs.has(rs1);
+  }
+  return false;
+};
 
 export const emptySubsystemFlags = (): SubsystemFlags => ({
   vectorTable: false,
@@ -49,15 +93,56 @@ export function* walkRiscvInstructionStream(
     }
     const hw = reader.u16(pcOff);
     if ((hw & 0x3) !== 0x3) {
+      state.insnCount = (state.insnCount ?? 0) + 1;
       inspectRiscvCompressed(state, hw);
       pcOff += 2;
     } else {
       if (pcOff + 4 > scanBytes.length) break;
-      inspectRiscvWord(state, reader.u32(pcOff));
+      state.insnCount = (state.insnCount ?? 0) + 1;
+      const word = reader.u32(pcOff);
+      if (state.isRv64 && isRv64ExclusiveWord(state, word)) {
+        state.widthSpecificSignals = (state.widthSpecificSignals ?? 0) + 1;
+      }
+      inspectRiscvWord(state, word);
       pcOff += 4;
     }
   }
   return pcOff;
+}
+
+export function* collectRiscvFootprintAperturesSteps(options: {
+  readonly scanBytes: Buffer;
+  readonly isRv64: boolean;
+  readonly shouldStop: () => boolean;
+  readonly onRecord: (
+    addr: bigint,
+    supported: boolean,
+    rvArch: FootprintArchitecture,
+    mmioWin: number | null,
+  ) => void;
+}): Generator<"step", number, void> {
+  const rvArch: FootprintArchitecture = options.isRv64 ? "riscv64" : "riscv32";
+  const maxWin = FIRMWARE_MMIO_BUDGETS.max_window_instructions.maximum;
+  return yield* walkRiscvInstructionStream(options.scanBytes, {
+    isRv64: options.isRv64,
+    rvLuiRegs: new Map(),
+    rvUpperRegs: new Set(),
+    rvMmioOrigins: new Map(),
+    riscvSignals: 0,
+    riscvDerivedBase: null,
+    riscvMtvecAddress: null,
+    riscvEntrySp: null,
+    flags: emptySubsystemFlags(),
+    shouldStop: options.shouldStop,
+    onMmioAddress: (addr, win) => {
+      const supported =
+        win != null &&
+        win >= 1 &&
+        win <= maxWin &&
+        (addr & ~0xfffn) !== 0xd000_0000n;
+      options.onRecord(addr, supported, rvArch, supported ? win : null);
+    },
+  });
 }
 
 export interface RiscvStreamSummary {

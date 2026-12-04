@@ -27,11 +27,11 @@ import {
 } from "./firmwareHardwareFootprintM68k.js";
 import type { SubsystemFlags } from "./firmwareHardwareFootprintRiscv.js";
 import {
+  collectRiscvFootprintAperturesSteps,
   discoverRiscvStreamsSteps,
   emptySubsystemFlags,
   mergeSubsystemFlags,
   selectActiveRiscvSummary,
-  walkRiscvInstructionStream,
 } from "./firmwareHardwareFootprintRiscvCandidates.js";
 import {
   MAX_SAMPLED_APERTURE_OFFSETS,
@@ -116,6 +116,7 @@ interface StreamScanState {
   reservedRepBytes: number;
   repBudgetExceeded: boolean;
   mmioProbeCompatible: boolean;
+  maxMmioWindowInstructions: number;
   examinedBytes: number;
   scanEndRel: number;
   unexaminedGap: { readonly start: number; readonly end: number } | null;
@@ -152,12 +153,18 @@ const recordMmioAddress = (
   state: StreamScanState,
   addr: bigint,
   mmioProbeSupported: boolean,
-  sourceArch?: FootprintArchitecture,
+  options?: {
+    readonly sourceArch?: FootprintArchitecture;
+    readonly mmioWindowInstructions?: number | null;
+  },
 ): void => {
   if (state.repBudgetExceeded || addr < 0n || addr > 0xffff_ffffn) return;
   if (inAddressRange(state.imageRange, addr)) return;
   const page = addr & ~0xfffn;
-  const role = classifyMmioPageRole(page, sourceArch ?? state.effectiveArch);
+  const role = classifyMmioPageRole(
+    page,
+    options?.sourceArch ?? state.effectiveArch,
+  );
   if (role === null) return;
 
   let bucket = state.buckets.get(page);
@@ -170,7 +177,13 @@ const recordMmioAddress = (
     bucket = { role, count: 0, offsetCounts: new Map() };
     state.buckets.set(page, bucket);
   }
-  if (mmioProbeSupported) state.mmioProbeCompatible = true;
+  if (mmioProbeSupported) {
+    state.mmioProbeCompatible = true;
+    const win = options?.mmioWindowInstructions ?? null;
+    if (win !== null && win > state.maxMmioWindowInstructions) {
+      state.maxMmioWindowInstructions = win;
+    }
+  }
   bucket.count += 1;
   const pageOff = Number(addr - page);
   const prevCnt = bucket.offsetCounts.get(pageOff);
@@ -206,6 +219,7 @@ const assembleFootprintReport = (
     topCandidate,
     hasVectorTable: state.flags.vectorTable,
     hasMmioProbeTargets: state.mmioProbeCompatible,
+    mmioWindowInstructions: state.maxMmioWindowInstructions,
     fpuSetup: state.flags.fpuSetup,
     riscvMtvecAddress: state.riscvMtvecAddress,
   });
@@ -344,23 +358,17 @@ const collectArchitectureApertures = function* (
     activeRv?.mmioSeen === true &&
     isRiscvCompatibleArch(arch)
   ) {
-    const rvArch: FootprintArchitecture =
-      arch === "riscv64" ? "riscv64" : "riscv32";
-    discovery.riscvConsumedBytesOverride = yield* walkRiscvInstructionStream(
-      options.scanBytes,
-      {
+    discovery.riscvConsumedBytesOverride =
+      yield* collectRiscvFootprintAperturesSteps({
+        scanBytes: options.scanBytes,
         isRv64: arch === "riscv64",
-        rvLuiRegs: new Map(),
-        rvUpperRegs: new Set(),
-        riscvSignals: 0,
-        riscvDerivedBase: null,
-        riscvMtvecAddress: null,
-        riscvEntrySp: null,
-        flags: emptySubsystemFlags(),
         shouldStop,
-        onMmioAddress: (addr) => recordMmioAddress(state, addr, true, rvArch),
-      },
-    );
+        onRecord: (addr, supported, sourceArch, mmioWindowInstructions) =>
+          recordMmioAddress(state, addr, supported, {
+            sourceArch,
+            mmioWindowInstructions,
+          }),
+      });
   }
   const progress = resolveStreamExaminedBytes(
     nonRiscvResult,
@@ -422,6 +430,7 @@ const createScanState = (
     reservedRepBytes: resolved.initialReserved,
     repBudgetExceeded: false,
     mmioProbeCompatible: false,
+    maxMmioWindowInstructions: 0,
     examinedBytes: 0,
     scanEndRel: 0,
     unexaminedGap: null,
