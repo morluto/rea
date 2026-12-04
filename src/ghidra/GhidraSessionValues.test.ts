@@ -152,11 +152,11 @@ describe("Ghidra Xtensa call0 prototype report", () => {
   };
   it("accepts the exact committed policy outcome", () => {
     const parsed = parseGhidraSessionInfo(
-      { ...session(), xtensa_call0_prototype: valid },
+      { ...session(), xtensa_calling_convention: valid },
       expected,
     );
     if (!parsed.ok) throw parsed.error;
-    expect(parsed.value.xtensa_call0_prototype).toEqual(valid);
+    expect(parsed.value.xtensa_calling_convention).toEqual(valid);
   });
   it.each([
     ["another policy", { ...valid, policy: "o32-soft-float-prototype-v1" }],
@@ -166,7 +166,7 @@ describe("Ghidra Xtensa call0 prototype report", () => {
   ])("rejects %s", (_label, report) => {
     expect(
       parseGhidraSessionInfo(
-        { ...session(), xtensa_call0_prototype: report },
+        { ...session(), xtensa_calling_convention: report },
         expected,
       ).ok,
     ).toBe(false);

@@ -86,7 +86,6 @@ import {
   ghidraProcessorUnsupportedReason,
   isGhidraPspTarget,
 } from "./GhidraPspProfile.js";
-import { isGhidraXtensaCall0Target } from "./GhidraXtensaProfile.js";
 import { resolveGhidraExtensions } from "./extensions/GhidraExtensions.js";
 import { GHIDRA_PROVIDER_IDENTITY } from "./GhidraProviderMetadata.js";
 import {
@@ -443,7 +442,6 @@ export class GhidraProvider implements AnalysisProviderCandidate {
       if (
         installation.platform === "win32" ||
         ghidraPinnedLanguage(target) !== undefined ||
-        isGhidraXtensaCall0Target(target) ||
         !(
           target.format === "elf" ||
           target.format === "pe" ||

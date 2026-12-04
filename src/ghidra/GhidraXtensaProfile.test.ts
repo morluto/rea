@@ -1,3 +1,5 @@
+import { mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { parseConfig } from "../config/parseConfig.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
@@ -15,11 +17,16 @@ import { ghidraProfileInstallationHost as host } from "./GhidraInstallation.fixt
 import type { GhidraClientOptions } from "./GhidraClientTypes.js";
 import { GhidraProvider } from "./GhidraProvider.js";
 import type { GhidraProviderClientFactory } from "./GhidraProviderClient.js";
-import { GHIDRA_SESSION_CAPABILITIES } from "./GhidraSessionValues.js";
+import {
+  GHIDRA_MUTATING_OPERATIONS,
+  GHIDRA_SESSION_CAPABILITIES,
+} from "./GhidraSessionValues.js";
 import {
   ghidraXtensaCall0Limitations,
+  ghidraXtensaExistingProjectLimitations,
   type GhidraXtensaCall0Report,
 } from "./GhidraXtensaProfile.js";
+import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 
 const configFor = (environment: NodeJS.ProcessEnv = {}) => {
   const parsed = parseConfig({ GHIDRA_INSTALL_DIR: "/ghidra", ...environment });
@@ -210,16 +217,33 @@ const CALL0_REPORT: GhidraXtensaCall0Report = {
   definitions: 1,
 };
 
-/** The handshake of a header-selected import; `reported` is the call0 report. */
-const session = (reported: GhidraXtensaCall0Report | undefined) => ({
+/**
+ * The handshake of a header-selected import, or of a selected existing
+ * project; `reported` is the call0 report the program holds.
+ */
+const session = (
+  reported: GhidraXtensaCall0Report | undefined,
+  existingProject = false,
+) => ({
   name: "REA Ghidra bridge" as const,
   run_id: "11111111-1111-4111-8111-111111111111",
   profile_digest: "b".repeat(64),
   provider: { id: "ghidra" as const, version: "12.2" },
-  read_only: false as const,
-  analysis_complete: true,
+  ...(existingProject
+    ? {
+        read_only: true as const,
+        existing_project: true as const,
+        analysis_complete: null,
+        capabilities: GHIDRA_SESSION_CAPABILITIES.filter(
+          (name) => !GHIDRA_MUTATING_OPERATIONS.has(name),
+        ),
+      }
+    : {
+        read_only: false as const,
+        analysis_complete: true,
+        capabilities: [...GHIDRA_SESSION_CAPABILITIES],
+      }),
   analysis_timed_out: false,
-  capabilities: [...GHIDRA_SESSION_CAPABILITIES],
   target: {
     name: "firmware.elf",
     language_id: "Xtensa:LE:32:default",
@@ -228,7 +252,7 @@ const session = (reported: GhidraXtensaCall0Report | undefined) => ({
     default_address_space: "ram",
     sha256: "a".repeat(64),
   },
-  ...(reported === undefined ? {} : { xtensa_call0_prototype: reported }),
+  ...(reported === undefined ? {} : { xtensa_calling_convention: reported }),
 });
 
 /** A client whose stub handshake reports `reported`; counts each lifecycle step. */
@@ -236,19 +260,21 @@ const call0Session = async (
   value: BinaryTarget,
   reported: GhidraXtensaCall0Report | undefined,
   profileFor: BinaryTarget = value,
+  environment: NodeJS.ProcessEnv = {},
 ) => {
   const counts = { starts: 0, calls: 0, closes: 0 };
   const launches: GhidraClientOptions[] = [];
-  const provider = ghidra({}, (options) => {
+  const existingProject = environment.REA_GHIDRA_PROJECT_PATH !== undefined;
+  const provider = ghidra(environment, (options) => {
     launches.push(options);
     return {
       start: () => {
         counts.starts++;
-        return Promise.resolve(ok(session(reported)));
+        return Promise.resolve(ok(session(reported, existingProject)));
       },
       callTool: () => {
         counts.calls++;
-        return Promise.resolve(ok(null));
+        return Promise.resolve(ok([]));
       },
       close: () => {
         counts.closes++;
@@ -285,11 +311,11 @@ describe("Ghidra Xtensa call0 prototype", () => {
     expect(call0.profile.parameters).toMatchObject({
       language_id: "auto-from-header",
       compiler_spec_id: "auto-default",
-      xtensa_call0_prototype: "call0-prototype-v1",
+      xtensa_calling_convention: "call0-prototype-v1",
     });
     const windowed = await call0Session(target(), undefined);
     expect(windowed.profile.parameters).not.toHaveProperty(
-      "xtensa_call0_prototype",
+      "xtensa_calling_convention",
     );
     expect(windowed.profile.digest).not.toBe(call0.profile.digest);
   });
@@ -313,7 +339,7 @@ describe("Ghidra Xtensa call0 prototype", () => {
       ]),
     );
     expect(limitations).toContain(
-      "Call0 prototype outcome: 4 functions and 1 function definitions use __call0.",
+      "Call0 prototype outcome: REA assigned __call0 to 4 functions (external functions included; thunks follow their targets) and 1 function definitions.",
     );
   });
 
@@ -359,18 +385,46 @@ describe("Ghidra Xtensa call0 prototype", () => {
     }
   });
 
-  it("refuses call0 in existing-project mode, which runs no post-analysis script", async () => {
-    const resolved = await ghidra({
-      REA_GHIDRA_PROJECT_PATH: "/projects/target.gpr",
-    }).resolveAnalysisProfile(target(CALL0));
-    expect(resolved.ok).toBe(false);
-    if (!resolved.ok)
-      expect(projectAnalysisError(resolved.error)).toMatchObject({
-        details: {
-          settings: [
-            expect.objectContaining({ setting: "REA_GHIDRA_PROJECT_PATH" }),
-          ],
-        },
-      });
+  it("reads call0 in an existing project as the caller left it, with a limitation", async () => {
+    const root = await createTestTempDirectory("rea-xtensa-call0-project-");
+    await mkdir(join(root, "selected.rep"));
+    await writeFile(join(root, "selected.gpr"), "marker");
+    // A saved REA report is the project's history, not this session's policy.
+    const { client, launches, profile } = await call0Session(
+      target(CALL0),
+      CALL0_REPORT,
+      target(CALL0),
+      { REA_GHIDRA_PROJECT_PATH: join(root, "selected.gpr") },
+    );
+    expect(profile.parameters).toMatchObject({
+      import_mode: "existing-project-private-copy",
+    });
+    expect(profile.parameters).not.toHaveProperty("xtensa_calling_convention");
+    try {
+      const health = await client.execute("health", {});
+      if (!health.ok) throw health.error;
+      expect(launches[0]?.launcher).not.toHaveProperty("options.xtensaCall0");
+      expect(health.value.limitations).toEqual(
+        expect.arrayContaining([
+          ...ghidraXtensaExistingProjectLimitations(target(CALL0)),
+        ]),
+      );
+      expect(health.value.limitations.join("\n")).not.toContain(
+        "Call0 prototype outcome",
+      );
+      // Health states the session; inventory results link the history.
+      const procedures = await client.execute("list_procedures", {});
+      if (!procedures.ok) throw procedures.error;
+      expect(
+        procedures.value.sourceEvidence?.map(
+          (source) => source.normalized_result,
+        ),
+      ).toEqual([
+        { origin: "caller-project", xtensa_calling_convention: CALL0_REPORT },
+      ]);
+    } finally {
+      await client.close();
+    }
+    expect(ghidraXtensaExistingProjectLimitations(target())).toEqual([]);
   });
 });

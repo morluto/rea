@@ -92,14 +92,15 @@ export const isGhidraXtensaCall0Target = (target: BinaryTarget): boolean =>
   target.xtensa.abi.abi === "call0";
 
 /**
- * Commit the call0 prototype policy, so the declared ABI is part of the
- * profile and its digest. Windowed targets keep the header-selected profile.
+ * Commit the call0 prototype policy to a fresh import's profile, so the
+ * declared ABI is part of the profile and its digest. Windowed targets keep
+ * the header-selected profile; an existing project commits no policy.
  */
 export const ghidraXtensaProfileParameters = (
   target: BinaryTarget,
 ): Readonly<Record<string, JsonValue>> =>
   isGhidraXtensaCall0Target(target)
-    ? { xtensa_call0_prototype: GHIDRA_XTENSA_CALL0_PROTOTYPE }
+    ? { xtensa_calling_convention: GHIDRA_XTENSA_CALL0_PROTOTYPE }
     : {};
 
 /** Prototype outcome the post-analysis script records for the bridge handshake. */
@@ -117,13 +118,14 @@ export const ghidraXtensaCall0Failure = (
   expected === (report !== undefined)
     ? undefined
     : expected
-      ? "The Ghidra session did not report the committed Xtensa call0 prototype."
-      : "The Ghidra session reported an Xtensa call0 prototype that the profile did not commit.";
+      ? `The Ghidra session did not report the committed Xtensa calling-convention policy ${GHIDRA_XTENSA_CALL0_PROTOTYPE}.`
+      : "The Ghidra session reported an Xtensa calling-convention policy that the profile did not commit.";
 
 /**
- * Ghidra's default Xtensa prototype lists a8-a11, not a12-a15, as preserved
- * across a call; its `__call0` prototype preserves a12-a15, as the call0 ABI
- * does. The policy, then the outcome the session reports.
+ * Ghidra's default Xtensa prototype treats a8-a11 as kept across a call and
+ * does not assume it for a12-a15; its `__call0` prototype keeps a12-a15, as
+ * the call0 ABI does. The policy, the calls it cannot reach, then the outcome
+ * the session reports.
  */
 export const ghidraXtensaCall0Limitations = (
   expected: boolean,
@@ -131,12 +133,25 @@ export const ghidraXtensaCall0Limitations = (
 ): readonly string[] =>
   expected
     ? [
-        "Call0 ABI (ABI=1 in .xtensa.info): after analysis, REA assigns Ghidra's `__call0` prototype to every function, external function and function definition. It preserves a12-a15 across a call and lets the callee change a8-a11, as call0 does; Ghidra's default Xtensa prototype does the reverse.",
-        "Measured by REA: a call to an address with no function in the program, such as an ESP8266 mask-ROM routine outside the image, keeps Ghidra's default prototype, so a value kept in a12 across it is computed before the call. Derived from Ghidra's sources, not reproduced by REA: a call through an untyped function pointer does the same, and auto-analysis ran with the default prototype before REA assigned `__call0`. Check values held in a8-a15 across such calls against the disassembly.",
+        "Call0 ABI (ABI=1 in .xtensa.info): after auto-analysis, REA assigns Ghidra's __call0 prototype to every function, including external functions (thunks follow their targets), and to every function definition, based on the file's declaration. With __call0, Ghidra assumes that a12-a15 keep their values across a call and that a8-a11 may change, as call0 specifies. Ghidra's default Xtensa prototype assumes that a8-a11 keep theirs and does not assume it for a12-a15.",
+        "Some calls still use Ghidra's default prototype. Measured by REA: a call to an address where the program has no function, such as an ESP8266 mask-ROM routine outside the image; in REA's fixture the value kept in a12 was correct, but the pseudocode copied it to a variable before the call. Derived from Ghidra's sources, not reproduced by REA: a call through an untyped function pointer also uses the default prototype; at these calls, pseudocode can reuse a value in a8-a11 that the callee changed; and parameters and stack frames that auto-analysis inferred before REA assigned __call0 can reflect the default prototype. Check values held in a8-a15 across such calls, and inferred parameters, against the disassembly.",
         ...(report === undefined
           ? []
           : [
-              `Call0 prototype outcome: ${report.functions} functions and ${report.definitions} function definitions use __call0.`,
+              `Call0 prototype outcome: REA assigned __call0 to ${report.functions} functions (external functions included; thunks follow their targets) and ${report.definitions} function definitions.`,
             ]),
+      ]
+    : [];
+
+/**
+ * REA reads an existing project as the caller left it and runs no
+ * post-analysis script there, so it neither assigns nor checks `__call0`.
+ */
+export const ghidraXtensaExistingProjectLimitations = (
+  target: BinaryTarget,
+): readonly string[] =>
+  isGhidraXtensaCall0Target(target)
+    ? [
+        "Call0 ABI (ABI=1 in .xtensa.info): this session reads an existing Ghidra project (REA_GHIDRA_PROJECT_PATH) read-only, so REA did not assign Ghidra's __call0 prototype and has not checked each function's prototype. Ghidra's default Xtensa prototype assumes that a8-a11 keep their values across a call and does not assume it for a12-a15, while call0 keeps a12-a15 and lets the callee change a8-a11. Check values held in a8-a15 across a call against the disassembly, or unset REA_GHIDRA_PROJECT_PATH to analyze a fresh import, where REA assigns __call0.",
       ]
     : [];

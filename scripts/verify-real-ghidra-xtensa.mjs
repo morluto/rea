@@ -196,7 +196,7 @@ try {
         language_id: "auto-from-header",
         compiler_spec_id: "auto-default",
         ...(abi === "call0"
-          ? { xtensa_call0_prototype: "call0-prototype-v1" }
+          ? { xtensa_calling_convention: "call0-prototype-v1" }
           : {}),
       },
     );
@@ -515,7 +515,7 @@ try {
   );
   // The bridge reports the prototype outcome; the session delivers it.
   const outcome =
-    /^Call0 prototype outcome: (\d+) functions and (\d+) function definitions use __call0\.$/u;
+    /^Call0 prototype outcome: REA assigned __call0 to (\d+) functions \(external functions included; thunks follow their targets\) and (\d+) function definitions\.$/u;
   const call0Delivered = await call0Limitations(call0Inventory);
   const reported = call0Delivered
     .map((limitation) => outcome.exec(limitation))

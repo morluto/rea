@@ -138,7 +138,7 @@ describe("Xtensa ELF target resolution", () => {
     expect(ghidraXtensaUnsupportedReason(target)).toBeNull();
     expect(isGhidraXtensaCall0Target(target)).toBe(true);
     expect(ghidraXtensaProfileParameters(target)).toEqual({
-      xtensa_call0_prototype: "call0-prototype-v1",
+      xtensa_calling_convention: "call0-prototype-v1",
     });
     const windowed = await resolveFixture(xtensaElf());
     expect(isGhidraXtensaCall0Target(windowed)).toBe(false);

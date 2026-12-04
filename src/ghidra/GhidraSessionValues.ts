@@ -115,7 +115,7 @@ const sessionInfoSchema = z
       })
       .strict()
       .optional(),
-    xtensa_call0_prototype: z
+    xtensa_calling_convention: z
       .object({
         policy: z.literal(GHIDRA_XTENSA_CALL0_PROTOTYPE),
         functions: z.int().nonnegative(),

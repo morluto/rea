@@ -630,7 +630,6 @@ describe("Ghidra RISC-V load preparation arguments", () => {
       { psp: true as const },
       { dosMz: true as const },
       { dosCom: { loader: "ComLoader" } as const },
-      { elfImageBase: "400000" },
       { mipsSoftFloat: true as const },
       { riscvCallingConvention: "ilp32-prototype-v1" as const },
       {

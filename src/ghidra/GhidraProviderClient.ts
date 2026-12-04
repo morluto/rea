@@ -115,6 +115,7 @@ import {
   GHIDRA_XTENSA_CALL0_PROTOTYPE,
   ghidraXtensaCall0Failure,
   ghidraXtensaCall0Limitations,
+  ghidraXtensaExistingProjectLimitations,
   isGhidraXtensaCall0Target,
 } from "./GhidraXtensaProfile.js";
 import { ghidraPePdbLimitations } from "./GhidraPeProfile.js";
@@ -439,21 +440,6 @@ export const createGhidraProviderClient = (input: {
         },
       }),
     );
-  const call0 = isGhidraXtensaCall0Target(target);
-  // The call0 report binds in both directions.
-  if (
-    call0 !==
-    (committedProfile.parameters.xtensa_call0_prototype ===
-      GHIDRA_XTENSA_CALL0_PROTOTYPE)
-  )
-    return err(
-      new ProviderAdapterError("ghidra", "open_binary", {
-        diagnostics: {
-          reason:
-            "Resolve the Xtensa call0 prototype policy into the analysis profile before opening the session.",
-        },
-      }),
-    );
   const riscvCallingConvention = ghidraRiscvCallingConvention(target);
   if (
     riscvCallingConvention !==
@@ -518,6 +504,22 @@ export const createGhidraProviderClient = (input: {
       ),
     );
   const project = projectProfile.data;
+  // An existing project runs no post-analysis script, so the call0 policy
+  // applies to fresh imports only. The report binds in both directions.
+  const call0 = project === undefined && isGhidraXtensaCall0Target(target);
+  if (
+    call0 !==
+    (committedProfile.parameters.xtensa_calling_convention ===
+      GHIDRA_XTENSA_CALL0_PROTOTYPE)
+  )
+    return err(
+      new ProviderAdapterError("ghidra", "open_binary", {
+        diagnostics: {
+          reason:
+            "Resolve the Xtensa call0 prototype policy into the analysis profile before opening the session.",
+        },
+      }),
+    );
   const projection: GhidraProjection = {
     limits: config,
     programName: project?.program_name,
@@ -683,6 +685,9 @@ export const createGhidraProviderClient = (input: {
     ...ghidraMipsRelocatableLimitations(target),
     ...ghidraMipsSharedLimitations(target),
     ...ghidraRiscvLimitations(target),
+    ...(project === undefined
+      ? []
+      : ghidraXtensaExistingProjectLimitations(target)),
   ];
   const providerLimitations =
     installation.platform === "win32"
@@ -968,7 +973,7 @@ export const createGhidraProviderClient = (input: {
           riscvCallingConvention,
           info.riscv_calling_convention,
         ) ??
-        ghidraXtensaCall0Failure(call0, info.xtensa_call0_prototype);
+        ghidraXtensaCall0Failure(call0, info.xtensa_calling_convention);
       extensionFailure =
         ghidraExtensionFailure(
           extensions,
@@ -1006,7 +1011,10 @@ export const createGhidraProviderClient = (input: {
         call0Limitations.splice(
           0,
           call0Limitations.length,
-          ...ghidraXtensaCall0Limitations(call0, info.xtensa_call0_prototype),
+          ...ghidraXtensaCall0Limitations(
+            call0,
+            info.xtensa_calling_convention,
+          ),
         );
       if (extensionFailure === undefined)
         riscvPolicyLimitations.splice(

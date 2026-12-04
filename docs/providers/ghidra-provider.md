@@ -45,11 +45,13 @@ Ghidra's Xtensa language computes every L32R address from the instruction's
 address and never reads `LITBASE`. It also refuses a file whose section is
 missing or unreadable or declares other values. No setting changes this check.
 For a call0 file, REA assigns Ghidra's `__call0` prototype to every function,
-external function and function definition after analysis. Calls then preserve
-a12-a15, as call0 does; Ghidra's default prototype preserves a8-a11 instead. A
-call to an address with no function, such as an ESP8266 mask-ROM routine,
-keeps the default prototype. Existing-project mode refuses call0 files, because
-it runs no post-analysis script. A `0`
+external function and function definition after a fresh import's analysis.
+Ghidra then assumes that a12-a15 keep their values across a call and that
+a8-a11 may change, as call0 specifies; its default prototype assumes that
+a8-a11 keep theirs. A call to an address with no function, such as an ESP8266
+mask-ROM routine, keeps the default prototype. In existing-project mode
+(`REA_GHIDRA_PROJECT_PATH`), REA reads the project as the caller left it: it
+does not assign `__call0`, and a limitation says so. A `0`
 declaration states the toolchain's literal mode; it does not prove that
 hand-written code never sets `LITBASE`. Processor extensions and
 calling-convention compatibility remain specific to the selected Ghidra

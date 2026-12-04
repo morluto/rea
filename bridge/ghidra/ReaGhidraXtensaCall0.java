@@ -16,7 +16,7 @@ import java.util.List;
  * each call to them has the call0 register effects. A thunk takes its target's convention.
  */
 public final class ReaGhidraXtensaCall0 extends GhidraScript {
-  static final String REPORT_KEY = "REA Xtensa call0 prototype";
+  static final String REPORT_KEY = "REA Xtensa calling convention";
   static final String POLICY = "call0-prototype-v1";
   static final String PROTOTYPE = "__call0";
 
@@ -46,6 +46,9 @@ public final class ReaGhidraXtensaCall0 extends GhidraScript {
     while (types.hasNext()) {
       if (!(types.next() instanceof FunctionDefinition definition)) continue;
       definition.setCallingConvention(PROTOTYPE);
+      if (!PROTOTYPE.equals(definition.getCallingConventionName()))
+        throw new IllegalStateException(
+            "REA call0 prototype did not apply to " + definition.getPathName());
       definitions += 1;
     }
     // Written last: any failure above leaves no report, and REA refuses the session.
