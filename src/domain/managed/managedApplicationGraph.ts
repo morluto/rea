@@ -25,7 +25,6 @@ import { incrementCount } from "../valueCounts.js";
 import {
   assessManagedGraphOmissions,
   managedGraphEvidenceCoverage,
-  managedGraphResultCoverage,
   type ManagedGraphProjectionOmissions,
 } from "./managedApplicationGraphCoverage.js";
 import {
@@ -234,7 +233,12 @@ export const projectManagedGraph = (
     },
     summary: summarizeManagedGraph(graph),
     graph,
-    coverage: managedGraphResultCoverage(omissions),
+    coverage: {
+      status:
+        graph.coverage.status === "complete"
+          ? "complete-within-inputs"
+          : graph.coverage.status,
+    },
     evidence_links: evidenceLinks,
     limitations,
   };

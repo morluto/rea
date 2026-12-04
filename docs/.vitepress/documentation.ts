@@ -1,8 +1,8 @@
 // Authored guide ownership: physical sources and stable public routes.
 const markdownPathForRoute = (route: string) => `${route.slice(1)}.md`;
-const guideAtRoute = (text: string, route: string) => ({
+const guideAtRoute = (text: string, route: string, sourcePrefix = "") => ({
   text,
-  source: markdownPathForRoute(route),
+  source: sourcePrefix + markdownPathForRoute(route),
   route,
 });
 
@@ -10,36 +10,32 @@ export const documentationSections = [
   {
     text: "Getting started",
     items: [
-      {
-        text: "Installation and setup",
-        source: "getting-started/installation.md",
-        route: "/installation",
-      },
-      {
-        text: "Supported targets and requirements",
-        source: "reference/supported-targets.md",
-        route: "/supported-targets",
-      },
-      {
-        text: "Client configuration and troubleshooting",
-        source: "getting-started/client-configuration.md",
-        route: "/client-configuration",
-      },
-      {
-        text: "CLI and Evidence",
-        source: "getting-started/cli.md",
-        route: "/cli",
-      },
-      {
-        text: "Guided MCP prompts and completion",
-        source: "getting-started/mcp-prompts.md",
-        route: "/mcp-prompts",
-      },
-      {
-        text: "Windows quick tools launcher",
-        source: "getting-started/windows-quicktools.md",
-        route: "/windows-quicktools",
-      },
+      guideAtRoute(
+        "Installation and setup",
+        "/installation",
+        "getting-started/",
+      ),
+      guideAtRoute(
+        "Supported targets and requirements",
+        "/supported-targets",
+        "reference/",
+      ),
+      guideAtRoute(
+        "Client configuration and troubleshooting",
+        "/client-configuration",
+        "getting-started/",
+      ),
+      guideAtRoute("CLI and Evidence", "/cli", "getting-started/"),
+      guideAtRoute(
+        "Guided MCP prompts and completion",
+        "/mcp-prompts",
+        "getting-started/",
+      ),
+      guideAtRoute(
+        "Windows quick tools launcher",
+        "/windows-quicktools",
+        "getting-started/",
+      ),
     ],
   },
   {
@@ -349,9 +345,9 @@ export const documentationSections = [
         route: "/firmware-architecture-candidates",
       },
       {
-        text: "Firmware split-immediate MMIO disassembly",
-        source: "guides/firmware/firmware-mmio-synthesis.md",
-        route: "/firmware-mmio-synthesis",
+        text: "Firmware MMIO access disassembly",
+        source: "guides/firmware/firmware-mmio.md",
+        route: "/firmware-mmio",
       },
       {
         text: "Non-MMIO hardware instruction channels",
@@ -379,11 +375,6 @@ export const documentationSections = [
         route: "/ubi-images",
       },
       guideAtRoute("Flattened devicetree inspection", "/devicetree"),
-      {
-        text: "Firmware literal-pool MMIO disassembly",
-        source: "guides/firmware/firmware-literal-pools.md",
-        route: "/firmware-literal-pools",
-      },
       guideAtRoute("ESP flash images", "/esp-flash-image"),
       {
         text: "ESP-IDF NVS partitions",
@@ -492,6 +483,11 @@ export const documentationSections = [
         text: "Unix ar archives",
         source: "guides/artifacts/ar-archives.md",
         route: "/ar-archives",
+      },
+      {
+        text: "MetaTrader compiled programs (EX4 and EX5)",
+        source: "guides/artifacts/mql-programs.md",
+        route: "/mql-programs",
       },
       guideAtRoute("WeChat mini-program wxapkg archives", "/wxapkg"),
       guideAtRoute("macOS flat installer packages", "/macos-pkg"),
@@ -641,26 +637,14 @@ export const documentationSections = [
   {
     text: "Contracts and evidence",
     items: [
-      {
-        text: "MCP runtime contracts",
-        source: "reference/mcp-contracts.md",
-        route: "/mcp-contracts",
-      },
-      {
-        text: "Target failures",
-        source: "reference/target-failures.md",
-        route: "/target-failures",
-      },
-      {
-        text: "Directory identity",
-        source: "reference/directory-identity.md",
-        route: "/directory-identity",
-      },
-      {
-        text: "Reconstruction obligation ledgers",
-        source: "reference/reconstruction-obligation-ledgers.md",
-        route: "/reconstruction-obligation-ledgers",
-      },
+      guideAtRoute("MCP runtime contracts", "/mcp-contracts", "reference/"),
+      guideAtRoute("Target failures", "/target-failures", "reference/"),
+      guideAtRoute("Directory identity", "/directory-identity", "reference/"),
+      guideAtRoute(
+        "Reconstruction obligation ledgers",
+        "/reconstruction-obligation-ledgers",
+        "reference/",
+      ),
       guideAtRoute("Reconstruction coverage", "/reconstruction-coverage"),
     ],
   },
@@ -685,6 +669,11 @@ export const documentationSections = [
         text: "MCP tool design",
         source: "development/tool-design.md",
         route: "/tool-design",
+      },
+      {
+        text: "Adding an artifact format",
+        source: "development/artifact-formats.md",
+        route: "/artifact-formats",
       },
       {
         text: "Testing REA",

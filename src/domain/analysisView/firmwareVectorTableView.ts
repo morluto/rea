@@ -37,33 +37,21 @@ export const firmwareVectorTableViewRequestSchema = z.strictObject({
 
 const sourceIndex = { source_index: z.int().nonnegative() };
 
+const indexedRows = <
+  Shape extends z.ZodRawShape,
+  Config extends z.core.$ZodObjectConfig,
+>(
+  row: z.ZodObject<Shape, Config>,
+) => z.array(row.extend(sourceIndex));
+
 export const firmwareVectorTableViewItemsSchema = z.union([
-  z.array(
-    firmwareVectorTableSchema.shape.arm_entries.element.extend(sourceIndex),
-  ),
-  z.array(
-    firmwareVectorTableSchema.shape.arm_ar_slots.element.extend(sourceIndex),
-  ),
-  z.array(
-    firmwareVectorTableSchema.shape.riscv_slots.element.extend(sourceIndex),
-  ),
-  z.array(
-    firmwareVectorTableSchema.shape.avr_slots.element.extend(sourceIndex),
-  ),
-  z.array(
-    firmwareVectorTableSchema.shape.m68k_entries.element.extend(sourceIndex),
-  ),
-  z.array(
-    firmwareVectorTableSchema.shape.shared_handler_groups.element.extend(
-      sourceIndex,
-    ),
-  ),
-  z.array(
-    z.strictObject({
-      anomaly: z.string(),
-      ...sourceIndex,
-    }),
-  ),
+  indexedRows(firmwareVectorTableSchema.shape.arm_entries.element),
+  indexedRows(firmwareVectorTableSchema.shape.arm_ar_slots.element),
+  indexedRows(firmwareVectorTableSchema.shape.riscv_slots.element),
+  indexedRows(firmwareVectorTableSchema.shape.avr_slots.element),
+  indexedRows(firmwareVectorTableSchema.shape.m68k_entries.element),
+  indexedRows(firmwareVectorTableSchema.shape.shared_handler_groups.element),
+  indexedRows(z.strictObject({ anomaly: z.string() })),
 ]);
 
 export const firmwareVectorTableSummarySchema = firmwareVectorTableSchema

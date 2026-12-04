@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
-  firmwareMmioSynthesisSchema,
-  mmioSynthesisCountsMatch,
-} from "./firmwareMmioSynthesis.js";
+  firmwareMmioReportSchema,
+  mmioAccessCountsMatch,
+} from "./firmwareMmio.js";
 import { parseFirmwareMmioSynthesis } from "./firmwareMmioSynthesisParser.js";
 import {
   matchSvdAddress,
@@ -95,7 +95,6 @@ describe("parseFirmwareMmioSynthesis across hardware ISAs", () => {
       baseAddressHex: "0x00000000",
       scanOffset: 0,
       maxScanBytes: 4096,
-      maxSyntheses: 64,
       maxWindowInstructions: 16,
       mmioOnly: true,
       scanBytes: full,
@@ -107,39 +106,39 @@ describe("parseFirmwareMmioSynthesis across hardware ISAs", () => {
     expect(parsed.ok).toBe(true);
     if (!parsed.ok) return;
     const report = parsed.value;
-    expect(firmwareMmioSynthesisSchema.safeParse(report).success).toBe(true);
-    expect(mmioSynthesisCountsMatch(report)).toBe(true);
-    expect(report.decoded_instructions).toBe(6);
-    expect(report.syntheses).toHaveLength(3);
-    expect(report.load_synthesis_count).toBe(1);
-    expect(report.store_synthesis_count).toBe(1);
-    expect(report.materialization_synthesis_count).toBe(1);
-    expect(report.syntheses[0]).toMatchObject({
-      pattern: "lui+lw",
+    expect(firmwareMmioReportSchema.safeParse(report).success).toBe(true);
+    expect(mmioAccessCountsMatch(report)).toBe(true);
+    expect(report.decoder).toMatchObject({ decoded_instructions: 6 });
+    expect(report.accesses).toHaveLength(3);
+    expect(report.counts.loads).toBe(1);
+    expect(report.counts.stores).toBe(1);
+    expect(report.counts.address_materializations).toBe(1);
+    expect(report.accesses[0]).toMatchObject({
+      source: expect.objectContaining({ pattern: "lui+lw" }),
       access_kind: "load",
       access_width_bytes: 4,
-      synthesized_address: "0x40013800",
+      address: "0x40013800",
       peripheral_name: "USART1",
       register_name: "STATR",
     });
-    expect(report.syntheses[1]).toMatchObject({
-      pattern: "lui+sw",
+    expect(report.accesses[1]).toMatchObject({
+      source: expect.objectContaining({ pattern: "lui+sw" }),
       access_kind: "store",
-      synthesized_address: "0x40013804",
+      address: "0x40013804",
       peripheral_name: "USART1",
       register_name: "DATAR",
     });
-    expect(report.syntheses[2]).toMatchObject({
-      pattern: "lui+addi",
+    expect(report.accesses[2]).toMatchObject({
+      source: expect.objectContaining({ pattern: "lui+addi" }),
       access_kind: "address_materialization",
-      synthesized_address: "0x40004404",
+      address: "0x40004404",
       peripheral_name: "USART2",
       register_name: "DATAR",
     });
-    expect(report.svd_peripherals).toEqual({
+    expect(report.svd_profile).toEqual({
       supplied: true,
       peripheral_count: 2,
-      matched_synthesis_count: 3,
+      matched_access_count: 3,
       exact_register_match_count: 3,
     });
   });
@@ -180,7 +179,6 @@ describe("parseFirmwareMmioSynthesis across hardware ISAs", () => {
       baseAddressHex: "0xbfc00000",
       scanOffset: 0,
       maxScanBytes: 4096,
-      maxSyntheses: 64,
       maxWindowInstructions: 16,
       mmioOnly: true,
       scanBytes: buf,
@@ -191,13 +189,13 @@ describe("parseFirmwareMmioSynthesis across hardware ISAs", () => {
 
     expect(parsed.ok).toBe(true);
     if (!parsed.ok) return;
-    expect(parsed.value.syntheses).toHaveLength(1);
-    expect(parsed.value.syntheses[0]).toMatchObject({
-      pattern: "lui+sw",
+    expect(parsed.value.accesses).toHaveLength(1);
+    expect(parsed.value.accesses[0]).toMatchObject({
+      source: expect.objectContaining({ pattern: "lui+sw" }),
       access_kind: "store",
-      synthesized_address: "0xb8020000",
+      address: "0xb8020000",
       physical_address: "0x18020000",
-      region_class: "svd_peripheral",
+      region_kind: "svd_peripheral",
       peripheral_name: "UART0",
       register_name: "THR",
     });
@@ -220,7 +218,6 @@ describe("parseFirmwareMmioSynthesis across hardware ISAs", () => {
       baseAddressHex: "0x00000000",
       scanOffset: 0,
       maxScanBytes: 4096,
-      maxSyntheses: 64,
       maxWindowInstructions: 16,
       mmioOnly: true,
       scanBytes: ppc,
@@ -230,16 +227,16 @@ describe("parseFirmwareMmioSynthesis across hardware ISAs", () => {
     });
     expect(ppcRes.ok).toBe(true);
     if (!ppcRes.ok) return;
-    expect(ppcRes.value.syntheses).toHaveLength(2);
-    expect(ppcRes.value.syntheses[0]).toMatchObject({
-      pattern: "lis+ori",
+    expect(ppcRes.value.accesses).toHaveLength(2);
+    expect(ppcRes.value.accesses[0]).toMatchObject({
+      source: expect.objectContaining({ pattern: "lis+ori" }),
       access_kind: "address_materialization",
-      synthesized_address: "0xc3f94000",
+      address: "0xc3f94000",
     });
-    expect(ppcRes.value.syntheses[1]).toMatchObject({
-      pattern: "lis+ori+stw",
+    expect(ppcRes.value.accesses[1]).toMatchObject({
+      source: expect.objectContaining({ pattern: "lis+ori+stw" }),
       access_kind: "store",
-      synthesized_address: "0xc3f94010",
+      address: "0xc3f94010",
     });
 
     // ARM64 at 0x00000000: ADRP x0, 0x09000000 (imm21 = 0x9000 -> immlo=0, immhi=0x2400 -> 0x90048000)
@@ -258,7 +255,6 @@ describe("parseFirmwareMmioSynthesis across hardware ISAs", () => {
       baseAddressHex: "0x00000000",
       scanOffset: 0,
       maxScanBytes: 4096,
-      maxSyntheses: 64,
       maxWindowInstructions: 16,
       mmioOnly: true,
       scanBytes: a64,
@@ -268,13 +264,13 @@ describe("parseFirmwareMmioSynthesis across hardware ISAs", () => {
     });
     expect(a64Res.ok).toBe(true);
     if (!a64Res.ok) return;
-    expect(a64Res.value.syntheses).toHaveLength(1);
-    expect(a64Res.value.syntheses[0]).toMatchObject({
-      pattern: "adrp+ldr",
+    expect(a64Res.value.accesses).toHaveLength(1);
+    expect(a64Res.value.accesses[0]).toMatchObject({
+      source: expect.objectContaining({ pattern: "adrp+ldr" }),
       access_kind: "load",
       access_width_bytes: 4,
-      synthesized_address: "0x9000018",
-      region_class: "architectural_mmio",
+      address: "0x9000018",
+      region_kind: "architectural_mmio",
     });
   });
 
@@ -323,7 +319,6 @@ describe("parseFirmwareMmioSynthesis across hardware ISAs", () => {
       baseAddressHex: "0x00000000",
       scanOffset: 0,
       maxScanBytes: 4096,
-      maxSyntheses: 64,
       maxWindowInstructions: 16,
       mmioOnly: true,
       scanBytes: buf,
@@ -333,9 +328,9 @@ describe("parseFirmwareMmioSynthesis across hardware ISAs", () => {
     });
     expect(parsed.ok).toBe(true);
     if (!parsed.ok) return;
-    expect(parsed.value.syntheses).toHaveLength(1);
-    expect(parsed.value.syntheses[0]).toMatchObject({
-      synthesized_address: "0x30002100",
+    expect(parsed.value.accesses).toHaveLength(1);
+    expect(parsed.value.accesses[0]).toMatchObject({
+      address: "0x30002100",
       peripheral_name: "TIM_LEAF",
       register_name: "CR1",
     });
@@ -395,7 +390,6 @@ describe("parseFirmwareMmioSynthesis across hardware ISAs", () => {
       baseAddressHex: "0x00000000",
       scanOffset: 0,
       maxScanBytes: 4096,
-      maxSyntheses: 64,
       maxWindowInstructions: 2,
       mmioOnly: true,
       scanBytes: chain.subarray(0, 16),
@@ -404,7 +398,7 @@ describe("parseFirmwareMmioSynthesis across hardware ISAs", () => {
       svdSkipped: [],
     });
     expect(chainRes.ok).toBe(true);
-    if (chainRes.ok) expect(chainRes.value.syntheses).toHaveLength(2);
+    if (chainRes.ok) expect(chainRes.value.accesses).toHaveLength(2);
 
     const ovRes = parseFirmwareMmioSynthesis({
       artifact: { path: "/tmp/ov.bin", sha256: "1".repeat(64), bytes: 10 },
@@ -412,7 +406,6 @@ describe("parseFirmwareMmioSynthesis across hardware ISAs", () => {
       baseAddressHex: "0x00000000",
       scanOffset: 0,
       maxScanBytes: 4096,
-      maxSyntheses: 64,
       maxWindowInstructions: 8,
       mmioOnly: true,
       scanBytes: rvOverwrite,
@@ -420,7 +413,7 @@ describe("parseFirmwareMmioSynthesis across hardware ISAs", () => {
       svdPeripherals: [],
       svdSkipped: [],
     });
-    expect(ovRes.ok && ovRes.value.syntheses).toEqual([]);
+    expect(ovRes.ok && ovRes.value.accesses).toEqual([]);
 
     // 2. PowerPC r0 materialization + LWZU base update + XORI rA overwrite
     // lis r0, 0xc3f9 (0x3c00c3f9); ori r3, r0, 0x4000 (0x60034000); lwzu r4, 4(r3) (0x84830004); lwz r5, 4(r3) (0x80a30004);
@@ -438,7 +431,6 @@ describe("parseFirmwareMmioSynthesis across hardware ISAs", () => {
       baseAddressHex: "0x00000000",
       scanOffset: 0,
       maxScanBytes: 4096,
-      maxSyntheses: 64,
       maxWindowInstructions: 16,
       mmioOnly: true,
       scanBytes: ppc,
@@ -448,7 +440,7 @@ describe("parseFirmwareMmioSynthesis across hardware ISAs", () => {
     });
     expect(ppcRes.ok).toBe(true);
     if (ppcRes.ok) {
-      expect(ppcRes.value.syntheses.map((s) => s.synthesized_address)).toEqual([
+      expect(ppcRes.value.accesses.map((s) => s.address)).toEqual([
         "0xc3f94000",
         "0xc3f94004",
         "0xc3f94008",
@@ -479,7 +471,6 @@ describe("parseFirmwareMmioSynthesis across hardware ISAs", () => {
       baseAddressHex: "0x00000000",
       scanOffset: 0,
       maxScanBytes: 4096,
-      maxSyntheses: 64,
       maxWindowInstructions: 16,
       mmioOnly: true,
       scanBytes: a64,
@@ -489,7 +480,7 @@ describe("parseFirmwareMmioSynthesis across hardware ISAs", () => {
     });
     expect(a64Res.ok).toBe(true);
     if (a64Res.ok) {
-      expect(a64Res.value.syntheses.map((s) => s.synthesized_address)).toEqual([
+      expect(a64Res.value.accesses.map((s) => s.address)).toEqual([
         "0x9000000",
       ]);
     }
@@ -510,7 +501,6 @@ describe("parseFirmwareMmioSynthesis across hardware ISAs", () => {
       baseAddressHex: "0x80000000",
       scanOffset: 0,
       maxScanBytes: 4096,
-      maxSyntheses: 64,
       maxWindowInstructions: 16,
       mmioOnly: true,
       scanBytes: mips,
@@ -520,9 +510,9 @@ describe("parseFirmwareMmioSynthesis across hardware ISAs", () => {
     });
     expect(mipsRes.ok).toBe(true);
     if (mipsRes.ok) {
-      expect(mipsRes.value.syntheses.map((s) => s.synthesized_address)).toEqual(
-        ["0xb8020000"],
-      );
+      expect(mipsRes.value.accesses.map((s) => s.address)).toEqual([
+        "0xb8020000",
+      ]);
     }
 
     // 5. Preserves untouched source registers across PowerPC ADD, MIPS SPECIAL3 EXT, and ARM64 literal LDR
@@ -536,7 +526,6 @@ describe("parseFirmwareMmioSynthesis across hardware ISAs", () => {
       baseAddressHex: "0x00000000",
       scanOffset: 0,
       maxScanBytes: 4096,
-      maxSyntheses: 64,
       maxWindowInstructions: 16,
       mmioOnly: true,
       scanBytes: ppcAdd,
@@ -545,8 +534,7 @@ describe("parseFirmwareMmioSynthesis across hardware ISAs", () => {
       svdSkipped: [],
     });
     expect(
-      ppcAddRes.ok &&
-        ppcAddRes.value.syntheses.map((s) => s.synthesized_address),
+      ppcAddRes.ok && ppcAddRes.value.accesses.map((s) => s.address),
     ).toEqual(["0xc3f90000"]);
 
     const mipsExt = Buffer.alloc(12, 0);
@@ -559,7 +547,6 @@ describe("parseFirmwareMmioSynthesis across hardware ISAs", () => {
       baseAddressHex: "0x80000000",
       scanOffset: 0,
       maxScanBytes: 4096,
-      maxSyntheses: 64,
       maxWindowInstructions: 16,
       mmioOnly: true,
       scanBytes: mipsExt,
@@ -568,8 +555,7 @@ describe("parseFirmwareMmioSynthesis across hardware ISAs", () => {
       svdSkipped: [],
     });
     expect(
-      mipsExtRes.ok &&
-        mipsExtRes.value.syntheses.map((s) => s.synthesized_address),
+      mipsExtRes.ok && mipsExtRes.value.accesses.map((s) => s.address),
     ).toEqual(["0xb8020000"]);
 
     const a64Lit = Buffer.alloc(24, 0);
@@ -585,7 +571,6 @@ describe("parseFirmwareMmioSynthesis across hardware ISAs", () => {
       baseAddressHex: "0x00000000",
       scanOffset: 0,
       maxScanBytes: 4096,
-      maxSyntheses: 64,
       maxWindowInstructions: 16,
       mmioOnly: true,
       scanBytes: a64Lit,
@@ -594,8 +579,7 @@ describe("parseFirmwareMmioSynthesis across hardware ISAs", () => {
       svdSkipped: [],
     });
     expect(
-      a64LitRes.ok &&
-        a64LitRes.value.syntheses.map((s) => s.synthesized_address),
+      a64LitRes.ok && a64LitRes.value.accesses.map((s) => s.address),
     ).toEqual(["0x9000000"]);
 
     // 6. Deep child-first derivedFrom chain resolves iteratively without stack overflow, and inherited multi-block expansion charges budget
@@ -670,7 +654,6 @@ describe("parseFirmwareMmioSynthesis across hardware ISAs", () => {
         baseAddressHex: "0x00000000",
         scanOffset: 0,
         maxScanBytes: 64,
-        maxSyntheses: 16,
         maxWindowInstructions: 8,
         mmioOnly: true,
         scanBytes: sharedBuf,
@@ -683,8 +666,8 @@ describe("parseFirmwareMmioSynthesis across hardware ISAs", () => {
     if (!outA.ok) throw outA.error;
     if (!outB.ok) throw outB.error;
     expect(outA.value).toEqual(outB.value);
-    expect(outA.value.syntheses[0]).toMatchObject({
-      region_class: "svd_peripheral",
+    expect(outA.value.accesses[0]).toMatchObject({
+      region_kind: "svd_peripheral",
       peripheral_name: null,
       peripheral_base: null,
       register_offset: null,
@@ -717,7 +700,6 @@ describe("parseFirmwareMmioSynthesis across hardware ISAs", () => {
       baseAddressHex: "0x00000000",
       scanOffset: 0,
       maxScanBytes: manyPairs.length,
-      maxSyntheses: 512,
       maxWindowInstructions: 8,
       mmioOnly: true,
       scanBytes: manyPairs,
@@ -764,7 +746,6 @@ describe("parseFirmwareMmioSynthesis across hardware ISAs", () => {
       baseAddressHex: "0x08000000",
       scanOffset: 0,
       maxScanBytes: repeatedAmbStream.length,
-      maxSyntheses: 512,
       maxWindowInstructions: 8,
       maxRepresentationBytes: 4 * 1024 * 1024,
       mmioOnly: true,
@@ -777,10 +758,10 @@ describe("parseFirmwareMmioSynthesis across hardware ISAs", () => {
     expect(performance.now() - t0).toBeLessThan(500);
     if (ambFast.ok) {
       expect(ambFast.value.anomalies).toHaveLength(1);
-      expect(ambFast.value.syntheses).toHaveLength(512);
+      expect(ambFast.value.accesses).toHaveLength(4096);
     }
 
-    // 11. 20,000 overlapping short-named SVD peripherals with 4,096 distinct byte loads past max_syntheses
+    // 11. 20,000 overlapping short-named SVD peripherals with 4,096 distinct byte loads
     // share one span match without multiplying 80M cached candidatePeripherals references;
     // ESP32-C3 mapped flash (0x42000000) is excluded from mmio_only while 0x60000000 MMIO is retained;
     // mid-instruction max_scan_bytes reports the scan limit rather than malformed/incomplete EOF bytes.
@@ -810,7 +791,6 @@ describe("parseFirmwareMmioSynthesis across hardware ISAs", () => {
         baseAddressHex: "0x08000000",
         scanOffset: 0,
         maxScanBytes: distinctLoads.length,
-        maxSyntheses: 4,
         maxWindowInstructions: 8,
         mmioOnly: true,
         scanBytes: distinctLoads,
@@ -820,7 +800,12 @@ describe("parseFirmwareMmioSynthesis across hardware ISAs", () => {
       });
       expect(boundedAmb.ok).toBe(true);
       if (boundedAmb.ok) {
-        expect(boundedAmb.value.syntheses).toHaveLength(4);
+        expect(boundedAmb.value.accesses).toHaveLength(1_024);
+        // Each anomaly names 8 of the 4,000 competing peripherals and counts the rest.
+        expect(boundedAmb.value.anomalies).toHaveLength(1_024);
+        expect(boundedAmb.value.anomalies[0]).toBe(
+          "Synthesized address 0x30000000 matches 4000 CMSIS-SVD peripherals (S0, S1, S10, S100, S1000, S1001, S1002, S1003, and 3992 more); peripheral_name and register_name remain null.",
+        );
       }
     }
 
@@ -837,7 +822,6 @@ describe("parseFirmwareMmioSynthesis across hardware ISAs", () => {
       baseAddressHex: "0x40380000",
       scanOffset: 0,
       maxScanBytes: 16,
-      maxSyntheses: 16,
       maxWindowInstructions: 8,
       mmioOnly: true,
       scanBytes: espC3Buf,
@@ -847,9 +831,9 @@ describe("parseFirmwareMmioSynthesis across hardware ISAs", () => {
     });
     expect(espC3Res.ok).toBe(true);
     if (espC3Res.ok) {
-      expect(
-        espC3Res.value.syntheses.map((s) => s.synthesized_address),
-      ).toEqual(["0x60000000"]);
+      expect(espC3Res.value.accesses.map((s) => s.address)).toEqual([
+        "0x60000000",
+      ]);
     }
 
     const mipsMidWindow = Buffer.alloc(8, 0);
@@ -861,7 +845,6 @@ describe("parseFirmwareMmioSynthesis across hardware ISAs", () => {
       baseAddressHex: "0xbfc00000",
       scanOffset: 0,
       maxScanBytes: 6,
-      maxSyntheses: 16,
       maxWindowInstructions: 8,
       mmioOnly: true,
       scanBytes: mipsMidWindow,

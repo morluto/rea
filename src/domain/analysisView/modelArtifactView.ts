@@ -141,8 +141,7 @@ type Checked = {
   model: z.infer<typeof modelContextSchema>;
   names: Map<string, number>;
   keys: Map<string, number>;
-  typeRows: z.infer<typeof modelTypeRowSchema>[];
-  types: Map<string, number>;
+  typeIndices: Map<string, number>;
 };
 const checked = new WeakMap<object, Checked>();
 const readReport = createAnalysisViewResultReader(modelArtifactSchema);
@@ -169,8 +168,7 @@ const read = (parent: AnalysisViewParent): Result<Checked, AnalysisError> => {
     report,
     summary,
     model,
-    typeRows: report.totals.by_type.map((row, index) => ({ index, ...row })),
-    types: new Map(
+    typeIndices: new Map(
       report.totals.by_type.map((row, index) => [row.type, index]),
     ),
     names: new Map(report.tensors.map((row) => [row.name, row.index])),
@@ -194,15 +192,7 @@ export const projectModelArtifactView = (
     );
   const parsed = read(parent);
   if (!parsed.ok) return parsed;
-  const {
-    report,
-    summary,
-    model,
-    names,
-    keys,
-    types: typeIndices,
-    typeRows,
-  } = parsed.value;
+  const { report, summary, model, names, keys, typeIndices } = parsed.value;
   const shared = {
     ...viewParentIdentity(parent, "inspect_model_artifact"),
     artifact: { path: report.artifact.path, sha256: report.artifact.sha256 },
@@ -236,16 +226,14 @@ export const projectModelArtifactView = (
       ? ([report.tensors, view.names, names] as const)
       : view.collection === "metadata"
         ? ([report.metadata, view.keys, keys] as const)
-        : ([typeRows, view.types, typeIndices] as const);
+        : ([report.totals.by_type, view.types, typeIndices] as const);
   const indices = filterSet(view.indices);
-  const types =
-    view.collection === "tensors" && view.types !== undefined
-      ? new Set(view.types)
-      : undefined;
-  const storageStates =
-    view.collection === "tensors" && view.storage_validation !== undefined
-      ? new Set(view.storage_validation)
-      : undefined;
+  const types = filterSet(
+    view.collection === "tensors" ? view.types : undefined,
+  );
+  const storageStates = filterSet(
+    view.collection === "tensors" ? view.storage_validation : undefined,
+  );
   const fields = filterSet<string>(view.fields);
   const projectRow = (row: (typeof rows)[number], index: number) =>
     fields === undefined

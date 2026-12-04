@@ -82,6 +82,17 @@ it("advertises complete observations as opaque objects only on the wire", () => 
   ).not.toContain(COMPLETE_OBSERVATION_GUIDANCE);
 });
 
+const recursiveFlagSchema = (flag: Record<string, unknown>) => ({
+  definitions: {
+    node: {
+      type: "object",
+      properties: { flag, next: { $ref: "#/definitions/node" } },
+      required: ["flag"],
+    },
+  },
+  properties: { value: { not: { $ref: "#/definitions/node" } } },
+});
+
 const referenceWideningCases: readonly {
   name: string;
   schema: Record<string, unknown>;
@@ -127,19 +138,7 @@ const referenceWideningCases: readonly {
   },
   {
     name: "recursive affected",
-    schema: {
-      definitions: {
-        node: {
-          type: "object",
-          properties: {
-            flag: { type: "string", pattern: "^😀$" },
-            next: { $ref: "#/definitions/node" },
-          },
-          required: ["flag"],
-        },
-      },
-      properties: { value: { not: { $ref: "#/definitions/node" } } },
-    },
+    schema: recursiveFlagSchema({ type: "string", pattern: "^😀$" }),
     input: { value: { flag: "x" } },
   },
   {
@@ -169,19 +168,7 @@ const referenceWideningCases: readonly {
   },
   {
     name: "recursive unaffected",
-    schema: {
-      definitions: {
-        node: {
-          type: "object",
-          properties: {
-            flag: { const: 7 },
-            next: { $ref: "#/definitions/node" },
-          },
-          required: ["flag"],
-        },
-      },
-      properties: { value: { not: { $ref: "#/definitions/node" } } },
-    },
+    schema: recursiveFlagSchema({ const: 7 }),
     input: { value: { flag: 8 } },
     unchanged: true,
   },

@@ -342,35 +342,31 @@ const commandFields = (
 };
 
 const decodeOsVersion = (
-  raw: number,
-): {
-  readonly osVersion: string | null;
-  readonly securityPatchLevel: string | null;
-  readonly limitation: string | null;
-} => {
-  const major = (raw >>> 25) & 0x7f;
-  const minor = (raw >>> 18) & 0x7f;
-  const patch = (raw >>> 11) & 0x7f;
-  const year = (raw >>> 4) & 0x7f;
-  const month = raw & 0xf;
+  osVersionRaw: number,
+  limitations: string[],
+): Pick<
+  AndroidBootParse,
+  "osVersionRaw" | "osVersion" | "securityPatchLevel"
+> => {
+  const major = (osVersionRaw >>> 25) & 0x7f;
+  const minor = (osVersionRaw >>> 18) & 0x7f;
+  const patch = (osVersionRaw >>> 11) & 0x7f;
+  const year = (osVersionRaw >>> 4) & 0x7f;
+  const month = osVersionRaw & 0xf;
   const osVersion =
     major === 0 && minor === 0 && patch === 0
       ? null
       : `${String(major)}.${String(minor)}.${String(patch)}`;
-  if (year === 0 && month === 0)
-    return { osVersion, securityPatchLevel: null, limitation: null };
-  if (month < 1 || month > 12)
-    return {
-      osVersion,
-      securityPatchLevel: null,
-      limitation: `security patch month ${String(month)} is not a calendar month; the raw os_version field is retained`,
-    };
-  const monthText = String(month).padStart(2, "0");
-  return {
-    osVersion,
-    securityPatchLevel: `${String(2000 + year)}-${monthText}`,
-    limitation: null,
-  };
+  let securityPatchLevel: string | null = null;
+  if (year !== 0 || month !== 0) {
+    if (month < 1 || month > 12)
+      limitations.push(
+        `security patch month ${String(month)} is not a calendar month; the raw os_version field is retained`,
+      );
+    else
+      securityPatchLevel = `${String(2000 + year)}-${String(month).padStart(2, "0")}`;
+  }
+  return { osVersionRaw, osVersion, securityPatchLevel };
 };
 
 const baseLimitations = (
@@ -610,9 +606,7 @@ const parseLegacyBoot = (
     limitations.push(
       `Header bytes after the v${String(headerVersion)} structure were not decoded.`,
     );
-  const osRaw = u32(prefix, 44);
-  const os = decodeOsVersion(osRaw);
-  if (os.limitation !== null) limitations.push(os.limitation);
+  const os = decodeOsVersion(u32(prefix, 44), limitations);
   const name = decodeField(prefix.subarray(48, 48 + NAME_SIZE));
   const commands = commandFields(
     prefix.subarray(64, 64 + BOOT_ARGS_SIZE),
@@ -650,9 +644,7 @@ const parseLegacyBoot = (
     pageSize,
     headerSize,
     headerOccupied: pageSize,
-    osVersionRaw: osRaw,
-    osVersion: os.osVersion,
-    securityPatchLevel: os.securityPatchLevel,
+    ...os,
     name: name.text,
     nameBytesHex: name.hex,
     ...commands,
@@ -689,9 +681,7 @@ const parseModernBoot = (
     limitations.push(
       `Header bytes after the v${String(headerVersion)} structure were not decoded.`,
     );
-  const osRaw = u32(prefix, 16);
-  const os = decodeOsVersion(osRaw);
-  if (os.limitation !== null) limitations.push(os.limitation);
+  const os = decodeOsVersion(u32(prefix, 16), limitations);
   const commands = commandFields(
     prefix.subarray(44, 44 + BOOT_ARGS_SIZE + BOOT_EXTRA_ARGS_SIZE),
     null,
@@ -717,9 +707,7 @@ const parseModernBoot = (
     pageSize: BOOT_V3_PAGE_SIZE,
     headerSize,
     headerOccupied: BOOT_V3_PAGE_SIZE,
-    osVersionRaw: osRaw,
-    osVersion: os.osVersion,
-    securityPatchLevel: os.securityPatchLevel,
+    ...os,
     ...commands,
     kernelSize,
     ramdiskSize,

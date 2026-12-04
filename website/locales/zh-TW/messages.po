@@ -14660,6 +14660,19 @@ msgstr ""
 "在 macOS 或 Linux 上，請先準備好 Node.js。執行安裝腳本前，請先檢閱發行標籤中的腳本。本範例使用 6.10.1。預設分支的腳本會隨 "
 "main 更新，並未固定至特定發行版本。"
 
+#. Offer this page in your own language and name it, for example Ver esta
+#. página em português.
+#: scripts/website_i18n.py
+msgctxt "runtime"
+msgid "View this page in English"
+msgstr "以繁體中文檢視此頁面"
+
+#. Accessible name of the button that hides the language offer.
+#: scripts/website_i18n.py
+msgctxt "runtime"
+msgid "Dismiss"
+msgstr "關閉"
+
 #~ msgctxt "page:get-started/index.html"
 #~ msgid ""
 #~ "On macOS or Linux, you can also use the curl installer after preparing "
