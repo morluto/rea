@@ -16,6 +16,7 @@ export interface NonRiscvScanResult {
     readonly start: number;
     readonly end: number;
   } | null;
+  readonly outOfImagePoolTargets?: number;
 }
 
 interface M68kVectorBounds {
@@ -304,16 +305,34 @@ const stepM68kGroup4ChkOrLea = (
     : emitCompleteEa(scanBytes, off + 2, ext, { ea, onAddress });
 };
 
-const stepM68kGroup4LongForm = (
+const stepM68kMullDivl = (
   scanBytes: Buffer,
   off: number,
   opword: number,
   onAddress: (addr: bigint) => void,
 ): number => {
   const ea = opword & 0x3f;
-  const isMullDivl = (opword & 0xff80) === 0x4c00;
-  if (ea >>> 3 <= 1 || (ea === 0x3c && !isMullDivl)) return off + 2;
-  const sz: M68kSize = isMullDivl || (opword & 0x0040) !== 0 ? "long" : "word";
+  if (ea >>> 3 === 1) return off + 2;
+  const ext = m68kEaExtBytes(scanBytes, off + 4, ea, "long");
+  return ext === null
+    ? off + 2
+    : emitCompleteEa(scanBytes, off + 4, ext, { ea, onAddress });
+};
+
+const stepM68kMovem = (
+  scanBytes: Buffer,
+  off: number,
+  opword: number,
+  onAddress: (addr: bigint) => void,
+): number => {
+  const ea = opword & 0x3f;
+  const mode = ea >>> 3;
+  const memToReg = (opword & 0x0400) !== 0;
+  if (mode <= 1 || ea === 0x3c) return off + 2;
+  if (memToReg ? mode === 4 : mode === 3 || ea === 0x3a || ea === 0x3b) {
+    return off + 2;
+  }
+  const sz: M68kSize = (opword & 0x0040) !== 0 ? "long" : "word";
   const ext = m68kEaExtBytes(scanBytes, off + 4, ea, sz);
   return ext === null
     ? off + 2
@@ -351,8 +370,11 @@ const stepM68kGroup4 = (
   if ((opword & 0x0100) !== 0) {
     return stepM68kGroup4ChkOrLea(scanBytes, off, opword, onAddress);
   }
-  if ((opword & 0xff80) === 0x4c00 || (opword & 0xfb80) === 0x4880) {
-    return stepM68kGroup4LongForm(scanBytes, off, opword, onAddress);
+  if ((opword & 0xff80) === 0x4c00) {
+    return stepM68kMullDivl(scanBytes, off, opword, onAddress);
+  }
+  if ((opword & 0xfb80) === 0x4880) {
+    return stepM68kMovem(scanBytes, off, opword, onAddress);
   }
   const ea = opword & 0x3f;
   if ((opword & 0xff80) === 0x4e80) {
@@ -488,33 +510,3 @@ export function* scanM68kAbsoluteLongSteps(options: {
         : null,
   };
 }
-
-export const collectScanOmissions = (spec: {
-  readonly scanOffset: number;
-  readonly availableFromOffset: number;
-  readonly examinedBytes: number;
-  readonly scanEndRel: number;
-  readonly unexaminedGap: {
-    readonly start: number;
-    readonly end: number;
-  } | null;
-  readonly truncatedByScanBudget: boolean;
-}): string[] => {
-  const out: string[] = [];
-  if (spec.unexaminedGap !== null) {
-    const gapBytes = spec.unexaminedGap.end - spec.unexaminedGap.start;
-    if (gapBytes > 0) {
-      out.push(
-        `Skipped ${String(gapBytes)} unexamined byte(s) at offset ${String(spec.scanOffset + spec.unexaminedGap.start)}..${String(spec.scanOffset + spec.unexaminedGap.end)} between the decoded vector table and handler entry.`,
-      );
-    }
-  }
-  if (spec.scanEndRel < spec.availableFromOffset) {
-    out.push(
-      spec.truncatedByScanBudget
-        ? `Scanned ${String(spec.examinedBytes)} of ${String(spec.availableFromOffset)} available byte(s) from offset ${String(spec.scanOffset)} due to max_scan_bytes.`
-        : `Skipped ${String(spec.availableFromOffset - spec.scanEndRel)} trailing byte(s) at offset ${String(spec.scanOffset + spec.scanEndRel)} that did not form a complete instruction.`,
-    );
-  }
-  return out;
-};

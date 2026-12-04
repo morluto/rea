@@ -17,9 +17,11 @@ import {
   matchSocApertureRules,
 } from "./firmwareHardwareFootprintCatalog.js";
 import { probeLeadingVectorHeaders } from "./firmwareHardwareFootprintHeaders.js";
-import { collectNonRiscvFootprintAddressesSteps } from "./firmwareHardwareFootprintLiterals.js";
 import {
+  collectNonRiscvFootprintAddressesSteps,
   collectScanOmissions,
+} from "./firmwareHardwareFootprintLiterals.js";
+import {
   measureM68kVectorLayout,
   type M68kVectorLayout,
 } from "./firmwareHardwareFootprintM68k.js";
@@ -117,6 +119,7 @@ interface StreamScanState {
   examinedBytes: number;
   scanEndRel: number;
   unexaminedGap: { readonly start: number; readonly end: number } | null;
+  outOfImagePoolTargets: number;
   riscvMtvecAddress: bigint | null;
 }
 
@@ -214,17 +217,21 @@ const assembleFootprintReport = (
     0,
     options.artifactSizeBytes - options.scanOffset,
   );
-  for (const msg of collectScanOmissions({
+  const scanDiag = collectScanOmissions({
     scanOffset: options.scanOffset,
+    artifactSizeBytes: options.artifactSizeBytes,
     availableFromOffset,
     examinedBytes: state.examinedBytes,
     scanEndRel: state.scanEndRel,
     unexaminedGap: state.unexaminedGap,
     truncatedByScanBudget: options.truncatedByScanBudget,
-  })) {
+    outOfImagePoolTargets: state.outOfImagePoolTargets,
+  });
+  for (const msg of scanDiag.omissions) {
     coverageAcc.recordOmission(msg);
     limitations.push(msg);
   }
+  limitations.push(...scanDiag.extraLimitations);
   const omittedOffsetTotal = apertures.reduce(
     (sum, a) => sum + a.omitted_offset_count,
     0,
@@ -364,6 +371,7 @@ const collectArchitectureApertures = function* (
   state.examinedBytes = progress.examinedBytes;
   state.scanEndRel = progress.endOffset;
   state.unexaminedGap = progress.unexaminedGap;
+  state.outOfImagePoolTargets = nonRiscvResult?.outOfImagePoolTargets ?? 0;
   applyRetainedMmioFlags(state.buckets, state.flags, state.effectiveArch);
 };
 
@@ -417,6 +425,7 @@ const createScanState = (
     examinedBytes: 0,
     scanEndRel: 0,
     unexaminedGap: null,
+    outOfImagePoolTargets: 0,
     riscvMtvecAddress:
       activeRv !== null && isRiscvCompatibleArch(finalArch)
         ? activeRv.mtvecAddress

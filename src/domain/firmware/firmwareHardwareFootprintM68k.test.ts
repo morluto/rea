@@ -237,3 +237,71 @@ describe("firmwareHardwareFootprint M68k ILLEGAL and ARM MOVW follow-ups", () =>
     }
   });
 });
+
+describe("firmwareHardwareFootprint M68k MULL/DIVL and literal-pool window omissions", () => {
+  it("sizes MULU.L register operands as 4 bytes and records out-of-window PC-relative literal loads", () => {
+    // 4) M68020+ MULU.L d0, d0 (4c00 0000) advances 4 bytes (not 2) so following TST.L stays aligned
+    const mullSeq = Buffer.from([
+      0x4c,
+      0x00,
+      0x00,
+      0x00, // mulu.l d0, d0 (4 bytes)
+      0x4a,
+      0xb9,
+      0x40,
+      0x00,
+      0x10,
+      0x08, // tst.l ($40001008).l (6 bytes)
+      0x4e,
+      0x75, // rts (2 bytes)
+    ]);
+    const mullRes = inspectFirmwareHardwareFootprint({
+      artifactPath: "/fw/m68k_mull_reg.bin",
+      artifactSha256: "1".repeat(64),
+      artifactSizeBytes: mullSeq.length,
+      architectureHint: "m68k",
+      baseAddressHint: null,
+      scanOffset: 0,
+      scanBytes: mullSeq,
+      truncatedByScanBudget: false,
+      maxApertures: 64,
+      maxRepresentationBytes: 1_048_576,
+    });
+    expect(mullRes.ok).toBe(true);
+    if (mullRes.ok) {
+      expect(mullRes.value.mmio_apertures).toEqual([
+        expect.objectContaining({
+          page_base_address: "0x40001000",
+          distinct_offsets: ["0x8"],
+        }),
+      ]);
+    }
+
+    // 5) ARM A32 PC-relative load targeting before scan_offset marks coverage partial and reports unresolved count
+    const a32Slice = Buffer.alloc(4, 0);
+    a32Slice.writeUInt32LE(0xe51f_000c, 0); // ldr r0, [pc, #-12] -> targets file offset 0 when at scan_offset=4
+    const poolOmitRes = inspectFirmwareHardwareFootprint({
+      artifactPath: "/fw/a32_back_pool.bin",
+      artifactSha256: "2".repeat(64),
+      artifactSizeBytes: 8,
+      architectureHint: "arm-a32",
+      baseAddressHint: 0x0800_0000n,
+      scanOffset: 4,
+      scanBytes: a32Slice,
+      truncatedByScanBudget: false,
+      maxApertures: 64,
+      maxRepresentationBytes: 1_048_576,
+    });
+    expect(poolOmitRes.ok).toBe(true);
+    if (poolOmitRes.ok) {
+      expect(poolOmitRes.value.coverage.status).toBe("partial");
+      expect(
+        poolOmitRes.value.limitations.some((l) =>
+          l.includes(
+            "1 PC-relative literal-pool load target(s) outside scan_range 4..8",
+          ),
+        ),
+      ).toBe(true);
+    }
+  });
+});

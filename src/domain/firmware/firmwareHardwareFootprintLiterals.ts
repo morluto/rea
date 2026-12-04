@@ -222,7 +222,11 @@ export function* collectIsaPoolAddressesSteps(options: {
   readonly baseAddress32: number;
   readonly shouldStop: () => boolean;
   readonly onAddress: (addr: bigint, mmioProbeSupported: boolean) => void;
-}): Generator<"step", number | null, void> {
+}): Generator<
+  "step",
+  { readonly consumed: number | null; readonly outOfImageTargets: number },
+  void
+> {
   const { isa, scanBytes, baseAddress32, shouldStop, onAddress } = options;
   const raw =
     isa === "arm-thumb"
@@ -262,28 +266,34 @@ export function* collectIsaPoolAddressesSteps(options: {
     if (loaded !== undefined) onAddress(BigInt(loaded >>> 0), true);
   }
   if (isa === "arm-thumb" && !shouldStop()) {
-    return yield* scanThumbMovwMovtSteps(
+    const consumed = yield* scanThumbMovwMovtSteps(
       scanBytes,
       confirmedPoolBytes,
       shouldStop,
       (addr) => onAddress(addr, false),
     );
+    return { consumed, outOfImageTargets: raw.outOfImageTargets };
   }
   if (isa === "arm-a32" && !shouldStop()) {
-    return yield* scanA32MovwMovtSteps(
+    const consumed = yield* scanA32MovwMovtSteps(
       scanBytes,
       confirmedPoolBytes,
       shouldStop,
       (addr) => onAddress(addr, false),
     );
+    return { consumed, outOfImageTargets: raw.outOfImageTargets };
   }
-  return null;
+  return { consumed: null, outOfImageTargets: raw.outOfImageTargets };
 }
 
-const zeroGapResult = (bytes: number): NonRiscvScanResult => ({
+const zeroGapResult = (
+  bytes: number,
+  outOfImagePoolTargets = 0,
+): NonRiscvScanResult => ({
   examinedBytes: bytes,
   endOffset: bytes,
   unexaminedGap: null,
+  outOfImagePoolTargets,
 });
 
 export const isLiteralPoolFootprintArch = (
@@ -302,14 +312,14 @@ export function* collectNonRiscvFootprintAddressesSteps(options: {
   const { arch, scanBytes, baseAddress32, m68kLayout, shouldStop, onAddress } =
     options;
   if (isLiteralPoolFootprintArch(arch)) {
-    const consumed = yield* collectIsaPoolAddressesSteps({
+    const pool = yield* collectIsaPoolAddressesSteps({
       isa: arch,
       scanBytes,
       baseAddress32,
       shouldStop,
       onAddress,
     });
-    return consumed === null ? null : zeroGapResult(consumed);
+    return zeroGapResult(pool.consumed ?? 0, pool.outOfImageTargets);
   }
   if (arch === "m68k") {
     return yield* scanM68kAbsoluteLongSteps({
@@ -320,24 +330,71 @@ export function* collectNonRiscvFootprintAddressesSteps(options: {
     });
   }
   if (arch === null) {
-    const thumbExamined =
-      (yield* collectIsaPoolAddressesSteps({
-        isa: "arm-thumb",
-        scanBytes,
-        baseAddress32,
-        shouldStop,
-        onAddress,
-      })) ?? 0;
-    const a32Examined = !shouldStop()
-      ? ((yield* collectIsaPoolAddressesSteps({
+    const thumbPool = yield* collectIsaPoolAddressesSteps({
+      isa: "arm-thumb",
+      scanBytes,
+      baseAddress32,
+      shouldStop,
+      onAddress,
+    });
+    const a32Pool = !shouldStop()
+      ? yield* collectIsaPoolAddressesSteps({
           isa: "arm-a32",
           scanBytes,
           baseAddress32,
           shouldStop,
           onAddress,
-        })) ?? 0)
-      : 0;
-    return zeroGapResult(Math.max(thumbExamined, a32Examined));
+        })
+      : { consumed: 0, outOfImageTargets: 0 };
+    return zeroGapResult(
+      Math.max(thumbPool.consumed ?? 0, a32Pool.consumed ?? 0),
+      thumbPool.outOfImageTargets + a32Pool.outOfImageTargets,
+    );
   }
   return null;
 }
+
+export const collectScanOmissions = (spec: {
+  readonly scanOffset: number;
+  readonly artifactSizeBytes: number;
+  readonly availableFromOffset: number;
+  readonly examinedBytes: number;
+  readonly scanEndRel: number;
+  readonly unexaminedGap: {
+    readonly start: number;
+    readonly end: number;
+  } | null;
+  readonly truncatedByScanBudget: boolean;
+  readonly outOfImagePoolTargets: number;
+}): { readonly omissions: string[]; readonly extraLimitations: string[] } => {
+  const omissions: string[] = [];
+  const extraLimitations: string[] = [];
+  if (spec.unexaminedGap !== null) {
+    const gapBytes = spec.unexaminedGap.end - spec.unexaminedGap.start;
+    if (gapBytes > 0) {
+      omissions.push(
+        `Skipped ${String(gapBytes)} unexamined byte(s) at offset ${String(spec.scanOffset + spec.unexaminedGap.start)}..${String(spec.scanOffset + spec.unexaminedGap.end)} between the decoded vector table and handler entry.`,
+      );
+    }
+  }
+  if (spec.scanEndRel < spec.availableFromOffset) {
+    omissions.push(
+      spec.truncatedByScanBudget
+        ? `Scanned ${String(spec.examinedBytes)} of ${String(spec.availableFromOffset)} available byte(s) from offset ${String(spec.scanOffset)} due to max_scan_bytes.`
+        : `Skipped ${String(spec.availableFromOffset - spec.scanEndRel)} trailing byte(s) at offset ${String(spec.scanOffset + spec.scanEndRel)} that did not form a complete instruction.`,
+    );
+  }
+  if (spec.outOfImagePoolTargets > 0) {
+    const sliceEnd = spec.scanOffset + spec.scanEndRel;
+    if (spec.scanOffset > 0 || sliceEnd < spec.artifactSizeBytes) {
+      omissions.push(
+        `Skipped ${String(spec.outOfImagePoolTargets)} PC-relative literal-pool load target(s) outside scan_range ${String(spec.scanOffset)}..${String(sliceEnd)}; literal values elsewhere in the ${String(spec.artifactSizeBytes)}-byte image were not resolved.`,
+      );
+    } else {
+      extraLimitations.push(
+        `Observed ${String(spec.outOfImagePoolTargets)} PC-relative literal-pool load target(s) outside the ${String(spec.artifactSizeBytes)}-byte image; their loaded values could not be resolved from the file.`,
+      );
+    }
+  }
+  return { omissions, extraLimitations };
+};
