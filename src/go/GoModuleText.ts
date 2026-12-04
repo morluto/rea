@@ -120,7 +120,9 @@ const setting = (input: string): { key: string; value: string } | null => {
   return /[ \t\r\n"`]/.test(rawValue) ? null : { key, value: rawValue };
 };
 
-const moduleLine = (fields: string[]): GoModule | null => {
+const moduleLine = (
+  fields: string[],
+): NonNullable<GoModule["replacement"]> | null => {
   const [path, version] = fields;
   if (
     (fields.length !== 2 && fields.length !== 3) ||
@@ -128,7 +130,7 @@ const moduleLine = (fields: string[]): GoModule | null => {
     version === undefined
   )
     return null;
-  return { path, version, sum: fields[2] ?? null, replacement: null };
+  return { path, version, sum: fields[2] ?? null };
 };
 
 interface ModuleSourceLine {
@@ -191,20 +193,17 @@ export const parseGoModuleBytes = (source: Buffer): GoModuleMetadata => {
       const value = moduleLine(line.slice(4).split("\t"));
       last = null;
       if (value !== null && (!line.startsWith("mod\t") || main === null)) {
-        if (line.startsWith("mod\t")) main = value;
-        else dependencies.push(value);
-        last = value;
+        const module = Object.assign(value, { replacement: null });
+        if (line.startsWith("mod\t")) main = module;
+        else dependencies.push(module);
+        last = module;
         continue;
       }
     } else if (line.startsWith("=>\t")) {
       const fields = line.slice(3).split("\t");
       const value = moduleLine(fields);
       if (fields.length === 3 && value !== null && last !== null) {
-        last.replacement = {
-          path: value.path,
-          version: value.version,
-          sum: value.sum,
-        };
+        last.replacement = value;
         last = null;
         continue;
       }

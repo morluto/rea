@@ -99,6 +99,41 @@ const defaultConfig = (
   ],
 });
 
+const serializeIndex = (manifests: readonly object[]): string =>
+  writeJson({ schemaVersion: 2, mediaType: OCI_INDEX, manifests });
+
+const writeFixtureManifest = async (
+  root: string,
+  config: OciImageLayoutFixtureConfig,
+  layerDigest: string,
+  layerSize: number,
+) => {
+  const configJson = writeJson(defaultConfig(config, layerDigest));
+  const configDigest = await putOciBlob(root, configJson);
+  const manifestJson = writeJson({
+    schemaVersion: 2,
+    mediaType: OCI_MANIFEST,
+    config: {
+      mediaType: OCI_CONFIG,
+      digest: configDigest,
+      size: Buffer.byteLength(configJson),
+    },
+    layers: [
+      {
+        mediaType: OCI_LAYER,
+        digest: layerDigest,
+        size: layerSize,
+      },
+    ],
+  });
+  const manifestDigest = await putOciBlob(root, manifestJson);
+  return {
+    configDigest,
+    manifestDigest,
+    manifestSize: Buffer.byteLength(manifestJson),
+  };
+};
+
 /** Write a valid single-platform OCI image layout under `root`. */
 export const writeOciImageLayoutFixture = async (
   root: string,
@@ -113,49 +148,31 @@ export const writeOciImageLayoutFixture = async (
   await mkdir(root, { recursive: true });
   const layerBytes = options.layerBytes ?? Buffer.from("layer-bytes");
   const layerDigest = await putOciBlob(root, layerBytes);
-  const configJson = writeJson(
-    defaultConfig(options.config ?? {}, layerDigest),
-  );
-  const configDigest = await putOciBlob(root, configJson);
-  const manifestJson = writeJson({
-    schemaVersion: 2,
-    mediaType: OCI_MANIFEST,
-    config: {
-      mediaType: OCI_CONFIG,
-      digest: configDigest,
-      size: Buffer.byteLength(configJson),
+  const { configDigest, manifestDigest, manifestSize } =
+    await writeFixtureManifest(
+      root,
+      options.config ?? {},
+      layerDigest,
+      layerBytes.length,
+    );
+  const indexJson = serializeIndex([
+    {
+      mediaType: OCI_MANIFEST,
+      digest: manifestDigest,
+      size: manifestSize,
+      platform: {
+        architecture: options.config?.architecture ?? "amd64",
+        os: options.config?.os ?? "linux",
+        ...(options.config?.variant === undefined
+          ? {}
+          : { variant: options.config.variant }),
+      },
+      annotations: {
+        "org.opencontainers.image.ref.name": options.refName ?? "latest",
+        ...options.extraIndexAnnotations,
+      },
     },
-    layers: [
-      {
-        mediaType: OCI_LAYER,
-        digest: layerDigest,
-        size: layerBytes.length,
-      },
-    ],
-  });
-  const manifestDigest = await putOciBlob(root, manifestJson);
-  const indexJson = writeJson({
-    schemaVersion: 2,
-    mediaType: OCI_INDEX,
-    manifests: [
-      {
-        mediaType: OCI_MANIFEST,
-        digest: manifestDigest,
-        size: Buffer.byteLength(manifestJson),
-        platform: {
-          architecture: options.config?.architecture ?? "amd64",
-          os: options.config?.os ?? "linux",
-          ...(options.config?.variant === undefined
-            ? {}
-            : { variant: options.config.variant }),
-        },
-        annotations: {
-          "org.opencontainers.image.ref.name": options.refName ?? "latest",
-          ...options.extraIndexAnnotations,
-        },
-      },
-    ],
-  });
+  ]);
   await writeFile(join(root, "index.json"), indexJson);
   await writeFile(
     join(root, "oci-layout"),
@@ -168,7 +185,7 @@ export const writeOciImageLayoutFixture = async (
     configDigest,
     layerDigest,
     indexDigest: ociSha256Digest(indexJson),
-    manifestSize: Buffer.byteLength(manifestJson),
+    manifestSize,
   };
 };
 
@@ -180,44 +197,26 @@ export const writeMultiPlatformOciImageLayoutFixture = async (
   readonly arm64: string;
 }> => {
   await mkdir(root, { recursive: true });
-  const layerDigest = await putOciBlob(root, Buffer.from("shared-layer"));
+  const layer = Buffer.from("shared-layer");
+  const layerDigest = await putOciBlob(root, layer);
   const writeImage = async (architecture: string, refName: string) => {
-    const configJson = writeJson(
-      defaultConfig({ architecture, os: "linux" }, layerDigest),
+    const { manifestDigest, manifestSize } = await writeFixtureManifest(
+      root,
+      { architecture, os: "linux" },
+      layerDigest,
+      layer.length,
     );
-    const configDigest = await putOciBlob(root, configJson);
-    const manifestJson = writeJson({
-      schemaVersion: 2,
-      mediaType: OCI_MANIFEST,
-      config: {
-        mediaType: OCI_CONFIG,
-        digest: configDigest,
-        size: Buffer.byteLength(configJson),
-      },
-      layers: [
-        {
-          mediaType: OCI_LAYER,
-          digest: layerDigest,
-          size: 12,
-        },
-      ],
-    });
-    const digest = await putOciBlob(root, manifestJson);
     return {
       mediaType: OCI_MANIFEST,
-      digest,
-      size: Buffer.byteLength(manifestJson),
+      digest: manifestDigest,
+      size: manifestSize,
       platform: { architecture, os: "linux" },
       annotations: { "org.opencontainers.image.ref.name": refName },
     };
   };
   const amd64 = await writeImage("amd64", "linux/amd64");
   const arm64 = await writeImage("arm64", "linux/arm64");
-  const indexJson = writeJson({
-    schemaVersion: 2,
-    mediaType: OCI_INDEX,
-    manifests: [amd64, arm64],
-  });
+  const indexJson = serializeIndex([amd64, arm64]);
   await writeFile(join(root, "index.json"), indexJson);
   await writeFile(
     join(root, "oci-layout"),
@@ -238,11 +237,7 @@ export const writeNestedOciIndexFixture = async (
     size: inner.manifestSize,
   };
   for (let level = 0; level < depth; level += 1) {
-    const nested = writeJson({
-      schemaVersion: 2,
-      mediaType: OCI_INDEX,
-      manifests: [current],
-    });
+    const nested = serializeIndex([current]);
     const digest = await putOciBlob(root, nested);
     current = {
       mediaType: OCI_INDEX,
@@ -250,12 +245,5 @@ export const writeNestedOciIndexFixture = async (
       size: Buffer.byteLength(nested),
     };
   }
-  await writeFile(
-    join(root, "index.json"),
-    writeJson({
-      schemaVersion: 2,
-      mediaType: OCI_INDEX,
-      manifests: [current],
-    }),
-  );
+  await writeFile(join(root, "index.json"), serializeIndex([current]));
 };

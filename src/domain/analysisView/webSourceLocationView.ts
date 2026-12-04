@@ -190,42 +190,34 @@ const projectSourceText = (
       "match_index",
     );
   const selected = metadata(match, view.match_index);
+  let page;
   if (match.state === "generated-only" || match.content.state !== "embedded") {
-    const result = {
-      ...shared,
-      kind: "source-location-text" as const,
-      view,
-      source_location: context,
-      match: selected,
-      item: null,
-      coverage: unavailableViewCoverage(),
-    };
-    return withinBudget(result, view.max_bytes)
-      ? ok(result)
-      : tooLarge(view.max_bytes, shared.parent_evidence_id);
+    page = { item: null, coverage: unavailableViewCoverage() };
+  } else {
+    const selectedUnits = Math.min(
+      view.limit,
+      Math.max(0, match.content.text.length - view.offset),
+    );
+    // Each retained UTF-16 unit needs at least one JSON byte. Refuse before copying a huge selected range; exact escaping is checked below.
+    if (selectedUnits + 2 > view.max_bytes)
+      return tooLarge(view.max_bytes, shared.parent_evidence_id);
+    // Text is already bounded and retained by the parent admission. Check serialized expansion before Evidence cloning/encoding.
+    const text = analysisTextPage(
+      match.content.text,
+      view.offset,
+      view.limit,
+      "Source text",
+    );
+    if (!text.ok) return text;
+    page = text.value;
   }
-  const selectedUnits = Math.min(
-    view.limit,
-    Math.max(0, match.content.text.length - view.offset),
-  );
-  // Each retained UTF-16 unit needs at least one JSON byte. Refuse before copying a huge selected range; exact escaping is checked below.
-  if (selectedUnits + 2 > view.max_bytes)
-    return tooLarge(view.max_bytes, shared.parent_evidence_id);
-  // Text is already bounded and retained by the parent admission. Check serialized expansion before Evidence cloning/encoding.
-  const text = analysisTextPage(
-    match.content.text,
-    view.offset,
-    view.limit,
-    "Source text",
-  );
-  if (!text.ok) return text;
   const result = {
     ...shared,
     kind: "source-location-text" as const,
     view,
     source_location: context,
     match: selected,
-    ...text.value,
+    ...page,
   };
   return withinBudget(result, view.max_bytes)
     ? ok(result)

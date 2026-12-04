@@ -306,6 +306,23 @@ export const createSemanticReturnedReferences = (
           : { invocation: invocationContext }),
       });
     };
+    const enqueueChildren = (
+      pending: readonly Candidate[],
+      current: Candidate,
+    ): void => {
+      for (let index = pending.length - 1; index >= 0; index--) {
+        const child = pending[index];
+        if (child !== undefined)
+          enqueue(
+            child.node,
+            child.path,
+            child.readAt,
+            child.capturedSelections,
+            child.invocation ?? current.invocation,
+            child.classKind ?? current.classKind,
+          );
+      }
+    };
     enqueue(callee, [], undefined, undefined, sourceInvocation);
     while (work.length > 0) {
       const current = work.pop();
@@ -409,18 +426,7 @@ export const createSemanticReturnedReferences = (
                   : { capturedSelections }),
               });
             }
-            for (let index = pending.length - 1; index >= 0; index--) {
-              const child = pending[index];
-              if (child !== undefined)
-                enqueue(
-                  child.node,
-                  child.path,
-                  child.readAt,
-                  child.capturedSelections,
-                  child.invocation ?? current.invocation,
-                  child.classKind ?? current.classKind,
-                );
-            }
+            enqueueChildren(pending, current);
             continue;
           }
           result.precision = "widened";
@@ -614,18 +620,7 @@ export const createSemanticReturnedReferences = (
                 ],
               });
             }
-          for (let index = pending.length - 1; index >= 0; index--) {
-            const child = pending[index];
-            if (child !== undefined)
-              enqueue(
-                child.node,
-                child.path,
-                child.readAt,
-                child.capturedSelections,
-                child.invocation ?? current.invocation,
-                child.classKind ?? current.classKind,
-              );
-          }
+          enqueueChildren(pending, current);
           continue;
         }
         let uncertainOffset = false;
@@ -744,18 +739,7 @@ export const createSemanticReturnedReferences = (
         if (node.superClass !== null && node.superClass !== undefined)
           pending.push({ ...current, node: node.superClass });
       }
-      for (let index = pending.length - 1; index >= 0; index--) {
-        const child = pending[index];
-        if (child !== undefined)
-          enqueue(
-            child.node,
-            child.path,
-            child.readAt,
-            child.capturedSelections,
-            child.invocation ?? current.invocation,
-            child.classKind ?? current.classKind,
-          );
-      }
+      enqueueChildren(pending, current);
     }
     const output = [...functions].flatMap((callable) => {
       // A direct generator/async call produces a fresh iterator/Promise, not

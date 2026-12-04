@@ -744,15 +744,15 @@ const parseMegaDriveImage = (
     smd_blocks: smd?.blocks ?? null,
   } satisfies MegaDriveRomMetadata;
 
-  const stored = (imageOffset: number): number | null =>
-    layout === "plain" ? imageOffset : null;
-  const entry = (
+  const buildRegion = (
     role: MegaDriveRomEntryMetadata["role"],
     imageOffset: number,
-  ): MegaDriveRomEntryMetadata => ({
-    kind: "mega-drive-rom-entry",
-    role,
-    image_offset: imageOffset,
+    bytes: Uint8Array,
+  ): MegaDriveRegion => ({
+    path: `${role}.bin`,
+    fileOffset: layout === "plain" ? imageOffset : null,
+    metadata: { kind: "mega-drive-rom-entry", role, image_offset: imageOffset },
+    bytes,
   });
 
   return ok({
@@ -760,24 +760,13 @@ const parseMegaDriveImage = (
     limitations,
     complete: limitations.length === 0,
     regions: [
-      {
-        path: "vectors.bin",
-        fileOffset: stored(0),
-        metadata: entry("vectors", 0),
-        bytes: image.subarray(0, VECTOR_BYTES),
-      },
-      {
-        path: "header.bin",
-        fileOffset: stored(SYSTEM_OFFSET),
-        metadata: entry("header", SYSTEM_OFFSET),
-        bytes: image.subarray(SYSTEM_OFFSET, MIN_IMAGE_BYTES),
-      },
-      {
-        path: "program.bin",
-        fileOffset: stored(0),
-        metadata: entry("program", 0),
-        bytes: image,
-      },
+      buildRegion("vectors", 0, image.subarray(0, VECTOR_BYTES)),
+      buildRegion(
+        "header",
+        SYSTEM_OFFSET,
+        image.subarray(SYSTEM_OFFSET, MIN_IMAGE_BYTES),
+      ),
+      buildRegion("program", 0, image),
     ],
   });
 };

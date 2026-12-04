@@ -1,7 +1,7 @@
 import { mkdir, readFile, readdir, rm, stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
-import { ensureGeneratedFile } from "./generated-file.mjs";
+import { ensureGeneratedFile, readNormalizedText } from "./generated-file.mjs";
 
 // Identity fields follow the shared plugin manifest checked for local Cursor
 // publication (name, release version, repository, skill, and icon). The
@@ -57,12 +57,11 @@ const cursorPluginSkillPaths = async (directory, prefix = "") => {
 };
 
 const skillFrontmatter = (content) => {
-  const normalized = content.replaceAll("\r\n", "\n");
-  if (!normalized.startsWith("---\n")) return null;
-  const closing = normalized.indexOf("\n---\n", 4);
+  if (!content.startsWith("---\n")) return null;
+  const closing = content.indexOf("\n---\n", 4);
   if (closing === -1) return null;
   const fields = {};
-  for (const line of normalized.slice(4, closing).split("\n")) {
+  for (const line of content.slice(4, closing).split("\n")) {
     const separator = line.indexOf(":");
     if (separator === -1) continue;
     const key = line.slice(0, separator).trim();
@@ -71,6 +70,8 @@ const skillFrontmatter = (content) => {
   }
   return fields;
 };
+
+const isNonemptyString = (value) => typeof value === "string" && value !== "";
 
 /**
  * Structured differences between the Cursor plugin declaration and the
@@ -89,13 +90,10 @@ export const cursorPluginBundleIssues = ({
   const add = (field) => issues.push({ field });
   if (manifest?.name !== "rea") add("name");
   if (manifest?.version !== packageVersion) add("version");
-  if (typeof manifest?.description !== "string" || manifest.description === "")
-    add("description");
-  if (typeof manifest?.author?.name !== "string" || manifest.author.name === "")
-    add("author.name");
+  if (!isNonemptyString(manifest?.description)) add("description");
+  if (!isNonemptyString(manifest?.author?.name)) add("author.name");
   if (manifest?.repository !== CURSOR_PLUGIN_REPOSITORY) add("repository");
-  if (typeof manifest?.license !== "string" || manifest.license === "")
-    add("license");
+  if (!isNonemptyString(manifest?.license)) add("license");
   if (
     !Array.isArray(manifest?.keywords) ||
     manifest.keywords.length === 0 ||
@@ -120,11 +118,7 @@ export const cursorPluginBundleIssues = ({
   )
     add("skills.entries");
   if (frontmatter?.name !== CURSOR_PLUGIN_SKILL) add("skill.name");
-  if (
-    typeof frontmatter?.description !== "string" ||
-    frontmatter.description === ""
-  )
-    add("skill.description");
+  if (!isNonemptyString(frontmatter?.description)) add("skill.description");
   return issues;
 };
 
@@ -140,9 +134,7 @@ export const syncCursorPluginSkill = async ({ root, check }) => {
     );
   if (!check) await rm(outputRoot, { recursive: true, force: true });
   for (const relativePath of sourcePaths) {
-    const source = (
-      await readFile(join(sourceRoot, relativePath), "utf8")
-    ).replaceAll("\r\n", "\n");
+    const source = await readNormalizedText(join(sourceRoot, relativePath));
     if (!check)
       await mkdir(dirname(join(outputRoot, relativePath)), { recursive: true });
     try {
@@ -172,13 +164,11 @@ export const syncCursorPluginSkill = async ({ root, check }) => {
 
 /** Read the committed plugin and report structured contract issues. */
 export const inspectCursorPluginBundle = async (root) => {
-  const manifest = JSON.parse(
-    await readFile(join(root, CURSOR_PLUGIN_MANIFEST), "utf8"),
-  );
-  const mcp = JSON.parse(await readFile(join(root, CURSOR_PLUGIN_MCP), "utf8"));
-  const packageJson = JSON.parse(
-    await readFile(join(root, "package.json"), "utf8"),
-  );
+  const readJson = async (relativePath) =>
+    JSON.parse(await readFile(join(root, relativePath), "utf8"));
+  const manifest = await readJson(CURSOR_PLUGIN_MANIFEST);
+  const mcp = await readJson(CURSOR_PLUGIN_MCP);
+  const packageJson = await readJson("package.json");
   const logoExists = await stat(join(root, CURSOR_PLUGIN_LOGO))
     .then((metadata) => metadata.isFile())
     .catch((cause) => {
@@ -187,9 +177,8 @@ export const inspectCursorPluginBundle = async (root) => {
     });
   const skillDirectory = join(root, CURSOR_PLUGIN_SKILLS);
   const skillNames = await readdir(skillDirectory);
-  const skillContent = await readFile(
+  const skillContent = await readNormalizedText(
     join(skillDirectory, CURSOR_PLUGIN_SKILL, "SKILL.md"),
-    "utf8",
   );
   return {
     manifest,

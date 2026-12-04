@@ -28,6 +28,16 @@ import { buildManagedPeFixture } from "../../../src/dotnet/ManagedPe.fixture.js"
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest, type TestCli } from "../../support/cli/cliFixture.js";
 
+const memberSummaryArguments = (path: string, destination: string) => [
+  "inspect-managed-members",
+  path,
+  "--detail",
+  "summary",
+  "--evidence_output",
+  destination,
+  "--json",
+];
+
 const memberFixture = (): Buffer =>
   buildManagedPeFixture({
     methodRowCount: 2,
@@ -353,15 +363,7 @@ cliTest(
     const wholeBundlePath = join(root, "whole-members.json");
     const wholeReply = await cli.run({
       cwd: root,
-      arguments: [
-        "inspect-managed-members",
-        path,
-        "--detail",
-        "summary",
-        "--evidence_output",
-        "whole-members.json",
-        "--json",
-      ],
+      arguments: memberSummaryArguments(path, "whole-members.json"),
     });
     expect(wholeReply.exitCode).toBe(0);
     const wholeDelivered = wholeReply.json as { summary: unknown };
@@ -458,15 +460,7 @@ cliTest(
     const parent = parseEvidence(complete.json);
     for (const destination of [path, join(root, "absent", "bundle.json")]) {
       const result = await cli.run({
-        arguments: [
-          "inspect-managed-members",
-          path,
-          "--detail",
-          "summary",
-          "--evidence_output",
-          destination,
-          "--json",
-        ],
+        arguments: memberSummaryArguments(path, destination),
       });
       expect(result.exitCode).toBe(1);
       expect(result.json).toMatchObject({
@@ -501,15 +495,7 @@ cliTest(
       arguments: ["inspect-managed-members", path, "--json"],
     });
     const summary = await cli.run({
-      arguments: [
-        "inspect-managed-members",
-        path,
-        "--detail",
-        "summary",
-        "--evidence_output",
-        destination,
-        "--json",
-      ],
+      arguments: memberSummaryArguments(path, destination),
     });
     expect(complete.exitCode).toBe(1);
     expect(summary.exitCode).toBe(1);
@@ -528,15 +514,7 @@ cliTest(
     const destination = join(root, "bundle.json");
     await writeFile(path, buildManagedPeFixture({ virtualSectionSize: 0 }));
     const result = await cli.run({
-      arguments: [
-        "inspect-managed-members",
-        path,
-        "--detail",
-        "summary",
-        "--evidence_output",
-        destination,
-        "--json",
-      ],
+      arguments: memberSummaryArguments(path, destination),
     });
     expect(result.exitCode).toBe(0);
     const summary = managedMemberSummaryViewResultSchema.parse(

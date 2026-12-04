@@ -233,75 +233,80 @@ const requestedFromGradle = (
   return version.requires ?? version.strictly ?? version.prefers;
 };
 
-/** The `<exclusion>` elements of one POM dependency row. */
-const mavenExclusionElements = (element: Element): Element[] => {
-  const container = soleNamed(element, "exclusions");
+/** Read immediate rows from a single POM list container in source order. */
+const mavenRows = (
+  parent: Element | undefined,
+  containerName: string,
+  rowName: string,
+): Element[] => {
+  if (parent === undefined) return [];
+  const container = soleNamed(parent, containerName);
   return container === undefined
     ? []
-    : xmlChildrenNamed(container, "exclusion", container.namespaceURI ?? "");
+    : xmlChildrenNamed(container, rowName, container.namespaceURI ?? "");
 };
 
-const parseMavenDependency = <
+const mavenCoordinates = (element: Element) => ({
+  group_id: childText(element, "groupId"),
+  artifact_id: childText(element, "artifactId"),
+  version: childText(element, "version"),
+});
+
+const parseMavenDependencies = <
   Origin extends "dependencies" | "dependencyManagement",
 >(
-  element: Element,
+  elements: readonly Element[],
   origin: Origin,
-  index: number,
   unresolved: MavenGradleUnresolvedCollector,
   maven4Model: boolean,
-): MavenGradleDependency<Origin> => {
-  const group_id = childText(element, "groupId");
-  const artifact_id = childText(element, "artifactId");
-  const version = childText(element, "version");
-  const type = childText(element, "type");
-  const scope = childText(element, "scope");
-  // Maven 4 also imports a managed `bom` type, whatever its scope. Only a
-  // 4.1.0 model POM is certain to be built by Maven 4 rather than Maven 3.
-  const bom_import =
-    origin === "dependencyManagement" &&
-    ((type === "pom" && scope === "import") || (maven4Model && type === "bom"));
-  const exclusions = mavenExclusionElements(element).map((exclusion) => ({
-    group_id: childText(exclusion, "groupId"),
-    artifact_id: childText(exclusion, "artifactId"),
-  }));
-  const owner =
-    origin === "dependencies" ? "dependency" : "dependency_management";
-  unresolved.coordinates(
-    { group_id, artifact_id, version },
-    owner,
-    index,
-    false,
-  );
-  const optional_spelling = childText(element, "optional");
-  const classifier = childText(element, "classifier");
-  unresolved.properties(
-    [
-      ["scope", scope],
-      ["type", type],
-      ["classifier", classifier],
-      ["optional", optional_spelling],
-    ],
-    owner,
-    index,
-  );
-  return {
-    group_id,
-    artifact_id,
-    version,
-    version_kind: requestedVersionKind(version, "maven-pom"),
-    gradle_version: null,
-    scope,
-    type,
-    optional: parseTrueFalseText(optional_spelling),
-    optional_spelling,
-    classifier,
-    exclusions,
-    origin,
-    variant: null,
-    bom_import,
-    platform: false,
-  };
-};
+): MavenGradleDependency<Origin>[] =>
+  elements.map((element, index) => {
+    const coordinates = mavenCoordinates(element);
+    const type = childText(element, "type");
+    const scope = childText(element, "scope");
+    // Maven 4 also imports a managed `bom` type, whatever its scope. Only a
+    // 4.1.0 model POM is certain to be built by Maven 4 rather than Maven 3.
+    const bom_import =
+      origin === "dependencyManagement" &&
+      ((type === "pom" && scope === "import") ||
+        (maven4Model && type === "bom"));
+    const exclusions = mavenRows(element, "exclusions", "exclusion").map(
+      (exclusion) => ({
+        group_id: childText(exclusion, "groupId"),
+        artifact_id: childText(exclusion, "artifactId"),
+      }),
+    );
+    const owner =
+      origin === "dependencies" ? "dependency" : "dependency_management";
+    unresolved.coordinates(coordinates, owner, index, false);
+    const optional_spelling = childText(element, "optional");
+    const classifier = childText(element, "classifier");
+    unresolved.properties(
+      [
+        ["scope", scope],
+        ["type", type],
+        ["classifier", classifier],
+        ["optional", optional_spelling],
+      ],
+      owner,
+      index,
+    );
+    return {
+      ...coordinates,
+      version_kind: requestedVersionKind(coordinates.version, "maven-pom"),
+      gradle_version: null,
+      scope,
+      type,
+      optional: parseTrueFalseText(optional_spelling),
+      optional_spelling,
+      classifier,
+      exclusions,
+      origin,
+      variant: null,
+      bom_import,
+      platform: false,
+    };
+  });
 
 const parsePom = (
   xml: string,
@@ -346,9 +351,7 @@ const parsePom = (
     parentElement === undefined
       ? null
       : {
-          group_id: childText(parentElement, "groupId"),
-          artifact_id: childText(parentElement, "artifactId"),
-          version: childText(parentElement, "version"),
+          ...mavenCoordinates(parentElement),
           packaging: null,
           relative_path: childText(parentElement, "relativePath"),
           relative_path_declared:
@@ -356,9 +359,7 @@ const parsePom = (
         };
   if (parent !== null) unresolved.coordinates(parent, "parent", null, false);
   const coordinates = {
-    group_id: childText(root, "groupId"),
-    artifact_id: childText(root, "artifactId"),
-    version: childText(root, "version"),
+    ...mavenCoordinates(root),
     packaging: childText(root, "packaging"),
   };
   unresolved.coordinates(coordinates, "project", null, parent !== null);
@@ -381,27 +382,12 @@ const parsePom = (
           // expanded names: different prefixes remain different keys.
           return { name: property.tagName, value, value_credentials_redacted };
         });
-  const dependencyManagementElement = soleNamed(root, "dependencyManagement");
-  const managedContainer = dependencyManagementElement
-    ? soleNamed(dependencyManagementElement, "dependencies")
-    : undefined;
-  const managedElements =
-    managedContainer === undefined
-      ? []
-      : xmlChildrenNamed(
-          managedContainer,
-          "dependency",
-          managedContainer.namespaceURI ?? "",
-        );
-  const dependenciesContainer = soleNamed(root, "dependencies");
-  const dependencyElements =
-    dependenciesContainer === undefined
-      ? []
-      : xmlChildrenNamed(
-          dependenciesContainer,
-          "dependency",
-          dependenciesContainer.namespaceURI ?? "",
-        );
+  const managedElements = mavenRows(
+    soleNamed(root, "dependencyManagement"),
+    "dependencies",
+    "dependency",
+  );
+  const dependencyElements = mavenRows(root, "dependencies", "dependency");
   admit(
     "dependency_rows",
     limits.dependency_rows,
@@ -411,27 +397,22 @@ const parsePom = (
     "exclusions",
     limits.exclusions,
     [...managedElements, ...dependencyElements].reduce(
-      (count, element) => count + mavenExclusionElements(element).length,
+      (count, element) =>
+        count + mavenRows(element, "exclusions", "exclusion").length,
       0,
     ),
   );
-  const dependency_management = managedElements.map((element, index) =>
-    parseMavenDependency(
-      element,
-      "dependencyManagement",
-      index,
-      unresolved,
-      maven4Model,
-    ),
+  const dependency_management = parseMavenDependencies(
+    managedElements,
+    "dependencyManagement",
+    unresolved,
+    maven4Model,
   );
-  const dependencies = dependencyElements.map((element, index) =>
-    parseMavenDependency(
-      element,
-      "dependencies",
-      index,
-      unresolved,
-      maven4Model,
-    ),
+  const dependencies = parseMavenDependencies(
+    dependencyElements,
+    "dependencies",
+    unresolved,
+    maven4Model,
   );
   if (parent !== null)
     limitations.push(
@@ -592,21 +573,23 @@ const parseGradle = (
     limits.variants,
     gradleArray(variantsValue, "variants").length,
   );
-  const variants = gradleObjects(variantsValue, "variants");
-  const rowLists = variants.flatMap((variant) => [
-    gradleArray(variant.dependencies, "dependencies"),
-    gradleArray(variant.dependencyConstraints, "dependencyConstraints"),
-  ]);
-  admit(
-    "dependency_rows",
-    limits.dependency_rows,
-    rowLists.reduce((count, rows) => count + rows.length, 0),
-  );
+  let rowCount = 0;
+  const variants = [];
+  for (const variant of gradleObjects(variantsValue, "variants")) {
+    const rows = [
+      gradleArray(variant.dependencies, "dependencies"),
+      gradleArray(variant.dependencyConstraints, "dependencyConstraints"),
+    ] as const;
+    rowCount += rows[0].length + rows[1].length;
+    variants.push({ variant, rows });
+  }
+  admit("dependency_rows", limits.dependency_rows, rowCount);
   let exclusions = 0;
-  for (const rows of rowLists)
-    for (const row of rows)
-      if (isRecord(row))
-        exclusions += gradleArray(row.excludes, "excludes").length;
+  for (const { rows } of variants)
+    for (const collection of rows)
+      for (const row of collection)
+        if (isRecord(row))
+          exclusions += gradleArray(row.excludes, "excludes").length;
   admit("exclusions", limits.exclusions, exclusions);
   const dependencies: MavenGradleDependency<"variant-dependencies">[] = [];
   const dependency_management: MavenGradleDependency<"variant-constraints">[] =
@@ -616,7 +599,7 @@ const parseGradle = (
   let nextIndex = 0;
   const repeatedVariantNames = new Budget(limits.repeated_variant_name_chars);
   const variantNameIndices = new Map<string, number>();
-  for (const [index, variant] of variants.entries()) {
+  for (const [index, { variant, rows }] of variants.entries()) {
     const declaredName = variant.name;
     if (declaredName !== undefined && typeof declaredName !== "string")
       throw malformedInput(
@@ -640,14 +623,7 @@ const parseGradle = (
     const platform =
       category === "platform" || category === "enforced-platform";
     const available = gradleObject(variant["available-at"], "available-at");
-    const variantDependencies = gradleArray(
-      variant.dependencies,
-      "dependencies",
-    );
-    const constraints = gradleArray(
-      variant.dependencyConstraints,
-      "dependencyConstraints",
-    );
+    const [variantDependencies, constraints] = rows;
     // Every row repeats its variant's name; admit that expansion before
     // building rows, so a long name times many rows cannot outgrow the input.
     const repeated =
@@ -659,28 +635,24 @@ const parseGradle = (
         repeatedVariantNames.used + repeated,
       ),
     );
+    const projectRow = <
+      Origin extends Parameters<typeof parseGradleDependency>[1],
+    >(
+      value: unknown,
+      origin: Origin,
+    ) =>
+      parseGradleDependency(
+        value,
+        origin,
+        name,
+        platform,
+        nextIndex++,
+        unresolved,
+      );
     for (const dependency of variantDependencies)
-      dependencies.push(
-        parseGradleDependency(
-          dependency,
-          "variant-dependencies",
-          name,
-          platform,
-          nextIndex++,
-          unresolved,
-        ),
-      );
+      dependencies.push(projectRow(dependency, "variant-dependencies"));
     for (const constraint of constraints)
-      dependency_management.push(
-        parseGradleDependency(
-          constraint,
-          "variant-constraints",
-          name,
-          platform,
-          nextIndex++,
-          unresolved,
-        ),
-      );
+      dependency_management.push(projectRow(constraint, "variant-constraints"));
     gradleVariants.push({
       name,
       category,
