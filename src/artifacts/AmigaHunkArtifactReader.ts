@@ -81,6 +81,12 @@ export class AmigaHunkArtifactReader extends PositionalArtifactReader<AmigaHunkM
     size: number,
     signal: AbortSignal | undefined,
   ): Promise<AmigaHunkFile> {
+    // One read of the admitted file, deliberately. A Hunk file has no index:
+    // the next block's offset is known only after the previous block is
+    // walked, and relocation, symbol and name blocks sit between every hunk
+    // body. Range reads could skip only the code and data payloads while still
+    // visiting every block in order, so the file allowance checked above is
+    // the memory bound.
     try {
       const bytes = await readArtifactFileBytes(
         this.format,

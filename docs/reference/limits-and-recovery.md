@@ -632,7 +632,9 @@ override."
 Amiga Hunk inventory stops at fixed allowances: 64 MiB for the file, 1024
 hunks (and 1024 object units), 65536 relocations in one hunk, 65536 relocation records (distinct kind and target pairs) across the file (a separate relocation-record allowance), and 65536 bytes of resident-library,
 hunk, symbol and object-file unit names. A larger table is a fixed ceiling, not a partial
-inventory. This release has no runtime override. See
+inventory. The reader loads an admitted file in one read: Hunk blocks carry no
+index, so each block's offset is known only after the one before it is walked,
+and the 64 MiB file allowance is the memory bound. This release has no runtime override. See
 [Amiga Hunk executables](../guides/native/amiga-hunk-executables.md).
 
 XML syntax refuses element depth above 1024 (`xml-element-depth`) in
