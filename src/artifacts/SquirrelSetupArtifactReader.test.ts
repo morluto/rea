@@ -115,7 +115,8 @@ it("never writes a hostile bundle member outside the output root", async () => {
     await materializeArtifactInventory(
       {
         inputPath: path,
-        inputFormat: "squirrel-setup",
+        // Setup.exe is admitted as a PE; extraction probes it for the bundle.
+        inputFormat: "pe",
         outputRoot,
         occurrenceIds: snapshot.occurrences.map((row) => row.occurrence_id),
         environment: process.env,
@@ -132,7 +133,7 @@ it("never writes a hostile bundle member outside the output root", async () => {
   expect(inventoryError).toBeDefined();
   await expect(
     access(join(outputRoot, "..", "evil-full.nupkg")),
-  ).rejects.toThrow();
+  ).rejects.toMatchObject({ code: "ENOENT" });
 });
 
 it("keeps a PE without a DATA/131 bundle an executable", async () => {
