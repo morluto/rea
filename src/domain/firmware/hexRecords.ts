@@ -1,6 +1,10 @@
 import type { HexRecordsMetadata } from "../formatMetadata/firmwareMetadata.js";
 import { err, ok, type Result } from "../result.js";
-import { mergeArenaRuns, type RunConflict } from "./addressRuns.js";
+import {
+  mergeArenaRuns,
+  type ArenaRun,
+  type RunConflict,
+} from "./addressRuns.js";
 import type { RegionDecodeFailure, RegionDecoder } from "./regionDecoder.js";
 import {
   COLON,
@@ -46,16 +50,6 @@ export interface HexRecordImage {
   readonly regions: readonly HexRecordRegion[];
   readonly terminated: boolean;
   readonly limitations: readonly string[];
-}
-
-/** Consecutive records whose addresses continue each other. */
-interface RecordRun {
-  readonly address: number;
-  readonly offset: number;
-  length: number;
-  recordCount: number;
-  readonly firstLine: number;
-  lastLine: number;
 }
 
 interface DeclaredValue<Value> {
@@ -107,7 +101,7 @@ class StreamingHexRecordDecoder implements RegionDecoder<HexRecordImage> {
   readonly #encoding: HexRecordEncoding;
   readonly #line: Uint8Array;
   readonly #scratch: Uint8Array;
-  readonly #runs: RecordRun[] = [];
+  readonly #runs: ArenaRun[] = [];
   #arena: Uint8Array;
   #arenaWriteOffset = 0;
   #lineLength = 0;
@@ -116,7 +110,7 @@ class StreamingHexRecordDecoder implements RegionDecoder<HexRecordImage> {
   #dataRecordCount = 0;
   #termination: DeclaredValue<string> | undefined;
   #base = 0;
-  #baseFromSegment = false;
+  #baseRecord: "02" | "04" | undefined;
   #segmentRecords = false;
   #linearRecords = false;
   #start: (DeclaredValue<number> & { readonly record: string }) | undefined;
@@ -219,7 +213,7 @@ class StreamingHexRecordDecoder implements RegionDecoder<HexRecordImage> {
         const value = readBigEndian(record.data);
         this.#segmentRecords ||= record.type === "02";
         this.#linearRecords ||= record.type === "04";
-        this.#baseFromSegment = record.type === "02";
+        this.#baseRecord = record.type;
         this.#base = record.type === "02" ? value * 16 : value * 0x1_0000;
         return ok(undefined);
       }
@@ -238,16 +232,24 @@ class StreamingHexRecordDecoder implements RegionDecoder<HexRecordImage> {
 
   #intelData({ address, data }: HexRecord): Result<void, RegionDecodeFailure> {
     this.#dataRecordCount += 1;
-    // The specification wraps within 64 KiB, but some producers continue
-    // linearly, so the address of the wrapped bytes is ambiguous.
+    const start = this.#base + address;
+    if (this.#baseRecord === "04") {
+      // Extended linear addresses wrap modulo 4 GiB. Only split a run
+      // when the record crosses the end of that address space.
+      const beforeWrap = 0x1_0000_0000 - start;
+      if (data.length <= beforeWrap) return this.#addData(start, data);
+      const first = this.#addData(start, data.subarray(0, beforeWrap));
+      return first.ok ? this.#addData(0, data.subarray(beforeWrap)) : first;
+    }
+    // Without an extended linear base, keep rejecting records whose
+    // interpretation differs between segmented and linear consumers.
     if (address + data.length > 0x1_0000)
       return err(
         this.#failure(
           `data at offset 0x${hex(address, 4)} with ${String(data.length)} bytes wraps past 0xffff; producers disagree on the wrapped address`,
         ),
       );
-    const start = this.#base + address;
-    if (this.#baseFromSegment && start + data.length - 1 > 0xf_ffff)
+    if (this.#baseRecord === "02" && start + data.length - 1 > 0xf_ffff)
       return err(
         this.#failure(
           `I16HEX data at 0x${hex(start, 8)} with ${String(data.length)} bytes exceeds the 20-bit address 0xfffff`,
@@ -351,8 +353,8 @@ class StreamingHexRecordDecoder implements RegionDecoder<HexRecordImage> {
     const run = this.#runs.at(-1);
     if (run !== undefined && run.address + run.length === address) {
       run.length += data.length;
-      run.recordCount += 1;
-      run.lastLine = this.#lineNumber;
+      run.sourceCount += 1;
+      run.lastSource = this.#lineNumber;
     } else {
       if (this.#runs.length >= HEX_RECORD_MAX_RUNS)
         return err({
@@ -364,9 +366,9 @@ class StreamingHexRecordDecoder implements RegionDecoder<HexRecordImage> {
         address,
         offset: this.#arenaWriteOffset,
         length: data.length,
-        recordCount: 1,
-        firstLine: this.#lineNumber,
-        lastLine: this.#lineNumber,
+        sourceCount: 1,
+        firstSource: this.#lineNumber,
+        lastSource: this.#lineNumber,
       });
     }
     this.#arena.set(data, this.#arenaWriteOffset);
@@ -460,14 +462,14 @@ const startRecord = (
     ? record
     : null;
 
-const lineSpan = (run: RecordRun): string =>
-  run.firstLine === run.lastLine
-    ? `line ${String(run.firstLine)}`
-    : `lines ${String(run.firstLine)}-${String(run.lastLine)}`;
+const lineSpan = (run: ArenaRun): string =>
+  run.firstSource === run.lastSource
+    ? `line ${String(run.firstSource)}`
+    : `lines ${String(run.firstSource)}-${String(run.lastSource)}`;
 
 /** Merge runs sorted by address; overlaps must repeat the same byte values. */
 const mergeRuns = (
-  runs: readonly RecordRun[],
+  runs: readonly ArenaRun[],
   arena: Uint8Array,
 ): Result<
   { regions: HexRecordRegion[]; duplicateBytes: number },
@@ -476,16 +478,13 @@ const mergeRuns = (
   const merged = mergeArenaRuns(runs, arena);
   if (!merged.ok) return err(conflict(merged.error));
   return ok({
-    regions: merged.value.ranges.map(({ start, bytes, runs: group }) => ({
-      start,
-      end: start + bytes.length - 1,
-      bytes,
-      recordCount: group.reduce((sum, run) => sum + run.recordCount, 0),
-      firstLine: group.reduce(
-        (line, run) => Math.min(line, run.firstLine),
-        Number.MAX_SAFE_INTEGER,
-      ),
-      lastLine: group.reduce((line, run) => Math.max(line, run.lastLine), 0),
+    regions: merged.value.ranges.map((range) => ({
+      start: range.start,
+      end: range.end,
+      bytes: range.bytes,
+      recordCount: range.sourceCount,
+      firstLine: range.firstSource,
+      lastLine: range.lastSource,
     })),
     duplicateBytes: merged.value.duplicateBytes,
   });
@@ -497,7 +496,7 @@ const conflict = ({
   run,
   existing,
   incoming,
-}: RunConflict<RecordRun>): RegionDecodeFailure => ({
+}: RunConflict<ArenaRun>): RegionDecodeFailure => ({
   kind: "malformed",
   message: `address 0x${hex(address, 8)} written with different values at ${lineSpan(writer)} (0x${hex(existing, 2)}) and ${lineSpan(run)} (0x${hex(incoming, 2)})`,
 });

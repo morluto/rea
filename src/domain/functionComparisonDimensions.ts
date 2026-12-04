@@ -152,32 +152,26 @@ const compareText = (
         ]
       : []),
   ];
-  if (context.providersDiffer)
-    return unresolvedDimension({
+  const unresolvedText = (reason: string) =>
+    unresolvedDimension({
       dimension,
       links: context.links,
       leftCount: [...left].length,
       rightCount: [...right].length,
-      limitations: [
-        ...limitations,
-        "Exact text comparison requires one provider identity.",
-      ],
+      limitations: [...limitations, reason],
     });
+  if (context.providersDiffer)
+    return unresolvedText(
+      "Exact text comparison requires one provider identity.",
+    );
   const identical = left === right;
   const changes = identical
     ? []
     : diffLines(left, right, { timeout: 100, maxEditLength: 10_000 });
   if (changes === undefined)
-    return unresolvedDimension({
-      dimension,
-      links: context.links,
-      leftCount: [...left].length,
-      rightCount: [...right].length,
-      limitations: [
-        ...limitations,
-        "Bounded line diff exceeded its time or edit-distance limit.",
-      ],
-    });
+    return unresolvedText(
+      "Bounded line diff exceeded its time or edit-distance limit.",
+    );
   const delta = changes.reduce(
     (summary, change) => ({
       added_lines: summary.added_lines + (change.added ? change.count : 0),
@@ -234,28 +228,46 @@ const compareStringsAndNames = (
   const stringFacts = compareReferencedStrings(leftStrings, rightStrings);
   const leftNamesAndLiterals = nameAndSwiftProjection(left, complete);
   const rightNamesAndLiterals = nameAndSwiftProjection(right, complete);
-  if (stringFacts.changed)
-    return stringsAndNamesResult({
-      leftStrings,
-      rightStrings,
-      leftNamesAndLiterals,
-      rightNamesAndLiterals,
-      context,
-      status: "changed",
-      limitations: [
-        ...stringFacts.limitations,
-        ...(leftNamesAndLiterals === null || rightNamesAndLiterals === null
-          ? [
-              "Reference source locations could not be normalized to function offsets.",
-            ]
-          : []),
-        ...(complete
-          ? []
-          : [
-              "Swift String literal coverage differs or is partial; complete coverage does not establish a differing literal.",
-            ]),
-      ],
+  const result = (
+    status: "changed" | "unchanged",
+    limitations: readonly string[] = [],
+    leftNames = leftNamesAndLiterals,
+    rightNames = rightNamesAndLiterals,
+  ): FunctionDimension =>
+    dimensionResult({
+      dimension: "strings_names",
+      status,
+      left: {
+        referenced_strings: leftStrings,
+        names_and_literals: leftNames,
+      },
+      right: {
+        referenced_strings: rightStrings,
+        names_and_literals: rightNames,
+      },
+      ...context,
+      // Names that cannot be placed in the function leave the side's count unknown.
+      leftCount:
+        leftNames === null ? null : leftStrings.length + leftNames.length,
+      rightCount:
+        rightNames === null ? null : rightStrings.length + rightNames.length,
+      textDelta: null,
+      limitations,
     });
+  if (stringFacts.changed)
+    return result("changed", [
+      ...stringFacts.limitations,
+      ...(leftNamesAndLiterals === null || rightNamesAndLiterals === null
+        ? [
+            "Reference source locations could not be normalized to function offsets.",
+          ]
+        : []),
+      ...(complete
+        ? []
+        : [
+            "Swift String literal coverage differs or is partial; complete coverage does not establish a differing literal.",
+          ]),
+    ]);
   if (leftNamesAndLiterals === null || rightNamesAndLiterals === null)
     return unresolvedDimension({
       dimension: "strings_names",
@@ -273,15 +285,7 @@ const compareStringsAndNames = (
     context,
   );
   if (compared.status === "changed")
-    return stringsAndNamesResult({
-      leftStrings,
-      rightStrings,
-      leftNamesAndLiterals,
-      rightNamesAndLiterals,
-      context,
-      status: "changed",
-      limitations: stringFacts.limitations,
-    });
+    return result("changed", stringFacts.limitations);
   // A retained literal differs only when the opposite dossier establishes its absence.
   if (swiftLiteralSitesConflict(left, right)) {
     const leftAll = nameAndSwiftProjection(left);
@@ -294,15 +298,7 @@ const compareStringsAndNames = (
         context,
       );
       if (literalComparison.status === "changed")
-        return stringsAndNamesResult({
-          leftStrings,
-          rightStrings,
-          leftNamesAndLiterals: leftAll,
-          rightNamesAndLiterals: rightAll,
-          context,
-          status: "changed",
-          limitations: stringFacts.limitations,
-        });
+        return result("changed", stringFacts.limitations, leftAll, rightAll);
     }
   }
   const limitations = [
@@ -313,15 +309,7 @@ const compareStringsAndNames = (
           "Swift String literal coverage differs or is partial; complete coverage does not establish a differing literal.",
         ]),
   ];
-  if (limitations.length === 0)
-    return stringsAndNamesResult({
-      leftStrings,
-      rightStrings,
-      leftNamesAndLiterals,
-      rightNamesAndLiterals,
-      context,
-      status: "unchanged",
-    });
+  if (limitations.length === 0) return result("unchanged");
   return unresolvedDimension({
     dimension: "strings_names",
     links: context.links,
@@ -330,48 +318,6 @@ const compareStringsAndNames = (
     limitations,
   });
 };
-
-const stringsAndNamesResult = ({
-  leftStrings,
-  rightStrings,
-  leftNamesAndLiterals,
-  rightNamesAndLiterals,
-  context,
-  status,
-  limitations = [],
-}: {
-  readonly leftStrings: readonly ReferencedStringFact[];
-  readonly rightStrings: readonly ReferencedStringFact[];
-  readonly leftNamesAndLiterals: readonly unknown[] | null;
-  readonly rightNamesAndLiterals: readonly unknown[] | null;
-  readonly context: ComparisonContext;
-  readonly status: "changed" | "unchanged";
-  readonly limitations?: readonly string[];
-}): FunctionDimension =>
-  dimensionResult({
-    dimension: "strings_names",
-    status,
-    left: {
-      referenced_strings: leftStrings,
-      names_and_literals: leftNamesAndLiterals,
-    },
-    right: {
-      referenced_strings: rightStrings,
-      names_and_literals: rightNamesAndLiterals,
-    },
-    ...context,
-    // Names that cannot be placed in the function leave the side's count unknown.
-    leftCount:
-      leftNamesAndLiterals === null
-        ? null
-        : leftStrings.length + leftNamesAndLiterals.length,
-    rightCount:
-      rightNamesAndLiterals === null
-        ? null
-        : rightStrings.length + rightNamesAndLiterals.length,
-    textDelta: null,
-    limitations,
-  });
 
 type ReferencedStringFact = ReturnType<
   typeof referencedStringProjection
@@ -617,38 +563,28 @@ const compareCalls = (
           right.callDiscoveryStatus === "complete"
         ? "complete"
         : "unknown";
-  if (coverageLimitations.length > 0)
-    return {
-      ...unresolvedDimension({
-        dimension: "calls",
-        links: context.links,
-        leftCount: comparison.leftCount,
-        rightCount: comparison.rightCount,
-        limitations: [...coverageLimitations, ...coverageDiagnostics],
-      }),
-      discovery_status,
-    };
-  if (comparison.status === "unknown")
-    return {
-      ...unresolvedDimension({
-        dimension: "calls",
-        links: context.links,
-        leftCount: comparison.leftCount,
-        rightCount: comparison.rightCount,
-        limitations: [...comparison.limitations, ...coverageDiagnostics],
-      }),
-      discovery_status,
-    };
-  return {
-    ...dimensionResult({
-      dimension: "calls",
-      ...comparison,
-      ...context,
-      textDelta: null,
-      limitations: [...comparison.limitations, ...coverageDiagnostics],
-    }),
-    discovery_status,
-  };
+  const limited = coverageLimitations.length > 0;
+  const limitations = [
+    ...(limited ? coverageLimitations : comparison.limitations),
+    ...coverageDiagnostics,
+  ];
+  const result =
+    limited || comparison.status === "unknown"
+      ? unresolvedDimension({
+          dimension: "calls",
+          links: context.links,
+          leftCount: comparison.leftCount,
+          rightCount: comparison.rightCount,
+          limitations,
+        })
+      : dimensionResult({
+          dimension: "calls",
+          ...comparison,
+          ...context,
+          textDelta: null,
+          limitations,
+        });
+  return { ...result, discovery_status };
 };
 
 const compareCfg = (
@@ -658,8 +594,8 @@ const compareCfg = (
 ): FunctionDimension => {
   const leftBlocks = left.dossier.basic_blocks;
   const rightBlocks = right.dossier.basic_blocks;
-  const leftGraph = normalizeCfg(leftBlocks);
-  const rightGraph = normalizeCfg(rightBlocks);
+  const leftGraph = normalizeCfg(leftBlocks, left.dossier.procedure.address);
+  const rightGraph = normalizeCfg(rightBlocks, right.dossier.procedure.address);
   if (leftGraph === null || rightGraph === null)
     return unresolvedDimension({
       dimension: "cfg",
@@ -667,7 +603,7 @@ const compareCfg = (
       leftCount: leftBlocks.length,
       rightCount: rightBlocks.length,
       limitations: [
-        "CFG addresses could not be normalized to local block indices.",
+        "CFG addresses and function entry could not be normalized to local block indices.",
       ],
     });
   return compareValues("cfg", leftGraph, rightGraph, context);

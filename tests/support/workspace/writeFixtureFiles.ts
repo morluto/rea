@@ -1,10 +1,10 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
-/** Write text fixture files, creating parent directories as needed. */
+/** Write fixture files, creating parent directories as needed. */
 export const writeFixtureFiles = async (
   root: string,
-  files: Readonly<Record<string, string>>,
+  files: Readonly<Record<string, string | Uint8Array>>,
 ): Promise<void> => {
   const entries = Object.entries(files).map(([relative, contents]) => ({
     path: join(root, relative),

@@ -16,6 +16,7 @@ import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import {
   cells,
   devicetreeFixture,
+  type FixtureNode,
   dtString,
 } from "../../../src/domain/firmware/devicetree.fixture.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
@@ -148,16 +149,20 @@ mcpTest(
       const evidenceId = z
         .object({ parent_evidence_id: z.string() })
         .parse(receipt?.normalized_result).parent_evidence_id;
-      const page = await client.callTool({
-        name: "inspect_analysis_view",
-        arguments: {
-          source: {
-            kind: "retained-evidence",
-            evidence_id: evidenceId,
+      const nodes = (filter: { path?: string } = {}) =>
+        client.callTool({
+          name: "inspect_analysis_view",
+          arguments: {
+            source: { kind: "retained-evidence", evidence_id: evidenceId },
+            view: {
+              kind: "devicetree",
+              collection: "nodes",
+              limit: 2,
+              ...filter,
+            },
           },
-          view: { kind: "devicetree", collection: "nodes", limit: 2 },
-        },
-      });
+        });
+      const page = await nodes();
       expect(page.isError, JSON.stringify(page).slice(0, 4000)).not.toBe(true);
       expect(JSON.stringify(page).length).toBeLessThan(65536);
       expect(page.structuredContent).toMatchObject({
@@ -165,6 +170,14 @@ mcpTest(
           kind: "devicetree",
           devicetree: { alias_count: 0, reference_count: 0 },
           items: [{ path: "/" }, { path: "/chosen", property_count: 1 }],
+        },
+      });
+      expect(
+        (await nodes({ path: "/chosen" })).structuredContent,
+      ).toMatchObject({
+        normalized_result: {
+          items: [{ path: "/chosen", property_count: 1, source_index: 1 }],
+          coverage: { total: 1 },
         },
       });
     } finally {
@@ -251,7 +264,7 @@ mcpTest("rejects relative paths and unsupported versions", async ({ mcp }) => {
     });
     const root = await createTestTempDirectory("rea-dtb-mcp-version-");
     const path = join(root, "board.dtb");
-    await writeFile(path, devicetreeFixture(undefined, 18));
+    await writeFile(path, devicetreeFixture(undefined, 18, 18));
     const unsupported = await client.callTool({
       name: "inspect_devicetree",
       arguments: { path },
@@ -310,8 +323,137 @@ mcpTest(
         arguments: { path, max_nodes: 65536, detail: "summary" },
       });
       expect(admitted.isError, JSON.stringify(admitted)).not.toBe(true);
+
+      let deep: FixtureNode = { name: "leaf" };
+      for (let depth = 0; depth < 257; depth += 1)
+        deep = { name: "n", children: [deep] };
+      const deepPath = join(root, "deep.dtb");
+      await writeFile(
+        deepPath,
+        devicetreeFixture({ name: "", children: [deep] }),
+      );
+      const atCeiling = parseMcpToolError(
+        await client.callTool({
+          name: "inspect_devicetree",
+          arguments: { path: deepPath, max_depth: 256, detail: "summary" },
+        }),
+      ).error;
+      // At the schema maximum the reason states the fact only, so it cannot
+      // contradict the remediation that says the limit cannot be raised.
+      expect(atCeiling).toMatchObject({
+        code: "resource_constraint",
+        message: "Devicetree exceeds max_depth (256).",
+        remediation: {
+          action: expect.stringContaining(
+            "max_depth is already at its maximum (1..256)",
+          ),
+        },
+        details: { limit: { parameter: "max_depth", effective_value: 256 } },
+      });
     } finally {
       await session.close();
     }
   },
 );
+
+for (const { textLength, pageLengths } of [
+  { textLength: 1_500_000, pageLengths: [1, 1, 1] },
+  { textLength: 200_000, pageLengths: [2, 1] },
+]) {
+  mcpTest(
+    `continues retained property pages with ${String(textLength)} characters per property`,
+    async ({ mcp }) => {
+      const session = createTestBinarySession(() => {
+        throw new Error("DTB inspection must not start an engine");
+      });
+      const client = await mcp.connect(createDtbServer(session));
+      try {
+        const path = join(
+          await createTestTempDirectory("rea-dtb-large-page-"),
+          "board.dtb",
+        );
+        const text = '"'.repeat(textLength);
+        const value = dtString(text);
+        const names = ["compatible", "model", "status"];
+        await writeFile(
+          path,
+          devicetreeFixture({
+            name: "",
+            children: [
+              {
+                name: "device",
+                properties: { compatible: value, model: value, status: value },
+              },
+            ],
+          }),
+        );
+        const response = await client.callTool({
+          name: "inspect_devicetree",
+          arguments: { path, detail: "summary", max_file_bytes: 16777216 },
+        });
+        expect(response.isError).not.toBe(true);
+        const result = toolContract("inspect_devicetree").outputSchema.parse(
+          response.structuredContent,
+        ).normalized_result;
+        if (!("parent_evidence_id" in result))
+          throw new Error("Expected summary");
+        await unlink(path);
+
+        let offset = 0;
+        for (const pageLength of pageLengths) {
+          const reply = await client.callTool({
+            name: "inspect_analysis_view",
+            arguments: {
+              source: {
+                kind: "retained-evidence",
+                evidence_id: result.parent_evidence_id,
+              },
+              view: {
+                kind: "devicetree",
+                collection: "properties",
+                path: "/device",
+                limit: 3,
+                offset,
+              },
+            },
+          });
+          expect(
+            reply.isError,
+            JSON.stringify(reply.structuredContent).slice(0, 500),
+          ).not.toBe(true);
+          const page = z
+            .object({
+              normalized_result: z.object({
+                items: z.array(
+                  z.object({
+                    name: z.string(),
+                    source_index: z.number(),
+                    derived: z.object({ strings: z.array(z.string()) }),
+                  }),
+                ),
+                coverage: z.object({
+                  total: z.number(),
+                  next_offset: z.number().nullable(),
+                }),
+              }),
+            })
+            .parse(reply.structuredContent).normalized_result;
+          expect(page.items).toHaveLength(pageLength);
+          for (const [index, item] of page.items.entries()) {
+            expect(item.name).toBe(names[offset + index]);
+            expect(item.source_index).toBe(offset + index);
+            expect(item.derived.strings).toEqual([text]);
+          }
+          expect(page.coverage).toEqual({
+            total: 3,
+            next_offset:
+              offset + pageLength < names.length ? offset + pageLength : null,
+          });
+          offset = page.coverage.next_offset ?? offset;
+        }
+      } finally {
+        await session.close();
+      }
+    },
+  );
+}

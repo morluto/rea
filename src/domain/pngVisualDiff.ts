@@ -16,6 +16,7 @@ import {
   readPngIhdrFacts,
 } from "./pngHeader.js";
 import { BinaryReader } from "./binaryContainer.js";
+import { fixedAllowanceOptions } from "./fixedAllowanceRemediation.js";
 
 interface DecodedPng {
   readonly width: number;
@@ -31,7 +32,6 @@ interface ParsedPng {
   readonly compressed: readonly Buffer[];
   readonly transparentColor: readonly number[] | undefined;
   readonly expectedRawBytes: bigint;
-  readonly unfilteredBytes: bigint;
   readonly rgbaBytes: bigint;
 }
 
@@ -47,8 +47,8 @@ export const comparePngScreenshots = (
   const beforePlan = parsePng(input.before, "before");
   const afterPlan = parsePng(input.after, "after");
   admitPngPair(beforePlan, afterPlan);
-  const before = decodePng(beforePlan);
-  const after = decodePng(afterPlan);
+  const before = decodePng(beforePlan, "retained");
+  const after = decodePng(afterPlan, "temporary");
   if (before.width !== after.width || before.height !== after.height)
     return {
       status: "dimension_mismatch",
@@ -113,7 +113,7 @@ export const isOneColourPng = (dataBase64: string): boolean | undefined => {
   try {
     const plan = parsePng({ data_base64: dataBase64 }, "image");
     admitPngPair(plan, plan);
-    rgba = decodePng(plan).rgba;
+    rgba = decodePng(plan, "temporary").rgba;
   } catch {
     return undefined;
   }
@@ -234,23 +234,28 @@ const parsePng = (
     compressed,
     transparentColor,
     expectedRawBytes,
-    unfilteredBytes: pixels * BigInt(header.channels),
     rgbaBytes: pixels * 4n,
   };
 };
 
-const decodePng = (plan: ParsedPng): DecodedPng => {
+const decodePng = (
+  plan: ParsedPng,
+  lifetime: "retained" | "temporary",
+): DecodedPng => {
   const expected = Number(plan.expectedRawBytes);
   const raw = inflatePng(Buffer.concat(plan.compressed), expected + 1);
   if (raw.byteLength !== expected) throw new TypeError("Unexpected PNG size");
+  // Keep the first RGBA frame in exactly sized storage while the second
+  // inflates. RGB already gets a separate RGBA buffer during expansion.
+  const samples =
+    plan.channels === 4 && lifetime === "retained"
+      ? Buffer.alloc(Number(plan.rgbaBytes))
+      : raw.subarray(0, raw.length - plan.height);
+  unfilter(raw, samples, plan.width, plan.height, plan.channels);
   return {
     width: plan.width,
     height: plan.height,
-    rgba: expandRgba(
-      unfilter(raw, plan.width, plan.height, plan.channels),
-      plan.channels,
-      plan.transparentColor,
-    ),
+    rgba: expandRgba(samples, plan.channels, plan.transparentColor),
   };
 };
 
@@ -265,23 +270,23 @@ const admitEncodedInputPair = (
 
 const admitPngPair = (before: ParsedPng, after: ParsedPng): void => {
   // Input buffers remain live for both plans. For each decode, count the
-  // concatenated IDAT, rounded zlib output chunks, any concatenated output and
-  // unfiltered rows, plus RGB-to-RGBA output. The first completed RGBA image
-  // remains live while the second is decoded.
+  // concatenated IDAT, rounded zlib output chunks, any concatenated inflate
+  // result and any separate RGBA allocation. The first frame has exactly sized
+  // pixels; the temporary RGBA frame reuses its inflated rows.
   const inputBytes = BigInt(before.bytes.byteLength + after.bytes.byteLength);
   const estimate = (current: ParsedPng, retained: ParsedPng | undefined) => {
     const compressedBytes = current.compressed.reduce(
       (total, chunk) => total + BigInt(chunk.byteLength),
       0n,
     );
-    const rgbaExpansion = current.channels === 3 ? current.rgbaBytes : 0n;
+    const separateRgba =
+      current.channels === 3 || retained === undefined ? current.rgbaBytes : 0n;
     return (
       inputBytes +
       (retained?.rgbaBytes ?? 0n) +
       compressedBytes +
       inflateBufferAllowance(current.expectedRawBytes) +
-      current.unfilteredBytes +
-      rgbaExpansion
+      separateRgba
     );
   };
   const estimateBytes = [
@@ -340,10 +345,16 @@ const pngWorkingMemoryError = (
       after_dimensions:
         after === null ? null : { width: after.width, height: after.height },
     },
-    {
-      remediationAction:
-        "Compare smaller screenshots or reduce their viewport dimensions before capture.",
-    },
+    fixedAllowanceOptions(
+      "The screenshot comparison working-memory allowance",
+      "bytes",
+      {
+        limit: PNG_COMPARISON_WORKING_MEMORY_BYTES,
+        unit: "bytes",
+        narrowing:
+          "Capture smaller screenshots or reduce their viewport dimensions.",
+      },
+    ),
   );
 
 const inflatePng = (compressed: Buffer, maxOutputLength: number): Buffer => {
@@ -386,40 +397,77 @@ const parseHeader = (data: Buffer) => {
 
 const unfilter = (
   raw: Buffer,
+  decoded: Buffer,
   width: number,
   height: number,
   channels: number,
-): Buffer => {
+): void => {
   const rowBytes = width * channels;
-  const decoded = Buffer.alloc(rowBytes * height);
+  // In-place output trails unread input by one filter byte per row. Forward
+  // reconstruction preserves both the unread samples and the previous row.
   for (let row = 0; row < height; row += 1) {
     const rawOffset = row * (rowBytes + 1);
+    const sourceOffset = rawOffset + 1;
     const outputOffset = row * rowBytes;
     const filter = raw[rawOffset];
-    if (filter === undefined || filter > 4)
-      throw new TypeError("Unsupported PNG filter");
-    for (let column = 0; column < rowBytes; column += 1) {
-      const source = raw[rawOffset + 1 + column] ?? 0;
-      const left =
-        column >= channels
-          ? (decoded[outputOffset + column - channels] ?? 0)
-          : 0;
-      const above =
-        row > 0 ? (decoded[outputOffset + column - rowBytes] ?? 0) : 0;
-      const upperLeft =
-        row > 0 && column >= channels
-          ? (decoded[outputOffset + column - rowBytes - channels] ?? 0)
-          : 0;
-      decoded[outputOffset + column] = applyFilter({
-        filter,
-        source,
-        left,
-        above,
-        upperLeft,
-      });
+    switch (filter) {
+      case 0:
+        raw.copy(decoded, outputOffset, sourceOffset, sourceOffset + rowBytes);
+        break;
+      case 1:
+        for (let column = 0; column < rowBytes; column += 1) {
+          const left =
+            column >= channels
+              ? (decoded[outputOffset + column - channels] ?? 0)
+              : 0;
+          decoded[outputOffset + column] =
+            ((raw[sourceOffset + column] ?? 0) + left) & 0xff;
+        }
+        break;
+      case 2:
+        for (let column = 0; column < rowBytes; column += 1) {
+          const above =
+            row > 0 ? (decoded[outputOffset + column - rowBytes] ?? 0) : 0;
+          decoded[outputOffset + column] =
+            ((raw[sourceOffset + column] ?? 0) + above) & 0xff;
+        }
+        break;
+      case 3:
+        for (let column = 0; column < rowBytes; column += 1) {
+          const left =
+            column >= channels
+              ? (decoded[outputOffset + column - channels] ?? 0)
+              : 0;
+          const above =
+            row > 0 ? (decoded[outputOffset + column - rowBytes] ?? 0) : 0;
+          decoded[outputOffset + column] =
+            ((raw[sourceOffset + column] ?? 0) +
+              Math.floor((left + above) / 2)) &
+            0xff;
+        }
+        break;
+      case 4:
+        for (let column = 0; column < rowBytes; column += 1) {
+          const left =
+            column >= channels
+              ? (decoded[outputOffset + column - channels] ?? 0)
+              : 0;
+          const above =
+            row > 0 ? (decoded[outputOffset + column - rowBytes] ?? 0) : 0;
+          const upperLeft =
+            row > 0 && column >= channels
+              ? (decoded[outputOffset + column - rowBytes - channels] ?? 0)
+              : 0;
+          decoded[outputOffset + column] =
+            ((raw[sourceOffset + column] ?? 0) +
+              paeth(left, above, upperLeft)) &
+            0xff;
+        }
+        break;
+      default:
+        throw new TypeError("Unsupported PNG filter");
     }
   }
-  return decoded;
 };
 
 const expandRgba = (
@@ -446,32 +494,6 @@ const expandRgba = (
         : 255;
   }
   return rgba;
-};
-
-interface ApplyFilterOptions {
-  readonly filter: number;
-  readonly source: number;
-  readonly left: number;
-  readonly above: number;
-  readonly upperLeft: number;
-}
-
-const applyFilter = (options: ApplyFilterOptions): number => {
-  const { filter, source, left, above, upperLeft } = options;
-  switch (filter) {
-    case 0:
-      return source;
-    case 1:
-      return (source + left) & 0xff;
-    case 2:
-      return (source + above) & 0xff;
-    case 3:
-      return (source + Math.floor((left + above) / 2)) & 0xff;
-    case 4:
-      return (source + paeth(left, above, upperLeft)) & 0xff;
-    default:
-      throw new TypeError("Unsupported PNG filter");
-  }
 };
 
 const paeth = (left: number, above: number, upperLeft: number): number => {

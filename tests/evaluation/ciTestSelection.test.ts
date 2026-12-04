@@ -204,6 +204,13 @@ it("selects tests under shared-boundary directories and declared fixture owners,
     mode: "full",
     reason: "Shared boundary: src/process/OwnedCommand.ts",
   });
+  // Boundary tests pin refusal codes without importing their classifier.
+  expect(
+    plan(["src/domain/analysisErrorClassification.ts"], sources),
+  ).toMatchObject({
+    mode: "full",
+    reason: "Error classification: src/domain/analysisErrorClassification.ts",
+  });
   expect(
     selectedFiles(
       plan(["tests/fixtures/cli-parity/error-unknown-command.txt"], sources),
@@ -604,6 +611,31 @@ it("traces shared script modules to their tests and falls back for other consume
     mode: "full",
     reason: "Input is not traced to tests: scripts/build.mjs",
   });
+});
+
+it("requires the complete fixture path on direct and transitive consumer edges", () => {
+  const fixture = "tests/fixtures/card.json";
+  const helper = "tests/fixtures/loadCard.ts";
+  const direct = "tests/boundary/filesystem/card.test.ts";
+  const indirect = "tests/boundary/filesystem/helper.test.ts";
+  const reference = (path: string) => `readFileSync(${JSON.stringify(path)});`;
+  const sources = {
+    [fixture]: "{}",
+    [direct]: reference(`${fixture}.txt`),
+    [helper]: reference(`${fixture} (v2).json`),
+    [indirect]: 'import "../../fixtures/loadCard.js";',
+  };
+  expect(plan([fixture], sources)).toMatchObject({
+    mode: "full",
+    reason: `Input is not traced to tests: ${fixture}`,
+  });
+  for (const consumer of [direct, helper]) {
+    expect(
+      selectedFiles(
+        plan([fixture], { ...sources, [consumer]: reference(fixture) }),
+      ),
+    ).toEqual([direct, indirect]);
+  }
 });
 
 it("traces JavaScript fixture modules transitively through JS and TS helpers", () => {

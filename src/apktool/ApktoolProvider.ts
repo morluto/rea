@@ -36,23 +36,29 @@ import {
   type AnalysisExecution,
 } from "../ports/AnalysisProvider.js";
 import { providerConfigurationRefusal } from "../domain/providerConfigurationRefusal.js";
+import type { AnalysisLimit } from "../domain/analysisSettings.js";
+import {
+  producerOutputBytesLimit,
+  resolveProducerOutputBytes,
+} from "../config/producerOutputBytes.js";
 import { createAnalysisExecutionEvidence } from "../domain/analysisObservation.js";
 import {
   apktoolDecodeOutputLimit,
   apktoolStringTablesRequested,
   DEFAULT_APKTOOL_DECODE_OUTPUT_BYTES,
   DEFAULT_APKTOOL_DECODE_TIMEOUT_MS,
+  MAX_APKTOOL_DECODE_OUTPUT_BYTES,
   type ApktoolRequest,
   type ApktoolDecodeResult,
 } from "../domain/apktool/apktoolResourceAnalysis.js";
 import { projectApktoolStringTables } from "./ApktoolStringTables.js";
 import {
-  AnalysisCapabilityUnavailableError,
   AnalysisProtocolError,
   cancelledBy,
   OwnerCancellation,
   unsupportedTarget,
 } from "../domain/analysisErrorCore.js";
+import { ConfigurationError } from "../domain/configurationErrors.js";
 import { analysisErrorWithCleanupDependencies } from "../domain/analysisErrorCleanup.js";
 import { err, ok, type Result } from "../domain/result.js";
 import { finalizedResult, runOwned } from "../providers/runOwned.js";
@@ -72,6 +78,7 @@ import { ownedProcessPrerequisiteAvailability } from "../providers/ownedProcessA
 import {
   ApktoolConfigurationFailure,
   apktoolConfigurationAvailability,
+  APKTOOL_COMMAND_ENV,
   apktoolInvocation,
   inspectApktoolClient,
   resolveApktoolCommand,
@@ -120,9 +127,22 @@ const throwIfCancelled = (
   if (signal?.aborted === true) throw cancelledBy(operation, signal);
 };
 
+const apktoolBatchConfigurationError = (
+  cause: WindowsBatchCommandError,
+  message: string,
+): ConfigurationError => {
+  const remediationAction = `Use a launcher path and decode paths without quotes, line breaks, or percent expansions, or set ${APKTOOL_COMMAND_ENV} to a native apktool executable.`;
+  return new ConfigurationError(message, {
+    cause,
+    userMessage: `${message} ${remediationAction}`,
+    remediationAction,
+  });
+};
+
 interface DecodeLimits {
   readonly timeoutMs: number;
   readonly maxOutputBytes: number;
+  readonly outputLimit: AnalysisLimit;
 }
 
 const runApktool = async (
@@ -148,13 +168,10 @@ const runApktool = async (
     );
   } catch (cause) {
     if (!(cause instanceof WindowsBatchCommandError)) throw cause;
-    const reason = `The apktool batch launcher cannot receive REA's decode paths through cmd.exe: ${cause.message}`;
     return err(
-      new AnalysisCapabilityUnavailableError(
-        APKTOOL_PROVIDER_IDENTITY.id,
-        operation,
-        reason,
-        { cause, userMessage: reason },
+      apktoolBatchConfigurationError(
+        cause,
+        `The apktool batch launcher ${selection.command} cannot receive REA's decode paths through cmd.exe: ${cause.message}`,
       ),
     );
   }
@@ -231,16 +248,27 @@ const apktoolCommandFailure = (
     },
     outputLimit: {
       limits: { max_output_bytes: limits.maxOutputBytes },
-      limit: apktoolDecodeOutputLimit(limits.maxOutputBytes),
+      limit: limits.outputLimit,
       // Capture stops at the budget, so the output it needs is unmeasured.
       recovery: { retryable: false },
     },
     runtimeExhaustion: ({ area }) => ({
       limits: null,
-      recovery: {
-        retryable: false,
-        remediationAction: `${externalJvmExhaustionRecovery(area, APKTOOL_JVM)} Repeating the unchanged request is expected to fail the same way.`,
-      },
+      // Native threads are host capacity that frees when other work ends, as
+      // in the shared default; every other area is the JVM's own setting.
+      recovery:
+        area === "native-thread"
+          ? {
+              retryable: true,
+              remediationAction: externalJvmExhaustionRecovery(
+                area,
+                APKTOOL_JVM,
+              ),
+            }
+          : {
+              retryable: false,
+              remediationAction: `${externalJvmExhaustionRecovery(area, APKTOOL_JVM)} Repeating the unchanged request is expected to fail the same way.`,
+            },
     }),
     dialect: (exit, details, unclassified) => {
       // A physical launcher/capture failure does not establish target refusal.
@@ -459,6 +487,21 @@ export class ApktoolProvider {
           ),
         );
       if (cause instanceof ApktoolConfigurationFailure) {
+        const batch = cause.cause;
+        if (
+          request.operation === "decode_android_resources" &&
+          cause.code === "launcher_unsupported" &&
+          batch instanceof WindowsBatchCommandError
+        ) {
+          const selected = cause.diagnostics["selected_command"];
+          const launcher = typeof selected === "string" ? selected : "apktool";
+          return err(
+            apktoolBatchConfigurationError(
+              batch,
+              `The apktool batch launcher ${launcher} cannot receive this decode through cmd.exe: ${batch.message}`,
+            ),
+          );
+        }
         return err(
           providerConfigurationRefusal(
             APKTOOL_PROVIDER_IDENTITY.id,
@@ -578,6 +621,15 @@ export class ApktoolProvider {
       const sha256 = identity.sha256;
       await mkdir(workspace);
       await mkdir(framework);
+      const output = resolveProducerOutputBytes(
+        input.producer_limits?.output_bytes,
+        environment,
+        {
+          defaultValue: DEFAULT_APKTOOL_DECODE_OUTPUT_BYTES,
+          maximum: MAX_APKTOOL_DECODE_OUTPUT_BYTES,
+        },
+      );
+      if (!output.ok) throw output.error;
       const decoded = await runApktool(
         operation,
         input.path,
@@ -595,9 +647,15 @@ export class ApktoolProvider {
         {
           timeoutMs:
             input.decode_timeout_ms ?? DEFAULT_APKTOOL_DECODE_TIMEOUT_MS,
-          maxOutputBytes:
-            input.producer_limits?.output_bytes ??
-            DEFAULT_APKTOOL_DECODE_OUTPUT_BYTES,
+          maxOutputBytes: output.value.value,
+          outputLimit:
+            output.value.source === "runtime" ||
+            output.value.source === "setting"
+              ? producerOutputBytesLimit(
+                  output.value,
+                  MAX_APKTOOL_DECODE_OUTPUT_BYTES,
+                )
+              : apktoolDecodeOutputLimit(output.value.value),
         },
         signal,
         environment,
@@ -648,7 +706,7 @@ export class ApktoolProvider {
       const packageName =
         manifest === null || manifestRead.truncated
           ? null
-          : parseManifestPackage(manifest);
+          : parseManifestPackage(manifest, metadata.packageName);
       completedDecode.metadata.package_name = packageName;
       stoppedAt = "inventory";
       const inventory = await countDecodedFiles(

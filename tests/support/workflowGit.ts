@@ -38,6 +38,8 @@ export async function workflowGit(
       "-c",
       "commit.gpgsign=false",
       "-c",
+      "tag.gpgsign=false",
+      "-c",
       `core.hooksPath=${join(directory, "no-hooks")}`,
       ...args,
     ],

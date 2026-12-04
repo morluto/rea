@@ -63,6 +63,9 @@ import {
   DEFAULT_ZSTD_MAX_FRAMES,
   MINIMUM_ZSTD_MAX_FRAMES,
   MAXIMUM_ZSTD_MAX_FRAMES,
+  DEFAULT_BROWSER_TIMELINE_RETAINED_BYTES,
+  MINIMUM_BROWSER_TIMELINE_RETAINED_BYTES,
+  MAXIMUM_BROWSER_TIMELINE_RETAINED_BYTES,
   DEFAULT_AGENT_RESULT_BUDGET_BYTES,
   DEFAULT_CLI_RETAINED_EVIDENCE_BYTES,
   MAXIMUM_CLI_RETAINED_EVIDENCE_BYTES,
@@ -76,6 +79,7 @@ import {
   JAVASCRIPT_WORKER_HEAP_MIB_MAXIMUM,
 } from "./javascript/javascriptAnalysisResourceControls.js";
 import { DEFAULT_WASM_COMMAND_TIMEOUT_MS } from "./wasm/wasmArtifact.js";
+import { YARA_SETTING_BOUNDS } from "./yara/yaraMatches.js";
 import { BOUNDED_PRODUCER_LIMITS } from "./producerResourceLimits.js";
 import {
   DEFAULT_ARTIFACT_MEMBER_COUNT,
@@ -101,6 +105,22 @@ const timer = {
   unit: "ms",
   appliesAt: "next_operation",
 } as const;
+
+const asarRelatedProviders = [
+  "rea-javascript-application",
+  "rea-cdp-electron",
+  "rea-v8-inspector",
+] as const;
+
+const asarOperations = [
+  "open_binary",
+  "inspect_artifact",
+  "inventory_artifact",
+  "extract_artifact",
+  "analyze_javascript_application",
+  "inspect_electron_page",
+  "observe_javascript_runtime",
+] as const;
 
 /** Operations that invoke Ghidra's decompiler directly or through a workflow. */
 const ghidraDecompileOperations = [
@@ -177,6 +197,7 @@ const hopperAndGhidraBridgeOperations = [
   "inspect_native_load_image",
   "search_bytes",
   "annotate_native_function",
+  "define_native_data_types",
   "inspect_native_data_type",
   "inspect_native_instruction",
   "resolve_native_call_targets",
@@ -204,7 +225,22 @@ export const ANALYSIS_SETTINGS = {
     unit: "count",
     appliesAt: "next_operation",
     provider: "rea-artifact-graph",
-    operations: ["inspect_artifact", "inventory_artifact", "extract_artifact"],
+    relatedProviders: [
+      "flutter",
+      "rea-playwright-trace",
+      "web-network-capture",
+      "jadx",
+    ],
+    operations: [
+      "inspect_artifact",
+      "inventory_artifact",
+      "extract_artifact",
+      "identify_flutter_build",
+      "inspect_dart_aot",
+      "inspect_playwright_trace",
+      "inspect_web_network_capture",
+      "inspect_android_jni_bindings",
+    ],
   },
   "asar.max_listing_bytes": {
     updateMode: "runtime",
@@ -215,20 +251,8 @@ export const ANALYSIS_SETTINGS = {
     unit: "bytes",
     appliesAt: "next_operation",
     provider: "rea-artifact-graph",
-    relatedProviders: [
-      "rea-javascript-application",
-      "rea-cdp-electron",
-      "rea-v8-inspector",
-    ],
-    operations: [
-      "open_binary",
-      "inspect_artifact",
-      "inventory_artifact",
-      "extract_artifact",
-      "analyze_javascript_application",
-      "inspect_electron_page",
-      "observe_javascript_runtime",
-    ],
+    relatedProviders: [...asarRelatedProviders],
+    operations: [...asarOperations],
   },
   "ghidra.value_flow_max_operations": {
     updateMode: "runtime",
@@ -284,20 +308,8 @@ export const ANALYSIS_SETTINGS = {
     unit: "bytes",
     appliesAt: "next_operation",
     provider: "rea-artifact-graph",
-    relatedProviders: [
-      "rea-javascript-application",
-      "rea-cdp-electron",
-      "rea-v8-inspector",
-    ],
-    operations: [
-      "open_binary",
-      "inspect_artifact",
-      "inventory_artifact",
-      "extract_artifact",
-      "analyze_javascript_application",
-      "inspect_electron_page",
-      "observe_javascript_runtime",
-    ],
+    relatedProviders: [...asarRelatedProviders],
+    operations: [...asarOperations],
   },
   "ghidra.startup_timeout_ms": {
     updateMode: "runtime",
@@ -452,6 +464,52 @@ export const ANALYSIS_SETTINGS = {
     operations: ["inspect_wasm_artifact"],
     parameter: "command_timeout_ms",
   },
+  "yara.command_timeout_ms": {
+    updateMode: "runtime",
+    ...timer,
+    environment: "REA_YARA_COMMAND_TIMEOUT_MS",
+    defaultValue: YARA_SETTING_BOUNDS.command_timeout_ms.default_value,
+    minimum: YARA_SETTING_BOUNDS.command_timeout_ms.minimum,
+    maximum: YARA_SETTING_BOUNDS.command_timeout_ms.maximum,
+    provider: "yara.command",
+    operations: ["inspect_yara_matches"],
+    parameter: "command_timeout_ms",
+  },
+  "yara.max_output_bytes": {
+    updateMode: "runtime",
+    environment: "REA_YARA_MAX_OUTPUT_BYTES",
+    defaultValue: YARA_SETTING_BOUNDS.max_output_bytes.default_value,
+    minimum: YARA_SETTING_BOUNDS.max_output_bytes.minimum,
+    maximum: YARA_SETTING_BOUNDS.max_output_bytes.maximum,
+    unit: "bytes",
+    appliesAt: "next_operation",
+    provider: "yara.command",
+    operations: ["inspect_yara_matches"],
+    parameter: "max_output_bytes",
+  },
+  "yara.max_matches": {
+    updateMode: "runtime",
+    environment: "REA_YARA_MAX_MATCHES",
+    defaultValue: YARA_SETTING_BOUNDS.max_matches.default_value,
+    minimum: YARA_SETTING_BOUNDS.max_matches.minimum,
+    maximum: YARA_SETTING_BOUNDS.max_matches.maximum,
+    unit: "count",
+    appliesAt: "next_operation",
+    provider: "yara.command",
+    operations: ["inspect_yara_matches"],
+    parameter: "max_matches",
+  },
+  "browser.timeline_retained_bytes": {
+    updateMode: "runtime",
+    defaultValue: DEFAULT_BROWSER_TIMELINE_RETAINED_BYTES,
+    minimum: MINIMUM_BROWSER_TIMELINE_RETAINED_BYTES,
+    maximum: MAXIMUM_BROWSER_TIMELINE_RETAINED_BYTES,
+    unit: "bytes",
+    appliesAt: "next_operation",
+    provider: "rea-cdp-browser",
+    operations: ["observe_web_session"],
+    parameter: "timeline_retained_bytes",
+  },
   "native.matching_representation_bytes": {
     updateMode: "runtime",
     environment: "REA_NATIVE_MATCHING_REPRESENTATION_BYTES",
@@ -594,8 +652,9 @@ export const ANALYSIS_SETTINGS = {
     operations: ["inspect_binary_layout", "inspect_recorded_crash"],
     parameter: "producer_limits.input_bytes",
   },
-  // One session default for the producers that share BOUNDED_PRODUCER_LIMITS:
-  // their retained output is plain text with the same default and range.
+  // Session default for omitted producer_limits.output_bytes. Producers whose
+  // own default or maximum differs keep that default until this setting is
+  // set, then clamp an explicit value to their maximum.
   "producer.output_bytes": {
     updateMode: "runtime",
     environment: "REA_PRODUCER_OUTPUT_BYTES",
@@ -605,11 +664,18 @@ export const ANALYSIS_SETTINGS = {
     unit: "bytes",
     appliesAt: "next_operation",
     provider: "producer",
-    relatedProviders: ["tshark-capture", "sigrok-recording"],
+    relatedProviders: [
+      "tshark-capture",
+      "sigrok-recording",
+      "apktool",
+      "rea-artifact-graph",
+    ],
     operations: [
       "inspect_packet_capture",
       "decode_signal_recording",
       "inspect_signal_decoders",
+      "decode_android_resources",
+      "inspect_asset_catalog",
     ],
     parameter: "producer_limits.output_bytes",
   },

@@ -1,3 +1,4 @@
+import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
 import { jsonObjectSchema, jsonValueSchema } from "../jsonValue.js";
 import { jsonRecordSchema } from "../jsonRecord.js";
@@ -577,9 +578,7 @@ export const projectEnvironmentStateView = (
   return ok({
     kind: "environment-state" as const,
     view,
-    parent_evidence_id: parent.evidenceId,
-    parent_operation: grouped.value.operation,
-    parent_digest: parent.evidenceId.slice(3),
+    ...viewParentIdentity(parent, grouped.value.operation),
     artifact: {
       path: grouped.value.artifact.path,
       sha256: grouped.value.artifact.sha256,
