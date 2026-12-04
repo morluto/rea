@@ -217,7 +217,7 @@ export const prepareDelimitedOutput = (
           operation,
         ),
       );
-    encodedHeaders.push(encodeDelimitedText(field, format));
+    encodedHeaders.push(encodeDelimitedScalar(field, format));
   }
 
   const preparedRows: DelimitedScalar[][] = [];
@@ -302,10 +302,6 @@ const encodeDelimitedScalar = (
 ): string => {
   if (value === null || value === undefined) return "";
   const text = String(value);
-  return encodeDelimitedText(text, format);
-};
-
-const encodeDelimitedText = (text: string, format: "csv" | "tsv"): string => {
   const needsQuotes =
     format === "csv" ? /[",\r\n]/u.test(text) : /["\t\r\n]/u.test(text);
   return needsQuotes ? `"${text.replace(/"/gu, '""')}"` : text;
