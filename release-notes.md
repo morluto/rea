@@ -1361,6 +1361,7 @@
 * **unknowns:** verify duplicate recovery facts over MCP ([2f83551](https://github.com/morluto/rea/commit/2f83551fb53a365bf14f9015b22b81e56ba09394))
 * **utf8:** share excerpt assertions ([#16456](https://github.com/morluto/rea/issues/16456)) ([a1ffdf1](https://github.com/morluto/rea/commit/a1ffdf1716bfe5430e0fc900e5b17ffd6e65a93c))
 * **vsix:** share main manifest fixtures ([#16285](https://github.com/morluto/rea/issues/16285)) ([8375d83](https://github.com/morluto/rea/commit/8375d83dc25bb93ebd787f96818ed85cee6736a3))
+* **vsix:** share missing directory entry-point expectations ([#16793](https://github.com/morluto/rea/issues/16793)) ([016dd50](https://github.com/morluto/rea/commit/016dd501c7fbf229b6b94ab8b3970b6a93f20b89))
 * **vsix:** share the inspection report fixture ([#15729](https://github.com/morluto/rea/issues/15729)) ([b0a6081](https://github.com/morluto/rea/commit/b0a6081ef2e8e334bcb7f77e4916ba824a73eaee))
 * **vsix:** share the parser report fixture ([#16579](https://github.com/morluto/rea/issues/16579)) ([b3dc1e1](https://github.com/morluto/rea/commit/b3dc1e1eab61a3c51f9ab3360b11de5c0d0235f6))
 * **wasm:** assert the structured refusal facts, not the reason sentence ([#15419](https://github.com/morluto/rea/issues/15419)) ([8ae69d7](https://github.com/morluto/rea/commit/8ae69d7f2e62c6da8e24aaeb0fa433ee44eedf31))
