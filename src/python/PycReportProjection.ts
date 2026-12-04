@@ -146,12 +146,6 @@ export const asBytes = (value: MarshalValue, field: string): Buffer => {
   return value.value;
 };
 
-export const asString = (value: MarshalValue, field: string): string => {
-  if (value.kind !== "str")
-    return malformed(`${field} is not a marshal string.`);
-  return value.value;
-};
-
 export const asStringWithRaw = (
   value: MarshalValue,
   field: string,
@@ -191,7 +185,9 @@ const buildConstSummary = (
 ): PythonPycConst => {
   switch (value.kind) {
     case "none":
-      return { kind: "none" };
+    case "ellipsis":
+    case "slice":
+      return { kind: value.kind };
     case "bool":
       return { kind: "bool", value: value.value };
     case "int":
@@ -227,19 +223,11 @@ const buildConstSummary = (
         firstlineno: value.value.firstlineno,
       };
     case "tuple":
-      return { kind: "tuple", length: value.items.length };
     case "list":
-      return { kind: "list", length: value.items.length };
     case "set":
-      return { kind: "set", length: value.items.length };
     case "frozenset":
-      return { kind: "frozenset", length: value.items.length };
     case "dict":
-      return { kind: "dict", length: value.items.length };
-    case "ellipsis":
-      return { kind: "ellipsis" };
-    case "slice":
-      return { kind: "slice" };
+      return { kind: value.kind, length: value.items.length };
     case "complex":
       return {
         kind: "complex",

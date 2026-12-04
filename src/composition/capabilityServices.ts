@@ -45,6 +45,7 @@ import { createV8CodeCacheService } from "./v8CodeCache.js";
 import { createMavenGradleMetadataService } from "./mavenGradleMetadata.js";
 import { createModelArtifactService } from "./model.js";
 import { createIl2cppMetadataService } from "./il2cpp.js";
+import { createLabviewArtifactService } from "./labview.js";
 import { createElectronFuseService } from "./electronFuses.js";
 import { createReleaseExposureService } from "./releaseExposure.js";
 import { createPythonPycService } from "./pythonPyc.js";
@@ -92,10 +93,13 @@ import { createPeImportsService } from "./binaryDiagnostics/peImports.js";
 import { createNativeExportsService } from "./binaryDiagnostics/nativeExports.js";
 import { createPeResourcesService } from "./binaryDiagnostics/peResources.js";
 import { createWindowsShortcutService } from "./binaryDiagnostics/windowsShortcut.js";
+import { createFirmwareArchitectureCandidatesService } from "./binaryDiagnostics/firmwareArchitectureCandidates.js";
 import { createRecordedCrashService } from "./binaryDiagnostics/recordedCrash.js";
 import { createBinaryLayoutService } from "./binaryDiagnostics/binaryLayout.js";
 import { createDevicetreeService } from "./binaryDiagnostics/devicetree.js";
 import { createEspNvsService } from "./binaryDiagnostics/espNvs.js";
+import { createFirmwareMmioService } from "./binaryDiagnostics/firmwareMmio.js";
+import { createFirmwareVectorTableService } from "./binaryDiagnostics/firmwareVectorTable.js";
 import { createElfNotesService } from "./binaryDiagnostics/elfNotes.js";
 import { createDwarfUnitsService } from "./binaryDiagnostics/dwarfUnits.js";
 import { createElfDebugLinkService } from "./binaryDiagnostics/elfDebugLink.js";
@@ -363,7 +367,8 @@ const modules = {
   ),
   webSourceLocation: service(
     ({ environment, options }) =>
-      options.webSourceLocation ?? createWebSourceLocationService(environment),
+      options.webSourceLocation ??
+      createWebSourceLocationService(environment, true),
   ),
   webModuleTrace: service(
     ({ environment, options }) =>
@@ -410,9 +415,12 @@ const modules = {
     ({ options }) => options.il2cppMetadata ?? createIl2cppMetadataService(),
   ),
   peResources: service(() => createPeResourcesService()),
+  labviewArtifact: service(() => createLabviewArtifactService()),
   nativeExports: service(() => createNativeExportsService()),
   devicetree: service(() => createDevicetreeService()),
   espNvs: service(() => createEspNvsService()),
+  firmwareMmio: service(() => createFirmwareMmioService()),
+  firmwareVectorTable: service(() => createFirmwareVectorTableService()),
   elfNotes: service(() => createElfNotesService()),
   dwarfUnits: service(() => createDwarfUnitsService()),
   elfDebugLink: service(() => createElfDebugLinkService()),
@@ -430,6 +438,9 @@ const modules = {
   peCertificates: service(() => createPeCertificatesService()),
   peImports: service(() => createPeImportsService()),
   windowsShortcut: service(() => createWindowsShortcutService()),
+  firmwareArchitectureCandidates: service(() =>
+    createFirmwareArchitectureCandidatesService(),
+  ),
   electronFuses: service(
     ({ options }) => options.electronFuses ?? createElectronFuseService(),
   ),
@@ -569,8 +580,9 @@ const modules = {
     }),
   ),
   flutter: service(
-    ({ options }) =>
-      options.flutterAnalysis ?? createFlutterBuildAnalysisProvider(),
+    ({ environment, options, settings }) =>
+      options.flutterAnalysis ??
+      createFlutterBuildAnalysisProvider(environment, settings),
   ),
   fridaInstrumentation: capability(
     ({ options }) =>
@@ -827,7 +839,8 @@ export const createCapabilityServices = (context: CapabilityHostContext) => {
       return createManagedBinarySession();
     },
     createArtifactPathInspection: async () => {
-      const { createArtifactPathInspection } = await import("./binary.js");
+      const { createArtifactPathInspection } =
+        await import("./artifactSession.js");
       return createArtifactPathInspection(
         context.providerEnvironment,
         context.platform,

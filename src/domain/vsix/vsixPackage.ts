@@ -1,4 +1,7 @@
-import type { AnalysisParameterLimit } from "../analysisSettings.js";
+import {
+  parameterBudgetLimitFor,
+  parameterBudgetSchema,
+} from "../parameterBudget.js";
 import { z } from "zod";
 
 import { BinaryReader } from "../binaryContainer.js";
@@ -29,21 +32,25 @@ export const VSIX_COMMANDS_CAP = 32;
 /** Each per-call budget's schema bounds and omitted value. */
 export const VSIX_PACKAGE_BUDGETS = {
   max_file_bytes: {
+    unit: "bytes",
     minimum: 16,
     maximum: MAX_INSPECT_VSIX_PACKAGE_FILE_BYTES,
     default_value: 67108864,
   },
   max_entries: {
+    unit: "count",
     minimum: 1,
     maximum: MAX_INSPECT_VSIX_PACKAGE_ENTRIES,
     default_value: 4096,
   },
   max_manifest_bytes: {
+    unit: "bytes",
     minimum: 1,
     maximum: MAX_INSPECT_VSIX_PACKAGE_MANIFEST_BYTES,
     default_value: 1048576,
   },
   max_member_bytes: {
+    unit: "bytes",
     minimum: 1,
     maximum: MAX_INSPECT_VSIX_PACKAGE_MEMBER_BYTES,
     default_value: 1048576,
@@ -52,17 +59,8 @@ export const VSIX_PACKAGE_BUDGETS = {
 export type VsixPackageBudget = keyof typeof VSIX_PACKAGE_BUDGETS;
 
 /** The per-call control that stopped a package read, from the schema's bounds. */
-export const vsixPackageBudgetLimit = (
-  parameter: VsixPackageBudget,
-  effectiveValue: number,
-): AnalysisParameterLimit => ({
-  control_kind: "parameter",
-  parameter,
-  effective_value: effectiveValue,
-  unit: parameter === "max_entries" ? "count" : "bytes",
-  ...VSIX_PACKAGE_BUDGETS[parameter],
-  applies_at: "next_call",
-});
+export const vsixPackageBudgetLimit =
+  parameterBudgetLimitFor<VsixPackageBudget>(VSIX_PACKAGE_BUDGETS);
 
 /** Path-derived or magic-derived ZIP member kinds for a .vsix package. */
 export const VSIX_MEMBER_KINDS = [
@@ -218,40 +216,22 @@ export const inspectVsixPackageInputSchema = z.strictObject({
   path: absoluteLocalPathStringSchema.describe(
     "Absolute filesystem path to a VS Code .vsix package",
   ),
-  max_file_bytes: z
-    .number()
-    .int()
-    .min(16)
-    .max(MAX_INSPECT_VSIX_PACKAGE_FILE_BYTES)
-    .default(67108864)
-    .describe("Maximum stable artifact bytes to read (default 64 MiB)"),
-  max_entries: z
-    .number()
-    .int()
-    .min(1)
-    .max(MAX_INSPECT_VSIX_PACKAGE_ENTRIES)
-    .default(4096)
-    .describe(
-      "Maximum ZIP entries to inventory; exceeding the budget fails without partial success",
-    ),
-  max_manifest_bytes: z
-    .number()
-    .int()
-    .min(1)
-    .max(MAX_INSPECT_VSIX_PACKAGE_MANIFEST_BYTES)
-    .default(1048576)
-    .describe(
-      "Maximum expanded bytes to decode for extension.vsixmanifest and extension/package.json; exceeding the budget fails without partial success",
-    ),
-  max_member_bytes: z
-    .number()
-    .int()
-    .min(1)
-    .max(MAX_INSPECT_VSIX_PACKAGE_MEMBER_BYTES)
-    .default(1048576)
-    .describe(
-      "Maximum expanded bytes hashed for one native addon, wasm, executable, shell script, or nested archive; exceeding the budget lists the member without a digest",
-    ),
+  max_file_bytes: parameterBudgetSchema(
+    VSIX_PACKAGE_BUDGETS.max_file_bytes,
+  ).describe("Maximum stable artifact bytes to read (default 64 MiB)"),
+  max_entries: parameterBudgetSchema(VSIX_PACKAGE_BUDGETS.max_entries).describe(
+    "Maximum ZIP entries to inventory; exceeding the budget fails without partial success",
+  ),
+  max_manifest_bytes: parameterBudgetSchema(
+    VSIX_PACKAGE_BUDGETS.max_manifest_bytes,
+  ).describe(
+    "Maximum expanded bytes to decode for extension.vsixmanifest and extension/package.json; exceeding the budget fails without partial success",
+  ),
+  max_member_bytes: parameterBudgetSchema(
+    VSIX_PACKAGE_BUDGETS.max_member_bytes,
+  ).describe(
+    "Maximum expanded bytes hashed for one native addon, wasm, executable, shell script, or nested archive; exceeding the budget lists the member without a digest",
+  ),
 });
 
 const nullableText = z.string().min(1).nullable();

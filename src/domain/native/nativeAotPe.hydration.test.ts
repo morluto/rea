@@ -95,6 +95,10 @@ describe("NativeAOT DEHYDRATED_DATA hydration output", () => {
       ],
     ],
     [
+      "inline relative fixup with four output bytes remaining",
+      [{ zero: NATIVE_AOT_HYDRATION_CAPACITY - 4 }, { inlineRel: [TARGET] }],
+    ],
+    [
       "output growing to exactly the mapped section end",
       [
         { copy: fill(NATIVE_AOT_HYDRATION_CAPACITY - 9) },
@@ -123,6 +127,11 @@ describe("NativeAOT DEHYDRATED_DATA hydration output", () => {
       "pointer fixup past the mapped section after growth",
       [{ copy: fill(NATIVE_AOT_HYDRATION_CAPACITY - 4) }, { fixupPtr: TARGET }],
       "exceeds_mapped_section",
+    ],
+    [
+      "inline pointer fixup with four output bytes remaining",
+      [{ zero: NATIVE_AOT_HYDRATION_CAPACITY - 4 }, { inlinePtr: [TARGET] }],
+      "inline_pointer_fixups_leave",
     ],
     [
       "COPY payload past DEHYDRATED_DATA after growth",

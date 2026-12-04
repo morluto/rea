@@ -19,12 +19,13 @@ use the current projection identity; there is no pre-coverage FIT summary varian
 
 ## Recognition
 
-A FIT is a flattened devicetree (FDT v16 or v17) with a top-level `/images`
+A FIT is a flattened devicetree (FDT v16 or v17, or a later version backwards
+compatible with v17) with a top-level `/images`
 node. Recognition walks the structure block within the first 4 KiB of the file
 only; the file name does not matter. A devicetree whose `/images` node begins
 after 4 KiB or a devicetree without `/images` stays on the plain devicetree
 route: `open_binary` refuses it and [`inspect_devicetree`](devicetree.md)
-can parse it when its FDT version is 16 or 17. Other FDT versions are not
+can parse it in the same FDT versions. Other FDT versions are not
 recognized as FIT and are also unsupported by `inspect_devicetree`. A U-Boot control DTB
 that contains `/images` is treated as a FIT. The container format is `fit`.
 
@@ -131,10 +132,15 @@ larger `totalsize` fails as a memory limit. Store large images externally
 32-bit sizes and the resource bounds below, without loading the whole image
 into memory. A FIT may declare at most 1,024 images and 1,024
 configurations, and an image at most 8 hash nodes; the devicetree parser's
-node, property and depth bounds also apply. The sum of declared image sizes
-is bounded by the shared archive expansion budget. These are fixed resource
-bounds with no runtime override. Configurable ceilings are tracked in
+node, property and depth bounds also apply. These are fixed resource bounds
+with no runtime override; configurable ceilings are tracked in
 [#6176](https://github.com/morluto/rea/issues/6176).
+
+Every image is charged against `artifact_limits.expanded_bytes` before any is
+hashed, including images that share one range through `image-data`, because
+each is hashed and extracted separately. Omitted, the budget derives from the
+file size; see
+[analysis settings, limits, and recovery](reference/limits-and-recovery.md).
 
 ## Analyzing an image
 

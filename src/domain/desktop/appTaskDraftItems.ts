@@ -126,6 +126,13 @@ export const placedItemCheck = (
   if (kept.has(value)) return undefined;
   const list = resolvePointer(ends.final, `${owner}/children`, "xml");
   const here = Array.isArray(list) ? list.indexOf(item) : 0;
+  const textCheck = (text: string): DesktopTaskCheckInput => ({
+    kind: "member_count",
+    file,
+    pointer: `${at}/children`,
+    matching: `[name=${item.name}][>text()=${text}]`,
+    at_least: 1,
+  });
   const guards = siblingTexts(ends.final, owner, item)
     .filter(({ text }) => kept.has(text) && checkable(text, context.chars))
     .toSorted(
@@ -135,22 +142,6 @@ export const placedItemCheck = (
     // generation-cap: nearby items kept to build a suggestion
     .slice(0, MAX_KEPT)
     .toSorted((left, right) => left.index - right.index)
-    .map(({ text }) => ({
-      kind: "member_count" as const,
-      file,
-      pointer: `${at}/children`,
-      matching: `[name=${item.name}][>text()=${text}]`,
-      at_least: 1,
-    }));
-  return {
-    element: pointer,
-    check: {
-      kind: "member_count",
-      file,
-      pointer: `${at}/children`,
-      matching: `[name=${item.name}][>text()=${value}]`,
-      at_least: 1,
-    },
-    guards,
-  };
+    .map(({ text }) => textCheck(text));
+  return { element: pointer, check: textCheck(value), guards };
 };

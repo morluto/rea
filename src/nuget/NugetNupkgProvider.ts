@@ -7,6 +7,7 @@ import {
   projectStableArtifactFailure,
   translateArtifactFailure,
   withStableArtifactHandle,
+  selectedFileRequirement,
 } from "../resources/index.js";
 import {
   isParseLimit,
@@ -26,17 +27,25 @@ import { err, ok } from "../domain/result.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 import { classifyProviderFailure } from "../providers/classifyProviderFailure.js";
 import { offlineArtifactFailureDialect } from "../providers/offlineArtifactFailure.js";
+import { xmlElementDepthConstraint } from "../domain/xmlDocument.js";
 import { parseNugetNupkg } from "./NugetNupkgParser.js";
 
 const OPERATION = "inspect_nuget_nupkg";
 
-/** The refusal options for an exhausted per-call budget. */
-const budgetRecovery = (parameter: NugetNupkgBudget, selected: number) => ({
-  limit: nugetNupkgBudgetLimit(parameter, selected),
-  remediationAction:
-    selected >= NUGET_NUPKG_BUDGETS[parameter].maximum
-      ? `${parameter} is at this operation's maximum of ${String(NUGET_NUPKG_BUDGETS[parameter].maximum)}; select a complete artifact within that bound.`
-      : `Raise ${parameter} above ${String(selected)}, up to ${String(NUGET_NUPKG_BUDGETS[parameter].maximum)}, or select a smaller artifact. The budget applies on the next call; repeating the unchanged request does not raise it.`,
+/**
+ * The typed limit of an exhausted per-call budget, so the shared refusal
+ * owner states the recovery. The parser names a requirement only when the
+ * package declares it, so a present one is the `required_value`.
+ */
+const budgetRecovery = (
+  parameter: NugetNupkgBudget,
+  selected: number,
+  required?: number | bigint,
+) => ({
+  limit: {
+    ...nugetNupkgBudgetLimit(parameter, selected),
+    ...(typeof required === "number" ? { required_value: required } : {}),
+  },
 });
 
 const nupkgFailure = (
@@ -53,6 +62,8 @@ const nupkgFailure = (
       path: input.path,
       description: "NuGet package",
       recognise: (failure, origin) => {
+        const depth = xmlElementDepthConstraint(OPERATION, input.path, failure);
+        if (depth !== undefined) return depth;
         if (isParseLimit(failure, NUGET_NUPKG_FORMAT)) {
           const parameter = (
             Object.keys(NUGET_NUPKG_BUDGETS) as NugetNupkgBudget[]
@@ -68,7 +79,11 @@ const nupkgFailure = (
               retryable: false,
               ...(parameter === undefined
                 ? {}
-                : budgetRecovery(parameter, failure.failure.limit.maximum)),
+                : budgetRecovery(
+                    parameter,
+                    failure.failure.limit.maximum,
+                    failure.failure.limit.required,
+                  )),
             },
           );
         }
@@ -110,7 +125,10 @@ const nupkgFailure = (
           ),
           {
             retryable: false,
-            ...budgetRecovery("max_file_bytes", input.max_file_bytes),
+            limit: {
+              ...nugetNupkgBudgetLimit("max_file_bytes", input.max_file_bytes),
+              ...selectedFileRequirement(failure),
+            },
           },
         ),
       unclassified: (failure) =>

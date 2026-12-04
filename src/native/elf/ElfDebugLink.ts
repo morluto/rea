@@ -109,7 +109,11 @@ const directoryBudgets = (
 interface LocatedSection {
   readonly status: SectionStatus;
   readonly location: { offset: number; bytes: number } | null;
-  readonly reason: "not_file_backed" | "compressed" | "duplicate" | null;
+  readonly reason:
+    | "not_file_backed"
+    | "section_compressed"
+    | "duplicate_section"
+    | null;
 }
 
 const locateSection = (
@@ -128,7 +132,7 @@ const locateSection = (
     return {
       status: "malformed",
       location: null,
-      reason: "duplicate",
+      reason: "duplicate_section",
     };
   const location = elfSectionLocation(section);
   if (
@@ -145,7 +149,7 @@ const locateSection = (
     return {
       status: "unsupported",
       location,
-      reason: "compressed",
+      reason: "section_compressed",
     };
   return {
     status: "present",
@@ -153,6 +157,14 @@ const locateSection = (
     reason: null,
   };
 };
+
+const sectionRefusalReason = <
+  Kind extends "debuglink" | "debugaltlink" | "debugdata",
+>(
+  kind: Kind,
+  reason: LocatedSection["reason"],
+): `${Kind}_${NonNullable<LocatedSection["reason"]>}` | null =>
+  reason === null ? null : `${kind}_${reason}`;
 
 const readSourceSlice = async (
   source: ByteSource,
@@ -226,19 +238,13 @@ const parseDebuglink = async (
   located: LocatedSection,
   little: boolean,
 ): Promise<Report["debuglink"]> => {
-  if (located.reason === "duplicate")
-    return closedDebuglink("malformed", "debuglink_duplicate_section");
-  if (located.reason === "not_file_backed")
-    return closedDebuglink("malformed", "debuglink_not_file_backed");
-  if (located.reason === "compressed")
-    return closedDebuglink(
-      "unsupported",
-      "debuglink_section_compressed",
-      located.location,
-    );
   const { location } = located;
   if (located.status !== "present" || location === null)
-    return closedDebuglink(located.status, null);
+    return closedDebuglink(
+      located.status,
+      sectionRefusalReason("debuglink", located.reason),
+      location,
+    );
   const { prefix, nul } = await readLinkName(
     source,
     location,
@@ -293,19 +299,13 @@ const parseDebugaltlink = async (
   source: ByteSource,
   located: LocatedSection,
 ): Promise<Report["debugaltlink"]> => {
-  if (located.reason === "duplicate")
-    return closedAlt("malformed", "debugaltlink_duplicate_section");
-  if (located.reason === "not_file_backed")
-    return closedAlt("malformed", "debugaltlink_not_file_backed");
-  if (located.reason === "compressed")
-    return closedAlt(
-      "unsupported",
-      "debugaltlink_section_compressed",
-      located.location,
-    );
   const { location } = located;
   if (located.status !== "present" || location === null)
-    return closedAlt(located.status, null);
+    return closedAlt(
+      located.status,
+      sectionRefusalReason("debugaltlink", located.reason),
+      location,
+    );
   const { prefix, nul } = await readLinkName(
     source,
     location,
@@ -350,34 +350,13 @@ const parseDebugdata = async (
   source: ByteSource,
   located: LocatedSection,
 ): Promise<Report["debugdata"]> => {
-  if (located.reason === "duplicate")
-    return {
-      status: "malformed",
-      location: null,
-      xz_magic: null,
-      reason: "debugdata_duplicate_section",
-    };
-  if (located.reason === "not_file_backed")
-    return {
-      status: "malformed",
-      location: null,
-      xz_magic: null,
-      reason: "debugdata_not_file_backed",
-    };
-  if (located.reason === "compressed")
-    return {
-      status: "unsupported",
-      location: located.location,
-      xz_magic: null,
-      reason: "debugdata_section_compressed",
-    };
   const { location } = located;
   if (located.status !== "present" || location === null)
     return {
       status: located.status,
-      location: null,
+      location,
       xz_magic: null,
-      reason: null,
+      reason: sectionRefusalReason("debugdata", located.reason),
     };
   const magicBytes = await readSourceSlice(
     source,
@@ -405,11 +384,16 @@ interface ObservedBuildId {
   readonly limitation: string | null;
 }
 
+const emptyBuildId = (
+  status: "unknown" | "absent",
+  reason: "note_tables_malformed" | "note_tables_unsupported" | null = null,
+): BuildId => ({ status, hex: null, ids: [], sources: [], reason });
+
 const unknownBuildId = (
   reason: "note_tables_malformed" | "note_tables_unsupported",
   limitation: string | null,
 ): ObservedBuildId => ({
-  buildId: { status: "unknown", hex: null, ids: [], sources: [], reason },
+  buildId: emptyBuildId("unknown", reason),
   limitation,
 });
 
@@ -461,13 +445,7 @@ const observeBuildId = (
     };
   if (ids.length === 0)
     return {
-      buildId: {
-        status: "absent",
-        hex: null,
-        ids: [],
-        sources: [],
-        reason: null,
-      },
+      buildId: emptyBuildId("absent"),
       limitation: null,
     };
   if (ids.length > 1)
@@ -618,13 +596,7 @@ const readCandidateIdentity = (
       identity: {
         notElf: false,
         elfMalformed: true,
-        buildId: {
-          status: "unknown",
-          hex: null,
-          ids: [],
-          sources: [],
-          reason: null,
-        },
+        buildId: emptyBuildId("unknown"),
         candidateHex: null,
       },
       budgetExceeded: false,
@@ -637,13 +609,7 @@ const readCandidateIdentity = (
       identity: {
         notElf: true,
         elfMalformed: false,
-        buildId: {
-          status: "absent",
-          hex: null,
-          ids: [],
-          sources: [],
-          reason: null,
-        },
+        buildId: emptyBuildId("absent"),
         candidateHex: null,
       },
       budgetExceeded: false,
@@ -657,13 +623,7 @@ const readCandidateIdentity = (
       identity: {
         notElf: false,
         elfMalformed: false,
-        buildId: {
-          status: "unknown",
-          hex: null,
-          ids: [],
-          sources: [],
-          reason: null,
-        },
+        buildId: emptyBuildId("unknown"),
         candidateHex: null,
       },
       budgetExceeded: false,
@@ -698,13 +658,7 @@ const readCandidateIdentity = (
       if (frameAllowance === undefined && !isRethrownBudget(cause)) throw cause;
     }
   }
-  const buildId: BuildId = observed?.buildId ?? {
-    status: "unknown",
-    hex: null,
-    ids: [],
-    sources: [],
-    reason: null,
-  };
+  const buildId: BuildId = observed?.buildId ?? emptyBuildId("unknown");
   return {
     format: header.value.elfClass === 64 ? "elf64" : "elf32",
     byte_order: header.value.byteOrder,
