@@ -40,6 +40,20 @@ it.each(["/12junk", "/-1", "#1/+1", "#1/2x"])(
   },
 );
 
+it("keeps unsigned ar fields separate from signed modification times", () => {
+  const bytes = header("x.o/");
+  bytes.write("-1          ", 16, "ascii");
+  bytes.write("-1    ", 28, "ascii");
+  bytes.write("-1    ", 34, "ascii");
+  bytes.write("-1      ", 40, "ascii");
+  expect(readArHeader(bytes)).toMatchObject({
+    ok: true,
+    value: { mtime: -1, uid: null, gid: null, mode: null },
+  });
+  bytes.write("-1        ", 48, "ascii");
+  expect(readArHeader(bytes)).toEqual({ ok: false, error: "size" });
+});
+
 it("shares precise Debian recognition for plain and BSD names", () => {
   const prefix = (name: string, data = "2.0\n") =>
     Buffer.concat([Buffer.from("!<arch>\n"), header(name), Buffer.from(data)]);
@@ -91,6 +105,28 @@ it("resolves NUL-terminated Microsoft names only at entry starts", () => {
     ok: true,
     value: Buffer.from("a\0b.o"),
   });
+});
+
+it("reads NUL-terminated names before llvm-lib's newline pad", () => {
+  const names = new ArNameTable(
+    Buffer.from("first.dll\0tensorflow_framework.2.dll\0\n"),
+  );
+  expect(names.resolve(0, 64)).toEqual({
+    ok: true,
+    value: Buffer.from("first.dll"),
+  });
+  expect(names.resolve(10, 64)).toEqual({
+    ok: true,
+    value: Buffer.from("tensorflow_framework.2.dll"),
+  });
+  expect(names.resolve(37, 64)).toEqual({
+    ok: false,
+    error: { kind: "reference" },
+  });
+  // GNU tables that MinGW and llvm-dlltool pad with a second "\n" stay GNU.
+  expect(
+    new ArNameTable(Buffer.from("x.o/\nlonger-name.o/\n\n")).resolve(5, 64),
+  ).toEqual({ ok: true, value: Buffer.from("longer-name.o") });
 });
 
 it("accepts nested-member offsets only in thin archive headers", () => {

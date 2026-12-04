@@ -14,8 +14,12 @@ export const arArchiveKind = (
   return undefined;
 };
 
-const numberField = (text: string, radix: 8 | 10): number | null => {
-  const pattern = radix === 8 ? /^[0-7]+$/u : /^\d+$/u;
+const numberField = (
+  text: string,
+  radix: 8 | 10,
+  signed = false,
+): number | null => {
+  const pattern = radix === 8 ? /^[0-7]+$/u : signed ? /^-?\d+$/u : /^\d+$/u;
   const value = pattern.test(text) ? Number.parseInt(text, radix) : NaN;
   return Number.isSafeInteger(value) ? value : null;
 };
@@ -68,7 +72,10 @@ export const readArHeader = (
   const rawName = header.toString("latin1", 0, 16).replace(/ +$/u, "");
   let name: ArName;
   if (rawName === "//") name = { kind: "gnu-table" };
-  else if (AR_SYMBOL_NAMES.has(rawName))
+  else if (
+    AR_SYMBOL_NAMES.has(rawName) ||
+    (archiveKind === "regular" && rawName === "/<ECSYMBOLS>/")
+  )
     name = { kind: "symbol-table", value: rawName };
   else if (rawName.startsWith("#1/")) {
     const length = numberField(rawName.slice(3), 10);
@@ -96,7 +103,7 @@ export const readArHeader = (
   return ok({
     name,
     size,
-    mtime: numberField(field(16, 28), 10),
+    mtime: numberField(field(16, 28), 10, true),
     uid: numberField(field(28, 34), 10),
     gid: numberField(field(34, 40), 10),
     mode: numberField(field(40, 48), 8),
@@ -116,15 +123,17 @@ type ArNameLookup = Result<Buffer, { readonly kind: "reference" }>;
 /**
  * Each admitted table owns its parsed entries, including malformed ones.
  * GNU entries end with "/\n". The Microsoft PE/COFF archive format stores
- * NUL-terminated names instead, so a table whose final byte is NUL uses that
- * convention for every entry.
+ * NUL-terminated names instead, so a table whose final name ends with NUL uses
+ * that convention for every entry. llvm-lib and lld-link pad an odd-length
+ * table with one newline inside its declared size, after that final NUL.
  */
 export class ArNameTable {
   readonly #entries = new Map<number, ArNameLookup>();
   readonly #separator: number;
 
   constructor(private readonly table: Buffer) {
-    this.#separator = table.at(-1) === 0 ? 0x00 : 0x0a;
+    const final = table.at(-1) === 0x0a ? table.at(-2) : table.at(-1);
+    this.#separator = final === 0 ? 0x00 : 0x0a;
   }
 
   resolve(
@@ -177,7 +186,7 @@ export const arEntryMetadataSchema = z.strictObject({
   mode: z.int().nonnegative().nullable(),
   uid: z.int().nonnegative().nullable(),
   gid: z.int().nonnegative().nullable(),
-  mtime: z.int().nonnegative().nullable(),
+  mtime: z.int().nullable(),
   external: z.boolean(),
   nested_member_offset: z.int().nonnegative().exactOptional(),
 });

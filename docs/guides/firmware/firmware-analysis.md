@@ -8,11 +8,20 @@ that build. Binwalk and Unblob operations run only on Linux; other hosts
 report the capability as unavailable. Verification covers Linux x64.
 No device, root privilege, mount, emulation or execution of extracted programs
 is needed. Arbitrary firmware bytes do not pass native executable admission;
-select a returned ELF separately for supported Ghidra analysis. For bare-metal
-ARM M-profile and RISC-V images with a known load base, use
+select a returned ELF separately for supported Ghidra analysis. When a carved
+firmware blob has no known header or load base, run
+[`inspect_firmware_architecture_candidates`](firmware-architecture-candidates.md)
+first to inspect embedded uImage/ELF declarations, Cortex-M vector-table load
+bases, and instruction-signature margins before choosing `open_binary` inputs.
+For bare-metal ARM M-profile and RISC-V images with a known load base, use
 [`inspect_firmware_vector_table`](firmware-vector-tables.md) to decode system
 exception vectors, external IRQ handler addresses, and optional CMSIS-SVD
-interrupt bindings without opening a session.
+interrupt bindings without opening a session, and use
+[`inspect_firmware_mmio`](firmware-mmio.md) to find the peripheral addresses
+that ARM, Xtensa, RISC-V, MIPS32, PowerPC, and ARM64 images access. Once a firmware or kernel target is open in a native provider, use
+[`inspect_procedure_hardware_instructions`](hardware-instruction-channels.md) to
+extract privileged system-register, CSR, special-register, barrier, and x86 port
+I/O instructions from disassembled procedures.
 
 On Linux, Binwalk and Unblob run as REA-owned processes and require a
 procps-compatible system `ps`; see the shared
@@ -694,3 +703,14 @@ headers declare a Qualcomm hash segment is inventoried as `qualcomm-mbn` with it
 table and per program header hash offsets, while binary target resolution
 still reads it as ELF. Signatures and certificates are located, not verified,
 and hashes are not recomputed. See [Qualcomm MBN images](qualcomm-mbn-images.md).
+
+## Inspect MCUboot images
+
+`inspect-artifact` / `extract-artifact` recognize a little-endian `0x96f3b83d`
+MCUboot image (`imgtool` / Zephyr / Mynewt / ESP-IDF MCUboot builds) by magic
+and refuse legacy `0x96f3b83c` v1 images. Root facts record header sizes, load
+address, flags, version, security counter, image dependencies, inline TLV
+summaries, unverified signature metadata, and plaintext SHA-256/384/512 digest
+checks over `header + payload + protected_tlv`. Encrypted images keep
+`payload.bin` marked `encrypted` without exporting wrapped key bytes or
+permitting extraction. See [MCUboot images](mcuboot-images.md).

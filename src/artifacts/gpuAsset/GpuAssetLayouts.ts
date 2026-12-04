@@ -40,16 +40,27 @@ const DXGI_BLOCK_BYTES = new Map<number, number>([
     (id) => [id, 16] as const,
   ),
 ]);
+const dxgiRange = (first: number, last: number): number[] =>
+  Array.from({ length: last - first + 1 }, (_, index) => first + index);
+// Formats with a fixed number of bytes per texel.
 const DXGI_PIXEL_BYTES = new Map<number, number>([
-  ...[1, 2, 3, 4].map((id) => [id, 16] as const),
-  ...[9, 10, 11, 12, 13, 14].map((id) => [id, 8] as const),
-  ...[27, 28, 29, 30, 31, 32, 87, 91].map((id) => [id, 4] as const),
+  ...dxgiRange(1, 4).map((id) => [id, 16] as const),
+  ...dxgiRange(5, 8).map((id) => [id, 12] as const),
+  ...dxgiRange(9, 22).map((id) => [id, 8] as const),
+  ...[...dxgiRange(23, 47), 67, ...dxgiRange(87, 93)].map(
+    (id) => [id, 4] as const,
+  ),
+  ...[...dxgiRange(48, 59), 85, 86, 115].map((id) => [id, 2] as const),
+  ...dxgiRange(60, 65).map((id) => [id, 1] as const),
 ]);
 const DXGI_NAMES = new Map<number, string>([
   [2, "R32G32B32A32_FLOAT"],
   [10, "R16G16B16A16_FLOAT"],
   [28, "R8G8B8A8_UNORM"],
   [29, "R8G8B8A8_UNORM_SRGB"],
+  [66, "R1_UNORM"],
+  [68, "R8G8_B8G8_UNORM"],
+  [69, "G8R8_G8B8_UNORM"],
   [71, "BC1_UNORM"],
   [72, "BC1_UNORM_SRGB"],
   [74, "BC2_UNORM"],
@@ -88,6 +99,48 @@ const DDSCAPS2_VOLUME = 0x200000;
 const DDS_RESOURCE_MISC_TEXTURECUBE = 0x4;
 const D3D10_RESOURCE_DIMENSION_TEXTURE3D = 4;
 
+interface DdsStorageUnit {
+  readonly width: number;
+  readonly height: number;
+  readonly bytes: number;
+}
+
+const PACKED_RGB_PAIR: DdsStorageUnit = { width: 2, height: 1, bytes: 4 };
+const DXGI_PACKED_UNITS = new Map<number, DdsStorageUnit>([
+  [66, { width: 8, height: 1, bytes: 1 }],
+  [68, PACKED_RGB_PAIR],
+  [69, PACKED_RGB_PAIR],
+]);
+
+const ddsStorageUnit = (
+  format: number | string | null,
+  flags: number,
+  bits: number,
+): DdsStorageUnit | undefined => {
+  if (format === null) {
+    return (flags & DDPF_UNCOMPRESSED) !== 0 && bits > 0 && bits % 8 === 0
+      ? { width: 1, height: 1, bytes: bits / 8 }
+      : undefined;
+  }
+  const dxgi = typeof format === "number";
+  const blockBytes = dxgi
+    ? DXGI_BLOCK_BYTES.get(format)
+    : FOURCC_BLOCK_BYTES.get(format);
+  if (blockBytes !== undefined)
+    return { width: 4, height: 4, bytes: blockBytes };
+  if (!dxgi) {
+    return format === "RGBG" || format === "GRGB" ? PACKED_RGB_PAIR : undefined;
+  }
+  const pixelBytes = DXGI_PIXEL_BYTES.get(format);
+  return pixelBytes === undefined
+    ? DXGI_PACKED_UNITS.get(format)
+    : { width: 1, height: 1, bytes: pixelBytes };
+};
+
+/** Packed rows round up to whole storage units at every mip level. */
+const ddsRowBytes = (width: number, unit: DdsStorageUnit): number =>
+  Math.ceil(width / unit.width) * unit.bytes;
+
 /** Bytes of all mips, faces and array layers, or null when not derived. */
 const ddsExpectedBytes = (
   width: number,
@@ -95,7 +148,7 @@ const ddsExpectedBytes = (
   depth: number,
   mips: number,
   layers: number,
-  unit: { readonly block: number } | { readonly pixel: number } | undefined,
+  unit: DdsStorageUnit | undefined,
 ): number | null => {
   if (unit === undefined) return null;
   let total = 0;
@@ -103,10 +156,7 @@ const ddsExpectedBytes = (
     const w = Math.max(1, width >>> level);
     const h = Math.max(1, height >>> level);
     const d = Math.max(1, depth >>> level);
-    total +=
-      ("block" in unit
-        ? Math.ceil(w / 4) * Math.ceil(h / 4) * unit.block
-        : w * h * unit.pixel) * d;
+    total += ddsRowBytes(w, unit) * Math.ceil(h / unit.height) * d;
   }
   total *= layers;
   return Number.isSafeInteger(total) ? total : null;
@@ -158,30 +208,15 @@ export const ddsLayout = (
         ? 6
         : 1;
   const layers = faces * (dx10 === null ? 1 : Math.max(1, dx10.array_size));
-  const unit =
-    dx10 !== null
-      ? DXGI_BLOCK_BYTES.has(dx10.dxgi_format)
-        ? { block: DXGI_BLOCK_BYTES.get(dx10.dxgi_format)! }
-        : DXGI_PIXEL_BYTES.has(dx10.dxgi_format)
-          ? { pixel: DXGI_PIXEL_BYTES.get(dx10.dxgi_format)! }
-          : undefined
-      : fourCc !== null
-        ? FOURCC_BLOCK_BYTES.has(fourCc)
-          ? { block: FOURCC_BLOCK_BYTES.get(fourCc)! }
-          : undefined
-        : (pfFlags & DDPF_UNCOMPRESSED) !== 0 &&
-            u32(88) % 8 === 0 &&
-            u32(88) > 0
-          ? { pixel: u32(88) / 8 }
-          : undefined;
-  // Uncompressed rows may be padded to a declared pitch. Derive a size only
-  // when the pitch, if declared, equals the unpadded row.
+  const unit = ddsStorageUnit(dx10?.dxgi_format ?? fourCc, pfFlags, u32(88));
+  // Linear rows may be padded to a declared pitch. Derive a size only when
+  // the pitch, if declared, equals the unpadded row.
   const pitchDeclared = (u32(8) & DDSD_PITCH) !== 0;
   const rowsUnpadded =
     unit === undefined ||
-    "block" in unit ||
+    unit.height > 1 ||
     !pitchDeclared ||
-    u32(20) === width * unit.pixel;
+    u32(20) === ddsRowBytes(width, unit);
   const expected =
     mips === undefined || !rowsUnpadded
       ? null
@@ -194,6 +229,14 @@ export const ddsLayout = (
     extent = expected > payloadBytes ? "truncated" : "trailing-bytes";
     limitations.push(
       `DDS payload holds ${String(payloadBytes)} byte(s) but its declared dimensions, mips and format need ${String(expected)}; the file is ${extent === "truncated" ? "truncated" : "followed by undeclared bytes"}.`,
+    );
+  }
+  // Every DDS surface holds at least one texel, so an empty payload is short
+  // even when the format's exact size is not derived.
+  if (expected === null && payloadBytes === 0) {
+    extent = "truncated";
+    limitations.push(
+      "DDS payload holds 0 bytes but the header declares at least one texel; the file is truncated.",
     );
   }
   if (expected === null)
@@ -268,6 +311,8 @@ const indexOf = (value: unknown): number | undefined =>
   Number.isSafeInteger(value) && (value as number) >= 0
     ? (value as number)
     : undefined;
+const isDataUri = (value: unknown): boolean =>
+  typeof value === "string" && /^data:/iu.test(value);
 
 const readGlbJsonChunk = async (
   read: AssetRead,
@@ -411,11 +456,12 @@ export const glbLayout = async (
       unresolvedImages++;
       return;
     }
-    // An image named by URI is outside the GLB, not one of its regions.
+    // A data URI carries the image in the JSON chunk; any other URI names
+    // a companion file outside the GLB, not one of its regions.
     if (imageRecord["bufferView"] === undefined) {
-      // Only a URI string establishes an external source.
-      if (typeof imageRecord["uri"] === "string") externalImages++;
-      else unresolvedImages++;
+      if (typeof imageRecord["uri"] === "string") {
+        if (!isDataUri(imageRecord["uri"])) externalImages++;
+      } else unresolvedImages++;
       return;
     }
     const viewIndex = indexOf(imageRecord["bufferView"]);
@@ -429,9 +475,10 @@ export const glbLayout = async (
     const buffer =
       bufferIndex === undefined ? undefined : asRecord(buffers[bufferIndex]);
     // glTF 2.0 GLB: only buffers[0] without a uri is the BIN chunk. A buffer
-    // with a uri is external, so its images are not GLB regions either.
+    // with a data URI is embedded in the JSON chunk; any other uri is
+    // external, so its images are not GLB regions either.
     if (buffer !== undefined && typeof buffer["uri"] === "string") {
-      externalImages++;
+      if (!isDataUri(buffer["uri"])) externalImages++;
       return;
     }
     const start =
@@ -527,6 +574,12 @@ export const ktxLayout = async (
   const faces = field(9);
   const levels = field(10);
   const keyValueBytes = field(11);
+  const internalFormat = field(3);
+  // KTX 1.0 packs every OES paletted mip into one imageSize block.
+  const storedLevels =
+    internalFormat >= 0x8b90 && internalFormat <= 0x8b99
+      ? 1
+      : Math.max(1, levels);
   if (levels > MAX_LEVELS)
     throw malformed("ktx", `KTX declares ${String(levels)} mip levels`, 56);
   const regions: GpuAssetRegion[] = [];
@@ -540,10 +593,10 @@ export const ktxLayout = async (
     });
   let at = 64 + keyValueBytes;
   let levelsRead = 0;
-  // Each level is a uint32 imageSize, then its images. A non-array cube map
+  // Each stored block is a uint32 imageSize, then its images. A non-array cube map
   // declares one face's size and stores six faces, each padded to 4 bytes.
   const cube = faces === 6 && arrayElements === 0;
-  for (let level = 0; level < Math.max(1, levels); level++) {
+  for (let level = 0; level < storedLevels; level++) {
     const sizeBytes = await read(at, 4);
     if (sizeBytes.length < 4) break;
     const imageSize = u32(sizeBytes, 0);
@@ -561,12 +614,12 @@ export const ktxLayout = async (
     at += 4 + stored + ((4 - (stored % 4)) % 4);
   }
   const fit = fitRegions("KTX", regions, fileSize, at);
-  if (levelsRead < Math.max(1, levels))
+  if (levelsRead < storedLevels)
     fit.limitations.push(
-      `KTX declares ${String(Math.max(1, levels))} mip level(s) but the file ends at ${String(fileSize)} after ${String(levelsRead)}; the file is truncated.`,
+      `KTX requires ${String(storedLevels)} image data block(s) but the file ends at ${String(fileSize)} after ${String(levelsRead)}; the file is truncated.`,
     );
   const extent: AssetExtent =
-    levelsRead < Math.max(1, levels) ? "truncated" : fit.extent;
+    levelsRead < storedLevels ? "truncated" : fit.extent;
   return {
     metadata: {
       kind: "ktx",
@@ -574,7 +627,7 @@ export const ktxLayout = async (
       gl_type: field(0),
       gl_type_size: field(1),
       gl_format: field(2),
-      gl_internal_format: field(3),
+      gl_internal_format: internalFormat,
       gl_base_internal_format: field(4),
       pixel_width: field(5),
       pixel_height: field(6),

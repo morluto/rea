@@ -28,7 +28,6 @@ import {
 import {
   commitBrowserScenarioNormalization,
   digestNormalizedScenarioValue,
-  normalizeScenarioValue,
 } from "./browserScenarioNormalization.js";
 
 const scenarioEventsValueSchema = z.strictObject({
@@ -377,6 +376,32 @@ const compareStepArtifacts = (
   ];
 };
 
+const artifactDifference = (
+  artifact: BrowserScenarioArtifactKind,
+  status: BrowserScenarioArtifactDiff["status"],
+  beforeState: BrowserScenarioEvidenceState,
+  afterState: BrowserScenarioEvidenceState,
+  beforeSha256: string | null,
+  afterSha256: string | null,
+  reason?: string,
+): ComparableArtifact => ({
+  artifact,
+  status,
+  diff: {
+    artifact,
+    status,
+    before_state: beforeState,
+    after_state: afterState,
+    before_sha256: beforeSha256,
+    after_sha256: afterSha256,
+    reason:
+      reason ??
+      (status === "unknown"
+        ? `Artifact coverage is not comparable (${beforeState} before, ${afterState} after).`
+        : null),
+  },
+});
+
 const compareScenarioEvents = (
   input: CompareCapturedValuesInput<{
     readonly events: readonly unknown[];
@@ -400,20 +425,12 @@ const compareScenarioEvents = (
     afterState === "captured" &&
     beforeValue !== undefined &&
     afterValue !== undefined;
-  const ordinaryBeforeDigest =
-    beforeValue === undefined
+  const ordinaryEventsDigest = (value: typeof beforeValue) =>
+    value === undefined
       ? null
-      : digestCanonicalValue(
-          normalizeScenarioValue(beforeValue.events, "events", input.rules),
-          "Browser scenario",
-        );
-  const ordinaryAfterDigest =
-    afterValue === undefined
-      ? null
-      : digestCanonicalValue(
-          normalizeScenarioValue(afterValue.events, "events", input.rules),
-          "Browser scenario",
-        );
+      : digestNormalizedScenarioValue(value.events, "events", input.rules);
+  const ordinaryBeforeDigest = ordinaryEventsDigest(beforeValue);
+  const ordinaryAfterDigest = ordinaryEventsDigest(afterValue);
   const beforeSha256 =
     beforeState === "captured" && beforeValue !== undefined
       ? digestScenarioEvents(beforeValue, ordinaryBeforeDigest)
@@ -423,58 +440,29 @@ const compareScenarioEvents = (
       ? digestScenarioEvents(afterValue, ordinaryAfterDigest)
       : null;
   const changedOrdinaryEvents =
-    isCaptured && ordinaryBeforeDigest !== ordinaryAfterDigest;
-  if (changedOrdinaryEvents && input.familyIncomparableReason === undefined)
-    return {
-      artifact: input.artifact,
-      status: "changed",
-      diff: {
-        artifact: input.artifact,
-        status: "changed",
-        before_state: beforeState,
-        after_state: afterState,
-        before_sha256: beforeSha256,
-        after_sha256: afterSha256,
-        reason: input.incomparableReason ?? null,
-      },
-    };
-  if (
-    !isCaptured ||
-    input.incomparableReason !== undefined ||
-    input.familyIncomparableReason !== undefined
-  )
-    return {
-      artifact: input.artifact,
-      status: "unknown",
-      diff: {
-        artifact: input.artifact,
-        status: "unknown",
-        before_state: beforeState,
-        after_state: afterState,
-        before_sha256: beforeSha256,
-        after_sha256: afterSha256,
-        reason:
-          input.incomparableReason ??
-          `Artifact coverage is not comparable (${beforeState} before, ${afterState} after).`,
-      },
-    };
-  if (beforeSha256 === null || afterSha256 === null)
-    throw new TypeError("Captured event digest refinement failed");
-  if (beforeSha256 === afterSha256)
-    return { artifact: input.artifact, status: "unchanged", diff: null };
-  return {
-    artifact: input.artifact,
-    status: "changed",
-    diff: {
-      artifact: input.artifact,
-      status: "changed",
-      before_state: beforeState,
-      after_state: afterState,
-      before_sha256: beforeSha256,
-      after_sha256: afterSha256,
-      reason: null,
-    },
-  };
+    isCaptured &&
+    ordinaryBeforeDigest !== ordinaryAfterDigest &&
+    input.familyIncomparableReason === undefined;
+  const incomparable =
+    !changedOrdinaryEvents &&
+    (!isCaptured ||
+      input.incomparableReason !== undefined ||
+      input.familyIncomparableReason !== undefined);
+  if (!changedOrdinaryEvents && !incomparable) {
+    if (beforeSha256 === null || afterSha256 === null)
+      throw new TypeError("Captured event digest refinement failed");
+    if (beforeSha256 === afterSha256)
+      return { artifact: input.artifact, status: "unchanged", diff: null };
+  }
+  return artifactDifference(
+    input.artifact,
+    incomparable ? "unknown" : "changed",
+    beforeState,
+    afterState,
+    beforeSha256,
+    afterSha256,
+    input.incomparableReason,
+  );
 };
 
 const digestScenarioEvents = (
@@ -531,45 +519,27 @@ const compareCapturedValues = <Value>(
     afterState === "captured" && after.state === "captured"
       ? digestNormalizedScenarioValue(project(after.value), artifact, rules)
       : null;
-  if (
+  const incomparable =
     beforeState !== "captured" ||
     afterState !== "captured" ||
     before.state !== "captured" ||
     after.state !== "captured" ||
-    input.incomparableReason !== undefined
-  )
-    return {
-      artifact,
-      status: "unknown",
-      diff: {
-        artifact,
-        status: "unknown",
-        before_state: beforeState,
-        after_state: afterState,
-        before_sha256: beforeSha256,
-        after_sha256: afterSha256,
-        reason:
-          input.incomparableReason ??
-          `Artifact coverage is not comparable (${beforeState} before, ${afterState} after).`,
-      },
-    };
-  if (beforeSha256 === null || afterSha256 === null)
-    throw new TypeError("Captured artifact digest refinement failed");
-  if (beforeSha256 === afterSha256)
-    return { artifact, status: "unchanged", diff: null };
-  return {
+    input.incomparableReason !== undefined;
+  if (!incomparable) {
+    if (beforeSha256 === null || afterSha256 === null)
+      throw new TypeError("Captured artifact digest refinement failed");
+    if (beforeSha256 === afterSha256)
+      return { artifact, status: "unchanged", diff: null };
+  }
+  return artifactDifference(
     artifact,
-    status: "changed",
-    diff: {
-      artifact,
-      status: "changed",
-      before_state: beforeState,
-      after_state: afterState,
-      before_sha256: beforeSha256,
-      after_sha256: afterSha256,
-      reason: null,
-    },
-  };
+    incomparable ? "unknown" : "changed",
+    beforeState,
+    afterState,
+    beforeSha256,
+    afterSha256,
+    input.incomparableReason,
+  );
 };
 
 const joinIncomparableReasons = (

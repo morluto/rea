@@ -28,6 +28,20 @@ const scanCommentEnd = (text: string, index: number): number | undefined => {
   return watCommentEnd(text, index);
 };
 
+const skipWatTrivia = (form: string, start: number, end: number): number => {
+  let i = start;
+  while (i < end) {
+    if (isWatWhitespace(form, i)) {
+      i++;
+      continue;
+    }
+    const commentEnd = scanCommentEnd(form, i);
+    if (commentEnd === undefined) break;
+    i = commentEnd;
+  }
+  return i;
+};
+
 const scanNestedFormEnd = (form: string, start: number): number => {
   let depth = 1;
   let i = start + 1;
@@ -65,18 +79,12 @@ const splitParts = (form: string, maximumBytes?: number): readonly string[] => {
     new WasmInterfaceBudget(maximumBytes);
   let remaining = limit;
   const items: string[] = [];
-  let i = 1;
   const last = form.length - 1;
-  while (i < last) {
-    if (isWatWhitespace(form, i)) {
-      i++;
-      continue;
-    }
-    const commentEnd = scanCommentEnd(form, i);
-    if (commentEnd !== undefined) {
-      i = commentEnd;
-      continue;
-    }
+  for (
+    let i = skipWatTrivia(form, 1, last);
+    i < last;
+    i = skipWatTrivia(form, i, last)
+  ) {
     const start = i;
     const code = form.charCodeAt(i);
     if (code === 0x22) {
@@ -420,24 +428,13 @@ const appendExportEntry = (ctx: DecoderContext, formIndex: number): void => {
 
 /** Read only the leading WAT form keyword without splitting or retaining children. */
 const readFormHead = (form: string): string | undefined => {
-  let i = 1;
   const last = form.length - 1;
-  while (i < last) {
-    if (isWatWhitespace(form, i)) {
-      i++;
-      continue;
-    }
-    const commentEnd = scanCommentEnd(form, i);
-    if (commentEnd !== undefined) {
-      i = commentEnd;
-      continue;
-    }
-    const code = form.charCodeAt(i);
-    if (code === 0x22 || code === 0x28) return undefined;
-    const end = scanAtomEnd(form, i);
-    return end > i ? form.slice(i, end) : undefined;
-  }
-  return undefined;
+  const i = skipWatTrivia(form, 1, last);
+  if (i >= last) return undefined;
+  const code = form.charCodeAt(i);
+  if (code === 0x22 || code === 0x28) return undefined;
+  const end = scanAtomEnd(form, i);
+  return end > i ? form.slice(i, end) : undefined;
 };
 
 /** Resolve index spaces at the producer, not from retained raw WAT in consumers. */

@@ -1375,6 +1375,32 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
       ),
     ),
   ),
+  "rea-firmware-mmio": inProcess(
+    covered(
+      test(
+        "tests/boundary/mcp/firmwareMmioLiteralPoolMcpCli.test.ts",
+        "disassembles Thumb literal-pool MMIO loads with CLI and advertised MCP parity",
+      ),
+      test(
+        "tests/boundary/mcp/firmwareMmioSplitImmediateMcpCli.test.ts",
+        "disassembles RISC-V split-immediate MMIO accesses with CLI and advertised MCP parity and enforces max_file_bytes",
+      ),
+    ),
+    covered(
+      test(
+        "src/firmware/mmio/FirmwareMmioLiteralPoolProvider.test.ts",
+        "honors cancellation during literal-pool scanning and returns typed failures",
+      ),
+      test(
+        "src/firmware/mmio/FirmwareMmioProvider.test.ts",
+        "returns typed resource, integrity, and cancellation failures",
+      ),
+      test(
+        "src/application/binaryDiagnostics/FirmwareMmioService.test.ts",
+        "retains the validated report on late cancellation",
+      ),
+    ),
+  ),
   "rea-firmware-vector-table": inProcess(
     covered(
       test(
@@ -1932,6 +1958,24 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
       ),
     ),
     typedFailures("tests/boundary/filesystem/windowsShortcut.test.ts"),
+  ),
+  "rea-firmware-architecture-candidates": inProcess(
+    covered(
+      test(
+        "tests/boundary/mcp/firmwareArchitectureCandidatesMcpCli.test.ts",
+        "executes inspect_firmware_architecture_candidates with CLI and advertised MCP parity",
+      ),
+    ),
+    covered(
+      test(
+        "src/application/binaryDiagnostics/FirmwareArchitectureCandidatesService.test.ts",
+        "retains completed Evidence and caller selections on late cancellation",
+      ),
+      test(
+        "tests/boundary/mcp/firmwareArchitectureCandidatesMcpCli.test.ts",
+        "returns typed resource and cancellation failures",
+      ),
+    ),
   ),
   rizin: {
     ownership: "process",

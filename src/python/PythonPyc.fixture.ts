@@ -146,6 +146,13 @@ export const marshalCode = (
   return concat(...parts);
 };
 
+/** A timestamp-header pyc with independently selected magic and code layout. */
+export const pythonPycWithCode = (
+  magic: number,
+  layout: PythonPycCodeLayout,
+  fields: FixtureCodeFields = {},
+): Buffer => concat(pythonPycHeader(magic), marshalCode(layout, fields));
+
 /** Complete pyc with a module code object and optional nested function. */
 export const pythonPycFixture = (
   layout: PythonPycCodeLayout = "py311",

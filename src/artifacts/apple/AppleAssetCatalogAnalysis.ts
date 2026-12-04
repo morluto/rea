@@ -18,10 +18,10 @@ import {
   sameArtifactSourceIdentity,
   type ArtifactEntry,
   type ArtifactReaderTraversal,
-  DirectoryArtifactReader,
+  type DirectoryArtifactReader,
   translateArtifactFailure,
-  translateArtifactOperationFailure,
 } from "../../resources/index.js";
+import { withBundleReader } from "./AppleBundleReaderOperation.js";
 import { InternalInvariantError } from "../../domain/internalInvariant.js";
 import { ProviderAdapterError } from "../../domain/providerAdapterError.js";
 import { ARTIFACT_GRAPH_PROVIDER } from "../../domain/investigationProviders.js";
@@ -271,7 +271,6 @@ const collectAssetCatalogs = async (input: {
   readonly assetUtilLauncher?: AssetUtilLauncher;
 }) => {
   const { outputBytes } = input;
-  const reader = new DirectoryArtifactReader(input.bundlePath);
   const catalogs: {
     path: string;
     sha256: string;
@@ -282,80 +281,60 @@ const collectAssetCatalogs = async (input: {
   let symlinks = 0;
   let firstSymlink: string | undefined;
   let retainedOutputBytes = 0;
-  let outcome: { kind: "completed" } | { kind: "failed"; cause: unknown } = {
-    kind: "completed",
-  };
-  try {
-    for await (const entry of declaredArtifactEntries(reader, input.signal, {
-      onCoverage: traversal.record,
-      onOmission: (omission) => {
-        traversal.omit(omission);
-        const { path, kind } = omission;
-        if (path.split("/").at(-1) === "Assets.car")
-          uninspected.push(`${path} (${kind})`);
-      },
-    })) {
-      if (
-        entry.kind === "symlink" &&
-        entry.path.split("/").at(-1) !== "Assets.car"
-      ) {
-        symlinks += 1;
-        firstSymlink ??= entry.path;
+  await withBundleReader(
+    "inspect_asset_catalog",
+    input.resources,
+    input.bundlePath,
+    async (reader) => {
+      for await (const entry of declaredArtifactEntries(reader, input.signal, {
+        onCoverage: traversal.record,
+        onOmission: (omission) => {
+          traversal.omit(omission);
+          const { path, kind } = omission;
+          if (path.split("/").at(-1) === "Assets.car")
+            uninspected.push(`${path} (${kind})`);
+        },
+      })) {
+        if (
+          entry.kind === "symlink" &&
+          entry.path.split("/").at(-1) !== "Assets.car"
+        ) {
+          symlinks += 1;
+          firstSymlink ??= entry.path;
+        }
+        // Reader paths are `/`-separated; only an entry named exactly
+        // Assets.car is a compiled catalog, not e.g. NotAssets.car.
+        if (entry.path.split("/").at(-1) !== "Assets.car") continue;
+        if (entry.kind !== "file") {
+          uninspected.push(`${entry.path} (${entry.kind})`);
+          continue;
+        }
+        // Every catalog's JSON is retained, so each run may capture only the
+        // stdout the earlier catalogs left of the one selected budget.
+        const stdoutBytes = outputBytes - retainedOutputBytes;
+        const inspected = await inspectAssetCatalogEntry({
+          reader,
+          entry,
+          runAssetUtil:
+            input.runAssetUtil ??
+            ((path, signal) =>
+              runAssetUtil(
+                path,
+                input.environment,
+                { stdout: stdoutBytes, stderr: outputBytes },
+                signal,
+                input.assetUtilLauncher,
+              )),
+          outputBytes,
+          outputLimit: input.outputLimit,
+          resources: input.resources,
+          ...(input.signal === undefined ? {} : { signal: input.signal }),
+        });
+        retainedOutputBytes += inspected.metadataBytes;
+        catalogs.push(inspected.catalog);
       }
-      // Reader paths are `/`-separated; only an entry named exactly
-      // Assets.car is a compiled catalog, not e.g. NotAssets.car.
-      if (entry.path.split("/").at(-1) !== "Assets.car") continue;
-      if (entry.kind !== "file") {
-        uninspected.push(`${entry.path} (${entry.kind})`);
-        continue;
-      }
-      // Every catalog's JSON is retained, so each run may capture only the
-      // stdout the earlier catalogs left of the one selected budget.
-      const stdoutBytes = outputBytes - retainedOutputBytes;
-      const inspected = await inspectAssetCatalogEntry({
-        reader,
-        entry,
-        runAssetUtil:
-          input.runAssetUtil ??
-          ((path, signal) =>
-            runAssetUtil(
-              path,
-              input.environment,
-              { stdout: stdoutBytes, stderr: outputBytes },
-              signal,
-              input.assetUtilLauncher,
-            )),
-        outputBytes,
-        outputLimit: input.outputLimit,
-        resources: input.resources,
-        ...(input.signal === undefined ? {} : { signal: input.signal }),
-      });
-      retainedOutputBytes += inspected.metadataBytes;
-      catalogs.push(inspected.catalog);
-    }
-  } catch (cause: unknown) {
-    outcome = { kind: "failed", cause };
-  }
-  const released = await input.resources.release({
-    kind: "reader",
-    reader,
-    resource: input.bundlePath,
-  });
-  if (released.kind === "failed") {
-    if (outcome.kind === "failed" && outcome.cause instanceof AnalysisError) {
-      const cleanup = translateArtifactOperationFailure(
-        "inspect_asset_catalog",
-        input.resources.cleanupFailure({ kind: "completed" }, [released]),
-      );
-      throw analysisErrorWithCleanupDependencies(
-        outcome.cause,
-        cleanup,
-        "inspect_asset_catalog",
-      );
-    }
-    throw input.resources.cleanupFailure(outcome, [released]);
-  }
-  if (outcome.kind === "failed") throw outcome.cause;
+    },
+  );
   if (symlinks > 0)
     traversal.record({
       // Source entries are represented even when their link targets were not

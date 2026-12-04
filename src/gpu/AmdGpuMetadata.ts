@@ -231,15 +231,6 @@ export const readAmdMetadata = (
       "bytes",
     );
   const strings = preflight(bytes, keys, budget, limits);
-  const stringValue = (value: unknown): string => {
-    if (
-      !(value instanceof Uint8Array) ||
-      value.buffer !== bytes.buffer ||
-      !strings.has(`${value.byteOffset}:${value.byteLength}`)
-    )
-      return rejectGpu("AMDGPU metadata map key is not a string");
-    return utf8.decode(value);
-  };
   // rawStrings avoids the standard decoder's native UTF-8 path stripping a
   // leading BOM. The preflight retains original type tags, so binary values
   // cannot accidentally become strings during this bounded in-place walk.
@@ -247,7 +238,7 @@ export const readAmdMetadata = (
     if (value instanceof Uint8Array)
       return value.buffer === bytes.buffer &&
         strings.has(`${value.byteOffset}:${value.byteLength}`)
-        ? stringValue(value)
+        ? utf8.decode(value)
         : value;
     if (Array.isArray(value)) {
       for (let index = 0; index < value.length; index++)

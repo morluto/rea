@@ -15,6 +15,8 @@ import {
 import {
   buildProductArchive,
   buildXar,
+  appleDoubleHardLinkMembers,
+  appleDoubleResourceFork,
   gzipCpio,
   truncatedPkgHeader,
 } from "../../src/artifacts/macosPkg/MacosPkg.fixture.js";
@@ -104,26 +106,14 @@ cliTest(
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-macos-pkg-hardlinks-");
     const source = join(root, "hardlinks.pkg");
-    const linked = { mode: 0o100644, device: 7, inode: 12, links: 2 };
-    // AppleDouble v2, one resource-fork descriptor and one byte of metadata.
-    const metadata = Buffer.from(
-      "0005160700020000" + "00".repeat(16) + "00010000000200000026000000017a",
-      "hex",
-    );
+    const metadata = appleDoubleResourceFork();
     await writeFile(
       source,
       buildXar({
         files: [
           {
             path: "Payload",
-            bytes: gzipCpio([
-              { ...linked, uid: 1, name: "ordinary", data: Buffer.from("A") },
-              { ...linked, uid: 1, name: "._ordinary" },
-              { ...linked, name: "._base", data: metadata },
-              { ...linked, name: "./base" },
-              { ...linked, name: "alias", data: Buffer.from("C") },
-              { ...linked, name: "._alias" },
-            ]),
+            bytes: gzipCpio(appleDoubleHardLinkMembers(metadata)),
           },
         ],
       }),

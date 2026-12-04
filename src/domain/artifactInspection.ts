@@ -487,6 +487,28 @@ const formatProbes = (
         authority: "artifact-bytes",
       },
     ];
+  if (format === "mcuboot") {
+    const rootMeta = inventory.occurrences.find(
+      (row) => row.logical_path === ".",
+    )?.format_metadata;
+    const uncompressed = rootMeta?.kind === "mcuboot" && !rootMeta.compressed;
+    return uncompressed &&
+      inventory.occurrences.some(
+        (row) =>
+          row.format_metadata?.kind === "mcuboot-entry" &&
+          row.format_metadata.role === "payload" &&
+          !row.encrypted,
+      )
+      ? [
+          {
+            operation: "open_binary",
+            rationale:
+              'Extract payload.bin with extract_artifact, then open it as raw-binary (for ARM Cortex-M firmware, supply architecture: "arm", architecture_variant, and base_address set to ih_load_addr when ram-load is set or slot_base + header_size for XIP).',
+            authority: "native-analysis-provider",
+          },
+        ]
+      : [];
+  }
   if (format === "android-dtbo") return androidDtboProbes(inventory);
   if (format === "directory") return directoryProbes(inventory);
   if (format === "pe")

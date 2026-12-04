@@ -35,6 +35,7 @@ import {
 import type { SetupClient } from "./SupportedClients.js";
 import { readJunieLocationBlock } from "./JunieClientSettings.js";
 import { mastracodeMcpDisabledPolicy } from "./MastraCodeSettings.js";
+import { readVibeMcpPolicyBlock } from "./VibeClientSettings.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 
 type SettingsSource = { path: string; document: ClientConfigurationDocument };
@@ -182,6 +183,12 @@ export const readClientPolicyBlock = async (
     return readOpenCodePolicyBlock(client, platform, resources);
   if (client.name === "mastracode")
     return ok(mastracodeMcpDisabledPolicy(launcherEnvironment));
+  if (client.name === "vibe")
+    return readVibeMcpPolicyBlock(
+      client.configPath,
+      userDocument,
+      launcherEnvironment,
+    );
   if (client.name !== "gemini_cli" || client.geminiSettings === undefined)
     return ok(undefined);
   const settings = client.geminiSettings;

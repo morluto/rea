@@ -167,6 +167,9 @@ const PATH_SCOPES = {
     "src/artifacts/Image4ArtifactReader*.ts",
     "src/domain/apple/image4*.ts",
     "docs/guides/apple/image4-containers.md",
+    "src/artifacts/MqlProgramArtifactReader*.ts",
+    "src/domain/mqlProgram*.ts",
+    "docs/guides/artifacts/mql-programs.md",
     "src/artifacts/MegaDriveRomArtifactReader*.ts",
     "src/domain/megaDriveRom*.ts",
     "src/artifacts/N64RomArtifactReader*.ts",
@@ -230,7 +233,7 @@ const PATH_SCOPES = {
     // Both host compilers must be exercised when their installation, options,
     // or entrypoints change; Linux's accelerated checker cannot stand in for Go.
     "scripts/run-typescript.*",
-    "scripts/run-turbo.mjs",
+    "scripts/run-turbo.*",
     "turbo.json",
     "tsconfig.json",
     "tsconfig.build.json",
@@ -335,6 +338,7 @@ const PATH_SCOPES = {
     "tests/boundary/filesystem/safeOutputTree.test.ts",
     "tests/boundary/filesystem/safeOutputTreePublication.test.ts",
     "tests/boundary/providers/native/artifactProvider.archiveSafety.test.ts",
+    "tests/boundary/providers/native/artifactExtractionWindowsNames.test.ts",
     "tests/boundary/providers/native/artifactProvider.extractionCompleteness.test.ts",
     "tests/boundary/filesystem/setupUnavailableProvider.test.ts",
     "tests/boundary/filesystem/windowsNpxRegistration.test.ts",
@@ -886,3 +890,7 @@ export const MANUAL_VERIFIERS = [
   "scripts/lib/ghidra-*-snapshot-e2e.mjs",
   "scripts/lib/real-ghidra-snapshot-lifecycle.mjs",
 ];
+
+// The OpenCode verifier also runs in the pull-request registration workflow.
+// Keep edits to it out of the manual-only verifier path.
+export const AUTOMATIC_VERIFIERS = ["scripts/verify-opencode-client.mjs"];

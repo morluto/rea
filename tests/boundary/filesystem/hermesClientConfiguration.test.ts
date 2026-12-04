@@ -171,7 +171,9 @@ describe("Hermes inherited registration removal", () => {
         detail: expect.stringContaining("inherited from a YAML merge"),
       });
       expect(await readFile(path, "utf8")).toBe(original);
-      await expect(readFile(`${path}.rea.backup`, "utf8")).rejects.toThrow();
+      await expect(
+        readFile(`${path}.rea.backup`, "utf8"),
+      ).rejects.toMatchObject({ code: "ENOENT" });
     },
   );
 
@@ -590,8 +592,10 @@ describe("Hermes YAML shape diagnostics", () => {
       expect(await readFile(cursor, "utf8")).toBe(cursorOriginal);
       await expect(
         readFile(`${client.configPath}.rea.backup`, "utf8"),
-      ).rejects.toThrow();
-      await expect(readFile(`${cursor}.rea.backup`, "utf8")).rejects.toThrow();
+      ).rejects.toMatchObject({ code: "ENOENT" });
+      await expect(
+        readFile(`${cursor}.rea.backup`, "utf8"),
+      ).rejects.toMatchObject({ code: "ENOENT" });
     },
   );
 });
@@ -753,7 +757,7 @@ mcp_servers:
       expect(await readFile(client.configPath, "utf8")).toBe(original);
       await expect(
         readFile(`${client.configPath}.rea.backup`, "utf8"),
-      ).rejects.toThrow();
+      ).rejects.toMatchObject({ code: "ENOENT" });
     },
   );
 
@@ -776,7 +780,7 @@ describe("Hermes YAML empty configurations", () => {
     expect(await readFile(client.configPath, "utf8")).toBe(original);
     await expect(
       readFile(`${client.configPath}.rea.backup`, "utf8"),
-    ).rejects.toThrow();
+    ).rejects.toMatchObject({ code: "ENOENT" });
   });
 
   it.each([

@@ -239,7 +239,8 @@ export const decodeLzma1Alone = (
       ? refusal(
           "output-limit",
           `Decompressed output exceeds the ${String(bound)} byte budget.`,
-          { maximum: bound, required: BigInt(bound) + 1n },
+          // Without a declared size the full output is unknown.
+          { maximum: bound },
         )
       : refusal(
           "malformed",

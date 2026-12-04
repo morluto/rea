@@ -32,10 +32,10 @@ import type { WithAdmittedAnalysis } from "../../../src/server/analysisAdmission
 import { createToolResultDelivery } from "../../../src/server/toolResult.js";
 import { mcpResponseOverflowProjection } from "../../../src/server/ToolResultDelivery.js";
 import {
-  MINIMUM_RESPONSE_BYTES,
   nodeStringCeilingRecovery,
   stdioResponseBudgetRecovery,
 } from "../../../src/config/mcpResponseBudget.js";
+import { MINIMUM_RESPONSE_BYTES } from "../../../src/domain/analysisResourceLimits.js";
 import {
   MCP_RESULT_STRING_LIMIT,
   NODE_MAX_STRING_LENGTH,

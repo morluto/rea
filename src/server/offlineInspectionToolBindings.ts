@@ -6,12 +6,14 @@ import type { BinaryHardeningService } from "../application/binaryDiagnostics/Bi
 import type { ByteEntropyService } from "../application/binaryDiagnostics/ByteEntropyService.js";
 import type { DevicetreeService } from "../application/binaryDiagnostics/DevicetreeService.js";
 import type { EspNvsService } from "../application/binaryDiagnostics/EspNvsService.js";
+import type { FirmwareMmioService } from "../application/binaryDiagnostics/FirmwareMmioService.js";
 import type { FirmwareVectorTableService } from "../application/binaryDiagnostics/FirmwareVectorTableService.js";
 import type { DwarfUnitsService } from "../application/binaryDiagnostics/DwarfUnitsService.js";
 import type { ElfDebugLinkService } from "../application/binaryDiagnostics/ElfDebugLinkService.js";
 import type { ElfDependenciesService } from "../application/binaryDiagnostics/ElfDependenciesService.js";
 import type { ElfNotesService } from "../application/binaryDiagnostics/ElfNotesService.js";
 import type { ElfUnwindRangesService } from "../application/binaryDiagnostics/ElfUnwindRangesService.js";
+import type { FirmwareArchitectureCandidatesService } from "../application/binaryDiagnostics/FirmwareArchitectureCandidatesService.js";
 import type { KernelBuildConfigService } from "../application/binaryDiagnostics/KernelBuildConfigService.js";
 import type { KernelModuleService } from "../application/binaryDiagnostics/KernelModuleService.js";
 import type { LabviewArtifactService } from "../application/labview/LabviewArtifactService.js";
@@ -68,7 +70,7 @@ export const OFFLINE_INSPECTION_TOOL_BINDINGS = {
   peResources: ((service) => ({
     inspect_pe_resources: {
       admission: "application",
-      run: (input, options) => service.inspect(input, options),
+      summary: (input, options) => service.inspect(input, options),
     },
   })) satisfies Bind<PeResourcesService>,
   labviewArtifact: ((service) => ({
@@ -176,7 +178,7 @@ export const OFFLINE_INSPECTION_TOOL_BINDINGS = {
   peImports: ((service) => ({
     inspect_pe_imports: {
       admission: "sdk",
-      run: (input, options) => service.inspect(input, options),
+      summary: (input, options) => service.inspect(input, options),
     },
   })) satisfies Bind<PeImportsService>,
   windowsShortcut: ((service) => ({
@@ -185,6 +187,12 @@ export const OFFLINE_INSPECTION_TOOL_BINDINGS = {
       run: (input, options) => service.inspect(input, options),
     },
   })) satisfies Bind<WindowsShortcutService>,
+  firmwareArchitectureCandidates: ((service) => ({
+    inspect_firmware_architecture_candidates: {
+      admission: "application",
+      run: (input, options) => service.inspect(input, options),
+    },
+  })) satisfies Bind<FirmwareArchitectureCandidatesService>,
   recordedCrash: ((service) => ({
     inspect_recorded_crash: {
       admission: "application",
@@ -242,7 +250,7 @@ export const OFFLINE_INSPECTION_TOOL_BINDINGS = {
   debPackage: ((service) => ({
     inspect_deb_package: {
       admission: "application",
-      run: (input, options) => service.inspect(input, options),
+      summary: (input, options) => service.inspect(input, options),
     },
   })) satisfies Bind<DebPackageService>,
   vsixPackage: ((service) => ({
@@ -339,6 +347,12 @@ export const OFFLINE_INSPECTION_TOOL_BINDINGS = {
       run: (input, options) => service.inspect(input, options, retention),
     },
   })) satisfies Bind<EspNvsService>,
+  firmwareMmio: ((service) => ({
+    inspect_firmware_mmio: {
+      admission: "application",
+      summary: (input, options) => service.inspect(input, options),
+    },
+  })) satisfies Bind<FirmwareMmioService>,
   firmwareVectorTable: ((service) => ({
     inspect_firmware_vector_table: {
       admission: "application",

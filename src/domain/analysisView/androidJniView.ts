@@ -32,7 +32,7 @@ import {
   pageViewCoverage,
   analysisViewCoverageSchema,
 } from "./analysisViewCoverage.js";
-import { filterSet } from "./selectViewRows.js";
+import { filterSet, pickSourceOrderedFields } from "./selectViewRows.js";
 import {
   PLACEHOLDER_COVERAGE,
   selectByteBoundedViewRows,
@@ -256,15 +256,10 @@ export const projectAndroidJniView = (
   } else {
     const indices = filterSet(view.indices);
     const fields = filterSet<string>(view.fields);
-    const project = <Row extends object>(row: Row, index: number) =>
-      fields === undefined
-        ? { ...row, row_index: index }
-        : {
-            ...Object.fromEntries(
-              Object.entries(row).filter(([key]) => fields.has(key)),
-            ),
-            row_index: index,
-          };
+    const project = <Row extends object>(row: Row, index: number) => ({
+      ...pickSourceOrderedFields(row, fields),
+      row_index: index,
+    });
     const envelope = {
       ...shared,
       kind: "android-jni" as const,

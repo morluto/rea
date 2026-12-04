@@ -38,6 +38,7 @@ import {
   ELF_DEPENDENCIES_PROVIDER,
   ELF_NOTES_PROVIDER,
   ELF_UNWIND_RANGES_PROVIDER,
+  FIRMWARE_ARCHITECTURE_CANDIDATES_PROVIDER,
   HARMONY_APPLICATION_PROVIDER,
   JAVASCRIPT_APPLICATION_PROVIDER,
   JAVASCRIPT_APPLICATION_WORKFLOW_PROVIDER,
@@ -57,6 +58,7 @@ import {
   PE_RESOURCES_PROVIDER,
   RELEASE_EXPOSURE_PROVIDER,
   ESP_NVS_PROVIDER,
+  FIRMWARE_MMIO_PROVIDER,
   FIRMWARE_VECTOR_TABLE_PROVIDER,
   WEB_SCRIPT_EXPORT_PROVIDER,
   WINDOWS_SHORTCUT_PROVIDER,
@@ -330,6 +332,11 @@ export const CAPABILITY_DECLARATIONS = {
   espNvs: {
     providers: [providerBinding(ESP_NVS_PROVIDER, ["inspect_esp_nvs"])],
   },
+  firmwareMmio: {
+    providers: [
+      providerBinding(FIRMWARE_MMIO_PROVIDER, ["inspect_firmware_mmio"]),
+    ],
+  },
   firmwareVectorTable: {
     providers: [
       providerBinding(FIRMWARE_VECTOR_TABLE_PROVIDER, [
@@ -537,6 +544,13 @@ export const CAPABILITY_DECLARATIONS = {
   windowsShortcut: {
     providers: [
       providerBinding(WINDOWS_SHORTCUT_PROVIDER, ["inspect_windows_shortcut"]),
+    ],
+  },
+  firmwareArchitectureCandidates: {
+    providers: [
+      providerBinding(FIRMWARE_ARCHITECTURE_CANDIDATES_PROVIDER, [
+        "inspect_firmware_architecture_candidates",
+      ]),
     ],
   },
   pythonPyc: {

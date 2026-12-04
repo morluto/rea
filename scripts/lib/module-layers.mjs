@@ -46,7 +46,7 @@ export const UNIT_LAYERS = Object.freeze(
     // failure attribution that every provider folder may import. It may not
     // import a provider folder.
     ...units("providerCore", ["providers"]),
-    // Every unit here is a provider folder; see providerBoundaryFacts.
+    // Every unit here is a provider folder; see layerGraphFacts.
     ...units("providers", [
       "adb",
       "android",
@@ -155,15 +155,22 @@ const mutualPairs = (edges) =>
     .sort();
 
 /**
- * Collect unit-level facts from resolved production imports: undeclared
- * units, imports that point to a higher layer (counted per unit pair), and
- * unit pairs that import each other. Longer cycles through three or more
- * units are not reported; every such cycle contains an upward import, which
- * the layer count already ratchets.
+ * Collect unit-level facts for declared layers, imports and provider boundaries.
+ * Each upward, cross-provider and past-entry import counts once per unit pair.
+ * Longer cycles need no separate report because they contain an upward edge.
  */
 export const layerGraphFacts = (imports, files = []) => {
   const edges = new Map();
+  const cross = new Map();
+  const entry = new Map();
   const undeclared = new Set();
+  const countProviderBoundary = (from, to, target, key) => {
+    if (isProviderUnit(from) && isProviderUnit(to)) {
+      if (!isDeclaredProviderDependency(from, to, target))
+        cross.set(key, (cross.get(key) ?? 0) + 1);
+    } else if (requiresEntry(from, to) && !isEntryFile(to, target))
+      entry.set(key, (entry.get(key) ?? 0) + 1);
+  };
   for (const file of files) {
     const unit = sourceUnit(file);
     if (unit !== undefined && UNIT_LAYERS[unit] === undefined)
@@ -173,10 +180,12 @@ export const layerGraphFacts = (imports, files = []) => {
     const from = sourceUnit(file);
     const to = sourceUnit(target);
     if (from === undefined || to === undefined || from === to) continue;
+    const key = `${from} -> ${to}`;
+    countProviderBoundary(from, to, target, key);
+    // Layer exceptions govern upward edges and cycles. Provider counts stand.
     if (isLayerException(file, target)) continue;
     for (const unit of [from, to])
       if (UNIT_LAYERS[unit] === undefined) undeclared.add(unit);
-    const key = `${from} -> ${to}`;
     edges.set(key, (edges.get(key) ?? 0) + 1);
   }
   const upward = {};
@@ -191,7 +200,8 @@ export const layerGraphFacts = (imports, files = []) => {
     undeclared: [...undeclared].sort(),
     upward,
     cycles: mutualPairs(edges),
-    ...providerBoundaryFacts(imports),
+    crossProvider: sortedCounts(cross),
+    entry: sortedCounts(entry),
   };
 };
 
@@ -306,8 +316,10 @@ export const ENTRY_FILES = Object.freeze(
         "FirmwareCommand.ts",
         "FirmwareProvider.ts",
         "FirmwareProviderIdentities.ts",
+        "architectureCandidates/FirmwareArchitectureCandidatesProvider.ts",
         "devicetree/DevicetreeProvider.ts",
         "espNvs/EspNvsProvider.ts",
+        "mmio/FirmwareMmioProvider.ts",
         "vectorTable/FirmwareVectorTableProvider.ts",
       ],
       flutter: ["FlutterBuildProvider.ts", "FlutterProviderIdentity.ts"],
@@ -540,39 +552,6 @@ const sortedCounts = (counts) =>
   Object.fromEntries(
     [...counts].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
   );
-
-/**
- * Provider boundary facts, counted per unit pair.
- *
- * A provider folder may import the domain, contracts, foundation and ports
- * layers, the shared provider core (its own layer, below providers) and its
- * own files. Any other import of another provider folder is recorded debt
- * unless PROVIDER_DEPENDENCIES declares its target file for that pair:
- * `crossProvider` counts them per pair, and a pair that is not in the
- * baseline fails. Application, composition and the
- * CLI/MCP adapters reach a provider only through its declared ENTRY_FILES, and
- * every unit reaches src/resources only through its `index.ts`: `entry` counts
- * the imports of any other file in such a unit. Both counts may only shrink.
- */
-export const providerBoundaryFacts = (imports) => {
-  const cross = new Map();
-  const entry = new Map();
-  for (const { file, target } of imports) {
-    const from = sourceUnit(file);
-    const to = sourceUnit(target);
-    if (from === undefined || to === undefined || from === to) continue;
-    const key = `${from} -> ${to}`;
-    if (isProviderUnit(from) && isProviderUnit(to)) {
-      if (!isDeclaredProviderDependency(from, to, target))
-        cross.set(key, (cross.get(key) ?? 0) + 1);
-    } else if (requiresEntry(from, to) && !isEntryFile(to, target))
-      entry.set(key, (entry.get(key) ?? 0) + 1);
-  }
-  return {
-    crossProvider: sortedCounts(cross),
-    entry: sortedCounts(entry),
-  };
-};
 
 /** Counted pair maps a baseline ratchets, with the wording of each finding. */
 const COUNTED = Object.freeze([

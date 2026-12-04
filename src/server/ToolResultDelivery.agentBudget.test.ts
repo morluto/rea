@@ -1,8 +1,9 @@
 import { randomBytes } from "node:crypto";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { z } from "zod";
+import * as jsonSerialization from "../domain/jsonSerialization.js";
 
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 import { EvidenceLedger } from "../application/investigation/EvidenceLedger.js";
@@ -259,15 +260,21 @@ it("links the complete record only when one read can fit the frame, and refuses 
     size: completeBytes,
   });
   const lookup = (id: string) => ledger.forAnalysis(id);
-  const read = readRetainedEvidenceResource(
-    uri,
-    evidence.evidence_id,
-    lookup,
-    64 * 1024 * 1024,
-  );
-  expect((read.contents[0] as { text: string }).text).toBe(
-    JSON.stringify(evidence),
-  );
+  const serialize = vi.spyOn(jsonSerialization, "jsonParts");
+  try {
+    const read = readRetainedEvidenceResource(
+      uri,
+      evidence.evidence_id,
+      lookup,
+      64 * 1024 * 1024,
+    );
+    expect((read.contents[0] as { text: string }).text).toBe(
+      JSON.stringify(evidence),
+    );
+    expect(serialize).toHaveBeenCalledExactlyOnceWith(evidence);
+  } finally {
+    serialize.mockRestore();
+  }
 
   // The record's JSON fits the frame but its escaped read does not: no link
   // is offered, since the read would refuse it.
