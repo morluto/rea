@@ -375,7 +375,9 @@ describe("firmwareRegisterBitfields explicit SVD <size> and inherited enum <usag
     expect(malformedRes.ok).toBe(false);
     if (!malformedRes.ok) expect(malformedRes.error.kind).toBe("malformed");
   });
+});
 
+describe("firmwareRegisterBitfields SVD <cluster derivedFrom> inheritance and caching", () => {
   it("inherits registers, fields, and access across <cluster derivedFrom> and reports missing cluster targets", () => {
     const clusterSvd = `<device>
       <peripherals>
@@ -423,5 +425,34 @@ describe("firmwareRegisterBitfields explicit SVD <size> and inherited enum <usag
     expect(cat.value.unresolvedDerivedFrom).toContain(
       "DMA.CH_BAD->NO_SUCH_CLUSTER",
     );
+
+    // 2,000 empty peripheral ancestors + 2,000 sibling clusters referencing a missing target reuse cached misses without quadratic walks
+    const ancestors = [
+      `<peripheral><name>A0</name><baseAddress>0x40000000</baseAddress></peripheral>`,
+    ];
+    for (let i = 1; i < 2_000; i += 1) {
+      ancestors.push(
+        `<peripheral derivedFrom="A${String(i - 1)}"><name>A${String(i)}</name><baseAddress>0x${(0x4000_0000 + i * 0x10).toString(16)}</baseAddress></peripheral>`,
+      );
+    }
+    for (let s = 0; s < 2_000; s += 1) {
+      ancestors.push(
+        `<peripheral derivedFrom="A1999"><name>S${String(s)}</name><baseAddress>0x${(0x5000_0000 + s * 0x10).toString(16)}</baseAddress><registers><cluster derivedFrom="MISSING"><name>C</name><addressOffset>0x0</addressOffset></cluster></registers></peripheral>`,
+      );
+    }
+    const gen = parseSvdBitfieldCatalogSteps({
+      svdXml: `<device><peripherals>${ancestors.join("")}</peripherals></device>`,
+    });
+    let yields = 0;
+    let step = gen.next();
+    while (!step.done) {
+      yields += 1;
+      step = gen.next();
+    }
+    expect(yields).toBeGreaterThan(0);
+    expect(step.value.ok).toBe(true);
+    if (step.value.ok) {
+      expect(step.value.value.unresolvedDerivedFrom).toHaveLength(2_000);
+    }
   });
 });

@@ -453,3 +453,77 @@ describe("inspectFirmwareRegisterBitfields SVD cluster budget, MIPS physical SVD
     }
   });
 });
+
+describe("firmwareRegisterBitfields counter overwrite invalidation", () => {
+  it("invalidates lastCounterStepByReg when an overwritten counter cannot guard a poll loop", () => {
+    const pollSvd = parseSvdBitfieldCatalog({
+      svdXml: `<device><name>PL</name><peripherals><peripheral><name>UART</name><baseAddress>0x40000000</baseAddress><registers><register><name>SR</name><addressOffset>0x0</addressOffset><fields><field><name>RXNE</name><bitOffset>0</bitOffset><bitWidth>1</bitWidth></field></fields></register></registers></peripheral></peripherals></device>`,
+    });
+    expect(pollSvd.ok).toBe(true);
+    if (!pollSvd.ok) return;
+
+    // Clobbered counter: ADDI a3,a3,-1; ADDI a3,x0,1; BEQ a3,x0,exit -> unguarded!
+    const clobbered = packU32Le([
+      0x4000_0537, // lui a0, 0x40000
+      0x0005_2583, // loop: lw a1, 0(a0)
+      0x0015_f593, // andi a1, a1, 1
+      0xfff6_8693, // addi a3, a3, -1
+      0x0010_0693, // addi a3, x0, 1 (overwrites stepped counter!)
+      0x0006_8463, // beq a3, x0, +8 (exit)
+      0xfe05_86e3, // beq a1, x0, -20 (loop)
+      0x0000_8067, // exit: ret
+    ]);
+    const clobberedRes = inspectFirmwareRegisterBitfields({
+      artifactPath: "/fw/clobbered_counter.bin",
+      artifactSha256: "c".repeat(64),
+      artifactSizeBytes: clobbered.length,
+      architecture: "riscv32",
+      baseAddress: 0x8000_0000n,
+      scanOffset: 0,
+      scanBytes: clobbered,
+      literalBytes: Buffer.alloc(0),
+      maxScanBytes: 65_536,
+      svdCatalog: pollSvd.value,
+      maxOperations: 32,
+      maxRepresentationBytes: 262_144,
+    });
+    expect(clobberedRes.ok).toBe(true);
+    if (clobberedRes.ok) {
+      expect(clobberedRes.value.operations[0]?.has_timeout_guard).toBe(false);
+      expect(clobberedRes.value.anomalies.map((a) => a.code)).toContain(
+        "unbounded_mmio_poll_loop",
+      );
+    }
+
+    // Working control: NOP instead of overwriting a3 -> guarded!
+    const preserved = packU32Le([
+      0x4000_0537,
+      0x0005_2583,
+      0x0015_f593,
+      0xfff6_8693,
+      0x0000_0013, // nop
+      0x0006_8463,
+      0xfe05_86e3,
+      0x0000_8067,
+    ]);
+    const preservedRes = inspectFirmwareRegisterBitfields({
+      artifactPath: "/fw/preserved_counter.bin",
+      artifactSha256: "d".repeat(64),
+      artifactSizeBytes: preserved.length,
+      architecture: "riscv32",
+      baseAddress: 0x8000_0000n,
+      scanOffset: 0,
+      scanBytes: preserved,
+      literalBytes: Buffer.alloc(0),
+      maxScanBytes: 65_536,
+      svdCatalog: pollSvd.value,
+      maxOperations: 32,
+      maxRepresentationBytes: 262_144,
+    });
+    expect(preservedRes.ok).toBe(true);
+    if (preservedRes.ok) {
+      expect(preservedRes.value.operations[0]?.has_timeout_guard).toBe(true);
+      expect(preservedRes.value.anomalies).toEqual([]);
+    }
+  });
+});

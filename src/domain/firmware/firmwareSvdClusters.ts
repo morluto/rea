@@ -1,52 +1,22 @@
 import type { ParseFailureError } from "../parseFailure.js";
 import { err, ok, type Result } from "../result.js";
 import { compositeKey } from "../unicodeCodePointOrder.js";
-import type { SvdAccessMode } from "./firmwareSvdBitfields.js";
+import type {
+  RawPeripheralTemplate,
+  SvdClusterTemplate,
+  SvdRegisterTemplate,
+  SvdScopeTemplate,
+} from "./firmwareSvdBitfields.js";
 import {
   chargeSvdChars,
   type RawPeriph,
   type RawRegisterEntry,
   type SvdCharBudget,
 } from "./firmwareSvdBitfieldsResolve.js";
-import type { SvdFieldItem } from "./firmwareSvdFieldResolve.js";
-import { regLookupKey } from "./firmwareSvdFieldXml.js";
-import { chargeBulkChars, type SvdDimSpec } from "./firmwareSvdValueParsers.js";
-
-export interface SvdRegisterTemplate {
-  readonly dim: SvdDimSpec;
-  readonly relOff: bigint;
-  readonly ownBitWidth: number | null;
-  readonly ownAccess: SvdAccessMode;
-  readonly derivedAttr: string;
-  readonly hasOwnFields: boolean;
-  readonly ownFields: RawRegisterEntry["ownFields"];
-  readonly ownFieldItems?: readonly SvdFieldItem[];
-}
-
-export interface SvdClusterTemplate {
-  readonly rawName: string;
-  readonly dim: SvdDimSpec;
-  readonly cOff: bigint;
-  readonly ownAccess: SvdAccessMode;
-  readonly ownBitWidth: number | null;
-  readonly derivedFrom: string | null;
-  readonly scope: SvdScopeTemplate;
-}
-
-export interface SvdScopeTemplate {
-  readonly registers: readonly SvdRegisterTemplate[];
-  readonly clusters: readonly SvdClusterTemplate[];
-}
-
-export interface RawPeripheralTemplate {
-  readonly pNameRaw: string;
-  readonly pDim: SvdDimSpec;
-  readonly baseVal: bigint;
-  readonly ownAccess: SvdAccessMode;
-  readonly ownBitWidth: number | null;
-  readonly derivedFrom: string | null;
-  readonly rootScope: SvdScopeTemplate | null;
-}
+import {
+  chargeBulkChars,
+  expandScopeTemplateSteps,
+} from "./firmwareSvdValueParsers.js";
 
 interface ClusterNode {
   readonly pName: string;
@@ -58,30 +28,101 @@ interface ClusterNode {
 
 interface ClusterIndex {
   readonly byPeriph: Map<string, Map<string, ClusterNode>>;
-  readonly periphDerivedFrom: Map<string, string | null>;
+  readonly firstOwner: Map<string, string | null>;
+  readonly nextOwner: Map<string, string | null>;
+  readonly lookupCache: Map<string, ClusterNode | null>;
 }
 
-const findClusterInPeriph = (
+const buildClusterOwnerLinks = (
+  byPeriph: ReadonlyMap<string, ReadonlyMap<string, ClusterNode>>,
+  periphDerivedFrom: ReadonlyMap<string, string | null>,
+): {
+  readonly firstOwner: Map<string, string | null>;
+  readonly nextOwner: Map<string, string | null>;
+} => {
+  const firstOwner = new Map<string, string | null>();
+  for (const start of byPeriph.keys()) {
+    if (firstOwner.has(start)) continue;
+    const chain: string[] = [];
+    const seen = new Set<string>();
+    let cur: string | null | undefined = start;
+    let owner: string | null = null;
+    while (cur != null && !seen.has(cur)) {
+      if (firstOwner.has(cur)) {
+        owner = firstOwner.get(cur) ?? null;
+        break;
+      }
+      seen.add(cur);
+      chain.push(cur);
+      if ((byPeriph.get(cur)?.size ?? 0) > 0) {
+        owner = cur;
+        break;
+      }
+      cur = periphDerivedFrom.get(cur);
+    }
+    for (const p of chain) firstOwner.set(p, owner);
+  }
+  const nextOwner = new Map<string, string | null>();
+  for (const [p, map] of byPeriph) {
+    if (map.size === 0) continue;
+    const parent = periphDerivedFrom.get(p);
+    nextOwner.set(p, parent == null ? null : (firstOwner.get(parent) ?? null));
+  }
+  return { firstOwner, nextOwner };
+};
+
+function* findClusterInPeriphSteps(
   index: ClusterIndex,
   startPeriph: string,
   pathKey: string,
-): ClusterNode | null => {
-  const seen = new Set<string>();
-  let cur: string | null | undefined = startPeriph;
-  while (cur != null && !seen.has(cur)) {
-    seen.add(cur);
-    const hit = index.byPeriph.get(cur)?.get(pathKey);
-    if (hit !== undefined) return hit;
-    cur = index.periphDerivedFrom.get(cur);
+  budget: SvdCharBudget,
+): Generator<
+  "step",
+  Result<ClusterNode | null, ParseFailureError<"limit">>,
+  void
+> {
+  let cur: string | null | undefined = index.firstOwner.get(startPeriph);
+  if (cur == null) return ok(null);
+  const startCacheKey = compositeKey([cur, pathKey]);
+  if (index.lookupCache.has(startCacheKey)) {
+    return ok(index.lookupCache.get(startCacheKey) ?? null);
   }
-  return null;
-};
+  const chain: string[] = [];
+  const seen = new Set<string>();
+  let found: ClusterNode | null = null;
+  let hops = 0;
+  while (cur != null && !seen.has(cur)) {
+    if ((++hops & 0x1ff) === 0) yield "step";
+    const curKey = compositeKey([cur, pathKey]);
+    if (index.lookupCache.has(curKey)) {
+      found = index.lookupCache.get(curKey) ?? null;
+      break;
+    }
+    const lim = chargeSvdChars(budget, cur.length + pathKey.length + 4);
+    if (lim !== null) return err(lim);
+    seen.add(cur);
+    chain.push(curKey);
+    const hit = index.byPeriph.get(cur)?.get(pathKey);
+    if (hit !== undefined) {
+      found = hit;
+      break;
+    }
+    cur = index.nextOwner.get(cur);
+  }
+  for (const k of chain) index.lookupCache.set(k, found);
+  return ok(found);
+}
 
-const lookupDerivedClusterTarget = (
+function* lookupDerivedClusterTargetSteps(
   index: ClusterIndex,
   origin: ClusterNode,
   ref: string,
-): ClusterNode | null => {
+  budget: SvdCharBudget,
+): Generator<
+  "step",
+  Result<ClusterNode | null, ParseFailureError<"limit">>,
+  void
+> {
   const parts = ref.split(".");
   const candidates: Array<readonly [string, readonly string[]]> = [];
   if (origin.enclosingPath.length > 0) {
@@ -90,10 +131,31 @@ const lookupDerivedClusterTarget = (
   candidates.push([origin.pName, parts]);
   if (parts.length > 1) candidates.push([parts[0]!, parts.slice(1)]);
   for (const [pName, segs] of candidates) {
-    const hit = findClusterInPeriph(index, pName, compositeKey(segs));
-    if (hit !== null && hit.tpl !== origin.tpl) return hit;
+    const res = yield* findClusterInPeriphSteps(
+      index,
+      pName,
+      compositeKey(segs),
+      budget,
+    );
+    if (!res.ok) return res;
+    if (res.value !== null && res.value.tpl !== origin.tpl) return res;
   }
-  return null;
+  return ok(null);
+}
+
+const makeClusterNode = (
+  pName: string,
+  enclosingPath: readonly string[],
+  tpl: SvdClusterTemplate,
+): ClusterNode => {
+  const firstPath = [...enclosingPath, tpl.dim.nameAt(0)];
+  return {
+    pName,
+    enclosingPath,
+    svdPath: firstPath.join("."),
+    key: compositeKey([pName, ...firstPath]),
+    tpl,
+  };
 };
 
 function* indexClusterInstancesSteps(
@@ -113,21 +175,6 @@ function* indexClusterInstancesSteps(
   }
   return null;
 }
-
-const makeClusterNode = (
-  pName: string,
-  enclosingPath: readonly string[],
-  tpl: SvdClusterTemplate,
-): ClusterNode => {
-  const firstPath = [...enclosingPath, tpl.dim.nameAt(0)];
-  return {
-    pName,
-    enclosingPath,
-    svdPath: firstPath.join("."),
-    key: compositeKey([pName, ...firstPath]),
-    tpl,
-  };
-};
 
 function* indexPeripheralClustersSteps(
   pt: RawPeripheralTemplate,
@@ -160,9 +207,12 @@ function* buildClusterIndexSteps(
 ): Generator<"step", Result<ClusterIndex, ParseFailureError<"limit">>, void> {
   const byPeriph = new Map<string, Map<string, ClusterNode>>();
   const periphDerivedFrom = new Map<string, string | null>();
-  for (const pt of periphTpls) {
+  for (let p = 0; p < periphTpls.length; p += 1) {
+    if ((p & 0x3ff) === 0 && p > 0) yield "step";
+    const pt = periphTpls[p]!;
     const pMap = new Map<string, ClusterNode>();
     for (let i = 0; i < pt.pDim.count; i += 1) {
+      if ((i & 0x3ff) === 0 && i > 0) yield "step";
       const inst = pt.pDim.nameAt(i);
       byPeriph.set(inst, pMap);
       periphDerivedFrom.set(inst, pt.derivedFrom);
@@ -170,7 +220,16 @@ function* buildClusterIndexSteps(
     const lim = yield* indexPeripheralClustersSteps(pt, pMap, budget);
     if (lim !== null) return err(lim);
   }
-  return ok({ byPeriph, periphDerivedFrom });
+  const { firstOwner, nextOwner } = buildClusterOwnerLinks(
+    byPeriph,
+    periphDerivedFrom,
+  );
+  return ok({
+    byPeriph,
+    firstOwner,
+    nextOwner,
+    lookupCache: new Map(),
+  });
 }
 
 const mergeClusterScopes = (
@@ -223,11 +282,11 @@ interface ClusterWorkState {
   readonly budget: SvdCharBudget;
 }
 
-const stepClusterTask = (
+function* stepClusterTaskSteps(
   ws: ClusterWorkState,
   stack: ClusterResolveTask[],
   task: Extract<ClusterResolveTask, { readonly kind: "cluster" }>,
-): ParseFailureError<"limit"> | null => {
+): Generator<"step", ParseFailureError<"limit"> | null, void> {
   const { node } = task;
   const childPath = [...node.enclosingPath, node.tpl.dim.nameAt(0)];
   const scopeKey = compositeKey([node.pName, "__scope__", ...childPath]);
@@ -261,11 +320,17 @@ const stepClusterTask = (
   if (ref !== null) {
     const hopLim = chargeSvdChars(ws.budget, ref.length + 12);
     if (hopLim !== null) return hopLim;
-    const found = lookupDerivedClusterTarget(ws.index, node, ref);
-    if (found === null || ws.visiting.has(found.key)) {
+    const foundRes = yield* lookupDerivedClusterTargetSteps(
+      ws.index,
+      node,
+      ref,
+      ws.budget,
+    );
+    if (!foundRes.ok) return foundRes.error;
+    if (foundRes.value === null || ws.visiting.has(foundRes.value.key)) {
       ws.unresolved.add(`${node.pName}.${node.svdPath}->${ref}`);
     } else {
-      target = found;
+      target = foundRes.value;
     }
   }
   ws.visiting.add(node.key);
@@ -283,7 +348,7 @@ const stepClusterTask = (
     stack.push({ kind: "cluster", node: target, target: null, stage: "enter" });
   }
   return null;
-};
+}
 
 type ResolvedRootMap = ReadonlyMap<SvdScopeTemplate, SvdScopeTemplate>;
 
@@ -323,7 +388,7 @@ function* resolvePeripheralRootScopesSteps(
       if ((++steps & 0x3ff) === 0) yield "step";
       const task = stack.pop()!;
       if (task.kind === "cluster") {
-        const lim = stepClusterTask(ws, stack, task);
+        const lim = yield* stepClusterTaskSteps(ws, stack, task);
         if (lim !== null) return err(lim);
         continue;
       }
@@ -355,120 +420,6 @@ function* resolvePeripheralRootScopesSteps(
     );
   }
   return ok(resolvedRootByRaw);
-}
-
-interface ScopeFrame {
-  readonly scope: SvdScopeTemplate;
-  readonly clusterPath: readonly string[];
-  readonly baseOffset: bigint;
-  readonly clusterAccess: SvdAccessMode;
-  readonly clusterBitWidth: number | null;
-}
-
-const instantiateRegisterTemplate = (
-  reg: SvdRegisterTemplate,
-  frame: ScopeFrame,
-  out: RawRegisterEntry[],
-  budget: SvdCharBudget,
-): ParseFailureError<"limit"> | null => {
-  const rawDerived = reg.derivedAttr.length === 0 ? null : reg.derivedAttr;
-  for (let i = 0; i < reg.dim.count; i += 1) {
-    const pathSegments = [...frame.clusterPath, reg.dim.nameAt(i)];
-    const displayName = pathSegments.join("_");
-    const svdPath = pathSegments.join(".");
-    const lim = chargeSvdChars(budget, displayName.length + 12);
-    if (lim !== null) return lim;
-    out.push({
-      regKey: regLookupKey(pathSegments),
-      displayName,
-      svdPath,
-      clusterPath: frame.clusterPath,
-      relOffset: frame.baseOffset + reg.relOff + BigInt(i) * reg.dim.increment,
-      ownBitWidth: reg.ownBitWidth,
-      clusterBitWidth: frame.clusterBitWidth,
-      ownAccess: reg.ownAccess,
-      clusterAccess: frame.clusterAccess,
-      derivedFrom: rawDerived,
-      hasOwnFields: reg.hasOwnFields,
-      ownFields: reg.ownFields,
-      ...(reg.ownFieldItems === undefined
-        ? {}
-        : { ownFieldItems: reg.ownFieldItems }),
-    });
-  }
-  return null;
-};
-
-const pushClusterInstances = (
-  cl: SvdClusterTemplate,
-  frame: ScopeFrame,
-  stack: ScopeFrame[],
-  budget: SvdCharBudget,
-): ParseFailureError<"limit"> | null => {
-  const prefixChars = frame.clusterPath.reduce((s, p) => s + p.length + 1, 0);
-  if (cl.scope.registers.length === 0 && cl.scope.clusters.length === 0) {
-    return chargeBulkChars(
-      budget,
-      cl.dim.count,
-      prefixChars + cl.rawName.length + 17,
-    );
-  }
-  const cAcc = cl.ownAccess ?? frame.clusterAccess;
-  const cWidth = cl.ownBitWidth ?? frame.clusterBitWidth;
-  for (let i = cl.dim.count - 1; i >= 0; i -= 1) {
-    const instName = cl.dim.nameAt(i);
-    const visitLim = chargeSvdChars(budget, prefixChars + instName.length + 17);
-    if (visitLim !== null) return visitLim;
-    stack.push({
-      scope: cl.scope,
-      clusterPath: [...frame.clusterPath, instName],
-      baseOffset: frame.baseOffset + cl.cOff + BigInt(i) * cl.dim.increment,
-      clusterAccess: cAcc,
-      clusterBitWidth: cWidth,
-    });
-  }
-  return null;
-};
-
-function* expandScopeTemplateSteps(
-  rootScope: SvdScopeTemplate,
-  budget: SvdCharBudget,
-  out: RawRegisterEntry[],
-): Generator<"step", ParseFailureError<"limit"> | null, void> {
-  const stack: ScopeFrame[] = [
-    {
-      scope: rootScope,
-      clusterPath: [],
-      baseOffset: 0n,
-      clusterAccess: null,
-      clusterBitWidth: null,
-    },
-  ];
-  let steps = 0;
-  while (stack.length > 0) {
-    if ((++steps & 0x3ff) === 0) yield "step";
-    const frame = stack.pop()!;
-    for (const reg of frame.scope.registers) {
-      steps += reg.dim.count;
-      if (steps >= 0x400) {
-        steps &= 0x3ff;
-        yield "step";
-      }
-      const lim = instantiateRegisterTemplate(reg, frame, out, budget);
-      if (lim !== null) return lim;
-    }
-    for (let c = frame.scope.clusters.length - 1; c >= 0; c -= 1) {
-      const cl = frame.scope.clusters[c]!;
-      steps += cl.dim.count;
-      if (steps >= 0x400) {
-        steps &= 0x3ff;
-        yield "step";
-      }
-      const clLim = pushClusterInstances(cl, frame, stack, budget);
-      if (clLim !== null) return clLim;
-    }
-  }
-  return null;
 }
 
 export function* instantiatePeripheralTemplatesSteps(

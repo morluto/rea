@@ -157,17 +157,26 @@ export const getConstReg = (
   return f?.kind === "const" ? f.value : undefined;
 };
 
+const invalidateCounterReg = (st: MicroSolverState, reg: number): void => {
+  st.lastCounterStepByReg.delete(reg);
+  if (st.flags?.kind === "counter" && st.flags.reg === reg) {
+    st.flags = null;
+  }
+};
+
 export const setConstReg = (
   st: MicroSolverState,
   reg: number,
   value: bigint,
 ): void => {
   if (st.hasZeroReg && reg === 0) return;
+  invalidateCounterReg(st, reg);
   st.regs.set(reg, { kind: "const", value: value & st.archMask });
 };
 
 export const killReg = (st: MicroSolverState, reg: number): void => {
   if (st.hasZeroReg && reg === 0) return;
+  invalidateCounterReg(st, reg);
   st.regs.delete(reg);
 };
 
@@ -175,12 +184,20 @@ export const stepCounterReg = (
   st: MicroSolverState,
   reg: number,
   delta: bigint,
-  loc: { readonly fileOff: number; readonly setsFlags: boolean },
+  loc: {
+    readonly fileOff: number;
+    readonly setsFlags: boolean;
+    readonly signExtend32Result?: boolean;
+  },
 ): void => {
   if (st.hasZeroReg && reg === 0) return;
   const prev = getRegFact(st, reg);
   if (prev?.kind === "const") {
-    setConstReg(st, reg, prev.value + delta);
+    const raw = prev.value + delta;
+    const next = loc.signExtend32Result
+      ? BigInt(Number(raw & 0xffff_ffffn) | 0)
+      : raw;
+    setConstReg(st, reg, next);
   } else {
     killReg(st, reg);
   }
@@ -216,6 +233,7 @@ export const applyBitOr = (
     return;
   }
   if (prev.kind === "rmw") {
+    invalidateCounterReg(st, spec.dst);
     st.regs.set(spec.dst, {
       ...prev,
       setMask: (prev.setMask | m) & st.archMask,
@@ -248,6 +266,7 @@ export const applyBitClear = (
     return;
   }
   if (prev.kind === "rmw") {
+    invalidateCounterReg(st, spec.dst);
     st.regs.set(spec.dst, {
       ...prev,
       clearMask: (prev.clearMask | clr) & st.archMask,
@@ -302,6 +321,7 @@ export const applyAndTest = (
           ? null
           : st.flags;
     if (spec.dst !== null && !(st.hasZeroReg && spec.dst === 0)) {
+      invalidateCounterReg(st, spec.dst);
       st.regs.set(spec.dst, {
         ...prev,
         setMask: prev.setMask & keep & st.archMask,
@@ -330,6 +350,7 @@ export const recordMmioLoad = (
   const maskedAddr = spec.addr & st.archMask;
   if (st.hasZeroReg && spec.dst === 0) return;
   if (st.isTargetMmio(maskedAddr)) {
+    invalidateCounterReg(st, spec.dst);
     const laneMask = accessMaskForWidth(spec.accessBytes);
     const signed = spec.signExtended === true && laneMask !== st.archMask;
     st.regs.set(spec.dst, {

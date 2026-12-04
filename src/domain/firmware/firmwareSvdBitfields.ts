@@ -19,15 +19,11 @@ import {
 import {
   buildResolvedSvdCatalogSteps,
   type RawPeriph,
+  type RawRegisterEntry,
   type SvdCharBudget,
 } from "./firmwareSvdBitfieldsResolve.js";
-import {
-  instantiatePeripheralTemplatesSteps,
-  type RawPeripheralTemplate,
-  type SvdClusterTemplate,
-  type SvdRegisterTemplate,
-  type SvdScopeTemplate,
-} from "./firmwareSvdClusters.js";
+import { instantiatePeripheralTemplatesSteps } from "./firmwareSvdClusters.js";
+import type { SvdFieldItem } from "./firmwareSvdFieldResolve.js";
 import { parseRegisterOwnFieldsSteps } from "./firmwareSvdFieldXml.js";
 import {
   parseDimSpec,
@@ -35,9 +31,46 @@ import {
   parseSvdAccess,
   parseSvdUint,
   textOf,
+  type SvdDimSpec,
 } from "./firmwareSvdValueParsers.js";
 
 export type SvdAccessMode = "read-only" | "write-only" | "read-write" | null;
+
+export interface SvdRegisterTemplate {
+  readonly dim: SvdDimSpec;
+  readonly relOff: bigint;
+  readonly ownBitWidth: number | null;
+  readonly ownAccess: SvdAccessMode;
+  readonly derivedAttr: string;
+  readonly hasOwnFields: boolean;
+  readonly ownFields: RawRegisterEntry["ownFields"];
+  readonly ownFieldItems?: readonly SvdFieldItem[];
+}
+
+export interface SvdClusterTemplate {
+  readonly rawName: string;
+  readonly dim: SvdDimSpec;
+  readonly cOff: bigint;
+  readonly ownAccess: SvdAccessMode;
+  readonly ownBitWidth: number | null;
+  readonly derivedFrom: string | null;
+  readonly scope: SvdScopeTemplate;
+}
+
+export interface SvdScopeTemplate {
+  readonly registers: readonly SvdRegisterTemplate[];
+  readonly clusters: readonly SvdClusterTemplate[];
+}
+
+export interface RawPeripheralTemplate {
+  readonly pNameRaw: string;
+  readonly pDim: SvdDimSpec;
+  readonly baseVal: bigint;
+  readonly ownAccess: SvdAccessMode;
+  readonly ownBitWidth: number | null;
+  readonly derivedFrom: string | null;
+  readonly rootScope: SvdScopeTemplate | null;
+}
 
 export type SvdEnumUsage = "read" | "write" | "read-write";
 

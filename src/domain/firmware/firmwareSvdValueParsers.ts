@@ -10,13 +10,18 @@ import { xmlChildrenNamed, xmlFirstChildNamed } from "../xmlDocument.js";
 import type {
   SvdAccessMode,
   SvdBitfieldParseError,
+  SvdClusterTemplate,
   SvdEnumUsage,
   SvdFieldEnums,
+  SvdRegisterTemplate,
+  SvdScopeTemplate,
 } from "./firmwareSvdBitfields.js";
 import {
   chargeSvdChars,
+  type RawRegisterEntry,
   type SvdCharBudget,
 } from "./firmwareSvdBitfieldsResolve.js";
+import { regLookupKey } from "./firmwareSvdFieldXml.js";
 
 export const maskRange64 = (lsb: number, msb: number): bigint => {
   const width = msb - lsb + 1;
@@ -323,4 +328,118 @@ export function* assembleFieldEnumsFromResolvedBlocksSteps(
   const writeRes = yield* mergeEnumMapsChargedSteps(writeParts, budget);
   if (!writeRes.ok) return writeRes;
   return ok({ read: readRes.value, write: writeRes.value });
+}
+
+interface ScopeFrame {
+  readonly scope: SvdScopeTemplate;
+  readonly clusterPath: readonly string[];
+  readonly baseOffset: bigint;
+  readonly clusterAccess: SvdAccessMode;
+  readonly clusterBitWidth: number | null;
+}
+
+const instantiateRegisterTemplate = (
+  reg: SvdRegisterTemplate,
+  frame: ScopeFrame,
+  out: RawRegisterEntry[],
+  budget: SvdCharBudget,
+): ParseFailureError<"limit"> | null => {
+  const rawDerived = reg.derivedAttr.length === 0 ? null : reg.derivedAttr;
+  for (let i = 0; i < reg.dim.count; i += 1) {
+    const pathSegments = [...frame.clusterPath, reg.dim.nameAt(i)];
+    const displayName = pathSegments.join("_");
+    const svdPath = pathSegments.join(".");
+    const lim = chargeSvdChars(budget, displayName.length + 12);
+    if (lim !== null) return lim;
+    out.push({
+      regKey: regLookupKey(pathSegments),
+      displayName,
+      svdPath,
+      clusterPath: frame.clusterPath,
+      relOffset: frame.baseOffset + reg.relOff + BigInt(i) * reg.dim.increment,
+      ownBitWidth: reg.ownBitWidth,
+      clusterBitWidth: frame.clusterBitWidth,
+      ownAccess: reg.ownAccess,
+      clusterAccess: frame.clusterAccess,
+      derivedFrom: rawDerived,
+      hasOwnFields: reg.hasOwnFields,
+      ownFields: reg.ownFields,
+      ...(reg.ownFieldItems === undefined
+        ? {}
+        : { ownFieldItems: reg.ownFieldItems }),
+    });
+  }
+  return null;
+};
+
+const pushClusterInstances = (
+  cl: SvdClusterTemplate,
+  frame: ScopeFrame,
+  stack: ScopeFrame[],
+  budget: SvdCharBudget,
+): ParseFailureError<"limit"> | null => {
+  const prefixChars = frame.clusterPath.reduce((s, p) => s + p.length + 1, 0);
+  if (cl.scope.registers.length === 0 && cl.scope.clusters.length === 0) {
+    return chargeBulkChars(
+      budget,
+      cl.dim.count,
+      prefixChars + cl.rawName.length + 17,
+    );
+  }
+  const cAcc = cl.ownAccess ?? frame.clusterAccess;
+  const cWidth = cl.ownBitWidth ?? frame.clusterBitWidth;
+  for (let i = cl.dim.count - 1; i >= 0; i -= 1) {
+    const instName = cl.dim.nameAt(i);
+    const visitLim = chargeSvdChars(budget, prefixChars + instName.length + 17);
+    if (visitLim !== null) return visitLim;
+    stack.push({
+      scope: cl.scope,
+      clusterPath: [...frame.clusterPath, instName],
+      baseOffset: frame.baseOffset + cl.cOff + BigInt(i) * cl.dim.increment,
+      clusterAccess: cAcc,
+      clusterBitWidth: cWidth,
+    });
+  }
+  return null;
+};
+
+export function* expandScopeTemplateSteps(
+  rootScope: SvdScopeTemplate,
+  budget: SvdCharBudget,
+  out: RawRegisterEntry[],
+): Generator<"step", ParseFailureError<"limit"> | null, void> {
+  const stack: ScopeFrame[] = [
+    {
+      scope: rootScope,
+      clusterPath: [],
+      baseOffset: 0n,
+      clusterAccess: null,
+      clusterBitWidth: null,
+    },
+  ];
+  let steps = 0;
+  while (stack.length > 0) {
+    if ((++steps & 0x3ff) === 0) yield "step";
+    const frame = stack.pop()!;
+    for (const reg of frame.scope.registers) {
+      steps += reg.dim.count;
+      if (steps >= 0x400) {
+        steps &= 0x3ff;
+        yield "step";
+      }
+      const lim = instantiateRegisterTemplate(reg, frame, out, budget);
+      if (lim !== null) return lim;
+    }
+    for (let c = frame.scope.clusters.length - 1; c >= 0; c -= 1) {
+      const cl = frame.scope.clusters[c]!;
+      steps += cl.dim.count;
+      if (steps >= 0x400) {
+        steps &= 0x3ff;
+        yield "step";
+      }
+      const clLim = pushClusterInstances(cl, frame, stack, budget);
+      if (clLim !== null) return clLim;
+    }
+  }
+  return null;
 }
