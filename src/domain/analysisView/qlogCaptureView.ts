@@ -1,4 +1,4 @@
-import { analysisViewPageFields } from "./analysisViewPageFields.js";
+import { analysisViewPageFields, facetPage } from "./analysisViewPageFields.js";
 import { z } from "zod";
 import {
   qlogCaptureFactsSchema,
@@ -86,34 +86,13 @@ const streamSummarySchema = streamSchema
   });
 /** Each page advertises exactly the retained item contract for its facet. */
 export const qlogViewPageSchema = z.discriminatedUnion("facet", [
-  z.strictObject({
-    facet: z.literal("traces"),
-    items: z.array(traceSummarySchema),
-  }),
-  z.strictObject({
-    facet: z.literal("streams"),
-    items: z.array(streamSummarySchema),
-  }),
-  z.strictObject({
-    facet: z.literal("loss-declarations"),
-    items: traceSchema.shape.loss_declarations,
-  }),
-  z.strictObject({
-    facet: z.literal("incomplete-records"),
-    items: traceSchema.shape.incomplete_fact_records,
-  }),
-  z.strictObject({
-    facet: z.literal("contributions"),
-    items: streamSchema.shape.contributions,
-  }),
-  z.strictObject({
-    facet: z.literal("ranges"),
-    items: streamSchema.shape.covered_ranges,
-  }),
-  z.strictObject({
-    facet: z.literal("final-sizes"),
-    items: streamSchema.shape.reported_final_sizes,
-  }),
+  facetPage("traces", z.array(traceSummarySchema)),
+  facetPage("streams", z.array(streamSummarySchema)),
+  facetPage("loss-declarations", traceSchema.shape.loss_declarations),
+  facetPage("incomplete-records", traceSchema.shape.incomplete_fact_records),
+  facetPage("contributions", streamSchema.shape.contributions),
+  facetPage("ranges", streamSchema.shape.covered_ranges),
+  facetPage("final-sizes", streamSchema.shape.reported_final_sizes),
 ]);
 type QlogViewPage = z.output<typeof qlogViewPageSchema>;
 
