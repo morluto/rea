@@ -256,7 +256,12 @@ export const deriveEspImage = (observed: EspImageObservations): EspImage => {
   };
 };
 
-/** esptool `BaseFirmwareImage.warn_if_unusual_segment`, which ESP8266 loads apply. */
+/**
+ * esptool `BaseFirmwareImage.warn_if_unusual_segment`, which ESP8266 loads apply.
+ * This warning range is deliberately wider than the recognition windows in
+ * espImage.ts (ESP8266_LOAD_REGIONS), which decide whether an image is
+ * ESP8266 at all — keep the two bounds distinct.
+ */
 const ESP8266_USUAL_LOW = 0x3ffe_0000;
 const ESP8266_USUAL_HIGH = 0x4020_0000;
 const ESP8266_USUAL_LENGTH = 0x1_0000;

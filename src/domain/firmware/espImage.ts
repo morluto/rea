@@ -45,6 +45,9 @@ const LAST_SPI_MODE = 5;
  * `ESP8266ROM.MEMORY_MAP`, IRAM extended through the cache area Arduino's
  * eboot links at 0x4010F000, and esptool's IROM window
  * (`IROM_MAP_START`-`IROM_MAP_END`), where v3 and Arduino images begin.
+ * Recognition windows only: the wider "usual segment" range that merely
+ * warns in `deriveEsp8266Image` (espImageFacts.ts ESP8266_USUAL_*) is a
+ * different, deliberately looser bound — do not merge the two.
  */
 const ESP8266_LOAD_REGIONS = [
   [0x3ffe_8000, 0x4000_0000],
@@ -264,12 +267,15 @@ class StreamingEspImageDecoder<
   readonly #header: Uint8Array;
   readonly #segmentHeader = new Uint8Array(ESP_IMAGE_SEGMENT_HEADER_BYTES);
   readonly #segments: ObservedSegmentHeader[] = [];
-  readonly #descriptor = new Uint8Array(ESP_APP_DESC_BYTES);
-  readonly #digest = new Uint8Array(ESP_IMAGE_DIGEST_BYTES);
-  readonly #sector = new Uint8Array(ESP_FLASH_SECTOR_BYTES);
+  // ESP32-family-only state (app descriptor, appended digest, signature
+  // sector and its hashes): an ESP8266 image has none of these, so the
+  // decoder neither allocates nor fills them in that layout.
+  readonly #descriptor: Uint8Array;
+  readonly #digest: Uint8Array;
+  readonly #sector: Uint8Array;
   /** Hash every byte before the sector; signatures cover all of them. */
-  readonly #sha256: Hash = createHash("sha256");
-  readonly #sha384: Hash = createHash("sha384");
+  readonly #sha256: Hash | undefined;
+  readonly #sha384: Hash | undefined;
   #stage: Stage = "header";
   #position = 0;
   #regionStart = 0;
@@ -293,6 +299,17 @@ class StreamingEspImageDecoder<
     this.#layout = layout;
     this.#header = new Uint8Array(layout.headerBytes);
     this.#regionEnd = layout.headerBytes;
+    this.#descriptor = layout.secured
+      ? new Uint8Array(ESP_APP_DESC_BYTES)
+      : new Uint8Array(0);
+    this.#digest = layout.secured
+      ? new Uint8Array(ESP_IMAGE_DIGEST_BYTES)
+      : new Uint8Array(0);
+    this.#sector = layout.secured
+      ? new Uint8Array(ESP_FLASH_SECTOR_BYTES)
+      : new Uint8Array(0);
+    this.#sha256 = layout.secured ? createHash("sha256") : undefined;
+    this.#sha384 = layout.secured ? createHash("sha384") : undefined;
   }
 
   /**
@@ -375,6 +392,7 @@ class StreamingEspImageDecoder<
           checksum ^= bytes[index] ?? 0;
         this.#checksum = checksum;
         if (
+          this.#layout.secured &&
           this.#segments.length === 1 &&
           this.#descriptorBytes < ESP_APP_DESC_BYTES
         ) {
@@ -410,8 +428,8 @@ class StreamingEspImageDecoder<
       this.#layout.secured &&
       (this.#sectorOffset === undefined || this.#position < this.#sectorOffset)
     ) {
-      this.#sha256.update(bytes);
-      this.#sha384.update(bytes);
+      this.#sha256?.update(bytes);
+      this.#sha384?.update(bytes);
     }
     this.#position += bytes.length;
   }
@@ -449,7 +467,7 @@ class StreamingEspImageDecoder<
           return;
         }
         // The appended digest covers every byte through the checksum.
-        this.#imageSha256 = this.#sha256.copy().digest("hex");
+        this.#imageSha256 = this.#sha256!.copy().digest("hex");
         if (this.#header[23] === 1)
           this.#enter("digest", ESP_IMAGE_DIGEST_BYTES);
         else this.#endImage();
@@ -458,8 +476,8 @@ class StreamingEspImageDecoder<
         this.#endImage();
         return;
       case "gap":
-        this.#contentSha256 = this.#sha256.digest("hex");
-        this.#contentSha384 = this.#sha384.digest("hex");
+        this.#contentSha256 = this.#sha256!.digest("hex");
+        this.#contentSha384 = this.#sha384!.digest("hex");
         this.#enter("sector", ESP_FLASH_SECTOR_BYTES);
         return;
       case "sector":
