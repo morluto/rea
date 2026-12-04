@@ -681,3 +681,44 @@ export const buildPspPbpContainer = (
 
   return { metadata, limitations, regions };
 };
+
+/** Exact byte read the PBP read sequence requests from its carrier. */
+export type PspPbpReadRange = (
+  offset: number,
+  length: number,
+) => Promise<Uint8Array>;
+
+/**
+ * Read a PBP container through `read`: the 40-byte header, then `PARAM.SFO`
+ * once its byte allowance admits the slot, then at most 4 leading `DATA.PSP`
+ * bytes for the payload magic. Nothing else is read, and `~PSP` payloads are
+ * never read past their magic.
+ */
+export const readPspPbpContainer = async (
+  fileSize: number,
+  read: PspPbpReadRange,
+): Promise<PspPbpContainer> => {
+  const header = parsePspPbpHeader(
+    await read(0, Math.min(PSP_PBP_HEADER_BYTES, fileSize)),
+    fileSize,
+  );
+
+  const paramSfoSlot = header.slots[0]!;
+  checkParamSfoByteLimit(paramSfoSlot);
+  const paramSfoBytes =
+    paramSfoSlot.inBounds && paramSfoSlot.length > 0
+      ? await read(paramSfoSlot.offset, paramSfoSlot.length)
+      : undefined;
+
+  const dataPspSlot = header.slots[6]!;
+  const dataPspAvailable =
+    dataPspSlot.offset < fileSize
+      ? Math.min(4, dataPspSlot.length, fileSize - dataPspSlot.offset)
+      : 0;
+  const dataPspPrefix =
+    dataPspAvailable > 0
+      ? await read(dataPspSlot.offset, dataPspAvailable)
+      : undefined;
+
+  return buildPspPbpContainer(header, paramSfoBytes, dataPspPrefix);
+};

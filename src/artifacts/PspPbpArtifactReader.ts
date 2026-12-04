@@ -1,14 +1,12 @@
 import { artifactExpansionBudgetBytes } from "../domain/artifactExpansionBudget.js";
 import { ParseFailureError } from "../domain/parseFailure.js";
 import {
-  buildPspPbpContainer,
-  checkParamSfoByteLimit,
-  parsePspPbpHeader,
   PSP_PBP_FORMAT,
-  PSP_PBP_HEADER_BYTES,
   PSP_PBP_PARAM_SFO_BYTES_LIMIT,
   PSP_PBP_PARAM_SFO_DECODED_BYTES_LIMIT,
   PSP_PBP_PARAM_SFO_ENTRIES_LIMIT,
+  readPspPbpContainer,
+  type PspPbpContainer,
   type PspPbpMetadata,
 } from "../domain/pspPbp.js";
 import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
@@ -17,7 +15,7 @@ import {
   artifactParseFailure,
   artifactReaderLimitFailure,
 } from "../resources/index.js";
-import { readArtifactFileBytes } from "./ArtifactFileRange.js";
+import { createExactArtifactRead } from "./ArtifactFileRange.js";
 import {
   PositionalArtifactReader,
   positionalRegionEntry,
@@ -94,45 +92,22 @@ export class PspPbpArtifactReader extends PositionalArtifactReader<PspPbpMetadat
     signal?: AbortSignal,
   ): Promise<PositionalArtifactEntries<PspPbpMetadata>> {
     const { handle, initial } = await this.verifyCarrier(signal);
-    const read = (offset: number, length: number): Promise<Buffer> =>
-      readArtifactFileBytes(
-        this.format,
-        handle,
-        offset,
-        length,
-        initial.size,
-        signal,
-      );
-
-    let container: ReturnType<typeof buildPspPbpContainer>;
+    const read = createExactArtifactRead(
+      this.format,
+      handle,
+      initial.size,
+      signal,
+    );
+    let container: PspPbpContainer;
     try {
-      const headerBytes = await read(
-        0,
-        Math.min(PSP_PBP_HEADER_BYTES, initial.size),
+      container = await readPspPbpContainer(
+        initial.size,
+        async (offset, length) => {
+          const bytes = await read(offset, length);
+          this.assertOpen(signal);
+          return bytes;
+        },
       );
-      this.assertOpen(signal);
-      const header = parsePspPbpHeader(headerBytes, initial.size);
-
-      const paramSfoSlot = header.slots[0]!;
-      checkParamSfoByteLimit(paramSfoSlot);
-      const paramSfoBytes =
-        paramSfoSlot.inBounds && paramSfoSlot.length > 0
-          ? await read(paramSfoSlot.offset, paramSfoSlot.length)
-          : undefined;
-      this.assertOpen(signal);
-
-      const dataPspSlot = header.slots[6]!;
-      const dataPspAvailable =
-        dataPspSlot.offset < initial.size
-          ? Math.min(4, dataPspSlot.length, initial.size - dataPspSlot.offset)
-          : 0;
-      const dataPspPrefix =
-        dataPspAvailable > 0
-          ? await read(dataPspSlot.offset, dataPspAvailable)
-          : undefined;
-      this.assertOpen(signal);
-
-      container = buildPspPbpContainer(header, paramSfoBytes, dataPspPrefix);
     } catch (cause: unknown) {
       if (cause instanceof ParseFailureError) {
         const limitFailure = paramSfoLimitFailure(cause);

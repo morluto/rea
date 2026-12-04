@@ -16,6 +16,7 @@ import {
   PSP_PBP_PARAM_SFO_DECODED_BYTES_LIMIT,
   PSP_PBP_PARAM_SFO_ENTRIES_LIMIT,
   pspPbpRecognition,
+  readPspPbpContainer,
 } from "./pspPbp.js";
 import {
   buildParamSfoFixture,
@@ -548,5 +549,55 @@ describe("Sony PSP PBP domain parser", () => {
     );
     expect(decoded.paramSfo?.entries[0]?.raw_hex).toHaveLength(1024);
     expect(parseParamSfo(defaultParamSfoFixture()).paramSfo).not.toBeNull();
+  });
+
+  it("reads only the header, PARAM.SFO and the DATA.PSP magic through its read sequence", async () => {
+    const pbp = buildPspPbpFixture({
+      sections: {
+        "PARAM.SFO": defaultParamSfoFixture(),
+        "DATA.PSP": encryptedPrxStubFixture(256),
+      },
+    });
+    const header = parsePspPbpHeader(pbp, pbp.length);
+    const reads: Array<readonly [number, number]> = [];
+    const container = await readPspPbpContainer(
+      pbp.length,
+      (offset, length) => {
+        reads.push([offset, length]);
+        return Promise.resolve(pbp.subarray(offset, offset + length));
+      },
+    );
+
+    expect(reads).toEqual([
+      [0, PSP_PBP_HEADER_BYTES],
+      [header.slots[0]!.offset, header.slots[0]!.length],
+      [header.slots[6]!.offset, 4],
+    ]);
+    expect(container.metadata).toMatchObject({
+      data_psp_kind: "encrypted-prx",
+      data_psp_encrypted: true,
+    });
+  });
+
+  it("refuses an oversized PARAM.SFO before reading its bytes", async () => {
+    const pbp = buildPspPbpFixture({
+      sections: {
+        "PARAM.SFO": Buffer.alloc(PSP_PBP_MAX_PARAM_SFO_BYTES + 1),
+        "DATA.PSP": minimalPspElfFixture(),
+      },
+    });
+    const reads: number[] = [];
+    await expect(
+      readPspPbpContainer(pbp.length, (offset, length) => {
+        reads.push(offset);
+        return Promise.resolve(pbp.subarray(offset, offset + length));
+      }),
+    ).rejects.toMatchObject({
+      failure: {
+        kind: "limit",
+        limit: { name: PSP_PBP_PARAM_SFO_BYTES_LIMIT },
+      },
+    });
+    expect(reads).toEqual([0]);
   });
 });
