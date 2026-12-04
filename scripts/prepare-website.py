@@ -3,7 +3,9 @@
 from io import BytesIO
 from pathlib import Path
 import json
+import re
 import sys
+from urllib.parse import urljoin
 import xml.etree.ElementTree as ET
 from zipfile import ZipFile
 
@@ -108,6 +110,26 @@ def site_identity(description):
     ]
 
 
+def breadcrumb_list(source, url):
+    """Describe the page's visible breadcrumb trail, in its own language, for search results."""
+    from bs4 import BeautifulSoup
+    match = re.search(r'<p class="breadcrumb">.*?</p>', source, re.S)
+    if not match:
+        return None
+    trail = BeautifulSoup(match.group(0), "html.parser").p
+    links = trail.find_all("a")
+    current = " ".join(trail.get_text().split("/")[-1].split())
+    if not links or not current:
+        return None
+    names = [" ".join(link.get_text().split()) for link in links]
+    items = [{"name": name, "item": urljoin(url, link["href"])} for name, link in zip(names, links)]
+    items.append({"name": current})
+    return {
+        "@type": "BreadcrumbList",
+        "itemListElement": [{"@type": "ListItem", "position": n, **item} for n, item in enumerate(items, 1)],
+    }
+
+
 def prepare_search_images(site):
     from bs4 import BeautifulSoup
     for path in site.rglob("*.html"):
@@ -122,6 +144,9 @@ def prepare_search_images(site):
             "name": fields["og:title"], "inLanguage": head.html["lang"],
             "primaryImageOfPage": fields["og:image"],
         }
+        breadcrumb = breadcrumb_list(source, url)
+        if breadcrumb:
+            data["breadcrumb"] = breadcrumb
         if fields["og:type"] == "article":
             data["mainEntity"] = {
                 "@type": "BlogPosting", "headline": fields["og:title"],
