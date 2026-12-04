@@ -89,7 +89,7 @@ it("inventories and extracts a signed MCUboot image with protected and unprotect
           area: "unprotected",
           algorithm: "ecdsa-sig",
           length: 70,
-          keyhash_sha256: keyhash.toString("hex"),
+          keyhash: keyhash.toString("hex"),
           status: "unverified",
         },
       ],
