@@ -132,7 +132,7 @@ function* parseRawFieldEnumBlocksSteps(
     const usage = parseEnumUsage(
       textOf(xmlFirstChildNamed(enumContainer, "usage")),
     );
-    if (usage === null) continue;
+    if (usage === "invalid") continue;
     const entriesRes = yield* parseEnumBlockEntriesSteps(enumContainer, budget);
     if (!entriesRes.ok) return entriesRes;
     const name = textOf(xmlFirstChildNamed(enumContainer, "name"));
@@ -217,7 +217,7 @@ export function* parseRegisterOwnFieldsSteps(
   ctx: {
     readonly pName: string;
     readonly rName: string;
-    readonly maxByteWidth: number;
+    readonly maxBitWidth: number;
   },
   budget: SvdCharBudget,
 ): Generator<
@@ -245,7 +245,7 @@ export function* parseRegisterOwnFieldsSteps(
     fieldItems: [] as SvdFieldItem[],
   };
   let sawDerivedInReg = false;
-  const maxBit = ctx.maxByteWidth * 8;
+  const maxBit = ctx.maxBitWidth;
   let steps = 0;
   for (const fEl of xmlChildrenNamed(fieldsEl, "field")) {
     if ((++steps & 0x1ff) === 0) yield "step";
@@ -266,7 +266,10 @@ export function* parseRegisterOwnFieldsSteps(
       !rawBlocks.some((b) => b.derivedFrom !== null)
     ) {
       const enumsRes = yield* assembleFieldEnumsFromResolvedBlocksSteps(
-        rawBlocks.map((b) => ({ usage: b.usage, resolved: b.ownEntries })),
+        rawBlocks.map((b) => ({
+          usage: b.usage ?? "read-write",
+          resolved: b.ownEntries,
+        })),
         budget,
       );
       if (!enumsRes.ok) return enumsRes;

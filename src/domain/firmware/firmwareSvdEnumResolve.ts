@@ -32,10 +32,10 @@ import {
   regLookupKey,
 } from "./firmwareSvdFieldXml.js";
 import {
-  EMPTY_ENUM_MAP,
   assembleFieldEnumsFromResolvedBlocksSteps,
   chargeBulkChars,
   mergeEnumMapsChargedSteps,
+  type ResolvedEnumBlock,
 } from "./firmwareSvdValueParsers.js";
 
 type UniqueFound = FoundEnumBlock | "AMBIGUOUS";
@@ -146,7 +146,7 @@ interface EnumResolveState {
   readonly globalBy1Part: Map<string, IndexSlot>;
   readonly globalBy3Part: Map<string, IndexSlot>;
   readonly pendingSharedSlots: PendingSharedSlot[];
-  readonly blockMemo: Map<string, ReadonlyMap<bigint, string>>;
+  readonly blockMemo: Map<string, ResolvedEnumBlock>;
   readonly unresolved: Set<string>;
   readonly budget: SvdCharBudget;
   steps: number;
@@ -295,36 +295,48 @@ const lookupDerivedEnumTarget = (
   return out.kind === "resolved" ? out.loc : pickFinalizedLoc(undefined);
 };
 
-function* resolveBlockEntriesSteps(
+const DEFAULT_EMPTY_BLOCK: ResolvedEnumBlock = {
+  usage: "read-write",
+  resolved: new Map(),
+};
+
+function* resolveEnumBlockSteps(
   state: EnumResolveState,
   startLoc: EnumBlockLoc,
 ): Generator<
   "step",
-  Result<ReadonlyMap<bigint, string>, ParseFailureError<"limit">>,
+  Result<ResolvedEnumBlock, ParseFailureError<"limit">>,
   void
 > {
   const cached = state.blockMemo.get(startLoc.key);
   if (cached !== undefined) return ok(cached);
   if (startLoc.block.derivedFrom === null) {
-    state.blockMemo.set(startLoc.key, startLoc.block.ownEntries);
-    return ok(startLoc.block.ownEntries);
+    const concrete: ResolvedEnumBlock = {
+      usage: startLoc.block.usage ?? "read-write",
+      resolved: startLoc.block.ownEntries,
+    };
+    state.blockMemo.set(startLoc.key, concrete);
+    return ok(concrete);
   }
 
   const chain: EnumBlockLoc[] = [];
   const seen = new Set<string>();
   let curr: EnumBlockLoc | null = startLoc;
-  let baseMap: ReadonlyMap<bigint, string> = EMPTY_ENUM_MAP;
+  let base: ResolvedEnumBlock = DEFAULT_EMPTY_BLOCK;
 
   while (curr !== null) {
     if ((++state.steps & 0x3ff) === 0) yield "step";
     const memoHit = state.blockMemo.get(curr.key);
     if (memoHit !== undefined) {
-      baseMap = memoHit;
+      base = memoHit;
       break;
     }
     if (curr.block.derivedFrom === null) {
-      state.blockMemo.set(curr.key, curr.block.ownEntries);
-      baseMap = curr.block.ownEntries;
+      base = {
+        usage: curr.block.usage ?? "read-write",
+        resolved: curr.block.ownEntries,
+      };
+      state.blockMemo.set(curr.key, base);
       break;
     }
     const hopLim = chargeSvdChars(
@@ -343,7 +355,7 @@ function* resolveBlockEntriesSteps(
       state.unresolved.add(
         `${curr.pName}.${curr.reg.svdPath}.${curr.fName}->${curr.block.derivedFrom}`,
       );
-      baseMap = EMPTY_ENUM_MAP;
+      base = DEFAULT_EMPTY_BLOCK;
       break;
     }
     curr = next;
@@ -352,14 +364,14 @@ function* resolveBlockEntriesSteps(
   for (let i = chain.length - 1; i >= 0; i -= 1) {
     const node = chain[i]!;
     const parts: ReadonlyMap<bigint, string>[] = [];
-    if (baseMap.size > 0) parts.push(baseMap);
+    if (base.resolved.size > 0) parts.push(base.resolved);
     if (node.block.ownEntries.size > 0) parts.push(node.block.ownEntries);
     const mergedRes = yield* mergeEnumMapsChargedSteps(parts, state.budget);
     if (!mergedRes.ok) return mergedRes;
-    baseMap = mergedRes.value;
-    state.blockMemo.set(node.key, baseMap);
+    base = { usage: node.block.usage ?? base.usage, resolved: mergedRes.value };
+    state.blockMemo.set(node.key, base);
   }
-  return ok(baseMap);
+  return ok(base);
 }
 
 function* resolveFieldDerivedEnumsSteps(
@@ -368,10 +380,7 @@ function* resolveFieldDerivedEnumsSteps(
   field: SvdBitfieldSpec,
 ): Generator<"step", Result<SvdFieldEnums, ParseFailureError<"limit">>, void> {
   const blocks = field.rawEnumBlocks ?? [];
-  const resolvedBlocks: {
-    readonly usage: SvdRawEnumBlock["usage"];
-    readonly resolved: ReadonlyMap<bigint, string>;
-  }[] = [];
+  const resolvedBlocks: ResolvedEnumBlock[] = [];
   for (let i = 0; i < blocks.length; i += 1) {
     if ((++state.steps & 0x3ff) === 0) yield "step";
     const block = blocks[i]!;
@@ -381,9 +390,9 @@ function* resolveFieldDerivedEnumsSteps(
       blockIndex: i,
       block,
     });
-    const entriesRes = yield* resolveBlockEntriesSteps(state, loc);
-    if (!entriesRes.ok) return entriesRes;
-    resolvedBlocks.push({ usage: block.usage, resolved: entriesRes.value });
+    const blockRes = yield* resolveEnumBlockSteps(state, loc);
+    if (!blockRes.ok) return blockRes;
+    resolvedBlocks.push(blockRes.value);
   }
   return yield* assembleFieldEnumsFromResolvedBlocksSteps(
     resolvedBlocks,

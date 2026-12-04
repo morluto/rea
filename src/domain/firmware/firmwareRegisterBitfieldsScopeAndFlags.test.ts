@@ -281,3 +281,98 @@ describe("firmwareRegisterBitfields SVD peripheral defaults ancestor caching", (
     }
   });
 });
+
+describe("firmwareRegisterBitfields explicit SVD <size> and inherited enum <usage>", () => {
+  it("preserves non-power-of-two <size>24</size> byte lanes, refuses invalid/unsupported <size>, and inherits read-only enum <usage>", () => {
+    const svd24 = `<device>
+      <size>8</size>
+      <peripherals>
+        <peripheral>
+          <name>EXT24</name>
+          <baseAddress>0x20001000</baseAddress>
+          <registers>
+            <register>
+              <name>CTRL24</name>
+              <addressOffset>0x0</addressOffset>
+              <size>24</size>
+              <fields>
+                <field>
+                  <name>ST</name><bitOffset>16</bitOffset><bitWidth>2</bitWidth>
+                  <enumeratedValues>
+                    <name>ST_ENUM</name>
+                    <usage>read</usage>
+                    <enumeratedValue><name>READY</name><value>1</value></enumeratedValue>
+                  </enumeratedValues>
+                </field>
+                <field>
+                  <name>CMD</name><bitOffset>18</bitOffset><bitWidth>2</bitWidth>
+                  <enumeratedValues derivedFrom="ST.ST_ENUM"/>
+                </field>
+              </fields>
+            </register>
+          </registers>
+        </peripheral>
+      </peripherals>
+    </device>`;
+
+    const catRes = parseSvdBitfieldCatalog({ svdXml: svd24 });
+    expect(catRes.ok).toBe(true);
+    if (!catRes.ok) return;
+
+    const specEntry = catRes.value.byAddress.get(0x2000_1000n);
+    expect(specEntry?.ambiguous).toBe(false);
+    if (specEntry?.ambiguous === false) {
+      expect(specEntry.spec.byteWidth).toBe(3);
+      expect(specEntry.spec.fields.map((f) => f.name)).toEqual(["ST", "CMD"]);
+      const cmdField = specEntry.spec.fields[1]!;
+      expect(cmdField.enums.read.get(1n)).toBe("READY");
+      expect(cmdField.enums.write.get(1n)).toBeUndefined();
+    }
+
+    // ARM A32 byte write `strb r1, [r0, #2]` to 0x20001002 (outside default MMIO, inside 3-byte SVD register!)
+    const img = packU32Le([
+      0xe301_0000, // movw r0, #0x1000
+      0xe342_0000, // movt r0, #0x2000
+      0xe300_1005, // movw r1, #0x05 (ST=1, CMD=1 in byte lane +2)
+      0xe5c0_1002, // strb r1, [r0, #2]
+    ]);
+    const opRes = inspectFirmwareRegisterBitfields({
+      artifactPath: "/fw/a32_size24.bin",
+      artifactSha256: "c".repeat(64),
+      artifactSizeBytes: img.length,
+      architecture: "arm-a32",
+      baseAddress: 0x0800_0000n,
+      scanOffset: 0,
+      scanBytes: img,
+      literalBytes: Buffer.alloc(0),
+      maxScanBytes: 65_536,
+      svdCatalog: catRes.value,
+      maxOperations: 32,
+      maxRepresentationBytes: 262_144,
+    });
+    expect(opRes.ok).toBe(true);
+    if (opRes.ok) {
+      expect(opRes.value.operations).toHaveLength(1);
+      const op = opRes.value.operations[0]!;
+      expect(op.register_name).toBe("CTRL24");
+      expect(op.decoded_fields).toEqual([
+        expect.objectContaining({ field_name: "ST", enumerated_name: null }),
+        expect.objectContaining({ field_name: "CMD", enumerated_name: null }),
+      ]);
+    }
+
+    // Unsupported <size>128</size> and malformed <size>0</size> are explicitly refused
+    const unsupportedRes = parseSvdBitfieldCatalog({
+      svdXml: `<device><peripherals><peripheral><name>P</name><baseAddress>0x40000000</baseAddress><registers><register><name>R</name><addressOffset>0</addressOffset><size>128</size></register></registers></peripheral></peripherals></device>`,
+    });
+    expect(unsupportedRes.ok).toBe(false);
+    if (!unsupportedRes.ok)
+      expect(unsupportedRes.error.kind).toBe("unsupported");
+
+    const malformedRes = parseSvdBitfieldCatalog({
+      svdXml: `<device><peripherals><peripheral><name>P</name><baseAddress>0x40000000</baseAddress><registers><register><name>R</name><addressOffset>0</addressOffset><size>0</size></register></registers></peripheral></peripherals></device>`,
+    });
+    expect(malformedRes.ok).toBe(false);
+    if (!malformedRes.ok) expect(malformedRes.error.kind).toBe("malformed");
+  });
+});

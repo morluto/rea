@@ -31,7 +31,7 @@ import {
 import {
   chargeBulkChars,
   parseDimSpec,
-  parseExplicitByteWidth,
+  parseExplicitBitWidth,
   parseSvdAccess,
   parseSvdUint,
   textOf,
@@ -44,7 +44,7 @@ export type SvdEnumUsage = "read" | "write" | "read-write";
 
 export interface SvdRawEnumBlock {
   readonly name: string | null;
-  readonly usage: SvdEnumUsage;
+  readonly usage: SvdEnumUsage | null;
   readonly derivedFrom: string | null;
   readonly ownEntries: ReadonlyMap<bigint, string>;
 }
@@ -108,7 +108,7 @@ export type SvdBitfieldParseError =
 interface SvdRegisterTemplate {
   readonly dim: SvdDimSpec;
   readonly relOff: bigint;
-  readonly ownByteWidth: number | null;
+  readonly ownBitWidth: number | null;
   readonly ownAccess: SvdAccessMode;
   readonly derivedAttr: string;
   readonly hasOwnFields: boolean;
@@ -121,7 +121,7 @@ interface SvdClusterTemplate {
   readonly dim: SvdDimSpec;
   readonly cOff: bigint;
   readonly ownAccess: SvdAccessMode;
-  readonly ownByteWidth: number | null;
+  readonly ownBitWidth: number | null;
   readonly scope: SvdScopeTemplate;
 }
 
@@ -150,14 +150,18 @@ function* parseScopeTemplateSteps(
     const dimRes = parseDimSpec(rEl, rNameRaw, defaults.budget);
     if (!dimRes.ok) return dimRes;
     const ownAcc = parseSvdAccess(textOf(xmlFirstChildNamed(rEl, "access")));
-    const ownByteWidth = parseExplicitByteWidth(rEl);
+    const ownBitRes = parseExplicitBitWidth(
+      rEl,
+      `${defaults.pName}.${rNameRaw}`,
+    );
+    if (!ownBitRes.ok) return ownBitRes;
     const derivedAttr = (rEl.getAttribute("derivedFrom") ?? "").trim();
     const parsedFields = yield* parseRegisterOwnFieldsSteps(
       rEl,
       {
         pName: defaults.pName,
         rName: rNameRaw,
-        maxByteWidth: ownByteWidth ?? 8,
+        maxBitWidth: ownBitRes.value ?? 64,
       },
       defaults.budget,
     );
@@ -165,7 +169,7 @@ function* parseScopeTemplateSteps(
     registers.push({
       dim: dimRes.value,
       relOff,
-      ownByteWidth,
+      ownBitWidth: ownBitRes.value,
       ownAccess: ownAcc,
       derivedAttr,
       hasOwnFields: parsedFields.value.hasOwnFields,
@@ -185,7 +189,11 @@ function* parseScopeTemplateSteps(
     const dimRes = parseDimSpec(cEl, cNameRaw, defaults.budget);
     if (!dimRes.ok) return dimRes;
     const ownAccess = parseSvdAccess(textOf(xmlFirstChildNamed(cEl, "access")));
-    const ownByteWidth = parseExplicitByteWidth(cEl);
+    const ownBitRes = parseExplicitBitWidth(
+      cEl,
+      `${defaults.pName}.${cNameRaw}`,
+    );
+    if (!ownBitRes.ok) return ownBitRes;
     const childScope = yield* parseScopeTemplateSteps(cEl, defaults);
     if (!childScope.ok) return childScope;
     clusters.push({
@@ -193,7 +201,7 @@ function* parseScopeTemplateSteps(
       dim: dimRes.value,
       cOff,
       ownAccess,
-      ownByteWidth,
+      ownBitWidth: ownBitRes.value,
       scope: childScope.value,
     });
   }
@@ -205,7 +213,7 @@ interface ScopeFrame {
   readonly clusterPath: readonly string[];
   readonly baseOffset: bigint;
   readonly clusterAccess: SvdAccessMode;
-  readonly clusterByteWidth: number | null;
+  readonly clusterBitWidth: number | null;
 }
 
 const instantiateRegisterTemplate = (
@@ -227,8 +235,8 @@ const instantiateRegisterTemplate = (
       svdPath,
       clusterPath: frame.clusterPath,
       relOffset: frame.baseOffset + reg.relOff + BigInt(i) * reg.dim.increment,
-      ownByteWidth: reg.ownByteWidth,
-      clusterByteWidth: frame.clusterByteWidth,
+      ownBitWidth: reg.ownBitWidth,
+      clusterBitWidth: frame.clusterBitWidth,
       ownAccess: reg.ownAccess,
       clusterAccess: frame.clusterAccess,
       derivedFrom: rawDerived,
@@ -257,7 +265,7 @@ const pushClusterInstances = (
     );
   }
   const cAcc = cl.ownAccess ?? frame.clusterAccess;
-  const cWidth = cl.ownByteWidth ?? frame.clusterByteWidth;
+  const cWidth = cl.ownBitWidth ?? frame.clusterBitWidth;
   for (let i = cl.dim.count - 1; i >= 0; i -= 1) {
     const instName = cl.dim.nameAt(i);
     const visitLim = chargeSvdChars(budget, prefixChars + instName.length + 17);
@@ -267,7 +275,7 @@ const pushClusterInstances = (
       clusterPath: [...frame.clusterPath, instName],
       baseOffset: frame.baseOffset + cl.cOff + BigInt(i) * cl.dim.increment,
       clusterAccess: cAcc,
-      clusterByteWidth: cWidth,
+      clusterBitWidth: cWidth,
     });
   }
   return null;
@@ -284,7 +292,7 @@ function* expandScopeTemplateSteps(
       clusterPath: [],
       baseOffset: 0n,
       clusterAccess: null,
-      clusterByteWidth: null,
+      clusterBitWidth: null,
     },
   ];
   let steps = 0;
@@ -329,7 +337,8 @@ function* collectPeripheralSteps(
   const pDim = parseDimSpec(pEl, pNameRaw, budget);
   if (!pDim.ok) return pDim.error;
   const ownAccess = parseSvdAccess(textOf(xmlFirstChildNamed(pEl, "access")));
-  const ownByteWidth = parseExplicitByteWidth(pEl);
+  const ownBitRes = parseExplicitBitWidth(pEl, pNameRaw);
+  if (!ownBitRes.ok) return ownBitRes.error;
   const regsEl = xmlFirstChildNamed(pEl, "registers");
   const ownRegs: RawRegisterEntry[] = [];
   if (regsEl !== undefined) {
@@ -356,7 +365,7 @@ function* collectPeripheralSteps(
       name: instName,
       base: baseVal + BigInt(i) * pDim.value.increment,
       ownAccess,
-      ownByteWidth,
+      ownBitWidth: ownBitRes.value,
       derivedFrom,
       ownRegisters: ownRegs,
     };
@@ -428,6 +437,8 @@ export function* parseSvdBitfieldCatalogSteps(options: {
       malformedInput("cmsis-svd", "CMSIS-SVD root element must be <device>."),
     );
   }
+  const rootBitRes = parseExplicitBitWidth(root, "<device>");
+  if (!rootBitRes.ok) return rootBitRes;
   const peripheralsEl = xmlFirstChildNamed(root, "peripherals");
   if (peripheralsEl === undefined) {
     return ok({
@@ -438,7 +449,7 @@ export function* parseSvdBitfieldCatalogSteps(options: {
   }
   const defaults = {
     deviceAccess: parseSvdAccess(textOf(xmlFirstChildNamed(root, "access"))),
-    deviceByteWidth: parseExplicitByteWidth(root) ?? 4,
+    deviceBitWidth: rootBitRes.value ?? 32,
     budget: {
       maxExpandedChars:
         options.maxExpandedChars ?? DEFAULT_BITFIELD_SVD_EXPANDED_CHARS,

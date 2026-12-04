@@ -217,7 +217,7 @@ const applyBaseToDerivedField = (
   const width = pending.explicitWidth ?? base.msb - base.lsb + 1;
   const lsb = baseLsb + pending.dimBitDelta;
   const msb = lsb + width - 1;
-  if (width < 1 || lsb < 0 || msb >= reg.byteWidth * 8) return null;
+  if (width < 1 || lsb < 0 || msb >= reg.bitWidth) return null;
   const ownAccess = pending.ownAccess ?? base.ownAccess ?? base.access;
   const hasOwnEnums = pending.rawEnumBlocks.length > 0;
   const inheritedRawBlocks = hasOwnEnums
@@ -339,7 +339,7 @@ function* materializeRegFieldsSteps(
   for (const it of items) {
     if ((++state.steps & 0x3ff) === 0) yield "step";
     if (it.kind === "concrete") {
-      if (it.spec.msb < reg.byteWidth * 8) fields.push(it.spec);
+      if (it.spec.msb < reg.bitWidth) fields.push(it.spec);
       continue;
     }
     const res = yield* resolveSingleFieldLocSteps(
@@ -424,7 +424,7 @@ export function* resolveCatalogDerivedFieldsSteps(
         continue;
       }
       const pureLocal = isPureRegisterLocalItems(r.fieldItems);
-      const shapeKey = compositeKey([r.byteWidth, r.regAccess ?? ""]);
+      const shapeKey = compositeKey([r.bitWidth, r.regAccess ?? ""]);
       const sharedHit = pureLocal
         ? sharedLocalCache.get(r.fieldItems)?.get(shapeKey)
         : undefined;

@@ -2,6 +2,7 @@ import type { Element } from "@xmldom/xmldom";
 import {
   decodeLimit,
   malformedInput,
+  unsupportedInput,
   type ParseFailureError,
 } from "../parseFailure.js";
 import { err, ok, type Result } from "../result.js";
@@ -88,13 +89,31 @@ export const textOf = (el: Element | undefined): string | null => {
   return t.length > 0 ? t : null;
 };
 
-export const parseExplicitByteWidth = (el: Element): number | null => {
-  const sizeBits = parseSvdUint(textOf(xmlFirstChildNamed(el, "size")));
-  if (sizeBits === 8n) return 1;
-  if (sizeBits === 16n) return 2;
-  if (sizeBits === 32n) return 4;
-  if (sizeBits === 64n) return 8;
-  return null;
+export const parseExplicitBitWidth = (
+  el: Element,
+  scopeLabel: string,
+): Result<number | null, SvdBitfieldParseError> => {
+  const sizeEl = xmlFirstChildNamed(el, "size");
+  if (sizeEl === undefined) return ok(null);
+  const raw = textOf(sizeEl);
+  const sizeBits = parseSvdUint(raw);
+  if (raw === null || sizeBits === null || sizeBits < 1n) {
+    return err(
+      malformedInput(
+        "cmsis-svd",
+        `CMSIS-SVD <size> in ${scopeLabel} must be a positive integer bit width.`,
+      ),
+    );
+  }
+  if (sizeBits > 64n) {
+    return err(
+      unsupportedInput(
+        "cmsis-svd",
+        `CMSIS-SVD <size> ${String(sizeBits)} in ${scopeLabel} exceeds the 64-bit supported register width.`,
+      ),
+    );
+  }
+  return ok(Number(sizeBits));
 };
 
 const resolveDimLabelGetter = (
@@ -198,13 +217,15 @@ export const EMPTY_FIELD_ENUMS: SvdFieldEnums = {
   write: EMPTY_ENUM_MAP,
 };
 
-export const parseEnumUsage = (raw: string | null): SvdEnumUsage | null => {
-  if (raw === null) return "read-write";
+export const parseEnumUsage = (
+  raw: string | null,
+): SvdEnumUsage | null | "invalid" => {
+  if (raw === null) return null;
   const folded = raw.toLowerCase();
   if (folded === "read" || folded === "write" || folded === "read-write") {
     return folded;
   }
-  return null;
+  return "invalid";
 };
 
 export interface ResolvedEnumBlock {

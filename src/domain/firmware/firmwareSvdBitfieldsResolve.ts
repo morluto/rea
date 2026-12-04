@@ -24,7 +24,7 @@ import {
 
 export interface PeriphDefaults {
   readonly access: SvdAccessMode;
-  readonly byteWidth: number;
+  readonly bitWidth: number;
 }
 
 export interface SvdCharBudget {
@@ -60,8 +60,8 @@ export interface RawRegisterEntry {
   readonly svdPath: string;
   readonly clusterPath: readonly string[];
   readonly relOffset: bigint;
-  readonly ownByteWidth: number | null;
-  readonly clusterByteWidth: number | null;
+  readonly ownBitWidth: number | null;
+  readonly clusterBitWidth: number | null;
   readonly ownAccess: SvdAccessMode;
   readonly clusterAccess: SvdAccessMode;
   readonly derivedFrom: string | null;
@@ -76,6 +76,7 @@ export interface ResolvedRegisterEntry {
   readonly svdPath: string;
   readonly clusterPath: readonly string[];
   readonly relOffset: bigint;
+  readonly bitWidth: number;
   readonly byteWidth: number;
   readonly regAccess: SvdAccessMode;
   readonly definedMask: bigint;
@@ -89,7 +90,7 @@ export interface RawPeriph {
   readonly name: string;
   readonly base: bigint;
   readonly ownAccess: SvdAccessMode;
-  readonly ownByteWidth: number | null;
+  readonly ownBitWidth: number | null;
   readonly derivedFrom: string | null;
   readonly ownRegisters: readonly RawRegisterEntry[];
 }
@@ -109,7 +110,7 @@ interface ResolveContext {
   readonly regVisiting: Set<string>;
   readonly unresolved: Set<string>;
   readonly deviceAccess: SvdAccessMode;
-  readonly deviceByteWidth: number;
+  readonly deviceBitWidth: number;
   readonly budget: SvdCharBudget;
   steps: number;
 }
@@ -126,13 +127,13 @@ function* mergeRegisterFieldsSteps(
   ctx: ResolveContext,
   baseResolved: ResolvedRegisterEntry | null,
   raw: RawRegisterEntry,
-  spec: { readonly byteWidth: number; readonly regAccess: SvdAccessMode },
+  spec: { readonly bitWidth: number; readonly regAccess: SvdAccessMode },
 ): Generator<
   "step",
   Result<MergedFieldsSummary, ParseFailureError<"limit">>,
   void
 > {
-  const maxBit = spec.byteWidth * 8;
+  const maxBit = spec.bitWidth;
   const ownFields = raw.hasOwnFields ? raw.ownFields : [];
   const ownItems = raw.hasOwnFields ? raw.ownFieldItems : undefined;
   const hasPendingDerived =
@@ -220,13 +221,14 @@ function* finalizeResolvedRegisterSteps(
     baseResolved?.regAccess ??
     raw.clusterAccess ??
     pDef.access;
-  const byteWidth =
-    raw.ownByteWidth ??
-    baseResolved?.byteWidth ??
-    raw.clusterByteWidth ??
-    pDef.byteWidth;
+  const bitWidth =
+    raw.ownBitWidth ??
+    baseResolved?.bitWidth ??
+    raw.clusterBitWidth ??
+    pDef.bitWidth;
+  const byteWidth = (bitWidth + 7) >> 3;
   const merged = yield* mergeRegisterFieldsSteps(ctx, baseResolved, raw, {
-    byteWidth,
+    bitWidth,
     regAccess,
   });
   if (!merged.ok) return merged.error;
@@ -236,6 +238,7 @@ function* finalizeResolvedRegisterSteps(
     svdPath: raw.svdPath,
     clusterPath: raw.clusterPath,
     relOffset: raw.relOffset,
+    bitWidth,
     byteWidth,
     regAccess,
     definedMask: merged.value.definedMask,
@@ -469,7 +472,7 @@ export function* buildResolvedSvdCatalogSteps(
   rawByName: ReadonlyMap<string, RawPeriph>,
   defaults: {
     readonly deviceAccess: SvdAccessMode;
-    readonly deviceByteWidth: number;
+    readonly deviceBitWidth: number;
     readonly budget: SvdCharBudget;
   },
 ): Generator<
@@ -486,7 +489,7 @@ export function* buildResolvedSvdCatalogSteps(
     regVisiting: new Set(),
     unresolved: new Set(),
     deviceAccess: defaults.deviceAccess,
-    deviceByteWidth: defaults.deviceByteWidth,
+    deviceBitWidth: defaults.deviceBitWidth,
     budget: defaults.budget,
     steps: 0,
   };
