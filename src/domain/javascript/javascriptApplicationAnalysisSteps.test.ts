@@ -7,7 +7,7 @@ import {
   freezeOwnedJsonSnapshotSteps,
 } from "../immutableJson.js";
 import {
-  admitSealedOwnedJavaScriptApplicationResult,
+  admitSealedOwnedJavaScriptApplicationResultSteps,
   javascriptApplicationAnalysisResultSchema,
   parseOwnedJavaScriptApplicationAnalysisSteps,
 } from "./javascriptApplicationAnalysis.js";
@@ -81,12 +81,16 @@ describe("immutable JavaScript result reuse", () => {
     const owned = complete(
       parseOwnedJavaScriptApplicationAnalysisSteps(ownedExample()),
     );
-    expect(admitSealedOwnedJavaScriptApplicationResult(owned)).toBe(false);
+    expect(
+      complete(admitSealedOwnedJavaScriptApplicationResultSteps(owned)),
+    ).toBe(false);
     expect(
       complete(parseOwnedJavaScriptApplicationAnalysisSteps(owned)),
     ).not.toBe(owned);
     complete(freezeOwnedJsonSnapshotSteps(owned));
-    expect(admitSealedOwnedJavaScriptApplicationResult(owned)).toBe(true);
+    expect(
+      complete(admitSealedOwnedJavaScriptApplicationResultSteps(owned)),
+    ).toBe(true);
     for (let repeat = 0; repeat < 2; repeat += 1)
       expect(
         complete(parseOwnedJavaScriptApplicationAnalysisSteps(owned)),
@@ -103,11 +107,38 @@ describe("immutable JavaScript result reuse", () => {
         kind === "a sealed copy"
           ? freezeJsonSnapshot({ ...owned })
           : freezeJsonSnapshot(example());
-      expect(admitSealedOwnedJavaScriptApplicationResult(input)).toBe(false);
+      expect(
+        complete(admitSealedOwnedJavaScriptApplicationResultSteps(input)),
+      ).toBe(false);
       if (kind === "a sealed copy")
         expect(
           complete(parseOwnedJavaScriptApplicationAnalysisSteps(input)),
         ).not.toBe(input);
+    },
+  );
+
+  it.each([
+    "an unbound root digest",
+    "an invalid count",
+    "a hidden extra field",
+  ])(
+    "re-checks its own result at admission and refuses one changed to have %s",
+    (change) => {
+      const owned = complete(
+        parseOwnedJavaScriptApplicationAnalysisSteps(ownedExample()),
+      );
+      if (change === "an unbound root digest")
+        owned.root_artifact_sha256 = "a".repeat(64);
+      else if (change === "an invalid count") owned.statistics.findings = -1;
+      else
+        Object.defineProperty(owned, "not_in_parsed_result", {
+          value: { unvalidated: true },
+          enumerable: false,
+        });
+      complete(freezeOwnedJsonSnapshotSteps(owned));
+      expect(
+        complete(admitSealedOwnedJavaScriptApplicationResultSteps(owned)),
+      ).toBe(false);
     },
   );
 

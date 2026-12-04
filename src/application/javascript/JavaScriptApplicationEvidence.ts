@@ -4,7 +4,7 @@ import {
   type EvidenceObservation,
 } from "../../domain/evidence.js";
 import {
-  admitSealedOwnedJavaScriptApplicationResult,
+  admitSealedOwnedJavaScriptApplicationResultSteps,
   type AnalyzeJavaScriptApplicationInput,
   type JavaScriptApplicationAnalysisResult,
 } from "../../domain/javascript/javascriptApplicationAnalysis.js";
@@ -58,7 +58,9 @@ export const createOwnedJavaScriptApplicationEvidenceCooperatively = async (
     signal,
   );
   const owned = rememberOwnedApplicationGraphEvidence(evidence, snapshot);
-  admitSealedOwnedJavaScriptApplicationResult(snapshot);
+  await completeJavaScriptAnalysisSteps(
+    admitSealedOwnedJavaScriptApplicationResultSteps(snapshot),
+  );
   return owned;
 };
 
