@@ -66,20 +66,6 @@ interface RelationshipIndex {
   readonly adjacency: ReadonlyMap<string, readonly IndexedRelationship[]>;
 }
 
-type OneSidedNode =
-  | {
-      readonly left: ApplicationNode;
-      readonly right?: never;
-      readonly candidateRightNodeIds: readonly string[];
-      readonly candidateLeftNodeIds?: never;
-    }
-  | {
-      readonly left?: never;
-      readonly right: ApplicationNode;
-      readonly candidateRightNodeIds?: never;
-      readonly candidateLeftNodeIds: readonly string[];
-    };
-
 type ComparisonItemSemantic<
   Item extends ApplicationVersionComparisonItem =
     ApplicationVersionComparisonItem,
@@ -120,26 +106,12 @@ export const classifyJavaScriptApplicationVersions = (
     leftUnresolvedEndpointKinds: unresolvedEndpointKinds(context.leftGraph),
     rightUnresolvedEndpointKinds: unresolvedEndpointKinds(context.rightGraph),
   };
-  const leftItems = matching.unmatchedLeft.map((node) => {
-    const candidates = matching.candidatesForLeft.get(node.node_id) ?? [];
-    return unmatchedItem(
-      {
-        left: node,
-        candidateRightNodeIds: candidates,
-      },
-      fullContext,
-    );
-  });
-  const rightItems = matching.unmatchedRight.map((node) => {
-    const candidates = matching.candidatesForRight.get(node.node_id) ?? [];
-    return unmatchedItem(
-      {
-        right: node,
-        candidateLeftNodeIds: candidates,
-      },
-      fullContext,
-    );
-  });
+  const leftItems = matching.unmatchedLeft.map((node) =>
+    unmatchedItem("left", node, matching, fullContext),
+  );
+  const rightItems = matching.unmatchedRight.map((node) =>
+    unmatchedItem("right", node, matching, fullContext),
+  );
   return {
     items: [
       ...matching.pairs.map((pair) => matchedItem(pair, fullContext)),
@@ -241,17 +213,23 @@ const matchedItem = (
 };
 
 const unmatchedItem = (
-  member: OneSidedNode,
+  side: "left" | "right",
+  node: ApplicationNode,
+  matching: ApplicationVersionMatchingProjection,
   context: ItemContext,
 ): ApplicationVersionComparisonItem => {
-  const onLeft = member.left !== undefined;
-  const node = onLeft ? member.left : member.right;
-  const [first, ...rest] = onLeft
-    ? member.candidateRightNodeIds
-    : member.candidateLeftNodeIds;
+  const onLeft = side === "left";
+  const candidatesForNode = onLeft
+    ? matching.candidatesForLeft
+    : matching.candidatesForRight;
+  const [first, ...rest] = candidatesForNode.get(node.node_id) ?? [];
   const common = {
     node_kind: node.kind,
-    evidence_links: itemEvidenceLinks(member.left, member.right, context),
+    evidence_links: itemEvidenceLinks(
+      onLeft ? node : undefined,
+      onLeft ? undefined : node,
+      context,
+    ),
   };
   if (first !== undefined) {
     const candidates: [string, ...string[]] = [first, ...rest];
