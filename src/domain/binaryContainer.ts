@@ -70,6 +70,22 @@ export class BinaryFormatFailure extends ParseFailureError<FormatTargetFailureKi
   }
 }
 
+/**
+ * No ELF, PE or Mach-O magic: these readers do not recognize the bytes, so
+ * another reader may own them. A recognized format in a form these readers do
+ * not decode, such as a universal container, stays `unsupported`.
+ */
+export class UnrecognizedBinaryFailure extends BinaryFormatFailure {
+  constructor() {
+    super("unrecognized", UNRECOGNIZED_NATIVE_IMAGE);
+    this.name = "UnrecognizedBinaryFailure";
+  }
+}
+
+/** The refusal text for bytes that match none of the native image formats. */
+export const UNRECOGNIZED_NATIVE_IMAGE =
+  "Only ELF, PE, and thin Mach-O native images are supported";
+
 /** A missing file span is a candidate miss; conflicting owners are malformed. */
 export class BinaryMappingFailure extends BinaryFormatFailure {
   constructor(
