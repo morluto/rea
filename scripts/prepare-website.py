@@ -61,7 +61,7 @@ def prepare_images(site):
 
     with Image.open(artwork / "rea-social-preview.png") as original:
         default = ImageOps.fit(original.convert("RGB"), (1200, 630), method=Image.Resampling.LANCZOS)
-        default.save(site / "assets/social-card.png", optimize=True)
+        default.save(site / "assets/rea-social-card.png", optimize=True)
 
     directory = site / "assets/share"
     directory.mkdir(exist_ok=True)
