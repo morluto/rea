@@ -18,7 +18,7 @@ import {
   completeWithinViewCoverage,
   selectedViewPage,
 } from "./analysisViewCoverage.js";
-import { indexedRow, selectViewRows } from "./selectViewRows.js";
+import { anomalyRow, indexedRow, selectViewRows } from "./selectViewRows.js";
 
 export const firmwareVectorTableViewRequestSchema = z.strictObject({
   kind: z.literal("firmware-vector-table"),
@@ -186,12 +186,7 @@ export const projectFirmwareVectorTableView = (
                     undefined,
                     indexedRow,
                   )
-                : selectViewRows(
-                    r.anomalies,
-                    view,
-                    undefined,
-                    (anomaly, source_index) => ({ anomaly, source_index }),
-                  );
+                : selectViewRows(r.anomalies, view, undefined, anomalyRow);
 
   return ok({
     ...shared,
