@@ -196,7 +196,11 @@ type Recognition =
     }
   | {
       readonly state: "needs-input";
-      readonly format: "dfuse" | "iso9660" | "esp-flash-image";
+      readonly format:
+        | "dfuse"
+        | "iso9660"
+        | "esp-flash-image"
+        | "kubernetes-audit-log";
     }
   | {
       readonly state: "refused";
