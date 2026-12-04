@@ -151,9 +151,7 @@ const questionSections = (
     ({ status }) =>
       status === "open" || status === "investigating" || status === "blocked",
   );
-  const contradicted = latest.filter(
-    ({ status }) => status === "contradicted",
-  );
+  const contradicted = latest.filter(({ status }) => status === "contradicted");
   const resolved = latest.filter(({ status }) => status === "resolved");
   const lines: string[] = [];
   if (open.length > 0) {
@@ -244,7 +242,7 @@ const recordSections = (
     const heading = CONFIDENCE_HEADINGS[confidence];
     lines.push(`### ${heading.title}`, "", heading.meaning, "");
     for (const record of selected)
-+      append(lines, recordEntry(record, retained, labels));
+      +append(lines, recordEntry(record, retained, labels));
   }
   return lines;
 };
