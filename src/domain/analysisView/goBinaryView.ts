@@ -26,7 +26,12 @@ import {
 } from "./analysisViewCoverage.js";
 import { invalidAnalysisView } from "./analysisViewErrors.js";
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
-import { filterSet, pickFields, selectViewRows } from "./selectViewRows.js";
+import {
+  filterSet,
+  matchingViewFields,
+  pickFields,
+  selectViewRows,
+} from "./selectViewRows.js";
 
 const indexSchema = z.number().int().nonnegative();
 const count = z.number().int().nonnegative();
@@ -336,29 +341,17 @@ export const projectGoBinaryView = (
       page: { collection: view.collection, rows: [] },
       coverage: unavailableViewCoverage(),
     });
-  if (view.collection === "dependencies") {
-    const paths = filterSet(view.paths);
-    const matchDep =
-      paths === undefined
-        ? undefined
-        : (row: (typeof info.module.dependencies)[number]) =>
-            paths.has(row.path);
+  if (view.collection === "dependencies")
     return projectPage(
       view,
       info.module.dependencies,
-      matchDep,
+      matchingViewFields([["path", view.paths]]),
       dependencyFields.options,
     );
-  }
-  const keys = filterSet(view.keys);
-  const matchSetting =
-    keys === undefined
-      ? undefined
-      : (row: (typeof info.module.settings)[number]) => keys.has(row.key);
   return projectPage(
     view,
     info.module.settings,
-    matchSetting,
+    matchingViewFields([["key", view.keys]]),
     settingFields.options,
   );
 };
