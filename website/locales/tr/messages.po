@@ -1801,7 +1801,7 @@ msgstr ""
 #: website/public/blog/touhou-reconstruction/index.html:118
 msgctxt "page:blog/touhou-reconstruction/index.html"
 msgid "Reverse Engineering’s Industrial Revolution — REA"
-msgstr "Tersine Mühendisliğin Endüstri Devrimi - REA"
+msgstr "Tersine Mühendisliğin Endüstri Devrimi — REA"
 
 #: website/public/blog/touhou-reconstruction/index.html:7
 msgctxt "page:blog/touhou-reconstruction/index.html"
@@ -2188,7 +2188,7 @@ msgstr ""
 #: website/public/examples/dino-lab/index.html:6
 msgctxt "page:examples/dino-lab/index.html"
 msgid "Chrome Dinosaur Game: Rebuild Its Speed Rule — REA"
-msgstr "Chrome Dinozor Oyunu: Hız Kuralını Yeniden Oluşturun - REA"
+msgstr "Chrome Dinozor Oyunu: Hız Kuralını Yeniden Oluşturun — REA"
 
 #: website/public/examples/dino-lab/index.html:7
 msgctxt "page:examples/dino-lab/index.html"
@@ -4218,7 +4218,7 @@ msgstr ""
 #: website/public/guides/browser/index.html:118
 msgctxt "page:guides/browser/index.html"
 msgid "Browser and Network Analysis — REA"
-msgstr "Tarayıcı ve Ağ Analizi - REA"
+msgstr "Tarayıcı ve Ağ Analizi — REA"
 
 #: website/public/guides/browser/index.html:7
 msgctxt "page:guides/browser/index.html"
@@ -4812,7 +4812,7 @@ msgstr ""
 #: website/public/guides/javascript/index.html:118
 msgctxt "page:guides/javascript/index.html"
 msgid "JavaScript and Electron Analysis — REA"
-msgstr "JavaScript ve Electron Analizi - REA"
+msgstr "JavaScript ve Electron Analizi — REA"
 
 #: website/public/guides/javascript/index.html:7
 msgctxt "page:guides/javascript/index.html"
@@ -5383,7 +5383,7 @@ msgstr ""
 #: website/public/guides/native/index.html:118
 msgctxt "page:guides/native/index.html"
 msgid "Native Binary Analysis — REA"
-msgstr "Yerel İkili Analiz - REA"
+msgstr "Yerel İkili Analiz — REA"
 
 #: website/public/guides/native/index.html:7
 msgctxt "page:guides/native/index.html"
@@ -6899,7 +6899,7 @@ msgstr ""
 #: website/public/showcase/aegis/index.html:118
 msgctxt "page:showcase/aegis/index.html"
 msgid "Aegis APK Reverse Engineering: Login Codes — REA"
-msgstr "Aegis APK Tersine Mühendislik: Giriş Kodları - REA"
+msgstr "Aegis APK Tersine Mühendislik: Giriş Kodları — REA"
 
 #: website/public/showcase/aegis/index.html:7
 msgctxt "page:showcase/aegis/index.html"
@@ -7597,7 +7597,7 @@ msgstr "Kodlama aracınızla REA’yı kurun"
 #: website/public/showcase/ctf/index.html:118
 msgctxt "page:showcase/ctf/index.html"
 msgid "CTF Reverse Engineering: DownUnderCTF Flag Checker — REA"
-msgstr "CTF Tersine Mühendislik: DownUnderCTF Bayrak Denetleyicisi - REA"
+msgstr "CTF Tersine Mühendislik: DownUnderCTF Bayrak Denetleyicisi — REA"
 
 #: website/public/showcase/ctf/index.html:7
 msgctxt "page:showcase/ctf/index.html"
@@ -8387,7 +8387,7 @@ msgstr ""
 #: website/public/showcase/dx-ball/index.html:118
 msgctxt "page:showcase/dx-ball/index.html"
 msgid "DX-Ball Reverse Engineering: Sound Panning — REA"
-msgstr "DX-Ball Tersine Mühendislik: Ses Kaydırma - REA"
+msgstr "DX-Ball Tersine Mühendislik: Ses Kaydırma — REA"
 
 #: website/public/showcase/dx-ball/index.html:7
 msgctxt "page:showcase/dx-ball/index.html"
@@ -8647,7 +8647,7 @@ msgstr "Kılavuzları okuyun"
 #: website/public/showcase/index.html:118
 msgctxt "page:showcase/index.html"
 msgid "Reverse Engineering Case Studies — REA"
-msgstr "Tersine Mühendislik Vaka Çalışmaları - REA"
+msgstr "Tersine Mühendislik Vaka Çalışmaları — REA"
 
 #: website/public/showcase/index.html:7
 msgctxt "page:showcase/index.html"
@@ -9245,7 +9245,7 @@ msgstr ""
 #: website/public/showcase/notion/index.html:118
 msgctxt "page:showcase/notion/index.html"
 msgid "Notion Electron Reverse Engineering: Clipboard — REA"
-msgstr "Notion Electron Tersine Mühendislik: Pano - REA"
+msgstr "Notion Electron Tersine Mühendislik: Pano — REA"
 
 #: website/public/showcase/notion/index.html:7
 msgctxt "page:showcase/notion/index.html"
@@ -10074,7 +10074,7 @@ msgstr ""
 #: website/public/showcase/th04/index.html:118
 msgctxt "page:showcase/th04/index.html"
 msgid "TH04 Reverse Engineering: DOS Bullet Patterns — REA"
-msgstr "TH04 Tersine Mühendislik: DOS Mermi Modelleri - REA"
+msgstr "TH04 Tersine Mühendislik: DOS Mermi Modelleri — REA"
 
 #: website/public/showcase/th04/index.html:7
 msgctxt "page:showcase/th04/index.html"

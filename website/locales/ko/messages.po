@@ -1644,7 +1644,7 @@ msgstr "{ph0}다른 글 보기{ph1} · {ph2}TH04 분석 살펴보기{ph3}"
 #: website/public/blog/touhou-reconstruction/index.html:118
 msgctxt "page:blog/touhou-reconstruction/index.html"
 msgid "Reverse Engineering’s Industrial Revolution — REA"
-msgstr "리버스 엔지니어링의 산업 혁명—REA"
+msgstr "리버스 엔지니어링의 산업 혁명 — REA"
 
 #: website/public/blog/touhou-reconstruction/index.html:7
 msgctxt "page:blog/touhou-reconstruction/index.html"
@@ -3944,7 +3944,7 @@ msgstr ""
 #: website/public/guides/browser/index.html:118
 msgctxt "page:guides/browser/index.html"
 msgid "Browser and Network Analysis — REA"
-msgstr "브라우저와 네트워크 분석—REA"
+msgstr "브라우저와 네트워크 분석 — REA"
 
 #: website/public/guides/browser/index.html:7
 msgctxt "page:guides/browser/index.html"
@@ -8135,7 +8135,7 @@ msgstr "가이드 읽기"
 #: website/public/showcase/index.html:118
 msgctxt "page:showcase/index.html"
 msgid "Reverse Engineering Case Studies — REA"
-msgstr "리버스 엔지니어링 사례 연구—REA"
+msgstr "리버스 엔지니어링 사례 연구 — REA"
 
 #: website/public/showcase/index.html:7
 msgctxt "page:showcase/index.html"

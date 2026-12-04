@@ -1834,7 +1834,7 @@ msgstr ""
 #: website/public/blog/touhou-reconstruction/index.html:118
 msgctxt "page:blog/touhou-reconstruction/index.html"
 msgid "Reverse Engineering’s Industrial Revolution — REA"
-msgstr "La Révolution industrielle de la Rétro-Ingénierie-REA"
+msgstr "La Révolution industrielle de la Rétro-Ingénierie — REA"
 
 #: website/public/blog/touhou-reconstruction/index.html:7
 msgctxt "page:blog/touhou-reconstruction/index.html"
@@ -2226,7 +2226,7 @@ msgstr ""
 #: website/public/examples/dino-lab/index.html:6
 msgctxt "page:examples/dino-lab/index.html"
 msgid "Chrome Dinosaur Game: Rebuild Its Speed Rule — REA"
-msgstr "Jeu de Dinosaure Chrome: Reconstruisez Sa Règle de Vitesse-REA"
+msgstr "Jeu de Dinosaure Chrome: Reconstruisez Sa Règle de Vitesse — REA"
 
 #: website/public/examples/dino-lab/index.html:7
 msgctxt "page:examples/dino-lab/index.html"
@@ -3782,7 +3782,7 @@ msgstr ""
 #: website/public/get-started/index.html:6
 msgctxt "page:get-started/index.html"
 msgid "Install REA and Set Up Your Coding Agent"
-msgstr "Installez REA et Configurez Votre Agent de codage"
+msgstr "Installez REA et configurez votre agent de codage"
 
 #: website/public/get-started/index.html:7
 msgctxt "page:get-started/index.html"
@@ -4292,7 +4292,7 @@ msgstr ""
 #: website/public/guides/browser/index.html:118
 msgctxt "page:guides/browser/index.html"
 msgid "Browser and Network Analysis — REA"
-msgstr "Analyse du navigateur et du réseau-REA"
+msgstr "Analyse du navigateur et du réseau — REA"
 
 #: website/public/guides/browser/index.html:7
 msgctxt "page:guides/browser/index.html"
@@ -7000,7 +7000,7 @@ msgstr ""
 #: website/public/showcase/aegis/index.html:118
 msgctxt "page:showcase/aegis/index.html"
 msgid "Aegis APK Reverse Engineering: Login Codes — REA"
-msgstr "Aegis APK Ingénierie inverse: Codes de connexion-REA"
+msgstr "Aegis APK Ingénierie inverse: Codes de connexion — REA"
 
 #: website/public/showcase/aegis/index.html:7
 msgctxt "page:showcase/aegis/index.html"
@@ -7707,7 +7707,7 @@ msgstr "Configurez REA avec votre agent de codage"
 #: website/public/showcase/ctf/index.html:118
 msgctxt "page:showcase/ctf/index.html"
 msgid "CTF Reverse Engineering: DownUnderCTF Flag Checker — REA"
-msgstr "Ingénierie inverse CTF: Vérificateur de drapeau DownUnderCTF-REA"
+msgstr "Ingénierie inverse CTF: Vérificateur de drapeau DownUnderCTF — REA"
 
 #: website/public/showcase/ctf/index.html:7
 msgctxt "page:showcase/ctf/index.html"
@@ -8772,7 +8772,7 @@ msgstr "Lire les guides"
 #: website/public/showcase/index.html:118
 msgctxt "page:showcase/index.html"
 msgid "Reverse Engineering Case Studies — REA"
-msgstr "Études de cas d'Ingénierie Inverse-REA"
+msgstr "Études de cas d'Ingénierie Inverse — REA"
 
 #: website/public/showcase/index.html:7
 msgctxt "page:showcase/index.html"
@@ -10219,7 +10219,7 @@ msgstr ""
 #: website/public/showcase/th04/index.html:118
 msgctxt "page:showcase/th04/index.html"
 msgid "TH04 Reverse Engineering: DOS Bullet Patterns — REA"
-msgstr "Ingénierie inverse TH04: Modèles de puces DOS-REA"
+msgstr "Ingénierie inverse TH04: Modèles de puces DOS — REA"
 
 #: website/public/showcase/th04/index.html:7
 msgctxt "page:showcase/th04/index.html"

@@ -2261,7 +2261,7 @@ msgstr ""
 #: website/public/faq/index.html:269
 msgctxt "page:faq/index.html"
 msgid "Which coding agents can use REA?"
-msgstr "ما هي عوامل الترميز التي يمكن استخدامها REA?"
+msgstr "ما هي وكلاء البرمجة التي يمكن استخدامها REA?"
 
 # Reviewed for readable instructions and accurate software terminology.
 #: website/public/faq/index.html:270
@@ -7734,7 +7734,7 @@ msgid ""
 "available. The investigation below shows the REA queries and evidence behind"
 " the answer."
 msgstr ""
-"مثال موجه لعامل الترميز الخاص بك ، مع توفر الملف التنفيذي المحلي. التحقيق "
+"مثال موجه لوكيل البرمجة الخاص بك ، مع توفر الملف التنفيذي المحلي. التحقيق "
 "أدناه يوضح REA الاستفسارات والأدلة وراء الجواب."
 
 # Reviewed for concrete meaning, software terminology and readable sentences.

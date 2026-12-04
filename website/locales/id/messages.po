@@ -2217,7 +2217,7 @@ msgstr ""
 #: website/public/examples/dino-lab/index.html:6
 msgctxt "page:examples/dino-lab/index.html"
 msgid "Chrome Dinosaur Game: Rebuild Its Speed Rule — REA"
-msgstr "Game Dinosaurus Chrome: Bangun Kembali Aturan Kecepatannya-REA"
+msgstr "Game Dinosaurus Chrome: Bangun Kembali Aturan Kecepatannya — REA"
 
 #: website/public/examples/dino-lab/index.html:7
 msgctxt "page:examples/dino-lab/index.html"
@@ -4254,7 +4254,7 @@ msgstr ""
 #: website/public/guides/browser/index.html:118
 msgctxt "page:guides/browser/index.html"
 msgid "Browser and Network Analysis — REA"
-msgstr "Analisis Peramban dan Jaringan-REA"
+msgstr "Analisis Peramban dan Jaringan — REA"
 
 #: website/public/guides/browser/index.html:7
 msgctxt "page:guides/browser/index.html"
@@ -5422,7 +5422,7 @@ msgstr ""
 #: website/public/guides/native/index.html:118
 msgctxt "page:guides/native/index.html"
 msgid "Native Binary Analysis — REA"
-msgstr "Analisis Biner Asli-REA"
+msgstr "Analisis Biner Asli — REA"
 
 #: website/public/guides/native/index.html:7
 msgctxt "page:guides/native/index.html"
@@ -6937,7 +6937,7 @@ msgstr ""
 #: website/public/showcase/aegis/index.html:118
 msgctxt "page:showcase/aegis/index.html"
 msgid "Aegis APK Reverse Engineering: Login Codes — REA"
-msgstr "Aegis Rekayasa Balik APK: Kode Masuk-REA"
+msgstr "Aegis Rekayasa Balik APK: Kode Masuk — REA"
 
 #: website/public/showcase/aegis/index.html:7
 msgctxt "page:showcase/aegis/index.html"
@@ -7638,7 +7638,7 @@ msgstr "Siapkan REA dengan agen pengkodean Anda"
 #: website/public/showcase/ctf/index.html:118
 msgctxt "page:showcase/ctf/index.html"
 msgid "CTF Reverse Engineering: DownUnderCTF Flag Checker — REA"
-msgstr "Rekayasa Balik KKP: Pemeriksa Bendera DownUnderCTF-REA"
+msgstr "Rekayasa Balik KKP: Pemeriksa Bendera DownUnderCTF — REA"
 
 #: website/public/showcase/ctf/index.html:7
 msgctxt "page:showcase/ctf/index.html"
@@ -8434,7 +8434,7 @@ msgstr ""
 #: website/public/showcase/dx-ball/index.html:118
 msgctxt "page:showcase/dx-ball/index.html"
 msgid "DX-Ball Reverse Engineering: Sound Panning — REA"
-msgstr "Rekayasa Balik DX-Ball: Panning Suara-REA"
+msgstr "Rekayasa Balik DX-Ball: Panning Suara — REA"
 
 #: website/public/showcase/dx-ball/index.html:7
 msgctxt "page:showcase/dx-ball/index.html"
@@ -8696,7 +8696,7 @@ msgstr "Baca panduannya"
 #: website/public/showcase/index.html:118
 msgctxt "page:showcase/index.html"
 msgid "Reverse Engineering Case Studies — REA"
-msgstr "Studi Kasus Rekayasa Terbalik-REA"
+msgstr "Studi Kasus Rekayasa Terbalik — REA"
 
 #: website/public/showcase/index.html:7
 msgctxt "page:showcase/index.html"
@@ -9295,7 +9295,7 @@ msgstr ""
 #: website/public/showcase/notion/index.html:118
 msgctxt "page:showcase/notion/index.html"
 msgid "Notion Electron Reverse Engineering: Clipboard — REA"
-msgstr "Notion Electron Rekayasa Balik: Papan Klip-REA"
+msgstr "Notion Electron Rekayasa Balik: Papan Klip — REA"
 
 #: website/public/showcase/notion/index.html:7
 msgctxt "page:showcase/notion/index.html"
@@ -10125,7 +10125,7 @@ msgstr ""
 #: website/public/showcase/th04/index.html:118
 msgctxt "page:showcase/th04/index.html"
 msgid "TH04 Reverse Engineering: DOS Bullet Patterns — REA"
-msgstr "Rekayasa Balik TH04: Pola Peluru DOS-REA"
+msgstr "Rekayasa Balik TH04: Pola Peluru DOS — REA"
 
 #: website/public/showcase/th04/index.html:7
 msgctxt "page:showcase/th04/index.html"

@@ -1819,7 +1819,7 @@ msgstr "{ph0}Mais artigos{ph1} · {ph2}Explorar uma investigação TH04{ph3}"
 #: website/public/blog/touhou-reconstruction/index.html:118
 msgctxt "page:blog/touhou-reconstruction/index.html"
 msgid "Reverse Engineering’s Industrial Revolution — REA"
-msgstr "Revolução Industrial da engenharia reversa-REA"
+msgstr "Revolução Industrial da engenharia reversa — REA"
 
 #: website/public/blog/touhou-reconstruction/index.html:7
 msgctxt "page:blog/touhou-reconstruction/index.html"
@@ -2210,7 +2210,8 @@ msgstr ""
 #: website/public/examples/dino-lab/index.html:6
 msgctxt "page:examples/dino-lab/index.html"
 msgid "Chrome Dinosaur Game: Rebuild Its Speed Rule — REA"
-msgstr "Jogo Do Dinossauro de Chrome: reconstrua sua regra da velocidade-REA"
+msgstr ""
+"Jogo Do Dinossauro de Chrome: reconstrua sua regra da velocidade — REA"
 
 #: website/public/examples/dino-lab/index.html:7
 msgctxt "page:examples/dino-lab/index.html"
@@ -4258,7 +4259,7 @@ msgstr ""
 #: website/public/guides/browser/index.html:118
 msgctxt "page:guides/browser/index.html"
 msgid "Browser and Network Analysis — REA"
-msgstr "Análise de navegador e rede-REA"
+msgstr "Análise de navegador e rede — REA"
 
 #: website/public/guides/browser/index.html:7
 msgctxt "page:guides/browser/index.html"
@@ -4859,7 +4860,7 @@ msgstr ""
 #: website/public/guides/javascript/index.html:118
 msgctxt "page:guides/javascript/index.html"
 msgid "JavaScript and Electron Analysis — REA"
-msgstr "Análise JavaScript e Electron-REA"
+msgstr "Análise JavaScript e Electron — REA"
 
 #: website/public/guides/javascript/index.html:7
 msgctxt "page:guides/javascript/index.html"
@@ -5436,7 +5437,7 @@ msgstr ""
 #: website/public/guides/native/index.html:118
 msgctxt "page:guides/native/index.html"
 msgid "Native Binary Analysis — REA"
-msgstr "Análise binária nativa-REA"
+msgstr "Análise binária nativa — REA"
 
 #: website/public/guides/native/index.html:7
 msgctxt "page:guides/native/index.html"
@@ -6954,7 +6955,7 @@ msgstr ""
 #: website/public/showcase/aegis/index.html:118
 msgctxt "page:showcase/aegis/index.html"
 msgid "Aegis APK Reverse Engineering: Login Codes — REA"
-msgstr "Aegis APK engenharia reversa: códigos de Login-REA"
+msgstr "Aegis APK engenharia reversa: códigos de Login — REA"
 
 #: website/public/showcase/aegis/index.html:7
 msgctxt "page:showcase/aegis/index.html"
@@ -7657,7 +7658,7 @@ msgstr "Configurar REA com o seu agente de codificação"
 msgctxt "page:showcase/ctf/index.html"
 msgid "CTF Reverse Engineering: DownUnderCTF Flag Checker — REA"
 msgstr ""
-"Engenharia reversa de CTF: Verificador Da Bandeira de DownUnderCTF-REA"
+"Engenharia reversa de CTF: Verificador Da Bandeira de DownUnderCTF — REA"
 
 #: website/public/showcase/ctf/index.html:7
 msgctxt "page:showcase/ctf/index.html"
@@ -8452,7 +8453,7 @@ msgstr ""
 #: website/public/showcase/dx-ball/index.html:118
 msgctxt "page:showcase/dx-ball/index.html"
 msgid "DX-Ball Reverse Engineering: Sound Panning — REA"
-msgstr "DX-Ball engenharia reversa: panorâmica sonora-REA"
+msgstr "DX-Ball engenharia reversa: panorâmica sonora — REA"
 
 #: website/public/showcase/dx-ball/index.html:7
 msgctxt "page:showcase/dx-ball/index.html"
@@ -8715,7 +8716,7 @@ msgstr "Leia os guias"
 #: website/public/showcase/index.html:118
 msgctxt "page:showcase/index.html"
 msgid "Reverse Engineering Case Studies — REA"
-msgstr "Estudos de caso de engenharia reversa-REA"
+msgstr "Estudos de caso de engenharia reversa — REA"
 
 #: website/public/showcase/index.html:7
 msgctxt "page:showcase/index.html"
@@ -9319,7 +9320,7 @@ msgstr ""
 #: website/public/showcase/notion/index.html:118
 msgctxt "page:showcase/notion/index.html"
 msgid "Notion Electron Reverse Engineering: Clipboard — REA"
-msgstr "Notion Electron engenharia reversa: prancheta-REA"
+msgstr "Notion Electron engenharia reversa: prancheta — REA"
 
 #: website/public/showcase/notion/index.html:7
 msgctxt "page:showcase/notion/index.html"
@@ -10152,7 +10153,7 @@ msgstr ""
 #: website/public/showcase/th04/index.html:118
 msgctxt "page:showcase/th04/index.html"
 msgid "TH04 Reverse Engineering: DOS Bullet Patterns — REA"
-msgstr "Engenharia reversa de TH04: testes padrões da bala do DOS-REA"
+msgstr "Engenharia reversa de TH04: testes padrões da bala do DOS — REA"
 
 #: website/public/showcase/th04/index.html:7
 msgctxt "page:showcase/th04/index.html"

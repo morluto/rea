@@ -1542,7 +1542,7 @@ msgstr "{ph0}更多文章{ph1} · {ph2}檢視 TH04 逆向案例{ph3}"
 #: website/public/blog/touhou-reconstruction/index.html:118
 msgctxt "page:blog/touhou-reconstruction/index.html"
 msgid "Reverse Engineering’s Industrial Revolution — REA"
-msgstr "逆向工程的工業革命-REA"
+msgstr "逆向工程的工業革命 — REA"
 
 #: website/public/blog/touhou-reconstruction/index.html:7
 msgctxt "page:blog/touhou-reconstruction/index.html"
@@ -1901,7 +1901,7 @@ msgstr ""
 #: website/public/examples/dino-lab/index.html:6
 msgctxt "page:examples/dino-lab/index.html"
 msgid "Chrome Dinosaur Game: Rebuild Its Speed Rule — REA"
-msgstr "Chrome恐龍游戲：重建其速度規則-REA"
+msgstr "Chrome恐龍游戲：重建其速度規則 — REA"
 
 #: website/public/examples/dino-lab/index.html:7
 msgctxt "page:examples/dino-lab/index.html"
@@ -3772,7 +3772,7 @@ msgstr "對於已安裝的JavaScript或Electron應用程式，請繼續 {ph0}應
 #: website/public/guides/browser/index.html:118
 msgctxt "page:guides/browser/index.html"
 msgid "Browser and Network Analysis — REA"
-msgstr "瀏覽器和網路分析-REA"
+msgstr "瀏覽器和網路分析 — REA"
 
 #: website/public/guides/browser/index.html:7
 msgctxt "page:guides/browser/index.html"
@@ -4315,7 +4315,7 @@ msgstr "{ph0}遵循原生函式{ph1}{ph2}當特性依賴於原生程式碼時,�
 #: website/public/guides/javascript/index.html:118
 msgctxt "page:guides/javascript/index.html"
 msgid "JavaScript and Electron Analysis — REA"
-msgstr "JavaScript和Electron分析-REA"
+msgstr "JavaScript和Electron分析 — REA"
 
 #: website/public/guides/javascript/index.html:7
 msgctxt "page:guides/javascript/index.html"
@@ -4823,7 +4823,7 @@ msgstr "把虛擬碼與指令、引用一起閱讀。結果中尚未解析的呼
 #: website/public/guides/native/index.html:118
 msgctxt "page:guides/native/index.html"
 msgid "Native Binary Analysis — REA"
-msgstr "原生二元分析-REA"
+msgstr "原生二元分析 — REA"
 
 #: website/public/guides/native/index.html:7
 msgctxt "page:guides/native/index.html"
@@ -6245,7 +6245,7 @@ msgstr "使用 REA 6.1.0 於 2026 年 10 月 9 日檢查。反編譯節選歸屬
 #: website/public/showcase/aegis/index.html:118
 msgctxt "page:showcase/aegis/index.html"
 msgid "Aegis APK Reverse Engineering: Login Codes — REA"
-msgstr "Aegis APK逆向工程：登入程式碼-REA"
+msgstr "Aegis APK逆向工程：登入程式碼 — REA"
 
 # Reviewed for clear case-study reasoning and evidence.
 #: website/public/showcase/aegis/index.html:7
@@ -6886,7 +6886,7 @@ msgstr "設定REA與你的程式設計助手"
 #: website/public/showcase/ctf/index.html:118
 msgctxt "page:showcase/ctf/index.html"
 msgid "CTF Reverse Engineering: DownUnderCTF Flag Checker — REA"
-msgstr "CTF逆向工程：DownUnderCTFflag 檢查器-REA"
+msgstr "CTF逆向工程：DownUnderCTFflag 檢查器 — REA"
 
 #: website/public/showcase/ctf/index.html:7
 msgctxt "page:showcase/ctf/index.html"
@@ -7896,7 +7896,7 @@ msgstr "閱讀指南"
 #: website/public/showcase/index.html:118
 msgctxt "page:showcase/index.html"
 msgid "Reverse Engineering Case Studies — REA"
-msgstr "逆向工程案例研究-REA"
+msgstr "逆向工程案例研究 — REA"
 
 #: website/public/showcase/index.html:7
 msgctxt "page:showcase/index.html"
@@ -8446,7 +8446,7 @@ msgstr "{ph0}DX-Ball 重建工程{ph1}{ph2}按照原生說明檢查c函式。{ph
 #: website/public/showcase/notion/index.html:118
 msgctxt "page:showcase/notion/index.html"
 msgid "Notion Electron Reverse Engineering: Clipboard — REA"
-msgstr "Notion Electron逆向工程：Clipboard-REA"
+msgstr "Notion Electron逆向工程：Clipboard — REA"
 
 # Reviewed for clear case-study reasoning and evidence.
 #: website/public/showcase/notion/index.html:7
@@ -9226,7 +9226,7 @@ msgstr "{ph0}當前專案狀態{ph1}{ph2}DOS驗證和單獨的原生x64移植版
 #: website/public/showcase/th04/index.html:118
 msgctxt "page:showcase/th04/index.html"
 msgid "TH04 Reverse Engineering: DOS Bullet Patterns — REA"
-msgstr "TH04逆向工程：DOS子彈模式-REA"
+msgstr "TH04逆向工程：DOS子彈模式 — REA"
 
 # Reviewed for clear case-study reasoning and evidence.
 #: website/public/showcase/th04/index.html:7

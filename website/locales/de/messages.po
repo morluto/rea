@@ -1846,7 +1846,7 @@ msgstr ""
 #: website/public/blog/touhou-reconstruction/index.html:118
 msgctxt "page:blog/touhou-reconstruction/index.html"
 msgid "Reverse Engineering’s Industrial Revolution — REA"
-msgstr "Die industrielle Revolution des Reverse Engineerings - REA"
+msgstr "Die industrielle Revolution des Reverse Engineerings — REA"
 
 #: website/public/blog/touhou-reconstruction/index.html:7
 msgctxt "page:blog/touhou-reconstruction/index.html"
@@ -2157,7 +2157,7 @@ msgstr "Probieren Sie die Analyse selbst aus"
 #, python-brace-format
 msgctxt "page:examples/dino-lab/index.html"
 msgid "{ph0}Set up REA{ph1} with your coding agent."
-msgstr "{ph0}Einrichten von REA {ph1} mit Ihrem Codierungsagenten."
+msgstr "{ph0}Einrichten von REA {ph1} mit Ihrem Coding-Agenten."
 
 #. {ph0}: <a href="../../guides/browser/#prepare" >
 #. {ph1}: </a >
@@ -2192,7 +2192,7 @@ msgstr ""
 #, python-brace-format
 msgctxt "page:examples/dino-lab/index.html"
 msgid "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}Your coding agent"
-msgstr "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}Ihr Codierungsagent"
+msgstr "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}Ihr Coding-Agent"
 
 #. {ph0}: <span class="prompt-symbol" aria-hidden="true">
 #. {ph1}: </span >
@@ -2246,7 +2246,7 @@ msgstr ""
 msgctxt "page:examples/dino-lab/index.html"
 msgid "Chrome Dinosaur Game: Rebuild Its Speed Rule — REA"
 msgstr ""
-"Chrome Dinosaurier-Spiel: Bauen Sie seine Geschwindigkeitsregel wieder auf -"
+"Chrome Dinosaurier-Spiel: Bauen Sie seine Geschwindigkeitsregel wieder auf —"
 " REA"
 
 #: website/public/examples/dino-lab/index.html:7
@@ -2412,7 +2412,7 @@ msgstr ""
 #, python-brace-format
 msgctxt "page:faq/index.html"
 msgid "{ph0}Connect your coding agent{ph1}."
-msgstr "{ph0}Verbinden Sie Ihren Codierungsagenten{ph1}."
+msgstr "{ph0}Verbinden Sie Ihren Coding-Agenten{ph1}."
 
 #: website/public/faq/index.html:282
 msgctxt "page:faq/index.html"
@@ -2633,7 +2633,7 @@ msgstr ""
 #, python-brace-format
 msgctxt "page:faq/index.html"
 msgid "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}Your coding agent"
-msgstr "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}Ihr Codierungsagent"
+msgstr "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}Ihr Coding-Agent"
 
 #. {ph0}: <a href="../guides/">
 #. {ph1}: </a>
@@ -2827,7 +2827,7 @@ msgid ""
 "coding agents, troubleshooting and sharing examples."
 msgstr ""
 "Antworten auf häufig gestellte Fragen zum REA: Installation, Updates, "
-"Analysetools, Codierungsagenten, Fehlerbehebung und Beispiele zum Teilen."
+"Analysetools, Coding-Agenten, Fehlerbehebung und Beispiele zum Teilen."
 
 #: website/public/faq/index.html:222
 msgctxt "page:faq/index.html"
@@ -2972,7 +2972,7 @@ msgstr "1. Verbinden Sie Ihren Agenten mit REA"
 #, python-brace-format
 msgctxt "page:first-investigation/index.html"
 msgid "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}Your coding agent"
-msgstr "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}Ihr Codierungsagent"
+msgstr "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}Ihr Coding-Agent"
 
 #: website/public/first-investigation/index.html:257
 #: website/public/first-investigation/index.html:279
@@ -3375,7 +3375,7 @@ msgstr "{ph0}Hilfe bekommen{ph1}"
 #, python-brace-format
 msgctxt "page:get-started/index.html"
 msgid "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}Your coding agent"
-msgstr "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}Ihr Programmieragent"
+msgstr "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}Ihr Coding-Agent"
 
 #: website/public/get-started/index.html:844
 msgctxt "page:get-started/index.html"
@@ -3799,7 +3799,7 @@ msgstr ""
 #: website/public/get-started/index.html:6
 msgctxt "page:get-started/index.html"
 msgid "Install REA and Set Up Your Coding Agent"
-msgstr "Installieren Sie REA und richten Sie Ihren Codierungsagenten ein"
+msgstr "Installieren Sie REA und richten Sie Ihren Coding-Agenten ein"
 
 #: website/public/get-started/index.html:7
 msgctxt "page:get-started/index.html"
@@ -3807,9 +3807,9 @@ msgid ""
 "Connect REA to your coding agent or inspect a local JavaScript or Electron "
 "app from the terminal. Setup, first questions and native provider guides."
 msgstr ""
-"Verbinden Sie REA mit Ihrem Codierungsagenten oder überprüfen Sie eine "
-"lokale JavaScript- oder Electron-App vom Terminal aus. Einrichtung, erste "
-"Fragen und Anleitungen für native Anbieter."
+"Verbinden Sie REA mit Ihrem Coding-Agenten oder überprüfen Sie eine lokale "
+"JavaScript- oder Electron-App vom Terminal aus. Einrichtung, erste Fragen "
+"und Anleitungen für native Anbieter."
 
 #: website/public/get-started/index.html:287
 msgctxt "page:get-started/index.html"
@@ -4098,7 +4098,7 @@ msgstr "Bitten Sie Ihren Agenten, eine Aktion zu sehen"
 #, python-brace-format
 msgctxt "page:guides/browser/index.html"
 msgid "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}Your coding agent"
-msgstr "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}Ihr Codierungsagent"
+msgstr "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}Ihr Coding-Agent"
 
 #. {ph0}: <span class="prompt-symbol" aria-hidden="true">
 #. {ph1}: </span >
@@ -4309,7 +4309,7 @@ msgstr ""
 #: website/public/guides/browser/index.html:118
 msgctxt "page:guides/browser/index.html"
 msgid "Browser and Network Analysis — REA"
-msgstr "Browser- und Netzwerkanalyse - REA"
+msgstr "Browser- und Netzwerkanalyse — REA"
 
 #: website/public/guides/browser/index.html:7
 msgctxt "page:guides/browser/index.html"
@@ -4403,8 +4403,8 @@ msgstr "Einrichten von REA"
 msgctxt "page:guides/index.html"
 msgid "Connect your coding agent or use REA from the terminal."
 msgstr ""
-"Schließen Sie Ihren Codierungsagenten an oder verwenden Sie REA vom Terminal"
-" aus."
+"Schließen Sie Ihren Coding-Agenten an oder verwenden Sie REA vom Terminal "
+"aus."
 
 #: website/public/guides/index.html:230
 msgctxt "page:guides/index.html"
@@ -4707,7 +4707,7 @@ msgstr ""
 #, python-brace-format
 msgctxt "page:guides/javascript/index.html"
 msgid "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}Your coding agent"
-msgstr "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}Ihr Codierungsagent"
+msgstr "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}Ihr Coding-Agent"
 
 #: website/public/guides/javascript/index.html:300
 #: website/public/guides/javascript/index.html:457
@@ -4920,7 +4920,7 @@ msgstr ""
 #: website/public/guides/javascript/index.html:118
 msgctxt "page:guides/javascript/index.html"
 msgid "JavaScript and Electron Analysis — REA"
-msgstr "Analyse von JavaScript und Electron - REA"
+msgstr "Analyse von JavaScript und Electron — REA"
 
 #: website/public/guides/javascript/index.html:7
 msgctxt "page:guides/javascript/index.html"
@@ -5269,7 +5269,7 @@ msgstr ""
 #, python-brace-format
 msgctxt "page:guides/native/index.html"
 msgid "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}Your coding agent"
-msgstr "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}Ihr Codierungsagent"
+msgstr "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}Ihr Coding-Agent"
 
 #: website/public/guides/native/index.html:363
 #: website/public/guides/native/index.html:494
@@ -5512,7 +5512,7 @@ msgstr ""
 #: website/public/guides/native/index.html:118
 msgctxt "page:guides/native/index.html"
 msgid "Native Binary Analysis — REA"
-msgstr "Native binäre Analyse - REA"
+msgstr "Native binäre Analyse — REA"
 
 #: website/public/guides/native/index.html:7
 msgctxt "page:guides/native/index.html"
@@ -5615,7 +5615,7 @@ msgstr "Finde heraus,{ph0}wie Software funktioniert."
 #: website/public/index.html:237
 msgctxt "page:index.html"
 msgid "Copy this into your coding agent:"
-msgstr "Kopiere diesen Prompt in deinen Coding-Agent:"
+msgstr "Kopiere diesen Prompt in deinen Coding-Agenten:"
 
 #. {ph0}: <span class="terminal-dots" aria-hidden="true" >
 #. {ph1}: <i>
@@ -5629,7 +5629,7 @@ msgstr "Kopiere diesen Prompt in deinen Coding-Agent:"
 #, python-brace-format
 msgctxt "page:index.html"
 msgid "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}Your coding agent"
-msgstr "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}Ihr Codierungsagent"
+msgstr "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}Ihr Coding-Agent"
 
 #: website/public/index.html:245 website/public/index.html:269
 #: website/public/index.html:559 website/public/index.html:640
@@ -6530,7 +6530,7 @@ msgstr ""
 #, python-brace-format
 msgctxt "page:showcase/aegis/index.html"
 msgid "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}Your coding agent"
-msgstr "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}Ihr Codierungsagent"
+msgstr "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}Ihr Coding-Agent"
 
 #: website/public/showcase/aegis/index.html:292
 #: website/public/showcase/aegis/index.html:762
@@ -7048,7 +7048,7 @@ msgstr ""
 #: website/public/showcase/aegis/index.html:118
 msgctxt "page:showcase/aegis/index.html"
 msgid "Aegis APK Reverse Engineering: Login Codes — REA"
-msgstr "Aegis APK Rückentwicklung: Anmeldecodes - REA"
+msgstr "Aegis APK Rückentwicklung: Anmeldecodes — REA"
 
 #: website/public/showcase/aegis/index.html:7
 msgctxt "page:showcase/aegis/index.html"
@@ -7289,7 +7289,7 @@ msgstr ""
 #, python-brace-format
 msgctxt "page:showcase/ctf/index.html"
 msgid "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}Your coding agent"
-msgstr "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}Ihr Codierungsagent"
+msgstr "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}Ihr Coding-Agent"
 
 #: website/public/showcase/ctf/index.html:298
 #: website/public/showcase/ctf/index.html:517
@@ -7753,14 +7753,14 @@ msgstr ""
 #: website/public/showcase/ctf/index.html:779
 msgctxt "page:showcase/ctf/index.html"
 msgid "Set up REA with your coding agent"
-msgstr "Richten Sie REA mit Ihrem Codierungsagenten ein"
+msgstr "Richten Sie REA mit Ihrem Coding-Agenten ein"
 
 #: website/public/showcase/ctf/index.html:6
 #: website/public/showcase/ctf/index.html:105
 #: website/public/showcase/ctf/index.html:118
 msgctxt "page:showcase/ctf/index.html"
 msgid "CTF Reverse Engineering: DownUnderCTF Flag Checker — REA"
-msgstr "CTF-Rückentwicklung: DownUnderCTF-Flaggenprüfer - REA"
+msgstr "CTF-Rückentwicklung: DownUnderCTF-Flaggenprüfer — REA"
 
 #: website/public/showcase/ctf/index.html:7
 msgctxt "page:showcase/ctf/index.html"
@@ -8011,7 +8011,7 @@ msgstr ""
 #, python-brace-format
 msgctxt "page:showcase/dx-ball/index.html"
 msgid "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}Your coding agent"
-msgstr "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}Ihr Codierungsagent"
+msgstr "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}Ihr Coding-Agent"
 
 #: website/public/showcase/dx-ball/index.html:313
 #: website/public/showcase/dx-ball/index.html:504
@@ -8046,7 +8046,7 @@ msgid ""
 "available. The investigation below shows the REA queries and evidence behind"
 " the answer."
 msgstr ""
-"Eine Beispielaufforderung für Ihren Codierungsagenten, wobei die lokale "
+"Eine Beispielaufforderung für Ihren Coding-Agenten, wobei die lokale "
 "ausführbare Datei verfügbar ist. Die folgende Untersuchung zeigt die REA-"
 "Abfragen und Beweise hinter der Antwort."
 
@@ -8567,7 +8567,7 @@ msgstr ""
 #: website/public/showcase/dx-ball/index.html:118
 msgctxt "page:showcase/dx-ball/index.html"
 msgid "DX-Ball Reverse Engineering: Sound Panning — REA"
-msgstr "DX-Ball Rückentwicklung: Tonschwenken - REA"
+msgstr "DX-Ball Rückentwicklung: Tonschwenken — REA"
 
 #: website/public/showcase/dx-ball/index.html:7
 msgctxt "page:showcase/dx-ball/index.html"
@@ -8832,7 +8832,7 @@ msgstr "Lesen Sie die Anleitungen"
 #: website/public/showcase/index.html:118
 msgctxt "page:showcase/index.html"
 msgid "Reverse Engineering Case Studies — REA"
-msgstr "Fallstudien zum Reverse Engineering - REA"
+msgstr "Fallstudien zum Reverse Engineering — REA"
 
 #: website/public/showcase/index.html:7
 msgctxt "page:showcase/index.html"
@@ -9039,7 +9039,7 @@ msgstr ""
 #, python-brace-format
 msgctxt "page:showcase/notion/index.html"
 msgid "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}Your coding agent"
-msgstr "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}Ihr Codierungsagent"
+msgstr "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}Ihr Coding-Agent"
 
 #: website/public/showcase/notion/index.html:295
 #: website/public/showcase/notion/index.html:368
@@ -9074,7 +9074,7 @@ msgid ""
 "coding agent."
 msgstr ""
 "Eine Beispiel-Eingabeaufforderung mit dem lokalen Anwendungspaket von "
-"Notion, das Ihrem Codierungsagenten zur Verfügung steht."
+"Notion, das Ihrem Coding-Agenten zur Verfügung steht."
 
 #: website/public/showcase/notion/index.html:317
 msgctxt "page:showcase/notion/index.html"
@@ -9438,7 +9438,7 @@ msgstr ""
 #: website/public/showcase/notion/index.html:118
 msgctxt "page:showcase/notion/index.html"
 msgid "Notion Electron Reverse Engineering: Clipboard — REA"
-msgstr "Notion Electron Rückentwicklung: Zwischenablage - REA"
+msgstr "Notion Electron Rückentwicklung: Zwischenablage — REA"
 
 #: website/public/showcase/notion/index.html:7
 msgctxt "page:showcase/notion/index.html"
@@ -9700,7 +9700,7 @@ msgstr ""
 #, python-brace-format
 msgctxt "page:showcase/th04/index.html"
 msgid "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}Your coding agent"
-msgstr "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}Ihr Codierungsagent"
+msgstr "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}Ihr Coding-Agent"
 
 #: website/public/showcase/th04/index.html:299
 #: website/public/showcase/th04/index.html:355
@@ -10278,7 +10278,7 @@ msgstr ""
 #: website/public/showcase/th04/index.html:118
 msgctxt "page:showcase/th04/index.html"
 msgid "TH04 Reverse Engineering: DOS Bullet Patterns — REA"
-msgstr "TH04 Rückentwicklung: DOS-Bullet-Muster - REA"
+msgstr "TH04 Rückentwicklung: DOS-Bullet-Muster — REA"
 
 #: website/public/showcase/th04/index.html:7
 msgctxt "page:showcase/th04/index.html"
@@ -11415,7 +11415,7 @@ msgid ""
 "installation.{ph4}{ph5}{ph6}"
 msgstr ""
 "{ph0}›{ph1}{ph2}Installiere REA mit {ph3} und verbinde es mit diesem Coding-"
-"Agent. Zeige mir zuerst die geplanten Änderungen und warte auf meine "
+"Agenten. Zeige mir zuerst die geplanten Änderungen und warte auf meine "
 "Zustimmung. Prüfe anschließend die Installation.{ph4}{ph5}{ph6}"
 
 #. {ph0}: <span class="prompt-symbol" aria-hidden="true">
@@ -11458,7 +11458,7 @@ msgid ""
 "installation.{ph4}{ph5}{ph6}"
 msgstr ""
 "{ph0}›{ph1}{ph2}Installiere REA mit {ph3} und verbinde es mit diesem Coding-"
-"Agent. Zeige mir zuerst die geplanten Änderungen und warte auf meine "
+"Agenten. Zeige mir zuerst die geplanten Änderungen und warte auf meine "
 "Zustimmung. Prüfe anschließend die Installation.{ph4}{ph5}{ph6}"
 
 #. {ph0}: <span class="prompt-symbol" aria-hidden="true">
@@ -11477,7 +11477,7 @@ msgid ""
 "installation.{ph4}{ph5}{ph6}"
 msgstr ""
 "{ph0}›{ph1}{ph2}Installiere REA mit {ph3} und verbinde es mit diesem Coding-"
-"Agent. Zeige mir zuerst die geplanten Änderungen und warte auf meine "
+"Agenten. Zeige mir zuerst die geplanten Änderungen und warte auf meine "
 "Zustimmung. Prüfe anschließend die Installation.{ph4}{ph5}{ph6}"
 
 #. {ph0}: <span translate="no">dino-speed.js</span>
@@ -11496,14 +11496,14 @@ msgid ""
 " the proposed changes."
 msgstr ""
 "Wenn {ph0} und npm verfügbar sind, führen Sie Setup aus, wählen Sie Ihren "
-"Codierungsagenten aus und überprüfen Sie die vorgeschlagenen Änderungen."
+"Coding-Agenten aus und überprüfen Sie die vorgeschlagenen Änderungen."
 
 #. {ph0}: <span translate="no">Node.js</span>
 #: website/public/first-investigation/index.html:225
 #, python-brace-format
 msgctxt "page:first-investigation/index.html"
 msgid "A supplied example · {ph0} and npm · Your coding agent"
-msgstr "Ein mitgeliefertes Beispiel * {ph0} und npm · Ihr Codierungsagent"
+msgstr "Ein mitgeliefertes Beispiel * {ph0} und npm · Ihr Coding-Agent"
 
 #. {ph0}: <span translate="no">Node.js</span>
 #. {ph1}: <a href="../get-started/">
@@ -13297,8 +13297,8 @@ msgid ""
 "Set up your computer and coding agent, connect REA, then investigate a small"
 " app."
 msgstr ""
-"Richten Sie Ihren Computer und Programmieragenten ein, verbinden Sie REA und"
-" untersuchen Sie dann eine kleine App."
+"Richten Sie Ihren Computer und Coding-Agenten ein, verbinden Sie REA und "
+"untersuchen Sie dann eine kleine App."
 
 #. {ph0}: <a href="#agent">
 #. {ph1}: </a>
@@ -13364,7 +13364,7 @@ msgid ""
 "can read those files and run tools for you."
 msgstr ""
 "Verwenden Sie den Computer, auf dem die zu untersuchenden Dateien "
-"gespeichert sind. Ein lokaler Programmieragent kann diese Dateien lesen und "
+"gespeichert sind. Ein lokaler Coding-Agent kann diese Dateien lesen und "
 "Werkzeuge für Sie ausführen."
 
 #: website/public/get-started/index.html:269
@@ -13373,8 +13373,8 @@ msgid ""
 "Commands go in the terminal. Prompts labeled “Your coding agent” go in the "
 "agent's chat."
 msgstr ""
-"Befehle gehören ins Terminal. Eingaben mit der Beschriftung „Ihr "
-"Programmieragent“ gehören in den Chat des Agenten."
+"Befehle gehören ins Terminal. Eingaben mit der Beschriftung „Ihr Coding-"
+"Agent“ gehören in den Chat des Agenten."
 
 #. {ph0}: <a href="https://nodejs.org/en/download" >
 #. {ph1}: </a >
@@ -13426,7 +13426,7 @@ msgstr ""
 #: website/public/get-started/index.html:456
 msgctxt "page:get-started/index.html"
 msgid "2. Choose a coding agent"
-msgstr "2. Einen Programmieragenten auswählen"
+msgstr "2. Einen Coding-Agenten auswählen"
 
 #: website/public/get-started/index.html:457
 msgctxt "page:get-started/index.html"
@@ -13614,7 +13614,7 @@ msgstr "3. REA verbinden"
 #: website/public/get-started/index.html:815
 msgctxt "page:get-started/index.html"
 msgid "Copy this into your coding agent:"
-msgstr "Kopiere diesen Prompt in deinen Coding-Agent:"
+msgstr "Kopiere diesen Prompt in deinen Coding-Agenten:"
 
 #: website/public/get-started/index.html:859
 msgctxt "page:get-started/index.html"
@@ -13695,7 +13695,7 @@ msgstr ""
 #: website/public/get-started/index.html:943
 msgctxt "page:get-started/index.html"
 msgid "Your coding agent"
-msgstr "Ihr Programmieragent"
+msgstr "Ihr Coding-Agent"
 
 #. {ph0}: <span class="prompt-symbol" aria-hidden="true">
 #. {ph1}: </span >

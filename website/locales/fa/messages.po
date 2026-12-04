@@ -1767,7 +1767,7 @@ msgstr "{ph0}مقالات بیشتر{ph1} · {ph2}بررسی تحقیقات TH04
 #: website/public/blog/touhou-reconstruction/index.html:118
 msgctxt "page:blog/touhou-reconstruction/index.html"
 msgid "Reverse Engineering’s Industrial Revolution — REA"
-msgstr "انقلاب صنعتی مهندسی معکوس-REA"
+msgstr "انقلاب صنعتی مهندسی معکوس — REA"
 
 #: website/public/blog/touhou-reconstruction/index.html:7
 msgctxt "page:blog/touhou-reconstruction/index.html"
@@ -2150,7 +2150,7 @@ msgstr ""
 #: website/public/examples/dino-lab/index.html:6
 msgctxt "page:examples/dino-lab/index.html"
 msgid "Chrome Dinosaur Game: Rebuild Its Speed Rule — REA"
-msgstr "بازی دایناسور Chrome: قانون سرعت خود را بازسازی کنید-REA"
+msgstr "بازی دایناسور Chrome: قانون سرعت خود را بازسازی کنید — REA"
 
 #: website/public/examples/dino-lab/index.html:7
 msgctxt "page:examples/dino-lab/index.html"
@@ -4172,7 +4172,7 @@ msgstr ""
 #: website/public/guides/browser/index.html:118
 msgctxt "page:guides/browser/index.html"
 msgid "Browser and Network Analysis — REA"
-msgstr "تجزیه و تحلیل مرورگر و شبکه-REA"
+msgstr "تجزیه و تحلیل مرورگر و شبکه — REA"
 
 #: website/public/guides/browser/index.html:7
 msgctxt "page:guides/browser/index.html"
@@ -5330,7 +5330,7 @@ msgstr ""
 #: website/public/guides/native/index.html:118
 msgctxt "page:guides/native/index.html"
 msgid "Native Binary Analysis — REA"
-msgstr "تجزیه و تحلیل باینری بومی-REA"
+msgstr "تجزیه و تحلیل باینری بومی — REA"
 
 #: website/public/guides/native/index.html:7
 msgctxt "page:guides/native/index.html"
@@ -6833,7 +6833,7 @@ msgstr ""
 #: website/public/showcase/aegis/index.html:118
 msgctxt "page:showcase/aegis/index.html"
 msgid "Aegis APK Reverse Engineering: Login Codes — REA"
-msgstr "Aegis APK مهندسی معکوس: کدهای ورود-REA"
+msgstr "Aegis APK مهندسی معکوس: کدهای ورود — REA"
 
 #: website/public/showcase/aegis/index.html:7
 msgctxt "page:showcase/aegis/index.html"
@@ -7523,7 +7523,7 @@ msgstr "REA را با عامل کدگذاری خود تنظیم کنید"
 #: website/public/showcase/ctf/index.html:118
 msgctxt "page:showcase/ctf/index.html"
 msgid "CTF Reverse Engineering: DownUnderCTF Flag Checker — REA"
-msgstr "مهندسی معکوس CTF: چک کننده پرچم DownUnderCTF-REA"
+msgstr "مهندسی معکوس CTF: چک کننده پرچم DownUnderCTF — REA"
 
 #: website/public/showcase/ctf/index.html:7
 msgctxt "page:showcase/ctf/index.html"
@@ -8306,7 +8306,7 @@ msgstr ""
 #: website/public/showcase/dx-ball/index.html:118
 msgctxt "page:showcase/dx-ball/index.html"
 msgid "DX-Ball Reverse Engineering: Sound Panning — REA"
-msgstr "DX-Ball مهندسی معکوس: پانینگ صدا-REA"
+msgstr "DX-Ball مهندسی معکوس: پانینگ صدا — REA"
 
 #: website/public/showcase/dx-ball/index.html:7
 msgctxt "page:showcase/dx-ball/index.html"
@@ -8564,7 +8564,7 @@ msgstr "راهنماها را بخوانید"
 #: website/public/showcase/index.html:118
 msgctxt "page:showcase/index.html"
 msgid "Reverse Engineering Case Studies — REA"
-msgstr "مطالعات موردی مهندسی معکوس-REA"
+msgstr "مطالعات موردی مهندسی معکوس — REA"
 
 #: website/public/showcase/index.html:7
 msgctxt "page:showcase/index.html"
@@ -9155,7 +9155,7 @@ msgstr ""
 #: website/public/showcase/notion/index.html:118
 msgctxt "page:showcase/notion/index.html"
 msgid "Notion Electron Reverse Engineering: Clipboard — REA"
-msgstr "Notion Electron مهندسی معکوس: کلیپ بورد-REA"
+msgstr "Notion Electron مهندسی معکوس: کلیپ بورد — REA"
 
 #: website/public/showcase/notion/index.html:7
 msgctxt "page:showcase/notion/index.html"
@@ -9973,7 +9973,7 @@ msgstr ""
 #: website/public/showcase/th04/index.html:118
 msgctxt "page:showcase/th04/index.html"
 msgid "TH04 Reverse Engineering: DOS Bullet Patterns — REA"
-msgstr "TH04 مهندسی معکوس: الگوهای گلوله DOS-REA"
+msgstr "TH04 مهندسی معکوس: الگوهای گلوله DOS — REA"
 
 #: website/public/showcase/th04/index.html:7
 msgctxt "page:showcase/th04/index.html"

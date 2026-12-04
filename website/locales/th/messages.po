@@ -2084,7 +2084,7 @@ msgstr ""
 #, python-brace-format
 msgctxt "page:examples/dino-lab/index.html"
 msgid "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}Your coding agent"
-msgstr "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}ตัวแทนการเข้ารหัสของคุณ"
+msgstr "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}เอเจนต์เขียนโค้ดของคุณ"
 
 #. {ph0}: <span class="prompt-symbol" aria-hidden="true">
 #. {ph1}: </span >
@@ -2297,7 +2297,7 @@ msgstr ""
 #, python-brace-format
 msgctxt "page:faq/index.html"
 msgid "{ph0}Connect your coding agent{ph1}."
-msgstr "{ph0}เชื่อมต่อตัวแทนการเข้ารหัสของคุณ{ph1}."
+msgstr "{ph0}เชื่อมต่อเอเจนต์เขียนโค้ดของคุณ{ph1}."
 
 #: website/public/faq/index.html:282
 msgctxt "page:faq/index.html"
@@ -2522,7 +2522,7 @@ msgstr ""
 #, python-brace-format
 msgctxt "page:faq/index.html"
 msgid "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}Your coding agent"
-msgstr "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}ตัวแทนการเข้ารหัสของคุณ"
+msgstr "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}เอเจนต์เขียนโค้ดของคุณ"
 
 # Reviewed for readable instructions and accurate software terminology.
 #. {ph0}: <a href="../guides/">
@@ -2865,7 +2865,7 @@ msgstr "1. เชื่อมต่อตัวแทนของคุณกั
 #, python-brace-format
 msgctxt "page:first-investigation/index.html"
 msgid "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}Your coding agent"
-msgstr "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}ตัวแทนการเข้ารหัสของคุณ"
+msgstr "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}เอเจนต์เขียนโค้ดของคุณ"
 
 #: website/public/first-investigation/index.html:257
 #: website/public/first-investigation/index.html:279
@@ -3949,7 +3949,7 @@ msgstr "เว็บแคม,ถ้ำมอง,ซ่อน,จับได้
 #, python-brace-format
 msgctxt "page:guides/browser/index.html"
 msgid "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}Your coding agent"
-msgstr "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}ตัวแทนการเข้ารหัสของคุณ"
+msgstr "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}เอเจนต์เขียนโค้ดของคุณ"
 
 #. {ph0}: <span class="prompt-symbol" aria-hidden="true">
 #. {ph1}: </span >
@@ -4244,7 +4244,7 @@ msgstr "ตั้งค่า REA"
 #: website/public/guides/index.html:229
 msgctxt "page:guides/index.html"
 msgid "Connect your coding agent or use REA from the terminal."
-msgstr "เชื่อมต่อตัวแทนการเข้ารหัสของคุณหรือใช้ REA จากอาคารผู้โดยสาร"
+msgstr "เชื่อมต่อเอเจนต์เขียนโค้ดของคุณหรือใช้ REA จากอาคารผู้โดยสาร"
 
 #: website/public/guides/index.html:230
 msgctxt "page:guides/index.html"
@@ -4535,7 +4535,7 @@ msgstr ""
 #, python-brace-format
 msgctxt "page:guides/javascript/index.html"
 msgid "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}Your coding agent"
-msgstr "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}ตัวแทนการเข้ารหัสของคุณ"
+msgstr "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}เอเจนต์เขียนโค้ดของคุณ"
 
 #: website/public/guides/javascript/index.html:300
 #: website/public/guides/javascript/index.html:457
@@ -4739,7 +4739,7 @@ msgstr ""
 #: website/public/guides/javascript/index.html:118
 msgctxt "page:guides/javascript/index.html"
 msgid "JavaScript and Electron Analysis — REA"
-msgstr "JavaScriptและElectronการวิเคราะห์—REA"
+msgstr "JavaScriptและElectronการวิเคราะห์ — REA"
 
 #: website/public/guides/javascript/index.html:7
 msgctxt "page:guides/javascript/index.html"
@@ -5068,7 +5068,7 @@ msgstr ""
 #, python-brace-format
 msgctxt "page:guides/native/index.html"
 msgid "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}Your coding agent"
-msgstr "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}ตัวแทนการเข้ารหัสของคุณ"
+msgstr "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}เอเจนต์เขียนโค้ดของคุณ"
 
 #: website/public/guides/native/index.html:363
 #: website/public/guides/native/index.html:494
@@ -5410,7 +5410,7 @@ msgstr "วางพรอมป์ต์นี้ในผู้ช่วยเ
 #, python-brace-format
 msgctxt "page:index.html"
 msgid "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}Your coding agent"
-msgstr "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}ตัวแทนการเข้ารหัสของคุณ"
+msgstr "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}เอเจนต์เขียนโค้ดของคุณ"
 
 #: website/public/index.html:245 website/public/index.html:269
 #: website/public/index.html:559 website/public/index.html:640
@@ -6271,7 +6271,7 @@ msgstr ""
 #, python-brace-format
 msgctxt "page:showcase/aegis/index.html"
 msgid "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}Your coding agent"
-msgstr "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}ตัวแทนการเข้ารหัสของคุณ"
+msgstr "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}เอเจนต์เขียนโค้ดของคุณ"
 
 #: website/public/showcase/aegis/index.html:292
 #: website/public/showcase/aegis/index.html:762
@@ -7009,7 +7009,7 @@ msgstr ""
 #, python-brace-format
 msgctxt "page:showcase/ctf/index.html"
 msgid "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}Your coding agent"
-msgstr "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}ตัวแทนการเข้ารหัสของคุณ"
+msgstr "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}เอเจนต์เขียนโค้ดของคุณ"
 
 #: website/public/showcase/ctf/index.html:298
 #: website/public/showcase/ctf/index.html:517
@@ -7706,7 +7706,7 @@ msgstr ""
 #, python-brace-format
 msgctxt "page:showcase/dx-ball/index.html"
 msgid "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}Your coding agent"
-msgstr "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}ตัวแทนการเข้ารหัสของคุณ"
+msgstr "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}เอเจนต์เขียนโค้ดของคุณ"
 
 #: website/public/showcase/dx-ball/index.html:313
 #: website/public/showcase/dx-ball/index.html:504
@@ -8689,7 +8689,7 @@ msgstr ""
 #, python-brace-format
 msgctxt "page:showcase/notion/index.html"
 msgid "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}Your coding agent"
-msgstr "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}ตัวแทนการเข้ารหัสของคุณ"
+msgstr "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}เอเจนต์เขียนโค้ดของคุณ"
 
 #: website/public/showcase/notion/index.html:295
 #: website/public/showcase/notion/index.html:368
@@ -8723,7 +8723,7 @@ msgid ""
 "coding agent."
 msgstr ""
 "ตัวอย่างพร้อมท์ด้วย "
-"Notionแพคเกจโปรแกรมท้องถิ่นที่มีให้ตัวแทนการเข้ารหัสของคุณ"
+"Notionแพคเกจโปรแกรมท้องถิ่นที่มีให้เอเจนต์เขียนโค้ดของคุณ"
 
 #: website/public/showcase/notion/index.html:317
 msgctxt "page:showcase/notion/index.html"
@@ -9327,7 +9327,7 @@ msgstr ""
 #, python-brace-format
 msgctxt "page:showcase/th04/index.html"
 msgid "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}Your coding agent"
-msgstr "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}ตัวแทนการเข้ารหัสของคุณ"
+msgstr "{ph0}{ph1}{ph2}{ph3}{ph4}{ph5}{ph6}{ph7}เอเจนต์เขียนโค้ดของคุณ"
 
 #: website/public/showcase/th04/index.html:299
 #: website/public/showcase/th04/index.html:355
@@ -11075,7 +11075,7 @@ msgstr ""
 #, python-brace-format
 msgctxt "page:first-investigation/index.html"
 msgid "A supplied example · {ph0} and npm · Your coding agent"
-msgstr "ตัวอย่างที่ให้มา · {ph0} และ npm ·ตัวแทนการเข้ารหัสของคุณ"
+msgstr "ตัวอย่างที่ให้มา · {ph0} และ npm ·เอเจนต์เขียนโค้ดของคุณ"
 
 #. {ph0}: <span translate="no">Node.js</span>
 #. {ph1}: <a href="../get-started/">
@@ -11087,8 +11087,8 @@ msgid ""
 "Use a coding agent such as Claude Code, Codex or Cursor. You’ll need {ph0} "
 "and npm; the {ph1}setup guide lists supported versions{ph2}."
 msgstr ""
-"ใช้ตัวแทนการเข้ารหัสเช่น Claude Code, Codex หรือ Cursor. คุณจะต้อง {ph0} และ"
-" npm;การ {ph1}รายการคู่มือการติดตั้งรุ่นที่รองรับ{ph2}."
+"ใช้เอเจนต์เขียนโค้ดเช่น Claude Code, Codex หรือ Cursor. คุณจะต้อง {ph0} และ "
+"npm;การ {ph1}รายการคู่มือการติดตั้งรุ่นที่รองรับ{ph2}."
 
 #. {ph0}: <span class="flow-label" >
 #. {ph1}: <span translate="no">renderer.js</span>
@@ -11272,7 +11272,7 @@ msgid ""
 "First time, or missing {ph0} or a coding agent? {ph1}Follow the step-by-step"
 " setup guide →{ph2}"
 msgstr ""
-"ครั้งแรกหรือหายไป {ph0} หรือตัวแทนการเข้ารหัส? "
+"ครั้งแรกหรือหายไป {ph0} หรือเอเจนต์เขียนโค้ด? "
 "{ph1}ทำตามคู่มือการตั้งค่าทีละขั้นตอน→{ph2}"
 
 #. {ph0}: <span class="prompt-symbol" aria-hidden="true">

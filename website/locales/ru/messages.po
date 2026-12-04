@@ -1830,7 +1830,7 @@ msgstr ""
 #: website/public/blog/touhou-reconstruction/index.html:118
 msgctxt "page:blog/touhou-reconstruction/index.html"
 msgid "Reverse Engineering’s Industrial Revolution — REA"
-msgstr "Промышленная революция в области реверс—инжиниринга - REA"
+msgstr "Промышленная революция в области реверс—инжиниринга — REA"
 
 #: website/public/blog/touhou-reconstruction/index.html:7
 msgctxt "page:blog/touhou-reconstruction/index.html"
@@ -8742,7 +8742,7 @@ msgstr "Ознакомьтесь с руководствами"
 #: website/public/showcase/index.html:118
 msgctxt "page:showcase/index.html"
 msgid "Reverse Engineering Case Studies — REA"
-msgstr "Тематические исследования по реверс—инжинирингу - REA"
+msgstr "Тематические исследования по реверс—инжинирингу — REA"
 
 #: website/public/showcase/index.html:7
 msgctxt "page:showcase/index.html"

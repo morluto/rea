@@ -1541,7 +1541,7 @@ msgstr "{ph0}更多文章{ph1} · {ph2}查看 TH04 逆向案例{ph3}"
 #: website/public/blog/touhou-reconstruction/index.html:118
 msgctxt "page:blog/touhou-reconstruction/index.html"
 msgid "Reverse Engineering’s Industrial Revolution — REA"
-msgstr "逆向工程的工业革命-REA"
+msgstr "逆向工程的工业革命 — REA"
 
 #: website/public/blog/touhou-reconstruction/index.html:7
 msgctxt "page:blog/touhou-reconstruction/index.html"
@@ -1900,7 +1900,7 @@ msgstr ""
 #: website/public/examples/dino-lab/index.html:6
 msgctxt "page:examples/dino-lab/index.html"
 msgid "Chrome Dinosaur Game: Rebuild Its Speed Rule — REA"
-msgstr "Chrome恐龙游戏：重建其速度规则-REA"
+msgstr "Chrome恐龙游戏：重建其速度规则 — REA"
 
 #: website/public/examples/dino-lab/index.html:7
 msgctxt "page:examples/dino-lab/index.html"
@@ -3764,7 +3764,7 @@ msgstr "对于已安装的 JavaScript 或 Electron 应用，请继续使用{ph0}
 #: website/public/guides/browser/index.html:118
 msgctxt "page:guides/browser/index.html"
 msgid "Browser and Network Analysis — REA"
-msgstr "浏览器和网络分析-REA"
+msgstr "浏览器和网络分析 — REA"
 
 #: website/public/guides/browser/index.html:7
 msgctxt "page:guides/browser/index.html"
@@ -4309,7 +4309,7 @@ msgstr "{ph0}追踪一个原生函数{ph1}{ph2}当某项功能依赖原生代码
 #: website/public/guides/javascript/index.html:118
 msgctxt "page:guides/javascript/index.html"
 msgid "JavaScript and Electron Analysis — REA"
-msgstr "JavaScript和Electron分析-REA"
+msgstr "JavaScript和Electron分析 — REA"
 
 #: website/public/guides/javascript/index.html:7
 msgctxt "page:guides/javascript/index.html"
@@ -6239,7 +6239,7 @@ msgstr "使用 REA 6.1.0 于 2026 年 10 月 9 日检查。反编译节选归属
 #: website/public/showcase/aegis/index.html:118
 msgctxt "page:showcase/aegis/index.html"
 msgid "Aegis APK Reverse Engineering: Login Codes — REA"
-msgstr "Aegis APK逆向工程：登录代码-REA"
+msgstr "Aegis APK逆向工程：登录代码 — REA"
 
 # Reviewed for clear case-study reasoning and evidence.
 #: website/public/showcase/aegis/index.html:7
@@ -7893,7 +7893,7 @@ msgstr "阅读指南"
 #: website/public/showcase/index.html:118
 msgctxt "page:showcase/index.html"
 msgid "Reverse Engineering Case Studies — REA"
-msgstr "逆向工程案例研究-REA"
+msgstr "逆向工程案例研究 — REA"
 
 #: website/public/showcase/index.html:7
 msgctxt "page:showcase/index.html"

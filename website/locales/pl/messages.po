@@ -1799,7 +1799,7 @@ msgstr "{ph0}Więcej artykułów{ph1} · {ph2}Poznaj badanie TH04{ph3}"
 #: website/public/blog/touhou-reconstruction/index.html:118
 msgctxt "page:blog/touhou-reconstruction/index.html"
 msgid "Reverse Engineering’s Industrial Revolution — REA"
-msgstr "Rewolucja przemysłowa inżynierii odwrotnej-REA"
+msgstr "Rewolucja przemysłowa inżynierii odwrotnej — REA"
 
 #: website/public/blog/touhou-reconstruction/index.html:7
 msgctxt "page:blog/touhou-reconstruction/index.html"
@@ -2189,7 +2189,7 @@ msgstr ""
 #: website/public/examples/dino-lab/index.html:6
 msgctxt "page:examples/dino-lab/index.html"
 msgid "Chrome Dinosaur Game: Rebuild Its Speed Rule — REA"
-msgstr "Gra dinozaurów Chrome: Odbuduj regułę prędkości-REA"
+msgstr "Gra dinozaurów Chrome: Odbuduj regułę prędkości — REA"
 
 #: website/public/examples/dino-lab/index.html:7
 msgctxt "page:examples/dino-lab/index.html"
@@ -4822,7 +4822,7 @@ msgstr ""
 #: website/public/guides/javascript/index.html:118
 msgctxt "page:guides/javascript/index.html"
 msgid "JavaScript and Electron Analysis — REA"
-msgstr "Analiza JavaScript i Electron-REA"
+msgstr "Analiza JavaScript i Electron — REA"
 
 #: website/public/guides/javascript/index.html:7
 msgctxt "page:guides/javascript/index.html"
@@ -5397,7 +5397,7 @@ msgstr ""
 #: website/public/guides/native/index.html:118
 msgctxt "page:guides/native/index.html"
 msgid "Native Binary Analysis — REA"
-msgstr "Natywna Analiza binarna-REA"
+msgstr "Natywna Analiza binarna — REA"
 
 #: website/public/guides/native/index.html:7
 msgctxt "page:guides/native/index.html"
@@ -6904,7 +6904,7 @@ msgstr ""
 #: website/public/showcase/aegis/index.html:118
 msgctxt "page:showcase/aegis/index.html"
 msgid "Aegis APK Reverse Engineering: Login Codes — REA"
-msgstr "Aegis APK inżynieria odwrotna: kody logowania-REA"
+msgstr "Aegis APK inżynieria odwrotna: kody logowania — REA"
 
 #: website/public/showcase/aegis/index.html:7
 msgctxt "page:showcase/aegis/index.html"
@@ -7602,7 +7602,7 @@ msgstr "Skonfiguruj REA z agentem kodującym"
 #: website/public/showcase/ctf/index.html:118
 msgctxt "page:showcase/ctf/index.html"
 msgid "CTF Reverse Engineering: DownUnderCTF Flag Checker — REA"
-msgstr "CTF Reverse Engineering: DownUnderCTF Flag Checker-REA"
+msgstr "CTF Reverse Engineering: DownUnderCTF Flag Checker — REA"
 
 #: website/public/showcase/ctf/index.html:7
 msgctxt "page:showcase/ctf/index.html"
@@ -8393,7 +8393,7 @@ msgstr ""
 #: website/public/showcase/dx-ball/index.html:118
 msgctxt "page:showcase/dx-ball/index.html"
 msgid "DX-Ball Reverse Engineering: Sound Panning — REA"
-msgstr "DX-Ball inżynieria odwrotna: panoramowanie dźwięku-REA"
+msgstr "DX-Ball inżynieria odwrotna: panoramowanie dźwięku — REA"
 
 #: website/public/showcase/dx-ball/index.html:7
 msgctxt "page:showcase/dx-ball/index.html"
@@ -8653,7 +8653,7 @@ msgstr "Przeczytaj przewodniki"
 #: website/public/showcase/index.html:118
 msgctxt "page:showcase/index.html"
 msgid "Reverse Engineering Case Studies — REA"
-msgstr "Studia przypadków inżynierii odwrotnej-REA"
+msgstr "Studia przypadków inżynierii odwrotnej — REA"
 
 #: website/public/showcase/index.html:7
 msgctxt "page:showcase/index.html"
@@ -9250,7 +9250,7 @@ msgstr ""
 #: website/public/showcase/notion/index.html:118
 msgctxt "page:showcase/notion/index.html"
 msgid "Notion Electron Reverse Engineering: Clipboard — REA"
-msgstr "Notion Electron inżynieria odwrotna: Schowek-REA"
+msgstr "Notion Electron inżynieria odwrotna: Schowek — REA"
 
 #: website/public/showcase/notion/index.html:7
 msgctxt "page:showcase/notion/index.html"
@@ -10081,7 +10081,7 @@ msgstr ""
 #: website/public/showcase/th04/index.html:118
 msgctxt "page:showcase/th04/index.html"
 msgid "TH04 Reverse Engineering: DOS Bullet Patterns — REA"
-msgstr "TH04 inżynieria odwrotna: wzory pocisków dos-REA"
+msgstr "TH04 inżynieria odwrotna: wzory pocisków dos — REA"
 
 #: website/public/showcase/th04/index.html:7
 msgctxt "page:showcase/th04/index.html"

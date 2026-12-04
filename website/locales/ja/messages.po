@@ -1663,7 +1663,7 @@ msgstr "{ph0}より多くの記事{ph1} · {ph2}TH04調査を探る{ph3}"
 #: website/public/blog/touhou-reconstruction/index.html:118
 msgctxt "page:blog/touhou-reconstruction/index.html"
 msgid "Reverse Engineering’s Industrial Revolution — REA"
-msgstr "リバースエンジニアリングの産業革命-REA"
+msgstr "リバースエンジニアリングの産業革命 — REA"
 
 #: website/public/blog/touhou-reconstruction/index.html:7
 msgctxt "page:blog/touhou-reconstruction/index.html"
@@ -2029,7 +2029,7 @@ msgstr ""
 #: website/public/examples/dino-lab/index.html:6
 msgctxt "page:examples/dino-lab/index.html"
 msgid "Chrome Dinosaur Game: Rebuild Its Speed Rule — REA"
-msgstr "Chrome恐竜ゲーム：その速度ルールを再構築-REA"
+msgstr "Chrome恐竜ゲーム：その速度ルールを再構築 — REA"
 
 #: website/public/examples/dino-lab/index.html:7
 msgctxt "page:examples/dino-lab/index.html"
@@ -3947,7 +3947,7 @@ msgstr ""
 #: website/public/guides/browser/index.html:118
 msgctxt "page:guides/browser/index.html"
 msgid "Browser and Network Analysis — REA"
-msgstr "ブラウザとネットワーク分析-REA"
+msgstr "ブラウザとネットワーク分析 — REA"
 
 #: website/public/guides/browser/index.html:7
 msgctxt "page:guides/browser/index.html"
@@ -4512,7 +4512,7 @@ msgstr "{ph0}ネイティブ関数に従う{ph1}{ph2}機能がネイティブコ
 #: website/public/guides/javascript/index.html:118
 msgctxt "page:guides/javascript/index.html"
 msgid "JavaScript and Electron Analysis — REA"
-msgstr "JavaScriptおよびElectron分析-REA"
+msgstr "JavaScriptおよびElectron分析 — REA"
 
 #: website/public/guides/javascript/index.html:7
 msgctxt "page:guides/javascript/index.html"
@@ -5039,7 +5039,7 @@ msgstr "擬似コードを指示と参照と一緒に読んでください。 �
 #: website/public/guides/native/index.html:118
 msgctxt "page:guides/native/index.html"
 msgid "Native Binary Analysis — REA"
-msgstr "ネイティブバイナリ解析-REA"
+msgstr "ネイティブバイナリ解析 — REA"
 
 #: website/public/guides/native/index.html:7
 msgctxt "page:guides/native/index.html"
@@ -6474,7 +6474,7 @@ msgstr ""
 #: website/public/showcase/aegis/index.html:118
 msgctxt "page:showcase/aegis/index.html"
 msgid "Aegis APK Reverse Engineering: Login Codes — REA"
-msgstr "Aegis APKリバースエンジニアリング:ログインコード-REA"
+msgstr "Aegis APKリバースエンジニアリング:ログインコード — REA"
 
 #: website/public/showcase/aegis/index.html:7
 msgctxt "page:showcase/aegis/index.html"
@@ -7128,7 +7128,7 @@ msgstr "コーディングエージェントでREAをセットアップする"
 #: website/public/showcase/ctf/index.html:118
 msgctxt "page:showcase/ctf/index.html"
 msgid "CTF Reverse Engineering: DownUnderCTF Flag Checker — REA"
-msgstr "CTFリバースエンジニアリング:DownUnderCTFフラグチェッカー-REA"
+msgstr "CTFリバースエンジニアリング:DownUnderCTFフラグチェッカー — REA"
 
 #: website/public/showcase/ctf/index.html:7
 msgctxt "page:showcase/ctf/index.html"
@@ -7869,7 +7869,7 @@ msgstr "{ph0}パーティクルとボーナス生産{ph1}{ph2}状態、キュー
 #: website/public/showcase/dx-ball/index.html:118
 msgctxt "page:showcase/dx-ball/index.html"
 msgid "DX-Ball Reverse Engineering: Sound Panning — REA"
-msgstr "DX-Ballリバースエンジニアリング:サウンドパン—REA"
+msgstr "DX-Ballリバースエンジニアリング:サウンドパン — REA"
 
 #: website/public/showcase/dx-ball/index.html:7
 msgctxt "page:showcase/dx-ball/index.html"
@@ -8116,7 +8116,7 @@ msgstr "ガイドを読む"
 #: website/public/showcase/index.html:118
 msgctxt "page:showcase/index.html"
 msgid "Reverse Engineering Case Studies — REA"
-msgstr "リバースエンジニアリングのケーススタディ-REA"
+msgstr "リバースエンジニアリングのケーススタディ — REA"
 
 #: website/public/showcase/index.html:7
 msgctxt "page:showcase/index.html"
@@ -8673,7 +8673,7 @@ msgstr "{ph0} DX-Ball再構成{ph1}{ph2}チェックされたC関数へのネイ
 #: website/public/showcase/notion/index.html:118
 msgctxt "page:showcase/notion/index.html"
 msgid "Notion Electron Reverse Engineering: Clipboard — REA"
-msgstr "Notion Electronリバースエンジニアリング:クリップボード-REA"
+msgstr "Notion Electronリバースエンジニアリング:クリップボード — REA"
 
 #: website/public/showcase/notion/index.html:7
 msgctxt "page:showcase/notion/index.html"
@@ -9447,7 +9447,7 @@ msgstr "{ph0}現在のプロジェクトの状態{ph1}{ph2}DOS検証と別のネ
 #: website/public/showcase/th04/index.html:118
 msgctxt "page:showcase/th04/index.html"
 msgid "TH04 Reverse Engineering: DOS Bullet Patterns — REA"
-msgstr "TH04リバースエンジニアリング:DOS弾丸パターン-REA"
+msgstr "TH04リバースエンジニアリング:DOS弾丸パターン — REA"
 
 #: website/public/showcase/th04/index.html:7
 msgctxt "page:showcase/th04/index.html"
