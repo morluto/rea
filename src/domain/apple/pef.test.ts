@@ -622,6 +622,20 @@ describe("apple PEF domain parser", () => {
     ]);
   });
 
+  it("notes an instantiated section count above the total section count", async () => {
+    const container = applePefContainer({ sections: [], instSectionCount: 1 });
+
+    const result = await inspectApplePef(fromBuffer(container));
+    expect(result.kind).toBe("apple-pef");
+    if (result.kind !== "apple-pef") return;
+
+    expect(result.facts.section_count).toBe(0);
+    expect(result.facts.inst_section_count).toBe(1);
+    expect(result.limitations).toEqual([
+      "PEF container declares 1 instantiated sections, more than its 0 total sections.",
+    ]);
+  });
+
   it("adds no loader reference notes for a valid container", async () => {
     const container = applePefContainer({
       loader: {

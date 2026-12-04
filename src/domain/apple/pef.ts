@@ -814,6 +814,12 @@ export const inspectApplePef = async (
   const currentVersion = headerReader.u32(28);
   const sectionCount = headerReader.u16(32);
   const instSectionCount = headerReader.u16(34);
+  // Instantiated sections are a subset of all sections, so a larger count is a
+  // contradictory header; both values are kept and the conflict is reported.
+  if (instSectionCount > sectionCount)
+    notes.add(
+      `PEF container declares ${instSectionCount} instantiated sections, more than its ${sectionCount} total sections.`,
+    );
   const reservedA = headerReader.u32(36);
   if (reservedA !== 0)
     notes.add("PEF container header has a non-zero reservedA field.");
