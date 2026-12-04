@@ -57,16 +57,16 @@ import {
 } from "./desktopCapture.fixture.js";
 import { SQLITE_HEADER } from "../../domain/sqliteFormat.js";
 
+const freshBundlePath = async () =>
+  join(await createTestTempDirectory("desktop-export-"), "bundle");
+
 /** Export a capture into a new directory under a fresh temporary folder. */
 const exportCapture = async (
   local: DesktopApplicationCapture,
   signal?: AbortSignal,
 ) => {
   const folder = await writeCaptureFolder(local);
-  const directory = join(
-    await createTestTempDirectory("desktop-export-"),
-    "bundle",
-  );
+  const directory = await freshBundlePath();
   const result = await exportDesktopApplication(
     { capture: folder, directory, name: undefined, tasks: [] },
     readers,
@@ -826,10 +826,7 @@ describe("exportDesktopApplication and the desktop Trash", () => {
     const result = await exportDesktopApplication(
       {
         capture: folder,
-        directory: join(
-          await createTestTempDirectory("desktop-export-"),
-          "bundle",
-        ),
+        directory: await freshBundlePath(),
         name: undefined,
         tasks: [],
         seedCheckpoint: "edited",
@@ -901,10 +898,7 @@ describe("exportDesktopApplication of state it does not own or keeps for itself"
       undefined,
       [text],
     );
-    const directory = join(
-      await createTestTempDirectory("desktop-export-"),
-      "bundle",
-    );
+    const directory = await freshBundlePath();
 
     const result = await exportDesktopApplication(
       { capture: folder, directory, name: undefined, tasks: [] },
@@ -993,10 +987,7 @@ const exportLocked = async (
     DOCUMENT_LOCK_TEXT,
     ...content,
   ]);
-  const directory = join(
-    await createTestTempDirectory("desktop-export-"),
-    "bundle",
-  );
+  const directory = await freshBundlePath();
   const result = await exportDesktopApplication(
     {
       capture: folder,
@@ -1461,10 +1452,7 @@ describe("exportDesktopApplication of LibreOffice's recovery list", () => {
       undefined,
       [text],
     );
-    const directory = join(
-      await createTestTempDirectory("desktop-export-"),
-      "bundle",
-    );
+    const directory = await freshBundlePath();
 
     const result = await exportDesktopApplication(
       { capture: folder, directory, name: undefined, tasks: [] },
@@ -1550,10 +1538,7 @@ const vendorCapture = (
 
 const exportVendorCapture = async (local: DesktopApplicationCapture) => {
   const folder = await writeCaptureFolder(local, undefined, [TYPORA_KEY]);
-  const directory = join(
-    await createTestTempDirectory("desktop-export-"),
-    "bundle",
-  );
+  const directory = await freshBundlePath();
   const result = await exportDesktopApplication(
     { capture: folder, directory, name: undefined, tasks: [] },
     readers,
@@ -1821,10 +1806,7 @@ const packageFileCapture = (): DesktopApplicationCapture => {
 
 const exportPackageFile = async (packageUrl: string | undefined) => {
   const folder = await writeCaptureFolder(packageFileCapture());
-  const directory = join(
-    await createTestTempDirectory("desktop-export-"),
-    "bundle",
-  );
+  const directory = await freshBundlePath();
   const result = await exportDesktopApplication(
     { capture: folder, directory, name: undefined, tasks: [], packageUrl },
     readers,
@@ -1883,10 +1865,7 @@ describe("exportDesktopApplication from a package file", () => {
         }),
       },
     });
-    const directory = join(
-      await createTestTempDirectory("desktop-export-"),
-      "bundle",
-    );
+    const directory = await freshBundlePath();
     const result = await exportDesktopApplication(
       {
         capture: folder,
@@ -2186,10 +2165,7 @@ describe("exportDesktopApplication home paths", () => {
       undefined,
       [text],
     );
-    const directory = join(
-      await createTestTempDirectory("desktop-export-"),
-      "bundle",
-    );
+    const directory = await freshBundlePath();
 
     const result = await exportDesktopApplication(
       {
@@ -2326,10 +2302,7 @@ const exportSeeded = async (
     undefined,
     [EDITED_NOTE, ...content],
   );
-  const directory = join(
-    await createTestTempDirectory("desktop-export-"),
-    "bundle",
-  );
+  const directory = await freshBundlePath();
   const result = await exportDesktopApplication(
     {
       capture: folder,

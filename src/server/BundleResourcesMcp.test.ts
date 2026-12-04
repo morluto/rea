@@ -20,7 +20,7 @@ import { SessionProviderRouter } from "../application/binary/SessionProviderRout
 import { toolContract } from "../contracts/toolContracts.js";
 import { createEvidence } from "../domain/evidence.js";
 import { jsonObjectSchema, type JsonValue } from "../domain/jsonValue.js";
-import { createArtifactBinarySession } from "../composition/binary.js";
+import { createArtifactBinarySession } from "../composition/artifactSession.js";
 import { build } from "plist";
 import { createApplicationMcpHarness } from "../../tests/fixtures/applicationMcpHarness.js";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";

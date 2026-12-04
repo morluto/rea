@@ -1,3 +1,4 @@
+import { viewParentIdentity } from "./viewParentIdentity.js";
 import {
   invalidAnalysisViewSubject,
   invalidAnalysisView,
@@ -116,27 +117,23 @@ const summarizeMacho = (
   report: MachoReport,
   parentLimitations: readonly string[],
 ) => {
-  const limitations = uniqueSorted([
-    ...parentLimitations,
-    ...report.limitations,
-    ...MACHO_COLLECTIONS.flatMap((name) => report[name].limitations),
-  ]);
-  const collections = Object.fromEntries(
-    MACHO_COLLECTIONS.map((name) => [
-      name,
-      {
-        returned: report[name].items.length,
-        total: report[name].total,
-        exhaustive: report[name].exhaustive,
-      },
-    ]),
-  ) as Record<MachoCollection, z.output<typeof collectionCountSchema>>;
+  const collections = {} as Record<
+    MachoCollection,
+    z.output<typeof collectionCountSchema>
+  >;
+  const allLimitations = [...parentLimitations, ...report.limitations];
+  let returned = 0;
+  for (const name of MACHO_COLLECTIONS) {
+    const { items, total, exhaustive, limitations } = report[name];
+    const count = items.length;
+    collections[name] = { returned: count, total, exhaustive };
+    returned += count;
+    for (const limitation of limitations) allLimitations.push(limitation);
+  }
+  const limitations = uniqueSorted(allLimitations);
   return {
     limitations,
-    returned: MACHO_COLLECTIONS.reduce(
-      (sum, name) => sum + report[name].items.length,
-      0,
-    ),
+    returned,
     summary: {
       ...(report.bundle_provenance === undefined
         ? {}
@@ -175,9 +172,7 @@ export const projectMachoView = (
   );
   const subject = evidenceSubjectTarget(parent.subject);
   const shared = {
-    parent_evidence_id: parent.evidenceId,
-    parent_operation: "inspect_macho" as const,
-    parent_digest: parent.evidenceId.slice(3),
+    ...viewParentIdentity(parent, "inspect_macho"),
     artifact:
       subject === undefined
         ? { path: "", sha256: null }

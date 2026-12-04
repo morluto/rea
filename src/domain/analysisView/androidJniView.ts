@@ -32,7 +32,11 @@ import {
   pageViewCoverage,
   analysisViewCoverageSchema,
 } from "./analysisViewCoverage.js";
-import { selectViewRows, filterSet } from "./selectViewRows.js";
+import { filterSet, pickSourceOrderedFields } from "./selectViewRows.js";
+import {
+  PLACEHOLDER_COVERAGE,
+  selectByteBoundedViewRows,
+} from "./byteBoundedViewRows.js";
 
 const reportSchema = androidResultSchemas.inspect_android_jni_bindings;
 const readReport = createAnalysisViewResultReader(reportSchema);
@@ -252,20 +256,41 @@ export const projectAndroidJniView = (
   } else {
     const indices = filterSet(view.indices);
     const fields = filterSet<string>(view.fields);
-    const project = <Row extends object>(row: Row, index: number) =>
-      fields === undefined
-        ? { ...row, row_index: index }
-        : {
-            ...Object.fromEntries(
-              Object.entries(row).filter(([key]) => fields.has(key)),
-            ),
-            row_index: index,
-          };
+    const project = <Row extends object>(row: Row, index: number) => ({
+      ...pickSourceOrderedFields(row, fields),
+      row_index: index,
+    });
+    const envelope = {
+      ...shared,
+      kind: "android-jni" as const,
+      view,
+      source: {
+        native_inventory: report.native_inventory,
+        library_inventory: report.library_inventory,
+        selection: report.selection,
+      },
+      items: [],
+      coverage: PLACEHOLDER_COVERAGE,
+    };
     const pick = <Row extends object>(
       rows: readonly Row[],
       matches: (row: Row) => boolean,
-    ) => selectViewRows(rows, view, matches, project, indices);
-    let selected: { rows: object[]; total: number };
+    ) =>
+      selectByteBoundedViewRows(
+        rows,
+        view,
+        {
+          matches,
+          project,
+          candidateIndices: indices,
+        },
+        {
+          parentEvidenceId: parent.evidenceId,
+          envelope: envelope as unknown as JsonValue,
+          facet: `JNI ${view.collection}`,
+        },
+      );
+    let selected: ReturnType<typeof pick<object>>;
     switch (view.collection) {
       case "declarations": {
         const classes = filterSet(view.class_names),
@@ -321,24 +346,12 @@ export const projectAndroidJniView = (
         break;
       }
     }
-    const source = {
-      native_inventory: report.native_inventory,
-      library_inventory: report.library_inventory,
-      selection: report.selection,
-    };
-    const page = {
-      ...shared,
-      kind: "android-jni" as const,
-      view,
-      source,
-      items: androidJniViewItemsSchema.parse(selected.rows),
-      coverage: pageViewCoverage(
-        view.offset,
-        selected.rows.length,
-        selected.total,
-      ),
-    };
-    if (overBudget(page)) return budgetError();
-    return ok(page);
+    if (!selected.ok) return selected;
+    const { rows, total } = selected.value;
+    return ok({
+      ...envelope,
+      items: androidJniViewItemsSchema.parse(rows),
+      coverage: pageViewCoverage(view.offset, rows.length, total),
+    });
   }
 };

@@ -19,57 +19,18 @@ createRuleTester().run("no-raw-file-handle-close", rule, {
     'import type { FileHandle } from "node:fs/promises"; class C { h!: FileHandle; d() { return function (this: { h: { close(): void } }) { this.h.close(); }; } }',
   ],
   invalid: [
-    {
-      code: 'import type { FileHandle } from "node:fs/promises"; class C { constructor(private h: FileHandle) {} d() { this.h.close(); } }',
-      errors: [{ messageId: "raw" }],
-    },
-    {
-      code: 'import type { FileHandle } from "node:fs/promises"; class C { static h: FileHandle; h = { close() {} }; static d() { this.h.close(); } }',
-      errors: [{ messageId: "raw" }],
-    },
-    {
-      code: 'import type { FileHandle } from "node:fs/promises"; class C { static h: FileHandle; static { this.h.close(); } }',
-      errors: [{ messageId: "raw" }],
-    },
-    {
-      code: 'import type { FileHandle } from "node:fs/promises"; class C { h!: FileHandle; d() { return () => this.h.close(); } }',
-      errors: [{ messageId: "raw" }],
-    },
-    {
-      code: 'import { open } from "node:fs/promises"; const h = await open("x"); await h.close();',
-      errors: [{ messageId: "raw" }],
-    },
-    {
-      code: 'import * as fsp from "node:fs/promises"; let h; h = await fsp.open("x"); await h.close();',
-      errors: [{ messageId: "raw" }],
-    },
-    {
-      code: 'import { open } from "fs/promises"; await (await open("x")).close();',
-      errors: [{ messageId: "raw" }],
-    },
-    {
-      code: 'import { open } from "node:fs/promises"; const h = await open("x").catch(() => { throw new Error(); }); await h.close();',
-      errors: [{ messageId: "raw" }],
-    },
-    {
-      code: 'import type { FileHandle } from "node:fs/promises"; const f = async (h: FileHandle | undefined) => h?.close();',
-      errors: [{ messageId: "raw" }],
-    },
-    {
-      code: 'import type * as fsp from "node:fs/promises"; const f = (h: fsp.FileHandle) => h.close();',
-      errors: [{ messageId: "raw" }],
-    },
-    {
-      code: 'import type { FileHandle } from "node:fs/promises"; class C { #h: FileHandle; async d() { await this.#h.close(); } }',
-      errors: [{ messageId: "raw" }],
-    },
-    {
-      code: 'import { closeSync } from "node:fs"; closeSync(3);',
-      errors: [{ messageId: "raw" }],
-    },
-    {
-      code: 'import * as fs from "fs"; fs.close(3, () => {});',
-      errors: [{ messageId: "raw" }],
-    },
-  ],
+    'import type { FileHandle } from "node:fs/promises"; class C { constructor(private h: FileHandle) {} d() { this.h.close(); } }',
+    'import type { FileHandle } from "node:fs/promises"; class C { static h: FileHandle; h = { close() {} }; static d() { this.h.close(); } }',
+    'import type { FileHandle } from "node:fs/promises"; class C { static h: FileHandle; static { this.h.close(); } }',
+    'import type { FileHandle } from "node:fs/promises"; class C { h!: FileHandle; d() { return () => this.h.close(); } }',
+    'import { open } from "node:fs/promises"; const h = await open("x"); await h.close();',
+    'import * as fsp from "node:fs/promises"; let h; h = await fsp.open("x"); await h.close();',
+    'import { open } from "fs/promises"; await (await open("x")).close();',
+    'import { open } from "node:fs/promises"; const h = await open("x").catch(() => { throw new Error(); }); await h.close();',
+    'import type { FileHandle } from "node:fs/promises"; const f = async (h: FileHandle | undefined) => h?.close();',
+    'import type * as fsp from "node:fs/promises"; const f = (h: fsp.FileHandle) => h.close();',
+    'import type { FileHandle } from "node:fs/promises"; class C { #h: FileHandle; async d() { await this.#h.close(); } }',
+    'import { closeSync } from "node:fs"; closeSync(3);',
+    'import * as fs from "fs"; fs.close(3, () => {});',
+  ].map((code) => ({ code, errors: [{ messageId: "raw" as const }] })),
 });

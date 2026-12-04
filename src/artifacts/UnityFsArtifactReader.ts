@@ -21,17 +21,14 @@ import { readArtifactFileBytes } from "./ArtifactFileRange.js";
 import type { ArtifactFormatMetadata } from "../domain/artifactFormatMetadata.js";
 import type { UnityFsMetadata } from "../domain/formatMetadata/packageAndGameMetadata.js";
 import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
+import { UNITYFS_COMPRESSION_NONE } from "../domain/unityfsFormat.js";
 import {
-  UNITYFS_COMPRESSION_LZMA,
-  UNITYFS_COMPRESSION_NONE,
-} from "../domain/unityfsFormat.js";
-import {
-  decodeUnityFsLz4,
-  decodeUnityFsLzma,
+  decodeUnityFsCompressedBlock,
   readUnityFsBlocksInfo,
   readUnityFsHeader,
   UNITYFS_BLOCK_DECODED_BUDGET_BYTES,
   UNITYFS_BLOCK_ENCODED_BUDGET_BYTES,
+  unityFsBlockCodec,
   unityFsFormatFailure,
   type UnityFsBlock,
   type UnityFsNode,
@@ -396,10 +393,13 @@ export class UnityFsArtifactReader implements ArtifactReader {
       this.#dataStart + block.compressedStart + block.compressedSize,
       signal,
     );
-    const bytes =
-      block.compression === UNITYFS_COMPRESSION_LZMA
-        ? await decodeUnityFsLzma(encoded, block.uncompressedSize, signal)
-        : await decodeUnityFsLz4(encoded, block.uncompressedSize, signal);
+    // Member admission excluded unsupported blocks, and plain blocks stream directly.
+    const bytes = await decodeUnityFsCompressedBlock(
+      unityFsBlockCodec(block.compression)!,
+      encoded,
+      block.uncompressedSize,
+      signal,
+    );
     this.#assertOpen(signal);
     this.#cachedBlock = { index, bytes };
     return bytes;

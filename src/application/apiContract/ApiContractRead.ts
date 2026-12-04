@@ -1,27 +1,31 @@
+import { getHeapStatistics } from "node:v8";
 import {
   artifactFileCancellationError,
   artifactFilePrimaryFacts,
   ArtifactReaderFailure,
   type ArtifactResourceScope,
+  projectSelectedArtifactFileFailure,
   readStableArtifact,
   projectStableArtifactFailure,
-  stableArtifactInputRecovery,
+  stableArtifactInputOptions,
   readerIntegrityFailure,
 } from "../../resources/index.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
 import {
-  AnalysisAccessDeniedError,
   AnalysisInputError,
   AnalysisResourceConstraintError,
+  measuredHeapConstraint,
 } from "../../domain/analysisErrorCore.js";
 import { ArtifactOperationError } from "../../domain/artifactOperationError.js";
 import {
   API_CONTRACT_OPERATION as operation,
   API_CONTRACT_PROVIDER,
+  type ApiContractArtifact,
 } from "../../domain/apiContract/apiContract.js";
 import { apiContractFileBytesLimit } from "../../domain/apiContract/apiContractQuery.js";
-import { isSelectedRegularFileError } from "../../filesystem/RegularFile.js";
 import { err, ok } from "../../domain/result.js";
+
+import { nativeJsonParseRequiredBytes } from "../JsonInputFile.js";
 
 interface ContractDocumentInput {
   readonly path: string;
@@ -34,22 +38,13 @@ const inputFailure = (
   message: string,
   parameter = "path",
 ) =>
-  new AnalysisInputError(
-    operation,
+  new AnalysisInputError(operation, stableArtifactInputOptions(cause), [
     {
-      cause,
-      ...(cause instanceof ArtifactReaderFailure
-        ? stableArtifactInputRecovery(cause)
-        : {}),
+      path: [parameter],
+      reason: "invalid_format",
+      message: `${message} (${path})`,
     },
-    [
-      {
-        path: [parameter],
-        reason: "invalid_format",
-        message: `${message} (${path})`,
-      },
-    ],
-  );
+  ]);
 
 const readFailure = (
   failure: unknown,
@@ -93,25 +88,21 @@ const readFailure = (
     if (cause.reason === "path")
       return inputFailure(input.path, cause, cause.message, input.parameter);
   }
-  if (cause instanceof Error && "code" in cause) {
-    if (cause.code === "EACCES" || cause.code === "EPERM")
-      return new AnalysisAccessDeniedError(operation, input.path, cause.code, {
-        cause,
-      });
-    if (isSelectedRegularFileError(cause))
-      return inputFailure(
-        input.path,
-        cause,
-        "Selected API document could not be read",
-        input.parameter,
-      );
-  }
-  return new ArtifactOperationError(
-    operation,
-    "io",
-    undefined,
-    "API document read failed.",
-    { cause },
+  return (
+    projectSelectedArtifactFileFailure(
+      cause,
+      operation,
+      input.path,
+      "API document",
+      input.parameter,
+    ) ??
+    new ArtifactOperationError(
+      operation,
+      "io",
+      undefined,
+      "API document read failed.",
+      { cause },
+    )
   );
 };
 
@@ -122,17 +113,21 @@ export const readApiContract = async (
   signal?: AbortSignal,
 ) => {
   try {
-    return ok(
-      await resources.run(() =>
-        readStableArtifact(
-          input.path,
-          input.max_file_bytes,
-          signal,
-          undefined,
-          resources,
-        ),
+    const { bytes, sha256 } = await resources.run(() =>
+      readStableArtifact(
+        input.path,
+        input.max_file_bytes,
+        signal,
+        undefined,
+        resources,
       ),
     );
+    const artifact: ApiContractArtifact = {
+      path: input.path,
+      sha256,
+      bytes: bytes.length,
+    };
+    return ok({ bytes, artifact });
   } catch (cause: unknown) {
     return err(
       projectStableArtifactFailure(
@@ -144,4 +139,27 @@ export const readApiContract = async (
       ),
     );
   }
+};
+
+/** Sample heap headroom before expanding one verified document into text or a parsed tree. */
+export const apiContractParseMemoryFailure = (
+  inputBytes: number,
+  reason: string,
+  remediationAction: string,
+): AnalysisResourceConstraintError | undefined => {
+  const required = nativeJsonParseRequiredBytes(inputBytes);
+  const available = getHeapStatistics().total_available_size;
+  if (required > available) {
+    return measuredHeapConstraint(
+      operation,
+      reason,
+      {
+        input_bytes: inputBytes,
+        required_bytes: required,
+        available_heap_bytes: available,
+      },
+      remediationAction,
+    );
+  }
+  return undefined;
 };

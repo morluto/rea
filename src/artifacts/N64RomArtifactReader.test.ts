@@ -1,7 +1,7 @@
+import { readArtifactEntries } from "../../tests/fixtures/artifactEntries.js";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { buffer } from "node:stream/consumers";
 
 import { describe, expect, it } from "vitest";
 
@@ -23,10 +23,7 @@ import {
   N64_IPL3_END,
   N64_IPL3_OFFSET,
 } from "../domain/n64Rom.js";
-import type {
-  ArtifactEntry,
-  ArtifactReaderTraversal,
-} from "../resources/index.js";
+import type { ArtifactEntry } from "../resources/index.js";
 import { N64RomArtifactReader } from "./N64RomArtifactReader.js";
 
 const digest = (bytes: Uint8Array): string =>
@@ -37,20 +34,7 @@ const write = (bytes: Buffer, name = "game.z64"): Promise<string> =>
 
 const read = async (bytes: Buffer) => {
   const reader = new N64RomArtifactReader(await write(bytes));
-  const coverage: ArtifactReaderTraversal[] = [];
-  const entries: ArtifactEntry[] = [];
-  try {
-    for await (const entry of reader.entries(undefined, {
-      onCoverage: (value) => coverage.push(value),
-    }))
-      entries.push(entry);
-    const contents = new Map<string, Buffer>();
-    for (const entry of entries)
-      contents.set(entry.path, await buffer(await reader.open(entry)));
-    return { entries, coverage, contents, metadata: reader.formatMetadata() };
-  } finally {
-    await reader.close();
-  }
+  return readArtifactEntries(reader);
 };
 
 describe("Nintendo 64 ROM reader", () => {
@@ -205,3 +189,40 @@ describe("Nintendo 64 ROM reader", () => {
     expect(result.metadata?.crc.status).toBe("match");
   });
 });
+
+it.each(["v64", "n64"] as const)(
+  "streams the %s program in bounded chunks and honors cancellation",
+  async (order) => {
+    const program = Buffer.from("12345678".repeat(32 * 1024 + 1));
+    const image = n64RomImage({ order, program });
+    const reader = new N64RomArtifactReader(await write(image.encoded));
+    try {
+      const entries: ArtifactEntry[] = [];
+      for await (const entry of reader.entries()) entries.push(entry);
+      const programEntry = entries.find(
+        (entry) => entry.path === "program.z64",
+      )!;
+      const hash = createHash("sha256");
+      let count = 0;
+      for await (const chunk of await reader.open(programEntry)) {
+        hash.update(chunk);
+        count++;
+      }
+      expect(count).toBeGreaterThan(1);
+      expect(hash.digest("hex")).toBe(digest(image.normalized));
+
+      const controller = new AbortController();
+      const stream = await reader.open(programEntry, controller.signal);
+      const iterator = stream[Symbol.asyncIterator]();
+      const first = await iterator.next();
+      expect(first.done).toBe(false);
+      expect(first.value.length).toBeLessThan(image.normalized.length);
+      controller.abort("stop after the first chunk");
+      await expect(iterator.next()).rejects.toMatchObject({
+        reason: "cancelled",
+      });
+    } finally {
+      await reader.close();
+    }
+  },
+);
