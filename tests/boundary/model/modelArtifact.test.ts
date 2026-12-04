@@ -254,7 +254,7 @@ it.each([8, 24, 40])(
     expect(report.alignment).toBe(alignment);
     expect(report.tensor_data_offset).toBe(fixture.dataOffset);
     expect(
-      report.tensors.every((row) => row.file_offset % alignment === 0),
+      report.tensors.every((row) => (row.file_offset ?? 1) % alignment === 0),
     ).toBe(true);
     expect(report.tensors[1]?.file_offset).toBe(
       fixture.dataOffset + Math.ceil(16 / alignment) * alignment,
@@ -1417,12 +1417,6 @@ it.each([640, 896, 1152, 1408, 66_176])(
 
 it.each([
   // Protocol 2 pickle of {"a": 1}: PROTO 2, EMPTY_DICT, BINPUT 0, ...
-  ["a ZIP local header", Buffer.from("504b0304140000000000", "hex")],
-  ["a short ZIP signature", Buffer.from("504b0304", "hex")],
-  [
-    "a ZIP signature followed by a brace and an inadmissible length",
-    Buffer.from("504b0304140000007b", "hex"),
-  ],
   ["a real pickle", Buffer.from("80027d710058010000006171014b01732e", "hex")],
   // Protocol 2 pickle of {}: six bytes, shorter than a safetensors prefix.
   ["an empty dict", Buffer.from("80027d71002e", "hex")],
@@ -1431,15 +1425,30 @@ it.each([
     "a protocol 4 frame",
     Buffer.from("8004950a000000000000007d948c0161944b01732e", "hex"),
   ],
-  // The magic number torch.save writes first in its legacy format.
-  [
-    "the legacy torch.save magic",
-    Buffer.from("80028a0a6cfc9c46f9206aa850192e", "hex"),
-  ],
   // Protocol 2 pickle of "x{": its brace lands at offset 8.
   [
     "a brace after an inadmissible length",
     Buffer.from("80025802000000787b71002e", "hex"),
+  ],
+] as const)(
+  "reads pickle protocol bytes followed by %s as a pickle stream",
+  async (_case, bytes) => {
+    const report = await readFixtureHeader(bytes);
+    expect(report).toMatchObject({ format: "pickle", tensors: [] });
+  },
+);
+
+it.each([
+  ["a ZIP local header", Buffer.from("504b0304140000000000", "hex")],
+  ["a short ZIP signature", Buffer.from("504b0304", "hex")],
+  [
+    "a ZIP signature followed by a brace and an inadmissible length",
+    Buffer.from("504b0304140000007b", "hex"),
+  ],
+  // The magic number torch.save writes first, without the pickles that follow it.
+  [
+    "the legacy torch.save magic alone",
+    Buffer.from("80028a0a6cfc9c46f9206aa850192e", "hex"),
   ],
   [
     "an in-file length without a JSON brace",
@@ -1449,14 +1458,14 @@ it.each([
     ]),
   ],
 ] as const)(
-  "refuses pickle protocol bytes followed by %s",
+  "refuses %s as a damaged pickle or ZIP rather than safetensors",
   async (_case, bytes) => {
     const { provider, path } = await providerAt(bytes);
     const result = await provider.inspect({ path, hash: "header" });
-    if (result.ok) throw new Error("Pickle admitted");
-    expect(result.error).toMatchObject({
-      _tag: "AnalysisTargetFailureError",
-      failure: { detail: expect.stringContaining("PyTorch pickle") },
+    if (result.ok) throw new Error("Damaged input admitted");
+    expect(result.error).toMatchObject({ _tag: "AnalysisTargetFailureError" });
+    expect(projectAnalysisError(result.error).details).not.toMatchObject({
+      format: "safetensors",
     });
   },
 );

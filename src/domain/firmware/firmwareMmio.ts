@@ -47,6 +47,14 @@ export const isLiteralPoolArchitecture = (
 export const formatHexAddress = (value: bigint | number): string =>
   `0x${(typeof value === "number" ? value >>> 0 : value).toString(16)}`;
 
+export const stripSvdLeadingZeros = (digits: string): string => {
+  let idx = 0;
+  while (idx < digits.length - 1 && digits.charCodeAt(idx) === 0x30) {
+    idx += 1;
+  }
+  return digits.slice(idx);
+};
+
 export const MAX_MMIO_FILE_BYTES = 64 * 1024 * 1024;
 const DEFAULT_MMIO_FILE_BYTES = 32 * 1024 * 1024;
 /**

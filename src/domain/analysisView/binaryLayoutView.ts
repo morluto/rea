@@ -68,25 +68,21 @@ const layoutNameIndex = <Row extends { readonly name: LayoutName }>(
   return index;
 };
 
-const namedMatches = <Row extends { readonly name: LayoutName }>(
-  rows: readonly Row[],
+const namedRowIndices = (
+  rows: readonly { readonly name: LayoutName }[],
   name: string,
-): readonly { readonly index: number; readonly row: Row }[] => {
+): readonly number[] => {
   const bytes = Buffer.from(name, "utf8");
   // Display text may replace malformed source bytes or use provider formatting.
   if (bytes.toString("utf8") !== name) return [];
   const encoded = bytes.toString("base64");
   const indexed = layoutNameIndex(rows);
-  if (indexed !== undefined) {
-    const positions = indexed.get(encoded);
-    if (positions === undefined) return [];
-    return positions.map((index) => ({ index, row: rows[index]! }));
-  }
-  const matches: { readonly index: number; readonly row: Row }[] = [];
+  if (indexed !== undefined) return indexed.get(encoded) ?? [];
+  const matches: number[] = [];
   for (let index = 0; index < rows.length; index += 1) {
     const row = rows[index]!;
     if (row.name.unknown_reason === null && row.name.bytes_base64 === encoded)
-      matches.push({ index, row });
+      matches.push(index);
   }
   return matches;
 };
@@ -96,11 +92,8 @@ const selectNamed = <Row extends { readonly name: LayoutName }>(
   rows: readonly Row[],
   name: string,
 ): Result<Row, AnalysisError> => {
-  const matches = namedMatches(rows, name);
-  if (matches.length === 1) {
-    const selected = matches[0];
-    if (selected !== undefined) return ok(selected.row);
-  }
+  const matches = namedRowIndices(rows, name);
+  if (matches.length === 1) return ok(rows[matches[0]!]!);
   if (matches.length === 0)
     return invalidAnalysisView(
       `No ${collection} named ${JSON.stringify(name)}. Collection has ${String(rows.length)} entries; page it to inspect exact indexes and names.`,
@@ -113,7 +106,7 @@ const selectNamed = <Row extends { readonly name: LayoutName }>(
         path: ["view", "selector", "name"],
         reason: "invalid_value",
         message: `Multiple ${collection} named ${JSON.stringify(name)}; select one by index.`,
-        expected: matches.map(({ index }) => ({ index })),
+        expected: matches.map((index) => ({ index })),
       },
     ]),
   );

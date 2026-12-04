@@ -231,6 +231,8 @@ const retainYamlSequenceSource = (
   retainedSources: ReadonlySet<Node>,
   document: Document,
 ): void => {
+  const retain = (source: unknown, target: Node) =>
+    retainYamlConfigurationSource(source, target, retainedSources, document);
   const stringItems = (items: readonly unknown[]) =>
     items.every((item) => isScalar(item) && typeof item.value === "string");
   if (stringItems(previous.items) && stringItems(next.items)) {
@@ -238,26 +240,13 @@ const retainYamlSequenceSource = (
       previous,
       next,
       (item) => (isScalar(item) ? item.value : undefined),
-      (source, target) =>
-        retainYamlConfigurationSource(
-          source,
-          target,
-          retainedSources,
-          document,
-        ),
+      retain,
       (source) => !retainedSources.has(source),
     );
     return;
   }
   next.items = next.items.map((item, index) =>
-    isNode(item)
-      ? retainYamlConfigurationSource(
-          previous.items[index],
-          item,
-          retainedSources,
-          document,
-        )
-      : item,
+    isNode(item) ? retain(previous.items[index], item) : item,
   );
 };
 
@@ -296,21 +285,17 @@ const retainYamlMapSource = (
   document: Document,
 ): void => {
   const hasMerges = retainYamlMergeSources(previous, next, document);
-  const hasSourceOnlyKeys = retainProjectedYamlKeys(
+  const { hasSourceOnlyKeys, entries } = retainProjectedYamlKeys(
     previous,
     next,
     retainedSources,
     document,
   );
-  const previousKeys = resolvedStringKeys(previous, document);
   // The source pair each rewritten pair replaces, including aliased keys.
   const matched = new Map<
     (typeof next.items)[number],
     (typeof previous.items)[number]
   >();
-  const entries = new Map(
-    [...previousKeys].map(([pair, key]) => [key, pair] as const),
-  );
   for (const pair of next.items) {
     if (previous.items.includes(pair)) continue;
     const key = isScalar(pair.key) ? pair.key.value : undefined;
@@ -406,18 +391,21 @@ const retainProjectedYamlKeys = (
   next: YAMLMap,
   retainedSources: ReadonlySet<Node>,
   document: Document,
-): boolean => {
+) => {
   // A JS property can represent several distinct native YAML keys. Keep
   // those source pairs together when the property was not edited.
   const groups = new Map<string, typeof previous.items>();
-  const sourceOnlyKeys = new Set<string>();
+  const sourceOnlyGroups = new Map<string, typeof previous.items>();
+  const entries = new Map<string, (typeof previous.items)[number]>();
   const stringKeys = resolvedStringKeys(previous, document);
   for (const pair of previous.items) {
     if (isYamlMergeKey(pair.key)) continue;
     let key: string;
     const stringKey = stringKeys.get(pair);
-    if (stringKey !== undefined) key = stringKey;
-    else {
+    if (stringKey !== undefined) {
+      key = stringKey;
+      entries.set(key, pair);
+    } else {
       const singleton = new YAMLMap(document.schema);
       singleton.items.push(new Pair(pair.key, null));
       const projected: unknown = singleton.toJS(document);
@@ -431,13 +419,13 @@ const retainProjectedYamlKeys = (
           "YAML mapping key could not be resolved safely",
         );
       key = projectedKey;
-      sourceOnlyKeys.add(key);
     }
     const group = groups.get(key) ?? [];
     group.push(pair);
     groups.set(key, group);
+    if (stringKey === undefined) sourceOnlyGroups.set(key, group);
   }
-  if (sourceOnlyKeys.size > 0) {
+  if (sourceOnlyGroups.size > 0) {
     const oldValue: unknown = previous.toJS(document, {
       reviver: normalizeYamlInteger,
     });
@@ -453,10 +441,7 @@ const retainProjectedYamlKeys = (
       throw new ConfigurationError("YAML mapping could not be compared safely");
     const oldProperties = oldValue as Record<string, unknown>;
     const newProperties = newValue as Record<string, unknown>;
-    const replacements = new Map<string, typeof previous.items>();
-    for (const key of sourceOnlyKeys) {
-      const group = groups.get(key);
-      if (group === undefined) continue;
+    for (const [key, group] of sourceOnlyGroups) {
       if (
         !Object.hasOwn(newProperties, key) ||
         !isDeepStrictEqual(oldProperties[key], newProperties[key])
@@ -473,16 +458,15 @@ const retainProjectedYamlKeys = (
         throw new ConfigurationError(
           `Cannot safely preserve YAML mapping key ${JSON.stringify(key)} while its anchor is moved.`,
         );
-      replacements.set(key, group);
     }
     next.items = next.items.flatMap((pair) => {
       const key = isScalar(pair.key) ? pair.key.value : undefined;
       const replacement =
-        typeof key === "string" ? replacements.get(key) : undefined;
+        typeof key === "string" ? sourceOnlyGroups.get(key) : undefined;
       return replacement ?? [pair];
     });
   }
-  return sourceOnlyKeys.size > 0;
+  return { hasSourceOnlyKeys: sourceOnlyGroups.size > 0, entries };
 };
 
 /** Keep a source spelling only while the selected schema resolves its value unchanged. */

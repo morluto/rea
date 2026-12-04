@@ -306,44 +306,33 @@ const walkEntries = (
   }
 };
 
+const VFS_CHILD_FIELDS = [
+  ["m", "vfs-transpiled", "transpiled"],
+  ["c", "vfs-cjs-export-analysis", "cjsExportAnalysis"],
+  ["s", "vfs-source-map", "sourceMap"],
+] as const;
+
 const fileRegions = (
   body: Record<string, unknown>,
   fileDataLength: number,
 ): FileRegions => {
   const original = readRange(body.o, fileDataLength, "original");
   if (original === undefined) throw new UnsupportedVfsShape();
-  const transpiled = optionalRange(body, "m", fileDataLength);
-  const cjs = optionalRange(body, "c", fileDataLength);
-  const sourceMap = optionalRange(body, "s", fileDataLength);
-  if (
-    transpiled === "unsupported" ||
-    cjs === "unsupported" ||
-    sourceMap === "unsupported"
-  )
+  const ranges = VFS_CHILD_FIELDS.map(([field]) =>
+    optionalRange(body, field, fileDataLength),
+  );
+  if (!ranges.every((range) => range !== "unsupported"))
     throw new UnsupportedVfsShape();
   const utf8 = booleanField(body, "u");
   const executable = booleanField(body, "x");
   if (utf8 === "unsupported" || executable === "unsupported")
     throw new UnsupportedVfsShape();
   const children: FileRegions["children"][number][] = [];
-  if (transpiled !== undefined)
-    children.push({
-      role: "vfs-transpiled",
-      range: transpiled,
-      suffix: DENO_CHILD_SUFFIXES.transpiled,
-    });
-  if (cjs !== undefined)
-    children.push({
-      role: "vfs-cjs-export-analysis",
-      range: cjs,
-      suffix: DENO_CHILD_SUFFIXES.cjsExportAnalysis,
-    });
-  if (sourceMap !== undefined)
-    children.push({
-      role: "vfs-source-map",
-      range: sourceMap,
-      suffix: DENO_CHILD_SUFFIXES.sourceMap,
-    });
+  for (const [index, [, role, suffix]] of VFS_CHILD_FIELDS.entries()) {
+    const range = ranges[index];
+    if (range !== undefined)
+      children.push({ role, range, suffix: DENO_CHILD_SUFFIXES[suffix] });
+  }
   return { original, children, utf8, executable };
 };
 

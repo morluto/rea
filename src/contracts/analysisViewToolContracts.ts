@@ -2,16 +2,28 @@ import { API_SURFACE_EXAMPLE } from "./analysisViewApiSurfaceExample.js";
 import { ENVIRONMENT_MANIFEST_EXAMPLE } from "./analysisViewEnvironmentManifestExample.js";
 import { inspectAnalysisViewInputSchema } from "../domain/analysisView/analysisViewRequest.js";
 import { analysisViewResultSchema } from "../domain/analysisView/analysisViewResult.js";
-import type { ToolContract } from "./toolContractTypes.js";
+import type { ToolContract, ToolExample } from "./toolContractTypes.js";
 import { toolContractMetadata, evidenceEffects } from "./toolEffects.js";
 import { evidenceResultOf } from "./toolOutputSchemaPrimitives.js";
 
 const RETAINED_EXAMPLE_ID = `ev_${"a".repeat(64)}`;
 
-const retainedExampleSource = () =>
+const retainedViewExample = <
+  const Title extends string,
+  const View extends ToolExample["input"],
+>(
+  title: Title,
+  view: View,
+) =>
   ({
-    kind: "retained-evidence",
-    evidence_id: RETAINED_EXAMPLE_ID,
+    title,
+    input: {
+      source: {
+        kind: "retained-evidence",
+        evidence_id: RETAINED_EXAMPLE_ID,
+      },
+      view,
+    },
   }) as const;
 
 /** Selected views of completed layout, JavaScript, native, inventory, WASM, Mach-O, Interface Builder and web network Evidence. */
@@ -26,75 +38,52 @@ export const ANALYSIS_VIEW_TOOL_CONTRACTS = [
     inputSchema: inspectAnalysisViewInputSchema,
     outputSchema: evidenceResultOf(analysisViewResultSchema),
     examples: [
-      {
-        title:
-          "Page endpoint observations from retained web bundle analysis Evidence",
-        input: {
-          source: retainedExampleSource(),
-          view: {
-            kind: "web-bundle",
-            collection: "endpoints",
-            offset: 0,
-            limit: 32,
-          },
+      retainedViewExample(
+        "Page endpoint observations from retained web bundle analysis Evidence",
+        {
+          kind: "web-bundle",
+          collection: "endpoints",
+          offset: 0,
+          limit: 32,
         },
-      },
-      {
-        title:
-          "Page selected native inventory fields without repeating the complete list",
-        input: {
-          source: retainedExampleSource(),
-          view: {
-            kind: "native-inventory",
-            offset: 0,
-            limit: 32,
-            fields: ["value"],
-          },
+      ),
+      retainedViewExample(
+        "Page selected native inventory fields without repeating the complete list",
+        {
+          kind: "native-inventory",
+          offset: 0,
+          limit: 32,
+          fields: ["value"],
         },
-      },
-      {
-        title: "Read exact inventory paths from retained inspection Evidence",
-        input: {
-          source: retainedExampleSource(),
-          view: {
-            kind: "inventory",
-            collection: "occurrences",
-            logical_paths: ["package.json", "main.js"],
-            offset: 0,
-            limit: 32,
-          },
+      ),
+      retainedViewExample(
+        "Read exact inventory paths from retained inspection Evidence",
+        {
+          kind: "inventory",
+          collection: "occurrences",
+          logical_paths: ["package.json", "main.js"],
+          offset: 0,
+          limit: 32,
         },
-      },
-      {
-        title: "Select native addons by recognized artifact kind",
-        input: {
-          source: retainedExampleSource(),
-          view: {
-            kind: "inventory",
-            collection: "occurrences",
-            artifact_kinds: ["native-addon"],
-            fields: ["logical_path", "declared_size", "unpacked"],
-            offset: 0,
-            limit: 64,
-          },
-        },
-      },
-      {
-        title: "Rank the largest files below an archive directory",
-        input: {
-          source: retainedExampleSource(),
-          view: {
-            kind: "inventory",
-            collection: "occurrences",
-            path_globs: ["lib/**"],
-            entry_kinds: ["file"],
-            order_by: { field: "declared_size", direction: "descending" },
-            fields: ["logical_path", "declared_size"],
-            offset: 0,
-            limit: 16,
-          },
-        },
-      },
+      ),
+      retainedViewExample("Select native addons by recognized artifact kind", {
+        kind: "inventory",
+        collection: "occurrences",
+        artifact_kinds: ["native-addon"],
+        fields: ["logical_path", "declared_size", "unpacked"],
+        offset: 0,
+        limit: 64,
+      }),
+      retainedViewExample("Rank the largest files below an archive directory", {
+        kind: "inventory",
+        collection: "occurrences",
+        path_globs: ["lib/**"],
+        entry_kinds: ["file"],
+        order_by: { field: "declared_size", direction: "descending" },
+        fields: ["logical_path", "declared_size"],
+        offset: 0,
+        limit: 16,
+      }),
       {
         title: "Group requests from retained HAR Evidence",
         input: API_SURFACE_EXAMPLE.input,
@@ -103,99 +92,75 @@ export const ANALYSIS_VIEW_TOOL_CONTRACTS = [
         title: "Project an environment manifest from retained HAR Evidence",
         input: ENVIRONMENT_MANIFEST_EXAMPLE.input,
       },
-      {
-        title: "Summarize retained analysis Evidence, including WASM",
-        input: {
-          source: retainedExampleSource(),
-          view: { kind: "summary" },
+      retainedViewExample(
+        "Summarize retained analysis Evidence, including WASM",
+        { kind: "summary" },
+      ),
+      retainedViewExample(
+        "Read one ELF section from retained layout Evidence",
+        {
+          kind: "item",
+          collection: "sections",
+          selector: { name: ".text" },
         },
-      },
-      {
-        title: "Read one ELF section from retained layout Evidence",
-        input: {
-          source: retainedExampleSource(),
-          view: {
-            kind: "item",
-            collection: "sections",
-            selector: { name: ".text" },
-          },
+      ),
+      retainedViewExample(
+        "Page native high-pcode operations from retained Evidence",
+        {
+          kind: "native",
+          facet: "value_flow_operations",
+          offset: 0,
+          limit: 32,
         },
-      },
-      {
-        title: "Page native high-pcode operations from retained Evidence",
-        input: {
-          source: retainedExampleSource(),
-          view: {
-            kind: "native",
-            facet: "value_flow_operations",
-            offset: 0,
-            limit: 32,
-          },
+      ),
+      retainedViewExample(
+        "Page module identities from retained application Evidence",
+        {
+          kind: "page",
+          collection: "modules",
+          offset: 0,
+          limit: 32,
         },
-      },
-      {
-        title: "Page module identities from retained application Evidence",
-        input: {
-          source: retainedExampleSource(),
-          view: {
-            kind: "page",
-            collection: "modules",
-            offset: 0,
-            limit: 32,
-          },
+      ),
+      retainedViewExample(
+        "Read selected metadata and native facts by exact retained paths",
+        {
+          kind: "javascript-facts",
+          where: { paths: ["package.json", "build/Release/addon.node"] },
+          property_keys: [
+            "name",
+            "version",
+            "bytes",
+            "availability",
+            "operation",
+            "analysis_status",
+          ],
+          include_available_property_keys: true,
+          offset: 0,
+          limit: 32,
         },
-      },
-      {
-        title:
-          "Read selected metadata and native facts by exact retained paths",
-        input: {
-          source: retainedExampleSource(),
-          view: {
-            kind: "javascript-facts",
-            where: { paths: ["package.json", "build/Release/addon.node"] },
-            property_keys: [
-              "name",
-              "version",
-              "bytes",
-              "availability",
-              "operation",
-              "analysis_status",
-            ],
-            include_available_property_keys: true,
-            offset: 0,
-            limit: 32,
-          },
+      ),
+      retainedViewExample(
+        "Count distinct IPC channels per operation in one retained source",
+        {
+          kind: "javascript-fact-groups",
+          where: { paths: ["preload.js"], kinds: ["ipc-channel"] },
+          group_by: ["operation", "channel"],
+          offset: 0,
+          limit: 256,
         },
-      },
-      {
-        title:
-          "Count distinct IPC channels per operation in one retained source",
-        input: {
-          source: retainedExampleSource(),
-          view: {
-            kind: "javascript-fact-groups",
-            where: { paths: ["preload.js"], kinds: ["ipc-channel"] },
-            group_by: ["operation", "channel"],
-            offset: 0,
-            limit: 256,
-          },
+      ),
+      retainedViewExample(
+        "Read typed module reference facts from retained application Evidence",
+        {
+          kind: "javascript",
+          collection: "modules",
+          projection: "references",
+          where: { path: "main.js", kind: "javascript-module" },
+          offset: 0,
+          limit: 64,
         },
-      },
-      {
-        title:
-          "Read typed module reference facts from retained application Evidence",
-        input: {
-          source: retainedExampleSource(),
-          view: {
-            kind: "javascript",
-            collection: "modules",
-            projection: "references",
-            where: { path: "main.js", kind: "javascript-module" },
-            offset: 0,
-            limit: 64,
-          },
-        },
-      },
+      ),
     ],
   },
 ] as const satisfies readonly ToolContract[];
