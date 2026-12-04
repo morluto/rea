@@ -179,12 +179,12 @@ export const formatRecordPageSource = (
     );
   const parsed = parseSource(parent);
   if (!parsed.ok) return parsed;
-  const { manifest, occurrences } = parsed.value.inventory;
-  const metadata = occurrences.find(
-    (row) => row.logical_path === ".",
-  )?.format_metadata;
+  const {
+    inventory: { manifest },
+    rootMetadata: metadata,
+  } = parsed.value;
   const total =
-    metadata === undefined || metadata === null
+    metadata === null
       ? null
       : (FORMAT_RECORD_HEADER_TOTALS[manifest.root_format]?.(metadata) ?? null);
   if (total === null)
@@ -275,7 +275,7 @@ interface InventorySource {
   readonly inventory: InventorySet;
   readonly evidenceIds: readonly string[];
   readonly inspection: ArtifactInspectionResult | null;
-  rootMetadata?: ArtifactFormatMetadata | null;
+  readonly rootMetadata: ArtifactFormatMetadata | null;
   nodeIndex?: ReadonlyMap<string, number>;
   index?: {
     byId: ReadonlyMap<string, number>;
@@ -325,21 +325,19 @@ const parseSourceUncached = (
   parent: AnalysisViewParent,
 ): Result<InventorySource, AnalysisError> => {
   try {
-    if (parent.operation === "inventory_artifact")
-      return ok({
-        inventory: parseArtifactInventoryResult(
-          parent.normalizedResult,
-          parent.subject,
-        ),
-        evidenceIds: [],
-        inspection: null,
-      });
-    return ok(
-      parseArtifactInspectionInventoryResult(
-        parent.normalizedResult,
-        parent.subject,
-      ),
-    );
+    const { normalizedResult, subject, operation } = parent;
+    const source =
+      operation === "inventory_artifact"
+        ? {
+            inventory: parseArtifactInventoryResult(normalizedResult, subject),
+            evidenceIds: [],
+            inspection: null,
+          }
+        : parseArtifactInspectionInventoryResult(normalizedResult, subject);
+    const rootMetadata =
+      source.inventory.occurrences.find((row) => row.logical_path === ".")
+        ?.format_metadata ?? null;
+    return ok({ ...source, rootMetadata });
   } catch (cause: unknown) {
     return sourceFailure(parent.normalizedResult, cause);
   }
@@ -381,14 +379,9 @@ export const projectArtifactInventoryView = (
   const parsed = parseSource(parent);
   if (!parsed.ok) return parsed;
   const source = parsed.value;
-  const { inventory, inspection } = source;
+  const { inventory, inspection, rootMetadata } = source;
   const evidenceIds =
     inspection === null ? [parent.evidenceId] : source.evidenceIds;
-  if (source.rootMetadata === undefined)
-    source.rootMetadata =
-      inventory.occurrences.find((row) => row.logical_path === ".")
-        ?.format_metadata ?? null;
-  const rootMetadata = source.rootMetadata;
   // Producer traversal coverage is the owner's fact for every format; missing
   // coverage would read as unknown, so every view carries it inline.
   const sourceCoverage = { source_coverage: inventory.coverage };
