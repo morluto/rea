@@ -78,18 +78,13 @@ export const classifyJavaScriptApplicationVersions = (
   matching: ApplicationVersionMatchingProjection,
   context: ItemContextInput,
 ): ApplicationVersionItemProjection => {
-  const pairByLeft = new Map(
-    matching.pairs.map(({ left, right }) => [
-      left.node_id,
-      `pair:${left.node_id}:${right.node_id}`,
-    ]),
-  );
-  const pairByRight = new Map(
-    matching.pairs.map(({ left, right }) => [
-      right.node_id,
-      `pair:${left.node_id}:${right.node_id}`,
-    ]),
-  );
+  const pairByLeft = new Map<string, string>();
+  const pairByRight = new Map<string, string>();
+  for (const { left, right } of matching.pairs) {
+    const pair = `pair:${left.node_id}:${right.node_id}`;
+    pairByLeft.set(left.node_id, pair);
+    pairByRight.set(right.node_id, pair);
+  }
   const fullContext: ItemContext = {
     leftGraph: context.leftGraph,
     rightGraph: context.rightGraph,
