@@ -124,7 +124,7 @@ export const projectByteEntropyView = (
       view,
       summary: {
         ...context,
-        // The first page of the runs view; run_count tells whether more follow.
+        // sample-cap: run_count reports the full total and the retained view pages the rest.
         runs: report.runs.slice(0, SUMMARY_RUN_LIMIT),
         top_runs: topRuns(report.runs),
       },
