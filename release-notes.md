@@ -1003,6 +1003,7 @@
 * **apple:** share asset catalog page fixtures ([#16019](https://github.com/morluto/rea/issues/16019)) ([185b1b1](https://github.com/morluto/rea/commit/185b1b12cd38a3af59a70bfffedcf7de945ad95a))
 * **apple:** share asset catalog reference fixtures ([#16097](https://github.com/morluto/rea/issues/16097)) ([5d69bad](https://github.com/morluto/rea/commit/5d69bad664beb3dac70dda9c81e0975be8b2a5a7))
 * **apple:** share crash report diagnostic fixtures ([#16643](https://github.com/morluto/rea/issues/16643)) ([f1a4d80](https://github.com/morluto/rea/commit/f1a4d80a6e66910980a9a9fadb79e00570dcfb02))
+* **apple:** share Interface Builder bundle fixture requests ([#16802](https://github.com/morluto/rea/issues/16802)) ([0e70592](https://github.com/morluto/rea/commit/0e70592b3312b5c06e2286b3417e3b429ff654a7))
 * **apple:** share Interface Builder document setup ([#15990](https://github.com/morluto/rea/issues/15990)) ([43f5417](https://github.com/morluto/rea/commit/43f5417cc2e990ae4cc229adefe4ee7bbedcffa4))
 * **apple:** share inventory projection fixture setup ([#16393](https://github.com/morluto/rea/issues/16393)) ([902892d](https://github.com/morluto/rea/commit/902892d45c07f24ccf4962a3a0d46a84b59c7a4a))
 * **apple:** share keyed archive scalar parity fixtures ([#16190](https://github.com/morluto/rea/issues/16190)) ([dc6bf4a](https://github.com/morluto/rea/commit/dc6bf4a30651bf1e26c7c0fe06b775c8459eb3f2))
