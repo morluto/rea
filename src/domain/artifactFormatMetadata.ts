@@ -95,6 +95,10 @@ import {
   swfBinaryDataMetadataSchema,
   swfMetadataSchema,
 } from "./formatMetadata/swfMetadata.js";
+import {
+  mqlProgramEntryMetadataSchema,
+  mqlProgramMetadataSchema,
+} from "./formatMetadata/mqlProgramMetadata.js";
 import { ndsEntryMetadataSchema, ndsMetadataSchema } from "./ndsRom.js";
 
 export const artifactFormatMetadataSchema = z.discriminatedUnion("kind", [
@@ -153,6 +157,8 @@ export const artifactFormatMetadataSchema = z.discriminatedUnion("kind", [
   swfBinaryDataMetadataSchema,
   image4EntryMetadataSchema,
   image4MetadataSchema,
+  mqlProgramMetadataSchema,
+  mqlProgramEntryMetadataSchema,
   mcubootMetadataSchema,
   mcubootEntryMetadataSchema,
   qualcommMbnMetadataSchema,
@@ -472,6 +478,22 @@ const declarationsByKind: {
     "Its header and hash-segment facts come from the image's own bytes, which content comparison covers. Signatures are located, not verified.",
   "apple-img4":
     "Its fields come from the container's own DER, which content comparison covers. Keybag values are not recorded.",
+  "mql-program":
+    "Its fields come from the program's own header and resource table, which content comparison covers.",
+  /**
+   * A resource's record fields live in the resource table, outside the stored
+   * payload that content comparison hashes. Role and table index are layout;
+   * the body declares nothing. A resource whose name is not well-formed UTF-16LE
+   * has no readable name, which is unknown rather than a declared value.
+   */
+  "mql-program-entry": {
+    unreadable: ({ role, name }) =>
+      role === "resource" && name === null ? ["name"] : [],
+    declaration: ({ role, name, resource_kind, record_index, unpacked_size }) =>
+      role === "body"
+        ? undefined
+        : { name, resource_kind, record_index, unpacked_size },
+  },
   "apple-img4-entry":
     "Role, encryption and compression restate the entry path and the root facts; decoded is always false.",
   /**

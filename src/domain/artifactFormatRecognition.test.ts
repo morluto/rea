@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 
 import { im4p } from "./apple/image4.fixture.js";
+import { mqlProgram } from "./mqlProgram.fixture.js";
 
 import {
   ESP32C3_APP_SEGMENTS,
@@ -9,6 +10,7 @@ import {
 } from "../../tests/fixtures/espImage.js";
 import { androidSuperFixture } from "../../tests/fixtures/androidSuperImage.js";
 import { buildFv } from "../../tests/fixtures/uefiImage.js";
+import { buildGodotPck } from "../../tests/fixtures/godotPck.js";
 import { DEB_AR_HEADER_BYTES, DEB_AR_MAGIC } from "./deb/debPackage.js";
 import {
   recognizeArtifactFormat,
@@ -533,6 +535,49 @@ it("recognizes an Image4 IM4P container", () => {
     recognize(im4p({ payload: Buffer.from("kernel-bytes") })),
   ).toMatchObject({ state: "recognized", format: "apple-img4" });
 });
+
+it.each(["ex4", "ex5"] as const)(
+  "recognizes a MetaTrader %s program",
+  (container) => {
+    expect(recognize(mqlProgram({ container }))).toMatchObject({
+      state: "recognized",
+      format: "mql-program",
+    });
+  },
+);
+
+it("keeps a Godot pack whose content holds ustar at 257 without a valid tar header", () => {
+  const pack = buildGodotPck(2, [
+    { path: "a".repeat(153) + "ustar", data: Buffer.alloc(1024) },
+  ]);
+  expect(pack.subarray(257, 263).toString("latin1")).toBe("ustar\0");
+  expect(recognize(pack)).toMatchObject({
+    state: "recognized",
+    format: "godot-pck",
+  });
+});
+
+it.each(["EX-report.txt", "EX5notes.txt", "GDPC.txt", "UnityFS"])(
+  "recognizes a tar whose first member name %s spells another format's magic",
+  (name) => {
+    const block = Buffer.alloc(512);
+    block.write(name, 0, "latin1");
+    block.write("0000644\0", 100, "latin1");
+    block.write("0000000\0", 108, "latin1");
+    block.write("0000000\0", 116, "latin1");
+    block.write("00000000000\0", 124, "latin1");
+    block.write("00000000000\0", 136, "latin1");
+    block.write("0", 156, "latin1");
+    block.write("ustar\0" + "00", 257, "latin1");
+    block.fill(0x20, 148, 156);
+    let sum = 0;
+    for (const byte of block) sum += byte;
+    block.write(`${sum.toString(8).padStart(6, "0")}\0 `, 148, "latin1");
+    expect(recognize(Buffer.concat([block, Buffer.alloc(1024)]))).toMatchObject(
+      { state: "recognized", format: "tar" },
+    );
+  },
+);
 
 it("recognizes the descriptor signature at sector 16 or asks for it", () => {
   const { bytes } = buildIso9660Image();
