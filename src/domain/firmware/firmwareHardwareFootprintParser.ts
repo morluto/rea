@@ -195,6 +195,7 @@ const assembleFootprintReport = (
     scanOffset: options.scanOffset,
     topCandidate,
     hasVectorTable: state.flags.vectorTable,
+    hasMmioPeripherals: apertures.length > 0,
     fpuSetup: state.flags.fpuSetup,
     riscvMtvecAddress: state.riscvMtvecAddress,
   });

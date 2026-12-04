@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { writeThumbPoolLoads } from "./firmwareHardwareFootprint.fixture.js";
 import { inspectFirmwareHardwareFootprint } from "./firmwareHardwareFootprintParser.js";
+import { inspectFirmwareMmioInputSchema } from "./firmwareMmio.js";
 
 describe("firmwareHardwareFootprint RISC-V MMIO bounds and mtvec writes", () => {
   it("excludes ESP32-C3 mapped flash while keeping QEMU virt UART at 0x10000000 and ignoring mask-only CSRRS mtvec", () => {
@@ -433,6 +434,41 @@ describe("firmwareHardwareFootprint ARM MOVW register overwrites and M68k extens
     if (m68kImmRes.ok) {
       expect(m68kImmRes.value.mmio_apertures).toEqual([]);
       expect(m68kImmRes.value.active_subsystems.mmio_peripherals).toBe(false);
+    }
+
+    // MMIO-only RISC-V firmware with caller architecture + base_address hints recommends inspect_firmware_mmio
+    const rvMmioOnly = Buffer.alloc(8, 0);
+    rvMmioOnly.writeUInt32LE(0x1000_0337, 0); // lui t1(x6), 0x10000 (UART0 MMIO)
+    rvMmioOnly.writeUInt32LE(0x0003_2023, 4); // sw x0, 0(t1)
+    const rvMmioRes = inspectFirmwareHardwareFootprint({
+      artifactPath: "/fw/rv_mmio_only.bin",
+      artifactSha256: "1".repeat(64),
+      artifactSizeBytes: rvMmioOnly.length,
+      architectureHint: "riscv32",
+      baseAddressHint: 0x8000_0000n,
+      scanOffset: 0,
+      scanBytes: rvMmioOnly,
+      truncatedByScanBudget: false,
+      maxApertures: 64,
+      maxRepresentationBytes: 1_048_576,
+    });
+    expect(rvMmioRes.ok).toBe(true);
+    if (rvMmioRes.ok) {
+      expect(rvMmioRes.value.recommended_probes).toEqual([
+        expect.objectContaining({
+          operation: "inspect_firmware_mmio",
+          suggested_arguments: {
+            path: "/fw/rv_mmio_only.bin",
+            architecture: "riscv32",
+            base_address: "0x80000000",
+          },
+        }),
+      ]);
+      expect(
+        inspectFirmwareMmioInputSchema.safeParse(
+          rvMmioRes.value.recommended_probes[0]?.suggested_arguments,
+        ).success,
+      ).toBe(true);
     }
   });
 });

@@ -6,6 +6,7 @@ import {
   type FootprintSocFamilyMatch,
 } from "./firmwareHardwareFootprint.js";
 import { resolveRiscvTrapTableOffset } from "./firmwareHardwareFootprintRiscv.js";
+import { MAX_MMIO_FILE_BYTES } from "./firmwareMmio.js";
 
 export interface SocApertureRule {
   readonly familyId: FootprintSocFamilyMatch["family_id"];
@@ -312,12 +313,59 @@ const resolveVectorTableOffset = (spec: {
     : null;
 };
 
+const buildMmioFollowupProbe = (spec: {
+  readonly artifactPath: string;
+  readonly artifactSizeBytes: number;
+  readonly scanOffset: number;
+  readonly topCandidate: FootprintArchitectureCandidate;
+  readonly baseHex: string;
+  readonly baseVal: bigint;
+}): FootprintRecommendedProbe | null => {
+  const { architecture } = spec.topCandidate;
+  if (architecture === "m68k" || spec.scanOffset > MAX_MMIO_FILE_BYTES) {
+    return null;
+  }
+  const isSplitImm = architecture === "riscv32" || architecture === "riscv64";
+  if (isSplitImm) {
+    const maxSpace =
+      architecture === "riscv64" ? 0x1_0000_0000_0000_0000n : 0x1_0000_0000n;
+    if (
+      spec.artifactSizeBytes - spec.scanOffset < 2 ||
+      spec.baseVal + BigInt(spec.scanOffset) + 2n > maxSpace
+    ) {
+      return null;
+    }
+  } else {
+    const alignMask =
+      architecture === "arm-a32" ? 3n : architecture === "arm-thumb" ? 1n : 0n;
+    if (
+      (spec.baseVal & alignMask) !== 0n ||
+      spec.scanOffset > spec.artifactSizeBytes ||
+      spec.baseVal + BigInt(spec.artifactSizeBytes) > 0x1_0000_0000n
+    ) {
+      return null;
+    }
+  }
+  return {
+    operation: "inspect_firmware_mmio",
+    reason:
+      "Observed memory-mapped peripheral accesses; disassemble exact instruction-to-peripheral MMIO references.",
+    suggested_arguments: {
+      path: spec.artifactPath,
+      architecture,
+      base_address: spec.baseHex,
+      ...(spec.scanOffset > 0 ? { scan_offset: spec.scanOffset } : {}),
+    },
+  };
+};
+
 export const buildRecommendedProbes = (spec: {
   readonly artifactPath: string;
   readonly artifactSizeBytes: number;
   readonly scanOffset: number;
   readonly topCandidate: FootprintArchitectureCandidate | null;
   readonly hasVectorTable: boolean;
+  readonly hasMmioPeripherals?: boolean;
   readonly fpuSetup: boolean;
   readonly riscvMtvecAddress: bigint | null;
 }): FootprintRecommendedProbe[] => {
@@ -356,6 +404,18 @@ export const buildRecommendedProbes = (spec: {
         detail: "summary",
       },
     });
+  }
+
+  if (spec.hasMmioPeripherals === true) {
+    const mmioProbe = buildMmioFollowupProbe({
+      artifactPath: spec.artifactPath,
+      artifactSizeBytes: spec.artifactSizeBytes,
+      scanOffset: spec.scanOffset,
+      topCandidate,
+      baseHex,
+      baseVal,
+    });
+    if (mmioProbe !== null) probes.push(mmioProbe);
   }
 
   const openProbe = buildRawOpenBinaryProbe({
