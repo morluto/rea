@@ -477,6 +477,7 @@
 * **evidence:** compare bundle history prefixes directly ([#16173](https://github.com/morluto/rea/issues/16173)) ([c455a85](https://github.com/morluto/rea/commit/c455a85916b6a64abc15753a5724bbdfe53f1696))
 * **evidence:** derive artifact comparison status from counts ([#16531](https://github.com/morluto/rea/issues/16531)) ([e32bb0e](https://github.com/morluto/rea/commit/e32bb0e3acbbb84fa5ed024406a3aa59a761c943))
 * **evidence:** derive managed method status from diagnostics ([#16525](https://github.com/morluto/rea/issues/16525)) ([d955fa2](https://github.com/morluto/rea/commit/d955fa2b02fb314b220ea4a6d0023acc014399a8))
+* **evidence:** inline shared capture record grouping ([#16537](https://github.com/morluto/rea/issues/16537)) ([fb56a26](https://github.com/morluto/rea/commit/fb56a26b0b99acec2c4e5b0fc1add8df38e350d3))
 * **evidence:** reuse canonical manifest ordering ([#15574](https://github.com/morluto/rea/issues/15574)) ([cb9e54a](https://github.com/morluto/rea/commit/cb9e54afbb43dbde9ee633e9912646e3f4399a2b))
 * **evidence:** reuse observed file reports for binary metadata ([#15161](https://github.com/morluto/rea/issues/15161)) ([546f94f](https://github.com/morluto/rea/commit/546f94f76678879c088e1779784a3c389ff2bcd1))
 * **evidence:** share artifact inventory index lookup ([#16498](https://github.com/morluto/rea/issues/16498)) ([19c113a](https://github.com/morluto/rea/commit/19c113a89351bdd8fd1062639b6fb1025eaaeded))
