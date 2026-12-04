@@ -302,6 +302,7 @@
 * **android:** share named member paging ([#15850](https://github.com/morluto/rea/issues/15850)) ([1f51cd9](https://github.com/morluto/rea/commit/1f51cd9adfe644ea9a174e85045b21c11c57517b))
 * **android:** share ProGuard ambiguity results ([#16297](https://github.com/morluto/rea/issues/16297)) ([827222b](https://github.com/morluto/rea/commit/827222b1fb0622ec75cb3cc876062337906b125e))
 * **android:** share reference page assembly ([#16114](https://github.com/morluto/rea/issues/16114)) ([0f464dd](https://github.com/morluto/rea/commit/0f464ddd7e09f6e994980e162ffbc1acd53d3417))
+* **android:** share sparse chunk range fields ([#16627](https://github.com/morluto/rea/issues/16627)) ([4173462](https://github.com/morluto/rea/commit/4173462fb0dbd4799626b8486b5e93f77bb140a7))
 * **android:** share super table record context ([#16010](https://github.com/morluto/rea/issues/16010)) ([a7c1206](https://github.com/morluto/rea/commit/a7c1206b5bfce9c78a37af9270f221b533aedf20))
 * **api-contract:** share parser heap admission ([#15725](https://github.com/morluto/rea/issues/15725)) ([cacaefe](https://github.com/morluto/rea/commit/cacaefe8f827b6bc01ea511df04380a2bd410805))
 * **apktool:** derive unavailable string counts from status ([#16130](https://github.com/morluto/rea/issues/16130)) ([727331e](https://github.com/morluto/rea/commit/727331ed9571f8afe640658d376cf9e224bf4c12))
