@@ -315,9 +315,11 @@ describe("Ghidra header-selected import with a pinned language", () => {
         code: "dwarf_calling_convention_scope",
       }),
     );
+    // Windows refuses every existing-project open first.
     expect(() =>
       ghidraHeadlessArguments({
         ...unpinned,
+        platform: "darwin",
         existingProject: {
           projectName: "rea-project",
           programName: "firmware.elf",
