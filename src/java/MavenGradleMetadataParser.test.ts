@@ -202,6 +202,27 @@ it("reads Maven coordinates, parent, BOM import, exclusions, ranges and unresolv
   expect(report.limitations.join(" ")).toMatch(/parent POM was not read/u);
 });
 
+it("keeps a Gradle component's metadata location separate from variant redirects", () => {
+  const location = "../../library/1.0/library-1.0.module";
+  const component = { group: "example", module: "library", version: "1.0" };
+  const inspect = (extra: Record<string, unknown>) =>
+    parse(JSON.stringify({ formatVersion: "1.1", ...extra }));
+  const report = inspect({ component: { ...component, url: location } });
+  expect(report.gradle).toMatchObject({
+    component_metadata: { url: location, url_credentials_redacted: false },
+    variants: [],
+  });
+  const legacy = {
+    ...report,
+    gradle: { format_version: "1.1", created_by_gradle: null, variants: [] },
+  };
+  expect(mavenGradleMetadataSchema.parse(legacy)).toEqual(legacy);
+  expect(inspect({}).gradle).not.toHaveProperty("component_metadata");
+  const malformed = inspect({ component: { ...component, url: 42 } });
+  expect(malformed.gradle).not.toHaveProperty("component_metadata");
+  expect(malformed.limitations.join(" ")).toContain("component.url");
+});
+
 it("reads Gradle component coordinates, variants, exclusions and platform constraints", () => {
   const report = parse(gradleModuleFixture, "/artifacts/demo-1.2.3.module");
   expect(report.format).toBe("gradle-module");
@@ -214,6 +235,7 @@ it("reads Gradle component coordinates, variants, exclusions and platform constr
   expect(report.parent).toBeNull();
   expect(report.gradle).toEqual({
     format_version: "1.1",
+    component_metadata: null,
     created_by_gradle: "8.10.2",
     variants: [
       {

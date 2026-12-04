@@ -97,6 +97,14 @@ userinfo credentials in `available_at.url` are removed and
 `url_credentials_redacted` is `true`; when the credential span cannot be
 located, `url` is `null`.
 
+A Gradle publication can declare the same component coordinates in several
+`.module` files. For example, a platform-specific file can point back to the
+root publication through `component.url`. REA records that spelling in
+`gradle.component_metadata.url` and applies the same transport credential
+redaction as for variant links. It reads only the selected file.
+`component_metadata: null` means the component object omitted its URL.
+An absent field means the location was unreported, including in older Evidence.
+
 For unfamiliar Gradle format versions with a recognizable metadata structure,
 REA interprets familiar fields using the 1.1 rules and reports the limitation.
 Complete byte coverage means the whole file was examined. Declarations specific
