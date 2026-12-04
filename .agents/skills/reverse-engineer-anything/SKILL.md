@@ -183,7 +183,7 @@ explicit path or endpoint and do not need it.
   Query/page the relevant records; registrations do not establish observed traffic.
 - Recorded packet captures: `inspect_packet_capture` with selected TShark fields,
   display filters and decode-as rules. Requires Linux, util-linux prlimit and
-  TShark 4.x on an absolute `PATH` entry or via the optional absolute
+  TShark 4.x or 5.x on an absolute `PATH` entry or via the optional absolute
   `REA_TSHARK_COMMAND` override; see
   [capture guide](https://github.com/morluto/rea/blob/main/docs/guides/data/packet-captures.md).
   Packet limits count input packets before filtering. Output defaults to 50 matching
@@ -191,7 +191,7 @@ explicit path or endpoint and do not need it.
   limit for complete matching output. Preserve the source digest across pages.
   This does not perform live capture.
   For address/DNS/SNI/protocol summaries use `inspect_pcap_capture` with MCP
-  detail summary, then retained kind pcap pages. Requires Wireshark 4.x tshark
+  detail summary, then retained kind pcap pages. Requires Wireshark 4.x or 5.x tshark
   and capinfos, with Linux prlimit or Windows Job Objects; see
   [packet summaries](https://github.com/morluto/rea/blob/main/docs/guides/data/pcap-analysis.md).
   Select an exact DNS question for address pages; page exhaustion does not prove

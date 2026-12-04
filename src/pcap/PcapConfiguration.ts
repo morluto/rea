@@ -58,7 +58,7 @@ export const TSHARK_COMMAND_ENV = "REA_TSHARK_COMMAND";
 export const CAPINFOS_COMMAND_ENV = "REA_CAPINFOS_COMMAND";
 
 /** Repair for any unusable caller-selected Wireshark tool; shared by readiness and execution. */
-export const PCAP_TOOL_REMEDIATION = `Supply Wireshark 4.x tshark and capinfos on PATH or through absolute ${TSHARK_COMMAND_ENV} and ${CAPINFOS_COMMAND_ENV}; REA does not install them.`;
+export const PCAP_TOOL_REMEDIATION = `Supply Wireshark 4.x or 5.x tshark and capinfos on PATH or through absolute ${TSHARK_COMMAND_ENV} and ${CAPINFOS_COMMAND_ENV}; REA does not install them.`;
 
 /**
  * Host-tool refusals concern the caller's Wireshark installation, not the
@@ -219,7 +219,7 @@ export class PcapConfigurationFailure extends Error {
 
 /**
  * Recognize the selected Wireshark tool's version banner: null when the first
- * line is not a Wireshark banner, a failure when its major version is not 4.
+ * line is not a Wireshark banner, a failure when its major version is not 4 or 5.
  */
 export const parseWiresharkVersion = (
   stdout: string,
@@ -236,10 +236,10 @@ export const parseWiresharkVersion = (
           line,
         );
   if (parsed === null || line === undefined) return null;
-  if (parsed[1] !== "4")
+  if (parsed[1] !== "4" && parsed[1] !== "5")
     throw new PcapConfigurationFailure(
       `${tool}_version_unsupported`,
-      "Packet capture inspection currently requires Wireshark 4.x tools; select an installation with the admitted output profile.",
+      "Packet capture inspection currently requires Wireshark 4.x or 5.x tools; select an installation with the admitted output profile.",
       { version: line },
     );
   return line;
