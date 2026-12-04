@@ -253,6 +253,24 @@ export type ImageSection = {
     }
 );
 
+/**
+ * Whether a section declares that it holds machine instructions: ELF
+ * SHF_EXECINSTR, PE IMAGE_SCN_CNT_CODE or IMAGE_SCN_MEM_EXECUTE, or a Mach-O
+ * S_ATTR_PURE_INSTRUCTIONS or S_ATTR_SOME_INSTRUCTIONS attribute.
+ */
+export const imageSectionHoldsInstructions = (
+  section: ImageSection,
+): boolean => {
+  switch (section.format) {
+    case "elf":
+      return (section.flags & 0x4n) !== 0n;
+    case "pe":
+      return (section.characteristics & 0x20000020) !== 0;
+    case "macho":
+      return (section.flags & 0x80000400) !== 0;
+  }
+};
+
 /** Declared PT_DYNAMIC location, before consumer-specific admission. */
 export interface ElfDynamicSegment {
   readonly offset: bigint;

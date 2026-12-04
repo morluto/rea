@@ -723,6 +723,20 @@ only, and a declared section that could not be decoded is partial coverage. Pass
 opened; pass the DWARF file inside it. See
 [DWARF compile units](../guides/native/dwarf-units.md).
 
+Identify a Nim, Zig, GHC, OCaml or D toolchain, including in a stripped image:
+
+```bash
+rea identify-native-toolchain /absolute/path/to/program --json
+```
+
+The workflow lists each observed runtime symbol, message, mangled name, path
+and producer marker with its file offset and section, and derives the verdict
+from those markers only. Conflicting, too few or no markers are unknown. A
+version is reported only when a marker states it. `--max-scan-bytes` bounds
+the bytes searched, `--max-version-bytes` bounds the stated versions kept, and
+`coverage` reports what was examined and which limit stopped it. See
+[native toolchain identification](../guides/native/native-toolchain.md).
+
 Inspect ELF separate debug-file linkage without executing the image:
 
 ```bash
