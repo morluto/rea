@@ -221,6 +221,23 @@ describe("Ogg Opus headers", () => {
     expect(result.coverage[0]?.status).toBe("unknown");
   });
 
+  it("keeps bytes after an unrecognized Opus comment packet unclassified", async () => {
+    const head = oggPage(0, 0n, opusHeadPacket(), 2);
+    const other = oggPage(1, 0n, Buffer.from("not a comment header"), 0);
+    const payload = oggPage(2, 960n, Buffer.from([0xfc, 1, 2]), 4);
+    const result = await read(
+      "ogg-opus",
+      Buffer.concat([head, other, payload]),
+    );
+    expect(result.metadata).toMatchObject({
+      vendor: null,
+      pages_read: 1,
+      extent_check: "trailing-bytes",
+    });
+    expect(result.coverage[0]?.status).toBe("unknown");
+    expect([...result.contents.keys()]).toEqual(["pages/0.bin"]);
+  });
+
   it("keeps spanned OpusTags pages out of audio.bin", async () => {
     const bytes = oggOpusSpannedTagsFixture();
     const result = await read("ogg-opus", bytes);
