@@ -16309,6 +16309,19 @@ msgstr ""
 "Beispiel verwendet 6.10.1. Das Skript des Standardbranches folgt main und "
 "ist nicht auf ein bestimmtes Release festgelegt."
 
+#. Offer this page in your own language and name it, for example Ver esta
+#. página em português.
+#: scripts/website_i18n.py
+msgctxt "runtime"
+msgid "View this page in English"
+msgstr "Diese Seite auf Deutsch ansehen"
+
+#. Accessible name of the button that hides the language offer.
+#: scripts/website_i18n.py
+msgctxt "runtime"
+msgid "Dismiss"
+msgstr "Schließen"
+
 #~ msgctxt "page:get-started/index.html"
 #~ msgid ""
 #~ "On macOS or Linux, you can also use the curl installer after preparing "

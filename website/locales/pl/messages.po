@@ -16030,6 +16030,19 @@ msgstr ""
 "Skrypt z domyślnej gałęzi śledzi main i nie jest przypięty do konkretnego "
 "wydania."
 
+#. Offer this page in your own language and name it, for example Ver esta
+#. página em português.
+#: scripts/website_i18n.py
+msgctxt "runtime"
+msgid "View this page in English"
+msgstr "Zobacz tę stronę po polsku"
+
+#. Accessible name of the button that hides the language offer.
+#: scripts/website_i18n.py
+msgctxt "runtime"
+msgid "Dismiss"
+msgstr "Zamknij"
+
 #~ msgctxt "page:get-started/index.html"
 #~ msgid ""
 #~ "On macOS or Linux, you can also use the curl installer after preparing "

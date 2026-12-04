@@ -12,7 +12,12 @@ scripts for copying code, following code comparisons and playing the dinosaur
 speed reconstruction. Small Python commands maintain shared HTML, prepare
 downloads and check the site. The site uses ordinary static files without a
 frontend framework or bundler. A build generates all editions in
-`website/_site/`. Language switching needs no JavaScript.
+`website/_site/`. Language switching needs no JavaScript. When the browser's
+languages prefer another complete edition of the page, a small floating offer
+links to it in that language until the reader picks a language or dismisses it.
+Each catalog's `View this page in English` and `Dismiss` messages supply the offer
+in its own language; without them the offer shows the language name, and the
+page's translation status is unaffected.
 
 Korean editions load the variable Noto Sans KR webfont through Google Fonts
 (`fonts.googleapis.com` and `fonts.gstatic.com`) so the preferred Korean font

@@ -13274,6 +13274,19 @@ msgctxt "runtime"
 msgid "Translation is being updated. Read this page in English for now."
 msgstr ""
 
+#. Offer this page in your own language and name it, for example Ver esta página em
+#. português.
+#: scripts/website_i18n.py
+msgctxt "runtime"
+msgid "View this page in English"
+msgstr ""
+
+#. Accessible name of the button that hides the language offer.
+#: scripts/website_i18n.py
+msgctxt "runtime"
+msgid "Dismiss"
+msgstr ""
+
 #: website/public/assets/aegis-demo.js:22
 #, python-brace-format
 msgctxt "runtime"
