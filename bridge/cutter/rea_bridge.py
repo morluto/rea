@@ -69,7 +69,9 @@ _JSON_CHUNK_CHARS = 64 * 1024
 MAX_CONNECTION_WORKERS = 8
 # An evicted connection keeps its slot until its worker exits, so worker
 # threads never exceed MAX_CONNECTION_WORKERS. The accept that evicted it
-# waits this long for that exit and is closed if the slot is still held.
+# waits this long per evicted peer, trying the next-oldest unauthenticated
+# peer after each wait, and is closed if a slot is still held after at most
+# MAX_CONNECTION_WORKERS such waits.
 EVICTED_WORKER_EXIT_SECONDS = 1.0
 
 
