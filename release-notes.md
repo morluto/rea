@@ -450,6 +450,7 @@
 * **debian:** retain one tar inventory result ([#15743](https://github.com/morluto/rea/issues/15743)) ([d81ec91](https://github.com/morluto/rea/commit/d81ec9193fe95ea67ef2f983d71e3de4b1f5f239))
 * **deb:** reuse observed file evidence assembly ([#16021](https://github.com/morluto/rea/issues/16021)) ([fa712e9](https://github.com/morluto/rea/commit/fa712e9aa7328484e51dd8c75b7575ca8cdf8903))
 * **deb:** share the relationship report field list ([#16583](https://github.com/morluto/rea/issues/16583)) ([d2323a4](https://github.com/morluto/rea/commit/d2323a454f910b66f7db6db3c87da4064b83f2cb))
+* **deb:** track the first archive member by role ([#16717](https://github.com/morluto/rea/issues/16717)) ([0408e14](https://github.com/morluto/rea/commit/0408e14e18b462a0d9b2582a64d2d69c3bf1816e))
 * **deno:** share extracted text assertions in verifier ([#16151](https://github.com/morluto/rea/issues/16151)) ([b29d9d0](https://github.com/morluto/rea/commit/b29d9d0a4357df5b1fa33aa591b9a09ff1e3c52f))
 * **deno:** share record copying in the reader ([#15641](https://github.com/morluto/rea/issues/15641)) ([ecc6ba0](https://github.com/morluto/rea/commit/ecc6ba0f96825e86a6277ce3da4b2fcfaf1c6b9a))
 * **desktop:** derive key-file draft pointers ([#16452](https://github.com/morluto/rea/issues/16452)) ([610217e](https://github.com/morluto/rea/commit/610217ed87a49e8824c82dcc8e5486bde2a62d81))
