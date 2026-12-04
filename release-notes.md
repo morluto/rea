@@ -684,6 +684,7 @@
 * **javascript:** share workflow graph input validation ([#15864](https://github.com/morluto/rea/issues/15864)) ([9ec3ca8](https://github.com/morluto/rea/commit/9ec3ca87bc524f0e2089387e2bf582ba07b9ea5c))
 * **javascript:** tally export shape changes in one pass ([#15924](https://github.com/morluto/rea/issues/15924)) ([01d98ff](https://github.com/morluto/rea/commit/01d98ffe142b11092f1ade4db8654b5a06915dfc))
 * **javascript:** use recorded version match confidence ([#16358](https://github.com/morluto/rea/issues/16358)) ([d5127d1](https://github.com/morluto/rea/commit/d5127d16cb94db04cdad811e6649e524157f68da))
+* **java:** share build-metadata diagnostic format ([#16819](https://github.com/morluto/rea/issues/16819)) ([c2e384c](https://github.com/morluto/rea/commit/c2e384c7a1662baa067f63b85057b08c20f3d3cc))
 * **journal:** derive reader facts from metadata schema ([#16648](https://github.com/morluto/rea/issues/16648)) ([782e869](https://github.com/morluto/rea/commit/782e869838f88652f7b1f053a9fe8921cde7f775))
 * **json:** centralize input read failure handling ([#15567](https://github.com/morluto/rea/issues/15567)) ([3b73422](https://github.com/morluto/rea/commit/3b734220048628b510d9b8617c015f82527d9b32))
 * **json:** reuse reader failure type in public signatures ([#16294](https://github.com/morluto/rea/issues/16294)) ([37365a3](https://github.com/morluto/rea/commit/37365a363e45cf7e769a24887b4b92f9f46fc632))
