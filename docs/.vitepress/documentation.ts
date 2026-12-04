@@ -91,6 +91,11 @@ export const documentationSections = [
         "guides/native/",
       ),
       guideAtRoute(
+        "Visual Basic 5 and 6 executables",
+        "/visual-basic",
+        "guides/native/",
+      ),
+      guideAtRoute(
         "Offline binary diagnostics",
         "/binary-diagnostics",
         "guides/native/",
