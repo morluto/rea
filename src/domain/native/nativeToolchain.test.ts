@@ -80,6 +80,13 @@ describe("toolchain marker matching", () => {
       ),
     ).toEqual([]);
     expect(ids("GHCRTS")).toEqual(["haskell.GHCRTS"]);
+    // Both Intel module forms need the whole name: the scan can stop inside
+    // geometry_mp_circle_area_x at a trailing underscore.
+    for (const value of ["geometry_mp_circle_area_", "GEOMETRY_mp_CIRCLE_AREA"])
+      expect(
+        matchToolchainMarkers(value, false).map((hit) => hit.marker.id),
+        value,
+      ).toEqual([]);
   });
 
   it("does not match near misses", () => {

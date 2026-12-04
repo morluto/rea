@@ -165,6 +165,10 @@ const contains = (value: string): MarkerMatch => ({
   kind: "contains",
   text: value,
 });
+/**
+ * A pattern that must match the whole stored string ends its source in `$`;
+ * matchToolchainMarkers skips it for a run the scan cut short.
+ */
 const pattern = (value: RegExp): MarkerMatch => ({
   kind: "pattern",
   pattern: value,
@@ -556,10 +560,11 @@ export const TOOLCHAIN_MARKERS: readonly ToolchainMarkerDefinition[] = [
     "fortran",
     "weak",
     // The lowercase form checks the character set and the trailing underscore
-    // in one anchored pass, then finds the first _mp_: trying every _mp_ as the
-    // module end backtracks quadratically on a long near miss.
+    // in one anchored pass, then takes the first _mp_: trying every _mp_ as the
+    // module end backtracks quadratically on a long near miss. The source still
+    // ends in $, which marks the pattern as needing the whole string.
     pattern(
-      /^(?:(?=[a-z][a-z0-9_$]*_$)[a-z][a-z0-9_$]*?_mp_[a-z]|[A-Z][A-Z0-9_$]*_mp_[A-Z][A-Z0-9_$]*$)/,
+      /^(?:(?=[a-z][a-z0-9_$]*_$)[a-z][a-z0-9_$]*?_mp_[a-z][a-z0-9_$]*|[A-Z][A-Z0-9_$]*_mp_[A-Z][A-Z0-9_$]*)$/,
     ),
     "Intel Fortran module procedure symbol (<module>_mp_<name>)",
     "mangled_symbol",
