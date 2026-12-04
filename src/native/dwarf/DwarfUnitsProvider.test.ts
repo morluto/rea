@@ -142,6 +142,28 @@ it("reads a little-endian ELF unit and refuses architecture on a thin file", asy
   }
 });
 
+it("pages units through next_offset until the last page", async () => {
+  const units = ["a.c", "b.c", "c.c"].map((name) => namedUnit({ name }));
+  const image = elfDebugImage({
+    info: Buffer.concat(units.map(({ info }) => info)),
+    abbrev: units[0]!.abbrev,
+  });
+  const first = await inspect(image, { limit: 2 });
+  if (!first.ok) throw first.error;
+  expect(first.value.total_units).toBe(3);
+  expect(first.value.units.map((unit) => unit.name.value)).toEqual([
+    "a.c",
+    "b.c",
+  ]);
+  expect(first.value.page).toEqual({ offset: 0, limit: 2, next_offset: 2 });
+  const next = first.value.page.next_offset;
+  if (next === null) throw new Error("Expected a next page");
+  const last = await inspect(image, { offset: next, limit: 2 });
+  if (!last.ok) throw last.error;
+  expect(last.value.units.map((unit) => unit.name.value)).toEqual(["c.c"]);
+  expect(last.value.page).toEqual({ offset: 2, limit: 2, next_offset: null });
+});
+
 it("reads a big-endian ELF unit", async () => {
   const named = namedUnit({ little: false, name: "be.c" });
   const read = await inspect(
