@@ -13,6 +13,8 @@ import copy
 import hashlib
 import json
 import os
+import random
+import string
 import tempfile
 import time
 from dataclasses import dataclass, field
@@ -53,6 +55,25 @@ class RecoveryEntry:
     label: str
     base_sha256: str
     content: bytes
+
+
+def short_node_id() -> str:
+    """A 5-character alphanumeric node id in the style Pen generates."""
+    return "".join(random.choice(string.ascii_letters + string.digits) for _ in range(5))
+
+
+def seed_first_page(doc: dict) -> bool:
+    """Give a document with no top-level children the first page Pen starts every document with.
+
+    Pen's document manager starts each document with `createNode(undefined, "page", {name: "Page 1"})`
+    (index.js:360 `createDocument`), so a new file (`{"children": []}`) opens with one page.
+    unverified: that loading an empty file keeps this page rather than replacing it.
+    Returns True when a page was added; the change is in memory until the document is saved.
+    """
+    if doc.get("children"):
+        return False
+    doc["children"] = [{"type": "page", "id": short_node_id(), "name": "Page 1", "children": []}]
+    return True
 
 
 def _sha256(data: bytes) -> str:
@@ -190,6 +211,7 @@ class DocumentSession:
             if issue.code == "version.unsupported":
                 raise PenLoadError(issue)
         doc = json.loads(serialize(ld.doc))
+        seed_first_page(doc)
         return cls(
             path=p,
             doc=doc,
@@ -284,4 +306,5 @@ class DocumentSession:
         return True
 
 
-__all__ = ["ConflictError", "DocumentSession", "HistoryEntry", "RecoveryEntry", "RecoveryStore"]
+__all__ = ["ConflictError", "DocumentSession", "HistoryEntry", "RecoveryEntry", "RecoveryStore", "seed_first_page",
+           "short_node_id"]

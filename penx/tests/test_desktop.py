@@ -97,6 +97,19 @@ class DesktopBridgeRouting(unittest.TestCase):
             self.assertEqual(load(fresh).doc["children"], [])
             self.assertEqual(studio.tabs_state()["activeIndex"], 2)
 
+            # The new empty file opens with Pen's first page, so it renders and accepts edits right away.
+            st = bridge.request("state", None)
+            self.assertEqual(st["status"], 200, st["data"])
+            self.assertEqual([p["name"] for p in st["data"]["pages"]], ["Page 1"])
+            self.assertFalse(st["data"]["dirty"])
+            made = bridge.request("op", {"op": "create", "parentId": st["data"]["page"]["id"], "type": "rectangle",
+                                         "props": {"x": 10, "y": 10}})
+            self.assertEqual(made["status"], 200, made["data"])
+            self.assertEqual(bridge.request("save", {})["status"], 200)
+            saved = load(fresh).doc["children"]
+            self.assertEqual([(p["type"], p["name"]) for p in saved], [("page", "Page 1")])
+            self.assertEqual([c["type"] for c in saved[0]["children"]], ["rectangle"])
+
             self.assertIn("error", bridge.open_path(str(Path(d) / "gone.pen")))
             self.assertEqual(bridge.open_path(str(a))["opened"][0]["index"], 0)
 
@@ -163,6 +176,10 @@ class DesktopPageEndToEnd(unittest.TestCase):
                     box = page.locator("#canvas-frame").bounding_box()
                     page.mouse.click(box["x"] + 80, box["y"] + 80)
                     page.wait_for_function("() => document.getElementById('layer-count').textContent === '1'")
+                    # The edit reloads the canvas; keys pressed before it is ready again would be lost.
+                    page.wait_for_function(
+                        "() => document.getElementById('canvas-frame').dataset.ready === 'true'"
+                    )
                     page.keyboard.press("Control+s")
                     page.wait_for_function("() => document.getElementById('status-pill').textContent === '저장됨'")
                 finally:

@@ -20,8 +20,6 @@ from __future__ import annotations
 import base64
 import json
 import math
-import random
-import string
 import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -30,7 +28,7 @@ from .. import check
 from ..paths import local_path
 from ..penio import PenLoadError, load, parse_bytes, serialize, write_document
 from ..render.png import fence
-from ..session import ConflictError, HistoryEntry, RecoveryStore, _sha256
+from ..session import ConflictError, HistoryEntry, RecoveryStore, _sha256, seed_first_page, short_node_id
 from .store import file_uri, pending_recovery
 
 HERE = Path(__file__).resolve().parent
@@ -55,8 +53,6 @@ class ToolResult:
     is_error: bool = False
 
 
-def _short_id() -> str:
-    return "".join(random.choice(string.ascii_letters + string.digits) for _ in range(5))
 
 
 class Runtime:
@@ -88,7 +84,7 @@ class Runtime:
     def run(self, doc: dict, source: str) -> dict:
         if self._page is None:
             self._start()
-        nonce = _short_id() + _short_id()
+        nonce = short_node_id() + short_node_id()
         result = self._page.evaluate("""({doc, source, nonce, timeout}) => new Promise(resolve => {
             const w = window.__penxWorker;
             const done = v => { clearTimeout(t); w.removeEventListener("message", h); w.removeEventListener("error", e); resolve(v); };
@@ -111,7 +107,7 @@ class Runtime:
         """Take back the globals of the last successful `run` (its Python side failed afterwards)."""
         if self._page is None:
             return
-        nonce = _short_id() + _short_id()
+        nonce = short_node_id() + short_node_id()
         done = self._page.evaluate("""({nonce, timeout}) => new Promise(resolve => {
             const w = window.__penxWorker;
             const finish = v => { clearTimeout(t); w.removeEventListener("message", h); resolve(v); };
@@ -352,12 +348,7 @@ class Session:
                 raise PenLoadError(issue)
         self.load_notes = [i for i in ld.issues if i.severity != "info"]
         self.doc = json.loads(serialize(ld.doc))
-        if not any(isinstance(p, dict) and p.get("type") == "page" for p in self.doc.get("children") or []) \
-                and not self.doc.get("children"):
-            # Pen's document manager starts every document with one page, `createNode(undefined, "page",
-            # {name: "Page 1"})` (index.js:360 `createDocument`); a new file (`{"children": []}`) keeps it.
-            # unverified: that loading an empty file keeps this page rather than replacing it
-            self.doc["children"] = [{"type": "page", "id": _short_id(), "name": "Page 1", "children": []}]
+        seed_first_page(self.doc)
         self.uri = file_uri(self.path)
         self.dirty = False
         self.base_sha256 = _sha256(ld.raw)
@@ -529,9 +520,9 @@ class Session:
                         "another `edits` call using the same `editId` - `find` texts must match the snippet as "
                         f'already patched.\n- `editId`: "{edit_id}"')
             else:
-                new_id = _short_id()
+                new_id = short_node_id()
                 while new_id in self.failed_sources:
-                    new_id = _short_id()
+                    new_id = short_node_id()
                 self.failed_sources[new_id] = source
                 tail = ("- IMPORTANT: Fix this by calling `execute` again with the `edits` parameter instead of "
                         f'regenerating the whole snippet\n- `editId`: "{new_id}"')
