@@ -144,6 +144,16 @@ const resolveDimLabelGetter = (
         return ok((i) => String(start + i));
       }
     }
+    const alpha = /^([A-Za-z])-([A-Za-z])$/u.exec(dimIndexText);
+    if (alpha !== null) {
+      const start = alpha[1]!.charCodeAt(0);
+      const end = alpha[2]!.charCodeAt(0);
+      const sameCase =
+        (start <= 0x5a && end <= 0x5a) || (start >= 0x61 && end >= 0x61);
+      if (sameCase && end >= start && end - start + 1 === count) {
+        return ok((i) => String.fromCharCode(start + i));
+      }
+    }
   }
   return ok((i) => String(i));
 };

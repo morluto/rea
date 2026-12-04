@@ -547,3 +547,74 @@ describe("firmwareRegisterBitfields SVD concrete enum reuse and memo accounting"
     }
   });
 });
+
+describe("firmwareRegisterBitfields shared enum block traits, C1.SUB cluster paths, and alphabetic dimIndex", () => {
+  it("reuses shared unnamed enum block traits on access-overridden derived registers, resolves C1.SUB, and expands A-C dimIndex", () => {
+    const sharedBlocks =
+      "<enumeratedValues><enumeratedValue><name>V</name><value>1</value></enumeratedValue></enumeratedValues>".repeat(
+        1_000,
+      );
+    const derivedAccessRegs = Array.from(
+      { length: 200 },
+      (_, i) =>
+        `<register derivedFrom="BASE"><name>R${String(i)}</name><addressOffset>0x${((i + 1) * 4).toString(16)}</addressOffset><access>read-only</access></register>`,
+    ).join("");
+    const svd = `<device><peripherals><peripheral>
+      <name>P</name><baseAddress>0x40000000</baseAddress>
+      <registers>
+        <register>
+          <name>BASE</name><addressOffset>0x0</addressOffset>
+          <fields>
+            <field><name>F</name><bitOffset>0</bitOffset><bitWidth>1</bitWidth>${sharedBlocks}</field>
+            <field><name>SRC</name><bitOffset>1</bitOffset><bitWidth>1</bitWidth><enumeratedValues><name>E</name><enumeratedValue><name>ON</name><value>1</value></enumeratedValue></enumeratedValues></field>
+          </fields>
+        </register>
+        ${derivedAccessRegs}
+        <register>
+          <name>OTHER</name><addressOffset>0x1000</addressOffset>
+          <fields><field><name>D</name><bitOffset>0</bitOffset><bitWidth>1</bitWidth><enumeratedValues derivedFrom="BASE.SRC.E"/></field></fields>
+        </register>
+        <register>
+          <dim>3</dim><dimIncrement>4</dimIncrement><dimIndex>A-C</dimIndex>
+          <name>CH%s</name><addressOffset>0x2000</addressOffset>
+          <fields><field><name>EN</name><bitOffset>0</bitOffset><bitWidth>1</bitWidth></field></fields>
+        </register>
+        <register derivedFrom="CHB">
+          <name>CH_COPY</name><addressOffset>0x2010</addressOffset>
+        </register>
+        <cluster>
+          <dim>2</dim><dimIncrement>0x100</dimIncrement>
+          <name>C%s</name><addressOffset>0x3000</addressOffset>
+          <cluster>
+            <name>SUB</name><addressOffset>0x10</addressOffset>
+            <register><name>CFG</name><addressOffset>0x0</addressOffset><fields><field><name>MODE</name><bitOffset>0</bitOffset><bitWidth>2</bitWidth></field></fields></register>
+          </cluster>
+        </cluster>
+        <cluster derivedFrom="C1.SUB">
+          <name>SUB_COPY</name><addressOffset>0x3400</addressOffset>
+        </cluster>
+      </registers>
+    </peripheral></peripherals></device>`;
+
+    const cat = parseSvdBitfieldCatalog({ svdXml: svd });
+    expect(cat.ok).toBe(true);
+    if (!cat.ok) return;
+    expect(cat.value.unresolvedDerivedFrom).toEqual([]);
+
+    const chb = cat.value.byAddress.get(0x4000_2004n);
+    expect(chb?.ambiguous === false ? chb.spec.registerName : null).toBe("CHB");
+    const chCopy = cat.value.byAddress.get(0x4000_2010n);
+    expect(
+      chCopy?.ambiguous === false
+        ? chCopy.spec.fields.map((f) => f.name)
+        : null,
+    ).toEqual(["EN"]);
+
+    const subCopyCfg = cat.value.byAddress.get(0x4000_3400n);
+    expect(subCopyCfg?.ambiguous).toBe(false);
+    if (subCopyCfg?.ambiguous === false) {
+      expect(subCopyCfg.spec.registerName).toBe("SUB_COPY_CFG");
+      expect(subCopyCfg.spec.fields.map((f) => f.name)).toEqual(["MODE"]);
+    }
+  });
+});

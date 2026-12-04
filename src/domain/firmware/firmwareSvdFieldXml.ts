@@ -322,26 +322,36 @@ export const recordUniqueEnumItem = <
   }
 };
 
-export const indexBlocksByName = (
+export interface RawEnumBlockTraits {
+  readonly hasDerived: boolean;
+  readonly byName: ReadonlyMap<string, readonly number[]>;
+  readonly namedIndices: readonly number[];
+}
+
+export const getRawEnumBlockTraits = (
   blocks: readonly SvdRawEnumBlock[],
-  blockIndexMap: WeakMap<
-    readonly SvdRawEnumBlock[],
-    ReadonlyMap<string, readonly number[]>
-  >,
-): void => {
-  if (blockIndexMap.has(blocks)) return;
+  cache: WeakMap<readonly SvdRawEnumBlock[], RawEnumBlockTraits>,
+): RawEnumBlockTraits => {
+  const hit = cache.get(blocks);
+  if (hit !== undefined) return hit;
   const byName = new Map<string, number[]>();
+  const namedIndices: number[] = [];
+  let hasDerived = false;
   for (let i = 0; i < blocks.length; i += 1) {
-    const eName = blocks[i]!.name;
-    if (eName === null) continue;
-    let list = byName.get(eName);
+    const b = blocks[i]!;
+    if (b.derivedFrom !== null) hasDerived = true;
+    if (b.name === null) continue;
+    namedIndices.push(i);
+    let list = byName.get(b.name);
     if (list === undefined) {
       list = [];
-      byName.set(eName, list);
+      byName.set(b.name, list);
     }
     list.push(i);
   }
-  blockIndexMap.set(blocks, byName);
+  const traits: RawEnumBlockTraits = { hasDerived, byName, namedIndices };
+  cache.set(blocks, traits);
+  return traits;
 };
 
 export const findEarlierBlockIndex = (

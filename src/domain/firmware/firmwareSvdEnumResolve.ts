@@ -27,9 +27,10 @@ import {
 } from "./firmwareSvdEnumSlots.js";
 import {
   findEarlierBlockIndex,
-  indexBlocksByName,
+  getRawEnumBlockTraits,
   recordUniqueEnumItem,
   regLookupKey,
+  type RawEnumBlockTraits,
 } from "./firmwareSvdFieldXml.js";
 import {
   assembleFieldEnumsFromResolvedBlocksSteps,
@@ -87,18 +88,19 @@ function* getFieldArraySummarySteps(
   for (let fIdx = 0; fIdx < fields.length; fIdx += 1) {
     if ((++steps & 0x1ff) === 0) yield "step";
     const field = fields[fIdx]!;
+    const fLim = chargeSvdChars(state.budget, 4);
+    if (fLim !== null) return err(fLim);
     const blocks = field.rawEnumBlocks;
     if (blocks === undefined || blocks.length === 0) continue;
-    indexBlocksByName(blocks, state.blockIndexMap);
-    let fieldHasDerived = false;
-    for (let i = 0; i < blocks.length; i += 1) {
+    const traits = getRawEnumBlockTraits(blocks, state.blockIndexMap);
+    if (traits.hasDerived) derivedFieldIndices.push(fIdx);
+    for (const i of traits.namedIndices) {
       if ((++steps & 0x1ff) === 0) yield "step";
       const b = blocks[i]!;
-      if (b.derivedFrom !== null) fieldHasDerived = true;
-      if (b.name === null) continue;
+      const eName = b.name!;
       const lim = chargeSvdChars(
         state.budget,
-        field.name.length + b.name.length + 8,
+        field.name.length + eName.length + 8,
       );
       if (lim !== null) return err(lim);
       const found: FoundEnumBlock = {
@@ -107,12 +109,11 @@ function* getFieldArraySummarySteps(
         blockIndex: i,
         block: b,
       };
-      byFieldAndEnum.set(compositeKey([field.name, b.name]), found);
-      recordInRegEnumItem(byEnumInReg, b.name, found);
+      byFieldAndEnum.set(compositeKey([field.name, eName]), found);
+      recordInRegEnumItem(byEnumInReg, eName, found);
       if (b.derivedFrom === null) concreteNamedBlocks.push(found);
       else derivedNamedBlocks.push(found);
     }
-    if (fieldHasDerived) derivedFieldIndices.push(fIdx);
   }
 
   const summary: FieldArrayEnumSummary = {
@@ -135,7 +136,7 @@ interface EnumResolveState {
   >;
   readonly blockIndexMap: WeakMap<
     readonly SvdRawEnumBlock[],
-    ReadonlyMap<string, readonly number[]>
+    RawEnumBlockTraits
   >;
   readonly periphIndex: Map<string, PeriphEnumIndex>;
   readonly globalBy1Part: Map<string, IndexSlot>;
@@ -191,7 +192,7 @@ const findEarlierInSameField = (
   eName: string,
 ): EnumBlockLoc | null => {
   const j = findEarlierBlockIndex(
-    state.blockIndexMap.get(origin.fBlocks)?.get(eName),
+    state.blockIndexMap.get(origin.fBlocks)?.byName.get(eName),
     origin.blockIndex,
   );
   return j === null

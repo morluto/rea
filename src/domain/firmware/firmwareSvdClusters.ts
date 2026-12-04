@@ -24,6 +24,7 @@ interface ClusterNode {
   readonly svdPath: string;
   readonly key: string;
   readonly tpl: SvdClusterTemplate;
+  readonly children: Map<string, ClusterNode>;
 }
 
 interface ClusterIndex {
@@ -32,6 +33,18 @@ interface ClusterIndex {
   readonly nextOwner: Map<string, string | null>;
   readonly lookupCache: Map<string, ClusterNode | null>;
 }
+
+const matchClusterSegments = (
+  rootMap: ReadonlyMap<string, ClusterNode> | undefined,
+  segs: readonly string[],
+): ClusterNode | undefined => {
+  if (rootMap === undefined || segs.length === 0) return undefined;
+  let cur = rootMap.get(segs[0]!);
+  for (let i = 1; i < segs.length && cur !== undefined; i += 1) {
+    cur = cur.children.get(segs[i]!);
+  }
+  return cur;
+};
 
 const buildClusterOwnerLinks = (
   byPeriph: ReadonlyMap<string, ReadonlyMap<string, ClusterNode>>,
@@ -74,13 +87,14 @@ const buildClusterOwnerLinks = (
 function* findClusterInPeriphSteps(
   index: ClusterIndex,
   startPeriph: string,
-  pathKey: string,
+  segs: readonly string[],
   budget: SvdCharBudget,
 ): Generator<
   "step",
   Result<ClusterNode | null, ParseFailureError<"limit">>,
   void
 > {
+  const pathKey = compositeKey(segs);
   let cur: string | null | undefined = index.firstOwner.get(startPeriph);
   if (cur == null) return ok(null);
   const startCacheKey = compositeKey([cur, pathKey]);
@@ -102,7 +116,7 @@ function* findClusterInPeriphSteps(
     if (lim !== null) return err(lim);
     seen.add(cur);
     chain.push(curKey);
-    const hit = index.byPeriph.get(cur)?.get(pathKey);
+    const hit = matchClusterSegments(index.byPeriph.get(cur), segs);
     if (hit !== undefined) {
       found = hit;
       break;
@@ -131,12 +145,7 @@ function* lookupDerivedClusterTargetSteps(
   candidates.push([origin.pName, parts]);
   if (parts.length > 1) candidates.push([parts[0]!, parts.slice(1)]);
   for (const [pName, segs] of candidates) {
-    const res = yield* findClusterInPeriphSteps(
-      index,
-      pName,
-      compositeKey(segs),
-      budget,
-    );
+    const res = yield* findClusterInPeriphSteps(index, pName, segs, budget);
     if (!res.ok) return res;
     if (res.value !== null && res.value.tpl !== origin.tpl) return res;
   }
@@ -155,24 +164,23 @@ const makeClusterNode = (
     svdPath: firstPath.join("."),
     key: compositeKey([pName, ...firstPath]),
     tpl,
+    children: new Map(),
   };
 };
 
 function* indexClusterInstancesSteps(
   cl: SvdClusterTemplate,
   node: ClusterNode,
-  pMap: Map<string, ClusterNode>,
+  targetMap: Map<string, ClusterNode>,
   budget: SvdCharBudget,
 ): Generator<"step", ParseFailureError<"limit"> | null, void> {
   for (let i = 0; i < cl.dim.count; i += 1) {
     if (i > 0 && (i & 0x3ff) === 0) yield "step";
     const lim = chargeSvdChars(budget, cl.rawName.length + 8);
     if (lim !== null) return lim;
-    pMap.set(compositeKey([...node.enclosingPath, cl.dim.nameAt(i)]), node);
+    targetMap.set(cl.dim.nameAt(i), node);
   }
-  if (cl.dim.count > 1) {
-    pMap.set(compositeKey([...node.enclosingPath, cl.rawName]), node);
-  }
+  if (cl.dim.count > 1) targetMap.set(cl.rawName, node);
   return null;
 }
 
@@ -186,16 +194,26 @@ function* indexPeripheralClustersSteps(
   const stack: Array<{
     readonly scope: SvdScopeTemplate;
     readonly path: readonly string[];
-  }> = [{ scope: pt.rootScope, path: [] }];
+    readonly targetMap: Map<string, ClusterNode>;
+  }> = [{ scope: pt.rootScope, path: [], targetMap: pMap }];
   let steps = 0;
   while (stack.length > 0) {
     if ((++steps & 0x3ff) === 0) yield "step";
     const frame = stack.pop()!;
     for (const cl of frame.scope.clusters) {
       const node = makeClusterNode(primaryName, frame.path, cl);
-      const lim = yield* indexClusterInstancesSteps(cl, node, pMap, budget);
+      const lim = yield* indexClusterInstancesSteps(
+        cl,
+        node,
+        frame.targetMap,
+        budget,
+      );
       if (lim !== null) return lim;
-      stack.push({ scope: cl.scope, path: [...frame.path, cl.dim.nameAt(0)] });
+      stack.push({
+        scope: cl.scope,
+        path: [...frame.path, cl.dim.nameAt(0)],
+        targetMap: node.children,
+      });
     }
   }
   return null;
