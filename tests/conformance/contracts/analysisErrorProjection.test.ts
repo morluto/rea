@@ -13,6 +13,7 @@ import { BrowserObservationError } from "../../../src/domain/browserObservationE
 import {
   AnalysisCancelledError,
   AnalysisTimeoutError,
+  unsupportedTarget,
 } from "../../../src/domain/analysisErrorCore.js";
 import type { AnalysisError } from "../../../src/domain/analysisErrorBase.js";
 
@@ -49,6 +50,29 @@ it.each([
     analysisErrorJsonSchema,
   );
   expect(validate(projected), JSON.stringify(validate.errors)).toBe(true);
+});
+
+it("rejects the removed target-failure retry field in every reader", () => {
+  const projected = projectAnalysisError(
+    unsupportedTarget(
+      "inspect_elf_notes",
+      "/tmp/t",
+      "elf",
+      "not an ELF variant this reader decodes",
+    ),
+  );
+  const validate = new Ajv2020({ strict: false }).compile(
+    analysisErrorJsonSchema,
+  );
+  // The projection itself is valid in both readers.
+  expect(analysisErrorProjectionSchema.safeParse(projected).success).toBe(true);
+  expect(validate(projected), JSON.stringify(validate.errors)).toBe(true);
+  // retry_class owns retry semantics; the old field is not accepted back.
+  const withRetry = { ...projected, retry: "none" };
+  expect(analysisErrorProjectionSchema.safeParse(withRetry).success).toBe(
+    false,
+  );
+  expect(validate(withRetry)).toBe(false);
 });
 
 describe("analysis error projection contract", () => {

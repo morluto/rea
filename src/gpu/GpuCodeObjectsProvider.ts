@@ -8,15 +8,12 @@ import {
   artifactFilePrimaryFacts,
   artifactFileCancellationError,
   artifactFileCompletion,
-  selectedFileTargetError,
+  projectSelectedArtifactFileFailure,
 } from "../resources/index.js";
 import { GPU_CODE_OBJECTS_PROVIDER_IDENTITY } from "./GpuCodeObjectsProviderIdentity.js";
 import { lstat, type FileHandle } from "node:fs/promises";
 import type { GpuCodeObjectsPort } from "../ports/gpu/GpuCodeObjectsPort.js";
-import {
-  createGpuCodeObjectsEvidence,
-  createGpuCodeObjectsPartialEvidence,
-} from "../domain/gpu/gpuCodeObjectsEvidence.js";
+import { createGpuCodeObjectsEvidence } from "../domain/gpu/gpuCodeObjectsEvidence.js";
 import type { ExecutionOptions } from "../ports/AnalysisProvider.js";
 import type {
   GpuCodeObjects,
@@ -192,6 +189,14 @@ export class GpuCodeObjectsProvider implements GpuCodeObjectsPort {
           : cause instanceof ZstandardFrameAllowanceError
             ? cause
             : undefined;
+      const selectedFile = isSelectedRegularFileError(primary)
+        ? projectSelectedArtifactFileFailure(
+            primary,
+            OPERATION,
+            input.path,
+            "GPU artifact",
+          )
+        : undefined;
       let error: AnalysisError;
       if (frameAllowance !== undefined)
         error = projectZstandardFrameAllowance(OPERATION, frameAllowance);
@@ -228,8 +233,7 @@ export class GpuCodeObjectsProvider implements GpuCodeObjectsPort {
           primary.code,
           { cause: primary },
         );
-      else if (isSelectedRegularFileError(primary))
-        error = selectedFileTargetError(input.path, primary, cause);
+      else if (selectedFile !== undefined) error = selectedFile;
       else if (
         origin === "owned-or-classified" &&
         primary instanceof ArtifactReaderFailure &&
@@ -314,7 +318,7 @@ export class GpuCodeObjectsProvider implements GpuCodeObjectsPort {
           ],
         });
         error.retainPartialObservation(
-          createGpuCodeObjectsPartialEvidence(partial, this.identity, input),
+          createGpuCodeObjectsEvidence(partial, this.identity, input),
         );
       }
       return err(error);

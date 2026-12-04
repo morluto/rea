@@ -17,6 +17,7 @@ import {
   serializedBytes,
 } from "./compactJsonSchema.js";
 import { JsonSchemaReferences } from "./jsonSchemaReferences.js";
+import { fallbackPropertyDescription } from "./propertyFallbackDescriptions.js";
 
 // The compact input presentation: every advertised input schema is
 // self-contained (the dialect admits no `$ref` or `$defs`), inside the
@@ -104,6 +105,11 @@ const exampleGuidance = (
     : [];
 };
 
+/** Whether a property's description is its own rather than a name fallback. */
+const isAuthoredDescription = (name: string, property: unknown): boolean =>
+  !isSchemaObject(property) ||
+  property.description !== fallbackPropertyDescription(name, property);
+
 /** Root defaults from the canonical schema, which compaction strips. */
 const canonicalDefaultGuidance = (
   schema: Record<string, unknown>,
@@ -172,14 +178,20 @@ export const compactAdvertisedInputSchema = (
       };
   }
   // Scalar rules are a few bytes each, but a very large enum could still
-  // overflow; root property names, types and required fields come first.
-  for (const keepScalarRules of [true, false]) {
+  // overflow. Generic name-derived descriptions go first, then the rules;
+  // root property names, types and required fields come first of all.
+  for (const [keepScalarRules, keepDescription] of [
+    [true, () => true],
+    [true, isAuthoredDescription],
+    [false, () => true],
+  ] as const) {
     const reduced = projectToAdvertisedDialect(
       reduceToShallowProperties(
         schema,
         INPUT_REDUCED_ANNOTATION,
         references,
         keepScalarRules,
+        keepDescription,
       ),
     );
     if (serializedBytes(reduced.schema) <= budgetBytes)

@@ -1,6 +1,7 @@
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import { lstat, realpath } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
+import { systemCodeFromError } from "../kernel/reportedSystemCode.js";
 import { absoluteCallerPath } from "../filesystem/callerPath.js";
 
 interface ClientConfigPathStats {
@@ -99,7 +100,7 @@ const canonicalRegularConfigPath = async (
 
 /** Only ENOENT means a missing entry can qualify for first-run configuration. */
 export const isEnoentError = (cause: unknown): boolean =>
-  cause instanceof Error && "code" in cause && cause.code === "ENOENT";
+  systemCodeFromError(cause) === "ENOENT";
 
 /** A candidate cannot exist when the entry is missing or an ancestor is a file. */
 export const isAbsentClientConfigPath = (cause: unknown): boolean =>

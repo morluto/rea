@@ -4,6 +4,7 @@ import {
   artifactFileCancellationError,
   artifactFilePrimaryFacts,
   projectStableArtifactFailure,
+  projectSelectedArtifactFileFailure,
   selectedFileRequirement,
   readerIntegrityFailure,
   type ArtifactFilePrimaryFacts,
@@ -11,7 +12,6 @@ import {
 import type { ArtifactAdmissionLimit } from "../../domain/artifactOperationError.js";
 import { analysisSettingLimit } from "../../domain/analysisSettingDefinitions.js";
 import {
-  AnalysisAccessDeniedError,
   AnalysisInputError,
   AnalysisTargetFailureError,
   AnalysisResourceConstraintError,
@@ -20,7 +20,6 @@ import { AnalysisError } from "../../domain/analysisErrorBase.js";
 import { RELEASE_EXPOSURE_PROVIDER } from "../../domain/investigationProviders.js";
 import { releaseExposureFileBytesLimit } from "../../domain/releaseExposure.js";
 import { ProviderAdapterError } from "../../domain/providerAdapterError.js";
-import { isSelectedRegularFileError } from "../../filesystem/RegularFile.js";
 import { errorMessage } from "../../kernel/errorMessage.js";
 
 export const RELEASE_EXPOSURE_AUDIT_OPERATION = "audit_release_exposure";
@@ -132,29 +131,13 @@ const releaseExposureFailurePrimary = (
         [{ path: ["path"], reason: "invalid_format", message: cause.message }],
       );
   }
-  if (cause instanceof Error && "code" in cause) {
-    if (cause.code === "EACCES" || cause.code === "EPERM")
-      return new AnalysisAccessDeniedError(
-        RELEASE_EXPOSURE_AUDIT_OPERATION,
-        path,
-        cause.code,
-        {
-          cause,
-        },
-      );
-    if (isSelectedRegularFileError(cause))
-      return new AnalysisInputError(
-        RELEASE_EXPOSURE_AUDIT_OPERATION,
-        { cause },
-        [
-          {
-            path: ["path"],
-            reason: "invalid_value",
-            message: `Selected artifact could not be read (${String(cause.code)}): ${path}.`,
-          },
-        ],
-      );
-  }
+  const selected = projectSelectedArtifactFileFailure(
+    cause,
+    RELEASE_EXPOSURE_AUDIT_OPERATION,
+    path,
+    "artifact",
+  );
+  if (selected !== undefined) return selected;
   return new ProviderAdapterError(
     PROVIDER_ID,
     RELEASE_EXPOSURE_AUDIT_OPERATION,

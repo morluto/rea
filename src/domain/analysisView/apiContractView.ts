@@ -1,3 +1,4 @@
+import { artifactSummaryViewFields } from "./analysisViewBase.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import { graphqlContractSchema } from "../apiContract/graphqlContract.js";
 import { projectGraphqlContractView } from "./graphqlContractView.js";
@@ -23,7 +24,6 @@ import {
 } from "./analysisViewShape.js";
 import {
   boundedViewLimitations,
-  completeWithinViewCoverage,
   selectedViewPage,
 } from "./analysisViewCoverage.js";
 import { pickFields, selectViewRows, filterSet } from "./selectViewRows.js";
@@ -116,17 +116,21 @@ const selectRows = (
   if (view.collection === "operations") return selectOperations(report, view);
   if (view.collection === "path-item-references") {
     const ids = filterSet(view.reference_ids);
-    const fields = view.fields ?? ["path", "reference"];
+    const states = filterSet(view.states);
+    const fields = view.fields ?? ["path", "reference", "target_pointer"];
     return selectViewRows(
       report.path_item_references,
       view,
-      ids === undefined ? undefined : (row) => ids.has(row.reference_id),
+      ids === undefined && states === undefined
+        ? undefined
+        : (row) => admits(ids, row.reference_id) && admits(states, row.state),
       (row) => ({
         ...pickFields(row, fields),
         reference_id: row.reference_id,
         source_pointer: row.source_pointer,
         state: row.state,
         credential_redacted: row.credential_redacted,
+        ...(row.reason === undefined ? {} : { reason: row.reason }),
       }),
     );
   }
@@ -174,22 +178,12 @@ export const projectApiContractView = (
     unknowns:
       context.source_coverage.status === "partial"
         ? [
-            "This inventory is partial. Inspect limitations for coverage and query path-item-references and diagnostics for any retained source pointers.",
+            'This inventory is partial. Inspect limitations for coverage and query path-item-references with states ["unresolved","malformed"] and diagnostics for any retained source pointers.',
           ]
         : [],
   };
   if (view.kind === "summary")
-    return ok({
-      ...shared,
-      kind: "summary" as const,
-      view,
-      artifact: {
-        path: context.artifact.path,
-        sha256: context.artifact.sha256,
-      },
-      summary: context,
-      coverage: completeWithinViewCoverage(1),
-    });
+    return ok({ ...shared, ...artifactSummaryViewFields(view, context) });
   const selected = selectRows(parsed.value, view);
   return ok({
     ...shared,

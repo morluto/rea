@@ -182,10 +182,7 @@ it("renders a build bundle from a request with REA's payload and starts it", asy
   const { computer_id: computerId } = toolContract(
     "start_build_computer",
   ).outputSchema.parse(started.structuredContent);
-  await client.callTool({
-    name: "close_build_computer",
-    arguments: { computer_id: computerId },
-  });
+  await callOk(client, "close_build_computer", { computer_id: computerId });
   expect(computer.calls.map(({ name }) => name)).toEqual([
     "computer_screenshot",
   ]);
@@ -610,7 +607,10 @@ it("stops the helper when the caller cancels a start", async () => {
   try {
     const helper = await awaitFakeDeployWait(runner, call);
     controller.abort();
-    await expect(call).rejects.toThrow();
+    await expect(call).rejects.toMatchObject({
+      code: "REQUEST_TIMEOUT",
+      message: expect.stringContaining("AbortError"),
+    });
     await expect.poll(() => runner.notes("interrupted.jsonl")).toEqual(helper);
   } finally {
     controller.abort();

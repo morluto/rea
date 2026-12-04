@@ -80,6 +80,7 @@ import type { ArtifactResourceScope } from "../resources/index.js";
 import { DeclaredValue } from "./contractToolHandler.js";
 import type { OverflowRecovery } from "./ToolResultDelivery.js";
 import type { ContractToolBindings } from "./contractToolBindings.js";
+import { overwriteExceptOpenTarget } from "../application/binary/openTargetOverwrite.js";
 
 /**
  * The session that admits and records derived Evidence, and the artifact
@@ -569,6 +570,16 @@ export const bindEnhancedWorkflowTools = ({
         request,
       ),
   },
+  inspect_procedure_hardware_instructions: {
+    admission: "sdk",
+    analyze: (input, analysis, request) =>
+      executeSessionWorkflowEvidence(
+        { name: "inspect_procedure_hardware_instructions", input },
+        analysis,
+        session,
+        request,
+      ),
+  },
   trace_feature: {
     admission: "sdk",
     detail: "delivery",
@@ -620,7 +631,7 @@ export const bindSessionRecordTools = ({
       const written = await writeEvidenceBundle(
         bundle,
         input.path,
-        input.overwrite,
+        overwriteExceptOpenTarget(input.overwrite, session.activeTarget()),
         resources,
         signal,
       );

@@ -1,9 +1,17 @@
 import { z } from "zod";
+import { hasUnpairedSurrogate } from "../kernel/hasUnpairedSurrogate.js";
 
 import { declaredByPatterns } from "./schemaConstraints.js";
 
 /** Portable ASCII identifier starting with a letter. */
 export const IDENTIFIER_PATTERN = /^[A-Za-z][A-Za-z0-9._\x2d]*$/u;
+
+/**
+ * Text with at least one non-whitespace character. A served pattern, unlike a
+ * `trim()` refinement, lets a client see that blank text is refused.
+ */
+export const NON_BLANK_PATTERN = /\S/u;
+export const NON_BLANK_MESSAGE = "must contain a non-whitespace character";
 
 /** Stable evidence identifier, also admitting namespace and path separators. */
 export const STABLE_IDENTIFIER_PATTERN = /^[A-Za-z][A-Za-z0-9._:\x2f\x2d]*$/u;
@@ -18,10 +26,6 @@ export const INVALID_BASE64_CHARACTER_PATTERN = /[^A-Za-z0-9+\x2f=]/;
 export const INVALID_BASE64_PADDING_PATTERN = /(?:=[^=]|===)/;
 export const INVALID_CANONICAL_BASE64_PAD_BITS_PATTERN =
   /(?:[^AQgw]==$|[BCDFGHJKLNOPRSTVWXZabdefhijlmnpqrtuvxyz1235679+\x2f]=$)/;
-
-// In `u` mode a well-formed surrogate pair is one code point outside this
-// range, so the class matches only unpaired surrogates.
-const UNPAIRED_SURROGATE_PATTERN = /[\uD800-\uDFFF]/u;
 
 /**
  * Reject unpaired UTF-16 surrogates without advertising a pattern.
@@ -38,7 +42,7 @@ export const rejectUnpairedSurrogates = <Schema extends z.ZodString>(
   message: string,
 ): Schema =>
   schema.superRefine((value, context) => {
-    if (UNPAIRED_SURROGATE_PATTERN.test(value))
+    if (hasUnpairedSurrogate(value))
       context.addIssue({
         code: "invalid_format",
         format: "regex",

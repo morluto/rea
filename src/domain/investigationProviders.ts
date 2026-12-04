@@ -272,6 +272,20 @@ export const ESP_NVS_PROVIDER = Object.freeze({
   version: "1",
 } as const);
 
+/** Provider identity for portable firmware CPU, endianness, and load-base candidate inspection. */
+export const FIRMWARE_ARCHITECTURE_CANDIDATES_PROVIDER = Object.freeze({
+  id: "rea-firmware-architecture-candidates",
+  name: "REA firmware architecture candidate scanner",
+  version: "1",
+} as const);
+
+/** Provider identity for portable literal-pool and split-immediate firmware MMIO disassembly. */
+export const FIRMWARE_MMIO_PROVIDER = Object.freeze({
+  id: "rea-firmware-mmio",
+  name: "REA firmware MMIO access disassembler",
+  version: "1",
+} as const);
+
 export const FIRMWARE_VECTOR_TABLE_PROVIDER = Object.freeze({
   id: "rea-firmware-vector-table",
   name: "REA firmware vector table decoder",

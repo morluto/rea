@@ -44,7 +44,7 @@ const relationshipExecution = (
   );
 
 describe("enhanced MCP relationship limitations", () => {
-  it("preserves per-node relationship limitations and keeps observed edges", async () => {
+  it("reports a node's relationship limitations once, in its coverage, and keeps observed edges", async () => {
     const limitation = "ARM64 call targets are only partially resolved.";
     const client = await connect({
       execute: async (name, arguments_) => {
@@ -78,7 +78,6 @@ describe("enhanced MCP relationship limitations", () => {
               address: "0x1",
               status: "ok",
               calls: ["0x2"],
-              limitations: [limitation],
               relationship_coverage: {
                 status: "partial",
                 limitations: [limitation],
@@ -89,6 +88,13 @@ describe("enhanced MCP relationship limitations", () => {
         limitations: [limitation],
       },
     });
+    // The node does not repeat what its coverage already states.
+    const root = (
+      graph.structuredContent as {
+        normalized_result: { graph: Record<string, object[]> };
+      }
+    ).normalized_result.graph["0"]?.[0];
+    expect(root).not.toHaveProperty("limitations");
     const trace = await client.callTool({
       name: "trace_call_path",
       arguments: { start: "0x1", goal: "0x2" },
@@ -210,10 +216,7 @@ describe("enhanced MCP graph caveats", () => {
             {
               status: "ok",
               relationship_coverage: { status: "unknown" },
-              limitations: [
-                "Provider did not report relationship coverage.",
-                caveat,
-              ],
+              limitations: [caveat],
             },
           ],
         },
@@ -390,7 +393,10 @@ describe("trace_call_path MCP outcome semantics", () => {
         },
         { signal: controller.signal },
       ),
-    ).rejects.toThrow();
+    ).rejects.toMatchObject({
+      code: "REQUEST_TIMEOUT",
+      message: expect.stringContaining("AbortError"),
+    });
     expect(calls).toEqual([
       "procedure_address",
       "procedure_address",

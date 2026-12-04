@@ -4,25 +4,20 @@ import {
   type ArtifactTraversalOptions,
   ArtifactResourceScope,
   assertArtifactReadActive,
-  artifactSelectedPathErrno,
   mapArtifactFileFailure,
   withArtifactFileHandle,
   withArtifactRegularFile,
   DirectoryArtifactReader,
-  selectedFileTargetError,
+  projectSelectedArtifactFileFailure,
 } from "../resources/index.js";
 import { createHash } from "node:crypto";
 import { chmod, open } from "node:fs/promises";
 import { join } from "node:path";
 import {
-  AnalysisAccessDeniedError,
   AnalysisArtifactChangedError,
   AnalysisProtocolError,
 } from "../domain/analysisErrorCore.js";
-import {
-  NonRegularFileReadError,
-  sameRegularFileState,
-} from "../filesystem/RegularFile.js";
+import { sameRegularFileState } from "../filesystem/RegularFile.js";
 import { PrivateRuntimeRoot } from "../process/PrivateRuntimeRoot.js";
 import type { ApktoolCommandCleanup } from "./ApktoolCommandCleanup.js";
 import { strictUtf8Decoder } from "../domain/strictUtf8.js";
@@ -137,29 +132,15 @@ export class ApktoolWorkspace {
     } catch (cause) {
       throw mapArtifactFileFailure(cause, (physical) => {
         if (admitted) return physical;
-        if (
-          physical instanceof Error &&
-          "code" in physical &&
-          (physical.code === "EACCES" || physical.code === "EPERM")
-        )
-          return new AnalysisAccessDeniedError(operation, path, physical.code, {
-            cause: physical,
-          });
-        // A missing or non-regular selected APK is the target's state, as
-        // for every other selected-file reader, not a malformed argument.
-        if (
-          physical instanceof NonRegularFileReadError ||
-          artifactSelectedPathErrno(physical) !== undefined
-        )
-          return selectedFileTargetError(
-            path,
-            physical instanceof Error
-              ? physical
-              : new Error(
-                  "APK input must resolve to an accessible regular file",
-                ),
-            physical,
-          );
+        // Access refusals and a missing or non-regular selected APK are the
+        // shared selected-file refusal, as for every other reader.
+        const selected = projectSelectedArtifactFileFailure(
+          physical,
+          operation,
+          path,
+          "APK",
+        );
+        if (selected !== undefined) return selected;
         return physical;
       });
     }

@@ -181,6 +181,10 @@ const scalarBounds = (
   if (typeof source.pattern === "string") {
     const projected = projectPortablePattern(source.pattern);
     if (projected.kind !== "unexpressible") out.pattern = projected.pattern;
+    // A wider portable form accepts values the canonical pattern refuses,
+    // such as non-ASCII whitespace for `\S`, so the exact pattern is stated.
+    if (projected.kind !== "exact")
+      note(`must match the pattern ${source.pattern}`);
   }
   inclusiveBounds(source, out, note);
 };

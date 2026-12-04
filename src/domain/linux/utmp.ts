@@ -66,6 +66,8 @@ export interface UtmpFormatProfile {
   readonly name:
     | "glibc-time32"
     | "glibc-time32-be"
+    | "glibc-time32-unsigned"
+    | "glibc-time32-unsigned-be"
     | "glibc-time64"
     | "glibc-time64-be"
     | "musl-time64"
@@ -81,89 +83,75 @@ export interface UtmpFormatProfile {
   readonly sessionPadBytes: 0 | 4;
   readonly sessionPadBefore: boolean;
   readonly timeBytes: 4 | 8;
+  /** glibc 2.40 made the compatibility layout's 32-bit seconds unsigned. */
+  readonly timestampSecondsUnsigned?: true;
   /** glibc declares `ut_addr_v6` as `int32_t`, musl as `unsigned`. */
   readonly addressSigned: boolean;
   /** The name the profile gives its trailing reserved member. */
   readonly reservedMemberName: string;
 }
 
+type UtmpLayout = Omit<
+  UtmpFormatProfile,
+  "name" | "byteOrder" | "sessionPadBefore"
+>;
+
+const endianProfiles = (
+  name: Exclude<UtmpFormatProfile["name"], `${string}-be`>,
+  layout: UtmpLayout,
+): readonly UtmpFormatProfile[] =>
+  (["little", "big"] as const).map((byteOrder) =>
+    Object.freeze({
+      ...layout,
+      name: byteOrder === "big" ? `${name}-be` : name,
+      byteOrder,
+      sessionPadBefore: byteOrder === "big" && layout.sessionPadBytes !== 0,
+    }),
+  );
+
+const glibcTime32Layout: UtmpLayout = {
+  recordBytes: 384,
+  sessionBytes: 4,
+  sessionPadBytes: 0,
+  timeBytes: 4,
+  addressSigned: true,
+  reservedMemberName: "__glibc_reserved",
+};
+
 /**
  * Supported layouts.
  *
- * The `-time32` pair is the `__WORDSIZE_TIME64_COMPAT32` shape glibc carries on
+ * The `-time32` profiles share the `__WORDSIZE_TIME64_COMPAT32` shape used on
  * x86-64 and, byte-swapped, on the big-endian targets that define the macro
- * (`s390x`, big-endian `ppc64`). The `-time64` family is the `long`-typed shape,
- * which glibc's aarch64 port carries in both byte orders.
+ * (`s390x`, big-endian `ppc64`). glibc 2.40 changed `tv_sec` from signed to
+ * unsigned at the same offset. The file carries no version, so callers select
+ * the `-unsigned` profile when they know the record uses that interpretation.
+ * The glibc `-time64` family is the `long`-typed shape used on aarch64.
  */
 export const UTMP_FORMAT_PROFILES: readonly UtmpFormatProfile[] = Object.freeze(
   [
-    {
-      name: "glibc-time32",
-      recordBytes: 384,
-      byteOrder: "little",
-      sessionBytes: 4,
-      sessionPadBytes: 0,
-      sessionPadBefore: false,
-      timeBytes: 4,
-      addressSigned: true,
-      reservedMemberName: "__glibc_reserved",
-    },
-    {
-      name: "glibc-time32-be",
-      recordBytes: 384,
-      byteOrder: "big",
-      sessionBytes: 4,
-      sessionPadBytes: 0,
-      sessionPadBefore: false,
-      timeBytes: 4,
-      addressSigned: true,
-      reservedMemberName: "__glibc_reserved",
-    },
-    {
-      name: "glibc-time64",
+    ...endianProfiles("glibc-time32", glibcTime32Layout),
+    ...endianProfiles("glibc-time64", {
       recordBytes: 400,
-      byteOrder: "little",
       sessionBytes: 8,
       sessionPadBytes: 0,
-      sessionPadBefore: false,
       timeBytes: 8,
       addressSigned: true,
       reservedMemberName: "__glibc_reserved",
-    },
-    {
-      name: "glibc-time64-be",
+    }),
+    ...endianProfiles("musl-time64", {
       recordBytes: 400,
-      byteOrder: "big",
-      sessionBytes: 8,
-      sessionPadBytes: 0,
-      sessionPadBefore: false,
-      timeBytes: 8,
-      addressSigned: true,
-      reservedMemberName: "__glibc_reserved",
-    },
-    {
-      name: "musl-time64",
-      recordBytes: 400,
-      byteOrder: "little",
       sessionBytes: 4,
       sessionPadBytes: 4,
-      sessionPadBefore: false,
       timeBytes: 8,
       addressSigned: false,
       reservedMemberName: "__unused",
-    },
-    {
-      name: "musl-time64-be",
-      recordBytes: 400,
-      byteOrder: "big",
-      sessionBytes: 4,
-      sessionPadBytes: 4,
-      sessionPadBefore: true,
-      timeBytes: 8,
-      addressSigned: false,
-      reservedMemberName: "__unused",
-    },
-  ].map((candidate) => Object.freeze(candidate) as UtmpFormatProfile),
+    }),
+    ...endianProfiles("glibc-time32-unsigned", {
+      ...glibcTime32Layout,
+      timestampSecondsUnsigned: true,
+    }),
+  ],
 );
 
 export interface UtmpRecord {
@@ -476,9 +464,10 @@ const decodeRecords = (
     };
     // `ut_session` and `ut_tv` take the ABI's width; a 64-bit value Number cannot
     // hold exactly is reported beside the rounded one.
-    const wide = (name: string): number | null => {
+    const wide = (name: string, unsigned32 = false): number | null => {
       const member = present(name);
       if (member === undefined) return null;
+      if (unsigned32) return reader.u32(base + member.offset);
       const bits = member.bytes === 4 ? 32 : 64;
       return exactSigned(
         reader.word(base + member.offset, bits),
@@ -510,9 +499,7 @@ const decodeRecords = (
       exitTermination: integer("ut_exit.e_termination", 16),
       exitCode: integer("ut_exit.e_exit", 16),
       session: wide("ut_session"),
-      // `tv_sec` is a signed `time_t`, so a pre-epoch or clock-change value stays
-      // negative instead of becoming a large positive one.
-      timestampSeconds: wide("ut_tv.tv_sec"),
+      timestampSeconds: wide("ut_tv.tv_sec", profile.timestampSecondsUnsigned),
       timestampMicroseconds: wide("ut_tv.tv_usec"),
       addressV6: members
         .filter(

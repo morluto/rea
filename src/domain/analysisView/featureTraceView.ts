@@ -6,7 +6,6 @@ import { applicationCoverageSchema } from "../javascript/javascriptApplicationEv
 import {
   applicationEdgeSchema,
   applicationNodeSchema,
-  type ApplicationEdge,
   type ApplicationNode,
 } from "../javascript/javascriptApplicationGraphSchemas.js";
 import {
@@ -17,7 +16,7 @@ import { ok } from "../result.js";
 import {
   boundedViewMessages,
   completeWithinViewCoverage,
-  pageViewCoverage,
+  selectedViewPage,
 } from "./analysisViewCoverage.js";
 import { invalidAnalysisView } from "./analysisViewErrors.js";
 import {
@@ -209,39 +208,34 @@ const tracePage = <Shared extends object>(
   view: FeatureTraceViewRequest,
   shared: Shared,
 ) => {
-  const pageOf = <View extends FeatureTraceViewRequest, Row>(
+  const pageOf = <View extends FeatureTraceViewRequest, Source, Row>(
     selection: View,
-    { rows, total }: { readonly rows: Row[]; readonly total: number },
+    rows: readonly Source[],
+    matches: ((row: Source) => boolean) | undefined,
+    project: (row: Source) => Row,
   ) => ({
     kind: "feature-trace" as const,
     view: selection,
     ...shared,
-    items: rows,
-    coverage: pageViewCoverage(selection.offset, rows.length, total),
+    ...selectedViewPage(
+      selection.offset,
+      selectViewRows(rows, selection, matches, project),
+    ),
   });
   if (view.collection === "seed_matches")
-    return pageOf(
-      view,
-      selectViewRows(result.seed_matches, view, undefined, (row) => row),
-    );
+    return pageOf(view, result.seed_matches, undefined, (row) => row);
   if (view.collection === "native_handoffs")
-    return pageOf(
-      view,
-      selectViewRows(result.native_handoffs, view, undefined, (row) => row),
-    );
+    return pageOf(view, result.native_handoffs, undefined, (row) => row);
   if (view.collection === "paths") {
     const nodes = filterSet(view.where.node_ids);
     const ends = filterSet<string>(view.where.end_kinds);
     return pageOf(
       view,
-      selectViewRows(
-        result.paths,
-        view,
-        (path) =>
-          (ends === undefined || ends.has(path.end_kind)) &&
-          (nodes === undefined || path.node_ids.some((id) => nodes.has(id))),
-        (path) => path,
-      ),
+      result.paths,
+      (path) =>
+        (ends === undefined || ends.has(path.end_kind)) &&
+        (nodes === undefined || path.node_ids.some((id) => nodes.has(id))),
+      (path) => path,
     );
   }
   const graph = result.graph;
@@ -250,16 +244,13 @@ const tracePage = <Shared extends object>(
     const relations = filterSet(view.where.relations);
     return pageOf(
       view,
-      selectViewRows<ApplicationEdge, ApplicationEdge>(
-        graph?.edges ?? [],
-        view,
-        (edge) =>
-          (relations === undefined || relations.has(edge.relation)) &&
-          (nodes === undefined ||
-            nodes.has(edge.source_node_id) ||
-            nodes.has(edge.target_node_id)),
-        (edge) => edge,
-      ),
+      graph?.edges ?? [],
+      (edge) =>
+        (relations === undefined || relations.has(edge.relation)) &&
+        (nodes === undefined ||
+          nodes.has(edge.source_node_id) ||
+          nodes.has(edge.target_node_id)),
+      (edge) => edge,
     );
   }
   const ids = filterSet(view.where.node_ids);
@@ -267,14 +258,11 @@ const tracePage = <Shared extends object>(
   const seeds = new Set(result.seed_matches.map(({ node_id: id }) => id));
   return pageOf(
     view,
-    selectViewRows(
-      graph?.nodes ?? [],
-      view,
-      (node) =>
-        (ids === undefined || ids.has(node.node_id)) &&
-        (kinds === undefined || kinds.has(node.kind)),
-      (node) => nodeRow(node, seeds, view.include_observations),
-    ),
+    graph?.nodes ?? [],
+    (node) =>
+      (ids === undefined || ids.has(node.node_id)) &&
+      (kinds === undefined || kinds.has(node.kind)),
+    (node) => nodeRow(node, seeds, view.include_observations),
   );
 };
 

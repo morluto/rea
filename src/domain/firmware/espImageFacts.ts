@@ -19,6 +19,7 @@ import {
   ESP_SIGNATURE_BLOCK_BYTES,
   decodeEspDescriptor,
   decodeEspSignatureBlock,
+  espImageHeaderChipId,
   espSignatureSlot,
   firstUnerased,
   hex,
@@ -164,7 +165,7 @@ export const ESP_IMAGE_LIMITATIONS = {
 /** Derive chip, classification, integrity, descriptor and coverage facts. */
 export const deriveEspImage = (observed: EspImageObservations): EspImage => {
   const limitations: string[] = [];
-  const chipId = u16(observed.header, 12);
+  const chipId = espImageHeaderChipId(observed.header);
   const chip = espChipForId(chipId);
   const first = observed.segments[0];
   const descriptor =
@@ -252,7 +253,7 @@ const headerFacts = (header: Uint8Array): EspImageMetadata["header"] => ({
   entry_addr: u32(header, 4),
   wp_pin: header[8] ?? 0,
   spi_pin_drv: hex(header.subarray(9, 12)),
-  chip_id: u16(header, 12),
+  chip_id: espImageHeaderChipId(header),
   min_chip_rev: header[14] ?? 0,
   min_chip_rev_full: u16(header, 15),
   max_chip_rev_full: u16(header, 17),

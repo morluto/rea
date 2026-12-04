@@ -1,3 +1,8 @@
+import type { JsonValue } from "../jsonValue.js";
+import {
+  PLACEHOLDER_COVERAGE,
+  selectByteBoundedViewRows,
+} from "./byteBoundedViewRows.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
 import {
@@ -361,18 +366,43 @@ export const projectBatchDecompileView = (
           entries.has(item.procedure.address)));
     const projectItem = (item: (typeof batch.items)[number], index: number) =>
       itemRow(item, index, view.include_pseudocode);
-    const { rows, total } = selectViewRows(
-      batch.items,
-      view,
-      matches,
-      projectItem,
-      indices,
-    );
-    return ok({
+    const envelope = {
       kind: "batch-decompile" as const,
       view,
       ...shared,
       ...context,
+    };
+    const page = selectByteBoundedViewRows(
+      batch.items,
+      view,
+      {
+        matches,
+        project: projectItem,
+        candidateIndices: indices,
+      },
+      {
+        parentEvidenceId: parent.evidenceId,
+        envelope: {
+          ...envelope,
+          items: [],
+          coverage: PLACEHOLDER_COVERAGE,
+        } as unknown as JsonValue,
+        facet: "batch decompile item",
+      },
+    );
+    // A body may exceed the view allowance yet fit the transport alone.
+    // Keep the transport's existing single-body recovery if it cannot fit.
+    const { rows, total } = page.ok
+      ? page.value
+      : selectViewRows(
+          batch.items,
+          { ...view, limit: 1 },
+          matches,
+          projectItem,
+          indices,
+        );
+    return ok({
+      ...envelope,
       items: rows,
       coverage: pageViewCoverage(view.offset, rows.length, total),
     });

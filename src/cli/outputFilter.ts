@@ -20,7 +20,8 @@ export interface OutputFilterError {
   readonly kind:
     | "unclosed_slice"
     | "extra_slice_bounds"
-    | "invalid_slice_bound";
+    | "invalid_slice_bound"
+    | "invalid_array_index";
 }
 
 /** Split on commas outside `[...]`; an empty last path is dropped. */
@@ -71,8 +72,11 @@ const parsePath = (
     const invalidStart = Number.isNaN(start) && !legacyStart;
     const invalidEnd = rawEnd !== undefined && Number.isNaN(end);
     if (invalidStart || invalidEnd) return err({ kind: "invalid_slice_bound" });
+    const isIndex = bounds.length === 1 && rawStart.trim() !== "";
+    if (isIndex && !legacyStart && !Number.isInteger(start))
+      return err({ kind: "invalid_array_index" });
     segments.push(
-      bounds.length === 1 && rawStart.trim() !== ""
+      isIndex
         ? { index: start }
         : {
             start,

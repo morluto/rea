@@ -1,7 +1,7 @@
-import { Ajv } from "ajv";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { describe, expect, it } from "vitest";
 
+import { validatorFor } from "./advertisedSchemaValidator.fixture.js";
 import {
   ADVERTISED_INPUT_SCHEMA_MAX_BYTES,
   advertisedInputDialectViolations,
@@ -880,10 +880,7 @@ it.each([
     );
     expect(compact.presentation).toBe("inline");
     expect(JSON.stringify(compact.schema)).not.toContain('"$ref":');
-    const createAjv = () =>
-      dialect === "draft-07"
-        ? new Ajv({ strict: false })
-        : new Ajv2020({ strict: false });
+    const createAjv = () => validatorFor(dialect);
     const canonical = createAjv().compile(source);
     const advertised = createAjv().compile(compact.schema);
     for (const value of [7, "seven", null]) {
@@ -1006,10 +1003,7 @@ it.each(["draft-2020-12", "draft-07"] as const)(
     expect(result.presentation).toBe("inline");
     // Dialect declarations are not part of the portable dialect.
     expect(JSON.stringify(result.schema)).not.toContain('"$schema"');
-    const createAjv = () =>
-      dialect === "draft-07"
-        ? new Ajv({ strict: false })
-        : new Ajv2020({ strict: false });
+    const createAjv = () => validatorFor(dialect);
     const canonical = createAjv().compile(source);
     const advertised = createAjv().compile(result.schema);
     for (const value of [

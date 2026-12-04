@@ -7,6 +7,11 @@ import {
   IMAGE4_PAYLOAD_MAGICS,
 } from "../apple/image4.js";
 import { completeOrUnknownCoverageSchema } from "../coverage.js";
+import {
+  MCUBOOT_FLAG_NAMES,
+  MCUBOOT_INLINE_TLV_LIMIT,
+  MCUBOOT_MAGIC,
+} from "../firmware/mcuboot.js";
 import { QUALCOMM_MBN_INLINE_SEGMENT_HASH_LIMIT } from "../qualcommMbnImage.js";
 import {
   byteRange,
@@ -413,6 +418,7 @@ const espOtaRecordSchema = z.strictObject({
   crc: uint32,
   /** CRC-32 of `ota_seq` seeded with 0xFFFFFFFF, as the bootloader checks it. */
   crc_matches: z.boolean(),
+  /** A set sequence, usable state, and matching CRC. */
   valid: z.boolean(),
 });
 
@@ -506,9 +512,12 @@ export const espFlashImageMetadataSchema = z.strictObject({
       "none",
       "unknown",
     ]),
+    /** The record the bootloader reads as active, with the higher valid sequence. */
     active_record: z.union([z.literal(0), z.literal(1)]).nullable(),
+    /** OTA slot computed as (ota_seq - 1) % ota_app_count. */
     slot: uint8.nullable(),
     partition_index: uint8.nullable(),
+    /** What the derivation leaves out, empty when nothing is selected. */
     assumptions: z.array(z.string()),
     /** Rollback, anti-rollback and load fallback decide it at boot. */
     running_partition: z.literal("unknown"),
@@ -792,6 +801,7 @@ const image4ObjectSchema = z.strictObject({
 
 const image4PayloadSchema = z.strictObject({
   type: z.string().min(1).max(IMAGE4_MAX_STRING_BYTES),
+  // Null when the field is absent or its text could not be decoded.
   description: z.string().max(IMAGE4_MAX_STRING_BYTES).nullable(),
   offset,
   length: offset,
@@ -799,11 +809,14 @@ const image4PayloadSchema = z.strictObject({
   uncompressed_size: offset.nullable(),
   payload_magic: z.enum(IMAGE4_PAYLOAD_MAGICS).nullable(),
   encrypted: z.boolean(),
+  // Keybag entries, or null when a present keybag could not be decoded.
   keybag_count: z.number().int().min(0).max(IMAGE4_MAX_ELEMENTS).nullable(),
+  // Types that fit in 32 bits, or null when the keybag was not decoded.
   keybag_types: z.array(uint32).max(IMAGE4_MAX_ELEMENTS).nullable(),
 });
 
 const image4ManifestSchema = z.strictObject({
+  // Unsigned decimal, or null when the version element was not one.
   version: image4UnsignedDecimal.nullable(),
   properties: z.array(image4PropertySchema).max(IMAGE4_MAX_PROPERTIES),
   objects: z.array(image4ObjectSchema).max(IMAGE4_MAX_ELEMENTS),
@@ -843,3 +856,90 @@ export const image4EntryMetadataSchema = z.strictObject({
   compression: z.enum(IMAGE4_COMPRESSIONS),
 });
 export type Image4EntryMetadata = z.infer<typeof image4EntryMetadataSchema>;
+
+/**
+ * MCUboot v1/v2 (`0x96f3b83d`) header and TLV facts. Digests are checked against
+ * `header + payload + protected_tlv` when unencrypted; signatures are located
+ * without cryptographic verification, and wrapped encryption keys are excluded.
+ */
+export const mcubootMetadataSchema = z.strictObject({
+  kind: z.literal("mcuboot"),
+  magic: z.literal(MCUBOOT_MAGIC),
+  load_address: uint32,
+  header_size: uint16,
+  protected_tlv_size: uint16,
+  image_size: uint32,
+  flags: uint32,
+  flag_names: z.array(z.enum(MCUBOOT_FLAG_NAMES)),
+  unknown_flags: uint32,
+  version: z.strictObject({
+    major: uint8,
+    minor: uint8,
+    revision: uint16,
+    build_num: uint32,
+    text: z.string(),
+  }),
+  pad1: uint32,
+  encrypted: z.boolean(),
+  compressed: z.boolean(),
+  encryption_tlvs: z.array(z.string()),
+  security_counter: uint32.nullable(),
+  unprotected_tlv_size: uint16.nullable(),
+  trailing_bytes: offset,
+  trailing_erased_only: z.boolean(),
+  digests: z.array(
+    z.strictObject({
+      area: z.enum(["protected", "unprotected"]),
+      algorithm: z.enum(["sha256", "sha384", "sha512"]),
+      declared: z
+        .string()
+        .regex(/^(?:[0-9a-f]{64}|[0-9a-f]{96}|[0-9a-f]{128})$/u),
+      computed: z
+        .string()
+        .regex(/^(?:[0-9a-f]{64}|[0-9a-f]{96}|[0-9a-f]{128})$/u)
+        .nullable(),
+      status: z.enum(["valid", "invalid", "encrypted-unverified"]),
+    }),
+  ),
+  signatures: z.array(
+    z.strictObject({
+      area: z.enum(["protected", "unprotected"]),
+      type: uint16,
+      algorithm: z.string(),
+      length: uint16,
+      keyhash_sha256: sha256Hex.nullable(),
+      status: z.literal("unverified"),
+    }),
+  ),
+  dependencies: z.array(
+    z.strictObject({
+      image_id: uint8,
+      major: uint8,
+      minor: uint8,
+      revision: uint16,
+      build_num: uint32,
+      version_text: z.string(),
+    }),
+  ),
+  tlv_records: z
+    .array(
+      z.strictObject({
+        area: z.enum(["protected", "unprotected"]),
+        index: uint16,
+        type: uint16,
+        type_name: z.string().nullable(),
+        offset,
+        length: uint16,
+      }),
+    )
+    .max(MCUBOOT_INLINE_TLV_LIMIT),
+  omitted_tlv_records: offset,
+});
+export type McubootMetadata = z.infer<typeof mcubootMetadataSchema>;
+
+/** One stored MCUboot region: `payload.bin`, `protected-tlv.bin`, or `tlv.bin`. */
+export const mcubootEntryMetadataSchema = z.strictObject({
+  kind: z.literal("mcuboot-entry"),
+  role: z.enum(["payload", "protected-tlv", "tlv"]),
+});
+export type McubootEntryMetadata = z.infer<typeof mcubootEntryMetadataSchema>;
