@@ -477,6 +477,7 @@
 * **evidence:** share artifact inventory index lookup ([#16498](https://github.com/morluto/rea/issues/16498)) ([19c113a](https://github.com/morluto/rea/commit/19c113a89351bdd8fd1062639b6fb1025eaaeded))
 * **evidence:** share bundle comparison source index ([#16519](https://github.com/morluto/rea/issues/16519)) ([a59694d](https://github.com/morluto/rea/commit/a59694d492413750108b205ac5b2a332e5a29230))
 * **evidence:** share bundle inspection option types ([#16509](https://github.com/morluto/rea/issues/16509)) ([474c053](https://github.com/morluto/rea/commit/474c0537c3a37b864127c155ab8cab1c903358a6))
+* **evidence:** share call comparison coverage projection ([#16522](https://github.com/morluto/rea/issues/16522)) ([47c6be0](https://github.com/morluto/rea/commit/47c6be04ee814f1dfeb3392f1e9f0de880d20965))
 * **evidence:** share cleanup observation promotion ([#15825](https://github.com/morluto/rea/issues/15825)) ([ac02fee](https://github.com/morluto/rea/commit/ac02fee207dcabec3e69c5e901a6a3b61e75a544))
 * **evidence:** share composed observation mapping ([#16512](https://github.com/morluto/rea/issues/16512)) ([a0fa9a2](https://github.com/morluto/rea/commit/a0fa9a2618786e090ea96f075192086e78e9169a))
 * **evidence:** share metadata report subject facts ([#15678](https://github.com/morluto/rea/issues/15678)) ([f147d79](https://github.com/morluto/rea/commit/f147d79efd237e27b3ff49ac38d6694a30a21a9b))
