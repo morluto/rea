@@ -2,16 +2,16 @@ import { constants, inflateSync, zstdDecompressSync } from "node:zlib";
 
 import { BinaryFormatFailure } from "../binaryContainer.js";
 import { decodeLz4BlockWithin } from "../compression/lz4Block.js";
+import { ZSTANDARD_WINDOW_LOG_MAX } from "../compression/zstandardExactFrame.js";
 
 /**
  * SquashFS gzip blocks are zlib wrappers (RFC 1950), not gzip members.
- * Zstandard uses the same window ceiling as Debian package members.
+ * Zstandard uses the shared decoder window ceiling.
  */
-const SQUASHFS_ZSTD_WINDOW_LOG_MAX = 27;
-export const SQUASHFS_ZSTD_WINDOW_MAX_BYTES = 2 ** SQUASHFS_ZSTD_WINDOW_LOG_MAX;
+export const SQUASHFS_ZSTD_WINDOW_MAX_BYTES = 2 ** ZSTANDARD_WINDOW_LOG_MAX;
 
 const ZSTD_DECODE_PARAMS = {
-  [constants.ZSTD_d_windowLogMax]: SQUASHFS_ZSTD_WINDOW_LOG_MAX,
+  [constants.ZSTD_d_windowLogMax]: ZSTANDARD_WINDOW_LOG_MAX,
 } as const;
 
 /** A compressed block broke its format, or its Zstandard window is too large. */

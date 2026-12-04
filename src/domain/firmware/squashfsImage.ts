@@ -59,6 +59,11 @@ export const SQUASHFS_MAX_DATA_BLOCKS = 8 * 1024 * 1024;
  */
 export const SQUASHFS_MAX_PATH_BYTES = 64 * 1024 * 1024;
 /**
+ * Longest single symlink target accepted: the Linux driver refuses a target
+ * longer than one page, and 64 KiB covers the page sizes it commonly runs with.
+ */
+const SQUASHFS_MAX_SYMLINK_TARGET_LENGTH = 64 * 1024;
+/**
  * Symlink target bytes retained: each target as read, and for each name that
  * reaches it, the text and hex spellings the inventory projects (up to four
  * bytes per stored byte). Distinct inode records can each hold a 64 KiB target
@@ -141,6 +146,19 @@ export interface SquashfsFragmentTail {
   readonly dataOffset: number;
   readonly size: number;
 }
+
+/** Low 24 bits of a data or fragment block-size word: the stored byte length. */
+const SQUASHFS_BLOCK_STORED_SIZE_MASK = 0x00ff_ffff;
+/** Bit 24 of a data or fragment block-size word: the block is stored uncompressed. */
+const SQUASHFS_BLOCK_UNCOMPRESSED_BIT = 0x0100_0000;
+
+/** Stored byte length a block-size word declares; zero marks a sparse data block. */
+const squashfsBlockStoredSize = (word: number): number =>
+  word & SQUASHFS_BLOCK_STORED_SIZE_MASK;
+
+/** Whether a block-size word declares its block stored without compression. */
+const squashfsBlockIsUncompressed = (word: number): boolean =>
+  (word & SQUASHFS_BLOCK_UNCOMPRESSED_BIT) !== 0;
 
 /**
  * A regular file's data, kept compact: one on-disk block-size word per data
@@ -1054,7 +1072,7 @@ class SquashfsParser {
       if (index % 65536 === 65535) await this.#yield();
       const word = list.u32(index * 4);
       blockWords[index] = word;
-      const storedSize = word & 0x00ff_ffff;
+      const storedSize = squashfsBlockStoredSize(word);
       if (storedSize === 0) {
         sparseBlockCount += 1;
         continue;
@@ -1117,9 +1135,9 @@ class SquashfsParser {
     const head = await cursor.read(8);
     const nlink = le(head).u32(0);
     const size = le(head).u32(4);
-    if (size > 65536)
+    if (size > SQUASHFS_MAX_SYMLINK_TARGET_LENGTH)
       this.#malformed(
-        `SquashFS symlink target length ${String(size)} exceeds 65536`,
+        `SquashFS symlink target length ${String(size)} exceeds ${String(SQUASHFS_MAX_SYMLINK_TARGET_LENGTH)}`,
       );
     // Charge the copy before reading it: distinct records can share the
     // metadata blocks that hold their targets.
@@ -1208,7 +1226,7 @@ class SquashfsParser {
       const at = index * 16;
       const offset = this.#u64(bytes, at, "fragment.start_block");
       const word = le(bytes).u32(at + 8);
-      const storedSize = word & 0x00ff_ffff;
+      const storedSize = squashfsBlockStoredSize(word);
       if (storedSize === 0 || storedSize > this.#blockSize)
         this.#malformed(
           `SquashFS fragment stored size ${String(storedSize)} exceeds the ${String(this.#blockSize)}-byte block size`,
@@ -1218,7 +1236,7 @@ class SquashfsParser {
       records.push({
         offset,
         storedSize,
-        uncompressed: (word & 0x0100_0000) !== 0,
+        uncompressed: squashfsBlockIsUncompressed(word),
       });
     }
     return records;
@@ -1432,7 +1450,7 @@ export function* squashfsDataBlocks(
   let position = content.start;
   for (let index = 0; index <= last; index += 1) {
     const word = content.blockWords[index]!;
-    const storedSize = word & 0x00ff_ffff;
+    const storedSize = squashfsBlockStoredSize(word);
     const expectedSize = index === last ? content.lastBlockSize : blockSize;
     if (storedSize === 0) {
       yield {
@@ -1447,7 +1465,7 @@ export function* squashfsDataBlocks(
     yield {
       offset: position,
       storedSize,
-      uncompressed: (word & 0x0100_0000) !== 0,
+      uncompressed: squashfsBlockIsUncompressed(word),
       expectedSize,
       sparse: false,
     };
