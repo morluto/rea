@@ -1,3 +1,4 @@
+import { appendToMapList } from "../appendToMapList.js";
 import { err, ok, type Result } from "../result.js";
 import { dexDescriptorSchema, dexTypeSchema } from "./dexTypes.js";
 import { parseJsonWithDuplicatePolicy } from "../jsonDuplicateMember.js";
@@ -94,6 +95,18 @@ export interface ProguardMapping {
   }[];
 }
 
+interface AmbiguousMapping<Mapped> {
+  readonly status: "ambiguous";
+  readonly reason:
+    | "multiple-records"
+    | "descriptor-mismatch"
+    | "type-mismatch"
+    | "ambiguous-class"
+    | "residual-signature-conflict";
+  readonly candidate_count: number;
+  readonly candidates: readonly Mapped[];
+}
+
 /** Outcome of looking one observed raw DEX symbol up in a mapping. */
 export type ProguardResolution<Mapped, Verifier extends string> =
   | {
@@ -101,17 +114,7 @@ export type ProguardResolution<Mapped, Verifier extends string> =
       readonly mapped: Mapped;
       readonly verified_by: Verifier;
     }
-  | {
-      readonly status: "ambiguous";
-      readonly reason:
-        | "multiple-records"
-        | "descriptor-mismatch"
-        | "type-mismatch"
-        | "ambiguous-class"
-        | "residual-signature-conflict";
-      readonly candidate_count: number;
-      readonly candidates: readonly Mapped[];
-    }
+  | AmbiguousMapping<Mapped>
   | { readonly status: "unmapped" };
 
 const HEADER =
@@ -318,16 +321,6 @@ const malformed = (
     state.malformed.push({ line, reason });
 };
 
-const append = <Value>(
-  map: Map<string, Value[]>,
-  key: string,
-  value: Value,
-): void => {
-  const list = map.get(key);
-  if (list === undefined) map.set(key, [value]);
-  else list.push(value);
-};
-
 // Validated names and types hold no whitespace, so spaces separate safely.
 const methodKey = (
   obfuscated: string,
@@ -401,7 +394,7 @@ const closeGroup = (state: ParseState): void => {
       group.residual === undefined ? undefined : ownString(group.residual),
     residualConflict: group.residualConflict,
   };
-  append(group.record.methods, ownString(group.obfuscated), record);
+  appendToMapList(group.record.methods, ownString(group.obfuscated), record);
   const identity = indexed ?? { first: record, byResidual: new Map() };
   if (record.residual !== undefined)
     identity.byResidual.set(record.residual, record);
@@ -445,7 +438,7 @@ const parseClassLine = (state: ParseState, line: string, number: number) => {
     return;
   state.current = record;
   state.records.classes++;
-  append(state.classes, record.residualName, record);
+  appendToMapList(state.classes, record.residualName, record);
   const alias = state.residualAliases.get(record.name);
   if (alias === undefined)
     state.residualAliases.set(record.name, record.residualName);
@@ -478,7 +471,7 @@ const parseField = (
     residual: undefined,
     residualConflict: false,
   };
-  append(record.fields, ownString(obfuscated), field);
+  appendToMapList(record.fields, ownString(obfuscated), field);
   state.records.fields++;
   state.last = field;
   return true;
@@ -859,6 +852,17 @@ const matchesResidualDescriptor = (
   );
 };
 
+const ambiguous = <Mapped>(
+  reason: AmbiguousMapping<Mapped>["reason"],
+  candidate_count: number,
+  candidates: readonly Mapped[],
+): AmbiguousMapping<Mapped> => ({
+  status: "ambiguous",
+  reason,
+  candidate_count,
+  candidates,
+});
+
 /** Resolve an observed raw class name; several records are ambiguous. */
 export const resolveProguardClass = (
   mapping: ProguardMapping,
@@ -874,14 +878,13 @@ export const resolveProguardClass = (
       mapped: { name: only.name },
       verified_by: "class",
     };
-  return {
-    status: "ambiguous",
-    reason: "multiple-records",
-    candidate_count: records.length,
-    candidates: records
+  return ambiguous(
+    "multiple-records",
+    records.length,
+    records
       .slice(0, limits.candidates ?? PROGUARD_MAPPING_LIMITS.candidates)
       .map(({ name }) => ({ name })),
-  };
+  );
 };
 
 /** One observed member and the residual identity its candidates must match. */
@@ -922,34 +925,14 @@ const resolveMember = <Mapped, Verifier extends string>(
   }
   if (count === 0) return { status: "unmapped" };
   if (query.records.length > 1)
-    return {
-      status: "ambiguous",
-      reason: "ambiguous-class",
-      candidate_count: count,
-      candidates,
-    };
+    return ambiguous("ambiguous-class", count, candidates);
   if (conflict)
-    return {
-      status: "ambiguous",
-      reason: "residual-signature-conflict",
-      candidate_count: count,
-      candidates,
-    };
+    return ambiguous("residual-signature-conflict", count, candidates);
   if (only !== undefined && verifiedCount === 1)
     return { status: "mapped", mapped: only, verified_by: verifier };
   return verifiedCount > 1
-    ? {
-        status: "ambiguous",
-        reason: "multiple-records",
-        candidate_count: verifiedCount,
-        candidates: verified,
-      }
-    : {
-        status: "ambiguous",
-        reason: query.mismatch,
-        candidate_count: count,
-        candidates,
-      };
+    ? ambiguous("multiple-records", verifiedCount, verified)
+    : ambiguous(query.mismatch, count, candidates);
 };
 
 /** Resolve an observed raw method by its DEX prototype; names alone never map. */

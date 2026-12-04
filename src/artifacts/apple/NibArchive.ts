@@ -18,6 +18,20 @@ import { trimTrailing } from "../../kernel/trimEdges.js";
 export const trimTrailingNul = (value: string): string =>
   trimTrailing(value, (character) => character === "\0");
 
+/** Read the numeric object table reference stored in a decoded NIB value. */
+export const nibObjectReference = (
+  value: JsonValue | undefined,
+): number | null => {
+  const reference = isRecord(value) ? value.$nib_object_ref : undefined;
+  return typeof reference === "number" ? reference : null;
+};
+
+/** Read the encoded bytes without decoding or charging the projection budget. */
+export const nibDataBase64 = (value: JsonValue | undefined): string | null => {
+  const encoded = isRecord(value) ? value.$nib_data_base64 : undefined;
+  return typeof encoded === "string" ? encoded : null;
+};
+
 const DEFAULT_DECODE_BUDGET_BYTES = 128 * 1024 * 1024;
 const MINIMUM_OBJECT_ROW_BYTES = 3; // Class index, value start, field count.
 const MINIMUM_KEY_ROW_BYTES = 1; // Name length.
@@ -143,13 +157,21 @@ export const decodeNibArchive = (
     classCount,
     budget,
   );
-  const keys = parseKeys(bytes, keysOffset, valuesOffset, keyCount, budget);
-  const classes = parseClasses(
+  const keys = parseNames(
+    bytes,
+    keysOffset,
+    valuesOffset,
+    keyCount,
+    budget,
+    "key",
+  );
+  const classes = parseNames(
     bytes,
     classesOffset,
     bytes.length,
     classCount,
     budget,
+    "class",
   );
   const neededValues = valueIndexes(objectRecords, valueCount);
   const values = parseValues(
@@ -162,11 +184,8 @@ export const decodeNibArchive = (
     budget,
   );
   for (const { value } of values.values()) {
-    if (
-      isRecord(value) &&
-      typeof value.$nib_object_ref === "number" &&
-      value.$nib_object_ref >= objectCount
-    )
+    const reference = nibObjectReference(value);
+    if (reference !== null && reference >= objectCount)
       throw malformedInput(
         "nib-archive",
         "NIBArchive object reference is outside the object table",
@@ -334,65 +353,49 @@ const readObjects = (
   return output;
 };
 
-const parseKeys = (
+const parseNames = (
   bytes: Buffer,
   start: number,
   end: number,
   count: number,
   budget: InterfaceBuilderDecodeBudget,
+  kind: "key" | "class",
 ): string[] => {
   const cursor = { offset: start };
   const output: string[] = [];
+  const classNames = kind === "class";
+  const minimumRowBytes = classNames
+    ? MINIMUM_CLASS_ROW_BYTES
+    : MINIMUM_KEY_ROW_BYTES;
   for (let index = 0; index < count; index += 1) {
-    const rowEnd = tableRowEnd(end, count, index, MINIMUM_KEY_ROW_BYTES);
+    const rowEnd = tableRowEnd(end, count, index, minimumRowBytes);
     const length = readVarint(bytes, cursor, rowEnd);
-    const next = checkedEnd(cursor.offset, length, rowEnd, `key ${index}`);
-    budget.reserve(
-      32 + length * 2,
-      "NIBArchive key strings exceed the aggregate Interface Builder decode budget",
-    );
-    const value = decodeUtf8(bytes, cursor.offset, next, `key ${index}`);
-    cursor.offset = next;
-    output.push(value);
-  }
-  return output;
-};
-
-const parseClasses = (
-  bytes: Buffer,
-  start: number,
-  end: number,
-  count: number,
-  budget: InterfaceBuilderDecodeBudget,
-): string[] => {
-  const cursor = { offset: start };
-  const output: string[] = [];
-  for (let index = 0; index < count; index += 1) {
-    const rowEnd = tableRowEnd(end, count, index, MINIMUM_CLASS_ROW_BYTES);
-    const length = readVarint(bytes, cursor, rowEnd);
-    const extraCount = readVarint(bytes, cursor, rowEnd);
-    if (extraCount > 16)
-      throw malformedInput(
-        "nib-archive",
-        `NIBArchive class ${index} has too many extension values`,
+    if (classNames) {
+      const extraCount = readVarint(bytes, cursor, rowEnd);
+      if (extraCount > 16)
+        throw malformedInput(
+          "nib-archive",
+          `NIBArchive class ${index} has too many extension values`,
+        );
+      ensureRange(
+        cursor.offset,
+        extraCount * 4,
+        rowEnd,
+        `class ${index} extensions`,
       );
-    ensureRange(
-      cursor.offset,
-      extraCount * 4,
-      rowEnd,
-      `class ${index} extensions`,
-    );
-    cursor.offset += extraCount * 4;
-    const next = checkedEnd(cursor.offset, length, rowEnd, `class ${index}`);
+      cursor.offset += extraCount * 4;
+    }
+    const label = `${kind} ${index}`;
+    const next = checkedEnd(cursor.offset, length, rowEnd, label);
     budget.reserve(
       32 + length * 2,
-      "NIBArchive class names exceed the aggregate Interface Builder decode budget",
+      classNames
+        ? "NIBArchive class names exceed the aggregate Interface Builder decode budget"
+        : "NIBArchive key strings exceed the aggregate Interface Builder decode budget",
     );
-    const name = trimTrailingNul(
-      decodeUtf8(bytes, cursor.offset, next, `class ${index}`),
-    );
+    const name = decodeUtf8(bytes, cursor.offset, next, label);
     cursor.offset = next;
-    output.push(name);
+    output.push(classNames ? trimTrailingNul(name) : name);
   }
   return output;
 };

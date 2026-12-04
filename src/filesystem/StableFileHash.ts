@@ -19,7 +19,7 @@ import { errorMessage } from "../kernel/errorMessage.js";
 
 export interface StableFileHashOptions {
   readonly signal?: AbortSignal;
-  readonly retainFailedClose: (owner: OwnedFileHandle) => void;
+  readonly retainFailedClose: (owner: OwnedFileHandle) => unknown;
   /** Optional synchronous observer invoked with each read slice (reused buffer; copy if retained). */
   readonly onChunk?: (chunk: Buffer) => void;
 }

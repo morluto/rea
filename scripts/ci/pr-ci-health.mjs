@@ -2,7 +2,7 @@ import { appendFile, mkdir, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { createGhApiRequest } from "./github-api.mjs";
+import { createGhApiRequest, validateRepository } from "./github-api.mjs";
 
 const OUTPUT_DIRECTORY = join(".cache", "ci-pr-health");
 const PAGE_SIZE = 100;
@@ -172,12 +172,17 @@ async function resolveMergeability({ candidates, requestGet, identity }) {
       continue;
     }
     const { detail } = result;
+    if (detail.closed || detail.draft) {
+      pull.eligibilityChangedDuringScan = true;
+      errors.add("pull_request_eligibility_changed_during_scan");
+      continue;
+    }
     const identityChanged =
-      detail.headSha !== pull.head.sha ||
-      detail.headRef !== pull.head.ref ||
-      detail.headRepositoryId !== pull.head.repositoryId ||
-      detail.baseRef !== pull.base.ref ||
-      detail.baseRepositoryId !== pull.base.repositoryId;
+      detail.head.sha !== pull.head.sha ||
+      detail.head.ref !== pull.head.ref ||
+      detail.head.repositoryId !== pull.head.repositoryId ||
+      detail.base.ref !== pull.base.ref ||
+      detail.base.repositoryId !== pull.base.repositoryId;
     if (identityChanged) {
       pull.identityValid = false;
       pull.identityChangedDuringScan = true;
@@ -225,6 +230,12 @@ export function classifyPrCi({
   if (!pull.identityValid)
     return result("unknown", "pull_request_head_identity_invalid", []);
   const evidence = [...runs, ...ambiguousRuns];
+  if (pull.eligibilityChangedDuringScan)
+    return result(
+      "unknown",
+      "pull_request_eligibility_changed_during_scan",
+      evidence,
+    );
   if (pull.mergeable === false)
     return result("merge_conflict", "github_reports_merge_conflict", evidence);
   // The newest collected run is not proven current until pagination completes:
@@ -388,10 +399,7 @@ function normalizeHead(raw) {
     repository:
       typeof raw?.repo?.full_name === "string" ? raw.repo.full_name : null,
     ref: typeof raw?.ref === "string" ? raw.ref : null,
-    sha:
-      typeof raw?.sha === "string" && isSha(raw.sha)
-        ? raw.sha.toLowerCase()
-        : null,
+    sha: isSha(raw?.sha) ? raw.sha.toLowerCase() : null,
   };
 }
 
@@ -451,17 +459,21 @@ function compareRunEvidence(left, right) {
       ? 0
       : null;
   }
-  // A retry may start long after its original creation; without an attempt
-  // clock, creation dates only order first attempts from different runs.
-  if (
-    positiveInteger(leftRun.run_attempt) !== 1 ||
-    positiveInteger(rightRun.run_attempt) !== 1
-  )
-    return null;
-  const time =
-    Date.parse(leftRun.created_at ?? "") -
-    Date.parse(rightRun.created_at ?? "");
+  const time = attemptTime(leftRun) - attemptTime(rightRun);
   return Number.isFinite(time) && time !== 0 ? time : null;
+}
+
+function attemptTime(run) {
+  const attempt = positiveInteger(run.run_attempt);
+  const created = Date.parse(run.created_at ?? "");
+  if (attempt === 1) return created;
+  // Retried runs retain their original creation time. Use the newer start
+  // only after the retry has begun, otherwise the API may still describe
+  // the previous execution.
+  if (attempt === null || !["in_progress", "completed"].includes(run.status))
+    return NaN;
+  const started = Date.parse(run.run_started_at ?? "");
+  return started > created ? started : NaN;
 }
 
 function result(category, reason, runs) {
@@ -475,72 +487,70 @@ function result(category, reason, runs) {
       conclusion: typeof run.conclusion === "string" ? run.conclusion : null,
       headSha: isSha(run.head_sha) ? run.head_sha.toLowerCase() : null,
       createdAt: typeof run.created_at === "string" ? run.created_at : null,
+      startedAt:
+        typeof run.run_started_at === "string" ? run.run_started_at : null,
       url: typeof run.html_url === "string" ? run.html_url : null,
       identityBasis: basis,
     })),
   };
 }
 
-async function listOpenPullRequests({ requestGet, identity }) {
+async function listPages(limit, readRows, parseRows) {
   const items = [];
-  let complete = false;
   let pages = 0;
-  let error = null;
-  for (let page = 1; page <= MAX_PULL_REQUEST_PAGES; page += 1) {
+  for (let page = 1; page <= limit; page += 1) {
     try {
-      const endpoint = `repos/${identity.repository}/pulls?state=open&sort=created&direction=desc&per_page=${PAGE_SIZE}&page=${page}`;
-      const response = await requestGet(endpoint);
-      if (!Array.isArray(response))
-        throw new Error("pull_request_page_malformed");
+      const rows = await readRows(page);
       pages += 1;
-      const normalized = response.map((raw) =>
-        normalizePullRequest(raw, identity),
-      );
-      if (
-        normalized.some(
-          (pull) => !Number.isFinite(Date.parse(pull.createdAt ?? "")),
-        )
-      )
-        throw new Error("pull_request_page_malformed");
-      items.push(...normalized);
-      if (response.length < PAGE_SIZE) {
-        complete = true;
-        break;
-      }
+      items.push(...parseRows(rows));
+      if (rows.length < PAGE_SIZE)
+        return { items, pages, complete: true, error: null };
     } catch (cause) {
-      error = safeErrorCode(cause);
-      break;
+      return { items, pages, complete: false, error: safeErrorCode(cause) };
     }
   }
-  return { items, pages, complete, error };
+  return { items, pages, complete: false, error: null };
 }
 
-async function listRecentWorkflowRuns({ requestGet, identity, cutoff }) {
-  const items = [];
-  let complete = false;
-  let pages = 0;
-  let error = null;
-  for (let page = 1; page <= MAX_WORKFLOW_RUN_PAGES; page += 1) {
-    try {
+function listOpenPullRequests({ requestGet, identity }) {
+  return listPages(
+    MAX_PULL_REQUEST_PAGES,
+    async (page) => {
+      const response = await requestGet(
+        `repos/${identity.repository}/pulls?state=open&sort=created&direction=desc&per_page=${PAGE_SIZE}&page=${page}`,
+      );
+      if (!Array.isArray(response))
+        throw new Error("pull_request_page_malformed");
+      return response;
+    },
+    (rows) => {
+      const pulls = rows.map((raw) => normalizePullRequest(raw, identity));
+      if (
+        pulls.some((pull) => !Number.isFinite(Date.parse(pull.createdAt ?? "")))
+      )
+        throw new Error("pull_request_page_malformed");
+      return pulls;
+    },
+  );
+}
+
+function listRecentWorkflowRuns({ requestGet, identity, cutoff }) {
+  return listPages(
+    MAX_WORKFLOW_RUN_PAGES,
+    async (page) => {
       const cutoffIso = new Date(cutoff).toISOString();
-      const endpoint = `repos/${identity.repository}/actions/workflows/ci.yml/runs?event=pull_request&created=%3E%3D${encodeURIComponent(cutoffIso)}&per_page=${PAGE_SIZE}&page=${page}`;
-      const response = await requestGet(endpoint);
+      const response = await requestGet(
+        `repos/${identity.repository}/actions/workflows/ci.yml/runs?event=pull_request&created=%3E%3D${encodeURIComponent(cutoffIso)}&per_page=${PAGE_SIZE}&page=${page}`,
+      );
       if (!isRecord(response) || !Array.isArray(response.workflow_runs))
         throw new Error("workflow_run_page_malformed");
-      pages += 1;
-      if (!response.workflow_runs.every(isRecord))
-        throw new Error("workflow_run_page_malformed");
-      items.push(...response.workflow_runs);
-      if (response.workflow_runs.length < PAGE_SIZE) {
-        complete = true;
-        break;
-      }
-    } catch (cause) {
-      error = safeErrorCode(cause);
-      break;
-    }
-  }
-  return { items, pages, complete, error };
+      return response.workflow_runs;
+    },
+    (rows) => {
+      if (!rows.every(isRecord)) throw new Error("workflow_run_page_malformed");
+      return rows;
+    },
+  );
 }
 
 async function getPullRequestDetails({ requestGet, identity, pull }) {
@@ -554,19 +564,14 @@ async function getPullRequestDetails({ requestGet, identity, pull }) {
       return { detail: null, error: "pull_request_detail_malformed" };
     return {
       detail: {
+        closed: response.state === "closed",
+        draft: response.draft === true,
         mergeable:
           typeof response.mergeable === "boolean"
             ? response.mergeable
             : undefined,
-        headSha: isSha(response.head?.sha)
-          ? response.head.sha.toLowerCase()
-          : null,
-        headRef:
-          typeof response.head?.ref === "string" ? response.head.ref : null,
-        headRepositoryId: positiveInteger(response.head?.repo?.id),
-        baseRef:
-          typeof response.base?.ref === "string" ? response.base.ref : null,
-        baseRepositoryId: positiveInteger(response.base?.repo?.id),
+        head: normalizeHead(response.head),
+        base: normalizeBase(response.base),
       },
       error: null,
     };
@@ -583,48 +588,33 @@ function validateInputs({
   lookbackHours,
   now,
 }) {
-  if (
-    typeof repository !== "string" ||
-    !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u.test(repository)
-  )
-    throw new Error(
-      "CI_REPOSITORY must be an owner/name repository identifier",
-    );
+  validateRepository(repository);
   if (
     typeof defaultBranch !== "string" ||
     defaultBranch.length === 0 ||
     /[\r\n]/u.test(defaultBranch)
   )
     throw new Error("CI_DEFAULT_BRANCH must be a nonempty branch name");
-  const parsedRepositoryId =
-    repositoryId === undefined || repositoryId === null || repositoryId === ""
-      ? null
-      : positiveInteger(repositoryId);
+  let parsedRepositoryId = null;
   if (
     repositoryId !== undefined &&
     repositoryId !== null &&
-    repositoryId !== "" &&
-    parsedRepositoryId === null
-  )
-    throw new Error("CI_REPOSITORY_ID must be a positive safe integer");
-  if (
-    lookbackDays !== undefined &&
-    (!Number.isInteger(lookbackDays) ||
-      lookbackDays < 1 ||
-      lookbackDays > MAX_LOOKBACK_DAYS)
-  )
-    throw new Error(
-      `lookbackDays must be an integer from 1 to ${String(MAX_LOOKBACK_DAYS)}`,
-    );
-  if (
-    lookbackHours !== undefined &&
-    (!Number.isInteger(lookbackHours) ||
-      lookbackHours < 1 ||
-      lookbackHours > MAX_LOOKBACK_HOURS)
-  )
-    throw new Error(
-      `lookbackHours must be an integer from 1 to ${String(MAX_LOOKBACK_HOURS)}`,
-    );
+    repositoryId !== ""
+  ) {
+    parsedRepositoryId = positiveInteger(repositoryId);
+    if (parsedRepositoryId === null)
+      throw new Error("CI_REPOSITORY_ID must be a positive safe integer");
+  }
+  for (const [name, value, max] of [
+    ["lookbackDays", lookbackDays, MAX_LOOKBACK_DAYS],
+    ["lookbackHours", lookbackHours, MAX_LOOKBACK_HOURS],
+  ]) {
+    if (
+      value !== undefined &&
+      (!Number.isInteger(value) || value < 1 || value > max)
+    )
+      throw new Error(`${name} must be an integer from 1 to ${String(max)}`);
+  }
   const resolvedHours =
     lookbackHours ??
     (lookbackDays !== undefined ? lookbackDays * 24 : LOOKBACK_HOURS);

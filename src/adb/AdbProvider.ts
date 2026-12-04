@@ -5,9 +5,9 @@ import {
   absoluteCallerPath,
   appendCallerPath,
 } from "../filesystem/callerPath.js";
-import type { AnalysisCapturedOutput } from "../domain/analysisErrorBase.js";
 import { adbInputFileError } from "./AdbFilesystemAdmission.js";
 import { analysisClientFailureForOperation } from "../providers/AnalysisClientFailure.js";
+import { ownedProcessPrerequisiteAvailability } from "../providers/ownedProcessAvailability.js";
 import { lstat, link, mkdtemp, mkdir, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 
@@ -39,10 +39,10 @@ import {
   AnalysisProtocolError,
   AnalysisResourceConstraintError,
   AnalysisTimeoutError,
-  AnalysisUnsupportedTargetError,
   cancelledBy,
   OwnerCancellation,
   isAborted,
+  unsupportedTarget,
 } from "../domain/analysisErrorCore.js";
 import { AnalysisError } from "../domain/analysisErrorBase.js";
 import {
@@ -282,6 +282,8 @@ export class AdbProvider {
     } catch (cause) {
       if (cause instanceof AdbConfigurationFailure)
         return adbConfigurationAvailability(cause);
+      const prerequisite = ownedProcessPrerequisiteAvailability(cause);
+      if (prerequisite !== undefined) return prerequisite;
       throw cause;
     } finally {
       release();
@@ -934,9 +936,10 @@ export class AdbProvider {
     }
     if (parsed.paths.length === 0 && parsed.unparsedLines.total === 0)
       return err(
-        new AnalysisUnsupportedTargetError(
+        unsupportedTarget(
           operation,
           serial,
+          "android-package",
           `Package Manager reported no APK paths for ${packageName}; it may not be installed for user 0`,
         ),
       );
@@ -967,6 +970,55 @@ export class AdbProvider {
         );
       destinationNames.add(entry.file_name);
     }
+    // `adb pull` copies a directory tree without a byte limit; pull only
+    // device paths established as non-directories.
+    for (const entry of parsed.paths) {
+      const probe = await probeAdbPathDirectory(
+        operation,
+        serial,
+        entry.device_path,
+        selection,
+        { timeoutMs: SETTINGS_TIMEOUT_MS, maxOutputBytes: 1024 },
+        signal,
+      );
+      if (!probe.ok) {
+        // Keep the completed pm path answer and the path being checked.
+        probe.error.retainPartialObservation({
+          provider_id: "adb",
+          operation,
+          result: {
+            client,
+            serial,
+            package_name: packageName,
+            output_directory: input.output_directory,
+            artifacts: [],
+            failures: [
+              {
+                device_path: entry.device_path,
+                stage: "resolve_paths",
+                message: `Checking whether this pm path entry is a directory failed: ${probe.error.message}. No APK was pulled.`,
+              },
+            ],
+            device_paths: parsed.paths.map(({ device_path }) => device_path),
+            coverage: "partial",
+          },
+        });
+        return probe;
+      }
+      if (probe.value.matches)
+        return err(
+          new AnalysisOutputError(operation, "directory_device_path", {
+            capturedOutput,
+            userMessage: `pm path for ${packageName} reported a directory, not an APK file: ${displayDevicePath(entry.device_path)}. No APK was pulled.`,
+            remediationAction:
+              "Review details.captured_output for the pm path response. REA pulls only APK files; inspect the directory with list_adb_directory and pull a selected file with pull_adb_file.",
+            diagnostics: {
+              package_name: packageName,
+              device_path: entry.device_path,
+            },
+          }),
+        );
+    }
     const directory = await prepareOutputDirectory(
       operation,
       input.output_directory,
@@ -975,16 +1027,33 @@ export class AdbProvider {
     const packageDirectory = appendCallerPath(directory.value, packageName);
     let packageDirectoryCreated = false;
     let packageDirectoryIdentity: OutputDirectoryIdentity | undefined;
-    try {
-      if (
-        await lstat(packageDirectory).then(
-          () => true,
-          () => false,
-        )
+    // The caller's output_directory already holds this package: refuse the
+    // selection before creating anything, as for an existing output file.
+    if (
+      await lstat(packageDirectory).then(
+        () => true,
+        () => false,
       )
-        throw new Error(
-          `The package output directory already exists: ${packageDirectory}`,
-        );
+    )
+      return err(
+        new AnalysisInputError(
+          operation,
+          {
+            userMessage: `The package output directory already exists: ${packageDirectory}`,
+            remediationAction:
+              "Choose an output_directory that does not already contain this package, or remove that directory if it is yours, then retry. REA does not overwrite local files.",
+            conformsToInputContract: true,
+          },
+          [
+            {
+              path: ["output_directory"],
+              reason: "invalid_value",
+              message: `The package output directory already exists: ${packageDirectory}`,
+            },
+          ],
+        ),
+      );
+    try {
       await mkdir(packageDirectory);
       packageDirectoryCreated = true;
       const created = await lstat(packageDirectory);
@@ -1324,6 +1393,39 @@ export class AdbProvider {
     const localPath = appendCallerPath(directory.value, derived.fileName);
     const existing = await refuseExistingTarget(operation, localPath);
     if (existing !== undefined) return err(existing);
+    // `adb pull` copies a directory tree without a byte limit; refuse one.
+    const directoryProbe = await probeAdbPathDirectory(
+      operation,
+      input.serial,
+      input.device_path,
+      selection,
+      { timeoutMs: SETTINGS_TIMEOUT_MS, maxOutputBytes: 1024 },
+      signal,
+    );
+    if (!directoryProbe.ok) return directoryProbe;
+    if (directoryProbe.value.matches)
+      return err(
+        new AnalysisInputError(
+          operation,
+          {
+            userMessage: `The device path is a directory: ${displayDevicePath(input.device_path)}. pull_adb_file copies one file.`,
+            remediationAction:
+              "List the directory with list_adb_directory, then pull a selected file with pull_adb_file.",
+            conformsToInputContract: true,
+            related: {
+              parameters: ["device_path"],
+              operations: ["list_adb_directory"],
+            },
+          },
+          [
+            {
+              path: ["device_path"],
+              reason: "invalid_value",
+              message: `The device path is a directory, not a file: ${displayDevicePath(input.device_path)}`,
+            },
+          ],
+        ),
+      );
     const pulled = await runAdb(
       operation,
       {
@@ -1473,9 +1575,22 @@ export class AdbProvider {
         const deviceExists = existsProbe.value.matches;
         if (deviceExists && !input.overwrite)
           return err(
-            new AnalysisOutputError(
+            new AnalysisInputError(
               operation,
-              `The device path already exists and overwrite was not requested: ${devicePath}`,
+              {
+                userMessage: `The device path already exists and overwrite was not requested: ${devicePath}`,
+                remediationAction:
+                  "Pass overwrite: true to replace the device file, or choose another device_path.",
+                conformsToInputContract: true,
+                related: { parameters: ["overwrite", "device_path"] },
+              },
+              [
+                {
+                  path: ["device_path"],
+                  reason: "invalid_value",
+                  message: `The device path already exists and overwrite was not requested: ${devicePath}`,
+                },
+              ],
             ),
           );
         const pushed = await runAdb(
@@ -1718,9 +1833,10 @@ export class AdbProvider {
           );
         if (verdict.status === "failure")
           return err(
-            new AnalysisUnsupportedTargetError(
+            unsupportedTarget(
               operation,
               input.serial,
+              "android-package",
               verdict.reason,
             ),
           );

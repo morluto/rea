@@ -8,30 +8,17 @@ import {
 import {
   hasPeResourceName,
   locatePeResourcePayloads,
-  readPeResourceLayout,
 } from "./peResourceLayout.js";
 import {
-  parsePeResources,
   parsePeResourcesFromSource,
   peResourceLimitBoundary,
 } from "./peResourceInventory.js";
 import { peResourceFixture } from "./peResources.fixture.js";
+import { peResourceReportFixture } from "../../../tests/fixtures/binaryDiagnostics/peResources.js";
 import { ParseFailureError } from "../parseFailure.js";
 
 const parse = (bytes: Buffer, maxEntries = 4096, signal?: AbortSignal) =>
-  parsePeResources(
-    bytes,
-    {
-      path: "/fixtures/example.exe",
-      bytes: bytes.length,
-      sha256: createHash("sha256").update(bytes).digest("hex"),
-    },
-    inspectPeResourcesInputSchema.parse({
-      path: "/fixtures/example.exe",
-      max_entries: maxEntries,
-    }),
-    signal,
-  );
+  peResourceReportFixture(bytes, maxEntries, signal);
 
 describe("word-aligned PE resource records", () => {
   it.each([false, true])(
@@ -74,13 +61,16 @@ describe("word-aligned PE resource records", () => {
         expect(result.resources[0]?.payload.location.offset).toBe(
           fixture.bytes.readUInt32LE(dataOffset) - 0x1c00,
         );
+        // A Size that ends inside the tree bounds nothing the loader reads.
         fixture.bytes.writeUInt32LE(
           dataOffset - 0x400 + 15,
           fixture.directoryAt + 4,
         );
-        await expect(parse(fixture.bytes)).rejects.toMatchObject({
-          kind: "malformed",
-        });
+        const short = await parse(fixture.bytes);
+        expect(short.resources).toEqual(result.resources);
+        expect(short.header_anomalies?.map(({ code }) => code)).toEqual([
+          "directory_size_below_structure",
+        ]);
       }
     },
   );
@@ -190,11 +180,6 @@ describe("portable PE resource parsing", () => {
   );
 
   it.each([
-    [
-      "truncated directory",
-      (fixture: ReturnType<typeof peResourceFixture>) =>
-        fixture.bytes.writeUInt32LE(17, fixture.directoryAt + 4),
-    ],
     [
       "cycle",
       (fixture: ReturnType<typeof peResourceFixture>) =>
@@ -307,13 +292,6 @@ describe("PE header admission and bounded traversal", () => {
         fixture.bytes.subarray(0, 63),
     ],
     [
-      "invalid optional magic",
-      (fixture: ReturnType<typeof peResourceFixture>) => {
-        fixture.bytes.writeUInt16LE(0, 0x98);
-        return fixture.bytes;
-      },
-    ],
-    [
       "unbacked virtual payload",
       (fixture: ReturnType<typeof peResourceFixture>) => {
         fixture.bytes.writeUInt32LE(0x10000, fixture.sectionAt + 8);
@@ -376,6 +354,14 @@ describe("PE header admission and bounded traversal", () => {
     });
   });
 
+  it("refuses an unsupported optional-header magic through the shared image owner", async () => {
+    const fixture = peResourceFixture();
+    fixture.bytes.writeUInt16LE(0, 0x98);
+    await expect(parse(fixture.bytes)).rejects.toMatchObject({
+      kind: "unsupported",
+    });
+  });
+
   it("keeps icon size mismatch and unresolved language distinct", async () => {
     const fixture = peResourceFixture();
     const data = fixture.dataOffsets.at(-1) ?? 0;
@@ -432,6 +418,68 @@ describe("PE header admission and bounded traversal", () => {
   });
 });
 
+describe("PE resource header admission shared with every PE reader", () => {
+  it("reads a resource section whose raw bytes overlap SizeOfHeaders", async () => {
+    // corkami appendedhdr.exe and footer.exe: SizeOfHeaders covers section
+    // raw data, a layout the loader and the other PE readers accept.
+    const baseline = await parse(peResourceFixture().bytes);
+    const fixture = peResourceFixture();
+    fixture.bytes.writeUInt32LE(
+      fixture.bytes.length,
+      fixture.bytes.readUInt32LE(60) + 24 + 60,
+    );
+    const report = await parse(fixture.bytes);
+    expect(report.resources).toEqual(baseline.resources);
+    expect(report.header_anomalies).toEqual([]);
+  });
+
+  it("records an inconsistent SizeOfHeaders instead of refusing", async () => {
+    // corkami foldedhdr.exe declares 44.
+    const fixture = peResourceFixture();
+    fixture.bytes.writeUInt32LE(44, fixture.bytes.readUInt32LE(60) + 24 + 60);
+    const report = await parse(fixture.bytes);
+    expect(report.coverage).toMatchObject({ status: "complete", resources: 5 });
+    expect(report.header_anomalies?.map(({ code }) => code)).toEqual([
+      "size_of_headers_inconsistent",
+    ]);
+  });
+
+  it("walks the whole file-backed tree when Size covers only its root header", async () => {
+    // A Size of 17 covers the 16-byte root header and one byte.
+    const baseline = await parse(peResourceFixture().bytes);
+    const fixture = peResourceFixture();
+    fixture.bytes.writeUInt32LE(17, fixture.directoryAt + 4);
+    const report = await parse(fixture.bytes);
+    expect(report.resources).toEqual(baseline.resources);
+    // The cited range is the tree bytes the walk read, past the stated Size.
+    expect(report.directory?.location.offset).toBe(
+      baseline.directory?.location.offset,
+    );
+    expect(report.directory?.location.bytes).toBeGreaterThan(17);
+    expect(report.header_anomalies).toEqual([
+      {
+        code: "directory_size_below_structure",
+        message: expect.stringContaining("declares Size 17"),
+      },
+    ]);
+  });
+
+  it("walks the tree at its RVA when the resource directory Size is 0", async () => {
+    // corkami resource.exe declares RVA 0x1110 with Size 0.
+    const baseline = await parse(peResourceFixture().bytes);
+    const fixture = peResourceFixture();
+    fixture.bytes.writeUInt32LE(0, fixture.directoryAt + 4);
+    const report = await parse(fixture.bytes);
+    expect(report.resources).toEqual(baseline.resources);
+    expect(report.header_anomalies).toEqual([
+      {
+        code: "directory_size_below_structure",
+        message: expect.stringContaining("Data directory 2 (resource)"),
+      },
+    ]);
+  });
+});
+
 describe("PE resource section virtual extent", () => {
   const sectionSizes = (fixture: ReturnType<typeof peResourceFixture>) => {
     const virtualSize = fixture.bytes.readUInt32LE(fixture.sectionAt + 8);
@@ -441,8 +489,8 @@ describe("PE resource section virtual extent", () => {
   };
 
   it.each([
-    [0, /RVA.*(?:missing|overlapping).*section/iu],
-    [-2, /range.*virtual size/iu],
+    [0, /RVA.*not file-backed/iu],
+    [-2, /RVA.*not file-backed/iu],
   ])(
     "rejects a payload reaching raw alignment padding past VirtualSize (start %i)",
     async (start, message) => {
@@ -488,7 +536,7 @@ describe("PE resource section virtual extent", () => {
     fixture.bytes.writeUInt32LE(0, (fixture.dataOffsets[0] ?? 0) + 4);
     await expect(parse(fixture.bytes)).rejects.toMatchObject({
       kind: "malformed",
-      message: expect.stringMatching(/RVA.*(?:missing|overlapping).*section/iu),
+      message: expect.stringMatching(/RVA.*not file-backed/iu),
     });
   });
 
@@ -595,28 +643,41 @@ describe("PE resource ownership boundaries", () => {
     );
   });
 
-  it("maps a payload after an expired section nested in its owner", () => {
+  it("refuses a resource tree crossing a section nested in its owner, as every PE reader does", async () => {
     const fixture = singleResource();
     const [entry] = fixture.dataOffsets;
     if (entry === undefined) throw new Error("Expected a resource data entry");
     const rva = fixture.bytes.readUInt32LE(entry);
-    const size = fixture.bytes.readUInt32LE(entry + 4);
-    const expected = readPeResourceLayout(fixture.bytes).map(rva, size);
     const bytes = secondSection(fixture, 1, rva - 2, 0);
+    // The nested section's zero-filled byte ends the file-backed run, so
+    // the tree's data entry and payload cannot be read with one translation.
+    await expect(parse(bytes)).rejects.toMatchObject({ kind: "malformed" });
+  });
 
-    expect(readPeResourceLayout(bytes).map(rva, size)).toBe(expected);
-    expect(() => readPeResourceLayout(bytes).map(rva - 2, 1)).toThrow(
-      /overlapping section mappings/iu,
+  it("reads a tree that fits before a later section when Size overstates it", async () => {
+    // An oversized Size must not require the next section's bytes to share
+    // the tree's file translation; the walk never reads them.
+    const baseline = peResourcesSchema.parse(
+      await parse(singleResource().bytes),
     );
+    const fixture = singleResource();
+    const declared = fixture.bytes.readUInt32LE(fixture.directoryAt + 4);
+    const sectionEnd =
+      0x2000 + fixture.bytes.readUInt32LE(fixture.sectionAt + 8);
+    fixture.bytes.writeUInt32LE(declared + 0x100, fixture.directoryAt + 4);
+    const bytes = secondSection(fixture, 0x100, sectionEnd, 0x100);
+    const result = peResourcesSchema.parse(await parse(bytes));
+    expect(result.resources).toEqual(baseline.resources);
+    expect(result.header_anomalies?.map(({ code }) => code)).toEqual([
+      "directory_size_past_file_backed_bytes",
+    ]);
   });
 
   it("still rejects a positive-extent section inside the resource interval", async () => {
     const fixture = singleResource();
     const bytes = secondSection(fixture, 4, 0x2001, 0);
-    await expect(parse(bytes)).rejects.toMatchObject({
-      kind: "malformed",
-      message: expect.stringMatching(/interval.*overlapping.*sections/iu),
-    });
+    // The zero-filled bytes end the file-backed run one byte into the tree.
+    await expect(parse(bytes)).rejects.toMatchObject({ kind: "malformed" });
   });
 
   it("keeps a header-backed payload whose interval contains a zero-extent section", async () => {
@@ -642,7 +703,7 @@ describe("PE resource ownership boundaries", () => {
     const bytes = secondSection(fixture, 4, 0x100, 4);
     await expect(parse(bytes)).rejects.toMatchObject({
       kind: "malformed",
-      message: expect.stringMatching(/ambiguous.*header.*RVA/iu),
+      message: expect.stringMatching(/ambiguously file-backed/iu),
     });
   });
 
@@ -658,6 +719,13 @@ describe("PE resource ownership boundaries", () => {
       sha256: createHash("sha256").digest("hex"),
     });
   });
+});
+
+const seaResource = (language: number, payload: string) => ({
+  type: 10,
+  name: "NODE_SEA_BLOB",
+  language,
+  payload: Buffer.from(payload),
 });
 
 const probeSeaName = (bytes: Buffer) =>
@@ -752,13 +820,8 @@ it.each([
 
 it("locates every language payload of a named resource with the bounded walk", async () => {
   const fixture = peResourceFixture(false, [
-    { type: 10, name: "NODE_SEA_BLOB", language: 1, payload: Buffer.from("a") },
-    {
-      type: 10,
-      name: "NODE_SEA_BLOB",
-      language: 2,
-      payload: Buffer.from("bc"),
-    },
+    seaResource(1, "a"),
+    seaResource(2, "bc"),
     { type: 10, name: "OTHER", language: 1, payload: Buffer.from("d") },
   ]);
   const report = await parse(fixture.bytes);
@@ -775,9 +838,7 @@ it("locates every language payload of a named resource with the bounded walk", a
 });
 
 it("reports a named resource that cannot resolve to a payload as malformed", async () => {
-  const fixture = peResourceFixture(false, [
-    { type: 10, name: "NODE_SEA_BLOB", language: 1, payload: Buffer.from("a") },
-  ]);
+  const fixture = peResourceFixture(false, [seaResource(1, "a")]);
   fixture.bytes.writeUInt32LE(0xffff_fff0, fixture.dataOffsets[0]!);
   await expect(payloadsOf(fixture.bytes)).rejects.toMatchObject({
     kind: "malformed",
@@ -785,9 +846,7 @@ it("reports a named resource that cannot resolve to a payload as malformed", asy
 });
 
 it("distinguishes a backed directory beyond the budget from a truncated directory", async () => {
-  const fixture = peResourceFixture(false, [
-    { type: 10, name: "NODE_SEA_BLOB", language: 1, payload: Buffer.from("a") },
-  ]);
+  const fixture = peResourceFixture(false, [seaResource(1, "a")]);
   await expect(
     payloadsOf(fixture.bytes, "NODE_SEA_BLOB", 3),
   ).resolves.toHaveLength(1);
@@ -802,18 +861,16 @@ it("distinguishes a backed directory beyond the budget from a truncated director
   const [root, , languages] = fixture.directoryOffsets;
   if (root === undefined || languages === undefined)
     throw new Error("Missing resource fixture directories");
-  // Keep the language directory header but exclude the first row from the resource interval.
+  // A Size that excludes the language rows does not bound the walk.
   fixture.bytes.writeUInt32LE(languages - root + 16, fixture.directoryAt + 4);
   await expect(
-    payloadsOf(fixture.bytes, "NODE_SEA_BLOB", 2),
-  ).rejects.toMatchObject({
-    kind: "malformed",
-  });
+    payloadsOf(fixture.bytes, "NODE_SEA_BLOB", 3),
+  ).resolves.toHaveLength(1);
 });
 
 it("keeps an out-of-interval name unresolved beside a confirmed resource", async () => {
   const fixture = peResourceFixture(false, [
-    { type: 10, name: "NODE_SEA_BLOB", language: 1, payload: Buffer.from("a") },
+    seaResource(1, "a"),
     { type: 10, name: "OTHER", language: 1, payload: Buffer.from("b") },
   ]);
   const [root, names] = fixture.directoryOffsets;
@@ -849,7 +906,7 @@ it("keeps an out-of-interval name unresolved beside a confirmed resource", async
 
 it("fails closed when a duplicate resource type branch cannot be read beside the named resource", async () => {
   const fixture = peResourceFixture(false, [
-    { type: 10, name: "NODE_SEA_BLOB", language: 1, payload: Buffer.from("a") },
+    seaResource(1, "a"),
     { type: 11, name: "OTHER", language: 1, payload: Buffer.from("b") },
   ]);
   // Root type entries follow the 16-byte root directory header at 0x400.
@@ -869,7 +926,7 @@ it("fails closed when a duplicate resource type branch cannot be read beside the
 
 it("fails closed when a duplicate resource type branch is a data entry beside the named resource", async () => {
   const fixture = peResourceFixture(false, [
-    { type: 10, name: "NODE_SEA_BLOB", language: 1, payload: Buffer.from("a") },
+    seaResource(1, "a"),
     { type: 11, name: "OTHER", language: 1, payload: Buffer.from("b") },
   ]);
   // Retype the second root entry as RT_RCDATA and clear its directory bit.
@@ -889,8 +946,8 @@ it("fails closed when a duplicate resource type branch is a data entry beside th
 
 it("rejects a language directory beside a readable language payload", async () => {
   const fixture = peResourceFixture(false, [
-    { type: 10, name: "NODE_SEA_BLOB", language: 1, payload: Buffer.from("a") },
-    { type: 10, name: "NODE_SEA_BLOB", language: 2, payload: Buffer.from("b") },
+    seaResource(1, "a"),
+    seaResource(2, "b"),
   ]);
   const leaf = fixture.entryOffsets.findLast(
     (at) => (fixture.bytes.readUInt32LE(at + 4) & 0x80000000) === 0,
@@ -910,14 +967,7 @@ it("rejects a language directory beside a readable language payload", async () =
 });
 
 it("matches resource names by their exact UTF-16 bytes without losing source identity", async () => {
-  const fixture = peResourceFixture(false, [
-    {
-      type: 10,
-      name: "NODE_SEA_BLOB",
-      language: 1033,
-      payload: Buffer.from("data"),
-    },
-  ]);
+  const fixture = peResourceFixture(false, [seaResource(1033, "data")]);
   expect(await probeSeaName(fixture.bytes)).toBe(true);
   const entry = fixture.entryOffsets.find(
     (at) => (fixture.bytes.readUInt32LE(at) & 0x80000000) !== 0,
@@ -942,14 +992,7 @@ it("matches resource names by their exact UTF-16 bytes without losing source ide
 });
 
 it("keeps name probing independent of full resource name/ID partition admission", async () => {
-  const fixture = peResourceFixture(false, [
-    {
-      type: 10,
-      name: "NODE_SEA_BLOB",
-      language: 1033,
-      payload: Buffer.from("data"),
-    },
-  ]);
+  const fixture = peResourceFixture(false, [seaResource(1033, "data")]);
   const names = fixture.directoryOffsets[1];
   if (names === undefined) throw new Error("Expected resource names directory");
   fixture.bytes.writeUInt16LE(0, names + 12);
@@ -962,14 +1005,7 @@ it("keeps name probing independent of full resource name/ID partition admission"
 });
 
 it("keeps raw name probing separate from full resource-name alignment admission", async () => {
-  const fixture = peResourceFixture(false, [
-    {
-      type: 10,
-      name: "NODE_SEA_BLOB",
-      language: 1033,
-      payload: Buffer.from("data"),
-    },
-  ]);
+  const fixture = peResourceFixture(false, [seaResource(1033, "data")]);
   const entry = fixture.entryOffsets.find(
     (at) => (fixture.bytes.readUInt32LE(at) & 0x80000000) !== 0,
   );
