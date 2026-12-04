@@ -49,6 +49,17 @@ it("reads RELEASES lines the way Squirrel's ReleaseEntry does", () => {
   expect(parsed.malformedLines).toEqual([6, 7]);
 });
 
+it("reads long lines without a comment in linear time", () => {
+  // Each line fails late: a whitespace run with no #, and a CR run that does
+  // not end the line. Retrying the run at every position is quadratic.
+  const lines = [`${" ".repeat(32768)}x`, `${"\r".repeat(32768)}x`];
+  const started = performance.now();
+  expect(parseSquirrelReleases(lines.join("\n")).malformedLines).toEqual([
+    1, 2,
+  ]);
+  expect(performance.now() - started).toBeLessThan(100);
+});
+
 it("names bundle member roles from their file names", () => {
   expect(
     [
@@ -94,6 +105,36 @@ it("leaves a package without a known app folder unknown", () => {
     app_root: null,
     app_files: [],
     electron: null,
+    delta_parts: [],
+  });
+});
+
+it("selects the first app root convention and the first Electron members", () => {
+  expect(
+    squirrelPackageLayout(
+      [
+        { path: "lib/app/Other.exe", uncompressed_size: 1 },
+        { path: "Lib/Net45/Resources/App/main.js", uncompressed_size: 2 },
+        { path: "lib/net45/resources/APP.asar", uncompressed_size: 3 },
+        { path: "lib/net45/resources/app.asar", uncompressed_size: 4 },
+        { path: "lib/net45/resources/app/package.json", uncompressed_size: 5 },
+      ],
+      "full",
+    ),
+  ).toEqual({
+    flavor: "squirrel",
+    app_root: "lib/net45/",
+    app_files: [
+      { path: "Lib/Net45/Resources/App/main.js", uncompressed_size: 2 },
+      { path: "lib/net45/resources/APP.asar", uncompressed_size: 3 },
+      { path: "lib/net45/resources/app.asar", uncompressed_size: 4 },
+      { path: "lib/net45/resources/app/package.json", uncompressed_size: 5 },
+    ],
+    electron: {
+      asar: "lib/net45/resources/APP.asar",
+      app_directory: "Lib/Net45/Resources/App/",
+      package_json: "lib/net45/resources/app/package.json",
+    },
     delta_parts: [],
   });
 });
