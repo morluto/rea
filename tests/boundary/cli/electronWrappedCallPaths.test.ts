@@ -13,7 +13,10 @@ import { writeFixtureFiles } from "../../support/javascriptApplicationFixture.js
 import { cliTest, type TestCli } from "../../support/cli/cliFixture.js";
 import { javascriptApplicationAnalysisResultSchema } from "../../../src/domain/javascript/javascriptApplicationAnalysis.js";
 import { applicationFeatureTraceResultSchema } from "../../../src/domain/javascript/javascriptFeatureTraceSchemas.js";
-import { analyzeJavaScriptDirectory } from "../../support/cli/javascriptApplication.js";
+import {
+  analyzeJavaScriptDirectory,
+  parseApplicationResult,
+} from "../../support/cli/javascriptApplication.js";
 import {
   analysisViewResultSchema,
   javascriptApplicationSummaryViewResultSchema,
@@ -207,11 +210,7 @@ const analyze = async (cli: TestCli, extra = "") => {
     environment: silentCliEnv,
   });
   expect(output.exitCode, output.stderr).toBe(0);
-  const { normalized_result: result } = z
-    .object({
-      normalized_result: javascriptApplicationAnalysisResultSchema,
-    })
-    .parse(output.json);
+  const result = parseApplicationResult(output.json);
   return { root, application: output.json, ...result };
 };
 
@@ -491,9 +490,7 @@ cliTest(
       environment: silentCliEnv,
     });
     expect(output.exitCode, output.stderr).toBe(0);
-    const { normalized_result: application } = z
-      .object({ normalized_result: javascriptApplicationAnalysisResultSchema })
-      .parse(output.json);
+    const application = parseApplicationResult(output.json);
     const { graph } = application;
     const paths = graph.nodes
       .flatMap((node) => node.observations)
@@ -563,9 +560,7 @@ cliTest(
       environment: silentCliEnv,
     });
     expect(output.exitCode).toBe(0);
-    const { normalized_result: application } = z
-      .object({ normalized_result: javascriptApplicationAnalysisResultSchema })
-      .parse(output.json);
+    const application = parseApplicationResult(output.json);
     const observations = application.graph.nodes.flatMap((node) =>
       node.observations.filter(
         (observation) =>
@@ -621,9 +616,7 @@ cliTest(
       environment: silentCliEnv,
     });
     expect(output.exitCode).toBe(0);
-    const { normalized_result: application } = z
-      .object({ normalized_result: javascriptApplicationAnalysisResultSchema })
-      .parse(output.json);
+    const application = parseApplicationResult(output.json);
     const { graph } = application;
     expect(
       graph.nodes.some((node) =>
@@ -967,9 +960,7 @@ cliTest(
       environment: silentCliEnv,
     });
     expect(output.exitCode).toBe(0);
-    const { normalized_result: application } = z
-      .object({ normalized_result: javascriptApplicationAnalysisResultSchema })
-      .parse(output.json);
+    const application = parseApplicationResult(output.json);
     const { graph } = application;
     const joins = graph.edges.filter(
       (edge) =>
@@ -1022,9 +1013,7 @@ cliTest(
       environment: silentCliEnv,
     });
     expect(output.exitCode, output.stderr).toBe(0);
-    const { normalized_result: application } = z
-      .object({ normalized_result: javascriptApplicationAnalysisResultSchema })
-      .parse(output.json);
+    const application = parseApplicationResult(output.json);
     expect(application.summary.ipc.paired_renderer_transmissions).toBe(0);
     expect(
       application.summary.ipc.ambiguous_renderer_transmissions,
@@ -1058,9 +1047,7 @@ cliTest(
       environment: silentCliEnv,
     });
     expect(competing.exitCode, competing.stderr).toBe(0);
-    const { normalized_result: competingApplication } = z
-      .object({ normalized_result: javascriptApplicationAnalysisResultSchema })
-      .parse(competing.json);
+    const competingApplication = parseApplicationResult(competing.json);
     expect(
       competingApplication.graph.edges.some(
         (edge) =>
@@ -1090,9 +1077,7 @@ cliTest(
       environment: silentCliEnv,
     });
     expect(output.exitCode).toBe(0);
-    const { normalized_result: application } = z
-      .object({ normalized_result: javascriptApplicationAnalysisResultSchema })
-      .parse(output.json);
+    const application = parseApplicationResult(output.json);
     const observations = application.graph.nodes.flatMap(
       (node) => node.observations,
     );

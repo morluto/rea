@@ -58,6 +58,9 @@ const analysisEnvelopeSchema = z.object({
   normalized_result: javascriptApplicationAnalysisResultSchema,
 });
 
+export const parseApplicationResult = (document: unknown) =>
+  analysisEnvelopeSchema.parse(document).normalized_result;
+
 /** Analyze a path through the default CLI or MCP format detection. */
 export const analyzeJavaScriptPath = async (
   surface: "CLI" | "stdio MCP",
@@ -69,15 +72,14 @@ export const analyzeJavaScriptPath = async (
       arguments: ["analyze-javascript-application", path, "--json"],
     });
     expect(response.exitCode, response.stderr).toBe(0);
-    return analysisEnvelopeSchema.parse(response.json).normalized_result;
+    return parseApplicationResult(response.json);
   }
   const { call } = await connectLocalToolsMcp();
   const response = await call("analyze_javascript_application", {
     input_path: path,
   });
   expect(response.isError, JSON.stringify(response)).not.toBe(true);
-  return analysisEnvelopeSchema.parse(response.structuredContent)
-    .normalized_result;
+  return parseApplicationResult(response.structuredContent);
 };
 
 /**
@@ -122,7 +124,7 @@ export const analyzeJavaScriptDirectory = async (
     expect(response.isError, JSON.stringify(response)).not.toBe(true);
     document = response.structuredContent;
   }
-  return analysisEnvelopeSchema.parse(document).normalized_result;
+  return parseApplicationResult(document);
 };
 
 export const compareJavaScriptApplicationVersions = async (
