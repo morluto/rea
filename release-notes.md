@@ -1018,6 +1018,7 @@
 * **mcp:** reuse sensitive-count capture fixtures ([#15868](https://github.com/morluto/rea/issues/15868)) ([7cfbdb0](https://github.com/morluto/rea/commit/7cfbdb058b74910fda9206017e50f56b36ed53a5))
 * **mcp:** share artifact client setup ([#16234](https://github.com/morluto/rea/issues/16234)) ([01ebd15](https://github.com/morluto/rea/commit/01ebd15b6c4703438f8640c8ec44b94cbf71d2b9))
 * **mcp:** share artifact comparison fixture setup ([#16162](https://github.com/morluto/rea/issues/16162)) ([2d9a339](https://github.com/morluto/rea/commit/2d9a339afd23172af33d2305cd45de52952e7746))
+* **mcp:** share complete browser capture assertions ([#16520](https://github.com/morluto/rea/issues/16520)) ([56d2fc1](https://github.com/morluto/rea/commit/56d2fc1138699a2cd4d78c40b24437449b2d7fba))
 * **mcp:** share evidence server handshake setup ([#16237](https://github.com/morluto/rea/issues/16237)) ([b3ad7ec](https://github.com/morluto/rea/commit/b3ad7ec381ec793381f9bb736513dad7d31ec03b))
 * **mcp:** share global registration client fixtures ([#15690](https://github.com/morluto/rea/issues/15690)) ([89fbd96](https://github.com/morluto/rea/commit/89fbd96bb90fa15a9129aaba31696796c1512fc0))
 * **mcp:** share LabVIEW retained page fixtures ([#16362](https://github.com/morluto/rea/issues/16362)) ([6cf887e](https://github.com/morluto/rea/commit/6cf887e72dae692955742908d6d6e78463aad2a0))
