@@ -724,6 +724,18 @@ const inspectClassWithFields = (fields: JsonValue[]) =>
     { loaded: {} as never, engine },
   );
 
+const inspectDexStaticValue = (dex_static_value: JsonValue) =>
+  inspectClassWithFields([
+    {
+      name: "VALUE",
+      raw_name: "VALUE",
+      type: "int",
+      dex_type: "I",
+      def_pos: 0,
+      dex_static_value,
+    },
+  ]);
+
 it("reports DEX static values of static final fields without a static initializer", async () => {
   const result = await inspectClassWithFields(constantFields);
   expect(result).toMatchObject({
@@ -761,24 +773,15 @@ it.each([
 ])(
   "refuses a lossy or unsupported DEX static value $type",
   async (dex_static_value) => {
-    await expect(
-      inspectClassWithFields([
-        {
-          name: "VALUE",
-          raw_name: "VALUE",
-          type: "int",
-          dex_type: "I",
-          def_pos: 0,
-          dex_static_value,
-        },
-      ]),
-    ).rejects.toMatchObject({
-      _tag: "AnalysisOutputError",
-      operation: "inspect_android_class",
-      message: expect.stringContaining(
-        "JADX class summary failed or was malformed",
-      ),
-    });
+    await expect(inspectDexStaticValue(dex_static_value)).rejects.toMatchObject(
+      {
+        _tag: "AnalysisOutputError",
+        operation: "inspect_android_class",
+        message: expect.stringContaining(
+          "JADX class summary failed or was malformed",
+        ),
+      },
+    );
   },
 );
 
@@ -805,16 +808,7 @@ it.each([
   "accepts the boundary DEX static value $type $value",
   async (dex_static_value) => {
     await expect(
-      inspectClassWithFields([
-        {
-          name: "VALUE",
-          raw_name: "VALUE",
-          type: "int",
-          dex_type: "I",
-          def_pos: 0,
-          dex_static_value,
-        },
-      ]),
+      inspectDexStaticValue(dex_static_value),
     ).resolves.toMatchObject({ fields: [{ dex_static_value }] });
   },
 );
@@ -835,18 +829,9 @@ it.each([
 ])(
   "refuses an out-of-range DEX static value $type $value",
   async (dex_static_value) => {
-    await expect(
-      inspectClassWithFields([
-        {
-          name: "VALUE",
-          raw_name: "VALUE",
-          type: "int",
-          dex_type: "I",
-          def_pos: 0,
-          dex_static_value,
-        },
-      ]),
-    ).rejects.toThrow("JADX class summary failed or was malformed");
+    await expect(inspectDexStaticValue(dex_static_value)).rejects.toThrow(
+      "JADX class summary failed or was malformed",
+    );
   },
 );
 

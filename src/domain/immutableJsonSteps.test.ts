@@ -4,6 +4,7 @@ import {
   immutableJsonSnapshotMember,
   isImmutableJsonSnapshot,
 } from "./immutableJson.js";
+import { proxySnapshotFixture } from "./immutableJson.fixture.js";
 import { jsonValueValidationIssue, type JsonValue } from "./jsonValue.js";
 
 const complete = <Value>(steps: Iterator<void, Value>): Value => {
@@ -93,16 +94,7 @@ describe("cooperative owned snapshot sealing", () => {
   });
 
   it("never authenticates roots containing proxies or invokes their traps", () => {
-    let reflected = false;
-    const proxy = new Proxy(
-      { value: 1 },
-      {
-        getPrototypeOf() {
-          reflected = true;
-          throw new Error("must not reflect on a proxy");
-        },
-      },
-    );
+    const { proxy, reflected } = proxySnapshotFixture();
     const root = { child: proxy };
     for (const input of [proxy, root]) {
       expect(() => complete(freezeOwnedJsonSnapshotSteps(input))).toThrow(
@@ -111,6 +103,6 @@ describe("cooperative owned snapshot sealing", () => {
       expect(isImmutableJsonSnapshot(input)).toBe(false);
       expect(immutableJsonSnapshotMember(input, "child")).toBeUndefined();
     }
-    expect(reflected).toBe(false);
+    expect(reflected()).toBe(false);
   });
 });

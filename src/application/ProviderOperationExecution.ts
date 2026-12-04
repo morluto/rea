@@ -158,7 +158,7 @@ export const artifactFailureObservation = (failure: AnalysisError) =>
 export const retainProjectedArtifactObservation = (
   failure: AnalysisError,
   source: AnalysisPartialObservation | undefined,
-  evidence: Evidence,
+  evidence: AnalysisPartialObservation,
   includeEmptyOwners = true,
 ): void => {
   for (
@@ -176,7 +176,7 @@ export const retainProjectedArtifactObservation = (
 /** Use the admitted Evidence on every failure retaining the same report. */
 export const retainCompletedArtifactEvidence = (
   error: AnalysisError,
-  evidence: Evidence,
+  evidence: AnalysisPartialObservation,
 ): void => {
   const source = error.partialObservation;
   if (source !== undefined)

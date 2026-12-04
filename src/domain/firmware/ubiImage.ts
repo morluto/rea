@@ -1880,59 +1880,50 @@ const appendErasedRange = (
   ranges.push({ start, end });
 };
 
-const mergeErasedRanges = (
-  left: readonly UbiErasedRange[],
-  right: readonly UbiErasedRange[],
-): UbiErasedRange[] => {
+const mergeSorted = <Item>(
+  left: readonly Item[],
+  right: readonly Item[],
+  key: (item: Item) => number,
+  append: (merged: Item[], item: Item) => void,
+): Item[] => {
   if (left.length === 0) return [...right];
   if (right.length === 0) return [...left];
-  const merged: UbiErasedRange[] = [];
+  const merged: Item[] = [];
   let leftIndex = 0;
   let rightIndex = 0;
-  while (leftIndex < left.length && rightIndex < right.length) {
-    const next =
-      left[leftIndex]!.start <= right[rightIndex]!.start
-        ? left[leftIndex++]!
-        : right[rightIndex++]!;
-    appendErasedRange(merged, next.start, next.end);
-  }
-  while (leftIndex < left.length) {
-    const next = left[leftIndex++]!;
-    appendErasedRange(merged, next.start, next.end);
-  }
-  while (rightIndex < right.length) {
-    const next = right[rightIndex++]!;
-    appendErasedRange(merged, next.start, next.end);
+  while (leftIndex < left.length || rightIndex < right.length) {
+    const takeLeft =
+      rightIndex === right.length ||
+      (leftIndex < left.length &&
+        key(left[leftIndex]!) <= key(right[rightIndex]!));
+    append(merged, takeLeft ? left[leftIndex++]! : right[rightIndex++]!);
   }
   return merged;
 };
 
+const mergeErasedRanges = (
+  left: readonly UbiErasedRange[],
+  right: readonly UbiErasedRange[],
+): UbiErasedRange[] =>
+  mergeSorted(
+    left,
+    right,
+    ({ start }) => start,
+    (merged, { start, end }) => appendErasedRange(merged, start, end),
+  );
+
 const mergeSortedNumbers = (
   left: readonly number[],
   right: readonly number[],
-): number[] => {
-  if (left.length === 0) return [...right];
-  if (right.length === 0) return [...left];
-  const merged: number[] = [];
-  let leftIndex = 0;
-  let rightIndex = 0;
-  while (leftIndex < left.length && rightIndex < right.length) {
-    const next =
-      left[leftIndex]! <= right[rightIndex]!
-        ? left[leftIndex++]!
-        : right[rightIndex++]!;
-    if (merged.at(-1) !== next) merged.push(next);
-  }
-  while (leftIndex < left.length) {
-    const next = left[leftIndex++]!;
-    if (merged.at(-1) !== next) merged.push(next);
-  }
-  while (rightIndex < right.length) {
-    const next = right[rightIndex++]!;
-    if (merged.at(-1) !== next) merged.push(next);
-  }
-  return merged;
-};
+): number[] =>
+  mergeSorted(
+    left,
+    right,
+    (offset) => offset,
+    (merged, offset) => {
+      if (merged.at(-1) !== offset) merged.push(offset);
+    },
+  );
 
 const verifyErasedPebBodies = async (
   ctx: UbiParseContext,

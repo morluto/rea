@@ -4,8 +4,7 @@ import { join } from "node:path";
 import { expect } from "vitest";
 import { contractNamed } from "../../src/cli/contractCliDescription.js";
 import { MAVEN_GRADLE_METADATA_TOOL_CONTRACTS } from "../../src/contracts/java/mavenGradleMetadataToolContracts.js";
-import { SESSION_TOOL_CONTRACTS } from "../../src/contracts/sessionToolContracts.js";
-import { parseEvidenceBundle } from "../../src/domain/evidenceBundle.js";
+import { parseMcpEvidenceBundle } from "../fixtures/mcpEvidenceBundle.js";
 import { parseMcpToolError } from "../fixtures/mcpToolError.js";
 import {
   gradleModuleFixture,
@@ -14,16 +13,36 @@ import {
   qualifiedMavenPropertiesFixture,
 } from "../../src/java/MavenGradleMetadata.fixture.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
-import { cliTest } from "../support/cli/cliFixture.js";
+import { cliTest, type TestCli } from "../support/cli/cliFixture.js";
+
+const inspectMetadataJson = (cli: TestCli, path: string) =>
+  cli.run({ arguments: ["inspect-maven-gradle-metadata", path, "--json"] });
 
 const outputSchema = contractNamed(
   MAVEN_GRADLE_METADATA_TOOL_CONTRACTS,
   "inspect_maven_gradle_metadata",
 ).outputSchema;
-const bundleOutputSchema = contractNamed(
-  SESSION_TOOL_CONTRACTS,
-  "get_evidence_bundle",
-).outputSchema;
+const checkRetainedMavenEvidence = async (
+  cli: TestCli,
+  path: string,
+  report: ReturnType<typeof outputSchema.parse>["normalized_result"],
+) => {
+  const call = await cli.sharedMcpCall?.();
+  if (call === undefined) throw new Error("Expected a stdio MCP session");
+  const response = await call("inspect_maven_gradle_metadata", { path });
+  expect(response.isError, JSON.stringify(response)).not.toBe(true);
+  const evidence = outputSchema.parse(response.structuredContent);
+  expect(evidence.normalized_result).toEqual(report);
+  const retained = await call("get_evidence_bundle", { detail: "complete" });
+  expect(retained.isError, JSON.stringify(retained)).not.toBe(true);
+  const bundle = parseMcpEvidenceBundle(retained);
+  expect(
+    bundle.records.find(
+      (record) => record.evidence_id === evidence.evidence_id,
+    ),
+  ).toEqual(evidence);
+  return { response, retained };
+};
 
 cliTest(
   "refuses a POM at report_limits.xml_nodes and reports it when raised through CLI and MCP",
@@ -85,9 +104,7 @@ cliTest(
     const path = join(root, "pom.xml");
     const bytes = Buffer.from(mavenPropertyValuesFixture);
     await writeFile(path, bytes);
-    const result = await cli.run({
-      arguments: ["inspect-maven-gradle-metadata", path, "--json"],
-    });
+    const result = await inspectMetadataJson(cli, path);
     expect(result.exitCode, result.stdout + result.stderr).toBe(0);
     const cliEvidence = outputSchema.parse(result.json);
     const report = cliEvidence.normalized_result;
@@ -146,22 +163,11 @@ cliTest(
       status: "complete",
       examined_bytes: bytes.length,
     });
-    const call = await cli.sharedMcpCall?.();
-    if (call === undefined) throw new Error("Expected a stdio MCP session");
-    const response = await call("inspect_maven_gradle_metadata", { path });
-    expect(response.isError, JSON.stringify(response)).not.toBe(true);
-    const evidence = outputSchema.parse(response.structuredContent);
-    expect(evidence.normalized_result).toEqual(report);
-    const retained = await call("get_evidence_bundle", { detail: "complete" });
-    expect(retained.isError, JSON.stringify(retained)).not.toBe(true);
-    const bundle = parseEvidenceBundle(
-      bundleOutputSchema.parse(retained.structuredContent).result,
+    const { response, retained } = await checkRetainedMavenEvidence(
+      cli,
+      path,
+      report,
     );
-    expect(
-      bundle.records.find(
-        (record) => record.evidence_id === evidence.evidence_id,
-      ),
-    ).toEqual(evidence);
     expect(JSON.stringify([cliEvidence, response, retained])).not.toContain(
       "fixture-password",
     );
@@ -183,9 +189,7 @@ cliTest(
         ),
     );
     await writeFile(path, bytes);
-    const result = await cli.run({
-      arguments: ["inspect-maven-gradle-metadata", path, "--json"],
-    });
+    const result = await inspectMetadataJson(cli, path);
     expect(result.exitCode, result.stdout + result.stderr).toBe(0);
     const cliEvidence = outputSchema.parse(result.json);
     const report = cliEvidence.normalized_result;
@@ -219,22 +223,7 @@ cliTest(
       bytes: bytes.length,
       sha256: createHash("sha256").update(bytes).digest("hex"),
     });
-    const call = await cli.sharedMcpCall?.();
-    if (call === undefined) throw new Error("Expected a stdio MCP session");
-    const response = await call("inspect_maven_gradle_metadata", { path });
-    expect(response.isError, JSON.stringify(response)).not.toBe(true);
-    const evidence = outputSchema.parse(response.structuredContent);
-    expect(evidence.normalized_result).toEqual(report);
-    const retained = await call("get_evidence_bundle", { detail: "complete" });
-    expect(retained.isError, JSON.stringify(retained)).not.toBe(true);
-    const bundle = parseEvidenceBundle(
-      bundleOutputSchema.parse(retained.structuredContent).result,
-    );
-    expect(
-      bundle.records.find(
-        (record) => record.evidence_id === evidence.evidence_id,
-      ),
-    ).toEqual(evidence);
+    await checkRetainedMavenEvidence(cli, path, report);
     expect((await readFile(path)).equals(bytes)).toBe(true);
   },
 );
@@ -246,9 +235,7 @@ cliTest(
     const path = join(root, "pom.xml");
     const source = `<project><modelVersion>4.0.0</modelVersion><parent><groupId>example</groupId><artifactId>parent</artifactId><version>1</version></parent></project>`;
     await writeFile(path, source);
-    const result = await cli.run({
-      arguments: ["inspect-maven-gradle-metadata", path, "--json"],
-    });
+    const result = await inspectMetadataJson(cli, path);
     expect(result.exitCode, result.stderr).toBe(0);
     const expected = [
       {
@@ -285,22 +272,7 @@ cliTest(
       coverage: { examined_bytes: Buffer.byteLength(source) },
       unresolved: expected,
     });
-    const call = await cli.sharedMcpCall?.();
-    if (call === undefined) throw new Error("Expected a stdio MCP session");
-    const response = await call("inspect_maven_gradle_metadata", { path });
-    expect(response.isError, JSON.stringify(response)).not.toBe(true);
-    const evidence = outputSchema.parse(response.structuredContent);
-    expect(evidence.normalized_result).toEqual(cliEvidence.normalized_result);
-    const retained = await call("get_evidence_bundle", { detail: "complete" });
-    expect(retained.isError, JSON.stringify(retained)).not.toBe(true);
-    const bundle = parseEvidenceBundle(
-      bundleOutputSchema.parse(retained.structuredContent).result,
-    );
-    expect(
-      bundle.records.find(
-        (record) => record.evidence_id === evidence.evidence_id,
-      ),
-    ).toEqual(evidence);
+    await checkRetainedMavenEvidence(cli, path, cliEvidence.normalized_result);
   },
 );
 
@@ -455,9 +427,7 @@ cliTest(
         detail: "complete",
       });
       expect(retained.isError, JSON.stringify(retained)).not.toBe(true);
-      const bundle = parseEvidenceBundle(
-        bundleOutputSchema.parse(retained.structuredContent).result,
-      );
+      const bundle = parseMcpEvidenceBundle(retained);
       for (const evidence of observed)
         expect(
           bundle.records.find(
@@ -486,9 +456,7 @@ cliTest(
       "utf8",
     );
     await writeFile(path, bytes);
-    const result = await cli.run({
-      arguments: ["inspect-maven-gradle-metadata", path, "--json"],
-    });
+    const result = await inspectMetadataJson(cli, path);
     expect(result.exitCode, result.stderr).toBe(0);
     const evidence = outputSchema.parse(result.json);
     const report = evidence.normalized_result;
@@ -523,9 +491,7 @@ cliTest(
     const path = join(root, "demo-1.2.3.module");
     const version = "[2.17\u00a0beta,2.18)";
     await writeFile(path, gradleModuleFixture.replace("[2.17,2.18)", version));
-    const result = await cli.run({
-      arguments: ["inspect-maven-gradle-metadata", path, "--json"],
-    });
+    const result = await inspectMetadataJson(cli, path);
     expect(result.exitCode, result.stderr).toBe(0);
     const report = outputSchema.parse(result.json).normalized_result;
     expect(report.format).toBe("gradle-module");
@@ -579,9 +545,7 @@ cliTest("reads a Maven 4.1.0 model POM", async ({ cli }) => {
 </project>
 `,
   );
-  const result = await cli.run({
-    arguments: ["inspect-maven-gradle-metadata", path, "--json"],
-  });
+  const result = await inspectMetadataJson(cli, path);
   expect(result.exitCode, result.stdout + result.stderr).toBe(0);
   const report = outputSchema.parse(result.json).normalized_result;
   expect(report.format).toBe("maven-pom");
@@ -626,9 +590,7 @@ cliTest.for([
   const root = await createTestTempDirectory("rea-maven-cli-encoding-");
   const path = join(root, "pom.xml");
   await writeFile(path, bytes);
-  const result = await cli.run({
-    arguments: ["inspect-maven-gradle-metadata", path, "--json"],
-  });
+  const result = await inspectMetadataJson(cli, path);
   expect(result.exitCode, result.stdout + result.stderr).toBe(0);
   const report = outputSchema.parse(result.json).normalized_result;
   expect(report.coordinates).toMatchObject({
@@ -651,9 +613,7 @@ cliTest(
     const root = await createTestTempDirectory("rea-maven-cli-cp1252-");
     const path = join(root, "pom.xml");
     await writeFile(path, Buffer.from(encodedPom("windows-1252"), "latin1"));
-    const result = await cli.run({
-      arguments: ["inspect-maven-gradle-metadata", path, "--json"],
-    });
+    const result = await inspectMetadataJson(cli, path);
     expect(result.exitCode).toBe(1);
     expect(result.json).toMatchObject({
       code: "unsupported_target",
@@ -674,9 +634,7 @@ cliTest(
     const path = join(root, "notes.txt");
     const foreign = Buffer.from("hello world\n", "utf8");
     await writeFile(path, foreign);
-    const result = await cli.run({
-      arguments: ["inspect-maven-gradle-metadata", path, "--json"],
-    });
+    const result = await inspectMetadataJson(cli, path);
     expect(result.exitCode).toBe(1);
     expect(result.json).toMatchObject({
       code: "unsupported_target",
@@ -732,9 +690,7 @@ cliTest.for([
         },
       },
     };
-    const result = await cli.run({
-      arguments: ["inspect-maven-gradle-metadata", path, "--json"],
-    });
+    const result = await inspectMetadataJson(cli, path);
     expect(result.exitCode).toBe(1);
     expect(result.json).toMatchObject(expected);
     const call = await cli.sharedMcpCall?.();
