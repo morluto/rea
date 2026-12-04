@@ -68,6 +68,25 @@ describe("compiled script verdict", () => {
     });
     expect(parsed.success).toBe(false);
   });
+
+  it("rejects a verdict whose basis contradicts its payloads", () => {
+    const expected = classifyCompiledScript({
+      autohotkey_scripts: [],
+      autoit_containers: [container],
+      packer_sections: [],
+    });
+    const parsed = autoitAutohotkeySchema.safeParse({
+      artifact: { path: "/a.exe", sha256: "0".repeat(64), bytes: 24 },
+      format: "pe",
+      architecture: "x86",
+      verdict: { ...expected, basis: "WRONG BASIS INVENTED" },
+      autohotkey_scripts: [],
+      autoit_containers: [container],
+      packer_sections: [],
+      limitations: ["bounded"],
+    });
+    expect(parsed.success).toBe(false);
+  });
 });
 
 describe("AutoHotkey script payload", () => {
@@ -83,6 +102,15 @@ describe("AutoHotkey script payload", () => {
       encoding: "utf-8",
       text: body,
     });
+  });
+
+  it("reads a compiler line terminated by EOF or a lone CR", () => {
+    expect(
+      readAutohotkeyScript(Buffer.from("; <COMPILER: v1.1.37.01>")),
+    ).toMatchObject({ compiler_version: "1.1.37.01" });
+    expect(
+      readAutohotkeyScript(Buffer.from("; <COMPILER: v1.1.37.01>\rMsgBox")),
+    ).toMatchObject({ compiler_version: "1.1.37.01" });
   });
 
   it("keeps text without a compiler line and withholds non-UTF-8 text", () => {

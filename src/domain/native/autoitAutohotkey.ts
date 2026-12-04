@@ -22,7 +22,7 @@ export const AUTOHOTKEY_SCRIPT_RESOURCE_ID = 1;
 export const AUTOIT_SCRIPT_RESOURCE_NAME = "SCRIPT";
 /** The first line Ahk2Exe writes before the compiled script. */
 export const AUTOHOTKEY_COMPILER_LINE =
-  /^; <COMPILER: v([0-9][0-9A-Za-z.+-]{0,31})>\r?\n/;
+  /^; <COMPILER: v([0-9][0-9A-Za-z.+-]{0,31})>(?:\r\n|\r|\n|$)/;
 /** Bytes that hold a UTF-8 signature and the longest compiler line. */
 export const AUTOHOTKEY_COMPILER_PROBE_BYTES = 64;
 /** AU3 container magic: 16 fixed bytes then `AU3!`; a 4-byte subtype follows. */
@@ -132,6 +132,7 @@ export const autoitAutohotkeySchema = autoitAutohotkeyFieldsSchema.superRefine(
     if (
       expected.status !== report.verdict.status ||
       expected.compiler !== report.verdict.compiler ||
+      expected.basis !== report.verdict.basis ||
       expected.unknown_reason !== report.verdict.unknown_reason
     )
       context.addIssue({
