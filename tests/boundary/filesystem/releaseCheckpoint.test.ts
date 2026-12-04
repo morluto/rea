@@ -142,7 +142,11 @@ const releaseSeed = (versioning?: string): Promise<ReleaseSeed> => {
       "2026-01-03T00:00:00Z",
     );
     const releasedSha = await git(directory, ["rev-parse", "HEAD"]);
-    await git(directory, ["tag", "rea-agents-5.0.0"]);
+    await git(directory, ["config", "--local", "tag.gpgsign", "true"]);
+    await git(directory, ["-c", "core.editor=true", "tag", "rea-agents-5.0.0"]);
+    expect(
+      await git(directory, ["cat-file", "-t", "refs/tags/rea-agents-5.0.0"]),
+    ).toBe("commit");
     await git(directory, ["switch", "main"]);
     return { directory, releasedSha };
   })();
