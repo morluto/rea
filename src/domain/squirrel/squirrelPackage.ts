@@ -298,7 +298,6 @@ export type ParsedReleaseEntry = Omit<SquirrelReleaseEntry, "check">;
 
 const ENTRY = /^([0-9a-fA-F]{40})\s+(\S+)\s+(\d+)\r*$/u;
 const STAGING = /#\s+(\d{1,3})%$/u;
-const COMMENT = /\s*#.*$/u;
 
 /**
  * Parse RELEASES text the way Squirrel's ReleaseEntry does: a trailing
@@ -315,9 +314,14 @@ export const parseSquirrelReleases = (
   const malformedLines: number[] = [];
   const lines = text.replace(/^﻿/u, "").split("\n");
   for (const [index, raw] of lines.entries()) {
-    const line = raw.replace(/\r+$/u, "");
+    // Trailing CRs and the comment are cut by index: a regex that retries a
+    // long CR or whitespace run at every position is quadratic.
+    let end = raw.length;
+    while (end > 0 && raw.charCodeAt(end - 1) === 0x0d) end -= 1;
+    const line = raw.slice(0, end);
     const staging = STAGING.exec(line.trimEnd());
-    const content = line.replace(COMMENT, "").trim();
+    const hash = line.indexOf("#");
+    const content = (hash === -1 ? line : line.slice(0, hash)).trim();
     if (content === "") continue;
     const match = ENTRY.exec(content);
     const size = match === null ? undefined : Number(match[3]);
@@ -353,9 +357,16 @@ export const squirrelPackageLayout = (
   SquirrelPackageEntry,
   "flavor" | "app_root" | "app_files" | "electron" | "delta_parts"
 > => {
-  const selected = SQUIRREL_APP_ROOTS.find(({ root }) =>
-    contents.some((member) => member.path.toLowerCase().startsWith(root)),
-  );
+  // One pass lowercases each path and finds the first app root convention
+  // any member uses; a second collects that root's facts.
+  const lower = contents.map((member) => member.path.toLowerCase());
+  const roots: readonly (typeof SQUIRREL_APP_ROOTS)[number][] =
+    SQUIRREL_APP_ROOTS;
+  let rootIndex = roots.length;
+  for (const path of lower)
+    for (let index = 0; index < rootIndex; index += 1)
+      if (path.startsWith(roots[index]!.root)) rootIndex = index;
+  const selected = roots[rootIndex];
   if (selected === undefined)
     return {
       flavor: "unknown",
@@ -365,45 +376,43 @@ export const squirrelPackageLayout = (
       delta_parts: [],
     };
   const { root, flavor } = selected;
-  const appFiles = contents.filter((member) =>
-    member.path.toLowerCase().startsWith(root),
-  );
-  const prefix = (path: string) => path.slice(0, root.length);
-  const find = (relative: string) =>
-    appFiles.find(
-      (member) => member.path.slice(root.length).toLowerCase() === relative,
-    )?.path ?? null;
-  const asar = find("resources/app.asar");
-  const appDirectoryMember = appFiles.find((member) =>
-    member.path.slice(root.length).toLowerCase().startsWith("resources/app/"),
-  );
-  const appDirectory =
-    appDirectoryMember === undefined
-      ? null
-      : `${prefix(appDirectoryMember.path)}${appDirectoryMember.path.slice(root.length, root.length + "resources/app/".length)}`;
-  const packageJson = find("resources/app/package.json");
-  // Only a delta package's members are patch parts; a full package can ship
-  // its own `.diff` or `.shasum` files.
-  const deltaParts = (kind === "delta" ? appFiles : []).flatMap((member) => {
+  const appFiles: { path: string; uncompressed_size: number | null }[] = [];
+  const deltaParts: SquirrelPackageEntry["delta_parts"][number][] = [];
+  let asar: string | null = null;
+  let packageJson: string | null = null;
+  let appDirectory: string | null = null;
+  for (const [index, member] of contents.entries()) {
+    const path = lower[index]!;
+    if (!path.startsWith(root)) continue;
+    appFiles.push({
+      path: member.path,
+      uncompressed_size: member.uncompressed_size,
+    });
+    const relative = path.slice(root.length);
+    if (asar === null && relative === "resources/app.asar") asar = member.path;
+    if (packageJson === null && relative === "resources/app/package.json")
+      packageJson = member.path;
+    if (appDirectory === null && relative.startsWith("resources/app/"))
+      appDirectory = member.path.slice(
+        0,
+        root.length + "resources/app/".length,
+      );
+    // Only a delta package's members are patch parts; a full package can
+    // ship its own `.diff` or `.shasum` files.
+    if (kind !== "delta") continue;
     const part = squirrelDeltaPart(member.path);
-    return part === undefined
-      ? []
-      : [
-          {
-            path: member.path,
-            kind: part.kind,
-            target: part.target,
-            uncompressed_size: member.uncompressed_size,
-          },
-        ];
-  });
+    if (part !== undefined)
+      deltaParts.push({
+        path: member.path,
+        kind: part.kind,
+        target: part.target,
+        uncompressed_size: member.uncompressed_size,
+      });
+  }
   return {
     flavor,
     app_root: root,
-    app_files: appFiles.map((member) => ({
-      path: member.path,
-      uncompressed_size: member.uncompressed_size,
-    })),
+    app_files: appFiles,
     electron:
       asar === null && appDirectory === null
         ? null
