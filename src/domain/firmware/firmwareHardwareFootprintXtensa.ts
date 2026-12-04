@@ -11,6 +11,7 @@ import {
   type FootprintArchitectureCandidate,
   type FootprintMmioAperture,
 } from "./firmwareHardwareFootprint.js";
+import type { NonRiscvScanResult } from "./firmwareHardwareFootprintM68k.js";
 import type { SubsystemFlags } from "./firmwareHardwareFootprintRiscv.js";
 import {
   buildRiscvFootprintCandidates,
@@ -403,25 +404,35 @@ export const appendStreamCandidates = (
 };
 
 export const resolveStreamExaminedBytes = (
-  nonRiscvConsumedBytes: number | null,
+  nonRiscvResult: NonRiscvScanResult | null,
   architectureHint: FootprintArchitecture | null,
   discovery: StreamDiscovery,
   finalArch: FootprintArchitecture | null,
-): number => {
+): NonRiscvScanResult => {
   const rvConsumed =
     discovery.riscvConsumedBytesOverride ??
     selectActiveRiscvSummary(discovery.riscv, finalArch)?.consumedBytes ??
     0;
   if (finalArch === "riscv32" || finalArch === "riscv64") {
-    return rvConsumed;
+    return {
+      examinedBytes: rvConsumed,
+      endOffset: rvConsumed,
+      unexaminedGap: null,
+    };
   }
   if (finalArch === "xtensa") {
-    return discovery.xtensaConsumedBytes;
+    return {
+      examinedBytes: discovery.xtensaConsumedBytes,
+      endOffset: discovery.xtensaConsumedBytes,
+      unexaminedGap: null,
+    };
   }
   if (finalArch !== null) {
-    return nonRiscvConsumedBytes ?? 0;
+    return (
+      nonRiscvResult ?? { examinedBytes: 0, endOffset: 0, unexaminedGap: null }
+    );
   }
-  let examined = Math.max(nonRiscvConsumedBytes ?? 0, rvConsumed);
+  let examined = Math.max(nonRiscvResult?.examinedBytes ?? 0, rvConsumed);
   if (
     (architectureHint === "xtensa" ||
       (discovery.xtensaSignals >= 2 && discovery.espPeripheralSeen)) &&
@@ -429,5 +440,5 @@ export const resolveStreamExaminedBytes = (
   ) {
     examined = discovery.xtensaConsumedBytes;
   }
-  return examined;
+  return { examinedBytes: examined, endOffset: examined, unexaminedGap: null };
 };

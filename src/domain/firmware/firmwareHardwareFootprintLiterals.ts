@@ -1,6 +1,10 @@
 import { readUint16At, readUint32At } from "../binaryContainer.js";
 import type { FootprintArchitecture } from "./firmwareHardwareFootprint.js";
-import { scanM68kAbsoluteLongSteps } from "./firmwareHardwareFootprintM68k.js";
+import {
+  scanM68kAbsoluteLongSteps,
+  type M68kVectorLayout,
+  type NonRiscvScanResult,
+} from "./firmwareHardwareFootprintM68k.js";
 import {
   type PoolByteBitset,
   collectA32CandidatesSteps,
@@ -276,20 +280,11 @@ export function* collectIsaPoolAddressesSteps(options: {
   return null;
 }
 
-export const resolveM68kCodeStartOffset = (
-  entryHex: string | null,
-  baseHex: string | null,
-  hasVectorTable: boolean,
-  scanLength: number,
-): number => {
-  if (entryHex !== null && baseHex !== null) {
-    const rel = BigInt(entryHex) - BigInt(baseHex);
-    if (rel >= 0n && rel <= BigInt(scanLength) && (rel & 1n) === 0n) {
-      return Number(rel);
-    }
-  }
-  return hasVectorTable && scanLength >= 16 ? 16 : 0;
-};
+const zeroGapResult = (bytes: number): NonRiscvScanResult => ({
+  examinedBytes: bytes,
+  endOffset: bytes,
+  unexaminedGap: null,
+});
 
 export const isLiteralPoolFootprintArch = (
   arch: FootprintArchitecture | null,
@@ -300,31 +295,26 @@ export function* collectNonRiscvFootprintAddressesSteps(options: {
   readonly arch: FootprintArchitecture | null;
   readonly scanBytes: Buffer;
   readonly baseAddress32: number;
-  readonly m68kStartOffset: number;
+  readonly m68kLayout: M68kVectorLayout;
   readonly shouldStop: () => boolean;
   readonly onAddress: (addr: bigint) => void;
-}): Generator<"step", number | null, void> {
-  const {
-    arch,
-    scanBytes,
-    baseAddress32,
-    m68kStartOffset,
-    shouldStop,
-    onAddress,
-  } = options;
+}): Generator<"step", NonRiscvScanResult | null, void> {
+  const { arch, scanBytes, baseAddress32, m68kLayout, shouldStop, onAddress } =
+    options;
   if (isLiteralPoolFootprintArch(arch)) {
-    return yield* collectIsaPoolAddressesSteps({
+    const consumed = yield* collectIsaPoolAddressesSteps({
       isa: arch,
       scanBytes,
       baseAddress32,
       shouldStop,
       onAddress,
     });
+    return consumed === null ? null : zeroGapResult(consumed);
   }
   if (arch === "m68k") {
     return yield* scanM68kAbsoluteLongSteps({
       scanBytes,
-      startOffset: m68kStartOffset,
+      layout: m68kLayout,
       shouldStop,
       onAddress,
     });
@@ -347,7 +337,7 @@ export function* collectNonRiscvFootprintAddressesSteps(options: {
           onAddress,
         })) ?? 0)
       : 0;
-    return Math.max(thumbExamined, a32Examined);
+    return zeroGapResult(Math.max(thumbExamined, a32Examined));
   }
   return null;
 }

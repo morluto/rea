@@ -17,10 +17,12 @@ import {
   matchSocApertureRules,
 } from "./firmwareHardwareFootprintCatalog.js";
 import { probeLeadingVectorHeaders } from "./firmwareHardwareFootprintHeaders.js";
+import { collectNonRiscvFootprintAddressesSteps } from "./firmwareHardwareFootprintLiterals.js";
 import {
-  collectNonRiscvFootprintAddressesSteps,
-  resolveM68kCodeStartOffset,
-} from "./firmwareHardwareFootprintLiterals.js";
+  collectScanOmissions,
+  measureM68kVectorLayout,
+  type M68kVectorLayout,
+} from "./firmwareHardwareFootprintM68k.js";
 import type { SubsystemFlags } from "./firmwareHardwareFootprintRiscv.js";
 import {
   discoverRiscvStreamsSteps,
@@ -105,13 +107,15 @@ interface StreamScanState {
   readonly flags: SubsystemFlags;
   readonly effectiveArch: FootprintArchitecture | null;
   readonly baseAddress32: number;
-  readonly m68kStartOffset: number;
+  readonly m68kLayout: M68kVectorLayout;
   readonly imageRange: AddressRange | null;
   readonly maxApertures: number;
   readonly maxRepresentationBytes: number;
   reservedRepBytes: number;
   repBudgetExceeded: boolean;
   examinedBytes: number;
+  scanEndRel: number;
+  unexaminedGap: { readonly start: number; readonly end: number } | null;
   riscvMtvecAddress: bigint | null;
 }
 
@@ -207,10 +211,14 @@ const assembleFootprintReport = (
     0,
     options.artifactSizeBytes - options.scanOffset,
   );
-  if (state.examinedBytes < availableFromOffset) {
-    const msg = options.truncatedByScanBudget
-      ? `Scanned ${String(state.examinedBytes)} of ${String(availableFromOffset)} available byte(s) from offset ${String(options.scanOffset)} due to max_scan_bytes.`
-      : `Skipped ${String(availableFromOffset - state.examinedBytes)} trailing byte(s) at offset ${String(options.scanOffset + state.examinedBytes)} that did not form a complete instruction.`;
+  for (const msg of collectScanOmissions({
+    scanOffset: options.scanOffset,
+    availableFromOffset,
+    examinedBytes: state.examinedBytes,
+    scanEndRel: state.scanEndRel,
+    unexaminedGap: state.unexaminedGap,
+    truncatedByScanBudget: options.truncatedByScanBudget,
+  })) {
     coverageAcc.recordOmission(msg);
     limitations.push(msg);
   }
@@ -235,7 +243,7 @@ const assembleFootprintReport = (
     },
     scan_range: {
       start: options.scanOffset,
-      end: options.scanOffset + state.examinedBytes,
+      end: options.scanOffset + state.scanEndRel,
     },
     coverage: {
       status: coverageAcc.finalizeKnown(),
@@ -312,11 +320,11 @@ const collectArchitectureApertures = function* (
 ): Generator<"step", void, void> {
   const arch = state.effectiveArch;
   const shouldStop = () => state.repBudgetExceeded;
-  const nonRiscvConsumed = yield* collectNonRiscvFootprintAddressesSteps({
+  const nonRiscvResult = yield* collectNonRiscvFootprintAddressesSteps({
     arch,
     scanBytes: options.scanBytes,
     baseAddress32: state.baseAddress32,
-    m68kStartOffset: state.m68kStartOffset,
+    m68kLayout: state.m68kLayout,
     shouldStop,
     onAddress: (addr) => recordMmioAddress(state, addr),
   });
@@ -344,12 +352,15 @@ const collectArchitectureApertures = function* (
       },
     );
   }
-  state.examinedBytes = resolveStreamExaminedBytes(
-    nonRiscvConsumed,
+  const progress = resolveStreamExaminedBytes(
+    nonRiscvResult,
     options.architectureHint,
     discovery,
     arch,
   );
+  state.examinedBytes = progress.examinedBytes;
+  state.scanEndRel = progress.endOffset;
+  state.unexaminedGap = progress.unexaminedGap;
   applyRetainedMmioFlags(state.buckets, state.flags, state.effectiveArch);
 };
 
@@ -375,15 +386,17 @@ const createScanState = (
   const baseAddress32 = Number(
     ((topBase ?? 0n) + BigInt(options.scanOffset)) & 0xffff_ffffn,
   );
-  const m68kStartOffset =
-    options.scanOffset === 0
-      ? resolveM68kCodeStartOffset(
-          resolved.topCandidate?.entry_address ?? null,
-          topBaseHex,
-          flags.vectorTable,
-          options.scanBytes.length,
-        )
-      : 0;
+  const m68kLayout =
+    options.scanOffset === 0 && finalArch === "m68k"
+      ? measureM68kVectorLayout({
+          scanBytes: options.scanBytes,
+          baseAddress: topBase,
+          artifactSizeBytes: options.artifactSizeBytes,
+          hasVectorHeader:
+            resolved.topCandidate?.architecture === "m68k" &&
+            resolved.topCandidate.initial_stack_pointer !== null,
+        })
+      : { vectorTableBytes: 0, codeStartOffset: 0, skipCodeScan: false };
   return {
     buckets: new Map(),
     overflowPages: new Set(),
@@ -391,13 +404,15 @@ const createScanState = (
     flags,
     effectiveArch: finalArch,
     baseAddress32,
-    m68kStartOffset,
+    m68kLayout,
     imageRange: imageRangeFor(topBase, options.artifactSizeBytes),
     maxApertures: options.maxApertures,
     maxRepresentationBytes: options.maxRepresentationBytes,
     reservedRepBytes: resolved.initialReserved,
     repBudgetExceeded: false,
     examinedBytes: 0,
+    scanEndRel: 0,
+    unexaminedGap: null,
     riscvMtvecAddress:
       activeRv !== null && isRiscvCompatibleArch(finalArch)
         ? activeRv.mtvecAddress

@@ -1,0 +1,130 @@
+import { describe, expect, it } from "vitest";
+import { inspectFirmwareHardwareFootprint } from "./firmwareHardwareFootprintParser.js";
+
+describe("firmwareHardwareFootprint M68k vector table extent and handler coverage", () => {
+  it("scans M68k exception handlers placed before ResetPC without treating vector pointers as opcodes", () => {
+    // Base 0x0, ResetPC 0x800, BusError handler at 0x440 (after 256-slot 0x400 vector table)
+    const img = Buffer.alloc(0x900, 0);
+    img.writeUInt32BE(0x0020_0000, 0); // InitialSSP
+    img.writeUInt32BE(0x0000_0800, 4); // ResetPC = 0x800
+    img.writeUInt32BE(0x0000_0440, 8); // BusError = 0x440
+    img.writeUInt32BE(0x0000_0440, 12); // AddressError = 0x440
+    // Vector slot 64 (0x100) holds valid in-image handler 0x0000_23c0 in a larger image or 0x0000_0460;
+    // ensure vector words inside 0..0x3ff are NOT decoded as instructions:
+    img.writeUInt32BE(0x0000_0460, 0x100);
+    img.writeUInt16BE(0x4ab9, 0x440); // tst.l ($40001008).l
+    img.writeUInt32BE(0x4000_1008, 0x442);
+    img.writeUInt16BE(0x4e73, 0x446); // rte
+    img.writeUInt16BE(0x46fc, 0x800); // move.w #$2700, sr
+    img.writeUInt16BE(0x2700, 0x802);
+    img.writeUInt16BE(0x60fe, 0x804); // bra.s *
+    img.writeUInt16BE(0x4e71, 0x806); // nop (aligns remaining 0x0000_0000 words to 4 bytes)
+
+    const res = inspectFirmwareHardwareFootprint({
+      artifactPath: "/fw/m68k_early_handler.bin",
+      artifactSha256: "a".repeat(64),
+      artifactSizeBytes: img.length,
+      architectureHint: null,
+      baseAddressHint: null,
+      scanOffset: 0,
+      scanBytes: img,
+      truncatedByScanBudget: false,
+      maxApertures: 64,
+      maxRepresentationBytes: 1_048_576,
+    });
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    expect(res.value.architecture_candidates[0]).toMatchObject({
+      architecture: "m68k",
+      candidate_base_address: "0x0",
+      entry_address: "0x800",
+    });
+    expect(res.value.mmio_apertures).toEqual([
+      expect.objectContaining({
+        page_base_address: "0x40001000",
+        distinct_offsets: ["0x8"],
+      }),
+    ]);
+    expect(res.value.coverage).toEqual({
+      status: "complete",
+      examined_bytes: 0x900,
+      available_from_offset_bytes: 0x900,
+    });
+  });
+
+  it("scans compact M68k handlers before 0x400 and reports partial coverage when a 2-mod-4 handler leaves a gap", () => {
+    // 1) Compact 64-vector table (0x00..0xff), BusError handler at 0x100, ResetPC at 0x800
+    const compact = Buffer.alloc(0x820, 0);
+    compact.writeUInt32BE(0x0020_0000, 0);
+    compact.writeUInt32BE(0x0000_0800, 4);
+    compact.writeUInt32BE(0x0000_0100, 8);
+    compact.writeUInt32BE(0x0000_0100, 12);
+    compact.writeUInt16BE(0x4ab9, 0x100); // tst.l ($40002004).l
+    compact.writeUInt32BE(0x4000_2004, 0x102);
+    compact.writeUInt16BE(0x4e73, 0x106);
+
+    const compactRes = inspectFirmwareHardwareFootprint({
+      artifactPath: "/fw/m68k_compact_0x100.bin",
+      artifactSha256: "b".repeat(64),
+      artifactSizeBytes: compact.length,
+      architectureHint: null,
+      baseAddressHint: null,
+      scanOffset: 0,
+      scanBytes: compact,
+      truncatedByScanBudget: false,
+      maxApertures: 64,
+      maxRepresentationBytes: 1_048_576,
+    });
+    expect(compactRes.ok).toBe(true);
+    if (compactRes.ok) {
+      expect(compactRes.value.mmio_apertures[0]?.page_base_address).toBe(
+        "0x40002000",
+      );
+      expect(compactRes.value.coverage).toEqual({
+        status: "complete",
+        examined_bytes: 0x820,
+        available_from_offset_bytes: 0x820,
+      });
+    }
+
+    // 2) 4 vector slots (0x00..0x0f = 16 bytes), 2-byte alignment pad at 0x10..0x11, ResetPC = 0x12 (2 mod 4)
+    const midSlot = Buffer.alloc(26, 0);
+    midSlot.writeUInt32BE(0x0020_0000, 0);
+    midSlot.writeUInt32BE(0x0000_0012, 4);
+    midSlot.writeUInt32BE(0x0000_0012, 8);
+    midSlot.writeUInt32BE(0x0000_0012, 12);
+    midSlot.writeUInt16BE(0xffff, 16); // 2 unexamined bytes between vector slot 3 and handler at 0x12
+    midSlot.writeUInt16BE(0x4ab9, 18); // tst.l ($40001008).l at 0x12..0x17
+    midSlot.writeUInt32BE(0x4000_1008, 20);
+    midSlot.writeUInt16BE(0x4e75, 24); // rts at 0x18..0x19
+
+    const midRes = inspectFirmwareHardwareFootprint({
+      artifactPath: "/fw/m68k_midslot_gap.bin",
+      artifactSha256: "c".repeat(64),
+      artifactSizeBytes: midSlot.length,
+      architectureHint: null,
+      baseAddressHint: null,
+      scanOffset: 0,
+      scanBytes: midSlot,
+      truncatedByScanBudget: false,
+      maxApertures: 64,
+      maxRepresentationBytes: 1_048_576,
+    });
+    expect(midRes.ok).toBe(true);
+    if (midRes.ok) {
+      expect(midRes.value.mmio_apertures[0]?.page_base_address).toBe(
+        "0x40001000",
+      );
+      expect(midRes.value.coverage).toEqual({
+        status: "partial",
+        examined_bytes: 24,
+        available_from_offset_bytes: 26,
+      });
+      expect(
+        midRes.value.limitations.some((l) =>
+          l.includes("Skipped 2 unexamined byte(s) at offset 16..18"),
+        ),
+      ).toBe(true);
+    }
+  });
+});

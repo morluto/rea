@@ -1,4 +1,164 @@
 import { readUint16At, readUint32At } from "../binaryContainer.js";
+import { M68K_MAX_ARCHITECTURAL_VECTORS } from "./firmwareM68kVector.js";
+
+const M68K_MAX_VECTOR_TABLE_BYTES = M68K_MAX_ARCHITECTURAL_VECTORS * 4;
+
+export interface M68kVectorLayout {
+  readonly vectorTableBytes: number;
+  readonly codeStartOffset: number;
+  readonly skipCodeScan: boolean;
+}
+
+export interface NonRiscvScanResult {
+  readonly examinedBytes: number;
+  readonly endOffset: number;
+  readonly unexaminedGap: {
+    readonly start: number;
+    readonly end: number;
+  } | null;
+}
+
+interface M68kVectorBounds {
+  readonly baseAddress: bigint | null;
+  readonly imageEnd: bigint | null;
+  readonly resetWord: number;
+}
+
+const m68kTargetOffsetInTable = (
+  word: number,
+  slotIndex: number,
+  baseAddress: bigint | null,
+): number | null => {
+  if (baseAddress === null || (word & 1) !== 0) return null;
+  const rel = BigInt(word) - baseAddress;
+  const minAfterSlot = BigInt((slotIndex + 1) * 4);
+  return rel >= minAfterSlot && rel < BigInt(M68K_MAX_VECTOR_TABLE_BYTES)
+    ? Number(rel)
+    : null;
+};
+
+const isPlausibleM68kVectorTarget = (
+  word: number,
+  slotIndex: number,
+  bounds: M68kVectorBounds,
+): boolean => {
+  if (word < 8 || (word & 1) !== 0 || word === 0xffff_ffff) return false;
+  const minAfterSlot = BigInt((slotIndex + 1) * 4);
+  if (bounds.baseAddress !== null) {
+    const addr = BigInt(word);
+    if (
+      addr >= bounds.baseAddress &&
+      addr < bounds.baseAddress + minAfterSlot
+    ) {
+      return false;
+    }
+    if (
+      bounds.imageEnd !== null &&
+      addr >= bounds.baseAddress + minAfterSlot &&
+      addr < bounds.imageEnd
+    ) {
+      return true;
+    }
+  }
+  return ((word ^ bounds.resetWord) & 0xfff0_0000) === 0;
+};
+
+const hasLaterActiveM68kVector = (
+  scanBytes: Buffer,
+  afterSlot: number,
+  codeLimitBytes: number,
+  bounds: M68kVectorBounds,
+): boolean => {
+  for (let j = afterSlot + 1; (j + 1) * 4 <= codeLimitBytes; j += 1) {
+    const w = readUint32At(scanBytes, j * 4, false) ?? 0;
+    if (isPlausibleM68kVectorTarget(w, j, bounds)) return true;
+  }
+  return false;
+};
+
+const walkM68kVectorSlots = (
+  scanBytes: Buffer,
+  initialCodeLimit: number,
+  bounds: M68kVectorBounds,
+): {
+  readonly vectorTableBytes: number;
+  readonly codeLimitBytes: number;
+  readonly stoppedAtNonVector: boolean;
+} => {
+  let codeLimitBytes = initialCodeLimit;
+  let slot = 2;
+  let stoppedAtNonVector = false;
+  while ((slot + 1) * 4 <= codeLimitBytes) {
+    const word = readUint32At(scanBytes, slot * 4, false) ?? 0;
+    if (word !== 0 && word !== 0xffff_ffff) {
+      if (isPlausibleM68kVectorTarget(word, slot, bounds)) {
+        const rel = m68kTargetOffsetInTable(word, slot, bounds.baseAddress);
+        if (rel !== null && rel < codeLimitBytes) codeLimitBytes = rel;
+        if ((slot + 1) * 4 > codeLimitBytes) break;
+      } else if (
+        !hasLaterActiveM68kVector(scanBytes, slot, codeLimitBytes, bounds)
+      ) {
+        stoppedAtNonVector = true;
+        break;
+      }
+    }
+    slot += 1;
+  }
+  return { vectorTableBytes: slot * 4, codeLimitBytes, stoppedAtNonVector };
+};
+
+export const measureM68kVectorLayout = (options: {
+  readonly scanBytes: Buffer;
+  readonly baseAddress: bigint | null;
+  readonly artifactSizeBytes: number;
+  readonly hasVectorHeader: boolean;
+}): M68kVectorLayout => {
+  const { scanBytes, baseAddress, artifactSizeBytes, hasVectorHeader } =
+    options;
+  if (!hasVectorHeader || scanBytes.length < 8) {
+    return { vectorTableBytes: 0, codeStartOffset: 0, skipCodeScan: false };
+  }
+  const resetWord = readUint32At(scanBytes, 4, false) ?? 0;
+  const resetRel = m68kTargetOffsetInTable(resetWord, 1, baseAddress);
+  const initialLimit = Math.min(
+    M68K_MAX_VECTOR_TABLE_BYTES,
+    scanBytes.length,
+    resetRel ?? M68K_MAX_VECTOR_TABLE_BYTES,
+  );
+  const { vectorTableBytes, codeLimitBytes, stoppedAtNonVector } =
+    walkM68kVectorSlots(scanBytes, initialLimit, {
+      baseAddress,
+      imageEnd:
+        baseAddress !== null && artifactSizeBytes > 0
+          ? baseAddress + BigInt(artifactSizeBytes)
+          : null,
+      resetWord,
+    });
+  if (stoppedAtNonVector) {
+    return {
+      vectorTableBytes,
+      codeStartOffset: vectorTableBytes,
+      skipCodeScan: false,
+    };
+  }
+  if (
+    codeLimitBytes < scanBytes.length &&
+    codeLimitBytes > vectorTableBytes &&
+    codeLimitBytes < vectorTableBytes + 4
+  ) {
+    return {
+      vectorTableBytes,
+      codeStartOffset: codeLimitBytes,
+      skipCodeScan: false,
+    };
+  }
+  const skipCodeScan =
+    artifactSizeBytes > scanBytes.length &&
+    codeLimitBytes === scanBytes.length &&
+    vectorTableBytes < M68K_MAX_VECTOR_TABLE_BYTES &&
+    scanBytes.length > vectorTableBytes;
+  return { vectorTableBytes, codeStartOffset: vectorTableBytes, skipCodeScan };
+};
 
 type M68kSize = "byte" | "word" | "long";
 
@@ -255,12 +415,20 @@ const stepM68kInstruction = (
 
 export function* scanM68kAbsoluteLongSteps(options: {
   readonly scanBytes: Buffer;
-  readonly startOffset: number;
+  readonly layout: M68kVectorLayout;
   readonly shouldStop: () => boolean;
   readonly onAddress: (addr: bigint) => void;
-}): Generator<"step", number, void> {
-  const { scanBytes, shouldStop, onAddress } = options;
-  let off = options.startOffset & ~1;
+}): Generator<"step", NonRiscvScanResult, void> {
+  const { scanBytes, layout, shouldStop, onAddress } = options;
+  if (layout.skipCodeScan) {
+    return {
+      examinedBytes: layout.vectorTableBytes,
+      endOffset: layout.vectorTableBytes,
+      unexaminedGap: null,
+    };
+  }
+  const startOff = Math.min(layout.codeStartOffset & ~1, scanBytes.length);
+  let off = startOff;
   let nextYield = off + 0x4000;
   while (off + 2 <= scanBytes.length && !shouldStop()) {
     if (off >= nextYield) {
@@ -272,5 +440,42 @@ export function* scanM68kAbsoluteLongSteps(options: {
     if (nextOff > scanBytes.length) break;
     off = nextOff;
   }
-  return off;
+  return {
+    examinedBytes: layout.vectorTableBytes + (off - startOff),
+    endOffset: off,
+    unexaminedGap:
+      startOff > layout.vectorTableBytes
+        ? { start: layout.vectorTableBytes, end: startOff }
+        : null,
+  };
 }
+
+export const collectScanOmissions = (spec: {
+  readonly scanOffset: number;
+  readonly availableFromOffset: number;
+  readonly examinedBytes: number;
+  readonly scanEndRel: number;
+  readonly unexaminedGap: {
+    readonly start: number;
+    readonly end: number;
+  } | null;
+  readonly truncatedByScanBudget: boolean;
+}): string[] => {
+  const out: string[] = [];
+  if (spec.unexaminedGap !== null) {
+    const gapBytes = spec.unexaminedGap.end - spec.unexaminedGap.start;
+    if (gapBytes > 0) {
+      out.push(
+        `Skipped ${String(gapBytes)} unexamined byte(s) at offset ${String(spec.scanOffset + spec.unexaminedGap.start)}..${String(spec.scanOffset + spec.unexaminedGap.end)} between the decoded vector table and handler entry.`,
+      );
+    }
+  }
+  if (spec.scanEndRel < spec.availableFromOffset) {
+    out.push(
+      spec.truncatedByScanBudget
+        ? `Scanned ${String(spec.examinedBytes)} of ${String(spec.availableFromOffset)} available byte(s) from offset ${String(spec.scanOffset)} due to max_scan_bytes.`
+        : `Skipped ${String(spec.availableFromOffset - spec.scanEndRel)} trailing byte(s) at offset ${String(spec.scanOffset + spec.scanEndRel)} that did not form a complete instruction.`,
+    );
+  }
+  return out;
+};
