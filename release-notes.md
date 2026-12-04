@@ -1087,6 +1087,7 @@
 * **redaction:** pin overlap, failure, marker-join and header-case redaction ([#15390](https://github.com/morluto/rea/issues/15390)) ([2375aca](https://github.com/morluto/rea/commit/2375aca0aadbcd067f48f6445c3eb4ae8e4367d6))
 * **reference-source:** share file entry fixtures ([#16099](https://github.com/morluto/rea/issues/16099)) ([64fcc7f](https://github.com/morluto/rea/commit/64fcc7f65fd57fb36bf2a32415b5ea15c3109fd7))
 * **reference:** share successful source read fixtures ([#15927](https://github.com/morluto/rea/issues/15927)) ([b25f05e](https://github.com/morluto/rea/commit/b25f05e886d2c8a8907274abc70f2cd40790c6b8))
+* **release:** share checkpoint migration fixtures ([#16521](https://github.com/morluto/rea/issues/16521)) ([ce43425](https://github.com/morluto/rea/commit/ce43425191b987d54d017ce7dcb7af4b42f11f04))
 * **release:** share manifest check fixtures ([#16505](https://github.com/morluto/rea/issues/16505)) ([76cb7f3](https://github.com/morluto/rea/commit/76cb7f37e751c3ec9ccdb8c7201bb2f253059a62))
 * **release:** share publication verification fixture calls ([#15954](https://github.com/morluto/rea/issues/15954)) ([e59e558](https://github.com/morluto/rea/commit/e59e5589931a6901cbc477a48d77bfc3d49d2399))
 * require a matcher for every toThrow assertion ([#15577](https://github.com/morluto/rea/issues/15577)) ([6991e73](https://github.com/morluto/rea/commit/6991e735a27e5c6bcf19483f9968ac2ecd4e308a))
