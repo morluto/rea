@@ -1024,6 +1024,7 @@
 * **interface-builder:** share app bundle fixture setup ([#15695](https://github.com/morluto/rea/issues/15695)) ([691e089](https://github.com/morluto/rea/commit/691e089197f4bb91f0c47cd09e45caf0237237ab))
 * **ips:** share report inspection fixtures ([#16281](https://github.com/morluto/rea/issues/16281)) ([7cc831f](https://github.com/morluto/rea/commit/7cc831fef95a421670575f8ea169201817b8f997))
 * **iso9660:** reuse root directory parsing fixtures ([#16056](https://github.com/morluto/rea/issues/16056)) ([d8b5fb2](https://github.com/morluto/rea/commit/d8b5fb2b58acf9e8d8383deaf7bb65ce98457b13))
+* **jadx:** share DEX static value fixtures ([#16596](https://github.com/morluto/rea/issues/16596)) ([58567ee](https://github.com/morluto/rea/commit/58567ee9866f216867a1bbed8218d738ea11407c))
 * **jadx:** share java home fixtures ([#15671](https://github.com/morluto/rea/issues/15671)) ([8626c4f](https://github.com/morluto/rea/commit/8626c4f1ac6d4dc64f14ff67f5fb492a4bd5ac91))
 * **javascript:** fix the deadline phase in the oversized bundle test ([#15703](https://github.com/morluto/rea/issues/15703)) ([941af21](https://github.com/morluto/rea/commit/941af21c7330743a21526a83f720690ec1fe83e9))
 * **javascript:** prove receiver ownership by source location ([#15227](https://github.com/morluto/rea/issues/15227)) ([e9a6324](https://github.com/morluto/rea/commit/e9a6324a1cfa403f8138ab32fe9f1f5c3fe1cc01))
