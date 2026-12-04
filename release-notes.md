@@ -226,6 +226,7 @@
 * **tar:** account for retained pax owner names ([#15195](https://github.com/morluto/rea/issues/15195)) ([2f01f65](https://github.com/morluto/rea/commit/2f01f653cee86e3544f0e8fb892453c024d7e32d))
 * **target:** name the raw-binary load when no route recognizes a header ([630ce39](https://github.com/morluto/rea/commit/630ce39c220228209b9feb48afaf2bcd0da731ce)), refs [#15319](https://github.com/morluto/rea/issues/15319)
 * **tar:** read archives with binary extended attributes ([#15431](https://github.com/morluto/rea/issues/15431)) ([4d183de](https://github.com/morluto/rea/commit/4d183de844e88353f846d71f97ad4560498de267))
+* **tar:** recognize gzip archives with long comments ([#16188](https://github.com/morluto/rea/issues/16188)) ([0a71a25](https://github.com/morluto/rea/commit/0a71a25e4d22d1d5e3f2e0e5202dddd20bb77617))
 * **ubi:** bound smaller-grid probe memoization ([#15168](https://github.com/morluto/rea/issues/15168)) ([9ab90fd](https://github.com/morluto/rea/commit/9ab90fd7f0bea8090f0e35ce0518abdfca00d9be))
 * **ubi:** report unknown coverage for conflicting volume tables ([#16233](https://github.com/morluto/rea/issues/16233)) ([a143031](https://github.com/morluto/rea/commit/a143031b8f5c22472e737bf05c35a6d0bc0167e0))
 * **uefi:** name the output budget and depth limit that stopped extraction ([#15434](https://github.com/morluto/rea/issues/15434)) ([9b471ab](https://github.com/morluto/rea/commit/9b471ab6cad24dc192bdf8c02e4a190e267cf99e)), refs [#15343](https://github.com/morluto/rea/issues/15343)
