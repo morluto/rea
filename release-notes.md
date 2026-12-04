@@ -819,6 +819,7 @@
 * **source-map:** share segment lower bound ([#15925](https://github.com/morluto/rea/issues/15925)) ([fb084e2](https://github.com/morluto/rea/commit/fb084e21b2e93aead2b5315950287f1ec2af4cea))
 * **sqlite:** use primary-key names for membership checks ([#16122](https://github.com/morluto/rea/issues/16122)) ([ba601b2](https://github.com/morluto/rea/commit/ba601b28bc2da665c7cb1a886943e9cc286c17fc))
 * **state:** derive report row types from the environment schema ([#16706](https://github.com/morluto/rea/issues/16706)) ([c51ab81](https://github.com/morluto/rea/commit/c51ab81d88464b82c8592e4c9a60a50ef304a759))
+* **swf:** reuse the symbol group append helper ([#16738](https://github.com/morluto/rea/issues/16738)) ([5c2fe25](https://github.com/morluto/rea/commit/5c2fe255fd84f6031a17fc9912344c4c87256c28))
 * **swift:** share Objective-C conformance reads ([#15760](https://github.com/morluto/rea/issues/15760)) ([b5bcc21](https://github.com/morluto/rea/commit/b5bcc214bdc4fb0867b4c2b7e77061eb85e51c3f))
 * **switch:** share executable root report projection ([#15867](https://github.com/morluto/rea/issues/15867)) ([4875c24](https://github.com/morluto/rea/commit/4875c24b49a5ad0e597ef12206d72ff5f21f88e8))
 * **switch:** share fixed header admission ([#15672](https://github.com/morluto/rea/issues/15672)) ([f65df94](https://github.com/morluto/rea/commit/f65df94ce8df3722402f895c4a209a3bd7d9cc9d))
