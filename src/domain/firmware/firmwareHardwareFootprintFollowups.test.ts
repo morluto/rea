@@ -338,3 +338,101 @@ describe("firmwareHardwareFootprint ISA instruction-vs-MMIO disambiguation and R
     }
   });
 });
+
+describe("firmwareHardwareFootprint ARM MOVW register overwrites and M68k extension-word skipping", () => {
+  it("clears overwritten ARM MOVW registers before MOVT and skips M68k immediate extension words", () => {
+    // A32: movw r0, #0x1000; mov r0, #0; movt r0, #0x4000 -> 0x40000000 (NOT stale 0x40001000!)
+    //      movw r1, #0x2000; add r1, r1, #4; movt r1, #0x4001 -> cleared, NOT 0x40012000!
+    const a32 = Buffer.alloc(24, 0);
+    a32.writeUInt32LE(0xe301_0000, 0); // movw r0, #0x1000
+    a32.writeUInt32LE(0xe3a0_0000, 4); // mov r0, #0
+    a32.writeUInt32LE(0xe344_0000, 8); // movt r0, #0x4000 -> 0x40000000
+    a32.writeUInt32LE(0xe302_1000, 12); // movw r1, #0x2000
+    a32.writeUInt32LE(0xe281_1004, 16); // add r1, r1, #4 -> clears r1
+    a32.writeUInt32LE(0xe344_1001, 20); // movt r1, #0x4001 -> ignored
+    const a32Res = inspectFirmwareHardwareFootprint({
+      artifactPath: "/fw/a32_movw_clobber.bin",
+      artifactSha256: "e".repeat(64),
+      artifactSizeBytes: a32.length,
+      architectureHint: "arm-a32",
+      baseAddressHint: 0n,
+      scanOffset: 0,
+      scanBytes: a32,
+      truncatedByScanBudget: false,
+      maxApertures: 64,
+      maxRepresentationBytes: 1_048_576,
+    });
+    expect(a32Res.ok).toBe(true);
+    if (a32Res.ok) {
+      expect(
+        a32Res.value.mmio_apertures.map((a) => a.page_base_address),
+      ).toEqual(["0x40000000"]);
+    }
+
+    // Thumb: movw r0, #0x1000; adds r0, #4; movt r0, #0x4001 -> cleared;
+    //        movw r2, #0x1000; movs r2, #0; movt r2, #0x4000 -> 0x40000000!
+    const thumb = Buffer.alloc(20, 0);
+    thumb.writeUInt16LE(0xf241, 0); // movw r0, #0x1000
+    thumb.writeUInt16LE(0x0000, 2);
+    thumb.writeUInt16LE(0x3004, 4); // adds r0, #4 -> clobbers r0
+    thumb.writeUInt16LE(0xf2c4, 6); // movt r0, #0x4001 -> ignored
+    thumb.writeUInt16LE(0x0001, 8);
+    thumb.writeUInt16LE(0xf241, 10); // movw r2, #0x1000
+    thumb.writeUInt16LE(0x0200, 12);
+    thumb.writeUInt16LE(0x2200, 14); // movs r2, #0
+    thumb.writeUInt16LE(0xf2c4, 16); // movt r2, #0x4000 -> 0x40000000
+    thumb.writeUInt16LE(0x0200, 18);
+    const thumbRes = inspectFirmwareHardwareFootprint({
+      artifactPath: "/fw/thumb_movw_clobber.bin",
+      artifactSha256: "f".repeat(64),
+      artifactSizeBytes: thumb.length,
+      architectureHint: "arm-thumb",
+      baseAddressHint: 0x0800_0000n,
+      scanOffset: 0,
+      scanBytes: thumb,
+      truncatedByScanBudget: false,
+      maxApertures: 64,
+      maxRepresentationBytes: 1_048_576,
+    });
+    expect(thumbRes.ok).toBe(true);
+    if (thumbRes.ok) {
+      expect(
+        thumbRes.value.mmio_apertures.map((a) => a.page_base_address),
+      ).toEqual(["0x40000000"]);
+    }
+
+    // M68k: `move.l #$4ab94000, d0; move.w #$1008, d1; rts` has NO memory access and must NOT
+    // misparse embedded immediate `$4ab9` as `TST.L ($4000323c).l`!
+    const m68kImm = Buffer.from([
+      0x20,
+      0x3c,
+      0x4a,
+      0xb9,
+      0x40,
+      0x00, // move.l #$4ab94000, d0
+      0x32,
+      0x3c,
+      0x10,
+      0x08, // move.w #$1008, d1
+      0x4e,
+      0x75, // rts
+    ]);
+    const m68kImmRes = inspectFirmwareHardwareFootprint({
+      artifactPath: "/fw/m68k_imm.bin",
+      artifactSha256: "0".repeat(64),
+      artifactSizeBytes: m68kImm.length,
+      architectureHint: "m68k",
+      baseAddressHint: 0n,
+      scanOffset: 0,
+      scanBytes: m68kImm,
+      truncatedByScanBudget: false,
+      maxApertures: 64,
+      maxRepresentationBytes: 1_048_576,
+    });
+    expect(m68kImmRes.ok).toBe(true);
+    if (m68kImmRes.ok) {
+      expect(m68kImmRes.value.mmio_apertures).toEqual([]);
+      expect(m68kImmRes.value.active_subsystems.mmio_peripherals).toBe(false);
+    }
+  });
+});

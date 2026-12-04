@@ -1,5 +1,6 @@
 import { readUint16At, readUint32At } from "../binaryContainer.js";
 import type { FootprintArchitecture } from "./firmwareHardwareFootprint.js";
+import { scanM68kAbsoluteLongSteps } from "./firmwareHardwareFootprintM68k.js";
 import {
   type CompactCandidateBuffer,
   PoolByteBitset,
@@ -29,6 +30,13 @@ const buildConfirmedPoolLoads = function* (
   return confirmed;
 };
 
+const isThumbWideNonClobbering = (hw1: number, hw2: number): boolean => {
+  if (hw1 === 0xf3af && (hw2 & 0xff00) === 0x8000) return true;
+  const top12 = hw1 & 0xfff0;
+  if (top12 === 0xf880 || top12 === 0xf8a0 || top12 === 0xf8c0) return true;
+  return (hw1 & 0xff70) === 0xf840 && (hw2 & 0x0900) === 0x0800;
+};
+
 const applyThumbWideWord = (
   hw1: number,
   hw2: number,
@@ -37,25 +45,85 @@ const applyThumbWideWord = (
 ): void => {
   const isMovw = (hw1 & 0xfbf0) === 0xf240 && (hw2 & 0x8000) === 0;
   const isMovt = (hw1 & 0xfbf0) === 0xf2c0 && (hw2 & 0x8000) === 0;
-  if (!isMovw && !isMovt) {
-    if ((hw1 & 0xf800) === 0xf000 && (hw2 & 0x8000) !== 0) lowHalf.clear();
-    return;
-  }
   const rd = (hw2 >>> 8) & 0xf;
-  const imm16 =
-    ((hw1 & 0xf) << 12) |
-    (((hw1 >>> 10) & 1) << 11) |
-    (((hw2 >>> 12) & 7) << 8) |
-    (hw2 & 0xff);
-  if (isMovw) {
-    if (rd < 13) lowHalf.set(rd, imm16);
+  if (isMovw || isMovt) {
+    if (rd >= 13) {
+      lowHalf.clear();
+      return;
+    }
+    const imm16 =
+      ((hw1 & 0xf) << 12) |
+      (((hw1 >>> 10) & 1) << 11) |
+      (((hw2 >>> 12) & 7) << 8) |
+      (hw2 & 0xff);
+    if (isMovw) {
+      lowHalf.set(rd, imm16);
+      return;
+    }
+    const lo = lowHalf.get(rd);
+    if (lo !== undefined) {
+      onAddress(BigInt(((imm16 << 16) | lo) >>> 0));
+      lowHalf.delete(rd);
+    }
     return;
   }
-  const lo = lowHalf.get(rd);
-  if (lo !== undefined) {
-    onAddress(BigInt(((imm16 << 16) | lo) >>> 0));
-    lowHalf.delete(rd);
+  if (
+    (hw1 & 0xfbef) === 0xf04f &&
+    (hw2 & 0x8000) === 0 &&
+    ((hw1 >>> 10) & 1) === 0 &&
+    ((hw2 >>> 12) & 7) === 0
+  ) {
+    if (rd < 13) lowHalf.set(rd, hw2 & 0xff);
+    else lowHalf.clear();
+    return;
   }
+  if (!isThumbWideNonClobbering(hw1, hw2)) lowHalf.clear();
+};
+
+const THUMB_NARROW_NO_GPR_WRITE = new Set([
+  0x5000, 0x5200, 0x5400, 0x6000, 0x7000, 0x8000, 0x9000,
+]);
+
+const applyThumbNarrowWord = (
+  hw1: number,
+  lowHalf: Map<number, number>,
+): void => {
+  if (hw1 === 0xbf00 || hw1 === 0x46c0) return;
+  const top5 = hw1 & 0xf800;
+  if (top5 === 0x2000) {
+    lowHalf.set((hw1 >>> 8) & 7, hw1 & 0xff);
+    return;
+  }
+  if (
+    top5 === 0x2800 ||
+    THUMB_NARROW_NO_GPR_WRITE.has(hw1 & 0xfe00) ||
+    THUMB_NARROW_NO_GPR_WRITE.has(top5)
+  ) {
+    return;
+  }
+  if (
+    top5 === 0x3000 ||
+    top5 === 0x3800 ||
+    top5 === 0x4800 ||
+    top5 === 0x9800 ||
+    top5 === 0xa000 ||
+    top5 === 0xa800
+  ) {
+    lowHalf.delete((hw1 >>> 8) & 7);
+    return;
+  }
+  if (
+    hw1 < 0x2000 ||
+    (hw1 & 0xfc00) === 0x4000 ||
+    (hw1 >= 0x5600 && hw1 < 0x6000) ||
+    top5 === 0x6800 ||
+    top5 === 0x7800 ||
+    top5 === 0x8800
+  ) {
+    lowHalf.delete(hw1 & 7);
+    return;
+  }
+  lowHalf.clear();
 };
 
 const scanThumbMovwMovtSteps = function* (
@@ -73,6 +141,7 @@ const scanThumbMovwMovtSteps = function* (
       nextYield = off + 0x4000;
     }
     if (confirmedPools.overlaps(off, 2)) {
+      lowHalf.clear();
       off += 2;
       continue;
     }
@@ -80,25 +149,68 @@ const scanThumbMovwMovtSteps = function* (
     if (hw1 >= 0xe800) {
       if (off + 4 > scanBytes.length) break;
       if (confirmedPools.overlaps(off, 4)) {
+        lowHalf.clear();
         off += 2;
         continue;
       }
-      const hw2 = readUint16At(scanBytes, off + 2, true) ?? 0;
-      applyThumbWideWord(hw1, hw2, lowHalf, onAddress);
+      applyThumbWideWord(
+        hw1,
+        readUint16At(scanBytes, off + 2, true) ?? 0,
+        lowHalf,
+        onAddress,
+      );
       off += 4;
       continue;
     }
-    if (
-      (hw1 & 0xf000) === 0xd000 ||
-      (hw1 & 0xf800) === 0xe000 ||
-      hw1 === 0x4770
-    ) {
-      lowHalf.clear();
-    } else if ((hw1 & 0xf800) === 0x2000 || (hw1 & 0xf800) === 0x4800) {
-      lowHalf.delete((hw1 >>> 8) & 7);
-    }
+    applyThumbNarrowWord(hw1, lowHalf);
     off += 2;
   }
+};
+
+const applyA32Word = (
+  word: number,
+  lowHalf: Map<number, number>,
+  onAddress: (addr: bigint) => void,
+): void => {
+  if (((word >>> 28) & 0xf) !== 0xe) {
+    lowHalf.clear();
+    return;
+  }
+  if (word === 0xe320_f000 || word === 0xe1a0_0000) return;
+  const op = word & 0x0ff0_0000;
+  const rd = (word >>> 12) & 0xf;
+  if (op === 0x0300_0000 || op === 0x0340_0000) {
+    if (rd >= 13) {
+      lowHalf.clear();
+      return;
+    }
+    const imm16 = (((word >>> 16) & 0xf) << 12) | (word & 0xfff);
+    if (op === 0x0300_0000) {
+      lowHalf.set(rd, imm16);
+      return;
+    }
+    const lo = lowHalf.get(rd);
+    if (lo !== undefined) {
+      onAddress(BigInt(((imm16 << 16) | lo) >>> 0));
+      lowHalf.delete(rd);
+    }
+    return;
+  }
+  if ((word & 0x0fef_0000) === 0x03a0_0000) {
+    if (rd >= 13) {
+      lowHalf.clear();
+      return;
+    }
+    const rot = ((word >>> 8) & 0xf) * 2;
+    const imm8 = word & 0xff;
+    const val =
+      rot === 0 ? imm8 : ((imm8 >>> rot) | (imm8 << (32 - rot))) >>> 0;
+    if (val <= 0xffff) lowHalf.set(rd, val);
+    else lowHalf.delete(rd);
+    return;
+  }
+  if ((word & 0x0f30_0000) === 0x0500_0000) return;
+  lowHalf.clear();
 };
 
 const scanA32MovwMovtSteps = function* (
@@ -110,26 +222,11 @@ const scanA32MovwMovtSteps = function* (
   const lowHalf = new Map<number, number>();
   for (let off = 0; off + 4 <= scanBytes.length && !shouldStop(); off += 4) {
     if (off > 0 && (off & 0x3fff) === 0) yield "step";
-    if (confirmedPools.overlaps(off, 4)) continue;
-    const word = readUint32At(scanBytes, off, true) ?? 0;
-    const cond = (word >>> 28) & 0xf;
-    if (cond === 0xf) continue;
-    const op = word & 0x0ff0_0000;
-    if (op === 0x0300_0000 || op === 0x0340_0000) {
-      const rd = (word >>> 12) & 0xf;
-      const imm16 = (((word >>> 16) & 0xf) << 12) | (word & 0xfff);
-      if (op === 0x0300_0000) {
-        if (rd < 13) lowHalf.set(rd, imm16);
-      } else {
-        const lo = lowHalf.get(rd);
-        if (lo !== undefined) {
-          onAddress(BigInt(((imm16 << 16) | lo) >>> 0));
-          lowHalf.delete(rd);
-        }
-      }
-    } else if ((word & 0x0e00_0000) === 0x0a00_0000) {
+    if (confirmedPools.overlaps(off, 4)) {
       lowHalf.clear();
+      continue;
     }
+    applyA32Word(readUint32At(scanBytes, off, true) ?? 0, lowHalf, onAddress);
   }
 };
 
@@ -192,131 +289,6 @@ export function* collectIsaPoolAddressesSteps(options: {
       shouldStop,
       onAddress,
     );
-  }
-}
-
-const m68kSourceExtensionBytes = (
-  ea: number,
-  sizeCode: "byte" | "word" | "long",
-): number | null => {
-  const mode = (ea >>> 3) & 7;
-  const reg = ea & 7;
-  if (mode <= 4) return 0;
-  if (mode === 5 || mode === 6) return 2;
-  if (reg === 0 || reg === 2 || reg === 3) return 2;
-  if (reg === 1) return 4;
-  if (reg === 4) return sizeCode === "long" ? 4 : 2;
-  return null;
-};
-
-const stepM68kMoveAbsLong = (
-  scanBytes: Buffer,
-  off: number,
-  opword: number,
-  onAddress: (addr: bigint) => void,
-): number | null => {
-  const top = (opword >>> 12) & 0xf;
-  if (top !== 1 && top !== 2 && top !== 3) return null;
-  const sizeCode = top === 2 ? "long" : top === 3 ? "word" : "byte";
-  const srcEa = opword & 0x3f;
-  const dstMode = (opword >>> 6) & 7;
-  const dstReg = (opword >>> 9) & 7;
-  const dstIsAbsLong = dstMode === 7 && dstReg === 1;
-  const srcExt = m68kSourceExtensionBytes(srcEa, sizeCode);
-  if (srcExt === null) return null;
-  let cursor = off + 2;
-  if (srcEa === 0x39) {
-    if (cursor + 4 > scanBytes.length) return scanBytes.length;
-    onAddress(BigInt(readUint32At(scanBytes, cursor, false) >>> 0));
-  }
-  cursor += srcExt;
-  if (dstIsAbsLong) {
-    if (cursor + 4 > scanBytes.length) return scanBytes.length;
-    onAddress(BigInt(readUint32At(scanBytes, cursor, false) >>> 0));
-    cursor += 4;
-  } else if (
-    dstMode === 5 ||
-    dstMode === 6 ||
-    (dstMode === 7 && dstReg === 0)
-  ) {
-    cursor += 2;
-  }
-  return srcEa === 0x39 || dstIsAbsLong ? cursor : null;
-};
-
-const M68K_BIT_ABS_LONG_OPWORDS = new Set([0x0839, 0x0879, 0x08b9, 0x08f9]);
-const M68K_IMM_OP_HIGH_BYTES = new Set([
-  0x0000, 0x0200, 0x0400, 0x0600, 0x0a00, 0x0c00,
-]);
-const M68K_SINGLE_EA_GROUPS = new Set([4, 8, 9, 0xb, 0xc, 0xd]);
-
-const stepM68kGroup0AbsLong = (
-  scanBytes: Buffer,
-  off: number,
-  opword: number,
-  onAddress: (addr: bigint) => void,
-): number | null => {
-  if (M68K_BIT_ABS_LONG_OPWORDS.has(opword)) {
-    if (off + 8 > scanBytes.length) return scanBytes.length;
-    onAddress(BigInt(readUint32At(scanBytes, off + 4, false) >>> 0));
-    return off + 8;
-  }
-  if (!M68K_IMM_OP_HIGH_BYTES.has(opword & 0xff00)) return null;
-  const sz = (opword >>> 6) & 3;
-  if (sz > 2) return null;
-  const immBytes = sz === 2 ? 4 : 2;
-  if (off + 2 + immBytes + 4 > scanBytes.length) return scanBytes.length;
-  onAddress(BigInt(readUint32At(scanBytes, off + 2 + immBytes, false) >>> 0));
-  return off + 6 + immBytes;
-};
-
-const stepM68kSingleEaAbsLong = (
-  scanBytes: Buffer,
-  off: number,
-  opword: number,
-  onAddress: (addr: bigint) => void,
-): number | null => {
-  if ((opword & 0x3f) !== 0x39) return null;
-  const top = (opword >>> 12) & 0xf;
-  if (top === 0)
-    return stepM68kGroup0AbsLong(scanBytes, off, opword, onAddress);
-  if (!M68K_SINGLE_EA_GROUPS.has(top)) return null;
-  if (off + 6 > scanBytes.length) return scanBytes.length;
-  onAddress(BigInt(readUint32At(scanBytes, off + 2, false) >>> 0));
-  return off + 6;
-};
-
-export function* scanM68kAbsoluteLongSteps(options: {
-  readonly scanBytes: Buffer;
-  readonly startOffset: number;
-  readonly shouldStop: () => boolean;
-  readonly onAddress: (addr: bigint) => void;
-}): Generator<"step", void, void> {
-  const { scanBytes, shouldStop, onAddress } = options;
-  let off = options.startOffset & ~1;
-  let nextYield = off + 0x4000;
-  while (off + 2 <= scanBytes.length && !shouldStop()) {
-    if (off >= nextYield) {
-      yield "step";
-      nextYield = off + 0x4000;
-    }
-    const opword = readUint16At(scanBytes, off, false) ?? 0;
-    const moveNext = stepM68kMoveAbsLong(scanBytes, off, opword, onAddress);
-    if (moveNext !== null) {
-      off = moveNext;
-      continue;
-    }
-    const singleNext = stepM68kSingleEaAbsLong(
-      scanBytes,
-      off,
-      opword,
-      onAddress,
-    );
-    if (singleNext !== null) {
-      off = singleNext;
-      continue;
-    }
-    off += 2;
   }
 }
 
