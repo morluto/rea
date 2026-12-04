@@ -67,6 +67,10 @@ export const parseWindowsNativeManifest = (
           `Windows native artifact manifest has an invalid ${key}`,
         ),
       );
+  // 128 characters bounds the refusal that echoes this string: a package
+  // version is a short SemVer from package.json, and no stated version may
+  // grow the loader reason (and the doctor output built from it) without
+  // limit. The format characters are SemVer's.
   if (
     typeof manifest.packageVersion !== "string" ||
     manifest.packageVersion.length > 128 ||
@@ -74,7 +78,7 @@ export const parseWindowsNativeManifest = (
   )
     return err(
       new WindowsNativeArtifactError(
-        "Windows native artifact manifest has an invalid packageVersion",
+        "Windows native artifact manifest has an invalid packageVersion (expected a SemVer of at most 128 characters)",
       ),
     );
   if (
