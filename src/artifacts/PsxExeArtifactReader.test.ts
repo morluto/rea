@@ -46,10 +46,7 @@ describe("PS-X EXE reader", () => {
     const exe = psxExe();
     const path = await write(exe);
     const snapshot = await scanCanonicalArtifactInventory(path);
-    const output = join(
-      await createTestTempDirectory("rea-psx-out-"),
-      "out",
-    );
+    const output = join(await createTestTempDirectory("rea-psx-out-"), "out");
     const extracted = await materializeArtifactInventory(
       {
         inputPath: path,
@@ -64,9 +61,10 @@ describe("PS-X EXE reader", () => {
       path,
       snapshot,
     );
-    expect(
-      extracted.artifacts.map((row) => row.relative_path).sort(),
-    ).toEqual(["header.bin", "text.bin"]);
+    expect(extracted.artifacts.map((row) => row.relative_path).sort()).toEqual([
+      "header.bin",
+      "text.bin",
+    ]);
     expect(
       (await readFile(join(output, "header.bin"))).equals(
         exe.subarray(0, 0x800),
