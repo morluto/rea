@@ -1297,6 +1297,7 @@
 * **setup:** share Vibe registration status fixtures ([#16605](https://github.com/morluto/rea/issues/16605)) ([941f9d3](https://github.com/morluto/rea/commit/941f9d30740ac5145a9d7874f72411fbe8afe234))
 * **setup:** use owned launchers in uninstall fixtures ([#15296](https://github.com/morluto/rea/issues/15296)) ([fcdb137](https://github.com/morluto/rea/commit/fcdb1371205c576b1c0300066a7f44aeb20f7110))
 * **snapshot:** reuse cached execution fixtures ([#16031](https://github.com/morluto/rea/issues/16031)) ([372be8c](https://github.com/morluto/rea/commit/372be8c5d0840c5ad1388c4b66679ba6d12d232a))
+* **sourcemaps:** share flat source map fixtures ([#16726](https://github.com/morluto/rea/issues/16726)) ([1e1d1b3](https://github.com/morluto/rea/commit/1e1d1b3f9372acd94ed0574a38598c2374071e99))
 * **sqlite:** share exact schema-name parity assertions ([#15877](https://github.com/morluto/rea/issues/15877)) ([9df3dd2](https://github.com/morluto/rea/commit/9df3dd2fbab4d1ec568284c7e0d5ef05041d1a71))
 * **sqlite:** share inspection fixture requests ([#16119](https://github.com/morluto/rea/issues/16119)) ([58a2256](https://github.com/morluto/rea/commit/58a22567423d42e0d477e32547f89216d80ad250))
 * **swift:** reuse witness table fixture maps ([#16055](https://github.com/morluto/rea/issues/16055)) ([cadaa42](https://github.com/morluto/rea/commit/cadaa428b8ce6a882ef8f2ddd3969438cde27102))
