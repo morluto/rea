@@ -574,6 +574,12 @@ export const ktxLayout = async (
   const faces = field(9);
   const levels = field(10);
   const keyValueBytes = field(11);
+  const internalFormat = field(3);
+  // KTX 1.0 packs every OES paletted mip into one imageSize block.
+  const storedLevels =
+    internalFormat >= 0x8b90 && internalFormat <= 0x8b99
+      ? 1
+      : Math.max(1, levels);
   if (levels > MAX_LEVELS)
     throw malformed("ktx", `KTX declares ${String(levels)} mip levels`, 56);
   const regions: GpuAssetRegion[] = [];
@@ -587,10 +593,10 @@ export const ktxLayout = async (
     });
   let at = 64 + keyValueBytes;
   let levelsRead = 0;
-  // Each level is a uint32 imageSize, then its images. A non-array cube map
+  // Each stored block is a uint32 imageSize, then its images. A non-array cube map
   // declares one face's size and stores six faces, each padded to 4 bytes.
   const cube = faces === 6 && arrayElements === 0;
-  for (let level = 0; level < Math.max(1, levels); level++) {
+  for (let level = 0; level < storedLevels; level++) {
     const sizeBytes = await read(at, 4);
     if (sizeBytes.length < 4) break;
     const imageSize = u32(sizeBytes, 0);
@@ -608,12 +614,12 @@ export const ktxLayout = async (
     at += 4 + stored + ((4 - (stored % 4)) % 4);
   }
   const fit = fitRegions("KTX", regions, fileSize, at);
-  if (levelsRead < Math.max(1, levels))
+  if (levelsRead < storedLevels)
     fit.limitations.push(
-      `KTX declares ${String(Math.max(1, levels))} mip level(s) but the file ends at ${String(fileSize)} after ${String(levelsRead)}; the file is truncated.`,
+      `KTX requires ${String(storedLevels)} image data block(s) but the file ends at ${String(fileSize)} after ${String(levelsRead)}; the file is truncated.`,
     );
   const extent: AssetExtent =
-    levelsRead < Math.max(1, levels) ? "truncated" : fit.extent;
+    levelsRead < storedLevels ? "truncated" : fit.extent;
   return {
     metadata: {
       kind: "ktx",
@@ -621,7 +627,7 @@ export const ktxLayout = async (
       gl_type: field(0),
       gl_type_size: field(1),
       gl_format: field(2),
-      gl_internal_format: field(3),
+      gl_internal_format: internalFormat,
       gl_base_internal_format: field(4),
       pixel_width: field(5),
       pixel_height: field(6),

@@ -9,6 +9,7 @@ import { expect, it } from "vitest";
 import { im4p } from "../../../../src/domain/apple/image4.fixture.js";
 import { bfltFile } from "../../../../src/domain/bfltExecutable.fixture.js";
 import { megaDriveRom } from "../../../../src/domain/megaDriveRom.fixture.js";
+import { mqlProgram } from "../../../../src/domain/mqlProgram.fixture.js";
 import { n64RomImage } from "../../../../src/domain/n64Rom.fixture.js";
 import { windowsShortcutBytes } from "../../../fixtures/binaryDiagnostics/windowsShortcut.js";
 import { createSqliteDatabaseFixture } from "../../../fixtures/sqlite/database.js";
@@ -238,6 +239,43 @@ it("inventories an Image4 IM4P payload", async () => {
     inventory?.occurrences.some((row) => row.logical_path === "payload"),
   ).toBe(true);
 });
+
+it.each(["ex4", "ex5"] as const)(
+  "inventories a MetaTrader %s program's header and stored ranges",
+  async (container) => {
+    const directory = await createTestTempDirectory("rea-standalone-format-");
+    const path = await writeBytes(`Expert.${container}`, () =>
+      mqlProgram({
+        container,
+        resources: [{ name: "res\\Close.bmp", payload: Buffer.from("bitmap") }],
+      }),
+    )(directory);
+    const evidence = parseEvidence(
+      await runProviderAnalysis(path, "inspect_artifact", {}).then(
+        projectCliAnalysisResult,
+      ),
+    );
+    const inspection = artifactInspectionResultSchema.parse(
+      evidence.normalized_result,
+    );
+    expect(inspection.subject.root_format).toBe("mql-program");
+    const inventory = artifactInventoryResultSchema.parse(
+      inspection.substeps[0]?.evidence.normalized_result,
+    );
+    expect(
+      inventory.occurrences.find((row) => row.logical_path === ".")
+        ?.format_metadata,
+    ).toMatchObject({
+      kind: "mql-program",
+      container,
+      program_type: "expert",
+      properties: { link: { state: "declared", text: "https://example.test" } },
+    });
+    expect(inventory.occurrences.map((row) => row.logical_path).sort()).toEqual(
+      [".", "body.stored", "resources/0000.stored"],
+    );
+  },
+);
 
 it("classifies a synthetic Mega Drive ROM", async () => {
   const directory = await createTestTempDirectory("rea-standalone-format-");

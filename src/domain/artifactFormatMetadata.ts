@@ -95,6 +95,10 @@ import {
   swfBinaryDataMetadataSchema,
   swfMetadataSchema,
 } from "./formatMetadata/swfMetadata.js";
+import {
+  mqlProgramEntryMetadataSchema,
+  mqlProgramMetadataSchema,
+} from "./formatMetadata/mqlProgramMetadata.js";
 import { ndsEntryMetadataSchema, ndsMetadataSchema } from "./ndsRom.js";
 
 export const artifactFormatMetadataSchema = z.discriminatedUnion("kind", [
@@ -153,6 +157,8 @@ export const artifactFormatMetadataSchema = z.discriminatedUnion("kind", [
   swfBinaryDataMetadataSchema,
   image4EntryMetadataSchema,
   image4MetadataSchema,
+  mqlProgramMetadataSchema,
+  mqlProgramEntryMetadataSchema,
   mcubootMetadataSchema,
   mcubootEntryMetadataSchema,
   qualcommMbnMetadataSchema,
@@ -210,20 +216,14 @@ const declarationsByKind: {
           metadata: FormatMetadataByKind[Kind],
         ) => FormatMetadataDeclaration["unreadable"];
       }
-    | { readonly notCompared: string };
+    | string;
 } = {
-  "godot-pck": {
-    notCompared:
-      "Its fields come from the pack's own bytes, which content comparison covers.",
-  },
-  "godot-pck-entry": {
-    notCompared:
-      "index and declared_offset are layout; flags and md5_status repeat occurrence facts; source_path spells Godot's lookup path in a version-dependent way. docs/godot-pck.md gives the evidence.",
-  },
-  unityfs: {
-    notCompared:
-      "Its fields come from the bundle's own bytes, which content comparison covers.",
-  },
+  "godot-pck":
+    "Its fields come from the pack's own bytes, which content comparison covers.",
+  "godot-pck-entry":
+    "index and declared_offset are layout; flags and md5_status repeat occurrence facts; source_path spells Godot's lookup path in a version-dependent way. docs/godot-pck.md gives the evidence.",
+  unityfs:
+    "Its fields come from the bundle's own bytes, which content comparison covers.",
   /** What the directory declares for a member: its source path and raw node flags. Index and offset are layout. */
   "unityfs-entry": {
     declaration: (metadata) => ({
@@ -231,18 +231,11 @@ const declarationsByKind: {
       flags: metadata.flags,
     }),
   },
-  wxapkg: {
-    notCompared:
-      "Its fields come from the package's own bytes, which content comparison covers.",
-  },
-  "wxapkg-entry": {
-    notCompared:
-      "index is layout. source_path keeps the declared name, including a producer root prefix the occurrence path strips.",
-  },
-  ar: {
-    notCompared:
-      "The archive kind and symbol table count are properties of the carrier bytes.",
-  },
+  wxapkg:
+    "Its fields come from the package's own bytes, which content comparison covers.",
+  "wxapkg-entry":
+    "index is layout. source_path keeps the declared name, including a producer root prefix the occurrence path strips.",
+  ar: "The archive kind and symbol table count are properties of the carrier bytes.",
   "ar-entry": {
     unreadable: (metadata) => (metadata.mode === null ? ["mode"] : []),
     declaration: (metadata) => ({
@@ -259,10 +252,7 @@ const declarationsByKind: {
         : {}),
     }),
   },
-  tar: {
-    notCompared:
-      "Its fields come from the archive's own bytes, which content comparison covers.",
-  },
+  tar: "Its fields come from the archive's own bytes, which content comparison covers.",
   /**
    * What a header declares about a member beyond its bytes: its type, its
    * permission bits and its link target. Offsets are layout; owners and
@@ -275,10 +265,8 @@ const declarationsByKind: {
       link_name: metadata.link_name,
     }),
   },
-  pyinstaller: {
-    notCompared:
-      "Its fields come from the archive's own bytes, which content comparison covers.",
-  },
+  pyinstaller:
+    "Its fields come from the archive's own bytes, which content comparison covers.",
   /** Declaration identity that is stable across archive layout changes. */
   "pyinstaller-entry": {
     declaration: (metadata) => ({
@@ -288,30 +276,18 @@ const declarationsByKind: {
       type_code: metadata.type_code,
     }),
   },
-  "dotnet-bundle-entry": {
-    notCompared:
-      "Its fields come from the host's bundle manifest, whose bytes the host's content comparison covers.",
-  },
-  "bun-standalone": {
-    notCompared:
-      "Its fields come from the carrier's own bytes, which content comparison covers.",
-  },
-  "bun-standalone-entry": {
-    notCompared:
-      "Its fields come from the carrier's module graph, whose bytes the carrier's content comparison covers.",
-  },
-  "deno-standalone": {
-    notCompared:
-      "Its fields come from the carrier's own bytes, which content comparison covers.",
-  },
-  "deno-standalone-entry": {
-    notCompared:
-      "Its fields come from the carrier's Deno section, whose bytes the carrier's content comparison covers.",
-  },
-  "node-sea": {
-    notCompared:
-      "Its fields come from the carrier's own bytes, which content comparison covers.",
-  },
+  "dotnet-bundle-entry":
+    "Its fields come from the host's bundle manifest, whose bytes the host's content comparison covers.",
+  "bun-standalone":
+    "Its fields come from the carrier's own bytes, which content comparison covers.",
+  "bun-standalone-entry":
+    "Its fields come from the carrier's module graph, whose bytes the carrier's content comparison covers.",
+  "deno-standalone":
+    "Its fields come from the carrier's own bytes, which content comparison covers.",
+  "deno-standalone-entry":
+    "Its fields come from the carrier's Deno section, whose bytes the carrier's content comparison covers.",
+  "node-sea":
+    "Its fields come from the carrier's own bytes, which content comparison covers.",
   /** Runtime member identity, independent of blob layout and directory order. */
   "node-sea-entry": {
     declaration: (metadata) => ({
@@ -319,98 +295,52 @@ const declarationsByKind: {
       source_path: metadata.source_path,
     }),
   },
-  "hex-records": {
-    notCompared:
-      "Its fields come from the file's own records, which content comparison covers.",
-  },
-  "hex-record-region": {
-    notCompared:
-      "start_address and end_address restate the region's path, and length follows from them; record and line counts are layout.",
-  },
-  "switch-executable": {
-    notCompared:
-      "Its header facts come from the executable's own bytes, which content comparison covers.",
-  },
-  "switch-executable-entry": {
-    notCompared:
-      "role restates the entry's path, offsets and sizes are layout, and declared and observed hashes come from the executable's bytes, which content comparison covers.",
-  },
-  uimage: {
-    notCompared:
-      "Its header facts come from the image's own bytes, which content comparison covers.",
-  },
-  "uimage-entry": {
-    notCompared:
-      "role and index restate the entry's path; its stored bytes are compared by content.",
-  },
-  "android-boot-image": {
-    notCompared:
-      "Its header facts come from the image's own bytes, which content comparison covers.",
-  },
-  "android-boot-image-entry": {
-    notCompared:
-      "role and index restate the entry's path, compression is observed from its bytes, and load addresses, names and board IDs come from the image header or vendor ramdisk table, which the image's content comparison covers.",
-  },
-  "android-dtbo": {
-    notCompared:
-      "Its header facts come from the image's own bytes, which content comparison covers.",
-  },
-  "android-dtbo-entry": {
-    notCompared:
-      "index, offset, size, id, rev, flags, custom words, compression, and FDT magic observation come from the container's table and stored entry bytes, which container and entry content comparison cover.",
-  },
-  "android-vbmeta": {
-    notCompared:
-      "Its header and descriptor facts come from the image's own bytes, which content comparison covers. Signatures and digests are recorded and not verified.",
-  },
-  "android-vbmeta-entry": {
-    notCompared:
-      "role restates the entry's path; its stored bytes are compared by content.",
-  },
-  "android-vbmeta-descriptor": {
-    notCompared:
-      "index and tag name restate the entry's path; its stored descriptor bytes are compared by content.",
-  },
-  iso9660: {
-    notCompared:
-      "Its fields come from the image's own volume descriptors, which content comparison covers.",
-  },
-  "iso9660-entry": {
-    notCompared:
-      "index, extent location and extent layout are layout; identifier restates the entry's path with its stored version suffix, and flags and dates come from directory records, which the image's content comparison covers.",
-  },
-  "android-ota-payload": {
-    notCompared:
-      "Its header and manifest facts come from the payload's own bytes, which content comparison covers. Signatures are counted, not verified.",
-  },
-  "android-ota-partition": {
-    notCompared:
-      "name and index restate the entry's path; reconstructed partition bytes are compared by content when they are extractable.",
-  },
-  "macos-pkg": {
-    notCompared:
-      "Its fields come from the package's own bytes, which content comparison covers.",
-  },
-  "macos-pkg-entry": {
-    notCompared:
-      "role and layout restate the entry; stored bytes are compared by content.",
-  },
-  "android-sparse-image": {
-    notCompared:
-      "Its header and chunk facts come from the image's own bytes, which content comparison covers. Checksums are recorded, not verified.",
-  },
-  "android-super-image": {
-    notCompared:
-      "Its geometry and metadata copy facts come from the image's own bytes, which content comparison covers.",
-  },
-  "android-super-partition": {
-    notCompared:
-      "Partition and extent declarations come from the checksummed metadata. Partition payloads have no independent content comparison.",
-  },
-  "ubi-image": {
-    notCompared:
-      "Its header layout, eraseblock counts and volume table come from the image's own bytes, which content comparison covers.",
-  },
+  "hex-records":
+    "Its fields come from the file's own records, which content comparison covers.",
+  "hex-record-region":
+    "start_address and end_address restate the region's path, and length follows from them; record and line counts are layout.",
+  "switch-executable":
+    "Its header facts come from the executable's own bytes, which content comparison covers.",
+  "switch-executable-entry":
+    "role restates the entry's path, offsets and sizes are layout, and declared and observed hashes come from the executable's bytes, which content comparison covers.",
+  uimage:
+    "Its header facts come from the image's own bytes, which content comparison covers.",
+  "uimage-entry":
+    "role and index restate the entry's path; its stored bytes are compared by content.",
+  "android-boot-image":
+    "Its header facts come from the image's own bytes, which content comparison covers.",
+  "android-boot-image-entry":
+    "role and index restate the entry's path, compression is observed from its bytes, and load addresses, names and board IDs come from the image header or vendor ramdisk table, which the image's content comparison covers.",
+  "android-dtbo":
+    "Its header facts come from the image's own bytes, which content comparison covers.",
+  "android-dtbo-entry":
+    "index, offset, size, id, rev, flags, custom words, compression, and FDT magic observation come from the container's table and stored entry bytes, which container and entry content comparison cover.",
+  "android-vbmeta":
+    "Its header and descriptor facts come from the image's own bytes, which content comparison covers. Signatures and digests are recorded and not verified.",
+  "android-vbmeta-entry":
+    "role restates the entry's path; its stored bytes are compared by content.",
+  "android-vbmeta-descriptor":
+    "index and tag name restate the entry's path; its stored descriptor bytes are compared by content.",
+  iso9660:
+    "Its fields come from the image's own volume descriptors, which content comparison covers.",
+  "iso9660-entry":
+    "index, extent location and extent layout are layout; identifier restates the entry's path with its stored version suffix, and flags and dates come from directory records, which the image's content comparison covers.",
+  "android-ota-payload":
+    "Its header and manifest facts come from the payload's own bytes, which content comparison covers. Signatures are counted, not verified.",
+  "android-ota-partition":
+    "name and index restate the entry's path; reconstructed partition bytes are compared by content when they are extractable.",
+  "macos-pkg":
+    "Its fields come from the package's own bytes, which content comparison covers.",
+  "macos-pkg-entry":
+    "role and layout restate the entry; stored bytes are compared by content.",
+  "android-sparse-image":
+    "Its header and chunk facts come from the image's own bytes, which content comparison covers. Checksums are recorded, not verified.",
+  "android-super-image":
+    "Its geometry and metadata copy facts come from the image's own bytes, which content comparison covers.",
+  "android-super-partition":
+    "Partition and extent declarations come from the checksummed metadata. Partition payloads have no independent content comparison.",
+  "ubi-image":
+    "Its header layout, eraseblock counts and volume table come from the image's own bytes, which content comparison covers.",
   /**
    * How the volume table declares a volume, independent of PEB placement.
    * The volume ID is a lookup identity, so renumbering is a change.
@@ -427,10 +357,8 @@ const declarationsByKind: {
       flags: metadata.flags,
     }),
   },
-  "esp-image": {
-    notCompared:
-      "Its fields come from the image's own bytes, which content comparison covers.",
-  },
+  "esp-image":
+    "Its fields come from the image's own bytes, which content comparison covers.",
   /**
    * What a segment header declares: where its bytes load and how many there
    * are. Header offsets are layout, and the classification is derived.
@@ -441,38 +369,21 @@ const declarationsByKind: {
       data_len: metadata.data_len,
     }),
   },
-  "esp-image-signature-block": {
-    notCompared:
-      "Its fields come from the block's own bytes, which content comparison covers, and image_digest_matches follows the image's content.",
-  },
-  uf2: {
-    notCompared:
-      "Its counts come from the file's own blocks, which content comparison covers, and family_name_registry names REA's label registry.",
-  },
-  "uf2-region": {
-    notCompared:
-      "Its familyID and addresses are in its path, family_name is REA's label for the familyID, and its block counts and positions are layout; content comparison covers its bytes.",
-  },
-  "ntfs-mft": {
-    notCompared:
-      "Its fields come from the file's own FILE record headers and resident file-name attributes, which content comparison covers.",
-  },
-  "systemd-journal": {
-    notCompared:
-      "Its fields come from the file's own header and object headers, which content comparison covers.",
-  },
-  "auditd-log": {
-    notCompared:
-      "Its fields come from the file's own record headers, which content comparison covers.",
-  },
-  "kubernetes-audit-log": {
-    notCompared:
-      "Its fields come from the file's own audit event lines, which content comparison covers.",
-  },
-  dfuse: {
-    notCompared:
-      "Its fields come from the file's own prefix, target headers and suffix, which content comparison covers.",
-  },
+  "esp-image-signature-block":
+    "Its fields come from the block's own bytes, which content comparison covers, and image_digest_matches follows the image's content.",
+  uf2: "Its counts come from the file's own blocks, which content comparison covers, and family_name_registry names REA's label registry.",
+  "uf2-region":
+    "Its familyID and addresses are in its path, family_name is REA's label for the familyID, and its block counts and positions are layout; content comparison covers its bytes.",
+  "ntfs-mft":
+    "Its fields come from the file's own FILE record headers and resident file-name attributes, which content comparison covers.",
+  "systemd-journal":
+    "Its fields come from the file's own header and object headers, which content comparison covers.",
+  "auditd-log":
+    "Its fields come from the file's own record headers, which content comparison covers.",
+  "kubernetes-audit-log":
+    "Its fields come from the file's own audit event lines, which content comparison covers.",
+  dfuse:
+    "Its fields come from the file's own prefix, target headers and suffix, which content comparison covers.",
   /** The device memory an element targets, which its path and bytes do not show. */
   "dfuse-element": {
     declaration: (metadata) => ({
@@ -480,18 +391,11 @@ const declarationsByKind: {
       target_name: metadata.target_name,
     }),
   },
-  bflt: {
-    notCompared:
-      "Its fields come from the file's own 64-byte header and relocation table, which content comparison covers.",
-  },
-  "bflt-segment": {
-    notCompared:
-      "Its segment name is in its path and its offset and length are layout; content comparison covers its bytes.",
-  },
-  "esp-flash-image": {
-    notCompared:
-      "Its fields come from the dump's bytes and from the caller's flash_offset and partition_table_offset, which are target identity; each partition's range, compared by content, reflects them.",
-  },
+  bflt: "Its fields come from the file's own 64-byte header and relocation table, which content comparison covers.",
+  "bflt-segment":
+    "Its segment name is in its path and its offset and length are layout; content comparison covers its bytes.",
+  "esp-flash-image":
+    "Its fields come from the dump's bytes and from the caller's flash_offset and partition_table_offset, which are target identity; each partition's range, compared by content, reflects them.",
   /**
    * What a partition entry declares; its index is layout, and the written
    * fields are observed from its bytes, which content comparison covers.
@@ -509,58 +413,27 @@ const declarationsByKind: {
       unknown_flags: metadata.unknown_flags,
     }),
   },
-  dds: {
-    notCompared:
-      "Its header facts come from the texture's own bytes, which content comparison covers.",
-  },
-  glb: {
-    notCompared:
-      "Its header, chunk and JSON facts come from the model's own bytes, which content comparison covers.",
-  },
-  ktx: {
-    notCompared:
-      "Its header facts come from the texture's own bytes, which content comparison covers.",
-  },
-  ktx2: {
-    notCompared:
-      "Its header and index facts come from the texture's own bytes, which content comparison covers.",
-  },
-  "gpu-asset-region": {
-    notCompared:
-      "role and index restate the region's path; its stored bytes are compared by content.",
-  },
-  "ogg-opus": {
-    notCompared:
-      "Its header facts come from the stream's own bytes, which content comparison covers.",
-  },
-  "riff-xma2": {
-    notCompared:
-      "Its chunk and fmt facts come from the WAVE's own bytes, which content comparison covers.",
-  },
-  bink2: {
-    notCompared:
-      "Its header facts come from the video's own bytes, which content comparison covers.",
-  },
-  "vulkan-pipeline-cache": {
-    notCompared:
-      "Its header facts come from the cache's own bytes, which content comparison covers.",
-  },
-  "media-asset-region": {
-    notCompared:
-      "role and index restate the region's path; its stored bytes are compared by content.",
-  },
-  nds: {
-    notCompared:
-      "Its header and table facts come from the ROM's own bytes, which content comparison covers.",
-  },
-  "n64-rom": {
-    notCompared:
-      "Its header, CIC and CRC facts come from the ROM's own bytes, which content comparison covers. source_order names the dump, not a change in the served image.",
-  },
-  "n64-rom-entry": {
-    notCompared:
-      "role repeats the member path. source_order and decoded name the dump order; the served bytes are compared by content.",
-  },
+  dds: "Its header facts come from the texture's own bytes, which content comparison covers.",
+  glb: "Its header, chunk and JSON facts come from the model's own bytes, which content comparison covers.",
+  ktx: "Its header facts come from the texture's own bytes, which content comparison covers.",
+  ktx2: "Its header and index facts come from the texture's own bytes, which content comparison covers.",
+  "gpu-asset-region":
+    "role and index restate the region's path; its stored bytes are compared by content.",
+  "ogg-opus":
+    "Its header facts come from the stream's own bytes, which content comparison covers.",
+  "riff-xma2":
+    "Its chunk and fmt facts come from the WAVE's own bytes, which content comparison covers.",
+  bink2:
+    "Its header facts come from the video's own bytes, which content comparison covers.",
+  "vulkan-pipeline-cache":
+    "Its header facts come from the cache's own bytes, which content comparison covers.",
+  "media-asset-region":
+    "role and index restate the region's path; its stored bytes are compared by content.",
+  nds: "Its header and table facts come from the ROM's own bytes, which content comparison covers.",
+  "n64-rom":
+    "Its header, CIC and CRC facts come from the ROM's own bytes, which content comparison covers. source_order names the dump, not a change in the served image.",
+  "n64-rom-entry":
+    "role repeats the member path. source_order and decoded name the dump order; the served bytes are compared by content.",
   /**
    * CPU load and entry addresses and overlay RAM and initialization facts.
    * The role restates the path, and the file and overlay IDs describe layout.
@@ -588,45 +461,41 @@ const declarationsByKind: {
                   },
           },
   },
-  "mega-drive-rom": {
-    notCompared:
-      "Its header and vector facts come from the ROM's own bytes, which content comparison covers.",
-  },
-  "mega-drive-rom-entry": {
-    notCompared:
-      "Its role is in its path and its image offset is layout; content comparison covers its bytes.",
-  },
-  swf: {
-    notCompared:
-      "The carrier and normalized digests identify the stored file and its decoded representation. Content comparison covers stored bytes.",
-  },
+  "mega-drive-rom":
+    "Its header and vector facts come from the ROM's own bytes, which content comparison covers.",
+  "mega-drive-rom-entry":
+    "Its role is in its path and its image offset is layout; content comparison covers its bytes.",
+  swf: "The carrier and normalized digests identify the stored file and its decoded representation. Content comparison covers stored bytes.",
   "swf-binary-data": {
     declaration: (metadata) => ({ symbol_names: metadata.symbol_names }),
   },
-  fit: {
-    notCompared:
-      "Its fields come from the FIT's own bytes, which content comparison covers.",
+  fit: "Its fields come from the FIT's own bytes, which content comparison covers.",
+  mcuboot:
+    "Its header and TLV facts come from the image's own bytes, which content comparison covers.",
+  "mcuboot-entry":
+    "role restates the entry's path; stored bytes are compared by content when unencrypted.",
+  "qualcomm-mbn":
+    "Its header and hash-segment facts come from the image's own bytes, which content comparison covers. Signatures are located, not verified.",
+  "apple-img4":
+    "Its fields come from the container's own DER, which content comparison covers. Keybag values are not recorded.",
+  "mql-program":
+    "Its fields come from the program's own header and resource table, which content comparison covers.",
+  /**
+   * A resource's record fields live in the resource table, outside the stored
+   * payload that content comparison hashes. Role and table index are layout;
+   * the body declares nothing. A resource whose name is not well-formed UTF-16LE
+   * has no readable name, which is unknown rather than a declared value.
+   */
+  "mql-program-entry": {
+    unreadable: ({ role, name }) =>
+      role === "resource" && name === null ? ["name"] : [],
+    declaration: ({ role, name, resource_kind, record_index, unpacked_size }) =>
+      role === "body"
+        ? undefined
+        : { name, resource_kind, record_index, unpacked_size },
   },
-  mcuboot: {
-    notCompared:
-      "Its header and TLV facts come from the image's own bytes, which content comparison covers.",
-  },
-  "mcuboot-entry": {
-    notCompared:
-      "role restates the entry's path; stored bytes are compared by content when unencrypted.",
-  },
-  "qualcomm-mbn": {
-    notCompared:
-      "Its header and hash-segment facts come from the image's own bytes, which content comparison covers. Signatures are located, not verified.",
-  },
-  "apple-img4": {
-    notCompared:
-      "Its fields come from the container's own DER, which content comparison covers. Keybag values are not recorded.",
-  },
-  "apple-img4-entry": {
-    notCompared:
-      "Role, encryption and compression restate the entry path and the root facts; decoded is always false.",
-  },
+  "apple-img4-entry":
+    "Role, encryption and compression restate the entry path and the root facts; decoded is always false.",
   /**
    * Payload interpretation and sharing declarations, independent of FIT
    * placement: the image's name, index and data position are layout.
@@ -650,7 +519,7 @@ const declarationsByKind: {
 /** Kinds whose declarations artifact comparison compares, in table order. */
 export const COMPARED_FORMAT_METADATA_KINDS = Object.entries(
   declarationsByKind,
-).flatMap(([kind, entry]) => ("declaration" in entry ? [kind] : []));
+).flatMap(([kind, entry]) => (typeof entry === "string" ? [] : [kind]));
 
 /** A declaration that artifact comparison compares within its kind. */
 export interface FormatMetadataDeclaration {
@@ -666,7 +535,7 @@ const declarationOf = <Kind extends FormatMetadataKind>(
   metadata: FormatMetadataByKind[Kind],
 ): FormatMetadataDeclaration | undefined => {
   const entry = declarationsByKind[kind];
-  if (!("declaration" in entry)) return undefined;
+  if (typeof entry === "string") return undefined;
   const facts = entry.declaration(metadata);
   return facts === undefined
     ? undefined
