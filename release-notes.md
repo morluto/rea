@@ -319,6 +319,7 @@
 * **apple:** share Interface Builder edge endpoint resolution ([#16578](https://github.com/morluto/rea/issues/16578)) ([4dbc57d](https://github.com/morluto/rea/commit/4dbc57d25a9836c4557bf3cf3756ade49fcb1e40))
 * **apple:** share keyed archive hierarchy traversal ([#16095](https://github.com/morluto/rea/issues/16095)) ([69458f3](https://github.com/morluto/rea/commit/69458f3077e138696ded90e2a61984039bb51d48))
 * **apple:** share missing bundle layout reporting ([#15757](https://github.com/morluto/rea/issues/15757)) ([6bb42af](https://github.com/morluto/rea/commit/6bb42af594bda51d61982d7b547658498bae8a4d))
+* **application:** share paired retained Evidence examples ([#16631](https://github.com/morluto/rea/issues/16631)) ([f48a6ca](https://github.com/morluto/rea/commit/f48a6ca4f3829faf21675587b4b2b3f6e8a45f90))
 * **architecture:** share module boundary decisions ([#16006](https://github.com/morluto/rea/issues/16006)) ([d167474](https://github.com/morluto/rea/commit/d16747462d239026a3460ef6f2ef538494e5e13a))
 * **artifact:** simplify comparison exclusion reasons ([#16458](https://github.com/morluto/rea/issues/16458)) ([8ed9546](https://github.com/morluto/rea/commit/8ed9546809e288066cba9a4d65b728d3d1f98b72))
 * **artifacts:** reuse occurrence differences in comparisons ([#16302](https://github.com/morluto/rea/issues/16302)) ([9a4c7b6](https://github.com/morluto/rea/commit/9a4c7b6ddff29b6c58e5b84267961f8f0f2513dc))
