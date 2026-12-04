@@ -63,8 +63,7 @@ abstract class HandheldRomArtifactReader<
   }
 
   formatMetadata(): Metadata | undefined {
-    const metadata = this.preparedFormatMetadata;
-    return metadata === undefined ? undefined : structuredClone(metadata);
+    return this.snapshotMetadata(structuredClone);
   }
 
   /** Bytes the header occupies; a shorter file is refused by the parser. */

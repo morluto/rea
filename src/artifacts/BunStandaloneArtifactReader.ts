@@ -71,8 +71,7 @@ export class BunStandaloneArtifactReader extends PositionalArtifactReader<
   }
 
   formatMetadata(): BunStandaloneMetadata | undefined {
-    const header = this.preparedFormatMetadata;
-    return header === undefined ? undefined : { ...header };
+    return this.snapshotMetadata((header) => ({ ...header }));
   }
 
   override async close(): Promise<void> {
