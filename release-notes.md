@@ -1396,6 +1396,7 @@
 * **zcode:** share registration status fixture reads ([#16629](https://github.com/morluto/rea/issues/16629)) ([2cb23ab](https://github.com/morluto/rea/commit/2cb23ab6fc204f9d991e7cc6e4dcabfd9c17448e))
 * **zip:** share descriptor directory record setup ([#16223](https://github.com/morluto/rea/issues/16223)) ([49c4a91](https://github.com/morluto/rea/commit/49c4a91540f419fd844aa7288c34b3d6e9820cca))
 * **zip:** share member name rewrite fixture ([#15552](https://github.com/morluto/rea/issues/15552)) ([787fa92](https://github.com/morluto/rea/commit/787fa92757804e31df6cb02ec8330a4817633f11))
+* **zip:** share member-region fixture reader ([#16809](https://github.com/morluto/rea/issues/16809)) ([04a628c](https://github.com/morluto/rea/commit/04a628c8f36ee4195e4d46556cd7d2ec3798c58d))
 
 
 ### Continuous Integration
