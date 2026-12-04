@@ -1079,6 +1079,7 @@
 * **javascript:** share partial stream operation assertions ([#16608](https://github.com/morluto/rea/issues/16608)) ([652aff5](https://github.com/morluto/rea/commit/652aff5c46762562a3bded4417e17977524046e4))
 * **javascript:** share response consumer fixtures ([#16445](https://github.com/morluto/rea/issues/16445)) ([5c23e89](https://github.com/morluto/rea/commit/5c23e89e369e08a413bcba9deba4451a5d764a97))
 * **javascript:** share semantic graph binding lookups ([#16321](https://github.com/morluto/rea/issues/16321)) ([1b6bc54](https://github.com/morluto/rea/commit/1b6bc54cea5deef9ab3ffe813cf6dc0719d2f171))
+* **javascript:** share semantic unknown projection fixtures ([#16647](https://github.com/morluto/rea/issues/16647)) ([bc14d29](https://github.com/morluto/rea/commit/bc14d29a0e785b5770e6656a6e5c5ecd044e7a70))
 * **javascript:** share single-source map fixtures ([#15874](https://github.com/morluto/rea/issues/15874)) ([8257ffe](https://github.com/morluto/rea/commit/8257ffe5fb8fd04a984ca93132a3d9ca1d101989))
 * **javascript:** share tag fact page requests ([#16012](https://github.com/morluto/rea/issues/16012)) ([9d1b1a0](https://github.com/morluto/rea/commit/9d1b1a0e720219bcafca6ccf2a995a8cb338792d))
 * **javascript:** share terminal progress failure fixtures ([#16602](https://github.com/morluto/rea/issues/16602)) ([d15290f](https://github.com/morluto/rea/commit/d15290ff9a07308a167efa0dcca71bcb04dd145d))
