@@ -121,11 +121,14 @@ const failureForPrimary = (
     isParseLimit(cause, IL2CPP_BINARY_FORMAT) &&
     cause.failure.limit.name === ELF_VIRTUAL_POINTER_INDEX_LIMIT
   ) {
-    const selected = cause.failure.limit.maximum;
+    const { maximum: selected, required } = cause.failure.limit;
+    // The typed limit lets the shared refusal owner state the recovery.
     return parseLimitConstraint(OPERATION, "memory", cause, {
       retryable: false,
-      limit: il2cppNativeIndexLimit(selected),
-      remediationAction: `The ELF pointer index allowance is max_native_index_bytes = ${String(selected)} bytes. Pass a larger max_native_index_bytes (up to ${String(Number.MAX_SAFE_INTEGER)}) on the next ${OPERATION} call with the same binary_path; no restart is required. Host memory and the binary file allowance are independent. Repeating the unchanged request fails the same way.`,
+      limit: {
+        ...il2cppNativeIndexLimit(selected),
+        ...(typeof required === "number" ? { required_value: required } : {}),
+      },
     });
   }
   if (

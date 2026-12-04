@@ -1,3 +1,4 @@
+import { ghidraCancelGraceFacts } from "../config/ghidraCancelGrace.js";
 import { describe, expect, it, vi } from "vitest";
 
 import type { JsonValue } from "../domain/jsonValue.js";
@@ -615,8 +616,9 @@ describe("Ghidra request queue interruptible cancellation", () => {
         expect(stop).toHaveBeenCalledOnce();
         const refused = await queued;
         if (refused.ok) throw new Error("Expected the session close");
+        // The refusal reports the grace that applied, through its owning formatter.
         expect(refused.error.message).toContain(
-          `REA_GHIDRA_CANCEL_GRACE_MS is ${String(graceMs)} ms (source ${source === "setting" ? "launch environment" : "default"};`,
+          ghidraCancelGraceFacts({ graceMs, source }),
         );
         // The abandoned wire wait settles, then the forced close finishes.
         execution.release(err(failure("cancelled", "abandoned")));
