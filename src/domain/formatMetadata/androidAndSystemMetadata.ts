@@ -373,6 +373,7 @@ export const systemdJournalHeaderSchema = z.strictObject({
 });
 
 export const systemdJournalObjectHeaderSchema = z.strictObject({
+  // File offset of the object's 16-byte header.
   offset: offset,
   type: z.string(),
   raw_type: uint32,
@@ -388,8 +389,11 @@ export const systemdJournalMetadataSchema = z.strictObject({
   kind: z.literal("systemd-journal"),
   header: systemdJournalHeaderSchema,
   object_count: offset,
+  // Objects whose declared extent lies wholly inside the file.
   valid_object_count: offset,
+  // Objects cut short by the file's end.
   truncated_object_count: offset,
+  // Objects whose declared type is outside the known range.
   unknown_type_object_count: offset,
   object_type_counts: z.array(
     z.strictObject({ type: z.string(), count: offset }),
@@ -397,7 +401,11 @@ export const systemdJournalMetadataSchema = z.strictObject({
   object_headers: z
     .array(systemdJournalObjectHeaderSchema)
     .max(JOURNAL_INLINE_OBJECT_LIMIT),
+  // Walked objects outside this window. The format_record_headers view can
+  // re-read the file starting at a later index.
   omitted_object_headers: offset,
+  // Bytes after the last walked object. A declared tail makes them
+  // preallocated arena capacity.
   trailing_bytes: offset,
 });
 
