@@ -1,6 +1,10 @@
 import { BinaryReader } from "../binaryContainer.js";
 import type { BitfieldArchitecture } from "./firmwareRegisterBitfields.js";
 import {
+  isPlausibleMmioAddr,
+  readPoolWord,
+} from "./firmwareRegisterBitfieldsArmShared.js";
+import {
   applyAndTest,
   applyBitClear,
   applyBitOr,
@@ -8,7 +12,6 @@ import {
   enterInstructionOffset,
   getConstReg,
   killReg,
-  readPoolWord,
   recordBackwardCondBranch,
   recordControlJump,
   recordForwardCondExit,
@@ -26,26 +29,6 @@ import {
 import { decodeMips32Stream } from "./firmwareRegisterBitfieldsMipsIr.js";
 import { decodeRiscvStream } from "./firmwareRegisterBitfieldsRiscvIr.js";
 import { decodeArmThumbStream } from "./firmwareRegisterBitfieldsThumbIr.js";
-
-const isPlausibleMmioAddr = (
-  arch: BitfieldArchitecture,
-  addr: bigint,
-): boolean => {
-  if (arch === "mips32le") {
-    return addr >= 0xb000_0000n && addr <= 0xbfff_ffffn;
-  }
-  if (arch === "riscv32" || arch === "riscv64") {
-    return (
-      (addr >= 0x0200_0000n && addr < 0x2000_0000n) ||
-      (addr >= 0x4000_0000n && addr < 0x8000_0000n)
-    );
-  }
-  return (
-    (addr >= 0x4000_0000n && addr <= 0x5fff_ffffn) ||
-    (addr >= 0xe000_0000n && addr <= 0xe00f_ffffn) ||
-    (addr >= 0xd000_0000n && addr <= 0xd000_ffffn)
-  );
-};
 
 const rotateArmImm = (w: number): bigint => {
   const rot = ((w >>> 8) & 0xf) * 2;
@@ -151,6 +134,31 @@ const invalidatePredicatedArmA32Extra = (
   }
 };
 
+const invalidateArmA32RegAlu = (
+  st: MicroSolverState,
+  w: number,
+  onPcWrite: (st: MicroSolverState) => void,
+): void => {
+  const rd = (w >>> 12) & 0xf;
+  const setsFlags = (w & 0x0010_0000) !== 0;
+  const opc = (w >>> 21) & 0xf;
+  if (!setsFlags && (opc & 0xc) === 0x8) {
+    if (
+      (w & 0x0fb8_0ff0) === 0x0128_0000 ||
+      (w & 0x0fb8_f000) === 0x0328_f000
+    ) {
+      st.flags = null;
+    }
+    if ((w & 0x0200_0000) === 0 && rd < 0xf) killReg(st, rd);
+    return;
+  }
+  if (setsFlags) st.flags = null;
+  if ((opc & 0xc) !== 0x8) {
+    if (rd === 0xf) onPcWrite(st);
+    else killReg(st, rd);
+  }
+};
+
 const invalidatePredicatedArmA32 = (st: MicroSolverState, w: number): void => {
   const rn = (w >>> 16) & 0xf;
   const rd = (w >>> 12) & 0xf;
@@ -171,11 +179,12 @@ const invalidatePredicatedArmA32 = (st: MicroSolverState, w: number): void => {
     invalidatePredicatedArmA32Extra(st, w, writeBack);
     return;
   }
-  if ((w & 0x0fb0_0000) !== 0x0300_0000 && (w & 0x0010_0000) !== 0) {
-    st.flags = null;
+  if ((w & 0x0fb0_0000) === 0x0300_0000) {
+    if (rd === 0xf) resetControlFlowState(st);
+    else killReg(st, rd);
+    return;
   }
-  if (rd === 0xf) resetControlFlowState(st);
-  else killReg(st, rd);
+  invalidateArmA32RegAlu(st, w, resetControlFlowState);
 };
 
 const decodeArmA32Mov16 = (st: MicroSolverState, w: number): boolean => {
@@ -199,6 +208,46 @@ const decodeArmA32Mov16 = (st: MicroSolverState, w: number): boolean => {
   return true;
 };
 
+const applyArmA32ImmAluOp = (
+  st: MicroSolverState,
+  spec: {
+    readonly opc: number;
+    readonly rn: number;
+    readonly rd: number;
+    readonly imm: bigint;
+    readonly setsFlags: boolean;
+    readonly fileOff: number;
+  },
+): void => {
+  const { opc, rn, rd, imm, setsFlags, fileOff } = spec;
+  if (opc === 0xd || opc === 0xf) {
+    if (setsFlags) st.flags = null;
+    setConstReg(st, rd, opc === 0xd ? imm : ~imm & 0xffff_ffffn);
+    return;
+  }
+  if (opc === 0xc)
+    return applyBitOr(st, { dst: rd, src: rn, mask: imm, setsFlags });
+  if (opc === 0xe) {
+    return applyBitClear(st, { dst: rd, src: rn, clearMask: imm, setsFlags });
+  }
+  if (opc === 0x8) {
+    return applyAndTest(st, {
+      dst: null,
+      src: rn,
+      keepMask: imm,
+      setsFlags: true,
+    });
+  }
+  if (opc === 0x0) {
+    return applyAndTest(st, { dst: rd, src: rn, keepMask: imm, setsFlags });
+  }
+  if (opc === 0x2 && rd === rn && imm > 0n) {
+    return stepCounterReg(st, rd, -imm, { fileOff, setsFlags });
+  }
+  if (setsFlags) st.flags = null;
+  if ((opc & 0xc) !== 0x8) killReg(st, rd);
+};
+
 const decodeArmA32DataImm = (
   st: MicroSolverState,
   w: number,
@@ -207,43 +256,25 @@ const decodeArmA32DataImm = (
   if ((w & 0x0c00_0000) !== 0x0000_0000 || (w & 0x0200_0000) === 0) {
     return false;
   }
-  const rn = (w >>> 16) & 0xf;
-  const rd = (w >>> 12) & 0xf;
   const setsFlags = (w & 0x0010_0000) !== 0;
   const opc = (w >>> 21) & 0xf;
-  const isCompareOnly = (opc & 0xc) === 0x8;
-  if (rd === 0xf && !isCompareOnly) {
+  if (!setsFlags && (opc & 0xc) === 0x8) {
+    if ((w & 0x0fb8_f000) === 0x0328_f000) st.flags = null;
+    return true;
+  }
+  const rd = (w >>> 12) & 0xf;
+  if (rd === 0xf && (opc & 0xc) !== 0x8) {
     recordControlJump(st);
     return true;
   }
-  const imm = rotateArmImm(w);
-  if (opc === 0xd || opc === 0xf) {
-    if (setsFlags) st.flags = null;
-    setConstReg(st, rd, opc === 0xd ? imm : ~imm & 0xffff_ffffn);
-    return true;
-  }
-  if (opc === 0xc) {
-    applyBitOr(st, { dst: rd, src: rn, mask: imm, setsFlags });
-    return true;
-  }
-  if (opc === 0xe) {
-    applyBitClear(st, { dst: rd, src: rn, clearMask: imm, setsFlags });
-    return true;
-  }
-  if (opc === 0x8) {
-    applyAndTest(st, { dst: null, src: rn, keepMask: imm, setsFlags: true });
-    return true;
-  }
-  if (opc === 0x0) {
-    applyAndTest(st, { dst: rd, src: rn, keepMask: imm, setsFlags });
-    return true;
-  }
-  if (opc === 0x2 && rd === rn && imm > 0n) {
-    stepCounterReg(st, rd, -imm, { fileOff, setsFlags });
-    return true;
-  }
-  if (setsFlags) st.flags = null;
-  if (!isCompareOnly) killReg(st, rd);
+  applyArmA32ImmAluOp(st, {
+    opc,
+    rn: (w >>> 16) & 0xf,
+    rd,
+    imm: rotateArmImm(w),
+    setsFlags,
+    fileOff,
+  });
   return true;
 };
 
@@ -325,6 +356,39 @@ const decodeArmA32HalfOrSignedMem = (
   return true;
 };
 
+const invalidateArmA32Fallback = (
+  st: MicroSolverState,
+  w: number,
+  writeBack: boolean,
+): void => {
+  const rn = (w >>> 16) & 0xf;
+  const rd = (w >>> 12) & 0xf;
+  if ((w & 0x0e00_0000) === 0x0000_0000) {
+    if ((w & 0x0000_0090) === 0x0000_0090) {
+      invalidatePredicatedArmA32Extra(st, w, writeBack);
+      return;
+    }
+    invalidateArmA32RegAlu(st, w, recordControlJump);
+    return;
+  }
+  if ((w & 0x0e00_0010) === 0x0600_0000) {
+    if (writeBack && rn < 0xf) killReg(st, rn);
+    if ((w & 0x0010_0000) !== 0) {
+      if (rd === 0xf) recordControlJump(st);
+      else killReg(st, rd);
+    }
+    return;
+  }
+  if ((w & 0x0f10_0010) === 0x0e10_0010) {
+    if (rd === 0xf) st.flags = null;
+    else killReg(st, rd);
+    return;
+  }
+  if ((w & 0x0010_0000) !== 0) st.flags = null;
+  if (rd === 0xf) recordControlJump(st);
+  else killReg(st, rd);
+};
+
 const decodeArmA32Word = (
   st: MicroSolverState,
   w: number,
@@ -371,8 +435,7 @@ const decodeArmA32Word = (
     return;
   }
   if (decodeArmA32HalfOrSignedMem(st, w, loc)) return;
-  if (rd === 0xf) recordControlJump(st);
-  else killReg(st, rd);
+  invalidateArmA32Fallback(st, w, writeBack);
 };
 
 function* decodeArmA32Stream(
