@@ -177,6 +177,105 @@ it("retains invalid UTF-8 diagnostics and the uninstall read owner when close fa
   }
 });
 
+it.each(["empty", "owned", "unreleased"] as const)(
+  "preserves the MiMo import read outcome across close failures: %s",
+  async (scenario) => {
+    const home = await createTestTempDirectory("rea-mimo-import-close-");
+    await mkdir(join(home, ".config", "mimocode"), { recursive: true });
+    const path = join(home, ".claude.json");
+    const [command, ...args] = currentClientRegistrationCommand();
+    const original = JSON.stringify(
+      scenario === "owned" ? { mcpServers: { rea: { command, args } } } : {},
+    );
+    await writeFile(path, original);
+    const host = systemUninstallHost(
+      home,
+      undefined,
+      { HOME: home, CLAUDE_CONFIG_DIR: join(home, "other-profile") },
+      "linux",
+    );
+    const held = holdReadHandle(
+      path,
+      "held MiMo import descriptor",
+      true,
+      scenario === "unreleased" ? Infinity : 2,
+    );
+    const purgeData = vi.fn(async () => []);
+    try {
+      const result = await runUninstall(true, { ...host, purgeData });
+      const readHandles = new Set(held.closeAttempts);
+      expect(readHandles.size).toBe(scenario === "empty" ? 2 : 1);
+      expect(result.status).toBe(scenario === "empty" ? "complete" : "failed");
+      expect(purgeData).toHaveBeenCalledTimes(scenario === "empty" ? 1 : 0);
+      if (scenario === "owned")
+        expect(result.items).toContainEqual(
+          expect.objectContaining({
+            name: "mimo_code",
+            status: "failed",
+            detail: expect.stringContaining("would use the enabled rea entry"),
+          }),
+        );
+      if (scenario === "unreleased") {
+        expect(result.cleanup).toBeDefined();
+        await expectCloseReclaimsHandle(host, held.closeAttempts, held.release);
+      }
+      expect(result.cleanup).toBeUndefined();
+      for (const handle of readHandles) expect(handle.fd).toBe(-1);
+      expect(await readFile(path, "utf8")).toBe(original);
+    } finally {
+      await cleanupHeldHandle(host, held.release);
+    }
+  },
+);
+
+it("retains a project Claude read handle when a native MiMo row shadows the import", async () => {
+  const home = await createTestTempDirectory("rea-mimo-project-close-");
+  const project = join(home, "project");
+  await mkdir(project);
+  const claude = join(project, ".claude.json");
+  await writeFile(
+    claude,
+    JSON.stringify({
+      mcpServers: { rea: { command: "/opt/other/rea", args: ["mcp"] } },
+    }),
+  );
+  await writeFile(
+    join(project, "mimocode.jsonc"),
+    JSON.stringify({
+      mcp: { rea: { type: "local", command: ["rea", "mcp"] } },
+    }),
+  );
+  const host = systemSetupHost(
+    { platform: HOST_PLATFORM.platform, homeDirectory: home } as DoctorHost,
+    { HOME: home, XDG_CONFIG_HOME: join(home, "xdg") },
+  );
+  const client = (await host.supportedClients()).find(
+    ({ name }) => name === "mimo_code",
+  );
+  if (client === undefined) throw new Error("MiMo setup client missing");
+  await mkdir(dirname(client.configPath), { recursive: true });
+  const cwd = vi.spyOn(process, "cwd").mockReturnValue(project);
+  const { closeAttempts, release } = holdReadHandle(
+    claude,
+    "held project import handle",
+  );
+  try {
+    await expect(
+      host.configureClient(client, {}, ["rea", "mcp"]),
+    ).rejects.toMatchObject({
+      cause: expect.any(RegularFileCleanupFailure),
+      cleanup: { resources: [claude] },
+    });
+    await expect(readFile(client.configPath)).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+    await expectCloseReclaimsHandle(host, closeAttempts, release);
+  } finally {
+    cwd.mockRestore();
+    await cleanupHeldHandle(host, release);
+  }
+});
+
 it("stops uninstall and retains the backup read owner when its close fails", async () => {
   const home = await createTestTempDirectory("rea-uninstall-backup-close-");
   const path = join(home, "client.json");

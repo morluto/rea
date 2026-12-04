@@ -1,5 +1,5 @@
 import { lstat, realpath } from "node:fs/promises";
-import { dirname, sep } from "node:path";
+import { dirname, join } from "node:path";
 
 import {
   AnalysisCancelledError,
@@ -126,18 +126,19 @@ export const gitWorktreeRootOrCwd = async (
   return root.ok ? root.value : cwd;
 };
 
-const nearestGitDirectory = async (
+export const nearestGitDirectory = async (
   cwd: string,
+  paths = { dirname, join },
 ): Promise<string | undefined> => {
   let directory = cwd;
   while (true) {
     try {
-      await lstat(`${directory}${directory.endsWith(sep) ? "" : sep}.git`);
+      await lstat(paths.join(directory, ".git"));
       return directory;
     } catch (cause: unknown) {
       if (!isEnoentError(cause)) throw cause;
     }
-    const parent = dirname(directory);
+    const parent = paths.dirname(directory);
     if (parent === directory) return undefined;
     directory = parent;
   }

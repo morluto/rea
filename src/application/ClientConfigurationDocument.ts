@@ -43,6 +43,7 @@ import { z } from "zod";
 
 import { err, ok, type Result } from "../domain/result.js";
 import { errorMessage } from "../kernel/errorMessage.js";
+import { isRecord } from "../kernel/isRecord.js";
 import { PRODUCT_IDENTITY } from "../identity.js";
 import type { SetupClient } from "./SupportedClients.js";
 import {
@@ -77,7 +78,8 @@ export const clientConfigurationEnvironmentKey = (
   dialect === "opencode" ||
   dialect === "opencode_v2" ||
   dialect === "fx" ||
-  dialect === "kilo"
+  dialect === "kilo" ||
+  dialect === "mimo_code"
     ? "environment"
     : dialect === "goose"
       ? "envs"
@@ -146,6 +148,7 @@ export const clientConfigurationServersKey = (
     case "opencode":
     case "zcode":
     case "kilo":
+    case "mimo_code":
       return "mcp";
     case "amp":
       return "amp.mcpServers";
@@ -217,6 +220,8 @@ const CLIENT_CONFIGURATION_READERS = {
   amp: JSONC_READER,
   zed: JSONC_READER,
   kilo: JSONC_READER,
+  // MiMo Code parses every configuration file as JSONC with trailing commas.
+  mimo_code: JSONC_READER,
   // Copilot CLI and fx load strict JSON; admitted JSONC is rewritten.
   copilot_cli: STRICT_JSON_REPAIRED_READER,
   copilot_cli_project: STRICT_JSON_REPAIRED_READER,
@@ -366,6 +371,39 @@ const fxConfigurationServersKey = (
   return legacy ? "mcp" : "mcpServers";
 };
 
+const mimoCommonFields = new Set([
+  "type",
+  "enabled",
+  "timeout",
+  "sampling",
+  "alwaysDirectTools",
+]);
+const mimoLocalFields = new Set(["command", "environment"]);
+const mimoRemoteFields = new Set(["url", "headers", "oauth"]);
+
+/** MiMo merges its schema's fields. Edits still use the original document. */
+export const mimoCodeEffectiveServer = (value: unknown): unknown => {
+  if (!isRecord(value)) return value;
+  return Object.fromEntries(
+    Object.entries(value).filter(
+      ([key]) =>
+        mimoCommonFields.has(key) ||
+        (value.type !== "remote" && mimoLocalFields.has(key)) ||
+        (value.type !== "local" && mimoRemoteFields.has(key)),
+    ),
+  );
+};
+
+export const mimoCodeServers = (
+  servers: Readonly<Record<string, unknown>>,
+): Record<string, unknown> =>
+  Object.fromEntries(
+    Object.entries(servers).map(([name, row]) => [
+      name,
+      mimoCodeEffectiveServer(row),
+    ]),
+  );
+
 const readClientDocument = (
   text: string,
   format: Exclude<ClientConfigurationFormat, "unsupported">,
@@ -447,7 +485,7 @@ const readClientDocument = (
     return {
       document,
       ...(requiresRewrite === undefined ? {} : { requiresRewrite }),
-      servers,
+      servers: format === "mimo_code" ? mimoCodeServers(servers) : servers,
       serversPath: [serversKey],
       dialect: format,
       environmentKey,
@@ -560,11 +598,13 @@ export const clientServerForEdit = (
   parsed: ClientConfigurationDocument,
   name: string,
 ): unknown =>
-  Object.hasOwn(parsed.servers, name)
-    ? parsed.servers[name]
-    : parsed.dialect === "opencode_v2"
-      ? effectiveClientServer(parsed, name)
-      : undefined;
+  parsed.dialect === "mimo_code"
+    ? valueAt(parsed.document, [...parsed.serversPath, name])
+    : Object.hasOwn(parsed.servers, name)
+      ? parsed.servers[name]
+      : parsed.dialect === "opencode_v2"
+        ? effectiveClientServer(parsed, name)
+        : undefined;
 
 /** Mistral Vibe stores named server rows in a `[[mcp_servers]]` array of tables. */
 const parseVibeConfigurationDocument = (
@@ -1279,6 +1319,7 @@ export const clientRegistrationLauncherEntry = (
     case "opencode_v2":
     case "fx":
     case "kilo":
+    case "mimo_code":
       return { type: "local", command: [...command] };
     case "goose":
       return { type: "stdio", cmd: executable, args };
@@ -1321,7 +1362,14 @@ export const clientRegistrationEntry = (
               envs: {},
               enabled: true,
             }
-          : ["opencode", "commandcode", "hermes", "fx", "kilo"].includes(format)
+          : [
+                "opencode",
+                "commandcode",
+                "hermes",
+                "fx",
+                "kilo",
+                "mimo_code",
+              ].includes(format)
             ? { enabled: true }
             : {};
   const environmentKey = clientConfigurationEnvironmentKey(format);

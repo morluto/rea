@@ -1,3 +1,4 @@
+import { sameClientConfigurationFile } from "./ClientConfigPath.js";
 import { z } from "zod";
 import { RegularFileCleanupFailure } from "../filesystem/OwnedRegularFile.js";
 
@@ -113,6 +114,13 @@ const unavailableMaintenance = (
   };
 };
 
+/** Why update leaves a stale entry that Claude Code maintenance cannot refresh for MiMo Code. */
+const unmaintainedImportRemediation = (
+  { client, config_path }: ClientRegistrationStatus,
+  claudeCodePath: string | undefined,
+): string =>
+  `MiMo Code imports this rea entry from ${config_path}, which update does not refresh${claudeCodePath === undefined ? "" : ` because REA maintains Claude Code's registration in ${claudeCodePath}`}. Run rea setup --client ${client} to give MiMo Code its own entry.`;
+
 /** Where maintenance reads: the caller's resource scope and system layers. */
 export interface MaintenanceInputs {
   /** The platform whose client layout and environment identity apply. */
@@ -144,7 +152,11 @@ export const existingMaintenanceScope = async (
       ...(systemPaths === undefined ? {} : { systemPaths }),
     },
   );
-  const clients: string[] = [];
+  const refreshPaths = new Map<string, string>();
+  const staleImports: {
+    registration: ClientRegistrationStatus;
+    sourceClient: string;
+  }[] = [];
   const unresolved: UnresolvedMaintenanceClient[] = [];
   // The launcher and explicitly selected settings the maintenance setup run
   // registers; provider defaults doctor discovers there are not known here.
@@ -159,6 +171,7 @@ export const existingMaintenanceScope = async (
     activation,
     client,
     readOnlyRegistration,
+    importedFrom,
   } of registrations) {
     if (registration.state === "unknown" || registration.state === "invalid") {
       unresolved.push(registration);
@@ -171,6 +184,11 @@ export const existingMaintenanceScope = async (
       registration.command_identity !== "owned"
     )
       continue;
+    if (importedFrom !== undefined) {
+      if (registration.state === "stale")
+        staleImports.push({ registration, sourceClient: importedFrom });
+      continue;
+    }
     // One client setup refuses (a client policy, or a read-only inline layer
     // that would override the refreshed entry) blocks the whole setup plan,
     // so ask setup's own refusal check first and report that client instead
@@ -191,7 +209,20 @@ export const existingMaintenanceScope = async (
       });
       continue;
     }
-    clients.push(registration.client);
+    refreshPaths.set(registration.client, client.configPath);
+  }
+  // A matching path helps MiMo only if setup can refresh the source client.
+  // Managed Claude Code policy can leave its user file untouched.
+  for (const { registration, sourceClient } of staleImports) {
+    const source = refreshPaths.get(sourceClient);
+    if (
+      source === undefined ||
+      !(await sameClientConfigurationFile(source, registration.config_path))
+    )
+      unresolved.push({
+        ...registration,
+        remediation: unmaintainedImportRemediation(registration, source),
+      });
   }
   // Each setup action rewrites only that client's own configuration path, so
   // maintenance keeps every selected client instead of deferring one view of
@@ -208,7 +239,7 @@ export const existingMaintenanceScope = async (
     resources,
   );
   return {
-    clients,
+    clients: [...refreshPaths.keys()],
     skill: skills.destinations.length > 0,
     skillDestinations: skills.destinations,
     ...(skills.issues.length === 0 ? {} : { skillIssues: skills.issues }),

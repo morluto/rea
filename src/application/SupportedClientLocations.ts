@@ -30,6 +30,10 @@ import {
   type KiloLocationContext,
 } from "./KiloClientLocation.js";
 import { windowsAppDataRoots } from "./MsixPackageStorage.js";
+import {
+  mimoCodeFlagSet,
+  mimoCodeImportsClaudeCodeServers,
+} from "./MimoCodeClaudeImport.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 
 import type {
@@ -121,6 +125,11 @@ export const piProjectSettings = (
   };
 };
 
+export const MIMO_CODE_PROJECT_FILE_NAMES: readonly string[] = [
+  "mimocode.json",
+  "mimocode.jsonc",
+];
+
 export const MASTRA_CODE_CONFIGURATION_PATH = [
   ".mastracode",
   "mcp.json",
@@ -138,6 +147,7 @@ const gitAncestorDirectories = (
   projectDirectory: string,
   paths: Pick<typeof posix, "dirname" | "join">,
   clientLabel: string,
+  mimoHome?: string,
 ): Result<readonly string[], ProjectRootLookupFailure> => {
   const directories = [projectDirectory];
   let current = projectDirectory;
@@ -145,6 +155,11 @@ const gitAncestorDirectories = (
     const marker = paths.join(current, ".git");
     try {
       lstatSync(marker);
+      if (
+        mimoHome !== undefined &&
+        (current === mimoHome || current === paths.dirname(current))
+      )
+        return ok([projectDirectory]);
       return ok(directories.reverse());
     } catch (cause: unknown) {
       if (!isEnoentError(cause))
@@ -156,7 +171,10 @@ const gitAncestorDirectories = (
         });
     }
     const parent = paths.dirname(current);
-    if (parent === current) return ok([projectDirectory]);
+    if (parent === current)
+      return ok(
+        mimoHome === undefined ? [projectDirectory] : directories.reverse(),
+      );
     current = parent;
     directories.push(current);
   }
@@ -348,9 +366,31 @@ const devinProjectConfigurationPaths = (
   }
 };
 
+/** Native MiMo project file names, including the Git ancestors when requested. */
+export const mimoCodeProjectConfigurationPaths = (
+  projectDirectory: string,
+  paths: typeof posix,
+  home: string | undefined,
+  gitEnabled = true,
+): Result<readonly string[], ProjectRootLookupFailure> => {
+  const ancestors = gitEnabled
+    ? gitAncestorDirectories(projectDirectory, paths, "MiMo Code", home)
+    : ok([projectDirectory]);
+  if (!ancestors.ok) return ancestors;
+  const filesIn = (directory: string) =>
+    MIMO_CODE_PROJECT_FILE_NAMES.map((name) => paths.join(directory, name));
+  // Direct files load root first, then .mimocode folders load nearest first.
+  return ok([
+    ...ancestors.value.flatMap(filesIn),
+    ...[...ancestors.value]
+      .reverse()
+      .flatMap((directory) => filesIn(paths.join(directory, ".mimocode"))),
+  ]);
+};
+
 /** Native cwd-relative candidates in load order. This provides no write authority. */
 export const clientProjectConfigurationPaths = (
-  client: Pick<SetupClient, "name" | "format"> & {
+  client: Pick<SetupClient, "name" | "format" | "mimoCodeProject"> & {
     readonly markerPath?: string;
   },
   projectDirectory: string,
@@ -398,6 +438,16 @@ export const clientProjectConfigurationPaths = (
       platform,
       client.markerPath,
     );
+  if (client.format === "mimo_code") {
+    const settings = client.mimoCodeProject;
+    if (purpose === "uninstall" || settings?.enabled === false) return ok([]);
+    return mimoCodeProjectConfigurationPaths(
+      projectDirectory,
+      paths,
+      settings?.home,
+      settings?.gitEnabled,
+    );
+  }
   if (client.format !== "opencode") return ok([]);
   const directories: string[] = [];
   let current = projectDirectory;
@@ -510,6 +560,16 @@ export const openCodeConfigurationPaths = (
   return paths;
 };
 
+/** Whether a configuration layer may exist; only a missing path is absent. */
+const layerPresent = (path: string): boolean => {
+  try {
+    lstatSync(path);
+    return true;
+  } catch (cause: unknown) {
+    return !isEnoentError(cause);
+  }
+};
+
 export const existingOpenCodeConfigPath = (
   context: ClientPathContext,
 ): string => {
@@ -523,14 +583,7 @@ export const existingOpenCodeConfigPath = (
         ? [explicitPath]
         : openCodeDirectoryConfigPaths(opencodeDirectory(context));
   return (
-    [...candidates].reverse().find((path) => {
-      try {
-        lstatSync(path);
-        return true;
-      } catch (cause: unknown) {
-        return !isEnoentError(cause);
-      }
-    }) ??
+    [...candidates].reverse().find(layerPresent) ??
     resolve(
       overrideDirectory !== undefined
         ? join(overrideDirectory, "opencode.json")
@@ -538,6 +591,94 @@ export const existingOpenCodeConfigPath = (
     )
   );
 };
+
+/**
+ * MiMo Code's global folder (`resolveMimocodeHome`): a non-empty
+ * `MIMOCODE_HOME` selects `<MIMOCODE_HOME>/config`, otherwise xdg-basedir's
+ * `XDG_CONFIG_HOME || ~/.config` on every platform. MiMo Code rejects a
+ * relative `MIMOCODE_HOME` and resolves a relative `XDG_CONFIG_HOME` against
+ * its own working directory, so setup refuses both.
+ */
+const mimoCodeConfigDirectory = ({
+  home,
+  platform,
+  env,
+}: ClientPathContext): ClientPathResult => {
+  if (env.MIMOCODE_HOME) {
+    const root = absoluteClientRoot(
+      env.MIMOCODE_HOME,
+      "MIMOCODE_HOME",
+      "MiMo Code",
+      platform,
+    );
+    return root.ok
+      ? ok(appendCallerPath(root.value, "config", platform))
+      : root;
+  }
+  const xdg = env.XDG_CONFIG_HOME
+    ? absoluteClientRoot(
+        env.XDG_CONFIG_HOME,
+        "XDG_CONFIG_HOME",
+        "MiMo Code",
+        platform,
+      )
+    : ok(appendCallerPath(home, ".config", platform));
+  return xdg.ok ? ok(appendCallerPath(xdg.value, "mimocode", platform)) : xdg;
+};
+
+/** MiMo Code's global files, which it merges in this order. */
+const mimoCodeGlobalFiles = (
+  directory: string,
+  platform: NodeJS.Platform,
+): readonly [string, string, string] => [
+  appendCallerPath(directory, "config.json", platform),
+  appendCallerPath(directory, "mimocode.json", platform),
+  appendCallerPath(directory, "mimocode.jsonc", platform),
+];
+
+/**
+ * MiMo Code's own writer edits the last global file that exists, which is
+ * also the one it loads last, and creates `mimocode.jsonc` otherwise.
+ */
+export const mimoCodeLocation = (
+  context: ClientPathContext,
+): Result<ClientLocation, ClientPathFailure> => {
+  const directory = mimoCodeConfigDirectory(context);
+  if (!directory.ok) return directory;
+  const files = mimoCodeGlobalFiles(directory.value, context.platform);
+  return ok({
+    configPath: [...files].reverse().find(layerPresent) ?? files[2],
+    markerPath: directory.value,
+  });
+};
+
+export const mimoCodeConfigPaths = (
+  context: ClientPathContext,
+): readonly string[] => {
+  const directory = mimoCodeConfigDirectory(context);
+  return directory.ok
+    ? mimoCodeGlobalFiles(directory.value, context.platform)
+    : [];
+};
+
+export const mimoCodeProjectSettings = ({
+  home,
+  env,
+}: ClientPathContext): NonNullable<SetupClient["mimoCodeProject"]> => ({
+  home,
+  enabled: !mimoCodeFlagSet(env.MIMOCODE_DISABLE_PROJECT_CONFIG),
+  gitEnabled: !mimoCodeFlagSet(env.MIMOCODE_DISABLE_GIT),
+});
+
+/** MiMo Code reads Claude Code's file from `HOME`, ignoring `CLAUDE_CONFIG_DIR`. */
+export const mimoCodeClaudeCodeImport = ({
+  home,
+  platform,
+  env,
+}: ClientPathContext): NonNullable<SetupClient["claudeCodeImport"]> => ({
+  path: appendCallerPath(home, ".claude.json", platform),
+  enabled: mimoCodeImportsClaudeCodeServers(env),
+});
 
 export const geminiSettings = ({
   home,
