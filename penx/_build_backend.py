@@ -35,10 +35,13 @@ def _metadata_text(root: Path) -> str:
         "Requires-Dist: playwright>=1.45; extra == 'browser'\n"
         "Provides-Extra: pdf\n"
         "Requires-Dist: pymupdf>=1.24; extra == 'pdf'\n"
+        "Provides-Extra: desktop\n"
+        "Requires-Dist: pywebview>=5; extra == 'desktop'\n"
         "Provides-Extra: all\n"
         "Requires-Dist: fonttools>=4.50; extra == 'all'\n"
         "Requires-Dist: pillow>=10.0; extra == 'all'\n"
         "Requires-Dist: playwright>=1.45; extra == 'all'\n"
+        "Requires-Dist: pywebview>=5; extra == 'all'\n"
         "Provides-Extra: dev\n"
         "Requires-Dist: pytest>=8.0; extra == 'dev'\n"
         "Requires-Dist: fonttools>=4.50; extra == 'dev'\n"
@@ -59,7 +62,7 @@ def _wheel_text() -> str:
 
 
 def _entry_points_text() -> str:
-    return "[console_scripts]\npenx = penx.cli:main\n"
+    return "[console_scripts]\npenx = penx.cli:main\n\n[gui_scripts]\npenx-desktop = penx.desktop:main\n"
 
 
 def get_requires_for_build_wheel(config_settings=None) -> list[str]:

@@ -180,6 +180,10 @@ class StudioInteractiveBrowser(unittest.TestCase):
                         page.goto(studio.url)
 
                     page.locator("#tool-rectangle").wait_for()
+                    # Canvas clicks only register once the rendered page has loaded into the iframe.
+                    page.wait_for_function(
+                        "() => document.getElementById('canvas-frame').dataset.ready === 'true'"
+                    )
                     # Create a rectangle on canvas
                     page.click("#tool-rectangle")
                     box = page.locator("#canvas-frame").bounding_box()

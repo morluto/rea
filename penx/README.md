@@ -21,6 +21,9 @@ python -m penx export example.pen -f html-tailwind -o out.html --package-assets
 python -m penx view example.pen
 python -m penx studio example.pen
 
+# PenX Desktop: 서버 없이 단독 창으로 여는 Studio (pip install "penx[desktop]")
+python -m penx desktop example.pen
+
 # 디자인 시스템 토큰·문서 생성 및 외부 라이브러리 동기화
 python -m penx tokens example.pen -o ds-out
 python -m penx sync example.pen --dry-run

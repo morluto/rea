@@ -2,6 +2,7 @@
 <html lang="ko">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="penx-host" content="browser">
 <title>PenX Studio</title>
 <style>
 *{box-sizing:border-box}
@@ -52,12 +53,21 @@ iframe#canvas-frame{width:1280px;height:900px;border:0;background:#fff;display:b
 .sec-title{font-size:11px;font-weight:600;color:var(--muted);text-transform:uppercase;margin:10px 0 6px;padding-top:8px;border-top:1px solid var(--border)}
 #lint-panel{max-height:140px;overflow:auto;border-top:1px solid var(--border);padding:6px 10px;background:#151820;font-size:12px}
 #lint-panel[hidden]{display:none}
+.desktop-only{display:none}
+html[data-host="desktop"] .desktop-only{display:inline-block}
+#empty-state{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;color:var(--muted);background:var(--bg)}
+#empty-state[hidden]{display:none}
+#empty-state .actions{display:flex;gap:8px}
+#recent-list{display:flex;flex-direction:column;gap:4px;min-width:320px;max-width:560px}
+#recent-list button{text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .lint-row{padding:3px 0;border-bottom:1px solid #222735}
 .lint-err{color:var(--err)} .lint-warn{color:var(--warn)}
 </style>
 <div id="tabbar"></div>
 <header>
   <strong>PenX Studio</strong>
+  <button id="btn-new" class="desktop-only" title="새 파일 (Ctrl+N)">새 파일</button>
+  <button id="btn-open" class="desktop-only" title="열기 (Ctrl+O)">열기</button>
   <select id="page-select" aria-label="페이지"></select>
   <span class="sep"></span>
   <button id="tool-select" class="active" data-tool="select" title="선택 (V)">V 선택</button>
@@ -119,6 +129,11 @@ iframe#canvas-frame{width:1280px;height:900px;border:0;background:#fff;display:b
       <div id="marquee-box"></div>
       <div id="sel-box"><div class="handle se" id="resize-se"></div></div>
       <textarea id="inline-text-editor" rows="2"></textarea>
+    </div>
+    <div id="empty-state" hidden>
+      <div>열린 .pen 문서가 없습니다.</div>
+      <div class="actions desktop-only"><button id="empty-new" class="primary">새 파일</button><button id="empty-open">파일 열기</button></div>
+      <div id="recent-list" class="desktop-only"></div>
     </div>
   </main>
   <aside class="right">
@@ -206,18 +221,60 @@ $('btn-snap').onclick = async () => {
   try { await api('settings', {snapToGrid: snapEnabled}); } catch { /* ignore */ }
 };
 
-async function api(path, body = null) {
+const HOST = document.querySelector('meta[name="penx-host"]').content;
+document.documentElement.dataset.host = HOST;
+const desktop = () => window.pywebview && window.pywebview.api;
+
+// Browser mode talks to the loopback Studio server; desktop mode calls the same routes in process.
+async function transport(path, body) {
+  if (HOST === 'desktop') {
+    const r = await desktop().request(path, body);
+    return {ok: r.status >= 200 && r.status < 300, status: r.status, data: r.data || {}};
+  }
   const opts = body === null ? {} : {
     method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)
   };
   const res = await fetch(path, opts);
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    showBanner(data.error || ('HTTP ' + res.status), data.conflict ? '강제 저장' : null,
+  return {ok: res.ok, status: res.status, data: await res.json().catch(() => ({}))};
+}
+async function api(path, body = null) {
+  const {ok, status, data} = await transport(path, body);
+  if (!ok) {
+    showBanner(data.error || ('HTTP ' + status), data.conflict ? '강제 저장' : null,
       data.conflict ? async () => { await api('save', {force: true}); hideBanner(); await refresh(); } : null);
     throw new Error(data.error || 'Request failed');
   }
   return data;
+}
+async function desktopFiles(action) {
+  if (HOST !== 'desktop') return;
+  try {
+    const r = await desktop()[action]();
+    if (r && r.error) { showBanner(r.error); return; }
+    if (r && r.cancelled) return;
+    selected = []; clearLintPanel();
+    await refresh();
+  } catch (err) { showBanner(String(err && err.message || err)); }
+}
+$('btn-open').onclick = () => desktopFiles('open_files');
+$('btn-new').onclick = () => desktopFiles('new_file');
+$('empty-open').onclick = () => desktopFiles('open_files');
+$('empty-new').onclick = () => desktopFiles('new_file');
+async function renderRecent() {
+  const host = $('recent-list');
+  if (HOST !== 'desktop') return;
+  let recent = [];
+  try { recent = (await api('settings')).recentFiles || []; } catch { /* ignore */ }
+  host.replaceChildren(...recent.slice(0, 8).map(path => {
+    const b = document.createElement('button');
+    b.textContent = path; b.title = path;
+    b.onclick = async () => {
+      const r = await desktop().open_path(path);
+      if (r && r.error) { showBanner(r.error); return; }
+      await refresh();
+    };
+    return b;
+  }));
 }
 function showBanner(msg, btnText = null, fn = null) {
   $('banner').hidden = false; $('banner-text').textContent = msg;
@@ -236,7 +293,18 @@ document.querySelectorAll('[data-tool]').forEach(b => b.onclick = () => setTool(
 async function refresh(pageArg = null) {
   const q = pageArg !== null ? ('state?page=' + encodeURIComponent(pageArg)) : 'state';
   state = await api(q);
-  if (state.empty) return;
+  $('empty-state').hidden = !state.empty;
+  if (state.empty) {
+    selected = [];
+    $('tabbar').replaceChildren(); $('page-select').replaceChildren();
+    $('layer-tree').replaceChildren(); $('layer-count').textContent = '0';
+    renderInspector();
+    $('btn-undo').disabled = true; $('btn-redo').disabled = true;
+    $('status-pill').textContent = '문서 없음'; $('status-pill').classList.remove('dirty');
+    frame.srcdoc = '';
+    await renderRecent();
+    return;
+  }
   renderTabs();
   renderPages();
   renderThemes();
@@ -253,6 +321,7 @@ async function refresh(pageArg = null) {
   } else {
     hideBanner();
   }
+  delete frame.dataset.ready;
   frame.srcdoc = state.html;
 }
 
@@ -343,7 +412,7 @@ function renderInspector() {
     host.innerHTML = '<div style="color:var(--muted)">노드를 선택하거나 상단 도구로 캔버스에 클릭해 새 요소를 만드세요.</div>';
     return;
   }
-  const n = state.nodes[selected[0]];
+  const n = state && state.nodes ? state.nodes[selected[0]] : null;
   if (!n) return;
   host.innerHTML = '';
   const patchProp = async (k, v) => { await api('op', {op: 'update', ids: selected, props: {[k]: v}}); await refresh(); };
@@ -460,6 +529,7 @@ frame.onload = () => {
   const doc = frame.contentDocument;
   if (!doc) return;
   updateSelBox();
+  doc.addEventListener('keydown', onShortcut);
   doc.addEventListener('dblclick', e => {
     const hit = e.target && e.target.closest ? e.target.closest('[data-pencil-id]') : null;
     const nid = hit ? hit.getAttribute('data-pencil-id') : null;
@@ -536,6 +606,8 @@ frame.onload = () => {
       await refresh();
     }
   });
+  // Canvas listeners are attached: the rendered page accepts edits from here on.
+  if (doc.querySelector('.penx-canvas')) frame.dataset.ready = 'true';
 };
 
 // Action bar handlers
@@ -572,11 +644,14 @@ $('btn-lint').onclick = async () => {
 };
 
 // Keyboard shortcuts
-window.addEventListener('keydown', async e => {
+// Shortcuts also fire while focus is inside the canvas iframe (after a canvas click).
+async function onShortcut(e) {
   if (['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName)) return;
   const mod = e.ctrlKey || e.metaKey;
   if (mod && e.key.toLowerCase() === 'z' && !e.shiftKey) { e.preventDefault(); $('btn-undo').click(); }
   else if (mod && (e.key.toLowerCase() === 'y' || (e.shiftKey && e.key.toLowerCase() === 'z'))) { e.preventDefault(); $('btn-redo').click(); }
+  else if (mod && e.key.toLowerCase() === 'o' && HOST === 'desktop') { e.preventDefault(); $('btn-open').click(); }
+  else if (mod && e.key.toLowerCase() === 'n' && HOST === 'desktop') { e.preventDefault(); $('btn-new').click(); }
   else if (mod && e.key.toLowerCase() === 's') { e.preventDefault(); $('btn-save').click(); }
   else if (mod && e.key.toLowerCase() === 'd') { e.preventDefault(); $('btn-dup').click(); }
   else if (mod && e.key.toLowerCase() === 'g' && !e.shiftKey) { e.preventDefault(); $('btn-group').click(); }
@@ -585,9 +660,11 @@ window.addEventListener('keydown', async e => {
   else if (!mod && {v:'select',f:'frame',r:'rectangle',o:'ellipse',l:'line',p:'path',t:'text',i:'image'}[e.key.toLowerCase()]) {
     setTool({v:'select',f:'frame',r:'rectangle',o:'ellipse',l:'line',p:'path',t:'text',i:'image'}[e.key.toLowerCase()]);
   }
-});
+}
+window.addEventListener('keydown', onShortcut);
 
-loadSettings();
-refresh();
+function boot() { loadSettings(); refresh(); }
+if (HOST !== 'desktop' || desktop()) boot();
+else window.addEventListener('pywebviewready', boot, {once: true});
 </script>
 </html>

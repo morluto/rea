@@ -1,7 +1,9 @@
-"""PenX Studio: interactive multi-tab local `.pen` canvas editor server (roadmap M8, M9, M10).
+"""PenX Studio: interactive multi-tab local `.pen` canvas editor (roadmap M8, M9, M10).
 
-Runs on loopback `127.0.0.1` with a random URL token prefix, strict Host header check,
-CSP, and paced responses. All edits flow through `penx.editor_ops` + `DocumentSession`
+`Studio.handle` routes every editor request independently of transport. The browser mode
+(`with Studio(...)`) serves it on loopback `127.0.0.1` with a random URL token prefix, strict Host header check,
+CSP, and paced responses; the desktop app (`penx.desktop`) calls it in process with no
+server. All edits flow through `penx.editor_ops` + `DocumentSession`
 so undo/redo, crash-recovery snapshots, and conflict-checked saves stay atomic.
 """
 from __future__ import annotations
@@ -20,6 +22,28 @@ from .preview import MAX_POST_BYTES, _extract_inspector, paced
 from .render import render
 from .session import ConflictError, DocumentSession, RecoveryStore
 from .settings import SettingsStore
+
+
+SHELL_HOSTS = ("browser", "desktop")
+_HOST_MARKER = '<meta name="penx-host" content="browser">'
+_DESKTOP_CSP = (
+    '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'unsafe-inline\'; '
+    'style-src \'unsafe-inline\'; connect-src \'none\'; frame-src about:; img-src data:; font-src data:; '
+    'base-uri \'none\'; form-action \'none\'">'
+)
+
+
+def studio_shell(host: str) -> bytes:
+    """Return the Studio page for `host`: `browser` (loopback HTTP) or `desktop` (in-process bridge)."""
+    if host not in SHELL_HOSTS:
+        raise ValueError(f"Unknown Studio shell host: {host!r}")
+    text = Path(__file__).with_name("studio.html").read_text(encoding="utf-8")
+    if text.count(_HOST_MARKER) != 1:
+        raise RuntimeError("studio.html must contain exactly one penx-host marker")
+    if host == "desktop":
+        # No HTTP response carries a CSP header in the desktop window, so the page declares it.
+        text = text.replace(_HOST_MARKER, _HOST_MARKER.replace('"browser"', '"desktop"') + "\n" + _DESKTOP_CSP)
+    return text.encode("utf-8")
 
 
 class Studio:
@@ -328,10 +352,50 @@ class Studio:
             findings = lint.lint_document(s.doc, base=s.path.parent)
             return {"findings": [f.as_dict() for f in findings], "summary": lint.summarize(findings)}
 
+    # ---- Transport-neutral request routing ----------------------------------------------------------------
+    def handle(self, method: str, route: str, query: dict[str, str] | None = None,
+               payload: dict | None = None) -> tuple[int, dict] | None:
+        """Route one Studio API request shared by the loopback HTTP server and the desktop bridge.
+
+        Returns `(status, json_body)`, or `None` when `method`/`route` names no Studio endpoint.
+        """
+        query = query or {}
+        payload = payload if isinstance(payload, dict) else {}
+        if method == "GET":
+            actions = {
+                "state": lambda: self.state(query.get("page")),
+                "tabs": self.tabs_state,
+                "lint": self.run_lint,
+                "settings": self.settings_store.load,
+            }
+        elif method == "POST":
+            actions = {
+                "op": lambda: self.apply_op(payload),
+                "undo": self.undo,
+                "redo": self.redo,
+                "save": lambda: self.save(force=bool(payload.get("force", False))),
+                "tabs/open": lambda: self.open_tab(str(payload.get("path") or ""), enforce_root=True),
+                "tabs/switch": lambda: self.switch_tab(int(payload.get("index", 0))),
+                "tabs/close": lambda: self.close_tab(int(payload.get("index", 0))),
+                "recovery/restore": self.restore_recovery,
+                "settings": lambda: self.settings_store.save(payload),
+            }
+        else:
+            return None
+        action = actions.get(route)
+        if action is None:
+            return None
+        try:
+            return 200, action()
+        except ConflictError as exc:
+            return 409, {"error": str(exc), "conflict": True}
+        except Exception as exc:  # noqa: BLE001
+            return 400, {"error": str(exc)}
+
     # ---- HTTP Server Context ----------------------------------------------------------------------------
     def __enter__(self):
         root = "/" + secrets.token_urlsafe(24) + "/"
-        shell = Path(__file__).with_name("studio.html").read_bytes()
+        shell = studio_shell("browser")
         studio = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -354,6 +418,11 @@ class Studio:
                 self.end_headers()
                 paced(self.wfile, body)
 
+            def _not_found(self):
+                self.send_response(404)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
             def _read_json(self) -> dict:
                 try:
                     length = int(self.headers.get("Content-Length") or "0")
@@ -368,73 +437,29 @@ class Studio:
                 except (UnicodeDecodeError, ValueError):
                     return {}
 
-            def do_GET(self):
+            def _route(self, method: str):
                 url = urlsplit(self.path)
                 if self.headers.get("Host") != address or not url.path.startswith(root):
-                    self.send_response(404)
-                    self.send_header("Content-Length", "0")
-                    self.end_headers()
+                    self._not_found()
                     return
                 sub = url.path[len(root):]
-                if sub == "":
+                if method == "GET" and sub == "":
                     self._send(200, shell, "text/html")
                     return
-                if sub == "state":
-                    pg = parse_qs(url.query).get("page", [None])[0]
-                    body = json.dumps(studio.state(pg), ensure_ascii=False).encode("utf-8", "backslashreplace")
-                    self._send(200, body)
+                query = {k: v[0] for k, v in parse_qs(url.query).items() if v}
+                payload = self._read_json() if method == "POST" else None
+                result = studio.handle(method, sub, query, payload)
+                if result is None:
+                    self._not_found()
                     return
-                if sub == "tabs":
-                    self._send(200, json.dumps(studio.tabs_state(), ensure_ascii=False).encode("utf-8"))
-                    return
-                if sub == "lint":
-                    self._send(200, json.dumps(studio.run_lint(), ensure_ascii=False).encode("utf-8"))
-                    return
-                if sub == "settings":
-                    self._send(200, json.dumps(studio.settings_store.load(), ensure_ascii=False).encode("utf-8"))
-                    return
-                self.send_response(404)
-                self.send_header("Content-Length", "0")
-                self.end_headers()
+                status, body = result
+                self._send(status, json.dumps(body, ensure_ascii=False).encode("utf-8", "backslashreplace"))
+
+            def do_GET(self):
+                self._route("GET")
 
             def do_POST(self):
-                url = urlsplit(self.path)
-                if self.headers.get("Host") != address or not url.path.startswith(root):
-                    self.send_response(404)
-                    self.send_header("Content-Length", "0")
-                    self.end_headers()
-                    return
-                sub = url.path[len(root):]
-                payload = self._read_json()
-                try:
-                    if sub == "op":
-                        res = studio.apply_op(payload)
-                    elif sub == "undo":
-                        res = studio.undo()
-                    elif sub == "redo":
-                        res = studio.redo()
-                    elif sub == "save":
-                        res = studio.save(force=bool(payload.get("force", False)))
-                    elif sub == "tabs/open":
-                        res = studio.open_tab(str(payload.get("path") or ""), enforce_root=True)
-                    elif sub == "tabs/switch":
-                        res = studio.switch_tab(int(payload.get("index", 0)))
-                    elif sub == "tabs/close":
-                        res = studio.close_tab(int(payload.get("index", 0)))
-                    elif sub == "recovery/restore":
-                        res = studio.restore_recovery()
-                    elif sub == "settings":
-                        res = studio.settings_store.save(payload)
-                    else:
-                        self.send_response(404)
-                        self.send_header("Content-Length", "0")
-                        self.end_headers()
-                        return
-                    self._send(200, json.dumps(res, ensure_ascii=False).encode("utf-8"))
-                except ConflictError as exc:
-                    self._send(409, json.dumps({"error": str(exc), "conflict": True}, ensure_ascii=False).encode("utf-8"))
-                except Exception as exc:  # noqa: BLE001
-                    self._send(400, json.dumps({"error": str(exc)}, ensure_ascii=False).encode("utf-8"))
+                self._route("POST")
 
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         address = f"127.0.0.1:{self.server.server_port}"
@@ -449,4 +474,4 @@ class Studio:
         self.thread.join()
 
 
-__all__ = ["Studio"]
+__all__ = ["SHELL_HOSTS", "Studio", "studio_shell"]

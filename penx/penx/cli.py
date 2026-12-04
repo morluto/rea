@@ -791,6 +791,21 @@ def cmd_studio(a) -> int:
     return EXIT_OK
 
 
+def cmd_desktop(a) -> int:
+    from . import desktop  # noqa: PLC0415
+
+    try:
+        files = desktop.resolve_files(a.files, create=a.new)
+    except OSError as exc:
+        print(f"penx desktop: {exc}", file=sys.stderr)
+        return EXIT_LOAD
+    try:
+        return desktop.run(files, debug=a.debug)
+    except RuntimeError as exc:
+        print(f"penx desktop: {exc}", file=sys.stderr)
+        return EXIT_LOAD
+
+
 def cmd_benchmark(a) -> int:
     from . import benchmark  # noqa: PLC0415
 
@@ -1143,6 +1158,13 @@ def build_parser() -> argparse.ArgumentParser:
     st.add_argument("--new", action="store_true", help="create missing .pen file(s) as empty v2.26 documents")
     st.set_defaults(func=cmd_studio)
 
+    dk = sub.add_parser("desktop", aliases=["app"],
+                        help="open PenX Studio in a standalone desktop window (no local server; needs penx[desktop])")
+    dk.add_argument("files", nargs="*", help=".pen file(s) to open as editor tabs")
+    dk.add_argument("--new", action="store_true", help="create missing .pen file(s) as empty v2.26 documents")
+    dk.add_argument("--debug", action="store_true", help="enable the WebView developer tools")
+    dk.set_defaults(func=cmd_desktop)
+
     bm = sub.add_parser("benchmark", help="measure large-document performance (1k / 10k / 50k nodes)")
     bm.add_argument("--sizes", default="1000,10000,50000", help="comma-separated target node counts")
     bm.add_argument("-o", "--output", help="write benchmark Markdown or JSON report to FILE")
@@ -1159,7 +1181,7 @@ def build_parser() -> argparse.ArgumentParser:
     mc.set_defaults(func=cmd_mcp_config)
 
     ia = sub.add_parser("install-assoc", help="preview or apply per-user Windows .pen file association with backup")
-    ia.add_argument("--executable", help="custom penx.exe or python.exe path")
+    ia.add_argument("--executable", help="custom penx-desktop.exe, penx.exe or python.exe path")
     ia.add_argument("--dry-run", action="store_true", help="show planned registry changes without writing (default)")
     ia.add_argument("--yes", action="store_true", help="approve and write planned HKCU registry keys after backup")
     ia.add_argument("--json", action="store_true")

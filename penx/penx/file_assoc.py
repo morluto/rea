@@ -36,6 +36,8 @@ class AssocAction:
 
 def default_command(executable: str | None = None) -> str:
     exe = executable or sys.executable
+    if exe.lower().endswith("penx-desktop.exe"):
+        return f'"{exe}" "%1"'
     if exe.lower().endswith("penx.exe"):
         return f'"{exe}" studio "%1"'
     return f'"{exe}" -m penx studio "%1"'

@@ -21,6 +21,17 @@ Optional extras:
 - `penx[fonts]`: `fontTools` for OpenType/TrueType/variable-font glyph metrics, GPOS kerning, and vector icon path extraction.
 - `penx[imaging]`: `Pillow` for pixel diff generation and mesh gradient rasterization.
 - `penx[browser]`: `Playwright` for headless Chromium raster/PDF export, JS sandbox `execute`, and local `browser` capture.
+- `penx[desktop]`: `pywebview` for PenX Desktop (`penx desktop` / `penx-desktop`), which renders with the system Microsoft Edge WebView2 runtime on Windows.
+
+### PenX Desktop (standalone window)
+
+`penx desktop` opens the Studio editor in its own window. The page loads from memory and calls the editor in process, so nothing listens on a port. Open and create documents with the 새 파일/열기 buttons (Ctrl+N / Ctrl+O) or the recent-files list; closing with unsaved changes asks first. To build a windowed `penx-desktop.exe` with PyInstaller:
+
+```powershell
+pyinstaller packaging/penx-desktop.spec
+```
+
+Then `penx install-assoc --executable <path>\penx-desktop.exe` opens `.pen` files in it on double-click.
 
 ### Optional Windows `.pen` File Association
 
@@ -53,6 +64,7 @@ python -m penx install-assoc --yes
 | `penx sync FILE.pen [--dry-run]` | Sync external imported `.pen` libraries while preserving instance overrides & themes |
 | `penx view FILE.pen` | Open the read-only interactive viewer (layers, inspector, pan/zoom, responsive compare, drag-drop) |
 | `penx studio FILE.pen [FILE2.pen ...] [--new]` | Open the multi-tab interactive PenX Studio canvas editor (`edit` alias) |
+| `penx desktop [FILE.pen ...] [--new] [--debug]` | Open PenX Studio in a standalone desktop window with no local server (`app` alias; needs `penx[desktop]`) |
 | `penx serve [FILE.pen] [--preview] [--selection-only] [--review]` | Run the local MCP server on stdio for AI agent collaboration |
 | `penx mcp-config [--client claude\|cursor\|codex\|antigravity]` | Print ready-to-paste MCP client configuration JSON |
 | `penx report FILES... -o OUT_DIR` | Generate compatibility reports (`report.json`, `report.md`, `feature-matrix.md`) |
