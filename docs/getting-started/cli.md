@@ -731,6 +731,17 @@ only, and a declared section that could not be decoded is partial coverage. Pass
 opened; pass the DWARF file inside it. See
 [DWARF compile units](../guides/native/dwarf-units.md).
 
+Read the project, forms, modules, classes and controls of a Visual Basic 5 or
+6 executable:
+
+```bash
+rea inspect-visual-basic /absolute/path/to/legacy.exe --json
+```
+
+The reader reports whether the project was compiled to native code or P-code
+and where each P-code method is, but does not decompile it. See
+[Visual Basic 5 and 6 executables](../guides/native/visual-basic.md).
+
 Identify a Nim, Zig, GHC, OCaml or D toolchain, including in a stripped image:
 
 ```bash

@@ -15,6 +15,11 @@ import { elfDependenciesSummaryViewResultSchema } from "../../domain/analysisVie
 import { nativeExportsSummaryViewResultSchema } from "../../domain/analysisView/summarySchemas/nativeExportsSummarySchema.js";
 import { peImportsSummaryViewResultSchema } from "../../domain/analysisView/summarySchemas/peImportsSummarySchema.js";
 import { peResourcesSummaryViewResultSchema } from "../../domain/analysisView/summarySchemas/peResourcesSummarySchema.js";
+import { visualBasicSummaryViewResultSchema } from "../../domain/analysisView/summarySchemas/visualBasicSummarySchema.js";
+import {
+  inspectVisualBasicInputSchema,
+  visualBasicSchema,
+} from "../../domain/native/visualBasic.js";
 import {
   peLoadConfigSchema,
   inspectPeLoadConfigInputSchema,
@@ -555,6 +560,28 @@ export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
       {
         title: "Inspect PE resource identities and icon relationships",
         input: { path: "/artifacts/application.exe" },
+      },
+    ],
+  },
+  {
+    name: "inspect_visual_basic",
+    availability: "standalone",
+    cli: true,
+    ...toolContractMetadata("inspect_visual_basic", evidenceEffects),
+    kind: "native-provider",
+    description:
+      "Read a Classic Visual Basic (VB5/VB6) EXE without executing it: validates the entry stub that passes the VB5! header to ThunRTMain in MSVBVM60/MSVBVM50, then decodes the header, project info, object table and each form, module and class with its name, method names, event and control counts, controls (name, type GUID, ID) and GUI-table form data range. Reports native or P-code compilation from lpNativeCode and, in P-code builds, each method's validated descriptor and P-code range; P-code is not decompiled. Every structure carries its RVA and file offset; a pointer that does not map is an issue, never a guess. max_objects, max_controls and max_methods stop decoding with partial coverage. Omitted detail returns complete Evidence within the agent result budget and otherwise the retained summary with per-object counts; inspect_analysis_view kind evidence-json pages the complete record.",
+    inputSchema: inspectVisualBasicInputSchema.extend({
+      detail: analysisDetailSchema,
+    }),
+    outputSchema: analysisDetailOutputSchemaOf(
+      visualBasicSchema,
+      visualBasicSummaryViewResultSchema,
+    ),
+    examples: [
+      {
+        title: "Read the forms, modules and classes of a VB6 executable",
+        input: { path: "/artifacts/legacy.exe" },
       },
     ],
   },

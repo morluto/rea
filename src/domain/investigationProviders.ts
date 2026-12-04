@@ -67,6 +67,13 @@ export const DWARF_UNITS_PROVIDER = Object.freeze({
   version: "1",
 } as const);
 
+/** Provider identity for portable, execution-free VB5/VB6 structure reading. */
+export const VISUAL_BASIC_PROVIDER = Object.freeze({
+  id: "rea-visual-basic",
+  name: "REA Visual Basic 5/6 executable reader",
+  version: "1",
+} as const);
+
 /** Provider identity for portable, execution-free native toolchain marker search. */
 export const NATIVE_TOOLCHAIN_PROVIDER = Object.freeze({
   id: "rea-native-toolchain",

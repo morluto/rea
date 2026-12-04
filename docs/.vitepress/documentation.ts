@@ -80,6 +80,11 @@ export const documentationSections = [
         route: "/dwarf-units",
       },
       {
+        text: "Visual Basic 5 and 6 executables",
+        source: "guides/native/visual-basic.md",
+        route: "/visual-basic",
+      },
+      {
         text: "Native toolchain identification",
         source: "guides/native/native-toolchain.md",
         route: "/native-toolchain",
