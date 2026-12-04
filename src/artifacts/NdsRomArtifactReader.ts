@@ -44,8 +44,7 @@ export class NdsRomArtifactReader extends PositionalArtifactReader<NdsMetadata> 
   }
 
   formatMetadata(): NdsMetadata | undefined {
-    const metadata = this.preparedFormatMetadata;
-    return metadata === undefined ? undefined : structuredClone(metadata);
+    return this.snapshotMetadata(structuredClone);
   }
 
   protected override async prepareEntries(

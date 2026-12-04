@@ -35,8 +35,7 @@ export class PsxExeArtifactReader extends PositionalArtifactReader<PsxExeMetadat
   }
 
   formatMetadata(): PsxExeMetadata | undefined {
-    const metadata = this.preparedFormatMetadata;
-    return metadata === undefined ? undefined : structuredClone(metadata);
+    return this.snapshotMetadata(structuredClone);
   }
 
   protected override async prepareEntries(
