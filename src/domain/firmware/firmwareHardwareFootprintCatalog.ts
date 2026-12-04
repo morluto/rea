@@ -378,7 +378,7 @@ export const buildRecommendedProbes = (spec: {
   readonly scanOffset: number;
   readonly topCandidate: FootprintArchitectureCandidate | null;
   readonly hasVectorTable: boolean;
-  readonly hasMmioPeripherals?: boolean;
+  readonly hasMmioProbeTargets?: boolean;
   readonly fpuSetup: boolean;
   readonly riscvMtvecAddress: bigint | null;
 }): FootprintRecommendedProbe[] => {
@@ -424,7 +424,7 @@ export const buildRecommendedProbes = (spec: {
     });
   }
 
-  if (spec.hasMmioPeripherals === true) {
+  if (spec.hasMmioProbeTargets === true) {
     const mmioProbe = buildMmioFollowupProbe({
       artifactPath: spec.artifactPath,
       artifactSizeBytes: spec.artifactSizeBytes,

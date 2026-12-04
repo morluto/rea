@@ -285,37 +285,66 @@ const emitCompleteEa = (
   return nextOff;
 };
 
-const stepM68kGroup4 = (
+const allowsM68kGroup4Immediate = (opword: number, szBits: number): boolean =>
+  opword === 0x44fc ||
+  opword === 0x46fc ||
+  ((opword & 0xff00) === 0x4a00 && szBits <= 2);
+
+const stepM68kGroup4LongForm = (
   scanBytes: Buffer,
   off: number,
   opword: number,
   onAddress: (addr: bigint) => void,
 ): number => {
-  if ((opword & 0xfff8) === 0x4808) return off + 6;
+  const ea = opword & 0x3f;
+  const isMullDivl = (opword & 0xff80) === 0x4c00;
+  if (ea >>> 3 <= 1 || (ea === 0x3c && !isMullDivl)) return off + 2;
+  const sz: M68kSize = isMullDivl || (opword & 0x0040) !== 0 ? "long" : "word";
+  const ext = m68kEaExtBytes(scanBytes, off + 4, ea, sz);
+  return ext === null
+    ? off + 2
+    : emitCompleteEa(scanBytes, off + 4, ext, { ea, onAddress });
+};
+
+const m68kGroup4FixedBytes = (opword: number): number | null => {
+  if ((opword & 0xfff8) === 0x4808) return 6;
   if (
     (opword & 0xfff8) === 0x4e50 ||
     opword === 0x4e72 ||
     opword === 0x4e74 ||
     (opword & 0xfffe) === 0x4e7a
   ) {
-    return off + 4;
+    return 4;
   }
-  if ((opword & 0xfff0) >= 0x4e40 && (opword & 0xfff0) <= 0x4e70) {
-    return off + 2;
+  if (
+    opword === 0x4afc ||
+    opword === 0x4afa ||
+    ((opword & 0xfff0) >= 0x4e40 && (opword & 0xfff0) <= 0x4e70)
+  ) {
+    return 2;
+  }
+  return null;
+};
+
+const stepM68kGroup4 = (
+  scanBytes: Buffer,
+  off: number,
+  opword: number,
+  onAddress: (addr: bigint) => void,
+): number => {
+  const fixed = m68kGroup4FixedBytes(opword);
+  if (fixed !== null) return off + fixed;
+  if ((opword & 0xff80) === 0x4c00 || (opword & 0xfb80) === 0x4880) {
+    return stepM68kGroup4LongForm(scanBytes, off, opword, onAddress);
   }
   const ea = opword & 0x3f;
-  if ((opword & 0xff80) === 0x4c00 || (opword & 0xfb80) === 0x4880) {
-    if (ea >>> 3 <= 1) return off + 2;
-    const sz: M68kSize = (opword & 0x0040) !== 0 ? "long" : "word";
-    const ext = m68kEaExtBytes(scanBytes, off + 4, ea, sz);
-    return ext === null
-      ? off + 2
-      : emitCompleteEa(scanBytes, off + 4, ext, { ea, onAddress });
-  }
   if ((opword & 0xff80) === 0x4e80) {
-    return off + 2 + (m68kEaExtBytes(scanBytes, off + 2, ea, "long") ?? 0);
+    return ea === 0x3c
+      ? off + 2
+      : off + 2 + (m68kEaExtBytes(scanBytes, off + 2, ea, "long") ?? 0);
   }
   const szBits = (opword >>> 6) & 3;
+  if (ea === 0x3c && !allowsM68kGroup4Immediate(opword, szBits)) return off + 2;
   const sz: M68kSize =
     (opword & 0xf1c0) === 0x41c0 || szBits === 2
       ? "long"
@@ -341,9 +370,10 @@ const stepM68kGroup5 = (
       return off + (reg === 2 ? 4 : reg === 3 ? 6 : 2);
     }
   }
+  const ea = opword & 0x3f;
+  if (ea === 0x3c) return off + 2;
   const szBits = (opword >>> 6) & 3;
   const sz: M68kSize = szBits === 2 ? "long" : szBits === 1 ? "word" : "byte";
-  const ea = opword & 0x3f;
   const ext = m68kEaExtBytes(scanBytes, off + 2, ea, sz);
   return ext === null
     ? off + 2

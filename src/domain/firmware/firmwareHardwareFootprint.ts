@@ -99,9 +99,10 @@ export const inspectFirmwareHardwareFootprintInputSchema = z.strictObject({
   scan_offset: z
     .int()
     .nonnegative()
+    .multipleOf(4, "scan_offset must be 4-byte aligned")
     .default(0)
     .describe(
-      "Byte offset within path where single-pass footprint scanning starts.",
+      "4-byte aligned byte offset within path where single-pass footprint scanning starts.",
     ),
   max_scan_bytes: parameterBudgetSchema(
     FIRMWARE_HARDWARE_FOOTPRINT_BUDGETS.max_scan_bytes,

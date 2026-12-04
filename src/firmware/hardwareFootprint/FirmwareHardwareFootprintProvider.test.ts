@@ -125,12 +125,16 @@ describe("FirmwareHardwareFootprintProvider", () => {
       expect(changedRes.error).toBeInstanceOf(AnalysisArtifactChangedError);
     }
 
-    const badOffset = await provider.inspect(
-      inspectFirmwareHardwareFootprintInputSchema.parse({
+    expect(
+      inspectFirmwareHardwareFootprintInputSchema.safeParse({
         path: fwPath,
         scan_offset: 2,
-      }),
-    );
+      }).success,
+    ).toBe(false);
+    const badOffset = await provider.inspect({
+      ...inspectFirmwareHardwareFootprintInputSchema.parse({ path: fwPath }),
+      scan_offset: 2,
+    });
     expect(badOffset.ok).toBe(false);
     if (!badOffset.ok) {
       expect(badOffset.error).toBeInstanceOf(AnalysisInputError);

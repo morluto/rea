@@ -113,6 +113,7 @@ interface StreamScanState {
   readonly maxRepresentationBytes: number;
   reservedRepBytes: number;
   repBudgetExceeded: boolean;
+  mmioProbeCompatible: boolean;
   examinedBytes: number;
   scanEndRel: number;
   unexaminedGap: { readonly start: number; readonly end: number } | null;
@@ -147,6 +148,7 @@ const chargeRepBytes = (state: StreamScanState, delta: number): boolean => {
 const recordMmioAddress = (
   state: StreamScanState,
   addr: bigint,
+  mmioProbeSupported: boolean,
   sourceArch?: FootprintArchitecture,
 ): void => {
   if (state.repBudgetExceeded || addr < 0n || addr > 0xffff_ffffn) return;
@@ -165,6 +167,7 @@ const recordMmioAddress = (
     bucket = { role, count: 0, offsetCounts: new Map() };
     state.buckets.set(page, bucket);
   }
+  if (mmioProbeSupported) state.mmioProbeCompatible = true;
   bucket.count += 1;
   const pageOff = Number(addr - page);
   const prevCnt = bucket.offsetCounts.get(pageOff);
@@ -199,7 +202,7 @@ const assembleFootprintReport = (
     scanOffset: options.scanOffset,
     topCandidate,
     hasVectorTable: state.flags.vectorTable,
-    hasMmioPeripherals: apertures.length > 0,
+    hasMmioProbeTargets: state.mmioProbeCompatible,
     fpuSetup: state.flags.fpuSetup,
     riscvMtvecAddress: state.riscvMtvecAddress,
   });
@@ -326,7 +329,7 @@ const collectArchitectureApertures = function* (
     baseAddress32: state.baseAddress32,
     m68kLayout: state.m68kLayout,
     shouldStop,
-    onAddress: (addr) => recordMmioAddress(state, addr),
+    onAddress: (addr, supported) => recordMmioAddress(state, addr, supported),
   });
   const activeRv = selectActiveRiscvSummary(discovery.riscv, arch);
   if (
@@ -348,7 +351,7 @@ const collectArchitectureApertures = function* (
         riscvEntrySp: null,
         flags: emptySubsystemFlags(),
         shouldStop,
-        onMmioAddress: (addr) => recordMmioAddress(state, addr, rvArch),
+        onMmioAddress: (addr) => recordMmioAddress(state, addr, true, rvArch),
       },
     );
   }
@@ -410,6 +413,7 @@ const createScanState = (
     maxRepresentationBytes: options.maxRepresentationBytes,
     reservedRepBytes: resolved.initialReserved,
     repBudgetExceeded: false,
+    mmioProbeCompatible: false,
     examinedBytes: 0,
     scanEndRel: 0,
     unexaminedGap: null,

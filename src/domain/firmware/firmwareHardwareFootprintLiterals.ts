@@ -221,7 +221,7 @@ export function* collectIsaPoolAddressesSteps(options: {
   readonly scanBytes: Buffer;
   readonly baseAddress32: number;
   readonly shouldStop: () => boolean;
-  readonly onAddress: (addr: bigint) => void;
+  readonly onAddress: (addr: bigint, mmioProbeSupported: boolean) => void;
 }): Generator<"step", number | null, void> {
   const { isa, scanBytes, baseAddress32, shouldStop, onAddress } = options;
   const raw =
@@ -259,14 +259,14 @@ export function* collectIsaPoolAddressesSteps(options: {
       raw.candidates.poolOffsetAt(i),
       true,
     );
-    if (loaded !== undefined) onAddress(BigInt(loaded >>> 0));
+    if (loaded !== undefined) onAddress(BigInt(loaded >>> 0), true);
   }
   if (isa === "arm-thumb" && !shouldStop()) {
     return yield* scanThumbMovwMovtSteps(
       scanBytes,
       confirmedPoolBytes,
       shouldStop,
-      onAddress,
+      (addr) => onAddress(addr, false),
     );
   }
   if (isa === "arm-a32" && !shouldStop()) {
@@ -274,7 +274,7 @@ export function* collectIsaPoolAddressesSteps(options: {
       scanBytes,
       confirmedPoolBytes,
       shouldStop,
-      onAddress,
+      (addr) => onAddress(addr, false),
     );
   }
   return null;
@@ -297,7 +297,7 @@ export function* collectNonRiscvFootprintAddressesSteps(options: {
   readonly baseAddress32: number;
   readonly m68kLayout: M68kVectorLayout;
   readonly shouldStop: () => boolean;
-  readonly onAddress: (addr: bigint) => void;
+  readonly onAddress: (addr: bigint, mmioProbeSupported: boolean) => void;
 }): Generator<"step", NonRiscvScanResult | null, void> {
   const { arch, scanBytes, baseAddress32, m68kLayout, shouldStop, onAddress } =
     options;
@@ -316,7 +316,7 @@ export function* collectNonRiscvFootprintAddressesSteps(options: {
       scanBytes,
       layout: m68kLayout,
       shouldStop,
-      onAddress,
+      onAddress: (addr) => onAddress(addr, false),
     });
   }
   if (arch === null) {

@@ -128,3 +128,61 @@ describe("firmwareHardwareFootprint M68k vector table extent and handler coverag
     }
   });
 });
+
+describe("firmwareHardwareFootprint M68k ILLEGAL and ARM MOVW follow-ups", () => {
+  it("treats M68k ILLEGAL/BGND as 2-byte instructions and omits inspect_firmware_mmio on MOVW/MOVT-only ARM", () => {
+    // 1) M68k `illegal` (0x4afc, 2 bytes) + `tst.l ($40001008).l` (4a b9 40 00 10 08) + `rts` (4e 75)
+    const illegalSeq = Buffer.from([
+      0x4a, 0xfc, 0x4a, 0xb9, 0x40, 0x00, 0x10, 0x08, 0x4e, 0x75,
+    ]);
+    const illegalRes = inspectFirmwareHardwareFootprint({
+      artifactPath: "/fw/m68k_illegal.bin",
+      artifactSha256: "d".repeat(64),
+      artifactSizeBytes: illegalSeq.length,
+      architectureHint: "m68k",
+      baseAddressHint: null,
+      scanOffset: 0,
+      scanBytes: illegalSeq,
+      truncatedByScanBudget: false,
+      maxApertures: 64,
+      maxRepresentationBytes: 1_048_576,
+    });
+    expect(illegalRes.ok).toBe(true);
+    if (illegalRes.ok) {
+      expect(illegalRes.value.mmio_apertures).toEqual([
+        expect.objectContaining({
+          page_base_address: "0x40001000",
+          distinct_offsets: ["0x8"],
+        }),
+      ]);
+    }
+
+    // 2) ARM A32 MOVW/MOVT-only firmware records the aperture but omits inspect_firmware_mmio
+    const a32MovwOnly = Buffer.alloc(8, 0);
+    a32MovwOnly.writeUInt32LE(0xe301_0000, 0); // movw r0, #0x1000
+    a32MovwOnly.writeUInt32LE(0xe344_0000, 4); // movt r0, #0x4000
+    const movwRes = inspectFirmwareHardwareFootprint({
+      artifactPath: "/fw/a32_movw_only.bin",
+      artifactSha256: "e".repeat(64),
+      artifactSizeBytes: a32MovwOnly.length,
+      architectureHint: "arm-a32",
+      baseAddressHint: 0x0800_0000n,
+      scanOffset: 0,
+      scanBytes: a32MovwOnly,
+      truncatedByScanBudget: false,
+      maxApertures: 64,
+      maxRepresentationBytes: 1_048_576,
+    });
+    expect(movwRes.ok).toBe(true);
+    if (movwRes.ok) {
+      expect(movwRes.value.mmio_apertures[0]?.page_base_address).toBe(
+        "0x40001000",
+      );
+      expect(
+        movwRes.value.recommended_probes.some(
+          (p) => p.operation === "inspect_firmware_mmio",
+        ),
+      ).toBe(false);
+    }
+  });
+});
