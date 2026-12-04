@@ -49,6 +49,7 @@ import {
 } from "./PickleInspection.js";
 import {
   PickleWalker,
+  exactInt,
   PickleWork,
   type PickleBudgets,
   type PickleNode,
@@ -191,9 +192,6 @@ const hashRemainder = async (
   }
 };
 
-const intValue = (node: PickleNode | undefined): bigint | undefined =>
-  node?.kind === "int" && node.value !== null ? node.value : undefined;
-
 /** Storage references in first-appearance order; later conflicting declarations keep the first. */
 const storageReferences = (
   walker: PickleWalker,
@@ -279,7 +277,7 @@ export const readPickleFile = async (
     return walker;
   };
   const first = await walk(0, "data");
-  const legacy = intValue(first.result) === LEGACY_MAGIC;
+  const legacy = exactInt(first.result) === LEGACY_MAGIC;
   const limitations: string[] = [];
   let headerEnd = first.position;
   let version: number | null = null;
@@ -290,7 +288,7 @@ export const readPickleFile = async (
   if (legacy) {
     streams[0] = { ...streams[0]!, role: "magic" };
     const protocol = await walk(headerEnd, "protocol");
-    const declared = intValue(protocol.result);
+    const declared = exactInt(protocol.result);
     if (declared !== LEGACY_PROTOCOL)
       throw malformedInput(
         MODEL_FORMAT,
