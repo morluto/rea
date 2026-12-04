@@ -932,6 +932,7 @@
 * **views:** share remaining passive report schema construction ([#16725](https://github.com/morluto/rea/issues/16725)) ([86801c8](https://github.com/morluto/rea/commit/86801c8e7001be6bd650abb7f901574cfb362963))
 * **views:** share retained name and prefix filters ([#16827](https://github.com/morluto/rea/issues/16827)) ([909dcf3](https://github.com/morluto/rea/commit/909dcf311aaf66d65bdb7a90df2ab8edd0660e47))
 * **views:** share retained view kind admission ([#15693](https://github.com/morluto/rea/issues/15693)) ([5453b7b](https://github.com/morluto/rea/commit/5453b7bc6d22bf3bf7852fa03c659d0b2c9cc19b))
+* **views:** share Rust dependency page assembly ([#16854](https://github.com/morluto/rea/issues/16854)) ([2d8e47e](https://github.com/morluto/rea/commit/2d8e47eb0f133c92c1721c77acf13234635ded51))
 * **views:** share source-ordered field selection ([#15624](https://github.com/morluto/rea/issues/15624)) ([228b987](https://github.com/morluto/rea/commit/228b9871709713fbc05f07260fcebc7c883636b5))
 * **views:** share source-to-bundle field matching ([#16835](https://github.com/morluto/rea/issues/16835)) ([c18bad6](https://github.com/morluto/rea/commit/c18bad693aff6dcfd597f09d7ba583772b68de6b))
 * **views:** share the capture facet page selector ([#16711](https://github.com/morluto/rea/issues/16711)) ([012feba](https://github.com/morluto/rea/commit/012febae5cd50c4b9068e7920272ccb2e59e806b))
