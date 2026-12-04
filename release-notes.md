@@ -721,6 +721,7 @@
 * **python:** share marshal string projection ([#16385](https://github.com/morluto/rea/issues/16385)) ([51475a6](https://github.com/morluto/rea/commit/51475a6341c256530f9f9e943692962d414e7e38))
 * **qlog:** reuse facet request shapes ([#16023](https://github.com/morluto/rea/issues/16023)) ([8393d3b](https://github.com/morluto/rea/commit/8393d3bf07d3f18294b21aed6753b96fcba5a4f2))
 * **qlog:** share facet page schema construction ([#16585](https://github.com/morluto/rea/issues/16585)) ([1f6575b](https://github.com/morluto/rea/commit/1f6575b15e9cb76f0c4f74e160127b4f08874568))
+* **qlog:** share retained request facet schemas ([#16641](https://github.com/morluto/rea/issues/16641)) ([d197742](https://github.com/morluto/rea/commit/d1977426f1582eda98527bfa7ca48f365cb32e36))
 * **query:** reuse canonical ordering for environment roles ([#15857](https://github.com/morluto/rea/issues/15857)) ([e1c8b0b](https://github.com/morluto/rea/commit/e1c8b0b0de4a7315741dec81c1158731ae8e0bbf))
 * **reconstruction:** share claim summary counting ([#16465](https://github.com/morluto/rea/issues/16465)) ([4a14051](https://github.com/morluto/rea/commit/4a140519f96d49901273da7940dd4ec3b404d78e))
 * **reconstruction:** share obligation case defaults ([#16606](https://github.com/morluto/rea/issues/16606)) ([85c6312](https://github.com/morluto/rea/commit/85c6312087a31c328fcc8aa72abd3a41774a2509))
