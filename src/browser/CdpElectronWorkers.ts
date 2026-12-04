@@ -17,6 +17,7 @@ import {
   parseCdpWorkerTarget,
   workerTargetOwnership,
 } from "./CdpWorkerTarget.js";
+import { recordCdpFrameTargetCoverage } from "./CdpFrameTargetCoverage.js";
 
 /** Inventory local worker targets without attaching to them. */
 export const captureElectronWorkers = async (input: {
@@ -39,6 +40,14 @@ export const captureElectronWorkers = async (input: {
     "Target.getTargets",
     {},
     input.limitations,
+  );
+  recordCdpFrameTargetCoverage(
+    result.ok ? result.value.targetInfos : undefined,
+    input.target.id,
+    input.frameIds,
+    input.completeness,
+    input.limitations,
+    ["frames", "dom", "scripts", "script_sources", "resources"],
   );
   if (!result.ok) {
     // A malformed target list is unreadable, not empty.

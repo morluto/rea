@@ -46,6 +46,7 @@ import {
   topCallFrame,
 } from "./CdpCaptureEventHelpers.js";
 import { sha256Hex } from "../kernel/sha256Hex.js";
+import { recordCdpFrameTargetCoverage } from "./CdpFrameTargetCoverage.js";
 
 interface DiscoveryContext {
   readonly connection: CdpConnection;
@@ -144,6 +145,22 @@ export const discoverWebMcp = async (
         "discover_webmcp_tools",
         context.signal,
       );
+    if (available) {
+      const targets = await optionalCdpCommand(
+        { ...context, sessionId: undefined },
+        "Target.getTargets",
+        {},
+        limitations,
+      );
+      recordCdpFrameTargetCoverage(
+        targets.ok ? targets.value.targetInfos : undefined,
+        context.target.id,
+        new Set(frames.keys()),
+        completeness,
+        limitations,
+        ["webmcp_tools"],
+      );
+    }
     await assertStableAuthorizedFrame(context, document, origins, {
       completeness,
       limitations,

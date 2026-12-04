@@ -8,6 +8,7 @@ import {
   workerTargetOwnership,
 } from "./CdpWorkerTarget.js";
 import { exclusionReasonForUrl } from "./CdpCaptureEventHelpers.js";
+import { recordCdpFrameTargetCoverage } from "./CdpFrameTargetCoverage.js";
 
 interface CaptureWorkersInput {
   readonly context: CaptureContext;
@@ -30,6 +31,23 @@ export const captureWorkers = async (
     "Target.getTargets",
     {},
     limitations,
+  );
+  recordCdpFrameTargetCoverage(
+    result.ok ? result.value.targetInfos : undefined,
+    context.target.id,
+    frameIds,
+    completeness,
+    limitations,
+    [
+      "frames",
+      "dom",
+      "accessibility",
+      "scripts",
+      "script_sources",
+      "resources",
+      "metadata",
+      "source_maps",
+    ],
   );
   const items: WebPageInspection["workers"] = [];
   if (!result.ok) {
