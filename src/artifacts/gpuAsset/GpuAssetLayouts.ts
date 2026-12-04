@@ -17,6 +17,7 @@ import { BinaryReader } from "../../domain/binaryContainer.js";
 import { boundedList } from "../../domain/boundedList.js";
 import { parseLastWinsJson } from "../../domain/jsonDuplicateMember.js";
 import { decodeStrictUtf8 } from "../../domain/strictUtf8.js";
+import { asRecord } from "../../kernel/isRecord.js";
 
 export type GpuAssetRegion = AssetRegion<GpuAssetRegionMetadata["role"]>;
 export type GpuAssetLayout<Metadata> = AssetLayout<Metadata, GpuAssetRegion>;
@@ -285,12 +286,6 @@ const GLB_MIME_EXTENSIONS = new Map([
 
 const arrayOf = (value: unknown): readonly unknown[] =>
   Array.isArray(value) ? value : [];
-const asRecord = (
-  value: unknown,
-): Readonly<Record<string, unknown>> | undefined =>
-  value !== null && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : undefined;
 const indexOf = (value: unknown): number | undefined =>
   Number.isSafeInteger(value) && (value as number) >= 0
     ? (value as number)
