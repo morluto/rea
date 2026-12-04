@@ -190,21 +190,11 @@ export const projectRustBinaryView = (
       summary,
       coverage: completeWithinViewCoverage(1),
     });
-  if (metadata === null)
-    return ok({
-      kind: "rust" as const,
-      view,
-      ...shared,
-      rust: summary,
-      page: { collection: view.collection, rows: [] },
-      coverage: unavailableViewCoverage(),
-    });
-  const rustPage = <Collection extends "packages" | "edges", Row>(
+  const rustPage = <Collection extends "packages" | "edges", Row, Coverage>(
     collection: Collection,
-    selected: { rows: Row[]; total: number },
-  ) => {
-    const { items, coverage } = selectedViewPage(view.offset, selected);
-    return ok({
+    { items, coverage }: { items: Row[]; coverage: Coverage },
+  ) =>
+    ok({
       kind: "rust" as const,
       view,
       ...shared,
@@ -212,7 +202,11 @@ export const projectRustBinaryView = (
       page: { collection, rows: items },
       coverage,
     });
-  };
+  if (metadata === null)
+    return rustPage(view.collection, {
+      items: [],
+      coverage: unavailableViewCoverage(),
+    });
   const indices = filterSet(view.indices);
   const fields = filterSet<string>(view.fields);
   if (view.collection === "packages") {
@@ -238,7 +232,7 @@ export const projectRustBinaryView = (
       (row, index) => ({ index, ...pickFields(row, columns) }),
       indices,
     );
-    return rustPage("packages", selected);
+    return rustPage("packages", selectedViewPage(view.offset, selected));
   }
   const from = filterSet(view.from_indices);
   const to = filterSet(view.to_indices);
@@ -258,5 +252,5 @@ export const projectRustBinaryView = (
     (row, index) => ({ index, ...pickFields(row, columns) }),
     indices,
   );
-  return rustPage("edges", selected);
+  return rustPage("edges", selectedViewPage(view.offset, selected));
 };
