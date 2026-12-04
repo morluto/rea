@@ -962,6 +962,7 @@
 * **artifacts:** reuse Apple application inventory fixtures ([#16569](https://github.com/morluto/rea/issues/16569)) ([8e7fa41](https://github.com/morluto/rea/commit/8e7fa410ded7dce336a67ff66895ff331fb30680))
 * **artifacts:** reuse occurrence inventory evidence ([#16108](https://github.com/morluto/rea/issues/16108)) ([4186af1](https://github.com/morluto/rea/commit/4186af1a5e5dadd1c00f790fcbc2a13af82333e0))
 * **artifacts:** share classification expectations ([#16681](https://github.com/morluto/rea/issues/16681)) ([2b0e7f7](https://github.com/morluto/rea/commit/2b0e7f764ef8ba19455368e450031d0d2258039b))
+* **artifacts:** share comparison change matchers ([#16722](https://github.com/morluto/rea/issues/16722)) ([b44301c](https://github.com/morluto/rea/commit/b44301c323f308d55339eac9f2b2f94c0081b829))
 * **artifacts:** share extraction bundle fixture ([#16540](https://github.com/morluto/rea/issues/16540)) ([0ce0bcf](https://github.com/morluto/rea/commit/0ce0bcf0faad60ac67553ce4ab994a1b4f463ac6))
 * **artifacts:** share PackageInfo XAR fixture setup ([#15808](https://github.com/morluto/rea/issues/15808)) ([68d26d5](https://github.com/morluto/rea/commit/68d26d5f4f7b054f61af67078835bdb4efa9b857))
 * **artifacts:** share pre-admission cancellation checks ([#15817](https://github.com/morluto/rea/issues/15817)) ([3fdef14](https://github.com/morluto/rea/commit/3fdef14c431178ec1f22c0059b0463931db1f759))
