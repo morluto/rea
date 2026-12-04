@@ -202,11 +202,11 @@ also verified the exported caller/callee relationship. The x86/x64 compact-refer
 ARM or ARM64 instructions. ARM64 EXE file-offset verification includes ambiguous
 mappings; the single-section ARM32 DLL cannot exercise that case.
 
-The runs used two logical CPUs, 512 MiB Node/JVM heaps, a 900-second startup
+Those earlier Ghidra 12.1.4 runs used two logical CPUs, 512 MiB Node/JVM heaps, a 900-second startup
 budget, and an explicit `REA_GHIDRA_DISABLED_ANALYZERS=WindowsResourceReference`
 test configuration. Default-analyzer runs exceeded the selected startup budget;
-resource-reference analysis and default-configuration completion are not
-established by these results. A Microsoft-signed Coreinfo ARM64 application also
+resource-reference analysis and default-configuration completion were not
+established by those earlier results. A Microsoft-signed Coreinfo ARM64 application also
 completed focused MCP decompilation, repeated readback, source-mapped memory
 reads, unchanged-input and cleanup checks. On this constrained host the first
 function query, including cold analysis, took about 434 seconds; its identical
