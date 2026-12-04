@@ -8,6 +8,7 @@ import { z } from "zod";
 import { PACKAGE_METADATA } from "../generatedPackageMetadata.js";
 import {
   WINDOWS_NATIVE_ARTIFACT,
+  WindowsNativeArtifactError,
   parseWindowsNativeManifest,
   validateWindowsNativeArtifact,
 } from "../domain/windowsNativeArtifact.js";
@@ -210,10 +211,17 @@ export const loadWindowsNativeAuthority = (
     const inspection = parsed.data;
     return { available: true, authority: { call: binding.call, inspection } };
   } catch (cause: unknown) {
+    // A manifest or byte-identity refusal is fixed only by replacing the
+    // pair, so it carries that recovery like the missing-file and load
+    // refusals do; callers that print only the reason still name the fix.
+    const recovery =
+      cause instanceof WindowsNativeArtifactError
+        ? `. ${windowsNativeFailureRemediation("artifact")}`
+        : "";
     return {
       available: false,
       failureStage: "artifact",
-      reason: `REA Windows native controls are unavailable: ${errorMessage(cause)}`,
+      reason: `REA Windows native controls are unavailable: ${errorMessage(cause)}${recovery}`,
     };
   }
 };

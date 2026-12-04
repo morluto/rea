@@ -29,7 +29,8 @@ export type WindowsNativeManifest = typeof WINDOWS_NATIVE_ARTIFACT & {
   readonly artifactSha256: string;
 };
 
-class WindowsNativeArtifactError extends Error {
+/** The packaged manifest or artifact bytes do not prove this package's addon. */
+export class WindowsNativeArtifactError extends Error {
   readonly _tag = "WindowsNativeArtifactError" as const;
 }
 
@@ -84,7 +85,7 @@ export const parseWindowsNativeManifest = (
   if (manifest.packageVersion !== packageVersion)
     return err(
       new WindowsNativeArtifactError(
-        "Windows native artifact belongs to another REA version",
+        `Windows native artifact belongs to another REA version: its manifest declares packageVersion ${JSON.stringify(manifest.packageVersion)} and this REA package is ${JSON.stringify(packageVersion)}`,
       ),
     );
   return ok({

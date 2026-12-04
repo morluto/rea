@@ -181,6 +181,35 @@ describe("packaged Windows native compatibility", () => {
     },
   );
 
+  it("names both versions and the replacement recovery for a stale manifest", () => {
+    const value = fixture();
+    expect(
+      loadWindowsNativeAuthority({ ...value.host, packageVersion: "2.0.0" }),
+    ).toEqual({
+      available: false,
+      failureStage: "artifact",
+      reason: `REA Windows native controls are unavailable: Windows native artifact belongs to another REA version: its manifest declares packageVersion "1.0.0" and this REA package is "2.0.0". ${windowsNativeFailureRemediation("artifact")}`,
+    });
+    expect(value.loads()).toBe(0);
+  });
+
+  it("carries the replacement recovery for an artifact digest mismatch", () => {
+    const value = fixture();
+    expect(
+      loadWindowsNativeAuthority({
+        ...value.host,
+        readArtifact: () => Buffer.alloc(128),
+      }),
+    ).toMatchObject({
+      available: false,
+      failureStage: "artifact",
+      reason: expect.stringMatching(
+        /SHA-256.*\. Use the matching published Windows x64 REA package\./u,
+      ),
+    });
+    expect(value.loads()).toBe(0);
+  });
+
   it("names the absent packaged manifest and matching-version recovery", () => {
     const value = fixture();
     const missing = Object.assign(new Error("file absent"), {
