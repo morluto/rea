@@ -485,6 +485,7 @@
 * **evidence:** share mobile inventory projection setup ([#16503](https://github.com/morluto/rea/issues/16503)) ([e6caca1](https://github.com/morluto/rea/commit/e6caca151f40293612ab766d9ead8c8de96a2e37))
 * **evidence:** share normalized result validation ([#16029](https://github.com/morluto/rea/issues/16029)) ([4a431f9](https://github.com/morluto/rea/commit/4a431f9302624f700bb65d4510c7402d328cfefb))
 * **evidence:** share request input type projection ([#16451](https://github.com/morluto/rea/issues/16451)) ([524c763](https://github.com/morluto/rea/commit/524c76396a1acc51b80538d1834ab8dea49d11c4))
+* **evidence:** share semantic event relation projection ([#16528](https://github.com/morluto/rea/issues/16528)) ([5e94333](https://github.com/morluto/rea/commit/5e94333dcbb88aafd935f4d0bb9b8313a90b2fa6))
 * **evidence:** share unknown history grouping ([#15599](https://github.com/morluto/rea/issues/15599)) ([86a56f2](https://github.com/morluto/rea/commit/86a56f23c22ab92b707350bf10455609e0abf3d2))
 * **evidence:** share unresolved text comparison output ([#16493](https://github.com/morluto/rea/issues/16493)) ([47906c1](https://github.com/morluto/rea/commit/47906c1c1da2361ca199f877a6f5651144187ba2))
 * **evidence:** share web bundle page finalization ([#16527](https://github.com/morluto/rea/issues/16527)) ([d0e94a1](https://github.com/morluto/rea/commit/d0e94a19e1f76f083493db4ec04427ae0aa92436))
