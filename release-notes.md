@@ -713,6 +713,7 @@
 * **metadata:** share Go and Rust artifact selection validation ([#16212](https://github.com/morluto/rea/issues/16212)) ([413181e](https://github.com/morluto/rea/commit/413181e06bb9c97d09a45d38a4c996ebc019393e))
 * **mobile:** share the runtime convention bridge basis ([#16701](https://github.com/morluto/rea/issues/16701)) ([e5dc6a8](https://github.com/morluto/rea/commit/e5dc6a823de97053ac0ce9c31b93df03694f3148))
 * **model:** derive partial tensor schema from shared fields ([#16649](https://github.com/morluto/rea/issues/16649)) ([2db225c](https://github.com/morluto/rea/commit/2db225c2fa3ebecf22ffcbcbeeaebaec0a0e75ca))
+* **model:** page histogram rows from the retained report ([#16718](https://github.com/morluto/rea/issues/16718)) ([3d87b40](https://github.com/morluto/rea/commit/3d87b407e54d6655b28e3349eb84574d008466ae))
 * **model:** reuse header offset validation ([#16534](https://github.com/morluto/rea/issues/16534)) ([b63d363](https://github.com/morluto/rea/commit/b63d363664235a2c2dd7a858759c14656854793c))
 * **model:** share complete and partial Evidence projection ([#16322](https://github.com/morluto/rea/issues/16322)) ([1ef2caa](https://github.com/morluto/rea/commit/1ef2caafde38668c15b69ab8240ecf44e1840214))
 * **model:** share Safetensors digit consumption ([#15811](https://github.com/morluto/rea/issues/15811)) ([80eb15f](https://github.com/morluto/rea/commit/80eb15f70b5499ccd56d4abdd916c63df2472312))
