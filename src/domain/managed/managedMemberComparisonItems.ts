@@ -579,44 +579,26 @@ const undecodedOneSidedNames = (members: {
     readonly right: readonly Unpaired[];
   }[];
 }): UndecodedOneSidedNames => {
-  const sides = {
-    left: [
-      ...members.leftOnly,
-      ...members.ambiguous.flatMap(({ left }) => left),
-    ],
-    right: [
-      ...members.rightOnly,
-      ...members.ambiguous.flatMap(({ right }) => right),
-    ],
+  const collect = (side: "left" | "right", oneSided: readonly Unpaired[]) => {
+    const unknownOwners = new Set<string>();
+    const undecoded = new Set<string>();
+    const unresolvedNames = new Set<string>();
+    const add = ({ item, identity, identityUnavailable }: Unpaired) => {
+      if (identityUnavailable) unknownOwners.add(item.name);
+      if (item.signature.parse_status !== "decoded") undecoded.add(identity);
+      if (unresolved(item)) unresolvedNames.add(identity);
+    };
+    for (const member of oneSided) add(member);
+    for (const group of members.ambiguous)
+      for (const member of group[side]) add(member);
+    return { unknownOwners, undecoded, unresolved: unresolvedNames };
   };
-  const names = (
-    side: readonly Unpaired[],
-    keep: (item: Method | Field) => boolean,
-  ) =>
-    new Set(
-      side.filter(({ item }) => keep(item)).map(({ identity }) => identity),
-    );
-  const undecoded = (item: Method | Field) =>
-    item.signature.parse_status !== "decoded";
+  const left = collect("left", members.leftOnly);
+  const right = collect("right", members.rightOnly);
   return {
-    unknownOwners: {
-      left: new Set(
-        sides.left.filter((x) => x.identityUnavailable).map((x) => x.item.name),
-      ),
-      right: new Set(
-        sides.right
-          .filter((x) => x.identityUnavailable)
-          .map((x) => x.item.name),
-      ),
-    },
-    undecoded: {
-      left: names(sides.left, undecoded),
-      right: names(sides.right, undecoded),
-    },
-    unresolved: {
-      left: names(sides.left, unresolved),
-      right: names(sides.right, unresolved),
-    },
+    unknownOwners: { left: left.unknownOwners, right: right.unknownOwners },
+    undecoded: { left: left.undecoded, right: right.undecoded },
+    unresolved: { left: left.unresolved, right: right.unresolved },
   };
 };
 
@@ -723,7 +705,7 @@ export const buildMethodItems = (
 ): MethodItem[] => {
   const items: MethodItem[] = [];
   for (const pair of matches.pairs) {
-    const signatureLimitations = pairedSignatureLimitations(
+    const limitations = pairedSignatureLimitations(
       pair.left.item,
       pair.right.item,
     );
@@ -761,6 +743,48 @@ export const buildMethodItems = (
         ? (["availability"] as const)
         : []),
     ];
+    if (locals.unknown)
+      limitations.push(
+        limitation(
+          "local-signature-unknown",
+          "Local variable signature identity is unknown because validated context-free signature facts are unavailable or the signature requires metadata or declaring context; build-local tokens and raw bytes do not establish equivalent local types across artifacts.",
+        ),
+      );
+    if (locals.changed)
+      limitations.push(
+        limitation(
+          "local-signature-bytes-changed",
+          "The validated context-free LocalVarSig bytes changed; this records an encoding difference without asserting a semantic type change.",
+        ),
+      );
+    if (bodyUnknown)
+      limitations.push(
+        limitation(
+          "body-unavailable",
+          "Method body facets are unknown because at least one side has unavailable or partial body data.",
+        ),
+      );
+    if (callTargetUnknown)
+      limitations.push(
+        limitation(
+          "call-target-unavailable",
+          "One or more call targets are unavailable because the observed method edges do not cover aligned call instructions or lack a resolved nominal target identity or instruction site.",
+        ),
+      );
+    if (fieldTargetUnknown)
+      limitations.push(
+        limitation(
+          "field-target-unavailable",
+          "One or more field targets are unavailable because observed field accesses do not cover aligned field instructions or lack a resolved nominal target identity or instruction site.",
+        ),
+      );
+    if (exceptionTargetUnknown)
+      limitations.push(
+        limitation(
+          "catch-type-unavailable",
+          "One or more catch type identities are unavailable because local tokens or TypeRef resolution scopes do not establish cross-build identity.",
+        ),
+      );
     const observedChange = observedDimensions.length > 0;
     items.push({
       item_id: `mmc_method_${digestCanonicalValue(
@@ -773,12 +797,7 @@ export const buildMethodItems = (
       )}`,
       status: observedChange
         ? "changed"
-        : bodyUnknown ||
-            callTargetUnknown ||
-            fieldTargetUnknown ||
-            exceptionTargetUnknown ||
-            locals.unknown ||
-            signatureLimitations.length > 0
+        : limitations.length > 0
           ? "unknown"
           : "unchanged",
       left: methodIdentity(pair.left.item),
@@ -792,57 +811,7 @@ export const buildMethodItems = (
       },
       dimensions,
       evidence_links: [context.leftEvidenceId, context.rightEvidenceId],
-      limitations: [
-        ...signatureLimitations,
-        ...(locals.unknown
-          ? [
-              limitation(
-                "local-signature-unknown",
-                "Local variable signature identity is unknown because validated context-free signature facts are unavailable or the signature requires metadata or declaring context; build-local tokens and raw bytes do not establish equivalent local types across artifacts.",
-              ),
-            ]
-          : []),
-        ...(locals.changed
-          ? [
-              limitation(
-                "local-signature-bytes-changed",
-                "The validated context-free LocalVarSig bytes changed; this records an encoding difference without asserting a semantic type change.",
-              ),
-            ]
-          : []),
-        ...(bodyUnknown
-          ? [
-              limitation(
-                "body-unavailable",
-                "Method body facets are unknown because at least one side has unavailable or partial body data.",
-              ),
-            ]
-          : []),
-        ...(callTargetUnknown
-          ? [
-              limitation(
-                "call-target-unavailable",
-                "One or more call targets are unavailable because the observed method edges do not cover aligned call instructions or lack a resolved nominal target identity or instruction site.",
-              ),
-            ]
-          : []),
-        ...(fieldTargetUnknown
-          ? [
-              limitation(
-                "field-target-unavailable",
-                "One or more field targets are unavailable because observed field accesses do not cover aligned field instructions or lack a resolved nominal target identity or instruction site.",
-              ),
-            ]
-          : []),
-        ...(exceptionTargetUnknown
-          ? [
-              limitation(
-                "catch-type-unavailable",
-                "One or more catch type identities are unavailable because local tokens or TypeRef resolution scopes do not establish cross-build identity.",
-              ),
-            ]
-          : []),
-      ],
+      limitations,
     });
   }
   for (const ambiguous of matches.ambiguous)

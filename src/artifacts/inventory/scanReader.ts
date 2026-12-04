@@ -74,7 +74,9 @@ const emptyScan = (): {
   readonly pendingContradictions: PendingIntegrityContradiction[];
 } => ({ nodes: new Map(), occurrences: [], pendingContradictions: [] });
 
-interface ScanContext {
+type ScanEntries = ReturnType<typeof emptyScan>;
+
+interface ScanContext extends ScanEntries {
   readonly acquisitionLimits: ArtifactInventoryOptions["acquisitionLimits"];
   entriesExamined: number;
   bytesRead: number;
@@ -82,9 +84,6 @@ interface ScanContext {
   readonly signal: AbortSignal | undefined;
   readonly integrity: ArtifactIntegrityPolicyName;
   readonly asarHeaderAdmission: AsarHeaderAdmission | undefined;
-  readonly nodes: Map<string, ArtifactNode>;
-  readonly occurrences: MutableOccurrence[];
-  readonly pendingContradictions: PendingIntegrityContradiction[];
   readonly occurrenceCountByPath: Map<string, number>;
   readonly registry: ArtifactPathRegistry;
   readonly expandedContainerIds: Set<string>;
@@ -116,26 +115,23 @@ export const scanReader = async (
   integrity: ArtifactIntegrityPolicyName = "fail",
   asarHeaderAdmission?: AsarHeaderAdmission,
   acquisitionLimits?: ArtifactInventoryOptions["acquisitionLimits"],
-): Promise<{
-  readonly nodes: Map<string, ArtifactNode>;
-  readonly occurrences: MutableOccurrence[];
-  readonly pendingContradictions: PendingIntegrityContradiction[];
-  readonly caseCollisionLimitation: string | undefined;
-  readonly inesRegionScan: InesRegionScan | undefined;
-  readonly parentResolution: ArtifactParentResolution;
-  readonly traversal: ArtifactReaderTraversal;
-  /** A recorded disagreement between the root's own checksum and its bytes. */
-  readonly rootContradiction: ArtifactContainerIntegrityPair | undefined;
-  /** A directory root's tree digest; absent for every other root. */
-  readonly rootDigest: DirectoryRootDigest | undefined;
-  readonly terminalLimit: ArtifactTraversalLimitFailure | undefined;
-}> => {
-  const { nodes, occurrences, pendingContradictions } = emptyScan();
+): Promise<
+  ScanEntries & {
+    readonly caseCollisionLimitation: string | undefined;
+    readonly inesRegionScan: InesRegionScan | undefined;
+    readonly parentResolution: ArtifactParentResolution;
+    readonly traversal: ArtifactReaderTraversal;
+    /** A recorded disagreement between the root's own checksum and its bytes. */
+    readonly rootContradiction: ArtifactContainerIntegrityPair | undefined;
+    /** A directory root's tree digest; absent for every other root. */
+    readonly rootDigest: DirectoryRootDigest | undefined;
+    readonly terminalLimit: ArtifactTraversalLimitFailure | undefined;
+  }
+> => {
+  const entries = emptyScan();
   if (reader === undefined)
     return {
-      nodes,
-      occurrences,
-      pendingContradictions,
+      ...entries,
       caseCollisionLimitation: undefined,
       inesRegionScan: undefined,
       parentResolution: {
@@ -163,9 +159,7 @@ export const scanReader = async (
     signal,
     integrity,
     asarHeaderAdmission,
-    nodes,
-    occurrences,
-    pendingContradictions,
+    ...entries,
     occurrenceCountByPath: new Map<string, number>(),
     registry: new ArtifactPathRegistry(),
     expandedContainerIds: new Set<string>(),
@@ -184,6 +178,7 @@ export const scanReader = async (
   const rootContradiction = containerContradiction(reader, integrity);
   // Archive directories may appear after their children. Resolve containment
   // against the complete index before directory identities are materialized.
+  const { occurrences } = entries;
   const byPath = indexDestinationOccurrencesByPath(occurrences);
   const parentResolution = resolveOccurrenceParents(
     occurrences,
@@ -191,9 +186,7 @@ export const scanReader = async (
     context.expandedContainerIds,
   );
   return {
-    nodes,
-    occurrences,
-    pendingContradictions,
+    ...entries,
     caseCollisionLimitation: annotateEnglishUnicodeCaseCollisions(occurrences),
     inesRegionScan:
       context.reconstruction === undefined

@@ -572,12 +572,14 @@ export class ToolResultDelivery {
     let structuredContent = { error: projected };
     // Errors reach the wire as text only; the structured copy is a private
     // carrier the transport removes after its own budget check.
-    let encoded = encodeToolResult(
-      structuredContent,
-      this.resultBudgetBytes - linkBytes,
-      "error-text",
-      targetContent,
-    );
+    const encode = (content: typeof structuredContent) =>
+      encodeToolResult(
+        content,
+        this.resultBudgetBytes - linkBytes,
+        "error-text",
+        targetContent,
+      );
+    let encoded = encode(structuredContent);
     if (!encoded.ok) {
       let candidateProjection = projected;
       const rawCandidates = [
@@ -596,24 +598,16 @@ export class ToolResultDelivery {
               }))
               .sort((left, right) => right.size - left.size)
               .map(({ candidate }) => candidate);
-      let index = 0;
-      while (!encoded.ok && index < remaining.length) {
+      for (const candidate of remaining) {
         const compact = omitUnretainedEvidenceFromError(
           candidateProjection,
           encoded,
-          remaining[index]!,
+          candidate,
         );
-        index += 1;
         if (compact === undefined) continue;
         candidateProjection = compact;
         const content = { error: compact };
-        const compactEncoded = encodeToolResult(
-          content,
-          // The link is appended to whichever encoding is kept.
-          this.resultBudgetBytes - linkBytes,
-          "error-text",
-          targetContent,
-        );
+        const compactEncoded = encode(content);
         if (compactEncoded.ok) {
           structuredContent = content;
           encoded = compactEncoded;

@@ -108,6 +108,10 @@ import { localPathStringSchema } from "../domain/localPath.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 
 const XML_PLIST_PROBE_CHUNK_BYTES = 64 * 1024;
+/** Leading bytes reported with a format refusal: enough for common magics. */
+const UNRECOGNIZED_LEADING_BYTES = 16;
+const UNRECOGNIZED_FORMAT_REMEDIATION =
+  'No supported format recognizes this file; details.leading_bytes holds its first bytes in hex. inspect_byte_entropy accepts any file and reports its SHA-256 and entropy, and inspect_yara_matches scans it with caller-supplied rules. Open it with format "raw-binary", architecture and entry_point only when it is headerless machine code, such as a firmware or memory image.';
 
 /** Options for resolving a local binary target and its stable identity. */
 export interface BinaryTargetResolverOptions {
@@ -567,10 +571,18 @@ const readOpenedBinaryTarget = async (
       new BinaryTargetError(path, reason, {
         constraint: "file_format_rejected",
         ...(diagnostics === undefined ? {} : { diagnostics }),
-        // inspect_artifact shares this detection, so only the explicit
-        // raw-binary load admits a file whose header no route recognizes.
-        remediationAction:
-          'Select a supported, well-formed target. To analyze a headerless firmware or memory image, open it with format "raw-binary", architecture and entry_point.',
+        observedContent: {
+          fileBytes: metadata.size,
+          leadingBytes: await readLeadingBytes(
+            handle,
+            Math.min(metadata.size, UNRECOGNIZED_LEADING_BYTES),
+            path,
+            signal,
+          ),
+        },
+        // open_binary, inspect_artifact and extract_artifact share this
+        // detection, so the recovery must hold for each of them.
+        remediationAction: UNRECOGNIZED_FORMAT_REMEDIATION,
       }),
     );
   }

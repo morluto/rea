@@ -92,21 +92,7 @@ export const groupCaptureRecords = (
 ): Result<CaptureParent, AnalysisError> => {
   const admitted = admitCaptureParent(parent, viewKind, target.accumulator);
   if (!admitted.ok) return admitted;
-  const added = addCaptureRecords(parent, admitted.value, rules, target);
-  return added.ok ? admitted : added;
-};
-
-/** Admit the shared and view-specific limitations, then group every retained record. */
-const addCaptureRecords = (
-  parent: AnalysisViewParent,
-  capture: CaptureParent,
-  rules: readonly TemplateRule[],
-  target: {
-    readonly accumulator: EnvironmentManifestAccumulator;
-    readonly noun: "manifest" | "state";
-    readonly limitations: readonly string[];
-  },
-): Result<void, AnalysisError> => {
+  const capture = admitted.value;
   const limitations = target.accumulator.addLimitations([
     ...parent.limitations,
     ...capture.limitations,
@@ -131,7 +117,7 @@ const addCaptureRecords = (
     );
     if (!added.ok) return added;
   }
-  return ok(undefined);
+  return admitted;
 };
 
 /** Create the manifest budget with its selected query names and template rules. */

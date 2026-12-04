@@ -208,29 +208,22 @@ const collectMatchingBuckets = (
   kinds: ReadonlySet<string> | null,
   paths: ReadonlySet<string> | null,
 ): readonly (readonly number[])[] | undefined => {
-  if (kinds === null && paths === null) return undefined;
+  const keys = paths ?? kinds;
+  if (keys === null) return undefined;
   const buckets: (readonly number[])[] = [];
+  const appendFrom = (byKey: ReadonlyMap<string, readonly number[]>): void => {
+    for (const key of keys) {
+      const bucket = byKey.get(key);
+      if (bucket !== undefined) buckets.push(bucket);
+    }
+  };
   if (kinds !== null && paths !== null) {
     for (const kind of kinds) {
       const byPath = index.byKindAndPath.get(kind);
-      if (byPath === undefined) continue;
-      for (const path of paths) {
-        const bucket = byPath.get(path);
-        if (bucket !== undefined) buckets.push(bucket);
-      }
+      if (byPath !== undefined) appendFrom(byPath);
     }
-    return buckets;
-  }
-  if (kinds !== null) {
-    for (const kind of kinds) {
-      const bucket = index.byKind.get(kind);
-      if (bucket !== undefined) buckets.push(bucket);
-    }
-    return buckets;
-  }
-  for (const path of paths!) {
-    const bucket = index.byPath.get(path);
-    if (bucket !== undefined) buckets.push(bucket);
+  } else {
+    appendFrom(paths === null ? index.byKind : index.byPath);
   }
   return buckets;
 };
