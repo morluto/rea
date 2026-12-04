@@ -1,4 +1,5 @@
 import { coverageStatusSchema } from "../domain/coverage.js";
+import { discardedCheckpointEditsSchema } from "../domain/engineCloseReport.js";
 import { procedureReferencesSchema } from "../domain/native/procedureReferences.js";
 import {
   nativeAddressListSchema,
@@ -54,7 +55,10 @@ import { nativeLoadImageSchema } from "../domain/native/nativeLoadImage.js";
 import { nativeUiResultSchema } from "../domain/native/nativeUiObservation.js";
 import { nativeValueTraceSchema } from "../domain/native/nativeValueTrace.js";
 import { bundleResourceRootSchema } from "../domain/apple/bundleResourceRoot.js";
-import { nativeDataTypeSchema } from "../domain/native/nativeDataType.js";
+import {
+  nativeDataTypeDefinitionsSchema,
+  nativeDataTypeSchema,
+} from "../domain/native/nativeDataType.js";
 import { nativeCallObservationResultSchema } from "../domain/native/nativeCallObservation.js";
 import {
   nativeInstructionSchema,
@@ -66,6 +70,7 @@ import { evidenceBundleSchema } from "../domain/evidenceBundle.js";
 
 import { processCaptureComparisonSchema } from "../domain/process/processComparison.js";
 import { nativeApiInspectionResultSchema } from "../domain/native/nativeApiBoundary.js";
+import { hardwareInstructionChannelsResultSchema } from "../domain/firmware/hardwareInstructionChannels.js";
 import {
   demangleSwiftSchema,
   inspectMachoSchema,
@@ -74,6 +79,7 @@ import {
   listArchitecturesSchema,
 } from "../domain/native/nativeInspection.js";
 import { artifactExtractionResultSchema } from "../domain/artifactGraph.js";
+import { artifactExtractionSummaryViewResultSchema } from "../domain/analysisView/summarySchemas/artifactExtractionSummarySchemas.js";
 import { artifactInspectionResultSchema } from "../domain/artifactInspection.js";
 import { interfaceBuilderAnalysisSchema } from "../domain/apple/interfaceBuilderGraph.js";
 import { dylibResolutionResultSchema } from "../domain/apple/dylibResolution.js";
@@ -155,6 +161,7 @@ export const officialOutputSchemas = {
     nativeLoadImageSchema,
     nativeLoadImageSummaryViewResultSchema,
   ),
+  define_native_data_types: evidenceResultOf(nativeDataTypeDefinitionsSchema),
   inspect_native_data_type: evidenceResultOf(nativeDataTypeSchema),
   inspect_native_instruction: evidenceResultOf(nativeInstructionSchema),
   resolve_native_call_targets: evidenceResultOf(nativeCallTargetsSchema),
@@ -263,7 +270,10 @@ export const officialOutputSchemas = {
   set_comment: evidenceResultOf(z.boolean()),
   set_inline_comment: evidenceResultOf(z.boolean()),
   unset_bookmark: evidenceResultOf(z.boolean()),
-  xrefs: evidenceResultOf(nativeAddressListSchema),
+  xrefs: analysisDetailOutputSchemaOf(
+    nativeAddressListSchema,
+    nativeObservationSummaryViewResultSchemas.xrefs,
+  ),
 } as const satisfies Readonly<Record<string, z.ZodObject>>;
 
 const literalTraceOutput = analysisDetailOutputSchemaOf(
@@ -417,6 +427,9 @@ export const enhancedOutputSchemas = {
     nativeFunctionSummaryViewResultSchema,
   ),
   inspect_native_api: evidenceResultOf(nativeApiInspectionResultSchema),
+  inspect_procedure_hardware_instructions: evidenceResultOf(
+    hardwareInstructionChannelsResultSchema,
+  ),
   trace_feature: literalTraceOutput,
   trace_call_path: callPathTraceOutput,
 } as const satisfies Readonly<Record<string, z.ZodObject>>;
@@ -444,7 +457,12 @@ export const artifactOutputSchemas = {
       artifactInventorySummaryViewResultSchema,
     ]),
   ),
-  extract_artifact: evidenceResultOf(artifactExtractionResultSchema),
+  extract_artifact: evidenceResultOf(
+    z.union([
+      artifactExtractionResultSchema,
+      artifactExtractionSummaryViewResultSchema,
+    ]),
+  ),
   decode_interface_builder: evidenceResultOf(
     z.union([
       interfaceBuilderAnalysisSchema,
@@ -516,7 +534,9 @@ export const sessionOutputSchemas = {
           .describe(
             "All retained Evidence records, including observations without replay bindings.",
           ),
+        checkpoint: discardedCheckpointEditsSchema.optional(),
       }),
+      z.strictObject({ checkpoint: discardedCheckpointEditsSchema }),
     ]),
   ),
   // Every session kind crossed with every detail level, so `detail` fixes

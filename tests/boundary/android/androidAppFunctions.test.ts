@@ -28,10 +28,8 @@ import { createEvidence } from "../../../src/domain/evidence.js";
 import { zipArchive } from "../../../src/domain/desktop/zipArchive.fixture.js";
 import { jsonValueByteLength } from "../../../src/domain/jsonValueByteLength.js";
 import type { JsonValue } from "../../../src/domain/jsonValue.js";
-import {
-  createJadxProtocolFixture,
-  verifyJadxFixtureCleanup,
-} from "../../fixtures/android/jadx.js";
+import { createJadxProtocolFixture } from "../../fixtures/android/jadx.js";
+import { expectProviderLaunchCleanup } from "../../support/process/expectProviderLaunchCleanup.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
 const writeSyntheticApk = async (
@@ -357,12 +355,8 @@ it.each([{ canonical: false }, { canonical: true }])(
       scan.schemas.flatMap((schema) => schema.functions.map((fn) => fn.id)),
     ).toEqual(["pkg#wildcard", ...(canonical ? ["pkg#canonical"] : [])]);
     expect(scan.schemas[0]?.path).toBe("assets/extra_app_functions.xml");
-    const warnings = [sourceName, wildcardName].map(
-      (name) =>
-        `ZIP member name ${JSON.stringify(name)} has a leading current-directory prefix omitted from its logical path.`,
-    );
     expect(scan.limitations).toEqual([
-      ...warnings,
+      "2 ZIP member name(s) have a leading current-directory prefix (./) omitted from their logical paths; each occurrence's source_path keeps the recorded name.",
       ...(canonical
         ? []
         : [
@@ -657,7 +651,7 @@ it.skipIf(process.platform === "win32")(
       limitations: [],
     });
     await ordinary.provider.close();
-    await verifyJadxFixtureCleanup(ordinary.launches);
+    await expectProviderLaunchCleanup(ordinary.launches);
 
     const appFnFixture = await createJadxProtocolFixture("app-functions");
     const v2Xml = `<?xml version="1.0" encoding="utf-8"?>
@@ -723,7 +717,7 @@ it.skipIf(process.platform === "win32")(
       function_count: 1,
     });
     await appFnFixture.provider.close();
-    await verifyJadxFixtureCleanup(appFnFixture.launches);
+    await expectProviderLaunchCleanup(appFnFixture.launches);
   },
 );
 
@@ -927,7 +921,7 @@ it.skipIf(process.platform === "win32")(
     } finally {
       closeSpy.mockRestore();
       await appFnFixture.provider.close();
-      await verifyJadxFixtureCleanup(appFnFixture.launches);
+      await expectProviderLaunchCleanup(appFnFixture.launches);
     }
   },
 );

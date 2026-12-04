@@ -1,7 +1,7 @@
+import { sha256File } from "./lib/verifier-file-sha256.mjs";
 import { closeAgentEvaluation } from "./lib/agent-evaluation-cleanup.mjs";
 import { importVerifierSource } from "./lib/verifier-source-loader.mjs";
 
-import { createHash } from "node:crypto";
 import { chmod, copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
@@ -42,7 +42,7 @@ const {
   ).href,
   import.meta.url,
 );
-const { assertAgentEvaluationReportPassed, summarizeFactualCorrectness } =
+const { assertAgentEvaluationReportPassed, summarizeAgentEvaluation } =
   await tsImport(
     new URL(
       "../tests/evaluation/model-evals/AgentEvaluationReport.ts",
@@ -358,7 +358,7 @@ await withVerifierCleanup(
       );
     }
 
-    const factualCorrectness = summarizeFactualCorrectness(results);
+    const { factualCorrectness, totals } = summarizeAgentEvaluation(results);
     const summary = {
       schemaVersion: 4,
       evaluationScope: "routing_workflow_and_configured_fixture_claims",
@@ -375,42 +375,7 @@ await withVerifierCleanup(
         authentication: "caller_auth_only_removed_after_run",
       },
       scenarios: results,
-      totals: {
-        scenarios: results.length,
-        naturalUse: results.filter(({ naturalUse }) => naturalUse).length,
-        correctFirstTool: results.filter(
-          ({ correctFirstTool }) => correctFirstTool,
-        ).length,
-        repeatedCallCount: results.reduce(
-          (total, { repeatedCallCount }) => total + repeatedCallCount,
-          0,
-        ),
-        inputValidationFailureCount: results.reduce(
-          (total, { inputValidationFailureCount }) =>
-            total + inputValidationFailureCount,
-          0,
-        ),
-        requiredToolSubsequence: results.filter(
-          ({ requiredToolSubsequenceMet }) => requiredToolSubsequenceMet,
-        ).length,
-        inputTokens: results.reduce(
-          (total, { inputTokens }) => total + inputTokens,
-          0,
-        ),
-        cachedInputTokens: results.reduce(
-          (total, { cachedInputTokens }) => total + cachedInputTokens,
-          0,
-        ),
-        answerHeuristicsMet: results.filter(({ answerHeuristicsMet }) =>
-          Boolean(answerHeuristicsMet),
-        ).length,
-        epistemicCuePresent: results.filter(({ epistemicCuePresent }) =>
-          Boolean(epistemicCuePresent),
-        ).length,
-        factualScenariosPassed: factualCorrectness.counts.passed,
-        factualScenariosFailed: factualCorrectness.counts.failed,
-        factualScenariosNotAssessed: factualCorrectness.counts.notAssessed,
-      },
+      totals,
     };
     const encoded = `${JSON.stringify(summary, null, 2)}\n`;
     process.stdout.write(encoded);
@@ -491,9 +456,7 @@ async function createTargets(root, includeManaged) {
     managed: join(managedOutput, "AgentEval.dll"),
     ...(includeManaged
       ? {
-          managedSha256: createHash("sha256")
-            .update(await readFile(join(managedOutput, "AgentEval.dll")))
-            .digest("hex"),
+          managedSha256: await sha256File(join(managedOutput, "AgentEval.dll")),
         }
       : {}),
   };

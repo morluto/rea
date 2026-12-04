@@ -108,11 +108,8 @@ export const createAndroidManifestDetailsReader = (
     const filters: Filter[] = [];
     const metadata: Metadata[] = [];
     const properties: Metadata[] = [];
-    const actions: string[] = [];
-    const categories: string[] = [];
     const actionNames = new Set<string>();
     const categoryNames = new Set<string>();
-    let legacyValuesRemaining = limits.intentValues;
     let legacyTruncated = false;
     let filterCount = 0;
     let actionFilter = false;
@@ -158,12 +155,9 @@ export const createAndroidManifestDetailsReader = (
           actionFilter ||= isAction;
           const names = isAction ? actionNames : categoryNames;
           if (!names.has(value)) {
-            if (legacyValuesRemaining === 0) legacyTruncated = true;
-            else {
-              legacyValuesRemaining -= 1;
-              names.add(value);
-              (isAction ? actions : categories).push(value);
-            }
+            if (actionNames.size + categoryNames.size === limits.intentValues)
+              legacyTruncated = true;
+            else names.add(value);
           }
           if (!admit()) {
             filterPartial = true;
@@ -260,8 +254,8 @@ export const createAndroidManifestDetailsReader = (
     >;
     return {
       facts,
-      actions,
-      categories,
+      actions: [...actionNames],
+      categories: [...categoryNames],
       filterCount,
       actionFilter,
       legacyTruncated,

@@ -6,7 +6,7 @@ import type { AnalysisError } from "../../domain/analysisErrorBase.js";
 import {
   AnalysisCancelledError,
   AnalysisInputError,
-  AnalysisUnsupportedTargetError,
+  unsupportedTarget,
 } from "../../domain/analysisErrorCore.js";
 import {
   describeElectronFuseFindings,
@@ -99,9 +99,10 @@ const owners = (
   const electronFuses = {
     inspect: vi.fn<OwnerInspect>(async () =>
       err(
-        new AnalysisUnsupportedTargetError(
+        unsupportedTarget(
           "inspect_electron_fuses",
           "/work/app",
+          "fixture",
           "unsupported",
         ),
       ),
@@ -111,9 +112,10 @@ const owners = (
   const goBinaries = {
     inspect: vi.fn<OwnerInspect>(async () =>
       err(
-        new AnalysisUnsupportedTargetError(
+        unsupportedTarget(
           "inspect_go_binary",
           "/work/app",
+          "fixture",
           "unsupported",
         ),
       ),
@@ -123,9 +125,10 @@ const owners = (
   const rustBinaries = {
     inspect: vi.fn<OwnerInspect>(async () =>
       err(
-        new AnalysisUnsupportedTargetError(
+        unsupportedTarget(
           "inspect_rust_binary",
           "/work/app",
+          "fixture",
           "unsupported",
         ),
       ),
@@ -172,9 +175,10 @@ describe("ReleaseExposureService", () => {
     );
     goBinaries.inspect.mockResolvedValue(
       err(
-        new AnalysisUnsupportedTargetError(
+        unsupportedTarget(
           "inspect_go_binary",
           "/work/tree/app",
+          "fixture",
           "not a Go binary",
         ),
       ),
@@ -668,9 +672,10 @@ describe("ReleaseExposureService fuse image identity", () => {
       (input as { path: string }).path === "/work/app"
         ? ok(evidence(fuseReport([slice(0)])))
         : err(
-            new AnalysisUnsupportedTargetError(
+            unsupportedTarget(
               "inspect_electron_fuses",
               "/work/helper",
+              "fixture",
               "unsupported",
             ),
           ),
@@ -857,9 +862,10 @@ describe("ReleaseExposureService fuse sampling", () => {
     desktop.inspect.mockResolvedValue(ok(evidence(electronDesktopReport())));
     const unsupported = (operation: string) =>
       err(
-        new AnalysisUnsupportedTargetError(
+        unsupportedTarget(
           operation,
           "/work/app/MyApp.exe",
+          "fixture",
           "unsupported",
         ),
       );
@@ -1010,12 +1016,20 @@ describe("ReleaseExposureService packaged native images", () => {
 });
 
 describe("ReleaseExposureService Electron discovery identity", () => {
-  it.each([
-    ["Windows", "C:\\ship\\App", "C:\\real\\App", "\\"],
-    ["POSIX", "/work/app", "/private/work/app", "/"],
-  ])(
-    "settles the named %s host under a canonical layout and a caller path with a trailing separator",
-    async (_, selected, canonical, separator) => {
+  it.each(
+    [
+      ["Windows", "C:\\ship\\App", "C:\\real\\App", "\\"],
+      ["POSIX", "/work/app", "/private/work/app", "/"],
+    ].flatMap(([platform, selected, canonical, separator]) =>
+      // An unpacked app folder, named by its manifest, is the same layout.
+      ["resources/app.asar", "resources/app/package.json"].map(
+        (basis) =>
+          [platform!, basis, selected!, canonical!, separator!] as const,
+      ),
+    ),
+  )(
+    "settles the named %s host of %s under a canonical layout and a caller path with a trailing separator",
+    async (_, basis, selected, canonical, separator) => {
       const path = `${selected}${separator}`;
       const host = `${path}App.exe`;
       const scanned = directoryScan([host, `${path}helper.exe`]);
@@ -1032,9 +1046,8 @@ describe("ReleaseExposureService Electron discovery identity", () => {
             files: [
               {
                 ...report.files[0],
-                local_path: [canonical, "resources", "app.asar"].join(
-                  separator,
-                ),
+                path: basis,
+                local_path: [canonical, ...basis.split("/")].join(separator),
               },
             ],
           }),
@@ -1057,6 +1070,40 @@ describe("ReleaseExposureService Electron discovery identity", () => {
       );
     },
   );
+
+  it("samples the host an unpacked resources/app layout names before its siblings", async () => {
+    const { service, desktop, electronFuses } = owners(
+      directoryScan([
+        "/work/app/one.exe",
+        "/work/app/two.exe",
+        "/work/app/three.exe",
+        "/work/app/four.exe",
+        "/work/app/App.exe",
+      ]),
+    );
+    const report = electronDesktopReport();
+    desktop.inspect.mockResolvedValue(
+      ok(
+        evidence({
+          ...report,
+          files: [
+            {
+              ...report.files[0],
+              path: "resources/app/package.json",
+              local_path: "/work/app/resources/app/package.json",
+            },
+          ],
+        }),
+      ),
+    );
+    electronFuses.inspect.mockResolvedValue(ok(evidence(fuseReport([]))));
+    await runAsNode(service);
+    expect(
+      electronFuses.inspect.mock.calls.map(
+        (call) => (call[0] as { path?: string }).path,
+      ),
+    ).toContain("/work/app/App.exe");
+  });
 
   it("keeps safe fuses unknown when discovery stopped after one layout", async () => {
     const { service, desktop, electronFuses } = owners(
@@ -1723,7 +1770,9 @@ describe("ReleaseExposureService Electron applicability", () => {
       status: "unknown",
       observation: {
         samples: expect.arrayContaining([
-          expect.stringContaining("asar: false"),
+          expect.stringContaining(
+            "No resources/app.asar or resources/app Electron layout was found",
+          ),
         ]),
       },
     });
@@ -1890,9 +1939,10 @@ describe("ReleaseExposureService app bundle with a sidecar", () => {
     [
       "unsupported",
       err(
-        new AnalysisUnsupportedTargetError(
+        unsupportedTarget(
           "inspect_electron_fuses",
           "/work/App.app",
+          "fixture",
           "unsupported",
         ),
       ),
@@ -2410,9 +2460,10 @@ describe("ReleaseExposureService undecoded metadata", () => {
     ] as const)
       owner.inspect.mockResolvedValue(
         err(
-          new AnalysisUnsupportedTargetError(
+          unsupportedTarget(
             operation,
             "/work/app",
+            "fixture",
             "Compressed section",
             { undecodedContent },
           ),

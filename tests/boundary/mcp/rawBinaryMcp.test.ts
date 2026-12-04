@@ -128,6 +128,7 @@ it.each([
   ["arm", "0x08000000", "0x8000000", "1eff2fe1"],
   ["6502", "0x008001", "0x8001", "a92a60"],
   ["m68k", "0x00001000", "0x1000", "4e714e7170014e75"],
+  ["8051", "0x0000", "0x0", "02000322"],
 ])(
   "opens a headerless %s image when architecture and entry are supplied",
   async (architecture, entryPoint, canonical, bytes) => {

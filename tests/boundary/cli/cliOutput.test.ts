@@ -15,6 +15,20 @@ import {
   parseCliOutputArguments,
 } from "../../../src/cli/cliOutput.js";
 
+const delimitedSelection = (
+  format: "csv" | "tsv",
+  selector: string,
+  columns: string,
+) =>
+  [
+    "--format",
+    format,
+    "--filter-output",
+    selector,
+    "--columns",
+    columns,
+  ] as const;
+
 describe("CLI output argument boundary", () => {
   it("requires an exact row selector and explicit columns for delimited formats", () => {
     expect(
@@ -26,12 +40,11 @@ describe("CLI output argument boundary", () => {
     expect(
       parseCliOutputArguments([
         "rows",
-        "--format",
-        "tsv",
-        "--filter-output",
-        "normalized_result.items",
-        "--columns",
-        "name, version",
+        ...delimitedSelection(
+          "tsv",
+          "normalized_result.items",
+          "name, version",
+        ),
       ]),
     ).toMatchObject({
       columns: ["name", "version"],
@@ -41,34 +54,19 @@ describe("CLI output argument boundary", () => {
       expect(
         parseCliOutputArguments([
           "rows",
-          "--format",
-          "csv",
-          "--filter-output",
-          "items",
-          "--columns",
-          fields,
+          ...delimitedSelection("csv", "items", fields),
         ]).validation,
       ).toMatchObject({ ok: false, code: "INVALID_OUTPUT_VALUE" });
     expect(
       parseCliOutputArguments([
         "rows",
-        "--format",
-        "csv",
-        "--filter-output",
-        "items",
-        "--columns",
-        "",
+        ...delimitedSelection("csv", "items", ""),
       ]).validation,
     ).toMatchObject({ ok: false, code: "MISSING_OUTPUT_VALUE" });
     expect(
       parseCliOutputArguments([
         "rows",
-        "--format",
-        "csv",
-        "--filter-output",
-        "items",
-        "--columns",
-        "name",
+        ...delimitedSelection("csv", "items", "name"),
         "--token-count",
       ]).validation,
     ).toMatchObject({ ok: false, code: "UNSUPPORTED_OUTPUT_COMBINATION" });
@@ -401,6 +399,56 @@ describe("CLI output filter slice validation", () => {
           code: "INVALID_OUTPUT_FILTER",
           message: expect.stringContaining("nonnumeric slice bound"),
         },
+      });
+    },
+  );
+
+  workspaceCliTest(
+    "rejects non-integer array indices with a CLI filter error",
+    async ({ cli }) => {
+      for (const index of ["1.75", "-1.75", "Infinity"]) {
+        const result = await cli.run({
+          freshProcess: true,
+          arguments: [
+            "providers",
+            "--json",
+            "--filter-output",
+            `capabilities[${index}].provider.id`,
+          ],
+        });
+        expect(result.exitCode).toBe(1);
+        expect(result.json).toMatchObject({
+          ok: false,
+          error: {
+            code: "INVALID_OUTPUT_FILTER",
+            message: expect.stringContaining("finite integer"),
+          },
+        });
+      }
+    },
+  );
+
+  workspaceCliTest(
+    "preserves --filter-output selections on over-budget CLI Evidence instead of returning {}",
+    async ({ cli, workspace }) => {
+      const target = workspace.path("entropy-over-budget.bin");
+      await writeFile(target, Buffer.alloc(64 * 1024, 0x41));
+      const result = await cli.run({
+        delivery: "budgeted",
+        environment: { REA_AGENT_RESULT_BUDGET_BYTES: "4096" },
+        arguments: [
+          "inspect-byte-entropy",
+          target,
+          "--block-size",
+          "256",
+          "--json",
+          "--filter-output",
+          "normalized_result.file_entropy",
+        ],
+      });
+      expect(result.exitCode).toBe(0);
+      expect(result.json).toEqual({
+        normalized_result: { file_entropy: 0 },
       });
     },
   );
@@ -892,16 +940,7 @@ describe("unknown MCP subcommand output", () => {
       expect(manifest.stdout).not.toContain("COMMAND_NOT_FOUND");
       // An output value spelled like a builtin is data, not that builtin.
       for (const arguments_ of [
-        [
-          "mcp",
-          "ad",
-          "--format",
-          "csv",
-          "--filter-output",
-          "cta.commands",
-          "--columns",
-          "--llms",
-        ],
+        ["mcp", "ad", ...delimitedSelection("csv", "cta.commands", "--llms")],
         ["mcp", "ad", "--json", "--filter-output", "--llms"],
       ]) {
         const builtinValue = await cli.run({ arguments: arguments_ });
@@ -915,12 +954,7 @@ describe("unknown MCP subcommand output", () => {
         arguments: [
           "mcp",
           "ad",
-          "--format",
-          "csv",
-          "--filter-output",
-          "cta.commands",
-          "--columns",
-          "command",
+          ...delimitedSelection("csv", "cta.commands", "command"),
         ],
       });
       expect(delimited.exitCode).toBe(1);

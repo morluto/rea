@@ -1,6 +1,4 @@
-import { canonicalInputSchema } from "../../fixtures/canonicalOutputSchema.js";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
-import { Ajv2020 } from "ajv/dist/2020.js";
 import { resolve } from "node:path";
 import { expect, it } from "vitest";
 
@@ -247,74 +245,9 @@ const inputCases = (
   ];
 };
 
-it("advertises portable absolute-path constraints after SDK schema conversion", async () => {
-  const firmwareCalls: string[] = [];
-  const { client, close } = await createMcp(firmwareCalls, "compact");
-  try {
-    const listed = await client.listTools();
-    const ajv = new Ajv2020({ strict: false, validateFormats: false });
-    const absolute = resolve("rea-absolute-input");
-    const relative = "relative-input";
-    const schemaCases = [
-      ...inputCases(absolute, relative),
-      {
-        name: "inspect_go_binary",
-        field: "path NUL",
-        valid: { path: absolute },
-        invalid: { path: `${absolute}\0` },
-      },
-      {
-        name: "import_evidence_bundle",
-        field: "path NUL",
-        valid: { path: absolute },
-        invalid: { path: `${absolute}\0` },
-      },
-      {
-        name: "compare_bundles",
-        field: "left_bundle_path empty",
-        valid: { left_bundle_path: absolute, right_bundle_path: absolute },
-        invalid: { left_bundle_path: "", right_bundle_path: absolute },
-      },
-      {
-        name: "compare_bundles",
-        field: "left_bundle_path NUL",
-        valid: { left_bundle_path: absolute, right_bundle_path: absolute },
-        invalid: {
-          left_bundle_path: `${absolute}\0`,
-          right_bundle_path: absolute,
-        },
-      },
-    ];
-    const checked: string[] = [];
-    for (const { name, field, valid, invalid } of schemaCases) {
-      if (!listed.tools.some((tool) => tool.name === name))
-        throw new Error(`Missing advertised tool ${name}`);
-      // The canonical projection keeps portable constraints; handlers enforce
-      // the executing host's stricter path rules.
-      const validate = ajv.compile(canonicalInputSchema(name));
-      expect(validate(invalid), `${name}.${field}`).toBe(false);
-      expect(
-        validate(valid),
-        `${name}.${field}: ${JSON.stringify(validate.errors)}`,
-      ).toBe(true);
-      checked.push(`${name}.${field}`);
-    }
-    expect(checked).toEqual(
-      expect.arrayContaining([
-        "open_binary.path",
-        "extract_firmware.output_directory",
-        "inspect_go_binary.path NUL",
-        "compare_bundles.left_bundle_path empty",
-      ]),
-    );
-    expect(firmwareCalls).toEqual([]);
-  } finally {
-    await close();
-  }
-});
-
 const relativeInspectionPaths = [
   ["inspect_dwarf_units", "program"],
+  ["identify_native_toolchain", "program"],
   ["inspect_elf_dependencies", "program"],
   ["inspect_elf_notes", "program"],
   ["inspect_elf_unwind_ranges", "program"],

@@ -94,10 +94,6 @@ export const androidManifestComponentsSchema = z.strictObject({
   limitations: z.array(z.string()),
 });
 
-export type AndroidManifestComponentInventory = Readonly<
-  z.output<typeof androidManifestComponentsSchema>
->;
-
 /** Current producers retain metadata values and properties; older Evidence may omit them. */
 export const observedAndroidManifestComponentSchema =
   androidManifestComponentSchema.required().extend({

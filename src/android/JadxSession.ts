@@ -33,6 +33,7 @@ import {
 } from "./AndroidAppFunctions.js";
 import { readAndroidNativeInventory } from "./AndroidNativeInventory.js";
 import type { AndroidNativeDeclarations } from "../domain/android/androidNativeDeclarations.js";
+import type { AnalysisSettingsReader } from "../domain/analysisSettings.js";
 import {
   readAndroidJniLibraries,
   type AndroidJniLibraries,
@@ -108,6 +109,10 @@ export class JadxSession {
   constructor(
     options: Omit<OwnedProviderProcessSpawnOptions, "runId" | "stdin">,
     launcher?: JadxLauncher,
+    readonly zipEnvironment: Readonly<
+      Record<string, string | undefined>
+    > = process.env,
+    readonly zipSettings?: AnalysisSettingsReader,
   ) {
     this.transport = new JadxMcpTransport(options, launcher);
   }
@@ -322,6 +327,10 @@ export class JadxSession {
                     selection: request.input,
                     resources: context.resources,
                     signal,
+                    environment: this.zipEnvironment,
+                    ...(this.zipSettings === undefined
+                      ? {}
+                      : { settings: this.zipSettings }),
                     onObservation: (checkpoint) => {
                       if (this.#jniObservation !== undefined)
                         this.#jniObservation.libraries = checkpoint;
@@ -500,6 +509,9 @@ export class JadxSession {
                 memory_area: failure.memory_area,
               },
               {
+                // The JVM exhausted the heap it was given; that is measured
+                // occupancy, not a request above a configured budget.
+                measuredExhaustion: true,
                 retryable: false,
                 remediationAction:
                   failure.memory_area === "heap"
