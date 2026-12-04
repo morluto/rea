@@ -305,6 +305,38 @@ it("marks encrypted MCUboot payloads unavailable without leaking wrapped key byt
   }
 });
 
+it("lists a pure Ed25519 signature once and keeps its sig-pure flag as a TLV record", async () => {
+  // imgtool sign --pure --public-key-format full writes the SHA-512 image
+  // digest, then sig-pure, the public key and the signature.
+  const digest = createHash("sha512")
+    .update(buildMcubootImage({ omitUnprotectedTlv: true }))
+    .digest();
+  const image = buildMcubootImage({
+    includeSha256: false,
+    unprotectedTlvs: [
+      { type: 0x12, value: digest },
+      { type: 0x25, value: Buffer.of(1) },
+      { type: 0x02, value: Buffer.alloc(44, 0x2a) },
+      { type: 0x24, value: Buffer.alloc(64, 0x5a) },
+    ],
+  });
+  const path = await writeMcuboot("pure.signed.bin", image);
+
+  const snapshot = await scanCanonicalArtifactInventory(path);
+  const root = snapshot.occurrences.find((row) => row.logical_path === ".");
+  expect(root).toMatchObject({
+    format_metadata: {
+      signatures: [{ type: 0x24, algorithm: "ed25519", length: 64 }],
+      tlv_records: [
+        { type: 0x12, type_name: "sha512" },
+        { type: 0x25, type_name: "sig-pure", length: 1 },
+        { type: 0x02, type_name: "pubkey" },
+        { type: 0x24, type_name: "ed25519" },
+      ],
+    },
+  });
+});
+
 it("distinguishes 0xff flash padding from non-erased swap-trailer bytes and bounds inline TLV records", async () => {
   const padded = buildMcubootImage({
     trailingBytes: Buffer.alloc(64, 0xff),
