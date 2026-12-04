@@ -669,3 +669,79 @@ describe("firmwareRegisterBitfields shared enum block traits, C1.SUB cluster pat
     }
   });
 });
+
+describe("firmwareRegisterBitfields iterative cluster lookup stack and cached child misses", () => {
+  it("resolves deep X_i -> X_{i+1}.SUB chains without stack overflow and caches inherited child misses", () => {
+    // 1a) X0 -> X1.SUB across 2,500-hop cluster chain X1 -> X2 -> ... -> X2500 (inherited child hit)
+    const inhChain: string[] = [
+      `<cluster derivedFrom="X1.SUB"><name>X0</name><addressOffset>0x0</addressOffset></cluster>`,
+    ];
+    for (let i = 1; i < 2_500; i += 1) {
+      inhChain.push(
+        `<cluster derivedFrom="X${String(i + 1)}"><name>X${String(i)}</name><addressOffset>0x${(i * 4).toString(16)}</addressOffset></cluster>`,
+      );
+    }
+    inhChain.push(
+      `<cluster><name>X2500</name><addressOffset>0x10000</addressOffset><cluster><name>SUB</name><addressOffset>0x0</addressOffset><register><name>R</name><addressOffset>0x0</addressOffset><fields><field><name>OK</name><bitOffset>0</bitOffset><bitWidth>1</bitWidth></field></fields></register></cluster></cluster>`,
+    );
+    const inhDeepRes = parseSvdBitfieldCatalog({
+      svdXml: `<device><peripherals><peripheral><name>P</name><baseAddress>0x40000000</baseAddress><registers>${inhChain.join("")}</registers></peripheral></peripherals></device>`,
+    });
+    expect(inhDeepRes.ok).toBe(true);
+    if (inhDeepRes.ok) {
+      expect(inhDeepRes.value.unresolvedDerivedFrom).toEqual([]);
+      const x0r = inhDeepRes.value.byAddress.get(0x4000_0000n);
+      expect(
+        x0r?.ambiguous === false ? x0r.spec.fields.map((f) => f.name) : null,
+      ).toEqual(["OK"]);
+    }
+
+    // 1b) 2,500-deep Y_i -> Y_{i+1}.SUB chain completes without JS stack overflow
+    const nestedChain: string[] = [];
+    for (let i = 0; i < 2_500; i += 1) {
+      nestedChain.push(
+        `<cluster derivedFrom="Y${String(i + 1)}.SUB"><name>Y${String(i)}</name><addressOffset>0x${(i * 4).toString(16)}</addressOffset></cluster>`,
+      );
+    }
+    nestedChain.push(
+      `<cluster><name>Y2500</name><addressOffset>0x10000</addressOffset><cluster><name>SUB</name><addressOffset>0x0</addressOffset><register><name>R</name><addressOffset>0x0</addressOffset><fields><field><name>OK</name><bitOffset>0</bitOffset><bitWidth>1</bitWidth></field></fields></register></cluster></cluster>`,
+    );
+    const nestedRes = parseSvdBitfieldCatalog({
+      svdXml: `<device><peripherals><peripheral><name>P</name><baseAddress>0x40000000</baseAddress><registers>${nestedChain.join("")}</registers></peripheral></peripherals></device>`,
+    });
+    expect(nestedRes.ok).toBe(true);
+    if (nestedRes.ok) {
+      const y2499r = nestedRes.value.byAddress.get(
+        0x4000_0000n + BigInt(2_499 * 4),
+      );
+      expect(
+        y2499r?.ambiguous === false
+          ? y2499r.spec.fields.map((f) => f.name)
+          : null,
+      ).toEqual(["OK"]);
+      expect(nestedRes.value.unresolvedDerivedFrom).toHaveLength(2_499);
+    }
+
+    // 2) 2,000 chained clusters + 2,000 sibling clusters referencing the same missing child reuse cached child misses
+    const missClusters = [
+      `<cluster><name>M0</name><addressOffset>0x0</addressOffset></cluster>`,
+    ];
+    for (let i = 1; i < 2_000; i += 1) {
+      missClusters.push(
+        `<cluster derivedFrom="M${String(i - 1)}"><name>M${String(i)}</name><addressOffset>0x${(i * 4).toString(16)}</addressOffset></cluster>`,
+      );
+    }
+    for (let s = 0; s < 2_000; s += 1) {
+      missClusters.push(
+        `<cluster derivedFrom="M1999.NO_CHILD"><name>S${String(s)}</name><addressOffset>0x${(0x10000 + s * 4).toString(16)}</addressOffset></cluster>`,
+      );
+    }
+    const missRes = parseSvdBitfieldCatalog({
+      svdXml: `<device><peripherals><peripheral><name>P</name><baseAddress>0x40000000</baseAddress><registers>${missClusters.join("")}</registers></peripheral></peripherals></device>`,
+    });
+    expect(missRes.ok).toBe(true);
+    if (missRes.ok) {
+      expect(missRes.value.unresolvedDerivedFrom).toHaveLength(2_000);
+    }
+  });
+});

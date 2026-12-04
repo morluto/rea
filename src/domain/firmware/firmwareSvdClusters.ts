@@ -3,7 +3,6 @@ import { err, ok, type Result } from "../result.js";
 import { compositeKey } from "../unicodeCodePointOrder.js";
 import {
   buildClusterOwnerLinks,
-  findRootClusterInPeriphSteps,
   mergeClusterScopes,
 } from "./firmwareSvdAddressMap.js";
 import type {
@@ -17,190 +16,13 @@ import {
   type RawRegisterEntry,
   type SvdCharBudget,
 } from "./firmwareSvdBitfieldsResolve.js";
+import {
+  type ClusterIndex,
+  type ClusterNode,
+  lookupDerivedClusterTargetSteps,
+  makeClusterNode,
+} from "./firmwareSvdClusterLookup.js";
 import { expandScopeTemplateSteps } from "./firmwareSvdValueParsers.js";
-
-interface ClusterNode {
-  readonly pName: string;
-  readonly enclosingPath: readonly string[];
-  readonly svdPath: string;
-  readonly key: string;
-  readonly tpl: SvdClusterTemplate;
-  readonly children: Map<string, ClusterNode>;
-}
-
-interface ClusterIndex {
-  readonly byPeriph: Map<string, Map<string, ClusterNode>>;
-  readonly firstOwner: Map<string, string | null>;
-  readonly nextOwner: Map<string, string | null>;
-  readonly rootCache: Map<string, ClusterNode | null>;
-  readonly baseTargetCache: Map<string, ClusterNode | null>;
-}
-
-interface TargetLookupState {
-  readonly index: ClusterIndex;
-  readonly budget: SvdCharBudget;
-  readonly active: Set<string>;
-  hitCycle: boolean;
-}
-
-type ClusterLookupRes = Result<ClusterNode | null, ParseFailureError<"limit">>;
-
-function* resolveClusterBaseNodeSteps(
-  st: TargetLookupState,
-  node: ClusterNode,
-): Generator<"step", ClusterLookupRes, void> {
-  const ref = node.tpl.derivedFrom;
-  if (ref === null) return ok(null);
-  if (st.active.has(node.key)) {
-    st.hitCycle = true;
-    return ok(null);
-  }
-  if (st.index.baseTargetCache.has(node.key)) {
-    return ok(st.index.baseTargetCache.get(node.key) ?? null);
-  }
-  const lim = chargeSvdChars(st.budget, ref.length + 8);
-  if (lim !== null) return err(lim);
-  st.active.add(node.key);
-  const sub: TargetLookupState = {
-    index: st.index,
-    budget: st.budget,
-    active: st.active,
-    hitCycle: false,
-  };
-  const res: ClusterLookupRes = yield* lookupDerivedClusterTargetInnerSteps(
-    sub,
-    node,
-    ref,
-  );
-  st.active.delete(node.key);
-  if (sub.hitCycle) st.hitCycle = true;
-  if (!res.ok) return res;
-  if (!sub.hitCycle) st.index.baseTargetCache.set(node.key, res.value);
-  return res;
-}
-
-function* resolveChildSegmentSteps(
-  st: TargetLookupState,
-  parent: ClusterNode,
-  seg: string,
-): Generator<"step", ClusterLookupRes, void> {
-  const own = parent.children.get(seg);
-  if (own !== undefined) return ok(own);
-  const seen = new Set<string>([parent.key]);
-  let anc: ClusterNode | null = parent;
-  let hops = 0;
-  while (anc !== null && anc.tpl.derivedFrom !== null) {
-    if ((++hops & 0x1ff) === 0) yield "step";
-    const baseRes: ClusterLookupRes = yield* resolveClusterBaseNodeSteps(
-      st,
-      anc,
-    );
-    if (!baseRes.ok) return baseRes;
-    const base: ClusterNode | null = baseRes.value;
-    if (base === null || seen.has(base.key)) return ok(null);
-    seen.add(base.key);
-    const inherited = base.children.get(seg);
-    if (inherited !== undefined) return ok(inherited);
-    anc = base;
-  }
-  return ok(null);
-}
-
-function* findClusterPathInPeriphSteps(
-  st: TargetLookupState,
-  startPeriph: string,
-  segs: readonly string[],
-): Generator<"step", ClusterLookupRes, void> {
-  if (segs.length === 0) return ok(null);
-  const rootRes = yield* findRootClusterInPeriphSteps(
-    st.index,
-    startPeriph,
-    segs[0]!,
-    st.budget,
-  );
-  if (!rootRes.ok || rootRes.value === null) return rootRes;
-  let cur: ClusterNode | null = rootRes.value;
-  for (let i = 1; i < segs.length && cur !== null; i += 1) {
-    const childRes: ClusterLookupRes = yield* resolveChildSegmentSteps(
-      st,
-      cur,
-      segs[i]!,
-    );
-    if (!childRes.ok) return childRes;
-    cur = childRes.value;
-  }
-  return ok(cur);
-}
-
-function* lookupDerivedClusterTargetInnerSteps(
-  st: TargetLookupState,
-  origin: ClusterNode,
-  ref: string,
-): Generator<
-  "step",
-  Result<ClusterNode | null, ParseFailureError<"limit">>,
-  void
-> {
-  const parts = ref.split(".");
-  const candidates: Array<readonly [string, readonly string[]]> = [];
-  if (origin.enclosingPath.length > 0) {
-    candidates.push([origin.pName, [...origin.enclosingPath, ...parts]]);
-  }
-  candidates.push([origin.pName, parts]);
-  if (parts.length > 1) candidates.push([parts[0]!, parts.slice(1)]);
-  for (const [pName, segs] of candidates) {
-    const res: ClusterLookupRes = yield* findClusterPathInPeriphSteps(
-      st,
-      pName,
-      segs,
-    );
-    if (!res.ok) return res;
-    if (res.value !== null && res.value.tpl !== origin.tpl) return res;
-  }
-  return ok(null);
-}
-
-function* lookupDerivedClusterTargetSteps(
-  index: ClusterIndex,
-  origin: ClusterNode,
-  ref: string,
-  budget: SvdCharBudget,
-): Generator<
-  "step",
-  Result<ClusterNode | null, ParseFailureError<"limit">>,
-  void
-> {
-  if (index.baseTargetCache.has(origin.key)) {
-    return ok(index.baseTargetCache.get(origin.key) ?? null);
-  }
-  const st: TargetLookupState = {
-    index,
-    budget,
-    active: new Set([origin.key]),
-    hitCycle: false,
-  };
-  const res = yield* lookupDerivedClusterTargetInnerSteps(st, origin, ref);
-  if (res.ok && !st.hitCycle) {
-    index.baseTargetCache.set(origin.key, res.value);
-  }
-  return res;
-}
-
-const makeClusterNode = (
-  pName: string,
-  enclosingPath: readonly string[],
-  tpl: SvdClusterTemplate,
-): ClusterNode => {
-  const firstPath = [...enclosingPath, tpl.dim.nameAt(0)];
-  return {
-    pName,
-    enclosingPath,
-    svdPath: firstPath.join("."),
-    key: compositeKey([pName, ...firstPath]),
-    tpl,
-    children: new Map(),
-  };
-};
 
 function* indexClusterInstancesSteps(
   cl: SvdClusterTemplate,
@@ -282,6 +104,7 @@ function* buildClusterIndexSteps(
     nextOwner,
     rootCache: new Map(),
     baseTargetCache: new Map(),
+    childCache: new Map(),
   });
 }
 
@@ -350,7 +173,6 @@ function* stepClusterTaskSteps(
     const foundRes = yield* lookupDerivedClusterTargetSteps(
       ws.index,
       node,
-      ref,
       ws.budget,
     );
     if (!foundRes.ok) return foundRes.error;
