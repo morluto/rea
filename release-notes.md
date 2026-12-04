@@ -865,6 +865,7 @@
 * **snapshot:** share content digest projection ([#15478](https://github.com/morluto/rea/issues/15478)) ([5d00450](https://github.com/morluto/rea/commit/5d004504f37aa9e42c011bcb0147ef53811e48f4))
 * **snapshot:** share provider and workflow entry key assembly ([#16193](https://github.com/morluto/rea/issues/16193)) ([6131c04](https://github.com/morluto/rea/commit/6131c040f0771e3c3b9f6d4c566e2d819a08b203))
 * **source-map:** share segment lower bound ([#15925](https://github.com/morluto/rea/issues/15925)) ([fb084e2](https://github.com/morluto/rea/commit/fb084e21b2e93aead2b5315950287f1ec2af4cea))
+* **sqlite:** reuse text decoding for ASCII identifiers ([#16848](https://github.com/morluto/rea/issues/16848)) ([d2342c9](https://github.com/morluto/rea/commit/d2342c949de149372eb7e70d5aed17f516ef03cb))
 * **sqlite:** use primary-key names for membership checks ([#16122](https://github.com/morluto/rea/issues/16122)) ([ba601b2](https://github.com/morluto/rea/commit/ba601b28bc2da665c7cb1a886943e9cc286c17fc))
 * **state:** derive report row types from the environment schema ([#16706](https://github.com/morluto/rea/issues/16706)) ([c51ab81](https://github.com/morluto/rea/commit/c51ab81d88464b82c8592e4c9a60a50ef304a759))
 * **swf:** reuse the symbol group append helper ([#16738](https://github.com/morluto/rea/issues/16738)) ([5c2fe25](https://github.com/morluto/rea/commit/5c2fe255fd84f6031a17fc9912344c4c87256c28))
