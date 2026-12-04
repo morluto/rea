@@ -715,4 +715,62 @@ export const registerBinaryDiagnosticsCommands = (
       "rea-firmware-vector-table",
     ),
   );
+  registerContractCommand(
+    cli,
+    logger,
+    contract("inspect_firmware_mmio"),
+    {
+      description:
+        "Find MMIO peripheral addresses accessed by ARM, Xtensa, RISC-V, MIPS32, PowerPC, or ARM64 firmware without executing code",
+      ...singleCallerPath,
+      evidenceDelivery: true,
+      fields: {
+        path: { description: "Local firmware binary or flash image" },
+        architecture: {
+          description:
+            "Instruction set: arm-thumb, arm-a32, xtensa, riscv32, riscv64, mips32le, mips32be, ppc32be, or arm64",
+        },
+        base_address: {
+          description: "Hex load base address for file offset 0",
+        },
+        scan_offset: {
+          description: "Instruction-aligned byte offset where scanning begins",
+        },
+        max_scan_bytes: {
+          description: "Maximum instruction stream bytes to scan",
+        },
+        max_window_instructions: {
+          description:
+            "Split-immediate tracking window after a high-immediate producer",
+        },
+        mmio_only: {
+          description:
+            "Drop RAM, flash, and unclassified addresses unless matched by svd_xml",
+        },
+        svd_xml: {
+          description:
+            "Optional CMSIS-SVD XML text for peripheral and register names",
+        },
+        max_svd_xml_nodes: {
+          description: "Maximum XML nodes admitted when parsing svd_xml",
+        },
+        max_svd_expanded_chars: {
+          description:
+            "Maximum CMSIS-SVD peripheral/register characters (split-immediate)",
+        },
+        max_representation_bytes: {
+          description:
+            "Maximum cumulative report representation bytes before Evidence",
+        },
+        max_file_bytes: { description: "Maximum input file size in bytes" },
+      },
+    },
+    deliverWithService(
+      async () =>
+        (
+          await import("../composition/binaryDiagnostics/firmwareMmio.js")
+        ).createFirmwareMmioService(),
+      "rea-firmware-mmio",
+    ),
+  );
 };

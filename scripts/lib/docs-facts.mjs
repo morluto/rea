@@ -235,17 +235,10 @@ export const documentationFactIssues = async (root, catalog) => {
   for (const client of catalog.setup_clients)
     requireText(issues, repairPath, repair, `\`${client.id}\``);
 
-  const agents = await readFile(join(root, "AGENTS.md"), "utf8");
-  requireText(issues, "AGENTS.md", agents, "docs/public/product-catalog.json");
-
-  const templatePath = ".github/pull_request_template.md";
-  const template = await readFile(join(root, templatePath), "utf8");
-  requireText(
-    issues,
-    templatePath,
-    template,
-    "docs/public/product-catalog.json",
-  );
+  for (const path of ["AGENTS.md", ".github/pull_request_template.md"]) {
+    const content = await readFile(join(root, path), "utf8");
+    requireText(issues, path, content, "docs/public/product-catalog.json");
+  }
 
   return issues;
 };

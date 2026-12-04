@@ -371,66 +371,42 @@ before abandoning deep analysis or repeating the same cold import. The default
 `update_analysis_settings` using `ghidra.startup_timeout_ms`. Changing the
 server's launch environment instead requires a new REA process.
 
-## Choose a deep provider when more than one is eligible
+## Choose a deep provider for the task
 
-`binary_session.analysis_provider_selection_state` reports how REA resolved deep
-provider selection for the open target: `bound` (one provider selected),
-`unbound` (no configured provider is eligible), or `selection_required` (two or
-more are eligible). It is `null` before a target is open. Each entry in
-`analysis_provider_candidates` carries `provider` identity and version,
-`availability`, `target_support`, `eligibility`, and its capability groups.
+When `binary_session` reports `selection_required`, use the
+`provider_selection_required` guidance for the operations you need. If an
+attempted operation returns `ambiguous`, use its `details.candidate_ids`.
+For tasks that need several operations, request `detail: "complete"` and check
+each candidate's capabilities, effects, and limitations across the task.
+Treat eligibility as evidence of compatibility for this target. Base claims
+about analysis quality on the results you observe.
 
-`eligibility` is `eligible`, `ineligible`, or `unevaluated`. An installed engine
-is not automatically eligible; a provider becomes `eligible` only when the host
-availability, target compatibility, and a resolved analysis profile all hold.
-An `eligible` candidate reports the concrete version its profile resolved, and
-its capability groups carry that same version. `unevaluated` means REA did not
-probe that provider for this selection, which is
-an omission rather than a rejection. REA does not rank providers and does not
-know which engine is better for the user's question.
+Reopen the same target with the chosen concrete `provider_id`. Confirm the
+provider and version in `analysis_provider_binding` before running deep
+analysis. If the bound engine fails, report its error and switch only when
+the task calls for a different engine. Keep observations attributed to the
+engine that produced them.
 
-When the state is `selection_required`, no provider is bound and no engine was
-started. Each deep operation then appears in `binary_session`'s
-`tool_availability` as `provider_selection_required`; the eligible provider IDs it
-names are the ones that declared what that operation still needs from a provider,
-so use them as a starting point rather than the whole candidate list. Coverage an
-auxiliary provider already supplies is not part of that ask. An operation reported
-as `provider_missing` instead cannot be run by any eligible provider, so selecting
-one will not help. Do not read either reason as a missing installation, because
-the providers are installed, available, and target-compatible. Decide the
-provider yourself:
+## Continue when no route recognizes the file
 
-1. Read the user's requested operations, format, architecture, and any existing
-   provider-specific workflow the request implies.
-2. Compare each candidate's capability groups with those operations. Expand
-   `shared_limitations` plus a group's `limitations` for the exact limitations,
-   and read `effects`, `available`, and `availability_code` before relying on an
-   operation. Prefer the provider that covers the required operations with the
-   fewest relevant limitations, and say which operations drove the choice.
-3. Do not treat availability, version, or popularity as evidence of superior or
-   more complete analysis, and do not tell the user that one engine is "better"
-   without evidence from the analysis itself.
-4. Select explicitly by reopening the same absolute target path with a concrete
-   `provider_id`, for example
-   `{"path": "/absolute/path/to/target", "provider_id": "ghidra"}`.
-5. Verify the binding with `binary_session`: `analysis_provider_binding` must
-   name the chosen provider with its concrete version, `selection_source`, and
-   `analysis_profile`, and `analysis_provider_selection_state` must be `bound`.
-   Only then run the analysis.
+A `file_format_rejected` refusal means no REA format route reads the file, not
+that it cannot be analyzed. Keep working and keep the facts attributable:
 
-A deep analysis call made before a provider is selected fails with a typed
-selection error whose `details.selection_reason` is `ambiguous`. That is not a
-transient failure: select a provider instead of retrying the same call. Reopening
-the same target without `provider_id`, or with `auto` when the current route was
-already resolved by `auto`, keeps the existing route rather than re-deciding; use
-a concrete `provider_id` to change engine. Naming the provider that is already
-bound reuses the live engine without restarting it, and REA still records that
-explicit choice and reports `selection_source: "request"`, so the session never
-keeps claiming the earlier automatic decision. If a
-bound provider fails at runtime, REA returns the original reason and never
-switches engines. Report the failure; if a different engine is warranted, decide
-that explicitly as above rather than retrying blindly. Close the session with
-`close_binary` when the investigation ends.
+1. Start from `details.file_bytes` and `details.leading_bytes`, and identify
+   the magic from published specifications where you can.
+2. Run `inspect_byte_entropy` for the SHA-256 and its high- and low-entropy
+   ranges, as places to inspect. Entropy measures byte distribution only: it
+   does not establish plaintext, compression or encryption.
+   Use `inspect_yara_matches` when rules apply. Open with `raw-binary` only for
+   headerless machine code with a known architecture and entry point.
+3. When REA has no tool for the next step, continue with read-only local
+   means, such as a hex dump, `strings` or a short script that reads the file.
+   Never run the target. Compare several samples and any known inputs, such as
+   sources or build settings, before naming a field.
+4. Cite offsets and the SHA-256, and label each fact observed, derived or
+   inferred. Do not present a guessed layout as parsed.
+5. Offer a format request with the leading bytes, the layout found and where
+   samples come from, without attaching private samples.
 
 ## Work summary-first
 

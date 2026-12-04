@@ -99,21 +99,18 @@ const focusAccessibility = (
   if (focus === undefined) throw new Error("Capture has no steps");
   const kind =
     unsuccessful === -1 ? ("last-step" as const) : "first-unsuccessful-step";
-  for (let index = focusIndex; index >= 0; index -= 1) {
-    const accessibility = steps[index]?.artifacts.accessibility;
-    if (accessibility?.state === "captured")
-      return {
-        focus_step_index: focusIndex,
-        focus: kind,
-        step_index: index,
-        accessibility,
-      };
-  }
+  let index = focusIndex;
+  while (
+    index >= 0 &&
+    steps[index]?.artifacts.accessibility?.state !== "captured"
+  )
+    index -= 1;
+  const source = index < 0 ? undefined : steps[index];
   return {
     focus_step_index: focusIndex,
     focus: kind,
-    step_index: null,
-    accessibility: focus.artifacts.accessibility,
+    step_index: source === undefined ? null : index,
+    accessibility: (source ?? focus).artifacts.accessibility,
   };
 };
 

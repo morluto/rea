@@ -390,33 +390,26 @@ const selectFields = (
 
 /** Compile caller selections once; large batches do not multiply per-row work. */
 const selection = (view: Request, report: Report) => {
-  const names =
-    !("names" in view) || view.names === undefined
-      ? undefined
-      : new Set(view.names);
-  const owners =
-    !("declaring_types" in view) || view.declaring_types === undefined
-      ? undefined
-      : new Set(view.declaring_types);
-  const addresses =
-    (view.collection === "method_addresses" ||
-      view.collection === "generic_method_instances") &&
-    view.addresses !== undefined
-      ? new Set(view.addresses.map((value) => BigInt(value).toString(16)))
-      : undefined;
-  const states =
-    (view.collection === "method_addresses" ||
-      view.collection === "generic_method_instances") &&
-    view.states !== undefined
-      ? new Set<string>(view.states)
-      : undefined;
-  const methods =
-    (view.collection === "parameters" ||
+  const names = filterSet("names" in view ? view.names : undefined);
+  const owners = filterSet(
+    "declaring_types" in view ? view.declaring_types : undefined,
+  );
+  const hasAddressFilters =
+    view.collection === "method_addresses" ||
+    view.collection === "generic_method_instances";
+  const addresses = filterSet(
+    hasAddressFilters
+      ? view.addresses?.map((value) => BigInt(value).toString(16))
+      : undefined,
+  );
+  const states = filterSet<string>(hasAddressFilters ? view.states : undefined);
+  const methods = filterSet(
+    view.collection === "parameters" ||
       view.collection === "parameter_types" ||
-      view.collection === "generic_method_instances") &&
-    view.method_indices !== undefined
-      ? new Set(view.method_indices)
-      : undefined;
+      view.collection === "generic_method_instances"
+      ? view.method_indices
+      : undefined,
+  );
   // A parameter type row is owned by the method of the parameter at its
   // index; parameter and generic instance rows name their method.
   const parameterOwner = (row: Row, index: number) =>
@@ -425,10 +418,9 @@ const selection = (view: Request, report: Report) => {
       : view.collection === "parameter_types"
         ? report.parameters?.[index]?.method
         : undefined;
-  const namespaces =
-    view.collection !== "types" || view.namespaces === undefined
-      ? undefined
-      : new Set(view.namespaces);
+  const namespaces = filterSet(
+    view.collection === "types" ? view.namespaces : undefined,
+  );
   const imageIndices =
     view.collection === "types" ? view.image_indices : undefined;
   const ranges: { start: number; end: number }[] = [];
@@ -453,14 +445,12 @@ const selection = (view: Request, report: Report) => {
       else ranges.push(range);
     }
   }
-  const issueRows =
-    view.collection === "generic_method_issues" && view.rows !== undefined
-      ? new Set(view.rows)
-      : undefined;
-  const moduleImages =
-    view.collection === "code_gen_modules" && view.image_indices !== undefined
-      ? new Set(view.image_indices)
-      : undefined;
+  const issueRows = filterSet(
+    view.collection === "generic_method_issues" ? view.rows : undefined,
+  );
+  const moduleImages = filterSet(
+    view.collection === "code_gen_modules" ? view.image_indices : undefined,
+  );
   if (
     [
       moduleImages,
