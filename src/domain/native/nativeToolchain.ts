@@ -538,8 +538,10 @@ export const TOOLCHAIN_MARKERS: readonly ToolchainMarkerDefinition[] = [
     "fortran",
     "runtime_string",
     "strong",
+    // Every alternative is a prefix, so a run the scan cut short matches as
+    // the whole stored string does.
     pattern(
-      /^(?:At line (?:\d+|%d) of file |In file '.+', around line \d+$|Index '%ld' of dimension \d+ of array ')/,
+      /^(?:At line (?:\d+|%d) of file |In file '[^']+', around line \d|Index '%ld' of dimension \d+ of array ')/,
     ),
     "gfortran source-location or array-bounds runtime check message",
   ),
