@@ -192,15 +192,10 @@ const isFlagOption = (field: z.ZodType): boolean =>
   isCountOption(field) || declaredOptionType(field) instanceof z.ZodBoolean;
 
 const enumValues = (field: z.ZodType): readonly string[] | undefined => {
-  const type = declaredOptionType(field);
-  if (type instanceof z.ZodArray) {
-    // Each occurrence appends one raw string to the array.
-    if (!(type.element instanceof z.ZodType)) return undefined;
-    const element = declaredOptionType(type.element);
-    return element instanceof z.ZodEnum
-      ? element.options.filter((value) => typeof value === "string")
-      : undefined;
-  }
+  let type = declaredOptionType(field);
+  // Each occurrence of a repeatable option supplies one array element.
+  if (type instanceof z.ZodArray && type.element instanceof z.ZodType)
+    type = declaredOptionType(type.element);
   return type instanceof z.ZodEnum
     ? type.options.map((value) => String(value))
     : undefined;
