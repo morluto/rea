@@ -14,6 +14,7 @@ export function t(message, values = {}) {
 const LANGUAGE_CHOICE = "rea-language";
 
 function rememberLanguage(code) {
+  document.querySelector(".language-suggestion")?.remove();
   try {
     localStorage.setItem(LANGUAGE_CHOICE, code);
   } catch {
@@ -22,11 +23,16 @@ function rememberLanguage(code) {
 }
 
 function followLanguage(link) {
-  link.addEventListener("click", () => {
+  const choose = () => {
     const target = new URL(link.href);
     target.hash = window.location.hash;
     link.href = target.href;
     rememberLanguage(link.dataset.language);
+  };
+  link.addEventListener("click", choose);
+  // A middle click opens the edition in a new tab without a click event.
+  link.addEventListener("auxclick", (event) => {
+    if (event.button === 1) choose();
   });
 }
 
@@ -46,7 +52,8 @@ if (picker !== null) {
 }
 
 // Match one browser preference to an edition: the exact tag first, then the
-// same base language. Chinese chooses its script from the preference.
+// same base language. Chinese chooses its script from the preference and
+// never offers the other script.
 function matchLanguage(preference, codes) {
   const tag = preference.toLowerCase();
   const exact = codes.find((code) => code.toLowerCase() === tag);
@@ -57,7 +64,7 @@ function matchLanguage(preference, codes) {
   );
   if (base === "zh") {
     const preferred = /^zh-(hant|tw|hk|mo)\b/.test(tag) ? "zh-TW" : "zh-CN";
-    return sameBase.find((code) => code === preferred) ?? sameBase[0];
+    return sameBase.find((code) => code === preferred);
   }
   return sameBase[0];
 }

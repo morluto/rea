@@ -2840,6 +2840,11 @@ html[dir="rtl"] .brand-name {
   --font-mono: var(--font-code), monospace;
 }
 /* The language offer floats above the page so content never shifts. */
+/* It shares the bottom edge with the back-to-top button, which returns once
+   the offer is accepted or dismissed. */
+body:has(.language-suggestion) .back-to-top {
+  display: none;
+}
 .language-suggestion {
   position: fixed;
   inset-inline: 1rem;
