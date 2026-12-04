@@ -5,10 +5,8 @@ import type {
   SvdAccessMode,
   SvdBitfieldSpec,
 } from "./firmwareSvdBitfields.js";
-import {
-  assembleCatalogAddressMapSteps,
-  resolveCatalogFieldEnumsSteps,
-} from "./firmwareSvdEnumResolve.js";
+import { assembleCatalogAddressMapSteps } from "./firmwareSvdAddressMap.js";
+import { resolveCatalogFieldEnumsSteps } from "./firmwareSvdEnumResolve.js";
 import { maskRange64 } from "./firmwareSvdValueParsers.js";
 
 interface PeriphDefaults {
@@ -19,6 +17,7 @@ interface PeriphDefaults {
 export interface SvdCharBudget {
   readonly maxExpandedChars: number;
   usedChars: number;
+  hasDerivedEnum?: boolean;
 }
 
 export const chargeSvdChars = (

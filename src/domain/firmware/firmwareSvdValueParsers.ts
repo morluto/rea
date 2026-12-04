@@ -370,6 +370,7 @@ function* parseRawFieldEnumBlocksSteps(
     const derivedAttr = (
       enumContainer.getAttribute("derivedFrom") ?? ""
     ).trim();
+    if (derivedAttr.length > 0) budget.hasDerivedEnum = true;
     blocks.push({
       name,
       usage,

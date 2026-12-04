@@ -2,11 +2,9 @@ import type { ParseFailureError } from "../parseFailure.js";
 import { err, ok, type Result } from "../result.js";
 import { compositeKey } from "../unicodeCodePointOrder.js";
 import type {
-  ParsedSvdBitfieldCatalog,
   SvdBitfieldSpec,
   SvdFieldEnums,
   SvdRawEnumBlock,
-  SvdRegisterBitfieldSpec,
 } from "./firmwareSvdBitfields.js";
 import {
   chargeSvdChars,
@@ -17,170 +15,263 @@ import {
 import {
   EMPTY_ENUM_MAP,
   assembleFieldEnumsFromResolvedBlocksSteps,
+  chargeBulkChars,
   mergeEnumMapsChargedSteps,
 } from "./firmwareSvdValueParsers.js";
 
-interface EnumBlockLoc {
-  readonly pName: string;
-  readonly rName: string;
+interface FoundEnumBlock {
   readonly fName: string;
   readonly fBlocks: readonly SvdRawEnumBlock[];
   readonly blockIndex: number;
   readonly block: SvdRawEnumBlock;
+}
+
+interface EnumBlockLoc extends FoundEnumBlock {
+  readonly pName: string;
+  readonly rName: string;
   readonly key: string;
 }
 
-type UniqueSlot = EnumBlockLoc | "AMBIGUOUS";
+type UniqueFound = FoundEnumBlock | "AMBIGUOUS";
+type UniqueLoc = EnumBlockLoc | "AMBIGUOUS";
 
-interface EnumBlockRegistry {
-  readonly byExact: Map<string, EnumBlockLoc>;
-  readonly by2PartInPeriph: Map<string, UniqueSlot>;
-  readonly by3PartGlobal: Map<string, UniqueSlot>;
-  readonly by1PartInReg: Map<string, UniqueSlot>;
-  readonly by1PartInPeriph: Map<string, UniqueSlot>;
-  readonly by1PartGlobal: Map<string, UniqueSlot>;
+interface FieldArrayEnumSummary {
+  readonly hasDerived: boolean;
+  readonly hasRegisterLocalDerived: boolean;
+  readonly byFieldAndEnum: ReadonlyMap<string, FoundEnumBlock>;
+  readonly byEnumInReg: ReadonlyMap<string, UniqueFound>;
+  readonly namedBlocks: readonly FoundEnumBlock[];
 }
 
-const recordUniqueLoc = (
-  map: Map<string, UniqueSlot>,
+interface PeriphEnumIndex {
+  readonly by2Part: Map<string, UniqueLoc>;
+  readonly by1Part: Map<string, UniqueLoc>;
+}
+
+const recordUniqueItem = <T extends { readonly block: SvdRawEnumBlock }>(
+  map: Map<string, T | "AMBIGUOUS">,
   key: string,
-  loc: EnumBlockLoc,
+  item: T,
 ): void => {
   const prev = map.get(key);
-  if (prev === undefined) {
-    map.set(key, loc);
-    return;
-  }
-  if (prev !== "AMBIGUOUS" && prev.block !== loc.block) {
+  if (prev === undefined) map.set(key, item);
+  else if (prev !== "AMBIGUOUS" && prev.block !== item.block) {
     map.set(key, "AMBIGUOUS");
   }
 };
 
-const pickUnique = (slot: UniqueSlot | undefined): EnumBlockLoc | null =>
-  slot === undefined || slot === "AMBIGUOUS" ? null : slot;
-
-const indexFieldEnumBlocks = (
-  registry: EnumBlockRegistry,
+const toLoc = (
   pName: string,
   rName: string,
-  field: SvdBitfieldSpec,
-): boolean => {
-  const blocks = field.rawEnumBlocks;
-  if (blocks === undefined || blocks.length === 0) return false;
-  let hasDerived = false;
-  for (let i = 0; i < blocks.length; i += 1) {
-    const b = blocks[i]!;
-    if (b.derivedFrom !== null) hasDerived = true;
-    if (b.name === null) continue;
-    const loc: EnumBlockLoc = {
-      pName,
-      rName,
-      fName: field.name,
-      fBlocks: blocks,
-      blockIndex: i,
-      block: b,
-      key: compositeKey([pName, rName, field.name, i]),
-    };
-    registry.byExact.set(compositeKey([pName, rName, field.name, b.name]), loc);
-    recordUniqueLoc(
-      registry.by2PartInPeriph,
-      compositeKey([pName, field.name, b.name]),
-      loc,
-    );
-    recordUniqueLoc(
-      registry.by3PartGlobal,
-      compositeKey([rName, field.name, b.name]),
-      loc,
-    );
-    recordUniqueLoc(
-      registry.by1PartInReg,
-      compositeKey([pName, rName, b.name]),
-      loc,
-    );
-    recordUniqueLoc(
-      registry.by1PartInPeriph,
-      compositeKey([pName, b.name]),
-      loc,
-    );
-    recordUniqueLoc(registry.by1PartGlobal, b.name, loc);
-  }
-  return hasDerived;
-};
+  found: FoundEnumBlock,
+): EnumBlockLoc => ({
+  ...found,
+  pName,
+  rName,
+  key: compositeKey([pName, rName, found.fName, found.blockIndex]),
+});
 
-const buildEnumBlockRegistry = (
-  rawList: readonly RawPeriph[],
-  periphMemo: ReadonlyMap<string, ReadonlyMap<string, ResolvedRegisterEntry>>,
-): { readonly hasDerived: boolean; readonly registry: EnumBlockRegistry } => {
-  const registry: EnumBlockRegistry = {
-    byExact: new Map(),
-    by2PartInPeriph: new Map(),
-    by3PartGlobal: new Map(),
-    by1PartInReg: new Map(),
-    by1PartInPeriph: new Map(),
-    by1PartGlobal: new Map(),
-  };
+function* getFieldArraySummarySteps(
+  fields: readonly SvdBitfieldSpec[],
+  summaryMap: WeakMap<readonly SvdBitfieldSpec[], FieldArrayEnumSummary>,
+  budget: SvdCharBudget,
+): Generator<
+  "step",
+  Result<FieldArrayEnumSummary, ParseFailureError<"limit">>,
+  void
+> {
+  const cached = summaryMap.get(fields);
+  if (cached !== undefined) return ok(cached);
+
+  const byFieldAndEnum = new Map<string, FoundEnumBlock>();
+  const byEnumInReg = new Map<string, UniqueFound>();
+  const namedBlocks: FoundEnumBlock[] = [];
   let hasDerived = false;
-  for (const p of rawList) {
-    const regMap = periphMemo.get(p.name);
+  let hasRegisterLocalDerived = false;
+  let steps = 0;
+
+  for (const field of fields) {
+    if ((++steps & 0x1ff) === 0) yield "step";
+    const blocks = field.rawEnumBlocks;
+    if (blocks === undefined || blocks.length === 0) continue;
+    for (let i = 0; i < blocks.length; i += 1) {
+      const b = blocks[i]!;
+      if (b.derivedFrom !== null) {
+        hasDerived = true;
+        const dotCount = b.derivedFrom.split(".").length - 1;
+        if (dotCount < 2) hasRegisterLocalDerived = true;
+      }
+      if (b.name === null) continue;
+      const lim = chargeSvdChars(budget, field.name.length + b.name.length + 8);
+      if (lim !== null) return err(lim);
+      const found: FoundEnumBlock = {
+        fName: field.name,
+        fBlocks: blocks,
+        blockIndex: i,
+        block: b,
+      };
+      byFieldAndEnum.set(compositeKey([field.name, b.name]), found);
+      recordUniqueItem(byEnumInReg, b.name, found);
+      namedBlocks.push(found);
+    }
+  }
+
+  const summary: FieldArrayEnumSummary = {
+    hasDerived,
+    hasRegisterLocalDerived,
+    byFieldAndEnum,
+    byEnumInReg,
+    namedBlocks,
+  };
+  summaryMap.set(fields, summary);
+  return ok(summary);
+}
+
+interface EnumResolveState {
+  readonly rawList: readonly RawPeriph[];
+  readonly periphMemo: Map<string, ReadonlyMap<string, ResolvedRegisterEntry>>;
+  readonly summaryMap: WeakMap<
+    readonly SvdBitfieldSpec[],
+    FieldArrayEnumSummary
+  >;
+  readonly periphIndex: Map<string, PeriphEnumIndex>;
+  readonly globalBy1Part: Map<string, UniqueLoc>;
+  readonly blockMemo: Map<string, ReadonlyMap<bigint, string>>;
+  readonly unresolved: Set<string>;
+  readonly budget: SvdCharBudget;
+  steps: number;
+}
+
+function* populateEnumIndicesSteps(
+  state: EnumResolveState,
+): Generator<"step", ParseFailureError<"limit"> | null, void> {
+  const seenGlobalArrays = new WeakSet<readonly SvdBitfieldSpec[]>();
+  for (const p of state.rawList) {
+    const regMap = state.periphMemo.get(p.name);
     if (regMap === undefined) continue;
+    const pIdx: PeriphEnumIndex = { by2Part: new Map(), by1Part: new Map() };
+    state.periphIndex.set(p.name, pIdx);
+    const seenPeriphArrays = new WeakSet<readonly SvdBitfieldSpec[]>();
+
     for (const r of regMap.values()) {
-      for (const f of r.fields) {
-        if (indexFieldEnumBlocks(registry, p.name, r.regName, f)) {
-          hasDerived = true;
-        }
+      if ((++state.steps & 0x3ff) === 0) yield "step";
+      const sumRes = yield* getFieldArraySummarySteps(
+        r.fields,
+        state.summaryMap,
+        state.budget,
+      );
+      if (!sumRes.ok) return sumRes.error;
+      if (
+        seenPeriphArrays.has(r.fields) ||
+        sumRes.value.namedBlocks.length === 0
+      ) {
+        continue;
+      }
+      seenPeriphArrays.add(r.fields);
+      const isNewGlobal = !seenGlobalArrays.has(r.fields);
+      seenGlobalArrays.add(r.fields);
+
+      for (const found of sumRes.value.namedBlocks) {
+        if ((++state.steps & 0x3ff) === 0) yield "step";
+        const eName = found.block.name!;
+        const lim = chargeSvdChars(
+          state.budget,
+          p.name.length + found.fName.length + eName.length + 8,
+        );
+        if (lim !== null) return lim;
+        const loc = toLoc(p.name, r.regName, found);
+        recordUniqueItem(pIdx.by2Part, compositeKey([found.fName, eName]), loc);
+        recordUniqueItem(pIdx.by1Part, eName, loc);
+        if (isNewGlobal) recordUniqueItem(state.globalBy1Part, eName, loc);
       }
     }
   }
-  return { hasDerived, registry };
-};
+  return null;
+}
 
 const findEarlierInSameField = (
-  loc: {
-    readonly pName: string;
-    readonly rName: string;
-    readonly fName: string;
-    readonly fBlocks: readonly SvdRawEnumBlock[];
-    readonly blockIndex: number;
-  },
+  origin: EnumBlockLoc,
   eName: string,
 ): EnumBlockLoc | null => {
-  for (let j = loc.blockIndex - 1; j >= 0; j -= 1) {
-    const cand = loc.fBlocks[j]!;
+  for (let j = origin.blockIndex - 1; j >= 0; j -= 1) {
+    const cand = origin.fBlocks[j]!;
     if (cand.name === eName) {
-      return {
-        pName: loc.pName,
-        rName: loc.rName,
-        fName: loc.fName,
-        fBlocks: loc.fBlocks,
+      return toLoc(origin.pName, origin.rName, {
+        fName: origin.fName,
+        fBlocks: origin.fBlocks,
         blockIndex: j,
         block: cand,
-        key: compositeKey([loc.pName, loc.rName, loc.fName, j]),
-      };
+      });
     }
   }
   return null;
 };
 
-const lookupDerivedEnumTarget = (
-  registry: EnumBlockRegistry,
-  periphMemo: ReadonlyMap<string, ReadonlyMap<string, ResolvedRegisterEntry>>,
+const findInRegister = (
+  state: EnumResolveState,
+  target: {
+    readonly pName: string;
+    readonly rName: string;
+    readonly fName: string;
+    readonly eName: string;
+  },
+): EnumBlockLoc | null => {
+  const reg = state.periphMemo.get(target.pName)?.get(target.rName);
+  if (reg === undefined) return null;
+  const hit = state.summaryMap
+    .get(reg.fields)
+    ?.byFieldAndEnum.get(compositeKey([target.fName, target.eName]));
+  return hit === undefined ? null : toLoc(target.pName, target.rName, hit);
+};
+
+const pickUniqueLoc = (slot: UniqueLoc | undefined): EnumBlockLoc | null =>
+  slot === undefined || slot === "AMBIGUOUS" ? null : slot;
+
+function* lookup3PartFallbackSteps(
+  state: EnumResolveState,
+  rTarget: string,
+  fName: string,
+  eName: string,
+): Generator<"step", EnumBlockLoc | null, void> {
+  let match: EnumBlockLoc | null = null;
+  for (const p of state.rawList) {
+    if ((++state.steps & 0x3ff) === 0) yield "step";
+    const cand = findInRegister(state, {
+      pName: p.name,
+      rName: rTarget,
+      fName,
+      eName,
+    });
+    if (cand === null) continue;
+    if (match === null) match = cand;
+    else if (match.block !== cand.block) return null;
+  }
+  return match;
+}
+
+function* lookupDerivedEnumTargetSteps(
+  state: EnumResolveState,
   origin: EnumBlockLoc,
   ref: string,
-): EnumBlockLoc | null => {
+): Generator<"step", EnumBlockLoc | null, void> {
   const parts = ref.split(".");
   if (parts.length === 1) {
     const eName = parts[0]!;
     const sameField = findEarlierInSameField(origin, eName);
     if (sameField !== null) return sameField;
-    const inReg = registry.by1PartInReg.get(
-      compositeKey([origin.pName, origin.rName, eName]),
-    );
-    if (inReg !== undefined) return pickUnique(inReg);
-    const inPeriph = registry.by1PartInPeriph.get(
-      compositeKey([origin.pName, eName]),
-    );
-    if (inPeriph !== undefined) return pickUnique(inPeriph);
-    return pickUnique(registry.by1PartGlobal.get(eName));
+    const originReg = state.periphMemo.get(origin.pName)?.get(origin.rName);
+    const inReg =
+      originReg === undefined
+        ? undefined
+        : state.summaryMap.get(originReg.fields)?.byEnumInReg.get(eName);
+    if (inReg !== undefined) {
+      return inReg === "AMBIGUOUS"
+        ? null
+        : toLoc(origin.pName, origin.rName, inReg);
+    }
+    const inPeriph = state.periphIndex.get(origin.pName)?.by1Part.get(eName);
+    if (inPeriph !== undefined) return pickUniqueLoc(inPeriph);
+    return pickUniqueLoc(state.globalBy1Part.get(eName));
   }
   if (parts.length === 2) {
     const [fName, eName] = [parts[0]!, parts[1]!];
@@ -188,55 +279,58 @@ const lookupDerivedEnumTarget = (
       const sameField = findEarlierInSameField(origin, eName);
       if (sameField !== null) return sameField;
     } else {
-      const inReg = registry.byExact.get(
-        compositeKey([origin.pName, origin.rName, fName, eName]),
-      );
-      if (inReg !== undefined) return inReg;
+      const inReg = findInRegister(state, {
+        pName: origin.pName,
+        rName: origin.rName,
+        fName,
+        eName,
+      });
+      if (inReg !== null) return inReg;
     }
-    return pickUnique(
-      registry.by2PartInPeriph.get(compositeKey([origin.pName, fName, eName])),
+    return pickUniqueLoc(
+      state.periphIndex
+        .get(origin.pName)
+        ?.by2Part.get(compositeKey([fName, eName])),
     );
   }
   if (parts.length === 3) {
     const [rTarget, fName, eName] = [parts[0]!, parts[1]!, parts[2]!];
-    const inPeriph = registry.byExact.get(
-      compositeKey([origin.pName, rTarget, fName, eName]),
-    );
-    if (inPeriph !== undefined) return inPeriph;
-    return pickUnique(
-      registry.by3PartGlobal.get(compositeKey([rTarget, fName, eName])),
-    );
+    const inPeriph = findInRegister(state, {
+      pName: origin.pName,
+      rName: rTarget,
+      fName,
+      eName,
+    });
+    if (inPeriph !== null) return inPeriph;
+    return yield* lookup3PartFallbackSteps(state, rTarget, fName, eName);
   }
   const first = parts[0]!;
   const mid = parts.slice(1, -2);
   const fName = parts[parts.length - 2]!;
   const eName = parts[parts.length - 1]!;
-  const joinedUnderscore = registry.byExact.get(
-    compositeKey([first, mid.join("_"), fName, eName]),
-  );
-  if (joinedUnderscore !== undefined) return joinedUnderscore;
-  const joinedDot = registry.byExact.get(
-    compositeKey([first, mid.join("."), fName, eName]),
-  );
-  if (joinedDot !== undefined) return joinedDot;
-  if (!periphMemo.has(first)) {
-    const clusterReg = [first, ...mid].join("_");
-    return (
-      registry.byExact.get(
-        compositeKey([origin.pName, clusterReg, fName, eName]),
-      ) ?? null
-    );
+  const hitU = findInRegister(state, {
+    pName: first,
+    rName: mid.join("_"),
+    fName,
+    eName,
+  });
+  if (hitU !== null) return hitU;
+  const hitD = findInRegister(state, {
+    pName: first,
+    rName: mid.join("."),
+    fName,
+    eName,
+  });
+  if (hitD !== null) return hitD;
+  if (!state.periphMemo.has(first)) {
+    return findInRegister(state, {
+      pName: origin.pName,
+      rName: [first, ...mid].join("_"),
+      fName,
+      eName,
+    });
   }
   return null;
-};
-
-interface EnumResolveState {
-  readonly registry: EnumBlockRegistry;
-  readonly periphMemo: Map<string, ReadonlyMap<string, ResolvedRegisterEntry>>;
-  readonly blockMemo: Map<string, ReadonlyMap<bigint, string>>;
-  readonly unresolved: Set<string>;
-  readonly budget: SvdCharBudget;
-  steps: number;
 }
 
 function* resolveBlockEntriesSteps(
@@ -278,9 +372,8 @@ function* resolveBlockEntriesSteps(
     if (hopLim !== null) return err(hopLim);
     chain.push(curr);
     seen.add(curr.key);
-    const next = lookupDerivedEnumTarget(
-      state.registry,
-      state.periphMemo,
+    const next: EnumBlockLoc | null = yield* lookupDerivedEnumTargetSteps(
+      state,
       curr,
       curr.block.derivedFrom,
     );
@@ -319,15 +412,12 @@ function* resolveFieldDerivedEnumsSteps(
   }[] = [];
   for (let i = 0; i < blocks.length; i += 1) {
     const block = blocks[i]!;
-    const loc: EnumBlockLoc = {
-      pName: scope.pName,
-      rName: scope.rName,
+    const loc = toLoc(scope.pName, scope.rName, {
       fName: field.name,
       fBlocks: blocks,
       blockIndex: i,
       block,
-      key: compositeKey([scope.pName, scope.rName, field.name, i]),
-    };
+    });
     const entriesRes = yield* resolveBlockEntriesSteps(state, loc);
     if (!entriesRes.ok) return entriesRes;
     resolvedBlocks.push({ usage: block.usage, resolved: entriesRes.value });
@@ -338,161 +428,94 @@ function* resolveFieldDerivedEnumsSteps(
   );
 }
 
+function* rewriteRegisterDerivedFieldsSteps(
+  state: EnumResolveState,
+  scope: { readonly pName: string; readonly rName: string },
+  fields: readonly SvdBitfieldSpec[],
+): Generator<
+  "step",
+  Result<readonly SvdBitfieldSpec[], ParseFailureError<"limit">>,
+  void
+> {
+  const cloneLim = chargeBulkChars(state.budget, fields.length, 16);
+  if (cloneLim !== null) return err(cloneLim);
+  const updated = [...fields];
+  for (let fIdx = 0; fIdx < fields.length; fIdx += 1) {
+    if ((++state.steps & 0x3ff) === 0) yield "step";
+    const f = fields[fIdx]!;
+    if (
+      f.rawEnumBlocks === undefined ||
+      !f.rawEnumBlocks.some((b) => b.derivedFrom !== null)
+    ) {
+      continue;
+    }
+    const enumsRes = yield* resolveFieldDerivedEnumsSteps(state, scope, f);
+    if (!enumsRes.ok) return enumsRes;
+    updated[fIdx] = { ...f, enums: enumsRes.value };
+  }
+  return ok(updated);
+}
+
 export function* resolveCatalogFieldEnumsSteps(
   rawList: readonly RawPeriph[],
   periphMemo: Map<string, ReadonlyMap<string, ResolvedRegisterEntry>>,
   unresolved: Set<string>,
   budget: SvdCharBudget,
 ): Generator<"step", ParseFailureError<"limit"> | null, void> {
-  const { hasDerived, registry } = buildEnumBlockRegistry(rawList, periphMemo);
-  if (!hasDerived) return null;
+  if (!budget.hasDerivedEnum) return null;
 
   const state: EnumResolveState = {
-    registry,
+    rawList,
     periphMemo,
+    summaryMap: new WeakMap(),
+    periphIndex: new Map(),
+    globalBy1Part: new Map(),
     blockMemo: new Map(),
     unresolved,
     budget,
     steps: 0,
   };
 
+  const idxLim = yield* populateEnumIndicesSteps(state);
+  if (idxLim !== null) return idxLim;
+
   for (const p of rawList) {
     const regMap = periphMemo.get(p.name);
     if (regMap === undefined) continue;
     let updatedRegMap: Map<string, ResolvedRegisterEntry> | null = null;
+    const sharedRewritten = new WeakMap<
+      readonly SvdBitfieldSpec[],
+      readonly SvdBitfieldSpec[]
+    >();
+
     for (const [rName, r] of regMap) {
-      let updatedFields: SvdBitfieldSpec[] | null = null;
-      for (let fIdx = 0; fIdx < r.fields.length; fIdx += 1) {
-        const f = r.fields[fIdx]!;
-        if (
-          f.rawEnumBlocks === undefined ||
-          !f.rawEnumBlocks.some((b) => b.derivedFrom !== null)
-        ) {
-          continue;
-        }
-        const enumsRes = yield* resolveFieldDerivedEnumsSteps(
+      if ((++state.steps & 0x3ff) === 0) yield "step";
+      const summary = state.summaryMap.get(r.fields);
+      if (summary === undefined || !summary.hasDerived) continue;
+      let nextFields = !summary.hasRegisterLocalDerived
+        ? sharedRewritten.get(r.fields)
+        : undefined;
+      if (nextFields === undefined) {
+        const rwRes = yield* rewriteRegisterDerivedFieldsSteps(
           state,
           { pName: p.name, rName },
-          f,
+          r.fields,
         );
-        if (!enumsRes.ok) return enumsRes.error;
-        updatedFields ??= [...r.fields];
-        updatedFields[fIdx] = { ...f, enums: enumsRes.value };
+        if (!rwRes.ok) return rwRes.error;
+        nextFields = rwRes.value;
+        state.summaryMap.set(nextFields, summary);
+        if (!summary.hasRegisterLocalDerived) {
+          sharedRewritten.set(r.fields, nextFields);
+        }
       }
-      if (updatedFields !== null) {
-        updatedRegMap ??= new Map(regMap);
-        updatedRegMap.set(rName, { ...r, fields: updatedFields });
+      if (updatedRegMap === null) {
+        const mapLim = chargeBulkChars(state.budget, regMap.size, 8);
+        if (mapLim !== null) return mapLim;
+        updatedRegMap = new Map(regMap);
       }
+      updatedRegMap.set(rName, { ...r, fields: nextFields });
     }
-    if (updatedRegMap !== null) {
-      periphMemo.set(p.name, updatedRegMap);
-    }
+    if (updatedRegMap !== null) periphMemo.set(p.name, updatedRegMap);
   }
   return null;
-}
-
-type RawAddrEntry =
-  | { readonly ambiguous: false; readonly spec: SvdRegisterBitfieldSpec }
-  | {
-      readonly ambiguous: true;
-      readonly byteWidth: number;
-      readonly candidateSet: Set<string>;
-    };
-
-const insertRegisterIntoAddressMap = (
-  rawByAddress: Map<bigint, RawAddrEntry>,
-  p: RawPeriph,
-  r: ResolvedRegisterEntry,
-  budget: SvdCharBudget,
-): ParseFailureError<"limit"> | null => {
-  const addr = p.base + r.relOffset;
-  const label = `${p.name}.${r.regName}`;
-  const prev = rawByAddress.get(addr);
-  if (prev === undefined) {
-    const lim = chargeSvdChars(budget, label.length + 8);
-    if (lim !== null) return lim;
-    rawByAddress.set(addr, {
-      ambiguous: false,
-      spec: {
-        peripheralName: p.name,
-        registerName: r.regName,
-        address: addr,
-        byteWidth: r.byteWidth,
-        registerAccess: r.regAccess,
-        definedMask: r.definedMask,
-        fields: r.fields,
-      },
-    });
-    return null;
-  }
-  if (!prev.ambiguous) {
-    const prevLabel = `${prev.spec.peripheralName}.${prev.spec.registerName}`;
-    if (prevLabel === label) return null;
-    const lim = chargeSvdChars(budget, prevLabel.length + label.length + 4);
-    if (lim !== null) return lim;
-    rawByAddress.set(addr, {
-      ambiguous: true,
-      byteWidth: Math.max(prev.spec.byteWidth, r.byteWidth),
-      candidateSet: new Set([prevLabel, label]),
-    });
-    return null;
-  }
-  if (!prev.candidateSet.has(label)) {
-    const lim = chargeSvdChars(budget, label.length + 2);
-    if (lim !== null) return lim;
-    prev.candidateSet.add(label);
-  }
-  return null;
-};
-
-export function* assembleCatalogAddressMapSteps(
-  rawList: readonly RawPeriph[],
-  periphMemo: ReadonlyMap<string, ReadonlyMap<string, ResolvedRegisterEntry>>,
-  unresolved: ReadonlySet<string>,
-  budget: SvdCharBudget,
-): Generator<
-  "step",
-  Result<ParsedSvdBitfieldCatalog, ParseFailureError<"limit">>,
-  void
-> {
-  const rawByAddress = new Map<bigint, RawAddrEntry>();
-  // not-an-allowance: count of parsed SVD register descriptors
-  let totalRegistersParsed = 0;
-  let steps = 0;
-  for (const p of rawList) {
-    const regMap = periphMemo.get(p.name);
-    if (regMap === undefined) continue;
-    for (const r of regMap.values()) {
-      totalRegistersParsed += 1;
-      if ((++steps & 0x3ff) === 0) yield "step";
-      const lim = insertRegisterIntoAddressMap(rawByAddress, p, r, budget);
-      if (lim !== null) return err(lim);
-    }
-  }
-  const lexSort = (s: ReadonlySet<string>): string[] =>
-    [...s].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
-  const byAddress = new Map<
-    bigint,
-    ParsedSvdBitfieldCatalog["byAddress"] extends ReadonlyMap<bigint, infer V>
-      ? V
-      : never
-  >();
-  for (const [addr, entry] of rawByAddress) {
-    if ((++steps & 0x3ff) === 0) yield "step";
-    byAddress.set(
-      addr,
-      entry.ambiguous
-        ? {
-            ambiguous: true,
-            byteWidth: entry.byteWidth,
-            candidates: lexSort(entry.candidateSet),
-          }
-        : entry,
-    );
-  }
-  return ok({
-    totalRegistersParsed,
-    byAddress,
-    unresolvedDerivedFrom: lexSort(unresolved),
-  });
 }

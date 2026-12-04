@@ -255,6 +255,7 @@ const emitArmA32MemOp = (
     readonly disp: bigint;
     readonly width: AccessByteWidth;
     readonly isLoad: boolean;
+    readonly signExtended?: boolean;
     readonly preIndexed: boolean;
     readonly writeBack: boolean;
     readonly loc: { readonly fileOff: number; readonly pc: bigint };
@@ -278,6 +279,9 @@ const emitArmA32MemOp = (
       dst: spec.rd,
       addr,
       accessBytes: spec.width,
+      ...(spec.signExtended === undefined
+        ? {}
+        : { signExtended: spec.signExtended }),
     });
     if (spec.writeBack && spec.rd !== spec.rn) {
       setConstReg(st, spec.rn, wbAddr);
@@ -294,6 +298,31 @@ const emitArmA32MemOp = (
       setConstReg(st, spec.rn, wbAddr);
     }
   }
+};
+
+const decodeArmA32HalfOrSignedMem = (
+  st: MicroSolverState,
+  w: number,
+  loc: { readonly fileOff: number; readonly pc: bigint },
+): boolean => {
+  if ((w & 0x0e40_0090) !== 0x0040_0090) return false;
+  const sh = (w >>> 5) & 3;
+  const isLoad = (w & 0x0010_0000) !== 0;
+  if (sh !== 1 && !(isLoad && sh >= 2)) return false;
+  const imm8 = BigInt((((w >>> 8) & 0xf) << 4) | (w & 0xf));
+  const preIndexed = (w & 0x0100_0000) !== 0;
+  emitArmA32MemOp(st, {
+    rn: (w >>> 16) & 0xf,
+    rd: (w >>> 12) & 0xf,
+    disp: (w & 0x0080_0000) !== 0 ? imm8 : -imm8,
+    width: sh === 2 ? 1 : 2,
+    isLoad,
+    signExtended: sh >= 2,
+    preIndexed,
+    writeBack: !preIndexed || (w & 0x0020_0000) !== 0,
+    loc,
+  });
+  return true;
 };
 
 const decodeArmA32Word = (
@@ -341,20 +370,7 @@ const decodeArmA32Word = (
     });
     return;
   }
-  if ((w & 0x0e40_0090) === 0x0040_0090 && (w & 0x0000_0060) === 0x0000_0020) {
-    const imm8 = BigInt((((w >>> 8) & 0xf) << 4) | (w & 0xf));
-    emitArmA32MemOp(st, {
-      rn,
-      rd,
-      disp: u ? imm8 : -imm8,
-      width: 2,
-      isLoad: (w & 0x0010_0000) !== 0,
-      preIndexed,
-      writeBack,
-      loc,
-    });
-    return;
-  }
+  if (decodeArmA32HalfOrSignedMem(st, w, loc)) return;
   if (rd === 0xf) recordControlJump(st);
   else killReg(st, rd);
 };

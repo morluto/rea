@@ -17,15 +17,33 @@ import {
   type MicroSolverState,
 } from "./firmwareRegisterBitfieldsMicroIr.js";
 
-const riscvLoadWidth = (
+const riscvLoadSpec = (
   funct3: number,
   is64Bit: boolean,
-): AccessByteWidth | null => {
-  if (funct3 === 0 || funct3 === 4) return 1;
-  if (funct3 === 1 || funct3 === 5) return 2;
-  if (funct3 === 2 || (funct3 === 6 && is64Bit)) return 4;
-  if (funct3 === 3 && is64Bit) return 8;
+): {
+  readonly width: AccessByteWidth;
+  readonly signExtended: boolean;
+} | null => {
+  if (funct3 === 0 || funct3 === 4) {
+    return { width: 1, signExtended: funct3 === 0 };
+  }
+  if (funct3 === 1 || funct3 === 5) {
+    return { width: 2, signExtended: funct3 === 1 };
+  }
+  if (funct3 === 2 || (funct3 === 6 && is64Bit)) {
+    return { width: 4, signExtended: funct3 === 2 && is64Bit };
+  }
+  if (funct3 === 3 && is64Bit) return { width: 8, signExtended: false };
   return null;
+};
+
+const RV_FP_BANK_OPCODES = new Set([0x07, 0x0f, 0x27, 0x43, 0x47, 0x4b, 0x4f]);
+
+const writesRiscvIntegerRd = (opcode: number, w: number): boolean => {
+  if (RV_FP_BANK_OPCODES.has(opcode)) return false;
+  if (opcode !== 0x53) return true;
+  const funct5 = w >>> 27;
+  return funct5 === 0x14 || funct5 === 0x18 || funct5 === 0x1c;
 };
 
 const riscvStoreWidth = (
@@ -220,15 +238,16 @@ const decodeRiscvWord = (
     return;
   }
   if (opcode === 0x03) {
-    const width = riscvLoadWidth(funct3, st.is64Bit);
+    const loadSpec = riscvLoadSpec(funct3, st.is64Bit);
     const c1 = getConstReg(st, rs1);
-    if (width !== null && c1 !== undefined) {
+    if (loadSpec !== null && c1 !== undefined) {
       const addr = (c1 + signExtend32(w >>> 20, 12)) & st.archMask;
       recordMmioLoad(st, {
         fileOff: loc.fileOff,
         dst: rd,
         addr,
-        accessBytes: width,
+        accessBytes: loadSpec.width,
+        signExtended: loadSpec.signExtended,
       });
     } else {
       killReg(st, rd);
@@ -254,7 +273,7 @@ const decodeRiscvWord = (
     decodeRiscvBranch(st, w, loc);
     return;
   }
-  if (opcode !== 0x27 && opcode !== 0x0f) {
+  if (writesRiscvIntegerRd(opcode, w)) {
     killReg(st, rd);
   }
 };
@@ -394,6 +413,7 @@ const decodeRvcQuadrant0 = (
       dst: rdp,
       addr: (base + BigInt(uimm)) & st.archMask,
       accessBytes: 4,
+      signExtended: st.is64Bit,
     });
     return;
   }
@@ -407,7 +427,7 @@ const decodeRvcQuadrant0 = (
     });
     return;
   }
-  if (f3 === 0 || f3 === 2 || f3 === 3) killReg(st, rdp);
+  if (f3 === 0 || f3 === 2 || (f3 === 3 && st.is64Bit)) killReg(st, rdp);
 };
 
 const decodeRvcQuadrant2 = (st: MicroSolverState, hw: number): void => {
@@ -424,7 +444,7 @@ const decodeRvcQuadrant2 = (st: MicroSolverState, hw: number): void => {
     }
     return;
   }
-  if (f3 === 0 || f3 === 2 || f3 === 3) killReg(st, rd);
+  if (f3 === 0 || f3 === 2 || (f3 === 3 && st.is64Bit)) killReg(st, rd);
 };
 
 const decodeRvcHalfword = (

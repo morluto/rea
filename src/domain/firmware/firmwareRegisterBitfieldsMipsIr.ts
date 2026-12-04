@@ -19,13 +19,19 @@ import {
 
 const mipsMemSpec = (
   op: number,
-): { readonly width: AccessByteWidth; readonly isLoad: boolean } | null => {
-  if (op === 0x23 || op === 0x2b) return { width: 4, isLoad: op === 0x23 };
+): {
+  readonly width: AccessByteWidth;
+  readonly isLoad: boolean;
+  readonly signExtended: boolean;
+} | null => {
+  if (op === 0x23 || op === 0x2b) {
+    return { width: 4, isLoad: op === 0x23, signExtended: false };
+  }
   if (op === 0x21 || op === 0x25 || op === 0x29) {
-    return { width: 2, isLoad: op !== 0x29 };
+    return { width: 2, isLoad: op !== 0x29, signExtended: op === 0x21 };
   }
   if (op === 0x20 || op === 0x24 || op === 0x28) {
-    return { width: 1, isLoad: op !== 0x28 };
+    return { width: 1, isLoad: op !== 0x28, signExtended: op === 0x20 };
   }
   return null;
 };
@@ -201,6 +207,7 @@ const decodeMips32Word = (
         dst: rt,
         addr,
         accessBytes: mem.width,
+        signExtended: mem.signExtended,
       });
     } else {
       recordMmioStore(st, {

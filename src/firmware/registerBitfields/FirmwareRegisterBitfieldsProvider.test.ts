@@ -122,6 +122,19 @@ describe("FirmwareRegisterBitfieldsProvider", () => {
     if (!overflowAddr.ok) {
       expect(overflowAddr.error).toBeInstanceOf(AnalysisInputError);
     }
+    await provider.close();
+  });
+});
+
+describe("FirmwareRegisterBitfieldsProvider coverage, cancellation, and mutation", () => {
+  it("reports partial coverage, pre-aborted cancellation, and concurrent file mutation", async () => {
+    const dir = await createTestTempDirectory("rea-fw-bitfields-mut-");
+    const fwPath = join(dir, "stm32.bin");
+    const img = buildThumbRmwAndPollImage();
+    await writeFile(fwPath, img);
+    const provider = new FirmwareRegisterBitfieldsProvider({
+      fileSystem: { lstat: handleBackedLstat, realpath, open },
+    });
 
     // 5-byte arm-a32 file and truncated 32-bit Thumb-2 tail must report coverage.status === "partial"
     const fiveBytePath = join(dir, "five_a32.bin");
@@ -198,5 +211,90 @@ describe("FirmwareRegisterBitfieldsProvider", () => {
 
     await provider.close();
     await mutatingProvider.close();
+  });
+});
+
+describe("FirmwareRegisterBitfieldsProvider signed loads, wide aliases, and shared enum scaling", () => {
+  it("projects signed LB/LDRSB polling into bit 7, preserves 3rd-alias 64-bit byteWidth, and deduplicates shared field enum lookups", async () => {
+    const dir = await createTestTempDirectory("rea-fw-bitfields-round5-");
+    const provider = new FirmwareRegisterBitfieldsProvider({
+      fileSystem: { lstat: handleBackedLstat, realpath, open },
+    });
+
+    // 1) Signed LB a1, 0(a0); ANDI a1, a1, 0x100; BEQ a1, x0, loop polls bit 7 (0x80) and warns unbounded_mmio_poll_loop,
+    //    whereas unsigned LBU a1, 0(a0); ANDI a1, a1, 0x100; BEQ a1, x0, loop clears all bits and is ignored!
+    const lbPollPath = join(dir, "rv_lb_poll.bin");
+    const lbPoll = Buffer.alloc(32, 0);
+    lbPoll.writeUInt32LE(0x4001_0537, 0x00); // lui a0(x10), 0x40010
+    lbPoll.writeUInt32LE(0x0005_0583, 0x04); // lb a1(x11), 0(a0) [signed!]
+    lbPoll.writeUInt32LE(0x1005_f593, 0x08); // andi a1, a1, 0x100 [tests sign-extended bit 7!]
+    lbPoll.writeUInt32LE(0xfe05_8ce3, 0x0c); // beq a1, x0, 0x04 (-8)
+    lbPoll.writeUInt32LE(0x0005_4603, 0x10); // lbu a2(x12), 0(a0) [unsigned!]
+    lbPoll.writeUInt32LE(0x1006_7613, 0x14); // andi a2, a2, 0x100 [always 0!]
+    lbPoll.writeUInt32LE(0xfe06_0ce3, 0x18); // beq a2, x0, 0x10 (-8)
+    await writeFile(lbPollPath, lbPoll);
+
+    const srSvd = `<device><name>D</name><peripherals><peripheral><name>UART</name><baseAddress>0x40010000</baseAddress><registers><register><name>SR</name><addressOffset>0</addressOffset><size>8</size><fields><field><name>TXRDY</name><bitOffset>7</bitOffset><bitWidth>1</bitWidth><enumeratedValues><name>RDY_E</name><enumeratedValue><name>READY</name><value>1</value></enumeratedValue></enumeratedValues></field></fields></register></registers></peripheral></peripherals></device>`;
+    const lbRes = await provider.inspect(
+      inspectFirmwareRegisterBitfieldsInputSchema.parse({
+        path: lbPollPath,
+        architecture: "riscv32",
+        base_address: "0x80000000",
+        svd_xml: srSvd,
+      }),
+    );
+    expect(lbRes.ok).toBe(true);
+    if (lbRes.ok) {
+      expect(lbRes.value.operations).toHaveLength(1);
+      expect(lbRes.value.operations[0]).toMatchObject({
+        kind: "status_poll_loop",
+        polled_mask: "0x80",
+        has_timeout_guard: false,
+        decoded_fields: [
+          {
+            field_name: "TXRDY",
+            bit_range: "[7:7]",
+            enumerated_name: "READY",
+          },
+        ],
+      });
+      expect(lbRes.value.anomalies.map((a) => a.code)).toContain(
+        "unbounded_mmio_poll_loop",
+      );
+    }
+
+    // 2) Two 8-bit aliases followed by a 3rd 64-bit alias at 0x30000000 preserve byteWidth = 8 so a write at 0x30000004 is retained & flagged ambiguous,
+    //    AND 256 shared enum fields across 256 derived registers reuse field summaries in O(1) without O(N*M) lookup explosion!
+    const aliasHiPath = join(dir, "alias_hi.bin");
+    const aliasHi = Buffer.alloc(12, 0);
+    aliasHi.writeUInt32LE(0x3000_0537, 0); // lui a0, 0x30000
+    aliasHi.writeUInt32LE(0x0070_0593, 4); // addi a1, x0, 7
+    aliasHi.writeUInt32LE(0x00b5_2223, 8); // sw a1, 4(a0) -> 0x30000004 (outside built-in MMIO!)
+    await writeFile(aliasHiPath, aliasHi);
+
+    const sharedEnumFields = Array.from(
+      { length: 256 },
+      (_, i) =>
+        `<field><name>F${String(i)}</name><bitOffset>${String(i % 32)}</bitOffset><bitWidth>1</bitWidth><enumeratedValues><name>E${String(i)}</name><enumeratedValue><name>ON</name><value>1</value></enumeratedValue></enumeratedValues></field>`,
+    ).join("");
+    const wideAliasAndSharedEnumSvd = `<device><name>D</name><peripherals><peripheral><name>P</name><baseAddress>0x30000000</baseAddress><registers><register><name>A8</name><addressOffset>0</addressOffset><size>8</size></register><register><name>B8</name><addressOffset>0</addressOffset><size>8</size></register><register><name>C64</name><addressOffset>0</addressOffset><size>64</size></register><register><name>BASE</name><addressOffset>0x10</addressOffset><size>32</size><fields>${sharedEnumFields}</fields></register><register derivedFrom="BASE"><name>ARR%s</name><dim>256</dim><dimIncrement>4</dimIncrement><addressOffset>0x100</addressOffset></register><register><name>REF</name><addressOffset>0x800</addressOffset><size>32</size><fields><field><name>USE0</name><bitOffset>0</bitOffset><bitWidth>1</bitWidth><enumeratedValues derivedFrom="P.BASE.F0.E0"/></field></fields></register></registers></peripheral></peripherals></device>`;
+    const wideRes = await provider.inspect(
+      inspectFirmwareRegisterBitfieldsInputSchema.parse({
+        path: aliasHiPath,
+        architecture: "riscv32",
+        base_address: "0x80000000",
+        svd_xml: wideAliasAndSharedEnumSvd,
+      }),
+    );
+    expect(wideRes.ok).toBe(true);
+    if (wideRes.ok) {
+      expect(wideRes.value.operations).toHaveLength(1);
+      expect(wideRes.value.operations[0]?.target_address).toBe("0x30000004");
+      expect(wideRes.value.anomalies.map((a) => a.code)).toContain(
+        "ambiguous_svd_register_address",
+      );
+    }
+
+    await provider.close();
   });
 });

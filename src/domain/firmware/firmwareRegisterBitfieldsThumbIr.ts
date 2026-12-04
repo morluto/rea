@@ -87,9 +87,50 @@ const decodeThumb32Bitwise = (
   return false;
 };
 
-const thumb32MemWidth = (opHi: number): AccessByteWidth | null => {
+const emitThumbMmioAccess = (
+  st: MicroSolverState,
+  loc: { readonly fileOff: number; readonly pc: bigint },
+  s: {
+    readonly rt: number;
+    readonly addr: bigint;
+    readonly width: AccessByteWidth;
+    readonly isLoad: boolean;
+    readonly signExtended?: boolean;
+  },
+): void => {
+  if (s.isLoad) {
+    recordMmioLoad(st, {
+      fileOff: loc.fileOff,
+      dst: s.rt,
+      addr: s.addr,
+      accessBytes: s.width,
+      signExtended: s.signExtended ?? false,
+    });
+  } else {
+    recordMmioStore(st, {
+      fileOff: loc.fileOff,
+      pc: loc.pc,
+      srcValReg: s.rt,
+      addr: s.addr,
+      accessBytes: s.width,
+    });
+  }
+};
+
+const thumb32MemSpec = (opHi: number) => {
+  if (opHi === 0xf990 || opHi === 0xf9b0) {
+    return {
+      width: (opHi === 0xf990 ? 1 : 2) as AccessByteWidth,
+      isLoad: true,
+      signExtended: true,
+    };
+  }
   const b = opHi & 0xffe0;
-  return b === 0xf8c0 ? 4 : b === 0xf8a0 ? 2 : b === 0xf880 ? 1 : null;
+  const width: AccessByteWidth | null =
+    b === 0xf8c0 ? 4 : b === 0xf8a0 ? 2 : b === 0xf880 ? 1 : null;
+  return width === null
+    ? null
+    : { width, isLoad: (opHi & 0x0010) !== 0, signExtended: false };
 };
 
 const decodeThumb32Branch = (
@@ -103,12 +144,8 @@ const decodeThumb32Branch = (
     const s = (hw1 >>> 10) & 1;
     const i1 = ~(s ^ ((hw2 >>> 13) & 1)) & 1;
     const i2 = ~(s ^ ((hw2 >>> 11) & 1)) & 1;
-    const raw =
-      (s << 24) |
-      (i1 << 23) |
-      (i2 << 22) |
-      ((hw1 & 0x3ff) << 12) |
-      ((hw2 & 0x7ff) << 1);
+    const hi = (s << 24) | (i1 << 23) | (i2 << 22);
+    const raw = hi | ((hw1 & 0x3ff) << 12) | ((hw2 & 0x7ff) << 1);
     const disp = Number(signExtend32(raw, 25));
     recordControlJump(st, disp > 0 ? loc.fileOff + 4 + disp : undefined);
     return true;
@@ -119,25 +156,16 @@ const decodeThumb32Branch = (
   }
   if ((hw2 & 0xd000) !== 0x8000) return false;
   const cond = (hw1 >>> 6) & 0xf;
-  if (cond === 0xe || cond === 0xf) {
+  if (cond >= 0xe) {
     if ((hw1 & 0xfff0) === 0xf7f0) recordControlJump(st);
     return true;
   }
-  const raw =
-    (((hw1 >>> 10) & 1) << 20) |
-    (((hw2 >>> 11) & 1) << 19) |
-    (((hw2 >>> 13) & 1) << 18) |
-    ((hw1 & 0x3f) << 12) |
-    ((hw2 & 0x7ff) << 1);
-  const disp = Number(signExtend32(raw, 21));
+  const jBits = (((hw1 >>> 10) & 1) << 20) | (((hw2 >>> 11) & 1) << 19);
+  const loBits = (((hw2 >>> 13) & 1) << 18) | ((hw1 & 0x3f) << 12);
+  const disp = Number(signExtend32(jBits | loBits | ((hw2 & 0x7ff) << 1), 21));
   const targetOff = loc.fileOff + 4 + disp;
-  if (disp > 0) {
-    recordForwardCondExit(st, targetOff, "flags");
-  } else if (
-    disp < 0 &&
-    targetOff >= st.ctx.scanOffset &&
-    (cond === 0 || cond === 1)
-  ) {
+  if (disp > 0) recordForwardCondExit(st, targetOff, "flags");
+  else if (disp < 0 && targetOff >= st.ctx.scanOffset && cond <= 1) {
     recordBackwardCondBranch(st, {
       fileOff: loc.fileOff,
       pc: loc.pc,
@@ -149,14 +177,8 @@ const decodeThumb32Branch = (
   return true;
 };
 
-const killRegMask = (
-  st: MicroSolverState,
-  mask: number,
-  count: number,
-): void => {
-  for (let r = 0; r < count; r += 1) {
-    if ((mask & (1 << r)) !== 0) killReg(st, r);
-  }
+const killRegMask = (st: MicroSolverState, mask: number, n: number): void => {
+  for (let r = 0; r < n; r += 1) if ((mask & (1 << r)) !== 0) killReg(st, r);
 };
 
 const decodeThumb32MiscCtrl = (
@@ -233,37 +255,20 @@ const decodeThumb32ConstOrMem = (
     }
     return;
   }
-  const width = thumb32MemWidth(hw1 & 0xfff0);
-  if (width !== null) {
+  const mem = thumb32MemSpec(hw1 & 0xfff0);
+  if (mem !== null) {
     const rt = (hw2 >>> 12) & 0xf;
-    const isLoad = (hw1 & 0x0010) !== 0;
-    if (isLoad && rt === 0xf) {
-      if (width === 4) recordControlJump(st);
+    if (mem.isLoad && rt === 0xf) {
+      if (mem.width === 4) recordControlJump(st);
       return;
     }
     const base = getConstReg(st, hw1 & 0xf);
     if (base === undefined) {
-      if (isLoad) killReg(st, rt);
+      if (mem.isLoad) killReg(st, rt);
       return;
     }
     const addr = (base + BigInt(hw2 & 0xfff)) & 0xffff_ffffn;
-    if (isLoad) {
-      recordMmioLoad(st, {
-        fileOff: loc.fileOff,
-        dst: rt,
-        addr,
-        accessBytes: width,
-      });
-    } else {
-      recordMmioStore(st, {
-        fileOff: loc.fileOff,
-        pc: loc.pc,
-        srcValReg: rt,
-        addr,
-        accessBytes: width,
-      });
-    }
-    return;
+    return emitThumbMmioAccess(st, loc, { rt, addr, ...mem });
   }
   if (decodeThumb32Branch(st, hw1, hw2, loc)) return;
   const dstGuess = (hw2 >>> 8) & 0xf;
@@ -293,21 +298,25 @@ const decodeThumb16Alu = (
   if ((hw1 & 0xfc00) !== 0x4000) return false;
   const rdn = hw1 & 7;
   const m = getConstReg(st, (hw1 >>> 3) & 7);
-  if ((hw1 & 0xffc0) === 0x4300 && m !== undefined) {
-    applyBitOr(st, { dst: rdn, src: rdn, mask: m, setsFlags: true });
-    return true;
-  }
-  if ((hw1 & 0xffc0) === 0x4380 && m !== undefined) {
-    applyBitClear(st, { dst: rdn, src: rdn, clearMask: m, setsFlags: true });
-    return true;
-  }
-  if ((hw1 & 0xffc0) === 0x4200 && m !== undefined) {
-    applyAndTest(st, { dst: null, src: rdn, keepMask: m, setsFlags: true });
-    return true;
-  }
-  if ((hw1 & 0xffc0) === 0x4000 && m !== undefined) {
-    applyAndTest(st, { dst: rdn, src: rdn, keepMask: m, setsFlags: true });
-    return true;
+  const subOp = hw1 & 0xffc0;
+  if (m !== undefined) {
+    if (subOp === 0x4300) {
+      applyBitOr(st, { dst: rdn, src: rdn, mask: m, setsFlags: true });
+      return true;
+    }
+    if (subOp === 0x4380) {
+      applyBitClear(st, { dst: rdn, src: rdn, clearMask: m, setsFlags: true });
+      return true;
+    }
+    if (subOp === 0x4200 || subOp === 0x4000) {
+      applyAndTest(st, {
+        dst: subOp === 0x4200 ? null : rdn,
+        src: rdn,
+        keepMask: m,
+        setsFlags: true,
+      });
+      return true;
+    }
   }
   st.flags = null;
   if ((hw1 & 0xff00) !== 0x4200) killReg(st, rdn);
@@ -438,23 +447,7 @@ const decodeThumb16MemOrBranch = (
     }
     const addr =
       (base + BigInt(((hw1 >>> 6) & 0x1f) * mem.width)) & 0xffff_ffffn;
-    if (mem.isLoad) {
-      recordMmioLoad(st, {
-        fileOff: loc.fileOff,
-        dst: rt,
-        addr,
-        accessBytes: mem.width,
-      });
-    } else {
-      recordMmioStore(st, {
-        fileOff: loc.fileOff,
-        pc: loc.pc,
-        srcValReg: rt,
-        addr,
-        accessBytes: mem.width,
-      });
-    }
-    return;
+    return emitThumbMmioAccess(st, loc, { rt, addr, ...mem });
   }
   decodeThumb16BranchOrMisc(st, hw1, loc);
 };

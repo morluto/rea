@@ -35,13 +35,7 @@ export type RegFact =
       readonly loadOffset: number;
       readonly setMask: bigint;
       readonly clearMask: bigint;
-    }
-  | {
-      readonly kind: "tested";
-      readonly originAddr: bigint;
-      readonly accessBytes: AccessByteWidth;
-      readonly loadOffset: number;
-      readonly mask: bigint;
+      readonly signBit: bigint;
     };
 
 export type FlagsFact =
@@ -224,11 +218,10 @@ export const applyBitOr = (
     return;
   }
   if (prev.kind === "rmw") {
-    const laneMask = accessMaskForWidth(prev.accessBytes);
     st.regs.set(spec.dst, {
       ...prev,
-      setMask: (prev.setMask | m) & laneMask,
-      clearMask: prev.clearMask & ~m & laneMask,
+      setMask: (prev.setMask | m) & st.archMask,
+      clearMask: prev.clearMask & ~m & st.archMask,
     });
     return;
   }
@@ -257,15 +250,26 @@ export const applyBitClear = (
     return;
   }
   if (prev.kind === "rmw") {
-    const laneMask = accessMaskForWidth(prev.accessBytes);
     st.regs.set(spec.dst, {
       ...prev,
-      clearMask: (prev.clearMask | clr) & laneMask,
-      setMask: prev.setMask & ~clr & laneMask,
+      clearMask: (prev.clearMask | clr) & st.archMask,
+      setMask: prev.setMask & ~clr & st.archMask,
     });
     return;
   }
   killReg(st, spec.dst);
+};
+
+const projectLivePollMask = (
+  liveBits: bigint,
+  accessBytes: AccessByteWidth,
+  signBit: bigint,
+): bigint => {
+  const laneMask = accessMaskForWidth(accessBytes);
+  const inLane = liveBits & laneMask;
+  return signBit !== 0n && (liveBits & ~laneMask) !== 0n
+    ? inLane | signBit
+    : inLane;
 };
 
 export const applyAndTest = (
@@ -279,14 +283,14 @@ export const applyAndTest = (
 ): void => {
   const prev = getRegFact(st, spec.src);
   const keep = spec.keepMask & st.archMask;
-  if (prev?.kind === "rmw" || prev?.kind === "tested") {
-    const laneMask = accessMaskForWidth(prev.accessBytes);
-    const forcedNonzero =
-      prev.kind === "rmw" && (prev.setMask & keep & laneMask) !== 0n;
-    const effMask =
-      prev.kind === "tested"
-        ? prev.mask & keep & laneMask
-        : keep & ~prev.clearMask & laneMask;
+  if (prev?.kind === "rmw") {
+    const forcedNonzero = (prev.setMask & keep & st.archMask) !== 0n;
+    const liveAfterAnd = keep & ~prev.clearMask & st.archMask;
+    const effMask = projectLivePollMask(
+      liveAfterAnd,
+      prev.accessBytes,
+      prev.signBit,
+    );
     st.flags =
       spec.setsFlags && !forcedNonzero && effMask !== 0n
         ? {
@@ -300,19 +304,11 @@ export const applyAndTest = (
           ? null
           : st.flags;
     if (spec.dst !== null && !(st.hasZeroReg && spec.dst === 0)) {
-      st.regs.set(
-        spec.dst,
-        prev.kind === "rmw"
-          ? {
-              kind: "rmw",
-              originAddr: prev.originAddr,
-              accessBytes: prev.accessBytes,
-              loadOffset: prev.loadOffset,
-              setMask: prev.setMask & keep & laneMask,
-              clearMask: (prev.clearMask | ~keep) & laneMask,
-            }
-          : { ...prev, mask: effMask },
-      );
+      st.regs.set(spec.dst, {
+        ...prev,
+        setMask: prev.setMask & keep & st.archMask,
+        clearMask: (prev.clearMask | ~keep) & st.archMask,
+      });
     }
     return;
   }
@@ -330,18 +326,22 @@ export const recordMmioLoad = (
     readonly dst: number;
     readonly addr: bigint;
     readonly accessBytes: AccessByteWidth;
+    readonly signExtended?: boolean;
   },
 ): void => {
   const maskedAddr = spec.addr & st.archMask;
   if (st.hasZeroReg && spec.dst === 0) return;
   if (st.isTargetMmio(maskedAddr)) {
+    const laneMask = accessMaskForWidth(spec.accessBytes);
+    const signed = spec.signExtended === true && laneMask !== st.archMask;
     st.regs.set(spec.dst, {
       kind: "rmw",
       originAddr: maskedAddr,
       accessBytes: spec.accessBytes,
       loadOffset: spec.fileOff,
       setMask: 0n,
-      clearMask: 0n,
+      clearMask: signed ? 0n : st.archMask & ~laneMask,
+      signBit: signed ? 1n << BigInt(spec.accessBytes * 8 - 1) : 0n,
     });
   } else {
     killReg(st, spec.dst);
@@ -425,12 +425,17 @@ export const recordForwardCondExit = (
   }
 };
 
-const extractRegPollSource = (fact: RegFact | undefined) => {
+const extractRegPollSource = (
+  st: MicroSolverState,
+  fact: RegFact | undefined,
+) => {
   if (fact === undefined || fact.kind === "const") return null;
-  const laneMask = accessMaskForWidth(fact.accessBytes);
-  if (fact.kind === "tested") return fact.mask === 0n ? null : fact;
-  if (fact.setMask !== 0n) return null;
-  const mask = fact.clearMask === 0n ? laneMask : ~fact.clearMask & laneMask;
+  if ((fact.setMask & st.archMask) !== 0n) return null;
+  const mask = projectLivePollMask(
+    ~fact.clearMask & st.archMask,
+    fact.accessBytes,
+    fact.signBit,
+  );
   return mask === 0n
     ? null
     : {
@@ -456,7 +461,7 @@ export const recordBackwardCondBranch = (
       ? st.flags?.kind === "mmio_bits"
         ? st.flags
         : null
-      : extractRegPollSource(getRegFact(st, spec.condSource));
+      : extractRegPollSource(st, getRegFact(st, spec.condSource));
   if (pollSrc === null || spec.targetOffset > pollSrc.loadOffset) return;
   if (canRetainEvent(st)) {
     const guarded =
