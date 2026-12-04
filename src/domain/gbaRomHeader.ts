@@ -131,6 +131,30 @@ export const hasGbaRomHeader = (prefix: Uint8Array): boolean => {
   );
 };
 
+export type GbaRomClaim =
+  | { readonly state: "recognized" }
+  | { readonly state: "refused"; readonly reason: string };
+
+/**
+ * Claim a GBA image once the entry branch and fixed value can be checked.
+ * A file that ends before the header does is refused with the offset where
+ * it ends, like a Game Boy image; a shorter prefix makes no claim.
+ */
+export const gbaRomRecognition = (
+  prefix: Uint8Array,
+  fileSize: number,
+): GbaRomClaim | undefined => {
+  if (prefix.length <= GBA_FIELD.fixedValue) return undefined;
+  if (!isArmBranch(headerReader(prefix).u32(GBA_FIELD.entry))) return undefined;
+  if (prefix[GBA_FIELD.fixedValue] !== GBA_FIXED_VALUE) return undefined;
+  if (fileSize < GBA_HEADER_BYTES)
+    return {
+      state: "refused",
+      reason: `GBA cartridge header ends at ${hex(GBA_HEADER_BYTES, 2)}; the file ends at offset ${hex(fileSize, 2)}`,
+    };
+  return hasGbaRomHeader(prefix) ? { state: "recognized" } : undefined;
+};
+
 export interface GbaRomRegion {
   readonly path: string;
   readonly offset: number;
@@ -213,7 +237,7 @@ export const parseGbaRom = (
   const computedComplement = gbaComplementCheck(header);
   if (declaredComplement !== computedComplement)
     limitations.push(
-      `Declared complement check ${hex(declaredComplement, 2)} differs from computed ${hex(computedComplement, 2)} over 0xA0..0xBD.`,
+      `Declared complement check ${hex(declaredComplement, 2)} differs from computed ${hex(computedComplement, 2)} over 0xA0..0xBC.`,
     );
   const [reservedStart, reservedEnd] = GBA_FIELD.reserved;
   const [tailStart, tailEnd] = GBA_FIELD.reservedTail;

@@ -26,7 +26,7 @@ Root `format_metadata` (`kind: "gba-rom"`) holds:
 - `fixed_value` (`0x96` in a valid header), `unit_code`, `device_type` and
   `software_version`.
 - `complement_check`: the declared byte at `0xBD` and the value computed over
-  `0xA0..0xBD`, with `status` `match` or `mismatch`.
+  `0xA0..0xBC`, with `status` `match` or `mismatch`.
 - `multiboot_layout` and `multiboot`. A multiboot image is sent over the link
   cable into 256 KiB of work RAM at `0x02000000` and repeats this header with
   extra fields at `0xC0..0xE4`. The layout is `possible` when the file fits

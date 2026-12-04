@@ -28,6 +28,7 @@ export const GAME_BOY_MAPPERS = [
   "mbc2",
   "mmm01",
   "mbc3",
+  "mbc4",
   "mbc5",
   "mbc6",
   "mbc7",

@@ -83,6 +83,9 @@ const CARTRIDGE_TYPES: Readonly<
   0x11: ["mbc3"],
   0x12: ["mbc3", "ram"],
   0x13: ["mbc3", "ram", "battery"],
+  0x15: ["mbc4"],
+  0x16: ["mbc4", "ram"],
+  0x17: ["mbc4", "ram", "battery"],
   0x19: ["mbc5"],
   0x1a: ["mbc5", "ram"],
   0x1b: ["mbc5", "ram", "battery"],
@@ -97,9 +100,10 @@ const CARTRIDGE_TYPES: Readonly<
   0xff: ["huc1", "ram", "battery"],
 };
 
-/** RAM size byte at 0x149. Code 0x01 is unused in the documented table. */
+/** RAM size byte at 0x149 (Pan Docs table). */
 const RAM_BYTES: Readonly<Record<number, number>> = {
   0x00: 0,
+  0x01: 2 * 1024,
   0x02: 8 * 1024,
   0x03: 32 * 1024,
   0x04: 128 * 1024,
@@ -108,6 +112,13 @@ const RAM_BYTES: Readonly<Record<number, number>> = {
 
 /** ROM size byte 0x00..0x08 declares 32 KiB << code. */
 const MAX_ROM_SIZE_CODE = 0x08;
+
+/** Documented special ROM size codes: 72, 80 and 96 banks of 16 KiB. */
+const SPECIAL_ROM_BYTES: Readonly<Record<number, number>> = {
+  0x52: 72 * 16 * 1024,
+  0x53: 80 * 16 * 1024,
+  0x54: 96 * 16 * 1024,
+};
 
 const testLogos = new Set<string>();
 const testTopHalves = new Set<string>();
@@ -345,10 +356,12 @@ export const parseGameBoyRom = (
 
   const romSizeCode = byte(GAME_BOY_FIELD.romSize);
   const declaredRomBytes =
-    romSizeCode <= MAX_ROM_SIZE_CODE ? 0x8000 << romSizeCode : null;
+    romSizeCode <= MAX_ROM_SIZE_CODE
+      ? 0x8000 << romSizeCode
+      : (SPECIAL_ROM_BYTES[romSizeCode] ?? null);
   if (declaredRomBytes === null)
     limitations.push(
-      `ROM size code ${hex(romSizeCode, 2)} is outside 0x00..0x08, so the declared ROM size is unknown.`,
+      `ROM size code ${hex(romSizeCode, 2)} is outside the documented table, so the declared ROM size is unknown.`,
     );
   else if (fileSize < declaredRomBytes)
     limitations.push(
@@ -374,7 +387,7 @@ export const parseGameBoyRom = (
   const computedHeader = gameBoyHeaderChecksum(header);
   if (declaredHeader !== computedHeader)
     limitations.push(
-      `Declared header checksum ${hex(declaredHeader, 2)} differs from computed ${hex(computedHeader, 2)} over 0x134..0x14D.`,
+      `Declared header checksum ${hex(declaredHeader, 2)} differs from computed ${hex(computedHeader, 2)} over 0x134..0x14C.`,
     );
   const declaredGlobal =
     (byte(GAME_BOY_FIELD.globalChecksum) << 8) |

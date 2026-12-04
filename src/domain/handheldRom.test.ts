@@ -192,7 +192,7 @@ describe("Game Boy cartridge header", () => {
 
   it("leaves undocumented type and size codes unknown", () => {
     const image = parseGb(
-      gameBoyRom({ cartridgeType: 0x04, romSizeCode: 0x52, ramSizeCode: 0x01 }),
+      gameBoyRom({ cartridgeType: 0x04, romSizeCode: 0x55, ramSizeCode: 0x06 }),
     );
     expect(image.metadata).toMatchObject({
       mapper: null,
@@ -201,6 +201,27 @@ describe("Game Boy cartridge header", () => {
       declared_ram_bytes: null,
     });
     expect(image.limitations).toHaveLength(3);
+  });
+
+  it("reads the documented special ROM sizes, RAM code 0x01 and MBC4 types", () => {
+    expect(
+      parseGb(gameBoyRom({ romSizeCode: 0x52 })).metadata,
+    ).toMatchObject({ declared_rom_bytes: 72 * 16 * 1024 });
+    expect(
+      parseGb(gameBoyRom({ romSizeCode: 0x53 })).metadata,
+    ).toMatchObject({ declared_rom_bytes: 80 * 16 * 1024 });
+    expect(
+      parseGb(gameBoyRom({ romSizeCode: 0x54 })).metadata,
+    ).toMatchObject({ declared_rom_bytes: 96 * 16 * 1024 });
+    expect(parseGb(gameBoyRom({ ramSizeCode: 0x01 })).metadata).toMatchObject({
+      declared_ram_bytes: 2048,
+    });
+    expect(
+      parseGb(gameBoyRom({ cartridgeType: 0x15 })).metadata,
+    ).toMatchObject({ mapper: "mbc4", features: [] });
+    expect(
+      parseGb(gameBoyRom({ cartridgeType: 0x17 })).metadata,
+    ).toMatchObject({ mapper: "mbc4", features: ["ram", "battery"] });
   });
 
   it("refuses a header cut short with the offset where the file ends", () => {
@@ -338,6 +359,14 @@ describe("Game Boy Advance cartridge header", () => {
       }),
     );
     expect(recognize(rom)).toBeUndefined();
+    // Once the fixed value at 0xB2 can be checked, a header cut short is
+    // refused with the offset where the file ends, as for Game Boy.
+    const checkable = gbaRom().subarray(0, 0xb8);
+    expect(recognize(checkable)).toMatchObject({
+      state: "refused",
+      format: "gba-rom",
+      reason: expect.stringContaining("file ends at offset 0xb8"),
+    });
   });
 
   it("recognizes by the logo or the complement check, with the fixed value", () => {

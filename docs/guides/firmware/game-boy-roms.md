@@ -33,12 +33,13 @@ Root `format_metadata` (`kind: "game-boy-rom"`) holds the header at
 - `sgb_flag` and `sgb_supported`. Super Game Boy functions need flag `0x03`
   and old licensee code `0x33`.
 - `cartridge_type`, `mapper` (`none`, `mbc1`, `mbc2`, `mmm01`, `mbc3`,
-  `mbc5`, `mbc6`, `mbc7`, `pocket-camera`, `tama5`, `huc3`, `huc1`, or null
-  for an undocumented byte) and `features` (`ram`, `battery`, `timer`,
-  `rumble`, `sensor`).
+  `mbc4`, `mbc5`, `mbc6`, `mbc7`, `pocket-camera`, `tama5`, `huc3`, `huc1`,
+  or null for an undocumented byte) and `features` (`ram`, `battery`,
+  `timer`, `rumble`, `sensor`).
 - `rom_size_code` and `declared_rom_bytes` (32 KiB shifted by codes
-  `0x00..0x08`, otherwise null).
-- `ram_size_code` and `declared_ram_bytes` (null for code `0x01` and
+  `0x00..0x08`; codes `0x52`, `0x53` and `0x54` declare 72, 80 and 96 banks
+  of 16 KiB; otherwise null).
+- `ram_size_code` and `declared_ram_bytes` (2 KiB for code `0x01`; null for
   undocumented codes). MBC2 has built-in RAM that the header does not
   declare.
 - `destination_code` and `destination` (`japan`, `overseas` or null).
@@ -47,7 +48,7 @@ Root `format_metadata` (`kind: "game-boy-rom"`) holds the header at
   publisher names.
 - `version`.
 - `header_checksum`: declared byte at `0x14D` and the value computed over
-  `0x134..0x14D`, with `status` `match` or `mismatch`.
+  `0x134..0x14C`, with `status` `match` or `mismatch`.
 - `global_checksum`: the big-endian word at `0x14E` and the 16-bit sum of
   every other byte in the file, with `status` `match` or `mismatch`. The
   boot ROM does not check this value.
