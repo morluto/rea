@@ -259,7 +259,7 @@ describe("PACKAGEINFO", () => {
       ["rtl", "vcl"],
       ["System", "SysInit", "Main"],
     );
-    expect(decodePackageInfo(payload, { offset: 64, bytes: 7 })).toEqual({
+    expect(decodePackageInfo(payload, { offset: 64, bytes: 7 }, 1000)).toEqual({
       status: "decoded",
       offset: 64,
       bytes: 7,
@@ -281,10 +281,31 @@ describe("PACKAGEINFO", () => {
       packageInfoPayload(0x08000000, [], ["Unit1"]),
       Buffer.from("\0pkg.bpi\0"),
     ]);
-    expect(decodePackageInfo(payload, { offset: 0, bytes: 1 })).toMatchObject({
+    expect(
+      decodePackageInfo(payload, { offset: 0, bytes: 1 }, 1000),
+    ).toMatchObject({
       module_type: "package",
       producer: "c++builder",
       dcp_name: "pkg.bpi",
+    });
+  });
+
+  it("stops at max_package_entries before allocating more rows", () => {
+    const payload = packageInfoPayload(
+      PF_DELPHI_EXE,
+      ["rtl", "vcl"],
+      ["System", "SysInit", "Main"],
+    );
+    expect(decodePackageInfo(payload, { offset: 0, bytes: 1 }, 3)).toEqual({
+      status: "stopped",
+      offset: 0,
+      bytes: 1,
+      flags: PF_DELPHI_EXE,
+      module_type: "executable",
+      producer: "delphi",
+      requires: ["rtl", "vcl"],
+      units: [{ name: "System", flags: 0 }],
+      stop_reason: "max_package_entries",
     });
   });
 
@@ -293,7 +314,9 @@ describe("PACKAGEINFO", () => {
       packageInfoPayload(0x08000000, [], ["Unit1"]),
       Buffer.from("\0pkg.bpi"),
     ]);
-    expect(decodePackageInfo(payload, { offset: 0, bytes: 1 })).toMatchObject({
+    expect(
+      decodePackageInfo(payload, { offset: 0, bytes: 1 }, 1000),
+    ).toMatchObject({
       status: "malformed",
       reason: "DCP name is unreadable.",
     });
@@ -302,13 +325,19 @@ describe("PACKAGEINFO", () => {
   it("reports counts that do not fit and unterminated names as malformed", () => {
     const header = Buffer.alloc(8);
     header.writeInt32LE(1000, 4);
-    expect(decodePackageInfo(header, { offset: 0, bytes: 8 })).toMatchObject({
+    expect(
+      decodePackageInfo(header, { offset: 0, bytes: 8 }, 1000),
+    ).toMatchObject({
       status: "malformed",
       reason: "Requires count 1000 does not fit the resource.",
     });
     const unterminated = packageInfoPayload(PF_DELPHI_EXE, [], ["System"]);
     expect(
-      decodePackageInfo(unterminated.subarray(0, -1), { offset: 0, bytes: 1 }),
+      decodePackageInfo(
+        unterminated.subarray(0, -1),
+        { offset: 0, bytes: 1 },
+        1000,
+      ),
     ).toMatchObject({
       status: "malformed",
       reason: "Unit 0 name is unreadable.",

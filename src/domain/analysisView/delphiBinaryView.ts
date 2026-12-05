@@ -61,7 +61,7 @@ export const delphiBinarySummarySchema = delphiBinaryFieldsSchema
   .extend({
     package_info: z
       .strictObject({
-        status: z.enum(["decoded", "malformed"]),
+        status: z.enum(["decoded", "stopped", "malformed"]),
         offset: count,
         bytes: count,
         module_type: z.enum(PACKAGE_MODULE_TYPES).nullable(),
@@ -72,6 +72,8 @@ export const delphiBinarySummarySchema = delphiBinaryFieldsSchema
           REQUIRES_BYTES,
         ),
         unit_count: count,
+        /** `max_package_entries` when the entries were cut short. */
+        stop_reason: z.literal("max_package_entries").nullable(),
         reason: z.string().nullable(),
       })
       .nullable(),
@@ -114,15 +116,16 @@ const packageSummary = (
 ): z.output<typeof delphiBinarySummarySchema>["package_info"] =>
   info === null
     ? null
-    : info.status === "decoded"
+    : info.status !== "malformed"
       ? {
-          status: "decoded",
+          status: info.status,
           offset: info.offset,
           bytes: info.bytes,
           module_type: info.module_type,
           producer: info.producer,
           requires: byteBoundedList(info.requires, REQUIRES_BYTES),
           unit_count: info.units.length,
+          stop_reason: info.status === "stopped" ? info.stop_reason : null,
           reason: null,
         }
       : {
@@ -133,6 +136,7 @@ const packageSummary = (
           producer: null,
           requires: { items: [], omitted: 0 },
           unit_count: 0,
+          stop_reason: null,
           reason: info.reason,
         };
 
