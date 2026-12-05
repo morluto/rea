@@ -1,4 +1,11 @@
-import { fromBinary, toBinary, type DescFile } from "@bufbuild/protobuf";
+import {
+  fromBinary,
+  toBinary,
+  type DescFile,
+  type DescMessage,
+} from "@bufbuild/protobuf";
+import { BinaryReader as WireReader, WireType } from "@bufbuild/protobuf/wire";
+import { err, ok, type Result } from "../../domain/result.js";
 import * as wellKnown from "@bufbuild/protobuf/wkt";
 import {
   FileDescriptorProtoSchema,
@@ -23,6 +30,7 @@ import {
   managedIssueTargetFailure,
 } from "../../domain/managed/managedReaderFailure.js";
 import { readTypeMemberListFacts } from "../../domain/managed/managedTypeMemberLists.js";
+import { memberDeclaringTypeRowLookup } from "../../domain/managed/managedMemberOwnership.js";
 import {
   PROTOBUF_DESCRIPTORS_FORMAT,
   type ProtobufDescriptors,
@@ -62,6 +70,70 @@ const WELL_KNOWN_FILES: ReadonlyMap<string, FileDescriptorProto> = new Map(
 );
 
 const sha256 = (bytes: Uint8Array): string => sha256Hex(bytes);
+
+/** Accounted bytes for each message object a decoded descriptor creates. */
+const DESCRIPTOR_OBJECT_BYTES = 256;
+/** Nesting a FileDescriptorProto may have; deeper input is not a descriptor. */
+const DESCRIPTOR_DEPTH = 64;
+
+/** Each message field's nested schema, by field number. */
+const nestedSchemas = new WeakMap<
+  DescMessage,
+  ReadonlyMap<number, DescMessage>
+>();
+const nestedSchemaOf = (
+  schema: DescMessage,
+): ReadonlyMap<number, DescMessage> => {
+  let fields = nestedSchemas.get(schema);
+  if (fields === undefined) {
+    fields = new Map(
+      schema.fields.flatMap((field) =>
+        field.fieldKind === "message"
+          ? [[field.number, field.message] as const]
+          : field.fieldKind === "list" && field.listKind === "message"
+            ? [[field.number, field.message] as const]
+            : [],
+      ),
+    );
+    nestedSchemas.set(schema, fields);
+  }
+  return fields;
+};
+
+/**
+ * Walk a FileDescriptorProto's wire form along its schema and charge every
+ * nested message before the SDK builds them, in one pass over the bytes.
+ */
+const descriptorShape = (
+  bytes: Uint8Array,
+  charge: (objects: number) => void,
+): Result<null, string> => {
+  const walk = (schema: DescMessage, span: Uint8Array, depth: number): void => {
+    if (depth > DESCRIPTOR_DEPTH)
+      throw malformedInput(
+        PROTOBUF_DESCRIPTORS_FORMAT,
+        "A descriptor nests messages deeper than a FileDescriptorProto can",
+      );
+    const reader = new WireReader(span);
+    const nested = nestedSchemaOf(schema);
+    while (reader.pos < reader.len) {
+      const [number, wireType] = reader.tag();
+      const child = nested.get(number);
+      if (child !== undefined && wireType === WireType.LengthDelimited) {
+        charge(1);
+        walk(child, reader.bytes(), depth + 1);
+      } else reader.skip(wireType, number);
+    }
+  };
+  try {
+    charge(1);
+    walk(FileDescriptorProtoSchema, bytes, 0);
+    return ok(null);
+  } catch (cause: unknown) {
+    if (cause instanceof ManagedRepresentationFailure) throw cause;
+    return err("the decoded bytes are not a FileDescriptorProto");
+  }
+};
 
 /** One `repeated FileDescriptorProto file = 1` entry of a FileDescriptorSet. */
 const setEntry = (file: Uint8Array): Buffer => {
@@ -205,6 +277,12 @@ const recover = (
         `Recovered descriptors exceed max_descriptor_bytes=${String(input.max_descriptor_bytes)}`,
         { name: "max_descriptor_bytes", maximum: input.max_descriptor_bytes },
       );
+    // Every nested message the SDK would build counts first, so a small
+    // descriptor cannot expand into millions of objects.
+    const shape = descriptorShape(decoded, (objects) =>
+      budget.reserve(objects * DESCRIPTOR_OBJECT_BYTES, null),
+    );
+    if (!shape.ok) return reject(shape.error);
     let proto: FileDescriptorProto;
     try {
       proto = fromBinary(FileDescriptorProtoSchema, decoded);
@@ -224,30 +302,40 @@ const recover = (
     });
   };
 
-  for (const entry of memberLists.entries) {
-    const { start, end } = entry.method;
-    if (start === null || end === null) continue;
-    for (let row = start; row < end; row += 1) {
+  // Walk physical MethodDef rows; a MethodPtr table can reorder the type
+  // lists, so each owner comes from the shared ownership lookup.
+  const ownerOf = memberDeclaringTypeRowLookup(bytes, layout, 6, memberLists);
+  const methodRows = layout.table(6)?.rowCount ?? 0;
+  for (let row = 1; row <= methodRows; row += 1) {
+    {
       const definition = readMethodDefinitionRow(bytes, layout, row);
       if (readMethodDefinitionName(bytes, layout, definition) !== ".cctor")
         continue;
       staticConstructors += 1;
       if (definition.rva === 0) continue;
-      const namespace = readMetadataString(
-        bytes,
-        layout,
-        entry.source.namespaceIndex,
-      );
-      const name = readMetadataString(bytes, layout, entry.source.nameIndex);
-      const type = namespace === "" ? name : `${namespace}.${name}`;
+      const owner = memberLists.entries[ownerOf(row) - 1]?.source;
+      const type =
+        owner === undefined
+          ? "(no declaring type)"
+          : [
+              readMetadataString(bytes, layout, owner.namespaceIndex),
+              readMetadataString(bytes, layout, owner.nameIndex),
+            ]
+              .filter((part) => part !== "")
+              .join(".");
       try {
-        const { tokenInstructions } = methodBody(bytes, pe, definition.rva, {
-          implementation: definition.implementation,
-          budget,
-          metadataLayout: layout,
-          methodToken: definition.token,
-          memberRefKinds: new Map(),
-        });
+        const { tokenInstructions, scanned } = methodBody(
+          bytes,
+          pe,
+          definition.rva,
+          {
+            implementation: definition.implementation,
+            budget,
+            metadataLayout: layout,
+            methodToken: definition.token,
+            memberRefKinds: new Map(),
+          },
+        );
         // Literals since the last decode site; one literal may be loaded many
         // times, so their length counts before anything is joined.
         let literals: string[] = [];
@@ -284,6 +372,8 @@ const recover = (
             literalChars = 0;
           }
         }
+        // An incompletely decoded body may hide a decode site.
+        if (!scanned) unreadable += 1;
       } catch (cause: unknown) {
         // A budget stops the whole call; a malformed body is one omission.
         if (
@@ -337,6 +427,12 @@ const recover = (
     limitations.push(
       `${String(rejected.length)} FromBase64String site(s) do not decode to a FileDescriptorProto and are listed as rejected.`,
     );
+  if (memberLists.issues.length > 0) {
+    limitations.push(
+      `${String(memberLists.issues.length)} TypeDef member list(s) are malformed; static constructors they cover may be attributed to no type.`,
+    );
+    coverage.recordOmission("malformed member lists");
+  }
   if (unreadable > 0) {
     limitations.push(
       `${String(unreadable)} static constructor(s) could not be decoded and were not searched.`,
