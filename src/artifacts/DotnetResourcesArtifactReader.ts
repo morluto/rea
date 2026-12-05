@@ -4,10 +4,12 @@ import {
 } from "../domain/artifactReaderLimits.js";
 import {
   DOTNET_RESOURCE_VALUE_HEAD_BYTES,
+  decodeDotnetResourceName,
   dotnetResourceNameHash,
   readDotnetResourceName,
   readDotnetResourceSetHeader,
   readDotnetResourceValue,
+  type DotnetResourceNameRecord,
   type DotnetResourceSetHeader,
   type DotnetResourcesEntryMetadata,
   type DotnetResourcesMetadata,
@@ -154,10 +156,11 @@ export class DotnetResourcesArtifactReader extends PositionalArtifactReader<
       header.dataSectionOffset - header.nameSectionOffset,
     );
     const dataBytes = fileSize - header.dataSectionOffset;
-    const records: NamedRecord[] = [];
+    // Every record with a data offset bounds its neighbors' data, whether or
+    // not its name decodes; names are decoded within the retained budget.
+    const located: (DotnetResourceNameRecord & { readonly index: number })[] =
+      [];
     let malformedNames = 0;
-    let undecodableNames = 0;
-    let hashMismatches = 0;
     for (let index = 0; index < header.resourceCount; index += 1) {
       const record = readDotnetResourceName(
         nameSection,
@@ -172,7 +175,21 @@ export class DotnetResourcesArtifactReader extends PositionalArtifactReader<
         malformedNames += 1;
         continue;
       }
-      const { name, dataOffset } = record.value;
+      located.push({ index, ...record.value });
+    }
+    const records: NamedRecord[] = [];
+    let undecodableNames = 0;
+    let hashMismatches = 0;
+    let retainedNameBytes = 0;
+    let terminalFailure: ArtifactReaderFailure | undefined;
+    for (const { index, nameBytes, dataOffset } of located) {
+      // Several table entries may share one stored name; each retains a copy.
+      retainedNameBytes += nameBytes.length;
+      if (retainedNameBytes > this.limits.retained_name_bytes) {
+        terminalFailure = this.#limit("retained_name_bytes", retainedNameBytes);
+        break;
+      }
+      const name = decodeDotnetResourceName(nameBytes);
       if (name === null) {
         undecodableNames += 1;
         continue;
@@ -187,7 +204,7 @@ export class DotnetResourcesArtifactReader extends PositionalArtifactReader<
 
     // An entry's data runs to the next entry's data or the end of the set.
     const starts = [
-      ...new Set(records.map(({ dataOffset }) => dataOffset)),
+      ...new Set(located.map(({ dataOffset }) => dataOffset)),
     ].sort((left, right) => left - right);
     const extentOf = new Map<number, number>();
     starts.forEach((start, position) =>
@@ -290,13 +307,17 @@ export class DotnetResourcesArtifactReader extends PositionalArtifactReader<
       limitations.push(
         `${String(unsafeNames)} resource name(s) cannot be represented as safe paths.`,
       );
+    if (terminalFailure !== undefined)
+      limitations.push(terminalFailure.message);
 
     return {
       entries,
+      ...(terminalFailure === undefined ? {} : { terminalFailure }),
       coverage: {
         status:
+          terminalFailure === undefined &&
           malformedNames + undecodableNames + malformedValues + unsafeNames ===
-          0
+            0
             ? "complete"
             : "unknown",
         limitations,

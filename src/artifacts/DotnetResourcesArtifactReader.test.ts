@@ -269,3 +269,49 @@ it("rejects a truncated header as malformed", async () => {
   expect(result.entries).toEqual([]);
   expect(result.failure).toMatchObject({ reason: "malformed" });
 });
+
+it("bounds names that several table entries share and keeps the prefix", async () => {
+  const bytes = dotnetResourcesFile({
+    xa: resourceInt32(1),
+    xb: resourceInt32(2),
+    xc: resourceInt32(3),
+    xd: resourceInt32(4),
+  });
+  // Point every name position at the first record, as a crafted set can.
+  const dataField = bytes.indexOf(Buffer.of(0x04, 0x78, 0x00)) - 4;
+  const positions = dataField - 4 * 4;
+  for (let index = 0; index < 4; index += 1)
+    bytes.writeInt32LE(0, positions + index * 4);
+  const result = await inspect(bytes, { retained_name_bytes: 8 });
+  // Each shared name retains its own 4 UTF-16 bytes.
+  expect(result.entries).toHaveLength(2);
+  expect(result.failure).toMatchObject({
+    reason: "limit",
+    readerLimit: {
+      parameter: "artifact_limits.dotnet_resources.retained_name_bytes",
+      effective_value: 8,
+      required_value: 12,
+    },
+  });
+  expect(result.coverage[0]?.status).toBe("unknown");
+});
+
+it("keeps each entry's data range when a neighbor's name does not decode", async () => {
+  const bytes = dotnetResourcesFile({
+    a: resourceSerialized("Contoso.Point", Buffer.of(9, 9)),
+    b: resourceInt32(7),
+  });
+  const name = bytes.indexOf(Buffer.of(0x02, 0x62, 0x00));
+  bytes[name + 1] = 0x00;
+  bytes[name + 2] = 0xd8;
+  const result = await inspect(bytes);
+  expect(result.entries.map(({ path }) => path)).toEqual(["a"]);
+  expect(result.entries[0]?.declaredSize).toBe(2);
+  expect(result.contents.get("a")?.equals(Buffer.of(9, 9))).toBe(true);
+  expect(result.coverage[0]).toMatchObject({
+    status: "unknown",
+    limitations: expect.arrayContaining([
+      "1 resource name(s) are not well-formed UTF-16.",
+    ]),
+  });
+});
