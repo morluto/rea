@@ -631,6 +631,12 @@ const PROOF_LISTING = `
 116ba: auipc t1, 0x0
 116be: addi t1, t1, -0x76
 116c2: j 0x116b6 <rea_riscv_join_caller+0xa>
+000116c4 <rea_riscv_reuse_caller>:
+116c4: auipc t1, 0x0
+116c8: and t1, t1, t1
+116cc: and t1, t1, t1
+116d0: jalr -0x80(t1)
+116d4: ret
 `;
 const STOP = { name: "rea_riscv_stop", address: "0x11644" };
 const TERMINAL_LIMITATION =
@@ -723,6 +729,7 @@ describe("RISC-V unrelaxed call to a no-return function", () => {
       "0x11644",
       "0x11644",
       "0x11644",
+      "0x11644",
     ]);
     expect(
       Object.fromEntries(
@@ -747,7 +754,17 @@ describe("RISC-V unrelaxed call to a no-return function", () => {
       parseRiscvFarCalls(
         PROOF_LISTING.replace("addi a2, a2, 0x1", "lw t1, 0x0(sp)"),
       ).map(({ caller }) => caller),
-    ).toEqual(["rea_riscv_window5_caller", "rea_riscv_join_caller"]);
+    ).toEqual([
+      "rea_riscv_window5_caller",
+      "rea_riscv_join_caller",
+      "rea_riscv_reuse_caller",
+    ]);
+    // A mask with another register is not an identity.
+    expect(
+      parseRiscvFarCalls(
+        PROOF_LISTING.replace("116cc: and t1, t1, t1", "116cc: and t1, t1, a0"),
+      ).map(({ caller }) => caller),
+    ).not.toContain("rea_riscv_reuse_caller");
   });
 
   it("accepts the repaired terminal call and refuses the returning one", () => {

@@ -19,8 +19,9 @@ no-overwrite CLI delivery. It checks the target and project files for changes.
   to the ilp32 image an `auipc`+`jalr` call to a DWARF no-return function, whose
   fallthrough Ghidra's Listing must not keep. `riscv-noreturn-proof.S` adds
   calls to the same function that the repair's target proof must end (a
-  four-instruction window) or refuse (a five-instruction window and a jump
-  into the window), and that keep their fallthrough when it refuses.
+  four-instruction window, with or without registers it reads twice) or refuse
+  (a five-instruction window and a jump into the window), and that keep their
+  fallthrough when it refuses.
   `npm run verify:ghidra:riscv` exercises real CLI/MCP discovery,
   decompilation, argument storage, terminal calls, output schemas, profile and
   snapshot identity, admission and refusal diagnostics, immutable source bytes,

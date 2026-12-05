@@ -593,13 +593,14 @@ export const RISCV_FAR_CALLERS = {
   rea_riscv_window4_caller: { window: 4, entered: false, terminal: true },
   rea_riscv_window5_caller: { window: 5, entered: false, terminal: false },
   rea_riscv_join_caller: { window: 3, entered: true, terminal: false },
+  rea_riscv_reuse_caller: { window: 4, entered: false, terminal: true },
 };
 
 const hex = (value) => `0x${value.toString(16)}`;
 
 /**
  * The calls in an `llvm-objdump` listing whose `jalr` target comes from an
- * `auipc`, through any `addi` on the same register. Linker relaxation would
+ * `auipc`, through any `addi`, or `and` of a register with itself. Linker relaxation would
  * shorten such a call to one `jal`. Each RV32 target comes from the
  * immediates, not from the listing's symbol annotations, and `fallthrough` is
  * the next instruction in the listing.
@@ -627,6 +628,11 @@ export function parseRiscvFarCalls(listing) {
     if (mnemonic === "addi" && values.has(source)) {
       const known = values.get(source);
       values.set(written, { ...known, value: known.value + immediate(value) });
+      continue;
+    }
+    // A register masked with itself keeps its value.
+    if (mnemonic === "and" && source === value && values.has(source)) {
+      values.set(written, values.get(source));
       continue;
     }
     if (mnemonic === "jalr") {

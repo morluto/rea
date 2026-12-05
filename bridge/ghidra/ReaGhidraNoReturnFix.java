@@ -9,8 +9,10 @@ import ghidra.program.model.pcode.Varnode;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
 
@@ -35,8 +37,6 @@ public final class ReaGhidraNoReturnFix extends GhidraScript {
    * one other instruction between them; ESP-IDF's calls between flash and IRAM are adjacent pairs.
    */
   private static final int TARGET_INSTRUCTIONS = 4;
-  /** P-code definitions that one target proof may evaluate. */
-  private static final int TARGET_DEFINITIONS = 16;
 
   @Override
   public void run() throws Exception {
@@ -181,7 +181,13 @@ public final class ReaGhidraNoReturnFix extends GhidraScript {
   private final class TargetTrace {
     private final List<Instruction> instructions = new ArrayList<>();
     private final List<PcodeOp[]> operations = new ArrayList<>();
-    private int definitions;
+    /**
+     * The value of each definition this proof has evaluated, by instruction position and op
+     * index. A definition reads only earlier ops of the straight-line window, which has no branch
+     * and no join, so evaluating one can never reach itself, and each is evaluated once. The
+     * work is then bounded by the window's p-code.
+     */
+    private final Map<Long, Long> values = new HashMap<>();
 
     TargetTrace(Instruction call, PcodeOp[] pcode) {
       instructions.add(call);
@@ -198,13 +204,24 @@ public final class ReaGhidraNoReturnFix extends GhidraScript {
           Varnode output = ops[i].getOutput();
           if (output == null || !output.intersects(varnode)) continue;
           if (output.getOffset() != varnode.getOffset() || output.getSize() != varnode.getSize()) return null;
-          return ++definitions > TARGET_DEFINITIONS ? null : evaluate(ops[i], position, i);
+          return value(position, i);
         }
         // A unique value lives in one instruction; a register comes from the predecessor.
         if (varnode.isUnique() || !predecessor(position)) return null;
         position++;
         index = operations.get(position).length;
       }
+    }
+
+    /** The value of op `index` of instruction `position`. A refusal ends the whole proof. */
+    private Long value(int position, int index) {
+      long key = ((long) position << 32) | index;
+      Long known = values.get(key);
+      if (known == null) {
+        known = evaluate(operations.get(position)[index], position, index);
+        if (known != null) values.put(key, known);
+      }
+      return known;
     }
 
     private Long evaluate(PcodeOp operation, int position, int index) {

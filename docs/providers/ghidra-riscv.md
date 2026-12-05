@@ -560,9 +560,10 @@ For the soft- and single-float builds the lane also checks:
   Ghidra's Listing ends that computed call, its basic block has no successor,
   and the caller's terminal-call limitation names `rea_riscv_stop`.
 - The same reading finds the calls of `riscv-noreturn-proof.S`: one whose
-  `auipc` and `jalr` span four instructions, one that spans five, and one whose
-  `jalr` a jump also reaches from a second `auipc` with the same target.
-  Ghidra's Listing ends the four-instruction call in the same way. The other
+  `auipc` and `jalr` span four instructions, one that spans five, one whose
+  `jalr` a jump also reaches from a second `auipc` with the same target, and
+  one that masks the address with itself twice within four instructions.
+  Ghidra's Listing ends both four-instruction calls in the same way. The other
   two keep their fallthrough and their reference to `rea_riscv_stop`, and no
   terminal-call limitation names them, because the repair's proof holds at
   most four instructions that no other code enters.

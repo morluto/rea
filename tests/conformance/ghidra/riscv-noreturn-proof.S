@@ -10,6 +10,8 @@
  *   outside the window, so the call keeps its fallthrough.
  * - rea_riscv_join_caller: both paths into the jalr set the same address, but
  *   a jump enters the window at the jalr, so the call keeps its fallthrough.
+ * - rea_riscv_reuse_caller: two self-ands between auipc and jalr, so the proof
+ *   reads each definition twice. It evaluates each once, and the call ends.
  */
 	.option	norelax
 	.text
@@ -55,3 +57,15 @@ rea_riscv_join_caller:
 	addi	t1, t1, %pcrel_lo(.Ljoin_other)
 	j	.Ljoin_call
 	.size	rea_riscv_join_caller, .-rea_riscv_join_caller
+
+	.globl	rea_riscv_reuse_caller
+	.p2align	1
+	.type	rea_riscv_reuse_caller, @function
+rea_riscv_reuse_caller:
+.Lreuse:
+	auipc	t1, %pcrel_hi(rea_riscv_stop)
+	and	t1, t1, t1
+	and	t1, t1, t1
+	jalr	ra, %pcrel_lo(.Lreuse)(t1)
+	ret
+	.size	rea_riscv_reuse_caller, .-rea_riscv_reuse_caller
